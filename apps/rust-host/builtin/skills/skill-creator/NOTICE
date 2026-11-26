@@ -1,0 +1,17 @@
+skill-creator
+Licensed under the Apache License, Version 2.0 (see `license.txt` in this directory).
+
+This skill is derived from the skill-creator skill of OpenAI Codex
+(https://github.com/openai/codex, `codex-rs/skills/src/assets/samples/skill-creator/`,
+Copyright 2025 OpenAI), which in turn is derived from the skill-creator skill of
+Anthropic, PBC (https://github.com/anthropics/skills, `skills/skill-creator/`).
+`license.txt` is the license file shipped with both.
+
+Modified by Shanghai Non-Convex Intelligent Technology Co., Ltd.:
+    - `SKILL.md` was rewritten for FtAi.
+    - `scripts/init_skill.py` and `scripts/quick_validate.py` were changed for FtAi
+      (skill templates, frontmatter checks and limits).
+    - `scripts/generate_ftai_yaml.py` and `references/ftai_yaml.md` are adapted from
+      `scripts/generate_openai_yaml.py` and `references/openai_yaml.md` and describe
+      `agents/ftai.yaml`.
+    - `agents/ftai.yaml` replaces `agents/openai.yaml`; the icon assets were removed.

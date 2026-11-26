@@ -1,0 +1,23 @@
+---
+source: crates/cli/src/tui/view.rs
+expression: terminal.backend()
+---
+" 设置这台服务器  第 4/4 步                                  " Hidden by multi-width symbols: [(2, " "), (4, " "), (6, " "), (8, " "), (10, " "), (12, " "), (14, " "), (18, " "), (25, " ")]
+"                                                            "
+"   ✓ 登录            张三丰（研发中心 · 基础架构部 · 桌面…  " Hidden by multi-width symbols: [(6, " "), (8, " "), (22, " "), (24, " "), (26, " "), (28, " "), (30, " "), (32, " "), (34, " "), (36, " "), (41, " "), (43, " "), (45, " "), (47, " "), (49, " "), (54, " "), (56, " ")]
+"   – 模型 Key        这个账号不需要                         " Hidden by multi-width symbols: [(6, " "), (8, " "), (22, " "), (24, " "), (26, " "), (28, " "), (30, " "), (32, " "), (34, " ")]
+"   ✓ 远程控制                                               " Hidden by multi-width symbols: [(6, " "), (8, " "), (10, " "), (12, " ")]
+"   ✓ 配对            Zhang San's MacBook Pro (16-inch, 202… " Hidden by multi-width symbols: [(6, " "), (8, " ")]
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+"                                                            "
+" Ctrl-C 退出                                                " Hidden by multi-width symbols: [(9, " "), (11, " ")]

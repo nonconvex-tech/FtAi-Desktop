@@ -1,0 +1,429 @@
+/* FtAi Visualize 沙箱容器样式：严格对齐 docs/specs/UI-STYLE-GUIDE.md 明暗色阶与零 hover 颜色过渡规范 */
+:root {
+  color-scheme: light;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+
+  /* 浅色表面：内联画布底透明贴合对话流，卡片采用纯净白阶梯 */
+  --bg-page: transparent;
+  --bg-export: #ffffff;
+  --surface-1: #ffffff;
+  --surface-2: #f7f7f8;
+  --surface-3: #eff0f2;
+
+  /* 文本与描边层级（浅色 #1a1c1f 碳灰基底） */
+  --text-primary: #1a1c1f;
+  --text-secondary: rgba(26, 28, 31, 0.70);
+  --text-tertiary: rgba(26, 28, 31, 0.50);
+  --border: rgba(26, 28, 31, 0.10);
+  --border-strong: rgba(26, 28, 31, 0.18);
+  --border-subtle: rgba(26, 28, 31, 0.06);
+  --scrim-hover: rgba(26, 28, 31, 0.05);
+  --scrim-active: rgba(26, 28, 31, 0.09);
+
+  /* 状态与主操作语义色 */
+  --primary: #0071e3;
+  --primary-soft: rgba(0, 113, 227, 0.11);
+  --primary-foreground: #ffffff;
+  --success: #0d8a5e;
+  --success-soft: rgba(13, 138, 94, 0.11);
+  --warning: #b45309;
+  --warning-soft: rgba(180, 83, 9, 0.11);
+  --danger: #dc2626;
+  --danger-soft: rgba(220, 38, 38, 0.11);
+  --info: #2563eb;
+  --info-soft: rgba(37, 99, 235, 0.11);
+
+  /* 流程图/架构图六色语义节点组（浅底柔和填充 + 高对比描边与文字） */
+  --node-blue-fill: #eef5ff;
+  --node-blue-stroke: #3b82f6;
+  --node-blue-text: #1e3a8a;
+  --node-teal-fill: #ecfdf5;
+  --node-teal-stroke: #10b981;
+  --node-teal-text: #065f46;
+  --node-purple-fill: #f5f3ff;
+  --node-purple-stroke: #8b5cf6;
+  --node-purple-text: #4c1d95;
+  --node-amber-fill: #fffbeb;
+  --node-amber-stroke: #f59e0b;
+  --node-amber-text: #78350f;
+  --node-coral-fill: #fef2f2;
+  --node-coral-stroke: #ef4444;
+  --node-coral-text: #7f1d1d;
+  --node-slate-fill: #f3f4f6;
+  --node-slate-stroke: #6b7280;
+  --node-slate-text: #1f2937;
+
+  /* 数据图表分类序列色 */
+  --chart-1: #2563eb;
+  --chart-2: #0d9488;
+  --chart-3: #d97706;
+  --chart-4: #7c3aed;
+  --chart-5: #e11d48;
+  --chart-6: #4f46e5;
+
+  /* 与宿主同名的兼容别名，避免模型混用标准命名时失效 */
+  --background: var(--surface-1);
+  --foreground: var(--text-primary);
+  --card: var(--surface-1);
+  --muted: var(--surface-2);
+  --muted-foreground: var(--text-secondary);
+  --destructive: var(--danger);
+
+  --toolbar-bg: rgba(255, 255, 255, 0.92);
+  --toolbar-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 2px 8px rgba(0, 0, 0, 0.08);
+  --tooltip-bg: #1a1c1f;
+  --tooltip-fg: #ffffff;
+  --scrollbar-thumb: rgba(26, 28, 31, 0.12);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* 暗色石墨黑阶梯：页底 #181818 -> 一级卡片 #212121 -> 二级 #282828 -> 三级 #303030 */
+  --bg-page: transparent;
+  --bg-export: #181818;
+  --surface-1: #212121;
+  --surface-2: #282828;
+  --surface-3: #303030;
+
+  --text-primary: #dfdfdf;
+  --text-secondary: rgba(223, 223, 223, 0.70);
+  --text-tertiary: rgba(223, 223, 223, 0.50);
+  --border: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-subtle: rgba(255, 255, 255, 0.06);
+  --scrim-hover: rgba(255, 255, 255, 0.06);
+  --scrim-active: rgba(255, 255, 255, 0.11);
+
+  --primary: #3b9eff;
+  --primary-soft: rgba(59, 158, 255, 0.16);
+  --primary-foreground: #ffffff;
+  --success: #34d399;
+  --success-soft: rgba(52, 211, 153, 0.15);
+  --warning: #fbbf24;
+  --warning-soft: rgba(251, 191, 36, 0.15);
+  --danger: #f87171;
+  --danger-soft: rgba(248, 113, 113, 0.15);
+  --info: #60a5fa;
+  --info-soft: rgba(96, 165, 250, 0.15);
+
+  /* 暗色节点组：深底通透低亮色相 + 明亮可读文字 */
+  --node-blue-fill: #17253b;
+  --node-blue-stroke: #60a5fa;
+  --node-blue-text: #dbeafe;
+  --node-teal-fill: #132c26;
+  --node-teal-stroke: #34d399;
+  --node-teal-text: #d1fae5;
+  --node-purple-fill: #241b38;
+  --node-purple-stroke: #a78bfa;
+  --node-purple-text: #ede9fe;
+  --node-amber-fill: #2f2412;
+  --node-amber-stroke: #fbbf24;
+  --node-amber-text: #fef3c7;
+  --node-coral-fill: #321a1d;
+  --node-coral-stroke: #f87171;
+  --node-coral-text: #fee2e2;
+  --node-slate-fill: #26282c;
+  --node-slate-stroke: #9ca3af;
+  --node-slate-text: #e5e7eb;
+
+  --chart-1: #60a5fa;
+  --chart-2: #2dd4bf;
+  --chart-3: #fbbf24;
+  --chart-4: #a78bfa;
+  --chart-5: #fb7185;
+  --chart-6: #818cf8;
+
+  --toolbar-bg: rgba(33, 33, 33, 0.94);
+  --toolbar-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 4px 12px rgba(0, 0, 0, 0.45);
+  --tooltip-bg: #303030;
+  --tooltip-fg: #f3f4f6;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.16);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+/* 与主应用滚动条风格对齐：静止隐藏，仅在超出内联高度上限或全屏且指针进入时显出细 thumb。 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+*:hover {
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 内联模式下画布高度随内容自适应，默认禁止根文档因亚像素或帧间高度差产生 1px 误滚；仅当定稿后超出宿主内联上限时才开启纵向滚动。
+   不能设 overscroll-behavior: none，否则 Chromium 会阻断内联 iframe 向宿主聊天滚动容器的原生滚轮链。 */
+html[data-display-mode="inline"],
+html[data-display-mode="inline"] body {
+  overflow-x: hidden;
+  overflow-y: hidden;
+}
+
+html[data-display-mode="inline"][data-clamped="true"] {
+  overflow-y: auto;
+}
+
+html[data-display-mode="fullscreen"] {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg-export);
+}
+
+html[data-display-mode="fullscreen"] body {
+  min-height: 100%;
+  background: var(--bg-export);
+}
+
+/* 建立独立 BFC 收住模型根节点上下外边距，避免外边距折叠逃逸导致实测高度偏小而裁切或误滚。 */
+#vis-shell {
+  position: relative;
+  display: flow-root;
+  width: 100%;
+  min-height: 72px;
+}
+
+html[data-display-mode="fullscreen"] #vis-shell {
+  min-height: 100%;
+  padding: 48px 24px 32px;
+}
+
+#vis-stage {
+  display: flow-root;
+  width: 100%;
+}
+
+#vis-stage > svg {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+/* 流式渐进插入的 SVG 节点柔和显现（非指针 hover 动画） */
+@keyframes ftai-vis-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.ftai-vis-enter {
+  animation: ftai-vis-fade-in 180ms ease-out both;
+}
+
+/* 默认基础表单控件样式：模型生成的交互控件无需重复手写重置也能贴合 FtAi 质感 */
+#vis-stage button,
+#vis-stage input,
+#vis-stage select,
+#vis-stage textarea {
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+#vis-stage button:not([class]) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+#vis-stage button:not([class]):hover {
+  background: var(--scrim-hover);
+}
+
+#vis-stage button:not([class]):active {
+  background: var(--scrim-active);
+}
+
+#vis-stage input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not([class]),
+#vis-stage select:not([class]),
+#vis-stage textarea:not([class]) {
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-1);
+  color: var(--text-primary);
+}
+
+#vis-stage code,
+#vis-stage pre {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* 流式加载骨架屏 */
+#vis-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 96px;
+  padding: 16px 18px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+#vis-loading[hidden] {
+  display: none;
+}
+
+@keyframes ftai-vis-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+.vis-loading-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--primary);
+  flex-shrink: 0;
+  animation: ftai-vis-pulse 1.2s ease-in-out infinite;
+}
+
+/* 视口右上角悬浮操作栏（内联态悬停即时显现、侧栏全屏常驻）：脱离文档流，不撑高画布触发误滚，也不随超长画布滚出底端。 */
+#vis-toolbar {
+  position: fixed;
+  top: 8px;
+  right: 8px;
+  display: none;
+  align-items: center;
+  gap: 2px;
+  width: fit-content;
+  margin: 0;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background: var(--toolbar-bg);
+  box-shadow: var(--toolbar-shadow);
+  backdrop-filter: blur(8px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 50;
+}
+
+html[data-settled="true"] #vis-toolbar {
+  display: flex;
+}
+
+html[data-display-mode="fullscreen"][data-settled="true"] #vis-toolbar {
+  top: 10px;
+  right: 16px;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+html[data-settled="true"]:hover #vis-toolbar,
+html[data-settled="true"] #vis-shell:hover #vis-toolbar,
+html[data-settled="true"] #vis-toolbar:hover,
+html[data-settled="true"] #vis-toolbar:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.vis-tool-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.vis-tool-btn[hidden] {
+  display: none;
+}
+
+.vis-tool-btn:hover {
+  background: var(--scrim-hover);
+  color: var(--text-primary);
+}
+
+.vis-tool-btn:active {
+  background: var(--scrim-active);
+}
+
+.vis-tool-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.vis-tool-btn[data-copied="true"] {
+  color: var(--success);
+}
+
+.vis-tool-btn:not([data-copied="true"]) .icon-check,
+.vis-tool-btn[data-copied="true"] .icon-default,
+#btn-fullscreen[data-mode="fullscreen"] .icon-expand,
+#btn-fullscreen:not([data-mode="fullscreen"]) .icon-collapse {
+  display: none;
+}
+
+.vis-tool-btn svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.vis-tool-btn::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  white-space: nowrap;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-fg);
+  font-size: 11px;
+  line-height: 1.25;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.vis-tool-btn:hover::after,
+.vis-tool-btn:focus-visible::after {
+  opacity: 1;
+}

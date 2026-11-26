@@ -1,0 +1,9 @@
+{
+  // 只有插件后端：remote 命名空间由宿主挂载，没有界面一半
+  "extends": "../../plugin-sdk/tsconfig.host.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src"]
+}

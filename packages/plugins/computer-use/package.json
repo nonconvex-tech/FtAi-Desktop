@@ -1,0 +1,48 @@
+{
+  "name": "@ftai/plugin-computer-use",
+  "description": "电脑操控：只有界面一半（设置页——系统权限与始终允许的应用），后端是 Rust 宿主的核心插件 ftai-plugin-computer-use（apps/rust-host/plugins/computer-use，remote 命名空间 ftaiComputerUse），两半随「功能与插件」页这一行的开关一起启停",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./locale/*": "./locale/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale"
+  ],
+  "ftai": {
+    "contract": "^2.3.0",
+    "client": {
+      "entry": "./lib/client.js",
+      "external": [
+        "@ftai/client-app",
+        "@ftai/client-react"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.client.json && vite build",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@ftai/plugin-sdk": "workspace:*",
+    "@ftai/plugin-sdk-internal": "workspace:*",
+    "@types/node": "^24.9.0",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "@tabler/icons-react": "3.46.0",
+    "cordis": "4.0.0-rc.12",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.6",
+    "vitest": "^4.1.10"
+  },
+  "peerDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

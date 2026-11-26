@@ -1,0 +1,12 @@
+# 小程序与调用方（Rust 宿主插件、自测客户端）共用的协议：方法、参数、结果、错误码与文字渲染。
+# 两侧都引用这一个 crate，线上格式只在这里定义一次。只依赖 serde。
+[package]
+name = "cu-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

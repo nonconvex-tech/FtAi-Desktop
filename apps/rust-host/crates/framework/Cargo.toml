@@ -1,0 +1,15 @@
+# 插件框架：作用域、effect 随撤销释放、服务与依赖等待、有序的事件与瀑布、插件的启用与停用。
+[package]
+name = "ftai-framework"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true

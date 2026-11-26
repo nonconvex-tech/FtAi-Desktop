@@ -1,0 +1,897 @@
+/**
+ * 行情接口的解析与加载。请求经宿主的行情插件（`@ftai/plugin-market`，remote 命名空间 `ftaiMarket`）发出：宿主拼路径、
+ * 归类失败、原样给回 JSON；这里按信任边界逐字段校验，数值转成 Decimal。
+ * remote 与日志由调用方经 {@link createMarketData} 交进来（应用与插件各自持有自己的 remote 绑定与日志）。
+ * @module @ftai/market-data/load
+ */
+import type { RemoteResult, RemoteNamespaceMap } from '@ftai/plugin-sdk/remote'
+import type {} from '@ftai/plugin-market/remote'
+// 错误码与 details 的类型：行情插件后端在 @ftai/plugin-market/types 登记的（扩充 @ftai/plugin-sdk/host 的表），界面一侧的同名表沿用它
+import type { CandlestickInterval, JsonValue, SecurityListKind } from '@ftai/plugin-market/types'
+import Decimal from 'decimal.js'
+import {
+  AFTERNOON_CLOSE_MINUTES,
+  AFTERNOON_OPEN_MINUTES,
+  MORNING_CLOSE_MINUTES,
+  MORNING_OPEN_MINUTES,
+  STOCK_SHARES_PER_LOT,
+  STOCK_TRADING_STATUSES,
+  isQuoteNumeric,
+  type DividendRecord,
+  type FinancialReport,
+  type OrderLevel,
+  type RelatedSecurity,
+  type SecurityInfo,
+  type SecurityStatus,
+  type StockDescription,
+  type StockDetail,
+  type StockCandlestick,
+  type StockInstrumentType,
+  type StockInterval,
+  type StockIntradayPoint,
+  type StockMarketStatus,
+  type StockQuote,
+  type StockSeries,
+  type StockCandleAdjust,
+  type StockSeriesLoadOptions,
+  type StockTradingStatus,
+} from './model.ts'
+
+export type FtaiMarketRemote = RemoteNamespaceMap['ftaiMarket']
+
+/** 请求失败时写日志的去处；只写请求说明、状态码与错误类型，不含响应体。 */
+export interface MarketDataLogger {
+  warn(message: string, details: Record<string, unknown>): void
+  debug(message: string, details: Record<string, unknown>): void
+}
+
+export interface MarketDataSource {
+  /** 宿主行情插件的 remote；命名空间还没挂上时等它挂上。 */
+  remote(signal?: AbortSignal): Promise<FtaiMarketRemote>
+  logger: MarketDataLogger
+}
+
+export class StockMarketError extends Error {
+  readonly status: number | undefined
+
+  constructor(message: string, status?: number) {
+    super(message)
+    this.name = 'StockMarketError'
+    this.status = status
+  }
+}
+
+const CANDLE_LIMIT = 60
+/** 上游 K 线接口单次至多返回的根数（`limit` 再大也只回这么多），也是翻页的页长。 */
+export const CANDLE_PAGE_LIMIT = 500
+/** 瞬时失败后隔多久重试一次。 */
+const RETRY_DELAY_MS = 500
+/** 网关过载、上游抖动这类状态码隔一会儿再试多半就好；404、400 等重试也没用。 */
+const TRANSIENT_STATUSES = new Set([429, 502, 503, 504])
+
+/** 宿主给回的失败是否值得重试：连不上（含超时）或网关类状态码。 */
+function isTransientFailure(result: RemoteResult<JsonValue>): boolean {
+  if (result.ok) return false
+  const { error } = result
+  if (error.code === 'ftai-market/unreachable') return true
+  return error.code === 'ftai-market/rejected' && TRANSIENT_STATUSES.has(error.details.status)
+}
+
+/** 等一段时间；取消时立刻以取消原因拒绝。 */
+function delay(ms: number, signal: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+const CANDLE_INTERVALS: Record<Exclude<StockInterval, 'intraday'>, CandlestickInterval> = {
+  '1m': 'Minute',
+  '5m': 'Minute5',
+  '15m': 'Minute5',
+  '30m': 'Minute5',
+  '60m': 'Minute5',
+  '90m': 'Minute5',
+  '2h': 'Minute5',
+  '1d': 'Day',
+  '1w': 'Week',
+  '1mo': 'Month',
+}
+
+/** 分钟级周期（1 分–2 小时）：请求的是分钟或 5 分钟 K，同一交易日有多根 K 线。 */
+export function isMinuteInterval(interval: StockInterval): boolean {
+  return interval !== 'intraday' && CANDLE_INTERVALS[interval].startsWith('Minute')
+}
+const CANDLE_AGGREGATE_COUNTS: Partial<Record<StockInterval, number>> = {
+  '15m': 3,
+  '30m': 6,
+  '60m': 12,
+  '90m': 18,
+  '2h': 24,
+}
+const SHANGHAI_CLOCK_FORMATTER = new Intl.DateTimeFormat('en-US-u-ca-gregory-nu-latn', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  weekday: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+})
+const CHINA_MARKET_WEEKDAYS = new Set(['Mon', 'Tue', 'Wed', 'Thu', 'Fri'])
+const INSTRUMENT_TYPES: readonly StockInstrumentType[] = ['stock', 'index']
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isStockInstrumentType(value: unknown): value is StockInstrumentType {
+  return typeof value === 'string' && INSTRUMENT_TYPES.includes(value as StockInstrumentType)
+}
+
+function requiredString(record: Record<string, unknown>, key: string): string {
+  const value = record[key]
+  if (typeof value !== 'string') throw new StockMarketError(`Invalid market field: ${key}`)
+  return value
+}
+
+function requiredDecimal(record: Record<string, unknown>, key: string): Decimal {
+  const value = record[key]
+  if (typeof value !== 'string' && typeof value !== 'number') {
+    throw new StockMarketError(`Invalid market decimal field: ${key}`)
+  }
+  try {
+    const decimal = new Decimal(String(value))
+    if (!decimal.isFinite()) throw new Error('not finite')
+    return decimal
+  } catch {
+    throw new StockMarketError(`Invalid market decimal field: ${key}`)
+  }
+}
+
+function nullableDecimal(record: Record<string, unknown>, key: string): Decimal | null {
+  if (record[key] === null) return null
+  return requiredDecimal(record, key)
+}
+
+function requiredMillis(record: Record<string, unknown>, key: string): number {
+  const value = record[key]
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) {
+    throw new StockMarketError(`Invalid market timestamp field: ${key}`)
+  }
+  return value
+}
+
+function requiredNanosAsMillis(record: Record<string, unknown>, key: string): number {
+  const millis = requiredDecimal(record, key).div(1_000_000).floor().toNumber()
+  if (!Number.isSafeInteger(millis)) {
+    throw new StockMarketError(`Invalid market timestamp field: ${key}`)
+  }
+  return millis
+}
+
+function shanghaiClock(timestampMillis: number) {
+  const parts = Object.fromEntries(
+    SHANGHAI_CLOCK_FORMATTER
+      .formatToParts(timestampMillis)
+      .filter((part) => part.type !== 'literal')
+      .map((part) => [part.type, part.value]),
+  )
+  const hour = Number(parts.hour)
+  const minute = Number(parts.minute)
+  return {
+    dateKey: `${parts.year}-${parts.month}-${parts.day}`,
+    weekday: parts.weekday,
+    minutes: hour * 60 + minute,
+  }
+}
+
+/**
+ * 按中国股票市场常规交易时段计算状态。交易时段内还要求行情属于上海当天，
+ * 这样周末、节假日或停更数据不会因本地时间落在盘中而误显示“交易中”。
+ */
+export function resolveChinaMarketStatus(
+  updatedAtMillis: number,
+  nowMillis = Date.now(),
+): StockMarketStatus {
+  const now = shanghaiClock(nowMillis)
+  if (!CHINA_MARKET_WEEKDAYS.has(now.weekday ?? '')) return 'closed'
+  if (now.minutes < MORNING_OPEN_MINUTES) return 'preOpen'
+
+  const quote = shanghaiClock(updatedAtMillis)
+  if (quote.dateKey !== now.dateKey) return 'closed'
+  if (now.minutes < MORNING_CLOSE_MINUTES) return 'trading'
+  if (now.minutes < AFTERNOON_OPEN_MINUTES) return 'lunchBreak'
+  if (now.minutes < AFTERNOON_CLOSE_MINUTES) return 'trading'
+  return 'closed'
+}
+
+function parseStockQuote(value: unknown): StockQuote {
+  if (!isRecord(value)) throw new StockMarketError('Invalid market quote response')
+  const instrumentType = value.type
+  if (!isStockInstrumentType(instrumentType)) {
+    throw new StockMarketError('Invalid market field: type')
+  }
+  return {
+    instrumentType,
+    updatedAtMillis: requiredNanosAsMillis(value, 'ts_nanos'),
+    symbol: requiredString(value, 'symbol'),
+    name: requiredString(value, 'symbol_name'),
+    price: nullableDecimal(value, 'close'),
+    change: requiredDecimal(value, 'change'),
+    changePercent: requiredDecimal(value, 'change_rate').mul(100),
+    previousClose: nullableDecimal(value, 'prev_close'),
+    open: nullableDecimal(value, 'open'),
+    high: nullableDecimal(value, 'high'),
+    low: nullableDecimal(value, 'low'),
+    volume: requiredDecimal(value, 'volume'),
+    turnover: requiredDecimal(value, 'turnover'),
+  }
+}
+
+const SECURITY_NUMERIC_FIELDS = [
+  'close', 'change', 'change_rate', 'prev_close', 'open', 'high', 'low', 'limit_up', 'limit_down',
+  'avg', 'volume', 'turnover', 'turnover_rate', 'amplitude', 'bid_ask_ratio', 'change_rate_day5',
+  'change_rate_day10', 'change_rate_day20', 'change_rate_day60', 'change_rate_ytd', 'bvps', 'eps_ttm',
+  'pe_ttm', 'pb', 'ps_ttm', 'roe_ttm', 'market_cap', 'float_a_market_cap', 'shares', 'float_a_shares',
+] as const
+
+/** 详情接口保留服务端字段名，数值统一转换为 Decimal，避免渲染层丢失精度。 */
+export function parseSecurityInfo(value: unknown): SecurityInfo {
+  if (!isRecord(value)) throw new StockMarketError('Invalid security info response')
+  // 详情接口覆盖 ETF、转债等各类标的，类型只要是非空字符串即可；报价接口仍按 StockInstrumentType 校验类型是否与请求一致。
+  const type = requiredString(value, 'type')
+  const tsNanos = requiredDecimal(value, 'ts_nanos').toString()
+  return {
+    type,
+    symbol: requiredString(value, 'symbol'),
+    symbol_id: requiredString(value, 'symbol_id'),
+    symbol_name: requiredString(value, 'symbol_name'),
+    board: value.board === null ? null : requiredString(value, 'board'),
+    ts_nanos: tsNanos,
+    updatedAtMillis: requiredNanosAsMillis(value, 'ts_nanos'),
+    ...Object.fromEntries(
+      SECURITY_NUMERIC_FIELDS.map((key) => [key, nullableDecimal(value, key)]),
+    ) as Pick<SecurityInfo, (typeof SECURITY_NUMERIC_FIELDS)[number]>,
+    introduction: value.introduction === null ? null : requiredString(value, 'introduction'),
+  }
+}
+
+/** 界面显示的盘口档数；委差按这几档算，与显示的档位同口径。 */
+const ORDER_BOOK_LEVELS = 5
+
+/** FTShare 的可选字段：整块或单个字段缺失、为 null 都按没有值处理。 */
+function optionalRecord(record: Record<string, unknown>, key: string): Record<string, unknown> {
+  const value = record[key]
+  return isRecord(value) ? value : {}
+}
+
+function optionalDecimal(record: Record<string, unknown>, key: string): Decimal | null {
+  return record[key] === undefined ? null : nullableDecimal(record, key)
+}
+
+function parseOrderLevels(value: unknown): OrderLevel[] {
+  if (!Array.isArray(value)) return []
+  return value.map((level) => {
+    if (!isRecord(level)) throw new StockMarketError('Invalid market field: order level')
+    return { price: optionalDecimal(level, 'price'), volume: optionalDecimal(level, 'volume') }
+  })
+}
+
+function sumVolume(levels: readonly OrderLevel[]): Decimal {
+  return levels.slice(0, ORDER_BOOK_LEVELS).reduce((sum, level) => sum.plus(level.volume ?? 0), new Decimal(0))
+}
+
+/** FTShare 股票实时详情：量比在 `top`、估值在 `more`、盘口在 `bottom.order_book`。 */
+export function parseStockDetail(value: unknown): StockDetail {
+  if (!isRecord(value)) throw new StockMarketError('Invalid stock detail response')
+  const top = optionalRecord(value, 'top')
+  const more = optionalRecord(value, 'more')
+  const book = optionalRecord(optionalRecord(value, 'bottom'), 'order_book')
+  const bids = parseOrderLevels(book.bids)
+  const asks = parseOrderLevels(book.asks)
+  return {
+    bids,
+    asks,
+    orderDiff: bids.length + asks.length > 0 ? sumVolume(bids).minus(sumVolume(asks)) : null,
+    volumeRatio: optionalDecimal(top, 'volume_ratio'),
+    dividendYieldTtm: optionalDecimal(more, 'dividend_yield_ttm'),
+    peStatic: optionalDecimal(more, 'pe_static'),
+    peDynamic: optionalDecimal(more, 'pe_dynamic'),
+  }
+}
+
+const SECURITY_STATUSES: Readonly<Record<string, SecurityStatus | null>> = { normal: null, suspended: 'suspended', delisted: 'delisted' }
+
+function sectorName(value: unknown): string | null {
+  return isRecord(value) && typeof value.name_zh === 'string' && value.name_zh.length > 0 ? value.name_zh : null
+}
+
+/** FTShare 的日历日期是 `YYYYMMDD` 整数；形状不对时按没有值处理。 */
+function isoDate(value: unknown): string | null {
+  const digits = typeof value === 'number' ? String(value) : ''
+  return /^\d{8}$/.test(digits) ? `${digits.slice(0, 4)}-${digits.slice(4, 6)}-${digits.slice(6)}` : null
+}
+
+/** FTShare 股票基础信息；不认识的状态值是协议变了，报错而不是当成正常交易。 */
+export function parseStockDescription(value: unknown): StockDescription {
+  if (!isRecord(value)) throw new StockMarketError('Invalid stock description response')
+  const status = SECURITY_STATUSES[requiredString(value, 'status')]
+  if (status === undefined) throw new StockMarketError('Invalid market field: status')
+  const sectors = optionalRecord(value, 'sectors')
+  return {
+    status,
+    industry: sectorName(sectors.industry),
+    listingDate: isoDate(value.listing_date),
+  }
+}
+
+function parseIntradayPoint(value: unknown): StockIntradayPoint {
+  if (!isRecord(value)) throw new StockMarketError('Invalid intraday response item')
+  return {
+    timeMillis: requiredMillis(value, 'ts_millis'),
+    price: requiredDecimal(value, 'price'),
+    turnover: requiredDecimal(value, 'turnover'),
+    volume: requiredDecimal(value, 'volume').div(STOCK_SHARES_PER_LOT),
+  }
+}
+
+function parseCandlestick(value: unknown): StockCandlestick {
+  if (!isRecord(value)) throw new StockMarketError('Invalid candlestick response item')
+  return {
+    openTimeMillis: requiredMillis(value, 'ts_millis_open'),
+    closeTimeMillis: requiredMillis(value, 'ts_millis'),
+    open: requiredDecimal(value, 'open'),
+    high: requiredDecimal(value, 'high'),
+    low: requiredDecimal(value, 'low'),
+    close: requiredDecimal(value, 'close'),
+    turnover: requiredDecimal(value, 'turnover'),
+    volume: requiredDecimal(value, 'volume').div(STOCK_SHARES_PER_LOT),
+  }
+}
+
+function parseArray(value: unknown, label: string): unknown[] {
+  if (!Array.isArray(value)) throw new StockMarketError(`Invalid ${label} response`)
+  return value
+}
+
+function sortAndDedupe<T>(values: T[], time: (value: T) => number): T[] {
+  const sorted = [...values].sort((left, right) => time(left) - time(right))
+  const result: T[] = []
+  for (const value of sorted) {
+    const previous = result[result.length - 1]
+    if (previous && time(previous) === time(value)) result[result.length - 1] = value
+    else result.push(value)
+  }
+  return result
+}
+
+/**
+ * 服务端只有 1/5 分钟 K；更长周期用交易时段槽位聚合，避免午休被算进同一根 K 线。
+ * 翻页时要对合并后的全部 5 分钟 K 整体重新聚合：分页边界可能落在一根聚合 K 线中间，分页各自聚合会把它切成两段。
+ */
+export function aggregateMinute5Candles(
+  candles: readonly StockCandlestick[],
+  interval: Exclude<StockInterval, 'intraday'>,
+): StockCandlestick[] {
+  const groupCount = CANDLE_AGGREGATE_COUNTS[interval]
+  if (!groupCount) return [...candles]
+  const groups = new Map<string, StockCandlestick[]>()
+  for (const candle of candles) {
+    const clock = shanghaiClock(candle.openTimeMillis)
+    const slot = clock.minutes - MORNING_OPEN_MINUTES
+      - (clock.minutes >= AFTERNOON_OPEN_MINUTES ? AFTERNOON_OPEN_MINUTES - MORNING_CLOSE_MINUTES : 0)
+    const key = `${clock.dateKey}:${Math.floor(slot / (groupCount * 5))}`
+    const group = groups.get(key)
+    if (group) group.push(candle)
+    else groups.set(key, [candle])
+  }
+  return [...groups.values()].map((group) => ({
+    openTimeMillis: group[0]!.openTimeMillis,
+    closeTimeMillis: group[group.length - 1]!.closeTimeMillis,
+    open: group[0]!.open,
+    high: group.reduce((value, candle) => Decimal.max(value, candle.high), group[0]!.high),
+    low: group.reduce((value, candle) => Decimal.min(value, candle.low), group[0]!.low),
+    close: group[group.length - 1]!.close,
+    turnover: group.reduce((value, candle) => value.plus(candle.turnover), new Decimal(0)),
+    volume: group.reduce((value, candle) => value.plus(candle.volume), new Decimal(0)),
+  })).sort((left, right) => left.openTimeMillis - right.openTimeMillis)
+}
+
+/**
+ * 截取按时间升序的数据里最新 `days` 个上海交易日（停牌、节假日没有数据，自然跳过）。
+ * `complete` 表示数据里还有比保留的最早一日更早的日子：分页边界只会切开取回的最早一日，
+ * 有更早的日子说明保留的每一日都是整天，不必再往前翻。
+ */
+export function latestTradingDays<T>(
+  items: readonly T[],
+  days: number,
+  time: (item: T) => number,
+): { items: T[]; complete: boolean } {
+  const dateKeys = new Set<string>()
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const dateKey = shanghaiClock(time(items[index]!)).dateKey
+    if (!dateKeys.has(dateKey) && dateKeys.size === days) return { items: items.slice(index + 1), complete: true }
+    dateKeys.add(dateKey)
+  }
+  return { items: [...items], complete: false }
+}
+
+/** 合并两段同周期的原始 K 线：按开盘时刻排序去重，同一时刻以 `newer` 的为准（轮询拿到的最新一页覆盖旧尾部）。 */
+export function mergeCandlesticks(
+  older: readonly StockCandlestick[],
+  newer: readonly StockCandlestick[],
+): StockCandlestick[] {
+  return sortAndDedupe([...older, ...newer], (candle) => candle.openTimeMillis)
+}
+
+/**
+ * K 线的一页：上游周期的原始 K 线（15 分～2 小时是未聚合的 5 分钟 K），按开盘时刻升序。
+ * `ended` 为上游在这一页之前已没有数据（空页或不足一整页），之后不必再往前翻。
+ */
+export interface CandlestickPage {
+  candles: StockCandlestick[]
+  ended: boolean
+}
+
+/** 某一天的分时（不复权）与昨收；昨收取同一页里前一交易日最后一根 1 分钟 K 的收盘，页里没有时为 null。 */
+export interface DayIntraday {
+  points: StockIntradayPoint[]
+  previousClose: Decimal | null
+  /** 分时指标（MACD、RSI、KDJ）用的 1 分钟 K：当天加前一交易日的预热，与 loadIntradayIndicatorCandles 同形。 */
+  indicatorCandles: StockCandlestick[]
+}
+
+/**
+ * 分钟级周期里某个交易分钟落在当日第几根 K 线；日及以上周期返回 null。
+ * 分组与接口的 5 分钟 K、aggregateMinute5Candles 一致：每根覆盖 N 个交易分钟，9:30 集合竞价并入第一根。
+ */
+export function minuteCandleIndex(slot: number, interval: StockInterval): number | null {
+  if (interval === '1m') return slot
+  const minutes = interval === '5m' ? 5 : (CANDLE_AGGREGATE_COUNTS[interval] ?? 0) * 5
+  return minutes > 0 ? Math.max(0, Math.ceil(slot / minutes) - 1) : null
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === 'string'
+}
+
+function isFinancialReport(value: unknown): value is FinancialReport {
+  return isRecord(value)
+    && isNonEmptyString(value.reporting_period)
+    && ['revenue', 'net_profit', 'eps'].every((key) => value[key] !== undefined && isQuoteNumeric(value[key]))
+    && ['bvps', 'net_profit_margin', 'debt_to_asset_ratio'].every((key) => isQuoteNumeric(value[key]))
+}
+
+function isDividendRecord(value: unknown): value is DividendRecord {
+  return isRecord(value)
+    && isNonEmptyString(value.reporting_period)
+    && typeof value.description === 'string'
+    && isNullableString(value.ex_dividend_date)
+    && isNullableString(value.ann_url)
+}
+
+function isRelatedSecurity(value: unknown): value is RelatedSecurity {
+  return isRecord(value)
+    && isNonEmptyString(value.symbol)
+    && isNonEmptyString(value.symbol_id)
+    && isNullableString(value.name)
+    && isNullableString(value.close)
+    && (value.change_rate === null || (typeof value.change_rate === 'number' && Number.isFinite(value.change_rate)))
+}
+
+/** 报告期是 `YYYY-MM-DD`，字符串比较即时间序；服务端财报升序、分红降序，统一归一为降序。 */
+function byPeriodDesc<T extends { reporting_period: string }>(items: T[]): T[] {
+  return [...items].sort((left, right) => right.reporting_period.localeCompare(left.reporting_period))
+}
+
+/** 404 由上层转成空数据的那几类请求，失败日志只记 debug。 */
+function isNotFound(error: unknown): boolean {
+  return error instanceof StockMarketError && error.status === 404
+}
+
+/**
+ * 一组绑定到某个宿主连接的行情加载函数。
+ * @param source - 行情插件的 remote 与写失败日志的去处。
+ */
+function candleToIntradayPoint(candle: StockCandlestick): StockIntradayPoint {
+  return { timeMillis: candle.closeTimeMillis, price: candle.close, turnover: candle.turnover, volume: candle.volume }
+}
+
+export function createMarketData(source: MarketDataSource) {
+  /** 失败日志：请求说明（资源与代码）、状态码与错误类型，不含响应体。 */
+  function logFailure(params: {
+    request: string
+    status?: number
+    error?: string
+    detail?: string
+    level?: 'warn' | 'debug'
+  }): void {
+    const details = {
+      request: params.request,
+      ...(params.status === undefined ? {} : { status: params.status }),
+      ...(params.error === undefined ? {} : { error: params.error }),
+      ...(params.detail === undefined ? {} : { detail: params.detail }),
+    }
+    if (params.level === 'debug') source.logger.debug('request failed', details)
+    else source.logger.warn('request failed', details)
+  }
+
+  /**
+   * 经宿主请求一个行情接口并解析，瞬时失败重试一次，把失败换成 StockMarketError（带状态码，404 由上层转成空数据）并记日志；
+   * 主动取消原样抛出、不记。
+   * @param request - 写进日志的请求说明（资源与代码）。
+   */
+  async function requestJson<T>(
+    request: string,
+    call: (remote: FtaiMarketRemote) => Promise<RemoteResult<JsonValue>>,
+    signal: AbortSignal | undefined,
+    parse: (value: unknown) => T,
+  ): Promise<T> {
+    async function attempt(): Promise<RemoteResult<JsonValue>> {
+      try {
+        // 将取消信号交给命名空间等待；忽略取消的绑定晚回来后，不能补发旧请求。
+        signal?.throwIfAborted()
+        const remote = await source.remote(signal)
+        signal?.throwIfAborted()
+        return await call(remote)
+      } catch (error) {
+        // 切换标的或页面时的主动取消是正常控制流，不应污染反馈日志。
+        if (signal?.aborted) throw error
+        logFailure({ request, error: 'remote_failed', detail: error instanceof Error ? error.message : String(error) })
+        throw error
+      }
+    }
+
+    let result = await attempt()
+    // 瞬时失败自动重试一次：列表小图一次发很多请求，偶发一个失败就要用户手动点重试。只记最后一次的失败。
+    if (isTransientFailure(result) && !signal?.aborted) {
+      await delay(RETRY_DELAY_MS, signal)
+      result = await attempt()
+    }
+
+    if (!result.ok) {
+      if (signal?.aborted) throw signal.reason
+      const { error } = result
+      if (error.code === 'ftai-market/rejected') {
+        const { status } = error.details
+        // 分时/K 线的 404 会在上层转成空数据，保留 debug 线索但避免制造错误噪音。
+        logFailure({ request, status, level: status === 404 ? 'debug' : 'warn' })
+        throw new StockMarketError(`Market request failed with HTTP ${status}`, status)
+      }
+      logFailure({ request, error: error.code, detail: error.message })
+      throw new StockMarketError(`Market request failed: ${error.code}`)
+    }
+
+    try {
+      return parse(result.value)
+    } catch (error) {
+      logFailure({
+        request,
+        error: 'invalid_schema',
+        detail: error instanceof Error ? error.message : 'response validation failed',
+      })
+      throw error
+    }
+  }
+
+  async function requestCandlesticks(
+    symbol: string,
+    interval: CandlestickInterval,
+    limit: number,
+    signal?: AbortSignal,
+    adjust: StockCandleAdjust = 'Forward',
+    range: Pick<StockSeriesLoadOptions, 'sinceTsMillis' | 'untilTsMillis'> = {},
+  ): Promise<StockCandlestick[] | null> {
+    const query = {
+      interval,
+      limit,
+      adjust,
+      ...(range.sinceTsMillis === undefined ? {} : { sinceTsMillis: range.sinceTsMillis }),
+      ...(range.untilTsMillis === undefined ? {} : { untilTsMillis: range.untilTsMillis }),
+    }
+    return requestJson(`candlesticks ${symbol}`, (remote) => remote.candlesticks(symbol, query, signal), signal, (value) => {
+      if (value === null) return null
+      const candles = parseArray(value, 'candlestick').map(parseCandlestick)
+      return sortAndDedupe(candles, (candle) => candle.openTimeMillis)
+    })
+  }
+
+  /** 财报与分红裸代码会 404、未覆盖标的返回 null，二者都视为“暂无数据”，与分时 / K 线一致。 */
+  async function requestSecurityList<T>(
+    symbol: string,
+    list: SecurityListKind,
+    isItem: (value: unknown) => value is T,
+    signal?: AbortSignal,
+  ): Promise<T[]> {
+    try {
+      return await requestJson(`${list} ${symbol}`, (remote) => remote.securityList(symbol, list, signal), signal, (value) => {
+        if (value === null) return []
+        const items = parseArray(value, list)
+        if (!items.every(isItem)) throw new StockMarketError(`Invalid ${list} response item`)
+        return items
+      })
+    } catch (error) {
+      if (isNotFound(error)) return []
+      throw error
+    }
+  }
+
+  /** 报价；标的不存在（200 + null）或服务端类型与请求的不一致时为 null。 */
+  async function loadStockQuote(
+    params: { symbol: string; instrumentType: StockInstrumentType },
+    signal?: AbortSignal,
+  ): Promise<StockQuote | null> {
+    return requestJson(`info ${params.symbol}`, (remote) => remote.security(params.symbol, signal), signal, (value) => {
+      if (value === null) return null
+      const quote = parseStockQuote(value)
+      // 同一代码空间可能包含不同标的类型，必须以服务端类型为准，避免展示错误资产。
+      return quote.instrumentType === params.instrumentType ? quote : null
+    })
+  }
+
+  async function loadStockSeries(
+    symbol: string,
+    interval: StockInterval,
+    signal?: AbortSignal,
+    options: StockSeriesLoadOptions = {},
+  ): Promise<StockSeries | null> {
+    try {
+      if (interval === 'intraday') {
+        return await requestJson(`intraday ${symbol}`, (remote) => remote.intraday(symbol, signal), signal, (value) => {
+          if (value === null) return null
+          const points = parseArray(value, 'intraday').map(parseIntradayPoint)
+          return { kind: 'intraday', points: sortAndDedupe(points, (point) => point.timeMillis) }
+        })
+      }
+
+      const groupCount = CANDLE_AGGREGATE_COUNTS[interval] ?? 1
+      const candles = await requestCandlesticks(
+        symbol,
+        CANDLE_INTERVALS[interval],
+        (options.limit ?? CANDLE_LIMIT) * groupCount,
+        signal,
+        options.adjust,
+        options,
+      )
+      return candles === null
+        ? null
+        : { kind: 'candlesticks', candles: aggregateMinute5Candles(candles, interval) }
+    } catch (error) {
+      if (isNotFound(error)) {
+        return interval === 'intraday'
+          ? { kind: 'intraday', points: [] }
+          : { kind: 'candlesticks', candles: [] }
+      }
+      throw error
+    }
+  }
+
+  /**
+   * 按游标往前取一页原始 K 线：`untilTsMillis` 返回该时刻之前最近的一整页，缺省为最新一页。
+   * 上游的 `since_ts_millis` 返回的也是最新 N 根、不能往后数，所以只能从新往旧翻；调用方传「已加载最早一根的开盘时刻 − 1」。
+   * 不聚合：15 分～2 小时由调用方把合并后的全部 5 分钟 K 交给 {@link aggregateMinute5Candles}。
+   */
+  async function loadCandlestickPage(
+    symbol: string,
+    interval: Exclude<StockInterval, 'intraday'>,
+    options: Pick<StockSeriesLoadOptions, 'adjust' | 'untilTsMillis'> = {},
+    signal?: AbortSignal,
+  ): Promise<CandlestickPage> {
+    try {
+      const candles = await requestCandlesticks(
+        symbol,
+        CANDLE_INTERVALS[interval],
+        CANDLE_PAGE_LIMIT,
+        signal,
+        options.adjust,
+        options.untilTsMillis === undefined ? {} : { untilTsMillis: options.untilTsMillis },
+      ) ?? []
+      return { candles, ended: candles.length < CANDLE_PAGE_LIMIT }
+    } catch (error) {
+      // 与 loadStockSeries 一致：404 视为没有数据，也就翻到头了。
+      if (isNotFound(error)) return { candles: [], ended: true }
+      throw error
+    }
+  }
+
+  /**
+   * 收齐最新 `days` 个交易日的原始 1 分钟或 5 分钟 K：上游单次至多返回一页（500 根，1 分钟 K 约 2 日），
+   * 不够就以已取到的最早一根为游标往前翻，直到最早一日完整或上游没有更早的数据（如 1 分钟 K 起点 2022-04-19）。
+   * 上游没有这个标的（首页 null 或 404）时返回 null；后面的页 404 视为翻到头。
+   * @param untilTsMillis - 截至这个时刻之前；缺省为最新。
+   */
+  async function loadTradingDayCandles(
+    symbol: string,
+    interval: 'Minute' | 'Minute5',
+    days: number,
+    adjust: 'None' | 'Forward',
+    signal?: AbortSignal,
+    untilTsMillis?: number,
+  ): Promise<StockCandlestick[] | null> {
+    let candles: StockCandlestick[] = []
+    let until = untilTsMillis
+    // 每页至少覆盖一个交易日，翻 days + 1 页一定够；上限只防上游返回异常数据时无限翻页。
+    for (let page = 0; page <= days; page += 1) {
+      let batch: StockCandlestick[] | null
+      try {
+        batch = await requestCandlesticks(
+          symbol, interval, CANDLE_PAGE_LIMIT, signal, adjust, until === undefined ? {} : { untilTsMillis: until },
+        )
+      } catch (error) {
+        if (!isNotFound(error)) throw error
+        batch = null
+      }
+      if (batch === null && page === 0) return null
+      candles = mergeCandlesticks(batch ?? [], candles)
+      const latest = latestTradingDays(candles, days, (candle) => candle.closeTimeMillis)
+      if (latest.complete || !batch || batch.length < CANDLE_PAGE_LIMIT) return latest.items
+      // 游标取最早一根的收盘时刻 − 1：上游无论按开盘还是收盘时刻截断，都不会漏掉它前面那根；重叠的一根由合并去重。
+      until = batch[0]!.closeTimeMillis - 1
+    }
+    return latestTradingDays(candles, days, (candle) => candle.closeTimeMillis).items
+  }
+
+  /** 多日分时复用 1 分钟 K（1–10 日），按收盘时刻转成分时点。 */
+  async function loadMultiDayIntradaySeries(
+    symbol: string,
+    days: number,
+    signal?: AbortSignal,
+  ): Promise<StockSeries | null> {
+    const dayCount = Math.max(1, Math.min(10, Math.floor(days)))
+    const candles = await loadTradingDayCandles(symbol, 'Minute', dayCount, 'Forward', signal)
+    return candles === null ? null : { kind: 'intraday', points: candles.map(candleToIntradayPoint) }
+  }
+
+  /**
+   * 某一个上海交易日的分时：以当天 15:01 为游标取之前最近的一页 1 分钟 K，只留当天的，按收盘时刻转成分时点。
+   * 上游的游标返回的是「该时刻之前最近 N 根」，非交易日或早于上游 1 分钟数据起点（2022-04-19）的日子会取回前面别的日子，
+   * 按日期过滤后为空，调用方据此显示无数据。A 股一天 241 根（含集合竞价），一页取满上游上限（500 根）正好再装下
+   * 前一交易日整天：它的最后一根收盘就是昨收，整天作为分时指标的预热（与当日分时的指标一致）。
+   * 不复权：均价线由成交额除以成交量算出，是当天的实际成交价，复权后的价格线与它对不上。
+   * @param timeMillis - 那一天里的任意时刻（如日 K 的收盘时刻）。
+   */
+  async function loadDayIntraday(symbol: string, timeMillis: number, signal?: AbortSignal): Promise<DayIntraday> {
+    const { dateKey } = shanghaiClock(timeMillis)
+    try {
+      const candles = await requestCandlesticks(
+        symbol,
+        'Minute',
+        CANDLE_PAGE_LIMIT,
+        signal,
+        'None',
+        { untilTsMillis: Date.parse(`${dateKey}T15:01:00+08:00`) },
+      ) ?? []
+      const day = candles.filter((candle) => shanghaiClock(candle.closeTimeMillis).dateKey === dateKey)
+      const before = day[0] ? candles.filter((candle) => candle.closeTimeMillis < day[0]!.closeTimeMillis) : []
+      const previous = before[before.length - 1]
+      const warmupDateKey = previous ? shanghaiClock(previous.closeTimeMillis).dateKey : null
+      return {
+        points: day.map((candle) => ({
+          timeMillis: candle.closeTimeMillis,
+          price: candle.close,
+          turnover: candle.turnover,
+          volume: candle.volume,
+        })),
+        previousClose: previous?.close ?? null,
+        indicatorCandles: day.length === 0 ? [] : [
+          ...before.filter((candle) => shanghaiClock(candle.closeTimeMillis).dateKey === warmupDateKey),
+          ...day,
+        ],
+      }
+    } catch (error) {
+      if (isNotFound(error)) return { points: [], previousClose: null, indicatorCandles: [] }
+      throw error
+    }
+  }
+
+  /**
+   * 量比基准：取最近 N 个交易日的 5 分钟 K（每日 48 根），以收盘时刻转成分时点。
+   * 10 日分时加 5 日基准共 15 日、720 根，超过单页上限，由 loadTradingDayCandles 翻页取满。
+   * 5 分钟 K 逐日求和与日 K 成交量一致。成交量不复权。
+   * @param untilTsMillis - 看历史某一天时给那天收盘之后的时刻，取的是截至那天的 N 个交易日；缺省为最新。
+   */
+  async function loadIntradayVolumeBase(
+    symbol: string,
+    days: number,
+    signal?: AbortSignal,
+    untilTsMillis?: number,
+  ): Promise<StockIntradayPoint[]> {
+    const candles = await loadTradingDayCandles(symbol, 'Minute5', days, 'None', signal, untilTsMillis)
+    return (candles ?? []).map(candleToIntradayPoint)
+  }
+
+  /** 分时指标使用完整分钟 K：展示的 N 日之外多取前一个交易日整天，作为 RSI/KDJ 的预热。 */
+  async function loadIntradayIndicatorCandles(
+    symbol: string,
+    days: number,
+    signal?: AbortSignal,
+  ): Promise<StockCandlestick[]> {
+    const dayCount = Math.max(1, Math.min(10, Math.floor(days)))
+    return await loadTradingDayCandles(symbol, 'Minute', dayCount + 1, 'None', signal) ?? []
+  }
+
+  /** 交易状态以服务端的交易日历为准（节假日只有它知道），取值表外的状态按响应不合法处理。 */
+  async function loadMarketStatus(signal?: AbortSignal): Promise<StockTradingStatus> {
+    return requestJson('market status', (remote) => remote.marketStatus(signal), signal, (value) => {
+      const status = isRecord(value) ? value.status : undefined
+      if (!STOCK_TRADING_STATUSES.includes(status as StockTradingStatus)) {
+        throw new StockMarketError('Invalid market status response')
+      }
+      return status as StockTradingStatus
+    })
+  }
+
+  async function loadSecurityInfo(symbol: string, signal?: AbortSignal): Promise<SecurityInfo | null> {
+    return requestJson(`info ${symbol}`, (remote) => remote.security(symbol, signal), signal, (value) => (
+      value === null ? null : parseSecurityInfo(value)
+    ))
+  }
+
+  /** FTShare 只覆盖 A 股股票：指数、ETF 等回 404，视为没有这份资料（返回 null），界面照常画出标签、数值为占位符。 */
+  async function requestStockResource<T>(
+    request: string,
+    call: (remote: FtaiMarketRemote) => Promise<RemoteResult<JsonValue>>,
+    signal: AbortSignal | undefined,
+    parse: (value: unknown) => T,
+  ): Promise<T | null> {
+    try {
+      return await requestJson(request, call, signal, parse)
+    } catch (error) {
+      if (isNotFound(error)) return null
+      throw error
+    }
+  }
+
+  /** 股票的实时详情：估值、量比、股息率与盘口。 */
+  async function loadStockDetail(symbol: string, signal?: AbortSignal): Promise<StockDetail | null> {
+    return requestStockResource(`stock detail ${symbol}`, (remote) => remote.stockDetail(symbol, signal), signal, parseStockDetail)
+  }
+
+  /** 股票的基础信息：交易状态、行业与上市日期。 */
+  async function loadStockDescription(symbol: string, signal?: AbortSignal): Promise<StockDescription | null> {
+    return requestStockResource(`stock description ${symbol}`, (remote) => remote.stockDescription(symbol, signal), signal, parseStockDescription)
+  }
+
+  async function loadFinancialReports(symbol: string, signal?: AbortSignal): Promise<FinancialReport[]> {
+    return byPeriodDesc(await requestSecurityList(symbol, 'financial-reports', isFinancialReport, signal))
+  }
+
+  async function loadDividends(symbol: string, signal?: AbortSignal): Promise<DividendRecord[]> {
+    return byPeriodDesc(await requestSecurityList(symbol, 'dividends', isDividendRecord, signal))
+  }
+
+  function loadRelatedSecurities(symbol: string, signal?: AbortSignal): Promise<RelatedSecurity[]> {
+    return requestSecurityList(symbol, 'related', isRelatedSecurity, signal)
+  }
+
+  return {
+    loadStockQuote,
+    loadStockSeries,
+    loadCandlestickPage,
+    loadMultiDayIntradaySeries,
+    loadDayIntraday,
+    loadIntradayVolumeBase,
+    loadIntradayIndicatorCandles,
+    loadMarketStatus,
+    loadSecurityInfo,
+    loadStockDetail,
+    loadStockDescription,
+    loadFinancialReports,
+    loadDividends,
+    loadRelatedSecurities,
+  }
+}
+
+export type MarketData = ReturnType<typeof createMarketData>

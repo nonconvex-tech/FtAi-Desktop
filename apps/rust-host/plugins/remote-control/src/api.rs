@@ -1,0 +1,203 @@
+//! ft-ai-server 上远程控制的 HTTP 接口（`/api/v1/desktop/remote/*`），照 0.12 的 api.ts：白名单、登记、小程序码。
+//! 请求经出网插件按设置页的代理发出；带登录令牌，不跟随跳转。
+//!
+//! 服务端没部署这些路由时，反代把请求落回前端页面（200 + HTML）；这里认出来当作失败，不把一整页 HTML 当 JSON 解析。
+
+use std::time::Duration;
+
+use ftai_plugin_ftai_account::types::FtaiConnection;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use serde_json::{Value, json};
+
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// `encodeURIComponent` 不编码的字符之外的都编码。
+const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
+
+/// 这台桌面端在服务端登记的信息（旧版 Rust 的 enroll 请求体）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopIdentity {
+    pub installation_id: String,
+    pub name: String,
+    pub os: String,
+    pub arch: String,
+    pub app_version: String,
+}
+
+/// 请求失败：HTTP 状态（没有拿到响应时为 None）与技术说明。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiError {
+    pub status: Option<u16>,
+    pub message: String,
+}
+
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+fn failed(status: Option<u16>, message: String) -> ApiError {
+    ApiError { status, message }
+}
+
+async fn request_json(
+    client: &reqwest::Client,
+    connection: &FtaiConnection,
+    method: reqwest::Method,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: Option<Value>,
+) -> Result<Value, ApiError> {
+    let mut request = client
+        .request(method.clone(), format!("{}{path}", connection.base_url))
+        .timeout(REQUEST_TIMEOUT)
+        .header("accept", "application/json");
+    for (name, value) in &connection.headers {
+        request = request.header(name, value);
+    }
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+    if let Some(body) = body {
+        request = request
+            .header("content-type", "application/json")
+            .body(body.to_string());
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|error| failed(None, format!("{method} {path} failed: {error}")))?;
+    let status = response.status();
+    let html = response
+        .headers()
+        .get("content-type")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("text/html"));
+    let text = response.text().await.map_err(|error| {
+        failed(
+            Some(status.as_u16()),
+            format!("{method} {path} failed: {error}"),
+        )
+    })?;
+    if html {
+        return Err(failed(
+            Some(status.as_u16()),
+            format!(
+                "{method} {path} returned an HTML page: the server has no remote control routes"
+            ),
+        ));
+    }
+    if !status.is_success() {
+        let excerpt: String = text.chars().take(200).collect();
+        return Err(failed(
+            Some(status.as_u16()),
+            format!("{method} {path}: HTTP {} {excerpt}", status.as_u16()),
+        ));
+    }
+    if text.is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|_| {
+        failed(
+            Some(status.as_u16()),
+            format!("{method} {path} did not return JSON"),
+        )
+    })
+}
+
+/// 登记这台桌面端，返回服务端给的 id。同一账号同一安装标识重复登记会更新名字与版本、id 不变，
+/// 所以手机里记着的桌面端不受影响。
+pub async fn enroll(
+    client: &reqwest::Client,
+    connection: &FtaiConnection,
+    identity: &DesktopIdentity,
+) -> Result<String, ApiError> {
+    let body = request_json(
+        client,
+        connection,
+        reqwest::Method::POST,
+        "/api/v1/desktop/remote/servers/enroll",
+        &[
+            ("x-ftai-installation-id", &identity.installation_id),
+            ("x-ftai-account-id", &connection.user_id),
+        ],
+        Some(json!({
+            "name": identity.name,
+            "os": identity.os,
+            "arch": identity.arch,
+            "app_server_version": identity.app_version,
+            "installation_id": identity.installation_id,
+        })),
+    )
+    .await?;
+    match body["server_id"].as_str() {
+        Some(server_id) if !server_id.is_empty() => Ok(server_id.to_owned()),
+        _ => Err(failed(None, "enroll response has no server_id".into())),
+    }
+}
+
+/// 当前账号登记的全部被控端：`server_id`、`name`、`os`、`arch`、`installation_id`、`online`、`last_online_at` 等。
+pub async fn servers(
+    client: &reqwest::Client,
+    connection: &FtaiConnection,
+) -> Result<Vec<Value>, ApiError> {
+    let body = request_json(
+        client,
+        connection,
+        reqwest::Method::GET,
+        "/api/v1/desktop/remote/servers",
+        &[],
+        None,
+    )
+    .await?;
+    match body {
+        Value::Array(servers) => Ok(servers),
+        _ => Err(failed(None, "servers response is not a list".into())),
+    }
+}
+
+/// 这条登记现在有没有长连接；账号名下已没有这条登记（被注销）时为 None。
+pub async fn server_online(
+    client: &reqwest::Client,
+    connection: &FtaiConnection,
+    server_id: &str,
+) -> Result<Option<bool>, ApiError> {
+    Ok(servers(client, connection)
+        .await?
+        .iter()
+        .find(|server| server["server_id"] == server_id)
+        .map(|server| server["online"] == true))
+}
+
+/// 小程序码图片（data URL）：微信扫码直达小程序的远程控制页并选中这台桌面端，永久有效。
+/// 正式站点对应小程序正式版，其他站点对应体验版（只有体验成员能打开）。不用 URL Link：它只能指向正式版已发布的页面，
+/// 体验版测试新页面时生成失败。
+pub async fn entry_code(
+    client: &reqwest::Client,
+    connection: &FtaiConnection,
+    server_id: &str,
+) -> Result<String, ApiError> {
+    let env_version = match connection.base_url.as_str() {
+        "https://ftai.chat" => "release",
+        _ => "trial",
+    };
+    let path = format!(
+        "/api/v1/desktop/remote/servers/{}/entry-code?env_version={env_version}",
+        utf8_percent_encode(server_id, URI_COMPONENT)
+    );
+    let body = request_json(client, connection, reqwest::Method::POST, &path, &[], None).await?;
+    match body["image"].as_str() {
+        Some(image) if image.starts_with("data:image/") => Ok(image.to_owned()),
+        _ => Err(failed(None, "entry-code response has no image".into())),
+    }
+}

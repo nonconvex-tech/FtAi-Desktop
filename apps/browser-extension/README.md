@@ -1,0 +1,174 @@
+# FtAi Chrome 扩展
+
+让模型操作 Chrome 里本对话自己的标签页。扩展经 Chrome 原生消息连到本机宿主 `ftai-browser-host`（`apps/browser-host`），宿主再连到 FtAi。目前只支持 macOS + Google Chrome。
+
+浏览器扩展功能**默认只在开发版开放**：`pnpm dev:electron` 启动的 FtAi 有「设置 → 集成 → 浏览器扩展」，`pnpm build` 出的构建默认关闭（见「开发版开关」）。
+
+Chrome 与内置浏览器共用一套工具：模型只看到 `ftai_browser` / `browser_*`。`browser_open` 带 `browser: "chrome"` 时在 Chrome 打开，其余工具按 `external:` 开头的标签页编号交给 Chrome。Chrome 一侧只操作本对话自己的标签页分组，不列出、不读取用户已有的标签页。
+
+## 本地构建与安装
+
+在仓库根目录执行：
+
+```bash
+pnpm build:browser-extension
+pnpm build:browser-host
+env -u NODE_OPTIONS pnpm dev:electron
+```
+
+本机组件（宿主）由 FtAi 启动时自动安装，Chrome 扩展需另外加载并启用：
+
+1. 在 Chrome 打开 `chrome://extensions`，启用开发者模式。
+2. 点击「加载已解压的扩展程序」，选择本仓库的 `apps/browser-extension/dist/dev`。
+3. 在 FtAi 打开「设置 → 集成 → 浏览器扩展」。
+4. 不需要点安装：FtAi 启动、窗口出来后，主进程在后台把宿主复制到用户目录，并写入当前档位的 Chrome 清单（缺了装、坏了修、正常不动）。准备期间那一行显示「正在准备本机组件…」；失败时行说明给出原因，右侧出现「重试」。
+5. 组件就绪后点击「管理」进入 Google Chrome 详情页。扩展已连接时，在「诊断」区查看、刷新和切换真实标签。
+
+主列表按本机组件状态显示：正在准备、安装失败（「重试」）、宿主程序缺失（「本机组件已损坏，请重新安装 FtAi Desktop。」，构建命令写在主进程日志的 `host_ensure_failed` 里）、组件就绪但未装扩展（给出安装步骤）、都已安装（连接指示与「管理」）。检测只读扫描 Chrome 根目录及各个配置目录，停用的扩展仍算已安装；页面进入及窗口重新聚焦时检测。握手通过本档扩展 ID 核对的连接也算已安装，用来补足非标准 Chrome 数据目录的检测盲区。
+
+主进程有改动时必须完整退出并重新启动 `pnpm dev:electron`，只刷新窗口不会加载新的主进程代码。先启用扩展、后启动 FtAi，或 FtAi 退出重启后，扩展会自动恢复连接：活跃的 service worker 每 5 秒重试，另用周期 0.5 分钟的 Chrome 闹钟在 worker 被回收后唤醒；连接成功后清除定时器和闹钟。
+
+原生宿主清单位于 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/<宿主名>.json`，指向 `~/Library/Application Support/FtAi/NativeMessagingHosts/<宿主名>/<副本名>`：dev 是 `tech.ft.ftai.browser.dev/FtAi for Chrome Dev`，production 是 `tech.ft.ftai.browser/FtAi for Chrome`，该文件是随包宿主的独立副本。不要把清单直接指回 Desktop/Documents 下的仓库：macOS 的文件访问检查会让宿主卡在加载器阶段，进而触发扩展的 10 秒握手超时。FtAi 每次启动都会确保当前档位的宿主就绪：清单与应写入的内容整份比较，不一致就重写；副本按 SHA-256 与当前用户能否执行来校正。启动时还会按固定路径删掉早期验收留下的探针清单 `tech.ft.ftai.browser.probe4a`，其他清单一概不碰。扩展功能关闭的构建什么都不做。
+
+正式档也可以用本地构建的 production 产物演示，不需要商店：
+
+```bash
+pnpm build:browser-extension:production
+env -u NODE_OPTIONS FTAI_BROWSER_CHANNEL=production pnpm dev:electron
+```
+
+在 `chrome://extensions` 开启开发者模式并加载 `apps/browser-extension/dist/production`，启动后宿主自动装好。设置页不提供卸载；确需清理某档组件时，先退出 FtAi，再手动删除该档清单 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/<宿主名>.json` 与副本目录 `~/Library/Application Support/FtAi/NativeMessagingHosts/<宿主名>/`，下次用该档启动会重新装上。
+
+### 本机组件、扩展移除与扩展开关的区别
+
+| 操作 | 本机宿主 | Chrome 扩展 | 预期状态与恢复方式 |
+|---|---|---|---|
+| FtAi 启动（扩展功能开放的版本） | 确保当前档位副本及清单就绪：缺了装、坏了修、正常不动 | 不代为安装或启用 | 无须操作，后续自动连接 |
+| 设置页「重试」（只在安装失败时出现） | 再确保一次当前档位副本及清单 | 不变 | 成功后变为「管理」；再次失败仍显示原因 |
+| FtAi「打开 Chrome 扩展管理页」 | 不变 | 指定 Chrome 打开管理首页 | 用户自行用开发者模式加载当前档位产物 |
+| FtAi「移除扩展程序」 | 不变 | 打开当前档位扩展的 Chrome 详情页 | 仅打开页面；用户在 Chrome 中自行移除 |
+| Chrome 中停用扩展 | 保留 | worker 与 Native Messaging 连接停止 | 停用当前档后仍显示已安装，变为未连接，诊断区隐藏；另一档不能接管 |
+| Chrome 中重新启用扩展 | 保留 | 启动并尝试连接 | App 运行时自动恢复；组件缺失时 FtAi 下次启动会补上 |
+| 关闭／重启 FtAi | 保留；下次启动确保就绪（缺了装、坏了修） | 启用时在离线期间重试 | App 回来后自动恢复，无须重新安装或切扩展开关 |
+
+## 上架与发布
+
+**版本号**：扩展单独管理版本号（`apps/browser-extension/package.json` 的 `version`），从 `1.0.0` 起，**只有改了扩展才升**，不跟着 FtAi 的版本走。升过版本再出包，否则商店会把新包当成同一个版本拒收。
+
+**出包**（在仓库根目录）：
+
+```bash
+pnpm package:browser-extension
+```
+
+产物是 `apps/browser-extension/dist/store/ftai-browser-extension-<版本>.zip`，按**正式档**构建。ZIP 里只有构建产物：`manifest.json`、`background.js`、四档图标（16/32/48/128）与两份 `_locales`；出包脚本按白名单逐条点名收文件，私钥、源码与 `node_modules` 都进不去。
+
+清单里的 `key` 字段**默认不写**：商店自己分配 ID，带着本机公钥上传会报「密钥与已有条目冲突」。只有第一次上传需要固定 ID 时，才用 `pnpm package:browser-extension --keep-key` 把 `channels.json` 正式档的公钥写回去。本机构建的 `manifest.key` 规则不变（`pnpm build:browser-extension:production` 仍写入公钥，因为本机组件清单的 `allowed_origins` 靠它算 ID）。上架包不入库，也不在 CI 出包，由维护者本机出包后手动上传。
+
+**上传与提交**：
+
+1. 商店后台建条目，上传 `ftai-browser-extension-<版本>.zip` 作为草稿；
+2. 草稿里能看到**商店分配的扩展 ID 与公钥**，把它们写回 `channels.json` 的 `production`（`extensionId` 与 `key`）——主进程的 `allowed_origins`、设置页的商店地址都从这一份数据取，会自动跟着变；
+3. 改完 `channels.json` 之后**重新出包**（这次包里的 ID 已经是商店的了；`key` 仍然不写），以「不公开」提交审核；
+4. 审核通过后先验收一遍（从商店安装扩展 → FtAi 自动装好本机组件 → 设置页显示「已连接」），再在后台改成「公开」；
+5. 改成「公开」以后，再把正式构建的 `__FTAI_BROWSER_EXTENSION__` 默认值改成打开。
+
+**改协议时的约定**：协议版本变了（`packages/shared/browser/external/protocol.ts`）就**先上架扩展、审核通过后再发 FtAi**——顺序反了，用户先升级 FtAi 会看到「请升级扩展」而商店里还没有新版，旧扩展会停止重连。协议没变时两边各发各的，互不影响。
+
+宿主的身份核对把 `apps/browser-extension/channels.json` 编译时嵌进了 `ftai-browser-host`：**替换 `channels.json` 里的 ID 之后必须重新编译并分发宿主**（`pnpm build:browser-host`）。
+
+## 身份、协议与进程
+
+| 档位 | 固定扩展 ID | 宿主名称 |
+|---|---|---|
+| dev | `ikbhbhihckknlaklbahdfbcbhgabgmaf` | `tech.ft.ftai.browser.dev` |
+| production | `apenpgnochbbhlhnamihcmfiajajlmmk` | `tech.ft.ftai.browser` |
+
+公钥和 ID 在 `channels.json`，本地构建时公钥写入 `manifest.key`（上架包默认不写，见「上架与发布」），主进程安装模块从同一份数据生成 `allowed_origins`。私钥不入库（仓库的 `*.local` 规则忽略 `keys.local/`），构建和加载已解压扩展都不需要私钥，也不会重新生成身份。
+
+两端共用 `packages/shared/browser/external/protocol.ts`。扩展发起请求使用 `ext-<n>`，App 使用 `app-<n>`。协议版本为 **8**，方法清单见下文「协议」；通知不带 id，不产生响应，未知通知直接忽略。握手必带 `extensionId`，业务错误的语义在 `error.data.code`，渲染进程按稳定码翻译。
+
+握手先判断协议版本，再检查 `extensionId` 是否是非空字符串，最后从静态打包的 `channels.json` 查档位。协议不匹配优先给出升级方向，协议相同但 ID 缺失或类型不对返回 `invalid_params`；异档或未知 ID 返回 `extension_channel_mismatch`。后者只记日志，不改变设置页状态，也不影响已有正常连接。握手里的扩展 ID 是自报字段，身份核对由宿主完成（见下）。
+
+Rust 宿主转换 Native Messaging 帧与 NDJSON，不解释 JSON、不持会话状态，任何方向 EOF 都结束进程。宿主核对两头身份：拉起它的必须是正版 Google Chrome，socket 另一端必须是正版 FtAi（开发者团队 ID 由构建时的 `FTAI_APPLE_TEAM_ID` 注入，应用标识 `tech.ft.ftai-desktop`）；开发档不做这两条核对（实现见 `apps/browser-host/src/identity.rs`）。最大单帧 8 MiB，读取正文按 UTF-8 截断到 2 MiB；查询与初始握手的超时是 10 秒。
+
+默认 UDS 是 `~/.ftai/browser-host.sock`；App 和宿主也都遵守 `FTAI_HOME`。Chrome 从图形界面启动时不会继承终端里临时设置的环境变量：使用自定义 home 时，应确保 App 与启动 Chrome 的环境一致。主进程将 home 设为 0700，socket 设为 0600。只清理已拒绝连接的旧 socket，不删除同名普通文件，也不替换仍存活的服务。
+
+两个档位可同时启用，但只有当前 App 档位的扩展能连接。另一档被拒绝后每 5 秒重试，worker 回收后由 30 秒闹钟唤醒；用户切换 App 档位后，它无需重新启用即可恢复连接。异档不会接管；同档的最新成功握手会替换旧连接，主进程先发 `connection.superseded` 再结束旧连接，被接管实例停止重试。
+
+版本不匹配的新连接不会覆盖仍可工作的当前连接。FtAi 需要升级时继续重试；扩展需要升级时停止重试。停止原因存入 `chrome.storage.session`，不会因 worker 回收而丢失。`instanceId` 跨普通重连和 worker 回收保留，在扩展会话重建时更新，陈旧标签 ID 无法操作新实例里复用数字 ID 的标签。
+
+## 开发版开关
+
+`__FTAI_BROWSER_EXTENSION__` 是布尔构建常量：`pnpm dev:electron` / `vite serve` 默认开启，`pnpm build` / `pnpm build:electron:main` 默认关闭。环境变量 `FTAI_BROWSER_EXTENSION=1` 强制开启，`=0` 强制关闭；其他值使用各构建入口的默认值。
+
+```bash
+FTAI_BROWSER_EXTENSION=0 pnpm dev:electron
+FTAI_BROWSER_EXTENSION=1 pnpm build:electron
+```
+
+开关同时控制设置侧栏入口、设置分区挂载、主进程服务、IPC 和浏览器工具里的 Chrome 部分：开启时 `browser_open` 多一个 `browser` 参数、工具说明带上 Chrome 的用法；关闭时浏览器工具与只有内置浏览器时一样，`external:` 编号一律报找不到标签页。临时侧边对话（Side Chat）没有任何浏览器工具。关闭时不创建 `browser-host.sock`；更换开关必须重新构建并完整重启，不能只刷新窗口。单独构建渲染端和主进程时，两条命令要传入相同的覆盖值。
+
+## 工具与读取
+
+模型默认用内置浏览器，只有用户点名 Chrome 或他自己的浏览器时才用 `browser: "chrome"`；任何一个浏览器出错都不自行换到另一个，停下来问用户。`browser_tabs` 不审批，一次列出两种浏览器在本对话的标签页，每条带 `browser` 字段；Chrome 用不了时内置照列，结果另附 `chromeUnavailable`。`browser_read` 必须指定标签页。地址、标题、正文和整份列表都包在不可信边界里。
+
+读取不切页、不唤醒休眠页、不等加载完成；非 HTML、Chrome 内部页、应用商店页和权限受限页返回明确错误。审批时的 origin 原样传到扩展，注入前后核对；同站路由变化允许，结果带实际地址。扩展 20 秒返回 `read_timeout`，App 25 秒兜底同样报 `read_timeout`；其它请求维持 10 秒兜底，报 `command_timeout`。App 的请求超时只算这一条请求失败，不断开连接、不牵连别的在途请求；断线只看连接关闭与扩展心跳失败。扩展读取前先查这一页有没有已知的对话框，有就立即报 `dialog_pending`；读取连同读前的光晕注入整体限时 22 秒，页面被扩展不知道的对话框卡住时也能在 App 兜底之前返回。
+
+## 协议
+
+扩展申请 `debugger` 权限，用途：取页面结构、截图、点击输入、处理对话框、前进后退、上传文件。只在模型需要时才挂到某个标签页，一轮结束或 FtAi 断线 / 失联（心跳 30 秒、3 秒无回应）时卸掉；只开网页、读正文不使用。只操作本对话分组里的标签页，转发的命令受白名单限制（`EXTERNAL_BROWSER_DEBUGGER_COMMANDS`）。
+
+协议版本 **8**：扩展方法 `browser.info`、`group.list`、`tabs.open`、`tabs.read`、`tabs.close`、`group.close`、`debugger.send`、`turn.end`、`debugger.resume`；FtAi 方法 `handshake`、`ping`；扩展通知 `debugger.event`、`debugger.detached`。网页自己开的新标签页不通知模型，扩展照旧把它收进分组，模型用 `browser_tabs` 看；FtAi 收到旧版本的 `tabs.opened` 静默丢弃。旧扩展连上来会收到升级提示并停止重试；两档扩展都要重新构建并在 Chrome 里重新加载。
+
+- `turn.end` 带对话当前标题 `title`（FtAi 取不到时用新对话默认标题的同一条文案「新会话」/ New chat）；没带标题时扩展沿用最近一次请求带来的标题。
+- `debugger.detached` 通知带这个标签所属对话的 `conversationId`。
+- `debugger.resume`（参数只有 `conversationId`，回 `{}`）：用户在同一轮里亲手发了消息、FtAi 解除「已取消」时调用，扩展清掉这个对话本轮的取消标记（见下文「取消」）。
+- 调试命令白名单里有 `DOM.setFileInputFiles`（上传）；拖拽与网页原生拖放只用 `Input.dispatchMouseEvent`（按下 → 分步移动 → 松开），不加拦截拖放的命令。
+
+### 权限模型与上传
+
+内置浏览器与 Chrome 同一套规则：
+
+- 系统只审批「访问这个站点」：打开、按网址跳转、前进后退按目标站点问；读取、取结构、截图、点击、填写等页面动作按页面**实际所在**的站点问。批准后这个站点上的读写都不再问。列、关标签页不问。没有站点的页（`about:blank` 等）不问。
+- 用户拖进分组、而且还在拖进来时站点的页不问访问（只对这一个标签页有效、不写进名单）；跳到别的站点后按新站点问。
+- 工具没有 `consequence` 参数，也没有写操作、离开、弹窗确定的确认卡。`browser_dialog` 点确定（accept）按页面站点核对、点取消（dismiss）不核对；点击、提交、离开未保存页面这类危险动作靠工具说明里的确认策略，让模型先在对话里问用户。
+- 授权两种浏览器共用、分「访问」「上传」两类：「本对话内允许」存在对话记录里（点停止不清、重启仍在），「总是允许」存在偏好里、可在「设置 → 浏览器 → 网站权限」查看与移除。「替我审批」模式下站点与上传交给自动审查，不弹卡。
+- 上传：Chrome 标签页上 `browser_upload` 先过访问、再过上传权限，FtAi 主进程检查本机文件存在（不存在报 `browser_file_not_found`），再经扩展转发 `DOM.setFileInputFiles`。扩展只负责按白名单转发这条命令，路径与权限都由 FtAi 核对。
+- 审批之后、执行之前页面跳到别的站点：这次不执行，报 `browser_page_navigated`（动作层执行前按审批时的站点再核对一次）。
+
+`webNavigation` 权限用于识别页面自己打开的新标签页来自哪一页：链接（`target=_blank`）打开的标签页默认没有 opener，只有 `webNavigation.onCreatedNavigationTarget` 能告诉扩展来源。来源是本对话分组（或本对话小窗）里的页面才收编，其余不管。另外监听 `tabs.onReplaced`：Chrome 休眠标签页后会换 ID，记录要跟着迁到新 ID。
+
+### 展示与交互
+
+- **分组名与状态**：分组名为「⏳ FtAi - 对话标题」/「✅ FtAi - 对话标题」，「FtAi」中英文都不翻译；标题部分合并空白，超过 60 个字截断加「…」。从本轮第一次对本对话做事（开页、读正文、截图、任何调试命令、关页；只列标签页不算）起一直是 ⏳，到 `turn.end`、FtAi 断线或心跳失联才改 ✅；标题只在 ⏳ / ✅ 切换时刷新，同一轮中途改名不刷新，轮末用 `turn.end` 带来的标题。⏳ / ✅ 只在扩展内存里记；扩展后台重启后收到 `turn.end`，照样把挂着的 ⏳ 换成 ✅。扩展后台重启（或断线重连）握手成功时，还会把存储里记录在案的 FtAi 分组中仍以「⏳ FtAi - 」开头的改成 ✅，并撤掉这些分组里标签的光晕；不是记录在案的分组不碰，本后台正在进行的这一轮也不碰。
+- **后台工作**：`tabs.open` 在后台打开新标签（`active: false`），不把窗口拉到前台、不还原最小化的窗口；一个普通窗口都没有时新建的窗口不聚焦（`focused: false`）。已有分组时放进分组所在的窗口，否则放进最近聚焦的普通窗口。这样调试器挂上时 Chrome 的提示条不会压矮用户正在看的页，也不抢键盘焦点；用户中途切到 agent 的标签时视口会被提示条压矮，下一次坐标动作报 `browser_screenshot_required`，模型重截即可。网页自己弹出的新标签照旧由 Chrome 决定前台还是后台。
+- **光晕**：按标签计算，从本轮第一次碰到这个标签（开页、读正文、任何调试命令）起一直亮，到这一轮结束（含断线、心跳失联）撤掉；没碰过的标签没有光晕。页面跳转后在新文档里重新亮起来。每个标签的光晕亮 / 撤各排一队，不和分组名排在一起：一个标签的注入卡住（最多等 3 秒）不会拖慢同一对话里别的标签的命令。用户拖进分组的页被 `browser_close` 还给用户后，撤掉它的光晕，之后页面跳转也不再点亮。颜色固定用 FtAi 浅色主题主色（`oklch(0.585 0.2 257)`，需要 Chrome 111 起），样子与内置浏览器一致（主色内描边加呼吸），尊重「减少动态效果」。
+- **光标**：与内置一致的圆点（12px 实心圆点加 2px 白描边、30px 外圈、点击扩散 480ms 放大到 2.1 倍、静止 2 秒降到 40%、透明度过渡 360ms、位移 240ms），常量与内置共用 `packages/shared/browser/agent/agent-overlay-style.ts`，FtAi 主进程按下前的停顿也引用其中的位移时长。样式随 `moveAgentCursor(x, y, style)` 这一次注入一起传，一个鼠标事件只注入一次。只在看得见的页面上画；按着鼠标键移动（拖拽途中）时光标跟着走，但不逐步等动画。一轮结束一律撤掉。
+- **截图前藏起**：转发 `Page.captureScreenshot` 之前临时藏起这个标签的光标与光晕，截完（成功或失败）放回，截图里不会出现它们。放回那一步失败时，下一次画光标、亮光晕会把藏着的宿主元素显示出来。
+- **取消**：用户在调试横幅上点「取消」后，扩展在本轮内不再重挂，同时在 `debugger.detached` 里带上对话 ID；FtAi 据此给对话记「已取消」，在用户亲手发新消息之前，这个对话除列标签页以外的 Chrome 操作在 FtAi 侧直接拒绝（目标模式自动续的下一轮也拒绝），不再发给扩展。用户在同一轮里亲手发消息（插话、放进排队）解除「已取消」时，FtAi 发 `debugger.resume` 让扩展也清掉本轮的取消标记，同一轮里接下来的 Chrome 操作照常执行。
+- **停止与取消的错误码**：`browser_debugger_cancelled`（内部码 `debugger_cancelled`）只表示用户在横幅上点了「取消」或「✕」，以及 FtAi 侧因「已取消」直接拒绝，属于「停下来问用户」；用户点停止导致的中止报 `browser_turn_stopped`（内部码 `turn_stopped`）——FtAi 主进程 `endTurn` 作废进行中的动作、扩展因轮次结束（turn.end / 断线，代数过期）拒绝的命令，以及某一轮已经发过 `turn_end` 之后同一轮迟到的 Chrome 调用（FtAi 侧直接拒绝、不调扩展，不会重新挂上 ⏳ 或点亮光晕）；它不属于「停下来问用户」。
+- **拖拽中途出错**：按下之后任何一步出错，FtAi 尽力补发一次 `mouseReleased`（补发失败就吞掉，原错误照常返回）；用户点停止时拖拽还按着，FtAi 在 `turn.end` 之前就把松开发给扩展。
+
+## 验证
+
+```bash
+pnpm vitest run tests/browser-external-*.test.ts tests/i18n-messages.test.ts
+cargo test --manifest-path apps/browser-host/Cargo.toml
+pnpm exec tsc --noEmit -p apps/browser-extension/tsconfig.json --allowImportingTsExtensions
+pnpm build
+pnpm build:electron:main
+```
+
+如果本机 pnpm 11 在运行命令前试图重新安装依赖，可在已有依赖有效时临时使用 `pnpm --config.verifyDepsBeforeRun=false <命令>`；此开关不改变仓库配置。UDS 集成测试需要运行环境允许创建本地 socket。
+
+自动化之外，改动扩展、宿主或握手后在真实 Chrome 里核对：
+
+- 加载扩展与安装清单后，连接状态、标题、图标和实际标签一致；点击切换能将正确窗口带到前面。
+- 先开 App 直接连接；后开 App、App 退出重启时均自动恢复连接，无需停用再启用扩展。
+- 停用扩展后状态及时变为未连接；未装扩展或清单时有明确说明，不显示空标签列表。
+- 刚关闭的标签点击后提示已不存在，并刷新列表；中英文切换不重启，页面和 `document.documentElement.lang` 同步更新。
+- dev 与 production 同时启用时只允许当前档连接；异档拒绝后继续重试，切换 App 档位后自动恢复。同档新实例仍可接管，旧 ID 不串号。
+- macOS 安装包中的 sidecar 能通过 hardened runtime 签名、公证及实际 Chrome 启动验证；自动化不能替代此项。
+
+协议版本不匹配已由自动化覆盖两个升级方向。若要在真实 Chrome 复验，应在仓库外副本改变协议版本，备份并暂时替换公开扩展产物，完成后恢复并重新加载正常版本；不修改主工作区协议文件。

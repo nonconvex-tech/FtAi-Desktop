@@ -1,0 +1,22 @@
+# 扩展点表：核心插件与 TS 插件共用的扩展点与宿主服务只在这里定义一次，生成插件框架的标记类型、服务的 trait 与分派，以及 TS SDK 的类型（docs/rust-host/architecture.md 的「能力对等」）。
+[package]
+name = "ftai-ext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-framework = { path = "../framework" }
+ftai-remote = { path = "../remote" }
+ftai-session = { path = "../session" }
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true
+tempfile = "3"

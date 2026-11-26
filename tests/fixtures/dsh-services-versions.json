@@ -1,0 +1,40 @@
+{
+  "$comment": "dsh-services.json（从 0.2.1-alpha.1 的源码扫出的 128 个）以外的服务名：按语法抽取 dsh 0.1.0-rc.7、0.1.1-rc.2、0.1.2-rc.1、0.1.5-rc.3、0.1.7-rc.1、0.1.7-rc.2、0.2.0-rc.2、0.2.1-alpha.2、0.2.1-rc.2～rc.5、0.2.2-rc.1 各 tag 的 `declare module 'cordis'` 对 Context 的扩充，取并集。值是出现的第一个与最后一个版本、声明它的包（packages/ 下的目录）。生成一次，对照表的覆盖范围扩大时再更新。tests/porting-table.test.ts 核对每个名字都有一行。",
+  "host": {
+    "actionCards": "0.2.2-rc.1 到 0.2.2-rc.1：experimental/action-cards",
+    "agent": "0.1.0-rc.7 到 0.1.2-rc.1：core/agent",
+    "apiProxy": "0.1.0-rc.7 到 0.1.1-rc.2：host/apiproxy",
+    "codeRuntime": "0.1.0-rc.7 到 0.1.5-rc.3：code-runtime/code-runtime",
+    "cuaAccess": "0.2.2-rc.1 到 0.2.2-rc.1：experimental/cua",
+    "e2b": "0.1.0-rc.7 到 0.1.5-rc.3：e2b/e2b",
+    "forge": "0.2.2-rc.1 到 0.2.2-rc.1：experimental/forge",
+    "forgeSession": "0.2.2-rc.1 到 0.2.2-rc.1：experimental/forge-session",
+    "headlessStartup": "0.2.2-rc.1 到 0.2.2-rc.1：bundle/headless",
+    "invariants": "0.1.0-rc.7 到 0.2.0-rc.2：runtime-diagnostics/invariants",
+    "liveshareShares": "0.2.2-rc.1 到 0.2.2-rc.1：experimental/liveshare",
+    "loader": "0.1.0-rc.7 到 0.2.2-rc.1：vendor/loader",
+    "pluginMarket": "0.2.1-rc.2 到 0.2.2-rc.1：boot/plugin-market",
+    "pluginRecommendations": "0.2.2-rc.1 到 0.2.2-rc.1：experimental/plugin-recommendations",
+    "productTelemetry": "0.1.7-rc.1 到 0.2.2-rc.1：host/product-telemetry-otel",
+    "remoteAccess": "0.2.1-rc.2 到 0.2.2-rc.1：api/remote-access",
+    "sessionLogDeepSeek": "0.2.2-rc.1 到 0.2.2-rc.1：session/session-log-deepseek",
+    "ssh": "0.1.7-rc.1 到 0.2.2-rc.1：ssh/ssh",
+    "timer": "0.1.0-rc.7 到 0.2.2-rc.1：vendor/timer",
+    "translator": "0.2.1-alpha.2 到 0.2.2-rc.1：experimental/translator",
+    "webApp": "0.2.1-rc.2 到 0.2.2-rc.1：bundle/web-app",
+    "workingDirectory": "0.2.1-alpha.2 到 0.2.2-rc.1：session/working-directory",
+    "worktrees": "0.2.1-alpha.2 到 0.2.2-rc.1：experimental/worktree"
+  },
+  "client": {
+    "appShell": "0.1.0-rc.7 到 0.1.0-rc.7：client/web",
+    "contextMenus": "0.2.2-rc.1 到 0.2.2-rc.1：client/ui-context-menu",
+    "conversationEvents": "0.1.0-rc.7 到 0.1.1-rc.2：client/runtime",
+    "conversationViews": "0.1.0-rc.7 到 0.1.1-rc.2：client/runtime",
+    "cotTranslation": "0.2.1-alpha.2 到 0.2.2-rc.1：experimental/client-ui-cot-translation",
+    "fileActions": "0.2.2-rc.1 到 0.2.2-rc.1：client/ui-file-actions",
+    "fileDrag": "0.2.2-rc.1 到 0.2.2-rc.1：client/ui-file-drag",
+    "forgePanel": "0.2.2-rc.1 到 0.2.2-rc.1：experimental/client-ui-forge",
+    "pluginChanges": "0.2.2-rc.1 到 0.2.2-rc.1：client/ui-plugin-manager",
+    "settingsScope": "0.1.0-rc.7 到 0.1.5-rc.3：client/ui-settings"
+  }
+}

@@ -1,0 +1,22 @@
+{
+  // 主进程与渲染进程共用的纯 TS：不依赖 electron、vue、node:* 与 import.meta.env。
+  // types 留空让 node 内置模块无法解析；跨目录引用由 scripts/dev/typecheck.mjs 按编译器文件清单拦截。
+  "compilerOptions": {
+    "noEmit": true,
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "isolatedModules": true,
+    "lib": ["ES2022", "DOM"],
+    "types": [],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@shared/*": ["./*"]
+    }
+  },
+  "include": ["**/*.ts"]
+}

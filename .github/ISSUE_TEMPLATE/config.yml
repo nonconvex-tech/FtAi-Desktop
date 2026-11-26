@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://ftai.chat/desktop/docs/getting-started
+    about: Usage guides and plugin development documentation
+  - name: Official Website
+    url: https://ftai.chat/desktop/
+    about: Download installers and read product documentation

@@ -1,0 +1,23 @@
+/**
+ * 会话或项目在不在远程设备上（docs/rust-host/remote-control.md「桌面控制端路由与边界」）。远程设备只放开了对话要用的方法，路径也是
+ * 那台设备上的：在远程上时，绑本机的功能一律不用本机的，各处只问这里，不自己判断。
+ */
+export function onRemoteDevice(item: { device?: string } | null | undefined): boolean {
+  return item?.device !== undefined
+}
+
+/**
+ * 远程会话的功能边界：这里的功能在远程会话里不支持，但保留入口、灰掉，并统一说「{设备} 上的对话暂不支持{功能}」
+ * （`chat.remote.unsupported`），用户知道不是坏了。值是功能名的文案键。
+ *
+ * 表外绑本机的东西分两类，不在这里登记：
+ * - 过滤掉的（用户会误用）：`/` 菜单里本机的 Skill，`@` 菜单里本机的能力包、数据源、本机与别的设备上的会话、本机文件；
+ * - 收起的（远程会话里没有对应的东西）：文件与预览、Git、工作树、终端、本轮改动、内置浏览器、侧聊、摘要卡、Finder。
+ */
+export const REMOTE_UNSUPPORTED = {
+  attachments: 'chat.remote.features.attachments',
+  dataSources: 'chat.remote.features.dataSources',
+  pluginTools: 'chat.remote.features.pluginTools',
+} as const
+
+export type RemoteUnsupported = keyof typeof REMOTE_UNSUPPORTED

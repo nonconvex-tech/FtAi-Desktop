@@ -1,0 +1,787 @@
+[
+  {
+    "id": "s-btqewtq8",
+    "projectId": "p-qypqlug0",
+    "title": "乙乙 Aba 丁丙丁乙",
+    "createdAt": 1791728618173,
+    "updatedAt": 1791728626282,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "autoReview",
+    "selectedProviderName": "FTAI",
+    "selectedModel": "deepseek/deepseek-v4.1-flash",
+    "draft": "",
+    "promptHistory": [
+      "乙乙丙甲甲aba乙丁丁丙"
+    ],
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "reasoningEffort": "high",
+    "threadId": "01a12b59-2aed-7ff1-b120-03948b25b968",
+    "cwd": "/Users/n8649fe/n03607f/ne24b16",
+    "contextUsage": {
+      "activeContextTokens": 187691,
+      "last": {
+        "cachedInputTokens": 183296,
+        "inputTokens": 186782,
+        "outputTokens": 909,
+        "reasoningOutputTokens": 110,
+        "totalTokens": 187691
+      },
+      "modelContextWindow": 997500,
+      "total": {
+        "cachedInputTokens": 183296,
+        "inputTokens": 554207,
+        "outputTokens": 1508,
+        "reasoningOutputTokens": 263,
+        "totalTokens": 555715
+      },
+      "threadId": "01a12b59-2aed-7ff1-b120-03948b25b968",
+      "turnId": "01a12b59-2bca-7ef3-a82e-995e3e6196bd",
+      "updatedAt": 1791728692033
+    },
+    "scrollTop": 433,
+    "unreadAfterStream": false,
+    "messages": []
+  },
+  {
+    "id": "s-x24x6khf",
+    "projectId": "p-qypqlug0",
+    "title": "甲甲丙丙甲甲丙乙乙",
+    "createdAt": 1790060718677,
+    "updatedAt": 1790060720617,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "autoReview",
+    "selectedProviderName": "FTAI",
+    "selectedModel": "xiaomi/mimo-v2.6-pro",
+    "unreadAfterStream": false,
+    "draft": "",
+    "promptHistory": [
+      "甲甲丙丙甲甲丙乙乙"
+    ],
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "reasoningEffort": "high",
+    "threadId": "01a0c7ee-f291-75f0-809f-ce6f82b1d4bd",
+    "cwd": "/Users/n8649fe/n03607f/ne24b16",
+    "archived": true,
+    "scrollTop": 0,
+    "messages": []
+  },
+  {
+    "id": "s-1fu2slck",
+    "projectId": "p-qypqlug0",
+    "title": "BaBb Bbaaaaa 甲甲丁乙丙丁",
+    "createdAt": 1790052208849,
+    "updatedAt": 1790052210437,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "autoReview",
+    "selectedProviderName": "FTAI",
+    "selectedModel": "google/gemini-3.7-flash",
+    "draft": "",
+    "promptHistory": [
+      "甲甲丙丙甲甲丙乙乙"
+    ],
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "reasoningEffort": "high",
+    "threadId": "01a0c76d-1746-7f12-8a9f-f0a8ec1baee9",
+    "cwd": "/Users/n8649fe/n03607f/ne24b16",
+    "contextUsage": {
+      "activeContextTokens": 164209,
+      "last": {
+        "cachedInputTokens": 158199,
+        "inputTokens": 162720,
+        "outputTokens": 1489,
+        "reasoningOutputTokens": 561,
+        "totalTokens": 164209
+      },
+      "modelContextWindow": 997500,
+      "total": {
+        "cachedInputTokens": 470504,
+        "inputTokens": 641370,
+        "outputTokens": 1791,
+        "reasoningOutputTokens": 774,
+        "totalTokens": 643161
+      },
+      "threadId": "01a0c76d-1746-7f12-8a9f-f0a8ec1baee9",
+      "turnId": "01a0c76d-1886-7f22-acaf-c387325c2f69",
+      "updatedAt": 1790052242194
+    },
+    "scrollTop": 0,
+    "unreadAfterStream": false,
+    "archived": true,
+    "messages": []
+  },
+  {
+    "id": "s-4hbdt747",
+    "projectId": "p-qypqlug0",
+    "title": "丁丁甲丁丙丁丁丙",
+    "createdAt": 1790006329703,
+    "updatedAt": 1790006348428,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "autoReview",
+    "selectedProviderName": "FTAI",
+    "selectedModel": "deepseek/deepseek-v4.1-flash",
+    "draft": "",
+    "unreadAfterStream": false,
+    "draftAttachments": [],
+    "promptHistory": [
+      "丁丙丁丙丙丙丙甲丁丁丙丁"
+    ],
+    "draftReferences": [],
+    "draftSkills": [],
+    "reasoningEffort": "high",
+    "threadId": "01a0c4b1-4af8-7d42-9f65-ec2405c461a8",
+    "cwd": "/Users/n8649fe/n03607f/ne24b16",
+    "contextUsage": {
+      "activeContextTokens": 170762,
+      "last": {
+        "cachedInputTokens": 166400,
+        "inputTokens": 170121,
+        "outputTokens": 641,
+        "reasoningOutputTokens": 1,
+        "totalTokens": 170762
+      },
+      "modelContextWindow": 997500,
+      "total": {
+        "cachedInputTokens": 670464,
+        "inputTokens": 1178053,
+        "outputTokens": 2325,
+        "reasoningOutputTokens": 432,
+        "totalTokens": 1180378
+      },
+      "threadId": "01a0c4b1-4af8-7d42-9f65-ec2405c461a8",
+      "turnId": "01a0c4b1-4bc9-7be0-9324-4357ae672c17",
+      "updatedAt": 1790006427349
+    },
+    "scrollTop": 291,
+    "messages": []
+  },
+  {
+    "id": "s-3gm59ndw",
+    "projectId": null,
+    "title": "丁丙丁丙AAABB乙BBBB乙乙",
+    "createdAt": 1789872040487,
+    "updatedAt": 1789872046211,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "autoReview",
+    "selectedProviderName": "丙丙甲丁",
+    "selectedModel": "deepseek-flash",
+    "draft": "",
+    "promptHistory": [
+      "丁丙丁丙AAABB乙BBBB乙乙丙丙丁丁甲丙丁，丁甲甲丙丙丙，丙乙甲丙"
+    ],
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "reasoningEffort": "high",
+    "threadId": "01a0bcb0-00de-7120-962f-7a29b0e777ba",
+    "cwd": "/Users/n8649fe",
+    "contextUsage": {
+      "activeContextTokens": 151210,
+      "last": {
+        "cachedInputTokens": 149248,
+        "inputTokens": 149446,
+        "outputTokens": 29,
+        "reasoningOutputTokens": 1,
+        "totalTokens": 149475
+      },
+      "modelContextWindow": 190000,
+      "total": {
+        "cachedInputTokens": 149248,
+        "inputTokens": 447718,
+        "outputTokens": 429,
+        "reasoningOutputTokens": 299,
+        "totalTokens": 448147
+      },
+      "threadId": "01a0bcb0-00de-7120-962f-7a29b0e777ba",
+      "turnId": "01a0bcb0-01b6-7be1-bc8c-fc546fd24c39",
+      "updatedAt": 1789872151712
+    },
+    "unreadAfterStream": false,
+    "scrollTop": 0,
+    "messages": []
+  },
+  {
+    "id": "s-trhw5nae",
+    "projectId": null,
+    "title": "甲丙丁乙丙乙丙00丁0丁丙丁",
+    "createdAt": 1788984384668,
+    "updatedAt": 1788984675741,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "full",
+    "dataSourceSelections": [
+      {
+        "sourceId": "probelens",
+        "categoryIds": [
+          "aaabb"
+        ]
+      }
+    ],
+    "selectedProviderName": "FTAI",
+    "selectedModel": "deepseek/deepseek-v4-flash",
+    "draft": "",
+    "promptHistory": [
+      "baaabaab",
+      "baaabaab",
+      "丁丙丙丙甲丙乙丙，丁乙丙乙00丁0丁丁乙丙"
+    ],
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "reasoningEffort": "xhigh",
+    "threadId": "01a087c7-908c-7553-9b49-9149e32c3c16",
+    "cwd": "/Users/n8649fe",
+    "contextUsage": {
+      "activeContextTokens": 153298,
+      "last": {
+        "cachedInputTokens": 0,
+        "inputTokens": 152981,
+        "outputTokens": 227,
+        "reasoningOutputTokens": 107,
+        "totalTokens": 153208
+      },
+      "modelContextWindow": 997500,
+      "total": {
+        "cachedInputTokens": 293248,
+        "inputTokens": 1340290,
+        "outputTokens": 1831,
+        "reasoningOutputTokens": 991,
+        "totalTokens": 1342121
+      },
+      "threadId": "01a087c7-908c-7553-9b49-9149e32c3c16",
+      "turnId": "01a087cb-7d46-7511-a113-8ade2c6c61b5",
+      "updatedAt": 1788984934250
+    },
+    "unreadAfterStream": false,
+    "scrollTop": 0,
+    "messages": []
+  },
+  {
+    "id": "s-klwx2wxb",
+    "projectId": null,
+    "title": "丁丁",
+    "createdAt": 1788856056668,
+    "updatedAt": 1788856070949,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "full",
+    "dataSourceSelections": [
+      {
+        "sourceId": "probelens",
+        "categoryIds": [
+          "aaabb"
+        ]
+      }
+    ],
+    "selectedProviderName": "FTAI",
+    "selectedModel": "google/gemini-3.8-flash",
+    "draft": "",
+    "unreadAfterStream": false,
+    "promptHistory": [
+      "丁丁"
+    ],
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "reasoningEffort": "xhigh",
+    "scrollTop": 0,
+    "messages": []
+  },
+  {
+    "id": "s-fyfa17ox",
+    "projectId": "p-qypqlug0",
+    "title": "BaBb Bbaaaaa 甲甲丙丁",
+    "createdAt": 1788728297480,
+    "updatedAt": 1788730691748,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "full",
+    "selectedProviderName": "FTAI",
+    "selectedModel": "google/gemini-3.7-flash",
+    "unreadAfterStream": false,
+    "remote": {
+      "environmentId": "ssh:baaa",
+      "hostAlias": "baaa",
+      "cwd": "/home/dev/n8649fe/ne24b16"
+    },
+    "draft": "",
+    "promptHistory": [
+      "乙乙丙甲丁丙丙乙乙",
+      "乙乙丙甲丁丙丙乙乙",
+      "乙乙丙甲丁丙丙乙乙",
+      "甲甲丙丙甲甲丙乙乙"
+    ],
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "reasoningEffort": "xhigh",
+    "threadId": "01a07886-3239-7391-8220-7d9c1b21b930",
+    "cwd": "/Users/n8649fe/n03607f/ne24b16",
+    "scrollTop": 0,
+    "contextUsage": {
+      "activeContextTokens": 130419,
+      "last": {
+        "cachedInputTokens": 125637,
+        "inputTokens": 130309,
+        "outputTokens": 110,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 130419
+      },
+      "modelContextWindow": 997500,
+      "total": {
+        "cachedInputTokens": 737365,
+        "inputTokens": 1137781,
+        "outputTokens": 1906,
+        "reasoningOutputTokens": 1121,
+        "totalTokens": 1139687
+      },
+      "threadId": "01a07886-3239-7391-8220-7d9c1b21b930",
+      "turnId": "01a078a8-50b2-77c0-8051-5faaf0410ab0",
+      "updatedAt": 1788730703168
+    },
+    "messages": []
+  },
+  {
+    "id": "s-njtbkx20",
+    "projectId": null,
+    "title": "丙丁丙丙甲甲丁",
+    "createdAt": 1788508491672,
+    "updatedAt": 1788508508571,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "autoReview",
+    "dataSourceSelections": [
+      {
+        "sourceId": "ftshare"
+      }
+    ],
+    "selectedProviderName": "FTAI",
+    "selectedModel": "google/gemini-3.7-flash",
+    "draft": "",
+    "draftSkills": [],
+    "promptHistory": [
+      "[/aaaa](aabaa://%0BAabba%0Baaaaaaaa%0B.bbbaabb%0Baabaaa%0Baaaa%0BBBAAA.bb)  丙丙乙乙"
+    ],
+    "draftAttachments": [],
+    "draftReferences": [],
+    "reasoningEffort": "xhigh",
+    "threadId": "01a06b6a-11b3-7783-a9c1-385b3812af05",
+    "cwd": "/Users/n8649fe",
+    "unreadAfterStream": false,
+    "archived": true,
+    "scrollTop": 0,
+    "messages": []
+  },
+  {
+    "id": "s-hk4q0xrc",
+    "projectId": "p-qypqlug0",
+    "title": "丁丙丁丙丙丙甲甲：丙甲甲丁丙丙甲",
+    "createdAt": 1788015182900,
+    "updatedAt": 1788015186712,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "autoReview",
+    "selectedProviderName": "FTAI",
+    "selectedModel": "openai/gpt-5.6-sol",
+    "draft": "",
+    "promptHistory": [
+      "丁丙丁丙丙丙甲甲：丙甲甲丁丙丙甲，乙乙乙甲乙乙，丁丙乙丙甲乙乙乙乙甲丁丙丙丁。"
+    ],
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "reasoningEffort": "xhigh",
+    "threadId": "01a04e02-932e-7dc3-ba0d-6f6368b0939b",
+    "cwd": "/Users/n8649fe/n03607f/ne24b16",
+    "scrollTop": 0,
+    "unreadAfterStream": false,
+    "contextUsage": {
+      "activeContextTokens": 110441,
+      "last": {
+        "cachedInputTokens": 109056,
+        "inputTokens": 110246,
+        "outputTokens": 155,
+        "reasoningOutputTokens": 21,
+        "totalTokens": 110401
+      },
+      "modelContextWindow": 997500,
+      "total": {
+        "cachedInputTokens": 224256,
+        "inputTokens": 567704,
+        "outputTokens": 1003,
+        "reasoningOutputTokens": 357,
+        "totalTokens": 568707
+      },
+      "threadId": "01a04e02-932e-7dc3-ba0d-6f6368b0939b",
+      "turnId": "01a04e02-93a4-7a32-929f-68c88c70bb06",
+      "updatedAt": 1788015915322
+    },
+    "messages": []
+  },
+  {
+    "id": "s-sdnne195",
+    "projectId": "p-qypqlug0",
+    "title": "丙乙乙甲甲丙甲丁丁丙",
+    "createdAt": 1787549396276,
+    "updatedAt": 1787549511466,
+    "pending": false,
+    "webSearchEnabled": true,
+    "permissionMode": "full",
+    "selectedProviderName": "FTAI",
+    "selectedModel": "google/gemini-3.7-flash",
+    "unreadAfterStream": false,
+    "draft": "",
+    "promptHistory": [
+      "乙丙丙丙丁乙（丁甲、乙丁甲）",
+      "丁丙丁丙丙丙丙乙乙甲丙乙甲丙"
+    ],
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "reasoningEffort": "medium",
+    "threadId": "01a03240-7cf3-7590-8574-bacd773f76f8",
+    "cwd": "/Users/n8649fe/n03607f/ne24b16",
+    "contextUsage": {
+      "activeContextTokens": 21063,
+      "last": {
+        "cachedInputTokens": 16222,
+        "inputTokens": 20159,
+        "outputTokens": 904,
+        "reasoningOutputTokens": 213,
+        "totalTokens": 21063
+      },
+      "modelContextWindow": 997500,
+      "total": {
+        "cachedInputTokens": 32442,
+        "inputTokens": 57289,
+        "outputTokens": 2632,
+        "reasoningOutputTokens": 763,
+        "totalTokens": 59921
+      },
+      "threadId": "01a03240-7cf3-7590-8574-bacd773f76f8",
+      "turnId": "01a03240-d805-7072-8d0b-fe0eef7def83",
+      "updatedAt": 1787549511465
+    },
+    "scrollTop": 0,
+    "messages": []
+  },
+  {
+    "contextUsage": {
+      "activeContextTokens": 16384,
+      "last": {
+        "cachedInputTokens": 0,
+        "inputTokens": 16278,
+        "outputTokens": 106,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 16384
+      },
+      "modelContextWindow": 997500,
+      "threadId": "01a023a1-c23e-7700-afe2-21d2605f4d61",
+      "total": {
+        "cachedInputTokens": 0,
+        "inputTokens": 48431,
+        "outputTokens": 455,
+        "reasoningOutputTokens": 259,
+        "totalTokens": 48886
+      },
+      "turnId": "01a023a1-c297-7e83-bfc4-01672fcc154c",
+      "updatedAt": 1787304236341
+    },
+    "createdAt": 1787304196441,
+    "cwd": "/Users/n8649fe",
+    "draft": "",
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "id": "s-yb6j91zp",
+    "pending": false,
+    "permissionMode": "autoReview",
+    "projectId": null,
+    "promptHistory": [
+      "乙乙甲乙甲丁丁乙丁"
+    ],
+    "reasoningEffort": "medium",
+    "scrollTop": 0,
+    "selectedModel": "google/gemini-3.7-flash",
+    "selectedProviderName": "FTAI",
+    "threadId": "01a023a1-c23e-7700-afe2-21d2605f4d61",
+    "title": "甲乙甲丁乙丁乙乙",
+    "unreadAfterStream": false,
+    "updatedAt": 1787304241710,
+    "webSearchEnabled": true,
+    "messages": []
+  },
+  {
+    "contextUsage": {
+      "activeContextTokens": 21790,
+      "last": {
+        "cachedInputTokens": 21632,
+        "inputTokens": 21753,
+        "outputTokens": 37,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 21790
+      },
+      "modelContextWindow": 997500,
+      "threadId": "01a01ae1-06b7-7593-a196-9f7abd8fac07",
+      "total": {
+        "cachedInputTokens": 211840,
+        "inputTokens": 252198,
+        "outputTokens": 912,
+        "reasoningOutputTokens": 149,
+        "totalTokens": 253110
+      },
+      "turnId": "01a01ae1-ff5e-7ea1-ace7-952130cf477c",
+      "updatedAt": 1787157435427
+    },
+    "createdAt": 1787157229644,
+    "cwd": "/Users/n8649fe/n03607f/ne24b16",
+    "draft": "",
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "id": "s-0hb1xrk6",
+    "pending": false,
+    "permissionMode": "full",
+    "projectId": "p-5aiyl49l",
+    "promptHistory": [
+      "丁丁丙丙丁丙甲丁乙丁丁乙",
+      "丁丁丁丙丙丙丙",
+      "丁丁丁丁丙乙甲丙丙甲丁",
+      "丁丁丁丙乙甲丙丙甲丁"
+    ],
+    "reasoningEffort": "high",
+    "scrollTop": 832,
+    "selectedModel": "openai/gpt-5.6-luna",
+    "selectedProviderName": "FTAI",
+    "threadId": "01a01ae1-06b7-7593-a196-9f7abd8fac07",
+    "title": "甲丁乙甲丙丙",
+    "unreadAfterStream": false,
+    "updatedAt": 1787157435433,
+    "webSearchEnabled": true,
+    "messages": []
+  },
+  {
+    "createdAt": 1787117594146,
+    "cwd": "/Users/n8649fe",
+    "draft": "",
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "id": "s-vyj8s140",
+    "pending": false,
+    "permissionMode": "request",
+    "projectId": null,
+    "promptHistory": [
+      "丁丁"
+    ],
+    "scrollTop": 0,
+    "selectedModel": "deepseek/deepseek-v4-pro",
+    "selectedProviderName": "FTAI",
+    "threadId": "01a01882-9701-7ff2-98fb-42d382e06655",
+    "title": "丁丁",
+    "unreadAfterStream": false,
+    "updatedAt": 1787117607352,
+    "webSearchEnabled": true,
+    "messages": []
+  },
+  {
+    "contextUsage": {
+      "activeContextTokens": 15323,
+      "last": {
+        "cachedInputTokens": 0,
+        "inputTokens": 15288,
+        "outputTokens": 35,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 15323
+      },
+      "modelContextWindow": 997500,
+      "threadId": "01a01881-e219-7f92-be43-abfe6c870324",
+      "total": {
+        "cachedInputTokens": 0,
+        "inputTokens": 15288,
+        "outputTokens": 35,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 15323
+      },
+      "turnId": "01a01881-e248-7092-9626-5dcabae1fe00",
+      "updatedAt": 1787117563058
+    },
+    "createdAt": 1787117556549,
+    "cwd": "/Users/n8649fe",
+    "draft": "",
+    "draftAttachments": [],
+    "draftReferences": [],
+    "draftSkills": [],
+    "id": "s-gypfwfq8",
+    "pending": false,
+    "permissionMode": "request",
+    "projectId": null,
+    "promptHistory": [
+      "丁丁"
+    ],
+    "scrollTop": 0,
+    "selectedModel": "google/gemini-3.7-flash",
+    "selectedProviderName": "FTAI",
+    "threadId": "01a01881-e219-7f92-be43-abfe6c870324",
+    "title": "丁丁",
+    "unreadAfterStream": false,
+    "updatedAt": 1787117563243,
+    "webSearchEnabled": true,
+    "messages": []
+  },
+  {
+    "archived": true,
+    "createdAt": 1785604364541,
+    "cwd": "/Users/n8649fe/n454b59",
+    "draft": "",
+    "draftAttachments": [],
+    "draftReferences": [],
+    "id": "s-86830z5k",
+    "pending": false,
+    "permissionMode": "request",
+    "projectId": null,
+    "promptHistory": [
+      "丁丁",
+      "丁丁"
+    ],
+    "scrollTop": 0,
+    "selectedModel": "kimi-k3",
+    "selectedProviderName": "丙乙丁丁",
+    "threadId": "019fbe50-7070-7af3-abb2-975d472cffe3",
+    "title": "丁丁",
+    "unreadAfterStream": false,
+    "updatedAt": 1785604391501,
+    "webSearchEnabled": true,
+    "messages": []
+  },
+  {
+    "archived": true,
+    "contextUsage": {
+      "activeContextTokens": 19077,
+      "last": {
+        "cachedInputTokens": 17024,
+        "inputTokens": 18995,
+        "outputTokens": 82,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 19077
+      },
+      "modelContextWindow": 950000,
+      "threadId": "019fa7c7-d509-77e3-ae70-14767a7690f8",
+      "total": {
+        "cachedInputTokens": 207872,
+        "inputTokens": 245773,
+        "outputTokens": 5212,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 250985
+      },
+      "turnId": "019fa7c7-d547-7032-a24e-cc6b1a6a0e06",
+      "updatedAt": 1785227443690
+    },
+    "createdAt": 1785226317676,
+    "cwd": "/Users/n8649fe/n454b59",
+    "draft": "",
+    "draftAttachments": [],
+    "id": "s-nr113s2i",
+    "pending": false,
+    "permissionMode": "request",
+    "projectId": null,
+    "promptHistory": [
+      "丁丁丁甲00丙甲Babaa，丁乙丙丙甲Babaa丁甲丁"
+    ],
+    "scrollTop": 0,
+    "selectedModel": "qwen/qwen3.7-plus",
+    "selectedProviderName": "FTAI",
+    "threadId": "019fa7c7-d509-77e3-ae70-14767a7690f8",
+    "title": "丙丙甲Babaa甲丁",
+    "unreadAfterStream": false,
+    "updatedAt": 1785227409261,
+    "webSearchEnabled": true,
+    "messages": []
+  },
+  {
+    "aiqaRunId": "aiqa-zx2n4rq6",
+    "archived": true,
+    "contextUsage": {
+      "activeContextTokens": 14709,
+      "last": {
+        "cachedInputTokens": 12672,
+        "inputTokens": 14543,
+        "outputTokens": 81,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 14624
+      },
+      "modelContextWindow": 950000,
+      "threadId": "019fa2e6-52aa-7320-83c3-1def56c5a3e1",
+      "total": {
+        "cachedInputTokens": 12672,
+        "inputTokens": 14543,
+        "outputTokens": 81,
+        "reasoningOutputTokens": 0,
+        "totalTokens": 14624
+      },
+      "turnId": "019fa2e6-52e7-7362-a60a-851435556064",
+      "updatedAt": 1785144434942
+    },
+    "createdAt": 1785144431265,
+    "cwd": "/Users/n8649fe/n801177/n03f020",
+    "id": "s-gtdloqxw",
+    "permissionMode": "full",
+    "projectId": null,
+    "selectedModel": "qwen/qwen3.7-plus",
+    "selectedProviderName": "FTAI",
+    "threadId": "019fa2e6-52aa-7320-83c3-1def56c5a3e1",
+    "title": "BABB 丁甲 · ab-ababbabaa",
+    "titleFinalized": true,
+    "unreadAfterStream": true,
+    "updatedAt": 1785144435133,
+    "webSearchEnabled": false,
+    "messages": []
+  },
+  {
+    "archived": true,
+    "createdAt": 1783579843622,
+    "cwd": "/Users/n8649fe/n454b59",
+    "draft": "",
+    "id": "s-0lwjfyd4",
+    "pending": false,
+    "permissionMode": "request",
+    "projectId": null,
+    "promptHistory": [
+      "乙丙甲丁丁丁丁丙丙"
+    ],
+    "selectedModel": "z-ai/glm-5.2",
+    "selectedProviderName": "FTAI",
+    "threadId": "019f45a4-c862-7822-a4bd-3d1aad69de0e",
+    "title": "甲丁丙丙乙丙",
+    "unreadAfterStream": false,
+    "updatedAt": 1783579871480,
+    "webSearchEnabled": true,
+    "messages": []
+  },
+  {
+    "archived": true,
+    "createdAt": 1782974429984,
+    "draft": "",
+    "id": "s-0lyu5lsx",
+    "permissionMode": "request",
+    "projectId": null,
+    "scrollTop": 0,
+    "selectedModel": "gpt-5.5",
+    "selectedProviderName": "Unknown-Provider",
+    "title": "Baab甲甲丙丁",
+    "unreadAfterStream": false,
+    "updatedAt": 1782974466859,
+    "webSearchEnabled": true,
+    "messages": []
+  }
+]

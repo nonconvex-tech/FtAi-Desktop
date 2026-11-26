@@ -1,0 +1,27 @@
+# 工作区登记（docs/rust-host/plugin-map.md「会话与运行环境」）：项目的记录与顺序、按会话头核对的会话归属、归档与置顶，
+# 照 0.12 的 `@ftai/plugin-workspace`（派生自 `workspace`）与 `api-workspace-controller` 的宿主协议方法。
+[package]
+name = "ftai-plugin-workspace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# Windows 上 canonicalize 给出 `\\?\C:\...`，登记的路径要普通写法
+dunce = "1"
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-remote = { path = "../../crates/remote" }
+ftai-session = { path = "../../crates/session" }
+ftai-storage = { path = "../../crates/storage" }
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+tempfile = "3"

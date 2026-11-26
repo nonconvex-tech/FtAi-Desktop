@@ -1,0 +1,184 @@
+/**
+ * 正式 React 插槽契约；注册与消息作用域均随调用方生命周期撤销。
+ * 服务通过调用方 ctx.effect 持有注册、文案订阅；不向插件公开应用 store 或服务实现。
+ */
+/// <reference types="cordis" preserve="true" />
+import type { ComponentType } from 'react'
+
+export type MessageLocale = 'zh-CN' | 'en-US'
+export type FeatureMessages = Record<MessageLocale, Record<string, unknown>>
+export interface LocaleSnapshot { readonly preference: 'system' | MessageLocale; readonly locale: MessageLocale }
+export interface MessageScope {
+  t(key: string, named?: Record<string, unknown>, plural?: number): string
+  n(value: number, options?: Intl.NumberFormatOptions): string
+  d(value: number | Date, options?: Intl.DateTimeFormatOptions): string
+  locale(): MessageLocale
+  /** 未变化时必须返回同一引用，供 useSyncExternalStore 订阅。 */
+  getSnapshot(): LocaleSnapshot
+  subscribe(listener: () => void): () => void
+}
+export type FeatureIcon = ComponentType<{ className?: string | undefined }>
+export interface FeatureRailEntry { label(): string; icon: FeatureIcon; activeIcon: FeatureIcon; order: number }
+/** 导航栏「更多」菜单里的一项，按 order 升序排列。 */
+export interface FeatureMoreEntry {
+  label(): string
+  icon: FeatureIcon
+  /** 用户把它固定到图标栏后，当前入口的图标；不给时沿用 icon（没有同形 filled 版图标的功能）。 */
+  activeIcon?: FeatureIcon
+  order: number
+}
+export type FeatureToolbar = { title(): string } | { tabs: ComponentType }
+export interface FeatureView {
+  component: ComponentType
+  /** 缺省不显示导航入口；经本功能操作打开，且不提供右栏主标签。 */
+  rail?: FeatureRailEntry
+  /** 把这个视图作为功能页放进「更多」菜单；已有 `rail` 时不生效，同一功能只占一个导航位置。 */
+  more?: FeatureMoreEntry
+  toolbar: FeatureToolbar | (() => FeatureToolbar)
+  internal?: boolean
+  sidePanel?: 'browser' | 'tab'
+  sidePanelVisible?(): boolean
+  onOpen?(): void
+  /** 视图内部的位置进应用的前进、后退历史，缺省只记「在这个视图」；例如标签页式的视图报当前标签，后退先在标签之间退。 */
+  history?: FeatureViewHistory
+}
+/** 功能视图报给应用历史的位置，用字符串 key 表示；只在本次运行的内存里保留，不落盘。 */
+export interface FeatureViewHistory {
+  /** 当前位置的 key；返回值变化后调用 invalidate 即记一条历史，不想进历史的状态不要编进 key。 */
+  current(): string
+  /** 前进、后退时切到 key 对应的位置，先于它调用视图的 onOpen。 */
+  restore(key: string): void
+  /** key 对应的位置是否还在（如标签已关掉）；不在时前进、后退跳过这条，不调用 restore。 */
+  isRestorable(key: string): boolean
+}
+export type FeatureMenuPlacement = 'app' | 'help'
+export interface FeatureCommand {
+  id: string
+  label(): string
+  run(): void
+  appMenu?: FeatureMenuPlacement
+  accountMenu?: { icon: FeatureIcon }
+  shortcut?: { mac: string; other: string }
+  available?(): boolean
+}
+export interface FeatureTab<D = unknown> { id: string; kind: `feature:${string}`; data: D }
+export type TabSurface = 'side' | 'bottom'
+export interface FeatureSidePanelTab<D = unknown> {
+  component: ComponentType<{ tab: FeatureTab<D> }>
+  icon: FeatureIcon
+  title(tab: FeatureTab<D>): string
+  tooltip?(tab: FeatureTab<D>): string
+  dimmed?(tab: FeatureTab<D>): boolean
+  surfaces: readonly TabSurface[]
+  create: { label(): string; available(): boolean; data(): D }
+  shortcutCommand?: string
+  singleton?: boolean
+  minWidth?: number
+  persist?: {
+    save(data: D): Record<string, unknown>
+    restore(saved: Record<string, unknown>, context?: { sessionId?: string }): D | null
+  }
+  /** 面板随会话接替（如编辑重发）迁到新会话时调用；返回更新后的标签数据。 */
+  transferSession?(data: D, fromSessionId: string, toSessionId: string): D
+  dispose?(tab: FeatureTab<D>): void
+  focus?(tab: FeatureTab<D>): void
+}
+export interface FeatureSessionGroup { id: string; createdAt: number }
+export interface FeatureSessionGroups {
+  load(): Promise<void>
+  groupOf(sessionId: string): FeatureSessionGroup | null
+  orderSessions<S extends { id: string }>(groupId: string, sessions: readonly S[]): S[]
+  defaultOpen(groupId: string): boolean
+  row: ComponentType<{ groupId: string; open: boolean }>
+}
+export interface FeatureMarkdownBlock<D = unknown> {
+  lang: string
+  parse(content: string): D | null
+  component: ComponentType<{ data: D }>
+  plainText?(data: D): string
+}
+export interface FeatureSessionDriver { drives(sessionId: string): boolean }
+export interface FeatureSettingsPage {
+  label(): string
+  icon: FeatureIcon
+  /** 不再生效：设置页不占侧栏，入口在「功能与插件」页。SDK 2.0.0 已发布，字段保留。 */
+  group: 'personal' | 'integrations' | 'coding'
+  /** 只决定 `alwaysOn` 功能的设置页在侧栏「通用」里的位置；其余不再生效。 */
+  order: number
+  component: ComponentType
+  /**
+   * 仅内部用户可见：入口、实际页面及历史恢复共用身份门禁，设置「功能与插件」页也按此标记过滤。
+   * 那一行紧跟名称显示内部标记；页标题由插件用 SettingsPage.titleSuffix 挂 InternalUserMark。
+   */
+  internal?: boolean
+}
+export type { ComposerSession, ComposerSendRequest, SlashCommandUi, FeatureSlashCommand, ChatOverlayProps } from './composer.js'
+import type { ComposerSession, ComposerSendRequest, FeatureSlashCommand, ChatOverlayProps } from './composer.js'
+export interface FeatureComposer {
+  /** 发送前逐个等待；取消或失败保留草稿，撤销、归档与 Stop 中止 signal。 */
+  beforeSend?(request: ComposerSendRequest, signal: AbortSignal): Promise<'proceed' | 'cancel'>
+  toolbar?: ComponentType<{ session: ComposerSession }>
+  status?: { component: ComponentType<{ session: ComposerSession }>; visible(session: ComposerSession): boolean }
+}
+/** 外部应用（`ftai app --profile <名>` 起的进程）在桌面端的一半。 */
+export interface FeatureExternalApp {
+  /** 应用的 profile 名：`ftai app --profile` 给的名字。 */
+  profile: string
+}
+export interface FeatureDefinition {
+  /** 功能标识；小写字母开头，后接小写字母、数字与单个连字符，重复时拒绝整份注册。 */
+  id: string
+  /** 功能名称的纯取值函数；文案来自本包 locale 元数据。 */
+  name(): string
+  /** 功能说明的纯取值函数；文案来自本包 locale 元数据。 */
+  description(): string
+  /** 随应用分发、不能关的功能（内置功能与送达通道）；不列在「功能与插件」页，设置页留在侧栏「通用」。 */
+  alwaysOn?: boolean
+  /** 返回 false 时「功能与插件」页不列出（如只对部分账号开放）；关掉的插件不注册，照常列出，用户仍能重新打开。变化时 invalidate。 */
+  listed?: () => boolean
+  /** 一级视图、导航及顶栏；主列组件不接收 props。 */
+  view?: FeatureView
+  /** 命令、菜单及快捷键；状态影响 label/available 时显式 invalidate。 */
+  commands?: readonly FeatureCommand[]
+  /** 设置页；入口在能力中心「插件」Tab 的插件详情里（一方功能在「功能与插件」页这一行），使用公开的设置页组件组合。 */
+  settings?: FeatureSettingsPage
+  // 注册表不解释插件私有载荷，只把 parse/create 产出的值交回同一插件的组件。
+  // 在这一处擦除不同插件的泛型；插件自己的 block/tab 定义仍可指定具体 D。
+  /** 常驻标签组件接收 tab；关闭调用 dispose，功能撤销由插件清理资源。 */
+  sidePanelTab?: FeatureSidePanelTab<any>
+  /** 按语言解析 Markdown 代码块；组件接收 data，解析失败返回 null 保留原文。 */
+  markdownBlocks?: readonly FeatureMarkdownBlock<any>[]
+  /** 侧栏分组；行组件接收 groupId/open，数据由插件持有。 */
+  sessionGroups?: FeatureSessionGroups
+  /** 聊天标题栏插槽，不接收 props；通过公开 hook 读取当前会话。 */
+  chatHeader?: ComponentType
+  /** 输入工具条、状态与发送前钩子；按注册顺序消费。 */
+  composer?: FeatureComposer
+  /** 输入框里的插件斜杠命令，重名只跳过冲突项。 */
+  slashCommands?: readonly FeatureSlashCommand[]
+  /** 来源会话的局部浮层；遮挡时不可确认已展示。 */
+  chatOverlay?: ComponentType<ChatOverlayProps>
+  /** 聊天区摘要卡片里的区块，接收所在会话；外壳用 ChatSummarySection，没有内容时返回 null，不占位。 */
+  chatSummary?: ComponentType<{ sessionId: string }>
+  /** 会话驱动权判定；变化时显式 invalidate，撤销后不再驱动。 */
+  sessionDriver?: FeatureSessionDriver
+  /** 这个功能是哪个外部应用在桌面端的一半；应用声明不列出的会话在桌面端打开时只读，提示里写功能名称，「打开」进它的视图。 */
+  externalApp?: FeatureExternalApp
+  /** 全局浮层；随功能撤销卸载。 */
+  overlay?: ComponentType
+  /** 应用横幅；随功能撤销卸载。 */
+  banner?: ComponentType
+  /** 导航栏底部组件；随功能撤销卸载。 */
+  railFooter?: ComponentType
+  /** 由应用运行时启动一次并持有返回的清理函数，不随组件 StrictMode 重挂重复启动。 */
+  setup?(): () => void
+}
+export interface FtaiFeatures {
+  /** id 撞名拒绝整份；代码块语言撞名只跳过该块；撤销不会自动补上先前被拒的项。 */
+  register(feature: FeatureDefinition): () => void
+  /** 随调用方撤销，私有文案不保留到下一代插件。 */
+  createMessageScope(messages: FeatureMessages): MessageScope
+  /** 插件状态改变了 label/available/toolbar 等延迟取值时，显式通知插槽消费者。 */
+  invalidate(): void
+}
+declare module 'cordis' { interface Context { ftaiFeatures: FtaiFeatures } }

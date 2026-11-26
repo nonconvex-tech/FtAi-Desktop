@@ -1,0 +1,73 @@
+# 小程序本体（产物 ftai-computer-use）。裁剪、编号、拒绝规则与请求处理与平台无关，
+# 用假的系统单测；真正调系统（AX、ScreenCaptureKit、代码签名）的部分只在 macOS 编译。
+[package]
+name = "cu-helper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "cu_helper"
+path = "src/lib.rs"
+
+[[bin]]
+name = "ftai-computer-use"
+path = "src/main.rs"
+
+[features]
+# 开发版：调用方核对放宽为「同一用户」，并认 --socket、--idle-secs 两个参数（测试与开发自测用）。
+# 正式打包不带。
+dev-peer = []
+
+[dependencies]
+cu-protocol.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# 日志门面：请求处理与服务端只经它记日志，文件输出只在 main 里装（测试进程里不落文件）。
+log.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# confstr、getsockopt（LOCAL_PEERPID 等）、文件锁、proc_pidinfo、localtime_r。
+libc.workspace = true
+# AX、代码签名、CGWindowList、ImageIO 都是 C 接口，参数与返回值是 CF 对象；用它管引用计数。
+core-foundation = "0.10"
+# SecCode / SecStaticCode / SecRequirement 的绑定（与 apps/browser-host 同一个 crate）。
+security-framework-sys = "2.17"
+# NSWorkspace、NSRunningApplication、NSApplication 与 ScreenCaptureKit 只有 Objective-C 接口。
+# 一律关掉默认 feature，只开用到的类，免得把整套框架绑定都编进来。
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSBundle",
+  "NSEnumerator",
+  "NSError",
+  "NSFileManager",
+  "NSString",
+  "NSURL",
+  "NSUserDefaults",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "libc",
+  "NSApplication",
+  "NSPasteboard",
+  "NSPasteboardItem",
+  "NSResponder",
+  "NSRunningApplication",
+  "NSWorkspace",
+] }
+objc2-screen-capture-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "block2",
+  "objc2-core-foundation",
+  "objc2-core-graphics",
+  "SCScreenshotManager",
+  "SCShareableContent",
+  "SCStream",
+] }
+# 截图回调交回的 CGImage 类型。
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage"] }
+# ScreenCaptureKit 的完成回调是 Objective-C block。
+block2 = "0.6"

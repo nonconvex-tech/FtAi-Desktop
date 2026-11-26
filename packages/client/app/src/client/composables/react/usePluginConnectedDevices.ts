@@ -1,0 +1,131 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useStore } from 'zustand'
+import type { AddableDevice, AddableDevices, ConnectedDevice, ConnectedDevices } from '@ftai/plugin-sdk-internal/app'
+import { logger } from '@/lib/logger'
+import { isPending } from '@/lib/sidebar-sessions'
+import type { RemoteDevice } from '@/services/remote-devices.service'
+import { deviceErrorKey } from '@/lib/remote-device-status'
+import { useApplication } from './useApplication'
+import { useCoreMessages } from './useCoreMessages'
+import { NO_REMOTE_DEVICES, useSessionStates } from './useSessionStates'
+import { useShell } from './useShell'
+
+/**
+ * 设备中心「我连接的设备」一段（docs/features/remote-control.md「设备中心与添加 Linux 服务器」）：设备清单与连接状态在核心，经内部接口交给
+ * 远程控制插件。失败原因按核心的错误码文案翻好再给，插件不必再维护一份错误码表；待处理数与侧栏组头的聚合同一套判定。
+ */
+export function usePluginConnectedDevices(): ConnectedDevices {
+  const app = useApplication(),
+    shell = useShell(),
+    { t, locale } = useCoreMessages(),
+    // t 的引用不随语言变，失败原因与「未命名设备」要跟着语言重算
+    language = locale()
+  const remote = app.remoteDevices
+  const devices = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.devices)
+  const supported = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.supported) === true
+  const loadFailed = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.loadFailed)
+  // 远程设备上可见的会话：只取 id 与设备拼签名，正文流不触发重算
+  const placed = useStore(app.workspace.store, (state) =>
+    app.workspace.visibleIds(state.sessions).flatMap((id) => {
+      const device = state.sessions.get(id)?.device
+      return device === undefined ? [] : [`${id}\t${device}`]
+    }).join('\n')
+  )
+  const sessions = useMemo(() => (placed ? placed.split('\n').map((line) => line.split('\t') as [string, string]) : []), [placed])
+  const ids = useMemo(() => sessions.map(([id]) => id), [sessions])
+  const states = useSessionStates(app, shell, ids)
+  const actions = useMemo(
+    () => ({
+      add: () => shell.sidebar.openAddDevice(),
+      addServer: () => shell.sidebar.openAddServer(),
+      retry: (id: string) => remote?.retry(id),
+      // 与侧栏同一个确认框，确认与结果提示都在应用里
+      remove: (id: string) => shell.sidebar.removeDevice(id),
+      reload: () => remote?.reload(),
+      // 设备组在聊天页的侧栏里：先回到聊天、展开侧栏，再切到「按设备」并滚过去
+      reveal(id: string) {
+        shell.openHome()
+        if (!shell.layout.store.getState().open) shell.layout.setOpen(true)
+        shell.sidebar.revealDevice(id)
+      }
+    }),
+    [shell, remote]
+  )
+  const list = useMemo(
+    () =>
+      devices.map((device): ConnectedDevice => {
+        const status = device.status
+        const pending = sessions.filter(([id, on]) => {
+          const state = states.get(id)
+          return on === device.serverId && !!state && !state.offline && isPending(state.status)
+        }).length
+        return {
+          id: device.serverId,
+          name: device.name || t('sidebar.remoteDevices.unnamed'),
+          os: device.os,
+          status:
+            status.kind === 'failed'
+              ? { kind: 'failed', reason: t(deviceErrorKey(status.code)), retrying: status.retrying }
+              : status.kind === 'ready'
+                ? { kind: 'ready' }
+                : status,
+          pending
+        }
+      }),
+    [devices, sessions, states, t, language]
+  )
+  return useMemo(() => ({ supported: supported && !!remote, devices: list, loadFailed, ...actions }), [supported, remote, list, loadFailed, actions])
+}
+
+/**
+ * 设备中心在还没加过设备时列出的「可以添加的设备」：同账号登记、在线、不是这台电脑也还没加过的。离线的不列：同一台机器
+ * 重装或换了数据目录会在服务端多出一条永远离线的登记，列出来只会让人加错；离线的仍可以在「添加远程设备」对话框里找到。
+ * 挂上时读一次，加过的设备变化（刚加了一台）时重读；读失败时报「读不出来」并可以重读，不当成没有。
+ */
+export function usePluginAddableDevices(): AddableDevices {
+  const app = useApplication(),
+    shell = useShell(),
+    { t } = useCoreMessages()
+  const remote = app.remoteDevices
+  const signedIn = useStore(app.identity, (state) => Boolean(state.account?.user))
+  const added = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.devices.map((device) => device.serverId).join('\n'))
+  const [candidates, setCandidates] = useState<readonly RemoteDevice[] | null>(null),
+    [failed, setFailed] = useState(false),
+    [adding, setAdding] = useState<string | null>(null),
+    [generation, setGeneration] = useState(0)
+  useEffect(() => {
+    // 未登录时不请求同账号设备列表，静默降级为空列表，避免弹层出现「无法加载当前账号下的设备」。
+    if (!remote || !signedIn) {
+      setCandidates([])
+      setFailed(false)
+      return
+    }
+    let current = true
+    setCandidates(null)
+    setFailed(false)
+    remote
+      .candidates()
+      .then((devices) => { if (current) setCandidates(devices.filter((device) => device.online)) })
+      .catch((error) => {
+        logger.warn('[react:device-center] reading addable devices failed', error)
+        if (current) setFailed(true)
+      })
+    return () => { current = false }
+  }, [remote, signedIn, added, generation])
+  const add = useCallback(
+    (id: string) => {
+      const device = candidates?.find((candidate) => candidate.serverId === id)
+      if (!device || adding !== null) return
+      setAdding(id)
+      // 失败由侧栏的添加统一提示；无论成败都放开，之后能再点
+      void shell.sidebar.addDevice(device).finally(() => setAdding(null))
+    },
+    [candidates, shell, adding]
+  )
+  const reload = useCallback(() => setGeneration((value) => value + 1), [])
+  const devices = useMemo(
+    () => candidates?.map((device): AddableDevice => ({ id: device.serverId, name: device.name || t('sidebar.remoteDevices.unnamed'), os: device.os })) ?? null,
+    [candidates, t]
+  )
+  return useMemo(() => ({ devices, failed, adding, add, reload }), [devices, failed, adding, add, reload])
+}

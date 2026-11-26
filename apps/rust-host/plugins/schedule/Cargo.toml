@@ -1,0 +1,37 @@
+# 已安排的任务（docs/rust-host/plugin-map.md「会话与运行环境」），照 0.12 的 `@ftai/plugin-schedule`（派生自 `schedule` 与
+# `tool-schedule`）：宿主级的定时任务、到点把提醒投递进任务所属的会话，以及模型的四个定时工具。
+[package]
+name = "ftai-plugin-schedule"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-agent = { path = "../../crates/agent" }
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-remote = { path = "../../crates/remote" }
+# 目标会话是不是子 agent 的：读会话头，不把会话读进内存
+ftai-session = { path = "../../crates/session" }
+# 任务存储：storages/schedule.json，与 0.12 同一个文件
+ftai-storage = { path = "../../crates/storage" }
+futures.workspace = true
+# 时区：只取偏移，日期换算自己做（规则要覆盖 0001 到 9999 年，超出 jiff 的时间戳范围）
+jiff = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+# 模拟的模型网关
+axum = "0.8"
+ftai-llm = { path = "../../crates/llm" }
+ftai-plugin-workspace = { path = "../workspace" }
+tempfile = "3"
+# 暂停的时间（对应 vitest 的假定时器）
+tokio = { workspace = true, features = ["test-util"] }

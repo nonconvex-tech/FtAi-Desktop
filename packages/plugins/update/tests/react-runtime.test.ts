@@ -1,0 +1,145 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { AppUpdater, AppUpdateCheck } from '@ftai/plugin-sdk-internal/app'
+import { createUpdater, updateProgress } from '../src/client/react/runtime.ts'
+
+const deferred = <T>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
+const dto = (action: 'optional' | 'forced' = 'optional', version = '1.1.0'): AppUpdateCheck => ({ version, currentVersion: '1.0.0', action, releaseNotes: 'release' })
+let cleanups: (() => void)[] = []
+beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal('window', new EventTarget()) })
+afterEach(() => { for (const cleanup of cleanups) cleanup(); cleanups = []; vi.useRealTimers(); vi.unstubAllGlobals() })
+function setup(options: { updater?: Partial<AppUpdater>; auto?: unknown; channel?: unknown; get?: (key: string, fallback: unknown) => Promise<unknown>; set?: (key: string, value: unknown) => Promise<void> } = {}) {
+  const handlers = new Set<(value: { total: number; transferred: number }) => void>(), unlisten = vi.fn()
+  const port = {
+    check: vi.fn(async (): Promise<AppUpdateCheck | null> => null), setIdentity: vi.fn(async () => {}), download: vi.fn(async () => {}), install: vi.fn(async () => {}), isMeteredNetwork: vi.fn(async () => false),
+    onDownloadProgress: vi.fn((handler: (value: { total: number; transferred: number }) => void) => { handlers.add(handler); return () => { handlers.delete(handler); unlisten() } }), ...options.updater,
+  }
+  const storage = { get: vi.fn(options.get ?? (async (key: string, fallback: unknown) => key === 'auto-download' ? options.auto ?? fallback : options.channel ?? fallback)), set: vi.fn(options.set ?? (async () => {})) }
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }, track = vi.fn(), runtime = createUpdater(port, storage, '1.0.0', logger, track)
+  cleanups.push(runtime.dispose)
+  const begin = async () => { runtime.start(); await runtime.ready(); await vi.advanceTimersByTimeAsync(0) }
+  return { runtime, port, storage, handlers, unlisten, logger, track, begin }
+}
+it('无桌面端只显示交互错误，不轮询；偏好仍能使用', async () => {
+  const runtime = createUpdater(null, { get: async (_key, value) => value, set: async () => {} }, '1', { debug() {}, info() {}, warn() {}, error() {} }); cleanups.push(runtime.dispose)
+  runtime.start(); await runtime.ready(); await runtime.checkForUpdates(true)
+  expect(runtime.getSnapshot()).toMatchObject({ dialogOpen: true, errorKey: 'error.desktopOnly' }); expect(vi.getTimerCount()).toBe(0)
+})
+it('默认读原偏好键，先同步身份再检查；重复启动不重复建资源', async () => {
+  const { runtime, port, storage, begin } = setup(); await begin(); runtime.start()
+  expect(storage.get.mock.calls).toEqual([['auto-download', true], ['channel', 'unset']]); expect(port.setIdentity).toHaveBeenCalledWith({ isInternal: false, channelPreference: 'unset' })
+  expect(port.check).toHaveBeenCalledOnce(); expect(port.setIdentity.mock.invocationCallOrder[0]).toBeLessThan(port.check.mock.invocationCallOrder[0]!); expect(vi.getTimerCount()).toBe(1); expect(runtime.getSnapshot().status).toBe('latest')
+})
+it('关闭自动下载保留 available，交互检查共用状态且不自动下载', async () => {
+  const { runtime, port, begin } = setup({ auto: false, updater: { check: vi.fn(async () => dto()) } }); await begin(); expect(runtime.getSnapshot().status).toBe('available'); expect(port.download).not.toHaveBeenCalled()
+  await runtime.checkForUpdates(true); expect(runtime.getSnapshot().dialogOpen).toBe(true); expect(port.download).not.toHaveBeenCalled()
+})
+it('普通更新静默下载完成，进度监听只建一份并及时释放', async () => {
+  const gate = deferred<void>(), { runtime, port, begin, handlers, unlisten } = setup({ updater: { check: vi.fn(async () => dto()), download: vi.fn(() => gate.promise) } }); await begin()
+  expect(runtime.getSnapshot()).toMatchObject({ status: 'downloading', dialogOpen: false }); expect(handlers.size).toBe(1)
+  const next = runtime.startDownload(); for (const handler of handlers) handler({ total: 1000, transferred: 500 }); expect(updateProgress(runtime.getSnapshot())).toBe(50)
+  for (const handler of handlers) handler({ total: 1000, transferred: 400 }); expect(runtime.getSnapshot().downloadedBytes).toBe(500)
+  gate.resolve(); await next; expect(runtime.getSnapshot()).toMatchObject({ status: 'ready-to-install', downloadedBytes: 1000 }); expect(port.download).toHaveBeenCalledOnce(); expect(unlisten).toHaveBeenCalledOnce(); expect(handlers.size).toBe(0)
+})
+it('计费网络跳过普通静默下载，探测失败沿原规则继续', async () => {
+  const first = setup({ updater: { check: vi.fn(async () => dto()), isMeteredNetwork: vi.fn(async () => true) } }); await first.begin(); expect(first.port.download).not.toHaveBeenCalled()
+  const second = setup({ updater: { check: vi.fn(async () => dto()), isMeteredNetwork: vi.fn(async () => { throw new Error('cost unavailable') }) } }); await second.begin(); expect(second.port.download).toHaveBeenCalledOnce()
+})
+it('强制更新无视偏好与计费网络，仅就绪后锁定', async () => {
+  const gate = deferred<void>(), { runtime, begin, port } = setup({ auto: false, updater: { check: vi.fn(async () => dto('forced')), isMeteredNetwork: vi.fn(async () => true), download: vi.fn(() => gate.promise) } }); await begin()
+  runtime.openDialog(); runtime.setDialogOpen(false); expect(runtime.getSnapshot().dialogOpen).toBe(false); expect(runtime.isLocked()).toBe(false); expect(port.isMeteredNetwork).not.toHaveBeenCalled()
+  gate.resolve(); await runtime.startDownload(); expect(runtime.isLocked()).toBe(true); runtime.setDialogOpen(false); expect(runtime.getSnapshot().dialogOpen).toBe(true)
+})
+it('静默下载失败降级但不弹窗，用户可显式重试', async () => {
+  const { runtime, begin, port } = setup({ updater: { check: vi.fn(async () => dto()), download: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined) } }); await begin(); expect(runtime.getSnapshot()).toMatchObject({ status: 'available', dialogOpen: false })
+  await runtime.downloadAndInstall(); expect(port.download).toHaveBeenCalledTimes(2); expect(port.install).toHaveBeenCalledOnce(); expect(runtime.getSnapshot().status).toBe('restarting')
+})
+it('交互下载失败显示错误，重试成功才安装', async () => {
+  const { runtime, begin, port, track } = setup({ auto: false, updater: { check: vi.fn(async () => dto()), download: vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue(undefined) } }); await begin(); await runtime.downloadAndInstall()
+  expect(runtime.getSnapshot()).toMatchObject({ status: 'error', errorStage: 'download', errorKey: 'error.installFailed', errorDetail: 'offline' }); expect(port.install).not.toHaveBeenCalled()
+  await runtime.retry(); expect(port.install).toHaveBeenCalledOnce()
+  expect(track.mock.calls.slice(0, 2)).toEqual([['download.fail', { to_version: '1.1.0', action: 'optional', mode: 'interactive' }], ['download.success', { to_version: '1.1.0', action: 'optional', mode: 'interactive' }]])
+})
+it('安装失败和退出超时均保留下载包，只重试安装', async () => {
+  const { runtime, begin, port, track } = setup({ updater: { check: vi.fn(async () => dto()), install: vi.fn().mockRejectedValueOnce(new Error('installer')).mockResolvedValue(undefined) } }); await begin(); await runtime.installAndRestart(); expect(runtime.getSnapshot().errorStage).toBe('install')
+  await runtime.retry(); expect(runtime.getSnapshot().status).toBe('restarting'); await vi.advanceTimersByTimeAsync(90000); expect(runtime.getSnapshot().errorKey).toBe('error.installTimeout'); await runtime.retry(); expect(port.download).toHaveBeenCalledOnce(); expect(port.install).toHaveBeenCalledTimes(3)
+  const update = { to_version: '1.1.0', action: 'optional' }
+  expect(track.mock.calls).toEqual([
+    ['download.success', { ...update, mode: 'silent' }], ['install.fail', { to_version: '1.1.0', reason: 'error' }],
+    ['install.start', update], ['install.fail', { to_version: '1.1.0', reason: 'timeout' }], ['install.start', update],
+  ])
+})
+it('未下载不安装，双击下载安装也只发一次安装', async () => {
+  const gate = deferred<void>(), { runtime, begin, port } = setup({ auto: false, updater: { check: vi.fn(async () => dto()), download: vi.fn(() => gate.promise) } }); await begin(); await runtime.installAndRestart(); expect(port.install).not.toHaveBeenCalled()
+  const first = runtime.downloadAndInstall(), second = runtime.downloadAndInstall(); gate.resolve(); await Promise.all([first, second]); expect(port.download).toHaveBeenCalledOnce(); expect(port.install).toHaveBeenCalledOnce()
+})
+it('同版本复查保留已下载状态、接受强制升级决策；检查失败仍保留包', async () => {
+  const check = vi.fn().mockResolvedValueOnce(dto()).mockResolvedValueOnce(dto('forced')).mockRejectedValueOnce(new Error('offline')), { runtime, begin, port } = setup({ updater: { check } }); await begin(); await runtime.checkForUpdates(true)
+  expect(runtime.isLocked()).toBe(true); await runtime.checkForUpdates(true); expect(runtime.getSnapshot().status).toBe('ready-to-install'); expect(port.download).toHaveBeenCalledOnce()
+})
+it('四小时定时与焦点复查节流，检查失败也算刚查过', async () => {
+  const { runtime, begin, port } = setup({ updater: { check: vi.fn().mockResolvedValueOnce(null).mockRejectedValue(new Error('offline')) } }); await begin(); window.dispatchEvent(new Event('focus')); expect(port.check).toHaveBeenCalledOnce()
+  await vi.advanceTimersByTimeAsync(4 * 60 * 60 * 1000); expect(port.check).toHaveBeenCalledTimes(2); window.dispatchEvent(new Event('focus')); await vi.advanceTimersByTimeAsync(0); expect(port.check).toHaveBeenCalledTimes(2); expect(runtime.getSnapshot().errorStage).toBe('check')
+})
+it('并发检查只发一次，关闭弹窗不因迟到检查重新弹出', async () => {
+  const check = vi.fn().mockResolvedValueOnce(null), { runtime, begin, port } = setup({ updater: { check } }); await begin(); const gate = deferred<AppUpdateCheck | null>(); check.mockImplementation(() => gate.promise)
+  const first = runtime.checkForUpdates(true), second = runtime.checkForUpdates(true); await vi.advanceTimersByTimeAsync(0); runtime.setDialogOpen(false); gate.resolve(null); await Promise.all([first, second]); expect(port.check).toHaveBeenCalledTimes(2); expect(runtime.getSnapshot().dialogOpen).toBe(false)
+})
+it('身份/通道推送串行，旧身份检查不能下载；新通道随后补查', async () => {
+  const old = deferred<AppUpdateCheck | null>(), check = vi.fn().mockResolvedValueOnce(null).mockImplementationOnce(() => old.promise).mockResolvedValue(null), { runtime, begin, port } = setup({ updater: { check } }); await begin(); const pending = runtime.checkForUpdates(); await vi.advanceTimersByTimeAsync(0)
+  runtime.setInternal(true); await runtime.setChannel('beta'); await vi.advanceTimersByTimeAsync(0); old.resolve(dto()); await pending; await vi.advanceTimersByTimeAsync(0)
+  expect(port.download).not.toHaveBeenCalled(); expect(check).toHaveBeenCalledTimes(3); expect(port.setIdentity).toHaveBeenLastCalledWith({ isInternal: true, channelPreference: 'beta' })
+})
+it('计费网络探测期间关掉自动下载，不启动旧任务', async () => {
+  const cost = deferred<boolean>(), { runtime, port } = setup({ updater: { check: vi.fn(async () => dto()), isMeteredNetwork: () => cost.promise } }); runtime.start(); await vi.advanceTimersByTimeAsync(0); await runtime.setAutoDownload(false); cost.resolve(false); await runtime.ready(); expect(port.download).not.toHaveBeenCalled()
+})
+it('身份推送失败不按旧通道检查，交互重试可恢复', async () => {
+  const setIdentity = vi.fn().mockRejectedValueOnce(new Error('identity')).mockResolvedValue(undefined), { runtime, begin, port } = setup({ updater: { setIdentity } }); await begin(); expect(port.check).not.toHaveBeenCalled(); await runtime.checkForUpdates(true); expect(setIdentity).toHaveBeenCalledTimes(2); expect(runtime.getSnapshot().status).toBe('latest')
+})
+it('偏好读取迟到/失败与规范化，关闭 beta 明确保存 stable', async () => {
+  const gate = deferred<unknown>(), first = setup({ get: () => gate.promise }); first.runtime.start(); expect(first.runtime.getSnapshot().loaded).toBe(false); gate.resolve('unknown'); await first.runtime.ready(); expect(first.runtime.getSnapshot()).toMatchObject({ autoDownload: true, channel: 'unset' }); await first.runtime.setChannel('stable'); expect(first.storage.set).toHaveBeenCalledWith('channel', 'stable')
+  const second = setup({ get: async () => { throw new Error('storage') } }); await second.begin(); expect(second.runtime.getSnapshot().preferenceError).toBe('error.preferencesFailed')
+})
+it('偏好写入按顺序，旧失败不回滚新选择，最新失败回滚到已确认值', async () => {
+  const gate = deferred<void>(), set = vi.fn().mockImplementationOnce(() => gate.promise).mockRejectedValueOnce(new Error('failed')), { runtime, begin } = setup({ set }); await begin()
+  const first = runtime.setAutoDownload(false), second = runtime.setAutoDownload(true); await vi.advanceTimersByTimeAsync(0); gate.resolve(); await Promise.all([first, second]); expect(runtime.getSnapshot()).toMatchObject({ autoDownload: false, preferenceError: 'error.preferencesFailed' }); expect(set.mock.calls).toEqual([['auto-download', false], ['auto-download', true]])
+})
+it('页内检查不弹窗：已是最新记下时间，有新版本按自动下载偏好处理', async () => {
+  vi.setSystemTime(1000)
+  const check = vi.fn<AppUpdater['check']>().mockResolvedValueOnce(null), first = setup({ updater: { check } }); await first.begin(); expect(first.runtime.getSnapshot()).toMatchObject({ status: 'latest', checkedAt: 1000 })
+  vi.setSystemTime(2000); check.mockResolvedValueOnce(null); await first.runtime.checkInPage(); expect(first.runtime.getSnapshot()).toMatchObject({ status: 'latest', checkedAt: 2000, dialogOpen: false })
+  check.mockResolvedValueOnce(dto()); await first.runtime.checkInPage(); await vi.advanceTimersByTimeAsync(0); expect(first.port.download).toHaveBeenCalledOnce(); expect(first.runtime.getSnapshot().dialogOpen).toBe(false)
+  const second = setup({ auto: false, updater: { check: vi.fn(async () => dto()) } }); await second.begin(); await second.runtime.checkInPage(); expect(second.runtime.getSnapshot()).toMatchObject({ status: 'available', dialogOpen: false }); expect(second.port.download).not.toHaveBeenCalled()
+})
+it('无桌面端的页内检查显示错误，不弹窗', async () => {
+  const runtime = createUpdater(null, { get: async (_key, value) => value, set: async () => {} }, '1', { debug() {}, info() {}, warn() {}, error() {} }); cleanups.push(runtime.dispose)
+  await runtime.checkInPage(); expect(runtime.getSnapshot()).toMatchObject({ status: 'error', errorKey: 'error.desktopOnly', dialogOpen: false })
+})
+it('后台检查失败留在状态里，报错只留第一行；页内重试不弹窗', async () => {
+  const check = vi.fn<AppUpdater['check']>().mockRejectedValueOnce(new Error('404 Not Found\nHeaders: {"a":1}')).mockResolvedValue(null), { runtime, begin, logger } = setup({ updater: { check } }); await begin()
+  expect(runtime.getSnapshot()).toMatchObject({ status: 'error', errorStage: 'check', errorKey: 'error.checkFailed', errorDetail: '404 Not Found', dialogOpen: false }); expect(logger.warn).toHaveBeenCalledOnce()
+  await runtime.retry(); expect(runtime.getSnapshot()).toMatchObject({ status: 'latest', dialogOpen: false })
+})
+it('弹窗里的检查失败后重试仍留在弹窗，有新版本不自动下载', async () => {
+  const check = vi.fn<AppUpdater['check']>().mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(dto()), { runtime, begin, port } = setup({ updater: { check } }); await begin()
+  await runtime.checkForUpdates(true); expect(runtime.getSnapshot()).toMatchObject({ status: 'error', dialogOpen: true })
+  await runtime.retry(); expect(runtime.getSnapshot()).toMatchObject({ status: 'available', dialogOpen: true }); expect(port.download).not.toHaveBeenCalled()
+})
+it('检查失败时还记着上次查到的版本，重试也是重新检查，不去下载', async () => {
+  const check = vi.fn<AppUpdater['check']>().mockResolvedValueOnce(dto()).mockRejectedValueOnce(new Error('offline')).mockResolvedValue(null), { runtime, begin, port } = setup({ auto: false, updater: { check } }); await begin()
+  await runtime.checkInPage(); expect(runtime.getSnapshot()).toMatchObject({ status: 'error', errorStage: 'check' }); expect(runtime.getSnapshot().update).not.toBeNull()
+  await runtime.retry(); expect(check).toHaveBeenCalledTimes(3); expect(port.download).not.toHaveBeenCalled(); expect(runtime.getSnapshot().status).toBe('latest')
+})
+it('撤销时立即释放进度监听；迟到下载不安装、不发布、不复活定时器', async () => {
+  const gate = deferred<void>(), { runtime, begin, handlers, unlisten, port } = setup({ auto: false, updater: { check: vi.fn(async () => dto()), download: () => gate.promise } }); await begin(); const listener = vi.fn(); runtime.subscribe(listener); const pending = runtime.downloadAndInstall(); await vi.advanceTimersByTimeAsync(0); expect(handlers.size).toBe(1)
+  runtime.dispose(); const before = listener.mock.calls.length; expect(handlers.size).toBe(0); gate.resolve(); await pending; expect(port.install).not.toHaveBeenCalled(); expect(unlisten).toHaveBeenCalledOnce(); expect(listener).toHaveBeenCalledTimes(before); expect(vi.getTimerCount()).toBe(0)
+})
+it('撤销后偏好加载、身份与网络探测的晚返回都不继续新操作', async () => {
+  const gate = deferred<unknown>(), first = setup({ get: () => gate.promise }); first.runtime.start(); first.runtime.dispose(); gate.resolve(true); await first.runtime.ready(); expect(first.port.setIdentity).not.toHaveBeenCalled()
+  const cost = deferred<boolean>(), second = setup({ updater: { check: vi.fn(async () => dto()), isMeteredNetwork: () => cost.promise } }); second.runtime.start(); await vi.advanceTimersByTimeAsync(0); second.runtime.dispose(); cost.resolve(false); await second.runtime.ready(); expect(second.port.download).not.toHaveBeenCalled()
+})
+it('撤销后检查返回的新版本不发布、不下载，也不重开弹窗', async () => {
+  const gate = deferred<AppUpdateCheck | null>(), { runtime, port } = setup({ updater: { check: () => gate.promise } }); const listener = vi.fn(); runtime.subscribe(listener); runtime.start(); await vi.advanceTimersByTimeAsync(0); runtime.dispose(); const before = listener.mock.calls.length; gate.resolve(dto('forced')); await runtime.ready(); expect(listener).toHaveBeenCalledTimes(before); expect(port.download).not.toHaveBeenCalled(); expect(vi.getTimerCount()).toBe(0)
+})
+it('撤销后安装返回不进入重启态、不建立退出看门狗', async () => {
+  const gate = deferred<void>(), { runtime, begin } = setup({ updater: { check: vi.fn(async () => dto()), install: () => gate.promise } }); await begin(); const pending = runtime.installAndRestart(); await vi.advanceTimersByTimeAsync(0); runtime.dispose(); gate.resolve(); await pending; expect(runtime.getSnapshot().status).toBe('installing'); expect(vi.getTimerCount()).toBe(0)
+})

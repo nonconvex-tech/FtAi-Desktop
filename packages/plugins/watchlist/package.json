@@ -1,0 +1,66 @@
+{
+  "name": "@ftai/plugin-watchlist",
+  "description": "自选：后端在 Rust 宿主的 TS 插件进程里，经账号服务取自选列表、加减自选、个股资讯与技术指标；remote 命名空间 ftaiWatchlist。界面一半是自选视图，行情经宿主的行情插件取，解析用 @ftai/market-data",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types.d.ts",
+      "default": "./lib/types.js"
+    },
+    "./remote": {
+      "types": "./lib/remote.d.ts",
+      "default": "./lib/remote.js"
+    },
+    "./locale/*": "./locale/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && ftai-plugin-remote && tsc -p tsconfig.client.json && vite build",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@ftai/market-data": "workspace:*",
+    "@ftai/plugin-market": "workspace:*",
+    "@ftai/plugin-sdk": "workspace:*",
+    "@ftai/plugin-sdk-internal": "workspace:*",
+    "@types/node": "^24.9.0",
+    "cordis": "4.0.0-rc.12",
+    "decimal.js": "^10.6.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.6",
+    "vitest": "^4.1.10",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "@tabler/icons-react": "3.46.0"
+  },
+  "ftai": {
+    "contract": "^2.0.0",
+    "host": "./lib/index.js",
+    "client": {
+      "entry": "./lib/client.js",
+      "external": [
+        "@ftai/client-app",
+        "@ftai/client-react"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

@@ -1,0 +1,244 @@
+/* 自选视图的样式，规则限制在本功能根节点。 */
+
+.watchlist-clamp-collapsed {
+  max-height: 2.25rem;
+  overflow: hidden;
+}
+
+/* 零宽浮动先占一行，clear 只让第二行尾部为开合控件腾出空间。 */
+.watchlist-clamp-collapsed::before {
+  float: right;
+  width: 0;
+  height: 1.125rem;
+  content: "";
+}
+
+.watchlist-clamp-collapsed-tail {
+  float: right;
+  clear: right;
+  display: inline-flex;
+  height: 1.125rem;
+  align-items: center;
+  gap: 0.125rem;
+  background: var(--background);
+  white-space: nowrap;
+}
+
+.watchlist-clamp-toggle-shape {
+  display: block;
+  width: 0.5rem;
+  height: 0.25rem;
+  background: currentColor;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+
+.watchlist-clamp-toggle-shape.is-expanded {
+  transform: rotate(180deg);
+}
+
+.watchlist-market-split-view {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.watchlist-market-split-top {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.watchlist-market-split-intraday,
+.watchlist-market-split-quote,
+.watchlist-market-split-kline {
+  min-width: 0;
+  min-height: 0;
+}
+
+.watchlist-market-split-intraday {
+  display: flex;
+  flex: 3 1 0;
+  flex-direction: column;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.watchlist-market-split-quote {
+  flex: 2 1 0;
+}
+
+.watchlist-market-split-quote-scroll {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.watchlist-market-split-kline {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+}
+
+.watchlist-market-split-kline-toolbar {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 var(--watchlist-detail-period-row-height);
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 0.5rem;
+}
+
+.watchlist-detail-container {
+  container: watchlist-detail / inline-size;
+}
+
+.watchlist-detail-market-pane {
+  min-width: var(--watchlist-detail-left-min-width);
+}
+
+.watchlist-detail-profile-pane {
+  min-width: var(--watchlist-detail-right-min-width);
+}
+
+.watchlist-detail-period-row {
+  min-height: var(--watchlist-detail-period-row-height);
+}
+
+.watchlist-detail-market-chart {
+  min-height: var(--watchlist-detail-chart-min-height);
+}
+
+/* 右栏打开后只看详情自身宽度切换，不把窗口或导航栏宽度耦合进组件；
+   断点与 Detail 里的紧凑判断（≤ 800px）一致，面板显隐由组件切换，这里只管紧凑态的几何。 */
+@container watchlist-detail (max-width: 50rem) {
+  .watchlist-detail-market-pane {
+    min-width: 0;
+    padding-right: 0.5rem;
+  }
+
+  .watchlist-detail-market-chart {
+    min-height: 0;
+  }
+}
+
+/* 主分栏右侧详情区：隔离布局与绘制，换股时图表重建不牵动左侧列表。 */
+.watchlist-detail-region {
+  contain: layout paint;
+}
+
+.watchlist-chart-pane-selected,
+.watchlist-chart-pane-selected:hover,
+.watchlist-chart-pane-selected:active,
+.watchlist-chart-pane-selected[data-highlighted] {
+  background: var(--watchlist-chart-pane-selected-bg);
+}
+
+.watchlist-list-bottom-panel {
+  flex: 0 0 auto;
+  height: var(
+    --watchlist-list-panel-height,
+    var(--watchlist-list-panel-default-height)
+  );
+  min-height: var(--watchlist-list-panel-min-height);
+  max-height: var(--watchlist-list-panel-max-height);
+  overflow: hidden;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--background);
+}
+
+.watchlist-list-bottom-panel.is-collapsed {
+  height: var(--watchlist-list-panel-gutter-height);
+  min-height: var(--watchlist-list-panel-gutter-height);
+  max-height: var(--watchlist-list-panel-gutter-height);
+}
+
+.watchlist-list-bottom-gutter {
+  position: relative;
+  display: flex;
+  height: var(--watchlist-list-panel-gutter-height);
+  flex: 0 0 var(--watchlist-list-panel-gutter-height);
+  align-items: center;
+  justify-content: center;
+}
+
+.watchlist-list-bottom-resizer {
+  position: absolute;
+  inset: 0;
+  cursor: row-resize;
+  touch-action: none;
+}
+
+.watchlist-list-bottom-resizer:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--primary);
+  outline: none;
+}
+
+.watchlist-list-bottom-toggle {
+  z-index: 1;
+  height: var(--watchlist-list-panel-gutter-height);
+  width: var(--watchlist-list-panel-toggle-width);
+  border-radius: 0;
+}
+
+.watchlist-list-bottom-content {
+  display: flex;
+  min-height: 0;
+  height: calc(100% - var(--watchlist-list-panel-gutter-height));
+}
+
+.watchlist-list-bottom-chart,
+.watchlist-list-bottom-market {
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+}
+
+.watchlist-list-bottom-chart {
+  display: flex;
+  flex-direction: column;
+  flex: 3 1 0;
+  border-right: 1px solid var(--border-subtle);
+}
+
+.watchlist-list-bottom-market {
+  flex: 2 1 0;
+}
+
+.watchlist-list-bottom-chart-toolbar {
+  display: flex;
+  min-width: 0;
+  flex: 0 0 var(--watchlist-detail-period-row-height);
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  /* 只横向滚动。单写 overflow-x: auto 时 overflow-y 也算成 auto，按钮比行高略高就会在
+     Windows 上出现竖向滚动条，看着像按钮旁的上下箭头，点了只把内容滚动 1px。 */
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 0 0.5rem;
+}
+
+.watchlist-list-bottom-market-scroll {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+body.watchlist-list-panel-resizing,
+body.watchlist-list-panel-resizing * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}

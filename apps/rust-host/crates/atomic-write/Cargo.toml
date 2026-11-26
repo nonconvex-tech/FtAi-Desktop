@@ -1,0 +1,23 @@
+# 原子替换文件与跨进程写锁，与 0.12 的 `atomic-write` 同一套协议：并存期两个宿主写 FTAI_HOST_HOME 下的
+# 同一个文件时互斥。
+[package]
+name = "ftai-atomic-write"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+getrandom = "0.3"
+sha2 = "0.10"
+tokio.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tempfile = "3"

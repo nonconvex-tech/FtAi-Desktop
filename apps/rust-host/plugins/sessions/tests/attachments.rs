@@ -1,0 +1,183 @@
+//! 暂存附件与定位文件附件（`ftaiSessions.stageAttachments`、`ftaiSessions.fileAttachmentPath`），由 0.12 的
+//! `sessions.test.ts` 翻译：图片读成图片内容块、文件换成这个会话的收据，按入参顺序；先核对全部附件，读不了、是目录、单张图片
+//! 或文件合计超限时一个都不暂存；会话不在时文件上传的错误原样交给界面。
+//! 0.12 用替身记下上传了什么，这里用真的附件库：同样的内容只存一份，按内容找回副本核对。
+
+mod common;
+
+use std::path::Path;
+
+use common::{call, host, session};
+use ftai_agent::attachments::{ATTACHMENTS, AttachmentStore, FileRef};
+use serde_json::{Value, json};
+
+fn attachment(kind: &str, path: &Path, name: &str) -> Value {
+    json!({ "kind": kind, "path": path, "name": name })
+}
+
+fn stage(attachments: Vec<Value>) -> Value {
+    json!({ "sessionId": "s1", "attachments": attachments })
+}
+
+/// 附件库里这份内容的副本（同样的内容存过就是同一份）。
+async fn stored(store: &AttachmentStore, bytes: &[u8], name: &str) -> FileRef {
+    store.save_file(bytes.to_vec(), Some(name)).await.unwrap()
+}
+
+#[tokio::test]
+async fn images_become_image_parts_and_files_upload_receipts_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dunce::canonicalize(dir.path()).unwrap();
+    drop(session(&home, "s1", &home));
+    let (notes, report) = (home.join("notes.txt"), home.join("report.md"));
+    std::fs::write(&notes, "hello").unwrap();
+    std::fs::write(&report, "# report").unwrap();
+    // 名字为空时取文件名；0.12 不认的图片格式（BMP）按普通文件发
+    let bmp = home.join("old.bmp");
+    std::fs::write(&bmp, "BM").unwrap();
+    // 扩展名不分大小写
+    let png = home.join("shot.PNG");
+    std::fs::write(&png, [0x89, 0x50, 0x4e, 0x47]).unwrap();
+    let (app, remote) = host(&home).await;
+
+    let staged = call(
+        &remote,
+        "ftaiSessions.stageAttachments",
+        stage(vec![
+            attachment("file", &notes, "notes.txt"),
+            attachment("image", &png, "shot.png"),
+            attachment("file", &report, ""),
+            attachment("image", &bmp, "old.bmp"),
+        ]),
+    )
+    .await
+    .unwrap();
+    let mut staged = staged.as_array().unwrap().clone();
+    assert_eq!(
+        staged.remove(1),
+        json!({ "type": "image", "mediaType": "image/png", "data": "iVBORw==", "name": "shot.png" })
+    );
+    assert_eq!(staged.len(), 3);
+    for receipt in &staged {
+        assert_eq!(receipt["type"], "file");
+        assert!(
+            receipt["receiptId"]
+                .as_str()
+                .is_some_and(|id| !id.is_empty())
+        );
+    }
+
+    // 存进了附件库：同样的内容、同样的名字就是那一份，界面按附件 id 与名字找回副本
+    let store = app.context().get(ATTACHMENTS).unwrap();
+    for (bytes, name) in [
+        (&b"hello"[..], "notes.txt"),
+        (b"# report", "report.md"),
+        (b"BM", "old.bmp"),
+    ] {
+        let file = stored(&store, bytes, name).await;
+        let path = call(
+            &remote,
+            "ftaiSessions.fileAttachmentPath",
+            json!({ "attachmentId": file.attachment_id, "name": name }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(path, json!(store.file_host_path(&file).unwrap()));
+        assert_eq!(std::fs::read(path.as_str().unwrap()).unwrap(), bytes);
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_staged_when_an_attachment_is_missing_a_directory_or_too_large() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dunce::canonicalize(dir.path()).unwrap();
+    drop(session(&home, "s1", &home));
+    let notes = home.join("notes.txt");
+    std::fs::write(&notes, "hello").unwrap();
+    let (app, remote) = host(&home).await;
+
+    let refused = |attachments: Vec<Value>| {
+        let remote = remote.clone();
+        async move {
+            call(&remote, "ftaiSessions.stageAttachments", stage(attachments))
+                .await
+                .unwrap_err()
+        }
+    };
+    // 不在：按界面给的名字报
+    let error = refused(vec![
+        attachment("file", &notes, "notes.txt"),
+        attachment("file", &home.join("gone.txt"), "gone.txt"),
+    ])
+    .await;
+    assert_eq!(error["code"], "ftai-sessions/attachment-unreadable");
+    assert_eq!(error["details"], json!({ "name": "gone.txt" }));
+    // 目录
+    let error = refused(vec![attachment("file", &home, "folder")]).await;
+    assert_eq!(error["code"], "ftai-sessions/attachment-unreadable");
+    // 合计超过 64 MiB
+    let big = home.join("big.bin");
+    std::fs::File::create(&big)
+        .unwrap()
+        .set_len(40 * 1024 * 1024)
+        .unwrap();
+    let error = refused(vec![
+        attachment("file", &big, "a.bin"),
+        attachment("file", &big, "b.bin"),
+    ])
+    .await;
+    assert_eq!(error["code"], "ftai-sessions/files-too-large");
+    assert_eq!(error["details"], json!({ "limitBytes": 64 * 1024 * 1024 }));
+    // 单张图片超过附件库的上限（20 MiB），读之前就拒
+    let large = home.join("large.png");
+    std::fs::File::create(&large)
+        .unwrap()
+        .set_len(20 * 1024 * 1024 + 1)
+        .unwrap();
+    let error = refused(vec![
+        attachment("file", &notes, "notes.txt"),
+        attachment("image", &large, "large.png"),
+    ])
+    .await;
+    assert_eq!(error["code"], "ftai-sessions/image-too-large");
+    assert_eq!(
+        error["details"],
+        json!({ "name": "large.png", "limitBytes": 20 * 1024 * 1024 })
+    );
+
+    // 会话不在：文件上传的错误原样交给界面
+    let error = call(
+        &remote,
+        "ftaiSessions.stageAttachments",
+        json!({ "sessionId": "nobody", "attachments": [attachment("file", &notes, "notes.txt")] }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error["code"], "session_not_found");
+
+    // 排在前面、读得了的那个也没有存：同样的内容在附件库里的位置上没有文件（另起一个附件库算出它的位置）
+    let probe = stored(
+        &AttachmentStore::new(&home.join("probe")),
+        b"hello",
+        "notes.txt",
+    )
+    .await;
+    let store = app.context().get(ATTACHMENTS).unwrap();
+    assert!(!store.file_host_path(&probe).unwrap().exists());
+}
+
+#[tokio::test]
+async fn a_reference_the_store_rejects_is_reported_by_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dunce::canonicalize(dir.path()).unwrap();
+    let (_app, remote) = host(&home).await;
+    let error = call(
+        &remote,
+        "ftaiSessions.fileAttachmentPath",
+        json!({ "attachmentId": "sha256:abc", "name": "notes.txt" }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error["code"], "ftai-sessions/attachment-unreadable");
+    assert_eq!(error["details"], json!({ "name": "notes.txt" }));
+}

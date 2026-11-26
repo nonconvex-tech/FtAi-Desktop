@@ -1,0 +1,30 @@
+# 联网搜索（docs/rust-host/plugin-map.md「模型工具、数据与可视化」）：模型的 web_search，照 0.12 的 `tool-web`（工具与排版）与
+# @ftai/plugin-web-search（经账号插件的 FTAI 联网搜索、会话开关）；已登录 FtAi 账号的会话都看得到，与模型路由无关。
+[package]
+name = "ftai-plugin-web-search"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-agent = { path = "../../crates/agent" }
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-plugin-ftai-account = { path = "../ftai-account" }
+ftai-remote = { path = "../../crates/remote" }
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url = "2"
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+ftai-llm = { path = "../../crates/llm" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-plugin-network = { path = "../network" }
+ftai-session = { path = "../../crates/session" }
+tempfile = "3"

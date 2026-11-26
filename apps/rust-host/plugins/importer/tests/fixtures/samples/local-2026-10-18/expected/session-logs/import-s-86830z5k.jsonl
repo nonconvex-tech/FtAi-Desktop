@@ -1,0 +1,12 @@
+{"type":"session","version":4,"id":"import-s-86830z5k","createdAt":1785604364541,"cwd":"/Users/n8649fe/n454b59","isSeeded":false,"delegationDepth":0}
+{"type":"plugin:ftai/import/origin","seq":0,"time":1785604364541,"data":{"importer":1,"sessionId":"s-86830z5k","threadId":"019fbe50-7070-7af3-abb2-975d472cffe3","rolloutPath":"sessions/2026/08/02/rollout-2026-08-02T02-12-50-019fbe50-7070-7af3-abb2-975d472cffe3.jsonl","source":"thread"},"ignorable":true}
+{"type":"session/title","seq":1,"time":1785604364541,"data":{"title":"丁丁","messageSeqs":[],"source":{"kind":"user"}}}
+{"type":"turn/start","seq":2,"time":1785604391000,"data":{"turn":1}}
+{"type":"step/start","seq":3,"time":1785604391000,"data":{"turn":1,"step":1}}
+{"type":"system/message","seq":4,"time":1785604391000,"data":{"turn":1,"step":1,"message":{"id":"import-s-86830z5k:system","role":"system","content":[],"source":{"kind":"system-prompt"}}},"surfaceOp":"append"}
+{"type":"user/message","seq":5,"time":1785604391000,"data":{"id":"item-1","role":"user","content":[{"type":"text","text":"丁丁"}],"source":{"kind":"user"}},"surfaceOp":"append"}
+{"type":"step/end","seq":6,"time":1785604391000,"data":{"turn":1,"step":1}}
+{"type":"turn/end","seq":7,"time":1785604391000,"data":{"turn":1,"reason":{"kind":"aborted","reason":{"kind":"legacy"}}}}
+{"type":"permission/preset","seq":8,"time":1785604391000,"data":{"preset":"read-only"}}
+{"type":"sandbox/mode","seq":9,"time":1785604391000,"data":{"mode":"read-only"}}
+{"type":"approval/policy","seq":10,"time":1785604391000,"data":{"policy":"ask"}}

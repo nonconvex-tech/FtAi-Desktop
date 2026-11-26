@@ -1,0 +1,41 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "useDefineForClassFields": true,
+    "module": "ESNext",
+    "lib": ["ES2020", "ES2021.Intl", "DOM"],
+    "skipLibCheck": true,
+
+    /* Bundler mode */
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+
+    /* Linting */
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+
+    /* 路径别名：@/* 指向渲染进程源码，@shared/* 指向与主进程共用的 packages/shared/*；与 packages/client/app/vite.config.ts 的 resolve.alias 对齐 */
+    "paths": {
+      "@/*": ["./packages/client/app/src/client/*"],
+      "@shared/*": ["./packages/shared/*"],
+      // 插件契约只有类型，直接指向 SDK 源码：类型检查不依赖 SDK 先构建出 lib（全新检出时 lib 不存在）
+      "@ftai/plugin-sdk/features": ["./packages/plugin-sdk/src/features.ts"],
+      "@ftai/plugin-sdk/app": ["./packages/plugin-sdk/src/app.ts"],
+      "@ftai/plugin-sdk/remote": ["./packages/plugin-sdk/src/remote-types.ts"],
+      "@ftai/plugin-sdk-internal/app": ["./packages/plugin-sdk-internal/src/app.ts"],
+      // 一方插件的边界类型同理指向源码；它们的 remote 类型由 pnpm typecheck 先行生成（见 scripts/dev/typecheck.mjs）
+      "@ftai/plugin-*/types": ["./packages/plugins/*/src/types.ts"]
+    },
+
+    /* 不自动引入 node_modules/@types 下的全局类型：渲染进程不应看到 Node 等环境的全局声明 */
+    "types": []
+  },
+  /* 渲染进程，即 client-app 的浏览器一半 */
+  "include": ["packages/client/app/src/client/**/*.ts", "packages/client/app/src/client/**/*.tsx"]
+}

@@ -1,0 +1,27 @@
+[
+  {
+    "completedAt": null,
+    "durationMs": null,
+    "error": null,
+    "id": "rollout-5",
+    "items": [
+      {
+        "clientId": null,
+        "content": [
+          {
+            "text": "after clearing everything",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-1",
+        "type": "userMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": null,
+    "status": "completed"
+  }
+]

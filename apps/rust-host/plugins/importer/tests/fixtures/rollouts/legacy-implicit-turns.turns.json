@@ -1,0 +1,115 @@
+[
+  {
+    "completedAt": null,
+    "durationMs": null,
+    "error": null,
+    "id": "rollout-1",
+    "items": [
+      {
+        "id": "item-1",
+        "memoryCitation": null,
+        "phase": null,
+        "text": "before any user message",
+        "type": "agentMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": null,
+    "status": "completed"
+  },
+  {
+    "completedAt": null,
+    "durationMs": null,
+    "error": null,
+    "id": "rollout-2",
+    "items": [
+      {
+        "clientId": null,
+        "content": [
+          {
+            "text": "first",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-2",
+        "type": "userMessage"
+      },
+      {
+        "id": "item-3",
+        "memoryCitation": null,
+        "phase": null,
+        "text": "reply 1",
+        "type": "agentMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": null,
+    "status": "completed"
+  },
+  {
+    "completedAt": null,
+    "durationMs": null,
+    "error": null,
+    "id": "rollout-5",
+    "items": [
+      {
+        "clientId": null,
+        "content": [
+          {
+            "text": "second",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-4",
+        "type": "userMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": null,
+    "status": "completed"
+  },
+  {
+    "completedAt": null,
+    "durationMs": null,
+    "error": null,
+    "id": "rollout-7",
+    "items": [
+      {
+        "clientId": null,
+        "content": [
+          {
+            "text": "third, after compaction marker",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-5",
+        "type": "userMessage"
+      },
+      {
+        "id": "item-6",
+        "memoryCitation": null,
+        "phase": null,
+        "text": "reply 3",
+        "type": "agentMessage"
+      },
+      {
+        "id": "item-7",
+        "type": "contextCompaction"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": null,
+    "status": "completed"
+  }
+]

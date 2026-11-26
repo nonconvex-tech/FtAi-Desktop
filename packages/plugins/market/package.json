@@ -1,0 +1,49 @@
+{
+  "name": "@ftai/plugin-market",
+  "description": "行情：后端在 Rust 宿主的 TS 插件进程里，实时行情的 WebSocket（翻译自主进程的 market-stream）、行情 REST 与行情卡片快照的会话记录；remote 命名空间 ftaiMarket 由宿主挂载，没有界面一半",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types.d.ts",
+      "default": "./lib/types.js"
+    },
+    "./remote": {
+      "types": "./lib/remote.d.ts",
+      "default": "./lib/remote.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && ftai-plugin-remote",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "ws": "^8.22.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@ftai/plugin-sdk": "workspace:*",
+    "@ftai/plugin-sdk-internal": "workspace:*",
+    "@types/node": "^24.9.0",
+    "@types/ws": "^8.18.1",
+    "cordis": "4.0.0-rc.12",
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.10"
+  },
+  "ftai": {
+    "contract": "^2.0.0",
+    "host": "./lib/index.js"
+  }
+}

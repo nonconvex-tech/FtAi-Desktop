@@ -1,0 +1,139 @@
+appId: tech.ft.ftai-desktop
+productName: FtAi Desktop
+copyright: Copyright © 2026 Shanghai Non-Convex Intelligent Technology Co., Ltd.
+
+directories:
+  output: dist-package
+  buildResources: resources
+
+files:
+  - dist-electron/**/*
+  - package.json
+  # sourcemap 只用于上传 Sentry；打进安装包等于分发源码。
+  - "!**/*.map"
+
+# 页面启动壳、渲染进程与 Rust 宿主的 TS 插件运行时都在宿主运行时里（scripts/package/prepare-host-runtime.mjs 生成），由 afterPack 复制到
+# Resources/host-runtime；
+# app.asar 只有已整体打包的主进程与 preload，不收任何 node_modules（见 scripts/package/before-build.cjs）。
+afterPack: scripts/package/after-pack.cjs
+npmRebuild: true
+beforeBuild: scripts/package/before-build.cjs
+
+extraResources:
+  - from: binaries
+    to: binaries
+    # 只收运行时用到的随包二进制（scripts/package/prepare-binaries.mjs 组装）；目录里的下载件（officecli-<target>）
+    # 与旧版留下的 ftai-app-server、rg 都不进包。macOS 的 ftai-browser-host 在 mac.extraResources 单独列出。
+    filter:
+      - "officecli"
+      - "officecli.exe"
+      # Rust 宿主（docs/rust-host/）与放在它旁边的命令行工具 ftai（docs/rust-host/cli.md）
+      - "ftai-rust-host"
+      - "ftai-rust-host.exe"
+      - "ftai"
+      - "ftai.exe"
+      # Rust 宿主的钥匙串小助手与它加载的原生模块（@napi-rs/keyring，apps/rust-host/crates/host/keyring-helper.cjs）。
+      # 宿主的安装说明 ftai-rust-host.json 由 afterPack 另写，仓库里开发版的那份不收
+      - "ftai-keyring-helper.cjs"
+      # 电脑操控小程序（scripts/package/prepare-computer-use.mjs 组装）：位置记在宿主的安装说明里，宿主按它拉起。
+      # 不写进 mac.binaries——@electron/osx-sign 会自己发现嵌套的 .app 并签名。
+      # filter 只匹配文件，写目录名匹配不到任何东西，必须用通配把包里的文件逐个收进来。
+      - "FtAi Computer Use.app/**/*"
+      - "ftai-keyring.node"
+  # 应用自带的 Skill 与能力包，随 Rust 宿主分发（位置记在宿主的安装说明里）
+  - from: apps/rust-host/builtin
+    to: builtin
+  # Windows 托盘图标：icon.ico 自带多尺寸，打包后供 resolveTrayIconPath 在
+  # process.resourcesPath/icons 下命中，避免托盘图标显示为空白。
+  - from: resources/icons/icon.ico
+    to: icons/icon.ico
+  - from: resources/icons/tray-macos-template.png
+    to: icons/tray-macos-template.png
+  - from: resources/icons/tray-macos-template@2x.png
+    to: icons/tray-macos-template@2x.png
+
+protocols:
+  - name: FtAi Desktop Protocol
+    schemes:
+      - ftai
+
+mac:
+  extraResources:
+    - from: binaries/ftai-browser-host
+      to: binaries/ftai-browser-host
+  # 明确把新增 Mach-O sidecar 纳入签名；签名与公证仍需真实安装包验收。
+  binaries:
+    - Contents/Resources/binaries/ftai-browser-host
+    - Contents/Resources/binaries/ftai-rust-host
+    - Contents/Resources/binaries/ftai
+    - Contents/Resources/binaries/ftai-keyring.node
+  category: public.app-category.developer-tools
+  icon: resources/icons/icon.icns
+  target:
+    - dmg
+    - zip
+  # 架构由打包命令的 --arm64 / --x64 明确选择；文件名始终携带架构，供
+  # electron-updater 在合并后的 latest-mac.yml 中可靠选中对应 ZIP。
+  artifactName: "${productName}-${version}-${arch}.${ext}"
+  darkModeSupport: true
+  minimumSystemVersion: "12.0"
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: resources/entitlements.mac.plist
+  entitlementsInherit: resources/entitlements.mac.plist
+  # 照默认的方式签名，只给跑 TS 插件运行时的 Helper (Plugin) 换一份关掉库校验的 entitlements（见脚本注释）
+  sign: scripts/package/mac-sign.cjs
+  # @electron/osx-sign 会把这些普通二进制资源识别为通用代码，并把签名只写进
+  # extended attributes。DMG 能保留这些属性，但 Tauri 的 tar updater 不会；
+  # 跳过资源级签名后，顶层 App 仍会按文件内容封印它们，Mach-O/Framework/Helper
+  # 与无扩展名 sidecar 继续正常签名。
+  signIgnore: "\\.(?:asar|bin|dat|icns|nib|pak|png)$"
+  notarize: true
+  extendInfo:
+    # Electron 会用 CFBundleName 回退查找 "<CFBundleName> Helper.app"；它必须与
+    # productName 及实际 Helper 目录名一致，不能使用带 Beta 的展示名。
+    CFBundleName: "FtAi Desktop"
+    # macOS 菜单栏 / Dock / 通知展示 CFBundleDisplayName。
+    CFBundleDisplayName: "FtAi Desktop Beta"
+    NSCameraUsageDescription: "FtAi does not use the camera"
+    NSMicrophoneUsageDescription: "FtAi does not use the microphone"
+
+dmg:
+  title: "${productName} ${version}"
+  # electron-builder 公证的是内部 .app；DMG 外层签名既非必要，又容易让
+  # Gatekeeper 误判为“已签名但未公证”的容器。CI 会挂载 DMG 严格验证内部 .app。
+  sign: false
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+  window:
+    width: 540
+    height: 380
+
+win:
+  icon: resources/icons/icon.ico
+  verifyUpdateCodeSignature: false
+  # 只发 x64：Windows arm64 没有打包与验证（本地 package:win 同样只打 --x64）
+  target:
+    - target: nsis
+      arch:
+        - x64
+
+nsis:
+  # 写明默认的式样：签名与发布按这个名字只取当前版本的安装包（scripts/package/windows-installer.mjs）
+  artifactName: "${productName} Setup ${version}.${ext}"
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: FtAi Desktop
+  uninstallDisplayName: FtAi Desktop
+
+publish:
+  provider: generic
+  url: https://cdn.ft.tech/software/ft-ai-desktop/

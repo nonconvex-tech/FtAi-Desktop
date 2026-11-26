@@ -1,0 +1,28 @@
+# 系统公告 `ftaiAnnouncement`（docs/rust-host/plugin-map.md「导入与必达通道」），照 0.12 的 `@ftai/plugin-announcement`：
+# 经账号插件以登录身份取当前公告、上报展示与关闭。
+[package]
+name = "ftai-plugin-announcement"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-framework = { path = "../../crates/framework" }
+ftai-plugin-ftai-account = { path = "../ftai-account" }
+ftai-remote = { path = "../../crates/remote" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde.workspace = true
+serde_json.workspace = true
+ts-rs.workspace = true
+url = "2"
+
+[dev-dependencies]
+ftai-ext = { path = "../../crates/ext" }
+ftai-llm = { path = "../../crates/llm" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-plugin-network = { path = "../network" }
+futures.workspace = true
+tempfile = "3"
+tokio.workspace = true

@@ -1,0 +1,29 @@
+# 命令规则 `ftaiCommandRules`（docs/rust-host/plugin-map.md「审批与执行」），照 0.12 的 `@ftai/plugin-sandbox` 里命令规则那一半：
+# `$FTAI_HOME/rules/*.rules` 的读取与「始终允许」、forbidden / prompt、危险命令，以及每段都命中 allow 时不进沙箱。
+# 断网、读取范围、保护目录与文件工具的围栏已在 Agent 核心（crates/agent 的 sandbox）。
+[package]
+name = "ftai-plugin-sandbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-agent = { path = "../../crates/agent" }
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-remote = { path = "../../crates/remote" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+# Windows 危险命令里判断网址（同 0.12 的 URL.canParse）
+url = "2"
+
+[dev-dependencies]
+ftai-llm = { path = "../../crates/llm" }
+ftai-session = { path = "../../crates/session" }
+futures.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tempfile = "3"

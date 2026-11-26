@@ -1,0 +1,63 @@
+# Agent 核心：会话、轮次与步骤、模型请求、工具调用与审批，以及对界面的会话与对话方法。
+[package]
+name = "ftai-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# 发给模型的图片是 base64
+base64 = "0.22"
+dunce = "1"
+ftai-ext = { path = "../ext" }
+ftai-framework = { path = "../framework" }
+ftai-llm = { path = "../llm" }
+ftai-profile = { path = "../profile" }
+ftai-remote = { path = "../remote" }
+ftai-session = { path = "../session" }
+futures.workspace = true
+# glob 与 grep 用 ripgrep 自己的库：遍历与忽略规则（ignore）、逐行搜索（grep-searcher）、Rust 正则（grep-regex）
+grep-matcher = "0.1"
+grep-regex = "0.1"
+grep-searcher = "0.1"
+ignore = "0.4"
+# 附件：图片的解码与缩放
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+# JPEG 的编码：image 自带的编码器只会 4:4:4，同样的质量比 sharp 大约大一半
+jpeg-encoder = "0.7"
+# 有损 WebP 的编码：静态编进 libwebp 1.6.0（与 0.12 的 sharp 同一版本），用包里预先生成的绑定，不需要 clang
+libwebp-sys = "0.14"
+# 内嵌色彩配置文件到 sRGB 的转换（纯 Rust，image 已经依赖它）
+moxcms = "0.8"
+indexmap = "2"
+jiff = "0.2"
+reqwest = { version = "0.12", default-features = false }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+rand = "0.9"
+sha1 = "0.10"
+sha2 = "0.10"
+similar = "2"
+uuid = { version = "1", features = ["v4"] }
+# ignore 单线程遍历时的错误类型：取出其中的路径，换成 rg 打印的写法
+walkdir = "2"
+
+[target.'cfg(unix)'.dependencies]
+# 溢出目录清理时核对目录属于当前用户（geteuid）
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# 写入围栏比文件身份（卷序号加文件号，同 Node 的 stat 在 Windows 上的 dev、ino）
+same-file = "1"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+axum = "0.8"
+ftai-remote = { path = "../remote" }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }

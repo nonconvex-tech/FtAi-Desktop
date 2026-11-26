@@ -1,0 +1,44 @@
+# 对远程控制的控制端放开的宿主协议方法，由 controller_methods.rs 比对；流式方法标 (stream)。
+approval.respond
+catalog.watch (stream)
+commands.execute
+commands.list
+commands.watch (stream)
+goals.changes (stream)
+goals.clear
+goals.create
+goals.edit
+goals.get
+goals.pause
+goals.resume
+goals.watch (stream)
+interactions.watch (stream)
+models.catalog
+models.refresh
+models.watch (stream)
+question.answer
+session.attachment
+session.cancel
+session.compact
+session.create
+session.events
+session.follow (stream)
+session.fork
+session.prompt
+session.queue (stream)
+session.rename
+session.selectModel
+session.todos (stream)
+session.updateQueue
+workspace.archiveSession
+workspace.create
+workspace.delete
+workspace.insertBefore
+workspace.insertSessionBefore
+workspace.markSessionRead
+workspace.markSessionUnread
+workspace.pinSession
+workspace.rename
+workspace.unarchiveSession
+workspace.unpinSession
+workspace.watch (stream)

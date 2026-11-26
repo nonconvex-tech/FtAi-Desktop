@@ -1,0 +1,32 @@
+# 出网代理 `ftaiNetwork`（docs/rust-host/plugin-map.md「身份、凭据与网络」）：设置页「网络」的代理，宿主自己的出网都按它。
+[package]
+name = "ftai-plugin-network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+ftai-atomic-write = { path = "../../crates/atomic-write" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-remote = { path = "../../crates/remote" }
+futures.workspace = true
+getrandom = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tracing.workspace = true
+ts-rs.workspace = true
+unicode-normalization = "0.1"
+url = "2"
+webpki-roots = "1"
+
+[dev-dependencies]
+ftai-ext = { path = "../../crates/ext" }
+tempfile = "3"

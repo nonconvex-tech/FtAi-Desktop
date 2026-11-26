@@ -1,0 +1,59 @@
+# 旧版数据导入 `ftaiImport`（docs/rust-host/plugin-map.md「导入与必达通道」），照 0.12 的 `@ftai/plugin-importer`：
+# 0.11 直升 0.13 时把旧版的凭据、配置、项目与会话导进 FTAI_HOST_HOME，落点与 0.12 的导入器相同。
+[package]
+name = "ftai-plugin-importer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# 坏路径兜底 URI 里的原始字节（base64url）
+base64 = "0.22"
+ftai-agent = { path = "../../crates/agent" }
+ftai-framework = { path = "../../crates/framework" }
+# 导入写进持有各份数据的插件（src/targets.rs）
+ftai-plugin-data-sources = { path = "../data-sources" }
+ftai-plugin-ftai-account = { path = "../ftai-account" }
+ftai-plugin-host = { path = "../../crates/plugin-host" }
+ftai-plugin-mcp = { path = "../mcp" }
+ftai-plugin-memory = { path = "../memory" }
+ftai-plugin-packs = { path = "../packs" }
+ftai-plugin-providers = { path = "../providers" }
+ftai-plugin-schedule = { path = "../schedule" }
+ftai-plugin-skills = { path = "../skills" }
+ftai-plugin-workspace = { path = "../workspace" }
+ftai-plugin-workspace-changes = { path = "../workspace-changes" }
+ftai-profile = { path = "../../crates/profile" }
+ftai-remote = { path = "../../crates/remote" }
+ftai-session = { path = "../../crates/session" }
+ftai-storage = { path = "../../crates/storage" }
+futures.workspace = true
+# 台账的单元结果里旧内容条数的键按插入顺序写出，与 0.12 的台账逐字相同
+indexmap = { version = "2", features = ["serde"] }
+# 旧版的 goal 库（goals_1.sqlite）：拷到临时目录连同 WAL 一起读
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+# 台账记录名取原键的 SHA-256 摘要（同 0.12）
+sha2 = "0.10"
+tokio.workspace = true
+# 旧版的 config.toml
+toml = { version = "0.8", features = ["preserve_order"] }
+tokio-util = "0.7"
+tracing.workspace = true
+ts-rs.workspace = true
+# 消息里记的本机图片可能是 `file:` URL
+url = "2"
+# 旧版压缩的 rollout（`.jsonl.zst`）
+zstd = "0.13"
+
+[dev-dependencies]
+ftai-ext = { path = "../../crates/ext" }
+# examples/run_sample.rs 组合导入要写的插件（同宿主入口）
+ftai-llm = { path = "../../crates/llm" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-plugin-network = { path = "../network" }
+ftai-plugin-sessions = { path = "../sessions" }
+tempfile = "3"

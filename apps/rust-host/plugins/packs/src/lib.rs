@@ -1,0 +1,831 @@
+//! 能力包（服务 `ftaiPacks`，remote 命名空间 `ftaiPacks`），照 0.12 的 `@ftai/plugin-packs`（翻译自旧版的 `core-plugins`
+//! 与 app-server 的 `plugin/*`）。能力包是 Skill、MCP 服务器（以及只列出的 App 与钩子）的打包分发，与 TS 插件是两回事。
+//!
+//! - **存放照旧版、新旧共用**（store.rs、manifest.rs）：`$FTAI_HOME/plugins/cache/<命名空间>/<名字>/<版本>`；内置能力包随应用
+//!   自带（目录由宿主给出），不读旧版写的 `cache/builtin`。
+//! - **开关**存在 `FTAI_HOST_HOME/packs.json`（格式同 `skills.json`，用 skills 插件的 state.rs），装上即启用。读不了时沿用上次读到的；
+//!   从没读成功过时一个都不启用：不知道用户关了哪些，就不擅自运行第三方的服务器。
+//! - **内容交给两个插件登记**（contents.rs）：Skill 交给 skills 插件，MCP 服务器交给 mcp 插件；它们的开关、审批、遮蔽与运行都在
+//!   那边。启动、装卸、升级与开关后重新登记，登记的内容没变时不重新登记；界面每次列出时顺带对一次。
+//! - **安装、升级与卸载**照旧版规则（source.rs、store.rs）：同名时交回冲突让界面选「另装一份」或「更新」；替换或删除目录之前先撤下
+//!   它的服务器（Windows 上运行中的进程锁着文件）。卸载连同数据目录与它的开关、审批一起删。
+//! - **@ 提到能力包**时在这一步补一段说明（mention.rs）；**模型管理能力的四个工具**（tools.rs），写工具在 `tools/pre-execute`
+//!   按权限模式要批准。
+//! - **官方市场**：市场配置经账号插件以登录身份向服务端取（未登录时取到公共市场），再拉取它给的索引；界面只做规范化。
+//! - 能力包装卸、升级或开关变了发 `ftai-packs/changed`（宿主内部的扩展点），用到 [`FtaiPacks::is_enabled`] 的插件据此重新判断。
+//!
+//! 与 0.12 的差别：写工具的询问只带英文说明（扩展点表的 `ask` 没有按语言显示的说明）。
+
+pub mod contents;
+pub mod manifest;
+pub mod mention;
+pub mod source;
+pub mod store;
+pub mod tools;
+pub mod types;
+
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use ftai_agent::engine::Engine;
+use ftai_agent::registry::TOOLS;
+use ftai_agent::remote::ENGINE;
+use ftai_ext::{
+    FtaiPacksChanged, PreStep, PreStepDecision, PreStepPoint, PreToolDecision, ToolExecution,
+    ToolsPreExecute,
+};
+use ftai_framework::{Context, PluginSpec, ServiceKey};
+use ftai_install_source::market::{
+    MarketChoice, fetch_market_index, market_unavailable, official_market_choice,
+};
+use ftai_plugin_ftai_account::FTAI_ACCOUNT;
+use ftai_plugin_ftai_account::ftai_api::FtaiRequestInit;
+use ftai_plugin_mcp::pack::PackServers;
+use ftai_plugin_mcp::{FTAI_MCP, FtaiMcp};
+use ftai_plugin_network::{FTAI_NETWORK, FtaiNetwork};
+use ftai_plugin_skills::discovery::PackSkills;
+use ftai_plugin_skills::state::{StateWriteError, read_disabled, write_enabled};
+use ftai_plugin_skills::{FTAI_SKILLS, FtaiSkills};
+use ftai_remote::{REMOTE, RemoteError};
+use futures::StreamExt;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::broadcast;
+
+use crate::contents::{pack_apps, pack_hooks, pack_servers, pack_skill_paths};
+use crate::manifest::{
+    ManifestError, find_manifest, install_version, is_valid_segment, parse_manifest,
+};
+use crate::mention::{mentioned_packs, render_mention_hint};
+use crate::source::prepare_pack;
+use crate::store::{
+    BUILTIN_NAMESPACE, InstalledPack, install_pack, list_builtin, list_installed, pack_base,
+    parse_pack_id, uninstall_pack, write_origin,
+};
+use crate::tools::{CAPABILITY_WRITE_TOOLS, capability_tools, install_approval_decision};
+use crate::types::{
+    ConflictAction, PackConflict, PackConflictCandidate, PackEntry, PackEvent, PackInstallOptions,
+    PackInstallResult, PackInstallSource, PackOfficialMarket,
+};
+
+pub const FTAI_PACKS: ServiceKey<FtaiPacks> = ServiceKey::new("ftaiPacks");
+
+/// 能力包市场的配置：服务端按身份在公共市场与内部市场两份配置中选一份下发，值是索引本身或索引的地址。
+const MARKET_CONFIG_PATH: &str = "/api/v1/desktop/plugins/marketplace";
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    /// 旧版的数据目录，能力包在其下 `plugins/cache`。
+    pub ftai_home: PathBuf,
+    /// 开关文件，组合里是 `FTAI_HOST_HOME/packs.json`。
+    pub state_path: PathBuf,
+    /// 应用自带的能力包；不给时没有内置的。
+    #[serde(default)]
+    pub builtin_dir: Option<PathBuf>,
+}
+
+fn not_found(id: &str) -> RemoteError {
+    RemoteError::new(
+        "ftai-packs/not-found",
+        format!("pack \"{id}\" is not installed"),
+    )
+    .with_details(json!({ "id": id }))
+}
+
+fn write_failed(reason: &str) -> RemoteError {
+    RemoteError::new(
+        "ftai-packs/write-failed",
+        format!("cannot write the pack: {reason}"),
+    )
+    .with_details(json!({ "reason": reason }))
+}
+
+fn manifest_invalid(reason: &str) -> RemoteError {
+    RemoteError::new("ftai-packs/manifest-invalid", reason)
+        .with_details(json!({ "reason": reason }))
+}
+
+fn state_unreadable(reason: &str) -> RemoteError {
+    RemoteError::new("ftai-packs/state-unreadable", reason)
+        .with_details(json!({ "reason": reason }))
+}
+
+fn builtin_reserved(message: &str) -> RemoteError {
+    RemoteError::new("ftai-packs/builtin-reserved", message).with_details(json!({}))
+}
+
+fn candidate(pack: &InstalledPack) -> PackConflictCandidate {
+    PackConflictCandidate {
+        id: pack.id.clone(),
+        name: pack.name.clone(),
+        display_name: pack.manifest.as_ref().map_or_else(
+            || pack.name.clone(),
+            |manifest| manifest.display_name.clone(),
+        ),
+        installed_from: pack.origin.clone(),
+    }
+}
+
+/// 安装用的临时目录，丢掉时删除（安装半路被撤销也不留下）。
+struct WorkDir(PathBuf);
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    /// 上次读到的关掉的能力包；从没读成功过时为 None（一个都不启用）。
+    disabled: Option<BTreeSet<String>>,
+    /// `packs.json` 读不了时的原因。
+    state_error: Option<String>,
+    /// 上次登记给两个插件的内容；没变时不重新登记（mcp 插件会因此重新对齐）。
+    registered: Option<String>,
+    /// 上次列出的能力包（@ 提到时查显示名与开关）。
+    entries: Vec<PackEntry>,
+}
+
+pub struct FtaiPacks {
+    home: Context,
+    ftai_home: PathBuf,
+    state_path: PathBuf,
+    builtin_dir: Option<PathBuf>,
+    skills: Arc<FtaiSkills>,
+    mcp: Arc<FtaiMcp>,
+    network: Arc<FtaiNetwork>,
+    engine: Arc<Engine>,
+    inner: Mutex<Inner>,
+    /// 开关、安装、卸载与重新登记串行：两次写 `packs.json` 不互相覆盖，装卸时的撤下与重新登记不交错。
+    queue: tokio::sync::Mutex<()>,
+    events: broadcast::Sender<()>,
+}
+
+impl FtaiPacks {
+    /// 能力包现在开着没有（宿主内部用，不经 remote）。口径与登记给 Skill、MCP 的相同：`packs.json` 读不了时沿用上次读到的，
+    /// 从没读成功过时一律为否；启动后第一次读完会发 `ftai-packs/changed`。同 0.12 不看装没装（内置的 `documents@builtin`
+    /// 由用到它的插件按名字问）。
+    pub fn is_enabled(&self, id: &str) -> bool {
+        self.inner
+            .lock()
+            .unwrap()
+            .disabled
+            .as_ref()
+            .is_some_and(|disabled| !disabled.contains(id))
+    }
+
+    async fn emit(&self) {
+        let _ = self.events.send(());
+        self.home.emit::<FtaiPacksChanged>(()).await;
+    }
+
+    /// 读开关：读不了时沿用上次的，原因记在 `state_error`。
+    fn read_state(&self) {
+        let state = read_disabled(&self.state_path);
+        let mut inner = self.inner.lock().unwrap();
+        match state.error {
+            None => {
+                inner.disabled = Some(state.disabled);
+                inner.state_error = None;
+            }
+            Some(error) => {
+                if inner.state_error.is_none() {
+                    tracing::warn!("ftai-packs: {error}");
+                }
+                inner.state_error = Some(error);
+            }
+        }
+    }
+
+    /// 内置的与 `$FTAI_HOME` 里装的。
+    async fn scan(&self) -> anyhow::Result<Vec<InstalledPack>> {
+        let builtin = self.builtin_dir.clone();
+        let ftai_home = self.ftai_home.clone();
+        Ok(tokio::task::spawn_blocking(move || {
+            let mut packs = match &builtin {
+                Some(dir) => list_builtin(dir)?,
+                None => Vec::new(),
+            };
+            packs.extend(list_installed(&ftai_home)?);
+            Ok::<_, std::io::Error>(packs)
+        })
+        .await??)
+    }
+
+    /// 扫一遍，把有变化的内容登记给两个插件；`withhold` 先不登记（升级前撤下它的服务器）。调用方持有 `queue`。
+    async fn refresh(&self, withhold: Option<&str>) -> anyhow::Result<Vec<PackEntry>> {
+        let packs = self.scan().await?;
+        self.read_state();
+        let enabled_of = |id: &str| self.is_enabled(id);
+        let withhold = withhold.map(str::to_owned);
+        let rows: Vec<(PackEntry, Option<(PackSkills, PackServers)>)> = {
+            let packs = packs.clone();
+            let enabled: Vec<bool> = packs.iter().map(|pack| enabled_of(&pack.id)).collect();
+            tokio::task::spawn_blocking(move || {
+                packs
+                    .into_iter()
+                    .zip(enabled)
+                    .map(|(pack, enabled)| registration(pack, enabled, withhold.as_deref()))
+                    .collect()
+            })
+            .await?
+        };
+        let mut skills = Vec::new();
+        let mut servers = Vec::new();
+        let mut entries = Vec::new();
+        for (entry, registered) in rows {
+            entries.push(entry);
+            if let Some((pack_skills, pack_servers)) = registered {
+                skills.push(pack_skills);
+                servers.push(pack_servers);
+            }
+        }
+        let key = format!("{skills:?}{servers:?}");
+        let changed = {
+            let mut inner = self.inner.lock().unwrap();
+            inner.entries = entries.clone();
+            let changed = inner.registered.as_deref() != Some(key.as_str());
+            if changed {
+                inner.registered = Some(key);
+            }
+            changed
+        };
+        if changed {
+            self.skills.set_packs(skills);
+            self.mcp.set_packs(servers).await;
+            self.emit().await;
+        }
+        Ok(entries)
+    }
+
+    /// 找已装的能力包；不在时报 `not-found`。
+    async fn require(&self, id: &str) -> Result<InstalledPack, RemoteError> {
+        let packs = self.scan().await.map_err(RemoteError::internal)?;
+        packs
+            .into_iter()
+            .find(|pack| pack.id == id)
+            .ok_or_else(|| not_found(id))
+    }
+
+    /// @ 提到的能力包里，开着的那几个的说明。
+    async fn mention_hints(&self, ids: &[String]) -> Vec<String> {
+        let packs: Vec<PackEntry> = {
+            let inner = self.inner.lock().unwrap();
+            ids.iter()
+                .flat_map(|id| {
+                    inner
+                        .entries
+                        .iter()
+                        .filter(|entry| &entry.id == id && entry.enabled && entry.error.is_none())
+                        .cloned()
+                        .collect::<Vec<_>>()
+                })
+                .collect()
+        };
+        if packs.is_empty() {
+            return Vec::new();
+        }
+        let skills = self.skills.list(None).await;
+        // `mcp.json` 读不了时列不出服务器，只说 Skill
+        let servers = self.mcp.list().await.unwrap_or_default();
+        packs
+            .iter()
+            .filter_map(|pack| {
+                let skill_names: Vec<String> = skills
+                    .skills
+                    .iter()
+                    .filter(|skill| {
+                        skill.pack.as_deref() == Some(pack.id.as_str())
+                            && skill.enabled
+                            && skill.shadowed_by.is_none()
+                    })
+                    .map(|skill| skill.name.clone())
+                    .collect();
+                let server_names: Vec<String> = servers
+                    .iter()
+                    .filter(|server| {
+                        server["pack"] == pack.id.as_str() && server["state"] == "ready"
+                    })
+                    .filter_map(|server| server["name"].as_str().map(str::to_owned))
+                    .collect();
+                render_mention_hint(&pack.display_name, &skill_names, &server_names)
+            })
+            .collect()
+    }
+
+    // ── 宿主协议方法（界面）与工具 ───────────────────────────────────────────────
+
+    /// 全部能力包（内置的在前，其余按 id）。`packs.json` 读不了时拒绝，等用户修好。
+    pub async fn list(&self) -> Result<Vec<PackEntry>, RemoteError> {
+        let _queue = self.queue.lock().await;
+        let entries = self.refresh(None).await.map_err(RemoteError::internal)?;
+        if let Some(reason) = self.inner.lock().unwrap().state_error.clone() {
+            return Err(state_unreadable(&reason));
+        }
+        Ok(entries)
+    }
+
+    /// 打开或关掉能力包：关掉后它的 Skill 与 MCP 服务器下一步起就不再可用。
+    pub async fn set_enabled(&self, id: &str, enabled: bool) -> Result<(), RemoteError> {
+        let _queue = self.queue.lock().await;
+        self.require(id).await?;
+        let path = self.state_path.clone();
+        let key = id.to_owned();
+        tokio::task::spawn_blocking(move || write_enabled(&path, &key, enabled))
+            .await
+            .map_err(RemoteError::internal)?
+            .map_err(|error| match error {
+                StateWriteError::Unreadable(reason) => state_unreadable(&reason),
+                StateWriteError::Write(error) => write_failed(&error.to_string()),
+            })?;
+        self.refresh(None).await.map_err(RemoteError::internal)?;
+        self.emit().await;
+        Ok(())
+    }
+
+    /// 安装（remote 名是 `add`：界面一侧的命名空间服务自带 `install`）。与已装的同名、又没说怎么办时什么都不装，交回冲突。
+    pub async fn add(
+        &self,
+        source: PackInstallSource,
+        options: PackInstallOptions,
+    ) -> Result<PackInstallResult, RemoteError> {
+        let _queue = self.queue.lock().await;
+        let installed = self.scan().await.map_err(RemoteError::internal)?;
+        let update = options.conflict_action == Some(ConflictAction::UpdateExisting);
+        if options
+            .target
+            .as_deref()
+            .and_then(parse_pack_id)
+            .is_some_and(|(_, namespace)| namespace == BUILTIN_NAMESPACE)
+        {
+            return Err(builtin_reserved(
+                "the builtin namespace is reserved for packs bundled with the app",
+            ));
+        }
+        let target = update
+            .then(|| {
+                installed
+                    .iter()
+                    .find(|pack| Some(&pack.id) == options.target.as_ref())
+            })
+            .flatten()
+            .cloned();
+        if update && target.is_none() {
+            return Err(not_found(options.target.as_deref().unwrap_or_default()));
+        }
+        let namespace = target.as_ref().map_or_else(
+            || unique_namespace(&installed),
+            |pack| pack.namespace.clone(),
+        );
+        let work = WorkDir(std::env::temp_dir().join(format!(
+            "ftai-pack-install-{}",
+            uuid::Uuid::new_v4().simple()
+        )));
+        std::fs::create_dir_all(&work.0).map_err(|error| write_failed(&error.to_string()))?;
+        let mut touched = false;
+        let result = self
+            .install(
+                source,
+                &options,
+                &installed,
+                target.as_ref(),
+                &namespace,
+                &work.0,
+                &mut touched,
+            )
+            .await;
+        // 失败时也重新登记：升级前撤下的要恢复
+        if touched {
+            if let Err(error) = self.refresh(None).await {
+                tracing::warn!("ftai-packs: refreshing after an install failed: {error:#}");
+            }
+            self.emit().await;
+        }
+        result
+    }
+
+    async fn install(
+        &self,
+        source: PackInstallSource,
+        options: &PackInstallOptions,
+        installed: &[InstalledPack],
+        target: Option<&InstalledPack>,
+        namespace: &str,
+        work_dir: &Path,
+        touched: &mut bool,
+    ) -> Result<PackInstallResult, RemoteError> {
+        let prepared = prepare_pack(&source, work_dir, &self.network.no_redirect_client()).await?;
+        // prepare_pack 只交回带清单的目录
+        let manifest_path = find_manifest(&prepared.root)
+            .ok_or_else(|| manifest_invalid("no pack manifest in the source"))?;
+        let text = std::fs::read_to_string(&manifest_path)
+            .map_err(|error| manifest_invalid(&error.to_string()))?;
+        let parsed = parse_manifest(&prepared.root, &text)
+            .and_then(|manifest| Ok((manifest.name, install_version(&text)?)));
+        let (name, version) = parsed.map_err(|ManifestError(reason)| manifest_invalid(&reason))?;
+        if !is_valid_segment(&name) {
+            return Err(manifest_invalid(&format!(
+                "invalid plugin name \"{name}\": only ASCII letters, digits, \"_\" and \"-\" are allowed"
+            )));
+        }
+        let same_name: Vec<&InstalledPack> =
+            installed.iter().filter(|pack| pack.name == name).collect();
+        if options.conflict_action.is_none() && !same_name.is_empty() {
+            return Ok(PackInstallResult::Conflict(PackConflict {
+                candidates: same_name.into_iter().map(candidate).collect(),
+            }));
+        }
+        if let Some(target) = target
+            && target.name != name
+        {
+            return Err(RemoteError::new(
+                "ftai-packs/update-mismatch",
+                format!("the new pack \"{name}\" does not match \"{}\"", target.id),
+            )
+            .with_details(json!({})));
+        }
+        let id = format!("{name}@{namespace}");
+        *touched = true;
+        // 升级：先撤下旧版本（停掉它的服务器）再换目录
+        if target.is_some() {
+            self.refresh(Some(&id))
+                .await
+                .map_err(RemoteError::internal)?;
+        }
+        let base = pack_base(&self.ftai_home, &name, namespace);
+        let root = prepared.root.clone();
+        let installed_version = version.clone();
+        let path =
+            tokio::task::spawn_blocking(move || install_pack(&root, &base, &installed_version))
+                .await
+                .map_err(RemoteError::internal)?
+                .map_err(|error| write_failed(&error.to_string()))?;
+        if let Err(error) = write_origin(&path, &prepared.origin) {
+            tracing::warn!("ftai-packs: cannot record the install source of {id}: {error}");
+        }
+        tracing::info!(
+            "ftai-packs: installed {id} {version} from {}",
+            source.source_type()
+        );
+        let entries = self.refresh(None).await.map_err(RemoteError::internal)?;
+        let entry = entries
+            .into_iter()
+            .find(|entry| entry.id == id)
+            .ok_or_else(|| not_found(&id))?;
+        Ok(PackInstallResult::Pack(Box::new(entry)))
+    }
+
+    /// 卸载：撤下它的 Skill 与服务器（连同开关、审批与 OAuth 令牌），再删目录与数据目录（同旧版）。
+    pub async fn uninstall(&self, id: &str) -> Result<(), RemoteError> {
+        let _queue = self.queue.lock().await;
+        let parsed = parse_pack_id(id);
+        if parsed.is_some_and(|(_, namespace)| namespace == BUILTIN_NAMESPACE) {
+            return Err(builtin_reserved(
+                "packs bundled with the app cannot be uninstalled",
+            ));
+        }
+        let ftai_home = self.ftai_home.clone();
+        let installed = tokio::task::spawn_blocking(move || list_installed(&ftai_home))
+            .await
+            .map_err(RemoteError::internal)?
+            .map_err(RemoteError::internal)?;
+        let Some((name, namespace)) = parsed.filter(|_| installed.iter().any(|pack| pack.id == id))
+        else {
+            return Err(not_found(id));
+        };
+        self.mcp.remove_pack(id).await;
+        self.skills
+            .remove_pack(id)
+            .await
+            .map_err(RemoteError::internal)?;
+        // 两个插件已经撤下了它：下面重新登记时不论扫出什么都要登记一次
+        self.inner.lock().unwrap().registered = None;
+        let (ftai_home, name, namespace) = (
+            self.ftai_home.clone(),
+            name.to_owned(),
+            namespace.to_owned(),
+        );
+        let removed =
+            tokio::task::spawn_blocking(move || uninstall_pack(&ftai_home, &name, &namespace))
+                .await
+                .map_err(RemoteError::internal)?;
+        if let Err(error) = removed {
+            // 删了一半：剩下的照样列出、登记，开关不动
+            let _ = self.refresh(None).await;
+            self.emit().await;
+            return Err(write_failed(&error.to_string()));
+        }
+        let path = self.state_path.clone();
+        let key = id.to_owned();
+        let forgotten = tokio::task::spawn_blocking(move || write_enabled(&path, &key, true))
+            .await
+            .map_err(RemoteError::internal)?;
+        // `packs.json` 读不了时留着这一条也无害（能力包已经没了）
+        if let Err(StateWriteError::Write(error)) = forgotten {
+            return Err(write_failed(&error.to_string()));
+        }
+        tracing::info!("ftai-packs: uninstalled {id}");
+        self.refresh(None).await.map_err(RemoteError::internal)?;
+        self.emit().await;
+        Ok(())
+    }
+
+    /// 官方能力包市场的索引，原样返回（规范化由界面做）。配置是内联的索引时就是它，是地址时拉取那份索引（只收不含凭据的
+    /// https）。账号插件不在时取不到配置，按不可用处理；服务端没有配置市场（404）时为 None。
+    pub async fn official_market(&self) -> Result<Option<PackOfficialMarket>, RemoteError> {
+        let config = async {
+            let account = self
+                .home
+                .get(FTAI_ACCOUNT)
+                .ok_or_else(|| "the account service is not running".to_owned())?;
+            let response = account
+                .request(MARKET_CONFIG_PATH, FtaiRequestInit::default(), false)
+                .await
+                .map_err(|error| error.message)?;
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            if !response.status().is_success() {
+                return Err(format!("HTTP {}", response.status().as_u16()));
+            }
+            response
+                .json::<Value>()
+                .await
+                .map(Some)
+                .map_err(|error| error.to_string())
+        }
+        .await
+        .map_err(|message| market_unavailable(&message))?;
+        let Some(config) = config else {
+            return Ok(None);
+        };
+        match official_market_choice(&config, "plugins", &["url", "indexUrl", "catalogUrl"]) {
+            None => Ok(None),
+            Some(MarketChoice::Inline(index)) => Ok(Some(PackOfficialMarket { index, url: None })),
+            Some(MarketChoice::Url(url)) => {
+                let index = fetch_market_index(&self.network.client(), &url, false, None).await?;
+                Ok(Some(PackOfficialMarket {
+                    index,
+                    url: Some(url),
+                }))
+            }
+        }
+    }
+
+    // ── Agent 那边 ─────────────────────────────────────────────────────────────
+
+    /// 写工具要不要批准（`tools/pre-execute`）：不是写工具时为 None。
+    fn approval_decision(&self, exec: &ToolExecution) -> Option<PreToolDecision> {
+        if !CAPABILITY_WRITE_TOOLS.contains(&exec.name.as_str()) {
+            return None;
+        }
+        let args = ftai_agent::args::parse(&exec.arguments);
+        let (mode, can_ask) = ftai_plugin_mcp::session_permissions(&self.engine, &exec.agent.id);
+        let full_access = mode == ftai_agent::permissions::SandboxMode::DangerFullAccess;
+        install_approval_decision(&exec.name, &args, full_access, can_ask)
+    }
+}
+
+/// 一个能力包的列表项与要登记给两个插件的内容（清单读不出来、或这次先不登记的没有）。
+fn registration(
+    pack: InstalledPack,
+    enabled: bool,
+    withhold: Option<&str>,
+) -> (PackEntry, Option<(PackSkills, PackServers)>) {
+    let manifest = pack.manifest.as_ref();
+    let entry = PackEntry {
+        id: pack.id.clone(),
+        name: pack.name.clone(),
+        namespace: pack.namespace.clone(),
+        version: pack.version.clone(),
+        display_name: manifest.map_or_else(
+            || pack.name.clone(),
+            |manifest| manifest.display_name.clone(),
+        ),
+        description: manifest.and_then(|manifest| manifest.description.clone()),
+        developer_name: manifest.and_then(|manifest| manifest.developer_name.clone()),
+        locales: manifest.and_then(|manifest| manifest.locales.clone()),
+        icon: manifest.and_then(|manifest| manifest.icon.clone()),
+        builtin: pack.namespace == BUILTIN_NAMESPACE,
+        enabled,
+        error: pack.error.clone(),
+        path: pack.path.to_string_lossy().into_owned(),
+        installed_from: pack.origin.clone(),
+        apps: manifest
+            .map(|manifest| pack_apps(&pack.path, manifest))
+            .unwrap_or_default(),
+        hooks: manifest
+            .map(|manifest| pack_hooks(&pack.path, manifest))
+            .unwrap_or_default(),
+    };
+    let registered = manifest
+        .filter(|_| withhold != Some(pack.id.as_str()))
+        .map(|manifest| {
+            (
+                PackSkills {
+                    pack: pack.id.clone(),
+                    root: pack.path.clone(),
+                    paths: pack_skill_paths(&pack.path, manifest),
+                    enabled,
+                },
+                PackServers {
+                    pack: pack.id.clone(),
+                    root: pack.path.clone(),
+                    servers: pack_servers(&pack.path, manifest),
+                    enabled,
+                },
+            )
+        });
+    (entry, registered)
+}
+
+/// 新装的命名空间：`manual-` 加 12 位随机十六进制（同旧版），不与已有的重复。
+fn unique_namespace(installed: &[InstalledPack]) -> String {
+    let used: HashSet<&str> = installed
+        .iter()
+        .map(|pack| pack.namespace.as_str())
+        .collect();
+    loop {
+        let namespace = format!(
+            "manual-{}",
+            &uuid::Uuid::new_v4().simple().to_string()[..12]
+        );
+        if !used.contains(namespace.as_str()) {
+            return namespace;
+        }
+    }
+}
+
+/// 「changed」合并后的变化推送：连上时先推一次；连续的合并成一个（界面收到后总是读最新的列表）。
+fn watch_events(
+    receiver: broadcast::Receiver<()>,
+) -> futures::stream::BoxStream<'static, Result<PackEvent, RemoteError>> {
+    let changed = || PackEvent::Changed;
+    let internal = futures::stream::unfold(receiver, |mut receiver| async move {
+        match receiver.recv().await {
+            Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => Some(((), receiver)),
+            Err(broadcast::error::RecvError::Closed) => None,
+        }
+    });
+    futures::stream::once(async move { Ok(changed()) })
+        .chain(internal.ready_chunks(64).map(move |_| Ok(changed())))
+        .boxed()
+}
+
+#[derive(Deserialize)]
+struct SetEnabledParams {
+    id: String,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct AddParams {
+    source: PackInstallSource,
+    #[serde(default)]
+    options: PackInstallOptions,
+}
+
+#[derive(Deserialize)]
+struct IdParams {
+    id: String,
+}
+
+pub fn plugin() -> PluginSpec {
+    PluginSpec::new("packs", |ctx: Context, config: Config| async move {
+        let registry = ctx
+            .get(TOOLS)
+            .ok_or_else(|| anyhow::anyhow!("tool registry is gone"))?;
+        let remote = ctx
+            .get(REMOTE)
+            .ok_or_else(|| anyhow::anyhow!("remote is not provided"))?;
+        let get = |name: &str| anyhow::anyhow!("{name} is not provided");
+        let packs = Arc::new(FtaiPacks {
+            home: ctx.clone(),
+            ftai_home: config.ftai_home,
+            state_path: config.state_path,
+            builtin_dir: config.builtin_dir,
+            skills: ctx.get(FTAI_SKILLS).ok_or_else(|| get("ftaiSkills"))?,
+            mcp: ctx.get(FTAI_MCP).ok_or_else(|| get("ftaiMcp"))?,
+            network: ctx.get(FTAI_NETWORK).ok_or_else(|| get("ftaiNetwork"))?,
+            engine: ctx.get(ENGINE).ok_or_else(|| get("agents"))?,
+            inner: Mutex::default(),
+            queue: tokio::sync::Mutex::new(()),
+            events: broadcast::channel(64).0,
+        });
+
+        // 本插件撤下时撤下登记的内容（两个插件还在；它们自己重载时本插件随之重启、重新登记）
+        let (skills, mcp) = (packs.skills.clone(), packs.mcp.clone());
+        ctx.effect(move || {
+            skills.set_packs(Vec::new());
+            tokio::spawn(async move { mcp.set_packs(Vec::new()).await });
+        });
+
+        let weak = Arc::downgrade(&packs);
+        for tool in capability_tools(&weak) {
+            registry.register(&ctx, None, tool)?;
+        }
+        // 「替我审批」下的询问由核心在这个瀑布之后交审查者，这里照常给出 ask（同 MCP 工具）
+        let approving = weak.clone();
+        ctx.on_waterfall::<ToolsPreExecute, _, _>(move |exec: ToolExecution, next| {
+            let packs = approving.clone();
+            async move {
+                match packs
+                    .upgrade()
+                    .and_then(|packs| packs.approval_decision(&exec))
+                {
+                    None => next.run(exec).await,
+                    // 询问之前先让下游判：下游的拒绝优先
+                    Some(ask @ PreToolDecision::Ask { .. }) => match next.run(exec).await {
+                        PreToolDecision::Allow => ask,
+                        downstream => downstream,
+                    },
+                    Some(decision) => decision,
+                }
+            }
+        });
+
+        let stepping = weak.clone();
+        ctx.on_waterfall::<PreStepPoint, _, _>(move |input: PreStep, next| {
+            let packs = stepping.clone();
+            async move {
+                let claimed = input.claimed.clone();
+                let decision = next.run(input).await;
+                let Some(packs) = packs.upgrade() else {
+                    return decision;
+                };
+                let mut messages = match decision {
+                    PreStepDecision::Enter { messages } => messages,
+                    rejected => return rejected,
+                };
+                let ids = mentioned_packs(&claimed);
+                if ids.is_empty() {
+                    return PreStepDecision::Enter { messages };
+                }
+                let hints = packs.mention_hints(&ids).await;
+                if !hints.is_empty() {
+                    messages.push(ftai_agent::prompt::user_message(
+                        &hints.join("\n\n"),
+                        json!({ "kind": "pack-mention", "form": "instructions", "packs": ids }),
+                    ));
+                }
+                PreStepDecision::Enter { messages }
+            }
+        });
+
+        let shared = packs.clone();
+        remote.call(&ctx, "ftaiPacks.list", move |(): ()| {
+            let packs = shared.clone();
+            async move { packs.list().await }
+        })?;
+        let shared = packs.clone();
+        remote.call(
+            &ctx,
+            "ftaiPacks.setEnabled",
+            move |params: SetEnabledParams| {
+                let packs = shared.clone();
+                async move { packs.set_enabled(&params.id, params.enabled).await }
+            },
+        )?;
+        let shared = packs.clone();
+        remote.call(&ctx, "ftaiPacks.add", move |params: AddParams| {
+            let packs = shared.clone();
+            async move { packs.add(params.source, params.options).await }
+        })?;
+        let shared = packs.clone();
+        remote.call(&ctx, "ftaiPacks.delete", move |params: IdParams| {
+            let packs = shared.clone();
+            async move { packs.uninstall(&params.id).await }
+        })?;
+        let shared = packs.clone();
+        remote.call(&ctx, "ftaiPacks.officialMarket", move |(): ()| {
+            let packs = shared.clone();
+            async move { packs.official_market().await }
+        })?;
+        let shared = packs.clone();
+        remote.stream(&ctx, "ftaiPacks.watch", move |(): ()| {
+            watch_events(shared.events.subscribe())
+        })?;
+
+        ctx.provide(FTAI_PACKS, packs.clone())?;
+        // 第一次读完之前 is_enabled 一律为否；读完发 ftai-packs/changed。不等：mcp 对齐可能要起服务器
+        let loading = packs.clone();
+        ctx.spawn(async move {
+            let _queue = loading.queue.lock().await;
+            if let Err(error) = loading.refresh(None).await {
+                tracing::error!("ftai-packs: loading packs failed: {error:#}");
+            }
+        });
+        Ok(())
+    })
+    .inject(&[
+        TOOLS.name(),
+        REMOTE.name(),
+        ENGINE.name(),
+        FTAI_NETWORK.name(),
+        FTAI_SKILLS.name(),
+        FTAI_MCP.name(),
+    ])
+}

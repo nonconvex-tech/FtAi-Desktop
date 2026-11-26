@@ -1,0 +1,40 @@
+/*
+ * 画中画（agentView）：贴在对话区里的只读小窗，规格见 UI-STYLE-GUIDE「画中画（agentView）」。
+ * 定位层铺满对话区但不接指针，只有小窗本身接；几何 token 在 index.css 的 --agent-view-* 组。
+ */
+.agent-view-layer { position: absolute; inset: 0; z-index: 30; pointer-events: none; overflow: hidden; }
+.agent-view { position: absolute; pointer-events: auto; touch-action: none; }
+/* 吸附回角、改大小是几何变化，允许过渡；跟手拖动时由 is-dragging 关掉，免得落后于指针。 */
+.agent-view.is-settling { transition: left var(--agent-view-snap-ms) ease, top var(--agent-view-snap-ms) ease, width var(--agent-view-snap-ms) ease, height var(--agent-view-snap-ms) ease; }
+.agent-view.is-dragging { transition: none; }
+/* 全局把指针统一成 default !important（index.css），需要别的指针时同样写 !important，靠更高的选择器优先级胜出。 */
+.agent-view.is-dragging[data-gesture="drag"], .agent-view.is-dragging[data-gesture="drag"] * { cursor: grabbing !important; }
+.agent-view.is-dragging[data-gesture="resize"][data-resize-corner="bottom-right"], .agent-view.is-dragging[data-gesture="resize"][data-resize-corner="bottom-right"] *,
+.agent-view.is-dragging[data-gesture="resize"][data-resize-corner="top-left"], .agent-view.is-dragging[data-gesture="resize"][data-resize-corner="top-left"] * { cursor: nwse-resize !important; }
+.agent-view.is-dragging[data-gesture="resize"][data-resize-corner="bottom-left"], .agent-view.is-dragging[data-gesture="resize"][data-resize-corner="bottom-left"] *,
+.agent-view.is-dragging[data-gesture="resize"][data-resize-corner="top-right"], .agent-view.is-dragging[data-gesture="resize"][data-resize-corner="top-right"] * { cursor: nesw-resize !important; }
+.agent-view-card {
+  position: absolute; inset: 0; overflow: hidden; border-radius: var(--agent-view-radius);
+  background: var(--muted); border: 1px solid var(--agent-view-card-border); box-shadow: var(--agent-view-card-shadow);
+  transform-origin: top center;
+}
+/* 后面的卡片只露出上沿：第 n 张向上错开 n 个 offset、缩小 n 个 scale。 */
+.agent-view-card[data-depth] {
+  transform: translateY(calc(var(--agent-view-depth) * var(--agent-view-stack-offset) * -1)) scale(calc(1 - var(--agent-view-depth) * var(--agent-view-stack-scale)));
+}
+.agent-view-screen { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+.agent-view-frame { position: absolute; inset: 0; }
+/* 控件行平时不显示，悬停或键盘聚焦到小窗里时出现；显隐不加过渡（hover 变色不做过渡）。 */
+.agent-view-controls { position: absolute; inset-inline: 0.375rem; top: 0.375rem; z-index: 30; display: none; align-items: center; gap: 0.25rem; }
+.agent-view:hover .agent-view-controls, .agent-view:focus-within .agent-view-controls, .agent-view-controls[data-open] { display: flex; }
+.agent-view-resize { position: absolute; z-index: 30; width: 1rem; height: 1rem; }
+/* 手柄在离停靠角最远的角：右下、左上用左上—右下方向的双箭头，左下、右上用右上—左下方向的。 */
+.agent-view-resize[data-corner="bottom-right"] { right: 0; bottom: 0; cursor: nwse-resize !important; }
+.agent-view-resize[data-corner="top-left"] { left: 0; top: 0; cursor: nwse-resize !important; }
+.agent-view-resize[data-corner="bottom-left"] { left: 0; bottom: 0; cursor: nesw-resize !important; }
+.agent-view-resize[data-corner="top-right"] { right: 0; top: 0; cursor: nesw-resize !important; }
+.agent-view-capsule { position: absolute; pointer-events: auto; height: var(--agent-view-capsule-height); }
+.agent-view-capsule-icon { width: var(--agent-view-capsule-icon); height: var(--agent-view-capsule-icon); }
+@media (prefers-reduced-motion: reduce) {
+  .agent-view.is-settling { transition: none; }
+}

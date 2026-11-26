@@ -1,0 +1,38 @@
+{
+  "name": "@ftai/plugin-sdk-internal",
+  "description": "应用给仓库里一方插件的内部接口：界面一半的用户身份与账号、新对话默认权限、应用更新、业务埋点等（./app），宿主一半里扩展点表标为内部的服务与扩展点（./host）。只有声明与元数据，不发布，不属于插件契约",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./app": {
+      "types": "./lib/app.d.ts",
+      "default": "./lib/app.js"
+    },
+    "./host": {
+      "types": "./lib/host/index.d.ts",
+      "default": "./lib/host/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "peerDependencies": {
+    "@ftai/plugin-host-api": "workspace:*",
+    "cordis": "4.0.0-rc.12",
+    "react": "18.3.1"
+  },
+  "devDependencies": {
+    "@ftai/plugin-host-api": "workspace:*",
+    "@types/node": "^24.9.0",
+    "cordis": "4.0.0-rc.12",
+    "typescript": "~6.0.3",
+    "@types/react": "18.3.31",
+    "react": "18.3.1"
+  }
+}

@@ -1,0 +1,23 @@
+# Rust 宿主（取代 0.12 宿主，见 docs/rust-host/）。自成一个 Cargo 工作区，依赖锁在同目录的 Cargo.lock 里：
+# crates/ 是宿主可执行文件、插件框架与 Agent 核心，plugins/ 是静态编进宿主的核心插件，每个插件一个 crate。
+[workspace]
+resolver = "3"
+members = ["crates/*", "plugins/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+ts-rs = { version = "12", features = ["serde-json-impl"] }
+
+[profile.release]
+strip = true

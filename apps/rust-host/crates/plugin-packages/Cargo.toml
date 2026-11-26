@@ -1,0 +1,31 @@
+# TS 插件的安装与门禁（docs/rust-host/architecture.md「安装与门禁」）：来源、白名单与插件契约三项核对，由 Rust 宿主执行，
+# 安装前核对 pnpm 解析出的 lockfile，已装插件在宿主启动时再核对一遍；安装、卸载用随应用分发的 pnpm。
+[package]
+name = "ftai-plugin-packages"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# 插件声明的能力（`ftai.capabilities`）的名字与集合
+ftai-ext = { path = "../ext" }
+# 读本地包文件（.tgz）里的 package.json：命令行装进 profile 的插件可以是本地包文件
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json"] }
+serde_yaml_ng = "0.10"
+# 本地包文件在插件目录里按内容命名
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+axum = "0.8"
+base64 = "0.22"
+jiff = "0.2"
+tempfile = "3"

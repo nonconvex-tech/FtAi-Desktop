@@ -1,0 +1,488 @@
+import DOMPurify from 'dompurify'
+import MarkdownIt, { type Token } from 'markdown-it'
+import markdownItCjkFriendly from 'markdown-it-cjk-friendly'
+import { katex } from '@mdit/plugin-katex'
+import { markdownLinkIconHtml } from '@/lib/markdown-links'
+import { resolveFileReference } from '@/lib/local-file-reference'
+import type { MessageScope } from '@/i18n/react'
+import { parseStockCardParams } from '@/services/stock-quote.service'
+import type { StockCardParams } from '@/types/stock-quote'
+
+export type MarkdownNode = { type: 'html'; key: string; html: string } | { type: 'fence'; key: string; lang: string; content: string; html: string } | { type: 'stock-card'; key: string; params: StockCardParams; cardIndex: number }
+type MarkdownEngine = InstanceType<typeof MarkdownIt>
+let highlight: Promise<typeof import('highlight.js')> | undefined
+let highlighter: typeof import('highlight.js')['default'] | undefined
+let sharedEngine: MarkdownEngine | undefined
+let highlightAttached = false
+
+/**
+ * 静态文档渲染结果的轻量 LRU 缓存（上限 256 条）：
+ * 仅用于无图片、非流式、且高亮器就绪（或无代码块）的纯渲染结果，
+ * 切会话或重挂载消息列表时跳过重复的 markdown-it / KaTeX / DOMPurify。
+ */
+const STATIC_CACHE_LIMIT = 256
+const staticDocumentCache = new Map<string, MarkdownNode[]>()
+function getCachedNodes(key: string): MarkdownNode[] | undefined {
+  const hit = staticDocumentCache.get(key)
+  if (!hit) return undefined
+  staticDocumentCache.delete(key)
+  staticDocumentCache.set(key, hit)
+  return hit
+}
+function setCachedNodes(key: string, nodes: MarkdownNode[]): void {
+  if (staticDocumentCache.has(key)) staticDocumentCache.delete(key)
+  staticDocumentCache.set(key, nodes)
+  if (staticDocumentCache.size > STATIC_CACHE_LIMIT) {
+    const oldest = staticDocumentCache.keys().next().value
+    if (oldest !== undefined) staticDocumentCache.delete(oldest)
+  }
+}
+
+/** tableActions：表格包进带复制、下载按钮的卡片，默认开；插件与更新说明用的 MarkdownView 关掉，渲染结果不变。 */
+type MarkdownOptions = { cwd?: string; allowRemoteImages?: boolean; stockCards?: boolean; tableActions?: boolean; locale?: string; cache?: boolean; streaming?: boolean; readImage: (path: string) => Promise<string | undefined> }
+type MarkdownRenderEnv = { tableActions: boolean; t: MessageScope['t']; skipHighlight?: boolean }
+/** 每段正文最多渲染的行情卡片数，多出的仍按代码块显示。 */
+const MAX_STOCK_CARDS = 8
+function parseStockCard(content: string): StockCardParams | null {
+  try { return parseStockCardParams(JSON.parse(content)) } catch { return null }
+}
+export type MarkdownDocument = { nodes: MarkdownNode[]; resolve?: () => Promise<MarkdownNode[]> }
+
+/** 表格顶栏的图标，照抄 Tabler 的 copy、check、download。 */
+const TABLE_ICON_ATTRS = 'width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"'
+const TABLE_COPY_ICON = `<svg class="table-block-copy-icon" ${TABLE_ICON_ATTRS}><path d="M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666"/><path d="M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1"/></svg>`
+const TABLE_CHECK_ICON = `<svg class="table-block-check-icon" ${TABLE_ICON_ATTRS}><path d="M5 12l5 5l10 -10"/></svg>`
+const TABLE_DOWNLOAD_ICON = `<svg ${TABLE_ICON_ATTRS}><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>`
+
+/**
+ * 进程级共享 MarkdownIt + CJK + KaTeX 引擎：语言文案通过每次 render 的 `env.t` 注入，
+ * 避免每条聊天消息各自初始化一整套解析器、规则链与 KaTeX 插件。
+ */
+function getSharedMarkdownEngine(): MarkdownEngine {
+  if (sharedEngine) return sharedEngine
+  const translate = (env: unknown): MessageScope['t'] =>
+    (env as MarkdownRenderEnv | undefined)?.t ?? ((key: string) => key)
+  // markdown-it：启用表格、链接、换行；禁用内联 HTML（金融场景防注入）
+  const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
+  // CommonMark 规定强调符号紧邻标点时不成立，导致中文里的 `**加粗。**后续` 原样显示；
+  // cjk-friendly 放宽 CJK 标点判定，让模型输出的中文加粗能正常渲染。
+  md.use(markdownItCjkFriendly);
+  md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
+
+  // Codex 对连续含汉字的段落单独标定底距；检查行内文本，避免把链接地址误当作正文。
+  md.renderer.rules.paragraph_open = (tokens, index, options, _env, self) => {
+    if (tokens[index + 1]?.children?.some((token) => /\p{Script=Han}/u.test(token.content))) {
+      tokens[index].attrSet("data-markdown-han-text", "true");
+    }
+    return self.renderToken(tokens, index, options);
+  };
+
+  const defaultValidateLink = md.validateLink.bind(md);
+  md.validateLink = (url) => /^file:/i.test(url) || defaultValidateLink(url);
+
+  // 将真实目标保存在 data 属性中，href 只保留安全占位符。
+  // 这样未知协议也能进入统一反馈，同时浏览器菜单无法绕过点击确认直接导航。
+  md.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
+    const token = tokens[index];
+    // 同一文档在资源完成后会再次渲染；保留真实地址，不能把安全占位 # 当成新目标。
+    const href = String(token.attrGet("data-resource-href") ?? token.attrGet("href") ?? "");
+    if (href && !token.attrGet("data-resource-href")) {
+      token.attrSet("data-resource-href", href);
+      token.attrSet("href", "#");
+      token.attrJoin("class", "markdown-resource-link soft-ring focus-visible:soft-ring-active");
+    }
+    const openingTag = renderer.renderToken(tokens, index, options);
+    const wrapsImage = tokens[index + 1]?.type === "image" && tokens[index + 2]?.type === "link_close";
+    return href && !wrapsImage ? `${openingTag}${markdownLinkIconHtml(href)}` : openingTag;
+  };
+
+  // 仅识别标准插件 Mention；它是语义标签，不作为可点击链接处理。
+  md.inline.ruler.before("link", "plugin_mention", (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x5b) return false;
+    const match = state.src.slice(state.pos).match(/^\[@([^\]]+)\]\(plugin:\/\/([^)]+)\)/);
+    if (!match) return false;
+    if (!silent) {
+      const token = state.push("plugin_mention", "span", 0);
+      token.meta = { label: match[1], pluginId: match[2] };
+    }
+    state.pos += match[0].length;
+    return true;
+  });
+
+  md.renderer.rules.plugin_mention = (tokens, index, _options, env) => {
+    const label = md.utils.escapeHtml(String(tokens[index].meta?.label ?? ""));
+    const pluginId = md.utils.escapeHtml(String(tokens[index].meta?.pluginId ?? ""));
+    const serialized = md.utils.escapeHtml(`[@${String(tokens[index].meta?.label ?? "")}](plugin://${String(tokens[index].meta?.pluginId ?? "")})`);
+    const ariaLabel = md.utils.escapeHtml(translate(env)("chat.pluginLabel", { name: label }));
+    return `<span class="markdown-plugin-mention" data-plugin-mention="true" data-serialized="${serialized}" title="${pluginId}" aria-label="${ariaLabel}">@${label}</span>`;
+  };
+
+  // 数据源提及与插件提及同为语义标签：不可点击，仅展示 @Label 并在 title 里露出目标地址。
+  md.inline.ruler.before("link", "data_mention", (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x5b) return false;
+    const match = state.src.slice(state.pos).match(/^\[@([^\]]+)\]\(data:\/\/([^)]+)\)/);
+    if (!match) return false;
+    if (!silent) {
+      const token = state.push("data_mention", "span", 0);
+      token.meta = { label: match[1], target: match[2] };
+    }
+    state.pos += match[0].length;
+    return true;
+  });
+
+  md.renderer.rules.data_mention = (tokens, index, _options, env) => {
+    const label = md.utils.escapeHtml(String(tokens[index].meta?.label ?? ""));
+    const target = md.utils.escapeHtml(String(tokens[index].meta?.target ?? ""));
+    const serialized = md.utils.escapeHtml(`[@${String(tokens[index].meta?.label ?? "")}](data://${String(tokens[index].meta?.target ?? "")})`);
+    const ariaLabel = md.utils.escapeHtml(translate(env)("chat.dataMentionLabel", { name: label }));
+    return `<span class="markdown-plugin-mention" data-data-mention="true" data-serialized="${serialized}" title="${target}" aria-label="${ariaLabel}">@${label}</span>`;
+  };
+
+  // 会话提及（`@[标题](ftai-session:…)`，历史会话里是旧前缀 `dsh-session:`，见 lib/markdown-links）同为语义标签：
+  // 不可点击，只展示 @标题。
+  md.inline.ruler.before("link", "session_mention", (state, silent) => {
+    if (state.src.charCodeAt(state.pos) !== 0x40) return false;
+    const match = state.src.slice(state.pos).match(/^@\[((?:\\.|[^\\\]\n])*)\]\(((?:ftai|dsh)-session:[A-Za-z0-9_-]+)\)/);
+    if (!match) return false;
+    if (!silent) {
+      const token = state.push("session_mention", "span", 0);
+      token.meta = { label: match[1].replace(/\\(.)/g, "$1"), serialized: match[0] };
+    }
+    state.pos += match[0].length;
+    return true;
+  });
+
+  md.renderer.rules.session_mention = (tokens, index, _options, env) => {
+    const label = md.utils.escapeHtml(String(tokens[index].meta?.label ?? ""));
+    const serialized = md.utils.escapeHtml(String(tokens[index].meta?.serialized ?? ""));
+    const ariaLabel = md.utils.escapeHtml(translate(env)("chat.sessionMentionLabel", { name: label }));
+    return `<span class="markdown-plugin-mention" data-session-mention="true" data-serialized="${serialized}" aria-label="${ariaLabel}">@${label}</span>`;
+  };
+
+  // 替换默认 fence 渲染器：输出带语言标头 + 独立复制按钮的代码块卡片
+  md.renderer.rules.fence = (tokens, index, options, env) => {
+    const token = tokens[index];
+    const info = token.info ? md.utils.unescapeAll(token.info).trim() : "";
+    const lang = info ? info.split(/\s+/)[0] : "";
+    let highlighted = "";
+
+    const renderEnv = env as MarkdownRenderEnv | undefined;
+    if (options.highlight && !renderEnv?.skipHighlight) {
+      highlighted = options.highlight(token.content, lang, "") || md.utils.escapeHtml(token.content);
+    } else {
+      highlighted = md.utils.escapeHtml(token.content);
+    }
+
+    const langClass = lang ? ` language-${md.utils.escapeHtml(lang)}` : "";
+    const langLabel = md.utils.escapeHtml(lang || "text");
+    const tr = translate(env);
+    const copyLabel = md.utils.escapeHtml(tr("common.copy"));
+    const copiedLabel = md.utils.escapeHtml(tr("common.copied"));
+
+    return (
+      `<div class="code-block-card" data-code-block="true">`
+      + `<div class="code-block-header">`
+      + `<span class="code-block-lang">${langLabel}</span>`
+      + `<button type="button" class="code-block-copy-btn" data-code-block-copy="true" data-copy-label="${copyLabel}" data-copied-label="${copiedLabel}" aria-label="${copyLabel}" title="${copyLabel}">`
+      + `<svg class="code-block-copy-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666"/><path d="M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1"/></svg>`
+      + `<svg class="code-block-check-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg>`
+      + `<span class="code-block-copy-text">${copyLabel}</span>`
+      + `</button>`
+      + `</div>`
+      + `<pre class="code-block-pre"><code class="hljs${langClass}">${highlighted}</code></pre>`
+      + `</div>`
+    );
+  };
+
+  // 表格包进与代码块同款的卡片：顶栏右侧是复制、下载两个图标按钮，点击由 Markdown 组件委托处理（docs/features/chat-table-export.md）。
+  // 引用与批注按正文文本节点的偏移定位，卡片不能往正文里加文字：「表格」两字由样式从 data-table-label 画出，按钮只有图标，
+  // 标签之间也不留换行，表格之后已有的引用与批注位置不变。
+  const tableAction = (action: "copy" | "download", label: string, icons: string) => {
+    const text = md.utils.escapeHtml(label);
+    return `<button type="button" class="table-block-action" data-table-action="${action}" data-markdown-tooltip="${text}" aria-label="${text}"${action === "download" ? ' aria-haspopup="menu"' : ""}>${icons}</button>`;
+  };
+  md.renderer.rules.table_open = (tokens, index, options, env, self) => {
+    const renderEnv = env as MarkdownRenderEnv | undefined;
+    if (!renderEnv?.tableActions) return self.renderToken(tokens, index, options);
+    const tr = translate(env);
+    return (
+      `<div class="table-block-card" data-table-block="true">`
+      + `<div class="table-block-header" data-table-label="${md.utils.escapeHtml(tr("chat.table.label"))}"><div class="table-block-actions">`
+      + tableAction("copy", tr("chat.table.copy"), TABLE_COPY_ICON + TABLE_CHECK_ICON)
+      + tableAction("download", tr("chat.table.download"), TABLE_DOWNLOAD_ICON)
+      + `</div></div><div class="table-block-scroll">${self.renderToken(tokens, index, options)}`
+    );
+  };
+  md.renderer.rules.table_close = (tokens, index, options, env, self) => `${self.renderToken(tokens, index, options)}${(env as MarkdownRenderEnv | undefined)?.tableActions ? "</div></div>" : ""}`;
+
+  // 公式：GPT 系模型多用 `\(…\)` / `\[…\]`，Claude、Gemini 多用 `$…$` / `$$…$$`，全部识别。
+  // `$` 贴着空格或右侧紧跟数字时不成公式，「$100 到 $200」这类金额保持原文。
+  // 必须在自定义 fence 渲染器之后注册：插件包装的是当时的 fence 规则，才能接管 ```math 代码块。
+  // 模型写的 TeX 不规范（如数学模式里夹中文）很常见，KaTeX 的 strict 告警只会刷屏，直接忽略；
+  // 真正的语法错误由 throwOnError: false 兜底，原文标红显示，不打断渲染。
+  md.use(katex, {
+    delimiters: "all",
+    mathFence: true,
+    // DOMPurify 出于 mXSS 防护会剥掉 MathML 的 semantics/annotation，留下残缺结构；只输出 HTML，
+    // 不为公式放宽清洗白名单。
+    output: "html",
+    logger: () => "ignore" as const,
+  });
+
+  sharedEngine = md
+  return md
+}
+
+function enableHighlight(md: MarkdownEngine) {
+  const hljs = highlighter
+  if (hljs && !highlightAttached) {
+    highlightAttached = true
+    md.set({ highlight(code: string, lang: string) { try { return lang && hljs.getLanguage(lang) ? hljs.highlight(code, { language: lang }).value : '' } catch { return '' } } })
+  }
+}
+
+function hasClosingFence(token: { map: [number, number] | null; markup: string }, lines: readonly string[]) {
+  if (!token.map) return false;
+  const line = lines[token.map[1] - 1] ?? "";
+  const marker = token.markup[0];
+  return new RegExp(`^ {0,3}${marker === "`" ? "`" : "~"}{${token.markup.length},}\\s*$`).test(line);
+}
+
+function decodeLoose(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/**
+ * 判断 Markdown 图片地址是不是不带协议的本机路径。
+ * 与 `resolveFileReference` 的识别顺序一致：协议相对地址按网络地址处理，
+ * 带协议的地址（含 `data:`）原样保留，只有 Windows 盘符虽然形似协议但仍算本机路径。
+ */
+function isProtocolLessImageSource(source: string): boolean {
+  if (source.startsWith("//")) return false;
+  return !/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(source) || /^[a-zA-Z]:[\\/]/.test(source);
+}
+
+function fileNameFromPath(path: string): string {
+  const withoutQuery = path.split(/[?#]/, 1)[0] ?? "";
+  const name = withoutQuery.split(/[\\/]/).pop() ?? "";
+  return decodeLoose(name);
+}
+
+function fileNameFromUrl(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return decodeLoose(parsed.pathname.split("/").filter(Boolean).pop() ?? "");
+  } catch {
+    return "";
+  }
+}
+
+function imageLabel(alt: string, reference: string): string {
+  const explicit = alt.trim();
+  if (explicit) return explicit;
+  return /^(?:https?:)?\/\//i.test(reference)
+    ? fileNameFromUrl(reference.startsWith("//") ? `https:${reference}` : reference)
+    : fileNameFromPath(reference);
+}
+
+function replaceTokenWithHtml(
+  token: Token,
+  html: string,
+): void {
+  token.type = "html_inline";
+  token.tag = "";
+  token.nesting = 0;
+  token.content = html;
+  token.attrs = null;
+  token.children = null;
+  token.map = null;
+}
+
+/** Markdown 渲染器，统一排版、公式和链接规则；IO 注入，不允许模型图片直接触发网络请求。 */
+export function createMarkdown(t: MessageScope['t']) {
+  const md = getSharedMarkdownEngine()
+
+  function imageLinkHtml(label: string, url: string, insideLink: boolean): string {
+    const text = md.utils.escapeHtml(
+      label ? t("chat.image.link", { alt: label }) : t("chat.image.linkNoAlt"),
+    );
+    const href = md.utils.escapeHtml(url);
+    if (insideLink) {
+      // 外层已经有链接：这里只放纯文字提示，避免产生嵌套 <a>；悬停仍能看到图片网址。
+      return `<span class="markdown-image-remote" title="${href}" data-resource-href="${href}">${text}</span>`;
+    }
+    return `<a href="#" class="markdown-resource-link markdown-image-remote soft-ring focus-visible:soft-ring-active" title="${href}" data-resource-href="${href}">${text}</a>`;
+  }
+
+  function imageUnavailableHtml(label: string): string {
+    const text = md.utils.escapeHtml(
+      label ? t("chat.image.unavailable", { alt: label }) : t("chat.image.unavailableNoAlt"),
+    );
+    return `<span class="markdown-image-unavailable">${text}</span>`;
+  }
+
+  // 这个渲染器（一个 Markdown 实例）读过的本机图片，含读取失败（null）。流式增量每次都会重新解析，
+  // 命中时同步换上，不再在每个增量里闪一次空位或占位；不跨实例复用，后续正文仍会重新读文件。
+  let localImages: Map<string, string | null> | undefined
+  /**
+   * 顶层块渲染结果的缓存，只属于这个渲染器（一段正文）。流式输出每个增量都要重新解析全文，但已经写完的块
+   * 源文本不再变化：它们的渲染、KaTeX、高亮与 DOMPurify 结果直接复用，只有末尾仍在增长的块重做，
+   * 整段回答的渲染成本从按全文平方增长降到按增量线性增长。每次渲染后只留本次用到的键，缓存不超过当前块数。
+   */
+  const blockHtml = new Map<string, string>()
+
+  /** 纯解析在渲染阶段完成；只把真正的图片读取和首次高亮加载留给 effect。 */
+  function prepare(source: string, options: MarkdownOptions): MarkdownDocument {
+    enableHighlight(md)
+    const canCache =
+      options.cache !== false &&
+      !!options.locale &&
+      !source.includes('![') &&
+      (!!highlighter || (!source.includes('```') && !source.includes('~~~')))
+    const cacheKey = canCache
+      ? `${options.locale}\0${highlighter ? '1' : '0'}\0${options.allowRemoteImages ? '1' : '0'}\0${options.stockCards ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${source}`
+      : null
+    if (cacheKey) {
+      const hit = getCachedNodes(cacheKey)
+      if (hit) return { nodes: hit }
+    }
+    const env: MarkdownRenderEnv = { tableActions: options.tableActions !== false, t }
+    // 共享引擎下若正文定义过全局 TeX 宏，先借 md.render('') 触发 katex 插件复位 macros，避免串味到其他消息。
+    if (source.includes('\\gdef') || source.includes('\\global')) md.render('', env)
+    const tokens = md.parse(source, env), pending: (() => Promise<void>)[] = []
+    if (!highlighter && (source.includes('```') || source.includes('~~~'))) pending.push(async () => {
+      try {
+        highlight ??= import('highlight.js')
+        highlighter = (await highlight).default
+        enableHighlight(md)
+      } catch {
+        // 高亮失败仍显示转义代码；下次文本变化时允许重试，不触发无进展的渲染循环。
+        highlight = undefined
+      }
+    })
+    for (const token of tokens) {
+      let depth = 0
+      for (const child of token.children ?? []) {
+        if (child.type === 'link_open') depth++
+        if (child.type === 'link_close') depth--
+        if (child.type !== 'image') continue
+        const raw = String(child.attrGet('src') ?? '').trim()
+        if (/^data:image\//i.test(raw)) continue
+        const path = isProtocolLessImageSource(raw) ? decodeLoose(raw) : raw
+        const resolved = resolveFileReference(path, options.cwd)
+        if (resolved.kind === 'remote') {
+          if (!options.allowRemoteImages) replaceTokenWithHtml(child, imageLinkHtml(imageLabel(child.content, resolved.url), resolved.url, depth > 0))
+        } else {
+          localImages ??= new Map()
+          const placeholder = imageUnavailableHtml(imageLabel(child.content, path)), cached = resolved.kind === 'local' ? localImages.get(resolved.path) : null
+          if (cached) { child.attrSet('src', cached); continue }
+          if (resolved.kind !== 'local' || cached === null) { replaceTokenWithHtml(child, placeholder); continue }
+          const original = { ...child }, imageCache = localImages
+          // 读到之前不占位，也不能让未解析的本机路径触发浏览器请求；读不到才换成「图片无法显示」。
+          replaceTokenWithHtml(child, '')
+          pending.push(async () => {
+            const url = await options.readImage(resolved.path).catch(() => undefined), image = url?.startsWith('data:image/') ? url : null
+            imageCache.set(resolved.path, image)
+            if (image) { Object.assign(child, original); child.attrSet('src', image) } else replaceTokenWithHtml(child, placeholder)
+          })
+        }
+      }
+    }
+    const lines = source.split(/\r?\n/)
+    // 块的输出只由它自己的源文本决定时才能按块复用：本机图片要异步读取，正文里的全局 TeX 宏会跨块生效；
+    // 引用式链接的定义可能写在别的块里，所以全部定义也进键。
+    const reusable = !source.includes('![') && !source.includes('\\gdef') && !source.includes('\\global')
+    const references = (env as { references?: unknown }).references
+    function renderNodes() {
+      const nodes: MarkdownNode[] = [], buffered: Token[] = [], used = new Set<string>()
+      // 高亮器可能在两次 renderNodes 之间加载好（resolve），键按渲染时的状态取。
+      const prefix = reusable
+        ? `${options.locale ?? ''}\0${highlighter ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${references === undefined ? '' : JSON.stringify(references)}\0`
+        : null
+      /** 渲染一个顶层块；块的源文本没变时直接取上次的结果。分块清洗与整组清洗等价：每块都是完整闭合的片段。 */
+      const renderBlock = (block: Token[]) => {
+        const map = block[0]?.map, key = prefix !== null && map ? prefix + lines.slice(map[0], map[1]).join('\n') : null
+        const hit = key === null ? undefined : blockHtml.get(key)
+        if (key !== null) used.add(key)
+        if (hit !== undefined) return hit
+        const html = DOMPurify.sanitize(md.renderer.render(block, md.options, env))
+        if (key !== null) blockHtml.set(key, html)
+        return html
+      }
+      const usedKeys = new Set<string>()
+      const uniqueKey = (base: string) => {
+        if (!usedKeys.has(base)) { usedKeys.add(base); return base }
+        let suffix = 1
+        while (usedKeys.has(`${base}:${suffix}`)) suffix++
+        const key = `${base}:${suffix}`
+        usedKeys.add(key)
+        return key
+      }
+      /** 渲染单个顶层块为独立 keyed 节点：流式增量时前面已定稿块命中缓存并保持节点 key 与 DOM 引用稳定，仅末尾增长块更新。 */
+      const pushBlock = (block: Token[]) => {
+        const first = block[0]
+        if (!first) return
+        // 流式未闭合的非 math 代码块推迟到闭合或流结束后再做语法高亮与清洗：fence 渲染器对所有动态字段均已做 escapeHtml，
+        // 避免长代码块每帧重复跑 O(N) hljs.highlight + DOMPurify.sanitize。
+        const streamingUnclosedFence =
+          block.length === 1 &&
+          options.streaming === true &&
+          first.type === 'fence' &&
+          first.level === 0 &&
+          first.info.trim() !== 'math' &&
+          !hasClosingFence(first, lines)
+        const html = streamingUnclosedFence
+          ? md.renderer.render(block, md.options, { ...env, skipHighlight: true })
+          : renderBlock(block)
+        if (!html) return
+        nodes.push({ type: 'html', key: uniqueKey('html:'+String(first.map?.[0] ?? nodes.length)), html })
+      }
+      let cards = 0
+      const flush = () => {
+        if (!buffered.length) return
+        let start = 0, depth = 0
+        for (let index = 0; index < buffered.length; index++) {
+          depth += buffered[index]!.nesting
+          if (depth !== 0) continue
+          pushBlock(buffered.slice(start, index + 1))
+          start = index + 1
+        }
+        if (start < buffered.length) pushBlock(buffered.slice(start))
+        buffered.length = 0
+      }
+      for (const token of tokens) {
+        // 只有顶层且已闭合的围栏交给插件；流式半块、列表内代码和 math 仍由原渲染器处理。
+        if (token.type === 'fence' && token.level === 0 && token.info !== 'math' && hasClosingFence(token, lines)) {
+          // 行情卡片先于功能代码块识别；参数写坏或超出张数时仍是普通代码块，原文可读。
+          const params = options.stockCards && token.info === 'stock-card' && cards < MAX_STOCK_CARDS ? parseStockCard(token.content) : null
+          if (params) {
+            flush()
+            nodes.push({ type: 'stock-card', key: uniqueKey(`stock-card:${token.map?.[0] ?? cards}:${params.instrumentType}:${params.symbol}:${params.interval}`), params, cardIndex: cards })
+            cards++
+            continue
+          }
+          flush()
+          nodes.push({ type: 'fence', key: uniqueKey('fence:'+String(token.map?.[0] ?? nodes.length)), lang: token.info.trim(), content: token.content, html: renderBlock([token]) })
+        } else buffered.push(token)
+      }
+      flush()
+      for (const key of blockHtml.keys()) if (!used.has(key)) blockHtml.delete(key)
+      return nodes
+    }
+    const nodes = renderNodes()
+    if (cacheKey && !pending.length) setCachedNodes(cacheKey, nodes)
+    return { nodes, ...(pending.length ? { resolve: async () => { await Promise.all(pending.map(task => task())); return renderNodes() } } : {}) }
+  }
+  return {
+    prepare,
+    /** 非组件调用者仍可一次等待全部资源；与界面共用同一份解析和清洗规则。 */
+    async render(source: string, options: MarkdownOptions): Promise<MarkdownNode[]> {
+      const document = prepare(source, options)
+      return document.resolve ? document.resolve() : document.nodes
+    },
+  }
+}

@@ -1,0 +1,45 @@
+
+/* F3.3 与原版共享 tab/page-toolbar 几何；主列与标签内容的列宽来自同一份计算。 */
+.react-panel-header-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
+.react-panel-header-grid[data-panel-open="true"][data-layout="right"] { grid-template-columns: minmax(0, 1fr) var(--react-header-panel-width); }
+.react-panel-header-grid[data-panel-open="true"][data-layout="left"] { grid-template-columns: max(0px, calc(var(--react-header-panel-width) - var(--react-header-inset))) minmax(0, 1fr); }
+.react-panel-header-grid[data-layout="left"] > .react-panel-tabs-toolbar { grid-column: 1; grid-row: 1; }
+.react-panel-header-grid[data-layout="left"] > .react-panel-main-toolbar { grid-column: 2; grid-row: 1; }
+.react-panel-header-grid > [hidden] { display: none; }
+.react-panel-workspace [hidden] { display: none; }
+/* 隐藏标签体用 content-visibility: hidden 替代 display: none，保留 Blink 已计算样式、content-visibility: auto 子树锁定态与滚动位置；
+   Tailwind Preflight 在 @layer base 里对 [hidden] 写了 display: none !important，
+   按 CSS Cascade Layers 规则（!important 在同层内按优先级覆盖、早层高于未分层），须在 @layer base 内覆写 display。
+   节点仍携带 hidden / inert / aria-hidden 属性，不参与交互与外部几何同步（browser / mcp-app）。 */
+@layer base {
+  .react-shell .react-panel-workspace > .react-panel-body[hidden] {
+    display: flex !important;
+  }
+}
+.react-shell .react-panel-workspace > .react-panel-body[hidden] {
+  content-visibility: hidden;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+.react-panel-body { z-index: 1; }
+.react-panel-side-target { z-index: 2; pointer-events: none; }
+.react-panel-side-target[data-divided="true"][data-divider-edge="left"] { border-left: var(--page-toolbar-divider-width) solid var(--page-toolbar-divider); }
+.react-panel-side-target[data-divided="true"][data-divider-edge="right"] { border-right: var(--page-toolbar-divider-width) solid var(--page-toolbar-divider); }
+.react-panel-resize-handle { z-index: 30; }
+/* 工作区把手只叠交互高亮，线宽与分界线一致。 */
+.change-sidebar-resize-handle[data-variant="workspace"] .col-resize-accent { width: var(--page-toolbar-divider-width); }
+.react-panel-resize-handle:hover .col-resize-accent,
+.react-panel-resize-handle[data-dragging="true"] .col-resize-accent,
+.bottom-dock-resize-handle:hover .bottom-dock-resize-accent,
+.bottom-dock-resize-handle[data-dragging="true"] .bottom-dock-resize-accent { opacity: 0.3; }
+.react-panel-drop-target { z-index: 40; pointer-events: auto; }
+/* 落点高亮：bg-primary/10 加 2px 半透明主色内描边。 */
+.react-panel-drop-target[data-highlighted="true"] { background: color-mix(in oklab, var(--primary) 10%, transparent); box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--primary) 50%, transparent); }
+/* iframe 在常驻层；拖动时让鼠标穿过它，才能命中位于下方的面板落点。 */
+body.panel-tab-dragging .react-mcp-surface { pointer-events: none !important; }
+/* 内容保持在同一父节点，底部内容仍须高于 dock 的背景与空落点。 */
+.react-panel-body[data-panel-surface="bottom"] { z-index: calc(var(--bottom-dock-z-index) + 1); }
+
+/* 白纸表面固定使用既有文档页语义。 */
+.document-preview-page { background: var(--document-paper-background); }

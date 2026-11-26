@@ -1,0 +1,20 @@
+{
+  // 宿主侧（宿主入口与各插件后端）共用的编译选项。随 SDK 发布，第三方插件经 @ftai/plugin-sdk/tsconfig.host.json
+  // 继承；仓库里的包按相对路径继承同一份。
+  // 源码以 .ts 后缀互相引用，编译时改写成 .js，产物与 0.12 已发布的包同为 ESM。
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "rewriteRelativeImportExtensions": true,
+    "verbatimModuleSyntax": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "declaration": true,
+    "sourceMap": true,
+    "skipLibCheck": true,
+    "types": ["node"]
+  }
+}

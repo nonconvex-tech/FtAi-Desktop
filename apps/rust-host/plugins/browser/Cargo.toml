@@ -1,0 +1,40 @@
+# Agent 浏览器（docs/rust-host/plugin-map.md「模型工具、数据与可视化」）：照 0.12 的 `@ftai/plugin-browser`。browser_* 工具注册在宿主，
+# 执行经 serve 流交给界面（内置浏览器与 Chrome 都在渲染进程与主进程里），站点与上传权限在这里判定。
+[package]
+name = "ftai-plugin-browser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# 截图：data URL 解成字节
+base64 = "0.22"
+ftai-agent = { path = "../../crates/agent" }
+# 「总是允许的网站」的原子替换
+ftai-atomic-write = { path = "../../crates/atomic-write" }
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+# 「替我审批」的站点访问与上传交它审查
+ftai-plugin-guardian = { path = "../guardian" }
+# 侧聊收起浏览器工具：经它认出侧聊
+ftai-plugin-sessions = { path = "../sessions" }
+ftai-remote = { path = "../../crates/remote" }
+futures.workspace = true
+serde.workspace = true
+# 给模型的 JSON 按 0.12 的键序输出（界面交回的结果也保持原顺序）
+serde_json = { workspace = true, features = ["preserve_order"] }
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+# 模拟的模型网关：跑一轮真的对话，在轮次里出审批卡
+axum = "0.8"
+ftai-llm = { path = "../../crates/llm" }
+ftai-session = { path = "../../crates/session" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tempfile = "3"

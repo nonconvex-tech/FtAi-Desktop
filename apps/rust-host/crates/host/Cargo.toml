@@ -1,0 +1,93 @@
+# 宿主可执行文件：由 Electron 主进程拉起，组装插件框架、Agent 核心与核心插件，对渲染进程提供宿主协议。
+[package]
+name = "ftai-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ftai-rust-host"
+path = "src/main.rs"
+
+[features]
+default = []
+
+[dependencies]
+anyhow.workspace = true
+chrono = "0.4"
+axum = { version = "0.8", features = ["ws"] }
+ftai-agent = { path = "../agent" }
+ftai-atomic-write = { path = "../atomic-write" }
+ftai-ext = { path = "../ext" }
+ftai-framework = { path = "../framework" }
+ftai-llm = { path = "../llm" }
+ftai-plugin-announcement = { path = "../../plugins/announcement" }
+ftai-plugin-browser = { path = "../../plugins/browser" }
+ftai-plugin-computer-use = { path = "../../plugins/computer-use" }
+ftai-plugin-credentials-keyring = { path = "../../plugins/credentials-keyring" }
+ftai-plugin-data-sources = { path = "../../plugins/data-sources" }
+ftai-plugin-host = { path = "../plugin-host" }
+ftai-plugin-files = { path = "../../plugins/files" }
+ftai-plugin-ftai-account = { path = "../../plugins/ftai-account" }
+ftai-plugin-git = { path = "../../plugins/git" }
+ftai-plugin-guardian = { path = "../../plugins/guardian" }
+ftai-plugin-importer = { path = "../../plugins/importer" }
+ftai-plugin-mcp = { path = "../../plugins/mcp" }
+ftai-plugin-memory = { path = "../../plugins/memory" }
+ftai-plugin-personalization = { path = "../../plugins/personalization" }
+ftai-plugin-workspace = { path = "../../plugins/workspace" }
+ftai-plugin-workspace-changes = { path = "../../plugins/workspace-changes" }
+ftai-plugin-network = { path = "../../plugins/network" }
+ftai-plugin-packs = { path = "../../plugins/packs" }
+ftai-plugin-providers = { path = "../../plugins/providers" }
+ftai-plugin-remote-control = { path = "../../plugins/remote-control" }
+ftai-plugin-sandbox = { path = "../../plugins/sandbox" }
+ftai-plugin-schedule = { path = "../../plugins/schedule" }
+ftai-plugin-sessions = { path = "../../plugins/sessions" }
+ftai-plugin-skills = { path = "../../plugins/skills" }
+ftai-plugin-storage-usage = { path = "../../plugins/storage-usage" }
+ftai-plugin-terminal-controller = { path = "../../plugins/terminal-controller" }
+ftai-plugin-visualize = { path = "../../plugins/visualize" }
+ftai-plugin-web = { path = "../../plugins/web" }
+ftai-plugin-web-search = { path = "../../plugins/web-search" }
+ftai-remote = { path = "../remote" }
+futures.workspace = true
+getrandom = "0.3"
+# 插件 HTTP 的转发（server.rs 的 `plugin_web`）：逐个请求连到插件进程，WebSocket 等升级要原样接上
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+reqwest = { version = "0.12", default-features = false }
+# 宿主自己报 Sentry（src/log.rs）：启用 core、contexts（OS/设备标签）、panic 与 tracing 集成，经宿主已有的 reqwest 发出
+sentry = { version = "0.49", default-features = false, features = ["backtrace", "contexts", "panic", "tracing"] }
+serde.workspace = true
+serde_json.workspace = true
+# 补 LANG 时取系统语言（src/shell_env.rs）
+sys-locale = "0.3"
+tokio.workspace = true
+tokio-util = "0.7"
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry"] }
+
+[dev-dependencies]
+# 应用进程的 stdio 推送是 base64（tests/app_process.rs）
+base64 = "0.22"
+ftai-plugin-packages = { path = "../plugin-packages" }
+ftai-session = { path = "../session" }
+tempfile = "3"
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+
+[target."cfg(unix)".dependencies]
+# 读账户记录里的登录 shell、结束登录 shell 的进程组（src/shell_env.rs）；就绪后把标准流接到空设备（src/daemon.rs）
+libc = "0.2"
+
+[target."cfg(windows)".dependencies]
+# 标准流改接（src/daemon.rs、src/log.rs）与 `daemon/` 的 ACL（src/daemon.rs）
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_System_Console",
+  "Win32_System_Threading",
+] }

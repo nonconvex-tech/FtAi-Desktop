@@ -1,0 +1,41 @@
+import type { ReactNode } from 'react'
+import { IconChevronRight } from '@tabler/icons-react'
+import { cn } from '@/lib/utils'
+
+export interface SettingsRowProps {
+  title: string
+  description?: string
+  truncateTitle?: boolean
+  titleSuffix?: ReactNode
+  /** 行首标识（服务商品牌等），放进统一的图标底座。同一张卡片里要么每行都有，要么都没有，文字左缘才对齐。 */
+  icon?: ReactNode
+  action?: ReactNode
+  content?: ReactNode
+  children?: ReactNode
+  className?: string
+  /** 整行进入二级页：行变成按钮，右侧在 action 之后补一个箭头。action 只放状态文字，不放控件（按钮里不能再套按钮）。 */
+  onOpen?: () => void
+}
+
+/** 整行宽内容单独放 content，避免编辑器被挤进左侧窄列；分隔线只由 settings-card 生成。 */
+export function SettingsRow({ title, description, truncateTitle, titleSuffix, icon, action, content, children, className, onOpen }: SettingsRowProps) {
+  const stacked = content !== undefined && content !== null
+  const text = <div className="min-w-0">
+    {titleSuffix ? <div className="flex min-w-0 items-center gap-2"><span className="truncate text-sm font-medium">{title}</span>{titleSuffix}</div>
+      : <div className={cn('text-sm font-medium', truncateTitle && 'truncate')}>{title}</div>}
+    {description && <div className="settings-row-description break-words text-xs text-muted-foreground">{description}</div>}
+    {children}
+  </div>
+  const heading = icon ? <div className="settings-row-leading"><span className="settings-row-icon" aria-hidden="true">{icon}</span>{text}</div> : text
+  if (onOpen) return <button type="button" className={cn('settings-row settings-row-link', className)} onClick={onOpen}>
+    {heading}
+    <div className="settings-row-control">{action}<IconChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /></div>
+  </button>
+  return <div className={cn('settings-row', stacked && 'is-stacked', className)}>
+    <div className={stacked ? 'settings-row-main' : 'contents'}>
+      {heading}
+      {action && <div className="settings-row-control">{action}</div>}
+    </div>
+    {content}
+  </div>
+}

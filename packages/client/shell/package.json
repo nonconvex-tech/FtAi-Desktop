@@ -1,0 +1,23 @@
+{
+  "name": "@ftai/client-shell",
+  "description": "页面的启动壳：加载界面插件的产物、在根上下文里激活它们、把挂载点交给渲染器；开发时按依赖热替换（docs/rust-host/architecture.md）",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && vite build"
+  },
+  "devDependencies": {
+    "@ftai/plugin-sdk": "workspace:*",
+    "cordis": "4.0.0-rc.12",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.6"
+  }
+}

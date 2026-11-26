@@ -1,0 +1,90 @@
+[
+  {
+    "completedAt": 1787304236,
+    "durationMs": 37531,
+    "error": null,
+    "id": "01a023a1-c297-7e83-bfc4-01672fcc154c",
+    "items": [
+      {
+        "clientId": "m-d5x9y9zv",
+        "content": [
+          {
+            "text": "乙乙甲乙甲丁丁乙丁",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-1",
+        "type": "userMessage"
+      },
+      {
+        "appContext": null,
+        "arguments": {
+          "query": "甲乙甲丁丁乙乙甲乙"
+        },
+        "durationMs": 1989,
+        "error": null,
+        "id": "call_2f343423c7e34fff8a9837675003a9bb",
+        "pluginId": null,
+        "result": {
+          "_meta": null,
+          "content": [
+            {
+              "text": "Abababbaa bbbab: bbaba bababb",
+              "type": "text"
+            }
+          ],
+          "isError": true,
+          "structuredContent": null
+        },
+        "server": "test-map",
+        "status": "failed",
+        "tool": "geocode",
+        "type": "mcpToolCall"
+      },
+      {
+        "appContext": null,
+        "arguments": {
+          "east": 121.51,
+          "label": "甲乙甲丁丁乙乙甲乙",
+          "north": 31.245,
+          "south": 31.235,
+          "west": 121.49
+        },
+        "durationMs": 1,
+        "error": null,
+        "id": "call_bcf9041a828349259aaf87441528e467",
+        "mcpAppResourceUri": "ab://bbabab-baa/bba-aaa.aaba",
+        "pluginId": null,
+        "result": {
+          "_meta": {
+            "viewUUID": "ba111bbb-0a1b-0bb0-1100-1b10000b0a1b"
+          },
+          "content": [
+            {
+              "text": "Bbaaaaabaa aaabb aa: A:000.0100, B:00.0010, A:000.1000, A:00.0010 (甲乙甲丁丁乙乙甲乙)",
+              "type": "text"
+            }
+          ],
+          "structuredContent": null
+        },
+        "server": "test-map",
+        "status": "completed",
+        "tool": "show-map",
+        "type": "mcpToolCall"
+      },
+      {
+        "id": "item-2",
+        "memoryCitation": null,
+        "phase": null,
+        "text": "甲乙丁乙乙乙丁**甲乙甲丁丁乙乙甲乙**丁丙丁丁丙丁丁丙丙丁丙甲乙丁。\n\n**乙丁丙丙：**\n- **乙甲**：甲乙甲丁丁乙乙甲乙（乙丁丁丙甲丙丙丙丁丁丙乙丁丁0丙）\n- **甲丙丁乙**：甲乙 00.0010° ~ 00.0010°，甲丙 000.0100° ~ 000.1000°",
+        "type": "agentMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": 3,
+    "samplingRetryCount": 0,
+    "startedAt": 1787304198,
+    "status": "completed"
+  }
+]

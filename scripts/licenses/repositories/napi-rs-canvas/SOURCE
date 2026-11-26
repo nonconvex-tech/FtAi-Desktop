@@ -1,0 +1,3 @@
+@napi-rs/canvas: https://github.com/Brooooooklyn/canvas
+LICENSE: https://github.com/Brooooooklyn/canvas/blob/v1.0.10/LICENSE
+LICENSE-skia: the Skia library compiled into the prebuilt binaries, https://github.com/google/skia/blob/95ee33d7ec7791ab9c071675710a14fe6408ae4f/LICENSE (the skia submodule of v1.0.10)

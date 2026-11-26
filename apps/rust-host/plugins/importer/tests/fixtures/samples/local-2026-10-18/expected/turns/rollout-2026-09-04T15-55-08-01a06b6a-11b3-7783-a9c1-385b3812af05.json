@@ -1,0 +1,27 @@
+[
+  {
+    "completedAt": 1788508513,
+    "durationMs": 5142,
+    "error": null,
+    "id": "01a06b6a-1209-72e3-9afb-ca049a23de10",
+    "items": [
+      {
+        "clientId": "m-ry92qjbl",
+        "content": [
+          {
+            "text": "丙丙乙乙",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-1",
+        "type": "userMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": 1788508508,
+    "status": "interrupted"
+  }
+]

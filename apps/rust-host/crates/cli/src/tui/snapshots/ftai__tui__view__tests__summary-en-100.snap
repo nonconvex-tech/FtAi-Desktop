@@ -1,0 +1,17 @@
+---
+source: crates/cli/src/tui/view.rs
+expression: terminal.backend()
+---
+"  ✓ Sign in         张三                                                                            " Hidden by multi-width symbols: [(21, " "), (23, " ")]
+"  – Model key       not needed for this account                                                     "
+"  ✓ Remote control                                                                                  "
+"  ✓ Pairing         MacBook Pro                                                                     "
+"╭ All set ─────────────────────────────────────────────────────────────────────────────────────────╮"
+"│ This server      gpu-box-01                                                                      │"
+"│ Paired           MacBook Pro                                                                     │"
+"│ Autostart        on; also run sudo loginctl enable-linger z so it starts without anyone logging  │"
+"│                  in                                                                              │"
+"│ Command sandbox  not installed, so each command needs approval; run sudo apt install -y          │"
+"│                  bubblewrap, then ftai stop                                                      │"
+"│ Next             use this server from your other devices; run ftai status to check on it         │"
+"╰──────────────────────────────────────────────────────────────────────────────────────────────────╯"

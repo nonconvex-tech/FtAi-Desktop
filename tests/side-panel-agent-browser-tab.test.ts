@@ -1,0 +1,8 @@
+// @vitest-environment jsdom
+import {act} from 'react'
+import {afterEach,expect,it,vi} from 'vitest'
+import {browserApplication} from './helpers/browser-application'
+import {hostSession} from './helpers/react-application'
+const cleanup:(()=>Promise<void>)[]=[]
+afterEach(async()=>{for(const f of cleanup.splice(0))await f();vi.unstubAllGlobals();document.body.replaceChildren()})
+it.each(['agent','user'] as const)('%s页弹窗继承后台会话、底部面板和所有权，不改前台会话',async owner=>{const f=await browserApplication();cleanup.push(f.dispose);f.events.sessions.emit({ready:true,sessions:[hostSession('a',{cwd:'/repo'}),hostSession('b',{cwd:'/other'})],sideChats:[]});const source=await f.open('b');await act(async()=>{f.app.workspace.selectSession('b');f.shell.panels.move(source.tab.id,'bottom');f.app.workspace.selectSession('a')});if(owner==='user')f.app.browserRuntime.store.setState(s=>({tabs:new Map(s.tabs).set(source.tab.id,{...s.tabs.get(source.tab.id)!,openedBy:'user',turnId:undefined})}));const notify=f.services.browserRuntime.guest.onGuestEvent.mock.calls[0][0];await act(async()=>notify({type:'open-url',guestWebContentsId:source.tab.webContentsId,url:'https://popup.test/',activate:true}));const popup=[...f.app.browserRuntime.store.getState().tabs.values()].at(-1)!;expect(popup).toMatchObject({sessionId:'b',openedBy:owner,url:'https://popup.test/'});expect(f.shell.panels.find(popup.id)?.surface).toBe('bottom');expect(f.app.workspace.store.getState().currentSessionId).toBe('a');expect(f.shell.panels.current().side.some(t=>t.id===popup.id)).toBe(false);expect(popup.userSiteOrigin).toBe(owner==='user'?'https://popup.test':undefined)})

@@ -1,0 +1,23 @@
+# 模型调用：四种协议（Chat Completions、Responses、Anthropic Messages、Google Gemini API）与模型路由服务。
+[package]
+name = "ftai-llm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-ext = { path = "../ext" }
+ftai-framework = { path = "../framework" }
+futures.workspace = true
+# 上下文溢出的措辞照 pi-ai 与 0.12 的 `llm` 的正则匹配
+regex = "1"
+# 不用 0.13 默认的 aws-lc-rs：Windows 上要 NASM 与 CMake；ring 不需要
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream", "json", "macos-system-configuration"] }
+serde.workspace = true
+# 键序保持服务端给的：Responses 的推理项要按原样写回签名（同 JSON.stringify）
+serde_json = { workspace = true, features = ["preserve_order"] }
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true

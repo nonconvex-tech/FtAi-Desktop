@@ -1,0 +1,140 @@
+/* React 消息列复用原聊天几何；不在组件中另造气泡、代码块或轨迹色阶。 */
+.react-chat-workspace { --chat-column-width: max(0px, calc(min(100%, var(--thread-content-max-width)) - 2rem)); --chat-summary-width: 17rem; --chat-summary-inset: 0px; }
+/* 摘要卡片浮在聊天区右上角。z-index 高于 composer 的 20：窄屏点开时要盖住输入框。 */
+.chat-summary-card { position: absolute; top: 0.5rem; right: 0.75rem; z-index: 25; width: var(--chat-summary-width); max-width: calc(100% - 1.5rem); max-height: calc(100% - 1rem); overflow-y: auto; background: var(--card); box-shadow: var(--inset-card-shadow); }
+/* 所有区块都没有内容时（如项目外的对话关掉了来源插件）不画空卡片，也不占聊天列的宽度。 */
+.chat-summary-card:empty { display: none; }
+.chat-summary-docked:not(:has(> .chat-summary-card:empty)) { --chat-summary-inset: calc(var(--chat-summary-width) + 1.5rem); }
+.react-chat-content { width: var(--chat-column-width); max-width: 100%; margin-inline: auto; }
+/* 内边距在正文层而不是气泡，收起遮罩只作用在正文上，气泡底色保持实色。 */
+.react-chat-user .user-message-bubble { border-radius: var(--user-message-radius); }
+.react-chat-user .user-message-content { padding: var(--user-message-padding-y) var(--user-message-padding-x); }
+.react-chat-user .user-message-expand { padding: 0 var(--user-message-padding-x) var(--user-message-padding-y); }
+.react-chat-user .user-message-collapsed { max-height: 10.5rem; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, black 70%, transparent 100%); mask-image: linear-gradient(to bottom, black 70%, transparent 100%); }
+.react-chat-user .markdown-view p { margin: 0; }
+.react-chat-user .markdown-view p + p,
+.react-chat-user .markdown-view .markdown-html[data-block-kind="p"] + .markdown-html[data-block-kind="p"] > p:first-child { margin-top: 1.25rem; }
+.react-chat-user .markdown-view li > p + p { margin-top: 0; }
+.react-chat-user .markdown-view :is(ul,ol) { padding-inline-start: 1.5rem; }
+/* 顶层 Markdown 块拆分为独立 .markdown-html 容器后，跨容器保持原有块间间距。 */
+.markdown-view :where(.markdown-html:not(:first-child) > p:first-child) { margin-top: calc(var(--markdown-space) * 2); }
+.markdown-view :where(.markdown-html[data-block-kind="p"] + .markdown-html[data-block-kind="p"] > p:first-child) { margin-block: calc(var(--markdown-space) * 4); }
+.markdown-view :where(.markdown-html[data-block-kind="list"] + .markdown-html > :is(h1, h2, h3, h4, h5, h6):first-child) { margin-top: calc(var(--markdown-space) * 4); }
+.markdown-view :where(.markdown-html[data-block-kind="h4"] + .markdown-html[data-block-kind="p"] > p:first-child),
+.markdown-view :where(.markdown-html[data-block-kind="hr"] + .markdown-html > :first-child) { margin-top: 0; }
+.markdown-view :where(.markdown-html[data-block-han="true"]:has(+ .markdown-html[data-block-han="true"]) > p:last-child) { margin-bottom: 0.25rem; }
+/* 已定稿的历史消息（保留最后 3 条活跃/流式消息除外）启用 content-visibility: auto 减轻长会话的布局、绘制与 AX 树负担；
+   悬停或键盘聚焦时切回 visible，避免用户气泡下方悬浮操作栏或聚焦环被 paint containment 裁切。 */
+.react-chat-message-historical {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 160px;
+}
+.react-chat-user.react-chat-message-historical {
+  contain-intrinsic-block-size: auto 72px;
+}
+.react-chat-message-historical:is(:hover, :focus-within) {
+  content-visibility: visible;
+}
+.react-chat-mcp-anchor { min-height: 0; }
+.react-chat-quote-menu { position: fixed; z-index: 15; }
+.react-chat-selection ::selection { background: color-mix(in srgb, var(--primary) 40%, transparent); }
+
+.react-image-lightbox { background: transparent; border: 0; box-shadow: none; }
+/* 全局 * { cursor: default !important } 会盖掉 cursor-* 工具类，连子元素（img）一起逐个覆盖：
+   能点开灯箱的图用放大镜（对齐 Claude Code），灯箱放大后可拖动时用抓手、拖动中用握拳。 */
+.image-zoom-in, .image-zoom-in * { cursor: zoom-in !important; }
+.lightbox-viewport[data-pan="ready"], .lightbox-viewport[data-pan="ready"] * { cursor: grab !important; }
+.lightbox-viewport[data-pan="active"], .lightbox-viewport[data-pan="active"] * { cursor: grabbing !important; }
+/* 灯箱压在深色遮罩上：控件用 ghost 按钮换成浅色字，悬停只换底色与字色、不过渡（规范「hover 变色不做过渡」）。 */
+.lightbox-control { color: var(--lightbox-fg); }
+.lightbox-control:not(:disabled):is(:hover, :active) { background: var(--lightbox-control-hover-bg); color: var(--lightbox-fg-hover); }
+.lightbox-caption { color: var(--lightbox-fg); font-size: var(--text-sm); line-height: var(--text-sm--line-height); }
+.lightbox-image { border-radius: var(--lightbox-image-radius); }
+/* 轨迹缩略图的悬停预览：图铺满卡片宽度，下面一行说明；透明图与竖图露出缩略图同色的底。 */
+.image-peek { overflow: hidden; }
+.image-peek-image { display: block; width: 100%; max-height: var(--image-peek-max-height); object-fit: contain; background: var(--transcript-thumb-surface); }
+.image-peek-caption { overflow: hidden; padding: 0.5rem 0.75rem; font-size: var(--text-sm); line-height: var(--text-sm--line-height); text-overflow: ellipsis; white-space: nowrap; }
+
+/* 新对话舞台常驻挂载，与消息列表互相淡入淡出。 */
+.react-chat-message-stage { transition: opacity var(--app-motion-duration) var(--app-motion-ease); }
+.react-chat-message-stage.is-intro { opacity: 0; pointer-events: none; }
+.react-chat-intro {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(0.5rem);
+  transition:
+    opacity var(--app-motion-duration) var(--app-motion-ease),
+    transform var(--app-motion-duration) var(--app-motion-ease),
+    visibility var(--app-motion-duration) var(--app-motion-ease);
+}
+.react-chat-intro.is-visible { opacity: 1; visibility: visible; pointer-events: auto; transform: translateY(0); }
+@media (prefers-reduced-motion: reduce) {
+  .react-chat-message-stage,
+  .react-chat-intro { transition: none; }
+}
+
+/* 消息区自绘滚动条：WebKit 原生滚动条的显隐切换不实时，隐藏后完全自绘。
+   滚动区铺满整个聊天区，摘要卡浮在它上面（对齐 Codex）：给卡片让出的宽度写成滚动区自己的右内边距，
+   聊天列仍在剩余宽度里居中，thumb 则贴着聊天区右缘、落在卡片右侧 0.75rem 的空隙里，不夹在正文与卡片之间。 */
+.react-chat-scroll-host { scrollbar-width: none; padding-inline-end: var(--chat-summary-inset, 0px); }
+.react-chat-scroll-thumb {
+  position: absolute;
+  top: 0;
+  right: 6px;
+  z-index: 10;
+  width: 6px;
+  border-radius: 999px;
+  /* 颜色同全局滚动条（index.css 的 *:hover）：显现时指针总在聊天区里，取悬停态的 --border-heavy。 */
+  background: var(--border-heavy);
+  opacity: 0;
+  pointer-events: none;
+  /* 规范只保留 thumb 的淡入淡出与几何过渡，悬停变色即时切换。 */
+  transition: opacity 0.25s ease, width 0.15s ease, right 0.15s ease;
+  touch-action: none;
+}
+.react-chat-scroll-thumb.is-visible { opacity: 1; pointer-events: auto; }
+/* 悬停或拖动只加粗、不变色（参考 Codex：滑块悬停、拖动与容器悬停是同一种颜色）；
+   加粗后仍在 [4px, 12px) 内，不钻到距右缘 0.75rem 的摘要卡下面。 */
+.react-chat-scroll-thumb.is-hover { right: 4px; width: 8px; }
+
+/* 消息导航条（仿 Codex 线程左侧的导航条）：每轮一道横线，正在看的几轮加深，指向的一道拉满、前后三道依次变短。
+   垂直居中在输入框以上的可见区域；只过渡横线长度，颜色随指针即时切换（规范「hover 变色不做过渡」）。
+   z-index 10 与自绘滚动条同档，低于引用浮层 15 与输入框 20。 */
+.chat-turn-rail {
+  position: absolute;
+  top: calc((100% - var(--chat-turn-rail-bottom, 0px)) / 2);
+  left: 0.75rem;
+  z-index: 10;
+  display: flex;
+  max-height: min(40rem, calc(100% - var(--chat-turn-rail-bottom, 0px) - 2rem));
+  transform: translateY(-50%);
+}
+.chat-turn-rail-list { position: relative; display: flex; flex-direction: column; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
+/* 列表不画滚动条，溢出时上下渐隐提示还有更多。 */
+.chat-turn-rail-list[data-overflow] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, black 1.5rem, black calc(100% - 1.5rem), transparent);
+  mask-image: linear-gradient(to bottom, transparent, black 1.5rem, black calc(100% - 1.5rem), transparent);
+}
+.chat-turn-rail-item { display: flex; flex-shrink: 0; align-items: center; width: 2.25rem; height: 0.625rem; cursor: pointer; }
+/* 横线满长 26px，平时缩成 6px；前后第 1、2、3 道分别 20、14、10px。 */
+.chat-turn-rail-marker {
+  width: 1.625rem;
+  height: 0.125rem;
+  border-radius: 999px;
+  background: var(--muted-foreground);
+  opacity: 0.4;
+  transform: scaleX(calc(6 / 26));
+  transform-origin: left center;
+  transition: transform 160ms ease-out;
+}
+.chat-turn-rail-item[aria-current="true"] .chat-turn-rail-marker { background: var(--foreground); opacity: 0.6; }
+/* 指针或焦点在导航条上时只突出指向的那道，正在看的几轮退回常态。 */
+.chat-turn-rail-list[data-pointed] .chat-turn-rail-item[aria-current="true"]:not([data-distance="0"]) .chat-turn-rail-marker { background: var(--muted-foreground); opacity: 0.4; }
+.chat-turn-rail-item[data-distance="3"] .chat-turn-rail-marker { transform: scaleX(calc(10 / 26)); }
+.chat-turn-rail-item[data-distance="2"] .chat-turn-rail-marker { transform: scaleX(calc(14 / 26)); }
+.chat-turn-rail-item[data-distance="1"] .chat-turn-rail-marker { transform: scaleX(calc(20 / 26)); }
+.chat-turn-rail-item[data-distance="0"] .chat-turn-rail-marker { transform: none; background: var(--foreground); opacity: 1; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-turn-rail-marker { transition: none; }
+}

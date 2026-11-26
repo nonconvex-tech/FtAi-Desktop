@@ -1,0 +1,298 @@
+import { useMemo, type ReactNode } from "react";
+import {
+  type StockChartCandleRange,
+  type StockChartZoomRange,
+  type StockChartIntradayPane,
+  type StockChartIndicator,
+  type StockChartPane,
+  type StockChartCandle,
+  type StockChartMark,
+  Button,
+  StockChart,
+  stockChartOptions,
+} from '@ftai/plugin-sdk/app'
+import type { SecurityInfo, StockInterval } from "@ftai/market-data";
+import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
+import { latestIntradayDay } from "../lib/multi-day-intraday.ts";
+import type { WatchlistIntradayDays } from "./ui-state.ts";
+import { intradayReferenceClose, isBeforeOpen, showsIntradayVwap, type IntradayQuote } from '../lib/intraday-quote.ts';
+import {
+  useIntradaySources,
+  useMessages,
+  usePagedCandles,
+  useRuntimeSelector,
+  useSeries,
+  selectionKlineIndicators,
+} from "./context.tsx";
+import { shallowEqual } from "./store-selector.ts";
+import type { WatchlistChartSelection } from "../lib/chart-selection.ts";
+import { IconRefresh } from "@tabler/icons-react";
+import { cn, Spinner } from "./status.tsx";
+import type { Block } from "../components/watchlist-financials.ts";
+
+const EMPTY: readonly never[] = [];
+/**
+ * 图表块的加载、出错与空态。六宫格格子（cell）的格内形态：上下留 16px、出错与空态左对齐、字号 text-sm；
+ * 其余图表区居中、text-xs、不留上下内距。title 只在未就绪时显示，数据到达后由图表自己的 header 接上。
+ */
+export function BlockContent<T>({
+  block,
+  retry,
+  children,
+  cell = false,
+  retryIcon = false,
+  title,
+  emptyText,
+}: {
+  block: Block<T>;
+  retry(): void;
+  children(data: T): ReactNode;
+  cell?: boolean | undefined;
+  retryIcon?: boolean | undefined;
+  title?: ReactNode;
+  /** 空态文案，默认「暂无数据」。 */
+  emptyText?: string | undefined;
+}) {
+  const { t } = useMessages();
+  const ready = block.status !== "loading" && block.status !== "error" && block.status !== "empty" && !!block.data;
+  if (ready) return <>{children(block.data!)}</>;
+  return (
+    <>
+      {title}
+      {block.status === "loading" ? (
+        <Spinner className={cn("min-h-0 flex-1 justify-center", cell && "py-4")} />
+      ) : block.status === "error" ? (
+        <div
+          role="alert"
+          className={cn(
+            "flex min-h-0 flex-1 flex-col justify-center",
+            cell ? "py-4" : "items-center",
+          )}
+        >
+          <p className={cn("text-destructive", cell ? "text-sm" : "text-xs")}>
+            {t("detail.error")}
+          </p>
+          <Button
+            variant="outline"
+            size="xs"
+            className={cell ? "mt-3" : "mt-2"}
+            onClick={retry}
+          >
+            {retryIcon && <IconRefresh className="size-3" />}
+            {t("detail.retry")}
+          </Button>
+        </div>
+      ) : (
+        <div
+          className={cn(
+            "flex min-h-0 flex-1 items-center text-muted-foreground",
+            cell ? "py-4 text-sm" : "justify-center text-xs",
+          )}
+        >
+          {emptyText ?? t("detail.empty")}
+        </div>
+      )}
+    </>
+  );
+}
+export interface ChartProps {
+  symbol: string;
+  name: string;
+  period?: string;
+  interval: StockInterval;
+  selection: WatchlistChartSelection;
+  range?: StockChartCandleRange | undefined;
+  onRange?(value: StockChartCandleRange): void;
+  zoom?: StockChartZoomRange | null | undefined;
+  onZoom?(value: StockChartZoomRange | null): void;
+  days?: WatchlistIntradayDays;
+  security?: SecurityInfo | undefined;
+  quote?: IntradayQuote | undefined;
+  panes?: readonly StockChartPane[] | undefined;
+  intradayPanes?: readonly StockChartIntradayPane[] | undefined;
+  interactive?: boolean;
+  grid?: boolean;
+  expanded?: boolean;
+  fallback?: boolean;
+  detail?: boolean;
+  /** 均线只画 5/10/20 日（六宫格与四周期格的小图）。 */
+  compactIndicators?: boolean;
+  /** 未就绪时先画与图表 header 首行同几何的「名称 + 周期 + 前复权」（四周期格）。 */
+  pendingHeader?: boolean;
+  /** 出错时的重试按钮带刷新图标（市场分栏与列表底部面板）。 */
+  retryIcon?: boolean;
+  /** 图表的读屏描述；缺省为列表通用的「名称（代码）周期图」。 */
+  description?: string;
+  /** 就绪后包住图表的容器 class，以及只在就绪时跟在图表后的内容（详情标签的指标按钮行）。 */
+  chartClassName?: string;
+  footer?: ReactNode;
+  /** 详情标签：K 线按页取历史，窗口到左边界时往前翻；分时不受影响。 */
+  paged?: boolean;
+  candleRangeMenu?: boolean | undefined;
+  candleInitialCount?: number | undefined;
+  candleMarks?: readonly StockChartMark[] | undefined;
+  onCandleDblclick?(candle: StockChartCandle): void;
+  /** 双击图表区打开详情（列表底部、四周期、市场页的图）；详情页内的图不传，双击日 K 仍弹当日分时。 */
+  onOpen?(): void;
+}
+/** 只管当前标的/周期的数据与图表，布局和范围所有权由父级持有；指标由图表按已加载的 K 线在本地计算。 */
+export function Chart(props: ChartProps) {
+  const { symbol, name, interval, selection, days = 1 } = props,
+    { candleAdjust: adjust, marketStatus } = useRuntimeSelector(
+      (state) => ({
+        candleAdjust: state.candleAdjust,
+        marketStatus: state.marketStatus,
+      }),
+      shallowEqual,
+    ),
+    { t } = useMessages();
+  // 详情与列表分别提供 Decimal 和原始报价，但基准及指数均价线规则必须一致。
+  const quote = props.security ?? props.quote;
+  const intraday = interval === "intraday",
+    paged = !!props.paged && !intraday,
+    plain = useSeries(symbol, interval, days, props.fallback, !paged),
+    pages = usePagedCandles(symbol, interval, paged, !!props.zoom),
+    { block, retry } = paged ? pages : plain,
+    candlePanes = intraday ? EMPTY : props.panes ?? (selection.candlePane ? [selection.candlePane] : EMPTY),
+    indicators = useMemo<readonly StockChartIndicator[]>(
+      () =>
+        intraday
+          ? EMPTY
+          : [
+              ...selectionKlineIndicators(
+                { ...selection, candlePane: null },
+                !!(props.grid || props.compactIndicators),
+              ),
+              ...candlePanes,
+            ],
+      [
+        intraday,
+        selection.overlay,
+        selection.candlePane,
+        props.panes?.join(","),
+        props.grid,
+        props.compactIndicators,
+      ],
+    );
+  const panes = useMemo(
+    () =>
+      intraday
+        ? props.intradayPanes ??
+          (selection.intradayPane ? [selection.intradayPane] : EMPTY)
+        : EMPTY,
+    [intraday, selection.intradayPane, props.intradayPanes?.join(",")],
+  );
+  const needsBase = intraday && (panes.includes("volumeRatio") || props.detail),
+    needsCandles =
+      intraday && (panes.some((p) => p !== "volumeRatio") || props.detail);
+  const { base, candles } = useIntradaySources(
+    symbol,
+    days,
+    intraday && days > 1 && block.data?.kind === "intraday"
+      ? latestIntradayDay(block.data.points)
+      : null,
+    stockChartOptions.volumeRatioBaseDays,
+    !!needsBase,
+    !!needsCandles,
+  );
+  const period =
+    props.period ??
+    (props.detail
+      ? interval === "intraday"
+        ? ""
+        : t(
+            `detail.kline.${interval === "1d" ? "day" : interval === "1w" ? "week" : interval === "1mo" ? "month" : interval}`,
+          )
+      : t(`grid.intervals.${interval}`));
+  // 未就绪时的标题：六宫格格内是加粗的股票名，四周期格复用图表 header 首行的几何与用词，数据到达后只在同一行后追加数值。
+  const title = props.grid ? (
+    <h3 className="text-sm font-semibold text-foreground">{name}</h3>
+  ) : props.pendingHeader ? (
+    <h3 className="flex shrink-0 items-baseline gap-x-1 overflow-hidden whitespace-nowrap text-2xs leading-4 tabular-nums">
+      <span className="font-semibold text-foreground">{name}</span>
+      {!intraday && (
+        <>
+          <span className="text-market-up">{period}</span>
+          <span className="text-market-up">{t(`detail.adjust.${adjust}`)}</span>
+        </>
+      )}
+    </h3>
+  ) : undefined;
+  return (
+    <BlockContent
+      block={block}
+      retry={retry}
+      cell={props.grid}
+      retryIcon={props.retryIcon}
+      title={title}
+      emptyText={intraday && isBeforeOpen(marketStatus) ? t("detail.beforeOpen") : undefined}
+    >
+      {(series) => {
+        const chart = (
+          <StockChart
+            series={series}
+            fill
+            detail
+            volumePane
+            candleInterval={interval}
+            candleRange={props.range ?? (props.detail ? "recent180" : "recent60")}
+            onCandleRangeChange={(range) => props.onRange?.(range)}
+            candleZoomRange={props.zoom}
+            onCandleZoomRangeChange={(range) => props.onZoom?.(range)}
+            candleRangeMenu={props.candleRangeMenu}
+            candleInitialCount={props.candleInitialCount}
+            candleMarks={props.candleMarks}
+            loadingEarlierCandles={pages.loadingEarlier}
+            onReachStart={pages.loadEarlier}
+            onCandleDblclick={(candle) => props.onCandleDblclick?.(candle)}
+            intradayDays={intraday ? days : 1}
+            indicators={indicators}
+            intradayPanes={panes}
+            intradayVolumeBasePoints={base.block.data}
+            intradayIndicatorCandles={candles.block.data}
+            // 列表/多栏面板在选中副图后才请求这两份数据：加载中先占位，避免版面先只有主图再插入副图。详情页随图预载，保持原样。
+            intradayVolumeBaseLoading={!props.detail && base.block.status === "loading"}
+            intradayIndicatorCandlesLoading={!props.detail && candles.block.status === "loading"}
+            previousClose={
+              intraday && quote ? intradayReferenceClose(quote.close, quote.change, quote.prev_close) : null
+            }
+            floatShares={intraday ? null : props.security?.float_a_shares}
+            showIntradayVwap={intraday && showsIntradayVwap(quote)}
+            gridNavigation={props.grid}
+            interactive={props.interactive ?? true}
+            expandedCandleHeader={props.expanded}
+            detailName={name}
+            detailPeriod={period}
+            detailAdjust={intraday ? undefined : adjust}
+            description={
+              props.description ??
+              t("grid.chartAria", {
+                name,
+                symbol: formatWatchlistSymbol(symbol),
+                interval: t(`grid.intervals.${interval}`),
+              })
+            }
+          />
+        );
+        // 没有自定义外壳时用 contents 包一层，只为接双击，不参与布局。
+        const body =
+          props.chartClassName || props.onOpen ? (
+            <div
+              className={props.chartClassName ?? "contents"}
+              onDoubleClick={props.onOpen}
+            >
+              {chart}
+            </div>
+          ) : (
+            chart
+          );
+        return (
+          <>
+            {body}
+            {props.footer}
+          </>
+        );
+      }}
+    </BlockContent>
+  );
+}

@@ -1,0 +1,31 @@
+# 工作区 git `ftaiGit` 与应用托管的 worktree `ftaiWorktree`（docs/rust-host/plugin-map.md「会话与运行环境」），
+# 照 0.12 的 `@ftai/plugin-git`；后者又是从 0.11 的 Rust `git-utils` 与 Tauri 版的交接移植过去的。
+[package]
+name = "ftai-plugin-git"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+# Windows 上 canonicalize 给出 `\\?\C:\...`，git 与界面都要普通写法
+dunce = "1"
+ftai-framework = { path = "../../crates/framework" }
+ftai-remote = { path = "../../crates/remote" }
+futures.workspace = true
+getrandom = "0.3"
+serde.workspace = true
+serde_json.workspace = true
+# 带上本地改动、快照与交接时的临时副本目录，随值释放删除
+tempfile = "3"
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+ftai-ext = { path = "../../crates/ext" }

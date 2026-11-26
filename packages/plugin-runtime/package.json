@@ -1,0 +1,46 @@
+{
+  "name": "@ftai/plugin-runtime",
+  "description": "Rust 宿主的 TS 插件进程（docs/rust-host/）：runner 与插件共用的那一份插件接口（@ftai/plugin-host-api、内部接口与 cordis）、宿主安装插件用的 pnpm，以及随应用分发的一方 TS 插件、应用与唯一共享 React 运行时（@ftai/client-react、@ftai/client-app）",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./runner": "./lib/runner.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "bin"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && tsc -p conformance/tsconfig.json && tsc -p conformance/remote/tsconfig.json && ftai-plugin-remote conformance/remote",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "3.18.5",
+    "@ftai/client-app": "workspace:*",
+    "@ftai/client-react": "workspace:*",
+    "@ftai/plugin-announcement": "workspace:*",
+    "@ftai/plugin-computer-use": "workspace:*",
+    "@ftai/plugin-documents": "workspace:*",
+    "@ftai/plugin-feedback": "workspace:*",
+    "@ftai/plugin-host-api": "workspace:*",
+    "@ftai/plugin-market": "workspace:*",
+    "@ftai/plugin-remote-control": "workspace:*",
+    "@ftai/plugin-sdk-internal": "workspace:*",
+    "@ftai/plugin-sources": "workspace:*",
+    "@ftai/plugin-terminal-controller": "workspace:*",
+    "@ftai/plugin-update": "workspace:*",
+    "@ftai/plugin-watchlist": "workspace:*",
+    "cordis": "4.0.0-rc.12",
+    "pnpm": "11.24.0"
+  },
+  "devDependencies": {
+    "@ftai/plugin-sdk": "workspace:*",
+    "@types/node": "^24.9.0",
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.10",
+    "zod": "^4.4.3"
+  }
+}

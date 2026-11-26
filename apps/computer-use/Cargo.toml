@@ -1,0 +1,21 @@
+# 电脑操控：持有 macOS 系统权限的独立小程序「FtAi Computer Use.app」及其协议与自测客户端。
+# 自成一个 Cargo 工作区，依赖锁在同目录的 Cargo.lock 里（CI 用 --locked）。
+[workspace]
+resolver = "3"
+members = ["protocol", "helper", "cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+cu-protocol = { path = "protocol" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2.182"
+log = { version = "0.4", features = ["std"] }
+
+[profile.release]
+strip = true

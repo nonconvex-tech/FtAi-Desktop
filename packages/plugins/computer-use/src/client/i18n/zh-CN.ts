@@ -1,0 +1,55 @@
+// 电脑操控设置页的文案。键按页面上的分区组织，不用中文原文当键。
+const zhCN = {
+  title: '电脑操控',
+  description: '允许模型读取并操作本机应用。是否先征求你的同意取决于对话的权限设置，默认会先问；「始终允许的应用」不再问。',
+  loading: '正在读取权限状态…',
+  permissions: {
+    title: '系统权限',
+    description: '缺少权限时，对应的操作不可用。',
+    status: {
+      granted: '已授权',
+      denied: '未授权',
+      unknown: '未知',
+    },
+    request: '去授权',
+    retry: '重试',
+    refresh: '刷新权限状态',
+    refreshed: '权限状态已刷新',
+    accessibility: {
+      name: '辅助功能',
+      description: '读取窗口内容、点击按钮需要它。',
+    },
+    screenRecording: {
+      name: '屏幕录制',
+      description: '查看窗口画面需要它。',
+    },
+    inputMonitoring: {
+      name: '输入监控',
+      description: '判断你是否正在使用键鼠、从而让路给你，需要它。',
+    },
+  },
+  apps: {
+    title: '始终允许的应用',
+    description: '这些应用里的操作不再逐次询问。',
+    empty: '还没有始终允许的应用。模型询问时选择「始终允许」后会出现在这里。',
+    remove: '移除',
+    removeConfirmTitle: '移除「{name}」？',
+    removeConfirmDescription: '移除后，模型再操作这个应用时会重新征求你的同意。',
+    cancel: '取消',
+    confirmRemove: '移除',
+  },
+  errors: {
+    internal: '读取权限状态失败，请重试。',
+    permissionDenied: '没有完成授权，请在系统设置里手动开启。',
+  },
+  // 对话「来源」卡片里的区块：本对话已允许的应用
+  sessionGrants: {
+    title: '电脑操控',
+    // 撤销按钮的 tooltip 与读屏名，带上这一行的应用名
+    revoke: '撤销「{name}」的本对话授权',
+    revokeFailed: '撤销失败，请稍后重试',
+  },
+}
+
+export default zhCN
+export type ComputerUseMessages = typeof zhCN

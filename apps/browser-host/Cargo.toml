@@ -1,0 +1,22 @@
+# macOS 的 Chrome 原生消息宿主，随 macOS 包分发（electron-builder.yml 的 mac.extraResources）。
+# 自成一个 Cargo 工作区：只有这一个 crate，依赖锁在同目录的 Cargo.lock 里。
+[package]
+name = "ftai-browser-host"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+# 两档扩展 ID 从编译时嵌进来的 apps/browser-extension/channels.json 解析；JSON 不手写解析器。
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "0.10"
+security-framework-sys = "2.17"
+# getppid / getsockopt（LOCAL_PEERTOKEN、LOCAL_PEERPID）。
+libc = "0.2.182"
+
+[profile.release]
+strip = true

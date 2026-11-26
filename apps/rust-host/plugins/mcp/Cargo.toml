@@ -1,0 +1,56 @@
+# MCP 客户端 `ftaiMcp`（docs/rust-host/plugin-map.md「Agent 能力」），照 0.12 的 `@ftai/plugin-mcp`（派生自 `mcp-client`）与
+# `mcp-resources`：`FTAI_HOST_HOME/mcp.json` 的服务器、能力包与插件登记的服务器，工具同步与审批、资源工具、服务器说明进系统提示，
+# MCP App 的界面读取与替 App 调工具。
+[package]
+name = "ftai-plugin-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# rmcp 的凭据存储接口（`CredentialStore`）是 async_trait 写的
+async-trait = "0.1"
+base64 = "0.22"
+bytes = "1"
+ftai-agent = { path = "../../crates/agent" }
+# mcp.json 的原子替换（同 0.12 的 `atomic-write`）
+ftai-atomic-write = { path = "../../crates/atomic-write" }
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-plugin-network = { path = "../network" }
+ftai-remote = { path = "../../crates/remote" }
+futures.workspace = true
+http = "1"
+# HTTP 服务器经出网插件的客户端（0.12）出网，rmcp 自带的 HTTP 一层绑在 0.13 上，见 src/http.rs
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream"] }
+# `auth`：OAuth 的发现、动态注册、PKCE、换取与刷新令牌。它带进的 reqwest 0.13 不开 TLS、不建客户端，OAuth 的请求经
+# 出网插件的客户端出网（src/oauth_http.rs）
+rmcp = { version = "3.7.0", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client", "auth"] }
+serde.workspace = true
+# 键序按写入的顺序（同 JS 对象）：写回的 mcp.json 与 0.12 写的一样排列
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2 = "0.10"
+sse-stream = "0.2"
+tokio.workspace = true
+tokio-util = "0.7"
+tracing.workspace = true
+ts-rs.workspace = true
+url = "2"
+
+# 测试用的 stdio MCP 服务器，只给本插件的测试起进程（见 tests/fixture/）
+[[bin]]
+name = "ftai-mcp-fixture"
+path = "tests/fixture/stdio.rs"
+test = false
+doc = false
+
+[dev-dependencies]
+axum = "0.8"
+# rmcp 自带的 streamable HTTP 服务端：对照它的 SEP-2243 请求头校验（tests/standard_headers.rs）
+rmcp = { version = "3.7.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
+ftai-llm = { path = "../../crates/llm" }
+ftai-session = { path = "../../crates/session" }
+tempfile = "3"

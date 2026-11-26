@@ -1,0 +1,74 @@
+{
+  "core:zh-CN": {
+    "keys": 3319,
+    "hash": "c793b9bb3dec00587dcd18e8de8e506641b80a0a58949c43c5589a73fadb676a"
+  },
+  "core:en-US": {
+    "keys": 3319,
+    "hash": "69950585a82ab333ae629c034aa4e792af8d993307615a1451b6304b98504921"
+  },
+  "announcement:zh-CN": {
+    "keys": 4,
+    "hash": "37d50b49834ba92a9e1228c42086a97acbb0dc848c3a5068000b7ac3caeeb5c7"
+  },
+  "announcement:en-US": {
+    "keys": 4,
+    "hash": "3345a7475b15157bac2c41c849d4ad712e14e54402cd0853da06fbbeab4c65f9"
+  },
+  "feedback:zh-CN": {
+    "keys": 53,
+    "hash": "b56a37799c02aa3a98a1222f35a9002b35d242e8c5b5834ea973f3d2de8ebf96"
+  },
+  "feedback:en-US": {
+    "keys": 53,
+    "hash": "deefdc424c38f6788ea6fdb9198b403f61d01bbe420ec7fa58d9b86b59ecefd5"
+  },
+  "remote-control:zh-CN": {
+    "keys": 119,
+    "hash": "e49a61e3a4f10306f8ea4092c41629c0ae34ef6e5f8e9c57d24a5df35d19f37d"
+  },
+  "remote-control:en-US": {
+    "keys": 119,
+    "hash": "716d97a6db15cf329384cf56bf024292f4c3513788ed330edfd5a18aecb6b2b7"
+  },
+  "terminal-controller:zh-CN": {
+    "keys": 25,
+    "hash": "49d8a430572dc5c702a0fcd819242c766bbb96e9127b7bda816942842e880b04"
+  },
+  "terminal-controller:en-US": {
+    "keys": 25,
+    "hash": "15b3a68c5fc614581ff901cc52edb5155c0033c2d8559bb2af4d1fa77d46e631"
+  },
+  "update:zh-CN": {
+    "keys": 59,
+    "hash": "28825f032e18f486745c41c74cfa64833b657e8ad5ca2bf7a4f0ae35ff5e3420"
+  },
+  "update:en-US": {
+    "keys": 59,
+    "hash": "3242ddc30f511f3e4d96a948764e6fa646a1679cd6f4f1a06e6ebd94eea5ddb3"
+  },
+  "watchlist:zh-CN": {
+    "keys": 388,
+    "hash": "54dd2d95171ba5848b1b80b5c7109542c1fbb720f8c325bd73f35188ddfa08c0"
+  },
+  "watchlist:en-US": {
+    "keys": 388,
+    "hash": "6f1f4b25011a4fe16f9ef05f2c1ec335aea8e9fa97d05d9e26fbf8004e1ba4bd"
+  },
+  "sources:zh-CN": {
+    "keys": 15,
+    "hash": "d25f45a545262515ed95917dd8db29c3b5afd61de835b936d7635b5e0c50dcce"
+  },
+  "sources:en-US": {
+    "keys": 15,
+    "hash": "f57974e33434c3cf5f9ca69b084dfa0b4e7869dafa7e4956560d44dc50102704"
+  },
+  "computer-use:zh-CN": {
+    "keys": 31,
+    "hash": "7afe13660c1442654a0aefc2cf5ee9de3a2f67d169f9e718e1dc8f44f9c9a5bf"
+  },
+  "computer-use:en-US": {
+    "keys": 31,
+    "hash": "bf093ead1e8373197b435e0cd30794c1bf9322bb0b6cc5433803fe2fc0a2da09"
+  }
+}

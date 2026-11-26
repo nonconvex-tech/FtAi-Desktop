@@ -1,0 +1,51 @@
+/**
+ * 行情 REST 的纯逻辑：服务端下发的行情源只留 wss 且带私有 CA 的（规则同旧版界面的 market-realtime 服务）；响应的读取与可缓存时长。
+ */
+import { describe, expect, it } from 'vitest'
+import { freshForMs, parseRealtimeSources, readMarketJson } from '../src/rest.ts'
+
+describe('行情源', () => {
+  it('只留 wss 且带 CA 的，保持服务端给的顺序；形状不对时为空', () => {
+    expect(parseRealtimeSources([
+      { id: 'a', url: 'wss://a.test/ws', ca_pem: 'CA-A' },
+      { id: 'b', url: 'ws://b.test/ws', ca_pem: 'CA-B' },
+      { id: 'c', url: 'wss://c.test/ws', ca_pem: '  ' },
+      { id: 'd', url: 'wss://d.test/ws' },
+      'junk',
+      { id: 'e', url: 'wss://e.test/ws', ca_pem: 'CA-E' },
+    ])).toEqual([
+      { id: 'a', url: 'wss://a.test/ws', caPem: 'CA-A' },
+      { id: 'e', url: 'wss://e.test/ws', caPem: 'CA-E' },
+    ])
+    expect(parseRealtimeSources({ sources: [] })).toEqual([])
+    expect(parseRealtimeSources(null)).toEqual([])
+  })
+})
+
+describe('响应', () => {
+  it('200 + null 原样给出；空响应与非 JSON 为 invalid-response；失败不带响应体', () => {
+    expect(readMarketJson({ status: 200, body: 'null' })).toBeNull()
+    expect(() => readMarketJson({ status: 200, body: '' })).toThrow(expect.objectContaining({ code: 'ftai-market/invalid-response' }))
+    let rejected: unknown
+    try {
+      readMarketJson({ status: 500, body: '{"access_token":"secret"}' })
+    } catch (error) {
+      rejected = error
+    }
+    expect(rejected).toMatchObject({ code: 'ftai-market/rejected', details: { status: 500 } })
+    expect(JSON.stringify(rejected)).not.toContain('secret')
+  })
+})
+
+describe('可缓存时长', () => {
+  const ttl = (headers: Record<string, string>) => freshForMs(new Headers(headers))
+  it('按 max-age 减去 Age；不可缓存的指令、没写或写错 max-age 时为 0', () => {
+    expect(ttl({ 'cache-control': 'public, max-age=3599' })).toBe(3_599_000)
+    expect(ttl({ 'cache-control': 'Max-Age=60', age: '20' })).toBe(40_000)
+    expect(ttl({ 'cache-control': 'max-age=60', age: '90' })).toBe(0)
+    for (const cacheControl of ['no-store', 'no-cache, max-age=60', 'private, max-age=60', 'public', 'max-age=abc', 'max-age=-5']) {
+      expect(ttl({ 'cache-control': cacheControl })).toBe(0)
+    }
+    expect(ttl({})).toBe(0)
+  })
+})

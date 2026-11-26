@@ -1,0 +1,77 @@
+[
+  {
+    "completedAt": 5,
+    "durationMs": 6,
+    "error": null,
+    "id": "a",
+    "items": [
+      {
+        "clientId": null,
+        "content": [
+          {
+            "text": "one",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-1",
+        "type": "userMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": null,
+    "status": "interrupted"
+  },
+  {
+    "completedAt": 9,
+    "durationMs": null,
+    "error": null,
+    "id": "d",
+    "items": [
+      {
+        "clientId": null,
+        "content": [
+          {
+            "text": "four, item ids restart",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-2",
+        "type": "userMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": null,
+    "status": "interrupted"
+  },
+  {
+    "completedAt": null,
+    "durationMs": 3,
+    "error": null,
+    "id": "e",
+    "items": [
+      {
+        "clientId": null,
+        "content": [
+          {
+            "text": "five",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-3",
+        "type": "userMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": null,
+    "status": "interrupted"
+  }
+]

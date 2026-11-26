@@ -1,0 +1,4 @@
+@import "../../packages/client/app/src/client/styles/index.css";
+
+/* E2E 的 Vite root 位于 tests/e2e，须显式扫描产品组件，才能验证真实字号与浮层几何。 */
+@source "../../packages/client/app/src/client";

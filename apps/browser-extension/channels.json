@@ -1,0 +1,12 @@
+{
+  "dev": {
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqxlPfpEXTJe+LdCz01fg2WK1g8gKYmngOxJUh4YmDw53ANk5iNHOcOLYPGEk78JkTcrsNGC/KPfbEU6jap/C5NA4bLFQkqRSx8iqhGQZYrKKQFoO1Ei3bvEJJs+pFj+Dwo3QzMWp6RazfUK2/YNRkhci9F48RcxSMVRZvaapBEA41Fl1XOlg7XDZnViqOHgAGsaPeGM38AO2Wz//k2KR56GiQ4vMUREPKmw7nohu/ykzKy7mzuZOc5rD68rOsUayr12MC2yNUzFJTl+N6T7jk7gpa5xFtb8bFgUHswfz6a5c5lWgVhGmS5RCAP/POAAdI87bMQ9n4Cy5T75G1CXvJQIDAQAB",
+    "extensionId": "ikbhbhihckknlaklbahdfbcbhgabgmaf",
+    "nativeHostName": "tech.ft.ftai.browser.dev"
+  },
+  "production": {
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8e6ViWFG4uIxZyxf4n/BzTfVFQ2Wl4IrzYJITZNU8KhuFIs3lPkRn0gi20m0RxiuT8S1CcJXbWmLSdqwcxjr6xnWR/rYtvMZeGg/U0wcd8yRu27PkXjNHlVmqexiKJDAKW+3olR8pzl/3cinBgJyFiGba8ynl/nYnBFG6c6qidt0bwxd6HToOtjSd+gG5lsXP5MQZu1BFCzeeaAx4e8jruk9XzdNjTcvumORjeEHND/c4uU1tilXojvfOyrWvJYkgAFhebyxN5x8YOfiBnnHRfdzeVKFoHVT+BCvzNJF6WVfSHGaVJdl2LvieneXJlAg+sMnMf8blB22BgnGqoyCnQIDAQAB",
+    "extensionId": "apenpgnochbbhlhnamihcmfiajajlmmk",
+    "nativeHostName": "tech.ft.ftai.browser"
+  }
+}

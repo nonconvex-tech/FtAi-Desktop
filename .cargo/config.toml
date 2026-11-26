@@ -1,0 +1,32 @@
+[net]
+git-fetch-with-cli = true
+
+# Debug-build test threads overflow the 2 MiB default stack (deep serde/future
+# frames); mirror the 8 MiB Windows /STACK reservation below, doubled for the
+# fatter debug frames. Runtime-only: read by test processes cargo/nextest
+# launch, not baked into shipped binaries (production sets its own stack sizes
+# in arg0).
+[env]
+RUST_MIN_STACK = "16777216"
+
+# Windows (x86_64): 使用 Rust 自带的 lld-link (rust-lld.exe) 替代 MSVC 缓慢的 link.exe
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+rustflags = ["-C", "link-arg=/STACK:8388608", "-C", "target-feature=+crt-static"]
+
+# MSVC emits a warning about code that may trip "Cortex-A53 MPCore processor bug #843419" (see
+# https://developer.arm.com/documentation/epm048406/latest) which is sometimes emitted by LLVM.
+# Since Arm64 Windows 10+ isn't supported on that processor, it's safe to disable the warning.
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "link-arg=/STACK:8388608", "-C", "link-arg=/arm64hazardfree"]
+
+[target.'cfg(all(windows, target_env = "gnu"))']
+rustflags = ["-C", "link-arg=-Wl,--stack,8388608"]
+
+# Linux (x86_64): 优先使用 lld 链接器
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]
+
+# Linux (aarch64): 优先使用 lld 链接器
+[target.aarch64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]

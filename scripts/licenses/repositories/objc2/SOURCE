@@ -1,0 +1,2 @@
+objc2, block2, dispatch2 and the objc2-* framework crates: https://github.com/madsmtm/objc2
+LICENSE.md, LICENSE-APACHE.txt, LICENSE-MIT.txt, LICENSE-ZLIB.txt: https://github.com/madsmtm/objc2/tree/b98d2a3e0f7b7adf83cf12c16e834752f16b0b51 (the objc2-0.6.5 tag only has LICENSE.md, without the license texts)

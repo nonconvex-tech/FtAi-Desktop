@@ -1,0 +1,57 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+# pnpm 本地包缓存，仅存在于开发机，不入库
+.pnpm-store
+dist
+dist-electron
+dist-package
+dist-cli
+binaries
+*.local
+
+# 底座重建的构建产物：各包 tsc 输出、打包用的宿主运行时与打包结果
+/packages/**/lib/
+# 源码里的 lib 目录（如渲染进程的 src/client/lib）不是产物
+!/packages/**/src/**/lib/
+/dist-host-runtime/
+
+# Python 运行与测试生成的字节码缓存，不随源码或签名资源提交
+__pycache__/
+*.py[cod]
+
+# 本地环境变量：可能含凭证，不入库（`.env.example` 仍可提交）
+.env
+.env.*
+!.env.example
+
+# Editor directories and files
+.vscode/
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+.codegraph/
+
+# docs 根目录下的单篇不入库（本地临时草稿请放仓库外或 .superpowers/）；入库文档只放在下列子目录
+docs/*
+!docs/README.md
+!docs/features/
+!docs/specs/
+!docs/rust-host/
+
+# 隔离工作树与执行期草稿：纯本地工作状态，不入库。
+.claude/worktrees/
+.superpowers/
+

@@ -1,0 +1,21 @@
+{
+  // 插件前端（浏览器环境）共用的编译选项。只做类型检查（tsc），产物由本 SDK 的 Vite 预设生成。
+  // 随 SDK 发布，第三方插件经 @ftai/plugin-sdk/tsconfig.client.json 继承。
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    // 插件的显示名称与说明写在包里的 locale/*.json（插件管理读它们），插件前端直接引用同一份
+    "resolveJsonModule": true,
+    "verbatimModuleSyntax": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "jsx": "react-jsx",
+    "types": []
+  }
+}

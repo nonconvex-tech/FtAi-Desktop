@@ -1,0 +1,738 @@
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type StockChartCandle,
+  type StockChartCandleRange,
+  type StockChartIndicator,
+  Button,
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  stockChartOptions,
+  useOpenInApp,
+} from '@ftai/plugin-sdk/app'
+import { isMinuteInterval, type StockInterval } from "@ftai/market-data";
+import {
+  CANDLE_OVERLAY_OPTIONS,
+  createDefaultChartSelection,
+  type WatchlistChartSelection,
+  type WatchlistChartSelectionGroup,
+} from "../lib/chart-selection.ts";
+import {
+  allocateOptionBarWidths,
+  toggleBounded,
+} from "../lib/watchlist-option-bar.ts";
+import { range52w, shanghaiDay } from "../components/watchlist-financials.ts";
+import {
+  WATCHLIST_DETAIL_LEFT_MIN_WIDTH,
+  WATCHLIST_DETAIL_RIGHT_MIN_WIDTH,
+} from "../components/watchlist-layout.ts";
+import {
+  formatWatchlistName,
+  formatWatchlistSymbol,
+} from "../lib/watchlist-symbol.ts";
+import { minuteInitialCandles } from "../lib/candle-pager.ts";
+import { exDividendMarks } from "../lib/ex-dividend-marks.ts";
+import { showsIntradayVwap } from "../lib/intraday-quote.ts";
+import {
+  useEnvironment,
+  useMessages,
+  useBlock,
+  useRuntimeSelector,
+  useSecurity,
+  useSize,
+  useUI,
+} from "./context.tsx";
+import { Chart } from "./Charts.tsx";
+import { QuoteHeader, QuotePanel, DetailAside, MarketQuoteList } from "./Quote.tsx";
+import { CandleAdjustMenu, IndicatorPanel, OptionBar } from "./Controls.tsx";
+import { Split } from "./Split.tsx";
+import { DayIntradayDialog } from "./DayIntraday.tsx";
+import { INTRADAY_DAYS } from "./ui-state.ts";
+
+export const INTERVALS = ["intraday", "1d", "1w", "1mo"] as const;
+export function QuadDetail({
+  symbol,
+  name,
+  selection,
+  ranges,
+  onRange,
+}: {
+  symbol: string;
+  name: string;
+  selection: WatchlistChartSelection;
+  ranges: Partial<Record<StockInterval, StockChartCandleRange>>;
+  onRange(interval: StockInterval, range: StockChartCandleRange): void;
+}) {
+  const { data, ui } = useEnvironment(),
+    { t } = useMessages(),
+    info = useBlock("quad-info:" + symbol, (signal) =>
+      data.loadSecurityInfo(symbol, signal),
+    );
+  return (
+    <div
+      role="region"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      aria-label={t("detail.panelLabel", {
+        name,
+        symbol: formatWatchlistSymbol(symbol),
+      })}
+    >
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+        <div className="min-h-0 min-w-0 flex-1">
+          {/* 与六宫格共用分格表样式：四周期图表以 1px 格线分隔，无外距、无卡片。 */}
+          <div className="watchlist-grid grid h-full min-h-0 min-w-0 grid-cols-2 grid-rows-2">
+            {(["intraday", "1w", "1d", "1mo"] as const).map((interval) => {
+              const period =
+                interval === "intraday"
+                  ? ""
+                  : t(
+                      `detail.kline.${interval === "1d" ? "day" : interval === "1w" ? "week" : "month"}`,
+                    );
+              return (
+                <section
+                  key={interval}
+                  className="watchlist-grid-cell flex min-h-0 min-w-0 flex-col gap-1 p-1"
+                >
+                  <Chart
+                    onOpen={() => ui.openInterval(symbol, name, interval)}
+                    symbol={symbol}
+                    name={name}
+                    interval={interval}
+                    period={period}
+                    selection={selection}
+                    security={info.block.data}
+                    range={ranges[interval]}
+                    onRange={(range) => onRange(interval, range)}
+                    compactIndicators
+                    pendingHeader
+                    description={
+                      interval === "intraday"
+                        ? t("detail.aria.intraday", { name })
+                        : t("detail.aria.kline", { name, interval: period })
+                    }
+                  />
+                </section>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+export function MarketDetail({
+  symbol,
+  name,
+  selection,
+  ranges,
+  onRange,
+  onSelect,
+  compactQuote = false,
+}: {
+  symbol: string;
+  /** 名称未知时（如市场页默认选中项）用报价里的名称。 */
+  name: string | null;
+  selection: WatchlistChartSelection;
+  ranges: Partial<Record<StockInterval, StockChartCandleRange>>;
+  onRange(interval: StockInterval, range: StockChartCandleRange): void;
+  onSelect(group: WatchlistChartSelectionGroup, value: string): void;
+  /** 市场页看指数：行情区换成精简的一列常用数据，不要盘口。 */
+  compactQuote?: boolean;
+}) {
+  const { t } = useMessages(),
+    { ui } = useEnvironment(),
+    security = useSecurity(symbol),
+    [interval, setInterval] = useState<StockInterval>("1d");
+  const displayName = formatWatchlistName(
+      name ?? security.info.data?.symbol_name ?? null,
+      symbol,
+    ),
+    displaySymbol = formatWatchlistSymbol(symbol),
+    klineLabel = t("grid.chartAria", {
+      name: displayName,
+      symbol: displaySymbol,
+      interval: t("grid.intervals." + interval),
+    });
+  return (
+    <div
+      className="watchlist-market-split-view"
+      role="region"
+      aria-label={t("detail.panelLabel", {
+        name: displayName,
+        symbol: displaySymbol,
+      })}
+    >
+      <div className="watchlist-market-split-top">
+        <section
+          className="watchlist-market-split-intraday"
+          aria-label={t("detail.sections.intraday")}
+        >
+          <Chart
+            onOpen={() => ui.openInterval(symbol, name, "intraday")}
+            symbol={symbol}
+            name={displayName}
+            interval="intraday"
+            period=""
+            selection={createDefaultChartSelection()}
+            security={security.info.data}
+            retryIcon
+          />
+        </section>
+        <section
+          className="watchlist-market-split-quote"
+          aria-label={t("detail.aside.label", {
+            name: displayName,
+            symbol: displaySymbol,
+          })}
+        >
+          <div className="watchlist-market-split-quote-scroll">
+            <QuoteHeader
+              symbol={symbol}
+              name={displayName}
+              info={security.info}
+              securityStatus={security.description.data?.status}
+              compact={compactQuote}
+              onRetry={security.retryInfo}
+            />
+            <div className="border-t border-border-subtle">
+              {compactQuote ? (
+                <MarketQuoteList
+                  symbol={symbol}
+                  info={security.info}
+                  onRetry={security.retryInfo}
+                />
+              ) : (
+                <QuotePanel
+                  info={security.info}
+                  detail={security.detail}
+                  onRetry={security.retryInfo}
+                />
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+      <section
+        className="watchlist-market-split-kline"
+        aria-label={klineLabel}
+      >
+        <div className="watchlist-market-split-kline-toolbar">
+          <div
+            className="flex min-w-0 shrink-0 items-center gap-1"
+            role="group"
+            aria-label={t("grid.intervalLabel")}
+          >
+            {INTERVALS.slice(1).map((value) => (
+              <Button
+                key={value}
+                size="2xs"
+                variant={value === interval ? "secondary" : "ghost"}
+                aria-pressed={value === interval}
+                onClick={() => setInterval(value)}
+              >
+                {t("grid.intervals." + value)}
+              </Button>
+            ))}
+            <CandleAdjustMenu />
+          </div>
+          {/* 与列表底部面板、主分栏一样用指标面板：按钮显示当前选择，点开再选主图叠加与 K 线副图。 */}
+          <IndicatorPanel
+            selection={selection}
+            scope="kline"
+            onSelect={onSelect}
+          />
+        </div>
+        <div className="flex min-h-0 flex-1 p-1">
+          <Chart
+            onOpen={() => ui.openInterval(symbol, name, interval)}
+            symbol={symbol}
+            name={displayName}
+            interval={interval}
+            selection={selection}
+            security={security.info.data}
+            range={ranges[interval]}
+            onRange={(range) => onRange(interval, range)}
+            retryIcon
+            description={klineLabel}
+          />
+        </div>
+      </section>
+    </div>
+  );
+}
+type OptionRowBar = {
+  key: "overlay" | "pane";
+} & Omit<Parameters<typeof OptionBar>[0], "maxWidth" | "onNatural">;
+/**
+ * 详情标签底部的指标按钮行：两组共享一行宽度，用不满的组按自然宽度显示，剩余宽度让给另一组；
+ * 行宽或某组自然宽度尚未量到时不分配，按钮组先全部显示。行只在图表就绪时挂载，自己量宽。
+ */
+function OptionRow({ bars }: { bars: readonly OptionRowBar[] }) {
+  const row = useSize<HTMLDivElement>(),
+    [natural, setNatural] = useState<Partial<Record<OptionRowBar["key"], number>>>({});
+  const measured = row.width > 0 && bars.every((bar) => natural[bar.key]),
+    widths = measured
+      ? allocateOptionBarWidths(
+          bars.map((bar) => natural[bar.key]!),
+          row.width,
+        )
+      : [];
+  return (
+    <div ref={row.ref} className="mt-2 flex w-full shrink-0 items-center gap-2">
+      {bars.map(({ key, ...bar }, index) => (
+        <OptionBar
+          key={key}
+          {...bar}
+          maxWidth={measured ? widths[index] : null}
+          onNatural={(width) =>
+            setNatural((value) =>
+              value[key] === width ? value : { ...value, [key]: width },
+            )
+          }
+        />
+      ))}
+    </div>
+  );
+}
+const CANDLE_INTERVALS = [
+  "1m",
+  "5m",
+  "15m",
+  "30m",
+  "60m",
+  "90m",
+  "2h",
+  "1d",
+  "1w",
+  "1mo",
+] as const;
+/** 标签卸载只释放请求/图表；选择、范围、缩放与按钮顺序按标的留在本代插件状态。 */
+export function Detail({
+  symbol,
+  name,
+  splitRatio,
+  onSplitRatio,
+}: {
+  symbol: string;
+  name: string;
+  /** 比例由自选页持有：所有详情标签共用，切标签、回首页都保留。 */
+  splitRatio: number;
+  onSplitRatio(ratio: number): void;
+}) {
+  const tabsId = useId();
+  const { data, ui, logger } = useEnvironment(),
+    candleAdjust = useRuntimeSelector((value) => value.candleAdjust),
+    messages = useMessages(),
+    { t, n } = messages,
+    openInApp = useOpenInApp(),
+    state = useUI(),
+    chartState = state.details[symbol] ?? ui.detail(symbol),
+    security = useSecurity(symbol);
+  const reports = useBlock(
+      "reports:" + symbol,
+      (signal) => data.loadFinancialReports(symbol, signal),
+      { empty: (v) => !v.length },
+    ),
+    dividends = useBlock(
+      "dividends:" + symbol,
+      (signal) => data.loadDividends(symbol, signal),
+      { empty: (v) => !v.length },
+    ),
+    related = useBlock(
+      "related:" + symbol,
+      (signal) => data.loadRelatedSecurities(symbol, signal),
+      { empty: (v) => !v.length },
+    );
+  // 52 周区间是加载时的日 K 快照：跨交易日后缺前一日收盘前的高低、窗口也未滚动，必须重拉。
+  // 轮询只在交易时段触发，开盘后首轮即后台刷新，同日不重复请求。
+  const rangeDay = useRef<string | null>(null);
+  const range = useBlock(
+    "range52w:" + symbol,
+    async (signal) => {
+      const day = shanghaiDay(Date.now());
+      const series = await data.loadStockSeries(symbol, "1d", signal, {
+        limit: 250,
+        adjust: "None",
+      });
+      rangeDay.current = day;
+      return series?.kind === "candlesticks" ? range52w(series.candles) : null;
+    },
+    {
+      poll: () =>
+        rangeDay.current !== null &&
+        rangeDay.current !== shanghaiDay(Date.now()),
+    },
+  );
+  const { ref, width } = useSize<HTMLDivElement>(),
+    [compactTab, setCompactTab] = useState<"market" | "profile">("market"),
+    compact = width > 0 && width <= 800;
+  const candle = chartState.interval !== "intraday",
+    change = (patch: Partial<typeof chartState>) =>
+      ui.updateDetail(symbol, (value) => ({ ...value, ...patch })),
+    interval = chartState.interval;
+  // 换复权：价格整体换口径，缩放窗口连同翻出的历史一起作废，回到默认窗口。分时不复权，不受影响。
+  const previousAdjust = useRef(candleAdjust);
+  useEffect(() => {
+    if (previousAdjust.current === candleAdjust) return;
+    previousAdjust.current = candleAdjust;
+    if (!candle) return;
+    ui.updateDetail(symbol, (value) => {
+      const zooms = { ...value.zooms };
+      delete zooms[interval];
+      return { ...value, zooms };
+    });
+  }, [candleAdjust]);
+  // 日 K 上双击的那一根，非 null 时弹出那一天的分时；同时只有一个。
+  const [dayIntraday, setDayIntraday] = useState<StockChartCandle | null>(null);
+  // 切标的、切周期、紧凑态切到资料时关掉浮层（浮层随之取消在途请求）；关 tab、切到别的自选标签或离开自选页时随本组件卸载。
+  useLayoutEffect(() => {
+    setDayIntraday(null);
+  }, [symbol, interval, compactTab]);
+  const candleMarks = useMemo(
+    () =>
+      dividends.block.status === "ready"
+        ? exDividendMarks(dividends.block.data ?? [], messages, (url) => {
+            void openInApp(url).catch((error) =>
+              logger.warn("link not opened", { error }),
+            );
+          })
+        : [],
+    [dividends.block, messages.locale()],
+  );
+  const overlays = candle
+      ? CANDLE_OVERLAY_OPTIONS.map((value) => ({
+          value,
+          label: t("detail.candleOverlays.options." + value),
+        }))
+      : [],
+    panes = (candle ? stockChartOptions.candlePanes : stockChartOptions.intradayPanes).map((value) => ({
+      value,
+      label: t(
+        `detail.${candle ? "candlePanes" : "intradayPanes"}.options.${value}`,
+      ),
+    }));
+  // K 线主图叠加与副图分开控制；分时只保留副图指标。没有定义任何选项的组不渲染，也不参与宽度分配。
+  const optionBars: OptionRowBar[] = [
+    ...(overlays.length
+      ? [
+          {
+            key: "overlay" as const,
+            label: t("detail.candleOverlays.label"),
+            options: overlays,
+            selected: chartState.overlay ? [chartState.overlay] : [],
+            order: chartState.orders.overlay,
+            onOrder: (order: string[]) =>
+              change({ orders: { ...chartState.orders, overlay: order } }),
+            onSelect: (value: string) =>
+              change({
+                overlay:
+                  chartState.overlay === value
+                    ? null
+                    : (value as typeof chartState.overlay),
+              }),
+          },
+        ]
+      : []),
+    ...(panes.length
+      ? [
+          {
+            key: "pane" as const,
+            label: t(`detail.${candle ? "candlePanes" : "intradayPanes"}.label`),
+            options: panes,
+            selected: candle ? chartState.candlePanes : chartState.intradayPanes,
+            order: chartState.orders[candle ? "candlePane" : "intradayPane"],
+            onOrder: (order: string[]) =>
+              change({
+                orders: {
+                  ...chartState.orders,
+                  [candle ? "candlePane" : "intradayPane"]: order,
+                },
+              }),
+            onSelect: (value: string) =>
+              candle
+                ? change({
+                    candlePanes: toggleBounded(
+                      chartState.candlePanes,
+                      value as never,
+                      5,
+                    ),
+                  })
+                : change({
+                    intradayPanes: toggleBounded(
+                      chartState.intradayPanes,
+                      value as never,
+                      5,
+                    ),
+                  }),
+          },
+        ]
+      : []),
+  ];
+  const klineLabel = (value: StockInterval) =>
+    t(
+      "detail.kline." +
+        (value === "1d"
+          ? "day"
+          : value === "1w"
+            ? "week"
+            : value === "1mo"
+              ? "month"
+              : value),
+    );
+  const description = candle
+    ? t("detail.aria.kline", { name, interval: klineLabel(interval) })
+    : chartState.days === 1
+      ? t("detail.aria.intraday", { name })
+      : t("detail.aria.multiDay", { name, days: chartState.days });
+  const periodButtons = (
+    <div
+      role="group"
+      aria-label={t("detail.periods.label")}
+      className={
+        "watchlist-detail-period-row scrollbar-none flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto overscroll-x-contain " +
+        (compact ? "flex-1" : "")
+      }
+    >
+      {compact && (
+        <span
+          aria-hidden="true"
+          className="mx-1 h-4 w-px shrink-0 bg-border-subtle"
+        />
+      )}
+      <Button
+        size={compact ? "3xs" : "2xs"}
+        variant={!candle ? "secondary" : "ghost"}
+        aria-pressed={!candle}
+        // 单独点击「分时」始终回到当日窗口，避免保留之前的多日范围。
+        onClick={() => change({ interval: "intraday", days: 1 })}
+      >
+        {t("detail.periods.intraday")}
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            size={compact ? "3xs" : "2xs"}
+            variant="ghost"
+            aria-label={t("detail.periods.multiDayLabel")}
+          >
+            {chartState.days === 1
+              ? t("detail.periods.multiDay")
+              : t(
+                  "detail.periods.multiDayOption",
+                  { days: n(chartState.days) },
+                  chartState.days,
+                )}
+          </Button>
+        </DropdownMenuTrigger>
+        {/* 宽度交给内容自适应（覆盖默认最小宽度），避免中英文「10 日 / 10 days」被定宽截断；
+            选项行用规范允许的紧凑档 py-1：10 行 × 28px + 内边距 8px = 288px，正好贴合公共高度上限，不出滚动条。 */}
+        <DropdownMenuContent align="start" className="min-w-0">
+          <DropdownMenuRadioGroup
+            value={String(chartState.days)}
+            aria-label={t("detail.periods.multiDayLabel")}
+            onValueChange={(value) => {
+              const days = INTRADAY_DAYS.find((option) => String(option) === value);
+              if (days) change({ interval: "intraday", days });
+            }}
+          >
+            {INTRADAY_DAYS.map((days) => (
+              <DropdownMenuRadioItem
+                key={days}
+                value={String(days)}
+                className="py-1"
+              >
+                {t("detail.periods.multiDayOption", { days: n(days) }, days)}
+              </DropdownMenuRadioItem>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {CANDLE_INTERVALS.map((value) => (
+        <Button
+          key={value}
+          size={compact ? "3xs" : "2xs"}
+          variant={value === interval ? "secondary" : "ghost"}
+          aria-pressed={value === interval}
+          onClick={() => change({ interval: value })}
+        >
+          {klineLabel(value)}
+        </Button>
+      ))}
+      {/* 复权全局一份，与自选页其他 K 线的选择器读写同一份；分时不复权，不显示。 */}
+      {candle && <CandleAdjustMenu size={compact ? "3xs" : "2xs"} />}
+    </div>
+  );
+  const market = (
+    <div
+      id={`${tabsId}-market-panel`}
+      role={compact ? "tabpanel" : undefined}
+      aria-labelledby={compact ? `${tabsId}-market-tab` : undefined}
+      className="watchlist-detail-content-pane watchlist-detail-market-pane flex min-h-0 min-w-0 flex-1 flex-col pl-2"
+      style={
+        compact && compactTab !== "market" ? { display: "none" } : undefined
+      }
+    >
+      {!compact && periodButtons}
+      <Chart
+        symbol={symbol}
+        name={name}
+        interval={interval}
+        days={chartState.days}
+        selection={{
+          overlay: candle ? chartState.overlay : null,
+          candlePane: null,
+          intradayPane: null,
+        }}
+        panes={candle ? chartState.candlePanes : []}
+        intradayPanes={chartState.intradayPanes}
+        security={security.info.data}
+        detail
+        expanded
+        fallback
+        description={description}
+        chartClassName="watchlist-detail-market-chart flex min-h-0 flex-1"
+        footer={!!optionBars.length && <OptionRow bars={optionBars} />}
+        paged
+        // 分钟周期隐藏范围菜单、初始窗口按根数定，以前存下的分钟周期范围不再生效。
+        range={
+          isMinuteInterval(interval)
+            ? "recent60"
+            : (chartState.ranges[interval] ?? "recent180")
+        }
+        candleRangeMenu={!isMinuteInterval(interval)}
+        candleInitialCount={minuteInitialCandles(interval)}
+        candleMarks={candleMarks}
+        // 周 K、月 K 与分钟周期不弹：一根不是一天，或本身已是日内。
+        onCandleDblclick={(candle) => {
+          if (interval === "1d") setDayIntraday(candle);
+        }}
+        zoom={chartState.zooms[interval] ?? null}
+        onRange={(range) =>
+          ui.updateDetail(symbol, (value) => {
+            const zooms = { ...value.zooms };
+            delete zooms[interval];
+            return {
+              ...value,
+              ranges: { ...value.ranges, [interval]: range },
+              zooms,
+            };
+          })
+        }
+        onZoom={(zoom) =>
+          ui.updateDetail(symbol, (value) => {
+            const zooms = { ...value.zooms };
+            if (zoom) zooms[interval] = zoom;
+            else delete zooms[interval];
+            return { ...value, zooms };
+          })
+        }
+      />
+    </div>
+  );
+  const profile = (
+    <div
+      id={`${tabsId}-profile-panel`}
+      role={compact ? "tabpanel" : undefined}
+      aria-labelledby={compact ? `${tabsId}-profile-tab` : undefined}
+      className="flex min-h-0 min-w-0 flex-1 flex-col"
+      style={
+        compact && compactTab !== "profile" ? { display: "none" } : undefined
+      }
+    >
+      <DetailAside
+        symbol={symbol}
+        name={name}
+        info={security.info}
+        detail={security.detail}
+        description={security.description}
+        reports={reports.block}
+        related={related.block}
+        dividends={dividends.block}
+        range52w={range.block}
+        onRetry={(key) => {
+          if (key === "info") {
+            security.retryInfo();
+            range.retry();
+          } else if (key === "description") security.retryDescription();
+          else ({ reports, related, dividends })[key].retry();
+        }}
+      />
+    </div>
+  );
+  return (
+    <div
+      ref={ref}
+      role="region"
+      aria-label={t("detail.panelLabel", {
+        name,
+        symbol: formatWatchlistSymbol(symbol),
+      })}
+      className="watchlist-detail-container flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+    >
+      {compact && (
+        <div className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2 py-1">
+          <div
+            role="tablist"
+            aria-label={t("detail.compact.contentTabsLabel")}
+            className="flex shrink-0 items-center gap-1"
+          >
+            {(["market", "profile"] as const).map((tab) => (
+              <Button
+                key={tab}
+                role="tab"
+                size="3xs"
+                variant={compactTab === tab ? "secondary" : "ghost"}
+                aria-selected={compactTab === tab}
+                onClick={() => setCompactTab(tab)}
+              >
+                {t("detail.compact." + tab)}
+              </Button>
+            ))}
+          </div>
+          {/* 紧凑态只留一条工具行：左侧「行情 / 资料」切换，右侧是周期行；资料页激活时周期行隐藏。 */}
+          <div className="flex min-w-0 flex-1 items-center">
+            {compactTab === "market" && periodButtons}
+          </div>
+        </div>
+      )}
+      <div className="relative flex min-h-0 min-w-0 flex-1 pb-2">
+        {
+          <Split
+            compact={compact}
+            compactSide={compactTab === "market" ? "left" : "right"}
+            left={market}
+            right={profile}
+            minimum={WATCHLIST_DETAIL_LEFT_MIN_WIDTH}
+            rightMinimum={WATCHLIST_DETAIL_RIGHT_MIN_WIDTH}
+            ratio={splitRatio}
+            onRatio={onSplitRatio}
+            resizeTooltip={t("layout.resizeRight")}
+            handleClass="watchlist-detail-resize-handle"
+          />
+        }
+      </div>
+      <DayIntradayDialog
+        symbol={symbol}
+        name={name}
+        day={dayIntraday}
+        showVwap={
+          security.info.status === "ready" &&
+          showsIntradayVwap(security.info.data)
+        }
+        panes={chartState.intradayPanes}
+        paneOrder={chartState.orders.intradayPane}
+        onPaneOrder={(order) =>
+          change({ orders: { ...chartState.orders, intradayPane: order } })
+        }
+        onSelectPane={(pane) =>
+          change({
+            intradayPanes: toggleBounded(chartState.intradayPanes, pane, 5),
+          })
+        }
+        onClose={() => setDayIntraday(null)}
+      />
+    </div>
+  );
+}

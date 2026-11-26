@@ -1,0 +1,11 @@
+{
+  "name": "@ftai/conformance-remote",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./remote": "./lib/remote.js"
+  },
+  "ftai": {
+    "host": "./lib/index.js"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "name": "@ftai/plugin-remote-control",
+  "description": "远程控制：经 ft-ai-server 的长连接让手机端在这台电脑上新建或继续对话。只有界面一半：导航栏底部的开关与配对二维码，由 Rust 宿主组合；后端是 Rust 宿主的核心插件 remote-control（remote 命名空间 ftaiRemoteControl），界面一半用的类型由它生成（src/client/host-types.ts）",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./locale/*": "./locale/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale"
+  ],
+  "ftai": {
+    "contract": "^2.0.0",
+    "client": {
+      "entry": "./lib/client.js",
+      "external": [
+        "@ftai/client-app",
+        "@ftai/client-react"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.client.json && vite build"
+  },
+  "devDependencies": {
+    "@ftai/plugin-sdk": "workspace:*",
+    "@ftai/plugin-sdk-internal": "workspace:*",
+    "@types/node": "^24.9.0",
+    "cordis": "4.0.0-rc.12",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.6",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "@tabler/icons-react": "3.46.0"
+  },
+  "peerDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

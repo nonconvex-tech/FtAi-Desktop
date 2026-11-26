@@ -1,0 +1,23 @@
+---
+source: crates/cli/src/tui/view.rs
+expression: terminal.backend()
+---
+" Set up this server  step 1 of 4                                                                    "
+"                                                                                                    "
+"   ⠋ Sign in                                                                                        "
+"   · Remote control                                                                                 "
+"   · Pairing                                                                                        "
+"   · Model key                                                                                      "
+"                                                                                                    "
+" Confirm the sign-in in your browser                                                                "
+" The FtAi desktop app opened the confirmation page for this server (gpu-box-01).                    "
+"                                                                                                    "
+" If the browser did not open, open https://ftai.chat/device?code=WDJB-MJHT                          "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+" Ctrl-C to quit                                                                                     "

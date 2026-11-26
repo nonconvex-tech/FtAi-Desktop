@@ -1,0 +1,56 @@
+{
+  "source": "cache",
+  "messages": [
+    {
+      "id": "m-f9jfk9cq",
+      "clientUserMessageId": "m-f9jfk9cq",
+      "sessionId": "s-vyj8s140",
+      "role": "user",
+      "content": "丁丁",
+      "createdAt": 1787117606638,
+      "status": "done",
+      "turnId": "01a01882-972f-7530-a5ab-59ede150970a"
+    },
+    {
+      "id": "m-ktp4q63a",
+      "sessionId": "s-vyj8s140",
+      "role": "assistant",
+      "content": "",
+      "reasoning": "",
+      "steps": [],
+      "items": [],
+      "blocks": [
+        {
+          "type": "error",
+          "text": "baaaabb_bbaabaa: bbaaaaaba abbaababa bbaabbba aa BabaBA/Babbb baaaaba ab aa abaaabbb-baaaab baaaaba abaa a /a0/bbaaaaaba baaab bab aab babba, aaa baaaaba #1 (aaab 01)",
+          "error": {
+            "kind": "request",
+            "title": "丁丁乙甲丙丁",
+            "message": "baaaabb_bbaabaa: bbaaaaaba abbaababa bbaabbba aa BabaBA/Babbb baaaaba ab aa abaaabbb-baaaab baaaaba abaa a /a0/bbaaaaaba baaab bab aab babba, aaa baaaaba #1 (aaab 01)",
+            "providerName": "FTAI",
+            "code": "babAbaabaa",
+            "recoverable": false
+          }
+        }
+      ],
+      "createdAt": 1787117606638,
+      "lastActivityAt": 1787117607352,
+      "status": "error",
+      "operation": "turn",
+      "stockCardSnapshotVersion": 1,
+      "responseToClientUserMessageId": "m-f9jfk9cq",
+      "turnId": "01a01882-972f-7530-a5ab-59ede150970a",
+      "error": {
+        "kind": "request",
+        "title": "丁丁乙甲丙丁",
+        "message": "baaaabb_bbaabaa: bbaaaaaba abbaababa bbaabbba aa BabaBA/Babbb baaaaba ab aa abaaabbb-baaaab baaaaba abaa a /a0/bbaaaaaba baaab bab aab babba, aaa baaaaba #1 (aaab 01)",
+        "providerName": "FTAI",
+        "code": "babAbaabaa",
+        "recoverable": false
+      },
+      "errorText": "baaaabb_bbaabaa: bbaaaaaba abbaababa bbaabbba aa BabaBA/Babbb baaaaba ab aa abaaabbb-baaaab baaaaba abaa a /a0/bbaaaaaba baaab bab aab babba, aaa baaaaba #1 (aaab 01)",
+      "endedAt": 1787117607352
+    }
+  ],
+  "cwd": "/Users/n8649fe"
+}

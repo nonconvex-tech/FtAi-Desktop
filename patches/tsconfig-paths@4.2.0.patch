@@ -1,0 +1,12 @@
+diff --git a/lib/try-path.js b/lib/try-path.js
+index 57d41a5680bcbfa580b49b206b99cbcaa516d003..59afeeacf6e6c35ec9b9c47ff27ae4abdd8ba285 100644
+--- a/lib/try-path.js
++++ b/lib/try-path.js
+@@ -86,6 +86,6 @@ function matchStar(pattern, search) {
+     if (search.substr(search.length - part2.length) !== part2) {
+         return undefined;
+     }
+-    return search.substr(star, search.length - part2.length);
++    return search.substring(star, search.length - part2.length);
+ }
+ //# sourceMappingURL=try-path.js.map

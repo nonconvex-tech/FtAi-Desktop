@@ -1,0 +1,170 @@
+{
+  "source": "thread",
+  "messages": [
+    {
+      "id": "m-8q1sz45e",
+      "backendItemId": "item-1",
+      "clientUserMessageId": "m-8q1sz45e",
+      "turnId": "01a087c7-9162-7ef0-ab5b-c45cec4ea738",
+      "sessionId": "s-trhw5nae",
+      "role": "user",
+      "content": "丁丙丙丙甲丙乙丙，丁乙丙乙00丁0丁丁乙丙",
+      "createdAt": 1788984398000,
+      "status": "done",
+      "stockCardSnapshotVersion": 1
+    },
+    {
+      "id": "m-9rqviyi7",
+      "turnId": "01a087c7-9162-7ef0-ab5b-c45cec4ea738",
+      "responseToClientUserMessageId": "m-8q1sz45e",
+      "sessionId": "s-trhw5nae",
+      "role": "assistant",
+      "content": "丙乙丁丁乙甲丙乙丙丙丙丙丁乙丙 00 丁 0 丁丁乙丙。甲丙乙甲丙乙丙乙乙。乙乙甲丙乙。丁丙丙甲乙乙丁乙，甲乙丁丁甲丙丁甲乙 00 丁 0 丁。乙乙甲丙乙丁乙丙丁丁丁乙丙，甲甲丁丁乙丁丙甲丁丁甲（1 丁 01 丁乙 01 丁）。丙乙甲丁丁甲甲丙，丙甲丙丁甲丁丁乙 00 丁 0 丁。\n\n甲丁丙丙。乙乙丙甲乙丙丁丁甲甲乙甲乙。",
+      "reasoning": "Bab aaab aababb. Aaa A abbb aa aba aab babba-ba baab aa Bbaabbb 0aa. Aba bb aaab a aaaaaaaa aa abb aab babbbaa aaaab.Bab ababba bbaaaaa aaabbb baa aaaa bbbaaaa baaba (1丁01丁乙01丁). A abbb aa aba aab baaba aa Bbaabbb 0aa. Bab baab baaaaa ba @b01 \"1丁01丁乙01丁\". Aba bb babba ba aa aaba aab baab abbabb.\n\nBbaaaaaa, aab aabb aaaaa aaabaa bab Bbaabbb 0aa. Aba bb babba aab baab baaaaa aa aba baaba. Baabbaaaa aaba'b abbb babba-ba baab. Aba bb babba aa aab baab baaaaa \"1丁01丁乙01丁\".",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "丙乙丁丁乙甲丙乙丙丙丙丙丁乙丙 00 丁 0 丁丁乙丙。甲丙乙甲丙乙丙乙乙。",
+          "itemId": "item-2"
+        },
+        {
+          "type": "reasoning",
+          "text": "Bab aaab aababb. Aaa A abbb aa aba aab babba-ba baab aa Bbaabbb 0aa. Aba bb aaab a aaaaaaaa aa abb aab babbbaa aaaab.",
+          "startedAt": 1788984398000,
+          "endedAt": 1788984398000
+        },
+        {
+          "type": "text",
+          "text": "乙乙甲丙乙。丁丙丙甲乙乙丁乙，甲乙丁丁甲丙丁甲乙 00 丁 0 丁。",
+          "itemId": "item-4"
+        },
+        {
+          "type": "reasoning",
+          "text": "Bab ababba bbaaaaa aaabbb baa aaaa bbbaaaa baaba (1丁01丁乙01丁). A abbb aa aba aab baaba aa Bbaabbb 0aa. Bab baab baaaaa ba @b01 \"1丁01丁乙01丁\". Aba bb babba ba aa aaba aab baab abbabb.\n\nBbaaaaaa, aab aabb aaaaa aaabaa bab Bbaabbb 0aa. Aba bb babba aab baab baaaaa aa aba baaba. Baabbaaaa aaba'b abbb babba-ba baab. Aba bb babba aa aab baab baaaaa \"1丁01丁乙01丁\".",
+          "startedAt": 1788984398000,
+          "endedAt": 1788984398000
+        },
+        {
+          "type": "text",
+          "text": "乙乙甲丙乙丁乙丙丁丁丁乙丙，甲甲丁丁乙丁丙甲丁丁甲（1 丁 01 丁乙 01 丁）。丙乙甲丁丁甲甲丙，丙甲丙丁甲丁丁乙 00 丁 0 丁。\n\n",
+          "itemId": "item-6"
+        },
+        {
+          "type": "text",
+          "text": "甲丁丙丙。乙乙丙甲乙丙丁丁甲甲乙甲乙。",
+          "itemId": "item-7"
+        }
+      ],
+      "createdAt": 1788984398000,
+      "endedAt": 1788984653000,
+      "status": "stopped",
+      "operation": "turn",
+      "lastActivityAt": 1788984653000,
+      "interruption": {
+        "source": "backend",
+        "occurredAt": 1788984653000
+      },
+      "stockCardSnapshotVersion": 1
+    },
+    {
+      "id": "m-74w6cww8",
+      "backendItemId": "item-8",
+      "clientUserMessageId": "m-74w6cww8",
+      "turnId": "01a087cb-7d46-7511-a113-8ade2c6c61b5",
+      "sessionId": "s-trhw5nae",
+      "role": "user",
+      "content": "baaabaab",
+      "createdAt": 1788984655000,
+      "status": "done",
+      "stockCardSnapshotVersion": 1
+    },
+    {
+      "id": "m-hn2mg2br",
+      "turnId": "01a087cb-7d46-7511-a113-8ade2c6c61b5",
+      "responseToClientUserMessageId": "m-74w6cww8",
+      "sessionId": "s-trhw5nae",
+      "role": "assistant",
+      "content": "丁甲甲乙甲甲乙丙。丙丁乙丙丁 0001 丙 00 丁丁丁甲甲丙，甲丁丁丁丁丁丙丙丙丙甲丁丁丁甲丁乙。丙丁丁：0001丙00丁0丁丙丁 @b001，00丁0丁丙丁 @b001。甲甲丁 00丁0丁 丁乙甲丙丁甲。甲丁丁丙，丙甲丙甲乙甲丙丙丙甲。丙丙丙甲丁甲丁乙乙丁乙乙丁。",
+      "reasoning": "丙甲丁乙丙丙aaaaaaaa。丙甲丁甲甲乙甲丁乙丁？甲丁@b001乙乙丁丙丙丁aaaaaaaa。丁丙丙丙甲丁aaaaaaaa甲甲甲丁丁乙。丙甲乙乙甲丁乙丙丙丙甲丁。丁丙甲甲甲甲丁丁乙乙丁乙。",
+      "blocks": [
+        {
+          "type": "text",
+          "text": "丁甲甲乙甲甲乙丙。丙丁乙丙丁 0001 丙 00 丁丁丁甲甲丙，甲丁丁丁丁丁丙丙丙丙甲丁丁丁甲丁乙。",
+          "itemId": "item-9"
+        },
+        {
+          "type": "text",
+          "text": "丙丁丁：0001丙00丁0丁丙丁 @b001，00丁0丁丙丁 @b001。甲甲丁 00丁0丁 丁乙甲丙丁甲。",
+          "itemId": "item-10"
+        },
+        {
+          "type": "reasoning",
+          "text": "丙甲丁乙丙丙aaaaaaaa。丙甲丁甲甲乙甲丁乙丁？甲丁@b001乙乙丁丙丙丁aaaaaaaa。丁丙丙丙甲丁aaaaaaaa甲甲甲丁丁乙。丙甲乙乙甲丁乙丙丙丙甲丁。丁丙甲甲甲甲丁丁乙乙丁乙。",
+          "startedAt": 1788984655000,
+          "endedAt": 1788984655000
+        },
+        {
+          "type": "text",
+          "text": "甲丁丁丙，丙甲丙甲乙甲丙丙丙甲。丙丙丙甲丁甲丁乙乙丁乙乙丁。",
+          "itemId": "item-12"
+        }
+      ],
+      "createdAt": 1788984655000,
+      "endedAt": 1788985055000,
+      "status": "done",
+      "operation": "turn",
+      "stockCardSnapshotVersion": 1
+    },
+    {
+      "id": "m-o0wcflll",
+      "backendItemId": "item-13",
+      "clientUserMessageId": "m-o0wcflll",
+      "turnId": "01a087cb-7d46-7511-a113-8ade2c6c61b5",
+      "sessionId": "s-trhw5nae",
+      "role": "user",
+      "content": "baaabaab",
+      "createdAt": 1788984655000,
+      "status": "done",
+      "stockCardSnapshotVersion": 1
+    },
+    {
+      "id": "m-hn2mg2br",
+      "turnId": "01a087cb-7d46-7511-a113-8ade2c6c61b5",
+      "responseToClientUserMessageId": "m-o0wcflll",
+      "sessionId": "s-trhw5nae",
+      "role": "assistant",
+      "content": "丁丙乙乙乙乙，丙甲丙丁甲甲乙乙丙乙（babaa）丁乙丙乙甲甲丁丙丙丙丙。丁丙甲丁乙丁乙乙甲丁丁乙。甲丁乙乙丙丙丙甲丁丙。丙丙丁丁丁甲丁 AAA 乙甲乙丙，丁丁丙乙丙甲。\n\n",
+      "reasoning": "丁丙乙乙。丙丙丁甲甲乙甲丁甲丁丙乙丁丙丙丙丁丙甲乙，甲丙丙丙乙丙丁丁。丁丙丁丁丁甲甲乙甲丁丁丙甲丁，丙甲丙丁丙 0001丙00丁0丁 丁丁乙甲丁。\n\n丙乙甲丙丁丁丁丁丙甲丁丁丙 00 丁丁丁甲甲丙。丙甲丁丁 @b001 丙 0001丙00丁0丁甲甲丙。丁丙乙甲甲丁乙。甲丙甲丁乙丙丁 bbaaabb_aabaa_aa_aaaaaaaa。丙甲甲乙丁乙甲甲。丙丙aaaaaaaa丁乙乙乙。\n\n丁丙丙丙丁丁乙乙。丙丙丁甲甲乙甲丙丁乙乙乙丙甲丙丁。丁丙丁 bbab 丙丙丁丁乙乙甲丁丙丙，甲丙乙甲丙丙aaba。\n\n丁丙甲丁丙 abbbbaaaaa 甲甲丁乙乙。甲甲乙 aaaaaaaa 乙乙乙。丙甲丙 babaa 丙丙丙丙丁乙乙丁乙丁，甲丙乙乙乙乙丙乙。\n\n丁丙丁丙丁丁丁丁丁丙甲丁，丙丁丙丁甲丁丁丁乙。丙甲丙乙甲甲丁甲甲丁甲丙。甲丙丙丙乙丁丙乙丁甲丁丁乙甲丁。乙丁丙丙甲丙乙丁乙乙丁乙甲丙丙。丁丙丁 bbaaabb_aaba，甲丙丁丁乙乙丙丁。\n\n丁丙乙甲甲乙甲丙丙aaaaaaaa。丁丙丁丙丙乙乙乙甲。丁丙丙丙丙乙乙乙甲丁丁AAA丁丁。丁AAA乙甲丁丁甲丁丁乙乙丙乙丙甲。Aaaaab Bbaaba aaabaa AAA 丁丁丁甲丁丁。\n\n丁丙乙甲丁丙丙乙丁丁丁 AAA 乙丁丁丁甲。甲甲乙 Aaaaab Bbaaba 丁丁甲丁丁丙丁丁 `babba_ba` 乙 `babba_aaa`。丁丙丁丙乙甲乙丁丁丁甲丁 AAA。\n\n甲甲乙乙甲丁丁乙乙丙乙甲丁 bbaaabb_aaba 丙乙丁丙丁丁丁丁 AAA。丁丙丙丙丙乙。\n\nAaaaab Bbaaba aaabaa 丁 AAA 丁丁甲丙丙 babba_ba 乙 babba_aaa。丁丙丙。",
+      "blocks": [
+        {
+          "type": "reasoning",
+          "text": "丁丙乙乙。丙丙丁甲甲乙甲丁甲丁丙乙丁丙丙丙丁丙甲乙，甲丙丙丙乙丙丁丁。丁丙丁丁丁甲甲乙甲丁丁丙甲丁，丙甲丙丁丙 0001丙00丁0丁 丁丁乙甲丁。\n\n丙乙甲丙丁丁丁丁丙甲丁丁丙 00 丁丁丁甲甲丙。丙甲丁丁 @b001 丙 0001丙00丁0丁甲甲丙。丁丙乙甲甲丁乙。甲丙甲丁乙丙丁 bbaaabb_aabaa_aa_aaaaaaaa。丙甲甲乙丁乙甲甲。丙丙aaaaaaaa丁乙乙乙。\n\n丁丙丙丙丁丁乙乙。丙丙丁甲甲乙甲丙丁乙乙乙丙甲丙丁。丁丙丁 bbab 丙丙丁丁乙乙甲丁丙丙，甲丙乙甲丙丙aaba。\n\n丁丙甲丁丙 abbbbaaaaa 甲甲丁乙乙。甲甲乙 aaaaaaaa 乙乙乙。丙甲丙 babaa 丙丙丙丙丁乙乙丁乙丁，甲丙乙乙乙乙丙乙。\n\n丁丙丁丙丁丁丁丁丁丙甲丁，丙丁丙丁甲丁丁丁乙。丙甲丙乙甲甲丁甲甲丁甲丙。甲丙丙丙乙丁丙乙丁甲丁丁乙甲丁。乙丁丙丙甲丙乙丁乙乙丁乙甲丙丙。丁丙丁 bbaaabb_aaba，甲丙丁丁乙乙丙丁。\n\n丁丙乙甲甲乙甲丙丙aaaaaaaa。丁丙丁丙丙乙乙乙甲。",
+          "startedAt": 1788984655000,
+          "endedAt": 1788984655000
+        },
+        {
+          "type": "text",
+          "text": "丁丙乙乙乙乙，丙甲丙丁甲甲乙乙丙乙（babaa）丁乙丙乙甲甲丁丙丙丙丙。丁丙甲丁乙丁乙乙甲丁丁乙。",
+          "itemId": "item-15"
+        },
+        {
+          "type": "reasoning",
+          "text": "丁丙丙丙丙乙乙乙甲丁丁AAA丁丁。丁AAA乙甲丁丁甲丁丁乙乙丙乙丙甲。Aaaaab Bbaaba aaabaa AAA 丁丁丁甲丁丁。\n\n丁丙乙甲丁丙丙乙丁丁丁 AAA 乙丁丁丁甲。甲甲乙 Aaaaab Bbaaba 丁丁甲丁丁丙丁丁 `babba_ba` 乙 `babba_aaa`。丁丙丁丙乙甲乙丁丁丁甲丁 AAA。\n\n甲甲乙乙甲丁丁乙乙丙乙甲丁 bbaaabb_aaba 丙乙丁丙丁丁丁丁 AAA。丁丙丙丙丙乙。\n\nAaaaab Bbaaba aaabaa 丁 AAA 丁丁甲丙丙 babba_ba 乙 babba_aaa。丁丙丙。",
+          "startedAt": 1788984655000,
+          "endedAt": 1788984655000
+        },
+        {
+          "type": "text",
+          "text": "甲丁乙乙丙丙丙甲丁丙。丙丙丁丁丁甲丁 AAA 乙甲乙丙，丁丁丙乙丙甲。\n\n",
+          "itemId": "item-17"
+        }
+      ],
+      "createdAt": 1788984655000,
+      "endedAt": 1788985055000,
+      "status": "done",
+      "operation": "turn",
+      "stockCardSnapshotVersion": 1
+    }
+  ],
+  "cwd": "/Users/n8649fe"
+}

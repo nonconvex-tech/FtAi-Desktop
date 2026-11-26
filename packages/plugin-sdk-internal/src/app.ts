@@ -1,0 +1,513 @@
+/** 只供一方插件的内部 React 接口；不发布，不向第三方模板开放。 */
+import type { ComponentType, ReactNode } from 'react'
+
+// ── 新对话的默认权限 ────────────────────────────────────────────────────────
+
+/** 新对话的权限模式：请求批准 / 替我审批 / 完全访问。 */
+export type PermissionMode = 'request' | 'autoReview' | 'full'
+
+// ── 应用更新 ────────────────────────────────────────────────────────────────
+
+/** 后端更新决策要求的动作：`forced` 下载完成后只能重启。 */
+export type UpdateAction = 'none' | 'optional' | 'forced'
+
+/** 用户选的更新通道；`unset` 跟随身份（内部用户在灰度池里）。 */
+export type UpdateChannelPreference = 'unset' | 'stable' | 'beta'
+
+/** 一次检查找到的新版本。 */
+export interface AppUpdateCheck {
+  version: string
+  currentVersion: string
+  action: UpdateAction
+  /** manifest 的 notes。 */
+  releaseNotes?: string | null
+  /** 整份 manifest，按语言与身份挑说明用。 */
+  rawJson?: unknown
+}
+
+export interface AppUpdateProgress {
+  /** 安装包总字节数。 */
+  total: number
+  /** 已下载的字节数。 */
+  transferred: number
+}
+
+/** 主进程里的应用更新器。更新源只由主进程按后端决策决定，这里不能指定。失败时拒绝。 */
+export interface AppUpdater {
+  /** 检查更新；已是最新（含开发版跳过检查）时为 null。 */
+  check(): Promise<AppUpdateCheck | null>
+  /** 告诉主进程「是不是内部用户」与通道偏好，下一次检查按它选通道。 */
+  setIdentity(identity: { isInternal: boolean; channelPreference: UpdateChannelPreference }): Promise<void>
+  /** 下载最近一次检查到的版本；进度经 `onDownloadProgress` 推来。 */
+  download(): Promise<void>
+  /** 开始安装：安装器在退出应用时完成安装并拉起新版本，返回只表示安装序列已启动。 */
+  install(): Promise<void>
+  /** 当前网络是否按量计费或是热点；是的话不该静默下载。 */
+  isMeteredNetwork(): Promise<boolean>
+  /** @returns 取消订阅。 */
+  onDownloadProgress(handler: (progress: AppUpdateProgress) => void): () => void
+}
+
+/** 埋点属性的值。 */
+export type TrackingValue = string | number | boolean | null
+export interface AppAccount {
+  readonly user: Readonly<{ id: string; name: string; email: string; activeCompanyId: string | null; avatar?: string; signature?: string | null }> | null
+  readonly internal: boolean
+  /** 空串清除签名；卸载、切换主体后的旧 hook 拒绝新调用，不自动重试。 */
+  updateSignature(signature: string): Promise<void>
+  /** 打开登录（在浏览器里完成，同设置里的「登录」）：给「登录后才能用」的功能一个出路。已登录、应用没有账号功能时什么也不做。 */
+  signIn(): void
+}
+export interface AppPermissionPreference {
+  readonly mode: PermissionMode
+  readonly ready: boolean
+  /** 只记新会话默认值，不修改已有会话；沿用 session:permission-mode。 */
+  remember(mode: PermissionMode): Promise<void>
+}
+
+/** 显式转正已有会话；卸载后拒绝新操作，不向插件公开 Session 或服务。 */
+export declare const useEnsureHostSession: () => (sessionId: string) => Promise<void>
+
+export declare const InternalUserMark: ComponentType
+
+/** 这个功能的页标题旁该不该放 {@link InternalUserMark}：远程开关的受众只有内部用户，且当前是内部用户（docs/features/feature-availability.md）。 */
+export declare const useInternalFeatureMark: (featureId: string) => boolean
+
+/** 打开这个功能在「功能与插件」里的详情页（启用开关在那里），用于「不需要时可在设置里关闭」这类提示的入口。 */
+export declare const useOpenFeatureDetail: () => (featureId: string) => void
+
+/** 新建对话并发出这段话，页面切到聊天，不等回复。发不出去时内容留在输入框。应用未就绪或组件已卸载时返回 false。 */
+export declare const useStartChat: () => (content: string) => boolean
+
+/** 新建一个还没发消息的对话并切过去，返回它的 id，内容由用户自己输入。应用未就绪或组件已卸载时返回 null。 */
+export declare const useNewChat: () => () => string | null
+
+// ── 远程设备（设备中心）────────────────────────────────────────────────────
+
+/** 这台电脑当控制端连着的一台设备的连接状态。 */
+export type ConnectedDeviceStatus =
+  | { kind: 'connecting' }
+  /** 等对方确认：把验证码给用户，到那台设备上输入。 */
+  | { kind: 'pairing'; code: string }
+  | { kind: 'ready' }
+  /** `reason` 是应用按当前语言写好的失败原因；`retrying` 为真时正在自动重连，否则停下等用户重试。 */
+  | { kind: 'failed'; reason: string; retrying: boolean }
+
+export interface ConnectedDevice {
+  readonly id: string
+  /** 设备名；没有名字时是应用的「未命名设备」。 */
+  readonly name: string
+  /** 设备的系统名（`macos`、`linux`、`windows`），用来选图标；不知道时为空串。 */
+  readonly os: string
+  readonly status: ConnectedDeviceStatus
+  /** 这台设备上待审批、待输入与出错的对话数；没连上时为 0。 */
+  readonly pending: number
+}
+
+export interface ConnectedDevices {
+  /** 这台电脑能不能控制别的设备；不能时（宿主上没有远程控制、管理端判为不可用）不显示这一段。 */
+  readonly supported: boolean
+  /** 用户加过的设备，按加入的先后。 */
+  readonly devices: readonly ConnectedDevice[]
+  /** 读加过的设备失败了：这时 `devices` 为空不代表没加过，给 {@link reload} 重读。 */
+  readonly loadFailed: boolean
+  /** 重读加过的设备。 */
+  reload(): void
+  /** 打开应用的「添加远程设备」对话框。 */
+  add(): void
+  /** 打开应用的「添加新的 Linux 服务器」引导。 */
+  addServer(): void
+  /** 立即重连（停下的与正在退避的都是）。 */
+  retry(id: string): void
+  /** 移除这台设备：先弹应用的确认框，确认后断开，它的项目与对话从侧栏消失（那台设备上的不动），结果由应用提示。 */
+  remove(id: string): void
+  /** 回到聊天页，侧栏切到「按设备」并滚到这台设备。 */
+  reveal(id: string): void
+}
+
+/** 订阅这台电脑连着的远程设备（侧栏的设备分组同一份），以及添加、重试、移除、定位四个操作。 */
+export declare const useConnectedDevices: () => ConnectedDevices
+
+/** 同账号下可以直接加进来的一台设备。 */
+export interface AddableDevice {
+  readonly id: string
+  /** 设备名；没有名字时是应用的「未命名设备」。 */
+  readonly name: string
+  /** 同 {@link ConnectedDevice.os}。 */
+  readonly os: string
+}
+
+export interface AddableDevices {
+  /** 同账号登记、在线、不是这台电脑也还没加过的设备；正在读取或读不出来时为 null（看 {@link failed}）。 */
+  readonly devices: readonly AddableDevice[] | null
+  /** 读不出来：不是「没有」，给重试（{@link reload}）。 */
+  readonly failed: boolean
+  /** 正在加的那一台；加完（成功或失败，失败由应用提示）后为 null。 */
+  readonly adding: string | null
+  /** 加进侧栏并开始连接；要配对时应用弹出验证码。正在加一台时不接新的。 */
+  add(id: string): void
+  /** 重新读一次。 */
+  reload(): void
+}
+
+/** 挂上时读一次同账号可以加的设备，加过的设备变化时重读；只在要显示它们的地方用（每次挂上都会请求宿主）。 */
+export declare const useAddableDevices: () => AddableDevices
+
+// ── 会话活动（来源卡片用）────────────────────────────────────
+
+/** 用户发出的附件。`path` 是发送时的本机路径，从历史还原时为空，文件在宿主附件库里。 */
+export interface SessionAttachment {
+  kind: 'file' | 'image'
+  name: string
+  path: string
+  hostAttachment?: { sessionId: string; attachmentId: string }
+}
+
+/** 会话里发生的一件事：用户消息、一次联网搜索或一次工具调用，按发生的先后排列。 */
+export type SessionActivity =
+  | { kind: 'message'; text: string; attachments: readonly SessionAttachment[] }
+  | { kind: 'search'; queries: readonly string[]; results: readonly { url: string; title?: string }[] }
+  | {
+      kind: 'tool'
+      /** 模型看到的工具名，MCP 工具是 `mcp__<服务器>__<工具>`。 */
+      tool: string
+      arguments: unknown
+      status: 'inProgress' | 'completed' | 'failed'
+      /** 工具写给界面的内容，格式归工具所有。 */
+      meta?: unknown
+      /** 工具结果的文本。 */
+      output?: string
+    }
+
+/** 要打开的文件：工作区或本机的路径，或用户发出的附件。 */
+export type SessionFile =
+  | { attachment: SessionAttachment; path?: undefined; directory?: undefined }
+  | { attachment?: undefined; path: string; directory: boolean }
+
+export interface SourceLabels {
+  /** 数据源的名字，取已安装包当前语言的名称；没装时是 id。 */
+  dataSource(id: string): string
+  /** 数据源里条目的标题；目录还没到或查不到时为 null。 */
+  dataNode(sourceId: string, nodeId: string): string | null
+  /** MCP 服务器的名字：服务器自报的标题，否则是配置里的名字。 */
+  mcpServer(name: string): string
+}
+
+/** 一个会话的用户消息与工具调用，历史与实时同一来源；没有变化时返回同一个引用，流式的正文不算变化。 */
+export declare const useSessionActivity: (sessionId: string) => readonly SessionActivity[]
+
+/** 来源的显示名；`catalogsFor` 里已安装的数据源按需加载目录，供 `dataNode` 用。 */
+export declare const useSourceLabels: (catalogsFor?: readonly string[]) => SourceLabels
+
+/** 打开来源里的文件，打不开时返回 false。 */
+export declare const useOpenSessionFile: () => (sessionId: string, file: SessionFile) => Promise<boolean>
+
+/** 对话是否属于项目。不属于项目的对话跑在应用的默认目录里，目录不是用户选的。 */
+export declare const useSessionInProject: (sessionId: string) => boolean
+
+/** 打开文件选择，选中的文件进这个对话的输入框，失败由应用提示。已归档的对话没有输入框，为 null。 */
+export declare const useAttachFiles: (sessionId: string) => (() => void) | null
+
+/** 打开 macOS 的「完全磁盘访问」系统设置页；打不开时 reject。 */
+export declare const openFullDiskAccessSettings: () => Promise<void>
+
+/** 让用户选一个文件夹；取消时为 undefined，对话框打不开时 reject。 */
+export declare const chooseDirectory: (title: string) => Promise<string | undefined>
+
+export declare const usePermissionPreference: () => AppPermissionPreference
+
+/** 与应用共用同一主进程更新器；不提供更新源、主进程或通用 IPC。 */
+export declare const appUpdater: AppUpdater | null
+
+/** 只读订阅当前主体的内部身份；不暴露账号 store 或修改账号的操作。 */
+export declare const useInternalUser: () => boolean
+
+/** 仅在组件内订阅；公司变化也是主体变化，插件必须作废旧主体请求。 */
+export declare const useAccount: () => AppAccount
+
+export declare const flushLogs: () => Promise<void>
+
+export declare const track: (featureId: string, name: string, properties?: Record<string, string | number | boolean | null>) => void
+
+// ── 辅助小窗 ────────────────────────────────────────────────────────────────
+
+/** 把主窗口拉到前台并聚焦（从最小化恢复、从托盘显示）。供小窗里「在主窗口打开」类操作使用；失败时拒绝。 */
+export declare const showMainWindow: () => Promise<void>
+
+export interface AuxWindowSize {
+  width: number
+  height: number
+  minWidth?: number
+  minHeight?: number
+  /** 最大宽度；不给时不限，可拖到屏幕宽。高度不设上限。 */
+  maxWidth?: number
+}
+
+export interface AuxWindowProps {
+  /** 打开它的功能；窗口名按功能 id 隔开。 */
+  featureId: string
+  /** 功能内的窗口名：同名的窗口只开一个。 */
+  name: string
+  title: string
+  /** 打开时的尺寸（逻辑像素）。位置与大小不记，每次打开都回到这个尺寸，位置由系统决定。 */
+  size: AuxWindowSize
+  /** 是否置顶，缺省 true。每次打开都是置顶，变了即切换；取消时 Windows 上小窗出现在任务栏、可以最小化。 */
+  alwaysOnTop?: boolean
+  /** 窗口被用户或系统关掉；调用方据此卸载组件。 */
+  onClose(): void
+  children?: ReactNode
+}
+
+/**
+ * 独立的系统小窗：可拖到主窗口外、默认置顶（见 alwaysOnTop）、无边框（标题栏、拖动区 `-webkit-app-region: drag` 与关闭按钮由 children 自己画）。
+ * 挂载即打开、卸载即关闭；children 由主窗口这棵 React 树渲染，状态与订阅共用，弹层挂在小窗里。
+ * 要跟随功能而不是某个页面常驻时，挂在功能的 `overlay` 上。读窗口尺寸、监听按键时用元素的 `ownerDocument`，不用全局 `window`。
+ */
+export declare const AuxWindow: ComponentType<AuxWindowProps>
+
+/** 把已开的小窗（同一 featureId 与 name）叫到最前并聚焦（由主进程调整窗口层级）；没开时返回 false，不会替调用方打开。 */
+export declare const focusAuxWindow: (featureId: string, name: string) => boolean
+
+// ── 可选内部 SSO 与宿主核心调用 ─────────────────────────────────────────────
+
+/** 本机 SSO 状态（仅含非敏感元数据）。 */
+export interface InternalSsoStatus {
+  connected: boolean
+  username?: string
+  email?: string
+  obtainedAt?: number
+}
+
+/** 单条已授权 origin 的连通性探测结果（结论已由应用按当前语言翻译）。 */
+export interface InternalSsoProbeSummary {
+  readonly verdictText: string
+  readonly proxyRelated: boolean
+}
+
+/** 账号设置页内部 SSO 区块的受控属性：主应用维护共享状态与动作，SSO 插件负责文案与界面渲染。 */
+export interface InternalSsoAccountSectionProps {
+  readonly status: InternalSsoStatus
+  readonly state: 'idle' | 'connecting' | 'disconnecting'
+  readonly origins: readonly string[]
+  readonly originsSaving: boolean
+  readonly probes: Readonly<Record<string, InternalSsoProbeSummary>>
+  readonly probing: ReadonlySet<string>
+  readonly locale: string
+  /** 当前账号主体键，变化时用于重置弹窗等局部临时状态。 */
+  readonly identityKey: string
+  connect(): void
+  disconnect(): void
+  cancel(): void
+  setOrigins(origins: string[]): Promise<boolean>
+  probe(origin: string): void
+  openNetworkSettings(): void
+}
+
+/** 内部 SSO 插件向应用注册的适配器；未注册时账号页、授权引导与数据源页自动隐藏对应区块。 */
+export interface InternalSsoAdapter {
+  /** 可选的连通性探测默认地址（供网络设置页内部用户快捷填入）。 */
+  readonly defaultNetworkTestUrl?: string
+  /** 可选的账号设置页企业 SSO 区块组件（渲染连接状态、可访问服务名单与添加弹窗）。 */
+  readonly AccountSection?: ComponentType<InternalSsoAccountSectionProps>
+  /** 可选：连接、断开成功后的提示（按当前语言），与区块里对这项功能的叫法一致；不给时用应用的通用说法。 */
+  notice?(event: 'connected' | 'disconnected'): string
+  status(): Promise<InternalSsoStatus>
+  origins(): Promise<string[]>
+  setOrigins(origins: string[]): Promise<string[]>
+  connect(): Promise<InternalSsoStatus>
+  cancel(): Promise<void>
+  disconnect(): Promise<InternalSsoStatus>
+}
+
+/** 注册内部 SSO 适配器，返回撤销函数（随插件代际释放）。 */
+export declare const registerInternalSso: (adapter: InternalSsoAdapter) => () => void
+
+/** 在应用内授权窗口打开 OAuth/SSO 授权页并截获回调查询串。 */
+export interface AuthWindowPage {
+  authorizeUrl: string
+  callbackPrefix: string
+  /** 窗口标题，替代授权页自己的标题；由插件按当前语言给出。 */
+  title: string
+}
+
+export declare const authorizeInWindow: (page: AuthWindowPage) => Promise<string>
+export declare const cancelAuthWindow: () => Promise<void>
+
+/** 宿主协议调用失败的标准形状。 */
+export interface HostCoreError {
+  code: string
+  message: string
+  details?: Record<string, unknown>
+}
+
+export type HostCoreResult<T> = { ok: true; value: T } | { ok: false; error: HostCoreError }
+
+/** 调用 Rust 宿主的核心协议方法（如 `<namespace>.<method>`）；失败时返回 `{ ok: false, error }`。 */
+export declare const invokeHostCore: <T = unknown>(
+  method: string,
+  params?: unknown,
+  signal?: AbortSignal,
+) => Promise<HostCoreResult<T>>
+
+/** Rust 宿主核心协议流式订阅的返回流（与 `@ftai/plugin-sdk/remote` 的 `RemoteStream` 形状一致，可直接交给 `ctx.remote.$stream` 自动重连）。 */
+export interface HostCoreStream<T = unknown> extends AsyncIterable<T> {
+  dispose(): void
+}
+
+/** 订阅 Rust 宿主的核心协议流式方法（如 `<namespace>.<method>`）。 */
+export declare const streamHostCore: <T = unknown>(
+  method: string,
+  params?: unknown,
+  signal?: AbortSignal,
+) => HostCoreStream<T>
+
+// ── 可选托管模型通道扩展 ─────────────────────────────────────────────────────
+
+/** 传给托管模型扩展的最小账号上下文。 */
+export interface ManagedModelAccountContext {
+  readonly signedIn: boolean
+  readonly internal: boolean
+}
+
+/** 登录后补充授权门禁可调用的可选企业 SSO 操作（由主应用转发给已注册的内部 SSO 适配器）。 */
+export interface ManagedModelPostAuthSso {
+  readonly available: boolean
+  readonly connected: boolean
+  readonly busy: boolean
+  load(): void
+  connect(): Promise<void>
+  cancel(): Promise<void>
+}
+
+/** 登录后补充授权门禁页的属性。 */
+export interface ManagedModelPostAuthGateProps {
+  onContinue(): void
+  onSignOut(): void
+  sso: ManagedModelPostAuthSso
+}
+
+/** 托管模型路由下的一条可用模型摘要。 */
+export interface ManagedModelCatalogItem {
+  readonly id: string
+  readonly name: string
+}
+
+/** 设置 → 模型里的托管模型详情页属性。 */
+export interface ManagedModelDetailProps {
+  onBack(): void
+  readonly models: readonly ManagedModelCatalogItem[]
+  readonly modelsFailure: { readonly message: string } | null
+  refreshManagedModels(manual: boolean): Promise<void>
+}
+
+/** 设置 → 模型页里的托管模型入口与详情视图。 */
+export interface ManagedModelSettingsSection {
+  /** 主详情视图 id，点击列表行「查看」时写入 settingsDetail。 */
+  readonly primaryDetailId: string
+  /** 匹配此扩展详情页的 settingsDetail id 列表（含向后兼容别名）。 */
+  readonly detailIds: readonly string[]
+  /** 是否在设置 → 模型列表顶部显示托管服务入口行。 */
+  shouldShowRow(account: ManagedModelAccountContext): boolean
+  /** 详情页在面包屑里展示的标题（随当前界面语言返回）。 */
+  detailTitle(): string
+  /** 列表页顶部卡片内的入口行组件。 */
+  readonly SummaryRow: ComponentType<{ onOpen(): void }>
+  /** 详情页组件。 */
+  readonly DetailView: ComponentType<ManagedModelDetailProps>
+}
+
+/** 添加远程服务器时的凭据共享文案与能力判断。 */
+export interface ManagedModelRemoteShare {
+  canShare(account: ManagedModelAccountContext): boolean
+  label(): string
+  hint(): string
+  sharedNotice(): string
+  rejectedNotice(): string
+}
+
+/** 旧版数据导入报告里的扩展原因分类。 */
+export type ManagedModelImportReason =
+  | { readonly group: 'existing' | 'hidden' }
+  | { readonly group: 'attention' | 'unsupported'; readonly text: string }
+
+/** 旧版数据导入报告的扩展钩子。 */
+export interface ManagedModelImportReport {
+  classifyReason(kind: string, reason: string): ManagedModelImportReason | null
+  itemName(kind: string, key: string): string | null
+}
+
+/**
+ * 可选托管模型通道扩展：下游发行版可由独立插件在激活时注册、卸载时撤销；
+ * 开源默认构建不安装对应插件，所有入口自动隐藏。
+ */
+export interface ManagedModelExtension {
+  /** 此扩展发布的托管模型路由 id（用于模型名展示与不可编辑判断）。 */
+  readonly providerId: string
+  /** 订阅扩展自身状态变化（如授权状态到达或变更）；返回取消订阅函数。 */
+  subscribe(listener: () => void): () => void
+  /** 当前账号主体是否适用此托管模型通道。 */
+  isApplicable(account: ManagedModelAccountContext): boolean
+  /** 扩展的授权状态是否已从宿主完成首次同步（避免启动瞬间误闪授权页）。 */
+  isReady(): boolean
+  /** 当前本机是否已完成此托管模型通道的授权。 */
+  isAuthorized(): boolean
+  /** 账号切换或登出时通知扩展清理本地临时状态并取消进行中的授权。 */
+  onAccountChanged?(): void
+  /** 登录后补充授权页（当 isApplicable && isReady && !isAuthorized 时由 AccountGate 渲染）。 */
+  readonly PostAuthGate?: ComponentType<ManagedModelPostAuthGateProps>
+  /** 设置 → 模型页的入口行与状态详情页。 */
+  readonly settings?: ManagedModelSettingsSection
+  /** 添加远程 Linux 服务器时的凭据共享开关与结果文案。 */
+  readonly remoteShare?: ManagedModelRemoteShare
+  /** 旧版数据导入报告的原因归类与条目名称。 */
+  readonly importReport?: ManagedModelImportReport
+}
+
+/** 注册可选托管模型通道扩展，返回撤销函数（随插件代际释放）。 */
+export declare const registerManagedModelExtension: (extension: ManagedModelExtension) => () => void
+
+// ── 可选对话来源提供方扩展 ───────────────────────────────────────────────────
+
+/** 插件提供的单条对话来源：由来源插件统一展示在摘要卡片与「查看全部」面板中。 */
+export interface ChatSourceEntry {
+  /** 唯一键（建议带提供方前缀，如 `<providerId>:<key>`）。 */
+  readonly key: string
+  /** 摘要卡片与面板列表中的标题。 */
+  readonly label: string
+  /** 可选悬停完整说明。 */
+  readonly title?: string | undefined
+  /** 左侧图标组件。 */
+  readonly icon: ComponentType<{ className?: string | undefined }>
+  /** 摘要卡片点击时的快捷打开行为；不提供时默认打开来源「查看全部」面板。 */
+  onOpen?(): void
+  /** 面板中标题是否可直接点击触发 `onOpen`。 */
+  readonly titleOpenable?: boolean | undefined
+  /** 「查看全部」面板中标题下方的自定义详情内容。 */
+  renderDetails?(): ReactNode
+}
+
+/** 来源提供方提取和打开来源时可用的上下文能力。 */
+export interface ChatSourceContext {
+  readonly sessionId: string
+  readonly locale: string
+  openFeatureTab(featureId: string, surface: 'side', data: Record<string, unknown>): boolean
+  showNotice(kind: 'success' | 'error', message: string): void
+}
+
+/** 对话来源提供方：从会话活动提取该插件相关的来源条目。 */
+export interface ChatSourceProvider {
+  /** 唯一标识，同时用作埋点 `kind`。 */
+  readonly id: string
+  /** 排序权重（内置顺序：文件 10、链接 20、数据源 30、扩展默认 40、MCP 工具 50、网页搜索 60）。 */
+  readonly order?: number | undefined
+  /** 为 true 时仅对内部用户展示（旧会话残留记录也不向非内部用户显示）。 */
+  readonly internalOnly?: boolean | undefined
+  /** 从会话活动（按时间顺序传入，提供方可倒序遍历以新用在前）提取来源条目。 */
+  extract(activity: readonly SessionActivity[], context: ChatSourceContext): readonly ChatSourceEntry[]
+}
+
+/** 注册对话来源提供方，返回撤销函数（随插件代际释放）。 */
+export declare const registerChatSourceProvider: (provider: ChatSourceProvider) => () => void
+
+/** 订阅当前已注册的对话来源提供方列表。 */
+export declare const useChatSourceProviders: () => readonly ChatSourceProvider[]

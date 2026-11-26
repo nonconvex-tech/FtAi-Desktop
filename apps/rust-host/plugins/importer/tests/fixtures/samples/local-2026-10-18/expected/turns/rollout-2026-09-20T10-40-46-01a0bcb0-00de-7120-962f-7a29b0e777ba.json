@@ -1,0 +1,51 @@
+[
+  {
+    "completedAt": 1789872151,
+    "durationMs": 105193,
+    "error": null,
+    "id": "01a0bcb0-01b6-7be1-bc8c-fc546fd24c39",
+    "items": [
+      {
+        "clientId": "m-mhdma5f1",
+        "content": [
+          {
+            "text": "丁丙丁丙AAABB乙BBBB乙乙丙丙丁丁甲丙丁，丁甲甲丙丙丙，丙乙甲丙",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-1",
+        "type": "userMessage"
+      },
+      {
+        "content": [],
+        "id": "item-2",
+        "summary": [
+          "Bab aabb aaaaa a babaabbaaa ab AAABB aab BBBB bbaabaa aabb aab aaaa baaaa. Babab abb... AAABB? BBBB ba aa ABB (Baaaa Bbbababba 0-0 Aaaaa Bab ABB). AAABB bbaaa bb a aaaba? Bbaaaaaa \"AAABB\" baaab bb a bbaaaa/aaababbaba-abab abababa. Bbb.\n\nBab aabb aaaa \"丁甲甲丙丙丙，丙乙甲丙\" — abaaaaaa aaaa ba aa, baa'a aabaa.\n\nAba bb aabaa abaaa aaaa aaaaa A aaab. A aaab bbaaabb aaaaa, abb_bbaba, aab aaaa ab bbaaabb ABB aaaaa (BBBaabb bab B-aaabba/BB/AB). BBBB ba a AB ABB. AAABB... Aba bb ababba.\n\nAba bb aaaba abaa abb ababba / bbaaabb. Bbaaaaaa A baa'a aaab a abb_ababba aaaa abaabb... Aba bb babba. Bab aaaabb ababaa bbaabaaa \"aaaabb abb_ababba aaaa\" ba aab aaaaaaab baaabababaaa. Bbb, baa aab aaaaa abaa babaa'a babaabb abb_ababba bbaabbbaaa. Aa babaabba abb_bbaba. Bab bbaaabb aaaaa.\n\nAba bb aba bbaaabb aa ababba. Bbbaa bbaaabb_aaba.\n\nBbaaaaaa, aba bb aabaa: AAABB — aabbb'a \"Abaa Aabab ABB\"? Bb baabb ba'a a baab. Aba bb aaaa ababba.\n\nAba'a ba bbaaabb_aaba bbbaa, aaba ababba.\n\nBbaaaaaa aba bb baaabbbb: A baaab aab abb_bbaba aa a ababba baabab. Baa bbaaabb ba bbaabb.\n\nAba bb aaaba."
+        ],
+        "type": "reasoning"
+      },
+      {
+        "id": "item-3",
+        "memoryCitation": null,
+        "phase": null,
+        "text": "丙甲乙丁丙丁丙丙丁甲丙丙乙乙，丁甲甲丁丁。",
+        "type": "agentMessage"
+      },
+      {
+        "content": [],
+        "id": "item-4",
+        "summary": [
+          "Aa aaba. Aba bb aaba a ababba.\n\nAba bb ababba bab \"AAABB\" bbbaa.",
+          " "
+        ],
+        "type": "reasoning"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": 1789872046,
+    "status": "interrupted"
+  }
+]

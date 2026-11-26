@@ -1,0 +1,24 @@
+# 安装来源（照 0.12 的 `@ftai/install-source`）：git 仓库与 zip 链接取到本机、zip 与 npm 包的安全解包。
+# skills、packs 与 data-sources 共用；出网用调用方给的客户端（出网插件的，按设置页的代理）。
+[package]
+name = "ftai-install-source"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# npm 包（.tgz）的解包，给数据源用；版本与特性同插件安装器
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+ftai-remote = { path = "../remote" }
+reqwest = { version = "0.12", default-features = false }
+serde_json.workspace = true
+tar = { version = "0.4", default-features = false }
+tokio.workspace = true
+url = "2"
+# 只解 deflate 与不压缩的条目（GitHub 等导出的 zip 都是这两种），同 0.12 的 yauzl
+zip = { version = "8.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+axum = "0.8"
+tempfile = "3"

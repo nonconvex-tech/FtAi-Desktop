@@ -1,0 +1,475 @@
+.markdown-view {
+  /* Codex 的标题与段落间距随正文字号缩放，避免分别标定后产生比例漂移。 */
+  --markdown-space: calc(var(--chat-font-size) / 4);
+  font-family: var(--chat-font-family);
+  font-size: var(--chat-font-size);
+  font-weight: var(--chat-font-weight);
+  line-height: var(--chat-line-height);
+  color: var(--foreground);
+  /* 长标识符（如超长 inline code、URL、哈希）必须可断行，否则会撑宽容器产生横向滚动 */
+  overflow-wrap: anywhere;
+}
+.markdown-view :where(h1) {
+  font-size: calc(var(--chat-font-size) * 1.5);
+  font-weight: 600;
+  line-height: calc(var(--markdown-space) * 8);
+  margin: 0 0 calc(var(--markdown-space) * 2);
+}
+.markdown-view :where(h2) {
+  font-size: calc(var(--chat-font-size) * 1.25);
+  font-weight: 600;
+  line-height: calc(var(--markdown-space) * 7);
+  margin: calc(var(--markdown-space) * 4) 0 var(--markdown-space);
+}
+.markdown-view :where(h3) {
+  font-size: calc(var(--chat-font-size) * 1.125);
+  font-weight: 600;
+  line-height: calc(var(--markdown-space) * 7);
+  margin: calc(var(--markdown-space) * 4) 0 var(--markdown-space);
+}
+.markdown-view :where(h4, h5, h6) {
+  font-size: var(--chat-font-size);
+  font-weight: 600;
+  line-height: var(--chat-line-height);
+  margin: 0;
+}
+.markdown-view :where(h4) {
+  line-height: calc(var(--markdown-space) * 6);
+  margin-top: calc(var(--markdown-space) * 4);
+}
+.markdown-view :where(p) {
+  margin: 0 0 var(--markdown-space);
+}
+.markdown-view :where(h4 + p) {
+  margin-top: 0;
+}
+.markdown-view :where(p, ul, ol, li) {
+  /* 引用容器有自己的行高，内部正文和列表仍使用统一正文行高。 */
+  line-height: var(--chat-line-height);
+}
+.markdown-view :where(ul) {
+  list-style: disc;
+}
+.markdown-view :where(ul ul, ol ul) {
+  list-style-type: circle;
+}
+.markdown-view :where(ul ul ul, ul ol ul, ol ul ul, ol ol ul) {
+  list-style-type: square;
+}
+.markdown-view :where(ol) {
+  list-style: decimal;
+}
+.markdown-view :where(ul, ol) {
+  /* marker 收进消息列，缩进与 Codex 的正文行盒同宽。 */
+  padding-inline-start: calc(var(--chat-font-size) * var(--chat-line-height));
+  margin: 0;
+}
+.markdown-view :where(li) {
+  padding-inline-start: calc(var(--markdown-space) * 1.5);
+  margin: 0;
+}
+.markdown-view :where(li)::marker {
+  font-weight: 600;
+}
+.markdown-view :where(li > p) {
+  margin: 0;
+}
+.markdown-view :where(li > p + p) {
+  margin-top: calc(var(--markdown-space) * 4);
+}
+.markdown-view :where(li > :first-child) {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.markdown-view :where(li > :last-child) {
+  margin-bottom: 0;
+}
+.markdown-view :where(.markdown-html > :is(ul, ol) + :is(h1, h2, h3, h4, h5, h6)) {
+  margin-top: calc(var(--markdown-space) * 4);
+}
+.markdown-view :where(blockquote) {
+  position: relative;
+  border: 0;
+  padding: calc(var(--markdown-space) * 2) 0 calc(var(--markdown-space) * 2) calc(var(--markdown-space) * 6);
+  margin: 0 0 calc(var(--markdown-space) * 2);
+  line-height: calc(var(--markdown-space) * 6);
+  font-style: normal;
+}
+.markdown-view :where(blockquote)::after {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: calc(var(--markdown-space) * 2);
+  width: var(--markdown-space);
+  border-radius: calc(var(--markdown-space) / 2);
+  background: var(--border);
+}
+.markdown-view :where(blockquote > p) {
+  margin: 0;
+  font-weight: 400;
+  line-height: calc(var(--chat-font-size) * var(--chat-line-height));
+}
+.markdown-view :where(blockquote > :first-child) {
+  margin-top: 0;
+}
+.markdown-view :where(blockquote > :last-child) {
+  margin-bottom: 0;
+}
+.markdown-view :where(:not(pre) > code) {
+  display: inline;
+  background: var(--inline-code-bg);
+  color: inherit;
+  border: 0;
+  padding: 1px 0.375rem;
+  border-radius: 0.375rem;
+  font-size: 0.92em;
+  font-family: var(--inline-code-font-family);
+  /* 行内代码保持常规字重，不继承正文、粗体或标题的加重。 */
+  font-weight: 400;
+  /* 继承所在行的实际高度，避免 0.92em 字号再次缩小无单位行高。 */
+  line-height: 1lh;
+  /* 长路径可逐段换行，每行保留底色和圆角；代码方向不受周围文字影响。 */
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  direction: ltr;
+  unicode-bidi: isolate;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+/* 已发送消息里的 @插件 / @数据 提及：与输入框 chip（plugin-mention-chip）同一套视觉，
+   用户在气泡里能一眼认出哪些词是结构化提及而非普通文本 */
+.markdown-view :where(.markdown-plugin-mention) {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  border-radius: 0.3125rem;
+  padding: 0.0625rem 0.3125rem;
+  background: color-mix(in oklch, var(--primary) 9%, transparent);
+  box-shadow: 0 0 0 0.5px color-mix(in oklch, var(--primary) 22%, transparent);
+  color: var(--primary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+.markdown-view :where(.code-block-card) {
+  margin: calc(var(--markdown-space) * 5) 0;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+  background: color-mix(in oklab, var(--muted) 38%, transparent);
+  overflow: hidden;
+}
+.markdown-view :where(.code-block-header) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.3125rem 0.75rem;
+  background: color-mix(in oklab, var(--muted) 60%, transparent);
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 45%, transparent);
+  user-select: none;
+}
+.markdown-view :where(.code-block-lang) {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  text-transform: lowercase;
+}
+.markdown-view :where(.code-block-copy-btn) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.125rem 0.375rem;
+  border-radius: 0.25rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.markdown-view :where(.code-block-copy-btn:hover) {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+.markdown-view :where(.code-block-copy-btn:focus-visible) {
+  outline: 2px solid color-mix(in oklch, var(--ring) 35%, transparent);
+  outline-offset: 1px;
+}
+.markdown-view :where(.code-block-copy-btn .code-block-check-icon) {
+  display: none;
+}
+.markdown-view :where(.code-block-copy-btn.is-copied) {
+  color: var(--success);
+}
+.markdown-view :where(.code-block-copy-btn.is-copied .code-block-copy-icon) {
+  display: none;
+}
+.markdown-view :where(.code-block-copy-btn.is-copied .code-block-check-icon) {
+  display: inline-block;
+}
+.markdown-view :where(.code-block-pre) {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  outline: none;
+  font-size: var(--chat-code-font-size);
+  line-height: var(--chat-code-line-height);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+  background: transparent;
+  border: none;
+  border-radius: 0;
+}
+.markdown-view :where(.code-block-pre code) {
+  background: transparent;
+  padding: 0;
+  border: none;
+  font-size: inherit;
+  font-family: inherit;
+}
+.markdown-view :where(pre:not(.code-block-pre)) {
+  background: color-mix(in oklab, var(--muted) 45%, transparent);
+  border: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+  padding: 0.75rem 1rem;
+  border-radius: 0.5rem;
+  overflow-x: auto;
+  overflow-y: hidden;
+  outline: none;
+  margin: 0.75rem 0;
+  font-size: var(--chat-code-font-size);
+  line-height: var(--chat-code-line-height);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace);
+}
+.markdown-view :where(pre:not(.code-block-pre) code) {
+  background: transparent;
+  padding: 0;
+  border: none;
+  font-size: inherit;
+  font-family: inherit;
+}
+.markdown-view :where(table) {
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  width: 100%;
+  border-radius: 0.375rem;
+  overflow: hidden;
+  font-size: max(var(--chat-code-font-size), calc(var(--chat-font-size) * 0.875));
+  display: table;
+}
+.markdown-view :where(th, td) {
+  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  padding: 0.375rem 0.625rem;
+  text-align: left;
+}
+.markdown-view :where(th) {
+  background: color-mix(in oklab, var(--muted) 60%, transparent);
+  font-weight: 600;
+}
+.markdown-view :where(tr:nth-child(even) td) {
+  background: color-mix(in oklab, var(--muted) 20%, transparent);
+}
+/* 表格卡片（docs/features/chat-table-export.md）：外壳与顶栏同代码块卡片。表格在卡片里横向滚动，外框交给卡片，单元格只留内部分隔线。 */
+.markdown-view :where(.table-block-card) {
+  margin: 0.75rem 0;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in oklab, var(--border) 55%, transparent);
+  overflow: hidden;
+}
+.markdown-view :where(.table-block-header) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.125rem 0.25rem 0.125rem 0.75rem;
+  background: color-mix(in oklab, var(--muted) 60%, transparent);
+  border-bottom: 1px solid color-mix(in oklab, var(--border) 45%, transparent);
+  user-select: none;
+}
+/* 「表格」两字由伪元素画出：不进正文的文本节点，引用与批注按文本偏移定位，不能因卡片而错位。 */
+.markdown-view :where(.table-block-header)::before {
+  content: attr(data-table-label);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+.markdown-view :where(.table-block-actions) {
+  display: flex;
+  gap: 0.125rem;
+}
+/* 回复生成中不能复制、下载：按钮隐藏但保留位置，生成结束后出现时顶栏不跳。 */
+.markdown-view[data-streaming] :where(.table-block-actions) {
+  visibility: hidden;
+}
+.markdown-view :where(.table-block-action) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  border-radius: 0.25rem;
+  color: var(--muted-foreground);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+.markdown-view :where(.table-block-action:hover) {
+  color: var(--foreground);
+  background: color-mix(in oklab, var(--foreground) 8%, transparent);
+}
+.markdown-view :where(.table-block-action:focus-visible) {
+  outline: 2px solid color-mix(in oklch, var(--ring) 35%, transparent);
+  outline-offset: 1px;
+}
+.markdown-view :where(.table-block-action .table-block-check-icon),
+.markdown-view :where(.table-block-action.is-copied .table-block-copy-icon) {
+  display: none;
+}
+.markdown-view :where(.table-block-action.is-copied) {
+  color: var(--success);
+}
+.markdown-view :where(.table-block-action.is-copied .table-block-check-icon) {
+  display: inline-block;
+}
+.markdown-view :where(.table-block-scroll) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  outline: none;
+}
+.markdown-view :where(.table-block-scroll > table) {
+  margin: 0;
+  border-radius: 0;
+  border-style: hidden;
+}
+/* 正文的 overflow-wrap: anywhere 会把列挤到一个字宽，版本号、百分比、代码从中间断开；卡片里有横向滚动兜底，
+   单元格不在词中间断行，放不下时整张表横向滚动。 */
+.markdown-view :where(.table-block-scroll) :where(th, td) {
+  overflow-wrap: normal;
+}
+/* 块级公式本身是 <p>，间距沿用段落节奏；KaTeX 自带的 1em 上下边距会叠加成双倍，需要归零。
+   超宽公式在块内横向滚动，不撑宽消息列。 */
+.markdown-view :where(.katex-block) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  outline: none;
+}
+.markdown-view .katex-display {
+  margin: 0;
+}
+.markdown-view :where(strong, b) {
+  font-weight: 600;
+  color: var(--foreground);
+}
+.markdown-view :where(img) {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0.75rem 0;
+  border-radius: 0.5rem;
+  border: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+}
+.markdown-view :where(hr) {
+  clear: both;
+  height: 0;
+  border: 0;
+  border-top: 1px solid color-mix(in oklab, var(--border) 60%, transparent);
+  margin: calc(var(--markdown-space) * 7) 0;
+}
+.markdown-view :where(hr + *) {
+  margin-top: 0;
+}
+/* 顶层段落规则放在最后（参考 Codex 的排版）：
+   保留 h4 / hr 后的段落间距，同时让用户气泡的独立排版仍能覆盖。 */
+.markdown-view :where(.markdown-html > p:not(:first-child)) {
+  margin-top: calc(var(--markdown-space) * 2);
+}
+.markdown-view :where(.markdown-html > p + p) {
+  margin-block: calc(var(--markdown-space) * 4);
+}
+.markdown-view :where(.markdown-html > p[data-markdown-han-text]:has(+ p[data-markdown-han-text])) {
+  margin-bottom: 0.25rem;
+}
+.chat-message-annotation-highlight {
+  border-radius: 0.125rem;
+  background: transparent;
+  color: inherit;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition: background-color 150ms ease-out;
+}
+.chat-message-annotation-highlight-active {
+  background: color-mix(in oklch, var(--primary) 40%, transparent);
+}
+.chat-message-annotation-marker {
+  position: relative;
+  display: inline-block;
+  width: 0;
+  height: 1em;
+  vertical-align: baseline;
+  cursor: pointer;
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+.chat-message-annotation-marker[aria-hidden="true"] {
+  pointer-events: none;
+}
+.chat-message-annotation-marker-composer-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
+.chat-message-annotation-marker[data-annotation-comment]:not(.chat-message-annotation-marker-active):hover::before,
+.chat-message-annotation-marker[data-annotation-comment]:not(.chat-message-annotation-marker-active):focus-visible::before {
+  content: attr(data-annotation-comment);
+  position: absolute;
+  z-index: 2;
+  bottom: calc(0.55em + 26px);
+  left: 11px;
+  width: max-content;
+  max-width: min(20rem, calc(100vw - 1rem));
+  padding: 0.375rem 0.625rem;
+  transform: translateX(-50%);
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--popover);
+  box-shadow: var(--popover-shadow);
+  color: var(--popover-foreground);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.25rem;
+  pointer-events: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.chat-message-annotation-marker::after {
+  content: attr(data-annotation-number);
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  bottom: 0.55em;
+  display: flex;
+  width: 18px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  /* 单一 SVG 轮廓同时形成圆身与尾巴，缩放时不会暴露两块图形的拼接边。 */
+  -webkit-mask: url("../assets/chat-annotation-bubble.svg") center / contain no-repeat;
+  mask: url("../assets/chat-annotation-bubble.svg") center / contain no-repeat;
+  transition: width 150ms ease-out, height 150ms ease-out;
+}
+.chat-message-annotation-marker:hover::after,
+.chat-message-annotation-marker:focus-visible::after,
+.chat-message-annotation-marker-active::after {
+  width: 22px;
+  height: 22px;
+}
+.chat-message-annotation-marker:focus-visible {
+  outline: none;
+}
+.chat-message-annotation-marker:focus-visible::after {
+  filter: drop-shadow(0 0 1px color-mix(in oklch, var(--primary) 55%, transparent));
+}

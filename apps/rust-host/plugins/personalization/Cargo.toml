@@ -1,0 +1,27 @@
+# 个性化 `ftaiPersonalization`（docs/features/personalization.md）：回复风格的设置与对应的系统提示词段，以及设置页编辑的个人
+# 说明（宿主数据目录的 AGENTS.md，由 Agent 核心的工作区说明交给模型）。
+[package]
+name = "ftai-plugin-personalization"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-agent = { path = "../../crates/agent" }
+# 设置文件与个人说明的原子替换
+ftai-atomic-write = { path = "../../crates/atomic-write" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-remote = { path = "../../crates/remote" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+ftai-ext = { path = "../../crates/ext" }
+ftai-session = { path = "../../crates/session" }
+futures.workspace = true
+tempfile = "3"

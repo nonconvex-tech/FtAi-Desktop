@@ -1,0 +1,1071 @@
+import type {
+  StockCandleAdjust,
+  StockSeries,
+  StockTradingStatus,
+} from "@ftai/market-data";
+import { track } from "@ftai/plugin-sdk-internal/app";
+import {
+  applyQuoteToSeries,
+  applyQuoteToWatchlistItem,
+  isRealtimeSymbol,
+  type RealtimeQuote,
+} from "../lib/realtime-quote.ts";
+import {
+  normalizeWatchlistGroups,
+  watchlistGroupItems,
+  type WatchlistGroup,
+} from "../lib/watchlist-groups.ts";
+import {
+  MINI_INDEX_DEFAULT,
+  normalizeMiniIndices,
+} from "../lib/mini-index-bar.ts";
+import {
+  nextWatchlistSort,
+  normalizeWatchlistSort,
+  sortWatchlistItems,
+  type WatchlistLocale,
+  type WatchlistSort,
+  type WatchlistSortKey,
+} from "../lib/watchlist-sort.ts";
+import {
+  normalizeListColumnConfig,
+  type ListColumnConfig,
+} from "../lib/list-columns.ts";
+import {
+  WatchlistError,
+  type SecuritySearchItem,
+  type WatchlistItem,
+} from "../services/watchlist-api.ts";
+
+export type ChartKey = "twoDay" | "weeklyDailyKline";
+export type ChartCell =
+  | { status: "loading" | "empty" | "error" }
+  | { status: "ready"; series: StockSeries };
+export type RowCharts = Record<ChartKey, ChartCell>;
+export interface WatchlistPorts {
+  list(signal: AbortSignal): Promise<WatchlistItem[]>;
+  add(symbol: string, signal: AbortSignal): Promise<void>;
+  remove(symbol: string, signal: AbortSignal): Promise<void>;
+  search(query: string, signal: AbortSignal): Promise<SecuritySearchItem[]>;
+  /** 列表行缺名称时补一次名称。 */
+  resolveName?(symbol: string, signal: AbortSignal): Promise<string | null | undefined>;
+  /** background：交易时段的后台刷新（只为更新已展示的小图）；首次加载、手动刷新与重试为 false。 */
+  series(
+    symbol: string,
+    signal: AbortSignal,
+    background: boolean,
+  ): Promise<Record<ChartKey, PromiseSettledResult<StockSeries | null>>>;
+  status(signal: AbortSignal): Promise<StockTradingStatus>;
+  quotes(
+    symbols: string[],
+    handler: (quotes: RealtimeQuote[]) => void,
+  ): () => void;
+  hidden(): boolean;
+  /** 插件偏好：读写失败由端口记日志并按缺省处理，这里不感知。 */
+  preferences: {
+    get(key: string, fallback: unknown): Promise<unknown>;
+    set(key: string, value: unknown): void;
+  };
+}
+export interface WatchlistState {
+  account: string | null;
+  connected: boolean;
+  generation: number;
+  pollTick: number;
+  items: readonly WatchlistItem[];
+  /** 本机分组；选中哪个分组只存于本次运行，null 即「全部」。 */
+  groups: readonly WatchlistGroup[];
+  activeGroupId: string | null;
+  activeGroup: WatchlistGroup | null;
+  /** 表头排序只改显示顺序，不动服务端顺序。 */
+  sort: WatchlistSort | null;
+  /** 名称排序使用当前应用语言；不持久化，随语言切换即时重排。 */
+  locale: WatchlistLocale;
+  /** 自选列表的列可见性、顺序与手动宽度，按设备保存。 */
+  columnConfig: ListColumnConfig | null;
+  /** 小窗自己的排序，与主窗口互不影响（偏好，重启保留）；只有现价、涨跌幅两列可排。 */
+  miniSort: WatchlistSort | null;
+  /** K 线复权口径，全局一份：自选页各处的 K 线、指标请求与 header 都跟随它。 */
+  candleAdjust: StockCandleAdjust;
+  /** 小窗底部指数条的 3 只指数，全局一份（偏好）。 */
+  miniIndices: readonly string[];
+  /** 当前分组的条目（组内按加入顺序）：六宫格按它翻页。 */
+  visibleItems: readonly WatchlistItem[];
+  /** 再按表头排序后的显示顺序：列表、多栏与键盘选择按它走。 */
+  sortedItems: readonly WatchlistItem[];
+  activeSymbol: string | null;
+  loading: boolean;
+  loaded: boolean;
+  error: WatchlistError["kind"] | null;
+  watched: ReadonlySet<string>;
+  pending: ReadonlySet<string>;
+  quotes: Readonly<Record<string, RealtimeQuote>>;
+  charts: Readonly<Record<string, RowCharts>>;
+  marketStatus: StockTradingStatus | null;
+  query: string;
+  results: readonly SecuritySearchItem[];
+  searching: boolean;
+  searchFailed: boolean;
+}
+const chartKeys: ChartKey[] = ["twoDay", "weeklyDailyKline"];
+const chartInterval = { twoDay: "intraday", weeklyDailyKline: "1d" } as const;
+const emptyCharts = (): RowCharts => ({
+  twoDay: { status: "loading" },
+  weeklyDailyKline: { status: "loading" },
+});
+/** 批量删除同时在途的单只删除请求数上限（产品约束，见需求文档）。 */
+export const REMOVE_CONCURRENCY = 4;
+const SORT_PREFERENCE = "sort";
+const GROUPS_PREFERENCE = "groups";
+const CANDLE_ADJUST_PREFERENCE = "candleAdjust";
+const MINI_INDICES_PREFERENCE = "miniIndices";
+const MINI_SORT_PREFERENCE = "miniSort";
+const COLUMN_CONFIG_PREFERENCE = "columns";
+/** 小窗表头里能排序的列。 */
+export const MINI_SORT_KEYS: readonly WatchlistSortKey[] = ["close", "change_rate"];
+export const CANDLE_ADJUSTS: readonly StockCandleAdjust[] = [
+  "None",
+  "Forward",
+  "Backward",
+];
+/**
+ * 复权选择是否开放。上游后复权的 K 线不是等比复权、指标接口的后复权又是另一套基准，两者对不上，
+ * 等上游统一口径前先关掉：选择器全部隐藏，也不读回已存的偏好，K 线与指标一律按前复权请求。
+ */
+export const CANDLE_ADJUST_SELECTABLE: boolean = false;
+
+/**
+ * 显示列表由条目、分组与排序推出。当前选中不在显示列表里时（删自选、切分组、移出分组）
+ * 选中它原来显示位置上的相邻项，因此按排序后的旧顺序定位。
+ */
+function withDisplayedItems(
+  next: WatchlistState,
+  previous: WatchlistState,
+): WatchlistState {
+  const activeGroup =
+    next.groups.find((group) => group.id === next.activeGroupId) ?? null;
+  const visibleItems = activeGroup
+    ? watchlistGroupItems(next.items, activeGroup)
+    : next.items;
+  // 实时报价逐项替换 items，这里随之重算，行情刷新即按新值重排。
+  const sortedItems = sortWatchlistItems(visibleItems, next.sort, next.locale);
+  const displayed = sortedItems.some(
+    (item) => item.symbol === next.activeSymbol,
+  );
+  const previousIndex = previous.sortedItems.findIndex(
+    (item) => item.symbol === next.activeSymbol,
+  );
+  return {
+    ...next,
+    activeGroup,
+    visibleItems,
+    sortedItems,
+    activeSymbol: displayed
+      ? next.activeSymbol
+      : sortedItems[Math.min(Math.max(previousIndex, 0), sortedItems.length - 1)]
+          ?.symbol ?? null,
+  };
+}
+
+/** 每次插件激活独立持有请求与快照；主体、连接和页面寿命共同限定所有异步写回。 */
+export function createWatchlist(ports: WatchlistPorts) {
+  let state: WatchlistState = {
+    account: null,
+    connected: false,
+    generation: 0,
+    pollTick: 0,
+    items: [],
+    groups: [],
+    activeGroupId: null,
+    activeGroup: null,
+    sort: null,
+    locale: "zh-CN",
+    columnConfig: null,
+    miniSort: null,
+    candleAdjust: "Forward",
+    miniIndices: MINI_INDEX_DEFAULT,
+    visibleItems: [],
+    sortedItems: [],
+    activeSymbol: null,
+    loading: false,
+    loaded: false,
+    error: null,
+    watched: new Set(),
+    pending: new Set(),
+    quotes: {},
+    charts: {},
+    marketStatus: null,
+    query: "",
+    results: [],
+    searching: false,
+    searchFailed: false,
+  };
+  // 在用的数量（自选页、小窗盯盘各算一个）：0→1 时开始加载、轮询与行情订阅，1→0 时停下，中间增减不动。
+  let disposed = false,
+    users = 0,
+    connected = false,
+    epoch = 0;
+  let listRequest: AbortController | undefined,
+    searchRequest: AbortController | undefined;
+  const writes = new Map<string, AbortController>(),
+    chartRequests = new Map<string, AbortController>();
+  let pollRequest: AbortController | undefined,
+    pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let searchTimer: ReturnType<typeof setTimeout> | undefined,
+    stopQuotes = () => {},
+    quoteKey = "";
+  // listStale：后台读取失败、列表可能缺了已确认的写入（加自选只靠刷新拿回新行）。
+  // 休市时轮询不刷新列表，靠这个标记补拉一次，成功即清。
+  // smallCharts：当前布局要不要列表小图（自选页按预设设置）；listShown：自选页是否挂着（show 期间）。
+  // 两者都满足才新拉小图：只开着小窗时不为整张自选拉小图，已缓存的留着，回到自选页直接显示。
+  let wasOpen = false,
+    listStale = false,
+    smallCharts = true,
+    listShown = false,
+    quoteRevision = 0;
+  let detailSymbol: string | null = null;
+  // 市场页、小窗等各自要实时推送的代码，按使用者分开登记、取并集订阅：只在它们挂载时有值，
+  // 免得常驻标签让每次进自选都多订一批代码；一方撤掉只去掉自己的，不覆盖别人的。
+  const marketSymbolOwners = new Map<object, readonly string[]>();
+  let marketSymbols: readonly string[] = [];
+  let visibleSymbols: () => string[] = () => [];
+  const listeners = new Set<() => void>();
+  // 偏好异步读回：读回前用户已点过表头或改过分组时以用户的为准。
+  let sortTouched = false,
+    columnConfigTouched = false,
+    groupsTouched = false,
+    candleAdjustTouched = false,
+    miniIndicesTouched = false,
+    miniSortTouched = false;
+  const publish = (patch: Partial<WatchlistState>) => {
+    if (disposed) return;
+    const next = { ...state, ...patch };
+    state =
+      next.items !== state.items ||
+      next.groups !== state.groups ||
+      next.activeGroupId !== state.activeGroupId ||
+      next.sort !== state.sort ||
+      next.locale !== state.locale
+        ? withDisplayedItems(next, state)
+        : next;
+    for (const listener of listeners) listener();
+  };
+  const canRun = () =>
+    !disposed && users > 0 && connected && state.account !== null;
+  const valid = (generation: number, signal: AbortSignal) =>
+    canRun() && generation === epoch && !signal.aborted;
+  const errorKind = (error: unknown) =>
+    error instanceof WatchlistError ? error.kind : ("unavailable" as const);
+  function cancelReads() {
+    listRequest?.abort();
+    listRequest = undefined;
+    searchRequest?.abort();
+    searchRequest = undefined;
+    clearTimeout(searchTimer);
+    for (const request of chartRequests.values()) request.abort();
+    chartRequests.clear();
+  }
+  /** 只留每格都已有结果（有图或空）的小图行：加载中被中止的、出错的不进缓存，下次进来照常重拉。 */
+  function settledCharts() {
+    return Object.fromEntries(
+      Object.entries(state.charts).filter(([, row]) =>
+        chartKeys.every(
+          (key) => row[key].status === "ready" || row[key].status === "empty",
+        ),
+      ),
+    );
+  }
+  function stop() {
+    // 先作废代际，再清资源：忽略 abort 的远端与已排队回调同样不能写回。
+    epoch++;
+    cancelReads();
+    for (const request of writes.values()) request.abort();
+    writes.clear();
+    stopQuotes();
+    stopQuotes = () => {};
+    quoteKey = "";
+    pollRequest?.abort();
+    pollRequest = undefined;
+    clearTimeout(pollTimer);
+    wasOpen = false;
+    listStale = false;
+    // 报价与已完成的小图保留到换主体（setAccount 清空）或插件停用：离开自选页再回来先显示上次的值，
+    // 由后台读取、报价流与轮询刷新，不整表冷启动、不重拉小图。旧报价只会被更新的行情覆盖（按时间取新）。
+    publish({
+      connected,
+      generation: epoch,
+      pending: new Set(),
+      loading: false,
+      searching: false,
+      results: [],
+      searchFailed: false,
+      charts: settledCharts(),
+      marketStatus: null,
+    });
+  }
+  function select(symbol: string) {
+    // 撤销后 publish 不再生效，埋点也不能照发；重复点同一行不发布也不上报，symbol.select 只记真实切换。
+    if (
+      !disposed &&
+      state.activeSymbol !== symbol &&
+      state.items.some((item) => item.symbol === symbol)
+    ) {
+      publish({ activeSymbol: symbol });
+      track("watchlist", "symbol.select", { symbol });
+    }
+  }
+  function usableName(name: string | null | undefined): name is string {
+    return typeof name === "string" && name.trim().length > 0;
+  }
+  function mergeItems(items: readonly WatchlistItem[]) {
+    const unique = [
+      ...new Map(items.map((item) => [item.symbol, item])).values(),
+    ];
+    publish({
+      items: unique.map((item) => {
+        const normalized = usableName(item.name) ? item : { ...item, name: null };
+        return state.quotes[item.symbol]
+          ? applyQuoteToWatchlistItem(normalized, state.quotes[item.symbol]!)
+          : normalized;
+      }),
+    });
+  }
+  async function resolveMissingNames(
+    items: readonly WatchlistItem[],
+    signal: AbortSignal,
+    generation: number,
+  ): Promise<WatchlistItem[]> {
+    if (!valid(generation, signal)) return [...items];
+    const missing = items.filter((item) => !usableName(item.name));
+    if (!missing.length || !ports.resolveName) return [...items];
+    const resolved = await Promise.all(
+      missing.map(async (item) => {
+        try {
+          return [
+            item.symbol,
+            await ports.resolveName!(item.symbol, signal),
+          ] as const;
+        } catch {
+          return null;
+        }
+      }),
+    );
+    if (!valid(generation, signal)) return [...items];
+    const names = new Map<string, string>();
+    for (const entry of resolved) {
+      if (entry && usableName(entry[1])) names.set(entry[0], entry[1]);
+    }
+    return items.map((item) => ({
+      ...item,
+      name: names.get(item.symbol) ?? (usableName(item.name) ? item.name : null),
+    }));
+  }
+  function saveGroups(
+    groups: WatchlistGroup[],
+    patch: Partial<WatchlistState> = {},
+  ) {
+    groupsTouched = true;
+    publish({ ...patch, groups });
+    ports.preferences.set(GROUPS_PREFERENCE, groups);
+  }
+  /**
+   * 加入时追加到组尾（组内按加入顺序显示），一只股票可在多个分组。ids 里的分组一起改、只存一次偏好；
+   * 已删掉的分组 id 直接忽略（迟到的写入可能带着刚删的分组）。
+   */
+  function setMembers(
+    ids: ReadonlySet<string>,
+    symbols: readonly string[],
+    member: boolean,
+  ) {
+    saveGroups(
+      state.groups.map((group) => {
+        if (!ids.has(group.id)) return group;
+        const next = member
+          ? [...new Set([...group.symbols, ...symbols])]
+          : group.symbols.filter((value) => !symbols.includes(value));
+        // 加入只会变长、移出只会变短，长度不变就是没改，保留原对象。
+        return next.length === group.symbols.length
+          ? group
+          : { ...group, symbols: next };
+      }),
+    );
+  }
+  function setGroupMember(id: string, symbol: string, member: boolean) {
+    setMembers(new Set([id]), [symbol], member);
+  }
+  /** 批量删分组：一次存偏好；只删分组不动自选，删掉的含当前分组时回到「全部」。 */
+  function deleteGroups(ids: readonly string[]) {
+    const gone = new Set(ids);
+    saveGroups(
+      state.groups.filter((group) => !gone.has(group.id)),
+      state.activeGroupId !== null && gone.has(state.activeGroupId)
+        ? { activeGroupId: null }
+        : {},
+    );
+  }
+  // 从自选删掉后也移出各组：否则日后重新加自选，它会悄悄回到旧分组。
+  function forgetGroupMember(symbol: string) {
+    if (state.groups.some((group) => group.symbols.includes(symbol)))
+      saveGroups(
+        state.groups.map((group) => ({
+          ...group,
+          symbols: group.symbols.filter((value) => value !== symbol),
+        })),
+      );
+  }
+  /**
+   * 一批报价只替换真正换了报价的代码：没换的行、小图行与 items 数组都保留原引用，界面按引用跳过重渲染。
+   * 一只都没收下（全是旧批次或无关代码）时不发布。
+   */
+  function applyQuotes(quotes: readonly RealtimeQuote[]) {
+    if (!canRun()) return;
+    const allowed = new Set([
+      ...state.items.map((item) => item.symbol),
+      ...(detailSymbol ? [detailSymbol] : []),
+      ...marketSymbols,
+    ]);
+    const accepted = new Map<string, RealtimeQuote>();
+    for (const quote of quotes) {
+      const current = accepted.get(quote.symbol) ?? state.quotes[quote.symbol];
+      if (
+        allowed.has(quote.symbol) &&
+        (!current || current.timeMillis <= quote.timeMillis)
+      )
+        accepted.set(quote.symbol, quote);
+    }
+    if (!accepted.size) return;
+    const next = { ...state.quotes, ...Object.fromEntries(accepted) };
+    let charts = state.charts;
+    for (const [symbol, quote] of accepted) {
+      const row = state.charts[symbol];
+      if (!row) continue;
+      const changed = { ...row };
+      for (const key of chartKeys) {
+        const cell = row[key];
+        if (cell.status === "ready")
+          changed[key] = {
+            status: "ready",
+            series: applyQuoteToSeries(cell.series, chartInterval[key], quote),
+          };
+      }
+      if (charts === state.charts) charts = { ...state.charts };
+      (charts as Record<string, RowCharts>)[symbol] = changed;
+    }
+    let itemsChanged = false;
+    const items = state.items.map((item) => {
+      const quote = accepted.get(item.symbol);
+      const value = quote ? applyQuoteToWatchlistItem(item, quote) : item;
+      if (value !== item) itemsChanged = true;
+      return value;
+    });
+    publish({
+      quotes: next,
+      charts,
+      // items 换引用会重算分组与排序后的显示列表，只在有行真的变了时才换。
+      ...(itemsChanged ? { items } : {}),
+    });
+  }
+  function subscribeQuotes() {
+    const key = [
+      ...state.items.map((item) => item.symbol),
+      ...(detailSymbol ? [detailSymbol] : []),
+      ...marketSymbols,
+    ]
+      .filter((symbol, index, all) => all.indexOf(symbol) === index)
+      .filter(isRealtimeSymbol)
+      .sort()
+      .join(",");
+    if (key === quoteKey) return;
+    const revision = ++quoteRevision;
+    stopQuotes();
+    quoteKey = key;
+    const generation = epoch;
+    // 顺序变化不重订阅；独立编号防止 A→B→A 的同代码集合复活第一次 A 的迟到批次。
+    stopQuotes = ports.quotes(key ? key.split(",") : [], (quotes) => {
+      if (
+        canRun() &&
+        generation === epoch &&
+        quoteKey === key &&
+        revision === quoteRevision
+      )
+        applyQuotes(quotes);
+    });
+  }
+  function cell(
+    symbol: string,
+    key: ChartKey,
+    result: PromiseSettledResult<StockSeries | null>,
+  ): ChartCell {
+    if (result.status === "rejected") return { status: "error" };
+    const series = result.value;
+    if (
+      !series ||
+      (series.kind === "intraday"
+        ? !series.points.length
+        : !series.candles.length)
+    )
+      return { status: "empty" };
+    const quote = state.quotes[symbol];
+    return {
+      status: "ready",
+      series: quote
+        ? applyQuoteToSeries(series, chartInterval[key], quote)
+        : series,
+    };
+  }
+  async function loadChart(
+    symbol: string,
+    only?: ChartKey,
+    background = false,
+  ) {
+    if (!canRun() || !state.charts[symbol]) return;
+    chartRequests.get(symbol)?.abort();
+    const request = new AbortController(),
+      generation = epoch;
+    chartRequests.set(symbol, request);
+    if (!background)
+      publish({
+        charts: {
+          ...state.charts,
+          [symbol]: only
+            ? { ...state.charts[symbol]!, [only]: { status: "loading" } }
+            : emptyCharts(),
+        },
+      });
+    try {
+      const result = await ports.series(symbol, request.signal, background);
+      if (
+        !valid(generation, request.signal) ||
+        chartRequests.get(symbol) !== request ||
+        !state.charts[symbol]
+      )
+        return;
+      const row = { ...state.charts[symbol]! };
+      // 后台刷新只覆盖非加载中的格子且只认成功结果：已展示的格子失败时保留原图，出错的格子成功即自愈。
+      for (const key of only ? [only] : chartKeys) {
+        if (
+          !background ||
+          (row[key].status !== "loading" && result[key].status === "fulfilled")
+        )
+          row[key] = cell(symbol, key, result[key]);
+      }
+      publish({ charts: { ...state.charts, [symbol]: row } });
+    } catch {
+      if (
+        valid(generation, request.signal) &&
+        chartRequests.get(symbol) === request &&
+        !background
+      )
+        publish({
+          charts: {
+            ...state.charts,
+            [symbol]: only
+              ? { ...state.charts[symbol]!, [only]: { status: "error" } }
+              : {
+                  twoDay: { status: "error" },
+                  weeklyDailyKline: { status: "error" },
+                },
+          },
+        });
+    } finally {
+      if (chartRequests.get(symbol) === request) chartRequests.delete(symbol);
+    }
+  }
+  function syncCharts(reload = false) {
+    const symbols = new Set(
+        smallCharts ? state.items.map((item) => item.symbol) : [],
+      ),
+      charts: Record<string, RowCharts> = {};
+    for (const [symbol, request] of chartRequests)
+      if (!symbols.has(symbol)) {
+        request.abort();
+        chartRequests.delete(symbol);
+      }
+    // 自选页不在时只保留已缓存的行，不新建占位、不发请求；回到自选页时 show 再同步一次补齐。
+    for (const symbol of symbols) {
+      const row = state.charts[symbol] ?? (listShown ? emptyCharts() : undefined);
+      if (row) charts[symbol] = row;
+    }
+    const added = listShown
+      ? [...symbols].filter((symbol) => reload || !state.charts[symbol])
+      : [];
+    publish({
+      charts,
+    });
+    for (const symbol of added) void loadChart(symbol);
+    subscribeQuotes();
+  }
+  async function load(background = false) {
+    if (!canRun()) return;
+    listRequest?.abort();
+    const request = new AbortController(),
+      generation = epoch;
+    listRequest = request;
+    if (!background) publish({ loading: true, error: null });
+    try {
+      const items = await ports.list(request.signal);
+      if (!valid(generation, request.signal) || listRequest !== request) return;
+      const resolvedItems = await resolveMissingNames(
+        items,
+        request.signal,
+        generation,
+      );
+      if (!valid(generation, request.signal) || listRequest !== request) return;
+      mergeItems(resolvedItems);
+      listStale = false;
+      publish({
+        loaded: true,
+        error: null,
+        watched: new Set(items.map((item) => item.symbol)),
+      });
+      syncCharts(!background);
+    } catch (error) {
+      if (valid(generation, request.signal) && listRequest === request) {
+        if (background) listStale = true;
+        else publish({ error: errorKind(error) });
+      }
+    } finally {
+      if (listRequest === request) {
+        listRequest = undefined;
+        publish({ loading: false });
+      }
+    }
+  }
+  /** groupIds：加自选时同时加入这些分组（当前分组或用户在下拉里勾选的），只在服务端加成功后才写。 */
+  async function mutate(
+    symbol: string,
+    add: boolean,
+    groupIds: readonly string[] = [],
+  ) {
+    if (
+      !canRun() ||
+      !state.loaded ||
+      writes.has(symbol) ||
+      state.watched.has(symbol) === add
+    )
+      return;
+    const request = new AbortController(),
+      generation = epoch;
+    writes.set(symbol, request);
+    publish({ pending: new Set(writes.keys()) });
+    try {
+      await (add ? ports.add : ports.remove)(symbol, request.signal);
+      if (!valid(generation, request.signal)) return;
+      track("watchlist", add ? "item.add" : "item.remove", {
+        symbol,
+        in_group: add && groupIds.length > 0,
+      });
+      // 写入确认后作废更早的 GET，删除先本地提交；后台读取失败不能恢复已删除的行。
+      listRequest?.abort();
+      const watched = new Set(state.watched);
+      if (add) watched.add(symbol);
+      else watched.delete(symbol);
+      publish({ watched });
+      if (add && groupIds.length) setMembers(new Set(groupIds), [symbol], true);
+      if (!add) {
+        forgetGroupMember(symbol);
+        mergeItems(state.items.filter((item) => item.symbol !== symbol));
+        syncCharts();
+      }
+      // 增删后都在后台刷新：前台读取会把整表换成骨架屏并重拉每行小图（加一只就整页闪一次）。
+      // 后台读取失败不报错，写入已确认，新行随下一轮轮询出现（休市时由 listStale 补拉）。
+      await load(true);
+    } catch (error) {
+      if (valid(generation, request.signal)) throw error;
+    } finally {
+      if (writes.get(symbol) === request) {
+        writes.delete(symbol);
+        publish({ pending: new Set(writes.keys()) });
+      }
+    }
+  }
+  function search(query: string) {
+    if (disposed) return;
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+    searchRequest = undefined;
+    const normalizedQuery = query.trim();
+    publish({
+      query,
+      results: [],
+      searching: normalizedQuery.length > 0 && canRun(),
+      searchFailed: false,
+    });
+    if (!normalizedQuery || !canRun()) return;
+    const request = new AbortController(),
+      generation = epoch;
+    searchRequest = request;
+    searchTimer = setTimeout(async () => {
+      publish({ searching: true });
+      try {
+        const results = await ports.search(normalizedQuery, request.signal);
+        if (valid(generation, request.signal) && searchRequest === request)
+          publish({ results });
+      } catch {
+        if (valid(generation, request.signal) && searchRequest === request)
+          publish({ searchFailed: true });
+      } finally {
+        if (searchRequest === request) {
+          searchRequest = undefined;
+          publish({ searching: false });
+        }
+      }
+    }, 300);
+  }
+  async function poll(initial = false) {
+    if (!canRun() || (!initial && ports.hidden())) return;
+    const request = new AbortController(),
+      generation = epoch;
+    pollRequest = request;
+    const status = await ports.status(request.signal).catch(() => null);
+    if (!valid(generation, request.signal) || pollRequest !== request) return;
+    publish({ marketStatus: status });
+    if (!initial && (status === "open" || wasOpen)) {
+      publish({ pollTick: state.pollTick + 1 });
+      if (state.loaded && !state.loading && !state.error) {
+        // 先完成列表详情补全，再刷新小图，才能复用同一轮详情结果。
+        await load(true);
+      }
+      for (const symbol of visibleSymbols()) {
+        const row = state.charts[symbol];
+        // 已展示的（有图或空）与出错的格子都重拉，首次加载偶发失败的小图下一轮自愈；加载中的留给首次加载与手动重试。
+        if (row && chartKeys.some((key) => row[key].status !== "loading"))
+          void loadChart(symbol, undefined, true);
+      }
+    } else if (!initial && listStale && state.loaded && !state.loading && !state.error) {
+      await load(true);
+    }
+    wasOpen = status === "open";
+  }
+  function schedule() {
+    const generation = epoch;
+    pollTimer = setTimeout(async () => {
+      await poll();
+      if (canRun() && generation === epoch) schedule();
+    }, 10_000);
+  }
+  function start() {
+    if (!canRun()) return;
+    // 同一主体已加载过（离页后回来、断线重连）就在后台刷新：先显示缓存的列表与小图，不切成骨架屏。
+    void load(state.loaded);
+    void poll(true);
+    schedule();
+    if (state.query) search(state.query);
+  }
+  function acquire() {
+    if (disposed) return () => {};
+    users++;
+    if (users === 1) start();
+    let released = false;
+    return () => {
+      if (released || disposed) return;
+      released = true;
+      users--;
+      if (users === 0) stop();
+    };
+  }
+  void ports.preferences.get(SORT_PREFERENCE, null).then((value) => {
+    const sort = normalizeWatchlistSort(value);
+    if (sort && !sortTouched) publish({ sort });
+  });
+  void ports.preferences.get(COLUMN_CONFIG_PREFERENCE, null).then((value) => {
+    const columnConfig = normalizeListColumnConfig(value);
+    if (columnConfig && !columnConfigTouched) publish({ columnConfig });
+  });
+  void ports.preferences.get(GROUPS_PREFERENCE, []).then((value) => {
+    const groups = normalizeWatchlistGroups(value);
+    if (groups.length && !groupsTouched) publish({ groups });
+  });
+  void ports.preferences.get(MINI_SORT_PREFERENCE, null).then((value) => {
+    // 小窗没有的列不认，免得排出看不出原因的顺序。
+    const miniSort = normalizeWatchlistSort(value);
+    if (miniSort && MINI_SORT_KEYS.includes(miniSort.key) && !miniSortTouched) publish({ miniSort });
+  });
+  void ports.preferences.get(MINI_INDICES_PREFERENCE, null).then((value) => {
+    const miniIndices = normalizeMiniIndices(value);
+    if (miniIndices && !miniIndicesTouched) publish({ miniIndices });
+  });
+  // 选择暂不开放时不读回，固定前复权；开放后同样异步读回，读回前已选过时以用户的为准，坏值忽略。
+  if (CANDLE_ADJUST_SELECTABLE)
+    void ports.preferences.get(CANDLE_ADJUST_PREFERENCE, null).then((value) => {
+      const candleAdjust = CANDLE_ADJUSTS.find((option) => option === value);
+      if (candleAdjust && !candleAdjustTouched) publish({ candleAdjust });
+    });
+  /**
+   * 批量删除自选：服务端只有单只删除的接口，这里按 {@link REMOVE_CONCURRENCY} 的上限并发逐只调用。
+   * 服务端按行删除，不同代码的并发请求互不覆盖；上限只为控制请求压力。与逐只 {@link mutate} 不同，
+   * 成功项在全部请求结束后一次提交（分组偏好写一次、列表与小图同步一次），最后只刷新一次列表。
+   * 没有全有或全无：部分失败时成功的照删，失败的代码交回界面重试。
+   * @returns 实际删掉的只数、失败的代码与其中是否有未登录。跳过的代码不计入两者，界面的成功提示按
+   * removed 计数；主体或连接已换代时旧结果不写回，返回 0 与空的失败列表。
+   */
+  async function removeMany(
+    symbols: readonly string[],
+  ): Promise<{ removed: number; failed: string[]; unauthorized: boolean }> {
+    if (!canRun() || !state.loaded)
+      return { removed: 0, failed: [...symbols], unauthorized: false };
+    const generation = epoch;
+    // 已不在自选或正在写的跳过：前者无需再删，后者由正在进行的那次写入负责。
+    const targets = [...new Set(symbols)].filter(
+      (symbol) => state.watched.has(symbol) && !writes.has(symbol),
+    );
+    const requests = new Map(
+      targets.map((symbol) => [symbol, new AbortController()]),
+    );
+    for (const [symbol, request] of requests) writes.set(symbol, request);
+    publish({ pending: new Set(writes.keys()) });
+    const removed: string[] = [],
+      failed: string[] = [];
+    let unauthorized = false;
+    const queue = [...targets];
+    // ponytail: 固定并发上限；服务端有批量删除接口后整段换成一次请求。
+    await Promise.all(
+      Array.from(
+        { length: Math.min(REMOVE_CONCURRENCY, queue.length) },
+        async () => {
+          for (let symbol = queue.shift(); symbol; symbol = queue.shift()) {
+            const request = requests.get(symbol)!;
+            // 换代后 stop() 已中止全部写入，剩下的不再发出。
+            if (request.signal.aborted) continue;
+            try {
+              await ports.remove(symbol, request.signal);
+              removed.push(symbol);
+            } catch (error) {
+              if (errorKind(error) === "unauthorized") unauthorized = true;
+              failed.push(symbol);
+            } finally {
+              // 旧主体的 finally 不能清掉新主体同代码的 pending。
+              if (writes.get(symbol) === request) writes.delete(symbol);
+            }
+          }
+        },
+      ),
+    );
+    if (generation !== epoch || !canRun())
+      return { removed: 0, failed: [], unauthorized: false };
+    publish({ pending: new Set(writes.keys()) });
+    if (!removed.length) return { removed: 0, failed, unauthorized };
+    // 与单个删除同一口径：换代检查之后，每个删成功的代码各报一次。
+    for (const symbol of removed)
+      track("watchlist", "item.remove", { symbol, in_group: false });
+    // 与 mutate 相同：写入确认后作废更早的 GET，先本地提交，后台读取失败不能恢复已删除的行。
+    listRequest?.abort();
+    const gone = new Set(removed),
+      watched = new Set(state.watched);
+    for (const symbol of gone) watched.delete(symbol);
+    publish({ watched });
+    if (state.groups.some((group) => group.symbols.some((s) => gone.has(s))))
+      saveGroups(
+        state.groups.map((group) => ({
+          ...group,
+          symbols: group.symbols.filter((symbol) => !gone.has(symbol)),
+        })),
+      );
+    mergeItems(state.items.filter((item) => !gone.has(item.symbol)));
+    syncCharts();
+    await load(true);
+    return { removed: removed.length, failed, unauthorized };
+  }
+  return {
+    getSnapshot: () => state,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setAccount(account: string | null) {
+      if (disposed || account === state.account) return;
+      detailSymbol = null;
+      stop();
+      publish({
+        account,
+        items: [],
+        // 报价与小图缓存按主体失效。
+        quotes: {},
+        charts: {},
+        watched: new Set(),
+        activeSymbol: null,
+        // 分组是本机的，换主体保留；选中哪个分组属于本次界面状态，回到「全部」。
+        activeGroupId: null,
+        loaded: false,
+        error: null,
+        query: "",
+        results: [],
+        searchFailed: false,
+      });
+      start();
+    },
+    setConnected(value: boolean) {
+      if (disposed || connected === value) return;
+      connected = value;
+      stop();
+      publish({ error: value ? null : "unavailable" });
+      start();
+    },
+    /**
+     * 自选页挂载：除了 {@link acquire}，还报上列表可视区里的代码（按它重拉小图），离开时清空搜索。
+     */
+    show(visible: () => string[]) {
+      if (disposed) return () => {};
+      visibleSymbols = visible;
+      listShown = true;
+      const release = acquire();
+      // 小窗先开着时运行时已在跑，acquire 不会重新加载：补齐只开小窗期间没拉的小图。
+      if (canRun() && state.loaded) syncCharts();
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        publish({ query: "" });
+        visibleSymbols = () => [];
+        listShown = false;
+        release();
+      };
+    },
+    /**
+     * 登记一个使用者，返回撤销函数（重复调用无效）。第一个使用者到来时开始加载、轮询与行情订阅，
+     * 最后一个离开时停下；所以自选页与小窗谁先关都不会停掉对方的数据。
+     */
+    acquire,
+    /** 非自选详情也加入本页唯一一条报价流；切标签替换集合，不额外开连接。 */
+    setDetailSymbol(symbol: string | null) {
+      if (detailSymbol === symbol) return;
+      detailSymbol = symbol;
+      if (canRun()) subscribeQuotes();
+    },
+    /**
+     * 市场页、小窗等报上来的实时代码，并进本页唯一一条报价流；集合不变时不重新订阅。
+     * @param owner - 使用者的标识，各自的代码分开登记；空数组即撤掉这一方。
+     */
+    setMarketSymbols(symbols: readonly string[], owner: object) {
+      if (symbols.length > 0) marketSymbolOwners.set(owner, symbols);
+      else marketSymbolOwners.delete(owner);
+      marketSymbols = [...new Set([...marketSymbolOwners.values()].flat())];
+      if (canRun()) subscribeQuotes();
+    },
+    setMiniIndices(miniIndices: readonly string[]) {
+      miniIndicesTouched = true;
+      publish({ miniIndices });
+      ports.preferences.set(MINI_INDICES_PREFERENCE, miniIndices);
+    },
+    setCandleAdjust(candleAdjust: StockCandleAdjust) {
+      candleAdjustTouched = true;
+      publish({ candleAdjust });
+      ports.preferences.set(CANDLE_ADJUST_PREFERENCE, candleAdjust);
+    },
+    setSmallCharts(enabled: boolean) {
+      if (smallCharts === enabled) return;
+      smallCharts = enabled;
+      if (canRun()) syncCharts();
+    },
+    select,
+    /** 键盘上下键按显示顺序（含分组与表头排序）移动选中；到两端不回绕，尚无选中时从首项开始。 */
+    selectAdjacent(step: 1 | -1) {
+      const index = state.sortedItems.findIndex(
+        (item) => item.symbol === state.activeSymbol,
+      );
+      const next =
+        state.sortedItems[
+          index < 0
+            ? 0
+            : Math.min(Math.max(index + step, 0), state.sortedItems.length - 1)
+        ];
+      if (next) select(next.symbol);
+    },
+    toggleSort(key: WatchlistSortKey) {
+      sortTouched = true;
+      const sort = nextWatchlistSort(state.sort, key);
+      publish({ sort });
+      ports.preferences.set(SORT_PREFERENCE, sort);
+    },
+    setLocale(locale: WatchlistLocale) {
+      if (state.locale === locale) return;
+      publish({ locale });
+    },
+    setColumnConfig(columnConfig: ListColumnConfig) {
+      columnConfigTouched = true;
+      const normalized = normalizeListColumnConfig(columnConfig);
+      if (!normalized) return;
+      const sortCleared =
+        state.sort !== null && normalized.hidden.includes(state.sort.key);
+      if (sortCleared) {
+        // 隐藏列不再参与排序；清除排序并写回，避免显示顺序与可见表头脱节。
+        sortTouched = true;
+        ports.preferences.set(SORT_PREFERENCE, null);
+      }
+      publish({
+        columnConfig: normalized,
+        ...(sortCleared ? { sort: null } : {}),
+      });
+      ports.preferences.set(COLUMN_CONFIG_PREFERENCE, normalized);
+    },
+    toggleMiniSort(key: WatchlistSortKey) {
+      miniSortTouched = true;
+      const miniSort = nextWatchlistSort(state.miniSort, key);
+      publish({ miniSort });
+      ports.preferences.set(MINI_SORT_PREFERENCE, miniSort);
+    },
+    /** 新建后直接切到新分组。名称由界面去掉首尾空白并保证非空。 */
+    /**
+     * 新建分组。标签条的「+」建完切到新组；行右键菜单「新建分组…」带上这一行的标的、留在当前列表（select: false），
+     * 用户常在「全部」里连着给多只股票分组，每建一次就被带走会打断操作。
+     */
+    createGroup(
+      name: string,
+      options: { symbol?: string; select?: boolean } = {},
+    ) {
+      const id = crypto.randomUUID();
+      saveGroups(
+        [...state.groups, { id, name, symbols: options.symbol ? [options.symbol] : [] }],
+        options.select === false ? {} : { activeGroupId: id },
+      );
+      return id;
+    },
+    renameGroup(id: string, name: string) {
+      saveGroups(
+        state.groups.map((group) =>
+          group.id === id ? { ...group, name } : group,
+        ),
+      );
+    },
+    /** 只删分组，不动自选；删的是当前分组时回到「全部」。 */
+    deleteGroup: (id: string) => deleteGroups([id]),
+    deleteGroups,
+    selectGroup(id: string | null) {
+      if (disposed) return;
+      const activeGroupId =
+        id !== null && state.groups.some((group) => group.id === id)
+          ? id
+          : null;
+      // 未知分组归一成「全部」后再比较，同值不发布也不上报。
+      if (activeGroupId !== state.activeGroupId) {
+        publish({ activeGroupId });
+        track("watchlist", "group.select", {
+          scope: activeGroupId === null ? "all" : "custom",
+        });
+      }
+    },
+    setGroupMember,
+    /** 批量管理：把已选的一批一起加入或移出一个分组。 */
+    setGroupMembers: (id: string, symbols: readonly string[], member: boolean) =>
+      setMembers(new Set([id]), symbols, member),
+    isGroupMember: (id: string, symbol: string) =>
+      state.groups.some(
+        (group) => group.id === id && group.symbols.includes(symbol),
+      ),
+    load,
+    mutate,
+    removeMany,
+    search,
+    retryChart: loadChart,
+    dispose() {
+      if (disposed) return;
+      users = 0;
+      stop();
+      disposed = true;
+      listeners.clear();
+    },
+  };
+}
+export type WatchlistRuntime = ReturnType<typeof createWatchlist>;

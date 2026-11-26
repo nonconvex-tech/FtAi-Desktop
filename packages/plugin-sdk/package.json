@@ -1,0 +1,88 @@
+{
+  "name": "@ftai/plugin-sdk",
+  "description": "FtAi Desktop 插件 SDK：插件后端的接口、挂载点类型、设计 token 清单、编译选项、插件前端的构建预设、remote 产物生成，以及插件项目模板",
+  "version": "2.5.0",
+  "license": "MIT",
+  "homepage": "https://ftai.chat/desktop/docs/plugins/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nonconvex-tech/FtAi-Desktop.git",
+    "directory": "packages/plugin-sdk"
+  },
+  "type": "module",
+  "bin": {
+    "ftai-create-plugin": "./bin/ftai-create-plugin.js",
+    "ftai-migrate-plugin": "./bin/ftai-migrate-plugin.js",
+    "ftai-plugin-remote": "./bin/ftai-plugin-remote.js"
+  },
+  "exports": {
+    "./features": {
+      "types": "./lib/features.d.ts",
+      "default": "./lib/features.js"
+    },
+    "./host": {
+      "types": "./lib/host.d.ts",
+      "default": "./lib/host.js"
+    },
+    "./app": {
+      "types": "./lib/app.d.ts",
+      "default": "./lib/app.js"
+    },
+    "./remote": {
+      "types": "./lib/remote-types.d.ts",
+      "default": "./lib/remote-types.js"
+    },
+    "./tokens": {
+      "types": "./lib/tokens.d.ts",
+      "default": "./lib/tokens.js"
+    },
+    "./vite": {
+      "types": "./lib/vite.d.ts",
+      "default": "./lib/vite.js"
+    },
+    "./tsconfig.host.json": "./tsconfig.host.json",
+    "./tsconfig.client.json": "./tsconfig.client.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "!lib/**/*.map",
+    "bin",
+    "template",
+    "!template/lib",
+    "!template/node_modules",
+    "tsconfig.host.json",
+    "tsconfig.client.json"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "node -e \"require('node:fs').rmSync('lib', { recursive: true, force: true })\" && pnpm run build"
+  },
+  "dependencies": {
+    "@ftai/plugin-host-api": "workspace:*"
+  },
+  "peerDependencies": {
+    "cordis": "4.0.0-rc.12",
+    "decimal.js": "^10.6.0",
+    "typescript": ">=5.0.0",
+    "vite": "^8.0.16",
+    "react": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.9.0",
+    "cordis": "4.0.0-rc.12",
+    "decimal.js": "^10.6.0",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.6",
+    "react": "18.3.1",
+    "@types/react": "18.3.31"
+  },
+  "peerDependenciesMeta": {
+    "decimal.js": {
+      "optional": true
+    }
+  }
+}

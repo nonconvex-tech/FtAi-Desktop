@@ -1,0 +1,47 @@
+.react-browser-surface { z-index: 40; overflow: hidden; background: var(--background); }
+.react-browser-panel { flex: 0 1 45%; width: 28rem; border-left: var(--page-toolbar-divider-width) solid var(--page-toolbar-divider); }
+
+/*
+ * 常驻资源层只绘网页；地址栏、候选与查找条仍属于应用，不能进入页面截图。
+ * Agent 光标：基础透明，is-active 不透明、is-idle 变淡，显隐只走透明度过渡，
+ * 隐藏时保留位置，下一轮从原位滑到新落点；光晕、点击扩散、圆点三层，圆点在最上层。
+ */
+.react-browser-agent-cursor {
+  position: absolute; left: 0; top: 0; z-index: 20; pointer-events: none; opacity: 0;
+  transition: transform var(--agent-cursor-travel) cubic-bezier(.22,.61,.36,1), opacity var(--agent-cursor-fade) ease;
+}
+.react-browser-agent-cursor.is-active { opacity: 1; }
+.react-browser-agent-cursor.is-idle { opacity: var(--agent-cursor-idle); }
+.react-browser-agent-cursor > span { position: absolute; left: 0; top: 0; display: block; border-radius: 9999px; }
+.react-browser-agent-cursor-halo, .react-browser-agent-cursor-burst {
+  width: var(--agent-cursor-halo); height: var(--agent-cursor-halo);
+  margin: calc(var(--agent-cursor-halo) / -2) 0 0 calc(var(--agent-cursor-halo) / -2);
+  background: color-mix(in oklab, var(--primary) var(--agent-cursor-halo-percent), transparent);
+}
+.react-browser-agent-cursor-burst { opacity: 0; }
+.react-browser-agent-cursor.is-click .react-browser-agent-cursor-burst { animation: react-browser-cursor-burst var(--agent-cursor-burst) ease-out forwards; }
+.react-browser-agent-cursor-dot {
+  width: var(--agent-cursor-size); height: var(--agent-cursor-size);
+  margin: calc(var(--agent-cursor-size) / -2) 0 0 calc(var(--agent-cursor-size) / -2);
+  background: var(--primary);
+  /* 白描边保证在深色页面上仍有边界；primary-foreground 明暗主题都是白 */
+  box-shadow: 0 0 0 var(--agent-cursor-border) var(--primary-foreground);
+}
+.react-browser-agent-glow { display: none; position: absolute; inset: 0; pointer-events: none;
+  box-shadow: inset 0 0 0 var(--agent-glow-ring) color-mix(in oklab, var(--primary) var(--agent-glow-ring-percent), transparent), inset 0 0 var(--agent-glow-blur) var(--agent-glow-spread) color-mix(in oklab, var(--primary) var(--agent-glow-percent), transparent);
+  animation: react-browser-glow var(--agent-glow-duration) ease-in-out infinite;
+}
+.react-browser-surface.is-agent-controlled .react-browser-agent-glow { display: block; }
+.react-browser-loading-progress { animation: react-browser-progress 1.2s ease-in-out infinite; }
+.react-browser-new-tab { container-type: inline-size; }
+.react-browser-new-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+@container (min-width: 22rem) { .react-browser-new-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@keyframes react-browser-glow { 0%,100% { opacity: var(--agent-glow-min-opacity); } 50% { opacity: 1; } }
+@keyframes react-browser-progress { from { transform: translateX(-100%); } to { transform: translateX(400%); } }
+@keyframes react-browser-cursor-burst { from { transform: scale(1); opacity: 1; } to { transform: scale(var(--agent-cursor-burst-scale)); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .react-browser-agent-glow, .react-browser-agent-cursor.is-click .react-browser-agent-cursor-burst { animation: none; }
+  .react-browser-agent-cursor { transition: opacity var(--agent-cursor-fade) ease; }
+  /* 无法预估总进度时的往复短条停住后撑满整条，表示仍在进行而不是只完成了三分之一。 */
+  .react-browser-loading-progress { animation: none; width: 100%; }
+}

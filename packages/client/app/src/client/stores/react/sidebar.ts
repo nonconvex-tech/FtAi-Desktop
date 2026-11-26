@@ -1,0 +1,821 @@
+import { createStore } from 'zustand/vanilla'
+import { createLifetime } from '@/lib/lifetime'
+import { logger } from '@/lib/logger'
+import { ProjectNameConflictError, type ProjectService } from '@/services/project.service'
+import type { LayoutPreferencesService } from '@/services/layout-preferences.service'
+import type { workspaceFilesService } from '@/services/workspace-files.service'
+import type { NoticeOptions } from '@/types/notice'
+import type { scheduleService, ScheduleCatalogEntry } from '@/services/schedule.service'
+import type { gitService } from '@/services/git.service'
+import type { ReactApplication } from './application'
+import type { FeatureHost } from './feature-host'
+import { createWorktreeLaunch, type WorktreeLaunchGit } from './worktree-launch'
+import {
+  countsForAttention,
+  endedInError,
+  isSidebarOrganization,
+  isUnread,
+  rangeBetween,
+  sessionStatus,
+  stepIn,
+  type SessionState,
+  type SidebarOrganization
+} from '@/lib/sidebar-sessions'
+import type { PinnedItemKey } from '@/lib/sidebar-order'
+
+export interface SidebarServices {
+  project: Pick<ProjectService, 'create' | 'rename' | 'remove' | 'reorder'>
+  files: Pick<typeof workspaceFilesService, 'createProjectDir'>
+  homeDirectory(): Promise<string | undefined>
+  chooseDirectory(title: string): Promise<string | undefined>
+  reveal(path: string): Promise<unknown>
+  schedules: Pick<typeof scheduleService, 'catalog' | 'onChanged'>
+  /** 项目行读当前分支；新对话页的工作树启动另需探测、分支列表、切换与新建。 */
+  git: Pick<typeof gitService, 'status'> & WorktreeLaunchGit
+}
+type ProjectDialog =
+  | { kind: 'create'; target?: string }
+  | { kind: 'rename'; id: string; name: string }
+  | { kind: 'archive' | 'remove'; id: string; taskCount: number; worktreeCount: number }
+  /** 在远程设备上按那台设备上的路径登记项目（远程设备没有本机的文件夹选择框）。 */
+  | { kind: 'remoteProject'; device: string }
+  /** 选一台同账号的设备加进侧栏。 */
+  | { kind: 'addDevice' }
+  /** 确认移除一台远程设备（{@link removeDevice}）。 */
+  | { kind: 'removeDevice'; serverId: string; name: string }
+  /** 引导在一台新的 Linux 服务器上装好命令行，替它确认登录，再把它加进侧栏（stores/react/server-setup.ts）。 */
+  | { kind: 'addServer' }
+  /** 多选后的批量归档：`ids` 是要归档的（已剔掉运行中的），`skipped` 是剔掉的条数。 */
+  | { kind: 'batchArchive'; ids: readonly string[]; taskCount: number; skipped: number }
+
+/** 侧栏操作归窗口实例；请求完成只更新捕获的项目/草稿，不凭当前选中项猜目标。 */
+export function createSidebar(
+  app: ReactApplication,
+  features: FeatureHost,
+  preferences?: LayoutPreferencesService,
+  services?: SidebarServices
+) {
+  const lifetime = createLifetime((error) => logger.warn('[react:sidebar] cleanup failed', error))
+  const store = createStore(() => ({
+    searchOpen: false,
+    query: '',
+    collapsed: new Set(preferences?.readCollapsed?.() ?? []),
+    dialog: null as ProjectDialog | null,
+    busy: false,
+    error: '',
+    tasks: [] as readonly ScheduleCatalogEntry[],
+    homeDir: '',
+    /** 配对验证码对话框里的那台远程设备（serverId），没开时为 null；何时开关见 syncPairing。 */
+    pairing: null as string | null,
+    /** 组织方式只记在本机；存着认不出的值时按项目。 */
+    organization: readOrganization(),
+    /** 「需要处理」视图开着；不保存，重启后回到普通列表。 */
+    attention: false,
+    /**
+     * 「需要处理」视图里出现过的会话：在视图里打开一条未读会话后它已读了，但留在分区里，直到「清除已读」或退出视图，
+     * 免得刚点开列表就变了。
+     */
+    attentionKept: new Set<string>() as ReadonlySet<string>,
+    /** 多选的会话与 Shift 范围的锚点（上次点击的行）。 */
+    selection: new Set<string>() as ReadonlySet<string>,
+    anchor: null as string | null,
+    /** 侧栏此刻可见的会话行，按显示顺序；由侧栏组件按真实 DOM 发布，快捷键与 Shift 范围按它走。 */
+    order: [] as readonly string[],
+    /**
+     * 要滚到的远程设备组（revealDevice）：组件渲染出那一组后滚过去并清掉。滚动要真实 DOM，所以只在这里记下请求；
+     * `revision` 让同一台设备的再次定位也能触发。
+     */
+    revealing: null as { serverId: string; revision: number } | null
+  }))
+  let revealRevision = 0,
+    savedScrollTop = 0
+  function readOrganization(): SidebarOrganization {
+    try {
+      const saved = preferences?.readSidebarOrganization?.()
+      return isSidebarOrganization(saved) ? saved : 'project'
+    } catch {
+      return 'project'
+    }
+  }
+  const projectReleases = new Set<() => void>()
+  let request = 0,
+    navigationRevision = 0,
+    scheduleRevision = 0
+  const active = () => !lifetime.disposed && app.store.getState().phase === 'ready'
+  const t = app.foundation.messages.t
+  // 新对话页项目栏的工作树启动与分支选择；挂载点是侧栏的 ProjectPicker，状态归侧栏所在窗口。
+  const launch = services ? createWorktreeLaunch(app, services.git) : undefined
+  if (launch) lifetime.add(() => launch.dispose())
+  lifetime.add(
+    app.workspace.store.subscribe((next, before) => {
+      if (next.currentSessionId !== before.currentSessionId) navigationRevision++
+      // 只有完整项目目录到齐后清理折叠键；未加载的空数组不能代表删除。
+      if (next.projects === before.projects || !app.catalogs.getState().projects.ready) return
+      const ids = new Set(next.projects.map((p) => `project:${p.id}`)),
+        collapsed = new Set(store.getState().collapsed)
+      for (const key of collapsed)
+        if (key.startsWith('project:') && !ids.has(key)) collapsed.delete(key)
+      if (collapsed.size !== store.getState().collapsed.size) saveCollapsed(collapsed)
+    })
+  )
+  lifetime.add(
+    features.store.subscribe((next, before) => {
+      if (next.view !== before.view) navigationRevision++
+    })
+  )
+  // 配对验证码对话框：远程设备一进入配对就弹出。加设备的对话框这时已经关了，侧栏里的验证码行又常在滚动区底部或收起的组里，
+  // 不弹出来用户就不知道要去那台设备上确认，验证码过一会儿就过期。
+  // - 框里的设备连上就关；没连上前一直留在框里，过期后的自动重连、失败原因与重试接着在框里显示。
+  // - 用户关掉后这台设备不再自动弹，直到它连上或被移除：验证码过期后会自动重连、换一个新码，不能每换一次就打断一次。
+  //   底部的「等待配对」行（openPairing）可以随时重新打开。
+  // - 同时有几台等配对时一次只开一台，关掉一台再弹下一台。
+  // - 「添加新的 Linux 服务器」开着时不弹：它自己显示那台服务器的配对码；关掉它之后还在等配对的照常弹出。
+  const dismissedPairings = new Set<string>()
+  function syncPairing() {
+    if (lifetime.disposed || !app.remoteDevices) return
+    if (store.getState().dialog?.kind === 'addServer') {
+      if (store.getState().pairing !== null) store.setState({ pairing: null })
+      return
+    }
+    const devices = app.remoteDevices.store.getState().devices
+    for (const id of dismissedPairings) {
+      const device = devices.find((d) => d.serverId === id)
+      if (!device || device.status.kind === 'ready') dismissedPairings.delete(id)
+    }
+    const shown = devices.find((d) => d.serverId === store.getState().pairing)
+    const next =
+      shown && shown.status.kind !== 'ready' && !dismissedPairings.has(shown.serverId)
+        ? shown
+        : devices.find((d) => d.status.kind === 'pairing' && !dismissedPairings.has(d.serverId))
+    const pairing = next?.serverId ?? null
+    if (pairing !== store.getState().pairing) store.setState({ pairing })
+  }
+  if (app.remoteDevices) {
+    lifetime.add(
+      app.remoteDevices.store.subscribe((next, before) => {
+        if (next.devices !== before.devices) syncPairing()
+      })
+    )
+    lifetime.add(
+      store.subscribe((next, before) => {
+        if ((next.dialog?.kind === 'addServer') !== (before.dialog?.kind === 'addServer')) syncPairing()
+      })
+    )
+    syncPairing()
+  }
+  /**
+   * `describe` 给能说清原因的失败换成具体说法（如远程项目的目录不对、设备没连上）；给不出时按 `key` 的通用说法。
+   */
+  function report(key: string, error: unknown, options?: NoticeOptions, describe?: (error: unknown) => string | undefined) {
+    if (lifetime.disposed) return
+    logger.warn('[react:sidebar] operation failed', { key, error })
+    const described = describe?.(error)
+    if (described !== undefined) {
+      store.setState({ error: described })
+      app.foundation.notices.showNotice('error', described, options)
+      return
+    }
+    const detail = error instanceof Error ? error.message : String(error)
+    const creationError: Record<string, string> = {
+      project_name_empty: 'nameEmpty',
+      project_name_invalid: 'nameInvalid',
+      project_name_too_long: 'nameTooLong',
+      project_documents_unavailable: 'documentsUnavailable',
+      project_directory_exists: 'directoryExists',
+      project_dir_create_failed: 'createFailed'
+    }
+    const message =
+      error instanceof ProjectNameConflictError
+        ? t('sidebar.renameProjectConflict')
+        : creationError[detail]
+          ? t(`sidebar.createProject.errors.${creationError[detail]}`)
+          : t(key, { detail })
+    store.setState({ error: message })
+    app.foundation.notices.showNotice('error', message, options)
+  }
+  /**
+   * 在远程设备上添加项目失败的说法：目录不对、设备没连上分开说，其余说没加上。宿主的原文（英文、带内部信息）只进日志；
+   * 本机建项目那套 `project_*` 的说法对远程目录没有意义，不用。
+   */
+  function remoteProjectError(device: string, path: string) {
+    return (error: unknown) => {
+      const name = app.remoteDevices?.nameOf(device) || t('sidebar.remoteDevices.unnamed')
+      const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined
+      if (code === 'workspace/invalid-path') return t('sidebar.remoteDevices.projectErrors.invalidPath', { device: name, path })
+      if (code === 'disconnected' || code === 'device-timeout') return t('sidebar.remoteDevices.projectErrors.notConnected', { device: name })
+      return t('sidebar.remoteDevices.projectErrors.failed', { device: name })
+    }
+  }
+  function saveCollapsed(collapsed: Set<string>) {
+    store.setState({ collapsed })
+    try {
+      preferences?.writeCollapsed?.([...collapsed])
+    } catch (error) {
+      logger.warn('[react:sidebar] collapse preference failed', error)
+    }
+  }
+  /**
+   * 一批会话在侧栏上的状态（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）：会话行把它名下侧聊的请求、运行与未读一起算；
+   * 没连上的远程设备上的会话标为 offline，不显示状态、不计数、不进「需要处理」。
+   */
+  function sessionStates(ids: readonly string[]) {
+    const workspace = app.workspace.store.getState(),
+      chat = app.chat.store.getState().sessions,
+      requests = app.interactions.store.getState().requests
+    const related = new Map<string, string[]>()
+    for (const tab of app.sideChats.store.getState().tabs.values())
+      if (tab.sessionId) related.set(tab.sourceId, [...(related.get(tab.sourceId) ?? []), tab.sessionId])
+    const online = new Set(
+      (app.remoteDevices?.store.getState().devices ?? []).filter((d) => d.status.kind === 'ready').map((d) => d.serverId)
+    )
+    const result = new Map<string, SessionState>()
+    for (const id of ids) {
+      const session = workspace.sessions.get(id)
+      if (!session) continue
+      const own = [id, ...(related.get(id) ?? [])]
+      const asks = requests.filter((request) => own.includes(request.sessionId))
+      const facts = {
+        approval: asks.some((request) => request.type === 'approval'),
+        question: asks.some((request) => request.type === 'question'),
+        error: !!session.worktreeCreationFailure || endedInError(session.readState),
+        running: own.some((sid) => chat.get(sid)?.running || chat.get(sid)?.queue.running),
+        unread: own.some((sid) => isUnread(workspace.sessions.get(sid)?.readState))
+      }
+      const status = sessionStatus(facts)
+      result.set(id, {
+        offline: session.device !== undefined && !online.has(session.device),
+        status,
+        fallbackStatus: status === 'question' ? sessionStatus({ ...facts, question: false }) : undefined
+      })
+    }
+    return result
+  }
+  /** 快捷键与范围选择用的可见顺序：侧栏没显示（收起）时发布的顺序可能过时，只留仍可见的；一条都没有时按列表的排序。 */
+  function visibleOrder() {
+    const visible = app.workspace.visibleIds(),
+      set = new Set(visible)
+    const order = store.getState().order.filter((id) => set.has(id))
+    return order.length ? order : visible
+  }
+  function open(id: string | null | undefined) {
+    if (id && active()) app.chatNavigation.openSession(id)
+  }
+  function currentId() {
+    return app.workspace.store.getState().currentSessionId
+  }
+  function setOrganization(organization: SidebarOrganization) {
+    if (lifetime.disposed) return
+    store.setState({ organization, selection: new Set(), anchor: null })
+    try {
+      preferences?.writeSidebarOrganization?.(organization)
+    } catch (error) {
+      logger.warn('[react:sidebar] organization preference failed', error)
+    }
+  }
+  function newChat(projectId?: string | null, device?: string) {
+    if (!active()) return false
+    return app.chatNavigation.newChat(projectId, device)
+  }
+
+  /** 要用侧栏服务（项目、文件、日程）的操作：没有这些服务时不做。 */
+  async function run(work: () => Promise<void>, errorKey: string, options?: NoticeOptions, describe?: (error: unknown) => string | undefined) {
+    if (!services) return false
+    return guarded(work, errorKey, options, describe)
+  }
+  /** 一次只做一件：占住 busy 直到做完，失败时报错（{@link report}）。加远程设备这类不用侧栏服务的操作直接用它。 */
+  async function guarded(work: () => Promise<void>, errorKey: string, options?: NoticeOptions, describe?: (error: unknown) => string | undefined) {
+    if (!active() || store.getState().busy) return false
+    const token = ++request
+    store.setState({ busy: true, error: '' })
+    try {
+      await work()
+      return !lifetime.disposed && token === request
+    } catch (error) {
+      report(errorKey, error, options, describe)
+      return false
+    } finally {
+      if (!lifetime.disposed && token === request) store.setState({ busy: false })
+    }
+  }
+  async function finishFolder(path: string, target: string | undefined, revision: number) {
+    if (!services || !active()) return
+    const normalize = (value: string) => value.replace(/[/\\]+$/, '') || '/'
+    let project = app.workspace.store
+      .getState()
+      .projects.find((p) => p.folderPath && normalize(p.folderPath) === normalize(path))
+    if (!project) project = await services.project.create(path)
+    if (!active()) return
+    app.workspace.acceptProject(project)
+    if (target) app.workspace.setPendingProject(target, project.id)
+    else if (revision === navigationRevision) newChat(project.id)
+    store.setState({ dialog: null })
+  }
+  async function chooseFolder(target?: string) {
+    const revision = navigationRevision
+    return run(async () => {
+      const path = await services!.chooseDirectory(t('sidebar.chooseProjectFolder'))
+      if (!path || !active()) return
+      await finishFolder(path, target, revision)
+    }, 'sidebar.createProjectFailed')
+  }
+  async function refreshTasks() {
+    if (!services || lifetime.disposed) return
+    if (app.automations) { store.setState({ tasks: app.automations.store.getState().tasks }); return }
+    const token = ++scheduleRevision
+    try {
+      const tasks = await services.schedules.catalog()
+      if (!lifetime.disposed && token === scheduleRevision) store.setState({ tasks })
+    } catch (error) {
+      if (!lifetime.disposed) logger.info('[react:sidebar] task badges unavailable', error)
+    }
+  }
+  const loadedGroups = new WeakSet<object>()
+  function loadGroups() {
+    for (const registration of features.registry.store.getState().registrations) {
+      const groups = registration.feature.sessionGroups
+      if (!groups || loadedGroups.has(groups)) continue
+      loadedGroups.add(groups)
+      void groups
+        .load()
+        .then(() => {
+          if (
+            !lifetime.disposed &&
+            features.registry.store.getState().registrations.includes(registration)
+          )
+            features.registry.invalidate()
+        })
+        .catch((error) =>
+          logger.info('[react:sidebar] session groups unavailable', {
+            feature: registration.feature.id,
+            error
+          })
+        )
+    }
+  }
+  lifetime.add(features.registry.store.subscribe(loadGroups))
+  loadGroups()
+  if (app.automations) lifetime.add(app.automations.store.subscribe(state => store.setState({ tasks: state.tasks })))
+  if (services) {
+    if (!app.automations) lifetime.add(
+      services.schedules.onChanged(() => {
+        void refreshTasks()
+      })
+    )
+    void app.ready.then(() => {
+      if (active()) {
+        void refreshTasks()
+        void services
+          .homeDirectory()
+          .then((homeDir) => {
+            if (!lifetime.disposed) store.setState({ homeDir: homeDir ?? '' })
+          })
+          .catch((error) => logger.info('[react:sidebar] home directory unavailable', error))
+      }
+    })
+  }
+  return {
+    store,
+    available: !!services,
+    launch,
+    newChat,
+    chooseFolder,
+    isOpen: (key: string) => !store.getState().collapsed.has(key),
+    toggle(key: string) {
+      if (lifetime.disposed) return
+      const collapsed = new Set(store.getState().collapsed)
+      if (collapsed.has(key)) collapsed.delete(key)
+      else collapsed.add(key)
+      saveCollapsed(collapsed)
+    },
+    /** 批量展开折叠键（当前会话自动定位时展开其所属分区与项目，对齐 Codex）。 */
+    ensureOpen(keys: readonly string[]) {
+      if (lifetime.disposed || !keys.length) return
+      const current = store.getState().collapsed
+      if (keys.every((key) => !current.has(key))) return
+      const collapsed = new Set(current)
+      for (const key of keys) collapsed.delete(key)
+      saveCollapsed(collapsed)
+    },
+    getScrollTop: () => savedScrollTop,
+    setScrollTop(top: number) {
+      savedScrollTop = Math.max(0, top)
+    },
+    openSearch() {
+      if (active()) store.setState({ searchOpen: true, query: '' })
+    },
+    closeSearch() {
+      if (!lifetime.disposed) store.setState({ searchOpen: false, query: '' })
+    },
+    setQuery(query: string) {
+      if (!lifetime.disposed) store.setState({ query })
+    },
+    openCreate(target?: string) {
+      if (active() && services && !store.getState().busy)
+        store.setState({ dialog: { kind: 'create', target }, error: '' })
+    },
+    openRename(id: string) {
+      const project = app.workspace.store.getState().projects.find((p) => p.id === id)
+      if (active() && services && project)
+        store.setState({ dialog: { kind: 'rename', id, name: project.name }, error: '' })
+    },
+    openRemoteProject(device: string) {
+      if (active() && services && !store.getState().busy)
+        store.setState({ dialog: { kind: 'remoteProject', device }, error: '' })
+    },
+    /**
+     * 移除一台远程设备，先确认：断开，它的项目与会话从侧栏消失（设备上的不动）。侧栏的设备菜单、状态行与设备中心都经这里，
+     * 确认后由 {@link confirmRemoveDevice} 执行。
+     */
+    removeDevice(serverId: string) {
+      const name = app.remoteDevices?.nameOf(serverId) || t('sidebar.remoteDevices.unnamed')
+      if (active() && app.remoteDevices && !store.getState().busy)
+        store.setState({ dialog: { kind: 'removeDevice', serverId, name }, error: '' })
+    },
+    /** 确认即关闭、后台执行；成功或失败都用主界面提示说一声，不静默。 */
+    confirmRemoveDevice() {
+      const dialog = store.getState().dialog, devices = app.remoteDevices
+      if (!active() || dialog?.kind !== 'removeDevice' || !devices) return
+      const device = dialog.name
+      store.setState({ dialog: null })
+      devices.remove(dialog.serverId).then(
+        () => { if (active()) app.foundation.notices.showNotice('success', t('sidebar.remoteDevices.removed', { device })) },
+        (error: unknown) => {
+          logger.warn('[react:sidebar] removing a remote device failed', { serverId: dialog.serverId, error })
+          if (active()) app.foundation.notices.showNotice('error', t('sidebar.remoteDevices.removeFailed', { device }))
+        }
+      )
+    },
+    openAddDevice() {
+      if (active() && app.remoteDevices && !store.getState().busy)
+        store.setState({ dialog: { kind: 'addDevice' }, error: '' })
+    },
+    /** 打开「添加新的 Linux 服务器」；从「添加远程设备」里进来时换掉那个对话框。 */
+    openAddServer() {
+      if (active() && app.startServerSetup && !store.getState().busy)
+        store.setState({ dialog: { kind: 'addServer' }, error: '' })
+    },
+    /** 加一台设备并关掉对话框；加过的设备随即开始连接。 */
+    addDevice(device: Parameters<NonNullable<ReactApplication['remoteDevices']>['add']>[0]) {
+      const devices = app.remoteDevices
+      if (!devices) return Promise.resolve(false)
+      return guarded(async () => {
+        await devices.add(device)
+        if (active()) store.setState({ dialog: null })
+      }, 'sidebar.remoteDevices.addFailed')
+    },
+    /** 关掉配对验证码对话框：这台设备不再自动弹，直到它连上或被移除。 */
+    dismissPairing() {
+      const id = store.getState().pairing
+      if (id) dismissedPairings.add(id)
+      syncPairing()
+    },
+    /**
+     * 定位到一台远程设备（设备中心的设备行、底部「等待配对」行）：设备组只在「按设备」里有，先退出「需要处理」视图、切到
+     * 「按设备」（记进偏好）并展开那一组，再请组件滚过去。
+     */
+    revealDevice(serverId: string) {
+      if (lifetime.disposed) return
+      if (store.getState().attention) store.setState({ attention: false, attentionKept: new Set() })
+      if (store.getState().organization !== 'device') setOrganization('device')
+      const key = `section:device:${serverId}`
+      if (store.getState().collapsed.has(key)) {
+        const collapsed = new Set(store.getState().collapsed)
+        collapsed.delete(key)
+        saveCollapsed(collapsed)
+      }
+      store.setState({ revealing: { serverId, revision: ++revealRevision } })
+    },
+    /** 组件滚到了（或找不到）那一组后清掉请求；只清自己处理的那一次，不吞掉之后的新请求。 */
+    revealed(revision: number) {
+      if (!lifetime.disposed && store.getState().revealing?.revision === revision) store.setState({ revealing: null })
+    },
+    /** 重新打开一台设备的配对验证码对话框（底部「等待配对」行）。 */
+    openPairing(serverId: string) {
+      if (lifetime.disposed) return
+      dismissedPairings.delete(serverId)
+      store.setState({ pairing: serverId })
+      syncPairing()
+    },
+    dismissDialog() {
+      if (!lifetime.disposed && !store.getState().busy) store.setState({ dialog: null, error: '' })
+    },
+    confirmName(name: string) {
+      const dialog = store.getState().dialog,
+        revision = navigationRevision,
+        text = name.trim()
+      if (!dialog || !text || (dialog.kind !== 'create' && dialog.kind !== 'rename' && dialog.kind !== 'remoteProject'))
+        return Promise.resolve(false)
+      return run(
+        async () => {
+          if (dialog.kind === 'remoteProject') {
+            const project = await services!.project.create(text, dialog.device)
+            if (!active()) return
+            app.workspace.acceptProject(project)
+            if (revision === navigationRevision) newChat(project.id)
+            store.setState({ dialog: null })
+          } else if (dialog.kind === 'create') {
+            const folder = await services!.files.createProjectDir(text)
+            if (active()) await finishFolder(folder.path, dialog.target, revision)
+          } else {
+            await services!.project.rename(dialog.id, text)
+            if (active()) {
+              const project = app.workspace.store
+                .getState()
+                .projects.find((p) => p.id === dialog.id)
+              if (project) app.workspace.acceptProject({ ...project, name: text })
+              store.setState({ dialog: null })
+            }
+          }
+        },
+        dialog.kind === 'rename' ? 'sidebar.renameFailed' : 'sidebar.createProjectFailed',
+        undefined,
+        dialog.kind === 'remoteProject' ? remoteProjectError(dialog.device, text) : undefined
+      )
+    },
+    renameProject(id: string, name: string) {
+      if (!name.trim()) return Promise.resolve(false)
+      return run(async () => {
+        await services!.project.rename(id, name.trim())
+        const project = app.workspace.store.getState().projects.find((p) => p.id === id)
+        if (active() && project) app.workspace.acceptProject({ ...project, name: name.trim() })
+      }, 'sidebar.renameFailed')
+    },
+    async togglePin(id: string) {
+      const project = app.workspace.store.getState().projects.find((p) => p.id === id)
+      if (!active() || !project) return false
+      try {
+        return await app.workspace.setProjectPinned(id, !project.pinned)
+      } catch (error) {
+        report('sidebar.pinFailed', error)
+        return false
+      }
+    },
+    /** 置顶区内部拖拽排序（支持置顶对话与置顶项目混排）。 */
+    reorderPinned(visibleKeys: readonly PinnedItemKey[], activeKey: PinnedItemKey, overKey: PinnedItemKey) {
+      if (!active()) return false
+      return app.workspace.reorderPinned(visibleKeys, activeKey, overKey)
+    },
+    /** 调整同设备项目的显示顺序：先乐观更新界面，再落宿主 `workspace.insertBefore`，失败时回滚并提示。 */
+    async reorderProject(projectId: string, beforeProjectId: string | null) {
+      if (!active() || !services) return false
+      const rollback = app.workspace.moveProject(projectId, beforeProjectId)
+      if (!rollback) return false
+      try {
+        await services.project.reorder(projectId, beforeProjectId)
+        return !lifetime.disposed
+      } catch (error) {
+        rollback()
+        report('sidebar.reorderProjectFailed', error)
+        return false
+      }
+    },
+    async reveal(id: string) {
+      const path = app.workspace.store.getState().projects.find((p) => p.id === id)?.folderPath
+      if (!active() || !services) return
+      if (!path) {
+        app.foundation.notices.showNotice('error', t('sidebar.revealProjectFolderUnavailable'))
+        return
+      }
+      try {
+        await services.reveal(path)
+      } catch (error) {
+        report('sidebar.revealProjectFailed', error)
+      }
+    },
+    async branch(path: string) {
+      if (!services || !active()) return ''
+      try {
+        return (await services.git.status(path)).branch
+      } catch {
+        return ''
+      }
+    },
+    async requestArchive(id: string, remove = false) {
+      const projectSessions = () =>
+        [...app.workspace.store.getState().sessions.values()].filter(
+          (s) => s.projectId === id && !s.pending && !s.ephemeralKind
+        )
+      // 有对话仍在运行时直接提示原因，不套「归档失败 / 移除失败」前缀，也不打开确认。
+      if (
+        active() &&
+        services &&
+        projectSessions().some(
+          (s) => !s.archived && !app.sessionOperations.canOperate(s.id, 'archive')
+        )
+      ) {
+        app.foundation.notices.showNotice('error', t('sidebar.archiveBusy'))
+        return false
+      }
+      return run(
+        async () => {
+          const sessions = projectSessions()
+          const tasks = await services!.schedules.catalog()
+          if (active())
+            store.setState({
+              dialog: {
+                kind: remove ? 'remove' : 'archive',
+                id,
+                taskCount: tasks.filter(
+                  (task) =>
+                    sessions.some((s) => s.id === task.sessionId) && task.status !== 'inactive'
+                ).length,
+                worktreeCount: sessions.filter((s) => s.worktree && !s.worktree.cleanupSnapshot)
+                  .length
+              },
+              error: ''
+            })
+        },
+        remove ? 'sidebar.removeProjectFailed' : 'sidebar.archiveFailed'
+      )
+    },
+    confirmArchive() {
+      const dialog = store.getState().dialog
+      if (!dialog || (dialog.kind !== 'archive' && dialog.kind !== 'remove'))
+        return Promise.resolve(false)
+      return run(
+        async () => {
+          // 确认即关闭弹窗、后台执行；失败经 report 走主界面提示，重试需重新打开确认。
+          store.setState({ dialog: null })
+          const release = app.workspace.blockProject(dialog.id)
+          if (!release) return
+          projectReleases.add(release)
+          try {
+            const sessions = [...app.workspace.store.getState().sessions.values()].filter(
+              (s) => s.projectId === dialog.id && !s.pending && !s.ephemeralKind
+            )
+            // 每条成功后即落盘；中途失败保留项目登记，下次仅处理剩余部分，不冒充跨宿主原子事务。
+            for (const session of sessions) {
+              if (!active()) return
+              const ok = session.archived
+                ? dialog.kind !== 'remove' ||
+                  (await app.sessionOperations.cleanup(session.id, true))
+                : await app.sessionOperations.archive(session.id, true, { immediateCleanup: true })
+              if (!ok) {
+                const error = app.sessionOperations.store.getState().errors.get(session.id)?.error
+                throw new Error(
+                  t('worktree.archiveProjectSessionFailed', {
+                    title: session.title,
+                    detail:
+                      error instanceof Error
+                        ? error.message
+                        : error
+                          ? String(error)
+                          : t('sidebar.archiveBusy')
+                  })
+                )
+              }
+            }
+            if (dialog.kind === 'remove' && active()) {
+              if (
+                [...app.workspace.store.getState().sessions.values()].some(
+                  (s) => s.projectId === dialog.id && !s.pending && !s.archived
+                )
+              )
+                throw new Error(t('sidebar.archiveBusy'))
+              await services!.project.remove(dialog.id)
+              if (active()) app.workspace.forgetProject(dialog.id)
+            }
+          } finally {
+            projectReleases.delete(release)
+            release()
+          }
+        },
+        dialog.kind === 'remove' ? 'sidebar.removeProjectFailed' : 'sidebar.archiveFailed'
+      )
+    },
+    sessionStates,
+    setOrganization,
+    /** 打开或退出「需要处理」视图；退出时忘掉视图里读过的会话。 */
+    toggleAttention() {
+      if (lifetime.disposed) return
+      store.setState((state) => ({ attention: !state.attention, attentionKept: new Set(), selection: new Set(), anchor: null }))
+    },
+    /** 记下「需要处理」分区里此刻显示的会话，读过后仍留在分区里。 */
+    keepAttention(ids: readonly string[]) {
+      const kept = store.getState().attentionKept
+      if (lifetime.disposed || ids.every((id) => kept.has(id))) return
+      store.setState({ attentionKept: new Set([...kept, ...ids]) })
+    },
+    clearRead() {
+      if (!lifetime.disposed) store.setState({ attentionKept: new Set() })
+    },
+    setOrder(order: readonly string[]) {
+      const before = store.getState().order
+      if (lifetime.disposed || (order.length === before.length && order.every((id, index) => id === before[index]))) return
+      store.setState({ order })
+    },
+    /**
+     * 多选：`range` 选中锚点到这一行之间的可见行（替换原来的选择），`toggle` 增减这一行；锚点移到这一行。
+     * 没连上的设备上的会话不能被选。还没点过时，Shift 以当前打开的会话为锚点。
+     */
+    select(id: string, mode: 'range' | 'toggle') {
+      if (lifetime.disposed) return
+      const selectable = (sid: string) => sessionStates([sid]).get(sid)?.offline === false
+      const state = store.getState()
+      if (mode === 'range') {
+        const anchor = state.anchor ?? currentId()
+        store.setState({ selection: new Set(rangeBetween(visibleOrder(), anchor, id, selectable)), anchor: anchor ?? id })
+        return
+      }
+      if (!selectable(id)) return
+      const selection = new Set(state.selection)
+      if (selection.has(id)) selection.delete(id)
+      else selection.add(id)
+      store.setState({ selection, anchor: id })
+    },
+    clearSelection() {
+      const state = store.getState()
+      if (!lifetime.disposed && (state.selection.size || state.anchor)) store.setState({ selection: new Set(), anchor: null })
+    },
+    /** 标为未读或已读，由宿主记（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）。 */
+    markUnread(id: string, unread: boolean) {
+      if (!active()) return
+      if (unread) app.workspace.markUnread(id)
+      else app.workspace.markRead(id)
+    },
+    /** 批量置顶：选中的全是已置顶时取消置顶，否则全部置顶。逐条执行，失败的由会话操作各自提示。 */
+    async batchPin(ids: readonly string[]) {
+      const sessions = ids.map((id) => app.workspace.getSession(id)).filter((s) => !!s)
+      const pinned = !sessions.every((s) => s.pinned)
+      store.setState({ selection: new Set(), anchor: null })
+      for (const session of sessions)
+        if (!!session.pinned !== pinned && app.sessionOperations.canOperate(session.id, 'pin'))
+          await app.sessionOperations.setPinned(session.id, pinned)
+    },
+    batchRead(ids: readonly string[]) {
+      if (!active()) return
+      for (const id of ids) app.workspace.markRead(id)
+      store.setState({ selection: new Set(), anchor: null })
+    },
+    /** 批量归档先确认一次：写明条数、其中带定时任务的会一并删除任务、正在运行的不归档。 */
+    requestBatchArchive(ids: readonly string[]) {
+      const operable = ids.filter((id) => app.sessionOperations.canOperate(id, 'archive'))
+      if (!operable.length) {
+        app.foundation.notices.showNotice('error', t('sidebar.batch.nothingToArchive'))
+        return Promise.resolve(false)
+      }
+      return run(async () => {
+        const tasks = await services!.schedules.catalog()
+        if (active())
+          store.setState({
+            dialog: {
+              kind: 'batchArchive',
+              ids: operable,
+              skipped: ids.length - operable.length,
+              taskCount: tasks.filter((task) => operable.includes(task.sessionId) && task.status !== 'inactive').length
+            },
+            error: ''
+          })
+      }, 'sidebar.archiveFailed')
+    },
+    /** 确认即关闭对话框、清空选择，逐条归档；确认之后又跑起来的会话在会话操作里被拒绝，计为失败。 */
+    async confirmBatchArchive() {
+      const dialog = store.getState().dialog
+      if (!dialog || dialog.kind !== 'batchArchive' || !active()) return false
+      store.setState({ dialog: null, selection: new Set(), anchor: null })
+      const result = await app.sessionOperations.archiveMany(dialog.ids)
+      return result.failed === 0
+    },
+    /** 快捷键：按侧栏可见顺序切到上一条或下一条，首尾相接。 */
+    openRelative(delta: 1 | -1) {
+      open(stepIn(visibleOrder(), currentId(), delta))
+    },
+    /** 快捷键：侧栏第 n 条（从 1 数，按未折叠分区里可见的行）。 */
+    openNth(n: number) {
+      open(visibleOrder()[n - 1])
+    },
+    /** 快捷键：当前会话之后的下一条需要处理的会话（待处理或未读），折叠起来的也算；首尾相接。 */
+    openNextAttention() {
+      const order = visibleOrder(),
+        position = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
+      const current = currentId(),
+        here = current ? position(current) : -1
+      const candidates = [...sessionStates(app.workspace.visibleIds())]
+        .filter(([id, state]) => id !== current && !state.offline && countsForAttention(state.status))
+        .map(([id]) => id)
+        .sort((a, b) => position(a) - position(b))
+      open(candidates.find((id) => position(id) > here) ?? candidates[0])
+    },
+    togglePinCurrent() {
+      const session = app.workspace.getSession(currentId())
+      if (session && app.sessionOperations.canOperate(session.id, 'pin')) void app.sessionOperations.setPinned(session.id, !session.pinned)
+    },
+    archiveCurrent() {
+      const id = currentId()
+      if (id && app.sessionOperations.canRequestArchive(id)) void app.sessionOperations.requestArchive(id)
+    },
+    markCurrentUnread() {
+      const session = app.workspace.getSession(currentId())
+      if (session && active()) app.workspace.markUnread(session.id)
+    },
+    dispose() {
+      lifetime.dispose()
+      for (const release of projectReleases) release()
+      projectReleases.clear()
+      request++
+      scheduleRevision++
+      store.setState({ searchOpen: false, dialog: null, busy: false })
+    }
+  }
+}
+export type ReactSidebar = ReturnType<typeof createSidebar>

@@ -1,0 +1,70 @@
+//! 界面用的边界类型（工作区 git 与 worktree）由这里生成，见 `ftai_ext::check_typescript`。
+
+use ftai_ext::{TypeModule, check_typescript};
+use ftai_plugin_git::types::*;
+
+#[test]
+fn generated_typescript_is_current() {
+    check_typescript(
+        "ftai-plugin-git",
+        "packages/client/app/src/client/types/host/git.ts",
+        TypeModule::default()
+            .add::<BlockedFileStat>()
+            .add::<GitBranchCreateParams>()
+            .add::<GitCheckoutParams>()
+            .add::<GitCommitParams>()
+            .add::<GitComparisonDiffParams>()
+            .add::<GitComparisonEmptyReason>()
+            .add::<GitComparisonOptions>()
+            .add::<GitComparisonScope>()
+            .add::<GitComparisonStatusPage>()
+            .add::<GitComparisonStatusPageParams>()
+            .add::<GitDiff>()
+            .add::<GitDiffParams>()
+            .add::<GitDiffScope>()
+            .add::<GitDiscardParams>()
+            .add::<GitFileVersions>()
+            .add::<GitFileVersionsParams>()
+            .add::<GitPatchParams>()
+            .add::<GitPathParams>()
+            .add::<GitProbe>()
+            .add::<GitStatus>()
+            .add::<GitStatusPage>()
+            .add::<GitStatusPageParams>()
+            .add::<GitStatusScope>()
+            .add::<GitUnavailableReason>()
+            .add::<ManagedWorktree>()
+            .add::<WorktreeConversationCwdState>()
+            .add::<WorktreeConversationCwdStateParams>()
+            .add::<WorktreeCreateParams>()
+            .add::<WorktreeCreateResult>()
+            .add::<WorktreeCreateStage>()
+            .add::<WorktreeEligibility>()
+            .add::<WorktreeEnsureConversationCwdParams>()
+            .add::<WorktreeHandoffContext>()
+            .add::<WorktreeHandoffExecuteParams>()
+            .add::<WorktreeHandoffFailure>()
+            .add::<WorktreeHandoffFrame>()
+            .add::<WorktreeHandoffIssue>()
+            .add::<WorktreeHandoffIssueCode>()
+            .add::<WorktreeHandoffPreflight>()
+            .add::<WorktreeHandoffPreflightParams>()
+            .add::<WorktreeHandoffRecovery>()
+            .add::<WorktreeHandoffResult>()
+            .add::<WorktreeHandoffRollback>()
+            .add::<WorktreeHandoffStage>()
+            .add::<WorktreeHandoffTargets>()
+            .add::<WorktreeHandoffWorkspace>()
+            .add::<WorktreeRemoveParams>()
+            .add::<WorktreeRestoreParams>()
+            .add::<WorktreeRestoreResult>()
+            .add::<WorktreeRetryCopyParams>()
+            .add::<WorktreeSnapshot>()
+            .add::<WorktreeSnapshotParams>()
+            .add::<WorktreeSnapshotReason>()
+            .add::<WorktreeSnapshotState>()
+            .add::<WorktreeSnapshotStateParams>()
+            .add::<WorktreeState>()
+            .add::<WorktreeStateParams>(),
+    );
+}

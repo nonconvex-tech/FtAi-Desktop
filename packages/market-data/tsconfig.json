@@ -1,0 +1,5 @@
+{
+  // 浏览器端的库，与插件的界面一半同一套编译选项。本包直接导出源码，这里只做类型检查（build 脚本即检查）
+  "extends": "../plugin-sdk/tsconfig.client.json",
+  "include": ["src"]
+}

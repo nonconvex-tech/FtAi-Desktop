@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest'
+import { nextWatchlistSort, normalizeWatchlistSort, sortWatchlistItems } from '../src/client/lib/watchlist-sort.ts'
+import type { WatchlistItem } from '../src/client/services/watchlist-api.ts'
+
+const item = (symbol: string, change_rate: number | null, close: string | null = null): WatchlistItem =>
+  ({ symbol, change_rate, close, name: null, board: null, pinned: false })
+
+describe('watchlist sort', () => {
+  it('cycles desc → asc → original, restarting at desc on another column', () => {
+    const desc = nextWatchlistSort(null, 'close')
+    expect(desc).toEqual({ key: 'close', direction: 'desc' })
+    expect(nextWatchlistSort(desc, 'close')).toEqual({ key: 'close', direction: 'asc' })
+    expect(nextWatchlistSort({ key: 'close', direction: 'asc' }, 'close')).toBeNull()
+    expect(nextWatchlistSort({ key: 'close', direction: 'asc' }, 'change_rate')).toEqual({ key: 'change_rate', direction: 'desc' })
+  })
+
+  it('sorts numbers and numeric strings, keeps ties stable and missing values last', () => {
+    const items = [item('A', 1, '10'), item('B', null, null), item('C', 3, '9.5'), item('D', 1, '100'), item('E', -2, '')]
+    const symbols = (list: WatchlistItem[]) => list.map((entry) => entry.symbol)
+    expect(symbols(sortWatchlistItems(items, { key: 'change_rate', direction: 'desc' }))).toEqual(['C', 'A', 'D', 'E', 'B'])
+    expect(symbols(sortWatchlistItems(items, { key: 'change_rate', direction: 'asc' }))).toEqual(['E', 'A', 'D', 'C', 'B'])
+    expect(symbols(sortWatchlistItems(items, { key: 'close', direction: 'desc' }))).toEqual(['D', 'A', 'C', 'B', 'E'])
+    expect(symbols(sortWatchlistItems(items, null))).toEqual(['A', 'B', 'C', 'D', 'E'])
+    expect(symbols(items)).toEqual(['A', 'B', 'C', 'D', 'E'])
+  })
+
+  it('sorts complete codes and localized names while keeping missing names last', () => {
+    const items = [
+      { ...item('10.SH', 0), name: 'Beta' },
+      { ...item('2.SH', 0), name: 'alpha' },
+      { ...item('1.SH', 0), name: null },
+    ]
+    const symbols = (list: WatchlistItem[]) => list.map((entry) => entry.symbol)
+    expect(symbols(sortWatchlistItems(items, { key: 'symbol', direction: 'asc' }))).toEqual(['1.SH', '10.SH', '2.SH'])
+    expect(symbols(sortWatchlistItems(items, { key: 'name', direction: 'asc' }))).toEqual(['2.SH', '10.SH', '1.SH'])
+    expect(symbols(sortWatchlistItems(items, { key: 'name', direction: 'desc' }))).toEqual(['10.SH', '2.SH', '1.SH'])
+  })
+
+  it('uses the application locale for name ordering', () => {
+    const items = [
+      { ...item('A', 0), name: '阿尔法' },
+      { ...item('B', 0), name: 'Beta' },
+    ]
+    const symbols = (list: WatchlistItem[]) => list.map((entry) => entry.symbol)
+    expect(symbols(sortWatchlistItems(items, { key: 'name', direction: 'asc' }, 'zh-CN'))).toEqual(['A', 'B'])
+    expect(symbols(sortWatchlistItems(items, { key: 'name', direction: 'asc' }, 'en-US'))).toEqual(['B', 'A'])
+  })
+
+  it('drops malformed stored preferences', () => {
+    expect(normalizeWatchlistSort({ key: 'close', direction: 'asc' })).toEqual({ key: 'close', direction: 'asc' })
+    expect(normalizeWatchlistSort({ key: 'close', direction: 'up' })).toBeNull()
+    expect(normalizeWatchlistSort('close')).toBeNull()
+    expect(normalizeWatchlistSort(null)).toBeNull()
+  })
+})

@@ -1,0 +1,40 @@
+# 用户终端 `terminal`（docs/rust-host/plugin-map.md「系统能力与本机上下文」）：会话名下的交互式 shell、可重连的屏幕与无人值守的回收，
+# 照 0.12 的 `@ftai/plugin-terminal-controller`（派生自 `api-terminal-controller`）。
+[package]
+name = "ftai-plugin-terminal-controller"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# 起终端的目录取 Agent 核心记下的会话当前工作目录
+ftai-agent = { path = "../../crates/agent" }
+# 宿主没有客户端连着时结束终端
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+# 会话归档时结束它的终端（workspace/session-stop）
+ftai-plugin-workspace = { path = "../workspace" }
+ftai-remote = { path = "../../crates/remote" }
+futures.workspace = true
+# 伪终端：macOS 与 Linux 的 openpty，Windows 的 ConPTY
+portable-pty = "0.9"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+# 无头终端：按输出维护屏幕与回滚区，重连时给出完整屏幕（0.12 用 @xterm/headless）
+vt100 = "0.16"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+ftai-llm = { path = "../../crates/llm" }
+ftai-session = { path = "../../crates/session" }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tempfile = "3"
+# 暂停的时钟（回收计时的测试）
+tokio = { workspace = true, features = ["test-util"] }

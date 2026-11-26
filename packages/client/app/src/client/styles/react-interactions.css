@@ -1,0 +1,36 @@
+/* 四边负 inset 抵消内边距，卡片阴影不被裁切，也不额外撑开与输入框的距离。 */
+.react-agent-interactions.agent-interaction-overlay {
+  display: flex;
+  max-height: var(--agent-interaction-overlay-max-height);
+  min-width: 0;
+  flex-direction: column;
+  margin: calc(-1 * var(--agent-interaction-overlay-inset));
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: var(--agent-interaction-overlay-inset);
+}
+.react-agent-interactions .agent-interaction-manual-input:focus,
+.react-agent-interactions .agent-interaction-manual-input:focus-visible {
+  border-color: transparent;
+  outline: none;
+  box-shadow: none;
+}
+/* out-in 过渡：旧卡先淡出下移，结束后新卡再淡入。 */
+.react-agent-interactions .agent-interaction-switch {
+  animation: react-interaction-enter var(--agent-interaction-motion-duration) var(--agent-interaction-motion-ease);
+}
+.react-agent-interactions .agent-interaction-switch.is-leaving {
+  animation: react-interaction-leave var(--agent-interaction-motion-duration) var(--agent-interaction-motion-ease) forwards;
+}
+@keyframes react-interaction-enter {
+  from { opacity: 0; transform: translateY(0.375rem) scale(0.99); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes react-interaction-leave {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(0.375rem) scale(0.99); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .react-agent-interactions .agent-interaction-switch,
+  .react-agent-interactions .agent-interaction-switch.is-leaving { animation: none; }
+}

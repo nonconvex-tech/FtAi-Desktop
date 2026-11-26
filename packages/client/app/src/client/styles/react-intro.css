@@ -1,0 +1,157 @@
+/* 对齐 Codex 首页图标：前景色整体压到 30% 不透明度，悬停提到 40%。
+   透明度挂在按钮上而不是填充色上，三块接缝处才不会因半透明叠加而发深；
+   悬停变化即时切换，不加过渡（见 UI 规范「hover 变色不做过渡」）。 */
+.react-chat-intro .ftai-mark-magnet {
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  line-height: 0;
+  opacity: 0.3;
+  /* 盖子会跳出画布，留出溢出空间免得被按钮切掉 */
+  overflow: visible;
+  /* 三块靠绝对定位叠放，这里是它们的定位上下文 */
+  position: relative;
+}
+
+/* 三块严格叠放成一枚完整标记 */
+.react-chat-intro .part {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .react-chat-intro .ftai-mark-magnet:hover {
+    opacity: 0.4;
+  }
+}
+
+.react-chat-intro .part path {
+  fill: var(--foreground);
+}
+
+/* 盖子（顶部横条）是唯一真正离开原位的一块 */
+.react-chat-intro .part-1 {
+  transform-origin: 50% 50%;
+  /* 按住时缓慢下沉：行程长、末端拖得久，最后停在最低点不再动 */
+  transition: transform 700ms cubic-bezier(0.2, 0.6, 0.2, 1);
+}
+
+/* 按住：盖子一路沉到底并停住等松手。动画的 0% 与这个姿态一致，交接无跳变 */
+.react-chat-intro .is-pressed .part-1 {
+  transform: translateY(5%) scaleY(0.93);
+}
+
+.react-chat-intro .is-playing .part-1 {
+  animation: react-ftai-cap-jump var(--ftai-magnet-duration, 780ms) both;
+}
+
+/*
+ * 下面两块不位移也不抖，只在盖子腾空的时候轻轻涨一点。
+ * 两块共用同一个缩放支点，缩放量也一致，接缝才不会裂开。
+ */
+.react-chat-intro .part-2,
+.react-chat-intro .part-3 {
+  transform-origin: 50% 50%;
+}
+
+.react-chat-intro .is-playing .part-2,
+.react-chat-intro .is-playing .part-3 {
+  animation: react-ftai-base-expand var(--ftai-magnet-duration, 780ms) both;
+}
+
+/*
+ * 盖子：下蹲蓄力 → 弹起 → 空中轻微翻摆 → 被吸回加速下落 → 落地压扁回弹。
+ * 起跳前的下蹲和落地后的压扁是「跳」而不是「平移」的关键。
+ */
+@keyframes react-ftai-cap-jump {
+  0% {
+    transform: translateY(5%) scaleY(0.93);
+    animation-timing-function: cubic-bezier(0.16, 0.9, 0.28, 1);
+  }
+  27% {
+    transform: translateY(-34%) rotate(-5deg) scaleY(1.04);
+    animation-timing-function: ease-in-out;
+  }
+  43% {
+    transform: translateY(-29%) rotate(4deg) scaleY(1);
+  }
+  56% {
+    transform: translateY(-33%) rotate(-2deg);
+    /* 起步慢、末端猛——吸力随距离缩短而变强 */
+    animation-timing-function: cubic-bezier(0.72, 0, 0.88, 0.2);
+  }
+  76% {
+    transform: translateY(0) rotate(0deg) scaleY(1);
+    animation-timing-function: cubic-bezier(0.3, 1.4, 0.6, 1);
+  }
+  85% {
+    transform: translateY(5%) scaleY(0.9);
+  }
+  92% {
+    transform: translateY(-3%) scaleY(1.03);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg) scaleY(1);
+  }
+}
+
+@keyframes react-ftai-base-expand {
+  0% {
+    transform: scale(1);
+    animation-timing-function: cubic-bezier(0.16, 0.9, 0.28, 1);
+  }
+  27% {
+    transform: scale(1.045);
+    animation-timing-function: linear;
+  }
+  56% {
+    transform: scale(1.045);
+    animation-timing-function: cubic-bezier(0.72, 0, 0.88, 0.2);
+  }
+  76%,
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* 降低动态效果时保留可点击，但不做跳跃 */
+@media (prefers-reduced-motion: reduce) {
+  .react-chat-intro .is-playing .part {
+    animation: none;
+  }
+
+  .react-chat-intro .part-1 {
+    transition: none;
+  }
+
+  .react-chat-intro .is-pressed .part-1 {
+    transform: none;
+  }
+}
+
+.react-chat-intro {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+}
+.react-chat-intro .ftai-mark-magnet {
+  width: 3rem;
+  height: 3rem;
+  margin: 0.25rem;
+}
+/* 首页唯一展示字号，沿用 UI 规范，不扩散到一般标题。 */
+.react-chat-intro-title {
+  max-width: 100%;
+  text-align: center;
+  font-size: 1.75rem;
+  font-weight: 400;
+  line-height: 1.2;
+  white-space: pre-wrap;
+  color: var(--foreground);
+  user-select: none;
+}

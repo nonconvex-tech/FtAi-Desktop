@@ -1,0 +1,14 @@
+---
+source: crates/cli/src/tui/view.rs
+expression: terminal.backend()
+---
+"! The terminal is too small. Enlarge the window to at least 60×19                                   "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "

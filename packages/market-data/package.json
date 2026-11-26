@@ -1,0 +1,28 @@
+{
+  "name": "@ftai/market-data",
+  "description": "行情数据的浏览器端纯库：领域模型与行情接口的解析、加载，应用的行情卡片与自选插件共用。只给打包器与类型检查用，直接导出源码",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "decimal.js": "^10.6.0"
+  },
+  "devDependencies": {
+    "@ftai/plugin-market": "workspace:*",
+    "@ftai/plugin-sdk": "workspace:*",
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.10"
+  }
+}

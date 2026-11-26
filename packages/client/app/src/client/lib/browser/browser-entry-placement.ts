@@ -1,0 +1,119 @@
+/** 浏览器资源的纯几何计算，不持有任何框架状态。 */
+/** webview 容器的落点，单位是 CSS 像素。 */
+export interface BrowserEntryRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * - `visible`：正常展示给用户。
+ * - `parked`：移出视口保活。隐藏只能这么做——`display` 会拆掉 Guest，
+ *   `visibility` 管不住 Guest 这个独立合成层。
+ * - `armed`：为截图临时留在视口内，不透明度归零。内置整页截图撑大 webview 时同样是 armed，
+ *   尺寸取「整页尺寸与窗口两者中较小的」。
+ */
+export type BrowserEntryPlacement =
+  | { mode: "visible"; rect: BrowserEntryRect }
+  | { mode: "parked"; rect: BrowserEntryRect }
+  | { mode: "armed"; rect: BrowserEntryRect };
+
+export interface BrowserEntryPlacementInput {
+  /** 这个标签此刻该不该展示给用户。 */
+  visible: boolean;
+  /** 宿主内容区的几何；宿主量不出尺寸时为 null。 */
+  hostRect: BrowserEntryRect | null;
+  /** 这个标签是否正为截图临时留在视口内。 */
+  armedForCapture: boolean;
+  /** 视口尺寸，用来判断落点到底在不在屏幕内。 */
+  viewport: { width: number; height: number };
+  /** 主进程为整页截图请求把 webview 撑到的整页 CSS 尺寸；没在撑大时为 null 或不给。 */
+  captureSurface?: { width: number; height: number } | null;
+}
+
+/**
+ * armed 截图（以及为画中画取流）统一用的落点：窗口左上角，尺寸见 `hiddenEntrySize`。
+ *
+ * armed 一律用固定尺寸、不读 `hostRect`：`hostRect` 是所有会话共用的「当前前台面板」实时几何，armed 的标签往往不属于当前前台，
+ * 用它会让拖侧边栏（甚至在别的会话里拖）改变这个标签的截图尺寸。固定尺寸把截图画布和当前 UI 状态彻底解耦，尺寸稳定、可预测。
+ */
+export function armedFallbackRect(viewport: { width: number; height: number }): BrowserEntryRect {
+  return { left: 0, top: 0, ...hiddenEntrySize(viewport) };
+}
+
+export function browserEntryPlacement(input: BrowserEntryPlacementInput): BrowserEntryPlacement {
+  const { visible, hostRect, armedForCapture, viewport, captureSurface } = input;
+
+  // 内置整页截图参考 Codex 的做法临时撑大 webview。撑大不能超出宿主窗口——超出部分截出来是
+  // 平铺重复的错图——所以尺寸与窗口取小、从窗口左上角放起；容器透明，用户正看着这个标签也一样看不到撑大过程。
+  // 撑不到整页尺寸的部分不截，由主进程在结果里写明 truncated。
+  if (captureSurface) {
+    return {
+      mode: "armed",
+      rect: {
+        left: 0,
+        top: 0,
+        width: Math.min(captureSurface.width, viewport.width),
+        height: Math.min(captureSurface.height, viewport.height),
+      },
+    };
+  }
+
+  // 判据是落点与视口有没有交集，不是 visible 这个标志本身：进设置页时 AppShell 把对话
+  // 主内容整块移到 left:-200vw，尺寸一点没变，宿主因此仍量得出有效几何、仍判定为「可见」，
+  // 可落点已经在两屏之外了。只看标志会漏掉这一种。
+  if (visible && hostRect && (!armedForCapture || intersectsViewport(hostRect, viewport))) {
+    return { mode: "visible", rect: hostRect };
+  }
+
+  if (armedForCapture) {
+    // 一律用固定尺寸，不读 hostRect：hostRect 是所有会话共用的「当前前台面板」实时几何，
+    // 而 armed 的标签往往不属于当前前台（切走、切到别的会话）。用它会让「拖当前侧边栏」
+    // 甚至「在别的会话里拖」都改变这个标签的截图尺寸。固定尺寸把截图和当前 UI 彻底解耦。
+    return { mode: "armed", rect: armedFallbackRect(viewport) };
+  }
+
+  // 移出可视区保活。排版尺寸与 armed 相同：不在侧栏里显示的标签一律按同一个尺寸排版，
+  // 截图、取流、执行坐标动作时网页不会因为换了落点而重排，agent 看到的坐标系也一直是同一个。
+  return {
+    mode: "parked",
+    rect: { left: -2 * viewport.width, top: 0, ...hiddenEntrySize(viewport) },
+  };
+}
+
+/** 落点与视口有没有交集：Chromium 只为落在视口内的 Guest 合成画面，用户也只看得见这一部分。 */
+export function intersectsViewport(
+  rect: BrowserEntryRect,
+  viewport: { width: number; height: number },
+): boolean {
+  return rect.left < viewport.width
+    && rect.top < viewport.height
+    && rect.left + rect.width > 0
+    && rect.top + rect.height > 0;
+}
+
+/**
+ * 标签不在侧栏里显示时（移出视口、为截图、为画中画取流三种放法）网页排版用的尺寸：参考 Codex 内置浏览器的默认 1280×720。
+ * 在侧栏里显示时照旧按侧栏尺寸；整页截图撑大的规则不变。
+ */
+export const HIDDEN_ENTRY_SIZE = { width: 1280, height: 720 } as const;
+
+/**
+ * 不在侧栏里显示时的排版尺寸：1280×720；窗口放不下时取窗口里放得下的最大 16:9（等比缩小，宽高各自四舍五入，再各自不超过窗口）。
+ * 例：窗口 1000×700 → 1000×563；500×500 → 500×281。
+ */
+export function hiddenEntrySize(viewport: { width: number; height: number }): { width: number; height: number } {
+  const base = Number.isFinite(viewport.width)
+    && viewport.width > 0
+    && Number.isFinite(viewport.height)
+    && viewport.height > 0
+    ? viewport
+    : HIDDEN_ENTRY_SIZE;
+  // 只缩不放：大窗口里仍按 1280×720 排版。四舍五入可能比窗口多出半个像素，所以再各自夹一次。
+  const scale = Math.min(1, base.width / HIDDEN_ENTRY_SIZE.width, base.height / HIDDEN_ENTRY_SIZE.height);
+  return {
+    width: Math.max(1, Math.min(Math.round(HIDDEN_ENTRY_SIZE.width * scale), base.width)),
+    height: Math.max(1, Math.min(Math.round(HIDDEN_ENTRY_SIZE.height * scale), base.height)),
+  };
+}

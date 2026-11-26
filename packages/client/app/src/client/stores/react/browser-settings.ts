@@ -1,0 +1,440 @@
+import { createStore } from "zustand/vanilla";
+import type { PersistenceService } from "@/types/persistence";
+import type { browserGuestService } from "@/services/browser-guest.service";
+import type {
+  BrowserStorageService,
+  BrowserStorageDescriptor,
+} from "@/services/browser-storage.service";
+import type { BrowserStorageDataCategory } from "@shared/browser/browser-storage";
+import type { VisitListItem } from "@shared/browser/browser-visit";
+import type { BrowserExternalService } from "@/services/browser-external.service";
+import type { BrowserToolBridge } from "@/services/browser-tool-bridge.service";
+import type { browserLocalServicesService } from "@/services/browser-local-services.service";
+import type { windowChromeService } from "@/services/window-chrome.service";
+import type { openInSystemBrowser } from "@/services/external-link.service";
+import {
+  DEFAULT_BROWSER_SEARCH_ENGINE,
+  isBrowserSearchEngineId,
+  type BrowserSearchEngineId,
+} from "@shared/browser/browser-navigation";
+import {
+  parseBrowserDownloadEvent,
+  parseBrowserDownloadSnapshot,
+  type BrowserDownloadSnapshot,
+  type BrowserDownloadAction,
+} from "@shared/browser/browser-download";
+import type {
+  ExternalBrowserStatus,
+  ExternalBrowserErrorCode,
+} from "@shared/browser/external/protocol";
+import { logger } from "@/lib/logger";
+
+export interface BrowserSettingsServices {
+  persistence: PersistenceService;
+  guest: typeof browserGuestService;
+  storage: BrowserStorageService;
+  chrome: BrowserExternalService;
+  permissions: Pick<
+    BrowserToolBridge,
+    "listSitePermissions" | "revokeSitePermission"
+  >;
+  local: typeof browserLocalServicesService;
+  window: Pick<typeof windowChromeService, "onFocusChanged">;
+  openExternal: typeof openInSystemBrowser;
+  chromeEnabled: boolean;
+}
+/** 应用级偏好与下载只订阅一次；设置页和地址栏共用。所有 IO 通过入口注入的公开服务。 */
+export function createBrowserSettings(services: BrowserSettingsServices) {
+  const store = createStore(() => ({
+    engine: DEFAULT_BROWSER_SEARCH_ENGINE as BrowserSearchEngineId,
+    online: false,
+    loaded: false,
+    saving: false,
+    downloads: [] as BrowserDownloadSnapshot[],
+    unseen: false,
+    dialogs: 0,
+    localExpanded: false,
+  }));
+  let disposed = false,
+    ready: Promise<void> | undefined,
+    off: (() => void) | undefined,
+    writes = Promise.resolve();
+  const activeActions = new Set<string>();
+  function merge(download: BrowserDownloadSnapshot, event: boolean) {
+    if (disposed) return;
+    const state = store.getState(),
+      old = state.downloads.find(
+        (item) => item.downloadId === download.downloadId,
+      );
+    // 主进程同一毫秒内可以连续交回下载中和完成；实时事件按 IPC 顺序交付，等时戳也必须接收。
+    // 查询快照才使用 >=，免得较早发出的历史结果倒退实时状态。
+    if (
+      old &&
+      (event
+        ? old.updatedAtMs > download.updatedAtMs
+        : old.updatedAtMs >= download.updatedAtMs)
+    )
+      return;
+    const finished = (item: BrowserDownloadSnapshot) =>
+      ["completed", "cancelled", "failed"].includes(item.status);
+    store.setState({
+      downloads: [
+        download,
+        ...state.downloads.filter(
+          (item) => item.downloadId !== download.downloadId,
+        ),
+      ].sort((a, b) => b.createdAtMs - a.createdAtMs),
+      unseen:
+        state.unseen ||
+        (event &&
+          !state.dialogs &&
+          (!old || (!finished(old) && finished(download)))),
+    });
+  }
+  function connect() {
+    if (ready || disposed) return ready ?? Promise.resolve();
+    off = services.guest.onDownloadEvent((raw) => {
+      const event = parseBrowserDownloadEvent(raw);
+      if (event) merge(event.download, true);
+    });
+    ready = Promise.all([
+      services.persistence
+        .get<unknown>("browser:search-engine", DEFAULT_BROWSER_SEARCH_ENGINE)
+        .then((value) => {
+          if (!disposed)
+            store.setState({
+              engine: isBrowserSearchEngineId(value)
+                ? value
+                : DEFAULT_BROWSER_SEARCH_ENGINE,
+            });
+        }),
+      services.persistence
+        .get<unknown>("browser:online-suggestions", false)
+        .then((value) => {
+          if (!disposed) store.setState({ online: value === true });
+        }),
+      services.guest
+        .getDownloadHistory()
+        .then((value) => {
+          if (Array.isArray(value))
+            for (const raw of value) {
+              const item = parseBrowserDownloadSnapshot(raw);
+              if (item) merge(item, false);
+            }
+        })
+        .catch((error) =>
+          logger.warn(
+            "[react:browser-settings] download history failed",
+            error,
+          ),
+        ),
+    ])
+      .then(() => {
+        if (!disposed) store.setState({ loaded: true });
+      })
+      .catch((error) => {
+        logger.warn("[react:browser-settings] preferences unavailable", error);
+        if (!disposed) store.setState({ loaded: true });
+      });
+    return ready;
+  }
+  function save(key: string, value: unknown) {
+    const task = writes
+      .catch(() => {})
+      .then(async () => {
+        await connect();
+        if (disposed) return;
+        store.setState({ saving: true });
+        try {
+          await services.persistence.set(key, value);
+          if (disposed) return;
+          if (key === "browser:search-engine")
+            store.setState({ engine: value as BrowserSearchEngineId });
+          else {
+            store.setState({ online: value === true });
+            if (!value) await services.guest.clearSuggestions().catch(() => {});
+          }
+        } finally {
+          if (!disposed) store.setState({ saving: false });
+        }
+      });
+    writes = task;
+    return task;
+  }
+  return {
+    store,
+    services,
+    expandLocal(value: boolean) {
+      if (!disposed) store.setState({ localExpanded: value });
+    },
+    connect,
+    setEngine(value: unknown) {
+      return isBrowserSearchEngineId(value)
+        ? save("browser:search-engine", value)
+        : Promise.resolve();
+    },
+    setOnline(value: boolean) {
+      return save("browser:online-suggestions", value === true);
+    },
+    dialog(open: boolean) {
+      if (!disposed)
+        store.setState((s) => ({
+          dialogs: Math.max(0, s.dialogs + (open ? 1 : -1)),
+          ...(open ? { unseen: false } : {}),
+        }));
+    },
+    async downloadAction(downloadId: string, action: BrowserDownloadAction) {
+      if (disposed || activeActions.has(downloadId)) return false;
+      activeActions.add(downloadId);
+      try {
+        const accepted = await services.guest.performDownloadAction({
+          downloadId,
+          action,
+        });
+        if (!disposed && accepted && action === "dismiss")
+          store.setState((s) => ({
+            downloads: s.downloads.filter(
+              (item) => item.downloadId !== downloadId,
+            ),
+          }));
+        return accepted === true;
+      } catch {
+        return false;
+      } finally {
+        activeActions.delete(downloadId);
+      }
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      off?.();
+      store.setState({ downloads: [], unseen: false, dialogs: 0 });
+    },
+  };
+}
+export type ReactBrowserSettings = ReturnType<typeof createBrowserSettings>;
+
+/** Chrome 设置的订阅只在页面存活期间建立，推送优先于任何先前发出的扫描。 */
+export function createChromeSettings(
+  services: Pick<BrowserSettingsServices, "chrome" | "window">,
+) {
+  const store = createStore(() => ({
+    status: { state: "disconnected" } as ExternalBrowserStatus,
+    ready: false,
+    opening: false,
+    retrying: false,
+    error: null as ExternalBrowserErrorCode | null,
+  }));
+  let disposed = false,
+    revision = 0,
+    query = 0,
+    off: (() => void) | undefined,
+    focus: (() => void) | undefined;
+  const code = (value: string): ExternalBrowserErrorCode =>
+    [
+      "chrome_open_failed",
+      "invalid_params",
+      "protocol_version_mismatch",
+      "host_binary_missing",
+      "host_install_failed",
+      "unsupported_platform",
+    ].includes(value)
+      ? (value as ExternalBrowserErrorCode)
+      : "browser_disconnected";
+  function apply(status: ExternalBrowserStatus) {
+    if (disposed) return;
+    revision++;
+    const previous = store.getState();
+    const sameConnection =
+      previous.status.state === "connected" &&
+      status.state === "connected" &&
+      previous.status.browser.instanceId === status.browser.instanceId;
+    store.setState({
+      status,
+      ready: true,
+      error: sameConnection ? previous.error : null,
+    });
+  }
+  async function reload() {
+    const token = ++query,
+      start = revision;
+    try {
+      const result = await services.chrome.status();
+      if (disposed || token !== query || start !== revision) return;
+      if (result.ok) apply(result.data);
+      else store.setState({ error: code(result.error.code) });
+    } catch {
+      if (!disposed && token === query && start === revision)
+        store.setState({ error: "browser_disconnected" });
+    }
+  }
+  return {
+    store,
+    reload,
+    async start() {
+      try {
+        const release = await services.chrome.subscribe(apply);
+        if (disposed) {
+          release();
+          return;
+        }
+        off = release;
+        focus = services.window.onFocusChanged((focused) => {
+          if (focused) void reload();
+        });
+        await reload();
+      } catch {
+        if (!disposed) store.setState({ error: "browser_disconnected" });
+      }
+    },
+    async open(action: "extensions" | "detail" | "store") {
+      if (disposed || store.getState().opening) return;
+      store.setState({ opening: true, error: null });
+      try {
+        const result = await (action === "store"
+          ? services.chrome.openWebStore()
+          : action === "detail"
+            ? services.chrome.openExtensionSettings()
+            : services.chrome.openExtensionsPage());
+        if (!disposed && !result.ok)
+          store.setState({ error: code(result.error.code) });
+      } catch {
+        if (!disposed) store.setState({ error: "chrome_open_failed" });
+      } finally {
+        if (!disposed) store.setState({ opening: false });
+      }
+    },
+    async retry() {
+      if (
+        disposed ||
+        store.getState().retrying ||
+        store.getState().status.nativeHost?.state !== "failed"
+      )
+        return;
+      store.setState({ retrying: true, error: null });
+      try {
+        const result = await services.chrome.ensureHost();
+        if (disposed) return;
+        if (!result.ok) store.setState({ error: code(result.error.code) });
+        else await reload();
+      } catch {
+        if (!disposed) store.setState({ error: "host_install_failed" });
+      } finally {
+        if (!disposed) store.setState({ retrying: false });
+      }
+    },
+    dispose() {
+      disposed = true;
+      query++;
+      off?.();
+      focus?.();
+    },
+  };
+}
+
+/** 每次设置子页建立独立读取器；修订号隔离搜索、移除后的刷新以及离页后的迟到数据。 */
+export function createBrowserData(services: BrowserSettingsServices) {
+  type Sites = Awaited<
+    ReturnType<BrowserSettingsServices["permissions"]["listSitePermissions"]>
+  >;
+  const store = createStore(() => ({
+    descriptor: null as BrowserStorageDescriptor | null,
+    loading: false,
+    failed: false,
+    busy: false,
+    error: "" as string,
+    notice: "",
+    visits: [] as VisitListItem[],
+    sites: [] as Sites,
+  }));
+  let disposed = false,
+    revision = 0;
+  async function load(kind: "storage" | "history" | "permissions", query = "") {
+    const token = ++revision;
+    store.setState({ loading: true, failed: false, error: "" });
+    try {
+      const result =
+        kind === "storage"
+          ? await services.storage.getOrCreateDefault()
+          : kind === "history"
+            ? await services.guest.listVisits(query)
+            : await services.permissions.listSitePermissions();
+      if (disposed || token !== revision) return;
+      if (kind === "storage")
+        store.setState({ descriptor: result as BrowserStorageDescriptor });
+      else if (kind === "history")
+        store.setState({ visits: result as VisitListItem[] });
+      else store.setState({ sites: result as Sites });
+    } catch {
+      if (!disposed && token === revision)
+        store.setState({
+          failed: true,
+          error: "settings.browserData.errors.unavailable",
+        });
+    } finally {
+      if (!disposed && token === revision) store.setState({ loading: false });
+    }
+  }
+  async function mutate(
+    run: () => Promise<unknown>,
+    failure: string,
+    after?: () => Promise<void>,
+  ) {
+    if (disposed || store.getState().busy) return false;
+    store.setState({ busy: true, error: "", notice: "" });
+    revision++;
+    try {
+      await run();
+      if (disposed) return false;
+      await after?.();
+      return true;
+    } catch {
+      if (!disposed) store.setState({ error: failure });
+      return false;
+    } finally {
+      if (!disposed) store.setState({ busy: false });
+    }
+  }
+  return {
+    store,
+    load,
+    clear(categories: BrowserStorageDataCategory[]) {
+      const descriptor = store.getState().descriptor;
+      if (!descriptor || !categories.length) return Promise.resolve(false);
+      return mutate(async () => {
+        await services.storage.clearDefault({
+          browserStorageId: descriptor.browserStorageId,
+          dataCategories: [...categories],
+          timeRange: "all_time",
+        });
+        if (!disposed)
+          store.setState({ notice: "settings.browserData.cleared" });
+      }, "settings.browserData.errors.clearFailed");
+    },
+    removeVisits(urls: string[], query = "") {
+      return mutate(
+        () => services.guest.removeVisits({ urls }),
+        "settings.browserData.history.removeFailed",
+        () => load("history", query),
+      );
+    },
+    clearVisits() {
+      return mutate(
+        () => services.guest.clearVisits(),
+        "settings.browserData.history.removeFailed",
+        () => load("history"),
+      );
+    },
+    revoke(origin: string) {
+      return mutate(
+        () => services.permissions.revokeSitePermission(origin),
+        "settings.browserData.sitePermissions.removeFailed",
+        () => load("permissions"),
+      );
+    },
+    dispose() {
+      disposed = true;
+      revision++;
+    },
+  };
+}

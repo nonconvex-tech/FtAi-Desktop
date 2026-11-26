@@ -1,0 +1,1287 @@
+//! 用户安装的 TS 插件：插件目录（`FTAI_HOST_HOME/plugins/`，安装与门禁见 `ftai-plugin-packages`）接进插件进程。
+//!
+//! - 宿主启动时按插件目录再核对一遍，核对通过的与随应用分发的插件一起交给插件进程，没通过的记为加载失败；
+//! - 插件页经宿主协议的 `tsPlugins.*` 列出、安装（含升级）、卸载、停用与启用插件。装卸之后按插件目录重新得出插件清单，
+//!   换一个插件进程；停用与启用在同一个进程里生效。
+//! - 停用状态记在插件目录的 `disabled.json`（插件名的列表），随应用分发的插件也记在这里，重启后保持。还没有这个文件时
+//!   （第一次运行 0.13），随应用分发的插件沿用 0.12 在「功能」页的开关：0.12 由插件管理写在 profile 补丁里它那一行上。
+//!   宿主在组合核心插件之前就读（[`disabled_rows`]），停用的行绑的核心插件一开始就不启用。
+//! - 开关一个插件（[`TsPlugins::set_enabled`]，宿主协议的 `tsPlugins.setEnabled` 与导入器共用）：记进 `disabled.json`、连同
+//!   绑在这一行上的核心插件当场生效。必达通道不能关。
+//! - 插件的界面一半随插件清单进出界面插件的启动图（[`crate::client`]）：停用、卸载即去掉，启用、安装即加上，升级后换代。
+//! - 卸载（`tsPlugins.uninstall { name, removeData? }`）先在插件进程里停用它、等它收尾（[`TsPlugins::disable`]），再删包、
+//!   换插件进程，最后删掉它的缓存目录；`removeData` 为真时连数据目录一起（[`crate::storage`]）。插件同时装在某个 profile 里时
+//!   两个目录都不动：目录按包名共用。
+
+use std::collections::HashSet;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use ftai_atomic_write::{WriteOptions, write_file_atomic};
+use ftai_framework::Context;
+use ftai_plugin_packages::{InstallError, Installer, Pnpm, Rechecked};
+use ftai_remote::{Remote, RemoteError};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::credentials::CredentialAccess;
+use crate::profiles::Profiles;
+use crate::storage::{Owners, PluginFiles};
+use crate::switches::Switches;
+use crate::{LoadFailure, PluginUi, TsPlugin, TsPlugins};
+
+/// [`TsPlugins::set_enabled`] 的失败。
+#[derive(Debug)]
+pub enum SetEnabledError {
+    /// 插件不在插件清单里（没装，或随应用分发的没解析出来）。
+    UnknownPlugin(String),
+    /// 必达通道（更新、公告）不允许关闭。
+    AlwaysOn(String),
+    /// 宿主没给插件目录（配置里没有 `packages`），开关记不下来。
+    Unmanaged,
+    /// 写 `disabled.json` 失败，开关没有生效。
+    Save(anyhow::Error),
+}
+
+impl std::fmt::Display for SetEnabledError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SetEnabledError::UnknownPlugin(name) => write!(f, "plugin {name} is not loaded"),
+            SetEnabledError::AlwaysOn(name) => write!(f, "plugin {name} cannot be turned off"),
+            SetEnabledError::Unmanaged => f.write_str("the host has no plugin directory"),
+            SetEnabledError::Save(error) => write!(f, "saving the plugin toggle failed: {error:#}"),
+        }
+    }
+}
+
+impl std::error::Error for SetEnabledError {}
+
+impl From<SetEnabledError> for RemoteError {
+    fn from(error: SetEnabledError) -> RemoteError {
+        match error {
+            SetEnabledError::UnknownPlugin(_) => {
+                RemoteError::new("unknown_plugin", error.to_string())
+            }
+            SetEnabledError::AlwaysOn(_) => RemoteError::new("always_on", error.to_string()),
+            _ => RemoteError::internal(error),
+        }
+    }
+}
+
+impl TsPlugins {
+    /// 这次开关能不能做：查插件目录与插件清单，不改任何东西。
+    pub(crate) fn check_switch(
+        &self,
+        name: &str,
+        enabled: bool,
+    ) -> Result<TsPlugin, SetEnabledError> {
+        if self.packages.is_none() {
+            return Err(SetEnabledError::Unmanaged);
+        }
+        let plugin = self
+            .plugins()
+            .into_iter()
+            .find(|plugin| plugin.name == name)
+            .ok_or_else(|| SetEnabledError::UnknownPlugin(name.to_owned()))?;
+        if plugin.always_on && !enabled {
+            return Err(SetEnabledError::AlwaysOn(name.to_owned()));
+        }
+        Ok(plugin)
+    }
+
+    /// 用户打开或关上一行：记进 `disabled.json`（重启后保持），当场生效（[`TsPlugins::reconcile`]）。常驻的一方功能只停工作
+    /// 部分，其余插件两半连同绑定的核心插件一起停用。启用时加载失败不算失败：插件保持启用，失败显示在插件页。与装卸互斥。
+    /// 远程停用着的行（[`crate::availability`]）只记下用户的选择，远程恢复时照它生效。
+    pub async fn set_enabled(&self, name: &str, enabled: bool) -> Result<(), SetEnabledError> {
+        let packages = self.packages.as_ref().ok_or(SetEnabledError::Unmanaged)?;
+        let _busy = packages.busy.lock().await;
+        // 排队期间清单可能换了，拿到锁之后再查
+        self.check_switch(name, enabled)?;
+        packages
+            .save_disabled(name, !enabled)
+            .map_err(SetEnabledError::Save)?;
+        self.reconcile(packages).await;
+        Ok(())
+    }
+
+    /// 让每一行照用户的开关（`disabled.json`）与远程可用性生效：变了的行当场换过去（[`TsPlugins::transition`]）。调用方持有
+    /// `busy`。用户的开关、远程可用性与别处改的开关（命令行、插件自己的入口，[`crate::switches`]）都经这里，只有这一条路。
+    pub(crate) async fn reconcile(&self, packages: &Packages) {
+        let user_disabled = packages.disabled();
+        let unavailable = self.remotely_unavailable();
+        for plugin in self.plugins() {
+            if plugin.always_on {
+                continue;
+            }
+            let withdrawn = plugin.gated && unavailable.contains(&plugin.name);
+            let disabled = withdrawn || user_disabled.contains(&plugin.name);
+            if (disabled, withdrawn) != (plugin.disabled, plugin.withdrawn) {
+                tracing::info!(plugin = %plugin.name, disabled, withdrawn, "plugin row changed");
+                self.transition(&plugin, disabled, withdrawn).await;
+            }
+        }
+    }
+
+    /// 把一行换到给定的状态，不记开关。界面一半与绑定的核心插件跟这一行在不在（[`TsPlugin::present`]），宿主一半跟 `disabled`。
+    ///
+    /// 顺序：撤下时先把界面一半移出启动图（启动壳收到后异步撤下它，宿主不等），再停插件进程里的宿主一半，最后按组合的逆序停
+    /// 核心插件；出现时倒过来，核心插件就绪之后宿主一半才加载，界面一半最后出现，第一次调用就找得到方法。常驻行用户关上、
+    /// 打开时只有宿主一半动。
+    pub(crate) async fn transition(&self, plugin: &TsPlugin, disabled: bool, withdrawn: bool) {
+        let name = plugin.name.as_str();
+        let next = TsPlugin {
+            disabled,
+            withdrawn,
+            ..plugin.clone()
+        };
+        let leaving = plugin.present() && !next.present();
+        let arriving = !plugin.present() && next.present();
+        if arriving {
+            self.set_core(&plugin.core, true).await;
+        }
+        self.set_row_state(name, disabled, withdrawn);
+        if leaving {
+            self.publish_client();
+        }
+        if !plugin.disabled && disabled {
+            self.stop_host(name).await;
+        }
+        if leaving {
+            self.set_core(&plugin.core, false).await;
+        }
+        if plugin.disabled
+            && !disabled
+            && let Err(error) = self.start_host(name).await
+        {
+            tracing::warn!(plugin = name, "ts plugin failed to load: {error:#}");
+        }
+        if !leaving {
+            self.publish_client();
+        }
+    }
+
+    /// 启停绑定的核心插件：启用按组合顺序、等各自 apply 结束（失败的显示在插件页，见 [`TsPlugins::failures`]），停用按逆序。
+    async fn set_core(&self, names: &[String], enabled: bool) {
+        let Some(core) = &self.core else { return };
+        let ordered: Vec<&String> = if enabled {
+            names.iter().collect()
+        } else {
+            names.iter().rev().collect()
+        };
+        for name in ordered {
+            // 组合名由宿主的清单给出，启动时已核对在组合里；这里失败只可能是宿主正在退出
+            if let Err(error) = core.set_enabled(name, enabled) {
+                tracing::warn!(plugin = %name, "core plugin was not switched: {error:#}");
+                continue;
+            }
+            if enabled && let Err(error) = core.settled(name).await {
+                tracing::warn!(plugin = %name, "core plugin did not settle: {error:#}");
+            }
+        }
+    }
+}
+
+/// 插件目录里停用的行（插件名），宿主在组合核心插件之前读：停用的行绑的核心插件不启用。还没有 `disabled.json` 时先采纳
+/// 0.12 的开关（`legacy_rows` 是插件名与 0.12 组合包里的行 id，`profile_home` 是 profile 补丁所在的数据目录），与插件目录
+/// 第一次运行时的做法是同一个。`late_rows` 是 `disabled.json` 可能已经写下之后才进清单的行（0.12 的行 id），各补采纳一次。
+pub fn disabled_rows(
+    dir: &std::path::Path,
+    profile_home: Option<&std::path::Path>,
+    legacy_rows: &[(String, String)],
+    late_rows: &[&str],
+) -> HashSet<String> {
+    disabled_rows_with_defaults(dir, profile_home, legacy_rows, late_rows, &[], &[])
+}
+
+/// 同 [`disabled_rows`]，另外采纳「出厂默认停用」的行（`default_disabled` 是插件名）。宿主组合核心插件之前用它，
+/// 默认停用的行绑的核心插件一开始就不启用。`kept_on` 是其中这台机器上已经在用的行：只记下已采纳，不停用
+/// （见 [`adopt_default_disabled`]）。
+pub fn disabled_rows_with_defaults(
+    dir: &std::path::Path,
+    profile_home: Option<&std::path::Path>,
+    legacy_rows: &[(String, String)],
+    late_rows: &[&str],
+    default_disabled: &[String],
+    kept_on: &[String],
+) -> HashSet<String> {
+    let file = dir.join(DISABLED_FILE);
+    if let Some(home) = profile_home {
+        adopt_legacy_toggles(&file, home, legacy_rows);
+        adopt_late_legacy_toggles(&file, &dir.join(ADOPTED_FILE), home, legacy_rows, late_rows);
+    }
+    adopt_default_disabled(&file, &dir.join(ADOPTED_FILE), default_disabled, kept_on);
+    read_disabled(&file)
+}
+
+/// 把「出厂默认停用」写进 `disabled.json`，每个插件只采纳一次，记在 marker 里（`default:<插件名>`）。
+///
+/// 默认停用是出厂状态，不是用户的开关：不写进文件的话，`disabled.json` 一存在就会被它抹掉（见 [`Packages::current`]）。
+/// 采纳之后它就是普通的一条停用记录——用户在「功能」页打开它时这条被删掉，之后不再被重新写回。
+///
+/// `kept_on`：本来默认开着、这一版才改成默认停用的行，这台机器上升级前已经在用的（由宿主按插件自己的数据判断）。它们同样
+/// 记下已采纳、以后不再采纳，但不写进停用记录：升级不该把正在用的功能关掉。
+fn adopt_default_disabled(
+    file: &std::path::Path,
+    marker: &std::path::Path,
+    default_disabled: &[String],
+    kept_on: &[String],
+) {
+    if default_disabled.is_empty() {
+        return;
+    }
+    let mut adopted = read_disabled(marker);
+    let pending: Vec<&String> = default_disabled
+        .iter()
+        .filter(|name| !adopted.contains(&default_marker(name)))
+        .collect();
+    if pending.is_empty() {
+        return;
+    }
+    let mut disabled = read_disabled(file);
+    for name in pending {
+        if !kept_on.contains(name) {
+            disabled.insert(name.clone());
+        }
+        adopted.insert(default_marker(name));
+    }
+    if let Err(error) = write_disabled(file, disabled.into_iter().collect())
+        .and_then(|()| write_disabled(marker, adopted.into_iter().collect()))
+    {
+        tracing::warn!("saving the default-disabled plugins failed: {error:#}");
+    }
+}
+
+fn default_marker(name: &str) -> String {
+    format!("default:{name}")
+}
+
+/// 插件目录还没有 `disabled.json` 时，把 0.12 profile 补丁里关掉的行记进去。补丁读不懂时不记、下次启动再试；读懂了就写下
+/// 文件（哪怕是空的），之后只认它，用户在 0.13 里的开关不被补丁盖掉。
+fn adopt_legacy_toggles(
+    file: &std::path::Path,
+    home: &std::path::Path,
+    legacy_rows: &[(String, String)],
+) {
+    if file.exists() {
+        return;
+    }
+    let patch = ftai_profile::ProfilePatch::new(home);
+    let mut disabled = Vec::new();
+    for (name, row) in legacy_rows {
+        match patch.disabled(row) {
+            Ok(Some(true)) => disabled.push(name.clone()),
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!("reading the 0.12 feature toggles failed: {error:#}");
+                return;
+            }
+        }
+    }
+    if let Err(error) = write_disabled(file, disabled) {
+        tracing::warn!("saving the 0.12 feature toggles failed: {error:#}");
+    }
+}
+
+/// 补采纳后来才进清单的行：升过没有这一行的版本的用户已经有 `disabled.json`，第一次的采纳不会再读补丁，他们在 0.12 里关掉的
+/// 功能升级后不该被打开。每行只采纳一次，记在 `marker` 里，之后只认 `disabled.json`，用户在「功能」页重新打开的不被补丁盖掉。
+/// 补丁读不懂时不记，下次启动再试。
+fn adopt_late_legacy_toggles(
+    file: &std::path::Path,
+    marker: &std::path::Path,
+    home: &std::path::Path,
+    legacy_rows: &[(String, String)],
+    late_rows: &[&str],
+) {
+    let mut adopted = read_disabled(marker);
+    let pending: Vec<&(String, String)> = legacy_rows
+        .iter()
+        .filter(|(_, row)| late_rows.contains(&row.as_str()) && !adopted.contains(row))
+        .collect();
+    if pending.is_empty() {
+        return;
+    }
+    let patch = ftai_profile::ProfilePatch::new(home);
+    let mut disabled = read_disabled(file);
+    for (name, row) in pending {
+        match patch.disabled(row) {
+            Ok(Some(true)) => {
+                disabled.insert(name.clone());
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!("reading the 0.12 feature toggles failed: {error:#}");
+                return;
+            }
+        }
+        adopted.insert(row.clone());
+    }
+    if let Err(error) = write_disabled(file, disabled.into_iter().collect())
+        .and_then(|()| write_disabled(marker, adopted.into_iter().collect()))
+    {
+        tracing::warn!("saving the 0.12 feature toggles failed: {error:#}");
+    }
+}
+
+/// 停用的插件名。文件不在或读不懂时都当作没有停用的（停用不是安全边界）。
+pub(crate) fn read_disabled(file: &std::path::Path) -> HashSet<String> {
+    std::fs::read(file)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<String>>(&bytes).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .collect()
+}
+
+pub(crate) fn write_disabled(file: &std::path::Path, mut names: Vec<String>) -> anyhow::Result<()> {
+    names.sort();
+    let text = serde_json::to_vec_pretty(&names)?;
+    write_file_atomic(
+        file,
+        &text,
+        WriteOptions {
+            mode: 0o644,
+            dir_mode: None,
+        },
+    )?;
+    Ok(())
+}
+
+pub(crate) const DISABLED_FILE: &str = "disabled.json";
+/// 已经补采纳过 0.12 开关的行（[`adopt_late_legacy_toggles`]）。
+const ADOPTED_FILE: &str = "legacy-toggles-adopted.json";
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PackagesConfig {
+    /// 插件目录。
+    pub dir: PathBuf,
+    /// 插件运行时里的 pnpm 入口脚本（`pnpm/bin/pnpm.mjs`）。
+    pub pnpm: PathBuf,
+    /// 插件运行时里 node 垫片所在的目录。
+    pub shims: PathBuf,
+    /// 开发用的 npm 源（http(s) 地址，`FTAI_PLUGIN_REGISTRY`）：给了时以它为准；不给时用设置页选的下载源
+    /// （[`crate::registry`]）。
+    #[serde(default)]
+    pub registry: Option<String>,
+    /// 服务端白名单地址；不给时不核对白名单。
+    #[serde(default)]
+    pub allowlist_url: Option<String>,
+    /// 宿主数据目录（`FTAI_HOST_HOME`）：插件目录还没有 `disabled.json` 时，从这里的 profile 补丁读 0.12 的开关；不给时不读。
+    #[serde(default)]
+    pub profile_home: Option<PathBuf>,
+    /// 宿主组合里应用自己的行（包名）：已装插件的界面一半只能引用这些行，引用别的行的不装、不加载
+    /// （`plugin_client_unavailable`）。由组合写明、必须给出，不从随应用分发的插件里推断。
+    pub app_rows: Vec<String>,
+}
+
+/// 按配置管理插件目录的安装器，用随应用分发的 pnpm，从 `registry` 安装。
+fn installer(node: &str, config: &PackagesConfig, registry: &str) -> anyhow::Result<Installer> {
+    let pnpm = Pnpm {
+        node: PathBuf::from(node),
+        entry: config.pnpm.clone(),
+        shims: config.shims.clone(),
+    };
+    Installer::new(
+        config.dir.clone(),
+        pnpm,
+        registry,
+        config.allowlist_url.clone(),
+        config.app_rows.clone(),
+    )
+}
+
+pub(crate) struct Packages {
+    pub(crate) installer: Installer,
+    /// 随应用分发的插件，与其中解析不出来的。
+    bundled: Vec<TsPlugin>,
+    unresolved: Vec<LoadFailure>,
+    /// 一方插件的名字（随应用分发的，含解析不出来的）：插件目录里同名的包拿得到一方身份，不装、不加载。
+    reserved: HashSet<String>,
+    /// 同一时间只做一项管理操作：两次装卸各自换插件进程会互相打断。
+    pub(crate) busy: tokio::sync::Mutex<()>,
+    /// 开发用的源（[`PackagesConfig::registry`]）：给了时设置页的下载源只记下、不生效。
+    registry_override: Option<String>,
+    /// 宿主提供的开关（[`Switches`]）：用户插件目录的 `disabled.json` 只经它读写，核心插件与别处改的开关才看得到；
+    /// profile 的插件目录与测试没有，直接读写文件。
+    switches: Option<Arc<Switches>>,
+}
+
+impl Packages {
+    pub(crate) fn new(
+        node: &str,
+        config: &PackagesConfig,
+        bundled: Vec<TsPlugin>,
+        unresolved: Vec<LoadFailure>,
+        legacy_rows: &[(String, String)],
+        default_disabled: &[String],
+    ) -> anyhow::Result<Packages> {
+        let registry = crate::registry::effective(config.registry.as_deref(), &config.dir);
+        let installer = installer(node, config, &registry)?;
+        let reserved = bundled
+            .iter()
+            .map(|plugin| plugin.name.clone())
+            .chain(unresolved.iter().map(|failure| failure.name.clone()))
+            .collect();
+        let packages = Packages {
+            installer,
+            bundled,
+            unresolved,
+            reserved,
+            busy: tokio::sync::Mutex::new(()),
+            registry_override: config.registry.clone(),
+            switches: None,
+        };
+        if let Some(home) = &config.profile_home {
+            adopt_legacy_toggles(&packages.disabled_file(), home, legacy_rows);
+        }
+        // 出厂默认停用不看 `profile_home`：有没有 0.12 的数据都要记下来，否则 `current()` 会用
+        // `disabled.json` 的覆盖逻辑把它抹掉。
+        adopt_default_disabled(
+            &packages.disabled_file(),
+            &packages.installer.dir().join(ADOPTED_FILE),
+            default_disabled,
+            // 宿主组合核心插件时（`disabled_rows_with_defaults`）已经按已在用的行采纳过，这里只补那时还没有的行
+            &[],
+        );
+        Ok(packages)
+    }
+
+    /// 一个 profile 的插件目录（[`crate::profiles`]）：没有随应用分发的插件，也没有 0.12 的开关可采纳；直接安装的插件
+    /// 可以是本地包文件。`reserved` 是一方插件的名字，同名的同样不装、不加载。`registry` 是用户插件目录实际用的源。
+    pub(crate) fn profile(
+        node: &str,
+        config: &PackagesConfig,
+        reserved: HashSet<String>,
+        registry: &str,
+    ) -> anyhow::Result<Packages> {
+        let installer = installer(node, config, registry)?.allow_local_tarballs();
+        Ok(Packages {
+            installer,
+            bundled: Vec::new(),
+            unresolved: Vec::new(),
+            reserved,
+            busy: tokio::sync::Mutex::new(()),
+            registry_override: config.registry.clone(),
+            switches: None,
+        })
+    }
+
+    /// 设置页选的下载源。
+    pub(crate) fn registry_choice(&self) -> crate::registry::PluginRegistry {
+        crate::registry::read(self.dir())
+    }
+
+    /// 现在用的下载源地址：开发用的源优先，否则是设置页选的（同安装器）。
+    pub(crate) fn registry_url(&self) -> String {
+        crate::registry::effective(self.registry_override.as_deref(), self.dir())
+    }
+
+    /// 换下载源：记进插件目录，之后的安装就用它；开发用的源给了时只记下、不生效。等进行中的装卸结束再换。
+    pub(crate) async fn set_registry(
+        &self,
+        choice: crate::registry::PluginRegistry,
+    ) -> anyhow::Result<()> {
+        let _busy = self.busy.lock().await;
+        crate::registry::write(self.dir(), choice)?;
+        if self.registry_override.is_none() {
+            self.installer.set_registry(choice.url()).await?;
+        }
+        Ok(())
+    }
+
+    /// 插件目录。
+    pub(crate) fn dir(&self) -> &std::path::Path {
+        self.installer.dir()
+    }
+
+    fn disabled_file(&self) -> PathBuf {
+        self.installer.dir().join(DISABLED_FILE)
+    }
+
+    /// 交给宿主的开关读写 `disabled.json`（同一个插件目录时）。
+    pub(crate) fn with_switches(mut self, switches: Option<Arc<Switches>>) -> Packages {
+        self.switches = switches.filter(|switches| switches.dir() == self.dir());
+        self
+    }
+
+    pub(crate) fn switches(&self) -> Option<&Arc<Switches>> {
+        self.switches.as_ref()
+    }
+
+    pub(crate) fn disabled(&self) -> HashSet<String> {
+        match &self.switches {
+            Some(switches) => switches.disabled(),
+            None => read_disabled(&self.disabled_file()),
+        }
+    }
+
+    fn save_disabled(&self, name: &str, disabled: bool) -> anyhow::Result<()> {
+        if let Some(switches) = &self.switches {
+            return switches.save(name, disabled);
+        }
+        let mut names: Vec<String> = self.disabled().into_iter().collect();
+        names.retain(|existing| existing != name);
+        if disabled {
+            names.push(name.to_owned());
+        }
+        write_disabled(&self.disabled_file(), names)
+    }
+
+    pub(crate) fn is_bundled_name(&self, name: &str) -> bool {
+        self.reserved.contains(name)
+    }
+
+    /// 该交给插件进程的插件：随应用分发的，加上插件目录里再核对通过的；停用状态照 `disabled.json`，受管控的行另外照远程停用
+    /// （`remotely_unavailable`，[`crate::availability`]）。
+    /// 没通过的作为加载失败（错误码与参数同安装门禁的拒绝），插件页据此标出；它们两半都不加载（界面一半不进启动图，
+    /// 宿主一半不交给插件进程），包与停用记录不动，升级或卸载后恢复。插件目录读不懂时只加载随应用分发的，不连累它们。
+    pub(crate) async fn current(
+        &self,
+        remotely_unavailable: &HashSet<String>,
+    ) -> (Vec<TsPlugin>, Vec<LoadFailure>) {
+        let disabled = self.disabled();
+        let rechecked = self.installer.recheck().await.unwrap_or_else(|error| {
+            tracing::error!(
+                "plugin directory unreadable, installed plugins are not loaded: {error:#}"
+            );
+            Rechecked::default()
+        });
+        let mut plugins = self.bundled.clone();
+        let mut skipped = self.unresolved.clone();
+        // 目录里已有与一方插件同名的包（装门禁之前装下的）：不加载，免得拿到一方身份
+        let (reserved, verified): (Vec<_>, Vec<_>) = rechecked
+            .verified
+            .into_iter()
+            .partition(|plugin| self.is_bundled_name(&plugin.name));
+        for plugin in reserved {
+            tracing::warn!(plugin = %plugin.name, "installed plugin shares a first-party name, not loaded");
+            skipped.push(LoadFailure {
+                name: plugin.name.clone(),
+                code: RESERVED_NAME.into(),
+                message: reserved_name_error(&plugin.name).message,
+                service: None,
+                replacement: None,
+                rows: None,
+            });
+        }
+        skipped.extend(rechecked.rejected.into_iter().map(|(name, rejection)| {
+            tracing::warn!(plugin = %name, "installed plugin is not loaded: {rejection}");
+            LoadFailure {
+                name,
+                code: rejection.code().into(),
+                message: rejection.to_string(),
+                service: None,
+                replacement: None,
+                rows: rejection.rows(),
+            }
+        }));
+        for plugin in verified {
+            let dir = self.installer.package_dir(&plugin);
+            let resolved =
+                ftai_plugin_packages::host_entry(&dir, &plugin.manifest).and_then(|entry| {
+                    Ok((
+                        entry,
+                        ftai_plugin_packages::host_rows(&dir, &plugin.manifest)?,
+                        PluginUi::read(&dir, &plugin.manifest)?,
+                        // 门禁已经核对过写法
+                        ftai_plugin_packages::declared_capabilities(&plugin.manifest)
+                            .map_err(|reason| anyhow::anyhow!("{reason}"))?,
+                    ))
+                });
+            match resolved {
+                Ok((entry, rows, ui, capabilities)) => plugins.push(TsPlugin {
+                    name: plugin.name,
+                    entry: entry.map(|entry| entry.to_string_lossy().into_owned()),
+                    config: Value::Null,
+                    rows,
+                    first_party: false,
+                    capabilities,
+                    disabled: false,
+                    version: Some(plugin.version),
+                    ui,
+                    core: Vec::new(),
+                    always_on: false,
+                    gated: false,
+                    requires_account: false,
+                    resident: false,
+                    withdrawn: false,
+                }),
+                Err(error) => skipped.push(LoadFailure {
+                    name: plugin.name,
+                    code: "plugin_unsupported".into(),
+                    message: format!("{error:#}"),
+                    service: None,
+                    replacement: None,
+                    rows: None,
+                }),
+            }
+        }
+        for plugin in &mut plugins {
+            // 必达通道记在停用里也不算（宿主不会写进去，文件是手改的）
+            plugin.withdrawn =
+                !plugin.always_on && plugin.gated && remotely_unavailable.contains(&plugin.name);
+            plugin.disabled =
+                !plugin.always_on && (plugin.withdrawn || disabled.contains(&plugin.name));
+        }
+        (plugins, skipped)
+    }
+
+    /// 按插件目录重新得出插件清单，换插件进程。
+    async fn reload(&self, service: &TsPlugins) -> anyhow::Result<()> {
+        let (plugins, skipped) = self.current(&service.remotely_unavailable()).await;
+        service.set_plugins(plugins, skipped).await
+    }
+}
+
+/// 插件页的一项。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PluginItem {
+    name: String,
+    /// 装在插件目录里的插件的版本；随应用分发的为 None。
+    version: Option<String>,
+    first_party: bool,
+    enabled: bool,
+    /// 再核对没通过或加载失败。
+    failure: Option<LoadFailure>,
+    /// 「功能」页的名称与说明（包里 `locale/*.json` 的 `meta`），按小写的语言 id；包里没有时不给。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<std::collections::BTreeMap<String, String>>,
+    /// 插件说明自己的数据是什么（`meta.data`），卸载确认里用；包里没有时不给。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    data_label: Option<std::collections::BTreeMap<String, String>>,
+    /// 开启前要用户确认的说明（`meta.enableNotice`），按小写的语言 id；包里没有时不给。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    enable_notice: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    /// 插件声明的能力，详情页列出；契约早于 2.3.0、不用声明的插件不给（详情页标「未声明能力」）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capabilities: Option<ftai_ext::Capabilities>,
+}
+
+fn list(service: &TsPlugins, packages: &Packages) -> Vec<PluginItem> {
+    let failures = service.failures();
+    let failure = |name: &str| {
+        failures
+            .iter()
+            .find(|failure| failure.name == name)
+            .cloned()
+    };
+    let mut items: Vec<PluginItem> = service
+        .plugins()
+        .into_iter()
+        .map(|plugin| PluginItem {
+            failure: failure(&plugin.name),
+            enabled: !plugin.disabled,
+            version: plugin.version,
+            first_party: plugin.first_party,
+            name: plugin.name,
+            title: plugin.ui.title,
+            description: plugin.ui.description,
+            data_label: plugin.ui.data_label,
+            enable_notice: plugin.ui.enable_notice,
+            capabilities: plugin.capabilities,
+        })
+        .collect();
+    // 再核对没通过的插件不在插件进程里，照样列出，便于卸载
+    let disabled = packages.disabled();
+    for skipped in service.skipped.lock().unwrap().iter() {
+        if !items.iter().any(|item| item.name == skipped.name) {
+            items.push(PluginItem {
+                name: skipped.name.clone(),
+                version: None,
+                first_party: false,
+                enabled: !disabled.contains(&skipped.name),
+                failure: Some(skipped.clone()),
+                title: None,
+                description: None,
+                data_label: None,
+                enable_notice: None,
+                capabilities: None,
+            });
+        }
+    }
+    items
+}
+
+/// 安装的失败：门禁拒绝时 `details.packages` 是列出的包，插件页照错误码翻译、列出它们；组合不提供界面一半所引用的行时
+/// 另有 `details.rows`（那些行）。已装插件查不到时 `details.packages` 是造成它的插件。
+const RESERVED_NAME: &str = "reserved_plugin_name";
+
+/// 安装说明里的包名：`name`、`name@版本`、`@scope/name@版本` 都取出 name。
+pub(crate) fn spec_name(spec: &str) -> &str {
+    let at = spec.strip_prefix('@').map_or(0, |_| 1);
+    match spec[at..].find('@') {
+        Some(end) => &spec[..at + end],
+        None => spec,
+    }
+}
+
+/// 与随应用分发的插件同名：`details.packages` 带上这个包名，插件页按错误码翻译。
+pub(crate) fn reserved_name_error(name: &str) -> RemoteError {
+    RemoteError::new(
+        RESERVED_NAME,
+        format!("{name} is the name of a bundled plugin"),
+    )
+    .with_details(serde_json::json!({ "packages": [name] }))
+}
+
+pub(crate) fn install_error(error: InstallError) -> RemoteError {
+    let remote = RemoteError::new(error.code(), error.to_string());
+    match &error {
+        InstallError::Rejected(rejection) => {
+            let mut details = serde_json::json!({ "packages": rejection.packages() });
+            if let Some(rows) = rejection.rows() {
+                details["rows"] = serde_json::json!(rows);
+            }
+            remote.with_details(details)
+        }
+        InstallError::InstalledUnavailable { plugins } => {
+            remote.with_details(serde_json::json!({ "packages": plugins }))
+        }
+        InstallError::IntegrityMismatch(package) => {
+            remote.with_details(serde_json::json!({ "packages": [package] }))
+        }
+        _ => remote,
+    }
+}
+
+#[derive(Deserialize)]
+struct Install {
+    spec: String,
+    /// 插件市场安装：要求的完整性哈希，`spec` 这时必须是精确的「包名@版本」（[`Installer::install_verified`]）。
+    #[serde(default)]
+    integrity: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SetRegistry {
+    registry: crate::registry::PluginRegistry,
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Uninstall {
+    name: String,
+    /// 连数据目录一起删（用户在卸载确认里勾选的）；缓存目录总是删。
+    #[serde(default)]
+    remove_data: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Uninstalled {
+    plugins: Vec<PluginItem>,
+    /// 要删的目录里有挪不走的（Windows 上文件正被占用），原样留在磁盘上，存储空间页能稍后再删。
+    left_behind: bool,
+}
+
+#[derive(Deserialize)]
+struct StorageQuery {
+    #[serde(default)]
+    name: Option<String>,
+}
+
+/// 插件管理的宿主协议方法共用的状态。
+pub(crate) struct Managed {
+    pub service: Arc<TsPlugins>,
+    pub packages: Arc<Packages>,
+    pub credentials: Arc<CredentialAccess>,
+    /// 「插件权限」：卸载时去掉插件的授权。
+    pub trust: Arc<crate::trust::Trust>,
+    pub files: Arc<PluginFiles>,
+    /// 没有插件目录时没有 profile；有插件目录时总有。
+    pub profiles: Option<Arc<Profiles>>,
+}
+
+impl Managed {
+    /// 磁盘上的插件归谁：桌面端的（含再核对没通过的、插件目录里装着的）与各 profile 里的。
+    async fn owners(&self) -> Owners {
+        let plugins = self.service.plugins();
+        let mut owners = Owners {
+            bundled: plugins
+                .iter()
+                .filter(|plugin| plugin.first_party)
+                .map(|plugin| plugin.name.clone())
+                .collect(),
+            installed: plugins
+                .iter()
+                .filter(|plugin| !plugin.first_party)
+                .map(|plugin| plugin.name.clone())
+                .collect(),
+            profile: self
+                .profiles
+                .as_ref()
+                .map(|profiles| profiles.installed_names())
+                .unwrap_or_default(),
+            titles: plugins
+                .into_iter()
+                .filter_map(|plugin| Some((plugin.name, plugin.ui.title?)))
+                .collect(),
+        };
+        owners.installed.extend(
+            self.service
+                .skipped
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|failure| failure.name.clone()),
+        );
+        if let Ok(installed) = self.packages.installer.installed_versions().await {
+            owners
+                .installed
+                .extend(installed.into_iter().map(|(name, _)| name));
+        }
+        owners
+    }
+}
+
+#[derive(Deserialize)]
+struct SetEnabled {
+    name: String,
+    enabled: bool,
+}
+
+pub(crate) fn register_host_methods(
+    ctx: &Context,
+    remote: &Remote,
+    managed: Managed,
+) -> anyhow::Result<()> {
+    let managed = Arc::new(managed);
+    let (service, packages) = (&managed.service, &managed.packages);
+    if let Some(switches) = packages.switches() {
+        // 别处改的开关（命令行、插件自己的入口，如远程控制的 `turnOn`）：照它对齐各行（宿主一半就是工作部分的 TS 插件随之停、起）
+        let (current, owned, mut changes) = (service.clone(), packages.clone(), switches.changes());
+        ctx.spawn(async move {
+            while changes.changed().await.is_ok() {
+                let _busy = owned.busy.lock().await;
+                current.reconcile(&owned).await;
+            }
+        });
+        // 界面据此重读列表：「功能与插件」页的开关与功能页的开没开，不管在哪里改的都一致。订阅时先给一次当前的：断线重订
+        // 期间变过的也重读到
+        let switches = switches.clone();
+        remote.stream(ctx, "tsPlugins.watchSwitches", move |_: Value| {
+            let changes = switches.changes();
+            futures::stream::unfold((changes, true), |(mut changes, first)| async move {
+                if !first {
+                    changes.changed().await.ok()?;
+                }
+                let revision = *changes.borrow_and_update();
+                Some((Ok::<_, RemoteError>(revision), (changes, false)))
+            })
+        })?;
+    }
+    let (current, owned) = (service.clone(), packages.clone());
+    remote.call(ctx, "tsPlugins.list", move |_: Value| {
+        let items = list(&current, &owned);
+        async move { Ok::<_, RemoteError>(items) }
+    })?;
+
+    let (current, owned) = (service.clone(), packages.clone());
+    remote.call(ctx, "tsPlugins.install", move |params: Install| {
+        let (service, packages) = (current.clone(), owned.clone());
+        async move {
+            let _busy = packages.busy.lock().await;
+            // 升级时 pnpm 要替换已装插件的文件；换完插件进程（清单已更新）之后才放下，界面一半最后换
+            let _held = service.hold_client();
+            // 与随应用分发的一方插件同名的包拿得到一方身份，装之前就拒绝
+            if packages.is_bundled_name(spec_name(&params.spec)) {
+                return Err(reserved_name_error(spec_name(&params.spec)));
+            }
+            let installed = match &params.integrity {
+                Some(integrity) => {
+                    let name = spec_name(&params.spec);
+                    let version = params.spec[name.len()..].strip_prefix('@').unwrap_or("");
+                    packages
+                        .installer
+                        .install_verified(name, version, integrity)
+                        .await
+                }
+                None => packages.installer.install(&params.spec).await,
+            };
+            installed.map_err(install_error)?;
+            packages.reload(&service).await?;
+            Ok::<_, RemoteError>(list(&service, &packages))
+        }
+    })?;
+
+    let owned = managed.clone();
+    remote.call(ctx, "tsPlugins.uninstall", move |params: Uninstall| {
+        let managed = owned.clone();
+        async move {
+            let Managed {
+                service,
+                packages,
+                credentials,
+                files,
+                ..
+            } = &*managed;
+            let _busy = packages.busy.lock().await;
+            // 界面一半先离开启动图，再删包；换完插件进程（清单已更新）之后才放下
+            let _withdrawn = service.withdraw_client(&params.name);
+            // 先在插件进程里停用：插件在收尾里停掉自己起的进程，删目录时不再有人用里面的文件。停用失败不挡卸载
+            let running = service.running(&params.name);
+            if running && let Err(error) = service.disable(&params.name).await {
+                tracing::warn!(
+                    plugin = params.name,
+                    "cannot disable before uninstalling: {error:#}"
+                );
+            }
+            if let Err(error) = packages.installer.uninstall(&params.name).await {
+                // 包没删：插件照原样回来
+                if running && let Err(error) = service.enable(&params.name).await {
+                    tracing::warn!(plugin = params.name, "cannot enable again: {error:#}");
+                }
+                return Err(RemoteError::new("uninstall_failed", format!("{error:#}")));
+            }
+            // 卸掉的插件不再留停用记录，重装时是启用的
+            packages.save_disabled(&params.name, false)?;
+            let reloaded = packages.reload(service).await;
+            // 包已删，换插件进程失败也照样删目录、清凭据。同时装在 profile 里的插件目录共用，不动
+            let shared = managed
+                .profiles
+                .as_ref()
+                .is_some_and(|profiles| profiles.installed_names().contains(&params.name));
+            let left_behind = !shared && files.discard(&params.name, params.remove_data).await;
+            // 插件的凭据空间、用户给它的允许与「插件权限」里的授权随卸载清掉
+            managed.trust.forget(&params.name);
+            credentials.forget_after(&params.name, reloaded).await?;
+            Ok::<_, RemoteError>(Uninstalled {
+                plugins: list(service, packages),
+                left_behind,
+            })
+        }
+    })?;
+
+    let owned = managed.clone();
+    remote.call(ctx, "tsPlugins.storage", move |params: StorageQuery| {
+        let managed = owned.clone();
+        async move {
+            let owners = managed.owners().await;
+            let files = managed.files.clone();
+            // 遍历运行包这样的大目录要几秒，放到阻塞线程上
+            tokio::task::spawn_blocking(move || files.measure(params.name.as_deref(), &owners))
+                .await
+                .map_err(RemoteError::internal)
+        }
+    })?;
+
+    let owned = managed.clone();
+    remote.call(ctx, "tsPlugins.removeData", move |params: Named| {
+        let managed = owned.clone();
+        async move {
+            // 与装卸互斥：删的同时装回同名插件，会删到它刚开始用的目录
+            let _busy = managed.packages.busy.lock().await;
+            let owner = managed.owners().await.of(&params.name);
+            if owner != crate::StorageOwner::Uninstalled {
+                return Err(RemoteError::new(
+                    "plugin_installed",
+                    format!("{} is installed", params.name),
+                ));
+            }
+            if managed.files.discard(&params.name, true).await {
+                return Err(RemoteError::new(
+                    "plugin_files_in_use",
+                    format!("some files of {} are in use", params.name),
+                )
+                .with_details(serde_json::json!({ "packages": [params.name] })));
+            }
+            Ok::<_, RemoteError>(Value::Null)
+        }
+    })?;
+
+    let owned = packages.clone();
+    remote.call(ctx, "tsPlugins.registry", move |_: Value| {
+        let choice = owned.registry_choice();
+        async move { Ok::<_, RemoteError>(choice) }
+    })?;
+
+    let owned = packages.clone();
+    remote.call(ctx, "tsPlugins.setRegistry", move |params: SetRegistry| {
+        let packages = owned.clone();
+        async move {
+            packages
+                .set_registry(params.registry)
+                .await
+                .map_err(RemoteError::internal)?;
+            Ok::<_, RemoteError>(packages.registry_choice())
+        }
+    })?;
+
+    let (current, owned) = (service.clone(), packages.clone());
+    remote.call(ctx, "tsPlugins.setEnabled", move |params: SetEnabled| {
+        let (service, packages) = (current.clone(), owned.clone());
+        async move {
+            service.set_enabled(&params.name, params.enabled).await?;
+            Ok::<_, RemoteError>(list(&service, &packages))
+        }
+    })?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packages(home: &std::path::Path, legacy_rows: &[(String, String)]) -> Packages {
+        packages_with(home, legacy_rows, Vec::new())
+    }
+
+    /// 同 [`packages`]，随应用分发的是 `bundled`。
+    fn packages_with(
+        home: &std::path::Path,
+        legacy_rows: &[(String, String)],
+        bundled: Vec<TsPlugin>,
+    ) -> Packages {
+        let config: PackagesConfig = serde_json::from_value(serde_json::json!({
+            "dir": home.join("plugins"),
+            "pnpm": "unused",
+            "shims": "unused",
+            "registry": "https://registry.npmjs.org/",
+            "profileHome": home,
+            "appRows": ["@ftai/client-vue", "@ftai/client-app"],
+        }))
+        .unwrap();
+        Packages::new("node", &config, bundled, Vec::new(), legacy_rows, &[]).unwrap()
+    }
+
+    #[test]
+    fn spec_names_drop_the_version() {
+        assert_eq!(spec_name("left-pad"), "left-pad");
+        assert_eq!(spec_name("left-pad@1.2.0"), "left-pad");
+        assert_eq!(spec_name("@ftai/plugin-x"), "@ftai/plugin-x");
+        assert_eq!(spec_name("@ftai/plugin-x@^2"), "@ftai/plugin-x");
+    }
+
+    #[test]
+    fn bundled_names_are_reserved() {
+        let home = tempfile::tempdir().unwrap();
+        let feedback = TsPlugin {
+            name: "@ftai/plugin-feedback".into(),
+            entry: None,
+            config: Value::Null,
+            rows: Vec::new(),
+            first_party: true,
+            capabilities: None,
+            disabled: false,
+            version: None,
+            ui: PluginUi::default(),
+            core: Vec::new(),
+            always_on: false,
+            gated: false,
+            requires_account: false,
+            resident: false,
+            withdrawn: false,
+        };
+        let packages = packages_with(home.path(), &[], vec![feedback]);
+        assert!(packages.is_bundled_name(spec_name("@ftai/plugin-feedback@1.0.0")));
+        assert!(!packages.is_bundled_name("@acme/plugin-notes"));
+        assert_eq!(
+            reserved_name_error("@ftai/plugin-feedback").code,
+            "reserved_plugin_name"
+        );
+    }
+
+    #[test]
+    fn unavailable_installed_plugins_are_listed_for_the_page() {
+        let remote = install_error(InstallError::InstalledUnavailable {
+            plugins: vec!["gone".to_owned(), "also-gone".to_owned()],
+        });
+        assert_eq!(remote.code, "installed_plugin_unavailable");
+        assert_eq!(
+            remote.details,
+            Some(serde_json::json!({ "packages": ["gone", "also-gone"] }))
+        );
+    }
+
+    #[test]
+    fn first_run_adopts_the_0_12_feature_toggles_once() {
+        let home = tempfile::tempdir().unwrap();
+        let patch = ftai_profile::ProfilePatch::new(home.path());
+        std::fs::create_dir_all(patch.path().parent().unwrap()).unwrap();
+        std::fs::write(
+            patch.path(),
+            "[\n  { id: ftai-watchlist, disabled: true },\n  { id: ftai-watchlist-alerts, disabled: false }\n]\n",
+        )
+        .unwrap();
+        let rows = [
+            (
+                "@ftai/plugin-watchlist".to_owned(),
+                "ftai-watchlist".to_owned(),
+            ),
+            (
+                "@ftai/plugin-watchlist".to_owned(),
+                "ftai-watchlist-alerts".to_owned(),
+            ),
+            (
+                "@ftai/plugin-feedback".to_owned(),
+                "ftai-feedback".to_owned(),
+            ),
+        ];
+        let first = packages(home.path(), &rows);
+        assert_eq!(
+            first.disabled(),
+            HashSet::from(["@ftai/plugin-watchlist".to_owned()])
+        );
+
+        // 之后只认 disabled.json：补丁再变（或用户在 0.13 里打开了它）都不再读补丁
+        first
+            .save_disabled("@ftai/plugin-watchlist", false)
+            .unwrap();
+        std::fs::write(
+            patch.path(),
+            "[\n  { id: ftai-feedback, disabled: true }\n]\n",
+        )
+        .unwrap();
+        assert_eq!(packages(home.path(), &rows).disabled(), HashSet::new());
+    }
+
+    #[test]
+    fn the_host_reads_the_rows_before_composing() {
+        let home = tempfile::tempdir().unwrap();
+        let patch = ftai_profile::ProfilePatch::new(home.path());
+        std::fs::create_dir_all(patch.path().parent().unwrap()).unwrap();
+        std::fs::write(
+            patch.path(),
+            "[\n  { id: ftai-watchlist, disabled: true }\n]\n",
+        )
+        .unwrap();
+        let dir = home.path().join("plugins");
+        let rows = [(
+            "@ftai/plugin-watchlist".to_owned(),
+            "ftai-watchlist".to_owned(),
+        )];
+        // 第一次运行：先采纳 0.12 的开关、写下文件，与插件目录之后读到的是同一份
+        let disabled = disabled_rows(&dir, Some(home.path()), &rows, &[]);
+        assert_eq!(
+            disabled,
+            HashSet::from(["@ftai/plugin-watchlist".to_owned()])
+        );
+        assert_eq!(packages(home.path(), &rows).disabled(), disabled);
+        // 没给 profile 所在目录时只读文件
+        assert_eq!(disabled_rows(&dir, None, &rows, &[]), disabled);
+    }
+
+    /// 0.12 由插件管理装进 profile 目录（`profiles/ftai/` 的 package.json 与 node_modules）的 0.12 写法插件，0.13 不迁：
+    /// 插件目录是另一处，宿主不加载、插件页不列出（清单与加载失败都没有它），它在补丁里的行也不当作开关采纳。
+    #[tokio::test]
+    async fn plugins_installed_by_0_12_into_the_profile_are_neither_loaded_nor_listed() {
+        let home = tempfile::tempdir().unwrap();
+        let profile = home
+            .path()
+            .join("profiles")
+            .join(ftai_profile::PROFILE_NAME);
+        let package = profile.join("node_modules").join("third-party");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(
+            profile.join("package.json"),
+            serde_json::json!({
+                "name": "dsh-profile-ftai",
+                "private": true,
+                "dependencies": { "third-party": "1.0.0" },
+                "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@ftai/bundle"] } },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            profile.join("pnpm-lock.yaml"),
+            "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      third-party:\n        specifier: 1.0.0\n        version: 1.0.0\npackages:\n  third-party@1.0.0:\n    resolution: {integrity: sha512-test}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            serde_json::json!({
+                "name": "third-party",
+                "version": "1.0.0",
+                "dsh": { "bundle": "./cordis.patch.yml" },
+                "ftai": { "contract": "^1.1.0" },
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            profile.join("cordis.patch.yml"),
+            "- id: third-party\n  disabled: true\n",
+        )
+        .unwrap();
+
+        let rows = [(
+            "@ftai/plugin-watchlist".to_owned(),
+            "ftai-watchlist".to_owned(),
+        )];
+        let packages = packages(home.path(), &rows);
+        let (plugins, skipped) = packages.current(&HashSet::new()).await;
+        assert!(
+            plugins.is_empty(),
+            "{:?}",
+            plugins
+                .iter()
+                .map(|plugin| &plugin.name)
+                .collect::<Vec<_>>()
+        );
+        assert!(skipped.is_empty(), "{skipped:?}");
+        assert_eq!(packages.disabled(), HashSet::new());
+    }
+
+    /// 门禁拒绝转成宿主协议的错误：参数在 `details` 里，组合不提供界面一半所引用的行时另带 `rows`（几个包被拒时取并集、
+    /// 去重、排序），界面不用拆说明文字。
+    #[test]
+    fn rejected_installs_carry_structured_details() {
+        use ftai_plugin_packages::Rejection;
+        let rejected = |rejection| install_error(InstallError::Rejected(rejection));
+        let unavailable = rejected(Rejection::ClientUnavailable {
+            packages: vec![
+                (
+                    "vue-plugin@1.0.0".to_owned(),
+                    vec![
+                        "@ftai/client-vue".to_owned(),
+                        "@ftai/client-legacy".to_owned(),
+                    ],
+                ),
+                (
+                    "other-plugin@2.0.0".to_owned(),
+                    vec!["@ftai/client-vue".to_owned()],
+                ),
+            ],
+        });
+        assert_eq!(unavailable.code, "plugin_client_unavailable");
+        assert_eq!(
+            unavailable.details,
+            Some(serde_json::json!({
+                "packages": ["vue-plugin@1.0.0", "other-plugin@2.0.0"],
+                "rows": ["@ftai/client-legacy", "@ftai/client-vue"],
+            }))
+        );
+        let incompatible = rejected(Rejection::Incompatible {
+            packages: vec![("old-plugin@1.0.0".to_owned(), "^1.0.0".to_owned())],
+        });
+        assert_eq!(incompatible.code, "plugin_incompatible");
+        assert_eq!(
+            incompatible.details,
+            Some(serde_json::json!({ "packages": ["old-plugin@1.0.0 (^1.0.0)"] }))
+        );
+    }
+
+    #[test]
+    fn no_patch_still_settles_the_toggles() {
+        let home = tempfile::tempdir().unwrap();
+        let rows = [(
+            "@ftai/plugin-watchlist".to_owned(),
+            "ftai-watchlist".to_owned(),
+        )];
+        let packages = packages(home.path(), &rows);
+        assert_eq!(packages.disabled(), HashSet::new());
+        assert_eq!(
+            std::fs::read_to_string(packages.disabled_file()).unwrap(),
+            "[]"
+        );
+    }
+}

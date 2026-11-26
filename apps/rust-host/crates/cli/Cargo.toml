@@ -1,0 +1,39 @@
+# 命令行工具 `ftai`：和宿主放在同一个目录里分发，命令行安装包（scripts/package/package-cli.mjs）与桌面安装包（scripts/package/prepare-rust-host.mjs）
+# 里都有。它是宿主的又一个客户端：拉起同目录的宿主，经宿主协议调用；不引用宿主与插件的代码。
+[package]
+name = "ftai-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ftai"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+# 入口码是图片的 data URL，存成文件前解码
+base64 = "0.22"
+# 交互命令的行内界面（src/tui）：读按键要异步的事件流，与宿主的推送一起等
+crossterm = { version = "0.29", features = ["event-stream"] }
+futures.workspace = true
+# `--json` 的记录照宿主给的字段顺序写出
+serde_json = { workspace = true, features = ["preserve_order"] }
+tokio.workspace = true
+# 交互命令的行内界面；`unstable-rendered-line-info` 用来算一段文字折行后占几行，插到界面上方
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
+# 宿主协议与生命周期通道都在本机回环上，不要 TLS
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
+# 登录码的大字
+tui-big-text = "0.8"
+# `run` 新建的会话与发送的 id
+uuid = { version = "1", features = ["v4"] }
+
+[target."cfg(unix)".dependencies]
+# 粘贴扩展凭据密钥时关掉终端回显（src/input.rs）
+libc = "0.2"
+
+[dev-dependencies]
+# 行内界面按屏、按语言、按宽度的快照（src/tui/snapshots）
+insta = "1"

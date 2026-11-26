@@ -1,0 +1,5 @@
+{
+  "extends": "../../../plugin-sdk/tsconfig.host.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["."]
+}

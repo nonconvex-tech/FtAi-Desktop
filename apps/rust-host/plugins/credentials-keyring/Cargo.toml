@@ -1,0 +1,23 @@
+# 凭据服务 `credentials`（docs/rust-host/plugin-map.md「身份、凭据与网络」）。两个插件，对应组合包原来的两行：
+# 打包版的 credentials-keyring（系统钥匙串，由宿主可执行文件提供的代办读写）与开发版的 credentials（FTAI_HOST_HOME 下的文件凭据）。
+[package]
+name = "ftai-plugin-credentials-keyring"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-atomic-write = { path = "../../crates/atomic-write" }
+ftai-framework = { path = "../../crates/framework" }
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml_ng = "0.10"
+sha2 = "0.10"
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

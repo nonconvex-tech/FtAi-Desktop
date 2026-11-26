@@ -1,0 +1,293 @@
+[
+  {
+    "name": "schedule_create",
+    "description": "Create a persisted reminder in the current session delivering prompt as a future user turn when due (use job_list/job_output for active in-session commands). Pass exactly one timing field: after_seconds, at, every_seconds, daily, weekly, or cron. Local time uses HH:mm:ss[.fff] (1-3 fractional digits); time_zone requires UTC or IANA Area/Location (e.g. Asia/Shanghai). Nonexistent local times skip; repeated times fire once at the earlier instant. After a host restart, a recurring rule delivers only its latest missed run; missed unattended runs skip on resume. Delivery can repeat after a crash.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "prompt": {
+          "type": "string",
+          "description": "Reminder content delivered as a future user turn when due."
+        },
+        "title": {
+          "type": "string",
+          "description": "Task name of at most 120 characters, shown on the task card and in task lists."
+        },
+        "after_seconds": {
+          "type": "integer",
+          "description": "Positive integer delay in whole seconds (>= 1)."
+        },
+        "every_seconds": {
+          "type": "number",
+          "description": "Fixed interval in whole seconds (>= 60), aligned to creation time (or save time on schedule_update)."
+        },
+        "daily": {
+          "type": "object",
+          "description": "Every day at a local time.",
+          "additionalProperties": false,
+          "properties": {
+            "time": {
+              "type": "string",
+              "description": "HH:mm:ss[.fff]."
+            },
+            "time_zone": {
+              "type": "string",
+              "description": "UTC or IANA Area/Location."
+            }
+          },
+          "required": [
+            "time",
+            "time_zone"
+          ]
+        },
+        "weekly": {
+          "type": "object",
+          "description": "On the given weekdays at a local time.",
+          "additionalProperties": false,
+          "properties": {
+            "time": {
+              "type": "string",
+              "description": "HH:mm:ss[.fff]."
+            },
+            "time_zone": {
+              "type": "string",
+              "description": "UTC or IANA Area/Location."
+            },
+            "weekdays": {
+              "type": "array",
+              "description": "Unique ISO weekdays, 1 (Mon) to 7 (Sun).",
+              "items": {
+                "type": "integer"
+              }
+            }
+          },
+          "required": [
+            "time",
+            "time_zone",
+            "weekdays"
+          ]
+        },
+        "cron": {
+          "type": "object",
+          "description": "Five-field numeric cron expression in time_zone.",
+          "additionalProperties": false,
+          "properties": {
+            "expression": {
+              "type": "string",
+              "description": "Numeric minute hour day-of-month month day-of-week (0|7=Sun..6=Sat; no names, @daily, ?, L, W), e.g. \"*/15 9-17 * * 1-5\". If both day fields are set, either matches."
+            },
+            "time_zone": {
+              "type": "string",
+              "description": "UTC or IANA Area/Location."
+            }
+          },
+          "required": [
+            "expression",
+            "time_zone"
+          ]
+        },
+        "at": {
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "Strict YYYY-MM-DDTHH:mm:ss[.fff](Z|+HH:mm|-HH:mm), uppercase T/Z, <= 3 fractional digits, no -00:00."
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "description": "YYYY-MM-DD."
+                },
+                "time": {
+                  "type": "string",
+                  "description": "HH:mm:ss[.fff]."
+                },
+                "time_zone": {
+                  "type": "string",
+                  "description": "UTC or IANA Area/Location."
+                }
+              },
+              "required": [
+                "date",
+                "time",
+                "time_zone"
+              ]
+            }
+          ],
+          "description": "Strict RFC 3339 date-time with offset, or local date, time, and time_zone."
+        },
+        "new_chat_per_run": {
+          "type": "boolean",
+          "description": "Run each time in a fresh chat with this chat's settings, without its history."
+        },
+        "archive_successful_runs": {
+          "type": "boolean",
+          "description": "Archive each new chat after its reminder turn completes normally. Only applies when new_chat_per_run is true."
+        }
+      },
+      "required": [
+        "prompt",
+        "title"
+      ]
+    }
+  },
+  {
+    "name": "schedule_list",
+    "description": "List active reminders in this session (paused and ended omitted).",
+    "parameters": {
+      "type": "object",
+      "properties": {}
+    }
+  },
+  {
+    "name": "schedule_delete",
+    "description": "Delete any reminder in this session; already-queued messages are not retracted.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Exact schedule id."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  },
+  {
+    "name": "schedule_update",
+    "description": "Update an active or paused reminder in place by id (new title, prompt, or at most one timing field; omitted fields stay unchanged). To change a relative delay, create a new reminder and call schedule_delete on the old one (or update it to at).",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Schedule id returned by schedule_list."
+        },
+        "title": {
+          "type": "string",
+          "description": "New task name of at most 120 characters."
+        },
+        "prompt": {
+          "type": "string",
+          "description": "New reminder content."
+        },
+        "every_seconds": {
+          "type": "number",
+          "description": "Fixed interval in whole seconds (>= 60), aligned to creation time (or save time on schedule_update)."
+        },
+        "daily": {
+          "type": "object",
+          "description": "Every day at a local time.",
+          "additionalProperties": false,
+          "properties": {
+            "time": {
+              "type": "string",
+              "description": "HH:mm:ss[.fff]."
+            },
+            "time_zone": {
+              "type": "string",
+              "description": "UTC or IANA Area/Location."
+            }
+          },
+          "required": [
+            "time",
+            "time_zone"
+          ]
+        },
+        "weekly": {
+          "type": "object",
+          "description": "On the given weekdays at a local time.",
+          "additionalProperties": false,
+          "properties": {
+            "time": {
+              "type": "string",
+              "description": "HH:mm:ss[.fff]."
+            },
+            "time_zone": {
+              "type": "string",
+              "description": "UTC or IANA Area/Location."
+            },
+            "weekdays": {
+              "type": "array",
+              "description": "Unique ISO weekdays, 1 (Mon) to 7 (Sun).",
+              "items": {
+                "type": "integer"
+              }
+            }
+          },
+          "required": [
+            "time",
+            "time_zone",
+            "weekdays"
+          ]
+        },
+        "cron": {
+          "type": "object",
+          "description": "Five-field numeric cron expression in time_zone.",
+          "additionalProperties": false,
+          "properties": {
+            "expression": {
+              "type": "string",
+              "description": "Numeric minute hour day-of-month month day-of-week (0|7=Sun..6=Sat; no names, @daily, ?, L, W), e.g. \"*/15 9-17 * * 1-5\". If both day fields are set, either matches."
+            },
+            "time_zone": {
+              "type": "string",
+              "description": "UTC or IANA Area/Location."
+            }
+          },
+          "required": [
+            "expression",
+            "time_zone"
+          ]
+        },
+        "at": {
+          "oneOf": [
+            {
+              "type": "string",
+              "description": "Strict YYYY-MM-DDTHH:mm:ss[.fff](Z|+HH:mm|-HH:mm), uppercase T/Z, <= 3 fractional digits, no -00:00."
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "description": "YYYY-MM-DD."
+                },
+                "time": {
+                  "type": "string",
+                  "description": "HH:mm:ss[.fff]."
+                },
+                "time_zone": {
+                  "type": "string",
+                  "description": "UTC or IANA Area/Location."
+                }
+              },
+              "required": [
+                "date",
+                "time",
+                "time_zone"
+              ]
+            }
+          ],
+          "description": "Strict RFC 3339 date-time with offset, or local date, time, and time_zone."
+        },
+        "new_chat_per_run": {
+          "type": "boolean",
+          "description": "Run each time in a fresh chat with this chat's settings, without its history."
+        },
+        "archive_successful_runs": {
+          "type": "boolean",
+          "description": "Archive each new chat after its reminder turn completes normally. Only applies when new_chat_per_run is true."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    }
+  }
+]

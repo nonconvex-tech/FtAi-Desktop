@@ -1,0 +1,20 @@
+# 存储用量 `storageUsage`（docs/rust-host/plugin-map.md「系统能力与本机上下文」）：设置页「存储空间」各类数据在本机占了多少，见 docs/features/storage-usage.md。
+[package]
+name = "ftai-plugin-storage-usage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-framework = { path = "../../crates/framework" }
+ftai-remote = { path = "../../crates/remote" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+ftai-ext = { path = "../../crates/ext" }
+tempfile = "3"

@@ -1,0 +1,42 @@
+packages:
+  - "."
+  - "apps/browser-extension"
+  # 页面与一方插件
+  - "packages/*"
+  - "packages/client/*"
+  - "packages/plugins/*"
+  # 插件模板：随 SDK 一起构建，保证模板始终能用当前的 SDK 与插槽类型构建通过
+  - "packages/plugin-sdk/template"
+
+minimumReleaseAgeExclude:
+  - "@ftai/*"
+  - "@tanstack/*"
+
+# pnpm 构建脚本白名单配置（参考 package.json 及其依赖）
+allowBuilds:
+  "@sentry/cli": true
+  electron-winstaller: true
+  esbuild: true
+  # Electron 二进制靠安装脚本下载，pnpm 11 默认不跑
+  electron: true
+  node-addon-require-builtin: false
+
+onlyBuiltDependencies:
+  - "@sentry/cli"
+  - electron-winstaller
+  - esbuild
+  - electron
+
+patchedDependencies:
+  # dependency-cruiser 经它读 tsconfig.json 的 paths。`*` 后还有后缀的写法（`@ftai/plugin-*/types`）匹配出的通配部分多带了后缀
+  # （把 substring 的终点当成 substr 的长度），映射落空，静默回落到包 exports 里的构建产物：check:deps 查的是上次构建的声明，
+  # 不再构建的插件在全新检出里解析不到、被当成运行时依赖。只改这一处；升级 dependency-cruiser 时看新版是否已修
+  tsconfig-paths@4.2.0: patches/tsconfig-paths@4.2.0.patch
+  # 应用的辅助小窗（AuxWindow）由主窗口的 React 树画进同源子窗口，小窗里事件的 target 来自另一个 realm，
+  # `instanceof Node`（主窗口的 Node）恒为假：菜单、弹层点外面不关。改成按节点形状判断，只改这两处；升级时看新版是否已修
+  '@radix-ui/react-dismissable-layer@1.2.1': patches/@radix-ui__react-dismissable-layer@1.2.1.patch
+
+overrides:
+  # pdf.js 只在 Node 里渲染时用 @napi-rs/canvas（原生包，每个平台几十 MB）；渲染进程用浏览器的 canvas。
+  # 宿主里渲染 PDF 的 @ftai/plugin-documents 自己依赖它并把画布工厂交给 pdf.js，不经这条可选依赖
+  "pdfjs-dist>@napi-rs/canvas": "-"

@@ -1,0 +1,36 @@
+[
+  {
+    "completedAt": 1785227105,
+    "durationMs": 113022,
+    "error": null,
+    "id": "019fa7d2-1c0e-76b3-9821-1ac715a3ca49",
+    "items": [
+      {
+        "changes": [
+          {
+            "diff": " # 甲乙丁甲乙丙\n\n 丙丙乙丁：0001-01-01\n\n ## 0. 甲丁甲乙丙丙\n\n ```\n Bababa AabBaaa-Bba-0.aabaa 01.0.0 Bababa Bbbaba Bbbabaa 01.0.0: Aaa Baa 01 00:01:00 BBB 0001; baaa:baa-00000.0.10.100.0~0/AAAABBA_BAA10_B1000 abb10\n ```\n\n - **甲乙**: babBB (Bababa 01.0.0)\n - **丁乙**: BAA10 (Baaab Bbabbaa, B1000)\n - **丙甲**: BAA 00000.0.10.100.0\n\n ## 0. Babaa 丙丁\n\n - **Babaa**: aaa 1.1 (abb10-aaaab-bababa01.0)\n - **丙丙**: /bba/aaa\n\n ## 0. Baaaaa 丙丁\n\n - **Baaaaa**: 0.00.1\n\n ## 0. Aabb.aa 丙丁\n\n - **Aabb.aa**: a00.00.0\n\n ## 1. Aba 丙丁\n\n - **Aba**: 0.10.0 (Baaab Aba-011)\n\n ## 1. 甲丁丁丙乙丁甲丁\n\n - **丁丙**: aaaaaaaa\n - **丁甲丁**: /Aabba/aaaaaaaa\n\n ## 1. 丁丁丙丁乙丙\n\n | 甲丁甲乙 | 甲丁乙 | 甲丁 | 丙丁 | 丙丁丁 | 丁乙甲 |\n |---------|-------|------|------|-------|--------|\n | /bba/bbaa0a0a0 | 0.1Bb | 01Ab | 0.0Bb | 0% | / |\n | /bba/bbaa0a1 (Baaa) | 0.1Bb | 0.1Bb | 0.0Bb | 10% | /Baaabb/Baaabba/Baaa |\n | /bba/bbaa0a1 (BA) | 0.1Bb | 0.0Ab | 0.0Bb | 0% | /Baaabb/Baaabba/BA |\n | /bba/bbaa0a0 (Bbbbaaa) | 0.1Bb | 00Ab | 0.0Bb | 0% | /Baaabb/Baaabba/Bbbbaaa |\n | /bba/bbaa0a0 (BaaAbaaa) | 110Ab | 010Ab | 000Ab | 11% | /Baaabba/BaaAbaaa |\n\n 丁丁丙丁丙丁丁 10%，丙丙丁 0.0Bb 丙丁乙丁。\n\n ## 1. 丙丁丙丁乙丙\n\n - **乙乙丁乙**: 01010 baaba (01 BB)\n - **甲甲丁丙丁**: ~01.1 AB（丁乙乙丙 + 甲乙丙 + 乙甲 + 丙甲乙乙丁丁）\n - **乙丙乙乙**: 0,000,101 (~00.0 AB)\n - **甲乙丙乙乙**: 0,001,001 (~00.0 AB)\n - **乙甲乙乙**: 1,011 (~001 AB)\n - **丙甲乙乙**: 000,100 (~0.1 AB)\n - **甲丙甲丁丁**: 10,001 乙 (~0.0 AB)\n - **Baaa**: 乙丙甲丙丙\n\n 丙丁丙丁乙丁，乙甲乙乙乙丙，甲乙 aaaa 乙甲，甲乙丙丙乙丙。\n",
+            "kind": {
+              "type": "add"
+            },
+            "path": "/Users/n8649fe/n454b59/n11f442/nc14f55.md"
+          }
+        ],
+        "id": "call_943aa5dd11674ae3be69a089",
+        "status": "completed",
+        "type": "fileChange"
+      },
+      {
+        "id": "item-1",
+        "memoryCitation": null,
+        "phase": null,
+        "text": "甲乙丁甲丁丙丁丙，乙丙甲乙甲 `/Aabba/aaaaaaaa/Bababbaaa/abaa_aaaaaa/abaa1_aaaabb_bbaaba.bb`。\n\n**丁丙丁乙：**\n\n0. **丙丁**: Baaab Bbabbaa Aab (BAA10, B1000 乙丙)，丙丙 babBB Bababa 01.0.0 丙甲\n0. **乙丁丙丙丁甲**: aaa 1.1、Baaaaa 0.00.1、Aabb.aa a00.00.0、Aba 0.10.0 乙甲甲乙\n0. **丁丁**: 丁丁丙丁 0.1Bb 甲丁丙，甲丁 0.1Bb (10%)，甲丁丁 0.0Bb\n0. **丙丁**: 丁 01.1 AB 甲丁丙丁，甲丁乙丙丙丁丁 00 AB，乙 aaaa 乙甲，甲乙丙丙丁丙\n1. **丁丙**: aaaaaaaa，丁甲丁 `/Aabba/aaaaaaaa`",
+        "type": "agentMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": 1785226992,
+    "status": "completed"
+  }
+]

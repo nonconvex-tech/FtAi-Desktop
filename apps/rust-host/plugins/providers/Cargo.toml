@@ -1,0 +1,30 @@
+# 第三方模型提供方（0.12 的 llm-pi-ai 里用户添加的路由）：读 profile 补丁注册模型路由，设置页的列出、保存、删除与发现模型。
+[package]
+name = "ftai-plugin-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-llm = { path = "../../crates/llm" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-plugin-network = { path = "../network" }
+ftai-profile = { path = "../../crates/profile" }
+ftai-remote = { path = "../../crates/remote" }
+futures.workspace = true
+getrandom = "0.3"
+# 设置之外改了 profile 补丁时重读（同 files 插件的版本）
+notify = "=9.0.0-rc.6"
+reqwest = { version = "0.12", default-features = false, features = ["stream"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+axum = "0.8"
+tempfile = "3"

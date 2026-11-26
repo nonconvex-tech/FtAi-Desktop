@@ -1,0 +1,17 @@
+---
+source: crates/cli/src/tui/view.rs
+expression: terminal.backend()
+---
+" 已配对的设备                                               " Hidden by multi-width symbols: [(2, " "), (4, " "), (6, " "), (8, " "), (10, " "), (12, " ")]
+"                                                            "
+" 选一台设备移除：                                           " Hidden by multi-width symbols: [(2, " "), (4, " "), (6, " "), (8, " "), (10, " "), (12, " "), (14, " "), (16, " ")]
+"                                                            "
+" ↑ 还有 2 台                                                " Hidden by multi-width symbols: [(4, " "), (6, " "), (11, " ")]
+"   iPhone              0b9e6f4c-1d2a-4c7e-9f3b-5a8d2e7c1f02 "
+"   A very long devic…  0b9e6f4c-1d2a-4c7e-9f3b-5a8d2e7c1f03 "
+"   iPad                0b9e6f4c-1d2a-4c7e-9f3b-5a8d2e7c1f04 "
+"   Windows 台式机      0b9e6f4c-1d2a-4c7e-9f3b-5a8d2e7c1f05 " Hidden by multi-width symbols: [(12, " "), (14, " "), (16, " ")]
+"   Pixel 9             0b9e6f4c-1d2a-4c7e-9f3b-5a8d2e7c1f06 "
+" › gpu-box-01          0b9e6f4c-1d2a-4c7e-9f3b-5a8d2e7c1f07 "
+" ↓ 还有 1 台                                                " Hidden by multi-width symbols: [(4, " "), (6, " "), (11, " ")]
+" ↑↓ 选择 · Enter 移除 · Esc 退出                            " Hidden by multi-width symbols: [(5, " "), (7, " "), (18, " "), (20, " "), (29, " "), (31, " ")]

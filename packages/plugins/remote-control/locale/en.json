@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Remote control",
+    "description": "Allow mobile devices to start or continue conversations on this device. Disabling this does not affect controlling other added remote devices.",
+    "enableNotice": [
+      "Phones signed in to the same account can connect to this device via the FtAi mini program to view and continue local conversations.",
+      "By default, new devices require confirmation on this device by entering the 6-digit verification code on first connection.",
+      "Remote control stops automatically when FtAi exits, and can be disabled at any time.",
+      "Disabling remote control only blocks incoming access to this device; controlling other remote devices remains unaffected."
+    ]
+  }
+}

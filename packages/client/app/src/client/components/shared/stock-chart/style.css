@@ -1,0 +1,95 @@
+.stock-chart-shell {
+  touch-action: pan-y;
+  position: relative;
+}
+
+.stock-chart-detail-header {
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1rem;
+  /* 仅摘要行保持单行裁切；指标行单独换行，并由 ResizeObserver 同步实际高度。 */
+}
+
+/* 摘要行自己裁切：父级 overflow 只裁到 padding 边缘，行若溢出会压进为范围菜单预留的右侧留白。 */
+.stock-chart-detail-header__row {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 1rem;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.stock-chart-indicator-header {
+  min-width: 0;
+  align-items: baseline;
+  align-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.stock-chart-detail-header__item {
+  display: inline-flex;
+  align-items: baseline;
+  line-height: 1rem;
+}
+
+.stock-chart-indicator-header > .stock-chart-detail-header__item {
+  white-space: nowrap;
+}
+
+.stock-chart-detail-pane-header {
+  min-width: 0;
+}
+
+.stock-tooltip {
+  min-width: 10rem;
+  padding: 0.625rem 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 标记浮层宽度刚好容下最长一行且不换行：贴近图右缘时绝对定位元素会被压窄、把名称折成两行。
+   清掉 .stock-tooltip 的最小宽度，否则内容短时会留白；写在这里而不用 Tailwind 类，因为未分层的 .stock-tooltip min-width 会盖过工具类。 */
+.stock-chart-mark-popover {
+  width: max-content;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.stock-tooltip__header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid color-mix(in oklch, var(--border) 70%, transparent);
+}
+
+.stock-tooltip__indicator {
+  width: 0.375rem;
+  height: 0.375rem;
+  flex: none;
+  border-radius: 9999px;
+}
+
+.stock-tooltip__title {
+  color: var(--foreground);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.stock-tooltip__rows {
+  display: grid;
+  grid-template-columns: auto auto;
+  align-items: baseline;
+  gap: 0.25rem 1rem;
+}
+
+.stock-tooltip__label {
+  color: var(--muted-foreground);
+}
+
+.stock-tooltip__value {
+  color: var(--foreground);
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+}

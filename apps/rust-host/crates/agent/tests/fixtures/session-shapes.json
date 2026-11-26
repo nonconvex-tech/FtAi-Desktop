@@ -1,0 +1,2404 @@
+{
+ "about": "Session writings that 0.12 opens: recorded from the sessions written by the title, goal, turn and subagent tests, all 77 of which passed 0.12's own reader (JSONL store, Session.fromRestore with image offload, strict goal fold, subagent descriptor) on 2026-10-30 before the 0.12 code left the repository. See tests/support/session_shapes.rs. Added on 2026-10-30: replacing the system message when the system prompt changes (continuing a 0.12 team session without ACN, test team_sessions_from_0_12_open_and_continue_without_acn); 0.12's reader opened that session before and after the continued turn. Added on 2026-11-06: the whole summary reply in compaction/summary (usage with cacheReadTokens, reasoning and tool-call blocks in rawOutput; test compaction_records_the_raw_summary_reply_and_its_usage); 0.12's compaction writes these fields, its strict payload check accepts this writing and rejects broken variants, and the packaged 0.12.5 listed, opened and rendered such a session. Added on 2026-11-06: cacheReadTokens in the usage of assistant/message (test reply_usage_records_cache_read_tokens); 0.12's payload semantics check accepts it and rejects broken variants, and the packaged 0.12.5 opened such a session and counted the cached tokens in its context usage. Added on 2026-11-07: the optional plugin field (which plugin answered or switched) on approval/decided, approval/policy and permission/preset; the packaged 0.12.5 opened and rendered such sessions the same with and without the field, and its v4 reader accepts it (only the v0 key table used by the v0 and v1 migrations rejects it, and v4 files do not go through that table). Added on 2026-11-16: cacheWriteTokens in the usage of assistant/message and compaction/summary (Anthropic Messages reports cache writes; test anthropic_turn_replays_signatures_and_records_cache_writes); 0.12's llm-pi-ai writes this field itself (mapUsage), its strict payload semantics check (tokenUsageValue, shared by both events) accepts it and rejects a string or negative value, and 0.12's session reader opened such a session. Added on 2026-11-16: the optional HTTP status on the failure of llm/retry and of turn/end errors (tests server_error_is_retried_within_the_step, failure_that_is_not_retryable_ends_the_turn); 0.12's LlmFailure declares it, its strict payload semantics check (llmFailureValue, an exact key table shared by both events) accepts it and rejects a string, out-of-range or fractional value and unknown keys, 0.12's session reader opened such sessions, and the packaged 0.12.5 listed, opened and rendered them, showing the status on the error card. Added on 2026-11-17: agent-preset/selected (dsh's event for switching a blank session's agent preset, data { agentPreset }; test sessions_keep_the_preset_they_start_with) and third-party preset ids in the header's agentPreset; 0.12's strict payload and header checks accept them and reject broken variants (missing or non-string agentPreset, extra keys), and the packaged 0.12.5 listed, opened and rendered such sessions. 0.12.5 cannot continue a session whose preset it does not have (resume fails with an unknown agent preset), the same rule FtAi follows for a preset whose plugin is gone; with a preset 0.12.5 has, the event resumes and continues normally. From 2026-11-18 the fixture no longer tracks what 0.12.5 opens: downgrading to 0.12.5 is not supported any more, and new writings are added after review without a 0.12.5 check. Added on 2026-11-18: the orchestrator source of user messages ({ kind: orchestrator, form }, the hidden handover messages of Orchestrator mode; tests/orchestrator.rs); not checked against 0.12.",
+ "objects": {
+  "agent-preset/selected": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "agent-preset/selected.data": {
+   "keys": [
+    "agentPreset"
+   ],
+   "required": [
+    "agentPreset"
+   ]
+  },
+  "agent/inbox/spliced": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "agent/inbox/spliced.data": {
+   "keys": [
+    "inserted",
+    "outcome",
+    "removedCount",
+    "start",
+    "target"
+   ],
+   "required": [
+    "inserted",
+    "start",
+    "target"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>": {
+   "keys": [
+    "content",
+    "id",
+    "role",
+    "source"
+   ],
+   "required": [
+    "content",
+    "id",
+    "role",
+    "source"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=file>": {
+   "keys": [
+    "attachment",
+    "type"
+   ],
+   "required": [
+    "attachment",
+    "type"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=file>.attachment": {
+   "keys": [
+    "attachmentId",
+    "bytes",
+    "name"
+   ],
+   "required": [
+    "attachmentId",
+    "bytes",
+    "name"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=image>": {
+   "keys": [
+    "attachment",
+    "type"
+   ],
+   "required": [
+    "attachment",
+    "type"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=image>.attachment": {
+   "keys": [
+    "attachmentId",
+    "bytes",
+    "height",
+    "mediaType",
+    "name",
+    "width"
+   ],
+   "required": [
+    "attachmentId",
+    "bytes",
+    "height",
+    "mediaType",
+    "name",
+    "width"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=text>": {
+   "keys": [
+    "text",
+    "type"
+   ],
+   "required": [
+    "text",
+    "type"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=agent-message>": {
+   "keys": [
+    "form",
+    "kind",
+    "senderSessionId"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "senderSessionId"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=goal>": {
+   "keys": [
+    "goalId",
+    "kind",
+    "revision",
+    "round"
+   ],
+   "required": [
+    "goalId",
+    "kind",
+    "revision",
+    "round"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=orchestrator>": {
+   "keys": [
+    "form",
+    "kind"
+   ],
+   "required": [
+    "form",
+    "kind"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=schedule>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=subagent-settled>": {
+   "keys": [
+    "form",
+    "kind",
+    "senderSessionId",
+    "summary"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "senderSessionId",
+    "summary"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=tool-goal>": {
+   "keys": [
+    "form",
+    "kind",
+    "summary"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "summary"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=tool-jobs>": {
+   "keys": [
+    "form",
+    "kind",
+    "summary"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "summary"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=user-approval>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=user>": {
+   "keys": [
+    "clientTimeZone",
+    "kind",
+    "rpcId"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=working-directory>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "approval/asked": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "approval/asked.data": {
+   "keys": [
+    "callId",
+    "id",
+    "reason",
+    "toolName"
+   ],
+   "required": [
+    "id",
+    "toolName"
+   ]
+  },
+  "approval/decided": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "approval/decided.data": {
+   "keys": [
+    "id",
+    "outcome",
+    "plugin"
+   ],
+   "required": [
+    "id",
+    "outcome"
+   ]
+  },
+  "approval/policy": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "approval/policy.data": {
+   "keys": [
+    "plugin",
+    "policy",
+    "source"
+   ],
+   "required": [
+    "policy"
+   ]
+  },
+  "assistant/attempt": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "assistant/attempt.data": {
+   "keys": [
+    "step",
+    "stream",
+    "turn"
+   ],
+   "required": [
+    "step",
+    "stream",
+    "turn"
+   ]
+  },
+  "assistant/message": {
+   "keys": [
+    "data",
+    "seq",
+    "surfaceOp",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "surfaceOp",
+    "time",
+    "type"
+   ]
+  },
+  "assistant/message.data": {
+   "keys": [
+    "interrupted",
+    "message",
+    "step",
+    "stream",
+    "turn",
+    "usage"
+   ],
+   "required": [
+    "message",
+    "step",
+    "stream",
+    "turn"
+   ]
+  },
+  "assistant/message.data.message<role=assistant>": {
+   "keys": [
+    "content",
+    "id",
+    "role",
+    "source"
+   ],
+   "required": [
+    "content",
+    "id",
+    "role",
+    "source"
+   ]
+  },
+  "assistant/message.data.message<role=assistant>.content[]<type=reasoning>": {
+   "keys": [
+    "text",
+    "type"
+   ],
+   "required": [
+    "text",
+    "type"
+   ]
+  },
+  "assistant/message.data.message<role=assistant>.content[]<type=text>": {
+   "keys": [
+    "text",
+    "type"
+   ],
+   "required": [
+    "text",
+    "type"
+   ]
+  },
+  "assistant/message.data.message<role=assistant>.content[]<type=tool-call>": {
+   "keys": [
+    "arguments",
+    "id",
+    "name",
+    "type"
+   ],
+   "required": [
+    "arguments",
+    "id",
+    "name",
+    "type"
+   ]
+  },
+  "assistant/message.data.message<role=assistant>.source<kind=model>": {
+   "keys": [
+    "kind",
+    "model",
+    "provider",
+    "replayState"
+   ],
+   "required": [
+    "kind",
+    "model",
+    "provider"
+   ]
+  },
+  "assistant/message.data.usage": {
+   "keys": [
+    "cacheReadTokens",
+    "cacheWriteTokens",
+    "inputTokens",
+    "outputTokens",
+    "totalTokens"
+   ],
+   "required": [
+    "inputTokens",
+    "outputTokens",
+    "totalTokens"
+   ]
+  },
+  "command/done": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "command/done.data<kind=error>": {
+   "keys": [
+    "commandId",
+    "kind",
+    "text"
+   ],
+   "required": [
+    "commandId",
+    "kind",
+    "text"
+   ]
+  },
+  "command/done.data<kind=success>": {
+   "keys": [
+    "commandId",
+    "kind",
+    "sourceEventSeq",
+    "text"
+   ],
+   "required": [
+    "commandId",
+    "kind",
+    "text"
+   ]
+  },
+  "command/run": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "command/run.data": {
+   "keys": [
+    "args",
+    "commandId",
+    "name",
+    "source"
+   ],
+   "required": [
+    "args",
+    "commandId",
+    "name",
+    "source"
+   ]
+  },
+  "command/run.data.source<kind=user>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "compaction/end": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "compaction/end.data": {
+   "keys": [
+    "compactionId",
+    "error",
+    "sourceCommandId",
+    "turn"
+   ],
+   "required": [
+    "compactionId",
+    "turn"
+   ]
+  },
+  "compaction/start": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "compaction/start.data": {
+   "keys": [
+    "compactionId",
+    "sourceCommandId",
+    "turn"
+   ],
+   "required": [
+    "compactionId",
+    "turn"
+   ]
+  },
+  "compaction/summary": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "compaction/summary.data": {
+   "keys": [
+    "compactionId",
+    "llmStreamCall",
+    "maxTokens",
+    "model",
+    "provider",
+    "rawOutput",
+    "shadowedRange",
+    "shadowedSeqs",
+    "shadowedTokenCount",
+    "sourceCommandId",
+    "summary",
+    "usage"
+   ],
+   "required": [
+    "compactionId",
+    "llmStreamCall",
+    "maxTokens",
+    "model",
+    "provider",
+    "rawOutput",
+    "shadowedRange",
+    "shadowedSeqs",
+    "shadowedTokenCount",
+    "summary"
+   ]
+  },
+  "compaction/summary.data.rawOutput[]<type=reasoning>": {
+   "keys": [
+    "text",
+    "type"
+   ],
+   "required": [
+    "text",
+    "type"
+   ]
+  },
+  "compaction/summary.data.rawOutput[]<type=text>": {
+   "keys": [
+    "text",
+    "type"
+   ],
+   "required": [
+    "text",
+    "type"
+   ]
+  },
+  "compaction/summary.data.rawOutput[]<type=tool-call>": {
+   "keys": [
+    "arguments",
+    "id",
+    "name",
+    "type"
+   ],
+   "required": [
+    "arguments",
+    "id",
+    "name",
+    "type"
+   ]
+  },
+  "compaction/summary.data.shadowedRange": {
+   "keys": [
+    "end",
+    "start"
+   ],
+   "required": [
+    "end",
+    "start"
+   ]
+  },
+  "compaction/summary.data.summary[]<type=text>": {
+   "keys": [
+    "text",
+    "type"
+   ],
+   "required": [
+    "text",
+    "type"
+   ]
+  },
+  "compaction/summary.data.usage": {
+   "keys": [
+    "cacheReadTokens",
+    "cacheWriteTokens",
+    "inputTokens",
+    "outputTokens",
+    "totalTokens"
+   ],
+   "required": [
+    "inputTokens",
+    "outputTokens",
+    "totalTokens"
+   ]
+  },
+  "deliverables/presented": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "deliverables/presented.data": {
+   "keys": [
+    "callId",
+    "files",
+    "turn"
+   ],
+   "required": [
+    "callId",
+    "files",
+    "turn"
+   ]
+  },
+  "deliverables/presented.data.files[]": {
+   "keys": [
+    "description",
+    "path"
+   ],
+   "required": [
+    "path"
+   ]
+  },
+  "goal/change": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "goal/change.data<kind=goal/change>": {
+   "keys": [
+    "cleared",
+    "clearedAt",
+    "createdAt",
+    "goal",
+    "kind",
+    "operation",
+    "roundsStarted",
+    "updatedAt",
+    "version"
+   ],
+   "required": [
+    "kind",
+    "operation",
+    "version"
+   ]
+  },
+  "goal/change.data<kind=goal/change>.cleared": {
+   "keys": [
+    "id",
+    "revision"
+   ],
+   "required": [
+    "id",
+    "revision"
+   ]
+  },
+  "goal/change.data<kind=goal/change>.goal": {
+   "keys": [
+    "blockedReason",
+    "id",
+    "maxGoalRounds",
+    "objective",
+    "phase",
+    "revision"
+   ],
+   "required": [
+    "id",
+    "maxGoalRounds",
+    "objective",
+    "phase",
+    "revision"
+   ]
+  },
+  "goal/change.data<kind=goal/change>.goal.blockedReason": {
+   "keys": [
+    "code",
+    "message"
+   ],
+   "required": [
+    "code",
+    "message"
+   ]
+  },
+  "header": {
+   "keys": [
+    "agentPreset",
+    "createdAt",
+    "cwd",
+    "delegationDepth",
+    "id",
+    "isSeeded",
+    "origin",
+    "parentSession",
+    "type",
+    "version"
+   ],
+   "required": [
+    "agentPreset",
+    "createdAt",
+    "cwd",
+    "delegationDepth",
+    "id",
+    "isSeeded",
+    "type",
+    "version"
+   ]
+  },
+  "llm/retry": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "llm/retry-started": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "llm/retry-started.data": {
+   "keys": [
+    "retry",
+    "retryId",
+    "step",
+    "turn"
+   ],
+   "required": [
+    "retry",
+    "retryId",
+    "step",
+    "turn"
+   ]
+  },
+  "llm/retry.data": {
+   "keys": [
+    "delayMs",
+    "failure",
+    "maxRetries",
+    "mode",
+    "policyKey",
+    "provider",
+    "retry",
+    "retryId",
+    "step",
+    "turn"
+   ],
+   "required": [
+    "delayMs",
+    "failure",
+    "maxRetries",
+    "mode",
+    "policyKey",
+    "provider",
+    "retry",
+    "retryId",
+    "step",
+    "turn"
+   ]
+  },
+  "llm/retry.data.failure": {
+   "keys": [
+    "code",
+    "message",
+    "status"
+   ],
+   "required": [
+    "code",
+    "message"
+   ]
+  },
+  "model/selection": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "model/selection.data": {
+   "keys": [
+    "model",
+    "provider",
+    "reasoningEffort"
+   ],
+   "required": [
+    "model",
+    "provider"
+   ]
+  },
+  "permission/preset": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "permission/preset.data": {
+   "keys": [
+    "plugin",
+    "preset"
+   ],
+   "required": [
+    "preset"
+   ]
+  },
+  "plugin:*": {
+   "keys": [
+    "data",
+    "ignorable",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "ignorable",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "request/context": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "request/context.data": {
+   "keys": [
+    "contextWindow",
+    "model",
+    "provider"
+   ],
+   "required": [
+    "contextWindow",
+    "model",
+    "provider"
+   ]
+  },
+  "request/header": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "request/header.data": {
+   "keys": [
+    "header",
+    "reason",
+    "startsSeries"
+   ],
+   "required": [
+    "header",
+    "reason"
+   ]
+  },
+  "request/header.data.header": {
+   "keys": [
+    "config",
+    "tools"
+   ],
+   "required": [
+    "config"
+   ]
+  },
+  "request/header.data.header.config": {
+   "keys": [
+    "model",
+    "provider",
+    "reasoningEffort"
+   ],
+   "required": [
+    "model",
+    "provider"
+   ]
+  },
+  "request/header.data.header.tools[]": {
+   "keys": [
+    "description",
+    "name",
+    "parameters"
+   ],
+   "required": [
+    "description",
+    "name",
+    "parameters"
+   ]
+  },
+  "sandbox/mode": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "sandbox/mode.data": {
+   "keys": [
+    "mode",
+    "source"
+   ],
+   "required": [
+    "mode"
+   ]
+  },
+  "session/end-seed": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "session/end-seed.data": {
+   "keys": [
+    "inherited"
+   ],
+   "required": []
+  },
+  "session/title": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "session/title-llm-request": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "session/title-llm-request.data": {
+   "keys": [
+    "maxTokens",
+    "messageSeqs",
+    "messages",
+    "reasoningEffort",
+    "route",
+    "system",
+    "titleProvider"
+   ],
+   "required": [
+    "maxTokens",
+    "messageSeqs",
+    "messages",
+    "reasoningEffort",
+    "route",
+    "system",
+    "titleProvider"
+   ]
+  },
+  "session/title-llm-request.data.messages[]<role=user>": {
+   "keys": [
+    "content",
+    "id",
+    "role",
+    "source"
+   ],
+   "required": [
+    "content",
+    "id",
+    "role",
+    "source"
+   ]
+  },
+  "session/title-llm-request.data.messages[]<role=user>.content[]<type=text>": {
+   "keys": [
+    "text",
+    "type"
+   ],
+   "required": [
+    "text",
+    "type"
+   ]
+  },
+  "session/title-llm-request.data.messages[]<role=user>.source<kind=dsh-session-title-llm>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "session/title-llm-request.data.route": {
+   "keys": [
+    "model",
+    "provider"
+   ],
+   "required": [
+    "model",
+    "provider"
+   ]
+  },
+  "session/title.data": {
+   "keys": [
+    "messageSeqs",
+    "source",
+    "title"
+   ],
+   "required": [
+    "messageSeqs",
+    "source",
+    "title"
+   ]
+  },
+  "session/title.data.source<kind=fallback>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "session/title.data.source<kind=provider>": {
+   "keys": [
+    "kind",
+    "model",
+    "provider"
+   ],
+   "required": [
+    "kind",
+    "model",
+    "provider"
+   ]
+  },
+  "session/title.data.source<kind=provider>.model": {
+   "keys": [
+    "model",
+    "provider"
+   ],
+   "required": [
+    "model",
+    "provider"
+   ]
+  },
+  "session/title.data.source<kind=user>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "step/end": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "step/end.data": {
+   "keys": [
+    "step",
+    "turn"
+   ],
+   "required": [
+    "step",
+    "turn"
+   ]
+  },
+  "step/start": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "step/start.data": {
+   "keys": [
+    "step",
+    "turn"
+   ],
+   "required": [
+    "step",
+    "turn"
+   ]
+  },
+  "subagent/catalog": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "subagent/catalog.data": {
+   "keys": [
+    "childCreatedAt",
+    "childId",
+    "label",
+    "mode",
+    "version"
+   ],
+   "required": [
+    "childCreatedAt",
+    "childId",
+    "label",
+    "mode",
+    "version"
+   ]
+  },
+  "subagent/descriptor": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "subagent/descriptor.data": {
+   "keys": [
+    "agentModel",
+    "agentProvider",
+    "agentReasoningEffort",
+    "label",
+    "mode",
+    "provider",
+    "toolFilter",
+    "version"
+   ],
+   "required": [
+    "agentModel",
+    "agentProvider",
+    "label",
+    "mode",
+    "provider",
+    "version"
+   ]
+  },
+  "subagent/descriptor.data.toolFilter": {
+   "keys": [
+    "deny"
+   ],
+   "required": [
+    "deny"
+   ]
+  },
+  "system/message": {
+   "keys": [
+    "data",
+    "seq",
+    "sourceEventSeqs",
+    "surfaceOp",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "surfaceOp",
+    "time",
+    "type"
+   ]
+  },
+  "system/message.data": {
+   "keys": [
+    "message",
+    "step",
+    "turn"
+   ],
+   "required": [
+    "message",
+    "step",
+    "turn"
+   ]
+  },
+  "system/message.data.message<role=system>": {
+   "keys": [
+    "content",
+    "id",
+    "role",
+    "source"
+   ],
+   "required": [
+    "content",
+    "id",
+    "role",
+    "source"
+   ]
+  },
+  "system/message.data.message<role=system>.content[]<type=text>": {
+   "keys": [
+    "text",
+    "type"
+   ],
+   "required": [
+    "text",
+    "type"
+   ]
+  },
+  "system/message.data.message<role=system>.source<kind=system-prompt>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "system/message.surfaceOp<op=replace>": {
+   "keys": [
+    "endSeq",
+    "op",
+    "startSeq"
+   ],
+   "required": [
+    "endSeq",
+    "op",
+    "startSeq"
+   ]
+  },
+  "todo/write": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "todo/write.data": {
+   "keys": [
+    "todos"
+   ],
+   "required": [
+    "todos"
+   ]
+  },
+  "todo/write.data.todos[]": {
+   "keys": [
+    "content",
+    "status"
+   ],
+   "required": [
+    "content",
+    "status"
+   ]
+  },
+  "tool/call": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "tool/call.data": {
+   "keys": [
+    "arguments",
+    "callId",
+    "name",
+    "step",
+    "turn"
+   ],
+   "required": [
+    "arguments",
+    "callId",
+    "name",
+    "step",
+    "turn"
+   ]
+  },
+  "tool/result": {
+   "keys": [
+    "data",
+    "seq",
+    "sourceEventSeqs",
+    "surfaceOp",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "sourceEventSeqs",
+    "surfaceOp",
+    "time",
+    "type"
+   ]
+  },
+  "tool/result.data": {
+   "keys": [
+    "error",
+    "message",
+    "meta",
+    "step",
+    "turn"
+   ],
+   "required": [
+    "message",
+    "step",
+    "turn"
+   ]
+  },
+  "tool/result.data.error": {
+   "keys": [
+    "code",
+    "name"
+   ],
+   "required": [
+    "code",
+    "name"
+   ]
+  },
+  "tool/result.data.message<role=tool>": {
+   "keys": [
+    "content",
+    "id",
+    "isError",
+    "role",
+    "source",
+    "toolCallId"
+   ],
+   "required": [
+    "content",
+    "id",
+    "isError",
+    "role",
+    "source",
+    "toolCallId"
+   ]
+  },
+  "tool/result.data.message<role=tool>.content[]<type=image>": {
+   "keys": [
+    "attachment",
+    "type"
+   ],
+   "required": [
+    "attachment",
+    "type"
+   ]
+  },
+  "tool/result.data.message<role=tool>.content[]<type=image>.attachment": {
+   "keys": [
+    "attachmentId",
+    "bytes",
+    "height",
+    "mediaType",
+    "name",
+    "width"
+   ],
+   "required": [
+    "attachmentId",
+    "bytes",
+    "height",
+    "mediaType",
+    "width"
+   ]
+  },
+  "tool/result.data.message<role=tool>.content[]<type=text>": {
+   "keys": [
+    "text",
+    "type"
+   ],
+   "required": [
+    "text",
+    "type"
+   ]
+  },
+  "tool/result.data.message<role=tool>.source<kind=tool>": {
+   "keys": [
+    "callId",
+    "kind"
+   ],
+   "required": [
+    "callId",
+    "kind"
+   ]
+  },
+  "turn/end": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "turn/end.data": {
+   "keys": [
+    "reason",
+    "turn"
+   ],
+   "required": [
+    "reason",
+    "turn"
+   ]
+  },
+  "turn/end.data.reason<kind=aborted>": {
+   "keys": [
+    "kind",
+    "reason"
+   ],
+   "required": [
+    "kind",
+    "reason"
+   ]
+  },
+  "turn/end.data.reason<kind=aborted>.reason<kind=hook>": {
+   "keys": [
+    "kind",
+    "reason"
+   ],
+   "required": [
+    "kind",
+    "reason"
+   ]
+  },
+  "turn/end.data.reason<kind=aborted>.reason<kind=parent>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "turn/end.data.reason<kind=aborted>.reason<kind=user>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "turn/end.data.reason<kind=blocked>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "turn/end.data.reason<kind=completed>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "turn/end.data.reason<kind=error>": {
+   "keys": [
+    "error",
+    "kind"
+   ],
+   "required": [
+    "error",
+    "kind"
+   ]
+  },
+  "turn/end.data.reason<kind=error>.error": {
+   "keys": [
+    "code",
+    "message",
+    "status"
+   ],
+   "required": [
+    "code",
+    "message"
+   ]
+  },
+  "turn/end.data.reason<kind=interrupted>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "turn/end.data.reason<kind=max-tokens>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "turn/start": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "turn/start.data": {
+   "keys": [
+    "turn"
+   ],
+   "required": [
+    "turn"
+   ]
+  },
+  "user/message": {
+   "keys": [
+    "data",
+    "seq",
+    "sourceEventSeqs",
+    "surfaceOp",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "surfaceOp",
+    "time",
+    "type"
+   ]
+  },
+  "user/message.data<role=user>": {
+   "keys": [
+    "content",
+    "id",
+    "role",
+    "source"
+   ],
+   "required": [
+    "content",
+    "id",
+    "role",
+    "source"
+   ]
+  },
+  "user/message.data<role=user>.content[]<type=file>": {
+   "keys": [
+    "attachment",
+    "type"
+   ],
+   "required": [
+    "attachment",
+    "type"
+   ]
+  },
+  "user/message.data<role=user>.content[]<type=file>.attachment": {
+   "keys": [
+    "attachmentId",
+    "bytes",
+    "name"
+   ],
+   "required": [
+    "attachmentId",
+    "bytes",
+    "name"
+   ]
+  },
+  "user/message.data<role=user>.content[]<type=image>": {
+   "keys": [
+    "attachment",
+    "type"
+   ],
+   "required": [
+    "attachment",
+    "type"
+   ]
+  },
+  "user/message.data<role=user>.content[]<type=image>.attachment": {
+   "keys": [
+    "attachmentId",
+    "bytes",
+    "height",
+    "mediaType",
+    "name",
+    "width"
+   ],
+   "required": [
+    "attachmentId",
+    "bytes",
+    "height",
+    "mediaType",
+    "name",
+    "width"
+   ]
+  },
+  "user/message.data<role=user>.content[]<type=text>": {
+   "keys": [
+    "text",
+    "type"
+   ],
+   "required": [
+    "text",
+    "type"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=agent-instructions>": {
+   "keys": [
+    "baseline",
+    "baselineIdentity",
+    "changes",
+    "form",
+    "kind"
+   ],
+   "required": [
+    "baseline",
+    "baselineIdentity",
+    "changes",
+    "form",
+    "kind"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=agent-instructions>.changes[]": {
+   "keys": [
+    "action",
+    "digest",
+    "path",
+    "scope"
+   ],
+   "required": [
+    "action",
+    "digest",
+    "path",
+    "scope"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=agent-message>": {
+   "keys": [
+    "form",
+    "kind",
+    "senderSessionId"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "senderSessionId"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=compact-checkpoint>": {
+   "keys": [
+    "compactionId",
+    "kind",
+    "sourceCommandId"
+   ],
+   "required": [
+    "compactionId",
+    "kind"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=goal>": {
+   "keys": [
+    "goalId",
+    "kind",
+    "revision",
+    "round"
+   ],
+   "required": [
+    "goalId",
+    "kind",
+    "revision",
+    "round"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=model-selection>": {
+   "keys": [
+    "form",
+    "kind",
+    "summary"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "summary"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=orchestrator>": {
+   "keys": [
+    "form",
+    "kind"
+   ],
+   "required": [
+    "form",
+    "kind"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=runtime-context>": {
+   "keys": [
+    "form",
+    "kind",
+    "sections"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "sections"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=runtime-context>.sections[]": {
+   "keys": [
+    "name",
+    "text"
+   ],
+   "required": [
+    "name",
+    "text"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=schedule>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=subagent-settled>": {
+   "keys": [
+    "form",
+    "kind",
+    "senderSessionId",
+    "summary"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "senderSessionId",
+    "summary"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=test-hint>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=time-context>": {
+   "keys": [
+    "form",
+    "kind",
+    "sections"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "sections"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=time-context>.sections[]": {
+   "keys": [
+    "name",
+    "text"
+   ],
+   "required": [
+    "name",
+    "text"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=tool-goal>": {
+   "keys": [
+    "form",
+    "kind",
+    "summary"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "summary"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=tool-jobs>": {
+   "keys": [
+    "form",
+    "kind",
+    "summary"
+   ],
+   "required": [
+    "form",
+    "kind",
+    "summary"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=user-approval>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=user>": {
+   "keys": [
+    "clientTimeZone",
+    "kind",
+    "rpcId"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "user/message.data<role=user>.source<kind=working-directory>": {
+   "keys": [
+    "kind"
+   ],
+   "required": [
+    "kind"
+   ]
+  },
+  "user/message.surfaceOp<op=replace>": {
+   "keys": [
+    "endSeq",
+    "op",
+    "startSeq"
+   ],
+   "required": [
+    "endSeq",
+    "op",
+    "startSeq"
+   ]
+  },
+  "working-directory/change": {
+   "keys": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ],
+   "required": [
+    "data",
+    "seq",
+    "time",
+    "type"
+   ]
+  },
+  "working-directory/change.data": {
+   "keys": [
+    "cwd"
+   ],
+   "required": [
+    "cwd"
+   ]
+  }
+ },
+ "values": [
+  "agent-preset/selected.data.agentPreset: string",
+  "agent-preset/selected.seq: number",
+  "agent-preset/selected.time: number",
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=file>.attachment.attachmentId: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=file>.attachment.bytes: number",
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=file>.attachment.name: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=image>.attachment.attachmentId: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=image>.attachment.bytes: number",
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=image>.attachment.height: number",
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=image>.attachment.mediaType: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=image>.attachment.name: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=image>.attachment.width: number",
+  "agent/inbox/spliced.data.inserted[]<role=user>.content[]<type=text>.text: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.id: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=agent-message>.form: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=agent-message>.senderSessionId: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=goal>.goalId: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=goal>.revision: number",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=goal>.round: number",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=orchestrator>.form: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=subagent-settled>.form: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=subagent-settled>.senderSessionId: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=subagent-settled>.summary: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=tool-goal>.form: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=tool-goal>.summary: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=tool-jobs>.form: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=tool-jobs>.summary: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=user>.clientTimeZone: string",
+  "agent/inbox/spliced.data.inserted[]<role=user>.source<kind=user>.rpcId: string",
+  "agent/inbox/spliced.data.outcome: string",
+  "agent/inbox/spliced.data.removedCount: number",
+  "agent/inbox/spliced.data.start: number",
+  "agent/inbox/spliced.data.target: string",
+  "agent/inbox/spliced.seq: number",
+  "agent/inbox/spliced.time: number",
+  "approval/asked.data.callId: string",
+  "approval/asked.data.id: string",
+  "approval/asked.data.reason: string",
+  "approval/asked.data.toolName: string",
+  "approval/asked.seq: number",
+  "approval/asked.time: number",
+  "approval/decided.data.id: string",
+  "approval/decided.data.outcome: string",
+  "approval/decided.data.plugin: string",
+  "approval/decided.seq: number",
+  "approval/decided.time: number",
+  "approval/policy.data.plugin: string",
+  "approval/policy.data.policy: string",
+  "approval/policy.data.source: string",
+  "approval/policy.seq: number",
+  "approval/policy.time: number",
+  "assistant/attempt.data.step: number",
+  "assistant/attempt.data.turn: number",
+  "assistant/attempt.seq: number",
+  "assistant/attempt.time: number",
+  "assistant/message.data.interrupted: bool",
+  "assistant/message.data.message<role=assistant>.content[]<type=reasoning>.text: string",
+  "assistant/message.data.message<role=assistant>.content[]<type=text>.text: string",
+  "assistant/message.data.message<role=assistant>.content[]<type=tool-call>.arguments: string",
+  "assistant/message.data.message<role=assistant>.content[]<type=tool-call>.id: string",
+  "assistant/message.data.message<role=assistant>.content[]<type=tool-call>.name: string",
+  "assistant/message.data.message<role=assistant>.id: string",
+  "assistant/message.data.message<role=assistant>.source<kind=model>.model: string",
+  "assistant/message.data.message<role=assistant>.source<kind=model>.provider: string",
+  "assistant/message.data.step: number",
+  "assistant/message.data.turn: number",
+  "assistant/message.data.usage.cacheReadTokens: number",
+  "assistant/message.data.usage.cacheWriteTokens: number",
+  "assistant/message.data.usage.inputTokens: number",
+  "assistant/message.data.usage.outputTokens: number",
+  "assistant/message.data.usage.totalTokens: number",
+  "assistant/message.seq: number",
+  "assistant/message.surfaceOp: string",
+  "assistant/message.time: number",
+  "command/done.data<kind=error>.commandId: string",
+  "command/done.data<kind=error>.text: string",
+  "command/done.data<kind=success>.commandId: string",
+  "command/done.data<kind=success>.sourceEventSeq: number",
+  "command/done.data<kind=success>.text: string",
+  "command/done.seq: number",
+  "command/done.time: number",
+  "command/run.data.args: string",
+  "command/run.data.commandId: string",
+  "command/run.data.name: string",
+  "command/run.seq: number",
+  "command/run.time: number",
+  "compaction/end.data.compactionId: string",
+  "compaction/end.data.error: string",
+  "compaction/end.data.sourceCommandId: string",
+  "compaction/end.data.turn: null",
+  "compaction/end.data.turn: number",
+  "compaction/end.seq: number",
+  "compaction/end.time: number",
+  "compaction/start.data.compactionId: string",
+  "compaction/start.data.sourceCommandId: string",
+  "compaction/start.data.turn: null",
+  "compaction/start.data.turn: number",
+  "compaction/start.seq: number",
+  "compaction/start.time: number",
+  "compaction/summary.data.compactionId: string",
+  "compaction/summary.data.llmStreamCall: bool",
+  "compaction/summary.data.maxTokens: number",
+  "compaction/summary.data.model: string",
+  "compaction/summary.data.provider: string",
+  "compaction/summary.data.rawOutput[]<type=reasoning>.text: string",
+  "compaction/summary.data.rawOutput[]<type=text>.text: string",
+  "compaction/summary.data.rawOutput[]<type=tool-call>.arguments: string",
+  "compaction/summary.data.rawOutput[]<type=tool-call>.id: string",
+  "compaction/summary.data.rawOutput[]<type=tool-call>.name: string",
+  "compaction/summary.data.shadowedRange.end: number",
+  "compaction/summary.data.shadowedRange.start: number",
+  "compaction/summary.data.shadowedSeqs[]: number",
+  "compaction/summary.data.shadowedTokenCount: number",
+  "compaction/summary.data.sourceCommandId: string",
+  "compaction/summary.data.summary[]<type=text>.text: string",
+  "compaction/summary.data.usage.cacheReadTokens: number",
+  "compaction/summary.data.usage.cacheWriteTokens: number",
+  "compaction/summary.data.usage.inputTokens: number",
+  "compaction/summary.data.usage.outputTokens: number",
+  "compaction/summary.data.usage.totalTokens: number",
+  "compaction/summary.seq: number",
+  "compaction/summary.time: number",
+  "deliverables/presented.data.callId: string",
+  "deliverables/presented.data.files[].description: string",
+  "deliverables/presented.data.files[].path: string",
+  "deliverables/presented.data.turn: number",
+  "deliverables/presented.seq: number",
+  "deliverables/presented.time: number",
+  "goal/change.data<kind=goal/change>.cleared.id: string",
+  "goal/change.data<kind=goal/change>.cleared.revision: number",
+  "goal/change.data<kind=goal/change>.clearedAt: number",
+  "goal/change.data<kind=goal/change>.createdAt: number",
+  "goal/change.data<kind=goal/change>.goal.blockedReason.code: string",
+  "goal/change.data<kind=goal/change>.goal.blockedReason.message: string",
+  "goal/change.data<kind=goal/change>.goal.id: string",
+  "goal/change.data<kind=goal/change>.goal.maxGoalRounds: number",
+  "goal/change.data<kind=goal/change>.goal.objective: string",
+  "goal/change.data<kind=goal/change>.goal.phase: string",
+  "goal/change.data<kind=goal/change>.goal.revision: number",
+  "goal/change.data<kind=goal/change>.operation: string",
+  "goal/change.data<kind=goal/change>.roundsStarted: number",
+  "goal/change.data<kind=goal/change>.updatedAt: number",
+  "goal/change.data<kind=goal/change>.version: number",
+  "goal/change.seq: number",
+  "goal/change.time: number",
+  "header.agentPreset: string",
+  "header.createdAt: number",
+  "header.cwd: string",
+  "header.delegationDepth: number",
+  "header.id: string",
+  "header.isSeeded: bool",
+  "header.origin: string",
+  "header.parentSession: string",
+  "header.version: number",
+  "llm/retry-started.data.retry: number",
+  "llm/retry-started.data.retryId: string",
+  "llm/retry-started.data.step: number",
+  "llm/retry-started.data.turn: number",
+  "llm/retry-started.seq: number",
+  "llm/retry-started.time: number",
+  "llm/retry.data.delayMs: number",
+  "llm/retry.data.failure.code: string",
+  "llm/retry.data.failure.message: string",
+  "llm/retry.data.failure.status: number",
+  "llm/retry.data.maxRetries: number",
+  "llm/retry.data.mode: string",
+  "llm/retry.data.policyKey: string",
+  "llm/retry.data.provider: string",
+  "llm/retry.data.retry: number",
+  "llm/retry.data.retryId: string",
+  "llm/retry.data.step: number",
+  "llm/retry.data.turn: number",
+  "llm/retry.seq: number",
+  "llm/retry.time: number",
+  "model/selection.data.model: string",
+  "model/selection.data.provider: string",
+  "model/selection.data.reasoningEffort: string",
+  "model/selection.seq: number",
+  "model/selection.time: number",
+  "permission/preset.data.plugin: string",
+  "permission/preset.data.preset: string",
+  "permission/preset.seq: number",
+  "permission/preset.time: number",
+  "request/context.data.contextWindow: number",
+  "request/context.data.model: string",
+  "request/context.data.provider: string",
+  "request/context.seq: number",
+  "request/context.time: number",
+  "request/header.data.header.config.model: string",
+  "request/header.data.header.config.provider: string",
+  "request/header.data.header.config.reasoningEffort: string",
+  "request/header.data.header.tools[].description: string",
+  "request/header.data.header.tools[].name: string",
+  "request/header.data.reason: string",
+  "request/header.data.startsSeries: bool",
+  "request/header.seq: number",
+  "request/header.time: number",
+  "sandbox/mode.data.mode: string",
+  "sandbox/mode.data.source: string",
+  "sandbox/mode.seq: number",
+  "sandbox/mode.time: number",
+  "session/end-seed.data.inherited: bool",
+  "session/end-seed.seq: number",
+  "session/end-seed.time: number",
+  "session/title-llm-request.data.maxTokens: number",
+  "session/title-llm-request.data.messageSeqs[]: number",
+  "session/title-llm-request.data.messages[]<role=user>.content[]<type=text>.text: string",
+  "session/title-llm-request.data.messages[]<role=user>.id: string",
+  "session/title-llm-request.data.reasoningEffort: string",
+  "session/title-llm-request.data.route.model: string",
+  "session/title-llm-request.data.route.provider: string",
+  "session/title-llm-request.data.system: string",
+  "session/title-llm-request.data.titleProvider: string",
+  "session/title-llm-request.seq: number",
+  "session/title-llm-request.time: number",
+  "session/title.data.messageSeqs[]: number",
+  "session/title.data.source<kind=provider>.model.model: string",
+  "session/title.data.source<kind=provider>.model.provider: string",
+  "session/title.data.source<kind=provider>.provider: string",
+  "session/title.data.title: string",
+  "session/title.seq: number",
+  "session/title.time: number",
+  "step/end.data.step: number",
+  "step/end.data.turn: number",
+  "step/end.seq: number",
+  "step/end.time: number",
+  "step/start.data.step: number",
+  "step/start.data.turn: number",
+  "step/start.seq: number",
+  "step/start.time: number",
+  "subagent/catalog.data.childCreatedAt: number",
+  "subagent/catalog.data.childId: string",
+  "subagent/catalog.data.label: string",
+  "subagent/catalog.data.mode: string",
+  "subagent/catalog.data.version: number",
+  "subagent/catalog.seq: number",
+  "subagent/catalog.time: number",
+  "subagent/descriptor.data.agentModel: string",
+  "subagent/descriptor.data.agentProvider: string",
+  "subagent/descriptor.data.agentReasoningEffort: string",
+  "subagent/descriptor.data.label: string",
+  "subagent/descriptor.data.mode: string",
+  "subagent/descriptor.data.provider: string",
+  "subagent/descriptor.data.toolFilter.deny[]: string",
+  "subagent/descriptor.data.version: number",
+  "subagent/descriptor.seq: number",
+  "subagent/descriptor.time: number",
+  "system/message.data.message<role=system>.content[]<type=text>.text: string",
+  "system/message.data.message<role=system>.id: string",
+  "system/message.data.step: number",
+  "system/message.data.turn: number",
+  "system/message.seq: number",
+  "system/message.sourceEventSeqs[]: number",
+  "system/message.surfaceOp: string",
+  "system/message.surfaceOp<op=replace>.endSeq: number",
+  "system/message.surfaceOp<op=replace>.startSeq: number",
+  "system/message.time: number",
+  "todo/write.data.todos[].content: string",
+  "todo/write.data.todos[].status: string",
+  "todo/write.seq: number",
+  "todo/write.time: number",
+  "tool/call.data.arguments: string",
+  "tool/call.data.callId: string",
+  "tool/call.data.name: string",
+  "tool/call.data.step: number",
+  "tool/call.data.turn: number",
+  "tool/call.seq: number",
+  "tool/call.time: number",
+  "tool/result.data.error.code: string",
+  "tool/result.data.error.name: string",
+  "tool/result.data.message<role=tool>.content[]<type=image>.attachment.attachmentId: string",
+  "tool/result.data.message<role=tool>.content[]<type=image>.attachment.bytes: number",
+  "tool/result.data.message<role=tool>.content[]<type=image>.attachment.height: number",
+  "tool/result.data.message<role=tool>.content[]<type=image>.attachment.mediaType: string",
+  "tool/result.data.message<role=tool>.content[]<type=image>.attachment.name: string",
+  "tool/result.data.message<role=tool>.content[]<type=image>.attachment.width: number",
+  "tool/result.data.message<role=tool>.content[]<type=text>.text: string",
+  "tool/result.data.message<role=tool>.id: string",
+  "tool/result.data.message<role=tool>.isError: bool",
+  "tool/result.data.message<role=tool>.source<kind=tool>.callId: string",
+  "tool/result.data.message<role=tool>.toolCallId: string",
+  "tool/result.data.step: number",
+  "tool/result.data.turn: number",
+  "tool/result.seq: number",
+  "tool/result.sourceEventSeqs[]: number",
+  "tool/result.surfaceOp: string",
+  "tool/result.time: number",
+  "turn/end.data.reason<kind=aborted>.reason<kind=hook>.reason: string",
+  "turn/end.data.reason<kind=error>.error.code: string",
+  "turn/end.data.reason<kind=error>.error.message: string",
+  "turn/end.data.reason<kind=error>.error.status: number",
+  "turn/end.data.turn: number",
+  "turn/end.seq: number",
+  "turn/end.time: number",
+  "turn/start.data.turn: number",
+  "turn/start.seq: number",
+  "turn/start.time: number",
+  "user/message.data<role=user>.content[]<type=file>.attachment.attachmentId: string",
+  "user/message.data<role=user>.content[]<type=file>.attachment.bytes: number",
+  "user/message.data<role=user>.content[]<type=file>.attachment.name: string",
+  "user/message.data<role=user>.content[]<type=image>.attachment.attachmentId: string",
+  "user/message.data<role=user>.content[]<type=image>.attachment.bytes: number",
+  "user/message.data<role=user>.content[]<type=image>.attachment.height: number",
+  "user/message.data<role=user>.content[]<type=image>.attachment.mediaType: string",
+  "user/message.data<role=user>.content[]<type=image>.attachment.name: string",
+  "user/message.data<role=user>.content[]<type=image>.attachment.width: number",
+  "user/message.data<role=user>.content[]<type=text>.text: string",
+  "user/message.data<role=user>.id: string",
+  "user/message.data<role=user>.source<kind=agent-instructions>.baseline: bool",
+  "user/message.data<role=user>.source<kind=agent-instructions>.baselineIdentity: string",
+  "user/message.data<role=user>.source<kind=agent-instructions>.changes[].action: string",
+  "user/message.data<role=user>.source<kind=agent-instructions>.changes[].digest: string",
+  "user/message.data<role=user>.source<kind=agent-instructions>.changes[].path: string",
+  "user/message.data<role=user>.source<kind=agent-instructions>.changes[].scope: string",
+  "user/message.data<role=user>.source<kind=agent-instructions>.form: string",
+  "user/message.data<role=user>.source<kind=agent-message>.form: string",
+  "user/message.data<role=user>.source<kind=agent-message>.senderSessionId: string",
+  "user/message.data<role=user>.source<kind=compact-checkpoint>.compactionId: string",
+  "user/message.data<role=user>.source<kind=compact-checkpoint>.sourceCommandId: string",
+  "user/message.data<role=user>.source<kind=goal>.goalId: string",
+  "user/message.data<role=user>.source<kind=goal>.revision: number",
+  "user/message.data<role=user>.source<kind=goal>.round: number",
+  "user/message.data<role=user>.source<kind=model-selection>.form: string",
+  "user/message.data<role=user>.source<kind=model-selection>.summary: string",
+  "user/message.data<role=user>.source<kind=orchestrator>.form: string",
+  "user/message.data<role=user>.source<kind=runtime-context>.form: string",
+  "user/message.data<role=user>.source<kind=runtime-context>.sections[].name: string",
+  "user/message.data<role=user>.source<kind=runtime-context>.sections[].text: string",
+  "user/message.data<role=user>.source<kind=subagent-settled>.form: string",
+  "user/message.data<role=user>.source<kind=subagent-settled>.senderSessionId: string",
+  "user/message.data<role=user>.source<kind=subagent-settled>.summary: string",
+  "user/message.data<role=user>.source<kind=time-context>.form: string",
+  "user/message.data<role=user>.source<kind=time-context>.sections[].name: string",
+  "user/message.data<role=user>.source<kind=time-context>.sections[].text: string",
+  "user/message.data<role=user>.source<kind=tool-goal>.form: string",
+  "user/message.data<role=user>.source<kind=tool-goal>.summary: string",
+  "user/message.data<role=user>.source<kind=tool-jobs>.form: string",
+  "user/message.data<role=user>.source<kind=tool-jobs>.summary: string",
+  "user/message.data<role=user>.source<kind=user>.clientTimeZone: string",
+  "user/message.data<role=user>.source<kind=user>.rpcId: string",
+  "user/message.seq: number",
+  "user/message.sourceEventSeqs[]: number",
+  "user/message.surfaceOp: string",
+  "user/message.surfaceOp<op=replace>.endSeq: number",
+  "user/message.surfaceOp<op=replace>.startSeq: number",
+  "user/message.time: number",
+  "working-directory/change.data.cwd: string",
+  "working-directory/change.seq: number",
+  "working-directory/change.time: number"
+ ]
+}

@@ -1,0 +1,57 @@
+# 远程控制（docs/rust-host/plugin-map.md「逐 token 推送与多机控制」），照 0.12 的 `@ftai/plugin-remote-control`：手机端（FtAi 小程序）经
+# ft-ai-server 的长连接在这台电脑上新建或继续对话。0.12 没有组合它的界面一半，这里同样只有后端。
+[package]
+name = "ftai-plugin-remote-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+# 端到端加密（e2e.rs）：X25519 握手、HKDF-SHA256 派生会话密钥、ChaCha20-Poly1305 帧，线上格式与小程序一致
+chacha20poly1305 = "0.10"
+ftai-agent = { path = "../../crates/agent" }
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+# 桌面端的长期私钥在凭据里（FTAI_REMOTE_CONTROL_E2E_KEY，与 0.12 同一条目）
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-plugin-ftai-account = { path = "../ftai-account" }
+ftai-plugin-network = { path = "../network" }
+ftai-plugin-sessions = { path = "../sessions" }
+ftai-plugin-workspace = { path = "../workspace" }
+ftai-remote = { path = "../../crates/remote" }
+# 白名单结果与手机建的会话（storages/ftai_remote_control.json）、已配对的手机（ftai_remote_control_devices.json），与 0.12 同样的文件
+ftai-storage = { path = "../../crates/storage" }
+futures.workspace = true
+# 登记时报的电脑名（0.12 的 os.hostname()）
+gethostname = "1"
+# 重连的抖动；握手的临时私钥、随机数与桌面端长期私钥
+getrandom = "0.3"
+hkdf = "0.12"
+percent-encoding = "2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+# 长连接：TLS 与代理隧道自己做，只用它的握手与帧
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+# 等本机确认的配对请求随流关掉而取消
+tokio-util = "0.7"
+tracing.workspace = true
+ts-rs.workspace = true
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+webpki-roots = "1"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+
+[dev-dependencies]
+# 假的 ft-ai-server（登记接口与长连接）与模拟的模型网关
+axum = { version = "0.8", features = ["ws"] }
+ftai-llm = { path = "../../crates/llm" }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }

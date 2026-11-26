@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+# 全部跑在 macOS：应用、Rust 宿主与两个 macOS 辅助程序的测试都按 macOS 写。
+# Rust 工具链按各工作区 rust-toolchain.toml 固定的版本安装：从仓库根目录用
+# --manifest-path 调 cargo 时那些文件不生效，所以这里显式指定。
+jobs:
+  ts-check-and-test:
+    name: TypeScript build, deps & tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Download Electron
+        run: node node_modules/electron/install.js
+      - name: Typecheck & build workspace packages
+        run: pnpm build
+      - name: Check module boundaries
+        run: pnpm check:deps
+      - name: Run unit tests
+        run: pnpm test
+
+  rust-host:
+    name: Rust host fmt & tests
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/rust-host -> target
+      - name: Check rustfmt
+        run: cargo fmt --manifest-path apps/rust-host/Cargo.toml --all --check
+      # 宿主的部分集成测试会起 TS 插件进程，先构建插件运行时与它依赖的 SDK。
+      - name: Build TS packages used by host tests
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter @ftai/plugin-host-api --filter @ftai/plugin-sdk --filter @ftai/plugin-sdk-internal --filter @ftai/plugin-runtime run build
+      - name: Run Rust host tests
+        run: |
+          ulimit -n 10240
+          cargo test --manifest-path apps/rust-host/Cargo.toml --locked
+
+  rust-macos-helpers:
+    name: macOS Rust helpers (browser-host & computer-use)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/browser-host -> target
+            apps/computer-use -> target
+      - name: Check rustfmt
+        run: |
+          cargo fmt --manifest-path apps/browser-host/Cargo.toml --check
+          (cd apps/computer-use && cargo fmt --all --check)
+      - name: Test browser-host
+        run: cargo test --manifest-path apps/browser-host/Cargo.toml --locked
+      - name: Test computer-use (default & --all-features)
+        run: |
+          cd apps/computer-use
+          cargo test --workspace --locked
+          cargo test --workspace --locked --all-features

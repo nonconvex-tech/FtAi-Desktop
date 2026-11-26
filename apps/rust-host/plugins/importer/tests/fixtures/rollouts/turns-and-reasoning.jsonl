@@ -1,0 +1,21 @@
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"session_meta","payload":{"id":"019f1331-13de-7ad1-9928-3a6fb3d8b449","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp","originator":"ftai_desktop","cli_version":"0.11.0","source":"vscode","model_provider":"ftai"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"session_meta","payload":{"id":"not complete"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"turn_context","payload":{"cwd":"/tmp","approval_policy":"on-request","sandbox_policy":{"type":"workspace-write"},"model":"m","summary":"auto"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"turn_context","payload":{"cwd":"/tmp"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1","started_at":1700000000,"model_context_window":128000}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"user_message","client_id":"c1","message":"hello","images":[],"local_images":[],"text_elements":[{"byte_range":{"start":0,"end":5},"placeholder":"[x]"}]}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"}]}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"agent_reasoning","text":"think 1"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"agent_reasoning_raw_content","text":"raw 1"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"agent_reasoning","text":"think 2"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"agent_message","message":"answer","phase":"final_answer","memory_citation":{"entries":[{"path":"a.md","lineStart":1,"lineEnd":2,"note":"n"}],"rolloutIds":["r1"]}}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"agent_message","message":""}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"agent_reasoning","text":"after message"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"agent_reasoning","text":""}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"token_count","info":null}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":"answer","completed_at":1700000010,"duration_ms":10000,"sampling_request_count":2,"sampling_retry_count":0}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"turn_started","turn_id":"t2","model_context_window":null}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"user_message","message":"   ","images":["data:image/png;base64,AAAA"],"image_details":["high"],"local_images":["/tmp/a.png","/tmp/b.png"],"local_image_details":[null,"low"]}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"agent_message","message":"commentary","phase":"commentary"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"turn_complete","turn_id":"t2","last_agent_message":null}}
+{"timestamp":"2026-01-01T00:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t3","model_context_window":1}}

@@ -1,0 +1,50 @@
+{
+  "name": "@ftai/plugin-documents",
+  "description": "Office 文档：模型读写 Office 与 PDF 的 documents 工具；调随包的 officecli 把 pptx 逐张转成 HTML，供右栏文档预览。后端在 Rust 宿主的 TS 插件进程里，remote 命名空间 ftaiDocuments",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types.d.ts",
+      "default": "./lib/types.js"
+    },
+    "./remote": {
+      "types": "./lib/remote.d.ts",
+      "default": "./lib/remote.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && ftai-plugin-remote",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.0.10",
+    "pdfjs-dist": "6.4.299",
+    "playwright-core": "1.61.0",
+    "zod": "^4.4.3"
+  },
+  "devDependencies": {
+    "@ftai/plugin-sdk": "workspace:*",
+    "@ftai/plugin-sdk-internal": "workspace:*",
+    "@types/node": "^24.9.0",
+    "cordis": "4.0.0-rc.12",
+    "typescript": "~6.0.3",
+    "vitest": "^4.1.10"
+  },
+  "ftai": {
+    "contract": "^2.0.0",
+    "host": "./lib/index.js"
+  }
+}

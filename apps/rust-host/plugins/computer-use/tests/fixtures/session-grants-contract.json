@@ -1,0 +1,12 @@
+{
+  "about": "电脑操控「本对话授权」给界面的两个方法：方法名、参数字段与列表元素的字段。Rust 一侧（apps/rust-host/plugins/computer-use/tests/session_grants.rs 的契约用例）按这里的方法名与参数真的调用宿主插件，核对推来的元素与 item 完全相同；界面一半（根目录 tests/computer-use-session-grants.test.ts 的契约用例）挂上应用的桥与电脑操控插件，核对插件发到宿主协议上的方法名与参数与这里相同，并用 item 的字段渲染。改名必须两侧一起改，否则有一侧变红。",
+  "watch": {
+    "method": "ftaiComputerUse.watchSessionGrants",
+    "params": { "sessionId": "contract-session" }
+  },
+  "revoke": {
+    "method": "ftaiComputerUse.revokeSessionGrant",
+    "params": { "sessionId": "contract-session", "bundleId": "com.example.Contract" }
+  },
+  "item": { "bundleId": "com.example.Contract", "name": "com.example.Contract" }
+}

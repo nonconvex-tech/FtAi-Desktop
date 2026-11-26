@@ -1,0 +1,71 @@
+#!/bin/sh
+# Pre-commit check:
+# 1. Author and Committer emails must be valid public email addresses (rejecting .local / localhost).
+# 2. Staged Rust files must be formatted with rustfmt (check-only; never mutates working tree).
+
+extract_email() {
+  after_lt=${1##*<}
+  printf '%s' "${after_lt%%>*}"
+}
+
+is_allowed_email() {
+  email=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')
+  case "$email" in
+    ""|*@localhost|*.local|*.lan|*.internal|*.home|*.corp|*.localdomain)
+      return 1
+      ;;
+    *@*.*)
+      local_part=${email%@*}
+      domain_part=${email#*@}
+      [ -n "$local_part" ] && [ -n "$domain_part" ] || return 1
+      case "$local_part" in
+        *[!a-z0-9._%+-]*) return 1 ;;
+      esac
+      case "$domain_part" in
+        *[!a-z0-9.-]*|*..*|.*|*.) return 1 ;;
+        *) return 0 ;;
+      esac
+      ;;
+    *)
+      return 1
+      ;;
+  esac
+}
+
+author_ident=$(git var GIT_AUTHOR_IDENT 2>/dev/null || true)
+committer_ident=$(git var GIT_COMMITTER_IDENT 2>/dev/null || true)
+author_email=$(extract_email "$author_ident")
+committer_email=$(extract_email "$committer_ident")
+
+if ! is_allowed_email "$author_email" || ! is_allowed_email "$committer_email"; then
+  echo "Invalid commit email: please configure a valid public email address (non-.local)." >&2
+  echo "  Author:    ${author_email:-<empty>}" >&2
+  echo "  Committer: ${committer_email:-<empty>}" >&2
+  echo "Run: git config --local user.email <your-email>" >&2
+  exit 1
+fi
+
+root=$(git rev-parse --show-toplevel) || exit 1
+failed=""
+
+# Each Rust crate root is its own Cargo workspace: run rustfmt in its directory so rust-toolchain.toml / rustfmt.toml apply.
+for crate in apps/browser-host apps/computer-use apps/rust-host; do
+  files=$(git -C "$root" diff --cached --name-only --diff-filter=ACMR -- "$crate/*.rs")
+  [ -z "$files" ] && continue
+  cd "$root/$crate" || exit 1
+  for file in $files; do
+    staged=$(git show ":$file") || exit 1
+    formatted=$(printf '%s\n' "$staged" | rustfmt --emit stdout 2>/dev/null) || {
+      echo "rustfmt failed to parse $file" >&2
+      exit 1
+    }
+    [ "$staged" = "$formatted" ] || failed="$failed
+  $file"
+  done
+done
+
+if [ -n "$failed" ]; then
+  echo "The following staged Rust files are not formatted:$failed" >&2
+  echo "Run 'pnpm fmt:rust' and re-stage them." >&2
+  exit 1
+fi

@@ -1,0 +1,17 @@
+---
+source: crates/cli/src/tui/view.rs
+expression: terminal.backend()
+---
+" Turn on remote control                                                                             "
+"                                                                                                    "
+" Require pairing confirmation for devices connecting to this machine?                               "
+"                                                                                                    "
+" › Yes: confirm new devices here with the code they show                                            "
+"   No: devices signed in to the same account connect directly                                       "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+" ↑↓ · Enter to confirm · Esc for default · Ctrl-C to quit                                           "

@@ -1,0 +1,9 @@
+{
+  "name": "documents",
+  "version": "1.1.0",
+  "description": "Create, read, and edit Word, Excel, PowerPoint, and text documents, and read PDFs, with structured operations, visual previews, OCR, and validation.",
+  "interface": {
+    "displayName": "Documents",
+    "developerName": "FtAi"
+  }
+}

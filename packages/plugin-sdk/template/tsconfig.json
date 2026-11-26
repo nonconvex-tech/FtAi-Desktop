@@ -1,0 +1,10 @@
+{
+  // 插件后端；前端（src/client）由 tsconfig.client.json 检查、Vite 构建
+  "extends": "@ftai/plugin-sdk/tsconfig.host.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src"],
+  "exclude": ["src/client"]
+}

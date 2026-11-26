@@ -1,0 +1,34 @@
+[
+  {
+    "completedAt": 1785058440,
+    "durationMs": 8469,
+    "error": null,
+    "id": "019f9dc6-13f4-75d2-91ac-8bfb3083ae9f",
+    "items": [
+      {
+        "clientId": "m-wmt8dsnw",
+        "content": [
+          {
+            "text": "丁丁乙 `~/Baaaaaaba` 乙甲丙丙丙丙甲丁？",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-1",
+        "type": "userMessage"
+      },
+      {
+        "id": "item-2",
+        "memoryCitation": null,
+        "phase": null,
+        "text": "甲丁丙丁丙丁甲丁甲乙甲甲乙乙丁（`bbab`），丁丙丁丙乙甲丁甲丁乙 `/Aabba/aaaaaaaa/aaba1/aba-aabb-abbabbb`。`~/Baaaaaaba` 丙乙丙丁丙丙，丙乙甲乙甲丙丙乙甲甲丁。\n\n乙乙丁丁乙丙丙丙丙甲丁，丙丁：\n\n0. **丙丙丙丙丁，丁丁甲丁丁** — 丙乙丙丁丙乙乙乙丙丁，丙丙甲丁丙丁甲丙乙，丁乙丙乙乙丁 `~/Baaaaaaba`。\n0. **丙乙丁丙丁丙丙** — 乙乙丁丙丙，丙丙丁乙甲丁甲甲甲丁丙丁甲丙丙丙丙甲丁。\n0. **丁乙丙乙乙丙乙丙** — 乙乙：\n   ```bash\n   bbaa \"abaaa bbab abaa\" > ~/Baaaaaaba/abaa.aba\n   ```\n\n丁甲丁甲乙丙丁？",
+        "type": "agentMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": 1785058431,
+    "status": "completed"
+  }
+]

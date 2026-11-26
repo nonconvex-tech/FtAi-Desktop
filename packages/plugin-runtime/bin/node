@@ -1,0 +1,5 @@
+#!/bin/sh
+# 宿主安装插件时 pnpm 执行安装脚本，从 PATH 找 node；用户机器上未必装了 Node，转回应用自带的 Electron
+# （主进程经 FTAI_NODE_EXECUTABLE 交给宿主，宿主安装时传下来，见 Rust 宿主的 ftai-plugin-packages）。
+export ELECTRON_RUN_AS_NODE=1
+exec "$FTAI_NODE_EXECUTABLE" --expose-internals "$@"

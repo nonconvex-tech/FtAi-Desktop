@@ -1,0 +1,17 @@
+{
+  "source": "thread",
+  "messages": [
+    {
+      "id": "item-1",
+      "backendItemId": "item-1",
+      "clientUserMessageId": "m-wc9b68nq",
+      "turnId": "019fbe50-c218-7d72-8078-17eddeee3e5e",
+      "sessionId": "s-86830z5k",
+      "role": "user",
+      "content": "丁丁",
+      "createdAt": 1785604391000,
+      "status": "done"
+    }
+  ],
+  "cwd": "/Users/n8649fe/n454b59"
+}

@@ -1,0 +1,40 @@
+# Skill `ftaiSkills`（docs/rust-host/plugin-map.md「Agent 能力」），照 0.12 的 `@ftai/plugin-skills`，连同 0.12 的
+# Skill 注册表（`skill`）与 `skill` 工具、Skill 目录注入、`/<name>` 调用（`tool-skill`）。
+[package]
+name = "ftai-plugin-skills"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-agent = { path = "../../crates/agent" }
+# 开关文件的原子替换（同 0.12 的 `atomic-write`）
+ftai-atomic-write = { path = "../../crates/atomic-write" }
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-install-source = { path = "../../crates/install-source" }
+# 界面开着时监听 Skill 目录（路径不存在时监听最近的上级，同 files 插件的 `fs/watch`）
+ftai-plugin-files = { path = "../files" }
+ftai-plugin-network = { path = "../network" }
+ftai-remote = { path = "../../crates/remote" }
+futures.workspace = true
+reqwest = { version = "0.12", default-features = false }
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+# SKILL.md 的 frontmatter 与 agents/ftai.yaml
+serde_yaml_ng = "0.10"
+sha2 = "0.10"
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+axum = "0.8"
+ftai-llm = { path = "../../crates/llm" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-session = { path = "../../crates/session" }
+tempfile = "3"

@@ -1,0 +1,461 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { shallowEqual, useStoreSelector } from "./store-selector.ts";
+import {
+  type AppLogger,
+  type StockChartIndicator,
+  useMessages as useAppMessages,
+  stockChartOptions,
+} from '@ftai/plugin-sdk/app'
+import type { MessageScope } from "@ftai/plugin-sdk/features";
+import { useAccount } from "@ftai/plugin-sdk-internal/app";
+import {
+  mergeCandlesticks,
+  type createMarketData,
+  type SecurityInfo,
+  type StockDescription,
+  type StockDetail,
+  type StockCandleAdjust,
+  type StockCandlestick,
+  type StockInterval,
+  type StockSeries,
+} from "@ftai/market-data";
+import type { createWatchlistService } from "../services/watchlist-api.ts";
+import {
+  applyQuoteToSeries,
+  applyQuoteToSecurityInfo,
+  quoteOrderBook,
+} from "../lib/realtime-quote.ts";
+import type { Block } from "../components/watchlist-financials.ts";
+import { createChartSelection } from "../lib/chart-selection.ts";
+import { createCandlePager } from "../lib/candle-pager.ts";
+import type { WatchlistRuntime, WatchlistState } from "./runtime.ts";
+import type { WatchlistItem } from "../services/watchlist-api.ts";
+import type { WatchlistUI } from "./ui-state.ts";
+import { createBlock } from "./resources.ts";
+import { spliceLatestIntradayDay } from "../lib/multi-day-intraday.ts";
+import type { MiniWindowState } from "./MiniWindow.tsx";
+export interface Environment {
+  runtime: WatchlistRuntime;
+  ui: WatchlistUI;
+  messages: MessageScope;
+  logger: AppLogger;
+  data: ReturnType<typeof createMarketData>;
+  api: ReturnType<typeof createWatchlistService>;
+  /** 市场子页上一次拿到的报价，按代码跨子页共用，只存在于这一代插件。 */
+  marketQuoteCache: Map<string, SecurityInfo>;
+  /** 小窗盯盘开没开。 */
+  miniWindow: MiniWindowState;
+  /** 开着的小窗的文档：判断「页面不可见」时要连同它们一起看。 */
+  auxDocuments: Set<Document>;
+}
+export const EnvironmentContext = createContext<Environment | null>(null);
+export const useEnvironment = () => useContext(EnvironmentContext)!;
+export const useMessages = () =>
+  useAppMessages(useEnvironment().messages);
+/**
+ * 未登录态使用的本机主体标识。已登录主体一律是 `JSON.stringify([userId, companyId])`（以 `[` 开头），
+ * 不会与该常量冲突；用显式标识区分「未初始化（null）」与「未登录本机模式」，使公开行情与本机自选可复用同一套运行时与所有权机制。
+ */
+export const LOCAL_WATCHLIST_ACCOUNT = "local";
+
+export function isSignedInAccount(account: string | null): boolean {
+  return account !== null && account !== LOCAL_WATCHLIST_ACCOUNT;
+}
+
+/**
+ * 登录主体（用户 + 当前公司，或未登录本机主体）换了就清空界面状态、让运行时换主体，返回主体键。
+ * 自选页与小窗都挂它：哪边先提交哪边切，另一边看到运行时已是新主体就跳过。
+ * 用 layout effect：同一次提交里旧主体的数据不画出来。
+ */
+export function useAccountSync({ runtime, ui }: Pick<Environment, "runtime" | "ui">) {
+  const { user } = useAccount();
+  const key = user
+    ? JSON.stringify([user.id, user.activeCompanyId])
+    : LOCAL_WATCHLIST_ACCOUNT;
+  useLayoutEffect(() => {
+    if (runtime.getSnapshot().account === key) return;
+    ui.resetAccount();
+    runtime.setAccount(key);
+  }, [key]);
+  return key;
+}
+/**
+ * 运行时快照的一部分。不提供整份订阅：行情每批都会换快照，整份订阅会让挂着的组件每批都重渲染。
+ * 选多个字段时传 shallowEqual；选派生数组时传逐项比较，免得每次都是新数组。
+ */
+export function useRuntimeSelector<T>(
+  selector: (state: WatchlistState) => T,
+  isEqual?: (a: T, b: T) => boolean,
+): T {
+  return useStoreSelector(useEnvironment().runtime, selector, isEqual);
+}
+/** 一个代码的实时报价：只在这一只的报价换了时重渲染。 */
+export const useQuote = (symbol: string) =>
+  useRuntimeSelector((state) => state.quotes[symbol]);
+// 按 items 数组缓存的代码索引：每行各自按代码取条目，一批报价只建一次索引，不必每行线性查找。
+const itemIndexes = new WeakMap<
+  readonly WatchlistItem[],
+  ReadonlyMap<string, WatchlistItem>
+>();
+export function findWatchlistItem(
+  items: readonly WatchlistItem[],
+  symbol: string | null,
+): WatchlistItem | undefined {
+  if (symbol === null) return undefined;
+  let index = itemIndexes.get(items);
+  if (!index) {
+    index = new Map(items.map((item) => [item.symbol, item]));
+    itemIndexes.set(items, index);
+  }
+  return index.get(symbol);
+}
+/** 用于数据请求所有权的几项：主体、连接代际与轮询节拍；行情批次不会让它变。 */
+const selectOwnership = (state: WatchlistState) => ({
+  account: state.account,
+  generation: state.generation,
+  connected: state.connected,
+  pollTick: state.pollTick,
+});
+export const useOwnership = () =>
+  useRuntimeSelector(selectOwnership, shallowEqual);
+export function useUI() {
+  const { ui } = useEnvironment();
+  return useSyncExternalStore(ui.subscribe, ui.getSnapshot);
+}
+export const { selectionKlineIndicators } = createChartSelection(
+  stockChartOptions,
+);
+export const seriesEmpty = (data: StockSeries) =>
+  data.kind === "intraday" ? !data.points.length : !data.candles.length;
+
+/** 标的/周期/账号/连接共同构成所有权。新身份的首帧返回占位，不短暂显示上一个标的。 */
+export function useBlock<T>(
+  key: string,
+  request: (signal: AbortSignal, background: boolean) => Promise<T | null>,
+  options: {
+    /** 交易时段轮询时后台重拉；传判定函数时只在它返回 true 的那一轮重拉。 */
+    poll?: boolean | (() => boolean);
+    empty?: (data: T) => boolean;
+    enabled?: boolean;
+  } = {},
+) {
+  const state = useOwnership(),
+    latest = useRef(request),
+    poll = useRef(options.poll);
+  // 外部回调只读取已提交的输入，未完成的 render 不能提前改写在途请求。
+  useLayoutEffect(() => {
+    latest.current = request;
+    poll.current = options.poll;
+  });
+  const owner = `${state.account}|${state.generation}|${key}`,
+    active = state.connected && !!state.account && options.enabled !== false;
+  const [resource] = useState(() => createBlock<T>(options.empty));
+  const value = useSyncExternalStore(resource.subscribe, resource.getSnapshot),
+    [committed, setCommitted] = useState("");
+  const retry = () => {
+    if (active) void resource.load((signal, background) => latest.current(signal, background));
+  };
+  /** 不切加载态重拉一次，失败保留已展示的数据。 */
+  const refresh = () => {
+    if (active) void resource.load((signal, background) => latest.current(signal, background), true);
+  };
+  useEffect(() => {
+    setCommitted(owner);
+    resource.reset();
+    if (active) void resource.load((signal, background) => latest.current(signal, background));
+    return () => resource.stop();
+  }, [owner, active, resource]);
+  const tick = useRef(state.pollTick);
+  useEffect(() => {
+    const due = typeof poll.current === "function" ? poll.current() : poll.current;
+    if (tick.current !== state.pollTick && active && due)
+      void resource.load((signal, background) => latest.current(signal, background), true);
+    tick.current = state.pollTick;
+  }, [state.pollTick, active, resource]);
+  return {
+    block:
+      active && committed === owner
+        ? value
+        : ({ status: active ? "loading" : "empty" } as Block<T>),
+    retry,
+    refresh,
+    update: resource.update,
+  };
+}
+export function useSecurity(symbol: string) {
+  const { data } = useEnvironment(),
+    quote = useQuote(symbol);
+  const info = useBlock(
+    `info:${symbol}`,
+    (signal) => data.loadSecurityInfo(symbol, signal),
+    { poll: true, enabled: !!symbol },
+  );
+  const detail = useBlock(
+    `stock-detail:${symbol}`,
+    (signal) => data.loadStockDetail(symbol, signal),
+    { poll: true, enabled: !!symbol },
+  );
+  const description = useBlock(
+    `stock-description:${symbol}`,
+    (signal) => data.loadStockDescription(symbol, signal),
+    { enabled: !!symbol },
+  );
+  const infoBlock = useMemo(
+    () =>
+      info.block.data && quote
+        ? {
+            ...info.block,
+            data: applyQuoteToSecurityInfo(info.block.data, quote),
+          }
+        : info.block,
+    [info.block, quote],
+  );
+  // 报价带盘口时五档与委差跟着报价走，与标的信息里的委比同源；比标的信息旧的报价（断线前缓存的最后一笔）不用。
+  const detailBlock: Block<StockDetail> = useMemo(() => {
+    const value = detail.block.data, fetchedAt = info.block.data?.updatedAtMillis;
+    const book = value && quote && fetchedAt !== undefined && quote.timeMillis >= fetchedAt ? quoteOrderBook(quote) : null;
+    if (!value || !book) return { status: detail.block.status, ...(value ? { data: value } : {}) };
+    return { status: detail.block.status, data: { ...value, bids: book.bids, asks: book.asks, orderDiff: book.orderDiff } };
+  }, [detail.block, info.block, quote]);
+  const descriptionBlock: Block<StockDescription> = useMemo(() => ({
+    status: description.block.status,
+    ...(description.block.data ? { data: description.block.data } : {}),
+  }), [description.block]);
+  return {
+    info: infoBlock,
+    detail: detailBlock,
+    description: descriptionBlock,
+    retryInfo: info.retry,
+    retryDetail: detail.retry,
+    retryDescription: description.retry,
+  };
+}
+/** 图表块叠上当前标的的实时报价；报价只影响展示，不写回块。 */
+function useQuotedSeries(
+  block: Block<StockSeries>,
+  symbol: string,
+  interval: StockInterval,
+  adjust: StockCandleAdjust,
+) {
+  const quote = useQuote(symbol);
+  return useMemo(
+    () =>
+      block.data && quote
+        ? { ...block, data: applyQuoteToSeries(block.data, interval, quote, adjust) }
+        : block,
+    [block, quote, interval, adjust],
+  );
+}
+export function useSeries(
+  symbol: string,
+  interval: StockInterval,
+  days = 1,
+  fallback = false,
+  enabled = true,
+) {
+  const { data } = useEnvironment(),
+    adjust = useRuntimeSelector((state) => state.candleAdjust);
+  // 多日分时（2 日起）已加载的序列：轮询只取最新一日并进来，见 spliceLatestIntradayDay。
+  const multiDay = useRef<{ owner: string; series: StockSeries } | null>(null),
+    multiDayOwner = `${symbol}:${days}`;
+  const result = useBlock(
+    // 分时是实际成交价，不看复权，换复权不重载。
+    `series:${symbol}:${interval}:${days}${interval === "intraday" ? "" : `:${adjust}`}`,
+    async (signal, background) => {
+      if (interval !== "intraday")
+        return data.loadStockSeries(symbol, interval, signal, {
+          limit: 500,
+          adjust,
+        });
+      if (days > 1) {
+        const loaded =
+          background && multiDay.current?.owner === multiDayOwner
+            ? multiDay.current.series
+            : null;
+        if (loaded?.kind === "intraday") {
+          const latest = await data.loadMultiDayIntradaySeries(symbol, 1, signal);
+          const points = spliceLatestIntradayDay(
+            loaded.points,
+            latest?.kind === "intraday" ? latest.points : [],
+          );
+          signal.throwIfAborted();
+          if (points === "keep") return loaded;
+          if (points !== "reload") {
+            const series: StockSeries = { kind: "intraday", points };
+            multiDay.current = { owner: multiDayOwner, series };
+            return series;
+          }
+        }
+        const series = await data.loadMultiDayIntradaySeries(symbol, days, signal);
+        signal.throwIfAborted();
+        // 空序列不记：空态的轮询要整段重拉（开盘前还没有数据的标的）。
+        multiDay.current =
+          series && !seriesEmpty(series)
+            ? { owner: multiDayOwner, series }
+            : null;
+        return series;
+      }
+      if (!fallback) return data.loadStockSeries(symbol, interval, signal);
+      // 一日分时精度优先；主接口失败或空时才用一分钟 K 兜底，不掩盖原失败。
+      const [primary] = await Promise.allSettled([
+        data.loadStockSeries(symbol, interval, signal),
+      ]);
+      if (
+        primary.status === "fulfilled" &&
+        primary.value &&
+        !seriesEmpty(primary.value)
+      )
+        return primary.value;
+      signal.throwIfAborted();
+      const backup = await data
+        .loadMultiDayIntradaySeries(symbol, 1, signal)
+        .catch(() => null);
+      if (backup && !seriesEmpty(backup)) return backup;
+      if (primary.status === "rejected") throw primary.reason;
+      return primary.value;
+    },
+    { poll: true, empty: seriesEmpty, enabled },
+  );
+  const block = useQuotedSeries(result.block, symbol, interval, adjust);
+  return { ...result, block };
+}
+/**
+ * 分时副图的量比基准与指标分钟 K，失败只让相关副图缺值，不阻断主图。多日分时（sessionDay 非空）前面的日子盘中不会再变：
+ * 轮询只取最新一日的指标分钟 K 并进来、量比基准沿用；最新一日换了日期（跨夜开着）时窗口整体后移，两者都重拉一次。
+ */
+export function useIntradaySources(
+  symbol: string,
+  days: number,
+  sessionDay: string | null,
+  baseDays: number,
+  needsBase: boolean,
+  needsCandles: boolean,
+) {
+  const { data } = useEnvironment(),
+    rolled = useRef(false);
+  const base = useBlock(
+    `volume-base:${symbol}:${days}`,
+    (signal) => data.loadIntradayVolumeBase(symbol, days + baseDays, signal),
+    { enabled: needsBase, poll: days === 1 },
+  );
+  const candles = useBlock(
+    `indicator-candles:${symbol}:${days}`,
+    async (signal, background): Promise<StockCandlestick[]> => {
+      if (!background || days === 1 || rolled.current) {
+        rolled.current = false;
+        return data.loadIntradayIndicatorCandles(symbol, days, signal);
+      }
+      const latest = await data.loadIntradayIndicatorCandles(symbol, 1, signal);
+      return mergeCandlesticks(candles.block.data ?? [], latest);
+    },
+    { enabled: needsCandles, poll: true },
+  );
+  const previousDay = useRef(sessionDay);
+  useEffect(() => {
+    const previous = previousDay.current;
+    previousDay.current = sessionDay;
+    if (previous === null || sessionDay === null || previous === sessionDay)
+      return;
+    rolled.current = true;
+    base.refresh();
+    candles.refresh();
+  }, [sessionDay]);
+  return { base, candles };
+}
+/**
+ * 详情标签的 K 线：按页拉上游历史，图上显示整段聚合后的结果。前台加载（切标的、周期或重试）从头开始，
+ * 轮询只接尾部，loadEarlier 补头部。缩放窗口的清除见 createCandlePager。
+ */
+export function usePagedCandles(
+  symbol: string,
+  interval: StockInterval,
+  enabled: boolean,
+  zoomed: boolean,
+) {
+  const { data, ui } = useEnvironment(),
+    state = useOwnership(),
+    adjust = useRuntimeSelector((value) => value.candleAdjust),
+    latestAdjust = useRef(adjust),
+    [loadingEarlier, setLoadingEarlier] = useState(false);
+  useLayoutEffect(() => {
+    latestAdjust.current = adjust;
+  });
+  const [pager] = useState(() =>
+    createCandlePager({
+      loadPage: (pageSymbol, pageInterval, untilTsMillis, signal) =>
+        data.loadCandlestickPage(
+          pageSymbol,
+          pageInterval,
+          { adjust: latestAdjust.current, untilTsMillis },
+          signal,
+        ),
+      onLoadingChange: setLoadingEarlier,
+      dropZoom(pageSymbol, pageInterval) {
+        // 换主体时详情状态已整体清空，不为旧标的补一条默认状态。
+        if (!ui.getSnapshot().details[pageSymbol]) return;
+        ui.updateDetail(pageSymbol, (value) => {
+          const zooms = { ...value.zooms };
+          delete zooms[pageInterval];
+          return { ...value, zooms };
+        });
+      },
+    }),
+  );
+  const result = useBlock<StockSeries>(
+    `paged:${symbol}:${interval}:${adjust}`,
+    async (signal, background) => {
+      if (interval === "intraday") return null;
+      if (!background) pager.reset();
+      const page = await data.loadCandlestickPage(symbol, interval, { adjust }, signal);
+      // 块只丢弃被取代请求的返回值；被取代的页也不能并进历史。
+      signal.throwIfAborted();
+      return pager.applyLatest(page, interval, background);
+    },
+    { poll: true, empty: seriesEmpty, enabled },
+  );
+  // 卸载、换标的、周期、复权或主体都作废翻出来的历史与在途翻页。
+  useEffect(
+    () => () => pager.reset(),
+    [pager, symbol, interval, adjust, enabled, state.account, state.generation],
+  );
+  const block = useQuotedSeries(result.block, symbol, interval, adjust);
+  const loadEarlier = () => {
+    if (!enabled || interval === "intraday" || result.block.status !== "ready")
+      return;
+    void pager.loadEarlier(symbol, interval, zoomed).then((series) => {
+      if (series) result.update(series);
+    });
+  };
+  return { block, retry: result.retry, loadEarlier, loadingEarlier };
+}
+/** 当前挂载节点的尺寸，不全局保存观察器；StrictMode 重放与离页都成对 disconnect。 */
+export function useSize<T extends HTMLElement>() {
+  const ref = useRef<T>(null),
+    [size, setSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => {
+      const { width, height } = element.getBoundingClientRect();
+      setSize((value) =>
+        value.width === width && value.height === height
+          ? value
+          : { width, height },
+      );
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  return { ref, ...size };
+}

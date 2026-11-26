@@ -1,0 +1,64 @@
+diff --git a/dist/index.js b/dist/index.js
+index 402fee19053394d5a404bc818d9dff4348cc1e21..e89369668a0190b4d2142b2b87568899dd5b046e 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -102,7 +102,7 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+         dismissableSurfaces: context.dismissableSurfaces,
+         shouldHandlePointerDownOutside: React.useCallback(
+           (target) => {
+-            if (!(target instanceof Node)) {
++            if (!isNode(target)) {
+               return false;
+             }
+             const isPointerDownOnBranch = [...context.branches].some(
+@@ -225,6 +225,9 @@ function useDismissableLayerSurface() {
+   return setNode;
+ }
+ __name(useDismissableLayerSurface, "useDismissableLayerSurface");
++// FtAi patch: the app renders into same-origin child windows (AuxWindow) from the main window's React tree,
++// so event targets there come from another realm and fail `instanceof Node`; check the node shape instead.
++var isNode = (target) => target != null && typeof target.nodeType === "number" && typeof target.contains === "function";
+ var IS_TRUE = /* @__PURE__ */ __name(() => true, "IS_TRUE");
+ function usePointerDownOutside(onPointerDownOutside, args) {
+   const {
+@@ -256,7 +259,7 @@ function usePointerDownOutside(onPointerDownOutside, args) {
+         return;
+       }
+       const target = event.target;
+-      const isDismissableSurface = target instanceof Node && [...dismissableSurfaces].some((surface) => surface.contains(target));
++      const isDismissableSurface = isNode(target) && [...dismissableSurfaces].some((surface) => surface.contains(target));
+       if (!isDismissableSurface) {
+         interceptedOutsideInteractionEventsRef.current.set(event.type, true);
+       }
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 8b8b80f54b3b11264b3156f13a537e3d7d534490..4ebd84ebefe96753399f03da7b9ede29f9743f51 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -64,7 +64,7 @@ var DismissableLayer = /* @__PURE__ */ React.forwardRef(
+         dismissableSurfaces: context.dismissableSurfaces,
+         shouldHandlePointerDownOutside: React.useCallback(
+           (target) => {
+-            if (!(target instanceof Node)) {
++            if (!isNode(target)) {
+               return false;
+             }
+             const isPointerDownOnBranch = [...context.branches].some(
+@@ -187,6 +187,9 @@ function useDismissableLayerSurface() {
+   return setNode;
+ }
+ __name(useDismissableLayerSurface, "useDismissableLayerSurface");
++// FtAi patch: the app renders into same-origin child windows (AuxWindow) from the main window's React tree,
++// so event targets there come from another realm and fail `instanceof Node`; check the node shape instead.
++var isNode = (target) => target != null && typeof target.nodeType === "number" && typeof target.contains === "function";
+ var IS_TRUE = /* @__PURE__ */ __name(() => true, "IS_TRUE");
+ function usePointerDownOutside(onPointerDownOutside, args) {
+   const {
+@@ -218,7 +221,7 @@ function usePointerDownOutside(onPointerDownOutside, args) {
+         return;
+       }
+       const target = event.target;
+-      const isDismissableSurface = target instanceof Node && [...dismissableSurfaces].some((surface) => surface.contains(target));
++      const isDismissableSurface = isNode(target) && [...dismissableSurfaces].some((surface) => surface.contains(target));
+       if (!isDismissableSurface) {
+         interceptedOutsideInteractionEventsRef.current.set(event.type, true);
+       }

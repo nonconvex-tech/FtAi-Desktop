@@ -1,0 +1,46 @@
+{
+  "name": "@ftai/client-app",
+  "description": "现有渲染进程（src/client/）整体构建成的界面插件，提供启动壳挂载界面用的 uiRenderer，以及插件经 @ftai/plugin-sdk/app 用的组件与接口；由 Rust 宿主组合成启动图里固定的一行",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib"
+  ],
+  "ftai": {
+    "client": {
+      "entry": "./lib/client.js",
+      "external": [
+        "@ftai/client-react"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "vite build",
+    "watch": "vite build --watch --mode development"
+  },
+  "peerDependencies": {
+    "cordis": "4.0.0-rc.12",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@ftai/plugin-sdk": "workspace:*",
+    "@ftai/plugin-sdk-internal": "workspace:*",
+    "@sentry/vite-plugin": "^5.4.0",
+    "@tailwindcss/vite": "^4.3.1",
+    "@types/node": "^24.9.0",
+    "cordis": "4.0.0-rc.12",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.6",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "@ftai/client-react": "workspace:*"
+  }
+}

@@ -1,0 +1,67 @@
+import { defineEvent, defineInvoke, type IpcContractGroup } from "./contract";
+import type {
+  ExternalBrowserStatus,
+  ExternalNativeHostStatus,
+  ExternalGroupCloseResult,
+  ExternalCloseResult,
+  ExternalGroupParams,
+  ExternalGroupTab,
+  ExternalNavigationResult,
+  ExternalOpenParams,
+  ExternalReadParams,
+  ExternalReadResult,
+  ExternalTabParams,
+} from "../browser/external/protocol";
+
+/**
+ * 外部 Chrome 扩展：连接状态、连接程序（宿主）就绪，以及以对话分组为边界的标签页操作。
+ *
+ * 只有以对话分组为边界的方法，没有列出用户全部标签页、切换标签页的通道。
+ * 失败一律以 ExternalBrowserErrorCode 回给渲染进程（参数随 params 带回），由界面与工具翻译。
+ * 仅在构建开关打开时注册；确保宿主就绪只在主进程拿到安装器（macOS）时注册。
+ * 宿主默认安装，没有安装、卸载通道。
+ */
+export const browserExternalIpc = {
+  status: defineInvoke<void, ExternalBrowserStatus>("browser_external_status"),
+  groupList: defineInvoke<ExternalGroupParams, { tabs: ExternalGroupTab[] }>("browser_external_group_list"),
+  openTab: defineInvoke<ExternalOpenParams, ExternalNavigationResult>("browser_external_open"),
+  readTab: defineInvoke<ExternalReadParams, ExternalReadResult>("browser_external_read"),
+  closeTab: defineInvoke<ExternalTabParams, ExternalCloseResult>("browser_external_close"),
+  /** 收尾只需要对话 ID，对话删除或归档时调用。 */
+  closeGroup: defineInvoke<{ conversationId: string }, ExternalGroupCloseResult>("browser_external_group_close"),
+  /**
+   * Chrome 动作层（取结构、点击、导航……）。载荷是工具参数原样透传，由主进程的
+   * ChromeAgentController 按 unknown 复核；结果形状随动作而定，失败以错误码与 details 回给工具层。
+   */
+  act: defineInvoke<Record<string, unknown>, unknown>("browser_external_act"),
+  /**
+   * 一轮结束或停止时卸掉本对话的调试器。
+   * 同时带上对话当前标题，扩展用它把分组改成「✅ FtAi - 标题」。
+   */
+  turnEnd: defineInvoke<{ conversationId: string; title: string }, null>("browser_external_turn_end"),
+  /**
+   * 用户在这个对话里亲手发了消息、FtAi 解除了「已取消」时，让扩展也清掉这个对话本轮的取消标记，
+   * 同一轮里接下来的 Chrome 操作才能真正执行。
+   */
+  resumeControl: defineInvoke<{ conversationId: string }, null>("browser_external_resume_control"),
+  /**
+   * 设置页「重试」——确保本档位宿主就绪（缺了装、坏了修、正常不动），交回最终的宿主状态。
+   * 安装失败也正常交回（{ state: "failed", code }），不作为 IPC 失败；宿主状态同时随 statusChanged 推送。
+   */
+  ensureHost: defineInvoke<void, ExternalNativeHostStatus>("browser_external_ensure_host"),
+  openExtensionsPage: defineInvoke<void, { ok: true }>("browser_external_open_extensions_page"),
+  /** 直接打开本档位扩展的详情页（chrome://extensions/?id=…）。 */
+  openExtensionSettings: defineInvoke<void, { ok: true }>("browser_external_open_extension_settings"),
+  /**
+   * 用 Chrome 打开正式档扩展的商店页。地址由主进程按 channels.json 的正式档 ID 拼出，
+   * 渲染进程**不带任何参数**（传不了网址），避免商店地址有第二个来源。
+   */
+  openWebStore: defineInvoke<void, { ok: true }>("browser_external_open_web_store"),
+  /** 推给所有窗口；带上扩展是否已装、扩展目录与宿主状态，界面无需再查一次。 */
+  statusChanged: defineEvent<ExternalBrowserStatus>("browser_external_status_changed"),
+  /**
+   * 用户在 Chrome 调试横幅上点了「取消」（扩展报 reason 为 canceled_by_user、带对话 ID 的 debugger.detached）。
+   * 渲染进程据此给这个对话记上「已取消」，用户亲手发消息前在 FtAi 侧拒绝它的 Chrome 操作。
+   */
+  controlCancelled: defineEvent<{ conversationId: string }>("browser_external_control_cancelled"),
+} as const satisfies IpcContractGroup;

@@ -1,0 +1,1015 @@
+import { AGENT_CURSOR_STYLE, AGENT_GLOW_STYLE } from '@shared/browser/agent/agent-overlay-style'
+import { isAgentInteractionEcho } from '@/lib/browser/agent/browser-user-priority'
+import { selectBrowserFaviconUrl, type VisitTransition } from '@shared/browser/browser-navigation'
+import { createStore } from 'zustand/vanilla'
+import type { WebviewTag, DidNavigateEvent, DidNavigateInPageEvent, DidFailLoadEvent, PageTitleUpdatedEvent } from 'electron'
+import { chatTurnId, turnOfTurnId } from '@/services/chat.service'
+import type { BrowserToolContext, ChromeToolContext, BrowserToolService } from '@/services/browser-tool.service'
+import type { browserGuestService } from '@/services/browser-guest.service'
+import type { browserAgentService } from '@/services/browser-agent.service'
+import type { BrowserExternalService } from '@/services/browser-external.service'
+import type { BrowserCallFrame, BrowserToolBridge } from '@/services/browser-tool-bridge.service'
+import { BROWSER_BLANK_URL, buildBrowserGuestWebPreferences, isAllowedBrowserUrl, isAllowedBrowserTabUrl } from '@shared/browser/browser-navigation'
+import { parseBrowserGuestEvent } from '@shared/browser/browser-guest-events'
+import { browserContextMenuLabels, browserDialogLabels } from '@/lib/browser/browser-labels'
+import { browserEntryPlacement, intersectsViewport, type BrowserEntryPlacement } from '@/lib/browser/browser-entry-placement'
+import { siteOriginOf } from '@shared/browser/browser-site-origin'
+import { createLifetime } from '@/lib/lifetime'
+import { genId } from '@/lib/utils'
+import { logger } from '@/lib/logger'
+import { createBrowserCreateQueue, BROWSER_CREATE_CONCURRENCY, BROWSER_CREATE_TIMEOUT_MS } from '@/lib/browser/browser-create-queue'
+import type { BrowserToolExecutor } from './browser-tools'
+import type { AgentViewCard, AgentViewSource } from '@/lib/agent-view/agent-view-source'
+
+export interface BrowserServices {
+  execution: BrowserToolService
+  guest: Pick<typeof browserGuestService, 'getGuestConfig' | 'setContextMenuLabels' | 'setDialogLabels' | 'onGuestEvent' | 'clearNavigationHistory'> & Partial<Pick<typeof browserGuestService, 'saveNavigationHistory' | 'hasNavigationHistory' | 'recordVisit' | 'annotateVisit' | 'openStream'>>
+  agent: typeof browserAgentService
+  chrome: Pick<BrowserExternalService, 'status' | 'groupList' | 'openTab' | 'readTab' | 'closeTab' | 'act' | 'turnEnd' | 'onControlCancelled'> & Partial<Pick<BrowserExternalService, 'resumeControl'>>
+  permission: BrowserToolBridge['requestPermission']
+  chromeEnabled: boolean
+}
+export interface BrowserTab {
+  id: string
+  sessionId: string
+  url: string
+  title: string
+  openedBy: 'agent' | 'user'
+  turnId?: string
+  webContentsId?: number
+  generation: number
+  timedOut: boolean
+  failure?: { code: number | 'renderer' | 'setup'; description: string; url?: string }
+  loading?: boolean
+  canGoBack?: boolean
+  canGoForward?: boolean
+  faviconUrl?: string | null
+  find?: { query: string; matches: number; ordinal: number; requestId: number }
+  lastAgentActionAtMs?: number
+  userNavigationPending?: boolean
+  /** 页面弹窗只沿用来源的会话、面板和所有权；该临时关联不写入偏好。 */
+  openerId?: string
+  userSiteOrigin?: string
+  /** 启动恢复的标签排队创建；只在内存标记，不能写回快照。 */
+  fromSnapshot?: boolean
+  /** 网页进程意外退出后正在等待自动重建；面板据此显示恢复中，只在内存。 */
+  recovering?: boolean
+  /** 主进程为整页截图把 webview 撑到的尺寸；撑大期间面板收起工具栏与进度条，只在内存。 */
+  captureSurface?: { width: number; height: number }
+}
+interface GuestGeometry {
+  left: string
+  top: string
+  width: string
+  height: string
+  opacity: string
+  clipPath: string
+  transform: string
+  pointerEvents: string
+  hidden: boolean
+  agentControlled: boolean
+}
+interface Guest {
+  tabId: string
+  generation: number
+  container: HTMLElement
+  frame: WebviewTag
+  cursor: HTMLElement
+  nextVisit: VisitTransition | null
+  saveTimer?: ReturnType<typeof setTimeout>
+  idleTimer?: ReturnType<typeof setTimeout>
+  navigationFailed: boolean
+  pendingUrl?: string
+  lastGeometry?: GuestGeometry
+  flushNavigation(): void
+  cleanup(): void
+}
+
+/**
+ * 画中画拿到画面后等第一帧的时限：5 秒。依据：实测正常的轮次从拿到画面到第一帧是 0.1～3.9 秒。
+ * 到点还没有第一帧就按失败处理（见 viewAttemptFailed），不让卡片一直空白。
+ */
+const AGENT_VIEW_FIRST_FRAME_TIMEOUT_MS = 5_000
+/** HTMLMediaElement.HAVE_CURRENT_DATA：至少有了当前这一帧，用来判断第一帧到没到。 */
+const HAVE_CURRENT_DATA = 2
+
+/** 画中画的一路取流。 */
+interface ViewMount {
+  tabId: string
+  container: HTMLElement
+  stopped: boolean
+  /** 正在进行的这次尝试（取流、播放、等第一帧），或已拿到的流，对应的 Guest 句柄；换了 Guest 就作废。 */
+  webContentsId?: number
+  /** 这次尝试的标记：释放这一路或开始下一次时换掉。迟到的取流结果、播放结果、计时与轨道事件认不出自己就丢弃。 */
+  attempt?: object
+  stream?: MediaStream
+  video?: HTMLVideoElement
+  /** 等第一帧的计时；第一帧到了、这一路释放时清掉。 */
+  firstFrameTimer?: ReturnType<typeof setTimeout>
+  /** 按这个句柄这一轮的两次都失败了：同一个句柄、同一次页面加载内不再取，页面再加载完或换了 Guest 才重新取。 */
+  failedFor?: number
+  /** 放弃时这个标签已完成的页面加载次数，见 viewLoads。 */
+  failedLoad?: number
+  /**
+   * 立刻重取的额度用在了哪一轮，记那一轮的页面加载次数。每轮一次：与此刻的加载次数不同，就是新的一轮，额度还在。
+   * 收起再展开、切走再切回会重新 mount，是新的一路，从没有用过额度开始。
+   */
+  retriedLoad?: number
+  /** 原来的流随 Guest 崩溃作废、还没按新句柄拿到画面。 */
+  lost: boolean
+}
+
+/**
+ * 画中画的内置浏览器画面源：每个被 agent 在本轮操作过的标签一张卡片。
+ * 另给画中画判断「被压掉」：被控标签正显示在窗口里时（落点 visible 且与视口有交集），只压掉它那张卡片。
+ */
+export interface BrowserAgentViewSource extends AgentViewSource {
+  /** 此刻正显示在窗口里的标签 id（与 `isTabShownInWindow` 同一判据），卡片 id 就是标签 id。 */
+  shownTabs(): ReadonlySet<string>
+  /** `shownTabs` 可能变化时通知（落点同步之后），返回取消订阅。 */
+  onShownChange(listener: () => void): () => void
+}
+
+/** 标签、Guest 与执行上下文归应用；面板只提供几何，隐藏/切会话不得 reparent webview。 */
+export function createBrowser(services: BrowserServices, host: {
+  available(id: string): boolean
+  retained(id: string): boolean
+  currentSession(): string | null
+  title(id: string): string
+  t(key: string): string
+  /** 无人值守的一轮（本轮由定时任务发起）：这一轮操作的标签不出画中画卡片。不给时都按有人看着。 */
+  unattended?(sessionId: string, turnId: string): boolean
+}) {
+  const lifetime = createLifetime(error => logger.error('[react:browser-runtime] cleanup failed', error))
+  const store = createStore<{ ready: boolean; tabs: ReadonlyMap<string, BrowserTab>; active: ReadonlyMap<string, string>; panels: ReadonlySet<string> }>(() => ({ ready: false, tabs: new Map(), active: new Map(), panels: new Set() }))
+  const guests = new Map<string, Guest>(), armed = new Map<string, Set<object>>()
+  const createQueue = createBrowserCreateQueue({ limit: BROWSER_CREATE_CONCURRENCY, timeoutMs: BROWSER_CREATE_TIMEOUT_MS })
+  const pendingCreates = new Map<string, object>()
+  const recovery = new Map<string, { attempts: number; since: number; timer?: ReturnType<typeof setTimeout> }>()
+  const ended = new Map<string, number>(), usedChrome = new Map<string, string>(), cancelled = new Set<string>()
+  const executions = new Map<string, number>()
+  const waiters = new Set<() => void>()
+  let layer: HTMLElement | null = null, anchor: HTMLElement | null = null, shown = false, partition: string | undefined
+  const hosts = new Map<string, HTMLElement>()
+  let layoutManaged = false, interactionBlocked = false
+  let attached: (() => void) | undefined, connected = false
+  let shortcut: ((action: string, tabId: string) => void) | undefined
+  const ui = new Map<string, (action: string) => void>()
+  const modalTabs = new Set<string>()
+  /**
+   * 画中画：被 agent 在有人看着的一轮里操作过的标签。只在内存里，不进标签快照。
+   * `turnId` 是最近一次被操作的那一轮，标签的 turnId 与它不同（这一轮结束、会话接替）就算 done。
+   */
+  const viewTabs = new Map<string, { turnId: string; activeAt: number; cursor: { x: number; y: number } | null; pulse: number }>()
+  /** 画中画正在为这个标签取流的各路（每次 mount 一路）；有一路就让 webview 按截图的 armed 办法留在视口内。 */
+  const viewMounts = new Map<string, Set<ViewMount>>()
+  /**
+   * 每个标签完成过几次页面加载（did-finish-load）。画中画取流按它分轮：每次加载完成开始新的一轮，有一次立刻重取的额度，
+   * 这一轮两次都失败就等下一次加载完成再取（见 viewAttemptFailed）。实测在空白页跳到目标站点的那一刻取流，
+   * 会因为网页换进程失败（AbortError「Failed due to shutdown」），之后同一个句柄不会再变，只能靠加载完成再取。
+   */
+  const viewLoads = new Map<string, number>()
+  const viewWatchers = new Map<string, Set<(cards: readonly AgentViewCard[]) => void>>()
+  /** 每个会话上次推出去的卡片内容，没变就不推。 */
+  const viewSignatures = new Map<string, string>()
+  const shownListeners = new Set<() => void>()
+  let shownSignature = ''
+  /** 排着的那一帧刷新（见 scheduleRefresh）。 */
+  let refreshFrame: number | undefined
+  /** 排着的那一帧几何同步（见 scheduleSyncGeometry）。 */
+  let syncFrame: number | undefined
+  const wake = () => { for (const resolve of [...waiters]) resolve() }
+  function cancelSyncGeometry() {
+    if (syncFrame === undefined) return
+    cancelAnimationFrame(syncFrame); syncFrame = undefined
+  }
+  /** 高频布局触发（window.resize / ResizeObserver）统一经 rAF 合帧，单帧内只跑一次两阶段同步。 */
+  function scheduleSyncGeometry() {
+    if (syncFrame !== undefined || lifetime.disposed) return
+    syncFrame = requestAnimationFrame(() => { syncFrame = undefined; if (!lifetime.disposed) syncGeometryNow() })
+  }
+  function patch(id: string, changes: Partial<BrowserTab>) {
+    const tab = store.getState().tabs.get(id)
+    if (!tab || lifetime.disposed) return
+    store.setState({ tabs: new Map(store.getState().tabs).set(id, { ...tab, ...changes }) })
+    wake()
+    if ('url' in changes || 'failure' in changes || 'turnId' in changes || 'captureSurface' in changes) {
+      syncGeometryNow()
+    } else if (viewWatchers.size > 0 || viewMounts.has(id)) {
+      refreshView()
+    }
+  }
+  const owned = (sessionId: string, id: string) => { const tab = store.getState().tabs.get(id); return tab?.sessionId === sessionId ? tab : undefined }
+  function readPlacement(
+    tab: BrowserTab,
+    viewport: { width: number; height: number },
+    state: ReturnType<typeof store.getState>,
+    currentSessionId: string | null,
+  ): { place: BrowserEntryPlacement; target: HTMLElement | null } {
+    // 截图的 armed 与画中画取流各记各的：截图用 token 计数、Guest 重建时清掉；取流按 mount 计数，重建后要接着留在视口内重新取流。
+    // 两边只要有一边在用就按 armed 放，谁先结束都不撤对方的落点。
+    const armedNow = (armed.get(tab.id)?.size ?? 0) > 0 || (viewMounts.get(tab.id)?.size ?? 0) > 0
+    if (tab.captureSurface) {
+      return {
+        place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport, captureSurface: tab.captureSurface }),
+        target: null,
+      }
+    }
+    if (layoutManaged) {
+      const target = hosts.get(tab.id) ?? null
+      if (!target || !target.isConnected || target.closest('[hidden],[inert]')) {
+        return {
+          place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport }),
+          target: null,
+        }
+      }
+      const bounds = target.getBoundingClientRect()
+      const rect = bounds.width > 0 && bounds.height > 0 ? { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } : null
+      return {
+        place: browserEntryPlacement({ visible: true, hostRect: rect, armedForCapture: armedNow, viewport }),
+        target,
+      }
+    }
+    const visible = shown && tab.sessionId === currentSessionId && state.panels.has(tab.sessionId) && state.active.get(tab.sessionId) === tab.id
+    if (!visible) {
+      return {
+        place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport }),
+        target: null,
+      }
+    }
+    const target = anchor
+    if (!target || !target.isConnected || target.closest('[hidden],[inert]')) {
+      return {
+        place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport }),
+        target: null,
+      }
+    }
+    const bounds = target.getBoundingClientRect()
+    const rect = bounds.width > 0 && bounds.height > 0 ? { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } : null
+    return {
+      place: browserEntryPlacement({ visible: true, hostRect: rect, armedForCapture: armedNow, viewport }),
+      target,
+    }
+  }
+  function placement(tab: BrowserTab): BrowserEntryPlacement {
+    const state = store.getState()
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    return readPlacement(tab, viewport, state, layoutManaged ? null : host.currentSession()).place
+  }
+  function syncGeometryNow() {
+    cancelSyncGeometry()
+    // 刚算出的落点交给 refreshView 复用：写完样式后不再把全部落点重读一遍，免得每帧多一轮强制布局。
+    const placed = new Map<string, BrowserEntryPlacement>()
+    if (guests.size === 0) { refreshView(placed); return }
+    const state = store.getState()
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    const currentSessionId = layoutManaged ? null : host.currentSession()
+
+    // 读阶段：跳过 parked / 不可见宿主，集中读取全部 visible 宿主的 rect 与单次 .app-shell-page-surface 几何/圆角。
+    const plan: { id: string; tab: BrowserTab; guest: Guest; place: BrowserEntryPlacement; clipPath: string }[] = []
+    let pageSurface: HTMLElement | null | undefined
+    let pageRect: DOMRect | undefined
+    let pageBorderRadius = ''
+    for (const [id, guest] of guests) {
+      const tab = state.tabs.get(id)
+      if (!tab) continue
+      const { place, target } = readPlacement(tab, viewport, state, currentSessionId)
+      placed.set(id, place)
+      let clipPath = ''
+      if (place.mode === 'visible' && target) {
+        if (pageSurface === undefined) {
+          pageSurface = target.closest<HTMLElement>('.app-shell-page-surface')
+          if (pageSurface) {
+            pageRect = pageSurface.getBoundingClientRect()
+            pageBorderRadius = getComputedStyle(pageSurface).borderRadius
+          }
+        }
+        if (pageSurface && pageRect) {
+          clipPath = `inset(${pageRect.top - place.rect.top}px ${place.rect.left + place.rect.width - pageRect.right}px ${place.rect.top + place.rect.height - pageRect.bottom}px ${pageRect.left - place.rect.left}px round ${pageBorderRadius})`
+        }
+      }
+      plan.push({ id, tab, guest, place, clipPath })
+    }
+
+    // 写阶段：按脏值比较批量写入样式与属性，无变化跳过写操作，避免读写交替强制回流。
+    for (const { id, tab, guest, place, clipPath } of plan) {
+      const hidden = place.mode !== 'visible' || !!tab.failure || tab.url === BROWSER_BLANK_URL
+      const next: GuestGeometry = {
+        left: `${place.rect.left}px`,
+        top: `${place.rect.top}px`,
+        width: `${place.rect.width}px`,
+        height: `${place.rect.height}px`,
+        opacity: place.mode === 'armed' || tab.failure || (tab.url === BROWSER_BLANK_URL && place.mode === 'visible') ? '0' : '1',
+        clipPath,
+        transform: (tab.failure || tab.url === BROWSER_BLANK_URL) ? 'translateX(-200vw)' : '',
+        pointerEvents: hidden || interactionBlocked || modalTabs.has(id) ? 'none' : 'auto',
+        hidden,
+        agentControlled: !!tab.turnId,
+      }
+      const prev = guest.lastGeometry
+      const containerStyle = guest.container.style
+      if (!prev) containerStyle.position = 'fixed'
+      if (prev?.left !== next.left) containerStyle.left = next.left
+      if (prev?.top !== next.top) containerStyle.top = next.top
+      if (prev?.width !== next.width) containerStyle.width = next.width
+      if (prev?.height !== next.height) containerStyle.height = next.height
+      if (prev?.opacity !== next.opacity) containerStyle.opacity = next.opacity
+      // Guest 是独立合成层：只靠移出视口隐藏，display/visibility 会销毁或漏出页面。
+      if (prev?.clipPath !== next.clipPath) containerStyle.clipPath = next.clipPath
+      if (prev?.transform !== next.transform) guest.frame.style.transform = next.transform
+      if (prev?.pointerEvents !== next.pointerEvents) {
+        guest.frame.style.pointerEvents = next.pointerEvents
+        containerStyle.pointerEvents = next.pointerEvents
+      }
+      if (prev?.hidden !== next.hidden) {
+        guest.container.inert = next.hidden
+        guest.container.setAttribute('aria-hidden', String(next.hidden))
+      }
+      if (prev?.agentControlled !== next.agentControlled) {
+        guest.container.classList.toggle('is-agent-controlled', next.agentControlled)
+      }
+      // 这一轮结束只撤显示态、保留位置：光标按透明度淡出，下一轮从原位滑到新落点。
+      if (!tab.turnId && (prev?.agentControlled !== false || guest.idleTimer !== undefined)) {
+        guest.cursor.classList.remove('is-active', 'is-idle')
+        clearTimeout(guest.idleTimer)
+        guest.idleTimer = undefined
+      }
+      guest.lastGeometry = next
+    }
+    refreshView(placed)
+  }
+  const syncGeometry = syncGeometryNow
+  /**
+   * 面板开合过渡期间宿主逐帧位移或缩放；纯位移不触发 ResizeObserver，
+   * 过渡时长内按帧（rAF）连续同步 webview 落点。重复调用只延长截止时间。
+   */
+  let followFrame: number | undefined, followUntil = 0
+  function followLayout(ms: number) {
+    followUntil = Math.max(followUntil, performance.now() + ms)
+    if (followFrame !== undefined || lifetime.disposed) return
+    const run = () => {
+      followFrame = undefined
+      if (lifetime.disposed) return
+      syncGeometry()
+      if (performance.now() < followUntil) followFrame = requestAnimationFrame(run)
+    }
+    followFrame = requestAnimationFrame(run)
+  }
+  /** 页面跳转只有用户页且不在 Agent 控制/回声窗口内才生成授权站点；UI 的明确操作不受回声过滤。 */
+  function markUserNavigation(id: string, page = false) {
+    const tab = store.getState().tabs.get(id)
+    if (!tab || tab.openedBy === 'agent' || page && (tab.turnId || isAgentInteractionEcho({ lastAgentActionAtMs: tab.lastAgentActionAtMs ?? null, nowMs: Date.now() }))) return
+    patch(id, { userNavigationPending: true })
+  }
+  function detachDebugger(tab: BrowserTab) {
+    if (tab.webContentsId) void services.agent.detach(tab.id, tab.webContentsId).catch(error => {
+      if (!lifetime.disposed) logger.warn('[react:browser-runtime] detach failed', { tabId: tab.id, error })
+    })
+  }
+  function removeGuest(id: string) {
+    pendingCreates.delete(id)
+    armed.delete(id)
+    if (store.getState().tabs.get(id)?.captureSurface) patch(id, { captureSurface: undefined })
+    const guest = guests.get(id)
+    if (!guest) return
+    guest.flushNavigation(); guests.delete(id); guest.cleanup()
+    try { guest.container.remove() }
+    catch (error) {
+      // Electron 44 在 Windows 上 guest 销毁后摘除 <webview> 时，WebViewElement.disconnectedCallback
+      // 可能因内部已置空而抛 `object null is not iterable`；不能中断后续恢复与清理流程。
+      logger.warn('[react:browser-runtime] guest container remove failed', { tabId: id, error })
+    }
+  }
+  function createGuest(tab: BrowserTab, releaseSlot?: () => void, history?: boolean) {
+    if (lifetime.disposed || !partition || !layer || guests.has(tab.id)) { releaseSlot?.(); return }
+    if (tab.fromSnapshot && !releaseSlot && history === undefined) {
+      if (pendingCreates.has(tab.id)) return
+      const token = {}; pendingCreates.set(tab.id, token)
+      void createQueue.acquire(false).then(release => {
+        // 关闭/重建或应用销毁后，旧排队请求只能归还槽位，不能重新创建标签。
+        const current = store.getState().tabs.get(tab.id)
+        if (lifetime.disposed || pendingCreates.get(tab.id) !== token || current?.generation !== tab.generation) { release(); return }
+        pendingCreates.delete(tab.id); createGuest(current, release)
+      })
+      return
+    }
+    if (history === undefined && services.guest.hasNavigationHistory) {
+      if (pendingCreates.has(tab.id)) { releaseSlot?.(); return }
+      const token = {}; pendingCreates.set(tab.id, token)
+      void services.guest.hasNavigationHistory(tab.id).catch(() => false).then(found => {
+        const current = store.getState().tabs.get(tab.id)
+        if (lifetime.disposed || pendingCreates.get(tab.id) !== token || current?.generation !== tab.generation) { releaseSlot?.(); return }
+        pendingCreates.delete(tab.id); createGuest(current, releaseSlot, found)
+      })
+      return
+    }
+    const container = document.createElement('div'), frame = document.createElement('webview') as WebviewTag, cursor = document.createElement('div')
+    container.className = 'react-browser-surface'; container.dataset.browserTabId = tab.id
+    frame.setAttribute('partition', partition)
+    frame.setAttribute('allowpopups', '')
+    frame.setAttribute('webpreferences', buildBrowserGuestWebPreferences(tab.id))
+    frame.setAttribute('title', tab.title)
+    frame.style.cssText = 'display:flex;width:100%;height:100%;border:0'
+    // 光晕、点击扩散与圆点分三层，圆点最后、白描边不被光晕盖住。
+    cursor.className = 'react-browser-agent-cursor'; cursor.setAttribute('aria-hidden', 'true')
+    for (const part of ['halo', 'burst', 'dot']) { const span = document.createElement('span'); span.className = `react-browser-agent-cursor-${part}`; cursor.append(span) }
+    const glow = document.createElement('div'); glow.className = 'react-browser-agent-glow'; glow.setAttribute('aria-hidden', 'true')
+    for (const [name, value] of Object.entries({ '--agent-glow-ring': `${AGENT_GLOW_STYLE.ringPx}px`, '--agent-glow-ring-percent': `${AGENT_GLOW_STYLE.ringPercent}%`, '--agent-glow-blur': `${AGENT_GLOW_STYLE.blurPx}px`, '--agent-glow-spread': `${AGENT_GLOW_STYLE.spreadPx}px`, '--agent-glow-percent': `${AGENT_GLOW_STYLE.blurPercent}%`, '--agent-glow-duration': `${AGENT_GLOW_STYLE.breatheMs}ms`, '--agent-glow-min-opacity': `${AGENT_GLOW_STYLE.minOpacity}` })) container.style.setProperty(name, value)
+    cursor.style.setProperty('--agent-cursor-halo-percent', `${Math.round(AGENT_CURSOR_STYLE.haloOpacity * 100)}%`)
+    cursor.style.setProperty('--agent-cursor-size', `${AGENT_CURSOR_STYLE.dotSizePx}px`)
+    cursor.style.setProperty('--agent-cursor-halo', `${AGENT_CURSOR_STYLE.haloSizePx}px`)
+    cursor.style.setProperty('--agent-cursor-travel', `${AGENT_CURSOR_STYLE.travelMs}ms`)
+    cursor.style.setProperty('--agent-cursor-fade', `${AGENT_CURSOR_STYLE.fadeMs}ms`)
+    cursor.style.setProperty('--agent-cursor-idle', `${AGENT_CURSOR_STYLE.idleOpacity}`)
+    cursor.style.setProperty('--agent-cursor-burst', `${AGENT_CURSOR_STYLE.clickBurstMs}ms`)
+    cursor.style.setProperty('--agent-cursor-border', `${AGENT_CURSOR_STYLE.dotBorderPx}px`)
+    cursor.style.setProperty('--agent-cursor-burst-scale', `${AGENT_CURSOR_STYLE.clickBurstScale}`)
+    container.append(frame, glow, cursor)
+    const cleanups: (() => void)[] = []
+    if (releaseSlot) cleanups.push(releaseSlot)
+    const guest: Guest = { tabId: tab.id, generation: tab.generation, container, frame, cursor,
+      nextVisit: tab.fromSnapshot ? null : 'link', navigationFailed: false,
+      flushNavigation() {
+        if (!guest.saveTimer) return
+        clearTimeout(guest.saveTimer); guest.saveTimer = undefined
+        const current = store.getState().tabs.get(tab.id)
+        if (current?.webContentsId) void services.guest.saveNavigationHistory?.(tab.id, current.webContentsId).catch(() => {})
+      },
+      cleanup() { clearTimeout(guest.saveTimer); clearTimeout(guest.idleTimer); for (const cleanup of cleanups) cleanup() }
+    }
+    const navigationState = () => { try { patch(tab.id, { canGoBack: frame.canGoBack(), canGoForward: frame.canGoForward() }) } catch {} }
+    const commit = (url: string, inPage = false) => {
+      const current = store.getState().tabs.get(tab.id)
+      if (!live() || !current || !(tab.openedBy === 'agent' ? isAllowedBrowserUrl(url) : isAllowedBrowserTabUrl(url))) return
+      const changed = current.url !== url
+      patch(tab.id, { url, ...(current.userNavigationPending ? { userNavigationPending: false, userSiteOrigin: siteOriginOf(url) ?? undefined } : {}), ...(!inPage && changed ? { title: '', faviconUrl: null, find: undefined } : {}) })
+      navigationState()
+      if (url !== BROWSER_BLANK_URL) {
+        clearTimeout(guest.saveTimer); guest.saveTimer = setTimeout(() => guest.flushNavigation(), 500)
+        const transition = guest.nextVisit; guest.nextVisit = null
+        if (!inPage && transition) void services.guest.recordVisit?.(url, transition).catch(() => {})
+      }
+    }
+    const live = () => !lifetime.disposed && guests.get(tab.id) === guest && store.getState().tabs.get(tab.id)?.generation === guest.generation
+    const listen = <T extends Event>(name: string, handler: (event: T) => void) => { const listener = handler as EventListener; frame.addEventListener(name, listener); cleanups.push(() => frame.removeEventListener(name, listener)) }
+    // 主进程只允许网络地址或空白页 attach；本地产物先挂空白页，再由用户导航加载。
+    // 不放宽主进程或网页自身发起导航的守卫。
+    const deferredUrl = tab.url.startsWith('file:') ? tab.url : null
+    guest.pendingUrl = deferredUrl && !history ? deferredUrl : undefined
+    let ignoreBlankCommit = !!deferredUrl || !!history
+    listen('dom-ready', () => {
+      if (!live()) return
+      try { const id = frame.getWebContentsId(); if (Number.isSafeInteger(id) && id > 0) patch(tab.id, { webContentsId: id, timedOut: false }) }
+      catch (error) { logger.warn('[react:browser-runtime] guest id unavailable', { tabId: tab.id, error }) }
+      const destination = guest.pendingUrl; guest.pendingUrl = undefined
+      if (destination) { try { void frame.loadURL(destination).catch(() => {}) } catch (error) { logger.warn('[react:browser-runtime] pending navigation failed', { tabId: tab.id, error }) } }
+    })
+    listen('will-navigate', () => { if (!live()) return; guest.nextVisit = 'link'; markUserNavigation(tab.id, true) })
+    listen('did-start-loading', () => { if (live()) { guest.navigationFailed = false; patch(tab.id, { loading: true }) } })
+    listen<DidNavigateEvent>('did-navigate', event => { if (ignoreBlankCommit && event.url === BROWSER_BLANK_URL) return; ignoreBlankCommit = false; commit(event.url) })
+    listen<DidNavigateInPageEvent>('did-navigate-in-page', event => { if (event.isMainFrame !== false) commit(event.url, true) })
+    listen<PageTitleUpdatedEvent>('page-title-updated', event => { if (live() && typeof event.title === 'string') { patch(tab.id, { title: event.title.slice(0, 4096) }); void services.guest.annotateVisit?.({ url: store.getState().tabs.get(tab.id)!.url, title: event.title }).catch(() => {}) } })
+    listen<DidFailLoadEvent>('did-fail-load', event => { if (live() && event.isMainFrame !== false && event.errorCode !== -3) { guest.navigationFailed = true; patch(tab.id, { loading: false, failure: { code: event.errorCode, description: String(event.errorDescription ?? ''), url: event.validatedURL } }); syncGeometry() } })
+    listen('did-finish-load', () => { if (live()) { viewLoads.set(tab.id, (viewLoads.get(tab.id) ?? 0) + 1); if (viewMounts.has(tab.id)) refreshView() } releaseSlot?.(); if (live() && !guest.navigationFailed && store.getState().tabs.get(tab.id)?.failure?.description !== 'unsupported_protocol') { patch(tab.id, { failure: undefined }); navigationState(); syncGeometry() } })
+    listen('did-stop-loading', () => { releaseSlot?.(); if (live()) { patch(tab.id, { loading: false }); navigationState() } })
+    listen<CustomEvent>('page-favicon-updated', event => { if (live()) { const faviconUrl = selectBrowserFaviconUrl((event as unknown as { favicons: string[] }).favicons); patch(tab.id, { faviconUrl }); void services.guest.annotateVisit?.({ url: store.getState().tabs.get(tab.id)!.url, faviconUrl }).catch(() => {}) } })
+    listen('found-in-page', event => { const result = (event as unknown as { result: { requestId: number; matches: number; activeMatchOrdinal: number } }).result, find = store.getState().tabs.get(tab.id)?.find; if (live() && find && result.requestId >= find.requestId) patch(tab.id, { find: { ...find, requestId: result.requestId, matches: result.matches, ordinal: result.activeMatchOrdinal } }) })
+    let destroyedTimer: ReturnType<typeof setTimeout> | undefined
+    cleanups.push(() => { if (destroyedTimer !== undefined) { clearTimeout(destroyedTimer); destroyedTimer = undefined } })
+    listen('close', () => { if (live()) closeTab(tab.id) })
+    // 故障后保留最后句柄；服务用它取得 guest_unavailable 后进入显式 reload/recreate 路径。
+    listen('render-process-gone', () => { if (live()) recoverGuest(tab.id, 'renderer_process_gone') })
+    // Electron 的 `destroyed` 在 WebViewImpl 派发栈内触发，同步移除 DOM 会重入
+    // WebViewElement.disconnectedCallback；退回下一宏任务后再执行恢复，避免重入与关窗瞬间的无效重建。
+    listen('destroyed', () => {
+      if (!live() || destroyedTimer !== undefined) return
+      destroyedTimer = setTimeout(() => { destroyedTimer = undefined; if (live()) recoverGuest(tab.id, 'guest_destroyed') }, 0)
+    })
+    guests.set(tab.id, guest)
+    layer.append(container); syncGeometry()
+    frame.src = deferredUrl || history ? BROWSER_BLANK_URL : tab.url
+    logger.info('[react:browser-runtime] guest created', { tabId: tab.id, sessionId: tab.sessionId, generation: tab.generation })
+  }
+  /** 意外退出最多在 30s 内恢复三次；持续挂起只显示错误页，不能无限自动拉起新进程。 */
+  function recoverGuest(id: string, reason: string) {
+    const tab = store.getState().tabs.get(id)
+    if (!tab || lifetime.disposed) return
+    const previous = recovery.get(id), now = Date.now(), record = previous && now - previous.since <= 30000 ? previous : { attempts: 0, since: now, timer: undefined as ReturnType<typeof setTimeout> | undefined }
+    clearTimeout(record.timer); record.attempts++; recovery.set(id, record)
+    // 等待重建期间标记恢复中并保持加载态；超过次数只留错误页。
+    const retry = record.attempts <= 3
+    removeGuest(id); patch(id, { loading: retry, recovering: retry, failure: { code: 'renderer', description: reason } })
+    logger.warn('[react:browser-runtime] guest exited', { tabId: id, reason, attempts: record.attempts })
+    if (!retry) return
+    record.timer = setTimeout(() => { record.timer = undefined; const current = store.getState().tabs.get(id); if (current && !lifetime.disposed) { patch(id, { webContentsId: undefined, generation: current.generation + 1, recovering: false }); createGuest(store.getState().tabs.get(id)!) } }, Math.min(150 * record.attempts, 450))
+  }
+  async function waitForGuest(sessionId: string, id: string, stale?: number) {
+    const read = () => { const tab = owned(sessionId, id); return tab?.webContentsId && tab.webContentsId !== stale ? { tabId: id, webContentsId: tab.webContentsId } : null }
+    const initial = read()
+    if (initial) return initial
+    return new Promise<ReturnType<typeof read>>(resolve => {
+      const finish = () => { clearTimeout(timer); waiters.delete(check); lifetime.signal.removeEventListener('abort', end) }
+      const end = () => { finish(); resolve(null) }
+      const check = () => { const value = read(); if (value || !owned(sessionId, id)) { finish(); resolve(value) } }
+      const timer = setTimeout(end, 4000)
+      waiters.add(check); lifetime.signal.addEventListener('abort', end, { once: true })
+      if (lifetime.disposed) end(); else check()
+    })
+  }
+  function showPanel(sessionId: string, open: boolean) {
+    if (lifetime.disposed) return
+    const panels = new Set(store.getState().panels)
+    if (open) panels.add(sessionId); else panels.delete(sessionId)
+    store.setState({ panels }); syncGeometry()
+  }
+  function openTab(sessionId: string, turnId: string | undefined, url = BROWSER_BLANK_URL, activate = true, snapshot?: Partial<BrowserTab>) {
+    if ((!host.available(sessionId) && !(turnId === undefined && sessionId.startsWith('feature:'))) || lifetime.disposed || !(turnId ? isAllowedBrowserUrl(url) : isAllowedBrowserTabUrl(url))) return null
+    // 初始标题为空：标签条在文档标题出来前按地址回退，空白页的名称由标签条按网址判断。
+    const tab: BrowserTab = { id: snapshot?.id ?? genId('browser:'), sessionId, title: snapshot?.title ?? '', url, openedBy: snapshot?.openedBy ?? (turnId ? 'agent' : 'user'), turnId, generation: 0, timedOut: false,
+      ...(turnId ? {} : { userSiteOrigin: siteOriginOf(url) ?? undefined }) }
+    if (snapshot) { tab.userSiteOrigin = snapshot.userSiteOrigin; tab.faviconUrl = snapshot.faviconUrl; tab.fromSnapshot = snapshot.fromSnapshot; tab.openerId = snapshot.openerId }
+    if (store.getState().tabs.has(tab.id)) return null
+    if (turnId) markControlled(tab.id, sessionId, turnId)
+    const active = new Map(store.getState().active)
+    if (activate) active.set(sessionId, tab.id)
+    store.setState({ tabs: new Map(store.getState().tabs).set(tab.id, tab), active })
+    // agent 开的标签（含 agent 标签里弹出的新页）只在侧栏里成为当前标签，不展开侧栏、不抢焦点，
+    // 画面改在画中画里看；用户自己开的标签照旧展开。隐藏了画中画也一样，不恢复旧行为。
+    if (activate && !turnId) showPanel(sessionId, true)
+    createGuest(tab)
+    return tab
+  }
+  function closeTab(id: string) {
+    const tab = store.getState().tabs.get(id)
+    if (!tab) return
+    detachDebugger(tab); removeGuest(id); clearTimeout(recovery.get(id)?.timer); recovery.delete(id); modalTabs.delete(id); ui.delete(id)
+    viewTabs.delete(id); viewLoads.delete(id); releaseViewMounts(id)
+    const tabs = new Map(store.getState().tabs), active = new Map(store.getState().active)
+    tabs.delete(id)
+    if (active.get(tab.sessionId) === id) { const remaining = [...tabs.values()].filter(value => value.sessionId === tab.sessionId), next = remaining[remaining.length - 1]; if (next) active.set(tab.sessionId, next.id); else active.delete(tab.sessionId) }
+    store.setState({ tabs, active }); wake(); syncGeometry()
+    void services.guest.clearNavigationHistory(id).catch(error => logger.warn('[react:browser-runtime] history cleanup failed', { tabId: id, error }))
+  }
+  function endChrome(sessionId: string, turnId: string) {
+    const turn = turnOfTurnId(turnId)
+    if (turn !== undefined) ended.set(sessionId, Math.max(ended.get(sessionId) ?? -1, turn))
+    if (usedChrome.get(sessionId) !== turnId) return
+    usedChrome.delete(sessionId)
+    void services.chrome.turnEnd({ conversationId: sessionId, title: host.title(sessionId) }).catch(error => {
+      if (!lifetime.disposed) logger.warn('[react:browser-runtime] chrome turn end failed', { sessionId, turnId, error })
+    })
+  }
+  function finishTurn(sessionId: string, turnId: string) {
+    for (const tab of store.getState().tabs.values()) if (tab.sessionId === sessionId && tab.turnId === turnId) { detachDebugger(tab); patch(tab.id, { turnId: undefined }) }
+    endChrome(sessionId, turnId); syncGeometry()
+  }
+  function reset() {
+    for (const tab of store.getState().tabs.values()) if (tab.turnId) { detachDebugger(tab); patch(tab.id, { turnId: undefined }) }
+    for (const [id, turn] of [...usedChrome]) endChrome(id, turn)
+    // 已发到主进程的捕获仍需合成表面；等待它自己的 finally/null 归还，reset 不伪装成底层已经取消。
+    syncGeometry()
+  }
+  function contexts(frame: BrowserCallFrame, signal: AbortSignal) {
+    const { sessionId } = frame, turnId = chatTurnId(sessionId, frame.turn)
+    const active = () => !lifetime.disposed && !signal.aborted && host.available(sessionId) && frame.turn > (ended.get(sessionId) ?? -1)
+    const builtin: BrowserToolContext = {
+      listTabs: () => [...store.getState().tabs.values()].filter(tab => tab.sessionId === sessionId).map(tab => ({ id: tab.id, title: tab.title, url: tab.url, handedOver: tab.openedBy !== 'agent', active: placement(tab).mode === 'visible' })),
+      resolveTab: async id => {
+        if (!owned(sessionId, id)) return { status: 'not_found' }
+        if (!active()) return { status: 'unavailable' }
+        markControlled(id, sessionId, turnId); patch(id, { turnId }); const target = await waitForGuest(sessionId, id)
+        return active() && target ? { status: 'ok', target } : { status: 'unavailable' }
+      },
+      openTab: async () => { if (!active()) return null; const tab = openTab(sessionId, turnId); const target = tab ? await waitForGuest(sessionId, tab.id) : null; return active() ? target : null },
+      closeTab: id => { const tab = owned(sessionId, id); if (!tab) return 'not_found'; if (tab.openedBy !== 'agent') return 'not_closable'; if (!active()) return 'not_found'; closeTab(id); return 'closed' },
+      noteAgentAction: id => { if (owned(sessionId, id)) { touchControlled(id); patch(id, { lastAgentActionAtMs: Date.now(), userNavigationPending: false }) } },
+      userSiteOrigin: id => owned(sessionId, id)?.userSiteOrigin ?? null,
+      requestPermission: ask => active() ? services.permission(frame.callId, { ...ask, browser: 'builtin' }) : Promise.resolve({ result: 'declined', decision: 'cancel' }),
+      invoke: (contract, payload) => {
+        if (!active()) return Promise.resolve({ ok: false, error: { code: 'browser_agent_unavailable', message: 'browser_agent_unavailable' } })
+        const tab = owned(sessionId, payload.tabId), place = tab ? placement(tab) : null
+        // 捕获上下文持有真正的落点；主进程按 armed 尺寸等 Guest 合成表面就绪。
+        const command = place?.mode === 'armed' ? { ...payload, armed: { width: place.rect.width, height: place.rect.height } } : payload
+        return services.execution.invoke(contract, command)
+      },
+      withTabArmedForCapture: async (id, run) => {
+        if (!active() || !owned(sessionId, id)) throw new Error('browser_call_cancelled')
+        const token = {}, tokens = armed.get(id) ?? new Set<object>()
+        tokens.add(token); armed.set(id, tokens); syncGeometry()
+        try { return await run() } finally {
+          // Guest 重建/关闭后可有新代捕获；旧调用只能归还自己的 token，不能清掉新代的落点。
+          const current = armed.get(id)
+          if (current?.delete(token) && current.size === 0) armed.delete(id)
+          syncGeometry()
+        }
+      },
+      agentCommandTimedOut: id => owned(sessionId, id)?.timedOut === true,
+      markAgentCommandTimedOut: (id, timedOut) => { if (owned(sessionId, id)) patch(id, { timedOut }) },
+      recreateGuest: async (id, stale) => {
+        clearTimeout(recovery.get(id)?.timer); recovery.delete(id)
+        const tab = owned(sessionId, id)
+        if (!active() || !tab) return null
+        removeGuest(id); patch(id, { webContentsId: undefined, generation: tab.generation + 1, failure: undefined, recovering: false }); createGuest(store.getState().tabs.get(id)!)
+        const target = await waitForGuest(sessionId, id, stale)
+        return active() ? target?.webContentsId ?? null : null
+      },
+    }
+    const using = () => { if (active()) usedChrome.set(sessionId, turnId) }
+    const chrome: ChromeToolContext | null = !services.chromeEnabled ? null : {
+      conversationId: sessionId, title: host.title(sessionId), isControlCancelled: () => cancelled.has(sessionId), isTurnEnded: () => !active(),
+      requestPermission: ask => active() ? services.permission(frame.callId, { ...ask, browser: 'chrome' }) : Promise.resolve({ result: 'declined', decision: 'cancel' }),
+      browser: {
+        status: () => services.chrome.status(), groupList: params => { using(); return services.chrome.groupList(params) },
+        openTab: params => { using(); return services.chrome.openTab(params) }, readTab: params => { using(); return services.chrome.readTab(params) },
+        closeTab: params => { using(); return services.chrome.closeTab(params) }, act: params => { using(); return services.chrome.act(params) }, turnEnd: params => services.chrome.turnEnd(params),
+      },
+    }
+    return { builtin, chrome }
+  }
+  const executor: BrowserToolExecutor = {
+    async execute(frame, signal) {
+      executions.set(frame.sessionId, (executions.get(frame.sessionId) ?? 0) + 1)
+      try { return await services.execution.run(frame.tool, frame.arguments, contexts(frame, signal)) }
+      finally { const remaining = (executions.get(frame.sessionId) ?? 1) - 1; if (remaining) executions.set(frame.sessionId, remaining); else executions.delete(frame.sessionId) }
+    }, finishTurn, reset,
+  }
+  function refreshReady() {
+    const ready = !lifetime.disposed && !!partition && !!layer
+    if (ready && !attached) attached = onReady?.(executor)
+    store.setState({ ready })
+  }
+  let onReady: ((executor: BrowserToolExecutor) => () => void) | undefined
+
+  /**
+   * 画中画：标签被 agent 操作了。无人值守的一轮（本轮由定时任务发起）不出卡片；
+   * 只改内存记录不推送，由紧接着的标签更新（patch / setState）统一推一次，免得先推一张过期的 done。
+   */
+  function markControlled(id: string, sessionId: string, turnId: string) {
+    if (host.unattended?.(sessionId, turnId)) return
+    const previous = viewTabs.get(id)
+    // 新一轮从没有光标开始，pulse 一直累加，界面据它的增加播放点击反馈。
+    viewTabs.set(id, { turnId, activeAt: Date.now(), cursor: previous?.turnId === turnId ? previous.cursor : null, pulse: previous?.pulse ?? 0 })
+  }
+  function touchControlled(id: string) {
+    const record = viewTabs.get(id), tab = store.getState().tabs.get(id)
+    if (record && tab?.turnId === record.turnId) record.activeAt = Date.now()
+  }
+  /** agent-pointer 给的是 Guest 视口的 CSS 像素，Guest 视口就是 webview 此刻的落点；换成 0～1 的比例，越界的夹进去。 */
+  function pointView(tab: BrowserTab, x: number, y: number, click: boolean) {
+    const record = viewTabs.get(tab.id)
+    if (!record || record.turnId !== tab.turnId) return
+    const { width, height } = placement(tab).rect
+    const ratio = (value: number, size: number) => size > 0 && Number.isFinite(value) ? Math.min(1, Math.max(0, value / size)) : 0
+    record.cursor = { x: ratio(x, width), y: ratio(y, height) }
+    if (click) record.pulse++
+    pushCards()
+  }
+  function siteLabel(tab: BrowserTab) {
+    try { const hostname = new URL(tab.url).hostname; if (hostname) return hostname } catch {}
+    return tab.title || tab.url
+  }
+  /** 卡片是否已是完成态：被操作的那一轮结束了（或标签已不归任何一轮、会话被接替）。 */
+  function viewDone(id: string) {
+    const tab = store.getState().tabs.get(id), record = viewTabs.get(id)
+    return !tab || !record || tab.turnId === undefined || tab.turnId !== record.turnId
+  }
+  /** `placeOf` 给 refreshView 复用同一次刷新里已经算过的落点；单独调用时现算。 */
+  function viewCards(sessionId: string, placeOf: (tab: BrowserTab) => BrowserEntryPlacement = placement): AgentViewCard[] {
+    const cards: AgentViewCard[] = []
+    for (const tab of store.getState().tabs.values()) {
+      const record = viewTabs.get(tab.id)
+      if (tab.sessionId !== sessionId || !record) continue
+      const { width, height } = placeOf(tab).rect
+      const done = viewDone(tab.id), id = tab.id
+      const mounts = [...viewMounts.get(id) ?? []]
+      cards.push({
+        id, label: siteLabel(tab), icon: tab.faviconUrl ?? undefined, aspect: width > 0 && height > 0 ? width / height : null,
+        activeAt: record.activeAt, done, cursor: done || !record.cursor ? null : { ...record.cursor, pulse: record.pulse },
+        // 只在取流时才有「画面不可用」：网页进程崩溃到新句柄拿到画面之间、或这一轮两次都失败（取流、播放、第一帧、中途断）。
+        unavailable: mounts.length > 0 && (!!tab.failure || mounts.some(mount => mount.failedFor !== undefined || mount.lost)),
+        mount: container => mountView(id, container),
+        focus: () => selectTab(id),
+      })
+    }
+    return cards
+  }
+  const signatureOf = (cards: readonly AgentViewCard[]) => cards.map(card => [card.id, card.label, card.icon, card.aspect, card.activeAt, card.done, card.cursor?.x, card.cursor?.y, card.cursor?.pulse, card.unavailable].join('|')).join('\n')
+  function pushCards(placeOf: (tab: BrowserTab) => BrowserEntryPlacement = placement) {
+    for (const [sessionId, listeners] of [...viewWatchers]) {
+      const cards = viewCards(sessionId, placeOf), signature = signatureOf(cards)
+      if (viewSignatures.get(sessionId) === signature) continue
+      viewSignatures.set(sessionId, signature)
+      for (const listener of [...listeners]) listener(cards)
+    }
+  }
+  function shownTabs(placeOf: (tab: BrowserTab) => BrowserEntryPlacement = placement): ReadonlySet<string> {
+    const shown = new Set<string>(), tabs = store.getState().tabs
+    if (!tabs.size) return shown
+    const viewport = { width: window.innerWidth, height: window.innerHeight }
+    // 与工具层的 isTabShownInWindow 同一判据：落点为 visible，并且与窗口有交集（进设置页时宿主整块移到窗口外）。
+    for (const tab of tabs.values()) { const place = placeOf(tab); if (place.mode === 'visible' && intersectsViewport(place.rect, viewport)) shown.add(tab.id) }
+    return shown
+  }
+  /**
+   * 浏览器 store 每变一次都要刷新卡片与 shownTabs，但标题、图标、加载状态在一帧里可能连着变好几次。
+   * 按帧合并：store 变化只排一帧，帧里刷新一次；同步刷新（落点同步、页面加载完成）会覆盖这一帧，
+   * 所以同步刷新时取消排着的帧，销毁时也取消，不留悬空的帧。
+   */
+  function scheduleRefresh() {
+    if (refreshFrame !== undefined || lifetime.disposed) return
+    refreshFrame = requestAnimationFrame(() => { refreshFrame = undefined; refreshView() })
+  }
+  function cancelRefresh() {
+    if (refreshFrame === undefined) return
+    cancelAnimationFrame(refreshFrame); refreshFrame = undefined
+  }
+  /**
+   * 标签或落点变了：先按新句柄调整各路取流，再推卡片，最后看显示着的标签有没有变。
+   * 同一次刷新里每个标签的落点只算一次：`placed` 是 syncGeometry 刚算出的，其余的现算后记下，卡片宽高比与 shownTabs 共用。
+   */
+  function refreshView(placed?: ReadonlyMap<string, BrowserEntryPlacement>) {
+    cancelRefresh()
+    if (lifetime.disposed) return
+    const placements = new Map(placed)
+    const placeOf = (tab: BrowserTab) => {
+      let place = placements.get(tab.id)
+      if (!place) placements.set(tab.id, place = placement(tab))
+      return place
+    }
+    for (const mounts of viewMounts.values()) for (const mount of mounts) reconcileMount(mount)
+    if (viewWatchers.size) pushCards(placeOf)
+    if (!shownListeners.size) return
+    const signature = [...shownTabs(placeOf)].sort().join('\n')
+    if (signature === shownSignature) return
+    shownSignature = signature
+    for (const listener of [...shownListeners]) listener()
+  }
+
+  /**
+   * 取流的生命周期：一路 mount 对应一个画中画容器。流跟着 Guest 走——网页进程崩溃、标签重建后句柄会换，
+   * 旧流按旧句柄取的，只能释放，等新 Guest 加载完（故障态清掉）再按新句柄重新取；期间卡片显示「画面不可用」。
+   * 这一轮两次都失败、放弃之后（failedFor），同一个句柄、同一次页面加载内不再取，页面再加载完成就是新的一轮，重新去取。
+   */
+  function reconcileMount(mount: ViewMount) {
+    const tab = store.getState().tabs.get(mount.tabId)
+    if (!tab || mount.stopped) return
+    const target = tab.webContentsId && !tab.failure && tab.url !== BROWSER_BLANK_URL && guests.has(tab.id) ? tab.webContentsId : undefined
+    if (mount.webContentsId !== undefined && mount.webContentsId !== target) { releaseMount(mount); mount.lost = true }
+    const loads = viewLoads.get(mount.tabId) ?? 0
+    if (target === undefined || mount.webContentsId !== undefined || (mount.failedFor === target && mount.failedLoad === loads)) return
+    mount.failedFor = undefined
+    const open = services.guest.openStream
+    // 没有取流服务时不会因为重取或重新加载而变好，直接放弃，之后也不再取。
+    if (!open) { mount.failedFor = target; mount.failedLoad = Number.POSITIVE_INFINITY; logger.warn('[react:browser-runtime] agent view stream service missing', { tabId: mount.tabId }); return }
+    openViewStream(mount, target, open)
+  }
+
+  /**
+   * 取一次画面：取流、挂上视频并主动播放、等第一帧，都成了这一次才算成。任何一步失败，以及之后画面中途断了，
+   * 都交给 viewAttemptFailed 决定立刻重取还是放弃。取流是旁路能力：失败只记警告、最多显示「画面不可用」，
+   * 不抛错，不影响这一轮的工具调用。
+   */
+  function openViewStream(mount: ViewMount, target: number, open: (webContentsId: number) => Promise<MediaStream | null>) {
+    const attempt = {}, startLoad = viewLoads.get(mount.tabId) ?? 0
+    mount.attempt = attempt; mount.webContentsId = target
+    // 这一路停了、换了下一次尝试或被释放，这次的结果与回调就都作废。
+    const current = () => !mount.stopped && !lifetime.disposed && mount.attempt === attempt
+    const failed = (message: string, detail?: Record<string, unknown>) => { if (current()) viewAttemptFailed(mount, target, startLoad, message, detail) }
+    void (async () => open(target))().catch(() => null).then(stream => {
+      if (!current()) { stopTracks(stream); return }
+      if (!stream) { failed('[react:browser-runtime] agent view stream unavailable'); return }
+      // 取流期间页面又加载完成了，这时才拿到画面：这样的一路实测一直不播、不出帧（iana.org 一类每轮都是，
+      // 网页从空白页跳到目标站点时正好在取流），不再等 5 秒第一帧超时，放掉这一路、立刻重取，不占这一轮的额度。
+      // 重取的那一次按此刻的加载次数开始，所以在途期间加载完成几次都只多取一次；没有新的加载就保留，不会循环。
+      // 拿到画面之后、第一帧之前才加载完成的不在这条规则里，仍走第一帧计时。预期内的情况，只记 info。
+      if ((viewLoads.get(mount.tabId) ?? 0) !== startLoad) {
+        stopTracks(stream); releaseMount(mount)
+        logger.info('[react:browser-runtime] agent view stream outdated by page load, reopening', { tabId: mount.tabId, webContentsId: target })
+        reconcileMount(mount); return
+      }
+      const video = document.createElement('video')
+      video.autoplay = true; video.muted = true; video.playsInline = true
+      video.setAttribute('aria-hidden', 'true')
+      // 帧是 1280×720（见取流服务）。窗口小于 1280×720 时网页按近似 16:9 排版（如 1000×563），Chromium 会在帧里补一两像素的边；
+      // 卡片的宽高比就是网页落点的宽高比，用 cover 正好裁掉，不留黑条。
+      video.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover;pointer-events:none'
+      ;(video as HTMLVideoElement & { srcObject: MediaStream | null }).srcObject = stream
+      mount.stream = stream; mount.video = video; mount.lost = false
+      mount.container.append(video)
+      // 流中途被 Chromium 结束（网页导航、换进程等；自己 stop 不会触发 ended）。这次尝试早已结束，
+      // 按此刻的加载次数算是哪一轮，用这一轮的立刻重取额度，不适用「尝试期间又加载完了」的竞态规则。
+      for (const track of stream.getTracks()) track.addEventListener('ended', () => {
+        if (current()) viewAttemptFailed(mount, target, viewLoads.get(mount.tabId) ?? 0, '[react:browser-runtime] agent view stream ended')
+      })
+      // 第一帧：以 loadeddata 或 readyState ≥ HAVE_CURRENT_DATA 为准。到点时再看一眼 readyState，防止事件漏掉。
+      const timer = setTimeout(() => {
+        if (mount.firstFrameTimer === timer) mount.firstFrameTimer = undefined
+        // 本轮已结束（卡片进了完成态、等着退场）时画中画不再需要这路画面，不重取、不记警告。
+        // 切走、收起、关掉标签会直接释放这一路、清掉计时，走不到这里。
+        if (!current() || video.readyState >= HAVE_CURRENT_DATA || viewDone(mount.tabId)) return
+        failed('[react:browser-runtime] agent view first frame timeout', { timeoutMs: AGENT_VIEW_FIRST_FRAME_TIMEOUT_MS })
+      }, AGENT_VIEW_FIRST_FRAME_TIMEOUT_MS)
+      mount.firstFrameTimer = timer
+      video.addEventListener('loadeddata', () => {
+        clearTimeout(timer)
+        if (mount.firstFrameTimer === timer) mount.firstFrameTimer = undefined
+      }, { once: true })
+      // 主动播放一次：只设 autoplay 时，实测 24 轮里有 10 轮视频停在暂停（readyState 0），拿到了流却一帧不出。
+      // 主动播放也不能全兜住：页面加载完成之前开始取、加载完成之后才拿到的那一路，play() 一直没有结果、也不出帧
+      // （实测 iana.org 13 轮都是这样），所以那一路在上面拿到时就放掉重取，不走到这里。
+      // 被拒绝（返回的 Promise 拒绝，或同步抛错）按失败处理。
+      let playing: Promise<void>
+      try { playing = video.play() } catch (error) { playing = Promise.reject(error) }
+      void playing.catch((error: unknown) => failed('[react:browser-runtime] agent view play rejected', { error }))
+      pushCards()
+    })
+  }
+
+  /**
+   * 一次尝试失败：取流失败、主动播放被拒、5 秒内没有第一帧、画面中途断了，四种统一处理。
+   * 先释放这一路（停掉旧流、撤下视频，容器里不会留下两个视频），再看这一轮的额度：
+   * - 一轮：画中画开始取这一路（第一次出现，或收起再展开、切走再切回后重新 mount），以及每次页面加载完成，各开始新的一轮。
+   *   每轮可以立刻重取一次。
+   * - 竞态：这次尝试开始之后又有页面加载完成（实测常见于刚从空白页跳到目标站点时取流），随后失败，就当作那次加载的新一轮重新开始，
+   *   这一次重取不用额度。所以尝试挂起期间不管加载完成几次，都只按最后一次加载多取一轮。
+   * - 额度用掉了：放弃，显示「画面不可用」，同一次页面加载内不再取，等下一次加载完成（reconcileMount）。
+   * 失败原因由取流服务按步骤记日志；这里补一条带标签 id 和是否立刻重取的，排查时能对上是哪张卡片、走了哪条路。
+   */
+  function viewAttemptFailed(mount: ViewMount, target: number, startLoad: number, message: string, detail: Record<string, unknown> = {}) {
+    releaseMount(mount)
+    const loads = viewLoads.get(mount.tabId) ?? 0
+    const renewed = startLoad !== loads, retry = renewed || mount.retriedLoad !== loads
+    logger.warn(message, { tabId: mount.tabId, webContentsId: target, retry, ...detail })
+    if (!retry) { mount.failedFor = target; mount.failedLoad = loads; pushCards(); return }
+    if (!renewed) mount.retriedLoad = loads
+    // 先重取再推送：立刻重取时卡片不必先闪一下「画面不可用」。
+    reconcileMount(mount); pushCards()
+  }
+  function stopTracks(stream: MediaStream | null | undefined) {
+    for (const track of stream?.getTracks() ?? []) { try { track.stop() } catch {} }
+  }
+  function releaseMount(mount: ViewMount) {
+    clearTimeout(mount.firstFrameTimer)
+    stopTracks(mount.stream)
+    if (mount.video) { (mount.video as HTMLVideoElement & { srcObject: MediaStream | null }).srcObject = null; mount.video.remove() }
+    mount.stream = undefined; mount.video = undefined; mount.webContentsId = undefined; mount.attempt = undefined; mount.firstFrameTimer = undefined
+  }
+  function releaseViewMounts(id: string) {
+    for (const mount of viewMounts.get(id) ?? []) { mount.stopped = true; releaseMount(mount) }
+    viewMounts.delete(id)
+  }
+  function mountView(id: string, container: HTMLElement): () => void {
+    if (lifetime.disposed || !store.getState().tabs.has(id)) return () => {}
+    const mount: ViewMount = { tabId: id, container, stopped: false, lost: false }
+    let mounts = viewMounts.get(id)
+    if (!mounts) viewMounts.set(id, mounts = new Set())
+    mounts.add(mount)
+    // 进 armed 落点（留在视口内、透明度 0、不接鼠标）：Chromium 只为落在视口内的 Guest 合成画面。
+    syncGeometry()
+    return () => {
+      if (mount.stopped) return
+      mount.stopped = true; releaseMount(mount)
+      const current = viewMounts.get(id)
+      if (current?.delete(mount) && current.size === 0) viewMounts.delete(id)
+      // 最后一路停了就退回移出视口。
+      syncGeometry()
+    }
+  }
+  function selectTab(id: string) { const tab = store.getState().tabs.get(id); if (!tab || lifetime.disposed) return; store.setState({ active: new Map(store.getState().active).set(tab.sessionId, id) }); showPanel(tab.sessionId, true) }
+  const viewSource: BrowserAgentViewSource = {
+    watch(sessionId, listener) {
+      let listeners = viewWatchers.get(sessionId)
+      if (!listeners) viewWatchers.set(sessionId, listeners = new Set())
+      listeners.add(listener)
+      // 订阅时同步推一次当前整组；第一位订阅者顺带记下签名，之后没变就不再推。
+      const cards = viewCards(sessionId)
+      if (!viewSignatures.has(sessionId)) viewSignatures.set(sessionId, signatureOf(cards))
+      listener(cards)
+      return () => {
+        const current = viewWatchers.get(sessionId)
+        if (!current?.delete(listener) || current.size) return
+        viewWatchers.delete(sessionId); viewSignatures.delete(sessionId)
+      }
+    },
+    shownTabs,
+    onShownChange(listener) {
+      if (!shownListeners.size) shownSignature = [...shownTabs()].sort().join('\n')
+      shownListeners.add(listener)
+      return () => { shownListeners.delete(listener) }
+    },
+  }
+  lifetime.add(store.subscribe(() => scheduleRefresh()))
+  lifetime.add(() => cancelRefresh())
+  lifetime.add(() => cancelSyncGeometry())
+  return {
+    store, closeTab, showPanel, syncGeometry, syncGeometryNow, scheduleSyncGeometry, followLayout, viewSource,
+    attachUI(id: string, handler: (action: string) => void) { ui.set(id, handler); return () => { if (ui.get(id) === handler) ui.delete(id) } },
+    blockTab(id: string, blocked: boolean) { if (blocked) modalTabs.add(id); else modalTabs.delete(id); syncGeometry() },
+    flushNavigation() { for (const guest of guests.values()) guest.flushNavigation() },
+    focus(id: string) { try { guests.get(id)?.frame.focus() } catch {} },
+    navigate(id: string, url: string) {
+      const tab = store.getState().tabs.get(id)
+      if (!tab || !isAllowedBrowserTabUrl(url) || lifetime.disposed) return false
+      markUserNavigation(id); patch(id, { url, ...(tab.failure?.description === 'unsupported_protocol' ? { failure: undefined } : {}), ...(url !== tab.url ? { title: '', faviconUrl: null } : {}) })
+      const guest = guests.get(id)
+      if (guest) { guest.nextVisit = 'typed'; if (!tab.webContentsId) guest.pendingUrl = url; else { try { void guest.frame.loadURL(url).catch(() => {}) } catch { patch(id, { failure: { code: 'renderer', description: 'guest_unavailable' } }) } } } else createGuest(store.getState().tabs.get(id)!)
+      return true
+    },
+    failAddress(id: string, url: string) { patch(id, { failure: { code: 'setup', description: 'unsupported_protocol', url } }) },
+    action(id: string, action: 'back' | 'forward' | 'stop' | 'reloadIgnoringCache') {
+      const guest = guests.get(id); if (!guest) return
+      try { markUserNavigation(id); if (action === 'back' && guest.frame.canGoBack()) guest.frame.goBack(); else if (action === 'forward' && guest.frame.canGoForward()) guest.frame.goForward(); else if (action === 'stop') guest.frame.stop(); else if (action === 'reloadIgnoringCache') { guest.nextVisit = 'reload'; guest.frame.reloadIgnoringCache() } } catch { patch(id, { failure: { code: 'renderer', description: 'guest_unavailable' } }) }
+    },
+    find(id: string, query: string | null, advance = false, forward = true) {
+      const guest = guests.get(id); if (!guest) return
+      const previous = store.getState().tabs.get(id)?.find
+      patch(id, { find: query === null ? undefined : { query, matches: 0, ordinal: 0, requestId: 0 } })
+      try { if (!query) guest.frame.stopFindInPage('clearSelection'); else { const requestId = guest.frame.findInPage(query, { findNext: !advance || previous?.query !== query, forward }); const find = store.getState().tabs.get(id)?.find; if (find) patch(id, { find: { ...find, requestId: Math.max(requestId, find.requestId) } }) } } catch {}
+    },
+    openUserTab(sessionId: string, url = BROWSER_BLANK_URL, snapshot?: Partial<BrowserTab>) { return openTab(sessionId, undefined, url, true, snapshot) },
+    attachShortcuts(handler: (action: string, tabId: string) => void) { shortcut = handler; return () => { if (shortcut === handler) shortcut = undefined } },
+    /** 双面板只登记每个标签的落点；Guest 始终留在原资源层，不能 reparent。 */
+    registerHost(id: string, element: HTMLElement) {
+      hosts.set(id, element); syncGeometry()
+      return () => { if (hosts.get(id) === element) { hosts.delete(id); syncGeometry() } }
+    },
+    manageLayout(managed: boolean) { layoutManaged = managed; syncGeometry() },
+    blockInteraction(blocked: boolean) { interactionBlocked = blocked; syncGeometry() },
+    reload(id: string) { clearTimeout(recovery.get(id)?.timer); recovery.delete(id); markUserNavigation(id); const currentGuest = guests.get(id); if (currentGuest) currentGuest.nextVisit = 'reload'; const tab = store.getState().tabs.get(id); if (!tab) return; const guest = guests.get(id); if (guest && !tab.failure) guest.frame.reload(); else { removeGuest(id); patch(id, { webContentsId: undefined, generation: tab.generation + 1, failure: undefined, recovering: false }); createGuest(store.getState().tabs.get(id)!) } },
+    canMoveSession(oldId: string, newId: string) { return !lifetime.disposed && !executions.has(oldId) && !executions.has(newId) },
+    moveSession(oldId: string, newId: string) {
+      if (lifetime.disposed || oldId === newId) return
+      // 取消只丢结果，已发出的命令仍会执行；必须等实际 settle 才能改 Guest 所有权。
+      if (!this.canMoveSession(oldId, newId)) throw new Error('browser_execution_in_progress')
+      const state = store.getState(), tabs = new Map(state.tabs), active = new Map(state.active), panels = new Set(state.panels)
+      for (const tab of tabs.values()) if (tab.sessionId === oldId) {
+        // 保留 Guest/标签身份，但旧轮次的调试控制不能越过会话接替边界。
+        detachDebugger(tab)
+        tabs.set(tab.id, { ...tab, sessionId: newId, turnId: undefined })
+      }
+      if (active.has(oldId)) { active.set(newId, active.get(oldId)!); active.delete(oldId) }
+      if (panels.delete(oldId)) panels.add(newId)
+      if (cancelled.has(oldId)) cancelled.add(newId)
+      store.setState({ tabs, active, panels }); wake(); syncGeometry()
+    },
+    closeAgentTabs(sessionId: string) {
+      if (lifetime.disposed) return
+      for (const tab of [...store.getState().tabs.values()]) if (tab.sessionId === sessionId && tab.openedBy === 'agent') closeTab(tab.id)
+    },
+    // 只有用户此刻提交的新输入才解除横幅取消；App 代发与宿主取队列不能解除。
+    clearCancelled(sessionId: string) {
+      if (lifetime.disposed || !cancelled.delete(sessionId)) return
+      // 新输入解除 FtAi 侧闸门后，同步清掉扩展本轮的取消标记；自动续轮和工具重试不走这里。
+      void services.chrome.resumeControl?.({ conversationId: sessionId }).catch(error => logger.warn('[react:browser-runtime] chrome resume failed', { sessionId, error }))
+    },
+    select: selectTab,
+    setLayer(element: HTMLElement) { if (lifetime.disposed || layer === element) return; if (layer) throw new Error('browser_layer_reparent_rejected'); layer = element; refreshReady(); for (const tab of store.getState().tabs.values()) createGuest(tab) },
+    setHost(element: HTMLElement | null, visible: boolean) { anchor = element; shown = visible; syncGeometry() },
+    async syncLabels() { if (!lifetime.disposed) { await services.guest.setContextMenuLabels(browserContextMenuLabels(host.t)); await services.guest.setDialogLabels(browserDialogLabels(host.t)) } },
+    connect(attach: (executor: BrowserToolExecutor) => () => void) {
+      if (connected || lifetime.disposed) return
+      connected = true; onReady = attach
+      lifetime.add(services.chrome.onControlCancelled(({ conversationId }) => { if (!lifetime.disposed) cancelled.add(conversationId) }))
+      lifetime.add(services.guest.onGuestEvent(raw => {
+        const event = parseBrowserGuestEvent(raw)
+        if (!event || lifetime.disposed) return
+        const tab = [...store.getState().tabs.values()].find(tab => tab.webContentsId === event.guestWebContentsId)
+        if (!tab || !guests.has(tab.id)) return
+        if (event.type === 'agent-capture-surface') patch(tab.id, { captureSurface: event.size ?? undefined })
+        else if (event.type === 'shortcut') { if (['focus-address', 'find', 'find-next', 'find-previous', 'escape', 'back', 'forward', 'reload-ignoring-cache', 'stop'].includes(event.action)) ui.get(tab.id)?.(event.action); else shortcut?.(event.action, tab.id) }
+        else if (event.type === 'page-unresponsive') { patch(tab.id, { failure: { code: 'renderer', description: 'renderer_unresponsive' } }); removeGuest(tab.id) }
+        else if (event.type === 'open-url') openTab(tab.sessionId, tab.turnId, event.url, event.activate, { openerId: tab.id, openedBy: tab.openedBy, userSiteOrigin: tab.openedBy === 'agent' ? undefined : siteOriginOf(event.url) ?? undefined })
+        else if (event.type === 'agent-pointer' && tab.turnId) { pointView(tab, event.x, event.y, event.phase === 'click'); const cursor = guests.get(tab.id)?.cursor; if (cursor) { cursor.style.transform = `translate(${event.x}px,${event.y}px)`; cursor.classList.remove('is-idle'); cursor.classList.add('is-active'); if (event.phase === 'click') { cursor.classList.remove('is-click'); void cursor.offsetWidth; cursor.classList.add('is-click') }; const guest = guests.get(tab.id)!; clearTimeout(guest.idleTimer); guest.idleTimer = setTimeout(() => { if (store.getState().tabs.get(tab.id)?.turnId && cursor.classList.contains('is-active')) cursor.classList.replace('is-active', 'is-idle') }, AGENT_CURSOR_STYLE.idleAfterMs) } }
+      }))
+      void (async () => {
+        const labels = await services.guest.setContextMenuLabels(browserContextMenuLabels(host.t))
+        if (lifetime.disposed) return
+        if (!labels) throw new Error('browser_context_menu_labels_invalid')
+        await services.guest.setDialogLabels(browserDialogLabels(host.t))
+        if (lifetime.disposed) return
+        const config = await services.guest.getGuestConfig()
+        if (lifetime.disposed) return
+        if (!config.partition.startsWith('persist:ftai-browser-')) throw new Error('browser_partition_invalid')
+        partition = config.partition; refreshReady()
+        for (const tab of store.getState().tabs.values()) createGuest(tab)
+      })().catch(error => { if (!lifetime.disposed) logger.warn('[react:browser-runtime] initialization failed', error) })
+    },
+    reconcile() {
+      for (const [id, turn] of [...usedChrome]) if (!host.available(id)) endChrome(id, turn)
+      // 归档仅阻断新执行；撤销窗口结束由会话操作关闭 Agent 标签，用户标签继续保留。
+      for (const tab of [...store.getState().tabs.values()]) if (!tab.sessionId.startsWith('feature:') && !host.retained(tab.sessionId)) closeTab(tab.id)
+    },
+    dispose() {
+      if (lifetime.disposed) return
+      attached?.(); attached = undefined; reset(); lifetime.dispose()
+      for (const id of [...viewMounts.keys()]) releaseViewMounts(id)
+      viewTabs.clear(); viewWatchers.clear(); viewSignatures.clear(); shownListeners.clear()
+      if (followFrame !== undefined) cancelAnimationFrame(followFrame)
+      for (const tab of store.getState().tabs.values()) removeGuest(tab.id)
+      for (const item of recovery.values()) clearTimeout(item.timer); recovery.clear();
+      waiters.clear(); executions.clear(); hosts.clear(); ui.clear(); modalTabs.clear(); pendingCreates.clear(); anchor = layer = null; partition = undefined
+      store.setState({ ready: false, tabs: new Map(), active: new Map(), panels: new Set() })
+    },
+  }
+}
+export type ReactBrowser = ReturnType<typeof createBrowser>

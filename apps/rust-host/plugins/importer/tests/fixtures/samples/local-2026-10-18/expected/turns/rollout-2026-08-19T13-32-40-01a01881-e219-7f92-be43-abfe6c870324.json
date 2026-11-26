@@ -1,0 +1,27 @@
+[
+  {
+    "completedAt": 1787117563,
+    "durationMs": 2664,
+    "error": null,
+    "id": "01a01881-e248-7092-9626-5dcabae1fe00",
+    "items": [
+      {
+        "clientId": "m-gt1c8lsx",
+        "content": [
+          {
+            "text": "丁丁",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-1",
+        "type": "userMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": 1787117560,
+    "status": "completed"
+  }
+]

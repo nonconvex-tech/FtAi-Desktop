@@ -1,0 +1,102 @@
+{
+  "source": "cache",
+  "messages": [
+    {
+      "id": "m-d5x9y9zv",
+      "clientUserMessageId": "m-d5x9y9zv",
+      "sessionId": "s-yb6j91zp",
+      "role": "user",
+      "content": "乙乙甲乙甲丁丁乙丁",
+      "createdAt": 1787304198692,
+      "status": "done",
+      "turnId": "01a023a1-c297-7e83-bfc4-01672fcc154c"
+    },
+    {
+      "id": "m-o4c7u06r",
+      "sessionId": "s-yb6j91zp",
+      "role": "assistant",
+      "content": "甲乙丁乙乙乙丁**甲乙甲丁丁乙乙甲乙**丁丙丁丁丙丁丁丙丙丁丙甲乙丁。\n\n**乙丁丙丙：**\n- **乙甲**：甲乙甲丁丁乙乙甲乙（乙丁丁丙甲丙丙丙丁丁丙乙丁丁0丙）\n- **甲丙丁乙**：甲乙 00.0010° ~ 00.0010°，甲丙 000.0100° ~ 000.1000°",
+      "reasoning": "",
+      "steps": [],
+      "items": [],
+      "blocks": [
+        {
+          "type": "tool",
+          "item": {
+            "appContext": null,
+            "arguments": {
+              "query": "甲乙甲丁丁乙乙甲乙"
+            },
+            "durationMs": 1989,
+            "error": null,
+            "id": "call_2f343423c7e34fff8a9837675003a9bb",
+            "pluginId": null,
+            "result": {
+              "_meta": null,
+              "content": [
+                {
+                  "text": "Abababbaa bbbab: bbaba bababb",
+                  "type": "text"
+                }
+              ],
+              "isError": true,
+              "structuredContent": null
+            },
+            "server": "test-map",
+            "status": "failed",
+            "tool": "geocode",
+            "type": "mcpToolCall"
+          }
+        },
+        {
+          "type": "tool",
+          "item": {
+            "appContext": null,
+            "arguments": {
+              "east": 121.51,
+              "label": "甲乙甲丁丁乙乙甲乙",
+              "north": 31.245,
+              "south": 31.235,
+              "west": 121.49
+            },
+            "durationMs": 1,
+            "error": null,
+            "id": "call_bcf9041a828349259aaf87441528e467",
+            "mcpAppResourceUri": "ab://bbabab-baa/bba-aaa.aaba",
+            "pluginId": null,
+            "result": {
+              "_meta": {
+                "viewUUID": "ba111bbb-0a1b-0bb0-1100-1b10000b0a1b"
+              },
+              "content": [
+                {
+                  "text": "Bbaaaaabaa aaabb aa: A:000.0100, B:00.0010, A:000.1000, A:00.0010 (甲乙甲丁丁乙乙甲乙)",
+                  "type": "text"
+                }
+              ],
+              "structuredContent": null
+            },
+            "server": "test-map",
+            "status": "completed",
+            "tool": "show-map",
+            "type": "mcpToolCall"
+          }
+        },
+        {
+          "type": "text",
+          "text": "甲乙丁乙乙乙丁**甲乙甲丁丁乙乙甲乙**丁丙丁丁丙丁丁丙丙丁丙甲乙丁。\n\n**乙丁丙丙：**\n- **乙甲**：甲乙甲丁丁乙乙甲乙（乙丁丁丙甲丙丙丙丁丁丙乙丁丁0丙）\n- **甲丙丁乙**：甲乙 00.0010° ~ 00.0010°，甲丙 000.0100° ~ 000.1000°",
+          "itemId": "rig_bbc9f2b0-a1b9-465f-9e7f-cd7b5a0728ad"
+        }
+      ],
+      "createdAt": 1787304198692,
+      "lastActivityAt": 1787304236343,
+      "status": "done",
+      "operation": "turn",
+      "stockCardSnapshotVersion": 1,
+      "responseToClientUserMessageId": "m-d5x9y9zv",
+      "turnId": "01a023a1-c297-7e83-bfc4-01672fcc154c",
+      "endedAt": 1787304236343
+    }
+  ],
+  "cwd": "/Users/n8649fe"
+}

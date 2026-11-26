@@ -1,0 +1,53 @@
+# TS 插件进程：由宿主拉起、监管，经插件协议把 TS 插件的注册与监听接进插件框架（docs/rust-host/architecture.md 的「TS 插件进程」）。
+[package]
+name = "ftai-plugin-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+ftai-agent = { path = "../agent" }
+ftai-atomic-write = { path = "../atomic-write" }
+ftai-ext = { path = "../ext" }
+ftai-framework = { path = "../framework" }
+ftai-llm = { path = "../llm" }
+# TS 插件的 `ctx.credentials`：两份存储（FtAi 的与插件空间）都由凭据插件提供
+ftai-plugin-credentials-keyring = { path = "../../plugins/credentials-keyring" }
+# `ctx.fs.watch` 用文件插件的监听（同界面的 `ftaiFiles.watch`）
+ftai-plugin-files = { path = "../../plugins/files" }
+ftai-plugin-ftai-account = { path = "../../plugins/ftai-account" }
+ftai-plugin-mcp = { path = "../../plugins/mcp" }
+ftai-plugin-network = { path = "../../plugins/network" }
+ftai-plugin-packs = { path = "../../plugins/packs" }
+# 设置页按插件统计缓存与数据：与「存储空间」同一套统计规则
+ftai-plugin-storage-usage = { path = "../../plugins/storage-usage" }
+ftai-plugin-packages = { path = "../plugin-packages" }
+ftai-profile = { path = "../profile" }
+ftai-remote = { path = "../remote" }
+futures.workspace = true
+# 应用进程的 stdio 端点名字里的随机后缀
+getrandom = "0.3"
+reqwest = { version = "0.12", default-features = false }
+# 插件市场按 semver 比较版本
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+url = "2"
+
+[dev-dependencies]
+axum = "0.8"
+ftai-plugin-schedule = { path = "../../plugins/schedule" }
+ftai-plugin-sandbox = { path = "../../plugins/sandbox" }
+ftai-plugin-skills = { path = "../../plugins/skills" }
+ftai-plugin-workspace = { path = "../../plugins/workspace" }
+ftai-plugin-web = { path = "../../plugins/web" }
+ftai-session = { path = "../session" }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }

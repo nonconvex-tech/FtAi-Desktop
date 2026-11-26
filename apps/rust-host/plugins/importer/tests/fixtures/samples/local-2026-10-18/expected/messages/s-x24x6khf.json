@@ -1,0 +1,51 @@
+{
+  "source": "cache",
+  "messages": [
+    {
+      "id": "m-k5twn0zp",
+      "clientUserMessageId": "m-k5twn0zp",
+      "sessionId": "s-x24x6khf",
+      "role": "user",
+      "content": "甲甲丙丙甲甲丙乙乙",
+      "createdAt": 1790060720617,
+      "status": "done",
+      "turnId": "01a0c7ee-f340-7f52-a979-54716327c003"
+    },
+    {
+      "id": "m-0qcs8e1x",
+      "sessionId": "s-x24x6khf",
+      "role": "assistant",
+      "content": "丙甲丁甲甲丙丙乙丙丁乙乙丁甲甲丁，丁丁丙甲甲丁乙、甲甲丁乙乙丁乙丙甲。",
+      "reasoning": "Aabb aaaa \"甲甲丙丙甲甲丙乙乙\" — baaabba abaabba aab bbaaaba. Aa aabaa. Abbb aaaa aa AABBAA/aabaaab bbaba. Babba .babbabaaa bbbaababb bbbaa abb BAAABB. Aab bbab/abaa aaaaa. Aba'a abaa baaa aab bbab AABBAA, aabaaab.aaaa, Babaa.aaba baabb.",
+      "steps": [],
+      "items": [],
+      "blocks": [
+        {
+          "type": "reasoning",
+          "itemId": "rig_5e6b79bd-0269-49e6-988c-93be49390157_reasoning",
+          "text": "Aabb aaaa \"甲甲丙丙甲甲丙乙乙\" — baaabba abaabba aab bbaaaba. Aa aabaa. Abbb aaaa aa AABBAA/aabaaab bbaba. Babba .babbabaaa bbbaababb bbbaa abb BAAABB. Aab bbab/abaa aaaaa. Aba'a abaa baaa aab bbab AABBAA, aabaaab.aaaa, Babaa.aaba baabb.",
+          "startedAt": 1790060731261,
+          "endedAt": 1790060733010
+        },
+        {
+          "type": "text",
+          "text": "丙甲丁甲甲丙丙乙丙丁乙乙丁甲甲丁，丁丁丙甲甲丁乙、甲甲丁乙乙丁乙丙甲。",
+          "itemId": "rig_5e6b79bd-0269-49e6-988c-93be49390157"
+        }
+      ],
+      "createdAt": 1790060720617,
+      "lastActivityAt": 1790060735307,
+      "status": "stopped",
+      "operation": "turn",
+      "stockCardSnapshotVersion": 1,
+      "responseToClientUserMessageId": "m-k5twn0zp",
+      "turnId": "01a0c7ee-f340-7f52-a979-54716327c003",
+      "endedAt": 1790060735307,
+      "interruption": {
+        "source": "user",
+        "occurredAt": 1790060735307
+      }
+    }
+  ],
+  "cwd": "/Users/n8649fe/n03607f/ne24b16"
+}

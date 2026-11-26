@@ -1,0 +1,147 @@
+import { createStore } from 'zustand/vanilla'
+import { AutomationSidebar, AutomationsView } from '../automations/View'
+import { AutomationDialogs } from '../automations/Editor'
+import { IconClock } from '@tabler/icons-react'
+import { CapabilityCenter, CapabilityToolbar } from '../capabilities/Center'
+import { createContext, memo, useContext, useLayoutEffect, useMemo, type ComponentType, type PropsWithChildren } from 'react'
+import { useStore } from 'zustand'
+import { IconMessageCircle } from '@tabler/icons-react'
+import type { FeatureIcon } from '@ftai/plugin-sdk/features'
+import { useApplication } from '@/composables/react/useApplication'
+import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { useDeviceName } from '@/composables/react/useRemoteDevice'
+import { useFeatureAvailability } from '@/composables/react/useFeatureAvailability'
+import type { ReactApplication } from '@/stores/react/application'
+import type { FeatureHost } from '@/stores/react/feature-host'
+import { featureKey } from '@/lib/feature-ids'
+import { FeatureSlot } from '../FeatureSlot'
+import { FeatureOffView } from '../FeatureOffView'
+import type { FeaturePlugin } from '@/services/plugin-manager.service'
+import { Workspace } from '../chat/Workspace'
+import { ChatSummaryToggle } from '../chat/ChatSummary'
+import { ChatFeatures } from '../chat/context'
+import { DeviceStatusDot, deviceHealthKey } from '../remote/DeviceStatus'
+import { deviceHealth } from '@/lib/remote-device-status'
+import { NO_REMOTE_DEVICES } from '@/composables/react/useSessionStates'
+import { IconFolder, IconPictureInPicture } from '@tabler/icons-react'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { Button } from '../ui/Button'
+import { WorktreeHandoff } from '../panels/Worktrees'
+import { ProjectHoverCard } from '../sidebar/Sidebar'
+import { useShell } from '@/composables/react/useShell'
+import { useMainSessionId } from '@/composables/react/useMainSessionId'
+import { isUnread } from '@/lib/sidebar-sessions'
+
+export type WorkspaceToolbar = { title: string; internal?: boolean } | { tabs: ComponentType } | { component: ComponentType }
+export interface WorkspaceView {
+  key: string
+  component: ComponentType
+  /** 左侧上下文栏：'chat' 是会话侧栏；给组件时用它替换会话侧栏（会话侧栏仍挂载，只隐藏）；null 不显示。 */
+  context: 'chat' | ComponentType | null
+  toolbar: WorkspaceToolbar | null
+  sidePanel?: { usage: 'session' | 'tab' | 'browser'; suspended?: boolean; mainTab: { title: string; icon: FeatureIcon } }
+}
+const Host = createContext<{ features: FeatureHost; active: boolean } | null>(null)
+function useHost() { const host = useContext(Host); if (!host) throw new Error('WorkspaceViewHost is required'); return host }
+export function WorkspaceViewHost({ features, active, children }: PropsWithChildren<{ features: FeatureHost; active: boolean }>) {
+  // 保持 Context 引用稳定，避免 AppShell 重渲染时无谓唤醒 ChatWorkspace / ChatToolbar。
+  const value = useMemo(() => ({ features, active }), [features, active])
+  return <Host.Provider value={value}><ChatFeatures host={features}>{children}</ChatFeatures></Host.Provider>
+}
+export const ChatWorkspace = memo(function ChatWorkspace({ active = true }: { active?: boolean }) {
+  const application = useApplication(), { features, active: hostActive } = useHost()
+  return <Workspace application={application} features={features} active={active && hostActive} showSidebar={false} showToolbar={false} />
+})
+function ScheduledWorkspace() {
+  const application = useApplication(), { features, active } = useHost()
+  // 主列会话与面板、子 agent 等用的是同一个（panels 的 mainSessionId）；这里另传给 Workspace，只为不覆盖首页的当前会话。
+  const id = useMainSessionId()
+  // 已安排页看得见的会话（选中的任务或运行）就算读过，看着它跑完也一样；选中不走首页的 selectSession，这里补上。
+  const readState = useStore(application.workspace.store, (state) => (id ? state.sessions.get(id)?.readState : undefined))
+  useLayoutEffect(() => {
+    if (active && id && isUnread(readState)) application.workspace.markRead(id)
+  }, [application, active, id, readState])
+  // 弹窗随已安排页挂载：离开页面时卸载，草稿留在 store，回到页面后照原样恢复。
+  return <><AutomationsView>{id && <Workspace application={application} features={features} active={active} mainSessionId={id} showSidebar={false} showToolbar={false} />}</AutomationsView><AutomationDialogs /></>
+}
+/** 聊天顶栏左侧：功能前缀、项目图标与会话标题；右侧是工作树交接与侧聊。 */
+function ChatToolbar() {
+  const application = useApplication(), shell = useShell(), { features } = useHost(), { t } = useCoreMessages()
+  const id = useStore(application.workspace.store, state => state.currentSessionId)
+  const title = useStore(application.workspace.store, state => id ? state.sessions.get(id)?.title : undefined)
+  const pending = useStore(application.workspace.store, state => id ? state.sessions.get(id)?.pending : undefined)
+  const project = useStore(application.workspace.store, state => {
+    const projectId = id ? state.sessions.get(id)?.projectId : null
+    return projectId ? state.projects.find(item => item.id === projectId) ?? null : null
+  })
+  // 远程设备上的会话：标题前写出设备名，插件的标题栏、工作树交接与摘要都收起（lib/session-location.ts）
+  const device = useStore(application.workspace.store, state => id ? state.sessions.get(id)?.device : undefined)
+  const remoteDevice = useStore(application.remoteDevices?.store ?? NO_REMOTE_DEVICES, state => state.devices.find(item => item.serverId === device))
+  const deviceName = useDeviceName(remoteDevice)
+  const remote = device !== undefined
+  const text = pending ? t('session.newChat') : title ?? t('changes.header.noChat')
+  // 标题及其后空白保持拖窗（UI 规范「标题与标签的统一位置」）；插件插槽与项目图标是控件，只让它们实际占据的区域退出拖窗。
+  return <><div className="page-toolbar-path thread-header-identity" data-project={!!project}>
+    {!remote && <span className="window-no-drag inline-flex min-w-0 items-center empty:hidden"><FeatureSlot host={features} kind="chatHeader" /></span>}
+    {/* 设备名带连接状态点；点它在侧栏定位到这台设备（设备撤掉后只剩名字） */}
+    {remote && (remoteDevice
+      ? <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="2xs" className="page-toolbar-button window-no-drag max-w-40 shrink-0 gap-1.5 px-1.5 font-normal text-text-tertiary" onClick={() => { if (!shell.layout.store.getState().open) shell.layout.setOpen(true); shell.sidebar.revealDevice(device) }}>
+          <DeviceStatusDot status={remoteDevice.status} />
+          <span className="truncate">{deviceName}</span>
+        </Button></TooltipTrigger><TooltipContent side="bottom">{`${deviceName} · ${t(deviceHealthKey(deviceHealth(remoteDevice.status)))}`}</TooltipContent></Tooltip>
+      : <span className="max-w-40 shrink-0 truncate text-text-tertiary" title={deviceName}>{deviceName}</span>)}
+    {/* 项目图标复用侧栏的项目悬浮卡片。 */}
+    {project && <ProjectHoverCard app={application} shell={shell} project={project} side="bottom" align="start" sideOffset={6}><Button variant="ghost" size="icon-xs" className="page-toolbar-button window-no-drag" aria-label={project.name}><IconFolder className="size-4" /></Button></ProjectHoverCard>}
+    <span className="thread-header-title min-w-0 max-w-[320px] truncate font-medium text-foreground" title={text}>{text}</span>
+  </div>{/* 顶栏动作只有运行位置菜单；侧边对话从右栏「＋」菜单与快捷键打开。 */}
+  {id && !remote && <div className="page-toolbar-actions window-no-drag ms-auto"><AgentViewIndicator sessionId={id} /><WorktreeHandoff key={id} sessionId={id}/>{!pending && <ChatSummaryToggle />}</div>}</>
+}
+
+/** 「操控中」：这个对话有画中画卡片、而画中画被隐藏时出现，点它重新显示（全局开关开着时一并关掉）。 */
+function AgentViewIndicator({ sessionId }: { sessionId: string }) {
+  const application = useApplication(), { t } = useCoreMessages()
+  const shown = useStore(application.agentView.store, state => state.indicators.has(sessionId))
+  if (!shown) return null
+  return <Tooltip>
+    <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="page-toolbar-button" aria-label={t('chat.agentView.indicator')} onClick={() => { void application.agentView.showSession(sessionId) }}><IconPictureInPicture className="size-4" /></Button></TooltipTrigger>
+    <TooltipContent side="bottom">{t('chat.agentView.indicator')}</TooltipContent>
+  </Tooltip>
+}
+
+/** 应用没给远程设备时的空状态，免得条件调用 hook。 */
+/** 没有插件管理时（测试、只读的组合）：没有关着的一方功能。 */
+const NO_FEATURES = createStore<{ features: readonly FeaturePlugin[] }>(() => ({ features: [] }))
+
+/** 所有主视图只有这一份描述；设置是独立覆盖层，不让外壳按业务视图添加分支。 */
+export function useWorkspaceView(application: ReactApplication, features: FeatureHost, shell: import('@/stores/react/shell').ReactShell): WorkspaceView {
+  const { t } = useCoreMessages()
+  const availability = useFeatureAvailability()
+  const coreView = useStore(shell.store, state => state.coreView)
+  const selected = useStore(features.store, state => state.view)
+  const registrations = useStore(features.registry.store, state => state.registrations)
+  useStore(features.registry.store, state => state.revision)
+  const id = useStore(application.workspace.store, state => state.currentSessionId)
+  const title = useStore(application.workspace.store, state => id ? state.sessions.get(id)?.title : undefined)
+  const hasMessages = useStore(application.workspace.messages.store, state => id ? (state.messages.get(id)?.length ?? 0) > 0 : false)
+  const registration = registrations.find(registration => featureKey(registration.feature.id) === selected && registration.feature.view && features.canOpen(registration))
+  // 一方功能关着时插件常驻、入口还在，主列换成应用画的关闭页（docs/features/feature-pages.md 的「功能开关」）；列表还没读到时按开着
+  const off = useStore(application.pluginManagement?.store ?? NO_FEATURES, state => !!registration && state.features.some(plugin => plugin.name === registration.owner && !plugin.enabled))
+  if (coreView === 'automations' && application.automations) return { key: 'automations', component: ScheduledWorkspace, context: AutomationSidebar, toolbar: { title: t('automations.title') }, sidePanel: { usage: 'session', mainTab: { title: t('sidebar.automations'), icon: IconClock } } }
+  if (coreView === 'capabilities' && application.capabilities) return { key: 'capabilities', component: CapabilityCenter, context: null, toolbar: { component: CapabilityToolbar } }
+  if (registration?.feature.view) {
+    const { feature, serial, owner } = registration, view = feature.view!
+    const toolbar = typeof view.toolbar === 'function' ? view.toolbar() : view.toolbar
+    const internal = view.internal || availability.internalMark(owner)
+    if (off) return { key: `feature:${feature.id}:${serial}:off`, component: FeatureOffView, context: null, toolbar: { title: 'tabs' in toolbar ? view.more?.label() ?? view.rail?.label() ?? '' : toolbar.title(), internal } }
+    return {
+      key: `feature:${feature.id}:${serial}`, component: view.component, context: null,
+      toolbar: 'tabs' in toolbar ? { tabs: toolbar.tabs } : { title: toolbar.title(), internal },
+      sidePanel: view.sidePanel && view.rail ? { usage: view.sidePanel, suspended: !(view.sidePanelVisible?.() ?? true), mainTab: { title: view.rail.label(), icon: view.rail.icon } } : undefined,
+    }
+  }
+  return {
+    key: 'chat', component: ChatWorkspace, context: 'chat',
+    toolbar: !id || hasMessages ? { component: ChatToolbar } : null,
+    sidePanel: { usage: 'session', mainTab: { title: title || t('workspaceLayout.chatTab'), icon: IconMessageCircle } },
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "stock-card",
+  "version": "1.1.0",
+  "description": "Render stock quotes in chat.",
+  "interface": {
+    "displayName": "Stock Card",
+    "developerName": "FtAi"
+  }
+}

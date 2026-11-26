@@ -1,0 +1,47 @@
+{
+  "source": "cache",
+  "messages": [
+    {
+      "id": "m-ry92qjbl",
+      "clientUserMessageId": "m-ry92qjbl",
+      "sessionId": "s-njtbkx20",
+      "role": "user",
+      "content": "丙丙乙乙",
+      "skills": [
+        {
+          "id": "/Users/n8649fe/.6e36da/n23cf75/nb2e715/n29cb66.md",
+          "name": "aaaa",
+          "displayName": "aaaa",
+          "path": "/Users/n8649fe/.6e36da/n23cf75/nb2e715/n29cb66.md",
+          "scope": "aabb"
+        }
+      ],
+      "createdAt": 1788508508571,
+      "status": "done",
+      "turnId": "01a06b6a-1209-72e3-9afb-ca049a23de10"
+    },
+    {
+      "id": "m-nify9eok",
+      "sessionId": "s-njtbkx20",
+      "role": "assistant",
+      "content": "",
+      "reasoning": "",
+      "steps": [],
+      "items": [],
+      "blocks": [],
+      "createdAt": 1788508508571,
+      "lastActivityAt": 1788508513827,
+      "status": "stopped",
+      "operation": "turn",
+      "stockCardSnapshotVersion": 1,
+      "responseToClientUserMessageId": "m-ry92qjbl",
+      "turnId": "01a06b6a-1209-72e3-9afb-ca049a23de10",
+      "endedAt": 1788508513827,
+      "interruption": {
+        "source": "user",
+        "occurredAt": 1788508513827
+      }
+    }
+  ],
+  "cwd": "/Users/n8649fe"
+}

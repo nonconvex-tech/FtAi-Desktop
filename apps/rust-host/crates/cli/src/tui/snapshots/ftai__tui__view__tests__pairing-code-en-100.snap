@@ -1,0 +1,23 @@
+---
+source: crates/cli/src/tui/view.rs
+expression: terminal.backend()
+---
+" Set up this server  step 4 of 4                                                                    "
+"                                                                                                    "
+"   ✓ Sign in         张三                                                                           " Hidden by multi-width symbols: [(22, " "), (24, " ")]
+"   – Model key       not needed for this account                                                    "
+"   ✓ Remote control                                                                                 "
+"   ⠋ Pairing                                                                                        "
+"                                                                                                    "
+" 远程控制：已开启                                                                                   " Hidden by multi-width symbols: [(2, " "), (4, " "), (6, " "), (8, " "), (10, " "), (12, " "), (14, " "), (16, " ")]
+" 连接：已连接                                                                                       " Hidden by multi-width symbols: [(2, " "), (4, " "), (6, " "), (8, " "), (10, " "), (12, " ")]
+" Device "MacBook Pro" asks to pair. Type the 6-digit code it shows                                  "
+"                                                                                                    "
+" Code: 1 2 3   4 _ _                                                                                "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+" Enter: 6 digits confirm, none rejects · Ctrl-C to stop                                             "

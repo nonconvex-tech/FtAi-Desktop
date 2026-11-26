@@ -1,0 +1,45 @@
+# 数据源（docs/rust-host/plugin-map.md「模型工具、数据与可视化」）：照 0.12 的 `@ftai/plugin-data-sources`（翻译旧版的 `ext/data-sources`
+# 与 app-server 的 `dataSources/*`）。包在 `$FTAI_HOME/data-sources/`，启用状态在 `FTAI_HOST_HOME/data-sources.json`，凭据进凭据服务，
+# 会话勾选记在会话日志；模型的 data_list / data_read / data_query 按会话可见的源收起。
+[package]
+name = "ftai-plugin-data-sources"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+# 完整性哈希（`sha512-<base64>`）
+base64 = "0.22"
+ftai-agent = { path = "../../crates/agent" }
+# 启用状态的原子替换（同 0.12 的 `atomic-write`）
+ftai-atomic-write = { path = "../../crates/atomic-write" }
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+# 包的下载与 npm 包的解包（与能力包、Skill 共用）
+ftai-install-source = { path = "../../crates/install-source" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-plugin-ftai-account = { path = "../ftai-account" }
+ftai-plugin-network = { path = "../network" }
+ftai-remote = { path = "../../crates/remote" }
+futures.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2"] }
+# 市场版本的比较，同 TS 插件市场
+semver = "1"
+serde.workspace = true
+# 给模型与界面的 JSON 按 0.12 的键序输出
+serde_json = { workspace = true, features = ["preserve_order"] }
+sha2 = "0.10"
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+url = "2"
+
+[dev-dependencies]
+ftai-llm = { path = "../../crates/llm" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-session = { path = "../../crates/session" }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+tar = { version = "0.4", default-features = false }
+tempfile = "3"

@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  开发版小程序应用包的 Info.plist，由 scripts/dev/dev-computer-use.mjs 拷进应用包。
+  包名与正式版分开（.dev 后缀），两者的系统授权互不影响。
+  CFBundleVersion / CFBundleShortVersionString 由脚本按 Cargo 工作区版本改写，这里的值只是占位。
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleIdentifier</key>
+	<string>tech.ft.ftai-desktop.computer-use.dev</string>
+	<key>CFBundleExecutable</key>
+	<string>ftai-computer-use</string>
+	<key>CFBundleName</key>
+	<string>FtAi Computer Use (Dev)</string>
+	<key>CFBundleDisplayName</key>
+	<string>FtAi Computer Use (Dev)</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.0.0</string>
+	<!-- 显示名按系统语言取 *.lproj/InfoPlist.strings（系统设置的授权列表里看到的就是它）。 -->
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
+	<!-- 没有程序坞图标、没有菜单栏：它只在后台持有权限、经 socket 被调用。 -->
+	<key>LSUIElement</key>
+	<true/>
+	<!-- 按窗口截图用的 SCScreenshotManager 自 macOS 14 起才有。 -->
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>

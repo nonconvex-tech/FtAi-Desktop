@@ -1,0 +1,135 @@
+FtAi Desktop
+Copyright 2026 Shanghai Non-Convex Intelligent Technology Co., Ltd.
+
+This product includes software developed by Shanghai Non-Convex Intelligent Technology Co., Ltd. (https://ftai.chat).
+
+Trademarks
+----------
+"FtAi", "FtAi Desktop", and the logos, icons and marks of Shanghai Non-Convex
+Intelligent Technology Co., Ltd. are trademarks of Shanghai Non-Convex Intelligent
+Technology Co., Ltd. They include the files in or at:
+    - `resources/icons/` (application and tray icons)
+    - `resources/readme/` (product poster)
+    - `packages/client/app/src/client/assets/ftai-logo.svg`, `ftai-logo-dark.svg`,
+      `ftai-mark.svg`, `company-mark.svg` and `company-mark-white.svg`
+    - `packages/client/app/src/client/assets/model-icons/ftai.svg`
+    - `apps/browser-extension/icons/` (browser extension icons)
+    - `apps/computer-use/helper/bundle/icon/` and
+      `apps/computer-use/helper/bundle/release/icon.icns` (FtAi Computer Use icons)
+and copies of these marks embedded in the source code. The Apache License,
+Version 2.0 does not grant permission to use these trade names, trademarks, service
+marks, or logos except as required for reasonable and customary use in describing
+the origin of the Work and reproducing the content of this NOTICE file.
+
+Other product names, logos and brands, including the model provider logos in
+`packages/client/app/src/client/assets/model-icons/`, are trademarks of their
+respective owners. They are used only to identify the corresponding models and
+services and do not imply endorsement. The sources and licenses of those icons are
+listed in the README.md file in that directory.
+
+Separately Licensed Components in This Repository
+-------------------------------------------------
+- `packages/plugin-sdk/` and `packages/plugin-host-api/` are licensed under the MIT
+  License (see the LICENSE file in each package directory).
+- `packages/plugins/terminal-controller/` is licensed under the MIT License
+  (Copyright (c) 2026 DeepSeek and Shanghai Non-Convex Intelligent Technology
+  Co., Ltd.; see its LICENSE file).
+- `apps/rust-host/builtin/skills/skill-creator/` is licensed under the Apache
+  License, Version 2.0; see its `license.txt` and `NOTICE` files.
+- The following files contain code ported from Mozilla projects and are governed
+  by the Mozilla Public License, Version 2.0 (MPL-2.0):
+    - `packages/shared/browser/browser-autofill.ts`
+    - `packages/shared/browser/browser-frecency.ts`
+    - `packages/shared/browser/browser-match.ts`
+  The full text of MPL-2.0 is available in
+  `packages/client/app/src/client/assets/licenses/mpl-2.0.txt`, and exact upstream
+  revisions are listed in
+  `packages/client/app/src/client/lib/licenses/upstream-sources.ts`.
+
+Third-Party Source Code in This Repository
+------------------------------------------
+Portions of this repository are derived from the projects below. Their license and
+notice texts are kept in `scripts/licenses/derived/`, and the same texts are
+included in the third-party notices shipped with binary distributions.
+
+DeepSeek Harness (https://github.com/deepseek-ai/deepseek-harness)
+  Copyright (c) 2026 DeepSeek
+  Licensed under the MIT License; full text in
+  `scripts/licenses/derived/deepseek-harness/LICENSE`.
+  FtAi Desktop keeps the plugin interfaces of DeepSeek Harness. Code, tool
+  definitions, prompts, messages and data formats were ported or translated from
+  DeepSeek Harness in:
+    - `packages/plugin-host-api/` and `packages/plugin-runtime/` (the TypeScript
+      plugin host API and runtime)
+    - `packages/plugins/terminal-controller/`
+    - `apps/rust-host/`: the agent core in `crates/agent/` (including context
+      compaction and the shell, file, search, job, goal and subagent tools), the
+      core plugins in `plugins/` (including `schedule`, `skills`, `mcp`, `web`,
+      `workspace` and `terminal-controller`), and `crates/host/src/shell_env.rs`
+  Modified by Shanghai Non-Convex Intelligent Technology Co., Ltd.
+
+pi-ai (https://github.com/earendil-works/pi, npm package `@earendil-works/pi-ai`)
+  Copyright (c) 2025 Mario Zechner
+  Licensed under the MIT License; full text in
+  `scripts/licenses/derived/pi-ai/LICENSE`.
+  The model protocol adapters in `apps/rust-host/crates/llm/src/` (`completions.rs`,
+  `messages.rs`, `responses.rs`, `gemini.rs`, `context.rs` and `error.rs`) are
+  translated from the corresponding functions of pi-ai 1.1.0.
+  Modified by Shanghai Non-Convex Intelligent Technology Co., Ltd.
+
+OpenAI Codex (https://github.com/openai/codex)
+  Copyright 2025 OpenAI
+  Licensed under the Apache License, Version 2.0; full text in
+  `scripts/licenses/derived/codex/LICENSE`.
+  The following files are derived from Codex and have been modified by Shanghai
+  Non-Convex Intelligent Technology Co., Ltd.:
+    - `apps/rust-host/plugins/guardian/prompts/policy.md` and `policy_template.md`,
+      from `codex-rs/prompts/templates/guardian/` (see the NOTICE file in that
+      directory)
+    - `apps/rust-host/builtin/skills/skill-creator/`, from
+      `codex-rs/skills/src/assets/samples/skill-creator/` (see the NOTICE file in
+      that directory)
+    - `apps/rust-host/plugins/sandbox/src/dangerous.rs`, `rules.rs`, `rule_store.rs`
+      and `shell_words.rs`: the dangerous-command heuristics, the command prefix
+      rule format and matching, and their test cases, from `codex-rs/shell-command`
+      and `codex-rs/execpolicy`
+  The NOTICE file of OpenAI Codex reads:
+
+    OpenAI Codex
+    Copyright 2025 OpenAI
+
+    This project includes code derived from [Ratatui](https://github.com/ratatui/ratatui), licensed under the MIT license.
+    Copyright (c) 2016-2022 Florian Dehau
+    Copyright (c) 2023-2025 The Ratatui Developers
+
+Anthropic Agent Skills (https://github.com/anthropics/skills)
+  The skill-creator skill of Codex, and thus
+  `apps/rust-host/builtin/skills/skill-creator/`, is derived from the skill-creator
+  skill of Anthropic, PBC, licensed under the Apache License, Version 2.0 (see
+  `apps/rust-host/builtin/skills/skill-creator/license.txt`).
+
+Icon sets
+  The model provider icons in `packages/client/app/src/client/assets/model-icons/`
+  are taken from Hugeicons (https://github.com/hugeicons/hugeicons; MIT, Copyright
+  (c) 2025 Hugeicons), IconPark (https://github.com/bytedance/IconPark; Apache-2.0,
+  Copyright 2019-present Bytedance Inc.) and LobeHub Icons
+  (https://github.com/lobehub/lobe-icons; MIT, Copyright (c) 2023 LobeHub); see the
+  README.md file in that directory. Full license texts are in
+  `scripts/licenses/derived/hugeicons/`, `iconpark/` and `lobe-icons/`.
+  `packages/client/app/src/client/assets/chat-annotation-bubble.svg` is the
+  `message-circle` icon of Lucide (https://github.com/lucide-icons/lucide; ISC,
+  Copyright (c) 2026 Lucide Icons and Contributors); full license text in
+  `scripts/licenses/derived/lucide/LICENSE`.
+
+rmcp (https://github.com/modelcontextprotocol/rust-sdk)
+  `apps/rust-host/plugins/mcp/src/http.rs` reimplements
+  `transport/common/reqwest/streamable_http_client.rs` of rmcp 3.7.0 on a different
+  HTTP client version. rmcp is licensed under the Apache License, Version 2.0 (with
+  earlier contributions under the MIT License); its license text is included in the
+  third-party notices below.
+
+Third-Party Notices
+-------------------
+Full attribution notices and license texts for third-party software bundled with
+binary distributions are maintained in
+`packages/client/app/src/client/assets/licenses/third-party-notices.txt`.

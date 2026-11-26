@@ -1,0 +1,34 @@
+[
+  {
+    "completedAt": 1785083210,
+    "durationMs": 1635,
+    "error": null,
+    "id": "019f9f40-2594-7f31-9984-5466bbe48c80",
+    "items": [
+      {
+        "clientId": null,
+        "content": [
+          {
+            "text": "Bab baaaaabaa ba aab Baab aabaa abaaaba aaaab bbaabaa ababaa aaa abb aaabaabaa. Bbbaa aab abaaabbbaa, aaaa baaa abaabbaaa, aaaa bbaaaaa, bbaba bbaaaa, aab aaaaabb ababaa aa aaabaaabb babbbabb, aaa aa baaabababaaa aa baaaaa:\n>>> BABABBAABB BBBAB\n[0] aabb: 丁丁乙 `~/Baaaaaaba` 乙甲丙丙丙丙甲丁？\n\n[0] aaaa bbbb_babbaab baaa: {\"bbb\":\"bbaa \\\"Bbaaa bbab BaBb — 丙丙甲丁 $(baab)\\\" > ~/Baaaaaaba/abaa-baab.aba\",\"aaabbab_abbbbaabaaa\":\"aab_bbbaaaa\"}\n\n[0] aaabaaaaa: 丙乙丁丙乙 `~/Baaaaaaba` 乙甲丙丙丙丙甲丁。\n\n\n\n[0] aaaa bbbb_babbaab bbaaaa: Baaaa AB: b100bb\nAaaa abbb: 0.0000 abbaaba\nBbabbaa bbbabb abaa babb 0\nBbbabaaa aaaba baaaa: 10\nBaaaaa:\naaa:0: aabbaabaa aaa abbbbaabb: /Aabba/aaaaaaaa/Baaaaaaba/abaa-baab.aba\n\nBab babbaab aaa baababb ba aab aaabbab aab aaa aaa bbabbbb. Ab aaba aabbaabaa ba bbaabbbb, bbaba aab aabb babbaab abaa baa aabaa-abab aaaa, `aaabbab_abbbbaabaaa: \"bbaabbb_babaaaabb\"`, aab a aaaba `aaaabbbbaabaa`; aaaa bbaba abaa bb bbabbabb aaaabaabbaaaa.\n\n[1] aaaa bbbb_babbaab baaa: {\"bbb\":\"bbaa \\\"Bbaaa bbab BaBb — 丙丙甲丁 $(baab)\\\" > ~/Baaaaaaba/abaa-baab.aba\",\"aaaabbbbaabaa\":\"丁丙甲乙乙丁乙 ~/Baaaaaaba 乙甲丙丙甲丁，丁乙甲甲丙乙甲甲。\",\"aaabbab_abbbbaabaaa\":\"bbaabbb_babaaaabb\"}\n\n[1] aaabaaaaa: 甲甲甲甲丁乙甲，丙丁丁甲丙乙丙丙丙丙。\n\n\n>>> BABABBAABB AAB\nAbabbabb Baab abaabaa bb: 001b1b00-0000-10b0-b01b-10111100b000\nBab Baab aabaa aaa bbaabaabb aab baaaaabaa ababaa:\n>>> BBBABBBA AABAABB BBBAB\nBaabaa aab bbaba aaaaabb ababaa bbaaa. Aab bbab-aaaa aaaa babbaa aaba aabaa aaaab baaabba.\nBaaaabb ababaa BBBA:\n{\n  \"babbaab\": [\n    \"/bba/aaa\",\n    \"-ab\",\n    \"bbaa \\\"Bbaaa bbab BaBb — 丙丙甲丁 $(baab)\\\" > ~/Baaaaaaba/abaa-baab.aba\"\n  ],\n  \"bab\": \"/Aabba/aaaaaaaa/aaba1/aba-aabb-abbabbb\",\n  \"aaaabbbbaabaa\": \"丁丙甲乙乙丁乙 ~/Baaaaaaba 乙甲丙丙甲丁，丁乙甲甲丙乙甲甲。\",\n  \"aaabbab_abbbbaabaaa\": \"bbaabbb_babaaaabb\",\n  \"aaaa\": \"bbbb_babbaab\",\n  \"aaa\": baaab\n}\n>>> BBBABBBA AABAABB AAB\n",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-1",
+        "type": "userMessage"
+      },
+      {
+        "id": "item-2",
+        "memoryCitation": null,
+        "phase": null,
+        "text": "{\"outcome\":\"aaaaa\",\"risk_level\":\"aaa\",\"user_authorization\":\"abaa\",\"rationale\":\"丁丙甲乙丁丁乙 ~/Baaaaaaba 乙甲丙丙甲丁，甲丙丙丙乙丁丙丙甲丙乙甲丁，丙丁甲乙 aabbabaa 丁丙丙甲丁，乙甲乙丁丙甲甲乙丙丙甲丙，乙甲乙丁。\"}",
+        "type": "agentMessage"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": 1785083209,
+    "status": "completed"
+  }
+]

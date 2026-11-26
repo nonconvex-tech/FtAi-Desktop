@@ -1,0 +1,18 @@
+# profile 补丁层的读写：用户在设置里改的插件配置（第三方模型提供方、新会话的默认模型等）存在这里，与 0.12 共用同一个文件。
+[package]
+name = "ftai-profile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-atomic-write = { path = "../atomic-write" }
+# 键序按写入的顺序（同 JS 对象），写回的配置与 0.12 写的一样排列
+serde_json = { workspace = true, features = ["preserve_order"] }
+serde_yaml_ng = "0.10"
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

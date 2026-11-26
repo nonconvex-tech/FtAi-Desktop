@@ -1,0 +1,6 @@
+{"type":"session","version":4,"id":"import-s-0lyu5lsx","createdAt":1782974429984,"cwd":"<default-cwd>","isSeeded":false,"delegationDepth":0}
+{"type":"plugin:ftai/import/origin","seq":0,"time":1782974429984,"data":{"importer":1,"sessionId":"s-0lyu5lsx","source":"empty"},"ignorable":true}
+{"type":"session/title","seq":1,"time":1782974429984,"data":{"title":"Baab甲甲丙丁","messageSeqs":[],"source":{"kind":"user"}}}
+{"type":"permission/preset","seq":2,"time":1782974429984,"data":{"preset":"read-only"}}
+{"type":"sandbox/mode","seq":3,"time":1782974429984,"data":{"mode":"read-only"}}
+{"type":"approval/policy","seq":4,"time":1782974429984,"data":{"policy":"ask"}}

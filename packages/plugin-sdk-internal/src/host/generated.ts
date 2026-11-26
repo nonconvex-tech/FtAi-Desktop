@@ -1,0 +1,215 @@
+// 由 apps/rust-host/crates/ext 的扩展点表生成，不要手改：改表之后运行
+// UPDATE_GENERATED=1 cargo test --manifest-path apps/rust-host/Cargo.toml -p ftai-ext
+
+import type {} from 'cordis'
+import type { ToolExecution, AgentRef, ModelRef, PreToolDecision, ToolErrorInfo, ToolResultData, ImageRef, Dimensions, ImageMediaType, ToolContent, FileRef, UserContent, UserMessage, UserRole, JsonValue, ToolFailure, ToolSettled, PostExecuteDecision, AgentCreated, AgentSource, AssistantStream, StreamFrame, StreamOutcome, SessionEventNotice, AgentDisposed, AgentStatusChange, AgentStatus, AgentFailure, AgentErrorInfo, AgentInboxChange, AgentInboxClaimed, PreStep, PreStepDecision, AgentRequest, AgentRequestDecision, LlmCallConfig, AgentRequestError, RequestFailure, RequestErrorAction, SystemPromptAssemble, PromptAssembly, AssembledContext, AssembledSection, ToolSchema, AssembleDecision, LlmStreamRequest, AssistantContent, SystemContent, RequestMessage, LlmPurpose, TurnStopping, FsIntent, FsTarget, FsFailure, FsWriteIntent, FsObserved, FsObservation, SessionActivityRequest, SessionActivityItem, SessionActivity, GoalChanged, GoalChange, GoalRef, GoalView, GoalActivation, GoalBlockReason, GoalPhase, GoalActivationChanged, GoalActivationState, CompactionSummaryError, CompactionSummaryFailure, SubagentRunInfo, SubagentRunEndInfo, AskUserQuestionRequestEvent, AskUserQuestionOption, AskUserQuestionIntent, AskUserQuestionItem, AskUserQuestionWait, AskUserQuestionDecision, AskUserQuestionAnswerItem, ApprovalRequestEvent, ApprovalAnswer, ToolRegistration, ToolRequest, ToolReply, ToolFilter, ToolModeQuery, ToolExecutionMode, ToolExecuteInput, ToolExecuted, PromptSectionSpec, PromptScope, PromptContextSpec, ToolProviderResult, RemoteParam, RemoteMethod, RemoteInvocation, PreparedSession, SessionLifecycle, MessageProjectionCall, AgentPresetRoster, AgentPresetRow, AgentPresetDefinition, StoredSession, StoredRead, CreateAgent, AgentOptions, ResumeAgent, InboxTarget, AgentCancelCause, CancelOptions, InboxState, MaintenanceSignal, DefaultModelSelection, FsResolved, FsFileType, FsInfo, FsWritten, FsWriteOperation, FsPathInfo, FsPathType, FsTextChunk, FsDirEntry, FsEditRequest, FsEditOutcome, FsWatchFrame, ImageAttachmentLimits, ImageUpload, ImageRequestTarget, RequestImageVersion, FileUpload, FileUploadFrame, RouteDeclaration, CompletionsCompat, MaxTokensField, ModelApi, ModelSpec, RetryPolicyConfig, BackoffConfig, RetryMode, RouteModelOptions, LlmImageRequestPricing, RouteCredentials, LlmProviderInfo, InputModality, LlmModelContext, LlmModelInfo, LlmModelReasoningInfo, LlmReasoningEffortInfo, LlmConfigurableProvider, LlmModelDiscoveryRequest, LlmDiscoveredModel, ResolvedRetryPolicy, BoundCall, PreparedCallInfo, LlmCallAdapterDefaults, GenerateRequest, ApprovalConfig, ApprovalPolicy, ApprovalOutcome, Workspace, GoalCreateRequest, GoalEditRequest, CompactionRange, CompactionResult, CompactionTrigger, SubagentActivationRequest, SubagentDelivery, SubagentStartRequest, SubagentActivationFrame, SubagentResult, SubagentInterruptAuthority, SubagentCatalogEntry, SubagentDescendantEntry, JobDeclaration, JobControl, JobAppendOptions, JobChannel, JobOutcome, JobStatus, JobOutputInfo, JobView, JobRead, JobChunk, JobOutputRead, KillOutcome, JobEvent, JobSettleCause, AskUserQuestionAnswer, WebFetchRequest, WebFetchResult, WebFetchBody, WebSearchRequest, WebSearchResult, WebSearchSource, SkillInvocationPolicy, SkillResourceBase, SkillSummary, SkillCatalogSnapshot, SkillDefinition, SkillRegistration, CommandRegistration, CommandInputDescriptor, CommandRun, CommandResult, CommandDescriptor, CommandExecution, PermissionCatalog, PresetOption, SandboxMode, PresetSpec, SandboxPolicyRequest, SandboxExecutionPolicy, SandboxPolicy, ConfinedArgv, RunnerFailureRule, ShellCommandRequest, ShellExpiryPolicy, ShellCommandSpec, ShellFrame, ShellOutcome, ShellCollectedOutput, ShellFailure, ShellProcessRead, ShellProcessStatus, ShellSandboxInfo, FtshareAccessToken, ResolvedCredential, CredentialInfo, CredentialRecordInfo, CredentialRecordKind, CredentialRecordEntry, CredentialModifyFrame, CredentialUpdate, LoaderEntry } from '@ftai/plugin-host-api/generated'
+
+export type FtaiRequest = { 
+/**
+ * HTTP 方法，缺省为 GET。
+ */
+method?: string, 
+/**
+ * 按 JSON 发送的请求体；与 `form` 二选一。
+ */
+body?: JsonValue, 
+/**
+ * 按 `multipart/form-data` 发送的请求体，字段按顺序；与 `body` 二选一。
+ */
+form?: Array<FtaiFormPart>, 
+/**
+ * 超时（毫秒），缺省 15 秒。
+ */
+timeoutMs?: number, 
+/**
+ * 不带登录头（公开接口；未登录时本来就不带）。
+ */
+anonymous?: boolean, };
+
+export type FtaiFormPart = { "kind": "text", name: string, value: string, } | { "kind": "file", name: string, fileName: string, 
+/**
+ * 如 `image/png`。
+ */
+contentType: string, dataBase64: string, };
+
+export type FtaiResponse = { status: number, body: string, 
+/**
+ * 响应头，名字小写、按收到的顺序（同名的可以有几条），值不是可见 ASCII 的略去；TS 一侧可直接交给 `new Headers()`。
+ */
+headers: Array<[string, string]>, };
+
+export type FtaiTunnel = { port: number, 
+/**
+ * `host:port`，IPv6 带方括号。
+ */
+target: string, token: string, };
+
+/** 宿主的扩展点：名字 → 交互方式、载荷与结论。 */
+export interface InternalHostPoints {
+  /** 能力包装上、卸下、开关或第一次读完：按 `ftaiPacks.isEnabled` 重新取。只给一方插件。 */
+  'ftai-packs/changed': { kind: 'observe'; input: null; output: void }
+  /** FtAi 的登录者变了（登录、换成另一位用户、退出）：参数是新的用户 id，退出时为 null。只给一方插件。 */
+  'ftai-account/user-changed': { kind: 'observe'; input: string | null; output: void }
+  /** FtAi 的登录主体变了（登录、退出、换人、换公司）：按 `currentUserId`、`currentUserInternal` 重新取。只给一方插件。 */
+  'ftai-account/subject-changed': { kind: 'observe'; input: null; output: void }
+}
+
+/** 扩展点名 → 交互方式与 SDK 是否另包一层，运行时按它把监听转发给宿主。 */
+export const INTERNAL_HOST_POINTS = {
+  'ftai-packs/changed': { kind: 'observe', wrapped: false },
+  'ftai-account/user-changed': { kind: 'observe', wrapped: false },
+  'ftai-account/subject-changed': { kind: 'observe', wrapped: false },
+} as const satisfies { [Point in keyof InternalHostPoints]: { kind: InternalHostPoints[Point]['kind']; wrapped: boolean } }
+
+/** 宿主的服务：服务名 → 方法名 → 交互方式、按位置的参数、结论与回调。 */
+export interface InternalHostServices {
+  /** FtAi 账号（0.12 写法里的 `ctx.ftaiAccount`）：以登录身份访问 FTAI 服务端的唯一出口，登录令牌不出宿主。只给一方插件。 */
+  'ftaiAccount': {
+    /** 当前登录的 FtAi 用户 id，未登录时为 null。宿主启动时先等保存的登录恢复完，不把「还没恢复」当成未登录。 */
+    'currentUserId': { kind: 'call'; args: []; output: string | null }
+    /** 当前登录主体是不是内部公司（内部员工）；未登录时为否。同 `currentUserId`，先等登录恢复完。 */
+    'currentUserInternal': { kind: 'call'; args: []; output: boolean }
+    /**
+     * 向 FTAI 服务端发一个请求（`path` 以 `/` 开头）：登录时带登录头，未登录或 `anonymous` 时不带。状态码由调用方按各自的
+     * 接口处理；服务端不可达或超时时失败。
+     */
+    'request': { kind: 'call'; args: [path: string, init: FtaiRequest]; output: FtaiResponse }
+    /** 文档识别（OCR）用的模型；当前账号没有可用的识别模型时为 null。 */
+    'ocrModel': { kind: 'call'; args: []; output: ModelRef | null }
+  }
+  /** 出网代理（0.12 写法里的 `ctx.ftaiNetwork`）：插件进程里自己握手的连接按设置页的代理出网。只给一方插件。 */
+  'ftaiNetwork': {
+    /** 到 `url`（`ws:`、`wss:`、`http:`、`https:`）按当前设置该走代理时给出本机隧道代理的票，直连时为 null（插件自己连）。 */
+    'tunnel': { kind: 'call'; args: [url: string]; output: FtaiTunnel | null }
+  }
+  /** 导出会话日志（0.12 的 `session-log-export` 包）。只给一方插件。 */
+  'sessionLog': {
+    /** 会话日志的规范 JSONL 正文（会话头与事件各一行，同 0.12 的会话导出），从磁盘现读；没有这个会话时为 null。 */
+    'read': { kind: 'call'; args: [sessionId: string]; output: string | null }
+  }
+  /**
+   * 插件登记的 MCP 服务器（0.12 写法里的 `ctx.ftaiMcp.provideServer`），如经 FtAi 后端转发、要带登录身份的 MCP。
+   * 只给一方插件。登记归属于调用方插件（用户对它的审批按插件名存），只能调自己登记的服务器。
+   */
+  'ftaiMcp': {
+    /**
+     * 登记一个服务器，校验同 `mcp.json` 里的服务器；同一插件下名字不能重复。配置只在内存里，请求头里可以放令牌。
+     * 模型看到的工具名是 `mcp__<名字>__<工具>`，开放哪些由配置的 `enabled_tools` / `disabled_tools` 决定。要换配置就
+     * 撤销再登记；撤销登记即停掉服务器。
+     */
+    'provideServer': { kind: 'register'; args: [name: string, config: JsonValue]; output: void }
+    /**
+     * 登记一个经 FTAI 服务端转发的服务器：地址是 FTAI 服务端地址接上 `path`（以 `/` 开头），宿主按登记时的登录身份带上
+     * 登录头，令牌不出宿主；配置里不写 `url`。没登录时失败（`ftai-account/signed-out`）。换人或退出
+     * （`ftai-account/user-changed`）后要撤销再登记。其余同 `provideServer`。
+     */
+    'provideFtaiServer': { kind: 'register'; args: [name: string, path: string, config: JsonValue]; output: void }
+    /**
+     * 直接调本插件登记的服务器的工具：不经审批、不进对话，不受开放给模型的工具名单限制；服务器还在首次连接时先等它结束。
+     * 结论是 MCP 的 CallToolResult（`isError` 原样交回）。没有这项登记或没连上时失败（`ftai-mcp/server-unavailable`）。
+     */
+    'callProvidedTool': { kind: 'call'; args: [name: string, tool: string, args: JsonValue]; output: JsonValue }
+  }
+  /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
+  'ftaiPacks': {
+    /** 这个能力包开着（同 0.12 只看开关、不看装没装）。还没读过能力包时为否，第一次读完会发 `ftai-packs/changed`。 */
+    'isEnabled': { kind: 'call'; args: [id: string]; output: boolean }
+  }
+}
+
+/** 服务名 → SDK 是否另包一层、各方法的交互方式；运行时据此建代理与路由。 */
+export const INTERNAL_HOST_SERVICES = {
+  'ftaiAccount': { wrapped: false, methods: { 'currentUserId': 'call', 'currentUserInternal': 'call', 'request': 'call', 'ocrModel': 'call' } },
+  'ftaiNetwork': { wrapped: false, methods: { 'tunnel': 'call' } },
+  'sessionLog': { wrapped: false, methods: { 'read': 'call' } },
+  'ftaiMcp': { wrapped: false, methods: { 'provideServer': 'register', 'provideFtaiServer': 'register', 'callProvidedTool': 'call' } },
+  'ftaiPacks': { wrapped: false, methods: { 'isEnabled': 'call' } },
+} as const satisfies {
+  [Service in keyof InternalHostServices]: {
+    wrapped: boolean
+    methods: { [Method in keyof InternalHostServices[Service]]: InternalHostServices[Service][Method] extends { kind: infer Kind } ? Kind : never }
+  }
+}
+
+/** FtAi 账号（0.12 写法里的 `ctx.ftaiAccount`）：以登录身份访问 FTAI 服务端的唯一出口，登录令牌不出宿主。只给一方插件。 */
+export interface FtaiAccountApi {
+  /** 当前登录的 FtAi 用户 id，未登录时为 null。宿主启动时先等保存的登录恢复完，不把「还没恢复」当成未登录。 */
+  currentUserId(signal?: AbortSignal): Promise<string | null>
+  /** 当前登录主体是不是内部公司（内部员工）；未登录时为否。同 `currentUserId`，先等登录恢复完。 */
+  currentUserInternal(signal?: AbortSignal): Promise<boolean>
+  /**
+   * 向 FTAI 服务端发一个请求（`path` 以 `/` 开头）：登录时带登录头，未登录或 `anonymous` 时不带。状态码由调用方按各自的
+   * 接口处理；服务端不可达或超时时失败。
+   */
+  request(path: string, init: FtaiRequest, signal?: AbortSignal): Promise<FtaiResponse>
+  /** 文档识别（OCR）用的模型；当前账号没有可用的识别模型时为 null。 */
+  ocrModel(signal?: AbortSignal): Promise<ModelRef | null>
+}
+
+/** 出网代理（0.12 写法里的 `ctx.ftaiNetwork`）：插件进程里自己握手的连接按设置页的代理出网。只给一方插件。 */
+export interface FtaiNetworkApi {
+  /** 到 `url`（`ws:`、`wss:`、`http:`、`https:`）按当前设置该走代理时给出本机隧道代理的票，直连时为 null（插件自己连）。 */
+  tunnel(url: string, signal?: AbortSignal): Promise<FtaiTunnel | null>
+}
+
+/** 导出会话日志（0.12 的 `session-log-export` 包）。只给一方插件。 */
+export interface SessionLogApi {
+  /** 会话日志的规范 JSONL 正文（会话头与事件各一行，同 0.12 的会话导出），从磁盘现读；没有这个会话时为 null。 */
+  read(sessionId: string, signal?: AbortSignal): Promise<string | null>
+}
+
+/**
+ * 插件登记的 MCP 服务器（0.12 写法里的 `ctx.ftaiMcp.provideServer`），如经 FtAi 后端转发、要带登录身份的 MCP。
+ * 只给一方插件。登记归属于调用方插件（用户对它的审批按插件名存），只能调自己登记的服务器。
+ */
+export interface FtaiMcpApi {
+  /**
+   * 登记一个服务器，校验同 `mcp.json` 里的服务器；同一插件下名字不能重复。配置只在内存里，请求头里可以放令牌。
+   * 模型看到的工具名是 `mcp__<名字>__<工具>`，开放哪些由配置的 `enabled_tools` / `disabled_tools` 决定。要换配置就
+   * 撤销再登记；撤销登记即停掉服务器。
+   */
+  provideServer(name: string, config: JsonValue): () => void
+  /**
+   * 登记一个经 FTAI 服务端转发的服务器：地址是 FTAI 服务端地址接上 `path`（以 `/` 开头），宿主按登记时的登录身份带上
+   * 登录头，令牌不出宿主；配置里不写 `url`。没登录时失败（`ftai-account/signed-out`）。换人或退出
+   * （`ftai-account/user-changed`）后要撤销再登记。其余同 `provideServer`。
+   */
+  provideFtaiServer(name: string, path: string, config: JsonValue): () => void
+  /**
+   * 直接调本插件登记的服务器的工具：不经审批、不进对话，不受开放给模型的工具名单限制；服务器还在首次连接时先等它结束。
+   * 结论是 MCP 的 CallToolResult（`isError` 原样交回）。没有这项登记或没连上时失败（`ftai-mcp/server-unavailable`）。
+   */
+  callProvidedTool(name: string, tool: string, args: JsonValue, signal?: AbortSignal): Promise<JsonValue>
+}
+
+/** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
+export interface FtaiPacksApi {
+  /** 这个能力包开着（同 0.12 只看开关、不看装没装）。还没读过能力包时为否，第一次读完会发 `ftai-packs/changed`。 */
+  isEnabled(id: string, signal?: AbortSignal): Promise<boolean>
+}
+
+declare module 'cordis' {
+  interface Context {
+    /** FtAi 账号（0.12 写法里的 `ctx.ftaiAccount`）：以登录身份访问 FTAI 服务端的唯一出口，登录令牌不出宿主。只给一方插件。 */
+    ftaiAccount: FtaiAccountApi
+    /** 出网代理（0.12 写法里的 `ctx.ftaiNetwork`）：插件进程里自己握手的连接按设置页的代理出网。只给一方插件。 */
+    ftaiNetwork: FtaiNetworkApi
+    /** 导出会话日志（0.12 的 `session-log-export` 包）。只给一方插件。 */
+    sessionLog: SessionLogApi
+    /**
+     * 插件登记的 MCP 服务器（0.12 写法里的 `ctx.ftaiMcp.provideServer`），如经 FtAi 后端转发、要带登录身份的 MCP。
+     * 只给一方插件。登记归属于调用方插件（用户对它的审批按插件名存），只能调自己登记的服务器。
+     */
+    ftaiMcp: FtaiMcpApi
+    /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
+    ftaiPacks: FtaiPacksApi
+  }
+  interface Events {
+    /** 能力包装上、卸下、开关或第一次读完：按 `ftaiPacks.isEnabled` 重新取。只给一方插件。 */
+    'ftai-packs/changed'(input: null): void
+    /** FtAi 的登录者变了（登录、换成另一位用户、退出）：参数是新的用户 id，退出时为 null。只给一方插件。 */
+    'ftai-account/user-changed'(input: string | null): void
+    /** FtAi 的登录主体变了（登录、退出、换人、换公司）：按 `currentUserId`、`currentUserInternal` 重新取。只给一方插件。 */
+    'ftai-account/subject-changed'(input: null): void
+  }
+}

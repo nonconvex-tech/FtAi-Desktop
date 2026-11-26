@@ -1,0 +1,31 @@
+# 项目记忆 `ftaiMemory`（docs/rust-host/plugin-map.md「Agent 能力」），照 0.12 的 `@ftai/plugin-memory`：
+# `$FTAI_HOME/memories/<项目>/` 的索引与记忆文件，模型的 memory_read / memory_write，运行环境里的目录与索引。
+[package]
+name = "ftai-plugin-memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-agent = { path = "../../crates/agent" }
+# 记忆文件与开关的原子替换（同 0.12 的 `atomic-write`）
+ftai-atomic-write = { path = "../../crates/atomic-write" }
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-llm = { path = "../../crates/llm" }
+ftai-plugin-ftai-account = { path = "../ftai-account" }
+ftai-remote = { path = "../../crates/remote" }
+futures.workspace = true
+# 写入前去密钥（旧版 ftai_secrets 的四条规则）
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+
+[dev-dependencies]
+serde_yaml_ng = "0.10"
+tempfile = "3"

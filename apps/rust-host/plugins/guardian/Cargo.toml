@@ -1,0 +1,33 @@
+# 「替我审批」（docs/rust-host/plugin-map.md「审批与执行」），照 0.12 的 `@ftai/plugin-guardian`：实现 Agent 核心的审查者接口，
+# 需要批准的操作交审查模型判断、结论即最终结论；审批模型由服务端下发，每次审查写审计，同一轮反复被拒时停下这一轮。
+[package]
+name = "ftai-plugin-guardian"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+ftai-agent = { path = "../../crates/agent" }
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-plugin-ftai-account = { path = "../ftai-account" }
+futures.workspace = true
+# 审计的时间（同 JS 的 Date#toISOString）
+jiff = "0.2"
+# 送审前去密钥（旧版 Guardian 的 redaction.rs 的规则）
+regex = "1"
+serde.workspace = true
+# 送审的操作按键排序（工作区开着 preserve_order，键序由这里排）
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+# 模拟的模型网关：跑真的一轮，会话的模型与审查模型都由它答
+axum = "0.8"
+ftai-llm = { path = "../../crates/llm" }
+ftai-remote = { path = "../../crates/remote" }
+tempfile = "3"

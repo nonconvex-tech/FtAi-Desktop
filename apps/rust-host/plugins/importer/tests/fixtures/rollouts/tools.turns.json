@@ -1,0 +1,407 @@
+[
+  {
+    "completedAt": null,
+    "durationMs": null,
+    "error": null,
+    "id": "t1",
+    "items": [
+      {
+        "clientId": null,
+        "content": [
+          {
+            "text": "run tools",
+            "text_elements": [],
+            "type": "text"
+          }
+        ],
+        "id": "item-1",
+        "type": "userMessage"
+      },
+      {
+        "aggregatedOutput": null,
+        "command": "echo updated",
+        "commandActions": [],
+        "cwd": "/tmp",
+        "displayTitle": "List files",
+        "durationMs": 0,
+        "exitCode": 0,
+        "id": "e1",
+        "processId": null,
+        "source": "agent",
+        "status": "completed",
+        "type": "commandExecution"
+      },
+      {
+        "aggregatedOutput": null,
+        "command": "cat a.txt",
+        "commandActions": [
+          {
+            "command": "cat sub/../a.txt",
+            "name": "a.txt",
+            "path": "/Users/me/my project/a.txt",
+            "type": "read"
+          }
+        ],
+        "cwd": "/Users/me/my project",
+        "durationMs": 0,
+        "exitCode": 0,
+        "id": "e7",
+        "processId": null,
+        "source": "agent",
+        "status": "completed",
+        "type": "commandExecution"
+      },
+      {
+        "aggregatedOutput": null,
+        "command": "'' '^caret' 'naïve' \"a'b\" 'x!y' 'tab\there' ok-path/./_:@+",
+        "commandActions": [
+          {
+            "command": "cat /etc/hosts",
+            "name": "hosts",
+            "path": "/etc/hosts",
+            "type": "read"
+          }
+        ],
+        "cwd": "/Users/me/plain path",
+        "durationMs": 0,
+        "exitCode": 1,
+        "id": "e2",
+        "processId": null,
+        "source": "agent",
+        "status": "failed",
+        "type": "commandExecution"
+      },
+      {
+        "aggregatedOutput": null,
+        "command": "dir",
+        "commandActions": [],
+        "cwd": "C:\\Users\\me\\proj",
+        "durationMs": 0,
+        "exitCode": 0,
+        "id": "e3",
+        "processId": null,
+        "source": "userShell",
+        "status": "declined",
+        "type": "commandExecution"
+      },
+      {
+        "aggregatedOutput": null,
+        "command": "x",
+        "commandActions": [],
+        "cwd": "\\\\server\\share\\dir",
+        "durationMs": 0,
+        "exitCode": 0,
+        "id": "e4",
+        "processId": null,
+        "source": "agent",
+        "status": "completed",
+        "type": "commandExecution"
+      },
+      {
+        "changes": [
+          {
+            "diff": "@@",
+            "kind": {
+              "move_path": null,
+              "type": "update"
+            },
+            "path": "/a/w.txt"
+          },
+          {
+            "diff": "@@ -1 +1 @@\n-a\n+b\n\nMoved to: /a/moved.txt",
+            "kind": {
+              "move_path": "/a/moved.txt",
+              "type": "update"
+            },
+            "path": "/a/x.txt"
+          },
+          {
+            "diff": "old",
+            "kind": {
+              "type": "delete"
+            },
+            "path": "/a/y.txt"
+          },
+          {
+            "diff": "new",
+            "kind": {
+              "type": "add"
+            },
+            "path": "/b/z.txt"
+          }
+        ],
+        "id": "p1",
+        "status": "completed",
+        "type": "fileChange"
+      },
+      {
+        "changes": [],
+        "id": "p2",
+        "status": "failed",
+        "type": "fileChange"
+      },
+      {
+        "appContext": {
+          "connectorId": "conn",
+          "linkId": "link",
+          "resourceUri": "ui://x"
+        },
+        "arguments": {
+          "q": 1
+        },
+        "durationMs": 1234,
+        "error": null,
+        "id": "m1",
+        "mcpAppResourceUri": "ui://x",
+        "pluginId": "plug@1",
+        "result": {
+          "_meta": {
+            "m": 1
+          },
+          "content": [
+            {
+              "text": "r",
+              "type": "text"
+            }
+          ],
+          "structuredContent": {
+            "k": "v"
+          }
+        },
+        "server": "srv",
+        "status": "completed",
+        "tool": "search",
+        "type": "mcpToolCall"
+      },
+      {
+        "appContext": null,
+        "arguments": null,
+        "durationMs": 5,
+        "error": null,
+        "id": "m2",
+        "pluginId": null,
+        "result": {
+          "_meta": null,
+          "content": [],
+          "isError": true,
+          "structuredContent": null
+        },
+        "server": "srv",
+        "status": "failed",
+        "tool": "fail",
+        "type": "mcpToolCall"
+      },
+      {
+        "appContext": null,
+        "arguments": null,
+        "durationMs": 2000,
+        "error": {
+          "message": "boom"
+        },
+        "id": "m3",
+        "pluginId": null,
+        "result": null,
+        "server": "srv",
+        "status": "failed",
+        "tool": "err",
+        "type": "mcpToolCall"
+      },
+      {
+        "appContext": null,
+        "arguments": null,
+        "durationMs": 0,
+        "error": null,
+        "id": "m4",
+        "pluginId": null,
+        "result": {
+          "_meta": null,
+          "content": [],
+          "isError": false,
+          "structuredContent": null
+        },
+        "server": "srv",
+        "status": "completed",
+        "tool": "ok",
+        "type": "mcpToolCall"
+      },
+      {
+        "action": {
+          "queries": [
+            "a",
+            "b"
+          ],
+          "query": "q1",
+          "type": "search"
+        },
+        "id": "w1",
+        "query": "q1",
+        "type": "webSearch"
+      },
+      {
+        "action": {
+          "type": "openPage",
+          "url": "https://example.com"
+        },
+        "id": "w2",
+        "query": "",
+        "type": "webSearch"
+      },
+      {
+        "action": {
+          "pattern": "p",
+          "type": "findInPage",
+          "url": null
+        },
+        "id": "w3",
+        "query": "",
+        "type": "webSearch"
+      },
+      {
+        "action": {
+          "type": "other"
+        },
+        "id": "w4",
+        "query": "",
+        "type": "webSearch"
+      },
+      {
+        "action": {
+          "queries": null,
+          "query": null,
+          "type": "search"
+        },
+        "id": "w5",
+        "query": "",
+        "type": "webSearch"
+      },
+      {
+        "agentPath": "/root/worker",
+        "agentThreadId": "019f1331-13de-7ad1-9928-3a6fb3d8b449",
+        "id": "s1",
+        "kind": "started",
+        "type": "subAgentActivity"
+      },
+      {
+        "agentPath": "/root/worker",
+        "agentThreadId": "019f1331-13de-7ad1-9928-3a6fb3d8b449",
+        "id": "s2",
+        "kind": "interrupted",
+        "type": "subAgentActivity"
+      },
+      {
+        "agentPath": "/root/team/reviewer_2",
+        "agentThreadId": "019f1331-13de-7ad1-9928-3a6fb3d8b449",
+        "id": "s4",
+        "kind": "interacted",
+        "type": "subAgentActivity"
+      },
+      {
+        "agentPath": "/morpheus",
+        "agentThreadId": "019f1331-13de-7ad1-9928-3a6fb3d8b449",
+        "id": "s5",
+        "kind": "started",
+        "type": "subAgentActivity"
+      },
+      {
+        "id": "plan1",
+        "text": "1. do it",
+        "type": "plan"
+      },
+      {
+        "durationMs": 3000,
+        "id": "sleep1",
+        "type": "sleep"
+      },
+      {
+        "arguments": {
+          "path": "a"
+        },
+        "durationMs": 1,
+        "error": null,
+        "id": "tc1",
+        "output": "text",
+        "status": "completed",
+        "tool": "read_file",
+        "type": "toolCall"
+      },
+      {
+        "arguments": null,
+        "durationMs": null,
+        "error": {
+          "message": "denied"
+        },
+        "id": "tc2",
+        "output": null,
+        "status": "failed",
+        "tool": "write_file",
+        "type": "toolCall"
+      },
+      {
+        "id": "item-2",
+        "review": "review my changes",
+        "type": "enteredReviewMode"
+      },
+      {
+        "id": "item-3",
+        "review": "Review requested.",
+        "type": "enteredReviewMode"
+      },
+      {
+        "id": "item-4",
+        "review": "looks good",
+        "type": "exitedReviewMode"
+      },
+      {
+        "id": "item-5",
+        "review": "Reviewer failed to output a response.",
+        "type": "exitedReviewMode"
+      },
+      {
+        "id": "item-6",
+        "review": "Reviewer failed to output a response.",
+        "type": "exitedReviewMode"
+      },
+      {
+        "fragments": [
+          {
+            "hookRunId": "run-1",
+            "text": "check & fix <now>"
+          }
+        ],
+        "id": "hp1",
+        "type": "hookPrompt"
+      },
+      {
+        "capturedAtMillis": 1700000000001,
+        "cardId": "card-a",
+        "cardIndex": 0,
+        "id": "stock-card:card-a",
+        "quoteUpdatedAtMillis": 5,
+        "schemaVersion": 1,
+        "snapshot": {
+          "symbol": "600519.SH",
+          "v": 2
+        },
+        "type": "stockCardSnapshot"
+      },
+      {
+        "aggregatedOutput": "done later",
+        "command": "sleep 1",
+        "commandActions": [],
+        "cwd": "/tmp",
+        "durationMs": 60000,
+        "exitCode": 0,
+        "id": "late",
+        "processId": null,
+        "source": "agent",
+        "status": "completed",
+        "type": "commandExecution"
+      }
+    ],
+    "itemsView": "full",
+    "samplingRequestCount": null,
+    "samplingRetryCount": null,
+    "startedAt": null,
+    "status": "completed"
+  }
+]

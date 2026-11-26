@@ -1,0 +1,33 @@
+# FtAi 账号 `ftaiAccount`（docs/rust-host/plugin-map.md「身份、凭据与网络」）：浏览器登录、当前用户与登录主体、退出登录、
+# FTAI 模型路由、账号扩展钩子，以及宿主里以登录身份访问 FTAI 服务端的唯一出口。
+[package]
+name = "ftai-plugin-ftai-account"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.22"
+ftai-ext = { path = "../../crates/ext" }
+ftai-framework = { path = "../../crates/framework" }
+ftai-llm = { path = "../../crates/llm" }
+ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
+ftai-plugin-network = { path = "../network" }
+ftai-remote = { path = "../../crates/remote" }
+ftai-storage = { path = "../../crates/storage" }
+futures.workspace = true
+# 设备登录时报给账号服务的设备名
+gethostname = "1"
+getrandom = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["multipart", "rustls-tls"] }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+ts-rs.workspace = true
+url = "2"
+
+[dev-dependencies]
+tempfile = "3"

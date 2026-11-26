@@ -1,0 +1,17 @@
+---
+source: crates/cli/src/tui/view.rs
+expression: terminal.backend()
+---
+" Paired devices                                                                                     "
+"                                                                                                    "
+" Choose a device to remove:                                                                         "
+"                                                                                                    "
+"   MacBook Pro  d1                                                                                  "
+" › iPhone       d2                                                                                  "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+"                                                                                                    "
+" ↑↓ to choose · Enter to remove · Esc to quit                                                       "
