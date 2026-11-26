@@ -373,14 +373,15 @@ fn 启动时读不出窗口不算失败_报启动中_窗口出来后正常() {
         SystemError::Other("进程还没准备好".to_string()),
     ];
     for error in errors {
+        // 窗口比 100 毫秒的启动等待晚 300 毫秒：只晚 100 毫秒时，CI 上等待一睡过头，第一次就看到了窗口
         let system =
-            FakeSystem::new().with_app(launchable_with_read_error(Some(ms(200)), error.clone()));
+            FakeSystem::new().with_app(launchable_with_read_error(Some(ms(400)), error.clone()));
         let service = service_with(system, limits());
 
         assert_eq!(business_code(&ask(&service)), "app_launching", "{error:?}");
         let result = state_when_ready(&service);
         assert!(result.launched, "{error:?}");
-        assert!(result.launched_ms.expect("要写明耗时") >= 200, "{error:?}");
+        assert!(result.launched_ms.expect("要写明耗时") >= 400, "{error:?}");
     }
 }
 
