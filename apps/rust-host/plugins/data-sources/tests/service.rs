@@ -78,6 +78,8 @@ struct Harness {
 
 #[derive(Default)]
 struct Options {
+    /// 未登录状态（不写入 `FTAI_USER_TOKEN`）。
+    signed_out: bool,
     /// 登录的是内部用户。
     internal: bool,
     /// 服务端的数据源市场目录；没有时那个接口 404。
@@ -150,10 +152,12 @@ async fn harness(options: Options) -> Harness {
     app.context()
         .provide(CREDENTIALS, credentials.clone())
         .unwrap();
-    credentials
-        .set(&CredentialRef::new("FTAI_USER_TOKEN").unwrap(), "t1")
-        .await
-        .unwrap();
+    if !options.signed_out {
+        credentials
+            .set(&CredentialRef::new("FTAI_USER_TOKEN").unwrap(), "t1")
+            .await
+            .unwrap();
+    }
     app.register(ftai_agent::remote::plugin(EngineConfig {
         data_home: home.clone(),
         agents_home: home.join("agents-home"),
@@ -893,6 +897,64 @@ async fn the_startup_check_preinstalls_and_updates_and_an_uninstalled_source_sta
             .await
             .iter()
             .any(|source| source.id == "demo")
+    );
+}
+
+/// 未登录（免登录 / BYOK）态启动时也会按市场目录预装受众为公开的源，但仍过滤掉仅内部可见的源。
+#[tokio::test]
+async fn the_startup_check_preinstalls_public_sources_when_signed_out() {
+    let demo = package_tarball("demo", "1.0.0");
+    let secret = package_tarball("secret", "1.0.0");
+    let preinstalled = |entry: Value| {
+        let mut entry = entry;
+        entry["preinstalled"] = json!(true);
+        entry
+    };
+    let market = json!({ "sources": [
+        preinstalled(source("demo", vec![version("1.0.0", json!({ "integrity": integrity(&demo) }))])),
+        preinstalled(source("secret", vec![version("1.0.0", json!({ "visibility": "internal", "integrity": integrity(&secret) }))])),
+    ] });
+    let mut h = harness(Options {
+        signed_out: true,
+        market: Some(market),
+        tarballs: vec![
+            ("/@ftai-data-sources/demo/-/demo-1.0.0.tgz".into(), demo),
+            (
+                "/@ftai-data-sources/secret/-/secret-1.0.0.tgz".into(),
+                secret,
+            ),
+        ],
+        ..Options::default()
+    })
+    .await;
+    let state = h.home.join("host").join("data-sources.json");
+    let recorded = |state: &Path| {
+        std::fs::read_to_string(state)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .map(|value| value["preinstalled"].clone())
+    };
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while recorded(&state) != Some(json!(["demo"])) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the signed-out startup check did not preinstall demo");
+    let listed = h.call("ftaiDataSources.list", json!(null)).await.unwrap();
+    let ids: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|source| source["id"].as_str().unwrap())
+        .collect();
+    assert!(
+        ids.contains(&"demo"),
+        "demo should be preinstalled: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&"secret"),
+        "internal source must not be preinstalled while signed out: {ids:?}"
     );
 }
 

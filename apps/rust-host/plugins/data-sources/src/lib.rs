@@ -676,8 +676,9 @@ pub fn plugin() -> PluginSpec {
 
         register_remote(&ctx, &remote, &service)?;
 
-        // 预装与自动更新：只在已登录时后台检查，免登录（BYOK）模式下不主动请求云端市场目录或反复重试；
-        // 监听登录主体变化，待用户登录时立即唤醒检查。循环挂在插件的作用域上，停用即停。
+        // 预装与自动更新：启动时检查一次（未登录也会预装受众为「所有人」的源），之后定时检查；
+        // 取不到目录时提早重试；登录主体变化时立即唤醒重查，以便及时预装当前账号可见的源。
+        // 循环挂在插件的作用域上，停用即停。
         let subject_changed = Arc::new(tokio::sync::Notify::new());
         let wake_maintain = subject_changed.clone();
         ctx.on::<SubjectChanged, _, _>(move |()| {
@@ -690,18 +691,6 @@ pub fn plugin() -> PluginSpec {
                 let Some(service) = checking.upgrade() else {
                     return;
                 };
-                let signed_in = match service.ctx.get(FTAI_ACCOUNT) {
-                    Some(account) => {
-                        account.restored().await;
-                        account.current_user_id().is_some()
-                    }
-                    None => false,
-                };
-                if !signed_in {
-                    drop(service);
-                    subject_changed.notified().await;
-                    continue;
-                }
                 let next = match service.maintain().await {
                     Ok(()) => CHECK_INTERVAL,
                     Err(_) => RETRY_INTERVAL,
