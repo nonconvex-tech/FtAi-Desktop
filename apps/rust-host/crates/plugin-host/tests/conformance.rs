@@ -3780,10 +3780,12 @@ async function scenario(ctx) {
   await until(() => pending() === 0, 'the staged file to go away')
   assert.equal(objects(), before)
 
-  // 来源抛错：同样
+  // 来源抛错：同样。宿主先回 started、之后才建暂存文件，等它出现再抛：
+  // 否则下面的「暂存文件没了」可能在文件建出来之前就成立，晚到的暂存文件留到最后一段
   await assert.rejects(store.saveFileStream({
     data: (async function* () {
       yield Buffer.from('partial')
+      await until(() => pending() === 1, 'the staged file')
       throw new Error('source failed')
     })(),
   }), /source failed/)

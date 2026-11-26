@@ -365,7 +365,9 @@ fn 目标本来就在前台_动作后浏览器跳上来_还给目标() {
     ));
     let front = system.frontmost.clone();
     let activated = system.activated_pids.clone();
-    let service = service_with_limits(system, limits());
+    // 这里验的是还给谁，不验时限：用 3 秒的默认时限。300 毫秒的短时限只比轮询多两拍，
+    // 下面先等 150 毫秒，CI 上调度一慢，浏览器跳上来时善后已经结束。
+    let service = service(system);
 
     let _ = click_canvas(&service);
     std::thread::sleep(ms(150));
