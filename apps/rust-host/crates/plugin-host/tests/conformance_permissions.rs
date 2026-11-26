@@ -2165,13 +2165,16 @@ export function apply(ctx) {
     .unwrap();
     assert!(eventually(|| !has_tool(&host.engine, "target_tool")).await);
 
-    // 在工具体里停自己：先答复，这次调用正常结束，之后工具撤销
+    // 在工具体里停自己：不锁死，之后插件停用、工具撤销。约定只是「先答复再做」，停用另起任务，
+    // 它与这次调用的结果谁先回到宿主不定：这次调用正常结束、或因插件已停而记作工具不可用，都符合约定
     gateway.push(op("c1", json!({ "op": "set", "name": "g5", "on": false })));
     gateway.push(text("Done."));
     let events = run(&host.engine, "self", "workspace-write").await;
-    assert_eq!(
-        op_result(of_type(&events, "tool/result")[0])["ok"],
-        Value::Null
+    let result = of_type(&events, "tool/result")[0];
+    assert!(
+        result_text(result) == "The tool is unavailable: its plugin has stopped"
+            || op_result(result)["ok"] == Value::Null,
+        "{result}"
     );
     assert!(eventually(|| !has_tool(&host.engine, "g5_op")).await);
     assert!(eventually(|| disabled(&host.plugins, "g5")).await);
