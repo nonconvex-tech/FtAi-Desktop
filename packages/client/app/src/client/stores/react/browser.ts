@@ -440,7 +440,10 @@ export function createBrowser(services: BrowserServices, host: {
     const navigationState = () => { try { patch(tab.id, { canGoBack: frame.canGoBack(), canGoForward: frame.canGoForward() }) } catch {} }
     const commit = (url: string, inPage = false) => {
       const current = store.getState().tabs.get(tab.id)
-      if (!live() || !current || !(tab.openedBy === 'agent' ? isAllowedBrowserUrl(url) : isAllowedBrowserTabUrl(url))) return
+      // agent 标签与用户标签认同一组地址：agent 的导航策略放行 file:（本地产物预览，见 browser-url-policy），
+      // 这里不认的话标签地址一直是空白页，webview 按空白页平移出容器，侧栏、标签列表与画中画都拿不到这个页面。
+      // 网页自己发起的弹窗在解析 open-url 时、开新标签时（openTab）仍只认 http(s)。
+      if (!live() || !current || !isAllowedBrowserTabUrl(url)) return
       const changed = current.url !== url
       patch(tab.id, { url, ...(current.userNavigationPending ? { userNavigationPending: false, userSiteOrigin: siteOriginOf(url) ?? undefined } : {}), ...(!inPage && changed ? { title: '', faviconUrl: null, find: undefined } : {}) })
       navigationState()
