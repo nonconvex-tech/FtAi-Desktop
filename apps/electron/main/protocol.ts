@@ -19,7 +19,7 @@ import { APP_SCHEME } from "./host/web-app";
 
 /**
  * 协议与 Deep Link 模块：
- * 注册并捕获 `ftai://` 自定义协议，处理外部调起的 Deep Link（语法见 `docs/specs/URL-SCHEMES.md`）；
+ * 注册并捕获 `ftai://` 自定义协议，处理外部调起的 Deep Link（语法见 `docs/url-schemes.md`）；
  * 同时在渲染进程内把 `ftai://local-file/<path>` 映射为本地文件读取，
  * 对齐原 Tauri `assetProtocol` 的 `convertFileSrc` 图片预览能力。
  */

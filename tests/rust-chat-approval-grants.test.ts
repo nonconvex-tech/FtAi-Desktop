@@ -73,7 +73,7 @@ describe("approval cards from the Rust host", () => {
     ]);
   });
 
-  test("a plugin that wanted to answer without a grant shows up on the card (docs/rust-host/plugin-capabilities.md)", async () => {
+  test("a plugin that wanted to answer without a grant shows up on the card (docs/plugins/capabilities.md)", async () => {
     host.push!(approval("a9", { toolName: "demo", arguments: "{}", suggestedBy: "@acme/answer" }));
     await vi.waitFor(() => { expect(cards).toHaveLength(1); });
     expect(cards[0]).toMatchObject({ id: "a9", suggestedBy: "@acme/answer" });

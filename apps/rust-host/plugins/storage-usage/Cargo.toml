@@ -1,4 +1,4 @@
-# 存储用量 `storageUsage`（docs/rust-host/plugin-map.md「系统能力与本机上下文」）：设置页「存储空间」各类数据在本机占了多少，见 docs/features/storage-usage.md。
+# 存储用量 `storageUsage`：设置页「存储空间」各类数据在本机占了多少。
 [package]
 name = "ftai-plugin-storage-usage"
 version.workspace = true

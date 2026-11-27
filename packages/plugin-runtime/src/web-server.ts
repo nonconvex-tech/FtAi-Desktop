@@ -39,7 +39,7 @@ export interface WebPort {
   /** 开始监听：把内部端口与暗号告诉宿主。 */
   listening(port: number, secret: string): void
   /**
-   * 登记路由之前核对调用方插件声明了 `web.routes`（docs/rust-host/plugin-capabilities.md），没声明时同步抛错。路由只在插件进程
+   * 登记路由之前核对调用方插件声明了 `web.routes`（docs/plugins/capabilities.md），没声明时同步抛错。路由只在插件进程
    * 里，宿主看不到登记，所以在这里核对。
    */
   requireRoutes(ctx: Context, what: string): void

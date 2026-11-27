@@ -34,7 +34,7 @@ import {
   DropdownMenuTrigger
 } from '../ui/DropdownMenu'
 
-/** 侧栏会话列表的小部件（docs/features/sidebar-session-list.md）：头部「需要处理」开关、分区头组织菜单、行上的状态与设备标、组头聚合、批量栏。 */
+/** 侧栏会话列表的小部件：头部「需要处理」开关、分区头组织菜单、行上的状态与设备标、组头聚合、批量栏。 */
 
 const pillBase = 'inline-flex h-4.5 shrink-0 items-center rounded-full px-1.5 text-2xs font-medium leading-4.5'
 const pillTone: Record<'question' | 'approval', string> = {

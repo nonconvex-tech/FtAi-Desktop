@@ -266,7 +266,7 @@ export function createApplication(services: ApplicationServices) {
   const remoteDevices = services.remoteDevices ? createRemoteDevices(services.remoteDevices) : undefined
   lifetime.add(() => remoteDevices?.dispose())
   const sending = createSending(workspace, chat, composer, { ...services.sending, chat: services.chat, goal: services.goal }, {
-    // 远程会话所在的设备没连上时不能发送：草稿留着，发送按钮说明原因（docs/rust-host/remote-control.md「桌面控制端路由与边界」）
+    // 远程会话所在的设备没连上时不能发送：草稿留着，发送按钮说明原因
     deviceReady: id => {
       const device = workspace.getSession(id)?.device
       return device === undefined || remoteDevices?.store.getState().devices.find(d => d.serverId === device)?.status.kind === 'ready'
@@ -626,7 +626,7 @@ export function createApplication(services: ApplicationServices) {
 
   const ready = Promise.race([initialize(), lifetime.ended]).catch(fail)
 
-  // 管理端判这个账号不能用远程控制时，控制别的设备也停掉（docs/features/remote-control.md「开关与配对规则」）；
+  // 管理端判这个账号不能用远程控制时，控制别的设备也停掉；
   // 等第一份快照到了再决定，没有远程开关的服务时当作可用
   if (remoteDevices) {
     if (featureAvailability) {

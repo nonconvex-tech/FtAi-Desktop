@@ -1,4 +1,4 @@
-# 按路径的文件操作 `ftaiFiles`（docs/rust-host/plugin-map.md「系统能力与本机上下文」）：列目录、读写、监听与模糊搜索。
+# 按路径的文件操作 `ftaiFiles`：列目录、读写、监听与模糊搜索。
 # 模糊搜索的遍历、索引与匹配来自 0.12 files 插件的原生模块（packages/plugins/files/native），直接并入，不再经 Node-API。
 [package]
 name = "ftai-plugin-files"

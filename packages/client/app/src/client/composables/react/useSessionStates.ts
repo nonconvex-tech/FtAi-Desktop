@@ -14,7 +14,7 @@ export const NO_REMOTE_DEVICES = createStore<{ supported: boolean | null; device
 }))
 
 /**
- * 订阅侧栏要显示的会话状态（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）。各来源只取会影响状态的那一部分拼成签名，
+ * 订阅侧栏要显示的会话状态。各来源只取会影响状态的那一部分拼成签名，
  * 正文流式输出不会让整个侧栏重排；签名变了才重算。
  */
 export function useSessionStates(app: ReactApplication, shell: ReactShell, ids: readonly string[]) {

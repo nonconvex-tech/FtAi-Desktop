@@ -95,7 +95,7 @@ export function registerWindowIpc(
 
   handle(windowIpc.getTrafficLightGeometry, () => {
     if (process.platform !== "darwin") return null;
-    // macOS 交通灯标准几何：中心 Y 轴 22px，最右缘 70px (对齐 docs/specs/UI-STYLE-GUIDE.md 基准)
+    // macOS 交通灯标准几何：中心 Y 轴 22px，最右缘 70px (对齐 项目规格文档 基准)
     return { centerY: 22, trailingX: 70 };
   });
 }

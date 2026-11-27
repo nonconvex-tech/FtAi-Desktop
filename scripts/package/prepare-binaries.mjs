@@ -19,7 +19,7 @@ const targetBinDir = resolve(rootDir, "binaries");
  * 组装与准备打入 Electron extraResources 的所有原生二进制工具：
  * 1. 编译 macOS 的 Chrome 原生消息宿主（ftai-browser-host）
  * 2. 拷贝匹配当前系统的 officecli
- * 3. 编译 Rust 宿主（ftai-rust-host，见 docs/rust-host/）
+ * 3. 编译 Rust 宿主（ftai-rust-host，见 docs/architecture.md）
  * 4. 编译并组装 macOS 的电脑操控小程序（FtAi Computer Use.app，见 scripts/package/prepare-computer-use.mjs）
  * 并设置 Unix 可执行权限 (chmod 755)。ripgrep 由宿主运行时里的 `@vscode/ripgrep` 提供，不在这里。
  */

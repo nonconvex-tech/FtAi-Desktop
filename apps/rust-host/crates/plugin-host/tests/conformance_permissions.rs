@@ -190,7 +190,7 @@ async fn active(app: &App, name: &str) -> PluginStatus {
 }
 
 /// 宿主：Agent 核心、命令规则（规则目录在 `<home>/ftai/rules`）、插件进程与插件目录，加上内联的插件。
-/// 起宿主；测试插件都已授权代答审批（docs/rust-host/plugin-capabilities.md），测没授权的用 [`host_ungranted`]。
+/// 起宿主；测试插件都已授权代答审批（docs/plugins/capabilities.md），测没授权的用 [`host_ungranted`]。
 async fn host(
     home: &Path,
     workspace: &Path,
@@ -732,7 +732,7 @@ async fn presets_are_read_and_set_through_the_ui_path() {
     session_shapes::check(home.path());
 }
 
-/// 切到完全访问要用户按插件授权（docs/rust-host/plugin-capabilities.md）：没有桌面端在等着时报
+/// 切到完全访问要用户按插件授权（docs/plugins/capabilities.md）：没有桌面端在等着时报
 /// `permission/full-access-not-allowed`、会话不动；桌面端订阅着请求时弹给用户，答「只这一次」后照常切。收紧、切到别的预设，
 /// 与会话本来就是完全访问时再设一次，照常。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -1266,7 +1266,7 @@ async fn plugins_allow_answers_the_default_ask_before_the_user() {
 }
 
 /// 没授权代答审批的插件：它的批准当它没表态，照常弹卡，卡上写明它的建议（经 `approval/request` 与经 `tools/pre-execute` 的
-/// 都是）；用户在卡上批准的记作用户的（docs/rust-host/plugin-capabilities.md「危险能力的按插件授权」）。
+/// 都是）；用户在卡上批准的记作用户的（docs/plugins/capabilities.md「危险能力的按插件授权」）。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn ungranted_answers_become_suggestions_on_the_card() {
     let home = tempfile::tempdir().unwrap();
@@ -1381,7 +1381,7 @@ async fn plugins_cannot_loosen_a_rejection_they_got_from_next() {
 }
 
 /// 插件答 `allowed-once` 能批准提权，拒绝不说是用户；经 agent 作用域的监听者只管这个 agent，它不归属插件、授权不了，
-/// 代答不算数（docs/rust-host/plugin-capabilities.md）。
+/// 代答不算数（docs/plugins/capabilities.md）。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn plugins_can_approve_escalations_and_agent_scoped_answers_leave_a_trail() {
     let home = tempfile::tempdir().unwrap();

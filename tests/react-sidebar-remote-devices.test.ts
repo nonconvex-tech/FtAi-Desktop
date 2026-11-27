@@ -19,7 +19,7 @@ import type { DeviceJoin, RemoteDevice, RemoteDeviceState, RemoteJoinEvent, Save
 import { applicationFixture, approval, hostSession } from './helpers/react-application'
 
 /**
- * 侧栏里的远程设备（docs/rust-host/remote-control.md「桌面控制端路由与边界」）：每台设备一组，组内是它的项目与无项目会话，本机的分区
+ * 侧栏里的远程设备：每台设备一组，组内是它的项目与无项目会话，本机的分区
  * 不混进远程的；等配对时显示验证码，失败停下时给重试；设备组的新对话建在那台设备上。远程设备的服务换成桩。
  */
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))

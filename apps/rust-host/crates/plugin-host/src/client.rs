@@ -1,4 +1,4 @@
-//! 界面插件的启动图（docs/rust-host/architecture.md 的「前端接入与界面插件启动图」）：TS 插件清单里启用且有界面一半的插件，每个一行，
+//! 界面插件的启动图（docs/architecture.md 的「前端接入与界面插件启动图」）：TS 插件清单里启用且有界面一半的插件，每个一行，
 //! 最前面是宿主组合 APP_ROWS 列出的应用行（在随应用分发的清单里）。页面的启动壳（packages/client/shell）
 //! 经主进程转发的 `/client/events` 取得它；产物经 `/client/<包名>/<文件>` 取（宿主协议的 HTTP，crates/host 的 server.rs）。
 //!

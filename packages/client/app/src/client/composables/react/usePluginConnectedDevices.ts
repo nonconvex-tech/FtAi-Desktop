@@ -11,7 +11,7 @@ import { NO_REMOTE_DEVICES, useSessionStates } from './useSessionStates'
 import { useShell } from './useShell'
 
 /**
- * 设备中心「我连接的设备」一段（docs/features/remote-control.md「设备中心与添加 Linux 服务器」）：设备清单与连接状态在核心，经内部接口交给
+ * 设备中心「我连接的设备」一段：设备清单与连接状态在核心，经内部接口交给
  * 远程控制插件。失败原因按核心的错误码文案翻好再给，插件不必再维护一份错误码表；待处理数与侧栏组头的聚合同一套判定。
  */
 export function usePluginConnectedDevices(): ConnectedDevices {

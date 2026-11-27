@@ -1,5 +1,5 @@
 /**
- * 插件后端（宿主一半）的 SDK（docs/rust-host/architecture.md「与 0.12 写法的关系」），插件经 `@ftai/plugin-sdk/host` 使用。
+ * 插件后端（宿主一半）的 SDK（docs/architecture.md「与 0.12 写法的关系」），插件经 `@ftai/plugin-sdk/host` 使用。
  * 插件后端运行在 FtAi 的 TS 插件进程里，写法与 0.12 插件相似：插件仍是 `apply(ctx, config)` 或继承服务类，`ctx.on`、
  * `ctx.effect`、`inject` 照旧（上游 `cordis`），服务名、扩展点名与参数形状沿用 0.12；只在跨进程做不到时改，改动集中在三类，
  * 对照表逐项写明：

@@ -1,5 +1,5 @@
 /**
- * Rust 宿主（docs/rust-host/）的生命周期：连上宿主（没有在跑的就拉起，见 rust-host-connection.ts），就绪后让窗口加载固定来源上的
+ * Rust 宿主（docs/architecture.md）的生命周期：连上宿主（没有在跑的就拉起，见 rust-host-connection.ts），就绪后让窗口加载固定来源上的
  * 网页应用；宿主不在了时显示故障页并按退避重连。宿主是后台服务，应用退出时只断开，宿主留在后台。页面来源与转发见 web-app.ts。
  *
  * 另一份安装的宿主占着数据目录时（本机打的包与正式版共用数据目录、装了两份）不动它：问用户要不要改用现在打开的这一份，
@@ -67,7 +67,7 @@ export interface HostManagerOptions {
 
 /**
  * 连上宿主后窗口加载网页应用，渲染进程里的服务经 `hostIpc.rustEndpoint` 连它；界面插件的启动图与产物经页面来源上的 `/client/`
- * 转发给它（docs/rust-host/architecture.md 第 4 步）。故障时显示故障页、按退避重连（宿主不在了就重新拉起），连上后窗口重新加载
+ * 转发给它（docs/architecture.md 第 4 步）。故障时显示故障页、按退避重连（宿主不在了就重新拉起），连上后窗口重新加载
  * 网页应用，页面里的服务随之取到新地址。
  */
 export class HostManager {

@@ -5,7 +5,7 @@ import { useCoreMessages } from "./useCoreMessages";
 import { pluginManagerErrorText } from "./plugin-manager-errors";
 
 /**
- * 「功能与插件」一行的开关（docs/features/feature-pages.md）：详情页与一方功能关着时的功能页共用这一份。一方功能是功能开关（插件常驻，
+ * 「功能与插件」一行的开关：详情页与一方功能关着时的功能页共用这一份。一方功能是功能开关（插件常驻，
  * 只停工作部分）；第三方插件是插件开关（两半一起停用），与「插件」Tab 上的开关改的是同一份。按下即生效，不另弹确认；失败时
  * 提示，显示的状态以宿主重读的列表为准。
  */

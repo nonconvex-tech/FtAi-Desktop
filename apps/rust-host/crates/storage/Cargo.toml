@@ -1,5 +1,5 @@
 # 插件存储：`$FTAI_HOST_HOME/storages/<名字>.json`（单文件布局）与 `$FTAI_HOST_HOME/storages/<名字>/`（按记录存），与 0.12 的 storage-domain
-# （storage-json）同一格式，0.12 与 Rust 宿主读写同一批文件（docs/rust-host/architecture.md「会话存储」：FTAI_HOST_HOME 下的数据原地沿用）。
+# （storage-json）同一格式，0.12 与 Rust 宿主读写同一批文件（docs/architecture.md「会话存储」：FTAI_HOST_HOME 下的数据原地沿用）。
 [package]
 name = "ftai-storage"
 version.workspace = true

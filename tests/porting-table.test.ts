@@ -8,7 +8,7 @@ import { PORTING_TABLE } from "../packages/plugin-host-api/src/porting.ts";
 import { INTERNAL_HOST_POINTS, INTERNAL_HOST_SERVICES } from "../packages/plugin-sdk-internal/src/host/generated.ts";
 
 /**
- * 对照表（`@ftai/plugin-host-api/porting`）的覆盖面与 SDK 一致（docs/rust-host/porting-guide.md「对照表」）：
+ * 对照表（`@ftai/plugin-host-api/porting`）的覆盖面与 SDK 一致（移植指南见 `docs/plugins/porting.md`）：
  * - 0.12 宿主的 255 项核心接口各有一行（fixtures/dsh-core-surface.json），状态与补齐的阶段一致；
  * - 0.12 契约承诺的 17 项服务各有一行，0.12 的全部 128 个服务名（fixtures/dsh-services.json）也各有一行，dsh 0.1.0-rc.7 到
  *   0.2.2-rc.1 各版本另有的服务名（fixtures/dsh-services-versions.json）同样；

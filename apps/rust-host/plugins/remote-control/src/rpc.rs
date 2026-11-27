@@ -2,7 +2,7 @@
 //! `thread/read`、`turn/start`、`turn/interrupt` 与 `remoteControl/{desktopIndex/read, models/list, permissionMode/update,
 //! session/delete}`；`models/list` 是 0.13 加的），其余一律回「方法不存在」。旧版的 app-server 对远程连接不设限，手机能调读写文件、执行命令等任意方法，0.12 起收紧。
 //!
-//! 另有一条虚拟的宿主协议连接（docs/rust-host/remote-control.md「虚拟宿主协议连接」）：控制端调 `host/open` 取对它放开的宿主协议方法
+//! 另有一条虚拟的宿主协议连接：控制端调 `host/open` 取对它放开的宿主协议方法
 //! （`{methods: [{name, stream}]}`）并开出连接，之后双向用 `host/frame {frame}` 通知搬宿主协议的帧，帧与本机 WebSocket 上的
 //! 完全相同，由宿主协议的分发器按控制端处理（只能调放开的方法）。再调一次 `host/open` 换一条新的，旧的随之结束。见 [`crate::hub`]。
 //!

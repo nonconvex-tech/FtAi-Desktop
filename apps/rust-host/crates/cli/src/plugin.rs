@@ -1,5 +1,5 @@
 //! `ftai plugin --profile <名> add <包> | remove <包名> | list`：管理 profile 的插件，供 `ftai app --profile <名>` 加载（宿主一侧
-//! 见 crates/plugin-host/src/profiles.rs，docs/rust-host/cli.md 的「外部应用」）。只管 profile：用户自己的插件在设置页装，没给
+//! 见 crates/plugin-host/src/profiles.rs，项目规格文档 的「外部应用」）。只管 profile：用户自己的插件在设置页装，没给
 //! `--profile` 时报参数错。
 //!
 //! - `add`：参数像本地的包文件（以 `.tgz`、`.tar.gz` 结尾，或以 `.`、`/`、`~` 开头）时按包文件装，换成绝对路径交给宿主；

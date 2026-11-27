@@ -1,7 +1,7 @@
 import type { ReactApplication } from "./application";
 
 /**
- * 电脑操控是唯一占侧栏的一方功能设置页（特例，见 `docs/specs/ui/settings.md` 的「侧栏分组」）。
+ * 电脑操控是唯一占侧栏的一方功能设置页。
  * 入口在「集成」组浏览器之后，插件停用后仍在，页面里给启用开关。
  */
 export const COMPUTER_USE_SETTINGS_ID = "feature:computer-use";

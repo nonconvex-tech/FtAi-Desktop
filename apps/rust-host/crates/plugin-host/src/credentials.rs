@@ -165,7 +165,7 @@ impl CredentialAccess {
 
     /// 别人保管的引用这个插件能不能读：一方插件都能，第三方插件要用户允许过。
     fn may_read(&self, caller: &Caller, plugin: &str, reference: &str) -> bool {
-        // 读别人保管的要先在 `ftai.capabilities` 里声明（docs/rust-host/plugin-capabilities.md）
+        // 读别人保管的要先在 `ftai.capabilities` 里声明（docs/plugins/capabilities.md）
         if !caller.capabilities.has(Capability::CredentialsShared) {
             return false;
         }

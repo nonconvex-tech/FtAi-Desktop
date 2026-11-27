@@ -1,4 +1,4 @@
-# 能力包 `ftaiPacks`（docs/rust-host/plugin-map.md「Agent 能力」），照 0.12 的 `@ftai/plugin-packs`：读装在
+# 能力包 `ftaiPacks`，照 0.12 的 `@ftai/plugin-packs`：读装在
 # $FTAI_HOME/plugins/cache 里的与应用自带的能力包，把其中的 Skill 与 MCP 服务器登记给 skills、mcp 两个插件；开关、安装卸载、
 # 官方市场、@ 提到能力包时的说明与模型管理能力的四个工具。
 [package]

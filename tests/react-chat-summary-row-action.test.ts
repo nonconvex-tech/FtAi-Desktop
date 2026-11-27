@@ -7,7 +7,7 @@ import { ChatSummaryRow } from '@/components/react/chat/ChatSummaryParts'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
 
 /**
- * 摘要卡片的行尾操作（SDK `ChatSummaryRowProps.action`，docs/specs/ui/chat.md「对话摘要卡片」）：用应用真实的
+ * 摘要卡片的行尾操作（SDK `ChatSummaryRowProps.action`，项目规格文档「对话摘要卡片」）：用应用真实的
  * `ChatSummaryRow` 与 Tooltip 渲染。按钮「悬停或键盘聚焦时出现」的视觉效果 jsdom 判断不了（可能是样式隐藏），交给实机；
  * 这里核对的是：悬停与键盘聚焦这一行之后按钮在、能用 Tab 到达、读屏名与 tooltip 是 `label`、点它只调自己的 `onClick`、
  * `busy` 时转圈。回车走原生按钮的激活（jsdom 不模拟），所以要求它是不嵌在整行按钮里的原生 `<button>`。

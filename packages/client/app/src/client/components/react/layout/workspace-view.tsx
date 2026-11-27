@@ -135,7 +135,7 @@ export function useWorkspaceView(application: ReactApplication, features: Featur
   const title = useStore(application.workspace.store, state => id ? state.sessions.get(id)?.title : undefined)
   const hasMessages = useStore(application.workspace.messages.store, state => id ? (state.messages.get(id)?.length ?? 0) > 0 : false)
   const registration = registrations.find(registration => featureKey(registration.feature.id) === selected && registration.feature.view && features.canOpen(registration))
-  // 一方功能关着时插件常驻、入口还在，主列换成应用画的关闭页（docs/features/feature-pages.md 的「功能开关」）；列表还没读到时按开着
+  // 一方功能关着时插件常驻、入口还在，主列换成应用画的关闭页；列表还没读到时按开着
   const off = useStore(application.pluginManagement?.store ?? NO_FEATURES, state => !!registration && state.features.some(plugin => plugin.name === registration.owner && !plugin.enabled))
   if (coreView === 'automations' && application.automations) return { key: 'automations', component: ScheduledWorkspace, context: AutomationSidebar, toolbar: { title: t('automations.title') }, sidePanel: { usage: 'session', mainTab: { title: t('sidebar.automations'), icon: IconClock } } }
   if (coreView === 'capabilities' && application.capabilities) return { key: 'capabilities', component: CapabilityCenter, context: null, toolbar: { component: CapabilityToolbar } }

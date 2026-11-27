@@ -53,7 +53,7 @@ export interface ServerSetupState {
 }
 
 /**
- * 「添加新的 Linux 服务器」的流程（docs/features/remote-control.md「设备中心与添加 Linux 服务器」）。用户只做两件事：在服务器上粘贴命令，在
+ * 「添加新的 Linux 服务器」的流程。用户只做两件事：在服务器上粘贴命令，在
  * 浏览器里点确认。每一段都由真实状态推进：
  *
  * 1. 宿主生成一次性的添加码并向账号服务登记，命令里带着它。

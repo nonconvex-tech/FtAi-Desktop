@@ -39,7 +39,7 @@ import { sinceLabel } from './time.ts'
 type ConnectionIndicatorKind = 'idle' | 'connected' | 'connecting' | 'replaced' | 'errored'
 
 /**
- * 导航栏底部「设备」入口按钮右下角的圆形微徽章（docs/specs/UI-STYLE-GUIDE.md「颜色」）：
+ * 导航栏底部「设备」入口按钮右下角的圆形微徽章：
  * - 全状态统一圆形家族，并带侧栏底色 cutout 描边（`ring-sidebar`）与底色遮罩，避免底层图标线条穿透；
  * - 常规态用 8px 圆点（静默灰 / 在线绿），过渡与异常态用 10px 微徽章（旋转弧 / 暂停环 / 红圆感叹号），
  *   颜色与形状双重区分，完整状态同时进入按钮名称与 tooltip。
@@ -83,7 +83,7 @@ function ConnectionBadge({ kind }: { kind: ConnectionIndicatorKind }) {
 }
 
 /**
- * 设备中心（导航栏底部「设备」入口的弹层，docs/features/remote-control.md「设备中心与添加 Linux 服务器」）。两段：
+ * 设备中心（导航栏底部「设备」入口的弹层，项目规格文档「设备中心与添加 Linux 服务器」）。两段：
  * - 「这台电脑」：被手机控制。没开时整块是引导卡，按钮开启后直接进扫码页；开着时一行加开关（关闭也在这里），下面挂「用手机连接」
  *   与已配对的手机。扫码页是弹层里的子页，返回回到主视图；每次打开弹层都从主视图开始。
  * - 「我连接的设备」：这台电脑去控制别的设备（ConnectedDevices.tsx），不看上面的开关。
@@ -397,7 +397,7 @@ export function createPopover(runtime: RemoteControlRuntime, scope: MessageScope
                   ) : signIn}
                 </div>
               )}
-              {/* 控制别的设备不看这一行的开关：开关关着时这一段照常（docs/features/remote-control.md「开关与配对规则」） */}
+              {/* 控制别的设备不看这一行的开关：开关关着时这一段照常 */}
               {connected.supported && <ConnectedDevicesSection devices={connected} scope={scope} close={close} />}
             </>
           )}

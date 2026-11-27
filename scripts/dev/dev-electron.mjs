@@ -10,7 +10,7 @@
  * - 前端（@ftai/client-app，源码在 packages/client/app/src/client/）以开发模式持续构建；产物一变，Rust 宿主经 `/client/events`
  *   通知页面，页面的启动壳（packages/client/shell）把它与引用它的插件界面一并换成新代码：页面不刷新，当前框架的应用重新挂载
  *   （内存里的状态重置，localStorage 里的保留）。插件的界面一半同样就地换上：在插件目录里 `vite build --watch`
- *   （docs/rust-host/architecture.md 第 4 步）。
+ *   （docs/architecture.md 第 4 步）。
  * - 共享 React/ReactDOM 同样构建为开发版，让 StrictMode 的重复 effect 与开发诊断实际生效。
  * - Rust 宿主、TS 插件与启动壳（apps/rust-host、packages/plugins/*、packages/client/vue、packages/client/react、packages/client/shell）只在启动时构建一次，
  *   改动后重跑本命令。宿主是后台服务，Electron 退出后还留在后台：本命令每次启动先停掉这个数据目录上的宿主（stopRunningHost），
@@ -239,7 +239,7 @@ async function startDev() {
     process.exit(1);
   }
   const clientWatcher = await watchClientApp();
-  // Rust 宿主（docs/rust-host/）；改动后重跑本命令
+  // Rust 宿主（docs/architecture.md）；改动后重跑本命令
   prepareRustHost({ debug: true });
 
   // 2. 编译 Preload 模块并监听

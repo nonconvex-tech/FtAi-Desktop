@@ -81,7 +81,7 @@ export const CORE_KEYBINDINGS: readonly KeybindingDefinition[] = [
   core("newChat", "mod+n", "session"),
   core("openSearch", "mod+k", "session"),
   core("openSideChat", "mod+alt+s", "session"),
-  // 侧栏会话（docs/features/sidebar-session-list.md「「需要处理」视图、多选与快捷键」）：上一条、下一条按侧栏可见顺序、首尾相接；第 1–9 条数未折叠分区里可见的行
+  // 侧栏会话：上一条、下一条按侧栏可见顺序、首尾相接；第 1–9 条数未折叠分区里可见的行
   core("previousSession", "mod+alt+[", "session"),
   core("nextSession", "mod+alt+]", "session"),
   core("nextAttentionSession", "mod+alt+a", "session"),

@@ -9,7 +9,7 @@ import type { ReactShell } from '@/stores/react/shell'
 import { Button } from '../ui/Button'
 
 /**
- * 远程设备连接状态的共用小件（docs/rust-host/remote-control.md「桌面控制端路由与边界」）。侧栏的设备组、会话行的设备标签、顶栏与
+ * 远程设备连接状态的共用小件。侧栏的设备组、会话行的设备标签、顶栏与
  * 远程会话输入框上方的状态行都用这里的写法，状态的说法与出路只在这里画一次。说法与是否自动重连来自
  * lib/remote-device-status.ts 的错误码表。
  */

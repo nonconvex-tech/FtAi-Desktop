@@ -63,7 +63,7 @@ import { CapabilityList, InstallPluginDialog } from "./PluginCapabilities";
 import { ReadmeView } from "./ReadmeView";
 
 /**
- * 能力中心的「插件」Tab（docs/features/ts-plugin-market.md 的「入口与结构」）：上方是装着的第三方插件，下方是插件市场；详情页管启停、
+ * 能力中心的「插件」Tab：上方是装着的第三方插件，下方是插件市场；详情页管启停、
  * 更新与卸载，「设置」打开插件在设置「功能与插件」里的那一页。数据都在插件管理（stores/react/plugin-management.ts），这里只画。
  */
 
@@ -159,7 +159,7 @@ function usePluginStorage(name: string, enabled: boolean, revision?: string | nu
 type ReadmeState = { source: string | null } | { error: unknown } | undefined;
 
 /**
- * 详情页的 README（docs/features/ts-plugin-market.md 的「详情页、来源标签与 README 安全边界」，选哪个版本见 store 的 `readme`）。`revision` 变了（装着的版本、
+ * 详情页的 README。`revision` 变了（装着的版本、
  * 要显示的市场版本、市场读到与否）重新读；`waiting` 时先不读：市场第一次读取期间读的话，会先显示本机的再换成市场的。
  */
 function usePluginReadme(name: string, revision: string, waiting: boolean) {
@@ -185,7 +185,7 @@ function usePluginReadme(name: string, revision: string, waiting: boolean) {
   return { readme, retry: () => setAttempt((count) => count + 1) };
 }
 
-/** 详情页的版本列表最多先列几个，其余折叠（产品约束，见 docs/features/ts-plugin-market.md）。 */
+/** 详情页的版本列表最多先列几个，其余折叠。 */
 const VERSION_LIMIT = 5;
 
 /**
@@ -202,7 +202,7 @@ export function repositoryWebUrl(raw: string): string | null {
 
 /**
  * 卸载确认：插件的缓存（能重新下载的内容）随卸载删掉，只说会释放多少空间，不解释缓存是什么；插件有数据时多一个勾选项，默认
- * 不勾，勾了连数据一起删，释放的数字随之变化（docs/rust-host/plugin-contract.md 的 `ctx.localInstall`）。大小算出来之前不挡
+ * 不勾，勾了连数据一起删，释放的数字随之变化（docs/plugins/index.md 的 `ctx.localInstall`）。大小算出来之前不挡
  * 卸载：这时卸载就是保留数据。
  */
 function RemovePluginDialog({
@@ -341,7 +341,7 @@ function usePluginActions() {
     },
     /**
      * 按包名安装：要装的「包名@版本」在市场上（这个版本上架着、能装）时照市场的确认；否则是商店外的插件，换成强提示，并向源
-     * 取一次发布信息（docs/rust-host/plugin-capabilities.md「界面展示与商店外安装强提示」）。只写包名、范围或标签的说不准装哪个
+     * 取一次发布信息（docs/plugins/capabilities.md「界面展示与商店外安装强提示」）。只写包名、范围或标签的说不准装哪个
      * 版本，一律按商店外；取不到市场列表时也是。
      */
     installSpec(spec: string, done?: () => void) {
@@ -988,7 +988,7 @@ function StorageSummary({
 }
 
 /**
- * 市场管理员标注的来源（docs/features/ts-plugin-market.md「来源标签」）：卡片上名称旁与详情页头部各一处，和管理员写的普通标签分开。
+ * 市场管理员标注的来源：卡片上名称旁与详情页头部各一处，和管理员写的普通标签分开。
  * 只是展示，不影响安装与权限。
  */
 function OriginMark({ origin }: { origin: MarketOrigin }) {

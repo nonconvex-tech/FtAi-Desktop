@@ -1,4 +1,4 @@
-//! 插件在 package.json 的 `ftai.capabilities` 里声明的能力（docs/rust-host/plugin-capabilities.md）。
+//! 插件在 package.json 的 `ftai.capabilities` 里声明的能力（docs/plugins/capabilities.md）。
 //!
 //! - 敏感的能力声明过就能用；危险的（[`Capability::dangerous`]）声明过才能发起，还要用户按插件授权（插件宿主的「插件权限」）。
 //! - 只对契约下限不低于 [`STRICT_CONTRACT`] 的插件强制；更早的插件当作声明了全部能力（[`Capabilities::ALL`]），危险项照样要授权。
@@ -50,7 +50,7 @@ pub enum Capability {
     /// 危险：`approval/request` 答 `allowed-once`，`tools/pre-execute` 答 `allow` 代答默认询问。
     #[serde(rename = "approval.answer")]
     ApprovalAnswer,
-    /// 危险：`ftshare.accessToken` 取当前用户的 FTShare 短期访问令牌（docs/rust-host/plugin-capabilities.md）。
+    /// 危险：`ftshare.accessToken` 取当前用户的 FTShare 短期访问令牌（docs/plugins/capabilities.md）。
     #[serde(rename = "ftshare.token")]
     FtshareToken,
 }

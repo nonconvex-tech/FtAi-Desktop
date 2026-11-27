@@ -187,7 +187,7 @@ function useMarkdownTooltip(source: string) {
 }
 
 /**
- * 表格卡片顶栏的复制与下载（docs/features/chat-table-export.md）。按钮在 innerHTML 里，由根节点的点击委托到这里；
+ * 表格卡片顶栏的复制与下载。按钮在 innerHTML 里，由根节点的点击委托到这里；
  * 下载菜单与悬停提示一样挂在与按钮同位的隐形锚点上，关闭后焦点还给按钮。生成中不响应（按钮也已隐藏）。
  */
 function useTableActions(root: RefObject<HTMLDivElement | null>, streaming: boolean) {

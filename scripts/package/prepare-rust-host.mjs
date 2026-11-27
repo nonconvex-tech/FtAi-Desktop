@@ -45,7 +45,7 @@ function buildExecutable(pkg, bin, target, debug) {
 }
 
 /**
- * 编译 Rust 宿主（apps/rust-host，docs/rust-host/）与命令行工具 `ftai` 并放进 binaries/：开发版从仓库根的 binaries/ 启动宿主，
+ * 编译 Rust 宿主（apps/rust-host，docs/architecture.md）与命令行工具 `ftai` 并放进 binaries/：开发版从仓库根的 binaries/ 启动宿主，
  * 打包时两者随 extraResources 进 Resources/binaries（见 electron-builder.yml）。钥匙串小助手与它用的原生模块一并放进去，
  * 再写下开发版的安装说明（scripts/lib/host-install.mjs）。
  * @param {{ debug?: boolean }} options - debug 为 true 时编 debug 产物（开发与 package:dir）。

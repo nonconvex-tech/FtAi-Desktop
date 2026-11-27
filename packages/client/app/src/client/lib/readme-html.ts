@@ -1,5 +1,5 @@
 /**
- * 插件详情页的 README 渲染（docs/features/ts-plugin-market.md 的「详情页、来源标签与 README 安全边界」），照 VS Code 的扩展详情页
+ * 插件详情页的 README 渲染，照 VS Code 的扩展详情页
  * （`markdownDocumentRenderer.ts`、`extensionEditor.ts`）：
  * - Markdown 允许原始 HTML，渲染后按 VS Code 的白名单清洗。README 是第三方写的，清洗之外还放进不跑脚本的 iframe
  *   （`components/react/capabilities/ReadmeView.tsx`），清洗万一漏了什么也执行不了。

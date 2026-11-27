@@ -1,4 +1,4 @@
-# 用户终端 `terminal`（docs/rust-host/plugin-map.md「系统能力与本机上下文」）：会话名下的交互式 shell、可重连的屏幕与无人值守的回收，
+# 用户终端 `terminal`：会话名下的交互式 shell、可重连的屏幕与无人值守的回收，
 # 照 0.12 的 `@ftai/plugin-terminal-controller`（派生自 `api-terminal-controller`）。
 [package]
 name = "ftai-plugin-terminal-controller"

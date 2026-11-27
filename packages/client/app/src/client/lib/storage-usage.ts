@@ -1,5 +1,5 @@
 /**
- * 设置页「存储空间」的行与大小的显示（docs/features/storage-usage.md）。宿主给出各类的字节数，这里只决定怎么列、怎么写。
+ * 设置页「存储空间」的行与大小的显示。宿主给出各类的字节数，这里只决定怎么列、怎么写。
  */
 import type { PluginStorage } from "@/types/host/plugin-storage";
 import type { StorageCategoryUsage, StorageCoreCategory } from "@/types/host/storage-usage";

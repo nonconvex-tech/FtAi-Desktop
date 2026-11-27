@@ -2557,7 +2557,7 @@ const zhCN = {
       noOutputSuccess: "命令已执行，无输出内容",
       arguments: "参数：{value}", result: "结果：{value}", argumentsLabel: "参数", resultLabel: "结果",
       resultTruncated: "内容过长，只显示前 {count} 个字", resultImageAlt: "工具返回的图片", openResultImage: "放大查看工具图片", error: "错误：{value}",
-      // 执行轨迹里收起的一组步骤的摘要（docs/features/chat-activity-groups.md）：各段用 separator 连起来，只列出现过的类别
+      // 执行轨迹里收起的一组步骤的摘要：各段用 separator 连起来，只列出现过的类别
       activity: {
         separator: "，",
         edit: "编辑了 {count} 个文件", read: "读取了 {count} 个文件", search: "搜索了 {count} 次文件", command: "运行了 {count} 条命令",

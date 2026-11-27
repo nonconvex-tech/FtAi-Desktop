@@ -19,7 +19,7 @@ import {
 } from "../ui/Dialog";
 
 /**
- * 插件声明的能力（docs/rust-host/plugin-capabilities.md）在界面上的三处：详情页的「能力」一节、安装确认里的清单，以及按包名
+ * 插件声明的能力（docs/plugins/capabilities.md）在界面上的三处：详情页的「能力」一节、安装确认里的清单，以及按包名
  * 安装商店外插件时的强提示。放行由宿主核对，这里只显示。
  */
 
@@ -101,7 +101,7 @@ function Capabilities({
       ) : capabilities.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("capabilityCenter.tsPlugins.capabilities.none")}</p>
       ) : (
-        // 同列表型弹窗的内嵌卡片（docs/specs/ui/settings.md「列表尾部操作行与列表型弹窗」）
+        // 同列表型弹窗的内嵌卡片
         <ul className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card">
           {sortedCapabilities(capabilities).map((capability) => {
             const key = capabilityMessageKey(capability);
@@ -153,7 +153,7 @@ function Capabilities({
 }
 
 /**
- * 第一次装某个包之前的确认（docs/features/ts-plugin-market.md 产品约束 17）。市场里的版本照旧是信任提示，另外列出声明的能力；要装的
+ * 第一次装某个包之前的确认。市场里的版本照旧是信任提示，另外列出声明的能力；要装的
  * 「包名@版本」不在市场上时（`offMarket`）换成警告样式：列出源上的发布信息（`published` 还在取时为 undefined，取不到时为
  * null，取不到的项不列），勾选「我了解风险」之后才能安装。
  */
@@ -260,7 +260,7 @@ export function InstallPluginDialog({
 }
 
 /**
- * 插件要用一项还没授权的危险能力时的询问（docs/rust-host/plugin-capabilities.md「危险能力的按插件授权」）：
+ * 插件要用一项还没授权的危险能力时的询问（docs/plugins/capabilities.md「危险能力的按插件授权」）：
  * 宿主推来的请求按到达顺序一次弹一个。宿主最多等 60 秒，到时撤回、这里随之收起；关掉弹框按拒绝。
  */
 export function GrantRequestPrompt() {

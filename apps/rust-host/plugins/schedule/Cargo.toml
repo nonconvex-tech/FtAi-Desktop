@@ -1,4 +1,4 @@
-# 已安排的任务（docs/rust-host/plugin-map.md「会话与运行环境」），照 0.12 的 `@ftai/plugin-schedule`（派生自 `schedule` 与
+# 已安排的任务，照 0.12 的 `@ftai/plugin-schedule`（派生自 `schedule` 与
 # `tool-schedule`）：宿主级的定时任务、到点把提醒投递进任务所属的会话，以及模型的四个定时工具。
 [package]
 name = "ftai-plugin-schedule"

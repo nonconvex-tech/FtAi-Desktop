@@ -13,7 +13,7 @@ export interface LayoutPreferencesService {
   /** 摘要卡片是否开着；没存过时为 null。 */
   readChatSummaryOpen?(): boolean | null
   writeChatSummaryOpen?(open: boolean): void
-  /** 侧栏的组织方式（docs/features/sidebar-session-list.md）；没存过或认不出时为 null，由侧栏取默认的按项目。只记本机，不跟账号走。 */
+  /** 侧栏的组织方式；没存过或认不出时为 null，由侧栏取默认的按项目。只记本机，不跟账号走。 */
   readSidebarOrganization?(): string | null
   writeSidebarOrganization?(organization: string): void
 }

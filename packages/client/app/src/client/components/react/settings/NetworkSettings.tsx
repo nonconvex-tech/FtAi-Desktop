@@ -249,7 +249,7 @@ export function NetworkSettings() {
 }
 
 /**
- * 「下载源」：TS 插件与数据源从哪个 npm 源安装（docs/features/ts-plugin-market.md 的「下载源」），默认 npmmirror。切换当场生效，
+ * 「下载源」：TS 插件与数据源从哪个 npm 源安装，默认 npmmirror。切换当场生效，
  * 之后的安装就用新源；已装的不受影响。没读到宿主的设置时不显示。
  */
 export function PluginRegistryGroup() {

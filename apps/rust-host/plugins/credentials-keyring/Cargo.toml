@@ -1,4 +1,4 @@
-# 凭据服务 `credentials`（docs/rust-host/plugin-map.md「身份、凭据与网络」）。两个插件，对应组合包原来的两行：
+# 凭据服务 `credentials`。两个插件，对应组合包原来的两行：
 # 打包版的 credentials-keyring（系统钥匙串，由宿主可执行文件提供的代办读写）与开发版的 credentials（FTAI_HOST_HOME 下的文件凭据）。
 [package]
 name = "ftai-plugin-credentials-keyring"

@@ -12,7 +12,7 @@ import {
   migratePlugin,
 } from "../packages/plugin-sdk/src/migrate.ts";
 
-/** `ftai-migrate-plugin`：按对照表改写确定的部分，其余插 TODO（docs/rust-host/porting-guide.md）。 */
+/** `ftai-migrate-plugin`：按对照表改写确定的部分，其余插 TODO（docs/plugins/porting.md）。 */
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), "utf8");
 /** 去掉文件头的说明注释：两份一致性测试插件的说明不同。 */
 const body = (text: string): string => text.replace(/^\/\*\*[\s\S]*?\*\/\n/, "");
@@ -811,7 +811,7 @@ describe("migrateManifest", () => {
   });
 });
 
-it("按源码认出用到的能力写进 ftai.capabilities 的草稿，已经声明过的不动（docs/rust-host/plugin-capabilities.md）", () => {
+it("按源码认出用到的能力写进 ftai.capabilities 的草稿，已经声明过的不动（docs/plugins/capabilities.md）", () => {
   expect(detectCapabilities([
     "ctx.on('tools/pre-execute', (exec) => ({ kind: 'allow' }))",
     'ctx.on("approval/request", async () => "allowed-once")',

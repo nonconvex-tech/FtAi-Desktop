@@ -91,4 +91,4 @@ git commit -s
 
 `pnpm install` 会把 Git 钩子指向 `.githooks/`：提交前检查作者与提交者的邮箱是有效的公开邮箱，并检查暂存的 Rust 文件已经格式化。
 
-更完整的开发约定见 [AGENTS.md](./AGENTS.md)，UI 规范见 [docs/specs/UI-STYLE-GUIDE.md](docs/specs/UI-STYLE-GUIDE.md)，版本变化见 [CHANGELOG.md](./CHANGELOG.md)。
+更完整的开发约定见 [AGENTS.md](./AGENTS.md)，公开文档与插件开发指南见 [docs/README.md](docs/README.md)，版本变化见 [CHANGELOG.md](./CHANGELOG.md)。

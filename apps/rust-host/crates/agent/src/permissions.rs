@@ -605,7 +605,7 @@ impl ftai_ext::PermissionPresetsApi for Service {
             let session = crate::driving::existing(&engine, &session_id)?;
             crate::driving::ensure_settable(&session)?;
             // 插件可以随时收紧、切到别的预设；放宽到完全访问要先声明 `permissions.full-access`，再由用户按插件授权
-            // （docs/rust-host/plugin-capabilities.md）。会话本来就是完全访问时再设一次不算放宽，照常
+            // （docs/plugins/capabilities.md）。会话本来就是完全访问时再设一次不算放宽，照常
             let current = SandboxMode::parse(
                 Knobs::fold(&session.state.lock().unwrap().events)
                     .effective()

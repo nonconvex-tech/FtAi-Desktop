@@ -1,4 +1,4 @@
-# 工作区登记（docs/rust-host/plugin-map.md「会话与运行环境」）：项目的记录与顺序、按会话头核对的会话归属、归档与置顶，
+# 工作区登记：项目的记录与顺序、按会话头核对的会话归属、归档与置顶，
 # 照 0.12 的 `@ftai/plugin-workspace`（派生自 `workspace`）与 `api-workspace-controller` 的宿主协议方法。
 [package]
 name = "ftai-plugin-workspace"

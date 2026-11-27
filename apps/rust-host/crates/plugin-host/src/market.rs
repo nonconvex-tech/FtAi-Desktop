@@ -1,13 +1,13 @@
-//! TS 插件市场（docs/features/ts-plugin-market.md 的「下载源与宿主行为」）：宿主协议的 `tsPlugins.market`。
+//! TS 插件市场：宿主协议的 `tsPlugins.market`。
 //!
 //! - 目录由服务端按账号、版本与平台算好（`/api/v1/desktop/plugin-market`），经账号插件以登录身份取，令牌不出账号插件；
 //!   结果在内存里缓存 [`CACHE_TTL`]，换了登录主体或界面要求刷新时重取。
 //! - 每次读都按本机现在装着的插件（插件目录的 lockfile）与本版本实现的契约算出每个插件的状态：用安装门禁的同一套规则
 //!   （[`contract_satisfied`] 与组合提供的行）挑出能装的最新可用版本。随应用分发的一方插件同名的条目不列。
 //! - 市场只负责挑选、钉版本与展示：安装仍走 `tsPlugins.install`，带上这里给的精确版本与完整性哈希。
-//! - 详情页的 README（docs/features/ts-plugin-market.md 的「README」）：`tsPlugins.marketReadme` 取服务端处理过的那个版本的 README，
+//! - 详情页的 README：`tsPlugins.marketReadme` 取服务端处理过的那个版本的 README，
 //!   不放进目录、也不缓存，只在打开详情时取；`tsPlugins.installedReadme` 读本机装着的包里的 README，不改写相对路径。
-//! - 来源（docs/features/ts-plugin-market.md 的「来源标签」）由市场管理员标注，原样转给界面，只是展示，不影响安装与权限。
+//! - 来源由市场管理员标注，原样转给界面，只是展示，不影响安装与权限。
 
 use std::cmp::Ordering;
 use std::path::Path;
@@ -24,7 +24,7 @@ use ts_rs::TS;
 
 use crate::packages::Packages;
 
-/// 目录在内存里的缓存时长（产品约束，见 docs/features/ts-plugin-market.md）。
+/// 目录在内存里的缓存时长。
 const CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 /// 取不到目录时的错误码，界面据此提示并给出重试。
 const MARKET_UNAVAILABLE: &str = "market_unavailable";
@@ -77,7 +77,7 @@ pub struct MarketVersion {
     #[serde(default)]
     pub has_readme: bool,
     /// 这个版本在 package.json 里写的 `ftai.capabilities`（原样的字符串，服务端加版本时读下的快照）；没写时为 None。要不要
-    /// 声明看契约下限（2.3.0 起），由界面按 `contract` 判断（docs/rust-host/plugin-capabilities.md）。
+    /// 声明看契约下限（2.3.0 起），由界面按 `contract` 判断（docs/plugins/capabilities.md）。
     #[serde(default)]
     pub capabilities: Option<Vec<String>>,
     /// 这个版本能装在本版本上：没撤回、契约满足、界面一半引用的行都由本产品组合提供。服务端不给，宿主算。
@@ -411,7 +411,7 @@ struct MarketParams {
     refresh: bool,
 }
 
-/// `tsPlugins.inspect`：按包名安装之前向源取的发布信息，商店外的插件在安装确认里列出（docs/rust-host/plugin-capabilities.md
+/// `tsPlugins.inspect`：按包名安装之前向源取的发布信息，商店外的插件在安装确认里列出（docs/plugins/capabilities.md
 /// 「按包名安装的强提示」）。取不到的项没有。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

@@ -3,7 +3,7 @@ import type { ReactShell } from '@/stores/react/shell'
 
 /**
  * 一条新功能引导。新增：在清单里加一项、在核心文案的 `featureTips` 下补中英两份，`since` 填带来这个功能的版本；
- * 发过两三个版本后从清单删掉，看过的记录留在用户偏好里无害。规则见 docs/features/feature-tips.md。
+ * 发过两三个版本后从清单删掉，看过的记录留在用户偏好里无害。规则
  */
 export interface FeatureTip extends FeatureTipEntry {
   /** 指着的元素，即带 `data-feature-tip="<anchor>"` 的元素；导航栏按钮是 `rail:<入口>`。不在屏幕上时引导等着，不算看过。 */

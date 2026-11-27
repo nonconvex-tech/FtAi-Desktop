@@ -328,7 +328,7 @@ it('无一级视图的内部设置也过滤功能行；退出与内部身份恢�
   await act(async () => f.app.identity.setState({ account: null }))
   expect(f.el.textContent).not.toContain('Private feature proof')
 })
-// 给谁用由远程开关决定（docs/features/feature-availability.md）：「功能与插件」页按宿主推来的可用性列这一行，不再按内部身份过滤。
+// 给谁用由远程开关决定：「功能与插件」页按宿主推来的可用性列这一行，不再按内部身份过滤。
 it('受远程开关控制的功能按可用性显隐：远程停用时不列功能行，可用时外部账号也能看到', async () => {
   let push!: (features: Readonly<Record<string, FeatureAvailability>>) => void
   const f = await fixture({ featureAvailability: { watch(onSnapshot) { push = onSnapshot; return () => {} } } })
@@ -1013,7 +1013,7 @@ it("能力包列表读取失败时显示原因，不说成还没有能力包", a
   );
 });
 
-/** 插件市场上的一个插件（docs/features/ts-plugin-market.md）；状态由宿主算好。 */
+/** 插件市场上的一个插件；状态由宿主算好。 */
 function marketPlugin(name: string, overrides: Partial<MarketPlugin> = {}): MarketPlugin {
   const localized = (zh: string, en = zh) => ({ "zh-CN": zh, "en-US": en });
   return {

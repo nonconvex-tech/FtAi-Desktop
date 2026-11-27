@@ -1,4 +1,4 @@
-//! profile 的插件（`ftai plugin --profile <名> add|remove|list`，docs/rust-host/cli.md）：数据目录下 `profiles/<名>/plugins/`
+//! profile 的插件（`ftai plugin --profile <名> add|remove|list`，项目规格文档）：数据目录下 `profiles/<名>/plugins/`
 //! 里装的插件，只由 `ftai app --profile <名>` 拉起的应用进程加载（[`crate::apps`]）。布局、门禁与再核对同用户的插件
 //! 目录（[`crate::packages`]），另有两点：
 //!

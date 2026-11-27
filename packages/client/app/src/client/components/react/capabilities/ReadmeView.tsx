@@ -56,7 +56,7 @@ function anchorTarget(doc: Document, hash: string): Element | null {
 }
 
 /**
- * 插件详情页的 README（docs/features/ts-plugin-market.md 的「详情页、来源标签与 README 安全边界」）。渲染与清洗见 `lib/readme-html.ts`；这里把结果放进不跑脚本的
+ * 插件详情页的 README。渲染与清洗见 `lib/readme-html.ts`；这里把结果放进不跑脚本的
  * iframe，高度随内容撑开，链接点击由外层接管：页内锚点就地跳转，其余交给 `onOpenLink`（外链确认）。
  */
 export function ReadmeView({ source, onOpenLink }: { source: string; onOpenLink: (href: string) => void }) {

@@ -16,7 +16,7 @@ import { SidebarDialogs } from '@/components/react/sidebar/SidebarDialogs'
 import { applicationFixture, approval, hostSession } from './helpers/react-application'
 
 /**
- * 侧栏的组织方式、会话状态、「需要处理」视图、多选批量与会话快捷键（docs/features/sidebar-session-list.md 第一步）。
+ * 侧栏的组织方式、会话状态、「需要处理」视图、多选批量与会话快捷键。
  * 渲染真实的侧栏，按 DOM 与 store 的状态核对。
  */
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))

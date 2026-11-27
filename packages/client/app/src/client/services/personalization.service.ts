@@ -1,5 +1,5 @@
 /**
- * 个性化：回复风格与个人说明，都由 Rust 宿主的核心插件 personalization 保存（docs/features/personalization.md）。回复风格改了之后，
+ * 个性化：回复风格与个人说明，都由 Rust 宿主的核心插件 personalization 保存。回复风格改了之后，
  * 进行中的对话下一步起生效；个人说明是 `FTAI_HOST_HOME/AGENTS.md`，由工作区说明交给模型。
  */
 import type { Personalization, UserInstructions } from "@/types/host/personalization";

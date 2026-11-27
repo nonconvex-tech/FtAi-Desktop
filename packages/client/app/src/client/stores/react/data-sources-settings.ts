@@ -26,7 +26,7 @@ export interface DataSourcesSettingsServices {
     clear: typeof Credentials.clearDataSourceCredentials;
   };
 }
-/** 市场目录（docs/features/data-source-market.md）：每个源的状态由宿主按本机装着的包算好。 */
+/** 市场目录：每个源的状态由宿主按本机装着的包算好。 */
 interface MarketState {
   entries: DataSourceMarketEntry[];
   loading: boolean;
@@ -194,7 +194,7 @@ export function createDataSourcesSettings(
     install,
     credentialStatus,
     /**
-     * 订阅本机数据源的变化：预装与自动更新由宿主在后台做（docs/features/data-source-market.md 的「预装与自动更新」），
+     * 订阅本机数据源的变化：预装与自动更新由宿主在后台做，
      * 已装的源由 composer 自己重读，这里只在读过市场时重读每个源的状态（可更新、已安装）。
      */
     connect() {

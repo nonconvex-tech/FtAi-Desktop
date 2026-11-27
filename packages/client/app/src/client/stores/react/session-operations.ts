@@ -190,7 +190,7 @@ export function createSessionOperations(workspace: ReactWorkspace,
       return { archived, failed }
     },
     /**
-     * `unattended`：用户没有发起的归档（自动归档，docs/features/sidebar-session-list.md「自动归档」）。绑着未结束任务的不归档、
+     * `unattended`：用户没有发起的归档（自动归档，项目规格文档「自动归档」）。绑着未结束任务的不归档、
      * 也不弹确认；不出提示、没有撤销窗口，归档后立即按规则清理工作树；失败只记日志。
      */
     async archive(id: string, confirmedTasks = false, options?: { immediateCleanup?: boolean; silent?: boolean; unattended?: boolean }) {

@@ -65,7 +65,7 @@ pub struct WorkspaceDomainState {
     #[serde(default)]
     pub pinned_session_ids: Vec<String>,
     /// 开始记已读的时间（毫秒）：这台宿主第一次带着已读状态启动时记下。没有已读记录的会话按读到这一刻算，
-    /// 否则升级后全部历史会话都会显示未读（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）。
+    /// 否则升级后全部历史会话都会显示未读。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read_since: Option<u64>,
     /// 会话的已读状态：会话 id → 已读时间与手动标的未读。只记读过或标过的会话。

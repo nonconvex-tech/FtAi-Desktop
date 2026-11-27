@@ -836,7 +836,7 @@ mod device {
 }
 
 mod ftshare {
-    //! 给插件换 FTShare 令牌（docs/rust-host/plugin-capabilities.md）：用登录令牌做令牌交换，按登录令牌缓存，用到一半有效期重换。
+    //! 给插件换 FTShare 令牌（docs/plugins/capabilities.md）：用登录令牌做令牌交换，按登录令牌缓存，用到一半有效期重换。
     use super::*;
 
     /// 在假服务上接出 `/oauth2/token`：认得的登录令牌换出 `ft-<序号>`，有效期 `expires_in` 秒；不认得的按 `invalid_grant`。

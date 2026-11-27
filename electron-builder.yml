@@ -27,7 +27,7 @@ extraResources:
     filter:
       - "officecli"
       - "officecli.exe"
-      # Rust 宿主（docs/rust-host/）与放在它旁边的命令行工具 ftai（docs/rust-host/cli.md）
+      # Rust 宿主（docs/architecture.md）与放在它旁边的命令行工具 ftai
       - "ftai-rust-host"
       - "ftai-rust-host.exe"
       - "ftai"

@@ -1,4 +1,4 @@
-# 工作区 git `ftaiGit` 与应用托管的 worktree `ftaiWorktree`（docs/rust-host/plugin-map.md「会话与运行环境」），
+# 工作区 git `ftaiGit` 与应用托管的 worktree `ftaiWorktree`，
 # 照 0.12 的 `@ftai/plugin-git`；后者又是从 0.11 的 Rust `git-utils` 与 Tauri 版的交接移植过去的。
 [package]
 name = "ftai-plugin-git"

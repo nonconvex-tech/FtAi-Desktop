@@ -37,7 +37,7 @@ function Meter({ ratio, label }: { ratio: number; label: string }) {
 }
 
 /**
- * 设置页「存储空间」：FtAi 各类数据在本机的占用（docs/features/storage-usage.md）。只读，例外是已卸载插件留下的数据可以在这里删；
+ * 设置页「存储空间」：FtAi 各类数据在本机的占用。只读，例外是已卸载插件留下的数据可以在这里删；
  * 内置浏览器那一行带去清理的入口，用户装的插件那一行带去它详情的入口。
  */
 export function StorageSettings() {

@@ -13,7 +13,7 @@ export interface FeatureTipEntry {
 /** 本机已经看过的引导 id。 */
 const SEEN_KEY = 'feature-tips:seen'
 
-/** 产品约束见 docs/features/feature-tips.md：进入主界面后等 3 秒、两条之间隔 5 秒、每次启动最多 2 条。 */
+/** 产品约束：进入主界面后等 3 秒、两条之间隔 5 秒、每次启动最多 2 条。 */
 export const FEATURE_TIP_TIMING = { startDelay: 3_000, gap: 5_000, perLaunch: 2 }
 
 /**

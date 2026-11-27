@@ -5,7 +5,7 @@ import { pluginPackageName } from '@/lib/plugin-spec'
 import type { TrackingService } from '@/services/tracking.service'
 
 /**
- * 设置「功能与插件」页的一行（docs/features/feature-pages.md）：一方功能的开关是功能开关，插件常驻、只停工作部分；第三方插件的开关是
+ * 设置「功能与插件」页的一行：一方功能的开关是功能开关，插件常驻、只停工作部分；第三方插件的开关是
  * 插件开关，两半一起停用，入口与页面随之消失。两种行的详情都是开关在前、插件自己的设置页在后。
  */
 export type FeatureRow = { kind: 'feature'; plugin: FeaturePlugin } | { kind: 'plugin'; plugin: ManagedPlugin }
@@ -13,7 +13,7 @@ export type FeatureRow = { kind: 'feature'; plugin: FeaturePlugin } | { kind: 'p
 export type PluginManagementTracking =Pick<TrackingService, 'trackFeatureToggle' | 'trackTsPluginInstall' | 'trackTsPluginToggle' | 'trackTsPluginUninstall'>
 
 /**
- * 详情页的 README 取市场上哪个版本（docs/features/ts-plugin-market.md 的「详情页、来源标签与 README 安全边界」）：装着的看装着的版本，没装的看要装的版本，
+ * 详情页的 README 取市场上哪个版本：装着的看装着的版本，没装的看要装的版本，
  * 没有能装的版本时看最新的；这个版本在市场上有 README 才返回它。
  */
 export function readmeVersion(listing: MarketPlugin | undefined, installed: string | null | undefined): string | null {
@@ -24,7 +24,7 @@ export function readmeVersion(listing: MarketPlugin | undefined, installed: stri
 
 /**
  * 管理列表在连上时、操作后与开关在别处变了时刷新；功能的实际出现/撤销由加载器与注册表驱动。
- * 插件市场的目录（docs/features/ts-plugin-market.md）在打开「插件」Tab 时读，装卸之后重读一次：状态由宿主按本机装着的插件算，
+ * 插件市场的目录在打开「插件」Tab 时读，装卸之后重读一次：状态由宿主按本机装着的插件算，
  * 目录本身宿主缓存 5 分钟，只有用户点刷新才重取。
  */
 export function createPluginManagement(service: PluginManagerService, tracking?: PluginManagementTracking) {
@@ -150,7 +150,7 @@ export function createPluginManagement(service: PluginManagerService, tracking?:
       return installed ? service.installedReadme(name) : null
     },
     /**
-     * 按包名安装之前向源取发布信息（docs/rust-host/plugin-capabilities.md「界面展示与商店外安装强提示」）；取不到时为 null，确认框
+     * 按包名安装之前向源取发布信息（docs/plugins/capabilities.md「界面展示与商店外安装强提示」）；取不到时为 null，确认框
      * 照样出现，只是不列这几项。不进状态，调用方自己留着。
      */
     async inspect(name: string, version?: string) {

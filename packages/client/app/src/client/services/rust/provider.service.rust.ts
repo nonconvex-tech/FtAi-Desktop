@@ -1,5 +1,5 @@
 /**
- * 模型目录的 Rust 宿主实现（docs/rust-host/）：订阅宿主的 `models.watch`，模型路由或清单每变一次推一次，形状就是 ModelCatalogView。
+ * 模型目录的 Rust 宿主实现（docs/architecture.md）：订阅宿主的 `models.watch`，模型路由或清单每变一次推一次，形状就是 ModelCatalogView。
  *
  * - 目录里是插件注册的路由。账号托管路由由宿主的 ftai-account 及其已注册扩展按登录身份发布，换主体、退出时它自己更新。
  * - 第三方模型提供方由宿主的 `providers.*` 读写：宿主一并存 key（凭据服务）与写路由（profile 补丁），界面不再分两步写。

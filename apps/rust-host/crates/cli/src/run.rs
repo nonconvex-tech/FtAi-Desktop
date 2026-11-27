@@ -1,4 +1,4 @@
-//! `ftai run`：连用户的后台服务跑一次任务后退出（docs/rust-host/cli.md），不单起宿主（同 dsh 的 `--profile headless`）。
+//! `ftai run`：连用户的后台服务跑一次任务后退出，不单起宿主（同 dsh 的 `--profile headless`）。
 //!
 //! - 建一个会话（或续 `--session` 给的），发一条，等这一轮结束，写出结果。会话与桌面端的放在一起，侧栏里看得到、能接着聊。
 //! - 跑着时订阅 `host.attend`，宿主照常运行（定时任务、远程控制、MCP 等），同桌面端开着（crates/host/src/tier.rs）。

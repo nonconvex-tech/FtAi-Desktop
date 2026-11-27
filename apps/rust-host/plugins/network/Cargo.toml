@@ -1,4 +1,4 @@
-# 出网代理 `ftaiNetwork`（docs/rust-host/plugin-map.md「身份、凭据与网络」）：设置页「网络」的代理，宿主自己的出网都按它。
+# 出网代理 `ftaiNetwork`：设置页「网络」的代理，宿主自己的出网都按它。
 [package]
 name = "ftai-plugin-network"
 version.workspace = true

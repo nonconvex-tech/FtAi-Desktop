@@ -436,7 +436,7 @@ export interface Session {
   /** 该会话记忆的推理强度；undefined 表示未记过，回退默认 ("medium") */
   reasoningEffort?: ActiveChatReasoningEffort
   /**
-   * 已读状态（宿主记录，docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）：未读与出错由它算（lib/sidebar-sessions.ts）。
+   * 已读状态（宿主记录，项目规格文档「状态优先级与宿主已读算法」）：未读与出错由它算（lib/sidebar-sessions.ts）。
    * 宿主不记已读（旧版远程设备）或还没建出来的新对话没有，界面不显示它的未读与出错。
    */
   readState?: SessionReadState
@@ -585,7 +585,7 @@ export interface Message {
   turnChanges?: TurnChangeSummary
   /** 这一轮 `present` 交付的文件，按交付顺序。 */
   presentedFiles?: PresentedFile[]
-  /** 这一轮用的模型与 token 用量，记在这一轮最后一条回答上（见 docs/features/chat-turn-usage.md）。 */
+  /** 这一轮用的模型与 token 用量，记在这一轮最后一条回答上。 */
   turnUsage?: TurnUsage
   /** 由支持快照的客户端创建；旧消息缺失此标记时只能按实时行情兼容展示。 */
   stockCardSnapshotVersion?: 1

@@ -1,4 +1,4 @@
-//! 插件声明的能力（package.json 的 `ftai.capabilities`，docs/rust-host/plugin-capabilities.md）。契约下限不低于
+//! 插件声明的能力（package.json 的 `ftai.capabilities`，docs/plugins/capabilities.md）。契约下限不低于
 //! [`STRICT_CONTRACT`] 的插件按声明；更早的不看这一项（None），宿主当作声明了全部能力，详情页标「未声明能力」。安装门禁据此
 //! 核对写法，宿主据此放行接口。
 

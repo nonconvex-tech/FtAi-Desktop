@@ -2,7 +2,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import type { ChatInteractionRequest } from "@/services/chat.service";
 
 /**
- * 远程设备上的审批与提问（docs/rust-host/remote-control.md「桌面控制端路由与边界」）：答复送不到时这次请求还记着，界面放回卡片可以再答；
+ * 远程设备上的审批与提问：答复送不到时这次请求还记着，界面放回卡片可以再答；
  * 设备撤掉时它名下待答的请求当成已撤回，卡片不再挂着。宿主连接与设备清单换成桩。
  */
 const host = vi.hoisted(() => ({

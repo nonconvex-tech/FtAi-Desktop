@@ -1,4 +1,4 @@
-//! TS 插件的安装门禁（docs/rust-host/architecture.md「安装与门禁」），规则沿用 0.12 的 `@ftai/plugin-package-policy`，
+//! TS 插件的安装门禁（docs/architecture.md「安装与门禁」），规则沿用 0.12 的 `@ftai/plugin-package-policy`，
 //! 改由 Rust 宿主执行：
 //!
 //! 1. **来源**：每个包都来自策略里的 npm 源、带完整性哈希；git、目录、`link:`、别名与外部 tarball 一律拒绝。例外是开了

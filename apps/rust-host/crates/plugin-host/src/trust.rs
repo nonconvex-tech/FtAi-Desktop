@@ -1,12 +1,12 @@
 //! 设置的「插件权限」，存在数据目录的 `plugins/trust.json`，宿主启动时读，改了当场生效：
 //!
-//! - 按插件的授权（`grants`，docs/rust-host/plugin-capabilities.md「按插件授权」）：只有危险的能力，按包名记，升级保留，卸载时
+//! - 按插件的授权（`grants`，docs/plugins/capabilities.md「按插件授权」）：只有危险的能力，按包名记，升级保留，卸载时
 //!   删掉（[`Trust::forget`]）。
 //!   - 切到完全访问：插件调用时由 Agent 核心问这里（[`ftai_agent::plugin_grants::PluginGrants`]）。没授权时把请求推给桌面端
 //!     （`tsPlugins.grantRequests`，不对远程控制的控制端放开），等用户答，最多 [`GRANT_WAIT`]；没有桌面端在等着时直接不放行。
 //!   - 代答审批：插件进程桥合并插件的结论时查（[`Trust::granted`]），没授权时审批卡上写明插件的建议，用户在卡上授权
 //!     （`tsPlugins.grant`）。
-//!   - FTShare 访问令牌（`ftshare.accessToken`，docs/rust-host/plugin-capabilities.md）：同切到完全访问，没授权时问桌面端；令牌随登录的
+//!   - FTShare 访问令牌（`ftshare.accessToken`，docs/plugins/capabilities.md）：同切到完全访问，没授权时问桌面端；令牌随登录的
 //!     用户变，所以这一项按插件 × FtAi 用户记（[`PluginGrant::user`]），换用户登录时重新问，另外两项不带用户。
 //! - 可信的 Host（`trustedHosts`，默认空）：交给插件 HTTP 的去处（[`PluginWeb`]），宿主转发插件的路由之前，Host 不是本机回环时
 //!   查它（crates/host 的 server.rs）。

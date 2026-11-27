@@ -1,4 +1,4 @@
-//! 应用进程（`ftai app --profile <名>`，docs/rust-host/cli.md）：外部应用经命令行拉起一个只装某个 profile 的插件的插件进程，
+//! 应用进程（`ftai app --profile <名>`，项目规格文档）：外部应用经命令行拉起一个只装某个 profile 的插件的插件进程，
 //! 参数与 stdio 交给插件，同 dsh 的 `dsh --profile <名> --stdio`。
 //!
 //! - profile 是数据目录下的 `profiles/<名>/plugins/`，布局与再核对同用户的插件目录，装卸与读插件清单见 [`crate::profiles`]；

@@ -1,11 +1,11 @@
 /**
- * 渲染进程与 Rust 宿主（docs/rust-host/）的连接点：只有服务层持有它。
+ * 渲染进程与 Rust 宿主（docs/architecture.md）的连接点：只有服务层持有它。
  *
  * 协议是 WebSocket 上的 JSON 帧（宿主侧 apps/rust-host/crates/remote）：请求 `{id, method, params}`，应答
  * `{id, result}` 或 `{id, error: {code, message}}`；流式方法先推若干 `{id, item}` 再以应答结束；`{cancel: id}` 取消。
  * 地址经主进程的 `hostIpc.rustEndpoint` 取得；宿主重启后端口会变，连接断开后下一次调用重新取地址再连。
  *
- * 远程设备（docs/rust-host/remote-control.md「桌面控制端路由与边界」）：调用落在哪台设备由 {@link placement} 按参数里的会话、项目 id 判断，
+ * 远程设备：调用落在哪台设备由 {@link placement} 按参数里的会话、项目 id 判断，
  * 订阅类的方法由调用方显式给出设备。落在远程设备上的调用交给远程设备的连接（remote-devices.ts 经 {@link useRemoteTransport}
  * 装上），帧的格式相同，经本机宿主的 `ftaiRemoteControl` 转过去；这里不 import 它，免得两个模块互相引用。
  *

@@ -2065,7 +2065,7 @@ export interface HostServices {
     'kill': { kind: 'call'; args: [id: string]; output: boolean }
   }
   /**
-   * FTShare 访问令牌（见 docs/rust-host/plugin-capabilities.md）。要声明危险能力 `ftshare.token`，还要用户按插件授权：插件第一次调用时问桌面端的
+   * FTShare 访问令牌（见 docs/plugins/capabilities.md）。要声明危险能力 `ftshare.token`，还要用户按插件授权：插件第一次调用时问桌面端的
    * 用户（仅允许本次、始终允许此插件、拒绝），最多等 60 秒；授权按插件与 FtAi 用户记，换用户登录时重新问。没授权、用户拒绝、超时或
    * 桌面端没开时报 `ftshare/not-allowed`，未登录报 `ftshare/signed-out`，取令牌失败报 `ftshare/unavailable`。一方插件声明即可、不要
    * 授权；不归属插件的调用（经 `agent.ctx`）一律 `ftshare/not-allowed`。
@@ -2206,7 +2206,7 @@ export interface PermissionPresetsApi {
 }
 
 /**
- * FTShare 访问令牌（见 docs/rust-host/plugin-capabilities.md）。要声明危险能力 `ftshare.token`，还要用户按插件授权：插件第一次调用时问桌面端的
+ * FTShare 访问令牌（见 docs/plugins/capabilities.md）。要声明危险能力 `ftshare.token`，还要用户按插件授权：插件第一次调用时问桌面端的
  * 用户（仅允许本次、始终允许此插件、拒绝），最多等 60 秒；授权按插件与 FtAi 用户记，换用户登录时重新问。没授权、用户拒绝、超时或
  * 桌面端没开时报 `ftshare/not-allowed`，未登录报 `ftshare/signed-out`，取令牌失败报 `ftshare/unavailable`。一方插件声明即可、不要
  * 授权；不归属插件的调用（经 `agent.ctx`）一律 `ftshare/not-allowed`。
@@ -2239,7 +2239,7 @@ declare module 'cordis' {
     /** 权限预设（0.12 的 `ctx.permissionPresets`）：读预设表与会话当前的预设，切换会话的预设。 */
     permissionPresets: PermissionPresetsApi
     /**
-     * FTShare 访问令牌（见 docs/rust-host/plugin-capabilities.md）。要声明危险能力 `ftshare.token`，还要用户按插件授权：插件第一次调用时问桌面端的
+     * FTShare 访问令牌（见 docs/plugins/capabilities.md）。要声明危险能力 `ftshare.token`，还要用户按插件授权：插件第一次调用时问桌面端的
      * 用户（仅允许本次、始终允许此插件、拒绝），最多等 60 秒；授权按插件与 FtAi 用户记，换用户登录时重新问。没授权、用户拒绝、超时或
      * 桌面端没开时报 `ftshare/not-allowed`，未登录报 `ftshare/signed-out`，取令牌失败报 `ftshare/unavailable`。一方插件声明即可、不要
      * 授权；不归属插件的调用（经 `agent.ctx`）一律 `ftshare/not-allowed`。

@@ -1,4 +1,4 @@
-# 旧版数据导入 `ftaiImport`（docs/rust-host/plugin-map.md「导入与必达通道」），照 0.12 的 `@ftai/plugin-importer`：
+# 旧版数据导入 `ftaiImport`，照 0.12 的 `@ftai/plugin-importer`：
 # 0.11 直升 0.13 时把旧版的凭据、配置、项目与会话导进 FTAI_HOST_HOME，落点与 0.12 的导入器相同。
 [package]
 name = "ftai-plugin-importer"

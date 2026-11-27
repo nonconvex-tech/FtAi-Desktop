@@ -1,4 +1,4 @@
-# TS 插件的安装与门禁（docs/rust-host/architecture.md「安装与门禁」）：来源、白名单与插件契约三项核对，由 Rust 宿主执行，
+# TS 插件的安装与门禁（docs/architecture.md「安装与门禁」）：来源、白名单与插件契约三项核对，由 Rust 宿主执行，
 # 安装前核对 pnpm 解析出的 lockfile，已装插件在宿主启动时再核对一遍；安装、卸载用随应用分发的 pnpm。
 [package]
 name = "ftai-plugin-packages"

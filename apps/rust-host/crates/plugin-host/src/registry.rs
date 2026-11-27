@@ -1,5 +1,5 @@
-//! 插件下载源（docs/features/ts-plugin-market.md 的「下载源」）：npmmirror（默认）或 npm 官方源，设置页「网络」切换。数据源
-//! 从市场安装也用它（经 [`ftai_ext::npm::NPM_REGISTRY`]，docs/features/data-source-market.md）。
+//! 插件下载源：npmmirror（默认）或 npm 官方源，设置页「网络」切换。数据源
+//! 从市场安装也用它（经 [`ftai_ext::npm::NPM_REGISTRY`]，项目规格文档）。
 //!
 //! - 选择记在插件目录的 [`REGISTRY_FILE`]（同 `disabled.json`），切换后下一次安装就用新源，不重启宿主；profile 的插件目录跟着
 //!   用户插件目录的这份设置。

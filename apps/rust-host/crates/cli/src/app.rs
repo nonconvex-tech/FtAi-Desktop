@@ -1,6 +1,6 @@
 //! `ftai app --profile <名> [--preset <预设>] [-- 参数...]`：给外部应用拉起只装这个 profile 的插件的应用进程，`--` 之后的参数
 //! 交给插件（`ctx.cmdlineArgs`），本进程的 stdin、stdout、stderr 接到插件（同 dsh 的 `dsh --profile <名> --stdio`）。宿主一侧见
-//! crates/plugin-host/src/apps.rs，docs/rust-host/cli.md 的「外部应用」。
+//! crates/plugin-host/src/apps.rs，项目规格文档 的「外部应用」。
 //!
 //! - `--preset`：这个应用建的、续上的会话用的权限预设（同一用户的本机进程可以指定，包括完全访问）。不给时不动，新会话
 //!   照旧是核心的默认预设；没人应答的审批照旧拒绝，除非插件代答。

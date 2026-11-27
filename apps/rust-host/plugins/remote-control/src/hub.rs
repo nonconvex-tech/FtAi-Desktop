@@ -21,7 +21,7 @@
 //! 转发任务取锁发回这条连接。JSON-RPC 连接关掉时发送队列随之丢掉，分发器结束、进行中的调用与流都中止。再开一条时换代，
 //! 旧连接晚到的回帧按代号丢掉，不会和新连接的请求 id 混在一起。
 //!
-//! 控制端打开着的会话（界面上「打开着」的标记，docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）：旧协议是 `thread/start`、
+//! 控制端打开着的会话（界面上「打开着」的标记，项目规格文档「状态优先级与宿主已读算法」）：旧协议是 `thread/start`、
 //! `thread/resume` 过的会话（`watching`，旧协议没有离开会话的帧，连接断开才移除）；虚拟宿主协议连接上是订阅着
 //! `session.follow` 的会话。后者在搬帧时认出来：请求发出时登记，回帧里这个请求的结果或错误（流结束）、控制端的取消、
 //! 虚拟连接换代或连接关掉时移除。只看帧的外形，不解释别的方法。
@@ -825,7 +825,7 @@ fn interaction_entry<'a>(
             arguments,
             reason,
             display_reason,
-            // 手机上的审批卡不变：插件的建议与授权只在桌面端（docs/rust-host/plugin-capabilities.md）
+            // 手机上的审批卡不变：插件的建议与授权只在桌面端（docs/plugins/capabilities.md）
             suggested_by: _,
         } => {
             let call_id = call_id.as_deref()?;

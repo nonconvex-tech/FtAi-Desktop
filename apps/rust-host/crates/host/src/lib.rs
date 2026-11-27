@@ -36,7 +36,7 @@ use crate::install::{Channel, Install};
 
 /// 宿主把自己的 pid 写进这个环境变量（main.rs 启动时写），随后起的子进程都继承它：agent 的命令、应用内终端、
 /// 插件进程与它们再起的子孙。桌面端据此认出「本应用启动的进程」，包括父进程已经退出、被 launchd 收养的孤儿进程
-/// （进程树上看不出归属，只能看环境）。值不是这个宿主 pid 的进程不算。见 docs/features/browser-local-services.md。
+/// （进程树上看不出归属，只能看环境）。值不是这个宿主 pid 的进程不算。
 pub const HOST_PID_ENV: &str = "FTAI_HOST_PID";
 
 /// 宿主读写的三个目录，与宿主所在的安装。
@@ -128,7 +128,7 @@ fn agents_home() -> anyhow::Result<PathBuf> {
 pub const APP_ROWS: &[&str] = &["@ftai/client-react", "@ftai/client-app"];
 
 /// 随应用分发的一方 TS 插件：插件运行时（`@ftai/plugin-runtime`）的依赖，装在它的 `node_modules/` 下，界面一半也由本宿主
-/// 组合进启动图（docs/rust-host/architecture.md 第 4 步）。应用自己的行（[`APP_ROWS`]）也在这里，排在最前面。
+/// 组合进启动图（docs/architecture.md 第 4 步）。应用自己的行（[`APP_ROWS`]）也在这里，排在最前面。
 pub struct Bundled {
     /// 包名。
     pub name: &'static str,
@@ -140,7 +140,7 @@ pub struct Bundled {
     /// 不能关的行：应用的两行、必达通道（更新、公告）与内置功能（自选、问题反馈、终端、对话来源）。「功能」页不列，宿主也拒绝关，
     /// 停用记录里有它们也不算。
     pub always_on: bool,
-    /// 受远程开关管控的行（docs/features/feature-availability.md）：服务端说不可用时整行停用，「功能」页不列。只给「FtAi 功能」里的
+    /// 受远程开关管控的行：服务端说不可用时整行停用，「功能」页不列。只给「FtAi 功能」里的
     /// 一方功能；新的一方功能标上之后，要先在服务端的配置里加上才会出现。
     pub gated: bool,
     /// 受管控行仅在已登录 FtAi 账号时可用：未登录（`subject == None`）时即便服务端公共配置下发了可用，也按不可用整行撤下。
@@ -149,7 +149,7 @@ pub struct Bundled {
     pub default_disabled: bool,
     /// 默认停用的行里，这一版才改成默认停用、这台机器上升级前已经在用的：第一次采纳默认值时不关（由插件按自己的数据判断）。
     pub kept_on: bool,
-    /// 常驻的一方功能（docs/features/feature-pages.md 的「功能开关」）：插件常驻，开关只停工作部分——宿主一半（有的话）与核心插件里
+    /// 常驻的一方功能：插件常驻，开关只停工作部分——宿主一半（有的话）与核心插件里
     /// 跟随开关的部分。关着时入口、功能页与设置照常，功能页由应用画关闭的样子。桌面端与只有命令行的宿主共用这份开关
     /// （[`feature_switches`]）。
     pub resident: bool,
@@ -258,7 +258,7 @@ pub fn bundled_ts_plugins_with_extensions(
     // 对话来源：只有界面一半，从应用已有的会话消息算出；删掉这一行，卡片里的「来源」与右栏列表一起消失
     rows.push(built_in("@ftai/plugin-sources", Value::Null));
     // 主动助理：后端是 TS 插件的宿主一半，给谁用由远程开关决定。常驻：关着时宿主一半不加载，不读来源、不调模型、不跑会话，
-    // 导航入口、功能页与设置页还在（docs/features/superagent.md）。出厂默认关
+    // 导航入口、功能页与设置页还在。出厂默认关
     rows.push(Bundled {
         gated: true,
         resident: true,
@@ -275,7 +275,7 @@ pub fn bundled_ts_plugins_with_extensions(
 const LATE_LEGACY_ROWS: &[&str] = &[];
 
 /// 停用的「功能」行绑的核心插件：组合时只记下配置、不启用，在「功能」页打开或远程恢复时再启用。按缓存远程停用的
-/// （docs/features/feature-availability.md）都算；用户关掉的只算非常驻的行，常驻行的核心插件照常启用、自己跟随开关
+/// 都算；用户关掉的只算非常驻的行，常驻行的核心插件照常启用、自己跟随开关
 /// （[`feature_switches`]）。必达通道的不算。
 pub fn disabled_core_plugins(paths: &Paths) -> anyhow::Result<Vec<&'static str>> {
     disabled_core_plugins_with_extensions(paths, &default_extensions())
@@ -498,7 +498,7 @@ pub fn register_plugins_with_extensions(
     Ok(())
 }
 
-/// 设置页「存储空间」的各类与位置（docs/features/storage-usage.md）。一个文件归到包含它的最深那一类：数据目录与 userData 整个登记成
+/// 设置页「存储空间」的各类与位置。一个文件归到包含它的最深那一类：数据目录与 userData 整个登记成
 /// 「其他」「应用缓存」，里面登记过的子目录各归各类。子目录名与拥有它的插件里的一致，改了那边要一起改这里。
 fn storage_usage(paths: &Paths, extensions: &HostExtensions) -> Value {
     let (data_home, ftai_home, install) = (&paths.data_home, &paths.ftai_home, &paths.install);
@@ -908,7 +908,7 @@ mod tests {
         assert_eq!((bundled, composed), (supported, supported));
     }
 
-    /// 上次拉到的远程可用性：受管控的行除了 `unavailable` 都可用（docs/features/feature-availability.md）。
+    /// 上次拉到的远程可用性：受管控的行除了 `unavailable` 都可用。
     fn cache_availability(paths: &Paths, unavailable: &[&str]) {
         let features: serde_json::Map<String, Value> = bundled_ts_plugins(paths)
             .unwrap()

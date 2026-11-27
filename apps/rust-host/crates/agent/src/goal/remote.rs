@@ -223,7 +223,7 @@ pub(super) fn register(
     remote.stream(ctx, "goals.changes", move |(): ()| {
         receiver_stream(g.watch()).map(|id| Ok::<_, RemoteError>(json!({ "sessionId": id })))
     })?;
-    // 对远程控制的控制端放开（docs/rust-host/remote-control.md「虚拟宿主协议连接」）
+    // 对远程控制的控制端放开
     remote.open_to_controllers(&[
         "goals.get",
         "goals.create",

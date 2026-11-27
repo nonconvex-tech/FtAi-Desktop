@@ -1,5 +1,5 @@
 /**
- * 远程设备的连接状态给界面的说法（docs/rust-host/remote-control.md「桌面控制端路由与边界」）。连接失败的每个错误码在 {@link DEVICE_ERRORS}
+ * 远程设备的连接状态给界面的说法。连接失败的每个错误码在 {@link DEVICE_ERRORS}
  * 里写一次：怎么说、要不要自动重连、给用户什么出路。服务层（services/rust/remote-devices.ts）按它决定重连，侧栏、配对框、
  * 会话里的状态条按它显示文案与按钮，各处不再自己判断。
  */

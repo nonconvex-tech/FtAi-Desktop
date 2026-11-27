@@ -14,7 +14,7 @@ import { logger } from '@/lib/logger'
 export type PluginTrustChange = 'saved' | 'invalid' | 'failed'
 
 /**
- * 「插件权限」在界面的投影（docs/rust-host/plugin-capabilities.md）：
+ * 「插件权限」在界面的投影（docs/plugins/capabilities.md）：
  * - 设置：进「功能与插件」页时读一次宿主的设置，每次修改用宿主答的设置换掉本地的，不在本地猜结果。一次只改一项：改的过程中
  *   按钮禁用，免得两次修改的答复先后颠倒。
  * - 授权请求（切到完全访问、FTShare 令牌）：应用启动后一直跟随（宿主据此知道有桌面端在等着，没人跟随时直接不放行），界面按到达

@@ -400,7 +400,7 @@ pub(crate) fn provide(ctx: &Context, engine: &Arc<Engine>) -> anyhow::Result<()>
             .chain(changes)
             .map(|()| Ok::<_, RemoteError>(json!({ "type": "changed" })))
     })?;
-    // 对远程控制的控制端放开：输入框里的斜杠命令（docs/rust-host/remote-control.md「虚拟宿主协议连接」）
+    // 对远程控制的控制端放开：输入框里的斜杠命令
     remote.open_to_controllers(&["commands.list", "commands.execute", "commands.watch"])?;
     ctx.provide(
         COMMANDS_API,

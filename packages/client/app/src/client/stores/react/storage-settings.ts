@@ -14,7 +14,7 @@ export interface StorageSettingsServices {
   market(): Promise<PluginMarket>;
 }
 
-/** 设置页「存储空间」：进入页面或点刷新时统计一次，不缓存、不定时刷新（docs/features/storage-usage.md）。 */
+/** 设置页「存储空间」：进入页面或点刷新时统计一次，不缓存、不定时刷新。 */
 export function createStorageSettings(services: StorageSettingsServices) {
   const store = createStore(() => ({
     loading: false,

@@ -194,7 +194,7 @@ function getSharedMarkdownEngine(): MarkdownEngine {
     );
   };
 
-  // 表格包进与代码块同款的卡片：顶栏右侧是复制、下载两个图标按钮，点击由 Markdown 组件委托处理（docs/features/chat-table-export.md）。
+  // 表格包进与代码块同款的卡片：顶栏右侧是复制、下载两个图标按钮，点击由 Markdown 组件委托处理。
   // 引用与批注按正文文本节点的偏移定位，卡片不能往正文里加文字：「表格」两字由样式从 data-table-label 画出，按钮只有图标，
   // 标签之间也不留换行，表格之后已有的引用与批注位置不变。
   const tableAction = (action: "copy" | "download", label: string, icons: string) => {

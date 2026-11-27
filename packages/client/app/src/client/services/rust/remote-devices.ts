@@ -1,5 +1,5 @@
 /**
- * 远程设备：这台桌面端当控制端连着的同账号被控端（docs/rust-host/remote-control.md「桌面控制端路由与边界」）。经本机宿主的
+ * 远程设备：这台桌面端当控制端连着的同账号被控端。经本机宿主的
  * `ftaiRemoteControl`（宿主侧 apps/rust-host/plugins/remote-control/src/controller.rs）连接，宿主协议的帧原样经它转发。
  *
  * - 用户加过的设备记在本机偏好（{@link DEVICES_KEY}），启动时自动连；断开后按退避重连（已配对的免确认）。哪些失败停下、
@@ -459,7 +459,7 @@ export const remoteDeviceService = {
   },
 
   /**
-   * 管理端的远程开关判这个账号能不能用远程控制（docs/features/feature-availability.md）。不能用时全部断开、不再列出，
+   * 管理端的远程开关判这个账号能不能用远程控制。不能用时全部断开、不再列出，
    * 订阅随之停掉、它们的会话与项目从侧栏消失；能用时连回加过的设备。
    */
   setAvailable(value: boolean): void {

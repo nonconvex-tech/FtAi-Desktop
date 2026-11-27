@@ -1,4 +1,4 @@
-# 「替我审批」（docs/rust-host/plugin-map.md「审批与执行」），照 0.12 的 `@ftai/plugin-guardian`：实现 Agent 核心的审查者接口，
+# 「替我审批」，照 0.12 的 `@ftai/plugin-guardian`：实现 Agent 核心的审查者接口，
 # 需要批准的操作交审查模型判断、结论即最终结论；审批模型由服务端下发，每次审查写审计，同一轮反复被拒时停下这一轮。
 [package]
 name = "ftai-plugin-guardian"

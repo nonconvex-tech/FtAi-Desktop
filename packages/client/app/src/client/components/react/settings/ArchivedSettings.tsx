@@ -293,7 +293,7 @@ export function ArchivedSettings() {
 }
 
 /**
- * 自动归档不活跃的对话（docs/features/sidebar-session-list.md「自动归档」）：关闭或 7、14、30、90 天，只记在本机。
+ * 自动归档不活跃的对话：关闭或 7、14、30、90 天，只记在本机。
  * 应用没给这项能力时不显示。
  */
 function AutoArchiveGroup() {

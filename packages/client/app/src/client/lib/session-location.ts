@@ -1,5 +1,5 @@
 /**
- * 会话或项目在不在远程设备上（docs/rust-host/remote-control.md「桌面控制端路由与边界」）。远程设备只放开了对话要用的方法，路径也是
+ * 会话或项目在不在远程设备上。远程设备只放开了对话要用的方法，路径也是
  * 那台设备上的：在远程上时，绑本机的功能一律不用本机的，各处只问这里，不自己判断。
  */
 export function onRemoteDevice(item: { device?: string } | null | undefined): boolean {

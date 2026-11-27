@@ -1,5 +1,5 @@
 /**
- * 连 Rust 宿主（docs/rust-host/，生命周期见 host-manager.ts）。宿主是每个数据目录一个的后台服务，主进程是它的客户端：拉起宿主
+ * 连 Rust 宿主（docs/architecture.md，生命周期见 host-manager.ts）。宿主是每个数据目录一个的后台服务，主进程是它的客户端：拉起宿主
  * 可执行文件，它要么自己当宿主，要么把本可执行文件起的、已在跑的宿主交给我们，要么告诉我们另一份安装的宿主占着这个数据
  * 目录（Rust 侧 `crates/host/src/daemon.rs`：有效的宿主不会被隐式替换）。宿主的环境、日志、Sentry 与钥匙串都由它自己办，
  * 主进程只做这些（Rust 侧 `crates/host/src/lifecycle.rs`）：

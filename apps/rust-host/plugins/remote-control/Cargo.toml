@@ -1,4 +1,4 @@
-# 远程控制（docs/rust-host/plugin-map.md「逐 token 推送与多机控制」），照 0.12 的 `@ftai/plugin-remote-control`：手机端（FtAi 小程序）经
+# 远程控制，照 0.12 的 `@ftai/plugin-remote-control`：手机端（FtAi 小程序）经
 # ft-ai-server 的长连接在这台电脑上新建或继续对话。0.12 没有组合它的界面一半，这里同样只有后端。
 [package]
 name = "ftai-plugin-remote-control"

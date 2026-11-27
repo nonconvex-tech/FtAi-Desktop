@@ -183,7 +183,7 @@ export type ChatApprovalRequest = {
   /** 审批的是浏览器的站点访问或上传（kind 为 browserPermission）：卡片显示的站点、网址、浏览器与文件。 */
   browserPermission?: BrowserPermissionCard
   /**
-   * 想代答、但没有「代答审批」授权的插件（包名，docs/rust-host/plugin-capabilities.md）：卡上写明它建议批准，并可以授权它以后
+   * 想代答、但没有「代答审批」授权的插件（包名，docs/plugins/capabilities.md）：卡上写明它建议批准，并可以授权它以后
    * 代答。只在本机的审批上：远程设备上的插件授权是那台设备上的事。
    */
   suggestedBy?: string

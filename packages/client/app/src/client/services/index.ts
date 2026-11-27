@@ -20,7 +20,7 @@ import type { SubAgentService } from "./sub-agent.service";
 
 export { persistenceServiceElectron as persistenceService } from "./impl/persistence.service.electron";
 
-/** 会话与对话组（会话、项目、对话、Goal、子 agent、模型目录、账号）都接 Rust 宿主（docs/rust-host/ 线 D 的对话组切换）。 */
+/** 会话与对话组（会话、项目、对话、Goal、子 agent、模型目录、账号）都接 Rust 宿主（docs/architecture.md 线 D 的对话组切换）。 */
 export const chatService: ChatService = chatServiceRust;
 export const goalService: GoalService = goalServiceRust;
 export const sessionService: SessionService = sessionServiceRust;

@@ -26,7 +26,7 @@ export interface AutoArchivePreferences {
 }
 
 /**
- * 自动归档不活跃的对话（docs/features/sidebar-session-list.md「自动归档」）。界面执行，归档沿用 session-operations 的无人值守归档
+ * 自动归档不活跃的对话。界面执行，归档沿用 session-operations 的无人值守归档
  * （不出提示、立即清理工作树、绑着未结束任务的不归档）。
  *
  * - 不活跃按最近发送时间（`updatedAt`）算。

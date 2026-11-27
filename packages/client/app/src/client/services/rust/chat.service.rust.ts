@@ -1,5 +1,5 @@
 /**
- * 对话服务的 Rust 宿主实现（docs/rust-host/ R0）。宿主推送的会话事件就是会话文件里的 v4 记录（session-events.ts），
+ * 对话服务的 Rust 宿主实现（docs/architecture.md R0）。宿主推送的会话事件就是会话文件里的 v4 记录（session-events.ts），
  * 由同目录的纯函数与 RunTranslator 翻译（chat-events.ts、chat-history.ts），stores 与组件不感知后端。
  *
  * 侧聊的记录在 sessions 插件里（side-chats.rust.ts），历史只还原侧聊自己的轮次；审批卡片上的「始终允许」前缀、MCP 工具的

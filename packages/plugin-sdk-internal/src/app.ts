@@ -70,7 +70,7 @@ export declare const useEnsureHostSession: () => (sessionId: string) => Promise<
 
 export declare const InternalUserMark: ComponentType
 
-/** 这个功能的页标题旁该不该放 {@link InternalUserMark}：远程开关的受众只有内部用户，且当前是内部用户（docs/features/feature-availability.md）。 */
+/** 这个功能的页标题旁该不该放 {@link InternalUserMark}：远程开关的受众只有内部用户，且当前是内部用户。 */
 export declare const useInternalFeatureMark: (featureId: string) => boolean
 
 /** 打开这个功能在「功能与插件」里的详情页（启用开关在那里），用于「不需要时可在设置里关闭」这类提示的入口。 */

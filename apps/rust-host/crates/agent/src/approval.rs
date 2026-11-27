@@ -50,7 +50,7 @@ pub struct ApprovalRequest {
     /// 插件已经在 `tools/pre-execute` 里用 `allow` 代答：不经 `approval/request` 与卡片，记为这个插件作答。审批策略 never
     /// 照样拒绝（「替我审批」的会话不走到这里，交审查者）。
     pub approved_by: Option<String>,
-    /// 想代答、但没有「代答审批」授权的插件（docs/rust-host/plugin-capabilities.md）：照常弹卡，卡上写明它建议批准。经
+    /// 想代答、但没有「代答审批」授权的插件（docs/plugins/capabilities.md）：照常弹卡，卡上写明它建议批准。经
     /// `tools/pre-execute` 的在这里；经 `approval/request` 的由插件宿主记在 [`crate::interactions::Interactions::suggest`]。
     pub suggested_by: Option<String>,
 }

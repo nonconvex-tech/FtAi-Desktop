@@ -1,4 +1,4 @@
-//! npm 下载源（docs/features/ts-plugin-market.md 的「下载源」、docs/features/data-source-market.md）：TS 插件与数据源共用设置
+//! npm 下载源：TS 插件与数据源共用设置
 //! 「网络」里的同一项，由 TS 插件宿主记在插件目录并提供。只给核心插件用，不进 TS 插件的服务表。
 
 use ftai_framework::ServiceKey;

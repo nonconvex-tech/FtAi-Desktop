@@ -56,7 +56,7 @@ export function ApprovalCard({
       (choice) => choice.decision === 'accept' && choice.recommended,
     ) ??
     choices.find((choice) => choice.decision === 'accept')
-  // 想代答、但没有授权的插件：多一个「批准，以后让它代答」，批准这一次并授权（docs/rust-host/plugin-capabilities.md）
+  // 想代答、但没有授权的插件：多一个「批准，以后让它代答」，批准这一次并授权（docs/plugins/capabilities.md）
   const suggested = request.suggestedBy
   const pluginAnswer: ApprovalChoice | undefined =
     suggested && pluginTrust && primary && status.location === null

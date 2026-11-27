@@ -46,7 +46,7 @@ pub enum InteractionItem {
         #[serde(skip_serializing_if = "Option::is_none")]
         display_reason: Option<serde_json::Value>,
         /// 想代答、但没有「代答审批」授权的插件（包名）：卡上写明它建议批准，桌面端可以在卡上给它授权
-        /// （docs/rust-host/plugin-capabilities.md）。
+        /// （docs/plugins/capabilities.md）。
         #[serde(skip_serializing_if = "Option::is_none")]
         suggested_by: Option<String>,
     },

@@ -1,4 +1,4 @@
-//! 存储用量（remote 命名空间 `storageUsage`）：设置页「存储空间」各类数据在本机占了多少（docs/features/storage-usage.md）。
+//! 存储用量（remote 命名空间 `storageUsage`）：设置页「存储空间」各类数据在本机占了多少。
 //!
 //! 每一类是哪些目录由组合给出（宿主的 `storage_usage`），本插件不认识任何具体目录，只按 [`measure`] 统计。只读，不删任何东西。
 //!

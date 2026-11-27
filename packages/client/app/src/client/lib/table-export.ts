@@ -1,5 +1,5 @@
 /**
- * Markdown 表格的复制与导出（需求与约束见 docs/features/chat-table-export.md）。
+ * Markdown 表格的复制与导出。
  *
  * 从渲染后的 `<table>` 读出看得到的文字：提及、公式、图片占位在渲染时都已变成可见文字，不必在 AST 上重做一遍。
  * 这里只把表格换成 CSV、Markdown、HTML 与 Excel 的内容；另存为、落盘与剪贴板由服务层负责。

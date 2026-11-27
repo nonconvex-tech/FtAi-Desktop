@@ -99,7 +99,7 @@ pub struct Config {
     pub ftshare_resource: Option<String>,
 }
 
-/// FTShare 令牌的默认受众：REST 网关与 MCP 共用（docs/rust-host/plugin-capabilities.md）。要与 user-service 里 `ftai-desktop` 可换的受众
+/// FTShare 令牌的默认受众：REST 网关与 MCP 共用（docs/plugins/capabilities.md）。要与 user-service 里 `ftai-desktop` 可换的受众
 /// 逐字一致，改值时两边一起改。
 pub const FTSHARE_RESOURCE: &str = "https://gw.ft.tech/ftshare/mcp";
 
@@ -536,7 +536,7 @@ impl FtaiAccount {
         self.ftai_api.request(path, token.as_deref(), init).await
     }
 
-    /// 当前用户的 FTShare 短期令牌（docs/rust-host/plugin-capabilities.md），给插件宿主的 `ftshare.accessToken`；授权由插件宿主核对，
+    /// 当前用户的 FTShare 短期令牌（docs/plugins/capabilities.md），给插件宿主的 `ftshare.accessToken`；授权由插件宿主核对，
     /// 这里只管换与缓存。用登录令牌向账号服务做令牌交换：换来的令牌带 FTShare 的受众，账号服务与 FTAI 服务端都不当登录态
     /// 接受，登录令牌不出这个插件。同一枚登录令牌的缓存用到一半有效期就重换，插件拿到的令牌总还有至少一半的有效期；
     /// 未登录、登录令牌被拒时报 `ftai-account/signed-out`。
@@ -1543,7 +1543,7 @@ fn register_remote(ctx: &Context, account: &Arc<FtaiAccount>) -> anyhow::Result<
             Ok::<_, RemoteError>(Value::Null)
         }
     );
-    // 账号的方法都不对远程控制的控制端放开，只有模型目录的刷新（docs/rust-host/remote-control.md「虚拟宿主协议连接」）
+    // 账号的方法都不对远程控制的控制端放开，只有模型目录的刷新
     remote.open_to_controllers(&["models.refresh"])?;
     Ok(())
 }

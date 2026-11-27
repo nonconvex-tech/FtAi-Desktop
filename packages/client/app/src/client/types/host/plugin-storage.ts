@@ -19,7 +19,7 @@ name: string, owner: PluginStorageOwner,
  */
 title?: { [key in string]: string }, 
 /**
- * 缓存目录里文件的逻辑大小之和（字节），统计规则同设置页「存储空间」（docs/features/storage-usage.md）。
+ * 缓存目录里文件的逻辑大小之和（字节），统计规则同设置页「存储空间」。
  */
 cacheBytes: number, 
 /**

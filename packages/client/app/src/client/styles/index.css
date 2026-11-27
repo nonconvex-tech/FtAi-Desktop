@@ -1466,7 +1466,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   box-shadow: var(--popover-shadow);
 }
 
-/* 新功能引导卡片（docs/specs/ui/auth-and-misc.md「新功能引导」）：主色底、白字，要从界面里跳出来，所以不用 popover 的中性底。 */
+/* 新功能引导卡片：主色底、白字，要从界面里跳出来，所以不用 popover 的中性底。 */
 .feature-tip-card {
   background: var(--primary);
   color: var(--primary-foreground);
@@ -2584,7 +2584,7 @@ body.bottom-dock-resizing .bottom-dock {
 /* ============================================================
    Transcript 活动记录
    行首一个种类图标，以文本层级、缩进轨道和状态色建立清晰的信息密度；
-   连续步骤折成一组（docs/features/chat-activity-groups.md）。
+   连续步骤折成一组。
    ============================================================ */
 /* 轨迹行宿主：首列放 fit-content 的文字/按钮行（超长省略），末列贴右放图片缩略图条，展开区跨满整行；
    按钮仍是容器的直接子节点，不额外套壳。 */

@@ -1,4 +1,4 @@
-/** 只有界面一半：来源从应用已有的会话消息算出，不写会话、不发请求。见 docs/features/chat-sources.md。 */
+/** 只有界面一半：来源从应用已有的会话消息算出，不写会话、不发请求。 */
 import type { Context } from 'cordis'
 import type {} from '@ftai/plugin-sdk/features'
 import { IconBooks } from '@tabler/icons-react'

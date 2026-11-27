@@ -2118,7 +2118,7 @@ const SessionRow = memo(function SessionRow({
   const task = useStore(shell.sidebar.store, (state) =>
     state.tasks.some((task) => task.sessionId === id && task.status === 'active')
   )
-  // 有控制端（手机或另一台电脑）正开着这个会话：取驱动它的功能名作提示（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）。判定同审批路由的 sessionDriver，
+  // 有控制端（手机或另一台电脑）正开着这个会话：取驱动它的功能名作提示。判定同审批路由的 sessionDriver，
   // 驱动的会话变了由功能显式 invalidate，注册表随之通知
   const driver = useStore(shell.features.registry.store, (state) =>
     state.registrations.find(({ feature }) => feature.sessionDriver?.drives(id))?.feature.name() ?? null

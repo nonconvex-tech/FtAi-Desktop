@@ -295,7 +295,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       .sort((a, b) => Number(!!sessions.get(b)!.pinned) - Number(!!sessions.get(a)!.pinned) || sessions.get(b)!.updatedAt - sessions.get(a)!.updatedAt)
   }
   /**
-   * 已读、未读交给宿主（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」），界面先按预期改好，失败时退回宿主的值。
+   * 已读、未读交给宿主，界面先按预期改好，失败时退回宿主的值。
    * 只在确实未读时才标已读，打开会话不会每次都写宿主的登记。宿主不记已读的会话（readState 为空）不处理。
    */
   function markRead(id: string) {

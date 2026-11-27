@@ -1,5 +1,5 @@
 /**
- * `ftai-migrate-plugin`：把 0.12 写法（0.12 契约）的插件改成 SDK 2.0 的写法（docs/rust-host/porting-guide.md）。
+ * `ftai-migrate-plugin`：把 0.12 写法（0.12 契约）的插件改成 SDK 2.0 的写法（docs/plugins/porting.md）。
  * 按对照表（`@ftai/plugin-host-api/porting`）只做确定的改写，其余留 TODO，不静默改写：
  *
  * - 插件后端：`@deepseek-ai/cordis` 换成 `cordis`；对照表里有 SDK 对应的 0.12 导出移到 `@ftai/plugin-sdk/host`，名字不同的连引用
@@ -932,7 +932,7 @@ function clientForFtai(manifest: Manifest): boolean {
 }
 
 /**
- * 认得出的用到要声明的能力的写法（docs/rust-host/plugin-capabilities.md）：迁过来的插件契约写当前 SDK 的版本，2.3.0 起要在
+ * 认得出的用到要声明的能力的写法（docs/plugins/capabilities.md）：迁过来的插件契约写当前 SDK 的版本，2.3.0 起要在
  * `ftai.capabilities` 里声明。按源码列一份草稿，作者核对；动态取属性、依赖包里的代码认不出，要手补，调用时宿主会报
  * `plugin/capability-not-declared`。宁可多列：多列的只是在详情页多显示一项，危险的照样要用户授权。
  */

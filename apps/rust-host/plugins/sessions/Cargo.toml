@@ -1,4 +1,4 @@
-# 会话与对话的补充（docs/rust-host/plugin-map.md「会话与运行环境」），照 0.12 的 `@ftai/plugin-sessions`：
+# 会话与对话的补充，照 0.12 的 `@ftai/plugin-sessions`：
 # 模型的 `send_file` 与 `chat_create`、界面切换会话的工作目录与暂存附件、侧聊。
 [package]
 name = "ftai-plugin-sessions"

@@ -1,4 +1,4 @@
-//! 服务 `ftshare`：插件取当前用户的 FTShare 短期访问令牌（docs/rust-host/plugin-capabilities.md）。
+//! 服务 `ftshare`：插件取当前用户的 FTShare 短期访问令牌（docs/plugins/capabilities.md）。
 //!
 //! 声明（`ftshare.token`）由插件进程桥在分派前核对（`Capability::for_method`），这里只管危险能力的授权与取令牌：
 //! - 一方插件、外部应用（`ftai app`）里命令行装的插件不要授权，同另外两项危险能力；经 `agent.ctx` 的调用不归属插件，没有可以

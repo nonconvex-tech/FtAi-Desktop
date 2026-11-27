@@ -1,4 +1,4 @@
-# Agent 浏览器（docs/rust-host/plugin-map.md「模型工具、数据与可视化」）：照 0.12 的 `@ftai/plugin-browser`。browser_* 工具注册在宿主，
+# Agent 浏览器：照 0.12 的 `@ftai/plugin-browser`。browser_* 工具注册在宿主，
 # 执行经 serve 流交给界面（内置浏览器与 Chrome 都在渲染进程与主进程里），站点与上传权限在这里判定。
 [package]
 name = "ftai-plugin-browser"

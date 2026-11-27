@@ -1,4 +1,4 @@
-//! 数据源市场（docs/features/data-source-market.md 的「市场与下载规则」）：宿主协议的 `ftaiDataSources.market`。
+//! 数据源市场：宿主协议的 `ftaiDataSources.market`。
 //!
 //! - 目录由服务端按账号、版本与平台算好（`/api/v1/desktop/data-source-market`），经账号插件以登录身份取，令牌不出账号插件；
 //!   结果在内存里缓存 [`CACHE_TTL`]，换了登录主体或界面要求刷新时重取。

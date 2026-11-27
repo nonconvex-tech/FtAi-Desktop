@@ -1,5 +1,5 @@
 /**
- * 插件前端经 `ctx.remote` 调用插件后端（docs/rust-host/plugin-contract.md「前后端通信」）。只有类型，插件以 `import type` 引用，
+ * 插件前端经 `ctx.remote` 调用插件后端（docs/plugins/index.md「前后端通信」）。只有类型，插件以 `import type` 引用，
  * 实现由应用提供（client-app 的 `services/rust/plugin-remote.rust.ts`）。
  *
  * - 命名空间：插件后端的 remote 服务挂成 `remote.<命名空间>` 服务，经 `ctx.remote.<命名空间>` 调用（插件顶层的 `inject` 写

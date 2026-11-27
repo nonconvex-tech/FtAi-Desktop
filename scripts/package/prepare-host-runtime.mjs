@@ -3,7 +3,7 @@
  * 生成打包用的宿主运行时目录 dist-host-runtime/，由 electron-builder 的 afterPack（scripts/package/after-pack.cjs）
  * 原样复制到应用的 Resources/host-runtime。前置：各包已构建（pnpm build）。
  *
- * - plugin-runtime/：Rust 宿主（docs/rust-host/）的 TS 插件进程运行时 @ftai/plugin-runtime，连同随应用分发的一方插件、应用与唯一 React 共享运行时
+ * - plugin-runtime/：Rust 宿主（docs/architecture.md）的 TS 插件进程运行时 @ftai/plugin-runtime，连同随应用分发的一方插件、应用与唯一 React 共享运行时
  *   （@ftai/client-react、@ftai/client-app），以及宿主安装插件用的 pnpm 与 node 垫片。用 pnpm deploy 部署：版本全部取自仓库根目录的
  *   pnpm-lock.yaml，安装可复现，不另维护锁文件。workspace 包以副本注入（inject-workspace-packages），hoisted 布局让目录里除 .bin
  *   外没有符号链接，Windows 安装包也能原样带上。两项配置只在命令行上给，不改变 workspace 平时的开发布局。

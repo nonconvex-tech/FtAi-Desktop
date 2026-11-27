@@ -1,4 +1,4 @@
-# Skill `ftaiSkills`（docs/rust-host/plugin-map.md「Agent 能力」），照 0.12 的 `@ftai/plugin-skills`，连同 0.12 的
+# Skill `ftaiSkills`，照 0.12 的 `@ftai/plugin-skills`，连同 0.12 的
 # Skill 注册表（`skill`）与 `skill` 工具、Skill 目录注入、`/<name>` 调用（`tool-skill`）。
 [package]
 name = "ftai-plugin-skills"

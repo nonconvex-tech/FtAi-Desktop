@@ -3,7 +3,7 @@
 //!
 //! - `credentials-keyring`（[`keyring`]）：打包版。值在系统钥匙串里，条目地址照 0.12 的 TS 插件，新旧版本读写同一条目。
 //!   钥匙串条目只信任创建它的应用，所以 Rust 宿主不直接读写，经代办读写（服务 [`HOST_KEYRING`]，由宿主可执行文件
-//!   以应用主程序运行的钥匙串小助手实现，docs/rust-host/architecture.md「进程模型」）。
+//!   以应用主程序运行的钥匙串小助手实现，docs/architecture.md「进程模型」）。
 //! - `credentials-file`（[`file`]）：开发版与走查（`FTAI_DEV_FILE_CREDENTIALS=1`）。值在 `$FTAI_HOST_HOME/.credentials.yaml`，
 //!   格式与 0.12 的 credentials-local 相同，写入与 0.12 宿主经同一把文件锁互斥。
 //!

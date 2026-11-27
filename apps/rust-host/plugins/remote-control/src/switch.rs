@@ -1,4 +1,4 @@
-//! 远程控制的开关与配对方式（docs/rust-host/remote-control.md「开关、配对与添加码」）。
+//! 远程控制的开关与配对方式。
 //!
 //! - 开关就是「功能与插件」里这一行的开关「允许远程控制这台电脑」，由宿主记着（`ftai_ext::switch`，按组合名 [`crate::NAME`]），
 //!   插件常驻、跟随它连接或断开（[`crate::service`]）。「功能与插件」页、命令行的 `ftai remote-control on | off` 与插件自己的

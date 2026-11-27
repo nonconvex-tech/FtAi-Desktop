@@ -1,4 +1,4 @@
-# 联网搜索（docs/rust-host/plugin-map.md「模型工具、数据与可视化」）：模型的 web_search，照 0.12 的 `tool-web`（工具与排版）与
+# 联网搜索：模型的 web_search，照 0.12 的 `tool-web`（工具与排版）与
 # @ftai/plugin-web-search（经账号插件的 FTAI 联网搜索、会话开关）；已登录 FtAi 账号的会话都看得到，与模型路由无关。
 [package]
 name = "ftai-plugin-web-search"

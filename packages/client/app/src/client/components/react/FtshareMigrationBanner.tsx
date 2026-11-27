@@ -32,7 +32,7 @@ function formatDisabledItems(
 /**
  * FTShare 内置数据源一次性迁移提示横幅：
  * 仅在自动停用了冲突的 Skill / MCP / 能力包时以轻量信息条展示，直到用户显式关闭。
- * 几何与关闭交互遵守 docs/specs/ui/auth-and-misc.md「主内容区横幅」。
+ * 几何与关闭交互遵守 项目规格文档「主内容区横幅」。
  */
 export function FtshareMigrationBanner() {
   return useApplication().ftshareMigration ? <Banner /> : null;

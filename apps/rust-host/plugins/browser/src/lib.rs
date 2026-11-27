@@ -6,7 +6,7 @@
 //!   （`namespace`、`namespaceWithChrome`）放宽了 0.12 动态工具的 1024 字符上限，统一承载完整用法、换路规则与
 //!   延迟工具索引；给模型的结果在这里整理（result.rs）。工具定义与提示词在 `browser.json`（改自 0.12 的
 //!   `browserTools(chromeEnabled, …)` 与 `BROWSER_PROMPTS`，0.12 的 TS 实现已删，改动直接改这份文件）。什么时候用浏览器
-//!   照联网工具的分工（`docs/rust-host/web-tools.md`），与 web_fetch、web_search 的说明一致：先按页面类型选工具
+//!   照联网工具的分工，与 web_fetch、web_search 的说明一致：先按页面类型选工具
 //!   （网页应用、要登录的站点、用户要看的页面直接用浏览器），从 `browser_open` 开始，只有用户提到正在看的页面或之前开过
 //!   这个站点时才先查标签。管所有浏览器动作的确认策略（`confirmationPolicy`）是紧随其后的另一段 `tool:browser-confirmation`。
 //!   防重复开标签交给机制：界面的 `browser_open` 遇到本对话已开着同一地址的内置标签就复用它。

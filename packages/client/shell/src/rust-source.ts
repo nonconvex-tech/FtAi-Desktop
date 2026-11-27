@@ -1,6 +1,6 @@
 /**
  * 启动图的来源：Rust 宿主组合的界面插件——应用的两行、随应用分发的一方插件与插件目录里的第三方插件，
- * 界面一半随插件的开关与装卸进出（docs/rust-host/architecture.md 第 4 步，宿主侧见 apps/rust-host/crates/plugin-host/src/client.rs）。
+ * 界面一半随插件的开关与装卸进出（docs/architecture.md 第 4 步，宿主侧见 apps/rust-host/crates/plugin-host/src/client.rs）。
  * 经页面来源上的 `client/events` 取，主进程带上令牌转发给 Rust 宿主：连上即推当前的整图，之后每次变化都推整图，
  * 换代就是 revision 变了的整图，没有单独的重建帧。
  */

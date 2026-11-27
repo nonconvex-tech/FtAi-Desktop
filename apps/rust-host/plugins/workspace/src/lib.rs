@@ -249,7 +249,7 @@ pub fn plugin() -> PluginSpec {
                 Ok::<Value, RemoteError>(json!({ "pinnedSessionIds": pinned }))
             }
         );
-        // 已读状态（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）：桌面端与手机打开会话时标已读，各端的未读因此一致
+        // 已读状态：桌面端与手机打开会话时标已读，各端的未读因此一致
         method!(
             remote,
             ctx,
@@ -270,7 +270,7 @@ pub fn plugin() -> PluginSpec {
                 Ok::<Value, RemoteError>(json!({ "readState": read }))
             }
         );
-        // 对远程控制的控制端放开项目与会话列表（docs/rust-host/remote-control.md「虚拟宿主协议连接」）。删除只撤销登记，目录与会话日志都不动
+        // 对远程控制的控制端放开项目与会话列表。删除只撤销登记，目录与会话日志都不动
         remote.open_to_controllers(&[
             "workspace.watch",
             "workspace.create",

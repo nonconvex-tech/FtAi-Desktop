@@ -1,4 +1,4 @@
-//! 插件契约的核对（docs/rust-host/plugin-contract.md「版本与兼容」，契约版本就是插件 SDK 的版本）。
+//! 插件契约的核对（docs/plugins/index.md「版本与兼容」，契约版本就是插件 SDK 的版本）。
 //! 与 0.12 的 `@ftai/plugin-contract` 同一套规则，只把「为 FtAi 开发的插件」的标记从 `dsh.bundle` 换成 SDK 2.0 的
 //! `ftai.host`（后端入口）或 `ftai.client`（界面一半）：插件可以只有其中一半。
 //!

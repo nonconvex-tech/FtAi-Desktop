@@ -1,5 +1,5 @@
 /**
- * 侧边栏手动排序的纯逻辑（docs/features/sidebar-session-list.md）：
+ * 侧边栏手动排序的纯逻辑：
  * - 置顶区支持置顶对话与置顶项目混排，持久化键统一带 `session:` / `project:` 前缀；
  * - 项目区支持同设备内项目拖拽排序，并在默认前 5 个截断分页时精确换算宿主 `workspace.insertBefore` 锚点。
  */

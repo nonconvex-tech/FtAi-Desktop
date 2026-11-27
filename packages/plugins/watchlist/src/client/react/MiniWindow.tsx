@@ -365,7 +365,7 @@ function MiniQuotes({
         {announcement}
       </span>
       <div className="window-drag-region flex h-8 shrink-0 items-center gap-0.5 border-b border-border/60 pl-2 pr-1">
-        {/* 标签平铺、不加外框：选中的前景色加粗，其余次级色（见 docs/specs/ui/watchlist.md「小窗盯盘的图表」） */}
+        {/* 标签平铺、不加外框：选中的前景色加粗，其余次级色 */}
         <div
           role="tablist"
           aria-label={t("miniWindow.tabs")}
@@ -538,7 +538,7 @@ function MiniQuotes({
 /**
  * 底部的大盘指数条，只在「我的自选」标签下挂载（切走时不再登记这几只的行情）。
  * 3 只指数由用户选（runtime 的 miniIndices，存偏好）：单击一格在上方展开 {@link IndexPicker} 换掉这一格。
- * 格子不进 Tab 循环（见 docs/specs/ui/watchlist.md「小窗盯盘的图表」），只用鼠标打开；面板里的键盘自己处理。
+ * 格子不进 Tab 循环，只用鼠标打开；面板里的键盘自己处理。
  */
 function IndexBar() {
   const messages = useMessages(),

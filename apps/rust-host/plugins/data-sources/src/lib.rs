@@ -3,7 +3,7 @@
 //!
 //! - **包**（packages.rs）：`$FTAI_HOME/data-sources/<id>/`，与旧版共用；列出、目录、从市场安装与卸载。
 //! - **市场**（market.rs）：服务端的目录经账号插件以登录身份取，宿主算出每个源的状态；安装从 npm 下载源取那个版本
-//!   （docs/features/data-source-market.md）。
+//!   。
 //! - **设置**（settings.rs）：设置页的源与一级分类开关，以及预装过的源，存 `FTAI_HOST_HOME/data-sources.json`。
 //! - **预装与自动更新**（preinstall.rs）：启动时与之后定时按市场目录预装、更新标了预装的源；本机的源一有变化就经
 //!   `ftaiDataSources.watch` 通知界面。
@@ -67,7 +67,7 @@ const PACKAGES_DIR: &str = "data-sources";
 /// 提示词段（MCP_SERVERS 之后 30）。
 const SECTION: &str = "tool:data-sources";
 const SECTION_ORDER: i32 = 3100 + 30;
-/// 预装与自动更新的检查间隔，以及取不到目录时的重试间隔（产品约束，docs/features/data-source-market.md）。
+/// 预装与自动更新的检查间隔，以及取不到目录时的重试间隔（产品约束，项目规格文档）。
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(10 * 60);
 

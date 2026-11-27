@@ -1,7 +1,7 @@
 /**
- * 「插件权限」（docs/rust-host/plugin-capabilities.md）：用户按插件给的危险能力（切到完全访问、代答审批、FTShare 令牌），插件网页
+ * 「插件权限」（docs/plugins/capabilities.md）：用户按插件给的危险能力（切到完全访问、代答审批、FTShare 令牌），插件网页
  * 接口收的可信 Host（默认只收本机），以及等用户答的授权请求。设置存在宿主，改了当场生效（宿主侧见 crates/plugin-host 的
- * trust.rs）。FTShare 令牌的授权按插件 × FtAi 用户记，授权带 `user`（docs/rust-host/plugin-capabilities.md）。
+ * trust.rs）。FTShare 令牌的授权按插件 × FtAi 用户记，授权带 `user`（docs/plugins/capabilities.md）。
  */
 import type { Capability, GrantAnswer, GrantRequest, PluginGrant, PluginTrust } from "@/types/host/plugin-trust";
 

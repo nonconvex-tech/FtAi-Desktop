@@ -254,7 +254,7 @@ it('外部应用声明不列出的会话不进侧栏与搜索、不作启动时�
   app.dispose()
 })
 
-// 已读状态归宿主（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）
+// 已读状态归宿主
 const ended = (at: number, reason = 'completed', readAt = 0, markedUnread = false) => ({ readState: { lastTurnEnd: { at, reason }, readAt, markedUnread } })
 
 it('打开未读会话交给宿主标已读；读过的、宿主不记已读的不再写宿主', async () => {

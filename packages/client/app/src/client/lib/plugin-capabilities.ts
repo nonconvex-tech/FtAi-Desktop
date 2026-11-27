@@ -1,5 +1,5 @@
 /**
- * 插件声明的能力（package.json 的 `ftai.capabilities`，docs/rust-host/plugin-capabilities.md）在界面的读法。名字与宿主的
+ * 插件声明的能力（package.json 的 `ftai.capabilities`，docs/plugins/capabilities.md）在界面的读法。名字与宿主的
  * `ftai_ext::Capability` 一一对应；这里只决定显示，放行由宿主核对。
  */
 

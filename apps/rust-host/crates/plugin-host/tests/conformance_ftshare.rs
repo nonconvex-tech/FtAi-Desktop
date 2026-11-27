@@ -1,4 +1,4 @@
-//! `ctx.ftshare.accessToken()` 跨进程（docs/rust-host/plugin-capabilities.md）：真起插件进程，内联的第三方插件只经公开 SDK；账号插件连
+//! `ctx.ftshare.accessToken()` 跨进程（docs/plugins/capabilities.md）：真起插件进程，内联的第三方插件只经公开 SDK；账号插件连
 //! 一个假的账号服务，测试扮演桌面端答授权请求。核对授权的三种答复、按插件 × 用户记下的授权、令牌的缓存，以及没登录、没有桌面端
 //! 在等时的结论。
 //!

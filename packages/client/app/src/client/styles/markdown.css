@@ -270,7 +270,7 @@
 .markdown-view :where(tr:nth-child(even) td) {
   background: color-mix(in oklab, var(--muted) 20%, transparent);
 }
-/* 表格卡片（docs/features/chat-table-export.md）：外壳与顶栏同代码块卡片。表格在卡片里横向滚动，外框交给卡片，单元格只留内部分隔线。 */
+/* 表格卡片：外壳与顶栏同代码块卡片。表格在卡片里横向滚动，外框交给卡片，单元格只留内部分隔线。 */
 .markdown-view :where(.table-block-card) {
   margin: 0.75rem 0;
   border-radius: 0.5rem;

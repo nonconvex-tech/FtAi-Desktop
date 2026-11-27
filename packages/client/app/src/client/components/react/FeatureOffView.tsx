@@ -13,7 +13,7 @@ import { Button } from "./ui/Button";
 import { FeatureBadge, FeaturePage } from "./ui/FeaturePage";
 
 /**
- * 一方功能关着时的功能页（docs/features/feature-pages.md 的「功能开关」）。插件常驻，「更多」里的入口还在，页面由应用照包里的显示信息画：
+ * 一方功能关着时的功能页。插件常驻，「更多」里的入口还在，页面由应用照包里的显示信息画：
  * 这是什么、开启后会怎样、一个「开启」。开启后同一个入口换成插件自己的页面，原地看到导入进度或要处理的事，所以插件的页面只画
  * 开着的样子。设置关着也能改，页头照常给「设置」。主列组件不接收 props，当前是哪个功能从 store 读。
  */

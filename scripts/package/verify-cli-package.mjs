@@ -259,7 +259,7 @@ function smokeEnvironment(smokeHome) {
 
 /**
  * 在全新的数据目录上走一遍：版本 → 查状态（只查不拉起）→ 用只读命令拉起后台服务 → 再查状态 → 停掉。
- * `ftai status` 不拉起后台服务，没在跑时以 1 退出（docs/rust-host/cli.md），所以要靠别的命令拉起；
+ * `ftai status` 不拉起后台服务，没在跑时以 1 退出，所以要靠别的命令拉起；
  * `remote-control devices` 在没有终端时只读出已配对的设备，不改任何状态。
  */
 function runSmoke(ftaiBin, env, expectedVersion) {

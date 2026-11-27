@@ -67,7 +67,7 @@ export interface ComposerServices {
     list: typeof listDataSources
     enablement: typeof getDataSourceEnablement
     catalog: typeof getDataSourceCatalog
-    /** 本机的源有变化（含宿主后台的预装与自动更新）时重读，见 docs/features/data-source-market.md。 */
+    /** 本机的源有变化（含宿主后台的预装与自动更新）时重读。 */
     onChanged: typeof onDataSourcesChanged
   }
   provider: Pick<ProviderService, 'refreshManagedModels'>

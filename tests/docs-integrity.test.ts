@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 /**
  * 文档体系完整性门禁：
- * 1. `docs/README.md` 与 `docs/rust-host/README.md` 必须 100% 覆盖活跃文档，防止孤儿文档；
+ * 1. `docs/README.md` 必须 100% 覆盖 `docs/` 下全部公开文档，防止孤儿文档；
  * 2. `docs/` 下所有相对链接与 `#anchor` 必须指向真实存在的文件与标题；
  * 3. 全仓源码、测试、配置与文档中引用的本仓 `docs/*.md` 路径必须真实存在，阻断未入库本地草稿变成幽灵依赖。
  */
@@ -36,26 +36,48 @@ function stripFencedCodeBlocks(markdown: string): string {
   return markdown.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, "");
 }
 
-/** GitHub 风格 Markdown 标题锚点（支持中英文与标点折叠，重名标题追加 `-1`, `-2`）。 */
+/** 提取 Markdown 标题锚点（同时兼容 GitHub 与 VitePress 规则：支持显式 `{#id}`、点号转连字符、数字开头补 `_` 等）。 */
 function extractAnchors(markdown: string): Set<string> {
   const cleaned = stripFencedCodeBlocks(markdown);
   const anchors = new Set<string>();
   const counts = new Map<string, number>();
+  const addSlug = (slug: string) => {
+    if (!slug) return;
+    const seen = counts.get(slug) ?? 0;
+    counts.set(slug, seen + 1);
+    anchors.add(seen === 0 ? slug : `${slug}-${seen}`);
+  };
   for (const line of cleaned.split(/\r?\n/)) {
     const match = /^#{1,6}\s+(.+?)\s*#*$/.exec(line);
     if (!match) continue;
-    const raw = match[1]!
+    let heading = match[1]!;
+    // VitePress 显式自定义锚点 `{#custom-id}`
+    const explicit = /\s*\{#([^}\s]+)\}\s*$/.exec(heading);
+    if (explicit) {
+      anchors.add(explicit[1]!.toLowerCase());
+      heading = heading.slice(0, explicit.index);
+    }
+    const raw = heading
       .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
       .replace(/[`*_~]/g, "")
       .trim()
       .toLowerCase();
-    const base = raw
+    // GitHub 风格锚点
+    const ghBase = raw
       .replace(/[^\p{L}\p{N}\s-]/gu, "")
       .replace(/\s+/g, "-");
-    if (!base) continue;
-    const seen = counts.get(base) ?? 0;
-    counts.set(base, seen + 1);
-    anchors.add(seen === 0 ? base : `${base}-${seen}`);
+    addSlug(ghBase);
+    // VitePress 风格锚点（点号等分隔符转连字符、保留中文顿号、数字开头补下划线）
+    const vpBase = raw
+      .replace(/[./]+/g, "-")
+      .replace(/[^\p{L}\p{N}\s\-、]/gu, "")
+      .replace(/\s+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "");
+    if (vpBase) {
+      anchors.add(vpBase);
+      if (/^\d/.test(vpBase)) anchors.add(`_${vpBase}`);
+    }
   }
   return anchors;
 }
@@ -101,27 +123,19 @@ function isCommentLine(line: string): boolean {
 }
 
 describe("文档体系完整性", () => {
-  it("docs/README.md、docs/rust-host/README.md 与 docs/specs/UI-STYLE-GUIDE.md 覆盖全部活跃文档且不存在 docs/archive", () => {
-    expect(existsSync(join(DOCS_DIR, "archive"))).toBe(false);
+  it("docs/README.md 覆盖全部公开文档且不存在历史内部规格目录", () => {
+    for (const legacyDir of ["archive", "features", "specs", "rust-host"]) {
+      expect(existsSync(join(DOCS_DIR, legacyDir))).toBe(false);
+    }
 
     const allDocs = walkMarkdown(DOCS_DIR).map((abs) => relative(DOCS_DIR, abs).replaceAll("\\", "/"));
     const rootReadme = readFileSync(join(DOCS_DIR, "README.md"), "utf8");
-    const rustHostReadme = readFileSync(join(DOCS_DIR, "rust-host/README.md"), "utf8");
-    const uiStyleGuide = readFileSync(join(DOCS_DIR, "specs/UI-STYLE-GUIDE.md"), "utf8");
 
     const unindexed: string[] = [];
     for (const rel of allDocs) {
-      if (rel === "README.md" || rel === "rust-host/README.md") continue;
-      if (rel.startsWith("rust-host/")) {
-        const name = rel.slice("rust-host/".length);
-        if (!rustHostReadme.includes(`(${name})`)) unindexed.push(`docs/rust-host/README.md 漏列 ${rel}`);
-      } else if (rel.startsWith("specs/ui/")) {
-        const name = rel.slice("specs/".length);
-        if (!uiStyleGuide.includes(`(${name})`)) unindexed.push(`docs/specs/UI-STYLE-GUIDE.md 漏列 ${rel}`);
-      } else if (rel.startsWith("features/") || rel.startsWith("specs/")) {
-        if (!rootReadme.includes(`(${rel})`)) unindexed.push(`docs/README.md 漏列 ${rel}`);
-      } else {
-        unindexed.push(`不允许的 docs/ 路径: ${rel}`);
+      if (rel === "README.md") continue;
+      if (!rootReadme.includes(`(${rel})`)) {
+        unindexed.push(`docs/README.md 漏列 ${rel}`);
       }
     }
     expect(unindexed).toEqual([]);
@@ -169,7 +183,7 @@ describe("文档体系完整性", () => {
     const candidates = new Set([...tracked, ...untrackedInTestsAndDocs]);
 
     const missing: string[] = [];
-    // 匹配独立出现的本仓 docs/.../*.md 路径（排除带仓库或路径前缀的，如 other-repo/docs/、/docs/）
+    // 匹配独立出现的本仓 docs/.../*.md 路径（排除带仓库/路径前缀如 user-service/docs/、/docs/）
     const refPattern = /(?<![A-Za-z0-9_./-])docs\/[A-Za-z0-9_.\-/\u4e00-\u9fff]+\.md\b/g;
 
     for (const rel of candidates) {

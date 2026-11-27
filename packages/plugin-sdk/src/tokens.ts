@@ -3,7 +3,7 @@
  * 用它们取颜色与圆角，主题切换随之生效。清单是承诺（`tests/plugin-design-tokens.test.ts` 解析应用的样式表核对）；
  * 应用的其他 CSS 变量与 Tailwind 的主题变量（如 `--radius-md`，只在应用自己用到时才输出）随时可能改名或消失，插件不要依赖。
  *
- * 改动即改插件契约：运行 `node scripts/build/plugin-contract-doc.mjs` 把清单写进 `docs/rust-host/plugin-contract.md`。
+ * 改动即改插件契约：同步更新 `docs/plugins/ui.md` 中的设计 token 说明。
  * @module @ftai/plugin-sdk/tokens
  */
 

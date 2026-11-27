@@ -49,7 +49,7 @@ withdrawn: boolean,
 hasReadme: boolean, 
 /**
  * 这个版本在 package.json 里写的 `ftai.capabilities`（原样的字符串，服务端加版本时读下的快照）；没写时为 None。要不要
- * 声明看契约下限（2.3.0 起），由界面按 `contract` 判断（docs/rust-host/plugin-capabilities.md）。
+ * 声明看契约下限（2.3.0 起），由界面按 `contract` 判断（docs/plugins/capabilities.md）。
  */
 capabilities: Array<string> | null, 
 /**
@@ -131,7 +131,7 @@ export type PluginMarket = { categories: Array<MarketCategory>, plugins: Array<M
 export type PluginRegistry = "npmmirror" | "npmjs";
 
 /**
- * `tsPlugins.inspect`：按包名安装之前向源取的发布信息，商店外的插件在安装确认里列出（docs/rust-host/plugin-capabilities.md
+ * `tsPlugins.inspect`：按包名安装之前向源取的发布信息，商店外的插件在安装确认里列出（docs/plugins/capabilities.md
  * 「按包名安装的强提示」）。取不到的项没有。
  */
 export type PublishedPlugin = { name: string, 

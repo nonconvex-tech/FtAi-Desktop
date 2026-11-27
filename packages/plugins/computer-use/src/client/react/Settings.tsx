@@ -5,7 +5,7 @@
  * 这里的内容跟在后面。
  *
  * 几何与配色全部由 `SettingsPage` / `SettingsGroup` / `SettingsRow` 提供，不手写卡片外壳、
- * 列宽、行内 padding 与分隔线（见 `docs/specs/ui/settings.md` 的「设置页分区与设置行卡片」）。
+ * 列宽、行内 padding 与分隔线。
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {

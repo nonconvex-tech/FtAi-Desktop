@@ -1,5 +1,5 @@
 /**
- * 对照表：0.12 写法（0.12 插件契约）的每项服务、扩展点与常用函数在 SDK 2.x 里的对应（docs/rust-host/architecture.md
+ * 对照表：0.12 写法（0.12 插件契约）的每项服务、扩展点与常用函数在 SDK 2.x 里的对应（docs/architecture.md
  * 「移植路径」）。插件契约文档里的对照表、codemod 的改写与插件运行时加载失败的提示都取自这里。
  *
  * 覆盖面由测试守住（tests/porting-table.test.ts）：0.12 宿主的 255 项核心接口（tests/fixtures/dsh-core-surface.json）、
@@ -542,7 +542,7 @@ export const PORTING_TABLE: readonly PortingEntry[] = [
   { legacy: 'ctx.loader', status: 'changed', sdk: 'ctx.loader', note: '只有 `await ctx.loader.list()` 与 `setEnabled(name, on)`：宿主没有条目树，cordis loader 的 `entries`、`create`、`remove`、`update`、`import`、`resolve` 不提供。与插件页同一条路径：必达通道报 `always_on`，其余（别的第三方、绑定了核心插件的行）都能停能开，重启后保持。`setEnabled` 先答复再做，插件可以停自己，结果看 `list()`' },
   { legacy: 'exit', status: 'changed', sdk: 'exit', note: '`ctx.on(\'exit\', (signal) => …)`，`signal` 恒为 `SIGTERM`：宿主结束插件进程之前（应用退出、装卸插件换进程）发，之后撤销各插件。监听者最多等 1 秒，撤销最多等 1.5 秒，宿主最多等 3 秒就硬杀；崩溃时送不到。收尾放进 `ctx.effect` 更合适，停用插件时也会跑' },
   { legacy: 'cordis.patch.yml（覆盖与组合其他插件）', status: 'removed', note: '不读这个文件，`ftai-migrate-plugin` 删掉它。同一个包里再加载插件（`insert`）写 package.json 的 `ftai.plugins`（`entry`、`config`）；覆盖其他插件的行（改配置、`disabled`）不提供；`!!js` 不提供，计算放进插件自己的代码' },
-  { legacy: 'dsh 命令行与 profile 入口', status: 'removed', note: `${COMMAND_LINE}，插件装在数据目录的 \`profiles/<名>/plugins/\`，每次拉起一个只装这些插件的进程（docs/rust-host/cli.md 的「外部应用」）。进程的环境是调用方的，模型跑的命令却在后台服务里起、用后台服务的环境（dsh 的 profile 进程就是 agent，命令直接继承调用方的）：要交给命令的变量在 \`ctx.agents.create\`、\`resume\` 时给 \`env\`` },
+  { legacy: 'dsh 命令行与 profile 入口', status: 'removed', note: `${COMMAND_LINE}，插件装在数据目录的 \`profiles/<名>/plugins/\`，每次拉起一个只装这些插件的进程。进程的环境是调用方的，模型跑的命令却在后台服务里起、用后台服务的环境（dsh 的 profile 进程就是 agent，命令直接继承调用方的）：要交给命令的变量在 \`ctx.agents.create\`、\`resume\` 时给 \`env\`` },
   { legacy: '插件包 package.json 清单字段', status: 'changed', note: '`ftai-migrate-plugin` 改好：后端入口写 `ftai.host`，前端写 `ftai.client`，契约写 `ftai.contract`；同一个包里再加载的插件手工写 `ftai.plugins`；`dsh.bundle`、`platform`、`inject` 不再要；`icon` 不提供' },
 
   // ── 现有插件用到的其他服务 ──

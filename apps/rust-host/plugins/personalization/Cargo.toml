@@ -1,4 +1,4 @@
-# 个性化 `ftaiPersonalization`（docs/features/personalization.md）：回复风格的设置与对应的系统提示词段，以及设置页编辑的个人
+# 个性化 `ftaiPersonalization`：回复风格的设置与对应的系统提示词段，以及设置页编辑的个人
 # 说明（宿主数据目录的 AGENTS.md，由 Agent 核心的工作区说明交给模型）。
 [package]
 name = "ftai-plugin-personalization"

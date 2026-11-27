@@ -10,7 +10,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 /**
- * 回答操作行的「模型与用量」：点开看这一轮用的模型与 token 数，规则见 docs/features/chat-turn-usage.md。
+ * 回答操作行的「模型与用量」：点开看这一轮用的模型与 token 数，规则
  * 模型名按当前的模型目录显示（同输入框），目录里没有了就显示 id；接口没报用量时数字显示成破折号。
  * 按钮同完成时间，悬停在这条回答上才出现（最后一条也是）；弹层开着时保持显示，免得锚点消失。
  */

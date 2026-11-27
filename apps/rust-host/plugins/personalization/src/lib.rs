@@ -1,4 +1,4 @@
-//! 个性化（宿主协议 `ftaiPersonalization.*`），设置页「个性化」的宿主一半（docs/features/personalization.md）。
+//! 个性化（宿主协议 `ftaiPersonalization.*`），设置页「个性化」的宿主一半。
 //!
 //! - **回复风格**（[`settings`]、[`style`]）：基础风格与四项特征存在 `FTAI_HOST_HOME/personalization.json`，设置放在宿主里，
 //!   桌面端、`ftai run` 与远程控制发起的对话用同一份。按设置拼成系统提示词的一段，全部为默认时没有这一段。

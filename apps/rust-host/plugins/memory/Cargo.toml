@@ -1,4 +1,4 @@
-# 项目记忆 `ftaiMemory`（docs/rust-host/plugin-map.md「Agent 能力」），照 0.12 的 `@ftai/plugin-memory`：
+# 项目记忆 `ftaiMemory`，照 0.12 的 `@ftai/plugin-memory`：
 # `$FTAI_HOME/memories/<项目>/` 的索引与记忆文件，模型的 memory_read / memory_write，运行环境里的目录与索引。
 [package]
 name = "ftai-plugin-memory"

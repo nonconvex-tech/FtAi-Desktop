@@ -92,7 +92,7 @@ pub struct Install {
     pub officecli: Option<PathBuf>,
     /// 电脑操控小程序的应用包，给 computer-use 插件拉起。没有时插件只连已经在运行的小程序。
     pub computer_use: Option<PathBuf>,
-    /// 宿主旁边的命令行 `ftai`（三种安装都把它放在宿主旁边，docs/rust-host/cli.md），交给 TS 插件（`ctx.localInstall.cli`）。
+    /// 宿主旁边的命令行 `ftai`（三种安装都把它放在宿主旁边，项目规格文档），交给 TS 插件（`ctx.localInstall.cli`）。
     /// 不在时为 None。
     pub cli: Option<PathBuf>,
     /// 桌面端的 userData 与应用日志目录。

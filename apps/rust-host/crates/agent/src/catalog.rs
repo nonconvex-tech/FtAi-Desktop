@@ -259,7 +259,7 @@ pub struct CatalogRow {
     /// 会话用的 Agent 预设（crate::presets）：第一轮之前换过的取换成的，否则是会话头的；旧会话没记时为 None。
     pub agent_preset: Option<String>,
     /// 最近一轮的结束（`turn/end`）：界面据此与工作区登记里的已读时间算未读与出错
-    /// （docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）。分叉继承来、比会话头还早的不算；没结束过一轮时为 None。
+    /// 。分叉继承来、比会话头还早的不算；没结束过一轮时为 None。
     pub last_turn_end: Option<TurnEnd>,
 }
 

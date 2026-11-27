@@ -2216,7 +2216,7 @@ fn conformance_namespace() -> Value {
     }])
 }
 
-/// 界面插件的启动图（docs/rust-host/architecture.md 第 4 步）：启用且有界面一半的插件各一行，随开关与装卸变化；只有界面一半的插件
+/// 界面插件的启动图（docs/architecture.md 第 4 步）：启用且有界面一半的插件各一行，随开关与装卸变化；只有界面一半的插件
 /// 不交给插件进程，开关照常；第三方插件的行是可选的；插件页带上包里的显示信息。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn client_halves_form_the_ui_graph() {

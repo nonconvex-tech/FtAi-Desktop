@@ -1,6 +1,6 @@
 //! 远程控制服务本身，照 0.12 index.ts 的 `FtaiRemoteControl`：
 //!
-//! - 连接条件：插件在（能不能用由远程开关决定，见 docs/features/feature-availability.md）、「功能与插件」里这一行的开关开着、已登录。
+//! - 连接条件：插件在、「功能与插件」里这一行的开关开着、已登录。
 //!   插件常驻，开关由宿主记着（`ftai_ext::switch`，见 [`crate::switch`]）：服务跟随它，别处（「功能与插件」页、命令行）拨了
 //!   也当场连接或断开；`turnOn`、`turnOff` 改的是同一个开关。
 //!   桌面端另要求宿主有客户端连着（`ftai_ext::presence`）：退出应用后不能被控制，有人连上时再连。命令行安装的宿主
@@ -71,7 +71,7 @@ pub const DEVICES_DOMAIN: DomainSpec = DomainSpec {
 /// 桌面端端到端加密长期私钥在凭据里的引用（与 0.12 的 `credentialRef('FTAI_REMOTE_CONTROL_E2E_KEY')` 同一条目）。
 pub const IDENTITY_KEY_REF: &str = "FTAI_REMOTE_CONTROL_E2E_KEY";
 /// 存储域的全局槽，与 0.12 共用。这几项都已不再读写：`enabled` 是旧的开关（插件在即开启），`accessUserId`、`accessAllowed`
-/// 是旧的白名单结果（能不能用改由远程开关决定，docs/features/feature-availability.md）。留着是为了已存的数据照常通过 0.12 的校验。
+/// 是旧的白名单结果（能不能用改由远程开关决定，项目规格文档）。留着是为了已存的数据照常通过 0.12 的校验。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Global {

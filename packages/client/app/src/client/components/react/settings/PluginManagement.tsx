@@ -20,9 +20,9 @@ import { FeatureDetail, localizedText, managedDescription } from "./FeatureDetai
 import { capabilityLabel } from "../capabilities/PluginCapabilities";
 
 /**
- * 「功能与插件」页（docs/features/feature-pages.md）：列出装着的、能开关或能配置的——FtAi 功能与已安装的第三方插件，每行进它的详情页，
+ * 「功能与插件」页：列出装着的、能开关或能配置的——FtAi 功能与已安装的第三方插件，每行进它的详情页，
  * 开关与插件自己的设置页都在详情页里；内置功能与送达通道常开，不列。第三方插件的浏览、安装、更新、卸载与说明在能力中心的
- * 「插件」Tab（docs/features/ts-plugin-market.md）。最后是对所有插件生效的插件权限与凭据访问。
+ * 「插件」Tab。最后是对所有插件生效的插件权限与凭据访问。
  */
 export function PluginManagement() {
   const app = useApplication(),
@@ -62,7 +62,7 @@ export function PluginManagement() {
         listed: known.every((feature) => feature.listed?.() ?? true),
       };
     })
-    // 远程停用着的行不列（宿主已停掉整行，docs/features/feature-availability.md）
+    // 远程停用着的行不列（宿主已停掉整行，项目规格文档）
     // 电脑操控的设置页已挪到设置侧栏「集成」组（入口常驻），这里不再给它一行；
     // 第三方插件不受影响。
     .filter(
@@ -206,7 +206,7 @@ export function PluginManagement() {
 }
 
 /**
- * 「插件权限」（docs/rust-host/plugin-capabilities.md）：用户按插件给过的危险能力（切到完全访问、代答审批、FTShare 令牌），能撤销；
+ * 「插件权限」（docs/plugins/capabilities.md）：用户按插件给过的危险能力（切到完全访问、代答审批、FTShare 令牌），能撤销；
  * 插件第一次要用时会先问，所以这里只列给过的。FTShare 令牌的授权按插件 × 用户记，只列当前用户的。另有插件网页接口收的可信 Host（默认只收本机）。进页面时读一次宿主的设置，没读到时不显示。
  * 可信 Host 的写法由宿主核对，不对时在输入框下面就地提示。
  */

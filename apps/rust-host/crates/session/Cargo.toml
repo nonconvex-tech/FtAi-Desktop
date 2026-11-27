@@ -1,4 +1,4 @@
-# 会话存储：读写 0.12 的会话格式 v4（docs/rust-host/architecture.md 的「会话存储」），
+# 会话存储：读写 0.12 的会话格式 v4（docs/architecture.md 的「会话存储」），
 # 0.12 写的会话原地可用，Rust 宿主写的会话 0.12 也能打开。
 [package]
 name = "ftai-session"

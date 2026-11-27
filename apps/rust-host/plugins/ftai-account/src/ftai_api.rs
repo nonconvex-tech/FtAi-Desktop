@@ -22,7 +22,7 @@ const DESKTOP_FEATURES_PATH: &str = "/api/v1/desktop/features";
 const DESKTOP_PLUGIN_MARKET_PATH: &str = "/api/v1/desktop/plugin-market";
 /// 市场里一个版本的 README，可见范围同目录。
 const DESKTOP_PLUGIN_MARKET_README_PATH: &str = "/api/v1/desktop/plugin-market/readme";
-/// 数据源市场的目录（docs/features/data-source-market.md 的「市场与下载规则」）。
+/// 数据源市场的目录。
 const DESKTOP_DATA_SOURCE_MARKET_PATH: &str = "/api/v1/desktop/data-source-market";
 const WEB_SEARCH_PATH: &str = "/api/v1/llm/web_search";
 const AI_QUOTA_PATH: &str = "/api/v1/usage/ai-token";
@@ -329,7 +329,7 @@ impl FtaiApi {
         Ok(Some(read_body(response).await?))
     }
 
-    /// 这台客户端可用的功能（`GET /api/v1/desktop/features`，docs/features/feature-availability.md），服务端按账号、版本与平台算好；
+    /// 这台客户端可用的功能（`GET /api/v1/desktop/features`，项目规格文档），服务端按账号、版本与平台算好；
     /// 响应原样返回（不包信封）。接口不要求登录；登录时带上令牌。
     pub async fn desktop_features(
         &self,

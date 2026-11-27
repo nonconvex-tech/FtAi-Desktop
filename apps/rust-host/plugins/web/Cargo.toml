@@ -1,4 +1,4 @@
-# 网页抓取（docs/rust-host/plugin-map.md「模型工具、数据与可视化」）：模型的 web_fetch，照 0.12 的 `tool-web`（工具与 HTML 转 Markdown）
+# 网页抓取：模型的 web_fetch，照 0.12 的 `tool-web`（工具与 HTML 转 Markdown）
 # 与 @ftai/plugin-web-fetch-http（经不经代理按出网插件的设置，直连时只连校验过的公网地址）。
 [package]
 name = "ftai-plugin-web"

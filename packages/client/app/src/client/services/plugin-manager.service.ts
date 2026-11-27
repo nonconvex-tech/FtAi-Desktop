@@ -6,7 +6,7 @@ export type { PluginStorage, PluginStorageOwner } from "@/types/host/plugin-stor
 
 /**
  * 插件（npm 包，可带界面一半与宿主一半）的管理：列出、安装、启用、停用、卸载第三方插件，开关一方功能插件；插件市场的目录
- * （docs/features/ts-plugin-market.md）与插件下载源。与「能力包」（plugin.service.ts）是两个概念。
+ * 与插件下载源。与「能力包」（plugin.service.ts）是两个概念。
  *
  * 实现是 Rust 宿主的插件管理（rust/plugin-manager.rust.ts）：装卸之后宿主换一个插件进程，开关在同一个进程里当场生效，
  * 都不用重启宿主，两半一起出现、撤销。
@@ -34,7 +34,7 @@ export interface ManagedPlugin {
   /** clientUnavailable 时缺少的应用行；只用于提示，不从诊断 message 解析。 */
   rows?: readonly string[]
   /**
-   * 插件声明的能力（`ftai.capabilities`，docs/rust-host/plugin-capabilities.md）；契约早于 2.3.0、不用声明的为 null（详情页标
+   * 插件声明的能力（`ftai.capabilities`，docs/plugins/capabilities.md）；契约早于 2.3.0、不用声明的为 null（详情页标
    * 「未声明能力」）。再核对没通过的插件没有这一项，也为 null。
    */
   capabilities: readonly string[] | null
@@ -113,7 +113,7 @@ export interface PluginManagerService {
   removePluginData(name: string): Promise<void>
   listFeaturePlugins(): Promise<FeaturePlugin[]>
   /**
-   * 开关一个一方功能，当场生效（docs/features/feature-pages.md 的「功能开关」）：插件常驻，关着时只停它的工作部分，入口、功能页与
+   * 开关一个一方功能，当场生效：插件常驻，关着时只停它的工作部分，入口、功能页与
    * 设置照常。
    */
   setFeaturePluginEnabled(name: string, enabled: boolean): Promise<void>

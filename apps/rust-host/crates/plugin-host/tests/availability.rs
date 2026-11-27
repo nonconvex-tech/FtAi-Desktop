@@ -1,4 +1,4 @@
-//! 功能的远程开关（docs/features/feature-availability.md）：受管控的行照服务端下发的可用性停用、启用，与用户的开关记录分开。
+//! 功能的远程开关：受管控的行照服务端下发的可用性停用、启用，与用户的开关记录分开。
 //!
 //! 用宿主的真实插件（出网、账号、TS 插件进程的监管者）与一个假的 FTAI 服务端；受管控的行只有界面一半、绑一个探针核心插件，
 //! 只看探针启没启用。不起插件进程，CI 的 Rust 检查也跑得了。
@@ -202,7 +202,7 @@ impl Watch {
     }
 }
 
-/// 有插件目录时，下载源经 `NPM_REGISTRY` 给数据源从市场安装用（docs/features/data-source-market.md）：组合给了开发用的源
+/// 有插件目录时，下载源经 `NPM_REGISTRY` 给数据源从市场安装用：组合给了开发用的源
 /// （这里是 npm 官方源）时以它为准。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_download_source_is_provided_for_data_sources() {

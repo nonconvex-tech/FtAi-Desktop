@@ -44,12 +44,13 @@ __pycache__/
 
 .codegraph/
 
-# docs 根目录下的单篇不入库（本地临时草稿请放仓库外或 .superpowers/）；入库文档只放在下列子目录
+# docs/ 仅跟踪公开文档入口与受控目录，避免把本地草稿随手提交进仓库
 docs/*
 !docs/README.md
-!docs/features/
-!docs/specs/
-!docs/rust-host/
+!docs/linux.md
+!docs/url-schemes.md
+!docs/architecture.md
+!docs/plugins/
 
 # 隔离工作树与执行期草稿：纯本地工作状态，不入库。
 .claude/worktrees/

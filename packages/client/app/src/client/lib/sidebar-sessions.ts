@@ -1,12 +1,12 @@
 /**
- * 侧栏会话列表的纯逻辑（docs/features/sidebar-session-list.md）：组织方式、会话状态的优先级、「需要处理」的排序与按天分组。
+ * 侧栏会话列表的纯逻辑：组织方式、会话状态的优先级、「需要处理」的排序与按天分组。
  * 不读任何 store，状态层与组件各自把当前的事实交进来。
  */
 
 import type { SessionReadState } from '@/types'
 
 /**
- * 未读（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）：手动标了未读，或最近一轮结束得比已读时间晚。用户自己停下的一轮（aborted）不算。
+ * 未读：手动标了未读，或最近一轮结束得比已读时间晚。用户自己停下的一轮（aborted）不算。
  * 宿主不记已读时（没有 readState）不算未读。
  */
 export function isUnread(readState: SessionReadState | undefined) {

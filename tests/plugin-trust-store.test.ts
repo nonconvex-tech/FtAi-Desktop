@@ -11,7 +11,7 @@ import {
 vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 /**
- * 「插件权限」（docs/rust-host/plugin-capabilities.md）：页面读宿主的设置，每次修改用宿主答的设置换掉本地的；写法不对就地提示，
+ * 「插件权限」（docs/plugins/capabilities.md）：页面读宿主的设置，每次修改用宿主答的设置换掉本地的；写法不对就地提示，
  * 其余失败弹提示、设置不变。授权请求（切到完全访问、FTShare 令牌）跟着宿主走，答「总是允许」后重读设置。
  */
 const cleanup: (() => void)[] = [];

@@ -1,4 +1,4 @@
-# 电脑操控（docs/rust-host/plugin-map.md「系统能力与本机上下文」）的 Rust 核心插件。
+# 电脑操控的 Rust 核心插件。
 # computer_* 工具注册在宿主，执行经小程序（本机独立进程，见 apps/computer-use）完成；
 # 授权判定、占用、固定拒绝与结果整理都在这里。
 [package]

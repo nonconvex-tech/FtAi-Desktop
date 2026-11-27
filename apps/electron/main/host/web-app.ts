@@ -5,7 +5,7 @@
  * 界面状态在每次启动、每次故障重启后都会丢。所以页面挂在自定义协议上：
  * - 入口页与启动壳的脚本由主进程提供，不依赖宿主：入口页是我们自己的（entry-page.ts），脚本取自启动壳
  *   （packages/client/shell）的 dist；
- * - `/client/` 下是 Rust 宿主组合的界面插件（启动图与产物，docs/rust-host/architecture.md 第 4 步），带上它宿主协议的令牌
+ * - `/client/` 下是 Rust 宿主组合的界面插件（启动图与产物，docs/architecture.md 第 4 步），带上它宿主协议的令牌
  *   转发给它，令牌不进页面；
  * - 其余路径是 TS 插件注册的 HTTP 路由（0.12 的 `ctx.webServer`），同样带上令牌转发给宿主（换一个请求头，页面自己的
  *   `Authorization` 原样交给插件），宿主据此认出是应用自己的页面（apps/rust-host/crates/host/src/server.rs 的 `plugin_web`）；

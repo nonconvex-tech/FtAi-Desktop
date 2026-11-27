@@ -1,4 +1,4 @@
-# TS 插件进程：由宿主拉起、监管，经插件协议把 TS 插件的注册与监听接进插件框架（docs/rust-host/architecture.md 的「TS 插件进程」）。
+# TS 插件进程：由宿主拉起、监管，经插件协议把 TS 插件的注册与监听接进插件框架（docs/architecture.md 的「TS 插件进程」）。
 [package]
 name = "ftai-plugin-host"
 version.workspace = true

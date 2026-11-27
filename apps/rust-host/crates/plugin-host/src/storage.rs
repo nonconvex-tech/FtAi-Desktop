@@ -52,7 +52,7 @@ pub struct PluginStorage {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub title: Option<BTreeMap<String, String>>,
-    /// 缓存目录里文件的逻辑大小之和（字节），统计规则同设置页「存储空间」（docs/features/storage-usage.md）。
+    /// 缓存目录里文件的逻辑大小之和（字节），统计规则同设置页「存储空间」。
     #[ts(type = "number")]
     pub cache_bytes: u64,
     /// 数据目录里的，同上。

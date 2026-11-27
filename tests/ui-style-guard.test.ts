@@ -15,7 +15,7 @@ declare module "vitest" {
 }
 
 /**
- * UI 风格规范核心红线的静态守卫（对应 `docs/specs/UI-STYLE-GUIDE.md` 与 `docs/specs/ui/settings.md`）：
+ * UI 风格规范核心红线的静态守卫：
  * 1. 禁止新增 `text-[Npx]` 任意像素字号；
  * 2. 禁止新增 Tailwind 调色板刻度色（`red-500`、`emerald-700` 等）；
  * 3. 禁止新增硬聚焦环（`focus-visible:ring-2`、`ring-offset-*`）；
@@ -52,7 +52,7 @@ const LEGACY_ARBITRARY_FONT_PX = new Set([
 ]);
 
 const LEGACY_PALETTE_SCALE = new Set([
-  // 规范明示特例（docs/specs/UI-STYLE-GUIDE.md「二、颜色」与「可交互 Toast」）
+  // 规范明示特例
   "packages/client/app/src/client/components/react/NoticeToast.tsx",
   // 历史存量（清理完后移除）
   "packages/client/app/src/client/components/react/capabilities/Center.tsx",

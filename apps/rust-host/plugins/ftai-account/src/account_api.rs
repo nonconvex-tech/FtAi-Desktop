@@ -59,7 +59,7 @@ const JWT_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:jwt";
 const DESKTOP_CLIENT_ID: &str = "ftai-desktop";
 const FTSHARE_SCOPE: &str = "ftshare_subscribe";
 
-/// 令牌交换换来的令牌：带受众，只能用在那个资源上（docs/rust-host/plugin-capabilities.md）。
+/// 令牌交换换来的令牌：带受众，只能用在那个资源上（docs/plugins/capabilities.md）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExchangedToken {
     pub token: String,
@@ -274,7 +274,7 @@ impl AccountApi {
         }
     }
 
-    /// 用登录令牌换一枚受众为 `resource` 的短期令牌（docs/rust-host/plugin-capabilities.md）；登录令牌被拒（`invalid_grant`：失效、
+    /// 用登录令牌换一枚受众为 `resource` 的短期令牌（docs/plugins/capabilities.md）；登录令牌被拒（`invalid_grant`：失效、
     /// 停用、主体已不成立）时为 None，由调用方当作没登录。别的拒绝（客户端或受众不被允许、限流）与网络错误照常报错。
     pub async fn exchange_token(
         &self,

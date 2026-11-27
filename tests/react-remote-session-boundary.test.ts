@@ -13,7 +13,7 @@ import { renderFixture, settleRender } from './helpers/react-render'
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 
 /**
- * 远程会话的功能边界（lib/session-location.ts、docs/rust-host/remote-control.md「桌面控制端路由与边界」）：不支持的入口灰掉并说明，
+ * 远程会话的功能边界（lib/session-location.ts、项目规格文档「桌面控制端路由与边界」）：不支持的入口灰掉并说明，
  * 本机的 Skill 不列，产出只列文件名，审批卡只给被控端兑现得了的选项、写明设备、设备断开时不让答。
  */
 const cleanup: (() => Promise<void>)[] = []

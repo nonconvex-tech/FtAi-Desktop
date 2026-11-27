@@ -1,5 +1,5 @@
 /**
- * TS 插件进程的入口（docs/rust-host/architecture.md「TS 插件进程」）：由 Rust 宿主用应用自带的 Electron 以 Node 方式拉起，
+ * TS 插件进程的入口（docs/architecture.md「TS 插件进程」）：由 Rust 宿主用应用自带的 Electron 以 Node 方式拉起，
  * stdin/stdout 是插件协议（connection.ts），插件的日志改走 stderr。
  *
  * 进程里用上游的 cordis 管理插件的作用域、effect 与服务，插件照 0.12 的写法写（`@ftai/plugin-sdk/host`，实现在
@@ -315,7 +315,7 @@ connection.onRequest('iter.next', async (params) => {
 const pluginFibers = new WeakMap<object, string>()
 
 /**
- * 插件声明的能力（宿主按包里的 `ftai.capabilities` 给出，docs/rust-host/plugin-capabilities.md）。契约早于 2.3.0 的插件宿主不给，
+ * 插件声明的能力（宿主按包里的 `ftai.capabilities` 给出，docs/plugins/capabilities.md）。契约早于 2.3.0 的插件宿主不给，
  * 不在表里，当作全部声明了。宿主照样核对，这里只为在注册时就同步报错，作者开发时就能发现。
  */
 const pluginCapabilities = new Map<string, ReadonlySet<string>>()

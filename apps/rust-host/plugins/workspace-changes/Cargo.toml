@@ -1,4 +1,4 @@
-# 每轮改动 `ftaiWorkspaceChanges`（docs/rust-host/plugin-map.md「会话与运行环境」），照 0.12 的 `@ftai/plugin-workspace-changes`
+# 每轮改动 `ftaiWorkspaceChanges`，照 0.12 的 `@ftai/plugin-workspace-changes`
 # （派生自 `workspace-changes`）：快照、整文件副本、行数对比、挂到轮次与文件工具上的记录器与按记录读两侧全文。
 [package]
 name = "ftai-plugin-workspace-changes"

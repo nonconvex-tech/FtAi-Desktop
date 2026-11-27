@@ -1,4 +1,4 @@
-# MCP 客户端 `ftaiMcp`（docs/rust-host/plugin-map.md「Agent 能力」），照 0.12 的 `@ftai/plugin-mcp`（派生自 `mcp-client`）与
+# MCP 客户端 `ftaiMcp`，照 0.12 的 `@ftai/plugin-mcp`（派生自 `mcp-client`）与
 # `mcp-resources`：`FTAI_HOST_HOME/mcp.json` 的服务器、能力包与插件登记的服务器，工具同步与审批、资源工具、服务器说明进系统提示，
 # MCP App 的界面读取与替 App 调工具。
 [package]

@@ -5,7 +5,7 @@ import { pluginRuntime } from "../scripts/lib/plugin-runtime.mjs";
 
 /**
  * `@ftai/plugin-sdk-internal` 是应用给一方插件的内部接口（用户身份、账号操作、会改变应用状态的操作），不属于插件契约。
- * pnpm 不限制谁能依赖 workspace 里的包，所以这里核对：依赖它的只能是 Rust 宿主的 TS 插件运行时（docs/rust-host/），
+ * pnpm 不限制谁能依赖 workspace 里的包，所以这里核对：依赖它的只能是 Rust 宿主的 TS 插件运行时（docs/architecture.md），
  * 以及随运行时分发、由 Rust 宿主组合的一方插件与应用自己（运行时的依赖）。
  * 运行时带着宿主一半内部接口（`./host`）的那一份，插件的引用解析到这里。
  * SDK 模板是第三方照着写的样板、会被原样复制出去，用了它第三方生成的插件就构建不过。

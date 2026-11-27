@@ -117,7 +117,7 @@ export interface DeriveSourcesOptions {
 }
 
 /**
- * 把会话活动算成来源，判定规则与产品约束见 docs/features/chat-sources.md。从后往前走，每一类里新用到的排在前面；
+ * 把会话活动算成来源，判定规则与产品约束从后往前走，每一类里新用到的排在前面；
  * 类别之间按 `SOURCE_ORDER` 固定为文件、链接、数据源、扩展来源提供方、MCP 工具、网页搜索。
  */
 export function deriveSources(

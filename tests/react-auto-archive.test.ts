@@ -3,7 +3,7 @@ import { createApplication } from '@/stores/react/application'
 import { applicationFixture, approval, hostSession } from './helpers/react-application'
 
 /**
- * 自动归档不活跃的对话（docs/features/sidebar-session-list.md「自动归档」）：按最近发送时间挑，跳过置顶、当前、远程设备、运行中、
+ * 自动归档不活跃的对话：按最近发送时间挑，跳过置顶、当前、远程设备、运行中、
  * 待处理、未读与出错、带未结束任务的；不出提示，每次最多 50 条，最久没动的先归档。
  */
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))

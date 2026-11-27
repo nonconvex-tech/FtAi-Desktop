@@ -5,7 +5,7 @@
 //! - [`table`]、[`services`] 与 [`declarations`]：每个扩展点与服务的名字、交互方式与 TS 类型，TS SDK 的类型与运行时的路由
 //!   由它们生成（tests/generated.rs 写出并核对一致）。
 //!
-//! 名字与载荷形状沿用 0.12（docs/rust-host/architecture.md「与 0.12 写法的关系」）；跨进程做不到的地方载荷换成句柄（`AgentRef`、
+//! 名字与载荷形状沿用 0.12（docs/architecture.md「与 0.12 写法的关系」）；跨进程做不到的地方载荷换成句柄（`AgentRef`、
 //! `ToolExecution` 的 token），字段与会话格式 v4 一致。表里只收录现有插件用到的部分。
 
 mod capabilities;
@@ -166,7 +166,7 @@ pub enum PreToolDecision {
         #[serde(skip)]
         approved_by: Option<String>,
         /// 想代答、但没有「代答审批」授权的插件（[`FailClosed::suggested_by`] 填）：照常弹卡，卡上写明它建议批准，用户可以在卡上
-        /// 给它授权（docs/rust-host/plugin-capabilities.md）。不过线，插件给不了。
+        /// 给它授权（docs/plugins/capabilities.md）。不过线，插件给不了。
         #[ts(skip)]
         #[serde(skip)]
         suggested_by: Option<String>,
@@ -1248,7 +1248,7 @@ pub trait FailClosed: Sized {
     }
 
     /// 同 [`FailClosed::tightened_by`]，但 `answerer` 没有「代答审批」的授权：不替用户答，只把它的建议留给审批卡
-    /// （docs/rust-host/plugin-capabilities.md「危险能力的按插件授权」）。
+    /// （docs/plugins/capabilities.md「危险能力的按插件授权」）。
     fn suggested_by(self, _answerer: &str, downstream: Self) -> Self {
         self.tightened(downstream)
     }
@@ -1607,7 +1607,7 @@ pub fn ts_config() -> ts_rs::Config {
 }
 
 /// 界面用的一组边界类型生成的 TS 模块：核心插件在测试里列出界面引用的类型，连同它们依赖的类型逐个导出，再由
-/// [`check_typescript`] 与仓库里的生成文件核对（界面的载荷类型从 Rust 生成，见 docs/rust-host/architecture.md）。
+/// [`check_typescript`] 与仓库里的生成文件核对（界面的载荷类型从 Rust 生成，见 docs/architecture.md）。
 pub struct TypeModule {
     cfg: ts_rs::Config,
     seen: HashSet<TypeId>,
@@ -2843,7 +2843,7 @@ services! {
         call "kill" fn kill(id: String) -> bool;
     }
 
-    /// FTShare 访问令牌（见 docs/rust-host/plugin-capabilities.md）。要声明危险能力 `ftshare.token`，还要用户按插件授权：插件第一次调用时问桌面端的
+    /// FTShare 访问令牌（见 docs/plugins/capabilities.md）。要声明危险能力 `ftshare.token`，还要用户按插件授权：插件第一次调用时问桌面端的
     /// 用户（仅允许本次、始终允许此插件、拒绝），最多等 60 秒；授权按插件与 FtAi 用户记，换用户登录时重新问。没授权、用户拒绝、超时或
     /// 桌面端没开时报 `ftshare/not-allowed`，未登录报 `ftshare/signed-out`，取令牌失败报 `ftshare/unavailable`。一方插件声明即可、不要
     /// 授权；不归属插件的调用（经 `agent.ctx`）一律 `ftshare/not-allowed`。

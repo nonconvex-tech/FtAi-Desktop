@@ -682,7 +682,7 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
             }
         },
     )?;
-    // 对远程控制的控制端放开对话要用的（docs/rust-host/remote-control.md「虚拟宿主协议连接」）。改会话的权限预设不放开：
+    // 对远程控制的控制端放开对话要用的。改会话的权限预设不放开：
     // 新会话的预设随第一条消息的设置给出，同手机
     remote.open_to_controllers(&[
         "catalog.watch",

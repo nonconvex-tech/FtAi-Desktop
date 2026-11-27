@@ -1,4 +1,4 @@
-# 系统公告 `ftaiAnnouncement`（docs/rust-host/plugin-map.md「导入与必达通道」），照 0.12 的 `@ftai/plugin-announcement`：
+# 系统公告 `ftaiAnnouncement`，照 0.12 的 `@ftai/plugin-announcement`：
 # 经账号插件以登录身份取当前公告、上报展示与关闭。
 [package]
 name = "ftai-plugin-announcement"

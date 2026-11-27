@@ -9,7 +9,7 @@ const FILTERS: Record<TableFileFormat, { name: string; extensions: string[] }> =
   xlsx: { name: "Excel", extensions: ["xlsx"] },
 };
 
-/** Markdown 表格的另存为与复制（docs/features/chat-table-export.md）；内容由 `lib/table-export` 生成。 */
+/** Markdown 表格的另存为与复制；内容由 `lib/table-export` 生成。 */
 export interface TableExportService {
   /** 弹系统「另存为」，选好后经宿主落盘；用户取消时什么也不做。 */
   save(fileName: string, format: TableFileFormat, contents: string | Uint8Array): Promise<void>;

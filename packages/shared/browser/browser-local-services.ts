@@ -3,7 +3,7 @@
  *
  * 主进程的 `LocalServiceMonitor` 是唯一数据源：枚举端口、探测、维护快照并推送；
  * 渲染进程只订阅与展示。列表只含本应用（当前连着的 Rust 宿主）启动的进程，判定规则与产品约束见
- * `docs/features/browser-local-services.md`。与 `browser-visit.ts` 同理，实现文件不该被渲染进程 import。
+ * 项目规格文档。与 `browser-visit.ts` 同理，实现文件不该被渲染进程 import。
  */
 
 export type LocalServiceScheme = "http" | "https";

@@ -1,4 +1,4 @@
-# Rust 宿主（取代 0.12 宿主，见 docs/rust-host/）。自成一个 Cargo 工作区，依赖锁在同目录的 Cargo.lock 里：
+# Rust 宿主（取代 0.12 宿主，见 docs/architecture.md）。自成一个 Cargo 工作区，依赖锁在同目录的 Cargo.lock 里：
 # crates/ 是宿主可执行文件、插件框架与 Agent 核心，plugins/ 是静态编进宿主的核心插件，每个插件一个 crate。
 [workspace]
 resolver = "3"

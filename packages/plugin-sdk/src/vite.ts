@@ -71,7 +71,7 @@ const CLIENT_ENTRY = './lib/client.js'
 
 /**
  * 插件前端的声明：`ftai.client`（`entry`、`external`，以及提供共享运行时的行的 `modules`；由 Rust 宿主组合，
- * 见 docs/rust-host/plugin-contract.md）。
+ * 见 docs/plugins/index.md）。
  * @param shared - 共享运行时的模块名表，缺省为 {@link SHARED_MODULES}。
  * @returns 声明的外部行，与这一行另外提供的模块名。
  */

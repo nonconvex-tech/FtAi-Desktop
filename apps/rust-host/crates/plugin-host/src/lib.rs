@@ -1,4 +1,4 @@
-//! TS 插件进程（docs/rust-host/architecture.md 的「TS 插件进程」与「跨进程的扩展点」）。
+//! TS 插件进程（docs/architecture.md 的「TS 插件进程」与「跨进程的扩展点」）。
 //!
 //! 宿主用应用自带的 Electron 以 Node 方式（`ELECTRON_RUN_AS_NODE=1`）拉起 `@ftai/plugin-runtime` 的 runner，
 //! 让它加载 TS 插件，再把插件的注册与监听接进插件框架：
@@ -97,7 +97,7 @@ const ACTIVATE_TIMEOUT: Duration = Duration::from_secs(60);
 /// 插件进程自己的时限要比它短（`EXIT_LISTENERS_MS` 加 `EXIT_DISPOSE_MS`，packages/plugin-runtime/src/runner.ts），留出答复的时间。
 const EXIT_TIMEOUT: Duration = Duration::from_secs(3);
 /// 停用一个插件时等它收尾（撤销作用域、停掉自己起的进程）最多多久；到时宿主照常往下走，插件的收尾在插件进程里接着跑。
-/// 卸载在这之后才删包、删目录（packages.rs 的 `tsPlugins.uninstall`）。产品约束，见 docs/rust-host/plugin-contract.md。
+/// 卸载在这之后才删包、删目录（packages.rs 的 `tsPlugins.uninstall`）。产品约束，见 docs/plugins/index.md。
 const STOP_TIMEOUT: Duration = Duration::from_secs(20);
 const RESTART_BASE: Duration = Duration::from_millis(500);
 const RESTART_MAX: Duration = Duration::from_secs(30);
@@ -117,7 +117,7 @@ pub struct TsPlugin {
     /// 一方插件（随应用分发的非核心插件）：只有它能调用扩展点表里标为内部的服务。
     #[serde(default)]
     pub first_party: bool,
-    /// 插件声明的能力（`ftai.capabilities`，docs/rust-host/plugin-capabilities.md）：宿主按它放行接口；也交给插件进程，注册时
+    /// 插件声明的能力（`ftai.capabilities`，docs/plugins/capabilities.md）：宿主按它放行接口；也交给插件进程，注册时
     /// 据此提前报错。契约早于 2.3.0 的插件不用声明，为 None，当作全部能力。
     #[serde(default)]
     pub capabilities: Option<Capabilities>,
@@ -214,7 +214,7 @@ pub struct BundledPlugin {
     /// 出厂默认停用：装好之后先关着，等用户在「功能与插件」页自己打开。`alwaysOn` 压过它。
     #[serde(default, rename = "defaultDisabled")]
     pub default_disabled: bool,
-    /// 常驻的一方功能（docs/features/feature-pages.md 的「功能开关」）：开关只停工作部分——宿主一半（有的话）与核心插件里跟随开关的
+    /// 常驻的一方功能：开关只停工作部分——宿主一半（有的话）与核心插件里跟随开关的
     /// 部分（[`ftai_ext::switch`]），界面一半与 `core` 照常，只在远程停用时撤下。
     #[serde(default)]
     pub resident: bool,
@@ -781,7 +781,7 @@ pub fn plugin() -> PluginSpec {
             )),
             None => None,
         };
-        // 下载源也给数据源从市场安装用（docs/features/data-source-market.md）；没有插件目录就没有这项设置
+        // 下载源也给数据源从市场安装用；没有插件目录就没有这项设置
         if let Some(packages) = &packages {
             ctx.provide(
                 ftai_ext::npm::NPM_REGISTRY,
@@ -1508,7 +1508,7 @@ struct Bridge {
     presets: Arc<ftai_agent::presets::Presets>,
 }
 
-/// 插件能不能替用户批准（代答审批，docs/rust-host/plugin-capabilities.md）。
+/// 插件能不能替用户批准（代答审批，docs/plugins/capabilities.md）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Answering {
     /// 一方插件、应用进程里的插件与用户授权过的：照常代答。
@@ -1775,7 +1775,7 @@ impl Bridge {
             // 应用进程里的调用带上它的 profile：建会话、分叉时据此记下来源
             app: self.owned.as_ref().map(|owned| owned.profile().to_owned()),
         };
-        // 要声明的服务方法：没声明就拒绝（docs/rust-host/plugin-capabilities.md）。注册类的连同这项注册一起撤销
+        // 要声明的服务方法：没声明就拒绝（docs/plugins/capabilities.md）。注册类的连同这项注册一起撤销
         if let Some(capability) = Capability::for_method(&service, &method)
             && !caller.capabilities.has(capability)
         {
@@ -2304,7 +2304,7 @@ impl PointVisitor for Listener {
                     seen.as_ref()
                         .map(|(value, answerer)| (value, answerer.as_deref())),
                 );
-                // 代答审批要用户按插件授权（docs/rust-host/plugin-capabilities.md）：没授权的批准当它没表态，同失败；声明了的
+                // 代答审批要用户按插件授权（docs/plugins/capabilities.md）：没授权的批准当它没表态，同失败；声明了的
                 // 把建议留给审批卡
                 let answering = bridge.answering(plugin.as_deref());
                 if answering != Answering::Granted && decided.approves(answerer) {
@@ -2566,7 +2566,7 @@ mod tests {
             app: None,
             owned,
             methods: HashMap::from([(("demo".to_owned(), "count".to_owned()), MethodKind::Stream)]),
-            // 测试里作答的插件按一方插件算：代答不要授权（docs/rust-host/plugin-capabilities.md），这里只测合并规则
+            // 测试里作答的插件按一方插件算：代答不要授权（docs/plugins/capabilities.md），这里只测合并规则
             first_party: HashSet::from(["answering".to_owned()]),
             capabilities: HashMap::from([("answering".to_owned(), Capabilities::ALL)]),
             trust: None,

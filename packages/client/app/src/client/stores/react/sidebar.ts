@@ -215,7 +215,7 @@ export function createSidebar(
     }
   }
   /**
-   * 一批会话在侧栏上的状态（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）：会话行把它名下侧聊的请求、运行与未读一起算；
+   * 一批会话在侧栏上的状态：会话行把它名下侧聊的请求、运行与未读一起算；
    * 没连上的远程设备上的会话标为 offline，不显示状态、不计数、不进「需要处理」。
    */
   function sessionStates(ids: readonly string[]) {
@@ -727,7 +727,7 @@ export function createSidebar(
       const state = store.getState()
       if (!lifetime.disposed && (state.selection.size || state.anchor)) store.setState({ selection: new Set(), anchor: null })
     },
-    /** 标为未读或已读，由宿主记（docs/features/sidebar-session-list.md「状态优先级与宿主已读算法」）。 */
+    /** 标为未读或已读，由宿主记。 */
     markUnread(id: string, unread: boolean) {
       if (!active()) return
       if (unread) app.workspace.markUnread(id)

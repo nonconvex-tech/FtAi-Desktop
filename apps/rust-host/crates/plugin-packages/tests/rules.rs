@@ -927,7 +927,7 @@ fn halves_are_paths_inside_the_package() {
     }
 }
 
-/// 契约 ^2.3.0 起的插件要写对能力声明（docs/rust-host/plugin-capabilities.md）：不是字符串的列表、有本版本不认识的能力名时
+/// 契约 ^2.3.0 起的插件要写对能力声明（docs/plugins/capabilities.md）：不是字符串的列表、有本版本不认识的能力名时
 /// 拒绝，参数是「包名@版本」与原因；写对的与更早契约的照常通过，更早契约的不看这一项。
 #[tokio::test]
 async fn malformed_capability_declarations_are_rejected() {

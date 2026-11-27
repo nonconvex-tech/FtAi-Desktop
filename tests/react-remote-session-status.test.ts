@@ -8,7 +8,7 @@ import { applicationFixture, hostSession } from './helpers/react-application'
 import { renderFixture } from './helpers/react-render'
 
 /**
- * 远程会话里设备的连接状态（docs/rust-host/remote-control.md「桌面控制端路由与边界」）：没连上时输入框上方的状态卡说明原因并给出路，
+ * 远程会话里设备的连接状态：没连上时输入框上方的状态卡说明原因并给出路，
  * 发送按钮说明为什么发不了；连上后状态行消失。
  */
 const cleanup: (() => Promise<void>)[] = []

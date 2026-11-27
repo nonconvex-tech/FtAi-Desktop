@@ -4,13 +4,13 @@
 
 ## 仓库布局与验证
 
-- 宿主是自研的 Rust 宿主（`apps/rust-host`，0.13 起取代 0.12 的 dsh 宿主），渲染进程是 React（0.14 起）。文档的总入口是 `docs/README.md`；现行架构与约定见 `docs/rust-host/`（入口 `README.md`），改宿主或插件之前先读其中的 `architecture.md` 与插件契约 `plugin-contract.md`。
+- 宿主是自研的 Rust 宿主（`apps/rust-host`，0.13 起取代 0.12 的 dsh 宿主），渲染进程是 React（0.14 起）。公开文档入口是 `docs/README.md`；改宿主或插件之前先读 `docs/architecture.md` 与 `docs/plugins/`。
 - 目录职责：
 
   | 目录 | 内容 |
   |---|---|
   | `apps/electron/` | 主进程与 preload，只做系统能力（见「主进程职责」）。不是 workspace 包，由根目录脚本打包 |
-  | `apps/rust-host/` | Rust 宿主 `ftai-rust-host`，自成一个 Cargo 工作区。`crates/` 是宿主本身：插件框架 `framework`、扩展点表 `ext`、宿主协议 `remote`、Agent 核心 `agent`、会话存储 `session`、模型调用 `llm`、TS 插件进程 `plugin-host`，入口与组合清单在 `host`，命令行工具 `ftai` 在 `cli`（把宿主装到没有桌面端的机器上，连用户的后台服务跑一次性任务 `ftai run`、给外部应用起只装某个 profile 插件的进程 `ftai app`；桌面安装包里也放在宿主旁边，见 `docs/rust-host/cli.md`）；`plugins/` 是核心插件（Rust，静态编进宿主）；`builtin/` 是随宿主分发的内置 Skill 与能力包。改动后运行 `pnpm fmt:rust`，并按改动范围跑对应 crate 的 `cargo test --manifest-path apps/rust-host/Cargo.toml -p <crate>`（禁止本地执行全仓 `pnpm test:rust`）；格式由 `.githooks/pre-commit` 检查，CI 跑格式检查与全量测试 |
+  | `apps/rust-host/` | Rust 宿主 `ftai-rust-host`，自成一个 Cargo 工作区。`crates/` 是宿主本身：插件框架 `framework`、扩展点表 `ext`、宿主协议 `remote`、Agent 核心 `agent`、会话存储 `session`、模型调用 `llm`、TS 插件进程 `plugin-host`，入口与组合清单在 `host`，命令行工具 `ftai` 在 `cli`（把宿主装到没有桌面端的机器上，连用户的后台服务跑一次性任务 `ftai run`、给外部应用起只装某个 profile 插件的进程 `ftai app`；桌面安装包里也放在宿主旁边，使用说明见 `docs/linux.md`）；`plugins/` 是核心插件（Rust，静态编进宿主）；`builtin/` 是随宿主分发的内置 Skill 与能力包。改动后运行 `pnpm fmt:rust`，并按改动范围跑对应 crate 的 `cargo test --manifest-path apps/rust-host/Cargo.toml -p <crate>`（禁止本地执行全仓 `pnpm test:rust`）；格式由 `.githooks/pre-commit` 检查，CI 跑格式检查与全量测试 |
   | `apps/browser-host/` | macOS 的 Chrome 原生消息宿主 `ftai-browser-host`（Rust），自成一个 Cargo 工作区。改动后运行 `pnpm fmt:rust` 与 `cargo test --manifest-path apps/browser-host/Cargo.toml`；格式由 `.githooks/pre-commit` 检查，CI 跑格式检查与测试 |
   | `apps/browser-extension/` | Chrome 扩展 `@ftai/browser-extension`：经原生消息连 `ftai-browser-host`，让模型操作 Chrome 里本对话的标签页。两档扩展 ID 写在 `channels.json`，宿主与主进程编译时都读它；`pnpm build:browser-extension` 构建到 `dist/<档位>`，版本号单独管理，见其中的 `README.md` |
   | `packages/plugin-runtime/` | TS 插件进程的运行时 `@ftai/plugin-runtime`：Rust 宿主以 Electron 的 Node 模式起它，加载 TS 插件的宿主一半。随应用分发的一方 TS 插件与应用的两行都是它的依赖 |
@@ -66,7 +66,7 @@
     ```
 
   - 等 `http://127.0.0.1:<端口>/json/list` 出现 `ftai-app://` 页面后，用 `@playwright/test` 的 `chromium.connectOverCDP('http://127.0.0.1:<端口>')` 连接。优先按真实 DOM、角色和可访问名称操作，收集 `pageerror` 与 console error。必要的内部状态探针临时写在仓库外脚本，绑定当前应用实例并在走查后撤销，不作为产品 API，不把凭据或完整应用状态输出到日志。
-  - 只读走查（不测远程控制）在启动前关掉远程控制，否则同账号时后起的实例会抢走手机连接（包括用户正式版的），已发版的客户端还会与它反复互顶，见 `docs/features/remote-control.md`。`disabled.json` 已存在时把这一项并进去，不覆盖其他行；测导入时不写，这个文件已存在时宿主不再采纳 0.12 的开关。
+  - 只读走查（不测远程控制）在启动前关掉远程控制，否则同账号时后起的实例会抢走手机连接（包括用户正式版的），已发版的客户端还会与它反复互顶。`disabled.json` 已存在时把这一项并进去，不覆盖其他行；测导入时不写，这个文件已存在时宿主不再采纳 0.12 的开关。
 
     ```bash
     mkdir -p <走查目录>/host/plugins
@@ -97,16 +97,16 @@
 
 ## UI 风格规范
 
-- 改动 `packages/client/app/src/client/components` 或一方插件界面前，必须先阅读 `docs/specs/UI-STYLE-GUIDE.md`（全局字号、颜色 token、圆角/阴影、聚焦环、通用控件）及对应领域子规范（`docs/specs/ui/`）并遵守；规范未覆盖的场景先补充对应文档再动手。静态红线由 `tests/ui-style-guard.test.ts` 守卫。
+- 改动 `packages/client/app/src/client/components` 或一方插件界面前，遵守项目统一的字号档位、语义颜色 token、圆角/阴影、聚焦环与通用控件规范（所有 token 定义在 `packages/client/app/src/client/styles/index.css`）。静态红线由 `tests/ui-style-guard.test.ts` 守卫。
 
 ## 设置页约束
 
-- 新增或改动 `packages/client/app/src/client/components/react/settings/` 下的任何页面前，必须先阅读 `docs/specs/UI-STYLE-GUIDE.md` 与 `docs/specs/ui/settings.md`。
+- 新增或改动 `packages/client/app/src/client/components/react/settings/` 下的任何页面前，必须遵循既有设置页组件与 token 约定。
 - 设置子页面必须由 `SettingsPage` + `SettingsGroup` + `SettingsRow` 组合而成。禁止在该目录下手写页面主标题（`h2.text-2xl`）、卡片外壳（`rounded-surface border … bg-card`）、列宽（`max-w-4xl`）、行内 padding（`items-center px-4 py-3`）和逐行分隔线（`border-t border-border/60`），也禁止用裸 `<section>` 自造页面外壳。
 - 设置页的几何与配色一律消费 `packages/client/app/src/client/styles/index.css` 中的 `--settings-*` token 与 `.settings-*` 公共类，不在组件内写等价字面量；需要新的几何档位时先加 token。
 - 行右侧控件只允许规范列出的六种形态。只有图标的行内按钮仅在「同一卡片内所有行的操作完全同构」时可用，且必须配 tooltip、`aria-label` 并始终保留布局位置。
-- 需要新的控件类型、新的卡片形态或新的分组层级时，先补 `docs/specs/ui/settings.md` 与对应 token/组件，再改页面；不得在单个页面内先行发明一套。
-- 设置组件位于 `components/react/settings/`。核心页面登记在 `settings/settings-pages.tsx`，业务可用性由 `stores/react/settings-pages.ts` 共用；插件页在 `FeatureDefinition.settings` 声明，不占侧栏：入口在「功能与插件」页的行上，画在这一行的详情页里，最前面是应用给的开关：一方功能是功能开关（设置页关着也在），已安装的第三方插件是插件开关（停用时设置页随之没有）；能力中心「插件」Tab 的插件详情里的「设置」打开的是同一页（docs/features/feature-pages.md）。**唯一例外是电脑操控**：它在「集成」组浏览器之后单独占一格侧栏（入口常驻，停用后仍在，页面里给启用开关），位置由核心侧栏表写死，不扩展 SDK 契约，也不在「功能与插件」页列出。具名内容用 ReactNode props，默认内容用 children；详情由 shell 的 settingsDetail 控制，切换或重复打开页面会清理详情。
+- 需要新的控件类型、新的卡片形态或新的分组层级时，先补对应 token/组件，再改页面；不得在单个页面内先行发明一套。
+- 设置组件位于 `components/react/settings/`。核心页面登记在 `settings/settings-pages.tsx`，业务可用性由 `stores/react/settings-pages.ts` 共用；插件页在 `FeatureDefinition.settings` 声明，不占侧栏：入口在「功能与插件」页的行上，画在这一行的详情页里，最前面是应用给的开关：一方功能是功能开关（设置页关着也在），已安装的第三方插件是插件开关（停用时设置页随之没有）；能力中心「插件」Tab 的插件详情里的「设置」打开的是同一页。**唯一例外是电脑操控**：它在「集成」组浏览器之后单独占一格侧栏（入口常驻，停用后仍在，页面里给启用开关），位置由核心侧栏表写死，不扩展 SDK 契约，也不在「功能与插件」页列出。具名内容用 ReactNode props，默认内容用 children；详情由 shell 的 settingsDetail 控制，切换或重复打开页面会清理详情。
 
 ## 国际化要求
 
@@ -171,21 +171,21 @@
 
 ## Rust 宿主与插件
 
-- 宿主的插件框架借 Cordis 的概念：作用域、effect 随撤销释放、服务与依赖等待、有序的事件与瀑布，只做用到的部分（`crates/framework`，`docs/rust-host/architecture.md` 的「插件框架」）。
-- 新的业务能力写成插件，不放进主进程。归类规则见 `docs/rust-host/plugin-map.md`：
+- 宿主的插件框架借 Cordis 的概念：作用域、effect 随撤销释放、服务与依赖等待、有序的事件与瀑布，只做用到的部分（`crates/framework`，`docs/architecture.md` 的「插件框架」）。
+- 新的业务能力写成插件，不放进主进程：
   - 归为核心的写成 Rust 核心插件（`apps/rust-host/plugins/<id>`），静态编进宿主，运行中可以停用、启用；
   - 其余写成 TS 插件（`packages/plugins/<id>`），宿主一半跑在 TS 插件进程里，写法与第三方插件相同。
 - 宿主的组合在 `crates/host/src/lib.rs`：核心插件与它们的配置，以及随应用分发的 TS 插件清单（两半一起；`always_on` 的行不能关；「功能与插件」页列出的一方功能是 `resident` 的常驻行，开关只停工作部分，绑在上面的核心插件经 `ftai_ext::switch` 自己跟随开关，其余行绑的核心插件随行开关停用、启用）。删掉清单里的一行就能把后端是 TS 或没有后端的插件整体移出应用；绑了核心插件的行（`core`）要连同核心插件的注册（`register_plugins`）与配置（`composition`）一起删，只删这一行时界面没了，核心插件的后台还在跑。
-- 插件之间不 import 运行时代码，经宿主上提供的服务协作（`inject`）；仅类型引用对方包公开的服务、事件与 remote 声明可以。改 Agent 行为用哪个扩展点见 `docs/rust-host/plugin-contract.md`。
+- 插件之间不 import 运行时代码，经宿主上提供的服务协作（`inject`）；仅类型引用对方包公开的服务、事件与 remote 声明可以。改 Agent 行为用哪个扩展点见 `docs/plugins/reference/host-services.md`。
 - 注册一律挂在插件上下文上，停用、卸载或热替换时自动撤销，不自己保管撤销函数：TS 插件经 `ctx.effect()`、`ctx.on()` 等；Rust 核心插件经 `Context` 的 `effect`、`spawn`、`provide`、`hold` 与 `remote.call`、`remote.stream`。
 - 模型可见的输入必须能从会话日志重建：新增模型可见的输入要配会话事件；插件自定义的会话事件标记 `ignorable: true`，否则卸载插件后相关会话打不开。
 - 会话格式是 dsh 0.2.1-alpha.2 的 v4，0.12 写下的会话原地可用（`crates/session`）。2026-11-18 起不再支持装回 0.12.5：新版写过的会话不保证 0.12.5 打得开。会写会话的用例结束时核对写法没有超出登记过的范围（`crates/agent/tests/fixtures/session-shapes.json`）。超出时确认是有意的改动、已有的读取路径（折叠、投影、界面）认得它，再改 fixture。
 - TS 插件的宿主一半与插件进程里所有 TS 插件同进程、没有隔离，不依赖 React/ReactDOM、Zustand、electron 与任何界面一半。界面一半只引用本包宿主一半的类型，运行时经 `ctx.remote` 调用。TS 插件的命名空间随它的宿主一半挂上；核心插件的命名空间由应用提供（`services/rust/plugin-remote.rust.ts`）。界面一半与渲染进程的服务层只仅类型引用插件的 remote 契约，在 `ctx.inject(['remote.<命名空间>'], …)` 里等它挂上。
 - 宿主一半给界面用的接口：
-  - TS 插件写成 remote：服务继承 `TypertRemoteService`，界面可调用的方法加 `@Remote`（`@ftai/plugin-sdk/host`），参数与返回值只用 JSON，边界类型放在 `src/types.ts`（经 `./types` 导出）；构建时在 `tsc` 之后运行 `ftai-plugin-remote` 生成 `lib/remote.*`。宿主主动推送写成流式方法，与会话相关的方法直接收 `sessionId`。方法名不得与命名空间服务自己的成员撞名（`remove`、`has`、`install` 等），重名的方法在界面一侧挂不上。写法与 package.json 的要求见 `docs/rust-host/plugin-contract.md` 的「前后端通信」。
-  - Rust 核心插件经 `remote.call`、`remote.stream` 登记 `<命名空间>.<方法>`，边界类型用 ts-rs 生成（见「仓库布局与验证」）；预期失败返回稳定错误码（`RemoteError`）。方法默认不对远程控制的控制端放开，要放开的在登记之后用 `remote.open_to_controllers` 声明，并更新清单 `apps/rust-host/crates/host/tests/controller-methods.txt`（`UPDATE_GENERATED=1 cargo test --manifest-path apps/rust-host/Cargo.toml -p ftai-host --test controller_methods`）；规则见 `docs/rust-host/remote-control.md`。
-- TS 插件要与插件进程共用一份的包（`cordis`、`@ftai/plugin-sdk`）写进 `devDependencies`，不打进产物：第二份 `cordis` 会让作用域分裂，注册落到错误的层级。依赖声明的规则见 `docs/rust-host/plugin-contract.md` 的「依赖声明」。
-- 插件 SDK 发给第三方，只依赖公开的包，不引用应用内部的包与源码；插槽类型、编译选项与模板以它为准。改了它，`pnpm build` 会连同模板一起构建，模板要照常通过；对插件可见的变化同步更新 `docs/rust-host/plugin-contract.md`，由代码生成的表运行 `node scripts/build/plugin-contract-doc.mjs` 更新（`tests/plugin-contract-doc.test.ts` 核对）。npm 上 SDK 与 host-api 的 `next` 标签停在旧版，文档与模板里安装时写明主版本（如 `@ftai/plugin-sdk@2`）；不发布的 `@ftai/plugin-sdk-internal` 不能作第三方插件的依赖。
+  - TS 插件写成 remote：服务继承 `TypertRemoteService`，界面可调用的方法加 `@Remote`（`@ftai/plugin-sdk/host`），参数与返回值只用 JSON，边界类型放在 `src/types.ts`（经 `./types` 导出）；构建时在 `tsc` 之后运行 `ftai-plugin-remote` 生成 `lib/remote.*`。宿主主动推送写成流式方法，与会话相关的方法直接收 `sessionId`。方法名不得与命名空间服务自己的成员撞名（`remove`、`has`、`install` 等），重名的方法在界面一侧挂不上。写法与 package.json 的要求见 `docs/plugins/remote.md` 与 `docs/plugins/reference/manifest.md`。
+  - Rust 核心插件经 `remote.call`、`remote.stream` 登记 `<命名空间>.<方法>`，边界类型用 ts-rs 生成（见「仓库布局与验证」）；预期失败返回稳定错误码（`RemoteError`）。方法默认不对远程控制的控制端放开，要放开的在登记之后用 `remote.open_to_controllers` 声明，并更新清单 `apps/rust-host/crates/host/tests/controller-methods.txt`（`UPDATE_GENERATED=1 cargo test --manifest-path apps/rust-host/Cargo.toml -p ftai-host --test controller_methods`）。
+- TS 插件要与插件进程共用一份的包（`cordis`、`@ftai/plugin-sdk`）写进 `devDependencies`，不打进产物：第二份 `cordis` 会让作用域分裂，注册落到错误的层级。依赖声明的规则见 `docs/plugins/reference/manifest.md`。
+- 插件 SDK 发给第三方，只依赖公开的包，不引用应用内部的包与源码；插槽类型、编译选项与模板以它为准。改了它，`pnpm build` 会连同模板一起构建，模板要照常通过；对插件可见的变化同步更新 `docs/plugins/` 中对应的开发指南与 API 参考。npm 上 SDK 与 host-api 的 `next` 标签停在旧版，文档与模板里安装时写明主版本（如 `@ftai/plugin-sdk@2`）；不发布的 `@ftai/plugin-sdk-internal` 不能作第三方插件的依赖。
 - 本节与上一节的依赖方向（TS 一侧）由 `pnpm check:deps` 校验。
 
 ## 渲染进程分层
@@ -206,14 +206,14 @@
   - 样式直接用 Tailwind 类：应用的样式表扫描一方插件的界面一半；功能专属的 token 与类放插件自己的样式里。
   - 持久状态在每次 `apply` 内创建，组件用 `useSyncExternalStore` 或本地 React 状态；订阅/计时器/remote 等资源由 `ctx.effect` 与组件 effect 释放，不与应用共享 store。快照引用必须稳定；旧代迟到的结果不能写入接手方。
   - 插件撤销时应用移除它的右栏标签而不调用 `dispose`，插件自己回收它建的资源（如终端的 xterm 实例与全局监听）。
-- 设置「功能与插件」页列出 Rust 宿主随应用分发的一方功能插件，以及「已安装的插件」（第三方插件，开关是插件开关，两半一起停用；浏览、安装、更新、卸载在能力中心「插件」Tab）。一方功能插件的名称与说明取包的 `locale/en.json`、`locale/zh-CN.json`（`meta.title`、`meta.description`；关掉的插件不注册，界面拿不到它的文案）。每行整行进它的详情页，开关在详情页第一张卡片，当场生效。这个开关是功能开关，不是插件开关（docs/features/feature-pages.md 的「功能开关」）：插件常驻，关着时不读外部数据、不在后台运行、不连外部服务、不给模型工具，入口、功能页（由应用画关闭的样子）与设置照常；工作挂在只在开着时存在的作用域里（核心插件用 `ftai_ext::switch`，宿主一半就是工作部分的随开关停用），不靠各处判断开关。命令行与插件自己的入口改的是同一份开关。内置功能（自选、问题反馈、终端、对话来源）与修复、通知的送达通道（应用更新、公告）不允许关闭，也不列出（清单里的 `always_on`，功能定义里的 `alwaysOn`）。
+- 设置「功能与插件」页列出 Rust 宿主随应用分发的一方功能插件，以及「已安装的插件」（第三方插件，开关是插件开关，两半一起停用；浏览、安装、更新、卸载在能力中心「插件」Tab）。一方功能插件的名称与说明取包的 `locale/en.json`、`locale/zh-CN.json`（`meta.title`、`meta.description`；关掉的插件不注册，界面拿不到它的文案）。每行整行进它的详情页，开关在详情页第一张卡片，当场生效。这个开关是功能开关，不是插件开关：插件常驻，关着时不读外部数据、不在后台运行、不连外部服务、不给模型工具，入口、功能页（由应用画关闭的样子）与设置照常；工作挂在只在开着时存在的作用域里（核心插件用 `ftai_ext::switch`，宿主一半就是工作部分的随开关停用），不靠各处判断开关。命令行与插件自己的入口改的是同一份开关。内置功能（自选、问题反馈、终端、对话来源）与修复、通知的送达通道（应用更新、公告）不允许关闭，也不列出（清单里的 `always_on`，功能定义里的 `alwaysOn`）。
 - 核心代码（导航、AppShell.tsx 等）只读注册表，不引用任何插件；插件之间也不引用运行时代码，宿主能力经服务协作，两边界面都要用的纯逻辑抽成独立的库包（如聊天行情卡片与自选共用的 `@ftai/market-data`）。规则由 `pnpm check:deps` 校验。
 - 工作区主列的视图——核心视图（聊天、已安排、能力中心）与插件注册的视图——统一由 `packages/client/app/src/client/components/react/layout/workspace-view.tsx` 描述成同一形状（主列组件、顶栏左侧、右栏用法），AppShell.tsx 只按描述渲染；新增核心视图在那里登记，不在 AppShell 里加分支。主列与顶栏组件不接收 props，所需状态从 store 读，主界面提示用 `useShellNotice`。
 - 新增或迁入功能插件的验收：在仓库副本里删掉插件包与 Rust 宿主清单里的那一行（绑了核心插件的行连同核心插件的注册与配置一起删），并手工去掉 `packages/plugin-runtime` 的依赖和锁文件里对应的条目，之后 `pnpm install --frozen-lockfile`、typecheck、check:deps、build 与 `cargo check` 仍通过，应用照常启动，该功能的入口、页面、浮层与文案全部消失，其他功能不受影响；能关掉的插件实测一次运行中停用再启用。
 - 只有宿主一半、不进「功能与插件」页的一方插件（documents、market）是核心的宿主能力，随核心分发，不做上面的删包验收：核心服务层与共用库（如 `@ftai/market-data`）按类型引用它们生成的 `/remote`、`/types`，以此为唯一来源，不复制类型。依赖它们的功能插件（如依赖 market 的 watchlist）仍按上面验收。
 - 插件可能由第三方开发，凡是由功能 id 派生的标识都要与核心隔开：导航、右栏作用域、右栏标签 kind、菜单命令 key（同时是快捷键 id）与设置页 tab 统一加 `feature:` 前缀，偏好经公开入口的 `preferences(featureId)` 自动加 `feature:<id>:` 前缀；id 撞名的功能在注册时被拒绝并上报（先注册的优先）；Markdown 代码块的语言名会写进模型输出与历史会话，不加前缀，撞名时单独跳过并上报；插件状态按功能与 apply 代际隔离，埋点用内部入口 `@ftai/plugin-sdk-internal/app` 的 `track(featureId, name)`（只给一方插件，事件名为 `<功能 id>.<name>`），不在核心登记功能专属的事件。
 - 插件内部用相对路径引用自己的模块。仅内部用户可见等可见性判断放在功能定义里（如 `view.internal`），由导航统一执行，不在各处重复判断。
-- 「FtAi 功能」里的一方功能给谁用由远程开关决定（宿主清单里标 `gated`，见 `docs/features/feature-availability.md`）：不可用时宿主停掉整行，插件自己不再按内部身份过滤。新增这类功能要先在服务端的配置里加上它的包名才会出现。
+- 「FtAi 功能」里的一方功能给谁用由远程开关决定（宿主清单里标 `gated`）：不可用时宿主停掉整行，插件自己不再按内部身份过滤。新增这类功能要先在服务端的配置里加上它的包名才会出现。
 
 ## 主进程职责
 

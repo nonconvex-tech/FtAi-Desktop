@@ -1,4 +1,4 @@
-//! 功能的远程开关（docs/features/feature-availability.md）：受管控的一方功能行（宿主组合里标了 `gated` 的）能不能用，由服务端按账号、
+//! 功能的远程开关：受管控的一方功能行（宿主组合里标了 `gated` 的）能不能用，由服务端按账号、
 //! 版本与平台算好下发，管理端在配置中心改。
 //!
 //! - 拉取：账号恢复之后、登录主体变化时各拉一次，之后每 [`REFRESH_INTERVAL`] 一次，经账号插件发出；
@@ -23,7 +23,7 @@ use ts_rs::TS;
 use crate::TsPlugins;
 
 pub(crate) const AVAILABILITY_FILE: &str = "availability.json";
-/// 定时重拉的间隔（产品约束，见 docs/features/feature-availability.md）。
+/// 定时重拉的间隔。
 const REFRESH_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 /// 一个受管控功能的可用性。

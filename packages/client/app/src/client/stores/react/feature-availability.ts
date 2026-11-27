@@ -2,7 +2,7 @@ import { createStore } from 'zustand/vanilla'
 import type { FeatureAvailability, FeatureAvailabilityService } from '@/services/feature-availability.service'
 
 /**
- * 受远程开关管控的一方功能行在界面的投影，按包名（docs/features/feature-availability.md）。不受管控的行不在表里：照常列出、不加标记。
+ * 受远程开关管控的一方功能行在界面的投影，按包名。不受管控的行不在表里：照常列出、不加标记。
  * 宿主停用不可用的行时注册随之撤销，这里只决定「功能与插件」页列不列它、入口旁加不加「内部」标记。
  */
 export function createFeatureAvailability(service: FeatureAvailabilityService) {

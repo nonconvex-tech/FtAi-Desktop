@@ -31,7 +31,7 @@ export interface WorkspaceBannerProps {
 }
 
 /**
- * 主内容区顶部信息横幅（遵守 docs/specs/ui/auth-and-misc.md「主内容区横幅」）：
+ * 主内容区顶部信息横幅（遵守 项目规格文档「主内容区横幅」）：
  * - 采用顶部对齐（`items-start`）+ 正文自然换行，确保含动态列表的长提示无需悬停即可一眼读完；
  * - 图标（`size-4` + `mt-0.5`）与关闭按钮（`size-6` + `-my-0.5`）均与 `leading-5`（20px）首行垂直居中对齐；
  * - 仅正文文本节点开启 `.text-selectable`，避免按钮区域被意外选中。

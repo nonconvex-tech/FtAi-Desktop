@@ -327,7 +327,7 @@ const VENDORED_SOURCE_LICENSES = {
 
 const SHIPPED_CRATES = [
   { manifest: join("apps", "rust-host", "Cargo.toml"), name: "ftai-host", platforms: ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"] },
-  // 命令行工具 ftai 放在宿主旁边随包分发（docs/rust-host/cli.md）
+  // 命令行工具 ftai 放在宿主旁边随包分发
   { manifest: join("apps", "rust-host", "Cargo.toml"), name: "ftai-cli", platforms: ["aarch64-apple-darwin", "x86_64-pc-windows-msvc"] },
   { manifest: join("apps", "browser-host", "Cargo.toml"), name: "ftai-browser-host", platforms: ["aarch64-apple-darwin"] },
   // macOS 电脑操控小程序 FtAi Computer Use.app（scripts/package/prepare-computer-use.mjs）

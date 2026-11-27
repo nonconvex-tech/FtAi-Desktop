@@ -2568,7 +2568,7 @@ const enUS = {
       noOutputSuccess: "Command executed with no output",
       arguments: "Arguments: {value}", result: "Result: {value}", argumentsLabel: "Arguments", resultLabel: "Result",
       resultTruncated: "Too long; showing the first {count} characters", resultImageAlt: "Image returned by the tool", openResultImage: "Enlarge tool image", error: "Error: {value}",
-      // 执行轨迹里收起的一组步骤的摘要（docs/features/chat-activity-groups.md）：各段用 separator 连起来，只列出现过的类别。
+      // 执行轨迹里收起的一组步骤的摘要：各段用 separator 连起来，只列出现过的类别。
       // 各段一律小写，句首字母由样式统一大写（.transcript-row-title.is-sentence）
       activity: {
         separator: ", ",

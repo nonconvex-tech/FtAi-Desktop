@@ -18,7 +18,7 @@ const text = (value: unknown, field: string, max: number): string =>
   typeof value === 'string' && value.length <= max ? value : invalid(field)
 /** 来源开关最多记多少个：注册的来源撤销后开关留着，防止无限增长。 */
 const MAX_FEEDS = 64
-/** 一个来源最多几个选项、一个选项最多勾几项（产品约束，见 docs/features/superagent.md）。 */
+/** 一个来源最多几个选项、一个选项最多勾几项。 */
 export const MAX_FEED_OPTIONS = 8
 export const MAX_OPTION_VALUES = 200
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/

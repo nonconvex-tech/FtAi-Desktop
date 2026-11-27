@@ -1,4 +1,4 @@
-# 数据源（docs/rust-host/plugin-map.md「模型工具、数据与可视化」）：照 0.12 的 `@ftai/plugin-data-sources`（翻译旧版的 `ext/data-sources`
+# 数据源：照 0.12 的 `@ftai/plugin-data-sources`（翻译旧版的 `ext/data-sources`
 # 与 app-server 的 `dataSources/*`）。包在 `$FTAI_HOME/data-sources/`，启用状态在 `FTAI_HOST_HOME/data-sources.json`，凭据进凭据服务，
 # 会话勾选记在会话日志；模型的 data_list / data_read / data_query 按会话可见的源收起。
 [package]

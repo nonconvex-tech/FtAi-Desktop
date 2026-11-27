@@ -1,4 +1,4 @@
-//! 内置内联可视化核心插件 `visualize`（`docs/features/visualize.md`）：
+//! 内置内联可视化核心插件 `visualize`：
 //!
 //! - 启动时把编译期内嵌的 `widget.html` 登记为 `ftaiMcp` 的内存级内置 MCP App 资源
 //!   （`server = "ftai_visualize"`，`uri = "ui://ftai-visualize/widget.html"`），不起外部子进程、不占「设置 → MCP」列表。
