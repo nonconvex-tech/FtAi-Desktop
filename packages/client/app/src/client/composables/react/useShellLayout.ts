@@ -3,11 +3,11 @@ import { useStore } from 'zustand'
 import type { ReactShell } from '@/stores/react/shell'
 
 /** 测量与 DOM 监听归视图，偏好和收放状态归 shell；StrictMode 清理后可重新建立。 */
-export function useShellLayout(shell: ReactShell, available: boolean, requiredWidth: number, enabled: boolean) {
+export function useShellLayout(shell: ReactShell, available: boolean, enabled: boolean) {
   const root = useRef<HTMLDivElement>(null)
   const autoCollapsed = useStore(shell.layout.store, state => state.autoCollapsed && state.available)
   const peeking = useStore(shell.layout.store, state => state.peeking && state.available)
-  useLayoutEffect(() => { if (enabled) shell.layout.configure(available, requiredWidth) }, [shell, available, requiredWidth, enabled])
+  useLayoutEffect(() => { if (enabled) shell.layout.configure(available) }, [shell, available, enabled])
   useLayoutEffect(() => {
     if (!enabled || !root.current) return
     const element = root.current

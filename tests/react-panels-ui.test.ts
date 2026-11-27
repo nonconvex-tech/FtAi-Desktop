@@ -279,10 +279,9 @@ it('撤销功能不调用已撤销定义的 dispose，旧 SDK hook 句柄不能�
   expect(api!.openFeatureTab('tool')).toBe(false)
 })
 
-it('设置隐藏的零尺寸不改有效工作区宽度，返回时撑窗按现场几何计算而不逐轮放大', async () => {
+it('设置隐藏的零尺寸不改有效工作区宽度', async () => {
   const f = await fixture()
   vi.stubGlobal('innerWidth', 1280)
-  const ensure = vi.spyOn(f.shell.windowChrome, 'ensureWidth')
   await act(async () => f.p.openBrowser('side', undefined, 'https://example.test/'))
   for (let i = 0; i < 3; i++) {
     await act(async () => f.shell.openSettings())
@@ -291,8 +290,40 @@ it('设置隐藏的零尺寸不改有效工作区宽度，返回时撑窗按现�
     await act(async () => f.shell.closeSettings())
     await act(async () => f.measureWorkspace())
   }
-  expect(ensure.mock.calls.length).toBeGreaterThan(0)
-  expect(Math.max(...ensure.mock.calls.map(([width]) => width))).toBeLessThanOrEqual(1280)
+})
+
+it('拖动右栏手柄（照 Codex）：不足 160 收起、拖回来重新展开，拖过最宽进完整视图；拖动期间手柄一直在', async () => {
+  const f = await fixture()
+  await act(async () => f.p.openBrowser('side', undefined, 'https://example.test/'))
+  await act(async () => f.measureWorkspace())
+  const handle = () => document.querySelector('.change-sidebar-resize-handle')
+  const pointer = (type: string, clientX: number) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 })
+    Object.defineProperty(event, 'pointerId', { value: 1 })
+    return event
+  }
+  const element = handle()!
+  expect(element).not.toBeNull()
+  // 工作区 936、没存过偏好时默认宽度是 584（也是最宽）；右栏在右，向右拖变窄。
+  const fire = (type: string, x: number) => act(async () => { element.dispatchEvent(pointer(type, x)) })
+  await fire('pointerdown', 1000)
+  await fire('pointermove', 1000 + 434)
+  expect(f.p.current().open).toBe(false)
+  expect(handle()).toBe(element)
+  await fire('pointermove', 1000 + 184)
+  expect(f.p.current().open).toBe(true)
+  expect(f.p.store.getState().ratio).toBeCloseTo(80 / 264, 6)
+  await fire('pointermove', 1000 - 300)
+  expect(f.p.store.getState().fullView).toBe(true)
+  expect(handle()).toBe(element)
+  await fire('pointermove', 1000)
+  expect(f.p.store.getState().fullView).toBe(false)
+  await fire('pointerup', 1000)
+  // 松手在不足 160 时保持收起
+  await fire('pointerdown', 1000)
+  await fire('pointermove', 1000 + 500)
+  await fire('pointerup', 1000 + 500)
+  expect(f.p.current().open).toBe(false)
 })
 
 it('底部面板为空时只打开首选落点在底部的功能；完整视图切到标签时主列只设 invisible', async () => {

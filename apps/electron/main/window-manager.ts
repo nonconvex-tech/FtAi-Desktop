@@ -58,8 +58,9 @@ export class WindowManager {
       icon: appIcon || undefined,
       width: 1280,
       height: 800,
-      minWidth: 500,
-      minHeight: 500,
+      // 照 Codex 主窗口的最小尺寸；进入主界面后渲染进程还会按同一组值再设一次。
+      minWidth: 480,
+      minHeight: 600,
       show: false, // 避免白屏闪烁，待 ready-to-show 后再呈现
       webPreferences: {
         preload: this.options.preloadPath,

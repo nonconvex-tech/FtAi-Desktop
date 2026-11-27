@@ -30,6 +30,11 @@ export interface BrowserEntryPlacementInput {
   viewport: { width: number; height: number };
   /** 主进程为整页截图请求把 webview 撑到的整页 CSS 尺寸；没在撑大时为 null 或不给。 */
   captureSurface?: { width: number; height: number } | null;
+  /**
+   * 这个标签上次在侧栏里显示时的尺寸；没显示过时为 null 或不给。不在侧栏显示时（移出视口、为截图、为画中画取流）
+   * 网页按它排版，没有才按 1280×720（照 Codex 的 `lastVisibleBounds ?? {width:1280,height:720}`），见 `hiddenEntrySize`。
+   */
+  hiddenSize?: { width: number; height: number } | null;
 }
 
 /**
@@ -54,12 +59,12 @@ function armedAtCorner(viewport: { width: number; height: number }, size: { widt
  * armed 一律用固定尺寸、不读 `hostRect`：`hostRect` 是所有会话共用的「当前前台面板」实时几何，armed 的标签往往不属于当前前台，
  * 用它会让拖侧边栏（甚至在别的会话里拖）改变这个标签的截图尺寸。固定尺寸把截图画布和当前 UI 状态彻底解耦，尺寸稳定、可预测。
  */
-export function armedFallbackRect(viewport: { width: number; height: number }): BrowserEntryRect {
-  return armedAtCorner(viewport, hiddenEntrySize(viewport));
+export function armedFallbackRect(viewport: { width: number; height: number }, size?: { width: number; height: number } | null): BrowserEntryRect {
+  return armedAtCorner(viewport, hiddenEntrySize(viewport, size));
 }
 
 export function browserEntryPlacement(input: BrowserEntryPlacementInput): BrowserEntryPlacement {
-  const { visible, hostRect, armedForCapture, viewport, captureSurface } = input;
+  const { visible, hostRect, armedForCapture, viewport, captureSurface, hiddenSize } = input;
 
   // 内置整页截图参考 Codex 的做法临时撑大 webview。撑大的尺寸不能比宿主窗口大——比窗口大时截出来是
   // 平铺重复的错图——所以尺寸与窗口取小；容器透明，用户正看着这个标签也一样看不到撑大过程。
@@ -87,14 +92,14 @@ export function browserEntryPlacement(input: BrowserEntryPlacementInput): Browse
     // 一律用固定尺寸，不读 hostRect：hostRect 是所有会话共用的「当前前台面板」实时几何，
     // 而 armed 的标签往往不属于当前前台（切走、切到别的会话）。用它会让「拖当前侧边栏」
     // 甚至「在别的会话里拖」都改变这个标签的截图尺寸。固定尺寸把截图和当前 UI 彻底解耦。
-    return { mode: "armed", rect: armedFallbackRect(viewport) };
+    return { mode: "armed", rect: armedFallbackRect(viewport, hiddenSize) };
   }
 
-  // 移出可视区保活。排版尺寸与 armed 相同：不在侧栏里显示的标签一律按同一个尺寸排版，
+  // 移出可视区保活。排版尺寸与 armed 相同：不在侧栏里显示时一律按同一个尺寸（上次的侧栏尺寸，没有就 1280×720），
   // 截图、取流、执行坐标动作时网页不会因为换了落点而重排，agent 看到的坐标系也一直是同一个。
   return {
     mode: "parked",
-    rect: { left: -2 * viewport.width, top: 0, ...hiddenEntrySize(viewport) },
+    rect: { left: -2 * viewport.width, top: 0, ...hiddenEntrySize(viewport, hiddenSize) },
   };
 }
 
@@ -110,26 +115,44 @@ export function intersectsViewport(
 }
 
 /**
- * 标签不在侧栏里显示时（移出视口、为截图、为画中画取流三种放法）网页排版用的尺寸：参考 Codex 内置浏览器的默认 1280×720。
- * 在侧栏里显示时照旧按侧栏尺寸；整页截图撑大的规则不变。
+ * 标签从没在侧栏里显示过时，不在侧栏显示（移出视口、为截图、为画中画取流三种放法）的网页排版尺寸：参考 Codex 内置浏览器的默认 1280×720。
+ * 在侧栏里显示过之后改按上次的侧栏尺寸（见 `BrowserEntryPlacementInput.hiddenSize`）；在侧栏里显示时照旧按侧栏尺寸；整页截图撑大的规则不变。
  */
 export const HIDDEN_ENTRY_SIZE = { width: 1280, height: 720 } as const;
 
 /**
- * 不在侧栏里显示时的排版尺寸：1280×720；窗口放不下时取窗口里放得下的最大 16:9（等比缩小，宽高各自四舍五入，再各自不超过窗口）。
- * 例：窗口 1000×700 → 1000×563；500×500 → 500×281。
+ * 标签在侧栏里的尺寸要保持不变这么久，才记成它的「上次侧栏尺寸」（见 `BrowserEntryPlacementInput.hiddenSize`）。
+ * 右栏收起、展开时网页仍按侧栏排版，宽度一帧帧变化（实测收起约 250 毫秒从 365 缩到 0），动画中途的尺寸不能记；
+ * 拖宽侧栏、改窗口大小同理，停稳了再记。收放动画是 `--sidebar-layout-motion-duration`（240 毫秒），取 400 毫秒；
+ * 多出的 160 毫秒余量**无依据**（Codex 没有这一步：它在侧栏开始收起时就把标签当作不可见，动画中途不记）。
  */
-export function hiddenEntrySize(viewport: { width: number; height: number }): { width: number; height: number } {
+export const VISIBLE_SIZE_SETTLE_MS = 400;
+
+/**
+ * 不在侧栏里显示时的排版尺寸：上次的侧栏尺寸（`size`），没有就 1280×720；窗口放不下时等比缩到窗口里放得下
+ * （宽高各自四舍五入，再各自不超过窗口），只缩不放。
+ * 例：没有上次尺寸、窗口 1000×700 → 1000×563；上次 1500×900、窗口 1000×600 → 1000×600；上次 365×712、窗口 1600×900 → 365×712。
+ *
+ * 为什么沿用侧栏尺寸（照 Codex）：只用固定的 1280×720 时，每次点画中画展开侧栏、再收起，网页都要在 16:9 与侧栏的比例之间重排一次，
+ * agent 这一轮还在跑时还可能按重排前的截图坐标点偏。沿用之后只有第一次展开时重排一次，画中画随之是侧栏的比例。
+ */
+export function hiddenEntrySize(
+  viewport: { width: number; height: number },
+  size?: { width: number; height: number } | null,
+): { width: number; height: number } {
+  const target = size && Number.isFinite(size.width) && size.width > 0 && Number.isFinite(size.height) && size.height > 0
+    ? size
+    : HIDDEN_ENTRY_SIZE;
   const base = Number.isFinite(viewport.width)
     && viewport.width > 0
     && Number.isFinite(viewport.height)
     && viewport.height > 0
     ? viewport
-    : HIDDEN_ENTRY_SIZE;
-  // 只缩不放：大窗口里仍按 1280×720 排版。四舍五入可能比窗口多出半个像素，所以再各自夹一次。
-  const scale = Math.min(1, base.width / HIDDEN_ENTRY_SIZE.width, base.height / HIDDEN_ENTRY_SIZE.height);
+    : target;
+  // 只缩不放：窗口放得下时原样排版。四舍五入可能比窗口多出半个像素，所以再各自夹一次。
+  const scale = Math.min(1, base.width / target.width, base.height / target.height);
   return {
-    width: Math.max(1, Math.min(Math.round(HIDDEN_ENTRY_SIZE.width * scale), base.width)),
-    height: Math.max(1, Math.min(Math.round(HIDDEN_ENTRY_SIZE.height * scale), base.height)),
+    width: Math.max(1, Math.min(Math.round(target.width * scale), base.width)),
+    height: Math.max(1, Math.min(Math.round(target.height * scale), base.height)),
   };
 }

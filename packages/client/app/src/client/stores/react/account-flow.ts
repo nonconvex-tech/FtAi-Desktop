@@ -61,9 +61,10 @@ export function createAccountFlow(
       .then(async () => {
         if (disposed || request !== revision || !services.window) return;
         const main = next === "app";
+        // 主界面的最小尺寸照 Codex（480×600）；登录页沿用自己的小窗口。
         await services.window.setMinimumSize({
-          width: main ? 500 : 400,
-          height: 500,
+          width: main ? 480 : 400,
+          height: main ? 600 : 500,
         });
         if (disposed || request !== revision) return;
         if (!main) await services.window.setSize({ width: 400, height: 600 });

@@ -7,7 +7,11 @@ import type { PanelPreferencesSnapshot } from '@/services/panel-preferences.serv
 import { hostSession } from './react-application'
 import { workbenchFixture } from './react-workbench'
 import { foundationBrowser, flushFoundation } from './foundation-browser'
-export async function panelsFixture(cleanup: (() => void)[], saved: Partial<PanelPreferencesSnapshot> = {}) {
+export async function panelsFixture(
+  cleanup: (() => void)[],
+  saved: Partial<PanelPreferencesSnapshot> = {},
+  layoutSaved?: { width: string | null; open: boolean }
+) {
   if (typeof document === 'undefined' || !document.createElement) foundationBrowser()
   else vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   const f = workbenchFixture(),
@@ -38,7 +42,10 @@ export async function panelsFixture(cleanup: (() => void)[], saved: Partial<Pane
     writeSkipSideChatConfirmation: vi.fn()
   }
   const closeWindow = vi.fn(async () => {}),
-    shell = createShell(app, features, closeWindow, { panelPreferences: prefs })
+    layoutPreferences = layoutSaved
+      ? { read: () => layoutSaved, writeWidth: vi.fn(), writeOpen: vi.fn() }
+      : undefined,
+    shell = createShell(app, features, closeWindow, { panelPreferences: prefs, layoutPreferences })
   cleanup.push(() => {
     shell.dispose()
     features.dispose()

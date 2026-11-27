@@ -1,65 +1,49 @@
 import { createStore } from 'zustand/vanilla'
 import {
-  APP_NAVIGATION_RAIL_WIDTH, APP_SHELL_RESERVED_WIDTH, AUTO_COLLAPSE_BUFFER,
-  CHAT_PANE_MIN_WIDTH, NAVIGATION_SIDEBAR_DEFAULT_WIDTH, NAVIGATION_SIDEBAR_MAX_WIDTH,
+  APP_NAVIGATION_RAIL_WIDTH, NAVIGATION_SIDEBAR_DEFAULT_WIDTH, NAVIGATION_SIDEBAR_MAX_WIDTH,
   NAVIGATION_SIDEBAR_MIN_WIDTH, NAVIGATION_SIDEBAR_COLLAPSE_THRESHOLD,
   contextualSidebarWidthFromStored, navigationSidebarWidthLimitFor,
 } from '@/lib/app-layout'
 import { logger } from '@/lib/logger'
 import type { LayoutPreferencesService } from '@/services/layout-preferences.service'
 
-const RESTORE_HYSTERESIS = 32
 const EDGE_REVEAL_WIDTH = 10
 const LEAVE_BUFFER = 16
 
-/** 布局归应用实例；窗口测量只改渲染上限，用户手势才有权写偏好。 */
-export function createShellLayout(preferences?: LayoutPreferencesService, ensureWidth: (width: number) => void = () => {}) {
+/**
+ * 布局归应用实例；窗口测量只改渲染上限，用户手势才有权写偏好。
+ * 窗口越过阈值时的自动开合由应用外壳统一判断（见 `resolveWindowResizeLayout`），这里只提供
+ * 不写偏好的 `setAutoOpen` 和「用户这次运行里还没手动开合过」的 `autoManaged`（照 Codex）。
+ * 展开左栏不撑宽窗口（照 Codex），窗口窄时压窄其余内容。
+ */
+export function createShellLayout(preferences?: LayoutPreferencesService) {
   let initial = { width: null as string | null, open: true }
   try { initial = preferences?.read() ?? initial }
   catch (error) { logger.warn('[react:layout] preferences unavailable', error) }
   const store = createStore(() => ({
     preferredWidth: initial.width === null ? NAVIGATION_SIDEBAR_DEFAULT_WIDTH : contextualSidebarWidthFromStored(initial.width),
-    widthLimit: NAVIGATION_SIDEBAR_MAX_WIDTH, rootWidth: 0, requiredWidth: CHAT_PANE_MIN_WIDTH,
+    widthLimit: NAVIGATION_SIDEBAR_MAX_WIDTH, rootWidth: 0,
     available: true, open: initial.open, autoCollapsed: false, peeking: false,
   }))
-  let disposed = false, forcedOpen = false
+  // Codex 的左栏开合不落盘、每次启动都开着；我们记住了上次关着，把它当成用户的选择，
+  // 否则窗口一拉宽就会把用户关掉的左栏又弹出来。
+  let disposed = false, manual = !initial.open
   let drag: { x: number; width: number; preferred: number } | undefined
   const width = () => Math.min(store.getState().preferredWidth, store.getState().widthLimit)
   function persist(run: () => void) {
     try { run() } catch (error) { logger.warn('[react:layout] saving preference failed', error) }
   }
-  function evaluate(shrinking: boolean) {
-    const state = store.getState()
-    if (disposed || !state.available || state.rootWidth <= 0) return
-    const collapseAt = state.requiredWidth + width() + APP_SHELL_RESERVED_WIDTH + AUTO_COLLAPSE_BUFFER
-    if (state.open && state.rootWidth <= collapseAt) {
-      if (forcedOpen && state.rootWidth >= collapseAt - AUTO_COLLAPSE_BUFFER) return
-      // 打开另一块内容增加需求不等于用户缩窄窗口；只能由真实宽度变化触发收起。
-      if (shrinking) {
-        forcedOpen = false
-        store.setState({ open: false, autoCollapsed: true, peeking: false })
-      }
-    } else if (state.open) forcedOpen = false
-    else if (state.autoCollapsed && state.rootWidth >= collapseAt + RESTORE_HYSTERESIS) {
-      store.setState({ open: true, autoCollapsed: false, peeking: false })
-    }
-  }
   function updateLimit() {
-    const state = store.getState()
-    store.setState({ widthLimit: navigationSidebarWidthLimitFor(state.rootWidth, state.requiredWidth, APP_SHELL_RESERVED_WIDTH) })
+    store.setState({ widthLimit: navigationSidebarWidthLimitFor(store.getState().rootWidth) })
   }
+  /** 用户的开合（按钮、快捷键、拖到收起）：写偏好，之后窗口越线不再自动开合（照 Codex）。 */
   function setOpen(open: boolean) {
     const state = store.getState()
     if (disposed || !state.available) return
     if (!open) finishResize()
-    forcedOpen = open
+    manual = true
     store.setState({ open, autoCollapsed: false, peeking: false })
     persist(() => preferences?.writeOpen(open))
-    if (open && state.rootWidth > 0) {
-      const needed = state.requiredWidth + width() + APP_SHELL_RESERVED_WIDTH + AUTO_COLLAPSE_BUFFER
-      // 显式展开必须有结果；异步撑宽期间保持展开，不自动收走其他面板。
-      if (state.rootWidth <= needed) ensureWidth(needed + RESTORE_HYSTERESIS)
-    }
   }
   function finishResize() {
     if (!drag) return
@@ -68,19 +52,29 @@ export function createShellLayout(preferences?: LayoutPreferencesService, ensure
   }
   return {
     store, width,
-    configure(available: boolean, requiredWidth: number) {
-      if (disposed || !Number.isFinite(requiredWidth)) return
+    configure(available: boolean) {
+      if (disposed) return
       if (!available) finishResize()
-      store.setState({ available, requiredWidth: Math.max(CHAT_PANE_MIN_WIDTH, requiredWidth), ...(!available ? { peeking: false } : {}) })
-      updateLimit(); evaluate(false)
+      store.setState({ available, ...(!available ? { peeking: false } : {}) })
+      updateLimit()
     },
     measure(value: number) {
       if (disposed || !Number.isFinite(value) || value <= 0) return
-      const before = store.getState().rootWidth, rootWidth = Math.round(value)
-      if (before === rootWidth) return
-      store.setState({ rootWidth }); updateLimit(); evaluate(before > 0 && rootWidth < before)
+      const rootWidth = Math.round(value)
+      if (store.getState().rootWidth === rootWidth) return
+      // 先收紧上限再写宽度：订阅宽度变化的窗口越线判断读到的是同一帧的左栏状态。
+      store.setState({ rootWidth, widthLimit: navigationSidebarWidthLimitFor(rootWidth) })
     },
     setOpen, toggle() { setOpen(!store.getState().open) },
+    /** 窗口越过阈值时自动开合：不写偏好，也不算用户手动开合；自动收起的可以贴边窥视。 */
+    setAutoOpen(open: boolean) {
+      const state = store.getState()
+      if (disposed || !state.available || state.open === open) return
+      if (!open) finishResize()
+      store.setState({ open, autoCollapsed: !open, peeking: false })
+    },
+    /** 用户这次运行里还没手动开合过左栏，窗口越过 720 时可以自动开合（照 Codex）。 */
+    autoManaged() { return !manual },
     peek(clientX: number | null) {
       const state = store.getState()
       if (disposed) return

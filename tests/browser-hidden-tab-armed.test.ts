@@ -7,7 +7,7 @@ import { bridge, invoked, resultJson, seedSession, sendToolCall, stubPreload, ty
 /**
  * 不可见标签上的坐标动作也先挪进 armed 落点再执行。
  *
- * 背景：右栏收起、或标签不是当前显示的那一个时，截图挪进 armed 落点去截，别的动作在 parked 落点执行（两者都按 1280×720，窗口放不下取最大 16:9）。
+ * 背景：右栏收起、或标签不是当前显示的那一个时，截图挪进 armed 落点去截，别的动作在 parked 落点执行（两者尺寸相同：这个标签上次的侧栏尺寸，没有就 1280×720，窗口放不下取最大 16:9）。
  * 两边视口不一样大时，坐标动作会永远报 screenshot_required，所以坐标动作（点击、悬停、带落点的滚动、拖拽）与区域截图也像截图一样
  * 先挪进 armed 落点；按编号的动作不变。
  *
@@ -15,7 +15,7 @@ import { bridge, invoked, resultJson, seedSession, sendToolCall, stubPreload, ty
  * - 真实执行接线（真实的 installBrowserToolBridge、真实右栏 Store、真实的 withTabArmedForCapture）：在主进程命令到达的那一刻
  *   看这个标签是不是 armed，结束后复位；
  * - 端到端：渲染进程照上面走，主进程是真实的 IPC 注册 + 真实的 BrowserAgentController（ipcMain、控制器的 Guest 是替身），
- *   Guest 的视口由真实的落点函数 browserEntryPlacement 按「此刻 armed 没有」算出来（armed 与 parked 都按 1280×720）。
+ *   Guest 的视口由真实的落点函数 browserEntryPlacement 按「此刻 armed 没有」算出来（这里的标签没在侧栏停稳过，armed 与 parked 都按 1280×720）。
  *   先截视口图再按坐标点击，不报 screenshot_required，点在换算后的位置。
  * 替身：浏览器调用通道（browser-bridge-fixture）、预加载桥；用的是用户自己开、停在用户站点上的页，不向宿主要权限。
  */
@@ -39,7 +39,7 @@ import { registerBrowserAgentIpc } from "../apps/electron/main/ipc/browser-agent
 
 const USER_URL = "https://user.example/inbox";
 const GUEST_ID = 7;
-/** 宿主窗口（CSS 像素）。不可见标签的落点按固定的 1280×720 排版，不看上次可见时的尺寸。 */
+/** 宿主窗口（CSS 像素）。这里的不可见标签没在侧栏停稳过，落点按 1280×720 排版。 */
 const WINDOW = { width: 1440, height: 900 };
 
 /**
@@ -191,7 +191,7 @@ function image(width: number, height: number): any {
   };
 }
 
-/** 一个不可见标签的 Guest：此刻挪在 armed 落点或 parked 落点（都按 1280×720）。DPR 为 1。 */
+/** 一个不可见标签的 Guest：此刻挪在 armed 落点或 parked 落点（没在侧栏停稳过，都按 1280×720）。DPR 为 1。 */
 function hiddenGuest(tabId: () => string) {
   const viewport = () => {
     const placement = browserEntryPlacement({

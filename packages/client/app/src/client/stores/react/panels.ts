@@ -10,9 +10,8 @@ import { resolveSessionWorkspace, isPathWithin } from '@/lib/workspace'
 import { normalizeScopeKey, chatScopeKey } from '../side-panel-scope'
 import { adjacentFullViewItem, oppositeSide, type WorkspacePane } from '@/lib/workspace-layout'
 import {
-  CHANGE_PANEL_DEFAULT_WIDTH_RATIO,
-  CHANGE_PANEL_MIN_RATIO,
-  CHANGE_PANEL_MAX_RATIO
+  changePanelRatioFromWidth,
+  defaultChangePanelWidth
 } from '@/lib/app-layout'
 import { isAllowedBrowserTabUrl, BROWSER_BLANK_URL } from '@shared/browser/browser-navigation'
 import { normalizeSiteOrigin } from '@shared/browser/browser-site-origin'
@@ -76,10 +75,17 @@ const empty = (): PanelScopeState => ({
 })
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
-const clampRatio = (n: number) =>
-  Number.isFinite(n)
-    ? Math.max(CHANGE_PANEL_MIN_RATIO, Math.min(CHANGE_PANEL_MAX_RATIO, n))
-    : CHANGE_PANEL_DEFAULT_WIDTH_RATIO
+/** 右栏宽度比例的含义照 Codex：在最窄与最宽之间的位置，0 = 最窄、1 = 最宽。 */
+const clampRatio = (n: number) => (Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 0)
+/**
+ * 旧版按「占工作区的比例」画出来的右栏宽度，只用来把旧偏好换成同样的宽度。
+ * 旧版的规则：比例按 0.1～0.9 读，宽度夹在 280 与「工作区的 65%、给对话留 440」两者中更小的那个之间。
+ */
+function legacyChangePanelWidth(ratio: number, workspaceWidth: number) {
+  const max = Math.max(0, Math.min(workspaceWidth * 0.65, workspaceWidth - 440)),
+    min = Math.min(280, max)
+  return Math.min(max, Math.max(min, Math.round(workspaceWidth * Math.max(0.1, Math.min(0.9, ratio)))))
+}
 
 /**
  * 应用实例持有标签顺序与布局；只引用资源句柄，不接管 Guest、iframe、侧聊运行。
@@ -100,6 +106,13 @@ export function createPanels(
   const openScopes = new Set(
     (saved?.openScopes ?? []).map(normalizeScopeKey).filter((key): key is string => !!key)
   )
+  // 右栏比例要等第一次量到工作区尺寸才定得下来（照 Codex 挂载时按当时的宽度算一次）：
+  // 存过新含义的比例直接用；只存过旧版「占工作区的比例」时换成同样的像素宽度再转成新比例并写回；
+  // 都没有时按默认宽度算，这次运行里固定下来、不写偏好，拖过才写。
+  const savedPanelRatio = saved?.panelRatio ?? Number.NaN
+  let pendingRatio: { legacy: number } | null = Number.isFinite(savedPanelRatio)
+    ? null
+    : { legacy: saved?.ratio ?? Number.NaN }
   const store = createStore(() => ({
     scopes: new Map<string, PanelScopeState>() as ReadonlyMap<string, PanelScopeState>,
     scopeKey: null as string | null,
@@ -108,7 +121,7 @@ export function createPanels(
     available: false,
     bottomAvailable: false,
     contentSide: saved?.contentSide ?? 'right',
-    ratio: clampRatio(saved?.ratio ?? NaN),
+    ratio: clampRatio(savedPanelRatio),
     fullView: false,
     mainViewActive: false,
     focusedSurface: 'side' as TabSurface,
@@ -122,7 +135,9 @@ export function createPanels(
     left: 0,
     top: 0,
     dockHeight: 240,
-    autoCollapsed: false
+    autoCollapsed: false,
+    /** 正在拖右栏手柄：拖动中右栏收起或进完整视图时手柄也要留着，才能拖回来（照 Codex）。 */
+    resizing: false
   }))
   saved = undefined
   const closed = new Map<string, Closed[]>(),
@@ -1101,6 +1116,28 @@ export function createPanels(
     focusSurface(surface: TabSurface) {
       if (store.getState().focusedSurface !== surface) store.setState({ focusedSurface: surface })
     },
+    /** 拖动右栏手柄时的开合：与用户手动开合一样，清掉自动收起的记号；不新建标签。 */
+    setSideOpen(open: boolean) {
+      const key = store.getState().scopeKey
+      if (!store.getState().available || !key || current().open === open) return
+      if (open) {
+        patchScope(key, { open: true })
+        openScopes.add(key)
+        store.setState({ autoCollapsed: false })
+      } else {
+        patchScope(key, { open: false })
+        openScopes.delete(key)
+        store.setState({ fullView: false, mainViewActive: false, autoCollapsed: false })
+      }
+    },
+    /** 拖动右栏手柄时进出完整视图（照 Codex 拖过最宽吸附成全宽）。 */
+    setFullView(fullView: boolean) {
+      if (!store.getState().available || !current().open || store.getState().fullView === fullView) return
+      store.setState({ fullView, mainViewActive: false })
+    },
+    setResizing(resizing: boolean) {
+      if (store.getState().resizing !== resizing) store.setState({ resizing })
+    },
     toggleFullView() {
       if (!store.getState().available) return
       if (!current().open) {
@@ -1119,11 +1156,24 @@ export function createPanels(
     },
     setRatio(ratio: number, persist = true) {
       const value = clampRatio(ratio)
+      pendingRatio = null
       store.setState({ ratio: value })
       if (persist) preferences?.writeRatio(value)
     },
     setSize(width: number, height: number, left = 0, top = 0) {
       const s = store.getState()
+      if (pendingRatio && width > 0) {
+        const { legacy } = pendingRatio
+        pendingRatio = null
+        const migrated = Number.isFinite(legacy)
+          ? changePanelRatioFromWidth(legacyChangePanelWidth(legacy, width), width)
+          : undefined
+        // Codex 按窗口内容高算默认宽度；我们的窗口内容就是整个页面，取页面高度。
+        const ratio =
+          migrated ?? changePanelRatioFromWidth(defaultChangePanelWidth(width, window.innerHeight), width)
+        store.setState({ ratio })
+        if (migrated !== undefined) preferences?.writeRatio(migrated)
+      }
       if (width !== s.width || height !== s.height || left !== s.left || top !== s.top)
         store.setState({ width, height, left, top })
     },

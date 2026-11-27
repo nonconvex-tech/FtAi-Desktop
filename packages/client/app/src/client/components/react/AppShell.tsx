@@ -27,7 +27,7 @@ import { settingsDetailPages, settingsPages } from './settings/settings-pages'
 import { Button } from './ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/ContextMenu'
-import { APP_NAVIGATION_RAIL_WIDTH, APP_PAGE_GUTTER, requiredWorkspaceWidth } from '@/lib/app-layout'
+import { APP_NAVIGATION_RAIL_WIDTH, APP_PAGE_GUTTER } from '@/lib/app-layout'
 import { isMac } from '@/lib/platform-info'
 import { useShellLayout } from '@/composables/react/useShellLayout'
 import { Sidebar } from './sidebar/Sidebar'
@@ -115,13 +115,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
   const ContextPane = workspaceView.context === 'chat' ? null : workspaceView.context
   const hasContext = settingsOpen || workspaceView.context !== null
   const failed = phase === 'failed' || phase === 'disposed'
-  const panels = useStore(shell.panels.store, useShallow(state => ({
-    available: state.available,
-    open: !!(state.scopeKey && state.scopes.get(state.scopeKey)?.open),
-    fullView: state.fullView,
-  })))
-  const requiredWidth = requiredWorkspaceWidth(!settingsOpen && panels.available && panels.open, panels.fullView)
-  const root = useShellLayout(shell, hasContext, requiredWidth, !failed && authMain)
+  const root = useShellLayout(shell, hasContext, !failed && authMain)
   useLayoutEffect(() => { if (!failed && authMain && root.current) features.start() }, [features, failed, authMain, root])
   const expanded = hasContext && layout.open
   useLayoutEffect(() => {

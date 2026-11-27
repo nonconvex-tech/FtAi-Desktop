@@ -8,21 +8,19 @@ vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 function layoutFixture(width: string | null = '420', open = true) {
-  const preferences = { read: vi.fn(() => ({ width, open })), writeWidth: vi.fn(), writeOpen: vi.fn() }, ensure = vi.fn()
-  return { preferences, ensure, layout: createShellLayout(preferences, ensure) }
+  const preferences = { read: vi.fn(() => ({ width, open })), writeWidth: vi.fn(), writeOpen: vi.fn() }
+  return { preferences, layout: createShellLayout(preferences) }
 }
 
-it('恢复旧总宽度，窗口收窄与自动恢复只改变渲染，不改写首选宽度或开合 cookie', () => {
+it('恢复旧总宽度，窗口收窄与自动开合只改变渲染，不改写首选宽度或开合 cookie', () => {
   const { layout, preferences } = layoutFixture()
   expect(layout.width()).toBe(368)
-  layout.measure(1600); layout.measure(800)
+  layout.measure(1600); layout.measure(600)
   expect(layout.width()).toBeLessThan(368)
   expect(layout.store.getState().preferredWidth).toBe(368)
-  layout.measure(700)
+  layout.setAutoOpen(false)
   expect(layout.store.getState()).toMatchObject({ open: false, autoCollapsed: true })
-  layout.measure(780)
-  expect(layout.store.getState().open).toBe(false)
-  layout.measure(1000)
+  layout.measure(1000); layout.setAutoOpen(true)
   expect(layout.store.getState()).toMatchObject({ open: true, autoCollapsed: false })
   expect(layout.width()).toBe(368)
   expect(preferences.writeWidth).not.toHaveBeenCalled(); expect(preferences.writeOpen).not.toHaveBeenCalled()
@@ -33,10 +31,10 @@ it('测量尚未就绪、切无侧栏视图、改变内容需求都不污染偏�
   const { layout, preferences } = layoutFixture('500')
   layout.measure(0); layout.measure(NaN)
   expect(layout.width()).toBe(448)
-  layout.measure(1200); layout.configure(false, 440); layout.toggle()
+  layout.measure(1200); layout.configure(false); layout.toggle()
   expect(layout.store.getState().open).toBe(true)
   expect(preferences.writeOpen).not.toHaveBeenCalled()
-  layout.configure(true, 1000)
+  layout.configure(true)
   expect(layout.store.getState().open).toBe(true)
   layout.setOpen(false); layout.measure(2000)
   expect(layout.store.getState()).toMatchObject({ open: false, autoCollapsed: false, preferredWidth: 448 })
@@ -45,11 +43,10 @@ it('测量尚未就绪、切无侧栏视图、改变内容需求都不污染偏�
   layout.dispose()
 })
 
-it('显式展开在窄窗口请求向左撑宽；不等待窗口回包，也不覆盖另一侧的开合状态', () => {
-  const { layout, ensure, preferences } = layoutFixture('420', false)
+it('显式展开在窄窗口里直接展开，写开合偏好', () => {
+  const { layout, preferences } = layoutFixture('420', false)
   layout.measure(700); layout.setOpen(true)
   expect(layout.store.getState()).toMatchObject({ open: true, autoCollapsed: false })
-  expect(ensure).toHaveBeenCalledWith(790)
   expect(preferences.writeOpen).toHaveBeenCalledWith(true)
   layout.dispose()
 })
@@ -73,13 +70,13 @@ it('拖动只在结束时保存总宽度；跨收起阈值还原手势前的首�
 
 it('自动收起可贴边窥视，手动收起不能窥视；销毁后的测量、拖动和操作不再修改状态', () => {
   const { layout } = layoutFixture()
-  layout.measure(1200); layout.measure(700); layout.peek(54)
+  layout.measure(1200); layout.setAutoOpen(false); layout.peek(54)
   expect(layout.store.getState().peeking).toBe(true)
   layout.peek(900); expect(layout.store.getState().peeking).toBe(false)
   layout.setOpen(false); layout.peek(54); expect(layout.store.getState().peeking).toBe(false)
   layout.dispose()
   const state = layout.store.getState()
-  layout.measure(1800); layout.toggle(); layout.configure(true, 720); layout.beginResize(0); layout.resize(100)
+  layout.measure(1800); layout.toggle(); layout.setAutoOpen(true); layout.configure(true); layout.beginResize(0); layout.resize(100)
   expect(layout.store.getState()).toBe(state)
 })
 
@@ -101,7 +98,7 @@ function windowFixture() {
   const service = {
     getTrafficLightGeometry: vi.fn<WindowChromePort['getTrafficLightGeometry']>(async () => ({ centerY: 23, trailingX: 80 })),
     isFullscreen: vi.fn(async () => false), isFocused: vi.fn(async () => true), isMaximized: vi.fn(async () => false),
-    minimize: vi.fn(async () => {}), toggleMaximize: vi.fn(async () => {}), close: vi.fn(async () => {}), ensureMinWidth: vi.fn(async () => true),
+    minimize: vi.fn(async () => {}), toggleMaximize: vi.fn(async () => {}), close: vi.fn(async () => {}),
     onFocusChanged: events.focus.subscribe, onResized: events.resize.subscribe, onMaximizedChanged: events.maximize.subscribe,
   } satisfies WindowChromePort
   return { service, events }
@@ -120,7 +117,7 @@ it('窗口事件先于异步初始化注册；迟到焦点和几何结果不能�
   for (const handler of f.events.focus.stale) handler(true)
   expect(Object.values(f.events).every(event => event.handlers.size === 0)).toBe(true)
   expect(window.store.getState()).toBe(state)
-  window.ensureWidth(800); window.toggleMaximize(); expect(f.service.ensureMinWidth).not.toHaveBeenCalled(); expect(f.service.toggleMaximize).not.toHaveBeenCalled()
+  window.toggleMaximize(); expect(f.service.toggleMaximize).not.toHaveBeenCalled()
 })
 
 it('普通缩放不重读红绿灯，退出全屏立即读并延后补读；继续 resize 不取消补读，销毁撤销计时器', async () => {

@@ -3,41 +3,14 @@ export const NAVIGATION_WIDTH_KEY = 'sidebar-width';
 export const SIDEBAR_COOKIE_NAME = 'sidebar_state';
 export const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
 
-/**
- * 聊天区保底宽度：右栏拖到底时聊天列还能留下的宽度，也是右栏拖拽上限的真正来源
- * （`maxChangeWidth` 取 `工作区宽 − 这个值` 与比例档中更小的一个）。
- *
- * 定在 440 而不是更大：默认窗口 1280 减去图标栏与导航栏合计 340、页面留白 4 后工作区为 936px，
- * 每多留给聊天区 1px，右栏能拖到的宽度就少 1px。聊天区的消息流、输入区都是流式布局
- * （`min-w-0` + `flex-wrap` + 截断），440 仍可读；再往下走消息里的代码块会开始横向滚动。
- * 注意这个值只在用户主动把右栏拖到底时才会真正生效。
- *
- * 想让右栏更宽的另外两条路不占聊天区宽度：收起左侧导航栏（默认 +288px，52px 图标栏保留）、完整视图（`fullView`）。
- * 改这个值会连带改变 `WORKSPACE_MIN_WIDTH` / `APP_MIN_WIDTH` 与导航栏自动收起阈值；
- * 原生窗口最小宽度另由 Electron 管理；低于这组双面板需求时仍由自动折叠让位。
- */
-export const CHAT_PANE_MIN_WIDTH = 440;
-export const CHANGE_PANEL_MIN_WIDTH = 280;
-/** 右栏默认/上限宽度均占工作区可用宽度的比例（大屏随工作区放大，小屏仍受聊天区最小宽度挤压） */
-export const CHANGE_PANEL_DEFAULT_WIDTH_RATIO = 0.35;
-/**
- * 拖拽上限比例。真正不能让步的约束是聊天区保底 `CHAT_PANE_MIN_WIDTH`，这条比例只是
- * 再加一层「右栏不该压过聊天区太多」的软约束，两者取小（见 `resolveWorkspaceColumnLayout`）。
- * 定在 0.65 而不是 0.5：右栏里的提交图、diff 这类宽内容在半屏下仍偏窄，而 0.5 会在工作区
- * 约 880px 以上就成为先触发的那条上限，用户明明还有空间也拖不动（0.65 把这个拐点推到约 1257px）。
- * 需要「右栏独占」时走完整视图（`fullView`），不靠把这个比例推到 1。
- */
-export const CHANGE_PANEL_MAX_WIDTH_RATIO = 0.65;
-/** 比例持久化值的合法区间，用于读取时钳制（防手改 localStorage 写入越界值） */
-export const CHANGE_PANEL_MIN_RATIO = 0.1;
-export const CHANGE_PANEL_MAX_RATIO = 0.9;
-export const APP_INSET_HORIZONTAL_MAX = 16;
-export const WORKSPACE_MIN_WIDTH = CHAT_PANE_MIN_WIDTH + CHANGE_PANEL_MIN_WIDTH;
+/** 右栏最窄的宽度（照 Codex 右侧面板的 320）。 */
+export const CHANGE_PANEL_MIN_WIDTH = 320;
+/** 右栏开着时拖到最宽也至少留给对话区的宽度（照 Codex 右侧面板常规模式的 352）。 */
+export const CHANGE_PANEL_CHAT_RESERVE = 352;
 
 export const APP_NAVIGATION_RAIL_WIDTH = 52;
 export const APP_PAGE_GUTTER = 4;
 export const APP_SHELL_RESERVED_WIDTH = APP_NAVIGATION_RAIL_WIDTH + APP_PAGE_GUTTER;
-export const APP_MIN_WIDTH = WORKSPACE_MIN_WIDTH + APP_SHELL_RESERVED_WIDTH;
 /**
  * 上下文侧栏宽度（不含图标栏）。对齐 Codex：其左栏连同图标栏最窄 290、默认 340、最宽 520，
  * 扣掉 52px 图标栏即 238 / 288 / 468。
@@ -46,8 +19,97 @@ export const NAVIGATION_SIDEBAR_MIN_WIDTH = 238;
 export const NAVIGATION_SIDEBAR_DEFAULT_WIDTH = 288;
 export const NAVIGATION_SIDEBAR_MAX_WIDTH = 468;
 export const NAVIGATION_SIDEBAR_COLLAPSE_THRESHOLD = 150;
-/** 自动收起判定与拖拽上限共用的余量，勿在别处另定义（保证两套公式同源不漂移） */
-export const AUTO_COLLAPSE_BUFFER = 24;
+/** 左栏连同图标栏最宽也给窗口其余部分留的宽度（照 Codex 左栏的 240）。 */
+export const NAVIGATION_CONTENT_RESERVE = 240;
+
+/** 拖动右栏手柄时收起与进完整视图的吸附距离：最窄宽度的一半（照 Codex）。 */
+export const CHANGE_PANEL_SNAP_WIDTH = CHANGE_PANEL_MIN_WIDTH / 2;
+export interface ChangePanelDragResult {
+  open: boolean;
+  fullView: boolean;
+  /** 新的比例；收起或完整视图时为 null，比例不动。 */
+  ratio: number | null;
+}
+
+/**
+ * 拖动右栏手柄时，按指针给出、没夹进范围的宽度决定右栏开合、是否进完整视图与新的比例（照 Codex）：
+ * - 不足 160 收起，拖回 160 以上重新展开；
+ * - 有活动标签、拖过最宽且对话区剩不到 160 时进完整视图，拖回来退出；
+ * - 其余情况更新比例。
+ * `workspaceWidth` 用拖动开始时的工作区宽度，拖动中右栏开合、进出完整视图不改变判据。
+ * 松手时只有「开着且不在完整视图」才写偏好，与这里的结果一致。
+ */
+export function resolveChangePanelDrag(size: number, workspaceWidth: number, hasActiveTab: boolean): ChangePanelDragResult {
+  const open = size >= CHANGE_PANEL_SNAP_WIDTH;
+  const fullView = hasActiveTab
+    && size > changePanelWidthRange(workspaceWidth).max
+    && workspaceWidth - size < CHANGE_PANEL_SNAP_WIDTH;
+  return { open, fullView, ratio: open && !fullView ? changePanelRatioFromWidth(size, workspaceWidth) : null };
+}
+
+/*
+ * 窗口变窄变宽时左右栏的收放（照 Codex）。只在宽度越过阈值的那一次测量时动作；
+ * 不越线时什么都不做，右栏宽度不够就压窄对话区，不再按对话区的保底宽度收起右栏，也不撑宽窗口。
+ */
+/** 工作区宽度不超过这个值、且左栏开着时收起右栏。 */
+export const WORKSPACE_WIDE_BREAKPOINT = 960;
+/** 工作区宽度不超过这个值时，不管左栏都收起右栏。 */
+export const WORKSPACE_NARROW_BREAKPOINT = 720;
+/** 窗口宽度不超过这个值时收起左栏（用户这次运行里没手动开合过左栏时）。 */
+export const SHELL_NARROW_BREAKPOINT = 720;
+
+/** 上一次测量留下的、判断「越线」要用的状态。 */
+export interface WindowResizeMemory {
+  /** 上一次的工作区宽度；还没量过为 null，第一次测量按从无穷宽变过来算。 */
+  workspaceWidth: number | null;
+  /** 上一次窗口是否窄到不超过 720；初始按不窄算。 */
+  shellNarrow: boolean;
+}
+export interface WindowResizeInput {
+  /** 窗口宽度。 */
+  shellWidth: number;
+  /** 工作区宽度：窗口去掉页面留白，与左栏开合无关（Codex 是页面主体加上左栏当前的宽度）。 */
+  workspaceWidth: number;
+  /** 这一页有没有左栏。 */
+  leftAvailable: boolean;
+  leftOpen: boolean;
+  /** 用户这次运行里还没手动开合过左栏。 */
+  leftAuto: boolean;
+  /** 这一页显示右栏。 */
+  rightAvailable: boolean;
+  /** 右栏处在完整视图、活动标签承载对话（侧聊），不随窗口收起。 */
+  rightRetained: boolean;
+}
+export interface WindowResizeDecision {
+  memory: WindowResizeMemory;
+  /** 自动开合左栏；不动时不给。 */
+  leftOpen?: boolean;
+  /** 收起右栏，或恢复之前自动收起的右栏；不动时不给。 */
+  rightPanel?: 'collapse' | 'restore';
+}
+
+export function resolveWindowResizeLayout(memory: WindowResizeMemory, input: WindowResizeInput): WindowResizeDecision {
+  const previous = memory.workspaceWidth ?? Number.POSITIVE_INFINITY;
+  const width = input.workspaceWidth;
+  const belowWide = width <= WORKSPACE_WIDE_BREAKPOINT;
+  const belowNarrow = width <= WORKSPACE_NARROW_BREAKPOINT;
+  const shellNarrow = input.shellWidth <= SHELL_NARROW_BREAKPOINT;
+  const crossedWide = belowWide !== previous <= WORKSPACE_WIDE_BREAKPOINT;
+  const crossedNarrow = belowNarrow !== previous <= WORKSPACE_NARROW_BREAKPOINT;
+  const crossedShell = shellNarrow !== memory.shellNarrow;
+  const next: WindowResizeDecision = { memory: { workspaceWidth: width, shellNarrow } };
+  if (!crossedWide && !crossedNarrow && !crossedShell) return next;
+  // 左栏只在窗口越过 720 时自动开合；右栏的判断按左栏开合之后的样子算。
+  const leftAuto = input.leftAvailable && input.leftAuto && crossedShell;
+  const leftWillBeOpen = leftAuto ? !shellNarrow : input.leftAvailable && input.leftOpen;
+  if (leftAuto) next.leftOpen = !shellNarrow;
+  const collapse = input.rightAvailable
+    && !input.rightRetained
+    && ((crossedWide && leftWillBeOpen && belowWide) || (crossedNarrow && belowNarrow));
+  if (collapse) next.rightPanel = 'collapse';
+  else if (!(belowNarrow || (leftWillBeOpen && belowWide))) next.rightPanel = 'restore';
+  return next;
+}
 
 export interface WorkspaceColumnLayout {
   workspaceWidth: number;
@@ -62,6 +124,45 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, finiteValue));
 }
 
+/*
+ * 右栏宽度照 Codex 右侧面板：偏好存的不是像素、也不是占工作区的比例，而是「在最窄与最宽之间的位置」
+ * （0 = 最窄、1 = 最宽）。窗口变宽变窄时右栏按这个位置伸缩，对话区始终至少留 352。
+ */
+
+/** 右栏可调的宽度范围：最窄 320，最宽给对话区留 352；工作区窄到 672 以下时两端都是 320。 */
+export function changePanelWidthRange(workspaceWidth: number): { min: number; max: number } {
+  const width = Number.isFinite(workspaceWidth) ? Math.max(0, workspaceWidth) : 0;
+  return {
+    min: CHANGE_PANEL_MIN_WIDTH,
+    max: Math.max(CHANGE_PANEL_MIN_WIDTH, width - CHANGE_PANEL_CHAT_RESERVE),
+  };
+}
+
+/** 比例（0 = 最窄、1 = 最宽）换成右栏宽度。取整到像素，与对话列的宽度互补。 */
+export function changePanelWidthFromRatio(ratio: number, workspaceWidth: number): number {
+  const { min, max } = changePanelWidthRange(workspaceWidth);
+  return Math.round(min + clamp(ratio, 0, 1) * (max - min));
+}
+
+/** 右栏宽度换成比例：先夹进范围再换；范围只有一个值时比例是 0（照 Codex）。 */
+export function changePanelRatioFromWidth(width: number, workspaceWidth: number): number {
+  const { min, max } = changePanelWidthRange(workspaceWidth);
+  if (max <= min) return 0;
+  return (clamp(width, min, max) - min) / (max - min);
+}
+
+/**
+ * 没存过偏好时右栏的默认宽度（照 Codex）：至少 320；工作区宽时取窗口内容高的 1.6 倍，
+ * 但给对话区至少留 500；工作区窄时取 640，给对话区至少留 352。
+ */
+export function defaultChangePanelWidth(workspaceWidth: number, shellHeight: number): number {
+  return Math.max(
+    CHANGE_PANEL_MIN_WIDTH,
+    Math.min(1.6 * shellHeight, workspaceWidth - 500),
+    Math.min(640, workspaceWidth - CHANGE_PANEL_CHAT_RESERVE),
+  );
+}
+
 /** 旧键存的是整段左栏宽度；继续保存总宽度，使升级前后的用户偏好含义一致。 */
 export function contextualSidebarWidthFromStored(stored: string | null): number {
   const totalWidth = Number.parseFloat(stored ?? "");
@@ -73,39 +174,31 @@ export function contextualSidebarWidthFromStored(stored: string | null): number 
 }
 
 /**
- * 左侧导航栏当前允许的最大宽度。
- * 与 SidebarProvider.evaluateResponsiveLayout 的收起阈值同源（同宽度来源、同常量）：
- * 收起条件是 rootWidth <= required + nav + reserved + BUFFER，
- * 故上限取 rootWidth - required - reserved - BUFFER - 1，保证拖满时严格不触发收起。
- * 下限 clamp 到 MIN 是刻意的：窗口窄到连 MIN 都放不下时由响应式收起接管，属正常降级。
+ * 左侧导航栏当前允许的最大宽度（照 Codex）：左栏连同图标栏不超过 520，也不超过窗口宽度减 240，
+ * 再夹在 238～468。窗口窄到连最窄都放不下时仍给最窄，由窗口越过 720 时的自动收起让位。
  */
-export function navigationSidebarWidthLimitFor(
-  rootWidth: number,
-  requiredContentWidth: number,
-  reservedWidth = APP_INSET_HORIZONTAL_MAX,
-): number {
-  if (rootWidth <= 0) return NAVIGATION_SIDEBAR_MAX_WIDTH;
+export function navigationSidebarWidthLimitFor(rootWidth: number): number {
+  if (!Number.isFinite(rootWidth) || rootWidth <= 0) return NAVIGATION_SIDEBAR_MAX_WIDTH;
   return clamp(
-    rootWidth - requiredContentWidth - reservedWidth - AUTO_COLLAPSE_BUFFER - 1,
+    rootWidth - NAVIGATION_CONTENT_RESERVE - APP_NAVIGATION_RAIL_WIDTH,
     NAVIGATION_SIDEBAR_MIN_WIDTH,
     NAVIGATION_SIDEBAR_MAX_WIDTH,
   );
 }
 
 /**
- * 父布局唯一的列宽计算入口。
- * 右栏永远不超过聊天栏保留最小宽度后的真实剩余空间；空间不足时右栏先收缩到剩余值，绝不覆盖。
+ * 父布局唯一的列宽计算入口。右栏宽度由比例按 `changePanelWidthFromRatio` 换算（照 Codex）。
  * fullView（完整视图）时标签窗格占满整个工作区，主视图与它叠在同一格、轮流显示（见 AppShell）；
- * min=max 使 useColResize 的守卫自动禁用拖拽，且不污染 preferredChangePanelRatio。
+ * min=max 使 useColResize 的守卫自动禁用拖拽，且不污染偏好比例。
  *
- * `minPanelWidth` 由调用方按当前活动标签给出（功能标签的 `minWidth`）。它只抬下限，
+ * `minPanelWidth` 由调用方按当前活动标签给出（功能标签的 `minWidth`，Codex 没有这一项）。它只抬下限，
  * 不写偏好值，因此离开该标签后宽度自动回落到用户偏好；窗口窄到放不下时下限会被
  * `maxChangeWidth` 反向压低，声明了 minWidth 的标签仍要在更窄的宽度下可用。
  */
 export function resolveWorkspaceColumnLayout(
   availableWidth: number,
   changePanelOpen: boolean,
-  preferredRatio = CHANGE_PANEL_DEFAULT_WIDTH_RATIO,
+  preferredRatio: number,
   fullView = false,
   minPanelWidth = CHANGE_PANEL_MIN_WIDTH,
 ): WorkspaceColumnLayout {
@@ -121,19 +214,16 @@ export function resolveWorkspaceColumnLayout(
       changePanelMaxWidth: normalizedWidth,
     };
   }
-  const normalizedPreferredWidth = changePanelOpen
-    ? Math.round(normalizedWidth * clamp(preferredRatio, CHANGE_PANEL_MIN_RATIO, CHANGE_PANEL_MAX_RATIO))
-    : 0;
-  const maxChangeWidth = changePanelOpen
-    ? Math.max(0, Math.min(normalizedWidth * CHANGE_PANEL_MAX_WIDTH_RATIO, normalizedWidth - CHAT_PANE_MIN_WIDTH))
-    : 0;
+  const range = changePanelWidthRange(normalizedWidth);
+  // 工作区比 320 还窄时右栏不超出工作区（Codex 在这里没有处理，这一条是防御，无依据）。
+  const maxChangeWidth = changePanelOpen ? Math.min(range.max, normalizedWidth) : 0;
   // 下限被上限反向压低是刻意的：窗口窄到放不下这一档时宁可让内容更挤，
   // 也不能让 min > max——那会让 useColResize 的守卫直接禁掉拖拽。
   const minChangeWidth = changePanelOpen
-    ? Math.min(Math.max(CHANGE_PANEL_MIN_WIDTH, minPanelWidth), maxChangeWidth)
+    ? Math.min(Math.max(range.min, minPanelWidth), maxChangeWidth)
     : 0;
   const renderedChangeWidth = changePanelOpen
-    ? Math.min(maxChangeWidth, Math.max(minChangeWidth, normalizedPreferredWidth))
+    ? clamp(changePanelWidthFromRatio(preferredRatio, normalizedWidth), minChangeWidth, maxChangeWidth)
     : 0;
 
   return {
@@ -145,83 +235,4 @@ export function resolveWorkspaceColumnLayout(
     changePanelMinWidth: minChangeWidth,
     changePanelMaxWidth: maxChangeWidth,
   };
-}
-
-/**
- * 左侧导航栏自动收起阈值所需的工作区宽度。必须与 `resolveWorkspaceColumnLayout` 的下限同源：
- * 两处各自把最小宽度写进公式，只改一处会让窗口宽度卡在中间时导航栏认为「放得下」，
- * 而右栏实际拿不到那么宽、下限被静默降级。
- */
-/** 自动恢复的滞回余量，与左侧栏 SidebarProvider 的同名常量取值一致，避免两侧手感不一。 */
-export const CHANGE_PANEL_AUTO_RESTORE_HYSTERESIS = 32;
-
-export interface ChangePanelCollapseState { open: boolean; autoCollapsed: boolean }
-
-/**
- * 展开右栏时要把窗口撑到多宽。
- *
- * 必须越过恢复阈值而不是「刚好够」：`win.setSize` 设的是窗口尺寸，而收放判据读的是根元素
- * 宽度，两者差几像素或舍一下位，撑完仍会差 1px 而被当场判回，用户就得点两次。
- * `nonWorkspaceWidth` 是窗口里工作区之外的部分（左栏当前宽度与 inset）。
- */
-export function windowWidthForChangePanel(workspaceNeeded: number, nonWorkspaceWidth: number): number {
-  return workspaceNeeded + Math.max(0, nonWorkspaceWidth) + CHANGE_PANEL_AUTO_RESTORE_HYSTERESIS;
-}
-
-/**
- * 空间放不下右栏时收起它，而不是把它压到最小宽度以下。
- *
- * 收起只由窗口真的变窄触发（见调用点的 `shrinking` 判据，那里按窗口宽度而不是工作区宽度
- * 计算）——展开左侧栏同样会把工作区挤小，但窗口没变，不能把右栏收掉。
- * 可用宽度用的是当前工作区：左栏展开时它已被左栏占去一段，于是「左栏 + 聊天区 + 右栏」
- * 放不下时右栏就先让位，正好实现「变窄时右栏优先收起」。
- * 若没有这一层，窗口变窄时右栏会一路走到
- * `resolveWorkspaceColumnLayout` 里「下限被上限反向压低」的兜底，被压扁到读不出内容。
- * 那处兜底是对的（min > max 会让拖拽守卫直接禁掉拖动），缺的是上游这一层。
- *
- * `autoCollapsed` 用来区分「自动收的」和「用户手动关的」：只有前者会在窗口变宽后弹回来。
- * 右栏开着且宽度够时该标记始终清零，因此用户随后手动关闭不会被误判成自动收起。
- *
- * @param availableWidth 右栏可用的当前工作区宽度。左栏展开时它已被左栏挤小，
- *   因此窗口放不下两侧时右栏先于左栏收起，理由见上。
- */
-export function resolveChangePanelAutoCollapse(
-  availableWidth: number,
-  requiredWidthWhenOpen: number,
-  current: ChangePanelCollapseState,
-  sideSidebarAutoCollapsed = false,
-  shrinking = false,
-): ChangePanelCollapseState {
-  // 还没量到宽度时保持现状：启动那一帧宽度是 0，照判会把右栏收掉且记成自动收起。
-  if (!Number.isFinite(availableWidth) || availableWidth <= 0) return current;
-  if (current.open) {
-    // 只有可用宽度真的变小才收起。用户刚点开右栏时工作区还没撑开，宽度当然不够，
-    // 照收不误就会把点击当场推翻——撑宽是异步的，这一刻读到的还是旧宽度。
-    // 撑不动时也维持展开、让内容挤一挤，好过点了没反应。
-    return shrinking && availableWidth < requiredWidthWhenOpen
-      ? { open: false, autoCollapsed: true }
-      : { open: true, autoCollapsed: false };
-  }
-  // 恢复要比收起多让出一个滞回余量，否则在临界宽度上拖窗口会反复折叠。
-  // 两侧都被挤走时依次弹回、左栏优先：左栏还在自动收起态，右栏就先等着——
-  // 右栏抢先占住宽度会让左栏一直回不来，而左栏是主导航。
-  return current.autoCollapsed
-    && !sideSidebarAutoCollapsed
-    && availableWidth >= requiredWidthWhenOpen + CHANGE_PANEL_AUTO_RESTORE_HYSTERESIS
-    ? { open: true, autoCollapsed: false }
-    : current;
-}
-
-export function requiredWorkspaceWidth(
-  changePanelOpen: boolean,
-  fullView = false,
-  minPanelWidth = CHANGE_PANEL_MIN_WIDTH,
-  mainContentMinWidth = CHAT_PANE_MIN_WIDTH,
-): number {
-  const panelWidth = Math.max(CHANGE_PANEL_MIN_WIDTH, minPanelWidth);
-  // 完整视图里主视图与标签轮流占满工作区，不并排：取两者下限中较大的那个
-  if (changePanelOpen && fullView) return Math.max(panelWidth, mainContentMinWidth);
-  return changePanelOpen
-    ? mainContentMinWidth + panelWidth
-    : CHAT_PANE_MIN_WIDTH;
 }
