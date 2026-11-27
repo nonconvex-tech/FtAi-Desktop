@@ -780,7 +780,7 @@ const enUS = {
       origin: {
         official: "Official",
         community: "Community",
-        disclaimer: "This plugin is a community port and may not work correctly.",
+        disclaimer: "This plugin is developed or ported by the community and may not work correctly.",
         upstreamRepository: "Original repository",
         forkRepository: "Fork repository",
       },

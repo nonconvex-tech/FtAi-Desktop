@@ -774,7 +774,7 @@ const zhCN = {
       origin: {
         official: "官方",
         community: "社区",
-        disclaimer: "该插件来自于社区移植，可能会出错。",
+        disclaimer: "该插件由社区开发或移植，可能会出错。",
         upstreamRepository: "原版仓库",
         forkRepository: "Fork 仓库",
       },

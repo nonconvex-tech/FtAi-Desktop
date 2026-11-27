@@ -1160,23 +1160,23 @@ it("插件来源：卡片与详情页标「官方」「社区」；社区插件�
   expect(card("@acme/ours")).toContain("官方");
   expect(card("@acme/plain")).not.toMatch(/社区|官方/);
   // 免责声明只在详情页
-  expect(text()).not.toContain("社区移植");
+  expect(text()).not.toContain("社区开发或移植");
 
   await act(async () => f.cap.navigate({ tab: "plugins", id: "@acme/port" }));
-  expect(text()).toContain("该插件来自于社区移植，可能会出错。");
+  expect(text()).toContain("该插件由社区开发或移植，可能会出错。");
   expect(text()).toContain("原版仓库https://github.com/upstream/port");
   expect(text()).toContain("Fork 仓库https://github.com/us/port");
   expect(text()).not.toContain("仓库https://github.com/us/port.git");
   await click([...f.el.querySelectorAll("button")].find((b) => b.textContent === "https://github.com/upstream/port")!);
   expect(f.capabilities.openExternal).toHaveBeenCalledWith("https://github.com/upstream/port");
   await act(async () => f.app.foundation.preferences.setLocale("en-US"));
-  expect(text()).toContain("This plugin is a community port and may not work correctly.");
+  expect(text()).toContain("This plugin is developed or ported by the community and may not work correctly.");
   expect(text()).toContain("Original repository");
   await act(async () => f.app.foundation.preferences.setLocale("zh-CN"));
 
   await act(async () => f.cap.navigate({ tab: "plugins", id: "@acme/ours" }));
   expect(text()).toContain("官方");
-  expect(text()).not.toContain("社区移植");
+  expect(text()).not.toContain("社区开发或移植");
   expect(text()).toContain("仓库https://github.com/acme/ours");
   expect(text()).not.toContain("原版仓库");
   await act(async () => f.cap.navigate({ tab: "plugins", id: "@acme/plain" }));
