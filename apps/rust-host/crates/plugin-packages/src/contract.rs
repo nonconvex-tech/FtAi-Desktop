@@ -8,7 +8,7 @@
 use serde_json::Value;
 
 /// 本版本 Rust 宿主实现的插件契约版本，即 `@ftai/plugin-sdk` 的版本（tests/rules.rs 核对两处一致）。
-pub const CONTRACT_VERSION: &str = "2.6.0";
+pub const CONTRACT_VERSION: &str = "2.7.0";
 
 /// 核对结论。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

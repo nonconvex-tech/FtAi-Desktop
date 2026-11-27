@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { useStore } from 'zustand'
 import { IconArrowsDiagonalMinimize2, IconCheck, IconEyeOff, IconWorld } from '@tabler/icons-react'
 import { AGENT_CURSOR_STYLE } from '@shared/browser/agent/agent-overlay-style'
-import { agentViewFits, agentViewRect, clampAgentViewWidth, nearestAgentViewCorner, resolveAgentViewAspect, type AgentViewCorner, type AgentViewRect } from '@/lib/agent-view/agent-view-geometry'
-import type { AgentViewCard } from '@/lib/agent-view/agent-view-source'
+import { agentViewRect, agentViewStackShift, clampAgentViewWidth, fittingAgentViewCorner, nearestAgentViewCorner, resolveAgentViewAspect, type AgentViewCorner, type AgentViewRect } from '@/lib/agent-view/agent-view-geometry'
+import { AGENT_VIEW_FLY_MS, agentViewFlyEasing } from '@/lib/agent-view/agent-view-motion'
+import { AGENT_VIEW_CAPSULE_ICONS, type AgentViewCard } from '@/lib/agent-view/agent-view-source'
 import type { AgentViewEntry, AgentViewGesture, ReactAgentView } from '@/stores/react/agent-view'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
@@ -12,7 +13,7 @@ import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/DropdownMenu'
 
-/** 按下后移动超过这么多像素才算拖动或调大小，否则松手算点画面（无依据，常见的拖动阈值）。 */
+/** 按下后移动超过这么多像素才算拖动或调大小，否则松手算点卡片（无依据，常见的拖动阈值）。 */
 const DRAG_THRESHOLD_PX = 4
 /**
  * 卡片显示宽度小于它时，悬停控件改成紧凑形态：域名只留给读屏（sr-only），两个按钮缩成 20px。
@@ -29,7 +30,10 @@ interface Geometry { area: AgentViewRect; avoid: AgentViewRect[] }
 
 /**
  * 画中画浮层（UI-STYLE-GUIDE「画中画（agentView）」）。显示谁、何时取流、退场、收起与隐藏都由核心决定，
- * 这里只读核心状态、发操作，并为每张卡片给一个画面容器（`attach`）；挂不挂画面由核心定（只有最前那张取流），画面由画面源自己挂。
+ * 这里只读核心状态、发操作，并为每张卡片给一个画面层（`attach`）；挂不挂画面由核心定（只有最前那张取流），画面由画面源自己挂。
+ *
+ * 没画面的卡片不画（`AgentViewEntry.hasPicture`）：它的容器照样挂在原处、只是看不见，
+ * 最前那张靠它接着取流，画出第一帧时原地显示，不重新取流。一张有画面的都没有时整个小窗看不见，收起成胶囊时照常显示胶囊。
  */
 export function AgentViewOverlay({ view, area, sessionId, hidden: hiddenByHost = false }: { view: ReactAgentView; area: RefObject<HTMLElement | null>; sessionId: string; hidden?: boolean }) {
   const state = useStore(view.store)
@@ -51,21 +55,33 @@ export function AgentViewOverlay({ view, area, sessionId, hidden: hiddenByHost =
   const { geometry, measure } = useAreaGeometry(area, state.visible && !hidden, sessionId)
   // 卡片、收起、手势变化时重量一次：输入框与摘要卡的位置可能在没有尺寸变化时就变了（ResizeObserver 看不到）。
   useLayoutEffect(() => { measure() }, [state, measure])
-  if (hidden || !state.visible || !geometry || !state.cards.length) return null
-  // 停靠的角上放不下（例如「来源」摘要卡被内容撑满了右侧整列）：这次不显示，容器撤掉、核心随之停流；
-  // 空间回来（摘要卡变矮、窗口变高、换了角）时重新显示。顶栏的「操控中」照常提示正在操控。
-  if (!agentViewFits({ area: geometry.area, corner: state.corner, width: state.width, aspect: state.cards[0]!.card.aspect, avoid: geometry.avoid })) return null
+  // 停在哪个角：停的角放不下（例如「来源」摘要卡被内容撑满了右侧整列）就换到放得下的角，空间回来时落回停的角
+  // （原来是不显示）。四个角都放不下时不显示（null）：容器撤掉、核心随之停流，
+  // 并报给核心，看不见满 1 秒时顶栏出「操控中」。叠着几张时整叠一起算；收起成胶囊时按一张卡片算：
+  // 胶囊只占最前那张的位置，放不放得下不随叠着几张变。后面没画面的卡片不画、不算层数；最前那张不管有没有画面
+  // 都算一层，按它的宽高比算：它正在等第一帧，算进去才不会「出了画面就放不下、撤掉又放得下」来回取流。
+  const placed = hidden || !state.visible || !geometry || !state.cards.length ? undefined : fittingAgentViewCorner({
+    area: geometry.area, corner: state.corner, width: state.width, aspect: state.cards[0]!.card.aspect, avoid: geometry.avoid,
+    behind: state.collapsed ? 0 : state.cards.slice(1).filter(entry => entry.hasPicture).length,
+  })
+  const stranded = placed === null
+  useLayoutEffect(() => {
+    if (!stranded) return
+    view.setStranded(sessionId, true)
+    return () => view.setStranded(sessionId, false)
+  }, [view, sessionId, stranded])
+  if (!placed || !geometry) return null
   return <div className="agent-view-layer">
     {state.collapsed
-      ? <Capsule view={view} cards={state.cards} corner={state.corner} width={state.width} geometry={geometry} />
-      : <Stack view={view} sessionId={sessionId} cards={state.cards} corner={state.corner} width={state.width} gesture={state.gesture} geometry={geometry} measure={measure} />}
+      ? <Capsule view={view} cards={state.cards} corner={placed} width={state.width} geometry={geometry} />
+      : <Stack view={view} sessionId={sessionId} cards={state.cards} corner={placed} width={state.width} gesture={state.gesture} geometry={geometry} measure={measure} />}
   </div>
 }
 const noSubscription = () => () => {}
 
 /**
  * 量对话区与要避开的元素（对话区内的局部坐标）；工作区被隐藏（宽高为 0）时保留上一次的值。
- * `measure` 立刻重量并返回最新几何，手势开始与松手时也调它，免得按过时的输入框位置吸附。
+ * `measure` 立刻重量并返回最新几何，手势开始与松手时也调它，免得按过时的输入框位置吸附、算放不放得下。
  *
  * 什么时候重量：
  * - 对话区、要避开的元素尺寸变化（ResizeObserver），窗口 resize；
@@ -119,6 +135,62 @@ function useAreaGeometry(area: RefObject<HTMLElement | null>, active: boolean, s
 }
 const sameRect = (a: AgentViewRect, b: AgentViewRect) => a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height
 
+const FLY_EASING = agentViewFlyEasing()
+
+/**
+ * 叠放换序时卡片「飞」的动画（照 Codex 实测，曲线见 `agent-view-motion.ts`）：被点的卡片、或 agent 又操作而回到
+ * 最前的那张，当场排到最上层（`z-index` 不过渡），从原来的槽位沿叠放的斜线直线飞到最前；原来在它前面的卡片同时各退一层，
+ * 同一条曲线，大小、透明度不变。两路（内置浏览器、电脑操控）共用。
+ *
+ * 用 Web Animations 播 FLIP：换序渲染之后，从旧层的位移播到新层的位移。不靠 CSS transition，因为 React 换序时会在 DOM 里
+ * 挪动节点，挪动过的节点不触发 transition。只在纯换序（卡片集合没变、只是次序变了）时播：新卡片出现、卡片退场的样子不变。
+ * 系统开了「减少动态效果」时不播，直接换位置。返回给卡片登记自己节点用的表。
+ *
+ * 上一段还没播完又换序：先读卡片此刻的变换当起点，再取消上一段，从当前位置接着飞到新层，
+ * 不从旧槽位起跳。顺序不能反：取消之后读到的是新层的静止位置（渲染已经换了层）。只取消这里播的那段，不碰别的动画。
+ */
+function useFlyOnReorder(cards: readonly AgentViewEntry[], corner: AgentViewCorner): Map<string, HTMLElement> {
+  const nodes = useRef(new Map<string, HTMLElement>()).current
+  const previous = useRef<readonly string[] | null>(null)
+  /** 每张卡片这里播着的那段「飞」：再换序时据此判断还在不在播、取消它。 */
+  const flights = useRef(new Map<string, Animation>()).current
+  useLayoutEffect(() => {
+    const order = cards.map(entry => entry.key)
+    const before = previous.current
+    previous.current = order
+    // 退场的卡片不再需要记着它的那段动画。
+    for (const key of [...flights.keys()]) if (!order.includes(key)) flights.delete(key)
+    if (!before || before.length !== order.length || before.every((key, index) => key === order[index])) return
+    if (!order.every(key => before.includes(key)) || prefersReducedMotion()) return
+    for (const [depth, key] of order.entries()) {
+      const from = before.indexOf(key)
+      const node = nodes.get(key)
+      if (from === depth || typeof node?.animate !== 'function') continue
+      const end = agentViewStackShift(corner, depth)
+      const slot = agentViewStackShift(corner, from)
+      let start = `translate(${slot.x}px, ${slot.y}px)`
+      const flying = flights.get(key)
+      flights.delete(key)
+      if (flying && flying.playState !== 'finished' && flying.playState !== 'idle') {
+        // 还在飞：此刻算出来的变换就是它正在动画里的位置（量不到时退回旧槽位），读完再取消。
+        const current = getComputedStyle(node).transform
+        if (current && current !== 'none') start = current
+        flying.cancel()
+      }
+      try {
+        flights.set(key, node.animate(
+          [{ transform: start }, { transform: `translate(${end.x}px, ${end.y}px)` }],
+          { duration: AGENT_VIEW_FLY_MS, easing: FLY_EASING },
+        ))
+      } catch {
+        // 动画只是观感：播不了（例如不认 `linear()` 缓动）就直接换位置，与「减少动态效果」时一样。
+      }
+    }
+  }, [cards, corner, nodes, flights])
+  return nodes
+}
+const prefersReducedMotion = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
 /** 离停靠角最远的那个角：只有这里的手柄能在小窗保持贴角的同时跟着指针走。 */
 function freeCorner(corner: AgentViewCorner): AgentViewCorner {
   return ({ 'top-left': 'bottom-right', 'top-right': 'bottom-left', 'bottom-left': 'top-right', 'bottom-right': 'top-left' } as const)[corner]
@@ -127,20 +199,27 @@ function freeCorner(corner: AgentViewCorner): AgentViewCorner {
 /** 拖动中的位移，或调大小中的长边（与核心的 width 同义：横版是宽、竖版是高）。 */
 type Motion = { kind: 'drag'; dx: number; dy: number } | { kind: 'resize'; long: number }
 /**
- * 一次指针操作。按在画面上是 press、按在手柄上是 resize-press，移动过阈值才变成 drag / resize 并向核心开始手势；
- * 只按下松开不算调大小，也就不写偏好。
+ * 一次指针操作。按在卡片上是 press、按在手柄上是 resize-press，移动过阈值才变成 drag / resize 并向核心开始手势；
+ * 只按下松开算点卡片（最前那张切窗口，后面的挪到最前）。
+ * 外层捕获指针后，点击事件落在外层而不是卡片上，所以点卡片在松手时这里处理，卡片自己的 onClick 只接键盘激活。
  */
-type Pointer = { id: number; x: number; y: number; kind: 'press' | 'drag' | 'resize-press' | 'resize'; card?: AgentViewCard; startLong: number; drag?: AgentViewGesture<AgentViewCorner>; resize?: AgentViewGesture<number> }
+type Pointer = { id: number; x: number; y: number; kind: 'press' | 'drag' | 'resize-press' | 'resize'; card?: string; startLong: number; drag?: AgentViewGesture<AgentViewCorner>; resize?: AgentViewGesture<number> }
 
 function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measure }: { view: ReactAgentView; sessionId: string; cards: readonly AgentViewEntry[]; corner: AgentViewCorner; width: number; gesture: 'drag' | 'resize' | null; geometry: Geometry; measure: () => Geometry | null }) {
   const { t } = useCoreMessages()
+  // 盒子的宽高比跟最前那张走，有没有画面都一样：它出画面时盒子不变形，取流的长边也不变，画面源不用重开。
   const front = cards[0]!.card
+  /** 画出来的卡片（有画面的），按叠放顺序；看得见的最上面一张 `top` 在最前的位置，点它算点最前那张。 */
+  const shown = cards.filter(entry => entry.hasPicture)
+  const top = shown[0]
   const [motion, setMotion] = useState<Motion | null>(null)
   const [menuOpen, setMenuOpen] = useState(false), [hideTip, setHideTip] = useState(false)
+  /** 指针悬停的那张卡片（选中态，照 Codex）。 */
+  const [selected, setSelected] = useState<string | null>(null)
   const pointer = useRef<Pointer | null>(null)
   const shownLong = motion?.kind === 'resize' ? motion.long : width
-  const base = agentViewRect({ area: geometry.area, corner, width: shownLong, aspect: front.aspect, avoid: geometry.avoid })
-  // 拖动中整张卡片始终留在对话区里（贴着边界算，不留停靠时的边距）：拖出去会盖住侧栏和标题栏。
+  const base = agentViewRect({ area: geometry.area, corner, width: shownLong, aspect: front.aspect, avoid: geometry.avoid, behind: Math.max(0, shown.length - 1) })
+  // 拖动中最前那张卡片始终留在对话区里（贴着边界算，不留停靠时的边距）：拖出去会盖住侧栏和标题栏。
   const rect = motion?.kind === 'drag' ? {
     ...base,
     left: clamp(base.left + motion.dx, geometry.area.left, geometry.area.left + geometry.area.width - base.width),
@@ -165,14 +244,14 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
 
   /**
    * 只处理落在小窗自己 DOM 里的指针事件。「隐藏」菜单渲染在 portal 里，DOM 上不在小窗内，
-   * 但 React 的合成事件仍会沿组件树冒泡到这里；不挡掉的话，点菜单项会被当成「点画面」：小窗捕获指针、
+   * 但 React 的合成事件仍会沿组件树冒泡到这里；不挡掉的话，点菜单项会被当成「点卡片」：小窗捕获指针、
    * 菜单项收不到松手（选不中），松手后还会跳到被控标签（验收 11-13）。
    */
   const own = (event: ReactPointerEvent<HTMLElement>) => event.currentTarget.contains(event.target as Node)
   const start = (event: ReactPointerEvent<HTMLElement>, kind: 'press' | 'resize-press') => {
     if (event.button !== 0 || !own(event)) return
     const key = (event.target as Element).closest<HTMLElement>('[data-agent-view-card]')?.dataset.agentViewCard
-    pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, kind, startLong: width, card: cards.find(entry => entry.key === key)?.card ?? front }
+    pointer.current = { id: event.pointerId, x: event.clientX, y: event.clientY, kind, startLong: width, card: key }
     if (kind === 'resize-press') event.stopPropagation()
     measure()
     event.currentTarget.setPointerCapture(event.pointerId)
@@ -180,7 +259,7 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
   const move = (event: ReactPointerEvent<HTMLElement>) => {
     const current = pointer.current
     if (!current || current.id !== event.pointerId) return
-    // 没有按键还在移动：松手没送到这里（被别的东西截走了）。直接放弃，不写偏好，免得之后的移动一直在调大小。
+    // 没有按键还在移动：松手没送到这里（被别的东西截走了）。直接放弃，免得之后的移动一直在拖。
     if (event.buttons === 0) { cancel(); return }
     const dx = event.clientX - current.x, dy = event.clientY - current.y
     if ((current.kind === 'press' || current.kind === 'resize-press') && Math.hypot(dx, dy) > DRAG_THRESHOLD_PX) {
@@ -202,11 +281,16 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
     const current = pointer.current
     if (!current || current.id !== event.pointerId) return
     pointer.current = null
-    if (current.kind === 'press') current.card?.focus()
-    else if (current.kind === 'drag') {
+    if (current.kind === 'press') {
+      // 只按下松开：点卡片。最前那张切到被控的窗口或标签，后面的挪到最前（照 Codex）。
+      // 最前那张没画面时，看得见的最上面一张算最前：点它切到它自己的窗口或标签，不调换叠放。
+      const key = current.card ?? top?.key
+      if (top && key === top.key) top.card.focus()
+      else if (key) view.bringToFront(key)
+    } else if (current.kind === 'drag') {
       // 松手时重量一次，按最新的对话区吸附。
       const fresh = measure() ?? geometry
-      void current.drag?.release(nearestAgentViewCorner(rect, fresh.area))
+      void current.drag?.release(nearestAgentViewCorner(rect, fresh.area, corner))
     } else if (current.kind === 'resize') void current.resize?.release(shownLong)
     setMotion(null)
   }
@@ -214,15 +298,22 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
   // 窄卡片上域名胶囊和按钮会挡住画面上沿一大块（复验 11-13）：只留图标，按钮缩小。可访问名称不变。
   const compact = rect.width < COMPACT_CONTROLS_BELOW_PX
   const controlButton = cn('rounded-full', compact && 'size-5 [&_svg]:size-3')
+  // 后面每一张往对话区里面错开的一步（停右上角：往左、往下），交给样式按层数乘。
+  const step = agentViewStackShift(corner, 1)
+  const nodes = useFlyOnReorder(shown, corner)
 
+  // 一张有画面的都没有：整个小窗看不见、读屏读不到、不接指针（样式 `[data-hidden]`），容器留着让最前那张接着取流。
   return <div role="group" aria-label={t('chat.agentView.title')} className={cn('agent-view', motion ? 'is-dragging' : 'is-settling')}
+    {...(top ? {} : { 'data-hidden': '', 'aria-hidden': true })}
     data-gesture={motion?.kind} data-resize-corner={freeCorner(corner)}
-    style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
+    style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height, '--agent-view-stack-x': `${step.x}px`, '--agent-view-stack-y': `${step.y}px` } as CSSProperties}
     onPointerDown={event => { if (!(event.target as Element).closest('[data-agent-view-control]')) start(event, 'press') }}
-    onPointerMove={move} onPointerUp={end} onPointerCancel={cancel} onLostPointerCapture={event => { if (pointer.current?.id === event.pointerId) cancel() }}>
-    {cards.map((entry, depth) => <CardView key={entry.key} view={view} entry={entry} depth={depth} count={cards.length} width={rect.width} height={rect.height} />)}
+    onPointerMove={move} onPointerUp={end} onPointerCancel={cancel} onLostPointerCapture={event => { if (pointer.current?.id === event.pointerId) cancel() }}
+    onPointerLeave={() => setSelected(null)}>
+    {cards.map((entry, index) => <CardView key={entry.key} view={view} entry={entry} layer={shown.indexOf(entry)} count={shown.length} live={index === 0} width={rect.width} height={rect.height} nodes={nodes}
+      selected={selected === entry.key} onHover={hovered => setSelected(value => hovered ? entry.key : value === entry.key ? null : value)} />)}
     <div className="agent-view-controls" data-agent-view-control {...(menuOpen ? { 'data-open': '' } : {})} {...(compact ? { 'data-compact': '' } : {})}>
-      <span className={compact ? 'sr-only' : 'popover-card min-w-0 truncate rounded-full px-2 py-0.5 text-2xs text-popover-foreground'}>{front.label}</span>
+      <span className={compact ? 'sr-only' : 'popover-card min-w-0 truncate rounded-full px-2 py-0.5 text-2xs text-popover-foreground'}>{top?.card.label}</span>
       <span className="ms-auto inline-flex shrink-0 items-center gap-0.5 popover-card rounded-full p-0.5">
         <Tooltip>
           <TooltipTrigger asChild><Button variant="ghost" size="icon-2xs" className={controlButton} aria-label={t('chat.agentView.collapse')} onClick={() => view.collapse()}><IconArrowsDiagonalMinimize2 /></Button></TooltipTrigger>
@@ -241,14 +332,24 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
         </DropdownMenu>
       </span>
     </div>
-    {/* 手柄捕获指针后，移动与松手冒泡到外层统一处理。 */}
+    {/* 手柄在离停靠角最远的角；它捕获指针后，移动与松手冒泡到外层统一处理。 */}
     <div className="agent-view-resize" data-agent-view-control data-corner={freeCorner(corner)} aria-hidden="true" onPointerDown={event => start(event, 'resize-press')} />
   </div>
 }
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), Math.max(min, max))
 
-/** 一张卡片：画面容器交给核心（核心决定何时挂画面），其上叠完成效果、「画面不可用」与虚拟光标。 */
-function CardView({ view, entry, depth, count, width, height }: { view: ReactAgentView; entry: AgentViewEntry; depth: number; count: number; width: number; height: number }) {
+/**
+ * 一张卡片：画面层交给核心（核心决定何时挂画面），其上叠完成效果与虚拟光标。
+ *
+ * `layer` 是它在画出来的卡片里排第几（0 是看得见的最上面一张）；没画面时为 -1：不画、不占层数，容器留在原处继续给核心用
+ * 。虚拟光标只画在 `live`（叠放里真正的最前那张、正在取流的）上：它没画面时光标跟着它一起看不见，
+ * 不画到别的卡片停住的画面上。
+ *
+ * 点卡片（照 Codex）：看得见的最上面一张切到被控的窗口或标签（`focus`）；后面的卡片挪到最前、开始取流，不切窗口。
+ * 指针点击由外层在松手时处理（要和拖动区分开，见 `Pointer`）；这里只接键盘：卡片里铺满的按钮被激活时点击冒泡上来，
+ * `detail` 为 0。指针点击的 `detail` 不为 0，不在这里重复处理。
+ */
+function CardView({ view, entry, layer, count, live, width, height, nodes, selected, onHover }: { view: ReactAgentView; entry: AgentViewEntry; layer: number; count: number; live: boolean; width: number; height: number; nodes: Map<string, HTMLElement>; selected: boolean; onHover: (hovered: boolean) => void }) {
   const { t } = useCoreMessages()
   const frame = useRef<HTMLDivElement>(null)
   const { card, key } = entry
@@ -256,16 +357,15 @@ function CardView({ view, entry, depth, count, width, height }: { view: ReactAge
     const node = frame.current
     return node ? view.attach(key, node) : undefined
   }, [view, key])
-  const front = depth === 0
-  return <div className="agent-view-card" data-agent-view-card={key}
-    {...(depth ? { 'data-depth': '' } : {})} aria-hidden={front ? undefined : true}
-    style={{ zIndex: count - depth, '--agent-view-depth': depth } as CSSProperties}>
-    {/* 画面源往这个容器里挂 video；React 不管它的子节点。 */}
+  const hidden = layer < 0, top = layer === 0
+  return <div ref={node => { if (node) nodes.set(key, node); else nodes.delete(key) }} className="agent-view-card" data-agent-view-card={key}
+    {...(layer > 0 ? { 'data-depth': '' } : {})} {...(selected && !hidden ? { 'data-selected': '' } : {})}
+    {...(hidden ? { 'data-hidden': '', 'aria-hidden': true } : {})}
+    style={{ zIndex: hidden ? 0 : count - layer, '--agent-view-depth': Math.max(0, layer) } as CSSProperties}
+    onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}
+    onClick={event => { if (event.detail !== 0 || hidden) return; if (top) card.focus(); else view.bringToFront(key) }}>
+    {/* 画面层：核心在里面放交给画面源的容器，后面的卡片在容器上面盖着核心留下的最后一帧；React 不管它的子节点。 */}
     <div ref={frame} className="agent-view-frame" />
-    {card.unavailable && <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-muted text-xs text-muted-foreground">
-      <SiteIcon icon={card.icon} className="size-6 rounded-full" />{t('chat.agentView.unavailable')}
-    </div>}
-    {/* 完成效果排在「画面不可用」之后、盖在它上面：取流失败的卡片本轮结束时同样显示网站图标加对勾（验收 11-13）。 */}
     {card.done && <div className="absolute inset-0 z-10 flex items-center justify-center bg-background/70">
       <span className="relative inline-flex">
         <SiteIcon icon={card.icon} className="size-8 rounded-full" />
@@ -273,10 +373,10 @@ function CardView({ view, entry, depth, count, width, height }: { view: ReactAge
       </span>
       <span className="sr-only">{t('chat.agentView.done')}</span>
     </div>}
-    {front && <Cursor cursor={card.cursor} width={width} height={height} />}
-    {/* 键盘激活点画面；指针点击由外层在松手时判断（区分点击与拖动）。 */}
-    {front && <button type="button" className="agent-view-screen soft-ring rounded-[inherit] focus-visible:soft-ring-active" aria-label={t('chat.agentView.focus', { label: card.label })}
-      onClick={event => { if (event.detail === 0) card.focus() }} />}
+    {live && <Cursor cursor={card.cursor} width={width} height={height} />}
+    {/* 铺满卡片的按钮给键盘与读屏用：看得见的最上面一张「转到」，后面的「挪到最前」。点击冒泡到卡片处理。 */}
+    <button type="button" className="agent-view-screen soft-ring rounded-[inherit] focus-visible:soft-ring-active"
+      aria-label={top ? t('chat.agentView.focus', { label: card.label }) : t('chat.agentView.bringToFront', { label: card.label })} />
   </div>
 }
 
@@ -318,11 +418,14 @@ function Cursor({ cursor, width, height }: { cursor: AgentViewCard['cursor']; wi
   </div>
 }
 
-/** 收起：停在原角的胶囊，被控网站的图标错开叠放，加一个「操控中」动态点；点一下原地展开。 */
+/**
+ * 收起：停在原角的胶囊，被控网站的图标错开叠放（最多 3 个，核心给的是整叠，这里截），加一个「操控中」动态点；
+ * 整叠都结束时换成对勾。点一下原地展开。
+ */
 function Capsule({ view, cards, corner, width, geometry }: { view: ReactAgentView; cards: readonly AgentViewEntry[]; corner: AgentViewCorner; width: number; geometry: Geometry }) {
   const { t } = useCoreMessages()
-  // 胶囊贴在展开时小窗的那个停靠角上（下方的角同样让开输入框）。
-  const rect = agentViewRect({ area: geometry.area, corner, width, aspect: cards[0]!.card.aspect, avoid: geometry.avoid })
+  // 胶囊贴在只有一张卡片时它的位置上（让开「来源」摘要卡的规则同展开时）：按一张算，停在哪不随叠着几张变。
+  const rect = agentViewRect({ area: geometry.area, corner, width, aspect: cards[0]!.card.aspect, avoid: geometry.avoid, behind: 0 })
   const style: CSSProperties = {
     ...(corner.endsWith('left') ? { left: rect.left } : { right: geometry.area.width - rect.left - rect.width }),
     ...(corner.startsWith('top') ? { top: rect.top } : { bottom: geometry.area.height - rect.top - rect.height }),
@@ -332,7 +435,7 @@ function Capsule({ view, cards, corner, width, geometry }: { view: ReactAgentVie
     <TooltipTrigger asChild>
       <button type="button" className="agent-view-capsule popover-card soft-ring inline-flex items-center gap-2 rounded-full px-2 focus-visible:soft-ring-active" style={style}
         aria-label={t('chat.agentView.expand')} onClick={() => view.expand()}>
-        <span className="flex -space-x-1.5">{cards.map(entry => <SiteIcon key={entry.key} icon={entry.card.icon} className="agent-view-capsule-icon rounded-full bg-muted ring-2 ring-popover" />)}</span>
+        <span className="flex -space-x-1.5">{cards.slice(0, AGENT_VIEW_CAPSULE_ICONS).map(entry => <SiteIcon key={entry.key} icon={entry.card.icon} className="agent-view-capsule-icon rounded-full bg-muted ring-2 ring-popover" />)}</span>
         {done
           ? <IconCheck className="size-3.5 text-success" stroke={3} />
           : <span className="size-2 rounded-full bg-primary animate-pulse motion-reduce:animate-none" />}

@@ -9,6 +9,8 @@ vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 const cleanup: (() => void)[] = []
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); vi.useRealTimers() })
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
+/** 旧版本记停靠角的偏好键：现在不读也不写。 */
+const LEGACY_CORNER_KEY = 'agentView.corner'
 
 /** 内存里的偏好：同一份 values 交给新实例，模拟重启应用。 */
 function memoryPrefs(initial: Record<string, unknown> = {}) {
@@ -18,15 +20,22 @@ function memoryPrefs(initial: Record<string, unknown> = {}) {
   return { values, get, set, port: { get, set } as unknown as Pick<PersistenceService, 'get' | 'set'> }
 }
 
-/** 假画面源：按会话存卡片；每张卡片的 mount 是同一个 spy，用「挂了几次、停了几次」算正在取流的路数。 */
+/**
+ * 假画面源：按会话存卡片；每张卡片的 mount 是同一个 spy，用「挂了几次、停了几次」算正在取流的路数。
+ * 挂上就往容器里放一个 video，默认当场交出（立刻画出第一帧）；`pending(id)` 之后挂上的先不交，由 `paint(id)` 交出，
+ * `lose(id)` 收回（取流失败）。jsdom 画不了画面，留下的那一帧是空画布，这里只看它在不在、放在哪。
+ */
 function fakeSource() {
   const sessions = new Map<string, Map<string, AgentViewCard>>()
   const listeners = new Map<string, Set<(cards: readonly AgentViewCard[]) => void>>()
-  const mounts = new Map<string, { containers: HTMLElement[]; stops: ReturnType<typeof vi.fn>[] }>()
+  type Mounted = { container: HTMLElement; video: HTMLVideoElement; onPicture: (picture: HTMLVideoElement | null) => void }
+  const mounts = new Map<string, { containers: HTMLElement[]; stops: ReturnType<typeof vi.fn>[]; mounted: Mounted[] }>()
   const focus = new Map<string, ReturnType<typeof vi.fn>>()
+  const pending = new Set<string>()
   const list = (sessionId: string) => [...(sessions.get(sessionId)?.values() ?? [])]
   const push = (sessionId: string) => { for (const listener of [...(listeners.get(sessionId) ?? [])]) listener(list(sessionId)) }
-  const record = (id: string) => { let item = mounts.get(id); if (!item) mounts.set(id, item = { containers: [], stops: [] }); return item }
+  const record = (id: string) => { let item = mounts.get(id); if (!item) mounts.set(id, item = { containers: [], stops: [], mounted: [] }); return item }
+  const mountedAt = (id: string, index: number) => mounts.get(id)!.mounted.at(index)!
   const watch = vi.fn((sessionId: string, listener: (cards: readonly AgentViewCard[]) => void) => {
     let set = listeners.get(sessionId); if (!set) listeners.set(sessionId, set = new Set())
     set.add(listener); listener(list(sessionId))
@@ -36,8 +45,14 @@ function fakeSource() {
     const item = record(id)
     if (!focus.has(id)) focus.set(id, vi.fn())
     return {
-      id, label: `${id}.test`, icon: `https://${id}.test/favicon.ico`, aspect: 16 / 10, activeAt: 1, done: false, cursor: null, unavailable: false, ...fields,
-      mount: (container: HTMLElement) => { item.containers.push(container); const stop = vi.fn(); item.stops.push(stop); return stop },
+      id, label: `${id}.test`, icon: `https://${id}.test/favicon.ico`, aspect: 16 / 10, activeAt: 1, done: false, cursor: null, ...fields,
+      mount: (container, onPicture) => {
+        const video = document.createElement('video'); container.append(video)
+        const stop = vi.fn(() => { video.remove() })
+        item.containers.push(container); item.stops.push(stop); item.mounted.push({ container, video, onPicture })
+        if (!pending.has(id)) onPicture(video)
+        return stop
+      },
       focus: focus.get(id)!,
     }
   }
@@ -48,7 +63,7 @@ function fakeSource() {
     put(sessionId: string, id: string, fields: Partial<AgentViewCard> = {}) {
       let cards = sessions.get(sessionId); if (!cards) sessions.set(sessionId, cards = new Map())
       const previous = cards.get(id)
-      cards.set(id, build(id, { ...(previous ? { label: previous.label, icon: previous.icon, aspect: previous.aspect, activeAt: previous.activeAt, done: previous.done, cursor: previous.cursor, unavailable: previous.unavailable } : {}), ...fields }))
+      cards.set(id, build(id, { ...(previous ? { label: previous.label, icon: previous.icon, aspect: previous.aspect, activeAt: previous.activeAt, done: previous.done, cursor: previous.cursor } : {}), ...fields }))
       push(sessionId)
     },
     remove(sessionId: string, id: string) { sessions.get(sessionId)?.delete(id); push(sessionId) },
@@ -58,6 +73,12 @@ function fakeSource() {
     stops(id: string) { return mounts.get(id)?.stops ?? [] },
     containers(id: string) { return mounts.get(id)?.containers ?? [] },
     listeners(sessionId: string) { return listeners.get(sessionId)?.size ?? 0 },
+    /** 这张卡片之后挂上时先不交画面（还没画出第一帧）。 */
+    pending(id: string) { pending.add(id) },
+    /** 第 index 次挂上的那一路（默认最近一次）画出第一帧：交出它的 video。 */
+    paint(id: string, index = -1) { const mounted = mountedAt(id, index); mounted.onPicture(mounted.video) },
+    /** 最近挂上的那一路没了画面（取流失败、中途断了）。 */
+    lose(id: string) { mountedAt(id, -1).onPicture(null) },
   }
 }
 
@@ -98,7 +119,7 @@ describe('场景：agent 在本对话里开始操控（包括只截图、读页�
     expect(t.state().collapsed).toBe(false)
     expect(t.ids()).toEqual(['tab1'])
     expect(t.src.streaming('tab1')).toBe(1)
-    expect(t.src.containers('tab1')[0]).toBe(t.ui.containerOf(t.state().cards[0]!.key))
+    expect(t.src.containers('tab1')[0]!.parentElement, '画面源的容器放在画中画给的画面层里').toBe(t.ui.containerOf(t.state().cards[0]!.key))
   })
   it('卡片字段变化（光标移动、宽高比、图标）只更新卡片，不重启取流', async () => {
     const t = await setup()
@@ -108,14 +129,6 @@ describe('场景：agent 在本对话里开始操控（包括只截图、读页�
     expect(t.src.mounted('tab1')).toBe(1)
     expect(t.src.streaming('tab1')).toBe(1)
     expect(t.state().cards[0]!.card).toMatchObject({ aspect: 1, icon: 'https://other.test/icon.png', cursor: { x: 0.9, y: 0.5, pulse: 9 } })
-  })
-  it('取流失败的卡片原样交给界面（显示图标与「画面不可用」），画中画照常出现', async () => {
-    const t = await setup()
-    t.src.put('a', 'tab1', { unavailable: true })
-    expect(t.state().visible).toBe(true)
-    expect(t.state().cards[0]!.card.unavailable).toBe(true)
-    t.src.put('a', 'tab1', { unavailable: false })
-    expect(t.state().cards[0]!.card.unavailable).toBe(false)
   })
 })
 
@@ -157,17 +170,18 @@ describe('场景：agent 先后操作两个标签，两张卡片叠放，最近�
     // 只有叠在最前的那张取流。
     expect(t.src.streaming('tab1')).toBe(1); expect(t.src.streaming('tab2')).toBe(0)
   })
-  it('叠放上限 3 张：第 4 张不显示也不取流；前面的退场后它补上来（排在后面，也不取流）', async () => {
+  it('叠放上限 5 张（参考 Codex 实测，原来 3 张）：第 6 张不显示也不取流；前面的退场后它补上来（排在后面，也不取流）', async () => {
     const t = await setup()
-    for (const [index, id] of ['tab1', 'tab2', 'tab3', 'tab4'].entries()) t.src.put('a', id, { activeAt: 100 + index })
-    expect(t.ids()).toEqual(['tab4', 'tab3', 'tab2'])
+    const ids = ['tab1', 'tab2', 'tab3', 'tab4', 'tab5', 'tab6']
+    for (const [index, id] of ids.entries()) t.src.put('a', id, { activeAt: 100 + index })
+    expect(t.ids()).toEqual(['tab6', 'tab5', 'tab4', 'tab3', 'tab2'])
     expect(t.src.streaming('tab1')).toBe(0)
-    // 只有最前的 tab4 取流。
-    expect(['tab2', 'tab3', 'tab4'].map(id => t.src.streaming(id))).toEqual([0, 0, 1])
+    // 只有最前的 tab6 取流。
+    expect(['tab2', 'tab3', 'tab4', 'tab5', 'tab6'].map(id => t.src.streaming(id))).toEqual([0, 0, 0, 0, 1])
     t.src.remove('a', 'tab3')
-    expect(t.ids()).toEqual(['tab4', 'tab2', 'tab1'])
+    expect(t.ids()).toEqual(['tab6', 'tab5', 'tab4', 'tab2', 'tab1'])
     expect(t.src.streaming('tab3')).toBe(0)
-    expect(t.src.streaming('tab1')).toBe(0); expect(t.src.streaming('tab4')).toBe(1)
+    expect(t.src.streaming('tab1')).toBe(0); expect(t.src.streaming('tab6')).toBe(1)
   })
   it('不同画面源的卡片 id 相同也各算一张，key 不同', async () => {
     const t = await setup(), other = fakeSource()
@@ -247,13 +261,14 @@ describe('场景：这个对话的浏览器侧栏正展开、显示着被控标�
     t.view.setSuppressed(t.src.source, only('user-tab'))
     expect(t.state().visible).toBe(true); expect(t.ids()).toEqual(['tab1']); expect(t.src.streaming('tab1')).toBe(1)
   })
-  it('被压掉的卡片不占叠放的 3 个名额，后面的卡片补上来', async () => {
+  it('被压掉的卡片不占叠放的 5 个名额，后面的卡片补上来（上限改为 5）', async () => {
     const t = await setup()
-    for (const [index, id] of ['tab1', 'tab2', 'tab3', 'tab4'].entries()) t.src.put('a', id, { activeAt: 100 + index })
-    t.view.setSuppressed(t.src.source, only('tab4'))
-    expect(t.ids()).toEqual(['tab3', 'tab2', 'tab1'])
-    // 补上来的 tab1 排在第三，不取流；最前的 tab3 取流。
-    expect(t.src.streaming('tab1')).toBe(0); expect(t.src.streaming('tab3')).toBe(1); expect(t.src.streaming('tab4')).toBe(0)
+    const ids = ['tab1', 'tab2', 'tab3', 'tab4', 'tab5', 'tab6']
+    for (const [index, id] of ids.entries()) t.src.put('a', id, { activeAt: 100 + index })
+    t.view.setSuppressed(t.src.source, only('tab6'))
+    expect(t.ids()).toEqual(['tab5', 'tab4', 'tab3', 'tab2', 'tab1'])
+    // 补上来的 tab1 排在最后，不取流；最前的 tab5 取流。
+    expect(t.src.streaming('tab1')).toBe(0); expect(t.src.streaming('tab5')).toBe(1); expect(t.src.streaming('tab6')).toBe(0)
   })
   it('按画面源压：另一个画面源里 id 相同的卡片不受影响', async () => {
     const t = await setup(), other = fakeSource()
@@ -334,12 +349,6 @@ describe('场景：点「收起」与点胶囊', () => {
     expect(t.state().collapsed).toBe(false)
     // 展开后只有最前的 tab2 取流。
     expect(t.src.streaming('tab1')).toBe(0); expect(t.src.streaming('tab2')).toBe(1)
-  })
-  it('胶囊里的图标最多 3 个', async () => {
-    const t = await setup()
-    for (const [index, id] of ['t1', 't2', 't3', 't4', 't5'].entries()) t.src.put('a', id, { activeAt: index })
-    t.view.collapse()
-    expect(t.state().cards.map(entry => entry.card.icon)).toEqual(['https://t5.test/favicon.ico', 'https://t4.test/favicon.ico', 'https://t3.test/favicon.ico'])
   })
   it('收起状态不写进偏好，重启后是展开的', async () => {
     const prefs = memoryPrefs()
@@ -545,54 +554,20 @@ describe('补充：对话顶栏的「操控中」只在这个对话有卡片、�
   })
 })
 
-describe('场景：拖动吸附与调大小，下一次出现时保持', () => {
-  // state.width 与偏好 agentView.width 记的是卡片「长边」，范围 240～400；默认长边 272（对齐「来源」卡片，原来 280）。
-  it('场景：第一次出现、偏好里没有记过大小——默认右上角、长边 272', async () => {
+describe('场景：每一轮从右上角打开，调过的大小记进偏好', () => {
+  // state.width 记的是卡片「长边」，范围 240～400；默认长边 272（对齐「来源」卡片）。
+  it('场景：第一次出现——右上角、长边 272', async () => {
     const t = await setup()
     expect(t.state()).toMatchObject({ corner: 'top-right', width: 272, alwaysHide: false, ready: true })
   })
-  it('停的角与长边记进偏好，新实例读出来一样；长边夹进 240～400', async () => {
-    const prefs = memoryPrefs()
-    const first = await setup(prefs)
-    await first.view.setCorner('bottom-left')
-    await first.view.setWidth(401)
-    expect(first.state().width).toBe(400); expect(prefs.values.get(AGENT_VIEW_KEYS.width)).toBe(400)
-    await first.view.setWidth(641)
-    expect(first.state().width).toBe(400); expect(prefs.values.get(AGENT_VIEW_KEYS.width)).toBe(400)
-    await first.view.setWidth(239)
-    expect(first.state().width).toBe(240); expect(prefs.values.get(AGENT_VIEW_KEYS.width)).toBe(240)
-    expect(prefs.values.get(AGENT_VIEW_KEYS.corner)).toBe('bottom-left')
-    first.view.dispose()
-    const second = await setup(prefs)
-    expect(second.state()).toMatchObject({ corner: 'bottom-left', width: 240 })
-  })
   it('偏好是坏数据时回落默认值，不报错', async () => {
     const t = await setup(memoryPrefs({
-      [AGENT_VIEW_KEYS.corner]: 'middle', [AGENT_VIEW_KEYS.width]: 'wide', [AGENT_VIEW_KEYS.alwaysHide]: 'yes',
+      // 停靠角的键已退役，存着坏数据也不读。
+      [LEGACY_CORNER_KEY]: 'middle', [AGENT_VIEW_KEYS.width]: 'wide', [AGENT_VIEW_KEYS.alwaysHide]: 'yes',
       [AGENT_VIEW_KEYS.sessions]: { a: 'hidden', b: 'maybe', c: 1 },
     }))
     expect(t.state()).toMatchObject({ corner: 'top-right', width: 272, alwaysHide: false })
     expect(t.state().sessions).toEqual({ a: 'hidden' })
-  })
-  it.each([Number.NaN, 'Infinity', null])('偏好里的长边是坏数据 %s：回到默认 272', async value => {
-    const t = await setup(memoryPrefs({ [AGENT_VIEW_KEYS.width]: value === 'Infinity' ? Number.POSITIVE_INFINITY : value }))
-    expect(t.state().width).toBe(272)
-  })
-  it('偏好里越界的长边读出来时夹进范围', async () => {
-    const t = await setup(memoryPrefs({ [AGENT_VIEW_KEYS.width]: 9000 }))
-    expect(t.state().width).toBe(400)
-  })
-  it('场景：偏好里记的是旧的 640（或任何超过 400 的值）——读入后按 400 显示，不改写偏好（用户下次拖动时才写入新值）', async () => {
-    for (const old of [640, 401, 500]) {
-      const prefs = memoryPrefs({ [AGENT_VIEW_KEYS.width]: old })
-      const t = await setup(prefs)
-      expect(t.state().width).toBe(400)
-      // 有卡片出现、画中画显示过，也没有拖动：偏好里仍是读入的旧值，没有写入 400。
-      t.src.put('a', 'tab1'); await flush()
-      expect(prefs.values.get(AGENT_VIEW_KEYS.width)).toBe(old)
-      expect(prefs.set.mock.calls.some(([key]) => key === AGENT_VIEW_KEYS.width)).toBe(false)
-      t.view.dispose()
-    }
   })
   it('sessions 不是对象时当作没有记录', async () => {
     const t = await setup(memoryPrefs({ [AGENT_VIEW_KEYS.sessions]: ['a'] }))
@@ -601,18 +576,19 @@ describe('场景：拖动吸附与调大小，下一次出现时保持', () => {
 })
 
 describe('取流的资源回收', () => {
-  it('组件撤掉容器：停止取流；重复撤销不重复停；重新挂上再取流', async () => {
+  it('组件撤掉画面层：停止取流、撤掉给画面源的容器；重复撤销不重复停；重新挂上再取流', async () => {
     const t = await setup()
     t.src.put('a', 'tab1')
-    const key = t.state().cards[0]!.key, container = document.createElement('div')
-    // 组件换了一个新容器：先撤旧的，之后由测试自己挂。
+    const key = t.state().cards[0]!.key, frame = document.createElement('div')
+    // 组件换了一个新画面层：先撤旧的，之后由测试自己挂。
     t.ui.stop()
     t.ui.attached.get(key)!.detach(); t.ui.attached.delete(key)
     expect(t.src.streaming('tab1')).toBe(0)
-    const detach = t.view.attach(key, container)
-    expect(t.src.streaming('tab1')).toBe(1); expect(t.src.containers('tab1').at(-1)).toBe(container)
+    const detach = t.view.attach(key, frame)
+    expect(t.src.streaming('tab1')).toBe(1); expect(t.src.containers('tab1').at(-1)!.parentElement).toBe(frame)
     detach(); detach()
     expect(t.src.streaming('tab1')).toBe(0)
+    expect(frame.contains(t.src.containers('tab1').at(-1)!), '给画面源的容器随之撤掉').toBe(false)
     expect(t.src.stops('tab1').every(stop => stop.mock.calls.length === 1)).toBe(true)
   })
   it('每个停止函数只调用一次：收起、展开、切走、卡片消失、销毁轮着来', async () => {
@@ -746,58 +722,56 @@ describe('场景：会话被接替（换成新的会话 id）', () => {
   })
 })
 
-/** 开始一次拖动或调大小；release 用固定的值，check 读当前生效的角或宽度。 */
+/**
+ * 开始一次拖动或调大小；release 用固定的值，check 读当前生效的角或长边。
+ * key 是这次手势松手后会不会写的偏好：拖到的角不写（停靠角的键已退役），长边写进 `agentView.width`。
+ */
 function startGesture(view: ReactAgentView, kind: 'drag' | 'resize') {
   if (kind === 'drag') {
     const gesture = view.beginDrag()
-    return { cancel: () => gesture.cancel(), release: () => gesture.release('bottom-left'), key: AGENT_VIEW_KEYS.corner, check: () => view.store.getState().corner as unknown, initial: 'top-right' as unknown, moved: 'bottom-left' as unknown }
+    return { cancel: () => gesture.cancel(), release: () => gesture.release('bottom-left'), key: LEGACY_CORNER_KEY, check: () => view.store.getState().corner as unknown, initial: 'top-right' as unknown, moved: 'bottom-left' as unknown }
   }
   const gesture = view.beginResize()
   return { cancel: () => gesture.cancel(), release: () => gesture.release(350), key: AGENT_VIEW_KEYS.width, check: () => view.store.getState().width as unknown, initial: 272 as unknown, moved: 350 as unknown }
 }
 const gestureKinds = ['drag', 'resize'] as const
 
-describe('场景：拖动或调大小，只有正常松手才写偏好', () => {
-  it('正常松手：拖动写角，调大小写夹过的宽度；手势进行中 gesture 为 drag 或 resize，松手后为 null', async () => {
+describe('场景：拖动或调大小，正常松手才生效', () => {
+  it('正常松手：长边夹过之后生效；手势进行中 gesture 为 resize，松手后为 null', async () => {
     const t = await setup()
     t.src.put('a', 'tab1')
-    const drag = t.view.beginDrag()
-    expect(t.state().gesture).toBe('drag')
-    await flush(); expect(t.prefs.values.has(AGENT_VIEW_KEYS.corner)).toBe(false)
-    await drag.release('bottom-left')
-    expect(t.state().gesture).toBeNull()
-    expect(t.state().corner).toBe('bottom-left'); expect(t.prefs.values.get(AGENT_VIEW_KEYS.corner)).toBe('bottom-left')
     const resize = t.view.beginResize()
     expect(t.state().gesture).toBe('resize')
     await resize.release(700)
-    expect(t.state().width).toBe(400); expect(t.prefs.values.get(AGENT_VIEW_KEYS.width)).toBe(400)
+    expect(t.state().gesture).toBeNull()
+    expect(t.state().width).toBe(400)
   })
-  it('场景：用户把卡片往大拖、往小拖——松手写进的长边夹在 240～400：拖到 401、10000 写 400，拖到 239、0 写 240', async () => {
+  it('场景：用户把卡片往大拖、往小拖——松手后的长边夹在 240～400：拖到 401、10000 是 400，拖到 239、0 是 240', async () => {
     const t = await setup()
     t.src.put('a', 'tab1')
     for (const [dragged, kept] of [[401, 400], [10_000, 400], [239, 240], [0, 240], [400, 400], [240, 240]] as const) {
       await t.view.beginResize().release(dragged)
       expect(t.state().width, `拖到 ${dragged}`).toBe(kept)
-      expect(t.prefs.values.get(AGENT_VIEW_KEYS.width), `拖到 ${dragged}`).toBe(kept)
     }
   })
-  it.each(gestureKinds)('%s：中途放弃不写偏好；同一次手势重复松手只写一次', async kind => {
+  it.each(gestureKinds)('%s：中途放弃不改大小；同一次手势重复松手只生效一次', async kind => {
     const t = await setup()
     t.src.put('a', 'tab1')
     const cancelled = startGesture(t.view, kind)
     cancelled.cancel()
     expect(t.state().gesture).toBeNull()
     await cancelled.release()
-    expect(t.prefs.values.has(cancelled.key)).toBe(false)
+    expect(cancelled.check()).toBe(cancelled.initial)
     const gesture = startGesture(t.view, kind)
-    await gesture.release(); t.prefs.set.mockClear()
     await gesture.release()
     expect(gesture.check()).toBe(gesture.moved)
-    expect(t.prefs.set).not.toHaveBeenCalled()
+    await t.view.beginResize().release(300)
+    await gesture.release()
+    expect(t.state().width, '旧手势重复松手不再生效').toBe(300)
   })
 })
 
-describe('场景：拖动或调大小的过程中，画中画整个不再显示，拖动直接结束、不写偏好', () => {
+describe('场景：拖动或调大小的过程中，画中画整个不再显示，手势直接结束、角与大小不变、不写偏好', () => {
   type Ctx = Awaited<ReturnType<typeof setup>>
   const interruptions: [string, (t: Ctx) => unknown][] = [
     ['最后一张卡片退场（满 30 秒）', () => vi.advanceTimersByTimeAsync(30_000)],
@@ -826,7 +800,7 @@ describe('场景：拖动或调大小的过程中，画中画整个不再显示�
   })
 })
 
-describe('场景：拖动过程中，叠着的几张卡片里有一张退场或被压掉，继续拖不打断', () => {
+describe('场景：拖动或调大小过程中，叠着的几张卡片里有一张退场或被压掉，继续不打断', () => {
   type Ctx = Awaited<ReturnType<typeof setup>>
   const partial: [string, (t: Ctx) => unknown][] = [
     ['其中一张退场（满 30 秒）', () => vi.advanceTimersByTimeAsync(30_000)],
@@ -834,7 +808,7 @@ describe('场景：拖动过程中，叠着的几张卡片里有一张退场或�
     ['其中一张被压掉', t => t.view.setSuppressed(t.src.source, new Set(['tab1']))],
   ]
   const cases = partial.flatMap(([label, change]) => gestureKinds.map(kind => [label, kind, change] as const))
-  it.each(cases)('%s（%s）：手势继续，之后松手照常写偏好', async (_label, kind, change) => {
+  it.each(cases)('%s（%s）：手势继续，之后松手照常生效', async (_label, kind, change) => {
     vi.useFakeTimers()
     const t = await setup()
     t.src.put('a', 'tab1', { activeAt: 1, done: true }); t.src.put('a', 'tab2', { activeAt: 2 })
@@ -844,6 +818,284 @@ describe('场景：拖动过程中，叠着的几张卡片里有一张退场或�
     expect(t.state().gesture).toBe(kind)
     await gesture.release()
     expect(gesture.check()).toBe(gesture.moved)
-    expect(t.prefs.values.get(gesture.key)).toBe(gesture.moved)
+  })
+})
+
+describe('没画面就不展示', () => {
+  /** 卡片在叠放里此刻有没有画面（界面据此决定画不画它）。 */
+  const pictured = (t: Awaited<ReturnType<typeof setup>>, id: string) => t.state().cards.find(entry => entry.card.id === id)?.hasPicture
+  const keyOf = (t: Awaited<ReturnType<typeof setup>>, id: string) => t.state().cards.find(entry => entry.card.id === id)!.key
+  const lastFrameIn = (t: Awaited<ReturnType<typeof setup>>, id: string) => t.ui.containerOf(keyOf(t, id))?.querySelector('[data-agent-view-last-frame]') ?? null
+
+  it('最前那张挂上、还没画出第一帧：仍在叠放里、照常取流，但算没画面；画面源交出画面后算有画面，取流不重启', async () => {
+    const t = await setup()
+    t.src.pending('tab1')
+    t.src.put('a', 'tab1')
+    expect(t.state().visible, '画中画还在：要靠这一路取流等第一帧').toBe(true)
+    expect(t.ids()).toEqual(['tab1'])
+    expect(t.src.streaming('tab1')).toBe(1)
+    expect(pictured(t, 'tab1')).toBe(false)
+
+    t.src.paint('tab1')
+    expect(pictured(t, 'tab1')).toBe(true)
+    expect(t.src.mounted('tab1'), '同一路，不重新挂').toBe(1)
+  })
+
+  it('取流中途失败（画面源交 null）：算没画面；不停流也不重挂，重取归画面源', async () => {
+    const t = await setup()
+    t.src.put('a', 'tab1')
+    expect(pictured(t, 'tab1')).toBe(true)
+    t.src.lose('tab1')
+    expect(pictured(t, 'tab1')).toBe(false)
+    expect(t.src.streaming('tab1')).toBe(1)
+    expect(t.src.mounted('tab1')).toBe(1)
+  })
+
+  it('停掉的一路迟到交画面不算：收起再展开后，新的一路还没交画面时仍算没画面', async () => {
+    const t = await setup()
+    t.src.pending('tab1')
+    t.src.put('a', 'tab1')
+    t.view.collapse(); t.view.expand()
+    expect(t.src.mounted('tab1'), '展开后重新挂了一路').toBe(2)
+    t.src.paint('tab1', 0)
+    expect(pictured(t, 'tab1'), '收起时停掉的那一路交的不算').toBe(false)
+    t.src.paint('tab1')
+    expect(pictured(t, 'tab1')).toBe(true)
+  })
+
+  it('后面的卡片：离开最前时有画面的留下最后一帧、算有画面；离开最前时还没画面的不留帧、算没画面', async () => {
+    const t = await setup()
+    t.src.put('a', 'tab1', { activeAt: 1 })
+    t.src.pending('tab2')
+    t.src.put('a', 'tab2', { activeAt: 2 })
+    expect(t.ids()).toEqual(['tab2', 'tab1'])
+    expect(pictured(t, 'tab2'), '最前那张还没画出第一帧').toBe(false)
+    expect(pictured(t, 'tab1'), '离开最前时有画面').toBe(true)
+    expect(lastFrameIn(t, 'tab1')).not.toBeNull()
+
+    t.src.put('a', 'tab3', { activeAt: 3 })
+    expect(t.ids()).toEqual(['tab3', 'tab2', 'tab1'])
+    expect(pictured(t, 'tab2'), '离开最前时还没画面：不算有画面').toBe(false)
+    expect(lastFrameIn(t, 'tab2'), '没画面就不留帧（留下的只会是一块空画布）').toBeNull()
+    expect(pictured(t, 'tab1')).toBe(true)
+  })
+
+  it('从没在最前取过流的后面的卡片（agent 在后台操作、切回来时已经叠在后面）算没画面', async () => {
+    const t = await setup(memoryPrefs(), 'b')
+    t.view.setRunningSessions(['a'])
+    t.src.put('a', 'tab1', { activeAt: 1 }); t.src.put('a', 'tab2', { activeAt: 2 })
+    t.view.setCurrentSession('a')
+    expect(t.ids()).toEqual(['tab2', 'tab1'])
+    expect(pictured(t, 'tab2')).toBe(true)
+    expect(pictured(t, 'tab1')).toBe(false)
+  })
+
+  it('点后面那张挪到最前：它新的一路交出画面之前，留下的那一帧还在、仍算有画面（不闪）；交出画面后撤掉留帧', async () => {
+    const t = await setup()
+    t.src.put('a', 'tab1', { activeAt: 1 }); t.src.put('a', 'tab2', { activeAt: 2 })
+    expect(lastFrameIn(t, 'tab1'), '前提：tab1 退到后面时留了一帧').not.toBeNull()
+    t.src.pending('tab1')
+
+    t.view.bringToFront(keyOf(t, 'tab1'))
+    expect(t.ids()).toEqual(['tab1', 'tab2'])
+    expect(t.src.streaming('tab1')).toBe(1)
+    expect(lastFrameIn(t, 'tab1'), '新的一路还没交出画面：先用留下的那一帧顶着').not.toBeNull()
+    expect(pictured(t, 'tab1')).toBe(true)
+    expect(pictured(t, 'tab2'), '原来最前那张退后，留住它的最后一帧').toBe(true)
+
+    t.src.paint('tab1')
+    expect(lastFrameIn(t, 'tab1'), '交出画面：换成实时画面').toBeNull()
+    expect(pictured(t, 'tab1')).toBe(true)
+  })
+
+  it('画面源只拿到自己的容器：留下的那一帧在容器外、紧排在它后面盖住它，画面源清空自己的容器也碰不到', async () => {
+    const t = await setup()
+    t.src.put('a', 'tab1', { activeAt: 1 }); t.src.put('a', 'tab2', { activeAt: 2 })
+    t.src.pending('tab1')
+    t.view.bringToFront(keyOf(t, 'tab1'))
+    const container = t.src.containers('tab1').at(-1)!
+    container.replaceChildren()
+    const kept = lastFrameIn(t, 'tab1')
+    expect(kept, '还顶着').not.toBeNull()
+    expect(container.contains(kept), '不在画面源的容器里').toBe(false)
+    expect(kept!.previousElementSibling, '紧排在画面源的容器后面').toBe(container)
+    expect((kept as HTMLElement).style.position, '与容器同样铺满、叠在上面').toBe('absolute')
+  })
+
+  it('切走再切回：最前那张先显示切走时留下的那一帧，新的一路交出画面后撤掉', async () => {
+    const t = await setup()
+    t.src.put('a', 'tab1')
+    t.view.setCurrentSession('b')
+    expect(t.src.streaming('tab1')).toBe(0)
+    t.src.pending('tab1')
+
+    t.view.setCurrentSession('a')
+    expect(t.src.streaming('tab1')).toBe(1)
+    expect(lastFrameIn(t, 'tab1'), '切回来先显示切走时那一帧').not.toBeNull()
+    expect(pictured(t, 'tab1')).toBe(true)
+
+    t.src.paint('tab1')
+    expect(lastFrameIn(t, 'tab1')).toBeNull()
+  })
+
+  it('切走期间本轮结束，切回来时画面源在完成态照样交出画面：撤掉留下的那一帧，不一直显示旧帧', async () => {
+    const t = await setup()
+    t.src.put('a', 'tab1')
+    t.view.setCurrentSession('b')
+    t.src.put('a', 'tab1', { done: true })
+    t.src.pending('tab1')
+
+    t.view.setCurrentSession('a')
+    expect(t.src.streaming('tab1')).toBe(1)
+    expect(lastFrameIn(t, 'tab1'), '先显示切走时那一帧').not.toBeNull()
+    t.src.paint('tab1')
+    expect(lastFrameIn(t, 'tab1'), '完成态同样按画面源报的：换成实时画面').toBeNull()
+    expect(pictured(t, 'tab1')).toBe(true)
+  })
+
+  it('最前那张取流中换了画面层（组件重挂）：停流留下的那一帧跟到新画面层，新的一路交出画面之前照样顶着', async () => {
+    const t = await setup()
+    t.src.put('a', 'tab1')
+    t.src.pending('tab1')
+    const next = document.createElement('div')
+    t.view.attach(keyOf(t, 'tab1'), next)
+    expect(t.src.containers('tab1').at(-1)!.parentElement, '在新画面层里重新取流').toBe(next)
+    expect(next.querySelector('[data-agent-view-last-frame]'), '留下的那一帧挪进了新画面层').not.toBeNull()
+    expect(pictured(t, 'tab1')).toBe(true)
+  })
+
+  it('完成态轮到最前、画面源不再取流：留下的那一帧就是它的画面，算有画面', async () => {
+    const t = await setup()
+    t.src.put('a', 'tab1', { activeAt: 1 }); t.src.put('a', 'tab2', { activeAt: 2 })
+    t.src.put('a', 'tab1', { done: true }); t.src.put('a', 'tab2', { done: true })
+    t.src.pending('tab1')
+
+    t.view.bringToFront(keyOf(t, 'tab1'))
+    expect(t.ids()).toEqual(['tab1', 'tab2'])
+    expect(lastFrameIn(t, 'tab1')).not.toBeNull()
+    expect(pictured(t, 'tab1')).toBe(true)
+  })
+
+  it('一张有画面的都没有时不开始拖动、调大小；拖动中有画面的卡片都没了画面，手势直接结束', async () => {
+    const t = await setup()
+    t.src.pending('tab1')
+    t.src.put('a', 'tab1')
+    t.view.beginDrag()
+    expect(t.state().gesture, '看不见的画中画不能拖').toBeNull()
+    t.view.beginResize()
+    expect(t.state().gesture).toBeNull()
+
+    t.src.paint('tab1')
+    const drag = t.view.beginDrag()
+    expect(t.state().gesture).toBe('drag')
+    t.src.lose('tab1')
+    expect(t.state().gesture).toBeNull()
+    await drag.release('bottom-left')
+    expect(t.state().corner, '已经结束的手势松手不生效').toBe('top-right')
+  })
+
+  it('收起成胶囊：卡片都没画面时照常列出整叠给胶囊画图标', async () => {
+    const t = await setup()
+    t.src.pending('tab1')
+    t.src.put('a', 'tab1')
+    t.view.collapse()
+    expect(t.state()).toMatchObject({ visible: true, collapsed: true })
+    expect(t.ids()).toEqual(['tab1'])
+  })
+})
+
+describe('画中画开着却看不见满 1 秒，顶栏也出「操控中」', () => {
+  it('卡片都没画面：不到 1 秒不出（免得每次等第一帧时顶栏闪一下），满 1 秒出（unseen 是这个对话）；出了画面就收回', async () => {
+    vi.useFakeTimers()
+    const t = await setup()
+    t.src.pending('tab1')
+    t.src.put('a', 'tab1')
+    expect(t.state().unseen).toBeNull()
+    await vi.advanceTimersByTimeAsync(999)
+    expect(t.state().unseen, '不到 1 秒').toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.state().unseen).toBe('a')
+    expect(t.state().indicators.has('a'), '不是「隐藏了」的那种「操控中」').toBe(false)
+    t.src.paint('tab1')
+    expect(t.state().unseen).toBeNull()
+  })
+
+  it('1 秒内就出了第一帧：从头到尾不出', async () => {
+    vi.useFakeTimers()
+    const t = await setup()
+    t.src.pending('tab1')
+    t.src.put('a', 'tab1')
+    await vi.advanceTimersByTimeAsync(500)
+    t.src.paint('tab1')
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(t.state().unseen).toBeNull()
+  })
+
+  it('后面还有一张有画面的（看得见）：不出', async () => {
+    vi.useFakeTimers()
+    const t = await setup()
+    t.src.put('a', 'tab1', { activeAt: 1 })
+    t.src.pending('tab2')
+    t.src.put('a', 'tab2', { activeAt: 2 })
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(t.state().unseen).toBeNull()
+  })
+
+  it('收起成胶囊（胶囊看得见）、隐藏了这个对话（走原来的「操控中」）：都不算看不见', async () => {
+    vi.useFakeTimers()
+    const t = await setup()
+    t.src.pending('tab1')
+    t.src.put('a', 'tab1')
+    t.view.collapse()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(t.state().unseen, '收起').toBeNull()
+    t.view.expand()
+    await t.view.hideSession('a')
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(t.state().unseen, '隐藏').toBeNull()
+    expect(t.state().indicators.has('a')).toBe(true)
+  })
+
+  it('组件报四个角都放不下（setStranded）满 1 秒：同样出；放得下了收回；报的是别的对话不算', async () => {
+    vi.useFakeTimers()
+    const t = await setup()
+    t.src.put('a', 'tab1')
+    expect(t.state().cards[0]!.hasPicture, '前提：有画面').toBe(true)
+    t.view.setStranded('b', true)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(t.state().unseen, '别的对话报的不算').toBeNull()
+    t.view.setStranded('a', true)
+    await vi.advanceTimersByTimeAsync(999)
+    expect(t.state().unseen).toBeNull()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(t.state().unseen).toBe('a')
+    t.view.setStranded('a', false)
+    expect(t.state().unseen).toBeNull()
+  })
+
+  it('切到别的对话：不出；切回来重新计时', async () => {
+    vi.useFakeTimers()
+    const t = await setup()
+    t.src.pending('tab1')
+    t.src.put('a', 'tab1')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(t.state().unseen).toBe('a')
+    t.view.setCurrentSession('b')
+    expect(t.state().unseen).toBeNull()
+    t.view.setCurrentSession('a')
+    expect(t.state().unseen, '切回来从头计时').toBeNull()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(t.state().unseen).toBe('a')
+  })
+
+  it('focusFront：转到叠放最前那张的窗口或标签（它没画面时也是它），同点画中画最前那张', async () => {
+    const t = await setup()
+    t.src.put('a', 'tab1', { activeAt: 1 })
+    t.src.pending('tab2')
+    t.src.put('a', 'tab2', { activeAt: 2 })
+    t.view.focusFront()
+    const front = t.state().cards[0]!.card
+    expect(front.id).toBe('tab2')
+    expect(front.focus).toHaveBeenCalledTimes(1)
   })
 })

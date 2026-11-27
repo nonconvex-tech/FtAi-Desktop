@@ -2638,11 +2638,12 @@ const enUS = {
       hide: "Hide",
       hideSession: "Hide for this conversation",
       hideAllRunning: "Hide for all running conversations",
-      unavailable: "View unavailable",
       done: "Done",
       controlling: "Controlling",
       indicator: "Controlling. Click to show Picture in Picture",
+      indicatorFocus: "Controlling. Click to go to the window or tab being controlled",
       focus: "Go to {label}",
+      bringToFront: "Bring {label} to the front",
     },
     // 电脑操控审批卡的专属文案：应用名在正文的 reason 里，不在标题里
     computerUse: {

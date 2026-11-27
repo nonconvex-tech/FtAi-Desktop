@@ -1,4 +1,4 @@
-// 画中画「画面不可用」的根因回归（安全边界）：取被控标签的视频流时，Chromium 把媒体授权请求发给被截取网页所在的
+// 画中画取不到画面的根因回归（安全边界）：取被控标签的视频流时，Chromium 把媒体授权请求发给被截取网页所在的
 // Guest 会话。这里只放行一种：被控页面是受管 Guest、权限是 media、发起方是应用自己的页面（ftai-app://app）、
 // 不要摄像头和麦克风（mediaTypes 为空）。其余一律拒绝，网页自己发起的媒体请求仍然拒绝。
 import { beforeEach, describe, expect, it, vi } from 'vitest'

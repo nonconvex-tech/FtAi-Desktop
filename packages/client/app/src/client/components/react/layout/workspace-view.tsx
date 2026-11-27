@@ -108,14 +108,22 @@ function ChatToolbar() {
   {id && !remote && <div className="page-toolbar-actions window-no-drag ms-auto"><AgentViewIndicator sessionId={id} /><WorktreeHandoff key={id} sessionId={id}/>{!pending && <ChatSummaryToggle />}</div>}</>
 }
 
-/** 「操控中」：这个对话有画中画卡片、而画中画被隐藏时出现，点它重新显示（全局开关开着时一并关掉）。 */
-function AgentViewIndicator({ sessionId }: { sessionId: string }) {
+/**
+ * 「操控中」，两种时候出现：
+ * - 这个对话有画中画卡片、而画中画被隐藏：点它重新显示（全局开关开着时一并关掉）；
+ * - 画中画开着却看不见满 1 秒（卡片都没画面、四个角都放不下）：点它转到被控的窗口或标签，
+ *   同点画中画最前那张。
+ */
+export function AgentViewIndicator({ sessionId }: { sessionId: string }) {
   const application = useApplication(), { t } = useCoreMessages()
-  const shown = useStore(application.agentView.store, state => state.indicators.has(sessionId))
-  if (!shown) return null
+  const hidden = useStore(application.agentView.store, state => state.indicators.has(sessionId))
+  const unseen = useStore(application.agentView.store, state => state.unseen === sessionId)
+  if (!hidden && !unseen) return null
+  const label = hidden ? t('chat.agentView.indicator') : t('chat.agentView.indicatorFocus')
+  const activate = () => { if (hidden) void application.agentView.showSession(sessionId); else application.agentView.focusFront() }
   return <Tooltip>
-    <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="page-toolbar-button" aria-label={t('chat.agentView.indicator')} onClick={() => { void application.agentView.showSession(sessionId) }}><IconPictureInPicture className="size-4" /></Button></TooltipTrigger>
-    <TooltipContent side="bottom">{t('chat.agentView.indicator')}</TooltipContent>
+    <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="page-toolbar-button" aria-label={label} onClick={activate}><IconPictureInPicture className="size-4" /></Button></TooltipTrigger>
+    <TooltipContent side="bottom">{label}</TooltipContent>
   </Tooltip>
 }
 

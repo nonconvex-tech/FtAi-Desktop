@@ -1,10 +1,11 @@
-// 画中画的纯几何：默认落点、长边夹取、按宽高比算高、拖动吸附到最近的角、避开输入框、放不下时按比例缩小。
-// 偏好里记的、agentViewRect 收到的 width 是卡片的「长边」：横版时是宽，竖版时是高；拖动范围 240～400。
+// 画中画的纯几何：默认落点、长边夹取、按宽高比算高、拖动松手吸附到角、避开输入框、放不下时按比例缩小。
+// 偏好里记的、agentViewRect 收到的 width 是卡片的「长边」：横版时是宽，竖版时是高；调大小的范围 240～400。
+// 拖动：每一轮从右上角打开，松手吸附到角（水平、竖直各自判断，越过离原来那一边 1/3 处就换边），角不记偏好。
 // 对齐「来源」卡片：默认长边 272；四个角距对话区左右 12、上下 8；与「来源」卡片（及输入框）之间隔 12。
 import { describe, expect, it } from 'vitest'
 import {
   AGENT_VIEW_DEFAULT_CORNER, AGENT_VIEW_DEFAULT_WIDTH, AGENT_VIEW_FALLBACK_ASPECT, AGENT_VIEW_MAX_WIDTH, AGENT_VIEW_MIN_WIDTH,
-  agentViewFits, agentViewHeight, agentViewRect, clampAgentViewWidth, nearestAgentViewCorner, type AgentViewCorner, type AgentViewRect,
+  agentViewFits, agentViewHeight, agentViewRect, clampAgentViewWidth, fittingAgentViewCorner, nearestAgentViewCorner, type AgentViewCorner, type AgentViewRect,
 } from '@/lib/agent-view/agent-view-geometry'
 
 // 对话区：左 100、上 50、宽 1000、高 800，即右边 1100、下边 850。
@@ -57,8 +58,8 @@ describe('落点：停在某个角，距对话区左右边 12、上下边 8', ()
 })
 
 describe('场景：把画中画拖到左下角附近松手，吸附到左下角，不压住输入框', () => {
-  // 拖到左下角附近：中心落在对话区左下象限。
-  it('松手时按中心所在象限吸附到最近的角', () => {
+  // 从默认的右上角拖过来（水平、竖直各自判断，中心越过离原来那一边 1/3 处就换边）：拖到左下角附近，两边都换。
+  it('松手时按中心的位置吸附：水平越过离右边 1/3、竖直越过离上边 1/3，吸到左下角', () => {
     expect(nearestAgentViewCorner({ left: 130, top: 600, width: 320, height: 200 }, area)).toBe('bottom-left')
   })
   it.each<[AgentViewRect, AgentViewCorner]>([
@@ -66,7 +67,7 @@ describe('场景：把画中画拖到左下角附近松手，吸附到左下角�
     [{ left: 760, top: 60, width: 320, height: 200 }, 'top-right'],
     [{ left: 110, top: 640, width: 320, height: 200 }, 'bottom-left'],
     [{ left: 760, top: 640, width: 320, height: 200 }, 'bottom-right'],
-    // 拖出对话区外也吸附回最近的角。
+    // 拖出对话区外也吸附回中心所在的那一侧。
     [{ left: -500, top: 2000, width: 320, height: 200 }, 'bottom-left'],
     [{ left: 3000, top: -400, width: 320, height: 200 }, 'top-right'],
   ])('%o → %s', (rect, corner) => {
@@ -274,7 +275,7 @@ describe('场景：用户调过大小（例如 400）', () => {
   })
 })
 
-describe('场景：「来源」摘要卡被内容撑满右侧整列（MR !73 评审）——右侧两个角放不下就不显示，不压成 1 像素、不跑出对话区', () => {
+describe('场景：「来源」摘要卡被内容撑满右侧整列——右侧两个角判为放不下，不压成 1 像素、不跑出对话区（换到左侧，见下面「停的角放不下」那组）', () => {
   // 真实样式（.chat-summary-card）：距右 12、距顶 8、宽 272，max-height: calc(100% - 16px)。对话区 800×600 时最高 584。
   const small: AgentViewRect = { left: 0, top: 0, width: 800, height: 600 }
   const fullSummary: AgentViewRect = { left: 800 - 12 - 272, top: 8, width: 272, height: 584 }
@@ -297,5 +298,60 @@ describe('场景：「来源」摘要卡被内容撑满右侧整列（MR !73 评
   it('平常（摘要卡高 200）右上角照常放得下', () => {
     const summary200: AgentViewRect = { ...fullSummary, height: 200 }
     expect(agentViewFits({ area: small, corner: 'top-right', width: 272, aspect: 16 / 9, avoid: [summary200] })).toBe(true)
+  })
+})
+
+describe('停的角放不下时换到放得下的角——先同一侧的另一个角，再另一侧', () => {
+  const small: AgentViewRect = { left: 0, top: 0, width: 800, height: 600 }
+  /** 「来源」摘要卡占满右侧整列（同上一组）。 */
+  const fullRight: AgentViewRect = { left: 800 - 12 - 272, top: 8, width: 272, height: 584 }
+  const place = (corner: AgentViewCorner, avoid: AgentViewRect[]) => fittingAgentViewCorner({ area: small, corner, width: 272, aspect: 16 / 9, avoid })
+
+  it.each<AgentViewCorner>(AGENT_VIEW_CORNERS_LIST)('停的角 %s 放得下：就停在它上面', corner => {
+    expect(place(corner, [])).toBe(corner)
+  })
+  it.each<[AgentViewCorner, AgentViewCorner]>([['top-right', 'top-left'], ['bottom-right', 'bottom-left']])('右侧整列被占满、停 %s：同一侧的另一个角也放不下，换到另一侧的 %s', (corner, expected) => {
+    expect(place(corner, [fullRight])).toBe(expected)
+  })
+  it('同一侧上下两个角放不放得下只看这一侧（落点按这一侧的整列算）：右上角放不下时右下角同样放不下，所以落到另一侧同一行的角', () => {
+    expect(agentViewFits({ area: small, corner: 'bottom-right', width: 272, aspect: 16 / 9, avoid: [fullRight] })).toBe(false)
+    expect(place('top-right', [fullRight]), '不是左下角').toBe('top-left')
+  })
+  it('四个角都放不下：没有可停的角（null）', () => {
+    const everywhere: AgentViewRect = { left: 0, top: 0, width: 800, height: 600 }
+    expect(place('top-right', [everywhere])).toBeNull()
+  })
+})
+
+describe('缩小后长边低于 160 就算放不下——换角，四个角都不行就不显示', () => {
+  it('横版：可用宽 160 → 缩到 160×90，放得下；可用宽 159 → 长边 159，放不下', () => {
+    const exact: AgentViewRect = { left: 0, top: 0, width: 160 + 24, height: 600 }
+    expect(agentViewFits({ area: exact, corner: 'top-right', width: 272, aspect: 16 / 9 })).toBe(true)
+    expect(agentViewRect({ area: exact, corner: 'top-right', width: 272, aspect: 16 / 9 })).toMatchObject({ width: 160, height: 90 })
+    const short: AgentViewRect = { left: 0, top: 0, width: 159 + 24, height: 600 }
+    expect(agentViewFits({ area: short, corner: 'top-right', width: 272, aspect: 16 / 9 })).toBe(false)
+  })
+  it('竖版 3:4 的长边是高：可用高 160 → 120×160，放得下；可用高 159 → 高 159，放不下', () => {
+    const exact: AgentViewRect = { left: 0, top: 0, width: 800, height: 160 + 16 }
+    expect(agentViewRect({ area: exact, corner: 'top-left', width: 400, aspect: 3 / 4 })).toMatchObject({ width: 120, height: 160 })
+    expect(agentViewFits({ area: exact, corner: 'top-left', width: 400, aspect: 3 / 4 })).toBe(true)
+    const short: AgentViewRect = { left: 0, top: 0, width: 800, height: 159 + 16 }
+    expect(agentViewFits({ area: short, corner: 'top-left', width: 400, aspect: 3 / 4 })).toBe(false)
+  })
+  it('「来源」卡片把右侧压得只剩约 60 高（实测叠放缩到 13×12 那种）：右侧判为放不下，换到左侧照常大小', () => {
+    const small: AgentViewRect = { left: 0, top: 0, width: 800, height: 600 }
+    // 右侧摘要卡从顶边 8 到 520：下面只剩 600 − 8 − 520 − 12 − 8 = 52 高可停。
+    const tallSummary: AgentViewRect = { left: 800 - 12 - 272, top: 8, width: 272, height: 520 }
+    const input = { area: small, corner: 'top-right' as AgentViewCorner, width: 272, aspect: 16 / 9, avoid: [tallSummary], behind: 2 }
+    expect(agentViewFits(input)).toBe(false)
+    expect(fittingAgentViewCorner(input)).toBe('top-left')
+    expect(agentViewRect({ ...input, corner: 'top-left' })).toMatchObject({ width: 272, height: 153 })
+  })
+  it('四个角都缩到低于 160（对话区宽 180，可用 156）：没有可停的角', () => {
+    const narrow: AgentViewRect = { left: 0, top: 0, width: 180, height: 600 }
+    for (const corner of AGENT_VIEW_CORNERS_LIST) {
+      expect(agentViewFits({ area: narrow, corner, width: 272, aspect: 16 / 9 }), corner).toBe(false)
+    }
+    expect(fittingAgentViewCorner({ area: narrow, corner: 'top-right', width: 272, aspect: 16 / 9 })).toBeNull()
   })
 })

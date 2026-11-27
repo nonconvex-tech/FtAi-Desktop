@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
-// 画中画浮层的组件测试：「隐藏」菜单的鼠标点击、展开态的完成效果、拖动不出对话区、避开「来源」摘要卡。
+// 画中画浮层的组件测试：「隐藏」菜单的鼠标点击、展开态的完成效果、避开「来源」摘要卡。
+// 拖动画中画：松手吸附到角，每一轮从右上角打开、拖到的角不写偏好；调过的大小记进偏好。
 // 用真实的画中画核心与真实组件，只把画面源换成假的；按真实 DOM 与可访问名称操作。
-import { act, createElement as h } from 'react'
+import { act, createElement as h, Fragment } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { AgentViewOverlay } from '@/components/react/chat/AgentView'
+import { AgentViewIndicator } from '@/components/react/layout/workspace-view'
 import { createAgentView, type ReactAgentView } from '@/stores/react/agent-view'
 import { AGENT_VIEW_KEYS, type AgentViewCard, type AgentViewSource } from '@/lib/agent-view/agent-view-source'
 import type { PersistenceService } from '@/types/persistence'
 import { renderFixture, settleRender } from './helpers/react-render'
+import { paintingMount } from './helpers/agent-view'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 const cleanup: (() => unknown)[] = []
@@ -48,12 +51,12 @@ function memoryPrefs() {
   const values = new Map<string, unknown>()
   return { values, port: { get: async (key: string, fallback: unknown) => values.has(key) ? values.get(key) : fallback, set: async (key: string, value: unknown) => { values.set(key, value) } } as unknown as Pick<PersistenceService, 'get' | 'set'> }
 }
-/** 假画面源：会话 a 上的卡片；focus 是 spy，用来断言「点击没有穿透成跳转」。 */
+/** 假画面源：会话 a 上的卡片，挂上就交出画面；focus 是 spy，用来断言「点击没有穿透成跳转」。 */
 function fakeSource() {
   const listeners = new Set<(cards: readonly AgentViewCard[]) => void>()
   let cards: AgentViewCard[] = []
   const focus = vi.fn()
-  const card = (id: string, fields: Partial<AgentViewCard> = {}): AgentViewCard => ({ id, label: `${id}.test`, icon: `https://${id}.test/favicon.ico`, aspect: 4 / 3, activeAt: 1, done: false, cursor: null, unavailable: false, mount: () => () => {}, focus, ...fields })
+  const card = (id: string, fields: Partial<AgentViewCard> = {}): AgentViewCard => ({ id, label: `${id}.test`, icon: `https://${id}.test/favicon.ico`, aspect: 4 / 3, activeAt: 1, done: false, cursor: null, mount: paintingMount, focus, ...fields })
   const source: AgentViewSource = { watch(sessionId, listener) { if (sessionId !== 'a') { listener([]); return () => {} } listeners.add(listener); listener(cards); return () => { listeners.delete(listener) } } }
   return { source, focus, set(next: AgentViewCard[]) { cards = next; for (const listener of [...listeners]) listener(cards) }, card }
 }
@@ -121,55 +124,52 @@ it('场景 1：鼠标点「隐藏全部在跑的对话」——照常生效（�
   expect(t.group()).toBeNull()
 })
 
-// ── 3. 画中画展开着时本轮结束：卡片显示网站图标加对勾，「画面不可用」时也要盖在上面 ──
+// ── 3. 画中画展开着时本轮结束：卡片显示网站图标加对勾 ──
+// 「画面不可用」那一层已经去掉：没画面的卡片不显示，见文件末尾。
 
 /** 卡片里的完成效果：sr-only 的「已完成」所在的那一层；它里面要有网站图标。 */
 function doneLayer(root: HTMLElement, label: string) {
   const text = [...root.querySelectorAll<HTMLElement>('*')].find(node => node.children.length === 0 && node.textContent === label)
   return text?.parentElement ?? null
 }
-function unavailableLayer(root: HTMLElement, label: string) {
-  return [...root.querySelectorAll<HTMLElement>('*')].find(node => [...node.childNodes].some(child => child.nodeType === Node.TEXT_NODE && child.textContent?.includes(label))) ?? null
-}
 
-it('场景 3：展开态本轮结束——卡片显示网站图标加对勾；卡片「画面不可用」时完成效果同样出现，并且盖在「画面不可用」之上', async () => {
-  const t = await setup(src => [src.card('ok', { activeAt: 2, done: true }), src.card('lost', { activeAt: 1, done: true, unavailable: true })])
+it('场景 3：展开态本轮结束——卡片显示网站图标加对勾', async () => {
+  const t = await setup(src => [src.card('ok', { done: true })])
   expect(t.view.store.getState().collapsed).toBe(false)
-  const cards = [...t.group()!.querySelectorAll<HTMLElement>('[data-agent-view-card]')]
-  expect(cards).toHaveLength(2)
-  for (const [index, id] of ['ok', 'lost'].entries()) {
-    const card = cards[index]!, done = doneLayer(card, t.t('chat.agentView.done'))
-    expect(done, `卡片 ${id} 显示完成效果`).not.toBeNull()
-    expect(done!.querySelector(`img[src="https://${id}.test/favicon.ico"]`), `卡片 ${id} 的完成效果里有网站图标`).not.toBeNull()
-    expect(done!.querySelector('svg'), `卡片 ${id} 的完成效果里有对勾`).not.toBeNull()
-  }
-  // 「画面不可用」那一张：完成效果在 DOM 里排在「画面不可用」层之后（同层级后来者画在上面），或者「画面不可用」层已不显示。
-  const lost = cards[1]!, done = doneLayer(lost, t.t('chat.agentView.done'))!, unavailable = unavailableLayer(lost, t.t('chat.agentView.unavailable'))
-  if (unavailable) expect(unavailable.compareDocumentPosition(done) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const card = t.group()!.querySelector<HTMLElement>('[data-agent-view-card]')!
+  const done = doneLayer(card, t.t('chat.agentView.done'))
+  expect(done, '显示完成效果').not.toBeNull()
+  expect(done!.querySelector('img[src="https://ok.test/favicon.ico"]'), '完成效果里有网站图标').not.toBeNull()
+  expect(done!.querySelector('svg'), '完成效果里有对勾').not.toBeNull()
 })
 
-// ── 4. 拖动画中画：卡片始终留在对话区以内 ─────────────────────────────────────
+// ── 4. 拖动吸附：松手吸到判定出的角；越过离原来那一边 1/3 处就换边；角不写偏好 ──────
 
 it.each([
-  ['往左下拖出很远', -5000, 5000],
-  ['往右上拖出很远', 5000, -5000],
-])('场景 4：%s——拖动中卡片始终留在对话区以内', async (_label, dx, dy) => {
+  ['往左下拖出很远', -5000, 5000, 'bottom-left'],
+  ['往右上拖出很远', 5000, -5000, 'top-right'],
+  ['往左拖 300', -300, 0, 'top-left'],
+  ['往左拖 150（中心没过中线，但越过了离右边 1/3 处）', -150, 0, 'top-left'],
+  ['往左拖 100（没越过离右边 1/3 处）', -100, 0, 'top-right'],
+] as const)('场景 4：按住画中画%s——松手吸附到 %s，角不写偏好', async (_label, dx, dy, expected) => {
   const t = await setup()
+  const before = t.rectOf(t.group()!)
+  expect(before).toMatchObject({ top: 8 })
+  expect(before.left + before.width).toBe(AREA.width - 12)
   const stack = t.group()!, screen = stack.querySelector<HTMLElement>(`button[aria-label="${t.t('chat.agentView.focus', { label: 'tab1.test' })}"]`) ?? stack
   const start = { x: AREA.left + 600, y: AREA.top + 100 }
   await act(async () => {
     screen.dispatchEvent(pointer('pointerdown', start.x, start.y))
-    // 按下后指针被画中画捕获，移动投给捕获者。
-    ;(captured ?? screen).dispatchEvent(pointer('pointermove', start.x + dx / 100, start.y + dy / 100))
+    ;(captured ?? screen).dispatchEvent(pointer('pointermove', start.x + Math.sign(dx) * 10, start.y + Math.sign(dy) * 10))
     ;(captured ?? screen).dispatchEvent(pointer('pointermove', start.x + dx, start.y + dy))
   })
-  const rect = t.rectOf(t.group()!)
-  expect(t.view.store.getState().gesture).toBe('drag')
-  expect(rect.left).toBeGreaterThanOrEqual(0)
-  expect(rect.top).toBeGreaterThanOrEqual(0)
-  expect(rect.left + rect.width).toBeLessThanOrEqual(AREA.width)
-  expect(rect.top + rect.height).toBeLessThanOrEqual(AREA.height)
+  expect(t.view.store.getState().gesture, '移动过阈值后开始拖动').toBe('drag')
   await act(async () => { (captured ?? screen).dispatchEvent(pointer('pointerup', start.x + dx, start.y + dy)) })
+  await settleRender()
+  expect(t.view.store.getState()).toMatchObject({ gesture: null, corner: expected })
+  // 旧版本记停靠角的键：现在不读也不写。
+  expect(t.prefs.values.has('agentView.corner'), '不写停的角').toBe(false)
+  expect(t.src.focus, '拖动不算点卡片').not.toHaveBeenCalled()
 })
 
 // ── 5. 画中画停在右上角，对话区右上角有「来源」摘要卡：像避开输入框一样避开它 ──────────
@@ -243,7 +243,7 @@ it('场景 7：竖长画面（宽高比 0.8）长边调到 400 时放不下高�
 
 // ── 对话区可用宽度比记的长边还窄 ─────────────────────
 
-it('场景：对话区宽 300（可用 300 − 24 = 276）、记的长边 400——卡片缩到 276 宽、保持比例、左右各留 12；偏好仍是 400；对话区变宽后恢复', async () => {
+it('场景：对话区宽 300（可用 300 − 24 = 276）、调过的长边 400——卡片缩到 276 宽、保持比例、左右各留 12；长边仍是 400；对话区变宽后恢复', async () => {
   const t = await setup()
   await act(async () => { await t.view.setWidth(400) })
   t.area.getBoundingClientRect = box({ ...AREA, width: 300 })
@@ -321,9 +321,13 @@ it('调大小途中收到没有按键按着的移动事件（松手被别处截�
 // 手柄只在停靠角的对角；水平、竖直两个位移取较大的那个，按宽高比换算后加到长边上。
 // 「往外」按手柄所在的角定：停右上角时手柄在左下，往左、往下变大；停左下角时手柄在右上，往右、往上变大。
 
+type Corner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'
+const CORNERS = ['top-right', 'top-left', 'bottom-left', 'bottom-right'] as const satisfies readonly Corner[]
+
 /** 按手柄往外拖：axis 为 horizontal 或 vertical，distance 是往外的像素数。返回拖动中（松手前）的小窗落点。 */
-async function dragHandleOutward(t: Awaited<ReturnType<typeof setup>>, corner: 'top-right' | 'bottom-left', axis: 'horizontal' | 'vertical', distance: number) {
-  const out = corner === 'top-right' ? { x: -1, y: 1 } : { x: 1, y: -1 }
+async function dragHandleOutward(t: Awaited<ReturnType<typeof setup>>, corner: Corner, axis: 'horizontal' | 'vertical', distance: number) {
+  // 手柄在停靠角的对角：停在右边的角时手柄在左边，往左变大；停在上边的角时手柄在下边，往下变大。
+  const out = { x: corner.endsWith('right') ? -1 : 1, y: corner.startsWith('top') ? 1 : -1 }
   const dx = axis === 'horizontal' ? out.x * distance : 0, dy = axis === 'vertical' ? out.y * distance : 0
   const handle = resizeHandle(t)
   await act(async () => {
@@ -336,14 +340,15 @@ async function dragHandleOutward(t: Awaited<ReturnType<typeof setup>>, corner: '
   await settleRender()
   return during
 }
-async function setupSized(aspect: number, long: number, corner: 'top-right' | 'bottom-left') {
+async function setupSized(aspect: number, long: number, corner: Corner) {
   const t = await setup(src => [src.card('tab1', { aspect })])
   await act(async () => { await t.view.setWidth(long); await t.view.setCorner(corner) })
   await t.rerender(); await settleRender()
   return t
 }
 
-it.each(['top-right', 'bottom-left'] as const)('场景：竖版画面（3:4）、记的长边 320，往外竖直拖 40px（停 %s）——长边变成 360（卡片 270×360），松手写进偏好的是 360', async corner => {
+// 四个角各一遍（手柄在停靠角的对角）；调过的长边记进偏好。
+it.each(CORNERS)('场景：竖版画面（3:4）、调过的长边 320，往外竖直拖 40px（停 %s）——长边变成 360（卡片 270×360），记进偏好', async corner => {
   const t = await setupSized(3 / 4, 320, corner)
   const during = await dragHandleOutward(t, corner, 'vertical', 40)
   expect({ width: during.width, height: during.height }).toEqual({ width: 270, height: 360 })
@@ -351,7 +356,7 @@ it.each(['top-right', 'bottom-left'] as const)('场景：竖版画面（3:4）�
   expect(t.prefs.values.get(AGENT_VIEW_KEYS.width)).toBe(360)
 })
 
-it.each(['top-right', 'bottom-left'] as const)('场景：竖版画面（3:4）、记的长边 320，往外水平拖 30px（停 %s）——30 按宽高比换算成 40，长边变成 360', async corner => {
+it.each(CORNERS)('场景：竖版画面（3:4）、调过的长边 320，往外水平拖 30px（停 %s）——30 按宽高比换算成 40，长边变成 360', async corner => {
   const t = await setupSized(3 / 4, 320, corner)
   const during = await dragHandleOutward(t, corner, 'horizontal', 30)
   expect({ width: during.width, height: during.height }).toEqual({ width: 270, height: 360 })
@@ -359,13 +364,11 @@ it.each(['top-right', 'bottom-left'] as const)('场景：竖版画面（3:4）�
   expect(t.prefs.values.get(AGENT_VIEW_KEYS.width)).toBe(360)
 })
 
-// 横版（16:9）：长边就是宽。与现在的做法一致，现在就是绿的，作为回归保护留着。
-it.each([
-  ['top-right', '水平', 48, 'horizontal'],
-  ['top-right', '竖直', 27, 'vertical'],
-  ['bottom-left', '水平', 48, 'horizontal'],
-  ['bottom-left', '竖直', 27, 'vertical'],
-] as const)('场景：横版画面（16:9）、记的长边 300，停 %s 往外%s拖 %dpx——取较大的位移换算成长边：变成 348（卡片 348×196）', async (corner, _label, distance, axis) => {
+// 横版（16:9）：长边就是宽。
+it.each(CORNERS.flatMap(corner => [
+  [corner, '水平', 48, 'horizontal'],
+  [corner, '竖直', 27, 'vertical'],
+] as const))('场景：横版画面（16:9）、调过的长边 300，停 %s 往外%s拖 %dpx——取较大的位移换算成长边：变成 348（卡片 348×196）', async (corner, _label, distance, axis) => {
   const t = await setupSized(16 / 9, 300, corner)
   const during = await dragHandleOutward(t, corner, axis, distance)
   expect(during.width).toBe(348)
@@ -443,12 +446,11 @@ it('对照：对话里流式输出文字（插入的既不是输入框也不是�
 
 // ── 只有叠在最前的那张取流 ──────────────────────────────
 
-/** 挂上就往容器里放一个 video、停止时撤掉，模拟画面源；按卡片记下挂了几次。 */
+/** 挂上就往容器里放一个 video 并交出、停止时撤掉，模拟画面源；按卡片记下挂了几次。 */
 function videoMount(mounts: Map<string, number>, id: string) {
-  return (container: HTMLElement) => {
+  return (container: HTMLElement, onPicture: (picture: HTMLVideoElement | null) => void) => {
     mounts.set(id, (mounts.get(id) ?? 0) + 1)
-    const video = document.createElement('video'); container.append(video)
-    return () => { video.remove() }
+    return paintingMount(container, onPicture)
   }
 }
 const videoOf = (key: string) => document.querySelector(`[data-agent-view-card="${CSS.escape(key)}"] .agent-view-frame video`)
@@ -477,16 +479,163 @@ it('最前那张退场后，下一张轮到最前开始取流、出视频；离�
   expect(document.querySelectorAll('.agent-view-frame video')).toHaveLength(1)
 })
 
-it('场景：「来源」摘要卡被内容撑满右侧整列，停在右上角的画中画放不下就不显示（MR !73 评审：不压成 1 像素、不跑出对话区）', async () => {
+it('场景：「来源」摘要卡被内容撑满右侧整列，停在右上角的画中画放不下——换到放得下的左上角（原来是不显示）；摘要卡变矮后回到右上角', async () => {
+  let summaryRect = { left: AREA.left + 800 - 12 - 272, top: AREA.top + 8, width: 272, height: 584 }
   const t = await setup(undefined, area => {
     const summary = document.createElement('aside')
     summary.className = 'chat-summary-card'
     summary.setAttribute('aria-label', 'summary')
     // 真实样式 max-height: calc(100% - 16px)：对话区高 600 时最高 584，正好占满距顶 8 到距底 8 的整列。
-    summary.getBoundingClientRect = box({ left: AREA.left + 800 - 12 - 272, top: AREA.top + 8, width: 272, height: 584 })
+    summary.getBoundingClientRect = () => box(summaryRect)()
     area.append(summary)
   })
-  expect(t.view.store.getState().corner).toBe('top-right')
-  expect(t.group(), '放不下时小窗不显示').toBeNull()
+  expect(t.view.store.getState().corner, '停的角不变').toBe('top-right')
+  expect(t.group(), '换个角照常显示').not.toBeNull()
+  expect(t.rectOf(t.group()!)).toMatchObject({ left: 12, top: 8 })
+
+  summaryRect = { ...summaryRect, height: 200 }
+  await act(async () => { window.dispatchEvent(new Event('resize')) })
+  await settleRender()
+  const back = t.rectOf(t.group()!)
+  expect(back.left + back.width, '右上角空出来后回去').toBe(AREA.width - 12)
+})
+
+/** 盖满整个对话区的「来源」卡片：四个角都没有可停的空间。 */
+function blockEverything(area: HTMLElement) {
+  const blocker = document.createElement('aside')
+  blocker.className = 'chat-summary-card'
+  blocker.setAttribute('aria-label', 'summary')
+  blocker.getBoundingClientRect = box(AREA)
+  area.append(blocker)
+}
+
+it('四个角都放不下——小窗与胶囊都不显示，报给核心，满 1 秒后顶栏出「操控中」', async () => {
+  const t = await setup(undefined, blockEverything)
+  expect(t.group()).toBeNull()
+  await act(async () => { t.view.collapse() })
+  await settleRender()
   expect(document.querySelector('.agent-view-capsule'), '胶囊同样不显示').toBeNull()
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)) })
+  expect(t.view.store.getState().unseen).toBe('a')
+})
+
+// ── 没画面就不展示 ────────────────────────────────────
+// 看不见靠样式（visibility: hidden），jsdom 不算样式，这里按读屏能不能读到（aria-hidden）断言，画面容器要留在页面里继续取流。
+
+const cardIn = (t: Awaited<ReturnType<typeof setup>>, key: string) => t.group()!.querySelector<HTMLElement>(`[data-agent-view-card="${key}"]`)!
+/** 挂上后先不交画面的 mount（还没画出第一帧），`paint()` 时往最近挂上的容器里放一个 video 并交出；记下挂上的容器。 */
+function pendingMount() {
+  const containers: HTMLElement[] = []
+  let report: ((picture: HTMLVideoElement | null) => void) | undefined
+  return {
+    containers,
+    mount: (container: HTMLElement, onPicture: (picture: HTMLVideoElement | null) => void) => { containers.push(container); report = onPicture; return () => {} },
+    paint: () => { const video = document.createElement('video'); containers.at(-1)!.append(video); report!(video) },
+  }
+}
+
+it('只有一张、还没画出第一帧——画中画整个看不见、读屏读不到，画面容器留在页面里照常取流；画出第一帧后原地显示，不重新取流', async () => {
+  const pending = pendingMount(), containers = pending.containers
+  const t = await setup(src => [src.card('tab1', { mount: pending.mount })])
+  expect(t.group(), '容器要留在页面里').not.toBeNull()
+  expect(t.group()!.getAttribute('aria-hidden')).toBe('true')
+  expect(containers).toHaveLength(1)
+  expect(t.group()!.contains(containers[0]!), '取流挂在画中画给的容器里').toBe(true)
+
+  await act(async () => { pending.paint() })
+  await settleRender()
+  expect(t.group()!.hasAttribute('aria-hidden')).toBe(false)
+  expect(containers, '不重新取流').toHaveLength(1)
+  expect(t.group()!.contains(containers[0]!), '还是原来那个容器').toBe(true)
+})
+
+it('叠着两张、最前那张还没画面——只显示后面那张：它占最前的位置、悬停显示它的名字，点它切到它自己的窗口；最前那张出画面后叠回它前面', async () => {
+  const focus1 = vi.fn(), focus2 = vi.fn(), pending = pendingMount()
+  const t = await setup(src => [src.card('tab1', { activeAt: 1, focus: focus1 })])
+  await act(async () => { t.src.set([t.src.card('tab1', { activeAt: 1, focus: focus1 }), t.src.card('tab2', { activeAt: 2, focus: focus2, mount: pending.mount })]) })
+  await settleRender()
+  const [front, back] = t.view.store.getState().cards
+  expect([front!.card.id, back!.card.id]).toEqual(['tab2', 'tab1'])
+  expect(t.group()!.hasAttribute('aria-hidden')).toBe(false)
+  expect(cardIn(t, front!.key).getAttribute('aria-hidden'), '最前那张没画面：不显示').toBe('true')
+  expect(cardIn(t, back!.key).hasAttribute('aria-hidden')).toBe(false)
+  expect(cardIn(t, back!.key).hasAttribute('data-depth'), '它占最前的位置，不往里错开').toBe(false)
+  expect(t.group()!.querySelector('.agent-view-controls')!.textContent, '悬停显示它的名字').toContain('tab1.test')
+
+  const bring = vi.spyOn(t.view, 'bringToFront')
+  const screen = cardIn(t, back!.key).querySelector<HTMLElement>(`button[aria-label="${t.t('chat.agentView.focus', { label: 'tab1.test' })}"]`)
+  expect(screen, '看得见的最上面那张是「转到」').not.toBeNull()
+  await mouseClick(screen!)
+  expect(focus1, '切到它自己的窗口').toHaveBeenCalledTimes(1)
+  expect(focus2).not.toHaveBeenCalled()
+  expect(bring, '不调换叠放').not.toHaveBeenCalled()
+
+  await act(async () => { pending.paint() })
+  await settleRender()
+  expect(cardIn(t, front!.key).hasAttribute('aria-hidden'), '出画面了就显示').toBe(false)
+  expect(cardIn(t, back!.key).hasAttribute('data-depth'), '后面那张退回第二层').toBe(true)
+  expect(t.group()!.querySelector('.agent-view-controls')!.textContent).toContain('tab2.test')
+})
+
+it('后面没画面的卡片不占层数——对话区只放得下一两张时，叠着三张、只有最前那张有画面，照常显示', async () => {
+  // 对话区 200 宽：一张卡片放得下（176 宽），叠着三张时整叠往里错开两步就放不下了（与胶囊用例同样的窄对话区；长边低于 160 算放不下）。
+  const t = await setup(src => ['tab1', 'tab2', 'tab3'].map((id, index) => src.card(id, { activeAt: index + 1 })), area => {
+    area.getBoundingClientRect = box({ left: 100, top: 50, width: 200, height: 600 })
+  })
+  expect(t.view.store.getState().cards.map(entry => entry.card.id), '前提：叠着三张，后两张从没在最前取过流').toEqual(['tab3', 'tab2', 'tab1'])
+  expect(t.group()).not.toBeNull()
+  expect(t.group()!.hasAttribute('aria-hidden')).toBe(false)
+})
+
+it('卡片都没画面时收起——胶囊照常显示', async () => {
+  const t = await setup(src => [src.card('tab1', { mount: pendingMount().mount })])
+  await act(async () => { t.view.collapse() })
+  await settleRender()
+  expect(document.querySelector(`button[aria-label="${t.t('chat.agentView.expand')}"]`)).not.toBeNull()
+})
+
+it('画中画开着、卡片都没画面满 1 秒——顶栏出「操控中」，提示「点击转到被控的窗口或标签」，点它转到叠放最前那张的窗口；出了画面就收回', async () => {
+  const f = await renderFixture()
+  cleanup.push(() => f.dispose())
+  const view = f.app.agentView
+  await view.connect()
+  const focus = vi.fn(), pending = pendingMount()
+  const card: AgentViewCard = { id: 'w1', label: 'App', aspect: 4 / 3, activeAt: 1, done: false, cursor: null, mount: pending.mount, focus }
+  cleanup.push(view.addSource({ watch(sessionId, listener) { listener(sessionId === 'a' ? [card] : []); return () => {} } }))
+  view.setCurrentSession('a')
+  const area = document.createElement('section')
+  area.getBoundingClientRect = box(AREA)
+  document.body.append(area)
+  await f.render(h(Fragment, null, h(AgentViewIndicator, { sessionId: 'a' }), h(AgentViewOverlay, { view, area: { current: area }, sessionId: 'a' })))
+  await settleRender()
+  const t = f.app.foundation.messages.t
+  const indicator = () => document.querySelector<HTMLElement>(`button[aria-label="${t('chat.agentView.indicatorFocus')}"]`)
+  expect(indicator(), '不到 1 秒不出').toBeNull()
+
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)) })
+  expect(indicator()).not.toBeNull()
+  await act(async () => { indicator()!.click() })
+  expect(focus, '转到最前那张的窗口').toHaveBeenCalledTimes(1)
+
+  await act(async () => { pending.paint() })
+  await settleRender()
+  expect(indicator(), '出了画面就收回').toBeNull()
+})
+
+it('对照：隐藏了这个对话时顶栏的「操控中」照旧：提示「点击显示画中画」，点它重新显示', async () => {
+  const f = await renderFixture()
+  cleanup.push(() => f.dispose())
+  const view = f.app.agentView
+  await view.connect()
+  const card: AgentViewCard = { id: 'w1', label: 'App', aspect: 4 / 3, activeAt: 1, done: false, cursor: null, mount: () => () => {}, focus: vi.fn() }
+  cleanup.push(view.addSource({ watch(sessionId, listener) { listener(sessionId === 'a' ? [card] : []); return () => {} } }))
+  view.setCurrentSession('a')
+  await act(async () => { await view.hideSession('a') })
+  await f.render(h(AgentViewIndicator, { sessionId: 'a' }))
+  await settleRender()
+  const t = f.app.foundation.messages.t
+  const indicator = document.querySelector<HTMLElement>(`button[aria-label="${t('chat.agentView.indicator')}"]`)
+  expect(indicator).not.toBeNull()
+  await act(async () => { indicator!.click() })
+  expect(view.store.getState().sessions.a).toBe('shown')
 })

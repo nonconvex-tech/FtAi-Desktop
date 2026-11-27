@@ -97,6 +97,8 @@ const HAVE_CURRENT_DATA = 2
 interface ViewMount {
   tabId: string
   container: HTMLElement
+  /** 交给画中画这一路此刻的画面：出了第一帧交 video，这一路释放（失败、换句柄）时交 null。 */
+  onPicture: (picture: HTMLVideoElement | null) => void
   stopped: boolean
   /** 正在进行的这次尝试（取流、播放、等第一帧），或已拿到的流，对应的 Guest 句柄；换了 Guest 就作废。 */
   webContentsId?: number
@@ -106,6 +108,8 @@ interface ViewMount {
   video?: HTMLVideoElement
   /** 等第一帧的计时；第一帧到了、这一路释放时清掉。 */
   firstFrameTimer?: ReturnType<typeof setTimeout>
+  /** 这一次取到的画面出了第一帧（已交给画中画）。释放这一路时清掉。 */
+  painted?: boolean
   /** 按这个句柄这一轮的两次都失败了：同一个句柄、同一次页面加载内不再取，页面再加载完或换了 Guest 才重新取。 */
   failedFor?: number
   /** 放弃时这个标签已完成的页面加载次数，见 viewLoads。 */
@@ -115,18 +119,21 @@ interface ViewMount {
    * 收起再展开、切走再切回会重新 mount，是新的一路，从没有用过额度开始。
    */
   retriedLoad?: number
-  /** 原来的流随 Guest 崩溃作废、还没按新句柄拿到画面。 */
-  lost: boolean
 }
 
 /**
  * 画中画的内置浏览器画面源：每个被 agent 在本轮操作过的标签一张卡片。
- * 另给画中画判断「被压掉」：被控标签正显示在窗口里时（落点 visible 且与视口有交集），只压掉它那张卡片。
+ * 另给画中画判断「被压掉」：某个对话有标签正显示在窗口里时（落点 visible 且与视口有交集），压掉这个对话的全部标签卡片。
  */
 export interface BrowserAgentViewSource extends AgentViewSource {
   /** 此刻正显示在窗口里的标签 id（与 `isTabShownInWindow` 同一判据），卡片 id 就是标签 id。 */
   shownTabs(): ReadonlySet<string>
-  /** `shownTabs` 可能变化时通知（落点同步之后），返回取消订阅。 */
+  /**
+   * 画中画该压掉的卡片 id：有标签正显示在窗口里的对话，它的全部标签。
+   * 右栏顶部的标签条已经列着这个对话的所有标签，画中画再显示别的被控标签是重复的；其他画面源（电脑操控）不受影响。
+   */
+  suppressedTabs(): ReadonlySet<string>
+  /** `shownTabs` 或 `suppressedTabs` 可能变化时通知（落点同步之后），返回取消订阅。 */
   onShownChange(listener: () => void): () => void
 }
 
@@ -174,6 +181,8 @@ export function createBrowser(services: BrowserServices, host: {
   const viewSignatures = new Map<string, string>()
   const shownListeners = new Set<() => void>()
   let shownSignature = ''
+  /** 用户点画中画、要转到被控标签时通知右栏（见 revealTab）。 */
+  const revealListeners = new Set<(tabId: string) => void>()
   /** 排着的那一帧刷新（见 scheduleRefresh）。 */
   let refreshFrame: number | undefined
   /** 排着的那一帧几何同步（见 scheduleSyncGeometry）。 */
@@ -684,19 +693,16 @@ export function createBrowser(services: BrowserServices, host: {
       if (tab.sessionId !== sessionId || !record) continue
       const { width, height } = placeOf(tab).rect
       const done = viewDone(tab.id), id = tab.id
-      const mounts = [...viewMounts.get(id) ?? []]
       cards.push({
         id, label: siteLabel(tab), icon: tab.faviconUrl ?? undefined, aspect: width > 0 && height > 0 ? width / height : null,
         activeAt: record.activeAt, done, cursor: done || !record.cursor ? null : { ...record.cursor, pulse: record.pulse },
-        // 只在取流时才有「画面不可用」：网页进程崩溃到新句柄拿到画面之间、或这一轮两次都失败（取流、播放、第一帧、中途断）。
-        unavailable: mounts.length > 0 && (!!tab.failure || mounts.some(mount => mount.failedFor !== undefined || mount.lost)),
-        mount: container => mountView(id, container),
-        focus: () => selectTab(id),
+        mount: (container, onPicture) => mountView(id, container, onPicture),
+        focus: () => revealTab(id),
       })
     }
     return cards
   }
-  const signatureOf = (cards: readonly AgentViewCard[]) => cards.map(card => [card.id, card.label, card.icon, card.aspect, card.activeAt, card.done, card.cursor?.x, card.cursor?.y, card.cursor?.pulse, card.unavailable].join('|')).join('\n')
+  const signatureOf = (cards: readonly AgentViewCard[]) => cards.map(card => [card.id, card.label, card.icon, card.aspect, card.activeAt, card.done, card.cursor?.x, card.cursor?.y, card.cursor?.pulse].join('|')).join('\n')
   function pushCards(placeOf: (tab: BrowserTab) => BrowserEntryPlacement = placement) {
     for (const [sessionId, listeners] of [...viewWatchers]) {
       const cards = viewCards(sessionId, placeOf), signature = signatureOf(cards)
@@ -712,6 +718,22 @@ export function createBrowser(services: BrowserServices, host: {
     // 与工具层的 isTabShownInWindow 同一判据：落点为 visible，并且与窗口有交集（进设置页时宿主整块移到窗口外）。
     for (const tab of tabs.values()) { const place = placeOf(tab); if (place.mode === 'visible' && intersectsViewport(place.rect, viewport)) shown.add(tab.id) }
     return shown
+  }
+  /** 有标签显示着的对话的全部标签（见 `suppressedTabs` 的接口说明）。显示着的标签自己也在里面。 */
+  function suppressedOf(shown: ReadonlySet<string>): ReadonlySet<string> {
+    if (!shown.size) return shown
+    const tabs = store.getState().tabs, sessions = new Set<string>(), suppressed = new Set<string>()
+    for (const id of shown) { const tab = tabs.get(id); if (tab) sessions.add(tab.sessionId) }
+    for (const tab of tabs.values()) if (sessions.has(tab.sessionId)) suppressed.add(tab.id)
+    return suppressed
+  }
+  /**
+   * 通知用的签名：显示着的标签与该压掉的标签两份都算进去。只看显示着的不够——右栏显示着标签 A 时，A 里的网页在后台
+   * 新开了标签 B（`open-url` 带 `activate: false`，不切过去），显示着的没变，B 那张卡片也得压掉。
+   */
+  function shownSignatureOf(placeOf?: (tab: BrowserTab) => BrowserEntryPlacement): string {
+    const shown = shownTabs(placeOf)
+    return [...shown].sort().join('\n') + '\n|\n' + [...suppressedOf(shown)].sort().join('\n')
   }
   /**
    * 浏览器 store 每变一次都要刷新卡片与 shownTabs，但标题、图标、加载状态在一帧里可能连着变好几次。
@@ -742,7 +764,7 @@ export function createBrowser(services: BrowserServices, host: {
     for (const mounts of viewMounts.values()) for (const mount of mounts) reconcileMount(mount)
     if (viewWatchers.size) pushCards(placeOf)
     if (!shownListeners.size) return
-    const signature = [...shownTabs(placeOf)].sort().join('\n')
+    const signature = shownSignatureOf(placeOf)
     if (signature === shownSignature) return
     shownSignature = signature
     for (const listener of [...shownListeners]) listener()
@@ -750,14 +772,14 @@ export function createBrowser(services: BrowserServices, host: {
 
   /**
    * 取流的生命周期：一路 mount 对应一个画中画容器。流跟着 Guest 走——网页进程崩溃、标签重建后句柄会换，
-   * 旧流按旧句柄取的，只能释放，等新 Guest 加载完（故障态清掉）再按新句柄重新取；期间卡片显示「画面不可用」。
+   * 旧流按旧句柄取的，只能释放，等新 Guest 加载完（故障态清掉）再按新句柄重新取；期间这一路没有画面（画中画不显示它）。
    * 这一轮两次都失败、放弃之后（failedFor），同一个句柄、同一次页面加载内不再取，页面再加载完成就是新的一轮，重新去取。
    */
   function reconcileMount(mount: ViewMount) {
     const tab = store.getState().tabs.get(mount.tabId)
     if (!tab || mount.stopped) return
     const target = tab.webContentsId && !tab.failure && tab.url !== BROWSER_BLANK_URL && guests.has(tab.id) ? tab.webContentsId : undefined
-    if (mount.webContentsId !== undefined && mount.webContentsId !== target) { releaseMount(mount); mount.lost = true }
+    if (mount.webContentsId !== undefined && mount.webContentsId !== target) releaseMount(mount)
     const loads = viewLoads.get(mount.tabId) ?? 0
     if (target === undefined || mount.webContentsId !== undefined || (mount.failedFor === target && mount.failedLoad === loads)) return
     mount.failedFor = undefined
@@ -769,7 +791,7 @@ export function createBrowser(services: BrowserServices, host: {
 
   /**
    * 取一次画面：取流、挂上视频并主动播放、等第一帧，都成了这一次才算成。任何一步失败，以及之后画面中途断了，
-   * 都交给 viewAttemptFailed 决定立刻重取还是放弃。取流是旁路能力：失败只记警告、最多显示「画面不可用」，
+   * 都交给 viewAttemptFailed 决定立刻重取还是放弃。取流是旁路能力：失败只记警告、最多这一路没有画面，
    * 不抛错，不影响这一轮的工具调用。
    */
   function openViewStream(mount: ViewMount, target: number, open: (webContentsId: number) => Promise<MediaStream | null>) {
@@ -797,7 +819,7 @@ export function createBrowser(services: BrowserServices, host: {
       // 卡片的宽高比就是网页落点的宽高比，用 cover 正好裁掉，不留黑条。
       video.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover;pointer-events:none'
       ;(video as HTMLVideoElement & { srcObject: MediaStream | null }).srcObject = stream
-      mount.stream = stream; mount.video = video; mount.lost = false
+      mount.stream = stream; mount.video = video
       mount.container.append(video)
       // 流中途被 Chromium 结束（网页导航、换进程等；自己 stop 不会触发 ended）。这次尝试早已结束，
       // 按此刻的加载次数算是哪一轮，用这一轮的立刻重取额度，不适用「尝试期间又加载完了」的竞态规则。
@@ -805,17 +827,26 @@ export function createBrowser(services: BrowserServices, host: {
         if (current()) viewAttemptFailed(mount, target, viewLoads.get(mount.tabId) ?? 0, '[react:browser-runtime] agent view stream ended')
       })
       // 第一帧：以 loadeddata 或 readyState ≥ HAVE_CURRENT_DATA 为准。到点时再看一眼 readyState，防止事件漏掉。
+      // 出了第一帧才把这个 video 交给画中画（画面源的约定：挂上时算没有画面）。
+      const painted = () => {
+        if (!current() || mount.painted) return
+        mount.painted = true
+        mount.onPicture(video)
+      }
       const timer = setTimeout(() => {
         if (mount.firstFrameTimer === timer) mount.firstFrameTimer = undefined
+        if (!current()) return
+        if (video.readyState >= HAVE_CURRENT_DATA) { painted(); return }
         // 本轮已结束（卡片进了完成态、等着退场）时画中画不再需要这路画面，不重取、不记警告。
         // 切走、收起、关掉标签会直接释放这一路、清掉计时，走不到这里。
-        if (!current() || video.readyState >= HAVE_CURRENT_DATA || viewDone(mount.tabId)) return
+        if (viewDone(mount.tabId)) return
         failed('[react:browser-runtime] agent view first frame timeout', { timeoutMs: AGENT_VIEW_FIRST_FRAME_TIMEOUT_MS })
       }, AGENT_VIEW_FIRST_FRAME_TIMEOUT_MS)
       mount.firstFrameTimer = timer
       video.addEventListener('loadeddata', () => {
         clearTimeout(timer)
         if (mount.firstFrameTimer === timer) mount.firstFrameTimer = undefined
+        painted()
       }, { once: true })
       // 主动播放一次：只设 autoplay 时，实测 24 轮里有 10 轮视频停在暂停（readyState 0），拿到了流却一帧不出。
       // 主动播放也不能全兜住：页面加载完成之前开始取、加载完成之后才拿到的那一路，play() 一直没有结果、也不出帧
@@ -824,7 +855,6 @@ export function createBrowser(services: BrowserServices, host: {
       let playing: Promise<void>
       try { playing = video.play() } catch (error) { playing = Promise.reject(error) }
       void playing.catch((error: unknown) => failed('[react:browser-runtime] agent view play rejected', { error }))
-      pushCards()
     })
   }
 
@@ -835,7 +865,7 @@ export function createBrowser(services: BrowserServices, host: {
    *   每轮可以立刻重取一次。
    * - 竞态：这次尝试开始之后又有页面加载完成（实测常见于刚从空白页跳到目标站点时取流），随后失败，就当作那次加载的新一轮重新开始，
    *   这一次重取不用额度。所以尝试挂起期间不管加载完成几次，都只按最后一次加载多取一轮。
-   * - 额度用掉了：放弃，显示「画面不可用」，同一次页面加载内不再取，等下一次加载完成（reconcileMount）。
+   * - 额度用掉了：放弃，这一路没有画面，同一次页面加载内不再取，等下一次加载完成（reconcileMount）。
    * 失败原因由取流服务按步骤记日志；这里补一条带标签 id 和是否立刻重取的，排查时能对上是哪张卡片、走了哪条路。
    */
   function viewAttemptFailed(mount: ViewMount, target: number, startLoad: number, message: string, detail: Record<string, unknown> = {}) {
@@ -843,27 +873,32 @@ export function createBrowser(services: BrowserServices, host: {
     const loads = viewLoads.get(mount.tabId) ?? 0
     const renewed = startLoad !== loads, retry = renewed || mount.retriedLoad !== loads
     logger.warn(message, { tabId: mount.tabId, webContentsId: target, retry, ...detail })
-    if (!retry) { mount.failedFor = target; mount.failedLoad = loads; pushCards(); return }
+    if (!retry) { mount.failedFor = target; mount.failedLoad = loads; return }
     if (!renewed) mount.retriedLoad = loads
-    // 先重取再推送：立刻重取时卡片不必先闪一下「画面不可用」。
-    reconcileMount(mount); pushCards()
+    reconcileMount(mount)
   }
   function stopTracks(stream: MediaStream | null | undefined) {
     for (const track of stream?.getTracks() ?? []) { try { track.stop() } catch {} }
   }
+  /**
+   * 释放这一路的流与视频。交出过画面、这一路又没停（失败、换句柄）时告诉画中画画面没了，放在最后：
+   * 画中画收到后会同步重算，这时这一路已经是释放完的样子。停掉的不用告诉。
+   */
   function releaseMount(mount: ViewMount) {
+    const hadPicture = mount.painted && !mount.stopped
     clearTimeout(mount.firstFrameTimer)
     stopTracks(mount.stream)
     if (mount.video) { (mount.video as HTMLVideoElement & { srcObject: MediaStream | null }).srcObject = null; mount.video.remove() }
-    mount.stream = undefined; mount.video = undefined; mount.webContentsId = undefined; mount.attempt = undefined; mount.firstFrameTimer = undefined
+    mount.stream = undefined; mount.video = undefined; mount.webContentsId = undefined; mount.attempt = undefined; mount.firstFrameTimer = undefined; mount.painted = false
+    if (hadPicture) mount.onPicture(null)
   }
   function releaseViewMounts(id: string) {
     for (const mount of viewMounts.get(id) ?? []) { mount.stopped = true; releaseMount(mount) }
     viewMounts.delete(id)
   }
-  function mountView(id: string, container: HTMLElement): () => void {
+  function mountView(id: string, container: HTMLElement, onPicture: ViewMount['onPicture']): () => void {
     if (lifetime.disposed || !store.getState().tabs.has(id)) return () => {}
-    const mount: ViewMount = { tabId: id, container, stopped: false, lost: false }
+    const mount: ViewMount = { tabId: id, container, onPicture, stopped: false }
     let mounts = viewMounts.get(id)
     if (!mounts) viewMounts.set(id, mounts = new Set())
     mounts.add(mount)
@@ -879,6 +914,15 @@ export function createBrowser(services: BrowserServices, host: {
     }
   }
   function selectTab(id: string) { const tab = store.getState().tabs.get(id); if (!tab || lifetime.disposed) return; store.setState({ active: new Map(store.getState().active).set(tab.sessionId, id) }); showPanel(tab.sessionId, true) }
+  /**
+   * 用户点画中画转到被控标签：选中它，再请右栏展开到它。右栏的订阅只在面板标记从关变开、或当前标签变了时展开，
+   * 而顶栏收起右栏不清这个标记；收起过一次之后再点，两者都不变，单靠选中右栏不会展开（走查发现）。
+   */
+  function revealTab(id: string) {
+    if (!store.getState().tabs.has(id) || lifetime.disposed) return
+    selectTab(id)
+    for (const listener of [...revealListeners]) listener(id)
+  }
   const viewSource: BrowserAgentViewSource = {
     watch(sessionId, listener) {
       let listeners = viewWatchers.get(sessionId)
@@ -895,8 +939,9 @@ export function createBrowser(services: BrowserServices, host: {
       }
     },
     shownTabs,
+    suppressedTabs: () => suppressedOf(shownTabs()),
     onShownChange(listener) {
-      if (!shownListeners.size) shownSignature = [...shownTabs()].sort().join('\n')
+      if (!shownListeners.size) shownSignature = shownSignatureOf()
       shownListeners.add(listener)
       return () => { shownListeners.delete(listener) }
     },
@@ -966,6 +1011,8 @@ export function createBrowser(services: BrowserServices, host: {
       void services.chrome.resumeControl?.({ conversationId: sessionId }).catch(error => logger.warn('[react:browser-runtime] chrome resume failed', { sessionId, error }))
     },
     select: selectTab,
+    /** 用户点画中画要转到某个标签时通知（右栏据此展开），返回取消订阅。 */
+    onRevealRequest(listener: (tabId: string) => void) { revealListeners.add(listener); return () => { revealListeners.delete(listener) } },
     setLayer(element: HTMLElement) { if (lifetime.disposed || layer === element) return; if (layer) throw new Error('browser_layer_reparent_rejected'); layer = element; refreshReady(); for (const tab of store.getState().tabs.values()) createGuest(tab) },
     setHost(element: HTMLElement | null, visible: boolean) { anchor = element; shown = visible; syncGeometry() },
     async syncLabels() { if (!lifetime.disposed) { await services.guest.setContextMenuLabels(browserContextMenuLabels(host.t)); await services.guest.setDialogLabels(browserDialogLabels(host.t)) } },

@@ -142,10 +142,7 @@
   --surface-inner-radius: 0.75rem;
   /* 画中画（UI-STYLE-GUIDE「画中画（agentView）」）：几何两个主题通用；颜色消费已有语义 token，只有卡片描边与投影在 .dark 里另设一份（深色页底上黑色投影看不出）。 */
   --agent-view-radius: var(--surface-inner-radius);
-  /* 叠放时后面每一张向上错开的距离与缩小的比例（无依据，验收时按观感调）。 */
-  --agent-view-stack-offset: 8px;
-  --agent-view-stack-scale: 0.04;
-  /* 吸附回角、改宽度的几何过渡时长（无依据）。 */
+  /* 吸附回角、调大小松手、叠放张数变化时的几何过渡时长（无依据）。叠放错开的距离由组件按停靠角算（agent-view-geometry.ts 的 AGENT_VIEW_STACK_STEP_*）。 */
   --agent-view-snap-ms: 180ms;
   --agent-view-capsule-height: 2rem;
   --agent-view-capsule-icon: 1.25rem;

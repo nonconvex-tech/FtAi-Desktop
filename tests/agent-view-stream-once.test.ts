@@ -83,7 +83,7 @@ it('画面源推送重入：同一会话两个订阅者，第一个在推送回�
   cleanup.push(t.runtime.viewSource.watch('a', cards => {
     const card = cards.find(item => item.id === target.tabId)
     latest.first = card?.aspect
-    if (enabled && card && !stop) { stop = () => {}; stop = card.mount(document.createElement('div')) }
+    if (enabled && card && !stop) { stop = () => {}; stop = card.mount(document.createElement('div'), () => {}) }
   }))
   cleanup.push(t.runtime.viewSource.watch('a', cards => { latest.second = cards.find(item => item.id === target.tabId)?.aspect }))
   cleanup.push(() => stop?.())
@@ -108,7 +108,7 @@ it('核心层：画面源在 mount 里同步推一次新卡片时，按 React �
   const listeners = new Set<(cards: readonly AgentViewCard[]) => void>()
   const push = (aspect: number) => { const next = [card(aspect)]; for (const listener of [...listeners]) listener(next) }
   const mount = vi.fn((_container: HTMLElement) => { push(0.5); return () => {} })
-  const card = (aspect: number) => ({ id: 'w1', label: 'App', aspect, activeAt: 1, done: false, cursor: null, unavailable: false, mount, focus: () => {} })
+  const card = (aspect: number) => ({ id: 'w1', label: 'App', aspect, activeAt: 1, done: false, cursor: null, mount, focus: () => {} })
   cleanup.push(view.addSource({ watch(sessionId, listener) { if (sessionId !== 'a') { listener([]); return () => {} } listeners.add(listener); listener([card(4 / 3)]); return () => { listeners.delete(listener) } } }))
   view.setCurrentSession('a')
   const el = document.createElement('div'); document.body.append(el)
@@ -120,7 +120,14 @@ it('核心层：画面源在 mount 里同步推一次新卡片时，按 React �
   expect(mount).toHaveBeenCalledTimes(1)
 })
 
-describe('这一轮失败、显示「画面不可用」后重新显示，算新的一轮', () => {
+describe('这一轮失败、卡片没画面之后重新显示，算新的一轮', () => {
+  /** 让容器里的视频出第一帧（readyState 置 2、派发 loadeddata）：出了第一帧画面源才交出画面，核心才算它有画面。 */
+  const paint = (el: HTMLElement) => act(async () => {
+    const video = el.querySelector('video')!
+    Object.defineProperty(video, 'readyState', { configurable: true, get: () => 2 })
+    video.dispatchEvent(new Event('loadeddata'))
+    await flush()
+  })
   /** 这一轮取一次、立刻重取一次都失败，之后按 next 的顺序给结果（没列到的都拿到画面）。 */
   async function failedRound(next: (MediaStream | null)[] = []) {
     const t = await setup()
@@ -129,10 +136,10 @@ describe('这一轮失败、显示「画面不可用」后重新显示，算新�
     for (const result of next) result === null ? t.openStream.mockResolvedValueOnce(null) : t.openStream.mockImplementationOnce(ok)
     await t.openPage(); await t.render()
     await act(async () => { await flush() })
-    const card = () => t.view.store.getState().cards[0]!.card
+    const pictured = () => t.view.store.getState().cards[0]!.hasPicture
     expect(t.openStream, '前提：这一轮两次都失败').toHaveBeenCalledTimes(2)
-    expect(card().unavailable).toBe(true)
-    return { ...t, card }
+    expect(pictured()).toBe(false)
+    return { ...t, pictured }
   }
 
   it('收起再展开：重新去取，成功就显示画面', async () => {
@@ -141,7 +148,8 @@ describe('这一轮失败、显示「画面不可用」后重新显示，算新�
     expect(t.openStream, '收着时不取').toHaveBeenCalledTimes(2)
     await act(async () => { t.view.expand(); await flush() })
     expect(t.openStream).toHaveBeenCalledTimes(3)
-    expect(t.card().unavailable).toBe(false)
+    await paint(t.el)
+    expect(t.pictured()).toBe(true)
     expect(t.el.querySelectorAll('video')).toHaveLength(1)
   })
 
@@ -151,7 +159,8 @@ describe('这一轮失败、显示「画面不可用」后重新显示，算新�
     expect(t.openStream).toHaveBeenCalledTimes(2)
     await act(async () => { t.view.setCurrentSession('a'); await flush() })
     expect(t.openStream).toHaveBeenCalledTimes(3)
-    expect(t.card().unavailable).toBe(false)
+    await paint(t.el)
+    expect(t.pictured()).toBe(true)
     expect(t.el.querySelectorAll('video')).toHaveLength(1)
   })
 
@@ -160,7 +169,8 @@ describe('这一轮失败、显示「画面不可用」后重新显示，算新�
     await act(async () => { t.view.collapse(); await flush() })
     await act(async () => { t.view.expand(); await flush() })
     expect(t.openStream, '重新显示后取一次失败、立刻重取一次').toHaveBeenCalledTimes(4)
-    expect(t.card().unavailable).toBe(false)
+    await paint(t.el)
+    expect(t.pictured()).toBe(true)
     expect(t.el.querySelectorAll('video')).toHaveLength(1)
   })
 })

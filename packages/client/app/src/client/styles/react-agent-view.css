@@ -4,7 +4,7 @@
  */
 .agent-view-layer { position: absolute; inset: 0; z-index: 30; pointer-events: none; overflow: hidden; }
 .agent-view { position: absolute; pointer-events: auto; touch-action: none; }
-/* 吸附回角、改大小是几何变化，允许过渡；跟手拖动时由 is-dragging 关掉，免得落后于指针。 */
+/* 吸附回角、调大小松手、叠放张数变化是几何变化，允许过渡；跟手拖动或调大小时由 is-dragging 关掉，免得落后于指针。 */
 .agent-view.is-settling { transition: left var(--agent-view-snap-ms) ease, top var(--agent-view-snap-ms) ease, width var(--agent-view-snap-ms) ease, height var(--agent-view-snap-ms) ease; }
 .agent-view.is-dragging { transition: none; }
 /* 全局把指针统一成 default !important（index.css），需要别的指针时同样写 !important，靠更高的选择器优先级胜出。 */
@@ -16,12 +16,17 @@
 .agent-view-card {
   position: absolute; inset: 0; overflow: hidden; border-radius: var(--agent-view-radius);
   background: var(--muted); border: 1px solid var(--agent-view-card-border); box-shadow: var(--agent-view-card-shadow);
-  transform-origin: top center;
 }
-/* 后面的卡片只露出上沿：第 n 张向上错开 n 个 offset、缩小 n 个 scale。 */
+/* 后面的卡片与最前那张同样大小，第 n 张往对话区里面错开 n 步（一步由组件按停靠角给出：右上角时往左 28、往下 22，左下角时往右、往上），
+   露出左边与下边一块（照 Codex）。 */
 .agent-view-card[data-depth] {
-  transform: translateY(calc(var(--agent-view-depth) * var(--agent-view-stack-offset) * -1)) scale(calc(1 - var(--agent-view-depth) * var(--agent-view-stack-scale)));
+  transform: translate(calc(var(--agent-view-depth) * var(--agent-view-stack-x)), calc(var(--agent-view-depth) * var(--agent-view-stack-y)));
 }
+/* 指针悬停的那张是选中态（照 Codex）：描一圈聚焦环同色的 2px 线。hover 不做过渡。 */
+.agent-view-card[data-selected] { outline: 2px solid var(--ring); outline-offset: 0; }
+/* 没画面的卡片不画；一张有画面的都没有时整个小窗都不画。用 visibility 而不是 display：
+   容器要保留尺寸、留在页面里，最前那张靠它接着取流、按显示尺寸定取流的长边。 */
+.agent-view[data-hidden], .agent-view-card[data-hidden] { visibility: hidden; pointer-events: none; }
 .agent-view-screen { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
 .agent-view-frame { position: absolute; inset: 0; }
 /* 控件行平时不显示，悬停或键盘聚焦到小窗里时出现；显隐不加过渡（hover 变色不做过渡）。 */

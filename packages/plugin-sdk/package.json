@@ -1,7 +1,7 @@
 {
   "name": "@ftai/plugin-sdk",
   "description": "FtAi Desktop 插件 SDK：插件后端的接口、挂载点类型、设计 token 清单、编译选项、插件前端的构建预设、remote 产物生成，以及插件项目模板",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "license": "MIT",
   "homepage": "https://ftai.chat/desktop/docs/plugins/",
   "repository": {

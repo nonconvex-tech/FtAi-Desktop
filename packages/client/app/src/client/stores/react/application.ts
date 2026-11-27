@@ -251,8 +251,9 @@ export function createApplication(services: ApplicationServices) {
   const agentView = createAgentView(services.foundation.persistence)
   lifetime.add(() => agentView.dispose())
   lifetime.add(agentView.addSource(browserRuntime.viewSource))
-  // 被控标签正显示在侧栏里时只压掉它那张卡片（落点同步之后由运行时通知）。
-  const syncSuppressed = () => agentView.setSuppressed(browserRuntime.viewSource, browserRuntime.viewSource.shownTabs())
+  // 右栏显示着某个对话的内置浏览器时，压掉这个对话的全部内置浏览器卡片（落点同步之后由运行时通知）。
+  // 电脑操控的卡片不在这一路里，照常显示。
+  const syncSuppressed = () => agentView.setSuppressed(browserRuntime.viewSource, browserRuntime.viewSource.suppressedTabs())
   lifetime.add(browserRuntime.viewSource.onShownChange(syncSuppressed))
   syncSuppressed()
   // 当前对话只看主对话：侧聊里的 agent 操控浏览器时，主对话的画中画不显示它。

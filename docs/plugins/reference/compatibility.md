@@ -6,7 +6,7 @@ description: 插件契约与 FtAi Desktop 版本的对应关系、ftai.contract 
 
 开发插件时要关注两个版本：**插件契约版本**约定了插件可以使用的服务、扩展点、挂载点、公开接口和构建产物，它就是 `@ftai/plugin-sdk` 的版本号；**FtAi 版本**是应用自身的版本。每个 FtAi 版本实现一个确定的插件契约版本，并在发布说明中写明。
 
-当前的插件契约版本是 **2.5.0**。各契约版本由以下 FtAi Desktop 版本实现：
+当前的插件契约版本是 **2.7.0**。各契约版本由以下 FtAi Desktop 版本实现：
 
 | 契约版本 | FtAi Desktop                                       |
 | -------- | -------------------------------------------------- |
@@ -16,6 +16,7 @@ description: 插件契约与 FtAi Desktop 版本的对应关系、ftai.contract 
 | 2.3.0    | 0.14.10                                            |
 | 2.4.0    | 0.14.11                                            |
 | 2.5.0    | 0.14.12                                            |
+| 2.7.0    | 尚未发布                                           |
 
 契约 2.1.0 期间，外部应用接口（`ftai app --profile`）和 `@Remote` 的 `name` 选项在 0.14.7 中加入，`ctx.agents.create()` 的 `env` 选项和 `llm/provider-unavailable` 错误码在 0.14.8 中加入。用到这些接口的插件，请在说明中写明需要的 FtAi Desktop 版本。
 
@@ -117,6 +118,14 @@ FtAi 在两个时机进行核对。安装时，版本不满足就拒绝安装，
 - FTShare 访问令牌：`ctx.ftshare.accessToken()`。插件可以取得当前用户的 FTShare 短期访问令牌，以用户的账号和套餐访问 FTShare 金融数据。这是危险能力，需要声明 `ftshare.token`，并由用户按插件授权。
 
 用到这个接口的插件，请把 `ftai.contract` 写到 `^2.5.0`。用法见[宿主服务与扩展点](./host-services.md#ftshare-访问令牌)，授权见[能力声明与授权](../capabilities.md#使用-ftshare-订阅)。
+
+### 2.7.0
+
+这个版本只新增接口，不修改已有的接口：
+
+- 画中画的画面源：插件前端的功能定义新增 `viewSource`，可以把自己操控的窗口或网页显示在画中画里。
+
+用到这个接口的插件，请把 `ftai.contract` 写到 `^2.7.0`。用法见[挂载点](./slots.md#viewsource)。
 
 ## 插件前端的运行时
 

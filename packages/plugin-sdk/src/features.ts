@@ -138,6 +138,43 @@ export interface FeatureExternalApp {
   /** 应用的 profile 名：`ftai app --profile` 给的名字。 */
   profile: string
 }
+/**
+ * 画中画的画面源：一个会话里正被操控的窗口或标签，每个一张卡片（2.7 起）。
+ * 画中画只写一份，各路画面源各写一个；插件经 `FeatureDefinition.viewSource` 交给应用。
+ */
+export interface AgentViewSource {
+  /**
+   * 订阅一个会话的卡片；卡片有增减或字段变化时整组推一次。返回取消订阅的函数。
+   * 订阅时先同步推一次当前的整组（可能是空数组），画中画据此知道切回来的会话现有哪些卡片。
+   */
+  watch(sessionId: string, listener: (cards: readonly AgentViewCard[]) => void): () => void
+}
+/** 画中画里的一张卡片。 */
+export interface AgentViewCard {
+  /** 在这个画面源里唯一，且不会变。 */
+  id: string
+  /** 悬停时显示：应用名或网站域名。 */
+  label: string
+  /** 应用或网站图标的地址。 */
+  icon?: string
+  /** 画面宽高比（宽/高），未知时为 null。 */
+  aspect: number | null
+  /** 最近一次被操作的时刻（毫秒），叠放时最近的在最前。 */
+  activeAt: number
+  /** 本轮已结束，显示完成效果；退场计时归画中画核心。 */
+  done: boolean
+  /** 光标在画面里的位置（0～1）；pulse 每点击一次加 1；本轮结束为 null。 */
+  cursor: { x: number; y: number; pulse: number } | null
+  /**
+   * 把画面挂进画中画给的容器，返回停止取流的函数。只有叠在最前的卡片会被挂上；容器只归画面源，画中画不往里放东西。
+   * 挂上时算没有画面（画中画不显示这张卡片，收起成胶囊时照常显示胶囊）：画出第一帧后用 `onPicture` 交出显示画面的那个
+   * video 或 canvas（在容器里），画面没了（取流失败、中途断了）交 null，重新画出来再交。卡片离开最前时，画中画先从交出的元素
+   * 拷下最后一帧盖在容器上面，再调停止函数；停止之后再调 `onPicture` 不起作用。
+   */
+  mount(container: HTMLElement, onPicture: (picture: HTMLVideoElement | HTMLCanvasElement | null) => void): () => void
+  /** 用户点画面：跳到被控的地方。 */
+  focus(): void
+}
 export interface FeatureDefinition {
   /** 功能标识；小写字母开头，后接小写字母、数字与单个连字符，重复时拒绝整份注册。 */
   id: string
@@ -187,6 +224,8 @@ export interface FeatureDefinition {
   railFooter?: ComponentType
   /** 由应用运行时启动一次并持有返回的清理函数，不随组件 StrictMode 重挂重复启动。 */
   setup?(): () => void
+  /** 画中画的画面源（2.7 起）：应用把它登记进画中画，随功能撤销移除；无人值守的轮次（本轮由定时任务发起）由应用不弹画中画。 */
+  viewSource?: AgentViewSource
 }
 export interface FtaiFeatures {
   /** id 撞名拒绝整份；代码块语言撞名只跳过该块；撤销不会自动补上先前被拒的项。 */

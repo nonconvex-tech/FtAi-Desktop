@@ -761,6 +761,20 @@ export function createPanels(
       }
     })
   )
+  // 用户点画中画转到被控标签（browser.ts 的 revealTab）：浏览器的面板标记可能早就开着（顶栏收起右栏不清它），
+  // 上面的订阅看不出这次点击，由这里展开到那个标签。标记刚从关变开时上面已经展开过，右栏正显示它就不再重复。
+  lifetime.add(
+    app.browserRuntime.onRevealRequest((id) => {
+      const f = find(id)
+      const showing =
+        !!f &&
+        f.key === store.getState().scopeKey &&
+        (f.surface === 'side'
+          ? f.scope.open && f.scope.sideActive
+          : f.scope.bottomOpen && f.scope.bottomActive) === id
+      if (!showing) revealResource(id)
+    })
+  )
   lifetime.add(
     app.mcpApps.store.subscribe((state, before) => {
       if (state.entries === before.entries && state.panels === before.panels) return

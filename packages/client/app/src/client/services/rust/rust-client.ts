@@ -144,6 +144,9 @@ async function invoke(method: string, params: unknown, onItem: ((item: unknown) 
   const target = await connection();
   // 等连接期间这一代结束了：连接已关、调用已清，不再登记
   generation.signal.throwIfAborted();
+  // 等连接期间调用方已经取消了：不发请求。往已经中止的信号上挂监听永远不会触发，请求照发、再也不发 cancel，宿主那边的
+  // 流就一直开着（画中画的卡片挂上后在同一个同步块里停掉再挂上，取消正好落在这一跳里）。拒绝的形状同下面的 abort。
+  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new DOMException("aborted", "AbortError");
   const id = nextId++;
   return new Promise<unknown>((resolve, reject) => {
     const abort = () => {
