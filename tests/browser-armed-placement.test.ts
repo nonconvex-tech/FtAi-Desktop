@@ -7,6 +7,7 @@ import {browserFixture,connectBrowserFixture,resetBrowserFixture,panelFixture,se
 import {placementOf,surfaceHost,installBrowserGlobals,flushLayer,type DomNode,type Placement} from './helpers/browser-placement'
 import {BrowserAgentController} from '../apps/electron/main/browser/browser-agent-controller'
 import {registerBrowserAgentIpc} from '../apps/electron/main/ipc/browser-agent.ipc'
+import {VISIBLE_SIZE_SETTLE_MS} from '@/lib/browser/browser-entry-placement'
 const fixture = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, payload: unknown) => Promise<any>>(),
   controller: undefined as unknown,
@@ -27,7 +28,7 @@ async function harness(routes:Record<string,BridgeRoute>={}){seedSession('s1');s
 function userTab(url:string,guestId:number){const tab=panelFixture.openBrowser(url)!;panelFixture.attachBrowserGuest(tab.id,guestId);return tab.id}
 async function waitResponse(callId:string,timeout:number):Promise<ModelResponse>{await vi.waitFor(()=>expect(bridge.complete.mock.calls.some(([id])=>id===callId)).toBe(true),{timeout});return browserToolResult(bridge.complete.mock.calls.find(([id])=>id===callId)![1],{nonce:()=>NONCE})}
 function placementProbe(read:(tabId:string)=>Placement|null){const seen:Array<{channel:string;tabId:string;placement:Placement|null;params:Record<string,any>}>=[];const route=(channel:string,data:unknown=null):BridgeRoute=>params=>{seen.push({channel,tabId:params.tabId,placement:read(params.tabId),params});return {ok:true,data}};return {seen,route}}
-// 不在侧栏显示时一律按 1280×720 排版（窗口 1440×900 放得下）。
+// 没在侧栏里停稳过的标签，不在侧栏显示时按 1280×720 排版（窗口 1440×900 放得下）；停稳过的沿用上次的侧栏尺寸。
 const ARMED_SIZE={width:1280,height:720},SIDE_SIZE={width:HOST.width,height:HOST.height},SHOT={dataUrl:'data:image/jpeg;base64,AAAA',width:40,height:40,scale:1,kind:'region'}
 describe("设置页打开、主内容整块移出窗口时，「当前显示」的标签按不可见处理", () => {
   async function settingsOpen(routes: Record<string, BridgeRoute>) {
@@ -375,7 +376,7 @@ describe("右栏收起后截图交回 0×0 空图", () => {
     return { ...h, fake, tabId };
   }
 
-  // parked 是固定的 1280×720，不会被收起动画带成接近 0；但 Guest 视口滞后、甚至还是 0 宽的保护仍要保住：
+  // parked 不会被收起动画带成接近 0（动画中途的尺寸不记）；但 Guest 视口滞后、甚至还是 0 宽的保护仍要保住：
   // 这里的 Guest 不在 armed 时视口一直是 0 宽，与 parked 落点多大无关。
   it("截视口图时 Guest 视口还是 0 宽，50 毫秒后才变到 armed 尺寸——等它到位再截，截出 armed 尺寸的非空图", async () => {
     const s = await collapsedPanelEndToEnd(50);
@@ -491,11 +492,13 @@ describe("右栏收起后截图交回 0×0 空图", () => {
 
 describe("parked 不记录收起动画中途的尺寸", () => {
   /** 右栏收起动画：宿主宽度一帧帧变小，最后宿主隐藏（量不出尺寸）；每改一次宿主就触发常驻层重量一次。 */
-  async function collapse(widths: number[]) {
+  async function collapse(widths: number[], settleFirst = false) {
     const h = await harness();
     const tabId = userTab(USER_URL, 7);
     await flushLayer();
     expect(h.placement(tabId), "前提：标签就在右栏里").toMatchObject({ inViewport: true, width: HOST.width });
+    // 先在右栏里停稳（真实计时），这个标签记下右栏的尺寸
+    if (settleFirst) await new Promise(resolve => setTimeout(resolve, VISIBLE_SIZE_SETTLE_MS + 60));
     for (const width of widths) {
       h.host.rect = { ...HOST, left: HOST.left + HOST.width - width, width };
       h.globals.setWindowSize(WINDOW.width, WINDOW.height);
@@ -510,11 +513,17 @@ describe("parked 不记录收起动画中途的尺寸", () => {
     return placement!;
   }
 
-  // parked 不沿用上次可见尺寸，而是固定按 1280×720 排版，所以收起动画中途的尺寸
-  // （窄到不足 1 像素）一定污染不了它：两种收起序列之后 parked 都是 1280×720。
-  it.each([[[400, 120, 0.5]], [[400, 280, 0.5]]])("宿主宽度 %j → 隐藏：parked 是固定的 1280×720，不受动画中途尺寸影响", async (widths) => {
+  // parked 沿用的是侧栏里停稳之后的尺寸，收起动画中途的尺寸（窄到不足 1 像素）记不进去。
+  // 这两条展开后立刻收起、从没停稳过，所以收起后 parked 是 1280×720。
+  it.each([[[400, 120, 0.5]], [[400, 280, 0.5]]])("宿主宽度 %j → 隐藏：没停稳过，parked 是 1280×720，不受动画中途尺寸影响", async (widths) => {
     const placement = await collapse(widths);
 
     expect({ width: placement.width, height: placement.height }).toEqual(ARMED_SIZE);
+  });
+
+  it.each([[[400, 120, 0.5]], [[400, 280, 0.5]]])("先在右栏停稳，宿主宽度 %j → 隐藏：parked 沿用收起前停稳的右栏尺寸，不受动画中途尺寸影响", async (widths) => {
+    const placement = await collapse(widths, true);
+
+    expect({ width: placement.width, height: placement.height }).toEqual(SIDE_SIZE);
   });
 });

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-// 标签不在侧栏里显示时（移出视口、为截图、为画中画取流），网页一律按 1280×720 排版；
-// 窗口放不下时取窗口里放得下的最大 16:9。在侧栏里显示时照旧按侧栏尺寸；整页截图撑大的规则不变。
+// 标签不在侧栏里显示时（移出视口、为截图、为画中画取流），从没在侧栏里停稳过的网页按 1280×720 排版（停稳过的沿用上次的侧栏尺寸，
+// 见 browser-hidden-last-visible-size.test.ts）；窗口放不下时取窗口里放得下的最大 16:9。在侧栏里显示时照旧按侧栏尺寸；整页截图撑大的规则不变。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { browserEntryPlacement, HIDDEN_ENTRY_SIZE, hiddenEntrySize, type BrowserEntryPlacementInput } from '@/lib/browser/browser-entry-placement'
 import { browserRuntimeFixture } from './helpers/react-browser-runtime'
@@ -127,7 +127,7 @@ describe('透明留在窗口里的网页：窗口内只占右下角 2×2 像素'
 })
 
 describe('内置浏览器运行时：webview 的实际落点', () => {
-  /** 窗口 1600×900：不在侧栏显示时应按 1280×720。 */
+  /** 窗口 1600×900：没在侧栏里停稳过、不在侧栏显示时应按 1280×720。 */
   async function setup(viewport = { width: 1600, height: 900 }) {
     vi.stubGlobal('innerWidth', viewport.width); vi.stubGlobal('innerHeight', viewport.height)
     const f = await browserRuntimeFixture(cleanup)
@@ -170,7 +170,7 @@ describe('内置浏览器运行时：webview 的实际落点', () => {
     expect(f.size()).toEqual({ width: 1280, height: 720 })
     expect(latest[0]!.aspect).toBeCloseTo(16 / 9, 5)
   })
-  it('在侧栏里显示过之后再收起：不沿用侧栏的尺寸，回到 1280×720', async () => {
+  it('在侧栏里刚显示、还没停稳就收起：不记侧栏的尺寸，仍是 1280×720', async () => {
     const f = await setup()
     f.runtime.select(f.target.tabId)
     expect(f.size()).toEqual({ width: 500, height: 400 })

@@ -16,6 +16,7 @@ import { createWindowChrome, type WindowChromePort } from './window-chrome'
 import { createPanels } from './panels'
 import { createFeatureTips, type FeatureTipEntry } from './feature-tips'
 import { openDialogs } from '@/lib/open-dialogs'
+import { APP_PAGE_GUTTER, resolveWindowResizeLayout, type WindowResizeMemory } from '@/lib/app-layout'
 import type { PersistenceService } from '@/types/persistence'
 import type { PanelPreferencesService } from '@/services/panel-preferences.service'
 
@@ -35,7 +36,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
   const store = createStore(() => ({ coreView: 'chat' as 'chat' | 'capabilities' | 'automations', settingsOpen: false, settingsId: 'general', settingsDetail: null as string | null, settingsRevision: 0 }))
   const lifetime = createLifetime(error => logger.error('[react:shell] cleanup failed', error))
   const windowChrome = createWindowChrome(services.window)
-  const layout = createShellLayout(services.layoutPreferences, width => windowChrome.ensureWidth(width))
+  const layout = createShellLayout(services.layoutPreferences)
   lifetime.add(() => windowChrome.dispose())
   lifetime.add(() => layout.dispose())
   const sidebar = createSidebar(application, features, services.layoutPreferences, services.sidebar)
@@ -59,6 +60,29 @@ export function createShell(application: ReactApplication, features: FeatureHost
   lifetime.add(() => featureTips?.dispose())
   void featureTips?.start()
   lifetime.add(() => panels.dispose())
+  // 窗口越过阈值时收放左右栏（照 Codex）：只看越线的那一次测量；不越线时不动，宽度不够就压窄对话区。
+  // 工作区宽度按窗口去掉页面留白算，与左栏开合无关（Codex 是页面主体加上左栏当前的宽度）。
+  let resizeMemory: WindowResizeMemory = { workspaceWidth: null, shellNarrow: false }
+  lifetime.add(layout.store.subscribe((next, previous) => {
+    if (next.rootWidth === previous.rootWidth || next.rootWidth <= 0) return
+    const state = panels.store.getState(), scope = panels.current()
+    const active = scope.side.find(tab => tab.id === scope.sideActive)
+    const decision = resolveWindowResizeLayout(resizeMemory, {
+      shellWidth: next.rootWidth,
+      workspaceWidth: next.rootWidth - APP_PAGE_GUTTER,
+      leftAvailable: next.available,
+      leftOpen: next.open,
+      leftAuto: layout.autoManaged(),
+      rightAvailable: state.available,
+      // Codex 里承载对话的标签在完整视图下不随窗口收起；我们对应的是侧聊。
+      rightRetained: scope.open && state.fullView && active?.kind === 'sideChat',
+    })
+    resizeMemory = decision.memory
+    if (decision.leftOpen !== undefined) layout.setAutoOpen(decision.leftOpen)
+    // 收起时记成自动收起，之后越线变宽才恢复；用户手动开合右栏会清掉这个记号（见 panels）。
+    if (decision.rightPanel === 'collapse' && scope.open) panels.setAutoCollapsed(false, true)
+    else if (decision.rightPanel === 'restore' && state.autoCollapsed) panels.setAutoCollapsed(true, false)
+  }))
   lifetime.add(application.attachMainSession(() => panels.mainSessionId()))
   lifetime.add(panels.store.subscribe((next, previous) => { if (next.mainSessionId !== previous.mainSessionId) application.mainSessionChanged() }))
   lifetime.add(application.attachPanelVisibility(id => {

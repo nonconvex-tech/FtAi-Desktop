@@ -5,6 +5,7 @@ import { createFeatureRegistry } from '@/stores/react/features'
 import { createFeatureHost } from '@/stores/react/feature-host'
 import { createShell } from '@/stores/react/shell'
 import type { PanelPreferencesSnapshot } from '@/services/panel-preferences.service'
+import { changePanelWidthFromRatio } from '@/lib/app-layout'
 import { applicationFixture, hostSession } from './helpers/react-application'
 import { foundationBrowser, flushFoundation } from './helpers/foundation-browser'
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
@@ -109,8 +110,10 @@ it('旧版面板快照恢复浏览器 id/面板/活动项，保留未迁移字�
   expect(p.current().side[0].id).toBe('browser:abc')
   expect(p.current().bottom[0].kind).toBe('subAgent')
   expect(p.current().open).toBe(true)
-  // 与原版实际读取逻辑一致：有限越界值钳制到比例上限。
-  expect(p.store.getState().ratio).toBe(0.9)
+  // 旧版存的比例越界时按旧版的读法钳到 0.9；第一次量到工作区宽度时换成旧版实际画出的宽度
+  // （1000 宽时旧版给对话留 440，右栏是 560），再转成新含义的比例。
+  p.setSize(1000, 800)
+  expect(changePanelWidthFromRatio(p.store.getState().ratio, 1000)).toBe(560)
   p.persist()
   const saved = f.prefs.writeScopes.mock.calls.at(-1)![0]['chat:a'] as any
   expect(saved.fileTreeOpen).toBe(false)

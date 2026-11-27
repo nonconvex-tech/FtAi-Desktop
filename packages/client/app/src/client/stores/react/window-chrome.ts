@@ -3,7 +3,7 @@ import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
 import type { windowChromeService, TrafficLightGeometry } from '@/services/window-chrome.service'
 
-export type WindowChromePort = Pick<typeof windowChromeService, 'getTrafficLightGeometry' | 'minimize' | 'toggleMaximize' | 'close' | 'isMaximized' | 'isFullscreen' | 'isFocused' | 'ensureMinWidth' | 'onFocusChanged' | 'onResized' | 'onMaximizedChanged'>
+export type WindowChromePort = Pick<typeof windowChromeService, 'getTrafficLightGeometry' | 'minimize' | 'toggleMaximize' | 'close' | 'isMaximized' | 'isFullscreen' | 'isFocused' | 'onFocusChanged' | 'onResized' | 'onMaximizedChanged'>
 
 /** 窗口订阅与异步读取由 shell 持有；组件重挂不会重订阅或让旧读取覆盖新窗口状态。 */
 export function createWindowChrome(service?: WindowChromePort) {
@@ -50,7 +50,6 @@ export function createWindowChrome(service?: WindowChromePort) {
     minimize() { if (service) run(() => service.minimize()) },
     toggleMaximize() { if (service) run(() => service.toggleMaximize()) },
     close() { if (service) run(() => service.close()) },
-    ensureWidth(width: number) { if (service) run(() => service.ensureMinWidth(Math.ceil(width), 'left')) },
     dispose() { lifetime.dispose(); revision++; geometryRevision++; if (refreshTimer !== undefined) clearTimeout(refreshTimer); refreshTimer = undefined },
   }
 }

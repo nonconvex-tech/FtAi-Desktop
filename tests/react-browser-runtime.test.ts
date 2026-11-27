@@ -83,7 +83,7 @@ it('不可见标签捕获临时透明进入视口，嵌套/异常退出后恢复
     expect(container.style.opacity).toBe('0')
     // invoke 契约由服务传入，这里只验证上下文不会把 armed 尺寸和目标会话丢掉。
     await a.backends.builtin.invoke({} as never, { tabId: a.target.tabId, webContentsId: a.target.webContentsId })
-    // 不在侧栏显示时一律按 1280×720 排版，窗口放不下取最大 16:9（jsdom 窗口 1024×768 → 1024×576）。
+    // 没在侧栏里停稳过、不在侧栏显示时按 1280×720 排版，窗口放不下取最大 16:9（jsdom 窗口 1024×768 → 1024×576）。
     expect(f.services.execution.invoke.mock.calls.at(-1)?.[1]).toMatchObject({ armed: { width: 1024, height: 576 } })
     throw new Error('capture failed')
   })).rejects.toThrow('capture failed')

@@ -17,10 +17,9 @@ import { useShell } from '@/composables/react/useShell'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import {
-  resolveWorkspaceColumnLayout,
-  resolveChangePanelAutoCollapse,
-  requiredWorkspaceWidth,
-  windowWidthForChangePanel
+  CHANGE_PANEL_SNAP_WIDTH,
+  resolveChangePanelDrag,
+  resolveWorkspaceColumnLayout
 } from '@/lib/app-layout'
 import {
   clampDockHeight,
@@ -445,11 +444,11 @@ export function PanelWorkspace({
           contentSide: s.contentSide,
           ratio: sideOpen ? s.ratio : 0,
           dockHeight: dockOpen ? s.dockHeight : 0,
-          // 右栏和底栏都关闭且不处于自动收起等待恢复态时，不订阅 width/height，
+          // 右栏和底栏都关闭时不订阅 width/height，
           // 避免左栏 240ms 动画期高频 panels.setSize 引发 PanelWorkspace 无效重渲染。
-          width: sideOpen || s.autoCollapsed ? s.width : 0,
+          width: sideOpen ? s.width : 0,
           height: dockOpen ? s.height : 0,
-          autoCollapsed: s.autoCollapsed,
+          resizing: s.resizing,
           dragging: s.dragging,
           dropSurface: s.dropSurface,
           closePrompt: s.closePrompt
@@ -459,7 +458,6 @@ export function PanelWorkspace({
     scope = panels.current(),
     root = useRef<HTMLDivElement>(null),
     main = useRef<HTMLDivElement>(null),
-    lastRootWidth = useRef(0),
     recentScopes = useRef<string[]>([]),
     [skip, setSkip] = useState(false)
   const columns = panelColumns(shell),
@@ -558,28 +556,6 @@ export function PanelWorkspace({
       window.removeEventListener('drop', end)
     }
   }, [panels])
-  useEffect(() => {
-    const width = window.innerWidth,
-      shrinking = lastRootWidth.current > 0 && width < lastRootWidth.current
-    lastRootWidth.current = width
-    if (!state.available || full) return
-    const next = resolveChangePanelAutoCollapse(
-      state.width,
-      requiredWorkspaceWidth(true),
-      { open: scope.open, autoCollapsed: state.autoCollapsed },
-      shell.layout.store.getState().autoCollapsed,
-      shrinking
-    )
-    panels.setAutoCollapsed(next.open, next.autoCollapsed)
-  }, [state.width, state.available, full, scope.open, state.autoCollapsed, shell, panels])
-  useEffect(() => {
-    if (!open || full) return
-    const width = root.current?.getBoundingClientRect().width ?? 0
-    if (width <= 0) return
-    void shell.windowChrome.ensureWidth(
-      windowWidthForChangePanel(requiredWorkspaceWidth(true), window.innerWidth - width)
-    )
-  }, [open, full, state.scopeKey])
   useEffect(() => {
     const handle = (event: KeyboardEvent) => {
       if (
@@ -798,10 +774,9 @@ export function PanelWorkspace({
           })
         )
       )}
-      {/* 窄窗口把最小宽度压到与最大宽度相同时不能拖，不渲染把手。 */}
-      {contentVisible && !full && columns.changePanelMaxWidth > columns.changePanelMinWidth && (
-        <ResizeHandle edge={left ? 'right' : 'left'} />
-      )}
+      {/* 照 Codex：右栏开着且不在完整视图时有把手，最窄等于最宽也能拖（拖到收起或完整视图）；
+          拖动中右栏收起或进完整视图时把手留着，才能拖回来。 */}
+      {((contentVisible && !full) || state.resizing) && <ResizeHandle edge={left ? 'right' : 'left'} />}
       {/* 跨面板落点（VS Code DropOverlay 的简化版）：只盖另一个可见面板标签条以下的内容区；
           画在常驻层与 webview 之上，拖到网页上方也能命中。 */}
       {state.dragging && (
@@ -972,7 +947,15 @@ const ResizeHandle = memo(function ResizeHandle({
       state.fullView,
       state.minWidth
     ),
-    drag = useRef<{ id: number; start: number; size: number; ratio: number } | null>(null),
+    drag = useRef<{
+      id: number
+      start: number
+      size: number
+      /** 拖动开始时的工作区宽度：拖动中右栏开合、进出完整视图不改变吸附的判据（照 Codex）。 */
+      workspace: number
+      /** 最近一次指针给出的、没夹进范围的宽度，松手时决定写不写偏好。 */
+      last: number
+    } | null>(null),
     [dragging, setDragging] = useState(false)
   const bounds = resolveDockHeightBounds({
     workspaceHeight: state.height,
@@ -986,26 +969,41 @@ const ResizeHandle = memo(function ResizeHandle({
     // 拖动期间整页保持拖拽光标、禁选并关掉过渡，指针离开热区也不跳变（样式表里的全局规则）。
     resizingClass = bottom ? 'bottom-dock-resizing' : 'change-sidebar-resizing'
   const finish = () => {
-    if (!drag.current) return
+    const d = drag.current
+    if (!d) return
     drag.current = null
     setDragging(false)
     document.body.classList.remove(resizingClass)
     appBlock(false)
-    if (!bottom) panels.setRatio(panels.store.getState().ratio)
+    if (bottom) return
+    panels.setResizing(false)
+    // 照 Codex：松手时不足 160（收起了）或在完整视图里，不写偏好；其余写下拖动中实时更新的比例。
+    if (d.last >= CHANGE_PANEL_SNAP_WIDTH && !panels.store.getState().fullView)
+      panels.setRatio(panels.store.getState().ratio)
   }
   const app = useApplication(),
     appBlock = (blocked: boolean) => app.browserRuntime.blockInteraction(blocked)
   useEffect(
     () => () => {
+      if (drag.current && !bottom) panels.setResizing(false)
       drag.current = null
       document.body.classList.remove(resizingClass)
       app.browserRuntime.blockInteraction(false)
     },
-    [app, resizingClass]
+    [app, resizingClass, bottom, panels]
   )
   const set = (n: number) => {
-    if (bottom) panels.setDockHeight(clampDockHeight(n, bounds))
-    else if (state.width > 0) panels.setRatio(Math.min(max, Math.max(min, n)) / state.width, false)
+    if (bottom) return panels.setDockHeight(clampDockHeight(n, bounds))
+    const d = drag.current
+    if (!d || d.workspace <= 0) return
+    d.last = n
+    // 照 Codex：指针给出的宽度不夹进范围，不足 160 收起、拖回来展开，拖过最宽吸附成完整视图；
+    // 其余情况实时换成比例，松手时 `finish` 才写偏好。
+    const scope = panels.current(),
+      result = resolveChangePanelDrag(n, d.workspace, scope.sideActive != null)
+    panels.setSideOpen(result.open)
+    if (result.open) panels.setFullView(result.fullView)
+    if (result.ratio !== null) panels.setRatio(result.ratio, false)
   }
   const move = (e: PointerEvent) => {
     if (drag.current?.id !== e.pointerId) return
@@ -1021,14 +1019,17 @@ const ResizeHandle = memo(function ResizeHandle({
   }
   const pointer = {
     onPointerDown: (e: PointerEvent<HTMLDivElement>) => {
-      if (e.button !== 0 || max <= min) return
+      // 底部面板最高等于最低时不能拖；右栏照 Codex 总能拖（拖到收起或完整视图）。
+      if (e.button !== 0 || (bottom && max <= min)) return
       e.preventDefault()
       drag.current = {
         id: e.pointerId,
         start: bottom ? e.clientY : e.clientX,
         size: value,
-        ratio: state.ratio
+        workspace: state.width,
+        last: value
       }
+      if (!bottom) panels.setResizing(true)
       e.currentTarget.setPointerCapture?.(e.pointerId)
       setDragging(true)
       document.body.classList.add(resizingClass)

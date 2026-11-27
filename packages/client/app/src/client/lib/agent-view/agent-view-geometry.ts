@@ -52,7 +52,7 @@ export const AGENT_VIEW_STACK_STEP_X = 28
 export const AGENT_VIEW_STACK_STEP_Y = 22
 /**
  * 画面宽高比未知（或不是有限正数）时的兜底：4:3。
- * 当初取自内置浏览器 webview 从没展示过时 parked 落点的兜底尺寸 800×600；那个兜底已随「不在侧栏显示时按 1280×720 排版」删掉，
+ * 当初取自内置浏览器 webview 从没展示过时 parked 落点的兜底尺寸 800×600；那个兜底现在是 1280×720（见 `hiddenEntrySize`），
  * 这里的 4:3 照旧保留，没有更硬的依据。
  */
 export const AGENT_VIEW_FALLBACK_ASPECT = 4 / 3

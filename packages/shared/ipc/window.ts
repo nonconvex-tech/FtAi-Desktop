@@ -32,8 +32,6 @@ export const windowIpc = {
   isFocused: defineInvoke<void, boolean>("window:is-focused"),
   setSize: defineInvoke<WindowSize>("window:set-size"),
   setMinimumSize: defineInvoke<WindowSize>("window:set-min-size"),
-  /** 撑到至少这么宽（按屏幕工作区钳制）；grow 决定往哪边长。返回是否达标，未达标由调用方降级。 */
-  ensureMinWidth: defineInvoke<{ width: number; grow?: "left" | "right" }, boolean>("window:ensure-min-width"),
   getSize: defineInvoke<void, WindowSize>("window:get-size"),
   setTheme: defineInvoke<{ theme: NativeWindowTheme }>("window:set-theme"),
   /** 非 macOS 平台为 null。 */

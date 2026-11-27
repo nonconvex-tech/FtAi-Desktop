@@ -79,10 +79,6 @@ export const windowChromeService = {
   setMinimumSize(size: WindowSize): Promise<void> {
     return call(windowIpc.setMinimumSize, size);
   },
-  /** 把窗口撑到至少这么宽（按屏幕工作区钳制）；返回是否达标，未达标由调用方降级。 */
-  ensureMinWidth(width: number, grow?: "left" | "right"): Promise<boolean> {
-    return call(windowIpc.ensureMinWidth, { width, grow });
-  },
   /** 同步原生外观；null 表示交还系统跟随。 */
   setNativeTheme(theme: NativeWindowTheme): Promise<void> {
     return call(windowIpc.setTheme, { theme });

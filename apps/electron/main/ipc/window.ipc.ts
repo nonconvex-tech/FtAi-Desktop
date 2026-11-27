@@ -1,6 +1,5 @@
-import { nativeTheme, screen, type BrowserWindow } from "electron";
+import { nativeTheme, type BrowserWindow } from "electron";
 import { windowIpc } from "@shared/ipc/window";
-import { resolveEnsuredWindowSpan } from "../window-bounds";
 import { handle } from "./handle";
 
 /**
@@ -46,34 +45,6 @@ export function registerWindowIpc(
   // 登录小窗口与主界面之间切换尺寸，带动画以免跳变
   handle(windowIpc.setSize, ({ width, height }) => {
     mainWindow()?.setSize(Math.round(width), Math.round(height), true);
-  });
-
-  /**
-   * 把窗口撑到至少 target 宽，用于「窄窗口下展开侧栏」。
-   *
-   * 不复用 window:set-size：那条是无条件设定，而这里必须按屏幕工作区钳制——分屏或本身
-   * 就窄的屏幕上直接 setSize 会把窗口推出可视区。撑不到目标时返回 false，由调用方决定
-   * 降级行为（当前是照常展开、让内容挤一挤，好过点了没反应）。
-   */
-  handle(windowIpc.ensureMinWidth, ({ width, grow }) => {
-    const win = mainWindow();
-    if (!win) return false;
-    const target = Number.isFinite(width) ? width : 0;
-    if (target <= 0) return false;
-
-    const bounds = win.getBounds();
-    if (bounds.width >= target) return true;
-    // 全屏/最大化下改尺寸会把窗口踢出这些状态，不如维持原样让调用方降级
-    if (win.isFullScreen() || win.isMaximized()) return false;
-
-    const workArea = screen.getDisplayMatching(bounds).workArea;
-    // 侧栏从哪边出现，窗口就往哪边长，用户视线里那条边才是不动的
-    const span = resolveEnsuredWindowSpan(bounds, target, workArea, grow === "left" ? "left" : "right");
-    if (!span) return false;
-    // 带动画：渲染进程那边的抑制按时间窗口计，足以覆盖整段动画；让位判定另有「窗口是否
-    // 真的变窄」把关，撑宽期间宽度只增不减，不会被动画的中间帧误触发。
-    win.setBounds({ ...bounds, x: span.x, width: span.width }, true);
-    return span.width >= target;
   });
 
   handle(windowIpc.setMinimumSize, ({ width, height }) => {

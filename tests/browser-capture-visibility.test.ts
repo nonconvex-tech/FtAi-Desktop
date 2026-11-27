@@ -18,7 +18,7 @@ const HOST_RECT = { left: 1000, top: 60, width: 420, height: 800 };
 /** 设置页：整块主内容左移两屏，宿主几何跟着走，右边界落到 -1460。 */
 const SETTINGS_HOST_RECT = { left: 1000 - 2 * VIEWPORT.width, top: 60, width: 420, height: 800 };
 /**
- * 不在侧栏显示时（parked、armed）网页一律按 1280×720 排版，窗口放不下取最大 16:9；
+ * 不在侧栏显示时（parked、armed）网页按这个标签上次的侧栏尺寸排版，没给（从没停稳过）就按 1280×720，窗口放不下取最大 16:9；
  * 视口 1440×900 放得下，就是 1280×720。armed 放在窗口右下角、只留 2 像素在窗口内（画中画实时取流
  * 会把落在网页上的用户鼠标画进画面）。
  */
@@ -55,7 +55,7 @@ describe("webview 落点", () => {
 
     expect(placement.mode).toBe("parked");
     expect(intersectsViewport(placement.rect)).toBe(false);
-    // 尺寸要稳住，webview 尺寸归零会触发重排；第 7 条起按 1280×720 排版，不再沿用侧栏最后的尺寸
+    // 尺寸要稳住，webview 尺寸归零会触发重排；这里没给上次的侧栏尺寸，按 1280×720 排版
     expect(placement.rect.width).toBe(HIDDEN_RECT.width);
     expect(placement.rect.height).toBe(HIDDEN_RECT.height);
   });

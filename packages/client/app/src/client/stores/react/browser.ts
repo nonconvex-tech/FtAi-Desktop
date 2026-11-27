@@ -12,7 +12,7 @@ import type { BrowserCallFrame, BrowserToolBridge } from '@/services/browser-too
 import { BROWSER_BLANK_URL, buildBrowserGuestWebPreferences, isAllowedBrowserUrl, isAllowedBrowserTabUrl } from '@shared/browser/browser-navigation'
 import { parseBrowserGuestEvent } from '@shared/browser/browser-guest-events'
 import { browserContextMenuLabels, browserDialogLabels } from '@/lib/browser/browser-labels'
-import { browserEntryPlacement, intersectsViewport, type BrowserEntryPlacement } from '@/lib/browser/browser-entry-placement'
+import { browserEntryPlacement, intersectsViewport, VISIBLE_SIZE_SETTLE_MS, type BrowserEntryPlacement } from '@/lib/browser/browser-entry-placement'
 import { siteOriginOf } from '@shared/browser/browser-site-origin'
 import { createLifetime } from '@/lib/lifetime'
 import { genId } from '@/lib/utils'
@@ -171,6 +171,35 @@ export function createBrowser(services: BrowserServices, host: {
   /** 画中画正在为这个标签取流的各路（每次 mount 一路）；有一路就让 webview 按截图的 armed 办法留在视口内。 */
   const viewMounts = new Map<string, Set<ViewMount>>()
   /**
+   * 每个标签上次在侧栏里显示时的尺寸（CSS 像素，取整）。不在侧栏显示时网页按它排版，没有才按 1280×720（照 Codex 的
+   * `lastVisibleBounds`），这样点画中画展开、收起侧栏不会每次都重排。只在这个标签真的显示在侧栏里、且不在整页截图撑大时更新；
+   * 按标签 id 记，Guest 重建后照样沿用；只在内存，重启应用后从 1280×720 重新开始（与 Codex 相同）。
+   * 尺寸要在侧栏里保持 `VISIBLE_SIZE_SETTLE_MS` 不变才记（`pendingVisible` 等着）：右栏收放时网页仍按侧栏排版、宽度一帧帧变，
+   * 收起动画还没停稳标签就移出窗口了，等着的那次随之作废，记下的仍是收起前的尺寸。
+   */
+  const lastVisible = new Map<string, { width: number; height: number }>()
+  const pendingVisible = new Map<string, { width: number; height: number; timer: ReturnType<typeof setTimeout> }>()
+  function dropPendingVisible(id: string) {
+    const pending = pendingVisible.get(id)
+    if (pending) { clearTimeout(pending.timer); pendingVisible.delete(id) }
+  }
+  /** 这个标签此刻显示在侧栏里、尺寸是 `size`：和记下的一样就不动；变了就等它停稳再记。 */
+  function noteVisibleSize(id: string, size: { width: number; height: number }) {
+    const last = lastVisible.get(id), pending = pendingVisible.get(id)
+    if (last && last.width === size.width && last.height === size.height) { dropPendingVisible(id); return }
+    if (pending && pending.width === size.width && pending.height === size.height) return
+    dropPendingVisible(id)
+    const timer = setTimeout(() => {
+      pendingVisible.delete(id)
+      const tab = store.getState().tabs.get(id)
+      if (!tab || lifetime.disposed || tab.captureSurface) return
+      // 到点时再核对一次：还显示在侧栏里、尺寸还是这个，才算停稳。
+      const place = placement(tab)
+      if (place.mode === 'visible' && Math.round(place.rect.width) === size.width && Math.round(place.rect.height) === size.height) lastVisible.set(id, size)
+    }, VISIBLE_SIZE_SETTLE_MS)
+    pendingVisible.set(id, { ...size, timer })
+  }
+  /**
    * 每个标签完成过几次页面加载（did-finish-load）。画中画取流按它分轮：每次加载完成开始新的一轮，有一次立刻重取的额度，
    * 这一轮两次都失败就等下一次加载完成再取（见 viewAttemptFailed）。实测在空白页跳到目标站点的那一刻取流，
    * 会因为网页换进程失败（AbortError「Failed due to shutdown」），之后同一个句柄不会再变，只能靠加载完成再取。
@@ -218,9 +247,10 @@ export function createBrowser(services: BrowserServices, host: {
     // 截图的 armed 与画中画取流各记各的：截图用 token 计数、Guest 重建时清掉；取流按 mount 计数，重建后要接着留在视口内重新取流。
     // 两边只要有一边在用就按 armed 放，谁先结束都不撤对方的落点。
     const armedNow = (armed.get(tab.id)?.size ?? 0) > 0 || (viewMounts.get(tab.id)?.size ?? 0) > 0
+    const hiddenSize = lastVisible.get(tab.id) ?? null
     if (tab.captureSurface) {
       return {
-        place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport, captureSurface: tab.captureSurface }),
+        place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport, captureSurface: tab.captureSurface, hiddenSize }),
         target: null,
       }
     }
@@ -228,35 +258,35 @@ export function createBrowser(services: BrowserServices, host: {
       const target = hosts.get(tab.id) ?? null
       if (!target || !target.isConnected || target.closest('[hidden],[inert]')) {
         return {
-          place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport }),
+          place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport, hiddenSize }),
           target: null,
         }
       }
       const bounds = target.getBoundingClientRect()
       const rect = bounds.width > 0 && bounds.height > 0 ? { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } : null
       return {
-        place: browserEntryPlacement({ visible: true, hostRect: rect, armedForCapture: armedNow, viewport }),
+        place: browserEntryPlacement({ visible: true, hostRect: rect, armedForCapture: armedNow, viewport, hiddenSize }),
         target,
       }
     }
     const visible = shown && tab.sessionId === currentSessionId && state.panels.has(tab.sessionId) && state.active.get(tab.sessionId) === tab.id
     if (!visible) {
       return {
-        place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport }),
+        place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport, hiddenSize }),
         target: null,
       }
     }
     const target = anchor
     if (!target || !target.isConnected || target.closest('[hidden],[inert]')) {
       return {
-        place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport }),
+        place: browserEntryPlacement({ visible: false, hostRect: null, armedForCapture: armedNow, viewport, hiddenSize }),
         target: null,
       }
     }
     const bounds = target.getBoundingClientRect()
     const rect = bounds.width > 0 && bounds.height > 0 ? { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height } : null
     return {
-      place: browserEntryPlacement({ visible: true, hostRect: rect, armedForCapture: armedNow, viewport }),
+      place: browserEntryPlacement({ visible: true, hostRect: rect, armedForCapture: armedNow, viewport, hiddenSize }),
       target,
     }
   }
@@ -284,6 +314,9 @@ export function createBrowser(services: BrowserServices, host: {
       if (!tab) continue
       const { place, target } = readPlacement(tab, viewport, state, currentSessionId)
       placed.set(id, place)
+      // 记下这个标签在侧栏里显示时的尺寸，停稳了才算（整页截图撑大期间不记，那是临时撑大的尺寸）；不在侧栏里就作废等着的那次。
+      if (place.mode === 'visible' && !tab.captureSurface) noteVisibleSize(id, { width: Math.round(place.rect.width), height: Math.round(place.rect.height) })
+      else dropPendingVisible(id)
       let clipPath = ''
       if (place.mode === 'visible' && target) {
         if (pageSurface === undefined) {
@@ -555,7 +588,7 @@ export function createBrowser(services: BrowserServices, host: {
     const tab = store.getState().tabs.get(id)
     if (!tab) return
     detachDebugger(tab); removeGuest(id); clearTimeout(recovery.get(id)?.timer); recovery.delete(id); modalTabs.delete(id); ui.delete(id)
-    viewTabs.delete(id); viewLoads.delete(id); releaseViewMounts(id)
+    viewTabs.delete(id); viewLoads.delete(id); releaseViewMounts(id); lastVisible.delete(id); dropPendingVisible(id)
     const tabs = new Map(store.getState().tabs), active = new Map(store.getState().active)
     tabs.delete(id)
     if (active.get(tab.sessionId) === id) { const remaining = [...tabs.values()].filter(value => value.sessionId === tab.sessionId), next = remaining[remaining.length - 1]; if (next) active.set(tab.sessionId, next.id); else active.delete(tab.sessionId) }
@@ -815,8 +848,8 @@ export function createBrowser(services: BrowserServices, host: {
       const video = document.createElement('video')
       video.autoplay = true; video.muted = true; video.playsInline = true
       video.setAttribute('aria-hidden', 'true')
-      // 帧是 1280×720（见取流服务）。窗口小于 1280×720 时网页按近似 16:9 排版（如 1000×563），Chromium 会在帧里补一两像素的边；
-      // 卡片的宽高比就是网页落点的宽高比，用 cover 正好裁掉，不留黑条。
+      // 帧固定是 1280×720（见取流服务），网页按原比例放在中间、四周补黑边：网页沿用了竖长的侧栏尺寸时两边是大段黑边，
+      // 窗口放不下 1280×720 时是一两像素的边。卡片的宽高比就是网页落点的宽高比，用 cover 正好把黑边裁掉，不留黑条。
       video.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover;pointer-events:none'
       ;(video as HTMLVideoElement & { srcObject: MediaStream | null }).srcObject = stream
       mount.stream = stream; mount.video = video
@@ -1053,7 +1086,8 @@ export function createBrowser(services: BrowserServices, host: {
       if (lifetime.disposed) return
       attached?.(); attached = undefined; reset(); lifetime.dispose()
       for (const id of [...viewMounts.keys()]) releaseViewMounts(id)
-      viewTabs.clear(); viewWatchers.clear(); viewSignatures.clear(); shownListeners.clear()
+      viewTabs.clear(); viewWatchers.clear(); viewSignatures.clear(); shownListeners.clear(); lastVisible.clear()
+      for (const pending of pendingVisible.values()) clearTimeout(pending.timer); pendingVisible.clear()
       if (followFrame !== undefined) cancelAnimationFrame(followFrame)
       for (const tab of store.getState().tabs.values()) removeGuest(tab.id)
       for (const item of recovery.values()) clearTimeout(item.timer); recovery.clear();

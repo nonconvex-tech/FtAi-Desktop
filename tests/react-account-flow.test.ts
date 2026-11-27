@@ -55,6 +55,8 @@ it("冷启动恢复身份或自建模型直接进入主界面，不重置已有�
   await f.model.settled();
   expect(f.model.store.getState().view).toBe("app");
   expect(f.services.window.setSize).not.toHaveBeenCalled();
+  // 主界面的窗口最小尺寸照 Codex：480×600。
+  await vi.waitFor(() => expect(f.services.window.setMinimumSize).toHaveBeenLastCalledWith({ width: 480, height: 600 }));
   f.model.dispose();
   const g = fixture(null, true);
   g.model.initialize();
