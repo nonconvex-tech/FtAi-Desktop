@@ -70,13 +70,14 @@ describe('补充：开了「总是隐藏画中画」或隐藏了这个对话时�
     expect(view.store.getState().visible).toBe(false)
     expect(view.store.getState().indicators.has('a')).toBe(true)
   })
-  it('只隐藏这个对话：再开标签同样不展开侧栏', async () => {
+  it('只隐藏这个对话：再开标签同样不展开侧栏，也不切当前标签', async () => {
     const f = await fixture(), view = agentViewOf(f.app)
-    await f.open()
+    const first = await f.open()
     await view.hideSession('a')
     const { tab } = await f.open()
     expect(f.shell.panels.current().open).toBe(false)
-    expect(f.shell.panels.current().sideActive).toBe(tab.id)
+    expect(f.shell.panels.current().sideActive).toBe(first.tab.id)
+    expect(tab.id).not.toBe(first.tab.id)
     expect(view.store.getState().visible).toBe(false)
   })
 })
@@ -128,9 +129,9 @@ describe('场景：点画中画的画面', () => {
     view.store.getState().cards.find(entry => entry.card.id === first.tab.id)!.card.focus()
     f.shell.panels.toggleSide()
     const second = await f.open()
-    // 收着时 agent 新开的页只让右栏跟上当前标签，不展开。
+    // 收着时 agent 新开的页不展开右栏，也不切当前标签（照 Codex）。
     expect(f.shell.panels.current().open).toBe(false)
-    expect(f.shell.panels.current().sideActive).toBe(second.tab.id)
+    expect(f.shell.panels.current().sideActive).toBe(first.tab.id)
     view.store.getState().cards.find(entry => entry.card.id === second.tab.id)!.card.focus()
     expect(f.shell.panels.current().open).toBe(true)
     expect(f.shell.panels.current().sideActive).toBe(second.tab.id)

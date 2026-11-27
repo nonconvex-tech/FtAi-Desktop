@@ -1,5 +1,9 @@
 //! 给模型的结果与 0.12 逐字一致：`results-0.12.jsonl` 是用 0.12 构建产物的 `browserToolResult`（固定 nonce）跑出来的输入与输出，
 //! 覆盖页面内容、标签页列表、成功、拒绝、审查拒绝、关页被拦、各来源的错误码翻译、参数名补全与「停下来问用户」。
+//!
+//! 0.12 之后新增的整理规则没有 0.12 的产物可跑，样例按规则手写在 `results-since-0.12.jsonl`，格式相同；测试辅助里的 TS 复刻
+//! （`tests/helpers/browser-host-result.ts`）跑同样两份，两侧逐字一致。目前有：页面结果的 `fields`（我们自己产生的字段，
+//! 如开标签时的 `pending`）在边界外另起一段，为空或 null 时不加。
 
 use ftai_plugin_browser::result::{
     BrowserToolOutcome, Part, browser_tool_result, definitions, wrap_untrusted_page_content,
@@ -21,9 +25,9 @@ fn as_json(parts: &[Part], failed: bool) -> Value {
     })
 }
 
-#[test]
-fn results_match_0_12() {
-    for line in include_str!("results-0.12.jsonl").lines() {
+/// 逐条把样例里的输入整理一遍，与样例里的输出比。
+fn check_cases(cases: &str) {
+    for line in cases.lines() {
         let case: Value = serde_json::from_str(line).unwrap();
         let outcome: BrowserToolOutcome = serde_json::from_value(case["outcome"].clone()).unwrap();
         let result = browser_tool_result(&outcome, &mut || NONCE.to_owned());
@@ -34,6 +38,16 @@ fn results_match_0_12() {
             case["outcome"]
         );
     }
+}
+
+#[test]
+fn results_match_0_12() {
+    check_cases(include_str!("results-0.12.jsonl"));
+}
+
+#[test]
+fn results_match_the_rules_added_after_0_12() {
+    check_cases(include_str!("results-since-0.12.jsonl"));
 }
 
 #[test]

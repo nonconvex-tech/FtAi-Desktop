@@ -19,7 +19,7 @@ import {
   invalidDragField, invalidOptionalRefField, invalidPointerField, invalidScreenshotField, invalidScrollField,
 } from "./browser-tool-params.ts";
 
-/** browser_tabs 合并时 Chrome 这一侧的一条：某浏览器没有的字段不出现（Chrome 没有 active）。 */
+/** browser_tabs 合并时 Chrome 这一侧的一条：某浏览器没有的字段不出现（Chrome 没有 shown）。 */
 export interface ChromeListedTab {
   id: string;
   title: string;

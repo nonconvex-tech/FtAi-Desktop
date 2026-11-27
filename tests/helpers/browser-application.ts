@@ -2,15 +2,25 @@ import { vi, expect } from 'vitest'
 import { browserToolServiceDesktop as browserToolService } from '@/services/desktop/browser-tool'
 import { renderFixture } from './react-render'
 import { applicationFixture, browserCall, hostSession } from './react-application'
+import { automationServices } from './react-automations'
 // 画中画取流会主动播放视频，jsdom 没有 play()，换成替身（见文件说明）。
 import './media-play'
 import type { BrowserToolName } from '@/services/browser-tool.service'
 
 /** 真实应用编排、面板和 Guest 资源层；只在执行端口模拟原生导航与 dom-ready，不接账号、模型或网络。 */
-export async function browserApplication() {
+/**
+ * `shell`：传给壳层的服务（例如右栏偏好，用来存取标签快照）。
+ * `automations`：接上「已安排」服务，壳层的 `openAutomations()` 才能真的打开「已安排」页。
+ */
+export async function browserApplication(options: { shell?: Parameters<typeof renderFixture>[1]; automations?: boolean } = {}) {
   const ports = applicationFixture()
   ports.services.browserRuntime.execution.run.mockImplementation(browserToolService.run)
-  const f = await renderFixture(ports)
+  if (options.automations) {
+    const { service } = automationServices(ports, [])
+    ports.services.automations = service
+    ports.services.sessionOperations.schedules = service.schedules
+  }
+  const f = await renderFixture(ports, options.shell)
   f.events.sessions.emit({ ready: true, sessions: [hostSession('a'), hostSession('b')], sideChats: [] })
   f.app.workspace.selectSession('a')
   const layer = document.createElement('div'); document.body.append(layer)

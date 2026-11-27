@@ -194,7 +194,7 @@ test("工具清单：删掉「留给用户」和单独的前进、后退；前�
     expect(declared).not.toContain(removed);
   }
   expect(declared).toContain("browser_navigate");
-  expect([...BROWSER_AGENT_TAB_TOOLS].sort()).toStrictEqual(["browser_close", "browser_tabs"]);
+  expect([...BROWSER_AGENT_TAB_TOOLS].sort()).toStrictEqual(["browser_close", "browser_keep", "browser_show", "browser_tabs"]);
   expect(BROWSER_AGENT_PAGE_TOOLS.browser_navigate.category).toBe("navigate");
 });
 
@@ -247,7 +247,8 @@ test.each(["zh-CN", "en-US"] as const)("%s 提示词：有列表、导航、tabI
 test("提示词写明：用户的标签页能操作但不能关；每次 browser_open 都新开标签页", () => {
   const description = (name: string) => declaredBrowserTool(name).description;
   expect(description("browser_tabs")).toContain("handedOver");
-  expect(description("browser_tabs")).toContain("active");
+  expect(description("browser_tabs")).toContain("shown");
+  expect(description("browser_tabs")).not.toMatch(/\bactive\b/);
   expect(description("browser_close")).toMatch(/cannot close/i);
   expect(description("browser_open")).toMatch(/new tab/i);
 });

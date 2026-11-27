@@ -20,9 +20,9 @@ pub struct Definitions {
 
 #[derive(Deserialize)]
 pub struct DefinitionSets {
-    /// 扩展构建开关关闭时的 18 个工具。
+    /// 扩展构建开关关闭时的 20 个工具。
     pub builtin: Vec<Value>,
-    /// 打开时的 19 个（多 browser_dialog，说明里带 Chrome 的用法）。
+    /// 打开时的 21 个（多 browser_dialog，说明里带 Chrome 的用法）。
     pub chrome: Vec<Value>,
 }
 
@@ -166,10 +166,14 @@ pub enum BrowserToolOutcome {
         #[ts(as = "Option<Value>", optional)]
         dialog: Option<Value>,
     },
-    /// 成功且整份结果都来自网页（读取、取结构、打开与导航后的页面信息）：整体包进边界。
+    /// 成功且整份结果都来自网页（读取、取结构、打开与导航后的页面信息）：整体包进边界。fields 是我们自己产生的字段
+    /// （例如开标签时要求显示、要等用户切回这个对话才显示的 `pending`），放在边界外另起一段，免得模型把它当成网页内容。
     Page {
         source: BrowserContentSource,
         body: String,
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        fields: Option<Map<String, Value>>,
     },
     /// 两种浏览器的标签页列表；Chrome 用不了时带上原因（内部码与该升级哪一方）。
     Tabs {
@@ -483,7 +487,22 @@ pub fn browser_tool_result(
         wrap_untrusted_page_content(source.as_str(), &nonce(), body)
     };
     match outcome {
-        BrowserToolOutcome::Page { source, body } => text(bounded(*source, body)),
+        BrowserToolOutcome::Page {
+            source,
+            body,
+            fields,
+        } => {
+            let mut parts = vec![Part::Text(bounded(*source, body))];
+            if let Some(fields) = fields.as_ref().filter(|fields| !fields.is_empty()) {
+                parts.push(Part::Text(
+                    serde_json::to_string(fields).expect("serializable"),
+                ));
+            }
+            ModelResult {
+                parts,
+                failed: false,
+            }
+        }
         BrowserToolOutcome::Tabs {
             tabs,
             chrome_unavailable,

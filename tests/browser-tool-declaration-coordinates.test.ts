@@ -29,7 +29,7 @@ const CJK = /[一-鿿]/;
 const BASE_TOOLS = [
   "browser_open", "browser_navigate", "browser_reload", "browser_snapshot", "browser_read", "browser_screenshot",
   "browser_click", "browser_hover", "browser_fill", "browser_type", "browser_select", "browser_upload", "browser_press",
-  "browser_scroll", "browser_wait", "browser_tabs", "browser_close", "browser_drag",
+  "browser_scroll", "browser_wait", "browser_tabs", "browser_close", "browser_drag", "browser_show", "browser_keep",
 ];
 const toolsFor = (chromeEnabled: boolean) => (chromeEnabled ? [...BASE_TOOLS, "browser_dialog"] : BASE_TOOLS);
 

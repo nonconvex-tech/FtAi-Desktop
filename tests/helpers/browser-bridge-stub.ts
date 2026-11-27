@@ -12,7 +12,7 @@ export type CallFrame = { type: "call"; callId: string; sessionId: string; turn:
 export const handlers = {
   call: new Set<(frame: CallFrame) => void>(),
   cancel: new Set<(callId: string) => void>(),
-  turnEnd: new Set<(sessionId: string, turn: number) => void>(),
+  turnEnd: new Set<(sessionId: string, turn: number, completed: boolean) => void>(),
   reset: new Set<() => void>(),
 };
 

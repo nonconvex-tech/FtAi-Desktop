@@ -99,12 +99,12 @@ beforeEach(() => { i18n.global.locale.value = "zh-CN"; });
 afterEach(() => vi.unstubAllGlobals());
 
 /**
- * Chrome 能用的工具（与内置同名，统一命名空间里另有 browser_upload），共 18 个；browser_drag 两种浏览器都支持。
+ * Chrome 能用的工具（与内置同名，统一命名空间里另有 browser_upload），共 20 个；browser_drag 两种浏览器都支持。
  */
 const ALL_TOOLS = [
   "browser_tabs", "browser_open", "browser_navigate", "browser_reload", "browser_read", "browser_close",
   "browser_snapshot", "browser_screenshot", "browser_click", "browser_hover", "browser_fill", "browser_type", "browser_select", "browser_press",
-  "browser_scroll", "browser_wait", "browser_dialog", "browser_drag",
+  "browser_scroll", "browser_wait", "browser_dialog", "browser_drag", "browser_show", "browser_keep",
 ];
 const STAR_TOOLS = ["browser_click", "browser_hover", "browser_fill", "browser_type", "browser_select", "browser_press", "browser_dialog"];
 

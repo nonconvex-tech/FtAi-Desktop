@@ -20,6 +20,7 @@ import type { InvokeContract } from "@shared/ipc/contract";
 import type { IpcResult } from "@shared/ipc/result";
 import { browserAgentIpc, type BrowserAgentCommand } from "@shared/ipc/browser-agent";
 import type { BrowserTabTarget, BrowserToolContext, BrowserToolOutcome, BrowserToolTab } from "../browser-tool.service.ts";
+import type { BrowserTabKeepPurpose } from "../../lib/browser/agent/browser-tab-lease.ts";
 import { browserReadBody, permissionRefusal, screenshotOutcome } from "./browser-tool-result.ts";
 import {
   invalidDragField,
@@ -324,6 +325,17 @@ function tabAtSameUrl(tabs: readonly BrowserToolTab[], url: string): BrowserTool
   return tabs.find((tab) => normalized(tab.url) === target);
 }
 
+/**
+ * browser_open 要求显示（`visible: true`）：页面打开成功后再显示，加载失败时不把一个错误页推到用户眼前。
+ * 结果与 browser_show 一样带 visible 与 pending；不要求显示时不碰右栏，结果里也不带。这些是我们自己产生的信息，
+ * 放在边界外的 fields 里。没人看着的一轮宿主不交来 `visible: true`，由宿主在结果里写明没显示。
+ */
+function shownFields(context: BrowserToolContext, tabId: string, visible: unknown): { fields?: Record<string, unknown> } {
+  if (visible !== true) return {};
+  const shown = context.showTab(tabId, true);
+  return shown ? { fields: { visible: true, pending: shown.pending } } : {};
+}
+
 /** browser_navigate 必须恰好给出 url 与 direction 之一；不合格时返回出问题的参数名。 */
 function invalidNavigationField(toolArgs: Record<string, unknown>): string | null {
   const hasUrl = toolArgs.url !== undefined;
@@ -345,12 +357,21 @@ export async function runBuiltinTool(
   // 内置不代点网页弹窗：经调试协议处理后 FtAi 窗口上的原生框关不掉、会锁住整个窗口，
   // 只能由用户自己点。认出是内置编号就报不支持，排在归属、参数、权限检查之前，不发任何命令
   if (tool === "browser_dialog") return fail("action_unsupported");
-  // 列、关标签页不要权限
+  // 列、关标签页、显示与打标记都不碰页面，不要权限
   if (tool === "browser_close") {
     const tabId = toolArgs.tabId as string;
     const result = context.closeTab(tabId);
     // 用户的页只能由用户关；不属于本对话的报不存在
     return result === "closed" ? { kind: "ok", fields: { result } } : fail(`tab_${result}`);
+  }
+  // 参数已由统一入口校验（visible 是布尔、purpose 是声明的取值）
+  if (tool === "browser_show") {
+    const visible = toolArgs.visible as boolean;
+    const shown = context.showTab(toolArgs.tabId as string, visible);
+    return shown ? { kind: "ok", fields: { visible, pending: shown.pending } } : fail("tab_not_found");
+  }
+  if (tool === "browser_keep") {
+    return context.keepTab(toolArgs.tabId as string, toolArgs.purpose as BrowserTabKeepPurpose) ? { kind: "ok" } : fail("tab_not_found");
   }
 
   if (!isBrowserAgentPageTool(tool)) return fail("unknown_tool");
@@ -362,6 +383,9 @@ export async function runBuiltinTool(
   // 而不是每次都新开：防重复开标签交给机制，不靠说明要模型先查标签
   if (tool === "browser_open") {
     if (!isOpenableUrl(toolArgs.url)) return fail("invalid_navigation", { details: { field: "url" } });
+    if (toolArgs.visible !== undefined && typeof toolArgs.visible !== "boolean") {
+      return fail("invalid_params", { details: { field: "visible" } });
+    }
     const url = toolArgs.url;
     const existing = tabAtSameUrl(context.listTabs(), url);
     if (existing) {
@@ -371,6 +395,7 @@ export async function runBuiltinTool(
         kind: "page",
         source: "open",
         body: JSON.stringify({ tabId: existing.id, url: existing.url, title: existing.title, reused: true }),
+        ...shownFields(context, existing.id, toolArgs.visible),
       };
     }
     // 本机文件没有站点，不问；localhost 是普通的 http 站点，照常问
@@ -379,15 +404,26 @@ export async function runBuiltinTool(
       const refused = permissionRefusal(await context.requestPermission({ kind: "access", origin, url }));
       if (refused) return refused;
     }
-    const opened = await context.openTab();
+    // 要显示的标签先说明「等着显示」：页面打开成功、展开右栏之前，画中画不给它卡片（否则会闪一下就被右栏压掉）
+    const awaitShow = toolArgs.visible === true;
+    const opened = await context.openTab(awaitShow ? { awaitShow: true } : undefined);
     if (!opened) return fail("tab_unavailable");
     context.noteAgentAction(opened.tabId);
     const result = unwrap(await context.invoke(ipc, ipcPayload(tool, toolArgs, opened)));
     noteCommandOutcome(opened.tabId, result, context);
-    if (!result.ok) return failedCommand(result);
+    if (!result.ok) {
+      // 没打开成功就不显示，结束等待：标签还在、agent 在操作它，画中画照常给卡片
+      if (awaitShow) context.cancelAwaitShow(opened.tabId);
+      return failedCommand(result);
+    }
     // 到达页面的标题与地址来自网页：整份结果包边界，新标签页编号在边界里照样读得到
     const data = (result.data && typeof result.data === "object" ? result.data : {}) as Record<string, unknown>;
-    return { kind: "page", source: "open", body: JSON.stringify({ tabId: opened.tabId, ...data }) };
+    return {
+      kind: "page",
+      source: "open",
+      body: JSON.stringify({ tabId: opened.tabId, ...data }),
+      ...shownFields(context, opened.tabId, toolArgs.visible),
+    };
   }
   // 参数校验先于要权限：不能让用户批准一个注定失败的动作
   if (tool === "browser_navigate") {

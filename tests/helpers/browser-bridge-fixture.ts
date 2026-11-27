@@ -114,10 +114,10 @@ export function cancelCall(callId: string): void {
   for (const handler of handlers.cancel) handler(callId);
 }
 
-/** 用过浏览器的一轮结束：宿主推轮末。 */
+/** 用过浏览器的一轮正常做完：宿主推轮末。 */
 export function completeTurn(sessionId: string, turn: number): void {
   expect(handlers.turnEnd.size, "没有订阅轮末").toBeGreaterThan(0);
-  for (const handler of handlers.turnEnd) handler(sessionId, turn);
+  for (const handler of handlers.turnEnd) handler(sessionId, turn, true);
 }
 
 /** 宿主重启或连接断开后重新连上（新一代流的 ready）。 */

@@ -357,10 +357,10 @@ test("读页面不碰标签位置：它走调试通道，与合成表面无关",
 
 // —— 对话容器模型，按 tabId 寻址 ——
 
-test("browser_tabs 原样返回本对话的标签页：id、title、url、handedOver、active", async () => {
+test("browser_tabs 原样返回本对话的标签页：id、title、url、handedOver、shown", async () => {
   const tabs = [
-    { id: "browser:agent1", title: "A", url: "https://a.example/", handedOver: false, active: false },
-    { id: "browser:user1", title: "U", url: "https://u.example/", handedOver: true, active: true },
+    { id: "browser:agent1", title: "A", url: "https://a.example/", handedOver: false, shown: false },
+    { id: "browser:user1", title: "U", url: "https://u.example/", handedOver: true, shown: true },
   ];
   const ctx = context({ listTabs: () => tabs });
   // 整份列表包进不可信边界，每条多一个 browser 字段（内置为 builtin）

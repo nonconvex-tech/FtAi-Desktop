@@ -23,12 +23,12 @@ const LOCALES: AppLocale[] = ["en-US"];
 const SWITCHES = [true, false];
 
 /**
- * 开关开时的工具：内置的全部 + browser_dialog（由 chrome_dialog 改名）与 browser_drag，开关开 19 个、关 18 个。
+ * 开关开时的工具：内置的全部 + browser_dialog（由 chrome_dialog 改名）与 browser_drag，另有显示 / 收起与留下标记，开关开 21 个、关 20 个。
  */
 const ALL_TOOLS = [
   "browser_open", "browser_navigate", "browser_reload", "browser_snapshot", "browser_read", "browser_screenshot",
   "browser_click", "browser_hover", "browser_fill", "browser_type", "browser_select", "browser_upload", "browser_press",
-  "browser_scroll", "browser_wait", "browser_tabs", "browser_close", "browser_dialog", "browser_drag",
+  "browser_scroll", "browser_wait", "browser_tabs", "browser_close", "browser_dialog", "browser_drag", "browser_show", "browser_keep",
 ];
 /**
  * 开关关时少一个 browser_dialog——它只支持 Chrome，开关关时后端不支持，对模型直接藏起来（照 codex）。
@@ -55,7 +55,7 @@ function sentences(value: Spec, locale: AppLocale): string[] {
 const someSentence = (value: Spec, locale: AppLocale, ...patterns: RegExp[]) =>
   sentences(value, locale).some((sentence) => patterns.every((pattern) => pattern.test(sentence)));
 
-describe("只有一个浏览器命名空间，开关开 19 个工具、开关关 18 个（含 browser_drag）", () => {
+describe("只有一个浏览器命名空间，开关开 21 个工具、开关关 20 个（含 browser_drag、browser_show、browser_keep）", () => {
   for (const chromeEnabled of SWITCHES) {
     for (const locale of LOCALES) {
       const label = `开关${chromeEnabled ? "开" : "关"} · ${locale}`;
@@ -171,6 +171,29 @@ describe("提示词规则：选哪个浏览器与出错时怎么办", () => {
   it("英文开关开：browser_upload 不再写只支持内置浏览器", () => {
     expect(tool(spec("en-US", true), "browser_upload").description).not.toMatch(/only on built-in|not supported on Chrome/i);
   });
+});
+
+// 轮末关哪些标签只由 browser_keep 一处讲全（模型可见文本的「归属」规则）：命名空间说明与别的工具要提，只写工具名
+describe("轮末收标签的规则只写在 browser_keep 里", () => {
+  const aboutTurnEnd = (sentence: string) => /\bturns?\b/i.test(sentence) && /\b(clos\w*|stay\w*|keep|kept|persist\w*)\b/i.test(sentence);
+  const only = (value: Spec, keep: boolean): Spec => ({
+    ...value,
+    description: keep ? "" : value.description,
+    tools: value.tools.filter((item) => (item.name === "browser_keep") === keep),
+  });
+  for (const chromeEnabled of SWITCHES) {
+    const label = `英文开关${chromeEnabled ? "开" : "关"}`;
+
+    it(`${label}：browser_keep 以外的说明不讲轮末留不留标签`, () => {
+      expect(sentences(only(spec("en-US", chromeEnabled), false), "en-US").filter(aboutTurnEnd)).toEqual([]);
+    });
+
+    it(`${label}：browser_keep 讲全规则——做完的一轮关用过的标签，显示过的与标记的留下，没用到的与用户的不动`, () => {
+      const keep = only(spec("en-US", chromeEnabled), true);
+      expect(someSentence(keep, "en-US", /turn finishes/i, /used/i, /closes/i, /shown to the user/i, /side panel/i, /keep it/i)).toBe(true);
+      expect(someSentence(keep, "en-US", /did not use/i, /user opened/i, /stay/i)).toBe(true);
+    });
+  }
 });
 
 describe("扩展开关关闭时不提 Chrome 的用法", () => {

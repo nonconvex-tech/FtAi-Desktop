@@ -4,20 +4,20 @@
 /**
  * 宿主经 `serve` 流推给界面的一帧。
  */
-export type BrowserServeFrame = { "type": "ready" } | { "type": "call", callId: string, sessionId: string, turn: number, tool: BrowserToolName, arguments: { [key in string]: JsonValue }, } | { "type": "cancel", callId: string, } | { "type": "turnEnd", sessionId: string, turn: number, };
+export type BrowserServeFrame = { "type": "ready" } | { "type": "call", callId: string, sessionId: string, turn: number, tool: BrowserToolName, arguments: { [key in string]: JsonValue }, } | { "type": "cancel", callId: string, } | { "type": "turnEnd", sessionId: string, turn: number, completed: boolean, };
 
 /**
  * 模型能调的浏览器工具：取值就是 browser.json 声明的工具名（tests/typescript.rs 核对）。`browser_dialog` 只有 Chrome 支持，
  * 扩展构建开关打开时才声明。
  */
-export type BrowserToolName = "browser_open" | "browser_navigate" | "browser_reload" | "browser_snapshot" | "browser_read" | "browser_screenshot" | "browser_click" | "browser_hover" | "browser_fill" | "browser_type" | "browser_select" | "browser_upload" | "browser_press" | "browser_scroll" | "browser_drag" | "browser_wait" | "browser_tabs" | "browser_close" | "browser_dialog";
+export type BrowserToolName = "browser_open" | "browser_navigate" | "browser_reload" | "browser_snapshot" | "browser_read" | "browser_screenshot" | "browser_click" | "browser_hover" | "browser_fill" | "browser_type" | "browser_select" | "browser_upload" | "browser_press" | "browser_scroll" | "browser_drag" | "browser_wait" | "browser_tabs" | "browser_close" | "browser_show" | "browser_keep" | "browser_dialog";
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
 
 /**
  * 界面执行一次调用后经 `complete` 交回的结果。只有结构，没有给模型的话：错误码翻译、提示、不可信边界都由这里加。
  */
-export type BrowserToolOutcome = { "kind": "ok", fields?: { [key in string]: JsonValue } | null, selected?: JsonValue, dialog?: JsonValue, } | { "kind": "page", source: BrowserContentSource, body: string, } | { "kind": "tabs", tabs: Array<JsonValue>, chromeUnavailable?: BrowserChromeUnavailable | null, } | { "kind": "image", dataUrl: string, width?: JsonValue, height?: JsonValue, scale?: JsonValue, shot?: string | null, truncated?: boolean | null, pageWidth?: number | null, pageHeight?: number | null, } | { "kind": "declined", decision: BrowserDeclineDecision, } | { "kind": "reviewDenied", reason: string, } | { "kind": "notClosed", dialog?: JsonValue, } | { "kind": "error" } & BrowserToolError;
+export type BrowserToolOutcome = { "kind": "ok", fields?: { [key in string]: JsonValue } | null, selected?: JsonValue, dialog?: JsonValue, } | { "kind": "page", source: BrowserContentSource, body: string, fields?: { [key in string]: JsonValue } | null, } | { "kind": "tabs", tabs: Array<JsonValue>, chromeUnavailable?: BrowserChromeUnavailable | null, } | { "kind": "image", dataUrl: string, width?: JsonValue, height?: JsonValue, scale?: JsonValue, shot?: string | null, truncated?: boolean | null, pageWidth?: number | null, pageHeight?: number | null, } | { "kind": "declined", decision: BrowserDeclineDecision, } | { "kind": "reviewDenied", reason: string, } | { "kind": "notClosed", dialog?: JsonValue, } | { "kind": "error" } & BrowserToolError;
 
 /**
  * browser_tabs 里 Chrome 用不了的原因。

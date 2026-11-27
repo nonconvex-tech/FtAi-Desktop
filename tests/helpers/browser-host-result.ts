@@ -1,8 +1,9 @@
 /**
  * 宿主把浏览器工具的结构化结果整理成模型拿到的内容（0.12 TS 宿主一半的 result.ts 与 boundary.ts），只给根测试按「模型拿到的
- * 结果」断言用。真正的实现是 Rust 宿主的 apps/rust-host/plugins/browser/src/result.rs；两边都对着同一份
- * apps/rust-host/plugins/browser/tests/results-0.12.jsonl 核对（这里的见 tests/browser-host-result.test.ts），改了整理规则要
- * 一起改。提示词取 Rust 一侧的 browser.json，不另存一份。
+ * 结果」断言用。真正的实现是 Rust 宿主的 apps/rust-host/plugins/browser/src/result.rs；两边都对着同两份样例
+ * apps/rust-host/plugins/browser/tests/results-0.12.jsonl 与 results-since-0.12.jsonl（0.12 之后新增的规则，按规则手写）核对
+ * （这里的见 tests/browser-host-result.test.ts），改了整理规则要一起改，并在后一份里补样例。提示词取 Rust 一侧的 browser.json，
+ * 不另存一份。
  */
 import type { BrowserContentSource, BrowserToolOutcome } from "@/types/host/browser";
 import definitions from "../../apps/rust-host/plugins/browser/src/browser.json";
@@ -183,8 +184,12 @@ export function browserToolResult(outcome: BrowserToolOutcome, nonce: () => stri
     source, nonce: nonce(), body: typeof value === 'string' ? value : JSON.stringify(value),
   })
   switch (outcome.kind) {
-    case 'page':
-      return text(bounded(outcome.source, outcome.body))
+    case 'page': {
+      // fields 是我们自己产生的字段（例如开标签时的 pending），放在边界外另起一段；没有或为空时不加
+      const parts: BrowserResultPart[] = [{ type: 'text', text: bounded(outcome.source, outcome.body) }]
+      if (outcome.fields && Object.keys(outcome.fields).length > 0) parts.push({ type: 'text', text: JSON.stringify(outcome.fields) })
+      return { parts, failed: false }
+    }
     case 'tabs': {
       // 标题与地址来自网页，整份列表包进边界；Chrome 用不了的说明是我们自己的话，放在边界外，
       // 与同码在 Chrome 动作失败时的码和提示一字不差，但不附「停下来问用户」：列标签页本身没有失败

@@ -50,7 +50,7 @@ export function createApplicationFixture(spy: typeof vi.fn) {
     running: createChannel<[string]>(spy, 'running', trace),
     call: createChannel<[BrowserCallFrame]>(spy, 'call', trace),
     cancel: createChannel<[string]>(spy, 'cancel', trace),
-    turnEnd: createChannel<[string, number]>(spy, 'turnEnd', trace),
+    turnEnd: createChannel<[string, number, boolean]>(spy, 'turnEnd', trace),
     reset: createChannel<[]>(spy, 'reset', trace),
     theme: createChannel<[unknown]>(spy, 'theme', trace),
     notificationClick: createChannel<[{ sessionId?: string }]>(spy, 'notificationClick', trace),

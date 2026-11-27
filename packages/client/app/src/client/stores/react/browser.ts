@@ -20,6 +20,7 @@ import { logger } from '@/lib/logger'
 import { createBrowserCreateQueue, BROWSER_CREATE_CONCURRENCY, BROWSER_CREATE_TIMEOUT_MS } from '@/lib/browser/browser-create-queue'
 import type { BrowserToolExecutor } from './browser-tools'
 import type { AgentViewCard, AgentViewSource } from '@/lib/agent-view/agent-view-source'
+import { planTurnEnd, type BrowserTabKeep, type BrowserTabKeepPurpose } from '@/lib/browser/agent/browser-tab-lease'
 
 export interface BrowserServices {
   execution: BrowserToolService
@@ -36,6 +37,13 @@ export interface BrowserTab {
   title: string
   openedBy: 'agent' | 'user'
   turnId?: string
+  /** agent 给这个标签打的「留下」标记（交付或交接，带打标记的那一轮）；没有标记时不带。 */
+  keep?: BrowserTabKeep
+  /**
+   * 这个 agent 标签显示给用户过：模型要求显示过（含等用户切回再显示），或在右栏里显示过（用户展开右栏、在标签条切到它、
+   * 点画中画卡片都算）。显示过的标签轮末不再关（见 planTurnEnd），只增不减，随快照保存。用户的标签轮末本来就不关，不记。
+   */
+  displayed?: true
   webContentsId?: number
   generation: number
   timedOut: boolean
@@ -146,6 +154,8 @@ export function createBrowser(services: BrowserServices, host: {
   t(key: string): string
   /** 无人值守的一轮（本轮由定时任务发起）：这一轮操作的标签不出画中画卡片。不给时都按有人看着。 */
   unattended?(sessionId: string, turnId: string): boolean
+  /** 用户此刻停在这个对话（主列显示着它）：agent 要求显示时马上展开，否则等切回再展开。不给时都按停在这里。 */
+  isCurrent?(sessionId: string): boolean
 }) {
   const lifetime = createLifetime(error => logger.error('[react:browser-runtime] cleanup failed', error))
   const store = createStore<{ ready: boolean; tabs: ReadonlyMap<string, BrowserTab>; active: ReadonlyMap<string, string>; panels: ReadonlySet<string> }>(() => ({ ready: false, tabs: new Map(), active: new Map(), panels: new Set() }))
@@ -165,7 +175,8 @@ export function createBrowser(services: BrowserServices, host: {
   const modalTabs = new Set<string>()
   /**
    * 画中画：被 agent 在有人看着的一轮里操作过的标签。只在内存里，不进标签快照。
-   * `turnId` 是最近一次被操作的那一轮，标签的 turnId 与它不同（这一轮结束、会话接替）就算 done。
+   * `turnId` 是最近一次被操作的那一轮。这一轮结束或宿主重连时记录直接删掉，卡片随之退场（见 finishTurn）；
+   * 只有会话接替（标签的 turnId 被清掉、记录还在）时卡片算 done。
    */
   const viewTabs = new Map<string, { turnId: string; activeAt: number; cursor: { x: number; y: number } | null; pulse: number }>()
   /** 画中画正在为这个标签取流的各路（每次 mount 一路）；有一路就让 webview 按截图的 armed 办法留在视口内。 */
@@ -212,6 +223,19 @@ export function createBrowser(services: BrowserServices, host: {
   let shownSignature = ''
   /** 用户点画中画、要转到被控标签时通知右栏（见 revealTab）。 */
   const revealListeners = new Set<(tabId: string) => void>()
+  /** agent 要求收起某个标签时通知右栏：右栏正显示它就收起（见 presentTab）。 */
+  const hideListeners = new Set<(tabId: string) => void>()
+  /**
+   * agent 要求显示、但用户停在别的对话：按对话记下要显示的标签，用户切回这个对话时展开一次（见 showPending）。
+   * 只在内存，同一个对话以最后一次为准；等待期间要求收起这个标签、或标签关掉，就取消。
+   */
+  const pendingShows = new Map<string, string>()
+  /**
+   * 开出来就要显示给用户、还没显示的 agent 标签（`browser_open` 带 `visible: true`，页面打开成功后才展开右栏）。
+   * 这段时间画中画不给它们卡片；显示、收起、没打开成功（`cancelAwaitShow`、开标签返回空、要显示时调用已作废）、
+   * 标签关掉或宿主重连时移出。只在内存。
+   */
+  const awaitingShow = new Set<string>()
   /** 排着的那一帧刷新（见 scheduleRefresh）。 */
   let refreshFrame: number | undefined
   /** 排着的那一帧几何同步（见 scheduleSyncGeometry）。 */
@@ -238,6 +262,14 @@ export function createBrowser(services: BrowserServices, host: {
     }
   }
   const owned = (sessionId: string, id: string) => { const tab = store.getState().tabs.get(id); return tab?.sessionId === sessionId ? tab : undefined }
+  /**
+   * 这个标签此刻正显示给用户。与工具层的 isTabShownInWindow 同一判据：落点为 visible，并且与窗口有交集
+   * （进设置页时宿主整块移到窗口外）。画中画的 shownTabs、`browser_tabs` 的 shown、弹出新页跟不跟过去都用它。
+   */
+  function isShown(tab: BrowserTab, placeOf: (tab: BrowserTab) => BrowserEntryPlacement = placement) {
+    const place = placeOf(tab)
+    return place.mode === 'visible' && intersectsViewport(place.rect, { width: window.innerWidth, height: window.innerHeight })
+  }
   function readPlacement(
     tab: BrowserTab,
     viewport: { width: number; height: number },
@@ -306,6 +338,7 @@ export function createBrowser(services: BrowserServices, host: {
 
     // 读阶段：跳过 parked / 不可见宿主，集中读取全部 visible 宿主的 rect 与单次 .app-shell-page-surface 几何/圆角。
     const plan: { id: string; tab: BrowserTab; guest: Guest; place: BrowserEntryPlacement; clipPath: string }[] = []
+    const seen: string[] = []
     let pageSurface: HTMLElement | null | undefined
     let pageRect: DOMRect | undefined
     let pageBorderRadius = ''
@@ -314,6 +347,8 @@ export function createBrowser(services: BrowserServices, host: {
       if (!tab) continue
       const { place, target } = readPlacement(tab, viewport, state, currentSessionId)
       placed.set(id, place)
+      // 正显示给用户的 agent 标签记为显示过，判据同 isShown，不论是谁让它显示的（用户展开右栏、切标签、点画中画，或模型要求）
+      if (tab.openedBy === 'agent' && !tab.displayed && isShown(tab, () => place)) seen.push(id)
       // 记下这个标签在侧栏里显示时的尺寸，停稳了才算（整页截图撑大期间不记，那是临时撑大的尺寸）；不在侧栏里就作废等着的那次。
       if (place.mode === 'visible' && !tab.captureSurface) noteVisibleSize(id, { width: Math.round(place.rect.width), height: Math.round(place.rect.height) })
       else dropPendingVisible(id)
@@ -378,9 +413,17 @@ export function createBrowser(services: BrowserServices, host: {
       }
       guest.lastGeometry = next
     }
+    if (seen.length) markDisplayed(seen)
     refreshView(placed)
   }
   const syncGeometry = syncGeometryNow
+  /** 记下这些 agent 标签显示给用户过（见 BrowserTab.displayed），一次写进 store。 */
+  function markDisplayed(ids: readonly string[]) {
+    if (lifetime.disposed) return
+    const tabs = new Map(store.getState().tabs)
+    for (const id of ids) { const tab = tabs.get(id); if (tab && !tab.displayed) tabs.set(id, { ...tab, displayed: true }) }
+    store.setState({ tabs })
+  }
   /**
    * 面板开合过渡期间宿主逐帧位移或缩放；纯位移不触发 ResizeObserver，
    * 过渡时长内按帧（rAF）连续同步 webview 落点。重复调用只延长截止时间。
@@ -567,20 +610,30 @@ export function createBrowser(services: BrowserServices, host: {
     if (open) panels.add(sessionId); else panels.delete(sessionId)
     store.setState({ panels }); syncGeometry()
   }
-  function openTab(sessionId: string, turnId: string | undefined, url = BROWSER_BLANK_URL, activate = true, snapshot?: Partial<BrowserTab>) {
+  /** `id`：预先生成的编号（agent 开要等着显示的标签时先登记再建）；不给时新生成，从快照恢复时用快照的。 */
+  function openTab(sessionId: string, turnId: string | undefined, url = BROWSER_BLANK_URL, activate = true, snapshot?: Partial<BrowserTab>, id?: string) {
     if ((!host.available(sessionId) && !(turnId === undefined && sessionId.startsWith('feature:'))) || lifetime.disposed || !(turnId ? isAllowedBrowserUrl(url) : isAllowedBrowserTabUrl(url))) return null
     // 初始标题为空：标签条在文档标题出来前按地址回退，空白页的名称由标签条按网址判断。
-    const tab: BrowserTab = { id: snapshot?.id ?? genId('browser:'), sessionId, title: snapshot?.title ?? '', url, openedBy: snapshot?.openedBy ?? (turnId ? 'agent' : 'user'), turnId, generation: 0, timedOut: false,
+    const tab: BrowserTab = { id: id ?? snapshot?.id ?? genId('browser:'), sessionId, title: snapshot?.title ?? '', url, openedBy: snapshot?.openedBy ?? (turnId ? 'agent' : 'user'), turnId, generation: 0, timedOut: false,
       ...(turnId ? {} : { userSiteOrigin: siteOriginOf(url) ?? undefined }) }
     if (snapshot) { tab.userSiteOrigin = snapshot.userSiteOrigin; tab.faviconUrl = snapshot.faviconUrl; tab.fromSnapshot = snapshot.fromSnapshot; tab.openerId = snapshot.openerId }
-    if (store.getState().tabs.has(tab.id)) return null
+    // 「留下」标记与「显示过」只对 agent 开的标签有意义（随快照恢复）；用户的标签轮末本来就不关
+    if (snapshot?.keep && tab.openedBy === 'agent') tab.keep = snapshot.keep
+    if (snapshot?.displayed && tab.openedBy === 'agent') tab.displayed = true
+    const state = store.getState()
+    if (state.tabs.has(tab.id)) return null
     if (turnId) markControlled(tab.id, sessionId, turnId)
-    const active = new Map(store.getState().active)
-    if (activate) active.set(sessionId, tab.id)
-    store.setState({ tabs: new Map(store.getState().tabs).set(tab.id, tab), active })
-    // agent 开的标签（含 agent 标签里弹出的新页）只在侧栏里成为当前标签，不展开侧栏、不抢焦点，
-    // 画面改在画中画里看；用户自己开的标签照旧展开。隐藏了画中画也一样，不恢复旧行为。
-    if (activate && !turnId) showPanel(sessionId, true)
+    // 照 Codex：agent 开的标签（含 agent 控制中的标签里弹出的新页）只加进标签条，不成为当前标签、不展开侧栏、不抢焦点，
+    // 用户正在看的标签不被换掉，画面在画中画里看；要给用户看由模型显式要求（browser_show / browser_open 的 visible）。
+    // 两个例外：对话里还没有当前标签时，第一个算当前标签（用户之后展开右栏看到它，但这里不展开）；
+    // 弹出它的标签正显示给用户时，新页跟过去成为当前标签，免得用户看着的页「点了没反应」。
+    // 用户自己开的标签照旧成为当前标签并展开。隐藏了画中画也一样，不恢复旧行为。
+    const opener = snapshot?.openerId ? state.tabs.get(snapshot.openerId) : undefined
+    const current = activate && (!turnId || !state.active.has(sessionId) || (!!opener && isShown(opener)))
+    const active = new Map(state.active)
+    if (current) active.set(sessionId, tab.id)
+    store.setState({ tabs: new Map(state.tabs).set(tab.id, tab), active })
+    if (current && !turnId) showPanel(sessionId, true)
     createGuest(tab)
     return tab
   }
@@ -589,6 +642,8 @@ export function createBrowser(services: BrowserServices, host: {
     if (!tab) return
     detachDebugger(tab); removeGuest(id); clearTimeout(recovery.get(id)?.timer); recovery.delete(id); modalTabs.delete(id); ui.delete(id)
     viewTabs.delete(id); viewLoads.delete(id); releaseViewMounts(id); lastVisible.delete(id); dropPendingVisible(id)
+    if (pendingShows.get(tab.sessionId) === id) pendingShows.delete(tab.sessionId)
+    awaitingShow.delete(id)
     const tabs = new Map(store.getState().tabs), active = new Map(store.getState().active)
     tabs.delete(id)
     if (active.get(tab.sessionId) === id) { const remaining = [...tabs.values()].filter(value => value.sessionId === tab.sessionId), next = remaining[remaining.length - 1]; if (next) active.set(tab.sessionId, next.id); else active.delete(tab.sessionId) }
@@ -604,29 +659,111 @@ export function createBrowser(services: BrowserServices, host: {
       if (!lifetime.disposed) logger.warn('[react:browser-runtime] chrome turn end failed', { sessionId, turnId, error })
     })
   }
-  function finishTurn(sessionId: string, turnId: string) {
-    for (const tab of store.getState().tabs.values()) if (tab.sessionId === sessionId && tab.turnId === turnId) { detachDebugger(tab); patch(tab.id, { turnId: undefined }) }
+  /** 断开调试连接、清掉「正在操作」：标签留着，下一轮可以接着用。 */
+  function releaseTab(tab: BrowserTab) { detachDebugger(tab); patch(tab.id, { turnId: undefined }) }
+  /**
+   * 一轮结束（不论原因，宿主只在用过浏览器的一轮推轮末；`completed` 是这一轮正常做完）：
+   * - 照 Codex，这个对话在这一轮的画中画卡片立刻退场，不标完成、不显示对勾；下一轮再操作时以进行中重新出现。
+   *   先撤卡片再改标签，紧跟着的那次推送里就没有它们，不会先推出一张完成态。
+   * - 这一轮正常做完时，用过、agent 自己开、没显示给用户、又没标「留下」的标签关掉，其余被用过的只释放；没做完时只释放
+   *   （规则见 planTurnEnd）。正显示在右栏的标签已记为显示过，不会在这里被关。
+   */
+  function finishTurn(sessionId: string, turnId: string, completed: boolean) {
+    const tabs = [...store.getState().tabs.values()].filter(tab => tab.sessionId === sessionId)
+    for (const tab of tabs) if (viewTabs.get(tab.id)?.turnId === turnId) viewTabs.delete(tab.id)
+    const plan = planTurnEnd(tabs.map(tab => ({ tabId: tab.id, openedBy: tab.openedBy, turnId: tab.turnId, keep: tab.keep, displayed: tab.displayed })), turnId, completed)
+    for (const id of plan.release) { const tab = store.getState().tabs.get(id); if (tab) releaseTab(tab) }
+    for (const id of plan.close) closeTab(id)
     endChrome(sessionId, turnId); syncGeometry()
   }
+  /**
+   * 宿主重启或连接断开后重新连上：上一代的调用都已作废，按全部轮次没做完处理，只释放、不关标签——
+   * 分不清那些轮次是不是真的结束了，宁可留下一个临时页，也不误关 agent 还要用的页。画中画卡片同样全部退场。
+   */
   function reset() {
-    for (const tab of store.getState().tabs.values()) if (tab.turnId) { detachDebugger(tab); patch(tab.id, { turnId: undefined }) }
+    viewTabs.clear()
+    // 等着显示的记录属于已作废的调用，留着会让这些标签以后再也不出画中画卡片
+    awaitingShow.clear()
+    for (const tab of store.getState().tabs.values()) if (tab.turnId) releaseTab(tab)
     for (const [id, turn] of [...usedChrome]) endChrome(id, turn)
     // 已发到主进程的捕获仍需合成表面；等待它自己的 finally/null 归还，reset 不伪装成底层已经取消。
     syncGeometry()
+  }
+  /**
+   * agent 要求把标签显示给用户或收起（照 Codex）。调用方已确认标签属于这个对话。
+   * - 显示：用户停在这个对话时马上展开右栏并切到它（与用户点画中画转到标签同一条路）；停在别的对话时记下来，
+   *   pending 为 true，切回时展开一次。
+   * - 收起：取消这个标签的等待；右栏正显示它就收起（面板 store 判断「正显示」），否则什么都不变。
+   */
+  function presentTab(id: string, visible: boolean): { pending: boolean } {
+    const tab = store.getState().tabs.get(id)
+    if (!tab || lifetime.disposed) return { pending: false }
+    const { sessionId } = tab
+    if (visible) {
+      if (!(host.isCurrent?.(sessionId) ?? true)) { pendingShows.set(sessionId, id); return { pending: true } }
+      pendingShows.delete(sessionId)
+      revealTab(id)
+      return { pending: false }
+    }
+    if (pendingShows.get(sessionId) === id) pendingShows.delete(sessionId)
+    const state = store.getState()
+    // 浏览器自己的面板标记也撤掉，与右栏的开合保持一致（不由面板 store 托管落点时，它就是右栏开没开）
+    if (state.active.get(sessionId) === id && state.panels.has(sessionId)) showPanel(sessionId, false)
+    for (const listener of [...hideListeners]) listener(id)
+    return { pending: false }
+  }
+  /** 用户切到了这个对话：等着显示的标签展开一次，之后不再展开。 */
+  function showPending(sessionId: string | null) {
+    if (!sessionId || lifetime.disposed) return
+    const id = pendingShows.get(sessionId)
+    if (id === undefined) return
+    pendingShows.delete(sessionId)
+    if (store.getState().tabs.get(id)?.sessionId === sessionId) revealTab(id)
   }
   function contexts(frame: BrowserCallFrame, signal: AbortSignal) {
     const { sessionId } = frame, turnId = chatTurnId(sessionId, frame.turn)
     const active = () => !lifetime.disposed && !signal.aborted && host.available(sessionId) && frame.turn > (ended.get(sessionId) ?? -1)
     const builtin: BrowserToolContext = {
-      listTabs: () => [...store.getState().tabs.values()].filter(tab => tab.sessionId === sessionId).map(tab => ({ id: tab.id, title: tab.title, url: tab.url, handedOver: tab.openedBy !== 'agent', active: placement(tab).mode === 'visible' })),
+      listTabs: () => [...store.getState().tabs.values()].filter(tab => tab.sessionId === sessionId).map(tab => ({ id: tab.id, title: tab.title, url: tab.url, handedOver: tab.openedBy !== 'agent', shown: isShown(tab) })),
       resolveTab: async id => {
         if (!owned(sessionId, id)) return { status: 'not_found' }
         if (!active()) return { status: 'unavailable' }
         markControlled(id, sessionId, turnId); patch(id, { turnId }); const target = await waitForGuest(sessionId, id)
         return active() && target ? { status: 'ok', target } : { status: 'unavailable' }
       },
-      openTab: async () => { if (!active()) return null; const tab = openTab(sessionId, turnId); const target = tab ? await waitForGuest(sessionId, tab.id) : null; return active() ? target : null },
+      openTab: async (options?: { awaitShow?: boolean }) => {
+        if (!active()) return null
+        // 等着显示的标签先登记再建：编号预先生成，免得建好的那一刻先推出一张卡片、紧接着又撤掉
+        const id = options?.awaitShow ? genId('browser:') : undefined
+        if (id) awaitingShow.add(id)
+        const tab = openTab(sessionId, turnId, BROWSER_BLANK_URL, true, undefined, id)
+        const target = tab ? await waitForGuest(sessionId, tab.id) : null
+        if (active() && target) return target
+        // 没开成（网页没挂上、调用已作废）：调用方拿到空就不会再显示它，等待到此为止，标签还在时卡片照常出现
+        if (id && awaitingShow.delete(id)) pushCards()
+        return null
+      },
+      cancelAwaitShow: id => { if (owned(sessionId, id) && awaitingShow.delete(id)) pushCards() },
       closeTab: id => { const tab = owned(sessionId, id); if (!tab) return 'not_found'; if (tab.openedBy !== 'agent') return 'not_closable'; if (!active()) return 'not_found'; closeTab(id); return 'closed' },
+      // 显示与收起都算这一轮用过这个标签（轮末据此决定关不关），但不碰页面：不挂调试、不出画中画卡片。
+      // 要求显示的 agent 标签马上记为显示过，不等几何同步认出（见 syncGeometryNow）：用户停在别的对话、要等切回才展开时
+      // 也算，免得切回之前这一轮就结束、标签先被关掉。
+      showTab: (id, visible) => {
+        const tab = owned(sessionId, id)
+        if (!tab) return null
+        // 不论这次能不能显示，等待都到此为止：调用已作废时也要撤掉，否则这个标签以后再也不出画中画卡片
+        const waited = awaitingShow.delete(id)
+        if (!active()) { if (waited) pushCards(); return null }
+        patch(id, { turnId, ...(visible && tab.openedBy === 'agent' ? { displayed: true as const } : {}) })
+        return presentTab(id, visible)
+      },
+      keepTab: (id, purpose: BrowserTabKeepPurpose) => {
+        const tab = owned(sessionId, id)
+        if (!tab || !active()) return false
+        // 标记只管这一轮、以最后一次为准：直接覆盖，带上这一轮，交接靠它区分「这一轮标的」与「上一轮标的」
+        if (tab.openedBy === 'agent') patch(id, { keep: { purpose, turnId } })
+        return true
+      },
       noteAgentAction: id => { if (owned(sessionId, id)) { touchControlled(id); patch(id, { lastAgentActionAtMs: Date.now(), userNavigationPending: false }) } },
       userSiteOrigin: id => owned(sessionId, id)?.userSiteOrigin ?? null,
       requestPermission: ask => active() ? services.permission(frame.callId, { ...ask, browser: 'builtin' }) : Promise.resolve({ result: 'declined', decision: 'cancel' }),
@@ -713,7 +850,7 @@ export function createBrowser(services: BrowserServices, host: {
     try { const hostname = new URL(tab.url).hostname; if (hostname) return hostname } catch {}
     return tab.title || tab.url
   }
-  /** 卡片是否已是完成态：被操作的那一轮结束了（或标签已不归任何一轮、会话被接替）。 */
+  /** 卡片是否已是完成态：标签已不归记录里的那一轮（会话被接替）。轮末与重连时记录直接删掉，卡片退场而不是完成。 */
   function viewDone(id: string) {
     const tab = store.getState().tabs.get(id), record = viewTabs.get(id)
     return !tab || !record || tab.turnId === undefined || tab.turnId !== record.turnId
@@ -723,7 +860,8 @@ export function createBrowser(services: BrowserServices, host: {
     const cards: AgentViewCard[] = []
     for (const tab of store.getState().tabs.values()) {
       const record = viewTabs.get(tab.id)
-      if (tab.sessionId !== sessionId || !record) continue
+      // 等着显示的标签（开出来就要展开右栏）显示之前不给卡片：右栏一展开卡片就会被压掉，先给出只会闪一下
+      if (tab.sessionId !== sessionId || !record || awaitingShow.has(tab.id)) continue
       const { width, height } = placeOf(tab).rect
       const done = viewDone(tab.id), id = tab.id
       cards.push({
@@ -746,10 +884,7 @@ export function createBrowser(services: BrowserServices, host: {
   }
   function shownTabs(placeOf: (tab: BrowserTab) => BrowserEntryPlacement = placement): ReadonlySet<string> {
     const shown = new Set<string>(), tabs = store.getState().tabs
-    if (!tabs.size) return shown
-    const viewport = { width: window.innerWidth, height: window.innerHeight }
-    // 与工具层的 isTabShownInWindow 同一判据：落点为 visible，并且与窗口有交集（进设置页时宿主整块移到窗口外）。
-    for (const tab of tabs.values()) { const place = placeOf(tab); if (place.mode === 'visible' && intersectsViewport(place.rect, viewport)) shown.add(tab.id) }
+    for (const tab of tabs.values()) if (isShown(tab, placeOf)) shown.add(tab.id)
     return shown
   }
   /** 有标签显示着的对话的全部标签（见 `suppressedTabs` 的接口说明）。显示着的标签自己也在里面。 */
@@ -1031,6 +1166,8 @@ export function createBrowser(services: BrowserServices, host: {
       if (active.has(oldId)) { active.set(newId, active.get(oldId)!); active.delete(oldId) }
       if (panels.delete(oldId)) panels.add(newId)
       if (cancelled.has(oldId)) cancelled.add(newId)
+      const pending = pendingShows.get(oldId)
+      if (pending !== undefined) { pendingShows.delete(oldId); pendingShows.set(newId, pending) }
       store.setState({ tabs, active, panels }); wake(); syncGeometry()
     },
     closeAgentTabs(sessionId: string) {
@@ -1044,8 +1181,11 @@ export function createBrowser(services: BrowserServices, host: {
       void services.chrome.resumeControl?.({ conversationId: sessionId }).catch(error => logger.warn('[react:browser-runtime] chrome resume failed', { sessionId, error }))
     },
     select: selectTab,
-    /** 用户点画中画要转到某个标签时通知（右栏据此展开），返回取消订阅。 */
+    /** 用户点画中画要转到某个标签时通知（右栏据此展开），返回取消订阅。agent 要求显示时也走这里。 */
     onRevealRequest(listener: (tabId: string) => void) { revealListeners.add(listener); return () => { revealListeners.delete(listener) } },
+    /** agent 要求收起某个标签时通知（右栏正显示它就收起），返回取消订阅。 */
+    onHideRequest(listener: (tabId: string) => void) { hideListeners.add(listener); return () => { hideListeners.delete(listener) } },
+    showPending,
     setLayer(element: HTMLElement) { if (lifetime.disposed || layer === element) return; if (layer) throw new Error('browser_layer_reparent_rejected'); layer = element; refreshReady(); for (const tab of store.getState().tabs.values()) createGuest(tab) },
     setHost(element: HTMLElement | null, visible: boolean) { anchor = element; shown = visible; syncGeometry() },
     async syncLabels() { if (!lifetime.disposed) { await services.guest.setContextMenuLabels(browserContextMenuLabels(host.t)); await services.guest.setDialogLabels(browserDialogLabels(host.t)) } },
@@ -1086,7 +1226,7 @@ export function createBrowser(services: BrowserServices, host: {
       if (lifetime.disposed) return
       attached?.(); attached = undefined; reset(); lifetime.dispose()
       for (const id of [...viewMounts.keys()]) releaseViewMounts(id)
-      viewTabs.clear(); viewWatchers.clear(); viewSignatures.clear(); shownListeners.clear(); lastVisible.clear()
+      viewTabs.clear(); viewWatchers.clear(); viewSignatures.clear(); shownListeners.clear(); lastVisible.clear(); pendingShows.clear(); awaitingShow.clear(); hideListeners.clear()
       for (const pending of pendingVisible.values()) clearTimeout(pending.timer); pendingVisible.clear()
       if (followFrame !== undefined) cancelAnimationFrame(followFrame)
       for (const tab of store.getState().tabs.values()) removeGuest(tab.id)

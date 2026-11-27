@@ -67,6 +67,15 @@ async function setup(options: Parameters<typeof browserRuntimeFixture>[1] = {}) 
   return { ...f, openStream, streams, state, watch, mount, showing, guestBox, size, inViewport, openPage }
 }
 
+/** 用户自己开的标签，这一轮被 agent 读过：轮末只释放、不关，卡片的去留只看画面源。 */
+async function userTabUsed(f: Awaited<ReturnType<typeof setup>>, turn = 1) {
+  const tab = f.runtime.openUserTab('a', 'https://user.test/')!
+  const webContentsId = f.ready([...f.layer.querySelectorAll('webview')].at(-1)!)
+  const backends = await f.context('a', turn)
+  expect(await backends.builtin.resolveTab(tab.id)).toMatchObject({ status: 'ok' })
+  return { tabId: tab.id, webContentsId }
+}
+
 describe('场景：侧栏收着，agent 在本对话里开始操控内置浏览器', () => {
   it('agent 开的标签成为这个对话的当前标签，但侧栏不展开、webview 仍移出视口', async () => {
     const f = await setup(), { target, frame } = await f.open()
@@ -74,12 +83,13 @@ describe('场景：侧栏收着，agent 在本对话里开始操控内置浏览�
     expect(f.state().panels.has('a')).toBe(false)
     expect(f.inViewport(frame)).toBe(false)
   })
-  it('agent 标签里弹出的新页同样不展开侧栏，成为当前标签', async () => {
+  it('agent 标签没显示在右栏时，里面弹出的新页不展开侧栏，也不切过去（照 Codex）', async () => {
     const f = await setup(), { target } = await f.open()
     f.event({ type: 'open-url', guestWebContentsId: target.webContentsId, url: 'https://popup.test/', activate: true })
     const popup = [...f.state().tabs.values()].at(-1)!
     expect(popup).toMatchObject({ url: 'https://popup.test/', openedBy: 'agent', turnId: 'a:1' })
-    expect(f.state().active.get('a')).toBe(popup.id)
+    expect(f.state().active.get('a')).toBe(target.tabId)
+    expect(f.state().active.get('a')).not.toBe(popup.id)
     expect(f.state().panels.has('a')).toBe(false)
   })
   it('只截图、读页面也算操控：操作已有的用户标签就出卡片，侧栏同样不展开', async () => {
@@ -165,19 +175,22 @@ describe('卡片：每个被 agent 在本轮操作过的标签一张', () => {
 })
 
 describe('场景：本轮结束', () => {
-  it('卡片 done 变 true、光标为 null，卡片仍在（退场计时归画中画核心）；下一轮再操作回到 false、id 不变', async () => {
-    const f = await setup(), view = f.watch('a'), { target } = await f.open()
+  it('卡片立刻退场、不标 done（照 Codex），标签还在；下一轮再操作，卡片以同一个 id 回来、是进行中', async () => {
+    const f = await setup(), view = f.watch('a'), target = await userTabUsed(f)
     f.event({ type: 'agent-pointer', guestWebContentsId: target.webContentsId, x: 10, y: 10, phase: 'move' })
-    f.executor.finishTurn('a', 'a:1')
-    expect(view.card(target.tabId)).toMatchObject({ id: target.tabId, done: true, cursor: null })
+    expect(view.card(target.tabId)).toMatchObject({ id: target.tabId, done: false })
+    f.executor.finishTurn('a', 'a:1', true)
+    expect(view.cards()).toEqual([])
+    expect(f.state().tabs.has(target.tabId)).toBe(true)
     const next = await f.context('a', 2)
     await next.builtin.resolveTab(target.tabId)
     expect(view.card(target.tabId)).toMatchObject({ id: target.tabId, done: false })
   })
-  it('reset（宿主重置所有轮次）同样把卡片标成 done', async () => {
+  it('reset（宿主重新连上，按这一轮结束处理）同样让卡片退场，标签不关', async () => {
     const f = await setup(), view = f.watch('a'), { target } = await f.open()
     f.executor.reset()
-    expect(view.card(target.tabId)?.done).toBe(true)
+    expect(view.cards()).toEqual([])
+    expect(f.state().tabs.has(target.tabId)).toBe(true)
   })
   it('agent 关掉自己开的标签：卡片消失', async () => {
     const f = await setup(), view = f.watch('a'), { target, backends } = await f.open()
@@ -206,11 +219,11 @@ describe('场景：虚拟光标画在画面上', () => {
     f.event({ type: 'agent-pointer', guestWebContentsId: target.webContentsId, x: width * 2, y: -1, phase: 'move' })
     expect(view.card(target.tabId)?.cursor).toMatchObject({ x: 1, y: 0 })
   })
-  it('轮末之后晚到的指针不让光标复活', async () => {
-    const f = await setup(), view = f.watch('a'), { target } = await f.open()
-    f.executor.finishTurn('a', 'a:1')
+  it('轮末之后晚到的指针不让卡片回来', async () => {
+    const f = await setup(), view = f.watch('a'), target = await userTabUsed(f)
+    f.executor.finishTurn('a', 'a:1', true)
     f.event({ type: 'agent-pointer', guestWebContentsId: target.webContentsId, x: 5, y: 5, phase: 'click' })
-    expect(view.card(target.tabId)?.cursor).toBeNull()
+    expect(view.cards()).toEqual([])
   })
 })
 
@@ -373,10 +386,11 @@ describe('取流：mount 让被控标签按截图的 armed 办法留在视口内
     expect(pip.querySelector('video')).toBeNull()
     expect(f.streams[0]!.track.stop).toHaveBeenCalled()
   })
-  it('本轮结束后再挂上（完成效果期间切回这个对话）：照样取流，出了第一帧就交出画面，画中画据此换下留着的那一帧', async () => {
-    const f = await setup(), view = f.watch('a'), { target } = await f.openPage(), pip = document.createElement('div')
-    f.executor.finishTurn('a', 'a:1')
-    expect(view.card(target.tabId)?.done, '前提：本轮已结束').toBe(true)
+  it('卡片已是完成态时再挂上（会话被接替后、完成效果期间切回这个对话）：照样取流，出了第一帧就交出画面，画中画据此换下留着的那一帧', async () => {
+    const f = await setup(), view = f.watch('b'), { target } = await f.openPage(), pip = document.createElement('div')
+    // 轮末卡片直接退场、不打对勾（见「场景：本轮结束」），完成态只在会话被接替时出现
+    f.runtime.moveSession('a', 'b')
+    expect(view.card(target.tabId)?.done, '前提：卡片已是完成态').toBe(true)
     f.mount(view.card(target.tabId)!, pip); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(1)
     expect(f.showing(pip), '第一帧之前不交').toBe(false)

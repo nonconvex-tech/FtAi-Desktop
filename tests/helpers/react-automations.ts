@@ -28,9 +28,12 @@ export const delivery = (id: string) =>
     deliveredAt: "2030-01-01T08:00:01.000Z",
     prompt: id,
   }) as ScheduleDeliveryRecord;
-export async function automationFixture(initial = [scheduledTask()]) {
-  const f = applicationFixture(),
-    changed = channel<[]>("schedule", f.trace);
+/**
+ * 「已安排」用的服务替身：定时任务的目录与增删改查都在内存里。别的夹具要接上真实的「已安排」页时也用它，
+ * 把返回的 `service` 放进 `services.automations`，`schedules` 放进 `services.sessionOperations.schedules`。
+ */
+export function automationServices(f: ReturnType<typeof applicationFixture>, initial = [scheduledTask()]) {
+  const changed = channel<[]>("schedule", f.trace);
   let tasks: ScheduleCatalogEntry[] = initial;
   const service: AutomationServices = {
     schedules: {
@@ -82,6 +85,18 @@ export async function automationFixture(initial = [scheduledTask()]) {
       trackScheduleDelete: vi.fn(),
     },
   };
+  return {
+    service,
+    changed,
+    setTasks(value: ScheduleCatalogEntry[]) {
+      tasks = value;
+    },
+  };
+}
+
+export async function automationFixture(initial = [scheduledTask()]) {
+  const f = applicationFixture();
+  const { service, changed, setTasks } = automationServices(f, initial);
   const services = { ...f.services, automations: service };
   services.sessionOperations.schedules = service.schedules;
   const app = createApplication(services);
@@ -110,8 +125,6 @@ export async function automationFixture(initial = [scheduledTask()]) {
     a: app.automations!,
     service,
     changed,
-    setTasks(value: ScheduleCatalogEntry[]) {
-      tasks = value;
-    },
+    setTasks,
   };
 }
