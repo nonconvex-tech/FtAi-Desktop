@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { useStore } from 'zustand'
 import { IconArrowsDiagonalMinimize2, IconCheck, IconEyeOff, IconWorld } from '@tabler/icons-react'
 import { AGENT_CURSOR_STYLE } from '@shared/browser/agent/agent-overlay-style'
-import { agentViewRect, agentViewStackShift, clampAgentViewWidth, fittingAgentViewCorner, nearestAgentViewCorner, resolveAgentViewAspect, type AgentViewCorner, type AgentViewRect } from '@/lib/agent-view/agent-view-geometry'
+import { agentViewRect, agentViewSize, agentViewStackShift, clampAgentViewWidth, fittingAgentViewCorner, nearestAgentViewCorner, resolveAgentViewAspect, type AgentViewCorner, type AgentViewRect } from '@/lib/agent-view/agent-view-geometry'
 import { AGENT_VIEW_FLY_MS, agentViewFlyEasing } from '@/lib/agent-view/agent-view-motion'
 import { AGENT_VIEW_CAPSULE_ICONS, type AgentViewCard } from '@/lib/agent-view/agent-view-source'
 import type { AgentViewEntry, AgentViewGesture, ReactAgentView } from '@/stores/react/agent-view'
@@ -62,7 +62,7 @@ export function AgentViewOverlay({ view, area, sessionId, hidden: hiddenByHost =
   // 都算一层，按它的宽高比算：它正在等第一帧，算进去才不会「出了画面就放不下、撤掉又放得下」来回取流。
   const placed = hidden || !state.visible || !geometry || !state.cards.length ? undefined : fittingAgentViewCorner({
     area: geometry.area, corner: state.corner, width: state.width, aspect: state.cards[0]!.card.aspect, avoid: geometry.avoid,
-    behind: state.collapsed ? 0 : state.cards.slice(1).filter(entry => entry.hasPicture).length,
+    behind: state.collapsed ? [] : state.cards.slice(1).filter(entry => entry.hasPicture).map(entry => entry.card.aspect),
   })
   const stranded = placed === null
   useLayoutEffect(() => {
@@ -218,7 +218,7 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
   const [selected, setSelected] = useState<string | null>(null)
   const pointer = useRef<Pointer | null>(null)
   const shownLong = motion?.kind === 'resize' ? motion.long : width
-  const base = agentViewRect({ area: geometry.area, corner, width: shownLong, aspect: front.aspect, avoid: geometry.avoid, behind: Math.max(0, shown.length - 1) })
+  const base = agentViewRect({ area: geometry.area, corner, width: shownLong, aspect: front.aspect, avoid: geometry.avoid, behind: shown.slice(1).map(entry => entry.card.aspect) })
   // 拖动中最前那张卡片始终留在对话区里（贴着边界算，不留停靠时的边距）：拖出去会盖住侧栏和标题栏。
   const rect = motion?.kind === 'drag' ? {
     ...base,
@@ -300,17 +300,21 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
   const controlButton = cn('rounded-full', compact && 'size-5 [&_svg]:size-3')
   // 后面每一张往对话区里面错开的一步（停右上角：往左、往下），交给样式按层数乘。
   const step = agentViewStackShift(corner, 1)
+  // 每张卡片按自己的宽高比、长边与最前那张相同（照 Codex 26.1117 实测）；最前那张就是小窗本身的大小。
+  // 卡片贴着停靠的角对齐（样式按 data-corner），错开交给上面的一步，所以换序时只变位置不变大小。
+  const long = Math.max(rect.width, rect.height)
+  const sizeOf = (entry: AgentViewEntry) => entry === cards[0] ? { width: rect.width, height: rect.height } : agentViewSize(long, entry.card.aspect)
   const nodes = useFlyOnReorder(shown, corner)
 
   // 一张有画面的都没有：整个小窗看不见、读屏读不到、不接指针（样式 `[data-hidden]`），容器留着让最前那张接着取流。
   return <div role="group" aria-label={t('chat.agentView.title')} className={cn('agent-view', motion ? 'is-dragging' : 'is-settling')}
     {...(top ? {} : { 'data-hidden': '', 'aria-hidden': true })}
-    data-gesture={motion?.kind} data-resize-corner={freeCorner(corner)}
+    data-gesture={motion?.kind} data-corner={corner} data-resize-corner={freeCorner(corner)}
     style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height, '--agent-view-stack-x': `${step.x}px`, '--agent-view-stack-y': `${step.y}px` } as CSSProperties}
     onPointerDown={event => { if (!(event.target as Element).closest('[data-agent-view-control]')) start(event, 'press') }}
     onPointerMove={move} onPointerUp={end} onPointerCancel={cancel} onLostPointerCapture={event => { if (pointer.current?.id === event.pointerId) cancel() }}
     onPointerLeave={() => setSelected(null)}>
-    {cards.map((entry, index) => <CardView key={entry.key} view={view} entry={entry} layer={shown.indexOf(entry)} count={shown.length} live={index === 0} width={rect.width} height={rect.height} nodes={nodes}
+    {cards.map((entry, index) => <CardView key={entry.key} view={view} entry={entry} layer={shown.indexOf(entry)} count={shown.length} live={index === 0} size={sizeOf(entry)} nodes={nodes}
       selected={selected === entry.key} onHover={hovered => setSelected(value => hovered ? entry.key : value === entry.key ? null : value)} />)}
     <div className="agent-view-controls" data-agent-view-control {...(menuOpen ? { 'data-open': '' } : {})} {...(compact ? { 'data-compact': '' } : {})}>
       <span className={compact ? 'sr-only' : 'popover-card min-w-0 truncate rounded-full px-2 py-0.5 text-2xs text-popover-foreground'}>{top?.card.label}</span>
@@ -349,7 +353,7 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
  * 指针点击由外层在松手时处理（要和拖动区分开，见 `Pointer`）；这里只接键盘：卡片里铺满的按钮被激活时点击冒泡上来，
  * `detail` 为 0。指针点击的 `detail` 不为 0，不在这里重复处理。
  */
-function CardView({ view, entry, layer, count, live, width, height, nodes, selected, onHover }: { view: ReactAgentView; entry: AgentViewEntry; layer: number; count: number; live: boolean; width: number; height: number; nodes: Map<string, HTMLElement>; selected: boolean; onHover: (hovered: boolean) => void }) {
+function CardView({ view, entry, layer, count, live, size, nodes, selected, onHover }: { view: ReactAgentView; entry: AgentViewEntry; layer: number; count: number; live: boolean; size: { width: number; height: number }; nodes: Map<string, HTMLElement>; selected: boolean; onHover: (hovered: boolean) => void }) {
   const { t } = useCoreMessages()
   const frame = useRef<HTMLDivElement>(null)
   const { card, key } = entry
@@ -361,7 +365,7 @@ function CardView({ view, entry, layer, count, live, width, height, nodes, selec
   return <div ref={node => { if (node) nodes.set(key, node); else nodes.delete(key) }} className="agent-view-card" data-agent-view-card={key}
     {...(layer > 0 ? { 'data-depth': '' } : {})} {...(selected && !hidden ? { 'data-selected': '' } : {})}
     {...(hidden ? { 'data-hidden': '', 'aria-hidden': true } : {})}
-    style={{ zIndex: hidden ? 0 : count - layer, '--agent-view-depth': Math.max(0, layer) } as CSSProperties}
+    style={{ zIndex: hidden ? 0 : count - layer, width: size.width, height: size.height, '--agent-view-depth': Math.max(0, layer) } as CSSProperties}
     onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}
     onClick={event => { if (event.detail !== 0 || hidden) return; if (top) card.focus(); else view.bringToFront(key) }}>
     {/* 画面层：核心在里面放交给画面源的容器，后面的卡片在容器上面盖着核心留下的最后一帧；React 不管它的子节点。 */}
@@ -373,7 +377,7 @@ function CardView({ view, entry, layer, count, live, width, height, nodes, selec
       </span>
       <span className="sr-only">{t('chat.agentView.done')}</span>
     </div>}
-    {live && <Cursor cursor={card.cursor} width={width} height={height} />}
+    {live && <Cursor cursor={card.cursor} width={size.width} height={size.height} />}
     {/* 铺满卡片的按钮给键盘与读屏用：看得见的最上面一张「转到」，后面的「挪到最前」。点击冒泡到卡片处理。 */}
     <button type="button" className="agent-view-screen soft-ring rounded-[inherit] focus-visible:soft-ring-active"
       aria-label={top ? t('chat.agentView.focus', { label: card.label }) : t('chat.agentView.bringToFront', { label: card.label })} />
@@ -425,7 +429,7 @@ function Cursor({ cursor, width, height }: { cursor: AgentViewCard['cursor']; wi
 function Capsule({ view, cards, corner, width, geometry }: { view: ReactAgentView; cards: readonly AgentViewEntry[]; corner: AgentViewCorner; width: number; geometry: Geometry }) {
   const { t } = useCoreMessages()
   // 胶囊贴在只有一张卡片时它的位置上（让开「来源」摘要卡的规则同展开时）：按一张算，停在哪不随叠着几张变。
-  const rect = agentViewRect({ area: geometry.area, corner, width, aspect: cards[0]!.card.aspect, avoid: geometry.avoid, behind: 0 })
+  const rect = agentViewRect({ area: geometry.area, corner, width, aspect: cards[0]!.card.aspect, avoid: geometry.avoid })
   const style: CSSProperties = {
     ...(corner.endsWith('left') ? { left: rect.left } : { right: geometry.area.width - rect.left - rect.width }),
     ...(corner.startsWith('top') ? { top: rect.top } : { bottom: geometry.area.height - rect.top - rect.height }),

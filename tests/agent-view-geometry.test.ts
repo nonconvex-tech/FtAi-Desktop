@@ -342,7 +342,7 @@ describe('缩小后长边低于 160 就算放不下——换角，四个角都�
     const small: AgentViewRect = { left: 0, top: 0, width: 800, height: 600 }
     // 右侧摘要卡从顶边 8 到 520：下面只剩 600 − 8 − 520 − 12 − 8 = 52 高可停。
     const tallSummary: AgentViewRect = { left: 800 - 12 - 272, top: 8, width: 272, height: 520 }
-    const input = { area: small, corner: 'top-right' as AgentViewCorner, width: 272, aspect: 16 / 9, avoid: [tallSummary], behind: 2 }
+    const input = { area: small, corner: 'top-right' as AgentViewCorner, width: 272, aspect: 16 / 9, avoid: [tallSummary], behind: [16 / 9, 16 / 9] }
     expect(agentViewFits(input)).toBe(false)
     expect(fittingAgentViewCorner(input)).toBe('top-left')
     expect(agentViewRect({ ...input, corner: 'top-left' })).toMatchObject({ width: 272, height: 153 })

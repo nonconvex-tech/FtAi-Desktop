@@ -44,8 +44,9 @@ export const AGENT_VIEW_FIT_MIN_LONG_EDGE = 160
 /** 默认停在右上角：每一轮弹出、重启应用都从这里打开。 */
 export const AGENT_VIEW_DEFAULT_CORNER: AgentViewCorner = 'top-right'
 /**
- * 叠放时后面每一张往对话区里面错开的距离（停右上角就往左、往下），后面的卡片与最前那张同样大小，露出左边与下边一块。
+ * 叠放时后面每一张往对话区里面错开的距离（停右上角就往左、往下）：第 n 张贴着停靠的角，比最前那张错开 n 步，露出左边与下边一块。
  * 照 Codex 实测：它的画中画窗口每多一张卡片宽 28、高 22。这对数是从窗口尺寸推的，无依据，手动验收时调。
+ * 每张卡片按自己的宽高比定大小、长边统一，不跟最前那张变形（照 Codex 26.1117 实测），见 `agentViewStackRects`。
  */
 export const AGENT_VIEW_STACK_STEP_X = 28
 export const AGENT_VIEW_STACK_STEP_Y = 22
@@ -107,6 +108,28 @@ export function agentViewStackShift(corner: AgentViewCorner, depth: number): { x
   return { x: (atLeft ? 1 : -1) * depth * AGENT_VIEW_STACK_STEP_X, y: (atTop ? 1 : -1) * depth * AGENT_VIEW_STACK_STEP_Y }
 }
 
+/**
+ * 叠放里每张卡片的落点（照 Codex 26.1117 实测）：长边都取最前那张的长边，另一边按各自的宽高比；
+ * 第 n 张贴着停靠的角对齐（停在右边的角时右沿对齐、停在下边的角时下沿对齐），再往对话区里面错开 n 步。
+ * `aspects` 第一项是最前那张，它的落点原样交回。
+ * 放置时按它算整叠的外框（见 `agentViewRect`）；组件按同一规则用样式摆卡片（`data-corner` 贴角，错开交给 transform，换序的「飞」只动 transform）。
+ */
+export function agentViewStackRects(front: AgentViewRect, corner: AgentViewCorner, aspects: readonly (number | null)[]): AgentViewRect[] {
+  const atLeft = corner === 'top-left' || corner === 'bottom-left', atTop = corner === 'top-left' || corner === 'top-right'
+  const long = Math.max(front.width, front.height)
+  const anchorX = atLeft ? front.left : front.left + front.width, anchorY = atTop ? front.top : front.top + front.height
+  return aspects.map((aspect, depth) => {
+    if (depth === 0) return front
+    const size = agentViewSize(long, aspect), shift = agentViewStackShift(corner, depth)
+    return {
+      left: (atLeft ? anchorX : anchorX - size.width) + shift.x,
+      top: (atTop ? anchorY : anchorY - size.height) + shift.y,
+      width: size.width,
+      height: size.height,
+    }
+  })
+}
+
 export interface AgentViewRectInput {
   /** 对话区的几何，画中画只能停在它里面。 */
   area: AgentViewRect
@@ -117,8 +140,11 @@ export interface AgentViewRectInput {
   aspect: number | null
   /** 不能压住的区域（输入框等）。 */
   avoid?: readonly AgentViewRect[]
-  /** 叠在最前那张后面的卡片数（不给为 0）：它们往里错开，整叠一起要放得下、一起避开输入框与摘要卡。 */
-  behind?: number
+  /**
+   * 叠在最前那张后面的各张卡片的宽高比（按叠放顺序，不给为没有）：它们按自己的比例、往里错开，
+   * 整叠所有卡片的外框一起要放得下、一起避开输入框与摘要卡。
+   */
+  behind?: readonly (number | null)[]
 }
 
 /**
@@ -131,8 +157,8 @@ export interface AgentViewRectInput {
  * 先按宽缩、再按高缩，结果就是两者里更小的那个：缩窄后卡片横向覆盖的范围只会变小，能停的范围不会变矮，所以各算一遍就够。
  * 缩小只是这次显示放不下，调用方传进来的长边不变。停在上方的角贴上沿，停在下方的角贴下沿。
  *
- * 叠着几张时（`behind` 大于 0），整叠是一个盒子：最前那张贴角，后面的往里错开，盒子比卡片宽出、高出错开的总量。
- * 放不放得下、避开谁都按整个盒子算，交回的是最前那张的落点。
+ * 叠着几张时（`behind` 不空），整叠是一个盒子：最前那张贴角，后面的按自己的比例、往里错开（见 `agentViewStackRects`），
+ * 盒子是所有卡片的外框。放不放得下、避开谁都按整个盒子算，放不下时整叠按比例一起缩小，交回的是最前那张的落点。
  */
 export function agentViewRect(input: AgentViewRectInput): AgentViewRect {
   const placed = placeAgentView(input)
@@ -184,12 +210,20 @@ function placeAgentView(input: AgentViewRectInput): AgentViewRect | null {
     const width = Math.floor(Math.max(limit, 1))
     return { width, height: agentViewHeight(width, ratio) }
   }
-  // 叠放错开的总量：整叠比一张卡片宽出 extraX、高出 extraY。
-  const behind = Math.max(0, Math.floor(input.behind ?? 0))
-  const extraX = behind * AGENT_VIEW_STACK_STEP_X, extraY = behind * AGENT_VIEW_STACK_STEP_Y
-  /** 这个宽度的卡片叠成一叠停在这个角时，整叠的左沿与竖直方向能停的上下沿。 */
-  const column = (width: number) => {
-    const boxWidth = width + extraX
+  // 每张卡片的宽、高各占长边的比例：横版宽是长边（1）、高按比例；竖版反过来。第一项是最前那张。
+  const factors = [ratio, ...(input.behind ?? []).map(resolveAgentViewAspect)].map(r => ({ w: Math.min(r, 1), h: Math.min(1 / r, 1) }))
+  const front = factors[0]!
+  const aspects = [input.aspect, ...(input.behind ?? [])]
+  /** 最前那张是这个大小时整叠的外框：按 `agentViewStackRects` 从原点摆好每张，取外框（大小与停哪个角无关）。 */
+  const box = (size: { width: number; height: number }) => {
+    const rects = agentViewStackRects({ left: 0, top: 0, ...size }, 'top-left', aspects)
+    return {
+      width: Math.max(...rects.map(rect => rect.left + rect.width)),
+      height: Math.max(...rects.map(rect => rect.top + rect.height)),
+    }
+  }
+  /** 外框是这个宽度的一叠停在这个角时，外框的左沿与竖直方向能停的上下沿。 */
+  const column = (boxWidth: number) => {
     const left = atLeft ? area.left + AGENT_VIEW_INSET_X : area.left + area.width - AGENT_VIEW_INSET_X - boxWidth
     let top = area.top + AGENT_VIEW_INSET_Y, bottom = area.top + area.height - AGENT_VIEW_INSET_Y
     for (const other of avoid) {
@@ -199,22 +233,35 @@ function placeAgentView(input: AgentViewRectInput): AgentViewRect | null {
     }
     return { left, top, bottom }
   }
+  /**
+   * 整叠放进 room 时最前那张的边最多多长：第 n 张这条边 = 最前那张这条边 × 它的占比 ÷ 最前那张的占比，加上 n 步错开，
+   * 每张都不超过 room。哪张先顶到就按哪张算；同比例时就是最后一张，与原来按张数算一样。没有空间时为 null。
+   */
+  const limitOf = (room: number, step: number, part: (factor: { w: number; h: number }) => number) => {
+    let limit = Infinity
+    for (const [depth, factor] of factors.entries()) {
+      const left = room - depth * step
+      if (left <= 0) return null
+      limit = Math.min(limit, left * part(front) / part(factor))
+    }
+    return limit
+  }
   let size = agentViewSize(clampAgentViewWidth(input.width), ratio)
-  const roomWidth = area.width - 2 * AGENT_VIEW_INSET_X - extraX
-  if (roomWidth <= 0) return null
-  if (size.width > roomWidth) size = shrinkTo(roomWidth)
-  let place = column(size.width)
-  const roomHeight = place.bottom - place.top - extraY
-  if (roomHeight <= 0) return null
-  if (size.height > roomHeight) {
-    size = shrinkTo(roomHeight * ratio)
-    place = column(size.width)
+  const widthLimit = limitOf(area.width - 2 * AGENT_VIEW_INSET_X, AGENT_VIEW_STACK_STEP_X, factor => factor.w)
+  if (widthLimit === null) return null
+  if (size.width > widthLimit) size = shrinkTo(widthLimit)
+  let place = column(box(size).width)
+  const heightLimit = limitOf(place.bottom - place.top, AGENT_VIEW_STACK_STEP_Y, factor => factor.h)
+  if (heightLimit === null) return null
+  if (size.height > heightLimit) {
+    size = shrinkTo(heightLimit * ratio)
+    place = column(box(size).width)
   }
   // 缩到长边（横版是宽、竖版是高）低于下限就是看不清了，按放不下处理，交给换角与「操控中」兜底。
   if (Math.max(size.width, size.height) < AGENT_VIEW_FIT_MIN_LONG_EDGE) return null
   // 最前那张贴角：停在右边的角时它在整叠的右端（后面的往左错开），停在下边的角时它在整叠的下端。
   return {
-    left: atLeft ? place.left : place.left + extraX,
+    left: atLeft ? place.left : place.left + box(size).width - size.width,
     top: atTop ? place.top : place.bottom - size.height,
     width: size.width,
     height: size.height,
