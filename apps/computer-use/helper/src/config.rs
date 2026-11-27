@@ -58,6 +58,18 @@ pub struct Limits {
     pub max_traversal: Duration,
     /// 最后一个客户端断开后，过多久没有新连接就退出。默认 5 分钟（无依据）。
     pub idle_timeout: Duration,
+    /// 画中画：真实屏幕上的光标静止多久之后降透明度。默认 2 秒（照现有浏览器光标）。
+    pub cursor_idle_fade: Duration,
+    /// 画中画：光标显示期间多久看一次目标窗口（层级变没变、最小化、关掉、透明度到点）。
+    /// 默认 50 毫秒（无依据，与 `RESTORE_POLL` 同一量级；「抬到最前时立刻跟上」靠它，验收时按观感调）。
+    /// 每次只查目标这一个窗口与紧贴它前面的那一个，不枚举全部窗口。
+    pub cursor_follow_poll: Duration,
+    /// 画中画：目标窗口最小化、不在当前桌面、光标藏着时多久看一次它回来没有（以及发 `cursor.show` 的进程还在不在）。
+    /// 默认 500 毫秒（无依据）：藏着时没有要跟的位置与层级，只等窗口回来，回来后光标最多晚半秒出现。
+    pub cursor_hidden_poll: Duration,
+    /// 画中画取流：开流后窗口一直在屏上这么久还没有第一帧，就回一行错误、结束这一路。
+    /// 默认 5 秒（**无依据**，实机开流约 120 毫秒出第一帧）。
+    pub view_first_frame: Duration,
 }
 
 impl Default for Limits {
@@ -80,6 +92,10 @@ impl Default for Limits {
             max_nodes: 3_000,
             max_traversal: Duration::from_secs(3),
             idle_timeout: Duration::from_secs(5 * 60),
+            cursor_idle_fade: crate::system::CURSOR_IDLE_FADE,
+            cursor_follow_poll: Duration::from_millis(50),
+            cursor_hidden_poll: Duration::from_millis(500),
+            view_first_frame: Duration::from_secs(5),
         }
     }
 }

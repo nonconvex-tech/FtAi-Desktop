@@ -7,6 +7,14 @@
  * Rust 一侧的 `json!` 字段一致。
  */
 import type { RemoteResult, RemoteStream } from '@ftai/plugin-sdk/remote'
+import type {
+  ComputerUseCursorSetting,
+  ComputerUseFocusWindowParams,
+  ComputerUseFrameItem,
+  ComputerUseFramesParams,
+  ComputerUseViewCard,
+  ComputerUseViewsParams,
+} from './host-types.ts'
 
 /** 三项系统权限的种类；值与宿主协议的 camelCase 入参一致。 */
 export type PermissionKind = 'accessibility' | 'screenRecording' | 'inputMonitoring'
@@ -60,4 +68,20 @@ export interface ComputerUseHostRemote {
    * `revoke_failed`。失败时授权仍然有效。
    */
   revokeSessionGrant(params: { sessionId: string; bundleId: string }): Promise<RemoteResult<null>>
+  /**
+   * 画中画：这个会话的卡片（每个被本轮操作过的窗口一张）。先推当前的整组，之后有增减或字段变化时整组推。
+   * 参数与元素的类型由 Rust 一侧生成（`host-types.ts`）。
+   */
+  views(params: ComputerUseViewsParams, signal?: AbortSignal): RemoteStream<ComputerUseViewCard[]>
+  /**
+   * 画中画：一个窗口的画面。第一条是解码配置，之后每条一帧（H.264，base64）；中止 `signal` 就停止取流。
+   * 窗口关掉时流正常结束；取流失败以错误码 `view_unavailable` 结束；不是这个会话卡片里的窗口以 `unknown_window` 拒绝。
+   */
+  frames(params: ComputerUseFramesParams, signal?: AbortSignal): RemoteStream<ComputerUseFrameItem>
+  /** 画中画：用户点画面，把那个应用连同窗口切到前台。不是这个会话卡片里的窗口以 `unknown_window` 失败。 */
+  focusWindow(params: ComputerUseFocusWindowParams): Promise<RemoteResult<null>>
+  /** 「在屏幕上显示操控光标」开关（存在宿主一侧，默认开）。 */
+  cursorSetting(): Promise<RemoteResult<ComputerUseCursorSetting>>
+  /** 改开关，返回写入后的值；关掉时已显示的光标立刻隐藏。写不进去以 `setting_not_saved` 失败。 */
+  setCursorSetting(params: ComputerUseCursorSetting): Promise<RemoteResult<ComputerUseCursorSetting>>
 }

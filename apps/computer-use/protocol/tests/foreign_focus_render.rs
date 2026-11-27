@@ -48,6 +48,7 @@ fn report(focus_stolen: FocusStolen) -> ActionReport {
         waited_ms: None,
         menu_closed: false,
         focus_stolen: Some(focus_stolen),
+        landing: None,
     }
 }
 

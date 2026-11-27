@@ -12,12 +12,14 @@ use cu_helper::config::Limits;
 use cu_helper::focus_guard::{FrontApp, SwitchSignals};
 use cu_helper::service::{Peer, Service};
 use cu_helper::system::{
-    AxError, AxNode, CapturedImage, InputKind, InstalledApp, KeyModifier, KeyName, NodeInfo,
-    RawClick, RawWheel, RunningApp, System, SystemError, TextRange, WindowAtPoint, classify_hit,
-    input_target, pointer_owner,
+    AxError, AxNode, CaptureEvent, CapturedImage, CursorOverlay, InputKind, InstalledApp,
+    KeyModifier, KeyName, NodeInfo, RawClick, RawWheel, RunningApp, System, SystemError, TextRange,
+    ViewCapture, WindowAtPoint, WindowWatch, classify_hit, input_target, pointer_owner,
+    stream_size, without_cursor_window,
 };
 use cu_protocol::{
-    PeerCheck, PermissionKind, PermissionsRequestResult, PermissionsStatus, Point, Rect, WindowInfo,
+    PeerCheck, PermissionKind, PermissionsRequestResult, PermissionsStatus, Point, Rect, ViewFrame,
+    ViewStreamConfig, WindowInfo,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -1672,6 +1674,300 @@ pub struct FakeSystem {
     pub top_at_delivery: Arc<Mutex<Vec<Option<u32>>>>,
     /// 程序坞图标在屏幕上的范围：对程序坞做 AX 命中测试时，落在里面的点算「点在图标上」。
     pub dock_icons: Vec<Rect>,
+
+    // ---------- 画中画：按窗口取流、真实屏幕上的光标 ----------
+    /// 取流与光标的共享状态。服务拿走假系统之后，测试经 `view_handles()` 克隆出来的句柄改窗口状态、看记录。
+    pub view: FakeView,
+}
+
+/// 假系统里窗口此刻的状态（取流与光标盯窗口时看它）。默认 `Normal`。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FakeWindowState {
+    Normal,
+    /// 最小化：取流不出新帧，光标隐藏。
+    Minimized,
+    /// 不在当前桌面：同最小化。
+    OffScreen,
+    /// 窗口关了：取流结束，光标隐藏，`window_state` 回 `None`。
+    Closed,
+}
+
+/// 一次 `start_view_capture` 的记录。
+#[derive(Debug, Clone, PartialEq)]
+pub struct FakeCaptureStart {
+    pub window_id: u32,
+    pub max_edge: u32,
+    pub fps: u32,
+    /// 平台按 `stream_size` 算出来的像素尺寸（2 倍屏）。
+    pub width: u32,
+    pub height: u32,
+}
+
+/// 取流与光标在假系统里的状态，全部是共享句柄。
+#[derive(Clone, Default)]
+pub struct FakeView {
+    /// 窗口号 → 状态覆盖；没有的窗口按 `Normal`。
+    pub window_states: Arc<Mutex<HashMap<u32, FakeWindowState>>>,
+    /// 屏幕上窗口从前往后的窗口号（含光标窗口）。空的时候按各应用窗口的顺序现算。
+    pub order: Arc<Mutex<Vec<u32>>>,
+    /// 光标此刻的样子；没显示为 `None`。
+    pub overlay: Arc<Mutex<Option<CursorOverlay>>>,
+    /// 光标的每次显示与隐藏，按顺序：`show:(x,y):above:11:a1.0` 加 `:pulse`，或 `hide`。
+    pub overlay_log: Arc<Mutex<Vec<String>>>,
+    /// 开始过的取流，按顺序。
+    pub captures: Arc<Mutex<Vec<FakeCaptureStart>>>,
+    /// 停掉（丢弃）过几路取流。
+    pub captures_stopped: Arc<AtomicUsize>,
+    /// 出过几帧（所有路合计）。
+    pub frames_sent: Arc<AtomicUsize>,
+    /// 每路出这么多帧之后取流失败（`CaptureEvent::Failed`）；`None` 一直出帧。
+    pub fail_after: Arc<Mutex<Option<usize>>>,
+    /// 取流开着、窗口也在屏上，系统就是不交帧（实机遇到过 `replayd` 卡住）。
+    /// 打开后每次 `next` 都回 `Idle`。
+    pub stall: Arc<AtomicBool>,
+    /// 取流开始失败：回这个错误（如编码器起不来）。
+    pub start_error: Arc<Mutex<Option<SystemError>>>,
+    /// 窗口号 → 用户拖过之后的尺寸（点）。取流与 `window_state` 以它为准；没有的窗口用原来的 frame。
+    pub sizes: Arc<Mutex<HashMap<u32, (f64, f64)>>>,
+    /// 收到过的图标请求：(包名, 边长)。
+    pub icon_requests: Arc<Mutex<Vec<(String, u32)>>>,
+    /// 开始过的盯窗口（`view.watch`），按顺序：(进程号, 窗口号)。
+    pub watches: Arc<Mutex<Vec<(i32, u32)>>>,
+    /// 停掉（丢弃）过几路盯窗口。
+    pub watches_stopped: Arc<AtomicUsize>,
+    /// 已经退出的进程（`process_alive` 对它们回假），用来模拟发 `cursor.show` 的 FtAi 崩溃、被强退。
+    pub exited: Arc<Mutex<Vec<i32>>>,
+    /// 按窗口号查过几次窗口状态（`window_state`）：光标跟随每一轮查一次，看它查得多勤。
+    pub state_queries: Arc<AtomicUsize>,
+}
+
+/// 假系统里光标窗口的窗口号。
+pub const CURSOR_WINDOW: u32 = 9100;
+/// 假系统里小程序自己的进程号（光标窗口的属主）。
+pub const HELPER_PID: i32 = 7700;
+/// 假系统里光标窗口的边长（点），以落点为中心。
+pub const CURSOR_SIZE: f64 = 24.0;
+
+impl FakeView {
+    /// 改窗口状态：最小化、移到别的桌面、关掉、回来。
+    pub fn set_window_state(&self, window_id: u32, state: FakeWindowState) {
+        self.window_states.lock().unwrap().insert(window_id, state);
+    }
+
+    pub fn window_state_of(&self, window_id: u32) -> FakeWindowState {
+        self.window_states
+            .lock()
+            .unwrap()
+            .get(&window_id)
+            .copied()
+            .unwrap_or(FakeWindowState::Normal)
+    }
+
+    /// 用户把窗口拖成 `width`×`height` 点。
+    pub fn resize(&self, window_id: u32, width: f64, height: f64) {
+        self.sizes
+            .lock()
+            .unwrap()
+            .insert(window_id, (width, height));
+    }
+
+    fn size_of(&self, window_id: u32, frame: Rect) -> (f64, f64) {
+        self.sizes
+            .lock()
+            .unwrap()
+            .get(&window_id)
+            .copied()
+            .unwrap_or((frame.width, frame.height))
+    }
+
+    /// 把窗口抬到最前（光标窗口留在原处，于是不再紧贴它）。
+    pub fn raise_to_front(&self, window_id: u32) {
+        let mut order = self.order.lock().unwrap();
+        order.retain(|id| *id != window_id);
+        order.insert(0, window_id);
+    }
+
+    /// 屏幕上窗口从前往后（含光标窗口）。
+    pub fn order_now(&self) -> Vec<u32> {
+        self.order.lock().unwrap().clone()
+    }
+
+    pub fn overlay_now(&self) -> Option<CursorOverlay> {
+        *self.overlay.lock().unwrap()
+    }
+
+    pub fn overlay_log(&self) -> Vec<String> {
+        self.overlay_log.lock().unwrap().clone()
+    }
+
+    pub fn captures(&self) -> Vec<FakeCaptureStart> {
+        self.captures.lock().unwrap().clone()
+    }
+
+    pub fn stopped(&self) -> usize {
+        self.captures_stopped.load(Ordering::SeqCst)
+    }
+
+    pub fn watches(&self) -> Vec<(i32, u32)> {
+        self.watches.lock().unwrap().clone()
+    }
+
+    pub fn watches_stopped(&self) -> usize {
+        self.watches_stopped.load(Ordering::SeqCst)
+    }
+
+    /// 进程 `pid` 退出了（崩溃、被强退）。
+    pub fn exit_process(&self, pid: i32) {
+        self.exited.lock().unwrap().push(pid);
+    }
+
+    pub fn state_queries(&self) -> usize {
+        self.state_queries.load(Ordering::SeqCst)
+    }
+
+    /// 光标此刻占住的屏幕范围（以落点为中心的小方块）。
+    fn overlay_rect(&self) -> Option<(CursorOverlay, Rect)> {
+        let overlay = self.overlay_now()?;
+        let half = CURSOR_SIZE / 2.0;
+        Some((
+            overlay,
+            rect(
+                overlay.at.x - half,
+                overlay.at.y - half,
+                CURSOR_SIZE,
+                CURSOR_SIZE,
+            ),
+        ))
+    }
+}
+
+/// 光标显示与隐藏在 `overlay_log` 里的写法。
+pub fn overlay_label(overlay: &CursorOverlay) -> String {
+    format!(
+        "show:{}:above:{}:a{:.1}{}",
+        point_label(overlay.at),
+        overlay.above,
+        overlay.opacity,
+        if overlay.pulse { ":pulse" } else { "" }
+    )
+}
+
+/// 假的取流：每次 `next` 出一帧（第一帧是关键帧），窗口最小化、不在当前桌面时回 `Idle`，
+/// 窗口关了回 `Closed`，窗口被拖了大小回新的解码配置（按共用规则 `stream_size` 算，之后的帧接着出）。
+/// 丢弃时记一笔「停了」。
+pub struct FakeCapture {
+    window_id: u32,
+    config: ViewStreamConfig,
+    view: FakeView,
+    sent: usize,
+    /// 开始取流时的窗口尺寸（点），与 `FakeView::sizes` 比较看拖没拖过。
+    size: (f64, f64),
+    max_edge: u32,
+}
+
+impl ViewCapture for FakeCapture {
+    fn config(&self) -> ViewStreamConfig {
+        self.config.clone()
+    }
+
+    fn next(&mut self, timeout: Duration) -> CaptureEvent {
+        match self.view.window_state_of(self.window_id) {
+            FakeWindowState::Closed => return CaptureEvent::Closed,
+            FakeWindowState::Minimized | FakeWindowState::OffScreen => {
+                std::thread::sleep(timeout.min(Duration::from_millis(5)));
+                return CaptureEvent::Idle;
+            }
+            FakeWindowState::Normal => {}
+        }
+        if self.view.stall.load(Ordering::SeqCst) {
+            std::thread::sleep(timeout.min(Duration::from_millis(5)));
+            return CaptureEvent::Idle;
+        }
+        if let Some(size) = self
+            .view
+            .sizes
+            .lock()
+            .unwrap()
+            .get(&self.window_id)
+            .copied()
+            && size != self.size
+        {
+            self.size = size;
+            let (width, height) = stream_size(size.0 * 2.0, size.1 * 2.0, self.max_edge);
+            self.config = ViewStreamConfig {
+                width,
+                height,
+                ..self.config.clone()
+            };
+            return CaptureEvent::Config(self.config.clone());
+        }
+        if let Some(limit) = *self.view.fail_after.lock().unwrap()
+            && self.sent >= limit
+        {
+            return CaptureEvent::Failed(SystemError::Other("encoder failed".to_string()));
+        }
+        // 不让测试里的循环空转：一帧 2 毫秒。
+        std::thread::sleep(Duration::from_millis(2));
+        let n = self.sent;
+        self.sent += 1;
+        self.view.frames_sent.fetch_add(1, Ordering::SeqCst);
+        CaptureEvent::Frame(ViewFrame {
+            data: fake_frame_data(self.window_id, n),
+            key: n == 0,
+            ts: n as u64 * 33_333,
+        })
+    }
+
+    fn on_screen(&self) -> bool {
+        self.view.window_state_of(self.window_id) == FakeWindowState::Normal
+    }
+}
+
+impl Drop for FakeCapture {
+    fn drop(&mut self) {
+        self.view.captures_stopped.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// 假的盯窗口：窗口在假系统里被标成关掉（或开始时就没有这个窗口）就回真；否则小睡一下回假。
+/// 丢弃时记一笔「停了」。
+pub struct FakeWatch {
+    window_id: u32,
+    view: FakeView,
+    /// 开始盯时假系统里就没有这个窗口。
+    gone: bool,
+}
+
+impl WindowWatch for FakeWatch {
+    fn wait_closed(&mut self, timeout: Duration) -> bool {
+        if self.gone || self.view.window_state_of(self.window_id) == FakeWindowState::Closed {
+            return true;
+        }
+        // 不让服务层的循环空转：最多睡 5 毫秒就回来看客户端断没断。
+        std::thread::sleep(timeout.min(Duration::from_millis(5)));
+        false
+    }
+}
+
+impl Drop for FakeWatch {
+    fn drop(&mut self) {
+        self.view.watches_stopped.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// 假取流第 `n` 帧的数据（已是 base64 字符集里的字符，内容能看出是哪个窗口的第几帧）。
+pub fn fake_frame_data(window_id: u32, n: usize) -> String {
+    format!("ZnJhbWU{window_id}x{n}")
+}
+
+/// 假取流的编解码器字符串。
+pub const FAKE_CODEC: &str = "avc1.640028";
+
+/// 假系统给的图标字节：PNG 文件头加包名与边长，看得出是谁的、多大。
+pub fn fake_icon_png(bundle_id: &str, size: u32) -> Vec<u8> {
+    let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
+    bytes.extend_from_slice(format!("{bundle_id}@{size}").as_bytes());
+    bytes
 }
 
 /// 层级滞后期间压在落点上的「用户的窗口」的窗口号。
@@ -1783,7 +2079,27 @@ impl FakeSystem {
             activation_times: Arc::new(Mutex::new(Vec::new())),
             top_at_delivery: Arc::new(Mutex::new(Vec::new())),
             dock_icons: Vec::new(),
+            view: FakeView::default(),
         }
+    }
+
+    /// 取流与光标的共享句柄：服务拿走假系统之前克隆出来。
+    pub fn view_handles(&self) -> FakeView {
+        self.view.clone()
+    }
+
+    /// 屏幕上窗口从前往后：显式给过就用给的，没给过按各应用窗口的顺序（在运行、窗口已出现的）。
+    fn seeded_order(&self) -> std::sync::MutexGuard<'_, Vec<u32>> {
+        let mut order = self.view.order.lock().unwrap();
+        if order.is_empty() {
+            for app in &self.apps {
+                if self.current_pid(app).is_none() || !self.windows_ready(app) {
+                    continue;
+                }
+                order.extend(app.windows.iter().map(|window| window.info.window_id));
+            }
+        }
+        order
     }
 
     /// 系统里有程序坞：它常驻一个铺满整块屏幕、第 20 层的窗口（不接鼠标）。
@@ -2029,6 +2345,7 @@ impl FakeSystem {
             dock_icons: self.dock_icons.clone(),
             interactions: self.app_interactions.clone(),
             idle: self.idle.clone(),
+            overlay: self.view.overlay.clone(),
         }
     }
 
@@ -2953,33 +3270,189 @@ impl System for FakeSystem {
     /// - 其余在前台应用的窗口里找包含这一点的：最近 raise 过的优先，其次主窗口。
     ///   前台应用没有窗口（备忘录夹具）就是 `None`。
     fn topmost_window_at(&self, point: Point) -> Option<u32> {
-        if let Some(window_id) = *self.covering_window.lock().unwrap() {
-            return Some(window_id);
+        let top = self.topmost_ignoring_cursor(point);
+        // 光标紧贴在最上层的目标窗口前面、并且盖住这一点时，它才是这一点上真正最上层的窗口；
+        // 平台层经 `without_cursor_window` 去掉它（见 system.rs），假系统照做。
+        if let (Some((overlay, frame)), Some(top_id)) = (self.view.overlay_rect(), top)
+            && rect_contains(&frame, point)
+            && overlay.above == top_id
+        {
+            let raw = vec![
+                WindowAtPoint {
+                    window_id: CURSOR_WINDOW,
+                    pid: HELPER_PID,
+                    layer: 0,
+                },
+                WindowAtPoint {
+                    window_id: top_id,
+                    pid: -1,
+                    layer: 0,
+                },
+            ];
+            return without_cursor_window(raw, self.cursor_window())
+                .first()
+                .map(|window| window.window_id);
         }
-        let log = self.activation_times.lock().unwrap().clone();
-        if let Some(&(pid, at)) = log.last() {
-            let now = Instant::now();
-            let has_windows = self
-                .app_by_pid(pid)
-                .is_some_and(|app| !app.windows.is_empty());
-            if has_windows && now < at + self.layer_up_lag {
-                return Some(USER_TOP_WINDOW);
-            }
-            if !has_windows && now < at + self.layer_down_lag {
-                let lingering = log
-                    .iter()
-                    .rev()
-                    .nth(1)
-                    .and_then(|&(previous, _)| self.app_by_pid(previous))
-                    .and_then(|app| self.top_window_of(app, None));
-                if lingering.is_some() {
-                    return lingering;
-                }
-            }
+        top
+    }
+
+    // ---------- 画中画 ----------
+
+    fn start_view_capture(
+        &self,
+        window_id: u32,
+        max_edge: u32,
+        fps: u32,
+    ) -> Result<Box<dyn ViewCapture>, SystemError> {
+        if self.capture_permission_missing {
+            return Err(SystemError::PermissionMissing(
+                PermissionKind::ScreenRecording,
+            ));
         }
-        let front = self.frontmost.lock().unwrap().clone()?;
-        let app = self.apps.iter().find(|app| app.bundle_id == front)?;
-        self.top_window_of(app, Some(point))
+        self.require(PermissionKind::ScreenRecording)?;
+        if let Some(error) = self.view.start_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        let window = self
+            .window_by_id(window_id)
+            .ok_or(SystemError::WindowUnavailable)?;
+        if self.view.window_state_of(window_id) == FakeWindowState::Closed {
+            return Err(SystemError::WindowUnavailable);
+        }
+        // 2 倍屏：像素是点的两倍，再按共用规则算取流尺寸。
+        let size = self.view.size_of(window_id, window.info.frame);
+        let (width, height) = stream_size(size.0 * 2.0, size.1 * 2.0, max_edge);
+        self.view.captures.lock().unwrap().push(FakeCaptureStart {
+            window_id,
+            max_edge,
+            fps,
+            width,
+            height,
+        });
+        Ok(Box::new(FakeCapture {
+            window_id,
+            config: ViewStreamConfig {
+                codec: FAKE_CODEC.to_string(),
+                width,
+                height,
+                // 与真实小程序一致：固定出 Annex B（关键帧前带 SPS/PPS），配置里不给 avcC。
+                description: None,
+            },
+            view: self.view.clone(),
+            sent: 0,
+            size,
+            max_edge,
+        }))
+    }
+
+    fn watch_window(&self, pid: i32, window_id: u32) -> Box<dyn WindowWatch> {
+        self.view.watches.lock().unwrap().push((pid, window_id));
+        Box::new(FakeWatch {
+            window_id,
+            view: self.view.clone(),
+            gone: self.window_by_id(window_id).is_none(),
+        })
+    }
+
+    fn show_cursor_overlay(&self, overlay: CursorOverlay) -> Result<(), SystemError> {
+        self.view
+            .overlay_log
+            .lock()
+            .unwrap()
+            .push(overlay_label(&overlay));
+        *self.view.overlay.lock().unwrap() = Some(overlay);
+        // 照平台的做法放层级：光标窗口挪到 `above` 的正前面。
+        let mut order = self.seeded_order();
+        order.retain(|id| *id != CURSOR_WINDOW);
+        let at = order
+            .iter()
+            .position(|id| *id == overlay.above)
+            .unwrap_or(0);
+        order.insert(at, CURSOR_WINDOW);
+        Ok(())
+    }
+
+    fn hide_cursor_overlay(&self) {
+        if self.view.overlay.lock().unwrap().take().is_some() {
+            self.view
+                .overlay_log
+                .lock()
+                .unwrap()
+                .push("hide".to_string());
+        }
+        self.view
+            .order
+            .lock()
+            .unwrap()
+            .retain(|id| *id != CURSOR_WINDOW);
+    }
+
+    fn cursor_window(&self) -> Option<u32> {
+        self.view.overlay_now().map(|_| CURSOR_WINDOW)
+    }
+
+    fn window_state(&self, window_id: u32) -> Option<WindowInfo> {
+        self.view.state_queries.fetch_add(1, Ordering::SeqCst);
+        let window = self.window_by_id(window_id)?;
+        let mut info = window.info.clone();
+        let (width, height) = self.view.size_of(window_id, info.frame);
+        info.frame.width = width;
+        info.frame.height = height;
+        match self.view.window_state_of(window_id) {
+            FakeWindowState::Closed => return None,
+            FakeWindowState::Minimized => info.minimized = true,
+            FakeWindowState::OffScreen => info.on_screen = false,
+            FakeWindowState::Normal => {}
+        }
+        Some(info)
+    }
+
+    /// 按屏幕上的次序（`FakeView::order`，含光标窗口）取紧贴在它前面的那个；关掉、最小化、不在当前桌面的窗口
+    /// 不在屏上，不算。
+    fn window_above(&self, window_id: u32) -> Option<u32> {
+        let on_screen: Vec<u32> = self
+            .seeded_order()
+            .iter()
+            .copied()
+            .filter(|id| self.view.window_state_of(*id) == FakeWindowState::Normal)
+            .collect();
+        let at = on_screen.iter().position(|id| *id == window_id)?;
+        at.checked_sub(1).map(|above| on_screen[above])
+    }
+
+    fn window_app(&self, window_id: u32) -> Option<RunningApp> {
+        if self.view.window_state_of(window_id) == FakeWindowState::Closed {
+            return None;
+        }
+        self.apps.iter().find_map(|app| {
+            let pid = self.current_pid(app)?;
+            app.windows
+                .iter()
+                .any(|window| window.info.window_id == window_id)
+                .then(|| RunningApp {
+                    bundle_id: app.bundle_id.clone(),
+                    name: app.name.clone(),
+                    pid,
+                })
+        })
+    }
+
+    fn process_alive(&self, pid: i32) -> bool {
+        !self.view.exited.lock().unwrap().contains(&pid)
+    }
+
+    fn app_icon_png(&self, bundle_id: &str, size: u32) -> Result<Vec<u8>, SystemError> {
+        self.view
+            .icon_requests
+            .lock()
+            .unwrap()
+            .push((bundle_id.to_string(), size));
+        let app = self
+            .apps
+            .iter()
+            .find(|app| app.bundle_id.eq_ignore_ascii_case(bundle_id))
+            .ok_or(SystemError::AppNotFound)?;
+        Ok(fake_icon_png(&app.bundle_id, size))
     }
 
     /// 含住这一点的窗口，从前往后：层号大的在前（同一层保持应用、窗口的原有顺序）。
@@ -3012,6 +3485,26 @@ impl System for FakeSystem {
             }
         }
         found.sort_by_key(|window| std::cmp::Reverse(window.layer));
+        // 光标显示着、并且盖住这一点时，它作为小程序自己的窗口紧贴在目标窗口前面（同层）。
+        // 平台层取这类事实时一律经 `without_cursor_window` 去掉它（见 system.rs），假系统照做。
+        if let Some((overlay, frame)) = self.view.overlay_rect()
+            && rect_contains(&frame, point)
+        {
+            let at = found
+                .iter()
+                .position(|window| window.window_id == overlay.above)
+                .unwrap_or(0);
+            let layer = found.get(at).map_or(0, |window| window.layer);
+            found.insert(
+                at,
+                WindowAtPoint {
+                    window_id: CURSOR_WINDOW,
+                    pid: HELPER_PID,
+                    layer,
+                },
+            );
+            return without_cursor_window(found, self.cursor_window());
+        }
         found
     }
 
@@ -3076,6 +3569,39 @@ impl System for FakeSystem {
             .lock()
             .unwrap()
             .is_some_and(|at| at >= since)
+    }
+}
+
+impl FakeSystem {
+    /// 不看光标窗口时这一点最上层的窗口（原来的判法）。
+    fn topmost_ignoring_cursor(&self, point: Point) -> Option<u32> {
+        if let Some(window_id) = *self.covering_window.lock().unwrap() {
+            return Some(window_id);
+        }
+        let log = self.activation_times.lock().unwrap().clone();
+        if let Some(&(pid, at)) = log.last() {
+            let now = Instant::now();
+            let has_windows = self
+                .app_by_pid(pid)
+                .is_some_and(|app| !app.windows.is_empty());
+            if has_windows && now < at + self.layer_up_lag {
+                return Some(USER_TOP_WINDOW);
+            }
+            if !has_windows && now < at + self.layer_down_lag {
+                let lingering = log
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .and_then(|&(previous, _)| self.app_by_pid(previous))
+                    .and_then(|app| self.top_window_of(app, None));
+                if lingering.is_some() {
+                    return lingering;
+                }
+            }
+        }
+        let front = self.frontmost.lock().unwrap().clone()?;
+        let app = self.apps.iter().find(|app| app.bundle_id == front)?;
+        self.top_window_of(app, Some(point))
     }
 }
 
@@ -3169,6 +3695,14 @@ pub fn test_limits() -> Limits {
         max_nodes: 3_000,
         max_traversal: Duration::from_secs(3),
         idle_timeout: Duration::from_secs(1),
+        // 光标静止降透明度与默认一致（2 秒）；要等它到点的用例自己缩短（见 `cursor_overlay.rs`）。
+        cursor_idle_fade: Duration::from_secs(2),
+        // 光标盯目标窗口缩到 10 毫秒：用例里等「立刻跟上」不用等满实机的间隔。
+        cursor_follow_poll: Duration::from_millis(10),
+        // 光标藏着时同样缩短：等「窗口回来后光标再出现」不用等满实机的半秒。
+        cursor_hidden_poll: Duration::from_millis(20),
+        // 等第一帧的时限与默认一致（5 秒）；要等它到点的用例自己缩短（见 `view_stream.rs`）。
+        view_first_frame: Duration::from_secs(5),
     }
 }
 
@@ -3273,6 +3807,8 @@ pub struct UserHands {
     dock_icons: Vec<Rect>,
     interactions: Arc<Mutex<HashMap<i32, Instant>>>,
     idle: Arc<Mutex<f64>>,
+    /// 真实屏幕上的光标：显示着、并且盖住输入位置时，它紧贴在目标窗口前面。
+    overlay: Arc<Mutex<Option<CursorOverlay>>>,
 }
 
 impl UserHands {
@@ -3293,12 +3829,39 @@ impl UserHands {
                 .find(|(own, _)| own.eq_ignore_ascii_case(&bundle_id))
                 .map(|(_, pid)| *pid)
         });
-        let under: Vec<WindowAtPoint> = self
+        let mut under: Vec<WindowAtPoint> = self
             .windows
             .iter()
             .filter(|(frame, _)| rect_contains(frame, at))
             .map(|(_, window)| *window)
             .collect();
+        // 光标窗口盖住输入位置时，平台层取到的事实里有它（紧贴目标窗口前面），经共用规则去掉（system.rs）。
+        let overlay = *self.overlay.lock().unwrap();
+        if let Some(overlay) = overlay {
+            let half = CURSOR_SIZE / 2.0;
+            let frame = rect(
+                overlay.at.x - half,
+                overlay.at.y - half,
+                CURSOR_SIZE,
+                CURSOR_SIZE,
+            );
+            if rect_contains(&frame, at) {
+                let index = under
+                    .iter()
+                    .position(|window| window.window_id == overlay.above)
+                    .unwrap_or(0);
+                let layer = under.get(index).map_or(0, |window| window.layer);
+                under.insert(
+                    index,
+                    WindowAtPoint {
+                        window_id: CURSOR_WINDOW,
+                        pid: HELPER_PID,
+                        layer,
+                    },
+                );
+                under = without_cursor_window(under, Some(CURSOR_WINDOW));
+            }
+        }
         let on_dock_icon = self.dock_icons.iter().any(|icon| rect_contains(icon, at));
         let pointer = pointer_owner(&under, on_dock_icon);
         if let Some(pid) = input_target(kind, front_pid, pointer, on_menu_bar) {

@@ -26,6 +26,8 @@ tracing.workspace = true
 # 小程序协议：方法名、参数、错误码两侧共用这一份，契约测试锁住与小程序的一致
 cu-protocol = { path = "../../../computer-use/protocol" }
 uuid = { version = "1", features = ["v4"] }
+# 界面一半用的边界类型（画中画的卡片、帧推送、光标开关）由 ts-rs 生成（tests/typescript.rs）
+ts-rs.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # 停旧小程序：按 socket 对端取进程号（getsockopt LOCAL_PEERPID）、发信号

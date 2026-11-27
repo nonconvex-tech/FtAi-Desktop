@@ -13,9 +13,13 @@
 //!
 //! 线程模型：`run` 所在的线程只管接受连接与判断退出；每个连接一个线程，按行读、按行回。
 //! 多个连接的请求在 `Service` 里排队（全局串行），同一连接的回复天然按请求顺序。
+//!
+//! 例外是画中画的 `view.stream`（一次请求、多次回复）与 `view.watch`（盯窗口）：每一行都先看
+//! 是不是这两个，是就分别交给 `Service::stream_view` / `Service::watch_window`，不经串行锁、不进 `handle_line`。
+//! 它们独占这条连接（是第几行都一样）：之后只推帧或等窗口关掉，结束（窗口关掉、取流失败、客户端断开）就关掉连接。
 
 use crate::peer::{self, PeerRejection};
-use crate::service::{Peer, Service};
+use crate::service::{Peer, Service, ViewSink};
 use crate::system::System;
 use cu_protocol::{ErrorCode, ErrorData, MAX_LINE_BYTES, PeerCheck, Response, RpcError};
 use serde_json::Value;
@@ -313,6 +317,21 @@ fn serve_connection<S: System>(
             Ok(line) if line.trim().is_empty() => continue,
             Ok(line) => {
                 guard.used = true;
+                if let Some((method, id, params)) = exclusive_request(line) {
+                    // 读端的文件描述符：取流、盯窗口期间不再读请求，只拿它看客户端断没断开。
+                    let fd = reader.get_ref().as_raw_fd();
+                    let mut sink = ConnectionSink {
+                        writer: &mut writer,
+                        fd,
+                    };
+                    if method == cu_protocol::Method::ViewWatch {
+                        service.watch_window(id, params, peer, &mut sink);
+                    } else {
+                        service.stream_view(id, params, peer, &mut sink);
+                    }
+                    let _ = writer.shutdown(std::net::Shutdown::Both);
+                    return;
+                }
                 service.handle_line(line, peer)
             }
             Err(_) => {
@@ -334,6 +353,65 @@ fn serve_connection<S: System>(
             let _ = writer.shutdown(std::net::Shutdown::Both);
             return;
         }
+    }
+}
+
+/// 这一行是不是要独占连接的请求（`view.stream` 或 `view.watch`）：是的话交回方法、`id` 与参数。
+///
+/// 只认带 `id` 的请求：通知没人收回复。解析失败、方法名不对的照常交给 `handle_line`，由它按协议回错误。
+fn exclusive_request(line: &str) -> Option<(cu_protocol::Method, Value, Option<Value>)> {
+    let mut request: Value = serde_json::from_str(line).ok()?;
+    let method = request
+        .get("method")
+        .and_then(Value::as_str)
+        .and_then(cu_protocol::Method::parse)
+        .filter(|method| {
+            matches!(
+                method,
+                cu_protocol::Method::ViewStream | cu_protocol::Method::ViewWatch
+            )
+        })?;
+    let object = request.as_object_mut()?;
+    let id = object.remove("id").filter(|id| !id.is_null())?;
+    Some((method, id, object.remove("params")))
+}
+
+/// `view.stream` / `view.watch` 接在连接上的输出端。
+struct ConnectionSink<'a> {
+    writer: &'a mut UnixStream,
+    /// 读端的文件描述符（与 `writer` 是同一个 socket）。
+    fd: libc::c_int,
+}
+
+impl ViewSink for ConnectionSink<'_> {
+    fn send(&mut self, line: &str) -> bool {
+        write_line(self.writer, line).is_ok()
+    }
+
+    /// 窥一个字节、不等：读到 0 是对端关了连接；暂时没有数据（`EAGAIN`）说明连接还在。对端多发了内容也算
+    /// 还连着（这条连接之后不再读请求）。其他错误按断开处理。
+    fn closed(&self) -> bool {
+        let mut byte = 0u8;
+        // SAFETY: fd 在这条连接的生命周期内有效；缓冲区是本地的一个字节，MSG_PEEK 不消费数据。
+        let read = unsafe {
+            libc::recv(
+                self.fd,
+                (&mut byte as *mut u8).cast(),
+                1,
+                libc::MSG_PEEK | libc::MSG_DONTWAIT,
+            )
+        };
+        if read > 0 {
+            return false;
+        }
+        if read == 0 {
+            return true;
+        }
+        let error = io::Error::last_os_error();
+        !matches!(
+            error.kind(),
+            io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+        )
     }
 }
 

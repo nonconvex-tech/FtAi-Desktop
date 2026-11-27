@@ -10,7 +10,10 @@
 //! - `result`：给模型的结果——AX 文本进不可信边界、截图只给路径与尺寸、失败给整理过的 JSON；
 //! - `helper`：与小程序（`apps/computer-use`）的连接与 JSON-RPC 调用；
 //! - `relocate`：安装包里的小程序拉起前先搬到包外（屏幕录制才记在小程序自己名下）；
-//! - `tools`：15 个工具的名字与分类。
+//! - `tools`：15 个工具的名字与分类；
+//! - `views`：画中画的卡片、帧推送与切到前台的边界类型和卡片状态机；
+//! - `cursor_setting`：画中画「在屏幕上显示操控光标」开关的存取；
+//! - `view_runtime`：画中画在插件里的接线：动作之后更新卡片、驱动真实屏幕上的光标、五个远程方法。
 //!
 //! 一次调用的顺序：解析参数 → 占用（除列应用与列窗口外）→ 连小程序执行 → 整理结果。
 //! 授权在宿主核心执行工具之前由 `tools/pre-execute` 瀑布判定（[`ComputerUse::authorize`]）：
@@ -22,6 +25,7 @@
 //! 提示词段与工具说明都只写英文一份（项目规范）：回复语言由 Agent 核心的 `PERSONA` 决定。
 
 pub mod catalog;
+pub mod cursor_setting;
 pub mod gate;
 pub mod grants;
 pub mod helper;
@@ -31,6 +35,8 @@ pub mod relocate;
 pub mod result;
 pub mod session_grants;
 pub mod tools;
+mod view_runtime;
+pub mod views;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -74,6 +80,7 @@ use crate::permissions::{Action, GrantScope, PermissionOutcome, read_only_outcom
 use crate::relocate::{Launcher, SystemBundles};
 use crate::result::{ModelResult, Part, ax_text, content_nonce, failure, failure_text};
 use crate::session_grants::{allows, is_grant_record, session_grants};
+use crate::view_runtime::{AfterCall, Observed, ViewJob, Views, frames_stream, views_stream};
 
 /// 给界面的 remote 命名空间：`ftaiComputerUse.listAppPermissions` 等。
 pub const NAMESPACE: &str = "ftaiComputerUse";
@@ -244,6 +251,9 @@ pub fn plugin() -> PluginSpec {
             .get(REMOTE)
             .ok_or_else(|| anyhow::anyhow!("remote is not provided"))?;
 
+        // 画中画的光标开关与「总是允许的应用」名单放在同一个目录（`cursor_setting`）。
+        let (views, view_jobs) =
+            Views::new(cursor_setting::settings_path(&config.app_permissions_path));
         let store = Arc::new(AppPermissionStore::new(config.app_permissions_path));
         let occupancy = Occupancy::new();
 
@@ -291,6 +301,28 @@ pub fn plugin() -> PluginSpec {
             pending: Mutex::new(HashMap::new()),
             denials: Mutex::new(HashMap::new()),
             grant_changes: broadcast::channel(GRANT_CHANGES_CAPACITY).0,
+            views,
+        });
+        // 画中画的后台任务：按先后处理动作之后、本轮结束等事（见 `view_runtime`），随插件作用域中止。
+        ctx.spawn(view_runtime::run_view_jobs(
+            Arc::downgrade(&service),
+            view_jobs,
+        ));
+        // 插件停用（关掉功能、热替换）时屏幕上不留下光标。作用域撤销是同步的，这里只起一个任务去发 `cursor.hide`。
+        //
+        // 持有强引用：作用域按注册的逆序撤销，这段登记得早、执行得晚，轮到它时后面登记的远程方法、监听已经把各自的
+        // 强引用放掉了，弱引用这时升级不上来，`cursor.hide` 就不会发（验收：停用期间光标一直挂在屏幕上）。这里的强引用
+        // 只让插件对象多活到这段执行完，发完 `cursor.hide` 随任务一起释放；插件对象不持有作用域，不成环。
+        //
+        // 只在插件记得光标显示着时才发：没显示时发 `cursor.hide` 会为了它去拉起小程序。
+        let hiding = service.clone();
+        ctx.effect(move || {
+            if hiding.views.cursor_shown()
+                && let Ok(runtime) = tokio::runtime::Handle::try_current()
+            {
+                // 不用 `ctx.spawn`：作用域正在撤销，挂在它上面的任务会被立刻中止。
+                runtime.spawn(async move { hiding.hide_real_cursor().await });
+            }
         });
 
         // 授权判定放在执行之前：`needs_approval` 保持 false，这里按 `gate` 的结论收紧为
@@ -525,6 +557,55 @@ pub fn plugin() -> PluginSpec {
         remote.stream(&ctx, "ftaiComputerUse.busy", move |_params: Value| {
             busy_stream(occupancy.clone())
         })?;
+        // 画中画：卡片推送、帧推送、点画面切前台、「在屏幕上显示操控光标」开关的读写。都不对远程控制的控制端
+        // 放开（不调 `open_to_controllers`，`controller-methods.txt` 不变）。
+        let watching = Arc::downgrade(&service);
+        remote.stream(
+            &ctx,
+            "ftaiComputerUse.views",
+            move |params: views::ViewsParams| views_stream(watching.clone(), params.session_id),
+        )?;
+        let streaming = Arc::downgrade(&service);
+        remote.stream(
+            &ctx,
+            "ftaiComputerUse.frames",
+            move |params: views::FramesParams| frames_stream(streaming.clone(), params),
+        )?;
+        let shared = service.clone();
+        remote.call(
+            &ctx,
+            "ftaiComputerUse.focusWindow",
+            move |params: views::FocusWindowParams| {
+                let service = shared.clone();
+                async move {
+                    service
+                        .focus_view_window(&params.session_id, params.window_id)
+                        .await
+                }
+            },
+        )?;
+        let shared = service.clone();
+        remote.call(
+            &ctx,
+            "ftaiComputerUse.cursorSetting",
+            move |_params: Value| {
+                let service = shared.clone();
+                async move {
+                    Ok::<_, RemoteError>(cursor_setting::CursorSetting {
+                        show_cursor: service.views.setting.show_cursor(),
+                    })
+                }
+            },
+        )?;
+        let shared = service.clone();
+        remote.call(
+            &ctx,
+            "ftaiComputerUse.setCursorSetting",
+            move |params: cursor_setting::CursorSetting| {
+                let service = shared.clone();
+                async move { service.set_cursor_setting(params.show_cursor) }
+            },
+        )?;
 
         // 一轮结束（正常结束、用户中止、出错都算）：释放这一轮的占用，清掉这一轮及更早还在等答复的审批（卡片随这一轮
         // 一起消失）；新一轮已经登记的不动，上一轮的通知可能迟到。
@@ -540,6 +621,11 @@ pub fn plugin() -> PluginSpec {
             {
                 service.occupancy.release_turn(&notice.session_id, turn);
                 service.forget_turn(&notice.session_id, turn);
+                // 画中画：卡片标成完成、隐藏真实屏幕上的光标（排在本轮最后一个动作之后处理）。
+                service.views.enqueue(ViewJob::TurnEnded {
+                    session_id: notice.session_id.clone(),
+                    turn,
+                });
             }
             async {}
         });
@@ -712,6 +798,8 @@ struct ComputerUse {
     /// 名单的地方发出（[`HostGrants::grant_always`]、[`ComputerUse::revoke_app_permission`]）。`watchSessionGrants`
     /// 的流各自订阅。
     grant_changes: broadcast::Sender<GrantChange>,
+    /// 画中画：卡片、真实屏幕上的光标与给界面的推送（`view_runtime`）。
+    views: Views,
 }
 
 /// 只属于某个会话某一轮的条目（待答复的审批、备好的拒绝结果）。
@@ -836,8 +924,31 @@ impl ComputerUse {
             None
         };
 
-        self.run(name, exec, lease.clone(), facts.unattended())
-            .await
+        let result = self
+            .run(name, exec, lease.clone(), facts.unattended())
+            .await;
+        // 画中画：要取占用、落在窗口上的调用（被占用挡回的到不了这里）结束之后，交给后台任务更新卡片与光标。
+        // 落点只来自小程序的回报，不进模型的结果。
+        if lease.is_some() {
+            let observed = self.views.take_observed(&exec.call_id);
+            let window_id = observed.window_id.or_else(|| {
+                arguments
+                    .get("window_id")
+                    .and_then(Value::as_u64)
+                    .and_then(|id| u32::try_from(id).ok())
+            });
+            self.views.enqueue(ViewJob::AfterCall(AfterCall {
+                session_id: exec.agent.id.clone(),
+                turn: facts.turn,
+                bundle_id,
+                window_id,
+                landing: observed.landing,
+                click: name == "computer_click",
+                succeeded: !result.failed,
+                at_ms: ftai_session::now_millis(),
+            }));
+        }
+        result
     }
 
     /// 这个会话此刻用的模型，路由上明确说不收图。
@@ -974,6 +1085,14 @@ impl ComputerUse {
             Ok(value) => match serde_json::from_value::<AppStateResult>(value) {
                 Ok(state) => {
                     self.remember_name(&state.app.bundle_id, &state.app.name);
+                    // 画中画：不给窗口号时由小程序挑窗口，卡片按实际读的那个窗口出。
+                    self.views.observe(
+                        &exec.call_id,
+                        Observed {
+                            window_id: Some(state.window_id),
+                            landing: None,
+                        },
+                    );
                     // 截图因窗口不可用失败时，`render_state` 要知道窗口是否最小化，好提示先恢复。
                     // 读完再按实际读的窗口查：不给窗口号时事先不知道小程序挑的是哪个窗口；
                     // 其余情况用不上这个结论，也就不多问小程序一次。
@@ -1144,6 +1263,7 @@ impl ComputerUse {
         {
             Ok(value) => match serde_json::from_value::<HoverResult>(value) {
                 Ok(result) => {
+                    self.observe_landing(exec, result.report.landing);
                     let mut body = render_action(&result.report);
                     if let Some(screenshot) = &result.screenshot {
                         // 与 render_state 保持同一套截图输出格式：带 px/pt 单位并对路径加引号转义
@@ -1209,11 +1329,25 @@ impl ComputerUse {
         };
         match self.call_helper(method, params, lease.as_ref()).await {
             Ok(value) => match serde_json::from_value::<ActionReport>(value) {
-                Ok(report) => model_text("action", render_action(&report)),
+                Ok(report) => {
+                    self.observe_landing(exec, report.landing);
+                    model_text("action", render_action(&report))
+                }
                 Err(error) => malformed_reply(&error),
             },
             Err(error) => call_failure(&exec.name, error),
         }
+    }
+
+    /// 画中画：记下这次动作回报里的落点（窗口内坐标），给卡片与真实光标用。`render_action` 不输出它。
+    fn observe_landing(&self, exec: &ToolExecution, landing: Option<cu_protocol::Point>) {
+        self.views.observe(
+            &exec.call_id,
+            Observed {
+                window_id: None,
+                landing: landing.map(|point| (point.x, point.y)),
+            },
+        );
     }
 
     /// 窗口是否最小化；查不到时当作没有最小化（只影响截图失败时的那句提示）。

@@ -69,10 +69,39 @@ pub enum Method {
     AppHover,
     /// `app.paste`：把一段文字粘贴进目标窗口（写系统剪贴板 → 发 Cmd+V → 恢复原剪贴板）。
     AppPaste,
+    /// `view.stream`（画中画）：按窗口取流，一条连接一直推帧（协议里第一个「一次请求、多次回复」的方法，
+    /// 行的格式见 `ViewStreamLine`）。取流只读，不受让路、占用与审批影响。`view.stream` 独占这条连接，取流结束
+    /// （窗口关掉、取流失败、客户端断开）后关掉连接：哪怕它是一条用过的连接上的第 N 行，之后这条连接也只推帧，
+    /// 不再处理别的请求，所以要另开一条连接发。参数 `ViewStreamParams`（`max_edge` 为 0 回 -32602，超过
+    /// `VIEW_STREAM_MAX_EDGE` 按它取）；窗口属于拒绝清单里的应用回 `blocked_app`、属于 FtAi 自己回 `self_app`（与
+    /// `app.state` 同一道固定拒绝，按窗口的属主判，认不出属主按窗口不存在），缺屏幕录制权限回 `permission_missing`，
+    /// 窗口不存在回 `window_unavailable`，都是一行错误之后关连接。
+    ViewStream,
+    /// `cursor.show`（画中画）：显示或挪动真实屏幕上的光标，参数 `CursorShowParams`，结果是空对象。
+    /// 窗口不存在回 `window_unavailable`；窗口此刻最小化或不在当前桌面时照样成功，窗口回来后再显示。
+    /// 只画在屏幕上、不碰应用，不过让路。
+    CursorShow,
+    /// `cursor.hide`（画中画）：隐藏真实屏幕上的光标，不再盯着目标窗口。无参数，结果是空对象，可重复调用。
+    CursorHide,
+    /// `app.focus`（画中画）：把应用连同窗口切到前台，参数 `AppFocusParams`，结果是空对象。只给用户点画中画时
+    /// 用，不开放给模型，不过让路。成功时应用在前台、这个窗口是应用的主窗口；应用没到前台、或到了前台但这个窗口
+    /// 没成为主窗口，回 `activation_denied`。应用不在运行回 `app_not_found`，窗口不在了回 `window_unavailable`，
+    /// 拒绝清单里的应用照常回 `blocked_app` / `self_app`。用户自己切的前台：正在盯着的善后都停掉，不会被切回去。
+    AppFocus,
+    /// `app.icon`（画中画）：应用图标，一张小尺寸 PNG（`AppIconParams` → `AppIconResult`）。只给画中画的卡片用，
+    /// 不开放给模型，不过让路。没有这个应用回 `app_not_found`。
+    AppIcon,
+    /// `view.watch`（画中画）：盯一个窗口，窗口关掉时回一行 `{"end": "window_closed"}`
+    /// （格式同 `view.stream` 的结束行 `ViewStreamEnd`），之后关掉连接。参数 `ViewWatchParams`。
+    /// 窗口一直开着就一直不回；开始时窗口已经不在、应用没在运行，立刻回结束行；拒绝清单里的应用照常回
+    /// `blocked_app` / `self_app`（与 `app.windows` 同一道固定拒绝），一行错误之后关连接。插件为画中画里每张卡片的
+    /// 窗口各盯一路，卡片不在最前、没在取流时也能在窗口关掉的当下退场。只读，不经串行锁，不受让路、占用与
+    /// 审批影响；与 `view.stream` 一样独占这条连接，客户端断开就停。
+    ViewWatch,
 }
 
 impl Method {
-    pub const ALL: [Method; 18] = [
+    pub const ALL: [Method; 24] = [
         Method::Hello,
         Method::PermissionsStatus,
         Method::PermissionsRequest,
@@ -91,6 +120,12 @@ impl Method {
         Method::AppMenu,
         Method::AppHover,
         Method::AppPaste,
+        Method::ViewStream,
+        Method::CursorShow,
+        Method::CursorHide,
+        Method::AppFocus,
+        Method::AppIcon,
+        Method::ViewWatch,
     ];
 
     /// 线上的方法名，如 `app.state`。
@@ -114,6 +149,12 @@ impl Method {
             Method::AppMenu => "app.menu",
             Method::AppHover => "app.hover",
             Method::AppPaste => "app.paste",
+            Method::ViewStream => "view.stream",
+            Method::CursorShow => "cursor.show",
+            Method::CursorHide => "cursor.hide",
+            Method::AppFocus => "app.focus",
+            Method::AppIcon => "app.icon",
+            Method::ViewWatch => "view.watch",
         }
     }
 

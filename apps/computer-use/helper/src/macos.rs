@@ -17,7 +17,7 @@ use crate::system::{
     AxError, AxNode, CapturedImage, ClipboardItem, ClipboardSnapshot, DRAG_STEP_INTERVAL,
     DRAG_STEPS, InputKind, InstalledApp, KeyModifier, KeyName, MENU_WINDOW_LAYER, NodeInfo,
     RawClick, RawWheel, RunningApp, System, SystemError, TextRange, USER_ACTIVE_SECONDS,
-    WindowAtPoint, classify_hit, input_target, on_menu_bar, pointer_owner,
+    WindowAtPoint, classify_hit, input_target, on_menu_bar, pointer_owner, without_cursor_window,
 };
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::attributed_string::CFAttributedString;
@@ -28,7 +28,8 @@ use core_foundation::date::CFAbsoluteTimeGetCurrent;
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::number::CFNumber;
 use core_foundation::runloop::{
-    CFRunLoop, CFRunLoopTimer, CFRunLoopTimerRef, kCFRunLoopDefaultMode,
+    CFRunLoop, CFRunLoopSource, CFRunLoopSourceRef, CFRunLoopTimer, CFRunLoopTimerRef,
+    kCFRunLoopDefaultMode,
 };
 use core_foundation::string::{CFString, CFStringRef};
 use cu_protocol::{
@@ -178,6 +179,8 @@ const RAW_PRESS_DURATION: Duration = Duration::from_millis(28);
 const RAW_CLICK_GAP: Duration = Duration::from_millis(50);
 /// `kCGWindowListOptionOnScreenOnly`：只列此刻在屏幕上的窗口。
 const CG_WINDOW_LIST_ON_SCREEN_ONLY: u32 = 1;
+/// `kCGWindowListOptionOnScreenAboveWindow`：只列此刻在屏幕上、排在 `relative_to` 前面的窗口（从前往后）。
+const CG_WINDOW_LIST_ON_SCREEN_ABOVE_WINDOW: u32 = 1 << 1;
 /// `kCGWindowListExcludeDesktopElements`：不列桌面一类。
 const CG_WINDOW_LIST_EXCLUDE_DESKTOP: u32 = 1 << 4;
 /// 系统拼音候选窗所在的窗口层：实测候选窗在前台应用自己的第 20 层。第三方输入法没测。
@@ -262,25 +265,26 @@ const AX_VALUE_CG_POINT: u32 = 1;
 const AX_VALUE_CG_SIZE: u32 = 2;
 const AX_VALUE_AX_ERROR: u32 = 5;
 
+// 画中画（`macos_view`）也用这三个结构给 AppKit、Core Animation 传几何参数，它们的 objc2 编码在那边实现。
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
-struct CGPoint {
-    x: f64,
-    y: f64,
+pub(crate) struct CGPoint {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
 }
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
-struct CGSize {
-    width: f64,
-    height: f64,
+pub(crate) struct CGSize {
+    pub(crate) width: f64,
+    pub(crate) height: f64,
 }
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Default)]
-struct CGRect {
-    origin: CGPoint,
-    size: CGSize,
+pub(crate) struct CGRect {
+    pub(crate) origin: CGPoint,
+    pub(crate) size: CGSize,
 }
 
 /// `CFRange`：AX 的文字范围（`AXSelectedTextRange`、`AXRangeForPosition`）按它存，单位 UTF-16 码元。
@@ -372,6 +376,8 @@ unsafe extern "C" {
     fn CGRequestScreenCaptureAccess() -> bool;
     fn CGMainDisplayID() -> u32;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> CFArrayRef;
+    fn CGWindowListCreate(option: u32, relative_to: u32) -> CFArrayRef;
+    fn CGWindowListCreateDescriptionFromArray(windows: CFArrayRef) -> CFArrayRef;
     fn CGRectMakeWithDictionaryRepresentation(dict: CFDictionaryRef, rect: *mut CGRect) -> bool;
     fn CGImageGetWidth(image: CFTypeRef) -> usize;
     fn CGImageGetHeight(image: CFTypeRef) -> usize;
@@ -998,10 +1004,12 @@ impl PointJudge {
 /// 从前到后）。不过滤层号：跳过程序坞那个第 20 层铺屏窗口是 `system::pointer_owner` 的事。
 /// 不透明度为 0 的窗口不接收点击，不算。
 fn windows_at_point(point: Point) -> Vec<WindowAtPoint> {
-    windows_at_point_in(&on_screen_windows(), point)
+    let windows = windows_at_point_in(&on_screen_windows(), point)
         .into_iter()
         .map(|(window, _)| window)
-        .collect()
+        .collect();
+    // `on_screen_windows` 已经去掉了光标窗口；这里照共用规则再过一次，判断的入口只认这一条规则。
+    without_cursor_window(windows, crate::macos_view::cursor_window_number())
 }
 
 /// 同 `windows_at_point`，从给定的窗口列表里挑，另带上每个窗口的属主名（只给诊断日志用，看判定
@@ -2784,6 +2792,129 @@ impl System for MacSystem {
     fn user_moved_mouse_since(&self, since: Instant) -> bool {
         self.user_input.pointer_moved_since(since)
     }
+
+    // ---------- 画中画：按窗口取流、真实屏幕上的光标、应用图标（实现在 `macos_view`） ----------
+
+    /// 先核对屏幕录制权限（与截图同一个判法，运行中撤销也认得出），再交给 `macos_view` 起流。
+    fn start_view_capture(
+        &self,
+        window_id: u32,
+        max_edge: u32,
+        fps: u32,
+    ) -> Result<Box<dyn crate::system::ViewCapture>, SystemError> {
+        if !self.screen_recording(None) {
+            return Err(SystemError::PermissionMissing(
+                PermissionKind::ScreenRecording,
+            ));
+        }
+        crate::macos_view::start_capture(window_id, max_edge, fps)
+    }
+
+    /// 找这个窗口的 AX 元素挂「窗口销毁」通知；缺辅助功能权限、配不上（同一位置的多个标签页窗口一类）、
+    /// 挂不上时只靠定时查窗口列表，不报错。
+    fn watch_window(&self, pid: i32, window_id: u32) -> Box<dyn crate::system::WindowWatch> {
+        let element = self.matched_windows(pid).ok().and_then(|windows| {
+            windows
+                .into_iter()
+                .find(|(info, _)| info.window_id == window_id)
+                .map(|(_, element)| element)
+        });
+        let observer = element.and_then(|element| WindowObserver::attach(pid, element));
+        if observer.is_none() {
+            log::info!(
+                "view.watch window {window_id}: no destroyed notification; checking the window list only"
+            );
+        }
+        Box::new(MacWindowWatch {
+            window_id,
+            observer,
+            last_check: None,
+        })
+    }
+
+    fn show_cursor_overlay(
+        &self,
+        overlay: crate::system::CursorOverlay,
+    ) -> Result<(), SystemError> {
+        crate::macos_view::show_overlay(overlay)
+    }
+
+    fn hide_cursor_overlay(&self) {
+        crate::macos_view::hide_overlay();
+    }
+
+    fn cursor_window(&self) -> Option<u32> {
+        crate::macos_view::cursor_window_number()
+    }
+
+    /// 只按窗口号查 CG 的这一个窗口（`cg_window_facts`），不碰 AX。CG 分不出最小化与在别的桌面（两种都是不在屏上），
+    /// `minimized` 一律给 false，`on_screen` 照实给：光标显示与否两种情况一样处理（`cursor_visible`）。
+    fn window_state(&self, window_id: u32) -> Option<WindowInfo> {
+        let facts = crate::macos::cg_window_facts(window_id)?;
+        Some(WindowInfo {
+            window_id,
+            title: facts.name,
+            main: false,
+            focused: false,
+            minimized: false,
+            on_screen: facts.on_screen,
+            frame: facts.bounds,
+        })
+    }
+
+    /// `CGWindowListCreate` 只列排在它前面的在屏窗口的窗口号（不建每个窗口的信息字典），取最后一个，
+    /// 就是紧贴在它前面的那个。目标在最前时列表为空。
+    fn window_above(&self, window_id: u32) -> Option<u32> {
+        // SAFETY: 参数是常量与窗口号；返回值按创建规则交给包装。
+        let list = unsafe { CGWindowListCreate(CG_WINDOW_LIST_ON_SCREEN_ABOVE_WINDOW, window_id) };
+        if list.is_null() {
+            return None;
+        }
+        // SAFETY: 上面拿到了非空数组；元素是直接存进指针位的窗口号（`CGWindowID`），不是 CF 对象。
+        let list: CFArray<u32> = unsafe { CFArray::wrap_under_create_rule(list) };
+        list.iter().map(|id| *id).filter(|id| *id != 0).last()
+    }
+
+    /// 按窗口的属主进程号找在运行的应用（与 `running_app` 一样不按激活策略过滤）。
+    fn window_app(&self, window_id: u32) -> Option<RunningApp> {
+        let owner = cg_window_facts(window_id)?.owner;
+        autoreleasepool(|_| {
+            NSWorkspace::sharedWorkspace()
+                .runningApplications()
+                .iter()
+                .filter_map(|app| running_entry(&app))
+                .find(|app| app.pid == owner)
+        })
+    }
+
+    /// `kill(pid, 0)` 只查不发：进程不在了报 `ESRCH`。别的错误（`EPERM` 等）说明进程还在。
+    fn process_alive(&self, pid: i32) -> bool {
+        if pid <= 0 {
+            return false;
+        }
+        // SAFETY: 信号 0 不送达任何信号，只查这个进程号。
+        let sent = unsafe { libc::kill(pid, 0) };
+        sent == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    }
+
+    /// 包名不分大小写：先找在运行的应用的应用包，再找已安装的应用；都没有回 `AppNotFound`。
+    fn app_icon_png(&self, bundle_id: &str, size: u32) -> Result<Vec<u8>, SystemError> {
+        let running = self
+            .running_apps()
+            .into_iter()
+            .find(|app| app.bundle_id.eq_ignore_ascii_case(bundle_id))
+            .and_then(|app| bundle_path_of(app.pid));
+        let path = match running {
+            Some(path) => path,
+            None => self
+                .installed_apps()
+                .into_iter()
+                .find(|app| app.bundle_id.eq_ignore_ascii_case(bundle_id))
+                .map(|app| app.path)
+                .ok_or(SystemError::AppNotFound)?,
+        };
+        crate::macos_view::icon_png(&path, size)
+    }
 }
 
 // ---------- 合成鼠标事件 ----------
@@ -2963,7 +3094,12 @@ struct ScreenWindow {
 }
 
 /// 此刻在屏幕上的窗口，从最上面往下排（`CGWindowListCopyWindowInfo` 给的就是这个顺序）。
+///
+/// 不含画中画真实屏幕上的光标窗口：它是小程序自己的窗口，紧贴在目标窗口上一层，常常正好停在
+/// 下一次要点的位置上。落点上有哪些窗口、最上面是谁、用户的输入落在谁头上，这些判断都从这份列表出发，
+/// 在这里去掉它就一处都不漏（与 `system::without_cursor_window` 同一条规则，那里是给按窗口号列表用的）。
 fn on_screen_windows() -> Vec<ScreenWindow> {
+    let cursor = crate::macos_view::cursor_window_number();
     // SAFETY: 参数都是常量；返回值按创建规则交给包装。
     let list = unsafe {
         CGWindowListCopyWindowInfo(
@@ -3033,6 +3169,7 @@ fn on_screen_windows() -> Vec<ScreenWindow> {
                     .unwrap_or_default(),
             })
         })
+        .filter(|window| Some(window.id) != cursor)
         .collect()
 }
 
@@ -3799,6 +3936,10 @@ impl AxNode for MacNode {
         ax_result(self.element.set_bool("AXFocused", true))
     }
 
+    fn set_main(&self) -> Result<(), AxError> {
+        ax_result(self.element.set_bool("AXMain", true))
+    }
+
     /// `AXBoundsForRange`：一段文字在屏幕上的矩形。
     fn bounds_for_range(&self, range: TextRange) -> Result<Rect, AxError> {
         let range = CFRange {
@@ -4072,6 +4213,89 @@ fn ax_windows(pid: i32) -> Result<Vec<AxWindow<AxElement>>, SystemError> {
     Ok(windows)
 }
 
+/// 画中画按窗口号盯着的窗口此刻的事实（只有窗口号时用）。
+#[derive(Debug, Clone)]
+pub(crate) struct CgWindowFacts {
+    pub(crate) bounds: Rect,
+    pub(crate) on_screen: bool,
+    pub(crate) layer: i64,
+    pub(crate) name: Option<String>,
+    /// 属主进程号（`kCGWindowOwnerPID`）：`view.stream` 按它找应用、过固定拒绝。
+    pub(crate) owner: i32,
+}
+
+/// 按窗口号查一个窗口；窗口关了为 `None`。光标跟随每 `cursor_follow_poll`、取流每半秒查一次，都走这里。
+///
+/// 用 `CGWindowListCreateDescriptionFromArray` 只取这一个窗口：在屏、最小化、在别的桌面的窗口都查得到，窗口不在了
+/// 回空。不用 `kCGWindowListOptionIncludingWindow`：它对不在屏上的窗口一条都不回（实机 macOS 15.3.1 上最小化的窗口、
+/// macOS 27 上不在屏的窗口都是如此），分不出最小化与关掉，只能再枚举一次全部窗口兜底。
+pub(crate) fn cg_window_facts(window_id: u32) -> Option<CgWindowFacts> {
+    // `CGWindowID` 数组的约定：窗口号直接存进指针位，数组不 retain 元素。
+    let ids = CFArray::from_copyable(&[window_id as usize as *const c_void]);
+    // SAFETY: 参数是有效的窗口号数组；返回值按创建规则交给包装。
+    let list = unsafe { CGWindowListCreateDescriptionFromArray(ids.as_concrete_TypeRef()) };
+    if list.is_null() {
+        return None;
+    }
+    // SAFETY: 上面拿到了非空数组，元素都是字典。
+    let list: CFArray<CFDictionary<CFString, CFType>> =
+        unsafe { CFArray::wrap_under_create_rule(list) };
+    // SAFETY: 框架里的全局 CFString 常量。
+    let key = |name: CFStringRef| unsafe { CFString::wrap_under_get_rule(name) };
+    let (number_key, owner_key, bounds_key, name_key, onscreen_key, layer_key) = unsafe {
+        (
+            key(kCGWindowNumber),
+            key(kCGWindowOwnerPID),
+            key(kCGWindowBounds),
+            key(kCGWindowName),
+            key(kCGWindowIsOnscreen),
+            key(kCGWindowLayer),
+        )
+    };
+    list.iter().find_map(|info| {
+        let number = |key: &CFString| {
+            info.find(key)
+                .and_then(|value| value.downcast::<CFNumber>())
+                .and_then(|number| number.to_i64())
+        };
+        if number(&number_key) != Some(i64::from(window_id)) {
+            return None;
+        }
+        let owner = i32::try_from(number(&owner_key)?).ok()?;
+        let bounds = info.find(&bounds_key)?;
+        let mut rect = CGRect::default();
+        // SAFETY: 窗口信息里的 bounds 是 CGRect 的字典表示；出参指向本地变量。
+        let ok = unsafe {
+            bounds.type_of() == CFDictionary::<CFType, CFType>::type_id()
+                && CGRectMakeWithDictionaryRepresentation(
+                    bounds.as_CFTypeRef() as CFDictionaryRef,
+                    &mut rect,
+                )
+        };
+        if !ok {
+            return None;
+        }
+        Some(CgWindowFacts {
+            bounds: Rect {
+                x: rect.origin.x,
+                y: rect.origin.y,
+                width: rect.size.width,
+                height: rect.size.height,
+            },
+            on_screen: info
+                .find(&onscreen_key)
+                .and_then(|value| cf_bool(&value))
+                .unwrap_or(false),
+            layer: number(&layer_key).unwrap_or(NORMAL_WINDOW_LAYER),
+            name: info
+                .find(&name_key)
+                .and_then(|value| cf_string(&value))
+                .filter(|name| !name.is_empty()),
+            owner,
+        })
+    })
+}
+
 /// 列窗口。`only` 给了窗口号就只取那一个（`kCGWindowListOptionIncludingWindow`）：
 /// 等窗口恢复时每 50 毫秒查一次，整份枚举全系统的窗口会把串行队列堵住。
 fn cg_windows(pid: i32, only: Option<u32>) -> Vec<CgWindow> {
@@ -4237,6 +4461,192 @@ fn same_frame(a: &Rect, b: &Rect) -> bool {
         && (a.y - b.y).abs() <= FRAME_TOLERANCE
         && (a.width - b.width).abs() <= FRAME_TOLERANCE
         && (a.height - b.height).abs() <= FRAME_TOLERANCE
+}
+
+// ---------- 画中画：盯窗口（`view.watch`） ----------
+
+/// 盯窗口时定时查窗口列表的间隔：无障碍通知挂不上、没送到（应用不响应、整个退出）时靠它兜底。与取流查窗口
+/// （`macos_view` 的 `WINDOW_CHECK`）同一个值。
+const WATCH_CHECK: Duration = Duration::from_millis(500);
+
+/// 无障碍说窗口销毁了之后，最多等这么久窗口列表也去掉它，才确认关掉。**无依据**：列表一般只晚几毫秒；
+/// 等不到就当没关、留给定时查，宁可晚一点退场，也不把还开着的窗口的卡片撤掉。
+const WATCH_CONFIRM: Duration = Duration::from_millis(200);
+
+/// `kAXUIElementDestroyedNotification`：头文件里是宏，不是导出的符号，只能按名字建。
+const AX_UI_ELEMENT_DESTROYED: &str = "AXUIElementDestroyed";
+
+type AXObserverRef = CFTypeRef;
+
+/// `AXObserverCallback`。
+type AXObserverCallback =
+    unsafe extern "C" fn(AXObserverRef, AXUIElementRef, CFStringRef, *mut c_void);
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXObserverCreate(
+        application: libc::pid_t,
+        callback: AXObserverCallback,
+        observer: *mut AXObserverRef,
+    ) -> i32;
+    fn AXObserverAddNotification(
+        observer: AXObserverRef,
+        element: AXUIElementRef,
+        notification: CFStringRef,
+        refcon: *mut c_void,
+    ) -> i32;
+    fn AXObserverRemoveNotification(
+        observer: AXObserverRef,
+        element: AXUIElementRef,
+        notification: CFStringRef,
+    ) -> i32;
+    fn AXObserverGetRunLoopSource(observer: AXObserverRef) -> CFRunLoopSourceRef;
+}
+
+/// 「窗口销毁」通知的回调：记一笔，由 `MacWindowWatch::wait_closed` 去核对。`refcon` 是
+/// `WindowObserver::destroyed` 的地址。
+unsafe extern "C" fn on_window_destroyed(
+    _observer: AXObserverRef,
+    _element: AXUIElementRef,
+    _notification: CFStringRef,
+    refcon: *mut c_void,
+) {
+    // SAFETY: refcon 指向观察者在堆上持有的标记；观察者先去掉通知、摘下 run loop 来源，之后才释放它。
+    let destroyed = unsafe { &*(refcon as *const AtomicBool) };
+    destroyed.store(true, Ordering::SeqCst);
+}
+
+/// 挂在当前线程 run loop 上的「窗口销毁」通知。丢弃时先去掉通知、摘下来源，再释放标记。
+///
+/// 只在建它的那个线程上用：通知由这个线程的 run loop 送进来（`MacWindowWatch::wait_closed` 里跑一段 run loop）。
+struct WindowObserver {
+    observer: CFType,
+    element: AxElement,
+    notification: CFString,
+    source: CFRunLoopSource,
+    run_loop: CFRunLoop,
+    /// 回调置位的标记。放在堆上：地址交给了 AX，结构体移动时不能跟着变。
+    destroyed: Box<AtomicBool>,
+}
+
+impl WindowObserver {
+    /// 在当前线程上给 `element` 挂通知。应用不响应、元素已失效等挂不上时回 `None`，调用方只靠定时查。
+    fn attach(pid: i32, element: AxElement) -> Option<WindowObserver> {
+        let mut raw: AXObserverRef = std::ptr::null();
+        // SAFETY: 出参指向本地变量；回调是本模块的 extern "C" 函数，签名与 `AXObserverCallback` 一致。
+        let code = unsafe { AXObserverCreate(pid, on_window_destroyed, &mut raw) };
+        if code != 0 || raw.is_null() {
+            log::info!("view.watch: AXObserverCreate for pid {pid} failed: {code}");
+            return None;
+        }
+        // SAFETY: 按创建规则拿到的非空对象，交给包装管引用计数。
+        let observer = unsafe { CFType::wrap_under_create_rule(raw) };
+        let destroyed = Box::new(AtomicBool::new(false));
+        let notification = CFString::from_static_string(AX_UI_ELEMENT_DESTROYED);
+        let refcon = std::ptr::from_ref::<AtomicBool>(&destroyed)
+            .cast_mut()
+            .cast::<c_void>();
+        // SAFETY: observer、element、notification 都有效；refcon 指向堆上的标记，活到去掉通知之后（见 `Drop`）。
+        let code = unsafe {
+            AXObserverAddNotification(
+                observer.as_CFTypeRef(),
+                element.0.as_CFTypeRef(),
+                notification.as_concrete_TypeRef(),
+                refcon,
+            )
+        };
+        if code != 0 {
+            log::info!(
+                "view.watch: adding the destroyed notification for pid {pid} failed: {code}"
+            );
+            return None;
+        }
+        // SAFETY: observer 有效；来源按 get 规则取回，包装时 retain 一次。
+        let source = unsafe {
+            CFRunLoopSource::wrap_under_get_rule(AXObserverGetRunLoopSource(
+                observer.as_CFTypeRef(),
+            ))
+        };
+        let run_loop = CFRunLoop::get_current();
+        // SAFETY: kCFRunLoopDefaultMode 是框架里的全局常量。
+        run_loop.add_source(&source, unsafe { kCFRunLoopDefaultMode });
+        Some(WindowObserver {
+            observer,
+            element,
+            notification,
+            source,
+            run_loop,
+            destroyed,
+        })
+    }
+}
+
+impl Drop for WindowObserver {
+    fn drop(&mut self) {
+        // SAFETY: 三个参数都是这个结构体持有的有效对象；元素已失效时 AX 只回错误码。
+        unsafe {
+            AXObserverRemoveNotification(
+                self.observer.as_CFTypeRef(),
+                self.element.0.as_CFTypeRef(),
+                self.notification.as_concrete_TypeRef(),
+            );
+        }
+        // SAFETY: 同上，kCFRunLoopDefaultMode 是框架常量。
+        self.run_loop
+            .remove_source(&self.source, unsafe { kCFRunLoopDefaultMode });
+    }
+}
+
+/// `view.watch` 在 macOS 上的一路：挂得上就挂「窗口销毁」通知（照 Codex 的做法，关掉的当下就知道），另外每
+/// [`WATCH_CHECK`] 查一次窗口列表兜底（照取流判断窗口关掉的办法，最小化、在别的桌面的窗口不算关掉）。
+struct MacWindowWatch {
+    window_id: u32,
+    observer: Option<WindowObserver>,
+    /// 上次查窗口列表的时刻；还没查过为 `None`（第一次等就先查一次：开始时窗口已不在的立刻回）。
+    last_check: Option<Instant>,
+}
+
+impl crate::system::WindowWatch for MacWindowWatch {
+    fn wait_closed(&mut self, timeout: Duration) -> bool {
+        if self
+            .last_check
+            .is_none_or(|checked| checked.elapsed() >= WATCH_CHECK)
+        {
+            self.last_check = Some(Instant::now());
+            if cg_window_facts(self.window_id).is_none() {
+                return true;
+            }
+        }
+        let since = self
+            .last_check
+            .map_or(Duration::ZERO, |checked| checked.elapsed());
+        let wait = timeout.min(WATCH_CHECK.saturating_sub(since));
+        let Some(observer) = &self.observer else {
+            std::thread::sleep(wait);
+            return false;
+        };
+        // 跑一段这个线程的 run loop，让 AX 把通知送进来；处理完一个来源就回来。
+        // SAFETY: kCFRunLoopDefaultMode 是框架里的全局常量。
+        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, wait, true);
+        if !observer.destroyed.swap(false, Ordering::SeqCst) {
+            return false;
+        }
+        confirm_window_gone(self.window_id)
+    }
+}
+
+/// 无障碍说窗口销毁了：窗口列表里也没了才算关掉（列表可能晚几毫秒才去掉它），最多等 [`WATCH_CONFIRM`]。
+fn confirm_window_gone(window_id: u32) -> bool {
+    let deadline = Instant::now() + WATCH_CONFIRM;
+    loop {
+        if cg_window_facts(window_id).is_none() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 // ---------- 应用：路径、启动、前台 ----------
@@ -4504,8 +4914,10 @@ unsafe impl<T> Send for Handoff<T> {}
 /// `SCStreamErrorUserDeclined`：用户没给屏幕录制权限。
 const SC_ERROR_USER_DECLINED: isize = -3801;
 
-/// 列出可截的窗口，最多等到 `until`。
-fn shareable_content(until: Instant) -> Result<Retained<SCShareableContent>, SystemError> {
+/// 列出可截的窗口，最多等到 `until`。画中画按窗口取流（`macos_view`）也经它找窗口。
+pub(crate) fn shareable_content(
+    until: Instant,
+) -> Result<Retained<SCShareableContent>, SystemError> {
     let (sender, receiver) = mpsc::channel();
     let handler = block2::RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {
@@ -4584,31 +4996,48 @@ fn scaled_size(native_width: f64, native_height: f64, max_edge: u32) -> (usize, 
 
 /// 用 ImageIO 编成 JPEG（质量 `JPEG_QUALITY`）。
 fn encode_jpeg(image: &CFType) -> Result<Vec<u8>, SystemError> {
+    encode_image(image, "public.jpeg", Some(JPEG_QUALITY))
+}
+
+/// 用 ImageIO 编成 PNG（画中画卡片上的应用图标，`macos_view::icon_png`）。
+pub(crate) fn encode_png(image: &CFType) -> Result<Vec<u8>, SystemError> {
+    encode_image(image, "public.png", None)
+}
+
+/// 用 ImageIO 把一张 CGImage 编成 `type_name` 格式；`quality` 只对有损格式有意义。
+fn encode_image(
+    image: &CFType,
+    type_name: &str,
+    quality: Option<f64>,
+) -> Result<Vec<u8>, SystemError> {
     // SAFETY: 建一个空的可变数据对象，创建规则交给包装（CFMutableData 是 CFData 的一种）。
     let data: CFData =
         unsafe { CFData::wrap_under_create_rule(CFDataCreateMutable(std::ptr::null(), 0).cast()) };
-    let jpeg_type = CFString::new("public.jpeg");
+    let image_type = CFString::new(type_name);
     // SAFETY: data 与类型名都是有效对象；成功时按创建规则拿到目标对象。
     let destination = unsafe {
         CGImageDestinationCreateWithData(
             data.as_CFTypeRef(),
-            jpeg_type.as_concrete_TypeRef(),
+            image_type.as_concrete_TypeRef(),
             1,
             std::ptr::null(),
         )
     };
     if destination.is_null() {
-        return Err(SystemError::Other(
-            "failed to create JPEG encoder".to_string(),
-        ));
+        return Err(SystemError::Other(format!(
+            "failed to create the {type_name} encoder"
+        )));
     }
     // SAFETY: 上面按创建规则拿到了非空对象。
     let destination = unsafe { CFType::wrap_under_create_rule(destination) };
-    let properties = CFDictionary::from_CFType_pairs(&[(
-        // SAFETY: 框架里的全局常量。
-        unsafe { CFString::wrap_under_get_rule(kCGImageDestinationLossyCompressionQuality) },
-        CFNumber::from(JPEG_QUALITY).as_CFType(),
-    )]);
+    let properties = match quality {
+        Some(quality) => CFDictionary::from_CFType_pairs(&[(
+            // SAFETY: 框架里的全局常量。
+            unsafe { CFString::wrap_under_get_rule(kCGImageDestinationLossyCompressionQuality) },
+            CFNumber::from(quality).as_CFType(),
+        )]),
+        None => CFDictionary::from_CFType_pairs(&[]),
+    };
     // SAFETY: 三个对象都由本函数或调用方持有；Finalize 之后数据写进 data。
     let finished = unsafe {
         CGImageDestinationAddImage(
@@ -4619,7 +5048,7 @@ fn encode_jpeg(image: &CFType) -> Result<Vec<u8>, SystemError> {
         CGImageDestinationFinalize(destination.as_CFTypeRef())
     };
     if !finished {
-        return Err(SystemError::Other("JPEG encoding failed".to_string()));
+        return Err(SystemError::Other(format!("{type_name} encoding failed")));
     }
     Ok(data.bytes().to_vec())
 }

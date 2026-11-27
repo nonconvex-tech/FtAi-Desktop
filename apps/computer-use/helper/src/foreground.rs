@@ -151,6 +151,15 @@ impl Aftercare {
         lock(&self.reports).remove(&bundle_id.to_lowercase())
     }
 
+    /// 停掉所有正在盯的善后（各个应用的）。用户点画中画的卡片切前台（`app.focus`）之前调：那次切换是用户自己的，
+    /// 不能被上一个动作的善后当成「目标应用抢了前台」切回去。线程在下一次醒来时看到开关就退出；
+    /// 已经记下、等着回报给模型的被抢结果不动。
+    pub(crate) fn stop_all(&self) {
+        for (_, stop) in lock(&self.watches).drain() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+
     fn record(&self, bundle_id: &str, stolen: FocusStolen) {
         lock(&self.reports).insert(bundle_id.to_lowercase(), stolen);
     }

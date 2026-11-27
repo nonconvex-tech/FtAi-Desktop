@@ -23,19 +23,23 @@ use crate::refusal::{self, Refusal};
 use crate::screenshots::ScreenshotStore;
 use crate::snapshot::{self, Snapshot, TraversalLimits};
 use crate::system::{
-    AxError, AxNode, ClipboardSnapshot, KeyModifier, KeyName, NodeInfo, RawClick, RawWheel,
-    RunningApp, SCROLL_LINES_PER_STEP, System, SystemError, TextRange, ax_code,
+    AxError, AxNode, CURSOR_ACTIVE_OPACITY, CaptureEvent, ClipboardSnapshot, CursorOverlay,
+    KeyModifier, KeyName, NodeInfo, RawClick, RawWheel, RunningApp, SCROLL_LINES_PER_STEP, System,
+    SystemError, TextRange, ax_code, cursor_opacity, cursor_screen_point, cursor_visible, view_fps,
+    view_max_edge,
 };
 use cu_protocol::{
-    ActionMethod, ActionReport, AppClickParams, AppDragParams, AppEntry, AppFindParams,
-    AppFindResult, AppHoverParams, AppInfo, AppMenuParams, AppPasteParams, AppPerformActionParams,
-    AppPressKeyParams, AppRestoreWindowParams, AppScrollParams, AppSetValueParams, AppStateParams,
-    AppStateResult, AppTypeTextParams, AppWindowsParams, AppWindowsResult, AppsListResult,
-    ClickVia, DEFAULT_FIND_LIMIT, DEFAULT_HOVER_DWELL_MS, DEFAULT_MAX_EDGE, DEFAULT_MAX_ELEMENTS,
-    Element, ErrorCode, ErrorData, Foreground, HelloResult, HoverResult, JSONRPC_VERSION,
-    MAX_HOVER_DWELL_MS, Method, MouseButton, PROTOCOL_VERSION, PeerCheck, PermissionKind,
-    PermissionsRequestParams, Point, Rect, Response, RpcError, Screenshot, ScreenshotParams,
-    ScrollDirection, Truncation, WindowInfo, truncate_value,
+    APP_ICON_SIZE, ActionMethod, ActionReport, AppClickParams, AppDragParams, AppEntry,
+    AppFindParams, AppFindResult, AppFocusParams, AppHoverParams, AppIconParams, AppIconResult,
+    AppInfo, AppMenuParams, AppPasteParams, AppPerformActionParams, AppPressKeyParams,
+    AppRestoreWindowParams, AppScrollParams, AppSetValueParams, AppStateParams, AppStateResult,
+    AppTypeTextParams, AppWindowsParams, AppWindowsResult, AppsListResult, ClickVia,
+    CursorShowParams, DEFAULT_FIND_LIMIT, DEFAULT_HOVER_DWELL_MS, DEFAULT_MAX_EDGE,
+    DEFAULT_MAX_ELEMENTS, Element, ErrorCode, ErrorData, Foreground, HelloResult, HoverResult,
+    JSONRPC_VERSION, MAX_HOVER_DWELL_MS, Method, MouseButton, PROTOCOL_VERSION, PeerCheck,
+    PermissionKind, PermissionsRequestParams, Point, Rect, Response, RpcError, Screenshot,
+    ScreenshotParams, ScrollDirection, Truncation, ViewStreamEnd, ViewStreamEndReason,
+    ViewStreamLine, ViewStreamParams, ViewWatchParams, WindowInfo, truncate_value,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -146,6 +150,21 @@ const MENU_ITEM: &str = "AXMenuItem";
 /// 对后台应用、以及跨应用执行都实测过，前台没有任何变化。
 /// 所以短抢前台时是「先 raise、再激活」的组合。
 const RAISE_ACTION: &str = "AXRaise";
+/// `view.stream` 每次最多等多久新的一件事（帧、改尺寸、关掉）。等不到时回头看一眼客户端断没断开：
+/// 窗口最小化期间没有帧可写，靠它及时发现断开、停止取流。**无依据**（只影响断开后多久停）。
+const VIEW_STREAM_WAIT: Duration = Duration::from_millis(200);
+
+/// `view.watch` 每次最多等多久窗口关掉。等不到时回头看一眼客户端断没断开（卡片退场后插件断开连接），
+/// 只影响断开后多久停下来。**无依据**，取与平台兜底查窗口列表同一个量级。
+const VIEW_WATCH_WAIT: Duration = Duration::from_millis(500);
+
+/// `view.stream` 的输出端：服务端接在连接上，测试接在内存里。
+pub trait ViewSink {
+    /// 写出一行（不含换行）。写不出去（客户端已断开）返回 false，服务层随之停止取流。
+    fn send(&mut self, line: &str) -> bool;
+    /// 客户端是不是已经断开。没有新帧可写时（窗口最小化等）服务层靠它发现断开、停止取流。
+    fn closed(&self) -> bool;
+}
 
 /// 发来这一行的调用方（连接对端）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -201,6 +220,30 @@ pub struct Service<S: System> {
     active_hold: Mutex<Option<Arc<Hold>>>,
     /// 动作之后的善后：盯守线程与等着回报的被抢结果。
     aftercare: Arc<Aftercare>,
+    /// 真实屏幕上的光标：`cursor.show` 定下目标，跟随线程盯着目标窗口改层级、位置与透明度。
+    cursor: Arc<Mutex<CursorState>>,
+}
+
+/// 真实屏幕上的光标此刻的状态。请求线程（`cursor.show` / `cursor.hide`）与跟随线程都只在这把锁里改，
+/// 并且拿着锁调平台层，所以两边交给平台层的样子不会交错。
+#[derive(Default)]
+struct CursorState {
+    /// 最近一次 `cursor.show` 的目标；`cursor.hide`、目标窗口关掉之后为 `None`。
+    target: Option<CursorTarget>,
+    /// 此刻交给平台层的样子（脉冲只播一次，这里一律记成不带脉冲）；平台层隐藏着时为 `None`。
+    shown: Option<CursorOverlay>,
+    /// 跟随线程在跑。没有目标时线程自己退出，下一次 `cursor.show` 再起。
+    following: bool,
+}
+
+/// 光标的目标：落在哪个窗口的哪一点上（窗口内坐标，单位点），最近一次动作在什么时候，是哪个进程发的。
+#[derive(Debug, Clone, Copy)]
+struct CursorTarget {
+    window_id: u32,
+    local: Point,
+    moved_at: Instant,
+    /// 发 `cursor.show` 的调用方进程（宿主）。光标只有它会收回：它没了（FtAi 崩溃、被强退）就由跟随线程隐藏。
+    owner: i32,
 }
 
 impl<S: System> Drop for Service<S> {
@@ -221,6 +264,7 @@ impl<S: System> Service<S> {
             grabbing: Arc::new(AtomicBool::new(false)),
             active_hold: Mutex::new(None),
             aftercare: Arc::new(Aftercare::default()),
+            cursor: Arc::new(Mutex::new(CursorState::default())),
             limits,
             peer_check,
             tables: Mutex::new(Tables::default()),
@@ -297,6 +341,200 @@ impl<S: System> Service<S> {
         Some(encode(response))
     }
 
+    /// `view.watch`：盯一个窗口，关掉时回一行结束行后返回；客户端断开也返回。
+    /// 由服务端在独占的连接上调用，不经串行锁、不过让路。
+    ///
+    /// - 参数不对：回一行 -32602 后返回；
+    /// - 拒绝清单里的应用、自己（`blocked_app` / `self_app`，与 `app.windows` 同一道 `check_target`）：回一行业务错误后返回，
+    ///   不去盯；
+    /// - 应用没在运行：它的窗口都已不在，立刻回结束行（与插件查窗口回 `app_not_found` 时卡片退场同一个口径），不去盯；
+    /// - 开始时窗口已经不在：平台第一次等就回关掉，同样立刻回结束行；
+    /// - 窗口一直开着：一直不回，每 [`VIEW_WATCH_WAIT`] 回头看一眼客户端断没断开。
+    ///
+    /// 每一路只在结束时记一行日志：卡片开着的整段时间里不往日志里写东西。
+    pub fn watch_window(
+        &self,
+        id: Value,
+        params: Option<Value>,
+        peer: Peer,
+        sink: &mut dyn ViewSink,
+    ) {
+        let params: ViewWatchParams = match params_of(params) {
+            Ok(params) => params,
+            Err(error) => {
+                send_failure(sink, &id, error);
+                return;
+            }
+        };
+        let window_id = params.window_id;
+        let started = Instant::now();
+        let closed = ViewStreamLine::End(ViewStreamEnd {
+            end: ViewStreamEndReason::WindowClosed,
+        });
+        let running = self.system.running_app(&params.bundle_id);
+        let reason = if let Err(error) =
+            self.check_target(&params.bundle_id, running.as_ref().map(|app| app.pid), peer)
+        {
+            send_failure(sink, &id, error);
+            "refused"
+        } else if let Some(app) = running {
+            let mut watch = self.system.watch_window(app.pid, window_id);
+            loop {
+                if sink.closed() {
+                    break "client disconnected";
+                }
+                if watch.wait_closed(VIEW_WATCH_WAIT) {
+                    send_line(sink, &id, closed);
+                    break "window closed";
+                }
+            }
+        } else {
+            send_line(sink, &id, closed);
+            "app not running"
+        };
+        log::info!(
+            "view.watch window {window_id}: {reason} after {} ms",
+            started.elapsed().as_millis()
+        );
+    }
+
+    /// 处理一条 `view.stream` 请求：按行把解码配置、帧与结束交给 `sink`，直到窗口关掉、
+    /// 取流失败或客户端断开（`sink.closed()` 为真，或 `sink.send` 返回 false）。返回时取流已经停止、资源已经释放。
+    ///
+    /// `id` 是请求的 id，每一行都是这个 id 的 JSON-RPC 回复（行的格式见 `cu_protocol::ViewStreamLine`）：
+    /// - 第一行：解码配置；之后每行一帧；窗口关掉时最后一行 `{"end": "window_closed"}`；
+    /// - 窗口属于拒绝清单里的应用或自己：回一行 `blocked_app` / `self_app` 后结束（见 [`Service::check_window_app`]）；
+    /// - 取流失败（缺屏幕录制权限、窗口不存在、中途编码出错）：回一行业务错误后结束；
+    /// - 窗口最小化、不在当前桌面：不出新帧也不报错，接着等；
+    /// - 开流后窗口一直在屏上满 `Limits::view_first_frame` 还没有第一帧：回一行错误后结束。
+    ///   系统取流卡住时（`replayd` 往死掉的客户端推画面，实机遇到过）只回配置、一帧不出，也不报错；
+    ///   结束这一路是为了释放取流、留下日志，界面那边这张卡片算没画面、不显示。只看第一帧：静止的窗口出过第一帧之后
+    ///   可以很久没有新帧。窗口不在屏上时不计时，回到屏上从头算（「一直在屏上」）。不自动重开，界面下次挂上时再取。
+    ///
+    /// 长边按 [`view_max_edge`] 夹到协议上限、帧率按 `system::view_fps` 夹到上限。每一路停下时记一行：停的原因、
+    /// 出了几帧、第一帧等了多久。取流只读：不拿串行锁，不过让路（`yield_to_user`），不看占用与审批，用户正在操作被控应用、
+    /// 别的连接的请求正在处理时照常出帧；固定拒绝照样要过。服务端在连接线程里调它，一条连接一路流。
+    pub fn stream_view(
+        &self,
+        id: Value,
+        params: Option<Value>,
+        peer: Peer,
+        sink: &mut dyn ViewSink,
+    ) {
+        let params: ViewStreamParams = match params_of(params) {
+            Ok(params) => params,
+            Err(error) => {
+                send_failure(sink, &id, error);
+                return;
+            }
+        };
+        if params.max_edge == 0 {
+            send_failure(
+                sink,
+                &id,
+                RpcError::invalid_params("max_edge must be positive"),
+            );
+            return;
+        }
+        if let Err(error) = self.check_window_app(params.window_id, peer) {
+            log::info!("view.stream window {}: refused", params.window_id);
+            send_failure(sink, &id, error);
+            return;
+        }
+        let window_id = params.window_id;
+        let (max_edge, fps) = (view_max_edge(params.max_edge), view_fps(params.fps));
+        let mut capture = match self.system.start_view_capture(window_id, max_edge, fps) {
+            Ok(capture) => capture,
+            Err(error) => {
+                log::info!("view.stream window {window_id}: cannot start: {error:?}");
+                send_failure(sink, &id, system_error(error));
+                return;
+            }
+        };
+        let config = capture.config();
+        log::info!(
+            "view.stream window {window_id}: {}x{} at {fps} fps",
+            config.width,
+            config.height
+        );
+        let started = Instant::now();
+        let mut frames: u64 = 0;
+        let mut first_frame: Option<Duration> = None;
+        // 窗口这一次连续在屏上是从什么时候起的；不在屏上时为 None。只在还没有第一帧时用到。
+        let mut on_screen_since = capture.on_screen().then(Instant::now);
+        // 写不出去就是客户端断开了：停止取流。三种结束都在这里汇合，丢弃取流句柄即释放平台资源。
+        let reason = if !send_line(sink, &id, ViewStreamLine::Config(config)) {
+            "client disconnected"
+        } else {
+            loop {
+                if sink.closed() {
+                    break "client disconnected";
+                }
+                match capture.next(VIEW_STREAM_WAIT) {
+                    CaptureEvent::Frame(frame) => {
+                        frames += 1;
+                        first_frame.get_or_insert_with(|| started.elapsed());
+                        if !send_line(sink, &id, ViewStreamLine::Frame(frame)) {
+                            break "client disconnected";
+                        }
+                    }
+                    CaptureEvent::Config(config) => {
+                        log::info!(
+                            "view.stream window {window_id}: resized to {}x{}",
+                            config.width,
+                            config.height
+                        );
+                        if !send_line(sink, &id, ViewStreamLine::Config(config)) {
+                            break "client disconnected";
+                        }
+                    }
+                    // 最小化、不在当前桌面、画面没变：不是错误，接着等。只有还没出过第一帧、窗口又一直在屏上时，
+                    // 到时限算这一路卡住了（见上面的文档）。
+                    CaptureEvent::Idle => {
+                        if first_frame.is_some() {
+                            continue;
+                        }
+                        if !capture.on_screen() {
+                            on_screen_since = None;
+                            continue;
+                        }
+                        let since = *on_screen_since.get_or_insert_with(Instant::now);
+                        if since.elapsed() >= self.limits.view_first_frame {
+                            log::warn!(
+                                "view.stream window {window_id}: no frame after {} ms on screen",
+                                since.elapsed().as_millis()
+                            );
+                            send_failure(
+                                sink,
+                                &id,
+                                RpcError::internal_error("the view stream produced no frame"),
+                            );
+                            break "no first frame";
+                        }
+                    }
+                    CaptureEvent::Closed => {
+                        let end = ViewStreamEnd {
+                            end: ViewStreamEndReason::WindowClosed,
+                        };
+                        let _ = send_line(sink, &id, ViewStreamLine::End(end));
+                        break "window closed";
+                    }
+                    CaptureEvent::Failed(error) => {
+                        log::info!("view.stream window {window_id}: capture failed: {error:?}");
+                        send_failure(sink, &id, system_error(error));
+                        break "capture failed";
+                    }
+                }
+            }
+        };
+        drop(capture);
+        let first = first_frame.map_or_else(
+            || "no frame".to_string(),
+            |at| format!("first frame after {} ms", at.as_millis()),
+        );
+        log::info!("view.stream window {window_id}: stopped ({reason}), {frames} frames, {first}");
+    }
+
     /// 系统状态要求小程序重启才能生效（见 `System::needs_restart`）。服务端回完当前请求后退出。
     pub(crate) fn needs_restart(&self) -> bool {
         self.system.needs_restart()
@@ -327,6 +565,8 @@ impl<S: System> Service<S> {
         if lock.is_none() {
             log::warn!("cleanup: a request is still running; cleaning up without the lock");
         }
+        // 闲置退出、要求重启时屏幕上不留下光标。
+        self.cursor_hide();
         self.system.cleanup();
         self.screenshots.clear();
         drop(lock);
@@ -521,6 +761,33 @@ impl<S: System> Service<S> {
                     |tables, delivered| self.app_paste(params, peer, tables, delivered, deadline),
                 )?)
             }
+            // 画中画。`view.stream` 走 `stream_view`（服务端按方法名分流，不经串行锁）；
+            // `cursor.show` / `cursor.hide` 显示、隐藏真实屏幕上的光标；`app.focus` 把应用连同窗口切到前台
+            // （用户点画中画，不受让路影响）。
+            // `app.icon`回应用图标的 PNG，给画中画的卡片用，不过让路。
+            // 一次请求、多次回复，走不到这里：服务端读到带 id 的 `view.stream`（不论是连接上的第几行）
+            // 就交给 `stream_view`、独占那条连接，不进 `handle_line`；不带 id 的通知在 `handle_line` 开头就丢掉了。
+            // 服务端是 `handle_line` 唯一的调用方。万一走到也只回内部错误，不 panic：小程序不捕获
+            // panic，这里又拿着串行锁，panic 会带着锁结束这条连接的线程、把锁毒化。
+            Method::ViewWatch => Err(RpcError::internal_error(
+                "view.watch is handed to watch_window by the server",
+            )),
+            Method::ViewStream => Err(RpcError::internal_error(
+                "view.stream is handed to stream_view by the server",
+            )),
+            Method::CursorShow => {
+                self.cursor_show(params_of(params)?, peer)?;
+                Ok(Value::Object(Map::new()))
+            }
+            Method::CursorHide => {
+                self.cursor_hide();
+                Ok(Value::Object(Map::new()))
+            }
+            Method::AppFocus => {
+                self.app_focus(params_of(params)?, peer, deadline)?;
+                Ok(Value::Object(Map::new()))
+            }
+            Method::AppIcon => to_json(self.app_icon(params_of(params)?)?),
         }
     }
 
@@ -719,6 +986,187 @@ impl<S: System> Service<S> {
         Ok(AppWindowsResult {
             windows,
             running: true,
+        })
+    }
+
+    // ---------- 画中画：真实屏幕上的光标、切到前台、应用图标 ----------
+
+    /// `cursor.show`：在目标窗口内 (`x`, `y`) 显示或挪动真实屏幕上的光标，并交给跟随线程盯着这个窗口。
+    ///
+    /// 只画在屏幕上、不碰应用，所以不过让路、不看占用（插件只在自己发出的动作之后调它）。窗口此刻最小化或
+    /// 不在当前桌面时先不显示，记下目标，窗口回来后由跟随线程显示出来。
+    ///
+    /// 光标记在调用方进程名下（`peer`）：收回光标的只有它的 `cursor.hide`，它崩溃或被强退时发不出来，跟随线程看到
+    /// 它不在了就隐藏、停下（见 `follow_cursor`），不让光标一直贴在目标窗口上等到小程序闲置退出。
+    fn cursor_show(&self, params: CursorShowParams, peer: Peer) -> Result<(), RpcError> {
+        let window = self
+            .system
+            .window_state(params.window_id)
+            .ok_or_else(|| business(ErrorCode::WindowUnavailable))?;
+        let local = Point {
+            x: params.x,
+            y: params.y,
+        };
+        let mut state = self.cursor.lock().unwrap_or_else(|e| e.into_inner());
+        if cursor_visible(Some(&window)) {
+            let overlay = CursorOverlay {
+                at: cursor_screen_point(window.frame, local),
+                above: params.window_id,
+                opacity: CURSOR_ACTIVE_OPACITY,
+                pulse: params.pulse,
+            };
+            self.system
+                .show_cursor_overlay(overlay)
+                .map_err(system_error)?;
+            // 脉冲只播这一次：跟随线程之后按同样的位置再交给平台层时不能再播。
+            state.shown = Some(CursorOverlay {
+                pulse: false,
+                ..overlay
+            });
+        } else if state.shown.take().is_some() {
+            self.system.hide_cursor_overlay();
+        }
+        state.target = Some(CursorTarget {
+            window_id: params.window_id,
+            local,
+            moved_at: Instant::now(),
+            owner: peer.pid,
+        });
+        if !state.following {
+            state.following = true;
+            let system = Arc::clone(&self.system);
+            let cursor = Arc::clone(&self.cursor);
+            let shutdown = Arc::clone(&self.shutdown);
+            let limits = self.limits.clone();
+            std::thread::spawn(move || follow_cursor(system.as_ref(), &cursor, &limits, &shutdown));
+        }
+        Ok(())
+    }
+
+    /// `cursor.hide`：隐藏真实屏幕上的光标，不再盯着目标窗口（本轮结束、设置里关掉光标都走这里）。
+    /// 没显示时什么都不做，可重复调用。
+    fn cursor_hide(&self) {
+        let mut state = self.cursor.lock().unwrap_or_else(|e| e.into_inner());
+        state.target = None;
+        state.shown = None;
+        // 平台层的隐藏本身可重复调用；不看 `shown`，平台层与这里的记录对不上时也一定藏掉。
+        self.system.hide_cursor_overlay();
+    }
+
+    /// `app.focus`：把应用连同这个窗口切到前台。用户点画中画的画面时由插件调用，不是模型的工具，
+    /// 所以不过让路（是用户自己的动作）。
+    ///
+    /// 返回成功时三件事都成立：应用在前台、这个窗口是应用的主窗口（在应用的窗口里最前）；做不到回错误码，
+    /// 不报成功：
+    /// 1. 停掉所有应用正在盯的善后：这次切前台是用户自己的（同用户亲手点那个窗口，善后以 `UserSwitched` 收手），
+    ///    不能被上一个动作的善后当成「目标抢了前台」切回去。要排在动窗口之前：恢复、抬窗口
+    ///    本身就可能让应用跳上来，善后还在盯的话会在激活之前就把它切回去；
+    /// 2. 最小化的先恢复；
+    /// 3. 写 `AXMain` 再 `AXRaise`。实机文本编辑在后台时，只做 `AXRaise` 会把窗口排到最前、主窗口却不变，激活后切到前台的是
+    ///    原来的主窗口（按键排查时复现过）。写 `AXMain` 是尽力而为，成没成以回读为准；
+    /// 4. 激活应用，等它真的到前台（最多 `ACTIVATE_WAIT`），等不到回 `activation_denied`；
+    /// 5. 回读主窗口：还不是这个窗口时，应用已在前台，再写一次 `AXMain`、`AXRaise`，等到它成为主窗口（最多 `ACTIVATE_WAIT`），
+    ///    仍不是回 `activation_denied`。
+    fn app_focus(
+        &self,
+        params: AppFocusParams,
+        peer: Peer,
+        deadline: Instant,
+    ) -> Result<(), RpcError> {
+        let app = self
+            .system
+            .running_app(&params.bundle_id)
+            .ok_or_else(|| business(ErrorCode::AppNotFound))?;
+        self.check_target(&params.bundle_id, Some(app.pid), peer)?;
+        let window = self
+            .system
+            .windows(app.pid)
+            .map_err(|error| window_state_error(app.pid, params.window_id, error))?
+            .into_iter()
+            .find(|window| window.window_id == params.window_id)
+            .ok_or_else(|| business(ErrorCode::WindowUnavailable))?;
+        self.aftercare.stop_all();
+        if window.minimized {
+            self.system
+                .restore_window(app.pid, window.window_id)
+                .map_err(system_error)?;
+        }
+        self.make_main(app.pid, &params.bundle_id, window.window_id, deadline)?;
+        self.system.activate_app(app.pid).map_err(system_error)?;
+        // 激活是异步的，系统也可能不给（协作式激活）：同短抢前台，回读到它真的到了前台才算成功。
+        let target = FrontApp {
+            pid: app.pid,
+            bundle_id: Some(app.bundle_id.clone()),
+        };
+        let until = (Instant::now() + ACTIVATE_WAIT).min(deadline);
+        if !self.wait_until_front(&target, until) {
+            log::info!(
+                "focus window {}: the app did not become frontmost",
+                window.window_id
+            );
+            return Err(business(ErrorCode::ActivationDenied));
+        }
+        if self.is_main_window(app.pid, window.window_id) {
+            return Ok(());
+        }
+        // 后台时抬不起来的窗口，应用到了前台之后再抬一次。
+        self.make_main(app.pid, &params.bundle_id, window.window_id, deadline)?;
+        let until = (Instant::now() + ACTIVATE_WAIT).min(deadline);
+        loop {
+            if self.is_main_window(app.pid, window.window_id) {
+                return Ok(());
+            }
+            let remaining = until.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                log::info!(
+                    "focus window {}: the app came to the front but the window did not become its main window",
+                    window.window_id
+                );
+                return Err(business(ErrorCode::ActivationDenied));
+            }
+            std::thread::sleep(ACTIVATE_POLL.min(remaining));
+        }
+    }
+
+    /// 把窗口设成应用的主窗口并排到最前：写 `AXMain`（尽力而为）再 `AXRaise`。成没成由调用方回读主窗口判断。
+    fn make_main(
+        &self,
+        pid: i32,
+        bundle_id: &str,
+        window_id: u32,
+        deadline: Instant,
+    ) -> Result<(), RpcError> {
+        if let Ok(root) = self.system.window_root(pid, window_id, deadline)
+            && let Err(error) = root.set_main()
+        {
+            log::info!("focus window {window_id}: cannot set AXMain: {error:?}");
+        }
+        match self.raise_window(pid, bundle_id, window_id, deadline, "focus")? {
+            RaiseOutcome::Raised => {}
+            RaiseOutcome::ActionRejected | RaiseOutcome::RootUnavailable(_) => {
+                log::info!("focus window {window_id}: could not raise it")
+            }
+        }
+        Ok(())
+    }
+
+    /// 这个窗口此刻是不是应用的主窗口（读不到窗口列表时按不是）。
+    fn is_main_window(&self, pid: i32, window_id: u32) -> bool {
+        self.system.windows(pid).is_ok_and(|windows| {
+            windows
+                .iter()
+                .any(|window| window.window_id == window_id && window.main)
+        })
+    }
+
+    /// `app.icon`：应用图标，边长 `APP_ICON_SIZE` 的 PNG（base64）。只给画中画的卡片用：不碰应用，不过让路。
+    fn app_icon(&self, params: AppIconParams) -> Result<AppIconResult, RpcError> {
+        let png = self
+            .system
+            .app_icon_png(&params.bundle_id, APP_ICON_SIZE)
+            .map_err(system_error)?;
+        Ok(AppIconResult {
+            png: crate::base64::encode(&png),
         })
     }
 
@@ -1837,6 +2285,25 @@ impl<S: System> Service<S> {
                 "click",
             )?;
         }
+        // 画中画的落点：不论下面走 AX 定位、AX 动作还是原始点击，点的都是 `point` 这一点
+        // （原始点击按它投递），换成窗口内坐标交给插件算光标。
+        let landing = window_local(&view.window.frame, point);
+        self.click_node_at(view, node, info, point, ax_method, click, act)
+            .map(|report| with_landing(report, landing))
+    }
+
+    /// `click_node` 核对完、定下落点之后真正点下去的那一段（三条路见 `click_node`）。
+    #[allow(clippy::too_many_arguments)]
+    fn click_node_at(
+        &self,
+        view: &TableView<'_, S::Node>,
+        node: &S::Node,
+        info: &NodeInfo,
+        point: Point,
+        ax_method: ActionMethod,
+        click: Click,
+        act: &Act<'_>,
+    ) -> Result<ActionReport, RpcError> {
         let text = self.text_kind(view.pid, node, info);
         // 带 Cmd 点完看「插入点动没动」，只对能读准选区的文本框有意义：Chromium 内核的应用在后台
         // 点击后不更新选区（11-04 实测），插入点没动说明不了没点中，不能拿它当重点的理由。
@@ -1944,7 +2411,9 @@ impl<S: System> Service<S> {
             // `via=raw` 的含义是「跳过 AX、走原始点击分层」，这里本来就没有 AX 可跳。
             Some(ClickVia::Raw) | None => RawRoute::Layered { check_caret: false },
         };
+        let landing = window_local(&view.window.frame, screen);
         self.raw_click(view, None, screen, click.count, route, act)
+            .map(|report| with_landing(report, landing))
     }
 
     /// 按坐标点击时，屏幕坐标 `screen` 这一点上压着目标应用自己的另一个窗口（对话框、浮动面板），
@@ -3059,7 +3528,14 @@ impl<S: System> Service<S> {
             scroll_by_bar(target.node, params.direction, steps, deadline)?
         {
             // 滚动条也是 AXValue：实际走的路就是写值，不是执行 AX 动作。
-            return Ok(action_report(ActionMethod::AxValue, confirmed, value_after));
+            let mut report = action_report(ActionMethod::AxValue, confirmed, value_after);
+            // 画中画的落点：滚动区域露在窗口里那部分的中点（与滚轮的落点同一算法）；元素没有位置时没有落点。
+            report.landing = target
+                .info
+                .frame
+                .and_then(|frame| scroll_point(&view.window.frame, &frame).ok())
+                .map(|center| window_local(&view.window.frame, center));
+            return Ok(report);
         }
         // 条走不通（网页这类没有原生滚动条的区域）：滚轮按坐标命中窗口，所以先过窗口检查——
         // 不在当前桌面上的窗口要在这里挡下，后台滚轮也一样。
@@ -3085,6 +3561,8 @@ impl<S: System> Service<S> {
         // 契约：`amount` 是步数，滚轮一步滚 `SCROLL_LINES_PER_STEP` 行；方向 Up / Left 为负。
         // `steps` 上限是 `MAX_SCROLL_STEPS`，转 i32 不会溢出。
         let lines = steps as i32 * SCROLL_LINES_PER_STEP;
+        // 画中画的落点：滚轮落下的那一点（窗口内坐标）。
+        let landing = window_local(&window.frame, center);
         let (dx, dy) = match params.direction {
             ScrollDirection::Down => (0, lines),
             ScrollDirection::Up => (0, -lines),
@@ -3102,7 +3580,12 @@ impl<S: System> Service<S> {
             };
             match self.system.post_raw_wheel(wheel) {
                 // 定向投出去的滚轮没有可回读的东西，又依赖未公开字段：与原始点击同一口径，不报确认。
-                Ok(()) => return Ok(action_report(ActionMethod::RawEvent, false, None)),
+                Ok(()) => {
+                    return Ok(with_landing(
+                        action_report(ActionMethod::RawEvent, false, None),
+                        landing,
+                    ));
+                }
                 Err(SystemError::Other(detail)) => {
                     log::info!("raw wheel failed ({detail}); scrolling in the foreground");
                 }
@@ -3122,7 +3605,7 @@ impl<S: System> Service<S> {
         // 全局滚轮没有可回读的值：投递成功即算确认（与按键、菜单同口径）。
         let mut report = action_report(ActionMethod::Mouse, true, None);
         shown.apply(&mut report);
-        Ok(report)
+        Ok(with_landing(report, landing))
     }
 
     /// `app.pressKey`：
@@ -3308,8 +3791,10 @@ impl<S: System> Service<S> {
             to.y,
             window.frame
         );
+        // 画中画的落点：拖拽的终点（窗口内坐标）。两条路（AX 写选区、真实光标拖）都落在这里。
+        let landing = window_local(&window.frame, to);
         if let Some(report) = self.drag_by_caret(pid, &window, from, to, act.deadline)? {
-            return Ok(report);
+            return Ok(with_landing(report, landing));
         }
         let ((), shown) = self.in_foreground(
             act,
@@ -3322,7 +3807,7 @@ impl<S: System> Service<S> {
         // 验收时拖拽落到了别的窗口上，回报却是已确认）。
         let mut report = action_report(ActionMethod::Mouse, false, None);
         shown.apply(&mut report);
-        Ok(report)
+        Ok(with_landing(report, landing))
     }
 
     /// 起止都落在同一个原生文本框里的拖拽（拖选文字）：两端各换算成字，用 AX 写选区、回读。
@@ -3734,6 +4219,8 @@ impl<S: System> Service<S> {
         )?;
         let mut report = action_report(ActionMethod::Mouse, true, None);
         shown.apply(&mut report);
+        // 画中画的落点：悬停的那一点（窗口内坐标）。
+        report.landing = Some(window_local(&window.frame, screen));
         Ok(HoverResult {
             report,
             screenshot,
@@ -4195,6 +4682,18 @@ impl<S: System> Service<S> {
 
     fn peer_chain(&self, peer: Peer) -> Vec<i32> {
         refusal::peer_chain(peer.pid, |pid| self.system.parent_pid(pid))
+    }
+
+    /// 只给了窗口号的请求（`view.stream`）过固定拒绝：按窗口的属主找到应用，再走 [`Service::check_target`]。
+    ///
+    /// 默认拒绝：找不到属主（窗口不在了、属主不是带包名的应用）回 `window_unavailable`，不给认不出是谁的窗口取流。
+    /// 不这样查的话，拿着密码管理器、系统设置或 FtAi 自己的窗口号就能绕过 `app.state` 那道拒绝看到画面。
+    fn check_window_app(&self, window_id: u32, peer: Peer) -> Result<(), RpcError> {
+        let app = self
+            .system
+            .window_app(window_id)
+            .ok_or_else(|| business(ErrorCode::WindowUnavailable))?;
+        self.check_target(&app.bundle_id, Some(app.pid), peer)
     }
 
     fn check_target(&self, bundle_id: &str, pid: Option<i32>, peer: Peer) -> Result<(), RpcError> {
@@ -5157,6 +5656,120 @@ fn submenu_contents<N: AxNode>(node: &N) -> Result<Vec<N>, AxError> {
     }
 }
 
+/// `view.stream` 写一行结果；写不出去（客户端断开）返回 false。
+fn send_line(sink: &mut dyn ViewSink, id: &Value, line: ViewStreamLine) -> bool {
+    match serde_json::to_value(line) {
+        Ok(result) => sink.send(&encode(Response::success(id.clone(), result))),
+        // 帧、配置都是协议里的简单结构，序列化不会失败；万一失败当作这一路走不下去。
+        Err(error) => {
+            log::warn!("view.stream: cannot encode a line: {error}");
+            false
+        }
+    }
+}
+
+/// `view.stream` 写一行错误（之后结束这一路）。
+fn send_failure(sink: &mut dyn ViewSink, id: &Value, error: RpcError) {
+    let _ = sink.send(&encode(Response::failure(id.clone(), error)));
+}
+
+/// 真实屏幕上光标的跟随线程：光标显示着时每 `Limits::cursor_follow_poll` 看一次目标窗口，把光标窗口摆成该有的样子。
+///
+/// - 发 `cursor.show` 的进程不在了（FtAi 崩溃、被强退，发不出 `cursor.hide`）：隐藏，不再盯；
+/// - 目标窗口关掉：隐藏，不再盯它（之后的 `cursor.show` 换目标、重新起线程）；
+/// - 最小化、不在当前桌面：隐藏；回来后按原来的落点再显示。藏着时没有位置与层级要跟，放慢到
+///   `Limits::cursor_hidden_poll` 只等它回来；
+/// - 窗口被挪动、被抬到光标前面（用户点了它、短抢前台）：重新放到目标的上一层，不等下一次动作；
+/// - 静止满 `cursor_idle_fade` 降透明度，下一次 `cursor.show` 恢复。
+///
+/// 每一轮只查目标这一个窗口（`window_state`）与紧贴它前面的那一个（`window_above`），不枚举屏幕上的全部窗口：
+/// 线程拿着光标锁查，`cursor.show` / `cursor.hide` 最多等它一次查询。只在样子真的要变时才交给平台层：平台层每改一次
+/// 都会动光标窗口，没变化时什么都不做。没有目标（`cursor.hide` 之后）或服务要退出时线程结束。
+fn follow_cursor<S: System>(
+    system: &S,
+    cursor: &Mutex<CursorState>,
+    limits: &Limits,
+    shutdown: &AtomicBool,
+) {
+    // 平台层显示失败只记第一次：每 `poll` 一次，不去重会刷满日志。
+    let mut warned = false;
+    let mut poll = limits.cursor_follow_poll;
+    loop {
+        std::thread::sleep(poll);
+        let mut state = cursor.lock().unwrap_or_else(|e| e.into_inner());
+        if shutdown.load(Ordering::SeqCst) {
+            state.following = false;
+            return;
+        }
+        let Some(target) = state.target else {
+            state.following = false;
+            return;
+        };
+        let window = system
+            .process_alive(target.owner)
+            .then(|| system.window_state(target.window_id))
+            .flatten();
+        let Some(window) = window else {
+            // 调用方没了，或目标窗口关了：光标没人会再收回，也没有窗口可贴，隐藏并结束。
+            if state.shown.take().is_some() {
+                system.hide_cursor_overlay();
+            }
+            state.target = None;
+            state.following = false;
+            return;
+        };
+        if !cursor_visible(Some(&window)) {
+            if state.shown.take().is_some() {
+                system.hide_cursor_overlay();
+            }
+            poll = limits.cursor_hidden_poll;
+            continue;
+        }
+        poll = limits.cursor_follow_poll;
+        let wanted = CursorOverlay {
+            at: cursor_screen_point(window.frame, target.local),
+            above: target.window_id,
+            opacity: cursor_opacity(target.moved_at.elapsed(), limits.cursor_idle_fade),
+            pulse: false,
+        };
+        // 紧贴的样子只有一种：光标窗口正排在目标前面一个。目标被别的窗口盖住时光标跟着被盖住，正是想要的，不用动；
+        // 目标被抬到光标前面、平台层没有光标窗口（刚被隐藏过）时要重新摆。
+        let attached = system.cursor_window().is_some_and(|cursor_window| {
+            system.window_above(target.window_id) == Some(cursor_window)
+        });
+        if state.shown == Some(wanted) && attached {
+            continue;
+        }
+        match system.show_cursor_overlay(wanted) {
+            Ok(()) => state.shown = Some(wanted),
+            Err(error) => {
+                if !warned {
+                    log::warn!(
+                        "cursor overlay could not follow window {}: {error:?}",
+                        target.window_id
+                    );
+                    warned = true;
+                }
+                state.shown = None;
+            }
+        }
+    }
+}
+
+/// 屏幕坐标换成窗口内坐标（相对窗口左上角，单位点）：动作回报的落点按它给。
+fn window_local(window: &Rect, screen: Point) -> Point {
+    Point {
+        x: screen.x - window.x,
+        y: screen.y - window.y,
+    }
+}
+
+/// 给动作回报补上落点。落点只给插件算光标，`render_action` 不输出它（模型看到的回报不变）。
+fn with_landing(mut report: ActionReport, landing: Point) -> ActionReport {
+    report.landing = Some(landing);
+    report
+}
+
 /// 组装动作回报：值来自对方应用，按 `MAX_VALUE_CHARS` 截断（与 `app.state` 一致）。
 fn action_report(
     method: ActionMethod,
@@ -5173,6 +5786,8 @@ fn action_report(
         waited_ms: None,
         menu_closed: false,
         focus_stolen: None,
+        // 画中画的落点：点击、悬停、拖拽、滚动由各自的方法按实际落下的位置补上，其余动作没有。
+        landing: None,
     }
 }
 

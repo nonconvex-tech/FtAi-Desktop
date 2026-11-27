@@ -27,6 +27,8 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 #[cfg(unix)]
 use tokio::net::UnixStream;
+#[cfg(unix)]
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
 /// 拉起小程序之后等它把 socket 建出来：与开发工具 `cu-cli` 一样等 5 秒（无依据，照它的做法）。
 #[cfg(unix)]
@@ -189,6 +191,104 @@ impl HelperClient {
                 });
             }
             Ok(response.result.unwrap_or(Value::Null))
+        }
+        .boxed()
+    }
+}
+
+/// 一次「一次请求、多次回复」的调用（画中画的 `view.stream`）：一条独占的连接，按行读回复。
+///
+/// 丢弃它就关掉连接，小程序随之停止取流、释放资源（宿主协议的取消订阅就是丢弃它）。
+pub struct HelperStream {
+    #[cfg(unix)]
+    lines: tokio::io::Lines<BufReader<OwnedReadHalf>>,
+    /// 写端要留着：只关读端不会让小程序看到断开。
+    #[cfg(unix)]
+    _writer: OwnedWriteHalf,
+}
+
+#[cfg(unix)]
+impl HelperStream {
+    /// 下一行回复：`Ok(Some(结果))` 是一行结果；`Err` 是一行业务或协议错误（小程序随后关连接）；
+    /// `Ok(None)` 是连接关了（小程序推完结束行，或者崩溃、闲置退出）。
+    ///
+    /// 不设超时：窗口最小化、不在当前桌面时小程序本来就不推新帧，等多久都正常。
+    pub async fn next(&mut self) -> Result<Option<Value>, HelperError> {
+        let line = self
+            .lines
+            .next_line()
+            .await
+            .map_err(|error| internal(format!("could not read the stream: {error}")))?;
+        let Some(line) = line else {
+            return Ok(None);
+        };
+        let response: Response = serde_json::from_str(line.trim_end())
+            .map_err(|error| internal(format!("the stream line is not valid JSON: {error}")))?;
+        if let Some(error) = response.error {
+            return Err(HelperError {
+                code: error.business_code(),
+                rpc_code: Some(error.code),
+                message: error.message,
+                data: error.data,
+            });
+        }
+        Ok(Some(response.result.unwrap_or(Value::Null)))
+    }
+}
+
+#[cfg(unix)]
+impl HelperClient {
+    /// 开一路多次回复的调用：另开一条连接发请求，之后从 [`HelperStream::next`] 一行一行读。
+    pub fn stream(
+        &self,
+        method: Method,
+        params: Value,
+    ) -> BoxFuture<'static, Result<HelperStream, HelperError>> {
+        let socket = self.socket.clone();
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        async move {
+            let request = Request::new(json!(id), method, Some(params));
+            let mut line = serde_json::to_string(&request)
+                .map_err(|error| internal(format!("could not encode the request: {error}")))?;
+            line.push('\n');
+            let stream = UnixStream::connect(&socket).await.map_err(|error| {
+                internal(format!(
+                    "could not connect to the computer-use helper ({}): {error}",
+                    socket.display()
+                ))
+            })?;
+            let (reader, mut writer) = stream.into_split();
+            writer
+                .write_all(line.as_bytes())
+                .await
+                .map_err(|error| internal(format!("could not send the request: {error}")))?;
+            Ok(HelperStream {
+                lines: BufReader::new(reader).lines(),
+                _writer: writer,
+            })
+        }
+        .boxed()
+    }
+}
+
+#[cfg(not(unix))]
+impl HelperStream {
+    pub async fn next(&mut self) -> Result<Option<Value>, HelperError> {
+        Ok(None)
+    }
+}
+
+#[cfg(not(unix))]
+impl HelperClient {
+    pub fn stream(
+        &self,
+        _method: Method,
+        _params: Value,
+    ) -> BoxFuture<'static, Result<HelperStream, HelperError>> {
+        async move {
+            Err(internal(
+                "the computer-use helper is only available on macOS".to_string(),
+            ))
         }
         .boxed()
     }
