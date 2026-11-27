@@ -157,6 +157,8 @@ pub(crate) struct SessionState {
     streaming: Vec<FollowItem>,
     /// 当前这次未落盘流式缓冲中已收到的最后一条 chunk 序号 `(attempt_id, index)`，用于去重在途流帧。
     streaming_through: Option<(String, u64)>,
+    /// 由操作系统网络变化触发的自动重试：在 `open_turn` 时与 `turn/start` 原子落盘标记并允许无新增输入续跑。
+    pending_network_retry: Option<crate::network_retry::RetryableNetworkFailure>,
 }
 
 impl SessionState {
@@ -424,13 +426,14 @@ impl LiveSession {
 
     /// 开一轮：看取消、记 `turn/start`、认领这一轮的输入，一次做完。0.12 的 `turn()` 到第一步的认领之间没有等待，取消插不进来；
     /// 这里持着锁（取消也要这把锁），效果相同：要么这一轮没开，什么都没记、输入都在队列里；要么输入已经认领，由这一轮负责把它写进
-    /// 对话或放回队列（[`LiveSession::return_claimed`]）。已经取消时为 None。返回轮次号与认领的输入。
+    /// 对话或放回队列（[`LiveSession::return_claimed`]）。已经取消时为 None。返回轮次号、认领的输入以及是否为网络自动重试轮次。
     pub(crate) fn open_turn(
         &self,
         cancel: &watch::Receiver<bool>,
-    ) -> anyhow::Result<Option<(u64, Vec<Value>)>> {
+    ) -> anyhow::Result<Option<(u64, Vec<Value>, bool)>> {
         let mut state = self.state.lock().unwrap();
         if *cancel.borrow() {
+            state.pending_network_retry = None;
             return Ok(None);
         }
         let turn = state
@@ -441,12 +444,25 @@ impl LiveSession {
             .max()
             .unwrap_or(0)
             + 1;
-        self.record_locked(
-            &mut state,
-            vec![Event::new("turn/start", json!({ "turn": turn }))],
-        )?;
+        let retry = state.pending_network_retry.take();
+        let mut opening = Vec::with_capacity(2);
+        if let Some(failure) = &retry {
+            // 与 `turn/start` 在同一批次落盘可忽略标记，确保崩溃或重启后仍严格保持「同一次失败最多自动重试 1 次」。
+            let mut marker = Event::new(
+                crate::network_retry::NETWORK_AUTO_RETRY_EVENT,
+                json!({
+                    "failedTurn": failure.turn,
+                    "retryTurn": turn,
+                    "errorCode": failure.error_code,
+                }),
+            );
+            marker.ignorable = true;
+            opening.push(marker);
+        }
+        opening.push(Event::new("turn/start", json!({ "turn": turn })));
+        self.record_locked(&mut state, opening)?;
         let claimed = self.claim_locked(&mut state, Target::NextTurn)?;
-        Ok(Some((turn, claimed)))
+        Ok(Some((turn, claimed, retry.is_some())))
     }
 
     /// 认领的输入还没写进对话就取消了：放回排队的最前面，下一轮先发（0.12 在这里丢掉，用户的输入就两边都没有了）。输入不写进对话就
@@ -602,6 +618,45 @@ impl LiveSession {
         true
     }
 
+    /// 原子检查会话在当前时刻是否满足网络错误自动重试条件；满足时立即置为运行中并登记自动重试上下文，
+    /// 防止与并发的用户发送、队列操作或重复 network change 事件竞态。
+    pub(crate) fn start_network_retry(
+        &self,
+        now_ms: u64,
+        window_ms: u64,
+    ) -> Option<crate::network_retry::RetryableNetworkFailure> {
+        let mut state = self.state.lock().unwrap();
+        if state.running
+            || state.restarting
+            || state.inbox.has_pending()
+            || !state.staged_files.is_empty()
+        {
+            return None;
+        }
+        if crate::catalog::SessionApp::of(&state.events)
+            .is_some_and(|app| !app.listed && !app.editable)
+        {
+            return None;
+        }
+        let folded = crate::network_retry::NetworkFailureState::of(&state.events);
+        let failure = folded.eligible(&state.header, now_ms, window_ms)?.clone();
+        if !crate::network_retry::has_retryable_surface(&state.events) {
+            return None;
+        }
+        state.pending_network_retry = Some(failure.clone());
+        state.running = true;
+        state.restarting = false;
+        state.drop_claimed = false;
+        state.wake_requested = false;
+        state.cancel = Some(watch::channel(false).0);
+        state.cancel_reason = json!({ "kind": "user" });
+        LiveSession::broadcast(&mut state, FollowItem::Status { running: true });
+        if !std::mem::replace(&mut state.reported_running, true) {
+            let _ = self.notify.send(Notice::Status(AgentStatus::Running));
+        }
+        Some(failure)
+    }
+
     /// 占住空闲的会话做手动压缩（0.12 的 runMaintenance），返回这次的取消信号；不空闲时为 None。结束时同驱动一样
     /// [`LiveSession::stop_running`]。
     pub(crate) fn start_maintenance(&self) -> Option<watch::Receiver<bool>> {
@@ -639,6 +694,7 @@ impl LiveSession {
         state.running = false;
         state.maintenance = false;
         state.cancel = None;
+        state.pending_network_retry = None;
         // 驱动没能记下这次调用的结局就退出了（见 Engine::drive 的 turn failed）：留着的增量不再属于任何调用
         state.streaming.clear();
         state.streaming_through = None;
@@ -1297,6 +1353,12 @@ impl Engine {
         self.catalog.watch()
     }
 
+    /// 扫描会话目录，返回当前满足网络错误自动重试时间窗口的候选会话 id（读盘，须在阻塞线程调用）。
+    pub(crate) fn network_retry_candidates(&self, now_ms: u64, window_ms: u64) -> Vec<String> {
+        self.catalog
+            .network_retry_candidates(&self.store, now_ms, window_ms)
+    }
+
     /// 本进程内存里的会话（0.12 的 `sessions.get`）：不从磁盘读、不取写锁，也不算一次取用（空闲时长不重算）。问有没有在
     /// 进行的工作时用，没在内存里的会话什么都没在跑。拿着返回的会话时它不会被卸下，用完就放掉。
     pub fn live(&self, id: &str) -> Option<Arc<LiveSession>> {
@@ -1586,6 +1648,7 @@ impl Engine {
                         followers: Vec::new(),
                         streaming: Vec::new(),
                         streaming_through: None,
+                        pending_network_retry: None,
                     }),
                     notify,
                     catalog: self.catalog.clone(),

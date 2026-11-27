@@ -753,7 +753,7 @@ fn last_position(events: &[Event]) -> (u64, u64) {
 impl Engine {
     /// 会话的驱动（0.12 的 ReactLoopAgent.kick）：一轮接一轮，直到队列空了，或这一轮没有正常结束（取消、失败时排着的
     /// 消息留在队列里，等下一次发送）。调用方已经把会话标为运行中，退出时清掉；取消之后又来了发送就接着跑。
-    async fn drive(self: Arc<Self>, session: Arc<LiveSession>) {
+    pub(crate) async fn drive(self: Arc<Self>, session: Arc<LiveSession>) {
         self.announce(&session).await;
         loop {
             if self.exiting.load(Ordering::Relaxed) {
@@ -841,7 +841,7 @@ impl Engine {
         session: &LiveSession,
         cancel: watch::Receiver<bool>,
     ) -> anyhow::Result<bool> {
-        let Some((turn, claimed)) = session.open_turn(&cancel)? else {
+        let Some((turn, claimed, is_retry)) = session.open_turn(&cancel)? else {
             // 还没开始就停了：这一轮没开、不记 turn/start，输入留在队列（同 0.12 的 turn() 开头）。Goal 照样知道这次被停下了
             crate::goal::turn_ended(self, session, &self.cancelled_reason(session));
             return Ok(false);
@@ -908,8 +908,9 @@ impl Engine {
                 if let Some(ending) = stopping.take() {
                     break ending;
                 }
-                // 第一步就没有输入（排着的消息在认领前被删掉了）：这一轮空着结束
-                if step == 0 {
+                // 第一步就没有输入（排着的消息在认领前被删掉了）：这一轮空着结束；
+                // 网络自动重试轮次沿用已有上下文继续请求模型，不追加新的用户消息。
+                if step == 0 && !is_retry {
                     break Ending::Completed;
                 }
             }

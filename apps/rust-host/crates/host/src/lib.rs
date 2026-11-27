@@ -431,6 +431,43 @@ fn model_network() -> ftai_framework::PluginSpec {
     .inject(&[LLM.name(), FTAI_NETWORK.name()])
 }
 
+/// 操作系统网络变化时，自动重试 12 小时内因网络错误失败且用户未后续操作过的顶层对话（每场失败最多 1 次）。
+fn network_auto_retry() -> ftai_framework::PluginSpec {
+    use ftai_agent::remote::ENGINE;
+    use ftai_plugin_network::FTAI_NETWORK;
+    ftai_framework::PluginSpec::new(
+        "network-auto-retry",
+        |ctx: ftai_framework::Context, (): ()| async move {
+            let engine = ctx
+                .get(ENGINE)
+                .ok_or_else(|| anyhow::anyhow!("agent engine service is gone"))?;
+            let network = ctx
+                .get(FTAI_NETWORK)
+                .ok_or_else(|| anyhow::anyhow!("network service is gone"))?;
+            let mut changes = network.subscribe_network_change();
+            ctx.spawn(async move {
+                loop {
+                    match changes.recv().await {
+                        Ok(()) => {
+                            ftai_agent::network_retry::retry_network_failed_sessions(&engine).await;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                            tracing::debug!(
+                                skipped,
+                                "network-auto-retry coalesced lagged network change events"
+                            );
+                            ftai_agent::network_retry::retry_network_failed_sessions(&engine).await;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+            Ok(())
+        },
+    )
+    .inject(&[ENGINE.name(), FTAI_NETWORK.name()])
+}
+
 /// 登记全部核心插件（不启用）。`config` 是 Agent 核心的配置。
 pub fn register_plugins(app: &App, config: EngineConfig) -> anyhow::Result<()> {
     register_plugins_with_extensions(app, config, &default_extensions())
@@ -491,6 +528,7 @@ pub fn register_plugins_with_extensions(
     app.register(ftai_plugin_storage_usage::plugin())?;
     app.register(ftai_plugin_computer_use::plugin())?;
     app.register(model_network())?;
+    app.register(network_auto_retry())?;
     app.register(ftai_plugin_importer::plugin())?;
     if let Some(register) = extensions.register_plugins {
         register(app)?;
@@ -749,6 +787,7 @@ pub fn composition_with_extensions(
         ));
     }
     rows.push(("model-network", Value::Null));
+    rows.push(("network-auto-retry", Value::Null));
     Ok(rows)
 }
 

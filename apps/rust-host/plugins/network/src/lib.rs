@@ -10,6 +10,7 @@
 //!   （TS 插件进程）经本机隧道代理（[`local_proxy`]）。
 //! - **宿主协议**：读设置、整份覆盖保存、测试连接（[`probe`]）；错误给稳定的错误码 `ftai-network/*`，由界面翻译。
 
+pub mod change;
 pub mod client;
 pub mod config;
 pub mod local_proxy;
@@ -49,6 +50,7 @@ pub const FTAI_NETWORK: ServiceKey<FtaiNetwork> = ServiceKey::new("ftaiNetwork")
 
 const DEFAULT_PASSWORD_REF: &str = "FTAI_FETCH_PROXY_PASSWORD";
 const DEFAULT_SYSTEM_POLL: Duration = Duration::from_secs(15);
+const NETWORK_CHANGE_CHANNEL_CAPACITY: usize = 16;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -61,6 +63,12 @@ pub struct Config {
     /// 跟随系统设置时重读系统代理的间隔；默认 15 秒。
     #[serde(default)]
     pub system_poll_ms: Option<u64>,
+    /// 操作系统网络变化事件的防抖窗口（毫秒）；默认 2000 毫秒。
+    #[serde(default)]
+    pub network_change_debounce_ms: Option<u64>,
+    /// 是否启用操作系统网络变化监听；默认开启（测试可关闭后手动触发）。
+    #[serde(default)]
+    pub watch_network_changes: Option<bool>,
 }
 
 /// 插件：等凭据服务与宿主协议就绪，装好第一份代理后提供 [`FTAI_NETWORK`] 并登记宿主协议方法。
@@ -72,6 +80,10 @@ pub fn plugin() -> PluginSpec {
         let poll = config
             .system_poll_ms
             .map_or(DEFAULT_SYSTEM_POLL, Duration::from_millis);
+        let debounce = config
+            .network_change_debounce_ms
+            .map_or(change::DEFAULT_DEBOUNCE, Duration::from_millis);
+        let watch_changes = config.watch_network_changes.unwrap_or(true);
         let network = Arc::new(FtaiNetwork::new(config, credentials, launch_environment())?);
         // 第一份代理装好再提供服务：依赖它的插件拿到的从一开始就是按设置出网的客户端
         network.reload_queued().await?;
@@ -80,6 +92,29 @@ pub fn plugin() -> PluginSpec {
         ctx.spawn(network.local.clone().serve(listener)?);
         ctx.provide(FTAI_NETWORK, network.clone())?;
         register_remote(&ctx, &network)?;
+        if watch_changes {
+            let (raw_changes, guard) = change::start_watcher();
+            // 随插件作用域撤销释放系统监听句柄，避免宿主停用插件时残留后台线程或系统回调。
+            ctx.effect(move || drop(guard));
+            let changed = network.clone();
+            ctx.spawn(async move {
+                change::debounce_events(raw_changes, debounce, move || {
+                    let changed = changed.clone();
+                    async move {
+                        if changed.follows_system_settings()
+                            && let Err(error) = changed.reload_queued().await
+                        {
+                            tracing::warn!(
+                                "ftai-network: reloading the system proxy on network change failed: {error:#}"
+                            );
+                        }
+                        tracing::info!("ftai-network: OS network change detected");
+                        changed.notify_network_change();
+                    }
+                })
+                .await;
+            });
+        }
         let polled = network.clone();
         ctx.spawn(async move {
             loop {
@@ -160,6 +195,8 @@ pub struct FtaiNetwork {
     queue: tokio::sync::Mutex<()>,
     /// 插件开始服务时在回环地址上监听；直接 [`FtaiNetwork::new`] 出来的没有。
     local: Arc<LocalProxy>,
+    /// 操作系统网络变化广播通道：防抖后的系统级 network change 事件通知给订阅者（如断网失败对话自动重试）。
+    changes: tokio::sync::broadcast::Sender<()>,
 }
 
 impl FtaiNetwork {
@@ -181,6 +218,7 @@ impl FtaiNetwork {
         };
         // 这一份也由输入推导：重读到同样的输入时不重建，所以默认设置下环境变量里的代理要从这里就算进去
         let plan = resolve_proxy_plan(&inputs.config, &env, &inputs.system, None);
+        let (changes, _) = tokio::sync::broadcast::channel(NETWORK_CHANGE_CHANNEL_CAPACITY);
         Ok(FtaiNetwork {
             config_path: config.config_path,
             password_ref,
@@ -195,7 +233,18 @@ impl FtaiNetwork {
             logged: Mutex::new(None),
             queue: tokio::sync::Mutex::new(()),
             local: Arc::default(),
+            changes,
         })
+    }
+
+    /// 订阅操作系统网络变化事件（已做防抖，仅在网络存在活动路由时触发）。
+    pub fn subscribe_network_change(&self) -> tokio::sync::broadcast::Receiver<()> {
+        self.changes.subscribe()
+    }
+
+    /// 主动广播一次网络变化事件（由系统监听回调触发，亦供测试确定性注入）。
+    pub fn notify_network_change(&self) {
+        let _ = self.changes.send(());
     }
 
     /// 当前按代理配好的 HTTP 客户端。每次请求现取：设置变了，下一次请求就用新的。

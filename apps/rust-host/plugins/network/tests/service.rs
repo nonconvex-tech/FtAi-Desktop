@@ -296,6 +296,8 @@ async fn environment_proxies_apply_before_any_setting_is_saved() {
             config_path: dir.path().join("desktop").join("fetch-proxy.json"),
             password_ref: None,
             system_poll_ms: None,
+            network_change_debounce_ms: None,
+            watch_network_changes: Some(false),
         },
         credentials,
         Arc::new(move |name| (name == "HTTP_PROXY").then(|| variable.clone())),

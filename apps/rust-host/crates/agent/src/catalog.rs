@@ -151,8 +151,8 @@ impl Catalog {
         }
     }
 
-    /// 目录的快照：顶层会话，按排序时间从新到旧。先核对磁盘，重读别的进程写过的会话。
-    pub(crate) fn snapshot(&self, store: &SessionStore) -> Vec<CatalogRow> {
+    /// 按磁盘文件戳增量同步目录索引：重读新增或变化过的会话文件，并剔除磁盘上已删除的会话。
+    fn refresh(&self, store: &SessionStore) {
         let scanned = store.scan();
         let stale: Vec<(PathBuf, Stamp)> = {
             let rows = self.rows.lock().unwrap();
@@ -213,9 +213,16 @@ impl Catalog {
                 .is_none_or(|(log, _)| present.contains(log))
         });
         files.retain(|log, _| present.contains(log));
+    }
+
+    /// 目录的快照：顶层会话，按排序时间从新到旧。先核对磁盘，重读别的进程写过的会话。
+    pub(crate) fn snapshot(&self, store: &SessionStore) -> Vec<CatalogRow> {
+        self.refresh(store);
+        let rows = self.rows.lock().unwrap();
         // 排序同 0.12 会话控制器的列表：排序时间从新到旧；相同时按会话查询的顺序，建立时间从新到旧、再按 id（0.12 用
         // localeCompare，id 只有小写字母、数字与连字符，与按字节比的结果相同）
-        let mut listed: Vec<&Entry> = entries
+        let mut listed: Vec<&Entry> = rows
+            .entries
             .values()
             .filter(|entry| entry.header.origin.is_none())
             .collect();
@@ -227,6 +234,39 @@ impl Catalog {
                 .then(a.header.id.cmp(&b.header.id))
         });
         listed.into_iter().map(row).collect()
+    }
+
+    /// 找出在 `now_ms` 时刻、窗口 `window_ms` 内因网络错误失败且用户未后续操作过的顶层候选会话 id（按失败时间从新到旧）。
+    pub(crate) fn network_retry_candidates(
+        &self,
+        store: &SessionStore,
+        now_ms: u64,
+        window_ms: u64,
+    ) -> Vec<String> {
+        self.refresh(store);
+        let rows = self.rows.lock().unwrap();
+        let mut candidates: Vec<(u64, String)> = rows
+            .entries
+            .values()
+            .filter(|entry| {
+                // 排除外部应用建的只读不列出对话，只自动重试用户自己的或可编辑对话。
+                !entry
+                    .fold
+                    .app
+                    .as_ref()
+                    .is_some_and(|app| !app.listed && !app.editable)
+            })
+            .filter_map(|entry| {
+                let failure =
+                    entry
+                        .fold
+                        .network_failure
+                        .eligible(&entry.header, now_ms, window_ms)?;
+                Some((failure.failed_at, entry.header.id.clone()))
+            })
+            .collect();
+        candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        candidates.into_iter().map(|(_, id)| id).collect()
     }
 }
 
@@ -298,6 +338,8 @@ pub(crate) struct Fold {
     app: Option<SessionApp>,
     /// 最近一条 `turn/end`。
     last_turn_end: Option<TurnEnd>,
+    /// 网络错误失败与自动重试资格状态。
+    network_failure: crate::network_retry::NetworkFailureState,
     pressure: Pressure,
 }
 
@@ -367,6 +409,7 @@ impl Fold {
             _ => {}
         }
         self.knobs.apply(event);
+        self.network_failure.apply(event);
         self.pressure.apply(event);
     }
 

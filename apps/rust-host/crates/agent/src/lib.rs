@@ -26,6 +26,7 @@ pub mod interactions;
 pub mod jobs;
 pub mod meter;
 pub mod models;
+pub mod network_retry;
 pub mod orchestrator;
 pub mod permissions;
 pub mod plugin_grants;
