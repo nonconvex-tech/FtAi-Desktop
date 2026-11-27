@@ -1,5 +1,5 @@
 /**
- * 电脑操控的设置页：「系统权限」与「始终允许的应用」两张卡片。
+ * 电脑操控的设置页：「在屏幕上显示操控光标」开关，「系统权限」与「始终允许的应用」两张卡片。
  *
  * 这一页挂在「功能与插件」页电脑操控那一行的详情里，第一张卡是核心给的启用开关，
  * 这里的内容跟在后面。
@@ -19,6 +19,7 @@ import {
   SettingsGroup,
   SettingsPage,
   SettingsRow,
+  Switch,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -28,6 +29,7 @@ import type { MessageScope } from '@ftai/plugin-sdk/features'
 import { IconCheck, IconKey, IconLoader2, IconRefresh, IconTrash } from '@tabler/icons-react'
 import type { AppPermission, PermissionKind } from '../host-remote.ts'
 import type { ComputerUseRuntime, PermissionState } from './runtime.ts'
+import type { CursorSettingRuntime } from './cursor-setting.ts'
 
 /** 三项系统权限在页面上的固定顺序与文案键。 */
 const PERMISSION_ROWS = [
@@ -57,10 +59,14 @@ function errorKey(code: string): string {
   return code === 'permissionDenied' ? 'errors.permissionDenied' : 'errors.internal'
 }
 
-export function createSettings(runtime: ComputerUseRuntime, messages: MessageScope) {
+/**
+ * 设置页组件。`cursor` 是「在屏幕上显示操控光标」的状态，必传：这一行总在。
+ */
+export function createSettings(runtime: ComputerUseRuntime, messages: MessageScope, cursor: CursorSettingRuntime) {
   function ComputerUseSettings() {
     const { t } = useMessages(messages)
     const snapshot = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
+    const cursorState = useSyncExternalStore(cursor.subscribe, cursor.getSnapshot)
     // 正在申请/移除的标识：同一时刻只放行一个动作，避免连点发出多次请求。
     const [busy, setBusy] = useState<string | null>(null)
     // 待确认移除的应用；为空时不显示确认框。
@@ -73,9 +79,10 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
     const alive = useRef(true)
     const refreshTimers = useRef<ReturnType<typeof setTimeout>[]>([])
 
-    // 进入页面时读一次：系统权限与应用名单一起查。
+    // 进入页面时读一次：系统权限与应用名单一起查；「在屏幕上显示操控光标」存在宿主一侧，同时读。
     useEffect(() => {
       void runtime.load()
+      void cursor.load()
     }, [])
 
     // 卸载后不再更新视图，还没触发的反馈计时器一并回收。
@@ -170,6 +177,23 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
     }
 
     return <SettingsPage title={t('title')} description={t('description')}>
+      {/* 画中画：只管真实屏幕上的光标，画中画画面里的光标不受它影响。 */}
+      <SettingsGroup>
+        <SettingsRow
+          title={t('cursor.title')}
+          description={t('cursor.description')}
+          action={<Switch
+            aria-label={t('cursor.title')}
+            checked={cursorState.showCursor}
+            disabled={cursorState.saving}
+            onCheckedChange={(show) => void cursor.setShowCursor(show)}
+          />}
+        />
+      </SettingsGroup>
+      {/* 按失败的是读还是写挑提示，不从错误码推断：写失败的码有好几种。 */}
+      {cursorState.failedOn && <SettingsGroup variant="plain">
+        <p role="alert" className="text-sm text-destructive">{t(cursorState.failedOn === 'save' ? 'cursor.saveFailed' : 'cursor.loadFailed')}</p>
+      </SettingsGroup>}
       <SettingsGroup
         title={t('permissions.title')}
         description={t('permissions.description')}

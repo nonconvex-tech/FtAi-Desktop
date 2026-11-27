@@ -64,12 +64,12 @@
     "hash": "f57974e33434c3cf5f9ca69b084dfa0b4e7869dafa7e4956560d44dc50102704"
   },
   "computer-use:zh-CN": {
-    "keys": 31,
-    "hash": "7afe13660c1442654a0aefc2cf5ee9de3a2f67d169f9e718e1dc8f44f9c9a5bf"
+    "keys": 35,
+    "hash": "c430df62cc7a4944d586fc7b7ba1856e1acb94d49ac5fdd67f699e5546b9a91f"
   },
   "computer-use:en-US": {
-    "keys": 31,
-    "hash": "bf093ead1e8373197b435e0cd30794c1bf9322bb0b6cc5433803fe2fc0a2da09"
+    "keys": 35,
+    "hash": "d92ec32f2b3440644b5e73b62f8fa5efaa961052949e45f967e236fb80d110ed"
   },
   "superagent:zh-CN": {
     "keys": 174,

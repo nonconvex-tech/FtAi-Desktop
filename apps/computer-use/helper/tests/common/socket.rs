@@ -105,6 +105,31 @@ impl Client {
         self.read_reply()
     }
 
+    /// 最多等 `within` 读一行回复：等不到回 `None`（连接还开着、对端没说话）。读完把读超时改回默认。
+    pub fn read_reply_within(&mut self, within: Duration) -> Option<Value> {
+        self.reader
+            .get_ref()
+            .set_read_timeout(Some(within))
+            .unwrap();
+        let mut line = String::new();
+        let read = self.reader.read_line(&mut line);
+        // 对端回完这一行就关了连接时，macOS 上再设读超时回 EINVAL；之后只会读到 EOF，改不回来也无妨。
+        let _ = self.reader.get_ref().set_read_timeout(Some(READ_TIMEOUT));
+        match read {
+            Ok(0) => panic!("连接已断开"),
+            Ok(_) => Some(super::parse_reply(line.trim_end_matches('\n'))),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                None
+            }
+            Err(error) => panic!("读回复失败：{error}"),
+        }
+    }
+
     /// 对端是否已关闭连接（下一次读到 0 字节）。
     pub fn at_eof(&mut self) -> bool {
         let mut line = String::new();

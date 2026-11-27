@@ -496,6 +496,13 @@ pub struct ActionReport {
     /// 之前的动作做完后，目标自己跳到前台、被善后处理过的情况，只报一次；没有为 `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus_stolen: Option<FocusStolen>,
+    /// 画中画：这次动作的落点，窗口内坐标（单位点，相对窗口左上角，与 `Point` 同一套坐标）。
+    /// 按编号点击时是小程序实际点的位置。没有落点的动作（按键、菜单、粘贴）为 `None`。
+    ///
+    /// 只给插件算光标位置用（真实屏幕上的光标、画中画里的光标）：`render_action` 不输出它，
+    /// 模型看到的回报文字不变。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landing: Option<Point>,
 }
 
 // ---------- app.restoreWindow ----------
@@ -709,4 +716,126 @@ pub struct AppPasteParams {
     /// 不给 = `Never`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground: Option<Foreground>,
+}
+
+// ---------- 画中画：view.stream、cursor.show、cursor.hide、app.focus ----------
+
+/// 取流的长边上限（像素）：请求的 `max_edge` 更大时小程序按这个取。界面一半按卡片实际显示的像素要（卡片长边 × 屏幕倍数），
+/// 上限与它一致：卡片长边最大 400 点，留到 4 倍屏。小程序声明的 H.264 档次按这个上限选，改它要一起看编码串。
+/// 无依据，验收时按观感与 CPU 调。
+pub const VIEW_STREAM_MAX_EDGE: u32 = 1600;
+
+/// 取流的帧率上限：请求里给得更高时按这个取。无依据，验收时按观感调。
+pub const VIEW_STREAM_MAX_FPS: u32 = 30;
+
+/// `view.stream` 的参数：按窗口取流，长边不超过 `max_edge` 像素（也不超过 [`VIEW_STREAM_MAX_EDGE`]；窗口比这小不放大；
+/// 为 0 回 -32602），帧率不超过 `fps`（也不超过 [`VIEW_STREAM_MAX_FPS`]，给 0 按 1）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewStreamParams {
+    pub window_id: u32,
+    pub max_edge: u32,
+    pub fps: u32,
+}
+
+/// `view.stream` 回的第一行：H.264 解码配置，渲染进程拿它配置 WebCodecs 的 `VideoDecoder`。
+///
+/// 窗口尺寸变了（用户拖大小）、编码器重建时在帧之间再来一行，之后的帧按新尺寸，客户端照新的重新配置。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewStreamConfig {
+    /// WebCodecs 的编解码器字符串，如 `avc1.640032`。
+    pub codec: String,
+    /// 编码后的像素宽高（已按长边上限算好，见小程序的 `stream_size`）。
+    pub width: u32,
+    pub height: u32,
+    /// avcC 解码器配置记录（SPS/PPS），base64。帧是长度前缀（AVCC）格式时必有；
+    /// 帧是带起始码的 Annex B 格式时不给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+/// `view.stream` 配置之后的每一行：一帧。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewFrame {
+    /// 编码后的 H.264 数据，base64。配置里没有 `description` 时是带起始码的 Annex B（关键帧前带 SPS/PPS），
+    /// 有时是长度前缀的 AVCC。
+    pub data: String,
+    /// 是不是关键帧。每条新连接的第一帧一定是关键帧。
+    pub key: bool,
+    /// 时间戳，微秒，从这条连接开始取流算起（同 WebCodecs `EncodedVideoChunk.timestamp` 的单位）。
+    pub ts: u64,
+}
+
+/// 帧推送为什么结束。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewStreamEndReason {
+    /// 被取流的窗口关掉了（插件据此让卡片立刻退场，不显示完成效果）。
+    WindowClosed,
+}
+
+/// `view.stream` 正常结束时的最后一行：`{"end": "window_closed"}`，之后小程序关掉这条连接。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewStreamEnd {
+    pub end: ViewStreamEndReason,
+}
+
+/// `view.stream` 的一行结果（JSON-RPC 回复的 `result`），按字段区分三种：
+/// - 解码配置（[`ViewStreamConfig`]，有 `codec`）：第一行，之后尺寸变了可以再来；
+/// - 一帧（[`ViewFrame`]，有 `data`）；
+/// - 结束（[`ViewStreamEnd`]，有 `end`）：窗口关掉时的最后一行。
+///
+/// 「一次请求、多次回复」：每一行都是同一个 `id` 的 JSON-RPC 回复。窗口属于拒绝清单里的应用或 FtAi 自己、取流失败
+/// （缺屏幕录制权限、窗口不存在、编码出错）回一行业务错误（`error.data.code` 为 `blocked_app` / `self_app` /
+/// `permission_missing` / `window_unavailable` 等），之后关掉连接。窗口最小化、不在当前桌面时不出新帧、也不报错，
+/// 连接保持；客户端断开连接，小程序就停止取流、释放资源。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ViewStreamLine {
+    Config(ViewStreamConfig),
+    Frame(ViewFrame),
+    End(ViewStreamEnd),
+}
+
+/// `view.watch` 的参数：盯 `bundle_id` 这个应用的窗口 `window_id`，关掉时回一行 [`ViewStreamEnd`]。
+/// 包名用来找应用的进程、挂「窗口销毁」通知；应用没在运行按窗口已关掉算。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ViewWatchParams {
+    pub bundle_id: String,
+    pub window_id: u32,
+}
+
+/// `cursor.show` 的参数：在真实屏幕上显示或挪动光标，落在窗口 `window_id` 内的 (`x`, `y`)
+/// （窗口内坐标，单位点）。`pulse` 为真时播一次点击脉冲。
+///
+/// 显示之后小程序自己盯着目标窗口：层级变了持续跟随；窗口最小化、不在当前桌面或关掉时隐藏，
+/// 回来后再出现；静止一段时间后降透明度。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CursorShowParams {
+    pub window_id: u32,
+    pub x: f64,
+    pub y: f64,
+    #[serde(default)]
+    pub pulse: bool,
+}
+
+/// `app.focus` 的参数：把应用连同这个窗口切到前台。只给用户点画中画时用，不是模型的工具。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppFocusParams {
+    pub bundle_id: String,
+    pub window_id: u32,
+}
+
+/// `app.icon` 回的图标边长（像素，正方形）：画中画完成效果里的应用图标是 32 点，2 倍屏取 64。
+pub const APP_ICON_SIZE: u32 = 64;
+
+/// `app.icon` 的参数：要哪个应用的图标（包名不区分大小写；运行中、已安装的都行）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppIconParams {
+    pub bundle_id: String,
+}
+
+/// `app.icon` 的结果：边长 [`APP_ICON_SIZE`] 的 PNG，base64。没有这个应用回 `app_not_found`。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AppIconResult {
+    pub png: String,
 }

@@ -32,6 +32,7 @@ fn report(method: ActionMethod) -> ActionReport {
         waited_ms: None,
         menu_closed: false,
         focus_stolen: None,
+        landing: None,
     }
 }
 

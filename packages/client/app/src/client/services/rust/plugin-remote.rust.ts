@@ -129,6 +129,14 @@ const CORE_NAMESPACES: Record<string, CoreNamespace> = {
       // 「始终允许」名单变化时宿主重算，列表变了才推。
       watchSessionGrants: stream((params: { sessionId: string }) => params),
       revokeSessionGrant: call((params: { sessionId: string; bundleId: string }) => params),
+      // 画中画：这个会话的卡片、一个窗口的画面（第一条解码配置，之后每条一帧）、点画面切前台，同样按对象传参、
+      // 原样转发；中止调用方给的 signal 即取消订阅，宿主随之断开小程序的取流。
+      views: stream((params: { sessionId: string }) => params),
+      frames: stream((params: { sessionId: string; windowId: number; maxEdge: number; fps: number }) => params),
+      focusWindow: call((params: { sessionId: string; windowId: number }) => params),
+      // 「在屏幕上显示操控光标」开关：读不带参数（按 null 发），写按对象传。
+      cursorSetting: call(() => null),
+      setCursorSetting: call((params: { showCursor: boolean }) => params),
     },
   },
 };

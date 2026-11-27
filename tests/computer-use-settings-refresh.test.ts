@@ -25,6 +25,7 @@ vi.mock('@/services', () => ({ persistenceService: { get: vi.fn(), set: vi.fn() 
 vi.mock('@/lib/logger', () => ({ logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 
 const { createSettings } = await import('../packages/plugins/computer-use/src/client/react/Settings')
+const { createCursorSettingRuntime } = await import('../packages/plugins/computer-use/src/client/react/cursor-setting')
 const { TooltipProvider } = await import('@/components/react/ui/Tooltip')
 const { CoreMessagesProvider } = await import('@/composables/react/useCoreMessages')
 const { createApplication } = await import('@/stores/react/application')
@@ -57,6 +58,17 @@ function fakeRuntime() {
       revokeApp: vi.fn(async () => {}),
     },
   }
+}
+
+/**
+ * 「在屏幕上显示操控光标」的运行时（插件入口总会给这个参数）。这里不关心它，用真实的运行时挂一个读写都成功的假 remote，
+ * 快照的形状随实现走。
+ */
+function cursorRuntime() {
+  return createCursorSettingRuntime({
+    cursorSetting: async () => ({ ok: true as const, value: { showCursor: true } }),
+    setCursorSetting: async (setting: { showCursor: boolean }) => ({ ok: true as const, value: setting }),
+  } as never, vi.fn())
 }
 
 let container: HTMLDivElement
@@ -110,7 +122,7 @@ async function advance(ms: number) {
 describe('电脑操控设置页的手动刷新', () => {
   it('对勾显示期间再刷新一次，上一轮的定时器不把新一轮提前复位', async () => {
     const { runtime, pending } = fakeRuntime()
-    const Settings = createSettings(runtime as never, {} as never)
+    const Settings = createSettings(runtime as never, {} as never, cursorRuntime())
     // 设置页的公共组件要应用的核心文案：先用真定时器把应用建好，再切到假定时器。
     const application = createApplication(applicationFixture().services)
     await application.ready

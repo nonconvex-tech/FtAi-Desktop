@@ -29,6 +29,12 @@ const enUS = {
       description: 'Needed to tell when you are using the keyboard or mouse and step aside.',
     },
   },
+  cursor: {
+    title: 'Show the control cursor on screen',
+    description: 'While controlling an app, show a dot on the controlled window where it is acting. The cursor in Picture in Picture is not affected.',
+    loadFailed: "Couldn't read this setting. It is shown as on for now.",
+    saveFailed: "Couldn't save this setting. Try again.",
+  },
   apps: {
     title: 'Always allowed apps',
     description: 'Actions in these apps are no longer asked one by one.',

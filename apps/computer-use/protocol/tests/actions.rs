@@ -210,6 +210,7 @@ fn 动作回报的线上形状() {
         waited_ms: None,
         menu_closed: false,
         focus_stolen: None,
+        landing: None,
     };
     let wire = to_json(&without_value);
     assert_eq!(wire["method"], "ax_action");
@@ -229,6 +230,7 @@ fn 动作回报的线上形状() {
         waited_ms: None,
         menu_closed: false,
         focus_stolen: None,
+        landing: None,
     };
     let wire = to_json(&with_value);
     assert_eq!(wire["method"], "ax_value");
@@ -248,6 +250,7 @@ fn 动作回报渲染成一行给模型看的文字() {
         waited_ms: None,
         menu_closed: false,
         focus_stolen: None,
+        landing: None,
     });
     assert!(ok.contains("ax_action"), "{ok}");
     assert!(ok.contains("confirmed"), "{ok}");
@@ -264,6 +267,7 @@ fn 动作回报渲染成一行给模型看的文字() {
         waited_ms: None,
         menu_closed: false,
         focus_stolen: None,
+        landing: None,
     });
     assert!(unconfirmed.contains("ax_value"), "{unconfirmed}");
     assert!(unconfirmed.contains("NOT confirmed"), "{unconfirmed}");
@@ -281,6 +285,7 @@ fn 动作回报渲染成一行给模型看的文字() {
         waited_ms: None,
         menu_closed: false,
         focus_stolen: None,
+        landing: None,
     });
     assert!(
         text.contains(&"甲".repeat(200)),

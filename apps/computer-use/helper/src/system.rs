@@ -11,7 +11,8 @@
 
 use crate::focus_guard::{FrontApp, PointerOwner, SwitchSignals};
 use cu_protocol::{
-    PermissionKind, PermissionsRequestResult, PermissionsStatus, Point, Rect, WindowInfo,
+    PermissionKind, PermissionsRequestResult, PermissionsStatus, Point, Rect, ViewFrame,
+    ViewStreamConfig, WindowInfo,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -162,6 +163,14 @@ pub trait AxNode: Sized + Send {
 
     /// 让这个元素成为应用内的键盘焦点（写 `AXFocused`）。不切前台。
     fn set_focused(&self) -> Result<(), AxError> {
+        Err(AxError::Other(ax_code::ATTRIBUTE_UNSUPPORTED))
+    }
+
+    /// 让这个窗口成为应用的主窗口（写窗口根节点的 `AXMain`）。不切前台。只对窗口根节点有意义。
+    ///
+    /// 画中画点卡片切前台用（`app.focus`）：实机文本编辑在后台时，只做 `AXRaise` 会把窗口排到最前，主窗口却不变，
+    /// 激活应用后切到前台的是原来的主窗口。默认「属性不支持」：调用方尽力而为，成没成以回读的主窗口为准。
+    fn set_main(&self) -> Result<(), AxError> {
         Err(AxError::Other(ax_code::ATTRIBUTE_UNSUPPORTED))
     }
 
@@ -360,6 +369,141 @@ pub fn topmost_own_window(windows: &[WindowAtPoint], pid: i32, requested: u32) -
                 && (window.window_id == requested || window.layer < POINTER_SKIP_MIN_LAYER)
         })
         .map(|window| window.window_id)
+}
+
+// ---------- 画中画：按窗口取流、真实屏幕上的光标 ----------
+
+/// 真实屏幕上的光标静止多久之后降透明度（照现有浏览器光标）。
+pub const CURSOR_IDLE_FADE: Duration = Duration::from_secs(2);
+
+/// 静止之后光标的透明度（不透明度 0.4）。
+pub const CURSOR_IDLE_OPACITY: f64 = 0.4;
+
+/// 光标正常显示时的不透明度。
+pub const CURSOR_ACTIVE_OPACITY: f64 = 1.0;
+
+/// 一次取流里平台交上来的一件事（见 [`ViewCapture::next`]）。
+#[derive(Debug, Clone, PartialEq)]
+pub enum CaptureEvent {
+    /// 编码好的一帧。
+    Frame(ViewFrame),
+    /// 等到时限也没有新帧：窗口最小化、不在当前桌面，或画面没变。不是错误，接着等。
+    Idle,
+    /// 窗口尺寸变了（用户拖大小），编码器按新尺寸重建：服务层把新的解码配置作为一行推出去，之后的帧按新尺寸。
+    Config(ViewStreamConfig),
+    /// 被取流的窗口关掉了：服务层回最后一行 `{"end": "window_closed"}` 并结束这条连接。
+    Closed,
+    /// 取流中途失败（编码出错、运行中撤销了屏幕录制）：服务层回一行业务错误并结束。
+    Failed(SystemError),
+}
+
+/// 一路正在进行的按窗口取流（ScreenCaptureKit 取流 + VideoToolbox 编码）。
+///
+/// 丢弃它就停止取流、释放资源：服务层在客户端断开、窗口关掉、取流失败时丢弃它。
+/// 每条 `view.stream` 连接各一路，互不影响；取流只读，不经过串行锁，不受让路与占用影响。
+pub trait ViewCapture: Send {
+    /// 这一路的解码配置，`view.stream` 回的第一行。
+    fn config(&self) -> ViewStreamConfig;
+    /// 等下一件事，最多等 `timeout`。等不到新帧回 [`CaptureEvent::Idle`]。
+    fn next(&mut self, timeout: Duration) -> CaptureEvent;
+    /// 被取流的窗口此刻在不在屏上（没最小化、在当前桌面）。服务层只在它在屏上时计「还没有第一帧」的时限
+    /// 。
+    fn on_screen(&self) -> bool;
+}
+
+/// 一路正在进行的「盯窗口」（`view.watch`）：窗口关掉的当下告诉服务层。
+///
+/// 丢弃它就停止盯、释放平台资源（无障碍通知的观察者等）。每条 `view.watch` 连接各一路，互不影响；只读，
+/// 不经过串行锁，不受让路与占用影响。
+///
+/// 不要求 `Send`：它只在建它的那个连接线程上用到底（macOS 上无障碍通知挂在这个线程的 run loop 上，换线程就收不到）。
+pub trait WindowWatch {
+    /// 最多等 `timeout`：这段时间里窗口关掉了（或一开始就不在）回真，到时限窗口还在回假。
+    fn wait_closed(&mut self, timeout: Duration) -> bool;
+}
+
+/// 真实屏幕上的光标这一刻该怎么画（平台层照着放光标窗口）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CursorOverlay {
+    /// 光标中心的屏幕坐标，单位点。
+    pub at: Point,
+    /// 紧贴哪个窗口的上一层：光标窗口与它同层、排在它正前面，被别的窗口盖住时一起被盖住。
+    pub above: u32,
+    /// 不透明度，0～1（静止之后是 [`CURSOR_IDLE_OPACITY`]）。
+    pub opacity: f64,
+    /// 这一次要不要播点击脉冲。
+    pub pulse: bool,
+}
+
+/// 按窗口取流的尺寸：长边不超过 `max_edge` 像素，窗口比这小不放大，保持宽高比。
+///
+/// `width`、`height` 是窗口的像素尺寸（窗口的点尺寸乘以所在屏幕的缩放倍数）。结果按四舍五入取整，
+/// 短边至少 1。与平台无关的纯函数，实机与假系统共用（同 `input_target`）。
+pub fn stream_size(width: f64, height: f64, max_edge: u32) -> (u32, u32) {
+    let long_edge = width.max(height);
+    // 只缩不放：长边已经不超过上限时按原尺寸取（缩放比例封顶为 1）。
+    let shrink = if long_edge > 0.0 {
+        (f64::from(max_edge) / long_edge).min(1.0)
+    } else {
+        1.0
+    };
+    // 编码器不接受 0 像素的边：极扁的窗口（或读到的尺寸为 0）短边至少给 1。
+    let edge = |length: f64| (length * shrink).round().max(1.0) as u32;
+    (edge(width), edge(height))
+}
+
+/// 实际取流的帧率：请求的 `requested` 不超过 [`cu_protocol::VIEW_STREAM_MAX_FPS`]，至少 1。
+pub fn view_fps(requested: u32) -> u32 {
+    requested.clamp(1, cu_protocol::VIEW_STREAM_MAX_FPS)
+}
+
+/// 实际取流的长边上限：请求的 `requested` 不超过 [`cu_protocol::VIEW_STREAM_MAX_EDGE`]。
+/// 编码串声明的 H.264 档次按这个上限选（见 `h264::VIEW_CODEC`），超了会出不合档次的码流，所以一律夹住。
+/// 为 0 的请求服务层先拒（-32602），不经过这里。
+pub fn view_max_edge(requested: u32) -> u32 {
+    requested.min(cu_protocol::VIEW_STREAM_MAX_EDGE)
+}
+
+/// 窗口内坐标（单位点，相对窗口左上角）换成屏幕坐标：窗口 `frame` 是屏幕坐标。
+pub fn cursor_screen_point(frame: Rect, local: Point) -> Point {
+    Point {
+        x: frame.x + local.x,
+        y: frame.y + local.y,
+    }
+}
+
+/// 目标窗口此刻的状态下光标该不该显示：窗口关了（`None`）、最小化、不在当前桌面（`on_screen` 为假）
+/// 都不显示；窗口回来后再显示。
+pub fn cursor_visible(window: Option<&WindowInfo>) -> bool {
+    window.is_some_and(|window| !window.minimized && window.on_screen)
+}
+
+/// 光标静止了 `idle` 之后的不透明度：不到 `fade_after` 是 [`CURSOR_ACTIVE_OPACITY`]，
+/// 满了（含正好等于）是 [`CURSOR_IDLE_OPACITY`]。
+pub fn cursor_opacity(idle: Duration, fade_after: Duration) -> f64 {
+    if idle >= fade_after {
+        CURSOR_IDLE_OPACITY
+    } else {
+        CURSOR_ACTIVE_OPACITY
+    }
+}
+
+/// 去掉真实屏幕上的光标窗口（`cursor` 是它的窗口号，没显示时为 `None`）。
+///
+/// 光标窗口是小程序自己的窗口，紧贴目标窗口上一层，常常正好停在下一次要点的位置上。平台层取「含住
+/// 某一点的窗口」「某一点最上层的窗口」这类事实时一律先经它去掉光标窗口，让路判定（用户的输入落在
+/// 哪个应用）、按坐标点击前的遮挡核对、真实光标动作的落点核对都看不到它。假系统同样调它。
+pub fn without_cursor_window(
+    windows: Vec<WindowAtPoint>,
+    cursor: Option<u32>,
+) -> Vec<WindowAtPoint> {
+    let Some(cursor) = cursor else {
+        return windows;
+    };
+    windows
+        .into_iter()
+        .filter(|window| window.window_id != cursor)
+        .collect()
 }
 
 /// 系统调用失败的原因，由 `service` 翻译成业务错误码。
@@ -867,4 +1011,55 @@ pub trait System: Send + Sync + 'static {
 
     /// 各个显示器的范围（全局屏幕坐标，单位点）。按坐标投递之前核对落点在不在屏幕上。
     fn displays(&self) -> Vec<Rect>;
+
+    // ---------- 画中画：按窗口取流、真实屏幕上的光标 ----------
+
+    /// 开始按窗口取流：H.264，长边不超过 `max_edge` 像素（服务层已按 [`view_max_edge`] 夹过，尺寸由
+    /// [`stream_size`] 按窗口的像素尺寸算），帧率 `fps`（服务层已按 [`view_fps`] 夹过）。缺屏幕录制权限回
+    /// `PermissionMissing(ScreenRecording)`，窗口不存在回 `WindowUnavailable`。返回的取流句柄丢弃即停止。
+    ///
+    /// 不带默认实现：每个平台都得自己接取流与编码。
+    fn start_view_capture(
+        &self,
+        window_id: u32,
+        max_edge: u32,
+        fps: u32,
+    ) -> Result<Box<dyn ViewCapture>, SystemError>;
+
+    /// 开始盯进程 `pid` 的窗口 `window_id`（`view.watch`）：窗口关掉时 [`WindowWatch::wait_closed`] 回真。
+    /// 盯不上「窗口销毁」通知（缺辅助功能权限、应用不响应）时退回按窗口号定时查，不报错。
+    /// 返回的句柄丢弃即停。
+    ///
+    /// 不带默认实现：每个平台都得自己接窗口通知或定时查询。
+    fn watch_window(&self, pid: i32, window_id: u32) -> Box<dyn WindowWatch>;
+
+    /// 显示真实屏幕上的光标，或按 `overlay` 挪位置、改层级、改透明度、播脉冲。光标窗口不接鼠标
+    /// （点击穿透到下面的窗口），也不进 AX 命中测试。
+    fn show_cursor_overlay(&self, overlay: CursorOverlay) -> Result<(), SystemError>;
+
+    /// 隐藏真实屏幕上的光标。没显示时什么都不做，可重复调用。
+    fn hide_cursor_overlay(&self);
+
+    /// 光标窗口的窗口号；没显示时为 `None`。给 [`without_cursor_window`] 用。
+    fn cursor_window(&self) -> Option<u32>;
+
+    /// 按窗口号查窗口此刻的状态（位置、是否最小化、在不在当前桌面）；窗口关了为 `None`。
+    /// 光标盯目标窗口时用，只有窗口号、不知道属于哪个进程。光标显示期间每 `Limits::cursor_follow_poll`
+    /// 查一次，实现只能查这一个窗口，不得枚举全部窗口。
+    fn window_state(&self, window_id: u32) -> Option<WindowInfo>;
+
+    /// 屏幕上紧贴在窗口 `window_id` 前面的那个窗口（含光标窗口）；它最前、不在屏上时为 `None`。
+    /// 光标跟随看光标窗口还贴不贴着目标用，同样只取这一个答案、不枚举全部窗口。
+    fn window_above(&self, window_id: u32) -> Option<u32>;
+
+    /// 窗口属于哪个在运行的应用（不按激活策略过滤，同 [`System::running_app`]）；窗口不在、属主不是带包名的
+    /// 应用时为 `None`。`view.stream` 只给窗口号，靠它找到应用、过固定拒绝。
+    fn window_app(&self, window_id: u32) -> Option<RunningApp>;
+
+    /// 进程还在不在。真实屏幕上的光标认发 `cursor.show` 的那个进程：它没了（FtAi 崩溃、被强退）光标随之隐藏。
+    fn process_alive(&self, pid: i32) -> bool;
+
+    /// 应用的图标，边长 `size` 像素的 PNG 字节（画中画用，`app.icon`）。按包名找，运行中、已安装的都行；
+    /// 找不到这个应用回 `AppNotFound`。
+    fn app_icon_png(&self, bundle_id: &str, size: u32) -> Result<Vec<u8>, SystemError>;
 }

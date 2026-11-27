@@ -97,6 +97,7 @@ fn 结果用现有的动作回报() {
         waited_ms: None,
         menu_closed: false,
         focus_stolen: None,
+        landing: None,
     };
     let wire = to_json(&report);
     assert_eq!(wire["method"], "keyboard");

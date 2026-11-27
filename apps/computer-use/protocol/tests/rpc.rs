@@ -142,6 +142,15 @@ fn 方法名与协议一致且能往返() {
         (Method::AppHover, "app.hover"),
         // 粘贴。
         (Method::AppPaste, "app.paste"),
+        // 画中画：取流、真实屏幕上的光标、切到前台（只给用户点画中画用）。
+        (Method::ViewStream, "view.stream"),
+        (Method::CursorShow, "cursor.show"),
+        (Method::CursorHide, "cursor.hide"),
+        (Method::AppFocus, "app.focus"),
+        // 画中画卡片上的应用图标（只给画中画用）。
+        (Method::AppIcon, "app.icon"),
+        // 盯卡片的窗口，关掉的当下让卡片退场（只给画中画用）。
+        (Method::ViewWatch, "view.watch"),
     ];
     assert_eq!(Method::ALL.len(), expected.len());
     for (method, name) in expected {
