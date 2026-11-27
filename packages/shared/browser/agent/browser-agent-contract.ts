@@ -47,7 +47,7 @@ export const BROWSER_AGENT_PAGE_TOOLS = {
 export type BrowserAgentPageTool = keyof typeof BROWSER_AGENT_PAGE_TOOLS;
 
 /**
- * 只读标签列表或关闭标签页，不碰页面内容。
+ * 列标签、关标签、把标签显示给用户或收起、给标签打「留下」标记，都不碰页面内容。
  *
  * 这些工具不经 IPC：标签页与归属都在 Renderer 的 store 里，turn 边界也只有前端知道。
  * 它们同样不要站点权限——没有页面动作可言。
@@ -55,6 +55,8 @@ export type BrowserAgentPageTool = keyof typeof BROWSER_AGENT_PAGE_TOOLS;
 export const BROWSER_AGENT_TAB_TOOLS = [
   "browser_tabs",
   "browser_close",
+  "browser_show",
+  "browser_keep",
 ] as const;
 
 export type BrowserAgentTabTool = (typeof BROWSER_AGENT_TAB_TOOLS)[number];

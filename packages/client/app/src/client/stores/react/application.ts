@@ -246,6 +246,8 @@ export function createApplication(services: ApplicationServices) {
     t: foundation.messages.t,
     // 无人值守的一轮不弹画中画：本轮由定时任务发起（与电脑操控插件同一判据；子 agent 的会话不会成为当前对话）。
     unattended: (id, turnId) => isScheduledTurn(workspace.messages.get(id), turnId),
+    // agent 要求显示浏览器时，用户是不是正停在这个对话（主列显示着它）；不是就等切回再展开。
+    isCurrent: id => mainSession() === id,
   })
   // 画中画核心：只写一份，各路画面源登记进来；目前只有内置浏览器这一路。
   const agentView = createAgentView(services.foundation.persistence)
@@ -258,7 +260,15 @@ export function createApplication(services: ApplicationServices) {
   syncSuppressed()
   // 当前对话只看主对话：侧聊里的 agent 操控浏览器时，主对话的画中画不显示它。
   agentView.setCurrentSession(mainSession())
-  lifetime.add(workspace.store.subscribe((next, before) => { if (next.currentSessionId !== before.currentSessionId) agentView.setCurrentSession(mainSession()) }))
+  lifetime.add(workspace.store.subscribe((next, before) => {
+    if (next.currentSessionId === before.currentSessionId) return
+    agentView.setCurrentSession(mainSession())
+    // agent 在用户不在时要求显示的标签：切回那个对话就展开。在这里而不是等右栏换作用域之后做：右栏整理作用域期间
+    // 不响应展开请求，那时再展开会被吞掉；这时会话已经切过去，右栏收到浏览器的变化会先换到新会话的作用域再展开。
+    // 「在不在」与「切回」用同一口径（主列会话）；主列换了而当前对话没变的情况（如从「已安排」页回到聊天）由 mainSessionChanged 接着
+    const main = mainSession()
+    if (main) browserRuntime.showPending(main)
+  }))
   const goals = createGoals(workspace, services.goal, mainSession)
   const stockCards = createStockCards(workspace, services.stockCards)
   const subAgents = createSubAgents(workspace, services.subAgent, mainSession)
@@ -412,7 +422,16 @@ export function createApplication(services: ApplicationServices) {
     return order.find(id => mcpApps.store.getState().panels.has(id)) ?? null
   }
   /** 主列换了会话：收起旧会话的子 agent 面板，Goal 与画中画改看新会话。 */
-  function mainSessionChanged() { subAgents.followMain(); goals.sync(); agentView.setCurrentSession(mainSession()) }
+  function mainSessionChanged() {
+    subAgents.followMain(); goals.sync(); agentView.setCurrentSession(mainSession())
+    // 主列换到哪个对话，就展开那个对话等着显示的标签：当前对话没变、只是主列从别的页回来（如「已安排」页回到聊天）时也要展开。
+    // 这个通知发在右栏整理作用域的过程中（shell.ts 订阅右栏的 mainSessionId），那时的展开请求会被吞掉，所以等这一轮整理完再展开
+    queueMicrotask(() => {
+      if (lifetime.disposed) return
+      const main = mainSession()
+      if (main) browserRuntime.showPending(main)
+    })
+  }
   function isSessionVisible(id: string): boolean { if (panelVisibility) return panelVisibility(id); const main = workspace.store.getState().currentSessionId; return main === id || sideChats.visibleSession(main) === id }
   lifetime.add(() => foundation.dispose())
   lifetime.add(() => workspace.dispose())

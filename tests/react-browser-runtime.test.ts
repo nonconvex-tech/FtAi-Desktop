@@ -114,14 +114,15 @@ it('reset 后旧捕获完成只归还自己的落点，不隐藏下一轮正在�
   expect(a.frame.parentElement!.style.opacity).toBe('1')
 })
 
-it('轮末释放内置调试连接并保留页面；Chrome 只为真正请求过的会话收尾，重复轮末不重发', async () => {
+it('轮末关掉这一轮的临时标签（断开调试连接、移除页面）；Chrome 只为真正请求过的会话收尾，重复轮末不重发', async () => {
   const f = await fixture(), a = await f.open(), b = await f.context('b')
   await a.backends.chrome!.browser.status()
-  f.executor.finishTurn('a', 'a:1')
+  f.executor.finishTurn('a', 'a:1', true)
   expect(f.services.agent.detach).toHaveBeenCalledWith(a.target.tabId, a.target.webContentsId)
-  expect(a.frame.isConnected).toBe(true); expect(f.services.chrome.turnEnd).not.toHaveBeenCalled()
+  expect(f.runtime.store.getState().tabs.has(a.target.tabId)).toBe(false)
+  expect(a.frame.isConnected).toBe(false); expect(f.services.chrome.turnEnd).not.toHaveBeenCalled()
   await b.chrome!.browser.groupList({ conversationId: 'b', title: 'B' })
-  f.executor.finishTurn('b', 'b:1'); f.executor.finishTurn('b', 'b:1')
+  f.executor.finishTurn('b', 'b:1', true); f.executor.finishTurn('b', 'b:1', true)
   expect(f.services.chrome.turnEnd).toHaveBeenCalledExactlyOnceWith({ conversationId: 'b', title: 'B' })
   expect(b.chrome!.isTurnEnded()).toBe(true)
 })
@@ -134,7 +135,7 @@ it('Chrome 取消跨轮次保留，reset 只补发实际使用者，已收尾的
   expect(f.services.chrome.turnEnd).toHaveBeenCalledTimes(1)
   await b.chrome!.browser.groupList({ conversationId: 'b', title: 'B' }); f.executor.reset()
   expect(f.services.chrome.turnEnd).toHaveBeenCalledTimes(1)
-  f.executor.finishTurn('a', 'a:3')
+  f.executor.finishTurn('a', 'a:3', true)
   expect((await f.context('a', 1)).chrome!.isTurnEnded()).toBe(true)
 })
 
@@ -146,7 +147,7 @@ it('实际 BrowserToolService 读取上下文闸门：Chrome 已取消/收尾时
   expect(await f.executor.execute(call, new AbortController().signal)).toMatchObject({ kind: 'error', code: 'debugger_cancelled' })
   expect(f.services.chrome.readTab).not.toHaveBeenCalled()
   expect(f.services.chrome.status).not.toHaveBeenCalled()
-  f.executor.finishTurn('b', 'b:2')
+  f.executor.finishTurn('b', 'b:2', true)
   expect(await f.executor.execute({ ...call, sessionId: 'b' }, new AbortController().signal)).toMatchObject({ kind: 'error', code: 'turn_stopped' })
   expect(f.services.chrome.groupList).not.toHaveBeenCalled()
 })
@@ -270,9 +271,13 @@ it('导航保存防抖合并，隐藏立即 flush；真实关页清理导航栈�
   expect(service.recordVisit).toHaveBeenCalledTimes(1); f.runtime.closeTab(tab.id); expect(service.clearNavigationHistory).toHaveBeenCalledWith(tab.id)
 })
 it('光标静止变淡，轮末释放后晚到指针不复活，关闭回收计时器', async () => {
-  vi.useFakeTimers(); const f = await fixture(), a = await f.open(), cursor = a.frame.parentElement!.querySelector('.react-browser-agent-cursor') as HTMLElement
+  // 用户自己开的标签：轮末只释放、不关，才看得到释放之后的光标
+  vi.useFakeTimers(); const f = await fixture(), tab = f.runtime.openUserTab('a', 'https://user.test/')!, frame = f.layer.querySelector(`[data-browser-tab-id="${tab.id}"] webview`)!
+  const webContentsId = f.ready(frame), backends = await f.context('a', 1)
+  expect(await backends.builtin.resolveTab(tab.id)).toMatchObject({ status: 'ok' })
+  const a = { target: { tabId: tab.id, webContentsId }, frame }, cursor = a.frame.parentElement!.querySelector('.react-browser-agent-cursor') as HTMLElement
   f.event({ type: 'agent-pointer', guestWebContentsId: a.target.webContentsId, x: 50, y: 60, phase: 'click' }); expect(cursor.classList.contains('is-active')).toBe(true); expect(cursor.classList.contains('is-click')).toBe(true)
-  await vi.advanceTimersByTimeAsync(2000); expect(cursor.classList.contains('is-idle')).toBe(true); f.executor.finishTurn('a', 'a:1'); expect(cursor.classList.contains('is-active') || cursor.classList.contains('is-idle')).toBe(false)
+  await vi.advanceTimersByTimeAsync(2000); expect(cursor.classList.contains('is-idle')).toBe(true); f.executor.finishTurn('a', 'a:1', true); expect(cursor.classList.contains('is-active') || cursor.classList.contains('is-idle')).toBe(false)
   f.event({ type: 'agent-pointer', guestWebContentsId: a.target.webContentsId, x: 1, y: 1, phase: 'move' }); expect(cursor.classList.contains('is-active')).toBe(false); expect(cursor.style.transform).toBe('translate(50px,60px)'); f.runtime.closeTab(a.target.tabId); expect(vi.getTimerCount()).toBe(0)
 })
 it('只有真正清除过取消的手动输入才通知扩展恢复，不重复派发 resume', async () => {

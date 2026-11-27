@@ -9,10 +9,12 @@
  * - 这里保证：按标签页编号分派；预期失败都以 `kind: "error"` 的结果交回，不抛异常；命令超时记到标签上，必要时经上下文的
  *   `recreateGuest` 重建 Guest；Chrome 处于「已取消」或这一轮已收尾时，除列标签页外直接拒绝、不调扩展；权限一律经上下文的
  *   `requestPermission` 问宿主。
- * - 调用方负责：实现两个上下文（标签页等到挂上页面、关闭与重建、截图时留进视口）；作废旧调用的结果；轮末（bridge 的
- *   `onTurnEnd`）与重新连上时收尾：释放 Agent 标签与调试连接，只给这一轮真正向扩展发过请求的会话发 Chrome 的 `turnEnd`。
+ * - 调用方负责：实现两个上下文（标签页等到挂上页面、关闭与重建、截图时留进视口、显示给用户与打「留下」标记）；作废旧调用的
+ *   结果；轮末（bridge 的 `onTurnEnd`）收尾：这一轮正常做完时关掉用过、没显示给用户、没标留下的 Agent 标签，释放其余
+ *   被用过的标签与调试连接，没做完时与重新连上时只释放、不关；只给这一轮真正向扩展发过请求的会话发 Chrome 的 `turnEnd`。
  */
 import type { BrowserContentSource, BrowserDeclineDecision, BrowserToolErrorSource, BrowserToolName } from "@/types/host/browser";
+import type { BrowserTabKeepPurpose } from "@/lib/browser/agent/browser-tab-lease";
 import type { BrowserAgentCommand } from "@shared/ipc/browser-agent";
 import type { InvokeContract } from "@shared/ipc/contract";
 import type { IpcResult } from "@shared/ipc/result";
@@ -30,8 +32,11 @@ export type { BrowserToolErrorSource, BrowserToolName };
 export type BrowserToolOutcome =
   /** 动作成功。selected、dialog 来自网页，由宿主各自包进边界；其余字段原样进 JSON。 */
   | { kind: "ok"; fields?: Record<string, unknown>; selected?: unknown; dialog?: unknown }
-  /** 成功且整份结果都来自网页（读取、取结构、打开与导航后的页面信息）：整体包进边界。 */
-  | { kind: "page"; source: BrowserContentSource; body: string }
+  /**
+   * 成功且整份结果都来自网页（读取、取结构、打开与导航后的页面信息）：整体包进边界。
+   * fields 是我们自己产生的字段（如开标签时要求显示的 pending），宿主放在边界外另起一段。
+   */
+  | { kind: "page"; source: BrowserContentSource; body: string; fields?: Record<string, unknown> }
   /** 两种浏览器的标签页列表；Chrome 用不了时带上内部码与该升级哪一方。 */
   | { kind: "tabs"; tabs: unknown[]; chromeUnavailable?: { code: string; upgrade?: unknown } }
   /**
@@ -72,8 +77,16 @@ export interface BrowserToolTab {
   url: string;
   /** 用户自己开的页：能读、能操作，但 agent 不能关。 */
   handedOver: boolean;
-  /** 用户此刻正看着这一页。 */
-  active: boolean;
+  /**
+   * 此刻正显示给用户：落点可见并且与窗口有交集（与画中画的 shownTabs 同一判据）。标签条上的当前标签不一定在显示——
+   * 右栏可能收着，agent 开的标签也不会切成当前标签。
+   */
+  shown: boolean;
+}
+
+/** 要求显示的结果：用户停在别的对话时不马上展开，等切回这个对话再显示（pending）。 */
+export interface BrowserTabShowResult {
+  pending: boolean;
 }
 
 export type BrowserTabTarget = { tabId: string; webContentsId: number };
@@ -91,10 +104,26 @@ export interface BrowserToolContext {
   listTabs(): readonly BrowserToolTab[];
   /** 找本对话里的标签页并等它挂上页面；找到即记为本轮在用。 */
   resolveTab(tabId: string): Promise<BrowserTabResolution>;
-  /** 在本对话里新开一个 agent 标签页并等它挂上；挂不上返回 null。 */
-  openTab(): Promise<BrowserTabTarget | null>;
+  /**
+   * 在本对话里新开一个 agent 标签页并等它挂上；挂不上返回 null。
+   * `awaitShow`：这个标签开出来是要显示给用户的（`browser_open` 带 `visible: true`）。显示之前画中画不给它卡片，
+   * 免得右栏展开前卡片闪一下；之后由 `showTab` 或 `cancelAwaitShow` 结束等待。返回 null 时等待已经撤掉。
+   */
+  openTab(options?: { awaitShow?: boolean }): Promise<BrowserTabTarget | null>;
+  /** 结束 `awaitShow` 的等待而不显示（页面没打开成功时）：画中画照常给这个标签卡片。 */
+  cancelAwaitShow(tabId: string): void;
   /** 关闭本对话里的标签页：只有 agent 自己开的能关。 */
   closeTab(tabId: string): "closed" | "not_found" | "not_closable";
+  /**
+   * 把本对话的标签显示给用户（右栏展开并切到它）或收起（右栏正显示它时收起，否则什么都不变），并记为本轮用过。
+   * 不属于本对话（或这次调用已作废）时返回 null。能不能显示（子 agent、侧聊、无人值守、Chrome 标签）由宿主先判定。
+   */
+  showTab(tabId: string, visible: boolean): BrowserTabShowResult | null;
+  /**
+   * 给本对话的标签打「留下」标记（这一轮，最后一次为准）。只对 agent 自己开的标签起作用：用户的标签轮末本来就不关，
+   * 照常算成功。不属于本对话（或这次调用已作废）时返回 false。
+   */
+  keepTab(tabId: string, purpose: BrowserTabKeepPurpose): boolean;
   /** Agent 即将对标签做写操作：随后到达宿主的 will-navigate 是回声，不算用户发起的跳转（影响用户站点的判定）。 */
   noteAgentAction(tabId: string): void;
   /**

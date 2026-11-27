@@ -49,8 +49,8 @@ for (const chromeEnabled of SWITCHES) {
         expect(text).not.toMatch(/mutating|readonly/);
       });
 
-      it("工具数：开关开 19、关 18（含 browser_drag）", () => {
-        expect(spec(locale, chromeEnabled).tools).toHaveLength(chromeEnabled ? 19 : 18);
+      it("工具数：开关开 21、关 20（含 browser_drag、browser_show、browser_keep）", () => {
+        expect(spec(locale, chromeEnabled).tools).toHaveLength(chromeEnabled ? 21 : 20);
       });
 
       it("命名空间说明包含延迟加载工具索引（已放宽 0.12 的 1024 字符上限）", () => {

@@ -26,7 +26,7 @@ it('页面导航在 Agent 控制或回声窗口内不改用户站点，过窗后
   const now = vi.spyOn(Date, 'now').mockReturnValue(1000), f = await fixture()
   await f.backends.builtin.resolveTab(f.tab.id); f.backends.builtin.noteAgentAction(f.tab.id)
   f.pageNavigate('https://agent.example'); expect(f.origin()).toBe('https://user.example')
-  f.executor.finishTurn('a', 'a:1'); f.pageNavigate('https://echo.example'); expect(f.origin()).toBe('https://user.example')
+  f.executor.finishTurn('a', 'a:1', true); f.pageNavigate('https://echo.example'); expect(f.origin()).toBe('https://user.example')
   now.mockReturnValue(1000 + AGENT_ECHO_WINDOW_MS + 1); f.pageNavigate('https://user-next.example'); expect(f.origin()).toBe('https://user-next.example')
 })
 it('没有待定用户导航的提交不改授权站点，一次用户导航只认一次', async () => {

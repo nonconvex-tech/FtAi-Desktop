@@ -13,7 +13,8 @@ import { ChatFeatures } from '@/components/react/chat/context'
 import { applicationFixture } from './react-application'
 
 /** 渲染产品组件，仅在服务边界换入可观测端口；每个用例独立拥有应用、注册表与 DOM 根。 */
-export async function renderFixture(f = applicationFixture()) {
+/** `shellServices`：传给壳层的服务（例如右栏偏好），不给时与产品默认相同。 */
+export async function renderFixture(f = applicationFixture(), shellServices: Parameters<typeof createShell>[3] = {}) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   // 局部夹具只使用带引号的固定路径属性值；此处为 jsdom 补齐属性选择器所需的浏览器端口。
@@ -21,7 +22,7 @@ export async function renderFixture(f = applicationFixture()) {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const app = createApplication(f.services)
   await app.ready
-  const registry = createFeatureRegistry(), features = createFeatureHost(registry, app), shell = createShell(app, features)
+  const registry = createFeatureRegistry(), features = createFeatureHost(registry, app), shell = createShell(app, features, undefined, shellServices)
   features.start()
   await app.foundation.preferences.setLocale('zh-CN')
   const el = document.createElement('div'); document.body.append(el)

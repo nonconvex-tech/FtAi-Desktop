@@ -25,6 +25,7 @@ use ftai_framework::{App, PluginStatus};
 use ftai_llm::routes::{CredentialSource, LLM, ModelRoutes};
 use ftai_llm::{ErrorCode, LlmError};
 use ftai_plugin_browser::GRANT_RECORD;
+use ftai_plugin_browser::result::definitions;
 use ftai_remote::{REMOTE, Remote, serve_connection};
 use ftai_session::{Event, Header, SessionStore, now_millis};
 use futures::FutureExt;
@@ -382,11 +383,17 @@ impl Harness {
     }
 
     async fn end_turn(&self, session: &str, turn: u64) {
+        self.end_turn_because(session, turn, json!({ "kind": "completed" }))
+            .await;
+    }
+
+    /// 这一轮以给定的原因结束（`turn/end` 的 `reason`）。
+    async fn end_turn_because(&self, session: &str, turn: u64, reason: Value) {
         self.app
             .context()
             .emit::<SessionEventPoint>(SessionEventNotice {
                 session_id: session.into(),
-                event: json!({ "type": "turn/end", "data": { "turn": turn, "reason": { "kind": "completed" } } }),
+                event: json!({ "type": "turn/end", "data": { "turn": turn, "reason": reason } }),
             })
             .await;
     }
@@ -405,7 +412,7 @@ fn parse(result: &ToolResult) -> Value {
 #[tokio::test]
 async fn the_newest_stream_runs_calls_and_the_outcome_is_rendered_for_the_model() {
     let h = harness(Options::default()).await;
-    assert_eq!(h.registry.view("any").len(), 19);
+    assert_eq!(h.registry.view("any").len(), 21);
     assert_eq!(
         harness(Options {
             chrome: false,
@@ -415,7 +422,7 @@ async fn the_newest_stream_runs_calls_and_the_outcome_is_rendered_for_the_model(
         .registry
         .view("any")
         .len(),
-        18
+        20
     );
     h.session("s1", 3, Vec::new());
     let older = Ui::ready(&h.client).await;
@@ -543,8 +550,47 @@ async fn a_turn_that_used_the_browser_ends_with_a_turn_end_frame() {
             .into_iter()
             .filter(|frame| frame["type"] == "turnEnd")
             .collect::<Vec<_>>(),
-        [json!({ "type": "turnEnd", "sessionId": "s1", "turn": 1 })]
+        [json!({ "type": "turnEnd", "sessionId": "s1", "turn": 1, "completed": true })]
     );
+}
+
+#[tokio::test]
+async fn the_turn_end_frame_says_whether_the_turn_completed() {
+    let h = harness(Options::default()).await;
+    h.session("s1", 1, Vec::new());
+    let ui = Ui::ready(&h.client).await;
+    // 用户停止、出错、宿主退出：界面据此只释放、不关标签（用户可能正要接手）
+    let reasons = [
+        json!({ "kind": "aborted", "reason": { "kind": "user" } }),
+        json!({ "kind": "error", "error": { "message": "x" } }),
+        json!({ "kind": "interrupted" }),
+        json!({ "kind": "max-tokens" }),
+        json!({ "kind": "completed" }),
+    ];
+    for (index, reason) in reasons.iter().enumerate() {
+        let call = format!("call-{index}");
+        let result = h.execute("s1", "browser_tabs", json!({}), &call);
+        ui.wait_for_calls(index + 1).await;
+        h.complete(&call, json!({ "kind": "tabs", "tabs": [] }))
+            .await;
+        result.await.unwrap();
+        h.end_turn_because("s1", 1, reason.clone()).await;
+        wait_until(|| {
+            ui.frames()
+                .iter()
+                .filter(|frame| frame["type"] == "turnEnd")
+                .count()
+                > index
+        })
+        .await;
+    }
+    let completed: Vec<Value> = ui
+        .frames()
+        .into_iter()
+        .filter(|frame| frame["type"] == "turnEnd")
+        .map(|frame| frame["completed"].clone())
+        .collect();
+    assert_eq!(completed, [false, false, false, false, true]);
 }
 
 #[tokio::test]
@@ -1296,7 +1342,7 @@ async fn subagents_lose_the_browser_tools_and_main_conversations_keep_them() {
             .filter(|tool| tool.schema.name.starts_with("browser_"))
             .count()
     };
-    assert_eq!(browser_tools("s1"), 19);
+    assert_eq!(browser_tools("s1"), 21);
     assert_eq!(browser_tools("s1-sub"), 0);
 }
 
@@ -1328,12 +1374,12 @@ async fn side_chats_lose_the_browser_tools() {
             .filter(|tool| tool.schema.name.starts_with("browser_"))
             .count()
     };
-    assert_eq!(browser_tools("s1"), 19);
+    assert_eq!(browser_tools("s1"), 21);
     assert_eq!(browser_tools("s1-side"), 0);
 }
 
 #[tokio::test]
-async fn only_open_and_tabs_stay_resident_while_page_tools_defer_and_subagents_hide_both() {
+async fn open_tabs_and_keep_stay_resident_while_page_tools_defer_and_subagents_hide_them() {
     for chrome in [true, false] {
         let h = harness(Options {
             chrome,
@@ -1369,18 +1415,22 @@ async fn only_open_and_tabs_stay_resident_while_page_tools_defer_and_subagents_h
             .map(|t| t.schema.name.as_str())
             .filter(|name| name.starts_with("browser_"))
             .collect();
-        assert_eq!(resident_browser, ["browser_open", "browser_tabs"]);
+        // browser_keep 常驻：每一轮用过浏览器都要决定留不留标签，不能指望模型先去加载它
+        assert_eq!(
+            resident_browser,
+            ["browser_keep", "browser_open", "browser_tabs"]
+        );
         let deferred_browser: Vec<&str> = main
             .deferred
             .iter()
             .map(|t| t.schema.name.as_str())
             .filter(|name| name.starts_with("browser_"))
             .collect();
-        assert_eq!(deferred_browser.len(), if chrome { 17 } else { 16 });
+        assert_eq!(deferred_browser.len(), if chrome { 18 } else { 17 });
         assert!(
             !deferred_browser
                 .iter()
-                .any(|name| matches!(*name, "browser_open" | "browser_tabs"))
+                .any(|name| matches!(*name, "browser_open" | "browser_tabs" | "browser_keep"))
         );
 
         // 第 1 步不含延迟的页面交互工具，带 tool_search；系统提示词保留两段浏览器说明
@@ -1452,4 +1502,321 @@ async fn only_open_and_tabs_stay_resident_while_page_tools_defer_and_subagents_h
         assert!(!sub_prompt.contains("Browser confirmation policy"));
         assert!(!sub_prompt.contains("browser_open"));
     }
+}
+
+// ── 显示浏览器：只给有人看着的主对话 ──────────────────────────────────────────
+//
+// 照 Codex：要不要把浏览器显示给用户由模型决定（`browser_open` 的 `visible`、`browser_show`），但子 agent、侧聊与
+// 定时任务发起的一轮没有人在看，显示的调用在宿主这一侧就以 `browser_show_unavailable` 拒绝，不交给界面；带「显示」
+// 开标签时标签照常打开，只是「显示」不交给界面，结果里写明没显示（说明同 `browser_show_unavailable`）。
+
+impl Harness {
+    /// 写一个会话，事件原样按顺序写进去（不另加 `turn/start`）。
+    fn session_log(&self, id: &str, events: Vec<Event>) {
+        let store = SessionStore::new(&self.home);
+        let cwd = self.home.to_string_lossy().into_owned();
+        let mut writer = store
+            .create_writer(Header::new(id, now_millis(), Some(&cwd)))
+            .unwrap();
+        writer.append(events).unwrap();
+    }
+}
+
+fn turn_started(turn: u64) -> Event {
+    Event::new("turn/start", json!({ "turn": turn }))
+}
+
+/// 定时任务投递的那条用户消息：有它的这一轮就是无人值守的。
+fn scheduled_message() -> Event {
+    Event::new(
+        "user/message",
+        json!({
+            "role": "user",
+            "content": [{ "type": "text", "text": "每天早上看一眼订单" }],
+            "source": { "kind": "schedule" },
+        }),
+    )
+}
+
+fn subagent_descriptor() -> Event {
+    Event::new(
+        "subagent/descriptor",
+        json!({ "version": 1, "mode": "continuable", "provider": "spawn", "label": "x" }),
+    )
+}
+
+/// 这次调用在宿主这一侧就结束：等它结束或界面收到新调用，界面不能收到它。返回给模型的结果。
+async fn refused_before_the_ui(
+    ui: &Ui,
+    result: tokio::task::JoinHandle<ToolResult>,
+    what: &str,
+) -> ToolResult {
+    let before = ui.calls().len();
+    wait_until(|| result.is_finished() || ui.calls().len() > before).await;
+    assert_eq!(
+        ui.calls().len(),
+        before,
+        "{what}: the call must not reach the UI, got {:?}",
+        ui.calls().last()
+    );
+    result.await.unwrap()
+}
+
+#[tokio::test]
+async fn showing_the_browser_is_refused_for_subagents_and_side_chats() {
+    let h = harness(Options {
+        side_chats: Some(&["s1-side"]),
+        ..Options::default()
+    })
+    .await;
+    h.session("s1", 1, Vec::new());
+    h.session("s1-sub", 1, vec![subagent_descriptor()]);
+    h.session("s1-side", 1, Vec::new());
+    let ui = Ui::ready(&h.client).await;
+
+    // 子 agent 与侧聊本来就收起了浏览器工具；调用仍到了执行这一步时同样不交给界面
+    for (index, session) in ["s1-sub", "s1-side"].into_iter().enumerate() {
+        let result = h.execute(
+            session,
+            "browser_show",
+            json!({ "tabId": "browser:a1", "visible": true }),
+            &format!("refused-{index}"),
+        );
+        let result = refused_before_the_ui(&ui, result, session).await;
+        assert!(result.is_error, "{session}: {}", result.text());
+        assert_eq!(
+            parse(&result)["code"],
+            "browser_show_unavailable",
+            "{session}"
+        );
+    }
+
+    // 主对话照常交给界面执行，参数原样带过去
+    let result = h.execute(
+        "s1",
+        "browser_show",
+        json!({ "tabId": "browser:a1", "visible": true }),
+        "shown",
+    );
+    let calls = ui.wait_for_calls(1).await;
+    assert_eq!(calls[0]["tool"], "browser_show");
+    assert_eq!(calls[0]["arguments"]["visible"], true);
+    h.complete(
+        "shown",
+        json!({ "kind": "ok", "fields": { "visible": true, "pending": false } }),
+    )
+    .await;
+    let result = result.await.unwrap();
+    assert!(!result.is_error, "{}", result.text());
+    assert_eq!(
+        parse(&result),
+        json!({ "status": "ok", "visible": true, "pending": false })
+    );
+}
+
+#[tokio::test]
+async fn showing_the_browser_is_refused_in_a_turn_a_schedule_started() {
+    let h = harness(Options::default()).await;
+    // 这一轮由定时任务发起
+    h.session_log("scheduled", vec![turn_started(1), scheduled_message()]);
+    // 上一轮由定时任务发起，这一轮是用户自己发的：有人看着
+    h.session_log(
+        "attended",
+        vec![turn_started(1), scheduled_message(), turn_started(2)],
+    );
+    let ui = Ui::ready(&h.client).await;
+
+    let result = h.execute(
+        "scheduled",
+        "browser_show",
+        json!({ "tabId": "browser:a1", "visible": true }),
+        "refused",
+    );
+    let result = refused_before_the_ui(&ui, result, "scheduled").await;
+    assert!(result.is_error, "{}", result.text());
+    assert_eq!(parse(&result)["code"], "browser_show_unavailable");
+
+    let result = h.execute(
+        "attended",
+        "browser_show",
+        json!({ "tabId": "browser:a1", "visible": true }),
+        "attended",
+    );
+    let calls = ui.wait_for_calls(1).await;
+    assert_eq!(calls[0]["sessionId"], "attended");
+    assert_eq!(calls[0]["tool"], "browser_show");
+    h.complete(
+        "attended",
+        json!({ "kind": "ok", "fields": { "visible": true, "pending": false } }),
+    )
+    .await;
+    assert!(!result.await.unwrap().is_error);
+}
+
+#[tokio::test]
+async fn opening_with_visible_in_a_scheduled_turn_opens_the_tab_without_showing_it() {
+    let h = harness(Options::default()).await;
+    h.session_log("scheduled", vec![turn_started(1), scheduled_message()]);
+    h.session_log("attended", vec![turn_started(1)]);
+    let ui = Ui::ready(&h.client).await;
+
+    // 无人值守：标签照常打开（调用交给界面），但「显示」不交过去
+    let result = h.execute(
+        "scheduled",
+        "browser_open",
+        json!({ "url": "https://shop.example/", "visible": true }),
+        "scheduled-open",
+    );
+    let calls = ui.wait_for_calls(1).await;
+    assert_eq!(calls[0]["tool"], "browser_open");
+    assert_eq!(calls[0]["arguments"]["url"], "https://shop.example/");
+    assert_ne!(
+        calls[0]["arguments"]["visible"], true,
+        "an unattended turn must not ask the UI to show the tab"
+    );
+    h.complete(
+        "scheduled-open",
+        json!({ "kind": "page", "source": "open", "body": "{\"tabId\":\"browser:a1\"}" }),
+    )
+    .await;
+    let result = result.await.unwrap();
+    assert!(!result.is_error, "{}", result.text());
+    // 结果写明没有显示，说明与 browser_show 被拒时相同：模型不会以为用户已经看到
+    assert_eq!(
+        fields_after_the_page(&result),
+        json!({
+            "visible": false,
+            "hint": definitions().prompts.error_hints["show_unavailable"],
+        })
+    );
+
+    // 有人看着的一轮：「显示」原样交给界面
+    let result = h.execute(
+        "attended",
+        "browser_open",
+        json!({ "url": "https://shop.example/", "visible": true }),
+        "attended-open",
+    );
+    let calls = ui.wait_for_calls(2).await;
+    assert_eq!(calls[1]["arguments"]["visible"], true);
+    h.complete(
+        "attended-open",
+        json!({ "kind": "page", "source": "open", "body": "{\"tabId\":\"browser:a2\"}", "fields": { "visible": true, "pending": false } }),
+    )
+    .await;
+    // 有人看着时宿主不加说明，界面交回的字段原样给模型
+    let result = result.await.unwrap();
+    assert!(!result.is_error, "{}", result.text());
+    assert_eq!(
+        fields_after_the_page(&result),
+        json!({ "visible": true, "pending": false })
+    );
+
+    // 无人值守而开标签失败：没有页面结果，照常报错，不加说明
+    let result = h.execute(
+        "scheduled",
+        "browser_open",
+        json!({ "url": "https://shop.example/", "visible": true }),
+        "scheduled-failed",
+    );
+    ui.wait_for_calls(3).await;
+    h.complete(
+        "scheduled-failed",
+        json!({ "kind": "error", "source": "builtin", "code": "tab_unavailable" }),
+    )
+    .await;
+    let result = result.await.unwrap();
+    assert!(result.is_error);
+    let failed = parse(&result);
+    assert_eq!(failed["code"], "browser_tab_unavailable");
+    assert!(failed.get("visible").is_none(), "{failed}");
+}
+
+/// 页面结果在边界外另起的那段字段（`browser_open` 的 visible、pending 与说明）。
+fn fields_after_the_page(result: &ToolResult) -> Value {
+    let texts: Vec<&str> = result
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            ToolContent::Text { text } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(texts.len(), 2, "the page and the fields: {texts:?}");
+    assert!(
+        texts[0].starts_with("<external_browser-open:"),
+        "{}",
+        texts[0]
+    );
+    serde_json::from_str(texts[1]).unwrap()
+}
+
+#[tokio::test]
+async fn hiding_the_browser_is_refused_wherever_showing_is() {
+    let h = harness(Options {
+        side_chats: Some(&["s1-side"]),
+        ..Options::default()
+    })
+    .await;
+    h.session("s1-sub", 1, vec![subagent_descriptor()]);
+    h.session("s1-side", 1, Vec::new());
+    h.session_log("scheduled", vec![turn_started(1), scheduled_message()]);
+    let ui = Ui::ready(&h.client).await;
+
+    // 不论显示还是收起，这几种轮次的 browser_show 都不交给界面
+    for (index, session) in ["s1-sub", "s1-side", "scheduled"].into_iter().enumerate() {
+        let result = h.execute(
+            session,
+            "browser_show",
+            json!({ "tabId": "browser:a1", "visible": false }),
+            &format!("hide-{index}"),
+        );
+        let result = refused_before_the_ui(&ui, result, session).await;
+        assert!(result.is_error, "{session}: {}", result.text());
+        assert_eq!(
+            parse(&result)["code"],
+            "browser_show_unavailable",
+            "{session}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn showing_or_hiding_a_chrome_tab_is_refused() {
+    let h = harness(Options::default()).await;
+    h.session("s1", 1, Vec::new());
+    let ui = Ui::ready(&h.client).await;
+
+    // Chrome 的标签在用户自己的 Chrome 里，宿主按编号前缀认出，显示与收起都不交给界面
+    for (index, visible) in [true, false].into_iter().enumerate() {
+        let result = h.execute(
+            "s1",
+            "browser_show",
+            json!({ "tabId": "external:inst-1:12", "visible": visible }),
+            &format!("chrome-{index}"),
+        );
+        let result = refused_before_the_ui(&ui, result, "chrome tab").await;
+        assert!(result.is_error, "visible={visible}: {}", result.text());
+        assert_eq!(
+            parse(&result)["code"],
+            "browser_show_unavailable",
+            "visible={visible}"
+        );
+    }
+
+    // 内置标签照常交给界面
+    let result = h.execute(
+        "s1",
+        "browser_show",
+        json!({ "tabId": "browser:a1", "visible": false }),
+        "builtin",
+    );
+    let calls = ui.wait_for_calls(1).await;
+    assert_eq!(calls[0]["arguments"]["tabId"], "browser:a1");
+    h.complete(
+        "builtin",
+        json!({ "kind": "ok", "fields": { "visible": false, "pending": false } }),
+    )
+    .await;
+    assert!(!result.await.unwrap().is_error);
 }

@@ -1,7 +1,7 @@
 //! Agent 浏览器工具（remote 命名空间 `ftaiBrowser`），照 0.12 的 `@ftai/plugin-browser`（翻译旧版渲染进程的 `ftai_browser`
 //! 动态工具）。
 //!
-//! - **工具与说明在宿主**：注册 `browser_*`，其中仅 `browser_open` 与 `browser_tabs` 常驻，其余 16 个（开扩展时 17 个）
+//! - **工具与说明在宿主**：注册 `browser_*`，其中 `browser_open`、`browser_tabs` 与 `browser_keep` 常驻，其余 17 个（开扩展时 18 个）
 //!   页面交互工具通过 `register_deferred` 始终延迟注册，按需经 `tool_search` 加载；系统提示词段 `tool:browser`
 //!   （`namespace`、`namespaceWithChrome`）放宽了 0.12 动态工具的 1024 字符上限，统一承载完整用法、换路规则与
 //!   延迟工具索引；给模型的结果在这里整理（result.rs）。工具定义与提示词在 `browser.json`（改自 0.12 的
@@ -12,7 +12,11 @@
 //!   防重复开标签交给机制：界面的 `browser_open` 遇到本对话已开着同一地址的内置标签就复用它。
 //! - **执行在界面**：标签页归属、内置浏览器与 Chrome 两个后端都在渲染进程，所以界面开一条 `serve` 流，每次调用推一帧，界面执行完
 //!   经 `complete` 交回结构化结果。多个界面连着时交给最近打开的那条；没有界面时工具报浏览器不可用。流断开时这条流上还没交回的
-//!   调用按不可用结束。用过浏览器的一轮结束时推一帧轮末，界面据此回收这一轮的 Agent 标签。
+//!   调用按不可用结束。用过浏览器的一轮结束时推一帧轮末，带上这一轮是不是正常做完，界面据此收尾：做完时关掉这一轮用过、
+//!   没显示给用户、也没标「留下」（`browser_keep`）的 Agent 标签，其余被用过的标签只释放；没做完（用户停止、出错）时只释放。
+//! - **显示给用户由模型决定，能不能显示在这里判定**（照 Codex）：`browser_open` 的 `visible` 与 `browser_show` 在界面执行，
+//!   但子 agent、侧聊、定时任务发起的一轮没有人在看，Chrome 的标签也显示不了，这些情况在交给界面之前处理，并在结果里
+//!   告诉模型没有显示（见 [`FtaiBrowser::screen_display`]）。
 //! - **权限在这里判定**（permissions.rs）：界面执行时要进一个还没允许的站点或要上传，经 `requestPermission` 问。完全访问放行；
 //!   其余经核心的工具执行中途审批（`Engine::request_approval`，记 asked/decided、这一轮取消时撤卡）出卡，卡上选的范围由界面先经
 //!   `chooseGrant` 交来。「本对话内允许」记在会话日志（`plugin:ftai/browser-grant`），「总是允许」存设置文件（sites.rs）。
@@ -130,6 +134,10 @@ pub enum BrowserToolName {
     BrowserWait,
     BrowserTabs,
     BrowserClose,
+    /// 把标签显示给用户或收起（界面执行，宿主先判定这一轮能不能显示）。
+    BrowserShow,
+    /// 标记轮末要留下的 agent 标签（交付或交接，界面执行）。
+    BrowserKeep,
     BrowserDialog,
 }
 
@@ -153,8 +161,13 @@ pub enum BrowserServeFrame {
     },
     /// 这次调用被取消（模型停止、轮次结束）：界面中止执行，不必再交回结果。
     Cancel { call_id: String },
-    /// 用过浏览器的一轮结束：回收这一轮的 Agent 标签、收尾 Chrome。
-    TurnEnd { session_id: String, turn: u64 },
+    /// 用过浏览器的一轮结束：收尾这一轮用过的 Agent 标签与 Chrome。`completed` 是这一轮正常做完（结束原因为 completed）；
+    /// 用户停止、出错、宿主退出时为 false，界面只释放、不关标签——用户可能正要接手，下一轮也可能接着用。
+    TurnEnd {
+        session_id: String,
+        turn: u64,
+        completed: bool,
+    },
 }
 
 /// 一条 serve 流：往界面推帧，记着这条流上还没交回的调用。
@@ -283,8 +296,38 @@ fn current_turn(events: &[Value]) -> u64 {
         .unwrap_or(0)
 }
 
+/// 会话里最近一轮由定时任务发起：最近一个 `turn/start` 之后有 `source.kind` 为 `schedule` 的用户消息（同电脑操控插件）。
+/// 轮次一推进就重新算：上一轮是定时任务、这一轮是用户自己发的，就是有人看着。
+fn scheduled_turn(events: &[Value]) -> bool {
+    let mut scheduled = false;
+    for event in events {
+        match event["type"].as_str() {
+            Some("turn/start") => scheduled = false,
+            Some("user/message") if event["data"]["source"]["kind"] == "schedule" => {
+                scheduled = true
+            }
+            _ => {}
+        }
+    }
+    scheduled
+}
+
 /// Chrome 标签页编号的前缀（`external:<实例>:<编号>`，界面的 parseExternalTabId）。
 const CHROME_TAB_PREFIX: &str = "external:";
+
+/// 这一轮或这个标签不能显示给用户（见 [`FtaiBrowser::screen_display`]），模型看到的是 `browser_show_unavailable`。
+const SHOW_UNAVAILABLE_CODE: &str = "show_unavailable";
+
+/// 这次调用里「显示给用户」怎么办（见 [`FtaiBrowser::screen_display`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Display {
+    /// 照常交给界面。
+    Pass,
+    /// `browser_show` 显示不了：在宿主这一侧以 `browser_show_unavailable` 结束，不交给界面。
+    Refused,
+    /// `browser_open` 带 `visible: true` 而没人看着：标签照常打开但不显示，结果里写明没显示。
+    Unseen,
+}
 
 /// 这个对话用过 Chrome：之前的浏览器调用点名了 Chrome（`browser: "chrome"`），或用过 Chrome 的标签页。
 fn uses_chrome(events: &[Value]) -> bool {
@@ -342,18 +385,64 @@ impl FtaiBrowser {
             .expect("permissions are set up with the service")
     }
 
+    /// 这一轮有人看着这个对话的浏览器：不是侧聊、不是子 agent，这一轮也不是定时任务发起的。判法同电脑操控插件。
+    /// 侧聊与子 agent 本来就收起了浏览器工具（见 [`FtaiBrowser::update_visibility`]），这里是调用仍到了执行这一步时的兜底。
+    fn attended(&self, session_id: &str) -> bool {
+        let side_chat = self
+            .ctx
+            .get(FTAI_SESSIONS)
+            .is_some_and(|sessions| sessions.is_side_chat(session_id));
+        if side_chat {
+            return false;
+        }
+        let events = events_of(&self.engine, session_id);
+        let subagent = events
+            .iter()
+            .any(|event| event["type"] == "subagent/descriptor");
+        !subagent && !scheduled_turn(&events)
+    }
+
+    /// 照 Codex，要不要把浏览器显示给用户由模型决定，但只给有人看着的轮次。没人看着的轮次（子 agent、侧聊、定时任务）
+    /// 与 Chrome 的标签（在用户自己的 Chrome 里，右栏显示不了）：`browser_show` 不论显示还是收起都在这里拒绝，不交给界面；
+    /// 带 `visible: true` 开标签时标签照常打开，交给界面的「显示」改成 false，由调用方在结果里写明没显示。
+    fn screen_display(
+        &self,
+        tool: BrowserToolName,
+        session_id: &str,
+        arguments: &mut Map<String, Value>,
+    ) -> Display {
+        match tool {
+            BrowserToolName::BrowserShow => {
+                let chrome_tab = arguments
+                    .get("tabId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| id.starts_with(CHROME_TAB_PREFIX));
+                if chrome_tab || !self.attended(session_id) {
+                    Display::Refused
+                } else {
+                    Display::Pass
+                }
+            }
+            BrowserToolName::BrowserOpen
+                if arguments.get("visible") == Some(&Value::Bool(true))
+                    && !self.attended(session_id) =>
+            {
+                arguments.insert("visible".into(), Value::Bool(false));
+                Display::Unseen
+            }
+            _ => Display::Pass,
+        }
+    }
+
     /// 交给最近打开的那条流，等界面交回结果；没有流时直接不可用。
     async fn dispatch(
         self: &Arc<Self>,
         tool: BrowserToolName,
         exec: &ToolExecution,
+        arguments: Map<String, Value>,
     ) -> BrowserToolOutcome {
         let session_id = exec.agent.id.clone();
         let turn = current_turn(&events_of(&self.engine, &session_id));
-        let arguments = match ftai_agent::args::parse(&exec.arguments) {
-            Value::Object(arguments) => arguments,
-            _ => Map::new(),
-        };
         let (settle, outcome) = oneshot::channel();
         {
             let mut state = self.state.lock().unwrap();
@@ -408,7 +497,30 @@ impl FtaiBrowser {
     }
 
     async fn execute(self: &Arc<Self>, tool: BrowserToolName, exec: ToolExecution) -> ToolResult {
-        let mut outcome = self.dispatch(tool, &exec).await;
+        let mut arguments = match ftai_agent::args::parse(&exec.arguments) {
+            Value::Object(arguments) => arguments,
+            _ => Map::new(),
+        };
+        let display = self.screen_display(tool, &exec.agent.id, &mut arguments);
+        let mut outcome = match display {
+            Display::Refused => BrowserToolOutcome::tool_error(SHOW_UNAVAILABLE_CODE, None),
+            _ => self.dispatch(tool, &exec, arguments).await,
+        };
+        // 要求了显示却没人看着：标签开好了但用户看不到，照 browser_show 被拒时的说明告诉模型，免得它在回复里说已经打开给
+        // 用户看。放在边界外的 fields 里（同界面交回的 pending），开标签失败时没有页面结果，不加
+        if display == Display::Unseen
+            && let BrowserToolOutcome::Page { fields, .. } = &mut outcome
+        {
+            let fields = fields.get_or_insert_with(Map::new);
+            fields.insert("visible".into(), Value::Bool(false));
+            if let Some(hint) = result::definitions()
+                .prompts
+                .error_hints
+                .get(SHOW_UNAVAILABLE_CODE)
+            {
+                fields.insert("hint".into(), Value::String(hint.clone()));
+            }
+        }
         // 用户没让这个对话用 Chrome 时，不在标签列表里提 Chrome 连不上：模型会把它当成要处理的问题。真要用 Chrome 时，
         // browser_open 选 Chrome 照样报连不上并要求停下来问用户
         if let BrowserToolOutcome::Tabs {
@@ -540,8 +652,8 @@ impl FtaiBrowser {
         }
     }
 
-    /// 一轮结束：本轮的权限记忆作废；用过浏览器的这一轮推一帧轮末。
-    fn turn_ended(&self, session_id: &str, turn: u64) {
+    /// 一轮结束：本轮的权限记忆作废；用过浏览器的这一轮推一帧轮末，带上这一轮是不是正常做完。
+    fn turn_ended(&self, session_id: &str, turn: u64, completed: bool) {
         self.permissions().end_turn(session_id);
         let mut state = self.state.lock().unwrap();
         if state.used_turns.get(session_id) != Some(&turn) {
@@ -552,6 +664,7 @@ impl FtaiBrowser {
             let _ = executor.frames.send(BrowserServeFrame::TurnEnd {
                 session_id: session_id.to_owned(),
                 turn,
+                completed,
             });
         }
     }
@@ -974,10 +1087,13 @@ pub fn plugin() -> PluginSpec {
                 schema,
                 needs_approval: false,
             };
-            // 仅入口工具 browser_tabs 与 browser_open 常驻；其余页面交互工具始终延迟，按需经 tool_search 加载。
+            // 入口工具 browser_tabs、browser_open 与 browser_keep 常驻；其余页面交互工具始终延迟，按需经 tool_search 加载。
+            // browser_keep 常驻：每一轮用过浏览器都要决定标签留不留，实测模型不会为它先去加载工具。
             if matches!(
                 name,
-                BrowserToolName::BrowserTabs | BrowserToolName::BrowserOpen
+                BrowserToolName::BrowserTabs
+                    | BrowserToolName::BrowserOpen
+                    | BrowserToolName::BrowserKeep
             ) {
                 registry.register(&ctx, None, tool)?;
             } else {
@@ -1037,7 +1153,8 @@ pub fn plugin() -> PluginSpec {
                 && let (Some(service), Some(turn)) =
                     (ending.upgrade(), notice.event["data"]["turn"].as_u64())
             {
-                service.turn_ended(&notice.session_id, turn);
+                let completed = notice.event["data"]["reason"]["kind"] == "completed";
+                service.turn_ended(&notice.session_id, turn, completed);
             }
             async {}
         });

@@ -25,7 +25,7 @@ export type BrowserCallFrame = Extract<BrowserServeFrame, { type: "call" }>;
 interface BridgeHandlers {
   call: (frame: BrowserCallFrame) => void;
   cancel: (callId: string) => void;
-  turnEnd: (sessionId: string, turn: number) => void;
+  turnEnd: (sessionId: string, turn: number, completed: boolean) => void;
   reset: () => void;
 }
 
@@ -53,7 +53,7 @@ ftaiBrowser.serve((frame) => {
     opened = true;
   } else if (frame.type === "call") for (const handler of handlers.call) handler(frame);
   else if (frame.type === "cancel") for (const handler of handlers.cancel) handler(frame.callId);
-  else for (const handler of handlers.turnEnd) handler(frame.sessionId, frame.turn);
+  else for (const handler of handlers.turnEnd) handler(frame.sessionId, frame.turn, frame.completed);
 });
 
 export const browserToolBridge = {
@@ -67,8 +67,8 @@ export const browserToolBridge = {
     return subscribe("cancel", handler);
   },
 
-  /** 用过浏览器的一轮结束。 */
-  onTurnEnd(handler: (sessionId: string, turn: number) => void): () => void {
+  /** 用过浏览器的一轮结束；`completed` 是这一轮正常做完（用户停止、出错、宿主退出时为 false）。 */
+  onTurnEnd(handler: (sessionId: string, turn: number, completed: boolean) => void): () => void {
     return subscribe("turnEnd", handler);
   },
 

@@ -50,8 +50,8 @@ export type FakeBuiltin = BrowserToolContext & {
 /** 内置浏览器的替身：本对话有一个 agent 开的页和一个用户自己开的页。 */
 export function builtinContext(overrides: Partial<BrowserToolContext> = {}): FakeBuiltin {
   const tabs = [
-    { id: BUILTIN_TAB, title: "购物车", url: `${ORIGIN}/cart`, handedOver: false, active: true },
-    { id: BUILTIN_USER_TAB, title: "用户的页", url: "https://user.example/inbox", handedOver: true, active: false },
+    { id: BUILTIN_TAB, title: "购物车", url: `${ORIGIN}/cart`, handedOver: false, shown: true },
+    { id: BUILTIN_USER_TAB, title: "用户的页", url: "https://user.example/inbox", handedOver: true, shown: false },
   ];
   return {
     locale: "zh-CN",

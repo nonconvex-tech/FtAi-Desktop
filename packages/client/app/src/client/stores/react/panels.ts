@@ -15,6 +15,7 @@ import {
 } from '@/lib/app-layout'
 import { isAllowedBrowserTabUrl, BROWSER_BLANK_URL } from '@shared/browser/browser-navigation'
 import { normalizeSiteOrigin } from '@shared/browser/browser-site-origin'
+import { parseBrowserTabKeep } from '@/lib/browser/agent/browser-tab-lease'
 import type { ReactApplication } from './application'
 import { shownSessionId } from './automations'
 import type { FeatureHost } from './feature-host'
@@ -193,7 +194,11 @@ export function createPanels(
           title: source.title,
           faviconUrl: source.faviconUrl,
           openedBy: source.openedBy === 'agent' ? 'agent' : undefined,
-          userSiteOrigin: source.openedBy !== 'agent' ? source.userSiteOrigin : undefined
+          userSiteOrigin: source.openedBy !== 'agent' ? source.userSiteOrigin : undefined,
+          // agent 标签的「留下」标记与「显示过」随快照保存：重启后交付或用户看过的标签被用到，也不该在轮末被当作临时页关掉。
+          // 没有时不带这两个键
+          ...(source.openedBy === 'agent' && source.keep ? { keep: source.keep } : {}),
+          ...(source.openedBy === 'agent' && source.displayed ? { displayed: true } : {})
         }
       )
     }
@@ -447,7 +452,9 @@ export function createPanels(
         userSiteOrigin:
           item.openedBy !== 'agent'
             ? normalizeSiteOrigin(item.userSiteOrigin) ?? undefined
-            : undefined
+            : undefined,
+        keep: item.openedBy === 'agent' ? parseBrowserTabKeep(item.keep) : undefined,
+        displayed: item.openedBy === 'agent' && item.displayed === true ? true : undefined
       })
       return browser ? { id: browser.id, kind: 'browser', ownerId } : undefined
     }
@@ -788,6 +795,22 @@ export function createPanels(
           ? f.scope.open && f.scope.sideActive
           : f.scope.bottomOpen && f.scope.bottomActive) === id
       if (!showing) revealResource(id)
+    })
+  )
+  // agent 要求收起标签（browser_show 的 visible: false，照 Codex）：只有这个标签正显示在它的面板里（面板开着、当前标签是它）
+  // 才收起那一侧；显示着别的标签或面板本来收着，什么都不变。按面板自己的状态判断，不看用户此刻停在哪个对话：
+  // 用户回到那个对话时，看到的也是 agent 要求的收起。收起与用户手动收起相同，清掉自动收起的记号，窗口变宽时不会自己再展开。
+  lifetime.add(
+    app.browserRuntime.onHideRequest((id) => {
+      const f = find(id)
+      if (!f) return
+      if (f.surface === 'side') {
+        if (!f.scope.open || f.scope.sideActive !== id) return
+        patchScope(f.key, { open: false })
+        openScopes.delete(f.key)
+        if (f.key === store.getState().scopeKey)
+          store.setState({ fullView: false, mainViewActive: false, autoCollapsed: false })
+      } else if (f.scope.bottomOpen && f.scope.bottomActive === id) patchScope(f.key, { bottomOpen: false })
     })
   )
   lifetime.add(

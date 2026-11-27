@@ -39,12 +39,12 @@ describe("两边都有标签页", () => {
     expect(chrome.context.browser.groupList).toHaveBeenCalledWith(CONVERSATION);
   });
 
-  it("字段取并集：内置带 active、不带 isPopupWindow；Chrome 不带 active，只有小窗带 isPopupWindow", async () => {
+  it("字段取并集：内置带 shown、不带 isPopupWindow；Chrome 不带 shown，只有小窗带 isPopupWindow", async () => {
     const chrome = chromeContext();
     chrome.group.push({ id: POPUP_TAB, title: "登录小窗", url: "https://popup.example/login", handedOverOrigin: null, isPopupWindow: true });
     const tabs = byId(listed(await run(call("browser_tabs"), { builtin: builtinContext(), chrome: chrome.context })).tabs);
-    expect(tabs[BUILTIN_TAB]).toEqual({ id: BUILTIN_TAB, title: "购物车", url: `${ORIGIN}/cart`, handedOver: false, active: true, browser: "builtin" });
-    expect(tabs[BUILTIN_USER_TAB]).toEqual({ id: BUILTIN_USER_TAB, title: "用户的页", url: "https://user.example/inbox", handedOver: true, active: false, browser: "builtin" });
+    expect(tabs[BUILTIN_TAB]).toEqual({ id: BUILTIN_TAB, title: "购物车", url: `${ORIGIN}/cart`, handedOver: false, shown: true, browser: "builtin" });
+    expect(tabs[BUILTIN_USER_TAB]).toEqual({ id: BUILTIN_USER_TAB, title: "用户的页", url: "https://user.example/inbox", handedOver: true, shown: false, browser: "builtin" });
     expect(tabs[CHROME_TAB]).toEqual({ id: CHROME_TAB, title: "FtAi 开的页", url: `${ORIGIN}/start`, handedOver: false, browser: "chrome" });
     expect(tabs[CHROME_USER_TAB]).toEqual({ id: CHROME_USER_TAB, title: "用户拖进来的页", url: "https://user.example/inbox", handedOver: true, browser: "chrome" });
     expect(tabs[POPUP_TAB]).toEqual({ id: POPUP_TAB, title: "登录小窗", url: "https://popup.example/login", handedOver: false, isPopupWindow: true, browser: "chrome" });
@@ -155,7 +155,7 @@ describe("Chrome 用不了时：内置照列，附 Chrome 不可用的新码与�
 describe("整份列表包进不可信边界", () => {
   it("内置与 Chrome 的标题里写着注入文字和伪造的闭合标记：都在边界里，逃不出去", async () => {
     const builtin = builtinContext({
-      listTabs: (() => [{ id: BUILTIN_TAB, title: `内置 ${FORGED}`, url: `${ORIGIN}/cart`, handedOver: false, active: true }]) as never,
+      listTabs: (() => [{ id: BUILTIN_TAB, title: `内置 ${FORGED}`, url: `${ORIGIN}/cart`, handedOver: false, shown: true }]) as never,
     });
     const chrome = chromeContext({ group: [{ id: CHROME_TAB, title: `Chrome ${FORGED}`, url: `${ORIGIN}/start`, handedOverOrigin: null }] });
     const response = await run(call("browser_tabs"), { builtin, chrome: chrome.context });
@@ -165,7 +165,7 @@ describe("整份列表包进不可信边界", () => {
 
   it("只有内置（开关关闭）时也包", async () => {
     const builtin = builtinContext({
-      listTabs: (() => [{ id: BUILTIN_TAB, title: INJECTION, url: `${ORIGIN}/cart`, handedOver: false, active: true }]) as never,
+      listTabs: (() => [{ id: BUILTIN_TAB, title: INJECTION, url: `${ORIGIN}/cart`, handedOver: false, shown: true }]) as never,
     });
     expectOnlyInsideBoundary(await run(call("browser_tabs"), { builtin, chrome: null }), INJECTION);
   });

@@ -7,7 +7,8 @@ import { logger } from '@/lib/logger'
 /** 执行器由拥有浏览器标签与 Chrome 上下文的状态模块交付，不能由视图在 render 中建立。 */
 export interface BrowserToolExecutor {
   execute(frame: BrowserCallFrame, signal: AbortSignal): Promise<BrowserToolOutcome>
-  finishTurn(sessionId: string, turnId: string): void
+  /** `completed`：这一轮正常做完；用户停止、出错、宿主退出时为 false。 */
+  finishTurn(sessionId: string, turnId: string, completed: boolean): void
   reset(): void
 }
 
@@ -58,10 +59,10 @@ export function createBrowserTools(bridge: ExecutionBridge) {
       await bridge.complete(frame.callId, outcome)
     }
   }
-  function finishTurn(sessionId: string, turn: number) {
+  function finishTurn(sessionId: string, turn: number, completed: boolean) {
     const turnId = chatTurnId(sessionId, turn)
     for (const [id, call] of running) if (call.sessionId === sessionId && call.turnId === turnId) cancel(id)
-    try { binding?.executor.finishTurn(sessionId, turnId) } catch (error) { logger.error('[react:browser] turn cleanup failed', error) }
+    try { binding?.executor.finishTurn(sessionId, turnId, completed) } catch (error) { logger.error('[react:browser] turn cleanup failed', error) }
   }
 
   function dispose() {
@@ -100,7 +101,7 @@ export function createBrowserTools(bridge: ExecutionBridge) {
           if (!lifetime.disposed) logger.error('[react:browser] delivery failed', error)
         }) }))
         lifetime.add(bridge.onCancel(id => { if (!lifetime.disposed) cancel(id) }))
-        lifetime.add(bridge.onTurnEnd((sessionId, turn) => { if (!lifetime.disposed) finishTurn(sessionId, turn) }))
+        lifetime.add(bridge.onTurnEnd((sessionId, turn, completed) => { if (!lifetime.disposed) finishTurn(sessionId, turn, completed) }))
         lifetime.add(bridge.onReset(() => { if (!lifetime.disposed) reset() }))
       } catch (error) {
         dispose()
