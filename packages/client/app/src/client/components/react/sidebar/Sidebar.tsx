@@ -2123,6 +2123,10 @@ const SessionRow = memo(function SessionRow({
   const driver = useStore(shell.features.registry.store, (state) =>
     state.registrations.find(({ feature }) => feature.sessionDriver?.drives(id))?.feature.name() ?? null
   )
+  // 功能建的会话（`sessionMark`）：空闲时在行尾画功能的小图标，同已安排对话的时钟
+  const mark = useStore(shell.features.registry.store, (state) =>
+    state.registrations.find(({ feature }) => feature.sessionMark?.marks(id))?.feature.sessionMark ?? null
+  )
   // 右键菜单真正打开时再读取多选集合，避免多选每勾选一行就唤醒全部已选行重渲染。
   const batchSelection = menuOpen ? sidebar.store.getState().selection : null
   const batch =
@@ -2149,7 +2153,8 @@ const SessionRow = memo(function SessionRow({
   const canArchive = !offline && !archiving && app.sessionOperations.canRequestArchive(id)
   const canRename = !offline && app.sessionOperations.canOperate(id, 'rename')
   const showScheduled = shownStatus === 'idle' && task
-  const trailing = !!device || !!driver || shownStatus !== 'idle' || showScheduled
+  const showMark = shownStatus === 'idle' && !task && mark
+  const trailing = !!device || !!driver || shownStatus !== 'idle' || showScheduled || !!showMark
   return (
     <ContextMenu open={menuOpen} onOpenChange={setMenuOpen}>
       <ContextMenuTrigger asChild disabled={offline}>
@@ -2232,6 +2237,13 @@ const SessionRow = memo(function SessionRow({
                       </span>
                     </Tip>
                   )
+                )}
+                {showMark && (
+                  <Tip label={showMark.label()}>
+                    <span className="flex size-4 shrink-0 items-center justify-center" aria-label={showMark.label()}>
+                      <showMark.icon className="size-3" />
+                    </span>
+                  </Tip>
                 )}
               </span>
             )}

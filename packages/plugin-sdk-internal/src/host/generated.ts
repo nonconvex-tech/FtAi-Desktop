@@ -44,6 +44,42 @@ export type FtaiTunnel = { port: number,
  */
 target: string, token: string, };
 
+export type FtaiWorktree = { 
+/**
+ * worktree 的目录。
+ */
+path: string, branch: string, 
+/**
+ * 新分支的起点（如 `origin/main`）。
+ */
+baseBranch: string, 
+/**
+ * 仓库根；删除时按它定位。
+ */
+projectPath: string, headCommit: string, };
+
+export type ArchivedMessages = { messages: Array<ArchivedMessage>, truncated: boolean, };
+
+export type ArchivedMessage = { id: string, conversationId: string, conversation: string, 
+/**
+ * `direct` 或 `group`。
+ */
+conversationType: 'direct' | 'group', senderId: string, sender: string, 
+/**
+ * 发送时间，Unix 秒。
+ */
+sentAt: number, text: string, textTruncated: boolean, recalled: boolean, 
+/**
+ * 与我相关：单聊里别人发的，或群里提到我、提到所有人的。
+ */
+addressed: boolean, 
+/**
+ * 我自己发的。
+ */
+own: boolean, };
+
+export type ArchivedConversation = { id: string, name: string, };
+
 /** 宿主的扩展点：名字 → 交互方式、载荷与结论。 */
 export interface InternalHostPoints {
   /** 能力包装上、卸下、开关或第一次读完：按 `ftaiPacks.isEnabled` 重新取。只给一方插件。 */
@@ -110,6 +146,39 @@ export interface InternalHostServices {
      */
     'callProvidedTool': { kind: 'call'; args: [name: string, tool: string, args: JsonValue]; output: JsonValue }
   }
+  /** 应用托管的 worktree（同界面的 `ftaiWorktree.*`，建在宿主数据目录的 `worktrees` 下）。只给一方插件。 */
+  'ftaiWorktrees': {
+    /**
+     * 在 `projectPath` 所在仓库上建一个托管 worktree 与新分支 `branch`，起点是仓库的默认分支（`origin/HEAD`，没有时依次找
+     * origin/main、origin/master、main、master、trunk；都没有时用当前提交）。不联网。分支已存在报
+     * `ftai-worktree/branch-exists`，分支名不合法报 `ftai-worktree/branch-invalid`，其余失败报 `ftai-worktree/create-failed`。
+     */
+    'create': { kind: 'call'; args: [projectPath: string, branch: string]; output: FtaiWorktree }
+    /**
+     * 删掉托管 worktree 与它的分支；`force` 时有未提交改动也删。有改动又没给 `force` 报 `ftai-worktree/dirty`，其余失败报
+     * `ftai-worktree/remove-failed`。
+     */
+    'remove': { kind: 'call'; args: [projectPath: string, worktreePath: string, branch: string, force: boolean]; output: void }
+  }
+  /** 服务端配置中心按账号下发的模型，配置值与新会话的默认模型同一写法。只给一方插件。 */
+  'ftaiConfiguredModels': {
+    /**
+     * 配置项 `key` 给当前账号所用路由的模型：FTAI 路由取 `external_model_id`，其余路由由接管该账号的扩展解析。
+     * 没登录、拉取失败、没有这项或留空，或者那个模型不在这条路由当前的清单里时为 null。每次现取，不缓存。
+     */
+    'get': { kind: 'call'; args: [key: string]; output: ModelRef | null }
+  }
+  /** 本机聊天归档（只读）。宿主只声明接口：由读本机聊天记录的插件在归档可读时提供，没有提供方时不可用。只给一方插件。 */
+  'ftaiMessageArchive': {
+    /**
+     * 发送时间不早于 `since`（Unix 秒）的消息：与我相关的、我自己发的，以及 `groups`（会话 id）里的全部消息，按发送时间
+     * 从早到晚，一次最多 200 条。还认不出本人时报 `me-unknown`，没有归档时报 `archive-empty`，无权读时报 `forbidden`，
+     * 其余读不出报 `archive-unreadable`。
+     */
+    'messagesSince': { kind: 'call'; args: [since: number, groups: Array<string>]; output: ArchivedMessages }
+    /** 归档里的群（不含单聊），最近有消息的在前。错误码同 `messagesSince`。 */
+    'conversations': { kind: 'call'; args: []; output: Array<ArchivedConversation> }
+  }
   /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
   'ftaiPacks': {
     /** 这个能力包开着（同 0.12 只看开关、不看装没装）。还没读过能力包时为否，第一次读完会发 `ftai-packs/changed`。 */
@@ -123,6 +192,9 @@ export const INTERNAL_HOST_SERVICES = {
   'ftaiNetwork': { wrapped: false, methods: { 'tunnel': 'call' } },
   'sessionLog': { wrapped: false, methods: { 'read': 'call' } },
   'ftaiMcp': { wrapped: false, methods: { 'provideServer': 'register', 'provideFtaiServer': 'register', 'callProvidedTool': 'call' } },
+  'ftaiWorktrees': { wrapped: false, methods: { 'create': 'call', 'remove': 'call' } },
+  'ftaiConfiguredModels': { wrapped: false, methods: { 'get': 'call' } },
+  'ftaiMessageArchive': { wrapped: false, methods: { 'messagesSince': 'call', 'conversations': 'call' } },
   'ftaiPacks': { wrapped: false, methods: { 'isEnabled': 'call' } },
 } as const satisfies {
   [Service in keyof InternalHostServices]: {
@@ -182,6 +254,42 @@ export interface FtaiMcpApi {
   callProvidedTool(name: string, tool: string, args: JsonValue, signal?: AbortSignal): Promise<JsonValue>
 }
 
+/** 应用托管的 worktree（同界面的 `ftaiWorktree.*`，建在宿主数据目录的 `worktrees` 下）。只给一方插件。 */
+export interface FtaiWorktreesApi {
+  /**
+   * 在 `projectPath` 所在仓库上建一个托管 worktree 与新分支 `branch`，起点是仓库的默认分支（`origin/HEAD`，没有时依次找
+   * origin/main、origin/master、main、master、trunk；都没有时用当前提交）。不联网。分支已存在报
+   * `ftai-worktree/branch-exists`，分支名不合法报 `ftai-worktree/branch-invalid`，其余失败报 `ftai-worktree/create-failed`。
+   */
+  create(projectPath: string, branch: string, signal?: AbortSignal): Promise<FtaiWorktree>
+  /**
+   * 删掉托管 worktree 与它的分支；`force` 时有未提交改动也删。有改动又没给 `force` 报 `ftai-worktree/dirty`，其余失败报
+   * `ftai-worktree/remove-failed`。
+   */
+  remove(projectPath: string, worktreePath: string, branch: string, force: boolean, signal?: AbortSignal): Promise<void>
+}
+
+/** 服务端配置中心按账号下发的模型，配置值与新会话的默认模型同一写法。只给一方插件。 */
+export interface FtaiConfiguredModelsApi {
+  /**
+   * 配置项 `key` 给当前账号所用路由的模型：FTAI 路由取 `external_model_id`，其余路由由接管该账号的扩展解析。
+   * 没登录、拉取失败、没有这项或留空，或者那个模型不在这条路由当前的清单里时为 null。每次现取，不缓存。
+   */
+  get(key: string, signal?: AbortSignal): Promise<ModelRef | null>
+}
+
+/** 本机聊天归档（只读）。宿主只声明接口：由读本机聊天记录的插件在归档可读时提供，没有提供方时不可用。只给一方插件。 */
+export interface FtaiMessageArchiveApi {
+  /**
+   * 发送时间不早于 `since`（Unix 秒）的消息：与我相关的、我自己发的，以及 `groups`（会话 id）里的全部消息，按发送时间
+   * 从早到晚，一次最多 200 条。还认不出本人时报 `me-unknown`，没有归档时报 `archive-empty`，无权读时报 `forbidden`，
+   * 其余读不出报 `archive-unreadable`。
+   */
+  messagesSince(since: number, groups: Array<string>, signal?: AbortSignal): Promise<ArchivedMessages>
+  /** 归档里的群（不含单聊），最近有消息的在前。错误码同 `messagesSince`。 */
+  conversations(signal?: AbortSignal): Promise<Array<ArchivedConversation>>
+}
+
 /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
 export interface FtaiPacksApi {
   /** 这个能力包开着（同 0.12 只看开关、不看装没装）。还没读过能力包时为否，第一次读完会发 `ftai-packs/changed`。 */
@@ -201,6 +309,12 @@ declare module 'cordis' {
      * 只给一方插件。登记归属于调用方插件（用户对它的审批按插件名存），只能调自己登记的服务器。
      */
     ftaiMcp: FtaiMcpApi
+    /** 应用托管的 worktree（同界面的 `ftaiWorktree.*`，建在宿主数据目录的 `worktrees` 下）。只给一方插件。 */
+    ftaiWorktrees: FtaiWorktreesApi
+    /** 服务端配置中心按账号下发的模型，配置值与新会话的默认模型同一写法。只给一方插件。 */
+    ftaiConfiguredModels: FtaiConfiguredModelsApi
+    /** 本机聊天归档（只读）。宿主只声明接口：由读本机聊天记录的插件在归档可读时提供，没有提供方时不可用。只给一方插件。 */
+    ftaiMessageArchive: FtaiMessageArchiveApi
     /** 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。 */
     ftaiPacks: FtaiPacksApi
   }

@@ -1,5 +1,5 @@
 import type { Session } from "@/types";
-import { appOnly } from "./session-app";
+import { unlisted } from "./session-app";
 
 export const AUTOMATION_CHAT_TITLE_MATCH_THRESHOLD = 0.6;
 const AUTOMATION_CHAT_RECENT_LIMIT = 8;
@@ -9,7 +9,7 @@ const HAN_CHAR_RE = /\p{Script=Han}/gu;
 
 /** 已安排任务能投递到的已有对话：没归档、已建好，也不是外部应用声明不列出的（那种对话只在应用里继续）。 */
 export function isAutomationChatCandidate(session: Session): boolean {
-  return !session.archived && !session.pending && !appOnly(session);
+  return !session.archived && !session.pending && !unlisted(session);
 }
 
 export function recentAutomationChatSessions(sessions: readonly Session[]): Session[] {

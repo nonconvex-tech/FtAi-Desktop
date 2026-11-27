@@ -65,6 +65,10 @@ fn handler(
                 200,
                 json!({ "external": [{ "id": "default", "name": "Orchestrator", "planner": { "model_id": "deepseek/deepseek-v4-flash", "reasoning_effort": "high" }, "executor": { "model_id": "deepseek/deepseek-v4-flash" } }] }),
             ),
+            // 配错的外部模型 id：FTAI 的清单里没有它
+            "/api/v1/system/configs/desktop%3Aexample%3Aexecute-model" => {
+                Reply::json(200, json!({ "external_model_id": "deepseek/missing" }))
+            }
             _ => Reply::text(404, ""),
         }
     }
@@ -233,6 +237,38 @@ mod missing_routes {
 
 mod owner {
     use super::*;
+
+    /// 配置中心按账号下发的模型：取 FTAI 路由的 external_model_id；没有这项、或模型不在这条路由的清单里时为 None。
+    #[tokio::test]
+    async fn configured_models_follow_the_route_of_the_account() {
+        let fixture = Fixture::new().await;
+        fixture.users.lock().unwrap().push(("t1", "u1", false));
+        fixture
+            .credentials
+            .set(&reference("FTAI_USER_TOKEN"), "t1")
+            .await
+            .unwrap();
+        let account = fixture.start().await;
+        assert_eq!(
+            account
+                .configured_model("desktop:agent:default-model")
+                .await,
+            Some(ModelRef {
+                provider: "ftai".to_owned(),
+                model: "deepseek/deepseek-v4-flash".to_owned(),
+            })
+        );
+        assert_eq!(
+            account
+                .configured_model("desktop:example:execute-model")
+                .await,
+            None
+        );
+        assert_eq!(
+            account.configured_model("desktop:example:missing").await,
+            None
+        );
+    }
 
     #[tokio::test]
     async fn a_rejected_saved_token_is_cleared() {

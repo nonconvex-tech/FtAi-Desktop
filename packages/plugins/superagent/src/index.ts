@@ -1,0 +1,297 @@
+/**
+ * 主动助理（服务 `ctx.ftaiSuperagent`，remote 命名空间 `ftaiSuperagent`；另提供 `ctx.messageFeeds`）：盯着 Git、收件箱与别的插件注册的消息来源，发现需要用户处理的事，
+ * 先在本地做完能做的，再在桌面端汇报。产品约束见 docs/features/superagent.md。
+ *
+ * - 常驻的一方功能（宿主清单里 `resident`）：功能开关就是这个宿主一半加不加载，关着时不读来源、不调模型、不跑会话，
+ *   界面一半的页面与设置照常（设置要开着才能改，关着时设置页只给开关与说明）。
+ * - 数据在插件自己的存储域里（`store.ts`），外部动作先写记录再执行。
+ * @module @ftai/plugin-superagent
+ */
+import type { Context } from 'cordis'
+import { Remote, RemoteError, TypertRemoteService } from '@ftai/plugin-sdk/host'
+import type {} from '@ftai/plugin-sdk-internal/host'
+import { Evaluator } from './eval.ts'
+import { Executor } from './executor.ts'
+import { defaultModel } from './models.ts'
+import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
+import { HostError } from './sources/hosting.ts'
+import { GitFeed } from './sources/git-feed.ts'
+import { inboxFeed, watchInbox } from './sources/inbox.ts'
+import { join } from 'node:path'
+import { repoRemote } from './repos.ts'
+import { validateSettings } from './settings.ts'
+import { DOMAIN, patchState, state, type Store } from './store.ts'
+import { snapshot } from './snapshot.ts'
+import { UI_LOCALES, type DefaultModels, type FeedChoice, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale, type UnappliedChanges } from './types.ts'
+
+export type * from './types.ts'
+
+declare module 'cordis' {
+  interface Context {
+    ftaiSuperagent: Superagent
+  }
+}
+
+export class Superagent extends TypertRemoteService {
+  static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall']
+
+  /**
+   * 本插件自己的上下文。不能用 `this.ctx`：界面经 remote 调进来时 cordis 让方法里的 `this.ctx` 指向调用方，
+   * 挂在上面的注册就归了调用方。
+   */
+  private readonly home: Context
+  private readonly store: Promise<Store>
+  private readonly git: GitFeed
+  private readonly feeds: Feeds
+  /** 收件箱目录：插件数据目录下的 `inbox/`。 */
+  private readonly inboxDir: string
+  private readonly evaluator: Promise<Evaluator>
+  private readonly executor: Promise<Executor>
+  /** 记录变了时通知（界面的状态流）。 */
+  private readonly listeners = new Set<() => void>()
+  /** GitLab 地址的连接状态：设置、令牌变了与每轮检查后重算，变了才推给页面。 */
+  private hosts: GitHostView[] = []
+
+  constructor(ctx: Context) {
+    super(ctx, 'ftaiSuperagent')
+    this.home = ctx
+    this.store = ctx.storageDomain.open(DOMAIN)
+    // 打开失败只记日志；remote 调用照样拒绝，界面显示失败
+    this.store.catch((error: unknown) => ctx.logger.warn(`superagent: open storage failed: ${String(error)}`))
+    // ponytail: 启动时删掉 30 天前、没进工单的事件；量大了再按时间分表
+    void this.store.then(async store => {
+      const before = Date.now() - 30 * 86_400_000
+      for (const [id, trigger] of store.table('triggers').entries()) {
+        if (trigger.at < before && !trigger.ticketId && trigger.status !== 'pending') await store.table('triggers').delete(id)
+      }
+    }).catch(() => {})
+    this.git = new GitFeed(ctx, this.store)
+    this.inboxDir = join(ctx.localInstall.dataDir, 'inbox')
+    this.feeds = new Feeds(ctx, this.store, triggers => this.onTriggers(triggers), () => this.changed())
+    this.evaluator = this.store.then(store => new Evaluator(ctx, store, {
+      git: host => this.git.client(host),
+      feedTools: () => this.feeds.tools(state(store).settings),
+      hints: () => this.feeds.hints(state(store).settings),
+      repoNames: async () => new Map(await Promise.all(state(store).settings.repos.map(async repo => [repo.path, (await repoRemote(repo.path))?.project ?? ''] as const))),
+      changed: () => this.changed(),
+    }))
+    this.executor = this.store.then(store => new Executor(ctx, store, {
+      git: host => this.git.client(host),
+      hints: () => this.feeds.hints(state(store).settings),
+      reassess: () => { void this.evaluator.then(evaluator => evaluator.kick(), () => {}) },
+      changed: () => this.changed(),
+    }))
+    // 启动时续上开着的工单、接着评估上次留下的候选
+    void this.executor.then(executor => executor.restore(), (error: unknown) => ctx.logger.warn(`superagent: restore failed: ${String(error)}`))
+    void this.evaluator.then(evaluator => evaluator.kick(), () => {})
+    ctx.effect(() => () => {
+      void this.evaluator.then(evaluator => evaluator.dispose(), () => {})
+      void this.executor.then(executor => executor.dispose(), () => {})
+      this.feeds.dispose()
+    }, 'superagent: lifetime')
+    // 别的插件经 `ctx.messageFeeds` 注册来源
+    ctx.plugin(MessageFeeds, this.feeds)
+    ctx.effect(() => {
+      const timer = setInterval(() => this.feeds.tick(), FEED_POLL_MS)
+      return () => clearInterval(timer)
+    }, 'superagent: feed poll')
+    // Git：检查中发现令牌失效会丢掉缓存的连接，每轮之后重算连接状态（第一轮也给页面一份初始状态）
+    const git = this.git
+    ctx.effect(() => this.feeds.add({
+      id: git.id, name: git.name, threadIsTask: git.threadIsTask, hint: git.hint,
+      poll: async (cursor, signal) => {
+        try {
+          return await git.poll(cursor as Parameters<GitFeed['poll']>[0], signal)
+        } finally {
+          void this.refreshHosts().catch(() => {})
+        }
+      },
+    }, true), 'superagent: git feed')
+    // 收件箱：目录有变化时读一轮，另随每分钟一轮兜底
+    const inbox = this.inboxDir
+    ctx.effect(() => this.feeds.add(inboxFeed(inbox, line => ctx.logger.warn(line)), true), 'superagent: inbox feed')
+    ctx.effect(() => {
+      const stop = watchInbox(inbox, () => { void this.feeds.poll('inbox') })
+      return () => { void stop.then(close => close()) }
+    }, 'superagent: inbox watch')
+  }
+
+  /** 新事件写进存储之后：交给评估。 */
+  private onTriggers(triggers: Trigger[]): void {
+    this.home.logger.info(`superagent: ${triggers.length} new trigger(s)`)
+    this.changed()
+    void this.evaluator.then(evaluator => evaluator.kick(), () => {})
+  }
+
+  /** 重算 GitLab 地址的连接状态，变了时推给页面。 */
+  private async refreshHosts(): Promise<GitHostView[]> {
+    const hosts = await this.git.hosts()
+    if (JSON.stringify(hosts) !== JSON.stringify(this.hosts)) {
+      this.hosts = hosts
+      this.changed()
+    }
+    return hosts
+  }
+
+  /** 记录变了：通知界面，按记录排执行（新工单、转来的事件、改了同时执行的数量）。 */
+  private changed(): void {
+    for (const listener of this.listeners) listener()
+    void this.executor.then(executor => executor.pump(), () => {})
+  }
+
+  /**
+   * 页面的状态：先推一份，之后每次记录变化推一份（可能合并连续的多次变化）。
+   * @param signal - 流的生命周期。
+   */
+  @Remote({ mode: 'stream' })
+  async *watch(signal: AbortSignal): AsyncIterable<Snapshot> {
+    const store = await this.store
+    let dirty = true
+    let wake: (() => void) | undefined
+    const changed = (): void => { dirty = true; wake?.() }
+    this.listeners.add(changed)
+    signal.addEventListener('abort', changed, { once: true })
+    try {
+      while (!signal.aborted) {
+        if (dirty) {
+          dirty = false
+          yield snapshot(store, this.hosts, this.feeds.list(store), this.inboxDir)
+          continue
+        }
+        await new Promise<void>((resolve) => { wake = resolve })
+      }
+    } finally {
+      this.listeners.delete(changed)
+      signal.removeEventListener('abort', changed)
+    }
+  }
+
+  /** 页面上对工单的操作；状态不对时报 `superagent/action-failed`。 */
+  @Remote
+  async ticketAction(id: string, action: TicketAction): Promise<void> {
+    const executor = await this.executor
+    try {
+      await executor[action](id)
+    } catch (error) {
+      throw new RemoteError('superagent/action-failed', String(error instanceof Error ? error.message : error), { action })
+    }
+  }
+
+  /** 终止前确认用：工单分支上还没应用到其他本地分支的提交与未提交的改动；没有 worktree 或读不出时为 null。 */
+  @Remote
+  async unappliedChanges(id: string): Promise<UnappliedChanges | null> {
+    return (await this.executor).unappliedChanges(id)
+  }
+
+  /**
+   * 设置与能勾选的仓库（已登记的工作区）。只带本机就有的，页面拿到就画：要联网的两样不在这里等——
+   * 托管地址的连接状态在推给页面的状态里，这里只顺手重校一次（变了随状态推过去）；默认模型由 {@link defaultModels} 另取。
+   */
+  @Remote
+  async settingsView(): Promise<SettingsView> {
+    const store = await this.store
+    void this.refreshHosts().catch(() => {})
+    const [models, repos] = await Promise.all([this.models(), this.repoCandidates()])
+    return { settings: state(store).settings, repos, models }
+  }
+
+  /** 用户没选时评估、执行实际用的模型（开发者给的默认），要问配置中心，设置页画出来之后再取。 */
+  @Remote
+  async defaultModels(): Promise<DefaultModels> {
+    const [models, assess, execute] = await Promise.all([this.models(), defaultModel(this.home, 'assess'), defaultModel(this.home, 'execute')])
+    // 默认模型按清单里的名字显示；清单里没有时（刚好在刷新）照 id 显示
+    const option = (choice: ModelChoice | null): ModelOption | null => choice && (models.find(model => model.provider === choice.provider && model.model === choice.model)
+      ?? { provider: choice.provider, providerName: choice.provider, model: choice.model, name: choice.model })
+    return { assess: option(assess), execute: option(execute) }
+  }
+
+  /**
+   * 来源一个选项的候选（设置页打开选择框时取）。
+   * @throws RemoteError `superagent/feed-choices`：来源或选项不在，或来源取候选失败。
+   */
+  @Remote
+  async feedChoices(feed: string, key: string): Promise<FeedChoice[]> {
+    try {
+      const choices = await this.feeds.choices(feed, key, AbortSignal.timeout(30_000))
+      if (choices) return choices
+    } catch (error) {
+      this.home.logger.warn(`superagent: feed ${feed} choices failed: ${String(error)}`)
+    }
+    throw new RemoteError('superagent/feed-choices', `no choices for ${feed}.${key}`, { feed, key })
+  }
+
+  /** 整份换掉设置；形状不对时报 `superagent/invalid-settings`。 */
+  @Remote
+  async saveSettings(input: Settings): Promise<Settings> {
+    const settings = validateSettings(input)
+    await patchState(await this.store, { settings })
+    this.changed()
+    // 刚打开的来源立刻读一轮（关着的跳过）
+    this.feeds.tick()
+    // 勾选的仓库变了，用到的地址随之变
+    void this.refreshHosts().catch(() => {})
+    return settings
+  }
+
+  /** 只改模式：页面上的快捷切换用，不必先取整份设置；设置页随推来的状态跟上。 */
+  @Remote
+  async setMode(mode: Mode): Promise<void> {
+    if (mode !== 'observe' && mode !== 'auto') return
+    const store = await this.store
+    await patchState(store, { settings: { ...state(store).settings, mode } })
+    this.changed()
+  }
+
+  /**
+   * 校验并存下一个托管地址的只读令牌（`read_api`），存进凭据、不给界面回读。
+   * @throws RemoteError `superagent/git-token`：令牌无效、不是认得的平台或连不上。
+   */
+  @Remote
+  async setGitToken(host: string, token: string): Promise<GitHostView> {
+    try {
+      const user = await this.git.setToken(host, token)
+      // 设置页的连接状态读推过去的状态：先推一份新的再返回
+      await this.refreshHosts().catch(() => {})
+      return { host, platform: (await this.git.client(host))?.platform ?? null, account: user.username, source: 'token', error: null }
+    } catch (error) {
+      if (error instanceof HostError) throw new RemoteError('superagent/git-token', error.message, { reason: error.code })
+      throw error
+    }
+  }
+
+  /**
+   * 界面一半告诉宿主一半应用界面的语言（打开时与用户切换语言时）。宿主拿不到界面语言，评估要按它写给用户看的标题与打算。
+   * 不认识的值忽略。
+   */
+  @Remote
+  async setLocale(locale: UiLocale): Promise<void> {
+    if (!UI_LOCALES.includes(locale)) return
+    const store = await this.store
+    if (state(store).locale !== locale) await patchState(store, { locale })
+  }
+
+  /** 删掉自己存的令牌；本机命令行工具登录过时改用它的。 */
+  @Remote
+  async clearGitToken(host: string): Promise<GitHostView[]> {
+    await this.git.clearToken(host)
+    return this.refreshHosts()
+  }
+
+  private async models(): Promise<ModelOption[]> {
+    const providers = await this.home.llm.listProviders()
+    const lists = await Promise.all(providers.map(async provider => (await this.home.llm.listModels(provider.id).catch(() => []))
+      .map(model => ({ provider: provider.id, providerName: provider.name, model: model.id, name: model.name }))))
+    return lists.flat()
+  }
+
+  private async repoCandidates(): Promise<RepoCandidate[]> {
+    const workspaces = await this.home.workspaceRegistry.list()
+    return Promise.all(workspaces.map(async workspace => {
+      const remote = await repoRemote(workspace.path)
+      const platform = remote ? await this.git.platformOf(remote.host) : null
+      return { path: workspace.path, title: workspace.title, host: remote?.host ?? null, project: remote?.project ?? null, platform }
+    }))
+  }
+}
+
+export default Superagent

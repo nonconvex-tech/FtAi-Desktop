@@ -364,3 +364,33 @@ it('启动完成前不提前恢复作用域，归档会话不开放底栏，接�
   expect(shell.panels.store.getState().bottomAvailable).toBe(false)
   expect(shell.panels.current().side).toHaveLength(0)
 })
+it('托管会话的功能视图：主列与右栏跟着视图的会话，首页的当前会话不变，打开属于它的内容也不跳回首页', async () => {
+  const f = await fixture()
+  let hosted: string | null = null
+  f.registry.register({
+    id: 'host',
+    name: () => '',
+    description: () => '',
+    view: {
+      component: () => null,
+      rail: { label: () => '', icon: () => null, activeIcon: () => null, order: 0 },
+      toolbar: { title: () => '' },
+      session: () => hosted
+    }
+  })
+  f.shell.openView('host')
+  expect(f.panels.hosting()).toBe(true)
+  expect(f.panels.mainSessionId()).toBeNull()
+  expect(f.panels.store.getState().scopeKey).toBeNull()
+  hosted = 'b'
+  f.registry.invalidate()
+  expect(f.panels.store.getState().mainSessionId).toBe('b')
+  expect(f.panels.store.getState().scopeKey).toBe('chat:b')
+  expect(f.panels.store.getState().bottomAvailable).toBe(true)
+  f.panels.openFile('README.md', 'b')
+  expect(f.shell.features.store.getState().view).toBe('feature:host')
+  expect(f.app.workspace.store.getState().currentSessionId).toBe('a')
+  f.shell.openHome()
+  expect(f.panels.hosting()).toBe(false)
+  expect(f.panels.store.getState().scopeKey).toBe('chat:a')
+})

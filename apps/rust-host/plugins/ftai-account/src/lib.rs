@@ -43,7 +43,7 @@ use crate::http::{Clients, login_headers};
 use crate::login::{Locale, LoginAttempt, SignInOutcome, TokenVerdict};
 use crate::models::{
     DEFAULT_MODEL_CONFIG_KEY, FTAI_ROUTE, FtaiModelRoutes, GatewayAuth, ORCHESTRATOR_CONFIG_KEY,
-    configured_default_model, configured_orchestrators,
+    configured_default_model, configured_orchestrators, route_models,
 };
 use crate::types::{
     AccountState, DeviceEnrollment, DeviceEnrollmentStatus, DeviceSignInStart, FtaiConnection,
@@ -397,6 +397,34 @@ impl FtaiAccount {
         self.ftai_api
             .system_config(key, self.token().as_deref())
             .await
+    }
+
+    /// 配置中心按账号下发的模型（`ftaiConfiguredModels.get`）：取当前账号所用路由的那一项，只认这条路由当前清单里有的模型，
+    /// 免得配错的 id 让建会话失败。会话由扩展接管时交给扩展解析。拉不到配置时为 None，由调用方兜底。
+    pub async fn configured_model(&self, key: &str) -> Option<ftai_ext::ModelRef> {
+        let session = self.current_session()?;
+        let extension = self.extension().filter(|ext| ext.handles_session(&session));
+        let config = match self.system_config(key).await {
+            Ok(config) => config,
+            Err(error) => {
+                tracing::info!(
+                    "ftai-account: could not load the config {key} ({})",
+                    error.message
+                );
+                None
+            }
+        };
+        if let Some(ext) = extension {
+            return ext.configured_model(config.as_ref());
+        }
+        let model = configured_default_model(config.as_ref(), FTAI_ROUTE)?;
+        route_models(FTAI_ROUTE, &self.routes.list(FTAI_ROUTE))
+            .iter()
+            .any(|spec| spec.id == model)
+            .then(|| ftai_ext::ModelRef {
+                provider: FTAI_ROUTE.to_owned(),
+                model,
+            })
     }
 
     /// 服务端替这台客户端算好的功能可用性（响应原样），给插件管理用，不开放给界面。带上应用版本与平台；登录时按当前主体算。
@@ -1520,6 +1548,26 @@ fn register_remote(ctx: &Context, account: &Arc<FtaiAccount>) -> anyhow::Result<
     Ok(())
 }
 
+/// 内部服务 `ftaiConfiguredModels`：给一方插件取配置中心按账号下发的模型。
+struct ConfiguredModels(Weak<FtaiAccount>);
+
+impl ftai_ext::FtaiConfiguredModelsApi for ConfiguredModels {
+    fn get(
+        &self,
+        _caller: &ftai_ext::Caller,
+        key: String,
+    ) -> BoxFuture<'static, anyhow::Result<Option<ftai_ext::ModelRef>>> {
+        let account = self.0.upgrade();
+        async move {
+            Ok(match account {
+                Some(account) => account.configured_model(&key).await,
+                None => None,
+            })
+        }
+        .boxed()
+    }
+}
+
 /// 插件：等凭据、模型路由、出网与宿主协议就绪；启动时在后台恢复保存的登录。
 pub fn plugin() -> PluginSpec {
     PluginSpec::new("ftai-account", |ctx: Context, config: Config| async move {
@@ -1536,6 +1584,11 @@ pub fn plugin() -> PluginSpec {
         };
         let account = FtaiAccount::new(ctx.clone(), config, credentials, clients)?;
         ctx.provide(FTAI_ACCOUNT, account.clone())?;
+        ctx.provide(
+            ftai_ext::FTAI_CONFIGURED_MODELS_API,
+            Arc::new(ConfiguredModels(Arc::downgrade(&account)))
+                as Arc<dyn ftai_ext::FtaiConfiguredModelsApi>,
+        )?;
         register_remote(&ctx, &account)?;
         let restoring = account.clone();
         // 恢复登录、拉到模型清单之前，要路由的调用等着（`llm` 服务的第一次加载）；插件停用时随任务一起放下

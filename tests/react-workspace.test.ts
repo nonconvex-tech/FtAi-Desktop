@@ -228,8 +228,10 @@ it('外部应用声明不列出的会话不进侧栏与搜索、不作启动时�
   const f = applicationFixture()
   f.services.foundation.persistence.get.mockImplementation(async (key, fallback) => key === 'session:current-id' ? 'hidden' as typeof fallback : fallback)
   const hosts = [
-    hostSession('hidden', { updatedAt: 30, app: { profile: 'demo', listed: false } }),
-    hostSession('shown', { updatedAt: 20, app: { profile: 'demo', listed: true } }),
+    hostSession('hidden', { updatedAt: 30, app: { profile: 'demo', listed: false, editable: false } }),
+    hostSession('shown', { updatedAt: 20, app: { profile: 'demo', listed: true, editable: false } }),
+    // 一方插件建的不列出的会话同样不进侧栏
+    hostSession('plugin', { updatedAt: 25, app: { profile: '@ftai/plugin-example', listed: false, editable: true } }),
     hostSession('mine', { updatedAt: 10 }),
   ]
   f.events.sessions.subscribe.mockImplementationOnce(handler => {
@@ -242,7 +244,7 @@ it('外部应用声明不列出的会话不进侧栏与搜索、不作启动时�
   expect(app.workspace.visibleIds()).toEqual(['shown', 'mine'])
   // 上次停在它上面也不恢复到它：默认会话取列出的里最近的
   expect(app.workspace.store.getState().currentSessionId).toBe('shown')
-  expect(app.workspace.getSession('hidden')?.app).toEqual({ profile: 'demo', listed: false })
+  expect(app.workspace.getSession('hidden')?.app).toEqual({ profile: 'demo', listed: false, editable: false })
   expect(app.chatNavigation.openSession('hidden')).toBe(true)
   expect(app.workspace.store.getState().currentSessionId).toBe('hidden')
   expect(app.sideChats.parentAvailable('hidden')).toBe(false)

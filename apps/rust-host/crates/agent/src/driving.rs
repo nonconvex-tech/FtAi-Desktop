@@ -8,7 +8,8 @@ use ftai_ext::{
     AGENT_DEFAULT_MODEL_API, AGENTS_API, AgentCancelCause, AgentCommandEnv, AgentCreated,
     AgentCreatedPoint, AgentDefaultModelApi, AgentOptions, AgentRef, AgentStatus, AgentsApi,
     ApiError, Caller, CancelOptions, CreateAgent, DefaultModelSelection, InboxState, InboxTarget,
-    MaintenanceSignal, ResumeAgent, TURN_API, TurnApi, UserContent, UserMessage,
+    MaintenanceSignal, ResumeAgent, SESSION_WORKSPACES, TURN_API, TurnApi, UserContent,
+    UserMessage,
 };
 use ftai_framework::Context;
 use ftai_remote::RemoteError;
@@ -262,24 +263,78 @@ fn options_for_new(engine: &Engine, options: Option<AgentOptions>) -> anyhow::Re
 }
 
 /// `app` 是发起调用的外部应用（`Caller::app`）：它建的会话随建立记下来源（[`APP_RECORD`]）与 `listed`。
+/// `first_party` 是用户插件进程里的一方插件（`Caller::plugin` 为插件名）。
 async fn create(
     engine: Arc<Engine>,
     app: Option<String>,
+    first_party: Option<String>,
     options: CreateAgent,
 ) -> anyhow::Result<AgentRef> {
-    // 不列出只给外部应用：用户的插件进程里建的会话是用户的，藏起来用户就找不到了
-    let app = match (app, options.listed) {
-        (Some(profile), listed) => Some(SessionApp {
+    // 不列出给外部应用与一方插件。第三方插件不行：用户的插件进程里建的会话是用户的，藏起来用户就找不到了；一方插件藏起来的
+    // 会话由它自己的页面给出入口，在桌面端打开时照常能对话
+    let may_title = app.is_some() || first_party.is_some();
+    let app = match (app, options.listed, first_party) {
+        (Some(profile), listed, _) => Some(SessionApp {
             profile,
             listed: listed.unwrap_or(true),
+            editable: false,
         }),
-        (None, Some(false)) => {
+        (None, Some(false), Some(plugin)) => Some(SessionApp {
+            profile: plugin,
+            listed: false,
+            editable: true,
+        }),
+        (None, Some(false), None) => {
             return Err(invalid(
-                "listed: false is only for sessions an external app (`ftai app`) creates",
+                "listed: false is only for sessions an external app (`ftai app`) or a first-party plugin creates",
             ));
+        }
+        (None, _, _) => None,
+    };
+    // 标题与不列出同一道门槛：给自己页面里的会话起名的是外部应用与一方插件。先核对，免得建好会话才失败
+    let title = match options.title {
+        Some(_) if !may_title => {
+            return Err(invalid(
+                "title is only for sessions an external app (`ftai app`) or a first-party plugin creates",
+            ));
+        }
+        Some(title) => {
+            let title = crate::title::normalize(&title, crate::title::MAX_TITLE_BYTES);
+            if title.is_empty() {
+                return Err(ApiError::new(
+                    "session/title-invalid",
+                    "session title must contain visible characters",
+                )
+                .into());
+            }
+            Some(title)
+        }
+        None => None,
+    };
+    // 建在工作区里：目录取工作区的路径。先核对，工作区不在时不留下会话
+    let workspace = match (options.workspace_id, &options.cwd) {
+        (Some(_), Some(_)) => return Err(invalid("give either cwd or workspaceId, not both")),
+        (Some(workspace_id), None) => {
+            let path = engine
+                .ctx
+                .get(SESSION_WORKSPACES)
+                .and_then(|workspaces| workspaces.workspace_path(&workspace_id));
+            let Some(path) = path else {
+                return Err(ApiError::new(
+                    "workspace/not-found",
+                    format!("workspace \"{workspace_id}\" not found"),
+                )
+                .with_details(json!({ "workspaceId": workspace_id }))
+                .into());
+            };
+            Some((workspace_id, path))
         }
         (None, _) => None,
     };
+    let cwd = workspace
+        .as_ref()
+        .map(|(_, path)| path.clone())
+        .or(options.cwd);
     let id = options.session_id.unwrap_or_else(new_session_id);
     // 先拦下：往后走会先留下一个活的会话，到第一次写才失败
     if id.is_empty() {
@@ -308,17 +363,36 @@ async fn create(
     let session = engine
         .create_with(
             &id,
-            options.cwd.as_deref(),
+            cwd.as_deref(),
             records,
             options.agent_preset.as_deref(),
         )
         .await?;
     apply_options(&engine, &session, &requested)?;
+    // 记成用户起的标题：之后用户在会话里发消息也不会被自动标题换掉
+    if let Some(title) = title {
+        engine.rename(&session, &title)?;
+    }
     // 建成了才记：失败时持有随之解除，不留下没人拿着的环境变量
     if let Some(env) = env {
         engine.set_command_env(&id, env);
     }
     holding.kept = true;
+    // 挂进工作区放在最后。挂不上不报错：会话已经建好、调用方随即持有它，报错会让调用方重试、再建一个重复的会话；
+    // 项目归属只影响侧栏把它列在哪里（与界面的 `session.create` 报 `session/workspace-attach-failed` 不同）
+    if let Some((workspace_id, _)) = workspace
+        && let Some(workspaces) = engine.ctx.get(SESSION_WORKSPACES)
+        && let Err(error) = workspaces
+            .attach_session(&workspace_id, &session.header())
+            .await
+    {
+        tracing::warn!(
+            session = %id,
+            workspace = %workspace_id,
+            "agents.create could not attach the session to its workspace: {}",
+            error.message
+        );
+    }
     Ok(session.agent_ref())
 }
 
@@ -407,7 +481,8 @@ impl AgentsApi for Service {
         options: CreateAgent,
     ) -> BoxFuture<'static, anyhow::Result<AgentRef>> {
         let app = caller.app.clone();
-        self.with(|engine| create(engine, app, options))
+        let first_party = caller.plugin.clone().filter(|_| caller.first_party);
+        self.with(|engine| create(engine, app, first_party, options))
     }
 
     fn resume(

@@ -14,11 +14,14 @@ pub mod types;
 pub mod workspace;
 pub mod worktree;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ftai_ext::{ApiError, Caller, FTAI_WORKTREES_API, FtaiWorktree, FtaiWorktreesApi};
 use ftai_framework::{Context, PluginSpec};
 use ftai_remote::{REMOTE, RemoteError};
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use serde::Deserialize;
 
 use crate::types::{
@@ -28,8 +31,9 @@ use crate::types::{
     WorktreeCreateParams, WorktreeEnsureConversationCwdParams, WorktreeHandoffContext,
     WorktreeHandoffExecuteParams, WorktreeHandoffFailure, WorktreeHandoffFailureReason,
     WorktreeHandoffFrame, WorktreeHandoffPreflightParams, WorktreeHandoffRollback,
-    WorktreeHandoffStage, WorktreeRemoveParams, WorktreeRestoreParams, WorktreeRetryCopyParams,
-    WorktreeSnapshotParams, WorktreeSnapshotStateParams, WorktreeStateParams,
+    WorktreeHandoffStage, WorktreeRef, WorktreeRemoveParams, WorktreeRestoreParams,
+    WorktreeRetryCopyParams, WorktreeSnapshotParams, WorktreeSnapshotStateParams,
+    WorktreeStateParams,
 };
 use crate::workspace::GitWorkspace;
 use crate::worktree::handoff::{HandoffFailed, HandoffRunOptions, WorktreeHandoff};
@@ -115,6 +119,92 @@ macro_rules! blocking_call {
     }};
 }
 
+/// 内部服务 `ftaiWorktrees`：一方插件建、删托管 worktree，与界面同一个 [`WorktreeManager`]。
+struct PluginWorktrees(Arc<WorktreeManager>);
+
+/// `ApiError` 只收静态码：插件要区分的几种逐个列出，其余归为建或删失败。
+fn worktree_code(error: &RemoteError, fallback: &'static str) -> &'static str {
+    match error.code.as_str() {
+        "ftai-worktree/branch-exists" => "ftai-worktree/branch-exists",
+        "ftai-worktree/branch-invalid" => "ftai-worktree/branch-invalid",
+        "ftai-worktree/dirty" => "ftai-worktree/dirty",
+        _ => fallback,
+    }
+}
+
+impl FtaiWorktreesApi for PluginWorktrees {
+    fn create(
+        &self,
+        _caller: &Caller,
+        project_path: String,
+        branch: String,
+    ) -> BoxFuture<'static, anyhow::Result<FtaiWorktree>> {
+        let manager = self.0.clone();
+        async move {
+            blocking(move || {
+                // 起点取默认分支：工单从团队的主线出发，不跟着用户本地正检出的分支走
+                let base = repo::default_branch(Path::new(&project_path))
+                    .unwrap_or_else(|| "HEAD".to_owned());
+                manager.create(&WorktreeCreateParams {
+                    project_path,
+                    base_branch: base,
+                    include_local_changes: None,
+                    worktree_name: None,
+                    branch_name: Some(branch),
+                })
+            })
+            .await
+            .map(|created| FtaiWorktree {
+                path: created.worktree_path,
+                branch: created.branch,
+                base_branch: created.base_branch,
+                project_path: created.project_path,
+                head_commit: created.head_commit,
+            })
+            .map_err(|error| {
+                ApiError::new(
+                    worktree_code(&error, "ftai-worktree/create-failed"),
+                    error.message,
+                )
+                .into()
+            })
+        }
+        .boxed()
+    }
+
+    fn remove(
+        &self,
+        _caller: &Caller,
+        project_path: String,
+        worktree_path: String,
+        branch: String,
+        force: bool,
+    ) -> BoxFuture<'static, anyhow::Result<()>> {
+        let manager = self.0.clone();
+        async move {
+            blocking(move || {
+                manager.remove(&WorktreeRemoveParams {
+                    worktree: WorktreeRef {
+                        project_path,
+                        worktree_path,
+                        branch,
+                    },
+                    force: Some(force),
+                })
+            })
+            .await
+            .map_err(|error| {
+                ApiError::new(
+                    worktree_code(&error, "ftai-worktree/remove-failed"),
+                    error.message,
+                )
+                .into()
+            })
+        }
+        .boxed()
+    }
+}
+
 /// 插件：登记 `ftaiGit.*` 与 `ftaiWorktree.*`。
 pub fn plugin() -> PluginSpec {
     PluginSpec::new("git", |ctx: Context, config: Config| async move {
@@ -128,6 +218,10 @@ pub fn plugin() -> PluginSpec {
             worktrees.clone(),
             protected_root.clone(),
         ));
+        ctx.provide(
+            FTAI_WORKTREES_API,
+            Arc::new(PluginWorktrees(manager.clone())) as Arc<dyn FtaiWorktreesApi>,
+        )?;
         let handoff = Arc::new(WorktreeHandoff::new(
             worktrees,
             config.home.join("worktree-handoffs"),

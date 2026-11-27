@@ -257,6 +257,14 @@ pub fn bundled_ts_plugins_with_extensions(
     }
     // 对话来源：只有界面一半，从应用已有的会话消息算出；删掉这一行，卡片里的「来源」与右栏列表一起消失
     rows.push(built_in("@ftai/plugin-sources", Value::Null));
+    // 主动助理：后端是 TS 插件的宿主一半，给谁用由远程开关决定。常驻：关着时宿主一半不加载，不读来源、不调模型、不跑会话，
+    // 导航入口、功能页与设置页还在（docs/features/superagent.md）。出厂默认关
+    rows.push(Bundled {
+        gated: true,
+        resident: true,
+        default_disabled: true,
+        ..Bundled::new("@ftai/plugin-superagent", None, Value::Null)
+    });
     if let Some(extra) = extensions.bundled_ts_plugins {
         rows.extend(extra(paths)?);
     }
@@ -949,7 +957,8 @@ mod tests {
             .into_iter()
             .filter(|row| row.resident && row.default_disabled)
             .collect();
-        assert_eq!(rows.len(), 1);
+        // 远程控制与主动助理
+        assert_eq!(rows.len(), 2);
         for row in rows {
             let dir = repo
                 .join("packages/plugins")

@@ -476,7 +476,8 @@ impl SessionsApi for Sessions {
                 if inherited.as_ref().map(|app| app.profile.as_str()) != Some(profile.as_str()) {
                     let app = SessionApp {
                         profile,
-                        listed: inherited.is_none_or(|app| app.listed),
+                        listed: inherited.as_ref().is_none_or(|app| app.listed),
+                        editable: false,
                     };
                     engine.append_plugin_record(&session.id, APP_RECORD, app.record())?;
                 }

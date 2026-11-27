@@ -1,0 +1,227 @@
+/** 宿主一半与界面一半之间的边界类型：只用 JSON。 */
+import type { Platform } from './sources/hosting.ts'
+export type { Platform }
+
+/** 只观察：判断结果记成建议，用户点「执行」才开工；自动：命中就开工。 */
+export type Mode = 'observe' | 'auto'
+/** 应用界面的语言（界面一半告诉宿主一半）；给用户看的模型输出按它写。 */
+export type UiLocale = 'zh-CN' | 'en-US'
+export const UI_LOCALES: readonly UiLocale[] = ['zh-CN', 'en-US']
+
+/** 新对话之外单独指定的模型；不指定时跟随新对话的默认模型。 */
+export interface ModelChoice {
+  provider: string
+  model: string
+}
+
+/** 勾选的仓库：工作区的路径。 */
+export interface RepoChoice {
+  path: string
+}
+
+export interface Settings {
+  mode: Mode
+  repos: RepoChoice[]
+  /** 来源的开关：来源 id → 开着。没有这一项的来源关着（新用户全部关着）；注册的来源撤销后这一项留着。 */
+  feeds: Record<string, boolean>
+  /** 来源声明的选项选了什么：来源 id → 选项 key → 勾中的 id。注册的来源撤销后照样留着。 */
+  feedOptions: Record<string, Record<string, string[]>>
+  evalModel: ModelChoice | null
+  execModel: ModelChoice | null
+}
+
+/** 设置页能勾选的仓库：已登记的工作区，带按 remote 认出的托管地址与项目路径（认不出时为 null）。 */
+export interface RepoCandidate {
+  path: string
+  title: string
+  host: string | null
+  project: string | null
+  /** 托管平台：认不出的是 `unsupported`；没有远程或连不上时为 null。 */
+  platform: Platform | 'unsupported' | null
+}
+
+/** 设置页能选的模型。 */
+export interface ModelOption {
+  provider: string
+  providerName: string
+  model: string
+  name: string
+}
+
+/** 勾选仓库用到的一个托管地址：平台（认不出时为 null），校验过的账号与令牌的来处（自己存的或本机命令行工具的），或问题（`no-token`、`unauthorized`、`unsupported`、`unreachable`）。 */
+export interface GitHostView {
+  host: string
+  platform: Platform | null
+  account: string | null
+  source: 'token' | 'cli' | null
+  error: 'no-token' | 'unauthorized' | 'unsupported' | 'unreachable' | null
+}
+
+export interface SettingsView {
+  settings: Settings
+  repos: RepoCandidate[]
+  models: ModelOption[]
+}
+
+/** 用户没选时评估、执行实际用的模型（开发者给的默认）；取不到时为 null。 */
+export interface DefaultModels { assess: ModelOption | null; execute: ModelOption | null }
+
+/** 事件的来源：消息来源的 id，内置的是 `git`、`inbox`，其余是注册的来源。 */
+export type SourceKind = string
+
+/**
+ * 事件（Trigger）的状态：`pending` 等评估；`evaluating` 在主会话里；`ignored` 评估为忽略；`routed` 开了工单或转给了工单；
+ * `unfinished` 连续 3 批没给去向，不再评估（只记日志，页面不提示）。
+ */
+export type TriggerStatus = 'pending' | 'evaluating' | 'ignored' | 'routed' | 'unfinished'
+
+/** 一条消息来源的事件：一条 GitLab To-Do、一条 Issue / MR 的新评论、收件箱的一行，或注册的来源给的一条。 */
+export interface Trigger {
+  /** `<来源 id>:…`，如 `git:<地址>:todo:<id>`、`git:<地址>:note:<id>`、`inbox:<id>`。 */
+  id: string
+  source: SourceKind
+  /** 线程：`<来源 id>:…`，如 `git:<地址>:<项目路径>#<iid>`（Issue）、`!<iid>`（MR）。 */
+  thread: string
+  /** 事件发生的时间（毫秒）。 */
+  at: number
+  author: string
+  /** 会话名，或 Issue / MR 的标题。 */
+  title: string
+  text: string
+  url: string | null
+  /** 来源自己的分类，如 GitLab To-Do 的 `action_name` 或 `note`。 */
+  kind: string
+  /** `high`（GitLab To-Do、来源标的高优先级）的线程先评估；`low` 排在后面。 */
+  priority: 'high' | 'low'
+  /** 来源的 `threadIsTask`：同一线程的后续事件直接转给在处理它的工单（GitLab）。 */
+  threadIsTask: boolean
+  /** 线程已结束（Issue 关闭、MR 合并）。 */
+  ends?: boolean
+  status: TriggerStatus
+  ticketId: string | null
+  /** 退回过它的工单：不再转给它们。 */
+  rejectedBy: string[]
+  /** 评估连续超时的次数。 */
+  timeouts: number
+}
+
+/**
+ * 工单状态。分组：建议 = `suggested`；进行中 = `queued`、`running`；待我处理 = `waiting`（要我回答）、`ready`、`blocked`（卡住了：
+ * 受阻、出错）；已结束 = `done`（执行模型核实目标已达成，不论谁做的）、`dropped`（无需处理：核实目标已不需要、用户在会话里说不做了，或建议的 Issue / MR 已关闭或合并）、`dismissed`（已终止：
+ * 忽略建议或页面上终止）。已结束的都归档、不能恢复。
+ * 分组表宿主一半在 `routing.ts`（`ENDED`），界面一半在 `client/react/runtime.ts`（`GROUP`）。
+ * 旧版本的 `failed`、`stopped` 在启动时改成 `blocked`（`Executor.restore`）。
+ */
+export type TicketStatus = 'suggested' | 'queued' | 'running' | 'waiting' | 'ready' | 'blocked' | 'done' | 'dropped' | 'dismissed'
+
+/** 工单会话交回的状态（`superagent_report`）。结论、草稿、问题由执行模型写在会话的回复里，插件只按它改工单状态。 */
+export type ReportState = 'ready' | 'question' | 'blocked' | 'dropped' | 'done'
+
+export interface Ticket {
+  id: string
+  title: string
+  status: TicketStatus
+  createdAt: number
+  updatedAt: number
+  endedAt: number | null
+  triggerIds: string[]
+  threads: string[]
+  /** 评估的判断：会做什么、为什么。只观察模式下建议卡片标题下那段打算就是它，用户只凭它和标题决定去做还是忽略。 */
+  judgment: string
+  /** 评估选的仓库（勾选仓库的路径）；不涉及代码时为 null。 */
+  repo: string | null
+  sessionId: string | null
+  /** 工单的 worktree。`base` 是起点（默认分支，或执行时模型换的），`head` 是起点那一刻的提交，用来判断开工了没有；旧记录没有这两项。 */
+  worktree: { path: string; branch: string; base?: string; head?: string } | null
+  /** 最近一次交回状态的时间（含插件自己记的失败、受阻）：页面按它判断要不要发通知。 */
+  reportedAt: number | null
+  /** 转来、还没交给会话的后续事件。 */
+  inbox: string[]
+}
+
+/** 页面上的一个工单：带上起因（第一条事件）里卡片要显示的几项。 */
+export interface TicketView extends Ticket {
+  /**
+   * 起因：工单第一条事件。`git` 只在 Issue、MR、PR 的事件上有：`ref` 是 `项目#编号` 或 `项目!编号`（GitLab 的 MR），卡片上作链接文字，
+   * 点了在内置浏览器打开 `url`；`target` 是哪一种，`kind` 是评论、待办（GitLab）还是通知（GitHub）。
+   */
+  origin: (Pick<Trigger, 'source' | 'author' | 'title' | 'at' | 'url' | 'kind'> & { git: { ref: string; target: 'issue' | 'mr' | 'pr'; kind: 'comment' | 'todo' | 'notification' } | null }) | null
+}
+
+/** 用户在页面上对工单的操作：执行、忽略建议，与右键的终止。工单的完成由执行模型在会话里报 `done`。 */
+export type TicketAction = 'accept' | 'dismiss' | 'terminate'
+
+/** 终止前确认用：工单分支上还没应用到其他本地分支的提交数，与 worktree 里有没有未提交的改动。 */
+export interface UnappliedChanges {
+  branch: string
+  commits: number
+  uncommitted: boolean
+}
+
+/** 页面的状态：经 `watch` 推送。已结束的只带最近 50 个。 */
+export interface Snapshot {
+  tickets: TicketView[]
+  setup: SetupView
+}
+
+/**
+ * 配置状态：页面左栏顶部的状态行与默认页的配置卡片按它画，不论在哪里改的配置都当场跟上。
+ */
+export interface SetupView {
+  /** 勾选的仓库，按目录名显示。 */
+  repos: string[]
+  /** 勾选仓库用到的 GitLab 地址与连接状态。 */
+  hosts: GitHostView[]
+  /** 来源与开关：内置的、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
+  feeds: FeedView[]
+  /** 收件箱目录的绝对路径（设置页显示，用户往这里放文件）。 */
+  inbox: string
+  mode: Mode
+}
+
+/** 设置页的文案：中英两份（同 SDK 的 `LocalizedText`）。 */
+export interface Localized {
+  'zh-CN': string
+  'en-US': string
+}
+
+/** 来源声明的一个选项（先只有多选）；候选由 `feedChoices` 现取。 */
+export interface FeedOptionView {
+  key: string
+  title: Localized
+  description: Localized | null
+  /** 勾了几项（默认页的配置卡片显示）。 */
+  chosen: number
+}
+
+/** 多选项的一个候选。 */
+export interface FeedChoice {
+  id: string
+  label: string
+}
+
+/** 一个来源：`builtin` 的名字由界面按 id 翻译，注册的显示 `name`。 */
+export interface FeedView {
+  id: string
+  name: string | Localized
+  builtin: boolean
+  enabled: boolean
+  /** 来源此刻在（注册着）；不在时设置页提示先打开 `provider`。 */
+  available: boolean
+  /** 提供它的插件的名字；没给时为 null。 */
+  provider: Localized | null
+  options: FeedOptionView[]
+}
+
+declare module '@ftai/plugin-sdk/host'
+ {
+  interface RemoteErrorDetailsMap {
+    'superagent/invalid-settings': { field: string }
+    /** 令牌校验失败，`reason` 同 {@link GitHostView} 的 `error`。 */
+    'superagent/git-token': { reason: 'unauthorized' | 'unsupported' | 'unreachable' }
+    /** 来源或它的选项不在，或候选取不到。 */
+    'superagent/feed-choices': { feed: string; key: string }
+    /** 工单此刻不能做这个操作（状态变了）。 */
+    'superagent/action-failed': { action: string }
+  }
+}

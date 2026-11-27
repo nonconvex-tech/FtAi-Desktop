@@ -1,0 +1,67 @@
+{
+  "name": "@ftai/plugin-superagent",
+  "description": "主动助理：后端在 Rust 宿主的 TS 插件进程里，轮询 Git、收件箱与别的插件注册的消息来源，由不列出的主会话评估、每个工单一个不列出的会话在本地 worktree 里执行，不对外写；remote 命名空间 ftaiSuperagent。界面一半是主动助理页面、设置页与导航角标",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types.d.ts",
+      "default": "./lib/types.js"
+    },
+    "./remote": {
+      "types": "./lib/remote.d.ts",
+      "default": "./lib/remote.js"
+    },
+    "./locale/*": "./locale/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && ftai-plugin-remote && tsc -p tsconfig.client.json && vite build",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@ftai/plugin-sdk": "workspace:*",
+    "@ftai/plugin-sdk-internal": "workspace:*",
+    "@types/node": "^24.9.0",
+    "cordis": "4.0.0-rc.12",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.6",
+    "vitest": "^4.1.10",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "@tabler/icons-react": "3.46.0"
+  },
+  "ftai": {
+    "contract": "^2.6.0",
+    "host": "./lib/index.js",
+    "client": {
+      "entry": "./lib/client.js",
+      "external": [
+        "@ftai/client-app",
+        "@ftai/client-react"
+      ]
+    },
+    "capabilities": [
+      "tools.intercept",
+      "permissions.set"
+    ]
+  },
+  "peerDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

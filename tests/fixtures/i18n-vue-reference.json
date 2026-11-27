@@ -70,5 +70,13 @@
   "computer-use:en-US": {
     "keys": 31,
     "hash": "bf093ead1e8373197b435e0cd30794c1bf9322bb0b6cc5433803fe2fc0a2da09"
+  },
+  "superagent:zh-CN": {
+    "keys": 138,
+    "hash": "e704cc4db6fbfee728c91dff7fd4d7528665c0e59e8605fe8d8b91f791d79cc4"
+  },
+  "superagent:en-US": {
+    "keys": 138,
+    "hash": "b676e314ee58d76950283b88c0d4c929cb2f6cd6130e3bfc923bf8baa1e39053"
   }
 }

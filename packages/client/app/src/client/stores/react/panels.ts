@@ -520,13 +520,24 @@ export function createPanels(
       suppressReveal = false
     }
   }
-  /** 要打开的内容属于别的会话时切过去；已安排页不切，否则会把首页换成那条会话并跳回首页，打开随之落空。 */
+  /**
+   * 当前视图托管的会话：已安排页（选中的任务或运行）与声明了 `view.session` 的功能页。这类视图的主列显示自己的会话，
+   * 右栏、子 agent 与作用于主列的快捷键都跟着它，首页的当前会话保持不变。首页与不托管会话的视图返回 undefined。
+   */
+  function hosted(): { session: string | null } | undefined {
+    if (coreView === 'automations') return app.automations ? { session: shownSessionId(app.automations.store.getState()) } : undefined
+    if (coreView !== 'chat') return undefined
+    const view = features.store.getState().view
+    const definition = view ? features.registry.store.getState().registrations.find((r) => 'feature:' + r.feature.id === view)?.feature.view : undefined
+    return definition?.session ? { session: definition.session() } : undefined
+  }
+  /** 要打开的内容属于别的会话时切过去；托管会话的视图不切，否则会把首页换成那条会话并跳回首页，打开随之落空。 */
   function follow(ownerId: string) {
-    if (coreView !== 'automations') app.chatNavigation.openSession(parent(ownerId))
+    if (!hosted()) app.chatNavigation.openSession(parent(ownerId))
   }
   function mainSessionId() {
-    if (coreView !== 'automations') return app.workspace.store.getState().currentSessionId
-    return app.automations ? shownSessionId(app.automations.store.getState()) : null
+    const view = hosted()
+    return view ? view.session : app.workspace.store.getState().currentSessionId
   }
   function sync() {
     if (lifetime.disposed) return
@@ -545,9 +556,9 @@ export function createPanels(
         const registry = features.registry.store.getState().registrations,
           view = features.store.getState().view
         const feature = registry.find((r) => 'feature:' + r.feature.id === view && r.feature.view)
-        const id = mainSessionId()
+        const host = hosted(), id = host ? host.session : app.workspace.store.getState().currentSessionId
         if (id !== store.getState().mainSessionId) store.setState({ mainSessionId: id })
-        const key = coreView === 'automations' ? (id ? chatScopeKey(id) : null) : coreView === 'chat' ? (feature?.feature.view?.sidePanel ? view : !view && id ? chatScopeKey(id) : null) : null
+        const key = host ? (id ? chatScopeKey(id) : null) : coreView === 'chat' ? (feature?.feature.view?.sidePanel ? view : !view && id ? chatScopeKey(id) : null) : null
         if (key !== store.getState().scopeKey)
           store.setState({
             scopeKey: key,
@@ -575,16 +586,16 @@ export function createPanels(
           !!session &&
           !session.archived &&
           !!resolveSessionWorkspace(session, [...app.workspace.store.getState().projects]).cwd &&
-          !view && coreView !== 'capabilities'
+          (!!host || (!view && coreView !== 'capabilities'))
         const available =
           active &&
           !remote &&
           !!key &&
-          (feature?.feature.view?.sidePanel !== 'browser' ||
+          (!!host || feature?.feature.view?.sidePanel !== 'browser' ||
             [...app.browserRuntime.store.getState().tabs.values()].some(
               (tab) => scopeFor(tab.sessionId) === key
             )) &&
-          !(feature?.feature.view?.sidePanelVisible && !feature.feature.view.sidePanelVisible())
+          !(!host && feature?.feature.view?.sidePanelVisible && !feature.feature.view.sidePanelVisible())
         if (available !== store.getState().available || local !== store.getState().bottomAvailable)
           store.setState({ available, bottomAvailable: local })
         for (const tab of app.browserRuntime.store.getState().tabs.values()) {
@@ -638,7 +649,7 @@ export function createPanels(
           }
         // 插件撤销由插件回收资源；核心只去掉标签，不调用已撤销定义的 dispose。
         if (stale.length) removeNow(stale, false)
-        if (feature?.feature.view?.sidePanel === 'tab' && key && !initializedFeatures.has(key)) {
+        if (!host && feature?.feature.view?.sidePanel === 'tab' && key && !initializedFeatures.has(key)) {
           initializedFeatures.add(key)
           if (!raw.has(key)) openFeature(feature.feature.id)
         }
@@ -1048,6 +1059,8 @@ export function createPanels(
     canMove,
     openBrowser,
     mainSessionId,
+    /** 当前视图托管着会话（见 `hosted`）：主列的快捷键与右栏照常可用，作用在托管的会话上。 */
+    hosting: () => !!hosted(),
     setCoreView(view: typeof coreView) { if (view !== coreView) { coreView = view; sync() } },
     /** 新标签工具复用原位置；打开失败保留空白页，已有单例只激活，不搬动或销毁它。 */
     replaceBlank(id: string, run: () => unknown) {

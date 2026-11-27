@@ -1,0 +1,10 @@
+{
+  // 宿主一半；界面一半（src/client）由 tsconfig.client.json 检查、Vite 构建
+  "extends": "../../plugin-sdk/tsconfig.host.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src"],
+  "exclude": ["src/client"]
+}

@@ -442,6 +442,13 @@ pub struct CreateAgent {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// 建在哪个工作区（界面的项目）里，同 `session.create` 的 `projectId`：目录取工作区的路径，建好即挂到它下面，会话出现在
+    /// 侧栏的这个项目里。不能与 `cwd` 同给，同给报 `invalid_params`；工作区不在报 `workspace/not-found`，不建会话。挂接失败
+    /// 时会话照常建好返回（留在项目之外），只记日志。要在别的目录里干活（如 worktree），建好后经 `workingDirectory.set`
+    /// 换目录：项目归属认的是会话建立时的目录，换目录不影响。
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_id: Option<String>,
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_options: Option<AgentOptions>,
@@ -451,8 +458,9 @@ pub struct CreateAgent {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env: Option<AgentCommandEnv>,
-    /// 列不列在用户的会话列表里（桌面端的侧栏、搜索与项目，手机上的列表），不给时列出。只有外部应用（`ftai app`）建的会话能给
-    /// false，别处给 false 报 `invalid_params`。宿主把它连同应用记进会话，从这个会话分叉出的会话沿用。
+    /// 列不列在用户的会话列表里（桌面端的侧栏、搜索与项目，手机上的列表），不给时列出。外部应用（`ftai app`）与一方插件能给
+    /// false，第三方插件给 false 报 `invalid_params`。宿主把它连同应用或插件名记进会话，从这个会话分叉出的会话沿用；外部应用的
+    /// 在桌面端打开时只读，一方插件的照常能对话（入口由插件自己的页面给）。
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listed: Option<bool>,
@@ -461,6 +469,11 @@ pub struct CreateAgent {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_preset: Option<String>,
+    /// 新会话的标题，当作用户起的记下：之后不再自动生成，用户照样能改。外部应用（`ftai app`）与一方插件能给，第三方插件给时报
+    /// `invalid_params`；规整后没有可见字符时报 `session/title-invalid`。
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 /// 插件给 agent 的命令加的环境变量（`CreateAgent::env`）。
@@ -1092,6 +1105,59 @@ pub enum FtaiFormPart {
         content_type: String,
         data_base64: String,
     },
+}
+
+/// 本机聊天归档里的一条消息（内部服务 `ftaiMessageArchive.messagesSince`），给一方插件当作事件读。ID 都是字符串，避免 JS
+/// 整数精度丢失。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivedMessage {
+    pub id: String,
+    pub conversation_id: String,
+    pub conversation: String,
+    /// `direct` 或 `group`。
+    #[ts(type = "'direct' | 'group'")]
+    pub conversation_type: String,
+    pub sender_id: String,
+    pub sender: String,
+    /// 发送时间，Unix 秒。
+    #[ts(type = "number")]
+    pub sent_at: i64,
+    pub text: String,
+    pub text_truncated: bool,
+    pub recalled: bool,
+    /// 与我相关：单聊里别人发的，或群里提到我、提到所有人的。
+    pub addressed: bool,
+    /// 我自己发的。
+    pub own: bool,
+}
+
+/// `ftaiMessageArchive.messagesSince` 的结果：按发送时间从早到晚。`truncated` 为真时还有更晚的，调用方从最后一条的时间接着读。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ArchivedMessages {
+    pub messages: Vec<ArchivedMessage>,
+    pub truncated: bool,
+}
+
+/// 本机聊天归档里的一个群（内部服务 `ftaiMessageArchive.conversations`），给一方插件列候选。没起名的群 `name` 是空串。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+pub struct ArchivedConversation {
+    pub id: String,
+    pub name: String,
+}
+
+/// 建好的托管 worktree（内部服务 `ftaiWorktrees.create`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FtaiWorktree {
+    /// worktree 的目录。
+    pub path: String,
+    pub branch: String,
+    /// 新分支的起点（如 `origin/main`）。
+    pub base_branch: String,
+    /// 仓库根；删除时按它定位。
+    pub project_path: String,
+    pub head_commit: String,
 }
 
 /// 本机隧道代理的一张票（内部服务 `ftaiNetwork.tunnel`）：向 `127.0.0.1:<port>` 发 `CONNECT <target>`，带
@@ -2489,6 +2555,34 @@ services! {
         /// `reason` 记在 asked 里，`displayReason` 只给界面（`{en, zh-CN, …}`）。审批策略是 never 或「替我审批」的会话直接拒绝、
         /// 不弹卡；其余经 `approval/request` 作答，没有应答时是 `unavailable`；这一轮被取消时是 `cancelled`。调用已经结束或 token 不对时报错。
         call "request" fn request(execution: String, reason: Option<String>, display_reason: Option<Value>) -> ApprovalOutcome;
+    }
+
+    /// 应用托管的 worktree（同界面的 `ftaiWorktree.*`，建在宿主数据目录的 `worktrees` 下）。只给一方插件。
+    "ftaiWorktrees" => FtaiWorktreesApi as FTAI_WORKTREES_API, internal {
+        /// 在 `projectPath` 所在仓库上建一个托管 worktree 与新分支 `branch`，起点是仓库的默认分支（`origin/HEAD`，没有时依次找
+        /// origin/main、origin/master、main、master、trunk；都没有时用当前提交）。不联网。分支已存在报
+        /// `ftai-worktree/branch-exists`，分支名不合法报 `ftai-worktree/branch-invalid`，其余失败报 `ftai-worktree/create-failed`。
+        call "create" fn create(project_path: String, branch: String) -> FtaiWorktree;
+        /// 删掉托管 worktree 与它的分支；`force` 时有未提交改动也删。有改动又没给 `force` 报 `ftai-worktree/dirty`，其余失败报
+        /// `ftai-worktree/remove-failed`。
+        call "remove" fn remove(project_path: String, worktree_path: String, branch: String, force: bool) -> ();
+    }
+
+    /// 服务端配置中心按账号下发的模型，配置值与新会话的默认模型同一写法。只给一方插件。
+    "ftaiConfiguredModels" => FtaiConfiguredModelsApi as FTAI_CONFIGURED_MODELS_API, internal {
+        /// 配置项 `key` 给当前账号所用路由的模型：FTAI 路由取 `external_model_id`，其余路由由接管该账号的扩展解析。
+        /// 没登录、拉取失败、没有这项或留空，或者那个模型不在这条路由当前的清单里时为 null。每次现取，不缓存。
+        call "get" fn get(key: String) -> Option<ModelRef>;
+    }
+
+    /// 本机聊天归档（只读）。宿主只声明接口：由读本机聊天记录的插件在归档可读时提供，没有提供方时不可用。只给一方插件。
+    "ftaiMessageArchive" => FtaiMessageArchiveApi as FTAI_MESSAGE_ARCHIVE_API, internal {
+        /// 发送时间不早于 `since`（Unix 秒）的消息：与我相关的、我自己发的，以及 `groups`（会话 id）里的全部消息，按发送时间
+        /// 从早到晚，一次最多 200 条。还认不出本人时报 `me-unknown`，没有归档时报 `archive-empty`，无权读时报 `forbidden`，
+        /// 其余读不出报 `archive-unreadable`。
+        call "messagesSince" fn messages_since(since: i64, groups: Vec<String>) -> ArchivedMessages;
+        /// 归档里的群（不含单聊），最近有消息的在前。错误码同 `messagesSince`。
+        call "conversations" fn conversations() -> Vec<ArchivedConversation>;
     }
 
     /// 能力包（0.12 写法里的 `ctx.ftaiPacks`）。只给一方插件。

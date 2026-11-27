@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import {
   IconAdjustmentsHorizontal,
@@ -15,7 +15,8 @@ import {
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useDeviceName } from '@/composables/react/useRemoteDevice'
 import { useApplication } from '@/composables/react/useApplication'
-import { NO_REMOTE_DEVICES } from '@/composables/react/useSessionStates'
+import { NO_REMOTE_DEVICES, useSessionStates } from '@/composables/react/useSessionStates'
+import { useShell } from '@/composables/react/useShell'
 import { deviceHealth } from '@/lib/remote-device-status'
 import { DeviceStatusDot, deviceHealthKey } from '../remote/DeviceStatus'
 import type { ReactShell } from '@/stores/react/shell'
@@ -48,6 +49,14 @@ function Tip({ label, children }: { label: string; children: ReactNode }) {
       <TooltipContent side="top">{label}</TooltipContent>
     </Tooltip>
   )
+}
+
+/** 一条会话此刻的状态标，规则同侧栏会话行（没连上的设备上的、空闲的不画）；给一方插件自己的会话列表用。 */
+export function SessionStatusMark({ sessionId }: { sessionId: string }) {
+  const app = useApplication(), shell = useShell()
+  const ids = useMemo(() => [sessionId], [sessionId])
+  const state = useSessionStates(app, shell, ids).get(sessionId)
+  return state && !state.offline && state.status !== 'idle' ? <StatusMark status={state.status} /> : null
 }
 
 /** 会话行的状态标（对齐 Codex：待输入蓝药丸 > 待审批绿药丸 > 出错 > 运行中 > 未读；空闲不画）。 */

@@ -111,7 +111,7 @@
 ## 国际化要求
 
 - 产品仅支持简体中文（`zh-CN`）和英文（`en-US`），并提供“跟随系统”语言偏好。不得擅自增加其他语言或区域变体。
-- 新增或修改任何用户可见文案时，必须使用 Intlify 消息语法的语义化键，并同步维护中英两份文案：核心文案在 `packages/client/app/src/client/i18n/messages/zh-CN.ts` 与 `en-US.ts`；插件界面一半的文案在 `packages/plugins/<id>/src/client/i18n/zh-CN.ts` 与 `en-US.ts`，由同目录 `index.ts` 在激活时用 `ctx.ftaiFeatures.createMessageScope` 建私有作用域，插件代码只用它导出的 `t` 以相对键取文案——与核心及其他插件的文案互相隔离，既不会撞名也互相读不到。插件用到的通用文案（如“取消”“保存”）自带一份，不引用核心文案；数字、日期格式化用作用域的 `n`/`d`（核心用 `useCoreMessages()`，插件用公开 `useMessages(scope)` 订阅）。插件在「功能与插件」页的名称与说明只写在包的 `locale/*.json` 里。这包括可见文本、提示、通知、空状态、错误说明以及 `title`、`aria-label`、`sr-only` 等无障碍文本。
+- 新增或修改任何用户可见文案时，必须使用 Intlify 消息语法的语义化键，并同步维护中英两份文案：核心文案在 `packages/client/app/src/client/i18n/messages/zh-CN.ts` 与 `en-US.ts`；插件界面一半的文案在 `packages/plugins/<id>/src/client/i18n/zh-CN.ts` 与 `en-US.ts`，由同目录 `index.ts` 在激活时用 `ctx.ftaiFeatures.createMessageScope` 建私有作用域，插件代码只用它导出的 `t` 以相对键取文案——与核心及其他插件的文案互相隔离，既不会撞名也互相读不到。插件用到的通用文案（如“取消”“保存”）自带一份，不引用核心文案；数字、日期格式化用作用域的 `n`/`d`（核心用 `useCoreMessages()`，插件用公开 `useMessages(scope)` 订阅）。插件在「功能与插件」页的名称与说明只写在包的 `locale/*.json` 里。插件宿主一半经 SDK 交给应用显示的 `LocalizedText`（如 `messageFeeds` 来源的名字、提供方与选项）按契约内联写中英两份，不进 `i18n/`。这包括可见文本、提示、通知、空状态、错误说明以及 `title`、`aria-label`、`sr-only` 等无障碍文本。
 - 不得以中文原文或英文原文作为翻译键；使用表达业务含义的稳定键。不得依赖 fallback 掩盖缺失翻译。
 - 日期、时间、数量、复数和插值文本必须使用国际化格式能力，避免手工拼接与特定语言绑定的单位或语序。
 - 文案里的 `@`、`{`、`}`、`|` 是 Intlify 消息语法字符（链接、插值、复数），作为普通字符出现时必须写成字面量转义，例如 `{'@'}`、`{'{'}`、`{'|'}`。裸 `@` 会在运行时抛 `SyntaxError: 10`（`INVALID_LINKED_FORMAT`）并直接炸掉渲染。`tests/i18n-messages.test.ts` 会把中英文全部文案编译一遍，改完文案必须运行 `pnpm vitest run tests/i18n-messages.test.ts`。

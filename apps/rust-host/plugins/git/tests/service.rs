@@ -307,3 +307,59 @@ async fn disabling_the_plugin_withdraws_its_methods() {
     harness.app.disable("git").unwrap();
     assert_eq!(harness.remote.method_count(), 0);
 }
+
+/// 内部服务 `ftaiWorktrees`：一方插件从默认分支建托管 worktree，分支重名报稳定的码，删掉后目录与分支都不在。
+#[tokio::test]
+async fn first_party_plugins_create_and_remove_managed_worktrees() {
+    let harness = harness().await;
+    let repo = harness.temp.join("repo");
+    init_repo(&repo);
+    write(&repo, "tracked.txt", "base\n");
+    git(&repo, &["add", "."]);
+    commit(&repo, "base");
+    // 用户本地停在别的分支上，工单仍从默认分支出发
+    git(&repo, &["checkout", "-q", "-b", "local-work"]);
+    let worktrees = harness
+        .app
+        .context()
+        .get(ftai_ext::FTAI_WORKTREES_API)
+        .unwrap();
+    let caller = ftai_ext::Caller {
+        plugin: Some("@ftai/plugin-example".to_owned()),
+        first_party: true,
+        app: None,
+        capabilities: ftai_ext::Capabilities::ALL,
+    };
+    let created = worktrees
+        .create(&caller, s(&repo), "example/fix-copy".to_owned())
+        .await
+        .unwrap();
+    assert_eq!(created.branch, "example/fix-copy");
+    assert_eq!(created.base_branch, "main");
+    assert!(
+        std::path::Path::new(&created.path)
+            .join("tracked.txt")
+            .exists()
+    );
+    let taken = worktrees
+        .create(&caller, s(&repo), "example/fix-copy".to_owned())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        taken.downcast::<ftai_ext::ApiError>().unwrap().code,
+        "ftai-worktree/branch-exists"
+    );
+    worktrees
+        .remove(
+            &caller,
+            created.project_path.clone(),
+            created.path.clone(),
+            created.branch.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+    assert!(!std::path::Path::new(&created.path).exists());
+    let branches = git(&repo, &["branch", "--list", "example/fix-copy"]);
+    assert!(branches.trim().is_empty());
+}

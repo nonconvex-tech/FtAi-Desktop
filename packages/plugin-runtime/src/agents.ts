@@ -25,9 +25,11 @@ import type {
 
 /** 句柄对外的依赖，由 runner 提供。 */
 export interface AgentPort {
-  call(service: 'agents' | 'turn', method: string, args: unknown[], signal?: AbortSignal): Promise<unknown>
+  /** `plugin` 是调用方插件：宿主据此认一方插件（如只有一方插件能建不列出的会话）。 */
+  call(service: 'agents' | 'turn', method: string, args: unknown[], signal?: AbortSignal, plugin?: string): Promise<unknown>
   stream(service: 'turn', method: string, args: unknown[], signal: AbortSignal): AsyncIterable<unknown>
   session(id: string, cwd?: string): SessionHandle
+  pluginOf(ctx: Context): string | undefined
   /** agent 的 fiber 挂在这里。 */
   readonly root: Context
 }
@@ -288,6 +290,8 @@ export function agentsService(runtime: AgentRuntime, port: AgentPort): new (ctx:
 
     async create(options: CreateAgentOptions = {}): Promise<OwnedAgent> {
       rejectLineage(options)
+      // 与宿主同一条规则，先在本地拦下：目录要么由工作区定，要么自己给
+      if (options.workspaceId !== undefined && options.meta?.cwd !== undefined) throw new Error('ctx.agents.create takes either meta.cwd or workspaceId, not both')
       const sessionId = options.sessionId ?? `session-${randomUUID()}`
       if (runtime.known(sessionId) !== undefined) throw new Error(`agent ${sessionId} already exists; use resume`)
       const cwd = options.meta?.cwd
@@ -302,11 +306,13 @@ export function agentsService(runtime: AgentRuntime, port: AgentPort): new (ctx:
           sessionId,
           ...owner.parentAgent === undefined ? {} : { parentAgent: owner.parentAgent },
           ...cwd === undefined ? {} : { cwd },
+          ...options.workspaceId === undefined ? {} : { workspaceId: options.workspaceId },
           ...options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions },
           ...options.env === undefined ? {} : { env: options.env },
           ...options.listed === undefined ? {} : { listed: options.listed },
+          ...options.title === undefined ? {} : { title: options.title },
           ...pending.preset === undefined ? {} : { agentPreset: pending.preset },
-        }], options.signal) as AgentRef
+        }], options.signal, port.pluginOf(this.ctx)) as AgentRef
         port.session(ref.id, ref.cwd)
       } catch (error) {
         settingUp.delete(sessionId)
@@ -328,7 +334,7 @@ export function agentsService(runtime: AgentRuntime, port: AgentPort): new (ctx:
           ...owner.parentAgent === undefined ? {} : { parentAgent: owner.parentAgent },
           ...options.agentOptions === undefined ? {} : { agentOptions: options.agentOptions },
           ...options.env === undefined ? {} : { env: options.env },
-        }], options.signal) as AgentRef
+        }], options.signal, port.pluginOf(this.ctx)) as AgentRef
         port.session(ref.id, ref.cwd)
       } catch (error) {
         if (!live) await runtime.forget(id)

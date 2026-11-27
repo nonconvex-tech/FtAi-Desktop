@@ -351,11 +351,15 @@ export interface SessionWorktree {
  * 已加载的消息不在这里，在工作区的消息 store（stores/react/session-messages.ts）：流式增量不改动会话对象。
  * 草稿、输入历史等只属于本机界面的状态存在渲染进程的偏好里（见 session-local-state.ts）。
  */
-/** 外部应用建的会话的来源（宿主会话目录的 `app`）：哪个外部应用（`ftai app` 的 profile）建的，列不列在会话列表里。 */
+/**
+ * 会话的来源（宿主会话目录的 `app`）：哪个外部应用（`ftai app` 的 profile）或一方插件（插件名）建的，列不列在会话列表里。
+ */
 export interface SessionApp {
   profile: string
-  /** 为 false 时不进侧栏与搜索；打开时只读，提示到应用里查看（lib/session-app.ts）。 */
+  /** 为 false 时不进侧栏与搜索；外部应用建的打开时只读，提示到应用里查看（lib/session-app.ts）。 */
   listed: boolean
+  /** 一方插件建的不列出的会话：从插件自己的页面打开，照常能对话。 */
+  editable: boolean
 }
 
 /** 会话的已读状态：最近一轮怎么结束（会话目录），与已读时间、手动标的未读（工作区登记）。时间都是会话所在宿主的钟。 */

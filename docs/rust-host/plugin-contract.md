@@ -1,6 +1,6 @@
 # 插件契约（SDK 2.x）
 
-> 发布口径：`@ftai/plugin-sdk` 与 `@ftai/plugin-host-api`（当前 `2.5.0`）已发布至 npm `latest`（`next` 停在旧版），安装时写明主版本 `@2`。插件界面一半采用 React 18.3.1，开发流程见 [plugin-react-porting.md](plugin-react-porting.md)。
+> 发布口径：`@ftai/plugin-sdk` 与 `@ftai/plugin-host-api`（当前 `2.6.0`）已发布至 npm `latest`（`next` 停在旧版），安装时写明主版本 `@2`。插件界面一半采用 React 18.3.1，开发流程见 [plugin-react-porting.md](plugin-react-porting.md)。
 
 写给为桌面端开发插件的团队与开发者，随 `@ftai/plugin-sdk` 2.x 发布。契约版本就是 SDK 的版本（见「版本与兼容」）。文中的服务表、扩展点表、挂载点表、设计 token 表与公开接口表由 SDK 生成（`node scripts/build/plugin-contract-doc.mjs`），由 CI 校验与代码一致。
 
@@ -78,6 +78,7 @@ SDK 提供：
 - SDK 2.3.0 加了能力声明（见「能力声明」），只对契约写到 `^2.3.0` 及以上的插件强制，更早的照旧加载，是只增不改。同一版本里代答审批改成要用户按插件授权：没授权时插件的批准当它没表态、照常弹卡，切到完全访问从全局开关改成按插件授权。2.3.0 还给摘要卡片的行加了可选的行尾操作 `ChatSummaryRow.action`（见「摘要卡片」）；用到它的插件把契约写到 `^2.3.0`。
 - SDK 2.4.0 加了 Agent 预设（`ctx.agentPresets`，能力 `presets.register`）与读历史会话（`ctx.sessionPersistence`、`ctx.sessionQuery`、`ctx.sessionProjectionCache`，能力 `sessions.history`），`ctx.agents.create` 的 `meta` 多收 `agentPreset`，只增不改；用到它们的插件把契约写到 `^2.4.0`。
 - SDK 2.5.0 加了 FTShare 短期访问令牌服务（`ctx.ftshare.accessToken()`，危险能力 `ftshare.token`，按插件与 FtAi 登录用户授权），只增不改；用到它的插件把契约写到 `^2.5.0`。
+- SDK 2.6.0 加了消息来源的类型（`MessageFeed`、`FeedEvent` 与 `ctx.messageFeeds`，见「提供消息来源」），`ctx.agents.create` 多收 `workspaceId`（建在项目里，见「驱动 Agent」），只增不改；用到它们的插件把契约写到 `^2.6.0`。
 - 桌面端只实现一个 major，实现的就是与它同时发布的 SDK 版本。安装门禁核对桌面端实现的契约版本是否满足插件的范围，不满足就拒绝，并说明插件要求的范围。桌面端升级后，宿主启动时对已装的插件做同样的核对，不满足的不加载，插件页标出「与当前版本的 FtAi 不兼容」。
 - 按 0.12 契约（`^1.x`）写的插件在 SDK 2.x 的桌面端上不加载，照移植指南迁过来。
 - 插件前端引用的行另外核对：`ftai.client.external` 列出的每一行都必须是当前桌面端提供的应用共享行（`@ftai/client-react`、`@ftai/client-app`）。引用不提供行（如已退役的 `@ftai/client-vue`）的插件安装与启动时均会被门禁拒绝，前后端两半都不加载。
@@ -300,11 +301,49 @@ await agent.whenIdle()
 await dispose()
 ```
 
-- 插件建的会话是普通会话：进会话目录、写进磁盘，不挂到工作区；权限沿用新会话的默认，没给模型时用新对话的默认模型。
-- 外部应用（`ftai app` 起的进程）经 `create` 建的、经 `ctx.sessions.fork` 分叉出的会话记下是哪个应用建的（会话日志里的插件记录 `plugin:ftai/app`，2.2 起）。会话里有应用自己的内容、只该在应用里看时，`create` 给 `listed: false`：桌面端的侧栏、搜索、已安排任务的对话选择与手机上的列表都不列它；经审批通知等入口打开时只读，输入框换成去应用里查看的提示，名称与「打开」取声明了 `externalApp: { profile }` 的功能（没有时写 profile 名，不放按钮）。从它分叉出的会话沿用。不给时列出，同普通会话。用户的插件进程里给 `listed: false` 报 `invalid_params`。
+- 插件建的会话是普通会话：进会话目录、写进磁盘；权限沿用新会话的默认，没给模型时用新对话的默认模型。不给 `workspaceId` 时不挂到工作区，列在侧栏的「对话」里。
+- 要让会话出现在某个项目下，`create` 给 `workspaceId`（`ctx.workspaceRegistry` 的 id，可用 `resolveByPath` 按目录取）：目录取工作区的路径，建好即挂到它下面。不能与 `meta.cwd` 同给；工作区不在时报 `workspace/not-found`、不建会话；挂接失败时会话照常建好，留在「对话」里。要在别的目录干活（如在 worktree 里），建好后用 `ctx.workingDirectory.set(agent.id, path)` 换过去：项目归属认的是建会话时的目录，换目录不影响。这个目录被删掉时，下一步宿主会把会话退回项目目录并告诉模型。
+- 外部应用（`ftai app` 起的进程）经 `create` 建的、经 `ctx.sessions.fork` 分叉出的会话记下是哪个应用建的（会话日志里的插件记录 `plugin:ftai/app`，2.2 起）。会话里有应用自己的内容、只该在应用里看时，`create` 给 `listed: false`：桌面端的侧栏、搜索、已安排任务的对话选择与手机上的列表都不列它；经审批通知等入口打开时只读，输入框换成去应用里查看的提示，名称与「打开」取声明了 `externalApp: { profile }` 的功能（没有时写 profile 名，不放按钮）。从它分叉出的会话沿用。不给时列出，同普通会话。用户的插件进程里第三方插件给 `listed: false` 报 `invalid_params`；一方插件可以给，会话同样不列出，但在桌面端打开时照常能对话，入口由插件自己的页面给。`create` 还能给 `title`（同样只给外部应用与一方插件）：会话建好就带着这个标题，当作用户起的，之后不再自动生成，用户照样能改。
 - 经 `create`、`resume` 拿到的 agent 不按空闲卸下，直到调用 `dispose()`、持有它的插件停用或插件进程退出。插件停用时它持有的 agent 被放手，在跑的一轮随之停下；插件进程崩溃时只解除持有。
 - TS 不能替换 Agent 驱动：`ctx.agents.setFactory`、`register`、`enter`、`announce` 与 `ctx.agentLoop` 不提供。要自写回路，用 `ctx.agents.create`、`ctx.llm.stream` 与 `ctx.tools.execute`。
 - 其余 0.12 形状差别见 [移植指南](porting-guide.md#驱动-agent-差异速查)。
+
+## 提供消息来源
+
+插件可以把自己收到的消息（某个聊天软件、邮箱、代码托管平台的通知）交给「主动助理」这类盯消息、替用户处理事情的插件。服务 `ctx.messageFeeds` 由这类插件提供，不是宿主的服务：没装或没开时 `ctx.inject(['messageFeeds'], …)` 一直等，什么也不发生。类型在 `@ftai/plugin-sdk/host`（2.6.0 起）。
+
+```ts
+import type { Context } from 'cordis'
+import type { MessageFeed } from '@ftai/plugin-sdk/host'
+
+export function apply(ctx: Context) {
+  const feed: MessageFeed<{ since: number }> = {
+    id: 'my-chat',
+    name: 'My Chat',
+    threadIsTask: false,
+    async poll(cursor, signal) {
+      const since = cursor?.since ?? Date.now()   // 第一次读时只从现在读起
+      const messages = await fetchMessages(since, signal)
+      return {
+        events: messages.map(m => ({ id: m.id, thread: m.chatId, at: m.time, author: m.sender, text: m.text, url: m.link })),
+        cursor: { since: messages.at(-1)?.time ?? since },
+      }
+    },
+  }
+  ctx.inject(['messageFeeds'], (scope) => {
+    scope.effect(() => scope.messageFeeds.register(feed))
+  })
+}
+```
+
+- 来源只负责收消息：定时（约 1 分钟）被调用 `poll(cursor)`，返回游标之后的新事件与新游标。上一轮没完时跳过；抛错时游标不动，下一轮重试。游标要能 JSON 序列化，由提供服务的插件保存。
+- `cursor` 为 null 表示第一次读，已有的消息要不要处理由来源自己定，一般只从现在读起。
+- 事件按 `id` 去重；`thread` 把同一件事的事件归成一串，不给时每条自成一串。`threadIsTask` 为 true 时同一串的后续事件直接归到已在处理的那件事上（如 Issue 的新评论），为 false 时每条都重新判断（如群聊）。`ends` 表示这一串已结束（如 Issue 关闭）。`priority` 为 `low` 的排在后面处理。
+- 正文与其他字段会交给模型判断，是不可信的数据；读更多上下文（整段聊天、原文）由模型用它能用的工具去做，来源不用把上下文塞进正文。
+- `id` 只用小写字母、数字、`-`、`_`，最长 64；已被占用时 `register` 抛错。注册了不等于开始读：用户在提供服务的插件的设置里打开这个来源之后才会被调用。
+- 来源要用户选点什么（如关注哪些群）时声明 `options`：提供服务的插件把它画在这个来源的开关下面并保存选的值，每轮作为 `poll` 的第三个参数交回。先只有多选（`multi-select`），候选由 `choices()` 给。
+- 判断要不要处理的会话只给它列出的工具，权限是只读。来源要让模型读更多上下文时，另外注册只读的工具，把名字列在 `tools` 里，并在 `hint` 里用一句英文说明怎么用（如拿事件 id 的哪一段当参数）。
+- `provider` 是提供这个来源的插件在「功能与插件」页的名字：插件关掉后，设置页仍列出这个来源并提示先打开它。
 
 ## 插件前端：注册功能
 
@@ -350,6 +389,7 @@ export function apply(ctx: Context): void {
 | `chatOverlay?` | `ComponentType<ChatOverlayProps>` | 来源会话的局部浮层；遮挡时不可确认已展示。 |
 | `chatSummary?` | `ComponentType<{ sessionId: string }>` | 聊天区摘要卡片里的区块，接收所在会话；外壳用 ChatSummarySection，没有内容时返回 null，不占位。 |
 | `sessionDriver?` | `FeatureSessionDriver` | 会话驱动权判定；变化时显式 invalidate，撤销后不再驱动。 |
+| `sessionMark?` | `FeatureSessionMark` | 侧栏会话行的标记：`marks` 认领的会话空闲时在行尾画 `icon`（有状态时让位给状态）；变化时显式 invalidate。 |
 | `externalApp?` | `FeatureExternalApp` | 这个功能是哪个外部应用在桌面端的一半；应用声明不列出的会话在桌面端打开时只读，提示里写功能名称，「打开」进它的视图。 |
 | `overlay?` | `ComponentType` | 全局浮层；随功能撤销卸载。 |
 | `banner?` | `ComponentType` | 应用横幅；随功能撤销卸载。 |
@@ -367,6 +407,7 @@ export function apply(ctx: Context): void {
 - **斜杠命令**：`slashCommands` 只进输入框的斜杠菜单，排在应用自己的命令之后、Skill 之前；会话运行中只列标了 `whileBusy` 的。宿主的 `ctx.commands` 不在这个菜单里。`run` 不在组件 setup 里调用，取不到 `useShellNotice`，要提示结果用第二个参数的 `ui.showNotice`（显示在输入框所在处，不带操作按钮）。
 - **没有入口的视图**：`view.rail` 可以不给，这样的视图不进导航栏，只能由功能自己用 `useFeatureActions(id).openView()` 打开（例如从设置页或输入框里的入口进去）；打开时导航栏不高亮任何入口，前进、后退与历史恢复照常。右侧栏的主标签沿用入口的名称与图标，所以它不给右侧栏，`sidePanel` 不起作用。
 - **功能页**：给 `view.more`（名称、图标、`order`，可选 `activeIcon`）的视图进导航栏的「更多」菜单，点击打开视图；已有 `view.rail` 时不生效，同一功能只占一个导航位置。用户可以把菜单里的功能页固定到图标栏，固定后按固定的先后排在原有入口之后、「更多」之前，右键这个入口可以移回菜单；`activeIcon` 是固定后选中态的图标，不给时沿用 `icon`（没有同形 filled 版图标的功能）。页面外壳用 `FeaturePage`，内容按用户所处的阶段各走一种布局，用 `FeatureIntro`、`FeatureStatus`、`FeatureStats`、`FeatureSteps`、`FeatureTiles` 等部件拼，不排成一列设置行。功能页回答「现在怎样、有什么、怎么用」，配置留在设置页，分工见 `docs/specs/UI-STYLE-GUIDE.md`「功能页与设置页的分工」。没有 `settings` 的功能，插件详情页显示「打开」。
+- **自己的左栏与托管的会话**：给了 `view.context`，打开视图时左栏换成这个组件（会话侧栏仍挂载，只隐藏），宽度、收起与拖动同会话侧栏。给了 `view.session()`，视图像已安排页一样托管一个会话：返回的会话就是主列的会话，右栏（按会话用，`sidePanel` 不起作用）、子 agent、侧边对话与作用于主列的快捷键都跟着它，首页的当前会话保持不变；返回值变了调 `invalidate`。会话的对话由插件在主列里画，目前只开放给一方插件（`@ftai/plugin-sdk-internal/app` 的 `SessionChat`）。
 - **视图内部的历史**：缺省前进、后退只记「在这个视图」。给了 `view.history`，视图内部的位置（`current()` 返回的字符串 key，变化即记一条）也进历史：前进、后退时先打开视图（调 `onOpen`），再用 `restore(key)` 切过去；`isRestorable(key)` 返回 false 的位置（例如标签已关掉）被跳过，不会重新打开。不想进历史的状态（例如图表周期、缩放）不要编进 key。历史只在内存里，应用重启后从当前页面重新开始。
 - **摘要卡片**：`chatSummary` 渲染在聊天区的摘要卡片里，排在工作区信息之后，props 是 `{ sessionId }`。外壳用 `ChatSummarySection`、行用 `ChatSummaryRow`，没有内容时返回 null。行上要有自己的操作（如撤销）时给 `ChatSummaryRow` 的 `action`（2.3 起）：一个由应用统一画的纯图标按钮，悬停或键盘聚焦这一行时出现，`label` 同时是 tooltip 与读屏名，`busy` 时转圈并禁用，点它不触发整行的 `onClick`。完整内容放自己的右栏标签，`useSidePanel().openFeatureTab(id, 'side', data)` 带着 `data` 打开时不经过 `create`，这样的标签可以不进右栏的新建菜单。
 - **两种浮层**：`overlay` 渲染在主界面根部、AppShell 之外，适合弹窗；`chatOverlay` 渲染在聊天区里，props 是 `{ sessionId, blocked }`，适合跟着会话的提示。聊天区有别的提示、文件正拖进来或设置页打开时 `blocked` 为 true，这时浮层不该显示，也不该把这时算作用户已经看到。
