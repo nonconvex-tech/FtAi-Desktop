@@ -12,7 +12,7 @@
 const LAST_FRAME = 'data-agent-view-last-frame'
 /** 容器铺满画面层、自成层叠上下文：画面源元素的 z-index 出不了容器，盖不住排在它后面的那一帧。 */
 const CONTAINER_STYLE = 'position:absolute;inset:0;isolation:isolate'
-/** 与画面源挂的画面同样铺满、同样按 cover 裁：后面的卡片与最前那张同样大小，看起来就是停住的那一帧。 */
+/** 与画面源挂的画面同样铺满、同样按 cover 裁：后面的卡片按它自己的宽高比定大小，看起来就是停住的那一帧。 */
 const LAST_FRAME_STYLE = 'position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:cover;pointer-events:none'
 /** `HTMLMediaElement.HAVE_CURRENT_DATA`：video 至少有当前这一帧才能画。 */
 const HAVE_CURRENT_DATA = 2

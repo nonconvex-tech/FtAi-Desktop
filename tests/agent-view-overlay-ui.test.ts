@@ -639,3 +639,27 @@ it('对照：隐藏了这个对话时顶栏的「操控中」照旧：提示「�
   await act(async () => { indicator!.click() })
   expect(view.store.getState().sessions.a).toBe('shown')
 })
+
+// ── 叠放时每张卡片保持自己的比例（照 Codex 26.1117 实测） ──────────────────────
+
+const sizeOf = (node: HTMLElement) => ({ width: parseFloat(node.style.width), height: parseFloat(node.style.height) })
+
+it('叠着一横一竖两张：后面的竖卡片按自己的比例画（长边与最前那张相同），不跟最前那张变形', async () => {
+  const t = await setup(src => [src.card('tall', { aspect: 0.5, activeAt: 1 }), src.card('wide', { aspect: 16 / 9, activeAt: 2 })])
+  const [front, back] = t.view.store.getState().cards
+  expect([front!.card.id, back!.card.id]).toEqual(['wide', 'tall'])
+  expect(sizeOf(t.group()!), '整个小窗按最前那张定位').toEqual({ width: 272, height: 153 })
+  expect(sizeOf(cardIn(t, front!.key))).toEqual({ width: 272, height: 153 })
+  expect(sizeOf(cardIn(t, back!.key)), '后面的竖卡片：高是长边 272，宽按 1:2').toEqual({ width: 136, height: 272 })
+})
+
+it('点后面的竖卡片挪到最前：小窗变成它的形状，退到后面的横卡片保持自己的比例', async () => {
+  const t = await setup(src => [src.card('tall', { aspect: 0.5, activeAt: 1 }), src.card('wide', { aspect: 16 / 9, activeAt: 2 })])
+  const [wide, tall] = t.view.store.getState().cards
+  await act(async () => { t.view.bringToFront(tall!.key) })
+  await settleRender()
+  expect(t.view.store.getState().cards.map(entry => entry.card.id)).toEqual(['tall', 'wide'])
+  expect(sizeOf(t.group()!)).toEqual({ width: 136, height: 272 })
+  expect(sizeOf(cardIn(t, tall!.key))).toEqual({ width: 136, height: 272 })
+  expect(sizeOf(cardIn(t, wide!.key))).toEqual({ width: 272, height: 153 })
+})
