@@ -25,6 +25,13 @@ export function createFeatureAvailability(service: FeatureAvailabilityService) {
 }
 export type FeatureAvailabilityStore = ReturnType<typeof createFeatureAvailability>
 
+/**
+ * 能力键（不是插件行，如 Chrome 扩展的 `@ftai/browser-extension`）此刻可用：只认快照里明确可用的，缺键或快照还没到都按不可用
+ * （fail-closed）。与 {@link remotelyUnavailable} 不同：插件行缺键时照常列出，能力键缺键时不开放。
+ */
+export const remotelyAvailable = (features: Readonly<Record<string, FeatureAvailability>>, key: string) =>
+  features[key]?.available === true
+
 /** 远程停用着：「功能与插件」页不列。 */
 export const remotelyUnavailable = (features: Readonly<Record<string, FeatureAvailability>>, plugin: string) =>
   features[plugin]?.available === false

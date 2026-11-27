@@ -211,8 +211,8 @@ export async function removeLegacyProbeHost(options: { homeDirectory?: string; c
 }
 
 /**
- * 主进程持有的宿主安装器。启动时与设置页「重试」都只走 ensure 这一个入口。
- * 只在扩展功能开放、且是 macOS 时由入口创建（见 apps/electron/main/index.ts）。
+ * 主进程持有的宿主安装器。Chrome 扩展开放时的准备与设置页「重试」都只走 ensure 这一个入口。
+ * 只在 macOS、由 ExternalBrowserFeature 第一次开放时创建，之后一直是这一个（见 ./feature.ts）。
  */
 export class NativeHostManager {
   /** 进行中的那一次；跑完清空，下一次调用重新检查。 */

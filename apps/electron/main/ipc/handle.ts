@@ -24,6 +24,11 @@ export function handle<Req, Res>(
   });
 }
 
+/** 撤销 `handle` 注册的处理器：只给运行中会整组撤下的功能用（如管理端关掉 Chrome 扩展），撤下后渲染进程调用按没有处理器失败。 */
+export function unhandle(contract: InvokeContract<unknown, unknown>): void {
+  ipcMain.removeHandler(contract.channel);
+}
+
 /** 向指定渲染进程推送契约事件；窗口已销毁时静默丢弃，推送方无需各自判空。 */
 export function emit<P>(
   target: WebContents | null | undefined,

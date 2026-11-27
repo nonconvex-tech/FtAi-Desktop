@@ -1,6 +1,11 @@
-import {afterEach,describe,expect,it,vi} from 'vitest'
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest'
 import {releaseChromeGroup} from '@/services/chrome-group-release'
 import {browserExternalService} from '@/services/browser-external.service'
+// 收尾调用跟随最后一次 setEnabled 告诉主进程的值（关着时不发），这里先开着
+beforeEach(async()=>{
+  vi.stubGlobal('window',{electronAPI:{invoke:vi.fn(async()=>({ok:true,data:null})),on:vi.fn(()=>()=>{})}})
+  await browserExternalService.setEnabled({enabled:true})
+})
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
 describe("releaseChromeGroup", () => {
   it("通知扩展收掉这个对话的分组", async () => {

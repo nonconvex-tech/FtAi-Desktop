@@ -1,8 +1,8 @@
 import { app } from "electron";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { ExternalBrowserServer } from "./browser/external/server";
-import { NativeHostManager } from "./browser/external/host-install";
+import { ExternalBrowserFeature } from "./browser/external/feature";
+import { resolveExtensionDirectory } from "./browser/external/extension-directory";
 import { getLocalServiceMonitor } from "./browser/browser-local-service-monitor";
 import { APP_INTERNAL_NAME } from "@shared/app-name";
 import { WindowManager } from "./window-manager";
@@ -72,25 +72,22 @@ if (!gotTheLock) {
     ? join(process.resourcesPath, "binaries", "ftai-browser-host")
     : resolve(__dirname, "../../binaries/ftai-browser-host");
 
-  // 外部 Chrome 的连接归主进程所有；Renderer 刷新不会影响宿主端口。
-  // 关闭时连实例也不创建，避免正式构建生成 socket 或注册外部浏览器 IPC。
-  const externalBrowser = __FTAI_BROWSER_EXTENSION__ ? new ExternalBrowserServer({
+  // 外部 Chrome 的连接归主进程所有；Renderer 刷新不会影响宿主端口。开不开跟随管理端开关（能力键 `@ftai/browser-extension`）：
+  // 渲染进程拿到可用性后经 setEnabled 告诉功能对象，开时才建 socket 服务、本机组件安装器与其余外部浏览器 IPC，关着时什么都不建、
+  // 不装也不删已有清单。启动时一律关着，所以本机组件的准备总在窗口加载之后，不拖慢启动。
+  const externalBrowser = new ExternalBrowserFeature({
     socketPath: join(process.env.FTAI_HOME || join(homedir(), ".ftai"), "browser-host.sock"),
     appVersion: app.getVersion(),
-    supported: process.platform === "darwin",
-    channel: browserChannel,
-  }) : undefined;
-  // 宿主默认安装的安装器。扩展功能关闭（正式版）时不创建：什么都不装，也不删任何已有清单；
-  // 非 macOS 也不创建，设置页按连接状态的 unsupported 显示「当前系统暂不支持」，不算安装失败。
-  // 宿主状态经 onStatus 交给外部浏览器服务，随 statusChanged 推给设置页。
-  const externalHostManager = __FTAI_BROWSER_EXTENSION__ && process.platform === "darwin" ? new NativeHostManager({
-    channel: browserChannel,
-    sourceBinary: browserHostBinary,
     platform: process.platform,
-    onStatus: (status) => externalBrowser?.setNativeHost(status),
-  }) : undefined;
+    channel: browserChannel,
+    hostBinary: browserHostBinary,
+    // 打包后所有主进程模块共用一个 __dirname（dist-electron/main）；开发版据此找到仓库，给设置页安装引导显示扩展目录
+    extensionDirectory: resolveExtensionDirectory(browserChannel, __dirname),
+    downloadUrl: __FTAI_BROWSER_EXTENSION_DOWNLOAD_URL__,
+    extensionVersion: __FTAI_BROWSER_EXTENSION_VERSION__,
+  });
   // 独立监听 before-quit：不受下面停机流程里 isQuitting 的影响，每次退出都停。
-  app.on("before-quit", () => { void externalBrowser?.stop(); });
+  app.on("before-quit", () => { void externalBrowser.stop(); });
 
   const finishQuit = () => {
     if (isQuitting) return;
@@ -189,8 +186,6 @@ if (!gotTheLock) {
       menuManager,
       updaterManager,
       protocolManager,
-      externalBrowser,
-      externalHostManager,
     );
     registerHostIpc(hostManager, () => windowManager.getMainWindow());
 
@@ -200,10 +195,6 @@ if (!gotTheLock) {
     } catch (error) {
       console.warn("[Preferences] record_first_version_failed", error);
     }
-
-    void externalBrowser?.start().catch((error: unknown) => {
-      console.warn("[ExternalBrowser] socket_start_failed", error);
-    });
 
     // 注册 ftai:// 协议处理
     protocolManager.register();
@@ -230,15 +221,6 @@ if (!gotTheLock) {
       hostManager.start();
     } catch (error) {
       console.error("[Main] hostManager.start failed:", error);
-    }
-
-    // 窗口出来之后再在后台确保宿主就绪、清理旧探针，都不等待结果——
-    // 要读写磁盘、算哈希，放在窗口前面会拖慢启动；ensure 自己不抛错，失败只写日志并推给设置页显示。
-    if (externalHostManager) {
-      void externalHostManager.removeLegacyProbe().catch((error: unknown) => {
-        console.warn("[ExternalBrowser] legacy_probe_cleanup_failed", error);
-      });
-      void externalHostManager.ensure();
     }
   });
 

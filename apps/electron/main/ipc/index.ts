@@ -19,10 +19,6 @@ import { registerLoggerIpc } from "./logger.ipc";
 import { registerBrowserFoundationIpc } from "./browser-foundation.ipc";
 import { registerBrowserGuestIpc } from "./browser-guest.ipc";
 import { registerBrowserAgentIpc } from "./browser-agent.ipc";
-import { registerBrowserExternalIpc } from "./browser-external.ipc";
-import { resolveExtensionDirectory } from "../browser/external/extension-directory";
-import type { ExternalBrowserServer } from "../browser/external/server";
-import type { NativeHostManager } from "../browser/external/host-install";
 import { registerBrowserLocalServicesIpc } from "./browser-local-services.ipc";
 import { registerPreferencesIpc } from "./preferences.ipc";
 import { registerUpdaterIpc } from "./updater.ipc";
@@ -31,7 +27,10 @@ import { registerAuxWindowIpc } from "./aux-window.ipc";
 
 
 /**
- * 集中注册主进程所有 IPC 路由
+ * 集中注册主进程所有 IPC 路由。
+ *
+ * 外部 Chrome 例外：它的 IPC 跟随管理端开关，由功能对象 ExternalBrowserFeature 自己注册（建好就有 setEnabled，开着时才有
+ * 其余通道），这里不注册。
  */
 export function registerAllIpc(
   getMainWindow: () => BrowserWindow | null,
@@ -39,8 +38,6 @@ export function registerAllIpc(
   menuManager?: MenuManager,
   updaterManager?: UpdaterManager,
   protocolManager?: ProtocolManager,
-  externalBrowser?: ExternalBrowserServer,
-  externalHostManager?: NativeHostManager,
 ): void {
   registerWindowIpc(getMainWindow);
   registerAppIpc();
@@ -55,11 +52,6 @@ export function registerAllIpc(
   registerBrowserFoundationIpc();
   registerBrowserGuestIpc();
   registerBrowserAgentIpc();
-  if (__FTAI_BROWSER_EXTENSION__ && externalBrowser) {
-    // 打包后所有主进程模块共用一个 __dirname（dist-electron/main）；开发版据此找到仓库，给设置页安装引导显示扩展目录
-    const extensionDirectory = resolveExtensionDirectory(externalBrowser.getStatus().channel ?? "dev", __dirname);
-    registerBrowserExternalIpc(externalBrowser, externalHostManager, { extensionDirectory });
-  }
   registerBrowserLocalServicesIpc();
   registerPreferencesIpc();
   registerMcpAppIpc();

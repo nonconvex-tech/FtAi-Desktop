@@ -5,6 +5,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { copyMcpAppVendor } from "./copy-mcp-app-vendor.mjs";
+import { browserExtensionDefines } from "../lib/browser-extension-build.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -50,8 +51,8 @@ export async function buildMain() {
     // release 字符串三端共用，统一取 package.json，避免运行时读到别的版本号。
     define: {
       __APP_VERSION__: JSON.stringify(version),
-      // 正式构建默认关闭，1/0 分别强制开/关；三处注入由契约测试锁定。
-      __FTAI_BROWSER_EXTENSION__: JSON.stringify(process.env.FTAI_BROWSER_EXTENSION === "1"),
+      // Chrome 扩展的下载目录与配套版本（下载地址不是 https 时构建失败），与开发版同一处计算
+      ...browserExtensionDefines(),
       __FTAI_BROWSER_CHANNEL__: JSON.stringify(FTAI_BROWSER_CHANNEL),
       __FTAI_BASE_URL__: JSON.stringify(FTAI_BASE_URL),
       __FTAI_SENTRY_DSN__: JSON.stringify(FTAI_SENTRY_DSN),

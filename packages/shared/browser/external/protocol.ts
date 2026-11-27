@@ -249,12 +249,21 @@ type ExternalBrowserStatusCommon = {
   extensionDirectory?: string;
 };
 
-export type ExternalBrowserStatus = ExternalBrowserStatusCommon & (
+/** socket 服务自己知道的状态：连接、本机组件与档位。下载信息由 IPC 层补上（{@link ExternalBrowserStatus}）。 */
+export type ExternalBrowserConnectionStatus = ExternalBrowserStatusCommon & (
   | { state: "disconnected" }
   | { state: "unsupported" }
   | { state: "connected"; browser: ExternalBrowserInfo }
   | { state: "version_mismatch"; upgrade: "app" | "extension"; appProtocolVersion: number; extensionProtocolVersion: number }
 );
+
+/** 交给渲染进程的状态（查询与推送都是它）：连接状态加上这个构建的扩展下载信息，两项都必有。 */
+export type ExternalBrowserStatus = ExternalBrowserConnectionStatus & {
+  /** 这个构建有没有扩展下载地址（构建时注入 `FTAI_BROWSER_EXTENSION_DOWNLOAD_URL`）；没有时设置页只说「这个版本没有提供扩展下载」。 */
+  download: boolean;
+  /** 配套的扩展版本（构建时的扩展 package.json 版本）：只下载这一版，已连接的扩展比它旧时详情页提示有新版。 */
+  pairedExtensionVersion: string;
+};
 
 export type RpcHandler = (params: unknown) => unknown | Promise<unknown>;
 export type RpcMethods = Record<string, RpcHandler>;

@@ -16,6 +16,7 @@
 mod api;
 mod apps;
 mod availability;
+mod capability_keys;
 pub mod client;
 pub mod credentials;
 mod data_dir;
@@ -42,6 +43,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 pub use availability::{FeatureAvailability, cached_unavailable};
+pub use capability_keys::{CAPABILITY_KEYS, CapabilityKeys};
 pub use client::{CLIENT_PLUGINS, ClientGraph, ClientPlugins, ClientRow, PluginUi};
 use ftai_agent::engine::Engine;
 use ftai_agent::projection::PluginProcess;
@@ -396,8 +398,10 @@ pub struct TsPlugins {
     packages: Option<Arc<packages::Packages>>,
     /// 启停绑在行上的核心插件（框架在根上下文上提供）。
     core: Option<Arc<Plugins>>,
-    /// 受管控行的远程可用性（[`availability`]），每个受管控的行一项；没有插件目录时为空。
+    /// 受管控行与宿主登记的能力键的远程可用性（[`availability`]），每项一个；没有插件目录时为空。强制开关已盖在上面。
     availability: watch::Sender<availability::Availability>,
+    /// 宿主登记的能力键（[`capability_keys`]）：远程结果写进这一份给核心插件跟随。宿主没提供时（应用进程、测试）为 None。
+    capability_keys: Option<Arc<CapabilityKeys>>,
     /// 当前进程注册着的工具拦截点（注册 id → 它拦的是什么）：进程崩溃时要记得它们（[`ftai_agent::registry::ToolRegistry::hold_hooks`]）。
     hooks: Arc<Mutex<HashMap<u64, HeldHooks>>>,
     engine: Arc<Engine>,
@@ -429,6 +433,7 @@ impl TsPlugins {
             packages: None,
             core,
             availability: watch::Sender::new(availability::Availability::new()),
+            capability_keys: None,
             hooks: Arc::default(),
             engine,
             registry,
@@ -789,16 +794,25 @@ pub fn plugin() -> PluginSpec {
                     as Arc<dyn ftai_ext::npm::NpmRegistry>,
             )?;
         }
-        // 远程可用性先照缓存：拉到结果之前，受管控的行按上次的结果（没有时按不可用）
+        // 远程可用性先照缓存：拉到结果之前，受管控的行与能力键按上次的结果（没有时按不可用），强制开关盖在上面
+        let capability_keys = ctx.get(CAPABILITY_KEYS);
         let gated: Vec<String> = shipped
             .iter()
             .filter(|plugin| plugin.gated && !plugin.always_on)
             .map(|plugin| plugin.name.clone())
+            .chain(capability_keys.iter().flat_map(|keys| keys.names()))
             .collect();
-        let initial = match &packages {
+        let mut initial = match &packages {
             Some(packages) => availability::initial(packages.dir(), &gated),
             None => availability::Availability::new(),
         };
+        if let Some(keys) = &capability_keys {
+            keys.overlay(&mut initial);
+            keys.publish(&initial);
+            // 插件宿主撤销（宿主退出）之后没人再拉远程结果：没强制的能力键回到不可用（fail-closed）
+            let resetting = keys.clone();
+            ctx.effect(move || resetting.reset());
+        }
         let (plugins, skipped) = match &packages {
             Some(packages) => {
                 let unavailable = initial
@@ -828,6 +842,7 @@ pub fn plugin() -> PluginSpec {
             packages: packages.clone(),
             core: ctx.get(PLUGINS),
             availability: watch::Sender::new(initial),
+            capability_keys,
             hooks: Arc::default(),
             engine: engine.clone(),
             registry: registry.clone(),

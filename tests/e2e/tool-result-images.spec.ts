@@ -46,7 +46,7 @@ test.beforeAll(async ({ browser }) => {
     configFile: false, root: process.cwd(), logLevel: "warn",
     plugins: [tailwindcss()],
     resolve: { alias: { "@": resolve("packages/client/app/src/client"), "@shared": resolve("packages/shared") } },
-    define: { "process.env.NODE_ENV": '"production"', __APP_VERSION__: '"e2e"', __FTAI_BROWSER_EXTENSION__: "false", __FTAI_BROWSER_CHANNEL__: '"dev"', __FTAI_BASE_URL__: '"https://ftai.chat"', __FTAI_SENTRY_DSN__: '""', __FTAI_UPDATE_FEED_URL__: '""' },
+    define: { "process.env.NODE_ENV": '"production"', __APP_VERSION__: '"e2e"', __FTAI_BROWSER_CHANNEL__: '"dev"', __FTAI_BASE_URL__: '"https://ftai.chat"', __FTAI_SENTRY_DSN__: '""', __FTAI_UPDATE_FEED_URL__: '""' },
     build: { outDir: buildDirectory, lib: { entry: resolve("tests/e2e/tool-result-images-harness.ts"), formats: ["es"], fileName: "harness", cssFileName: "harness" } },
   });
   server = createServer(async (request, response) => {

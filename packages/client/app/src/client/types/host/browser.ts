@@ -8,7 +8,7 @@ export type BrowserServeFrame = { "type": "ready" } | { "type": "call", callId: 
 
 /**
  * 模型能调的浏览器工具：取值就是 browser.json 声明的工具名（tests/typescript.rs 核对）。`browser_dialog` 只有 Chrome 支持，
- * 扩展构建开关打开时才声明。
+ * Chrome 扩展开放时（[`AVAILABILITY_KEY`]）才声明。
  */
 export type BrowserToolName = "browser_open" | "browser_navigate" | "browser_reload" | "browser_snapshot" | "browser_read" | "browser_screenshot" | "browser_click" | "browser_hover" | "browser_fill" | "browser_type" | "browser_select" | "browser_upload" | "browser_press" | "browser_scroll" | "browser_drag" | "browser_wait" | "browser_tabs" | "browser_close" | "browser_show" | "browser_keep" | "browser_dialog";
 

@@ -8,7 +8,6 @@ export default defineConfig({
   // 与 packages/client/app/vite.config.ts / scripts/build/build-electron.mjs 对齐，源码里可直接引用。
   define: {
     __APP_VERSION__: JSON.stringify(version),
-    __FTAI_BROWSER_EXTENSION__: JSON.stringify(process.env.FTAI_BROWSER_EXTENSION !== "0"),
     __FTAI_BROWSER_CHANNEL__: JSON.stringify(process.env.FTAI_BROWSER_CHANNEL === "production" ? "production" : "dev"),
     __FTAI_BASE_URL__: JSON.stringify(process.env.VITE_FTAI_BASE_URL || "https://ftai.chat"),
   },

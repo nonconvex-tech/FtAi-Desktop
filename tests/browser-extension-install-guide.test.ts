@@ -20,7 +20,7 @@ it('复制构建命令的反馈持续 1.5 秒，只影响当前行',async()=>{
 it('复制目录保留主进程提供的绝对路径',async()=>{
   const f=await fixture();await act(async()=>f.row('loadUnpacked').querySelector<HTMLButtonElement>('button')!.click());expect(f.services.content.report.copyMarkdown).toHaveBeenCalledWith('/repo/apps/browser-extension/dist/dev')
 })
-it('production 构建命令和目录的纯契约仍保留，正式主页面改由商店引导',()=>{
+it('production 构建命令和目录的纯契约仍保留，正式主页面改由下载引导',()=>{
   expect(extensionBuildCommand('production')).toBe('pnpm build:browser-extension:production');expect(installGuideDirectory({state:'disconnected',channel:'production'})).toBe('apps/browser-extension/dist/production')
 })
 it('打开扩展管理页交给原服务，等待时禁用并拒绝重复提交',async()=>{

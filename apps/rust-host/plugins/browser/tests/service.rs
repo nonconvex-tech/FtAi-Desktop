@@ -16,6 +16,7 @@ use ftai_agent::interactions::{InteractionItem, Outcome};
 use ftai_agent::registry::{Tool, ToolContent, ToolRegistry, ToolResult};
 use ftai_agent::remote::{ENGINE, EngineConfig};
 use ftai_agent::turn::{self, Mode, Prompt, Setup};
+use ftai_ext::availability::{AvailabilityService, CAPABILITY_AVAILABILITY};
 use ftai_ext::{
     AgentRef, CompletionsCompat, MaxTokensField, ModelApi, ModelRoute, ModelSpec, PreAssemble,
     PreAssemblePoint, RouteCredentials, SessionEventNotice, SessionEventPoint, ToolErrorInfo,
@@ -180,6 +181,8 @@ struct Harness {
     sites: PathBuf,
     /// 模拟网关收到的审查请求。
     reviews: Arc<Mutex<Vec<Value>>>,
+    /// Chrome 扩展开不开放（能力键的可用性），用例里可以翻转。
+    availability: Arc<Availability>,
 }
 
 struct Options {
@@ -196,6 +199,19 @@ impl Default for Options {
             chrome: true,
             guardian: false,
             side_chats: None,
+        }
+    }
+}
+
+/// 内存里的可用性：只有 `@ftai/browser-extension` 一个开关，其他键不可用。
+struct Availability(tokio::sync::watch::Sender<bool>);
+
+impl AvailabilityService for Availability {
+    fn subscribe(&self, key: &str) -> tokio::sync::watch::Receiver<bool> {
+        if key == "@ftai/browser-extension" {
+            self.0.subscribe()
+        } else {
+            tokio::sync::watch::channel(false).1
         }
     }
 }
@@ -220,13 +236,20 @@ async fn harness(options: Options) -> Harness {
     app.register(ftai_plugin_browser::plugin()).unwrap();
     app.register(ftai_plugin_guardian::plugin()).unwrap();
     app.register(ftai_plugin_sessions::plugin()).unwrap();
+    // Chrome 套还是内置套由能力键 `@ftai/browser-extension` 的可用性决定
+    let availability = Arc::new(Availability(tokio::sync::watch::Sender::new(
+        options.chrome,
+    )));
+    app.context()
+        .provide(
+            CAPABILITY_AVAILABILITY,
+            availability.clone() as Arc<dyn AvailabilityService>,
+        )
+        .unwrap();
     let mut composition = vec![
         ("agent", Value::Null),
         ("attachments", json!({ "home": home })),
-        (
-            "browser",
-            json!({ "sitePermissionsPath": sites, "chromeEnabled": options.chrome }),
-        ),
+        ("browser", json!({ "sitePermissionsPath": sites })),
     ];
     if options.guardian {
         composition.push(("guardian", json!({ "auditFile": home.join("audit.jsonl") })));
@@ -263,6 +286,7 @@ async fn harness(options: Options) -> Harness {
         client: Client::connect(remote),
         sites,
         reviews: Arc::default(),
+        availability,
     }
 }
 
@@ -444,6 +468,33 @@ async fn the_newest_stream_runs_calls_and_the_outcome_is_rendered_for_the_model(
     h.complete("call-1", ok()).await;
     let result = result.await.unwrap();
     assert!(!result.is_error);
+    assert_eq!(
+        result.text(),
+        json!({ "status": "ok", "url": "https://shop.example/" }).to_string()
+    );
+}
+
+/// Chrome 扩展开不开放在运行中翻转（如登录、换公司时可用性先置为不可用、拉到后再恢复）：两套里一样的工具注册在插件作用域上，
+/// 模型正在执行的调用不被打断，界面交回结果后照常交给模型；翻回来以后同一份注册还在。
+#[tokio::test]
+async fn a_call_in_flight_survives_the_availability_flipping() {
+    let h = harness(Options::default()).await;
+    h.session("s1", 1, Vec::new());
+    let ui = Ui::ready(&h.client).await;
+    let result = h.execute(
+        "s1",
+        "browser_click",
+        json!({ "tabId": "external:i1:7", "ref": "@e1" }),
+        "call-1",
+    );
+    ui.wait_for_calls(1).await;
+    h.availability.0.send_replace(false);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.availability.0.send_replace(true);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    h.complete("call-1", ok()).await;
+    let result = result.await.unwrap();
+    assert!(!result.is_error, "{}", result.text());
     assert_eq!(
         result.text(),
         json!({ "status": "ok", "url": "https://shop.example/" }).to_string()

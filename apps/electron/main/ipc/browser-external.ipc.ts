@@ -2,12 +2,15 @@ import type { ExternalBrowserServer } from "../browser/external/server";
 import { BrowserWindow } from "electron";
 import { browserExternalIpc } from "@shared/ipc/browser-external";
 import { IpcError, unwrapResult } from "@shared/ipc/result";
-import { ExternalBrowserError, parseTurnEndParams, type ExternalBrowserStatus } from "@shared/browser/external/protocol";
+import {
+  ExternalBrowserError, parseTurnEndParams, type ExternalBrowserConnectionStatus, type ExternalBrowserStatus,
+} from "@shared/browser/external/protocol";
+import type { InvokeContract } from "@shared/ipc/contract";
 import { ChromeAgentController } from "../browser/external/chrome-agent-controller";
 import type { NativeHostManager } from "../browser/external/host-install";
 import { detectChromeExtension } from "../browser/external/extension-status";
-import { openChromeExtensionsPage, openChromeWebStore } from "../browser/external/chrome-pages";
-import { emit, handle } from "./handle";
+import { openChromeExtensionsPage, openExtensionDownload } from "../browser/external/chrome-pages";
+import { emit, handle as handleOnce, unhandle } from "./handle";
 
 /**
  * 扩展的失败（ExternalBrowserError）是预期内的业务失败：
@@ -24,18 +27,39 @@ async function expected<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+export interface BrowserExternalIpcOptions {
+  /** 开发版定位到的扩展目录；定位不到仓库时缺省，界面退回相对路径。 */
+  extensionDirectory?: string;
+  /** 构建时注入的扩展下载目录；空串或缺省表示这个构建没有提供下载。 */
+  downloadUrl?: string;
+  /** 配套的扩展版本：下载 `ftai-browser-extension-<版本>.zip`，界面据此判断已连接的扩展是否落后。 */
+  extensionVersion?: string;
+}
+
+/**
+ * 注册外部 Chrome 的 IPC（`setEnabled` 除外，它归 ExternalBrowserFeature，一直在）。返回的收尾函数撤掉这里注册的全部通道
+ * 与订阅：管理端关掉 Chrome 扩展时整组撤下，渲染进程再调就没有处理器。
+ */
 export function registerBrowserExternalIpc(
   server: ExternalBrowserServer,
-  hostManager?: NativeHostManager,
-  options: { extensionDirectory?: string } = {},
+  hostManager?: Pick<NativeHostManager, "ensure">,
+  options: BrowserExternalIpcOptions = {},
 ): () => void {
+  const registered: InvokeContract<unknown, unknown>[] = [];
+  const handle: typeof handleOnce = (contract, handler) => {
+    handleOnce(contract, handler);
+    registered.push(contract);
+  };
   let extensionInstalled = false;
   let revision = 0;
   // 扩展目录启动时算一次，查询和推送都带上；定位不到仓库时不带这个字段，界面退回相对路径
   const directory = options.extensionDirectory ? { extensionDirectory: options.extensionDirectory } : {};
-  const withExtension = (status: ExternalBrowserStatus): ExternalBrowserStatus => {
+  // 下载信息是构建时定下的：两项查询和推送都必带，界面据此决定给下载按钮还是「这个版本没有提供扩展下载」
+  const downloadUrl = options.downloadUrl ?? "";
+  const pairedExtensionVersion = options.extensionVersion ?? "";
+  const withExtension = (status: ExternalBrowserConnectionStatus): ExternalBrowserStatus => {
     if (status.state === "connected") extensionInstalled = true;
-    return { ...status, extensionInstalled, ...directory };
+    return { ...status, extensionInstalled, ...directory, download: downloadUrl !== "", pairedExtensionVersion };
   };
   handle(browserExternalIpc.status, async () => {
     const current = server.getStatus();
@@ -51,8 +75,12 @@ export function registerBrowserExternalIpc(
     openChromeExtensionsPage(server.getStatus().channel ?? "dev", false)));
   handle(browserExternalIpc.openExtensionSettings, () => expected(() =>
     openChromeExtensionsPage(server.getStatus().channel ?? "dev", true)));
-  // 商店地址固定是正式档的，不看当前档位；handler 有意不接收参数，渲染进程传什么都不参与构造地址。
-  handle(browserExternalIpc.openWebStore, () => expected(() => openChromeWebStore()));
+  // 下载地址只由构建时的下载目录与配套版本拼出：handler 有意不接收参数，渲染进程传什么都不参与构造地址。
+  // 构建没有下载地址时界面本来不显示下载按钮，这里只是兜底：错误码是 openDownload 自己的，不是 Chrome 协议的错误码
+  handle(browserExternalIpc.openDownload, () => {
+    if (!downloadUrl) throw new IpcError("download_unavailable");
+    return expected(() => openExtensionDownload(downloadUrl, pairedExtensionVersion));
+  });
   // 只有以对话分组为边界的方法；没有列出用户全部标签页、切换标签页的通道。
   // 载荷仍来自渲染进程，server 的各方法按 unknown 复核形状。
   handle(browserExternalIpc.groupList, (params) => expected(() => server.groupList(params)));
@@ -101,5 +129,8 @@ export function registerBrowserExternalIpc(
     const next = withExtension(status);
     for (const window of BrowserWindow.getAllWindows()) emit(window.webContents, browserExternalIpc.statusChanged, next);
   });
-  return () => { unsubscribe(); stopCancelled(); agent?.dispose(); };
+  return () => {
+    for (const contract of registered) unhandle(contract);
+    unsubscribe(); stopCancelled(); agent?.dispose();
+  };
 }

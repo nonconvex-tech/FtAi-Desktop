@@ -20,9 +20,9 @@ pub struct Definitions {
 
 #[derive(Deserialize)]
 pub struct DefinitionSets {
-    /// 扩展构建开关关闭时的 20 个工具。
+    /// Chrome 扩展不开放时（能力键 `@ftai/browser-extension` 不可用）的 20 个工具。
     pub builtin: Vec<Value>,
-    /// 打开时的 21 个（多 browser_dialog，说明里带 Chrome 的用法）。
+    /// 开放时的 21 个（多 browser_dialog，说明里带 Chrome 的用法）。
     pub chrome: Vec<Value>,
 }
 

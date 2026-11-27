@@ -118,6 +118,9 @@ describe("turn.end 的 title：FtAi 发出的与扩展认的一致", () => {
   afterEach(async () => { await server.stop(); vi.unstubAllGlobals(); });
 
   it("endChromeTurn(对话, 标题) 走真实服务、IPC、服务端，线上的 turn.end 带 title；扩展拿这份参数把分组改成 ✅ FtAi - 标题", async () => {
+    // 收尾调用跟随最后一次 setEnabled 告诉主进程的值（关着时不发），这里先开着
+    handlers.set(browserExternalIpc.setEnabled.channel, async () => ({ ok: true, data: null }));
+    await browserExternalService.setEnabled({ enabled: true });
     const ext = extensionSide();
     const opened = await ext.call("tabs.open", { ...conv, url: "https://a.example/" });
     expect(numeric(opened.tabId)).toBeGreaterThan(0);

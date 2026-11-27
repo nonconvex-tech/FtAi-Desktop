@@ -26,9 +26,10 @@ export interface BrowserServices {
   execution: BrowserToolService
   guest: Pick<typeof browserGuestService, 'getGuestConfig' | 'setContextMenuLabels' | 'setDialogLabels' | 'onGuestEvent' | 'clearNavigationHistory'> & Partial<Pick<typeof browserGuestService, 'saveNavigationHistory' | 'hasNavigationHistory' | 'recordVisit' | 'annotateVisit' | 'openStream'>>
   agent: typeof browserAgentService
-  chrome: Pick<BrowserExternalService, 'status' | 'groupList' | 'openTab' | 'readTab' | 'closeTab' | 'act' | 'turnEnd' | 'onControlCancelled'> & Partial<Pick<BrowserExternalService, 'resumeControl'>>
+  chrome: Pick<BrowserExternalService, 'status' | 'groupList' | 'openTab' | 'readTab' | 'closeTab' | 'act' | 'turnEnd' | 'onControlCancelled'> & Partial<Pick<BrowserExternalService, 'resumeControl' | 'setEnabled'>>
   permission: BrowserToolBridge['requestPermission']
-  chromeEnabled: boolean
+  /** Chrome 扩展此刻开不开放（能力键的远程可用性）：应用组装时换成读可用性的 getter，每次工具调用读当前值。 */
+  readonly chromeEnabled: boolean
 }
 export interface BrowserTab {
   id: string

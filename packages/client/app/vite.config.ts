@@ -120,9 +120,6 @@ export default (env: ConfigEnv): UserConfig => {
     },
     define: {
       __APP_VERSION__: JSON.stringify(version),
-      // 开发模式（pnpm dev:electron 的持续构建）默认开、正式构建默认关，1/0 分别强制开/关；与主进程的两个构建入口一致
-      __FTAI_BROWSER_EXTENSION__: JSON.stringify(process.env.FTAI_BROWSER_EXTENSION === '1'
-        || (process.env.FTAI_BROWSER_EXTENSION !== '0' && env.mode === 'development')),
     },
     build: {
       // 依赖里的 "use client" 只对 RSC 有意义，CJS factory 产物不需要保留；Rolldown 逐条告警，每次构建多出两百行噪音

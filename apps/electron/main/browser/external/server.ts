@@ -9,7 +9,7 @@ import {
   parseGroupParams, parseOpenParams, parseTabParams, parseDebuggerSendParams, parseTurnEndParams, parseDebuggerResumeParams, parseDebuggerNotification,
   type ExternalDebuggerNotification,
   parseGroupListResult, parseNavigationResult, parseCloseResult, parseGroupCloseResult,
-  type ExternalBrowserInfo, type ExternalBrowserStatus, type ExternalNativeHostStatus, type RpcNotifications,
+  type ExternalBrowserInfo, type ExternalBrowserConnectionStatus, type ExternalNativeHostStatus, type RpcNotifications,
 } from "@shared/browser/external/protocol";
 import { ExternalBrowserRpc } from "@shared/browser/external/rpc";
 import { createAppMethods } from "./methods";
@@ -51,8 +51,8 @@ export class ExternalBrowserServer {
   private stopping = false;
   private current?: Connection;
   private readonly connections = new Set<Connection>();
-  private readonly listeners = new Set<(status: ExternalBrowserStatus) => void>();
-  private status: ExternalBrowserStatus;
+  private readonly listeners = new Set<(status: ExternalBrowserConnectionStatus) => void>();
+  private status: ExternalBrowserConnectionStatus;
 
   constructor(private readonly options: {
     socketPath: string; appVersion: string; requestTimeoutMs?: number; supported?: boolean;
@@ -69,7 +69,7 @@ export class ExternalBrowserServer {
    */
   private nativeHost?: ExternalNativeHostStatus;
 
-  private withMetadata<T extends ExternalBrowserStatus>(status: T): T {
+  private withMetadata<T extends ExternalBrowserConnectionStatus>(status: T): T {
     return { ...status, channel: this.channel, ...(this.nativeHost ? { nativeHost: this.nativeHost } : {}) } as T;
   }
 
@@ -211,18 +211,18 @@ export class ExternalBrowserServer {
     }
   }
 
-  getStatus(): ExternalBrowserStatus { return structuredClone(this.status); }
+  getStatus(): ExternalBrowserConnectionStatus { return structuredClone(this.status); }
   /** 更新宿主状态，沿用 statusChanged 推送给设置页，不另开通道。 */
   setNativeHost(status: ExternalNativeHostStatus): void {
     this.nativeHost = status;
     this.status = this.withMetadata(this.status);
     for (const listener of this.listeners) listener(this.getStatus());
   }
-  subscribe(listener: (status: ExternalBrowserStatus) => void): () => void {
+  subscribe(listener: (status: ExternalBrowserConnectionStatus) => void): () => void {
     this.listeners.add(listener);
     return () => { this.listeners.delete(listener); };
   }
-  private setStatus(status: ExternalBrowserStatus): void {
+  private setStatus(status: ExternalBrowserConnectionStatus): void {
     this.status = this.withMetadata(status);
     for (const listener of this.listeners) listener(this.getStatus());
   }

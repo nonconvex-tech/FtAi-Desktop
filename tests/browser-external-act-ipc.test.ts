@@ -127,6 +127,11 @@ describe("IPC 通道与渲染层服务", () => {
 });
 
 describe("endChromeTurn：一轮结束或停止时通知扩展卸调试器", () => {
+  // 收尾调用跟随最后一次 setEnabled 告诉主进程的值（关着时不发），这里先开着
+  beforeEach(async () => {
+    handlers.set(browserExternalIpc.setEnabled.channel, async () => ({ ok: true, data: null }));
+    await browserExternalService.setEnabled({ enabled: true });
+  });
   afterEach(() => { vi.restoreAllMocks(); });
 
   // endChromeTurn 同时带上对话标题

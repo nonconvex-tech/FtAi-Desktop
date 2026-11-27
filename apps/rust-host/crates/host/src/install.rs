@@ -44,8 +44,9 @@ struct InstallFile {
     version: Option<String>,
     ftai_base_url: Option<String>,
     account_base_url: Option<String>,
+    /// 浏览器扩展的强制开关：不写时跟随管理端开关，`true` 强制开、`false` 强制关。
     #[serde(default)]
-    browser_extension: bool,
+    browser_extension: Option<bool>,
     #[serde(default)]
     paths: InstallPaths,
 }
@@ -75,8 +76,9 @@ pub struct Install {
     /// FTAI 服务端与账号服务的地址：构建时的 VITE_FTAI_BASE_URL、VITE_ACCOUNT_BASE_URL。
     pub ftai_base_url: Option<String>,
     pub account_base_url: Option<String>,
-    /// 构建时打开了 Chrome 扩展（浏览器插件这时才声明 Chrome 的用法）。
-    pub browser_extension: bool,
+    /// Chrome 扩展的强制开关（能力键 `@ftai/browser-extension`）：None 时跟随管理端开关，`Some(true)` / `Some(false)` 固定开 / 关
+    /// （开发与走查用的 `FTAI_BROWSER_EXTENSION=1` / `=0`）。
+    pub browser_extension: Option<bool>,
     /// 应用主程序，以 Node 方式运行钥匙串小助手。
     pub app_executable: Option<PathBuf>,
     /// 钥匙串小助手脚本与它加载的 `@napi-rs/keyring` 原生模块。
@@ -347,6 +349,21 @@ mod tests {
         assert_eq!(
             install.skills_dir.unwrap(),
             Path::new("/app/Resources/binaries/skills")
+        );
+    }
+
+    /// 浏览器扩展的强制开关是三态：不写 = 跟随管理端开关（None），`true` / `false` 固定开 / 关。
+    /// 它在宿主里的效果（强制开 / 关）由 tests/feature_availability.rs 核对。
+    #[test]
+    fn the_browser_extension_switch_has_three_states() {
+        assert_eq!(resolve("{}", &[]).browser_extension, None);
+        assert_eq!(
+            resolve(r#"{ "browserExtension": true }"#, &[]).browser_extension,
+            Some(true)
+        );
+        assert_eq!(
+            resolve(r#"{ "browserExtension": false }"#, &[]).browser_extension,
+            Some(false)
         );
     }
 

@@ -1,6 +1,26 @@
 import { vi } from "vitest";
 import type { BrowserSettingsServices } from "@/stores/react/browser-settings";
+import type { FeatureAvailability, FeatureAvailabilityService } from "@/services/feature-availability.service";
 import { applicationFixture, channel } from "./react-application";
+
+type Snapshot = Readonly<Record<string, FeatureAvailability>>;
+
+/** 远程可用性的替身：订阅时先给当前快照（同 `tsPlugins.availability`），`emit` 推一份新的。 */
+export function featureAvailabilityChannel(initial?: Snapshot) {
+  const handlers = new Set<(features: Snapshot) => void>();
+  let current = initial;
+  const service: FeatureAvailabilityService = {
+    watch: vi.fn((handler: (features: Snapshot) => void) => {
+      handlers.add(handler);
+      if (current) handler(current);
+      return () => { handlers.delete(handler); };
+    }),
+  };
+  return {
+    service, handlers,
+    emit(features: Snapshot) { current = features; for (const handler of handlers) handler(features); },
+  };
+}
 export function browserSettingsFixture() {
   const f = applicationFixture(),
     downloads = channel<[unknown]>("downloads", []),
@@ -29,8 +49,12 @@ export function browserSettingsFixture() {
     openExtensionsPage: vi.fn(async () => ({ ok: true, data: null })),
     openExtensionSettings: vi.fn(async () => ({ ok: true, data: null })),
     openWebStore: vi.fn(async () => ({ ok: true, data: null })),
+    openDownload: vi.fn(async () => ({ ok: true, data: { ok: true } })),
+    setEnabled: vi.fn(async () => ({ ok: true, data: null })),
     subscribe: vi.fn(async (handler) => status.subscribe(handler)),
   };
+  // Chrome 部分跟随能力键 `@ftai/browser-extension` 的远程可用性。默认可用，要看「关着」的用例经 `availability.emit` 改成不可用。
+  const availability = featureAvailabilityChannel({ "@ftai/browser-extension": { available: true, internalOnly: false } });
   const services = {
     persistence: f.services.foundation.persistence,
     guest,
@@ -59,11 +83,11 @@ export function browserSettingsFixture() {
       onChanged: vi.fn(() => vi.fn()),
     },
     openExternal: vi.fn(async () => {}),
-    chromeEnabled: true,
   } as unknown as BrowserSettingsServices;
   return {
     ...f,
-    services: { ...f.services, browserSettings: services },
+    services: { ...f.services, browserSettings: services, featureAvailability: availability.service },
+    availability,
     settings: services,
     guest,
     chrome,

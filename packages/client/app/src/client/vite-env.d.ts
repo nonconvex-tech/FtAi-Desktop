@@ -7,7 +7,6 @@ interface ImportMetaEnv {
 
 /** 由 packages/client/app/vite.config.ts 的 define 注入，与主进程共用同一 release。 */
 declare const __APP_VERSION__: string;
-declare const __FTAI_BROWSER_EXTENSION__: boolean;
 
 interface ImportMeta {
   readonly env: ImportMetaEnv;

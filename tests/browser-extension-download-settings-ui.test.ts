@@ -1,0 +1,122 @@
+import { describe, expect, it } from "vitest";
+import type { ExternalBrowserStatus } from "@shared/browser/external/protocol";
+import { getExternalBrowserSettingsUi } from "@/lib/browser/external/settings-ui";
+
+/**
+ * 设置页 Chrome 部分的显示规则：
+ * - `downloadGuide`：正式档、本机组件就绪、扩展没装、构建有下载地址 → 四行下载引导；
+ * - `downloadUnavailable`：同上但构建没有下载地址 → 只显示「这个版本没有提供扩展下载」；
+ * - `updateRequired`：正式档、协议不符且要更新的是扩展 → 「需要更新」+「下载新版扩展」；
+ * - `updateAvailable`：正式档、已连接、协议没变、扩展版本低于配套版本 → 详情页「有新版扩展」；开发档一律不出；
+ * - 开发档照旧是构建 + 加载 `dist/dev` 的四步（`installGuide`），不显示下载。
+ */
+type Common = Partial<Pick<ExternalBrowserStatus, "channel" | "nativeHost" | "extensionInstalled" | "download" | "pairedExtensionVersion">>;
+const base: Common = { channel: "production", nativeHost: { state: "ready" }, extensionInstalled: false, download: true, pairedExtensionVersion: "1.2.3" };
+const disconnected = (patch: Common = {}) => ({ state: "disconnected", ...base, ...patch }) as ExternalBrowserStatus;
+const connected = (extensionVersion: string, patch: Common = {}) => ({
+  state: "connected", ...base, extensionInstalled: true, ...patch,
+  browser: { name: "Chrome", version: "159", extensionVersion, instanceId: "i" },
+}) as ExternalBrowserStatus;
+const mismatch = (upgrade: "app" | "extension", patch: Common = {}) => ({
+  state: "version_mismatch", upgrade, appProtocolVersion: upgrade === "extension" ? 8 : 7, extensionProtocolVersion: upgrade === "extension" ? 7 : 8,
+  ...base, extensionInstalled: true, ...patch,
+}) as ExternalBrowserStatus;
+const ui = (status: ExternalBrowserStatus) => getExternalBrowserSettingsUi(status, null);
+
+describe("下载引导与「没有提供下载」", () => {
+  it("正式档、就绪、没装、有下载地址 → 下载引导；不出开发档引导与「没有提供下载」", () => {
+    expect(ui(disconnected())).toMatchObject({ downloadGuide: true, downloadUnavailable: false, installGuide: false });
+  });
+
+  it("构建没有下载地址 → 只出「没有提供下载」", () => {
+    for (const download of [false, undefined]) {
+      expect(ui(disconnected({ download })), `download=${download}`).toMatchObject({ downloadGuide: false, downloadUnavailable: true, installGuide: false });
+    }
+  });
+
+  it("开发档是构建 + 加载四步，有下载地址也不出下载引导", () => {
+    for (const channel of ["dev", undefined] as const) {
+      expect(ui(disconnected({ channel })), `channel=${channel}`).toMatchObject({ installGuide: true, downloadGuide: false, downloadUnavailable: false });
+    }
+  });
+
+  it.each([
+    ["扩展已装（已停用或没连上）", disconnected({ extensionInstalled: true })],
+    ["已连接", connected("1.2.3")],
+    ["本机组件正在准备", disconnected({ nativeHost: { state: "installing" } })],
+    ["本机组件状态还没到", disconnected({ nativeHost: undefined })],
+    ["本机组件安装失败", disconnected({ nativeHost: { state: "failed", code: "host_install_failed" } })],
+    ["不支持的平台", { state: "unsupported", channel: "production", download: true } as ExternalBrowserStatus],
+  ])("%s：两种引导都不出", (_label, status) => {
+    expect(ui(status)).toMatchObject({ downloadGuide: false, downloadUnavailable: false, installGuide: false });
+  });
+});
+
+describe("需要更新（协议不符）", () => {
+  it("正式档、要更新的是扩展 → updateRequired", () => {
+    expect(ui(mismatch("extension"))).toMatchObject({ updateRequired: true, updateAvailable: false });
+  });
+
+  it("要升级的是 FtAi（扩展更新）→ 不出，照旧「请升级 FtAi」", () => {
+    expect(ui(mismatch("app")).updateRequired).toBe(false);
+  });
+
+  it("开发档 → 不出，照旧「重新构建并重新加载」", () => {
+    expect(ui(mismatch("extension", { channel: "dev" })).updateRequired).toBe(false);
+  });
+
+  it("构建没有下载地址时照常出「需要更新」（下载按钮的位置由页面换成「没有提供下载」）", () => {
+    for (const download of [false, undefined]) {
+      expect(ui(mismatch("extension", { download })).updateRequired, `download=${download}`).toBe(true);
+    }
+  });
+
+  it("协议相符（已连接、没连上）都不出", () => {
+    expect(ui(connected("1.0.0")).updateRequired).toBe(false);
+    expect(ui(disconnected({ extensionInstalled: true })).updateRequired).toBe(false);
+  });
+});
+
+describe("有新版扩展（协议没变、版本落后）", () => {
+  it.each([
+    ["1.2.2", "1.2.3", true],
+    ["1.2.3", "1.2.3", false],
+    ["1.2.4", "1.2.3", false],
+    ["2.0.0", "1.2.3", false],
+    // 按数字逐段比，不按字符串比
+    ["1.9.0", "1.10.0", true],
+    ["1.10.0", "1.9.0", false],
+    // Chrome 扩展版本是 1～4 段整数，缺的段按 0
+    ["1.2", "1.2.0", false],
+    ["1.2", "1.2.1", true],
+    ["1.2.3", "1.2.3.1", true],
+  ])("已连接 %s、配套 %s → %s", (current, paired, expected) => {
+    expect(ui(connected(current, { pairedExtensionVersion: paired })).updateAvailable).toBe(expected);
+  });
+
+  it.each([
+    ["扩展版本读不懂", "1.2.x", "1.2.3"],
+    ["扩展版本为空", "", "1.2.3"],
+    ["配套版本读不懂", "1.2.3", "next"],
+  ])("%s → 不出（不误报）", (_label, current, paired) => {
+    expect(ui(connected(current, { pairedExtensionVersion: paired })).updateAvailable).toBe(false);
+  });
+
+  it("构建没有下载地址 → 版本落后也不出", () => {
+    for (const download of [false, undefined]) {
+      expect(ui(connected("1.0.0", { download })).updateAvailable, `download=${download}`).toBe(false);
+    }
+  });
+
+  it("没有配套版本 → 不出", () => {
+    expect(ui(connected("1.0.0", { pairedExtensionVersion: undefined })).updateAvailable).toBe(false);
+  });
+
+  it("开发档一律不出", () => {
+    expect(ui(connected("1.0.0", { channel: "dev", pairedExtensionVersion: "9.9.9" })).updateAvailable).toBe(false);
+  });
+
+  it("没连上（不知道扩展版本）→ 不出", () => {
+    expect(ui(disconnected({ extensionInstalled: true })).updateAvailable).toBe(false);
+  });
+});

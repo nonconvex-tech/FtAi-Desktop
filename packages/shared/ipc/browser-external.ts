@@ -17,8 +17,10 @@ import type {
  * 外部 Chrome 扩展：连接状态、连接程序（宿主）就绪，以及以对话分组为边界的标签页操作。
  *
  * 只有以对话分组为边界的方法，没有列出用户全部标签页、切换标签页的通道。
- * 失败一律以 ExternalBrowserErrorCode 回给渲染进程（参数随 params 带回），由界面与工具翻译。
- * 仅在构建开关打开时注册；确保宿主就绪只在主进程拿到安装器（macOS）时注册。
+ * 失败一律以 ExternalBrowserErrorCode 回给渲染进程（参数随 params 带回），由界面与工具翻译；`openDownload` 的
+ * `download_unavailable` 例外，它不是 Chrome 协议的错误。
+ * 跟随管理端开关（能力键 `@ftai/browser-extension`）：`setEnabled` 一直注册，其余通道只在开着时注册、关上时撤销；
+ * 确保宿主就绪只在主进程拿到安装器（macOS）时注册。
  * 宿主默认安装，没有安装、卸载通道。
  */
 export const browserExternalIpc = {
@@ -53,10 +55,15 @@ export const browserExternalIpc = {
   /** 直接打开本档位扩展的详情页（chrome://extensions/?id=…）。 */
   openExtensionSettings: defineInvoke<void, { ok: true }>("browser_external_open_extension_settings"),
   /**
-   * 用 Chrome 打开正式档扩展的商店页。地址由主进程按 channels.json 的正式档 ID 拼出，
-   * 渲染进程**不带任何参数**（传不了网址），避免商店地址有第二个来源。
+   * 管理端开关（能力键 `@ftai/browser-extension`）：渲染进程拿到可用性的第一份快照后、以及每次变化时告诉主进程，
+   * 主进程据此起停 socket 服务、本机组件准备与其余外部浏览器 IPC。这一条一直注册。
    */
-  openWebStore: defineInvoke<void, { ok: true }>("browser_external_open_web_store"),
+  setEnabled: defineInvoke<{ enabled: boolean }, null>("browser_external_set_enabled"),
+  /**
+   * 用 Chrome 打开配套版本的扩展 zip：地址由主进程用构建时注入的下载目录与配套版本拼出，渲染进程**不带任何参数**。
+   * 构建没有下载地址时报 `download_unavailable`。
+   */
+  openDownload: defineInvoke<void, { ok: true }>("browser_external_open_download"),
   /** 推给所有窗口；带上扩展是否已装、扩展目录与宿主状态，界面无需再查一次。 */
   statusChanged: defineEvent<ExternalBrowserStatus>("browser_external_status_changed"),
   /**
