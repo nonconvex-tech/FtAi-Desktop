@@ -76,7 +76,7 @@ export function registerBrowserGuestIpc(
   });
   // 画中画取流的画面源 id：只认 resolveManagedGuest 认可的 Guest，只收主窗口主框架的请求，校验不过返回空字符串。
   // 画面源 id 能让持有者拿到网页画面，所以 Guest 页面与子框架不能借这条通道取别的标签的画面。
-  // 取流是旁路能力：校验不过、Guest 刚好销毁都回空字符串，不报失败，渲染进程据此显示「画面不可用」。
+  // 取流是旁路能力：校验不过、Guest 刚好销毁都回空字符串，不报失败，渲染进程据此把画中画卡片算作没画面。
   handle(browserGuestIpc.mediaSourceId, (payload, event) => {
     // 每种拒绝都记一条警告（不打出画面源 id），否则渲染进程只看到空字符串，查不出卡在哪一步。
     if (event.sender.getType() !== "window" || event.senderFrame !== event.sender.mainFrame) {

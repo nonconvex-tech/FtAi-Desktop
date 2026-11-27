@@ -18,6 +18,17 @@ function fakeStream() {
   return { track, stream: { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream }
 }
 
+/**
+ * 让容器里的视频出第一帧：readyState 置为 2（HAVE_CURRENT_DATA）并派发 loadeddata。
+ * 第一帧画出来才算有画面，画面源这时才把视频交给画中画（`mount` 的 `onPicture`）。
+ */
+function paint(pip: HTMLElement) {
+  const video = pip.querySelector('video')
+  if (!video) throw new Error('容器里还没有视频')
+  Object.defineProperty(video, 'readyState', { configurable: true, get: () => 2 })
+  video.dispatchEvent(new Event('loadeddata'))
+}
+
 async function setup(options: Parameters<typeof browserRuntimeFixture>[1] = {}) {
   const f = await browserRuntimeFixture(cleanup, options)
   const streams: ReturnType<typeof fakeStream>[] = []
@@ -31,6 +42,18 @@ async function setup(options: Parameters<typeof browserRuntimeFixture>[1] = {}) 
     cleanup.push(stop)
     return { listener, stop, cards: (): readonly AgentViewCard[] => listener.mock.calls.at(-1)?.[0] ?? [], card: (id: string) => (listener.mock.calls.at(-1)?.[0] ?? []).find(card => card.id === id) }
   }
+  /** 画面源经 `onPicture` 交给画中画的画面，按容器记最近一次交的；没交过、交了 null 都是没画面。 */
+  const pictures = new Map<HTMLElement, HTMLVideoElement | HTMLCanvasElement | null>()
+  /** 像画中画核心一样挂一路：给容器（不给就新建一个）和记画面的 `onPicture`，返回停止函数。 */
+  function mount(card: AgentViewCard, container: HTMLElement = document.createElement('div')) {
+    return card.mount(container, picture => { pictures.set(container, picture) })
+  }
+  /** 这个容器此刻有没有画面（画面源最近一次交的不是 null）。交出的画面必须还挂在容器里：撤掉视频之前要先交 null。 */
+  function showing(container: HTMLElement) {
+    const picture = pictures.get(container) ?? null
+    if (picture) expect(picture.parentElement, '交出的画面挂在这个容器里').toBe(container)
+    return picture !== null
+  }
   const guestBox = (frame: Element) => frame.parentElement as HTMLElement
   /** webview 此刻落点的宽高（CSS 像素），也就是 Guest 视口。 */
   const size = (frame: Element) => ({ width: parseFloat(guestBox(frame).style.width), height: parseFloat(guestBox(frame).style.height) })
@@ -41,7 +64,7 @@ async function setup(options: Parameters<typeof browserRuntimeFixture>[1] = {}) 
     opened.frame.dispatchEvent(Object.assign(new Event('did-navigate'), { url: 'https://proof.test/' }))
     return opened
   }
-  return { ...f, openStream, streams, state, watch, guestBox, size, inViewport, openPage }
+  return { ...f, openStream, streams, state, watch, mount, showing, guestBox, size, inViewport, openPage }
 }
 
 describe('场景：侧栏收着，agent 在本对话里开始操控内置浏览器', () => {
@@ -108,7 +131,7 @@ describe('卡片：每个被 agent 在本轮操作过的标签一张', () => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.open()
     frame.dispatchEvent(Object.assign(new Event('did-navigate'), { url: 'https://proof.test/page?x=1' }))
     frame.dispatchEvent(Object.assign(new Event('page-favicon-updated'), { favicons: ['https://proof.test/favicon.ico'] }))
-    expect(view.card(target.tabId)).toMatchObject({ id: target.tabId, label: 'proof.test', icon: 'https://proof.test/favicon.ico', done: false, cursor: null, unavailable: false })
+    expect(view.card(target.tabId)).toMatchObject({ id: target.tabId, label: 'proof.test', icon: 'https://proof.test/favicon.ico', done: false, cursor: null })
     frame.dispatchEvent(Object.assign(new Event('did-navigate'), { url: 'https://www.other.test/' }))
     expect(view.card(target.tabId)).toMatchObject({ id: target.tabId, label: 'www.other.test' })
   })
@@ -249,6 +272,24 @@ describe('场景：侧栏正展开、显示着被控标签（按标签判断被�
     f.select('b')
     expect(f.runtime.viewSource.shownTabs().has(target.tabId)).toBe(false)
   })
+  // 有标签显示着的对话，它的全部标签都该压掉；别的对话不算。
+  it('该压掉的是显示着标签的那个对话的全部标签；网页在后台新开标签、不切过去时也压掉它，并发出通知', async () => {
+    const f = await setup(), changed = vi.fn(), { target } = await f.open('a'), other = await f.open('b')
+    cleanup.push(f.runtime.viewSource.onShownChange(changed))
+    expect(f.runtime.viewSource.suppressedTabs().size).toBe(0)
+    f.runtime.select(target.tabId)
+    expect([...f.runtime.viewSource.suppressedTabs()]).toEqual([target.tabId])
+    changed.mockClear()
+    f.event({ type: 'open-url', guestWebContentsId: target.webContentsId, url: 'https://background.test/', activate: false })
+    const background = [...f.state().tabs.values()].at(-1)!
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+    expect(background.url).toBe('https://background.test/')
+    expect(f.state().active.get('a')).toBe(target.tabId)
+    expect([...f.runtime.viewSource.shownTabs()]).toEqual([target.tabId])
+    expect([...f.runtime.viewSource.suppressedTabs()].sort()).toEqual([target.tabId, background.id].sort())
+    expect(f.runtime.viewSource.suppressedTabs().has(other.target.tabId)).toBe(false)
+    expect(changed).toHaveBeenCalled()
+  })
   it('取消通知订阅后不再收到', async () => {
     const f = await setup(), changed = vi.fn(), { target } = await f.open()
     f.runtime.viewSource.onShownChange(changed)()
@@ -276,27 +317,30 @@ describe('场景：会话被接替（换成新的会话 id）', () => {
 })
 
 describe('场景：取流中网页进程崩溃，标签自动重建（generation 加 1）', () => {
-  it('重建期间卡片 unavailable 为 true；按新的句柄重新取流，拿到新画面后回到 false；旧流释放，新流挂进同一个容器，新 webview 也留在视口内', async () => {
+  it('重建期间这一路交 null（没画面）；按新的句柄重新取流，新画面出了第一帧再交出；旧流释放，新流挂进同一个容器，新 webview 也留在视口内', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), pip = document.createElement('div')
-    const stop = view.card(target.tabId)!.mount(pip)
+    const stop = f.mount(view.card(target.tabId)!, pip)
     await flush()
     expect(f.openStream).toHaveBeenLastCalledWith(target.webContentsId)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     frame.dispatchEvent(new Event('render-process-gone'))
-    // 重建期间：卡片显示「画面不可用」。
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    // 重建期间：卡片算没画面。
+    expect(f.showing(pip)).toBe(false)
     await new Promise(resolve => setTimeout(resolve, 200))
     const next = f.layer.querySelector('webview')!
     expect(next).not.toBe(frame)
     expect(f.state().tabs.get(target.tabId)?.generation).toBe(1)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
     const id = f.ready(next)
     next.dispatchEvent(new Event('did-finish-load'))
     await flush()
     expect(id).not.toBe(target.webContentsId)
     expect(f.openStream).toHaveBeenLastCalledWith(id)
-    // 按新句柄拿到新画面后恢复。
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    // 按新句柄拿到新画面、出了第一帧后恢复。
+    expect(f.showing(pip), '新画面还没出第一帧').toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     expect(f.streams[0]!.track.stop).toHaveBeenCalled()
     const video = pip.querySelector('video') as (HTMLVideoElement & { srcObject?: unknown }) | null
     expect(video?.srcObject).toBe(f.streams.at(-1)!.stream)
@@ -311,7 +355,7 @@ describe('场景：取流中网页进程崩溃，标签自动重建（generation
 describe('取流：mount 让被控标签按截图的 armed 办法留在视口内，把视频挂进画中画的容器', () => {
   it('取流期间留在视口内、透明度 0、不接鼠标；视频挂进容器；停止后退回移出视口并释放流', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), pip = document.createElement('div')
-    const stop = view.card(target.tabId)!.mount(pip)
+    const stop = f.mount(view.card(target.tabId)!, pip)
     await flush()
     expect(f.inViewport(frame)).toBe(true)
     expect(f.guestBox(frame).style.opacity).toBe('0')
@@ -319,7 +363,8 @@ describe('取流：mount 让被控标签按截图的 armed 办法留在视口内
     expect(f.openStream).toHaveBeenCalledWith(target.webContentsId)
     const video = pip.querySelector('video') as (HTMLVideoElement & { srcObject?: unknown }) | null
     expect(video?.srcObject).toBe(f.streams[0]!.stream)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     const { width, height } = f.size(frame)
     expect(view.card(target.tabId)?.aspect).toBeCloseTo(width / height, 5)
     stop()
@@ -328,9 +373,19 @@ describe('取流：mount 让被控标签按截图的 armed 办法留在视口内
     expect(pip.querySelector('video')).toBeNull()
     expect(f.streams[0]!.track.stop).toHaveBeenCalled()
   })
+  it('本轮结束后再挂上（完成效果期间切回这个对话）：照样取流，出了第一帧就交出画面，画中画据此换下留着的那一帧', async () => {
+    const f = await setup(), view = f.watch('a'), { target } = await f.openPage(), pip = document.createElement('div')
+    f.executor.finishTurn('a', 'a:1')
+    expect(view.card(target.tabId)?.done, '前提：本轮已结束').toBe(true)
+    f.mount(view.card(target.tabId)!, pip); await flush()
+    expect(f.openStream).toHaveBeenCalledTimes(1)
+    expect(f.showing(pip), '第一帧之前不交').toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
+  })
   it('取流与截图的 armed 同时存在：先停取流不撤截图的落点', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame, backends } = await f.openPage(), capture = deferred<void>()
-    const stop = view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    const stop = f.mount(view.card(target.tabId)!); await flush()
     const running = backends.builtin.withTabArmedForCapture(target.tabId, () => capture.promise)
     stop()
     expect(f.inViewport(frame)).toBe(true); expect(f.guestBox(frame).style.opacity).toBe('0')
@@ -340,7 +395,7 @@ describe('取流：mount 让被控标签按截图的 armed 办法留在视口内
   it('取流与截图的 armed 同时存在：截图先结束不撤取流的落点', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame, backends } = await f.openPage(), capture = deferred<void>()
     const running = backends.builtin.withTabArmedForCapture(target.tabId, () => capture.promise)
-    const stop = view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    const stop = f.mount(view.card(target.tabId)!); await flush()
     capture.resolve(); await running
     expect(f.inViewport(frame)).toBe(true); expect(f.guestBox(frame).style.opacity).toBe('0')
     stop()
@@ -348,7 +403,7 @@ describe('取流：mount 让被控标签按截图的 armed 办法留在视口内
   })
   it('重复 mount 各自独立：停掉一路不撤另一路的落点；重复停止不报错、不改落点', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage()
-    const card = view.card(target.tabId)!, first = card.mount(document.createElement('div')), second = card.mount(document.createElement('div'))
+    const card = view.card(target.tabId)!, first = f.mount(card), second = f.mount(card)
     await flush()
     first()
     expect(f.inViewport(frame)).toBe(true)
@@ -363,7 +418,7 @@ describe('取流：mount 让被控标签按截图的 armed 办法留在视口内
   it('停止后才拿到的流立即释放，不挂进容器', async () => {
     const f = await setup(), view = f.watch('a'), { target } = await f.openPage(), pending = deferred<MediaStream | null>(), late = fakeStream(), pip = document.createElement('div')
     f.openStream.mockReturnValueOnce(pending.promise)
-    const stop = view.card(target.tabId)!.mount(pip)
+    const stop = f.mount(view.card(target.tabId)!, pip)
     await vi.waitFor(() => expect(f.openStream).toHaveBeenCalled())
     stop()
     pending.resolve(late.stream); await flush()
@@ -372,57 +427,59 @@ describe('取流：mount 让被控标签按截图的 armed 办法留在视口内
   })
 })
 
-describe('补充：取流失败时卡片显示「画面不可用」，不报错，不影响模型这一轮', () => {
-  it('拿不到流（画面源 id 为空等），立刻重取也拿不到：unavailable 为 true，mount 不抛错', async () => {
+describe('补充：取流失败时卡片算没画面，不报错，不影响模型这一轮', () => {
+  it('拿不到流（画面源 id 为空等），立刻重取也拿不到：没有画面，mount 不抛错', async () => {
     const f = await setup(), view = f.watch('a'), { target } = await f.openPage(), pip = document.createElement('div')
-    // 取流失败先立刻重取一次，再失败才显示「画面不可用」，所以要连着两次都拿不到。
+    // 取流失败先立刻重取一次，再失败才卡片算没画面，所以要连着两次都拿不到。
     f.openStream.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
-    expect(() => view.card(target.tabId)!.mount(pip)).not.toThrow()
+    expect(() => f.mount(view.card(target.tabId)!, pip)).not.toThrow()
     await flush()
     expect(f.openStream).toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
     expect(pip.querySelector('video')).toBeNull()
   })
-  it('取流服务拒绝，立刻重取也被拒：同样 unavailable 为 true，不留未处理的拒绝', async () => {
-    const f = await setup(), view = f.watch('a'), { target } = await f.openPage(), rejected = vi.fn()
+  it('取流服务拒绝，立刻重取也被拒：同样没有画面，不留未处理的拒绝', async () => {
+    const f = await setup(), view = f.watch('a'), { target } = await f.openPage(), rejected = vi.fn(), pip = document.createElement('div')
     process.on('unhandledRejection', rejected); cleanup.push(() => { process.off('unhandledRejection', rejected) })
     f.openStream.mockRejectedValueOnce(new Error('getUserMedia failed')).mockRejectedValueOnce(new Error('getUserMedia failed'))
-    view.card(target.tabId)!.mount(document.createElement('div'))
+    f.mount(view.card(target.tabId)!, pip)
     await flush(); await new Promise(resolve => setTimeout(resolve, 0))
     expect(f.openStream).toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
     expect(rejected).not.toHaveBeenCalled()
   })
-  it('没有取流服务时 unavailable 为 true', async () => {
-    const f = await setup(), view = f.watch('a'), { target } = await f.openPage()
+  it('没有取流服务时没有画面', async () => {
+    const f = await setup(), view = f.watch('a'), { target } = await f.openPage(), pip = document.createElement('div')
     delete (f.services.guest as { openStream?: unknown }).openStream
-    view.card(target.tabId)!.mount(document.createElement('div')); await flush()
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    f.mount(view.card(target.tabId)!, pip); await flush()
+    expect(f.showing(pip)).toBe(false)
   })
   it('取流失败不影响这一轮的工具调用：之后的操作照常执行', async () => {
     const f = await setup(), view = f.watch('a'), { target, backends } = await f.openPage()
     f.openStream.mockResolvedValueOnce(null)
-    view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    f.mount(view.card(target.tabId)!); await flush()
     expect(await backends.builtin.resolveTab(target.tabId)).toMatchObject({ status: 'ok' })
     await backends.builtin.invoke({} as never, { tabId: target.tabId, webContentsId: target.webContentsId })
     expect(f.services.execution.invoke).toHaveBeenCalled()
   })
-  it('恢复取流后 unavailable 置回 false', async () => {
-    const f = await setup(), view = f.watch('a'), { target } = await f.openPage()
+  it('重新挂上、出了第一帧后交出画面', async () => {
+    const f = await setup(), view = f.watch('a'), { target } = await f.openPage(), failed = document.createElement('div')
     f.openStream.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
-    const stop = view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    const stop = f.mount(view.card(target.tabId)!, failed); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(failed)).toBe(false)
     stop()
-    view.card(target.tabId)!.mount(document.createElement('div')); await flush()
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    const pip = document.createElement('div')
+    f.mount(view.card(target.tabId)!, pip); await flush()
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
   })
 })
 
 describe('边界：标签在取流中被关闭', () => {
   it('卡片消失，流释放，视频撤下；之后调用停止函数不报错', async () => {
     const f = await setup(), view = f.watch('a'), { target, backends } = await f.openPage(), pip = document.createElement('div')
-    const stop = view.card(target.tabId)!.mount(pip); await flush()
+    const stop = f.mount(view.card(target.tabId)!, pip); await flush()
     expect(pip.querySelector('video')).not.toBeNull()
     expect(backends.builtin.closeTab(target.tabId)).toBe('closed')
     expect(view.cards()).toEqual([])
@@ -432,7 +489,7 @@ describe('边界：标签在取流中被关闭', () => {
   })
   it('应用销毁时释放所有流', async () => {
     const f = await setup(), view = f.watch('a'), { target } = await f.openPage()
-    view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    f.mount(view.card(target.tabId)!); await flush()
     f.runtime.dispose()
     expect(f.streams[0]!.track.stop).toHaveBeenCalled()
   })
@@ -440,47 +497,51 @@ describe('边界：标签在取流中被关闭', () => {
 
 describe('取流失败后，网页加载完成时重试一次', () => {
   // 这组的次数：每一轮（画中画第一次出现、每次页面加载完成）失败了都先立刻重取一次，
-  // 重取再失败才显示「画面不可用」、等下一次加载。所以「一轮失败」要连着两次都拿不到。
+  // 重取再失败才卡片算没画面、等下一次加载。所以「一轮失败」要连着两次都拿不到。
   const loaded = (frame: Element) => frame.dispatchEvent(new Event('did-finish-load'))
-  it('失败后网页加载完成：按当前句柄重试一次，拿到画面后 unavailable 回到 false，视频挂进容器', async () => {
+  it('失败后网页加载完成：按当前句柄重试一次，拿到画面、出了第一帧后交出，视频挂进容器', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), pip = document.createElement('div')
     f.openStream.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
-    view.card(target.tabId)!.mount(pip); await flush()
+    f.mount(view.card(target.tabId)!, pip); await flush()
     expect(f.openStream, '第一轮：取一次加立刻重取一次').toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
     loaded(frame); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(3)
     expect(f.openStream).toHaveBeenLastCalledWith(target.webContentsId)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     expect((pip.querySelector('video') as (HTMLVideoElement & { srcObject?: unknown }) | null)?.srcObject).toBe(f.streams.at(-1)!.stream)
   })
   it('每一轮最多立刻重取一次：加载完成后取一次、立刻重取一次都失败就停下，等下一次加载完成再试', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage()
     f.openStream.mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(null).mockResolvedValueOnce(null)
-    view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    const pip = document.createElement('div')
+    f.mount(view.card(target.tabId)!, pip); await flush()
     expect(f.openStream, '第一轮 2 次').toHaveBeenCalledTimes(2)
     loaded(frame); await flush(); await new Promise(resolve => setTimeout(resolve, 50)); await flush()
     expect(f.openStream, '加载完成后这一轮又是 2 次，之后停下').toHaveBeenCalledTimes(4)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
     loaded(frame); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(5)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
   })
   it('取流正常时加载完成不重新取流（只有失败后才重试）', async () => {
-    const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage()
-    view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), pip = document.createElement('div')
+    f.mount(view.card(target.tabId)!, pip); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(1)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     loaded(frame); await flush(); loaded(frame); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(1)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    expect(f.showing(pip)).toBe(true)
   })
   it('停止取流之后不再重试', async () => {
-    const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage()
+    const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), pip = document.createElement('div')
     f.openStream.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
-    const stop = view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    const stop = f.mount(view.card(target.tabId)!, pip); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
     stop()
     loaded(frame); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(2)
@@ -493,52 +554,59 @@ describe('取流中途流结束了', () => {
     const track = Object.assign(new EventTarget(), { kind: 'video', stop: vi.fn() })
     return { track, stream: { getTracks: () => [track], getVideoTracks: () => [track] } as unknown as MediaStream }
   }
-  // 画面中途断了也算一种失败，先立刻重取一次（用这一轮的额度），再失败才显示「画面不可用」。
-  it('流中途结束：立刻重取一次，成功就恢复画面（旧流释放，容器里只有新的一路）', async () => {
+  // 画面中途断了也算一种失败，先立刻重取一次（用这一轮的额度），再失败才卡片算没画面。
+  it('流中途结束：立刻重取一次，重取的这一路出了第一帧就恢复画面（旧流释放，容器里只有新的一路）', async () => {
     const f = await setup(), view = f.watch('a'), { target } = await f.openPage(), pip = document.createElement('div'), first = endingStream()
     f.openStream.mockResolvedValueOnce(first.stream)
-    view.card(target.tabId)!.mount(pip); await flush()
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    f.mount(view.card(target.tabId)!, pip); await flush()
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     first.track.dispatchEvent(new Event('ended')); await flush()
     expect(f.openStream, '立刻重取一次').toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    expect(f.showing(pip), '重取的这一路还没出第一帧：算没画面').toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     expect(pip.querySelectorAll('video')).toHaveLength(1)
     expect((pip.querySelector('video') as (HTMLVideoElement & { srcObject?: unknown }) | null)?.srcObject).toBe(f.streams.at(-1)!.stream)
   })
-  it('流中途结束，立刻重取也失败：卡片变成「画面不可用」、视频撤下；页面加载完成后再取，拿到画面后恢复', async () => {
+  it('流中途结束，立刻重取也失败：卡片算没画面、视频撤下；页面加载完成后再取，拿到画面后恢复', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), pip = document.createElement('div'), first = endingStream()
     f.openStream.mockResolvedValueOnce(first.stream).mockResolvedValueOnce(null)
-    view.card(target.tabId)!.mount(pip); await flush()
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    f.mount(view.card(target.tabId)!, pip); await flush()
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     expect(pip.querySelector('video')).not.toBeNull()
     first.track.dispatchEvent(new Event('ended')); await flush()
     await new Promise(resolve => setTimeout(resolve, 50)); await flush()
     expect(f.openStream, '立刻重取了一次，之后不再接着重取').toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
     expect(pip.querySelector('video')).toBeNull()
     frame.dispatchEvent(new Event('did-finish-load')); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(3)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     expect((pip.querySelector('video') as (HTMLVideoElement & { srcObject?: unknown }) | null)?.srcObject).toBe(f.streams.at(-1)!.stream)
   })
-  it('这一轮的立刻重取已经用掉（第一次取流失败、重取拿到画面），之后画面中途断了：不再立刻重取，显示「画面不可用」，等页面加载', async () => {
+  it('这一轮的立刻重取已经用掉（第一次取流失败、重取拿到画面），之后画面中途断了：不再立刻重取，卡片算没画面，等页面加载', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), pip = document.createElement('div'), second = endingStream()
     f.openStream.mockResolvedValueOnce(null).mockResolvedValueOnce(second.stream)
-    view.card(target.tabId)!.mount(pip); await flush()
+    f.mount(view.card(target.tabId)!, pip); await flush()
     expect(f.openStream, '前提：第一次失败、立刻重取拿到画面').toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     second.track.dispatchEvent(new Event('ended')); await flush()
     await new Promise(resolve => setTimeout(resolve, 50)); await flush()
     expect(f.openStream, '这一轮的额度已经用掉').toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
     frame.dispatchEvent(new Event('did-finish-load')); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(3)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
   })
   it('自己停止取流后轨道再报 ended：不算失败，不重试', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), first = endingStream()
     f.openStream.mockResolvedValueOnce(first.stream)
-    const stop = view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    const stop = f.mount(view.card(target.tabId)!); await flush()
     stop()
     first.track.dispatchEvent(new Event('ended')); await flush()
     frame.dispatchEvent(new Event('did-finish-load')); await flush()
@@ -551,11 +619,11 @@ describe('取流请求还没回来，被控页就加载完了，随后这次取�
   it.each([
     ['取流返回空（画面源 id 为空、getUserMedia 失败）', 'null'],
     ['取流服务拒绝', 'reject'],
-  ] as const)('%s：再取一次，不停在「画面不可用」；拿到画面后恢复', async (_label, failure) => {
+  ] as const)('%s：再取一次，不停在没画面；拿到画面后恢复', async (_label, failure) => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), pip = document.createElement('div')
     const inFlight = deferred<MediaStream | null>()
     f.openStream.mockReturnValueOnce(inFlight.promise)
-    view.card(target.tabId)!.mount(pip); await flush()
+    f.mount(view.card(target.tabId)!, pip); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(1)
     // 取流请求还在路上：被控页这时加载完了。
     loaded(frame); await flush()
@@ -564,7 +632,8 @@ describe('取流请求还没回来，被控页就加载完了，随后这次取�
     await flush()
     expect(f.openStream, '失败之前已经有一次新的加载完成，应当再取一次').toHaveBeenCalledTimes(2)
     expect(f.openStream).toHaveBeenLastCalledWith(target.webContentsId)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     expect((pip.querySelector('video') as (HTMLVideoElement & { srcObject?: unknown }) | null)?.srcObject).toBe(f.streams.at(-1)!.stream)
   })
   /*
@@ -575,35 +644,38 @@ describe('取流请求还没回来，被控页就加载完了，随后这次取�
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), pip = document.createElement('div')
     const inFlight = deferred<MediaStream | null>()
     f.openStream.mockReturnValueOnce(inFlight.promise).mockResolvedValueOnce(null)
-    view.card(target.tabId)!.mount(pip); await flush()
+    f.mount(view.card(target.tabId)!, pip); await flush()
     loaded(frame); await flush()
     inFlight.resolve(null); await flush()
     await new Promise(resolve => setTimeout(resolve, 50)); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(3)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
     expect((pip.querySelector('video') as (HTMLVideoElement & { srcObject?: unknown }) | null)?.srcObject).toBe(f.streams.at(-1)!.stream)
   })
-  it('新一轮的第一次与立刻重取都失败、之后没有新的加载：一共取 3 次，停在「画面不可用」；下一次加载完成再取', async () => {
+  it('新一轮的第一次与立刻重取都失败、之后没有新的加载：一共取 3 次，停在没画面；下一次加载完成再取', async () => {
     const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage()
     const inFlight = deferred<MediaStream | null>()
     f.openStream.mockReturnValueOnce(inFlight.promise).mockResolvedValueOnce(null).mockResolvedValueOnce(null)
-    view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    const pip = document.createElement('div')
+    f.mount(view.card(target.tabId)!, pip); await flush()
     loaded(frame); await flush()
     inFlight.resolve(null); await flush()
     await new Promise(resolve => setTimeout(resolve, 50)); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(3)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
     loaded(frame); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(4)
-    expect(view.card(target.tabId)?.unavailable).toBe(false)
+    paint(pip)
+    expect(f.showing(pip)).toBe(true)
   })
   it('对照：取流失败后被控页没有再加载——同一次加载内不反复重试（标签刷新、图标更新、落点同步都不触发重取）', async () => {
-    const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage()
+    const f = await setup(), view = f.watch('a'), { target, frame } = await f.openPage(), pip = document.createElement('div')
     // 这一轮取一次、立刻重取一次都失败，之后的刷新都不该再取。
     f.openStream.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
-    view.card(target.tabId)!.mount(document.createElement('div')); await flush()
+    f.mount(view.card(target.tabId)!, pip); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
     // 这些都会让画面源重新整理状态，但都不是新的页面加载。
     frame.dispatchEvent(Object.assign(new Event('page-favicon-updated'), { favicons: ['https://proof.test/favicon.ico'] }))
     frame.dispatchEvent(Object.assign(new Event('page-title-updated'), { title: 'Proof' }))
@@ -611,7 +683,7 @@ describe('取流请求还没回来，被控页就加载完了，随后这次取�
     f.runtime.syncGeometry()
     await flush(); await new Promise(resolve => setTimeout(resolve, 50)); await flush()
     expect(f.openStream).toHaveBeenCalledTimes(2)
-    expect(view.card(target.tabId)?.unavailable).toBe(true)
+    expect(f.showing(pip)).toBe(false)
   })
 })
 
@@ -656,9 +728,9 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
     options.prepare?.(f)
     vi.useFakeTimers()
     vi.mocked(logger.warn).mockClear()
-    const stop = view.card(opened.target.tabId)!.mount(pip)
+    const stop = f.mount(view.card(opened.target.tabId)!, pip)
     await vi.advanceTimersByTimeAsync(0)
-    return { ...f, view, ...opened, pip, stop, card: () => view.card(opened.target.tabId)! }
+    return { ...f, view, ...opened, pip, stop, card: () => view.card(opened.target.tabId)!, showing: (container: HTMLElement = pip) => f.showing(container) }
   }
 
   it('场景：拿到画面，但视频没有自动开始播放——画中画主动让它播放，之后显示画面', async () => {
@@ -667,7 +739,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
     expect(video, '前提：拿到画面后视频挂进了容器').not.toBeNull()
     expect(plays, '挂上视频后主动调一次播放').toContain(video)
     firstFrame(video!); await vi.advanceTimersByTimeAsync(0)
-    expect(t.card().unavailable).toBe(false)
+    expect(t.showing()).toBe(true)
     expect(t.openStream).toHaveBeenCalledTimes(1)
   })
 
@@ -682,7 +754,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
     expect(t.pip.querySelectorAll('video')).toHaveLength(1)
     expect(plays.at(-1)).toBe(video)
     firstFrame(video!); await vi.advanceTimersByTimeAsync(0)
-    expect(t.card().unavailable).toBe(false)
+    expect(t.showing()).toBe(true)
   })
 
   it('场景：拿到画面后 5 秒还没有第一帧——记警告；立刻重取一次；重取后按时出帧就显示画面', async () => {
@@ -700,17 +772,17 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
     firstFrame(video!); await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(10_000)
     expect(t.openStream, '重取后按时出帧：不再重取').toHaveBeenCalledTimes(2)
-    expect(t.card().unavailable).toBe(false)
+    expect(t.showing()).toBe(true)
   })
 
-  describe('场景：重取的那一次也失败——显示「画面不可用」，不再接着重取；页面再加载完成时重取', () => {
+  describe('场景：重取的那一次也失败——卡片算没画面，不再接着重取；页面再加载完成时重取', () => {
     it('播放被拒 → 重取 → 播放又被拒', async () => {
       const t = await start({ rejectPlays: [0, 1] })
       await vi.advanceTimersByTimeAsync(0)
       expect(t.openStream).toHaveBeenCalledTimes(2)
       await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream, '不再接着重取').toHaveBeenCalledTimes(2)
-      expect(t.card().unavailable).toBe(true)
+      expect(t.showing()).toBe(false)
       t.frame.dispatchEvent(new Event('did-finish-load')); await vi.advanceTimersByTimeAsync(0)
       expect(t.openStream, '页面再加载完成时重取').toHaveBeenCalledTimes(3)
     })
@@ -721,7 +793,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       await vi.advanceTimersByTimeAsync(5000)
       await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream, '不再接着重取').toHaveBeenCalledTimes(2)
-      expect(t.card().unavailable).toBe(true)
+      expect(t.showing()).toBe(false)
       t.frame.dispatchEvent(new Event('did-finish-load')); await vi.advanceTimersByTimeAsync(0)
       expect(t.openStream, '页面再加载完成时重取').toHaveBeenCalledTimes(3)
     })
@@ -731,20 +803,20 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       expect(t.openStream).toHaveBeenCalledTimes(2)
       await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream, '不再接着重取').toHaveBeenCalledTimes(2)
-      expect(t.card().unavailable).toBe(true)
+      expect(t.showing()).toBe(false)
       expect(videoIn(t.pip)).toBeNull()
       t.frame.dispatchEvent(new Event('did-finish-load')); await vi.advanceTimersByTimeAsync(0)
       expect(t.openStream, '页面再加载完成时重取').toHaveBeenCalledTimes(3)
     })
   })
 
-  it('场景：按时出了第一帧——不重取、不显示「画面不可用」；5 秒到了也不做任何事（回归保护）', async () => {
+  it('场景：按时出了第一帧——不重取、卡片算有画面；5 秒到了也不做任何事（回归保护）', async () => {
     const t = await start()
     await vi.advanceTimersByTimeAsync(1000)
     firstFrame(videoIn(t.pip)!); await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(20_000)
     expect(t.openStream).toHaveBeenCalledTimes(1)
-    expect(t.card().unavailable).toBe(false)
+    expect(t.showing()).toBe(true)
     expect(warns()).toBe(0)
     expect(videoIn(t.pip)?.srcObject).toBe(t.streams[0]!.stream)
   })
@@ -768,6 +840,28 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
     })
   })
 
+  describe('第一帧画出来之前算没画面', () => {
+    it('拿到画面、视频挂进容器，还没出第一帧：还没交出画面；出了第一帧（loadeddata）交出', async () => {
+      const t = await start()
+      expect(videoIn(t.pip), '前提：视频已挂进容器').not.toBeNull()
+      expect(t.showing()).toBe(false)
+      firstFrame(videoIn(t.pip)!); await vi.advanceTimersByTimeAsync(0)
+      expect(t.showing()).toBe(true)
+    })
+    it('取流请求还没回来：没有画面', async () => {
+      const t = await start({ prepare: f => { f.openStream.mockReturnValueOnce(deferred<MediaStream | null>().promise) } })
+      expect(videoIn(t.pip)).toBeNull()
+      expect(t.showing()).toBe(false)
+    })
+    it('loadeddata 漏掉了，5 秒到点时视频已经有当前这一帧：算出了第一帧、交出画面，不重取', async () => {
+      const t = await start()
+      Object.defineProperty(videoIn(t.pip)!, 'readyState', { configurable: true, get: () => 2 })
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(t.openStream).toHaveBeenCalledTimes(1)
+      expect(t.showing()).toBe(true)
+    })
+  })
+
   describe('三种失败统一处理、重取额度按页面加载算', () => {
     const reload = async (frame: Element) => { frame.dispatchEvent(new Event('did-finish-load')); await vi.advanceTimersByTimeAsync(0) }
 
@@ -784,7 +878,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       await vi.advanceTimersByTimeAsync(1000)
       firstFrame(video!); await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream).toHaveBeenCalledTimes(2)
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing()).toBe(true)
     })
 
     it.each([
@@ -792,39 +886,39 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       ['取流服务拒绝 → 重取又被拒', { results: ['reject', 'reject'] }],
       ['取流返回空 → 重取拿到画面但播放被拒', { results: [null], rejectPlays: [0] }],
       ['取流返回空 → 重取拿到画面但 5 秒没有第一帧', { results: [null] }],
-    ] as const)('场景：重取也失败（%s）——显示「画面不可用」，不再重取，等页面加载', async (_label, options) => {
+    ] as const)('场景：重取也失败（%s）——卡片算没画面，不再重取，等页面加载', async (_label, options) => {
       const t = await start({ results: [...options.results], rejectPlays: 'rejectPlays' in options ? [...options.rejectPlays] : [] })
       // 第 4 种要等满 5 秒才算失败；其余三种此刻已经失败，多等的这 5 秒里不该再有动作。
       await vi.advanceTimersByTimeAsync(5000)
       expect(t.openStream).toHaveBeenCalledTimes(2)
       await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream, '不再接着重取').toHaveBeenCalledTimes(2)
-      expect(t.card().unavailable).toBe(true)
+      expect(t.showing()).toBe(false)
       expect(videoIn(t.pip), '失败的画面撤下').toBeNull()
       await reload(t.frame)
       expect(t.openStream, '页面再加载完成时重取').toHaveBeenCalledTimes(3)
       firstFrame(videoIn(t.pip)!); await vi.advanceTimersByTimeAsync(0)
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing()).toBe(true)
     })
 
     describe('场景：页面再加载完成后，新取到的画面又失败——这一轮仍有一次立刻重取的额度', () => {
       it('新画面播放又被拒：立刻重取，重取后正常就显示画面', async () => {
         const t = await start({ rejectPlays: [0, 1, 2] })
         expect(t.openStream, '前提：第一轮取了 2 次都被拒').toHaveBeenCalledTimes(2)
-        expect(t.card().unavailable).toBe(true)
+        expect(t.showing()).toBe(false)
         await reload(t.frame)
         expect(t.openStream, '这一轮的第一次又被拒，立刻重取').toHaveBeenCalledTimes(4)
         const video = videoIn(t.pip)
         expect(video?.srcObject).toBe(t.streams[3]!.stream)
         firstFrame(video!); await vi.advanceTimersByTimeAsync(20_000)
         expect(t.openStream).toHaveBeenCalledTimes(4)
-        expect(t.card().unavailable).toBe(false)
+        expect(t.showing()).toBe(true)
       })
       it('新画面 5 秒又没有第一帧：立刻重取，重取后按时出帧就显示画面', async () => {
         const t = await start()
         await vi.advanceTimersByTimeAsync(5000); await vi.advanceTimersByTimeAsync(5000)
         expect(t.openStream, '前提：第一轮取了 2 次都没有第一帧').toHaveBeenCalledTimes(2)
-        expect(t.card().unavailable).toBe(true)
+        expect(t.showing()).toBe(false)
         await reload(t.frame)
         expect(t.openStream).toHaveBeenCalledTimes(3)
         await vi.advanceTimersByTimeAsync(5000)
@@ -834,7 +928,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
         await vi.advanceTimersByTimeAsync(1000)
         firstFrame(video!); await vi.advanceTimersByTimeAsync(20_000)
         expect(t.openStream).toHaveBeenCalledTimes(4)
-        expect(t.card().unavailable).toBe(false)
+        expect(t.showing()).toBe(true)
       })
       it('新一轮的第一次取流直接失败：立刻重取，重取成功就显示画面', async () => {
         const t = await start({ rejectPlays: [0, 1], results: ['ok', 'ok', null] })
@@ -845,19 +939,19 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
         expect(video?.srcObject).toBe(t.streams[2]!.stream)
         firstFrame(video!); await vi.advanceTimersByTimeAsync(20_000)
         expect(t.openStream).toHaveBeenCalledTimes(4)
-        expect(t.card().unavailable).toBe(false)
+        expect(t.showing()).toBe(true)
       })
-      it('这一轮的立刻重取也失败：显示「画面不可用」，不再重取，等下一次加载', async () => {
+      it('这一轮的立刻重取也失败：卡片算没画面，不再重取，等下一次加载', async () => {
         const t = await start({ rejectPlays: [0, 1, 2, 3] })
         await reload(t.frame)
         expect(t.openStream).toHaveBeenCalledTimes(4)
         await vi.advanceTimersByTimeAsync(20_000)
         expect(t.openStream, '不再接着重取').toHaveBeenCalledTimes(4)
-        expect(t.card().unavailable).toBe(true)
+        expect(t.showing()).toBe(false)
         await reload(t.frame)
         expect(t.openStream).toHaveBeenCalledTimes(5)
         firstFrame(videoIn(t.pip)!); await vi.advanceTimersByTimeAsync(0)
-        expect(t.card().unavailable).toBe(false)
+        expect(t.showing()).toBe(true)
       })
     })
 
@@ -870,7 +964,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       t.runtime.syncGeometry()
       await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream).toHaveBeenCalledTimes(2)
-      expect(t.card().unavailable).toBe(true)
+      expect(t.showing()).toBe(false)
     })
   })
 
@@ -880,22 +974,22 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
     const redisplay = async (t: Awaited<ReturnType<typeof start>>) => {
       t.stop()
       const pip = document.createElement('div')
-      t.card().mount(pip)
+      t.mount(t.card(), pip)
       await vi.advanceTimersByTimeAsync(0)
       return pip
     }
 
-    it('这一轮已经失败、显示「画面不可用」，重新显示：重新去取，成功就显示画面', async () => {
+    it('这一轮已经失败、没有画面，重新显示：重新去取，成功就交出画面', async () => {
       const t = await start({ results: [null, null] })
       expect(t.openStream, '前提：这一轮取一次、立刻重取一次都失败').toHaveBeenCalledTimes(2)
-      expect(t.card().unavailable).toBe(true)
+      expect(t.showing()).toBe(false)
       const pip = await redisplay(t)
       expect(t.openStream, '重新显示就重新去取').toHaveBeenCalledTimes(3)
       const video = videoIn(pip)
       expect(video?.srcObject).toBe(t.streams[0]!.stream)
       firstFrame(video!); await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream).toHaveBeenCalledTimes(3)
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing(pip)).toBe(true)
     })
 
     it.each([
@@ -914,21 +1008,21 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       expect(video?.srcObject).toBe(t.streams.at(-1)!.stream)
       firstFrame(video!); await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream).toHaveBeenCalledTimes(4)
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing(pip)).toBe(true)
     })
 
-    it('重新显示后这一轮的立刻重取也失败：显示「画面不可用」，不再重取；页面加载完成时再取', async () => {
+    it('重新显示后这一轮的立刻重取也失败：卡片算没画面，不再重取；页面加载完成时再取', async () => {
       const t = await start({ results: [null, null, null, null] })
       expect(t.openStream).toHaveBeenCalledTimes(2)
       const pip = await redisplay(t)
       expect(t.openStream).toHaveBeenCalledTimes(4)
       await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream, '不再接着重取').toHaveBeenCalledTimes(4)
-      expect(t.card().unavailable).toBe(true)
+      expect(t.showing(pip)).toBe(false)
       t.frame.dispatchEvent(new Event('did-finish-load')); await vi.advanceTimersByTimeAsync(0)
       expect(t.openStream).toHaveBeenCalledTimes(5)
       firstFrame(videoIn(pip)!); await vi.advanceTimersByTimeAsync(0)
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing(pip)).toBe(true)
     })
   })
 
@@ -960,7 +1054,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       await vi.advanceTimersByTimeAsync(100)
       firstFrame(video!); await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream).toHaveBeenCalledTimes(2)
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing()).toBe(true)
     })
 
     it('不占这一轮的额度：放掉之后重取的那一路播放被拒，仍能立刻重取一次，成功就显示画面', async () => {
@@ -976,7 +1070,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       expect(video?.srcObject).toBe(t.streams.at(-1)!.stream)
       firstFrame(video!); await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream).toHaveBeenCalledTimes(3)
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing()).toBe(true)
     })
 
     it('边界：重取的那一路在途时又有页面加载完成，之后拿到画面——同样放掉、再重取，也不占额度', async () => {
@@ -997,7 +1091,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       expect(video?.srcObject).toBe(t.streams.at(-1)!.stream)
       firstFrame(video!); await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream, '没有新的加载就不再重取，不会无限循环').toHaveBeenCalledTimes(4)
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing()).toBe(true)
     })
 
     it('边界：还在路上时页面加载完成好几次，拿到画面后也只重取一次', async () => {
@@ -1008,7 +1102,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       expect(a.track.stop).toHaveBeenCalled()
       firstFrame(videoIn(t.pip)!); await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream).toHaveBeenCalledTimes(2)
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing()).toBe(true)
     })
 
     it('对照：取流期间没有页面加载完成，拿到画面后正常出帧——保留这一路，不重取（回归保护）', async () => {
@@ -1019,7 +1113,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       firstFrame(videoIn(t.pip)!); await vi.advanceTimersByTimeAsync(20_000)
       expect(t.openStream).toHaveBeenCalledTimes(1)
       expect(a.track.stop).not.toHaveBeenCalled()
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing()).toBe(true)
     })
 
     it('对照：拿到画面、出了第一帧之后页面才加载完成——保留这一路，不重取（回归保护）', async () => {
@@ -1031,7 +1125,7 @@ describe('拿到画面后视频没开始播放，以及第一帧超时的兜底'
       expect(t.openStream).toHaveBeenCalledTimes(1)
       expect(a.track.stop).not.toHaveBeenCalled()
       expect(videoIn(t.pip)?.srcObject).toBe(a.stream)
-      expect(t.card().unavailable).toBe(false)
+      expect(t.showing()).toBe(true)
     })
   })
 })

@@ -4,7 +4,9 @@ import { featureKey } from '@/lib/feature-ids'
 import { isMac } from '@/lib/platform-info'
 import { isValidCombo } from '@/lib/keybinding-utils'
 import { logger } from '@/lib/logger'
+import { latestTurnScheduled } from '@/lib/agent-view/agent-view-source'
 import type { ReactApplication } from './application'
+import { connectFeatureViewSources } from './agent-view-features'
 import type { FeatureRegistry, FeatureRegistration, InstalledCommand } from './features'
 
 /** 应用拥有启动钩子与命令的实际资源；StrictMode 的组件 effect 不创建或撤销它们。 */
@@ -91,6 +93,8 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
       started = true
       lifetime.add(application.sending.gate.attach(registry))
       lifetime.add(application.interactions.addDriver(sessionId => registry.store.getState().registrations.some(({ feature }) => feature.sessionDriver?.drives(sessionId))))
+      // 画中画：插件给的画面源登记进画中画；无人值守按这个会话最近一轮判断（插件的卡片不带轮次）。
+      lifetime.add(connectFeatureViewSources(registry, application.agentView, sessionId => latestTurnScheduled(application.workspace.messages.get(sessionId))))
       // 应用初始化/渲染失败同样结束插件运行资源，不能只等外层正常卸载。
       lifetime.add(application.store.subscribe(state => { if (state.phase === 'failed' || state.phase === 'disposed') dispose() }))
       lifetime.add(registry.store.subscribe(sync))

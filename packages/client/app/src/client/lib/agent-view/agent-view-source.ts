@@ -1,44 +1,22 @@
 import type { Message } from '@/types'
 
+/** 画中画的画面源与卡片是插件契约（`FeatureDefinition.viewSource`），内置浏览器那一路同样按它实现。 */
+export type { AgentViewCard, AgentViewSource } from '@ftai/plugin-sdk/features'
+
 /**
- * 画中画的画面源：一个会话里正被操控的窗口或标签，每个一张卡片。
- * 画中画只写一份，每一路被操控的对象各写一个画面源（目前只有内置浏览器）。
+ * 叠放上限：超出时只显示最近操作的这么多张（参考 Codex 实测，原来 3）。Codex 的画中画窗口长到第 5 张就不再变大，
+ * 用户目测最多显示 5 张。
  */
-export interface AgentViewSource {
-  /**
-   * 订阅一个会话的卡片；卡片有增减或字段变化时整组推一次。返回取消订阅的函数。
-   * 订阅时先同步推一次当前的整组（可能是空数组），画中画据此知道切回来的会话现有哪些卡片。
-   */
-  watch(sessionId: string, listener: (cards: readonly AgentViewCard[]) => void): () => void
-}
-
-export interface AgentViewCard {
-  /** 在这个画面源里唯一，且不会变。 */
-  id: string
-  /** 悬停时显示：应用名或网站域名。 */
-  label: string
-  /** 应用或网站图标的地址。 */
-  icon?: string
-  /** 画面宽高比（宽/高），未知时为 null。 */
-  aspect: number | null
-  /** 最近一次被操作的时刻（毫秒），叠放时最近的在最前。 */
-  activeAt: number
-  /** 本轮已结束，显示完成效果；退场计时归画中画核心。 */
-  done: boolean
-  /** 光标在画面里的位置（0～1）；pulse 每点击一次加 1；本轮结束为 null。 */
-  cursor: { x: number; y: number; pulse: number } | null
-  /** 取流失败：画中画显示图标与「画面不可用」，恢复取流后置回 false。 */
-  unavailable: boolean
-  /** 把画面挂进画中画给的容器，返回停止取流的函数。 */
-  mount(container: HTMLElement): () => void
-  /** 用户点画面：跳到被控的地方。 */
-  focus(): void
-}
-
-/** 叠放上限，也是胶囊里的图标数（无依据，待实测）。 */
-export const AGENT_VIEW_STACK_LIMIT = 3
+export const AGENT_VIEW_STACK_LIMIT = 5
+/** 收起成胶囊时最多显示几个图标（3，与叠放上限分开：叠放改 5 时这个不变）。 */
+export const AGENT_VIEW_CAPSULE_ICONS = 3
 /** 卡片变 done 起多久后退场（照 Codex 实测）。 */
 export const AGENT_VIEW_DONE_LINGER_MS = 30_000
+/**
+ * 画中画开着却看不见（卡片都没画面、四个角都放不下）这么久之后，顶栏才出「操控中」。
+ * **无依据**（1 秒，按观感调）：每次新出卡片要等零点几秒的第一帧，不等就会每次开始操控时闪一下。
+ */
+export const AGENT_VIEW_UNSEEN_DELAY_MS = 1000
 
 /** 偏好键，全局一份。 */
 export const AGENT_VIEW_KEYS = {
@@ -46,10 +24,9 @@ export const AGENT_VIEW_KEYS = {
   alwaysHide: 'agentView.alwaysHide',
   /** 按对话记的显示或隐藏：`{ [sessionId]: 'shown' | 'hidden' }`。 */
   sessions: 'agentView.sessions',
-  /** 停的角。 */
-  corner: 'agentView.corner',
-  /** 宽度。 */
+  /** 调过的长边（沿用 width 这个名字），新一轮、重启都保持。 */
   width: 'agentView.width',
+  // 旧版本还记过停靠角 `agentView.corner`：现在每次从右上角打开，这个键不读也不写，旧值留在偏好里不清理；这个名字不要拿来记别的。
 } as const
 
 /** 一个对话记下的画中画显示方式。 */
@@ -61,4 +38,16 @@ export type AgentViewSessionMode = 'shown' | 'hidden'
  */
 export function isScheduledTurn(messages: readonly Message[], turnId: string): boolean {
   return messages.some(message => message.turnId === turnId && message.systemNote?.kind === 'schedule')
+}
+
+/**
+ * 这个会话最近一轮是不是由定时任务发起（插件给的画面源没有轮次，核心按会话最近一轮判）。
+ * 最近一轮取最后一条带 `turnId` 的消息所在的轮次，按 `isScheduledTurn` 判；没有带轮次的消息为 false。
+ */
+export function latestTurnScheduled(messages: readonly Message[]): boolean {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const turnId = messages[index]!.turnId
+    if (turnId) return isScheduledTurn(messages, turnId)
+  }
+  return false
 }

@@ -78,7 +78,7 @@ it('不可见标签捕获临时透明进入视口，嵌套/异常退出后恢复
   f.select('b')
   const container = a.frame.parentElement!, before = container.style.left
   await expect(a.backends.builtin.withTabArmedForCapture(a.target.tabId, async () => {
-    expect(container.style.opacity).toBe('0'); expect(container.style.left).toBe('0px'); expect(a.frame.style.pointerEvents).toBe('none')
+    expect(container.style.opacity).toBe('0'); expect(container.style.left).toBe(`${window.innerWidth - 2}px`); expect(container.style.top).toBe(`${window.innerHeight - 2}px`); expect(a.frame.style.pointerEvents).toBe('none')
     await a.backends.builtin.withTabArmedForCapture(a.target.tabId, async () => { expect(container.style.opacity).toBe('0') })
     expect(container.style.opacity).toBe('0')
     // invoke 契约由服务传入，这里只验证上下文不会把 armed 尺寸和目标会话丢掉。
@@ -194,6 +194,8 @@ it('畸形/旧 Guest 事件被忽略，整页截图按当前视口封顶并可�
   a.frame.dispatchEvent(Object.assign(new Event('did-navigate'), { url: 'http://localhost:9375/page' }))
   f.event({ type: 'agent-capture-surface', guestWebContentsId: a.target.webContentsId, size: { width: 3000, height: 3000 } })
   expect(a.frame.parentElement!.style.width).toBe(window.innerWidth+'px'); expect(f.runtime.store.getState().tabs.get(a.target.tabId)?.captureSurface).toEqual({ width: 3000, height: 3000 })
+  // 撑大的网页同样放在窗口右下角，只留 2 像素在窗口内。
+  expect(a.frame.parentElement!.style.left).toBe(`${window.innerWidth - 2}px`); expect(a.frame.parentElement!.style.top).toBe(`${window.innerHeight - 2}px`)
   f.event({ type: 'agent-capture-surface', guestWebContentsId: 9999, size: null })
   expect(a.frame.parentElement!.style.opacity).toBe('0')
   f.event({ type: 'agent-capture-surface', guestWebContentsId: a.target.webContentsId, size: null })

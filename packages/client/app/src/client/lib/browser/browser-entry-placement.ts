@@ -11,8 +11,8 @@ export interface BrowserEntryRect {
  * - `visible`：正常展示给用户。
  * - `parked`：移出视口保活。隐藏只能这么做——`display` 会拆掉 Guest，
  *   `visibility` 管不住 Guest 这个独立合成层。
- * - `armed`：为截图临时留在视口内，不透明度归零。内置整页截图撑大 webview 时同样是 armed，
- *   尺寸取「整页尺寸与窗口两者中较小的」。
+ * - `armed`：为截图或画中画取流临时留在视口内，不透明度归零；只在窗口右下角留 2×2 像素（见 `armedFallbackRect`）。
+ *   内置整页截图撑大 webview 时同样是 armed、同样只留右下角 2×2，尺寸取「整页尺寸与窗口两者中较小的」。
  */
 export type BrowserEntryPlacement =
   | { mode: "visible"; rect: BrowserEntryRect }
@@ -33,30 +33,46 @@ export interface BrowserEntryPlacementInput {
 }
 
 /**
- * armed 截图（以及为画中画取流）统一用的落点：窗口左上角，尺寸见 `hiddenEntrySize`。
+ * armed 在窗口里留下的边长（CSS 像素）。2 是实测值（开发版走查）：留 2×2 时画中画取流
+ * 滚动、换页都出完整画面，视口、区域与整页截图和放在左上角时逐字节相同，按坐标点击照常生效；1 像素没有测过。
+ */
+const ARMED_SLIVER = 2;
+
+/** armed 的落点：左上角放在窗口右下角往里 2 像素处，网页其余部分伸到窗口右边和下边之外。 */
+function armedAtCorner(viewport: { width: number; height: number }, size: { width: number; height: number }): BrowserEntryRect {
+  return { left: viewport.width - ARMED_SLIVER, top: viewport.height - ARMED_SLIVER, ...size };
+}
+
+/**
+ * armed 截图（以及为画中画取流）统一用的落点：窗口右下角，只有左上角 2×2 像素落在窗口里，尺寸见 `hiddenEntrySize`。
+ *
+ * 为什么不整块铺在窗口里：Guest 只有与窗口有交集时 Chromium 才为它合成画面（整块移出窗口时取流 0 帧、截图超时），
+ * 但实时取流又会把用户的鼠标指针画进画面，只要指针落在 Guest 所占的窗口区域里。原先放在左上角 1280×720，
+ * 几乎整个窗口都算 Guest 的区域，用户在窗口里动鼠标，画中画里就跟着出现指针。只留右下角 2×2，
+ * 两头都顾到：仍有交集、照常出画面，指针只有进到这 2×2 里才会被画进去。截图与坐标动作按网页自己的坐标系算，不受落点影响。
  *
  * armed 一律用固定尺寸、不读 `hostRect`：`hostRect` 是所有会话共用的「当前前台面板」实时几何，armed 的标签往往不属于当前前台，
  * 用它会让拖侧边栏（甚至在别的会话里拖）改变这个标签的截图尺寸。固定尺寸把截图画布和当前 UI 状态彻底解耦，尺寸稳定、可预测。
  */
 export function armedFallbackRect(viewport: { width: number; height: number }): BrowserEntryRect {
-  return { left: 0, top: 0, ...hiddenEntrySize(viewport) };
+  return armedAtCorner(viewport, hiddenEntrySize(viewport));
 }
 
 export function browserEntryPlacement(input: BrowserEntryPlacementInput): BrowserEntryPlacement {
   const { visible, hostRect, armedForCapture, viewport, captureSurface } = input;
 
-  // 内置整页截图参考 Codex 的做法临时撑大 webview。撑大不能超出宿主窗口——超出部分截出来是
-  // 平铺重复的错图——所以尺寸与窗口取小、从窗口左上角放起；容器透明，用户正看着这个标签也一样看不到撑大过程。
+  // 内置整页截图参考 Codex 的做法临时撑大 webview。撑大的尺寸不能比宿主窗口大——比窗口大时截出来是
+  // 平铺重复的错图——所以尺寸与窗口取小；容器透明，用户正看着这个标签也一样看不到撑大过程。
   // 撑不到整页尺寸的部分不截，由主进程在结果里写明 truncated。
+  // 落点与 armedFallbackRect 一样放在窗口右下角、只留 2×2：撑大期间画中画仍在取流，铺在窗口里会把用户的指针画进去。
+  // 这里只要求尺寸不超过窗口，没要求整块落在窗口里：实测长页、比窗口宽的页撑大后放右下角，截出的整页与放左上角时逐字节相同。
   if (captureSurface) {
     return {
       mode: "armed",
-      rect: {
-        left: 0,
-        top: 0,
+      rect: armedAtCorner(viewport, {
         width: Math.min(captureSurface.width, viewport.width),
         height: Math.min(captureSurface.height, viewport.height),
-      },
+      }),
     };
   }
 

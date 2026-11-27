@@ -19,9 +19,10 @@ const HOST_RECT = { left: 1000, top: 60, width: 420, height: 800 };
 const SETTINGS_HOST_RECT = { left: 1000 - 2 * VIEWPORT.width, top: 60, width: 420, height: 800 };
 /**
  * 不在侧栏显示时（parked、armed）网页一律按 1280×720 排版，窗口放不下取最大 16:9；
- * 视口 1440×900 放得下，就是 1280×720。armed 放在窗口左上角。
+ * 视口 1440×900 放得下，就是 1280×720。armed 放在窗口右下角、只留 2 像素在窗口内（画中画实时取流
+ * 会把落在网页上的用户鼠标画进画面）。
  */
-const HIDDEN_RECT = { left: 0, top: 0, width: 1280, height: 720 };
+const HIDDEN_RECT = { left: VIEWPORT.width - 2, top: VIEWPORT.height - 2, width: 1280, height: 720 };
 
 function input(overrides: Partial<BrowserEntryPlacementInput> = {}): BrowserEntryPlacementInput {
   return {

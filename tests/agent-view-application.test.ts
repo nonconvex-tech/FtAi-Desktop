@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // 画中画在真实应用编排里的接线：当前对话、切走、新聊天页、用户自己开标签、隐藏时不展开侧栏、无人值守、点画面。
 import { afterEach, describe, expect, it } from 'vitest'
+import type { AgentViewCard, AgentViewSource } from '@/lib/agent-view/agent-view-source'
 import { browserApplication } from './helpers/browser-application'
 import type { ReactAgentView } from '@/stores/react/agent-view'
 import type { Message } from '@/types'
@@ -108,6 +109,104 @@ describe('场景：点画中画的画面', () => {
     expect(f.shell.panels.current().open).toBe(true)
     expect(f.shell.panels.current().sideActive).toBe(first.tab.id)
     expect(f.shell.panels.current().sideActive).not.toBe(second.tab.id)
+  })
+  // 走查发现（修法：点画中画直接展开右栏）：右栏展开过一次、再用顶栏收起后，
+  // 浏览器记的「面板开着」还在，点画中画时它和当前标签都没变，右栏就不展开了。
+  it('右栏展开过、用顶栏收起后，再点同一张画面：右栏重新展开并显示那个标签', async () => {
+    const f = await fixture(), view = agentViewOf(f.app), { tab } = await f.open()
+    const card = () => view.store.getState().cards.find(entry => entry.card.id === tab.id)!.card
+    card().focus()
+    expect(f.shell.panels.current().open).toBe(true)
+    f.shell.panels.toggleSide()
+    expect(f.shell.panels.current().open).toBe(false)
+    card().focus()
+    expect(f.shell.panels.current().open).toBe(true)
+    expect(f.shell.panels.current().sideActive).toBe(tab.id)
+  })
+  it('收起后 agent 又开了新标签，点画中画最前那张（新标签）：右栏展开并显示新标签', async () => {
+    const f = await fixture(), view = agentViewOf(f.app), first = await f.open()
+    view.store.getState().cards.find(entry => entry.card.id === first.tab.id)!.card.focus()
+    f.shell.panels.toggleSide()
+    const second = await f.open()
+    // 收着时 agent 新开的页只让右栏跟上当前标签，不展开。
+    expect(f.shell.panels.current().open).toBe(false)
+    expect(f.shell.panels.current().sideActive).toBe(second.tab.id)
+    view.store.getState().cards.find(entry => entry.card.id === second.tab.id)!.card.focus()
+    expect(f.shell.panels.current().open).toBe(true)
+    expect(f.shell.panels.current().sideActive).toBe(second.tab.id)
+  })
+})
+
+/**
+ * 电脑操控那一路的替身：给对话 a 推一张应用窗口卡片。只用来看它在右栏显示浏览器时还在不在。
+ */
+function desktopSource(sessionId = 'a'): AgentViewSource {
+  const card: AgentViewCard = {
+    id: 'window-1', label: '文本编辑', icon: null, aspect: 16 / 10, activeAt: 1, done: false, cursor: null,
+    mount: () => () => {}, focus: () => {},
+  }
+  return { watch: (id, listener) => { listener(id === sessionId ? [card] : []); return () => {} } }
+}
+
+/**
+ * 右栏宿主的替身：夹具没渲染右栏组件，浏览器运行时拿不到宿主，标签永远不算「显示在窗口里」。
+ * 照右栏的做法（`manageLayout` + `registerHost`）：右栏开着时给它显示的那个标签登记一个落在窗口里的宿主，收起或换走时撤掉。
+ * jsdom 量不出尺寸，几何直接给（jsdom 窗口 1024×768）。
+ */
+function sideHost(f: Awaited<ReturnType<typeof fixture>>) {
+  const element = document.createElement('div')
+  element.getBoundingClientRect = () => ({ left: 600, top: 60, width: 400, height: 600, right: 1000, bottom: 660, x: 600, y: 60, toJSON() {} }) as DOMRect
+  document.body.append(element)
+  f.app.browserRuntime.manageLayout(true)
+  let release: (() => void) | undefined, registered: string | undefined
+  const sync = () => {
+    const { open, sideActive } = f.shell.panels.current()
+    const id = open && sideActive ? sideActive : undefined
+    if (id === registered) return
+    release?.(); release = undefined; registered = id
+    if (id) release = f.app.browserRuntime.registerHost(id, element)
+  }
+  const unsubscribe = f.shell.panels.store.subscribe(sync)
+  sync()
+  cleanup.push(async () => { unsubscribe(); release?.(); element.remove() })
+}
+
+// 右栏正显示着这个对话的内置浏览器时，压掉这个对话的全部内置浏览器卡片——
+// 右栏顶部的标签条已经列着所有标签，画中画再显示其他被控标签是重复的；电脑操控的卡片别处看不到，照常显示。
+describe('场景：右栏正显示着这个对话的内置浏览器', () => {
+  it('agent 开了两个标签，点其中一张展开右栏：两张浏览器卡片都不显示；收起右栏后两张都回来', async () => {
+    const f = await fixture(), view = agentViewOf(f.app)
+    sideHost(f)
+    const first = await f.open(), second = await f.open()
+    expect(ids(view).sort()).toEqual([first.tab.id, second.tab.id].sort())
+    view.store.getState().cards.find(entry => entry.card.id === second.tab.id)!.card.focus()
+    expect(f.shell.panels.current().open).toBe(true)
+    expect(f.shell.panels.current().sideActive).toBe(second.tab.id)
+    expect(ids(view)).toEqual([])
+    f.shell.panels.toggleSide()
+    expect(f.shell.panels.current().open).toBe(false)
+    expect(ids(view).sort()).toEqual([first.tab.id, second.tab.id].sort())
+  })
+  it('右栏显示的是用户自己开的标签、agent 在操作没显示的那个：agent 那张卡片同样不显示', async () => {
+    const f = await fixture(), view = agentViewOf(f.app)
+    sideHost(f)
+    const { tab } = await f.open()
+    expect(ids(view)).toEqual([tab.id])
+    f.shell.panels.openBrowser('side', undefined, 'https://user.test/')
+    expect(f.shell.panels.current().open).toBe(true)
+    expect(f.shell.panels.current().sideActive).not.toBe(tab.id)
+    expect(ids(view)).toEqual([])
+  })
+  it('同一对话里电脑操控的卡片：右栏显示着浏览器时照常显示，浏览器卡片全部不显示', async () => {
+    const f = await fixture(), view = agentViewOf(f.app)
+    sideHost(f)
+    const remove = view.addSource(desktopSource())
+    cleanup.push(async () => { remove() })
+    const first = await f.open(), second = await f.open()
+    expect(ids(view).sort()).toEqual([first.tab.id, second.tab.id, 'window-1'].sort())
+    view.store.getState().cards.find(entry => entry.card.id === first.tab.id)!.card.focus()
+    expect(f.shell.panels.current().open).toBe(true)
+    expect(ids(view)).toEqual(['window-1'])
   })
 })
 

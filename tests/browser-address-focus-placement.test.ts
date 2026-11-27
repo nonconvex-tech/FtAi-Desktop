@@ -34,27 +34,24 @@ describe("内置整页截图：渲染进程一侧的落点", () => {
   const VIEWPORT = { width: 1440, height: 900 };
   const base = { hostRect: { left: 1000, top: 60, width: 420, height: 800 }, viewport: VIEWPORT };
 
-  it("撑大尺寸比窗口小：webview 放进窗口内、透明，尺寸就是整页尺寸", () => {
+  // 撑大的网页同样放在窗口右下角、只留 2×2 像素在窗口内，
+  // 画中画取流不会把用户的指针画进去；实测撑大后放右下角截出的整页与放左上角时逐字节相同。
+  it("撑大尺寸比窗口小：webview 放在窗口右下角、只留 2 像素在窗口内，透明，尺寸就是整页尺寸", () => {
     const placement = (browserEntryPlacement as (input: unknown) => any)({ ...base, visible: false, armedForCapture: true, captureSurface: { width: 800, height: 600 } });
     expect(placement.mode).toBe("armed");
-    expect(placement.rect).toMatchObject({ width: 800, height: 600 });
-    expect(placement.rect.left).toBeGreaterThanOrEqual(0);
-    expect(placement.rect.top).toBeGreaterThanOrEqual(0);
-    expect(placement.rect.left + placement.rect.width).toBeLessThanOrEqual(VIEWPORT.width);
-    expect(placement.rect.top + placement.rect.height).toBeLessThanOrEqual(VIEWPORT.height);
+    expect(placement.rect).toStrictEqual({ left: VIEWPORT.width - 2, top: VIEWPORT.height - 2, width: 800, height: 600 });
   });
 
-  it("撑大尺寸超出窗口：与窗口取小，不超出窗口（超出会截出平铺重复的错图）", () => {
+  it("撑大尺寸超出窗口：尺寸与窗口取小（比窗口大会截出平铺重复的错图），同样放在右下角", () => {
     const placement = (browserEntryPlacement as (input: unknown) => any)({ ...base, visible: false, armedForCapture: true, captureSurface: { width: 1400, height: 10_000 } });
     expect(placement.mode).toBe("armed");
-    expect(placement.rect).toMatchObject({ width: 1400, height: 900 });
-    expect(placement.rect.top + placement.rect.height).toBeLessThanOrEqual(VIEWPORT.height);
+    expect(placement.rect).toStrictEqual({ left: VIEWPORT.width - 2, top: VIEWPORT.height - 2, width: 1400, height: 900 });
   });
 
-  it("用户正看着这个标签也一样：撑大期间透明（用户看不到撑大过程）", () => {
+  it("用户正看着这个标签也一样：撑大期间透明（用户看不到撑大过程），放在右下角", () => {
     const placement = (browserEntryPlacement as (input: unknown) => any)({ ...base, visible: true, armedForCapture: true, captureSurface: { width: 2000, height: 600 } });
     expect(placement.mode).toBe("armed");
-    expect(placement.rect).toMatchObject({ width: 1440, height: 600 });
+    expect(placement.rect).toStrictEqual({ left: VIEWPORT.width - 2, top: VIEWPORT.height - 2, width: 1440, height: 600 });
   });
 
   it("没有撑大请求：落点与原来一样（回归）", () => {

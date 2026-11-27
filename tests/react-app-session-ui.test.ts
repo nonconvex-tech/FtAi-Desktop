@@ -15,6 +15,7 @@ import { applicationFixture, approval, hostSession } from './helpers/react-appli
 import { usePluginAttachFiles, usePluginSessionActivity } from '@/composables/react/usePluginSessionActivity'
 import type { ChatItem } from '@/types'
 import type { AgentViewCard } from '@/lib/agent-view/agent-view-source'
+import { paintingMount } from './helpers/agent-view'
 
 vi.mock('@/services', () => ({ persistenceService: { get: vi.fn(), set: vi.fn() } }))
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
@@ -100,7 +101,7 @@ it('画中画停在下方的角时避开外部应用的提示条，与避开输�
   const f = await fixture(false)
   const view = f.app.agentView
   // 假画面源：只在不列出的会话 od 上有一张 16:9 的卡片（外部应用照样能驱动 agent 操控内置浏览器）
-  const card: AgentViewCard = { id: 'tab1', label: 'tab1.test', aspect: 16 / 9, activeAt: 1, done: false, cursor: null, unavailable: false, mount: () => () => {}, focus: vi.fn() }
+  const card: AgentViewCard = { id: 'tab1', label: 'tab1.test', aspect: 16 / 9, activeAt: 1, done: false, cursor: null, mount: paintingMount, focus: vi.fn() }
   const off = view.addSource({ watch(sessionId, listener) { listener(sessionId === 'od' ? [card] : []); return () => {} } })
   cleanups.push(async () => { off() })
   await act(async () => { await view.setCorner('bottom-left') })

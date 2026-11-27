@@ -2624,11 +2624,12 @@ const zhCN = {
       hide: "隐藏",
       hideSession: "只隐藏这个对话",
       hideAllRunning: "隐藏全部在跑的对话",
-      unavailable: "画面不可用",
       done: "已完成",
       controlling: "操控中",
       indicator: "操控中，点击显示画中画",
+      indicatorFocus: "操控中，点击转到被控的窗口或标签",
       focus: "转到 {label}",
+      bringToFront: "把「{label}」挪到最前",
     },
     // 电脑操控审批卡的专属文案：应用名在正文的 reason 里，不在标题里
     computerUse: {
