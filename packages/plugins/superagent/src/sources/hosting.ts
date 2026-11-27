@@ -1,0 +1,69 @@
+/**
+ * 代码托管平台的共用一层：Git 来源按勾选仓库 origin 的托管地址分组，每个地址认一个平台，各平台的客户端实现同一个接口。
+ * 线程键与平台无关：`git:<地址>:<项目路径>#<编号>`（Issue）或 `!<编号>`（GitLab 的 MR、GitHub 的 PR）。
+ */
+import type { FeedEvent } from '@ftai/plugin-sdk/host'
+
+export type Platform = 'gitlab' | 'github'
+
+export type Fetch = (url: string, init: { headers: Record<string, string>; signal?: AbortSignal }) => Promise<{
+  ok: boolean
+  status: number
+  json(): Promise<unknown>
+  headers?: { get(name: string): string | null }
+}>
+
+/** 一个托管地址上已登录的账号。 */
+export interface HostUser {
+  id: number
+  username: string
+  name: string
+}
+
+/** 请求失败：令牌无效或权限不够、不是认得的平台、连不上（含限流，下一轮重试）。 */
+export class HostError extends Error {
+  constructor(readonly code: 'unauthorized' | 'unsupported' | 'unreachable', message: string) {
+    super(message)
+  }
+}
+
+/** 给模型读的一个 Issue、MR 或 PR：标题、状态、描述与最近的评论（时间先后）。 */
+export type ThreadView = {
+  title: string
+  state: string
+  url: string
+  description: string
+  comments: { author: string; at: string; body: string }[]
+}
+
+/** 一轮读到的事件，与这一轮见到的最新时间（服务器时间，毫秒）；没见到新的时为 null，游标不动。 */
+export interface HostRead {
+  events: FeedEvent[]
+  latest: number | null
+}
+
+/** 一个托管地址的只读客户端。插件里没有任何写托管平台的请求。 */
+export interface HostClient {
+  readonly host: string
+  readonly platform: Platform
+  /** 校验令牌，返回账号。 */
+  user(signal?: AbortSignal): Promise<HostUser>
+  /** 勾选项目里 `since`（毫秒，服务器时间）之后与我有关的事件。 */
+  events(projects: string[], me: HostUser, since: number, signal?: AbortSignal): Promise<HostRead>
+  /** 进行中工单所在线程（线程键）在 `since` 之后的新评论与状态变化；不是这个地址的线程跳过。 */
+  threadNotes(threads: string[], me: HostUser, since: number, signal?: AbortSignal): Promise<HostRead>
+  thread(project: string, mr: boolean, iid: number, signal?: AbortSignal): Promise<ThreadView>
+}
+
+export const threadOf = (host: string, project: string, mr: boolean, iid: number) => `git:${host}:${project}${mr ? '!' : '#'}${iid}`
+
+/** 解析线程键；不是 Issue、MR 或 PR 的线程时为 null。 */
+export function parseThread(thread: string): { host: string; project: string; mr: boolean; iid: number } | null {
+  const match = /^git:([^:]+):(.+)([#!])(\d+)$/.exec(thread)
+  return match ? { host: match[1]!, project: match[2]!, mr: match[3] === '!', iid: Number(match[4]) } : null
+}
+
+/** 托管平台的事件都是高优先级：评估时先于群聊这类低优先级来源的积压。 */
+export function hostEvent(fields: Required<Pick<FeedEvent, 'id' | 'thread' | 'at' | 'author' | 'title' | 'text' | 'url' | 'kind'>> & Pick<FeedEvent, 'ends'>): FeedEvent {
+  return { ...fields, priority: 'high' }
+}

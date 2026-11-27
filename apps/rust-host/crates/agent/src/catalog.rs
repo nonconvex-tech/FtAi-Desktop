@@ -39,6 +39,9 @@ pub struct SessionApp {
     pub profile: String,
     /// 列在用户的会话列表里（桌面端的侧栏、搜索、项目，手机上的列表）。为 false 时只能经应用自己打开，桌面端打开时只读。
     pub listed: bool,
+    /// 不列出的会话在桌面端打开时照常能对话：用户的插件进程里一方插件建的，`profile` 是插件名。
+    /// 外部应用建的为 false。
+    pub editable: bool,
 }
 
 impl SessionApp {
@@ -50,12 +53,13 @@ impl SessionApp {
         Some(SessionApp {
             profile: profile.to_owned(),
             listed: data["listed"].as_bool().unwrap_or(true),
+            editable: data["editable"].as_bool().unwrap_or(false),
         })
     }
 
     /// 记录的数据。
     pub fn record(&self) -> Value {
-        json!({ "profile": self.profile, "listed": self.listed })
+        json!({ "profile": self.profile, "listed": self.listed, "editable": self.editable })
     }
 
     /// 日志里最后一条读得出的来源记录。

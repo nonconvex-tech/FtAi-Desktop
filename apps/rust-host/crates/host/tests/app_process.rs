@@ -485,11 +485,11 @@ fn sessions_the_app_creates_and_forks_record_the_app() {
     assert_eq!(code, 0, "{stdout}");
     let line = stdout.lines().last().unwrap();
     let result: Value = serde_json::from_str(line.strip_prefix("listed ").unwrap()).unwrap();
-    let hidden = json!([{ "profile": "demo", "listed": false }]);
+    let hidden = json!([{ "profile": "demo", "listed": false, "editable": false }]);
     assert_eq!(result["hidden"], hidden);
     assert_eq!(
         result["shown"],
-        json!([{ "profile": "demo", "listed": true }])
+        json!([{ "profile": "demo", "listed": true, "editable": false }])
     );
     assert_eq!(result["fork"], hidden);
 }

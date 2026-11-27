@@ -51,6 +51,7 @@ export * from './storage.ts'
 export * from './settings.ts'
 export * from './subprocess.ts'
 export * from './local-install.ts'
+export * from './message-feeds.ts'
 export * from './runtime-context.ts'
 export * from './cmdline.ts'
 export * from './web.ts'
@@ -164,6 +165,12 @@ export interface CreateAgentOptions {
     /** 新会话的 Agent 预设（`ctx.agentPresets`），记进会话头；不给时用用户选的默认预设，没有这个预设时报 `agent-preset/not-found`。 */
     readonly agentPreset?: string
   }
+  /**
+   * 建在哪个工作区（界面的项目，`ctx.workspaceRegistry` 的 id）里：目录取工作区的路径，建好即挂到它下面，会话出现在侧栏的这个项目里。
+   * 不能与 `meta.cwd` 同给。工作区不在时报 `workspace/not-found`，不建会话；挂接失败时会话照常建好（留在项目之外）。要在别的目录里
+   * 干活（如 worktree），建好后经 `ctx.workingDirectory.set` 换目录，项目归属不变。
+   */
+  readonly workspaceId?: string
   /** 模型配置；不给时用新对话的默认模型。 */
   readonly agentOptions?: AgentOptions
   /**
@@ -173,11 +180,17 @@ export interface CreateAgentOptions {
    */
   readonly env?: Readonly<Record<string, string>>
   /**
-   * 列不列在用户的会话列表里（桌面端的侧栏、搜索与项目，手机上的列表），不给时列出。只有外部应用（`ftai app` 起的进程）能给
-   * `false`：会话里有应用自己的内容、只该在应用里看时用，桌面端打开这样的会话时只读，并提示到应用里查看。用户的插件进程里给
-   * `false` 报 `invalid_params`。宿主把它连同应用一起记进会话，从这个会话分叉出的会话沿用。
+   * 列不列在用户的会话列表里（桌面端的侧栏、搜索与项目，手机上的列表），不给时列出。外部应用（`ftai app` 起的进程）给
+   * `false`：会话里有应用自己的内容、只该在应用里看时用，桌面端打开这样的会话时只读，并提示到应用里查看。一方插件也能给，
+   * 会话同样不列出，入口由插件自己的页面给，桌面端打开时照常能对话。第三方插件给 `false` 报 `invalid_params`。宿主把它连同
+   * 应用或插件名一起记进会话，从这个会话分叉出的会话沿用。
    */
   readonly listed?: boolean
+  /**
+   * 新会话的标题，当作用户起的记下：之后不再自动生成，用户照样能改。外部应用与一方插件能给，第三方插件给时报
+   * `invalid_params`；没有可见字符时报 `session/title-invalid`。
+   */
+  readonly title?: string
   /** 取消这次建立。 */
   readonly signal?: AbortSignal
   readonly setup?: AgentSetup

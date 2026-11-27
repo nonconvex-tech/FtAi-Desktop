@@ -38,6 +38,13 @@ export interface FeatureView {
   internal?: boolean
   sidePanel?: 'browser' | 'tab'
   sidePanelVisible?(): boolean
+  /** 视图自己的左栏，打开视图时替换会话侧栏（会话侧栏仍挂载，只隐藏）；不接收 props。 */
+  context?: ComponentType
+  /**
+   * 视图托管的会话：主列显示的会话，右栏、子 agent 与作用于主列的快捷键都跟着它，首页的当前会话保持不变（同已安排页）。
+   * 返回 null 表示此刻没有会话；变化时 invalidate。给了它就按会话使用右栏，不再看 `sidePanel`。
+   */
+  session?(): string | null
   onOpen?(): void
   /** 视图内部的位置进应用的前进、后退历史，缺省只记「在这个视图」；例如标签页式的视图报当前标签，后退先在标签之间退。 */
   history?: FeatureViewHistory
@@ -98,6 +105,12 @@ export interface FeatureMarkdownBlock<D = unknown> {
   plainText?(data: D): string
 }
 export interface FeatureSessionDriver { drives(sessionId: string): boolean }
+/** 会话行上的功能标记：本功能建的会话在侧栏行上带一个小图标（同已安排对话的时钟），悬停写 `label`。 */
+export interface FeatureSessionMark {
+  marks(sessionId: string): boolean
+  icon: FeatureIcon
+  label(): string
+}
 export interface FeatureSettingsPage {
   label(): string
   icon: FeatureIcon
@@ -162,6 +175,8 @@ export interface FeatureDefinition {
   chatSummary?: ComponentType<{ sessionId: string }>
   /** 会话驱动权判定；变化时显式 invalidate，撤销后不再驱动。 */
   sessionDriver?: FeatureSessionDriver
+  /** 侧栏会话行的标记：`marks` 认领的会话空闲时在行尾画 `icon`（有状态时让位给状态）；变化时显式 invalidate。 */
+  sessionMark?: FeatureSessionMark
   /** 这个功能是哪个外部应用在桌面端的一半；应用声明不列出的会话在桌面端打开时只读，提示里写功能名称，「打开」进它的视图。 */
   externalApp?: FeatureExternalApp
   /** 全局浮层；随功能撤销卸载。 */

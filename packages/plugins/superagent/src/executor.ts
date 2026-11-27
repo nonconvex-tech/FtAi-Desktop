@@ -1,0 +1,417 @@
+/**
+ * 执行：每个工单一个普通会话（侧栏里照常排、行上带主动助理的图标，工单结束后归档），在本地 worktree 里干活，「替我审批」预设，对外写入由关口直接拒绝。
+ *
+ * - 位置：同时跑的轮次最多 N 个（默认 3，不给用户设置），另留 1 个只给转进已有工单的后续事件；后续事件排在新工单前面。
+ *   用户自己进会话对话不经这里，不占位置。
+ * - 先写记录再执行：worktree 与会话 id 建好就记进工单；重启后续上开着的工单的会话（重新挂上工具），没开始的照常排队。
+ * - 一轮结束而工单还在「进行中」（没有交回结果）时记为受阻，放进「待我处理」。用户在会话里自己发消息时同样跟着会话的运行与空闲
+ *   改状态（`agent/status`）。
+ * - 工单的结束：执行模型在会话里报 `done`、`dropped`，或用户在页面上忽略建议、终止。结束时放手并归档会话、收尾 worktree
+ *   （`finalize`）；用户驱动的那一轮里结束的推迟到下次启动（`restore`），免得用户正看着的对话突然只读。
+ */
+import { existsSync } from 'node:fs'
+import type { Context } from 'cordis'
+import { createUserMessage, type OwnedAgent } from '@ftai/plugin-sdk/host'
+import type {} from '@ftai/plugin-sdk-internal/host'
+import { followupInput, ticketBrief, workerPrompt, type SourceHint } from './prompts.ts'
+import { agentOptions as toOptions, modelOf } from './models.ts'
+import { ENDED, isLive } from './routing.ts'
+import type { HostClient } from './sources/hosting.ts'
+import { state, type Store } from './store.ts'
+import { commitAll, currentBranch, isDirty, pruneWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits } from './git.ts'
+import { RETRY_MS } from './eval.ts'
+import { gitReadTool, handbackTool, outboundGuard, reportTool, switchBaseTool, type ReportInput } from './tools.ts'
+import type { Ticket, TicketStatus, Trigger, UnappliedChanges } from './types.ts'
+
+/** 工单会话的权限预设：「替我审批」，审批请求交给审查者，后台运行时不停下来等人。 */
+export const TICKET_PRESET = 'guardian'
+
+export interface ExecutorDeps {
+  git(host: string): Promise<HostClient | null>
+  /** 开着的来源怎么读上下文。 */
+  hints(): SourceHint[]
+  /** 退回的事件要重新评估。 */
+  reassess(): void
+  changed(): void
+}
+
+const REPORT_STATUS: Record<ReportInput['state'], TicketStatus> = {
+  ready: 'ready',
+  question: 'waiting',
+  blocked: 'blocked',
+  dropped: 'dropped',
+  done: 'done',
+}
+/** 同时执行的新工单数；另留 1 个位置给后续事件。不给用户改。 */
+export const CONCURRENCY = 3
+/** 待我处理：用户在会话里发消息时改回进行中。 */
+const NEEDS_ME: readonly TicketStatus[] = ['waiting', 'ready', 'blocked']
+/** 启动时续不上工单会话时最多试几次（每次隔 `RETRY_MS`）。 */
+export const MAX_RESUME_ATTEMPTS = 5
+/** 结束时 worktree 里还有没提交的改动：先提交到工单分支上再收尾。 */
+const LEFTOVER_COMMIT = 'superagent: uncommitted work when the ticket ended'
+
+/** 工单的 worktree 不在了（被用户或别的工具删掉）。 */
+class MissingWorktree extends Error {
+  constructor(path: string) { super(`worktree ${path} is missing`) }
+}
+
+export class Executor {
+  /** 工单 → 持有的会话。开着的工单一直持有，用户进会话对话时工具也在。 */
+  private readonly agents = new Map<string, Promise<OwnedAgent>>()
+  /** 正在由这里驱动一轮的工单；值是这一轮是不是后续事件（占预留位置）。 */
+  private readonly active = new Map<string, boolean>()
+  /** 会话建不起来（排队的新工单）或续不上（启动时开着的工单）、等一会儿再试的工单，与对应的计时器。 */
+  private readonly delayed = new Map<string, ReturnType<typeof setTimeout>>()
+  /** 结束收尾（`finalize`）：每个工单只做一次。 */
+  private readonly finishing = new Map<string, Promise<void>>()
+  private disposed = false
+  /** worktree 被删了的工单：不再交付后续事件（每次都会失败），等用户终止；重启后重新检查。 */
+  private readonly stalled = new Set<string>()
+
+  constructor(private readonly home: Context, private readonly store: Store, private readonly deps: ExecutorDeps, private readonly limit = CONCURRENCY) {
+    // 用户自己在工单会话里发消息：执行器没在驱动它，会话的运行与空闲就是这一轮的开始与结束
+    home.on('agent/status', ({ agent, status }) => { void this.onStatus(agent.id, status) })
+  }
+
+  private get tickets() { return this.store.table('tickets') }
+
+  private async update(id: string, patch: Partial<Ticket> | ((ticket: Ticket) => Partial<Ticket>)): Promise<Ticket> {
+    const now = Date.now()
+    const next = await this.tickets.update(id, ticket => {
+      const fields = typeof patch === 'function' ? patch(ticket) : patch
+      // 结束时记下时间；已结束的回不来，不用清
+      const ending = fields.status !== undefined && ENDED.includes(fields.status) && !ENDED.includes(ticket.status)
+      return { ...ticket, ...fields, updatedAt: now, ...ending ? { endedAt: now } : {} }
+    })
+    this.deps.changed()
+    return next
+  }
+
+  /** 按记录排下一批：先给有后续事件的工单，再开新工单。 */
+  pump(): void {
+    if (this.disposed) return
+    const limit = this.limit
+    const tickets = [...this.tickets.entries()].map(([, ticket]) => ticket).sort((a, b) => a.createdAt - b.createdAt)
+    // 有会话、有待交付事件的开着的工单（建议还没被接受的不算）
+    for (const ticket of tickets) {
+      if (this.active.size >= limit + 1) return
+      if (isLive(ticket) && ticket.status !== 'suggested' && ticket.status !== 'queued' && ticket.sessionId && ticket.inbox.length && !this.active.has(ticket.id) && !this.stalled.has(ticket.id)) this.run(ticket.id, true)
+    }
+    // 新工单最多占 N 个，总数不超过 N + 1：预留的那 1 个只有后续事件能用
+    const fresh = () => [...this.active.values()].filter(followup => !followup).length
+    for (const ticket of tickets) {
+      if (fresh() >= limit || this.active.size >= limit + 1) return
+      if (ticket.status === 'queued' && !this.active.has(ticket.id) && !this.delayed.has(ticket.id)) this.run(ticket.id, false)
+    }
+  }
+
+  private run(id: string, followup: boolean): void {
+    this.active.set(id, followup)
+    void this.turn(id).catch(async (error: unknown) => {
+      this.home.logger.warn(`superagent: ticket ${id} failed: ${String(error)}`)
+      const status = this.tickets.get(id)?.status
+      if (error instanceof MissingWorktree) await this.markMissing(id)
+      else if (status === 'running' || status === 'queued') await this.update(id, { status: 'blocked', reportedAt: Date.now() })
+    }).finally(async () => {
+      this.active.delete(id)
+      // 这一轮里结束的（交回无需处理、完成，或被终止）：这一轮跑完再收尾（在它自己的工具调用里放手会取消这一轮）
+      const ticket = this.tickets.get(id)
+      if (ticket && !isLive(ticket)) await this.finalize(id)
+      this.pump()
+    })
+  }
+
+  /** 驱动一轮：没开始的先建 worktree 与会话、发工单说明；开着的交付待交付的事件。每次等待之后都查一下工单是不是已被终止。 */
+  private async turn(id: string): Promise<void> {
+    let ticket = this.tickets.get(id)
+    if (!ticket || !isLive(ticket)) return
+    const triggers = this.store.table('triggers')
+    let text: string
+    if (!ticket.sessionId) {
+      // 建 worktree 失败也照样建会话（在用户的仓库目录里），请模型说明原因并报卡住了：待我处理的工单都有会话可看
+      let worktreeError: string | null = null
+      if (ticket.repo && !ticket.worktree) {
+        try {
+          const worktree = await this.home.ftaiWorktrees.create(ticket.repo, `superagent/${ticket.id}`)
+          ticket = await this.update(id, { worktree: { path: worktree.path, branch: worktree.branch, base: worktree.baseBranch, head: worktree.headCommit } })
+        } catch (error) {
+          worktreeError = error instanceof Error ? error.message : String(error)
+          this.home.logger.warn(`superagent: worktree for ticket ${id} failed: ${worktreeError}`)
+        }
+        if (!isLive(this.tickets.get(id)!)) return
+      }
+      const events = [...ticket.triggerIds, ...ticket.inbox].map(item => triggers.get(item)).filter((item): item is Trigger => item !== undefined)
+      // 起点先用默认分支，用户这份仓库在哪个分支一并告诉模型，由它看完事情决定要不要换（superagent_switch_base）
+      text = ticketBrief(ticket, events, ticket.worktree, ticket.repo ? await currentBranch(ticket.repo) : null, worktreeError)
+    } else {
+      const events = ticket.inbox.map(item => triggers.get(item)).filter((item): item is Trigger => item !== undefined)
+      if (!events.length) {
+        // 清理已不存在于 triggers 表的悬空 id，避免 pump -> run -> finally -> pump 无限空转
+        const missing = ticket.inbox
+        await this.update(id, current => ({ inbox: current.inbox.filter(item => !missing.includes(item)) }))
+        return
+      }
+      text = followupInput(events)
+    }
+    const delivered = ticket.inbox
+    let owned: OwnedAgent
+    try {
+      owned = await this.session(ticket)
+    } catch (error) {
+      // 新会话建不起来（如没登录、模型不可用）：留在排队里，等一会儿再试；用户可以终止。续不上已有会话的照旧进卡住了
+      if (ticket.sessionId) throw error
+      this.home.logger.warn(`superagent: session for ticket ${id} failed, retry later: ${String(error)}`)
+      this.delayed.set(id, setTimeout(() => { this.delayed.delete(id); this.pump() }, RETRY_MS))
+      return
+    }
+    if (!isLive(this.tickets.get(id)!)) return
+    // 会话开着时 worktree 被删：发消息时宿主会把目录退回项目目录（用户自己的仓库），这里抛出、不发，进卡住了
+    await this.enterWorktree(ticket, owned)
+    ticket = await this.update(id, current => ({ status: 'running', inbox: current.inbox.filter(item => !delivered.includes(item)) }))
+    await owned.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'superagent-ticket' } }))
+    await owned.agent.whenIdle()
+    // 一轮结束还在「进行中」：没有交回结果，交给用户
+    if (this.tickets.get(id)?.status === 'running') {
+      await this.update(id, { status: 'blocked', reportedAt: Date.now() })
+    }
+  }
+
+  /**
+   * 用户自己在工单会话里对话：会话开始运行而执行器没在驱动它、工单在待我处理时改成进行中；回到空闲时还在进行中（这一轮没交回状态）
+   * 记为卡住了，同执行器一轮结束的规则。执行器驱动的轮次由 `turn` 自己改状态。
+   */
+  private async onStatus(sessionId: string, status: 'idle' | 'running'): Promise<void> {
+    const entry = [...this.tickets.entries()].find(([, ticket]) => ticket.sessionId === sessionId && isLive(ticket))
+    if (!entry || this.active.has(entry[0])) return
+    const [id, ticket] = entry
+    if (status === 'running' && NEEDS_ME.includes(ticket.status)) await this.update(id, { status: 'running' })
+    else if (status === 'idle' && ticket.status === 'running') await this.update(id, { status: 'blocked', reportedAt: Date.now() })
+  }
+
+  /**
+   * 持有工单的会话：没有时新建（记下会话 id、设预设），有时续上；都重新挂上工具。
+   * 不在这里换到 worktree：worktree 被删时会话照样持有（关口与交回结果的工具留着，结束时能放手），由调用方 `enterWorktree` 发现并进卡住了。
+   */
+  private session(ticket: Ticket): Promise<OwnedAgent> {
+    let pending = this.agents.get(ticket.id)
+    if (!pending) {
+      pending = this.open(ticket)
+      this.agents.set(ticket.id, pending)
+      pending.catch(() => { if (this.agents.get(ticket.id) === pending) this.agents.delete(ticket.id) })
+    }
+    return pending
+  }
+
+  private async open(ticket: Ticket): Promise<OwnedAgent> {
+    const id = ticket.id
+    const setup = (agentCtx: Context) => {
+      agentCtx.tools.register(reportTool(input => this.report(id, input)))
+      agentCtx.tools.register(handbackTool((triggerId, reason) => this.handback(id, triggerId, reason)))
+      agentCtx.tools.register(gitReadTool(this.deps.git))
+      // 没有仓库的工单没有 worktree，也就没有起点可换
+      if (ticket.worktree) agentCtx.tools.register(switchBaseTool(base => this.switchBase(id, base)))
+      agentCtx.tools.guard(execution => outboundGuard(execution.arguments, execution.name), { failClosed: true })
+      agentCtx.systemPrompt.section({ name: 'superagent-ticket', order: 900, text: () => workerPrompt(this.deps.hints()) })
+    }
+    if (ticket.sessionId) {
+      // 续上不传模型：会话建好后模型归它自己管（用户在输入框里换的一直有效），设置页的执行模型只定新会话的初始模型
+      return this.home.agents.resume({ resumeSessionId: ticket.sessionId, setup })
+    }
+    // 仓库是用户应用里某个项目（或在其中）时，会话建在那个项目里，侧栏归到它下面；再换到工单的 worktree 干活，项目归属不变。
+    // 没有对应项目的照旧只给目录，会话在「对话」里
+    const agentOptions = toOptions(await modelOf(this.home, state(this.store).settings.execModel, 'execute'))
+    const workspace = ticket.repo ? await this.home.workspaceRegistry.resolveByPath(ticket.repo).catch(() => null) : null
+    const where = workspace ? { workspaceId: workspace.id } : ticket.worktree?.path ?? ticket.repo ? { meta: { cwd: ticket.worktree?.path ?? ticket.repo! } } : {}
+    const owned = await this.home.agents.create({ title: ticket.title, ...where, ...agentOptions ? { agentOptions } : {}, setup })
+    await this.update(id, { sessionId: owned.agent.id })
+    await this.home.permissionPresets.set(owned.agent.id, TICKET_PRESET).catch((error: unknown) => this.home.logger.warn(`superagent: ticket preset failed: ${String(error)}`))
+    return owned
+  }
+
+  /**
+   * 把会话的目录对到工单的 worktree（建在项目里的会话起点是项目目录；每轮与续上时都再对一次，用户可能换过）。
+   * worktree 被删了时这里失败、工单进卡住了：不让会话退回用户自己的仓库目录里干活。
+   */
+  private async enterWorktree(ticket: Ticket, owned: OwnedAgent): Promise<void> {
+    if (!ticket.worktree) return
+    if (!existsSync(ticket.worktree.path)) throw new MissingWorktree(ticket.worktree.path)
+    await this.home.workingDirectory.set(owned.agent.id, ticket.worktree.path)
+  }
+
+  /**
+   * worktree 没了：等着用户回复、交了结果的工单也改成卡住了，后续事件留着不交付（`stalled`），要用户来终止。
+   * `stalled` 只在内存里：重启后 `restore` 续上会话时再查一次 worktree。
+   */
+  private async markMissing(id: string): Promise<void> {
+    const status = this.tickets.get(id)?.status
+    if (status === undefined || ENDED.includes(status)) return
+    this.stalled.add(id)
+    await this.update(id, { status: 'blocked', reportedAt: Date.now() })
+  }
+
+  /** 换工单分支的起点：只在开工前（没有改动、没有新提交），记下新的起点与提交。 */
+  private async switchBase(id: string, base: string): Promise<{ base: string; head: string }> {
+    const ticket = this.tickets.get(id)
+    if (!ticket || !isLive(ticket)) throw new Error('This ticket has ended; do not continue it.')
+    if (!ticket.worktree) throw new Error('This ticket has no worktree.')
+    const switched = await switchBase(ticket.worktree, base)
+    await this.update(id, current => ({ worktree: current.worktree && { ...current.worktree, ...switched } }))
+    return switched
+  }
+
+  private async report(id: string, input: ReportInput): Promise<void> {
+    const ticket = this.tickets.get(id)
+    if (!ticket || !isLive(ticket)) throw new Error('This ticket has ended; do not continue it.')
+    await this.update(id, { status: REPORT_STATUS[input.state], reportedAt: Date.now() })
+  }
+
+  /** 退回一个转来的事件：重新评估，不再转给这个工单。 */
+  private async handback(id: string, triggerId: string, reason: string): Promise<boolean> {
+    const triggers = this.store.table('triggers')
+    const trigger = triggers.get(triggerId)
+    const ticket = this.tickets.get(id)
+    // 工单自己的起因不能退回，只能退回转来的
+    if (!trigger || trigger.ticketId !== id || !ticket || ticket.triggerIds.includes(triggerId)) return false
+    await triggers.put(triggerId, { ...trigger, status: 'pending', ticketId: null, rejectedBy: [...trigger.rejectedBy, id] })
+    await this.update(id, current => ({ inbox: current.inbox.filter(item => item !== triggerId) }))
+    this.deps.reassess()
+    return true
+  }
+
+  /** 启动时续上开着的、有会话的工单（重新挂上工具），让用户进会话时能照常交回结果。 */
+  async restore(): Promise<void> {
+    // 结束了、会话却没归档的（归档没成功，或结束在会归档之前）：补上，免得留在侧栏里
+    const archived = new Set(await this.home.workspaceRegistry.archivedSessionIds().catch(() => null) ?? [])
+    // 旧版本的「失败」「已停止」并进「卡住了」：停止的原先算已结束，记过结束时间，清掉。旧版本「继续」排着队的、有会话的同样交给用户
+    for (const [id, ticket] of [...this.tickets.entries()]) {
+      if ((ticket.status as string) === 'failed' || (ticket.status as string) === 'stopped') await this.update(id, { status: 'blocked', endedAt: null })
+      else if (ticket.status === 'queued' && ticket.sessionId) await this.update(id, { status: 'blocked' })
+    }
+    for (const [, ticket] of this.tickets.entries()) {
+      // 用户驱动的那一轮里结束的、上次收尾没做完的：在这里补上归档与 worktree 收尾
+      if (ENDED.includes(ticket.status)) {
+        if (ticket.sessionId && !archived.has(ticket.sessionId)) await this.archive(ticket)
+        await this.cleanup(ticket)
+        continue
+      }
+      if (isLive(ticket) && ticket.sessionId) await this.reattach(ticket.id)
+      // 上次退出时正在跑的：重新交付不了中断的那一轮，交给用户看
+      if (ticket.status === 'running' && !this.active.has(ticket.id)) await this.update(ticket.id, { status: 'blocked', reportedAt: Date.now() })
+    }
+    this.pump()
+  }
+
+  /**
+   * 续上开着的工单的会话、挂上工具。续不上（如启动时模型清单还在加载，宿主报 provider 不可用）隔一会儿再试，直到续上或工单结束：
+   * 否则用户进这个会话对话时没有交回结果的工具，要等下次重启。最多试 `MAX_RESUME_ATTEMPTS` 次（约 5 分钟），之后只记日志不再试，
+   * 免得会话已不在（被删）时一直重试；之后有后续事件交付或下次启动时还会再续。worktree 不在了：会话照样持有，工单进卡住了，不再试。
+   */
+  private async reattach(id: string, attempt = 1): Promise<void> {
+    const ticket = this.tickets.get(id)
+    if (this.disposed || !ticket || !isLive(ticket) || !ticket.sessionId) return
+    try {
+      await this.enterWorktree(ticket, await this.session(ticket))
+    } catch (error) {
+      if (error instanceof MissingWorktree) {
+        this.home.logger.warn(`superagent: ticket ${id} worktree is gone, marking it blocked: ${String(error)}`)
+        await this.markMissing(id)
+        return
+      }
+      const giveUp = attempt >= MAX_RESUME_ATTEMPTS
+      this.home.logger.warn(`superagent: resume ticket ${id} failed (attempt ${String(attempt)}), ${giveUp ? 'giving up until next start' : 'retry later'}: ${String(error)}`)
+      if (this.disposed || giveUp) return
+      clearTimeout(this.delayed.get(id))
+      this.delayed.set(id, setTimeout(() => { this.delayed.delete(id); void this.reattach(id, attempt + 1) }, RETRY_MS))
+    }
+  }
+
+  // ── 用户在页面上的操作 ──────────────────────────────────────────────
+
+  /** 建议 → 执行；忽略建议（记为已终止）。 */
+  async accept(id: string): Promise<void> { await this.transition(id, ['suggested'], { status: 'queued' }) }
+  async dismiss(id: string): Promise<void> { await this.transition(id, ['suggested'], { status: 'dismissed' }); await this.finalize(id) }
+
+  /**
+   * 终止开着的工单：记为已终止，取消正在跑的一轮，放手并归档会话、收尾 worktree。执行器正驱动它时由那一轮跑完后收尾
+   * （`run` 的 finally），否则当场收尾。不记汇报时间：用户自己终止的不发通知。
+   */
+  async terminate(id: string): Promise<void> {
+    await this.transition(id, ['suggested', 'queued', 'running', 'waiting', 'ready', 'blocked'], { status: 'dismissed' })
+    clearTimeout(this.delayed.get(id))
+    this.delayed.delete(id)
+    await this.agents.get(id)?.then(({ agent }) => agent.cancel({ kind: 'user' }), () => {})
+    if (!this.active.has(id)) await this.finalize(id)
+  }
+
+  /** 终止前确认用：工单分支上还没应用的提交与未提交的改动；没有 worktree 时为 null。 */
+  async unappliedChanges(id: string): Promise<UnappliedChanges | null> {
+    const ticket = this.tickets.get(id)
+    if (!ticket?.worktree || !ticket.repo) return null
+    const { path, branch } = ticket.worktree
+    // 读不出（如 worktree 被手动删了）时不问：收尾只在确认没有未应用的提交时才删分支，读不出就留着
+    return await Promise.all([unmergedCommits(ticket.repo, branch), isDirty(path)])
+      .then(([commits, uncommitted]) => ({ branch, commits, uncommitted }), () => null)
+  }
+
+  private async transition(id: string, from: readonly TicketStatus[], patch: Partial<Ticket> | ((ticket: Ticket) => Partial<Ticket>)): Promise<Ticket> {
+    const ticket = this.tickets.get(id)
+    if (!ticket || !from.includes(ticket.status)) throw new Error(`ticket ${id} cannot change from ${ticket?.status ?? 'missing'}`)
+    const next = await this.update(id, patch)
+    this.pump()
+    return next
+  }
+
+  /** 工单结束：放手会话、归档、收尾 worktree。每个工单只做一次。 */
+  private finalize(id: string): Promise<void> {
+    let pending = this.finishing.get(id)
+    if (!pending) this.finishing.set(id, pending = this.release(id))
+    return pending
+  }
+
+  private async release(id: string): Promise<void> {
+    const owned = this.agents.get(id)
+    this.agents.delete(id)
+    await owned?.then(agent => agent.dispose(), () => {})
+    // 已结束的工单不会再动：会话归档（连同它没停的后台工作），从侧栏收走，页面上仍能只读打开
+    const ticket = this.tickets.get(id)
+    if (!ticket || !ENDED.includes(ticket.status)) return
+    if (ticket.sessionId) await this.archive(ticket)
+    await this.cleanup(ticket)
+  }
+
+  /**
+   * 结束时收尾 worktree：没提交的改动先提交到工单分支上；分支上的提交都已应用到其他本地分支（或没有新提交）时连分支一起删，
+   * 否则只删 worktree、分支永远留给用户自己合并或删。失败只记日志、记录留着，下次启动再试。
+   */
+  private async cleanup(ticket: Ticket): Promise<void> {
+    const { worktree, repo } = ticket
+    if (!worktree || !repo) return
+    // 目录已经不在了（被手动删了）：git 读不出它，不处理的话每次启动都重试、报同一条错。让 git 忘掉它（失败不管），清掉记录，分支不动
+    if (!existsSync(worktree.path)) {
+      await pruneWorktrees(repo).catch(() => {})
+      await this.update(ticket.id, { worktree: null })
+      return
+    }
+    try {
+      if (await isDirty(worktree.path)) await commitAll(worktree.path, LEFTOVER_COMMIT)
+      if (await unmergedCommits(repo, worktree.branch)) await removeWorktreeKeepBranch(repo, worktree.path)
+      // 删分支用 -D：已经按上面的标准确认过没有未应用的提交
+      else await this.home.ftaiWorktrees.remove(repo, worktree.path, worktree.branch, true)
+      await this.update(ticket.id, { worktree: null })
+    } catch (error) {
+      this.home.logger.warn(`superagent: clean up worktree of ticket ${ticket.id} failed: ${String(error)}`)
+    }
+  }
+
+  private async archive(ticket: Ticket): Promise<void> {
+    await this.home.workspaceRegistry.archiveSession(ticket.sessionId!, { stopActivity: true }).catch((error: unknown) => this.home.logger.warn(`superagent: archive ticket ${ticket.id} failed: ${String(error)}`))
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true
+    for (const timer of this.delayed.values()) clearTimeout(timer)
+    this.delayed.clear()
+    await Promise.all([...this.agents.keys()].map(id => this.release(id)))
+  }
+}

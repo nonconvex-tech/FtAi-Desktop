@@ -82,6 +82,15 @@ export declare const useStartChat: () => (content: string) => boolean
 /** 新建一个还没发消息的对话并切过去，返回它的 id，内容由用户自己输入。应用未就绪或组件已卸载时返回 null。 */
 export declare const useNewChat: () => () => string | null
 
+/**
+ * 托管会话的视图（`view.session`）主列里的对话：显示视图此刻托管的会话，与首页打开同一会话时完全同步（输入、运行状态、已读）；
+ * 看得见就标已读；没有托管的会话时不画。只在声明了 `view.session` 的视图里用。
+ */
+export declare const SessionChat: ComponentType
+
+/** 一条会话此刻的状态标（运行中、待输入、待审批、出错、未读），与首页侧栏这条会话的标记一致；空闲时不画。 */
+export declare const SessionStatusMark: ComponentType<{ sessionId: string }>
+
 // ── 远程设备（设备中心）────────────────────────────────────────────────────
 
 /** 这台电脑当控制端连着的一台设备的连接状态。 */

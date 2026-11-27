@@ -572,7 +572,14 @@ parentAgent?: string,
 /**
  * 绝对路径；不给时用宿主的默认目录。
  */
-cwd?: string, agentOptions?: AgentOptions, 
+cwd?: string, 
+/**
+ * 建在哪个工作区（界面的项目）里，同 `session.create` 的 `projectId`：目录取工作区的路径，建好即挂到它下面，会话出现在
+ * 侧栏的这个项目里。不能与 `cwd` 同给，同给报 `invalid_params`；工作区不在报 `workspace/not-found`，不建会话。挂接失败
+ * 时会话照常建好返回（留在项目之外），只记日志。要在别的目录里干活（如 worktree），建好后经 `workingDirectory.set`
+ * 换目录：项目归属认的是会话建立时的目录，换目录不影响。
+ */
+workspaceId?: string, agentOptions?: AgentOptions, 
 /**
  * 模型在这个会话（及它的子 agent 的会话）里跑的命令额外加的环境变量，插件放手（`dispose`）或插件进程退出时撤掉。只在
  * 内存里，不记进会话日志，宿主重启后要重新给。宿主自己设的 `FTAI_*` 以宿主的为准；不按名字过滤（宿主自己的环境里名字带
@@ -580,15 +587,21 @@ cwd?: string, agentOptions?: AgentOptions,
  */
 env?: { [key in string]: string }, 
 /**
- * 列不列在用户的会话列表里（桌面端的侧栏、搜索与项目，手机上的列表），不给时列出。只有外部应用（`ftai app`）建的会话能给
- * false，别处给 false 报 `invalid_params`。宿主把它连同应用记进会话，从这个会话分叉出的会话沿用。
+ * 列不列在用户的会话列表里（桌面端的侧栏、搜索与项目，手机上的列表），不给时列出。外部应用（`ftai app`）与一方插件能给
+ * false，第三方插件给 false 报 `invalid_params`。宿主把它连同应用或插件名记进会话，从这个会话分叉出的会话沿用；外部应用的
+ * 在桌面端打开时只读，一方插件的照常能对话（入口由插件自己的页面给）。
  */
 listed?: boolean, 
 /**
  * 新会话的 Agent 预设（0.12 的 `meta.agentPreset`），记进会话头；不给时用用户选的默认预设。没有这个预设时报
  * `agent-preset/not-found`。
  */
-agentPreset?: string, };
+agentPreset?: string, 
+/**
+ * 新会话的标题，当作用户起的记下：之后不再自动生成，用户照样能改。外部应用（`ftai app`）与一方插件能给，第三方插件给时报
+ * `invalid_params`；规整后没有可见字符时报 `session/title-invalid`。
+ */
+title?: string, };
 
 export type AgentOptions = { provider?: string, model?: string, reasoningEffort?: string, maxTokens?: number, };
 

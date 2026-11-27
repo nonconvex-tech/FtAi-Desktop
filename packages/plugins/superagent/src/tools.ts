@@ -1,0 +1,128 @@
+/** 主会话与工单会话的专用工具。只注册在对应会话的 `agent.ctx` 上，别的会话看不到。 */
+import { defineTool, type ToolDefinition } from '@ftai/plugin-sdk/host'
+import { parseThread, type HostClient } from './sources/hosting.ts'
+import type { RouteDecision, RouteResult } from './routing.ts'
+import type { ReportState } from './types.ts'
+
+const json = (value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }]
+
+export function routeTool(route: (decisions: RouteDecision[]) => Promise<RouteResult[]>): ToolDefinition {
+  return defineTool({
+    name: 'superagent_route',
+    description: 'Record where each candidate of the current batch goes, one decision per trigger_id, all in one call. kind ignore needs only a reason. kind attach adds the candidate to an open ticket (ticket_id). kind accept opens a new ticket: give title, reason (what you will do), repo when the work involves code in a listed repository, and also_trigger_ids for other candidates about the same work. Each decision is answered on its own; a refused one leaves the others recorded, so fix and resend only the refused ones. The user decides on a new ticket from its title and reason alone, before any work starts.',
+    parameters: {
+      decisions: {
+        type: 'array', required: true,
+        items: {
+          type: 'object', additionalProperties: false,
+          properties: {
+            trigger_id: { type: 'string', required: true },
+            kind: { type: 'string', enum: ['ignore', 'accept', 'attach'], required: true },
+            reason: { type: 'string', required: true, description: 'ignore and attach: one sentence, why. accept: the plan the user approves, shown on its own under the title, so start with the action and no subject. One sentence, two at most. Only work that can be done on this computer: find the cause, prepare a fix on a branch, draft a reply for the user to send. Never promise to send, post, comment or push. Do not restate the event.' },
+            title: { type: 'string', description: 'accept: a short name for the work, like a chat title: about 5 words, or about 10 Chinese characters and never more than 12. Name the one main action and its object; leave details, lists of items and second tasks to reason. Not who asked or where it came from; no prefix, colon or list. The ticket list shows it on one narrow line.' },
+            repo: { type: 'string', description: 'accept: the path of a listed repository, when the work involves its code.' },
+            also_trigger_ids: { type: 'array', items: { type: 'string' }, description: 'accept: other candidates of this batch about the same work.' },
+            ticket_id: { type: 'string', description: 'attach: the open ticket.' },
+          },
+        },
+      },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
+    execute: async args => ({ results: await route(args.decisions as RouteDecision[]) }),
+  })
+}
+
+export function gitReadTool(clientFor: (host: string) => Promise<HostClient | null>): ToolDefinition {
+  return defineTool({
+    name: 'superagent_git_read',
+    description: 'Read an Issue, merge request or pull request of a git event: title, state, description and the latest 30 comments (for a pull request, also review comments and reviews). thread is the thread key shown with the event, such as git:<host>:<project>#<number> for an Issue or git:<host>:<project>!<number> for a merge request or pull request. Read only.',
+    parameters: { thread: { type: 'string', required: true } },
+    output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
+    isConcurrencySafe: true,
+    execute: async (args, exec) => {
+      const thread = parseThread(args.thread)
+      if (!thread) throw new Error('thread must look like git:<host>:<project>#<number> or git:<host>:<project>!<number>')
+      const client = await clientFor(thread.host)
+      if (!client) throw new Error(`no working token for ${thread.host}`)
+      return client.thread(thread.project, thread.mr, thread.iid, exec.signal)
+    },
+  })
+}
+export interface ReportInput {
+  state: ReportState
+}
+
+export function reportTool(report: (input: ReportInput) => Promise<void>): ToolDefinition {
+  return defineTool({
+    name: 'superagent_report',
+    description: 'Record this ticket\'s state. ready: your work waits for the user: a reply draft to send, a conclusion, or commits to apply. question: one concrete question to the user blocks you. blocked: something stops you, outside your reach or an error; say what in your reply. dropped: the goal no longer applies, checked, or the user told you in this conversation to drop it. done: the ticket\'s goal is met, checked against the code or the Issue, merge request or pull request, by you or anyone else; a draft or conclusion the user still has to act on is ready, not done. dropped and done end the ticket. Call it once at the end of the turn, then end the turn with your reply to the user. The user reads that reply; this tool records only the state.',
+    parameters: {
+      state: { type: 'string', enum: ['ready', 'question', 'blocked', 'dropped', 'done'], required: true },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
+    execute: async args => {
+      await report(args)
+      return { reported: true }
+    },
+  })
+}
+
+export function switchBaseTool(switchBase: (base: string) => Promise<{ base: string; head: string }>): ToolDefinition {
+  return defineTool({
+    name: 'superagent_switch_base',
+    description: 'Restart this ticket\'s branch from another branch before you change anything, when the work belongs there: the source branch of the merge request or pull request, a branch the events name, or the branch the code you need only exists on. base is a local branch name or an origin branch (with or without origin/). It works only while the worktree has no changes and no new commits; the branch keeps its name. Local only.',
+    parameters: { base: { type: 'string', required: true } },
+    output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
+    execute: async args => switchBase(args.base),
+  })
+}
+
+export function handbackTool(handback: (triggerId: string, reason: string) => Promise<boolean>): ToolDefinition {
+  return defineTool({
+    name: 'superagent_handback',
+    description: 'Hand back a forwarded event that is not about this ticket, so it is assessed again without this ticket. trigger_id is from the follow-up event.',
+    parameters: { trigger_id: { type: 'string', required: true }, reason: { type: 'string', required: true, description: 'One sentence: why it is not about this ticket.' } },
+    output: { schema: { type: 'json' }, render: (_args, value) => json(value) },
+    execute: async args => ({ handed_back: await handback(args.trigger_id, args.reason) }),
+  })
+}
+
+/**
+ * 不执行命令、也不外发请求的纯本地工具：不经 `outboundGuard` 扫描，避免编辑文档/代码或查代码时因为正文里出现
+ * `git push`、`gh pr create` 等字样被误拦。
+ */
+const NON_OUTBOUND_TOOLS = new Set(['read', 'read_image', 'write', 'edit', 'glob', 'grep', 'todo_write', 'ask_user_question'])
+
+/**
+ * 工单会话的关口：推送与写托管平台（GitLab、GitHub）的命令直接拒绝，不交给审查者判断。对命令类工具参数里的所有字符串按行检查，
+ * 跳过纯本地文件/搜索工具，避免编辑代码或 `git commit -m "fix push"` 被误拦。拒绝说明是模型可见文本，不写平台名。
+ * ponytail: 只认常见写法（git push、glab 与 gh 的写子命令、glab api / gh api 带写方法或字段、curl 带写方法或请求体打 /api/v4、/api/v3、api.github.com）；绕开写法由「替我审批」的审查者兜底
+ */
+const OUTBOUND = [
+  // git push：允许 push 前出现常见全局选项（-C/-c/--git-dir 等），不误拦 git commit -m "...push..." / git log --grep=push
+  /\bgit\s+(?:(?:-[Cc]|--git-dir|--work-tree|--namespace|--super-prefix|--config-env)(?:\s*=\s*|\s+)(?:'[^']*'|"[^"]*"|\S+)\s+|-[^\s;&|]+\s+)*push\b/,
+  /\bglab\s+(?:(?:-R|--repo)(?:\s*=\s*|\s+)\S+\s+|-[^\s;&|]+\s+)*(mr|issue|release|repo|ci|variable|label|snippet)\s+(create|new|note|comment|merge|close|reopen|approve|revoke|update|delete|fork|retry|run|cancel|set)\b/,
+  /\bglab\s+(?:(?:-R|--repo)(?:\s*=\s*|\s+)\S+\s+|-[^\s;&|]+\s+)*api\b[^\n;&|]*(-X|--method)(?:\s*=\s*|\s*)['"]?(POST|PUT|PATCH|DELETE)\b/i,
+  // glab api 与 gh api 带字段/请求体时均默认 POST，除非写明 GET
+  /\bglab\s+(?:(?:-R|--repo)(?:\s*=\s*|\s+)\S+\s+|-[^\s;&|]+\s+)*api\b(?![^\n;&|]*(-X|--method)(?:\s*=\s*|\s*)['"]?GET\b)[^\n;&|]*\s(-f|-F|--field|--raw-field|--input)(?:=|\s|$)/,
+  /\bgh\s+(?:(?:-R|--repo)(?:\s*=\s*|\s+)\S+\s+|-[^\s;&|]+\s+)*(pr|issue|release|repo|gist|label|run|workflow|secret|variable|cache|project)\s+(create|new|comment|edit|close|reopen|merge|review|ready|delete|lock|unlock|pin|unpin|transfer|develop|fork|rename|archive|sync|cancel|rerun|run|enable|disable|set|upload)\b/,
+  /\bgh\s+(?:(?:-R|--repo)(?:\s*=\s*|\s+)\S+\s+|-[^\s;&|]+\s+)*api\b[^\n;&|]*(-X|--method)(?:\s*=\s*|\s*)['"]?(POST|PUT|PATCH|DELETE)\b/i,
+  /\bgh\s+(?:(?:-R|--repo)(?:\s*=\s*|\s+)\S+\s+|-[^\s;&|]+\s+)*api\b(?![^\n;&|]*(-X|--method)(?:\s*=\s*|\s*)['"]?GET\b)[^\n;&|]*\s(-f|-F|--field|--raw-field|--input)(?:=|\s|$)/,
+  // curl 写方法或带请求体，打 GitLab（/api/v4/）或 GitHub（api.github.com、/api/v3/）的接口；方法与地址的先后不限
+  /\bcurl\b(?=[^\n;&|]*((-X|--request)(?:\s*=\s*|\s*)['"]?(POST|PUT|PATCH|DELETE)\b|\s(-d|--data[\w-]*|--json|-F|--form)(?:=|\s|$)))(?=[^\n;&|]*(\/api\/v[34]\/|api\.github\.com))/i,
+]
+
+function extractStrings(value: unknown, out: string[] = []): string[] {
+  if (typeof value === 'string') out.push(value)
+  else if (Array.isArray(value)) for (const item of value) extractStrings(item, out)
+  else if (value && typeof value === 'object') for (const item of Object.values(value)) extractStrings(item, out)
+  return out
+}
+
+export function outboundGuard(args: unknown, toolName?: string): string | undefined {
+  if (toolName && (NON_OUTBOUND_TOOLS.has(toolName) || toolName.startsWith('superagent_'))) return undefined
+  const lines = extractStrings(args).flatMap(text => text.split(/\r?\n/))
+  return lines.some(line => OUTBOUND.some(pattern => pattern.test(line)))
+    ? 'Publishing is not allowed in this ticket: no git push and no writes to the code host (Issues, merge requests, pull requests, comments, reviews). Keep the work local and put any reply in your answer to the user as a draft.'
+    : undefined
+}

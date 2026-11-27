@@ -143,6 +143,18 @@ export function isManagedWorktreeActive(session: Session | null | undefined): bo
   return !!session?.worktree && worktreeActiveWorkspace(session).kind === "managed"
 }
 
+/** 托管 worktree 的根目录（宿主给的）。启动时由 worktree 设置读一次；读到之前为空，下面那条规则不生效。 */
+let managedWorktreeRoot = ""
+
+export function setManagedWorktreeRoot(root: string): void {
+  managedWorktreeRoot = root
+}
+
+/** 目录在托管 worktree 里（根目录还没读到时为否）。 */
+export function isInManagedWorktree(path: string | undefined): boolean {
+  return !!managedWorktreeRoot && !!path && isPathWithin(managedWorktreeRoot, path)
+}
+
 // 工作区解析：cwd 与「它是否为项目工作区」必须出自同一次计算。
 // 若拆成两处独立判断（如仅凭 projectId 判断解锁），项目被删除/未加载/
 // 无 folderPath 时 cwd 会静默回退到 session.cwd（公共默认目录），
@@ -168,6 +180,9 @@ export function resolveSessionWorkspace(
   }
   if (session?.projectId) {
     const projectCwd = projects.find((project) => project.id === session.projectId)?.folderPath
+    // 插件建在项目里、再换到托管 worktree 干活的会话（如主动助理的工单）：界面没有它的 worktree 绑定，当前目录以宿主为准。
+    // 退回项目根目录的话，发送前对齐目录会把它切回用户自己的检出，文件与 Git 面板也看错地方
+    if (projectCwd && isInManagedWorktree(session.cwd)) return { cwd: session.cwd!, isProjectWorkspace: true }
     if (projectCwd) return { cwd: projectCwd, isProjectWorkspace: true }
   }
   return { cwd: session?.cwd || "", isProjectWorkspace: false }

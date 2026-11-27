@@ -120,6 +120,12 @@ pub trait AccountExtension: Send + Sync {
         Box::pin(async { Ok(()) })
     }
 
+    /// 接管当前会话时，从配置中心的一项模型配置（同新会话默认模型的写法）里取本扩展路由的模型
+    /// （`ftaiConfiguredModels.get`）；只认路由当前清单里有的模型，没有时为 `None`。
+    fn configured_model(&self, _config: Option<&Value>) -> Option<ftai_ext::ModelRef> {
+        None
+    }
+
     /// 可选的文档 OCR 识别模型 `(provider, model)`。
     fn ocr_model(&self) -> Option<(String, String)> {
         None

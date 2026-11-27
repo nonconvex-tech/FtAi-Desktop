@@ -1,0 +1,192 @@
+/**
+ * Git 的内置来源（id `git`）：按勾选仓库 origin 的托管地址读事件。勾选仓库按托管地址分组，每个地址认一个平台（{@link Platform}），
+ * 各一份令牌与游标（`{ [地址]: { since } }`，毫秒）。
+ *
+ * - 一个地址第一次读（没有游标）：游标设为当前时间，之前已有的事件不处理。
+ * - 睡眠后补跑：游标早于 24 小时前时只从 24 小时前读起；功能关掉再打开同样（游标留在存储里）。
+ * - 一个地址读失败时只跳过它，游标不动；令牌失效时下一轮重新解析（可能换成了本机命令行工具的）。
+ * 调度（每 60 秒、同时只跑一轮）在 `feeds.ts`。
+ */
+import type { Context } from 'cordis'
+import type { FeedEvent, MessageFeed } from '@ftai/plugin-sdk/host'
+import { CATCH_UP_MS } from '../feeds.ts'
+import { GithubClient, ghToken, tokenRef as githubTokenRef } from './github.ts'
+import { GitlabClient, glabToken, tokenRef as gitlabTokenRef } from './gitlab.ts'
+import { HostError, parseThread, type Fetch, type HostClient, type HostUser, type Platform } from './hosting.ts'
+import { repoRemote } from '../repos.ts'
+import { liveTickets } from '../routing.ts'
+import { patchState, state, type Store } from '../store.ts'
+import type { GitHostView } from '../types.ts'
+
+/** 一个托管地址的游标：只处理这之后（毫秒）的事件。首次开启时是本机时间，之后是托管平台给的时间。 */
+export type GitCursor = Record<string, { since: number }>
+
+/** 一个托管地址的令牌与账号：`source` 是令牌从哪来（自己存的或本机命令行工具的）。 */
+type HostAuth = { client: HostClient; user: HostUser; source: 'token' | 'cli' } | { error: HostError['code'] | 'no-token' }
+
+/** 每个平台怎么建客户端、令牌存在哪、本机命令行工具的令牌怎么取。 */
+interface PlatformKit {
+  client(host: string, token: string, fetch: Fetch): HostClient
+  tokenRef(host: string): string
+  cliToken(host: string): Promise<string | null>
+}
+
+const PLATFORMS: Record<Platform, PlatformKit> = {
+  gitlab: { client: (host, token, fetch) => new GitlabClient(host, token, fetch), tokenRef: gitlabTokenRef, cliToken: host => glabToken(host) },
+  github: { client: (host, token, fetch) => new GithubClient(host, token, fetch), tokenRef: githubTokenRef, cliToken: host => ghToken(host) },
+}
+
+/** 公共地址直接认；其余地址的探测结果记在存储里。 */
+const KNOWN: Record<string, Platform> = { 'github.com': 'github', 'gitlab.com': 'gitlab' }
+
+export class GitFeed implements MessageFeed<GitCursor> {
+  readonly id = 'git'
+  readonly name = 'Git'
+  /** 同一 Issue、MR 或 PR 的后续事件直接归到已在处理它的工单。 */
+  readonly threadIsTask = true
+  readonly hint = 'Read the Issue, merge request or pull request of a git event with superagent_git_read and its thread key.'
+  /** 托管地址 → 已校验的令牌与账号；令牌换了或校验失败时重新解析。 */
+  private readonly auth = new Map<string, Promise<HostAuth>>()
+  /** 进行中的探测：同一地址同时只探一次。 */
+  private readonly probes = new Map<string, Promise<Platform | 'unsupported' | null>>()
+
+  constructor(private readonly home: Context, private readonly store: Store | Promise<Store>, private readonly fetch: Fetch = globalThis.fetch as Fetch, private readonly now: () => number = Date.now) {}
+
+  /**
+   * 这个地址的平台：公共地址直接认，其余地址不带令牌探测一次并记进存储（只发往用户自己仓库的地址）。
+   * `/api/v4/version` 回 401 或 JSON 是 GitLab；否则 `/api/v3/meta` 回带 `installed_version` 的 JSON 是 GitHub Enterprise；都不是记 `unsupported`。
+   * 连不上、或任一接口回 5xx / 429 时为 null，不记，下次再探。
+   */
+  async platformOf(host: string): Promise<Platform | 'unsupported' | null> {
+    const known = KNOWN[host] ?? state(await this.store).platforms[host]
+    if (known) return known
+    let pending = this.probes.get(host)
+    if (!pending) {
+      pending = this.probe(host).finally(() => this.probes.delete(host))
+      this.probes.set(host, pending)
+    }
+    return pending
+  }
+
+  private async probe(host: string): Promise<Platform | 'unsupported' | null> {
+    const get = async (path: string) => {
+      const response = await this.fetch(`https://${host}${path}`, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(5000) })
+      return { status: response.status, body: response.ok ? await response.json().catch(() => null) as Record<string, unknown> | null : null }
+    }
+    try {
+      const gitlab = await get('/api/v4/version')
+      const meta = gitlab.status === 401 || gitlab.body ? null : await get('/api/v3/meta')
+      const platform = gitlab.status === 401 || gitlab.body ? 'gitlab' : typeof meta?.body === 'object' && meta.body !== null && 'installed_version' in meta.body ? 'github' : 'unsupported'
+      // 服务端临时出错（5xx、限流）时答案不算数：不记，下次再探，免得一次 502 把 GitLab / GitHub 地址永久记成不支持
+      if (platform === 'unsupported' && [gitlab, meta].some(item => item && (item.status >= 500 || item.status === 429))) return null
+      await patchState(await this.store, current => ({ platforms: { ...current.platforms, [host]: platform } }))
+      return platform
+    } catch {
+      return null
+    }
+  }
+
+  /** 勾选仓库按托管地址分组：地址 → 项目路径。认不出远程的仓库不算。 */
+  async projectsByHost(): Promise<Map<string, string[]>> {
+    const hosts = new Map<string, string[]>()
+    for (const repo of state(await this.store).settings.repos) {
+      const remote = await repoRemote(repo.path)
+      if (remote) hosts.set(remote.host, [...hosts.get(remote.host) ?? [], remote.project])
+    }
+    return hosts
+  }
+
+  async poll(cursor: GitCursor | null, signal?: AbortSignal): Promise<{ events: FeedEvent[]; cursor: GitCursor }> {
+    const store = await this.store
+    const next: GitCursor = { ...cursor }
+    const events: FeedEvent[] = []
+    const now = this.now()
+    for (const [host, projects] of await this.projectsByHost()) {
+      const auth = await this.authOf(host)
+      if ('error' in auth) continue
+      const current = next[host]
+      // 首次开启只设游标（本机时间），之前已有的不处理
+      if (!current) { next[host] = { since: now }; continue }
+      try {
+        const since = Math.max(current.since, now - CATCH_UP_MS)
+        const mine = await auth.client.events(projects, auth.user, since, signal)
+        // 进行中工单所在的线程：别人的 Issue 上不 @我 的后续评论只能这样读到；最近动过的工单先读（每轮有上限）。
+        // 与上一路重叠的不排除，同一条评论按事件 id 去重；落在工单线程上的事件由评估前的准入直接转给工单
+        const projectSet = new Set(projects.map(project => project.toLowerCase()))
+        const threads = liveTickets(store).sort((a, b) => b.updatedAt - a.updatedAt).flatMap(ticket => ticket.threads)
+          .filter(thread => { const parsed = parseThread(thread); return parsed?.host === host && projectSet.has(parsed.project.toLowerCase()) })
+        const ticketNotes = await auth.client.threadNotes([...new Set(threads)], auth.user, since, signal)
+        events.push(...mine.events, ...ticketNotes.events)
+        // 游标用托管平台给的时间（这一轮见到的最新），不用本机时间：本机时钟比服务器快时，中间那段会漏。没见到新的就不动
+        const latest = Math.max(mine.latest ?? 0, ticketNotes.latest ?? 0)
+        if (latest > current.since) next[host] = { since: latest }
+      } catch (error) {
+        if (error instanceof HostError && error.code === 'unauthorized') this.auth.delete(host)
+        this.home.logger.warn(`superagent: git poll ${host} failed: ${String(error)}`)
+      }
+    }
+    return { events, cursor: next }
+  }
+
+  /** 先用自己存的令牌，没有时用本机命令行工具的；校验成功才算。 */
+  authOf(host: string): Promise<HostAuth> {
+    let pending = this.auth.get(host)
+    if (!pending) {
+      pending = this.resolveAuth(host)
+      this.auth.set(host, pending)
+      // 失败的不缓存：下一轮或用户填了令牌后重新解析
+      void pending.then(auth => { if ('error' in auth && this.auth.get(host) === pending) this.auth.delete(host) })
+    }
+    return pending
+  }
+
+  /** 这个地址已校验的客户端；没连上时为 null。 */
+  async client(host: string): Promise<HostClient | null> {
+    const auth = await this.authOf(host)
+    return 'error' in auth ? null : auth.client
+  }
+
+  private async resolveAuth(host: string): Promise<HostAuth> {
+    const platform = await this.platformOf(host)
+    if (!platform) return { error: 'unreachable' }
+    if (platform === 'unsupported') return { error: 'unsupported' }
+    const kit = PLATFORMS[platform]
+    const stored = (await this.home.credentials.resolve(kit.tokenRef(host)).catch(() => null))?.value
+    const token = stored ?? await kit.cliToken(host).catch(() => null)
+    if (!token) return { error: 'no-token' }
+    const client = kit.client(host, token, this.fetch)
+    try {
+      return { client, user: await client.user(), source: stored ? 'token' : 'cli' }
+    } catch (failure) {
+      return { error: failure instanceof HostError ? failure.code : 'unreachable' }
+    }
+  }
+
+  /** 校验并存下一个地址的令牌；校验失败时不存，抛出 {@link HostError}。 */
+  async setToken(host: string, token: string): Promise<HostUser> {
+    const platform = await this.platformOf(host)
+    if (!platform) throw new HostError('unreachable', `${host} is unreachable`)
+    if (platform === 'unsupported') throw new HostError('unsupported', `${host} is not a supported host`)
+    const kit = PLATFORMS[platform]
+    const client = kit.client(host, token.trim(), this.fetch)
+    const user = await client.user()
+    await this.home.credentials.set(kit.tokenRef(host), token.trim())
+    this.auth.set(host, Promise.resolve({ client, user, source: 'token' }))
+    return user
+  }
+
+  async clearToken(host: string): Promise<void> {
+    const platform = await this.platformOf(host)
+    if (platform && platform !== 'unsupported') await this.home.credentials.unset(PLATFORMS[platform].tokenRef(host))
+    this.auth.delete(host)
+  }
+
+  /** 设置页的托管地址：勾选仓库用到的每个地址的平台、账号或问题。 */
+  async hosts(): Promise<GitHostView[]> {
+    return Promise.all([...(await this.projectsByHost()).keys()].map(async host => {
+      const [found, auth] = await Promise.all([this.platformOf(host), this.authOf(host)])
+      const platform = found === 'unsupported' ? null : found
+      return 'error' in auth ? { host, platform, account: null, source: null, error: auth.error } : { host, platform, account: auth.user.username, source: auth.source, error: null }
+    }))
+  }
+}

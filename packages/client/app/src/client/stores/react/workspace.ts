@@ -6,7 +6,7 @@ import type { ProjectCatalog } from '@/services/project.service'
 import type { ModelCatalogView } from '@/services/provider.service'
 import { isModelAvailable, resolveModelSelection, selectedOrchestrator, supportedEffort, type ModelSelection } from '@/lib/model-selection'
 import { isPermissionMode, isReasoningEffort } from '@/lib/session-validation'
-import { appOnly } from '@/lib/session-app'
+import { unlisted } from '@/lib/session-app'
 import { isUnread } from '@/lib/sidebar-sessions'
 import {
   defaultPinnedOrder,
@@ -291,7 +291,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
   }
   /** 列在侧栏与搜索里的会话：外部应用声明不列出的不在其中（仍在目录里，经通知等入口打开时只读）。 */
   function visibleIds(sessions = store.getState().sessions, ids = store.getState().sessionIds) {
-    return ids.filter(id => { const s = sessions.get(id)!; return !s.pending && !s.archived && !appOnly(s) })
+    return ids.filter(id => { const s = sessions.get(id)!; return !s.pending && !s.archived && !unlisted(s) })
       .sort((a, b) => Number(!!sessions.get(b)!.pinned) - Number(!!sessions.get(a)!.pinned) || sessions.get(b)!.updatedAt - sessions.get(a)!.updatedAt)
   }
   /**

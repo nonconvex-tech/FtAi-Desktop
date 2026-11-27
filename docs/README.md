@@ -20,7 +20,7 @@
 | 模型与账号 | [模型列表的标识、说明与能力](features/model-list-metadata.md)、[使用自己的 API Key（BYOK）](features/model-providers-byok.md) |
 | 设置与帮助 | [个性化](features/personalization.md)、[存储空间](features/storage-usage.md)、[问题反馈](features/feedback.md) |
 | 性能 | [渲染性能的约束](features/render-performance.md) |
-| 一方功能 | [自选股与行情详情](features/watchlist.md)、[远程控制](features/remote-control.md) |
+| 一方功能 | [自选股与行情详情](features/watchlist.md)、[远程控制](features/remote-control.md)、[主动助理](features/superagent.md) |
 
 ## 文档维护约定
 

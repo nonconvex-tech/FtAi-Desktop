@@ -30,6 +30,7 @@
     "@ftai/plugin-remote-control": "workspace:*",
     "@ftai/plugin-sdk-internal": "workspace:*",
     "@ftai/plugin-sources": "workspace:*",
+    "@ftai/plugin-superagent": "workspace:*",
     "@ftai/plugin-terminal-controller": "workspace:*",
     "@ftai/plugin-update": "workspace:*",
     "@ftai/plugin-watchlist": "workspace:*",

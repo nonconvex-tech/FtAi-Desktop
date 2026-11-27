@@ -7,6 +7,11 @@ import {
 import type { PersistenceService } from "@/types/persistence";
 import type { ReactWorkspace } from "./workspace";
 import { planWorktreeCleanup } from "@/lib/worktree-cleanup";
+import {
+  isInManagedWorktree,
+  isPathWithin,
+  setManagedWorktreeRoot,
+} from "@/lib/workspace";
 import { logger } from "@/lib/logger";
 
 export function createWorktreeSettings(
@@ -63,6 +68,8 @@ export function createWorktreeSettings(
           services.persistence.get("worktree:keep-limit", 15),
           services.worktree.root().catch(() => ""),
         ]);
+        // 会话解析目录时要认托管 worktree（插件建的、没有界面绑定的会话），根目录只在这里读
+        setManagedWorktreeRoot(root);
         if (!disposed)
           store.setState({
             autoCleanup: autoCleanup === true,
@@ -213,6 +220,11 @@ export function createWorktreeSettings(
     const managed = await services.worktree.listManaged();
     if (disposed) return;
     const sessions = [...workspace.store.getState().sessions.values()];
+    const unboundCwds = sessions.flatMap((session) =>
+      !session.worktree && !session.archived && isInManagedWorktree(session.cwd)
+        ? [session.cwd!]
+        : [],
+    );
     const plan = planWorktreeCleanup({
       managed,
       owners: sessions.flatMap((session) =>
@@ -226,7 +238,14 @@ export function createWorktreeSettings(
             ]
           : [],
       ),
-      protectedPaths: new Set(),
+      // 插件建的会话（如主动助理的工单）在托管 worktree 里干活但没有界面绑定：它当前所在的 worktree（含子目录）不当成无主的清掉
+      protectedPaths: new Set(
+        managed
+          .filter((item) =>
+            unboundCwds.some((cwd) => isPathWithin(item.path, cwd)),
+          )
+          .map((item) => item.path),
+      ),
       keepCount: store.getState().keepLimit,
       ownerlessGraceMs: 3600000,
       nowMs: Date.now(),

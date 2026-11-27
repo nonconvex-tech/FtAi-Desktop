@@ -264,6 +264,24 @@ it('a chat a controller has open carries the open mark, named after the driving 
   remove()
 })
 
+it('a chat a feature marks carries its icon while idle, gives way to status, and follows invalidate', async () => {
+  const f = await fixture()
+  let marked = new Set(['loose0'])
+  const remove = f.registry.register({ id: 'assistant', name: () => 'Assistant', description: () => '', sessionMark: { marks: (id) => marked.has(id), icon: () => null, label: () => 'Created by the assistant' } })
+  const mark = (id: string) => f.row(id)?.querySelector('[aria-label="Created by the assistant"]') ?? null
+  await act(async () => {})
+  expect(mark('loose0')).not.toBeNull()
+  expect(mark('pin')).toBeNull()
+  act(() => f.app.workspace.markUnread('loose0'))
+  expect(mark('loose0')).toBeNull()
+  act(() => f.app.workspace.markRead('loose0'))
+  expect(mark('loose0')).not.toBeNull()
+  marked = new Set()
+  await act(async () => f.registry.invalidate())
+  expect(mark('loose0')).toBeNull()
+  remove()
+})
+
 it('Codex alignment: single indicator hides schedule clock under unread, hover has only pin+archive, only active title double-click renames, auto-reveal expands collapsed project, and running chat prompts stop-and-archive', async () => {
   const f = await fixture()
   // 1. 单指示器：loose1 绑着活跃定时任务，空闲时显示时钟；标未读后时钟让位给未读圆点

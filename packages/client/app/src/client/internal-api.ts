@@ -17,6 +17,8 @@ import { logger } from '@/lib/logger'
 import { trackingService } from '@/services/tracking.service'
 import { windowChromeService } from '@/services/window-chrome.service'
 import { AuxWindow as AuxWindowImpl, focusAuxWindow as focusAuxWindowImpl } from '@/components/react/ui/AuxWindow'
+import { HostedChat } from '@/components/react/layout/workspace-view'
+import { SessionStatusMark as SessionStatusMarkImpl } from '@/components/react/sidebar/SidebarParts'
 import { registerInternalSso as registerInternalSsoImpl } from '@/lib/internal-sso-registry'
 import { registerManagedModelExtension as registerManagedModelExtensionImpl } from '@/lib/managed-provider-registry'
 import {
@@ -46,6 +48,8 @@ const api: typeof import('@ftai/plugin-sdk-internal/app') = {
   chooseDirectory: title => dialogService.chooseDirectory(title),
   useStartChat: usePluginStartChat,
   useNewChat: usePluginNewChat,
+  SessionChat: HostedChat,
+  SessionStatusMark: SessionStatusMarkImpl,
   useConnectedDevices: usePluginConnectedDevices,
   useAddableDevices: usePluginAddableDevices,
   useSessionActivity: usePluginSessionActivity,
@@ -91,6 +95,8 @@ export const {
   chooseDirectory,
   useStartChat,
   useNewChat,
+  SessionChat,
+  SessionStatusMark,
   useConnectedDevices,
   useAddableDevices,
   useSessionActivity,

@@ -12,6 +12,7 @@ anyhow.workspace = true
 base64 = "0.22"
 # Windows 上 canonicalize 给出 `\\?\C:\...`，git 与界面都要普通写法
 dunce = "1"
+ftai-ext = { path = "../../crates/ext" }
 ftai-framework = { path = "../../crates/framework" }
 ftai-remote = { path = "../../crates/remote" }
 futures.workspace = true

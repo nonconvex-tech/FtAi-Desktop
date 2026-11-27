@@ -3,7 +3,7 @@ import { AutomationSidebar, AutomationsView } from '../automations/View'
 import { AutomationDialogs } from '../automations/Editor'
 import { IconClock } from '@tabler/icons-react'
 import { CapabilityCenter, CapabilityToolbar } from '../capabilities/Center'
-import { createContext, memo, useContext, useLayoutEffect, useMemo, type ComponentType, type PropsWithChildren } from 'react'
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, type ComponentType, type PropsWithChildren } from 'react'
 import { useStore } from 'zustand'
 import { IconMessageCircle } from '@tabler/icons-react'
 import type { FeatureIcon } from '@ftai/plugin-sdk/features'
@@ -52,17 +52,28 @@ export const ChatWorkspace = memo(function ChatWorkspace({ active = true }: { ac
   const application = useApplication(), { features, active: hostActive } = useHost()
   return <Workspace application={application} features={features} active={active && hostActive} showSidebar={false} showToolbar={false} />
 })
-function ScheduledWorkspace() {
+/**
+ * 托管会话的视图（已安排页、声明了 `view.session` 的功能页）主列里的对话：显示视图托管的会话，没有时不画。
+ * 主列会话与面板、子 agent 等用的是同一个（panels 的 mainSessionId）；这里另传给 Workspace，只为不覆盖首页的当前会话。
+ */
+export function HostedChat() {
   const application = useApplication(), { features, active } = useHost()
-  // 主列会话与面板、子 agent 等用的是同一个（panels 的 mainSessionId）；这里另传给 Workspace，只为不覆盖首页的当前会话。
   const id = useMainSessionId()
-  // 已安排页看得见的会话（选中的任务或运行）就算读过，看着它跑完也一样；选中不走首页的 selectSession，这里补上。
+  // 看得见的会话就算读过，看着它跑完也一样；选中不走首页的 selectSession，这里补上。
   const readState = useStore(application.workspace.store, (state) => (id ? state.sessions.get(id)?.readState : undefined))
   useLayoutEffect(() => {
     if (active && id && isUnread(readState)) application.workspace.markRead(id)
   }, [application, active, id, readState])
+  // 托管的会话不经首页的 selectSession 打开：历史在这里读（会话目录到了之后才有 session）
+  const known = useStore(application.workspace.store, (state) => !!id && state.sessions.has(id))
+  useEffect(() => {
+    if (id && known) void application.chat.ensureHistory(id)
+  }, [application, id, known])
+  return id ? <Workspace application={application} features={features} active={active} mainSessionId={id} showSidebar={false} showToolbar={false} /> : null
+}
+function ScheduledWorkspace() {
   // 弹窗随已安排页挂载：离开页面时卸载，草稿留在 store，回到页面后照原样恢复。
-  return <><AutomationsView>{id && <Workspace application={application} features={features} active={active} mainSessionId={id} showSidebar={false} showToolbar={false} />}</AutomationsView><AutomationDialogs /></>
+  return <><AutomationsView><HostedChat /></AutomationsView><AutomationDialogs /></>
 }
 /** 聊天顶栏左侧：功能前缀、项目图标与会话标题；右侧是工作树交接与侧聊。 */
 function ChatToolbar() {
@@ -133,10 +144,14 @@ export function useWorkspaceView(application: ReactApplication, features: Featur
     const toolbar = typeof view.toolbar === 'function' ? view.toolbar() : view.toolbar
     const internal = view.internal || availability.internalMark(owner)
     if (off) return { key: `feature:${feature.id}:${serial}:off`, component: FeatureOffView, context: null, toolbar: { title: 'tabs' in toolbar ? view.more?.label() ?? view.rail?.label() ?? '' : toolbar.title(), internal } }
+    // 托管会话的视图（`view.session`）同已安排页：右栏按会话用，主列标签写视图的名字
+    const sidePanel: WorkspaceView['sidePanel'] = !view.rail ? undefined
+      : view.session ? { usage: 'session', mainTab: { title: view.rail.label(), icon: view.rail.icon } }
+      : view.sidePanel ? { usage: view.sidePanel, suspended: !(view.sidePanelVisible?.() ?? true), mainTab: { title: view.rail.label(), icon: view.rail.icon } } : undefined
     return {
-      key: `feature:${feature.id}:${serial}`, component: view.component, context: null,
+      key: `feature:${feature.id}:${serial}`, component: view.component, context: view.context ?? null,
       toolbar: 'tabs' in toolbar ? { tabs: toolbar.tabs } : { title: toolbar.title(), internal },
-      sidePanel: view.sidePanel && view.rail ? { usage: view.sidePanel, suspended: !(view.sidePanelVisible?.() ?? true), mainTab: { title: view.rail.label(), icon: view.rail.icon } } : undefined,
+      sidePanel,
     }
   }
   return {

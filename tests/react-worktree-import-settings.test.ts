@@ -123,6 +123,39 @@ it("工作树配额先快照和恢复锚点落盘再删除；工作树绑定保�
     a: { worktree: { cleanupSnapshot: { headCommit: "head" } } },
   });
 });
+it("插件会话正在用的托管 worktree（没有界面绑定，含子目录）不当成无主的清掉", async () => {
+  const f = await fixture();
+  // 主动助理这类插件的会话：挂在项目里，宿主报的当前目录在托管 worktree 的子目录
+  f.workspace.applyCatalog({
+    ready: true,
+    sessions: [hostSession("a"), hostSession("b"), hostSession("t", { cwd: "/managed/ticket/src" })],
+    sideChats: [],
+  });
+  const remove = vi.fn(async () => {});
+  const model = createWorktreeSettings(
+    {
+      worktree: {
+        root: vi.fn(async () => "/managed"),
+        listManaged: vi.fn(async () =>
+          // 工单的最旧：不保护时它最先被清
+          ["ticket", "stale", "newer"].map((id, index) => ({ path: `/managed/${id}`, projectPath: "/repo", branch: id, isDirty: false, modifiedMs: index + 1 })),
+        ),
+        snapshotState: vi.fn(async () => ({ status: "available" })),
+        snapshot: vi.fn(async () => ({ headCommit: "head", snapshotCommit: "snapshot" })),
+        remove,
+        forceRemoveDir: vi.fn(async () => {}),
+      } as unknown as typeof worktreeService,
+      persistence: f.services.foundation.persistence,
+    },
+    f.workspace,
+    { busy: () => false, protected: () => false, t: (key) => key },
+  );
+  cleanup.push(() => model.dispose());
+  await model.connect();
+  await model.preference("keepLimit", 1);
+  expect(remove.mock.calls.map((call: any[]) => call[0].worktreePath)).toEqual(["/managed/stale"]);
+});
+
 it("配额保护运行、置顶、共享、交接及归档撤销窗口", async () => {
   const f = await worktreeFixture();
   f.busy.add("a");

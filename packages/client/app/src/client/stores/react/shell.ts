@@ -62,7 +62,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
   lifetime.add(application.attachMainSession(() => panels.mainSessionId()))
   lifetime.add(panels.store.subscribe((next, previous) => { if (next.mainSessionId !== previous.mainSessionId) application.mainSessionChanged() }))
   lifetime.add(application.attachPanelVisibility(id => {
-    if (store.getState().settingsOpen || store.getState().coreView === 'capabilities' || features.store.getState().view) return false
+    if (store.getState().settingsOpen || store.getState().coreView === 'capabilities' || (features.store.getState().view && !panels.hosting())) return false
     const state = panels.store.getState(), scope = panels.current()
     if (id === panels.mainSessionId()) return !scope.open || !state.fullView || state.mainViewActive
     const tab = [...scope.side, ...scope.bottom].find(tab => tab.kind === 'sideChat' && application.sideChats.store.getState().tabs.get(tab.id)?.sessionId === id)
@@ -113,9 +113,9 @@ export function createShell(application: ReactApplication, features: FeatureHost
   function closeSettings() { if (active()) store.setState({ settingsOpen: false, settingsDetail: null }) }
   const chatAvailable = () => active() && application.store.getState().phase === 'ready'
   const keyboardChatAvailable = () => chatAvailable() && !store.getState().settingsOpen && store.getState().coreView === 'chat'
-  // 作用于主列会话的快捷键（右栏面板、文件、审阅、侧边对话）在已安排页也可用，对象是右栏的会话；
+  // 作用于主列会话的快捷键（右栏面板、文件、审阅、侧边对话）在托管会话的视图（已安排页等）也可用，对象是那个视图的会话；
   // 首页侧栏列表的快捷键（新对话、上下切换、置顶归档等）仍只在对话页可用。
-  const keyboardMainAvailable = () => chatAvailable() && !store.getState().settingsOpen && (store.getState().coreView === 'chat' || (store.getState().coreView === 'automations' && !!application.automations))
+  const keyboardMainAvailable = () => chatAvailable() && !store.getState().settingsOpen && (store.getState().coreView === 'chat' || panels.hosting())
   function openHome() { if (active()) { store.setState({ coreView: 'chat' }); features.closeView(); closeSettings() } }
   function openCapabilities(location?: CapabilityLocation) { if (active() && application.capabilities) { features.closeView(); closeSettings(); store.setState({ coreView: 'capabilities' }); if (location) application.capabilities.navigate(location) } }
   function openAutomations() { if (active() && application.automations) { features.closeView(); closeSettings(); store.setState({ coreView: 'automations' }) } }
@@ -232,8 +232,8 @@ export function createShell(application: ReactApplication, features: FeatureHost
     lifetime.add(application.foundation.keybindings.registerAction('newChat', () => { sidebar.newChat() }, undefined, keyboardChatAvailable))
     lifetime.add(application.foundation.keybindings.registerAction('openSideChat', () => {
       const id = panels.mainSessionId()
-      // 对话页先收起功能视图；已安排页留在原地，侧边对话开在右栏会话上。
-      if (id) { if (store.getState().coreView === 'chat') openHome(); void application.sideChats.open(id) }
+      // 对话页先收起功能视图；托管会话的视图（已安排页等）留在原地，侧边对话开在它的会话上。
+      if (id) { if (store.getState().coreView === 'chat' && !panels.hosting()) openHome(); void application.sideChats.open(id) }
     }, undefined, () => keyboardMainAvailable() && application.sideChats.parentAvailable(panels.mainSessionId() ?? '')))
     // 侧栏会话的快捷键：切换、定位与当前会话的置顶、归档、标为未读，都只在对话页可用（同新对话）
     lifetime.add(application.foundation.keybindings.registerAction('previousSession', () => sidebar.openRelative(-1), undefined, keyboardChatAvailable))

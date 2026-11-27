@@ -1,0 +1,146 @@
+/**
+ * 事件的去向（不调模型的部分）：本地准入、按规则直接转给已有工单、记录主会话给的去向。
+ * 外部动作（开会话）不在这里：只改记录，由执行一侧按记录去做。
+ */
+import { repoOfThread } from './repos.ts'
+import { type Store } from './store.ts'
+import type { Settings, Ticket, TicketStatus, Trigger } from './types.ts'
+
+/** 已结束：都归档会话，不能恢复。 */
+export const ENDED: readonly TicketStatus[] = ['done', 'dropped', 'dismissed']
+export const isLive = (ticket: Ticket) => !ENDED.includes(ticket.status)
+
+export function liveTickets(store: Store): Ticket[] {
+  return [...store.table('tickets').entries()].map(([, ticket]) => ticket).filter(isLive)
+}
+
+/** 把事件转进工单：记到工单的待交付列表，由执行一侧交给会话。 */
+export async function attach(store: Store, trigger: Trigger, ticketId: string, now: number): Promise<void> {
+  await store.table('triggers').put(trigger.id, { ...trigger, status: 'routed', ticketId })
+  await store.table('tickets').update(ticketId, ticket => ({
+    ...ticket, updatedAt: now, inbox: [...ticket.inbox, trigger.id], threads: ticket.threads.includes(trigger.thread) ? ticket.threads : [...ticket.threads, trigger.thread],
+  }))
+}
+
+/**
+ * 待评估的事件过一遍不调模型的步骤，返回要交给主会话的一批（按时间先后）：
+ * - 来源说线程就是任务（`threadIsTask`，如 GitLab 的同一 Issue 或 MR）的事件落在已有工单的线程上时直接转过去；退回过它的工单不算。
+ *   建议的线程已结束（`ends`，如关闭或合并）时记为无需处理。
+ * 这一步对全部待评估的事件都做；剩下的按线程分组，一批只交一个线程（最多 `limit` 个）：
+ * 有高优先级事件的线程先评估，按其中最早一条高优先级事件的时间排；其余线程按最早一条事件的时间排。
+ * 这样私聊、@我不会被群聊的积压挡住；主会话只有一个，一批一个线程，它看到的上下文也更清楚。
+ * 不设每日上限：主会话一次只跑一批、积压的并进下一批，调用次数随时间而不随消息条数增长。
+ */
+export async function admit(store: Store, now: number, limit = Infinity): Promise<Trigger[]> {
+  const triggers = store.table('triggers')
+  const pending = [...triggers.entries()].map(([, trigger]) => trigger).filter(trigger => trigger.status === 'pending').sort((a, b) => a.at - b.at)
+  const tickets = liveTickets(store)
+  // 线程 → 候选（按时间先后，pending 已排序）
+  const threads = new Map<string, Trigger[]>()
+  for (const trigger of pending) {
+    const owner = trigger.threadIsTask ? tickets.find(ticket => ticket.threads.includes(trigger.thread) && !trigger.rejectedBy.includes(ticket.id)) : undefined
+    if (owner) {
+      await attach(store, trigger, owner.id, now)
+      // 建议还没开会话，没有模型能去核实：它的线程已结束（Issue / MR 关闭或合并）时原来的请求已经结束，直接记为无需处理（不发通知）。
+      // 开了会话的工单由执行模型核实后自己交回。升级前存下、没有这两个字段的事件交给评估
+      if (owner.status === 'suggested' && trigger.ends) {
+        await store.table('tickets').update(owner.id, ticket => ({ ...ticket, status: 'dropped', updatedAt: now, endedAt: now }))
+        tickets.splice(tickets.indexOf(owner), 1)
+      }
+      continue
+    }
+    threads.set(trigger.thread, [...(threads.get(trigger.thread) ?? []), trigger])
+  }
+  // 排序键：[没有高优先级, 时间]，高优先级线程用最早一条高优先级事件的时间
+  const key = (items: Trigger[]): [number, number] => {
+    const high = items.find(item => item.priority === 'high')
+    return high ? [0, high.at] : [1, items[0]!.at]
+  }
+  const [picked] = [...threads.values()].sort((a, b) => {
+    const [ka, kb] = [key(a), key(b)]
+    return ka[0] - kb[0] || ka[1] - kb[1]
+  })
+  // 够一批了：剩下的留到下一批
+  return (picked ?? []).slice(0, limit)
+}
+
+/** 主会话给一个事件的去向（`superagent_route` 的一项）。 */
+export interface RouteDecision {
+  trigger_id: string
+  kind: 'ignore' | 'accept' | 'attach'
+  reason: string
+  /** accept：工单标题。 */
+  title?: string
+  /** accept：涉及代码时所在的勾选仓库（路径）。 */
+  repo?: string
+  /** accept：同一件事的其他候选。 */
+  also_trigger_ids?: string[]
+  /** attach：已有工单。 */
+  ticket_id?: string
+}
+
+export type RouteResult = {
+  trigger_id: string
+  kind: RouteDecision['kind']
+  /** 拒收的原因；为空时已记下。 */
+  refused?: string
+  ticket_id?: string
+}
+
+const newTicketId = (now: number) => `t${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`
+
+/**
+ * 记下主会话给的去向，逐项处理，一项被拒不影响其他项。只认这一批交给它的事件（`batch`）。
+ * 开新工单：只观察时记成建议，自动时排队。
+ */
+export async function applyRoute(store: Store, settings: Settings, batch: ReadonlySet<string>, decisions: RouteDecision[], now: number): Promise<RouteResult[]> {
+  const triggers = store.table('triggers'), tickets = store.table('tickets')
+  const results: RouteResult[] = []
+  // 这一次调用里已经有去向的事件：一条消息最多开一个工单
+  const decided = new Set<string>()
+  const open = (id: string) => {
+    const trigger = triggers.get(id)
+    return trigger && batch.has(id) && trigger.status === 'evaluating' && !decided.has(id) ? trigger : undefined
+  }
+  for (const decision of decisions) {
+    const head = { trigger_id: decision.trigger_id, kind: decision.kind }
+    const trigger = open(decision.trigger_id)
+    if (!trigger) { results.push({ ...head, refused: 'not a candidate of this batch, or already decided' }); continue }
+    const reason = decision.reason?.trim() || ''
+    if (decision.kind === 'ignore') {
+      await triggers.put(trigger.id, { ...trigger, status: 'ignored' })
+      decided.add(trigger.id)
+      results.push(head)
+      continue
+    }
+    if (decision.kind === 'attach') {
+      const ticket = decision.ticket_id ? tickets.get(decision.ticket_id) : undefined
+      if (!ticket || !isLive(ticket)) { results.push({ ...head, refused: 'ticket_id is not an open ticket' }); continue }
+      if (trigger.rejectedBy.includes(ticket.id)) { results.push({ ...head, refused: 'that ticket handed this message back; accept it or ignore it' }); continue }
+      await attach(store, trigger, ticket.id, now)
+      decided.add(trigger.id)
+      results.push({ ...head, ticket_id: ticket.id })
+      continue
+    }
+    // accept
+    const title = decision.title?.trim()
+    if (!title) { results.push({ ...head, refused: 'accept needs a title' }); continue }
+    if (decision.repo && !settings.repos.some(repo => repo.path === decision.repo)) { results.push({ ...head, refused: 'repo is not one of the listed repositories' }); continue }
+    const members = [trigger, ...(decision.also_trigger_ids ?? []).filter(id => id !== trigger.id).map(open).filter((item): item is Trigger => item !== undefined)]
+    const id = newTicketId(now)
+    const ticket: Ticket = {
+      id, title, status: settings.mode === 'auto' ? 'queued' : 'suggested', createdAt: now, updatedAt: now, endedAt: null,
+      triggerIds: members.map(member => member.id), threads: [...new Set(members.map(member => member.thread))],
+      // 没给仓库时按 Git 事件的远程补上（主会话常漏填）；明确给了的以它为准
+      judgment: reason, repo: decision.repo ?? await repoOfThread(settings.repos, trigger.thread),
+      sessionId: null, worktree: null, reportedAt: null, inbox: [],
+    }
+    await tickets.put(id, ticket)
+    for (const member of members) {
+      await triggers.put(member.id, { ...member, status: 'routed', ticketId: id })
+      decided.add(member.id)
+    }
+    results.push({ ...head, ticket_id: id })
+  }
+  return results
+}

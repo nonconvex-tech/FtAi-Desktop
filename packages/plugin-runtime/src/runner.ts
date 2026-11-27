@@ -499,9 +499,10 @@ const sessionPort: SessionPort = {
 }
 
 const agentPort = {
-  call: (service: 'agents' | 'turn', method: string, args: unknown[], signal?: AbortSignal) => requestCall({ service, method, args }, signal),
+  call: (service: 'agents' | 'turn', method: string, args: unknown[], signal?: AbortSignal, plugin?: string) => requestCall({ service, method, args, ...(plugin === undefined ? {} : { plugin }) }, signal),
   stream: (service: 'turn', method: string, args: unknown[], signal: AbortSignal) => host.stream(service, method, args, undefined, signal),
   session: sessionHandle,
+  pluginOf,
   get root() { return root },
 }
 

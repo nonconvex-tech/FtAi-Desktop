@@ -223,10 +223,7 @@ export const AutomationsView = memo(function AutomationsView({ children }: { chi
   const app = useApplication(), automation = app.automations!, messages = useCoreMessages(), { t } = messages;
   const state = useStore(automation.store);
   const sessionId = shownSessionId(state);
-  const session = useStore(app.workspace.store, s => sessionId ? s.sessions.get(sessionId) : undefined);
-  useEffect(() => {
-    if (session) void app.chat.ensureHistory(session.id);
-  }, [app, session?.id]);
+  // 选中的会话由 children（HostedChat）画，历史也由它读
   if (sessionId) return children;
   if (state.status === "loading") return null;
   const locale = messages.locale();

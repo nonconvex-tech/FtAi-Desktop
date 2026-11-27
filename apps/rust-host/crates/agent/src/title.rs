@@ -33,7 +33,7 @@ use crate::remote::ENGINE;
 const FALLBACK_MAX_WORDS: usize = 5;
 const FALLBACK_MAX_BYTES: usize = 40;
 /// 标题最多几个字节。
-const MAX_TITLE_BYTES: usize = 80;
+pub(crate) const MAX_TITLE_BYTES: usize = 80;
 /// 模型起标题：目标长度、交给模型的输入上限、输出上限与整个请求的时限。
 const TARGET_WORDS: u32 = 5;
 const TARGET_CJK_CHARACTERS: u32 = 10;

@@ -1,0 +1,11 @@
+{
+  "meta": {
+    "title": "Proactive Assistant",
+    "description": "Watches Git, the inbox and messages other plugins bring in for things that need you, does what it can locally first, and only alerts you when a decision or a result is ready.",
+    "enableNotice": [
+      "It reads only the sources you turn on in its settings, and only passes messages that pass the filters to the model.",
+      "It never posts to any source and never pushes branches. Code changes stay in local worktrees.",
+      "It starts in observe mode: it only records what it would do, and starts when you click Run."
+    ]
+  }
+}

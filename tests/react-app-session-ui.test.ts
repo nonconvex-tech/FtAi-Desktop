@@ -29,7 +29,8 @@ async function fixture(declared: boolean) {
   const f = applicationFixture(), app = createApplication(f.services); await app.ready; await app.foundation.preferences.setLocale('zh-CN')
   const model = { model: { providerName: 'p', model: 'm' }, permissionMode: 'request' as const }
   f.events.models.emit({ providers: [{ name: 'p', displayName: 'P', models: [{ id: 'm', name: 'M', reasoningEfforts: [] }] }], defaultSelection: { providerName: 'p', model: 'm' } })
-  f.events.sessions.emit({ ready: true, sessions: [hostSession('a', model), hostSession('od', { ...model, title: 'Landing page', app: { profile: 'demo', listed: false } })], sideChats: [] })
+  f.events.sessions.emit({ ready: true, sessions: [hostSession('a', model), hostSession('od', { ...model, title: 'Landing page', app: { profile: 'demo', listed: false, editable: false } }),
+    hostSession('sa', { ...model, title: 'Ticket', app: { profile: '@ftai/plugin-example', listed: false, editable: true } })], sideChats: [] })
   const registry = createFeatureRegistry(), features = createFeatureHost(registry, app), shell = createShell(app, features)
   if (declared) registry.register({ id: 'designer', name: () => 'Designer', description: () => '', externalApp: { profile: 'demo' },
     view: { component: () => createElement('div', { 'data-designer-view': true }), toolbar: { title: () => 'Designer' } } })
@@ -53,6 +54,10 @@ it('不列出的会话只读：输入框换成提示，名称取声明了这个�
   expect(f.features.store.getState().view).toBe('feature:designer')
   // 回到普通会话照常有输入框
   await act(async () => { f.app.chatNavigation.openSession('a') })
+  expect(f.element.querySelector('[contenteditable]')).not.toBeNull()
+  // 一方插件建的不列出的会话照常能对话
+  await act(async () => { f.app.chatNavigation.openSession('sa') })
+  await f.app.chat.ensureHistory('sa')
   expect(f.element.querySelector('[contenteditable]')).not.toBeNull()
 })
 

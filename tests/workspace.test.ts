@@ -4,6 +4,7 @@ import {
   normalizeWorktreeActiveWorkspace,
   remapWorktreeCwd,
   resolveSessionWorkspace,
+  setManagedWorktreeRoot,
 } from "@/lib/workspace.ts";
 import type { Session } from "@/types/index.ts";
 
@@ -63,6 +64,25 @@ test("普通新聊天按项目共享主工作区，不继承来源工作树 cwd"
     createdAt: 1,
     updatedAt: 1,
   }])).toStrictEqual({ cwd: "/repo-main", isProjectWorkspace: true });
+});
+
+test("插件建在项目里、换到托管 worktree 的会话（没有界面绑定）沿用宿主的当前目录；别处的目录照旧回到项目", () => {
+  const project = [{ id: "project-1", name: "Project", folderPath: "/repo-main", createdAt: 1, updatedAt: 1 }];
+  const session = worktreeSession("/managed/superagent-t1/src");
+  session.worktree = undefined;
+  try {
+    // 根目录还没读到：照旧按项目
+    expect(resolveSessionWorkspace(session, project).cwd).toBe("/repo-main");
+    setManagedWorktreeRoot("/managed");
+    expect(resolveSessionWorkspace(session, project)).toStrictEqual({ cwd: "/managed/superagent-t1/src", isProjectWorkspace: true });
+    session.cwd = "/elsewhere";
+    expect(resolveSessionWorkspace(session, project).cwd).toBe("/repo-main");
+    // 项目不在时不算项目工作区
+    session.cwd = "/managed/superagent-t1";
+    expect(resolveSessionWorkspace(session, []).isProjectWorkspace).toBe(false);
+  } finally {
+    setManagedWorktreeRoot("");
+  }
 });
 
 test("缺失或越界 cwd 回退到工作树根目录", () => {
