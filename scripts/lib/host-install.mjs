@@ -16,15 +16,19 @@ export const INSTALL_FILE = "ftai-rust-host.json";
 const PRODUCT_NAME = "FtAi Desktop";
 
 /**
- * 构建时的值，与主进程的 esbuild 注入同源（scripts/build/build-electron.mjs、scripts/dev/dev-electron.mjs）。浏览器扩展开关的缺省两边不同：
- * 正式构建默认关，开发版默认开。
+ * 构建时的值，与主进程的 esbuild 注入同源（scripts/build/build-electron.mjs、scripts/dev/dev-electron.mjs）。
+ *
+ * `browserExtension` 是 Chrome 扩展的强制开关（宿主的能力键 `@ftai/browser-extension`）：`FTAI_BROWSER_EXTENSION=1` 强制开、`=0` 强制关，
+ * 其余（不设、空串、别的值）不写，跟随管理端开关。开发版与正式构建同一规则；命令行安装包没有浏览器，不用它。
  */
-function buildValues(version, channel) {
+function buildValues(version) {
+  const value = process.env.FTAI_BROWSER_EXTENSION;
+  const forced = value === "1" ? true : value === "0" ? false : undefined;
   return {
     version,
     ftaiBaseUrl: process.env.VITE_FTAI_BASE_URL || "https://ftai.chat",
     accountBaseUrl: process.env.VITE_ACCOUNT_BASE_URL || "https://account.ft.tech",
-    browserExtension: channel === "dev" ? process.env.FTAI_BROWSER_EXTENSION !== "0" : process.env.FTAI_BROWSER_EXTENSION === "1",
+    ...(forced === undefined ? {} : { browserExtension: forced }),
   };
 }
 
@@ -77,7 +81,7 @@ export function devInstall(root, electron, platform = process.platform, exists =
   return {
     channel: "dev",
     productName: PRODUCT_NAME,
-    ...buildValues(version, "dev"),
+    ...buildValues(version),
     paths: {
       app: at(electron),
       pluginNode: at(pluginNode(electron, platform)),
@@ -103,7 +107,7 @@ export function packagedInstall({ platform, executable, version }) {
   return {
     channel: "packaged",
     productName: PRODUCT_NAME,
-    ...buildValues(version, "packaged"),
+    ...buildValues(version),
     paths: {
       app,
       pluginNode: platform === "darwin" ? join("..", "..", "Frameworks", `${helper}.app`, "Contents", "MacOS", helper) : app,
@@ -125,7 +129,7 @@ export function packagedInstall({ platform, executable, version }) {
  * @param {string} version - 应用版本。
  */
 export function cliInstall(version) {
-  const { ftaiBaseUrl, accountBaseUrl } = buildValues(version, "cli");
+  const { ftaiBaseUrl, accountBaseUrl } = buildValues(version);
   return {
     channel: "cli",
     version,

@@ -5,7 +5,9 @@
 //! - 缓存：结果连同登录主体记在插件目录的 [`AVAILABILITY_FILE`]。拉取失败或离线时沿用；从没拉到过时按不可用。宿主组合核心
 //!   插件之前按缓存决定哪些行不启用（[`cached_unavailable`]），不会先连上服务端再断开；
 //! - 主体与缓存的不同（换了账号）时这几行先按不可用，拉到这个账号的结果为止；
-//! - 远程停用与用户在详情页里关掉（`disabled.json`）是两份记录：生效的停用是两者之并，远程恢复后回到用户自己的选择。
+//! - 远程停用与用户在详情页里关掉（`disabled.json`）是两份记录：生效的停用是两者之并，远程恢复后回到用户自己的选择；
+//! - 宿主登记的能力键（[`crate::capability_keys`]，如 `@ftai/browser-extension`）不是插件行，同受管控行一起拉取、缓存、推给界面，
+//!   结果另写进宿主层的那一份给核心插件跟随；安装说明强制开 / 关的键盖上固定值（缓存里记的仍是服务端的结果）。
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -36,7 +38,7 @@ pub struct FeatureAvailability {
     pub internal_only: bool,
 }
 
-/// 受管控的行（包名）→ 可用性；每个受管控的行都有一项。
+/// 受管控的行（包名）与能力键 → 可用性；每个受管控的行与能力键都有一项。
 pub type Availability = BTreeMap<String, FeatureAvailability>;
 
 /// 登录主体（用户 id 与公司），未登录为 None。
@@ -128,12 +130,13 @@ fn parse(value: Value) -> anyhow::Result<Availability> {
 }
 
 impl TsPlugins {
-    /// 受管控的行（包名）。
+    /// 受管控的行（包名）与宿主登记的能力键：拉到的结果只留这些，缺的按不可用（[`restrict`]）。
     fn gated(&self) -> Vec<String> {
         self.plugins()
             .into_iter()
             .filter(|plugin| plugin.gated && !plugin.always_on)
             .map(|plugin| plugin.name)
+            .chain(self.capability_keys.iter().flat_map(|keys| keys.names()))
             .collect()
     }
 
@@ -156,11 +159,15 @@ impl TsPlugins {
             .collect()
     }
 
-    /// 换上新的可用性：变了就让各行照它与用户的开关生效（[`TsPlugins::reconcile`]），`disabled.json` 不动。与装卸、开关互斥。
-    async fn set_availability(&self, next: Availability) {
+    /// 换上新的可用性：先盖上强制开关，变了就让各行照它与用户的开关生效（[`TsPlugins::reconcile`]），`disabled.json` 不动；
+    /// 能力键的值同时写进宿主层那一份，核心插件随之切换。与装卸、开关互斥。
+    async fn set_availability(&self, mut next: Availability) {
         let Some(packages) = &self.packages else {
             return;
         };
+        if let Some(keys) = &self.capability_keys {
+            keys.overlay(&mut next);
+        }
         let _busy = packages.busy.lock().await;
         let mut changed = false;
         self.availability.send_if_modified(|current| {
@@ -168,6 +175,9 @@ impl TsPlugins {
             *current = next.clone();
             changed
         });
+        if let Some(keys) = &self.capability_keys {
+            keys.publish(&next);
+        }
         if changed {
             self.reconcile(packages).await;
         }

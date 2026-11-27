@@ -359,6 +359,30 @@ pub fn feature_switches_with_extensions(
     ))
 }
 
+/// 受管控能力键（如 Chrome 扩展的 `@ftai/browser-extension`）的可用性（[`ftai_ext::availability`]）：照 [`feature_switches`]
+/// 的做法，宿主在插件启动之前把服务提供到 `ctx` 上（src/runtime.rs；测试支撑 tests/support/composed.rs 照同样的顺序）。
+/// 核心插件经 `CAPABILITY_AVAILABILITY` 读；有 TS 插件进程时，插件宿主把拉到的远程结果写进同一份。安装说明给了强制开关
+/// （[`Install::browser_extension`] 为 `Some`）时这一键固定开 / 关，不看远程结果，推给界面的也是这个值（`internalOnly` 为 false）；
+/// 不强制、又没有 TS 插件进程（命令行宿主）时按不可用。
+///
+/// 做成「提供到上下文上」而不是只返回读的那一侧：同一份对象既是核心插件读的 `CAPABILITY_AVAILABILITY`，也是插件宿主写入远程
+/// 结果的 [`ftai_plugin_host::CAPABILITY_KEYS`]，调用方只调这一行。能力键只有开源宿主登记的 Chrome 扩展这一个，装配层不追加。
+pub fn provide_capability_availability(
+    ctx: &ftai_framework::Context,
+    paths: &Paths,
+) -> anyhow::Result<()> {
+    let keys = ftai_plugin_host::CapabilityKeys::new(&[(
+        ftai_plugin_browser::AVAILABILITY_KEY.to_owned(),
+        paths.install.browser_extension,
+    )]);
+    ctx.provide(
+        ftai_ext::availability::CAPABILITY_AVAILABILITY,
+        keys.clone() as Arc<dyn ftai_ext::availability::AvailabilityService>,
+    )?;
+    ctx.provide(ftai_plugin_host::CAPABILITY_KEYS, keys)?;
+    Ok(())
+}
+
 /// TS 插件进程：安装里有插件运行时目录（`@ftai/plugin-runtime`）与以 Node 方式运行它的可执行文件（应用自带的 Electron）
 /// 时启用，没有安装说明的宿主没有。runner、安装插件用的 pnpm 与 node 垫片在运行时目录里的固定位置；用户安装的插件
 /// 在数据目录的 `plugins/`，源与白名单同组合包的 package-policy 行（只认 npm 官方源，不核对白名单）。
@@ -743,13 +767,13 @@ pub fn composition_with_extensions(
         ("providers", json!({ "home": data_home })),
         // 模型的 web_search：经账号插件的 FTAI 联网搜索，已登录且会话开关开着时可见（与模型路由无关）；条数与时限同组合包（10 条、60 秒）
         ("web-search", json!({})),
-        // 浏览器工具：「总是允许的网站」在数据目录，第一次从旧版偏好导入；扩展构建开关记在安装说明里（同组合包）
+        // 浏览器工具：「总是允许的网站」在数据目录，第一次从旧版偏好导入。Chrome 扩展开不开放跟随能力键
+        // `@ftai/browser-extension` 的可用性（[`provide_capability_availability`]），不在配置里
         (
             "browser",
             json!({
                 "sitePermissionsPath": data_home.join("browser-site-permissions.json"),
                 "legacyPreferencesPath": install.preferences_file(),
-                "chromeEnabled": install.browser_extension,
             }),
         ),
         // 远程控制：绑在清单里 @ftai/plugin-remote-control 那一行上。常驻，跟随这一行的开关（命令行的 on | off 改的也是它），
@@ -839,6 +863,53 @@ mod tests {
             ftai_home: root.join("ftai"),
             agents_home: root.join("agents"),
             install: Install::default(),
+        }
+    }
+
+    /// Chrome 扩展的能力键：就是扩展自己的包名。渲染进程读的也是这份
+    /// `apps/browser-extension/package.json` 的 `name`（契约：tests/browser-extension-availability-contract.test.ts），两侧同一来源。
+    fn browser_extension_key() -> String {
+        let manifest =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../browser-extension/package.json");
+        let manifest: Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+        manifest["name"].as_str().unwrap().to_owned()
+    }
+
+    /// 有插件运行时的安装（TS 插件进程的配置只在这时才有）。
+    fn with_runtime(root: &Path, browser_extension: Option<bool>) -> Paths {
+        let mut paths = paths(root);
+        paths.install.plugin_runtime = Some(root.join("runtime"));
+        paths.install.plugin_node = Some(root.join("node"));
+        paths.install.browser_extension = browser_extension;
+        paths
+    }
+
+    /// 能力键不是插件行：清单里没有这一行（不进「功能与插件」页），也不绑核心插件。
+    #[test]
+    fn the_capability_key_is_not_a_bundled_row() {
+        let root = tempfile::tempdir().unwrap();
+        let bundled = bundled_ts_plugins(&with_runtime(root.path(), None)).unwrap();
+        let key = browser_extension_key();
+        assert_eq!(key, "@ftai/browser-extension");
+        assert!(bundled.iter().all(|row| row.name != key));
+    }
+
+    /// browser 核心插件的配置里不再有 `chromeEnabled`：它改为按能力键的可用性切换工具。
+    #[test]
+    fn the_browser_plugin_config_has_no_build_switch() {
+        for switch in [None, Some(true), Some(false)] {
+            let root = tempfile::tempdir().unwrap();
+            let mut paths = paths(root.path());
+            paths.install.browser_extension = switch;
+            let (_, config) = composition(&paths)
+                .unwrap()
+                .into_iter()
+                .find(|(name, _)| *name == "browser")
+                .expect("browser is composed");
+            assert!(
+                config.get("chromeEnabled").is_none(),
+                "browser config still carries chromeEnabled: {config}"
+            );
         }
     }
 

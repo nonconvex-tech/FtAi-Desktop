@@ -19,21 +19,24 @@ export async function openChromeExtensionsPage(channel: BrowserChannel, detail =
   }
 }
 
+/** 配套版本扩展 zip 的地址：下载目录末尾多出的一个 `/` 去掉，避免拼出 `//`。 */
+export function extensionDownloadUrl(directory: string, version: string): string {
+  return `${directory.replace(/\/$/, "")}/ftai-browser-extension-${version}.zip`;
+}
+
 /**
- * 用 Chrome 打开正式档扩展的商店页。
+ * 用 Chrome 打开配套版本的扩展 zip（扩展不上架，用户下载后在开发者模式下拖进 `chrome://extensions`）。
  *
- * 三点约束，和 `openChromeExtensionsPage` 一致：
- * - **固定用 Chrome**（先按路径/包名解析出 Chrome，再 `open -a`），不走默认浏览器；
- * - **地址只有一个来源**：`channels.json` 的正式档 ID，在这里拼成商店地址。函数不接受任何参数，
- *   渲染进程即使传了网址也没有入口能传进来，商店地址不会出现第二个来源（这正是「打开商店页」
- *   与「打开任意网址」的区别）；
- * - 打不开时统一映射成稳定的 `chrome_open_failed`，由渲染进程按错误码翻译，主进程不写面向用户的文案。
+ * 约束同 `openChromeExtensionsPage`：
+ * - **固定用 Chrome** 打开（先解析出 Chrome，再 `open -a`），不走默认浏览器：下载完要从 Chrome 的下载气泡直接拖进扩展页；
+ * - **地址只有一个来源**：构建时注入的下载目录与配套版本，由调用方（主进程）给出，渲染进程没有入口传地址；
+ * - 打不开时统一映射成 `chrome_open_failed`，由渲染进程按错误码翻译。
  */
-export async function openChromeWebStore(): Promise<{ ok: true }> {
+export async function openExtensionDownload(directory: string, version: string): Promise<{ ok: true }> {
   try {
     const appPath = resolveMacAppPath({ macAppNames: ["Google Chrome.app"], macBundleIds: ["com.google.Chrome"] });
     if (!appPath) throw new Error("chrome_missing");
-    const url = `https://chromewebstore.google.com/detail/${channels.production.extensionId}`;
+    const url = extensionDownloadUrl(directory, version);
     await new Promise<void>((resolve, reject) => {
       execFile("/usr/bin/open", ["-a", appPath, url], error => error ? reject(error) : resolve());
     });

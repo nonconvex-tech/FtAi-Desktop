@@ -8,6 +8,7 @@
 //! 名字与载荷形状沿用 0.12（docs/architecture.md「与 0.12 写法的关系」）；跨进程做不到的地方载荷换成句柄（`AgentRef`、
 //! `ToolExecution` 的 token），字段与会话格式 v4 一致。表里只收录现有插件用到的部分。
 
+pub mod availability;
 mod capabilities;
 mod commands;
 mod credentials;

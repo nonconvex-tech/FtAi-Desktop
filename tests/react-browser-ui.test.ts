@@ -72,8 +72,9 @@ it('Chrome 详情只保一个订阅，离页撤销焦点，不读取用户标签
   await f.render(null); expect(f.status.handlers.size).toBe(0); expect(f.focus.handlers.size).toBe(0); expect(f.chrome.groupList).not.toHaveBeenCalled()
 })
 
-it('构建开关关闭时浏览器页没有 Chrome 部分，也不订阅扩展状态', async () => {
-  const f = await fixture(); f.settings.chromeEnabled = false; f.shell.openSettings('browserData'); await f.render(h(BrowserSettings))
+// 开不开放跟随能力键 `@ftai/browser-extension` 的远程可用性：推一份不可用的快照
+it('远程开关关闭时浏览器页没有 Chrome 部分，也不订阅扩展状态', async () => {
+  const f = await fixture(); await act(async () => f.availability.emit({ '@ftai/browser-extension': { available: false, internalOnly: false } })); f.shell.openSettings('browserData'); await f.render(h(BrowserSettings))
   expect(f.el.querySelectorAll('.settings-card')).toHaveLength(4); expect(f.el.textContent).not.toContain('Chrome 扩展'); expect(f.status.handlers.size).toBe(0)
   // 历史位置恢复到 chrome 详情时退回主页，不留下没读存储的半成品页面。
   await act(async () => f.shell.setSettingsDetail('chrome')); expect(f.el.textContent).toContain('默认搜索引擎'); expect(f.settings.storage.getOrCreateDefault).toHaveBeenCalled()

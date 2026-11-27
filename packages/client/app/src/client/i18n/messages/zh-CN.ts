@@ -1467,12 +1467,14 @@ const zhCN = {
       extensionMissing: "未安装扩展",
       removeExtension: "移除扩展程序",
       openExtensions: "打开 Chrome 扩展管理页",
-      openStore: "在 Chrome 中打开商店页",
-      enableHint: "请确认扩展已在 Chrome 中启用。",
+      downloadExtension: "下载扩展",
+      downloadUpdate: "下载新版扩展",
+      enableHint: "请确认扩展已在 Chrome 中启用。关过开发者模式的话，重新打开后扩展会自动恢复。",
       developerInstallHint: "在 Chrome 扩展管理页开启开发者模式，点击“加载已解压的扩展程序”，选择 {directory}。",
+      downloadInstallHint: "下载扩展安装包，在 Chrome 扩展管理页打开开发者模式后拖进去。",
       guide: {
         title: "安装步骤",
-        // 开发档专用说明：正式档的扩展从 Chrome 应用商店安装，没有从源码构建这一步。
+        // 开发档专用说明：正式档的扩展从下载站下载安装包，没有从源码构建这一步。
         description: "开发版使用开发档扩展，需要从源码构建后在 Chrome 里手动加载。",
         build: "1. 构建扩展",
         buildHint: "在仓库根目录运行 {command}",
@@ -1481,12 +1483,19 @@ const zhCN = {
         loadUnpacked: "3. 加载扩展",
         loadUnpackedHint: "点击“加载已解压的扩展程序”，选择 {directory}。在选择窗口里按 ⌘⇧G 可以直接粘贴路径。",
         verify: "4. 确认连接",
-        verifyHint: "扩展连上后，上方会显示“已安装扩展”，这组步骤随之隐藏。",
-        // 正式档两步引导：从商店安装，界面不提示「打不开商店」。
-        storeOpen: "1. 在 Chrome 中打开商店页",
-        storeOpenHint: "点击右侧按钮，用 Chrome 打开本扩展在 Chrome 应用商店的页面。",
-        storeInstall: "2. 在商店页安装扩展",
-        storeInstallHint: "在商店页点“添加至 Chrome”，回到 FtAi 会自动显示“已连接”。",
+        verifyHint: "装好后，上方会显示“已安装扩展”，这组步骤随之隐藏。",
+        // 正式档四行引导：扩展不上架，用 Chrome 下载安装包，在开发者模式下拖进扩展管理页。
+        downloadDescription: "扩展不在 Chrome 应用商店，需要在 Chrome 的开发者模式下安装。如果开发者模式开关是灰的（由管理员管理），就装不了，请联系管理员。",
+        download: "1. 下载扩展",
+        downloadHint: "点击右侧按钮，用 Chrome 下载扩展安装包（.zip 文件）。",
+        enableDeveloperMode: "2. 打开开发者模式",
+        enableDeveloperModeHint: "打开 Chrome 扩展管理页，开启右上角的“开发者模式”，并保持开着：关掉后扩展会停用。",
+        dragInstall: "3. 拖入安装包",
+        dragInstallHint: "把下载的 .zip 文件拖进扩展管理页，可以直接从 Chrome 的下载列表里拖。升级时同样拖入新版。",
+        confirm: "4. 确认连接",
+        confirmHint: "装好后，上方会显示“已安装扩展”，这组步骤随之隐藏。",
+        // 构建没有注入下载地址（开源构建、默认开发版以外的自行构建）时，引导整组只有这一句
+        downloadUnavailable: "这个版本没有提供扩展下载。",
       },
       connection: "连接状态",
       connected: "已连接",
@@ -1494,12 +1503,15 @@ const zhCN = {
       mismatch: "协议版本不兼容",
       unsupported: "当前仅支持 macOS 上的 Google Chrome。",
       upgradeApp: "请升级 FtAi。扩展使用的协议版本比当前应用更新。",
-      // 扩展比应用旧时按档位给不同的升级办法：正式档靠商店自动更新，开发档要自己重建并重新加载。
-      upgradeExtensionStore: "Chrome 会自动更新扩展，也可以在扩展管理页手动更新。",
+      // 扩展比应用旧时按档位给不同的升级办法：正式档下载新版拖进扩展管理页，开发档要自己重建并重新加载。
+      updateRequired: "扩展需要更新：下载新版扩展，拖进 Chrome 扩展管理页。",
+      // 协议没变、只是扩展版本落后：只在详情页轻提示，模型照常可用
+      updateAvailable: "有新版扩展，下载后拖进 Chrome 扩展管理页即可升级。",
       upgradeExtensionDev: "请重新构建开发档扩展，并在扩展管理页点“重新加载”。",
       versions: "{browser} {browserVersion} · 扩展 {extensionVersion}",
       errors: {
-        chrome_open_failed: "无法打开 Chrome 扩展管理页。请确认已安装 Google Chrome 后重试。",
+        chrome_open_failed: "无法用 Google Chrome 打开。请确认已安装 Google Chrome 后重试。",
+        download_unavailable: "这个版本没有提供扩展下载。",
         browser_disconnected: "与 Chrome 的连接已中断。扩展会自动重连，请确认 FtAi 正在运行。",
         protocol_version_mismatch: "协议版本不兼容，请按连接状态中的提示升级。",
         invalid_params: "无法识别浏览器返回的数据，请重试。",

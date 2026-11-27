@@ -302,6 +302,9 @@ async fn run(
     )?;
     app.context()
         .provide(ftai_plugin_host::SWITCHES, switches)?;
+    // 受管控能力键（Chrome 扩展）的可用性：同样在插件启动之前提供，browser 核心插件起来就跟随它；有 TS 插件进程时插件宿主把
+    // 远程结果写进来，没有时只有安装说明的强制开关能打开它
+    crate::provide_capability_availability(app.context(), &paths)?;
     // 停用的「功能」行绑的核心插件一开始就不启用。没有 TS 插件进程就没有插件目录与「功能」行，核心插件全部启用
     let ts_plugins = crate::ts_plugins_with_extensions(&paths, &extensions)?;
     let disabled_core = match &ts_plugins {

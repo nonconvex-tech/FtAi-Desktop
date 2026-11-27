@@ -17,8 +17,15 @@ export interface BrowserExternalService {
   ensureHost(): Response<typeof browserExternalIpc.ensureHost>;
   openExtensionsPage(): Response<typeof browserExternalIpc.openExtensionsPage>;
   openExtensionSettings(): Response<typeof browserExternalIpc.openExtensionSettings>;
-  /** 用 Chrome 打开正式档扩展的商店页（地址由主进程按 channels.json 拼出，不带参数）。 */
-  openWebStore(): Response<typeof browserExternalIpc.openWebStore>;
+  /**
+   * 管理端开关（能力键 `@ftai/browser-extension`）的当前值告诉主进程；同时记下这个值，关着时对话收尾类的调用
+   * （releaseChromeGroup、endChromeTurn、resumeChromeControl）不再发出。没调用过时按关着。
+   */
+  setEnabled(params: { enabled: boolean }): Response<typeof browserExternalIpc.setEnabled>;
+  /** 最后一次经 setEnabled 告诉主进程的值；没告诉过时为 false。 */
+  enabled(): boolean;
+  /** 用 Chrome 下载配套版本的扩展 zip（地址由主进程拼出，不带参数）。 */
+  openDownload(): Response<typeof browserExternalIpc.openDownload>;
   subscribe(listener: (status: ExternalBrowserStatus) => void): Promise<() => void>;
   // 以对话分组为边界的方法；没有列出用户全部标签页、切换标签页
   groupList(params: ExternalGroupParams): Promise<IpcResult<{ tabs: ExternalGroupTab[] }>>;
@@ -34,6 +41,12 @@ export interface BrowserExternalService {
   /** 用户在 Chrome 调试横幅上点了「取消」（主进程收到 canceled_by_user 的 debugger.detached 后推送）。 */
   onControlCancelled(handler: (payload: { conversationId: string }) => void): UnlistenFn;
 }
+/**
+ * 最后一次告诉主进程的管理端开关值。服务层不读 store，所以在这里顺手记下：关着时主进程已撤掉外部浏览器的 IPC，
+ * 对话收尾类的调用不必再发（发了也只是失败），也不会在快照到达之前抢先发出。
+ */
+let lastEnabled = false;
+
 export const browserExternalService: BrowserExternalService = {
   act: (params) => callResult(browserExternalIpc.act, { ...params }),
   turnEnd: (params) => callResult(browserExternalIpc.turnEnd, { ...params }),
@@ -47,7 +60,12 @@ export const browserExternalService: BrowserExternalService = {
   ensureHost: () => callResult(browserExternalIpc.ensureHost),
   openExtensionsPage: () => callResult(browserExternalIpc.openExtensionsPage),
   openExtensionSettings: () => callResult(browserExternalIpc.openExtensionSettings),
-  openWebStore: () => callResult(browserExternalIpc.openWebStore),
+  setEnabled: (params) => {
+    lastEnabled = params.enabled;
+    return callResult(browserExternalIpc.setEnabled, { enabled: params.enabled });
+  },
+  enabled: () => lastEnabled,
+  openDownload: () => callResult(browserExternalIpc.openDownload),
   subscribe: async (listener) => subscribe(browserExternalIpc.statusChanged, listener),
   // 事件来自主进程，同样按不可信数据处理：没有对话 ID 或不是字符串的丢弃，不记任何对话
   onControlCancelled: (handler) => subscribe(browserExternalIpc.controlCancelled, (payload) => {

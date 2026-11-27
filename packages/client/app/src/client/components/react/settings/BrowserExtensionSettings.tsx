@@ -4,7 +4,8 @@ import { IconCopy, IconCheck, IconLoader2 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
-import { createChromeSettings } from "@/stores/react/browser-settings";
+import { useFeatureAvailability } from "@/composables/react/useFeatureAvailability";
+import { BROWSER_EXTENSION_PACKAGE, createChromeSettings } from "@/stores/react/browser-settings";
 import {
   getExternalBrowserSettingsUi,
   extensionBuildCommand,
@@ -15,16 +16,18 @@ import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { Button } from "../ui/Button";
+import { InternalUserMark } from "./AccountSettings";
 
 export type ChromeSettings = ReturnType<typeof createChromeSettings>;
 
 /**
  * 浏览器页的主页分组与 Chrome 详情共用一份读取器：进出详情不重新订阅，也不闪未就绪态。
- * 构建开关关闭时不创建，Chrome 部分不显示，内置浏览器的设置不受影响。
+ * 管理端开关（能力键 `@ftai/browser-extension`）关着时不创建，Chrome 部分不显示，内置浏览器的设置不受影响；运行中打开、关掉
+ * 时当场建出或撤掉（撤掉时随之退订扩展状态）。
  */
 export function useChromeSettings(): ChromeSettings | null {
   const services = useApplication().browserSettings!.services,
-    enabled = services.chromeEnabled,
+    enabled = useFeatureAvailability().available(BROWSER_EXTENSION_PACKAGE),
     [model, setModel] = useState<ChromeSettings | null>(null);
   useEffect(() => {
     if (!enabled) {
@@ -87,7 +90,7 @@ function OpenButton({
   label,
 }: {
   model: ChromeSettings;
-  kind: "extensions" | "detail" | "store";
+  kind: "extensions" | "detail" | "download";
   label: string;
 }) {
   const { t } = useCoreMessages(),
@@ -124,6 +127,8 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
   const app = useApplication(),
     shell = useShell(),
     { t } = useCoreMessages(),
+    // 受众为内部时，内部用户在 Chrome 行标题旁看到「内部」标记（与其他受管控功能一致）
+    internalMark = useFeatureAvailability().internalMark(BROWSER_EXTENSION_PACKAGE),
     { status, ready, error } = useStore(model.store),
     [copied, setCopied] = useState(""),
     timer = useRef<ReturnType<typeof setTimeout>>(),
@@ -151,6 +156,7 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
           title={t("settings.browserExtension.chrome")}
           titleSuffix={
             <>
+              {internalMark && <InternalUserMark />}
               {ready && ui.installation && (
                 <InstallationLabel
                   installation={ui.installation}
@@ -172,7 +178,10 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
                         "settings.browserExtension.errors." + ui.hostFailure,
                       ),
                     })
-                : undefined
+                : // 协议不符、要更新扩展：主列表只给文字，下载按钮在详情页（行右侧仍只有「管理」：设置行每行只放一个右侧控件）
+                  ui.updateRequired
+                  ? t("settings.browserExtension.updateRequired")
+                  : undefined
           }
           action={
             ready && ui.primary ? (
@@ -200,16 +209,46 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
           }
         />
       </SettingsGroup>
-      {ready && ui.storeGuide && (
-        <SettingsGroup title={t("settings.browserExtension.guide.title")}>
+      {ready && ui.downloadGuide && (
+        <SettingsGroup
+          title={t("settings.browserExtension.guide.title")}
+          description={t("settings.browserExtension.guide.downloadDescription")}
+        >
           <SettingsRow
-            title={t("settings.browserExtension.guide.storeOpen")}
-            description={t("settings.browserExtension.guide.storeOpenHint")}
-            action={<OpenButton model={model} kind="store" label="openStore" />}
+            title={t("settings.browserExtension.guide.download")}
+            description={t("settings.browserExtension.guide.downloadHint")}
+            action={
+              <OpenButton model={model} kind="download" label="downloadExtension" />
+            }
           />
           <SettingsRow
-            title={t("settings.browserExtension.guide.storeInstall")}
-            description={t("settings.browserExtension.guide.storeInstallHint")}
+            title={t("settings.browserExtension.guide.enableDeveloperMode")}
+            description={t(
+              "settings.browserExtension.guide.enableDeveloperModeHint",
+            )}
+            action={
+              <OpenButton
+                model={model}
+                kind="extensions"
+                label="openExtensions"
+              />
+            }
+          />
+          <SettingsRow
+            title={t("settings.browserExtension.guide.dragInstall")}
+            description={t("settings.browserExtension.guide.dragInstallHint")}
+          />
+          <SettingsRow
+            title={t("settings.browserExtension.guide.confirm")}
+            description={t("settings.browserExtension.guide.confirmHint")}
+          />
+        </SettingsGroup>
+      )}
+      {/* 构建没有注入下载地址：引导整组只有这一句，没有按钮 */}
+      {ready && ui.downloadUnavailable && (
+        <SettingsGroup title={t("settings.browserExtension.guide.title")}>
+          <SettingsRow
+            title={t("settings.browserExtension.guide.downloadUnavailable")}
           />
         </SettingsGroup>
       )}
@@ -291,16 +330,18 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
   useEffect(() => {
     if (ready && ui.primary !== "manage") shell.setSettingsDetail(null);
   }, [ready, ui.primary, shell]);
+  // 正式档的扩展不上架，没装时这一行引导下载安装包；开发档照旧从源码构建后加载已解压的扩展
+  const productionInstall =
+    ui.extensionAction === "install" && status.channel === "production";
+  // 正式档要更新扩展时，说明与下载按钮由下面的更新分组给出，页头不再重复
   const description =
     status.state === "version_mismatch"
-      ? t(
-          "settings.browserExtension." +
-            (status.upgrade === "app"
-              ? "upgradeApp"
-              : status.channel === "production"
-                ? "upgradeExtensionStore"
-                : "upgradeExtensionDev"),
-        )
+      ? ui.updateRequired
+        ? undefined
+        : t(
+            "settings.browserExtension." +
+              (status.upgrade === "app" ? "upgradeApp" : "upgradeExtensionDev"),
+          )
       : status.state === "connected"
         ? t("settings.browserExtension.versions", {
             browser: status.browser.name,
@@ -327,29 +368,69 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
         </>
       }
     >
+      {ready && (ui.updateRequired || ui.updateAvailable) && (
+        <SettingsGroup>
+          <SettingsRow
+            title={t(
+              "settings.browserExtension." +
+                (ui.updateRequired ? "updateRequired" : "updateAvailable"),
+            )}
+            // 构建没有下载地址时给不了新版：「需要更新」照常提示，按钮的位置换成说明（「有新版」这时不出）
+            description={
+              status.download
+                ? undefined
+                : t("settings.browserExtension.guide.downloadUnavailable")
+            }
+            action={
+              status.download ? (
+                <OpenButton model={model} kind="download" label="downloadUpdate" />
+              ) : undefined
+            }
+          />
+        </SettingsGroup>
+      )}
       {ready && ui.extensionAction && (
         <SettingsGroup>
           <SettingsRow
             title={t("settings.browserExtension.extension")}
             description={
               ui.extensionAction === "install"
-                ? t("settings.browserExtension.developerInstallHint", {
-                    directory: installGuideDirectory(status),
-                  })
+                ? productionInstall
+                  ? t(
+                      status.download
+                        ? "settings.browserExtension.downloadInstallHint"
+                        : "settings.browserExtension.guide.downloadUnavailable",
+                    )
+                  : t("settings.browserExtension.developerInstallHint", {
+                      directory: installGuideDirectory(status),
+                    })
                 : ui.enableHint
                   ? t("settings.browserExtension.enableHint")
                   : undefined
             }
             action={
-              <OpenButton
-                model={model}
-                kind={ui.extensionAction === "remove" ? "detail" : "extensions"}
-                label={
-                  ui.extensionAction === "remove"
-                    ? "removeExtension"
-                    : "openExtensions"
-                }
-              />
+              productionInstall ? (
+                // 正式档没装：下载 zip 拖进扩展管理页；构建没有下载地址时不放按钮
+                status.download ? (
+                  <OpenButton
+                    model={model}
+                    kind="download"
+                    label="downloadExtension"
+                  />
+                ) : undefined
+              ) : (
+                <OpenButton
+                  model={model}
+                  kind={
+                    ui.extensionAction === "remove" ? "detail" : "extensions"
+                  }
+                  label={
+                    ui.extensionAction === "remove"
+                      ? "removeExtension"
+                      : "openExtensions"
+                  }
+                />
+              )
             }
           />
         </SettingsGroup>

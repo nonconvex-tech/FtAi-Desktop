@@ -15,6 +15,8 @@ import {
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { useFeatureAvailability } from "@/composables/react/useFeatureAvailability";
+import { BROWSER_EXTENSION_PACKAGE } from "@/stores/react/browser-settings";
 import {
   createBrowserData,
   type ReactBrowserSettings,
@@ -167,8 +169,9 @@ export function BrowserSettings() {
     shell = useShell(),
     detail = useStore(shell.store, (state) => state.settingsDetail),
     chrome = useChromeSettings(),
-    chromeDetail =
-      detail === "chrome" && browserSettings!.services.chromeEnabled,
+    // Chrome 扩展开不开放跟随能力键的远程可用性：运行中关掉时详情页当场退回浏览器页
+    chromeEnabled = useFeatureAvailability().available(BROWSER_EXTENSION_PACKAGE),
+    chromeDetail = detail === "chrome" && chromeEnabled,
     [model, setModel] = useState<DataModel | null>(null);
   useEffect(() => {
     const value = createBrowserData(browserSettings!.services);
@@ -207,6 +210,7 @@ function BrowserSettingsBody({
     notices = app.foundation.notices,
     shell = useShell(),
     { t } = useCoreMessages(),
+    chromeEnabled = useFeatureAvailability().available(BROWSER_EXTENSION_PACKAGE),
     state = useStore(model.store),
     prefs = useStore(settings.store),
     [clear, setClear] = useState(false),
@@ -306,7 +310,7 @@ function BrowserSettingsBody({
     <SettingsPage
       title={t("settings.browserData.title")}
       description={t(
-        settings.services.chromeEnabled
+        chromeEnabled
           ? "settings.browserData.descriptionWithChrome"
           : "settings.browserData.description",
       )}

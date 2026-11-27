@@ -21,13 +21,13 @@ import { createAgentPresets } from './agent-presets'
 import type { CredentialAccessService } from '@/services/credential-access.service'
 import type { PluginTrustService } from '@/services/plugin-trust.service'
 import type { AgentPresetsService } from '@/services/agent-presets.service'
-import { createFeatureAvailability, remotelyUnavailable } from './feature-availability'
+import { createFeatureAvailability, remotelyAvailable, remotelyUnavailable } from './feature-availability'
 import type { FeatureAvailabilityService } from '@/services/feature-availability.service'
 import type { GoalService } from '@/services/goal.service'
 import type { SubAgentService } from '@/services/sub-agent.service'
 import { createGoals } from './goals'
 import { createSubAgents } from './sub-agents'
-import { createBrowserSettings, type BrowserSettingsServices } from './browser-settings'
+import { BROWSER_EXTENSION_PACKAGE, createBrowserSettings, type BrowserSettingsServices } from './browser-settings'
 import { createStore } from 'zustand/vanilla'
 import type { AccountSnapshot, AuthService } from '@/services/auth.service'
 import type { ModelCatalogView, ProviderService } from '@/services/provider.service'
@@ -102,7 +102,8 @@ export interface ApplicationServices {
   content: ContentServices
   composer: ComposerServices
   mcpApps: McpAppServices
-  browserRuntime: BrowserServices
+  /** `chromeEnabled` 由应用按能力键的远程可用性给出（见 createApplication），入口不传。 */
+  browserRuntime: Omit<BrowserServices, 'chromeEnabled'>
   sending: Pick<SendingServices, 'worktree'>
   sessionOperations: SessionOperationServices
   auth: Pick<AuthService, 'onAccountChanged'>
@@ -136,6 +137,12 @@ export function createApplication(services: ApplicationServices) {
   }>(() => ({ projects: { ready: false, projects: [] }, sessions: { ready: false, sessions: [], sideChats: [] } }))
   let panelTransfer: ((oldId: string, newId: string) => (completed: boolean) => void) | undefined
   const browserTools = createBrowserTools(services.browser)
+  // 远程可用性提前建好：Chrome 扩展开不开放读它（下面的 chromeEnabled），连接随其余宿主订阅在 initialize 里接上
+  const featureAvailability = services.featureAvailability ? createFeatureAvailability(services.featureAvailability) : undefined
+  lifetime.add(() => featureAvailability?.dispose())
+  // Chrome 扩展开不开放跟随能力键 `@ftai/browser-extension`（宿主登记的受管控能力，缺键按不开放）：每次读都是当前值，
+  // 模型下一次调浏览器工具就跟上，不用重启（设置页经 useFeatureAvailability 读同一份）。没有远程开关的服务或快照还没到时按不开放
+  const chromeAvailable = () => !!featureAvailability && remotelyAvailable(featureAvailability.store.getState().features, BROWSER_EXTENSION_PACKAGE)
   const browserSettings = services.browserSettings ? createBrowserSettings(services.browserSettings) : undefined
   lifetime.add(() => browserSettings?.dispose())
   const foundation = createFoundation(services.foundation, () => {
@@ -225,8 +232,6 @@ export function createApplication(services: ApplicationServices) {
   lifetime.add(() => pluginTrust?.dispose())
   const agentPresets = services.agentPresets ? createAgentPresets(services.agentPresets, foundation.notices, foundation.messages.t) : undefined
   lifetime.add(() => agentPresets?.dispose())
-  const featureAvailability = services.featureAvailability ? createFeatureAvailability(services.featureAvailability) : undefined
-  lifetime.add(() => featureAvailability?.dispose())
   const capabilityLinks = capabilities && services.capabilityLinks ? createCapabilityLinks(services.capabilityLinks, capabilities, () => identity.getState().account, foundation.notices, foundation.messages.t) : undefined
   lifetime.add(() => capabilityLinks?.dispose())
   lifetime.add(() => capabilities?.dispose())
@@ -238,7 +243,7 @@ export function createApplication(services: ApplicationServices) {
     openLink: url => content.requestLink(url),
     onFullscreen: id => { const source = sideChats.sourceOf(id) ?? id; for (const related of relatedSessionIds(source)) browserRuntime.showPanel(related, false); sideChats.activateResource(source, id); subAgents.close() },
   })
-  const browserRuntime = createBrowser(services.browserRuntime, {
+  const browserRuntime = createBrowser({ ...services.browserRuntime, get chromeEnabled() { return chromeAvailable() } }, {
     available: id => !lifetime.disposed && !!workspace.getSession(id) && !workspace.getSession(id)?.archived,
     retained: id => !!workspace.getSession(id),
     currentSession: () => browserPanelSession(),
@@ -660,6 +665,22 @@ export function createApplication(services: ApplicationServices) {
     lifetime.add(identity.subscribe((next, previous) => {
       if (next.account?.user && !previous.account?.user) remoteDevices.signedIn()
     }))
+  }
+  // 主进程的 Chrome 扩展（socket 服务、本机组件、其余外部浏览器 IPC）跟随同一个能力键：第一份快照到了才告诉它（之前主进程
+  // 一直关着），之后只在开关真的变了时再告诉。没有远程开关的服务时不告诉，主进程保持关着
+  if (featureAvailability) {
+    let told: boolean | undefined
+    const tell = (state: ReturnType<typeof featureAvailability.store.getState>) => {
+      if (!state.ready) return
+      const enabled = remotelyAvailable(state.features, BROWSER_EXTENSION_PACKAGE)
+      if (enabled === told) return
+      told = enabled
+      void Promise.resolve(services.browserRuntime.chrome.setEnabled?.({ enabled }))
+        .then(result => { if (result && !result.ok) logger.warn('[react:application] chrome setEnabled failed', result.error.code) })
+        .catch(error => logger.warn('[react:application] chrome setEnabled failed', error))
+    }
+    tell(featureAvailability.store.getState())
+    lifetime.add(featureAvailability.store.subscribe(tell))
   }
   const openServerVerification = services.openServerVerification
   /** 开一轮「添加新的 Linux 服务器」；用完由调用方 dispose。没有远程设备或打不开确认页时为 undefined。 */

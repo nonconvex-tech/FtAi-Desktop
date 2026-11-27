@@ -19,11 +19,11 @@ import '@/styles/react-panels.css'
 async function main() {
   const f = harnessServices()
   const context = await createHarness({ ...f.services,
-    browserRuntime: { ...f.services.browserRuntime, guest: browserGuestService, agent: browserAgentService, chromeEnabled: false },
+    browserRuntime: { ...f.services.browserRuntime, guest: browserGuestService, agent: browserAgentService },
     foundation: { ...f.services.foundation, persistence: persistenceService },
     browserSettings: {
       persistence: persistenceService, guest: browserGuestService, storage: browserStorageService,
-      chrome: browserExternalService, chromeEnabled: false,
+      chrome: browserExternalService,
       permissions: { listSitePermissions: async () => [], revokeSitePermission: async () => {} },
       local: browserLocalServicesService, window: windowChromeService, openExternal: async () => {},
     },

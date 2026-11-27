@@ -272,8 +272,8 @@ async function startDev() {
     // 与 scripts/build/build-electron.mjs 保持一致；主进程代码引用 __APP_VERSION__。
     define: {
       __APP_VERSION__: JSON.stringify(version),
-      // 开发构建默认打开；与 Vite serve 使用相同的环境变量覆盖规则。
-      __FTAI_BROWSER_EXTENSION__: JSON.stringify(process.env.FTAI_BROWSER_EXTENSION !== "0"),
+      // Chrome 扩展的下载目录与配套版本，同正式构建（开不开放跟随宿主的能力键，FTAI_BROWSER_EXTENSION=1/0 经安装说明强制开/关）
+      ...browserExtensionDefines(),
       __FTAI_BROWSER_CHANNEL__: JSON.stringify(FTAI_BROWSER_CHANNEL),
       __FTAI_BASE_URL__: JSON.stringify(FTAI_BASE_URL),
       __FTAI_SENTRY_DSN__: JSON.stringify((process.env.FTAI_SENTRY_MAIN_DSN || process.env.FTAI_SENTRY_DSN || "").trim()),

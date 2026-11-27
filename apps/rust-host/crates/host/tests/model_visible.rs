@@ -1,5 +1,6 @@
 //! 模型可见文本的守卫（AGENTS.md「模型可见文本」）：用宿主真实的组合（不带插件进程与导入器，临时数据目录、未登录），
-//! 模型路由换成本机网关，分别在关闭与开启 Chrome 扩展（`browser_extension: false / true`）两种构建开关下跑完四个权限预设，
+//! 模型路由换成本机网关，分别在强制关与强制开 Chrome 扩展（安装说明 `browserExtension: false / true`，能力键
+//! `@ftai/browser-extension` 的强制开关）两种变体下跑完四个权限预设，
 //! 并通过 `tool_search` 唤醒延迟工具采集第二步请求与标题生成请求。对采集到的全部请求与补充可见文案检查以下结构化不变量：
 //!
 //! - 不出现旧名、第三方产品名与内部术语（[`FORBIDDEN`]，请求与补充文本里的全部字段名与字符串都查）；
@@ -279,8 +280,9 @@ async fn collect_variant(browser_extension: bool) -> Collected {
         data_home: root.path().join("host"),
         ftai_home: root.path().join("ftai"),
         agents_home: root.path().join("agents"),
+        // 安装说明的强制开关（能力键 `@ftai/browser-extension`）：两种变体分别固定关 / 开，不登录也不看服务端
         install: ftai_host::install::Install {
-            browser_extension,
+            browser_extension: Some(browser_extension),
             ..Default::default()
         },
     };
@@ -427,7 +429,7 @@ async fn collect_variant(browser_extension: bool) -> Collected {
     }
 }
 
-/// 采集非 Chrome 与 Chrome 扩展两套构建开关的宿主运行结果。
+/// 采集强制关与强制开 Chrome 扩展两种变体的宿主运行结果。
 async fn collect_all() -> [Collected; 2] {
     [collect_variant(false).await, collect_variant(true).await]
 }

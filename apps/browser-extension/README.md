@@ -2,7 +2,7 @@
 
 让模型操作 Chrome 里本对话自己的标签页。扩展经 Chrome 原生消息连到本机宿主 `ftai-browser-host`（`apps/browser-host`），宿主再连到 FtAi。目前只支持 macOS + Google Chrome。
 
-浏览器扩展功能**默认只在开发版开放**：`pnpm dev:electron` 启动的 FtAi 有「设置 → 集成 → 浏览器扩展」，`pnpm build` 出的构建默认关闭（见「开发版开关」）。
+Chrome 扩展开不开放跟随管理端的远程开关（能力键 `@ftai/browser-extension`，见下文「开放开关」），开发版与正式版同一规则，运行中当场生效；关着时没有「设置 → 浏览器」里的 Chrome 分组、模型工具里没有 Chrome、主进程不建 socket 也不装本机组件。扩展**不上架** Chrome 应用商店：正式档出成带公钥的 zip，设置页引导用户用 Chrome 下载后在开发者模式下拖进 `chrome://extensions`（见「直装与发布」）；开发档仍是从源码构建后用「加载已解压的扩展程序」安装。上架暂停，材料与出包脚本保留，见「上架（暂停）」。
 
 Chrome 与内置浏览器共用一套工具：模型只看到 `ftai_browser` / `browser_*`。`browser_open` 带 `browser: "chrome"` 时在 Chrome 打开，其余工具按 `external:` 开头的标签页编号交给 Chrome。Chrome 一侧只操作本对话自己的标签页分组，不列出、不读取用户已有的标签页。
 
@@ -28,22 +28,23 @@ env -u NODE_OPTIONS pnpm dev:electron
 
 主进程有改动时必须完整退出并重新启动 `pnpm dev:electron`，只刷新窗口不会加载新的主进程代码。先启用扩展、后启动 FtAi，或 FtAi 退出重启后，扩展会自动恢复连接：活跃的 service worker 每 5 秒重试，另用周期 0.5 分钟的 Chrome 闹钟在 worker 被回收后唤醒；连接成功后清除定时器和闹钟。
 
-原生宿主清单位于 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/<宿主名>.json`，指向 `~/Library/Application Support/FtAi/NativeMessagingHosts/<宿主名>/<副本名>`：dev 是 `tech.ft.ftai.browser.dev/FtAi for Chrome Dev`，production 是 `tech.ft.ftai.browser/FtAi for Chrome`，该文件是随包宿主的独立副本。不要把清单直接指回 Desktop/Documents 下的仓库：macOS 的文件访问检查会让宿主卡在加载器阶段，进而触发扩展的 10 秒握手超时。FtAi 每次启动都会确保当前档位的宿主就绪：清单与应写入的内容整份比较，不一致就重写；副本按 SHA-256 与当前用户能否执行来校正。启动时还会按固定路径删掉早期验收留下的探针清单 `tech.ft.ftai.browser.probe4a`，其他清单一概不碰。扩展功能关闭的构建什么都不做。
+原生宿主清单位于 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/<宿主名>.json`，指向 `~/Library/Application Support/FtAi/NativeMessagingHosts/<宿主名>/<副本名>`：dev 是 `tech.ft.ftai.browser.dev/FtAi for Chrome Dev`，production 是 `tech.ft.ftai.browser/FtAi for Chrome`，该文件是随包宿主的独立副本。不要把清单直接指回 Desktop/Documents 下的仓库：macOS 的文件访问检查会让宿主卡在加载器阶段，进而触发扩展的 10 秒握手超时。Chrome 扩展开放时（启动时已开，或运行中打开），FtAi 确保当前档位的宿主就绪：清单与应写入的内容整份比较，不一致就重写；副本按 SHA-256 与当前用户能否执行来校正。第一次开放时还会按固定路径删掉早期验收留下的探针清单 `tech.ft.ftai.browser.probe4a`，其他清单一概不碰。管理端开关关着时什么都不做（不装也不删已有清单）；开关从开变关时先等在途的准备写完，之后不再写，也不删。
 
-正式档也可以用本地构建的 production 产物演示，不需要商店：
+正式档也可以用本地构建的 production 产物演示，不需要下载：
 
 ```bash
 pnpm build:browser-extension:production
 env -u NODE_OPTIONS FTAI_BROWSER_CHANNEL=production pnpm dev:electron
 ```
 
-在 `chrome://extensions` 开启开发者模式并加载 `apps/browser-extension/dist/production`，启动后宿主自动装好。设置页不提供卸载；确需清理某档组件时，先退出 FtAi，再手动删除该档清单 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/<宿主名>.json` 与副本目录 `~/Library/Application Support/FtAi/NativeMessagingHosts/<宿主名>/`，下次用该档启动会重新装上。
+在 `chrome://extensions` 开启开发者模式并加载 `apps/browser-extension/dist/production`，启动后宿主自动装好。正式档本地连不上：宿主会核对 FtAi 的签名，只有发版签名的安装包能通过。设置页不提供卸载；确需清理某档组件时，先退出 FtAi，再手动删除该档清单 `~/Library/Application Support/Google/Chrome/NativeMessagingHosts/<宿主名>.json` 与副本目录 `~/Library/Application Support/FtAi/NativeMessagingHosts/<宿主名>/`，下次用该档启动会重新装上。
 
 ### 本机组件、扩展移除与扩展开关的区别
 
 | 操作 | 本机宿主 | Chrome 扩展 | 预期状态与恢复方式 |
 |---|---|---|---|
-| FtAi 启动（扩展功能开放的版本） | 确保当前档位副本及清单就绪：缺了装、坏了修、正常不动 | 不代为安装或启用 | 无须操作，后续自动连接 |
+| Chrome 扩展开放（FtAi 启动时开关已开，或运行中打开） | 确保当前档位副本及清单就绪：缺了装、坏了修、正常不动 | 不代为安装或启用 | 无须操作，后续自动连接 |
+| 运行中关掉开关 | 保留（不删清单与副本） | socket 停掉，扩展按断线照旧低频重试 | Chrome 分组与模型的 Chrome 工具当场撤下；再打开时自动连上 |
 | 设置页「重试」（只在安装失败时出现） | 再确保一次当前档位副本及清单 | 不变 | 成功后变为「管理」；再次失败仍显示原因 |
 | FtAi「打开 Chrome 扩展管理页」 | 不变 | 指定 Chrome 打开管理首页 | 用户自行用开发者模式加载当前档位产物 |
 | FtAi「移除扩展程序」 | 不变 | 打开当前档位扩展的 Chrome 详情页 | 仅打开页面；用户在 Chrome 中自行移除 |
@@ -51,29 +52,32 @@ env -u NODE_OPTIONS FTAI_BROWSER_CHANNEL=production pnpm dev:electron
 | Chrome 中重新启用扩展 | 保留 | 启动并尝试连接 | App 运行时自动恢复；组件缺失时 FtAi 下次启动会补上 |
 | 关闭／重启 FtAi | 保留；下次启动确保就绪（缺了装、坏了修） | 启用时在离线期间重试 | App 回来后自动恢复，无须重新安装或切扩展开关 |
 
-## 上架与发布
+## 直装与发布
 
-**版本号**：扩展单独管理版本号（`apps/browser-extension/package.json` 的 `version`），从 `1.0.0` 起，**只有改了扩展才升**，不跟着 FtAi 的版本走。升过版本再出包，否则商店会把新包当成同一个版本拒收。
+**版本号**：扩展单独管理版本号（`apps/browser-extension/package.json` 的 `version`），从 `1.0.0` 起，**只有改了扩展才升**，不跟着 FtAi 的版本走。FtAi 构建时把这个版本作为配套版本带上（主进程常量 `__FTAI_BROWSER_EXTENSION_VERSION__`），设置页只引导下载这一版；已连接的扩展比它旧、协议没变时，详情页提示「有新版扩展」（模型照常可用）。版本比较逐段按数字比，缺的段按 0，最多 4 段，读不懂的版本号不提示。
 
 **出包**（在仓库根目录）：
 
 ```bash
-pnpm package:browser-extension
+pnpm package:browser-extension --keep-key
 ```
 
-产物是 `apps/browser-extension/dist/store/ftai-browser-extension-<版本>.zip`，按**正式档**构建。ZIP 里只有构建产物：`manifest.json`、`background.js`、四档图标（16/32/48/128）与两份 `_locales`；出包脚本按白名单逐条点名收文件，私钥、源码与 `node_modules` 都进不去。
+产物是 `apps/browser-extension/dist/store/ftai-browser-extension-<版本>.zip`，按**正式档**构建，`--keep-key` 把 `channels.json` 正式档的公钥写进 `manifest.key`：拖进 Chrome 后 ID 由公钥决定（与解压到哪里无关），和本机组件清单的 `allowed_origins` 对得上。ZIP 里只有构建产物：`manifest.json`、`background.js`、四档图标（16/32/48/128）与两份 `_locales`；出包脚本按白名单逐条点名收文件，私钥（`apps/browser-extension/keys.local/*.pem`）、源码与 `node_modules` 都进不去。
 
-清单里的 `key` 字段**默认不写**：商店自己分配 ID，带着本机公钥上传会报「密钥与已有条目冲突」。只有第一次上传需要固定 ID 时，才用 `pnpm package:browser-extension --keep-key` 把 `channels.json` 正式档的公钥写回去。本机构建的 `manifest.key` 规则不变（`pnpm build:browser-extension:production` 仍写入公钥，因为本机组件清单的 `allowed_origins` 靠它算 ID）。上架包不入库，也不在 CI 出包，由维护者本机出包后手动上传。
+**下载地址**：安装包本身不带扩展，出好的 zip 放在一个 https 下载目录里。构建时经环境变量 `FTAI_BROWSER_EXTENSION_DOWNLOAD_URL` 把这个目录注入主进程（`__FTAI_BROWSER_EXTENSION_DOWNLOAD_URL__`，计算在 `scripts/lib/browser-extension-build.mjs`；不是 https 地址时构建失败），主进程拼成 `<下载目录>/ftai-browser-extension-<配套版本>.zip`，固定用 Chrome 打开；没设这个变量的构建设置页只说「这个版本没有提供扩展下载」。
 
-**上传与提交**：
+**用户怎么装**：设置 → 浏览器的 Chrome 分组给四行引导：①下载扩展（用 Chrome 下载 zip）；②打开开发者模式（要一直开着，关掉时已解压的扩展当场停用，重新打开后自动恢复）；③把 zip 拖进扩展管理页（可从 Chrome 的下载列表直接拖）；④确认连接。开发者模式开关是灰的（由管理员管理）时装不了，引导里请用户联系管理员。Chrome 把拖入的 zip 解压到自己的配置目录，之后删掉下载的 zip 不影响扩展；升级时把新版 zip 再拖一次，同 ID 原地升级。
 
-1. 商店后台建条目，上传 `ftai-browser-extension-<版本>.zip` 作为草稿；
-2. 草稿里能看到**商店分配的扩展 ID 与公钥**，把它们写回 `channels.json` 的 `production`（`extensionId` 与 `key`）——主进程的 `allowed_origins`、设置页的商店地址都从这一份数据取，会自动跟着变；
-3. 改完 `channels.json` 之后**重新出包**（这次包里的 ID 已经是商店的了；`key` 仍然不写），以「不公开」提交审核；
-4. 审核通过后先验收一遍（从商店安装扩展 → FtAi 自动装好本机组件 → 设置页显示「已连接」），再在后台改成「公开」；
-5. 改成「公开」以后，再把正式构建的 `__FTAI_BROWSER_EXTENSION__` 默认值改成打开。
+**改协议时的约定**：协议版本变了（`packages/shared/browser/external/protocol.ts`）就**先升扩展版本**，让同一次发版带上新版 zip。用户升级 FtAi 后旧扩展连上时看到「扩展需要更新」，详情页给「下载新版扩展」；协议没变时两边各发各的，互不影响。
 
-**改协议时的约定**：协议版本变了（`packages/shared/browser/external/protocol.ts`）就**先上架扩展、审核通过后再发 FtAi**——顺序反了，用户先升级 FtAi 会看到「请升级扩展」而商店里还没有新版，旧扩展会停止重连。协议没变时两边各发各的，互不影响。
+## 上架（暂停）
+
+上架 Chrome 应用商店暂停，下面的材料保留，恢复时照做：
+
+- 上架包**不写** `key`（不带 `--keep-key`）：商店自己分配 ID，带着本机公钥上传会报「密钥与已有条目冲突」。上架包不入库，由开发者本机出包后手动上传；
+- 上传与提交：商店后台建条目上传 zip 作为草稿 → 以「不公开」提交审核 → 从商店安装验收（FtAi 自动装好本机组件、设置页显示「已连接」）→ 改成「公开」；
+- **扩展 ID**：直装沿用 `channels.json` 的正式档 ID。以后上架时，商店分配的 ID 若与它不同，本机组件清单的 `allowed_origins` 与宿主的身份核对要**同时认两个 ID**（直装的老用户与商店的新用户并存），不能直接把 `channels.json` 换成商店的 ID；
+- 上架后改协议时，要先上架新版扩展、审核通过后再发 FtAi，否则用户会先看到「扩展需要更新」而商店里还没有新版。
 
 宿主的身份核对把 `apps/browser-extension/channels.json` 编译时嵌进了 `ftai-browser-host`：**替换 `channels.json` 里的 ID 之后必须重新编译并分发宿主**（`pnpm build:browser-host`）。
 
@@ -84,7 +88,7 @@ pnpm package:browser-extension
 | dev | `ikbhbhihckknlaklbahdfbcbhgabgmaf` | `tech.ft.ftai.browser.dev` |
 | production | `apenpgnochbbhlhnamihcmfiajajlmmk` | `tech.ft.ftai.browser` |
 
-公钥和 ID 在 `channels.json`，本地构建时公钥写入 `manifest.key`（上架包默认不写，见「上架与发布」），主进程安装模块从同一份数据生成 `allowed_origins`。私钥不入库（仓库的 `*.local` 规则忽略 `keys.local/`），构建和加载已解压扩展都不需要私钥，也不会重新生成身份。
+公钥和 ID 在 `channels.json`，本地构建与直装包都把公钥写入 `manifest.key`（上架包不写，见「上架（暂停）」），主进程安装模块从同一份数据生成 `allowed_origins`。私钥不入库（仓库的 `*.local` 规则忽略 `keys.local/`），构建和加载已解压扩展都不需要私钥，也不会重新生成身份。
 
 两端共用 `packages/shared/browser/external/protocol.ts`。扩展发起请求使用 `ext-<n>`，App 使用 `app-<n>`。协议版本为 **8**，方法清单见下文「协议」；通知不带 id，不产生响应，未知通知直接忽略。握手必带 `extensionId`，业务错误的语义在 `error.data.code`，渲染进程按稳定码翻译。
 
@@ -98,16 +102,23 @@ Rust 宿主转换 Native Messaging 帧与 NDJSON，不解释 JSON、不持会话
 
 版本不匹配的新连接不会覆盖仍可工作的当前连接。FtAi 需要升级时继续重试；扩展需要升级时停止重试。停止原因存入 `chrome.storage.session`，不会因 worker 回收而丢失。`instanceId` 跨普通重连和 worker 回收保留，在扩展会话重建时更新，陈旧标签 ID 无法操作新实例里复用数字 ID 的标签。
 
-## 开发版开关
+## 开放开关
 
-`__FTAI_BROWSER_EXTENSION__` 是布尔构建常量：`pnpm dev:electron` / `vite serve` 默认开启，`pnpm build` / `pnpm build:electron:main` 默认关闭。环境变量 `FTAI_BROWSER_EXTENSION=1` 强制开启，`=0` 强制关闭；其他值使用各构建入口的默认值。
+Chrome 扩展开不开放由管理端的远程开关决定：服务端下发的功能可用性里的键 `@ftai/browser-extension`（就是本扩展的包名），规则同受管控的一方功能（按账号、版本与平台下发，缓存与离线沿用，换账号时拉到新结果之前不开放）。它是宿主登记的能力键，不是插件行，不进「功能与插件」页。缺这个键或拿不到结果时按不开放。三个进程一起跟随：
+
+- Rust 宿主：可用性服务在插件启动之前提供，browser 核心插件跟随它整套切换工具（开放时 `browser_open` 多一个 `browser` 参数、多 `browser_dialog`，工具说明带上 Chrome 的用法；不开放时同只有内置浏览器，`external:` 编号一律报找不到标签页）；
+- 渲染进程：从 `tsPlugins.availability` 读这一键，决定设置页有没有 Chrome 分组、浏览器工具有没有 Chrome 那一套后端，并在第一份快照到达后、每次变化时经 `browserExternalIpc.setEnabled` 告诉主进程；受众为内部时 Chrome 行标题旁显示「内部」标记；
+- 主进程：`ExternalBrowserFeature` 开时建 socket 服务与本机组件安装器、注册其余外部浏览器 IPC，关时撤掉，不删已装文件（Chrome 里的扩展照旧低频重试，会拉起本机组件，连不上 socket 就退出）。
+
+开发与走查用环境变量强制开 / 关，开发版与正式构建同一规则：`FTAI_BROWSER_EXTENSION=1` 强制开（不登录也开放），`=0` 强制关（内部账号也不开放），其他值不写、跟随管理端开关。它写进宿主的安装说明（`browserExtension`），在宿主层生效，推给界面的这一键也是固定值（`internalOnly` 为 false）；命令行宿主没有 TS 插件进程，只有强制开时才有 Chrome 工具。改了这个变量要重新构建并重启宿主。
 
 ```bash
+FTAI_BROWSER_EXTENSION=1 pnpm dev:electron
 FTAI_BROWSER_EXTENSION=0 pnpm dev:electron
-FTAI_BROWSER_EXTENSION=1 pnpm build:electron
 ```
 
-开关同时控制设置侧栏入口、设置分区挂载、主进程服务、IPC 和浏览器工具里的 Chrome 部分：开启时 `browser_open` 多一个 `browser` 参数、工具说明带上 Chrome 的用法；关闭时浏览器工具与只有内置浏览器时一样，`external:` 编号一律报找不到标签页。临时侧边对话（Side Chat）没有任何浏览器工具。关闭时不创建 `browser-host.sock`；更换开关必须重新构建并完整重启，不能只刷新窗口。单独构建渲染端和主进程时，两条命令要传入相同的覆盖值。
+临时侧边对话（Side Chat）与子 agent 没有任何浏览器工具。Windows 上开关开着也显示「当前系统暂不支持」。
+
 
 ## 工具与读取
 

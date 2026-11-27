@@ -29,6 +29,15 @@ import type {
 } from "@shared/browser/external/protocol";
 import { logger } from "@/lib/logger";
 
+/**
+ * Chrome 扩展的能力键：就是扩展自己的包名，宿主登记的也是它（tests/browser-extension-availability-contract.test.ts 核对两侧）。
+ * 开不开放跟随它的远程可用性，快照里缺这一键时按不开放。
+ */
+export const BROWSER_EXTENSION_PACKAGE = "@ftai/browser-extension";
+
+/** 设置页 Chrome 部分的错误：Chrome 协议的错误码，加上下载自己的 `download_unavailable`（没有下载地址时界面本来不给按钮，它只是兜底，所以不进协议错误码）。 */
+export type ChromeSettingsError = ExternalBrowserErrorCode | "download_unavailable";
+
 export interface BrowserSettingsServices {
   persistence: PersistenceService;
   guest: typeof browserGuestService;
@@ -41,7 +50,6 @@ export interface BrowserSettingsServices {
   local: typeof browserLocalServicesService;
   window: Pick<typeof windowChromeService, "onFocusChanged">;
   openExternal: typeof openInSystemBrowser;
-  chromeEnabled: boolean;
 }
 /** 应用级偏好与下载只订阅一次；设置页和地址栏共用。所有 IO 通过入口注入的公开服务。 */
 export function createBrowserSettings(services: BrowserSettingsServices) {
@@ -223,23 +231,24 @@ export function createChromeSettings(
     ready: false,
     opening: false,
     retrying: false,
-    error: null as ExternalBrowserErrorCode | null,
+    error: null as ChromeSettingsError | null,
   }));
   let disposed = false,
     revision = 0,
     query = 0,
     off: (() => void) | undefined,
     focus: (() => void) | undefined;
-  const code = (value: string): ExternalBrowserErrorCode =>
+  const code = (value: string): ChromeSettingsError =>
     [
       "chrome_open_failed",
+      "download_unavailable",
       "invalid_params",
       "protocol_version_mismatch",
       "host_binary_missing",
       "host_install_failed",
       "unsupported_platform",
     ].includes(value)
-      ? (value as ExternalBrowserErrorCode)
+      ? (value as ChromeSettingsError)
       : "browser_disconnected";
   function apply(status: ExternalBrowserStatus) {
     if (disposed) return;
@@ -287,12 +296,12 @@ export function createChromeSettings(
         if (!disposed) store.setState({ error: "browser_disconnected" });
       }
     },
-    async open(action: "extensions" | "detail" | "store") {
+    async open(action: "extensions" | "detail" | "download") {
       if (disposed || store.getState().opening) return;
       store.setState({ opening: true, error: null });
       try {
-        const result = await (action === "store"
-          ? services.chrome.openWebStore()
+        const result = await (action === "download"
+          ? services.chrome.openDownload()
           : action === "detail"
             ? services.chrome.openExtensionSettings()
             : services.chrome.openExtensionsPage());

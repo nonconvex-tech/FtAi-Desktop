@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 /**
- * D8 上架包：把正式档扩展打成 `apps/browser-extension/dist/store/ftai-browser-extension-<版本>.zip`。
+ * 正式档扩展的 zip：`apps/browser-extension/dist/store/ftai-browser-extension-<版本>.zip`。两种用法：
+ * - 直装：`--keep-key` 出带正式档公钥的包，放进下载目录供设置页引导下载（见 apps/browser-extension/README.md「直装与发布」）；
+ * - 上架（暂停）：不带 `key`，由商店分配 ID。
  *
  * 出包脚本一律走**白名单**收文件：只放构建产物（清单、`background.js`、清单里声明的图标、两份 `_locales`）。
  * 不用「把整个产物目录塞进 ZIP」那种做法，正是因为产物目录里会混进不该上传的东西：
@@ -26,8 +28,9 @@ const STORE = join(EXTENSION, "dist", "store");
 /**
  * 出包：返回 ZIP 的绝对路径。
  *
- * `keepKey` 默认关闭：上架包必须去掉 `manifest.key`（商店自己分配 ID，带本地公钥会让商店报冲突），
- * 只有第一次上传实测时用 `--keep-key` 保留 `channels.json` 正式档的公钥。理由见 `apps/browser-extension/build.mjs`。
+ * `keepKey` 默认关闭：上架包必须去掉 `manifest.key`（商店自己分配 ID，带本地公钥会让商店报冲突）。直装包用 `--keep-key`
+ * 保留 `channels.json` 正式档的公钥：拖进 Chrome 后 ID 由公钥决定，与本机组件清单的 `allowed_origins` 对得上。理由见
+ * `apps/browser-extension/build.mjs`。
  */
 export async function packageBrowserExtension({ keepKey = false } = {}) {
   const { version } = JSON.parse(await readFile(join(EXTENSION, "package.json"), "utf8"));
@@ -66,7 +69,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     process.exitCode = 1;
   } else {
     packageBrowserExtension({ keepKey: args.includes("--keep-key") })
-      .then((zip) => console.log(`上架包已生成：${zip}`))
+      .then((zip) => console.log(`扩展安装包已生成：${zip}`))
       .catch((error) => { console.error(error); process.exitCode = 1; });
   }
 }

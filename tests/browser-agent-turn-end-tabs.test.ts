@@ -352,7 +352,7 @@ describe('宿主重新连上', () => {
 
 describe('Chrome 的标签', () => {
   it('browser_keep 照常成功、不起作用：不向 Chrome 发任何请求，轮末也不为它收尾 Chrome', async () => {
-    const f = await agentTabsApp(cleanup)
+    const f = await agentTabsApp(cleanup, { chrome: true })
     const chrome = f.services.browserRuntime.chrome
     await f.open('a', 1)
 

@@ -4,29 +4,30 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 
 /**
- * 启动流程里的宿主默认安装。
- * 用注入测试执行真实的主进程入口（与 browser-external-feature-flag 同一做法）：各管理器换成记录调用顺序的替身，
- * 比结构测试多锁住两件事——「确保就绪」排在窗口创建之后、且启动流程不等它完成。
+ * 主进程入口里的 Chrome 扩展：入口不按构建开关决定建不建 socket 服务与本机组件安装器。启动时只建一个
+ * `ExternalBrowserFeature`（关着），它自己注册外部浏览器的通道；开不开由渲染进程订阅到管理端开关后经 setEnabled 决定，
+ * 本机组件的准备随「开」在后台做（tests/browser-extension-availability-main.test.ts），所以总在窗口加载之后、不阻塞启动。
+ * 退出时停掉它。
+ *
+ * 用注入测试执行真实的主进程入口：各管理器换成记录调用的替身，构建常量作为参数传入。
  */
 const require = createRequire(import.meta.url);
 
 type Platform = "darwin" | "linux";
 
-function run({ flag, platform }: { flag: boolean; platform: Platform }) {
+function run({ platform, packaged = false, env = {} }: { platform: Platform; packaged?: boolean; env?: Record<string, string> }) {
   const log: string[] = [];
   const ready: (() => unknown)[] = [];
-  // 一直不完成的「确保就绪」：用来证明启动流程不等它
-  const ensure = vi.fn(() => { log.push("ensure"); return new Promise(() => {}); });
-  const removeLegacyProbe = vi.fn(async () => { log.push("removeLegacyProbe"); });
-  const hostOptions = vi.fn();
-  class HostManager {
-    constructor(options: unknown) { hostOptions(options); }
-    ensure = ensure;
-    removeLegacyProbe = removeLegacyProbe;
+  const quit: (() => unknown)[] = [];
+  const featureOptions = vi.fn();
+  const instances: { setEnabled: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> }[] = [];
+  class Feature {
+    setEnabled = vi.fn(async () => {});
+    stop = vi.fn(async () => {});
+    constructor(options: unknown) { featureOptions(options); instances.push(this); }
   }
-  const external = { start: vi.fn(async () => {}), stop: vi.fn(async () => {}), setNativeHost: vi.fn() };
-  const serverOptions = vi.fn();
-  const Server = vi.fn(function (options: unknown) { serverOptions(options); return external; });
+  const Server = vi.fn();
+  const HostManager = vi.fn();
   const register = vi.fn();
   const manager = (name: string) => class {
     getMainWindow() { return null; }
@@ -35,6 +36,9 @@ function run({ flag, platform }: { flag: boolean; platform: Platform }) {
     createMainWindow() { log.push("createMainWindow"); }
     createTray() { log.push("createTray"); }
     setQuitting() {}
+    // 退出流程（finishQuit）会收起托盘、断开宿主
+    destroy() {}
+    disconnect() {}
     showMainWindow() {}
     handleDeepLink() {}
     install() {}
@@ -42,10 +46,12 @@ function run({ flag, platform }: { flag: boolean; platform: Platform }) {
   };
   const mocks: Record<string, unknown> = {
     electron: { app: {
-      getAppPath: () => "/repo/dist-electron/main", isPackaged: false, commandLine: { appendSwitch: vi.fn() },
-      requestSingleInstanceLock: () => true, on: vi.fn(), getVersion: () => "test", isReady: () => true,
+      getAppPath: () => "/repo/dist-electron/main", isPackaged: packaged, commandLine: { appendSwitch: vi.fn() },
+      requestSingleInstanceLock: () => true, getVersion: () => "0.15.0", isReady: () => true,
+      on: vi.fn((event: string, handler: () => unknown) => { if (event === "before-quit") quit.push(handler); }),
       whenReady: () => ({ then: (fn: () => unknown) => { ready.push(fn); } }),
     } },
+    "./browser/external/feature": { ExternalBrowserFeature: Feature },
     "./browser/external/server": { ExternalBrowserServer: Server },
     "./browser/external/host-install": { NativeHostManager: HostManager },
     "./ipc": { registerAllIpc: register },
@@ -58,66 +64,69 @@ function run({ flag, platform }: { flag: boolean; platform: Platform }) {
   (mocks["./protocol"] as Record<string, unknown>).registerPrivilegedSchemes = vi.fn();
   const file = "apps/electron/main/index.ts";
   const js = ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  new Function("require", "exports", "__FTAI_BROWSER_EXTENSION__", "__FTAI_BROWSER_CHANNEL__", "__dirname", "process", js)(
+  new Function(
+    "require", "exports",
+    "__FTAI_BROWSER_CHANNEL__", "__FTAI_BROWSER_EXTENSION_DOWNLOAD_URL__", "__FTAI_BROWSER_EXTENSION_VERSION__",
+    "__dirname", "process", js,
+  )(
     (name: string) => mocks[name] ?? (name.startsWith("node:") ? require(name) : new Proxy({}, { get: () => vi.fn(() => ({})) })),
-    {}, flag, "dev", "/repo/dist-electron/main", { platform, env: {}, argv: [], on: vi.fn() },
+    {}, "dev", "https://download.example.com/browser-extension", "1.2.3",
+    "/repo/dist-electron/main", { platform, env, argv: [], on: vi.fn(), resourcesPath: "/App/Contents/Resources" },
   );
   return {
-    log, ensure, removeLegacyProbe, hostOptions, external, serverOptions, register,
+    log, featureOptions, instances, Server, HostManager, register,
     /** 触发 app.whenReady 之后的启动流程。 */
     start: () => { for (const fn of ready) fn(); },
+    quit: () => { for (const fn of quit) fn(); },
   };
 }
 
-describe("启动时的宿主默认安装", () => {
-  it("扩展开关打开（macOS）：窗口创建之后在后台确保宿主就绪并清理旧探针", async () => {
-    const f = run({ flag: true, platform: "darwin" });
-    f.start();
-
-    await vi.waitFor(() => expect(f.ensure).toHaveBeenCalledOnce());
-    await vi.waitFor(() => expect(f.removeLegacyProbe).toHaveBeenCalledOnce());
-    expect(f.log.indexOf("createMainWindow")).toBeGreaterThanOrEqual(0);
-    expect(f.log.indexOf("createMainWindow")).toBeLessThan(f.log.indexOf("ensure"));
-    expect(f.log.indexOf("createMainWindow")).toBeLessThan(f.log.indexOf("removeLegacyProbe"));
+describe("主进程入口的 Chrome 扩展", () => {
+  it("建一个功能对象：socket、档位、随包宿主程序、下载目录与配套版本都从入口给出", () => {
+    const f = run({ platform: "darwin", env: { FTAI_HOME: "/walk/ftai" } });
+    expect(f.featureOptions).toHaveBeenCalledOnce();
+    expect(f.featureOptions.mock.calls[0][0]).toMatchObject({
+      socketPath: "/walk/ftai/browser-host.sock",
+      appVersion: "0.15.0",
+      platform: "darwin",
+      channel: "dev",
+      hostBinary: "/repo/binaries/ftai-browser-host",
+      downloadUrl: "https://download.example.com/browser-extension",
+      extensionVersion: "1.2.3",
+    });
   });
 
-  it("不阻塞启动：确保就绪一直没完成，窗口与托盘照常创建", async () => {
-    const f = run({ flag: true, platform: "darwin" });
-    f.start();
+  it("打包版的宿主程序取 Resources/binaries 里随包的那份", () => {
+    const f = run({ platform: "darwin", packaged: true });
+    expect(f.featureOptions.mock.calls[0][0]).toMatchObject({ hostBinary: "/App/Contents/Resources/binaries/ftai-browser-host" });
+  });
 
-    await vi.waitFor(() => expect(f.ensure).toHaveBeenCalledOnce());
+  it("IPC 照常注册，但不经 registerAllIpc 交出功能对象（它自己注册外部浏览器的通道）；入口也不再建 socket 服务与本机组件安装器", () => {
+    const f = run({ platform: "darwin" });
+    f.start();
+    expect(f.register).toHaveBeenCalledOnce();
+    expect(f.register.mock.calls[0]).not.toContain(f.instances[0]);
+    expect(f.Server).not.toHaveBeenCalled();
+    expect(f.HostManager).not.toHaveBeenCalled();
+  });
+
+  it("启动时不开：等渲染进程拿到管理端开关再说；窗口与托盘照常创建", async () => {
+    const f = run({ platform: "darwin" });
+    f.start();
+    await Promise.resolve();
+    expect(f.instances[0].setEnabled).not.toHaveBeenCalled();
     expect(f.log).toEqual(expect.arrayContaining(["createMainWindow", "createTray"]));
   });
 
-  it("宿主状态经安装器的回调转给外部浏览器服务，随连接状态一起推送", () => {
-    const f = run({ flag: true, platform: "darwin" });
-    const options = f.hostOptions.mock.calls[0]?.[0] as { onStatus?: (status: unknown) => void } | undefined;
-    expect(options).toMatchObject({ channel: "dev", sourceBinary: "/repo/binaries/ftai-browser-host", platform: "darwin" });
-    expect(options?.onStatus).toBeTypeOf("function");
-
-    options!.onStatus!({ state: "failed", code: "host_install_failed" });
-
-    expect(f.external.setNativeHost).toHaveBeenCalledWith({ state: "failed", code: "host_install_failed" });
+  it("非 macOS 同样只建功能对象（开着时由它报「当前系统暂不支持」）", () => {
+    const f = run({ platform: "linux" });
+    expect(f.featureOptions.mock.calls[0][0]).toMatchObject({ platform: "linux" });
+    expect(f.HostManager).not.toHaveBeenCalled();
   });
 
-  it("扩展开关关闭（正式版）：不建安装器，不确保就绪，也不清理任何清单", async () => {
-    const f = run({ flag: false, platform: "darwin" });
-    f.start();
-    await Promise.resolve();
-
-    expect(f.hostOptions).not.toHaveBeenCalled();
-    expect(f.ensure).not.toHaveBeenCalled();
-    expect(f.removeLegacyProbe).not.toHaveBeenCalled();
-    expect(f.log).toContain("createMainWindow");
-  });
-
-  it("非 macOS：不安装（设置页按「当前系统暂不支持」显示），外部浏览器服务标记为不支持", async () => {
-    const f = run({ flag: true, platform: "linux" });
-    f.start();
-    await Promise.resolve(); await Promise.resolve();
-
-    expect(f.ensure).not.toHaveBeenCalled();
-    expect(f.serverOptions).toHaveBeenCalledWith(expect.objectContaining({ supported: false }));
-    expect(f.log).toContain("createMainWindow");
+  it("退出（before-quit）时停掉它", () => {
+    const f = run({ platform: "darwin" });
+    f.quit();
+    expect(f.instances[0].stop).toHaveBeenCalled();
   });
 });

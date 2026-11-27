@@ -25,7 +25,11 @@
 //! - **Chrome 的状态只给用过它的对话**：`browser_tabs` 的结果在这个对话没用过 Chrome 时去掉 Chrome 不可用的说明（见
 //!   [`uses_chrome`]），免得模型把与它无关的连接问题当成要处理的事。
 //! - **谁能用**：子 agent 与侧聊收起浏览器工具（标签页归属对话，子 agent 的审批卡在界面上不弹）；侧聊经 sessions 插件的
-//!   [`FTAI_SESSIONS`] 认出，没有组合 sessions 时没有侧聊。扩展构建开关关掉时不声明 Chrome 的用法。
+//!   [`FTAI_SESSIONS`] 认出，没有组合 sessions 时没有侧聊。
+//! - **Chrome 开不开放**跟随能力键 [`AVAILABILITY_KEY`] 的可用性（[`ftai_ext::availability`]，管理端开关或安装说明的强制开关）：
+//!   开放时是 Chrome 套（多 `browser_dialog`、`browser_open` 可选 Chrome，几个工具的说明带上 Chrome 的用法），不开放时是内置套，
+//!   运行中当场切换。两套里一字不差的工具注册在插件作用域上，切换时不动；只有两套不同的工具与 `tool:browser` 段注册在跟随
+//!   可用性的子作用域里，切换时撤下重注册（注册表会中止被撤下那份上还在执行的调用）。宿主没提供可用性时按不开放。
 //! - **边界类型**：调用帧（[`BrowserServeFrame`]）、执行结果（[`result::BrowserToolOutcome`]）、权限请求与答复
 //!   （permissions.rs）、「总是允许的网站」（sites.rs）都是带 serde derive 的类型，界面的类型由它们生成（tests/typescript.rs）。
 //!
@@ -88,6 +92,9 @@ const SECTION: &str = "tool:browser";
 const SECTION_ORDER: i32 = 3100 + 20;
 /// 确认策略的提示词段，紧跟在上一段后面。
 const POLICY_SECTION: &str = "tool:browser-confirmation";
+/// Chrome 扩展的能力键：就是扩展自己的包名（apps/browser-extension/package.json 的 `name`）。宿主登记它（crates/host 的
+/// `provide_capability_availability`），渲染进程按同一个键读 `tsPlugins.availability`，两侧由契约测试核对。
+pub const AVAILABILITY_KEY: &str = "@ftai/browser-extension";
 
 /// 这一步的工具里有浏览器（子 agent 与侧聊收起了全部 `browser_*` 工具；同时检查常驻与延迟清单）。
 fn shows_browser(input: &Assemble<'_>) -> bool {
@@ -106,13 +113,10 @@ pub struct Config {
     /// 旧版主进程的偏好文件：设置文件还不存在时从它导入。
     #[serde(default)]
     pub legacy_preferences_path: Option<PathBuf>,
-    /// 扩展构建开关（主进程经环境变量给出）。
-    #[serde(default)]
-    pub chrome_enabled: bool,
 }
 
 /// 模型能调的浏览器工具：取值就是 browser.json 声明的工具名（tests/typescript.rs 核对）。`browser_dialog` 只有 Chrome 支持，
-/// 扩展构建开关打开时才声明。
+/// Chrome 扩展开放时（[`AVAILABILITY_KEY`]）才声明。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum BrowserToolName {
@@ -270,7 +274,8 @@ pub struct FtaiBrowser {
     registry: Arc<ToolRegistry>,
     sites: SitePermissionStore,
     permissions: Mutex<Option<Arc<BrowserPermissions>>>,
-    chrome_enabled: bool,
+    /// 子 agent 与侧聊收起的工具名：内置套与 Chrome 套的并集。可用性翻转时不必重建已有的收起，也不会有一步漏掉新出现的
+    /// `browser_dialog`。
     tool_names: Vec<String>,
     next_executor: AtomicU64,
     state: Mutex<State>,
@@ -623,6 +628,59 @@ impl FtaiBrowser {
             // 路由目录里没有这个模型：0.12 查模型信息出错，落到存不下的那一句
             None => rejected(not_stored()),
         }
+    }
+
+    /// 在 `scope` 上注册这些浏览器工具，`scope` 撤销时随之撤下（注册表同时中止它们还在执行的调用）。
+    fn register_tools(
+        self: &Arc<Self>,
+        scope: &Context,
+        schemas: &[ToolSchema],
+    ) -> anyhow::Result<()> {
+        for schema in schemas {
+            let name: BrowserToolName = serde_json::from_value(Value::String(schema.name.clone()))?;
+            let tool = Tool {
+                executor: Arc::new(BrowserTool {
+                    name,
+                    service: Arc::downgrade(self),
+                }),
+                schema: schema.clone(),
+                needs_approval: false,
+            };
+            // 入口工具 browser_tabs、browser_open 与 browser_keep 常驻；其余页面交互工具始终延迟，按需经 tool_search 加载。
+            // browser_keep 常驻：每一轮用过浏览器都要决定标签留不留，实测模型不会为它先去加载工具。
+            if matches!(
+                name,
+                BrowserToolName::BrowserTabs
+                    | BrowserToolName::BrowserOpen
+                    | BrowserToolName::BrowserKeep
+            ) {
+                self.registry.register(scope, None, tool)?;
+            } else {
+                self.registry.register_deferred(scope, None, tool)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 在 `scope` 上注册 `tool:browser` 段：`chrome` 时是带 Chrome 用法的那段。收起了工具的 agent（子 agent、侧聊）不出现这一段。
+    fn register_section(&self, scope: &Context, chrome: bool) {
+        self.registry.section_with(
+            scope,
+            None,
+            SECTION,
+            SECTION_ORDER,
+            Arc::new(move |input| {
+                if !shows_browser(input) {
+                    return String::new();
+                }
+                let prompts = &result::definitions().prompts;
+                if chrome {
+                    prompts.namespace_with_chrome.clone()
+                } else {
+                    prompts.namespace.clone()
+                }
+            }),
+        );
     }
 
     /// 每一步组装之前：子 agent 与侧聊收起浏览器工具（每步重新收起，agent 结束时注册表会忘掉它的收起）。
@@ -1049,15 +1107,25 @@ pub fn plugin() -> PluginSpec {
         let registry = ctx.get(TOOLS).ok_or_else(|| get("tools"))?;
         let remote = ctx.get(REMOTE).ok_or_else(|| get("remote"))?;
         let definitions = definitions();
-        let schemas = if config.chrome_enabled {
-            &definitions.tools.chrome
-        } else {
-            &definitions.tools.builtin
+        let tool_set = |set: &[Value]| -> anyhow::Result<Vec<ToolSchema>> {
+            Ok(set
+                .iter()
+                .map(|schema| serde_json::from_value(schema.clone()))
+                .collect::<Result<_, _>>()?)
         };
-        let schemas: Vec<ToolSchema> = schemas
+        let builtin = tool_set(&definitions.tools.builtin)?;
+        let chrome = tool_set(&definitions.tools.chrome)?;
+        // browser.json 的工具名都在 BrowserToolName 里（tests/typescript.rs 核对两边一致）：起来时就核对两套，切换时不会再失败
+        for schema in builtin.iter().chain(&chrome) {
+            serde_json::from_value::<BrowserToolName>(Value::String(schema.name.clone()))?;
+        }
+        let mut tool_names: Vec<String> = builtin
             .iter()
-            .map(|schema| serde_json::from_value(schema.clone()))
-            .collect::<Result<_, _>>()?;
+            .chain(&chrome)
+            .map(|schema| schema.name.clone())
+            .collect();
+        tool_names.sort();
+        tool_names.dedup();
         let service = Arc::new(FtaiBrowser {
             ctx: ctx.clone(),
             engine: ctx.get(ENGINE).ok_or_else(|| get("agents"))?,
@@ -1067,8 +1135,7 @@ pub fn plugin() -> PluginSpec {
                 config.legacy_preferences_path,
             ),
             permissions: Mutex::new(None),
-            chrome_enabled: config.chrome_enabled,
-            tool_names: schemas.iter().map(|schema| schema.name.clone()).collect(),
+            tool_names,
             next_executor: AtomicU64::new(1),
             state: Mutex::default(),
         });
@@ -1076,48 +1143,37 @@ pub fn plugin() -> PluginSpec {
             service: Arc::downgrade(&service),
         })));
 
-        for schema in schemas {
-            // browser.json 的工具名都在 BrowserToolName 里（tests/typescript.rs 核对两边一致）
-            let name: BrowserToolName = serde_json::from_value(Value::String(schema.name.clone()))?;
-            let tool = Tool {
-                executor: Arc::new(BrowserTool {
-                    name,
-                    service: Arc::downgrade(&service),
-                }),
-                schema,
-                needs_approval: false,
-            };
-            // 入口工具 browser_tabs、browser_open 与 browser_keep 常驻；其余页面交互工具始终延迟，按需经 tool_search 加载。
-            // browser_keep 常驻：每一轮用过浏览器都要决定标签留不留，实测模型不会为它先去加载工具。
-            if matches!(
-                name,
-                BrowserToolName::BrowserTabs
-                    | BrowserToolName::BrowserOpen
-                    | BrowserToolName::BrowserKeep
-            ) {
-                registry.register(&ctx, None, tool)?;
-            } else {
-                registry.register_deferred(&ctx, None, tool)?;
-            }
-        }
-        // 收起了工具的 agent（子 agent、侧聊）不出现这两段
-        let chrome_enabled = service.chrome_enabled;
-        registry.section_with(
+        // 两套里一字不差的工具（点击、填写、截图等）挂在插件作用域上：可用性翻转时不撤，模型正在用的调用照常做完。只有两套
+        // 不同的工具（说明里带不带 Chrome、只有 Chrome 才有的 browser_dialog）与 tool:browser 段跟随 Chrome 扩展开不开放：每次
+        // 变化撤下上一套、在新的子作用域里注册当前那一套，被撤下那份上还在执行的调用随之中止，按工具不可用交给模型。第一套
+        // 在这里同步注册好，插件启动完时工具就已就绪
+        let shared: Vec<ToolSchema> = builtin
+            .iter()
+            .filter(|schema| chrome.contains(schema))
+            .cloned()
+            .collect();
+        let only = |set: Vec<ToolSchema>| -> Vec<ToolSchema> {
+            set.into_iter()
+                .filter(|schema| !shared.contains(schema))
+                .collect()
+        };
+        let (builtin, chrome) = (only(builtin), only(chrome));
+        service.register_tools(&ctx, &shared)?;
+        let weak = Arc::downgrade(&service);
+        ftai_ext::availability::follow(
             &ctx,
-            None,
-            SECTION,
-            SECTION_ORDER,
-            Arc::new(move |input| {
-                if !shows_browser(input) {
-                    return String::new();
+            AVAILABILITY_KEY,
+            "chrome-availability",
+            move |scope, available| {
+                if let Some(service) = weak.upgrade() {
+                    let schemas = if available { &chrome } else { &builtin };
+                    if let Err(error) = service.register_tools(&scope, schemas) {
+                        tracing::warn!("registering the browser tools failed: {error:#}");
+                    }
+                    service.register_section(&scope, available);
                 }
-                let prompts = &result::definitions().prompts;
-                if chrome_enabled {
-                    prompts.namespace_with_chrome.clone()
-                } else {
-                    prompts.namespace.clone()
-                }
-            }),
+                async {}
+            },
         );
         // 确认策略管所有浏览器动作，紧跟在 tool:browser 后面单独成段。
         registry.section_with(

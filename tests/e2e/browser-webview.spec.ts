@@ -44,7 +44,7 @@ async function buildHarness(): Promise<void> {
         "@shared": join(repositoryRoot, "packages/shared"),
       },
     },
-    define: { "process.env.NODE_ENV": '"production"', __APP_VERSION__: JSON.stringify("e2e"), __FTAI_BROWSER_EXTENSION__: "false", __FTAI_BROWSER_CHANNEL__: '"dev"', __FTAI_BASE_URL__: '"https://ftai.chat"', __FTAI_SENTRY_DSN__: '""', __FTAI_UPDATE_FEED_URL__: '""' },
+    define: { "process.env.NODE_ENV": '"production"', __APP_VERSION__: JSON.stringify("e2e"), __FTAI_BROWSER_CHANNEL__: '"dev"', __FTAI_BASE_URL__: '"https://ftai.chat"', __FTAI_SENTRY_DSN__: '""', __FTAI_UPDATE_FEED_URL__: '""' },
     logLevel: "warn",
     build: {
       outDir: rendererOut,
