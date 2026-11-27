@@ -282,12 +282,15 @@ function useToolRow(item: ChatItem, cwd?: string) {
   // 自然语言摘要（展示标题、待办进度、可视化模块名）用正文字体，命令、工具名、路径等用等宽字体。
   const plainSummary = !!title || item.type === 'todoList' || visualizeGuide
   const lineRange = item.type === 'toolCall' && item.tool === 'read' ? readLineRangeText(readLineRange(item, args), t) : undefined
+  // FTShare 拒绝这次查询（限额、短时限流、套餐受限）：常显的警示色纯文字，不加底色；原因与入口在回答下方的提示卡里
+  const ftshareLimit = item.type === 'toolCall' ? item.ftshareLimit : undefined
   const row = <>
     <ActivityIcon kind={toolActivityKind(item)} running={running} aborted={aborted} />
     {/* 有标题时不显示动词前缀，运行、失败与中止只留读屏文字（状态在图标上） */}
     {title ? (running || failed || aborted) && <span className="sr-only">{verb}</span> : <span className="shrink-0 transcript-row-verb">{verb}</span>}
     {!title && read ? <FilePathLabel path={summary} tone="inherit" className="min-w-0" /> : summary && <span className={'transcript-row-title'+(plainSummary ? '' : ' font-mono text-xs')}>{summary}</span>}
     {lineRange && <span className="transcript-row-meta">{lineRange}</span>}
+    {ftshareLimit && <span className="shrink-0 text-xs text-warning" data-ftshare-limit={ftshareLimit.kind}>{t('dataSources.ftshareLimit.rowBadge.'+ftshareLimit.kind)}</span>}
     {packName && <span className="shrink-0 rounded-full bg-accent/70 px-1.5 py-0.5 text-3xs leading-4 text-muted-foreground">{t('chat.tool.fromPlugin', { name: packName })}</span>}
   </>
   return { t, application, status, running, failed, title, dataKind, webFetch, visualizeGuide, screenshot, read, args, path, verb, original, summary, row }

@@ -940,6 +940,49 @@ const enUS = {
       },
       dismiss: "Dismiss notice",
     },
+    ftshareLimit: {
+      label: "FTShare limit notice",
+      title: {
+        quotaLimit: "FTShare quota reached",
+        burstRateLimit: "Too many FTShare requests",
+        routeNotAllowed: "Your plan doesn't include this FTShare endpoint",
+      },
+      description: {
+        quotaLimit: {
+          accountKey: "Your FtAi account has used up its FTShare quota. Check usage or upgrade your plan on the FtAi website.",
+          manualKey: "The API key you entered has used up its quota. Upgrade its plan on the FtAi website, or use a different key.",
+          unauthenticatedSignedOut: "The free anonymous quota is used up.",
+          unauthenticatedSignedIn: "This query was sent without an API key, and the free anonymous quota is used up.",
+        },
+        burstRateLimit: {
+          accountKey: "Too many requests in a short time. Try again shortly, or upgrade your plan for a higher rate.",
+          manualKey: "Too many requests in a short time. Try again shortly, or upgrade your plan for a higher rate.",
+          unauthenticatedSignedOut: "Too many requests in a short time. Try again shortly.",
+          unauthenticatedSignedIn: "This query was sent without an API key. Too many requests in a short time; try again shortly.",
+        },
+        routeNotAllowed: {
+          accountKey: "Your FtAi account's plan doesn't include this endpoint. View or upgrade plans on the FtAi website.",
+          manualKey: "The API key you entered doesn't include this endpoint. Upgrade its plan on the FtAi website, or use a key that does.",
+          unauthenticatedSignedOut: "Anonymous access doesn't include this endpoint. It needs an API key with access.",
+          unauthenticatedSignedIn: "This query was sent without an API key, and anonymous access doesn't include this endpoint.",
+        },
+      },
+      withMeta: "{description} {meta}",
+      meta: {
+        limitOnly: "Limit: {limit} requests.",
+        retryOnly: "Try again in about {duration}.",
+        limitAndRetry: "Limit: {limit} requests. Try again in about {duration}.",
+      },
+      unauthenticatedApiKeyHint: "Add your FTShare API key in Settings → Data sources → FTShare, or sign in to FtAi to link a key automatically.",
+      signedInMissingKeyHint: "Get an API key on the FtAi website, then add it in Settings → Data sources → FTShare.",
+      openSettings: "Open data source settings",
+      openWebsite: "Open FtAi website",
+      rowBadge: {
+        quotaLimit: "· Quota reached",
+        burstRateLimit: "· Rate limited",
+        routeNotAllowed: "· Plan required",
+      },
+    },
   },
   settings: {
     back: "Back",

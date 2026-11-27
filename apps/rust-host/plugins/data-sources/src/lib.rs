@@ -17,6 +17,7 @@
 //! Agent 核心还没有公开会话头，目前子 agent 只看自己日志里的勾选（分叉来的带着父会话的记录）。
 
 pub mod credentials;
+pub mod ftshare_limit;
 pub mod market;
 pub mod packages;
 pub mod preinstall;
@@ -209,6 +210,14 @@ impl FtshareApiKeyAccess for AccountFtshareApiKey {
                 Err(error) if error.code == "ftai-account/signed-out" => Ok(None),
                 Err(error) => Err(format!("{}: {}", error.code, error.message)),
             }
+        }
+        .boxed()
+    }
+
+    fn signed_in(&self) -> BoxFuture<'_, bool> {
+        async move {
+            self.account.restored().await;
+            self.account.current_user_id().is_some()
         }
         .boxed()
     }

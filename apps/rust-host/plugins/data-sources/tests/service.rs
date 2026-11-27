@@ -1044,6 +1044,9 @@ async fn ftshare_data_query_uses_account_api_key_rotates_on_401_and_allows_manua
     let key_calls_srv = key_calls.clone();
     let active_key = Arc::new(std::sync::Mutex::new("ftshare_sk_v1".to_owned()));
     let active_key_srv = active_key.clone();
+    // 打开后网关对任何 Key 都按额度用完拒绝
+    let limited = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let limited_srv = limited.clone();
     let server = Server::start(move |request: &Request| match request.target.as_str() {
         "/api/v1/user/current" => Reply::text(
             "application/json",
@@ -1061,6 +1064,15 @@ async fn ftshare_data_query_uses_account_api_key_rotates_on_401_and_allows_manua
                 })
                 .to_string(),
             )
+        }
+        "/gateway/v1/quotes?code=600519"
+            if limited_srv.load(std::sync::atomic::Ordering::SeqCst) =>
+        {
+            Reply::new(429)
+                .header("content-type", "application/json; charset=utf-8")
+                .header("retry-after", "3600")
+                .header("x-ratelimit-limit", "10000")
+                .body(br#"{"code":429,"msg":"apikey_rate_limited","data":{"reason":"quota"}}"#)
         }
         "/gateway/v1/quotes?code=600519" => {
             let expected = active_key_srv.lock().unwrap().clone();
@@ -1266,6 +1278,32 @@ async fn ftshare_data_query_uses_account_api_key_rotates_on_401_and_allows_manua
             .contains("ftshare_sk_manual")
     );
     assert_eq!(key_calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+
+    // 4. 手填的 Key 额度用完：给界面的提示写在 meta 里（与 display 并列），给模型的是分场景的指令
+    limited.store(true, std::sync::atomic::Ordering::SeqCst);
+    let rejected = run().await;
+    let meta = rejected.meta.clone().unwrap();
+    assert!(meta["display"].as_str().unwrap().contains("→ 429"));
+    assert_eq!(
+        meta["ftshareLimit"],
+        json!({
+            "kind": "quotaLimit",
+            "authMode": "manualKey",
+            "status": 429,
+            "gatewayCode": "apikey_rate_limited",
+            "retryAfterSeconds": 3600,
+            "rateLimit": 10000,
+        })
+    );
+    let result: Value = serde_json::from_str(&rejected.text()).unwrap();
+    assert_eq!(result["status"], 429);
+    assert!(result.get("ftshareLimit").is_none());
+    assert!(
+        result["warnings"][0]
+            .as_str()
+            .unwrap()
+            .starts_with("FTShare rejected this query because the FTShare API key the user configured has used up its quota (limit: 10000 requests; retry after about 1h).")
+    );
 }
 
 #[tokio::test]

@@ -158,3 +158,34 @@ export type DataSourceMarketStatus = "notInstalled" | "installed" | "updateAvail
  * 会话勾选集里的一条：一个源（`categoryIds` 缺省），或源内若干一级分类。
  */
 export type DataSourceSelection = { sourceId: string, categoryIds?: Array<string>, };
+
+/**
+ * FTShare 网关拒绝这次查询的原因，写进 `tool/result.meta.ftshareLimit` 给界面。
+ */
+export type FtshareLimitNotice = { kind: FtshareLimitKind, authMode: FtshareAuthMode, 
+/**
+ * HTTP 状态码（429 或 403）。
+ */
+status: number, 
+/**
+ * 网关 JSON 错误壳顶层的 `msg`（如 `anonymous_rate_limited`），截断到 64 字节。
+ */
+gatewayCode?: string, 
+/**
+ * `Retry-After` 响应头的秒数。
+ */
+retryAfterSeconds?: number, 
+/**
+ * `X-RateLimit-Limit` 响应头的限额次数。
+ */
+rateLimit?: number, };
+
+/**
+ * 这次 FTShare 查询实际用的鉴权来源：界面据此决定说明、引导与按钮，模型据此决定让用户做什么。
+ */
+export type FtshareAuthMode = "accountKey" | "manualKey" | "unauthenticatedSignedOut" | "unauthenticatedSignedIn";
+
+/**
+ * 网关拒绝的类型。
+ */
+export type FtshareLimitKind = "quotaLimit" | "burstRateLimit" | "routeNotAllowed";

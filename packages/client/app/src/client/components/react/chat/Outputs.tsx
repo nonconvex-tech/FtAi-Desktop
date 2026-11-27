@@ -1,10 +1,12 @@
 import { onRemoteDevice } from '@/lib/session-location'
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { useStore } from 'zustand'
-import { chatCreateSessionIds, scheduleToolTaskIds } from '@/lib/answer-cards'
+import { chatCreateSessionIds, FTSHARE_WEBSITE_URL, ftshareLimitNoticeInMessages, scheduleToolTaskIds } from '@/lib/answer-cards'
 import { scheduleFrequencyLabel, systemTimeZone } from '@/lib/schedule-timing'
-import { IconChevronDown, IconCopy, IconDownload, IconFileDiff } from '@tabler/icons-react'
-import type { Message as ChatMessage, Session, TurnChangeFileSummary, TurnChangeSummary } from '@/types'
+import { IconAlertCircle, IconChevronDown, IconCopy, IconDownload, IconFileDiff } from '@tabler/icons-react'
+import type { Message as ChatMessage, FtshareLimitNotice, Session, TurnChangeFileSummary, TurnChangeSummary } from '@/types'
+import { formatDuration } from '@/composables/react/chat-presentation'
+import { FTSHARE_SOURCE_ID } from '@/stores/react/ftshare-migration'
 import type { GeneratedArtifactCandidate } from '@/lib/generated-artifacts'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
@@ -157,10 +159,52 @@ function DiffPreview({ summary, entry, onSelect }: { summary: TurnChangeSummary;
   </Tooltip>
 }
 
-/** 定时任务卡与打开聊天卡：只看整轮里的 id，回答还在生成时就显示。 */
+/**
+ * FTShare 限额提示卡：这一轮的 `data_query` 被网关以限额、短时限流或套餐受限拒绝时排在回答下方各卡最前（每轮至多一张）。
+ * 已登录且自动带账号 Key 时本机没有可改的，只给官网；未登录、没拿到账号 Key 或用了手填 Key 时，另给直达 FTShare 详情页的入口去填或换 Key。
+ * 远程设备上的会话用的是那台设备的凭据，本机设置改不到，也不给这个入口。
+ */
+function FtshareLimitCard({ notice, sessionId }: { notice: FtshareLimitNotice; sessionId: string }) {
+  const application = useApplication(), shell = useOptionalShell(), scope = useCoreMessages(), { t, n } = scope, key = 'dataSources.ftshareLimit.'
+  const limit = notice.rateLimit === undefined ? undefined : n(notice.rateLimit)
+  const wait = notice.retryAfterSeconds ? formatDuration(retryWaitMs(notice.retryAfterSeconds), scope.locale()) : undefined
+  const meta = limit && wait ? t(key+'meta.limitAndRetry', { limit, duration: wait }) : limit ? t(key+'meta.limitOnly', { limit }) : wait ? t(key+'meta.retryOnly', { duration: wait }) : ''
+  const description = t(key+'description.'+notice.kind+'.'+notice.authMode)
+  const hint = notice.authMode === 'unauthenticatedSignedOut' ? t(key+'unauthenticatedApiKeyHint') : notice.authMode === 'unauthenticatedSignedIn' ? t(key+'signedInMissingKeyHint') : ''
+  const openWebsite = () => void application.content.requestLink(FTSHARE_WEBSITE_URL)
+  // 没有数据源设置页的应用实例不给这个入口；先切到「数据源」页再进 FTShare 详情：openSettings 会清掉详情
+  const local = !onRemoteDevice(application.workspace.getSession(sessionId))
+  const openSettings = shell && local && application.dataSourcesSettings && notice.authMode !== 'accountKey' ? () => { shell.openSettings('dataSources'); shell.setSettingsDetail(FTSHARE_SOURCE_ID) } : undefined
+  return <section role="status" aria-label={t(key+'label')} data-ftshare-limit={notice.kind} data-ftshare-auth={notice.authMode} className="flex items-start gap-3 rounded-surface border border-border/70 bg-background px-3 py-3">
+    <IconAlertCircle className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+    {/* 文字与按钮同在一个可换行的行里：放不下时按钮整组换到文字下方，与文字左对齐 */}
+    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2.5">
+      <div className="min-w-60 flex-1">
+        <p className="text-sm font-medium text-foreground">{t(key+'title.'+notice.kind)}</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">{meta ? t(key+'withMeta', { description, meta }) : description}</p>
+        {hint && <p className="mt-1 text-xs text-foreground">{hint}</p>}
+      </div>
+      <div className="flex shrink-0 gap-1.5">
+        {openSettings ? <>
+          <Button variant="ghost" size="xs" onClick={openWebsite}>{t(key+'openWebsite')}</Button>
+          <Button variant="outline" size="xs" onClick={openSettings}>{t(key+'openSettings')}</Button>
+        </> : <Button variant="outline" size="xs" onClick={openWebsite}>{t(key+'openWebsite')}</Button>}
+      </div>
+    </div>
+  </section>
+}
+
+/** 等待时长的取整：不足 1 分钟按秒，否则向上取整到分钟（满 60 分钟由 formatDuration 写成小时加分钟）。 */
+function retryWaitMs(seconds: number): number {
+  const total = Math.ceil(seconds)
+  return (total < 60 ? total : Math.ceil(total / 60) * 60) * 1000
+}
+
+/** FTShare 限额提示卡、定时任务卡与打开聊天卡：只看整轮里的工具结果，回答还在生成时就显示。 */
 export function AnswerCards({ messages }: { messages: readonly ChatMessage[] }) {
   const application = useApplication(), scope = useCoreMessages(), { t } = scope
   const ids = useMemo(() => scheduleToolTaskIds(messages), [messages]), chats = useMemo(() => chatCreateSessionIds(messages), [messages])
+  const ftshareLimit = useMemo(() => ftshareLimitNoticeInMessages(messages), [messages])
   // 没有聊天卡时不订阅会话表：流式增量每次都换新的 sessions，订阅了就会逐 token 重绘。
   const schedules = useStore(application.content.store, state => state.schedules), sessions = useStore(application.workspace.store, state => chats.length ? state.sessions : NO_SESSIONS)
   const [opening, setOpening] = useState(false), busy = useRef(false)
@@ -176,6 +220,7 @@ export function AnswerCards({ messages }: { messages: readonly ChatMessage[] }) 
       if (!restored || !application.chatNavigation.openSession(id)) application.foundation.notices.showNotice('error', t('chat.chatCreateResult.openFailed'), { page: true })
     } finally { busy.current = false; setOpening(false) }
   }
-  return <>{ids.flatMap(id => { const task = schedules.find(entry => entry.id === id); return task ? [<section key={id} className="overflow-hidden rounded-surface border border-border/70 bg-background" aria-label={t('automations.chatCard.label', { name: task.title })}><div className="flex items-center gap-3 px-3 py-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{task.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{scheduleFrequencyLabel(task, scope.locale(), t, systemTimeZone())}</p></div>{application.automations && <Button variant="outline" size="xs" className="shrink-0" aria-label={t('automations.chatCard.openLabel', { name: task.title })} onClick={() => application.automations!.reveal({ mode: 'edit', automationId: task.id })}>{t('common.open')}</Button>}</div></section>] : [] })}
+  return <>{ftshareLimit && <FtshareLimitCard notice={ftshareLimit} sessionId={messages[0]!.sessionId} />}
+    {ids.flatMap(id => { const task = schedules.find(entry => entry.id === id); return task ? [<section key={id} className="overflow-hidden rounded-surface border border-border/70 bg-background" aria-label={t('automations.chatCard.label', { name: task.title })}><div className="flex items-center gap-3 px-3 py-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{task.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{scheduleFrequencyLabel(task, scope.locale(), t, systemTimeZone())}</p></div>{application.automations && <Button variant="outline" size="xs" className="shrink-0" aria-label={t('automations.chatCard.openLabel', { name: task.title })} onClick={() => application.automations!.reveal({ mode: 'edit', automationId: task.id })}>{t('common.open')}</Button>}</div></section>] : [] })}
     {chats.flatMap(id => { const session = sessions.get(id); return session ? [<div key={id} className="flex items-center gap-3 rounded-surface border border-border/70 bg-background px-3 py-3"><p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{session.title}</p><Button variant="outline" size="xs" className="shrink-0" disabled={opening} aria-label={t('chat.chatCreateResult.openLabel', { title: session.title })} onClick={() => void openChat(id)}>{t('chat.chatCreateResult.open')}</Button></div>] : [] })}</>
 }

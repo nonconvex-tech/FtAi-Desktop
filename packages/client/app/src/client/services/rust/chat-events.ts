@@ -11,6 +11,7 @@
  */
 import { DENIAL_LIMIT_REASON as GUARDIAN_DENIAL_LIMIT } from "@/types/host/guardian";
 import type { McpAppResultMeta } from "@/types/host/mcp";
+import type { FtshareAuthMode, FtshareLimitKind, FtshareLimitNotice } from "@/types/host/data-sources";
 import type { ChatRequestUsage, ChatStreamEvent } from "@/services/chat.service";
 import type { ChatGoal, ChatItem, ChatTodo, JsonValue, TurnUsage } from "@/types";
 import { failureError } from "@/lib/chat-error";
@@ -382,6 +383,7 @@ export function toolCardItem(sessionId: string, callId: string, call: ToolCallRe
   }
   const createdSessionId = call.name === CHAT_CREATE_TOOL && result?.failed === false ? createdSessionOf(result.meta) : undefined;
   const subAgentSessionId = isSubAgentToolName(call.name) && result?.failed === false ? subAgentSessionOf(result.meta, result.output) : undefined;
+  const ftshareLimit = dataToolKindOfName(call.name) === "query" && result?.failed === false ? ftshareLimitOf(result.meta) : undefined;
   // 通用工具也可以返回图片（如 documents_read）；实时推送与历史恢复必须保留同一组宿主附件。
   const resultImages = result?.blocks.flatMap((block) => block.type === "image"
     ? [{ sessionId, attachmentId: block.attachmentId }]
@@ -398,6 +400,7 @@ export function toolCardItem(sessionId: string, callId: string, call: ToolCallRe
     durationMs,
     ...(createdSessionId === undefined ? {} : { createdSessionId }),
     ...(subAgentSessionId === undefined ? {} : { subAgentSessionId }),
+    ...(ftshareLimit === undefined ? {} : { ftshareLimit }),
     ...(call.view?.title === undefined ? {} : { displayTitle: call.view.title }),
     ...(result?.meta === undefined ? {} : { meta: result.meta as JsonValue }),
   };
@@ -421,6 +424,31 @@ export function subAgentSessionOf(meta: unknown, output: string): string | undef
 }
 
 /** `chat_create` 建出的对话 id：宿主插件 sessions 写在 `tool/result.meta.sessionId`，不给模型。 */
+const FTSHARE_LIMIT_KINDS: ReadonlySet<string> = new Set<FtshareLimitKind>(["quotaLimit", "burstRateLimit", "routeNotAllowed"]);
+const FTSHARE_AUTH_MODES: ReadonlySet<string> = new Set<FtshareAuthMode>(["accountKey", "manualKey", "unauthenticatedSignedOut", "unauthenticatedSignedIn"]);
+
+/**
+ * FTShare 网关拒绝 `data_query` 的提示：宿主插件 data-sources 写在 `tool/result.meta.ftshareLimit`，不给模型。实时与落盘历史
+ * 都走这里；种类、鉴权来源或状态码认不出（更新的宿主加了新取值）时整条不认，可选的数值不是非负整数时只丢那一项。
+ */
+function ftshareLimitOf(meta: unknown): FtshareLimitNotice | undefined {
+  const value = typeof meta === "object" && meta !== null ? (meta as { ftshareLimit?: unknown }).ftshareLimit : undefined;
+  if (typeof value !== "object" || value === null) return undefined;
+  const { kind, authMode, status, gatewayCode, retryAfterSeconds, rateLimit } = value as Record<string, unknown>;
+  if (typeof kind !== "string" || !FTSHARE_LIMIT_KINDS.has(kind) || typeof authMode !== "string" || !FTSHARE_AUTH_MODES.has(authMode)) return undefined;
+  if (typeof status !== "number" || !Number.isInteger(status)) return undefined;
+  const count = (field: unknown) => typeof field === "number" && Number.isInteger(field) && field >= 0 ? field : undefined;
+  const retry = count(retryAfterSeconds), limit = count(rateLimit);
+  return {
+    kind: kind as FtshareLimitKind,
+    authMode: authMode as FtshareAuthMode,
+    status,
+    ...(typeof gatewayCode === "string" && gatewayCode !== "" ? { gatewayCode } : {}),
+    ...(retry === undefined ? {} : { retryAfterSeconds: retry }),
+    ...(limit === undefined ? {} : { rateLimit: limit }),
+  };
+}
+
 function createdSessionOf(meta: unknown): string | undefined {
   if (typeof meta !== "object" || meta === null) return undefined;
   const sessionId = (meta as { sessionId?: unknown }).sessionId;

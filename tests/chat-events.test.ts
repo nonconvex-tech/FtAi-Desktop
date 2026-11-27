@@ -270,6 +270,27 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
     expect(searched[0]).toMatchObject({ event: { item: { type: "toolCall", tool: "data_search", arguments: { query: "涨停池", display_title: "搜索涨停池" }, status: "completed", output: "{\n  \"results\": []\n}" } } });
   });
 
+  it("data_query：FTShare 限额提示取自插件写在 meta 里的结构，认不出的整条不认、非法数值只丢那一项", () => {
+    const translator = new RunTranslator(SESSION, 0, "/w");
+    translator.translate(append(turnStart(1, 1)));
+    const query = (seq: number, callId: string, meta: object) => {
+      translator.translate(append({ type: "tool/call", seq, time: 100, data: { turn: 1, step: seq, callId, name: "data_query", arguments: JSON.stringify({ source_id: "ftshare", node_id: "k" }) } }));
+      const events = translator.translate(append({ type: "tool/result", seq: seq + 1, time: 110, data: { turn: 1, step: seq, message: { toolCallId: callId, content: [{ type: "text", text: "{\"status\":429}" }] }, meta } }));
+      return (events[0] as { event: { item: Record<string, unknown> } }).event.item;
+    };
+    const limited = query(2, "q1", { display: "GET x → 429", ftshareLimit: { kind: "quotaLimit", authMode: "unauthenticatedSignedOut", status: 429, gatewayCode: "anonymous_rate_limited", retryAfterSeconds: 86058, rateLimit: 500 } });
+    expect(limited).toMatchObject({ tool: "data_query", output: "GET x → 429", ftshareLimit: { kind: "quotaLimit", authMode: "unauthenticatedSignedOut", status: 429, gatewayCode: "anonymous_rate_limited", retryAfterSeconds: 86058, rateLimit: 500 } });
+    const partial = query(4, "q2", { ftshareLimit: { kind: "burstRateLimit", authMode: "accountKey", status: 429, retryAfterSeconds: -1, rateLimit: "500" } });
+    expect(partial.ftshareLimit).toEqual({ kind: "burstRateLimit", authMode: "accountKey", status: 429 });
+    expect(query(6, "q3", { ftshareLimit: { kind: "dailyLimit", authMode: "accountKey", status: 429 } })).not.toHaveProperty("ftshareLimit");
+    expect(query(8, "q4", { ftshareLimit: { kind: "quotaLimit", authMode: "accountKey" } })).not.toHaveProperty("ftshareLimit");
+    expect(query(10, "q5", { display: "GET x → 200" })).not.toHaveProperty("ftshareLimit");
+    // 别的工具写了同名字段也不认
+    translator.translate(append({ type: "tool/call", seq: 12, time: 300, data: { turn: 1, step: 12, callId: "r1", name: "data_read", arguments: "{}" } }));
+    const read = translator.translate(append({ type: "tool/result", seq: 13, time: 310, data: { turn: 1, step: 12, message: { toolCallId: "r1", content: [{ type: "text", text: "{}" }] }, meta: { ftshareLimit: { kind: "quotaLimit", authMode: "accountKey", status: 429 } } } }));
+    expect((read[0] as { event: { item: object } }).event.item).not.toHaveProperty("ftshareLimit");
+  });
+
   it("chat_create：建出的对话取自插件写在 meta 里的 id；失败的调用没有", () => {
     const translator = new RunTranslator(SESSION, 0, "/w");
     translator.translate(append(turnStart(1, 1)));

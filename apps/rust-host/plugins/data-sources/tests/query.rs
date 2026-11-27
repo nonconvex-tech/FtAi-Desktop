@@ -11,6 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::{Reply, Request, Server};
+use ftai_plugin_data_sources::ftshare_limit::{
+    FtshareAuthMode, FtshareLimitKind, FtshareLimitNotice,
+};
 use ftai_plugin_data_sources::packages::LoadedSource;
 use ftai_plugin_data_sources::protocol::{DataSourceItemNode, parse_manifest};
 use ftai_plugin_data_sources::query::{
@@ -179,7 +182,7 @@ async fn query_with(
         deps,
     )
     .await
-    .map(|(result, _)| result)
+    .map(|outcome| outcome.result)
 }
 
 async fn query(target: &Source, params_value: Value) -> Result<Value, QueryError> {
@@ -1219,7 +1222,7 @@ fn non_json_is_shown_as_is_truncation_is_marked_and_long_bodies_are_cut() {
 #[tokio::test]
 async fn the_method_comes_back_with_the_result_for_the_card() {
     let server = ok_json().await;
-    let (result, method) = run_query(
+    let outcome = run_query(
         &with_base(
             &server.url,
             mapping_schema(json!({ "method": "post", "path": "/x" })),
@@ -1233,9 +1236,13 @@ async fn the_method_comes_back_with_the_result_for_the_card() {
     )
     .await
     .unwrap();
-    assert_eq!(method, "POST");
+    assert_eq!(outcome.method, "POST");
+    assert_eq!(outcome.ftshare_limit, None);
     assert_eq!(
-        query_display(&result, &method).split('\n').next().unwrap(),
+        query_display(&outcome.result, &outcome.method)
+            .split('\n')
+            .next()
+            .unwrap(),
         format!("POST {}/x → 200", server.url)
     );
 }
@@ -1246,6 +1253,7 @@ struct FakeFtshareKey {
     trusted_origins: Vec<String>,
     keys: Mutex<Vec<Result<Option<String>, String>>>,
     calls: Mutex<Vec<bool>>,
+    signed_in: bool,
 }
 
 impl FakeFtshareKey {
@@ -1261,6 +1269,7 @@ impl FakeFtshareKey {
                     .collect(),
             ),
             calls: Mutex::default(),
+            signed_in: true,
         })
     }
 
@@ -1283,6 +1292,11 @@ impl FtshareApiKeyAccess for FakeFtshareKey {
             keys.first().cloned().unwrap_or(Ok(None))
         };
         async move { next }.boxed()
+    }
+
+    fn signed_in(&self) -> BoxFuture<'_, bool> {
+        let signed_in = self.signed_in;
+        async move { signed_in }.boxed()
     }
 }
 
@@ -1499,4 +1513,223 @@ fn default_ftshare_trusted_origins_include_market_and_ftai_chat_only() {
         &ftshare_source("https://ftai.chat.evil.example/api").loaded,
         &defaults
     ));
+}
+
+// ── FTShare 限额、短时限流与套餐受限（响应取自 2026-11-27 对网关的实测）────────────────
+
+const ANONYMOUS_QUOTA_BODY: &str = r#"{"code":429,"msg":"anonymous_rate_limited","data":{"reason":"［用户通知］最近 1 天最多访问 500 次；请等待 23 小时 54 分钟 18 秒后再试，等待期间不要持续重复请求；注册并使用 API Key 后不受匿名额度限制，请前往官网注册并获取 API Key：https://ftai.chat/ftshare"}}"#;
+const ROUTE_NOT_ALLOWED_BODY: &str = r#"{"code":403,"msg":"route_not_allowed","data":{"reason":"［用户通知］当前套餐无权访问该接口；请更换有权限的 访问凭证 或升级套餐：https://ftai.chat/ftshare"}}"#;
+const API_KEY_MALFORMED_BODY: &str = r#"{"code":401,"msg":"api_key_malformed","data":{"reason":"［用户通知］API Key 格式非法；请检查 FTSHARE_API_KEY 是否完整且未被修改，如不确定请到官网重新获取：https://ftai.chat/ftshare"}}"#;
+
+fn anonymous_quota_reply() -> Reply {
+    Reply::new(429)
+        .header("content-type", "application/json; charset=utf-8")
+        .header("retry-after", "86058")
+        .header("x-ratelimit-limit", "500")
+        .header("x-ratelimit-remaining", "0")
+        .body(ANONYMOUS_QUOTA_BODY.as_bytes())
+}
+
+fn json_reply(status: u16, body: &str) -> Reply {
+    Reply::new(status)
+        .header("content-type", "application/json; charset=utf-8")
+        .body(body.as_bytes())
+}
+
+/// 对内置 FTShare 源发一次查询，取回完整结果（含给界面的限额提示）。
+async fn ftshare_outcome(
+    reply: Reply,
+    deps: impl FnOnce(&str) -> QueryDeps,
+) -> ftai_plugin_data_sources::query::QueryOutcome {
+    let server = serve(move |_| reply.clone()).await;
+    let target = ftshare_source(&server.url);
+    run_query(
+        &target.loaded,
+        &item(json!({})),
+        "ftshare",
+        "quotes",
+        &params(json!({ "code": "600519" })),
+        &deps(&server.url),
+    )
+    .await
+    .unwrap()
+}
+
+fn signed_in_without_key(origin: &str) -> QueryDeps {
+    with_ftshare(&[], &FakeFtshareKey::new(origin, vec![Ok(None)]))
+}
+
+fn with_account_key(origin: &str) -> QueryDeps {
+    with_ftshare(
+        &[],
+        &FakeFtshareKey::new(origin, vec![Ok(Some("ftshare_sk_auto"))]),
+    )
+}
+
+#[tokio::test]
+async fn ftshare_anonymous_daily_quota_carries_gateway_headers_and_replaces_the_generic_warning() {
+    // 未登录（没有账号插件）也没手填 Key：按匿名额度请求
+    let outcome = ftshare_outcome(anonymous_quota_reply(), |_| deps()).await;
+    assert_eq!(
+        outcome.ftshare_limit,
+        Some(FtshareLimitNotice {
+            kind: FtshareLimitKind::QuotaLimit,
+            auth_mode: FtshareAuthMode::UnauthenticatedSignedOut,
+            status: 429,
+            gateway_code: Some("anonymous_rate_limited".into()),
+            retry_after_seconds: Some(86058),
+            rate_limit: Some(500),
+        })
+    );
+    // 原始响应照常交给模型；泛化的「凭据未配置」提示换成这一条
+    assert_eq!(outcome.result["status"], 429);
+    assert_eq!(outcome.result["ok"], false);
+    assert_eq!(outcome.result["body"], ANONYMOUS_QUOTA_BODY);
+    assert_eq!(
+        outcome.result["warnings"],
+        json!([
+            "FTShare rejected this query because the anonymous free quota is used up (limit: 500 requests; retry after about 23h 55m). The query was sent without an API key because the user is not signed in to FtAi and has not configured one. Tell the user to add their own FTShare API key under Settings → Data sources → FTShare (register at https://ftai.chat/ftshare), or to sign in to FtAi so the account key is linked automatically. Do not retry the same request or bypass data_query with shell commands or scripts."
+        ])
+    );
+}
+
+#[tokio::test]
+async fn ftshare_empty_429_without_rate_limit_headers_is_a_burst_rate_limit() {
+    let outcome = ftshare_outcome(
+        Reply::new(429).header("cache-control", "private, no-store"),
+        with_account_key,
+    )
+    .await;
+    assert_eq!(
+        outcome.ftshare_limit,
+        Some(FtshareLimitNotice {
+            kind: FtshareLimitKind::BurstRateLimit,
+            auth_mode: FtshareAuthMode::AccountKey,
+            status: 429,
+            gateway_code: None,
+            retry_after_seconds: None,
+            rate_limit: None,
+        })
+    );
+    assert_eq!(
+        outcome.result["warnings"],
+        json!([
+            "FTShare rejected this query because the user's FtAi account sent too many requests in a short time. Tell the user to try again in a moment, or to see plans with higher rate limits at https://ftai.chat/ftshare. Do not burst-retry or bypass data_query with shell commands or scripts."
+        ])
+    );
+}
+
+#[tokio::test]
+async fn ftshare_route_not_allowed_tells_a_signed_in_user_without_key_to_add_one() {
+    let outcome = ftshare_outcome(
+        json_reply(403, ROUTE_NOT_ALLOWED_BODY),
+        signed_in_without_key,
+    )
+    .await;
+    let notice = outcome.ftshare_limit.unwrap();
+    assert_eq!(notice.kind, FtshareLimitKind::RouteNotAllowed);
+    assert_eq!(notice.auth_mode, FtshareAuthMode::UnauthenticatedSignedIn);
+    assert_eq!(notice.gateway_code.as_deref(), Some("route_not_allowed"));
+    assert_eq!(
+        outcome.result["warnings"],
+        json!([
+            "FTShare rejected this query because anonymous access does not include this endpoint. The query was sent without an API key because no FtAi account key was available and the user has not configured one. Tell the user to get an FTShare API key at https://ftai.chat/ftshare and add it under Settings → Data sources → FTShare. Do not retry the same request or bypass data_query with shell commands or scripts."
+        ])
+    );
+}
+
+#[tokio::test]
+async fn ftshare_account_and_manual_keys_are_told_apart_on_quota_limits() {
+    // 带 Key 的限额：只有错误壳的 msg、Retry-After 是 HTTP 日期（不认），也按限额归类
+    let reply = json_reply(429, r#"{"code":429,"msg":"apikey_rate_limited"}"#)
+        .header("retry-after", "Wed, 21 Oct 2026 07:28:00 GMT");
+    let account = ftshare_outcome(reply.clone(), with_account_key).await;
+    let notice = account.ftshare_limit.unwrap();
+    assert_eq!(
+        (notice.kind, notice.auth_mode, notice.retry_after_seconds),
+        (
+            FtshareLimitKind::QuotaLimit,
+            FtshareAuthMode::AccountKey,
+            None
+        )
+    );
+    assert_eq!(
+        account.result["warnings"],
+        json!([
+            "FTShare rejected this query because the user's FtAi account has used up its FTShare quota. Tell the user to check usage or upgrade the plan at https://ftai.chat/ftshare. Do not retry the same request or bypass data_query with shell commands or scripts."
+        ])
+    );
+
+    let manual = ftshare_outcome(reply, |origin| {
+        with_ftshare(
+            &[("FTSHARE_API_KEY", "ftshare_sk_manual")],
+            &FakeFtshareKey::new(origin, vec![Ok(Some("ftshare_sk_auto"))]),
+        )
+    })
+    .await;
+    assert_eq!(
+        manual.ftshare_limit.unwrap().auth_mode,
+        FtshareAuthMode::ManualKey
+    );
+    assert_eq!(
+        manual.result["warnings"],
+        json!([
+            "FTShare rejected this query because the FTShare API key the user configured has used up its quota. Tell the user to upgrade the plan at https://ftai.chat/ftshare, or to switch to another key under Settings → Data sources → FTShare. Do not retry the same request or bypass data_query with shell commands or scripts."
+        ])
+    );
+}
+
+#[tokio::test]
+async fn ftshare_gateway_codes_are_capped_for_the_notice() {
+    let long = "x".repeat(100);
+    let outcome = ftshare_outcome(
+        json_reply(429, &json!({ "code": 429, "msg": long }).to_string()),
+        with_account_key,
+    )
+    .await;
+    assert_eq!(
+        outcome.ftshare_limit.unwrap().gateway_code,
+        Some("x".repeat(64))
+    );
+}
+
+#[tokio::test]
+async fn other_ftshare_responses_and_other_sources_are_not_limit_notices() {
+    for reply in [
+        json_reply(401, API_KEY_MALFORMED_BODY),
+        json_reply(403, r#"{"code":403,"msg":"forbidden"}"#),
+        Reply::new(403),
+        Reply::text("application/json", QUOTES_BODY),
+        json_reply(500, r#"{"code":500,"msg":"internal_error"}"#),
+    ] {
+        let status = reply.status;
+        let outcome = ftshare_outcome(reply, |_| deps()).await;
+        assert_eq!(outcome.ftshare_limit, None, "HTTP {status}");
+        // 没命中时保留原有的可选凭据提示
+        let warnings = outcome.result["warnings"].as_array().unwrap().clone();
+        assert_eq!(warnings.len(), 1, "HTTP {status}");
+        assert!(
+            warnings[0]
+                .as_str()
+                .unwrap()
+                .starts_with("credentials for `ftshare` are not configured"),
+            "HTTP {status}"
+        );
+    }
+
+    // 不是内置 FTShare 源的 429 不认，即使响应一模一样
+    let server = serve(|_| anonymous_quota_reply()).await;
+    let outcome = run_query(
+        &with_base(&server.url, quotes_schema()).loaded,
+        &item(json!({})),
+        "demo",
+        "quotes",
+        &params(json!({ "code": "600519" })),
+        &deps(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.result["status"], 429);
+    assert_eq!(outcome.ftshare_limit, None);
+    assert_eq!(outcome.result["warnings"], json!([]));
 }

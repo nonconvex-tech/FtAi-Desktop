@@ -735,8 +735,17 @@ impl ToolExecutor for QueryTool {
             }
             .await;
             match outcome {
-                // 规范值另带实际使用的 HTTP 方法给界面的展示；交给模型的只有 result（同旧版的输出）
-                Ok((result, method)) => json_result(&result, query_display(&result, &method)),
+                // 界面的展示另用实际的 HTTP 方法；交给模型的只有 result（同旧版的输出）
+                Ok(outcome) => {
+                    let mut meta =
+                        json!({ "display": query_display(&outcome.result, &outcome.method) });
+                    // FTShare 网关拒绝时给界面的提示：只有机器可读的字段，文案在界面一半按语言翻译
+                    if let Some(notice) = &outcome.ftshare_limit {
+                        meta["ftshareLimit"] = serde_json::to_value(notice).expect("serializable");
+                    }
+                    ToolResult::ok(serde_json::to_string(&outcome.result).expect("serializable"))
+                        .with_meta(meta)
+                }
                 Err(message) => ToolResult::error(&message),
             }
         }

@@ -1,5 +1,8 @@
-/** 回答下方的卡片：从这一轮的工具结果里取出模型建过的定时任务与对话。 */
-import type { Message } from "@/types";
+/** 回答下方的卡片：从这一轮的工具结果里取出模型建过的定时任务与对话，以及 FTShare 的限额提示。 */
+import type { FtshareLimitKind, FtshareLimitNotice, Message } from "@/types";
+
+/** FtAi 官网的 FTShare 页面：注册、获取 API Key、查看额度与升级套餐都在这里。 */
+export const FTSHARE_WEBSITE_URL = "https://ftai.chat/ftshare";
 
 /** 建任务与改任务的模型工具（Rust 宿主的 schedule 插件，apps/rust-host/plugins/schedule/src/tools.rs）。 */
 const SCHEDULE_WRITE_TOOLS: ReadonlySet<string> = new Set(["schedule_create", "schedule_update"]);
@@ -40,4 +43,20 @@ export function chatCreateSessionIds(messages: readonly Pick<Message, "blocks">[
     }
   }
   return ids;
+}
+
+/** 一轮里多次受限时提示卡只取一条：额度用完最要紧，其次是套餐受限，短时限流稍后就恢复、最轻。 */
+const FTSHARE_LIMIT_PRIORITY: Readonly<Record<FtshareLimitKind, number>> = { quotaLimit: 3, routeNotAllowed: 2, burstRateLimit: 1 };
+
+/** 一轮里 `data_query` 收到的 FTShare 拒绝，按优先级取一条，同级取最后一次；回答下方据此显示至多一张提示卡。 */
+export function ftshareLimitNoticeInMessages(messages: readonly Pick<Message, "blocks">[]): FtshareLimitNotice | null {
+  let found: FtshareLimitNotice | null = null;
+  for (const message of messages) {
+    for (const block of message.blocks ?? []) {
+      if (block.type !== "tool" || block.item.type !== "toolCall") continue;
+      const notice = block.item.ftshareLimit;
+      if (notice && (!found || FTSHARE_LIMIT_PRIORITY[notice.kind] >= FTSHARE_LIMIT_PRIORITY[found.kind])) found = notice;
+    }
+  }
+  return found;
 }

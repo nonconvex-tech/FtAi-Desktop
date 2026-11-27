@@ -1,5 +1,5 @@
 import type { McpAppToolResult } from "./host/mcp";
-import type { DataSourceSelection } from "./host/data-sources";
+import type { DataSourceSelection, FtshareLimitNotice } from "./host/data-sources";
 import type { ChatErrorInfo, ChatRetryState } from "../lib/chat-error";
 import type { ChatReference } from "../lib/chat-reference";
 import type { ReviewComment } from "../lib/review-comment";
@@ -9,7 +9,7 @@ import type { BrowserPermissionCard, BrowserPermissionGrant } from "./browser-pe
 export type { ChatErrorInfo, ChatRetryState } from "../lib/chat-error";
 export type { ChatReference } from "../lib/chat-reference";
 export type { ReviewComment, ReviewCommentSide } from "../lib/review-comment";
-export type { DataSourceSelection } from "./host/data-sources";
+export type { DataSourceSelection, FtshareAuthMode, FtshareLimitKind, FtshareLimitNotice } from "./host/data-sources";
 
 /**
  * 全局数据模型定义
@@ -745,6 +745,8 @@ export type ChatItem =
       subAgentSessionId?: string
       /** 插件工具给的卡片标题（工具定义的 `presentCall`、`presentResult`）。 */
       displayTitle?: string
+      /** 内置 FTShare 数据源的 `data_query` 被网关以限额、短时限流或套餐受限拒绝（宿主插件 data-sources 写在结果的 meta 里，模型看不到）；轨迹行据此标出状态，回答下方据此显示提示卡。 */
+      ftshareLimit?: FtshareLimitNotice
       /** 工具写在 `tool/result.meta` 里给界面的内容，模型看不到，格式归工具所有。 */
       meta?: JsonValue
     }

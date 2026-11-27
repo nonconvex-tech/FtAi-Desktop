@@ -934,6 +934,49 @@ const zhCN = {
       },
       dismiss: "关闭提示",
     },
+    ftshareLimit: {
+      label: "FTShare 限额提示",
+      title: {
+        quotaLimit: "FTShare 调用额度已达上限",
+        burstRateLimit: "FTShare 请求过于频繁",
+        routeNotAllowed: "当前套餐暂不支持该 FTShare 接口",
+      },
+      description: {
+        quotaLimit: {
+          accountKey: "你的 FtAi 账号的 FTShare 额度已用完，可前往官网查看用量或升级套餐。",
+          manualKey: "你填写的 API Key 额度已用完，可前往官网升级套餐，或换一个 Key。",
+          unauthenticatedSignedOut: "匿名免费额度已用完。",
+          unauthenticatedSignedIn: "这次查询没有带上 API Key，匿名免费额度已用完。",
+        },
+        burstRateLimit: {
+          accountKey: "短时间内请求过多，请稍后再试；需要更高频次可前往官网升级套餐。",
+          manualKey: "短时间内请求过多，请稍后再试；需要更高频次可前往官网升级套餐。",
+          unauthenticatedSignedOut: "短时间内请求过多，请稍后再试。",
+          unauthenticatedSignedIn: "这次查询没有带上 API Key，短时间内请求过多，请稍后再试。",
+        },
+        routeNotAllowed: {
+          accountKey: "你的 FtAi 账号当前套餐不包含这个接口，可前往官网查看套餐或升级。",
+          manualKey: "你填写的 API Key 所属套餐不包含这个接口，可前往官网升级，或换一个有权限的 Key。",
+          unauthenticatedSignedOut: "匿名访问不包含这个接口，需要有权限的 API Key。",
+          unauthenticatedSignedIn: "这次查询没有带上 API Key，匿名访问不包含这个接口。",
+        },
+      },
+      withMeta: "{description}{meta}",
+      meta: {
+        limitOnly: "限额 {limit} 次。",
+        retryOnly: "约 {duration}后可重试。",
+        limitAndRetry: "限额 {limit} 次，约 {duration}后可重试。",
+      },
+      unauthenticatedApiKeyHint: "建议前往「设置 → 数据源 → FTShare」填写你的 FTShare API Key，或登录 FtAi 账号自动绑定 Key。",
+      signedInMissingKeyHint: "请前往 FtAi 官网获取 API Key，并在「设置 → 数据源 → FTShare」中填写。",
+      openSettings: "前往数据源设置",
+      openWebsite: "前往 FtAi 官网",
+      rowBadge: {
+        quotaLimit: "· 已达限额",
+        burstRateLimit: "· 触发限流",
+        routeNotAllowed: "· 套餐受限",
+      },
+    },
   },
   settings: {
     back: "返回",

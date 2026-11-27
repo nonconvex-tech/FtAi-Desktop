@@ -5,7 +5,7 @@ import { Outputs } from '@/components/react/chat/Outputs'
 import { MessageImage, ToolResultImages } from '@/components/react/chat/Images'
 import { ContentDialog, TurnFileDiff } from '@/components/react/chat/ContentDialog'
 import { Message } from '@/components/react/chat/Message'
-import { hostSession } from './helpers/react-application'
+import { applicationFixture, hostSession } from './helpers/react-application'
 import { renderFixture, settleRender } from './helpers/react-render'
 import type { Message as ChatMessage, TurnChangeSummary } from '@/types'
 
@@ -311,4 +311,79 @@ it('回答操作行的模型与用量：点开列出这一轮的模型与 token 
   expect(rows()).toEqual([['模型', 'x'], ['输入 Token', '—'], ['输出 Token', '—'], ['合计 Token', '—']])
   await f.render(h(Message, { entry: { message: message({ id: 'o', content: '好了' }), turnHistory: [], turnContinues: false, turnProgressAnchor: false } }))
   expect(byLabel('模型与用量')).toBeUndefined()
+})
+
+function dataQuery(id: string, ftshareLimit?: object) {
+  return { type: 'tool' as const, item: { id, type: 'toolCall' as const, tool: 'data_query', arguments: { source_id: 'ftshare', node_id: 'stock/k' }, status: 'completed' as const, output: 'GET https://market.ft.tech/gateway/k → 429\n\n{}', error: null, durationMs: 1, ...ftshareLimit ? { ftshareLimit } : {} } }
+}
+const turn = (blocks: unknown[], patch: Partial<ChatMessage> = {}) => ({ message: message({ status: 'streaming', blocks, ...patch } as Partial<ChatMessage>), turnHistory: [], turnContinues: false, turnProgressAnchor: false })
+
+/** 带「数据源」设置页的应用：提示卡的设置入口只在这个页面存在时出现。 */
+async function fixtureWithDataSources() {
+  const base = applicationFixture()
+  const dataSourcesSettings = {
+    data: { getDataSourceMarket: vi.fn(async () => ({ sources: [] })), installDataSource: vi.fn(), uninstallDataSource: vi.fn(async () => {}), setDataSourceEnabled: vi.fn(async () => ({})), setDataSourceCategoryEnabled: vi.fn(async () => ({})), onDataSourcesChanged: vi.fn(() => () => {}) },
+    credentials: { status: vi.fn(async () => ({ sourceId: 'ftshare', configuredFields: [] })), set: vi.fn(), clear: vi.fn() },
+  }
+  const f = await renderFixture({ ...base, services: { ...base.services, dataSourcesSettings } as typeof base.services })
+  cleanup.push(f.dispose)
+  return f
+}
+
+it('FTShare 限额提示卡：一轮只出一张、额度用完优先；未登录给填 Key 引导与两个入口，设置直达 FTShare 详情', async () => {
+  const f = await fixtureWithDataSources()
+  const blocks = [
+    dataQuery('q1', { kind: 'burstRateLimit', authMode: 'unauthenticatedSignedOut', status: 429 }),
+    dataQuery('q2', { kind: 'quotaLimit', authMode: 'unauthenticatedSignedOut', status: 429, gatewayCode: 'anonymous_rate_limited', retryAfterSeconds: 86058, rateLimit: 500 }),
+    dataQuery('q3', { kind: 'burstRateLimit', authMode: 'unauthenticatedSignedOut', status: 429 }),
+  ]
+  await f.render(h(Message, { entry: turn(blocks) }))
+  const cards = f.el.querySelectorAll<HTMLElement>('section[aria-label="FTShare 限额提示"]')
+  expect(cards).toHaveLength(1)
+  const card = cards[0]!
+  expect(card.dataset.ftshareLimit).toBe('quotaLimit'); expect(card.getAttribute('role')).toBe('status')
+  expect([...card.querySelectorAll('p')].map(p => p.textContent)).toEqual([
+    'FTShare 调用额度已达上限',
+    '匿名免费额度已用完。限额 500 次，约 23小时 55分钟后可重试。',
+    '建议前往「设置 → 数据源 → FTShare」填写你的 FTShare API Key，或登录 FtAi 账号自动绑定 Key。',
+  ])
+  // 次级的官网在前，主操作的设置在后
+  expect(buttons(card).map(button => button.textContent)).toEqual(['前往 FtAi 官网', '前往数据源设置'])
+  const link = vi.spyOn(f.app.content, 'requestLink').mockResolvedValue()
+  await act(async () => buttons(card)[0]!.click())
+  expect(link).toHaveBeenCalledWith('https://ftai.chat/ftshare')
+  await act(async () => buttons(card)[1]!.click())
+  expect(f.shell.store.getState()).toMatchObject({ settingsOpen: true, settingsId: 'dataSources', settingsDetail: 'ftshare' })
+})
+
+it('FTShare 限额提示卡：自动带账号 Key 时只给官网，已登录缺 Key 引导去官网取 Key；没有受限的一轮没有卡', async () => {
+  const f = await fixtureWithDataSources()
+  await f.render(h(Message, { entry: turn([dataQuery('q1', { kind: 'routeNotAllowed', authMode: 'accountKey', status: 403, gatewayCode: 'route_not_allowed' })]) }))
+  let card = f.el.querySelector<HTMLElement>('section[aria-label="FTShare 限额提示"]')!
+  expect([...card.querySelectorAll('p')].map(p => p.textContent)).toEqual(['当前套餐暂不支持该 FTShare 接口', '你的 FtAi 账号当前套餐不包含这个接口，可前往官网查看套餐或升级。'])
+  expect(buttons(card).map(button => button.textContent)).toEqual(['前往 FtAi 官网'])
+  // 轨迹行常显状态文字；展开的详情照旧，不再放一张卡
+  const row = f.el.querySelector<HTMLElement>('[data-tool-id="q1"]')!
+  expect(row.querySelector('[data-ftshare-limit]')?.textContent).toBe('· 套餐受限')
+  await act(async () => row.querySelector<HTMLButtonElement>('button')!.click())
+  expect(row.querySelector('.transcript-item-details')?.textContent).toContain('→ 429')
+  expect(row.querySelector('section[aria-label="FTShare 限额提示"]')).toBeNull()
+
+  await f.render(h(Message, { entry: turn([dataQuery('q2', { kind: 'quotaLimit', authMode: 'unauthenticatedSignedIn', status: 429, retryAfterSeconds: 42 })], { id: 'n' }) }))
+  card = f.el.querySelector<HTMLElement>('section[aria-label="FTShare 限额提示"]')!
+  expect([...card.querySelectorAll('p')].map(p => p.textContent)).toEqual([
+    'FTShare 调用额度已达上限',
+    '这次查询没有带上 API Key，匿名免费额度已用完。约 42秒后可重试。',
+    '请前往 FtAi 官网获取 API Key，并在「设置 → 数据源 → FTShare」中填写。',
+  ])
+  expect(buttons(card).map(button => button.textContent)).toEqual(['前往 FtAi 官网', '前往数据源设置'])
+
+  // 应用里没有数据源设置页时只留官网
+  const bare = await fixture()
+  await bare.render(h(Message, { entry: turn([dataQuery('q4', { kind: 'quotaLimit', authMode: 'manualKey', status: 429 })], { id: 'p' }) }))
+  expect(buttons(bare.el.querySelector<HTMLElement>('section[aria-label="FTShare 限额提示"]')!).map(button => button.textContent)).toEqual(['前往 FtAi 官网'])
+
+  await f.render(h(Message, { entry: turn([dataQuery('q3')], { id: 'o' }) }))
+  expect(f.el.querySelector('section[aria-label="FTShare 限额提示"]')).toBeNull()
+  expect(f.el.querySelector('[data-tool-id="q3"] [data-ftshare-limit]')).toBeNull()
 })

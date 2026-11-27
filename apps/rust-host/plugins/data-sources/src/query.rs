@@ -5,7 +5,8 @@
 //! header / body）。入参先按 requestSchema 做子集校验，再按映射构造请求，经 manifest 声明的 http provider 发出。声明了 auth 的源
 //! 在发请求前注入凭据（bearerToken → `Authorization`，headers → 同名头）；未配置时 optional 的源裸发并告警，否则不发请求、让模型
 //! 转告用户去设置页配置。`enterpriseSso` 形态的令牌由 SSO 插件现换，且 provider origin 必须命中 SSO 授权名单，凭据头只随发往起始
-//! origin 的请求出去。给模型的错误沿用旧版的英文原文，绝不包含凭据值。
+//! origin 的请求出去。给模型的错误沿用旧版的英文原文，绝不包含凭据值。内置 FTShare 源被网关以限额、短时限流或套餐受限拒绝
+//! 时，由 [`crate::ftshare_limit`] 识别，给模型换上分场景的指令、给界面带回结构化的提示。
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use serde_json::{Map, Value, json};
 use url::Url;
 
 use crate::credentials::{BEARER_TOKEN_FIELD, credential_requirement};
+use crate::ftshare_limit::{self, FtshareAuthMode, FtshareLimitNotice};
 use crate::packages::LoadedSource;
 use crate::protocol::{
     DataSourceAuth, DataSourceHttpProvider, DataSourceItemNode, display_name, http_provider_of,
@@ -74,6 +76,8 @@ pub trait FtshareApiKeyAccess: Send + Sync {
     /// 取当前登录用户的 FTShare 长期 API Key；`refresh` 为 true 时绕过内存缓存重拉（网关 401 时自愈）。
     /// 未登录或无可用 Key 时返回 `Ok(None)`；拉取失败时返回 `Err(reason)`（仅记日志，不含密钥）。
     fn api_key(&self, refresh: bool) -> BoxFuture<'_, Result<Option<String>, String>>;
+    /// 是否已登录 FtAi 账号（等启动时的登录恢复结束再答）。只用于限额提示区分「未登录」与「已登录但没拿到 Key」。
+    fn signed_in(&self) -> BoxFuture<'_, bool>;
 }
 
 /// 查询要用的凭据、SSO、FTShare 账号 Key 与出网客户端。
@@ -113,6 +117,8 @@ struct PreparedQuery {
     /// 凭据头：值不得进入工具输出、错误或日志，且只随发往起始 origin 的请求发出。
     credentials: Vec<(String, String)>,
     body: Option<Value>,
+    /// 可选凭据未配置时给模型的提示；命中 FTShare 限额时换成分场景的指令，所以与其他告警分开放。
+    auth_warning: Option<String>,
     warnings: Vec<String>,
 }
 
@@ -123,7 +129,17 @@ struct ResolvedAuth {
     auto_ftshare_key: Option<(String, String)>,
 }
 
-/// 对已定位的条目执行查询，另带回实际使用的 HTTP 方法（工具卡片的展示要用，给模型的结果里没有）。
+/// 一次查询的结果。`method` 与 `ftshare_limit` 只给界面（工具卡片的展示、回复下方的限额提示），给模型的只有 `result`。
+#[derive(Debug)]
+pub struct QueryOutcome {
+    pub result: Value,
+    /// 实际使用的 HTTP 方法。
+    pub method: String,
+    /// 内置 FTShare 源被网关以限额、短时限流或套餐受限拒绝时的提示。
+    pub ftshare_limit: Option<FtshareLimitNotice>,
+}
+
+/// 对已定位的条目执行查询。
 pub async fn run_query(
     source: &LoadedSource,
     item: &DataSourceItemNode,
@@ -131,10 +147,11 @@ pub async fn run_query(
     node_id: &str,
     params: &Map<String, Value>,
     deps: &QueryDeps,
-) -> Result<(Value, String), QueryError> {
+) -> Result<QueryOutcome, QueryError> {
     // 顺序同旧版：先解析凭据（缺必填凭据时连条目都不看），再校验条目与入参
     let auth = resolve_auth(source, deps).await?;
     let auto_ftshare_key = auth.auto_ftshare_key.clone();
+    let ftshare_auth = ftshare_auth_mode(source, &auth, deps).await;
     let mut prepared = prepare_query(source, item, params, auth)?;
     let mut outcome = send(&prepared, &deps.client).await?;
     // 自动注入的 FTShare 长期 Key 在网关返回 401（例如用户在官网轮换了 Key）时，强制重拉一次并在拿到新 Key 时重试。
@@ -171,13 +188,31 @@ pub async fn run_query(
     if let Some(content_type) = outcome.content_type {
         result["content_type"] = content_type.into();
     }
-    let mut warnings = prepared.warnings;
+    let ftshare_limit = ftshare_auth.and_then(|mode| {
+        ftshare_limit::detect(
+            mode,
+            outcome.status,
+            &outcome.body,
+            outcome.retry_after_seconds,
+            outcome.rate_limit,
+        )
+    });
+    // 命中 FTShare 限额时，分场景的指令替换泛化的「可选凭据未配置」提示，不给模型两条重复的说法
+    let mut warnings: Vec<String> = match &ftshare_limit {
+        Some(notice) => vec![ftshare_limit::model_warning(notice)],
+        None => prepared.auth_warning.into_iter().collect(),
+    };
+    warnings.extend(prepared.warnings);
     let (body, body_truncated) =
         truncate_model_body(outcome.body, outcome.truncated, &mut warnings);
     result["body"] = body.into();
     result["body_truncated"] = body_truncated.into();
     result["warnings"] = json!(warnings);
-    Ok((result, prepared.method))
+    Ok(QueryOutcome {
+        result,
+        method: prepared.method,
+        ftshare_limit,
+    })
 }
 
 /// 在 UTF-8 字符边界上把响应体截断到模型上下文上限，并在 warnings 里写明原始与截断后的字节数。
@@ -225,6 +260,32 @@ pub fn query_display(result: &Value, method: &str) -> String {
 }
 
 // —— 凭据 ——
+
+/// 内置 FTShare 源这次查询实际用的鉴权来源，其他源为 None：带了账号自动 Key、带了手填 Key，或匿名（再按是否登录区分）。
+async fn ftshare_auth_mode(
+    source: &LoadedSource,
+    auth: &ResolvedAuth,
+    deps: &QueryDeps,
+) -> Option<FtshareAuthMode> {
+    if source.manifest.id != FTSHARE_SOURCE_ID {
+        return None;
+    }
+    if auth.auto_ftshare_key.is_some() {
+        return Some(FtshareAuthMode::AccountKey);
+    }
+    if !auth.headers.is_empty() {
+        return Some(FtshareAuthMode::ManualKey);
+    }
+    let signed_in = match deps.ftshare_api_key.as_deref() {
+        Some(ftshare) => ftshare.signed_in().await,
+        None => false,
+    };
+    Some(if signed_in {
+        FtshareAuthMode::UnauthenticatedSignedIn
+    } else {
+        FtshareAuthMode::UnauthenticatedSignedOut
+    })
+}
 
 /// 判断源的 http provider `baseUrl` 是否命中受信任的 FTShare 网关 origin 列表（防止被篡改的本地包拿走用户的长期 API Key）。
 pub fn is_trusted_ftshare_origin(source: &LoadedSource, trusted_origins: &[String]) -> bool {
@@ -443,12 +504,8 @@ fn prepare_query(
             "request schema `{schema_path}` has no requestMapping; the package does not declare how to execute this item"
         )));
     };
-    let mut prepared = build_request(
-        provider,
-        &parse_mapping(raw_mapping)?,
-        params,
-        auth.warning.into_iter().collect(),
-    )?;
+    let mut prepared = build_request(provider, &parse_mapping(raw_mapping)?, params)?;
+    prepared.auth_warning = auth.warning;
     // 凭据头后置：同名（不分大小写）时以凭据为准，入参不能覆盖鉴权头
     let credential_names: HashSet<String> = auth
         .headers
@@ -669,8 +726,8 @@ fn build_request(
     provider: &DataSourceHttpProvider,
     mapping: &RequestMapping,
     params: &Map<String, Value>,
-    mut warnings: Vec<String>,
 ) -> Result<PreparedQuery, QueryError> {
+    let mut warnings = Vec::new();
     let method = mapping.method.to_ascii_uppercase();
     if !METHODS.contains(&method.as_str()) {
         return Err(QueryError(format!(
@@ -807,6 +864,7 @@ fn build_request(
         headers,
         credentials: Vec::new(),
         body,
+        auth_warning: None,
         warnings,
     })
 }
@@ -851,6 +909,15 @@ struct HttpOutcome {
     content_type: Option<String>,
     body: String,
     truncated: bool,
+    /// `Retry-After` 的秒数；HTTP 日期等非整数写法不认。
+    retry_after_seconds: Option<u64>,
+    /// `X-RateLimit-Limit` 的次数。
+    rate_limit: Option<u64>,
+}
+
+/// 读一个非负整数响应头，没有或不是非负整数时为 None。
+fn header_count(headers: &HeaderMap, name: &str) -> Option<u64> {
+    headers.get(name)?.to_str().ok()?.trim().parse().ok()
 }
 
 /// 没收到任何 HTTP 响应的失败。点明这一点，让模型区分「上游返回了错误」与「根本没连上」：后者重试无益，应把原因转告用户。
@@ -1043,6 +1110,8 @@ async fn send(
                 .get(reqwest::header::CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
+            let retry_after_seconds = header_count(response.headers(), "retry-after");
+            let rate_limit = header_count(response.headers(), "x-ratelimit-limit");
             let (body, truncated) =
                 match tokio::time::timeout_at(deadline, read_capped_body(&mut response)).await {
                     Err(_) => {
@@ -1064,6 +1133,8 @@ async fn send(
                 content_type,
                 body,
                 truncated,
+                retry_after_seconds,
+                rate_limit,
             });
         };
         let status = response.status().as_u16();
@@ -1141,7 +1212,7 @@ fn unexpected(value: &Value) -> String {
 }
 
 /// 不超过 `max_bytes` 字节（UTF-8）的最长前缀，在字符边界截断。
-fn utf8_prefix(text: &str, max_bytes: usize) -> &str {
+pub(crate) fn utf8_prefix(text: &str, max_bytes: usize) -> &str {
     if text.len() <= max_bytes {
         return text;
     }
