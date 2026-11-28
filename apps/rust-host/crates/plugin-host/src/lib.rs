@@ -76,7 +76,10 @@ pub use market::{
     MarketCategory, MarketLocalized, MarketOrigin, MarketPlugin, MarketStatus, MarketVersion,
     PluginMarket, PublishedPlugin,
 };
-pub use packages::{PackagesConfig, SetEnabledError, disabled_rows, disabled_rows_with_defaults};
+pub use packages::{
+    BatchInstallFailure, BatchInstallResult, PackagesConfig, SetEnabledError, disabled_rows,
+    disabled_rows_with_defaults,
+};
 use peer::{Handler, Handling, Peer, PeerError};
 pub use registry::PluginRegistry;
 use serde::de::DeserializeOwned;

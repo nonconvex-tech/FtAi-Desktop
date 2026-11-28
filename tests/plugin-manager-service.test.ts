@@ -168,6 +168,32 @@ describe("插件市场与下载源", () => {
     expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.setRegistry", { registry: "npmjs" });
   });
 
+  it("全部更新整批交给宿主，每项的失败按单个安装的错误码翻译", async () => {
+    const items = [
+      { name: "@acme/hello", version: "1.2.0", integrity: "sha512-hello" },
+      { name: "@acme/vue", version: "2.0.0", integrity: "sha512-vue" },
+      { name: "@acme/gone", version: "1.0.0", integrity: "sha512-gone" },
+    ];
+    vi.mocked(rustRequest).mockResolvedValueOnce({
+      succeeded: ["@acme/hello"],
+      failed: [
+        { name: "@acme/vue", code: "plugin_client_unavailable", message: "x", packages: ["@acme/vue@2.0.0"], rows: ["@ftai/client-vue"] },
+        { name: "@acme/gone", code: "install_failed", message: "pnpm add failed", packages: [], rows: [] },
+      ],
+    });
+    const outcome = await pluginManagerServiceRust.installBatchFromMarket(items);
+    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.installBatch", { items });
+    expect(outcome.succeeded).toEqual(["@acme/hello"]);
+    expect(outcome.failed.map(({ name, error }) => [name, error.code, error.detail, error.rows])).toEqual([
+      ["@acme/vue", "clientUnavailable", "@acme/vue@2.0.0", ["@ftai/client-vue"]],
+      ["@acme/gone", "operationFailed", "install_failed: pnpm add failed", []],
+    ]);
+    expect(outcome.failed.every(({ error }) => error instanceof PluginManagerError)).toBe(true);
+    // 宿主本身出错时整个调用失败，同单个安装
+    vi.mocked(rustRequest).mockRejectedValueOnce(new RustHostError("internal", "plugin process did not restart"));
+    await expect(pluginManagerServiceRust.installBatchFromMarket(items)).rejects.toMatchObject({ code: "operationFailed" });
+  });
+
   it("哈希对不上与连不上市场都有稳定的错误码", () => {
     const mismatch = pluginManagerError(new RustHostError("integrity_mismatch", "x", { packages: ["@acme/hello@1.2.0"] }));
     expect([mismatch.code, mismatch.detail]).toEqual(["integrityMismatch", "@acme/hello@1.2.0"]);

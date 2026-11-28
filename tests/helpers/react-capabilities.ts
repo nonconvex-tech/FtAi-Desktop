@@ -85,6 +85,7 @@ export function capabilitiesFixture() {
     removePluginData: vi.fn(async () => {}),
     setFeaturePluginEnabled: vi.fn(async () => {}),
     installFromMarket: vi.fn(async () => {}),
+    installBatchFromMarket: vi.fn(async (items: readonly { name: string }[]) => ({ succeeded: items.map((item) => item.name), failed: [] })),
     market: vi.fn(async () => ({ categories: [], plugins: [] })),
     marketReadme: vi.fn(async () => ""),
     installedReadme: vi.fn(async () => null),

@@ -151,3 +151,25 @@ publishedAt: string | null,
  * 这个版本的 `ftai.contract` 与原样的 `ftai.capabilities`。
  */
 contract: string | null, capabilities: Array<string> | null, };
+
+/**
+ * 批量安装里没装上的一项：错误码与说明同 `tsPlugins.install` 的失败，`details` 里的两项摊开。
+ */
+export type BatchInstallFailure = { name: string, code: string, 
+/**
+ * 给日志看的说明，不翻译。
+ */
+message: string, 
+/**
+ * 被拒的包，或造成失败的已装插件（同 `details.packages`）。
+ */
+packages: Array<string>, 
+/**
+ * `plugin_client_unavailable` 时组合不提供的行（同 `details.rows`）。
+ */
+rows: Array<string>, };
+
+/**
+ * `tsPlugins.installBatch` 的结果：装上的与没装上的，各按请求的顺序。
+ */
+export type BatchInstallResult = { succeeded: Array<string>, failed: Array<BatchInstallFailure>, };

@@ -64,6 +64,19 @@ export class PluginManagerError extends Error {
   }
 }
 
+/** 从插件市场安装的一项：精确的版本与市场记下的完整性哈希（同 `installFromMarket`）。 */
+export interface MarketInstallTarget {
+  name: string
+  version: string
+  integrity: string
+}
+
+/** 批量安装的结论：装上的与没装上的（各带同单个安装的错误），各按请求的顺序。 */
+export interface BatchInstallOutcome {
+  succeeded: readonly string[]
+  failed: readonly { name: string; error: PluginManagerError }[]
+}
+
 /**
  * 设置「功能与插件」页里的一方功能插件：随应用分发的插件里，包中带 `locale/*.json` 显示信息的那些。
  * 只做基础设施的一方插件不带显示信息，不在页里出现，用户也不能关。
@@ -86,6 +99,11 @@ export interface PluginManagerService {
   installPlugin(spec: string): Promise<void>
   /** 从插件市场安装或更新：精确的版本，源上这个版本的完整性哈希必须是市场记下的 `integrity`。 */
   installFromMarket(name: string, version: string, integrity: string): Promise<void>
+  /**
+   * 从插件市场批量安装或更新（「全部更新」），每项同 `installFromMarket`：宿主先整批一起装，整批不成时逐个再装，一项失败
+   * 不连累其余的；有装上的才换一次插件进程。各项的成败在结论里，宿主本身出错（如断连、换插件进程失败）时才抛出。
+   */
+  installBatchFromMarket(items: readonly MarketInstallTarget[]): Promise<BatchInstallOutcome>
   /** 插件市场的目录与本机状态；宿主缓存 5 分钟，`refresh` 时重取。 */
   market(refresh?: boolean): Promise<PluginMarket>
   /** 市场上一个版本的 README（服务端处理过相对路径）；取不到时抛 `readmeUnavailable`。 */

@@ -2655,6 +2655,172 @@ async fn upgrade_keeps_the_client_row_until_the_package_is_replaced() {
     );
 }
 
+/// 记下每次调用（命令与要装的包，不含选项），`add` 与 `install` 都成功。暂存目录里的解析不改 lockfile：完整性按装着的那份核对。
+const RECORDING_PNPM: &str = r#"import fs from 'node:fs'
+const args = process.argv.slice(2)
+const end = args.findIndex(arg => arg.startsWith('--'))
+fs.appendFileSync(new URL('pnpm.log', import.meta.url), args.slice(0, end === -1 ? args.length : end).join(' ') + '\n')
+process.exit(args[0] === 'add' || args[0] === 'install' ? 0 : 1)
+"#;
+
+/// 「全部更新」：整批先一起装，一项不对时逐个再装，装上的不受它连累；有装上的才换一次插件进程，一个也没装上时进程不动。
+/// 同名的只装一次，与一方插件同名的照单个安装拒绝，结果按请求的顺序。
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn batch_installs_replace_the_plugin_process_once() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (url, _gateway) = start_gateway().await;
+    let entry = repo().join("packages/plugin-runtime/conformance/remote/lib/index.js");
+    if !entry.is_file() {
+        eprintln!("skipped: build @ftai/plugin-runtime first");
+        return;
+    }
+    let dir = home.path().join("plugins");
+    put_installed(
+        &dir,
+        &[
+            ("third-party", "^2.0.0", &entry),
+            ("other-party", "^2.0.0", &entry),
+        ],
+    );
+    for name in ["third-party", "other-party"] {
+        std::fs::write(
+            dir.join("node_modules").join(name).join("index.js"),
+            format!("export const name = '{name}'\nexport function apply() {{}}\n"),
+        )
+        .unwrap();
+    }
+    let shipped = home.path().join("bundled/shipped");
+    std::fs::create_dir_all(&shipped).unwrap();
+    std::fs::write(
+        shipped.join("package.json"),
+        json!({ "name": "@ftai/shipped", "type": "module", "ftai": { "host": "./index.js" } })
+            .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        shipped.join("index.js"),
+        "export const name = 'shipped'\nexport function apply() {}\n",
+    )
+    .unwrap();
+    let pnpm = home.path().join("pnpm.mjs");
+    std::fs::write(&pnpm, RECORDING_PNPM).unwrap();
+    let packages = json!({
+        "packages": { "dir": dir, "pnpm": pnpm, "shims": home.path(), "registry": "https://registry.npmjs.org/", "appRows": VUE_ROWS },
+        "bundled": [{ "dir": shipped }],
+    });
+    let Some(Host {
+        app: _app,
+        plugins,
+        remote,
+        ..
+    }) = host_with(home.path(), workspace.path(), &url, &[], packages).await
+    else {
+        eprintln!("skipped: build @ftai/plugin-runtime and put node on PATH");
+        return;
+    };
+    let mut client = Client::connect(remote);
+    let generation = || match *plugins.state().borrow() {
+        ProcessState::Active { generation } => generation,
+        ref other => panic!("{other:?}"),
+    };
+    let log = home.path().join("pnpm.log");
+    let calls = || -> Vec<String> {
+        let text = std::fs::read_to_string(&log).unwrap_or_default();
+        std::fs::remove_file(&log).ok();
+        text.lines().map(str::to_owned).collect()
+    };
+    let item = |name: &str, integrity: &str| json!({ "name": name, "version": "1.0.0", "integrity": integrity });
+    let before = generation();
+
+    // 一项的哈希不对：整批过不去，逐个再装，换一次插件进程
+    let batch = client.request(
+        "tsPlugins.installBatch",
+        json!({ "items": [
+            item("third-party", "sha512-test"),
+            item("@ftai/shipped", "sha512-test"),
+            item("other-party", "sha512-other"),
+            item("third-party", "sha512-other"),
+        ] }),
+    );
+    let reply = client.frame(batch).await;
+    assert_eq!(
+        reply["result"]["succeeded"],
+        json!(["third-party"]),
+        "{reply}"
+    );
+    let failed: Vec<(&str, &str, &Value)> = reply["result"]["failed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|failure| {
+            (
+                failure["name"].as_str().unwrap(),
+                failure["code"].as_str().unwrap(),
+                &failure["packages"],
+            )
+        })
+        .collect();
+    assert_eq!(
+        failed,
+        [
+            (
+                "@ftai/shipped",
+                "reserved_plugin_name",
+                &json!(["@ftai/shipped"])
+            ),
+            (
+                "other-party",
+                "integrity_mismatch",
+                &json!(["other-party@1.0.0"])
+            ),
+        ]
+    );
+    assert_eq!(
+        calls(),
+        [
+            "add third-party@1.0.0 other-party@1.0.0",
+            "add third-party@1.0.0",
+            "install",
+            "add other-party@1.0.0",
+        ]
+    );
+    assert_eq!(generation(), before + 1);
+
+    // 整批装上：一次 add、一次 install，换一次插件进程
+    let batch = client.request(
+        "tsPlugins.installBatch",
+        json!({ "items": [item("other-party", "sha512-test"), item("third-party", "sha512-test")] }),
+    );
+    let reply = client.frame(batch).await;
+    assert_eq!(
+        reply["result"],
+        json!({ "succeeded": ["other-party", "third-party"], "failed": [] })
+    );
+    assert_eq!(
+        calls(),
+        ["add other-party@1.0.0 third-party@1.0.0", "install"]
+    );
+    assert_eq!(generation(), before + 2);
+
+    // 一个也没装上、或者没有要装的：插件进程不动
+    let batch = client.request(
+        "tsPlugins.installBatch",
+        json!({ "items": [item("other-party", "sha512-other")] }),
+    );
+    assert_eq!(
+        client.frame(batch).await["result"]["failed"][0]["code"],
+        "integrity_mismatch"
+    );
+    let batch = client.request("tsPlugins.installBatch", json!({ "items": [] }));
+    assert_eq!(
+        client.frame(batch).await["result"],
+        json!({ "succeeded": [], "failed": [] })
+    );
+    assert_eq!(calls(), ["add other-party@1.0.0"]);
+    assert_eq!(generation(), before + 2);
+}
+
 /// 后端是核心插件的功能：核心插件绑在「功能」行上，随开关一起停用、启用，插件自己不用处理开关。停用时界面一半先走、
 /// 核心插件的协议方法、工具与服务随作用域撤销，进行中的流答 `unavailable`；启用时核心插件先就绪、界面一半最后出现。
 /// 必达通道不能关，`disabled.json` 里记着也不算。

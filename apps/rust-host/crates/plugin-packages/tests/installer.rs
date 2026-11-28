@@ -14,7 +14,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use base64::Engine;
-use ftai_plugin_packages::{InstallError, Installer, Pnpm, Rejection};
+use ftai_plugin_packages::{
+    BatchInstallOutcome, InstallError, Installer, Pnpm, Rejection, VerifiedInstallItem,
+};
 use serde_json::{Value, json};
 use sha2::Digest;
 
@@ -415,6 +417,180 @@ async fn verified_installs_take_only_the_expected_package_file() {
     }
     assert_eq!(installed(&installer), before);
     assert!(!installer.dir().join(".staging").exists());
+}
+
+/// 市场批量安装的一项：源上这个版本的哈希。
+fn item(registry: &Registry, name: &str, version: &str) -> VerifiedInstallItem {
+    VerifiedInstallItem {
+        name: name.to_owned(),
+        version: version.to_owned(),
+        integrity: registry.integrity_of(name, version),
+    }
+}
+
+/// 批量的结论里失败的项：包名与错误码。
+fn failures(outcome: &BatchInstallOutcome) -> Vec<(&str, &str)> {
+    outcome
+        .failed
+        .iter()
+        .map(|(name, error)| (name.as_str(), error.code()))
+        .collect()
+}
+
+/// 全部更新：几个插件一次装上，都换成要求的版本。
+#[tokio::test]
+async fn verified_batches_install_together() {
+    let Some(Setup {
+        installer,
+        registry,
+        ..
+    }) = setup(false).await
+    else {
+        eprintln!("skipped: node or pnpm not found");
+        return;
+    };
+    registry.publish_long_ago(plugin("other-plugin", "1.0.0", "^2.0.0"));
+    installer.install("ok-plugin@1.0.0").await.unwrap();
+    installer.install("other-plugin@1.0.0").await.unwrap();
+    registry.publish(plugin("ok-plugin", "1.1.0", "^2.0.0"));
+    registry.publish(plugin("other-plugin", "1.1.0", "^2.0.0"));
+
+    let outcome = installer
+        .install_verified_batch(&[
+            item(&registry, "ok-plugin", "1.1.0"),
+            item(&registry, "other-plugin", "1.1.0"),
+        ])
+        .await;
+    assert_eq!(outcome.succeeded, ["ok-plugin", "other-plugin"]);
+    assert_eq!(failures(&outcome), []);
+    assert_eq!(
+        versions(&installer).await,
+        vec![
+            ("ok-plugin".to_owned(), "1.1.0".to_owned()),
+            ("other-plugin".to_owned(), "1.1.0".to_owned())
+        ]
+    );
+    assert!(!installer.dir().join(".staging").exists());
+    assert!(
+        installer
+            .install_verified_batch(&[])
+            .await
+            .succeeded
+            .is_empty()
+    );
+}
+
+/// 一项装不上（哈希不对、门禁拒绝、写法不对）时逐个再装：其余照常换成新版本，失败的保持原样。
+#[tokio::test]
+async fn a_failing_item_does_not_hold_back_the_rest_of_the_batch() {
+    let Some(Setup {
+        installer,
+        registry,
+        ..
+    }) = setup(false).await
+    else {
+        eprintln!("skipped: node or pnpm not found");
+        return;
+    };
+    registry.publish_long_ago(plugin("other-plugin", "1.0.0", "^2.0.0"));
+    registry.publish_long_ago(plugin("third-plugin", "1.0.0", "^2.0.0"));
+    for spec in [
+        "ok-plugin@1.0.0",
+        "other-plugin@1.0.0",
+        "third-plugin@1.0.0",
+    ] {
+        installer.install(spec).await.unwrap();
+    }
+    registry.publish(plugin("ok-plugin", "1.1.0", "^2.0.0"));
+    registry.publish(plugin("other-plugin", "1.1.0", "^2.0.0"));
+    registry.publish(plugin("third-plugin", "2.0.0", "^1.0.0"));
+    let mut mismatched = item(&registry, "other-plugin", "1.1.0");
+    mismatched.integrity = registry.integrity_of("other-plugin", "1.0.0");
+    // 只认精确版本：范围不进 pnpm
+    let ranged = VerifiedInstallItem {
+        name: "ranged-plugin".to_owned(),
+        version: "^1.0.0".to_owned(),
+        integrity: "sha512-unused".to_owned(),
+    };
+
+    let outcome = installer
+        .install_verified_batch(&[
+            item(&registry, "ok-plugin", "1.1.0"),
+            mismatched,
+            item(&registry, "third-plugin", "2.0.0"),
+            ranged,
+        ])
+        .await;
+    assert_eq!(outcome.succeeded, ["ok-plugin"]);
+    let mut failed = failures(&outcome);
+    failed.sort();
+    assert_eq!(
+        failed,
+        [
+            ("other-plugin", "integrity_mismatch"),
+            ("ranged-plugin", "invalid_spec"),
+            ("third-plugin", "plugin_incompatible"),
+        ]
+    );
+    assert_eq!(
+        versions(&installer).await,
+        vec![
+            ("ok-plugin".to_owned(), "1.1.0".to_owned()),
+            ("other-plugin".to_owned(), "1.0.0".to_owned()),
+            ("third-plugin".to_owned(), "1.0.0".to_owned())
+        ]
+    );
+    assert!(!installer.dir().join(".staging").exists());
+}
+
+/// 已装的插件在源上没了：插件目录过不了核对，整批都记同一个错误，插件目录不变。
+#[tokio::test]
+async fn an_unavailable_installed_plugin_stops_the_whole_batch() {
+    let Some(Setup {
+        installer,
+        registry,
+        ..
+    }) = setup(false).await
+    else {
+        eprintln!("skipped: node or pnpm not found");
+        return;
+    };
+    registry.publish_long_ago(plugin("other-plugin", "1.0.0", "^2.0.0"));
+    registry.publish_long_ago(plugin("gone-plugin", "1.0.0", "^2.0.0"));
+    for spec in ["ok-plugin@1.0.0", "other-plugin@1.0.0", "gone-plugin@1.0.0"] {
+        installer.install(spec).await.unwrap();
+    }
+    registry.publish(plugin("ok-plugin", "1.1.0", "^2.0.0"));
+    registry.publish(plugin("other-plugin", "1.1.0", "^2.0.0"));
+    let items = [
+        item(&registry, "ok-plugin", "1.1.0"),
+        item(&registry, "other-plugin", "1.1.0"),
+    ];
+    registry.packages.lock().unwrap().remove("gone-plugin");
+    forget_cache(&installer);
+
+    let before = plugin_files(&installer);
+    let outcome = installer.install_verified_batch(&items).await;
+    assert!(outcome.succeeded.is_empty());
+    let named: Vec<(&str, String)> = outcome
+        .failed
+        .iter()
+        .map(|(name, error)| (name.as_str(), error.to_string()))
+        .collect();
+    assert_eq!(
+        named,
+        [
+            (
+                "ok-plugin",
+                "installed_plugin_unavailable: gone-plugin".to_owned()
+            ),
+            (
+                "other-plugin",
+                "installed_plugin_unavailable: gone-plugin".to_owned()
+            ),
+        ]
+    );
+    assert_eq!(plugin_files(&installer), before);
 }
 
 /// 换源不影响已装的插件：lockfile 里源上的包只记哈希，再核对照常通过；之后的安装走新的源。

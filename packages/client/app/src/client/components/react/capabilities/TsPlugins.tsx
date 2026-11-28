@@ -29,7 +29,7 @@ import {
   type PluginStorage,
   type PublishedPlugin,
 } from "@/services/plugin-manager.service";
-import { readmeVersion } from "@/stores/react/plugin-management";
+import { readmeVersion, updatablePlugins } from "@/stores/react/plugin-management";
 import { localizedText, managedDescription } from "../settings/FeatureDetail";
 import { InternalUserMark } from "../settings/AccountSettings";
 import { ContentDialog } from "../chat/ContentDialog";
@@ -78,6 +78,16 @@ function useLocalized() {
   const { locale } = useCoreMessages();
   return (text: MarketLocalized | null | undefined) =>
     text ? (locale().toLowerCase().startsWith("zh") ? text["zh-CN"] : text["en-US"]) : "";
+}
+
+/** 插件的显示名：装着的用包里的名称，市场上的用市场的名称，都没有时用包名。 */
+function usePluginTitle() {
+  const { locale } = useCoreMessages(),
+    localized = useLocalized();
+  return (name: string, plugin: ManagedPlugin | undefined, listing: MarketPlugin | undefined) =>
+    (plugin && localizedText(plugin.title, locale())) ||
+    (listing ? localized(listing.name) : "") ||
+    name;
 }
 
 /** 一个插件的设置页与功能页入口：插件停用时没有注册，按钮随之消失。 */
@@ -296,7 +306,8 @@ function RemovePluginDialog({
 function usePluginActions() {
   const manager = usePluginManagement(),
     app = useApplication(),
-    { t } = useCoreMessages(),
+    { t, n, locale } = useCoreMessages(),
+    pluginTitle = usePluginTitle(),
     plugins = useStore(manager.store, (s) => s.plugins),
     [confirm, setConfirm] = useState<
       | InstallConfirm
@@ -396,6 +407,52 @@ function usePluginActions() {
     },
     remove(plugin: ManagedPlugin, title: string) {
       setConfirm({ kind: "remove", plugin, title });
+    },
+    /**
+     * 全部更新：装着的插件换版本，不问信任（同单个更新）。全成功报数量；只有一个、且没装上时同单个更新的失败提示；其余列出
+     * 没装上的插件与第一个失败的原因。
+     */
+    async updateAll() {
+      const outcome = await manager.updateAllFromMarket();
+      if (!outcome) {
+        const error = manager.store.getState().error;
+        if (error) notices.showNotice("error", pluginManagerErrorText(error, t));
+        return;
+      }
+      const { succeeded, failed } = outcome;
+      if (!failed.length) {
+        notices.showNotice(
+          "success",
+          t("capabilityCenter.tsPlugins.updatedAllNotice", { count: n(succeeded.length) }, succeeded.length),
+        );
+        return;
+      }
+      const reason = pluginManagerErrorText(failed[0]!.error, t);
+      if (!succeeded.length && failed.length === 1) {
+        notices.showNotice("error", reason);
+        return;
+      }
+      const { plugins: installed, market } = manager.store.getState();
+      const names = new Intl.ListFormat(locale(), { type: "conjunction" }).format(
+        failed.map(({ name }) =>
+          pluginTitle(
+            name,
+            installed.find((plugin) => plugin.name === name),
+            market?.plugins.find((plugin) => plugin.package === name),
+          ),
+        ),
+      );
+      notices.showNotice(
+        "error",
+        succeeded.length
+          ? t("capabilityCenter.tsPlugins.updateAllPartialNotice", {
+              succeeded: n(succeeded.length),
+              failed: n(failed.length),
+              names,
+              reason,
+            })
+          : t("capabilityCenter.tsPlugins.updateAllFailedNotice", { names, reason }),
+      );
     },
   };
   /** 卸载完了按结果提示：有目录正被占用、没能删掉时说明可以稍后在「存储空间」里删。 */
@@ -569,31 +626,41 @@ function InstallSpecDialog({
   );
 }
 
-/** 市场条目的状态按钮：安装、已安装、更新、需更新应用；有操作进行时安装与更新不可点。 */
+/** 安装、更新进行中的按钮：不可点，转圈。 */
+function PendingButton({ children }: { children: ReactNode }) {
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      disabled
+      className="h-7.5 shrink-0 rounded-full bg-muted px-3.5 text-xs font-medium text-muted-foreground"
+    >
+      <IconLoader2 className="mr-1 size-3 animate-spin" />
+      {children}
+    </Button>
+  );
+}
+
+/**
+ * 市场条目的状态按钮：安装、已安装、更新、需更新应用；有操作进行时安装与更新不可点。`updating` 是它在「全部更新」的
+ * 这一批里：整批结束前一直显示更新中。
+ */
 function MarketButton({
   plugin,
   busy,
   installing,
+  updating,
   onInstall,
 }: {
   plugin: MarketPlugin;
   busy: boolean;
   installing: boolean;
+  updating: boolean;
   onInstall(): void;
 }) {
   const { t } = useCoreMessages();
-  if (installing)
-    return (
-      <Button
-        variant="secondary"
-        size="sm"
-        disabled
-        className="h-7.5 shrink-0 rounded-full bg-muted px-3.5 text-xs font-medium text-muted-foreground"
-      >
-        <IconLoader2 className="mr-1 size-3 animate-spin" />
-        {t("capabilityCenter.tsPlugins.installing")}
-      </Button>
-    );
+  if (updating) return <PendingButton>{t("capabilityCenter.tsPlugins.updating")}</PendingButton>;
+  if (installing) return <PendingButton>{t("capabilityCenter.tsPlugins.installing")}</PendingButton>;
   if (plugin.status === "updateAvailable")
     return (
       <Button
@@ -643,8 +710,9 @@ export function TsPluginCenter({
   const cap = useCapabilities(),
     manager = usePluginManagement(),
     state = useStore(manager.store),
-    { t, locale } = useCoreMessages(),
+    { t, n, locale } = useCoreMessages(),
     localized = useLocalized(),
+    pluginTitle = usePluginTitle(),
     { actions, dialog } = usePluginActions(),
     [installing, setInstalling] = useState(false);
   useEffect(() => {
@@ -654,6 +722,9 @@ export function TsPluginCenter({
   const keyword = query.trim().toLowerCase(),
     market = state.market,
     busy = state.operation !== null,
+    updatingAll = state.operation === "updateAll",
+    // 不看搜索词：数字与按下后实际更新的是同一批
+    updatable = updatablePlugins(state.plugins, market),
     entry = (name: string) => market?.plugins.find((plugin) => plugin.package === name);
   const matches = (values: (string | null | undefined)[]) =>
     !keyword || values.join(" ").toLowerCase().includes(keyword);
@@ -741,9 +812,27 @@ export function TsPluginCenter({
         )}
       </div>
       <section className="mt-7">
-        <h2 className="text-sm font-semibold tracking-tight text-foreground">
-          {t("capabilityCenter.tsPlugins.installedSection")}
-        </h2>
+        {/* 留出按钮的高度：按钮出现、消失时列表不跳 */}
+        <div className="flex min-h-7.5 items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold tracking-tight text-foreground">
+            {t("capabilityCenter.tsPlugins.installedSection")}
+          </h2>
+          {updatingAll ? (
+            <PendingButton>{t("capabilityCenter.tsPlugins.updatingAll")}</PendingButton>
+          ) : (
+            !!updatable.length && (
+              <Button
+                size="sm"
+                disabled={busy}
+                className="h-7.5 shrink-0 cursor-pointer rounded-full bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+                onClick={() => void actions.updateAll()}
+              >
+                <IconCircleArrowUp className="mr-1 size-3.5" />
+                {t("capabilityCenter.tsPlugins.updateAll", { count: n(updatable.length) })}
+              </Button>
+            )
+          )}
+        </div>
         {!state.loaded ? (
           <p role="status" className="mt-3 text-xs text-muted-foreground">
             {t("settings.pluginManager.loading")}
@@ -766,10 +855,7 @@ export function TsPluginCenter({
           <div className="mt-2 flex flex-col">
             {installed.map((plugin) => {
               const listing = entry(plugin.name),
-                title =
-                  localizedText(plugin.title, locale()) ||
-                  (listing ? localized(listing.name) : "") ||
-                  plugin.name,
+                title = pluginTitle(plugin.name, plugin, listing),
                 description = managedDescription(plugin, t, locale()),
                 attention = !!(plugin.problem || plugin.contractIssue);
               return (
@@ -822,6 +908,7 @@ export function TsPluginCenter({
                           plugin={listing}
                           busy={busy}
                           installing={state.operation === `install:${plugin.name}`}
+                          updating={state.updatingPackages.has(plugin.name)}
                           onInstall={() => actions.installFromMarket(listing, title)}
                         />
                       )}
@@ -930,6 +1017,7 @@ export function TsPluginCenter({
                           plugin={plugin}
                           busy={busy}
                           installing={state.operation === `install:${plugin.package}`}
+                          updating={state.updatingPackages.has(plugin.package)}
                           onInstall={() => actions.installFromMarket(plugin, name)}
                         />
                       </Stop>
@@ -1037,6 +1125,7 @@ export function TsPluginDetail({ name }: { name: string }) {
     state = useStore(manager.store),
     { t, locale } = useCoreMessages(),
     localized = useLocalized(),
+    pluginTitle = usePluginTitle(),
     { actions, dialog } = usePluginActions();
   useEffect(() => {
     // 列表随进页重读（同「插件」Tab）；直接进详情（如从别处跳过来）时市场还没读过，读一次
@@ -1078,10 +1167,7 @@ export function TsPluginDetail({ name }: { name: string }) {
         {t("settings.pluginManager.loading")}
       </div>
     );
-  const title =
-    (plugin && localizedText(plugin.title, locale())) ||
-    (listing ? localized(listing.name) : "") ||
-    name;
+  const title = pluginTitle(name, plugin, listing);
   const description = plugin
     ? managedDescription(plugin, t, locale())
     : "";
@@ -1149,6 +1235,7 @@ export function TsPluginDetail({ name }: { name: string }) {
                 plugin={listing}
                 busy={busy}
                 installing={state.operation === `install:${name}`}
+                updating={state.updatingPackages.has(name)}
                 onInstall={() => actions.installFromMarket(listing, title)}
               />
             )}
@@ -1368,16 +1455,9 @@ export function TsPluginDetail({ name }: { name: string }) {
 /** 顶栏路径里的插件名：装着的用包里的名称，市场上的用市场的名称，都没有时用包名。 */
 export function TsPluginTitle({ name }: { name: string }) {
   const manager = usePluginManagement(),
-    { locale } = useCoreMessages(),
-    localized = useLocalized(),
+    pluginTitle = usePluginTitle(),
     state = useStore(manager.store);
   const plugin = state.plugins.find((item) => item.name === name),
     listing = state.market?.plugins.find((item) => item.package === name);
-  return (
-    <span className="truncate text-foreground/80">
-      {(plugin && localizedText(plugin.title, locale())) ||
-        (listing ? localized(listing.name) : "") ||
-        name}
-    </span>
-  );
+  return <span className="truncate text-foreground/80">{pluginTitle(name, plugin, listing)}</span>;
 }

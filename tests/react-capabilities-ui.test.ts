@@ -1066,7 +1066,7 @@ it("插件 Tab：已装的在上、市场按精选与分类分组，状态按钮
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("相同的权限");
   await click([...document.querySelectorAll('[role="dialog"] button')].find((b) => b.textContent === "安装")!);
   expect(f.management.installFromMarket).toHaveBeenCalledExactlyOnceWith("@acme/new", "1.0.0", "sha512-1.0.0");
-  const update = [...f.el.querySelectorAll("button")].find((b) => b.textContent?.includes("更新"))!;
+  const update = [...f.el.querySelectorAll("button")].find((b) => b.textContent === "更新")!;
   await click(update);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   expect(f.management.installFromMarket).toHaveBeenLastCalledWith("@acme/old", "1.1.0", "sha512-1.1.0");
@@ -1077,6 +1077,78 @@ it("插件 Tab：已装的在上、市场按精选与分类分组，状态按钮
   expect(text()).toContain("@acme/new English");
   expect(text()).toContain("Requires app update");
   expect(text()).toContain("Featured");
+});
+
+it("全部更新：装着的有更新时给出数量（含停用的、不看搜索词），更新期间页上的操作都锁住、这一批标更新中，按结果提示", async () => {
+  const f = await fixture();
+  const installed = (name: string, enabled = true) => ({
+    name, title: null, version: "1.0.0", description: null, dataLabel: null, enabled, problem: null, contractIssue: null, capabilities: null,
+  });
+  vi.mocked(f.management.listPlugins).mockResolvedValue([installed("@acme/a"), installed("@acme/b", false), installed("@acme/c")]);
+  const update = { status: "updateAvailable", installedVersion: "1.0.0", targetVersion: "1.1.0", versions: [marketVersion("1.1.0"), marketVersion("1.0.0")] } as const;
+  vi.mocked(f.management.market).mockResolvedValue({
+    categories: [],
+    plugins: [marketPlugin("@acme/a", update), marketPlugin("@acme/b", update), marketPlugin("@acme/c", { status: "installed", installedVersion: "1.0.0" })],
+  });
+  await f.render(h(CapabilityList, { tab: "plugins" }));
+  const buttons = (label: string) => [...f.el.querySelectorAll("button")].filter((b) => b.textContent === label);
+  const notice = () => f.app.foundation.notices.store.getState().notice;
+  expect(buttons("全部更新（2）")).toHaveLength(1);
+  // 搜索只过滤列表，不改要更新的那一批
+  await fill(f.el.querySelector<HTMLInputElement>('input[aria-label="搜索插件"]')!, "@acme/c");
+  expect(buttons("全部更新（2）")).toHaveLength(1);
+
+  let finish!: (outcome: Awaited<ReturnType<typeof f.management.installBatchFromMarket>>) => void;
+  vi.mocked(f.management.installBatchFromMarket).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+  await click(buttons("全部更新（2）")[0]!);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(f.management.installBatchFromMarket).toHaveBeenCalledExactlyOnceWith([
+    { name: "@acme/a", version: "1.1.0", integrity: "sha512-1.1.0" },
+    { name: "@acme/b", version: "1.1.0", integrity: "sha512-1.1.0" },
+  ]);
+  await fill(f.el.querySelector<HTMLInputElement>('input[aria-label="搜索插件"]')!, "");
+  expect(buttons("更新中…").map((b) => b.disabled)).toEqual([true]);
+  // 已装列表与市场里这一批的两行都是更新中；开关与刷新都锁住
+  expect(buttons("更新中").map((b) => b.disabled)).toEqual([true, true, true, true]);
+  expect([...f.el.querySelectorAll<HTMLButtonElement>("[role=switch]")].every((toggle) => toggle.disabled)).toBe(true);
+  expect(f.el.querySelector<HTMLButtonElement>('button[aria-label="刷新插件市场"]')!.disabled).toBe(true);
+  await act(async () => finish({
+    succeeded: ["@acme/a"],
+    failed: [{ name: "@acme/b", error: new PluginManagerError("integrityMismatch", "@acme/b@1.1.0") }],
+  }));
+  expect(notice()).toMatchObject({
+    type: "error",
+    message: "已更新 1 个插件，1 个失败（@acme/b 中文）：插件源上的 @acme/b@1.1.0 与插件市场审核过的不是同一个包，已拒绝安装。",
+  });
+  expect(buttons("更新中…")).toHaveLength(0);
+  expect(buttons("更新中")).toHaveLength(0);
+
+  // 全部装上
+  await click(buttons("全部更新（2）")[0]!);
+  expect(notice()).toMatchObject({ type: "success", message: "已更新 2 个插件" });
+  // 都没装上：列出插件与第一个原因
+  vi.mocked(f.management.installBatchFromMarket).mockResolvedValueOnce({
+    succeeded: [],
+    failed: ["@acme/a", "@acme/b"].map((name) => ({ name, error: new PluginManagerError("installedUnavailable", "@acme/gone") })),
+  });
+  await click(buttons("全部更新（2）")[0]!);
+  expect(notice()?.message).toBe("全部更新失败（@acme/a 中文和@acme/b 中文）：已安装的插件 @acme/gone 在插件源里查不到，暂时无法安装新插件。请先卸载它，再重试。");
+  // 宿主本身出错：同单个更新的失败提示
+  vi.mocked(f.management.installBatchFromMarket).mockRejectedValueOnce(new PluginManagerError("operationFailed", "plugin process did not restart"));
+  await click(buttons("全部更新（2）")[0]!);
+  expect(notice()).toMatchObject({ type: "error", message: "操作失败：plugin process did not restart" });
+
+  await act(async () => f.app.foundation.preferences.setLocale("en-US"));
+  expect(buttons("Update all (2)")).toHaveLength(1);
+  await click(buttons("Update all (2)")[0]!);
+  expect(notice()).toMatchObject({ type: "success", message: "Updated 2 plugins" });
+  // 没有可更新的插件时没有这个按钮
+  vi.mocked(f.management.market).mockResolvedValue({
+    categories: [],
+    plugins: ["@acme/a", "@acme/b", "@acme/c"].map((name) => marketPlugin(name, { status: "installed", installedVersion: "1.0.0" })),
+  });
+  await click(f.el.querySelector('button[aria-label="Refresh the plugin market"]')!);
+  expect([...f.el.querySelectorAll("button")].some((b) => b.textContent?.startsWith("Update all"))).toBe(false);
 });
 
 it("插件详情：插件自己的设置页从这里进，README 跟着装着的版本，版本列表标出撤回与需更新应用，读不到市场时提示可重试", async () => {

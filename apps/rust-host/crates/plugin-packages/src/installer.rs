@@ -21,6 +21,9 @@
 //! 留下的包在下一次安装时照常核对。同一时间只做一项操作。装着哪些插件一律按插件目录里的文件再核对得出
 //! （[`Installer::recheck`]），不另记一份。
 //!
+//! 插件市场的批量更新（[`Installer::install_verified_batch`]）先把全部包放进一次 `pnpm add`，整批过门禁、整批换进插件目录；
+//! 整批失败时逐个再装一次，失败的那个不连累其余的。
+//!
 //! 本地包文件（[`Installer::install_tarball`]，开了 [`Installer::allow_local_tarballs`] 才行）：包文件复制进插件目录的
 //! `tarballs/`，按包名、版本与内容哈希命名（重新打的同版本包是另一个文件，门禁拒绝时装着的那个不变），再
 //! `pnpm add file:tarballs/<文件>`，门禁照常核对，它依赖的包照常从源上装。插件目录因此自成一体，用户删掉原来的包文件不影响
@@ -379,6 +382,41 @@ struct Expected {
     integrity: String,
 }
 
+/// 插件市场的精确版本：交给 pnpm 的写法与要求的包文件。只认精确版本，范围或标签解析出的版本未必是要求的那个。
+fn verified_spec(
+    name: &str,
+    version: &str,
+    integrity: &str,
+) -> Result<(String, Expected), InstallError> {
+    let spec = format!("{name}@{version}");
+    let exact = valid_name(name)
+        && version.starts_with(|c: char| c.is_ascii_digit())
+        && file_safe_version(version);
+    let Some(spec) = registry_spec(&spec).filter(|_| exact) else {
+        return Err(InstallError::InvalidSpec(spec));
+    };
+    let expected = Expected {
+        id: spec.clone(),
+        integrity: integrity.to_owned(),
+    };
+    Ok((spec, expected))
+}
+
+/// 插件市场批量安装的一项：精确的包名、版本与市场审核过的完整性哈希（同 [`Installer::install_verified`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct VerifiedInstallItem {
+    pub name: String,
+    pub version: String,
+    pub integrity: String,
+}
+
+/// [`Installer::install_verified_batch`] 的结论：每项或装上、或失败（包名与原样的 [`InstallError`]）。
+#[derive(Debug, Default)]
+pub struct BatchInstallOutcome {
+    pub succeeded: Vec<String>,
+    pub failed: Vec<(String, InstallError)>,
+}
+
 /// 要装的本地包文件：内容（读一次，复制与核对用的是同一份）与它在 `tarballs/` 里的文件名。
 struct LocalTarball {
     bytes: Vec<u8>,
@@ -658,7 +696,7 @@ impl Installer {
         let Some(spec) = registry_spec(spec) else {
             return Err(InstallError::InvalidSpec(spec.to_owned()));
         };
-        self.add(&spec, None, None).await
+        self.add(&[spec], None, &[]).await
     }
 
     /// 装一个确定的包文件：精确的「包名@版本」，并且源上这个版本的完整性哈希必须是 `integrity`（插件市场审核过的那个），
@@ -670,19 +708,72 @@ impl Installer {
         version: &str,
         integrity: &str,
     ) -> Result<(), InstallError> {
-        let spec = format!("{name}@{version}");
-        // 只认精确版本：范围或标签解析出的版本未必是要求的那个
-        let exact = valid_name(name)
-            && version.starts_with(|c: char| c.is_ascii_digit())
-            && file_safe_version(version);
-        let Some(spec) = registry_spec(&spec).filter(|_| exact) else {
-            return Err(InstallError::InvalidSpec(spec));
-        };
-        let expected = Expected {
-            id: format!("{name}@{version}"),
-            integrity: integrity.to_owned(),
-        };
-        self.add(&spec, None, Some(&expected)).await
+        let (spec, expected) = verified_spec(name, version, integrity)?;
+        self.add(&[spec], None, &[expected]).await
+    }
+
+    /// 插件市场的批量安装（「全部更新」），每项同 [`Self::install_verified`]。先把全部合法的项放进一次安装：门禁与完整性
+    /// 整批核对，整批换进插件目录，只跑一次 `pnpm add` 与 `pnpm install`。整批失败时逐个再装：失败的那个（源上还没同步、
+    /// 哈希不对、门禁拒绝、安装脚本报错）不连累其余的，装上的各自已经换进插件目录。
+    ///
+    /// 已装的插件在源上查不到（[`InstallError::InstalledUnavailable`]）时插件目录本身过不了核对，哪一项都装不上：整批与逐个时
+    /// 遇到它都不再往下装，剩下的项记同一个错误，不逐个等源的超时。
+    pub async fn install_verified_batch(
+        &self,
+        items: &[VerifiedInstallItem],
+    ) -> BatchInstallOutcome {
+        let mut outcome = BatchInstallOutcome::default();
+        let (mut names, mut specs, mut expected) = (Vec::new(), Vec::new(), Vec::new());
+        for item in items {
+            match verified_spec(&item.name, &item.version, &item.integrity) {
+                Ok((spec, wanted)) => {
+                    names.push(item.name.clone());
+                    specs.push(spec);
+                    expected.push(wanted);
+                }
+                Err(error) => outcome.failed.push((item.name.clone(), error)),
+            }
+        }
+        // 只有一项时逐个装就是一次安装
+        if names.len() > 1 {
+            match self.add(&specs, None, &expected).await {
+                Ok(()) => {
+                    outcome.succeeded = names;
+                    return outcome;
+                }
+                Err(InstallError::InstalledUnavailable { plugins }) => {
+                    outcome.failed.extend(names.into_iter().map(|name| {
+                        let plugins = plugins.clone();
+                        (name, InstallError::InstalledUnavailable { plugins })
+                    }));
+                    return outcome;
+                }
+                Err(error) => {
+                    tracing::info!(
+                        "installing the plugins together failed, one by one now: {error}"
+                    )
+                }
+            }
+        }
+        let mut blocked: Option<Vec<String>> = None;
+        for ((name, spec), wanted) in names.into_iter().zip(specs).zip(expected) {
+            let installed = match &blocked {
+                Some(plugins) => Err(InstallError::InstalledUnavailable {
+                    plugins: plugins.clone(),
+                }),
+                None => self.add(&[spec], None, &[wanted]).await,
+            };
+            match installed {
+                Ok(()) => outcome.succeeded.push(name),
+                Err(error) => {
+                    if let InstallError::InstalledUnavailable { plugins } = &error {
+                        blocked = Some(plugins.clone());
+                    }
+                    outcome.failed.push((name, error));
+                }
+            }
+        }
+        outcome
     }
 
     /// 从本地包文件（npm 包的 .tgz）安装或升级一个插件，只在 [`Self::allow_local_tarballs`] 之后。包名与版本取自包里的
@@ -714,24 +805,27 @@ impl Installer {
         }
         let file = tarball_file(&name, &version, &bytes);
         let spec = format!("file:{TARBALLS}/{file}");
-        self.add(&spec, Some(LocalTarball { bytes, file }), None)
+        self.add(&[spec], Some(LocalTarball { bytes, file }), &[])
             .await?;
         Ok(name)
     }
 
-    /// 安装：暂存、核对、换进插件目录（见模块说明）。
+    /// 安装：暂存、核对、换进插件目录（见模块说明）。`specs` 一起装：全部通过才换进插件目录，否则插件目录不变。
     async fn add(
         &self,
-        spec: &str,
+        specs: &[String],
         tarball: Option<LocalTarball>,
-        expected: Option<&Expected>,
+        expected: &[Expected],
     ) -> Result<(), InstallError> {
         let _busy = self.busy.lock().await;
         self.prepare(&self.dir).await?;
         // 暂存目录不论结论如何都删掉；装上时其中的三份文件已经搬进插件目录
         let staging = self.dir.join(".staging");
         let _ = tokio::fs::remove_dir_all(&staging).await;
-        let installed = match self.stage(&staging, spec, tarball.as_ref(), expected).await {
+        let installed = match self
+            .stage(&staging, specs, tarball.as_ref(), expected)
+            .await
+        {
             Ok(()) => {
                 self.apply(
                     &staging,
@@ -912,9 +1006,9 @@ impl Installer {
     async fn stage(
         &self,
         staging: &Path,
-        spec: &str,
+        specs: &[String],
         tarball: Option<&LocalTarball>,
-        expected: Option<&Expected>,
+        expected: &[Expected],
     ) -> Result<(), InstallError> {
         self.prepare(staging).await?;
         for file in [MANIFEST, LOCKFILE, WORKSPACE] {
@@ -937,8 +1031,10 @@ impl Installer {
             tokio::fs::create_dir_all(&tarballs).await?;
             tokio::fs::write(tarballs.join(&tarball.file), &tarball.bytes).await?;
         }
-        self.pnpm(staging, &["add", spec, "--lockfile-only"])
-            .await?;
+        let mut args = vec!["add"];
+        args.extend(specs.iter().map(String::as_str));
+        args.push("--lockfile-only");
+        self.pnpm(staging, &args).await?;
         let lockfile = Lockfile::parse(&tokio::fs::read_to_string(staging.join(LOCKFILE)).await?)?;
         let current = self.policy();
         let policy = Policy {
@@ -954,7 +1050,7 @@ impl Installer {
             .await
             .map_err(InstallError::Rejected)?;
         // 要求的包文件：lockfile 里这个版本的完整性哈希就是源给的那个，pnpm 安装时照它核对下载的包
-        if let Some(expected) = expected {
+        for expected in expected {
             let matches = lockfile.packages.iter().any(|(id, resolution)| {
                 *id == expected.id
                     && resolution.integrity.as_deref() == Some(expected.integrity.as_str())

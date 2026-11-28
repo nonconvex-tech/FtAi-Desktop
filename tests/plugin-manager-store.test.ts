@@ -1,4 +1,5 @@
-import { createPluginManagement, readmeVersion } from "@/stores/react/plugin-management";
+import { createPluginManagement, readmeVersion, updatablePlugins } from "@/stores/react/plugin-management";
+import { PluginManagerError, type BatchInstallOutcome } from "@/services/plugin-manager.service";
 import { capabilitiesFixture } from "./helpers/react-capabilities";
 const cleanup: (() => void)[] = [];
 afterEach(() => cleanup.splice(0).forEach(dispose => dispose()));
@@ -12,6 +13,7 @@ const service = vi.hoisted(() => ({
   setPluginEnabled: vi.fn(),
   removePlugin: vi.fn(),
   installFromMarket: vi.fn(),
+  installBatchFromMarket: vi.fn(),
   market: vi.fn(),
   marketReadme: vi.fn(),
   installedReadme: vi.fn(),
@@ -31,6 +33,7 @@ beforeEach(() => {
   service.setPluginEnabled.mockReset().mockResolvedValue(undefined);
   service.removePlugin.mockReset().mockResolvedValue({ leftBehind: false });
   service.installFromMarket.mockReset().mockResolvedValue(undefined);
+  service.installBatchFromMarket.mockReset().mockResolvedValue({ succeeded: [], failed: [] });
   service.market.mockReset().mockResolvedValue({ categories: [], plugins: [] });
   service.marketReadme.mockReset().mockResolvedValue("# 市场");
   service.installedReadme.mockReset().mockResolvedValue("# 本机");
@@ -118,6 +121,70 @@ it("市场安装装宿主挑出的版本与哈希，装完连同市场一起重�
   // 没有能装的版本时不装
   expect(await store.installFromMarket(listing({ targetVersion: null }))).toBe(false);
   expect(service.installFromMarket).toHaveBeenCalledTimes(1);
+});
+
+it("全部更新只交装着的、有能装的更新的插件（含停用的），期间互斥并标出这一批，只给装上的记埋点", async () => {
+  const port = capabilitiesFixture().management;
+  Object.assign(port, service);
+  const tracking = { trackFeatureToggle: vi.fn(), trackTsPluginInstall: vi.fn(), trackTsPluginToggle: vi.fn(), trackTsPluginUninstall: vi.fn() };
+  const store = createPluginManagement(port, tracking);
+  cleanup.push(store.dispose);
+  service.listPlugins.mockResolvedValue(["@acme/hello", "@acme/off", "@acme/latest", "@acme/blocked"].map((name) => plugin(name, name !== "@acme/off")));
+  const update = { status: "updateAvailable", installedVersion: "1.0.0" } as const;
+  service.market.mockResolvedValue({ categories: [], plugins: [
+    listing(update),
+    listing({ ...update, package: "@acme/off" }),
+    listing({ package: "@acme/latest", status: "installed", installedVersion: "1.1.0" }),
+    // 要装的版本不能装在本版本上
+    listing({ ...update, package: "@acme/blocked", targetVersion: "1.2.0" }),
+    // 没装的不算
+    listing({ package: "@acme/new" }),
+  ] });
+  await store.refresh();
+  await store.loadMarket();
+  const { plugins, market } = store.store.getState();
+  expect(updatablePlugins(plugins, market).map((item) => item.package)).toEqual(["@acme/hello", "@acme/off"]);
+
+  let finish!: (outcome: BatchInstallOutcome) => void;
+  service.installBatchFromMarket.mockReturnValue(new Promise<BatchInstallOutcome>((resolve) => { finish = resolve; }));
+  const updating = store.updateAllFromMarket();
+  expect(store.store.getState().operation).toBe("updateAll");
+  expect([...store.store.getState().updatingPackages]).toEqual(["@acme/hello", "@acme/off"]);
+  expect(await store.installFromMarket(listing(update))).toBe(false);
+  expect(await store.updateAllFromMarket()).toBeNull();
+  expect(service.installFromMarket).not.toHaveBeenCalled();
+
+  const outcome = { succeeded: ["@acme/hello"], failed: [{ name: "@acme/off", error: new PluginManagerError("integrityMismatch", "@acme/off@1.1.0") }] };
+  finish(outcome);
+  expect(await updating).toBe(outcome);
+  expect(service.installBatchFromMarket).toHaveBeenCalledExactlyOnceWith([
+    { name: "@acme/hello", version: "1.1.0", integrity: "sha512-1.1.0" },
+    { name: "@acme/off", version: "1.1.0", integrity: "sha512-1.1.0" },
+  ]);
+  expect(tracking.trackTsPluginInstall.mock.calls).toEqual([["@acme/hello", "market"]]);
+  // 结束后连同市场一起重读，再放开操作
+  expect(service.market).toHaveBeenCalledTimes(2);
+  expect(store.store.getState()).toMatchObject({ operation: null, error: null });
+  expect(store.store.getState().updatingPackages.size).toBe(0);
+});
+
+it("全部更新没有要更新的不找宿主；宿主本身出错时记下原因、返回 null", async () => {
+  const store = model();
+  expect(await store.updateAllFromMarket()).toBeNull();
+  service.listPlugins.mockResolvedValue([plugin("@acme/hello", true)]);
+  service.market.mockResolvedValue({ categories: [], plugins: [listing({ status: "installed", installedVersion: "1.1.0" })] });
+  await store.refresh();
+  await store.loadMarket();
+  expect(await store.updateAllFromMarket()).toBeNull();
+  expect(service.installBatchFromMarket).not.toHaveBeenCalled();
+
+  service.market.mockResolvedValue({ categories: [], plugins: [listing({ status: "updateAvailable", installedVersion: "1.0.0" })] });
+  await store.loadMarket();
+  service.installBatchFromMarket.mockRejectedValue(new Error("disconnected"));
+  expect(await store.updateAllFromMarket()).toBeNull();
+  expect((store.store.getState().error as Error).message).toBe("disconnected");
+  expect(store.store.getState().operation).toBeNull();
+  expect(store.store.getState().updatingPackages.size).toBe(0);
 });
 
 it("市场读失败保留上一次的目录；后发起的读取作废先发起的", async () => {

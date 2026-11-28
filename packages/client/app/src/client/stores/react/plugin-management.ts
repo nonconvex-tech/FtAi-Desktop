@@ -1,5 +1,5 @@
 import { createStore } from 'zustand/vanilla'
-import type { ManagedPlugin, FeaturePlugin, MarketPlugin, PluginManagerService, PluginMarket, PluginRegistry } from '@/services/plugin-manager.service'
+import type { BatchInstallOutcome, ManagedPlugin, FeaturePlugin, MarketInstallTarget, MarketPlugin, PluginManagerService, PluginMarket, PluginRegistry } from '@/services/plugin-manager.service'
 import { PluginManagerError } from '@/services/plugin-manager.service'
 import { pluginPackageName } from '@/lib/plugin-spec'
 import type { TrackingService } from '@/services/tracking.service'
@@ -22,6 +22,23 @@ export function readmeVersion(listing: MarketPlugin | undefined, installed: stri
   return listing.versions.find(version => version.version === wanted && version.hasReadme)?.version ?? null
 }
 
+/** 市场上能装的那个版本：宿主挑出的要装的版本（精确版本加完整性哈希），兼容本版本才算；没有时为 undefined。 */
+function marketTarget(plugin: MarketPlugin): MarketInstallTarget | undefined {
+  const target = plugin.versions.find(version => version.version === plugin.targetVersion && version.compatible)
+  return target && { name: plugin.package, version: target.version, integrity: target.integrity }
+}
+
+/**
+ * 「全部更新」要更新的插件：装着的第三方插件（含停用的）里，市场上有更新、更新的版本能装在本版本上的那些，按已安装列表的顺序。
+ * 不看搜索词：按钮上的数字与实际更新的始终是同一批。
+ */
+export function updatablePlugins(plugins: readonly ManagedPlugin[], market: PluginMarket | null): MarketPlugin[] {
+  return plugins.flatMap(plugin => {
+    const listing = market?.plugins.find(item => item.package === plugin.name)
+    return listing?.status === 'updateAvailable' && marketTarget(listing) ? [listing] : []
+  })
+}
+
 /**
  * 管理列表在连上时、操作后与开关在别处变了时刷新；功能的实际出现/撤销由加载器与注册表驱动。
  * 插件市场的目录在打开「插件」Tab 时读，装卸之后重读一次：状态由宿主按本机装着的插件算，
@@ -35,6 +52,8 @@ export function createPluginManagement(service: PluginManagerService, tracking?:
      * 操作失败不能让列表页以为没读到列表。
      */
     loaded: false, listError: null as unknown, error: null as unknown, operation: null as string | null,
+    /** 「全部更新」（`operation` 为 `updateAll`）这一批的包名：这些行显示更新中，批量结束后清空。 */
+    updatingPackages: new Set<string>() as ReadonlySet<string>,
     /** 正在切换的功能插件（功能页按插件各自禁用开关，与插件页的单一操作互不占用）。 */
     togglingFeatures: new Set<string>() as ReadonlySet<string>,
     /** 插件市场：还没读过时为 null；读失败时保留上一次的目录，`marketError` 记原因。 */
@@ -69,9 +88,9 @@ export function createPluginManagement(service: PluginManagerService, tracking?:
       if (!disposed && token === marketRevision) store.setState({ marketLoading: false })
     }
   }
-  async function perform(key: string, action: () => Promise<void>) {
+  async function perform(key: string, action: () => Promise<void>, updating: ReadonlySet<string> = new Set()) {
     if (disposed || store.getState().operation) return false
-    store.setState({ operation: key, error: null })
+    store.setState({ operation: key, updatingPackages: updating, error: null })
     try {
       // 写入断连可能已在宿主生效，不能自动补发；结束后先读列表，用户再明确决定是否重试。
       await action()
@@ -83,7 +102,7 @@ export function createPluginManagement(service: PluginManagerService, tracking?:
       if (!disposed) {
         // 装卸改变了本机状态：市场读过的话一起重读（目录用宿主的缓存，不重取）
         await Promise.all([refresh(), store.getState().market ? loadMarket() : undefined])
-        if (!disposed) store.setState({ operation: null })
+        if (!disposed) store.setState({ operation: null, updatingPackages: new Set() })
       }
     }
   }
@@ -110,12 +129,27 @@ export function createPluginManagement(service: PluginManagerService, tracking?:
     },
     /** 从市场安装或更新到宿主挑出的能装版本（精确版本加完整性哈希）；没有能装的版本时不做。 */
     installFromMarket(plugin: MarketPlugin) {
-      const target = plugin.versions.find(version => version.version === plugin.targetVersion && version.compatible)
+      const target = marketTarget(plugin)
       if (!target) return Promise.resolve(false)
       return perform(`install:${plugin.package}`, async () => {
-        await service.installFromMarket(plugin.package, target.version, target.integrity)
+        await service.installFromMarket(target.name, target.version, target.integrity)
         tracking?.trackTsPluginInstall(plugin.package, 'market')
       })
+    },
+    /**
+     * 「全部更新」：把 {@link updatablePlugins} 一批交给宿主，与其他操作互斥。返回每项的成败（只给装上的记埋点）；没有要更新的、
+     * 有别的操作在进行或宿主本身出错（原因在 `error`）时为 null。
+     */
+    async updateAllFromMarket(): Promise<BatchInstallOutcome | null> {
+      const { plugins, market } = store.getState()
+      const targets = updatablePlugins(plugins, market).flatMap(plugin => marketTarget(plugin) ?? [])
+      if (!targets.length) return null
+      let outcome = null as BatchInstallOutcome | null
+      const done = await perform('updateAll', async () => {
+        outcome = await service.installBatchFromMarket(targets)
+        for (const name of outcome.succeeded) tracking?.trackTsPluginInstall(name, 'market')
+      }, new Set(targets.map(target => target.name)))
+      return done ? outcome : null
     },
     setEnabled: (name: string, enabled: boolean) => perform(`toggle:${name}`, async () => {
       await service.setPluginEnabled(name, enabled)

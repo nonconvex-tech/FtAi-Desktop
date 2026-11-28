@@ -3,7 +3,7 @@
  * 一个列表拆成「功能与插件」页的两组：第三方插件一组，带显示信息的一方插件一组。只做 IO 与结果翻译。
  */
 import { PluginManagerError, type FeaturePlugin, type ManagedPlugin, type PluginManagerErrorCode, type PluginManagerService } from "@/services/plugin-manager.service";
-import type { PluginMarket, PluginRegistry, PublishedPlugin } from "@/types/host/plugin-market";
+import type { BatchInstallResult, PluginMarket, PluginRegistry, PublishedPlugin } from "@/types/host/plugin-market";
 import type { PluginStorage } from "@/types/host/plugin-storage";
 import { RustHostError, rustRequest, rustWatch } from "./rust-client";
 
@@ -127,6 +127,18 @@ export const pluginManagerServiceRust: PluginManagerService = {
 
   async installFromMarket(name, version, integrity) {
     await request("tsPlugins.install", { spec: `${name}@${version}`, integrity });
+  },
+
+  async installBatchFromMarket(items) {
+    const result = await request<BatchInstallResult>("tsPlugins.installBatch", { items });
+    // 每项的失败与单个安装同一套错误码与参数，按同一张表翻译
+    return {
+      succeeded: result.succeeded,
+      failed: result.failed.map(({ name, code, message, packages, rows }) => ({
+        name,
+        error: pluginManagerError(new RustHostError(code, message, { packages, rows })),
+      })),
+    };
   },
 
   market(refresh = false) {

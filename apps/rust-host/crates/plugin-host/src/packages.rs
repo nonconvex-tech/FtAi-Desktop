@@ -2,7 +2,7 @@
 //!
 //! - 宿主启动时按插件目录再核对一遍，核对通过的与随应用分发的插件一起交给插件进程，没通过的记为加载失败；
 //! - 插件页经宿主协议的 `tsPlugins.*` 列出、安装（含升级）、卸载、停用与启用插件。装卸之后按插件目录重新得出插件清单，
-//!   换一个插件进程；停用与启用在同一个进程里生效。
+//!   换一个插件进程；停用与启用在同一个进程里生效。插件市场的「全部更新」（`tsPlugins.installBatch`）整批装完只换一次插件进程。
 //! - 停用状态记在插件目录的 `disabled.json`（插件名的列表），随应用分发的插件也记在这里，重启后保持。还没有这个文件时
 //!   （第一次运行 0.13），随应用分发的插件沿用 0.12 在「功能」页的开关：0.12 由插件管理写在 profile 补丁里它那一行上。
 //!   宿主在组合核心插件之前就读（[`disabled_rows`]），停用的行绑的核心插件一开始就不启用。
@@ -13,16 +13,17 @@
 //!   换插件进程，最后删掉它的缓存目录；`removeData` 为真时连数据目录一起（[`crate::storage`]）。插件同时装在某个 profile 里时
 //!   两个目录都不动：目录按包名共用。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use ftai_atomic_write::{WriteOptions, write_file_atomic};
 use ftai_framework::Context;
-use ftai_plugin_packages::{InstallError, Installer, Pnpm, Rechecked};
+use ftai_plugin_packages::{InstallError, Installer, Pnpm, Rechecked, VerifiedInstallItem};
 use ftai_remote::{Remote, RemoteError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::credentials::CredentialAccess;
 use crate::profiles::Profiles;
@@ -755,6 +756,57 @@ struct Install {
     integrity: Option<String>,
 }
 
+/// `tsPlugins.installBatch` 的参数：插件市场给的精确版本与完整性哈希（每项同 `tsPlugins.install` 带 `integrity` 时）。
+#[derive(Deserialize)]
+struct InstallBatch {
+    items: Vec<VerifiedInstallItem>,
+}
+
+/// 批量安装里没装上的一项：错误码与说明同 `tsPlugins.install` 的失败，`details` 里的两项摊开。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchInstallFailure {
+    pub name: String,
+    pub code: String,
+    /// 给日志看的说明，不翻译。
+    pub message: String,
+    /// 被拒的包，或造成失败的已装插件（同 `details.packages`）。
+    pub packages: Vec<String>,
+    /// `plugin_client_unavailable` 时组合不提供的行（同 `details.rows`）。
+    pub rows: Vec<String>,
+}
+
+impl BatchInstallFailure {
+    fn new(name: String, error: RemoteError) -> BatchInstallFailure {
+        let list = |key: &str| -> Vec<String> {
+            error
+                .details
+                .as_ref()
+                .and_then(|details| details.get(key))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| item.as_str().map(str::to_owned))
+                .collect()
+        };
+        let (packages, rows) = (list("packages"), list("rows"));
+        BatchInstallFailure {
+            name,
+            code: error.code,
+            message: error.message,
+            packages,
+            rows,
+        }
+    }
+}
+
+/// `tsPlugins.installBatch` 的结果：装上的与没装上的，各按请求的顺序。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+pub struct BatchInstallResult {
+    pub succeeded: Vec<String>,
+    pub failed: Vec<BatchInstallFailure>,
+}
+
 #[derive(Deserialize)]
 struct SetRegistry {
     registry: crate::registry::PluginRegistry,
@@ -911,6 +963,60 @@ pub(crate) fn register_host_methods(
             Ok::<_, RemoteError>(list(&service, &packages))
         }
     })?;
+
+    // 插件市场的「全部更新」：同一个包只装一次（先出现的为准），与一方插件同名的照单个安装拒绝、不连累其余的。整批装完，
+    // 有装上的才换一次插件进程；整批期间界面一半留在启动图里（同单个升级），一个也没装上时插件进程不动
+    let (current, owned) = (service.clone(), packages.clone());
+    remote.call(
+        ctx,
+        "tsPlugins.installBatch",
+        move |params: InstallBatch| {
+            let (service, packages) = (current.clone(), owned.clone());
+            async move {
+                let mut seen = HashSet::new();
+                let mut items = params.items;
+                items.retain(|item| seen.insert(item.name.clone()));
+                if items.is_empty() {
+                    return Ok::<_, RemoteError>(BatchInstallResult::default());
+                }
+                let _busy = packages.busy.lock().await;
+                let _held = service.hold_client();
+                let (reserved, targets): (Vec<_>, Vec<_>) = items
+                    .iter()
+                    .cloned()
+                    .partition(|item| packages.is_bundled_name(&item.name));
+                let mut failures: HashMap<String, RemoteError> = reserved
+                    .into_iter()
+                    .map(|item| {
+                        let error = reserved_name_error(&item.name);
+                        (item.name, error)
+                    })
+                    .collect();
+                let outcome = packages.installer.install_verified_batch(&targets).await;
+                if !outcome.succeeded.is_empty() {
+                    packages.reload(&service).await?;
+                }
+                let succeeded: HashSet<String> = outcome.succeeded.into_iter().collect();
+                failures.extend(
+                    outcome
+                        .failed
+                        .into_iter()
+                        .map(|(name, error)| (name, install_error(error))),
+                );
+                let mut result = BatchInstallResult::default();
+                for item in items {
+                    if succeeded.contains(&item.name) {
+                        result.succeeded.push(item.name);
+                    } else if let Some(error) = failures.remove(&item.name) {
+                        result
+                            .failed
+                            .push(BatchInstallFailure::new(item.name, error));
+                    }
+                }
+                Ok(result)
+            }
+        },
+    )?;
 
     let owned = managed.clone();
     remote.call(ctx, "tsPlugins.uninstall", move |params: Uninstall| {
