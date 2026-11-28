@@ -179,7 +179,7 @@ export function createAppRenderer(platform: FeaturePlatform) {
       lifetime.add(() => window.removeEventListener('beforeunload', flushDraft))
       const features = createFeatureHost(platform.registry, application)
       lifetime.add(() => features.dispose())
-      const shell = createShell(application, features, () => windowChromeService.close(), { window: windowChromeService, git: gitService, layoutPreferences: layoutPreferencesService, panelPreferences: panelPreferencesService, sidebar: { project: projectService, files: workspaceFilesService, homeDirectory: () => appService.getHomeDirectory(), chooseDirectory: title => dialogService.chooseDirectory(title), reveal: revealInFolder, schedules: scheduleService, git: gitService }, featureTips: { tips: FEATURE_TIPS, persistence: persistenceService, version: __APP_VERSION__ }, tracking: trackingService })
+      const shell = createShell(application, features, () => windowChromeService.close(), { window: windowChromeService, git: gitService, layoutPreferences: layoutPreferencesService, panelPreferences: panelPreferencesService, sidebar: { project: projectService, files: workspaceFilesService, homeDirectory: () => appService.getHomeDirectory(), chooseDirectory: title => dialogService.chooseDirectory(title), reveal: revealInFolder, schedules: scheduleService, git: gitService }, tips: { features: FEATURE_TIPS, persistence: persistenceService, version: __APP_VERSION__ }, tracking: trackingService })
       lifetime.add(() => shell.dispose())
       return {
         content: <ApplicationProvider application={application}>

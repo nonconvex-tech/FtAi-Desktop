@@ -1,13 +1,16 @@
 // @vitest-environment jsdom
 import { act, createElement as h } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createFeatureTips, pendingFeatureTips, type FeatureTipsPort } from '@/stores/react/feature-tips'
+import { createFeatureTips, pendingFeatureTips, type FeatureTip, type FeatureTipsPort } from '@/stores/react/feature-tips'
+import { createShellTips, type ShellTipSource } from '@/stores/react/shell-tips'
 import { openDialogs } from '@/lib/open-dialogs'
 import { FeatureTipLayer } from '@/components/react/feature-tips/FeatureTipLayer'
+import { FEATURE_TIPS } from '@/components/react/feature-tips/tips'
 import { Dialog, DialogContent, DialogTitle } from '@/components/react/ui/Dialog'
 import { renderFixture, settleRender } from './helpers/react-render'
 
-const tips = [{ id: 'a', since: '0.14.10' }, { id: 'b', since: '0.14.10' }, { id: 'c', since: '0.14.9' }]
+const entry = (id: string, since: string): FeatureTip => ({ id, since, anchor: `rail:${id}`, title: 'featureTips.pluginMarket.title', description: 'featureTips.pluginMarket.description', action: { label: 'featureTips.pluginMarket.action', run: () => {} } })
+const tips = [entry('a', '0.14.10'), entry('b', '0.14.10'), entry('c', '0.14.9')]
 
 describe('pendingFeatureTips', () => {
   it('只给升级上来的用户：开始使用的版本早于引导的版本、引导的版本不晚于当前版本，且没看过', () => {
@@ -36,14 +39,14 @@ function harness(options: { firstVersion?: unknown; seen?: unknown } = {}) {
       async set<T>(key: string, value: T) { saved.set(key, value) },
     },
     version: '0.14.10',
-    idle: () => idle,
-    subscribeIdle(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
+    run: vi.fn(),
     warn: vi.fn(),
   }
-  const runtime = createFeatureTips(tips, port, { startDelay: 3_000, gap: 5_000, perLaunch: 2 })
+  const feature = createFeatureTips(tips, port, 2)
+  const scheduler = createShellTips([feature.source], { idle: () => idle, subscribeIdle(listener) { listeners.add(listener); return () => { listeners.delete(listener) } } }, { startDelay: 3_000, gap: 5_000 })
   return {
-    runtime, saved, port,
-    current: () => runtime.store.getState().current,
+    runtime: { start: feature.start, dismiss: (id: string) => scheduler.dismiss(`feature:${id}`) }, saved, port,
+    current: () => scheduler.store.getState().current?.key.replace('feature:', '') ?? null,
     setIdle(next: boolean) { idle = next; for (const listener of listeners) listener() },
   }
 }
@@ -127,13 +130,14 @@ describe('FeatureTipLayer', () => {
     // jsdom 不做布局，补一个布局盒让锚点算作在屏幕上
     anchor.getClientRects = () => [{}] as unknown as DOMRectList
     document.body.append(anchor)
-    const runtime = createFeatureTips([{ id: 'plugin-market', since: '0.14.10' }], {
+    const feature = createFeatureTips(FEATURE_TIPS, {
       persistence: { get: async <T,>(key: string, fallback: T) => (key === 'app:first-version' ? '0' : fallback) as T, set: async () => {} },
-      version: '0.14.10', idle: () => true, subscribeIdle: () => () => {}, warn: vi.fn(),
-    }, { startDelay: 0, gap: 0, perLaunch: 2 })
+      version: '0.14.10', run: tip => tip.action.run(f.shell), warn: vi.fn(),
+    })
+    const runtime = createShellTips([feature.source], { idle: () => true, subscribeIdle: () => () => {} }, { startDelay: 0, gap: 0 })
     const open = vi.spyOn(f.shell, 'openCapabilities').mockImplementation(() => {})
-    await runtime.start()
-    await f.render(h(FeatureTipLayer, { tips: runtime, shell: f.shell }))
+    await feature.start()
+    await f.render(h(FeatureTipLayer, { tips: runtime }))
     await settleRender()
 
     const card = document.querySelector('.feature-tip-card')!
@@ -155,6 +159,49 @@ describe('FeatureTipLayer', () => {
     await f.render(h(Dialog, { open: false }, h(DialogContent, { 'aria-describedby': undefined }, h(DialogTitle, null, 'dialog'))))
     await settleRender()
     expect(openDialogs.count()).toBe(0)
+
+    anchor.remove()
+    runtime.dispose()
+    await f.dispose()
+  })
+})
+
+describe('FeatureTipLayer 无标题卡片', () => {
+  it('只画正文与两个按钮，用 label 作无障碍名称；锚点的菜单展开时让开，收起后再出；Esc 与按钮分开回调', async () => {
+    const f = await renderFixture()
+    const anchor = document.createElement('button')
+    anchor.setAttribute('data-feature-tip', 'composer:model')
+    anchor.getClientRects = () => [{}] as unknown as DOMRectList
+    document.body.append(anchor)
+    const handlers = { dismiss: vi.fn(), act: vi.fn(), escape: vi.fn() }
+    const source: ShellTipSource = {
+      peek: () => ({
+        tip: { key: 'deprecated-model:a', anchor: 'composer:model', side: 'top', label: 'featureTips.deprecatedModel.label', description: 'featureTips.deprecatedModel.description', params: { model: 'DeepSeek V4' }, dismissLabel: 'featureTips.deprecatedModel.dismiss', actionLabel: 'featureTips.deprecatedModel.action' },
+        ...handlers,
+      }),
+      subscribe: () => () => {},
+    }
+    const runtime = createShellTips([source], { idle: () => true, subscribeIdle: () => () => {} }, { startDelay: 0, gap: 0 })
+    await f.render(h(FeatureTipLayer, { tips: runtime }))
+    await settleRender()
+
+    const card = () => document.querySelector<HTMLElement>('.feature-tip-card')
+    expect(card()!.querySelector('h2')).toBeNull()
+    expect(card()!.getAttribute('aria-label')).toBe('不推荐模型切换提示')
+    expect(card()!.textContent).toContain('当前模型已不推荐使用，建议切换到 DeepSeek V4，如无需切换可忽略。')
+    expect([...card()!.querySelectorAll('button')].map(button => button.textContent)).toEqual(['不再提示', '立即切换'])
+
+    // 模型菜单展开：锚点 aria-expanded=true，卡片收起（不算关掉）；收起菜单后原样再出
+    await act(async () => { anchor.setAttribute('aria-expanded', 'true') })
+    await settleRender()
+    expect(card()).toBeNull()
+    await act(async () => { anchor.setAttribute('aria-expanded', 'false') })
+    await settleRender()
+    expect(card()).not.toBeNull()
+
+    await act(async () => { card()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    expect(handlers.escape).toHaveBeenCalledTimes(1)
+    expect(handlers.dismiss).not.toHaveBeenCalled()
 
     anchor.remove()
     runtime.dispose()

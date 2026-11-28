@@ -47,6 +47,7 @@ fn catalog() -> ModelCatalog {
     };
     ModelCatalog {
         default_orchestrator: None,
+        route_default_selection: None,
         providers: vec![
             provider("ftai", &["deepseek-v4-flash", "deepseek-v4"]),
             provider("ftai", &["glm-5"]),

@@ -753,6 +753,8 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             size="sm"
             className={control + ' min-w-0 max-w-[20rem]'}
             aria-label={t('chat.composer.chooseModel')}
+            // 主对话的模型按钮是不推荐模型提示的锚点（stores/react/deprecated-model-tip.ts）；侧边对话不提示。
+            data-feature-tip={session.ephemeralKind === 'sideChat' ? undefined : 'composer:model'}
           >
             {modelName ? (
               <>

@@ -41,6 +41,12 @@ const enUS = {
       description: "A wide range of plugins, all in one place. Come give FtAi some new skills.",
       action: "Take a look",
     },
+    deprecatedModel: {
+      label: "Model recommendation notice",
+      description: "This model is no longer recommended. Consider switching to {model}, or ignore this if you'd like to keep using it.",
+      dismiss: "Don't remind me",
+      action: "Switch now",
+    },
   },
   common: {
     appName: "FtAi",

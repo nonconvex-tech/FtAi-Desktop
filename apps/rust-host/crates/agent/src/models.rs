@@ -22,6 +22,11 @@ pub struct ModelCatalog {
     /// 新会话的默认模型：存着的原样给出（同 0.12）；没有存过时用路由给的默认模型（FTAI 的两条路由由服务端配置下发），
     /// 都没有时为 None。它不在目录里或为 None 时，由界面与插件临时回落到第一个可用的模型。
     pub default_selection: Option<ModelSelection>,
+    /// 路由给的默认模型（FTAI 的两条路由由服务端配置下发），不看本机存着的上一次的选择；没有路由给时不下发。
+    /// 界面据此把用户从不推荐的模型引到账号配置的默认模型上，不能用 `default_selection`：那是用户自己上次用的。
+    #[ts(optional)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub route_default_selection: Option<ModelSelection>,
     /// 新会话默认用 Orchestrator 时，是目录里的哪一项（它的模型 id）：上一次选的是那一项、它现在还在目录里。这时
     /// `default_selection` 是它的规划模型，不认识这个模式的读者（插件、远程控制）照普通模型用。
     #[ts(optional)]
@@ -119,17 +124,18 @@ impl Engine {
                 .and_then(|saved| saved[key].as_str())
                 .map(str::to_owned)
         };
+        let route_default_selection = self.routes.default_model().map(|default| ModelSelection {
+            provider_name: default.provider,
+            model: default.model,
+            reasoning_effort: None,
+        });
         let default_selection = match text("provider").zip(text("model")) {
             Some((provider_name, model)) => Some(ModelSelection {
                 provider_name,
                 model,
                 reasoning_effort: text("reasoningEffort"),
             }),
-            None => self.routes.default_model().map(|default| ModelSelection {
-                provider_name: default.provider,
-                model: default.model,
-                reasoning_effort: None,
-            }),
+            None => route_default_selection.clone(),
         };
         let default_orchestrator = saved
             .as_ref()
@@ -143,6 +149,7 @@ impl Engine {
         ModelCatalog {
             providers,
             default_selection,
+            route_default_selection,
             default_orchestrator,
         }
     }

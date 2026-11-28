@@ -14,7 +14,9 @@ import { createShellLayout } from './shell-layout'
 import type { LayoutPreferencesService } from '@/services/layout-preferences.service'
 import { createWindowChrome, type WindowChromePort } from './window-chrome'
 import { createPanels } from './panels'
-import { createFeatureTips, type FeatureTipEntry } from './feature-tips'
+import { createFeatureTips, type FeatureTip } from './feature-tips'
+import { createDeprecatedModelTip } from './deprecated-model-tip'
+import { createShellTips } from './shell-tips'
 import { openDialogs } from '@/lib/open-dialogs'
 import { APP_PAGE_GUTTER, resolveWindowResizeLayout, type WindowResizeMemory } from '@/lib/app-layout'
 import type { PersistenceService } from '@/types/persistence'
@@ -22,8 +24,8 @@ import type { PanelPreferencesService } from '@/services/panel-preferences.servi
 
 export interface ShellServices {
   window?: WindowChromePort; git?: ChatSummaryGit; layoutPreferences?: LayoutPreferencesService; panelPreferences?: PanelPreferencesService; sidebar?: SidebarServices
-  /** 新功能引导的清单（界面层给出）、偏好与当前版本；不给时不出引导。 */
-  featureTips?: { tips: readonly FeatureTipEntry[]; persistence: Pick<PersistenceService, 'get' | 'set'>; version: string }
+  /** 蓝卡提示要用的：新功能引导的清单（界面层给出）、偏好与当前版本；不给时新功能引导与不推荐模型提示都不出。 */
+  tips?: { features: readonly FeatureTip[]; persistence: Pick<PersistenceService, 'get' | 'set'>; version: string }
   /** 进入功能区的埋点；不给时不上报。 */
   tracking?: Pick<TrackingService, 'trackFeatureEnter' | 'trackFeatureViewEnter'>
 }
@@ -46,19 +48,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
   // 图标栏上固定的功能页：用户从「更多」里固定，偏好只记本机。
   const railPins = createRailPins(services.layoutPreferences)
   lifetime.add(() => railPins.dispose())
-  // 引导只在用户能看见、也没在处理别的事时出：已进入主界面（不在登录、引导页）、窗口在前台、没有开着的对话框。
-  const featureTips = services.featureTips ? createFeatureTips(services.featureTips.tips, {
-    persistence: services.featureTips.persistence,
-    version: services.featureTips.version,
-    idle: () => application.store.getState().phase === 'ready' && (!application.accountFlow || application.accountFlow.store.getState().view === 'app') && windowChrome.store.getState().focused && openDialogs.count() === 0,
-    subscribeIdle(listener) {
-      const unsubscribes = [application.store.subscribe(listener), windowChrome.store.subscribe(listener), openDialogs.subscribe(listener), ...(application.accountFlow ? [application.accountFlow.store.subscribe(listener)] : [])]
-      return () => { for (const unsubscribe of unsubscribes) unsubscribe() }
-    },
-    warn: (message, error) => logger.warn(`[react:shell] ${message}`, error),
-  }) : undefined
-  lifetime.add(() => featureTips?.dispose())
-  void featureTips?.start()
+  const tips = services.tips ? createTips(services.tips) : undefined
   lifetime.add(() => panels.dispose())
   // 窗口越过阈值时收放左右栏（照 Codex）：只看越线的那一次测量；不越线时不动，宽度不够就压窄对话区。
   // 工作区宽度按窗口去掉页面留白算，与左栏开合无关（Codex 是页面主体加上左栏当前的宽度）。
@@ -274,9 +264,41 @@ export function createShell(application: ReactApplication, features: FeatureHost
     lifetime.add(application.chatNavigation.store.subscribe((next, before) => { if (next.revealRevision !== before.revealRevision) openHome() }))
     lifetime.add(application.store.subscribe(state => { if (state.phase === 'failed' || state.phase === 'disposed') dispose() }))
   }
+  /**
+   * 蓝卡提示：新功能引导优先，其次不推荐模型提示，共用一个槽位（stores/react/shell-tips.ts）。只在用户能看见、也没在处理别的事时出：
+   * 已进入主界面（不在登录、引导页）、窗口在前台、没有开着的对话框。
+   */
+  function createTips(options: NonNullable<ShellServices['tips']>) {
+    const { persistence } = options, t = application.foundation.messages.t
+    const warn = (message: string, error: unknown) => logger.warn(`[react:shell] ${message}`, error)
+    const subscribeAll = (subscribes: ((listener: () => void) => () => void)[]) => (listener: () => void) => {
+      const unsubscribes = subscribes.map(subscribe => subscribe(listener))
+      return () => { for (const unsubscribe of unsubscribes) unsubscribe() }
+    }
+    const featureTips = createFeatureTips(options.features, { persistence, version: options.version, run: tip => tip.action.run(shell), warn })
+    const deprecatedModel = createDeprecatedModelTip({
+      workspace: application.workspace, persistence, warn,
+      // 主对话在对话页的主列上露着：设置、能力中心、已安排与功能视图都盖住它，右栏铺满时也看不到它。
+      visible: () => store.getState().coreView === 'chat' && !store.getState().settingsOpen && !features.store.getState().view && application.isSessionVisible(application.workspace.store.getState().currentSessionId ?? ''),
+      subscribeVisible: subscribeAll([store.subscribe, features.store.subscribe, panels.store.subscribe]),
+      // 与输入框里选模型失败的说法一致：远程设备没连上时说设备无响应。
+      failed(session) {
+        const device = session.device, offline = device !== undefined && application.remoteDevices?.store.getState().devices.find(item => item.serverId === device)?.status.kind !== 'ready'
+        application.foundation.notices.showNotice('error', offline ? t('chat.composer.deviceNotResponding', { device: application.remoteDevices?.nameOf(device) || t('sidebar.remoteDevices.unnamed') }) : t('chat.composer.modelChangeFailed'))
+      },
+    })
+    const scheduler = createShellTips([featureTips.source, deprecatedModel.source], {
+      idle: () => application.store.getState().phase === 'ready' && (!application.accountFlow || application.accountFlow.store.getState().view === 'app') && windowChrome.store.getState().focused && openDialogs.count() === 0,
+      subscribeIdle: subscribeAll([application.store.subscribe, windowChrome.store.subscribe, openDialogs.subscribe, ...(application.accountFlow ? [application.accountFlow.store.subscribe] : [])]),
+    })
+    lifetime.add(() => { scheduler.dispose(); featureTips.dispose(); deprecatedModel.dispose() })
+    void featureTips.start()
+    void deprecatedModel.start()
+    return scheduler
+  }
   showScheduledNotice()
-  return {
-    store, features, layout, windowChrome, sidebar, history, panels, chatSummary, railPins, featureTips, openSettings, closeSettings, closeTab,
+  const shell = {
+    store, features, layout, windowChrome, sidebar, history, panels, chatSummary, railPins, tips, openSettings, closeSettings, closeTab,
     openHome, openCapabilities, openAutomations,
     setSettingsDetail(detail: string | null) { if (active() && store.getState().settingsOpen) store.setState({ settingsDetail: detail }) },
     openView(id: string) { if (active() && features.openView(id)) { store.setState({ coreView: 'chat' }); closeSettings() } },
@@ -295,5 +317,6 @@ export function createShell(application: ReactApplication, features: FeatureHost
     },
     dispose,
   }
+  return shell
 }
 export type ReactShell = ReturnType<typeof createShell>

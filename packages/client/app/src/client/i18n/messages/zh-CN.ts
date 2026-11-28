@@ -39,6 +39,12 @@ const zhCN = {
       description: "丰富多彩的插件都在这里，快来给 FtAi 增加一点新本领吧",
       action: "去看看",
     },
+    deprecatedModel: {
+      label: "不推荐模型切换提示",
+      description: "当前模型已不推荐使用，建议切换到 {model}，如无需切换可忽略。",
+      dismiss: "不再提示",
+      action: "立即切换",
+    },
   },
   common: {
     appName: "FtAi",

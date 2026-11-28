@@ -242,7 +242,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
     <FeatureSlot host={features} kind="overlay" />
     {application.personalSettings && <AccountDialogs/>}<CapabilityDeepLinks/><OrphanWorktrees/><SidebarDialogs app={application} shell={shell} /><SearchDialog app={application} shell={shell} /><GrantRequestPrompt/>
     <NoticeToast application={application} page={!authMain} />
-    {shell.featureTips && <FeatureTipLayer tips={shell.featureTips} shell={shell} />}
+    {shell.tips && <FeatureTipLayer tips={shell.tips} />}
     {windowControls}
   </div></WorkspaceViewHost></ShellProvider>
 }

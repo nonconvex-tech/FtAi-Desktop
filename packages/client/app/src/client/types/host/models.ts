@@ -15,6 +15,11 @@ providers: Array<CatalogProvider>,
  */
 defaultSelection: ModelSelection | null, 
 /**
+ * 路由给的默认模型（FTAI 的两条路由由服务端配置下发），不看本机存着的上一次的选择；没有路由给时不下发。
+ * 界面据此把用户从不推荐的模型引到账号配置的默认模型上，不能用 `default_selection`：那是用户自己上次用的。
+ */
+routeDefaultSelection?: ModelSelection, 
+/**
  * 新会话默认用 Orchestrator 时，是目录里的哪一项（它的模型 id）：上一次选的是那一项、它现在还在目录里。这时
  * `default_selection` 是它的规划模型，不认识这个模式的读者（插件、远程控制）照普通模型用。
  */

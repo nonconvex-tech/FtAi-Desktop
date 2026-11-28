@@ -1228,6 +1228,7 @@ async fn plugins_set_up_sessions_and_deliver_without_an_initiator() {
     // 没有存过默认模型时用路由给的默认模型；没有路由给时为 None
     let catalog = engine.model_catalog();
     assert_eq!(catalog.default_selection, None);
+    assert_eq!(catalog.route_default_selection, None);
     app.context()
         .get(LLM)
         .unwrap()
@@ -1278,7 +1279,7 @@ async fn plugins_set_up_sessions_and_deliver_without_an_initiator() {
     );
     assert_eq!(set_up.permission_mode, Some("full"));
     assert!(set_up.blank);
-    // 存过之后以存着的为准
+    // 存过之后以存着的为准；路由给的默认模型另外照给，不被存着的覆盖
     wait_until("the saved default model", || {
         engine
             .model_catalog()
@@ -1286,6 +1287,13 @@ async fn plugins_set_up_sessions_and_deliver_without_an_initiator() {
             .is_some_and(|default| default.model == OTHER_MODEL)
     })
     .await;
+    assert_eq!(
+        engine
+            .model_catalog()
+            .route_default_selection
+            .map(|default| (default.provider_name, default.model)),
+        Some(("proposed".to_owned(), "proposed-model".to_owned()))
+    );
 
     // 投递：跑一轮，消息带着投递方的来源，排序时间仍是用户上次提问的
     text_turn(&engine, &id, MODEL).await;

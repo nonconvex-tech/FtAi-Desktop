@@ -727,6 +727,7 @@ fn catalog() -> ModelCatalog {
     };
     ModelCatalog {
         default_orchestrator: None,
+        route_default_selection: None,
         providers: vec![
             CatalogProvider {
                 name: "managed-alt".into(),
@@ -905,6 +906,7 @@ fn a_default_this_desktop_does_not_have_falls_back_to_the_first_listed_model() {
     let only_alt = ModelCatalog {
         default_orchestrator: None,
         default_selection: Some(selection("ftai", "deepseek/deepseek-v4-flash")),
+        route_default_selection: None,
         providers: vec![catalog().providers[0].clone()],
     };
     let first = selection("managed-alt", "managed-alt/deepseek/deepseek-v4.1-flash");
