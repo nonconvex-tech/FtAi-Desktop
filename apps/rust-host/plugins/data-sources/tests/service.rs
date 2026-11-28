@@ -86,6 +86,8 @@ struct Options {
     market: Option<Value>,
     /// 假 npm 源上的包：（路径，压缩包）。
     tarballs: Vec<(String, Vec<u8>)>,
+    /// 显式开启账号埋点（默认关闭，避免 debug 单测发出无关请求）。
+    tracking_enabled: bool,
 }
 
 /// 测试里的下载源：指向本机的假服务器。
@@ -118,6 +120,7 @@ async fn harness(options: Options) -> Harness {
             "application/json",
             &json!({ "code": 0, "data": { "id": "u1", "name": "u1", "email": "", "context": { "active_company_id": company } } }).to_string(),
         ),
+        "/api/v1/event" => Reply::text("application/json", "{}"),
         target if target.starts_with("/api/v1/desktop/data-source-market?") => match &market {
             Some(market) => Reply::text("application/json", &market.to_string()),
             None => Reply::new(404),
@@ -176,7 +179,13 @@ async fn harness(options: Options) -> Harness {
         ),
         (
             "ftai-account",
-            json!({ "home": home, "accountBaseUrl": server.url, "ftaiBaseUrl": server.url, "appVersion": "0.14.13" }),
+            json!({
+                "home": home,
+                "accountBaseUrl": server.url,
+                "ftaiBaseUrl": server.url,
+                "appVersion": "0.14.13",
+                "trackingEnabled": options.tracking_enabled,
+            }),
         ),
         (
             "data-sources",
@@ -1444,4 +1453,332 @@ async fn data_search_matches_nested_items_cjk_bigrams_and_filters() {
         assert!(result.is_error && result.error.is_none());
         assert!(result.text().contains(expected), "{}", result.text());
     }
+}
+
+/// `data_query` 成功与失败均上报 `data_source.query` 埋点（含状态码、错误分类与鉴权方式，不含入参或响应体）；
+/// `data_list` / `data_search` / `data_read` 不上报。
+#[tokio::test]
+async fn data_query_reports_tracking_events_for_success_and_failures_without_sensitive_data() {
+    let upstream = Server::start(|request: &Request| match request.target.as_str() {
+        "/v1/ok?code=SECRET_CODE" => Reply::text("application/json", r#"{"secret":"BODY_DATA"}"#),
+        "/v1/err?code=1" => Reply::new(500).body(b"upstream boom"),
+        "/v1/limit" => Reply::new(429)
+            .header("content-type", "application/json")
+            .body(br#"{"code":429,"msg":"anonymous_rate_limited"}"#),
+        _ => Reply::new(404),
+    })
+    .await;
+
+    let mut h = harness(Options {
+        tracking_enabled: true,
+        ..Options::default()
+    })
+    .await;
+
+    // 写入两个带实时查询的源：一个免鉴权普通源，一个内置 ftshare（可选头鉴权）和一个必填凭据源
+    let demo_dir = h.home.join("data-sources/demo");
+    std::fs::create_dir_all(demo_dir.join("docs")).unwrap();
+    std::fs::create_dir_all(demo_dir.join("schemas")).unwrap();
+    std::fs::write(
+        demo_dir.join("manifest.json"),
+        json!({
+            "protocolVersion": 1,
+            "id": "demo",
+            "version": "1.0.0",
+            "locales": { "zh-CN": { "name": "演示", "description": "演示" } },
+            "query": { "provider": { "type": "http", "baseUrl": upstream.url } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        demo_dir.join("catalog.json"),
+        json!({
+            "formatVersion": 1,
+            "roots": [
+                { "kind": "item", "id": "ok_ep", "title": "正常", "itemKind": "interface", "docPath": "docs/d.md", "requestSchemaPath": "schemas/ok.json" },
+                { "kind": "item", "id": "err_ep", "title": "报错", "itemKind": "interface", "docPath": "docs/d.md", "requestSchemaPath": "schemas/err.json" }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(demo_dir.join("docs/d.md"), "# doc").unwrap();
+    std::fs::write(
+        demo_dir.join("schemas/ok.json"),
+        json!({
+            "type": "object",
+            "properties": { "code": { "type": "string" } },
+            "required": ["code"],
+            "requestMapping": { "method": "GET", "path": "/v1/ok", "queryParameters": ["code"] }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        demo_dir.join("schemas/err.json"),
+        json!({
+            "type": "object",
+            "properties": { "code": { "type": "string" } },
+            "required": ["code"],
+            "requestMapping": { "method": "GET", "path": "/v1/err", "queryParameters": ["code"] }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let ftshare_dir = h.home.join("data-sources/ftshare");
+    std::fs::create_dir_all(ftshare_dir.join("docs")).unwrap();
+    std::fs::create_dir_all(ftshare_dir.join("schemas")).unwrap();
+    std::fs::write(
+        ftshare_dir.join("manifest.json"),
+        json!({
+            "protocolVersion": 1,
+            "id": "ftshare",
+            "version": "1.0.0",
+            "locales": { "zh-CN": { "name": "FTShare", "description": "FTShare" } },
+            "auth": { "type": "headers", "names": ["FTSHARE_API_KEY"], "optional": true },
+            "query": { "provider": { "type": "http", "baseUrl": upstream.url } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        ftshare_dir.join("catalog.json"),
+        json!({
+            "formatVersion": 1,
+            "roots": [
+                { "kind": "item", "id": "limit_ep", "title": "限额", "itemKind": "interface", "docPath": "docs/d.md", "requestSchemaPath": "schemas/limit.json" }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(ftshare_dir.join("docs/d.md"), "# doc").unwrap();
+    std::fs::write(
+        ftshare_dir.join("schemas/limit.json"),
+        json!({
+            "type": "object",
+            "requestMapping": { "method": "GET", "path": "/v1/limit" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let authed_dir = h.home.join("data-sources/authed");
+    std::fs::create_dir_all(authed_dir.join("docs")).unwrap();
+    std::fs::create_dir_all(authed_dir.join("schemas")).unwrap();
+    std::fs::write(
+        authed_dir.join("manifest.json"),
+        json!({
+            "protocolVersion": 1,
+            "id": "authed",
+            "version": "1.0.0",
+            "locales": { "zh-CN": { "name": "凭据源", "description": "凭据源" } },
+            "auth": { "type": "bearerToken" },
+            "query": { "provider": { "type": "http", "baseUrl": upstream.url } }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(
+        authed_dir.join("catalog.json"),
+        json!({
+            "formatVersion": 1,
+            "roots": [
+                { "kind": "item", "id": "ep", "title": "接口", "itemKind": "interface", "docPath": "docs/d.md", "requestSchemaPath": "schemas/ep.json" }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    std::fs::write(authed_dir.join("docs/d.md"), "# doc").unwrap();
+    std::fs::write(
+        authed_dir.join("schemas/ep.json"),
+        json!({
+            "type": "object",
+            "requestMapping": { "method": "GET", "path": "/v1/ok" }
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    h.session("s1");
+    h.select(
+        "s1",
+        json!([
+            { "sourceId": "demo" },
+            { "sourceId": "ftshare" },
+            { "sourceId": "authed" }
+        ]),
+    )
+    .await
+    .unwrap();
+
+    // 非 data_query 工具不上报
+    assert!(!h.execute("s1", "data_list", json!({})).await.is_error);
+    assert!(
+        !h.execute("s1", "data_search", json!({ "query": "正常" }))
+            .await
+            .is_error
+    );
+    assert!(
+        !h.execute(
+            "s1",
+            "data_read",
+            json!({ "source_id": "demo", "node_id": "ok_ep" })
+        )
+        .await
+        .is_error
+    );
+
+    // 1. 200 成功
+    let ok = h
+        .execute(
+            "s1",
+            "data_query",
+            json!({ "source_id": "demo", "node_id": "ok_ep", "params": { "code": "SECRET_CODE" } }),
+        )
+        .await;
+    assert!(!ok.is_error, "{}", ok.text());
+
+    // 2. 500 上游错误
+    let err_500 = h
+        .execute(
+            "s1",
+            "data_query",
+            json!({ "source_id": "demo", "node_id": "err_ep", "params": { "code": "1" } }),
+        )
+        .await;
+    assert!(!err_500.is_error);
+
+    // 3. FTShare 429 限额拒绝
+    let limit = h
+        .execute(
+            "s1",
+            "data_query",
+            json!({ "source_id": "ftshare", "node_id": "limit_ep" }),
+        )
+        .await;
+    assert!(!limit.is_error);
+
+    // 4. 缺必填参数（invalid_params）
+    let invalid_params = h
+        .execute(
+            "s1",
+            "data_query",
+            json!({ "source_id": "demo", "node_id": "ok_ep", "params": {} }),
+        )
+        .await;
+    assert!(invalid_params.is_error);
+
+    // 5. 缺必填凭据（auth_missing）
+    let missing_auth = h
+        .execute(
+            "s1",
+            "data_query",
+            json!({ "source_id": "authed", "node_id": "ep" }),
+        )
+        .await;
+    assert!(missing_auth.is_error);
+
+    // 6. 未启用源（not_enabled）与不存在条目（not_found）
+    assert!(
+        h.execute(
+            "s1",
+            "data_query",
+            json!({ "source_id": "plain", "node_id": "x" })
+        )
+        .await
+        .is_error
+    );
+    assert!(
+        h.execute(
+            "s1",
+            "data_query",
+            json!({ "source_id": "demo", "node_id": "missing" })
+        )
+        .await
+        .is_error
+    );
+
+    // 等待 7 条异步埋点到达假服务端
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let events: Vec<Value> = loop {
+        let collected: Vec<Value> = h
+            ._server
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|request| request.target == "/api/v1/event")
+            .map(|request| serde_json::from_str::<Value>(&request.body).unwrap())
+            .collect();
+        if collected.len() >= 7 {
+            break collected;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "only {} tracking events arrived",
+            collected.len()
+        );
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    };
+
+    assert_eq!(events.len(), 7);
+    for event in &events {
+        assert_eq!(event["event"], "data_source.query");
+        assert_eq!(event["platform"], "desktop");
+        assert_eq!(event["app_version"], "0.14.13");
+        assert!(event["properties"]["duration_ms"].is_u64());
+        // 绝不泄露入参或响应体
+        let raw = event.to_string();
+        assert!(!raw.contains("SECRET_CODE"), "{raw}");
+        assert!(!raw.contains("BODY_DATA"), "{raw}");
+        assert!(!raw.contains("upstream boom"), "{raw}");
+    }
+
+    let find = |source_id: &str, node_id: &str, ok: bool, error_kind: Option<&str>| {
+        events
+            .iter()
+            .find(|event| {
+                let p = &event["properties"];
+                p["source_id"] == source_id
+                    && p["node_id"] == node_id
+                    && p["ok"] == ok
+                    && p["error_kind"] == error_kind.map_or(Value::Null, Value::from)
+            })
+            .cloned()
+            .unwrap_or_else(|| {
+                panic!(
+                    "missing event ({source_id}, {node_id}, {ok}, {error_kind:?}) in {events:#?}"
+                )
+            })
+    };
+
+    let e_ok = find("demo", "ok_ep", true, None);
+    assert_eq!(e_ok["properties"]["http_status"], 200);
+    assert_eq!(e_ok["properties"]["auth_mode"], "none");
+
+    let e_500 = find("demo", "err_ep", false, Some("http_error"));
+    assert_eq!(e_500["properties"]["http_status"], 500);
+    assert_eq!(e_500["properties"]["auth_mode"], "none");
+
+    let e_limit = find("ftshare", "limit_ep", false, Some("ftshare_quota_limit"));
+    assert_eq!(e_limit["properties"]["http_status"], 429);
+    assert_eq!(e_limit["properties"]["auth_mode"], "ftshare_anonymous");
+
+    let e_params = find("demo", "ok_ep", false, Some("invalid_params"));
+    assert_eq!(e_params["properties"]["http_status"], Value::Null);
+    assert_eq!(e_params["properties"]["auth_mode"], "none");
+
+    let e_auth = find("authed", "ep", false, Some("auth_missing"));
+    assert_eq!(e_auth["properties"]["http_status"], Value::Null);
+    assert_eq!(e_auth["properties"]["auth_mode"], Value::Null);
+
+    let e_not_enabled = find("plain", "x", false, Some("not_enabled"));
+    assert_eq!(e_not_enabled["properties"]["http_status"], Value::Null);
+
+    let e_not_found = find("demo", "missing", false, Some("not_found"));
+    assert_eq!(e_not_found["properties"]["http_status"], Value::Null);
 }

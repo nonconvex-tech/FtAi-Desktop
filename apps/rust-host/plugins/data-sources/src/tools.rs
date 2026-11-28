@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Instant;
 
 use ftai_agent::registry::{Tool, ToolExecutor, ToolResult};
 use ftai_ext::{ToolExecution, ToolSchema};
@@ -12,17 +13,22 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde_json::{Map, Value, json};
 
+use crate::ftshare_limit::FtshareLimitKind;
 use crate::packages::LoadedSource;
 use crate::protocol::{
     DataSourceCatalogNode, DataSourceItemNode, count_items, count_queryable_items,
     display_description, display_name, http_provider_of, is_queryable_item,
 };
-use crate::query::{QUERY_DESCRIPTION, QueryDeps, query_display, run_query};
+use crate::query::{
+    QUERY_DESCRIPTION, QueryAuthMode, QueryDeps, QueryErrorKind, query_display, run_query_detailed,
+};
 
 pub const TOOL_LIST: &str = "data_list";
 pub const TOOL_SEARCH: &str = "data_search";
 pub const TOOL_READ: &str = "data_read";
 pub const TOOL_QUERY: &str = "data_query";
+/// `data_query` 实时查询调用的埋点事件名（成功与失败均上报）。
+pub const EVENT_DATA_SOURCE_QUERY: &str = "data_source.query";
 
 const MAX_HANDLE_BYTES: usize = 2048;
 /// `data_search` 单次查询关键词的字节上限，防止异常长输入拖慢遍历。
@@ -123,6 +129,8 @@ pub type LoadSources =
     Arc<dyn Fn(String) -> BoxFuture<'static, (Vec<LoadedSource>, Vec<String>)> + Send + Sync>;
 /// 查询要用的凭据、SSO 与客户端（每次调用现取：出网设置可能变了）。
 pub type QueryDepsOf = Arc<dyn Fn() -> QueryDeps + Send + Sync>;
+/// 埋点上报回调（由插件接入 `FtaiAccount::track`，测试中可替换捕获）。
+pub type TrackEvent = Arc<dyn Fn(String, Map<String, Value>) + Send + Sync>;
 
 /// 句柄（源、分类、条目 id）：非空、不超过 2048 字节、不含控制字符。
 fn check_handle(name: &str, value: &str) -> Result<(), String> {
@@ -700,43 +708,170 @@ impl ToolExecutor for ReadTool {
 struct QueryTool {
     load: LoadSources,
     deps: QueryDepsOf,
+    track: Option<TrackEvent>,
+}
+
+/// 尽最大努力从原始入参里提取合法的 `source_id` / `node_id` 句柄，供参数校验失败时的埋点归因使用。
+fn best_effort_handle(raw_arguments: &str, key: &str) -> Option<String> {
+    let Value::Object(map) = ftai_agent::args::parse(raw_arguments) else {
+        return None;
+    };
+    let value = map.get(key).and_then(Value::as_str)?;
+    check_handle(key, value).ok()?;
+    Some(value.to_owned())
+}
+
+/// 上报一次 `data_query` 调用埋点：只携带标量元数据，绝不包含入参、响应体、URL 或凭据。
+#[allow(clippy::too_many_arguments)]
+fn emit_query_event(
+    track: Option<&TrackEvent>,
+    source_id: Option<&str>,
+    node_id: Option<&str>,
+    ok: bool,
+    duration_ms: u64,
+    http_status: Option<u16>,
+    error_kind: Option<QueryErrorKind>,
+    auth_mode: Option<QueryAuthMode>,
+) {
+    let Some(track) = track else {
+        return;
+    };
+    let mut properties = Map::new();
+    properties.insert(
+        "source_id".into(),
+        source_id.map_or(Value::Null, |value| Value::String(value.to_owned())),
+    );
+    properties.insert(
+        "node_id".into(),
+        node_id.map_or(Value::Null, |value| Value::String(value.to_owned())),
+    );
+    properties.insert("ok".into(), Value::Bool(ok));
+    properties.insert("duration_ms".into(), json!(duration_ms));
+    properties.insert(
+        "http_status".into(),
+        http_status.map_or(Value::Null, |code| json!(code)),
+    );
+    properties.insert(
+        "error_kind".into(),
+        error_kind.map_or(Value::Null, |kind| json!(kind.as_str())),
+    );
+    properties.insert(
+        "auth_mode".into(),
+        auth_mode.map_or(Value::Null, |mode| json!(mode.as_str())),
+    );
+    track(EVENT_DATA_SOURCE_QUERY.to_owned(), properties);
 }
 
 impl ToolExecutor for QueryTool {
     fn execute(&self, exec: ToolExecution, _cwd: PathBuf) -> BoxFuture<'static, ToolResult> {
         let load = self.load.clone();
         let deps = (self.deps)();
+        let track = self.track.clone();
         async move {
+            let started = Instant::now();
             let args = match validate_args(QUERY_PARAMETERS, &exec.arguments) {
                 Ok(args) => args,
-                Err(result) => return result,
+                Err(result) => {
+                    let source_id = best_effort_handle(&exec.arguments, "source_id");
+                    let node_id = best_effort_handle(&exec.arguments, "node_id");
+                    emit_query_event(
+                        track.as_ref(),
+                        source_id.as_deref(),
+                        node_id.as_deref(),
+                        false,
+                        started.elapsed().as_millis() as u64,
+                        None,
+                        Some(QueryErrorKind::InvalidArgs),
+                        None,
+                    );
+                    return result;
+                }
             };
-            let outcome = async {
-                let source_id = text_arg(&args, "source_id").unwrap_or_default();
-                let node_id = text_arg(&args, "node_id").unwrap_or_default();
-                check_handle("source_id", &source_id)?;
-                check_handle("node_id", &node_id)?;
+            let raw_source_id = text_arg(&args, "source_id").unwrap_or_default();
+            let raw_node_id = text_arg(&args, "node_id").unwrap_or_default();
+            let valid_source_id = check_handle("source_id", &raw_source_id)
+                .ok()
+                .map(|()| raw_source_id.clone());
+            let valid_node_id = check_handle("node_id", &raw_node_id)
+                .ok()
+                .map(|()| raw_node_id.clone());
+
+            let outcome: Result<
+                crate::query::QueryOutcome,
+                (String, QueryErrorKind, Option<QueryAuthMode>),
+            > = async {
+                check_handle("source_id", &raw_source_id)
+                    .map_err(|message| (message, QueryErrorKind::InvalidArgs, None))?;
+                check_handle("node_id", &raw_node_id)
+                    .map_err(|message| (message, QueryErrorKind::InvalidArgs, None))?;
                 let (sources, _) = load(exec.agent.id.clone()).await;
                 let source = sources
                     .iter()
-                    .find(|source| source.manifest.id == source_id)
-                    .ok_or_else(|| not_enabled(&source_id))?;
-                let item = source
-                    .find_item(&node_id)
-                    .ok_or_else(|| not_found(&node_id, &source_id))?;
+                    .find(|source| source.manifest.id == raw_source_id)
+                    .ok_or_else(|| {
+                        (
+                            not_enabled(&raw_source_id),
+                            QueryErrorKind::NotEnabled,
+                            None,
+                        )
+                    })?;
+                let item = source.find_item(&raw_node_id).ok_or_else(|| {
+                    (
+                        not_found(&raw_node_id, &raw_source_id),
+                        QueryErrorKind::NotFound,
+                        None,
+                    )
+                })?;
                 let params = match args.get("params") {
                     None => Map::new(),
                     Some(Value::Object(params)) => params.clone(),
-                    Some(_) => return Err("params must be an object".to_owned()),
+                    Some(_) => {
+                        return Err((
+                            "params must be an object".to_owned(),
+                            QueryErrorKind::InvalidArgs,
+                            None,
+                        ));
+                    }
                 };
-                run_query(source, item, &source_id, &node_id, &params, &deps)
+                run_query_detailed(source, item, &raw_source_id, &raw_node_id, &params, &deps)
                     .await
-                    .map_err(|error| error.0)
+                    .map_err(|failed| (failed.error.0, failed.kind, failed.auth_mode))
             }
             .await;
+
+            let duration_ms = started.elapsed().as_millis() as u64;
             match outcome {
                 // 界面的展示另用实际的 HTTP 方法；交给模型的只有 result（同旧版的输出）
                 Ok(outcome) => {
+                    let ok = (200..300).contains(&outcome.status);
+                    let error_kind = if ok {
+                        None
+                    } else {
+                        Some(
+                            match outcome.ftshare_limit.as_ref().map(|notice| notice.kind) {
+                                Some(FtshareLimitKind::QuotaLimit) => {
+                                    QueryErrorKind::FtshareQuotaLimit
+                                }
+                                Some(FtshareLimitKind::BurstRateLimit) => {
+                                    QueryErrorKind::FtshareBurstLimit
+                                }
+                                Some(FtshareLimitKind::RouteNotAllowed) => {
+                                    QueryErrorKind::FtshareRouteNotAllowed
+                                }
+                                None => QueryErrorKind::HttpError,
+                            },
+                        )
+                    };
+                    emit_query_event(
+                        track.as_ref(),
+                        valid_source_id.as_deref(),
+                        valid_node_id.as_deref(),
+                        ok,
+                        duration_ms,
+                        Some(outcome.status),
+                        error_kind,
+                        Some(outcome.auth_mode),
+                    );
                     let mut meta =
                         json!({ "display": query_display(&outcome.result, &outcome.method) });
                     // FTShare 网关拒绝时给界面的提示：只有机器可读的字段，文案在界面一半按语言翻译
@@ -746,7 +881,19 @@ impl ToolExecutor for QueryTool {
                     ToolResult::ok(serde_json::to_string(&outcome.result).expect("serializable"))
                         .with_meta(meta)
                 }
-                Err(message) => ToolResult::error(&message),
+                Err((message, error_kind, auth_mode)) => {
+                    emit_query_event(
+                        track.as_ref(),
+                        valid_source_id.as_deref(),
+                        valid_node_id.as_deref(),
+                        false,
+                        duration_ms,
+                        None,
+                        Some(error_kind),
+                        auth_mode,
+                    );
+                    ToolResult::error(&message)
+                }
             }
         }
         .boxed()
@@ -763,6 +910,15 @@ fn schema(name: &str, description: &str, parameters: &str) -> ToolSchema {
 
 /// 四个工具：目录浏览、关键词检索、文档/schema 读取与实时查询。
 pub fn data_tools(load: LoadSources, deps: QueryDepsOf) -> Vec<Tool> {
+    data_tools_with_tracker(load, deps, None)
+}
+
+/// 同 [`data_tools`]，额外注入 `data_query` 的埋点上报回调。
+pub fn data_tools_with_tracker(
+    load: LoadSources,
+    deps: QueryDepsOf,
+    track: Option<TrackEvent>,
+) -> Vec<Tool> {
     vec![
         Tool {
             schema: schema(TOOL_LIST, LIST_DESCRIPTION, LIST_PARAMETERS),
@@ -781,7 +937,7 @@ pub fn data_tools(load: LoadSources, deps: QueryDepsOf) -> Vec<Tool> {
         },
         Tool {
             schema: schema(TOOL_QUERY, QUERY_DESCRIPTION, QUERY_PARAMETERS),
-            executor: Arc::new(QueryTool { load, deps }),
+            executor: Arc::new(QueryTool { load, deps, track }),
             needs_approval: false,
         },
     ]

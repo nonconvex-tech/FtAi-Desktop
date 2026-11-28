@@ -57,8 +57,8 @@ use crate::protocol::{DataSourceSelection, http_provider_of, is_safe_source_id};
 use crate::query::{DEFAULT_FTSHARE_ORIGINS, FtshareApiKeyAccess, QueryDeps, SsoAccess};
 use crate::settings::{SettingsStore, as_policy};
 use crate::tools::{
-    LoadSources, QueryDepsOf, TOOL_LIST, TOOL_QUERY, TOOL_READ, TOOL_SEARCH, data_sources_section,
-    data_tools,
+    LoadSources, QueryDepsOf, TOOL_LIST, TOOL_QUERY, TOOL_READ, TOOL_SEARCH, TrackEvent,
+    data_sources_section, data_tools_with_tracker,
 };
 
 /// 勾选的日志记录（名字由 Agent 核心定义，核心也读它）。
@@ -644,7 +644,13 @@ pub fn plugin() -> PluginSpec {
                 client: reqwest::Client::new(),
             },
         });
-        for tool in data_tools(load, deps) {
+        let track_ctx = ctx.clone();
+        let track: TrackEvent = Arc::new(move |event, properties| {
+            if let Some(account) = track_ctx.get(FTAI_ACCOUNT) {
+                account.track(event, properties);
+            }
+        });
+        for tool in data_tools_with_tracker(load, deps, Some(track)) {
             registry.register(&ctx, None, tool)?;
         }
         let sections = Arc::downgrade(&service);

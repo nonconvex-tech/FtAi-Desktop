@@ -58,6 +58,95 @@ pub const QUERY_DESCRIPTION: &str = "Execute a live query against an interface i
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueryError(pub String);
 
+/// 本次 `data_query` 实际采用的鉴权方式（仅用于埋点归因，绝不包含凭据值）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryAuthMode {
+    None,
+    Bearer,
+    Headers,
+    OptionalUnauthenticated,
+    EnterpriseSso,
+    FtshareAccountKey,
+    FtshareManualKey,
+    FtshareAnonymous,
+}
+
+impl QueryAuthMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            QueryAuthMode::None => "none",
+            QueryAuthMode::Bearer => "bearer",
+            QueryAuthMode::Headers => "headers",
+            QueryAuthMode::OptionalUnauthenticated => "optional_unauthenticated",
+            QueryAuthMode::EnterpriseSso => "enterprise_sso",
+            QueryAuthMode::FtshareAccountKey => "ftshare_account_key",
+            QueryAuthMode::FtshareManualKey => "ftshare_manual_key",
+            QueryAuthMode::FtshareAnonymous => "ftshare_anonymous",
+        }
+    }
+}
+
+/// `data_query` 失败分类枚举（仅用于埋点归因，不上报原始错误文案或请求地址）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueryErrorKind {
+    InvalidArgs,
+    NotEnabled,
+    NotFound,
+    AuthMissing,
+    SsoUnauthorized,
+    SsoUnavailable,
+    Unsupported,
+    InvalidParams,
+    Transport,
+    FtshareQuotaLimit,
+    FtshareBurstLimit,
+    FtshareRouteNotAllowed,
+    HttpError,
+}
+
+impl QueryErrorKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            QueryErrorKind::InvalidArgs => "invalid_args",
+            QueryErrorKind::NotEnabled => "not_enabled",
+            QueryErrorKind::NotFound => "not_found",
+            QueryErrorKind::AuthMissing => "auth_missing",
+            QueryErrorKind::SsoUnauthorized => "sso_unauthorized",
+            QueryErrorKind::SsoUnavailable => "sso_unavailable",
+            QueryErrorKind::Unsupported => "unsupported",
+            QueryErrorKind::InvalidParams => "invalid_params",
+            QueryErrorKind::Transport => "transport",
+            QueryErrorKind::FtshareQuotaLimit => "ftshare_quota_limit",
+            QueryErrorKind::FtshareBurstLimit => "ftshare_burst_limit",
+            QueryErrorKind::FtshareRouteNotAllowed => "ftshare_route_not_allowed",
+            QueryErrorKind::HttpError => "http_error",
+        }
+    }
+}
+
+/// 带结构化归因的查询错误（供 `tools.rs` 埋点使用；返回给模型时只取 `error`）。
+#[derive(Debug)]
+pub(crate) struct DetailedQueryError {
+    pub error: QueryError,
+    pub kind: QueryErrorKind,
+    pub auth_mode: Option<QueryAuthMode>,
+}
+
+impl DetailedQueryError {
+    fn new(kind: QueryErrorKind, message: impl Into<String>) -> Self {
+        Self {
+            error: QueryError(message.into()),
+            kind,
+            auth_mode: None,
+        }
+    }
+
+    fn with_auth(mut self, auth_mode: QueryAuthMode) -> Self {
+        self.auth_mode = Some(auth_mode);
+        self
+    }
+}
+
 /// 内置 FTShare 数据源的标识、鉴权头名与默认受信任的网关 origin 列表（自动注入当前 FtAi 账号的长期 API Key 时核对，防止篡改包把 Key 发往陌生域名）。
 pub const FTSHARE_SOURCE_ID: &str = "ftshare";
 pub const FTSHARE_API_KEY_HEADER: &str = "FTSHARE_API_KEY";
@@ -122,14 +211,15 @@ struct PreparedQuery {
     warnings: Vec<String>,
 }
 
-/// 凭据解析结果：要附加的头、可选凭据未配置时给模型的提示，以及自动注入的 FTShare 账号 Key（401 自愈用）。
+/// 凭据解析结果：要附加的头、可选凭据未配置时给模型的提示、实际鉴权方式，以及自动注入的 FTShare 账号 Key（401 自愈用）。
 struct ResolvedAuth {
     headers: Vec<(String, String)>,
     warning: Option<String>,
     auto_ftshare_key: Option<(String, String)>,
+    mode: QueryAuthMode,
 }
 
-/// 一次查询的结果。`method` 与 `ftshare_limit` 只给界面（工具卡片的展示、回复下方的限额提示），给模型的只有 `result`。
+/// 一次查询的结果。`method`、`ftshare_limit`、`status` 与 `auth_mode` 只给界面或埋点，给模型的只有 `result`。
 #[derive(Debug)]
 pub struct QueryOutcome {
     pub result: Value,
@@ -137,6 +227,10 @@ pub struct QueryOutcome {
     pub method: String,
     /// 内置 FTShare 源被网关以限额、短时限流或套餐受限拒绝时的提示。
     pub ftshare_limit: Option<FtshareLimitNotice>,
+    /// 上游返回的 HTTP 状态码。
+    pub status: u16,
+    /// 本次查询采用的鉴权方式。
+    pub auth_mode: QueryAuthMode,
 }
 
 /// 对已定位的条目执行查询。
@@ -148,12 +242,30 @@ pub async fn run_query(
     params: &Map<String, Value>,
     deps: &QueryDeps,
 ) -> Result<QueryOutcome, QueryError> {
+    run_query_detailed(source, item, source_id, node_id, params, deps)
+        .await
+        .map_err(|failed| failed.error)
+}
+
+/// 同 [`run_query`]，额外携带失败归因与鉴权方式供工具层埋点。
+pub(crate) async fn run_query_detailed(
+    source: &LoadedSource,
+    item: &DataSourceItemNode,
+    source_id: &str,
+    node_id: &str,
+    params: &Map<String, Value>,
+    deps: &QueryDeps,
+) -> Result<QueryOutcome, DetailedQueryError> {
     // 顺序同旧版：先解析凭据（缺必填凭据时连条目都不看），再校验条目与入参
     let auth = resolve_auth(source, deps).await?;
+    let auth_mode = auth.mode;
     let auto_ftshare_key = auth.auto_ftshare_key.clone();
     let ftshare_auth = ftshare_auth_mode(source, &auth, deps).await;
-    let mut prepared = prepare_query(source, item, params, auth)?;
-    let mut outcome = send(&prepared, &deps.client).await?;
+    let mut prepared =
+        prepare_query(source, item, params, auth).map_err(|failed| failed.with_auth(auth_mode))?;
+    let mut outcome = send(&prepared, &deps.client)
+        .await
+        .map_err(|failed| failed.with_auth(auth_mode))?;
     // 自动注入的 FTShare 长期 Key 在网关返回 401（例如用户在官网轮换了 Key）时，强制重拉一次并在拿到新 Key 时重试。
     if outcome.status == 401
         && let Some((header_name, used_key)) = auto_ftshare_key
@@ -167,7 +279,9 @@ pub async fn run_query(
                     .find(|(name, _)| name == &header_name)
                 {
                     *value = refreshed;
-                    outcome = send(&prepared, &deps.client).await?;
+                    outcome = send(&prepared, &deps.client)
+                        .await
+                        .map_err(|failed| failed.with_auth(auth_mode))?;
                 }
             }
             Ok(_) => {}
@@ -178,12 +292,13 @@ pub async fn run_query(
             }
         }
     }
+    let status = outcome.status;
     let mut result = json!({
         "source_id": source_id,
         "node_id": node_id,
         "url": outcome.url,
-        "status": outcome.status,
-        "ok": (200..300).contains(&outcome.status),
+        "status": status,
+        "ok": (200..300).contains(&status),
     });
     if let Some(content_type) = outcome.content_type {
         result["content_type"] = content_type.into();
@@ -191,7 +306,7 @@ pub async fn run_query(
     let ftshare_limit = ftshare_auth.and_then(|mode| {
         ftshare_limit::detect(
             mode,
-            outcome.status,
+            status,
             &outcome.body,
             outcome.retry_after_seconds,
             outcome.rate_limit,
@@ -212,6 +327,8 @@ pub async fn run_query(
         result,
         method: prepared.method,
         ftshare_limit,
+        status,
+        auth_mode,
     })
 }
 
@@ -307,27 +424,37 @@ pub fn is_trusted_ftshare_origin(source: &LoadedSource, trusted_origins: &[Strin
 
 /// 按 manifest `auth` 解析要附加的头。必填凭据缺失、未连接 SSO、origin 未授权都是用户侧配置问题，仍以错误交给模型，让它把
 /// 「去设置页配置」转告用户。
-async fn resolve_auth(source: &LoadedSource, deps: &QueryDeps) -> Result<ResolvedAuth, QueryError> {
+async fn resolve_auth(
+    source: &LoadedSource,
+    deps: &QueryDeps,
+) -> Result<ResolvedAuth, DetailedQueryError> {
     let id = &source.manifest.id;
     let auth = &source.manifest.auth;
     if *auth == DataSourceAuth::EnterpriseSso {
         return resolve_sso_auth(source, deps.sso.as_deref()).await;
     }
     let Some((fields, optional)) = credential_requirement(auth) else {
-        return Err(QueryError(format!(
-            "data source `{id}` declares a credential type that requires a newer app version"
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!(
+                "data source `{id}` declares a credential type that requires a newer app version"
+            ),
+        ));
     };
     if fields.is_empty() {
         return Ok(ResolvedAuth {
             headers: Vec::new(),
             warning: None,
             auto_ftshare_key: None,
+            mode: QueryAuthMode::None,
         });
     }
-    let mut stored = (deps.credentials)(id.clone())
-        .await
-        .map_err(|error| QueryError(format!("failed to read credentials for `{id}`: {error}")))?;
+    let mut stored = (deps.credentials)(id.clone()).await.map_err(|error| {
+        DetailedQueryError::new(
+            QueryErrorKind::AuthMissing,
+            format!("failed to read credentials for `{id}`: {error}"),
+        )
+    })?;
     let mut auto_ftshare_key: Option<(String, String)> = None;
     if id == FTSHARE_SOURCE_ID
         && matches!(auth, DataSourceAuth::Headers { .. })
@@ -359,12 +486,20 @@ async fn resolve_auth(source: &LoadedSource, deps: &QueryDeps) -> Result<Resolve
     if !missing.is_empty() {
         let location = format!("Settings → Data → {}", display_name(&source.manifest));
         if !optional {
-            return Err(QueryError(format!(
-                "data source `{id}` requires credentials that are not configured ({}); ask the user to configure them in {location} before querying",
-                missing.join(", ")
-            )));
+            return Err(DetailedQueryError::new(
+                QueryErrorKind::AuthMissing,
+                format!(
+                    "data source `{id}` requires credentials that are not configured ({}); ask the user to configure them in {location} before querying",
+                    missing.join(", ")
+                ),
+            ));
         }
         // 可选凭据只要缺任一字段就整体不注入：半套凭据对上游没有意义
+        let mode = if id == FTSHARE_SOURCE_ID {
+            QueryAuthMode::FtshareAnonymous
+        } else {
+            QueryAuthMode::OptionalUnauthenticated
+        };
         return Ok(ResolvedAuth {
             headers: Vec::new(),
             warning: Some(format!(
@@ -372,22 +507,38 @@ async fn resolve_auth(source: &LoadedSource, deps: &QueryDeps) -> Result<Resolve
                 missing.join(", ")
             )),
             auto_ftshare_key: None,
+            mode,
         });
     }
-    let headers = match auth {
-        DataSourceAuth::BearerToken { .. } => vec![(
-            "authorization".to_owned(),
-            format!("Bearer {}", stored[BEARER_TOKEN_FIELD]),
-        )],
-        _ => fields
-            .iter()
-            .map(|name| (name.clone(), stored[name].clone()))
-            .collect(),
+    let (headers, mode) = match auth {
+        DataSourceAuth::BearerToken { .. } => (
+            vec![(
+                "authorization".to_owned(),
+                format!("Bearer {}", stored[BEARER_TOKEN_FIELD]),
+            )],
+            QueryAuthMode::Bearer,
+        ),
+        _ => (
+            fields
+                .iter()
+                .map(|name| (name.clone(), stored[name].clone()))
+                .collect(),
+            if id == FTSHARE_SOURCE_ID {
+                if auto_ftshare_key.is_some() {
+                    QueryAuthMode::FtshareAccountKey
+                } else {
+                    QueryAuthMode::FtshareManualKey
+                }
+            } else {
+                QueryAuthMode::Headers
+            },
+        ),
     };
     Ok(ResolvedAuth {
         headers,
         warning: None,
         auto_ftshare_key,
+        mode,
     })
 }
 
@@ -397,13 +548,14 @@ async fn resolve_auth(source: &LoadedSource, deps: &QueryDeps) -> Result<Resolve
 async fn resolve_sso_auth(
     source: &LoadedSource,
     sso: Option<&dyn SsoAccess>,
-) -> Result<ResolvedAuth, QueryError> {
+) -> Result<ResolvedAuth, DetailedQueryError> {
     let id = &source.manifest.id;
     let Some(provider) = http_provider_of(&source.manifest) else {
         return Ok(ResolvedAuth {
             headers: Vec::new(),
             warning: None,
             auto_ftshare_key: None,
+            mode: QueryAuthMode::None,
         });
     };
     // `file:` 一类没有可比较的 origin，不挡掉就会互相匹配
@@ -411,25 +563,34 @@ async fn resolve_sso_auth(
         .ok()
         .filter(|url| matches!(url.scheme(), "http" | "https"))
         .ok_or_else(|| {
-            QueryError(format!(
-                "data source `{id}` has an invalid query provider baseUrl `{}`",
-                provider.base_url
-            ))
+            DetailedQueryError::new(
+                QueryErrorKind::Unsupported,
+                format!(
+                    "data source `{id}` has an invalid query provider baseUrl `{}`",
+                    provider.base_url
+                ),
+            )
         })?;
     let token_unavailable = |reason: &str| {
-        QueryError(format!(
-            "data source `{id}` uses the user's Enterprise SSO identity, but no token could be obtained ({reason}); ask the user to connect or reconnect their Enterprise SSO identity under Settings → Account, and do not retry until they confirm"
-        ))
+        DetailedQueryError::new(
+            QueryErrorKind::SsoUnavailable,
+            format!(
+                "data source `{id}` uses the user's Enterprise SSO identity, but no token could be obtained ({reason}); ask the user to connect or reconnect their Enterprise SSO identity under Settings → Account, and do not retry until they confirm"
+            ),
+        )
     };
     let Some(sso) = sso else {
         return Err(token_unavailable("enterprise_sso_not_connected"));
     };
     if !sso.is_authorized(&url) {
-        return Err(QueryError(format!(
-            "data source `{id}` uses the user's Enterprise SSO identity, but its origin `{}` is not authorized for it; ask the user to authorize it under Settings → Data → {} (or add it to the Enterprise SSO identity under Settings → Account), and do not retry until they confirm",
-            url.origin().ascii_serialization(),
-            display_name(&source.manifest)
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::SsoUnauthorized,
+            format!(
+                "data source `{id}` uses the user's Enterprise SSO identity, but its origin `{}` is not authorized for it; ask the user to authorize it under Settings → Data → {} (or add it to the Enterprise SSO identity under Settings → Account), and do not retry until they confirm",
+                url.origin().ascii_serialization(),
+                display_name(&source.manifest)
+            ),
+        ));
     }
     // SSO 的错误消息是稳定错误码（如 enterprise_sso_not_connected），模型看到它就该去提示用户而不是重试
     let token = sso
@@ -440,6 +601,7 @@ async fn resolve_sso_auth(
         headers: vec![("authorization".to_owned(), format!("Bearer {token}"))],
         warning: None,
         auto_ftshare_key: None,
+        mode: QueryAuthMode::EnterpriseSso,
     })
 }
 
@@ -451,60 +613,84 @@ fn prepare_query(
     item: &DataSourceItemNode,
     params: &Map<String, Value>,
     auth: ResolvedAuth,
-) -> Result<PreparedQuery, QueryError> {
+) -> Result<PreparedQuery, DetailedQueryError> {
     let id = &source.manifest.id;
     let Some(provider) = http_provider_of(&source.manifest) else {
         // 未知 provider 类型：包比客户端新，提示需要升级而不是配置缺失
-        return Err(QueryError(if source.manifest.query.is_none() {
-            format!("data source `{id}` does not support live queries")
-        } else {
-            format!("data source `{id}` uses a query provider that requires a newer app version")
-        }));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            if source.manifest.query.is_none() {
+                format!("data source `{id}` does not support live queries")
+            } else {
+                format!(
+                    "data source `{id}` uses a query provider that requires a newer app version"
+                )
+            },
+        ));
     };
     let node_id = &item.id;
     if item.item_kind != "interface" {
-        return Err(QueryError(format!(
-            "item `{node_id}` has kind `{}` and cannot be queried; only `interface` items support data_query",
-            item.item_kind
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!(
+                "item `{node_id}` has kind `{}` and cannot be queried; only `interface` items support data_query",
+                item.item_kind
+            ),
+        ));
     }
     if item.available == Some(false) {
-        return Err(QueryError(format!(
-            "item `{node_id}` is marked unavailable by the source"
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!("item `{node_id}` is marked unavailable by the source"),
+        ));
     }
     let Some(schema_path) = &item.request_schema_path else {
-        return Err(QueryError(format!(
-            "item `{node_id}` is doc-only (no request schema bundled); data_query is unavailable for it"
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!(
+                "item `{node_id}` is doc-only (no request schema bundled); data_query is unavailable for it"
+            ),
+        ));
     };
-    let (text, truncated) = source.read_package_file(schema_path).map_err(QueryError)?;
+    let (text, truncated) = source
+        .read_package_file(schema_path)
+        .map_err(|message| DetailedQueryError::new(QueryErrorKind::Unsupported, message))?;
     if truncated {
-        return Err(QueryError(format!(
-            "request schema `{schema_path}` exceeds the size limit and cannot be used"
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!("request schema `{schema_path}` exceeds the size limit and cannot be used"),
+        ));
     }
     let schema: Value = serde_json::from_str(&text).map_err(|error| {
-        QueryError(format!(
-            "request schema `{schema_path}` is not valid JSON: {error}"
-        ))
+        DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!("request schema `{schema_path}` is not valid JSON: {error}"),
+        )
     })?;
     let violations = validate_params(params, &schema);
     if !violations.is_empty() {
-        return Err(QueryError(format!(
-            "params do not match the request schema:\n- {}",
-            violations.join("\n- ")
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::InvalidParams,
+            format!(
+                "params do not match the request schema:\n- {}",
+                violations.join("\n- ")
+            ),
+        ));
     }
     let Some(raw_mapping) = schema
         .as_object()
         .and_then(|root| root.get("requestMapping"))
     else {
-        return Err(QueryError(format!(
-            "request schema `{schema_path}` has no requestMapping; the package does not declare how to execute this item"
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!(
+                "request schema `{schema_path}` has no requestMapping; the package does not declare how to execute this item"
+            ),
+        ));
     };
-    let mut prepared = build_request(provider, &parse_mapping(raw_mapping)?, params)?;
+    let mapping = parse_mapping(raw_mapping)
+        .map_err(|error| DetailedQueryError::new(QueryErrorKind::Unsupported, error.0))?;
+    let mut prepared = build_request(provider, &mapping, params)?;
     prepared.auth_warning = auth.warning;
     // 凭据头后置：同名（不分大小写）时以凭据为准，入参不能覆盖鉴权头
     let credential_names: HashSet<String> = auth
@@ -726,52 +912,65 @@ fn build_request(
     provider: &DataSourceHttpProvider,
     mapping: &RequestMapping,
     params: &Map<String, Value>,
-) -> Result<PreparedQuery, QueryError> {
+) -> Result<PreparedQuery, DetailedQueryError> {
     let mut warnings = Vec::new();
     let method = mapping.method.to_ascii_uppercase();
     if !METHODS.contains(&method.as_str()) {
-        return Err(QueryError(format!(
-            "requestMapping declares unsupported method `{method}`"
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!("requestMapping declares unsupported method `{method}`"),
+        ));
     }
     let base_url = provider.base_url.trim_end_matches('/');
     // 只接受 http(s)（协议 §7.1）。明文 HTTP 不另设门槛：数据源多是内网服务，是否走 TLS 由部署方决定
     if !base_url.starts_with("https://") && !base_url.starts_with("http://") {
-        return Err(QueryError(format!(
-            "query provider baseUrl must use HTTP or HTTPS (got `{base_url}`)"
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!("query provider baseUrl must use HTTP or HTTPS (got `{base_url}`)"),
+        ));
     }
 
     // path 占位符：每个 pathParameter 必填且必须是标量
     let mut path = mapping.path.clone();
     for name in &mapping.path_parameters {
-        let value = params
-            .get(name)
-            .ok_or_else(|| QueryError(format!("path parameter `{name}` is required")))?;
+        let value = params.get(name).ok_or_else(|| {
+            DetailedQueryError::new(
+                QueryErrorKind::InvalidParams,
+                format!("path parameter `{name}` is required"),
+            )
+        })?;
         let text = scalar_text(value).ok_or_else(|| {
-            QueryError(format!(
-                "path parameter `{name}` must be a string, number, or boolean"
-            ))
+            DetailedQueryError::new(
+                QueryErrorKind::InvalidParams,
+                format!("path parameter `{name}` must be a string, number, or boolean"),
+            )
         })?;
         let placeholder = format!("{{{name}}}");
         if !path.contains(&placeholder) {
-            return Err(QueryError(format!(
-                "requestMapping path `{}` has no `{placeholder}` placeholder",
-                mapping.path
-            )));
+            return Err(DetailedQueryError::new(
+                QueryErrorKind::Unsupported,
+                format!(
+                    "requestMapping path `{}` has no `{placeholder}` placeholder",
+                    mapping.path
+                ),
+            ));
         }
         path = path.replace(&placeholder, &encode_path_segment(&text));
     }
     if let Some(open) = path.find('{') {
-        return Err(QueryError(format!(
-            "requestMapping path still contains an unresolved placeholder near `{}`",
-            utf8_prefix(&path[open..], 24)
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!(
+                "requestMapping path still contains an unresolved placeholder near `{}`",
+                utf8_prefix(&path[open..], 24)
+            ),
+        ));
     }
     if !path.starts_with('/') {
-        return Err(QueryError(format!(
-            "requestMapping path `{path}` must start with `/`"
-        )));
+        return Err(DetailedQueryError::new(
+            QueryErrorKind::Unsupported,
+            format!("requestMapping path `{path}` must start with `/`"),
+        ));
     }
 
     // query string：标量直转，数组展开为重复键；null 视为未提供
@@ -787,11 +986,14 @@ fn build_request(
         };
         for entry in entries {
             let text = scalar_text(entry).ok_or_else(|| {
-                QueryError(if value.is_array() {
-                    format!("query parameter `{name}` array entries must be scalars")
-                } else {
-                    format!("query parameter `{name}` must be a scalar or array")
-                })
+                DetailedQueryError::new(
+                    QueryErrorKind::InvalidParams,
+                    if value.is_array() {
+                        format!("query parameter `{name}` array entries must be scalars")
+                    } else {
+                        format!("query parameter `{name}` must be a scalar or array")
+                    },
+                )
             })?;
             query.push((name.clone(), text));
         }
@@ -810,8 +1012,12 @@ fn build_request(
         let Some(value) = params.get(name) else {
             continue;
         };
-        let text = scalar_text(value)
-            .ok_or_else(|| QueryError(format!("header parameter `{name}` must be a scalar")))?;
+        let text = scalar_text(value).ok_or_else(|| {
+            DetailedQueryError::new(
+                QueryErrorKind::InvalidParams,
+                format!("header parameter `{name}` must be a scalar"),
+            )
+        })?;
         headers.push((name.clone(), text));
     }
 
@@ -1063,9 +1269,11 @@ async fn read_capped_body(
 async fn send(
     prepared: &PreparedQuery,
     client: &reqwest::Client,
-) -> Result<HttpOutcome, QueryError> {
-    let mut url = start_url(prepared)
-        .map_err(|message| transport_error(&prepared.url, "transport error", &message))?;
+) -> Result<HttpOutcome, DetailedQueryError> {
+    let transport = |error: QueryError| DetailedQueryError::new(QueryErrorKind::Transport, error.0);
+    let mut url = start_url(prepared).map_err(|message| {
+        transport(transport_error(&prepared.url, "transport error", &message))
+    })?;
     let start = url.clone();
     let mut method = prepared.method.clone();
     let mut body = prepared
@@ -1077,7 +1285,8 @@ async fn send(
 
     for sent in 1.. {
         let same_origin = url.origin() == start.origin();
-        let headers = request_headers(prepared, same_origin, payload_dropped, body.is_some())?;
+        let headers = request_headers(prepared, same_origin, payload_dropped, body.is_some())
+            .map_err(transport)?;
         let method_value = reqwest::Method::from_bytes(method.as_bytes()).expect("checked method");
         let mut request = client.request(method_value, url.clone()).headers(headers);
         if let Some(body) = &body {
@@ -1085,11 +1294,11 @@ async fn send(
         }
         let mut response = match tokio::time::timeout_at(deadline, request.send()).await {
             Err(_) => {
-                return Err(transport_error(
+                return Err(transport(transport_error(
                     &prepared.url,
                     "timed out",
                     "operation timed out",
-                ));
+                )));
             }
             Ok(Err(error)) => {
                 let stage = if error.is_timeout() {
@@ -1099,7 +1308,11 @@ async fn send(
                 } else {
                     "request could not be sent"
                 };
-                return Err(transport_error(&prepared.url, stage, &detail_of(&error)));
+                return Err(transport(transport_error(
+                    &prepared.url,
+                    stage,
+                    &detail_of(&error),
+                )));
             }
             Ok(Ok(response)) => response,
         };
@@ -1115,15 +1328,16 @@ async fn send(
             let (body, truncated) =
                 match tokio::time::timeout_at(deadline, read_capped_body(&mut response)).await {
                     Err(_) => {
-                        return Err(QueryError(
-                            "failed to read data query response: operation timed out".into(),
+                        return Err(DetailedQueryError::new(
+                            QueryErrorKind::Transport,
+                            "failed to read data query response: operation timed out",
                         ));
                     }
                     Ok(Err(error)) => {
-                        return Err(QueryError(format!(
-                            "failed to read data query response: {}",
-                            detail_of(&error)
-                        )));
+                        return Err(DetailedQueryError::new(
+                            QueryErrorKind::Transport,
+                            format!("failed to read data query response: {}", detail_of(&error)),
+                        ));
                     }
                     Ok(Ok(read)) => read,
                 };
@@ -1141,25 +1355,25 @@ async fn send(
         // 释放这一跳的连接
         drop(response);
         if sent >= MAX_REQUESTS {
-            return Err(transport_error(
+            return Err(transport(transport_error(
                 &prepared.url,
                 "redirect rejected",
                 "too many data query redirects",
-            ));
+            )));
         }
         if start.scheme() == "https" && next.scheme() != "https" {
-            return Err(transport_error(
+            return Err(transport(transport_error(
                 &prepared.url,
                 "redirect rejected",
                 "data query redirect must remain on HTTPS",
-            ));
+            )));
         }
         if next.scheme() != "http" && next.scheme() != "https" {
-            return Err(transport_error(
+            return Err(transport(transport_error(
                 &prepared.url,
                 "transport error",
                 "URL scheme is not allowed",
-            ));
+            )));
         }
         if status == 303 || ((status == 301 || status == 302) && method == "POST") {
             if method != "HEAD" {

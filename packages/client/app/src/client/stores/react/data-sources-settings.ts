@@ -6,9 +6,17 @@ import type {
 } from "@/services/data-sources.service";
 import type * as Credentials from "@/services/data-source-credentials.service";
 import type { AccountSnapshot } from "@/services/auth.service";
+import type { TrackingService } from "@/services/tracking.service";
 import type { ReactComposer } from "./composer";
 import type { ReactPersonalSettings } from "./personal-settings";
 import { logger } from "@/lib/logger";
+
+export type DataSourcesSettingsTracking = Pick<
+  TrackingService,
+  | "trackDataSourceInstall"
+  | "trackDataSourceUninstall"
+  | "trackDataSourceToggle"
+>;
 
 export interface DataSourcesSettingsServices {
   data: Pick<
@@ -41,6 +49,7 @@ export function createDataSourcesSettings(
   composer: ReactComposer,
   personal: ReactPersonalSettings | undefined,
   account: () => AccountSnapshot | null,
+  tracking?: DataSourcesSettingsTracking,
 ) {
   const store = createStore(() => ({
     loaded: false,
@@ -148,7 +157,9 @@ export function createDataSourcesSettings(
     approved: string[],
     token: number,
   ) {
+    const action = entry.status === "updateAvailable" ? "update" : "install";
     await services.data.installDataSource(entry.id);
+    tracking?.trackDataSourceInstall(entry.id, action);
     if (!valid(token)) return;
     await composer.refresh();
     if (!valid(token)) return;
@@ -242,6 +253,7 @@ export function createDataSourcesSettings(
               enabled,
             );
           else await services.data.setDataSourceEnabled(id, enabled);
+          tracking?.trackDataSourceToggle(id, enabled, category);
           return valid(token);
         } catch (error) {
           if (!valid(token)) return false;
@@ -272,6 +284,7 @@ export function createDataSourcesSettings(
       const token = generation;
       return run(`source:${id}`, async () => {
         await services.data.uninstallDataSource(id);
+        tracking?.trackDataSourceUninstall(id);
         if (!valid(token)) return;
         store.setState((state) => {
           const configured = { ...state.configured };

@@ -6,7 +6,7 @@ import { createPersonalSettings, type PersonalSettingsServices } from './persona
 import { createPersonalization, type PersonalizationServices } from './personalization'
 import { createModelsSettings, type ModelsSettingsServices } from './models-settings'
 import { createNetworkSettings } from './network-settings'
-import { createDataSourcesSettings, type DataSourcesSettingsServices } from './data-sources-settings'
+import { createDataSourcesSettings, type DataSourcesSettingsServices, type DataSourcesSettingsTracking } from './data-sources-settings'
 import { createFtshareMigration } from './ftshare-migration'
 import { createWorktreeSettings } from './worktree-settings'
 import { createStorageSettings, type StorageSettingsServices } from './storage-settings'
@@ -89,7 +89,7 @@ export interface ApplicationServices {
   workbench?: WorkbenchServices
   worktrees?: WorktreeServices
   /** 埋点；没给时不上报。 */
-  tracking?: Pick<TrackingService, 'trackChatSuccess' | 'trackWorktreeCreateSuccess' | 'trackWorktreeHandoffSuccess'> & PluginManagementTracking
+  tracking?: Pick<TrackingService, 'trackChatSuccess' | 'trackWorktreeCreateSuccess' | 'trackWorktreeHandoffSuccess'> & PluginManagementTracking & DataSourcesSettingsTracking
   /** 远程设备（这台桌面端当控制端）；没给时侧栏没有远程设备。 */
   remoteDevices?: RemoteDevicesServices
   /** 在系统浏览器里打开「添加新的 Linux 服务器」的登录确认页；和 {@link remoteDevices} 都给了才有这个引导。 */
@@ -213,7 +213,7 @@ export function createApplication(services: ApplicationServices) {
     onChanged: handler => automations.store.subscribe((next, previous) => { if (next.tasks !== previous.tasks) handler() }),
   } } : services.content, { notice: foundation.notices.showNotice, t: foundation.messages.t, remote: id => onRemoteDevice(workspace.getSession(id)) })
   const composer = createComposer(workspace, services.composer, services.foundation.persistence, foundation.messages.t, (id, message) => sending.submit(id, message))
-  const dataSourcesSettings = services.dataSourcesSettings ? createDataSourcesSettings(services.dataSourcesSettings, composer, personalSettings, () => identity.getState().account) : undefined
+  const dataSourcesSettings = services.dataSourcesSettings ? createDataSourcesSettings(services.dataSourcesSettings, composer, personalSettings, () => identity.getState().account, services.tracking) : undefined
   lifetime.add(() => dataSourcesSettings?.dispose())
   const ftshareMigration = services.capabilities ? createFtshareMigration({
     persistence: services.foundation.persistence,

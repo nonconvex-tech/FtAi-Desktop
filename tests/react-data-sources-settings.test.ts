@@ -3,6 +3,7 @@ import { createStore } from "zustand/vanilla";
 import {
   createDataSourcesSettings,
   type DataSourcesSettingsServices,
+  type DataSourcesSettingsTracking,
 } from "@/stores/react/data-sources-settings";
 import type { ReactComposer } from "@/stores/react/composer";
 import type { ReactPersonalSettings } from "@/stores/react/personal-settings";
@@ -93,11 +94,17 @@ function fixture() {
     setOrigins: vi.fn(async () => true),
     store: createStore(() => ({ origins: [] })),
   } as unknown as ReactPersonalSettings;
+  const tracking = {
+    trackDataSourceInstall: vi.fn(),
+    trackDataSourceUninstall: vi.fn(),
+    trackDataSourceToggle: vi.fn(),
+  } satisfies DataSourcesSettingsTracking;
   const model = createDataSourcesSettings(
     services,
     composer,
     personal,
     () => account,
+    tracking,
   );
   return {
     model,
@@ -105,6 +112,7 @@ function fixture() {
     personal,
     catalog,
     refresh,
+    tracking,
     /** 宿主推一次「本机的源有变化」。 */
     notify() {
       for (const handler of changed) handler();
@@ -273,5 +281,37 @@ it("一键授权失败抛给页面，不写入页面级错误", async () => {
     error: "",
     busy: new Set(),
   });
+  f.model.dispose();
+});
+
+it("安装、更新、卸载与启停在宿主确认成功后报埋点，失败不上报", async () => {
+  const f = fixture();
+  expect(await f.model.install(entry({ id: "ftshare", status: "notInstalled" }))).toBe(true);
+  expect(
+    await f.model.install(
+      entry({ id: "ftshare", status: "updateAvailable", installedVersion: "1" }),
+    ),
+  ).toBe(true);
+  vi.mocked(f.services.data.installDataSource).mockRejectedValueOnce(new Error("net"));
+  expect(await f.model.install(entry({ id: "broken" }))).toBe(false);
+
+  expect(await f.model.uninstall("ftshare")).toBe(true);
+  vi.mocked(f.services.data.uninstallDataSource).mockRejectedValueOnce(new Error("busy"));
+  expect(await f.model.uninstall("broken")).toBe(false);
+
+  expect(await f.model.enabled("data", false)).toBe(true);
+  expect(await f.model.enabled("data", true, "stock")).toBe(true);
+  vi.mocked(f.services.data.setDataSourceEnabled).mockRejectedValueOnce(new Error("io"));
+  expect(await f.model.enabled("data", true)).toBe(false);
+
+  expect(f.tracking.trackDataSourceInstall.mock.calls).toEqual([
+    ["ftshare", "install"],
+    ["ftshare", "update"],
+  ]);
+  expect(f.tracking.trackDataSourceUninstall.mock.calls).toEqual([["ftshare"]]);
+  expect(f.tracking.trackDataSourceToggle.mock.calls).toEqual([
+    ["data", false, undefined],
+    ["data", true, "stock"],
+  ]);
   f.model.dispose();
 });

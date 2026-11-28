@@ -57,6 +57,10 @@ export interface TrackingService {
   trackTsPluginInstall(pluginName: string, source: "market" | "spec"): void;
   trackTsPluginToggle(pluginName: string, enabled: boolean): void;
   trackTsPluginUninstall(pluginName: string, removeData: boolean): void;
+  /** 设置「数据源」安装或更新、卸载、启停数据源（或一级分类），都在宿主确认成功后报。 */
+  trackDataSourceInstall(sourceId: string, action: "install" | "update"): void;
+  trackDataSourceUninstall(sourceId: string): void;
+  trackDataSourceToggle(sourceId: string, enabled: boolean, categoryId?: string): void;
   /** 已安排：新建、修改、暂停或恢复、立即运行、删除，都在宿主确认之后报。 */
   trackScheduleCreate(shape: ScheduleTrackingShape): void;
   trackScheduleUpdate(): void;
@@ -84,6 +88,9 @@ const EVENT_FEATURE_TOGGLE = "feature.enable.toggle";
 const EVENT_TS_PLUGIN_INSTALL = "ts_plugin.install.success";
 const EVENT_TS_PLUGIN_TOGGLE = "ts_plugin.enable.toggle";
 const EVENT_TS_PLUGIN_UNINSTALL = "ts_plugin.uninstall.success";
+const EVENT_DATA_SOURCE_INSTALL = "data_source.install.success";
+const EVENT_DATA_SOURCE_UNINSTALL = "data_source.uninstall.success";
+const EVENT_DATA_SOURCE_TOGGLE = "data_source.enable.toggle";
 const EVENT_SCHEDULE_CREATE = "schedule.create.success";
 const EVENT_SCHEDULE_UPDATE = "schedule.update.success";
 const EVENT_SCHEDULE_TOGGLE = "schedule.enable.toggle";
@@ -186,6 +193,23 @@ export const trackingService: TrackingService = {
 
   trackTsPluginUninstall(pluginName, removeData) {
     sendEvent(EVENT_TS_PLUGIN_UNINSTALL, { plugin_name: pluginName, remove_data: removeData });
+  },
+
+  trackDataSourceInstall(sourceId, action) {
+    sendEvent(EVENT_DATA_SOURCE_INSTALL, { source_id: sourceId, action });
+  },
+
+  trackDataSourceUninstall(sourceId) {
+    sendEvent(EVENT_DATA_SOURCE_UNINSTALL, { source_id: sourceId });
+  },
+
+  trackDataSourceToggle(sourceId, enabled, categoryId) {
+    sendEvent(EVENT_DATA_SOURCE_TOGGLE, {
+      source_id: sourceId,
+      enabled,
+      scope: categoryId ? "category" : "source",
+      category_id: categoryId,
+    });
   },
 
   trackScheduleCreate({ target, repeat, suggestionId }) {

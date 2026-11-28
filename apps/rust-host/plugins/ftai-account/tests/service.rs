@@ -1129,3 +1129,175 @@ mod ftshare_api_key {
         );
     }
 }
+
+mod tracking {
+    use super::*;
+    use ftai_plugin_ftai_account::{
+        MAX_TRACKING_PROPERTIES_BYTES, MAX_TRACKING_PROPERTY_CHARS, sanitize_tracking_properties,
+    };
+    use serde_json::Map;
+
+    async fn start_with_tracking(
+        fixture: &Fixture,
+        tracking_enabled: Option<bool>,
+    ) -> Arc<FtaiAccount> {
+        fixture.users.lock().unwrap().push(("tok", "u1", false));
+        fixture
+            .credentials
+            .set(&reference("FTAI_USER_TOKEN"), "tok")
+            .await
+            .unwrap();
+        fixture.app.register(ftai_plugin_network::plugin()).unwrap();
+        fixture
+            .app
+            .register(ftai_plugin_ftai_account::plugin())
+            .unwrap();
+        let mut config = json!({
+            "home": fixture.dir.path(),
+            "accountBaseUrl": fixture.server.url,
+            "ftaiBaseUrl": fixture.server.url,
+            "appVersion": "0.15.2",
+        });
+        if let Some(enabled) = tracking_enabled {
+            config["trackingEnabled"] = json!(enabled);
+        }
+        fixture
+            .app
+            .compose(&[
+                (
+                    "network",
+                    json!({ "configPath": fixture.dir.path().join("fetch-proxy.json") }),
+                ),
+                ("ftai-account", config),
+            ])
+            .unwrap();
+        assert_eq!(
+            fixture.app.settled("network").await.unwrap(),
+            PluginStatus::Active
+        );
+        assert_eq!(
+            fixture.app.settled("ftai-account").await.unwrap(),
+            PluginStatus::Active
+        );
+        let account = fixture.app.context().get(FTAI_ACCOUNT).unwrap();
+        account.restored().await;
+        account
+    }
+
+    #[test]
+    fn sanitize_keeps_scalars_truncates_strings_and_drops_nested_or_oversized() {
+        let mut ok = Map::new();
+        ok.insert("source_id".into(), json!("ftshare"));
+        ok.insert("ok".into(), json!(true));
+        ok.insert("duration_ms".into(), json!(42));
+        ok.insert("error_kind".into(), Value::Null);
+        ok.insert(
+            "long".into(),
+            json!("中".repeat(MAX_TRACKING_PROPERTY_CHARS + 20)),
+        );
+        let cleaned = sanitize_tracking_properties(&ok).unwrap();
+        assert_eq!(cleaned["source_id"], json!("ftshare"));
+        assert_eq!(cleaned["ok"], json!(true));
+        assert_eq!(cleaned["duration_ms"], json!(42));
+        assert_eq!(cleaned["error_kind"], Value::Null);
+        assert_eq!(
+            cleaned["long"].as_str().unwrap().chars().count(),
+            MAX_TRACKING_PROPERTY_CHARS
+        );
+
+        let mut nested_obj = Map::new();
+        nested_obj.insert("params".into(), json!({ "code": "600000" }));
+        assert!(sanitize_tracking_properties(&nested_obj).is_none());
+
+        let mut nested_arr = Map::new();
+        nested_arr.insert("items".into(), json!(["a"]));
+        assert!(sanitize_tracking_properties(&nested_arr).is_none());
+
+        let mut oversized = Map::new();
+        for index in 0..40 {
+            oversized.insert(
+                format!("key_{index}"),
+                json!("z".repeat(MAX_TRACKING_PROPERTY_CHARS)),
+            );
+        }
+        assert!(serde_json::to_string(&oversized).unwrap().len() > MAX_TRACKING_PROPERTIES_BYTES);
+        assert!(sanitize_tracking_properties(&oversized).is_none());
+    }
+
+    #[tokio::test]
+    async fn debug_default_skips_reporting_and_explicit_enabled_delivers_sanitized_events() {
+        // debug 构建下缺省 trackingEnabled 为关闭，埋点不会发往服务端。
+        let skipped = Fixture::new().await;
+        let base = handler(skipped.users.clone());
+        skipped
+            .server
+            .respond(move |request| match request.target.as_str() {
+                "/api/v1/event" => Reply::json(200, json!({})),
+                _ => base(request),
+            });
+        let account = start_with_tracking(&skipped, None).await;
+        let mut props = Map::new();
+        props.insert("source_id".into(), json!("ftshare"));
+        account.track("data_source.query".into(), props);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        let event_requests: Vec<_> = skipped
+            .server
+            .taken()
+            .into_iter()
+            .filter(|request| request.target == "/api/v1/event")
+            .collect();
+        assert!(event_requests.is_empty());
+
+        // 显式开启后，合法标量事件正常发出，非法嵌套属性被整条丢弃。
+        let enabled = Fixture::new().await;
+        let base = handler(enabled.users.clone());
+        enabled
+            .server
+            .respond(move |request| match request.target.as_str() {
+                "/api/v1/event" => Reply::json(200, json!({})),
+                _ => base(request),
+            });
+        let account = start_with_tracking(&enabled, Some(true)).await;
+        let mut bad = Map::new();
+        bad.insert("params".into(), json!({ "secret": "x" }));
+        account.track("data_source.query".into(), bad);
+        account.track("   ".into(), Map::new());
+
+        let mut good = Map::new();
+        good.insert("source_id".into(), json!("ftshare"));
+        good.insert("ok".into(), json!(true));
+        account.track("data_source.query".into(), good);
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let delivered = loop {
+            let events: Vec<_> = enabled
+                .server
+                .taken()
+                .into_iter()
+                .filter(|request| request.target == "/api/v1/event")
+                .collect();
+            if !events.is_empty() {
+                break events;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "tracking event was not delivered"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(delivered.len(), 1);
+        let payload: Value = serde_json::from_str(&delivered[0].body).unwrap();
+        assert_eq!(
+            payload,
+            json!({
+                "event": "data_source.query",
+                "platform": "desktop",
+                "app_version": "0.15.2",
+                "properties": {
+                    "source_id": "ftshare",
+                    "ok": true,
+                }
+            })
+        );
+    }
+}

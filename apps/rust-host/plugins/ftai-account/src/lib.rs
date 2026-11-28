@@ -97,6 +97,50 @@ pub struct Config {
     /// 给插件换的 FTShare 令牌的受众（[`FtaiAccount::ftshare_token`]）；默认 [`FTSHARE_RESOURCE`]。
     #[serde(default)]
     pub ftshare_resource: Option<String>,
+    /// 是否向服务端上报埋点；缺省时仅在非 debug 构建且未设 `FTAI_DEV_FILE_CREDENTIALS=1`（开发/走查态）时上报。
+    #[serde(default)]
+    pub tracking_enabled: Option<bool>,
+}
+
+/// 单个埋点字符串属性的字符上限，超出截断（与前端 `tracking-properties.ts` 对齐）。
+pub const MAX_TRACKING_PROPERTY_CHARS: usize = 512;
+/// 埋点属性对象序列化后的字节上限（后端限 16 KiB，留一半余量；与前端对齐）。
+pub const MAX_TRACKING_PROPERTIES_BYTES: usize = 8 * 1024;
+
+/// 宿主默认的埋点开关：debug 构建与开发/走查凭据模式（`FTAI_DEV_FILE_CREDENTIALS=1`）一律不上报，避免污染正式统计。
+fn default_tracking_enabled() -> bool {
+    !cfg!(debug_assertions) && std::env::var("FTAI_DEV_FILE_CREDENTIALS").as_deref() != Ok("1")
+}
+
+/// 净化埋点属性（与前端 `sanitizeProperties` 同口径）：只允许标量，字符串按字符数截断至上限，
+/// 出现数组/对象、非有限数字或序列化体积超限时返回 `None` 整条丢弃，防止内容类数据混入埋点。
+pub fn sanitize_tracking_properties(properties: &TrackingProperties) -> Option<TrackingProperties> {
+    let mut sanitized = TrackingProperties::new();
+    for (key, value) in properties {
+        let cleaned = match value {
+            Value::Null | Value::Bool(_) => value.clone(),
+            Value::Number(number) => {
+                if number.is_i64() || number.is_u64() || number.as_f64().is_some_and(f64::is_finite)
+                {
+                    value.clone()
+                } else {
+                    return None;
+                }
+            }
+            Value::String(text) => {
+                let mut chars = text.chars();
+                let prefix: String = chars.by_ref().take(MAX_TRACKING_PROPERTY_CHARS).collect();
+                Value::String(prefix)
+            }
+            // 数组与对象一律拒绝整条事件，避免对话、查询参数或响应内容意外混入。
+            Value::Array(_) | Value::Object(_) => return None,
+        };
+        sanitized.insert(key.clone(), cleaned);
+    }
+    if serde_json::to_string(&sanitized).ok()?.len() > MAX_TRACKING_PROPERTIES_BYTES {
+        return None;
+    }
+    Some(sanitized)
 }
 
 /// FTShare 令牌的默认受众：REST 网关与 MCP 共用（docs/plugins/capabilities.md）。要与 user-service 里 `ftai-desktop` 可换的受众
@@ -214,6 +258,8 @@ pub struct FtaiAccount {
     /// 可选的外部账号扩展（托管模型通道、CLI 凭据步骤、远程配对附加载荷等）。
     extension: Mutex<Option<Arc<dyn AccountExtension>>>,
     app_version: Option<String>,
+    /// 是否实际向服务端发埋点（开发/走查态关闭，防止污染正式指标）。
+    tracking_enabled: bool,
     state: Mutex<State>,
     /// 每次变化加一，`watch` 据此推送快照。
     changes: watch::Sender<u64>,
@@ -292,6 +338,9 @@ impl FtaiAccount {
             token_ref,
             extension: Mutex::new(None),
             app_version: config.app_version.filter(|version| !version.is_empty()),
+            tracking_enabled: config
+                .tracking_enabled
+                .unwrap_or_else(default_tracking_enabled),
             state: Mutex::new(State::default()),
             changes: watch::Sender::new(0),
             restored: watch::Sender::new(false),
@@ -1258,8 +1307,21 @@ impl FtaiAccount {
     }
 
     /// 发一条业务埋点，补上登录身份、平台与应用版本。即发即忘：不重试、不排队，失败只记 debug——埋点不得影响业务流程。
-    /// 等保存的登录恢复完再判断身份；未登录时丢弃。属性的净化由界面做。
+    /// 开发/走查态不发出；属性不合规时整条丢弃；等保存的登录恢复完再判断身份，未登录时丢弃。
     pub fn track(&self, event: String, properties: TrackingProperties) {
+        if event.trim().is_empty() {
+            tracing::debug!("ftai-account: dropped tracking event (empty name)");
+            return;
+        }
+        let Some(properties) = sanitize_tracking_properties(&properties) else {
+            tracing::debug!("ftai-account: dropped tracking event {event} (invalid properties)");
+            return;
+        };
+        if !self.tracking_enabled {
+            let payload = serde_json::Value::Object(properties);
+            tracing::debug!("ftai-account: skipped tracking event {event} (dev mode): {payload}");
+            return;
+        }
         let account = self.this();
         self.ctx.spawn(async move {
             account.restored().await;
