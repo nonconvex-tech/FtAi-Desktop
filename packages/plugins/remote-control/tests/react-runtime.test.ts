@@ -18,10 +18,21 @@ const host = (changes: Partial<RemoteControlState> = {}): RemoteControlState => 
   pairing: 'required',
   pairingRequests: [],
   trustedDevices: [],
+  activeConnections: [],
   connection: 'connected',
+  connectedAt: 1_700_000_000_000,
+  localDevice: {
+    name: 'Test MacBook.local',
+    os: 'macos',
+    arch: 'aarch64',
+    appVersion: '0.15.0',
+    localIp: '192.168.1.20',
+    unattended: false,
+  },
   serverId: 'desktop',
   permissionMode: 'autoReview',
   drivenSessionIds: [],
+  join: null,
   ...changes,
 })
 function setup() {
@@ -37,9 +48,11 @@ function setup() {
       return off
     }),
     turnOn: vi.fn(async () => {}),
+    turnOff: vi.fn(async () => {}),
     setPairing: vi.fn(async () => {}),
     respondPairing: vi.fn(async () => 'approved' as const),
     revokeDevice: vi.fn(async () => {}),
+    disconnectConnection: vi.fn(async () => true),
     setPermissionMode: vi.fn(async () => {}),
     entryCode: vi.fn(async () => 'data:image/png;base64,proof'),
   }
@@ -402,4 +415,38 @@ it('关掉确认框是稍后处理：不答复宿主，下一项接着弹；放�
   expect(p.runtime.getSnapshot()).toMatchObject({ currentPairing: { requestId: 'b' }, deferredPairings: 0, pairingResult: null })
   expect(p.port.respondPairing).not.toHaveBeenCalled()
   p.runtime.dispose(); expect(vi.getTimerCount()).toBe(0)
+})
+
+it('断开活跃连接走当前端口，失败可重试或收起；切换页内子视图通知历史刷新', async () => {
+  const p = setup(); await tick()
+  p.emit(host({
+    activeConnections: [{
+      connectionId: 7,
+      deviceId: 'phone-1',
+      deviceName: 'iPhone 16',
+      clientName: 'WeChat Mini',
+      clientVersion: '1.0.0',
+      trusted: true,
+      connectedAt: 1000,
+      lastActiveAt: 2000,
+      activeSessionCount: 1,
+    }],
+  }))
+  vi.mocked(p.port.disconnectConnection).mockRejectedValueOnce(new Error('network'))
+  await p.runtime.disconnectConnection(7)
+  expect(p.runtime.getSnapshot().error).toEqual({ kind: 'disconnect', connectionId: 7, deviceName: 'iPhone 16' })
+  p.runtime.retry(); await tick()
+  expect(p.port.disconnectConnection).toHaveBeenCalledTimes(2)
+  expect(p.port.disconnectConnection).toHaveBeenLastCalledWith(7)
+  expect(p.runtime.getSnapshot().error).toBeNull()
+  expect(p.track).toHaveBeenCalledWith('connection.disconnect', undefined)
+
+  const before = p.invalidate.mock.calls.length
+  p.runtime.setPageView('addServer')
+  expect(p.runtime.getSnapshot().pageView).toBe('addServer')
+  expect(p.invalidate).toHaveBeenCalledTimes(before + 1)
+  p.runtime.setPageView('main', { notify: false })
+  expect(p.runtime.getSnapshot().pageView).toBe('main')
+  expect(p.invalidate).toHaveBeenCalledTimes(before + 1)
+  p.runtime.dispose()
 })

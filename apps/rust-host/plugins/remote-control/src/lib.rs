@@ -148,6 +148,12 @@ struct RevokeParams {
     device_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DisconnectParams {
+    connection_id: u64,
+}
+
 /// 小写的连字符 UUID（`crypto.randomUUID()` 的写法；校验时大小写都认，同 0.12）。
 fn is_uuid(text: &str) -> bool {
     text.len() == 36
@@ -281,6 +287,21 @@ fn register_remote(ctx: &Context, service: &Arc<RemoteControl>) -> anyhow::Resul
                     .ok_or_else(gone)?
                     .revoke_device(&params.device_id)
                     .map_err(RemoteError::from)
+            }
+        },
+    )?;
+    let weak = Arc::downgrade(service);
+    remote.call(
+        ctx,
+        "ftaiRemoteControl.disconnectConnection",
+        move |params: DisconnectParams| {
+            let service = weak.upgrade();
+            async move {
+                Ok::<_, RemoteError>(
+                    service
+                        .ok_or_else(gone)?
+                        .disconnect_connection(params.connection_id),
+                )
             }
         },
     )?;
@@ -504,15 +525,18 @@ pub fn plugin() -> PluginSpec {
             invitation.clone(),
         )
         .await?;
-        let desktop = Arc::new(EngineDesktop::new(
-            ctx.clone(),
-            &engine,
-            &registry,
-            &side_chats,
-            account.clone(),
-            shared.clone(),
-            app_version,
-        ));
+        let desktop = Arc::new(
+            EngineDesktop::new(
+                ctx.clone(),
+                &engine,
+                &registry,
+                &side_chats,
+                account.clone(),
+                shared.clone(),
+                app_version,
+            )
+            .with_unattended(config.unattended),
+        );
         let relay = Relay::new(RelayTiming::default());
         let sink = relay.clone();
         let security: Arc<dyn StreamSecurity> = Arc::new(security);

@@ -8,7 +8,19 @@ export type RemoteDevice = { serverId: string, name: string,
 /**
  * Rust 的系统名（macos、linux、windows）。
  */
-os: string, online: boolean, 
+os: string, 
+/**
+ * Rust 的架构名（aarch64、x86_64）；服务端未返回时为空串。
+ */
+arch: string, 
+/**
+ * 登记时报给服务端的宿主版本号；未知时为 null。
+ */
+appVersion: string | null, online: boolean, 
+/**
+ * 最近一次在线的毫秒时间戳（服务端返回，用于离线设备展示）；未知时为 null。
+ */
+lastOnlineAt: number | null, 
 /**
  * 这台机器自己（安装标识相同）。
  */
@@ -20,9 +32,18 @@ current: boolean, };
 export type RemoteHostMethod = { name: string, stream: boolean, };
 
 /**
+ * 被控端在 `initialize` 响应里附带的环境摘要（经端到端加密通道传给控制端，不经中转服务端明文暴露）。
+ */
+export type RemoteHostInfo = { appVersion: string, os: string, arch: string, localIp: string | null, unattended: boolean, };
+
+/**
  * `ftaiRemoteControl.connect` 的推送。
  */
-export type RemoteConnectEvent = { "type": "pairing", code: string, } | { "type": "ready", connection: number, methods: Array<RemoteHostMethod>, } | { "type": "frame", frame: unknown, } | { "type": "joined", credential: RemoteJoinKey, };
+export type RemoteConnectEvent = { "type": "pairing", code: string, } | { "type": "ready", connection: number, methods: Array<RemoteHostMethod>, 
+/**
+ * 被控端在 `initialize` 里附带的环境摘要（版本、系统架构、局域网 IP 与运行模式）。
+ */
+hostInfo: RemoteHostInfo | null, } | { "type": "frame", frame: unknown, } | { "type": "joined", credential: RemoteJoinKey, };
 
 /**
  * 控制端共享的附加凭据去向。

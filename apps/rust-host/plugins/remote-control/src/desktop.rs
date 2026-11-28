@@ -33,7 +33,7 @@ use ftai_plugin_workspace::registry::{WorkspaceRegistry, realpath_normalize};
 use futures::future::BoxFuture;
 
 use crate::rpc::{
-    Desktop, DesktopIndex, IndexProject, IndexSession, ModelChoice, PermissionMode,
+    Desktop, DesktopIndex, HostInfo, IndexProject, IndexSession, ModelChoice, PermissionMode,
     RPC_INVALID_PARAMS, RPC_INVALID_REQUEST, RemoteModel, RemoteModelDefault, RemoteModelProvider,
     RemoteModels, RpcError, ThreadInfo, TurnInput, TurnsSnapshot, WatchSeed,
 };
@@ -283,6 +283,9 @@ pub struct EngineDesktop {
     account: Weak<dyn Account>,
     shared: Arc<Shared>,
     app_version: String,
+    os: String,
+    arch: String,
+    unattended: bool,
 }
 
 impl EngineDesktop {
@@ -304,7 +307,16 @@ impl EngineDesktop {
             account,
             shared,
             app_version,
+            os: std::env::consts::OS.to_owned(),
+            arch: std::env::consts::ARCH.to_owned(),
+            unattended: false,
         }
+    }
+
+    /// 标记无人值守模式（命令行安装的后台宿主），随 `initialize` 响应的 `hostInfo` 告知控制端。
+    pub fn with_unattended(mut self, unattended: bool) -> EngineDesktop {
+        self.unattended = unattended;
+        self
     }
 
     fn engine(&self) -> Result<Arc<Engine>, RpcError> {
@@ -491,6 +503,16 @@ impl EngineDesktop {
 impl Desktop for EngineDesktop {
     fn app_version(&self) -> &str {
         &self.app_version
+    }
+
+    fn host_info(&self) -> Option<HostInfo> {
+        Some(HostInfo {
+            app_version: self.app_version.clone(),
+            os: self.os.clone(),
+            arch: self.arch.clone(),
+            local_ip: crate::api::detect_local_ip(),
+            unattended: self.unattended,
+        })
     }
 
     async fn start_thread(

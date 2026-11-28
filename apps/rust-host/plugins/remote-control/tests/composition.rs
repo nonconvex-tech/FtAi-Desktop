@@ -397,7 +397,7 @@ async fn the_controller_methods_stay_callable_after_the_plugin_starts() {
     let devices = call(&remote, "ftaiRemoteControl.devices", Value::Null).await;
     assert_eq!(
         devices,
-        json!([{ "serverId": "s1", "name": "box", "os": "linux", "online": true, "current": false }])
+        json!([{ "serverId": "s1", "name": "box", "os": "linux", "arch": "", "appVersion": null, "online": true, "lastOnlineAt": null, "current": false }])
     );
     fixture.app.shutdown();
 }

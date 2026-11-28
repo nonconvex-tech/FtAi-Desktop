@@ -225,8 +225,34 @@ it('the device center gets each device with its translated status and pending co
   const center = f.center.current!
   expect(center.supported).toBe(true)
   expect(center.devices).toEqual([
-    { id: 'd1', name: 'server', os: 'linux', status: { kind: 'ready' }, pending: 1 },
-    { id: 'd2', name: 'Unnamed device', os: 'linux', status: { kind: 'failed', reason: 'Pairing request was rejected', retrying: false }, pending: 0 },
+    {
+      id: 'd1',
+      name: 'server',
+      os: 'linux',
+      arch: '',
+      appVersion: null,
+      localIp: null,
+      unattended: false,
+      connectedAt: null,
+      projectCount: 1,
+      sessionCount: 3,
+      status: { kind: 'ready' },
+      pending: 1,
+    },
+    {
+      id: 'd2',
+      name: 'Unnamed device',
+      os: 'linux',
+      arch: '',
+      appVersion: null,
+      localIp: null,
+      unattended: false,
+      connectedAt: null,
+      projectCount: 0,
+      sessionCount: 0,
+      status: { kind: 'failed', reason: 'Pairing request was rejected', retrying: false },
+      pending: 0,
+    },
   ])
   act(() => center.retry('d2'))
   expect(f.remoteDevices.retry).toHaveBeenCalledWith('d2')
@@ -284,7 +310,7 @@ it('a new chat from the device group is a draft on that device', async () => {
 
 it('the add dialog lists online devices and folds offline ones into a group', async () => {
   const f = await fixture()
-  const candidate = (serverId: string, online: boolean): RemoteDevice => ({ serverId, name: `box-${serverId}`, os: 'linux', online, current: false })
+  const candidate = (serverId: string, online: boolean): RemoteDevice => ({ serverId, name: `box-${serverId}`, os: 'linux', arch: 'x86_64', appVersion: null, online, lastOnlineAt: null, current: false })
   const dialog = async (devices: RemoteDevice[]) => {
     f.remoteDevices.available.mockResolvedValue(devices)
     await act(async () => f.shell.sidebar.openAddDevice())
@@ -359,17 +385,20 @@ it('a dismissed pairing stays closed through new codes; the footer row brings it
   expect(f.element.querySelector('[data-sidebar-footer]')).toBeNull()
 })
 
-it('devices you can add are the online ones not added yet; adding one goes through the sidebar', async () => {
+it('devices you can add exclude this machine and added ones while keeping online/offline metadata; adding one goes through the sidebar', async () => {
   const f = await fixture()
   f.remoteDevices.available.mockResolvedValue([
-    { serverId: 'this', name: 'me', os: 'macos', online: true, current: true },
-    { serverId: 'd1', name: 'server', os: 'linux', online: true, current: false },
-    { serverId: 'old', name: 'server', os: 'linux', online: false, current: false },
+    { serverId: 'this', name: 'me', os: 'macos', arch: 'aarch64', appVersion: '0.15.0', online: true, lastOnlineAt: null, current: true },
+    { serverId: 'd1', name: 'server', os: 'linux', arch: 'x86_64', appVersion: '0.15.0', online: true, lastOnlineAt: null, current: false },
+    { serverId: 'old', name: 'server', os: 'linux', arch: 'x86_64', appVersion: null, online: false, lastOnlineAt: 1_700_000_000_000, current: false },
   ] as RemoteDevice[])
   // 加过的设备变化时重读（这里加了另一台）
   await f.setDevices([{ serverId: 'x', name: 'other', os: 'macos', status: { kind: 'connecting' } }])
   await act(async () => {})
-  expect(f.addable.current!.devices).toEqual([{ id: 'd1', name: 'server', os: 'linux' }])
+  expect(f.addable.current!.devices).toEqual([
+    { id: 'd1', name: 'server', os: 'linux', arch: 'x86_64', appVersion: '0.15.0', online: true, lastOnlineAt: null },
+    { id: 'old', name: 'server', os: 'linux', arch: 'x86_64', appVersion: null, online: false, lastOnlineAt: 1_700_000_000_000 },
+  ])
   const add = vi.spyOn(f.shell.sidebar, 'addDevice').mockResolvedValue(true)
   await act(async () => f.addable.current!.add('d1'))
   expect(add).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ serverId: 'd1', name: 'server' }))

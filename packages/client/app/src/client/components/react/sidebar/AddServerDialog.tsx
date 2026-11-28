@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
 import { IconCheck, IconCopy, IconLoader2, IconServer } from '@tabler/icons-react'
+import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { useShell } from '@/composables/react/useShell'
 import { useManagedModelExtension } from '@/lib/managed-provider-registry'
 import { formatPairingCode } from '@/lib/remote-device-status'
 import { DeviceProblem } from '../remote/DeviceStatus'
@@ -14,9 +16,8 @@ import { Button } from '../ui/Button'
 import { Switch } from '../ui/Switch'
 
 /**
- * 「添加新的 Linux 服务器」（流程见 stores/react/server-setup.ts）。三段竖排：在服务器上运行命令 → 在浏览器里确认登录 →
- * 连接。没有「下一步」：每一段由真实状态推进，用户只复制命令、在浏览器里点确认。
- * 一轮流程跟着对话框走：打开时开始，关掉就停。
+ * 「添加新的 Linux 服务器」对话框（流程见 stores/react/server-setup.ts）。三段竖排：在服务器上运行命令 → 在浏览器里确认登录 →
+ * 连接。一轮流程跟着对话框走：打开时开始，关掉就停。
  */
 export function AddServerContent({ app, shell }: { app: ReactApplication; shell: ReactShell }) {
   const { t } = useCoreMessages()
@@ -38,7 +39,67 @@ export function AddServerContent({ app, shell }: { app: ReactApplication; shell:
   )
 }
 
-function ServerSteps({ app, shell, setup }: { app: ReactApplication; shell: ReactShell; setup: ServerSetup }) {
+/**
+ * 「设备」专属页内嵌的「添加 Linux 服务器」向导：复用同一套步骤与托管凭据共享逻辑，但由 `application.serverSetup` 保活，
+ * 切换去首页或设置页后再切回不会丢掉这一轮进度。
+ */
+export function ServerSetupPanel({
+  onSwitchToAccountDevices,
+  onDoneReveal,
+}: {
+  onSwitchToAccountDevices?: () => void
+  onDoneReveal?: (serverId: string) => void
+}) {
+  const app = useApplication()
+  const shell = useShell()
+  const manager = app.serverSetup
+  const active = useStore(manager?.store ?? NO_SERVER_SETUP, (state) => state.active)
+  useEffect(() => {
+    manager?.ensure()
+  }, [manager])
+  if (!active) return null
+  return (
+    <ServerSteps
+      app={app}
+      shell={shell}
+      setup={active}
+      inline
+      onAddListed={onSwitchToAccountDevices}
+      onDoneReveal={(serverId) => {
+        manager?.cancel()
+        if (onDoneReveal) onDoneReveal(serverId)
+        else {
+          shell.openHome()
+          if (!shell.layout.store.getState().open) shell.layout.setOpen(true)
+          shell.sidebar.revealDevice(serverId)
+        }
+      }}
+    />
+  )
+}
+
+const NO_SERVER_SETUP = {
+  getState: () => ({ active: null as ServerSetup | null }),
+  getInitialState: () => ({ active: null as ServerSetup | null }),
+  setState: () => {},
+  subscribe: () => () => {},
+}
+
+function ServerSteps({
+  app,
+  shell,
+  setup,
+  inline = false,
+  onAddListed,
+  onDoneReveal,
+}: {
+  app: ReactApplication
+  shell: ReactShell
+  setup: ServerSetup
+  inline?: boolean
+  onAddListed?: () => void
+  onDoneReveal?: (serverId: string) => void
+}) {
   const { t } = useCoreMessages()
   const state = useStore(setup.store)
   const device = useStore(app.remoteDevices?.store ?? NO_REMOTE_DEVICES, (s) =>
@@ -175,6 +236,10 @@ function ServerSteps({ app, shell, setup }: { app: ReactApplication; shell: Reac
                 className="shrink-0"
                 onClick={() => {
                   const serverId = state.serverId!
+                  if (onDoneReveal) {
+                    onDoneReveal(serverId)
+                    return
+                  }
                   shell.sidebar.dismissDialog()
                   shell.openHome()
                   if (!shell.layout.store.getState().open) shell.layout.setOpen(true)
@@ -195,10 +260,10 @@ function ServerSteps({ app, shell, setup }: { app: ReactApplication; shell: Reac
         </p>
       )}
       {failed ? (
-        <FailedNotice app={app} shell={shell} setup={setup} notice={state.notice ?? 'failed'} />
+        <FailedNotice app={app} shell={shell} setup={setup} notice={state.notice ?? 'failed'} onAddListed={onAddListed} />
       ) : (
-        // 命令还没在服务器上运行时关掉没有损失，不提示；运行之后关掉会丢下这一轮
-        ran && phase !== 'done' && <p className="border-t border-border/60 pt-3 text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.closeHint')}</p>
+        // 弹窗模式在命令运行后关掉会丢下这一轮，才需要提示；页内保活模式切走不会丢进度，不显示该警告
+        !inline && ran && phase !== 'done' && <p className="border-t border-border/60 pt-3 text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.closeHint')}</p>
       )}
     </>
   )
@@ -208,14 +273,26 @@ function ServerSteps({ app, shell, setup }: { app: ReactApplication; shell: Reac
  * 这一轮没成：说原因，按原因给出路。服务器已经登录、只是没上线时（`offline`），它上线后会出现在「添加远程设备」的列表里，
  * 不用重跑命令；这台电脑没登录时先去登录；其余重新生成命令。
  */
-function FailedNotice({ app, shell, setup, notice }: { app: ReactApplication; shell: ReactShell; setup: ServerSetup; notice: ServerSetupNotice }) {
+function FailedNotice({
+  app,
+  shell,
+  setup,
+  notice,
+  onAddListed,
+}: {
+  app: ReactApplication
+  shell: ReactShell
+  setup: ServerSetup
+  notice: ServerSetupNotice
+  onAddListed?: () => void
+}) {
   const { t } = useCoreMessages()
   return (
     <div className="flex flex-col items-start gap-3 border-t border-border/60 pt-3">
       <p role="alert" className="text-sm text-foreground">{t(`sidebar.remoteDevices.server.notices.${notice}`)}</p>
       <div className="flex flex-wrap gap-2">
         {notice === 'offline' && (
-          <Button size="sm" onClick={() => shell.sidebar.openAddDevice()}>{t('sidebar.remoteDevices.server.addListed')}</Button>
+          <Button size="sm" onClick={() => (onAddListed ? onAddListed() : shell.sidebar.openAddDevice())}>{t('sidebar.remoteDevices.server.addListed')}</Button>
         )}
         {notice === 'signedOut' && app.personalSettings && (
           <Button size="sm" onClick={() => void app.personalSettings?.startLogin()}>{t('sidebar.remoteDevices.signIn')}</Button>

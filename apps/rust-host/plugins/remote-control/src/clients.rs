@@ -103,6 +103,14 @@ pub enum ClientEvent {
 
 type StreamKey = (String, String);
 
+/// 一条已就绪连接对应的对端设备身份（来自端到端握手）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientPeer {
+    pub public_key: String,
+    pub device_id: String,
+    pub device_name: String,
+}
+
 /// 一条流的端到端加密阶段。
 enum Phase {
     /// 回了 hello，等 reveal。`listed` 是 hello 时这台设备在不在已配对名单里。
@@ -113,6 +121,8 @@ enum Phase {
     /// 握手完成，等本机确认（`ticket` 是这次等待的编号）。
     AwaitingApproval {
         public_key: String,
+        device_id: String,
+        device_name: String,
         opener: FrameOpener,
         sealer: FrameSealer,
         ticket: u64,
@@ -122,6 +132,8 @@ enum Phase {
     },
     Ready {
         public_key: String,
+        device_id: String,
+        device_name: String,
         opener: FrameOpener,
         sealer: FrameSealer,
     },
@@ -341,6 +353,8 @@ impl RemoteClients {
         let stream = self.streams.get_mut(&key).expect("found above");
         if let Some(Phase::AwaitingApproval {
             public_key,
+            device_id,
+            device_name,
             opener,
             sealer,
             ..
@@ -348,6 +362,8 @@ impl RemoteClients {
         {
             stream.phase = Some(Phase::Ready {
                 public_key,
+                device_id,
+                device_name,
                 opener,
                 sealer,
             });
@@ -364,6 +380,44 @@ impl RemoteClients {
     pub fn device_of(&self, conn: ConnId) -> Option<String> {
         let stream = self.streams.get(self.conns.get(&conn)?)?;
         stream.phase.as_ref().map(Phase::device_key)
+    }
+
+    /// 这条连接的对端设备身份（长期公钥、设备标识与握手时自报的设备名）。
+    pub fn peer_of(&self, conn: ConnId) -> Option<ClientPeer> {
+        let stream = self.streams.get(self.conns.get(&conn)?)?;
+        match stream.phase.as_ref()? {
+            Phase::Ready {
+                public_key,
+                device_id,
+                device_name,
+                ..
+            }
+            | Phase::AwaitingApproval {
+                public_key,
+                device_id,
+                device_name,
+                ..
+            } => Some(ClientPeer {
+                public_key: public_key.clone(),
+                device_id: device_id.clone(),
+                device_name: device_name.clone(),
+            }),
+            Phase::AwaitingReveal { .. } => None,
+        }
+    }
+
+    /// 主动断开某条活跃连接（不撤销永久配对：加密模式下发 `handshakeFailed` 让对端即时感知断开，下次仍可免验证重连）。
+    pub fn disconnect_connection(&mut self, conn: ConnId) -> Vec<ClientEvent> {
+        let mut events = Vec::new();
+        let Some(key) = self.conns.get(&conn).cloned() else {
+            return events;
+        };
+        if self.security.is_some() {
+            self.fail(&key, E2eErrorCode::HandshakeFailed, &mut events);
+        } else {
+            self.close_stream(&key, &mut events);
+        }
+        events
     }
 
     /// 断开某台设备（长期公钥的 base64）的所有流（本机移除了这台设备、同一设备换了密钥），包括还没完成握手或等待本机
@@ -582,6 +636,8 @@ impl RemoteClients {
                     key,
                     Phase::Ready {
                         public_key,
+                        device_id: channel.hello.device_id,
+                        device_name: channel.hello.device_name,
                         opener: channel.opener,
                         sealer: channel.sealer,
                     },
@@ -611,11 +667,13 @@ impl RemoteClients {
                 .features
                 .iter()
                 .any(|feature| feature == E2E_FEATURE_PAIRING_MISMATCH);
+            let device_id = channel.hello.device_id;
+            let device_name = channel.hello.device_name;
             events.push(ClientEvent::PairingRequested(PairingTicket {
                 id: ticket,
                 candidate: PairingCandidate {
-                    device_id: channel.hello.device_id,
-                    device_name: channel.hello.device_name,
+                    device_id: device_id.clone(),
+                    device_name: device_name.clone(),
                     public_key: public_key.clone(),
                     verification_code: channel.verification_code,
                     joined,
@@ -626,6 +684,8 @@ impl RemoteClients {
                 key,
                 Phase::AwaitingApproval {
                     public_key,
+                    device_id,
+                    device_name,
                     opener: channel.opener,
                     sealer: channel.sealer,
                     ticket,
@@ -875,6 +935,8 @@ mod tests {
     fn ready(public_key: &str, exhausted: bool) -> Phase {
         Phase::Ready {
             public_key: public_key.into(),
+            device_id: public_key.into(),
+            device_name: public_key.into(),
             opener: FrameOpener::new(&KEY, Direction::ClientToDesktop),
             sealer: sealer(exhausted),
         }
@@ -930,6 +992,8 @@ mod tests {
             None,
             Phase::AwaitingApproval {
                 public_key: "phone-1".into(),
+                device_id: "phone-1".into(),
+                device_name: "Phone 1".into(),
                 opener: FrameOpener::new(&KEY, Direction::ClientToDesktop),
                 sealer: sealer(true),
                 ticket: 7,

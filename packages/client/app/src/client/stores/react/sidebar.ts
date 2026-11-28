@@ -129,11 +129,12 @@ export function createSidebar(
   // - 用户关掉后这台设备不再自动弹，直到它连上或被移除：验证码过期后会自动重连、换一个新码，不能每换一次就打断一次。
   //   底部的「等待配对」行（openPairing）可以随时重新打开。
   // - 同时有几台等配对时一次只开一台，关掉一台再弹下一台。
-  // - 「添加新的 Linux 服务器」开着时不弹：它自己显示那台服务器的配对码；关掉它之后还在等配对的照常弹出。
+  // - 「添加新的 Linux 服务器」或「设备」专属页开着时不弹：页面内会直接内联展示那台设备的 6 位配对码；离开后还在等配对的照常提示。
   const dismissedPairings = new Set<string>()
   function syncPairing() {
     if (lifetime.disposed || !app.remoteDevices) return
-    if (store.getState().dialog?.kind === 'addServer') {
+    const inDevicesPage = features.store.getState().view === 'feature:remote-control'
+    if (store.getState().dialog?.kind === 'addServer' || inDevicesPage) {
       if (store.getState().pairing !== null) store.setState({ pairing: null })
       return
     }
@@ -154,6 +155,11 @@ export function createSidebar(
     lifetime.add(
       app.remoteDevices.store.subscribe((next, before) => {
         if (next.devices !== before.devices) syncPairing()
+      })
+    )
+    lifetime.add(
+      features.store.subscribe((next, before) => {
+        if (next.view !== before.view) syncPairing()
       })
     )
     lifetime.add(

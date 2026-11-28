@@ -14,6 +14,14 @@ enabled: boolean,
  */
 pairing: RemotePairingMode, connection: RemoteControlConnection, 
 /**
+ * 本机最近一次成功连上中继服务的毫秒时间戳；未连接时为 null。
+ */
+connectedAt: number | null, 
+/**
+ * 本机的名称、系统、架构、版本与局域网 IP。
+ */
+localDevice: RemoteLocalDevice, 
+/**
  * 服务端给这台桌面端的 id（二维码用）；还没登记上时为 null。
  */
 serverId: string | null, 
@@ -26,6 +34,10 @@ permissionMode: PermissionMode | null,
  */
 drivenSessionIds: Array<string>, 
 /**
+ * 此刻正连在本机上的控制端连接列表（含已配对与临时连接）。
+ */
+activeConnections: Array<RemoteActiveConnection>, 
+/**
  * 等待本机确认的配对请求，按到达顺序。
  */
 pairingRequests: Array<RemotePairingRequest>, 
@@ -37,6 +49,39 @@ trustedDevices: Array<RemoteTrustedDevice>,
  * 用添加码接入（`ftaiRemoteControl.join`）的进展，给命令行看；没用过添加码时为 null。
  */
 join: RemoteJoinState | null, };
+
+/**
+ * 此刻正连在本机上的一条控制端连接（手机小程序或另一台桌面端）。
+ */
+export type RemoteActiveConnection = { 
+/**
+ * 本次连接标识（`ftaiRemoteControl.disconnectConnection` 用）。
+ */
+connectionId: number, deviceId: string, deviceName: string, 
+/**
+ * 对端在 `initialize` 里报的客户端名称（如 `FtAi Desktop`、小程序名）。
+ */
+clientName: string | null, 
+/**
+ * 对端在 `initialize` 里报的客户端版本。
+ */
+clientVersion: string | null, 
+/**
+ * 此刻是否在已配对名单内；关掉配对确认时临时连入的设备为 false。
+ */
+trusted: boolean, 
+/**
+ * 建立连接的毫秒时间戳。
+ */
+connectedAt: number, 
+/**
+ * 最近一次收到消息的毫秒时间戳。
+ */
+lastActiveAt: number, 
+/**
+ * 这条连接当前正在查看或订阅的会话数。
+ */
+activeSessionCount: number, };
 
 /**
  * 一台未配对的手机完成握手后等本机用户确认的请求（界面 `watch` 状态的 `pairingRequests`）。
@@ -86,6 +131,11 @@ export type RemoteJoinKey = "none" | "stored" | "rejected";
  * 这次添加进行到哪一步（`watch` 状态的 `join.status`）。
  */
 export type RemoteJoinStatus = "waiting" | "paired" | "failed" | "expired";
+
+/**
+ * 本机作为被控端展示给界面的身份与环境摘要。
+ */
+export type RemoteLocalDevice = { name: string, os: string, arch: string, appVersion: string, localIp: string | null, unattended: boolean, };
 
 /**
  * 连接到这台机器要不要在本机确认配对。

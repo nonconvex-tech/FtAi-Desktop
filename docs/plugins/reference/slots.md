@@ -93,6 +93,7 @@ description: 插件前端的功能定义 FeatureDefinition：所有挂载点的�
 | `sidePanelVisible?` | `() => boolean`                            | 返回 `false` 时暂时隐藏右侧栏，标签保持不变，例如让正文占满宽度                                                     |
 | `onOpen?`           | `() => void`                               | 通过导航打开页面时（导航栏、前进后退、插件自身的跳转）调用，发生在切换之前。需要每次回到首页时在这里重置状态        |
 | `history?`          | `FeatureViewHistory`                       | 让页面内部的位置进入前进、后退的历史                                                                                |
+| `renderWhenOff?`    | `boolean`                                  | 功能开关关闭时仍由视图自身渲染，不由应用替换为通用关闭页（用于开关仅控制部分能力的常驻功能）                        |
 | `internal?`         | `boolean`                                  | 只对内部用户显示，入口、打开和历史恢复都受此限制                                                                    |
 
 `rail` 的字段：

@@ -8,12 +8,15 @@ export interface ControlPort {
   setPairing(pairing: RemotePairingMode): Promise<void>
   respondPairing(requestId: string, code: string | null): Promise<RemotePairingAnswer>
   revokeDevice(deviceId: string): Promise<void>
+  disconnectConnection(connectionId: number): Promise<boolean>
   setPermissionMode(mode: PermissionMode): Promise<void>
   entryCode(): Promise<string>
 }
 export type ControlError =
   | { kind: 'connection' | 'permissionSync' | 'permissionSave' | 'setting' }
   | { kind: 'revoke', deviceId: string, deviceName: string }
+  | { kind: 'disconnect', connectionId: number, deviceName: string }
+export type DevicesPageView = 'main' | 'add' | 'addServer'
 export interface PairingResult {
   request: RemotePairingRequest
   kind: 'mismatch' | 'locked' | 'expired' | 'gone' | 'disconnected'
@@ -21,13 +24,16 @@ export interface PairingResult {
 export interface ControlSnapshot {
   identity: string | null
   host: RemoteControlState | null
+  /** 二维码视图是否处于展开状态（驱动按需拉取小程序码，离开页面或收起时自动取消）。 */
   open: boolean
+  /** 「设备」专属页当前的页内子视图（接入应用前进/后退历史）。 */
+  pageView: DevicesPageView
   busy: boolean
   error: ControlError | null
   connectionErrorAt: number | null
   currentPairing: RemotePairingRequest | null
   pairingResult: PairingResult | null
-  /** 用户关掉确认框、放到稍后处理的配对请求还有几份没过期（设备中心给入口找回，{@link resumePairing}）。 */
+  /** 用户关掉确认框、放到稍后处理的配对请求还有几份没过期（设备页给入口找回，{@link resumePairing}）。 */
   deferredPairings: number
   qr: string | null
   pairing: 'idle' | 'loading' | 'failed'
@@ -44,6 +50,7 @@ export function createRemoteControl(
     identity: null,
     host: null,
     open: false,
+    pageView: 'main',
     busy: false,
     error: null,
     connectionErrorAt: null,
@@ -158,9 +165,13 @@ export function createRemoteControl(
     const previous = state.host
     // 复制宿主快照，消费方不能持有可变数组；状态与驱动权在同一次发布中推进。
     const host = {
-      ...next, drivenSessionIds: [...next.drivenSessionIds],
-      pairingRequests: next.pairingRequests.map(request => ({ ...request })),
-      trustedDevices: next.trustedDevices.map(device => ({ ...device })),
+      ...next,
+      localDevice: next.localDevice ? { ...next.localDevice } : { name: '', os: '', arch: '', appVersion: '', localIp: null, unattended: false },
+      connectedAt: next.connectedAt ?? null,
+      drivenSessionIds: [...(next.drivenSessionIds ?? [])],
+      activeConnections: (next.activeConnections ?? []).map(item => ({ ...item })),
+      pairingRequests: (next.pairingRequests ?? []).map(request => ({ ...request })),
+      trustedDevices: (next.trustedDevices ?? []).map(device => ({ ...device })),
     }
     // 已答复请求在宿主回显消失前保留，避免闪回；只在本代快照中剪枝。
     for (const id of answered) if (id !== state.currentPairing?.requestId && !next.pairingRequests.some(request => request.requestId === id)) answered.delete(id)
@@ -291,7 +302,7 @@ export function createRemoteControl(
         pair++
         clearTimeout(expiry)
         // 状态流暂时失败时保留最后的设备与入口，只降级为连接异常；驱动权和旧配对请求立即失效。
-        const host = state.host ? { ...state.host, connection: 'errored' as const, drivenSessionIds: [], pairingRequests: [] } : null
+        const host = state.host ? { ...state.host, connection: 'errored' as const, connectedAt: null, drivenSessionIds: [], activeConnections: [], pairingRequests: [] } : null
         publish({ qr: null, pairing: 'idle', error: { kind: 'connection' }, connectionErrorAt: Date.now() })
         updatePairing(host)
         warn('state stream failed', error)
@@ -330,8 +341,14 @@ export function createRemoteControl(
     setIdentity(identity: string | null) {
       if (disposed || identity === state.identity) return
       clear()
-      publish({ identity, open: false })
+      publish({ identity, open: false, pageView: 'main' })
       connect()
+    },
+    /** 切换「设备」专属页内子视图；默认通知核心以写入前进/后退历史。 */
+    setPageView(pageView: DevicesPageView, options?: { notify?: boolean }) {
+      if (disposed || state.pageView === pageView) return
+      publish({ pageView })
+      if (options?.notify !== false) invalidate()
     },
     setPreference(value: PermissionMode, ready: boolean, write: typeof remember) {
       if (disposed) return
@@ -364,14 +381,15 @@ export function createRemoteControl(
     retryQr() {
       if (state.pairing === 'failed') void pairing()
     },
-    /** 收起设置类的错误：它没有可以原样重做的操作，用户再拨一次开关就是重试。 */
+    /** 收起设置类或断开连接类的错误。 */
     dismissError() {
-      if (!disposed && state.error?.kind === 'setting' && !state.busy) publish({ error: null })
+      if (!disposed && (state.error?.kind === 'setting' || state.error?.kind === 'disconnect') && !state.busy) publish({ error: null })
     },
     retry() {
       const failure = state.error
       if (!failure || state.busy) return
       if (failure.kind === 'revoke') void run((owner) => owner.revokeDevice(failure.deviceId), failure, () => track('device.revoke'))
+      else if (failure.kind === 'disconnect') void run(async (owner) => { await owner.disconnectConnection(failure.connectionId) }, failure, () => track('connection.disconnect'))
       else if (failure.kind === 'permissionSync') pushMode(mode)
       else if (failure.kind === 'permissionSave') {
         const value = mode
@@ -423,6 +441,16 @@ export function createRemoteControl(
       const device = state.host?.trustedDevices.find(device => device.deviceId === deviceId)
       if (!device) return Promise.resolve()
       return run((owner) => owner.revokeDevice(deviceId), { kind: 'revoke', deviceId, deviceName: device.deviceName }, () => track('device.revoke'))
+    },
+    /** 主动断开某条活跃控制端连接（不撤销永久配对）。 */
+    disconnectConnection(connectionId: number) {
+      const conn = state.host?.activeConnections.find(item => item.connectionId === connectionId)
+      if (!conn) return Promise.resolve()
+      return run(
+        async (owner) => { await owner.disconnectConnection(connectionId) },
+        { kind: 'disconnect', connectionId, deviceName: conn.deviceName },
+        () => track('connection.disconnect'),
+      )
     },
     drives(sessionId: string) {
       return !disposed && drivers() !== '[]' && !!state.host?.drivenSessionIds.includes(sessionId)

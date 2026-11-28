@@ -9,7 +9,8 @@ import { track } from '@ftai/plugin-sdk-internal/app'
 import type { RemoteControlState } from './host-types.ts'
 import { createRemoteControl } from './react/runtime.ts'
 import { createPairingDialog } from './react/PairingDialog.tsx'
-import { createPopover } from './react/Popover.tsx'
+import { createRailEntry } from './react/RailEntry.tsx'
+import { createDevicesPage } from './react/DevicesPage.tsx'
 import { createSettings } from './react/Settings.tsx'
 import { IconDevices } from '@tabler/icons-react'
 import zhCN from './i18n/zh-CN.ts'
@@ -35,7 +36,28 @@ export function apply(ctx: Context) {
     id: 'remote-control',
     name: () => messages.t('feature.title'),
     description: () => messages.t('feature.description'),
-    railFooter: createPopover(runtime, messages),
+    // 「设备」专属页：单向开关关闭时仍需管理本机接入的远程设备，因此不替换为通用关闭页
+    view: {
+      component: createDevicesPage(runtime, messages),
+      renderWhenOff: true,
+      toolbar: () => {
+        const view = runtime.getSnapshot().pageView
+        const title = view === 'addServer'
+          ? messages.t('addServer.title')
+          : view === 'add'
+            ? messages.t('addPage.title')
+            : messages.t('center.title')
+        return { title: () => title }
+      },
+      history: {
+        current: () => runtime.getSnapshot().pageView,
+        restore: (key) => {
+          runtime.setPageView(key === 'add' || key === 'addServer' ? key : 'main', { notify: false })
+        },
+        isRestorable: (key) => key === 'main' || key === 'add' || key === 'addServer',
+      },
+    },
+    railFooter: createRailEntry(runtime, messages),
     overlay: createPairingDialog(runtime, messages),
     // 这一行的详情页：应用在最前面放的启用开关就是「允许远程控制这台电脑」，插件的设置页在它后面（配对方式）
     settings: { label: () => messages.t('title'), icon: IconDevices, group: 'integrations', order: 50, component: createSettings(runtime, messages) },
@@ -58,6 +80,7 @@ export function apply(ctx: Context) {
           setPairing: (pairing) => unwrap(host.setPairing(pairing)),
           respondPairing: (id, code) => unwrap(host.respondPairing(id, code)),
           revokeDevice: (id) => unwrap(host.revokeDevice(id)),
+          disconnectConnection: (connectionId) => unwrap(host.disconnectConnection(connectionId)),
           setPermissionMode: (mode) => unwrap(host.setPermissionMode(mode)),
           entryCode: () => unwrap(host.entryCode()),
           watch(handler, failed) {

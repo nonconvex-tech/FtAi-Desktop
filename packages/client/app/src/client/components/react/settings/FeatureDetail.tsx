@@ -98,7 +98,7 @@ export function FeatureDetail({ row, featureId, standalone = false }: { row: Fea
         shell.features.canOpenSettings(registration),
     ),
     page = registrations.find(
-      (registration) => registration.feature.view?.more && shell.features.canOpen(registration),
+      (registration) => (registration.feature.view?.more || registration.feature.view?.renderWhenOff) && shell.features.canOpen(registration),
     ),
     notice = row.kind === "plugin" || row.plugin.enabled ? [] : (localized(row.plugin.enableNotice ?? null, locale()) ?? []),
     internal = registrations.some(({ feature }) => feature.view?.internal || feature.settings?.internal)

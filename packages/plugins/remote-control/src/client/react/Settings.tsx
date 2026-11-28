@@ -11,6 +11,7 @@ import {
   SettingsPage,
   SettingsRow,
   Switch,
+  useFeatureActions,
   useMessages,
 } from '@ftai/plugin-sdk/app'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
@@ -25,11 +26,28 @@ import type { RemoteControlRuntime } from './runtime.ts'
 export function createSettings(runtime: RemoteControlRuntime, scope: MessageScope) {
   return function RemoteControlSettings() {
     const { t } = useMessages(scope)
+    const actions = useFeatureActions('remote-control')
     const { state, identity, host } = useRemoteControl(runtime)
     const pairing = host?.pairing ?? 'required'
     const [confirming, setConfirming] = useState(false)
     return (
-      <SettingsPage title={t('title')} description={t('settings.description')}>
+      <SettingsPage
+        title={t('title')}
+        description={t('settings.description')}
+        action={
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 shrink-0 px-3"
+            onClick={() => {
+              if (state.pageView !== 'addServer') runtime.setPageView('main')
+              actions.openView()
+            }}
+          >
+            {t('settings.openDevicesPage')}
+          </Button>
+        }
+      >
         <SettingsGroup title={t('settings.group')} description={identity ? undefined : t('signInFirst')}>
           <SettingsRow
             title={t('settings.pairing')}

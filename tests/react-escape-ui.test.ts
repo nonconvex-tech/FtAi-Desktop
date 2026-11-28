@@ -48,6 +48,7 @@ vi.mock('../packages/plugin-sdk/lib/app.js', async () => ({
 }))
 vi.mock('../packages/plugin-sdk-internal/lib/app.js', () => ({
   useInternalFeatureMark: () => false,
+  useFeatureViewActive: () => false,
   useAccount: () => ({ user: { id: 'f55', activeCompanyId: 'unit' }, internal: true }),
   InternalUserMark: () => null,
   openFullDiskAccessSettings: pluginUI.openPermission,

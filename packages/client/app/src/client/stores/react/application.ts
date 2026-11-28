@@ -700,8 +700,41 @@ export function createApplication(services: ApplicationServices) {
         },
       })
     : undefined
+  // 页内「添加 Linux 服务器」向导的保活会话：切换页面不丢进度，主动取消、账号切换或应用释放时回收。
+  const serverSetupStore = createStore<{ active: ReturnType<typeof createServerSetup> | null }>(() => ({ active: null }))
+  const serverSetup = startServerSetup
+    ? {
+        store: serverSetupStore,
+        ensure() {
+          const existing = serverSetupStore.getState().active
+          if (existing) return existing
+          const created = startServerSetup()
+          serverSetupStore.setState({ active: created })
+          return created
+        },
+        cancel() {
+          const existing = serverSetupStore.getState().active
+          if (!existing) return
+          serverSetupStore.setState({ active: null })
+          existing.dispose()
+        },
+      }
+    : undefined
+  if (serverSetup) {
+    let lastAccountKey = JSON.stringify([identity.getState().account?.user?.id ?? null, identity.getState().account?.user?.activeCompanyId ?? null])
+    lifetime.add(
+      identity.subscribe((state) => {
+        const key = JSON.stringify([state.account?.user?.id ?? null, state.account?.user?.activeCompanyId ?? null])
+        if (key !== lastAccountKey) {
+          lastAccountKey = key
+          serverSetup.cancel()
+        }
+      })
+    )
+    lifetime.add(() => serverSetup.cancel())
+  }
   return {
-    remoteDevices, startServerSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, sideChats, chatNavigation, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
+    remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, sideChats, chatNavigation, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
     attachPanelTransfer(handler: NonNullable<typeof panelTransfer>) { panelTransfer = handler; return () => { if (panelTransfer === handler) panelTransfer = undefined } },
     attachPanelVisibility(provider: (id: string) => boolean) { panelVisibility = provider; return () => { if (panelVisibility === provider) panelVisibility = undefined } },
     attachMainSession(provider: () => string | null) { mainSessionProvider = provider; mainSessionChanged(); return () => { if (mainSessionProvider === provider) { mainSessionProvider = undefined; mainSessionChanged() } } },

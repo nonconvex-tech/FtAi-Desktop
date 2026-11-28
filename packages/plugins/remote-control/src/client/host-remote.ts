@@ -15,5 +15,7 @@ export interface RemoteControlRemote {
   /** 输入的验证码，或 null 表示拒绝；由宿主比对，请求已结束时回 `gone`。 */
   respondPairing(requestId: string, code: string | null): Promise<RemoteResult<RemotePairingAnswer>>
   revokeDevice(deviceId: string): Promise<RemoteResult<void>>
+  /** 主动断开某条活跃连接（不撤销永久配对）。 */
+  disconnectConnection(connectionId: number): Promise<RemoteResult<boolean>>
   entryCode(): Promise<RemoteResult<string>>
 }

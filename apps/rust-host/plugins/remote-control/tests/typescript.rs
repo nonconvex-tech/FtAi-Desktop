@@ -4,9 +4,10 @@ use ftai_ext::{TypeModule, check_typescript};
 use ftai_plugin_remote_control::controller::{
     ConnectEvent, Device, HostMethod, JoinEvent, JoinStart,
 };
+use ftai_plugin_remote_control::hub::ActiveConnection;
 use ftai_plugin_remote_control::pairing::PairingAnswer;
-use ftai_plugin_remote_control::rpc::PermissionMode;
-use ftai_plugin_remote_control::service::RemoteControlState;
+use ftai_plugin_remote_control::rpc::{HostInfo, PermissionMode};
+use ftai_plugin_remote_control::service::{LocalDeviceInfo, RemoteControlState};
 use ftai_plugin_remote_control::switch::PairingMode;
 
 #[test]
@@ -16,6 +17,8 @@ fn generated_typescript_is_current() {
         "packages/plugins/remote-control/src/client/host-types.ts",
         TypeModule::default()
             .add::<RemoteControlState>()
+            .add::<LocalDeviceInfo>()
+            .add::<ActiveConnection>()
             .add::<PermissionMode>()
             .add::<PairingMode>()
             .add::<PairingAnswer>(),
@@ -31,6 +34,7 @@ fn controller_typescript_is_current() {
         TypeModule::default()
             .add::<Device>()
             .add::<HostMethod>()
+            .add::<HostInfo>()
             .add::<ConnectEvent>()
             .add::<JoinStart>()
             .add::<JoinEvent>(),

@@ -1,10 +1,13 @@
 /** 一方插件的内部具名入口；所有实现由内部 SDK 的类型逐项核对。 */
-import { useCallback } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useStore } from 'zustand'
+import { useApplication } from '@/composables/react/useApplication'
 import { useFeatureAvailability } from '@/composables/react/useFeatureAvailability'
 import { usePluginHostSession } from '@/composables/react/usePluginWorkspace'
 import { useShell } from '@/composables/react/useShell'
 import { InternalUserMark as InternalUserMarkImpl } from '@/components/react/settings/AccountSettings'
+import { ServerSetupPanel as ServerSetupPanelImpl } from '@/components/react/sidebar/AddServerDialog'
+import { featureKey } from '@/lib/feature-ids'
 import { usePluginAccount, usePluginPermission } from '@/composables/react/usePluginAccount'
 import { usePluginNewChat, usePluginStartChat } from '@/composables/react/usePluginChat'
 import { usePluginAddableDevices, usePluginConnectedDevices } from '@/composables/react/usePluginConnectedDevices'
@@ -27,6 +30,14 @@ import {
 } from '@/lib/chat-sources-registry'
 import { authorizeInWindow as authorizeInWindowImpl, cancelAuthWindow as cancelAuthWindowImpl } from '@/services/auth-window.service'
 import { invokeHostCore as invokeHostCoreImpl, streamHostCore as streamHostCoreImpl } from '@/services/host-core.service'
+
+const NO_ACTIVE_SERVER_SETUP = {
+  getState: () => ({ active: null as unknown }),
+  getInitialState: () => ({ active: null as unknown }),
+  setState: () => {},
+  subscribe: () => () => {},
+}
+
 const api: typeof import('@ftai/plugin-sdk-internal/app') = {
   useEnsureHostSession: usePluginHostSession,
   InternalUserMark: InternalUserMarkImpl, usePermissionPreference: usePluginPermission,
@@ -52,6 +63,32 @@ const api: typeof import('@ftai/plugin-sdk-internal/app') = {
   SessionStatusMark: SessionStatusMarkImpl,
   useConnectedDevices: usePluginConnectedDevices,
   useAddableDevices: usePluginAddableDevices,
+  ServerSetupPanel: ServerSetupPanelImpl,
+  useServerSetupSession() {
+    const app = useApplication()
+    const manager = app.serverSetup
+    const active = useStore(
+      manager?.store ?? NO_ACTIVE_SERVER_SETUP,
+      (state) => state.active !== null,
+    )
+    return useMemo(
+      () => ({
+        active,
+        cancel: () => manager?.cancel(),
+      }),
+      [active, manager],
+    )
+  },
+  useFeatureViewActive(featureId) {
+    const shell = useShell()
+    const settingsOpen = useStore(shell.store, (state) => state.settingsOpen)
+    const view = useStore(shell.features.store, (state) => state.view)
+    return !settingsOpen && view === featureKey(featureId)
+  },
+  useOpenHome() {
+    const shell = useShell()
+    return useCallback(() => shell.openHome(), [shell])
+  },
   useSessionActivity: usePluginSessionActivity,
   useSourceLabels: usePluginSourceLabels,
   useOpenSessionFile: usePluginOpenSessionFile,
@@ -99,6 +136,10 @@ export const {
   SessionStatusMark,
   useConnectedDevices,
   useAddableDevices,
+  ServerSetupPanel,
+  useServerSetupSession,
+  useFeatureViewActive,
+  useOpenHome,
   useSessionActivity,
   useSourceLabels,
   useOpenSessionFile,

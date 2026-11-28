@@ -23,6 +23,41 @@ const URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'(')
     .remove(b')');
 
+/// 判断一个 IPv4 地址是否是常见虚拟代理/链路本地地址（如 Clash/Surge TUN 使用的 198.18.0.0/15、APIPA 169.254.0.0/16）。
+fn is_virtual_or_unusable(ip: std::net::Ipv4Addr) -> bool {
+    let octets = ip.octets();
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_link_local()
+        // RFC 2544 基准测试网段，常被代理工具 TUN 虚拟网卡占用（例如 198.18.0.1）
+        || (octets[0] == 198 && (octets[1] == 18 || octets[1] == 19))
+}
+
+/// 探测本机物理局域网 IPv4 地址（仅查询内核路由表，不发送任何数据包）。
+/// 优先检查默认公网出口；若命中代理 TUN 虚拟网段，则回落探测 RFC1918 私网路由以获取真实局域网 IP。
+pub fn detect_local_ip() -> Option<String> {
+    let probe = |target: &str| -> Option<std::net::Ipv4Addr> {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        socket.connect(target).ok()?;
+        match socket.local_addr().ok()?.ip() {
+            std::net::IpAddr::V4(ip) if !is_virtual_or_unusable(ip) => Some(ip),
+            _ => None,
+        }
+    };
+    for target in [
+        "8.8.8.8:80",
+        "223.5.5.5:53",
+        "192.168.1.1:80",
+        "10.0.0.1:80",
+        "172.16.0.1:80",
+    ] {
+        if let Some(ip) = probe(target) {
+            return Some(ip.to_string());
+        }
+    }
+    None
+}
+
 /// 这台桌面端在服务端登记的信息（旧版 Rust 的 enroll 请求体）。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DesktopIdentity {

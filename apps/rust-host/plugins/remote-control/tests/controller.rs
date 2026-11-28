@@ -495,6 +495,7 @@ fn ready(event: Result<ConnectEvent, RemoteError>) -> (u64, Vec<HostMethod>) {
         Ok(ConnectEvent::Ready {
             connection,
             methods,
+            ..
         }) => (connection, methods),
         other => panic!("expected ready, got {other:?}"),
     }
@@ -854,4 +855,48 @@ async fn a_join_that_is_denied_expires_or_never_comes_online_ends_with_that() {
         .collect()
         .await;
     assert_eq!(stale, [Ok(JoinEvent::Expired)]);
+}
+
+#[tokio::test]
+async fn ready_exposes_host_info_and_disconnect_connection_keeps_pairing_trust() {
+    let h = Harness::new().await;
+    let controller = h.controller();
+    let mut events = Box::pin(controller.connect("s1".into(), None));
+    let Ok(ConnectEvent::Pairing { code }) = next(&mut events).await else {
+        panic!("expected a pairing code");
+    };
+    let _ = until(|| h.pairing.pending_requests().into_iter().next()).await;
+    h.answer_pairing(Some(&code)).await;
+    let Ok(ConnectEvent::Ready { host_info, .. }) = next(&mut events).await else {
+        panic!("expected ready");
+    };
+    // Controlled 替身未覆写 host_info 时，控制端从 userAgent("FtAi Desktop/1.2.3") 兜底解析出版本号
+    assert_eq!(
+        host_info.as_ref().map(|info| info.app_version.as_str()),
+        Some("1.2.3")
+    );
+
+    // 被控端能列出这条活跃连接，带设备名、客户端信息与已信任状态
+    let active = until(|| {
+        let list = h.hub.active_connections(|pk| h.pairing.is_trusted(pk));
+        list.into_iter()
+            .find(|item| item.client_name.as_deref() == Some("FtAi Desktop"))
+    })
+    .await;
+    assert_eq!(active.device_name, "mac");
+    assert!(active.trusted);
+
+    // 主动断开本次连接：流立即报错结束，但不撤销永久信任
+    assert!(h.hub.disconnect_connection(active.connection_id));
+    let ended = next(&mut events).await;
+    assert!(ended.is_err(), "expected stream to end after disconnect");
+    assert!(
+        h.hub
+            .active_connections(|pk| h.pairing.is_trusted(pk))
+            .is_empty()
+    );
+
+    // 随后重新连接时免配对直接就绪
+    let mut again = Box::pin(controller.connect("s1".into(), None));
+    let _ = ready(next(&mut again).await);
 }

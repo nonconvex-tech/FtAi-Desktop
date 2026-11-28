@@ -111,6 +111,7 @@ const CORE_NAMESPACES: Record<string, CoreNamespace> = {
       // code 为 null 表示拒绝；验证码由宿主比对
       respondPairing: call((requestId: string, code: string | null) => ({ requestId, code })),
       revokeDevice: call((deviceId: string) => ({ deviceId })),
+      disconnectConnection: call((connectionId: number) => ({ connectionId })),
     },
   },
   // 电脑操控（apps/rust-host/plugins/computer-use）：设置页查三项系统权限、申请一项、读与移除

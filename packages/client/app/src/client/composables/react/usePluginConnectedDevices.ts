@@ -24,14 +24,18 @@ export function usePluginConnectedDevices(): ConnectedDevices {
   const devices = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.devices)
   const supported = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.supported) === true
   const loadFailed = useStore(remote?.store ?? NO_REMOTE_DEVICES, (state) => state.loadFailed)
-  // 远程设备上可见的会话：只取 id 与设备拼签名，正文流不触发重算
+  // 远程设备上可见的会话与项目：只取轻量签名，正文流不触发重算
   const placed = useStore(app.workspace.store, (state) =>
     app.workspace.visibleIds(state.sessions).flatMap((id) => {
       const device = state.sessions.get(id)?.device
       return device === undefined ? [] : [`${id}\t${device}`]
     }).join('\n')
   )
+  const placedProjects = useStore(app.workspace.store, (state) =>
+    state.projects.flatMap((project) => (project.device === undefined ? [] : [project.device])).join('\n')
+  )
   const sessions = useMemo(() => (placed ? placed.split('\n').map((line) => line.split('\t') as [string, string]) : []), [placed])
+  const projectDevices = useMemo(() => (placedProjects ? placedProjects.split('\n') : []), [placedProjects])
   const ids = useMemo(() => sessions.map(([id]) => id), [sessions])
   const states = useSessionStates(app, shell, ids)
   const actions = useMemo(
@@ -47,6 +51,13 @@ export function usePluginConnectedDevices(): ConnectedDevices {
         shell.openHome()
         if (!shell.layout.store.getState().open) shell.layout.setOpen(true)
         shell.sidebar.revealDevice(id)
+      },
+      openProject(id: string) {
+        shell.sidebar.openRemoteProject(id)
+      },
+      newChat(id: string) {
+        shell.openHome()
+        shell.sidebar.newChat(null, id)
       }
     }),
     [shell, remote]
@@ -55,31 +66,49 @@ export function usePluginConnectedDevices(): ConnectedDevices {
     () =>
       devices.map((device): ConnectedDevice => {
         const status = device.status
-        const pending = sessions.filter(([id, on]) => {
+        const deviceSessions = sessions.filter(([, on]) => on === device.serverId)
+        const pending = deviceSessions.filter(([id]) => {
           const state = states.get(id)
-          return on === device.serverId && !!state && !state.offline && isPending(state.status)
+          return !!state && !state.offline && isPending(state.status)
         }).length
+        const projectCount = projectDevices.filter((on) => on === device.serverId).length
+        const hostInfo = device.hostInfo ?? null
         return {
           id: device.serverId,
           name: device.name || t('sidebar.remoteDevices.unnamed'),
-          os: device.os,
+          os: hostInfo?.os || device.os,
+          arch: hostInfo?.arch || '',
+          appVersion: hostInfo?.appVersion || null,
+          localIp: hostInfo?.localIp ?? null,
+          unattended: hostInfo?.unattended ?? false,
+          connectedAt: device.connectedAt ?? null,
+          projectCount,
+          sessionCount: deviceSessions.length,
           status:
             status.kind === 'failed'
-              ? { kind: 'failed', reason: t(deviceErrorKey(status.code)), retrying: status.retrying }
+              ? {
+                  kind: 'failed',
+                  reason: t(deviceErrorKey(status.code)),
+                  retrying: status.retrying,
+                  ...(status.retryAt === undefined ? {} : { retryAt: status.retryAt })
+                }
               : status.kind === 'ready'
                 ? { kind: 'ready' }
                 : status,
           pending
         }
       }),
-    [devices, sessions, states, t, language]
+    [devices, sessions, projectDevices, states, t, language]
   )
-  return useMemo(() => ({ supported: supported && !!remote, devices: list, loadFailed, ...actions }), [supported, remote, list, loadFailed, actions])
+  const canAddServer = Boolean(app.serverSetup)
+  return useMemo(
+    () => ({ supported: supported && !!remote, canAddServer, devices: list, loadFailed, ...actions }),
+    [supported, remote, canAddServer, list, loadFailed, actions]
+  )
 }
 
 /**
- * 设备中心在还没加过设备时列出的「可以添加的设备」：同账号登记、在线、不是这台电脑也还没加过的。离线的不列：同一台机器
- * 重装或换了数据目录会在服务端多出一条永远离线的登记，列出来只会让人加错；离线的仍可以在「添加远程设备」对话框里找到。
+ * 同账号下可以添加的设备：同账号登记、不是这台电脑也还没加过的（在线在前、离线在后）。
  * 挂上时读一次，加过的设备变化（刚加了一台）时重读；读失败时报「读不出来」并可以重读，不当成没有。
  */
 export function usePluginAddableDevices(): AddableDevices {
@@ -94,7 +123,7 @@ export function usePluginAddableDevices(): AddableDevices {
     [adding, setAdding] = useState<string | null>(null),
     [generation, setGeneration] = useState(0)
   useEffect(() => {
-    // 未登录时不请求同账号设备列表，静默降级为空列表，避免弹层出现「无法加载当前账号下的设备」。
+    // 未登录时不请求同账号设备列表，静默降级为空列表，避免出现「无法加载当前账号下的设备」。
     if (!remote || !signedIn) {
       setCandidates([])
       setFailed(false)
@@ -105,7 +134,7 @@ export function usePluginAddableDevices(): AddableDevices {
     setFailed(false)
     remote
       .candidates()
-      .then((devices) => { if (current) setCandidates(devices.filter((device) => device.online)) })
+      .then((devices) => { if (current) setCandidates(devices) })
       .catch((error) => {
         logger.warn('[react:device-center] reading addable devices failed', error)
         if (current) setFailed(true)
@@ -124,7 +153,18 @@ export function usePluginAddableDevices(): AddableDevices {
   )
   const reload = useCallback(() => setGeneration((value) => value + 1), [])
   const devices = useMemo(
-    () => candidates?.map((device): AddableDevice => ({ id: device.serverId, name: device.name || t('sidebar.remoteDevices.unnamed'), os: device.os })) ?? null,
+    () =>
+      candidates?.map(
+        (device): AddableDevice => ({
+          id: device.serverId,
+          name: device.name || t('sidebar.remoteDevices.unnamed'),
+          os: device.os,
+          arch: device.arch,
+          appVersion: device.appVersion,
+          online: device.online,
+          lastOnlineAt: device.lastOnlineAt
+        })
+      ) ?? null,
     [candidates, t]
   )
   return useMemo(() => ({ devices, failed, adding, add, reload }), [devices, failed, adding, add, reload])

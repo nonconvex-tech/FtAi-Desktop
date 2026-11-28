@@ -48,6 +48,11 @@ export interface FeatureView {
   onOpen?(): void
   /** 视图内部的位置进应用的前进、后退历史，缺省只记「在这个视图」；例如标签页式的视图报当前标签，后退先在标签之间退。 */
   history?: FeatureViewHistory
+  /**
+   * 功能开关关闭时仍由视图自身渲染，不由应用替换为通用关闭页。
+   * 适用于开关仅控制其中一部分能力的常驻一方功能（如远程控制的「设备」页：关掉被控开关时仍需管理本机接入的远程设备）。
+   */
+  renderWhenOff?: boolean
 }
 /** 功能视图报给应用历史的位置，用字符串 key 表示；只在本次运行的内存里保留，不落盘。 */
 export interface FeatureViewHistory {

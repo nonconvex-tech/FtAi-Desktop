@@ -18,7 +18,7 @@
  */
 import { persistenceServiceElectron as persistence } from "@/services/impl/persistence.service.electron";
 import { RemoteJoinError, type RemoteJoinErrorCode } from "@/services/remote-devices.service";
-import type { RemoteConnectEvent, RemoteDevice, RemoteJoinEvent, RemoteJoinKey, RemoteJoinStart } from "@/types/host/remote-control";
+import type { RemoteConnectEvent, RemoteDevice, RemoteHostInfo, RemoteJoinEvent, RemoteJoinKey, RemoteJoinStart } from "@/types/host/remote-control";
 import { deviceError } from "@/lib/remote-device-status";
 import { forgetDevice } from "./placement";
 import { RustHostError, pause, rustRequest, rustStream, useRemoteTransport } from "./rust-client";
@@ -58,6 +58,10 @@ export interface RemoteDeviceState extends SavedDevice {
   status: RemoteDeviceStatus;
   /** 这台设备是用添加码接进来的、双方都验证过：共享给它的托管凭据去向。不是这样接进来的没有这一项。 */
   joined?: RemoteJoinKey;
+  /** 连接就绪后被控端经 E2E 报回的环境摘要（版本、系统架构、局域网 IP 与运行模式）。 */
+  hostInfo?: RemoteHostInfo | null;
+  /** 最近一次连接就绪的毫秒时间戳；未就绪时为 null。 */
+  connectedAt?: number | null;
 }
 
 /** 这台设备是哪一次添加接进来的（`startJoin` 给的编号），以及要不要把本机托管凭据共享给它。 */
@@ -93,6 +97,8 @@ interface Pending {
 class Link {
   status: RemoteDeviceStatus = { kind: "connecting" };
   joined: RemoteJoinKey | undefined;
+  hostInfo: RemoteHostInfo | null = null;
+  connectedAt: number | null = null;
   private connection: number | undefined;
   /** 这一次连接尝试；{@link rejoin} 中止它，好立刻带着新的添加重连。 */
   private attempt = new AbortController();
@@ -163,6 +169,7 @@ class Link {
       // 连上过就从头退避：断开多半是网络抖动
       if (this.connection !== undefined) delay = 1000;
       this.connection = undefined;
+      this.connectedAt = null;
       this.settle(new RustHostError("disconnected", `the connection to device ${this.device.serverId} ended (${code})`));
       if (this.rejoining) {
         previous = undefined;
@@ -187,6 +194,8 @@ class Link {
       this.changed();
     } else if (event.type === "ready") {
       this.connection = event.connection;
+      this.hostInfo = event.hostInfo ?? this.hostInfo;
+      this.connectedAt = Date.now();
       this.set({ kind: "ready", methods: event.methods.map((method) => method.name) });
     } else {
       const frame = event.frame as Frame;
@@ -268,7 +277,13 @@ let writing: Promise<unknown> = Promise.resolve();
 let available: boolean | null = null;
 
 function snapshot(): RemoteDeviceState[] {
-  return [...links.values()].map((link) => ({ ...link.device, status: link.status, ...(link.joined === undefined ? {} : { joined: link.joined }) }));
+  return [...links.values()].map((link) => ({
+    ...link.device,
+    status: link.status,
+    hostInfo: link.hostInfo,
+    connectedAt: link.connectedAt,
+    ...(link.joined === undefined ? {} : { joined: link.joined }),
+  }));
 }
 
 /** 加过的设备与连接状态的订阅；`loadFailed` 为真时读加过的设备失败了，`devices` 为空不代表没加过。 */

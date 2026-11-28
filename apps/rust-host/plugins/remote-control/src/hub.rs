@@ -32,7 +32,9 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
 use ftai_agent::interactions::{Answer, InteractionItem, Outcome, Question};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
+use ts_rs::TS;
 
 use crate::clients::{ClientEvent, ConnId, PairingTicket, RemoteClients, StreamSecurity};
 use crate::envelope::{ClientEnvelope, JsonRpcMessage, ServerEnvelope};
@@ -44,6 +46,35 @@ use crate::rpc::{
     Desktop, RPC_INTERNAL_ERROR, RPC_INVALID_REQUEST, RPC_METHOD_NOT_FOUND, RpcError, dispatch_rpc,
 };
 use crate::translate::{SessionNotifier, ToolCall};
+
+/// 此刻正连在本机上的一条控制端连接（手机小程序或另一台桌面端）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "RemoteActiveConnection")]
+pub struct ActiveConnection {
+    /// 本次连接标识（`ftaiRemoteControl.disconnectConnection` 用）。
+    pub connection_id: u64,
+    pub device_id: String,
+    pub device_name: String,
+    /// 对端在 `initialize` 里报的客户端名称（如 `FtAi Desktop`、小程序名）。
+    pub client_name: Option<String>,
+    /// 对端在 `initialize` 里报的客户端版本。
+    pub client_version: Option<String>,
+    /// 此刻是否在已配对名单内；关掉配对确认时临时连入的设备为 false。
+    pub trusted: bool,
+    /// 建立连接的毫秒时间戳。
+    pub connected_at: u64,
+    /// 最近一次收到消息的毫秒时间戳。
+    pub last_active_at: u64,
+    /// 这条连接当前正在查看或订阅的会话数。
+    pub active_session_count: u32,
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
 
 /// 一个打开了的客户端的 JSON-RPC 连接。
 #[derive(Default)]
@@ -57,6 +88,12 @@ struct Connection {
     host: Option<(u64, mpsc::UnboundedSender<String>)>,
     /// 虚拟连接上进行中的 `session.follow`：请求 id（JSON 原文）→ 会话。随虚拟连接换代清空。
     following: HashMap<String, String>,
+    /// `initialize` 里对方报的客户端名与版本。
+    client_name: Option<String>,
+    client_version: Option<String>,
+    /// 建立连接与最近活跃的墙钟毫秒时间戳。
+    connected_at: u64,
+    last_active_at: u64,
 }
 
 /// 控制端订阅会话事件流的方法：订阅着就算打开着这个会话。
@@ -133,9 +170,23 @@ impl State {
         for event in events {
             match event {
                 ClientEvent::Opened(conn) => {
-                    self.connections.insert(conn, Connection::default());
+                    let now = now_millis();
+                    self.connections.insert(
+                        conn,
+                        Connection {
+                            connected_at: now,
+                            last_active_at: now,
+                            ..Connection::default()
+                        },
+                    );
+                    after.watched_changed = true;
                 }
-                ClientEvent::Received(conn, message) => self.receive(conn, message, after),
+                ClientEvent::Received(conn, message) => {
+                    if let Some(connection) = self.connections.get_mut(&conn) {
+                        connection.last_active_at = now_millis();
+                    }
+                    self.receive(conn, message, after);
+                }
                 ClientEvent::Closed(conn) => self.close(conn, after),
                 ClientEvent::PairingRequested(ticket) => after.pairings.push(ticket),
             }
@@ -263,7 +314,8 @@ impl State {
         let Some(connection) = self.connections.remove(&conn) else {
             return;
         };
-        after.watched_changed |= !connection.following.is_empty();
+        // 活跃连接列表减少，通知界面刷新状态快照。
+        after.watched_changed = true;
         for session_id in connection.watching {
             if let Some(watched) = self.watched.get_mut(&session_id) {
                 watched.connections.remove(&conn);
@@ -485,6 +537,75 @@ impl<D: Desktop> Hub<D> {
             let events = state.clients.disconnect_device(public_key);
             state.apply(events, after);
         });
+    }
+
+    /// 主动断开某条活跃连接（不撤销永久配对）；返回是否命中了当前在线连接。
+    pub fn disconnect_connection(self: &Arc<Self>, conn: ConnId) -> bool {
+        let mut closed = false;
+        self.with_state(|state, after| {
+            let events = state.clients.disconnect_connection(conn);
+            closed = !events.is_empty();
+            state.apply(events, after);
+        });
+        closed
+    }
+
+    /// 记录对端在 `initialize` 里报的客户端名称与版本，并触发状态快照刷新。
+    pub fn set_client_info(
+        self: &Arc<Self>,
+        conn: ConnId,
+        client_name: Option<String>,
+        client_version: Option<String>,
+    ) {
+        self.with_state(|state, after| {
+            if let Some(connection) = state.connections.get_mut(&conn) {
+                if connection.client_name != client_name
+                    || connection.client_version != client_version
+                {
+                    connection.client_name = client_name;
+                    connection.client_version = client_version;
+                    after.watched_changed = true;
+                }
+            }
+        });
+    }
+
+    /// 汇总此刻所有活跃的控制端连接（按连接建立顺序排列），供本机界面展示与管理。
+    pub fn active_connections(&self, is_trusted: impl Fn(&str) -> bool) -> Vec<ActiveConnection> {
+        let state = self.state.lock().unwrap();
+        let mut list: Vec<ActiveConnection> = state
+            .connections
+            .iter()
+            .map(|(&conn, connection)| {
+                let peer = state.clients.peer_of(conn);
+                let sessions: HashSet<&str> = connection
+                    .watching
+                    .iter()
+                    .map(String::as_str)
+                    .chain(connection.following.values().map(String::as_str))
+                    .collect();
+                let (device_id, device_name, trusted) = match peer {
+                    Some(peer) => {
+                        let trusted = is_trusted(&peer.public_key);
+                        (peer.device_id, peer.device_name, trusted)
+                    }
+                    None => (String::new(), String::new(), false),
+                };
+                ActiveConnection {
+                    connection_id: conn,
+                    device_id,
+                    device_name,
+                    client_name: connection.client_name.clone(),
+                    client_version: connection.client_version.clone(),
+                    trusted,
+                    connected_at: connection.connected_at,
+                    last_active_at: connection.last_active_at,
+                    active_session_count: sessions.len() as u32,
+                }
+            })
+            .collect();
+        list.sort_by_key(|item| item.connection_id);
+        list
     }
 
     /// 断开已就绪、却不在已配对名单里的设备（本机改成了要配对，见 [`RemoteClients::close_unpaired`]）。`is_paired` 在锁里调用。

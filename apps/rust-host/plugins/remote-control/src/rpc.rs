@@ -48,6 +48,20 @@ impl RpcError {
     }
 }
 
+/// 被控端在 `initialize` 响应里附带的环境摘要（经端到端加密通道传给控制端，不经中转服务端明文暴露）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "RemoteHostInfo")]
+pub struct HostInfo {
+    pub app_version: String,
+    pub os: String,
+    pub arch: String,
+    #[serde(default)]
+    pub local_ip: Option<String>,
+    #[serde(default)]
+    pub unattended: bool,
+}
+
 /// 界面的三种权限模式，桌面端与手机端共用一份（存在界面的偏好里）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -185,6 +199,10 @@ pub struct TurnsSnapshot {
 /// 手机端方法在宿主上的操作，以及集线器要宿主做的事。
 pub trait Desktop: Send + Sync + 'static {
     fn app_version(&self) -> &str;
+    /// 被控端环境摘要：在 `initialize` 响应里附带，控制端用来展示版本、系统架构与局域网地址。
+    fn host_info(&self) -> Option<HostInfo> {
+        None
+    }
     fn start_thread(
         &self,
         choice: ModelChoice,
@@ -395,7 +413,26 @@ pub(crate) async fn dispatch_rpc<D: Desktop>(
     let desktop = hub.desktop();
     let result = match method {
         "initialize" => {
-            json!({ "userAgent": format!("FtAi Desktop/{}", desktop.app_version()) })
+            if let Some(info) = params.get("clientInfo").and_then(Value::as_object) {
+                let name = info
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned);
+                let version = info
+                    .get("version")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned);
+                hub.set_client_info(conn, name, version);
+            }
+            let user_agent = format!("FtAi Desktop/{}", desktop.app_version());
+            match desktop.host_info() {
+                Some(host_info) => json!({ "userAgent": user_agent, "hostInfo": host_info }),
+                None => json!({ "userAgent": user_agent }),
+            }
         }
         "thread/start" => {
             // 手机传来的 provider 配置与登录令牌不交给宿主：用桌面自己的登录与模型路由

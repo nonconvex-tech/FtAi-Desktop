@@ -99,8 +99,8 @@ export type ConnectedDeviceStatus =
   /** 等对方确认：把验证码给用户，到那台设备上输入。 */
   | { kind: 'pairing'; code: string }
   | { kind: 'ready' }
-  /** `reason` 是应用按当前语言写好的失败原因；`retrying` 为真时正在自动重连，否则停下等用户重试。 */
-  | { kind: 'failed'; reason: string; retrying: boolean }
+  /** `reason` 是应用按当前语言写好的失败原因；`retrying` 为真时正在自动重连，`retryAt` 为下次重连的毫秒时间戳。 */
+  | { kind: 'failed'; reason: string; retrying: boolean; retryAt?: number }
 
 export interface ConnectedDevice {
   readonly id: string
@@ -108,6 +108,20 @@ export interface ConnectedDevice {
   readonly name: string
   /** 设备的系统名（`macos`、`linux`、`windows`），用来选图标；不知道时为空串。 */
   readonly os: string
+  /** 设备的架构名（`aarch64`、`x86_64`）；不知道时为空串。 */
+  readonly arch: string
+  /** 被控端宿主版本号；连上前或旧版本未报时为 null。 */
+  readonly appVersion: string | null
+  /** 被控端局域网 IP（经 E2E 通道传回）；未知时为 null。 */
+  readonly localIp: string | null
+  /** 是否以无界面命令行守护进程（unattended）方式运行。 */
+  readonly unattended: boolean
+  /** 最近一次连接就绪的毫秒时间戳；未就绪时为 null。 */
+  readonly connectedAt: number | null
+  /** 该设备上已登记的项目数。 */
+  readonly projectCount: number
+  /** 该设备上可见的对话数。 */
+  readonly sessionCount: number
   readonly status: ConnectedDeviceStatus
   /** 这台设备上待审批、待输入与出错的对话数；没连上时为 0。 */
   readonly pending: number
@@ -116,6 +130,8 @@ export interface ConnectedDevice {
 export interface ConnectedDevices {
   /** 这台电脑能不能控制别的设备；不能时（宿主上没有远程控制、管理端判为不可用）不显示这一段。 */
   readonly supported: boolean
+  /** 本机是否支持页内「添加 Linux 服务器」向导。 */
+  readonly canAddServer: boolean
   /** 用户加过的设备，按加入的先后。 */
   readonly devices: readonly ConnectedDevice[]
   /** 读加过的设备失败了：这时 `devices` 为空不代表没加过，给 {@link reload} 重读。 */
@@ -132,9 +148,13 @@ export interface ConnectedDevices {
   remove(id: string): void
   /** 回到聊天页，侧栏切到「按设备」并滚到这台设备。 */
   reveal(id: string): void
+  /** 在这台远程设备上打开「添加远程项目」路径输入框。 */
+  openProject(id: string): void
+  /** 回到聊天页并在这台远程设备上新建一条对话。 */
+  newChat(id: string): void
 }
 
-/** 订阅这台电脑连着的远程设备（侧栏的设备分组同一份），以及添加、重试、移除、定位四个操作。 */
+/** 订阅这台电脑连着的远程设备（侧栏的设备分组同一份），以及添加、重试、移除、定位、项目与新建对话操作。 */
 export declare const useConnectedDevices: () => ConnectedDevices
 
 /** 同账号下可以直接加进来的一台设备。 */
@@ -144,16 +164,24 @@ export interface AddableDevice {
   readonly name: string
   /** 同 {@link ConnectedDevice.os}。 */
   readonly os: string
+  /** 芯片架构；服务端未返回时为空串。 */
+  readonly arch: string
+  /** 登记的宿主版本号；未知时为 null。 */
+  readonly appVersion: string | null
+  /** 服务端此刻登记的在线状态。 */
+  readonly online: boolean
+  /** 最近一次在线的毫秒时间戳；未知时为 null。 */
+  readonly lastOnlineAt: number | null
 }
 
 export interface AddableDevices {
-  /** 同账号登记、在线、不是这台电脑也还没加过的设备；正在读取或读不出来时为 null（看 {@link failed}）。 */
+  /** 同账号登记、不是这台电脑也还没加过的设备（在线在前、离线在后）；正在读取或读不出来时为 null（看 {@link failed}）。 */
   readonly devices: readonly AddableDevice[] | null
   /** 读不出来：不是「没有」，给重试（{@link reload}）。 */
   readonly failed: boolean
   /** 正在加的那一台；加完（成功或失败，失败由应用提示）后为 null。 */
   readonly adding: string | null
-  /** 加进侧栏并开始连接；要配对时应用弹出验证码。正在加一台时不接新的。 */
+  /** 加进侧栏并开始连接；正在加一台时不接新的。 */
   add(id: string): void
   /** 重新读一次。 */
   reload(): void
@@ -161,6 +189,22 @@ export interface AddableDevices {
 
 /** 挂上时读一次同账号可以加的设备，加过的设备变化时重读；只在要显示它们的地方用（每次挂上都会请求宿主）。 */
 export declare const useAddableDevices: () => AddableDevices
+
+/** 「设备」专属页内嵌的保活「添加 Linux 服务器」向导面板。 */
+export interface ServerSetupPanelProps {
+  onSwitchToAccountDevices?: () => void
+  onDoneReveal?: (serverId: string) => void
+}
+export declare const ServerSetupPanel: ComponentType<ServerSetupPanelProps>
+
+/** 订阅页内「添加 Linux 服务器」向导是否正处于进行中，以及取消该轮向导的方法。 */
+export declare const useServerSetupSession: () => { readonly active: boolean; cancel(): void }
+
+/** 订阅某个功能专属视图当前是否正处于主工作区前台展示（未打开设置覆盖层）。 */
+export declare const useFeatureViewActive: (featureId: string) => boolean
+
+/** 回到首页聊天视图。 */
+export declare const useOpenHome: () => () => void
 
 // ── 会话活动（来源卡片用）────────────────────────────────────
 

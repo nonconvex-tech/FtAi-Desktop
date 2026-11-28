@@ -151,7 +151,7 @@ export function useWorkspaceView(application: ReactApplication, features: Featur
     const { feature, serial, owner } = registration, view = feature.view!
     const toolbar = typeof view.toolbar === 'function' ? view.toolbar() : view.toolbar
     const internal = view.internal || availability.internalMark(owner)
-    if (off) return { key: `feature:${feature.id}:${serial}:off`, component: FeatureOffView, context: null, toolbar: { title: 'tabs' in toolbar ? view.more?.label() ?? view.rail?.label() ?? '' : toolbar.title(), internal } }
+    if (off && !view.renderWhenOff) return { key: `feature:${feature.id}:${serial}:off`, component: FeatureOffView, context: null, toolbar: { title: 'tabs' in toolbar ? view.more?.label() ?? view.rail?.label() ?? '' : toolbar.title(), internal } }
     // 托管会话的视图（`view.session`）同已安排页：右栏按会话用，主列标签写视图的名字
     const sidePanel: WorkspaceView['sidePanel'] = !view.rail ? undefined
       : view.session ? { usage: 'session', mainTab: { title: view.rail.label(), icon: view.rail.icon } }

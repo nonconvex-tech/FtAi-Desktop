@@ -44,6 +44,7 @@ use crate::e2e::{
 };
 use crate::join::{JOIN_TTL, JoinCode, JoinKey, Side, proof};
 use crate::relay::{Failure, Io, dial};
+use crate::rpc::HostInfo;
 use crate::service::{Account, network_client, network_tunnel};
 
 /// 控制端长期私钥在凭据里的引用。
@@ -90,7 +91,13 @@ pub struct Device {
     pub name: String,
     /// Rust 的系统名（macos、linux、windows）。
     pub os: String,
+    /// Rust 的架构名（aarch64、x86_64）；服务端未返回时为空串。
+    pub arch: String,
+    /// 登记时报给服务端的宿主版本号；未知时为 null。
+    pub app_version: Option<String>,
     pub online: bool,
+    /// 最近一次在线的毫秒时间戳（服务端返回，用于离线设备展示）；未知时为 null。
+    pub last_online_at: Option<u64>,
     /// 这台机器自己（安装标识相同）。
     pub current: bool,
 }
@@ -111,9 +118,12 @@ pub enum ConnectEvent {
     /// 被控端要配对：把验证码显示给用户，到被控端的界面或命令行里输入。
     Pairing { code: String },
     /// 就绪：之后用 `connection` 经 `ftaiRemoteControl.send` 发帧；`methods` 是被控端放开的方法。
+    #[serde(rename_all = "camelCase")]
     Ready {
         connection: u64,
         methods: Vec<HostMethod>,
+        /// 被控端在 `initialize` 里附带的环境摘要（版本、系统架构、局域网 IP 与运行模式）。
+        host_info: Option<HostInfo>,
     },
     /// 被控端发来的一帧宿主协议。
     Frame {
@@ -299,6 +309,13 @@ impl Controller {
     pub async fn devices(&self) -> Result<Vec<Device>, RemoteError> {
         let servers = self.servers().await?;
         let text = |server: &Value, key: &str| server[key].as_str().unwrap_or_default().to_owned();
+        let non_empty = |server: &Value, keys: &[&str]| {
+            keys.iter()
+                .find_map(|key| server[*key].as_str())
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+        };
         let mut devices: Vec<Device> = servers
             .iter()
             .filter(|server| server["server_id"].is_string())
@@ -306,7 +323,11 @@ impl Controller {
                 server_id: text(server, "server_id"),
                 name: text(server, "name"),
                 os: text(server, "os"),
+                arch: text(server, "arch"),
+                app_version: non_empty(server, &["app_server_version", "appVersion"]),
                 online: server["online"] == true,
+                last_online_at: parse_timestamp_millis(&server["last_online_at"])
+                    .or_else(|| parse_timestamp_millis(&server["lastOnlineAt"])),
                 current: server["installation_id"] == self.identity.installation_id.as_str(),
             })
             .collect();
@@ -611,12 +632,17 @@ impl Controller {
         let (to_device, mut outgoing) = mpsc::unbounded_channel::<Value>();
         // 就绪后登记，这一次连接结束（任何一条返回路径）时随之摘掉
         let mut _registered: Option<Registered> = None;
+        let mut host_info: Option<HostInfo> = None;
         loop {
             tokio::select! {
                 incoming = channel.next() => match incoming? {
                     Incoming::Plain(message) => return Err(plain_failure(&message)),
                     Incoming::Sealed(message) => {
-                        if message["id"] == HOST_OPEN_ID && message.get("method").is_none() {
+                        if message["id"] == INITIALIZE_ID && message.get("method").is_none() {
+                            if let Some(result) = message.get("result") {
+                                host_info = parse_host_info(result);
+                            }
+                        } else if message["id"] == HOST_OPEN_ID && message.get("method").is_none() {
                             let methods: Vec<HostMethod> = match message.get("result") {
                                 Some(result) => serde_json::from_value(result["methods"].clone())
                                     .map_err(|_| error("host-unsupported", "bad host/open reply"))?,
@@ -626,7 +652,7 @@ impl Controller {
                             let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
                             self.connections.lock().unwrap().insert(id, to_device.clone());
                             _registered = Some(Registered { controller: self, id });
-                            if events.send(Ok(ConnectEvent::Ready { connection: id, methods })).is_err() {
+                            if events.send(Ok(ConnectEvent::Ready { connection: id, methods, host_info: host_info.clone() })).is_err() {
                                 return Ok(());
                             }
                         } else if message["id"] == JOIN_COMPLETE_ID && message.get("method").is_none() {
@@ -835,4 +861,119 @@ impl Channel {
             }
         }
     }
+}
+
+/// 解析被控端 `initialize` 返回的环境信息；老版本只返回 `userAgent: "FtAi Desktop/<ver>"` 时兜底提取版本号。
+fn parse_host_info(result: &Value) -> Option<HostInfo> {
+    if let Some(info) = result.get("hostInfo")
+        && let Ok(parsed) = serde_json::from_value::<HostInfo>(info.clone())
+    {
+        return Some(parsed);
+    }
+    let version = result
+        .get("userAgent")
+        .and_then(Value::as_str)
+        .and_then(|ua| ua.rsplit_once('/'))
+        .map(|(_, ver)| ver.trim())
+        .filter(|ver| !ver.is_empty())?;
+    Some(HostInfo {
+        app_version: version.to_owned(),
+        os: String::new(),
+        arch: String::new(),
+        local_ip: None,
+        unattended: false,
+    })
+}
+
+/// 将服务端返回的时间戳统一解析为 UTC 毫秒时间戳：兼容毫秒整数、秒整数与 RFC3339 字符串。
+fn parse_timestamp_millis(value: &Value) -> Option<u64> {
+    if let Some(number) = value.as_u64() {
+        return Some(if number < 10_000_000_000 {
+            number.saturating_mul(1000)
+        } else {
+            number
+        });
+    }
+    let text = value.as_str()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Ok(number) = text.parse::<u64>() {
+        return Some(if number < 10_000_000_000 {
+            number.saturating_mul(1000)
+        } else {
+            number
+        });
+    }
+    parse_rfc3339_millis(text)
+}
+
+/// 解析常见的 RFC3339 / ISO8601 时间串（如 `2026-11-28T10:30:00Z`、`2026-11-28T18:30:00.123+08:00`）。
+fn parse_rfc3339_millis(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 20 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return None;
+    }
+    if !matches!(bytes[10], b'T' | b't' | b' ') || bytes[13] != b':' || bytes[16] != b':' {
+        return None;
+    }
+    let year: i64 = text[0..4].parse().ok()?;
+    let month: u32 = text[5..7].parse().ok()?;
+    let day: u32 = text[8..10].parse().ok()?;
+    let hour: i64 = text[11..13].parse().ok()?;
+    let minute: i64 = text[14..16].parse().ok()?;
+    let second: i64 = text[17..19].parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || !(0..=23).contains(&hour)
+        || !(0..=59).contains(&minute)
+        || !(0..=60).contains(&second)
+    {
+        return None;
+    }
+    let mut rest = &text[19..];
+    let mut millis: i64 = 0;
+    if let Some(after_dot) = rest.strip_prefix('.') {
+        let digits = after_dot.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        let frac = &after_dot[..digits.min(3)];
+        let parsed: i64 = frac.parse().ok()?;
+        millis = match frac.len() {
+            1 => parsed * 100,
+            2 => parsed * 10,
+            _ => parsed,
+        };
+        rest = &after_dot[digits..];
+    }
+    let offset_secs: i64 = if rest.eq_ignore_ascii_case("Z") {
+        0
+    } else if rest.len() == 6
+        && matches!(rest.as_bytes()[0], b'+' | b'-')
+        && rest.as_bytes()[3] == b':'
+    {
+        let sign = if rest.as_bytes()[0] == b'+' { 1 } else { -1 };
+        let oh: i64 = rest[1..3].parse().ok()?;
+        let om: i64 = rest[4..6].parse().ok()?;
+        if oh > 23 || om > 59 {
+            return None;
+        }
+        sign * (oh * 3600 + om * 60)
+    } else {
+        return None;
+    };
+    // Howard Hinnant 的公历天数公式（1970-01-01 为 0）
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = month as i64;
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let total_secs = days * 86_400 + hour * 3600 + minute * 60 + second - offset_secs;
+    if total_secs < 0 {
+        return None;
+    }
+    Some((total_secs as u64).saturating_mul(1000) + millis as u64)
 }

@@ -45,7 +45,7 @@ use crate::clients::StreamSecurity;
 use crate::desktop::EngineDesktop;
 use crate::e2e::{Key, encode_key, random_secret};
 use crate::envelope::ClientEnvelope;
-use crate::hub::Hub;
+use crate::hub::{ActiveConnection, Hub};
 use crate::join::{Invitation, JOIN_TTL, JoinCheck, JoinCode, JoinKey, JoinState, KEY_GRACE};
 use crate::pairing::{
     PairingAnswer, PairingCandidate, PairingHost, PairingOutcome, PairingRegistry, PairingRequest,
@@ -514,6 +514,19 @@ impl StreamSecurity for PhoneSecurity {
     }
 }
 
+/// 本机作为被控端展示给界面的身份与环境摘要。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(rename = "RemoteLocalDevice")]
+pub struct LocalDeviceInfo {
+    pub name: String,
+    pub os: String,
+    pub arch: String,
+    pub app_version: String,
+    pub local_ip: Option<String>,
+    pub unattended: bool,
+}
+
 /// 界面看的状态（`ftaiRemoteControl.watch` 的推送）。
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -523,12 +536,18 @@ pub struct RemoteControlState {
     /// 连接到这台机器要不要配对确认：关着时也能改，开着时当场生效。
     pub pairing: PairingMode,
     pub connection: LinkStatus,
+    /// 本机最近一次成功连上中继服务的毫秒时间戳；未连接时为 null。
+    pub connected_at: Option<u64>,
+    /// 本机的名称、系统、架构、版本与局域网 IP。
+    pub local_device: LocalDeviceInfo,
     /// 服务端给这台桌面端的 id（二维码用）；还没登记上时为 null。
     pub server_id: Option<String>,
     /// 桌面端的默认权限模式：界面告诉这里的，或手机改的；界面还没告诉过时为 null。
     pub permission_mode: Option<PermissionMode>,
     /// 控制端打开着的会话：手机旧协议看着的，与控制端经宿主协议订阅着事件流的。界面不自动关掉其中的提问，会话行上标「打开着」。
     pub driven_session_ids: Vec<String>,
+    /// 此刻正连在本机上的控制端连接列表（含已配对与临时连接）。
+    pub active_connections: Vec<ActiveConnection>,
     /// 等待本机确认的配对请求，按到达顺序。
     pub pairing_requests: Vec<PairingRequest>,
     /// 当前账号已配对的手机。
@@ -549,6 +568,8 @@ pub struct RemoteControl {
     /// 没有出网插件时登记用的客户端（不跟随跳转）。
     direct: reqwest::Client,
     connection: Mutex<LinkStatus>,
+    /// 最近一次进入 `LinkStatus::Connected` 的毫秒时间戳。
+    connected_at: Mutex<Option<u64>>,
     weak: Weak<RemoteControl>,
     /// 插件已撤销：不再连接。
     disposed: AtomicBool,
@@ -590,6 +611,7 @@ impl RemoteControl {
             invitation,
             direct,
             connection: Mutex::new(LinkStatus::Disabled),
+            connected_at: Mutex::new(None),
             weak: weak.clone(),
             disposed: AtomicBool::new(false),
             enabled: AtomicBool::new(enabled),
@@ -624,20 +646,42 @@ impl RemoteControl {
 
     pub fn state(&self) -> RemoteControlState {
         let connection = *self.connection.lock().unwrap();
+        let connected_at = *self.connected_at.lock().unwrap();
         RemoteControlState {
             enabled: self.enabled.load(Ordering::SeqCst),
             pairing: self.shared.pairing(),
             connection,
+            connected_at,
+            local_device: LocalDeviceInfo {
+                name: self.identity.name.clone(),
+                os: self.identity.os.clone(),
+                arch: self.identity.arch.clone(),
+                app_version: self.identity.app_version.clone(),
+                local_ip: api::detect_local_ip(),
+                unattended: self.unattended,
+            },
             server_id: match connection {
                 LinkStatus::Disabled => None,
                 _ => self.relay.server_id(),
             },
             permission_mode: self.shared.permission_mode(),
             driven_session_ids: self.hub.watched_session_ids(),
+            active_connections: self
+                .hub
+                .active_connections(|public_key| self.pairing.is_trusted(public_key)),
             pairing_requests: self.pairing.pending_requests(),
             trusted_devices: self.pairing.trusted_devices(),
             join: self.invitation.state(),
         }
+    }
+
+    /// 主动断开一条活跃的控制端连接（不断开永久配对，对端下次仍可重连）。
+    pub fn disconnect_connection(&self, connection_id: u64) -> bool {
+        let closed = self.hub.disconnect_connection(connection_id);
+        if closed {
+            self.shared.changed();
+        }
+        closed
     }
 
     /// 新机器上的 `ftai setup` 拿着桌面端给的添加码接入（[`crate::join`]）：发起挂在那次添加上的设备登录，并备好自动
@@ -810,6 +854,7 @@ impl RemoteControl {
     pub fn disconnect_all(&self) {
         if self.relay.stop() {
             *self.connection.lock().unwrap() = LinkStatus::Disabled;
+            *self.connected_at.lock().unwrap() = None;
         }
         self.hub.close_all();
         self.shared.changed();
@@ -876,7 +921,16 @@ impl RelayHost for RemoteControl {
     }
 
     fn status(&self, status: LinkStatus) {
-        *self.connection.lock().unwrap() = status;
+        let previous = std::mem::replace(&mut *self.connection.lock().unwrap(), status);
+        let mut connected_at = self.connected_at.lock().unwrap();
+        if status == LinkStatus::Connected {
+            if previous != LinkStatus::Connected || connected_at.is_none() {
+                *connected_at = Some(now_millis());
+            }
+        } else {
+            *connected_at = None;
+        }
+        drop(connected_at);
         self.shared.changed();
     }
 }
