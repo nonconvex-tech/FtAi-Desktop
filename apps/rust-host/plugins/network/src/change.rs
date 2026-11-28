@@ -213,7 +213,7 @@ mod platform {
             return;
         }
         if has_default_route() {
-            let tx = &*(caller_context as *const mpsc::UnboundedSender<()>);
+            let tx = unsafe { &*(caller_context as *const mpsc::UnboundedSender<()>) };
             let _ = tx.send(());
         }
     }
@@ -227,7 +227,7 @@ mod platform {
             return;
         }
         if has_default_route() {
-            let tx = &*(caller_context as *const mpsc::UnboundedSender<()>);
+            let tx = unsafe { &*(caller_context as *const mpsc::UnboundedSender<()>) };
             let _ = tx.send(());
         }
     }
@@ -240,6 +240,21 @@ mod platform {
     }
 
     unsafe impl Send for WindowsHandles {}
+
+    impl Drop for WindowsHandles {
+        fn drop(&mut self) {
+            unsafe {
+                // 先注销两个回调并等待在途回调退出，再回收 caller_context，防止悬垂指针。
+                if !self.iface.is_null() {
+                    CancelMibChangeNotify2(self.iface);
+                }
+                if !self.route.is_null() {
+                    CancelMibChangeNotify2(self.route);
+                }
+                drop(Box::from_raw(self.context));
+            }
+        }
+    }
 
     pub(super) fn start(tx: mpsc::UnboundedSender<()>) -> WatcherGuard {
         let context = Box::into_raw(Box::new(tx));
@@ -284,16 +299,8 @@ mod platform {
             route,
             context,
         };
-        WatcherGuard::new(move || unsafe {
-            // 先注销两个回调并等待在途回调退出，再回收 caller_context，防止悬垂指针。
-            if !handles.iface.is_null() {
-                CancelMibChangeNotify2(handles.iface);
-            }
-            if !handles.route.is_null() {
-                CancelMibChangeNotify2(handles.route);
-            }
-            drop(Box::from_raw(handles.context));
-        })
+        // 显式按值捕获整个 WindowsHandles（避免 Rust 2021+ 按字段捕获非 Send 的裸指针），退出时经 Drop 注销并释放。
+        WatcherGuard::new(move || drop(handles))
     }
 }
 
