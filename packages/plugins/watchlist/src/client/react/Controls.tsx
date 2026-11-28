@@ -54,6 +54,7 @@ import {
 import { arrayEqual, useStoreSelector } from "./store-selector.ts";
 import type { Environment } from "./context.tsx";
 import { CANDLE_ADJUST_SELECTABLE, CANDLE_ADJUSTS } from "./runtime.ts";
+import { MarketSyncStatus } from "./MarketSyncStatus.tsx";
 import { isPinnedTab } from "./ui-state.ts";
 
 export function OptionBar({
@@ -594,6 +595,7 @@ export function createTabs(env: Environment) {
             })}
           </div>
         )}
+        <MarketSyncStatus env={env} />
       </>
     );
   };

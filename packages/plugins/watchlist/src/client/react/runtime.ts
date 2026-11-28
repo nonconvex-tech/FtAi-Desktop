@@ -102,6 +102,14 @@ export interface WatchlistState {
   quotes: Readonly<Record<string, RealtimeQuote>>;
   charts: Readonly<Record<string, RowCharts>>;
   marketStatus: StockTradingStatus | null;
+  /** 客户端最后一次成功同步行情的本地时间戳（毫秒）；切换主体时清空，离页返回保留至下次同步覆盖。 */
+  lastSyncedAt: number | null;
+  /** 手动触发的刷新是否仍在进行中。 */
+  refreshing: boolean;
+  /** 最近一次后台或手动同步是否失败，成功同步后自动清除。 */
+  syncFailed: boolean;
+  /** 当前订阅集合里是否存在支持实时推送的沪深标的（结合是否登录决定展示实时推送还是定时更新）。 */
+  hasRealtimeSymbols: boolean;
   query: string;
   results: readonly SecuritySearchItem[];
   searching: boolean;
@@ -195,6 +203,10 @@ export function createWatchlist(ports: WatchlistPorts) {
     quotes: {},
     charts: {},
     marketStatus: null,
+    lastSyncedAt: null,
+    refreshing: false,
+    syncFailed: false,
+    hasRealtimeSymbols: false,
     query: "",
     results: [],
     searching: false,
@@ -210,6 +222,7 @@ export function createWatchlist(ports: WatchlistPorts) {
   const writes = new Map<string, AbortController>(),
     chartRequests = new Map<string, AbortController>();
   let pollRequest: AbortController | undefined,
+    refreshRequest: AbortController | undefined,
     pollTimer: ReturnType<typeof setTimeout> | undefined;
   let searchTimer: ReturnType<typeof setTimeout> | undefined,
     stopQuotes = () => {},
@@ -286,6 +299,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     quoteKey = "";
     pollRequest?.abort();
     pollRequest = undefined;
+    refreshRequest?.abort();
+    refreshRequest = undefined;
     clearTimeout(pollTimer);
     wasOpen = false;
     listStale = false;
@@ -296,6 +311,8 @@ export function createWatchlist(ports: WatchlistPorts) {
       generation: epoch,
       pending: new Set(),
       loading: false,
+      refreshing: false,
+      hasRealtimeSymbols: false,
       searching: false,
       results: [],
       searchFailed: false,
@@ -461,6 +478,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     publish({
       quotes: next,
       charts,
+      lastSyncedAt: Date.now(),
+      syncFailed: false,
       // items 换引用会重算分组与排序后的显示列表，只在有行真的变了时才换。
       ...(itemsChanged ? { items } : {}),
     });
@@ -475,6 +494,10 @@ export function createWatchlist(ports: WatchlistPorts) {
       .filter(isRealtimeSymbol)
       .sort()
       .join(",");
+    const hasRealtimeSymbols = key.length > 0;
+    if (hasRealtimeSymbols !== state.hasRealtimeSymbols) {
+      publish({ hasRealtimeSymbols });
+    }
     if (key === quoteKey) return;
     const revision = ++quoteRevision;
     stopQuotes();
@@ -595,8 +618,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     for (const symbol of added) void loadChart(symbol);
     subscribeQuotes();
   }
-  async function load(background = false) {
-    if (!canRun()) return;
+  async function loadList(background = false): Promise<boolean> {
+    if (!canRun()) return false;
     listRequest?.abort();
     const request = new AbortController(),
       generation = epoch;
@@ -604,32 +627,94 @@ export function createWatchlist(ports: WatchlistPorts) {
     if (!background) publish({ loading: true, error: null });
     try {
       const items = await ports.list(request.signal);
-      if (!valid(generation, request.signal) || listRequest !== request) return;
+      if (!valid(generation, request.signal) || listRequest !== request) return false;
       const resolvedItems = await resolveMissingNames(
         items,
         request.signal,
         generation,
       );
-      if (!valid(generation, request.signal) || listRequest !== request) return;
+      if (!valid(generation, request.signal) || listRequest !== request) return false;
       mergeItems(resolvedItems);
       listStale = false;
       publish({
         loaded: true,
         error: null,
+        lastSyncedAt: Date.now(),
+        syncFailed: false,
         watched: new Set(items.map((item) => item.symbol)),
       });
       syncCharts(!background);
+      return true;
     } catch (error) {
       if (valid(generation, request.signal) && listRequest === request) {
-        if (background) listStale = true;
-        else publish({ error: errorKind(error) });
+        if (background) {
+          listStale = true;
+          publish({ syncFailed: true });
+        } else {
+          publish({ error: errorKind(error), syncFailed: true });
+        }
       }
+      return false;
     } finally {
       if (listRequest === request) {
         listRequest = undefined;
         publish({ loading: false });
       }
     }
+  }
+  async function load(background = false): Promise<void> {
+    await loadList(background);
+  }
+  /**
+   * 手动立即刷新：重拉市场状态、列表（已有数据时走后台不闪骨架屏，首次失败时前台恢复），
+   * 并推进 pollTick 带动市场页与个股详情块同步刷新。正在刷新或主体/连接失效时忽略重复触发。
+   */
+  async function refresh(): Promise<void> {
+    if (!canRun() || state.refreshing) return;
+    refreshRequest?.abort();
+    const request = new AbortController(),
+      generation = epoch;
+    refreshRequest = request;
+    publish({ refreshing: true });
+    try {
+      let statusOk = false;
+      const statusPromise = ports
+        .status(request.signal)
+        .then((status) => {
+          statusOk = true;
+          if (valid(generation, request.signal) && refreshRequest === request) {
+            publish({ marketStatus: status });
+          }
+          return status;
+        })
+        .catch(() => null);
+      // 推进节拍，让市场子页、详情与小窗里的块在后台同步重拉。
+      publish({ pollTick: state.pollTick + 1 });
+      const listOk = await loadList(state.error === null);
+      await statusPromise;
+      if (!valid(generation, request.signal) || refreshRequest !== request) return;
+      if (listOk) {
+        for (const symbol of visibleSymbols()) {
+          const row = state.charts[symbol];
+          if (row && chartKeys.some((key) => row[key].status !== "loading"))
+            void loadChart(symbol, undefined, true);
+        }
+      } else if (statusOk) {
+        publish({ lastSyncedAt: Date.now(), syncFailed: false });
+      } else {
+        publish({ syncFailed: true });
+      }
+    } finally {
+      if (refreshRequest === request) {
+        refreshRequest = undefined;
+        if (!disposed && generation === epoch) publish({ refreshing: false });
+      }
+    }
+  }
+  /** 供市场子页在独立拉取行情成功时回写客户端最后同步时间。 */
+  function markSynced() {
+    if (!canRun()) return;
+    publish({ lastSyncedAt: Date.now(), syncFailed: false });
   }
   /** groupIds：加自选时同时加入这些分组（当前分组或用户在下拉里勾选的），只在服务端加成功后才写。 */
   async function mutate(
@@ -884,6 +969,10 @@ export function createWatchlist(ports: WatchlistPorts) {
         // 报价与小图缓存按主体失效。
         quotes: {},
         charts: {},
+        lastSyncedAt: null,
+        refreshing: false,
+        syncFailed: false,
+        hasRealtimeSymbols: false,
         watched: new Set(),
         activeSymbol: null,
         // 分组是本机的，换主体保留；选中哪个分组属于本次界面状态，回到「全部」。
@@ -900,7 +989,7 @@ export function createWatchlist(ports: WatchlistPorts) {
       if (disposed || connected === value) return;
       connected = value;
       stop();
-      publish({ error: value ? null : "unavailable" });
+      publish({ error: value ? null : "unavailable", syncFailed: !value });
       start();
     },
     /**
@@ -1055,6 +1144,8 @@ export function createWatchlist(ports: WatchlistPorts) {
         (group) => group.id === id && group.symbols.includes(symbol),
       ),
     load,
+    refresh,
+    markSynced,
     mutate,
     removeMany,
     search,

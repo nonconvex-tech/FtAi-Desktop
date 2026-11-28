@@ -101,6 +101,7 @@ export function useMarketQuotes(
   const current = useRef(infos),
     currentMissing = useRef(missing),
     draft = useRef<Record<string, SecurityInfo | null> | null>(null),
+    syncedBatch = useRef(false),
     flushTimer = useRef<ReturnType<typeof setTimeout>>(),
     latest = useRef(options),
     rollingCursor = useRef(0),
@@ -114,6 +115,10 @@ export function useMarketQuotes(
     draft.current = null;
     setInfos(current.current);
     setMissing(currentMissing.current);
+    if (syncedBatch.current) {
+      syncedBatch.current = false;
+      runtime.markSynced?.();
+    }
   };
   const schedule = () => {
     flushTimer.current ??= setTimeout(flush, MARKET_QUOTES_FLUSH_MS);
@@ -153,6 +158,7 @@ export function useMarketQuotes(
           .then(
             (value) => {
               if (signal.aborted) return;
+              syncedBatch.current = true;
               write(symbol, value);
               if (value) marketQuoteCache.set(symbol, value);
               markMissing(symbol, value);

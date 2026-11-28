@@ -335,3 +335,18 @@ body.watchlist-column-reordering, body.watchlist-column-reordering * { cursor: g
 .watchlist-mini-volume { height: var(--watchlist-mini-volume-height); }
 .watchlist-mini-spark { min-width: var(--watchlist-mini-spark-width); }
 .watchlist-mini-spark-svg { width: 100%; height: var(--watchlist-mini-spark-height); }
+
+/* 标题栏实时行情状态灯的柔和呼吸光环（减少动态效果偏好下关闭动画）。 */
+@keyframes watchlist-sync-pulse {
+  0% { transform: scale(0.95); opacity: 0.7; }
+  70% { transform: scale(2.1); opacity: 0; }
+  100% { transform: scale(2.1); opacity: 0; }
+}
+
+.watchlist-sync-pulse {
+  animation: watchlist-sync-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .watchlist-sync-pulse { animation: none; opacity: 0; }
+}
