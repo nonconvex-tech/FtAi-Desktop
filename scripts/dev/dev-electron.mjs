@@ -30,6 +30,7 @@ import electronBin from "electron";
 import { build as viteBuild } from "vite";
 import { prepareRustHost, rustHostBinary } from "../package/prepare-rust-host.mjs";
 import { copyMcpAppVendor } from "../build/copy-mcp-app-vendor.mjs";
+import { browserExtensionDefines } from "../lib/browser-extension-build.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
