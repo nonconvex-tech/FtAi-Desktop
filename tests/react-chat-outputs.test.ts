@@ -280,20 +280,37 @@ it('打开聊天卡在回答生成时就显示，其余产出等整轮结束', a
   expect(f.el.querySelector('section[aria-label^="本轮已编辑"]')).toBeNull()
 })
 
-it('带 MCP App 的一轮结束后不折叠：App 留在视野里，点标题也收不起来', async () => {
+it('带 MCP App 的一轮结束后：执行过程默认收起且可点标题展开/收起，App 始终留在视野里', async () => {
   const f = await fixture()
   const blocks = [
+    { type: 'tool', item: { type: 'commandExecution', id: 'cmd', command: 'echo ok', status: 'completed' } },
     { type: 'tool', item: { type: 'mcpToolCall', id: 'app', server: 's', tool: 'show_panel', arguments: {}, status: 'completed', resourceUri: 'ui://app', result: { content: [] } } },
+    { type: 'tool', item: { type: 'mcpToolCall', id: 'vis', server: 'ftai_visualize', tool: 'show_widget', arguments: { title: '图表' }, status: 'completed', resourceUri: 'ui://ftai-visualize/widget.html', result: { content: [] } } },
     { type: 'text', text: '好了', phase: 'final_answer' },
   ] as ChatMessage['blocks']
   await f.render(h(Message, { entry: { message: message({ blocks }), turnHistory: [], turnContinues: false, turnProgressAnchor: false } }))
   const header = f.el.querySelector<HTMLButtonElement>('.chat-turn-header')!
-  expect(header.getAttribute('aria-expanded')).toBe('true')
-  const tool = f.el.querySelector('[data-tool-id="app"]')!
-  expect(tool.closest('[hidden]')).toBeNull()
+  expect(header.getAttribute('aria-expanded')).toBe('false')
+  expect(f.el.querySelector('[data-tool-id="cmd"]')).toBeNull()
+  expect(f.el.querySelector('[data-tool-id="app"]')?.closest('[hidden]')).toBeNull()
+  expect(f.el.querySelector('[data-tool-id="vis"]')?.closest('[hidden]')).toBeNull()
+  // 点标题展开执行过程，再点一次可以重新收起；期间两类 MCP App 始终可见
   await act(async () => header.click())
   expect(header.getAttribute('aria-expanded')).toBe('true')
-  expect(tool.closest('[hidden]')).toBeNull()
+  expect(f.el.querySelector('[data-tool-id="cmd"]')).not.toBeNull()
+  expect(f.el.querySelector('[data-tool-id="app"]')?.closest('[hidden]')).toBeNull()
+  expect(f.el.querySelector('[data-tool-id="vis"]')?.closest('[hidden]')).toBeNull()
+  await act(async () => header.click())
+  expect(header.getAttribute('aria-expanded')).toBe('false')
+  expect(f.el.querySelector('[data-tool-id="cmd"]')).toBeNull()
+  expect(f.el.querySelector('[data-tool-id="app"]')?.closest('[hidden]')).toBeNull()
+  expect(f.el.querySelector('[data-tool-id="vis"]')?.closest('[hidden]')).toBeNull()
+  // 只有 MCP App 与正文、没有其他执行步骤时，不渲染空的折叠头
+  const appOnly = blocks!.slice(1)
+  await f.render(h(Message, { entry: { message: message({ id: 'm2', blocks: appOnly }), turnHistory: [], turnContinues: false, turnProgressAnchor: false } }))
+  expect(f.el.querySelector('.chat-turn-header')).toBeNull()
+  expect(f.el.querySelector('[data-tool-id="app"]')).not.toBeNull()
+  expect(f.el.querySelector('[data-tool-id="vis"]')).not.toBeNull()
 })
 
 it('回答操作行的模型与用量：点开列出这一轮的模型与 token 数，缓存命中为零时不列，没报用量时显示破折号', async () => {

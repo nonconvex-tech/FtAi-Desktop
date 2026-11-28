@@ -35,6 +35,28 @@ it('写完回答再交付文件时，交付工具和思考不打断回答，回�
   expect(withScreenshot.intermediate).toEqual([{ type: 'text', text: '先截张图看看' }, screenshot])
   // 标明为过程说明的正文不并进后面的最终回答
   expect(texts(messageLayout(done([{ type: 'text', text: '我来交付', phase: 'commentary' }, tool('p', 'present'), { type: 'text', text: '结论', phase: 'final_answer' }]), false).answer)).toEqual(['结论'])
+  // MCP App（含内置可视化 show_widget）进 specials 常显、不进入折叠过程：
+  // 1. App 之后已有总结正文时，App 前的过渡文字留在折叠过程，避免错位排到 App 下方；
+  // 2. App 之后没有正文时，跨过 App 保留其紧邻的非过程正文；
+  // 3. 失败条目仍归入过程轨迹。
+  const widget: ChatBlock = { type: 'tool', item: { type: 'mcpToolCall', id: 'vis', server: 'ftai_visualize', tool: 'show_widget', status: 'completed', arguments: { title: '图表' }, resourceUri: 'ui://ftai-visualize/widget.html', result: { content: [] }, durationMs: 1 } }
+  const thirdPartyApp: ChatBlock = { type: 'tool', item: { type: 'mcpToolCall', id: 'app', server: 'maps', tool: 'view', status: 'completed', arguments: {}, resourceUri: 'ui://maps/view.html', result: { content: [] }, durationMs: 1 } }
+  const failedApp: ChatBlock = { type: 'tool', item: { type: 'mcpToolCall', id: 'bad', server: 'ftai_visualize', tool: 'show_widget', status: 'failed', arguments: {}, resourceUri: 'ui://ftai-visualize/widget.html', result: { content: [] }, durationMs: 1 } }
+  const withAppsAndSummary = messageLayout(done([command, { type: 'text', text: '下面画图：' }, widget, thirdPartyApp, { type: 'text', text: '总结如下' }]), false)
+  expect(withAppsAndSummary.specials).toEqual([widget, thirdPartyApp])
+  expect(withAppsAndSummary.intermediate).toEqual([command, { type: 'text', text: '下面画图：' }])
+  expect(texts(withAppsAndSummary.answer)).toEqual(['总结如下'])
+  const withAppAtEnd = messageLayout(done([command, { type: 'text', text: '结论如下' }, widget]), false)
+  expect(withAppAtEnd.specials).toEqual([widget])
+  expect(withAppAtEnd.intermediate).toEqual([command])
+  expect(texts(withAppAtEnd.answer)).toEqual(['结论如下'])
+  const withCommentaryAndApp = messageLayout(done([command, { type: 'text', text: '正在画图', phase: 'commentary' }, widget]), false)
+  expect(withCommentaryAndApp.specials).toEqual([widget])
+  expect(withCommentaryAndApp.intermediate).toEqual([command, { type: 'text', text: '正在画图', phase: 'commentary' }])
+  expect(withCommentaryAndApp.answer).toEqual([])
+  const withFailedApp = messageLayout(done([command, failedApp, { type: 'text', text: '兜底说明' }]), false)
+  expect(withFailedApp.specials).toEqual([])
+  expect(withFailedApp.intermediate).toEqual([command, failedApp])
 })
 it('Orchestrator 的交接是过程：随轨迹折叠，不算回答，也不单独铺在正文里', () => {
   const exit: ChatBlock = { type: 'tool', item: { type: 'toolCall', id: 'p', tool: 'exit_plan_mode', arguments: { plan: '# 计划' }, status: 'completed', output: null, error: null, durationMs: 1 } }

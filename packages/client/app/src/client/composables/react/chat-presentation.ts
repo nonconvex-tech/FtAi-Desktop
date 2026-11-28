@@ -13,20 +13,28 @@ export function presentMessages(messages: readonly Message[], previous: readonly
   })
 }
 type TextBlock = Extract<ChatBlock, { type: 'text' }>
+/** 展示给用户的 MCP App（含内置可视化）；失败条目（如流式中止）退回过程轨迹，不单独铺在正文前。 */
+const isMcpAppBlock = (block: ChatBlock) => block.type === 'tool' && block.item.type === 'mcpToolCall' && block.item.status !== 'failed'
 /** 交付文件的工具：send_file 的卡片铺在正文前，present 的文件画在整轮末尾的产出里，都不在折叠的过程里看。 */
 const isDeliveryBlock = (block: ChatBlock) => block.type === 'tool' && (isSendFileItem(block.item) || block.item.type === 'toolCall' && block.item.tool === 'present')
 /**
  * 最终回答：消息末尾连续的正文。模型常在写完回答的同一步交付文件，拿到工具结果后再补一句收尾，
  * 所以交付工具与思考不打断回答；遇到其他工具或错误为止，之前的都算过程。
+ * MCP App（含内置可视化）之后已有正文时，App 前的过渡文字留在折叠过程（展开时仍位于 App 上方，不致错位排到 App 下方）；
+ * 仅当 App 后没有任何正文时，才跨过 App 保留其紧邻的非过程正文。
  * 后端标明为过程说明（commentary）的正文不并进它后面的回答。
  */
 function finalAnswer(blocks: readonly ChatBlock[]): TextBlock[] {
   const answer: TextBlock[] = []
+  let skippedMcpApp = false
   for (let index = blocks.length - 1; index >= 0; index--) {
     const block = blocks[index]!
     if (block.type === 'text') {
-      if (block.phase === 'commentary' && answer.length > 0) break
+      if (block.phase === 'commentary' && (answer.length > 0 || skippedMcpApp)) break
       answer.unshift(block)
+    } else if (isMcpAppBlock(block)) {
+      if (answer.length > 0) break
+      skippedMcpApp = true
     } else if (block.type !== 'reasoning' && !isDeliveryBlock(block)) break
   }
   return answer
@@ -38,8 +46,9 @@ export function messageLayout(message: Message, reasoning: boolean) {
   const blocks = (message.blocks ?? []).filter(block => block.type !== 'subagent')
   const visible = blocks.filter(block => block.type !== 'reasoning' || reasoning)
   const answer = finalAnswer(blocks)
-  // 只有显式交付给用户的文件（send_file）与上下文压缩不随执行轨迹折叠；Orchestrator 的交接是过程，随轨迹折叠；浏览器截图属过程观察，留在轨迹里。
-  const special = (block: ChatBlock) => block.type === 'tool' && (isSendFileItem(block.item) || block.item.type === 'contextCompaction')
+  // 显式交付给用户的文件（send_file）、MCP App（含内置可视化）与上下文压缩不随执行轨迹折叠；
+  // Orchestrator 的交接是过程，随轨迹折叠；浏览器截图属过程观察，留在轨迹里。
+  const special = (block: ChatBlock) => isMcpAppBlock(block) || block.type === 'tool' && (isSendFileItem(block.item) || block.item.type === 'contextCompaction')
   const intermediate = visible.filter(block => !(block.type === 'text' && answer.includes(block)) && !special(block))
   const finalIndex = visible.findIndex(block => block.type === 'text' && block.phase === 'final_answer')
   return { blocks, visible, answer, intermediate, specials: blocks.filter(special),

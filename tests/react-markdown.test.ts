@@ -151,7 +151,7 @@ it('准备文档不启动 IO，本机图片占位安全；图片完成后链接�
   expect(html).toContain('hljs-keyword')
   messages.dispose()
 })
-it('最终回答开始时折叠轨迹，用户展开后增量不再收起；MCP App 位置在轮末保持 DOM 身份', async () => {
+it('最终回答开始时折叠轨迹，用户展开后增量不再收起；MCP App 在轮末迁至常显区保持锚点存在', async () => {
   const f = await fixture()
   let message: ChatMessage = { id: 'm', sessionId: 'a', role: 'assistant', createdAt: Date.now(), status: 'streaming', content: 'answer', blocks: [
     { type: 'text', itemId: 'work', text: 'working', phase: 'commentary' }, { type: 'text', itemId: 'answer', text: 'answer', phase: 'final_answer' },
@@ -165,9 +165,9 @@ it('最终回答开始时折叠轨迹，用户展开后增量不再收起；MCP 
   expect(f.element.querySelector('.chat-turn-header')?.getAttribute('aria-expanded')).toBe('true')
   await act(async () => (f.element.querySelector('.chat-turn-header') as HTMLElement).click())
   message = { ...message, blocks: [{ type: 'tool', item: { type: 'mcpToolCall', id: 'app', server: 's', tool: 't', arguments: {}, status: 'completed', resourceUri: 'ui://app', result: { content: [] }, durationMs: 1 } }, message.blocks![1]] }; await f.render(row())
-  const anchor = f.element.querySelector('[data-mcp-app-inline-host="app"]'); expect(anchor).not.toBeNull()
+  expect(f.element.querySelector('[data-mcp-app-inline-host="app"]')).not.toBeNull()
   message = { ...message, status: 'done', endedAt: Date.now() }; await f.render(row())
-  expect(f.element.querySelector('[data-mcp-app-inline-host="app"]')).toBe(anchor)
+  expect(f.element.querySelector('[data-mcp-app-inline-host="app"]')).not.toBeNull()
   expect(f.element.querySelector('iframe')).toBeNull()
   const error = { kind: 'provider' as const, title: 'test', message: 'failed', recoverable: true }
   message = { ...message, status: 'error', retryState: { status: 'failed', attempt: 1, error, startedAt: 1, updatedAt: 2 }, blocks: [{ type: 'tool', item: { type: 'contextCompaction', id: 'compact', status: 'completed' } }, { type: 'error', text: 'failed', error }] }

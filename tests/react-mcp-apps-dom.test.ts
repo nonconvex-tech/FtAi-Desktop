@@ -3,12 +3,16 @@ import { act, createElement, StrictMode, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApplication } from '@/stores/react/application'
+import { createFeatureRegistry } from '@/stores/react/features'
+import { createFeatureHost } from '@/stores/react/feature-host'
 import { ApplicationProvider } from '@/composables/react/useApplication'
 import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
+import { ChatFeatures } from '@/components/react/chat/context'
 import { McpAppAnchor, McpAppLayer, McpAppPanel } from '@/components/react/chat/McpApps'
+import { Message } from '@/components/react/chat/Message'
 import { mcpAppKey } from '@/stores/react/mcp-apps'
-import type { ChatItem } from '@/types'
+import type { ChatItem, Message as ChatMessage } from '@/types'
 import { applicationFixture, hostSession } from './helpers/react-application'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
@@ -54,6 +58,9 @@ async function domFixture() {
   const f = applicationFixture()
   const application = createApplication(f.services)
   await application.ready
+  const registry = createFeatureRegistry()
+  const features = createFeatureHost(registry, application)
+  features.start()
   f.events.sessions.emit({
     ready: true,
     sessions: [hostSession('session-a', { title: 'A' }), hostSession('session-b', { title: 'B' })],
@@ -76,7 +83,11 @@ async function domFixture() {
             createElement(
               CoreMessagesProvider,
               { messages: application.foundation.messages },
-              createElement(TooltipProvider, null, child),
+              createElement(
+                ChatFeatures,
+                { host: features },
+                createElement(TooltipProvider, null, child),
+              ),
             ),
           ),
         ),
@@ -86,6 +97,8 @@ async function domFixture() {
 
   cleanups.push(async () => {
     await act(async () => root.unmount())
+    features.dispose()
+    registry.dispose()
     application.dispose()
     container.remove()
     if (originalMoveBefore === undefined) {
@@ -232,4 +245,63 @@ it('prefersBorder 为 true 时锚点补足上下 2px 描边高度，确保内层
   expect(anchor.style.height).toBe('402px')
   const surface = anchor.querySelector('[data-mcp-app-key]') as HTMLElement
   expect(surface.className).toContain('border')
+})
+
+it('流式结束切换折叠布局时，内置可视化经 moveBefore 迁至常显区且不重建 iframe，展开与收起执行过程不影响画布', async () => {
+  const f = await domFixture()
+  const vis = mcpItem('vis-stream')
+  const buildMessage = (status: 'streaming' | 'done'): ChatMessage => ({
+    id: 'msg-vis',
+    sessionId: 'session-a',
+    role: 'assistant',
+    content: '',
+    status,
+    createdAt: 1,
+    endedAt: status === 'done' ? 5000 : undefined,
+    blocks: [
+      { type: 'tool', item: { type: 'commandExecution', id: 'cmd-1', command: 'echo 1', status: 'completed' } as ChatItem },
+      { type: 'tool', item: vis },
+      { type: 'text', text: '结论在此', phase: 'final_answer' },
+    ],
+  })
+  const view = (status: 'streaming' | 'done') =>
+    createElement(
+      'div',
+      null,
+      createElement(
+        'div',
+        { 'data-scroll-host': 'true', style: { overflowY: 'auto', height: '400px' } },
+        createElement(Message, { entry: { message: buildMessage(status), turnHistory: [], turnContinues: false, turnProgressAnchor: false } }),
+      ),
+      createElement(McpAppLayer, { visible: true }),
+    )
+
+  await f.render(view('streaming'))
+  const anchorBefore = f.container.querySelector('[data-mcp-app-inline-host="vis-stream"]') as HTMLElement
+  const surface = anchorBefore.querySelector('[data-mcp-app-key]') as HTMLElement
+  const iframe = surface.querySelector('iframe') as HTMLIFrameElement
+  expect(iframe).not.toBeNull()
+
+  // 流式结束：执行过程收起，画布从流式区迁至常显卡片区，复用同一 surface 与 iframe
+  f.moveCalls.length = 0
+  await f.render(view('done'))
+  const header = f.container.querySelector<HTMLButtonElement>('.chat-turn-header')!
+  expect(header.getAttribute('aria-expanded')).toBe('false')
+  expect(f.container.querySelector('[data-tool-id="cmd-1"]')).toBeNull()
+  const anchorAfter = f.container.querySelector('[data-mcp-app-inline-host="vis-stream"]') as HTMLElement
+  expect(anchorAfter).not.toBeNull()
+  expect(anchorAfter.contains(surface)).toBe(true)
+  expect(anchorAfter.querySelector('iframe')).toBe(iframe)
+  expect(surface.dataset.mcpAppParked).toBeUndefined()
+  expect(f.moveCalls.some(call => call.node === surface)).toBe(true)
+
+  // 展开与收起执行过程时，画布锚点与 iframe 均不受影响
+  await act(async () => header.click())
+  expect(header.getAttribute('aria-expanded')).toBe('true')
+  expect(f.container.querySelector('[data-tool-id="cmd-1"]')).not.toBeNull()
+  expect(anchorAfter.querySelector('iframe')).toBe(iframe)
+  await act(async () => header.click())
+  expect(header.getAttribute('aria-expanded')).toBe('false')
+  expect(f.container.querySelector('[data-tool-id="cmd-1"]')).toBeNull()
+  expect(anchorAfter.querySelector('iframe')).toBe(iframe)
 })

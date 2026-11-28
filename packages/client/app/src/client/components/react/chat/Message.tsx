@@ -74,7 +74,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     const session = state.sessions.get(message.sessionId)
     return session ? resolveSessionWorkspace(session, [...state.projects]).cwd || undefined : undefined
   })
-  const reasoning = useStore(application.workspace.store, state => state.showReasoning), [opened, setOpen] = useState(false), [expanded, setExpanded] = useState(false)
+  const reasoning = useStore(application.workspace.store, state => state.showReasoning), [open, setOpen] = useState(false), [expanded, setExpanded] = useState(false)
   const working = message.status === 'streaming' || entry.turnProgressAnchor
   const turnStart = entry.turnStartedAt ?? message.createdAt
   const turnEnd = message.endedAt ?? message.lastActivityAt ?? turnStart
@@ -97,11 +97,10 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     logger.warn('[stock-card] snapshot persistence failed', { messageId: message.id, cardId: snapshot.cardId, error }); return false
   }), [application, message.sessionId, message.id])
   const stockCard = useMemo<MarkdownStockCards>(() => ({ turnId: message.turnId, snapshots: message.stockCardSnapshots, captureEnabled: captureStockCards, onSnapshot: saveStockCard }), [message.turnId, message.stockCardSnapshots, captureStockCards, saveStockCard])
+  // 历史消息虚拟化（content-visibility: auto）会阻断内联 MCP App 的几何观测与离屏保活，含 MCP App 的消息跳过虚拟化。
   const hasMcp = layout.blocks.some(block => block.type === 'tool' && block.item.type === 'mcpToolCall')
-  // 带 MCP App 的一轮始终展开：折叠会把 App 藏起来，用户只能看到结论
-  const open = opened || hasMcp
   const failed = message.status === 'error', stopped = message.status === 'stopped'
-  // 上下文压缩紧跟轨迹常显；发送的文件铺在正文前，有文件卡片时不再画分割线（卡片自带边框）。
+  // 上下文压缩紧跟轨迹常显；发送的文件与 MCP App 铺在正文前，有卡片时不再画分割线（卡片自带边框）。
   const compaction = layout.specials.filter(block => block.type === 'tool' && block.item.type === 'contextCompaction')
   const cards = layout.specials.filter(block => !compaction.includes(block))
   const preAnswerCards = cards.length > 0
@@ -189,7 +188,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     {(collapsed && (failed ? entry.turnHistory.length > 0 : hasTrajectory) || entry.turnProgressAnchor) && <div className="flex min-h-6 items-center"><button type="button" className="chat-turn-header" aria-expanded={open} onClick={() => setOpen(!open)}><TurnDurationText start={turnStart} end={turnEnd} working={working} /><IconChevronRight className={'chat-turn-disclosure '+(open ? 'rotate-90 text-foreground' : '')} aria-hidden="true" /></button></div>}
     {failed && collapsed && open && entry.turnHistory.length > 0 && <div className="chat-turn-divider" />}
     {streaming && !collapsed && !embedded && !entry.turnContinues && layout.startedWork && !failed && <><div className="flex min-h-6 items-center"><span className="chat-turn-status"><TurnDurationText start={turnStart} end={turnEnd} working /></span></div><div className="chat-turn-divider" /></>}
-    {(!collapsed || open || failed || embedded || hasMcp) && <div hidden={collapsed && !open && !failed && !embedded} className={'space-y-3'+(collapsed && !failed ? ' pt-1' : '')}>{(open || !collapsed || embedded) && entry.turnHistory.length > 0 && <div className="flex flex-col gap-(--conversation-grouped-item-gap)">{entry.turnHistory.map(history => <Message key={history.id} entry={{ message: history, turnHistory: [], turnContinues: false, turnProgressAnchor: false }} cwd={cwd} embedded />)}</div>}<Blocks blocks={failed ? layout.visible : intermediate} streaming={streaming} live={streaming && !collapsed} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} /></div>}
+    {(!collapsed || open || failed || embedded) && <div className={'space-y-3'+(collapsed && !failed ? ' pt-1' : '')}>{(open || !collapsed || embedded) && entry.turnHistory.length > 0 && <div className="flex flex-col gap-(--conversation-grouped-item-gap)">{entry.turnHistory.map(history => <Message key={history.id} entry={{ message: history, turnHistory: [], turnContinues: false, turnProgressAnchor: false }} cwd={cwd} embedded />)}</div>}<Blocks blocks={failed ? layout.visible : intermediate} streaming={streaming} live={streaming && !collapsed} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} /></div>}
     {!failed && collapsed && compaction.length > 0 && <Blocks blocks={compaction} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
     {!failed && collapsed && hasTrajectory && answer.length > 0 && !preAnswerCards && <div className="chat-turn-divider" />}
     {stopped && !embedded && (!entry.turnContinues || entry.turnProgressAnchor) && <div className="flex min-h-6 items-center gap-1.5 text-chat tabular-nums font-medium text-muted-foreground"><span className="inline-flex items-center gap-1 text-muted-foreground" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(message.interruption?.source === 'user' ? 'chat.message.stopped' : message.interruption?.source === 'appRestart' ? 'chat.message.interruptedAfterRestart' : message.interruption?.source === 'autoReviewLimit' ? 'chat.message.interruptedByAutoReview' : 'chat.message.interrupted')}</span></div>}
