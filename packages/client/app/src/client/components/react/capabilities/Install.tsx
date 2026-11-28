@@ -36,7 +36,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
 } from "../ui/DropdownMenu";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { Confirmation, useCapabilities } from "./common";
 
 type Conflict = Extract<PackInstallResult, { conflict: unknown }>["conflict"];
@@ -198,7 +197,11 @@ function PackInstall() {
             className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
             disabled={busy}
           >
-            {busy && <IconLoader2 className="size-3.5 animate-spin" />}
+            {busy ? (
+              <IconLoader2 className="size-3.5 animate-spin" />
+            ) : (
+              <IconPlus className="size-3.5" />
+            )}
             <span>{t("common.add")}</span>
             <IconChevronDown className="size-3.5 opacity-70" />
           </Button>
@@ -491,48 +494,38 @@ function SkillInstall() {
   }
   return (
     <>
-      <div className="flex items-center gap-1">
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="inline-flex shrink-0">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="window-no-drag shrink-0"
-                    aria-label={t("capabilityCenter.skills.installMenu")}
-                    disabled={busy}
-                  >
-                    {busy ? (
-                      <IconLoader2 className="size-5 animate-spin" />
-                    ) : (
-                      <IconPlus className="size-5" />
-                    )}
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end">
-                  <DropdownMenuItem onSelect={() => void local()}>
-                    <IconFolderPlus />
-                    {t("capabilityCenter.skills.installLocal")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => openRemote("git")}>
-                    <IconGitBranch />
-                    {t("capabilityCenter.skills.installGit")}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onSelect={() => openRemote("url")}>
-                    <IconLink />
-                    {t("capabilityCenter.skills.installUrl")}
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="top">
-            {t("capabilityCenter.skills.installMenu")}
-          </TooltipContent>
-        </Tooltip>
-      </div>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            size="sm"
+            className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
+            aria-label={t("capabilityCenter.skills.installMenu")}
+            disabled={busy}
+          >
+            {busy ? (
+              <IconLoader2 className="size-3.5 animate-spin" />
+            ) : (
+              <IconPlus className="size-3.5" />
+            )}
+            <span>{t("common.add")}</span>
+            <IconChevronDown className="size-3.5 opacity-70" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="min-w-44">
+          <DropdownMenuItem onSelect={() => void local()}>
+            <IconFolderPlus className="mr-1.5 size-4" />
+            {t("capabilityCenter.skills.installLocal")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => openRemote("git")}>
+            <IconGitBranch className="mr-1.5 size-4" />
+            {t("capabilityCenter.skills.installGit")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => openRemote("url")}>
+            <IconLink className="mr-1.5 size-4" />
+            {t("capabilityCenter.skills.installUrl")}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <Dialog
         open={remoteType !== null}
         onOpenChange={(open) => {

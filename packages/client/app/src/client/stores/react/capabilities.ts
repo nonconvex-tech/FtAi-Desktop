@@ -33,6 +33,8 @@ export type CapabilityLocation = {
   tab: CapabilityTab;
   id?: string;
   pack?: string;
+  /** 从「技能 / MCP」列表打开能力包条目时设为 false，保持停留在原分区导航高亮；未传或 true 表示从能力包详情下钻。 */
+  fromPack?: boolean;
   editor?: "new" | "edit";
 };
 export interface CapabilityServices {
@@ -221,10 +223,26 @@ export function createCapabilities(
       )
         return false;
       if (!location.id || location.editor === "new") return true;
-      if (location.tab === "packs")
-        return composer.store
-          .getState()
-          .packs.some((pack) => pack.id === location.id);
+      if (location.tab === "packs") {
+        // 能力包详情同时支持已安装与市场条目：市场尚未加载完时先放行，由详情页处理加载态与找不到。
+        if (
+          composer.store
+            .getState()
+            .packs.some(
+              (pack) => pack.id === location.id || pack.name === location.id,
+            )
+        )
+          return true;
+        const marketState = market.store.getState();
+        if (marketState.loading || marketState.catalog === undefined)
+          return true;
+        return Boolean(
+          marketState.catalog?.plugins.some(
+            (plugin) =>
+              plugin.id === location.id || plugin.name === location.id,
+          ),
+        );
+      }
       if (location.tab === "skills")
         return (
           !store.getState().loaded ||

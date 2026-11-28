@@ -8,7 +8,14 @@ import {
   type ReactElement,
 } from "react";
 import { useStore } from "zustand";
-import { IconCheck, IconPlus, IconTrash } from "@tabler/icons-react";
+import {
+  IconCheck,
+  IconChevronDown,
+  IconCode,
+  IconForms,
+  IconPlus,
+  IconTrash,
+} from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
@@ -21,6 +28,12 @@ import {
   storedRows,
   type PairRow,
 } from "../../app/settings/mcp-edit-rows";
+import {
+  McpJsonImportError,
+  formatMcpFormToJson,
+  parseMcpJsonSnippet,
+} from "../../app/settings/mcp-json-import";
+import { cn } from "@/lib/utils";
 import { SettingsPage } from "../settings/SettingsPage";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { Button } from "../ui/Button";
@@ -31,9 +44,22 @@ import { useCapabilities } from "./common";
 
 const LABEL = "text-sm font-medium leading-none";
 
+/** 新建 MCP 时 JSON 模式的示例占位内容（HTTP 优先）。 */
+const JSON_PLACEHOLDER = `{
+  "mcpServers": {
+    "context7": {
+      "url": "https://mcp.context7.com/mcp"
+    }
+  }
+}`;
+
+type EditorMode = "form" | "json";
+
 /**
- * 表单只编排传输字段；未展示的超时、工具过滤和审批配置原样保留，密钥空值只保留同名已存项。
- * 校验与保存失败用页面提示；保存中只禁用保存按钮。
+ * MCP 添加与编辑页：
+ * - 优先展示「表单配置」，新建时默认选中 Streamable HTTP 协议；
+ * - 第二标签提供「粘贴 JSON」，兼容常见的 `mcpServers` JSON 片段一键解析导入或直接保存；
+ * - 未在表单展开的超时、工具过滤与审批配置原样保留，已存密钥留空提交 null 以保持原值。
  */
 export function McpEditor({
   name: originalName,
@@ -55,29 +81,50 @@ export function McpEditor({
   );
   // 不随宿主推送重置用户正在修改的表单；保存使用打开时的同一份配置。
   const [base] = useState<McpServerConfigView>(() => original?.config ?? {});
+  const [mode, setMode] = useState<EditorMode>("form");
   const [name, setName] = useState(originalName ?? ""),
-    [transport, setTransport] = useState(
-      base.url === undefined ? "stdio" : "http",
+    // 新建默认 HTTP；编辑已有服务器时保留其原有协议。
+    [transport, setTransport] = useState<"http" | "stdio">(() =>
+      originalName
+        ? base.url === undefined
+          ? "stdio"
+          : "http"
+        : "http",
     );
   const [command, setCommand] = useState(base.command ?? ""),
     [args, setArgs] = useState((base.args ?? []).join("\n")),
     [cwd, setCwd] = useState(base.cwd ?? "");
   const [url, setUrl] = useState(base.url ?? ""),
     [bearer, setBearer] = useState(base.bearer_token_env_var ?? "");
-  const [env, setEnv] = useState(storedRows(base.env)),
-    [headers, setHeaders] = useState(storedRows(base.http_headers));
+  const [env, setEnv] = useState(() => storedRows(base.env)),
+    [headers, setHeaders] = useState(() => storedRows(base.http_headers));
   // 旧版的 `{ name, source: "local" }` 写法同样只取名字。
-  const [pass, setPass] = useState<string[]>(
+  const [pass, setPass] = useState<string[]>(() =>
     (base.env_vars ?? []).map((item) =>
       typeof item === "string" ? item : item.name,
     ),
   );
-  const [envHeaders, setEnvHeaders] = useState<PairRow[]>(
+  const [envHeaders, setEnvHeaders] = useState<PairRow[]>(() =>
     Object.entries(base.env_http_headers ?? {}).map(([key, value]) => ({
       key,
       value,
     })),
   );
+  const [jsonExtra, setJsonExtra] = useState<Partial<McpServerConfigInput>>({});
+  // 编辑已有配置且包含高级字段时自动展开，新建时默认折叠降低上手负担。
+  const [advancedOpen, setAdvancedOpen] = useState(() =>
+    Boolean(
+      base.cwd ||
+        base.bearer_token_env_var ||
+        Object.keys(base.env ?? {}).length ||
+        (base.env_vars ?? []).length ||
+        Object.keys(base.http_headers ?? {}).length ||
+        Object.keys(base.env_http_headers ?? {}).length,
+    ),
+  );
+  const [jsonText, setJsonText] = useState("");
+  const [jsonError, setJsonError] = useState("");
+
   const state = useStore(cap.store),
     mounted = useRef(true);
   useEffect(() => {
@@ -95,32 +142,102 @@ export function McpEditor({
       .map((item) => item.trim())
       .filter(Boolean);
   // 编辑页的校验与保存提示是 page 模式。
-  const notice = (type: "error", message: string) =>
+  const notice = (type: "error" | "success", message: string) =>
     app.foundation.notices.showNotice(type, message, { page: true });
-  async function save() {
-    if (busy) return;
-    const value = name.trim();
-    const invalid = !value
-      ? "nameRequired"
-      : !/^[A-Za-z0-9_-]+$/.test(value)
-        ? "invalidName"
-        : !originalName &&
-            app.composer.store
-              .getState()
-              .servers.some(
-                (server) =>
-                  !server.pack && !server.provider && server.name === value,
-              )
-          ? "duplicateName"
-          : transport === "stdio" && !command.trim()
-            ? "commandRequired"
-            : transport === "http" && !url.trim()
-              ? "urlRequired"
-              : null;
-    if (invalid) {
-      notice("error", t(`settings.mcpEditor.${invalid}`));
-      return;
+
+  const storedEnvKeys = new Set(Object.keys(base.env ?? {}));
+  const storedHeaderKeys = new Set(Object.keys(base.http_headers ?? {}));
+
+  function switchMode(next: EditorMode) {
+    if (next === mode) return;
+    setJsonError("");
+    if (next === "json") {
+      // 切到 JSON 时，若已有输入或正在编辑，将当前表单值同步为标准 JSON 以便微调；全新空白时留空显示占位示例。
+      const hasInput = Boolean(
+        originalName || name.trim() || url.trim() || command.trim(),
+      );
+      if (hasInput && !jsonText.trim()) {
+        setJsonText(
+          formatMcpFormToJson({
+            name,
+            transport,
+            command,
+            args: lines(args),
+            cwd,
+            env,
+            pass,
+            url,
+            bearer,
+            headers,
+            envHeaders,
+            base,
+          }),
+        );
+      }
     }
+    setMode(next);
+  }
+
+  function formatJsonError(error: McpJsonImportError) {
+    return t(`settings.mcpEditor.jsonErrors.${error.code}`, error.params);
+  }
+
+  function applyJsonToForm() {
+    setJsonError("");
+    try {
+      const parsed = parseMcpJsonSnippet(jsonText, {
+        storedEnvKeys,
+        storedHeaderKeys,
+      });
+      if (!originalName && parsed.name) setName(parsed.name);
+      setTransport(parsed.transport);
+      setCommand(parsed.command);
+      setArgs(parsed.args.join("\n"));
+      setCwd(parsed.cwd);
+      setEnv(parsed.env);
+      setPass(parsed.pass);
+      setUrl(parsed.url);
+      setBearer(parsed.bearer);
+      setHeaders(parsed.headers);
+      setEnvHeaders(parsed.envHeaders);
+      setJsonExtra(parsed.extra);
+      if (
+        parsed.cwd ||
+        parsed.bearer ||
+        parsed.env.length ||
+        parsed.pass.length ||
+        parsed.headers.length ||
+        parsed.envHeaders.length
+      ) {
+        setAdvancedOpen(true);
+      }
+      setMode("form");
+      notice("success", t("settings.mcpEditor.jsonAppliedNotice"));
+    } catch (error) {
+      const msg =
+        error instanceof McpJsonImportError
+          ? formatJsonError(error)
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      setJsonError(msg);
+      notice("error", msg);
+    }
+  }
+
+  function buildConfig(input: {
+    transport: "http" | "stdio";
+    command: string;
+    args: string[];
+    cwd: string;
+    env: readonly PairRow[];
+    pass: readonly string[];
+    url: string;
+    bearer: string;
+    headers: readonly PairRow[];
+    envHeaders: readonly PairRow[];
+    extra?: Partial<McpServerConfigInput>;
+  }): McpServerConfigInput {
     const {
       command: _command,
       args: _args,
@@ -135,33 +252,124 @@ export function McpEditor({
       oauth_resource,
       ...common
     } = base;
-    const passed = pass.map((item) => item.trim()).filter(Boolean);
-    const config: McpServerConfigInput =
-      transport === "stdio"
-        ? {
-            ...common,
-            command: command.trim(),
-            ...(lines(args).length ? { args: lines(args) } : {}),
-            ...(cwd.trim() ? { cwd: cwd.trim() } : {}),
-            env: secretRowsToRecord(env),
-            ...(passed.length ? { env_vars: passed } : {}),
-          }
-        : {
-            ...common,
-            url: url.trim(),
-            ...(bearer.trim() ? { bearer_token_env_var: bearer.trim() } : {}),
-            http_headers: secretRowsToRecord(headers),
-            env_http_headers: Object.fromEntries(
-              envHeaders
-                .filter((row) => row.key.trim())
-                .map((row) => [row.key.trim(), row.value]),
-            ),
-            ...(oauth ? { oauth } : {}),
-            ...(oauth_resource ? { oauth_resource } : {}),
-          };
+    const { oauth: extraOauth, oauth_resource: extraOauthResource, ...extraCommon } =
+      input.extra ?? {};
+    const mergedCommon = { ...common, ...extraCommon };
+    const passed = input.pass.map((item) => item.trim()).filter(Boolean);
+    return input.transport === "stdio"
+      ? {
+          ...mergedCommon,
+          command: input.command.trim(),
+          ...(input.args.length ? { args: input.args } : {}),
+          ...(input.cwd.trim() ? { cwd: input.cwd.trim() } : {}),
+          env: secretRowsToRecord(input.env),
+          ...(passed.length ? { env_vars: passed } : {}),
+        }
+      : {
+          ...mergedCommon,
+          url: input.url.trim(),
+          ...(input.bearer.trim()
+            ? { bearer_token_env_var: input.bearer.trim() }
+            : {}),
+          http_headers: secretRowsToRecord(input.headers),
+          env_http_headers: Object.fromEntries(
+            input.envHeaders
+              .filter((row) => row.key.trim())
+              .map((row) => [row.key.trim(), row.value]),
+          ),
+          ...(extraOauth ?? oauth ? { oauth: extraOauth ?? oauth } : {}),
+          ...(extraOauthResource ?? oauth_resource
+            ? { oauth_resource: extraOauthResource ?? oauth_resource }
+            : {}),
+        };
+  }
+
+  async function save() {
+    if (busy) return;
+    let targetName = name.trim();
+    let targetTransport = transport;
+    let targetCommand = command;
+    let targetArgs = lines(args);
+    let targetCwd = cwd;
+    let targetEnv = env;
+    let targetPass = pass;
+    let targetUrl = url;
+    let targetBearer = bearer;
+    let targetHeaders = headers;
+    let targetEnvHeaders = envHeaders;
+    let targetExtra = jsonExtra;
+
+    if (mode === "json") {
+      setJsonError("");
+      try {
+        const parsed = parseMcpJsonSnippet(jsonText, {
+          storedEnvKeys,
+          storedHeaderKeys,
+        });
+        targetName = (originalName ?? parsed.name ?? name).trim();
+        targetTransport = parsed.transport;
+        targetCommand = parsed.command;
+        targetArgs = parsed.args;
+        targetCwd = parsed.cwd;
+        targetEnv = parsed.env;
+        targetPass = parsed.pass;
+        targetUrl = parsed.url;
+        targetBearer = parsed.bearer;
+        targetHeaders = parsed.headers;
+        targetEnvHeaders = parsed.envHeaders;
+        targetExtra = parsed.extra;
+      } catch (error) {
+        const msg =
+          error instanceof McpJsonImportError
+            ? formatJsonError(error)
+            : error instanceof Error
+              ? error.message
+              : String(error);
+        setJsonError(msg);
+        notice("error", msg);
+        return;
+      }
+    }
+
+    const invalid = !targetName
+      ? "nameRequired"
+      : !/^[A-Za-z0-9_-]+$/.test(targetName)
+        ? "invalidName"
+        : !originalName &&
+            app.composer.store
+              .getState()
+              .servers.some(
+                (server) =>
+                  !server.pack && !server.provider && server.name === targetName,
+              )
+          ? "duplicateName"
+          : targetTransport === "stdio" && !targetCommand.trim()
+            ? "commandRequired"
+            : targetTransport === "http" && !targetUrl.trim()
+              ? "urlRequired"
+              : null;
+    if (invalid) {
+      notice("error", t(`settings.mcpEditor.${invalid}`));
+      return;
+    }
+
+    const config = buildConfig({
+      transport: targetTransport,
+      command: targetCommand,
+      args: targetArgs,
+      cwd: targetCwd,
+      env: targetEnv,
+      pass: targetPass,
+      url: targetUrl,
+      bearer: targetBearer,
+      headers: targetHeaders,
+      envHeaders: targetEnvHeaders,
+      extra: targetExtra,
+    });
+
     try {
-      await cap.saveMcp(value, config, !!originalName);
-      if (mounted.current) onSaved(value);
+      await cap.saveMcp(targetName, config, !!originalName);
+      if (mounted.current) onSaved(targetName);
     } catch (error) {
       if (mounted.current)
         notice(
@@ -170,11 +378,13 @@ export function McpEditor({
         );
     }
   }
+
   // 未存值时占位符和「KEY」一样是不翻译的示例字面量
   const valuePlaceholder = (row: PairRow) =>
     row.stored !== undefined && row.stored === row.key.trim()
       ? t("settings.mcpEditor.storedValue")
       : "value";
+
   return (
     <SettingsPage
       back
@@ -184,82 +394,95 @@ export function McpEditor({
           ? "settings.mcpEditor.editTitle"
           : "settings.mcpEditor.newTitle",
       )}
-      footer={
-        <Button
-          size="sm"
-          className="gap-2"
-          disabled={busy}
-          onClick={() => void save()}
+      action={
+        <div
+          role="tablist"
+          aria-label={t("settings.mcpEditor.type")}
+          className="inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-muted/40 p-0.5"
         >
-          <IconCheck className="size-4" />
-          {t(busy ? "settings.mcpEditor.saving" : "settings.mcpEditor.save")}
-        </Button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "form"}
+            className={cn(
+              "soft-ring inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium focus-visible:soft-ring-active",
+              mode === "form"
+                ? "bg-card text-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+            onClick={() => switchMode("form")}
+          >
+            <IconForms className="size-3.5" />
+            {t("settings.mcpEditor.modeForm")}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === "json"}
+            className={cn(
+              "soft-ring inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium focus-visible:soft-ring-active",
+              mode === "json"
+                ? "bg-card text-foreground shadow-2xs"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+            onClick={() => switchMode("json")}
+          >
+            <IconCode className="size-3.5" />
+            {t("settings.mcpEditor.modeJson")}
+          </button>
+        </div>
+      }
+      footer={
+        <div className="flex items-center gap-2">
+          {mode === "json" && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={applyJsonToForm}
+            >
+              {t("settings.mcpEditor.jsonApplyToForm")}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            className="gap-2"
+            disabled={busy}
+            onClick={() => void save()}
+          >
+            <IconCheck className="size-4" />
+            {t(busy ? "settings.mcpEditor.saving" : "settings.mcpEditor.save")}
+          </Button>
+        </div>
       }
     >
-      <SettingsGroup variant="form">
-        <Field label={t("settings.mcpEditor.name")}>
-          <Input
-            value={name}
-            disabled={!!originalName}
-            placeholder="github"
-            autoComplete="off"
-            onChange={(e) => setName(e.target.value)}
-          />
-        </Field>
-        <Field label={t("settings.mcpEditor.type")}>
-          <Select
-            value={transport}
-            options={[
-              { value: "stdio", label: "stdio" },
-              { value: "http", label: "HTTP stream" },
-            ]}
-            onValueChange={setTransport}
-          />
-        </Field>
-        {transport === "stdio" ? (
-          <>
-            <Field label={t("settings.mcpEditor.command")}>
+      {mode === "form" ? (
+        <SettingsGroup variant="form">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label={t("settings.mcpEditor.name")}>
               <Input
-                value={command}
-                placeholder="npx"
+                value={name}
+                disabled={!!originalName}
+                placeholder="context7"
                 autoComplete="off"
-                onChange={(e) => setCommand(e.target.value)}
+                onChange={(e) => setName(e.target.value)}
               />
             </Field>
-            <Field label={t("settings.mcpEditor.arguments")}>
-              <Textarea
-                className="min-h-24 font-mono text-xs"
-                value={args}
-                placeholder={"-y\n@modelcontextprotocol/server-github"}
-                autoComplete="off"
-                onChange={(e) => setArgs(e.target.value)}
+            <Field label={t("settings.mcpEditor.type")}>
+              <Select
+                value={transport}
+                options={[
+                  { value: "http", label: "HTTP stream" },
+                  { value: "stdio", label: "stdio" },
+                ]}
+                onValueChange={(value) =>
+                  setTransport(value === "stdio" ? "stdio" : "http")
+                }
               />
             </Field>
-            <Pairs
-              title={t("settings.mcpEditor.environment")}
-              rows={env}
-              onChange={setEnv}
-              keyPlaceholder="KEY"
-              valuePlaceholder={valuePlaceholder}
-              secret
-            />
-            <List
-              title={t("settings.mcpEditor.environmentPassThrough")}
-              rows={pass}
-              onChange={setPass}
-              placeholder="GITHUB_TOKEN"
-            />
-            <Field label={t("settings.mcpEditor.workingDirectory")}>
-              <Input
-                value={cwd}
-                placeholder="/Users/name/project"
-                autoComplete="off"
-                onChange={(e) => setCwd(e.target.value)}
-              />
-            </Field>
-          </>
-        ) : (
-          <>
+          </div>
+
+          {transport === "http" ? (
             <Field label="URL">
               <Input
                 value={url}
@@ -268,32 +491,139 @@ export function McpEditor({
                 onChange={(e) => setUrl(e.target.value)}
               />
             </Field>
-            <Field label={t("settings.mcpEditor.bearerTokenEnv")}>
-              <Input
-                value={bearer}
-                placeholder="GITHUB_TOKEN"
-                autoComplete="off"
-                onChange={(e) => setBearer(e.target.value)}
+          ) : (
+            <>
+              <Field label={t("settings.mcpEditor.command")}>
+                <Input
+                  value={command}
+                  placeholder="npx"
+                  autoComplete="off"
+                  onChange={(e) => setCommand(e.target.value)}
+                />
+              </Field>
+              <Field label={t("settings.mcpEditor.arguments")}>
+                <Textarea
+                  className="min-h-24 font-mono text-xs"
+                  value={args}
+                  placeholder={"-y\n@modelcontextprotocol/server-github"}
+                  autoComplete="off"
+                  onChange={(e) => setArgs(e.target.value)}
+                />
+              </Field>
+            </>
+          )}
+
+          {/* 低频高级配置（环境变量、请求头、工作目录等）默认折叠，保持主表单清爽 */}
+          <div className="rounded-xl border border-border/60 bg-muted/20">
+            <button
+              type="button"
+              aria-expanded={advancedOpen}
+              className="soft-ring flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left focus-visible:soft-ring-active"
+              onClick={() => setAdvancedOpen((open) => !open)}
+            >
+              <div>
+                <div className="text-sm font-medium text-foreground">
+                  {t("settings.mcpEditor.advancedSection")}
+                </div>
+                <div className="text-xs text-muted-foreground">
+                  {t("settings.mcpEditor.advancedSummary")}
+                </div>
+              </div>
+              <IconChevronDown
+                className={cn(
+                  "size-4 shrink-0 text-muted-foreground",
+                  advancedOpen && "rotate-180",
+                )}
               />
-            </Field>
-            <Pairs
-              title={t("settings.mcpEditor.headers")}
-              rows={headers}
-              onChange={setHeaders}
-              keyPlaceholder="X-Header"
-              valuePlaceholder={valuePlaceholder}
-              secret
+            </button>
+            {advancedOpen && (
+              <div className="space-y-4 border-t border-border/60 p-3.5">
+                {transport === "http" ? (
+                  <>
+                    <Field label={t("settings.mcpEditor.bearerTokenEnv")}>
+                      <Input
+                        value={bearer}
+                        placeholder="GITHUB_TOKEN"
+                        autoComplete="off"
+                        onChange={(e) => setBearer(e.target.value)}
+                      />
+                    </Field>
+                    <Pairs
+                      title={t("settings.mcpEditor.headers")}
+                      rows={headers}
+                      onChange={setHeaders}
+                      keyPlaceholder="X-Header"
+                      valuePlaceholder={valuePlaceholder}
+                      secret
+                    />
+                    <Pairs
+                      title={t("settings.mcpEditor.environmentHeaders")}
+                      rows={envHeaders}
+                      onChange={setEnvHeaders}
+                      keyPlaceholder="Authorization"
+                      valuePlaceholder={() => "TOKEN_ENV_VAR"}
+                    />
+                  </>
+                ) : (
+                  <>
+                    <Pairs
+                      title={t("settings.mcpEditor.environment")}
+                      rows={env}
+                      onChange={setEnv}
+                      keyPlaceholder="KEY"
+                      valuePlaceholder={valuePlaceholder}
+                      secret
+                    />
+                    <List
+                      title={t("settings.mcpEditor.environmentPassThrough")}
+                      rows={pass}
+                      onChange={setPass}
+                      placeholder="GITHUB_TOKEN"
+                    />
+                    <Field label={t("settings.mcpEditor.workingDirectory")}>
+                      <Input
+                        value={cwd}
+                        placeholder="/Users/name/project"
+                        autoComplete="off"
+                        onChange={(e) => setCwd(e.target.value)}
+                      />
+                    </Field>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        </SettingsGroup>
+      ) : (
+        <SettingsGroup variant="form">
+          <div className="space-y-1.5">
+            <label className={LABEL} htmlFor="mcp-json-input">
+              {t("settings.mcpEditor.jsonLabel")}
+            </label>
+            <p className="text-xs text-muted-foreground">
+              {t("settings.mcpEditor.jsonHint")}
+              {originalName && ` ${t("settings.mcpEditor.jsonStoredHint")}`}
+            </p>
+            <Textarea
+              id="mcp-json-input"
+              className="min-h-60 font-mono text-xs leading-5"
+              value={jsonText}
+              placeholder={JSON_PLACEHOLDER}
+              spellCheck={false}
+              autoComplete="off"
+              onChange={(event) => {
+                setJsonText(event.target.value);
+                if (jsonError) setJsonError("");
+              }}
             />
-            <Pairs
-              title={t("settings.mcpEditor.environmentHeaders")}
-              rows={envHeaders}
-              onChange={setEnvHeaders}
-              keyPlaceholder="Authorization"
-              valuePlaceholder={() => "TOKEN_ENV_VAR"}
-            />
-          </>
-        )}
-      </SettingsGroup>
+            {jsonError && (
+              <p role="alert" className="text-xs text-destructive">
+                {jsonError}
+              </p>
+            )}
+          </div>
+        </SettingsGroup>
+      )}
     </SettingsPage>
   );
 }

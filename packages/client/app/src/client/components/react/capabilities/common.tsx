@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IconAlertCircle } from "@tabler/icons-react";
+import { IconAlertCircle, IconSearch, IconX } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
+import { compareVersions } from "@/services/plugin-marketplace.service";
 import type { PackEntry } from "@/services/plugin.service";
+import type {
+  MarketplacePlugin,
+  MarketplacePluginStatus,
+} from "@/types/plugin";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -14,6 +19,7 @@ import {
   DialogFooter,
 } from "../ui/Dialog";
 import { Button, type ButtonProps } from "../ui/Button";
+import { Input } from "../ui/Input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import {
   resolvePluginFallbackIcon,
@@ -38,6 +44,108 @@ export function useCapabilityAction() {
   };
 }
 type Translate = (key: string, params?: Record<string, unknown>) => string;
+
+/** 市场条目与已安装能力包的匹配状态（列表与详情共用）。 */
+export type MarketItem = {
+  plugin: MarketplacePlugin;
+  status: MarketplacePluginStatus;
+  installed?: PackEntry;
+};
+
+/** 按 id 或 name 认已装的能力包，市场版本更高时可更新。 */
+export function resolveMarketItem(
+  plugin: MarketplacePlugin,
+  packs: readonly PackEntry[],
+  installing: ReadonlySet<string>,
+): MarketItem {
+  if (installing.has(plugin.id) || installing.has(plugin.name))
+    return { plugin, status: "installing" };
+  const installed =
+    packs.find((pack) => pack.id === plugin.id || pack.name === plugin.id) ??
+    packs.find((pack) => pack.id === plugin.name || pack.name === plugin.name);
+  if (!installed) return { plugin, status: "not_installed" };
+  if (
+    plugin.version &&
+    installed.version &&
+    compareVersions(plugin.version, installed.version) > 0
+  )
+    return { plugin, status: "has_update", installed };
+  return { plugin, status: "installed", installed };
+}
+
+/** 市场能力包安装与更新钩子：列表页与统一详情页共用，避免两处重复维护进行态与提示。 */
+export function useMarketPackInstall(packs: readonly PackEntry[]) {
+  const cap = useCapabilities(),
+    app = useApplication(),
+    { t } = useCoreMessages(),
+    [installing, setInstalling] = useState<ReadonlySet<string>>(new Set()),
+    installingRef = useRef(installing),
+    mounted = useRef(true);
+  installingRef.current = installing;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  async function install(plugin: MarketplacePlugin, update: boolean) {
+    const key = plugin.id || plugin.name,
+      name = plugin.displayName || plugin.name,
+      notice = app.foundation.notices.showNotice;
+    const target = update
+      ? resolveMarketItem(plugin, packs, new Set()).installed?.id
+      : undefined;
+    setInstalling((current) => new Set(current).add(key));
+    try {
+      // 市场来源由服务端索引下发，直接安装，不再经来源确认；同名冲突只提示。
+      const result = await cap.installPack(
+        plugin.downloadType === "git"
+          ? {
+              type: "git",
+              url: plugin.downloadUrl,
+              ref: plugin.gitRef,
+              subpath: plugin.subpath,
+            }
+          : { type: "url", url: plugin.downloadUrl },
+        target ? { conflictAction: "updateExisting", target } : {},
+      );
+      if (!result || !mounted.current) return;
+      if ("conflict" in result)
+        notice(
+          "error",
+          t("settings.pluginSettings.marketplace.installConflict", { name }),
+        );
+      else
+        notice(
+          "success",
+          t(
+            update
+              ? "settings.pluginSettings.marketplace.updateSuccess"
+              : "settings.pluginSettings.marketplace.installSuccess",
+            { name },
+          ),
+        );
+    } catch (error) {
+      if (mounted.current) notice("error", capabilityError(error, t));
+    } finally {
+      if (mounted.current)
+        setInstalling((current) => {
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        });
+    }
+  }
+
+  function reset() {
+    if (installingRef.current.size) cap.cancelInstall("pack");
+    setInstalling(new Set());
+  }
+
+  return { installing, install, reset };
+}
+
 /** 清单读不出或名字与安装目录不符时的说明。 */
 export function packErrorText(pack: PackEntry, t: Translate) {
   if (!pack.error) return "";
@@ -81,6 +189,133 @@ export function ErrorText({
     </div>
   ) : null;
 }
+
+/** 能力中心统一搜索框（带清空按钮），取代旧版两套不一致的搜索实现。 */
+export function CapabilitySearch({
+  value,
+  placeholder,
+  onChange,
+  className,
+}: {
+  value: string;
+  placeholder: string;
+  onChange(value: string): void;
+  className?: string;
+}) {
+  const { t } = useCoreMessages();
+  return (
+    <div className={cn("relative w-full", className)}>
+      <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      <Input
+        className="h-9.5 rounded-xl border-border/60 bg-muted/40 pl-9.5 pr-8 text-xs focus:bg-background"
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      {value && (
+        <button
+          type="button"
+          className="soft-ring absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
+          aria-label={t("common.clear")}
+          onClick={() => onChange("")}
+        >
+          <IconX className="size-3.5" />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 分类/来源/状态筛选标签条（遵循 UI 风格规范「分类筛选标签」：h-8 rounded-lg px-3 text-sm）。 */
+export function FilterPills<T extends string>({
+  items,
+  value,
+  onChange,
+  label,
+  className,
+}: {
+  items: readonly { id: T; label: string; count?: number }[];
+  value: NoInfer<T>;
+  onChange(value: NoInfer<T>): void;
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label={label}
+      className={cn("flex flex-wrap items-center gap-1", className)}
+    >
+      {items.map((item) => {
+        const selected = item.id === value;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role="tab"
+            aria-selected={selected}
+            className={cn(
+              "soft-ring inline-flex h-8 cursor-pointer items-center rounded-lg px-3 text-sm focus-visible:soft-ring-active",
+              selected
+                ? "bg-accent font-medium text-foreground"
+                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+            )}
+            onClick={() => onChange(item.id)}
+          >
+            <span>{item.label}</span>
+            {item.count !== undefined && (
+              <span className="ml-1 text-xs tabular-nums text-muted-foreground">
+                {item.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export type StatusTone =
+  | "neutral"
+  | "primary"
+  | "success"
+  | "warning"
+  | "destructive"
+  | "info";
+
+const STATUS_TONE_CLASSES: Record<StatusTone, string> = {
+  neutral: "bg-muted text-muted-foreground",
+  primary: "bg-primary/10 text-primary",
+  success: "bg-success/10 text-success",
+  warning: "bg-warning/10 text-warning",
+  destructive: "bg-destructive/10 text-destructive",
+  info: "bg-info/10 text-info",
+};
+
+/** 只读语义状态徽章（遵循 UI 风格规范「状态徽章」）。 */
+export function StatusBadge({
+  tone = "neutral",
+  className,
+  children,
+}: {
+  tone?: StatusTone;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium",
+        STATUS_TONE_CLASSES[tone],
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+}
+
 export function Glyph({
   plugin,
   className = "size-12",
@@ -93,7 +328,7 @@ export function Glyph({
     [loaded, setLoaded] = useState(false),
     imgRef = useRef<HTMLImageElement | null>(null),
     Icon = resolvePluginFallbackIcon(plugin.id || plugin.name, plugin.category);
-  // 详情弹窗等处会复用同一实例切换插件，换图标时重置上一张的加载与失败状态；已命中缓存的直接标为已加载。
+  // 详情页复用同一实例切换能力包，换图标时重置加载与失败状态；已命中缓存的直接标为已加载。
   useEffect(() => {
     setFailed(false);
     const img = imgRef.current;
@@ -138,22 +373,27 @@ export const STICKY_HEADING =
 export function SectionTitle({
   title,
   count,
+  action,
 }: {
   title: string;
   count?: number;
+  action?: ReactNode;
 }) {
   return (
-    <h2 className="border-b border-border/60 pb-3 text-sm font-semibold">
-      {title}
-      {count !== undefined && (
-        <>
-          {" "}
-          <span className="ml-1 font-normal text-muted-foreground">
-            {count}
-          </span>
-        </>
-      )}
-    </h2>
+    <div className="flex items-center justify-between gap-3 border-b border-border/60 pb-3">
+      <h2 className="text-sm font-semibold">
+        {title}
+        {count !== undefined && (
+          <>
+            {" "}
+            <span className="ml-1 font-normal tabular-nums text-muted-foreground">
+              {count}
+            </span>
+          </>
+        )}
+      </h2>
+      {action}
+    </div>
   );
 }
 /** 只有图标的幽灵按钮，悬停在上方给出与无障碍名称相同的提示。 */

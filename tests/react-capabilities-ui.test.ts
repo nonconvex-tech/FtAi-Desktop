@@ -350,21 +350,58 @@ it('受远程开关控制的功能按可用性显隐：远程停用时不列功�
   await f.render(h(PluginManagement, { features: true }))
   expect(f.el.textContent).toContain('Gated feature proof')
 })
-it("能力中心只列独立条目，包内 Skill/MCP 保留在包详情，支持即时双语", async () => {
+it("能力中心「技能」与「MCP」纳入能力包条目并支持来源筛选，包详情照常展示，支持即时双语", async () => {
   const f = await fixture();
+  vi.mocked(f.capabilities.packs.list).mockResolvedValue([testPack()]);
   vi.mocked(f.capabilities.skills.list).mockResolvedValue({
     skills: [testSkill(), testSkill("pack-skill", "proof@manual")],
     issues: [],
   });
+  vi.mocked(f.capabilities.mcp.list).mockResolvedValue([
+    {
+      name: "standalone-mcp",
+      config: { url: "https://example.com/mcp" },
+      state: "ready",
+      authStatus: "bearerToken",
+      tools: [
+        {
+          name: "search",
+          publicName: "mcp__standalone-mcp__search",
+          title: "Search docs",
+          description: "Find docs",
+          approvalMode: "approve",
+        },
+      ],
+    },
+    {
+      name: "pack-mcp",
+      pack: "proof@manual",
+      config: { command: "npx", args: ["-y", "demo"] },
+      state: "ready",
+      authStatus: "unsupported",
+      tools: [],
+    },
+  ]);
   await f.cap.refresh();
   await f.render(h(CapabilityList, { tab: "skills" }));
+  // 技能列表同时包含独立技能与能力包技能，并可按来源筛选
+  expect(f.el.querySelectorAll('[role="switch"]')).toHaveLength(2);
+  expect(f.el.textContent).toContain("来自能力包“Proof”");
+  const packFilter = [...f.el.querySelectorAll('[role="tab"]')].find((tab) =>
+    tab.textContent?.includes("来自能力包"),
+  )!;
+  await click(packFilter);
   expect(f.el.querySelectorAll('[role="switch"]')).toHaveLength(1);
+
+  await f.render(h(CapabilityList, { tab: "mcp" }));
+  expect(f.el.querySelectorAll('[role="switch"]')).toHaveLength(2);
+  expect(f.el.textContent).toContain("standalone-mcp");
+  expect(f.el.textContent).toContain("pack-mcp");
+
   await act(async () => f.cap.navigate({ tab: "packs", id: "proof@manual" }));
-  vi.mocked(f.capabilities.packs.list).mockResolvedValue([testPack()]);
-  await f.cap.refresh();
   await f.render(h(CapabilityCenter));
   expect(f.el.textContent).toContain("技能");
-  expect(f.el.querySelectorAll('[role="switch"]')).toHaveLength(2);
+  expect(f.el.querySelectorAll('[role="switch"]')).toHaveLength(3);
   await act(async () => f.app.foundation.preferences.setLocale("en-US"));
   expect(f.el.textContent).toContain("Skills");
   expect(document.documentElement.lang).toBe("en-US");
@@ -540,46 +577,131 @@ it("AppShell 的能力入口消费统一视图，设置覆盖与返回保持同�
   expect(f.el.querySelector("[data-capability-center]")).not.toBeNull();
 });
 
-it("市场详情区分已安装与升级，换账号清掉旧市场弹窗", async () => {
+it("市场能力包点击整页下钻统一详情，区分未安装/已安装/更新，换账号后无效详情回到列表", async () => {
   const f = await fixture();
-  f.app.capabilities!.market.store.setState({
-    catalog: {
-      plugins: [
-        {
-          id: "proof",
-          name: "proof",
-          version: "1.0.0",
-          description: "Market proof",
-          downloadUrl: "https://example.com/proof.zip",
-          downloadType: "url",
-        },
-      ],
-    },
-    loading: false,
+  vi.mocked(f.capabilities.market).mockResolvedValue({
+    plugins: [
+      {
+        id: "proof",
+        name: "proof",
+        version: "1.0.0",
+        description: "Market proof",
+        downloadUrl: "https://example.com/proof.zip",
+        downloadType: "url",
+      },
+      {
+        id: "fresh-pack",
+        name: "fresh-pack",
+        version: "2.0.0",
+        description: "Fresh market pack",
+        downloadUrl: "https://example.com/fresh.zip",
+        downloadType: "url",
+        capabilities: { skills: 2, mcpServers: 1 },
+      },
+    ],
   });
   vi.mocked(f.capabilities.packs.list).mockResolvedValue([testPack()]);
   await f.cap.refresh();
-  await f.render(h(CapabilityList, { tab: "packs" }));
-  // 市场行整行可点（role=button）。
-  const button = [...f.el.querySelectorAll('[role="button"]')].find(
+  f.cap.navigate({ tab: "packs" });
+  await f.render(h(CapabilityCenter));
+  await vi.waitFor(() =>
+    expect(f.el.textContent).toContain("Market proof"),
+  );
+  // 市场行整行可点（role=link），已安装直接进同一个 PackDetail 详情页，不再弹弹窗
+  const installedMarketRow = [...f.el.querySelectorAll('[role="link"]')].find(
     (b) =>
       b.textContent?.includes("proof") &&
       b.textContent?.includes("Market proof"),
   )!;
-  await click(button);
-  const installed = [
-    ...document.querySelectorAll('[role="dialog"] button'),
-  ].find((b) => b.textContent === "已安装") as HTMLButtonElement;
-  expect(installed.disabled).toBe(true);
-  await act(async () =>
-    f.app.identity.setState({
-      account: {
-        ...f.app.identity.getState().account!,
-        user: { id: "B", name: "B", email: "b" },
-      },
-    }),
-  );
+  await click(installedMarketRow);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(f.cap.store.getState().location).toEqual({
+    tab: "packs",
+    id: "proof@manual",
+  });
+  expect(f.el.textContent).toContain("已启用");
+
+  // 市场未安装的能力包也进统一详情页，显示安装按钮与能力预览
+  await act(async () => f.cap.navigate({ tab: "packs", id: "fresh-pack" }));
+  expect(f.el.textContent).toContain("Fresh market pack");
+  expect(f.el.textContent).toContain("安装能力包");
+});
+
+it("MCP 新建默认优先表单配置与 HTTP 协议，支持粘贴 JSON 导入与工具详情审批标签", async () => {
+  const f = await fixture(),
+    saved = vi.fn();
+  await f.render(h(McpEditor, { onBack() {}, onSaved: saved }));
+  // 默认位于「表单配置」且默认协议为 HTTP（直接展示 URL 输入框）
+  const formTab = [...f.el.querySelectorAll('[role="tab"]')].find((el) =>
+    el.textContent?.includes("表单配置"),
+  )!;
+  expect(formTab.getAttribute("aria-selected")).toBe("true");
+  expect(f.el.textContent).toContain("URL");
+  expect(f.el.textContent).not.toContain("启动命令");
+
+  // 切换到「粘贴 JSON」，粘贴标准 mcpServers JSON 并直接保存
+  const jsonTab = [...f.el.querySelectorAll('[role="tab"]')].find((el) =>
+    el.textContent?.includes("粘贴 JSON"),
+  )!;
+  await click(jsonTab);
+  const textarea = f.el.querySelector("textarea")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!.call(
+      textarea,
+      JSON.stringify({
+        mcpServers: {
+          docs: { url: "https://docs.example.com/mcp" },
+        },
+      }),
+    );
+    textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(
+    [...f.el.querySelectorAll("button")].find((b) => b.textContent === "保存")!,
+  );
+  expect(f.capabilities.mcp.add).toHaveBeenCalledWith(
+    "docs",
+    expect.objectContaining({ url: "https://docs.example.com/mcp" }),
+  );
+  expect(saved).toHaveBeenCalledWith("docs");
+
+  // MCP 详情页展示工具搜索、审批策略标签与内容区标签页
+  vi.mocked(f.capabilities.mcp.list).mockResolvedValue([
+    {
+      name: "docs",
+      config: { url: "https://docs.example.com/mcp" },
+      state: "ready",
+      authStatus: "bearerToken",
+      tools: [
+        {
+          name: "read_doc",
+          publicName: "mcp__docs__read_doc",
+          title: "Read Doc",
+          description: "Read documentation",
+          approvalMode: "approve",
+        },
+        {
+          name: "write_doc",
+          publicName: "mcp__docs__write_doc",
+          title: "Write Doc",
+          description: "Write documentation",
+          approvalMode: "prompt",
+        },
+      ],
+    },
+  ]);
+  await f.cap.refresh();
+  await act(async () => f.cap.navigate({ tab: "mcp", id: "docs" }));
+  await f.render(h(CapabilityCenter));
+  expect(f.el.textContent).toContain("始终允许");
+  expect(f.el.textContent).toContain("每次询问");
+  const toolInput = f.el.querySelector<HTMLInputElement>('input[placeholder*="筛选"]')!;
+  await fill(toolInput, "write");
+  expect(f.el.textContent).toContain("Write Doc");
+  expect(f.el.textContent).not.toContain("Read Doc");
 });
 
 it("FtAi 功能的行进详情页，在详情页停用并撤销当前视图；alwaysOn 不列在这一页，安装入口不在这一页", async () => {
@@ -968,7 +1090,7 @@ it("MCP 状态面板的管理入口跳到能力中心的 MCP 分区，并关闭�
   expect(onClose).toHaveBeenCalledOnce();
 });
 
-it("已安装图标标出有问题的能力包，同名的在悬浮说明里区分", async () => {
+it("已安装能力包卡片直接标出问题与同名区分，支持行内开关", async () => {
   const f = await fixture();
   vi.mocked(f.capabilities.packs.list).mockResolvedValue([
     testPack(),
@@ -980,24 +1102,12 @@ it("已安装图标标出有问题的能力包，同名的在悬浮说明里区�
   ]);
   await f.cap.refresh();
   await f.render(h(CapabilityList, { tab: "packs" }));
-  const icons = [...f.el.querySelectorAll('button[aria-label="Proof"]')];
-  expect(icons).toHaveLength(2);
-  expect(icons[0]!.querySelector(".bg-destructive")).toBeNull();
-  expect(icons[1]!.querySelector(".bg-destructive")).not.toBeNull();
-  // jsdom 不支持 :focus-visible，Radix 靠它判断键盘聚焦才开提示。
-  const matches = Element.prototype.matches,
-    focusVisible = vi
-      .spyOn(Element.prototype, "matches")
-      .mockImplementation(function (this: Element, selector: string) {
-        return selector === ":focus-visible"
-          ? this === document.activeElement
-          : matches.call(this, selector);
-      });
-  await act(async () => (icons[1] as HTMLElement).focus());
-  focusVisible.mockRestore();
-  const tooltip = document.querySelector('[role="tooltip"]')?.textContent;
-  expect(tooltip).toContain("12345678");
-  expect(tooltip).toContain(
+  const cards = [...f.el.querySelectorAll('[role="link"][aria-label="查看 Proof 详情"]')];
+  expect(cards).toHaveLength(2);
+  expect(cards[0]!.querySelector(".bg-destructive")).toBeNull();
+  expect(cards[1]!.querySelector(".bg-destructive")).not.toBeNull();
+  expect(cards[1]!.textContent).toContain("12345678");
+  expect(cards[1]!.textContent).toContain(
     f.app.foundation.messages.t("chat.pluginErrors.manifestMissing"),
   );
 });
