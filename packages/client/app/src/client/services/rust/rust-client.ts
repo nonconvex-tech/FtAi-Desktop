@@ -199,8 +199,10 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
 /**
  * 常驻订阅一个流式方法：断开（宿主重启、远程设备断线）后按退避重新订阅，直到返回的函数被调用或这一代结束。
  * 用于目录、审批请求这类页面整个生命周期都要跟随的推送；`device` 给出时订阅那台远程设备上的。
+ * `params` 可以是每次重订前求值的函数，便于像 `session.follow` 这类带游标的流在断线重连时从最新序号接着补放，
+ * 而不是反复从初始参数重放全量历史。
  */
-export function rustWatch<T>(method: string, params: unknown, onItem: (item: T) => void, device?: string): () => void {
+export function rustWatch<T>(method: string, params: unknown | (() => unknown), onItem: (item: T) => void, device?: string): () => void {
   const controller = new AbortController();
   // 自己撤销与这一代结束都让它停下，退避中的等待也立即醒来
   const signal = AbortSignal.any([controller.signal, generation.signal]);
@@ -208,7 +210,8 @@ export function rustWatch<T>(method: string, params: unknown, onItem: (item: T) 
     let delay = 500;
     while (!signal.aborted) {
       try {
-        await rustStream(method, params, (item: T) => {
+        const currentParams = typeof params === "function" ? (params as () => unknown)() : params;
+        await rustStream(method, currentParams, (item: T) => {
           delay = 500;
           onItem(item);
         }, signal, device);

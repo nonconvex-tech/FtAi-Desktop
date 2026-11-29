@@ -42,6 +42,7 @@ use crate::e2e::{
     decode_key, derive_client_session, encode_key, public_key_of, random_secret, same_bytes,
     sanitize_device_field,
 };
+use crate::hub::HOST_KEEPALIVE;
 use crate::join::{JOIN_TTL, JoinCode, JoinKey, Side, proof};
 use crate::relay::{Failure, Io, dial};
 use crate::rpc::HostInfo;
@@ -53,6 +54,8 @@ pub const CONTROLLER_KEY_REF: &str = "FTAI_REMOTE_CONTROL_CONTROLLER_KEY";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 /// 被控端回 hello 最多等多久；等本机确认配对不算在内，那边有自己的过期。
 const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
+/// 空闲时向被控端发加密保活通知的间隔（须远小于被控端 10 分钟的 `CLIENT_IDLE_MS`）。
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(240);
 /// 虚拟连接上自己发的几个请求的 id。
 const INITIALIZE_ID: u64 = 1;
 const HOST_OPEN_ID: u64 = 2;
@@ -196,7 +199,7 @@ fn error(code: &str, message: impl Into<String>) -> RemoteError {
 
 /// 被控端的 `e2e/error` 码对应的错误码。
 fn e2e_error(code: &str) -> RemoteError {
-    let code = match code {
+    let mapped = match code {
         "pairingRejected" => "pairing-rejected",
         "pairingExpired" => "pairing-expired",
         "pairingMismatch" => "pairing-mismatch",
@@ -205,7 +208,10 @@ fn e2e_error(code: &str) -> RemoteError {
         "unsupportedVersion" => "unsupported-version",
         _ => "handshake-failed",
     };
-    error(code, "the remote device ended the handshake")
+    error(
+        mapped,
+        format!("the remote device ended the handshake ({code})"),
+    )
 }
 
 pub struct Controller {
@@ -223,6 +229,8 @@ pub struct Controller {
     /// 进行中的添加（见模块说明）。
     join: Mutex<Option<Arc<Join>>>,
     timing: JoinTiming,
+    /// 空闲保活间隔（毫秒），默认 240 秒，测试里可调短。
+    keepalive_ms: AtomicU64,
     weak: Weak<Controller>,
 }
 
@@ -285,8 +293,15 @@ impl Controller {
             next: AtomicU64::new(0),
             join: Mutex::default(),
             timing,
+            keepalive_ms: AtomicU64::new(KEEPALIVE_INTERVAL.as_millis() as u64),
             weak: weak.clone(),
         }))
+    }
+
+    /// 调整空闲保活间隔（测试里调短验证跨过 `CLIENT_IDLE_MS` 不断开）。
+    pub fn set_keepalive(&self, interval: Duration) {
+        self.keepalive_ms
+            .store(interval.as_millis().max(1) as u64, Ordering::Relaxed);
     }
 
     fn connection(&self) -> Result<FtaiConnection, RemoteError> {
@@ -496,6 +511,11 @@ impl Controller {
                     Some((join, joining.share_credential))
                 });
                 if let Err(failure) = controller.session(&server_id, join, &events).await {
+                    tracing::warn!(
+                        "remote-control: connection to {server_id} ended ({}): {}",
+                        failure.code,
+                        failure.message
+                    );
                     let _ = events.send(Err(failure));
                 }
             });
@@ -633,6 +653,9 @@ impl Controller {
         // 就绪后登记，这一次连接结束（任何一条返回路径）时随之摘掉
         let mut _registered: Option<Registered> = None;
         let mut host_info: Option<HostInfo> = None;
+        let keepalive_interval = Duration::from_millis(self.keepalive_ms.load(Ordering::Relaxed));
+        let keepalive = tokio::time::sleep(keepalive_interval);
+        tokio::pin!(keepalive);
         loop {
             tokio::select! {
                 incoming = channel.next() => match incoming? {
@@ -652,6 +675,7 @@ impl Controller {
                             let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
                             self.connections.lock().unwrap().insert(id, to_device.clone());
                             _registered = Some(Registered { controller: self, id });
+                            keepalive.as_mut().reset(tokio::time::Instant::now() + keepalive_interval);
                             if events.send(Ok(ConnectEvent::Ready { connection: id, methods, host_info: host_info.clone() })).is_err() {
                                 return Ok(());
                             }
@@ -674,6 +698,14 @@ impl Controller {
                 },
                 Some(frame) = outgoing.recv() => {
                     channel.send_sealed(&json!({ "method": "host/frame", "params": { "frame": frame } })).await?;
+                    // 有业务上行帧即已刷新被控端 `stream.active_at`，重置空闲保活计时。
+                    keepalive.as_mut().reset(tokio::time::Instant::now() + keepalive_interval);
+                }
+                () = &mut keepalive, if _registered.is_some() => {
+                    // 仅在连接就绪且持续空闲时发无 id 加密通知刷新被控端 `stream.active_at`，
+                    // 新旧版本被控端均会静默忽略该通知，避免 10 分钟空闲清理误断开。
+                    channel.send_sealed(&json!({ "method": HOST_KEEPALIVE, "params": {} })).await?;
+                    keepalive.as_mut().reset(tokio::time::Instant::now() + keepalive_interval);
                 }
                 () = events.closed() => return Ok(()),
             }
@@ -794,7 +826,13 @@ fn plain_failure(message: &Value) -> RemoteError {
         message["params"]["code"].as_str(),
     ) {
         (Some(E2E_ERROR), Some(code)) => e2e_error(code),
-        _ => error("handshake-failed", "unexpected message from the device"),
+        _ => error(
+            "handshake-failed",
+            format!(
+                "unexpected message from the device (method={:?})",
+                message.get("method")
+            ),
+        ),
     }
 }
 

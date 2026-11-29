@@ -29,15 +29,19 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 
 use ftai_agent::interactions::{Answer, InteractionItem, Outcome, Question};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use ts_rs::TS;
 
-use crate::clients::{ClientEvent, ConnId, PairingTicket, RemoteClients, StreamSecurity};
-use crate::envelope::{ClientEnvelope, JsonRpcMessage, ServerEnvelope};
+use crate::clients::{
+    ClientEvent, ConnId, PairingTicket, RemoteClients, StreamSecurity, UNACKED_MAX,
+};
+use crate::envelope::{
+    ClientBody, ClientEnvelope, JsonRpcMessage, SEGMENT_TARGET_BYTES, ServerEnvelope,
+};
 use crate::interactions::{
     PhoneRequest, approval_outcome_of, approval_request_of, question_answer_of, question_request_of,
 };
@@ -102,6 +106,13 @@ const FOLLOW: &str = "session.follow";
 /// 手机与桌面之间搬宿主协议帧的通知。
 const HOST_FRAME: &str = "host/frame";
 
+/// 控制端空闲保活通知：刷新传输层 `active_at` 避免 10 分钟空闲清理，但不计入界面展示的「最近活跃」时间。
+pub(crate) const HOST_KEEPALIVE: &str = "host/keepalive";
+
+/// 虚拟宿主连接发帧的高水位：未确认帧达到它时暂停从 `replies` 拉取，等中转 `ack` 把水位降下来再继续，
+/// 避免 `session.follow` 补放长会话等突发流量在几毫秒内撞穿 `UNACKED_MAX` 被误杀。
+const HOST_UNACKED_HIGH_WATER: usize = UNACKED_MAX / 2;
+
 /// 一个被手机端看着的会话。
 struct Watched {
     notifier: SessionNotifier,
@@ -140,6 +151,8 @@ struct After {
     /// 要请本机确认的设备。
     pairings: Vec<PairingTicket>,
     watched_changed: bool,
+    /// 未确认帧水位下降或连接关闭时唤醒等待背压的虚拟宿主转发任务。
+    notify_unacked: bool,
 }
 
 struct State {
@@ -156,6 +169,15 @@ pub struct Hub<D: Desktop> {
     security: Option<Arc<dyn StreamSecurity>>,
     started: tokio::time::Instant,
     state: Mutex<State>,
+    /// 中转 `ack` 释放未确认窗口或连接关闭/换代时通知背压中的虚拟宿主转发任务。
+    unacked_notify: Arc<Notify>,
+}
+
+impl<D: Desktop> Drop for Hub<D> {
+    fn drop(&mut self) {
+        // 集线器撤销时唤醒可能停在背压等待里的转发任务，让它们看到 Weak 失效并尽快退出。
+        self.unacked_notify.notify_waiters();
+    }
 }
 
 fn notification(method: &str, params: Value) -> JsonRpcMessage {
@@ -182,7 +204,10 @@ impl State {
                     after.watched_changed = true;
                 }
                 ClientEvent::Received(conn, message) => {
-                    if let Some(connection) = self.connections.get_mut(&conn) {
+                    let is_keepalive = message.get("method").and_then(Value::as_str)
+                        == Some(HOST_KEEPALIVE)
+                        && !message.contains_key("id");
+                    if !is_keepalive && let Some(connection) = self.connections.get_mut(&conn) {
                         connection.last_active_at = now_millis();
                     }
                     self.receive(conn, message, after);
@@ -314,8 +339,9 @@ impl State {
         let Some(connection) = self.connections.remove(&conn) else {
             return;
         };
-        // 活跃连接列表减少，通知界面刷新状态快照。
+        // 活跃连接列表减少，通知界面刷新状态快照，并唤醒可能停在背压等待里的转发任务。
         after.watched_changed = true;
+        after.notify_unacked = true;
         for session_id in connection.watching {
             if let Some(watched) = self.watched.get_mut(&session_id) {
                 watched.connections.remove(&conn);
@@ -410,6 +436,7 @@ impl<D: Desktop> Hub<D> {
                 asked: HashMap::new(),
                 host_generation: 0,
             }),
+            unacked_notify: Arc::new(Notify::new()),
         })
     }
 
@@ -439,6 +466,9 @@ impl<D: Desktop> Hub<D> {
                 CoreAnswer::Respond(id, outcome) => self.desktop.respond(&id, outcome),
                 CoreAnswer::Answer(id, answers) => self.desktop.answer(&id, answers),
             };
+        }
+        if after.notify_unacked {
+            self.unacked_notify.notify_waiters();
         }
         if after.watched_changed {
             self.desktop.watched_changed();
@@ -511,8 +541,12 @@ impl<D: Desktop> Hub<D> {
     /// 服务端转来的一帧。
     pub fn envelope(self: &Arc<Self>, envelope: ClientEnvelope) {
         let now = self.now();
+        let is_ack = matches!(envelope.body, ClientBody::Ack { .. });
         self.with_state(|state, after| {
             let events = state.clients.handle(envelope, now);
+            if is_ack {
+                after.notify_unacked = true;
+            }
             state.apply(events, after);
         });
     }
@@ -690,6 +724,8 @@ impl<D: Desktop> Hub<D> {
         if dropped {
             self.desktop.watched_changed();
         }
+        // 换代时唤醒旧转发任务（如果正停在背压等待里），使其立即退出。
+        self.unacked_notify.notify_waiters();
         let incoming = Box::pin(futures::stream::unfold(frames, |mut frames| async move {
             frames.recv().await.map(|frame| (frame, frames))
         }));
@@ -701,13 +737,51 @@ impl<D: Desktop> Hub<D> {
         )));
         // 回帧发回这条连接；连接关掉或换了代就丢掉。不让集线器多活：插件撤销后无处可发
         let hub = Arc::downgrade(self);
+        let unacked_notify = self.unacked_notify.clone();
         self.desktop.spawn(Box::pin(async move {
             while let Some(reply) = replies.recv().await {
-                let Some(hub) = hub.upgrade() else {
-                    return;
-                };
                 let Ok(frame) = serde_json::from_str::<Value>(&reply) else {
                     continue;
+                };
+                // 估算这条回复经加密与 base64 后最多占用的分片数（按 50 KiB 一片保守估算），
+                // 避免单条大消息（如长会话的 session.events）叠在未确认帧上撞穿 UNACKED_MAX。
+                let estimated_frames = (reply.len() / (SEGMENT_TARGET_BYTES / 2)).max(1);
+                // 未确认帧达到高水位或加上本条可能超出 UNACKED_MAX 时等待中转 ack 释放窗口；
+                // 先注册 notified 再拿锁检查，防止 check-then-wait 丢失唤醒；await 前释放 Arc 避免拖住 Hub 销毁。
+                loop {
+                    let notified = unacked_notify.notified();
+                    tokio::pin!(notified);
+                    notified.as_mut().enable();
+                    let Some(hub) = hub.upgrade() else {
+                        return;
+                    };
+                    let ready = {
+                        let state = hub.state.lock().unwrap();
+                        let current = state
+                            .connections
+                            .get(&conn)
+                            .and_then(|connection| connection.host.as_ref())
+                            .is_some_and(|(open, _)| *open == generation);
+                        if !current {
+                            return;
+                        }
+                        match state.clients.unacked_len(conn) {
+                            None => return,
+                            Some(unacked) => {
+                                unacked == 0
+                                    || (unacked < HOST_UNACKED_HIGH_WATER
+                                        && unacked + estimated_frames <= UNACKED_MAX)
+                            }
+                        }
+                    };
+                    drop(hub);
+                    if ready {
+                        break;
+                    }
+                    notified.await;
+                }
+                let Some(hub) = hub.upgrade() else {
+                    return;
                 };
                 hub.with_state(|state, after| {
                     let current = state

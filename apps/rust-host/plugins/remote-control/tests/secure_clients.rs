@@ -17,7 +17,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use common::{Host, candidate};
 use ftai_plugin_remote_control::clients::{
-    ClientEvent, ConnId, MAX_HANDSHAKING_STREAMS, RemoteClients, StreamSecurity,
+    CLIENT_IDLE_MS, ClientEvent, ConnId, MAX_HANDSHAKING_STREAMS, RemoteClients, StreamSecurity,
+    UNACKED_MAX,
 };
 use ftai_plugin_remote_control::e2e::{
     Direction, E2E_HELLO, E2E_MSG, E2E_REVEAL, FrameOpener, FrameSealer, Key, Transcript,
@@ -809,4 +810,38 @@ async fn a_phone_trusted_only_because_pairing_was_off_pairs_when_it_is_required_
     tick().await;
     assert_eq!(h.pairing.pending_requests().len(), 1);
     assert!(h.opened().is_empty());
+}
+
+#[tokio::test]
+async fn idle_sweep_and_unacked_overflow_notify_encrypted_peer_with_handshake_failed() {
+    // 1. 加密模式下空闲清理会明确通知对端 handshakeFailed，而不是静默删流
+    let mut phone = Phone::new();
+    let mut h = harness(vec![phone.stored()]);
+    assert!(phone.handshake(&mut h));
+    h.deliver(phone.encrypt(initialize()));
+    let conn = h.opened()[0];
+    let events = h.desk.clients.lock().unwrap().sweep(CLIENT_IDLE_MS + 1);
+    h.desk.apply(events);
+    assert!(h.closed(conn));
+    assert_eq!(h.last(), e2e_error("handshakeFailed"));
+
+    // 2. 加密模式下未确认帧超限时同样先通知对端 handshakeFailed 再关流
+    let mut phone2 = Phone::new();
+    let mut h2 = harness(vec![phone2.stored()]);
+    assert!(phone2.handshake(&mut h2));
+    h2.deliver(phone2.encrypt(initialize()));
+    let conn2 = h2.opened()[0];
+    // 握手阶段已有 2 帧（e2e/hello + e2e/ready）在未确认队列中，连续发送直到超过 UNACKED_MAX
+    for index in 0..=UNACKED_MAX {
+        let Value::Object(msg) = json!({ "method": "tick", "params": { "index": index } }) else {
+            unreachable!()
+        };
+        let events = h2.desk.clients.lock().unwrap().send(conn2, msg);
+        h2.desk.apply(events);
+        if h2.closed(conn2) {
+            break;
+        }
+    }
+    assert!(h2.closed(conn2));
+    assert_eq!(h2.last(), e2e_error("handshakeFailed"));
 }

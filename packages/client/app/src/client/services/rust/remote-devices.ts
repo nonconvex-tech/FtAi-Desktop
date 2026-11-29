@@ -157,6 +157,7 @@ class Link {
     while (!signal.aborted) {
       this.set(previous === undefined ? { kind: "connecting" } : { kind: "connecting", after: previous });
       let code = "disconnected";
+      let detail = "";
       this.attempt = new AbortController();
       this.rejoining = false;
       try {
@@ -164,10 +165,18 @@ class Link {
         await rustStream<RemoteConnectEvent>("ftaiRemoteControl.connect", { serverId: this.device.serverId, ...this.join }, (event) => this.receive(event), AbortSignal.any([signal, this.attempt.signal]));
       } catch (error) {
         if (signal.aborted) return;
-        if (error instanceof RustHostError) code = error.code.startsWith(ERROR_PREFIX) ? error.code.slice(ERROR_PREFIX.length) : error.code;
+        if (error instanceof RustHostError) {
+          code = error.code.startsWith(ERROR_PREFIX) ? error.code.slice(ERROR_PREFIX.length) : error.code;
+          detail = error.message;
+        }
+      }
+      const wasReady = this.connection !== undefined;
+      if (!this.rejoining) {
+        // 保留宿主返回的具体错误说明与当时是否已就绪，便于从渲染进程日志定位握手失败与断连原因。
+        console.warn("[remote-devices] connection ended:", { serverId: this.device.serverId, code, detail, wasReady });
       }
       // 连上过就从头退避：断开多半是网络抖动
-      if (this.connection !== undefined) delay = 1000;
+      if (wasReady) delay = 1000;
       this.connection = undefined;
       this.connectedAt = null;
       this.settle(new RustHostError("disconnected", `the connection to device ${this.device.serverId} ended (${code})`));

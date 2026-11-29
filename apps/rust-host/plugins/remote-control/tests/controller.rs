@@ -326,6 +326,8 @@ struct Harness {
     account: Arc<SignedIn>,
     /// 被控端备着的添加码（`joining` 时集线器用的是插件真的那份身份与配对）。
     invitation: Arc<Invitation>,
+    /// 假中转收到的控制端上行帧总数（用于验证空闲保活帧确实送到了被控端）。
+    relay_seq: Arc<AtomicU64>,
 }
 
 impl Harness {
@@ -408,10 +410,11 @@ impl Harness {
                 let _ = to_relay.send(envelope.clone());
             },
         );
+        let relay_seq = Arc::new(AtomicU64::new(0));
         let relay = Relay {
             hub: hub.clone(),
             from_hub: Arc::new(tokio::sync::Mutex::new(from_hub)),
-            seq: Arc::default(),
+            seq: relay_seq.clone(),
         };
         let router = Router::new()
             .route("/api/v1/desktop/remote/servers", get(servers))
@@ -432,6 +435,7 @@ impl Harness {
             credentials,
             account,
             invitation,
+            relay_seq,
         }
     }
 
@@ -899,4 +903,108 @@ async fn ready_exposes_host_info_and_disconnect_connection_keeps_pairing_trust()
     // 随后重新连接时免配对直接就绪
     let mut again = Box::pin(controller.connect("s1".into(), None));
     let _ = ready(next(&mut again).await);
+}
+
+#[tokio::test]
+async fn burst_stream_exceeding_unacked_max_is_backpressured_instead_of_dropping_the_connection() {
+    let h = Harness::new().await;
+    h.security.required.store(false, Ordering::SeqCst);
+    // 注册一个一次性推送超过 UNACKED_MAX（1024）条帧的流式方法，复现长会话 session.follow(afterSeq: -1) 场景
+    let total: usize = 1300;
+    let remote = h.app.context().get(REMOTE).unwrap();
+    remote
+        .stream(h.app.context(), "chat.burst", move |(): ()| {
+            futures::stream::iter((0..total).map(|index| Ok::<_, RemoteError>(json!(index))))
+        })
+        .unwrap();
+    remote.open_to_controllers(&["chat.burst"]).unwrap();
+
+    let controller = h.controller();
+    let mut events = Box::pin(controller.connect("s1".into(), None));
+    let (conn, _) = ready(next(&mut events).await);
+
+    controller
+        .send(
+            conn,
+            json!({ "id": 1, "method": "chat.burst", "params": null }),
+        )
+        .unwrap();
+    let mut received = 0usize;
+    loop {
+        match next(&mut events).await {
+            Ok(ConnectEvent::Frame { frame }) if frame["id"] == 1 => {
+                if frame.get("item").is_some() {
+                    assert_eq!(frame["item"], json!(received));
+                    received += 1;
+                } else {
+                    assert_eq!(frame["result"], Value::Null);
+                    break;
+                }
+            }
+            other => panic!("unexpected event during burst stream: {other:?}"),
+        }
+    }
+    assert_eq!(received, total);
+
+    // 突发流结束后通道仍然完好，后续请求照常返回
+    controller
+        .send(
+            conn,
+            json!({ "id": 2, "method": "chat.echo", "params": "still-alive" }),
+        )
+        .unwrap();
+    assert_eq!(
+        next(&mut events).await.unwrap(),
+        ConnectEvent::Frame {
+            frame: json!({ "id": 2, "result": "still-alive" }),
+        }
+    );
+}
+
+#[tokio::test]
+async fn idle_controller_sends_keepalive_without_updating_last_active_at() {
+    let h = Harness::new().await;
+    h.security.required.store(false, Ordering::SeqCst);
+    let controller = h.controller();
+    controller.set_keepalive(Duration::from_millis(40));
+
+    let mut events = Box::pin(controller.connect("s1".into(), None));
+    let (conn, _) = ready(next(&mut events).await);
+
+    let initial = until(|| {
+        h.hub
+            .active_connections(|pk| h.pairing.is_trusted(pk))
+            .into_iter()
+            .find(|item| item.client_name.as_deref() == Some("FtAi Desktop"))
+    })
+    .await;
+
+    let seq_before = h.relay_seq.load(Ordering::SeqCst);
+    // 空闲等待超过数个 keepalive 周期：保活帧确实经中转送达被控端刷新 active_at，但界面用的 last_active_at 不被篡改
+    until(|| {
+        let now_seq = h.relay_seq.load(Ordering::SeqCst);
+        (now_seq >= seq_before + 2).then_some(now_seq)
+    })
+    .await;
+    let after_idle = h
+        .hub
+        .active_connections(|pk| h.pairing.is_trusted(pk))
+        .into_iter()
+        .find(|item| item.connection_id == initial.connection_id)
+        .expect("connection should remain active across keepalive cycles");
+    assert_eq!(after_idle.last_active_at, initial.last_active_at);
+
+    // 随后发真实业务请求，仍可正常应答
+    controller
+        .send(
+            conn,
+            json!({ "id": 1, "method": "chat.echo", "params": "after-idle" }),
+        )
+        .unwrap();
+    assert_eq!(
+        next(&mut events).await.unwrap(),
+        ConnectEvent::Frame {
+            frame: json!({ "id": 1, "result": "after-idle" }),
+        }
+    );
 }

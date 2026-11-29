@@ -677,16 +677,24 @@ export const chatServiceRust: ChatService = {
   /**
    * 跟随会话里各轮的产出（改动记录、交付文件与行情卡片快照）：从已交给界面的位置之后跟随会话日志，按事件序号幂等。
    * 新对话要等宿主上建出这个会话才开始跟随；跟随期间宿主保持这个会话在内存里。
+   * 重连时动态取最新已读序号（已收到的事件序号与历史加载记录的交付位置二者取较大值），避免长会话在断线重连后
+   * 反复以 `afterSeq: -1` 重放全量历史事件。
    */
   watchTurnOutputs(sessionId, handler) {
     let stopFollow: (() => void) | undefined;
+    let followedSeq = -1;
     const stopCatalog = sessionServiceRust.onCatalogChanged(() => {
       if (stopFollow !== undefined || !sessionListed(sessionId)) return;
-      stopFollow = rustWatch<FollowItem>("session.follow", { sessionId, afterSeq: deliveries.resumeAfter(sessionId) ?? -1 }, (item) => {
-        if (item.type !== "event") return;
-        const produced = turnOutputOf(sessionId, item.event);
-        if (produced !== undefined) handler(produced.turnId, produced.output);
-      });
+      stopFollow = rustWatch<FollowItem>(
+        "session.follow",
+        () => ({ sessionId, afterSeq: Math.max(followedSeq, deliveries.resumeAfter(sessionId) ?? -1) }),
+        (item) => {
+          if (item.type !== "event") return;
+          if (item.event.seq > followedSeq) followedSeq = item.event.seq;
+          const produced = turnOutputOf(sessionId, item.event);
+          if (produced !== undefined) handler(produced.turnId, produced.output);
+        },
+      );
     });
     return () => {
       stopCatalog();

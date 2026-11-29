@@ -11,7 +11,7 @@ import type { StockCardSnapshot } from "@/types/stock-quote";
 const host = vi.hoisted(() => ({
   calls: [] as { method: string; params: unknown }[],
   answers: new Map<string, (params: unknown) => unknown>(),
-  watches: [] as { method: string; params: unknown; push: (item: unknown) => void }[],
+  watches: [] as { method: string; params: unknown; readParams: () => unknown; push: (item: unknown) => void }[],
   snapshots: [] as unknown[][],
   snapshotResult: { ok: true } as unknown,
 }));
@@ -23,8 +23,9 @@ vi.mock("@/services/rust/rust-client", async (original) => ({
     const answer = host.answers.get(method);
     return answer === undefined ? null : answer(params);
   },
-  rustWatch: (method: string, params: unknown, onItem: (item: unknown) => void) => {
-    host.watches.push({ method, params, push: onItem });
+  rustWatch: (method: string, params: unknown | (() => unknown), onItem: (item: unknown) => void) => {
+    const readParams = () => (typeof params === "function" ? (params as () => unknown)() : params);
+    host.watches.push({ method, params: readParams(), readParams, push: onItem });
     return () => {};
   },
 }));
@@ -62,11 +63,30 @@ describe("turn outputs from the Rust host", () => {
     follows[0]!.push({ type: "chunk", attemptId: "x", turn: 2, step: 1, time: 0, chunk: { type: "text-delta", index: 0, text: "hi" } });
     follows[0]!.push({ type: "event", event: { type: "user/message", seq: 8, time: 4, data: {} } });
     follows[0]!.push({ type: "event", event: record });
+    // 断线重连重新订阅时，游标已推进到最近收到的事件序号，不再从 -1 重放全量历史
+    expect(follows[0]!.readParams()).toEqual({ sessionId: "s1", afterSeq: 9 });
     stop();
     expect(outputs).toEqual([[chatTurnId("s1", 2), {
       kind: "changes",
       changes: { sessionId: "s1", seq: 9, recordedAt: 5, turnId: chatTurnId("s1", 2), cwd: "/w", files: [{ path: "a.ts", kind: "update", added: 3, removed: 1 }], total: 1 },
     }]]);
+  });
+
+  test("advances watchTurnOutputs cursor after loadHistory completes", async () => {
+    host.answers.set("ftaiSessions.listSideChats", () => []);
+    host.answers.set("session.events", () => [
+      { type: "user/message", seq: 1, time: 1, data: { turn: 1, text: "hi" } },
+      { type: "turn/end", seq: 25, time: 2, data: { turn: 1 } },
+    ]);
+    const stop = chat.watchTurnOutputs("s2", () => {});
+    const catalog = watch("catalog.watch")[0]!;
+    catalog.push({ sessions: [{ id: "s2", title: null, cwd: "/w", parentSessionId: null, blank: false }], runs: [] });
+    const follow = watch("session.follow").find((entry) => (entry.params as { sessionId: string }).sessionId === "s2")!;
+    expect(follow.readParams()).toEqual({ sessionId: "s2", afterSeq: -1 });
+    await chat.loadHistory({ id: "s2" } as never);
+    // 历史加载写下交付位置后，后续重连直接从该位置之后跟随
+    expect(follow.readParams()).toEqual({ sessionId: "s2", afterSeq: 25 });
+    stop();
   });
 });
 

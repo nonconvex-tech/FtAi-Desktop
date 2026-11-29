@@ -224,6 +224,12 @@ impl RemoteClients {
         self.conns.len()
     }
 
+    /// 这条连接当前尚未被中转确认的帧数；连接已关闭时返回 None，供集线器对虚拟宿主连接做背压流控。
+    pub fn unacked_len(&self, conn: ConnId) -> Option<usize> {
+        let key = self.conns.get(&conn)?;
+        self.streams.get(key).map(|stream| stream.unacked.len())
+    }
+
     /// 处理服务端转来的一帧。`now` 是毫秒（只用来算空闲）。
     pub fn handle(&mut self, envelope: ClientEnvelope, now: u64) -> Vec<ClientEvent> {
         let mut events = Vec::new();
@@ -301,6 +307,8 @@ impl RemoteClients {
     }
 
     /// 关掉超过空闲时间的客户端，以及只回过 `pong unknown`、早已没人用的流。
+    /// 加密模式下已进入握手/就绪态的流在清理前发 `handshakeFailed`，让对端即时感知并重连，
+    /// 避免对端停留在假在线状态、直到用户下一次操作才失败。
     pub fn sweep(&mut self, now: u64) -> Vec<ClientEvent> {
         let mut events = Vec::new();
         let deadline = now.saturating_sub(CLIENT_IDLE_MS);
@@ -311,7 +319,16 @@ impl RemoteClients {
             .map(|(key, _)| key.clone())
             .collect();
         for key in idle {
-            self.close_stream(&key, &mut events);
+            let notify_peer = self.security.is_some()
+                && self
+                    .streams
+                    .get(&key)
+                    .is_some_and(|stream| stream.phase.is_some());
+            if notify_peer {
+                self.fail(&key, E2eErrorCode::HandshakeFailed, &mut events);
+            } else {
+                self.close_stream(&key, &mut events);
+            }
         }
         events
     }
@@ -796,6 +813,11 @@ impl RemoteClients {
                 "remote-control: dropped a message to remote client {}: it exceeds the reassembly limit",
                 key.0
             );
+            // 加密模式下 sealer 的计数器已经前进了，若仅静默丢弃会导致后续所有帧跳号（frame sequence gap）；
+            // 明确发 handshakeFailed 结束这条流，让对端重建通道。
+            if encrypted {
+                self.fail(key, E2eErrorCode::HandshakeFailed, events);
+            }
             return;
         }
         stream.unacked.extend(envelopes.iter().cloned());
@@ -804,6 +826,17 @@ impl RemoteClients {
                 "remote-control: closing remote client {}: the server has not acknowledged {UNACKED_MAX} frames",
                 key.0
             );
+            // 加密模式下先经 sink 直发一条明文 handshakeFailed（不再入 unacked 也不递归进 emit），
+            // 让仍然在线的对端立刻感知断连重连，而不是静默删流造成假在线。
+            if encrypted && stream.phase.is_some() {
+                let notice = ServerEnvelope::new(
+                    &head,
+                    ServerBody::ServerMessage {
+                        message: error_frame(E2eErrorCode::HandshakeFailed),
+                    },
+                );
+                (self.sink)(&notice);
+            }
             self.close_stream(key, events);
             return;
         }
