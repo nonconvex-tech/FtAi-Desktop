@@ -30,6 +30,7 @@ import electronBin from "electron";
 import { build as viteBuild } from "vite";
 import { prepareRustHost, rustHostBinary } from "../package/prepare-rust-host.mjs";
 import { copyMcpAppVendor } from "../build/copy-mcp-app-vendor.mjs";
+import { copyArtifactRuntime } from "../build/copy-artifact-runtime.mjs";
 import { browserExtensionDefines } from "../lib/browser-extension-build.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -258,8 +259,9 @@ async function startDev() {
   await preloadCtx.watch();
   await preloadCtx.rebuild();
 
-  // 3. 准备沙箱同源离线静态库，编译 Main 模块并监听热重启
+  // 3. 准备沙箱同源离线静态库与文档产物舞台运行时，编译 Main 模块并监听热重启
   copyMcpAppVendor();
+  copyArtifactRuntime();
   const mainCtx = await context({
     entryPoints: [resolve(rootDir, "apps/electron/main/index.ts")],
     tsconfig: resolve(rootDir, "apps/electron/tsconfig.json"),

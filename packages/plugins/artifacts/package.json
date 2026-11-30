@@ -1,0 +1,64 @@
+{
+  "name": "@ftai/plugin-artifacts",
+  "description": "文档产物框架与 Slides 幻灯片：提供共享前端运行时 + 模型仅写 project/ 内容文件的通用产物底座、artifact_* 模型工具、ftaiArtifacts remote 服务与右栏播放审阅界面",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types.d.ts",
+      "default": "./lib/types.js"
+    },
+    "./remote": {
+      "types": "./lib/remote.d.ts",
+      "default": "./lib/remote.js"
+    },
+    "./locale/*": "./locale/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib",
+    "locale",
+    "docs"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json && ftai-plugin-remote && tsc -p tsconfig.client.json && vite build",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@ftai/plugin-sdk": "workspace:*",
+    "@ftai/plugin-sdk-internal": "workspace:*",
+    "@tabler/icons-react": "3.46.0",
+    "@types/node": "^24.9.0",
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "cordis": "4.0.0-rc.12",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "typescript": "~6.0.3",
+    "vite": "^8.3.6",
+    "vitest": "^4.1.10"
+  },
+  "ftai": {
+    "contract": "^2.0.0",
+    "host": "./lib/index.js",
+    "client": {
+      "entry": "./lib/client.js",
+      "external": [
+        "@ftai/client-app",
+        "@ftai/client-react"
+      ]
+    }
+  },
+  "peerDependencies": {
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  }
+}

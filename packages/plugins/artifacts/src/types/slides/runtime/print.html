@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>FtAi Slides Print</title>
+  <style id="ftai-print-base">
+    *, *::before, *::after {
+      box-sizing: border-box;
+      animation: none !important;
+      transition: none !important;
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Inter", system-ui, sans-serif;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .ftai-print-page {
+      position: relative;
+      overflow: hidden;
+      page-break-after: always;
+      break-after: page;
+      background: #ffffff;
+    }
+    .ftai-print-page:last-child {
+      page-break-after: auto;
+      break-after: auto;
+    }
+    .ftai-print-page > section {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+    }
+    .ftai-print-page > section aside {
+      display: none !important;
+    }
+    .fragment {
+      opacity: 1 !important;
+      visibility: visible !important;
+      transform: none !important;
+    }
+  </style>
+  <style id="ftai-page-size"></style>
+</head>
+<body>
+  <div id="ftai-print-root"></div>
+  <script>
+    (() => {
+      'use strict'
+      window.__FTAI_SLIDES_PRINT__ = true
+
+      const loadedScripts = new Map()
+      function loadExternalScript(src) {
+        if (loadedScripts.has(src)) return loadedScripts.get(src)
+        const p = new Promise((resolve) => {
+          const el = document.createElement('script')
+          el.src = src
+          el.async = false
+          el.onload = () => resolve()
+          el.onerror = () => resolve()
+          document.head.appendChild(el)
+        })
+        loadedScripts.set(src, p)
+        return p
+      }
+
+      async function buildPrintDocument() {
+        const root = document.getElementById('ftai-print-root')
+        let deck = { aspect: '16:9', order: [] }
+        try {
+          const res = await fetch('/project/deck.json', { cache: 'no-store' })
+          if (res.ok) deck = await res.json()
+        } catch {}
+
+        const aspect = deck && deck.aspect === '4:3' ? '4:3' : '16:9'
+        const canvasW = aspect === '4:3' ? 1440 : 1920
+        const canvasH = 1080
+        document.getElementById('ftai-page-size').textContent =
+          `@page { size: ${canvasW}px ${canvasH}px; margin: 0; } .ftai-print-page { width: ${canvasW}px; height: ${canvasH}px; }`
+
+        // 加载共享 deck.css（可选）
+        await new Promise((resolve) => {
+          const link = document.createElement('link')
+          link.rel = 'stylesheet'
+          link.href = '/project/deck.css'
+          link.onload = () => resolve()
+          link.onerror = () => resolve()
+          document.head.appendChild(link)
+        })
+
+        const order = Array.isArray(deck.order) ? deck.order : []
+        for (const slideId of order) {
+          if (typeof slideId !== 'string' || !slideId) continue
+          let html = ''
+          try {
+            const res = await fetch('/project/slides/' + encodeURIComponent(slideId) + '.html', { cache: 'no-store' })
+            if (!res.ok) continue
+            html = await res.text()
+          } catch {
+            continue
+          }
+
+          const page = document.createElement('div')
+          page.className = 'ftai-print-page'
+          page.setAttribute('data-slide-id', slideId)
+
+          const tpl = document.createElement('template')
+          tpl.innerHTML = html
+          const scripts = Array.from(tpl.content.querySelectorAll('script'))
+          for (const s of scripts) s.remove()
+
+          page.appendChild(tpl.content)
+          for (const frag of page.querySelectorAll('.fragment')) {
+            frag.classList.add('visible')
+          }
+          root.appendChild(page)
+
+          for (const orig of scripts) {
+            const src = orig.getAttribute('src')
+            if (src) {
+              await loadExternalScript(src)
+              continue
+            }
+            const code = orig.textContent || ''
+            if (!code.trim()) continue
+            const runner = document.createElement('script')
+            const typeAttr = orig.getAttribute('type')
+            if (typeAttr && typeAttr !== 'text/javascript') {
+              runner.type = typeAttr
+              runner.textContent = code
+            } else {
+              runner.textContent = `(() => {\n${code}\n})();`
+            }
+            page.appendChild(runner)
+          }
+        }
+
+        // 等待字体、图片与两帧稳定绘制
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready.catch(() => {})
+        }
+        const imgs = Array.from(document.querySelectorAll('img'))
+        await Promise.all(
+          imgs.map((img) => {
+            if (img.complete) {
+              return typeof img.decode === 'function' ? img.decode().catch(() => {}) : Promise.resolve()
+            }
+            return new Promise((resolve) => {
+              img.addEventListener('load', () => resolve(), { once: true })
+              img.addEventListener('error', () => resolve(), { once: true })
+            })
+          }),
+        )
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+      }
+
+      const readyPromise = buildPrintDocument()
+      window.__FTAI_SLIDES_PRINT_READY__ = () => readyPromise
+    })()
+  </script>
+</body>
+</html>

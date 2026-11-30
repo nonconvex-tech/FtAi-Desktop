@@ -28,8 +28,10 @@ import {
   registerChatSourceProvider as registerChatSourceProviderImpl,
   useChatSourceProviders as useChatSourceProvidersImpl,
 } from '@/lib/chat-sources-registry'
+import { registerChatTurnCardProvider as registerChatTurnCardProviderImpl } from '@/lib/chat-turn-cards-registry'
 import { authorizeInWindow as authorizeInWindowImpl, cancelAuthWindow as cancelAuthWindowImpl } from '@/services/auth-window.service'
 import { invokeHostCore as invokeHostCoreImpl, streamHostCore as streamHostCoreImpl } from '@/services/host-core.service'
+import { artifactExportService } from '@/services/artifact-export.service'
 
 const NO_ACTIVE_SERVER_SETUP = {
   getState: () => ({ active: null as unknown }),
@@ -117,10 +119,13 @@ const api: typeof import('@ftai/plugin-sdk-internal/app') = {
   registerManagedModelExtension: registerManagedModelExtensionImpl,
   registerChatSourceProvider: registerChatSourceProviderImpl,
   useChatSourceProviders: useChatSourceProvidersImpl,
+  registerChatTurnCardProvider: registerChatTurnCardProviderImpl,
   authorizeInWindow: authorizeInWindowImpl,
   cancelAuthWindow: cancelAuthWindowImpl,
   invokeHostCore: invokeHostCoreImpl,
   streamHostCore: streamHostCoreImpl,
+  exportArtifactPdf: (options) => artifactExportService.exportPdf(options),
+  saveArtifactHtml: (options) => artifactExportService.saveHtml(options),
 }
 
 export const {
@@ -158,8 +163,11 @@ export const {
   registerManagedModelExtension,
   registerChatSourceProvider,
   useChatSourceProviders,
+  registerChatTurnCardProvider,
   authorizeInWindow,
   cancelAuthWindow,
   invokeHostCore,
   streamHostCore,
+  exportArtifactPdf,
+  saveArtifactHtml,
 } = api

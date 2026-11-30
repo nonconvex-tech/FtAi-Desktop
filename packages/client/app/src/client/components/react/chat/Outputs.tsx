@@ -20,6 +20,8 @@ import { FileTypeIcon } from '../panels/FileTypeIcon'
 import { useDeviceName, useRemoteDevice } from '@/composables/react/useRemoteDevice'
 import { ARTIFACT_ICONS, ArtifactOpenMenu } from './ArtifactOpen'
 import { Button } from '../ui/Button'
+import { useChatTurnCardProviders } from '@/lib/chat-turn-cards-registry'
+import type { ChatTurnToolCall } from '@ftai/plugin-sdk-internal/app'
 
 const PREVIEW_LIMIT = 3, FILE_BATCH_SIZE = 10
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path
@@ -204,11 +206,32 @@ function retryWaitMs(seconds: number): number {
   return (total < 60 ? total : Math.ceil(total / 60) * 60) * 1000
 }
 
-/** FTShare 限额提示卡、定时任务卡与打开聊天卡：只看整轮里的工具结果，回答还在生成时就显示。 */
+/** 提取本轮所有工具调用摘要，供已注册的每轮产物卡插件按需派生卡片。 */
+function collectTurnToolCalls(messages: readonly ChatMessage[]): readonly ChatTurnToolCall[] {
+  const result: ChatTurnToolCall[] = []
+  for (const message of messages) {
+    for (const block of message.blocks ?? []) {
+      if (block.type !== 'tool' || block.item.type !== 'toolCall') continue
+      const item = block.item
+      result.push({
+        tool: item.tool,
+        status: item.status === 'failed' ? 'failed' : item.status === 'completed' ? 'completed' : 'inProgress',
+        ...(item.arguments !== undefined ? { arguments: item.arguments } : {}),
+        ...(typeof item.output === 'string' ? { output: item.output } : {}),
+      })
+    }
+  }
+  return result
+}
+
+/** FTShare 限额提示卡、定时任务卡、打开聊天卡与插件每轮产物卡：只看整轮里的工具结果，回答还在生成时就显示。 */
 export function AnswerCards({ messages }: { messages: readonly ChatMessage[] }) {
   const application = useApplication(), scope = useCoreMessages(), { t } = scope
   const ids = useMemo(() => scheduleToolTaskIds(messages), [messages]), chats = useMemo(() => chatCreateSessionIds(messages), [messages])
   const ftshareLimit = useMemo(() => ftshareLimitNoticeInMessages(messages), [messages])
+  const turnTools = useMemo(() => collectTurnToolCalls(messages), [messages])
+  const turnCardProviders = useChatTurnCardProviders()
+  const sessionId = messages[0]?.sessionId ?? ''
   // 没有聊天卡时不订阅会话表：流式增量每次都换新的 sessions，订阅了就会逐 token 重绘。
   const schedules = useStore(application.content.store, state => state.schedules), sessions = useStore(application.workspace.store, state => chats.length ? state.sessions : NO_SESSIONS)
   const [opening, setOpening] = useState(false), busy = useRef(false)
@@ -226,5 +249,6 @@ export function AnswerCards({ messages }: { messages: readonly ChatMessage[] }) 
   }
   return <>{ftshareLimit && <FtshareLimitCard notice={ftshareLimit} sessionId={messages[0]!.sessionId} />}
     {ids.flatMap(id => { const task = schedules.find(entry => entry.id === id); return task ? [<section key={id} className="overflow-hidden rounded-surface border border-border/70 bg-background" aria-label={t('automations.chatCard.label', { name: task.title })}><div className="flex items-center gap-3 px-3 py-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{task.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{scheduleFrequencyLabel(task, scope.locale(), t, systemTimeZone())}</p></div>{application.automations && <Button variant="outline" size="xs" className="shrink-0" aria-label={t('automations.chatCard.openLabel', { name: task.title })} onClick={() => application.automations!.reveal({ mode: 'edit', automationId: task.id })}>{t('common.open')}</Button>}</div></section>] : [] })}
-    {chats.flatMap(id => { const session = sessions.get(id); return session ? [<div key={id} className="flex items-center gap-3 rounded-surface border border-border/70 bg-background px-3 py-3"><p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{session.title}</p><Button variant="outline" size="xs" className="shrink-0" disabled={opening} aria-label={t('chat.chatCreateResult.openLabel', { title: session.title })} onClick={() => void openChat(id)}>{t('chat.chatCreateResult.open')}</Button></div>] : [] })}</>
+    {chats.flatMap(id => { const session = sessions.get(id); return session ? [<div key={id} className="flex items-center gap-3 rounded-surface border border-border/70 bg-background px-3 py-3"><p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{session.title}</p><Button variant="outline" size="xs" className="shrink-0" disabled={opening} aria-label={t('chat.chatCreateResult.openLabel', { title: session.title })} onClick={() => void openChat(id)}>{t('chat.chatCreateResult.open')}</Button></div>] : [] })}
+    {turnTools.length > 0 && turnCardProviders.map(provider => { const Card = provider.component; return <Card key={provider.id} sessionId={sessionId} tools={turnTools} /> })}</>
 }

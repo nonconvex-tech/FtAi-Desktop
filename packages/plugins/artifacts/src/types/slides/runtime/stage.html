@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>FtAi Slides Stage</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", "Inter", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    #ftai-viewport {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+    }
+    #ftai-canvas {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 1920px;
+      height: 1080px;
+      transform-origin: center center;
+      transform: translate(-50%, -50%) scale(1);
+      overflow: hidden;
+      background: #ffffff;
+    }
+    #ftai-canvas > section {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+    }
+    #ftai-canvas > section aside {
+      display: none !important;
+    }
+    .fragment {
+      opacity: 0;
+      transition: opacity 220ms ease, transform 220ms ease;
+    }
+    .fragment.visible {
+      opacity: 1;
+    }
+    body.ftai-thumb {
+      pointer-events: none;
+      user-select: none;
+    }
+    body.ftai-thumb *, body.ftai-thumb *::before, body.ftai-thumb *::after {
+      animation: none !important;
+      transition: none !important;
+    }
+    body.ftai-thumb .fragment {
+      opacity: 1 !important;
+      transform: none !important;
+    }
+  </style>
+</head>
+<body>
+  <div id="ftai-viewport">
+    <div id="ftai-canvas"></div>
+  </div>
+  <script src="/_stage/stage.js"></script>
+</body>
+</html>

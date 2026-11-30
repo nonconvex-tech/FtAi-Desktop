@@ -212,6 +212,11 @@ pub fn bundled_ts_plugins_with_extensions(
             None,
             json!({ "officecli": install.officecli }),
         ),
+        // 文档产物框架（Slides 等交互式产物）：托管存储于数据目录下的 artifacts/，内置常开
+        built_in(
+            "@ftai/plugin-artifacts",
+            json!({ "artifactsDir": paths.data_home.join("artifacts") }),
+        ),
         // 只有界面一半（后端是核心插件，或没有后端）：不交给插件进程，只进界面插件的启动图。
         // 更新与公告是必达通道，「功能」页里不能关，不沿用 0.12 的开关
         Bundled {

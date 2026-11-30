@@ -564,3 +564,49 @@ export declare const registerChatSourceProvider: (provider: ChatSourceProvider) 
 
 /** 订阅当前已注册的对话来源提供方列表。 */
 export declare const useChatSourceProviders: () => readonly ChatSourceProvider[]
+
+// ── 可选每轮回复下方产物卡扩展 ───────────────────────────────────────────────
+
+/** 助手单轮回复内发生的一次工具调用摘要（用于推导该轮专属产物卡）。 */
+export interface ChatTurnToolCall {
+  readonly tool: string
+  readonly status: 'inProgress' | 'completed' | 'failed'
+  readonly arguments?: unknown
+  readonly output?: string
+}
+
+/** 每轮回复下方产物卡提供方：按本轮工具调用渲染插件专属卡片；无内容时返回 null，不占位。 */
+export interface ChatTurnCardProvider {
+  readonly id: string
+  readonly component: ComponentType<{
+    readonly sessionId: string
+    readonly tools: readonly ChatTurnToolCall[]
+  }>
+}
+
+/** 注册每轮回复下方产物卡提供方，返回撤销函数（随插件代际释放）。 */
+export declare const registerChatTurnCardProvider: (provider: ChatTurnCardProvider) => () => void
+
+// ── 文档产物导出（Electron 主进程能力）──────────────────────────────────────
+
+export interface ArtifactPdfExportOptions {
+  readonly artifactId: string
+  readonly title: string
+  readonly aspect: '16:9' | '4:3'
+}
+
+export interface ArtifactHtmlSaveOptions {
+  readonly title: string
+  readonly html: string
+}
+
+export interface ArtifactExportOutcome {
+  readonly canceled: boolean
+  readonly filePath?: string
+}
+
+/** 弹出保存对话框并由主进程无头 Chromium 打印文档产物为 PDF。 */
+export declare const exportArtifactPdf: (options: ArtifactPdfExportOptions) => Promise<ArtifactExportOutcome>
+
+/** 弹出保存对话框并将单文件离线 HTML 原子写入用户选定位置。 */
+export declare const saveArtifactHtml: (options: ArtifactHtmlSaveOptions) => Promise<ArtifactExportOutcome>

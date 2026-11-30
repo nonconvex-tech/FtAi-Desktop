@@ -1,0 +1,47 @@
+export default {
+  tabTitle: '幻灯片',
+  summary: {
+    title: '幻灯片产物',
+    slideCount: '{count} 页',
+    generating: '生成中',
+  },
+  card: {
+    open: '查看幻灯片',
+    typeSlides: '交互式幻灯片',
+  },
+  toolbar: {
+    toggleSidebar: '显示或隐藏缩略图',
+    renameHint: '双击重命名',
+    renamePlaceholder: '输入演示文稿标题',
+    prevSlide: '上一页',
+    nextSlide: '下一页',
+    speakerNotes: '演讲者备注',
+    fullscreen: '全屏演示',
+    exitFullscreen: '退出全屏',
+    export: '导出',
+    zoomOut: '缩小',
+    zoomIn: '放大',
+    zoomReset: '适应窗口',
+  },
+  export: {
+    pdf: '导出 PDF',
+    html: '导出独立 HTML',
+    exporting: '正在导出…',
+    pdfSuccess: 'PDF 已导出',
+    htmlSuccess: '独立 HTML 已导出',
+    failed: '导出失败，请稍后重试',
+  },
+  notes: {
+    title: '演讲者备注',
+    empty: '当前页暂无演讲者备注',
+  },
+  stage: {
+    loading: '正在加载幻灯片…',
+    building: '正在生成幻灯片内容…',
+    slidePending: '正在生成本页…',
+    notFound: '未找到该幻灯片产物，可能已被清理或迁移。',
+    loadFailed: '加载幻灯片失败',
+    retry: '重试',
+    renameFailed: '重命名失败',
+  },
+} as const

@@ -1,0 +1,47 @@
+export default {
+  tabTitle: 'Slides',
+  summary: {
+    title: 'Slides Artifacts',
+    slideCount: '{count} slides',
+    generating: 'Generating',
+  },
+  card: {
+    open: 'Open Slides',
+    typeSlides: 'Interactive Slides',
+  },
+  toolbar: {
+    toggleSidebar: 'Toggle thumbnails',
+    renameHint: 'Double-click to rename',
+    renamePlaceholder: 'Enter presentation title',
+    prevSlide: 'Previous slide',
+    nextSlide: 'Next slide',
+    speakerNotes: 'Speaker notes',
+    fullscreen: 'Present fullscreen',
+    exitFullscreen: 'Exit fullscreen',
+    export: 'Export',
+    zoomOut: 'Zoom out',
+    zoomIn: 'Zoom in',
+    zoomReset: 'Fit to view',
+  },
+  export: {
+    pdf: 'Export PDF',
+    html: 'Export Standalone HTML',
+    exporting: 'Exporting…',
+    pdfSuccess: 'PDF exported',
+    htmlSuccess: 'Standalone HTML exported',
+    failed: 'Export failed, please try again',
+  },
+  notes: {
+    title: 'Speaker Notes',
+    empty: 'No speaker notes for this slide',
+  },
+  stage: {
+    loading: 'Loading slides…',
+    building: 'Generating slides…',
+    slidePending: 'Generating this slide…',
+    notFound: 'This slides artifact was not found.',
+    loadFailed: 'Failed to load slides',
+    retry: 'Retry',
+    renameFailed: 'Failed to rename artifact',
+  },
+} as const

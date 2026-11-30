@@ -24,6 +24,7 @@ import { registerPreferencesIpc } from "./preferences.ipc";
 import { registerUpdaterIpc } from "./updater.ipc";
 import { registerMcpAppIpc } from "./mcp-app.ipc";
 import { registerAuxWindowIpc } from "./aux-window.ipc";
+import { registerArtifactIpc } from "./artifact.ipc";
 
 
 /**
@@ -56,6 +57,7 @@ export function registerAllIpc(
   registerPreferencesIpc();
   registerMcpAppIpc();
   registerAuxWindowIpc();
+  registerArtifactIpc(getMainWindow);
   if (trayManager) {
     registerTrayIpc(trayManager);
   }

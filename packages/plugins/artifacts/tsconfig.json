@@ -1,0 +1,9 @@
+{
+  "extends": "../../plugin-sdk/tsconfig.host.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib"
+  },
+  "include": ["src"],
+  "exclude": ["src/client", "src/types/slides/runtime"]
+}

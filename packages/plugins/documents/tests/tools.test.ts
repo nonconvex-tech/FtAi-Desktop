@@ -286,4 +286,39 @@ describe('documents 工具', () => {
     const help = tools.get(DOCUMENT_TOOLS.help)!
     expect(JSON.stringify(help.parameters)).toContain('1–80 chars [A-Za-z0-9_-]')
   })
+
+  it('拒绝创建、编辑或转出 .pptx，并引导改用 Slides artifact', async () => {
+    const { root, call } = await harness()
+
+    const createErr = await failureOf(call(DOCUMENT_TOOLS.create, {
+      path: 'deck.pptx',
+      content: JSON.stringify({ slides: [{ title: 'Cover' }] }),
+    }))
+    expect(createErr.code).toBe('pptx_creation_removed')
+    expect(String(createErr.details?.hint ?? '')).toContain('artifact_describe')
+
+    await writeFile(join(root, 'existing.pptx'), Buffer.from('placeholder'))
+    const updateErr = await failureOf(call(DOCUMENT_TOOLS.update, {
+      operation: 'replace_text',
+      path: 'existing.pptx',
+      expected_sha256: '0'.repeat(64),
+      replacements: { old: 'new' },
+    }))
+    expect(updateErr.code).toBe('pptx_editing_removed')
+    expect(String(updateErr.details?.hint ?? '')).toContain('artifact_create')
+
+    const batchErr = await failureOf(call(DOCUMENT_TOOLS.batch, {
+      path: 'existing.pptx',
+      expected_sha256: '0'.repeat(64),
+      commands: [{ command: 'set', path: '/slide[1]', props: { title: 'x' } }],
+    }))
+    expect(batchErr.code).toBe('pptx_editing_removed')
+
+    await writeFile(join(root, 'notes.md'), '# hello')
+    const convertErr = await failureOf(call(DOCUMENT_TOOLS.convert, {
+      source_path: 'notes.md',
+      destination_path: 'out.pptx',
+    }))
+    expect(convertErr.code).toBe('pptx_creation_removed')
+  })
 })

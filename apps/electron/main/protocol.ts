@@ -23,6 +23,11 @@ import {
   type McpAppVendorAsset,
 } from "./mcp-app-sandbox";
 import { installMcpAppNetworkPolicy } from "./mcp-app-network-policy";
+import {
+  ARTIFACT_PROTOCOL_SCHEME,
+  createArtifactProtocolHandler,
+  installArtifactNetworkPolicy,
+} from "./artifact-sandbox";
 import { APP_ORIGIN, APP_SCHEME } from "./host/web-app";
 
 /**
@@ -73,6 +78,14 @@ export function registerPrivilegedSchemes(): void {
     },
     {
       scheme: MCP_APP_PROTOCOL_SCHEME,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+      },
+    },
+    {
+      scheme: ARTIFACT_PROTOCOL_SCHEME,
       privileges: {
         standard: true,
         secure: true,
@@ -192,8 +205,13 @@ export class ProtocolManager {
     protocol.handle(MCP_APP_PROTOCOL_SCHEME, (request) =>
       this.handleMcpAppProtocolRequest(request),
     );
+    protocol.handle(
+      ARTIFACT_PROTOCOL_SCHEME,
+      createArtifactProtocolHandler({ isPackaged: app.isPackaged }),
+    );
     // 开发态 app.getVersion() 返回 Electron 版本；网络身份统一使用 package.json 产品版本。
     installMcpAppNetworkPolicy(session.defaultSession);
+    installArtifactNetworkPolicy(session.defaultSession);
   }
 
   /** 为每个 App Instance 返回独立 origin 的 Sandbox Proxy 及同源只读离线库，并通过 Header 强制执行安全边界。 */

@@ -53,8 +53,8 @@ const HOST_ESCALATION_PROPERTIES: Readonly<Record<string, Record<string, unknown
   },
 }
 
-/** `SKILL.md` 与工具说明中跨引用的核心内置工具名（无下划线，仅作显式文档记录）。 */
-const CORE_CROSS_REFERENCED_TOOLS = ['read', 'write', 'edit', 'present'] as const
+/** `SKILL.md` 与工具说明中跨引用的核心及内置常驻工具名（含 `@ftai/plugin-artifacts` 的 Slides 工具）。 */
+const CORE_CROSS_REFERENCED_TOOLS = ['read', 'write', 'edit', 'present', 'artifact_describe', 'artifact_create'] as const
 
 /** 不是工具、参数或枚举值，但可在 `SKILL.md` 等说明中合法出现的 `snake_case` 错误码；每项均需在文本中真实出现。 */
 const NON_TOOL_NAMES = ['visual_unavailable'] as const

@@ -25,6 +25,7 @@ import { mcpAppIpc } from "./mcp-app";
 import { deepLinkIpc } from "./deep-link";
 import { hostIpc } from "./host";
 import { auxWindowIpc } from "./aux-window";
+import { artifactIpc } from "./artifact";
 
 export const IPC_CONTRACT_GROUPS = [
   windowIpc,
@@ -50,6 +51,7 @@ export const IPC_CONTRACT_GROUPS = [
   deepLinkIpc,
   hostIpc,
   auxWindowIpc,
+  artifactIpc,
 ] as const;
 
 export const IPC_CHANNEL_WHITELIST = collectChannels(IPC_CONTRACT_GROUPS);

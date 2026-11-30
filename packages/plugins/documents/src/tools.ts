@@ -43,8 +43,14 @@ export const DOCUMENT_TOOLS = {
   convert: 'documents_convert',
 } as const
 
-/** XLSX、PPTX 的 `content` 是对象序列化后的字符串，不是嵌套对象；去掉未生效的 `title` 示例，并区分 DOCX 分段与 HTML 标记。 */
-const CONTENT_DESCRIPTION = 'For XLSX, a JSON string such as {"sheets":[{"name":"Sheet1","rows":[["Name","Value"],["A",1]]}]}; for PPTX, a JSON string such as {"slides":[{"title":"Slide","bullets":["Point"]}]}. Pass a string, not a nested object. DOCX takes plain text (one paragraph per line); Markdown, TXT, and HTML take UTF-8 text or markup.'
+/** XLSX 的 `content` 是对象序列化后的字符串，不是嵌套对象；PPTX 创建与编辑已移至 Slides artifact。 */
+const CONTENT_DESCRIPTION = 'For XLSX, a JSON string such as {"sheets":[{"name":"Sheet1","rows":[["Name","Value"],["A",1]]}]}. Pass a string, not a nested object. DOCX takes plain text (one paragraph per line); Markdown, TXT, and HTML take UTF-8 text or markup.'
+
+const PPTX_CREATION_HINT =
+  'PPTX file creation has been removed. Use artifact_describe with type "slides" and artifact_create to build an interactive Slides artifact instead.'
+
+const PPTX_EDITING_HINT =
+  'PPTX file editing has been removed. Read the existing deck with documents_read and create an interactive Slides artifact via artifact_describe and artifact_create instead.'
 
 export interface DocumentToolDeps {
   readonly ctx: Context
@@ -290,7 +296,7 @@ export function documentTools({ ctx, engine }: DocumentToolDeps): ToolDefinition
 
   const create = defineTool({
     name: DOCUMENT_TOOLS.create,
-    description: 'Create a new DOCX, XLSX, PPTX, Markdown, text, or HTML document; prefer write for plain text, Markdown, HTML, and code. Existing files are never overwritten. PDF cannot be generated.',
+    description: 'Create a new DOCX, XLSX, Markdown, text, or HTML document; prefer write for plain text, Markdown, HTML, and code. Existing files are never overwritten. PDF and PPTX cannot be generated here (use artifact_describe and artifact_create for Slides presentations).',
     parameters: {
       path: { type: 'string', required: true },
       content: { type: 'string', required: true, description: CONTENT_DESCRIPTION },
@@ -299,8 +305,12 @@ export function documentTools({ ctx, engine }: DocumentToolDeps): ToolDefinition
     sandboxEscalation: true,
     execute: async (args, exec) => {
       const located = await locate(args.path, exec)
-      await ensureMissing(located, exec.signal)
       const format = formatOf(args.path)
+      // PPTX 创建已下线，引导模型改用 Slides 文档产物框架
+      if (format === 'pptx') {
+        throw new DocumentError('pptx_creation_removed', { path: located.path, hint: PPTX_CREATION_HINT })
+      }
+      await ensureMissing(located, exec.signal)
       const bytes = await encode(format, args.content, exec.signal)
       await writeBytes(located, bytes, { kind: 'createIfAbsent' }, exec)
       return mutated('created', located, format, bytes)
@@ -309,7 +319,7 @@ export function documentTools({ ctx, engine }: DocumentToolDeps): ToolDefinition
 
   const update = defineTool({
     name: DOCUMENT_TOOLS.update,
-    description: 'Update a document only when its current SHA-256 matches expected_sha256; prefer write or edit for plain text, Markdown, HTML, and code. Supports full replacement (replace_content with content), exact text replacement (replace_text with replacements), and PDF page deletion (delete_pdf_pages with pages); PDFs only support delete_pdf_pages.',
+    description: 'Update a DOCX, XLSX, PDF, or text document only when its current SHA-256 matches expected_sha256; prefer write or edit for plain text, Markdown, HTML, and code. Supports full replacement (replace_content with content), exact text replacement (replace_text with replacements), and PDF page deletion (delete_pdf_pages with pages); PDFs only support delete_pdf_pages. PPTX editing is not supported.',
     parameters: {
       operation: { type: 'string', enum: ['replace_content', 'replace_text', 'delete_pdf_pages'], required: true },
       path: { type: 'string', required: true },
@@ -330,9 +340,12 @@ export function documentTools({ ctx, engine }: DocumentToolDeps): ToolDefinition
       }
       if (args.operation === 'delete_pdf_pages' && args.pages === undefined) throw invalid('delete_pdf_pages requires pages')
       const located = await locate(args.path, exec)
+      const format = formatOf(args.path)
+      if (format === 'pptx') {
+        throw new DocumentError('pptx_editing_removed', { path: located.path, hint: PPTX_EDITING_HINT })
+      }
       const { bytes: current, version } = await readBytes(located, exec.signal)
       verifyRevision(current, args.expected_sha256)
-      const format = formatOf(args.path)
       let bytes: Uint8Array
       if (args.operation === 'replace_content') {
         bytes = await encode(format, args.content as string, exec.signal)
@@ -399,7 +412,7 @@ export function documentTools({ ctx, engine }: DocumentToolDeps): ToolDefinition
 
   const batch = defineTool({
     name: DOCUMENT_TOOLS.batch,
-    description: 'Atomically apply 1 to 500 JSON operations to DOCX, XLSX, or PPTX matching expected_sha256. Each commands item must be an object with a bare command verb plus sibling fields (path, parent, type, props), not a CLI string.',
+    description: 'Atomically apply 1 to 500 JSON operations to DOCX or XLSX matching expected_sha256. PPTX editing is not supported. Each commands item must be an object with a bare command verb plus sibling fields (path, parent, type, props), not a CLI string.',
     parameters: {
       path: { type: 'string', required: true },
       commands: {
@@ -441,7 +454,13 @@ export function documentTools({ ctx, engine }: DocumentToolDeps): ToolDefinition
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     sandboxEscalation: true,
     execute: async (args, exec) => {
-      const { located, bytes: current, version, format } = await officeTarget(args.path, exec)
+      const located = await locate(args.path, exec)
+      const format = formatOf(args.path)
+      if (format === 'pptx') {
+        throw new DocumentError('pptx_editing_removed', { path: located.path, hint: PPTX_EDITING_HINT })
+      }
+      if (!isOffice(format)) throw new DocumentError('office_operation_unsupported', { format })
+      const { bytes: current, version } = await readBytes(located, exec.signal)
       verifyRevision(current, args.expected_sha256)
       const assets: BatchAsset[] = (args.assets ?? []).map(asset => ({ name: asset.name, path: asset.path }))
       const readAsset = async (path: string): Promise<Uint8Array> => (await readBytes(await locate(path, exec), exec.signal)).bytes
@@ -469,7 +488,7 @@ export function documentTools({ ctx, engine }: DocumentToolDeps): ToolDefinition
 
   const help = defineTool({
     name: DOCUMENT_TOOLS.help,
-    description: 'Read the built-in schema for a DOCX, XLSX, or PPTX element and optional operation.',
+    description: 'Read the built-in schema for a DOCX, XLSX, or PPTX (read-only get/query) element and optional operation.',
     parameters: {
       format: { type: 'string', enum: ['docx', 'xlsx', 'pptx'], required: true },
       operation: { type: 'string', enum: ['add', 'set', 'get', 'query', 'remove'] },
@@ -503,9 +522,12 @@ export function documentTools({ ctx, engine }: DocumentToolDeps): ToolDefinition
     execute: async (args, exec) => {
       const source = await locate(args.source_path, exec)
       const destination = await locate(args.destination_path, exec)
+      const destinationFormat = formatOf(args.destination_path)
+      if (destinationFormat === 'pptx') {
+        throw new DocumentError('pptx_creation_removed', { path: destination.path, hint: PPTX_CREATION_HINT })
+      }
       await ensureMissing(destination, exec.signal)
       const { bytes: sourceBytes } = await readBytes(source, exec.signal)
-      const destinationFormat = formatOf(args.destination_path)
       const bytes = await convertBytes(formatOf(args.source_path), destinationFormat, sourceBytes, exec.signal)
       await writeBytes(destination, bytes, { kind: 'createIfAbsent' }, exec)
       return mutated('converted', destination, destinationFormat, bytes)

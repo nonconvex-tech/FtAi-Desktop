@@ -5,6 +5,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
 import { copyMcpAppVendor } from "./copy-mcp-app-vendor.mjs";
+import { copyArtifactRuntime } from "./copy-artifact-runtime.mjs";
 import { browserExtensionDefines } from "../lib/browser-extension-build.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -38,6 +39,7 @@ const sentryPlugins = process.env.SENTRY_AUTH_TOKEN && SENTRY_ORG && !process.en
 
 export async function buildMain() {
   copyMcpAppVendor();
+  copyArtifactRuntime();
   await build({
     entryPoints: [resolve(rootDir, "apps/electron/main/index.ts")],
     // @shared 别名与编译选项以主进程 tsconfig 为准，和 scripts/dev/typecheck.mjs 检查的是同一份配置。
