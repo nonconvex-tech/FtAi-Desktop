@@ -132,7 +132,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     const { editorContent: _, ...payload } = structuredClone(snapshot.payload)
     let accepted = false
     const input: ChatMessageRequest = { sessionId: id, clientUserMessageId,
-      ...payload, content: expand(snapshot.payload.content.trim()),
+      ...payload, content: payload.skills.length ? snapshot.payload.content.trim() : expand(snapshot.payload.content.trim()),
       ...snapshot.config, effort: supportedEffort(selectedModel, snapshot.config.reasoningEffort === 'default' ? undefined : snapshot.config.reasoningEffort), projectId: session.projectId,
       cwd: cwd.isProjectWorkspace ? cwd.cwd : undefined,
       onAccepted: () => {

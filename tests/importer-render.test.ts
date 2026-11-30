@@ -197,12 +197,18 @@ function expectedSequence(messages: readonly LegacyMessage[], children: Children
   const { items, push } = sequenceBuilder();
   messages.forEach((message, index) => {
     if (message.role === "user") {
+      const skills = (message.skills ?? []).map((skill) => skill.name);
+      const gestures = skills.map((name) => `/${name}`).join(" ");
+      // 旧版把 Skill 与正文分开存，导入器按 `/<name>\n<正文>` 写进事件日志；新界面保留行内手势不再剥离。
+      const text = gestures && !message.content.startsWith(`${gestures}\n`) && message.content !== gestures
+        ? (message.content ? `${gestures}\n${message.content}` : gestures)
+        : message.content;
       push({
         kind: "user",
-        text: message.content,
+        text,
         // 此比对只核对文件名；用户图片字节与持久化由导入器的 session_assets.rs 验证。
         files: (message.attachments ?? []).filter((attachment) => attachment.kind === "file").filter((_, file) => staged(message, file)).map((attachment) => attachment.name),
-        skills: (message.skills ?? []).map((skill) => skill.name),
+        skills,
       });
       if (messages[index + 1]?.role !== "assistant") push({ kind: "end", ending: "stopped other" });
       return;

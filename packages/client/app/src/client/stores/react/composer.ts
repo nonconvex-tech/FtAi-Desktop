@@ -31,6 +31,7 @@ import {
   serializeSkillEditorToken,
   stripSkillEditorTokens,
 } from '@/lib/markdown-links'
+import { inlineSkillGestures } from '@/lib/skill-gestures'
 import { cloneChatReferences, withReferenceComment } from '@/lib/chat-reference'
 import {
   createReviewComment,
@@ -351,12 +352,23 @@ export function createComposer(
     value: string,
     skills = workspace.drafts.get(id).draftSkills ?? [],
   ) {
-    const paths = new Set(
-      parseSkillEditorTokens(value).map((token) => token.skillPath),
-    )
+    const tokens = parseSkillEditorTokens(value)
+    const paths = new Set(tokens.map((token) => token.skillPath))
+    const kept = skills.filter((skill) => paths.has(skill.path))
+    const known = new Set(kept.map((skill) => skill.path))
+    // 粘贴或拖拽带入的 skill:// token：从当前会话已启用的 Skill 目录补齐结构化项，发送时可正常触发。
+    const available = store.getState().skills.get(id)?.items ?? []
+    for (const token of tokens) {
+      if (known.has(token.skillPath)) continue
+      const matched = available.find((item) => item.enabled && item.path === token.skillPath)
+      if (matched) {
+        kept.push(toSkill(matched))
+        known.add(token.skillPath)
+      }
+    }
     return update(id, {
       draft: value,
-      draftSkills: skills.filter((skill) => paths.has(skill.path)),
+      draftSkills: kept,
     })
   }
   function attachmentNotice(
@@ -409,7 +421,8 @@ export function createComposer(
       skills = message ? [] : draft.draftSkills ?? []
     const payload: QueuedMessagePayload = {
       editorContent,
-      content: stripSkillEditorTokens(editorContent),
+      // 按原位把行内 Skill chip 替换成 `/<name>` 手势，发给宿主和展示在气泡里保持同一位置。
+      content: inlineSkillGestures(editorContent, skills),
       attachments: message ? [] : structuredClone(draft.draftAttachments ?? []),
       references: message ? [] : cloneChatReferences(draft.draftReferences ?? []),
       reviewComments: message ? [] : structuredClone(draft.draftReviewComments ?? []),

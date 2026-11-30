@@ -2,11 +2,11 @@
  * 一次发送交给宿主的提示词内容，以及从会话事件里的用户消息还原界面上的输入。
  *
  * 发送时的文本块依次是：
- * - 正文，前面加上用户选的 Skill 手势 `/<name>`（宿主据此注入 Skill 内容）；
+ * - 正文，用户选的 Skill 已按原位以内联 `/<name>` 手势留在正文中（若有未写入正文的 Skill，再补到正文前，宿主据此注入 Skill 内容）；
  * - 引用与行评论的补充文本，先数据后指令（被引内容在前，针对它们的评论在后，见 lib/chat-turn-text.ts）。
  * 之后是图片与文件块，由宿主插件读本地路径暂存（见宿主插件 sessions 的 stageAttachments）。
  *
- * 还原时按同一约定拆开：补充文本还原成引用与行评论，其余文本是正文（去掉发送时加的 Skill 手势）；
+ * 还原时按同一约定拆开：补充文本还原成引用与行评论，其余文本原样保留为正文（包含行内 `/<name>` 手势，气泡内联渲染为 Skill 芯片）；
  * 图片与文件块还原成附件，本地原路径已不可知，图片按宿主附件 id 读预览。
  */
 import type { ContentBlock, SessionEvent } from "./session-events";
@@ -22,6 +22,7 @@ import {
   supplementalTurnTextType,
 } from "@/lib/chat-turn-text";
 import { buildReviewCommentTurnPayload, reviewCommentsFromTurnPayload } from "@/lib/review-comment";
+import { extractSkillGestureNames } from "@/lib/skill-gestures";
 
 export interface PromptTextInput {
   content: string;
@@ -30,9 +31,18 @@ export interface PromptTextInput {
   skills: readonly ChatSkill[];
 }
 
-/** 正文前的 Skill 手势。宿主只认 kebab-case 的名字，Skill 目录里的名字本来就是这个形式。 */
-function skillGestures(skills: readonly ChatSkill[]): string {
-  return skills.map((skill) => `/${skill.name}`).join(" ");
+/** 补齐尚未以内联 `/<name>` 形式出现在正文里的 Skill 手势（兼容直接传 skills 的调用与历史重试）。 */
+function missingSkillGestures(content: string, skills: readonly ChatSkill[]): string {
+  if (!skills.length) return "";
+  const present = new Set(extractSkillGestureNames(content));
+  const missing: string[] = [];
+  for (const skill of skills) {
+    if (!present.has(skill.name)) {
+      present.add(skill.name);
+      missing.push(`/${skill.name}`);
+    }
+  }
+  return missing.join(" ");
 }
 
 /**
@@ -41,23 +51,12 @@ function skillGestures(skills: readonly ChatSkill[]): string {
  * @param locale - 补充文本里给模型的说明用哪种语言。
  */
 export function promptTexts(input: PromptTextInput, locale: AppLocale): string[] {
-  const gestures = skillGestures(input.skills);
+  const gestures = missingSkillGestures(input.content, input.skills);
   const body = gestures && input.content ? `${gestures}\n${input.content}` : gestures || input.content;
   const quoted = buildReferenceTurnPayload(input.references, locale);
   const reviewed = buildReviewCommentTurnPayload(input.reviewComments, locale);
   return [body, quoted.referenceText, quoted.commentText, reviewed.snapshotText, reviewed.trustedText]
     .filter((text): text is string => Boolean(text));
-}
-
-/** 去掉发送时加在正文前的 Skill 手势（按调用顺序逐个匹配，匹配不上就停）。 */
-function stripSkillGestures(text: string, skills: readonly string[]): string {
-  let rest = text;
-  for (const name of skills) {
-    const gesture = `/${name}`;
-    if (!rest.startsWith(gesture) || (rest.length > gesture.length && !/\s/.test(rest.charAt(gesture.length)))) break;
-    rest = rest.slice(gesture.length).replace(/^[ \t]*\n?/, "");
-  }
-  return rest;
 }
 
 /**
@@ -106,11 +105,11 @@ export function userInputFromPrompt(
     : reviewCommentsFromTurnPayload(reviewText, snapshotText, context.createdAt);
 
   return {
-    content: stripSkillGestures(body, context.skills),
+    content: body,
     attachments,
     references: references ?? [],
     reviewComments: reviewComments ?? [],
-    // 宿主只记 Skill 的名字，路径不可知
+    // 宿主只记 Skill 的名字，路径由界面按当前会话目录反查补全
     skills: context.skills.map((name): ChatSkill => ({ id: name, name, displayName: name, path: "" })),
   };
 }

@@ -1,11 +1,14 @@
 import { createStore } from 'zustand/vanilla'
 import type { ChatService, AttachmentService } from '@/services'
-import type { ChatReference, Message } from '@/types'
+import type { ChatReference, ChatSkill, Message, Skill } from '@/types'
 import { createMessageEditDraft, cloneRetainedEditAttachments, getForkableAssistantMessageIds, isLastUserMessage, showsMessageEdit, canReferenceMessageBeforeEdit, nextForkSessionTitle, type MessageEditDraft } from '@/lib/chat-message-edit'
 import { withReferenceComment } from '@/lib/chat-reference'
 import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
+import { parseSkillEditorTokens } from '@/lib/markdown-links'
 import { appOnly } from '@/lib/session-app'
+import { inlineSkillGestures } from '@/lib/skill-gestures'
+import { skillDisplayName } from '@/lib/skill-presentation'
 import { modelsOn, type ReactWorkspace } from './workspace'
 import type { ComposerSnapshot } from './composer'
 import type { NoticeController } from './notices'
@@ -24,6 +27,7 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
   send(snapshot: ComposerSnapshot, onAttempt: () => void): Promise<boolean>
   begin(): void
   discardSide?(id: string): void
+  skills?(id: string): readonly Skill[]
   t(key: string, params?: Record<string, unknown>): string
 }) {
   const lifetime = createLifetime(error => logger.warn('[react:threads] cleanup failed', error))
@@ -113,7 +117,12 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
       if (decision === 'cancel' || !active() || host.busy(submitId) || workspace.getSession(submitId)?.archived) return false
       const original = workspace.messages.get(sourceId).find(m => m.id === edit.message.id) ?? edit.message
       const attachments = cloneRetainedEditAttachments(original)
-      if (!draft.content.trim() && !attachments.length && !draft.references.length && !draft.reviewComments.length && !draft.skills.length) return false
+      const content = inlineSkillGestures(draft.content, draft.skills)
+      const skills = parseSkillEditorTokens(draft.content).flatMap((item) => {
+        const matched = draft.skills.find((candidate) => candidate.path === item.skillPath)
+        return matched ? [{ ...matched }] : []
+      })
+      if (!content.trim() && !attachments.length && !draft.references.length && !draft.reviewComments.length && !skills.length) return false
       if (attachments.some(file => file.kind === 'image' && !file.path && file.hostAttachment)) throw new Error(host.t('chat.errors.editImageNotRetained'))
       const retained = await Promise.all(attachments.map(async file => {
         if (file.path || !file.hostAttachment) return file
@@ -135,7 +144,7 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
       }
       const newId = targets.get(sourceId)!.targetId
       if (!await host.replace(sourceId, newId, release) || !active()) return false
-      const snapshot: ComposerSnapshot = { sessionId: newId, config, payload: { editorContent: draft.content, content: draft.content.trim(), attachments: retained, references: draft.references, reviewComments: draft.reviewComments, skills: draft.skills } }
+      const snapshot: ComposerSnapshot = { sessionId: newId, config, payload: { editorContent: draft.content, content, attachments: retained, references: draft.references, reviewComments: draft.reviewComments, skills } }
       const sent = await host.send(snapshot, () => {
         // 本次输入已落为新气泡；后续失败由运行事件呈现，不在原编辑器重试已发出的输入。
         attempted = true; targets.delete(sourceId); end(sourceId)
@@ -157,10 +166,32 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
       if (!canEdit(id, messageId)) return false
       const message = workspace.messages.get(id).find(m => m.id === messageId)!
       host.begin()
-      store.setState(state => ({ edits: new Map(state.edits).set(id, { sourceId: id, message: structuredClone(message), draft: createMessageEditDraft(message), targetId: targets.get(id)?.targetId, busy: false, error: null }), annotationRequest: null }))
+      store.setState(state => ({ edits: new Map(state.edits).set(id, { sourceId: id, message: structuredClone(message), draft: createMessageEditDraft(message, host.skills?.(id) ?? [], host.t), targetId: targets.get(id)?.targetId, busy: false, error: null }), annotationRequest: null }))
       return true
     },
-    update(id: string, update: Partial<MessageEditDraft>) { const edit = editFor(id); if (edit && !edit.busy) patch(edit.sourceId, { draft: { ...edit.draft, ...structuredClone(update) } }) },
+    update(id: string, update: Partial<MessageEditDraft>) {
+      const edit = editFor(id)
+      if (!edit || edit.busy) return
+      const nextDraft = { ...edit.draft, ...structuredClone(update) }
+      if (update.content !== undefined && update.skills === undefined) {
+        // 编辑区删除或粘贴行内 Skill chip 时同步草稿 skills，保持与主输入框一致。
+        const tokens = parseSkillEditorTokens(nextDraft.content)
+        const paths = new Set(tokens.map((item) => item.skillPath))
+        const kept: ChatSkill[] = nextDraft.skills.filter((skill) => paths.has(skill.path))
+        const known = new Set(kept.map((skill) => skill.path))
+        const available = host.skills?.(edit.sourceId) ?? []
+        for (const item of tokens) {
+          if (known.has(item.skillPath)) continue
+          const matched = available.find((skill) => skill.enabled && skill.path === item.skillPath)
+          if (matched && matched.path) {
+            kept.push({ id: matched.path, name: matched.configName || matched.name, displayName: skillDisplayName(matched, host.t), path: matched.path, scope: matched.scope, pluginId: matched.pluginId })
+            known.add(matched.path)
+          }
+        }
+        nextDraft.skills = kept
+      }
+      patch(edit.sourceId, { draft: nextDraft })
+    },
     cancel(id: string) { const edit = editFor(id); if (edit && !edit.busy) end(edit.sourceId) },
     quoteReference(id: string, reference: ChatReference): boolean | null {
       const edit = editFor(id)

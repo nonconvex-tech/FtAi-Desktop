@@ -135,7 +135,7 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
       itemId: "user:2",
       clientUserMessageId: "m-1",
       turnId: chatTurnId(SESSION, 1),
-      input: { content: "看看这个", skills: [{ name: "review" }] },
+      input: { content: "/review\n看看这个", skills: [{ name: "review" }] },
     });
     expect(events[1]).toEqual({ type: "text-delta", itemId: "text:a", delta: "好" });
     // 宿主自己生成的用户消息（没有 rpcId）照样发出，压缩检查点等宿主注入的消息不发

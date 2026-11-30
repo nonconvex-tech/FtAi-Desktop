@@ -2485,6 +2485,7 @@ const enUS = {
     pluginLabel: "Pack {name}",
     dataMentionLabel: "Data reference {name}",
     sessionMentionLabel: "Chat {name}",
+    skillMentionLabel: "Skill {name}",
     mcpStartupFailure: {
       message: "MCP service {name} failed to start and is unavailable in this conversation",
       summary: "MCP services {names} failed to start and are unavailable in this conversation",

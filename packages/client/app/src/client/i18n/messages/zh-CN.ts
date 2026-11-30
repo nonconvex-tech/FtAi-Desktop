@@ -2473,6 +2473,7 @@ const zhCN = {
     pluginLabel: "能力包 {name}",
     dataMentionLabel: "数据引用 {name}",
     sessionMentionLabel: "对话 {name}",
+    skillMentionLabel: "技能 {name}",
     mcpStartupFailure: {
       message: "MCP 服务 {name} 启动失败，本对话中不可用",
       summary: "MCP 服务 {names} 启动失败，本对话中不可用",
