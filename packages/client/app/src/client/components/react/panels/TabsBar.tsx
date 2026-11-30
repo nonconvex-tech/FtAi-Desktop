@@ -35,6 +35,7 @@ import { featureCommandKey } from '@/lib/feature-ids'
 import { displayFileName, displayWorkspaceFilePath } from '@/lib/path-display'
 import { resolveSessionWorkspace } from '@/lib/workspace'
 import { resolveOpenTarget } from '@/lib/open-target'
+import { revealInFileManagerKey } from '@/lib/reveal-label'
 import { BROWSER_BLANK_URL, compactBrowserAddress } from '@shared/browser/browser-navigation'
 import {
   DropdownMenu,
@@ -757,7 +758,7 @@ function TabMenu({
               .catch(() => app.foundation.notices.showNotice('error', t('sidePanel.tabMenu.file.revealFailed')))
           )}
         >
-          {t('sidePanel.tabMenu.file.revealInFinder')}
+          {t(revealInFileManagerKey())}
         </DropdownMenuItem>
       </>
     )

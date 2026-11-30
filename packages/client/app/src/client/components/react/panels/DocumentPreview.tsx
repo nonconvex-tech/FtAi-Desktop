@@ -12,7 +12,7 @@ import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
 import { Button } from "../ui/Button";
-import { FileEmptyState, OpenExternalButton } from "./FileEmptyState";
+import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
 
 /** 文档始终留在原标签；隐藏只暂停排队，换文件/关标签才取消打开、绘制并关 Worker。 */
 export function DocumentPreview({
@@ -277,9 +277,9 @@ export function DocumentPreview({
           <FileEmptyState>
             <IconFileUnknown className="size-6 text-muted-foreground/50" />
             <p>{t("sidePanel.preview.errors." + error)}</p>
-            <OpenExternalButton
+            <FileFallbackActions
               path={path}
-              label={t("sidePanel.preview.openExternal")}
+              openLabel={t("sidePanel.preview.openExternal")}
             />
           </FileEmptyState>
         ) : !preview ? (
@@ -297,9 +297,9 @@ export function DocumentPreview({
               {t("sidePanel.preview.unsupportedTitle")}
             </p>
             <p>{t("sidePanel.preview.unsupportedHint")}</p>
-            <OpenExternalButton
+            <FileFallbackActions
               path={path}
-              label={t("sidePanel.preview.openExternal")}
+              openLabel={t("sidePanel.preview.openExternal")}
             />
           </FileEmptyState>
         ) : (

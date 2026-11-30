@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { IconExternalLink, IconFolderOpen } from '@tabler/icons-react'
 import { MAX_FILE_VIEW_BYTES } from '@/services/file-viewer.service'
 import type { SendFileDisplayFile, SendFileDisplayPayload } from '@/lib/send-file-display'
+import { revealInFileManagerKey } from '@/lib/reveal-label'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
@@ -100,7 +101,7 @@ function FileCard({ path, size, sessionId }: { path: string; size: number; sessi
     </button>
     <div className="flex shrink-0 items-center gap-1">
       <Tooltip><TooltipTrigger asChild><Button data-send-file-action="open-system" size="icon-xs" variant="ghost" className="text-muted-foreground active:bg-accent" aria-label={t('sidePanel.tabMenu.file.openInDefault')} onClick={event => { event.stopPropagation(); void act(() => app.content.openExternalPath(path)) }}><IconExternalLink aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{t('sidePanel.tabMenu.file.openInDefault')}</TooltipContent></Tooltip>
-      <Tooltip><TooltipTrigger asChild><Button data-send-file-action="reveal" size="icon-xs" variant="ghost" className="text-muted-foreground active:bg-accent" aria-label={t('workspaceOpen.revealInFolder')} onClick={event => { event.stopPropagation(); void act(() => app.content.revealFile(path)) }}><IconFolderOpen aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{t('workspaceOpen.revealInFolder')}</TooltipContent></Tooltip>
+      <Tooltip><TooltipTrigger asChild><Button data-send-file-action="reveal" size="icon-xs" variant="ghost" className="text-muted-foreground active:bg-accent" aria-label={t(revealInFileManagerKey())} onClick={event => { event.stopPropagation(); void act(() => app.content.revealFile(path)) }}><IconFolderOpen aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{t(revealInFileManagerKey())}</TooltipContent></Tooltip>
     </div>
   </section>
 }

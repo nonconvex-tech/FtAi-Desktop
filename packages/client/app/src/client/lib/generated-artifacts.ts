@@ -1,11 +1,22 @@
 import type { PresentedFile, TurnChangeSummary } from "../types/index.ts";
+import { isAnyImageFilePath, isAudioFilePath, isVideoFilePath } from "@shared/local-media";
 import { displayFileName } from "./path-display.ts";
 
 /**
- * 会话产物卡支持的产物类型；每种类型对应一套图标、类型名与"打开方式"人群。
- * `file` 是模型用 `present` 交付、又不属于前几类的文件（如 Markdown、图片），在右栏的文件页里打开。
+ * 会话产物卡支持的产物类型；每种类型对应一套图标、类型名与"打开方式"行为。
+ * `video` / `audio` / `image` / `file` 均在右栏直接预览打开，其中媒体类型拥有独立的图标与分类文案，
+ * 不再统称为泛泛的「文件」。
  */
-export type GeneratedArtifactKind = "website" | "word" | "excel" | "powerpoint" | "pdf" | "file";
+export type GeneratedArtifactKind =
+  | "website"
+  | "word"
+  | "excel"
+  | "powerpoint"
+  | "pdf"
+  | "video"
+  | "audio"
+  | "image"
+  | "file";
 
 export interface GeneratedArtifactCandidate {
   path: string;
@@ -33,9 +44,24 @@ const KIND_BY_EXTENSION: Record<string, GeneratedArtifactKind> = {
 /** 前端产物卡认可的全部扩展名，供与后端 DOCUMENT_EXTENSIONS 的契约测试比对。 */
 export const GENERATED_ARTIFACT_EXTENSIONS: readonly string[] = Object.keys(KIND_BY_EXTENSION);
 
-/** Office 与 PDF 走系统文档处理器人群；网站走浏览器，其余文件在右栏的文件页打开。 */
+/** Office 与 PDF 走系统文档处理器人群；网站走浏览器，媒体与其余文件直接在右栏预览打开。 */
 export function isDocumentArtifactKind(kind: GeneratedArtifactKind): boolean {
   return kind === "word" || kind === "excel" || kind === "powerpoint" || kind === "pdf";
+}
+
+/** 是否在右栏直接打开预览（视频/音频/图片/普通文件），而非只弹外部应用列表。 */
+export function isSidebarPreviewArtifactKind(kind: GeneratedArtifactKind): boolean {
+  return kind === "video" || kind === "audio" || kind === "image" || kind === "file";
+}
+
+/** `present` 交付的文件按扩展名细分为网站/文档/视频/音频/图片/普通文件。 */
+export function presentedArtifactKind(path: string): GeneratedArtifactKind {
+  const docOrWeb = generatedArtifactKind(path);
+  if (docOrWeb) return docOrWeb;
+  if (isVideoFilePath(path)) return "video";
+  if (isAudioFilePath(path)) return "audio";
+  if (isAnyImageFilePath(path)) return "image";
+  return "file";
 }
 
 export function generatedArtifactKind(path: string): GeneratedArtifactKind | null {
@@ -66,7 +92,7 @@ export function generatedArtifactCandidates(
     if (!candidates.has(key)) candidates.set(key, candidate);
   };
   for (const file of presented) {
-    add({ path: file.path, kind: generatedArtifactKind(file.path) ?? "file", fallbackTitle: displayFileName(file.path) });
+    add({ path: file.path, kind: presentedArtifactKind(file.path), fallbackTitle: displayFileName(file.path) });
   }
   for (const file of summary?.files ?? []) {
     const kind = file.kind === "add" ? generatedArtifactKind(file.path) : null;

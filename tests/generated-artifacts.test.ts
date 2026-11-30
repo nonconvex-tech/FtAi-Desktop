@@ -57,7 +57,14 @@ test("present 交付的文件排在前面，任何类型都显示，同一文件
     (cwd, path) => `${cwd}/${path}`,
   )).toHaveLength(1);
   expect(generatedArtifactCandidates(undefined, [{ seq: 1, path: "/x/chart.png" }], resolve))
-    .toStrictEqual([{ path: "/x/chart.png", kind: "file", fallbackTitle: "chart.png" }]);
+    .toStrictEqual([{ path: "/x/chart.png", kind: "image", fallbackTitle: "chart.png" }]);
+  expect(generatedArtifactCandidates(undefined, [
+    { seq: 1, path: "/x/demo.mp4" },
+    { seq: 2, path: "/x/voice.mp3" },
+  ], resolve)).toStrictEqual([
+    { path: "/x/demo.mp4", kind: "video", fallbackTitle: "demo.mp4" },
+    { path: "/x/voice.mp3", kind: "audio", fallbackTitle: "voice.mp3" },
+  ]);
 });
 
 test("产物类型按扩展名判定，隐藏文件与无扩展名不误判", () => {

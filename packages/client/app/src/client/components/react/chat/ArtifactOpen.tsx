@@ -1,14 +1,25 @@
 import { useRef, useState, type ReactElement } from 'react'
-import { IconAppWindow, IconFile, IconFileText, IconFileSpreadsheet, IconFileTypePdf, IconFolderOpen, IconLoader2, IconPresentation, IconWorldMap } from '@tabler/icons-react'
+import { IconAppWindow, IconFile, IconFileText, IconFileSpreadsheet, IconFileTypePdf, IconFolderOpen, IconLoader2, IconMusic, IconPhoto, IconPresentation, IconVideo, IconWorldMap } from '@tabler/icons-react'
 import type { GeneratedArtifactCandidate } from '@/lib/generated-artifacts'
 import type { WebOpenErrorCode, WebOpenTarget } from '@/services/web-open.service'
 import type { DocumentOpenErrorCode } from '@/services/document-open.service'
+import { revealInFileManagerKey } from '@/lib/reveal-label'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/DropdownMenu'
 
 /** 产物的种类图标：回复下方的产物卡与摘要卡片的「产出」共用。 */
-export const ARTIFACT_ICONS = { website: IconWorldMap, word: IconFileText, excel: IconFileSpreadsheet, powerpoint: IconPresentation, pdf: IconFileTypePdf, file: IconFile }
+export const ARTIFACT_ICONS = {
+  website: IconWorldMap,
+  word: IconFileText,
+  excel: IconFileSpreadsheet,
+  powerpoint: IconPresentation,
+  pdf: IconFileTypePdf,
+  video: IconVideo,
+  audio: IconMusic,
+  image: IconPhoto,
+  file: IconFile,
+}
 // 文档通道不涉及网址；每个码都有 documentOpen.errors / webOpen.errors 下的文案，其余一律退回 openFailed。
 const DOCUMENT_OPEN_ERRORS: readonly DocumentOpenErrorCode[] = ['invalidPath', 'pathNotFound', 'pathInaccessible', 'unsupportedPathType', 'targetUnavailable', 'openUnavailable', 'openFailed']
 const WEB_OPEN_ERRORS: readonly WebOpenErrorCode[] = [...DOCUMENT_OPEN_ERRORS, 'invalidUrl', 'unsupportedProtocol']
@@ -59,7 +70,7 @@ export function ArtifactOpenMenu({ artifact, ownerId, onOpened, onFailed, align 
       {/* 不依赖应用列表：加载中、失败或没有可用应用时都能定位文件。 */}
       <DropdownMenuSeparator />
       {/* 图标占 20px 的位与上面的应用图标对齐文字，图形本身保持菜单的 16px。 */}
-      <DropdownMenuItem onSelect={reveal}><span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"><IconFolderOpen className="size-4" aria-hidden="true" /></span>{t('workspaceOpen.revealInFolder')}</DropdownMenuItem>
+      <DropdownMenuItem onSelect={reveal}><span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"><IconFolderOpen className="size-4" aria-hidden="true" /></span>{t(revealInFileManagerKey())}</DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
 }
