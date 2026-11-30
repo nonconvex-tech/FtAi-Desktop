@@ -190,6 +190,9 @@ export function createCapabilities(
       connected = true;
       composer.ensureConnected();
       stops.push(
+        services.packs.onChanged(() => {
+          market.invalidate();
+        }),
         services.skills.onChanged(() => {
           void syncComposer();
         }),
@@ -237,9 +240,9 @@ export function createCapabilities(
         if (marketState.loading || marketState.catalog === undefined)
           return true;
         return Boolean(
-          marketState.catalog?.plugins.some(
-            (plugin) =>
-              plugin.id === location.id || plugin.name === location.id,
+          marketState.catalog?.packs.some(
+            (entry) =>
+              entry.name === location.id || entry.installedId === location.id,
           ),
         );
       }
@@ -273,6 +276,10 @@ export function createCapabilities(
     ) =>
       perform("install:pack", (signal) =>
         services.packs.install(source, options, { signal }),
+      ),
+    installMarketPack: (name: string) =>
+      perform("install:pack", (signal) =>
+        services.packs.installFromMarket(name, { signal }),
       ),
     setSkillEnabled: (id: string, enabled: boolean) =>
       perform(`skill:${id}`, async () => {

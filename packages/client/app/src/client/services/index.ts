@@ -68,7 +68,6 @@ export { notificationService, DefaultNotificationService } from "./notification.
 export {
   fetchMarketplaceCatalog,
   compareVersions,
-  normalizeMarketplaceCatalog,
 } from "./plugin-marketplace.service";
 
 export type { ChatService, ChatStreamEvent } from "./chat.service";
@@ -83,7 +82,24 @@ export { ProjectNameConflictError } from "./project.service";
 export type { HostSession, ModelChoice, SessionCatalog, SessionService } from "./session.service";
 export type { ImportedLocalState, ImportedLocalStates, ImportFailure, ImportReport, ImportReportItem, ImportState, ImportStatus, ImportStepProgress } from "./import.service";
 export type { SkillEntry, SkillErrorCode, SkillInstallSource, SkillIssue, SkillIssueCode, SkillList } from "./skill.service";
-export type { PackApp, PackEntry, PackError, PackErrorCode, PackHook, PackInstallOrigin, PackInstallResult, PackInstallSource } from "./plugin.service";
+export type {
+  InstalledPackScope,
+  PackApp,
+  PackEntry,
+  PackError,
+  PackErrorCode,
+  PackHook,
+  PackInstallOrigin,
+  PackInstallResult,
+  PackInstallSource,
+  PackMarket,
+  PackMarketCapabilities,
+  PackMarketCategory,
+  PackMarketEntry,
+  PackMarketSource,
+  PackMarketStatus,
+  PackMarketVersion,
+} from "./plugin.service";
 export type { AutoMemoryErrorCode } from "./auto-memory.service";
 export type { ProbeView, ProxyConfigInput, ProxyConfigView, ProxyMode, ResolvedProxyView } from "./network-proxy.service";
 export type { ReportService } from "./report.service";

@@ -5,7 +5,7 @@
  */
 export type PluginStatus = "ready" | "error";
 
-export type PluginSourceType = "local" | "git" | "url" | "marketplace" | "builtin" | "unknown";
+export type PluginSourceType = "local" | "git" | "url" | "market" | "marketplace" | "builtin" | "unknown";
 
 export interface PluginCapabilitySummary {
   count: number;

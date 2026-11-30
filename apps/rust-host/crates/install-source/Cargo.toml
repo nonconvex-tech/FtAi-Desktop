@@ -8,11 +8,14 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# npm 包（.tgz）的解包，给数据源用；版本与特性同插件安装器
+# 完整性哈希（`sha512-<base64>` 与 zip `sha256`）
+base64 = "0.22"
+# npm 包（.tgz）的解包，给数据源与能力包用；版本与特性同插件安装器
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 ftai-remote = { path = "../remote" }
 reqwest = { version = "0.12", default-features = false }
 serde_json.workspace = true
+sha2 = "0.10"
 tar = { version = "0.4", default-features = false }
 tokio.workspace = true
 url = "2"

@@ -118,7 +118,7 @@ pub fn resolve_subpath(root: &Path, subpath: &str) -> Result<Option<PathBuf>, Re
 }
 
 /// 安装来源的记录（同旧版 `plugin_processor.rs` 拼出的 `source`）。
-fn git_label(url: &str, reference: Option<&str>, subpath: Option<&str>) -> String {
+pub(crate) fn git_label(url: &str, reference: Option<&str>, subpath: Option<&str>) -> String {
     let reference = reference
         .map(|reference| format!("#{reference}"))
         .unwrap_or_default();

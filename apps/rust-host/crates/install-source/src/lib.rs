@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use ftai_remote::RemoteError;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use url::Url;
 
 pub use archive::{
@@ -24,6 +25,8 @@ pub use archive::{
 
 /// 来源不合规或取不到（地址协议、内嵌凭据、下载、git、解包失败）；`reason` 是技术说明，只记日志。
 pub const SOURCE_INVALID: &str = "ftai-install/source-invalid";
+/// 归档校验和（sha256）与市场声明不一致。
+pub const INTEGRITY_MISMATCH: &str = "ftai-install/integrity-mismatch";
 
 const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(120);
@@ -218,12 +221,47 @@ pub async fn download(
         .unwrap_or_else(|_| Err(source_invalid("download timed out after 120 seconds")))
 }
 
+/// 是否为合法的 64 位十六进制 SHA-256 摘要。
+pub fn is_sha256_hex(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.len() == 64 && trimmed.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// 核对字节内容的 SHA-256 与给定的 64 位十六进制摘要是否一致（不区分大小写）。
+pub fn verify_sha256_hex(bytes: &[u8], expected_hex: &str) -> bool {
+    if !is_sha256_hex(expected_hex) {
+        return false;
+    }
+    let digest = Sha256::digest(bytes);
+    let mut actual = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut actual, "{byte:02x}");
+    }
+    actual.eq_ignore_ascii_case(expected_hex.trim())
+}
+
 /// 下载 zip 解到 `destination`，返回跳转后的最终地址（记作安装来源）。
 pub async fn fetch_archive(
     client: &reqwest::Client,
     source: &str,
     destination: &Path,
 ) -> Result<String, RemoteError> {
+    fetch_archive_with_sha256(client, source, destination, None).await
+}
+
+/// 下载 zip，若给定 `expected_sha256` 则在解包前强制校验（不匹配返回 [`INTEGRITY_MISMATCH`]），再解到 `destination`。
+pub async fn fetch_archive_with_sha256(
+    client: &reqwest::Client,
+    source: &str,
+    destination: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<String, RemoteError> {
+    if let Some(expected) = expected_sha256
+        && !is_sha256_hex(expected)
+    {
+        return Err(source_invalid("invalid archive sha256 digest"));
+    }
     let url = parse_source_url(source, "archive")?;
     if url.scheme() != "https" {
         return Err(source_invalid("archive URL must use HTTPS"));
@@ -235,6 +273,15 @@ pub async fn fetch_archive(
     }
     let allowed = |target: &Url| target.scheme() == "https" && !has_credentials(target);
     let (bytes, final_url) = download(client, url, allowed, MAX_ARCHIVE_BYTES).await?;
+    if let Some(expected) = expected_sha256
+        && !verify_sha256_hex(&bytes, expected)
+    {
+        return Err(RemoteError::new(
+            INTEGRITY_MISMATCH,
+            "downloaded archive does not match expected sha256",
+        )
+        .with_details(json!({})));
+    }
     let destination = destination.to_owned();
     tokio::task::spawn_blocking(move || {
         extract_zip(&bytes, &destination, ArchiveLinks::Materialize)

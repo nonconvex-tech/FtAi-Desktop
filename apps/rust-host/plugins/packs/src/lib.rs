@@ -11,15 +11,20 @@
 //!   它的服务器（Windows 上运行中的进程锁着文件）。卸载连同数据目录与它的开关、审批一起删。
 //! - **@ 提到能力包**时在这一步补一段说明（mention.rs）；**模型管理能力的四个工具**（tools.rs），写工具在 `tools/pre-execute`
 //!   按权限模式要批准。
-//! - **官方市场**：市场配置经账号插件以登录身份向服务端取（未登录时取到公共市场），再拉取它给的索引；界面只做规范化。
+//! - **官方市场**（market.rs、preinstall.rs）：目录经账号插件按账号、版本与平台向服务端取，在内存中按主体缓存 5 分钟；
+//!   市场安装与预装统一写入固定命名空间 `market`（`<name>@market`），支持 `npm`、`git` 与 `url`（HTTPS Zip + 可选 `sha256`）
+//!   三种来源；后台预装与自动更新受双重硬约束（仅 `npm` 来源且不含 `stdio` MCP），并静默保留用户启停与卸载意图。
 //! - 能力包装卸、升级或开关变了发 `ftai-packs/changed`（宿主内部的扩展点），用到 [`FtaiPacks::is_enabled`] 的插件据此重新判断。
 //!
 //! 与 0.12 的差别：写工具的询问只带英文说明（扩展点表的 `ask` 没有按语言显示的说明）。
 
 pub mod contents;
 pub mod manifest;
+pub mod market;
 pub mod mention;
+pub mod preinstall;
 pub mod source;
+pub mod state;
 pub mod store;
 pub mod tools;
 pub mod types;
@@ -27,25 +32,28 @@ pub mod types;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use ftai_agent::engine::Engine;
 use ftai_agent::registry::TOOLS;
 use ftai_agent::remote::ENGINE;
+use ftai_ext::npm::{DEFAULT_NPM_REGISTRY, NPM_REGISTRY};
 use ftai_ext::{
     FtaiPacksChanged, PreStep, PreStepDecision, PreStepPoint, PreToolDecision, ToolExecution,
     ToolsPreExecute,
 };
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_install_source::market::{
-    MarketChoice, fetch_market_index, market_unavailable, official_market_choice,
+    DEFAULT_NPM_TIMEOUT, MAX_NPM_TARBALL_BYTES, NpmTarballError, fetch_npm_tarball,
 };
-use ftai_plugin_ftai_account::FTAI_ACCOUNT;
-use ftai_plugin_ftai_account::ftai_api::FtaiRequestInit;
+use ftai_install_source::{
+    INTEGRITY_MISMATCH, extract_npm_tarball, fetch_archive_with_sha256, fetch_git, source_invalid,
+};
+use ftai_plugin_ftai_account::{FTAI_ACCOUNT, SubjectChanged};
 use ftai_plugin_mcp::pack::PackServers;
 use ftai_plugin_mcp::{FTAI_MCP, FtaiMcp};
 use ftai_plugin_network::{FTAI_NETWORK, FtaiNetwork};
 use ftai_plugin_skills::discovery::PackSkills;
-use ftai_plugin_skills::state::{StateWriteError, read_disabled, write_enabled};
 use ftai_plugin_skills::{FTAI_SKILLS, FtaiSkills};
 use ftai_remote::{REMOTE, RemoteError};
 use futures::StreamExt;
@@ -57,22 +65,25 @@ use crate::contents::{pack_apps, pack_hooks, pack_servers, pack_skill_paths};
 use crate::manifest::{
     ManifestError, find_manifest, install_version, is_valid_segment, parse_manifest,
 };
+use crate::market::{MarketCache, PackMarket, PackMarketSource};
 use crate::mention::{mentioned_packs, render_mention_hint};
-use crate::source::prepare_pack;
+use crate::source::{find_pack_root, git_label, prepare_pack, resolve_subpath};
+use crate::state::{StateWriteError, mark_preinstalled, read_state, write_enabled};
 use crate::store::{
-    BUILTIN_NAMESPACE, InstalledPack, install_pack, list_builtin, list_installed, pack_base,
-    parse_pack_id, uninstall_pack, write_origin,
+    BUILTIN_NAMESPACE, InstalledPack, MARKET_NAMESPACE, install_pack, list_builtin, list_installed,
+    pack_base, parse_pack_id, uninstall_pack, write_origin,
 };
 use crate::tools::{CAPABILITY_WRITE_TOOLS, capability_tools, install_approval_decision};
 use crate::types::{
     ConflictAction, PackConflict, PackConflictCandidate, PackEntry, PackEvent, PackInstallOptions,
-    PackInstallResult, PackInstallSource, PackOfficialMarket,
+    PackInstallOrigin, PackInstallResult, PackInstallSource,
 };
 
 pub const FTAI_PACKS: ServiceKey<FtaiPacks> = ServiceKey::new("ftaiPacks");
 
-/// 能力包市场的配置：服务端按身份在公共市场与内部市场两份配置中选一份下发，值是索引本身或索引的地址。
-const MARKET_CONFIG_PATH: &str = "/api/v1/desktop/plugins/marketplace";
+/// 后台预装与自动更新的检查周期，以及拉取市场目录失败时的重试间隔（与数据源市场一致）。
+const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+const RETRY_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +125,76 @@ fn state_unreadable(reason: &str) -> RemoteError {
 
 fn builtin_reserved(message: &str) -> RemoteError {
     RemoteError::new("ftai-packs/builtin-reserved", message).with_details(json!({}))
+}
+
+fn market_reserved(message: &str) -> RemoteError {
+    RemoteError::new("ftai-packs/market-reserved", message).with_details(json!({}))
+}
+
+fn manual_conflict(id: &str, name: &str) -> RemoteError {
+    RemoteError::new(
+        "ftai-packs/manual-conflict",
+        format!("a manually installed pack \"{id}\" already exists for \"{name}\""),
+    )
+    .with_details(json!({ "id": id, "name": name }))
+}
+
+fn integrity_mismatch(name: &str) -> RemoteError {
+    RemoteError::new(
+        "ftai-packs/integrity-mismatch",
+        format!("the downloaded package for \"{name}\" failed integrity verification"),
+    )
+    .with_details(json!({ "name": name }))
+}
+
+fn preinstall_blocked(name: &str, reason: &str) -> RemoteError {
+    RemoteError::new(
+        "ftai-packs/preinstall-blocked",
+        format!("preinstall of \"{name}\" blocked: {reason}"),
+    )
+    .with_details(json!({ "name": name, "reason": reason }))
+}
+
+/// 核对市场安装冲突：返回 `Ok(true)` 表示原地升级 `<name>@market`，`Ok(false)` 表示全新市场安装；
+/// 若存在同名 `@builtin` 或同名非市场包（`@manual-*`）则拒绝，防止覆盖内置包或产生重复能力。
+fn check_market_conflicts(installed: &[InstalledPack], name: &str) -> Result<bool, RemoteError> {
+    if installed
+        .iter()
+        .any(|pack| pack.name == name && pack.namespace == BUILTIN_NAMESPACE)
+    {
+        return Err(builtin_reserved(
+            "the builtin namespace is reserved for packs bundled with the app",
+        ));
+    }
+    if installed
+        .iter()
+        .any(|pack| pack.name == name && pack.namespace == MARKET_NAMESPACE)
+    {
+        return Ok(true);
+    }
+    if let Some(manual) = installed.iter().find(|pack| pack.name == name) {
+        return Err(manual_conflict(&manual.id, name));
+    }
+    Ok(false)
+}
+
+/// 检查 MCP 服务器配置表是否包含任意 `stdio`（或非远程 HTTP）服务器，用作预装与自动更新落盘前的最终安全防线。
+fn find_stdio_mcp_server(servers: &serde_json::Map<String, Value>) -> Option<String> {
+    for (server_name, config) in servers {
+        let Some(object) = config.as_object() else {
+            return Some(server_name.clone());
+        };
+        let has_command = object.contains_key("command");
+        let has_http_url = object
+            .get("url")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .is_some_and(|url| !url.is_empty());
+        if has_command || !has_http_url {
+            return Some(server_name.clone());
+        }
+    }
+    None
 }
 
 fn candidate(pack: &InstalledPack) -> PackConflictCandidate {
@@ -161,6 +242,10 @@ pub struct FtaiPacks {
     inner: Mutex<Inner>,
     /// 开关、安装、卸载与重新登记串行：两次写 `packs.json` 不互相覆盖，装卸时的撤下与重新登记不交错。
     queue: tokio::sync::Mutex<()>,
+    /// 市场目录缓存（按登录主体隔离，5 分钟 TTL）。
+    market: MarketCache,
+    /// 后台预装与自动更新同一时刻最多执行一次。
+    maintaining: tokio::sync::Mutex<()>,
     events: broadcast::Sender<()>,
 }
 
@@ -184,7 +269,7 @@ impl FtaiPacks {
 
     /// 读开关：读不了时沿用上次的，原因记在 `state_error`。
     fn read_state(&self) {
-        let state = read_disabled(&self.state_path);
+        let state = read_state(&self.state_path);
         let mut inner = self.inner.lock().unwrap();
         match state.error {
             None => {
@@ -355,15 +440,17 @@ impl FtaiPacks {
         let _queue = self.queue.lock().await;
         let installed = self.scan().await.map_err(RemoteError::internal)?;
         let update = options.conflict_action == Some(ConflictAction::UpdateExisting);
-        if options
-            .target
-            .as_deref()
-            .and_then(parse_pack_id)
-            .is_some_and(|(_, namespace)| namespace == BUILTIN_NAMESPACE)
-        {
-            return Err(builtin_reserved(
-                "the builtin namespace is reserved for packs bundled with the app",
-            ));
+        if let Some((_, namespace)) = options.target.as_deref().and_then(parse_pack_id) {
+            if namespace == BUILTIN_NAMESPACE {
+                return Err(builtin_reserved(
+                    "the builtin namespace is reserved for packs bundled with the app",
+                ));
+            }
+            if namespace == MARKET_NAMESPACE {
+                return Err(market_reserved(
+                    "the market namespace is managed by the official marketplace",
+                ));
+            }
         }
         let target = update
             .then(|| {
@@ -533,46 +620,306 @@ impl FtaiPacks {
         Ok(())
     }
 
-    /// 官方能力包市场的索引，原样返回（规范化由界面做）。配置是内联的索引时就是它，是地址时拉取那份索引（只收不含凭据的
-    /// https）。账号插件不在时取不到配置，按不可用处理；服务端没有配置市场（404）时为 None。
-    pub async fn official_market(&self) -> Result<Option<PackOfficialMarket>, RemoteError> {
-        let config = async {
-            let account = self
-                .home
-                .get(FTAI_ACCOUNT)
-                .ok_or_else(|| "the account service is not running".to_owned())?;
-            let response = account
-                .request(MARKET_CONFIG_PATH, FtaiRequestInit::default(), false)
-                .await
-                .map_err(|error| error.message)?;
-            if response.status() == reqwest::StatusCode::NOT_FOUND {
-                return Ok(None);
-            }
-            if !response.status().is_success() {
-                return Err(format!("HTTP {}", response.status().as_u16()));
-            }
-            response
-                .json::<Value>()
-                .await
-                .map(Some)
-                .map_err(|error| error.to_string())
+    /// 能力包市场目录加上本机状态。取不到时返回 `ftai-packs/market-unavailable`。
+    pub async fn market(&self, refresh: bool) -> Result<PackMarket, RemoteError> {
+        let account = self
+            .home
+            .get(FTAI_ACCOUNT)
+            .ok_or_else(|| market::unavailable("the account service is not running".into()))?;
+        account.restored().await;
+        let catalog = self.market.catalog(&account, refresh).await?;
+        let installed = self.scan().await.map_err(RemoteError::internal)?;
+        Ok(market::with_local_state(
+            catalog,
+            &installed,
+            account.app_version(),
+        ))
+    }
+
+    /// 从官方能力包市场安装或原地升级 `<name>@market`。
+    pub async fn install_from_market(&self, name: &str) -> Result<PackEntry, RemoteError> {
+        self.install_from_market_inner(name, false).await
+    }
+
+    /// 市场安装与后台预装/自动更新共用实现：
+    /// - 下载、校验、解包与清单检查均在临时目录中、不持有 `self.queue` 锁执行，避免慢网络阻塞 `list`/`setEnabled`；
+    /// - `preinstall_guard = true` 时启用双重硬约束：仅允许 `npm` 来源且在落盘前扫描真实 MCP 清单拦截任意 `stdio` 服务器。
+    async fn install_from_market_inner(
+        &self,
+        name: &str,
+        preinstall_guard: bool,
+    ) -> Result<PackEntry, RemoteError> {
+        if !is_valid_segment(name) {
+            return Err(market::not_in_market(name));
         }
-        .await
-        .map_err(|message| market_unavailable(&message))?;
-        let Some(config) = config else {
-            return Ok(None);
+        let catalog = self.market(false).await?;
+        let target = market::target_version(&catalog, name)
+            .cloned()
+            .ok_or_else(|| market::not_in_market(name))?;
+
+        if preinstall_guard
+            && (!matches!(target.source, PackMarketSource::Npm { .. })
+                || target.capabilities.has_stdio_mcp)
+        {
+            return Err(preinstall_blocked(
+                name,
+                "preinstall only allows npm packs without stdio MCP servers",
+            ));
+        }
+
+        // 下载前先做一次冲突快检，避免无意义的网络传输；落盘持锁时会再复查一次防并发竞态
+        let preflight_installed = self.scan().await.map_err(RemoteError::internal)?;
+        check_market_conflicts(&preflight_installed, name)?;
+
+        let work = WorkDir(std::env::temp_dir().join(format!(
+            "ftai-pack-market-{}",
+            uuid::Uuid::new_v4().simple()
+        )));
+        std::fs::create_dir_all(&work.0).map_err(|error| write_failed(&error.to_string()))?;
+
+        // 1. 分来源下载、校验完整性并解包（不持有 `self.queue`）
+        let (root, origin) = match &target.source {
+            PackMarketSource::Npm { package, integrity } => {
+                let registry = self.home.get(NPM_REGISTRY).map_or_else(
+                    || DEFAULT_NPM_REGISTRY.to_owned(),
+                    |registry| registry.url(),
+                );
+                let archive = fetch_npm_tarball(
+                    &self.network.client(),
+                    &registry,
+                    package,
+                    &target.version,
+                    integrity,
+                    DEFAULT_NPM_TIMEOUT,
+                    MAX_NPM_TARBALL_BYTES,
+                )
+                .await
+                .map_err(|error| match error {
+                    NpmTarballError::IntegrityMismatch => integrity_mismatch(name),
+                    other => source_invalid(&other.to_string()),
+                })?;
+                let extracted = work.0.join("extracted");
+                let extract_dir = extracted.clone();
+                tokio::task::spawn_blocking(move || extract_npm_tarball(&archive, &extract_dir))
+                    .await
+                    .map_err(RemoteError::internal)?
+                    .map_err(|error| source_invalid(&error.0))?;
+                let root = if find_manifest(&extracted).is_some() {
+                    extracted
+                } else {
+                    find_pack_root(&extracted)?
+                };
+                (
+                    root,
+                    PackInstallOrigin {
+                        source_type: "market".into(),
+                        source: Some(format!("npm:{package}@{}", target.version)),
+                    },
+                )
+            }
+            PackMarketSource::Url { url, sha256 } => {
+                let extracted = work.0.join("extracted");
+                let final_url = fetch_archive_with_sha256(
+                    &self.network.no_redirect_client(),
+                    url,
+                    &extracted,
+                    sha256.as_deref(),
+                )
+                .await
+                .map_err(|error| {
+                    if error.code == INTEGRITY_MISMATCH {
+                        integrity_mismatch(name)
+                    } else {
+                        error
+                    }
+                })?;
+                (
+                    find_pack_root(&extracted)?,
+                    PackInstallOrigin {
+                        source_type: "market".into(),
+                        source: Some(format!("url:{final_url}")),
+                    },
+                )
+            }
+            PackMarketSource::Git {
+                url,
+                reference,
+                subpath,
+            } => {
+                let checkout = work.0.join("checkout");
+                fetch_git(url, reference.as_deref(), &checkout).await?;
+                let subroot = match subpath {
+                    Some(subpath) => resolve_subpath(&checkout, subpath)?,
+                    None => None,
+                };
+                let root = find_pack_root(subroot.as_deref().unwrap_or(&checkout))?;
+                (
+                    root,
+                    PackInstallOrigin {
+                        source_type: "market".into(),
+                        source: Some(format!(
+                            "git:{}",
+                            git_label(url, reference.as_deref(), subpath.as_deref())
+                        )),
+                    },
+                )
+            }
         };
-        match official_market_choice(&config, "plugins", &["url", "indexUrl", "catalogUrl"]) {
-            None => Ok(None),
-            Some(MarketChoice::Inline(index)) => Ok(Some(PackOfficialMarket { index, url: None })),
-            Some(MarketChoice::Url(url)) => {
-                let index = fetch_market_index(&self.network.client(), &url, false, None).await?;
-                Ok(Some(PackOfficialMarket {
-                    index,
-                    url: Some(url),
-                }))
+
+        // 2. 清单一致性校验：要求显式声明合法 name 与 version，且与市场条目完全一致
+        let manifest_path = find_manifest(&root)
+            .ok_or_else(|| manifest_invalid("no pack manifest in the source"))?;
+        let text = std::fs::read_to_string(&manifest_path)
+            .map_err(|error| manifest_invalid(&error.to_string()))?;
+        let raw_manifest: Value = serde_json::from_str(&text).map_err(|error| {
+            manifest_invalid(&format!("plugin.json is not valid JSON: {error}"))
+        })?;
+        let explicit_name = raw_manifest
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if explicit_name != Some(name) {
+            return Err(manifest_invalid(&format!(
+                "manifest name {:?} does not match market pack \"{name}\"",
+                explicit_name.unwrap_or_default()
+            )));
+        }
+        let manifest = parse_manifest(&root, &text)
+            .map_err(|ManifestError(reason)| manifest_invalid(&reason))?;
+        let manifest_version =
+            install_version(&text).map_err(|ManifestError(reason)| manifest_invalid(&reason))?;
+        if manifest.version.as_deref() != Some(target.version.as_str())
+            || manifest_version != target.version
+        {
+            return Err(manifest_invalid(&format!(
+                "manifest version \"{manifest_version}\" does not match market version \"{}\"",
+                target.version
+            )));
+        }
+
+        // 3. 预装与自动更新落盘前最终防线：按包内实际 MCP 配置拦截任意 stdio / 非 HTTP 服务器
+        if preinstall_guard {
+            let servers = pack_servers(&root, &manifest);
+            if let Some(stdio_server) = find_stdio_mcp_server(&servers) {
+                tracing::warn!(
+                    "ftai-packs: blocked preinstall/auto-update of `{name}`: MCP server `{stdio_server}` is not a remote HTTP server"
+                );
+                return Err(preinstall_blocked(
+                    name,
+                    &format!("MCP server \"{stdio_server}\" uses stdio transport"),
+                ));
             }
         }
+
+        // 4. 原子落盘与切换：仅在此阶段持有 `self.queue`
+        let _queue = self.queue.lock().await;
+        let installed = self.scan().await.map_err(RemoteError::internal)?;
+        let upgrading = check_market_conflicts(&installed, name)?;
+        let id = format!("{name}@{MARKET_NAMESPACE}");
+        let mut touched = false;
+        let result = async {
+            if upgrading {
+                touched = true;
+                self.refresh(Some(&id))
+                    .await
+                    .map_err(RemoteError::internal)?;
+            }
+            let base = pack_base(&self.ftai_home, name, MARKET_NAMESPACE);
+            let copy_root = root.clone();
+            let installed_version = target.version.clone();
+            touched = true;
+            let path = tokio::task::spawn_blocking(move || {
+                install_pack(&copy_root, &base, &installed_version)
+            })
+            .await
+            .map_err(RemoteError::internal)?
+            .map_err(|error| write_failed(&error.to_string()))?;
+            if let Err(error) = write_origin(&path, &origin) {
+                tracing::warn!("ftai-packs: cannot record the install source of {id}: {error}");
+            }
+            tracing::info!(
+                "ftai-packs: installed {id} {} from market ({})",
+                target.version,
+                origin.source.as_deref().unwrap_or("market")
+            );
+            let entries = self.refresh(None).await.map_err(RemoteError::internal)?;
+            entries
+                .into_iter()
+                .find(|entry| entry.id == id)
+                .ok_or_else(|| not_found(&id))
+        }
+        .await;
+        // 无论成功还是升级中途失败，都确保重新登记并推送变更通知（更新不改动 packs.json 的 disabled）
+        if touched {
+            if result.is_err()
+                && let Err(error) = self.refresh(None).await
+            {
+                tracing::warn!("ftai-packs: refreshing after market install failed: {error:#}");
+            }
+            self.emit().await;
+        }
+        result
+    }
+
+    /// 后台预装与自动更新检查（preinstall.rs）：同一时刻最多运行一次；
+    /// `packs.json` 损坏不可读时直接跳过且绝不覆写；单个包安装或更新失败只记日志，留待下次检查重试。
+    pub async fn maintain(&self) -> Result<(), RemoteError> {
+        let Ok(_running) = self.maintaining.try_lock() else {
+            return Ok(());
+        };
+        let state_path = self.state_path.clone();
+        let state = tokio::task::spawn_blocking(move || read_state(&state_path))
+            .await
+            .map_err(RemoteError::internal)?;
+        if let Some(reason) = state.error {
+            tracing::warn!(
+                "ftai-packs: skipping preinstall check because state is unreadable: {reason}"
+            );
+            return Ok(());
+        }
+        let market = self.market(false).await?;
+        let installed = self.scan().await.map_err(RemoteError::internal)?;
+        let plan = preinstall::plan(&market, &installed, &state.preinstalled);
+        for name in &plan.skipped {
+            tracing::warn!(
+                "ftai-packs: skipping preinstall/auto-update of `{name}`: target version is not a stdio-free npm package"
+            );
+        }
+        let mut mark = plan.mark;
+        for name in plan.install {
+            match self.install_from_market_inner(&name, true).await {
+                Ok(_) => mark.push(name),
+                Err(error) => tracing::info!(
+                    "ftai-packs: preinstalling {name} failed, retrying at the next check: {}: {}",
+                    error.code,
+                    error.message
+                ),
+            }
+        }
+        for name in plan.update {
+            if let Err(error) = self.install_from_market_inner(&name, true).await {
+                tracing::info!(
+                    "ftai-packs: updating {name} failed, retrying at the next check: {}: {}",
+                    error.code,
+                    error.message
+                );
+            }
+        }
+        if !mark.is_empty() {
+            let _queue = self.queue.lock().await;
+            let state_path = self.state_path.clone();
+            match tokio::task::spawn_blocking(move || mark_preinstalled(&state_path, &mark)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!("ftai-packs: recording preinstalled packs failed: {error:?}");
+                }
+                Err(error) => {
+                    tracing::warn!("ftai-packs: recording preinstalled packs task failed: {error}");
+                }
+            }
+        }
+        Ok(())
     }
 
     // ── Agent 那边 ─────────────────────────────────────────────────────────────
@@ -693,6 +1040,17 @@ struct IdParams {
     id: String,
 }
 
+#[derive(Deserialize, Default)]
+struct MarketParams {
+    #[serde(default)]
+    refresh: bool,
+}
+
+#[derive(Deserialize)]
+struct NameParams {
+    name: String,
+}
+
 pub fn plugin() -> PluginSpec {
     PluginSpec::new("packs", |ctx: Context, config: Config| async move {
         let registry = ctx
@@ -713,6 +1071,8 @@ pub fn plugin() -> PluginSpec {
             engine: ctx.get(ENGINE).ok_or_else(|| get("agents"))?,
             inner: Mutex::default(),
             queue: tokio::sync::Mutex::new(()),
+            market: MarketCache::default(),
+            maintaining: tokio::sync::Mutex::default(),
             events: broadcast::channel(64).0,
         });
 
@@ -800,22 +1160,75 @@ pub fn plugin() -> PluginSpec {
             async move { packs.uninstall(&params.id).await }
         })?;
         let shared = packs.clone();
-        remote.call(&ctx, "ftaiPacks.officialMarket", move |(): ()| {
-            let packs = shared.clone();
-            async move { packs.official_market().await }
-        })?;
+        let spawner = ctx.clone();
+        remote.call(
+            &ctx,
+            "ftaiPacks.market",
+            move |params: Option<MarketParams>| {
+                let packs = shared.clone();
+                let spawner = spawner.clone();
+                async move {
+                    let refresh = params.is_some_and(|params| params.refresh);
+                    let market = packs.market(refresh).await?;
+                    // 手动刷新市场时顺带触发一次后台预装与自动更新检查（复用刚拉回的目录）
+                    if refresh {
+                        let checking = packs.clone();
+                        spawner.spawn(async move {
+                            let _ = checking.maintain().await;
+                        });
+                    }
+                    Ok::<_, RemoteError>(market)
+                }
+            },
+        )?;
+        let shared = packs.clone();
+        remote.call(
+            &ctx,
+            "ftaiPacks.installFromMarket",
+            move |params: NameParams| {
+                let packs = shared.clone();
+                async move { packs.install_from_market(&params.name).await }
+            },
+        )?;
         let shared = packs.clone();
         remote.stream(&ctx, "ftaiPacks.watch", move |(): ()| {
             watch_events(shared.events.subscribe())
         })?;
 
         ctx.provide(FTAI_PACKS, packs.clone())?;
-        // 第一次读完之前 is_enabled 一律为否；读完发 ftai-packs/changed。不等：mcp 对齐可能要起服务器
-        let loading = packs.clone();
+
+        // 账号主体切换（登录、登出或切换公司）时立即唤醒后台预装与自动更新检查
+        let subject_changed = Arc::new(tokio::sync::Notify::new());
+        let wake_maintain = subject_changed.clone();
+        ctx.on::<SubjectChanged, _, _>(move |()| {
+            wake_maintain.notify_one();
+            async {}
+        });
+
+        // 先完成首次本地能力包加载并登记，再启动后台预装与自动更新循环（挂在插件作用域上，停用即停）
+        let loading = Arc::downgrade(&packs);
         ctx.spawn(async move {
-            let _queue = loading.queue.lock().await;
-            if let Err(error) = loading.refresh(None).await {
-                tracing::error!("ftai-packs: loading packs failed: {error:#}");
+            if let Some(packs) = loading.upgrade() {
+                let _queue = packs.queue.lock().await;
+                if let Err(error) = packs.refresh(None).await {
+                    tracing::error!("ftai-packs: loading packs failed: {error:#}");
+                }
+            } else {
+                return;
+            }
+            loop {
+                let Some(packs) = loading.upgrade() else {
+                    return;
+                };
+                let next = match packs.maintain().await {
+                    Ok(()) => CHECK_INTERVAL,
+                    Err(_) => RETRY_INTERVAL,
+                };
+                drop(packs);
+                tokio::select! {
+                    () = tokio::time::sleep(next) => {}
+                    () = subject_changed.notified() => {}
+                }
             }
         });
         Ok(())

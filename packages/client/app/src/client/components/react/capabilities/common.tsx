@@ -3,12 +3,13 @@ import { IconAlertCircle, IconSearch, IconX } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
-import { compareVersions } from "@/services/plugin-marketplace.service";
-import type { PackEntry } from "@/services/plugin.service";
+import { pluginDisplayName } from "@/lib/plugin-presentation";
 import type {
-  MarketplacePlugin,
-  MarketplacePluginStatus,
-} from "@/types/plugin";
+  PackEntry,
+  PackMarketEntry,
+  PackMarketStatus,
+  PackMarketVersion,
+} from "@/services/plugin.service";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -45,36 +46,41 @@ export function useCapabilityAction() {
 }
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 
-/** 市场条目与已安装能力包的匹配状态（列表与详情共用）。 */
+/** 市场条目与本机已安装能力包的聚合视图（状态完全以宿主算出的为准）。 */
 export type MarketItem = {
-  plugin: MarketplacePlugin;
-  status: MarketplacePluginStatus;
+  entry: PackMarketEntry;
+  status: PackMarketStatus | "installing";
   installed?: PackEntry;
 };
 
-/** 按 id 或 name 认已装的能力包，市场版本更高时可更新。 */
+/** 市场条目用于能力预览与版本展示的参考版本：优先取兼容目标版本，无兼容版本时取最新版本。 */
+export function marketDisplayVersion(
+  entry: PackMarketEntry,
+): PackMarketVersion | undefined {
+  return (
+    (entry.targetVersion
+      ? entry.versions.find((v) => v.version === entry.targetVersion)
+      : undefined) ?? entry.versions[0]
+  );
+}
+
+/** 结合进行中的安装态与已安装列表，组装市场条目的展示视图。 */
 export function resolveMarketItem(
-  plugin: MarketplacePlugin,
+  entry: PackMarketEntry,
   packs: readonly PackEntry[],
   installing: ReadonlySet<string>,
 ): MarketItem {
-  if (installing.has(plugin.id) || installing.has(plugin.name))
-    return { plugin, status: "installing" };
-  const installed =
-    packs.find((pack) => pack.id === plugin.id || pack.name === plugin.id) ??
-    packs.find((pack) => pack.id === plugin.name || pack.name === plugin.name);
-  if (!installed) return { plugin, status: "not_installed" };
-  if (
-    plugin.version &&
-    installed.version &&
-    compareVersions(plugin.version, installed.version) > 0
-  )
-    return { plugin, status: "has_update", installed };
-  return { plugin, status: "installed", installed };
+  const installed = entry.installedId
+    ? packs.find((pack) => pack.id === entry.installedId)
+    : undefined;
+  if (installing.has(entry.name)) {
+    return { entry, status: "installing", installed };
+  }
+  return { entry, status: entry.status, installed };
 }
 
-/** 市场能力包安装与更新钩子：列表页与统一详情页共用，避免两处重复维护进行态与提示。 */
-export function useMarketPackInstall(packs: readonly PackEntry[]) {
+/** 市场能力包安装与更新钩子：列表页与统一详情页共用，统一调 `ftaiPacks.installFromMarket`。 */
+export function useMarketPackInstall() {
   const cap = useCapabilities(),
     app = useApplication(),
     { t } = useCoreMessages(),
@@ -89,43 +95,23 @@ export function useMarketPackInstall(packs: readonly PackEntry[]) {
     };
   }, []);
 
-  async function install(plugin: MarketplacePlugin, update: boolean) {
-    const key = plugin.id || plugin.name,
-      name = plugin.displayName || plugin.name,
+  async function install(entry: PackMarketEntry, update: boolean) {
+    const key = entry.name,
+      name = pluginDisplayName(entry, t),
       notice = app.foundation.notices.showNotice;
-    const target = update
-      ? resolveMarketItem(plugin, packs, new Set()).installed?.id
-      : undefined;
     setInstalling((current) => new Set(current).add(key));
     try {
-      // 市场来源由服务端索引下发，直接安装，不再经来源确认；同名冲突只提示。
-      const result = await cap.installPack(
-        plugin.downloadType === "git"
-          ? {
-              type: "git",
-              url: plugin.downloadUrl,
-              ref: plugin.gitRef,
-              subpath: plugin.subpath,
-            }
-          : { type: "url", url: plugin.downloadUrl },
-        target ? { conflictAction: "updateExisting", target } : {},
+      const installed = await cap.installMarketPack(entry.name);
+      if (!installed || !mounted.current) return;
+      notice(
+        "success",
+        t(
+          update
+            ? "settings.pluginSettings.marketplace.updateSuccess"
+            : "settings.pluginSettings.marketplace.installSuccess",
+          { name },
+        ),
       );
-      if (!result || !mounted.current) return;
-      if ("conflict" in result)
-        notice(
-          "error",
-          t("settings.pluginSettings.marketplace.installConflict", { name }),
-        );
-      else
-        notice(
-          "success",
-          t(
-            update
-              ? "settings.pluginSettings.marketplace.updateSuccess"
-              : "settings.pluginSettings.marketplace.installSuccess",
-            { name },
-          ),
-        );
     } catch (error) {
       if (mounted.current) notice("error", capabilityError(error, t));
     } finally {
@@ -156,10 +142,12 @@ export function packErrorText(pack: PackEntry, t: Translate) {
       })
     : t("chat.pluginErrors.manifestMissing");
 }
-/** 安装来源的类型：内置、本地、Git、URL，旧记录里的其他值按未知处理。 */
+/** 安装来源的类型：内置、官方市场、本地、Git、URL，旧记录里的其他值按未知处理。 */
 export function packSourceLabel(pack: PackEntry, t: Translate) {
   if (pack.builtin) return t("settings.pluginSettings.sourceBuiltin");
   const type = pack.installedFrom?.sourceType;
+  if (pack.namespace === "market" || type === "market")
+    return t("settings.pluginSettings.sourceMarket");
   if (type === "local") return t("settings.pluginSettings.sourceLocal");
   if (type === "git") return "Git";
   if (type === "url") return "URL";

@@ -509,6 +509,17 @@ impl FtaiAccount {
             .await
     }
 
+    /// 能力包市场的目录（响应原样），给能力包插件用，不开放给界面。带上应用版本与平台；登录时按当前主体算。
+    pub async fn desktop_pack_market(&self) -> Result<Value, RemoteError> {
+        self.ftai_api
+            .desktop_pack_market(
+                self.token().as_deref(),
+                self.app_version.as_deref(),
+                node_platform(),
+            )
+            .await
+    }
+
     /// 这台客户端的版本（组合给的）；没给时为 None。
     pub fn app_version(&self) -> Option<&str> {
         self.app_version.as_deref()

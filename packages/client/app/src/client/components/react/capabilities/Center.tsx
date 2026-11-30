@@ -31,10 +31,9 @@ import {
 } from "@/lib/skill-presentation";
 import { cn } from "@/lib/utils";
 import { marketplaceErrorCode } from "@/services/plugin-marketplace.service";
-import type { PackEntry } from "@/services/plugin.service";
+import type { PackEntry, PackMarketEntry } from "@/services/plugin.service";
 import type { SkillEntry } from "@/services/skill.service";
 import type { McpServerEntry } from "@/services/mcp.service";
-import type { MarketplacePlugin } from "@/types/plugin";
 import {
   capabilityError,
   type CapabilityTab,
@@ -57,6 +56,7 @@ import {
   SectionTitle,
   StatusBadge,
   TooltipButton,
+  marketDisplayVersion,
   packErrorText,
   packSourceLabel,
   resolveMarketItem,
@@ -115,8 +115,9 @@ export function CapabilityToolbar() {
   } else if (location.id && !location.editor && location.tab !== "plugins") {
     if (location.tab === "packs") {
       const pack = packs.find((item) => item.id === location.id);
-      const marketItem = catalog?.plugins.find(
-        (plugin) => plugin.id === location.id || plugin.name === location.id,
+      const marketItem = catalog?.packs.find(
+        (entry) =>
+          entry.name === location.id || entry.installedId === location.id,
       );
       name = pack
         ? pluginDisplayName(pack, t)
@@ -413,13 +414,16 @@ function PackActions() {
   );
 }
 
-/** 刷新能力包与技能（市场重试时一并重取索引），读取失败给出提示。 */
+/** 刷新能力包与技能（市场刷新时传入 `refresh: true`，同时触发宿主后台预装与自动更新检查），读取失败给出提示。 */
 function useRefreshPacks() {
   const cap = useCapabilities(),
     app = useApplication(),
     { t } = useCoreMessages();
   return async (market = false) => {
-    await Promise.all([cap.refresh(), market ? cap.market.retry() : undefined]);
+    await Promise.all([
+      cap.refresh(),
+      market ? cap.market.retry(true) : undefined,
+    ]);
     const error =
       cap.store.getState().error ??
       app.composer.store.getState().catalogErrors.packs;
@@ -448,7 +452,7 @@ function PluginCenter({
     refresh = useRefreshPacks(),
     [category, setCategory] = useState("all"),
     previousIdentity = useRef(identity);
-  const { installing, install, reset } = useMarketPackInstall(data.packs);
+  const { installing, install, reset } = useMarketPackInstall();
 
   useEffect(() => {
     if (previousIdentity.current === identity) return;
@@ -462,15 +466,19 @@ function PluginCenter({
     packs = data.packs,
     visiblePacks = filterPacks(packs, keyword, t),
     catalog = market.catalog,
-    allMarket = (catalog?.plugins ?? []).map((plugin) =>
-      resolveMarketItem(plugin, packs, installing),
+    allMarket = (catalog?.packs ?? []).map((entry) =>
+      resolveMarketItem(entry, packs, installing),
     );
 
-  // 为已安装能力包建立可更新市场条目索引，支持在卡片上直接一键更新。
+  // 为已安装能力包建立市场条目索引（仅市场托管包支持更新与已撤回标注）。
+  const marketByPackId = new Map<string, MarketItem>();
   const updateByPackId = new Map<string, MarketItem>();
   for (const item of allMarket) {
-    if (item.status === "has_update" && item.installed) {
-      updateByPackId.set(item.installed.id, item);
+    if (item.installed && item.entry.managedByMarket) {
+      marketByPackId.set(item.installed.id, item);
+      if (item.status === "updateAvailable") {
+        updateByPackId.set(item.installed.id, item);
+      }
     }
   }
 
@@ -494,7 +502,7 @@ function PluginCenter({
   }
   const byCategory = new Map<string, MarketItem[]>();
   for (const item of allMarket) {
-    const id = item.plugin.category || "other";
+    const id = item.entry.category || "other";
     byCategory.set(id, [...(byCategory.get(id) ?? []), item]);
   }
   const declared = new Set<string>();
@@ -527,21 +535,26 @@ function PluginCenter({
     : "all";
 
   const filteredMarket = allMarket.filter((item) => {
-    if (activeCategory === "__updates__" && item.status !== "has_update")
+    if (activeCategory === "__updates__" && item.status !== "updateAvailable")
       return false;
     if (
       activeCategory !== "all" &&
       activeCategory !== "__updates__" &&
-      (item.plugin.category || "other") !== activeCategory
+      (item.entry.category || "other") !== activeCategory
     )
       return false;
     if (!keyword) return true;
     return matches(keyword, [
-      pluginDisplayName(item.plugin, t),
-      pluginDisplayDescription(item.plugin, t),
-      ...pluginDisplayTags(item.plugin),
-      item.plugin.name,
-      item.plugin.author,
+      pluginDisplayName(item.entry, t),
+      pluginDisplayDescription(item.entry, t),
+      ...pluginDisplayTags(item.entry),
+      item.entry.name,
+      item.entry.author,
+      ...Object.values(item.entry.locales ?? {}).flatMap((loc) => [
+        loc.displayName,
+        loc.description,
+        ...(loc.tags ?? []),
+      ]),
     ]);
   });
 
@@ -557,7 +570,7 @@ function PluginCenter({
   const openMarketDetail = (item: MarketItem) =>
     cap.navigate({
       tab: "packs",
-      id: item.installed ? item.installed.id : item.plugin.id,
+      id: item.installed ? item.installed.id : item.entry.name,
     });
 
   return (
@@ -623,6 +636,7 @@ function PluginCenter({
                   packMcpCount = data.servers.filter(
                     (s) => s.pack === pack.id,
                   ).length,
+                  marketItem = marketByPackId.get(pack.id),
                   updateItem = updateByPackId.get(pack.id),
                   packBusy = state.busy.has(`pack:${pack.id}`);
                 return (
@@ -665,6 +679,11 @@ function PluginCenter({
                             {t("settings.pluginSettings.sourceBuiltin")}
                           </StatusBadge>
                         )}
+                        {marketItem?.entry.installedWithdrawn && (
+                          <StatusBadge tone="warning">
+                            {t("capabilityCenter.packs.withdrawn")}
+                          </StatusBadge>
+                        )}
                         {duplicate && (
                           <StatusBadge tone="neutral">{duplicate}</StatusBadge>
                         )}
@@ -696,10 +715,10 @@ function PluginCenter({
                             })}
                           </span>
                         )}
-                        {updateItem && (
+                        {updateItem?.entry.targetVersion && (
                           <span className="font-medium text-success">
                             {t("capabilityCenter.packs.updateToVersion", {
-                              version: updateItem.plugin.version,
+                              version: updateItem.entry.targetVersion,
                             })}
                           </span>
                         )}
@@ -735,7 +754,7 @@ function PluginCenter({
                             className="border-success/30 bg-success/10 text-success hover:bg-success/15 hover:text-success"
                             disabled={installBusy}
                             onClick={() =>
-                              void install(updateItem.plugin, true)
+                              void install(updateItem.entry, true)
                             }
                           >
                             {t("settings.pluginSettings.marketplace.update")}
@@ -819,7 +838,7 @@ function PluginCenter({
                 </div>
               ))}
             </div>
-          ) : !catalog?.plugins.length ? (
+          ) : !catalog?.packs.length ? (
             <div className="rounded-surface border border-dashed border-border/60 p-10 text-center text-xs text-muted-foreground">
               <IconBox className="mx-auto size-7 text-muted-foreground" />
               <div className="mt-2 font-medium">
@@ -854,12 +873,12 @@ function PluginCenter({
             <div className="grid grid-cols-1 gap-x-5 gap-y-2 md:grid-cols-2">
               {filteredMarket.map((item) => (
                 <MarketRow
-                  key={item.plugin.id}
+                  key={item.entry.name}
                   item={item}
                   disabled={installBusy}
                   onOpen={() => openMarketDetail(item)}
-                  onInstall={(plugin) => void install(plugin, false)}
-                  onUpdate={(plugin) => void install(plugin, true)}
+                  onInstall={(entry) => void install(entry, false)}
+                  onUpdate={(entry) => void install(entry, true)}
                 />
               ))}
             </div>
@@ -880,26 +899,26 @@ function MarketRow({
   item: MarketItem;
   disabled: boolean;
   onOpen(): void;
-  onInstall(plugin: MarketplacePlugin): void;
-  onUpdate(plugin: MarketplacePlugin): void;
+  onInstall(entry: PackMarketEntry): void;
+  onUpdate(entry: PackMarketEntry): void;
 }) {
   const { t } = useCoreMessages(),
-    { plugin, status } = item,
-    name = pluginDisplayName(plugin, t),
-    description = pluginDisplayDescription(plugin, t),
-    caps = plugin.capabilities ?? {};
+    { entry, status } = item,
+    name = pluginDisplayName(entry, t),
+    description = pluginDisplayDescription(entry, t),
+    caps = marketDisplayVersion(entry)?.capabilities;
   const metaParts = [
-    caps.skills
+    caps?.skills
       ? t("settings.pluginSettings.marketplace.skillsBadge", {
           count: caps.skills,
         })
       : "",
-    caps.mcpServers
+    caps?.mcpServers
       ? t("settings.pluginSettings.marketplace.mcpBadge", {
           count: caps.mcpServers,
         })
       : "",
-    plugin.author || "",
+    entry.author || "",
   ].filter(Boolean);
 
   return (
@@ -908,15 +927,30 @@ function MarketRow({
       className="soft-ring group flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-transparent p-2.5 hover:border-border/60 hover:bg-muted/45 focus-visible:soft-ring-active"
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
-        <Glyph plugin={plugin} className="size-10 shrink-0 rounded-xl" />
+        <Glyph plugin={entry} className="size-10 shrink-0 rounded-xl" />
         <div className="min-w-0 flex-1">
-          <div className="flex items-baseline gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <span
               className="truncate text-sm font-medium tracking-tight text-foreground group-hover:text-primary"
               title={name}
             >
               {name}
             </span>
+            {entry.installedWithdrawn && (
+              <StatusBadge tone="warning">
+                {t("capabilityCenter.packs.withdrawn")}
+              </StatusBadge>
+            )}
+            {entry.installedScope === "manual" && (
+              <StatusBadge tone="neutral">
+                {t("capabilityCenter.packs.installedManual")}
+              </StatusBadge>
+            )}
+            {entry.installedScope === "builtin" && (
+              <StatusBadge tone="neutral">
+                {t("settings.pluginSettings.sourceBuiltin")}
+              </StatusBadge>
+            )}
           </div>
           <p
             className="mt-0.5 truncate text-xs text-muted-foreground"
@@ -944,12 +978,12 @@ function MarketRow({
               <IconLoader2 className="mr-1 size-3 animate-spin" />
               {t("settings.pluginSettings.marketplace.installing")}
             </Button>
-          ) : status === "has_update" ? (
+          ) : status === "updateAvailable" ? (
             <Button
               size="sm"
               disabled={disabled}
               className="h-7.5 shrink-0 cursor-pointer rounded-full bg-success px-3.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-success/90"
-              onClick={() => onUpdate(plugin)}
+              onClick={() => onUpdate(entry)}
             >
               <IconCircleArrowUp className="mr-1 size-3.5" />
               {t("settings.pluginSettings.marketplace.update")}
@@ -963,13 +997,22 @@ function MarketRow({
             >
               {t("capabilityCenter.packs.manage")}
             </Button>
+          ) : status === "incompatible" ? (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled
+              className="h-7.5 shrink-0 rounded-full bg-muted px-3 text-xs font-medium text-muted-foreground"
+            >
+              {t("capabilityCenter.packs.updateAppRequired")}
+            </Button>
           ) : (
             <Button
               variant="outline"
               size="sm"
               disabled={disabled}
               className="h-7.5 shrink-0 cursor-pointer rounded-full border-border/80 bg-secondary/80 px-3.5 text-xs font-semibold text-foreground shadow-2xs hover:border-foreground/30 hover:bg-secondary active:scale-95"
-              onClick={() => onInstall(plugin)}
+              onClick={() => onInstall(entry)}
             >
               {t("settings.pluginSettings.marketplace.install")}
             </Button>

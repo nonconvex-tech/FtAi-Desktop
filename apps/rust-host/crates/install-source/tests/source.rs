@@ -8,8 +8,8 @@ use axum::http::{StatusCode, header};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use ftai_install_source::{
-    ArchiveLinks, SOURCE_INVALID, download, extract_zip, fetch_archive, fetch_git,
-    resolve_archive_link_target,
+    ArchiveLinks, SOURCE_INVALID, download, extract_zip, fetch_archive, fetch_archive_with_sha256,
+    fetch_git, is_sha256_hex, resolve_archive_link_target, verify_sha256_hex,
 };
 use url::Url;
 use zip::write::SimpleFileOptions;
@@ -196,4 +196,27 @@ async fn git_failures_carry_the_git_output() {
             .as_str()
             .is_some_and(|reason| !reason.is_empty())
     );
+}
+
+#[tokio::test]
+async fn archive_sha256_validation_accepts_matching_digest_and_rejects_malformed_or_mismatch() {
+    // SHA-256("hello")
+    let expected = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";
+    assert!(is_sha256_hex(expected));
+    assert!(!is_sha256_hex("short"));
+    assert!(!is_sha256_hex(&"z".repeat(64)));
+    assert!(verify_sha256_hex(b"hello", expected));
+    assert!(verify_sha256_hex(b"hello", &expected.to_uppercase()));
+    assert!(!verify_sha256_hex(b"world", expected));
+
+    let work = tempfile::tempdir().unwrap();
+    let err = fetch_archive_with_sha256(
+        &client(),
+        "https://example.com/a.zip",
+        &work.path().join("target"),
+        Some("not-a-sha256"),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, SOURCE_INVALID);
 }

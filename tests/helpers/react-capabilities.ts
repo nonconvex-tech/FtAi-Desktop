@@ -41,6 +41,9 @@ export function capabilitiesFixture() {
       ...f.services.composer.packs,
       setEnabled: vi.fn(async () => {}),
       install: vi.fn(async () => ({ pack: testPack() })),
+      installFromMarket: vi.fn(async (name: string) =>
+        testPack(`${name}@market`),
+      ),
       uninstall: vi.fn(async () => {}),
     },
     skills: {
@@ -63,7 +66,7 @@ export function capabilitiesFixture() {
       readAppResource: vi.fn(),
       callAppTool: vi.fn(),
     },
-    market: vi.fn(async () => ({ plugins: [] })),
+    market: vi.fn(async () => ({ categories: [], packs: [] })),
     chooseDirectory: vi.fn(async () => null),
     openExternal: vi.fn(async () => {}),
     tracking: {

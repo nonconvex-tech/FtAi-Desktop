@@ -1,9 +1,12 @@
 //! 界面用的边界类型（能力包管理与市场）由这里生成，见 `ftai_ext::check_typescript`。
 
 use ftai_ext::{TypeModule, check_typescript};
+use ftai_plugin_packs::market::{
+    InstalledPackScope, PackMarket, PackMarketCapabilities, PackMarketCategory, PackMarketEntry,
+    PackMarketSource, PackMarketStatus, PackMarketVersion,
+};
 use ftai_plugin_packs::types::{
     PackEntry, PackEvent, PackInstallOptions, PackInstallResult, PackInstallSource,
-    PackOfficialMarket,
 };
 
 #[test]
@@ -17,6 +20,13 @@ fn generated_typescript_is_current() {
             .add::<PackInstallSource>()
             .add::<PackInstallOptions>()
             .add::<PackInstallResult>()
-            .add::<PackOfficialMarket>(),
+            .add::<PackMarket>()
+            .add::<PackMarketCategory>()
+            .add::<PackMarketEntry>()
+            .add::<PackMarketVersion>()
+            .add::<PackMarketSource>()
+            .add::<PackMarketCapabilities>()
+            .add::<PackMarketStatus>()
+            .add::<InstalledPackScope>(),
     );
 }

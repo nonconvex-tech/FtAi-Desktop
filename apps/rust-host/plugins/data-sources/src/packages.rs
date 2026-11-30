@@ -8,13 +8,14 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use ftai_install_source::extract_npm_tarball;
-use ftai_install_source::market::{MarketDownloadError, market_download};
+pub use ftai_install_source::market::is_npm_package_name;
+use ftai_install_source::market::{
+    DEFAULT_NPM_TIMEOUT, MAX_NPM_TARBALL_BYTES, NpmTarballError, fetch_npm_tarball,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha512};
 use ts_rs::TS;
 
 use crate::protocol::{
@@ -26,9 +27,6 @@ use crate::protocol::{
 
 /// 单个文档或 schema 的读取上限：超出截断而不是报错，模型仍能读到前半段。
 pub const MAX_PACKAGE_FILE_BYTES: usize = 64 * 1024;
-/// npm 包的下载上限；数据源包压缩后 MB 级。
-const MAX_PACKAGE_BYTES: usize = 64 * 1024 * 1024;
-const INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// 包读取或安装失败的分类，服务层据此给出稳定错误码；`message` 供日志与运行时告警。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -573,60 +571,6 @@ pub struct DataSourceInstallRequest {
     pub integrity: String,
 }
 
-/// npm 包名（同 npm 的规则，只收小写）：可选的 `@scope/`，名字由小写字母、数字与 `-._~` 组成，不以 `.` 或 `_` 开头，
-/// 总长不超过 214。要拼进下载地址，所以从严。
-pub fn is_npm_package_name(name: &str) -> bool {
-    let part = |value: &str| {
-        !value.is_empty()
-            && !value.starts_with(['.', '_'])
-            && value.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-._~".contains(&byte)
-            })
-    };
-    if name.len() > 214 {
-        return false;
-    }
-    match name.strip_prefix('@') {
-        Some(scoped) => scoped
-            .split_once('/')
-            .is_some_and(|(scope, rest)| part(scope) && part(rest)),
-        None => part(name),
-    }
-}
-
-/// 版本号只收 semver 用到的字符：要拼进下载地址。
-fn is_plain_version(version: &str) -> bool {
-    !version.is_empty()
-        && version
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b".+-".contains(&byte))
-}
-
-/// 完整性哈希里的 SHA-512 摘要（64 字节）；不是 `sha512-<base64>` 时为 None。npm 的 `dist.integrity` 可以有多段，市场只记一段。
-fn sha512_of_integrity(integrity: &str) -> Option<Vec<u8>> {
-    use base64::Engine;
-    let encoded = integrity.trim().strip_prefix("sha512-")?;
-    let digest = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .ok()?;
-    (digest.len() == 64).then_some(digest)
-}
-
-/// 包在下载源上的地址：npm 源的标准布局 `<源>/<包名>/-/<不带 scope 的名字>-<版本>.tgz`（npmjs 与 npmmirror 都是）。
-fn tarball_url(registry: &str, package: &str, version: &str) -> Option<url::Url> {
-    let base = if registry.ends_with('/') {
-        registry.to_owned()
-    } else {
-        format!("{registry}/")
-    };
-    let base = url::Url::parse(&base).ok()?;
-    if !matches!(base.scheme(), "http" | "https") || !base.username().is_empty() {
-        return None;
-    }
-    let file = package.rsplit('/').next()?;
-    base.join(&format!("{package}/-/{file}-{version}.tgz")).ok()
-}
-
 /// 按需查询可选 SSO 插件声明的历史 `auth.type` 别名，避免受插件注册顺序影响。
 pub type SsoAliasesLookup = Arc<dyn Fn() -> &'static [&'static str] + Send + Sync>;
 
@@ -725,43 +669,37 @@ impl PackageStore {
         registry: &str,
         request: &DataSourceInstallRequest,
     ) -> Result<DataSourceSummary, PackageError> {
-        let invalid =
-            || PackageError::new(PackageErrorKind::InvalidArgument, "invalid install request");
-        if !is_safe_source_id(&request.source_id)
-            || !is_npm_package_name(&request.package)
-            || !is_plain_version(&request.version)
-        {
-            return Err(invalid());
-        }
-        let expected = sha512_of_integrity(&request.integrity).ok_or_else(invalid)?;
-        let url = tarball_url(registry, &request.package, &request.version).ok_or_else(|| {
-            PackageError::new(PackageErrorKind::InvalidArgument, "invalid registry URL")
-        })?;
-        let href = url.to_string();
-        let archive = market_download(client, url, None, INSTALL_TIMEOUT, MAX_PACKAGE_BYTES)
-            .await
-            .map_err(|error| {
-                let message = match error {
-                    MarketDownloadError::Status(status) => format!("HTTP {status} for {href}"),
-                    MarketDownloadError::TooLarge(limit) => {
-                        format!("package exceeds the {limit} byte limit")
-                    }
-                    MarketDownloadError::Timeout(timeout) => {
-                        format!("download timed out after {}ms", timeout.as_millis())
-                    }
-                    MarketDownloadError::Network(message) => message,
-                };
-                PackageError::new(PackageErrorKind::DownloadFailed, message)
-            })?;
-        if Sha512::digest(&archive).as_slice() != expected.as_slice() {
+        if !is_safe_source_id(&request.source_id) {
             return Err(PackageError::new(
+                PackageErrorKind::InvalidArgument,
+                "invalid install request",
+            ));
+        }
+        let archive = fetch_npm_tarball(
+            client,
+            registry,
+            &request.package,
+            &request.version,
+            &request.integrity,
+            DEFAULT_NPM_TIMEOUT,
+            MAX_NPM_TARBALL_BYTES,
+        )
+        .await
+        .map_err(|error| match error {
+            NpmTarballError::InvalidArgument(message) => {
+                PackageError::new(PackageErrorKind::InvalidArgument, message)
+            }
+            NpmTarballError::Download { .. } => {
+                PackageError::new(PackageErrorKind::DownloadFailed, error.to_string())
+            }
+            NpmTarballError::IntegrityMismatch => PackageError::new(
                 PackageErrorKind::IntegrityMismatch,
                 format!(
                     "the package for `{}` does not match its integrity",
                     request.source_id
                 ),
-            ));
-        }
+            ),
+        })?;
         let _lock = self.lock.lock().await;
         self.replace(&request.source_id, &request.version, &archive)
     }

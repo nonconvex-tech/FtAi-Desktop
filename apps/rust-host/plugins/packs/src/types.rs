@@ -2,7 +2,6 @@
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use ts_rs::TS;
 
 /// 安装来源：本地目录（就是能力包的根目录）、git 仓库（可指定仓库里的子目录）、zip 链接。
@@ -60,9 +59,9 @@ pub struct PackInstallOptions {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PackInstallOrigin {
-    /// `local`、`git`、`url`；旧版自己装的内置能力包是 `builtin`。
+    /// `local`、`git`、`url`、`market`；旧版自己装的内置能力包是 `builtin`。
     pub source_type: String,
-    /// 本地路径、`<地址>[#<ref>][//<子目录>]` 或跳转后的最终地址。
+    /// 本地路径、`<地址>[#<ref>][//<子目录>]`、跳转后的最终地址或市场来源摘要。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source: Option<String>,
@@ -86,17 +85,17 @@ pub struct PackHook {
     pub commands: Vec<String>,
 }
 
-/// 一种语言的显示名、简介与标签（清单顶层的 `locales`，官方能力包的写法）。
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, TS)]
+/// 一种语言的显示名、简介与标签（清单顶层的 `locales` 及能力包市场条目均使用该结构）。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PackLocale {
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub display_name: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub description: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub tags: Option<Vec<String>>,
 }
@@ -119,7 +118,7 @@ pub struct PackEntry {
     /// `<名字>@<命名空间>`。
     pub id: String,
     pub name: String,
-    /// 应用自带的是 `builtin`，从界面装的是 `manual-<随机>`。
+    /// 应用自带的是 `builtin`，官方市场安装的是 `market`，手动安装的是 `manual-<随机>`。
     pub namespace: String,
     pub version: String,
     /// 清单 `interface.displayName`，其次是顶层的 `displayName`，都没有时是名字。
@@ -182,13 +181,4 @@ pub enum PackInstallResult {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum PackEvent {
     Changed,
-}
-
-/// 官方能力包市场：索引，以及它的地址（索引直接内联在服务端的配置里时没有）。
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
-pub struct PackOfficialMarket {
-    pub index: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub url: Option<String>,
 }

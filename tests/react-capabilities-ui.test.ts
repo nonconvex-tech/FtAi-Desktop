@@ -577,26 +577,93 @@ it("AppShell 的能力入口消费统一视图，设置覆盖与返回保持同�
   expect(f.el.querySelector("[data-capability-center]")).not.toBeNull();
 });
 
-it("市场能力包点击整页下钻统一详情，区分未安装/已安装/更新，换账号后无效详情回到列表", async () => {
+it("市场能力包点击整页下钻统一详情，区分未安装/已安装/更新/需更新应用/已撤回，并走 installFromMarket", async () => {
   const f = await fixture();
   vi.mocked(f.capabilities.market).mockResolvedValue({
-    plugins: [
+    categories: [
+      { id: "productivity", name: { "zh-CN": "协同效率", "en-US": "Productivity" } },
+    ],
+    packs: [
       {
-        id: "proof",
         name: "proof",
-        version: "1.0.0",
-        description: "Market proof",
-        downloadUrl: "https://example.com/proof.zip",
-        downloadType: "url",
+        locales: {
+          "zh-CN": { displayName: "Proof", description: "Market proof" },
+        },
+        category: "productivity",
+        preinstalled: false,
+        versions: [
+          {
+            version: "1.0.0",
+            source: { type: "url", url: "https://example.com/proof.zip" },
+            capabilities: { skills: 1, mcpServers: 0, apps: 0, hooks: 0, hasStdioMcp: false },
+            withdrawn: false,
+            compatible: true,
+          },
+        ],
+        status: "installed",
+        managedByMarket: false,
+        installedId: "proof@manual",
+        installedScope: "manual",
+        installedVersion: "1.0.0",
+        targetVersion: "1.0.0",
+        installedWithdrawn: false,
       },
       {
-        id: "fresh-pack",
         name: "fresh-pack",
-        version: "2.0.0",
-        description: "Fresh market pack",
-        downloadUrl: "https://example.com/fresh.zip",
-        downloadType: "url",
-        capabilities: { skills: 2, mcpServers: 1 },
+        locales: {
+          "zh-CN": { displayName: "Fresh Pack", description: "Fresh market pack" },
+        },
+        category: "productivity",
+        preinstalled: false,
+        versions: [
+          {
+            version: "2.0.0",
+            source: {
+              type: "npm",
+              package: "@ftai-packs/fresh-pack",
+              integrity: "sha512-abc",
+            },
+            capabilities: { skills: 2, mcpServers: 1, apps: 0, hooks: 0, hasStdioMcp: false },
+            withdrawn: false,
+            compatible: true,
+          },
+        ],
+        status: "notInstalled",
+        managedByMarket: false,
+        installedId: null,
+        installedScope: null,
+        installedVersion: null,
+        targetVersion: "2.0.0",
+        installedWithdrawn: false,
+      },
+      {
+        name: "future-pack",
+        locales: {
+          "zh-CN": { displayName: "Future Pack", description: "Needs newer app" },
+        },
+        category: "productivity",
+        preinstalled: false,
+        versions: [
+          {
+            version: "3.0.0",
+            source: {
+              type: "npm",
+              package: "@ftai-packs/future-pack",
+              integrity: "sha512-def",
+            },
+            minAppVersion: "9.0.0",
+            capabilities: { skills: 1, mcpServers: 0, apps: 0, hooks: 0, hasStdioMcp: false },
+            withdrawn: false,
+            compatible: false,
+          },
+        ],
+        status: "incompatible",
+        managedByMarket: false,
+        installedId: null,
+        installedScope: null,
+        installedVersion: null,
+        targetVersion: null,
+        installedWithdrawn: false,
       },
     ],
   });
@@ -607,10 +674,14 @@ it("市场能力包点击整页下钻统一详情，区分未安装/已安装/�
   await vi.waitFor(() =>
     expect(f.el.textContent).toContain("Market proof"),
   );
+  // 需更新应用按钮可见且禁用，手动安装条目显示「手动安装」徽章
+  expect(f.el.textContent).toContain("需更新应用");
+  expect(f.el.textContent).toContain("手动安装");
+
   // 市场行整行可点（role=link），已安装直接进同一个 PackDetail 详情页，不再弹弹窗
   const installedMarketRow = [...f.el.querySelectorAll('[role="link"]')].find(
     (b) =>
-      b.textContent?.includes("proof") &&
+      b.textContent?.includes("Proof") &&
       b.textContent?.includes("Market proof"),
   )!;
   await click(installedMarketRow);
@@ -620,11 +691,19 @@ it("市场能力包点击整页下钻统一详情，区分未安装/已安装/�
     id: "proof@manual",
   });
   expect(f.el.textContent).toContain("已启用");
+  expect(f.el.textContent).toContain("手动安装版本");
 
-  // 市场未安装的能力包也进统一详情页，显示安装按钮与能力预览
+  // 市场未安装的能力包也进统一详情页，显示安装按钮与能力预览，点击安装走 installFromMarket
   await act(async () => f.cap.navigate({ tab: "packs", id: "fresh-pack" }));
   expect(f.el.textContent).toContain("Fresh market pack");
-  expect(f.el.textContent).toContain("安装能力包");
+  const installBtn = [...f.el.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("安装能力包"),
+  )!;
+  await click(installBtn);
+  expect(f.capabilities.packs.installFromMarket).toHaveBeenCalledWith(
+    "fresh-pack",
+    expect.anything(),
+  );
 });
 
 it("MCP 新建默认优先表单配置与 HTTP 协议，支持粘贴 JSON 导入与工具详情审批标签", async () => {

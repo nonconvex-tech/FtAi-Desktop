@@ -306,10 +306,27 @@ async fn mentions_add_a_hint_with_the_packs_live_skills() {
 }
 
 #[tokio::test]
-async fn the_official_market_is_unavailable_without_the_account_plugin() {
+async fn the_market_is_unavailable_without_the_account_plugin() {
     let h = harness(Options::default()).await;
     assert_eq!(
-        code(h.packs.official_market().await),
-        "ftai-market/unavailable"
+        code(h.packs.market(false).await),
+        "ftai-packs/market-unavailable"
     );
+}
+
+#[tokio::test]
+async fn manual_update_target_cannot_point_to_market_namespace() {
+    let h = harness(Options::default()).await;
+    let (_src_dir, src) = temp();
+    let result = h
+        .packs
+        .add(
+            local(&write_pack(&src, "demo", "1.0.0", None)),
+            PackInstallOptions {
+                conflict_action: Some(ConflictAction::UpdateExisting),
+                target: Some("demo@market".into()),
+            },
+        )
+        .await;
+    assert_eq!(code(result), "ftai-packs/market-reserved");
 }

@@ -1,45 +1,89 @@
-//! 市场的下载，照 0.12 的 tests/market.test.ts（规则翻译自旧版 `plugin_processor.rs` 的 `fetch_market_index` 与
-//! `plugin_source.rs` 的 `market_download`）：地址只收不含凭据的 https、私有市场放行 http；非 2xx、超出上限、不是 JSON 各有
-//! 稳定错误码；官方市场的配置是索引本身或地址。
+//! 市场下载与 npm 压缩包校验：地址只收不含凭据的 https（或显式放行的 http）；npm 下载按标准布局取回并校验 sha512。
+
+use std::time::Duration;
 
 use axum::Router;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::get;
+use base64::Engine;
 use ftai_install_source::market::{
-    MarketChoice, fetch_market_index, market_url, official_market_choice,
+    MarketDownloadError, NpmTarballError, fetch_npm_tarball, is_npm_package_name, is_plain_version,
+    market_download, market_url, sha512_of_integrity, tarball_url,
 };
-use serde_json::json;
+use sha2::{Digest, Sha512};
+
+fn integrity(bytes: &[u8]) -> String {
+    format!(
+        "sha512-{}",
+        base64::engine::general_purpose::STANDARD.encode(Sha512::digest(bytes))
+    )
+}
 
 #[test]
 fn market_urls_are_credential_free_https_or_allowed_http() {
     assert_eq!(
-        market_url(" https://cdn.example.com/index.json ", false).map(String::from),
-        Some("https://cdn.example.com/index.json".into())
+        market_url(" https://cdn.example.com/pkg.tgz ", false).map(String::from),
+        Some("https://cdn.example.com/pkg.tgz".into())
     );
-    assert_eq!(market_url("http://intranet/index.json", false), None);
+    assert_eq!(market_url("http://intranet/pkg.tgz", false), None);
     assert_eq!(
-        market_url("http://intranet/index.json", true).map(String::from),
-        Some("http://intranet/index.json".into())
+        market_url("http://intranet/pkg.tgz", true).map(String::from),
+        Some("http://intranet/pkg.tgz".into())
     );
     for bad in [
-        "https://user:pass@cdn.example.com/index.json",
-        "ftp://cdn.example.com/index.json",
+        "https://user:pass@cdn.example.com/pkg.tgz",
+        "ftp://cdn.example.com/pkg.tgz",
         "not a url",
     ] {
         assert_eq!(market_url(bad, true), None, "{bad}");
     }
 }
 
-async fn serve() -> String {
-    let big = vec![b' '; 8 * 1024 * 1024 + 1];
+#[test]
+fn npm_package_names_versions_integrity_and_tarball_urls_are_validated() {
+    assert!(is_npm_package_name("@ftai-packs/notion"));
+    assert!(is_npm_package_name("demo-pack"));
+    assert!(!is_npm_package_name(""));
+    assert!(!is_npm_package_name(".hidden"));
+    assert!(!is_npm_package_name("@Scope/Upper"));
+    assert!(!is_npm_package_name("@scope/a/b"));
+
+    assert!(is_plain_version("1.2.3"));
+    assert!(is_plain_version("1.2.3-beta.1+build.4"));
+    assert!(!is_plain_version(""));
+    assert!(!is_plain_version("../1.0.0"));
+
+    assert!(sha512_of_integrity(&integrity(b"hello")).is_some());
+    assert!(sha512_of_integrity("sha256-abc").is_none());
+    assert!(sha512_of_integrity("sha512-not-64-bytes").is_none());
+
+    assert_eq!(
+        tarball_url(
+            "https://registry.npmmirror.com",
+            "@ftai-packs/notion",
+            "1.1.0"
+        )
+        .map(String::from),
+        Some("https://registry.npmmirror.com/@ftai-packs/notion/-/notion-1.1.0.tgz".into())
+    );
+    assert_eq!(
+        tarball_url(
+            "https://u:p@registry.example",
+            "@ftai-packs/notion",
+            "1.1.0"
+        ),
+        None
+    );
+}
+
+async fn serve(payload: Vec<u8>) -> String {
     let app = Router::new()
         .route(
-            "/index.json",
-            get(|| async { r#"{"sources":[{"id":"ftshare"}]}"# }),
+            "/@ftai-packs/demo/-/demo-1.0.0.tgz",
+            get(move || async move { payload }),
         )
-        .route("/html", get(|| async { "<html>" }))
-        .route("/big", get(move || async move { big }))
+        .route("/big", get(|| async { vec![b'x'; 32] }))
         .fallback(|| async { (StatusCode::NOT_FOUND, "no").into_response() });
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -48,60 +92,66 @@ async fn serve() -> String {
 }
 
 #[tokio::test]
-async fn indexes_are_returned_as_parsed_json_and_failures_have_stable_codes() {
-    let base = serve().await;
-    // 不走本机的系统代理：代理会替连不上的地址答 HTTP 错误，下面的「连不上」就测不到了
+async fn npm_tarball_download_checks_limits_and_sha512() {
+    let payload = b"fake-tarball-content".to_vec();
+    let base = serve(payload.clone()).await;
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    assert_eq!(
-        fetch_market_index(&client, &format!("{base}/index.json"), true, None)
-            .await
-            .unwrap(),
-        json!({ "sources": [{ "id": "ftshare" }] })
-    );
-    for (path, insecure, code) in [
-        ("/index.json", false, "ftai-market/invalid-url"),
-        ("/missing", true, "ftai-market/http-error"),
-        ("/html", true, "ftai-market/invalid-json"),
-        ("/big", true, "ftai-market/too-large"),
-    ] {
-        let error = fetch_market_index(&client, &format!("{base}{path}"), insecure, None)
-            .await
-            .unwrap_err();
-        assert_eq!(error.code, code, "{path}");
-    }
-    let error = fetch_market_index(&client, "http://127.0.0.1:1/index.json", true, None)
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, "ftai-market/fetch-failed");
-}
+    let valid_hash = integrity(&payload);
 
-#[test]
-fn official_market_configs_are_an_inline_index_or_an_address() {
-    let keys = ["url", "indexUrl"];
-    let choice = |config| official_market_choice(&config, "plugins", &keys);
+    let got = fetch_npm_tarball(
+        &client,
+        &base,
+        "@ftai-packs/demo",
+        "1.0.0",
+        &valid_hash,
+        Duration::from_secs(5),
+        1024,
+    )
+    .await
+    .unwrap();
+    assert_eq!(got, payload);
+
+    // 哈希不匹配必须拒绝
+    let wrong_hash = integrity(b"other-content");
+    let err = fetch_npm_tarball(
+        &client,
+        &base,
+        "@ftai-packs/demo",
+        "1.0.0",
+        &wrong_hash,
+        Duration::from_secs(5),
+        1024,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err, NpmTarballError::IntegrityMismatch);
+
+    // 不存在的版本返回 HTTP 404
+    let err = fetch_npm_tarball(
+        &client,
+        &base,
+        "@ftai-packs/demo",
+        "2.0.0",
+        &valid_hash,
+        Duration::from_secs(5),
+        1024,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        NpmTarballError::Download {
+            error: MarketDownloadError::Status(404),
+            ..
+        }
+    ));
+
+    // 超出体积上限
+    let url = market_url(&format!("{base}/big"), true).unwrap();
     assert_eq!(
-        choice(json!({ "plugins": [{ "name": "a" }] })),
-        Some(MarketChoice::Inline(
-            json!({ "plugins": [{ "name": "a" }] })
-        ))
-    );
-    for config in [
-        json!(null),
-        json!(""),
-        json!("  "),
-        json!({ "url": " " }),
-        json!({ "sources": [] }),
-        json!(["https://cdn.example.com/index.json"]),
-        json!(42),
-    ] {
-        assert_eq!(choice(config.clone()), None, "{config}");
-    }
-    assert_eq!(
-        choice(json!(" https://cdn.example.com/a.json ")),
-        Some(MarketChoice::Url("https://cdn.example.com/a.json".into()))
-    );
-    assert_eq!(
-        choice(json!({ "url": "", "indexUrl": "https://cdn.example.com/b.json" })),
-        Some(MarketChoice::Url("https://cdn.example.com/b.json".into()))
+        market_download(&client, url, None, Duration::from_secs(5), 16)
+            .await
+            .unwrap_err(),
+        MarketDownloadError::TooLarge(16)
     );
 }

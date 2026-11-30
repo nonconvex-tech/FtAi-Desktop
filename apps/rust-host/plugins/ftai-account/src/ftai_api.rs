@@ -24,6 +24,8 @@ const DESKTOP_PLUGIN_MARKET_PATH: &str = "/api/v1/desktop/plugin-market";
 const DESKTOP_PLUGIN_MARKET_README_PATH: &str = "/api/v1/desktop/plugin-market/readme";
 /// 数据源市场的目录。
 const DESKTOP_DATA_SOURCE_MARKET_PATH: &str = "/api/v1/desktop/data-source-market";
+/// 能力包市场的目录。
+const DESKTOP_PACK_MARKET_PATH: &str = "/api/v1/desktop/pack-market";
 const WEB_SEARCH_PATH: &str = "/api/v1/llm/web_search";
 const AI_QUOTA_PATH: &str = "/api/v1/usage/ai-token";
 const JOINED_COMPANIES_PATH: &str = "/api/v1/team/joined_companies";
@@ -393,6 +395,17 @@ impl FtaiApi {
             &[],
         )
         .await
+    }
+
+    /// 能力包市场的目录（响应原样）：服务端按账号、版本与平台算好能看到哪些能力包。
+    pub async fn desktop_pack_market(
+        &self,
+        token: Option<&str>,
+        app_version: Option<&str>,
+        platform: &str,
+    ) -> Result<Value, RemoteError> {
+        self.desktop_query(DESKTOP_PACK_MARKET_PATH, token, app_version, platform, &[])
+            .await
     }
 
     /// 按这台客户端的版本与平台取一份桌面端专属的 JSON；带令牌时服务端按当前主体算，未登录也能取。`extra` 是接在后面的查询参数。

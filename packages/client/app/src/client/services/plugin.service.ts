@@ -9,12 +9,29 @@ import type { AsyncControlOptions } from "@/lib/async-control";
 import { ftaiPacks } from "./rust/packs.rust";
 import { RustHostError } from "./rust/rust-client";
 
-export type { PackApp, PackEntry, PackError, PackHook, PackInstallOrigin, PackInstallResult, PackInstallSource } from "@/types/host/packs";
+export type {
+  InstalledPackScope,
+  PackApp,
+  PackEntry,
+  PackError,
+  PackHook,
+  PackInstallOrigin,
+  PackInstallResult,
+  PackInstallSource,
+  PackMarket,
+  PackMarketCapabilities,
+  PackMarketCategory,
+  PackMarketEntry,
+  PackMarketSource,
+  PackMarketStatus,
+  PackMarketVersion,
+} from "@/types/host/packs";
 
 /**
  * 宿主拒绝的原因（稳定的错误码，界面翻译）：
  * - 安装：`sourceInvalid`（来源不合规或取不到，`detail` 是技术说明，只记日志）、`sourceNotDirectory`、`sourceTooLarge`、
  *   `sourceUnreadable`、`manifestMissing`、`multiplePacks`、`manifestInvalid`（`detail` 原样显示）、`builtinReserved`、
+ *   `marketReserved`、`manualConflict`、`integrityMismatch`、`notInMarket`、`marketUnavailable`、`preinstallBlocked`、
  *   `notFound`、`updateMismatch`、`writeFailed`；
  * - 卸载：`builtinReserved`、`notFound`、`writeFailed`；
  * - 列表与开关：`stateUnreadable`（`packs.json` 读不了，`detail` 原样显示）、`writeFailed`；
@@ -29,6 +46,12 @@ export type PackErrorCode =
   | "multiplePacks"
   | "manifestInvalid"
   | "builtinReserved"
+  | "marketReserved"
+  | "manualConflict"
+  | "integrityMismatch"
+  | "notInMarket"
+  | "marketUnavailable"
+  | "preinstallBlocked"
   | "notFound"
   | "updateMismatch"
   | "writeFailed"
@@ -42,7 +65,7 @@ export class PackServiceError extends Error {
   }
 }
 
-// 错误码与 details 的键照 0.12；认不出的码落到 `failed`
+// 错误码与 details 的键；认不出的码落到 `failed`
 const CODES: Record<string, PackErrorCode> = {
   "ftai-install/source-invalid": "sourceInvalid",
   "ftai-packs/source-not-directory": "sourceNotDirectory",
@@ -52,16 +75,30 @@ const CODES: Record<string, PackErrorCode> = {
   "ftai-packs/multiple-packs": "multiplePacks",
   "ftai-packs/manifest-invalid": "manifestInvalid",
   "ftai-packs/builtin-reserved": "builtinReserved",
+  "ftai-packs/market-reserved": "marketReserved",
+  "ftai-packs/manual-conflict": "manualConflict",
+  "ftai-packs/integrity-mismatch": "integrityMismatch",
+  "ftai-packs/not-in-market": "notInMarket",
+  "ftai-packs/market-unavailable": "marketUnavailable",
+  "ftai-packs/preinstall-blocked": "preinstallBlocked",
   "ftai-packs/not-found": "notFound",
   "ftai-packs/update-mismatch": "updateMismatch",
   "ftai-packs/write-failed": "writeFailed",
   "ftai-packs/state-unreadable": "stateUnreadable",
 };
 
-/** 宿主的失败翻成 {@link PackServiceError}：`details.reason` 是技术说明，没有时用宿主的说明。 */
+/** 宿主的失败翻成 {@link PackServiceError}：优先取 `details.reason` / `name` / `message`，没有时用宿主的说明。 */
 function fail(code: string, message: string, details: unknown): never {
-  const reason = (details as { reason?: unknown } | undefined)?.reason;
-  throw new PackServiceError(CODES[code] ?? "failed", typeof reason === "string" ? reason : message);
+  const record = details as { reason?: unknown; name?: unknown; message?: unknown } | undefined;
+  const detail =
+    typeof record?.reason === "string"
+      ? record.reason
+      : typeof record?.name === "string"
+        ? record.name
+        : typeof record?.message === "string"
+          ? record.message
+          : message;
+  throw new PackServiceError(CODES[code] ?? "failed", detail);
 }
 
 /** 只翻译宿主的失败，撤销等其余异常原样抛出。 */
@@ -108,6 +145,11 @@ export const pluginService = {
   /** 安装；与已装的同名、又没给 `conflictAction` 时什么都不装，交回冲突。撤销会停掉下载与 git。 */
   async install(source: PackInstallSource, options: PackInstallOptions, control: AsyncControlOptions = {}): Promise<PackInstallResult> {
     return rescue(ftaiPacks.add(source, options, control.signal));
+  },
+
+  /** 从官方能力包市场安装或原地升级 `<name>@market`。 */
+  async installFromMarket(name: string, control: AsyncControlOptions = {}): Promise<PackEntry> {
+    return rescue(ftaiPacks.installFromMarket(name, control.signal));
   },
 
   async uninstall(id: string): Promise<void> {

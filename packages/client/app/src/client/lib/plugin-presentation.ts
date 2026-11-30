@@ -15,7 +15,7 @@ const DOCUMENTS_PLUGIN_ID = "documents@builtin";
  * 4. 插件基础标识符 `name`。
  */
 export function pluginDisplayName(
-  plugin: Pick<Plugin, "id" | "name"> & Partial<Pick<Plugin, "displayName" | "locales">>,
+  plugin: Pick<Plugin, "name"> & Partial<Pick<Plugin, "id" | "displayName" | "locales">>,
   t?: Translate,
   targetLocale?: AppLocale,
 ): string {
@@ -33,6 +33,13 @@ export function pluginDisplayName(
     return plugin.displayName;
   }
 
+  const fallbackLocalized = Object.values(plugin.locales ?? {})
+    .map((entry) => entry?.displayName?.trim())
+    .find(Boolean);
+  if (fallbackLocalized) {
+    return fallbackLocalized;
+  }
+
   return plugin.name;
 }
 
@@ -42,10 +49,11 @@ export function pluginDisplayName(
  * 解析优先级：
  * 1. 内置插件专用 i18n 翻译键（如 documents@builtin）；
  * 2. 插件元数据中对应当前生效语言的 `locales[locale].description`；
- * 3. 插件清单顶层的通用 `description`。
+ * 3. 插件清单顶层的通用 `description`；
+ * 4. 其余语种的 `description` 兜底。
  */
 export function pluginDisplayDescription(
-  plugin: Pick<Plugin, "id" | "description"> & Partial<Pick<Plugin, "locales">>,
+  plugin: Partial<Pick<Plugin, "id" | "description" | "locales">>,
   t?: Translate,
   targetLocale?: AppLocale,
 ): string {
@@ -59,14 +67,21 @@ export function pluginDisplayDescription(
     return localized;
   }
 
-  return plugin.description;
+  if (plugin.description && plugin.description.trim()) {
+    return plugin.description;
+  }
+
+  const fallbackLocalized = Object.values(plugin.locales ?? {})
+    .map((entry) => entry?.description?.trim())
+    .find(Boolean);
+  return fallbackLocalized ?? plugin.description ?? "";
 }
 
 /**
  * 获取插件在当前语言环境下的标签列表。
  */
 export function pluginDisplayTags(
-  plugin: Pick<Plugin, "id"> & Partial<Pick<Plugin, "tags" | "locales">>,
+  plugin: Partial<Pick<Plugin, "id" | "tags" | "locales">>,
   targetLocale?: AppLocale,
 ): string[] {
   const locale = targetLocale || getEffectiveLocale();
@@ -136,18 +151,34 @@ export function pluginMatchesSearch(
  * 5. 最终降级为分类 `id`。
  */
 export function categoryDisplayName(
-  category: Pick<MarketplaceCategory, "id" | "name"> & Partial<Pick<MarketplaceCategory, "locales">>,
+  category:
+    | { id: string; name: Record<string, string | undefined> }
+    | (Pick<MarketplaceCategory, "id" | "name"> & Partial<Pick<MarketplaceCategory, "locales">>),
   t?: Translate,
   targetLocale?: AppLocale,
 ): string {
+  const locale = targetLocale || getEffectiveLocale();
   if (category.id === "all" && t) {
     const allKey = "settings.pluginSettings.marketplace.allCategories";
     const translated = t(allKey);
-    return translated && translated !== allKey ? translated : category.name;
+    if (translated && translated !== allKey) return translated;
   }
 
-  const locale = targetLocale || getEffectiveLocale();
-  const localized = category.locales?.[locale]?.name;
+  // 新版自建能力包市场分类：`name` 为按语种映射的字典（如 `{ "zh-CN": "协同效率", "en-US": "Productivity" }`）
+  if (typeof category.name === "object" && category.name !== null) {
+    const localized = category.name[locale]?.trim();
+    if (localized) return localized;
+    const fallback = Object.values(category.name).find((value) => value?.trim())?.trim();
+    if (fallback) return fallback;
+    if (t) {
+      const key = `settings.pluginSettings.marketplace.categories.${category.id}`;
+      const translated = t(key);
+      if (translated && translated !== key) return translated;
+    }
+    return category.id;
+  }
+
+  const localized = "locales" in category ? category.locales?.[locale]?.name : undefined;
   if (localized && localized.trim()) {
     return localized;
   }
@@ -160,5 +191,5 @@ export function categoryDisplayName(
     }
   }
 
-  return category.name || category.id;
+  return (typeof category.name === "string" ? category.name : "") || category.id;
 }

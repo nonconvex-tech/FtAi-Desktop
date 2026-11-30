@@ -10,7 +10,7 @@ export type PackEntry = {
  */
 id: string, name: string, 
 /**
- * 应用自带的是 `builtin`，从界面装的是 `manual-<随机>`。
+ * 应用自带的是 `builtin`，官方市场安装的是 `market`，手动安装的是 `manual-<随机>`。
  */
 namespace: string, version: string, 
 /**
@@ -50,16 +50,16 @@ export type PackError = { "code": "manifest-invalid" } | { "code": "name-mismatc
  */
 export type PackInstallOrigin = { 
 /**
- * `local`、`git`、`url`；旧版自己装的内置能力包是 `builtin`。
+ * `local`、`git`、`url`、`market`；旧版自己装的内置能力包是 `builtin`。
  */
 sourceType: string, 
 /**
- * 本地路径、`<地址>[#<ref>][//<子目录>]` 或跳转后的最终地址。
+ * 本地路径、`<地址>[#<ref>][//<子目录>]`、跳转后的最终地址或市场来源摘要。
  */
 source?: string, };
 
 /**
- * 一种语言的显示名、简介与标签（清单顶层的 `locales`，官方能力包的写法）。
+ * 一种语言的显示名、简介与标签（清单顶层的 `locales` 及能力包市场条目均使用该结构）。
  */
 export type PackLocale = { displayName?: string, description?: string, tags?: Array<string>, };
 
@@ -97,8 +97,89 @@ export type PackConflict = { candidates: Array<PackConflictCandidate>, };
 export type PackConflictCandidate = { id: string, name: string, displayName: string, installedFrom?: PackInstallOrigin, };
 
 /**
- * 官方能力包市场：索引，以及它的地址（索引直接内联在服务端的配置里时没有）。
+ * `ftaiPacks.market` 的返回结果。
  */
-export type PackOfficialMarket = { index: JsonValue, url?: string, };
+export type PackMarket = { categories: Array<PackMarketCategory>, packs: Array<PackMarketEntry>, };
 
-export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]: JsonValue } | null;
+/**
+ * 市场分类（服务端下发，含中英双语名）。
+ */
+export type PackMarketCategory = { id: string, name: { [key in string]: string }, };
+
+/**
+ * 市场版本的能力预览。
+ */
+export type PackMarketCapabilities = { skills: number, mcpServers: number, apps: number, hooks: number, mcpServerNames?: Array<string>, 
+/**
+ * 该版本是否声明了任何 `stdio` 类型 MCP 服务器（预装硬约束校验用）。
+ */
+hasStdioMcp: boolean, };
+
+/**
+ * 市场版本的包体来源：支持 `npm`、`git` 与 `url`（HTTPS Zip）。
+ */
+export type PackMarketSource = { "type": "npm", package: string, integrity: string, } | { "type": "git", url: string, ref?: string, subpath?: string, } | { "type": "url", url: string, sha256?: string, };
+
+/**
+ * 市场上的一个能力包版本（服务端下发字段 + 宿主算出的 `compatible`）。
+ */
+export type PackMarketVersion = { version: string, source: PackMarketSource, 
+/**
+ * 能装这个版本的最低客户端版本。
+ */
+minAppVersion?: string, capabilities: PackMarketCapabilities, sizeBytes?: number, publishedAt?: string, 
+/**
+ * 已撤回：只标注，不能再从市场新装。
+ */
+withdrawn: boolean, 
+/**
+ * 当前客户端版本能否安装该版本（服务端不给，宿主算）。
+ */
+compatible: boolean, };
+
+/**
+ * 命中的本机已安装同名能力包的归属范围。
+ */
+export type InstalledPackScope = "market" | "manual" | "builtin";
+
+/**
+ * 市场上的一个能力包条目：服务端下发的展示元数据与版本列表，加上宿主算出的本机状态。
+ */
+export type PackMarketEntry = { name: string, locales: { [key in string]: PackLocale }, author?: string, category?: string, icon?: string, homepage?: string, 
+/**
+ * 管理端开启了预装（服务端未开启时可省略，默认 false）。
+ */
+preinstalled: boolean, 
+/**
+ * 可用与已撤回的版本，宿主计算后会按 semver 从新到旧排序。
+ */
+versions: Array<PackMarketVersion>, status: PackMarketStatus, 
+/**
+ * 是否由官方市场托管（即本机装的是 `<name>@market`）。
+ */
+managedByMarket: boolean, 
+/**
+ * 命中的本机能力包 id（`<name>@market`、`<name>@builtin` 或 `<name>@manual-*`）。
+ */
+installedId: string | null, 
+/**
+ * 命中的本机能力包归属范围。
+ */
+installedScope: InstalledPackScope | null, 
+/**
+ * 命中的本机能力包版本。
+ */
+installedVersion: string | null, 
+/**
+ * 安装或更新将要安装的目标版本（最新兼容可用版本）；无可用版本时为 null。
+ */
+targetVersion: string | null, 
+/**
+ * 已由市场安装的版本在市场目录中是否已撤回。
+ */
+installedWithdrawn: boolean, };
+
+/**
+ * 本机看这个市场能力包的状态。
+ */
+export type PackMarketStatus = "notInstalled" | "installed" | "updateAvailable" | "incompatible";

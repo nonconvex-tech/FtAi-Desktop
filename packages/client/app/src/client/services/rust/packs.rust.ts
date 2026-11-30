@@ -1,7 +1,6 @@
 /**
- * 能力包：Rust 宿主的插件 packs（宿主协议 `ftaiPacks.*`，apps/rust-host/plugins/packs），方法与 0.12 的 remote 一一对应，
- * 参数改按名字传。失败抛 `RustHostError`，错误码同 0.12（`ftai-packs/*`，来源不合规是 `ftai-install/source-invalid`，
- * 官方市场是 `ftai-market/*`）。
+ * 能力包：Rust 宿主的插件 packs（宿主协议 `ftaiPacks.*`，apps/rust-host/plugins/packs）。
+ * 失败抛 `RustHostError`，错误码为 `ftai-packs/*`（来源不合规是 `ftai-install/source-invalid`）。
  */
 import type {
   PackEntry,
@@ -9,7 +8,7 @@ import type {
   PackInstallOptions,
   PackInstallResult,
   PackInstallSource,
-  PackOfficialMarket,
+  PackMarket,
 } from "@/types/host/packs";
 import { rustRequest, rustWatch } from "./rust-client";
 
@@ -20,8 +19,12 @@ export const ftaiPacks = {
   add: (source: PackInstallSource, options: PackInstallOptions, signal?: AbortSignal): Promise<PackInstallResult> =>
     rustRequest("ftaiPacks.add", { source, options }, signal),
   delete: (id: string): Promise<void> => rustRequest("ftaiPacks.delete", { id }),
-  /** 官方市场的索引；服务端没有配置市场时为 null。 */
-  officialMarket: (signal?: AbortSignal): Promise<PackOfficialMarket | null> => rustRequest("ftaiPacks.officialMarket", null, signal),
+  /** 官方能力包市场目录（含宿主算好的本机状态）；`refresh: true` 绕过缓存并顺带触发后台预装检查。 */
+  market: (refresh = false, signal?: AbortSignal): Promise<PackMarket> =>
+    rustRequest("ftaiPacks.market", { refresh }, signal),
+  /** 从官方能力包市场安装或原地升级 `<name>@market`。 */
+  installFromMarket: (name: string, signal?: AbortSignal): Promise<PackEntry> =>
+    rustRequest("ftaiPacks.installFromMarket", { name }, signal),
   /** 常驻订阅变化推送（每次订阅宿主先推一次 `changed`），返回停止订阅。 */
   watch: (onEvent: (event: PackEvent) => void): (() => void) => rustWatch("ftaiPacks.watch", null, onEvent),
 };

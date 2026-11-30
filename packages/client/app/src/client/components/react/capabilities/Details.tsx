@@ -68,6 +68,7 @@ import {
   SectionTitle,
   StatusBadge,
   TooltipButton,
+  marketDisplayVersion,
   packErrorText,
   packSourceLabel,
   resolveMarketItem,
@@ -251,38 +252,32 @@ export function PackDetail({
     [remove, setRemove] = useState(false),
     [removing, setRemoving] = useState(false),
     installBusy = state.busy.has("install:pack");
-  const { installing, install } = useMarketPackInstall(data.packs);
+  const { installing, install } = useMarketPackInstall();
 
   const targetId = id ?? initialPack?.id ?? "";
-  const marketPlugin = market.catalog?.plugins.find(
-    (plugin) =>
-      plugin.id === targetId ||
-      plugin.name === targetId ||
+  const marketEntry = market.catalog?.packs.find(
+    (entry) =>
+      entry.name === targetId ||
+      entry.installedId === targetId ||
       (initialPack &&
-        (plugin.id === initialPack.id ||
-          plugin.id === initialPack.name ||
-          plugin.name === initialPack.id ||
-          plugin.name === initialPack.name)),
+        (entry.installedId === initialPack.id ||
+          entry.name === initialPack.name)),
   );
   const pack =
     initialPack ??
     data.packs.find((item) => item.id === targetId) ??
-    (marketPlugin
-      ? resolveMarketItem(marketPlugin, data.packs, installing).installed
+    (marketEntry?.installedId
+      ? data.packs.find((item) => item.id === marketEntry.installedId)
       : data.packs.find((item) => item.name === targetId));
-  const resolvedMarketPlugin =
-    marketPlugin ??
+  const resolvedMarketEntry =
+    marketEntry ??
     (pack
-      ? market.catalog?.plugins.find(
-          (plugin) =>
-            plugin.id === pack.id ||
-            plugin.id === pack.name ||
-            plugin.name === pack.id ||
-            plugin.name === pack.name,
+      ? market.catalog?.packs.find(
+          (entry) => entry.installedId === pack.id || entry.name === pack.name,
         )
       : undefined);
 
-  if (!pack && !resolvedMarketPlugin) {
+  if (!pack && !resolvedMarketEntry) {
     return data.loading || market.loading ? (
       <div className="pt-12 text-sm text-muted-foreground">
         <IconLoader2 className="mr-2 inline size-4 animate-spin" />
@@ -305,11 +300,36 @@ export function PackDetail({
     );
   }
 
-  const marketState = resolvedMarketPlugin
-    ? resolveMarketItem(resolvedMarketPlugin, data.packs, installing)
+  const marketState = resolvedMarketEntry
+    ? resolveMarketItem(resolvedMarketEntry, data.packs, installing)
     : null;
   const isInstallingThis = marketState?.status === "installing";
-  const hasUpdate = marketState?.status === "has_update";
+  const hasUpdate = Boolean(
+    pack &&
+      resolvedMarketEntry?.managedByMarket &&
+      resolvedMarketEntry.installedId === pack.id &&
+      marketState?.status === "updateAvailable" &&
+      resolvedMarketEntry.targetVersion,
+  );
+  const isWithdrawn = Boolean(
+    pack &&
+      resolvedMarketEntry?.managedByMarket &&
+      resolvedMarketEntry.installedId === pack.id &&
+      resolvedMarketEntry.installedWithdrawn,
+  );
+  const isManualConflictWithMarket = Boolean(
+    pack &&
+      !pack.builtin &&
+      pack.namespace !== "market" &&
+      resolvedMarketEntry &&
+      resolvedMarketEntry.installedScope === "manual",
+  );
+  const isIncompatible = Boolean(
+    !pack && marketState?.status === "incompatible",
+  );
+  const displayVersion = resolvedMarketEntry
+    ? marketDisplayVersion(resolvedMarketEntry)
+    : undefined;
 
   const skills = pack
       ? state.skills.filter((skill) => skill.pack === pack.id)
@@ -319,24 +339,24 @@ export function PackDetail({
       : [];
   const name = pack
     ? pluginDisplayName(pack, t)
-    : pluginDisplayName(resolvedMarketPlugin!, t);
+    : pluginDisplayName(resolvedMarketEntry!, t);
   const description = pack
     ? pluginDisplayDescription(
         { ...pack, description: pack.description ?? "" },
         t,
       )
-    : pluginDisplayDescription(resolvedMarketPlugin!, t);
+    : pluginDisplayDescription(resolvedMarketEntry!, t);
   const tags = pack
     ? pluginDisplayTags(pack)
-    : pluginDisplayTags(resolvedMarketPlugin!);
+    : pluginDisplayTags(resolvedMarketEntry!);
   const problem = pack ? packErrorText(pack, t) : "";
   const packBusy = pack ? state.busy.has(`pack:${pack.id}`) : false;
 
-  const marketCaps = resolvedMarketPlugin?.capabilities ?? {};
-  const skillsCount = pack ? skills.length : (marketCaps.skills ?? 0);
-  const mcpCount = pack ? servers.length : (marketCaps.mcpServers ?? 0);
-  const appsCount = pack ? pack.apps.length : (marketCaps.apps ?? 0);
-  const hooksCount = pack ? pack.hooks.length : (marketCaps.hooks ?? 0);
+  const marketCaps = displayVersion?.capabilities;
+  const skillsCount = pack ? skills.length : (marketCaps?.skills ?? 0);
+  const mcpCount = pack ? servers.length : (marketCaps?.mcpServers ?? 0);
+  const appsCount = pack ? pack.apps.length : (marketCaps?.apps ?? 0);
+  const hooksCount = pack ? pack.hooks.length : (marketCaps?.hooks ?? 0);
 
   // 未实现的 Apps 与 Hooks 仅在实际声明时以轻提示展示，避免空区块占满详情页。
   const unsupportedParts = [
@@ -348,15 +368,15 @@ export function PackDetail({
       : "",
   ].filter(Boolean);
 
-  const glyphSource = pack ?? resolvedMarketPlugin!;
-  const version = pack?.version ?? resolvedMarketPlugin?.version ?? "";
+  const glyphSource = pack ?? resolvedMarketEntry!;
+  const version = pack?.version ?? displayVersion?.version ?? "";
   const developer =
     pack?.developerName ||
-    resolvedMarketPlugin?.author ||
+    resolvedMarketEntry?.author ||
     t("settings.pluginSettings.detail.unavailable");
   const sourceLabel = pack
     ? packSourceLabel(pack, t)
-    : t("settings.pluginSettings.marketplace.title");
+    : t("settings.pluginSettings.sourceMarket");
 
   const information = [
     {
@@ -377,7 +397,7 @@ export function PackDetail({
     {
       id: "pluginId",
       label: t("settings.pluginSettings.detail.pluginId"),
-      value: pack?.id ?? resolvedMarketPlugin!.id,
+      value: pack?.id ?? resolvedMarketEntry!.name,
     },
     ...(pack
       ? [
@@ -429,9 +449,14 @@ export function PackDetail({
             ) : (
               <StatusBadge tone="primary">{sourceLabel}</StatusBadge>
             )}
-            {hasUpdate && resolvedMarketPlugin?.version && (
+            {isWithdrawn && (
+              <StatusBadge tone="warning">
+                {t("capabilityCenter.packs.withdrawn")}
+              </StatusBadge>
+            )}
+            {hasUpdate && resolvedMarketEntry?.targetVersion && (
               <StatusBadge tone="success">
-                v{resolvedMarketPlugin.version}
+                v{resolvedMarketEntry.targetVersion}
               </StatusBadge>
             )}
           </div>
@@ -452,33 +477,39 @@ export function PackDetail({
         }
         actions={
           <div className="flex max-w-full flex-wrap items-center gap-2.5">
-            {!pack && resolvedMarketPlugin ? (
-              <Button
-                size="sm"
-                className="gap-1.5"
-                disabled={installBusy || isInstallingThis}
-                onClick={() => void install(resolvedMarketPlugin, false)}
-              >
-                {isInstallingThis ? (
-                  <IconLoader2 className="size-4 animate-spin" />
-                ) : (
-                  <IconDownload className="size-4" />
-                )}
-                {t(
-                  isInstallingThis
-                    ? "settings.pluginSettings.marketplace.installing"
-                    : "capabilityCenter.packs.installPack",
-                )}
-              </Button>
+            {!pack && resolvedMarketEntry ? (
+              isIncompatible ? (
+                <Button size="sm" variant="secondary" disabled>
+                  {t("capabilityCenter.packs.updateAppRequired")}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  className="gap-1.5"
+                  disabled={installBusy || isInstallingThis}
+                  onClick={() => void install(resolvedMarketEntry, false)}
+                >
+                  {isInstallingThis ? (
+                    <IconLoader2 className="size-4 animate-spin" />
+                  ) : (
+                    <IconDownload className="size-4" />
+                  )}
+                  {t(
+                    isInstallingThis
+                      ? "settings.pluginSettings.marketplace.installing"
+                      : "capabilityCenter.packs.installPack",
+                  )}
+                </Button>
+              )
             ) : (
               pack && (
                 <>
-                  {hasUpdate && resolvedMarketPlugin && (
+                  {hasUpdate && resolvedMarketEntry?.targetVersion && (
                     <Button
                       size="sm"
                       className="gap-1.5"
                       disabled={installBusy || isInstallingThis}
-                      onClick={() => void install(resolvedMarketPlugin, true)}
+                      onClick={() => void install(resolvedMarketEntry, true)}
                     >
                       {isInstallingThis ? (
                         <IconLoader2 className="size-4 animate-spin" />
@@ -486,7 +517,7 @@ export function PackDetail({
                         <IconCircleArrowUp className="size-4" />
                       )}
                       {t("capabilityCenter.packs.updateToVersion", {
-                        version: resolvedMarketPlugin.version,
+                        version: resolvedMarketEntry.targetVersion,
                       })}
                     </Button>
                   )}
@@ -537,6 +568,32 @@ export function PackDetail({
         >
           <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
           <span>{problem}</span>
+        </div>
+      )}
+
+      {isIncompatible && (
+        <div className="mt-5 flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning">
+          <IconAlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <span>
+            {displayVersion?.minAppVersion
+              ? t("capabilityCenter.packs.incompatibleBannerWithVersion", {
+                  version: displayVersion.minAppVersion,
+                })
+              : t("capabilityCenter.packs.incompatibleBanner")}
+          </span>
+        </div>
+      )}
+
+      {isWithdrawn && (
+        <div className="mt-5 flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning">
+          <IconAlertTriangle className="mt-0.5 size-4 shrink-0" />
+          <span>{t("capabilityCenter.packs.withdrawnBanner")}</span>
+        </div>
+      )}
+
+      {isManualConflictWithMarket && !problem && (
+        <div className="mt-5 rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground">
+          {t("capabilityCenter.packs.manualInstalledBanner")}
         </div>
       )}
 
@@ -768,7 +825,7 @@ export function PackDetail({
                   count: mcpCount,
                 })}
               </p>
-              {!!marketCaps.mcpServerNames?.length && (
+              {!!marketCaps?.mcpServerNames?.length && (
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {marketCaps.mcpServerNames.map((serverName) => (
                     <span

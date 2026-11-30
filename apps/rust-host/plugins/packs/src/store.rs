@@ -19,6 +19,8 @@ use crate::manifest::{
 use crate::types::{PackError, PackInstallOrigin};
 
 pub const BUILTIN_NAMESPACE: &str = "builtin";
+/// 官方能力包市场安装与预装使用的保留命名空间，与 `@builtin` 和手动 `@manual-<随机>` 隔离。
+pub const MARKET_NAMESPACE: &str = "market";
 pub const INSTALL_SOURCE_FILE: &str = ".ftai-install-source.json";
 
 /// 一个已装的能力包（生效的版本）。

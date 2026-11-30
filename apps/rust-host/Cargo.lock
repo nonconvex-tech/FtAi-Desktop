@@ -1134,10 +1134,12 @@ name = "ftai-install-source"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "flate2",
  "ftai-remote",
  "reqwest 0.12.28",
  "serde_json",
+ "sha2",
  "tar",
  "tempfile",
  "tokio",
@@ -1582,7 +1584,10 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "axum",
+ "base64 0.22.1",
+ "flate2",
  "ftai-agent",
+ "ftai-atomic-write",
  "ftai-ext",
  "ftai-framework",
  "ftai-install-source",
@@ -1598,14 +1603,18 @@ dependencies = [
  "indexmap",
  "regex",
  "reqwest 0.12.28",
+ "semver",
  "serde",
  "serde_json",
+ "sha2",
+ "tar",
  "tempfile",
  "tokio",
  "tracing",
  "ts-rs",
  "url",
  "uuid",
+ "zip",
 ]
 
 [[package]]
