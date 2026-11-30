@@ -9,18 +9,24 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from 'cordis'
 import { Remote, RemoteError, SECTION_ORDERS, TypertRemoteService } from '@ftai/plugin-sdk/host'
+import { ArtifactCommentStore } from './core/comments.ts'
 import { ArtifactTypeRegistry } from './core/registry.ts'
 import { ArtifactError } from './core/security.ts'
 import { ArtifactStore } from './core/store.ts'
 import { ARTIFACT_SYSTEM_PROMPT, createArtifactTools } from './core/tools.ts'
 import { buildStandaloneSlidesHtml } from './types/slides/html-export.ts'
 import { slidesTypeDefinition } from './types/slides/index.ts'
-import { parseDeckJson, resolveOrderedSlides } from './types/slides/schema.ts'
+import { parseDeckJson, resolveOrderedSlides, SLIDE_ID_PATTERN } from './types/slides/schema.ts'
+import { patchSlideSpeakerNotesHtml, patchSlideStaticTextHtml } from './types/slides/text-patch.ts'
 import type {
+  ArtifactCommentStatus,
+  ArtifactCommentThread,
   ArtifactEvent,
   ArtifactHtmlExport,
   ArtifactMeta,
   ArtifactSummary,
+  ArtifactTextPatchResult,
+  CreateArtifactCommentInput,
   SlidesSnapshot,
 } from './types.ts'
 
@@ -29,6 +35,7 @@ export type * from './types.ts'
 declare module '@ftai/plugin-sdk/host' {
   interface RemoteErrorDetailsMap {
     'ftai-artifacts/not-found': { readonly id?: string }
+    'ftai-artifacts/conflict': { readonly code?: string; readonly currentVersion?: number }
     'ftai-artifacts/invalid-argument': { readonly code?: string }
     'ftai-artifacts/failed': { readonly code?: string }
   }
@@ -47,12 +54,29 @@ function defaultArtifactsDir(): string {
 function toRemoteError(error: unknown): RemoteError {
   if (error instanceof RemoteError) return error
   if (error instanceof ArtifactError) {
-    if (error.code === 'artifact_not_found') {
+    if (error.code === 'artifact_not_found' || error.code === 'comment_not_found') {
       return new RemoteError('ftai-artifacts/not-found', error.message, {
         ...(typeof error.details.id === 'string' ? { id: error.details.id } : {}),
       })
     }
-    if (error.code === 'invalid_artifact_id' || error.code === 'invalid_title' || error.code === 'invalid_path') {
+    if (error.code === 'version_conflict' || error.code === 'text_node_mismatch') {
+      return new RemoteError('ftai-artifacts/conflict', error.message, {
+        code: error.code,
+        ...(typeof error.details.current_version === 'number'
+          ? { currentVersion: error.details.current_version }
+          : {}),
+      })
+    }
+    if (
+      error.code === 'invalid_artifact_id'
+      || error.code === 'invalid_title'
+      || error.code === 'invalid_path'
+      || error.code === 'invalid_comment_body'
+      || error.code === 'invalid_comment_anchor'
+      || error.code === 'invalid_text_path'
+      || error.code === 'text_node_not_editable'
+      || error.code === 'text_node_not_leaf'
+    ) {
       return new RemoteError('ftai-artifacts/invalid-argument', error.message, { code: error.code })
     }
     return new RemoteError('ftai-artifacts/failed', error.message, { code: error.code })
@@ -63,6 +87,7 @@ function toRemoteError(error: unknown): RemoteError {
 export class FtaiArtifacts extends TypertRemoteService {
   readonly registry: ArtifactTypeRegistry
   readonly store: ArtifactStore
+  readonly comments: ArtifactCommentStore
 
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'ftaiArtifacts')
@@ -71,11 +96,13 @@ export class FtaiArtifacts extends TypertRemoteService {
 
     const artifactsDir = config.artifactsDir?.trim() || defaultArtifactsDir()
     this.store = new ArtifactStore(artifactsDir, this.registry)
+    this.comments = new ArtifactCommentStore(this.store)
 
     ctx.inject(['tools', 'fs'], (scope) => {
       const tools = createArtifactTools({
         ctx: scope,
         store: this.store,
+        comments: this.comments,
         registry: this.registry,
       })
       const disposers = tools.map((tool) => scope.tools.register(tool))
@@ -146,6 +173,158 @@ export class FtaiArtifacts extends TypertRemoteService {
   async exportStandaloneHtml(artifactId: string): Promise<ArtifactHtmlExport> {
     try {
       return buildStandaloneSlidesHtml(this.store, artifactId)
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  /** 双击静态文本就地编辑回写：按同构元素路径精准替换文本，经 OCC `baseVersion` 防并发覆盖。 */
+  @Remote
+  async patchSlideText(
+    artifactId: string,
+    baseVersion: number,
+    slideId: string,
+    textPath: string,
+    newText: string,
+    expectedText?: string,
+  ): Promise<ArtifactTextPatchResult> {
+    try {
+      if (!SLIDE_ID_PATTERN.test(slideId)) {
+        throw new ArtifactError('invalid_path', `Invalid slideId: "${slideId}"`)
+      }
+      const slidePath = `project/slides/${slideId}.html`
+      const { meta, files } = this.store.readFiles(artifactId, [slidePath])
+      if (meta.version !== baseVersion) {
+        throw new ArtifactError('version_conflict', 'Slide was updated before your edit could be saved', {
+          current_version: meta.version,
+        })
+      }
+      const currentHtml = files[slidePath]
+      if (currentHtml === undefined) {
+        throw new ArtifactError('artifact_not_found', `Slide not found: "${slideId}"`, { id: artifactId })
+      }
+      const nextHtml = patchSlideStaticTextHtml(currentHtml, textPath, newText, expectedText)
+      const result = await this.store.writePatch({
+        id: artifactId,
+        baseVersion,
+        files: { [slidePath]: nextHtml },
+      })
+      return { meta: result.meta, slideId }
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  /** 底部演讲者备注栏就地编辑回写：更新 `<aside>` 并递增版本号。 */
+  @Remote
+  async patchSlideNotes(
+    artifactId: string,
+    baseVersion: number,
+    slideId: string,
+    notes: string,
+  ): Promise<ArtifactTextPatchResult> {
+    try {
+      if (!SLIDE_ID_PATTERN.test(slideId)) {
+        throw new ArtifactError('invalid_path', `Invalid slideId: "${slideId}"`)
+      }
+      const slidePath = `project/slides/${slideId}.html`
+      const { meta, files } = this.store.readFiles(artifactId, [slidePath])
+      if (meta.version !== baseVersion) {
+        throw new ArtifactError('version_conflict', 'Slide was updated before your notes could be saved', {
+          current_version: meta.version,
+        })
+      }
+      const currentHtml = files[slidePath]
+      if (currentHtml === undefined) {
+        throw new ArtifactError('artifact_not_found', `Slide not found: "${slideId}"`, { id: artifactId })
+      }
+      const nextHtml = patchSlideSpeakerNotesHtml(currentHtml, notes)
+      const result = await this.store.writePatch({
+        id: artifactId,
+        baseVersion,
+        files: { [slidePath]: nextHtml },
+      })
+      return { meta: result.meta, slideId }
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  @Remote
+  async listComments(
+    artifactId: string,
+    status?: ArtifactCommentStatus | 'all',
+  ): Promise<ArtifactCommentThread[]> {
+    try {
+      return this.comments.list(artifactId, { status: status ?? 'all', includeDrafts: true })
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  @Remote
+  async createComment(artifactId: string, input: CreateArtifactCommentInput): Promise<ArtifactCommentThread> {
+    try {
+      return await this.comments.create(artifactId, input)
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  @Remote
+  async updateCommentDraft(artifactId: string, commentId: string, body: string): Promise<ArtifactCommentThread> {
+    try {
+      return await this.comments.updateDraft(artifactId, commentId, body)
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  @Remote
+  async submitComments(artifactId: string, commentIds?: string[]): Promise<ArtifactCommentThread[]> {
+    try {
+      return await this.comments.submitDrafts(artifactId, commentIds)
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  @Remote
+  async replyComment(
+    artifactId: string,
+    commentId: string,
+    body: string,
+    reopen?: boolean,
+  ): Promise<ArtifactCommentThread> {
+    try {
+      const { thread } = await this.comments.addReply(artifactId, commentId, {
+        author: 'user',
+        body,
+        ...(reopen !== undefined ? { reopen } : {}),
+      })
+      return thread
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  @Remote
+  async setCommentStatus(
+    artifactId: string,
+    commentId: string,
+    status: 'open' | 'resolved',
+  ): Promise<ArtifactCommentThread> {
+    try {
+      return await this.comments.setStatus(artifactId, commentId, status)
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  @Remote
+  async deleteComment(artifactId: string, commentId: string): Promise<boolean> {
+    try {
+      return await this.comments.delete(artifactId, commentId)
     } catch (error) {
       throw toRemoteError(error)
     }

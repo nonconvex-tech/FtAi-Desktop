@@ -21,7 +21,8 @@
       inset: 0;
       overflow: hidden;
     }
-    #ftai-canvas {
+    #ftai-canvas,
+    #ftai-overlay-canvas {
       position: absolute;
       left: 50%;
       top: 50%;
@@ -30,6 +31,8 @@
       transform-origin: center center;
       transform: translate(-50%, -50%) scale(1);
       overflow: hidden;
+    }
+    #ftai-canvas {
       background: #ffffff;
     }
     #ftai-canvas > section {
@@ -61,11 +64,204 @@
       opacity: 1 !important;
       transform: none !important;
     }
+
+    /* 静态文本双击就地编辑视觉反馈（演示态/批注态/缩略图态禁用） */
+    body:not(.ftai-thumb):not(.ftai-presenting):not(.ftai-comment-mode) [data-ftai-text-path]:hover {
+      outline: 2px dashed rgba(59, 130, 246, 0.45);
+      outline-offset: 4px;
+      cursor: text;
+    }
+    [data-ftai-text-path].ftai-inline-editing {
+      outline: 3px solid #2563eb !important;
+      outline-offset: 4px;
+      border-radius: 4px;
+      background: rgba(37, 99, 235, 0.08);
+      cursor: text;
+    }
+
+    /* 独立逻辑坐标系批注浮层（不侵入 #ftai-canvas 内部 DOM） */
+    #ftai-overlay-canvas {
+      pointer-events: none;
+      z-index: 20;
+      user-select: none;
+    }
+    body.ftai-thumb #ftai-overlay-canvas,
+    body.ftai-presenting #ftai-overlay-canvas {
+      display: none !important;
+    }
+    body.ftai-comment-mode #ftai-overlay-canvas {
+      pointer-events: auto;
+      cursor: crosshair;
+    }
+
+    #ftai-hover-box {
+      position: absolute;
+      display: none;
+      pointer-events: none;
+      border: 2.5px dashed rgba(37, 99, 235, 0.78);
+      background: rgba(37, 99, 235, 0.08);
+      border-radius: 6px;
+      z-index: 1;
+    }
+    #ftai-drag-box {
+      position: absolute;
+      display: none;
+      pointer-events: none;
+      border: 3px solid #2563eb;
+      background: rgba(37, 99, 235, 0.14);
+      border-radius: 8px;
+      z-index: 2;
+    }
+
+    .ftai-pin {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      min-width: 44px;
+      height: 44px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 3px solid #ffffff;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 20px;
+      font-weight: 700;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 20px rgba(15, 23, 42, 0.28);
+      pointer-events: auto;
+      cursor: pointer;
+      z-index: 5;
+      transition: transform 140ms ease, opacity 140ms ease, box-shadow 140ms ease;
+    }
+    .ftai-pin:hover,
+    .ftai-pin.is-active {
+      transform: translate(-50%, -50%) scale(1.14);
+      box-shadow: 0 10px 26px rgba(37, 99, 235, 0.42);
+      z-index: 8;
+    }
+    .ftai-pin.status-draft {
+      background: #d97706;
+      border-style: dashed;
+    }
+    .ftai-pin.status-resolved {
+      min-width: 24px;
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      font-size: 0;
+      background: #16a34a;
+      opacity: 0.72;
+      z-index: 4;
+    }
+    .ftai-pin.status-resolved:hover,
+    .ftai-pin.status-resolved.is-active {
+      min-width: 40px;
+      width: auto;
+      height: 40px;
+      padding: 0 10px;
+      font-size: 18px;
+      opacity: 1;
+      z-index: 8;
+    }
+    .ftai-pin.is-pending {
+      background: #2563eb;
+      border-style: dashed;
+      pointer-events: none;
+    }
+
+    .ftai-area {
+      position: absolute;
+      border: 3px solid #2563eb;
+      background: rgba(37, 99, 235, 0.12);
+      border-radius: 10px;
+      pointer-events: auto;
+      cursor: pointer;
+      z-index: 4;
+      transition: background 140ms ease, box-shadow 140ms ease, opacity 140ms ease;
+    }
+    .ftai-area:hover,
+    .ftai-area.is-active {
+      background: rgba(37, 99, 235, 0.18);
+      box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.25);
+      z-index: 7;
+    }
+    .ftai-area.status-draft {
+      border-color: #d97706;
+      border-style: dashed;
+      background: rgba(217, 119, 6, 0.11);
+    }
+    .ftai-area.status-resolved {
+      border-color: rgba(22, 163, 74, 0.65);
+      border-style: dashed;
+      background: rgba(22, 163, 74, 0.05);
+      opacity: 0.55;
+      z-index: 3;
+    }
+    .ftai-area.status-resolved:hover,
+    .ftai-area.status-resolved.is-active {
+      opacity: 1;
+      z-index: 7;
+    }
+    .ftai-area.is-pending {
+      border-style: dashed;
+      pointer-events: none;
+    }
+    .ftai-area-badge {
+      position: absolute;
+      top: -18px;
+      left: -14px;
+      min-width: 38px;
+      height: 38px;
+      padding: 0 8px;
+      border-radius: 999px;
+      border: 3px solid #ffffff;
+      background: #2563eb;
+      color: #ffffff;
+      font-size: 18px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.25);
+    }
+    .ftai-area.status-draft .ftai-area-badge {
+      background: #d97706;
+    }
+    .ftai-area.status-resolved .ftai-area-badge {
+      min-width: 22px;
+      height: 22px;
+      padding: 0;
+      font-size: 0;
+      background: #16a34a;
+    }
+    .ftai-area.status-resolved:hover .ftai-area-badge,
+    .ftai-area.status-resolved.is-active .ftai-area-badge {
+      min-width: 36px;
+      height: 36px;
+      padding: 0 8px;
+      font-size: 16px;
+    }
+
+    @keyframes ftaiPulseRing {
+      0% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0.7); }
+      70% { box-shadow: 0 0 0 24px rgba(37, 99, 235, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(37, 99, 235, 0); }
+    }
+    .ftai-pulse {
+      animation: ftaiPulseRing 850ms ease-out 2;
+    }
   </style>
 </head>
 <body>
   <div id="ftai-viewport">
     <div id="ftai-canvas"></div>
+    <div id="ftai-overlay-canvas" aria-hidden="true">
+      <div id="ftai-hover-box"></div>
+      <div id="ftai-drag-box"></div>
+      <div id="ftai-pins-layer"></div>
+    </div>
   </div>
   <script src="/_stage/stage.js"></script>
 </body>

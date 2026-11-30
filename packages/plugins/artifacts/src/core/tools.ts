@@ -1,5 +1,6 @@
 import type { Context } from 'cordis'
 import { defineTool, type ToolDefinition, type ToolExecution } from '@ftai/plugin-sdk/host'
+import type { ArtifactCommentStore } from './comments.ts'
 import type { ArtifactTypeRegistry } from './registry.ts'
 import { ARTIFACT_QUOTAS, ArtifactError, UNTRUSTED_ARTIFACT_DATA_NOTE } from './security.ts'
 import { linkArtifactToSession } from './session-link.ts'
@@ -12,14 +13,17 @@ export const ARTIFACT_TOOLS = {
   read: 'artifact_read',
   write: 'artifact_write',
   uploadAsset: 'artifact_upload_asset',
+  commentsList: 'artifact_comments_list',
+  commentReply: 'artifact_comment_reply',
 } as const
 
-/** 极短系统提示词引导段（英文，约 120 tokens，遵循模型可见文本规范，详细规范通过 artifact_describe 按需拉取）。 */
+/** 极短系统提示词引导段（英文，约 140 tokens，遵循模型可见文本规范，详细规范通过 artifact_describe 按需拉取）。 */
 export const ARTIFACT_SYSTEM_PROMPT = [
   '## Document Artifacts (Slides)',
   '- When the user asks to create or revise a presentation, slide deck, pitch deck, or PPT, build a `slides` artifact with `artifact_describe`, `artifact_create`, `artifact_write`, `artifact_read`, `artifact_list_files`, and `artifact_upload_asset`. Do not generate `.pptx` or `.ppt` files.',
   '- Before creating or editing a `slides` artifact, call `artifact_describe` with `type: "slides"` first to read its workflow, file contract, and visual guidelines.',
-  '- Users preview, present, and export the deck (PDF or standalone HTML) directly in the right panel.',
+  '- When addressing user review comments on an artifact, inspect threads with `artifact_comments_list`, apply edits via `artifact_write`, and close each addressed thread with `artifact_comment_reply` (`resolve: true`).',
+  '- Users preview, annotate, edit text, present, and export the deck (PDF or standalone HTML) directly in the right panel.',
 ].join('\n')
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
@@ -53,10 +57,11 @@ async function runTool(fn: () => Promise<JsonValue> | JsonValue): Promise<JsonVa
 export interface ArtifactToolDeps {
   readonly ctx: Context
   readonly store: ArtifactStore
+  readonly comments: ArtifactCommentStore
   readonly registry: ArtifactTypeRegistry
 }
 
-export function createArtifactTools({ ctx, store, registry }: ArtifactToolDeps): ToolDefinition[] {
+export function createArtifactTools({ ctx, store, comments, registry }: ArtifactToolDeps): ToolDefinition[] {
   const describe = defineTool({
     name: ARTIFACT_TOOLS.describe,
     description:
@@ -248,5 +253,67 @@ export function createArtifactTools({ ctx, store, registry }: ArtifactToolDeps):
       }),
   })
 
-  return [describe, create, listFiles, read, write, uploadAsset]
+  const commentsList = defineTool({
+    name: ARTIFACT_TOOLS.commentsList,
+    description:
+      'List submitted review comment threads on an artifact (including anchors, element excerpts, and message history). Unsubmitted local drafts are excluded.',
+    parameters: {
+      id: { type: 'string', required: true, description: 'Artifact UUID.' },
+      status: {
+        type: 'string',
+        enum: ['open', 'resolved', 'all'],
+        description: 'Filter by thread status (default "open").',
+      },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    isConcurrencySafe: true,
+    execute: (args) =>
+      runTool(() => {
+        const meta = store.getMeta(args.id)
+        const rawStatus = args.status ?? 'open'
+        if (rawStatus !== 'open' && rawStatus !== 'resolved' && rawStatus !== 'all') {
+          throw new ArtifactError('invalid_comment_status', `Unsupported status filter: "${String(rawStatus)}"`)
+        }
+        const list = comments.list(args.id, { status: rawStatus, includeDrafts: false })
+        return asJson({
+          id: meta.id,
+          version: meta.version,
+          note: UNTRUSTED_ARTIFACT_DATA_NOTE,
+          comments: list,
+        })
+      }),
+  })
+
+  const commentReply = defineTool({
+    name: ARTIFACT_TOOLS.commentReply,
+    description:
+      'Post a reply to a submitted artifact comment thread. Set `resolve: true` once you have applied the requested edit so the pin turns resolved in the UI.',
+    parameters: {
+      id: { type: 'string', required: true, description: 'Artifact UUID.' },
+      comment_id: { type: 'string', required: true, description: 'Comment thread ID, e.g. "cmt_..."' },
+      body: { type: 'string', required: true, description: 'Concise explanation of the change made or a clarifying question.' },
+      resolve: {
+        type: 'boolean',
+        description: 'When true, marks the thread as resolved at the current artifact version.',
+      },
+    },
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    execute: (args) =>
+      runTool(async () => {
+        const { thread, version } = await comments.addReply(args.id, args.comment_id, {
+          author: 'assistant',
+          body: args.body,
+          ...(args.resolve !== undefined ? { resolve: args.resolve } : {}),
+        })
+        return asJson({
+          id: args.id,
+          comment_id: thread.id,
+          number: thread.number,
+          status: thread.status,
+          version,
+        })
+      }),
+  })
+
+  return [describe, create, listFiles, read, write, uploadAsset, commentsList, commentReply]
 }

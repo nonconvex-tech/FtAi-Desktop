@@ -3,9 +3,11 @@ import {
   Button,
   Input,
   ScrollArea,
+  Textarea,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  useChat,
   useMessages,
   useShellNotice,
   useSidePanel,
@@ -19,13 +21,25 @@ import {
   IconLayoutSidebarLeftExpand,
   IconLoader2,
   IconMaximize,
+  IconMessageCircle,
+  IconMessagePlus,
   IconMinimize,
   IconNotes,
   IconPresentation,
+  IconSend,
+  IconX,
   IconZoomIn,
   IconZoomOut,
 } from '@tabler/icons-react'
-import type { SlideAspect, SlideRuntimeDiagnostic, SlidesSnapshot } from '../types.ts'
+import type {
+  ArtifactCommentAnchor,
+  ArtifactCommentThread,
+  SlideAspect,
+  SlideRuntimeDiagnostic,
+  SlidesSnapshot,
+} from '../types.ts'
+import { formatCommentsForChatDispatch } from './comment-dispatch.ts'
+import { CommentsPanel } from './CommentsPanel.tsx'
 import type { ArtifactsClientBridge } from './remote-store.ts'
 import { SlidesExportMenu } from './SlidesExportMenu.tsx'
 
@@ -70,6 +84,13 @@ function buildStageUrl(params: {
   return `${artifactStageOrigin(params.artifactId)}/_stage/stage.html?${query.toString()}`
 }
 
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  const tag = target.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true
+  return target.isContentEditable
+}
+
 export function createSlidesTabComponent(deps: {
   readonly bridge: ArtifactsClientBridge
   readonly messages: MessageScope
@@ -82,6 +103,7 @@ export function createSlidesTabComponent(deps: {
     const { t } = useMessages(scope)
     const { showNotice } = useShellNotice()
     const panels = useSidePanel()
+    const chat = useChat()
     const artifactId = tab.data.artifactId
 
     const [snapshot, setSnapshot] = useState<SlidesSnapshot | null>(null)
@@ -96,11 +118,25 @@ export function createSlidesTabComponent(deps: {
     const [stageSize, setStageSize] = useState<StageSize>({ width: 640, height: 360 })
     const [zoom, setZoom] = useState(1)
 
+    // Phase 2：通用批注与演讲者备注编辑状态
+    const [comments, setComments] = useState<readonly ArtifactCommentThread[]>([])
+    const [commentMode, setCommentMode] = useState(false)
+    const [commentsOpen, setCommentsOpen] = useState(false)
+    const [activeCommentId, setActiveCommentId] = useState<string | null>(null)
+    const [pendingAnchor, setPendingAnchor] = useState<ArtifactCommentAnchor | null>(null)
+    const [dispatchingComments, setDispatchingComments] = useState(false)
+
+    const [notesDraft, setNotesDraft] = useState('')
+    const [notesFocused, setNotesFocused] = useState(false)
+    const [notesState, setNotesState] = useState<'idle' | 'saving' | 'saved'>('idle')
+
     const rootRef = useRef<HTMLDivElement | null>(null)
     const stageWrapRef = useRef<HTMLDivElement | null>(null)
     const stageIframeRef = useRef<HTMLIFrameElement | null>(null)
     const stageReadyRef = useRef(false)
     const prevReadySlideCountRef = useRef(0)
+    const pendingHighlightRef = useRef<string | null>(null)
+    const notesSavedTimerRef = useRef<number | null>(null)
 
     const aspect: SlideAspect = snapshot?.deck?.aspect ?? '16:9'
     const canvasW = aspect === '4:3' ? 1440 : 1920
@@ -108,6 +144,7 @@ export function createSlidesTabComponent(deps: {
     const slides = snapshot?.slides ?? []
     const title = snapshot?.meta.title ?? tab.data.title ?? t('tabTitle')
     const version = snapshot?.meta.version ?? 1
+    const isZh = t('tabTitle') === '幻灯片'
 
     const activeIndex = useMemo(() => {
       if (!slides.length) return -1
@@ -116,6 +153,27 @@ export function createSlidesTabComponent(deps: {
     }, [slides, activeSlideId])
 
     const activeSlide = activeIndex >= 0 ? slides[activeIndex] : undefined
+
+    const draftCount = useMemo(
+      () => comments.filter((item) => item.status === 'draft').length,
+      [comments],
+    )
+    const unresolvedCount = useMemo(
+      () => comments.filter((item) => item.status !== 'resolved').length,
+      [comments],
+    )
+    const unresolvedBySlide = useMemo(() => {
+      const counts = new Map<string, { total: number; hasDraft: boolean }>()
+      for (const item of comments) {
+        if (item.status === 'resolved') continue
+        const prev = counts.get(item.anchor.slideId) ?? { total: 0, hasDraft: false }
+        counts.set(item.anchor.slideId, {
+          total: prev.total + 1,
+          hasDraft: prev.hasDraft || item.status === 'draft',
+        })
+      }
+      return counts
+    }, [comments])
 
     const loadSnapshot = useCallback(async () => {
       if (!bridge.isConnected()) return
@@ -148,22 +206,44 @@ export function createSlidesTabComponent(deps: {
       }
     }, [artifactId, panels, tab.id])
 
-    // 初始加载 & remote 连接就绪后自动拉取
+    const loadComments = useCallback(async () => {
+      if (!bridge.isConnected()) return
+      try {
+        const list = await bridge.listComments(artifactId, 'all')
+        setComments(list)
+      } catch (error) {
+        logger.debug('load artifact comments failed', { artifactId, error })
+      }
+    }, [artifactId])
+
+    // 初始加载 & remote 连接就绪后自动拉取快照与批注
     useEffect(() => {
       setLoading(true)
       setErrorKind(null)
       prevReadySlideCountRef.current = 0
+      setComments([])
+      setPendingAnchor(null)
+      setActiveCommentId(null)
+      setCommentMode(false)
       void loadSnapshot()
+      void loadComments()
       return bridge.subscribeConnection(() => {
-        if (bridge.isConnected()) void loadSnapshot()
+        if (bridge.isConnected()) {
+          void loadSnapshot()
+          void loadComments()
+        }
       })
-    }, [loadSnapshot])
+    }, [loadSnapshot, loadComments])
 
-    // 订阅流式局部热更新事件
+    // 订阅流式局部热更新与批注变更事件
     useEffect(() => {
       return bridge.subscribeEvents((event) => {
         if (event.kind === 'artifact/deleted' && event.artifactId === artifactId) {
           setErrorKind('not-found')
+          return
+        }
+        if (event.kind === 'artifact/comments-changed' && event.artifactId === artifactId) {
+          void loadComments()
           return
         }
         if (
@@ -173,7 +253,22 @@ export function createSlidesTabComponent(deps: {
           void loadSnapshot()
         }
       })
-    }, [artifactId, loadSnapshot])
+    }, [artifactId, loadSnapshot, loadComments])
+
+    // 同步当前页演讲者备注到编辑框（用户未聚焦编辑时同步最新值）
+    useEffect(() => {
+      if (!notesFocused) {
+        setNotesDraft(activeSlide?.notes ?? '')
+      }
+    }, [activeSlide?.id, activeSlide?.notes, notesFocused])
+
+    useEffect(() => {
+      return () => {
+        if (notesSavedTimerRef.current !== null) {
+          window.clearTimeout(notesSavedTimerRef.current)
+        }
+      }
+    }, [])
 
     // 根据舞台可用区域实时计算等比缩放后的画布盒尺寸
     useEffect(() => {
@@ -194,12 +289,16 @@ export function createSlidesTabComponent(deps: {
       const observer = new ResizeObserver(updateSize)
       observer.observe(container)
       return () => observer.disconnect()
-    }, [canvasW, canvasH, isFullscreen, sidebarOpen, notesOpen, loading, errorKind])
+    }, [canvasW, canvasH, isFullscreen, sidebarOpen, notesOpen, commentsOpen, loading, errorKind])
 
     // 全屏状态同步
     useEffect(() => {
       const onFsChange = () => {
-        setIsFullscreen(document.fullscreenElement === rootRef.current)
+        const fs = document.fullscreenElement === rootRef.current
+        setIsFullscreen(fs)
+        if (fs) {
+          setCommentMode(false)
+        }
       }
       document.addEventListener('fullscreenchange', onFsChange)
       return () => document.removeEventListener('fullscreenchange', onFsChange)
@@ -235,6 +334,24 @@ export function createSlidesTabComponent(deps: {
         revealAllFragments: false,
       })
     }, [activeSlide?.id, activeSlide?.exists, version, aspect, postToStage])
+
+    // 同步演示态、批注模式与批注浮层数据给沙箱舞台
+    useEffect(() => {
+      postToStage({ type: 'set-presentation-mode', presenting: isFullscreen })
+    }, [isFullscreen, postToStage])
+
+    useEffect(() => {
+      postToStage({ type: 'set-comment-mode', enabled: !isFullscreen && commentMode })
+    }, [commentMode, isFullscreen, postToStage])
+
+    useEffect(() => {
+      postToStage({
+        type: 'sync-comments',
+        comments,
+        activeCommentId,
+        draftAnchor: pendingAnchor,
+      })
+    }, [comments, activeCommentId, pendingAnchor, postToStage])
 
     const jumpToIndex = useCallback(
       (nextIndex: number) => {
@@ -281,6 +398,275 @@ export function createSlidesTabComponent(deps: {
       setZoom((prev) => clampZoom(prev + factor))
     }, [isFullscreen])
 
+    // ── 批注派发与操作处理 ───────────────────────────────────────────────────
+
+    const resolveTargetSessionId = useCallback((): string | null => {
+      return chat.sessionId ?? snapshot?.meta.sessionId ?? null
+    }, [chat.sessionId, snapshot?.meta.sessionId])
+
+    const dispatchThreadsToChat = useCallback(
+      (threads: readonly ArtifactCommentThread[]): boolean => {
+        if (threads.length === 0) return false
+        const targetSessionId = resolveTargetSessionId()
+        if (!targetSessionId) {
+          showNotice('error', t('comments.noSession'))
+          return false
+        }
+        const message = formatCommentsForChatDispatch({
+          artifactId,
+          artifactTitle: title,
+          slides,
+          threads,
+          isZh,
+        })
+        // 普通发送会等到模型整轮流结束才 resolve；提交落盘完成后异步投递，避免阻塞审阅界面继续操作。
+        void chat.sendMessage(targetSessionId, message).catch((error) => {
+          logger.warn('dispatch artifact comments to chat failed', { artifactId, error })
+        })
+        showNotice('success', t('comments.dispatched', { count: threads.length }))
+        return true
+      },
+      [artifactId, chat, isZh, resolveTargetSessionId, showNotice, slides, t, title],
+    )
+
+    const handleCreateComment = useCallback(
+      async (anchor: ArtifactCommentAnchor, body: string, sendNow: boolean) => {
+        if (sendNow && !resolveTargetSessionId()) {
+          showNotice('error', t('comments.noSession'))
+          return
+        }
+        setDispatchingComments(sendNow)
+        try {
+          const created = await bridge.createComment(artifactId, {
+            anchor,
+            body,
+            status: sendNow ? 'open' : 'draft',
+          })
+          setPendingAnchor(null)
+          setActiveCommentId(created.id)
+          await loadComments()
+          if (sendNow) {
+            dispatchThreadsToChat([created])
+          }
+        } catch (error) {
+          logger.warn('create artifact comment failed', { artifactId, error })
+          showNotice('error', t('comments.actionFailed'))
+        } finally {
+          setDispatchingComments(false)
+        }
+      },
+      [artifactId, dispatchThreadsToChat, loadComments, resolveTargetSessionId, showNotice, t],
+    )
+
+    const handleSendAllDrafts = useCallback(async () => {
+      if (draftCount === 0 || dispatchingComments) return
+      if (!resolveTargetSessionId()) {
+        showNotice('error', t('comments.noSession'))
+        return
+      }
+      setDispatchingComments(true)
+      try {
+        const submitted = await bridge.submitComments(artifactId)
+        await loadComments()
+        if (submitted.length > 0) {
+          dispatchThreadsToChat(submitted)
+        }
+      } catch (error) {
+        logger.warn('submit draft comments failed', { artifactId, error })
+        showNotice('error', t('comments.actionFailed'))
+      } finally {
+        setDispatchingComments(false)
+      }
+    }, [artifactId, dispatchThreadsToChat, dispatchingComments, draftCount, loadComments, resolveTargetSessionId, showNotice, t])
+
+    const handleSendSingleDraft = useCallback(
+      async (commentId: string) => {
+        if (dispatchingComments) return
+        if (!resolveTargetSessionId()) {
+          showNotice('error', t('comments.noSession'))
+          return
+        }
+        setDispatchingComments(true)
+        try {
+          const submitted = await bridge.submitComments(artifactId, [commentId])
+          await loadComments()
+          if (submitted.length > 0) {
+            dispatchThreadsToChat(submitted)
+          }
+        } catch (error) {
+          logger.warn('submit single draft comment failed', { artifactId, commentId, error })
+          showNotice('error', t('comments.actionFailed'))
+        } finally {
+          setDispatchingComments(false)
+        }
+      },
+      [artifactId, dispatchThreadsToChat, dispatchingComments, loadComments, resolveTargetSessionId, showNotice, t],
+    )
+
+    const handleUpdateDraft = useCallback(
+      async (commentId: string, body: string) => {
+        try {
+          await bridge.updateCommentDraft(artifactId, commentId, body)
+          await loadComments()
+        } catch (error) {
+          logger.warn('update comment draft failed', { artifactId, commentId, error })
+          showNotice('error', t('comments.actionFailed'))
+        }
+      },
+      [artifactId, loadComments, showNotice, t],
+    )
+
+    const handleReplyComment = useCallback(
+      async (commentId: string, body: string, sendToAi: boolean) => {
+        if (sendToAi && !resolveTargetSessionId()) {
+          showNotice('error', t('comments.noSession'))
+          return
+        }
+        setDispatchingComments(sendToAi)
+        try {
+          const updated = await bridge.replyComment(artifactId, commentId, body, sendToAi ? true : undefined)
+          await loadComments()
+          if (sendToAi) {
+            dispatchThreadsToChat([updated])
+          }
+        } catch (error) {
+          logger.warn('reply comment failed', { artifactId, commentId, error })
+          showNotice('error', t('comments.actionFailed'))
+        } finally {
+          setDispatchingComments(false)
+        }
+      },
+      [artifactId, dispatchThreadsToChat, loadComments, resolveTargetSessionId, showNotice, t],
+    )
+
+    const handleSetCommentStatus = useCallback(
+      async (commentId: string, status: 'open' | 'resolved') => {
+        try {
+          await bridge.setCommentStatus(artifactId, commentId, status)
+          await loadComments()
+        } catch (error) {
+          logger.warn('set comment status failed', { artifactId, commentId, status, error })
+          showNotice('error', t('comments.actionFailed'))
+        }
+      },
+      [artifactId, loadComments, showNotice, t],
+    )
+
+    const handleDeleteComment = useCallback(
+      async (commentId: string) => {
+        try {
+          await bridge.deleteComment(artifactId, commentId)
+          if (activeCommentId === commentId) setActiveCommentId(null)
+          await loadComments()
+        } catch (error) {
+          logger.warn('delete comment failed', { artifactId, commentId, error })
+          showNotice('error', t('comments.actionFailed'))
+        }
+      },
+      [activeCommentId, artifactId, loadComments, showNotice, t],
+    )
+
+    const handleSelectComment = useCallback(
+      (thread: ArtifactCommentThread) => {
+        setActiveCommentId(thread.id)
+        if (thread.anchor.slideId !== activeSlide?.id) {
+          pendingHighlightRef.current = thread.id
+          setActiveSlideId(thread.anchor.slideId)
+        } else {
+          postToStage({ type: 'highlight-comment', commentId: thread.id })
+        }
+      },
+      [activeSlide?.id, postToStage],
+    )
+
+    const openCommentsDrawer = useCallback(() => {
+      setCommentsOpen(true)
+      // 右栏较窄时自动折叠左侧缩略图轨，避免同时展开两翼把舞台挤压过小
+      const rootW = rootRef.current?.clientWidth ?? 0
+      if (rootW > 0 && rootW < 820) {
+        setSidebarOpen(false)
+      }
+    }, [])
+
+    const toggleCommentsDrawer = useCallback(() => {
+      setCommentsOpen((prev) => {
+        const next = !prev
+        if (next) {
+          const rootW = rootRef.current?.clientWidth ?? 0
+          if (rootW > 0 && rootW < 820) {
+            setSidebarOpen(false)
+          }
+        }
+        return next
+      })
+    }, [])
+
+    const toggleSidebar = useCallback(() => {
+      setSidebarOpen((prev) => {
+        const next = !prev
+        if (next) {
+          const rootW = rootRef.current?.clientWidth ?? 0
+          if (rootW > 0 && rootW < 820) {
+            setCommentsOpen(false)
+          }
+        }
+        return next
+      })
+    }, [])
+
+    const handleAddSlideComment = useCallback(() => {
+      if (!activeSlide?.id) return
+      openCommentsDrawer()
+      setPendingAnchor({ kind: 'slide', slideId: activeSlide.id })
+    }, [activeSlide?.id, openCommentsDrawer])
+
+    // ── 静态文本双击回写 & 演讲者备注保存 ───────────────────────────────────
+
+    const handleInlineTextCommit = useCallback(
+      async (slideId: string, baseVersion: number, textPath: string, newText: string, expectedText: string) => {
+        try {
+          await bridge.patchSlideText(artifactId, baseVersion, slideId, textPath, newText, expectedText)
+          showNotice('success', t('edit.textSaved'))
+        } catch (error) {
+          const code = (error as { code?: string })?.code
+          logger.warn('patch slide static text failed', { artifactId, slideId, textPath, error })
+          if (code === 'ftai-artifacts/conflict') {
+            showNotice('error', t('edit.textConflict'))
+            void loadSnapshot()
+          } else {
+            postToStage({ type: 'text-revert', textPath, originalText: expectedText })
+            showNotice('error', t('edit.textFailed'))
+          }
+        }
+      },
+      [artifactId, loadSnapshot, postToStage, showNotice, t],
+    )
+
+    const commitSpeakerNotes = useCallback(async () => {
+      if (!activeSlide?.exists) return
+      const currentSaved = (activeSlide.notes ?? '').trim()
+      const nextTrimmed = notesDraft.trim()
+      if (nextTrimmed === currentSaved) return
+      setNotesState('saving')
+      try {
+        await bridge.patchSlideNotes(artifactId, version, activeSlide.id, notesDraft)
+        setNotesState('saved')
+        if (notesSavedTimerRef.current !== null) {
+          window.clearTimeout(notesSavedTimerRef.current)
+        }
+        notesSavedTimerRef.current = window.setTimeout(() => {
+          setNotesState('idle')
+          notesSavedTimerRef.current = null
+        }, 1600)
+      } catch (error) {
+        setNotesState('idle')
+        const code = (error as { code?: string })?.code
+        logger.warn('patch speaker notes failed', { artifactId, slideId: activeSlide.id, error })
+        showNotice('error', code === 'ftai-artifacts/conflict' ? t('edit.textConflict') : t('notes.saveFailed'))
+        if (code === 'ftai-artifacts/conflict') void loadSnapshot()
+      }
+    }, [activeSlide?.exists, activeSlide?.id, activeSlide?.notes, artifactId, loadSnapshot, notesDraft, showNotice, t, version])
+
     // 监听来自沙箱舞台 iframe 的 postMessage（严格校验 origin）
     useEffect(() => {
       const expectedOrigin = artifactStageOrigin(artifactId)
@@ -292,6 +678,9 @@ export function createSlidesTabComponent(deps: {
 
         if (data.type === 'ready') {
           stageReadyRef.current = true
+          postToStage({ type: 'set-presentation-mode', presenting: isFullscreen })
+          postToStage({ type: 'set-comment-mode', enabled: !isFullscreen && commentMode })
+          postToStage({ type: 'sync-comments', comments, activeCommentId, draftAnchor: pendingAnchor })
           if (activeSlide?.exists) {
             postToStage({
               type: 'render',
@@ -301,6 +690,40 @@ export function createSlidesTabComponent(deps: {
               revealAllFragments: false,
             })
           }
+          return
+        }
+
+        if (data.type === 'rendered') {
+          if (pendingHighlightRef.current) {
+            const targetId = pendingHighlightRef.current
+            pendingHighlightRef.current = null
+            postToStage({ type: 'highlight-comment', commentId: targetId })
+          }
+          return
+        }
+
+        if (data.type === 'comment-anchor-picked' && data.anchor && typeof data.anchor === 'object') {
+          setPendingAnchor(data.anchor as ArtifactCommentAnchor)
+          openCommentsDrawer()
+          return
+        }
+
+        if (data.type === 'comment-pin-click' && typeof data.commentId === 'string') {
+          setActiveCommentId(data.commentId)
+          openCommentsDrawer()
+          postToStage({ type: 'highlight-comment', commentId: data.commentId })
+          return
+        }
+
+        if (
+          data.type === 'text-commit'
+          && typeof data.slideId === 'string'
+          && typeof data.textPath === 'string'
+          && typeof data.newText === 'string'
+          && typeof data.expectedText === 'string'
+        ) {
+          const baseVer = typeof data.version === 'number' ? data.version : version
+          void handleInlineTextCommit(data.slideId, baseVer, data.textPath, data.newText, data.expectedText)
           return
         }
 
@@ -321,8 +744,18 @@ export function createSlidesTabComponent(deps: {
             stepPrev()
           } else if (k === 'f' || k === 'F') {
             toggleFullscreen()
-          } else if (k === 'Escape' && isFullscreen) {
-            void document.exitFullscreen?.()
+          } else if (k === 'c' || k === 'C') {
+            if (!isFullscreen) {
+              setCommentMode((prev) => !prev)
+            }
+          } else if (k === 'Escape') {
+            if (isFullscreen) {
+              void document.exitFullscreen?.()
+            } else if (pendingAnchor) {
+              setPendingAnchor(null)
+            } else if (commentMode) {
+              setCommentMode(false)
+            }
           } else if (!isFullscreen && (k === '+' || k === '=')) {
             zoomIn()
           } else if (!isFullscreen && k === '-') {
@@ -348,12 +781,18 @@ export function createSlidesTabComponent(deps: {
       return () => window.removeEventListener('message', onMessage)
     }, [
       artifactId,
+      activeCommentId,
       activeIndex,
       activeSlide?.id,
       activeSlide?.exists,
       aspect,
+      commentMode,
+      comments,
+      handleInlineTextCommit,
       isFullscreen,
       jumpToIndex,
+      openCommentsDrawer,
+      pendingAnchor,
       postToStage,
       slides.length,
       stepNext,
@@ -380,9 +819,9 @@ export function createSlidesTabComponent(deps: {
       return () => container.removeEventListener('wheel', onWheel)
     }, [applyWheelZoom, loading, errorKind])
 
-    // 容器级键盘快捷键（未处于标题编辑态时生效）
+    // 容器级键盘快捷键（处于任意输入框/文本框编辑态时不拦截）
     const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-      if (editingTitle) return
+      if (editingTitle || isEditableTarget(event.target)) return
       if (event.key === 'ArrowRight' || event.key === 'ArrowDown' || event.key === ' ') {
         event.preventDefault()
         stepNext()
@@ -392,6 +831,17 @@ export function createSlidesTabComponent(deps: {
       } else if (event.key === 'f' || event.key === 'F') {
         event.preventDefault()
         toggleFullscreen()
+      } else if (!isFullscreen && (event.key === 'c' || event.key === 'C')) {
+        event.preventDefault()
+        setCommentMode((prev) => !prev)
+      } else if (event.key === 'Escape') {
+        if (pendingAnchor) {
+          event.preventDefault()
+          setPendingAnchor(null)
+        } else if (commentMode) {
+          event.preventDefault()
+          setCommentMode(false)
+        }
       } else if (!isFullscreen && (event.key === '+' || event.key === '=')) {
         event.preventDefault()
         zoomIn()
@@ -480,7 +930,7 @@ export function createSlidesTabComponent(deps: {
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    onClick={() => setSidebarOpen((open) => !open)}
+                    onClick={toggleSidebar}
                     aria-label={t('toolbar.toggleSidebar')}
                   >
                     {sidebarOpen ? (
@@ -558,6 +1008,55 @@ export function createSlidesTabComponent(deps: {
                 </Tooltip>
               </div>
 
+              {/* 存在待发草稿且批注抽屉未展开时，顶栏提供一键发送主按钮 */}
+              {draftCount > 0 && !commentsOpen && (
+                <Button
+                  variant="default"
+                  size="xs"
+                  disabled={dispatchingComments}
+                  onClick={() => void handleSendAllDrafts()}
+                  className="mr-0.5 gap-1"
+                >
+                  <IconSend className="size-3.5" aria-hidden="true" />
+                  <span>{t('toolbar.sendDraftsShort', { count: draftCount })}</span>
+                </Button>
+              )}
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant={commentMode ? 'secondary' : 'ghost'}
+                    size="icon-xs"
+                    disabled={!activeSlide?.exists}
+                    onClick={() => setCommentMode((prev) => !prev)}
+                    aria-label={t('toolbar.annotateMode')}
+                    aria-pressed={commentMode}
+                  >
+                    <IconMessagePlus className="size-4" aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{t('toolbar.annotateMode')}</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant={commentsOpen ? 'secondary' : 'ghost'}
+                    size={unresolvedCount > 0 ? 'xs' : 'icon-xs'}
+                    onClick={toggleCommentsDrawer}
+                    aria-label={t('toolbar.commentsDrawer')}
+                    aria-pressed={commentsOpen}
+                    className={unresolvedCount > 0 ? 'gap-1 px-1.5' : undefined}
+                  >
+                    <IconMessageCircle className="size-4" aria-hidden="true" />
+                    {unresolvedCount > 0 && (
+                      <span className="text-2xs font-medium tabular-nums">{String(unresolvedCount)}</span>
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{t('toolbar.commentsDrawer')}</TooltipContent>
+              </Tooltip>
+
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -601,7 +1100,7 @@ export function createSlidesTabComponent(deps: {
           </div>
         )}
 
-        {/* 中部：左侧缩略图轨 + 自适应舞台 */}
+        {/* 中部：左侧缩略图轨 + 自适应舞台 + 可选右侧批注抽屉 */}
         <div className="flex min-h-0 flex-1">
           {!isFullscreen && sidebarOpen && (
             <div className="flex w-44 shrink-0 flex-col border-r border-border bg-muted/30">
@@ -609,6 +1108,7 @@ export function createSlidesTabComponent(deps: {
                 <div className="flex flex-col gap-2 p-2">
                   {slides.map((slide, idx) => {
                     const selected = idx === activeIndex
+                    const badge = unresolvedBySlide.get(slide.id)
                     return (
                       <div key={slide.id} className="flex flex-col gap-1">
                         {slide.sectionTitle && (
@@ -650,6 +1150,17 @@ export function createSlidesTabComponent(deps: {
                             <span className="absolute bottom-1 left-1 rounded bg-background/85 px-1.5 py-0.5 text-xs tabular-nums text-foreground">
                               {idx + 1}
                             </span>
+                            {badge && badge.total > 0 && (
+                              <span
+                                className={`absolute top-1 right-1 inline-flex min-w-5 items-center justify-center rounded-full px-1 py-0.5 text-3xs font-semibold tabular-nums shadow-xs ${
+                                  badge.hasDraft
+                                    ? 'bg-warning text-background'
+                                    : 'bg-primary text-primary-foreground'
+                                }`}
+                              >
+                                {String(badge.total)}
+                              </span>
+                            )}
                           </div>
                         </button>
                       </div>
@@ -660,8 +1171,24 @@ export function createSlidesTabComponent(deps: {
             </div>
           )}
 
-          {/* 中间舞台区域（外层相对定位承载悬浮缩放条，内层支持放大后四向平移滚动且未放大时零滚动条居中） */}
+          {/* 中间舞台区域 */}
           <div className="relative flex min-h-0 flex-1 overflow-hidden">
+            {/* 批注模式顶部轻量提示条 */}
+            {!isFullscreen && commentMode && activeSlide?.exists && (
+              <div className="absolute top-3 left-1/2 z-10 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-2 rounded-full border border-primary/40 bg-background/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur">
+                <IconMessagePlus className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <span className="truncate">{t('comments.modeBanner')}</span>
+                <button
+                  type="button"
+                  onClick={() => setCommentMode(false)}
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-2xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <IconX className="size-3" aria-hidden="true" />
+                  <span>{t('comments.exitMode')}</span>
+                </button>
+              </div>
+            )}
+
             <div
               ref={stageWrapRef}
               className={`min-h-0 flex-1 ${
@@ -696,7 +1223,7 @@ export function createSlidesTabComponent(deps: {
               )}
             </div>
 
-            {/* 侧边栏态悬浮缩放条：固定在舞台右下角，不挤占顶栏也不撑开滚动区域 */}
+            {/* 侧边栏态悬浮缩放条 */}
             {!isFullscreen && activeSlide?.exists && (
               <div className="absolute right-3 bottom-3 z-10 flex items-center gap-0.5 rounded-full border border-border/70 bg-background/90 px-1.5 py-1 shadow-sm backdrop-blur">
                 <Tooltip>
@@ -778,21 +1305,64 @@ export function createSlidesTabComponent(deps: {
               </div>
             )}
           </div>
+
+          {/* 右侧批注抽屉（全屏演示时自动隐藏） */}
+          {!isFullscreen && commentsOpen && (
+            <CommentsPanel
+              messages={scope}
+              slides={slides}
+              activeSlideId={activeSlide?.id ?? ''}
+              comments={comments}
+              activeCommentId={activeCommentId}
+              pendingAnchor={pendingAnchor}
+              dispatching={dispatchingComments}
+              onClose={() => setCommentsOpen(false)}
+              onAddSlideComment={handleAddSlideComment}
+              onCancelPending={() => setPendingAnchor(null)}
+              onCreateComment={handleCreateComment}
+              onSendAllDrafts={handleSendAllDrafts}
+              onSendSingleDraft={handleSendSingleDraft}
+              onUpdateDraft={handleUpdateDraft}
+              onReplyComment={handleReplyComment}
+              onSetStatus={handleSetCommentStatus}
+              onDeleteComment={handleDeleteComment}
+              onSelectComment={handleSelectComment}
+            />
+          )}
         </div>
 
-        {/* 底部演讲者备注栏 */}
+        {/* 底部演讲者备注栏（支持就地编辑并经 OCC 写回 `<aside>`） */}
         {!isFullscreen && notesOpen && (
-          <div className="flex max-h-40 shrink-0 flex-col border-t border-border bg-card">
+          <div className="flex shrink-0 flex-col border-t border-border bg-card">
             <div className="flex items-center justify-between border-b border-border/60 px-3 py-1.5">
               <span className="text-xs font-medium text-muted-foreground">{t('notes.title')}</span>
+              {notesState !== 'idle' && (
+                <span className={`text-2xs ${notesState === 'saved' ? 'text-success' : 'text-muted-foreground'}`}>
+                  {notesState === 'saving' ? t('notes.saving') : t('notes.saved')}
+                </span>
+              )}
             </div>
-            <ScrollArea className="min-h-0 flex-1">
-              <div className="whitespace-pre-wrap px-3 py-2 text-xs leading-relaxed text-foreground">
-                {activeSlide?.notes ? activeSlide.notes : (
-                  <span className="text-muted-foreground">{t('notes.empty')}</span>
-                )}
-              </div>
-            </ScrollArea>
+            <div className="px-3 py-2">
+              <Textarea
+                rows={3}
+                disabled={!activeSlide?.exists}
+                value={notesDraft}
+                placeholder={t('notes.placeholder')}
+                onFocus={() => setNotesFocused(true)}
+                onChange={(e) => setNotesDraft(e.target.value)}
+                onBlur={() => {
+                  setNotesFocused(false)
+                  void commitSpeakerNotes()
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault()
+                    void commitSpeakerNotes()
+                  }
+                }}
+                className="min-h-16 max-h-32 resize-y border-transparent bg-transparent px-0 py-0 text-xs leading-relaxed shadow-none focus-visible:border-border focus-visible:bg-background focus-visible:px-2 focus-visible:py-1.5"
+              />
+            </div>
           </div>
         )}
       </div>

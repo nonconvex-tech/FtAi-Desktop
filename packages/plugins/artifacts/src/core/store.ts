@@ -136,6 +136,17 @@ export class ArtifactStore {
     }
   }
 
+  /** 供同属核心底座的批注子存储复用单实例串行写锁，避免并发写撕裂。 */
+  runExclusive<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const safeId = assertValidArtifactUuid(id)
+    return this.withLock(safeId, fn)
+  }
+
+  /** 广播产物级事件到所有远端订阅者（供核心子模块复用事件流）。 */
+  emitEvent(event: ArtifactEvent): void {
+    this.emit(event)
+  }
+
   instanceDir(id: string): string {
     const safeId = assertValidArtifactUuid(id)
     return resolveConfinedPath(this.rootDir, safeId)

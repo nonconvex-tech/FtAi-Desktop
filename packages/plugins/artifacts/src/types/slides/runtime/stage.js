@@ -12,6 +12,11 @@
   }
 
   const canvas = document.getElementById('ftai-canvas')
+  const overlayCanvas = document.getElementById('ftai-overlay-canvas')
+  const hoverBox = document.getElementById('ftai-hover-box')
+  const dragBox = document.getElementById('ftai-drag-box')
+  const pinsLayer = document.getElementById('ftai-pins-layer')
+
   let canvasW = query.get('aspect') === '4:3' ? 1440 : 1920
   let canvasH = 1080
   let currentSlideId = query.get('slide') || ''
@@ -19,7 +24,25 @@
   let currentDeckCssVersion = -1
   let renderToken = 0
 
-  /** 缓存已加载的同源离线库（如 /_vendor/echarts.min.js），避免换页重复下载执行。 */
+  let isPresenting = false
+  let commentMode = false
+  let syncedComments = []
+  let activeCommentId = null
+  let pendingDraftAnchor = null
+  let activeEditingEl = null
+  let dragState = null
+
+  /** 与服务端 `text-patch.ts` 100% 同构的可编辑标签与跳过子树规则。 */
+  const EDITABLE_TEXT_TAGS = new Set([
+    'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+    'p', 'li', 'td', 'th', 'blockquote', 'figcaption', 'span', 'div',
+  ])
+  const SKIP_SUBTREE_TAGS = new Set([
+    'aside', 'script', 'style', 'svg', 'canvas', 'noscript', 'template',
+  ])
+  const SINGLE_LINE_HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6'])
+
+  /** 缓存已加载的同源离线库（如 `/_vendor/echarts.min.js`），避免换页重复下载执行。 */
   const loadedScripts = new Map()
 
   function postToHost(payload) {
@@ -29,12 +52,18 @@
   }
 
   function applyCanvasSize() {
-    canvas.style.width = canvasW + 'px'
-    canvas.style.height = canvasH + 'px'
     const availW = window.innerWidth || canvasW
     const availH = window.innerHeight || canvasH
-    const scale = Math.min(availW / canvasW, availH / canvasH)
-    canvas.style.transform = 'translate(-50%, -50%) scale(' + Math.max(scale, 0.02) + ')'
+    const scale = Math.max(Math.min(availW / canvasW, availH / canvasH), 0.02)
+    const transform = 'translate(-50%, -50%) scale(' + scale + ')'
+    canvas.style.width = canvasW + 'px'
+    canvas.style.height = canvasH + 'px'
+    canvas.style.transform = transform
+    if (overlayCanvas) {
+      overlayCanvas.style.width = canvasW + 'px'
+      overlayCanvas.style.height = canvasH + 'px'
+      overlayCanvas.style.transform = transform
+    }
   }
 
   function reportDiagnostic(kind, detail) {
@@ -51,12 +80,10 @@
   }
 
   window.addEventListener('error', (event) => {
-    // 捕获阶段监听 <img>/<script>/<link> 资源加载失败
     const target = event.target
     if (target && target !== window && target instanceof HTMLElement) {
       const tag = target.tagName.toLowerCase()
       const src = target.getAttribute('src') || target.getAttribute('href') || ''
-      // deck.css 是可选文件，缺失不视作故障
       if (tag === 'link' && src.startsWith('/project/deck.css')) return
       reportDiagnostic('asset_error', `<${tag}> failed to load: ${src}`)
       return
@@ -96,11 +123,6 @@
     return promise
   }
 
-  /**
-   * 按文档顺序激活幻灯片片段内的脚本：
-   * - 同源外链脚本（如 `/_vendor/echarts.min.js`）按需加载并去重缓存；
-   * - 内联脚本使用独立 IIFE 包裹执行，防止换页时 `const`/`let` 顶层重定义冲突。
-   */
   async function executeSlideScripts(scripts, token) {
     for (const orig of scripts) {
       if (token !== renderToken) return
@@ -158,7 +180,458 @@
     }
   }
 
+  /**
+   * 在脚本执行前按源码 DOM 树 DFS 顺序标注静态纯文本叶子节点：
+   * 脚本动态插入的节点不会带 `data-ftai-text-path`，从而天然禁止误编辑。
+   */
+  function tagStaticEditableTextNodes(section) {
+    if (!section || mode !== 'stage') return
+    function walk(parent, prefix) {
+      const children = parent.children
+      for (let i = 0; i < children.length; i += 1) {
+        const child = children[i]
+        const tag = child.tagName.toLowerCase()
+        if (SKIP_SUBTREE_TAGS.has(tag)) continue
+        const path = prefix ? prefix + '/' + String(i) : String(i)
+        if (child.children.length === 0) {
+          if (EDITABLE_TEXT_TAGS.has(tag) && (child.textContent || '').trim().length > 0) {
+            child.setAttribute('data-ftai-text-path', path)
+            child.setAttribute('data-ftai-orig-text', child.textContent || '')
+          }
+        } else {
+          walk(child, path)
+        }
+      }
+    }
+    walk(section, '')
+  }
+
+  // ── 静态文本双击就地编辑 ──────────────────────────────────────────────────
+
+  function finishInlineEdit(commit) {
+    const el = activeEditingEl
+    if (!el) return
+    activeEditingEl = null
+    const textPath = el.getAttribute('data-ftai-text-path') || ''
+    const origText = el.getAttribute('data-ftai-orig-text') || ''
+    el.classList.remove('ftai-inline-editing')
+    el.removeAttribute('contenteditable')
+
+    if (!commit) {
+      el.textContent = origText
+      return
+    }
+
+    const nextText = (el.textContent || '').replace(/\r\n/g, '\n')
+    if (nextText === origText) return
+    el.setAttribute('data-ftai-orig-text', nextText)
+    postToHost({
+      type: 'text-commit',
+      slideId: currentSlideId,
+      version: currentVersion,
+      textPath,
+      newText: nextText,
+      expectedText: origText,
+    })
+  }
+
+  function startInlineEdit(el) {
+    if (mode !== 'stage' || isPresenting || commentMode) return
+    if (activeEditingEl === el) return
+    if (activeEditingEl) finishInlineEdit(true)
+
+    activeEditingEl = el
+    el.setAttribute('data-ftai-orig-text', el.textContent || '')
+    try {
+      el.setAttribute('contenteditable', 'plaintext-only')
+      if (el.contentEditable !== 'plaintext-only') {
+        el.contentEditable = 'true'
+      }
+    } catch {
+      el.contentEditable = 'true'
+    }
+    el.classList.add('ftai-inline-editing')
+    el.focus()
+
+    // 选中全部文本便于快速改字
+    try {
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const sel = window.getSelection()
+      if (sel) {
+        sel.removeAllRanges()
+        sel.addRange(range)
+      }
+    } catch {}
+  }
+
+  if (mode === 'stage') {
+    canvas.addEventListener('dblclick', (event) => {
+      if (isPresenting || commentMode) return
+      const target = event.target instanceof Element ? event.target.closest('[data-ftai-text-path]') : null
+      if (!target || !(target instanceof HTMLElement)) return
+      event.preventDefault()
+      event.stopPropagation()
+      startInlineEdit(target)
+    })
+
+    canvas.addEventListener('paste', (event) => {
+      if (!activeEditingEl) return
+      event.preventDefault()
+      const plain = event.clipboardData ? event.clipboardData.getData('text/plain') : ''
+      document.execCommand('insertText', false, plain)
+    })
+
+    canvas.addEventListener('keydown', (event) => {
+      if (!activeEditingEl) return
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        event.stopPropagation()
+        finishInlineEdit(false)
+        return
+      }
+      const tag = activeEditingEl.tagName.toLowerCase()
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey || SINGLE_LINE_HEADING_TAGS.has(tag))) {
+        event.preventDefault()
+        event.stopPropagation()
+        finishInlineEdit(true)
+      }
+    })
+
+    canvas.addEventListener('focusout', (event) => {
+      if (!activeEditingEl) return
+      if (event.target === activeEditingEl) {
+        finishInlineEdit(true)
+      }
+    })
+  }
+
+  // ── 批注浮层与元素锚点抓取 ───────────────────────────────────────────────
+
+  function clientToLogical(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return { x: 0, y: 0 }
+    const x = Math.max(0, Math.min(canvasW, ((clientX - rect.left) / rect.width) * canvasW))
+    const y = Math.max(0, Math.min(canvasH, ((clientY - rect.top) / rect.height) * canvasH))
+    return { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }
+  }
+
+  function rectToLogicalBox(el) {
+    const canvasRect = canvas.getBoundingClientRect()
+    const elRect = el.getBoundingClientRect()
+    if (!canvasRect.width || !canvasRect.height) return null
+    const x = ((elRect.left - canvasRect.left) / canvasRect.width) * canvasW
+    const y = ((elRect.top - canvasRect.top) / canvasRect.height) * canvasH
+    const w = (elRect.width / canvasRect.width) * canvasW
+    const h = (elRect.height / canvasRect.height) * canvasH
+    if (w <= 0 || h <= 0) return null
+    return { x, y, w, h }
+  }
+
+  function buildElementSelector(el, section) {
+    const parts = []
+    let curr = el
+    while (curr && curr !== section && curr instanceof Element && parts.length < 5) {
+      const tag = curr.tagName.toLowerCase()
+      let part = tag
+      if (curr.id) {
+        part += '#' + curr.id
+        parts.unshift(part)
+        break
+      }
+      const classes = Array.from(curr.classList)
+        .filter((c) => !c.startsWith('ftai-'))
+        .slice(0, 2)
+      if (classes.length > 0) {
+        part += '.' + classes.join('.')
+      }
+      const parent = curr.parentElement
+      if (parent) {
+        const sameTag = Array.from(parent.children).filter((s) => s.tagName === curr.tagName)
+        if (sameTag.length > 1) {
+          part += ':nth-of-type(' + String(sameTag.indexOf(curr) + 1) + ')'
+        }
+      }
+      parts.unshift(part)
+      curr = curr.parentElement
+    }
+    return parts.join(' > ').slice(0, 200)
+  }
+
+  function captureElementSnapshot(el, section) {
+    if (!el || !(el instanceof Element)) return undefined
+    const tag = el.tagName.toLowerCase()
+    const selector = buildElementSelector(el, section)
+    const excerpt = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+    let outerHtmlSnippet = ''
+    try {
+      const clone = el.cloneNode(true)
+      if (clone instanceof Element) {
+        clone.removeAttribute('data-ftai-text-path')
+        clone.removeAttribute('data-ftai-orig-text')
+        for (const inner of clone.querySelectorAll('[data-ftai-text-path]')) {
+          inner.removeAttribute('data-ftai-text-path')
+          inner.removeAttribute('data-ftai-orig-text')
+        }
+        outerHtmlSnippet = clone.outerHTML.replace(/\s+/g, ' ').trim().slice(0, 300)
+      }
+    } catch {}
+    return {
+      tag,
+      ...(selector ? { selector } : {}),
+      ...(excerpt ? { excerpt } : {}),
+      ...(outerHtmlSnippet ? { outerHtmlSnippet } : {}),
+    }
+  }
+
+  function hitSlideElementAt(clientX, clientY) {
+    const section = canvas.querySelector(':scope > section')
+    if (!section) return null
+    const list = document.elementsFromPoint(clientX, clientY)
+    for (const el of list) {
+      if (!section.contains(el) || el === section) continue
+      const tag = el.tagName.toLowerCase()
+      if (tag === 'style' || tag === 'script' || tag === 'aside') continue
+      return el
+    }
+    return null
+  }
+
+  function collectElementsInLogicalBox(box) {
+    const section = canvas.querySelector(':scope > section')
+    if (!section) return []
+    const candidates = []
+    const all = section.querySelectorAll('*')
+    for (const el of all) {
+      const tag = el.tagName.toLowerCase()
+      if (tag === 'style' || tag === 'script' || tag === 'aside') continue
+      // 跳过 SVG 内部碎图形，保留整个 <svg> 作为视觉单元
+      if (el instanceof SVGElement && tag !== 'svg') continue
+      const elBox = rectToLogicalBox(el)
+      if (!elBox) continue
+      const ix1 = Math.max(box.x, elBox.x)
+      const iy1 = Math.max(box.y, elBox.y)
+      const ix2 = Math.min(box.x + box.w, elBox.x + elBox.w)
+      const iy2 = Math.min(box.y + box.h, elBox.y + elBox.h)
+      if (ix2 <= ix1 || iy2 <= iy1) continue
+      const overlapArea = (ix2 - ix1) * (iy2 - iy1)
+      const elArea = elBox.w * elBox.h
+      if (overlapArea / Math.max(elArea, 1) < 0.2 && overlapArea < 1600) continue
+      // 优先叶子或独立图表/媒体块，避免选区只命中外层布局容器
+      const isLeafOrMedia = el.children.length === 0 || tag === 'svg' || tag === 'canvas' || tag === 'img' || tag === 'table'
+      if (!isLeafOrMedia) continue
+      candidates.push({ el, overlapArea })
+    }
+    candidates.sort((a, b) => b.overlapArea - a.overlapArea)
+    const snapshots = []
+    for (const item of candidates.slice(0, 4)) {
+      const snap = captureElementSnapshot(item.el, section)
+      if (snap) snapshots.push(snap)
+    }
+    return snapshots
+  }
+
+  function updateHoverBox(el) {
+    if (!hoverBox) return
+    if (!el || !commentMode || dragState) {
+      hoverBox.style.display = 'none'
+      return
+    }
+    const box = rectToLogicalBox(el)
+    if (!box) {
+      hoverBox.style.display = 'none'
+      return
+    }
+    hoverBox.style.display = 'block'
+    hoverBox.style.left = box.x + 'px'
+    hoverBox.style.top = box.y + 'px'
+    hoverBox.style.width = box.w + 'px'
+    hoverBox.style.height = box.h + 'px'
+  }
+
+  function renderCommentOverlays() {
+    if (!pinsLayer || mode !== 'stage') return
+    pinsLayer.innerHTML = ''
+    if (isPresenting) return
+
+    const slideComments = syncedComments.filter((c) => c.anchor && c.anchor.slideId === currentSlideId)
+
+    for (const thread of slideComments) {
+      const anchor = thread.anchor
+      if (anchor.kind === 'point') {
+        const pin = document.createElement('button')
+        pin.type = 'button'
+        pin.className = `ftai-pin status-${thread.status}${thread.id === activeCommentId ? ' is-active' : ''}`
+        pin.dataset.commentId = thread.id
+        pin.style.left = anchor.x + 'px'
+        pin.style.top = anchor.y + 'px'
+        pin.textContent = String(thread.number)
+        pin.title = `#${thread.number}`
+        pin.addEventListener('click', (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          postToHost({ type: 'comment-pin-click', commentId: thread.id })
+        })
+        pinsLayer.appendChild(pin)
+      } else if (anchor.kind === 'area') {
+        const area = document.createElement('div')
+        area.className = `ftai-area status-${thread.status}${thread.id === activeCommentId ? ' is-active' : ''}`
+        area.dataset.commentId = thread.id
+        area.style.left = anchor.x + 'px'
+        area.style.top = anchor.y + 'px'
+        area.style.width = anchor.w + 'px'
+        area.style.height = anchor.h + 'px'
+        const badge = document.createElement('span')
+        badge.className = 'ftai-area-badge'
+        badge.textContent = String(thread.number)
+        area.appendChild(badge)
+        area.addEventListener('click', (event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          postToHost({ type: 'comment-pin-click', commentId: thread.id })
+        })
+        pinsLayer.appendChild(area)
+      }
+    }
+
+    // 正在撰写但尚未保存的新批注临时锚点预览
+    if (pendingDraftAnchor && pendingDraftAnchor.slideId === currentSlideId) {
+      if (pendingDraftAnchor.kind === 'point') {
+        const pin = document.createElement('div')
+        pin.className = 'ftai-pin is-pending'
+        pin.style.left = pendingDraftAnchor.x + 'px'
+        pin.style.top = pendingDraftAnchor.y + 'px'
+        pin.textContent = '+'
+        pinsLayer.appendChild(pin)
+      } else if (pendingDraftAnchor.kind === 'area') {
+        const area = document.createElement('div')
+        area.className = 'ftai-area is-pending'
+        area.style.left = pendingDraftAnchor.x + 'px'
+        area.style.top = pendingDraftAnchor.y + 'px'
+        area.style.width = pendingDraftAnchor.w + 'px'
+        area.style.height = pendingDraftAnchor.h + 'px'
+        pinsLayer.appendChild(area)
+      }
+    }
+  }
+
+  function pulseCommentMarker(commentId) {
+    if (!pinsLayer || !commentId) return
+    const target = pinsLayer.querySelector(`[data-comment-id="${CSS.escape(commentId)}"]`)
+    if (!target) return
+    target.classList.remove('ftai-pulse')
+    // 强制重排以重新触发脉冲动画
+    void target.offsetWidth
+    target.classList.add('ftai-pulse')
+  }
+
+  if (mode === 'stage' && overlayCanvas) {
+    overlayCanvas.addEventListener('pointermove', (event) => {
+      if (!commentMode) return
+      if (dragState) {
+        const pt = clientToLogical(event.clientX, event.clientY)
+        const x = Math.min(dragState.startX, pt.x)
+        const y = Math.min(dragState.startY, pt.y)
+        const w = Math.abs(pt.x - dragState.startX)
+        const h = Math.abs(pt.y - dragState.startY)
+        dragState.curX = pt.x
+        dragState.curY = pt.y
+        if (w > 12 || h > 12) {
+          dragState.isArea = true
+          if (hoverBox) hoverBox.style.display = 'none'
+          if (dragBox) {
+            dragBox.style.display = 'block'
+            dragBox.style.left = x + 'px'
+            dragBox.style.top = y + 'px'
+            dragBox.style.width = w + 'px'
+            dragBox.style.height = h + 'px'
+          }
+        }
+        return
+      }
+      const hit = hitSlideElementAt(event.clientX, event.clientY)
+      updateHoverBox(hit)
+    })
+
+    overlayCanvas.addEventListener('pointerleave', () => {
+      if (!dragState) updateHoverBox(null)
+    })
+
+    overlayCanvas.addEventListener('pointerdown', (event) => {
+      if (!commentMode || event.button !== 0) return
+      // 点击已有图钉/区域框时优先选中该线程，不新建锚点
+      if (event.target instanceof Element && event.target.closest('[data-comment-id]')) return
+      event.preventDefault()
+      const pt = clientToLogical(event.clientX, event.clientY)
+      dragState = {
+        pointerId: event.pointerId,
+        startX: pt.x,
+        startY: pt.y,
+        curX: pt.x,
+        curY: pt.y,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        isArea: false,
+      }
+      try {
+        overlayCanvas.setPointerCapture(event.pointerId)
+      } catch {}
+    })
+
+    overlayCanvas.addEventListener('pointerup', (event) => {
+      if (!dragState || event.pointerId !== dragState.pointerId) return
+      const state = dragState
+      dragState = null
+      if (dragBox) dragBox.style.display = 'none'
+      try {
+        overlayCanvas.releasePointerCapture(event.pointerId)
+      } catch {}
+
+      if (!currentSlideId) return
+      const section = canvas.querySelector(':scope > section')
+      if (state.isArea) {
+        const x = Math.round(Math.min(state.startX, state.curX) * 10) / 10
+        const y = Math.round(Math.min(state.startY, state.curY) * 10) / 10
+        const w = Math.round(Math.abs(state.curX - state.startX) * 10) / 10
+        const h = Math.round(Math.abs(state.curY - state.startY) * 10) / 10
+        const elements = collectElementsInLogicalBox({ x, y, w, h })
+        postToHost({
+          type: 'comment-anchor-picked',
+          anchor: {
+            kind: 'area',
+            slideId: currentSlideId,
+            x,
+            y,
+            w,
+            h,
+            ...(elements.length > 0 ? { elements } : {}),
+          },
+        })
+      } else {
+        const hit = hitSlideElementAt(state.startClientX, state.startClientY)
+        const element = hit && section ? captureElementSnapshot(hit, section) : undefined
+        postToHost({
+          type: 'comment-anchor-picked',
+          anchor: {
+            kind: 'point',
+            slideId: currentSlideId,
+            x: state.startX,
+            y: state.startY,
+            ...(element ? { element } : {}),
+          },
+        })
+      }
+    })
+
+    overlayCanvas.addEventListener('pointercancel', () => {
+      dragState = null
+      if (dragBox) dragBox.style.display = 'none'
+      updateHoverBox(null)
+    })
+  }
+
   async function renderSlide(slideId, version, aspect, revealAllFragments) {
+    if (activeEditingEl) finishInlineEdit(false)
     const token = ++renderToken
     currentSlideId = slideId
     currentVersion = version
@@ -170,6 +643,7 @@
 
     if (!slideId) {
       canvas.innerHTML = ''
+      renderCommentOverlays()
       return
     }
 
@@ -179,7 +653,10 @@
         cache: 'no-store',
       })
       if (!res.ok) {
-        if (token === renderToken) canvas.innerHTML = ''
+        if (token === renderToken) {
+          canvas.innerHTML = ''
+          renderCommentOverlays()
+        }
         return
       }
       html = await res.text()
@@ -196,6 +673,10 @@
     canvas.innerHTML = ''
     canvas.appendChild(template.content)
 
+    // 先对静态 DOM 标注路径，再执行页面脚本，确保动态生成节点不会被误标为静态可编辑文本
+    const rootSection = canvas.querySelector(':scope > section')
+    tagStaticEditableTextNodes(rootSection)
+
     if (mode === 'thumb' || revealAllFragments) {
       for (const el of getFragments()) {
         el.classList.add('visible')
@@ -205,6 +686,7 @@
     await executeSlideScripts(scripts, token)
     if (token !== renderToken) return
 
+    renderCommentOverlays()
     notifyFragmentState()
     postToHost({ type: 'rendered', slideId, version })
 
@@ -234,6 +716,50 @@
       return
     }
 
+    if (msg.type === 'set-presentation-mode' && mode === 'stage') {
+      isPresenting = Boolean(msg.presenting)
+      document.body.classList.toggle('ftai-presenting', isPresenting)
+      if (isPresenting && activeEditingEl) finishInlineEdit(false)
+      renderCommentOverlays()
+      return
+    }
+
+    if (msg.type === 'set-comment-mode' && mode === 'stage') {
+      commentMode = Boolean(msg.enabled)
+      document.body.classList.toggle('ftai-comment-mode', commentMode)
+      if (commentMode && activeEditingEl) finishInlineEdit(true)
+      if (!commentMode) {
+        dragState = null
+        if (dragBox) dragBox.style.display = 'none'
+        updateHoverBox(null)
+      }
+      return
+    }
+
+    if (msg.type === 'sync-comments' && mode === 'stage') {
+      syncedComments = Array.isArray(msg.comments) ? msg.comments : []
+      activeCommentId = typeof msg.activeCommentId === 'string' ? msg.activeCommentId : null
+      pendingDraftAnchor = msg.draftAnchor && typeof msg.draftAnchor === 'object' ? msg.draftAnchor : null
+      renderCommentOverlays()
+      return
+    }
+
+    if (msg.type === 'highlight-comment' && mode === 'stage' && typeof msg.commentId === 'string') {
+      activeCommentId = msg.commentId
+      renderCommentOverlays()
+      pulseCommentMarker(msg.commentId)
+      return
+    }
+
+    if (msg.type === 'text-revert' && mode === 'stage' && typeof msg.textPath === 'string') {
+      const el = canvas.querySelector(`[data-ftai-text-path="${CSS.escape(msg.textPath)}"]`)
+      if (el && typeof msg.originalText === 'string') {
+        el.textContent = msg.originalText
+        el.setAttribute('data-ftai-orig-text', msg.originalText)
+      }
+      return
+    }
+
     if (msg.type === 'step-fragment' && mode === 'stage') {
       const list = getFragments()
       if (msg.direction === 'next') {
@@ -260,7 +786,9 @@
 
   if (mode === 'stage') {
     window.addEventListener('keydown', (event) => {
-      if (['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', ' ', 'PageUp', 'PageDown', 'Escape', 'f', 'F', '+', '=', '-', '0'].includes(event.key)) {
+      // 静态文本内联编辑期间不拦截键盘，避免空格/方向键/快捷键干扰打字
+      if (activeEditingEl) return
+      if (['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', ' ', 'PageUp', 'PageDown', 'Escape', 'f', 'F', 'c', 'C', '+', '=', '-', '0'].includes(event.key)) {
         event.preventDefault()
         postToHost({
           type: 'keydown',

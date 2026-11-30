@@ -112,6 +112,7 @@ export function createSlidesCards(deps: {
       refresh()
       const offConn = bridge.subscribeConnection(refresh)
       const offEvents = bridge.subscribeEvents((event) => {
+        if (event.kind === 'artifact/comments-changed') return
         if (event.kind === 'artifact/deleted') {
           if (!event.sessionId || event.sessionId === sessionId) refresh()
           return
@@ -231,6 +232,7 @@ export function createSlidesCards(deps: {
       refresh()
       const offConn = bridge.subscribeConnection(refresh)
       const offEvents = bridge.subscribeEvents((event) => {
+        if (event.kind === 'artifact/comments-changed') return
         if (event.kind === 'artifact/deleted') {
           setDeletedIds((prev) => new Set([...prev, event.artifactId]))
           return

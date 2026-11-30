@@ -71,6 +71,66 @@ export interface SlidesSnapshot {
   readonly hasDeckCss: boolean
 }
 
+export type ArtifactCommentStatus = 'draft' | 'open' | 'resolved'
+
+export interface AnchorElementSnapshot {
+  readonly tag: string
+  readonly selector?: string
+  readonly excerpt?: string
+  readonly outerHtmlSnippet?: string
+}
+
+export type ArtifactCommentAnchor =
+  | {
+      readonly kind: 'slide'
+      readonly slideId: string
+    }
+  | {
+      readonly kind: 'point'
+      readonly slideId: string
+      readonly x: number
+      readonly y: number
+      readonly element?: AnchorElementSnapshot
+    }
+  | {
+      readonly kind: 'area'
+      readonly slideId: string
+      readonly x: number
+      readonly y: number
+      readonly w: number
+      readonly h: number
+      readonly elements?: readonly AnchorElementSnapshot[]
+    }
+
+export interface ArtifactCommentMessage {
+  readonly id: string
+  readonly author: 'user' | 'assistant'
+  readonly body: string
+  readonly createdAt: string
+  readonly resolvedAtVersion?: number
+}
+
+export interface ArtifactCommentThread {
+  readonly id: string
+  readonly number: number
+  readonly status: ArtifactCommentStatus
+  readonly anchor: ArtifactCommentAnchor
+  readonly messages: readonly ArtifactCommentMessage[]
+  readonly createdAt: string
+  readonly updatedAt: string
+}
+
+export interface CreateArtifactCommentInput {
+  readonly anchor: ArtifactCommentAnchor
+  readonly body: string
+  readonly status?: 'draft' | 'open'
+}
+
+export interface ArtifactTextPatchResult {
+  readonly meta: ArtifactMeta
+  readonly slideId: string
+}
+
 export type ArtifactEvent =
   | {
       readonly kind: 'artifact/created'
@@ -93,6 +153,13 @@ export type ArtifactEvent =
       readonly kind: 'artifact/deleted'
       readonly artifactId: string
       readonly sessionId?: string
+    }
+  | {
+      readonly kind: 'artifact/comments-changed'
+      readonly artifactId: string
+      readonly sessionId?: string
+      readonly unresolvedCount: number
+      readonly draftCount: number
     }
 
 export interface ArtifactHtmlExport {

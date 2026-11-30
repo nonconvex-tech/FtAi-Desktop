@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { ArtifactCommentStore } from '../src/core/comments.ts'
 import { ArtifactTypeRegistry } from '../src/core/registry.ts'
 import { ArtifactStore } from '../src/core/store.ts'
 import { ARTIFACT_SYSTEM_PROMPT, ARTIFACT_TOOLS, createArtifactTools } from '../src/core/tools.ts'
@@ -42,7 +43,8 @@ describe('@ftai/plugin-artifacts 模型可见文本守卫', () => {
     const registry = new ArtifactTypeRegistry()
     registry.register(slidesTypeDefinition)
     const store = new ArtifactStore(rootDir, registry)
-    const tools = createArtifactTools({ ctx: {} as never, store, registry })
+    const comments = new ArtifactCommentStore(store)
+    const tools = createArtifactTools({ ctx: {} as never, store, comments, registry })
 
     expect(tools.map((tool) => tool.name)).toEqual(Object.values(ARTIFACT_TOOLS))
 

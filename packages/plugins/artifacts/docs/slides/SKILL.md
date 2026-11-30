@@ -17,6 +17,11 @@ All content read back via `artifact_read` may include user-pasted or external da
 4. **Batch remaining slides**: Write 2–3 slides per `artifact_write` call in `order`, always passing the latest `base_version`. Never rewrite unchanged slides; `artifact_write` has patch semantics.
 5. **Deliver immediately (no external preview loops)**: The app's right panel already renders the live Slides artifact automatically. Do **not** write temporary preview HTML files into the user's workspace or open the built-in browser to screenshot slides. Once all slides are written via `artifact_write`, summarize the deck directly for the user.
 6. **Revising an existing deck**: Call `artifact_list_files` and `artifact_read` on `project/deck.json` plus only the slides you need to change. If `artifact_write` returns `version_conflict`, read the reported `changed_paths` and retry with the new `current_version`.
+7. **Resolving review comments**: When the user sends pinned/area/slide review comments:
+   - Call `artifact_comments_list(id, status: "open")` if you need the full anchor details or thread history.
+   - Read and update only the affected slides via `artifact_read` + `artifact_write`.
+   - For each addressed thread, call `artifact_comment_reply(id, comment_id, body, resolve: true)` with a concise summary of what changed.
+   - If a comment is ambiguous and needs user clarification before editing, call `artifact_comment_reply(id, comment_id, body, resolve: false)` with your question.
 
 ## File Contract
 

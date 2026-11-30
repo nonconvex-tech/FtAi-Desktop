@@ -3,10 +3,14 @@ import type {} from '@ftai/plugin-sdk/remote'
 import type { Context } from 'cordis'
 import type { AppLogger } from '@ftai/plugin-sdk/app'
 import type {
+  ArtifactCommentStatus,
+  ArtifactCommentThread,
   ArtifactEvent,
   ArtifactHtmlExport,
   ArtifactMeta,
   ArtifactSummary,
+  ArtifactTextPatchResult,
+  CreateArtifactCommentInput,
   SlidesSnapshot,
 } from '../types.ts'
 
@@ -21,6 +25,27 @@ export interface ArtifactsClientBridge {
   renameArtifact(artifactId: string, title: string): Promise<ArtifactMeta>
   readSlidesSnapshot(artifactId: string): Promise<SlidesSnapshot>
   exportStandaloneHtml(artifactId: string): Promise<ArtifactHtmlExport>
+  patchSlideText(
+    artifactId: string,
+    baseVersion: number,
+    slideId: string,
+    textPath: string,
+    newText: string,
+    expectedText?: string,
+  ): Promise<ArtifactTextPatchResult>
+  patchSlideNotes(
+    artifactId: string,
+    baseVersion: number,
+    slideId: string,
+    notes: string,
+  ): Promise<ArtifactTextPatchResult>
+  listComments(artifactId: string, status?: ArtifactCommentStatus | 'all'): Promise<ArtifactCommentThread[]>
+  createComment(artifactId: string, input: CreateArtifactCommentInput): Promise<ArtifactCommentThread>
+  updateCommentDraft(artifactId: string, commentId: string, body: string): Promise<ArtifactCommentThread>
+  submitComments(artifactId: string, commentIds?: string[]): Promise<ArtifactCommentThread[]>
+  replyComment(artifactId: string, commentId: string, body: string, reopen?: boolean): Promise<ArtifactCommentThread>
+  setCommentStatus(artifactId: string, commentId: string, status: 'open' | 'resolved'): Promise<ArtifactCommentThread>
+  deleteComment(artifactId: string, commentId: string): Promise<boolean>
   /** 从事件中缓存的最新标题，供侧栏标签页 title() 同步读取。 */
   cachedTitle(artifactId: string): string | undefined
   rememberTitle(artifactId: string, title: string): void
@@ -140,6 +165,33 @@ export function createArtifactsBridge(ctx: Context, logger: AppLogger): Artifact
     },
     async exportStandaloneHtml(artifactId) {
       return unwrap(await requireApi().exportStandaloneHtml(artifactId))
+    },
+    async patchSlideText(artifactId, baseVersion, slideId, textPath, newText, expectedText) {
+      return unwrap(await requireApi().patchSlideText(artifactId, baseVersion, slideId, textPath, newText, expectedText))
+    },
+    async patchSlideNotes(artifactId, baseVersion, slideId, notes) {
+      return unwrap(await requireApi().patchSlideNotes(artifactId, baseVersion, slideId, notes))
+    },
+    async listComments(artifactId, status) {
+      return unwrap(await requireApi().listComments(artifactId, status))
+    },
+    async createComment(artifactId, input) {
+      return unwrap(await requireApi().createComment(artifactId, input))
+    },
+    async updateCommentDraft(artifactId, commentId, body) {
+      return unwrap(await requireApi().updateCommentDraft(artifactId, commentId, body))
+    },
+    async submitComments(artifactId, commentIds) {
+      return unwrap(await requireApi().submitComments(artifactId, commentIds))
+    },
+    async replyComment(artifactId, commentId, body, reopen) {
+      return unwrap(await requireApi().replyComment(artifactId, commentId, body, reopen))
+    },
+    async setCommentStatus(artifactId, commentId, status) {
+      return unwrap(await requireApi().setCommentStatus(artifactId, commentId, status))
+    },
+    async deleteComment(artifactId, commentId) {
+      return unwrap(await requireApi().deleteComment(artifactId, commentId))
     },
     cachedTitle(artifactId) {
       return titles.get(artifactId)
