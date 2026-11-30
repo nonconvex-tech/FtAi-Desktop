@@ -28,7 +28,13 @@ curl -fsSL https://ftai.chat/desktop/install.sh | sh
 
 配对完成后，终端里的设置就结束了，服务器会在后台一直运行。
 
-也可以不经过手机或电脑，直接在服务器的终端里交给 FtAi 一个任务，用法见 `ftai run --help`。
+也可以不经过手机或电脑，直接在服务器的终端里交给 FtAi 一个任务（默认使用当前账号的默认模型，可用 `ftai models` 查看全部模型）：
+
+```bash
+ftai run "总结当前目录的报错日志"
+```
+
+需要为终端开启 Tab 命令补全时，运行 `ftai completion install`（支持 bash、zsh、fish）；遇到环境或沙箱问题时，运行 `ftai doctor` 查看诊断与修复命令。
 
 ## 升级与卸载
 
@@ -37,7 +43,7 @@ curl -fsSL https://ftai.chat/desktop/install.sh | sh
 卸载：
 
 ```bash
-ftai remote-control off
+ftai remote off
 ftai stop
 rm -rf ~/.local/share/ftai ~/.local/bin/ftai
 ```

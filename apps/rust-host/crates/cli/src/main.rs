@@ -1,29 +1,27 @@
 //! 命令行工具 `ftai`：和宿主放在同一个目录里，命令行安装包（没有桌面端的机器）与桌面安装包里都有。
 //! 它是宿主的又一个客户端（同桌面端主进程）：拉起同目录的宿主，经宿主协议调用，业务都在宿主里。
 //!
-//! - `login`、`logout`：设备登录。验证码显示在终端里，用户在任意设备的浏览器里确认；宿主自己轮询账号服务，令牌不经过这里。
-//!   若宿主装配了账号扩展要求补充凭据，登录后（已登录时也是）按宿主返回的引导完成校验与填写。
-//! - `setup [--join <添加码>]`：安装脚本装完后接着运行的一键设置（flow/setup.rs）：登录、开启远程控制并设置开机自动运行、
-//!   配对；带桌面端给的添加码时，用户只在浏览器里确认一次。
-//! - `status`：后台服务、登录与远程控制的状态。只连不拉起（宿主的 `--find`），没在跑时说没在跑、以 1 退出。
-//! - `serve`：让后台服务一直在跑，给 systemd 之类的进程管理器用：没在跑就拉起，不在了（被停掉、升级时被替换）过 3 秒重新拉起。
-//!   只连宿主协议、不连生命周期通道，宿主照常按有没有客户端定分级。另一份安装占着数据目录时以 1 退出。
-//! - `remote-control on [--pairing required|none] [--autostart] | off | status`：远程控制的开关（与桌面端「功能与插件」那一行
-//!   是同一份，宿主记着，见 ftai_ext::switch）与配对方式。命令行安装的宿主无人值守：开关开着、已登录就连，不要求有进程陪着。
-//! - `remote-control pair`：在终端里确认新设备的配对，输入新设备上显示的验证码，按 Ctrl-C 结束。
-//! - `remote-control devices | revoke [<id>] | qr <文件>`：已配对的设备，与手机扫码用的小程序码。
-//! - `language [zh-CN|en-US]`：界面语言（prefs.rs）。
-//! - `run`：跑一次任务后退出（run.rs）。
-//! - `app --profile <名> [-- 参数]`：给外部应用拉起只装这个 profile 的插件的应用进程，stdio 接到插件（app.rs）。
-//! - `plugin --profile <名> add <包> | remove <包名> | list`：管理 profile 的插件（plugin.rs）。
-//! - `stop`：停掉后台服务（宿主的 `--stop`），设置了开机自动运行时先停那个服务。
-//! - `completion bash|zsh`：输出 Tab 补全的脚本（[`completion`]），不连后台服务。
+//! 公开命令（`ftai --help`）：
+//! - `setup [--join <添加码>]`：一键登录、开启远程控制与开机自启、配对首台设备。
+//! - `status`（`st`）：查看后台服务、账号与远程控制状态（只查不拉起，未运行时退出码 1）。
+//! - `doctor`：一站式环境体检，输出可直接复制的修复命令。
+//! - `run`：让 AI 执行一次任务后退出（自动使用默认模型，支持 `-m` / `-p` / `--preset` / `--json`）。
+//! - `models`：列出可用模型与当前默认模型。
+//! - `remote`（`rc` / 兼容 `remote-control`）：`on | off | status | pair | devices (ls) | revoke (rm) | qr`。
+//! - `login` / `logout`：登录与退出 FtAi 账号。
+//! - `start` / `stop` / `restart`：后台服务生命周期管理。
+//! - `upgrade`：升级 Linux 命令行安装包。
+//! - `completion install | uninstall | bash | zsh | fish`：安装或输出 Shell Tab 补全。
+//! - `language`（`lang`）：切换终端显示语言（`zh` / `en` / `zh-CN` / `en-US`）。
 //!
-//! 交互命令（`setup`、`login`、`remote-control on | pair | devices | revoke`、`language`）在终端里用行内界面（tui），不在终端里、
-//! `TERM=dumb` 或终端太窄时照旧逐行输出纯文本（plain.rs）；流程两边共用（flow）。参数、退出码与 `--json` 输出不随界面变。
+//! 高级/集成隐藏命令（`ftai --help-all` 可见，保持完全向后兼容）：
+//! - `serve`：前台守护后台服务，供 systemd 等进程管理器调用。
+//! - `app --profile <名> [--preset <预设>] [-- 参数]`：为外部应用拉起指定 profile 插件进程。
+//! - `plugin --profile <名> add | remove | list`：管理外部应用 profile 的插件。
+//! - `version` / `__complete`。
 //!
-//! 都不连生命周期通道：查状态、改设置不该让宿主以为有人在用而把后台活动都启动起来；`run` 跑着时经宿主协议的 `host.attend`
-//! 让宿主照常运行。命令会拉起后台服务（没在跑时），结束后服务留在后台；查状态的命令不拉起。
+//! 交互命令（`setup`、`login`、`remote on | pair | devices | revoke`、`language`）在终端里用行内界面（tui），
+//! 不在终端里、`TERM=dumb` 或终端太窄时自动降级为纯文本（plain.rs）。
 
 /// 写一行到 stdout（各子命令共用，定义在模块之前它们才看得到）。下游先走了（`ftai status | head -1`）不算程序错：安静地以 1 退出，不像 `println!` 那样 panic。
 macro_rules! say {
@@ -37,21 +35,26 @@ macro_rules! say {
 
 mod app;
 mod autostart;
-mod completion;
+mod cli;
+mod complete;
+mod doctor;
 mod flow;
+mod help;
 mod host;
 mod input;
 mod messages;
+mod models;
 mod plain;
 mod plugin;
 mod prefs;
 mod run;
+mod service;
 mod style;
 mod tui;
 mod upgrade;
 
 use std::io::{IsTerminal, Read};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -59,193 +62,17 @@ use base64::Engine;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use completion::Shell;
+use cli::{Command, RemoteCommand};
 use flow::account::{self, Entry};
-use flow::{Answer, Note, PAIRING_NONE, PAIRING_REQUIRED, Prompt, Step, Ui, UiEvent, remote};
+use flow::{Answer, Note, PAIRING_NONE, Prompt, Step, Ui, UiEvent, remote};
+use help::display_width;
 use host::{CallError, Client};
 use messages::{Lang, Text};
-use style::Style;
+use style::{Style, Tone};
 use tui::Screen;
 
 /// 宿主不在了之后多久重新拉起。
 const RELAUNCH_DELAY: Duration = Duration::from_secs(3);
-
-enum Command {
-    /// `join` 是桌面端给的添加码：不透明，原样交给宿主，不写进日志、不存盘。
-    Setup {
-        join: Option<String>,
-    },
-    Login,
-    /// 会断开或撤掉东西的命令带 `yes`（`--yes`）时不问，见 {@link confirmed}。
-    Logout {
-        yes: bool,
-    },
-    Status,
-    Serve,
-    /// 开启。`pairing` 为 `None` 是没用 `--pairing` 指定；`autostart` 是用了 `--autostart`，不问就设置开机自动运行。
-    TurnOn {
-        pairing: Option<&'static str>,
-        autostart: bool,
-    },
-    TurnOff {
-        yes: bool,
-    },
-    RemoteStatus,
-    Pair,
-    Devices,
-    /// 没给编号时在行内界面里从列表选（那里移除前另有确认）。
-    Revoke {
-        id: Option<String>,
-        yes: bool,
-    },
-    Qr(PathBuf),
-    /// 没给语言时在行内界面里选，或说当前的语言。
-    Language(Option<String>),
-    Run(run::RunArgs),
-    App(app::AppArgs),
-    Plugin(plugin::PluginArgs),
-    Stop,
-    Upgrade,
-    Completion(Shell),
-    Version,
-    /// 没给命令时是顶层帮助，给了是那条命令的详细用法。
-    Help(Option<&'static messages::Topic>),
-}
-
-impl Command {
-    /// 会向用户要输入、用行内界面的命令，第一次在终端里运行时先问语言。
-    fn screen(&self) -> Option<Screen> {
-        Some(match self {
-            Command::Setup { .. } => Screen::Setup,
-            Command::Login => Screen::Login,
-            Command::TurnOn { .. } => Screen::TurnOn,
-            Command::Pair => Screen::Pair,
-            Command::Devices | Command::Revoke { id: None, .. } => Screen::Devices,
-            Command::Language(None) => Screen::Language,
-            _ => return None,
-        })
-    }
-}
-
-/// 命令行不对。
-enum Usage {
-    /// 不认识的命令，原样带回。
-    Unknown(String),
-    /// 不认识的语言（`--lang` 或 `language` 的值）。
-    Language(String),
-    Run(run::BadArgs),
-    App(app::BadArgs),
-    Plugin(plugin::BadArgs),
-}
-
-fn parse(args: &[String]) -> Result<Command, Usage> {
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    // `ftai <命令> ... --help`：那条命令的详细用法。`--` 之后的是交给任务或插件的，不算
-    if let [name, rest @ ..] = args.as_slice()
-        && let Some(topic) = messages::topic(name)
-        && rest
-            .iter()
-            .take_while(|arg| **arg != "--")
-            .any(|arg| matches!(*arg, "--help" | "-h"))
-    {
-        return Ok(Command::Help(Some(topic)));
-    }
-    match args.as_slice() {
-        ["run", rest @ ..] => run::parse(rest).map(Command::Run).map_err(Usage::Run),
-        ["app", rest @ ..] => app::parse(rest).map(Command::App).map_err(Usage::App),
-        ["plugin", rest @ ..] => plugin::parse(rest)
-            .map(Command::Plugin)
-            .map_err(Usage::Plugin),
-        [] | ["help" | "--help" | "-h"] => Ok(Command::Help(None)),
-        ["help", name] => messages::topic(name)
-            .map(|topic| Command::Help(Some(topic)))
-            .ok_or_else(|| Usage::Unknown((*name).to_owned())),
-        // 只敲了带子命令的命令：给它的用法
-        ["remote-control" | "completion"] => Ok(Command::Help(messages::topic(args[0]))),
-        ["upgrade"] => Ok(Command::Upgrade),
-        ["version" | "--version" | "-V"] => Ok(Command::Version),
-        ["setup"] => Ok(Command::Setup { join: None }),
-        ["setup", "--join", code] if !code.is_empty() => Ok(Command::Setup {
-            join: Some((*code).to_owned()),
-        }),
-        ["login"] => Ok(Command::Login),
-        ["logout", rest @ ..] => yes_option(rest)
-            .map(|yes| Command::Logout { yes })
-            .ok_or_else(|| Usage::Unknown(args.join(" "))),
-        ["status"] => Ok(Command::Status),
-        ["stop"] => Ok(Command::Stop),
-        ["serve"] => Ok(Command::Serve),
-        ["remote-control", "on", options @ ..] => {
-            turn_on_options(options).ok_or_else(|| Usage::Unknown(args.join(" ")))
-        }
-        ["remote-control", "off", rest @ ..] => yes_option(rest)
-            .map(|yes| Command::TurnOff { yes })
-            .ok_or_else(|| Usage::Unknown(args.join(" "))),
-        ["remote-control", "status"] => Ok(Command::RemoteStatus),
-        ["remote-control", "pair"] => Ok(Command::Pair),
-        ["remote-control", "devices"] => Ok(Command::Devices),
-        ["remote-control", "revoke"] => Ok(Command::Revoke {
-            id: None,
-            yes: false,
-        }),
-        ["remote-control", "revoke", id, rest @ ..] if !id.starts_with('-') => yes_option(rest)
-            .map(|yes| Command::Revoke {
-                id: Some((*id).to_owned()),
-                yes,
-            })
-            .ok_or_else(|| Usage::Unknown(args.join(" "))),
-        ["remote-control", "qr", file] => Ok(Command::Qr(PathBuf::from(file))),
-        ["language"] => Ok(Command::Language(None)),
-        ["language", lang] => match Lang::parse(lang) {
-            Some(_) => Ok(Command::Language(Some((*lang).to_owned()))),
-            None => Err(Usage::Language((*lang).to_owned())),
-        },
-        ["completion", "bash"] => Ok(Command::Completion(Shell::Bash)),
-        ["completion", "zsh"] => Ok(Command::Completion(Shell::Zsh)),
-        _ => Err(Usage::Unknown(args.join(" "))),
-    }
-}
-
-/// 命令后的 `--yes`（`-y`）：不问就做；没有其他选项。
-fn yes_option(rest: &[&str]) -> Option<bool> {
-    match rest {
-        [] => Some(false),
-        ["--yes" | "-y"] => Some(true),
-        _ => None,
-    }
-}
-
-/// 命令前的 `--lang zh-CN|en-US`：这次运行的语言，不存下。返回它与其余的参数。
-fn lang_option(args: &[String]) -> Result<(Option<Lang>, &[String]), Usage> {
-    match args {
-        [flag, value, rest @ ..] if flag == "--lang" => match Lang::parse(value) {
-            Some(lang) => Ok((Some(lang), rest)),
-            None => Err(Usage::Language(value.clone())),
-        },
-        [flag] if flag == "--lang" => Err(Usage::Unknown(flag.clone())),
-        _ => Ok((None, args)),
-    }
-}
-
-/// 说明哪里不对，附上那条命令的用法（认不出是哪条时指去 `ftai --help`），以 2 退出。
-fn bad_usage(text: Text, usage: &Usage) -> ExitCode {
-    let (reason, topic) = match usage {
-        Usage::Unknown(command) => (
-            text.unknown_command(command),
-            command.split_whitespace().next().and_then(messages::topic),
-        ),
-        Usage::Language(value) => (text.bad_language(value), messages::topic("language")),
-        Usage::Run(bad) => (text.bad_run_args(bad), messages::topic("run")),
-        Usage::App(bad) => (text.bad_app_args(bad), messages::topic("app")),
-        Usage::Plugin(bad) => (text.bad_plugin_args(bad), messages::topic("plugin")),
-    };
-    let help = match topic {
-        Some(topic) => text.topic_usage(topic),
-        None => text.see_help(),
-    };
-    eprintln!("{reason}\n\n{help}");
-    ExitCode::from(run::BAD_ARGS)
-}
 
 /// 读完 stdin。读不出来的部分（不是 UTF-8）按替换字符处理。
 fn read_stdin() -> String {
@@ -260,24 +87,32 @@ async fn main() -> ExitCode {
     let terminal = std::io::stdout().is_terminal() && std::io::stderr().is_terminal();
     let style = Style::detect(terminal, env);
     let args: Vec<String> = std::env::args().skip(1).collect();
-    // 语言：命令前的 `--lang`，环境变量，存下的选择，最后按 locale
+
+    // 语言优先级：命令行 `--lang` > 环境变量 FTAICLI_LANG > 已保存偏好 > 系统 locale
     let chosen = env(prefs::LANG_VARIABLE)
         .as_deref()
         .and_then(Lang::parse)
         .or_else(prefs::language);
     let mut lang = chosen.unwrap_or_else(|| Lang::detect(env));
-    let (given, args) = match lang_option(&args) {
+
+    let parsed = match cli::parse(&args) {
         Ok(parsed) => parsed,
-        Err(usage) => return bad_usage(Text::new(lang, style), &usage),
+        Err(failure) => {
+            if let Some(given) = failure.lang_override {
+                lang = given;
+            }
+            let text = Text::new(lang, style);
+            eprintln!("{}", failure.render(text));
+            return ExitCode::from(run::BAD_ARGS);
+        }
     };
+    let given = parsed.lang_override;
     if let Some(given) = given {
         lang = given;
     }
-    let command = match parse(args) {
-        Ok(command) => command,
-        Err(usage) => return bad_usage(Text::new(lang, style), &usage),
-    };
-    // 第一次在终端里运行交互命令时先问语言，默认选中按 locale 定的；`language` 自己会问
+    let command = parsed.command;
+
+    // 首次在终端里运行交互命令时先询问语言（国内服务器 locale 通常为英文，避免默认进英文引导）
     if given.is_none()
         && chosen.is_none()
         && let Some(screen) = command.screen()
@@ -289,14 +124,29 @@ async fn main() -> ExitCode {
             Err(code) => return code,
         }
     }
+
     let text = Text::new(lang, style);
     let done = match command {
-        Command::Help(None) => {
-            say!("{}", text.usage());
+        Command::Bare => bare(text, terminal).await,
+        Command::Help {
+            command: None, all, ..
+        } => {
+            say!("{}", help::render_overview(text, all));
             Ok(ExitCode::SUCCESS)
         }
-        Command::Help(Some(topic)) => {
-            say!("{}", text.topic_usage(topic));
+        Command::Help {
+            command: Some(cmd),
+            subcommand,
+            ..
+        } => {
+            if let Some(meta) = help::find_command(cmd) {
+                match subcommand.and_then(|s| help::find_subcommand(meta, s)) {
+                    Some(sub) => say!("{}", help::render_subcommand(text, meta, sub)),
+                    None => say!("{}", help::render_command(text, meta)),
+                }
+            } else {
+                say!("{}", help::render_overview(text, false));
+            }
             Ok(ExitCode::SUCCESS)
         }
         Command::Version => {
@@ -304,40 +154,59 @@ async fn main() -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Command::Setup { join } => setup(lang, text, join.as_deref()).await,
-        Command::Login => login(lang, text).await,
-        Command::Logout { yes } => logout(text, yes).await,
         Command::Status => status(text).await,
-        Command::Serve => serve(text).await,
-        Command::TurnOn { pairing, autostart } => turn_on(lang, text, pairing, autostart).await,
-        Command::TurnOff { yes } => turn_off(text, yes).await,
-        Command::RemoteStatus => remote_status(text).await,
-        Command::Pair => pair(lang, text).await,
-        Command::Devices => devices(lang, text).await,
-        Command::Revoke { id: Some(id), yes } => revoke(text, &id, yes).await,
-        Command::Revoke { id: None, .. } => pick_and_revoke(lang, text).await,
-        Command::Qr(file) => qr(text, &file).await,
-        Command::Language(value) => language(lang, style, value.as_deref()).await,
+        Command::Doctor => doctor::run(text, &version()).await,
+        Command::Models { json } => models::list(text, json).await,
         Command::Run(args) => {
             // 在登记 Ctrl-C 之前读 stdin：等输入时按 Ctrl-C 照常直接结束
             let stdin_is_terminal = std::io::stdin().is_terminal();
             match run::task(&args.task, stdin_is_terminal, read_stdin) {
                 Ok(task) => Ok(ExitCode::from(run::run(text, args, task).await)),
-                Err(bad) => return bad_usage(text, &Usage::Run(bad)),
+                Err(bad) => {
+                    let failure = cli::ParseFailure {
+                        lang_override: given,
+                        kind: cli::FailureKind::Run(bad),
+                        help_topic: Some(("run", None)),
+                    };
+                    eprintln!("{}", failure.render(text));
+                    return ExitCode::from(run::BAD_ARGS);
+                }
             }
         }
+        Command::Remote(sub) => match sub {
+            RemoteCommand::On { pairing, autostart } => {
+                turn_on(lang, text, pairing, autostart).await
+            }
+            RemoteCommand::Off { yes } => turn_off(text, yes).await,
+            RemoteCommand::Status => remote_status(text).await,
+            RemoteCommand::Pair => pair(lang, text).await,
+            RemoteCommand::Devices => devices(lang, text).await,
+            RemoteCommand::Revoke { id: Some(id), yes } => revoke(text, &id, yes).await,
+            RemoteCommand::Revoke { id: None, .. } => pick_and_revoke(lang, text).await,
+            RemoteCommand::Qr(file) => qr(text, &file).await,
+        },
+        Command::Login => login(lang, text).await,
+        Command::Logout { yes } => logout(text, yes).await,
+        Command::Start => service::start(text).await,
+        Command::Stop => service::stop(text).await,
+        Command::Restart => service::restart(text).await,
+        Command::Upgrade => upgrade::upgrade(text, lang, &version()),
+        Command::Completion(args) => complete::execute(text, args),
+        Command::Language(value) => language(lang, style, value.as_deref()).await,
+        Command::Serve => serve(text).await,
         Command::App(args) => {
             let code = app::app(text, args).await;
             // 不等运行时收尾：读 stdin 的阻塞线程可能还停在终端上，等它会卡到用户再按一次回车
             std::process::exit(i32::from(code));
         }
         Command::Plugin(args) => plugin::plugin(text, args).await,
-        Command::Stop => stop(text).await,
-        Command::Upgrade => upgrade::upgrade(text, lang, &version()),
-        Command::Completion(shell) => {
-            say!("{}", completion::script(shell));
-            Ok(ExitCode::SUCCESS)
-        }
+        Command::Complete {
+            shell,
+            cword,
+            words,
+        } => return complete::run_dynamic(lang, shell, cword, &words).await,
     };
+
     done.unwrap_or_else(|error| {
         // 另一份安装占着数据目录不是出了错：说明情况与怎么换过来
         if let Some(Occupied(occupant)) = error.downcast_ref::<Occupied>() {
@@ -356,6 +225,93 @@ async fn main() -> ExitCode {
     })
 }
 
+/// 无参数直接运行 `ftai`：非终端输出完整帮助；终端下只读探测当前状态，给出最直接的下一步快捷命令。
+async fn bare(text: Text, terminal: bool) -> anyhow::Result<ExitCode> {
+    if !terminal {
+        say!("{}", help::render_overview(text, false));
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    let s = text.style();
+    let lang = text.lang();
+    let mut lines = Vec::new();
+    let mut needs_setup = true;
+
+    match connect_running().await {
+        Ok(Some((ep, client))) => {
+            lines.push(match lang {
+                Lang::Zh => format!(
+                    "{}  {} (PID {})",
+                    s.bold("后台服务"),
+                    s.good("✓ 运行中"),
+                    ep.pid
+                ),
+                Lang::En => format!(
+                    "{}  {} (PID {})",
+                    s.bold("Service"),
+                    s.good("✓ running"),
+                    ep.pid
+                ),
+            });
+            if let Ok(account) =
+                flow::pushed(&mut client.subscribe("ftaiAccount.watch", Value::Null)).await
+                && let Some(name) = flow::signed_in_name(&account)
+            {
+                needs_setup = false;
+                lines.push(match lang {
+                    Lang::Zh => format!("{}  ✓ {}", s.bold("当前账号"), s.bold(&name)),
+                    Lang::En => format!("{}  ✓ {}", s.bold("Account"), s.bold(&name)),
+                });
+            } else {
+                lines.push(match lang {
+                    Lang::Zh => format!("{}  {}", s.bold("当前账号"), s.warn("! 未登录")),
+                    Lang::En => format!("{}  {}", s.bold("Account"), s.warn("! not signed in")),
+                });
+            }
+            if let Ok(rc) = remote::state(&client).await {
+                let enabled = rc["enabled"].as_bool().unwrap_or_default();
+                let conn = rc["connection"].as_str().unwrap_or_default();
+                let count = rc["trustedDevices"].as_array().map_or(0, Vec::len);
+                let rc_line = match (lang, enabled, conn) {
+                    (Lang::Zh, false, _) => s.dim("– 未开启"),
+                    (Lang::Zh, true, "connected") => {
+                        s.good(&format!("✓ 已连接（{count} 台已配对设备）"))
+                    }
+                    (Lang::Zh, true, "connecting") => s.warn("! 连接中"),
+                    (Lang::Zh, true, _) => s.warn("! 未连接"),
+                    (Lang::En, false, _) => s.dim("– off"),
+                    (Lang::En, true, "connected") => {
+                        s.good(&format!("✓ connected ({count} paired)"))
+                    }
+                    (Lang::En, true, "connecting") => s.warn("! connecting"),
+                    (Lang::En, true, _) => s.warn("! disconnected"),
+                };
+                lines.push(match lang {
+                    Lang::Zh => format!("{}  {rc_line}", s.bold("远程控制")),
+                    Lang::En => format!("{}   {rc_line}", s.bold("Remote")),
+                });
+            }
+        }
+        Ok(None) => {
+            lines.push(match lang {
+                Lang::Zh => format!("{}  {}", s.bold("后台服务"), s.warn("! 未运行")),
+                Lang::En => format!("{}  {}", s.bold("Service"), s.warn("! not running")),
+            });
+        }
+        Err(err) => {
+            if let Some(Occupied(occ)) = err.downcast_ref::<Occupied>() {
+                say!("{}", text.occupied(&occ.executable, occ.version.as_deref()));
+                return Ok(ExitCode::SUCCESS);
+            }
+            say!("{}", help::render_overview(text, false));
+            return Ok(ExitCode::SUCCESS);
+        }
+    }
+
+    say!("{}", help::render_bare_guide(text, &lines, needs_setup));
+    Ok(ExitCode::SUCCESS)
+}
+
 /// 版本记在宿主旁的安装说明里（crates/host/src/install.rs）；没有安装说明时（仓库里直接编出来的）是 dev。
 fn version() -> String {
     host::binary()
@@ -367,7 +323,7 @@ fn version() -> String {
 }
 
 /// 调用失败的原因，写给用户看。
-fn explain(text: Text, error: &CallError) -> String {
+pub(crate) fn explain(text: Text, error: &CallError) -> String {
     let CallError::Remote {
         code,
         message,
@@ -398,7 +354,7 @@ fn explain(text: Text, error: &CallError) -> String {
 
 /// 这台机器的数据目录正由另一份安装的后台服务使用（宿主的 daemon.rs）：命令不动它，以这个错误结束，由 `main` 说明。
 #[derive(Debug)]
-struct Occupied(host::Occupant);
+pub(crate) struct Occupied(pub(crate) host::Occupant);
 
 impl std::fmt::Display for Occupied {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -413,7 +369,7 @@ impl std::fmt::Display for Occupied {
 impl std::error::Error for Occupied {}
 
 /// 连上宿主（没在跑就拉起），不连生命周期通道。另一份安装的后台服务占着数据目录时是 [`Occupied`]。
-async fn connect() -> anyhow::Result<(host::Endpoint, Client)> {
+pub(crate) async fn connect() -> anyhow::Result<(host::Endpoint, Client)> {
     match host::launch(false).await? {
         host::Launched::Ready(endpoint) => {
             let client = Client::connect(&endpoint).await?;
@@ -436,9 +392,7 @@ async fn connect_running() -> anyhow::Result<Option<(host::Endpoint, Client)>> {
     }
 }
 
-/// `ftai setup` 连宿主：另一份安装的后台服务占着数据目录时问用户要不要改用这一份。运行 setup 就是要用这一份来设置这台
-/// 机器，所以由它来问；确认后先停掉开机自动运行的服务（它指着那一份，会在换手的间隙把那一份重新拉起），再接管。不改时
-/// 返回 None。
+/// `ftai setup` 连宿主：另一份安装的后台服务占着数据目录时问用户要不要改用这一份。
 async fn connect_for_setup<U: Ui>(ui: &mut U) -> anyhow::Result<Option<Client>> {
     let occupant = match host::launch(false).await? {
         host::Launched::Ready(endpoint) => return Ok(Some(Client::connect(&endpoint).await?)),
@@ -462,7 +416,7 @@ async fn connect_for_setup<U: Ui>(ui: &mut U) -> anyhow::Result<Option<Client>> 
 }
 
 /// Ctrl-C，或被要求结束（SIGTERM：systemd 停服务）。登记之后任何时候都能等到。
-fn interruption() -> watch::Receiver<bool> {
+pub(crate) fn interruption() -> watch::Receiver<bool> {
     let (interrupted, interruption) = watch::channel(false);
     tokio::spawn(async move {
         #[cfg(unix)]
@@ -483,7 +437,7 @@ fn interruption() -> watch::Receiver<bool> {
     interruption
 }
 
-async fn interrupted(interruption: &mut watch::Receiver<bool>) {
+pub(crate) async fn interrupted(interruption: &mut watch::Receiver<bool>) {
     let _ = interruption.wait_for(|interrupted| *interrupted).await;
 }
 
@@ -618,8 +572,7 @@ async fn login_steps(ui: &mut AnyUi, client: &Client) -> anyhow::Result<ExitCode
     Ok(code)
 }
 
-/// 会断开或撤掉东西的命令先确认：带 `--yes` 不问；终端里问一句，默认不做；不在终端里又没带 `--yes` 时不做，以 2 退出并说
-/// 要带上它，免得脚本里一句命令就静默断开。用户答不做时说已取消，以 1 退出。返回 Err 时调用方直接以它退出。
+/// 会断开或撤掉东西的命令先确认：带 `--yes` 不问；终端里问一句，默认不做；不在终端里又没带 `--yes` 时不做，以 2 退出。
 async fn confirmed(text: Text, yes: bool, question: &str, command: &str) -> Result<(), ExitCode> {
     use std::io::Write as _;
     if yes {
@@ -664,67 +617,309 @@ async fn logout(text: Text, yes: bool) -> anyhow::Result<ExitCode> {
 
 // ── 状态 ──────────────────────────────────────────────────────────────────
 
-/// 后台服务、账号、远程控制与开机自动运行。只连不拉起：没在跑时说没在跑（开机自动运行照样说），以 1 退出。
+/// 后台服务、账号、远程控制、命令沙箱与开机自启。只连不拉起：没在跑时以 1 退出，并在底部给出下一步命令。
 async fn status(text: Text) -> anyhow::Result<ExitCode> {
+    let s = text.style();
+    let lang = text.lang();
     let Some((endpoint, client)) = connect_running().await? else {
-        say!("{}", text.host_not_running());
-        say_autostart(text).await;
+        let mut rows: Vec<(String, Tone, String)> = vec![(
+            pick(lang, "后台服务", "Background service").into(),
+            Tone::Bad,
+            pick(lang, "未运行", "not running").into(),
+        )];
+        if cfg!(target_os = "linux")
+            && let Ok(state) = tokio::task::spawn_blocking(autostart::state).await
+        {
+            let (tone, detail) = format_autostart_compact(lang, &state);
+            rows.push((pick(lang, "开机自启", "Autostart").into(), tone, detail));
+        }
+        let actions = vec![
+            (
+                pick(lang, "启动后台服务", "Start the service").into(),
+                "ftai start".into(),
+            ),
+            (
+                pick(lang, "首次配置远程控制", "First-time setup").into(),
+                "ftai setup".into(),
+            ),
+        ];
+        say!("{}", render_status_card(text, &rows, &actions));
         return Ok(ExitCode::FAILURE);
     };
+
+    let mut rows: Vec<(String, Tone, String)> = Vec::new();
+    let mut actions: Vec<(String, String)> = Vec::new();
+
+    // 1. 后台服务
     let host = client.call("host.status", Value::Null).await?;
-    say!(
-        "{}",
-        text.host_status(
-            endpoint.pid,
-            host["tier"].as_str().unwrap_or_default(),
-            host["clients"].as_u64().unwrap_or_default(),
-        )
-    );
-    let sandbox = host["commandSandbox"].as_str().unwrap_or_default();
-    say!("{}", text.command_sandbox(sandbox));
-    // 账号查不到时同远程控制那一块一样降级成一行，其余照常说
-    let _account = match flow::pushed(&mut client.subscribe("ftaiAccount.watch", Value::Null)).await
-    {
-        Ok(account) => {
-            say!(
-                "{}",
-                text.account_status(flow::signed_in_name(&account).as_deref())
-            );
-            account
-        }
+    let tier = host["tier"].as_str().unwrap_or_default();
+    let (svc_tone, svc_detail) = match (lang, tier) {
+        (Lang::Zh, "attended") => (Tone::Good, format!("运行中 (PID {})", endpoint.pid)),
+        (Lang::Zh, "draining") => (
+            Tone::Warn,
+            format!("正在收尾，等待当前任务完成 (PID {})", endpoint.pid),
+        ),
+        (Lang::Zh, "idle") => (Tone::Good, format!("空闲 (PID {})", endpoint.pid)),
+        (Lang::En, "attended") => (Tone::Good, format!("running (PID {})", endpoint.pid)),
+        (Lang::En, "draining") => (
+            Tone::Warn,
+            format!("finishing active turns (PID {})", endpoint.pid),
+        ),
+        (Lang::En, "idle") => (Tone::Good, format!("idle (PID {})", endpoint.pid)),
+        (_, other) => (Tone::Good, format!("{other} (PID {})", endpoint.pid)),
+    };
+    rows.push((
+        pick(lang, "后台服务", "Background service").into(),
+        svc_tone,
+        svc_detail,
+    ));
+
+    // 2. 当前账号与扩展状态行
+    match flow::pushed(&mut client.subscribe("ftaiAccount.watch", Value::Null)).await {
+        Ok(account) => match flow::signed_in_name(&account) {
+            Some(name) => rows.push((
+                pick(lang, "当前账号", "Account").into(),
+                Tone::Good,
+                s.bold(&name),
+            )),
+            None => {
+                rows.push((
+                    pick(lang, "当前账号", "Account").into(),
+                    Tone::Warn,
+                    pick(lang, "未登录", "not signed in").into(),
+                ));
+                actions.push((
+                    pick(lang, "登录 FtAi 账号", "Sign in to your account").into(),
+                    "ftai login".into(),
+                ));
+            }
+        },
         Err(error) => {
             let reason = match error.downcast_ref::<CallError>() {
                 Some(error) => explain(text, error),
                 None => format!("{error:#}"),
             };
-            say!("{}", text.account_unavailable(&reason));
-            Value::Null
+            rows.push((
+                pick(lang, "当前账号", "Account").into(),
+                Tone::Warn,
+                format!("{} ({reason})", pick(lang, "获取失败", "unavailable")),
+            ));
         }
-    };
+    }
+
     if let Ok(mut lines) = client
         .call(
             "ftaiAccount.statusLines",
-            json!({ "lang": account::lang_code(text.lang()) }),
+            json!({ "lang": account::lang_code(lang) }),
         )
         .await
         && let Some(items) = lines.as_array_mut()
     {
         for item in items {
-            // 扩展取不到状态时给错误，按错误码翻译，与本命令其他行的说法一致
-            let detail = match item.get_mut("error") {
-                Some(error) if error.is_object() => explain(text, &CallError::remote(error)),
-                _ => item["detail"].as_str().unwrap_or_default().to_owned(),
+            let (tone, detail) = match item.get_mut("error") {
+                Some(error) if error.is_object() => {
+                    (Tone::Warn, explain(text, &CallError::remote(error)))
+                }
+                _ => (
+                    Tone::Good,
+                    item["detail"].as_str().unwrap_or_default().to_owned(),
+                ),
             };
             if let Some(label) = item["label"].as_str() {
-                say!("{}", text.status_line(label, &detail));
+                rows.push((label.to_owned(), tone, detail));
             }
         }
     }
+
+    // 3. 远程控制（将开关、连接状态与已配对设备数汇总为清晰的一行）
     match remote::state(&client).await {
-        Ok(remote) => say_remote_control(text, &remote).await,
-        Err(error) => say!("{}", text.remote_control(&explain(text, &error))),
+        Ok(rc) => {
+            let enabled = rc["enabled"].as_bool().unwrap_or_default();
+            let pairing_req = rc["pairing"].as_str() != Some(PAIRING_NONE);
+            let conn = rc["connection"].as_str().unwrap_or_default();
+            let count = rc["trustedDevices"].as_array().map_or(0, Vec::len);
+            if !enabled {
+                rows.push((
+                    pick(lang, "远程控制", "Remote control").into(),
+                    Tone::Dim,
+                    pick(lang, "未开启", "off").into(),
+                ));
+            } else {
+                let mode = match (lang, pairing_req) {
+                    (Lang::Zh, true) => "新设备需确认",
+                    (Lang::Zh, false) => "同账号免确认",
+                    (Lang::En, true) => "pairing required",
+                    (Lang::En, false) => "same-account auto",
+                };
+                let (tone, detail) = match conn {
+                    "connected" => (
+                        Tone::Good,
+                        match lang {
+                            Lang::Zh => format!("已连接（{count} 台已配对设备，{mode}）"),
+                            Lang::En => format!("connected ({count} paired, {mode})"),
+                        },
+                    ),
+                    "connecting" => (
+                        Tone::Warn,
+                        match lang {
+                            Lang::Zh => format!("连接中（{count} 台已配对设备）"),
+                            Lang::En => format!("connecting ({count} paired)"),
+                        },
+                    ),
+                    "replaced" => (
+                        Tone::Warn,
+                        pick(
+                            lang,
+                            "连接被同一设备的另一实例占用",
+                            "held by another instance of this device",
+                        )
+                        .into(),
+                    ),
+                    _ => (
+                        Tone::Bad,
+                        pick(lang, "未连接（将自动重试）", "disconnected (retrying)").into(),
+                    ),
+                };
+                rows.push((
+                    pick(lang, "远程控制", "Remote control").into(),
+                    tone,
+                    detail,
+                ));
+            }
+        }
+        Err(error) => rows.push((
+            pick(lang, "远程控制", "Remote control").into(),
+            Tone::Warn,
+            explain(text, &error),
+        )),
     }
+
+    // 4. Linux 开机自启
+    if cfg!(target_os = "linux")
+        && let Ok(state) = tokio::task::spawn_blocking(autostart::state).await
+    {
+        let (tone, detail) = format_autostart_compact(lang, &state);
+        if let autostart::State::On {
+            linger: Some(cmd), ..
+        } = &state
+        {
+            actions.push((
+                pick(
+                    lang,
+                    "开启开机自启后台驻留",
+                    "Enable linger so autostart works without login",
+                )
+                .into(),
+                cmd.clone(),
+            ));
+        } else if matches!(state, autostart::State::On { running: false, .. }) {
+            actions.push((
+                pick(lang, "重启后台服务", "Restart the background service").into(),
+                "ftai restart".into(),
+            ));
+        }
+        rows.push((pick(lang, "开机自启", "Autostart").into(), tone, detail));
+    }
+
+    // 5. 命令沙箱（仅在状态异常或 Linux 上展示，避免无关信息刷屏）
+    let sandbox = host["commandSandbox"].as_str().unwrap_or_default();
+    match sandbox {
+        "ready" => rows.push((
+            pick(lang, "命令沙箱", "Command sandbox").into(),
+            Tone::Good,
+            pick(lang, "已启用", "enabled").into(),
+        )),
+        "missing" | "unusable" => {
+            rows.push((
+                pick(lang, "命令沙箱", "Command sandbox").into(),
+                Tone::Warn,
+                pick(
+                    lang,
+                    "未启用（远程执行命令前需手动确认）",
+                    "not enabled (remote commands require confirmation)",
+                )
+                .into(),
+            ));
+            actions.push((
+                pick(
+                    lang,
+                    "查看沙箱安装与完整环境诊断",
+                    "View sandbox setup and full diagnostics",
+                )
+                .into(),
+                "ftai doctor".into(),
+            ));
+        }
+        _ => {}
+    }
+
+    say!("{}", render_status_card(text, &rows, &actions));
     Ok(ExitCode::SUCCESS)
+}
+
+fn format_autostart_compact(lang: Lang, state: &autostart::State) -> (Tone, String) {
+    match (lang, state) {
+        (Lang::Zh, autostart::State::Unsupported) => (Tone::Dim, "当前环境不支持".into()),
+        (Lang::En, autostart::State::Unsupported) => (Tone::Dim, "not supported".into()),
+        (Lang::Zh, autostart::State::Off) => (Tone::Dim, "未开启".into()),
+        (Lang::En, autostart::State::Off) => (Tone::Dim, "off".into()),
+        (Lang::Zh, autostart::State::On { running: false, .. }) => {
+            (Tone::Warn, "已配置，但服务当前未运行".into())
+        }
+        (Lang::En, autostart::State::On { running: false, .. }) => {
+            (Tone::Warn, "configured, service not running".into())
+        }
+        (
+            Lang::Zh,
+            autostart::State::On {
+                linger: Some(_), ..
+            },
+        ) => (Tone::Warn, "已配置，但重启无人登录时不会自动启动".into()),
+        (
+            Lang::En,
+            autostart::State::On {
+                linger: Some(_), ..
+            },
+        ) => (Tone::Warn, "configured, needs linger for reboot".into()),
+        (Lang::Zh, autostart::State::On { .. }) => (Tone::Good, "已启用".into()),
+        (Lang::En, autostart::State::On { .. }) => (Tone::Good, "enabled".into()),
+    }
+}
+
+fn render_status_card(
+    text: Text,
+    rows: &[(String, Tone, String)],
+    actions: &[(String, String)],
+) -> String {
+    let s = text.style();
+    let lang = text.lang();
+    let mut out = format!("{}\n\n", s.bold(pick(lang, "FtAi 状态", "FtAi Status")));
+
+    let label_col = rows
+        .iter()
+        .map(|(label, _, _)| display_width(label))
+        .max()
+        .unwrap_or(10)
+        + 3;
+    for (label, tone, detail) in rows {
+        let gap = " ".repeat(label_col.saturating_sub(display_width(label)).max(2));
+        let mark = match tone {
+            Tone::Good => s.good("✓"),
+            Tone::Warn => s.warn("!"),
+            Tone::Bad => s.bad("✗"),
+            Tone::Dim => s.dim("–"),
+        };
+        out += &format!("  {}{gap}{mark} {detail}\n", s.bold(label));
+    }
+
+    if !actions.is_empty() {
+        out += &format!("\n{}:\n", s.bold(pick(lang, "建议操作", "Next steps")));
+        for (idx, (title, cmd)) in actions.iter().enumerate() {
+            out += &format!("  {}. {}:  {}\n", idx + 1, title, s.accent(cmd));
+        }
+    }
+
+    out.trim_end().to_owned()
 }
 
 /// 远程控制的开关、连接与已配对的设备数；能设置开机自动运行的机器上加一行它的情况。
@@ -741,7 +936,7 @@ async fn say_remote_control(text: Text, remote: &Value) {
     say_autostart(text).await;
 }
 
-/// 开机自动运行的一行，只在 Linux 上说（别的平台没有这件事）。设置过时另看 linger 与服务在不在跑：设置过不等于开机能起来。
+/// 开机自动运行的一行，只在 Linux 上说（别的平台没有这件事）。
 async fn say_autostart(text: Text) {
     if !cfg!(target_os = "linux") {
         return;
@@ -761,26 +956,6 @@ fn switch_of(text: Text, remote: &Value) -> String {
 
 // ── 远程控制 ──────────────────────────────────────────────────────────────
 
-/// `remote-control on` 的选项：`--pairing required|none` 与 `--autostart`，顺序随意，各至多一次。
-fn turn_on_options(options: &[&str]) -> Option<Command> {
-    let (mut pairing, mut autostart) = (None, false);
-    let mut options = options.iter();
-    while let Some(option) = options.next() {
-        match *option {
-            "--pairing" if pairing.is_none() => {
-                pairing = Some(match *options.next()? {
-                    "required" => PAIRING_REQUIRED,
-                    "none" => PAIRING_NONE,
-                    _ => return None,
-                });
-            }
-            "--autostart" if !autostart => autostart = true,
-            _ => return None,
-        }
-    }
-    Some(Command::TurnOn { pairing, autostart })
-}
-
 async fn turn_on(
     lang: Lang,
     text: Text,
@@ -795,21 +970,13 @@ async fn turn_on(
 
 async fn turn_off(text: Text, yes: bool) -> anyhow::Result<ExitCode> {
     let (_, client) = connect().await?;
-    if let Err(code) = confirmed(
-        text,
-        yes,
-        &text.turn_off_question(),
-        "ftai remote-control off",
-    )
-    .await
-    {
+    if let Err(code) = confirmed(text, yes, &text.turn_off_question(), "ftai remote off").await {
         return Ok(code);
     }
     client
         .call("ftaiRemoteControl.turnOff", Value::Null)
         .await?;
     say!("{}", text.turned_off());
-    // 开机自动运行只为远程控制设置，关掉远程控制就一并撤掉；撤不掉不影响已经关上的远程控制，只告诉用户
     match tokio::task::spawn_blocking(autostart::disable).await {
         Ok(Ok(true)) => say!("{}", text.autostart_removed()),
         Ok(Ok(false)) => {}
@@ -878,7 +1045,7 @@ async fn pick_and_revoke(lang: Lang, text: Text) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// 移除一台已配对的设备：编号不在已配对的设备里时报错、以 1 退出（宿主对不存在的编号也答成功，不能据此说「已移除」）。
+/// 移除一台已配对的设备：编号不在已配对的设备里时报错、以 1 退出。
 async fn revoke(text: Text, id: &str, yes: bool) -> anyhow::Result<ExitCode> {
     let (_, client) = connect().await?;
     let state = remote::state(&client).await?;
@@ -890,7 +1057,7 @@ async fn revoke(text: Text, id: &str, yes: bool) -> anyhow::Result<ExitCode> {
         return Ok(ExitCode::FAILURE);
     };
     let name = if name.is_empty() { id } else { name };
-    let command = format!("ftai remote-control revoke {id}");
+    let command = format!("ftai remote revoke {id}");
     if let Err(code) = confirmed(text, yes, &text.revoke_question(name), &command).await {
         return Ok(code);
     }
@@ -901,7 +1068,7 @@ async fn revoke(text: Text, id: &str, yes: bool) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// 入口码是小程序码图片的 data URL（plugins/remote-control 的 `entry_code`），终端里显示不了，存成文件。
+/// 入口码是小程序码图片的 data URL，终端里显示不了，存成文件。
 async fn qr(text: Text, file: &Path) -> anyhow::Result<ExitCode> {
     let (_, client) = connect().await?;
     let code = client
@@ -919,7 +1086,7 @@ async fn qr(text: Text, file: &Path) -> anyhow::Result<ExitCode> {
 
 // ── 语言 ──────────────────────────────────────────────────────────────────
 
-/// `ftai language [zh-CN|en-US]`：给了语言就存下；没给时在行内界面里选，纯文本里说当前的语言与怎么改。
+/// `ftai language [zh|en|zh-CN|en-US]`：给了语言就存下；没给时在行内界面里选，纯文本里说当前语言。
 async fn language(lang: Lang, style: Style, value: Option<&str>) -> anyhow::Result<ExitCode> {
     let chosen = match value.and_then(Lang::parse) {
         Some(chosen) => {
@@ -943,7 +1110,7 @@ async fn language(lang: Lang, style: Style, value: Option<&str>) -> anyhow::Resu
     Ok(ExitCode::SUCCESS)
 }
 
-// ── 常驻 ──────────────────────────────────────────────────────────────────
+// ── 常驻（systemd 入口） ──────────────────────────────────────────────────
 
 /// 让后台服务一直在跑，直到 Ctrl-C 或 SIGTERM（systemd 停服务）。
 async fn serve(text: Text) -> anyhow::Result<ExitCode> {
@@ -953,8 +1120,6 @@ async fn serve(text: Text) -> anyhow::Result<ExitCode> {
             () = interrupted(&mut interruption) => return Ok(ExitCode::SUCCESS),
             served = keep_host(text) => match served {
                 Ok(()) => text.disconnected().to_owned(),
-                // 另一份安装的后台服务在用这个数据目录：不抢，也不再守着。以失败退出：这一份没在服务，systemd 记为失败
-                // （按 Restart=on-failure 重试几次后放弃），`ftai status` 据此说开机自动运行没生效
                 Err(error) if error.is::<Occupied>() => {
                     if let Some(Occupied(occupant)) = error.downcast_ref::<Occupied>() {
                         eprintln!(
@@ -981,7 +1146,7 @@ async fn serve(text: Text) -> anyhow::Result<ExitCode> {
     }
 }
 
-/// 拉起宿主（已在跑就连上），连着宿主协议直到它不在了。看的是账号状态的流：它随宿主常在，连接断了就结束。
+/// 拉起宿主（已在跑就连上），连着宿主协议直到它不在了。
 async fn keep_host(text: Text) -> anyhow::Result<()> {
     let (endpoint, client) = connect().await?;
     say!("{}", text.serving(endpoint.pid));
@@ -992,277 +1157,213 @@ async fn keep_host(text: Text) -> anyhow::Result<()> {
     Ok(())
 }
 
-// ── 停止 ──────────────────────────────────────────────────────────────────
-
-/// 宿主的 `--stop`：有对话在跑时先等它跑完，结果由它自己写在终端上。设置了开机自动运行时先停掉那个服务（autostart.rs 的
-/// `stop`），否则它几秒后又把后台服务拉起来；服务仍启用着，说明下次开机还会起来、怎么彻底关掉。
-async fn stop(text: Text) -> anyhow::Result<ExitCode> {
-    let autostart = tokio::task::spawn_blocking(autostart::stop).await?;
-    let status = tokio::process::Command::new(host::binary()?)
-        .arg("--stop")
-        .status()
-        .await?;
-    let stopped = match autostart {
-        Ok(enabled) => {
-            if enabled {
-                say!("{}", text.stopped_with_autostart());
-            }
-            status.success()
-        }
-        // 服务没停下：它会把后台服务重新拉起来，不能说停了
-        Err(error) => {
-            eprintln!("{}", text.autostart_stop_failed(&format!("{error:#}")));
-            false
-        }
-    };
-    Ok(if stopped {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    })
+fn pick(lang: Lang, zh: &'static str, en: &'static str) -> &'static str {
+    match lang {
+        Lang::Zh => zh,
+        Lang::En => en,
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
+    use crate::complete::{CompletionArgs, Shell};
+    use crate::flow::{PAIRING_NONE, PAIRING_REQUIRED};
 
     fn args(line: &str) -> Vec<String> {
         line.split_whitespace().map(str::to_owned).collect()
     }
 
-    /// `--lang` 只认命令前的一个，值不对时报出来。
     #[test]
-    fn the_language_option_comes_first() {
-        let given = args("--lang en-US status");
-        assert!(matches!(lang_option(&given), Ok((Some(Lang::En), rest)) if rest == ["status"]));
-        let given = args("status");
-        assert!(matches!(lang_option(&given), Ok((None, rest)) if rest == ["status"]));
-        assert!(matches!(
-            lang_option(&args("--lang fr status")),
-            Err(Usage::Language(_))
-        ));
-        assert!(matches!(lang_option(&args("--lang")), Err(_)));
-    }
-
-    #[test]
-    fn commands_are_parsed() {
-        assert!(matches!(parse(&args("")), Ok(Command::Help(None))));
-        assert!(matches!(parse(&args("--help")), Ok(Command::Help(None))));
+    fn global_lang_works_anywhere_before_double_dash() {
         for line in [
-            "help run",
-            "run --help",
-            "run --provider p -h",
-            "remote-control",
-            "remote-control on --help",
+            "--lang en-US status",
+            "status --lang en",
+            "status --lang=zh",
+            "remote on --lang zh-CN --autostart",
         ] {
-            assert!(
-                matches!(parse(&args(line)), Ok(Command::Help(Some(_)))),
-                "{line}"
-            );
+            let parsed = cli::parse(&args(line)).unwrap_or_else(|e| panic!("{line}: {e:?}"));
+            assert!(parsed.lang_override.is_some(), "{line}");
         }
-        // `--` 之后的 --help 是任务的一部分
+        // `--` 之后的 `--lang` 不被当作全局参数消费
+        let parsed = cli::parse(&args("app --profile od -- --lang fr --help")).unwrap();
+        assert_eq!(parsed.lang_override, None);
         assert!(matches!(
-            parse(&args("run --provider p --model m -- --help")),
-            Ok(Command::Run(_))
+            parsed.command,
+            Command::App(a) if a.args == ["--lang", "fr", "--help"]
+        ));
+    }
+
+    #[test]
+    fn commands_aliases_and_backward_compatibility_parse() {
+        assert!(matches!(
+            cli::parse(&args("")).unwrap().command,
+            Command::Bare
         ));
         assert!(matches!(
-            parse(&args("help nothing")),
-            Err(Usage::Unknown(_))
-        ));
-        assert!(matches!(parse(&args("upgrade")), Ok(Command::Upgrade)));
-        assert!(matches!(parse(&args("upgrade now")), Err(_)));
-        assert!(matches!(parse(&args("login")), Ok(Command::Login)));
-        assert!(matches!(
-            parse(&args("setup")),
-            Ok(Command::Setup { join: None })
-        ));
-        assert!(
-            matches!(parse(&args("setup --join abc_DEF-123")), Ok(Command::Setup { join: Some(code) }) if code == "abc_DEF-123")
-        );
-        assert!(matches!(parse(&args("setup now")), Err(_)));
-        assert!(matches!(parse(&args("setup --join")), Err(_)));
-        assert!(matches!(
-            parse(&args("language")),
-            Ok(Command::Language(None))
-        ));
-        assert!(
-            matches!(parse(&args("language en-US")), Ok(Command::Language(Some(lang))) if lang == "en-US")
-        );
-        assert!(matches!(
-            parse(&args("language fr-FR")),
-            Err(Usage::Language(_))
-        ));
-        assert!(matches!(parse(&args("serve")), Ok(Command::Serve)));
-        assert!(matches!(
-            parse(&args("remote-control on")),
-            Ok(Command::TurnOn {
-                pairing: None,
-                autostart: false
-            })
+            cli::parse(&args("--help")).unwrap().command,
+            Command::Help {
+                command: None,
+                all: false,
+                ..
+            }
         ));
         assert!(matches!(
-            parse(&args("remote-control on --pairing none")),
-            Ok(Command::TurnOn {
+            cli::parse(&args("--help-all")).unwrap().command,
+            Command::Help {
+                command: None,
+                all: true,
+                ..
+            }
+        ));
+        assert!(matches!(
+            cli::parse(&args("help remote on")).unwrap().command,
+            Command::Help {
+                command: Some("remote"),
+                subcommand: Some("on"),
+                ..
+            }
+        ));
+        assert!(matches!(
+            cli::parse(&args("remote-control on --help"))
+                .unwrap()
+                .command,
+            Command::Help {
+                command: Some("remote"),
+                subcommand: Some("on"),
+                ..
+            }
+        ));
+        // 新命令与别名
+        assert!(matches!(
+            cli::parse(&args("st")).unwrap().command,
+            Command::Status
+        ));
+        assert!(matches!(
+            cli::parse(&args("doctor")).unwrap().command,
+            Command::Doctor
+        ));
+        assert!(matches!(
+            cli::parse(&args("start")).unwrap().command,
+            Command::Start
+        ));
+        assert!(matches!(
+            cli::parse(&args("restart")).unwrap().command,
+            Command::Restart
+        ));
+        assert!(matches!(
+            cli::parse(&args("models --json")).unwrap().command,
+            Command::Models { json: true }
+        ));
+        assert!(matches!(
+            cli::parse(&args("rc ls")).unwrap().command,
+            Command::Remote(RemoteCommand::Devices)
+        ));
+        assert!(matches!(
+            cli::parse(&args("remote-control revoke --yes abc")).unwrap().command,
+            Command::Remote(RemoteCommand::Revoke { id: Some(id), yes: true }) if id == "abc"
+        ));
+        assert!(matches!(
+            cli::parse(&args("remote on --pairing=none --autostart"))
+                .unwrap()
+                .command,
+            Command::Remote(RemoteCommand::On {
                 pairing: Some(PAIRING_NONE),
-                autostart: false
+                autostart: true
             })
         ));
         assert!(matches!(
-            parse(&args("remote-control on --pairing required --autostart")),
-            Ok(Command::TurnOn {
+            cli::parse(&args("remote-control on --pairing required"))
+                .unwrap()
+                .command,
+            Command::Remote(RemoteCommand::On {
                 pairing: Some(PAIRING_REQUIRED),
-                autostart: true
+                autostart: false
             })
         ));
         assert!(matches!(
-            parse(&args("remote-control on --autostart --pairing none")),
-            Ok(Command::TurnOn {
-                pairing: Some(PAIRING_NONE),
-                autostart: true
+            cli::parse(&args("remote qr out.png")).unwrap().command,
+            Command::Remote(RemoteCommand::Qr(p)) if p == Path::new("out.png")
+        ));
+        assert!(matches!(
+            cli::parse(&args("setup --join=abc_123")).unwrap().command,
+            Command::Setup { join: Some(code) } if code == "abc_123"
+        ));
+        assert!(matches!(
+            cli::parse(&args("lang zh")).unwrap().command,
+            Command::Language(Some(v)) if v == "zh"
+        ));
+        assert!(matches!(
+            cli::parse(&args("completion install --shell zsh"))
+                .unwrap()
+                .command,
+            Command::Completion(CompletionArgs::Install {
+                shell: Some(Shell::Zsh),
+                ..
             })
         ));
-        for bad in [
-            "remote-control on --pairing maybe",
-            "remote-control on --pairing",
-            "remote-control on --autostart --autostart",
-            "remote-control on --pairing none --pairing required",
-            "remote-control on now",
-        ] {
-            assert!(matches!(parse(&args(bad)), Err(_)), "{bad}");
-        }
         assert!(matches!(
-            parse(&args("remote-control off")),
-            Ok(Command::TurnOff { yes: false })
+            cli::parse(&args("completion fish")).unwrap().command,
+            Command::Completion(CompletionArgs::Script(Shell::Fish))
+        ));
+        // `ftai run` 可以省略 `--provider` 与 `--model`
+        assert!(matches!(
+            cli::parse(&args("run hello world")).unwrap().command,
+            Command::Run(r) if r.provider.is_none() && r.model.is_none() && r.task == ["hello", "world"]
         ));
         assert!(matches!(
-            parse(&args("remote-control off --yes")),
-            Ok(Command::TurnOff { yes: true })
+            cli::parse(&args("run -m flash -- --help")).unwrap().command,
+            Command::Run(r) if r.model.as_deref() == Some("flash") && r.task == ["--help"]
+        ));
+        // 隐藏的高级命令保持兼容
+        assert!(matches!(
+            cli::parse(&args("serve")).unwrap().command,
+            Command::Serve
         ));
         assert!(matches!(
-            parse(&args("logout -y")),
-            Ok(Command::Logout { yes: true })
-        ));
-        assert!(matches!(parse(&args("logout now")), Err(_)));
-        assert!(matches!(
-            parse(&args("remote-control status")),
-            Ok(Command::RemoteStatus)
+            cli::parse(&args("version")).unwrap().command,
+            Command::Version
         ));
         assert!(matches!(
-            parse(&args("remote-control pair")),
-            Ok(Command::Pair)
+            cli::parse(&args("-V")).unwrap().command,
+            Command::Version
         ));
         assert!(matches!(
-            parse(&args("remote-control")),
-            Ok(Command::Help(Some(_)))
+            cli::parse(&args("plugin --profile od list"))
+                .unwrap()
+                .command,
+            Command::Plugin(_)
         ));
-        assert!(matches!(
-            parse(&args("remote-control devices")),
-            Ok(Command::Devices)
-        ));
-        assert!(
-            matches!(parse(&args("remote-control revoke abc")), Ok(Command::Revoke { id: Some(id), yes: false }) if id == "abc")
-        );
-        assert!(
-            matches!(parse(&args("remote-control revoke abc --yes")), Ok(Command::Revoke { id: Some(id), yes: true }) if id == "abc")
-        );
-        assert!(matches!(
-            parse(&args("remote-control revoke --yes")),
-            Err(_)
-        ));
-        assert!(matches!(
-            parse(&args("remote-control revoke")),
-            Ok(Command::Revoke { id: None, .. })
-        ));
-        assert!(
-            matches!(parse(&args("remote-control qr code.png")), Ok(Command::Qr(file)) if file == Path::new("code.png"))
-        );
-        assert!(
-            matches!(parse(&args("login now")), Err(Usage::Unknown(command)) if command == "login now")
-        );
-        assert!(matches!(
-            parse(&args("completion zsh")),
-            Ok(Command::Completion(Shell::Zsh))
-        ));
-        assert!(matches!(parse(&args("completion fish")), Err(_)));
     }
 
-    /// 补全里的每个候选都能接着补下去，或者已是一条命令（带参数的命令补上参数后是）。
     #[test]
-    fn completion_candidates_are_commands() {
-        for (typed, words) in completion::WORDS {
-            for word in *words {
-                let line = format!("{typed} {word}").trim().to_owned();
-                let continues = [completion::WORDS, completion::OPTIONS]
-                    .iter()
-                    .any(|table| table.iter().any(|(typed, _)| *typed == line))
-                    || completion::FILES.contains(&line.as_str());
-                assert!(
-                    continues
-                        || parse(&args(&line)).is_ok()
-                        || parse(&args(&format!("{line} x"))).is_ok(),
-                    "{line}"
-                );
-            }
-        }
+    fn typos_produce_helpful_did_you_mean_suggestions() {
+        let zh = Text::new(Lang::Zh, Style::PLAIN);
+        let err = cli::parse(&args("statu")).unwrap_err().render(zh);
+        assert!(err.contains("status"), "{err}");
+        let err = cli::parse(&args("remote on --pairng none"))
+            .unwrap_err()
+            .render(zh);
+        assert!(err.contains("--pairing"), "{err}");
     }
 
-    /// 补全给的选项名都是那条命令认的（值是目录的选项补上目录）。
     #[test]
-    fn completed_options_are_accepted() {
-        for (command, options) in completion::OPTIONS {
-            for option in *options {
-                let value = match *option {
-                    "--timeout" => "1",
-                    _ => ".",
-                };
-                let line = match *command {
-                    "run" => format!("run --provider p --model m {option} {value}"),
-                    "plugin" => format!("plugin list {option} {value}"),
-                    _ => format!("{command} --profile p {option} {value}"),
-                };
-                assert!(parse(&args(&line)).is_ok(), "{line}");
-            }
-        }
-        assert!(completion::DIRECTORIES.iter().all(|option| {
-            completion::OPTIONS
-                .iter()
-                .any(|(_, options)| options.contains(option))
-        }));
-    }
+    fn overview_help_hides_advanced_commands_unless_help_all() {
+        let zh = Text::new(Lang::Zh, Style::PLAIN);
+        let default_help = help::render_overview(zh, false);
+        assert!(default_help.contains("setup"));
+        assert!(default_help.contains("models"));
+        assert!(default_help.contains("doctor"));
+        assert!(default_help.contains("restart"));
+        assert!(!default_help.contains("  serve "));
+        assert!(!default_help.contains("  app "));
+        assert!(!default_help.contains("  plugin "));
 
-    /// 帮助里列出的命令都能补出来：子命令补到第一个参数为止，选项可以穿插的命令连同它的选项；选项行不算。
-    #[test]
-    fn listed_commands_can_be_completed() {
-        for (_, command, _, _) in messages::TOPICS
-            .iter()
-            .flat_map(|topic| topic.lines)
-            .filter(|(_, command, _, _)| !command.starts_with(' '))
-        {
-            let words: Vec<&str> = command
-                .split_whitespace()
-                .take_while(|word| !word.starts_with(['<', '[']) && !word.contains('|'))
-                .collect();
-            if let Some((_, options)) = completion::OPTIONS
-                .iter()
-                .find(|(known, _)| Some(known) == words.first())
-            {
-                assert!(
-                    words[1..].iter().all(|word| options.contains(word)),
-                    "{command}"
-                );
-                assert!(completion::WORDS[0].1.contains(&words[0]), "{command}");
-                continue;
-            }
-            let Some((last, typed)) = words.split_last() else {
-                continue;
-            };
-            let typed = typed.join(" ");
-            assert!(
-                completion::WORDS
-                    .iter()
-                    .any(|(known, words)| *known == typed && words.contains(last)),
-                "{command}"
-            );
-        }
+        let all_help = help::render_overview(zh, true);
+        assert!(all_help.contains("serve"));
+        assert!(all_help.contains("app"));
+        assert!(all_help.contains("plugin"));
     }
 }

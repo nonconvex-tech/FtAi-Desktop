@@ -18,11 +18,11 @@ pub enum Lang {
 }
 
 impl Lang {
-    /// `--lang`、环境变量与存下的偏好里的写法，不分大小写。
+    /// `--lang`、环境变量与存下的偏好里的写法，不分大小写；同时接受 `zh`/`en` 简写。
     pub fn parse(value: &str) -> Option<Lang> {
-        match value.to_ascii_lowercase().as_str() {
-            "zh-cn" => Some(Lang::Zh),
-            "en-us" => Some(Lang::En),
+        match value.trim().to_ascii_lowercase().as_str() {
+            "zh" | "zh-cn" | "zh_cn" => Some(Lang::Zh),
+            "en" | "en-us" | "en_us" => Some(Lang::En),
             _ => None,
         }
     }
@@ -62,339 +62,6 @@ macro_rules! text {
     };
 }
 
-/// 详细用法里的一行：(中文写法, 英文写法, 中文说明, 英文说明)。写法里的占位符随语言；以空格开头的是上一行命令的选项。
-/// 说明里的 `\n` 处换行，续行与说明列对齐。
-pub type Line = (&'static str, &'static str, &'static str, &'static str);
-
-/// 一条命令的帮助。顶层的 `ftai --help` 按 `group` 分组，每条只列名字与 `summary`；`ftai <命令> --help` 列 `summary` 与
-/// 它的全部写法和选项（`lines`），再附上 [`Text::topic_notes`] 的说明。用法细节只在这里写，顶层不重复。
-pub struct Topic {
-    pub name: &'static str,
-    pub group: (&'static str, &'static str),
-    pub summary: (&'static str, &'static str),
-    pub lines: &'static [Line],
-}
-
-const GET_STARTED: (&str, &str) = ("开始使用", "Get started");
-const REMOTE: (&str, &str) = ("远程控制", "Remote control");
-const ACCOUNT: (&str, &str) = ("账号", "Account");
-const TASKS: (&str, &str) = ("任务与集成", "Tasks and integrations");
-const SERVICE: (&str, &str) = ("后台服务", "Background service");
-const OTHER: (&str, &str) = ("其他", "Other");
-
-/// 全部命令的帮助，按顶层帮助里的顺序。与 main.rs 的 `parse` 对应，测试核对写法都能补全出来。
-pub const TOPICS: &[Topic] = &[
-    Topic {
-        name: "setup",
-        group: GET_STARTED,
-        summary: (
-            "设置这台服务器给桌面端用",
-            "Set up this server for the desktop app",
-        ),
-        lines: &[
-            (
-                "setup",
-                "setup",
-                "登录、开启远程控制（要配对）与开机自动运行，等第一台设备配对上后退出。\n安装脚本装完后接着运行它",
-                "Sign in, turn on remote control (with pairing) and autostart, then wait\nuntil the first device pairs. The install script runs it",
-            ),
-            (
-                "    --join <添加码>",
-                "    --join <code>",
-                "桌面端「添加新的 Linux 服务器」给的命令里带着：只在浏览器里确认一次，\n自动配对",
-                "Included in the command from \"Add a new Linux server\" in the desktop app:\nconfirm once in the browser and pairing happens automatically",
-            ),
-        ],
-    },
-    Topic {
-        name: "status",
-        group: GET_STARTED,
-        summary: (
-            "查看后台服务、登录与远程控制的状态",
-            "Show the background service, sign-in and remote control status",
-        ),
-        lines: &[(
-            "status",
-            "status",
-            "查看后台服务、登录与远程控制的状态",
-            "Show the background service, sign-in and remote control status",
-        )],
-    },
-    Topic {
-        name: "upgrade",
-        group: GET_STARTED,
-        summary: ("升级到最新版本", "Upgrade to the latest version"),
-        lines: &[(
-            "upgrade",
-            "upgrade",
-            "下载最新版本，在原来的安装目录里换掉文件；已是最新时不下载。\n在跑的后台服务等跑着的对话结束后换成新版本",
-            "Download the latest version and replace the files where ftai is installed;\nnothing is downloaded when it is already the latest. A running background\nservice switches to the new version once its running conversations finish",
-        )],
-    },
-    Topic {
-        name: "remote-control",
-        group: REMOTE,
-        summary: (
-            "开启、关闭远程控制，管理配对的设备",
-            "Turn remote control on or off and manage paired devices",
-        ),
-        lines: &[
-            (
-                "remote-control on",
-                "remote-control on",
-                "开启远程控制，开启时选择要不要配对确认、要不要开机自动运行",
-                "Turn remote control on and choose whether pairing must be confirmed\nand whether to start automatically at boot",
-            ),
-            (
-                "    --pairing required|none",
-                "    --pairing required|none",
-                "不问，直接指定（不在终端里时没指定按 required）",
-                "Choose without asking (outside a terminal the default is required)",
-            ),
-            (
-                "    --autostart",
-                "    --autostart",
-                "不问，直接设置开机自动运行（Linux）",
-                "Start automatically at boot without asking (Linux)",
-            ),
-            (
-                "remote-control off [--yes]",
-                "remote-control off [--yes]",
-                "关闭远程控制，连着的设备随即断开；先确认，--yes 不问",
-                "Turn remote control off; connected devices are disconnected. Asks first unless --yes",
-            ),
-            (
-                "remote-control status",
-                "remote-control status",
-                "查看远程控制的状态",
-                "Show the remote control status",
-            ),
-            (
-                "remote-control pair",
-                "remote-control pair",
-                "确认新设备的配对：输入新设备上显示的验证码",
-                "Confirm new devices by typing the code they show",
-            ),
-            (
-                "remote-control devices",
-                "remote-control devices",
-                "列出已配对的设备",
-                "List paired devices",
-            ),
-            (
-                "remote-control revoke [<id> [--yes]]",
-                "remote-control revoke [<id> [--yes]]",
-                "移除一台已配对的设备；不给编号时从列表里选。先确认，--yes 不问",
-                "Remove a paired device; without an id, choose it from a list. Asks first unless --yes",
-            ),
-            (
-                "remote-control qr <文件>",
-                "remote-control qr <file>",
-                "把手机扫码用的小程序码存成图片",
-                "Save the mini program code that phones scan as an image",
-            ),
-        ],
-    },
-    Topic {
-        name: "login",
-        group: ACCOUNT,
-        summary: ("登录 FtAi 账号", "Sign in to your FtAi account"),
-        lines: &[(
-            "login",
-            "login",
-            "在任意设备的浏览器里输入验证码确认",
-            "Confirm a code in a browser on any device",
-        )],
-    },
-    Topic {
-        name: "logout",
-        group: ACCOUNT,
-        summary: ("退出登录", "Sign out"),
-        lines: &[(
-            "logout [--yes]",
-            "logout [--yes]",
-            "退出登录；先确认，--yes 不问",
-            "Sign out. Asks first unless --yes",
-        )],
-    },
-    Topic {
-        name: "run",
-        group: TASKS,
-        summary: ("跑一次任务后退出", "Run one task and exit"),
-        lines: &[
-            (
-                "run [选项] [--] [任务...]",
-                "run [options] [--] [task...]",
-                "跑一次任务后退出；没给任务或写 - 时从 stdin 读",
-                "Run one task and exit. The task is read from stdin when it is omitted or \"-\"",
-            ),
-            (
-                "    --provider <路由>",
-                "    --provider <route>",
-                "模型路由（必填）",
-                "Model route (required)",
-            ),
-            (
-                "    --model <模型>",
-                "    --model <id>",
-                "模型（必填）",
-                "Model (required)",
-            ),
-            (
-                "    --preset <预设>",
-                "    --preset <id>",
-                "权限预设，默认 workspace-write；这个会话的审批一律拒绝，提问一律按关掉",
-                "Permission preset (default workspace-write). Approvals in this session are\nrejected and questions are closed",
-            ),
-            (
-                "    --reasoning <档位>",
-                "    --reasoning <id>",
-                "推理强度",
-                "Reasoning effort",
-            ),
-            (
-                "    --session <id>",
-                "    --session <id>",
-                "接着这个会话，不新建",
-                "Continue this session instead of creating one",
-            ),
-            (
-                "    --timeout <秒>",
-                "    --timeout <seconds>",
-                "超过这么久（从启动算起）就取消这一轮，默认 1800，退出码 124",
-                "Cancel the turn after this long, counted from the start (default 1800, exit code 124)",
-            ),
-            (
-                "    --cwd <目录>",
-                "    --cwd <dir>",
-                "工作目录，默认当前目录",
-                "Working directory (default: the current one)",
-            ),
-            (
-                "    --json",
-                "    --json",
-                "stdout 逐行写事件，最后一行是结果；不带时只写最后的回复",
-                "Write newline-delimited events to stdout, the result last, instead of the final message",
-            ),
-        ],
-    },
-    Topic {
-        name: "app",
-        group: TASKS,
-        summary: (
-            "给外部应用拉起只装某个 profile 的插件的进程",
-            "Start the plugins of a profile for an external app",
-        ),
-        lines: &[
-            (
-                "app --profile <名> [选项] [-- 参数...]",
-                "app --profile <name> [options] [-- args...]",
-                "-- 之后的参数交给插件，stdin、stdout、stderr 接到插件，退出码由插件给出",
-                "Arguments after -- go to the plugins, stdin, stdout and stderr are connected\nto them, and they choose the exit code",
-            ),
-            (
-                "    --preset <预设>",
-                "    --preset <id>",
-                "这个应用建的、续上的会话用的权限预设；不给时不改，新会话是 workspace-write。\n没人应答的审批照旧拒绝，除非插件代答",
-                "Permission preset for the sessions this app creates or continues. Without it nothing\nchanges and new sessions use workspace-write. Approvals that nobody answers are still\nrejected unless a plugin answers them",
-            ),
-        ],
-    },
-    Topic {
-        name: "plugin",
-        group: TASKS,
-        summary: ("管理 profile 里的插件", "Manage the plugins in a profile"),
-        lines: &[
-            (
-                "plugin --profile <名> add <包>",
-                "plugin --profile <name> add <package>",
-                "往 profile 装插件：<包> 是本地的包文件（.tgz），或源上的包名[@版本]；\nprofile 不存在时建出来",
-                "Install a plugin into the profile: a local package file (.tgz) or a registry\nname[@version]. The profile is created when it does not exist",
-            ),
-            (
-                "plugin --profile <名> remove <包名>",
-                "plugin --profile <name> remove <package>",
-                "从 profile 卸载插件",
-                "Remove a plugin from the profile",
-            ),
-            (
-                "plugin --profile <名> list",
-                "plugin --profile <name> list",
-                "列出 profile 里的插件",
-                "List the plugins in the profile",
-            ),
-        ],
-    },
-    Topic {
-        name: "serve",
-        group: SERVICE,
-        summary: (
-            "让后台服务一直在跑，交给 systemd 之类的进程管理器用",
-            "Keep the background service running, for systemd or another process manager",
-        ),
-        lines: &[(
-            "serve",
-            "serve",
-            "让后台服务一直在跑，不在了就重新拉起；交给 systemd 之类的进程管理器用",
-            "Keep the background service running, starting it again when it is gone.\nFor systemd or another process manager",
-        )],
-    },
-    Topic {
-        name: "stop",
-        group: SERVICE,
-        summary: ("停掉后台服务", "Stop the background service"),
-        lines: &[(
-            "stop",
-            "stop",
-            "停掉后台服务；有对话在跑时等它跑完。设置了开机自动运行时一并停掉，下次开机还会起来",
-            "Stop the background service, waiting for running conversations to finish.\nWith autostart on, it is stopped too and starts again at the next boot",
-        )],
-    },
-    Topic {
-        name: "language",
-        group: OTHER,
-        summary: ("界面语言", "Interface language"),
-        lines: &[(
-            "language [zh-CN|en-US]",
-            "language [zh-CN|en-US]",
-            "给了语言就改成它；不给时在终端里选，或查看当前的",
-            "Change to this language; without one, choose it in the terminal or see the current one",
-        )],
-    },
-    Topic {
-        name: "completion",
-        group: OTHER,
-        summary: ("输出 Tab 补全的脚本", "Print the Tab completion script"),
-        lines: &[(
-            "completion bash|zsh",
-            "completion bash|zsh",
-            "输出这个 shell 的 Tab 补全脚本",
-            "Print the Tab completion script for this shell",
-        )],
-    },
-    Topic {
-        name: "version",
-        group: OTHER,
-        summary: ("显示版本", "Show the version"),
-        lines: &[("version", "version", "显示版本", "Show the version")],
-    },
-];
-
-/// 按名字找命令的帮助。
-pub fn topic(name: &str) -> Option<&'static Topic> {
-    TOPICS.iter().find(|topic| topic.name == name)
-}
-
-/// 命令详细用法里命令列的宽度；放不下的命令把说明另起一行。
-const COLUMN: usize = 32;
-/// 顶层帮助里命令名一列的宽度。
-const NAME_COLUMN: usize = 16;
-
-/// 在终端里占的列数：帮助里的非 ASCII 字符都是中文，各占两列。
-fn width(text: &str) -> usize {
-    text.chars().map(|c| if c.is_ascii() { 1 } else { 2 }).sum()
-}
-
 /// 一种语言的全部文案，带着这次输出用的样式。
 #[derive(Clone, Copy)]
 pub struct Text {
@@ -415,153 +82,16 @@ impl Text {
         self.lang
     }
 
-    /// 顶层帮助：按组列出命令名与一句话，细节在各命令的 `--help` 里。
-    pub fn usage(self) -> String {
-        let s = self.style;
-        let mut usage = text!(
-            self.lang,
-            format!(
-                "{}\n\n{}{}\n",
-                s.bold("FtAi 命令行"),
-                s.bold("用法："),
-                s.accent("ftai <命令> [选项]")
-            ),
-            format!(
-                "{}\n\n{} {}\n",
-                s.bold("FtAi command line"),
-                s.bold("Usage:"),
-                s.accent("ftai <command> [options]")
-            ),
-        );
-        let mut group = None;
-        for topic in TOPICS {
-            if group != Some(topic.group) {
-                group = Some(topic.group);
-                usage += &format!(
-                    "\n{}\n",
-                    s.bold(text!(self.lang, topic.group.0, topic.group.1))
-                );
-            }
-            let gap = " ".repeat(NAME_COLUMN.saturating_sub(topic.name.len()).max(1));
-            usage += &format!(
-                "  {}{gap}{}\n",
-                s.accent(topic.name),
-                text!(self.lang, topic.summary.0, topic.summary.1)
-            );
-        }
-        usage += &text!(
-            self.lang,
-            format!(
-                "\n用 {} 查看命令的详细用法。",
-                s.accent("ftai <命令> --help")
-            ),
-            format!(
-                "\nRun {} for the details of a command.",
-                s.accent("ftai <command> --help")
-            ),
-        );
-        usage
-    }
-
-    /// 一条命令的详细用法：一句话说明，它的全部写法与选项，再附上说明（若有）。
-    pub fn topic_usage(self, topic: &Topic) -> String {
-        let s = self.style;
-        let indent = " ".repeat(2 + COLUMN);
-        let mut usage = format!("{}\n\n", text!(self.lang, topic.summary.0, topic.summary.1));
-        for (zh_command, en_command, zh, en) in topic.lines {
-            let written = text!(self.lang, *zh_command, *en_command);
-            // 命令写全（带 `ftai`）、用强调色；选项照表里的缩进、加粗，与它所属的命令区分开。缩进不带样式
-            let name = written.trim_start();
-            let (shown, styled) = if name.len() == written.len() {
-                let command = format!("ftai {written}");
-                (command.clone(), s.accent(&command))
-            } else {
-                (
-                    written.to_owned(),
-                    format!("{}{}", &written[..written.len() - name.len()], s.bold(name)),
-                )
-            };
-            let gap = match COLUMN.checked_sub(width(&shown)) {
-                Some(gap) if gap > 0 => " ".repeat(gap),
-                _ => format!("\n{indent}"),
-            };
-            let about = text!(self.lang, *zh, *en).replace('\n', &format!("\n{indent}"));
-            usage += &format!("  {styled}{gap}{about}\n");
-        }
-        if let Some(notes) = self.topic_notes(topic.name) {
-            usage += &format!("\n{notes}\n");
-        }
-        usage.truncate(usage.trim_end().len());
-        usage
-    }
-
-    /// 附在命令详细用法后的说明。
-    fn topic_notes(self, name: &str) -> Option<String> {
-        let s = self.style;
-        Some(match name {
-            "language" => text!(
-                self.lang,
-                format!(
-                    "第一次在终端里运行时会选一次语言。命令前的 {} 与环境变量 {} 优先，不存下。",
-                    s.bold("--lang zh-CN|en-US"),
-                    s.bold(crate::prefs::LANG_VARIABLE),
-                ),
-                format!(
-                    "The language is chosen the first time ftai runs in a terminal.\n{} before the command or the {} variable take precedence and are not saved.",
-                    s.bold("--lang zh-CN|en-US"),
-                    s.bold(crate::prefs::LANG_VARIABLE),
-                ),
-            ),
-            "completion" => text!(
-                self.lang,
-                format!(
-                    "bash：在 {} 里加 {}\nzsh：在 {} 里 compinit 之后加 {}",
-                    s.bold("~/.bashrc"),
-                    s.accent(r#"eval "$(ftai completion bash)""#),
-                    s.bold("~/.zshrc"),
-                    s.accent(r#"eval "$(ftai completion zsh)""#),
-                ),
-                format!(
-                    "bash: add {} to {}\nzsh: add {} to {} after compinit",
-                    s.accent(r#"eval "$(ftai completion bash)""#),
-                    s.bold("~/.bashrc"),
-                    s.accent(r#"eval "$(ftai completion zsh)""#),
-                    s.bold("~/.zshrc"),
-                ),
-            ),
-            "status" | "serve" => text!(
-                self.lang,
-                format!(
-                    "数据目录由环境变量 {} 指定，默认是 {}。",
-                    s.bold("FTAI_HOST_HOME"),
-                    s.bold("~/.ftai/harness")
-                ),
-                format!(
-                    "The data directory is set by {} and defaults to {}.",
-                    s.bold("FTAI_HOST_HOME"),
-                    s.bold("~/.ftai/harness")
-                ),
-            ),
-            _ => return None,
-        })
-    }
-
-    /// 不认识的命令：说一声去哪看有哪些命令，不把整份帮助铺出来。
+    /// 引导查看顶层帮助。
     pub fn see_help(self) -> String {
         let s = self.style;
         text!(
             self.lang,
-            format!("运行 {} 查看有哪些命令。", s.accent("ftai --help")),
-            format!("Run {} to see the commands.", s.accent("ftai --help")),
-        )
-    }
-
-    pub fn unknown_command(self, command: &str) -> String {
-        let s = self.style;
-        text!(
-            self.lang,
-            format!("{}：{}", s.bad("不认识的命令"), s.bold(command)),
-            format!("{}: {}", s.bad("Unknown command"), s.bold(command)),
+            format!("运行 {} 查看全部可用命令与示例。", s.accent("ftai --help")),
+            format!(
+                "Run {} to see available commands and examples.",
+                s.accent("ftai --help")
+            ),
         )
     }
 
@@ -569,8 +99,55 @@ impl Text {
         let s = self.style;
         text!(
             self.lang,
-            format!("{}：{reason}", s.bad("失败")),
+            format!("{}：{reason}", s.bad("执行失败")),
             format!("{}: {reason}", s.bad("Failed")),
+        )
+    }
+
+    // ── 后台服务生命周期 ──────────────────────────────────────────────────
+
+    pub fn service_already_running(self, pid: u32) -> String {
+        let s = self.style;
+        text!(
+            self.lang,
+            s.marked(
+                crate::style::Tone::Good,
+                &format!("后台服务已在运行 (PID {pid})")
+            ),
+            s.marked(
+                crate::style::Tone::Good,
+                &format!("Background service is already running (PID {pid})")
+            ),
+        )
+    }
+
+    pub fn service_started(self, pid: u32) -> String {
+        let s = self.style;
+        text!(
+            self.lang,
+            s.marked(
+                crate::style::Tone::Good,
+                &format!("后台服务已启动 (PID {pid})")
+            ),
+            s.marked(
+                crate::style::Tone::Good,
+                &format!("Background service started (PID {pid})")
+            ),
+        )
+    }
+
+    pub fn service_restarted(self, pid: u32) -> String {
+        let s = self.style;
+        text!(
+            self.lang,
+            s.marked(
+                crate::style::Tone::Good,
+                &format!("后台服务已重启 (PID {pid})")
+            ),
+            s.marked(
+                crate::style::Tone::Good,
+                &format!("Background service restarted (PID {pid})")
+            ),
         )
     }
 
@@ -638,38 +215,33 @@ impl Text {
         match bad {
             BadArgs::UnknownOption(option) => text!(
                 self.lang,
-                format!("不认识的选项：{option}"),
+                format!("未知选项：{option}"),
                 format!("Unknown option: {option}"),
             ),
             BadArgs::MissingValue(option) => text!(
                 self.lang,
-                format!("{option} 后面要跟一个值"),
-                format!("{option} needs a value"),
-            ),
-            BadArgs::Required => text!(
-                self.lang,
-                "要给出 --provider 与 --model".to_owned(),
-                "--provider and --model are required".to_owned(),
+                format!("{option} 后面需要跟一个值"),
+                format!("{option} requires a value"),
             ),
             BadArgs::BadTimeout => text!(
                 self.lang,
-                "--timeout 要是正的秒数".to_owned(),
+                "--timeout 必须是正数（单位：秒）".to_owned(),
                 "--timeout must be a positive number of seconds".to_owned(),
             ),
             BadArgs::NotADirectory(path) => text!(
                 self.lang,
-                format!("--cwd 不是目录：{}", path.display()),
+                format!("--cwd 不是有效目录：{}", path.display()),
                 format!("--cwd is not a directory: {}", path.display()),
             ),
             BadArgs::NoTask => text!(
                 self.lang,
-                "要给出任务，或经 stdin 传进来".to_owned(),
-                "A task is required, on the command line or through stdin".to_owned(),
+                "请提供要执行的任务内容，或通过标准输入（管道）传入".to_owned(),
+                "Provide a task on the command line or pipe it via stdin".to_owned(),
             ),
             BadArgs::EmptyTask => text!(
                 self.lang,
-                "任务是空的".to_owned(),
-                "The task is empty".to_owned()
+                "任务内容不能为空".to_owned(),
+                "The task cannot be empty".to_owned()
             ),
         }
     }
@@ -846,58 +418,68 @@ impl Text {
         ))
     }
 
-    /// 要的模型路由没有（宿主的 `llm/provider-unavailable`）。`reason` 是注册方说明的原因码，没有时是没有这条路由。
+    /// 要的模型来源不可用（宿主的 `llm/provider-unavailable`）。`reason` 是注册方说明的原因码。
     pub fn provider_unavailable(self, provider: &str, reason: Option<&str>) -> String {
         let s = self.style;
         let route = s.bold(provider);
         let login = s.accent("ftai login");
+        let models = s.accent("ftai models");
         let why = match (self.lang, reason) {
             (_, None) => {
                 return text!(
                     self.lang,
-                    format!("{}：{route}", s.bad("没有这条模型路由")),
-                    format!("{} {route}", s.bad("No model route named")),
+                    format!(
+                        "{}：{route}（运行 {models} 查看可用模型与来源）",
+                        s.bad("找不到模型来源")
+                    ),
+                    format!(
+                        "{} {route} (run {models} to list available providers)",
+                        s.bad("Unknown model provider")
+                    ),
                 );
             }
-            (Lang::Zh, Some("signed-out")) => format!("还没登录，先运行 {login}"),
-            (Lang::Zh, Some("unreachable")) => "连不上 FtAi 服务端，拉不到模型清单".to_owned(),
-            (Lang::Zh, Some("rejected")) => "服务端拒绝了模型清单的请求".to_owned(),
-            (Lang::Zh, Some("invalid-response")) => "服务端返回的模型清单读不懂".to_owned(),
+            (Lang::Zh, Some("signed-out")) => format!("当前未登录，请先运行 {login}"),
+            (Lang::Zh, Some("unreachable")) => "无法连接 FtAi 服务，获取模型列表失败".to_owned(),
+            (Lang::Zh, Some("rejected")) => "服务端拒绝了模型列表请求".to_owned(),
+            (Lang::Zh, Some("invalid-response")) => "服务端返回的模型列表格式异常".to_owned(),
             (Lang::Zh, Some("credential-missing")) => {
-                format!("模型凭据尚未配置，运行 {login} 填写")
+                format!("尚未配置模型凭据，请运行 {login} 补充")
             }
-            (Lang::Zh, Some("no-models")) => "这个账号没有可用的模型".to_owned(),
+            (Lang::Zh, Some("no-models")) => "当前账号暂无可用模型".to_owned(),
             (Lang::Zh, Some("other-account")) => {
-                "这条路由不适用于当前账号，请检查所选提供方与登录主体".to_owned()
+                format!("该模型来源不适用于当前登录账号，请运行 {models} 查看可用模型")
             }
-            (Lang::Zh, Some("loading")) => "模型清单等了 10 秒还没拉回来，稍后再试".to_owned(),
+            (Lang::Zh, Some("loading")) => "模型列表加载超时，请稍后重试".to_owned(),
             (Lang::En, Some("signed-out")) => format!("not signed in. Run {login} first"),
             (Lang::En, Some("unreachable")) => {
-                "cannot reach the FtAi service to load the model list".to_owned()
+                "cannot reach the FtAi service to load models".to_owned()
             }
-            (Lang::En, Some("rejected")) => "the service rejected the model list request".to_owned(),
+            (Lang::En, Some("rejected")) => {
+                "the service rejected the model list request".to_owned()
+            }
             (Lang::En, Some("invalid-response")) => {
-                "the service returned a model list that could not be read".to_owned()
+                "the service returned an unreadable model list".to_owned()
             }
             (Lang::En, Some("credential-missing")) => {
-                format!("the model credential for this account is not configured yet. Run {login} to add it")
+                format!("model credentials are not configured yet. Run {login} to add them")
             }
-            (Lang::En, Some("no-models")) => "this account has no models".to_owned(),
+            (Lang::En, Some("no-models")) => "this account has no available models".to_owned(),
             (Lang::En, Some("other-account")) => {
-                "this route is not available for this account; check the provider and active subject"
-                    .to_owned()
+                format!(
+                    "this provider is not available for the signed-in account; run {models} to check"
+                )
             }
             (Lang::En, Some("loading")) => {
-                "the model list did not arrive within 10 seconds. Try again later".to_owned()
+                "loading the model list timed out. Try again shortly".to_owned()
             }
             (_, Some(other)) => other.to_owned(),
         };
         text!(
             self.lang,
-            format!("{}：{why}", s.bad(&format!("模型路由 {provider} 用不了"))),
+            format!("{}：{why}", s.bad(&format!("模型来源 {provider} 不可用"))),
             format!(
                 "{}: {why}",
-                s.bad(&format!("Model route {provider} is unavailable"))
+                s.bad(&format!("Model provider {provider} is unavailable"))
             ),
         )
     }
@@ -971,15 +553,12 @@ impl Text {
 
     pub fn not_enrolled(self) -> String {
         let s = self.style;
-        let (on, status) = (
-            s.accent("ftai remote-control on"),
-            s.accent("ftai remote-control status"),
-        );
+        let (on, status) = (s.accent("ftai remote on"), s.accent("ftai remote status"));
         text!(
             self.lang,
-            format!("远程控制还没连上：先运行 {on}，等 {status} 显示已连接"),
+            format!("远程控制尚未连接：先运行 {on}，等待 {status} 显示已连接"),
             format!(
-                "Remote control is not connected yet. Run {on} and wait until {status} shows it is connected"
+                "Remote control is not connected yet. Run {on} and wait until {status} shows connected"
             ),
         )
     }
@@ -1136,87 +715,24 @@ impl Text {
         )
     }
 
-    pub fn status_line(self, label: &str, detail: &str) -> String {
-        let s = self.style;
-        text!(
-            self.lang,
-            format!("{}{detail}", s.bold(&format!("{label}："))),
-            format!("{} {detail}", s.bold(&format!("{label}:"))),
-        )
-    }
-
     // ── 状态 ──────────────────────────────────────────────────────────────
 
-    pub fn host_status(self, pid: u32, tier: &str, clients: u64) -> String {
-        let s = self.style;
-        // attended 是有客户端连着，或开着远程控制（无人值守）
-        let tier = match (self.lang, tier) {
-            (Lang::Zh, "attended") => s.good("照常运行"),
-            (Lang::Zh, "draining") => s.warn("没有客户端，等对话跑完"),
-            (Lang::Zh, "idle") => s.dim("空闲"),
-            (Lang::En, "attended") => s.good("active"),
-            (Lang::En, "draining") => s.warn("no clients, finishing turns"),
-            (Lang::En, "idle") => s.dim("idle"),
-            (_, other) => other.to_owned(),
-        };
-        text!(
-            self.lang,
-            format!(
-                "{}进程 {pid}，{tier}（{clients} 个客户端）",
-                s.bold("后台服务：")
-            ),
-            format!(
-                "{} pid {pid}, {tier} ({clients} {})",
-                s.bold("Background service:"),
-                if clients == 1 { "client" } else { "clients" }
-            ),
-        )
-    }
-
-    /// `ftai status` 时后台服务没在跑：不替用户拉起，说怎么拉起。
+    /// `ftai remote status` 时后台服务没在跑：不替用户拉起，直接告诉怎么启动。
     pub fn host_not_running(self) -> String {
         let s = self.style;
-        let serve = s.accent("ftai serve");
+        let start = s.accent("ftai start");
         text!(
             self.lang,
             format!(
-                "{}{}。运行 {serve} 或其他命令时会拉起它",
+                "{}{}（运行 {start} 启动服务）",
                 s.bold("后台服务："),
-                s.warn("没在运行")
+                s.warn("未运行")
             ),
             format!(
-                "{} {}. Running {serve} or any other command starts it",
+                "{} {} (run {start} to start it)",
                 s.bold("Background service:"),
                 s.warn("not running")
             ),
-        )
-    }
-
-    /// 账号状态取不到：只这一行降级，其余照常。
-    pub fn account_unavailable(self, reason: &str) -> String {
-        let s = self.style;
-        text!(
-            self.lang,
-            format!("{}{}（{reason}）", s.bold("账号："), s.warn("查不到")),
-            format!(
-                "{} {} ({reason})",
-                s.bold("Account:"),
-                s.warn("unavailable")
-            ),
-        )
-    }
-
-    pub fn account_status(self, name: Option<&str>) -> String {
-        let s = self.style;
-        let value = match (self.lang, name) {
-            (_, Some(name)) => s.bold(name),
-            (Lang::Zh, None) => s.warn("未登录"),
-            (Lang::En, None) => s.warn("not signed in"),
-        };
-        text!(
-            self.lang,
-            format!("{}{value}", s.bold("账号：")),
-            format!("{} {value}", s.bold("Account:")),
         )
     }
 
@@ -1288,54 +804,31 @@ impl Text {
 
     // ── 命令沙箱 ──────────────────────────────────────────────────────────
 
-    /// 状态里命令沙箱的一行；`state` 是 `host.status` 的 `commandSandbox`。
-    pub fn command_sandbox(self, state: &str) -> String {
-        let s = self.style;
-        let detail = match (self.lang, state) {
-            (Lang::Zh, "ready") => s.good("可用"),
-            (Lang::Zh, "missing") => s.warn("没装 bubblewrap，命令逐条批准"),
-            (Lang::Zh, "unusable") => s.warn("bubblewrap 用不了，命令逐条批准"),
-            (Lang::Zh, "unsupported") => s.dim("这个平台没有，命令逐条批准"),
-            (Lang::En, "ready") => s.good("available"),
-            (Lang::En, "missing") => {
-                s.warn("bubblewrap is not installed; each command needs approval")
-            }
-            (Lang::En, "unusable") => {
-                s.warn("bubblewrap does not work; each command needs approval")
-            }
-            (Lang::En, "unsupported") => s.dim("not on this platform; each command needs approval"),
-            (_, other) => other.to_owned(),
-        };
-        text!(
-            self.lang,
-            format!("{}{detail}", s.bold("命令沙箱：")),
-            format!("{} {detail}", s.bold("Command sandbox:")),
-        )
-    }
-
-    /// Linux 上命令沙箱用不了时的建议：没装时给出安装命令（`install`），装了用不了时给出查看原因的命令；修好后重启后台服务
-    /// 才认。其他状况（能用、Windows 本来就没有）为 None。
+    /// Linux 上命令沙箱用不了时的建议：没装时给出安装命令（`install`），装了用不了时给出排查命令；修好后运行 `ftai restart` 生效。
     pub fn sandbox_advice(self, state: &str, install: &str) -> Option<String> {
         let s = self.style;
-        let (stop, check) = (s.accent("ftai stop"), s.accent("bwrap --ro-bind / / true"));
+        let (restart, check) = (
+            s.accent("ftai restart"),
+            s.accent("bwrap --ro-bind / / true"),
+        );
         let advice = match (self.lang, state) {
             (Lang::Zh, "missing") => format!(
-                "{}：其他设备上发起的对话每跑一条命令都要你批准（可以选总是允许）。装上 bubblewrap 后命令在沙箱里跑，不用逐条批准：\n\n    {}\n\n装好后运行 {stop} 重启后台服务。",
-                s.warn("这台机器没有命令沙箱"),
+                "{}：远程执行命令前会逐条请你确认。安装命令沙箱（bubblewrap）后，安全命令可直接自动执行：\n\n    {}\n\n安装后运行 {restart} 生效。",
+                s.warn("未启用命令沙箱"),
                 s.accent(install),
             ),
             (Lang::Zh, "unusable") => format!(
-                "{}：这台机器上的 bubblewrap 跑不起来（多见于容器里，或系统限制了非特权用户的命名空间），其他设备上发起的对话每跑一条命令都要你批准（可以选总是允许）。运行 {check} 查看原因，修好后运行 {stop} 重启后台服务。",
-                s.warn("命令沙箱用不了"),
+                "{}：当前环境不支持沙箱隔离（常见于容器或限制了用户命名空间），远程执行命令前需逐条确认。可运行 {check} 查看原因，修复后运行 {restart} 生效。",
+                s.warn("命令沙箱不可用"),
             ),
             (Lang::En, "missing") => format!(
-                "{}: in conversations started from another device, each command needs your approval (you can choose to always allow one). Install bubblewrap to run commands in a sandbox without asking:\n\n    {}\n\nThen run {stop} to restart the background service.",
-                s.warn("This machine has no command sandbox"),
+                "{}: remote commands will ask for your approval each time. Install bubblewrap to run safe commands automatically inside a sandbox:\n\n    {}\n\nThen run {restart} to apply.",
+                s.warn("Command sandbox is not enabled"),
                 s.accent(install),
             ),
             (Lang::En, "unusable") => format!(
-                "{}: bubblewrap is installed but does not work here (common in containers, or when the system restricts unprivileged user namespaces), so in conversations started from another device each command needs your approval (you can choose to always allow one). Run {check} to see why, then run {stop} to restart the background service once it works.",
-                s.warn("The command sandbox does not work"),
+                "{}: bubblewrap cannot run in this environment (common in containers or restricted user namespaces), so remote commands will ask for approval. Run {check} to inspect why, then run {restart} once fixed.",
+                s.warn("Command sandbox is unavailable"),
             ),
             _ => return None,
         };
@@ -1378,18 +871,18 @@ impl Text {
 
     pub fn turned_on(self, pairing_required: bool) -> String {
         let s = self.style;
-        let pair = s.accent("ftai remote-control pair");
+        let pair = s.accent("ftai remote pair");
         match (self.lang, pairing_required) {
             (Lang::Zh, true) => format!(
-                "{}。新设备连上来时，运行 {pair}，输入新设备上显示的验证码确认",
+                "{}。新设备连接时，运行 {pair} 并输入对方显示的 6 位验证码",
                 s.good("远程控制已开启")
             ),
             (Lang::Zh, false) => format!(
-                "{}：同账号的设备直接连上，不用配对确认",
+                "{}：同账号的设备可直接连接，无需配对确认",
                 s.good("远程控制已开启")
             ),
             (Lang::En, true) => format!(
-                "{}. When a new device connects, run {pair} and type the code it shows",
+                "{}. When a new device connects, run {pair} and enter its 6-digit code",
                 s.good("Remote control is on")
             ),
             (Lang::En, false) => format!(
@@ -1620,16 +1113,16 @@ impl Text {
     /// `ftai stop` 停了开机自动运行的服务与后台服务：服务仍启用着，下次开机还会起来。
     pub fn stopped_with_autostart(self) -> String {
         let s = self.style;
-        let off = s.accent("ftai remote-control off");
+        let off = s.accent("ftai remote off");
         text!(
             self.lang,
             format!(
-                "{}下次开机还会起来。要彻底关掉，运行 {off}",
-                s.dim("开机自动运行还设置着：")
+                "{}下次重启后仍会自动启动；如需彻底关闭，请运行 {off}",
+                s.dim("提示：开机自启仍处于开启状态，")
             ),
             format!(
-                "{}it starts again at the next boot. To turn it off for good, run {off}",
-                s.dim("Autostart is still on: ")
+                "{}it will start again on next boot. To disable permanently, run {off}",
+                s.dim("Note: autostart is still enabled; ")
             ),
         )
     }
@@ -1836,16 +1329,16 @@ impl Text {
     /// `revoke` 给的编号不在已配对的设备里。
     pub fn unknown_device(self, id: &str) -> String {
         let s = self.style;
-        let devices = s.accent("ftai remote-control devices");
+        let devices = s.accent("ftai remote devices");
         text!(
             self.lang,
             format!(
-                "{} {}：用 {devices} 查看编号",
-                s.bad("没有这台已配对的设备"),
+                "{} {}（运行 {devices} 查看设备列表与 ID）",
+                s.bad("找不到已配对设备"),
                 s.bold(id)
             ),
             format!(
-                "{} {}: run {devices} to see them",
+                "{} {} (run {devices} to list paired devices)",
                 s.bad("No paired device with id"),
                 s.bold(id)
             ),
@@ -1902,11 +1395,17 @@ impl Text {
     /// 纯文本里 `revoke` 没给编号：列表选择只在行内界面里有。
     pub fn revoke_needs_id(self) -> String {
         let s = self.style;
-        let devices = s.accent("ftai remote-control devices");
+        let devices = s.accent("ftai remote devices");
         text!(
             self.lang,
-            format!("{}：先用 {devices} 查看编号", s.bad("要给出设备编号")),
-            format!("{}: run {devices} to see them", s.bad("Give the device id")),
+            format!(
+                "{}：请先运行 {devices} 查看设备 ID",
+                s.bad("需要指定设备 ID")
+            ),
+            format!(
+                "{}: run {devices} first to see device IDs",
+                s.bad("Device ID required")
+            ),
         )
     }
 
@@ -2038,12 +1537,12 @@ impl Text {
     /// 纯文本里的 `ftai language`：说当前的语言与怎么改。
     pub fn language_current(self, lang: Lang) -> String {
         let s = self.style;
-        let command = s.accent("ftai language zh-CN|en-US");
+        let command = s.accent("ftai language zh|en");
         text!(
             self.lang,
             format!(
-                "{}{}。用 {command} 修改",
-                s.bold("界面语言："),
+                "{}{}。运行 {command} 切换语言",
+                s.bold("当前语言："),
                 s.bold(lang.name())
             ),
             format!(
@@ -2059,12 +1558,12 @@ impl Text {
         text!(
             self.lang,
             format!(
-                "{}：{}，可选 zh-CN、en-US",
-                s.bad("不认识的语言"),
+                "{}：{}（可选 zh / zh-CN、en / en-US）",
+                s.bad("不支持的语言"),
                 s.bold(value)
             ),
             format!(
-                "{}: {}. Use zh-CN or en-US",
+                "{}: {} (use zh / zh-CN or en / en-US)",
                 s.bad("Unknown language"),
                 s.bold(value)
             ),
@@ -2483,17 +1982,16 @@ impl Text {
                 text!(self.lang, "命令沙箱", "Command sandbox"),
                 match (self.lang, state.as_str()) {
                     (Lang::Zh, "missing") => {
-                        format!("没装，命令要逐条批准；运行 {install} 后再运行 ftai stop")
+                        format!("未启用（远程命令需逐条确认）；运行 {install} && ftai restart 开启")
                     }
                     (Lang::Zh, _) => {
-                        "bubblewrap 用不了，命令要逐条批准；运行 bwrap --ro-bind / / true 查看原因"
-                            .to_owned()
+                        "不可用（远程命令需逐条确认）；运行 ftai doctor 查看排查步骤".to_owned()
                     }
                     (Lang::En, "missing") => format!(
-                        "not installed, so each command needs approval; run {install}, then ftai stop"
+                        "not enabled (remote commands need approval); run {install} && ftai restart"
                     ),
                     (Lang::En, _) => {
-                        "bubblewrap does not work, so each command needs approval; run bwrap --ro-bind / / true to see why"
+                        "unavailable (remote commands need approval); run ftai doctor to diagnose"
                             .to_owned()
                     }
                 },
@@ -2564,66 +2062,14 @@ mod tests {
         );
     }
 
-    /// `--lang` 与存下的写法认 zh-CN、en-US，不分大小写。
+    /// `--lang` 与存下的写法认 zh / zh-CN / en / en-US，不分大小写。
     #[test]
     fn languages_are_parsed() {
         assert_eq!(Lang::parse("zh-CN"), Some(Lang::Zh));
+        assert_eq!(Lang::parse("zh"), Some(Lang::Zh));
         assert_eq!(Lang::parse("EN-us"), Some(Lang::En));
-        assert_eq!(Lang::parse("zh"), None);
+        assert_eq!(Lang::parse("en"), Some(Lang::En));
+        assert_eq!(Lang::parse("fr"), None);
         assert_eq!(Lang::parse(Lang::En.code()), Some(Lang::En));
-    }
-
-    /// 两种语言、每条命令的详细用法里，说明都从同一列开始（中文按两列算）；放不下的命令把说明放在下一行的这一列，续行也对齐。
-    #[test]
-    fn the_usage_columns_line_up() {
-        for lang in [Lang::Zh, Lang::En] {
-            for topic in TOPICS {
-                let usage = Text::new(lang, Style::PLAIN).topic_usage(topic);
-                let lines: Vec<&str> = usage.lines().collect();
-                let mut from = 0;
-                for (zh_command, en_command, zh, en) in topic.lines {
-                    let (command, about) = text!(lang, (*zh_command, *zh), (*en_command, *en));
-                    let shown = if command.starts_with(' ') {
-                        command.to_owned()
-                    } else {
-                        format!("ftai {command}")
-                    };
-                    let at = from
-                        + lines[from..]
-                            .iter()
-                            .position(|line| {
-                                line.strip_prefix("  ")
-                                    .and_then(|line| line.strip_prefix(shown.as_str()))
-                                    .is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
-                            })
-                            .unwrap_or_else(|| panic!("{shown}"));
-                    from = at + 1;
-                    let first = usize::from(width(&shown) >= COLUMN);
-                    for (offset, part) in about.lines().enumerate() {
-                        let line = lines[at + first + offset];
-                        let start = line.find(part).unwrap_or_else(|| panic!("{part}"));
-                        assert_eq!(width(&line[..start]), 2 + COLUMN, "{line}");
-                    }
-                }
-            }
-        }
-    }
-
-    /// 顶层帮助按组列出每条命令，名字后的一句话从同一列开始，不带选项。
-    #[test]
-    fn the_overview_lists_every_command_once() {
-        for lang in [Lang::Zh, Lang::En] {
-            let usage = Text::new(lang, Style::PLAIN).usage();
-            for topic in TOPICS {
-                let summary = text!(lang, topic.summary.0, topic.summary.1);
-                let line = format!("  {:<width$}{summary}", topic.name, width = NAME_COLUMN);
-                assert_eq!(
-                    usage.lines().filter(|row| *row == line).count(),
-                    1,
-                    "{line}"
-                );
-            }
-            assert!(!usage.contains("--pairing"));
-        }
     }
 }

@@ -7,7 +7,7 @@
 //! - 到时限（从启动算起，拉起后台服务也算在内）、Ctrl-C 或 SIGTERM、stdout 的下游先走了（`| head -1`）：取消这一轮再退出。
 //!   `ftai` 被强行结束时取消不了，这一轮在后台服务里照常跑完。
 
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -15,7 +15,8 @@ use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
 use crate::host::{CallError, Client};
-use crate::messages::Text;
+use crate::messages::{Lang, Text};
+use crate::models;
 
 pub const OK: u8 = 0;
 /// 这一轮以别的结局结束（报错、取消），或连不上后台服务。
@@ -28,11 +29,15 @@ const DEFAULT_TIMEOUT: Duration = Duration::from_secs(1800);
 const DEFAULT_PRESET: &str = "workspace-write";
 /// 取消这一轮最多等这么久：后台服务不响应也要能退出。
 const CANCEL_WAIT: Duration = Duration::from_secs(5);
+const SPINNER_TICK: Duration = Duration::from_millis(120);
+const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 #[derive(Debug, PartialEq)]
 pub struct RunArgs {
-    pub provider: String,
-    pub model: String,
+    /// 可选：省略时按模型目录或默认模型自动推导。
+    pub provider: Option<String>,
+    /// 可选：省略时使用当前默认模型（也支持 `<来源>/<模型>` 快捷写法）。
+    pub model: Option<String>,
     pub preset: String,
     pub reasoning: Option<String>,
     /// 续这个已有的会话；不存在时报错。不给时新建。
@@ -47,17 +52,73 @@ pub struct RunArgs {
 
 #[derive(Debug, PartialEq)]
 pub enum BadArgs {
+    #[allow(dead_code)]
     UnknownOption(String),
+    #[allow(dead_code)]
     MissingValue(String),
-    /// 没给 `--provider` 或 `--model`。
-    Required,
     BadTimeout,
     NotADirectory(PathBuf),
     NoTask,
     EmptyTask,
 }
 
-/// `run` 之后的参数。选项与任务可以穿插，`--` 之后都是任务；同一个选项给了几次时取最后一次。
+/// 从 `clap::ArgMatches` 构造 [`RunArgs`]。
+pub fn from_matches(matches: &clap::ArgMatches) -> Result<RunArgs, BadArgs> {
+    let provider = matches.get_one::<String>("provider").cloned();
+    let model = matches.get_one::<String>("model").cloned();
+    let preset = matches
+        .get_one::<String>("preset")
+        .cloned()
+        .unwrap_or_else(|| DEFAULT_PRESET.to_owned());
+    let reasoning = matches.get_one::<String>("reasoning").cloned();
+    let session = matches.get_one::<String>("session").cloned();
+    let timeout = parse_timeout(matches.get_one::<String>("timeout").map(String::as_str))?;
+    let cwd = parse_cwd(matches.get_one::<String>("cwd").map(String::as_str))?;
+    let json = matches.get_flag("json");
+    let task = matches
+        .get_many::<String>("task")
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    Ok(RunArgs {
+        provider,
+        model,
+        preset,
+        reasoning,
+        session,
+        timeout,
+        cwd,
+        json,
+        task,
+    })
+}
+
+fn parse_timeout(timeout: Option<&str>) -> Result<Duration, BadArgs> {
+    match timeout {
+        None => Ok(DEFAULT_TIMEOUT),
+        Some(seconds) => seconds
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|seconds| *seconds > 0.0)
+            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+            .ok_or(BadArgs::BadTimeout),
+    }
+}
+
+fn parse_cwd(cwd: Option<&str>) -> Result<PathBuf, BadArgs> {
+    // 宿主要绝对路径；不是目录时发出去只会在后台服务里报一个看不出原因的错
+    let raw = cwd.unwrap_or(".");
+    let path = std::path::absolute(raw).map_err(|_| BadArgs::NotADirectory(PathBuf::from(raw)))?;
+    if !path.is_dir() {
+        return Err(BadArgs::NotADirectory(path));
+    }
+    Ok(path)
+}
+
+/// `run` 之后的参数（供单元测试直接调用）。选项与任务可以穿插，`--` 之后都是任务；同一个选项给了几次时取最后一次。
+#[cfg(test)]
 pub fn parse(args: &[&str]) -> Result<RunArgs, BadArgs> {
     let (mut provider, mut model, mut preset, mut reasoning, mut session, mut timeout, mut cwd) =
         (None, None, None, None, None, None, None);
@@ -82,13 +143,13 @@ pub fn parse(args: &[&str]) -> Result<RunArgs, BadArgs> {
             continue;
         }
         let slot = match name {
-            "--provider" => &mut provider,
-            "--model" => &mut model,
+            "--provider" | "-p" => &mut provider,
+            "--model" | "-m" => &mut model,
             "--preset" => &mut preset,
             "--reasoning" => &mut reasoning,
-            "--session" => &mut session,
-            "--timeout" => &mut timeout,
-            "--cwd" => &mut cwd,
+            "--session" | "-s" => &mut session,
+            "--timeout" | "-t" => &mut timeout,
+            "--cwd" | "-C" => &mut cwd,
             _ => return Err(BadArgs::UnknownOption(arg.to_owned())),
         };
         let value = match inline {
@@ -99,25 +160,8 @@ pub fn parse(args: &[&str]) -> Result<RunArgs, BadArgs> {
         };
         *slot = Some(value.to_owned());
     }
-    let (Some(provider), Some(model)) = (provider, model) else {
-        return Err(BadArgs::Required);
-    };
-    let timeout = match timeout {
-        None => DEFAULT_TIMEOUT,
-        Some(seconds) => seconds
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|seconds| *seconds > 0.0)
-            .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
-            .ok_or(BadArgs::BadTimeout)?,
-    };
-    // 宿主要绝对路径；不是目录时发出去只会在后台服务里报一个看不出原因的错
-    let cwd = std::path::absolute(cwd.as_deref().unwrap_or("."))
-        .map_err(|_| BadArgs::NotADirectory(PathBuf::from(cwd.as_deref().unwrap_or("."))))?;
-    if !cwd.is_dir() {
-        return Err(BadArgs::NotADirectory(cwd));
-    }
+    let timeout = parse_timeout(timeout.as_deref())?;
+    let cwd = parse_cwd(cwd.as_deref())?;
     Ok(RunArgs {
         provider,
         model,
@@ -159,18 +203,56 @@ pub trait Console {
     /// 写一行到 stdout；下游已经走了时返回错误。
     fn out(&mut self, line: &str) -> io::Result<()>;
     fn err(&mut self, line: &str);
+    /// 在 stderr 原地刷新一行轻量进度（`None` 清掉进度行）；仅终端非 JSON 模式生效，不污染 stdout。
+    fn progress(&mut self, _line: Option<&str>) {}
 }
 
-pub struct Terminal;
+pub struct Terminal {
+    show_progress: bool,
+    has_progress: bool,
+}
+
+impl Terminal {
+    fn new(show_progress: bool) -> Terminal {
+        Terminal {
+            show_progress,
+            has_progress: false,
+        }
+    }
+
+    fn clear_progress(&mut self) {
+        if self.has_progress {
+            let _ = write!(io::stderr().lock(), "\r\x1b[2K");
+            let _ = io::stderr().lock().flush();
+            self.has_progress = false;
+        }
+    }
+}
 
 impl Console for Terminal {
     fn out(&mut self, line: &str) -> io::Result<()> {
+        self.clear_progress();
         // stdout 按行缓冲：每行写完就送出去，接收方逐行读得到
         writeln!(io::stdout().lock(), "{line}")
     }
 
     fn err(&mut self, line: &str) {
+        self.clear_progress();
         let _ = writeln!(io::stderr().lock(), "{line}");
+    }
+
+    fn progress(&mut self, line: Option<&str>) {
+        if !self.show_progress {
+            return;
+        }
+        match line {
+            Some(text) => {
+                let _ = write!(io::stderr().lock(), "\r\x1b[2K{text}");
+                let _ = io::stderr().lock().flush();
+                self.has_progress = true;
+            }
+            None => self.clear_progress(),
+        }
     }
 }
 
@@ -292,6 +374,11 @@ struct Turn<'a, C: Console> {
     console: &'a mut C,
     started: Instant,
     session_id: Option<String>,
+    /// 实际使用的模型来源与模型 ID（解析完默认值后填入）。
+    resolved_provider: Option<String>,
+    resolved_model: Option<String>,
+    /// 本轮因非交互模式自动拒绝的审批次数，用于结束时提醒用户可调整 `--preset`。
+    rejected_approvals: usize,
     result: TurnResult,
 }
 
@@ -303,26 +390,33 @@ impl<'a, C: Console> Turn<'a, C> {
             console,
             started,
             session_id: None,
+            resolved_provider: args.provider.clone(),
+            resolved_model: args.model.clone(),
+            rejected_approvals: 0,
             result: TurnResult::default(),
         }
     }
 
     /// 在连上的后台服务上跑这一轮，返回退出码。
     async fn drive(&mut self, client: &Client, task: &str, stops: &mut Stops) -> u8 {
-        match self.go(client, task, stops).await {
+        let code = match self.go(client, task, stops).await {
             Ok(code) => code,
             Err(Ended::Stop(Stop::TimedOut)) => self.timed_out(Some(client)).await,
             Err(Ended::Stop(Stop::Interrupted)) => {
+                self.console.progress(None);
                 self.cancel(client).await;
                 STOPPED
             }
             // 没人读结果了：不让它在后台接着花额度
             Err(Ended::Broken) => {
+                self.console.progress(None);
                 self.cancel(client).await;
                 FAILED
             }
             Err(Ended::Failed(message)) => self.fail(message),
-        }
+        };
+        self.console.progress(None);
+        code
     }
 
     /// 取消这一轮，最多等 [`CANCEL_WAIT`]。还没有会话时什么也不做。
@@ -348,8 +442,14 @@ impl<'a, C: Console> Turn<'a, C> {
         if let Some(id) = &self.session_id {
             record.insert("sessionId".into(), json!(id));
         }
-        record.insert("model".into(), json!(self.args.model));
-        record.insert("provider".into(), json!(self.args.provider));
+        record.insert(
+            "model".into(),
+            json!(self.resolved_model.as_deref().unwrap_or_default()),
+        );
+        record.insert(
+            "provider".into(),
+            json!(self.resolved_provider.as_deref().unwrap_or_default()),
+        );
         record.insert("preset".into(), json!(self.args.preset));
         record.insert(
             "durationMs".into(),
@@ -365,12 +465,14 @@ impl<'a, C: Console> Turn<'a, C> {
     }
 
     fn fail(&mut self, message: String) -> u8 {
+        self.console.progress(None);
         let _ = self.emit(json!({ "type": "error", "message": message }));
         self.console.err(&self.text.failed(&message));
         FAILED
     }
 
     async fn timed_out(&mut self, client: Option<&Client>) -> u8 {
+        self.console.progress(None);
         if let Some(client) = client {
             self.cancel(client).await;
         }
@@ -389,6 +491,7 @@ impl<'a, C: Console> Turn<'a, C> {
         }
         match item["type"].as_str() {
             Some("approval") => {
+                self.rejected_approvals += 1;
                 self.emit(json!({
                     "type": "interaction",
                     "kind": "approval",
@@ -418,6 +521,18 @@ impl<'a, C: Console> Turn<'a, C> {
         Ok(())
     }
 
+    /// 格式化 stderr 单行进度文案。
+    fn format_progress(&self, frame: usize, phase: &str, model: &str) -> String {
+        let s = self.text.style();
+        let spinner = SPINNER_FRAMES[frame % SPINNER_FRAMES.len()];
+        let secs = self.started.elapsed().as_secs();
+        format!(
+            "{} {phase} {}",
+            s.accent(spinner),
+            s.dim(&format!("({model} · {secs}s)"))
+        )
+    }
+
     async fn go(&mut self, client: &Client, task: &str, stops: &mut Stops) -> Result<u8, Ended> {
         // 先拿着再建会话：这一轮里宿主一直按有人在用运行
         let mut attend = client.subscribe("host.attend", Value::Null);
@@ -426,6 +541,23 @@ impl<'a, C: Console> Turn<'a, C> {
             Some(Err(error)) => return Err(self.call_failed(&error)),
             None => return Err(self.call_failed(&CallError::Disconnected)),
         }
+
+        // 未同时指定 provider 与 model 时，从宿主模型目录自动解析默认模型或反查来源
+        let (provider, model) = match (&self.args.provider, &self.args.model) {
+            (Some(p), Some(m)) => (p.clone(), m.clone()),
+            (p, m) => {
+                let (_, catalog) = stops
+                    .guard(models::fetch(client))
+                    .await?
+                    .map_err(|error| self.call_failed(&error))?;
+                let sel = catalog
+                    .resolve(p.as_deref(), m.as_deref(), self.text)
+                    .map_err(Ended::Failed)?;
+                (sel.provider, sel.model)
+            }
+        };
+        self.resolved_provider = Some(provider.clone());
+        self.resolved_model = Some(model.clone());
 
         // 续会话：只跟这次发送之后的事件，补过来的历史里有上一轮的 `turn/end`
         let mut after_seq = None;
@@ -452,7 +584,7 @@ impl<'a, C: Console> Turn<'a, C> {
                         json!({
                             "sessionId": id,
                             "cwd": self.args.cwd.to_string_lossy(),
-                            "model": { "provider": self.args.provider, "model": self.args.model },
+                            "model": { "provider": provider, "model": model },
                         }),
                     ))
                     .await?
@@ -471,8 +603,8 @@ impl<'a, C: Console> Turn<'a, C> {
         let mut setup = json!({
             "cwd": self.args.cwd.to_string_lossy(),
             "permissionPreset": self.args.preset,
-            "provider": self.args.provider,
-            "model": self.args.model,
+            "provider": provider,
+            "model": model,
         });
         if let Some(effort) = &self.args.reasoning {
             setup["reasoningEffort"] = json!(effort);
@@ -488,11 +620,24 @@ impl<'a, C: Console> Turn<'a, C> {
         );
         tokio::pin!(prompt);
         let (mut prompted, mut watching) = (false, true);
+        let mut phase = match self.text.lang() {
+            Lang::Zh => "正在思考…".to_owned(),
+            Lang::En => "Thinking…".to_owned(),
+        };
+        let mut frame = 0usize;
+        let mut ticker = tokio::time::interval(SPINNER_TICK);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
         let reason = loop {
             tokio::select! {
                 done = &mut prompt, if !prompted => {
                     prompted = true;
                     done.map_err(|error| self.call_failed(&error))?;
+                }
+                _ = ticker.tick(), if !self.args.json => {
+                    let line = self.format_progress(frame, &phase, &model);
+                    self.console.progress(Some(&line));
+                    frame = frame.wrapping_add(1);
                 }
                 item = following.next() => match item {
                     Some(Ok(item)) => {
@@ -501,6 +646,9 @@ impl<'a, C: Console> Turn<'a, C> {
                         }
                         let event = &item["event"];
                         self.emit(json!({ "type": "event", "event": event }))?;
+                        if !self.args.json {
+                            update_phase(&mut phase, event, self.text.lang());
+                        }
                         self.result.push(event);
                         if let Some(reason) = &self.result.reason {
                             break reason.clone();
@@ -518,10 +666,29 @@ impl<'a, C: Console> Turn<'a, C> {
             }
         };
 
+        self.console.progress(None);
         self.emit(self.result_record(reason.clone()))?;
         if !self.args.json {
             let text = self.result.text.clone();
             self.console.out(text.strip_suffix('\n').unwrap_or(&text))?;
+            if self.rejected_approvals > 0 {
+                let s = self.text.style();
+                let hint = match self.text.lang() {
+                    Lang::Zh => format!(
+                        "{} 本次执行中有 {} 项需确认的操作被自动跳过，如需放行请配合 {} 调整权限",
+                        s.warn("!"),
+                        self.rejected_approvals,
+                        s.accent("--preset danger-full-access")
+                    ),
+                    Lang::En => format!(
+                        "{} {} action(s) requiring confirmation were skipped automatically; use {} if you want to allow them",
+                        s.warn("!"),
+                        self.rejected_approvals,
+                        s.accent("--preset danger-full-access")
+                    ),
+                };
+                self.console.err(&hint);
+            }
         }
         if self.result.succeeded() {
             return Ok(OK);
@@ -532,12 +699,37 @@ impl<'a, C: Console> Turn<'a, C> {
     }
 }
 
+/// 根据宿主事件更新 stderr 进度状态文字。
+fn update_phase(phase: &mut String, event: &Value, lang: Lang) {
+    match event["type"].as_str() {
+        Some("tool/call") => {
+            let tool = event["data"]["name"]
+                .as_str()
+                .or_else(|| event["data"]["toolName"].as_str())
+                .unwrap_or("tool");
+            *phase = match lang {
+                Lang::Zh => format!("正在执行工具 {tool}…"),
+                Lang::En => format!("Running tool {tool}…"),
+            };
+        }
+        Some("tool/result") | Some("assistant/message") => {
+            *phase = match lang {
+                Lang::Zh => "正在思考…".to_owned(),
+                Lang::En => "Thinking…".to_owned(),
+            };
+        }
+        _ => {}
+    }
+}
+
 /// `ftai run`：连上（没在跑就拉起）后台服务，跑这一轮，返回退出码。
 pub async fn run(text: Text, args: RunArgs, task: String) -> u8 {
     let started = Instant::now();
     let mut stops = Stops::new(args.timeout, super::interruption());
     let connected = stops.guard(super::connect()).await;
-    let mut console = Terminal;
+    let show_progress =
+        !args.json && io::stderr().is_terminal() && std::env::var("TERM").as_deref() != Ok("dumb");
+    let mut console = Terminal::new(show_progress);
     let mut turn = Turn::new(text, &args, &mut console, started);
     match connected {
         Ok(Ok((_, client))) => turn.drive(&client, &task, &mut stops).await,
