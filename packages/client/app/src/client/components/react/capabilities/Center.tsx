@@ -483,9 +483,10 @@ function PluginCenter({
   }
 
   const enabledPackCount = packs.filter((pack) => pack.enabled).length;
+  const featuredCount = allMarket.filter((item) => item.entry.featured).length;
   const updateCount = updateByPackId.size;
 
-  // 统计市场分类供筛选标签条使用（遵循服务端分类顺序，未声明的归入「其他」）。
+  // 统计市场分类供筛选标签条使用（精选与可更新作为跨分类虚拟标签置前，其余遵循服务端分类顺序，未声明的归入「其他」）。
   const categoryOptions: { id: string; label: string; count?: number }[] = [
     {
       id: "all",
@@ -493,6 +494,13 @@ function PluginCenter({
       count: allMarket.length,
     },
   ];
+  if (featuredCount > 0) {
+    categoryOptions.push({
+      id: "__featured__",
+      label: t("capabilityCenter.packs.filterFeatured"),
+      count: featuredCount,
+    });
+  }
   if (updateCount > 0) {
     categoryOptions.push({
       id: "__updates__",
@@ -535,10 +543,12 @@ function PluginCenter({
     : "all";
 
   const filteredMarket = allMarket.filter((item) => {
+    if (activeCategory === "__featured__" && !item.entry.featured) return false;
     if (activeCategory === "__updates__" && item.status !== "updateAvailable")
       return false;
     if (
       activeCategory !== "all" &&
+      activeCategory !== "__featured__" &&
       activeCategory !== "__updates__" &&
       (item.entry.category || "other") !== activeCategory
     )
@@ -936,6 +946,11 @@ function MarketRow({
             >
               {name}
             </span>
+            {entry.featured && (
+              <StatusBadge tone="primary">
+                {t("capabilityCenter.packs.filterFeatured")}
+              </StatusBadge>
+            )}
             {entry.installedWithdrawn && (
               <StatusBadge tone="warning">
                 {t("capabilityCenter.packs.withdrawn")}

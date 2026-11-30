@@ -150,6 +150,9 @@ pub struct PackMarketEntry {
     /// 管理端开启了预装（服务端未开启时可省略，默认 false）。
     #[serde(default)]
     pub preinstalled: bool,
+    /// 管理端标记为精选（服务端未开启时可省略，默认 false）。
+    #[serde(default)]
+    pub featured: bool,
     /// 可用与已撤回的版本，宿主计算后会按 semver 从新到旧排序。
     pub versions: Vec<PackMarketVersion>,
     // ── 以下由宿主结合本机已装能力包算出 ──

@@ -815,6 +815,7 @@ const zhCN = {
     sourcePlugin: "来自能力包“{name}”",
     packs: {
       marketTitle: "探索能力包市场",
+      filterFeatured: "精选",
       filterUpdates: "可更新",
       manage: "管理",
       updateToVersion: "更新至 v{version}",

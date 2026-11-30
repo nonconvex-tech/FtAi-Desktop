@@ -128,6 +128,7 @@ fn market_local_state_prioritizes_market_and_never_marks_manual_or_builtin_updat
                 "locales": { "zh-CN": { "displayName": "Notion", "description": "desc" } },
                 "category": "productivity",
                 "preinstalled": true,
+                "featured": true,
                 "versions": [
                     npm_version("1.0.0", json!({ "withdrawn": true })),
                     npm_version("1.2.0", json!({ "minAppVersion": "0.15.0" })),
@@ -171,6 +172,8 @@ fn market_local_state_prioritizes_market_and_never_marks_manual_or_builtin_updat
     assert_eq!(notion.installed_version.as_deref(), Some("1.0.0"));
     assert_eq!(notion.target_version.as_deref(), Some("1.2.0"));
     assert!(notion.installed_withdrawn);
+    assert!(notion.featured);
+    assert!(!find("fresh-pack").featured);
     assert_eq!(
         notion
             .versions

@@ -151,6 +151,10 @@ export type PackMarketEntry = { name: string, locales: { [key in string]: PackLo
  */
 preinstalled: boolean, 
 /**
+ * 管理端标记为精选（服务端未开启时可省略，默认 false）。
+ */
+featured: boolean, 
+/**
  * 可用与已撤回的版本，宿主计算后会按 semver 从新到旧排序。
  */
 versions: Array<PackMarketVersion>, status: PackMarketStatus, 

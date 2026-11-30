@@ -821,6 +821,7 @@ const enUS = {
     sourcePlugin: "From pack “{name}”",
     packs: {
       marketTitle: "Explore marketplace",
+      filterFeatured: "Featured",
       filterUpdates: "Updates",
       manage: "Manage",
       updateToVersion: "Update to v{version}",
