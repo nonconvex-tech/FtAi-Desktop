@@ -46,6 +46,7 @@ vi.mock("../apps/electron/main/ipc/launcher.ipc", () => ({ resolveMacAppPath: mo
 vi.mock("node:child_process", async (importOriginal) => ({ ...(await importOriginal<Record<string, unknown>>()), execFile: mocks.exec }));
 
 import { ExternalBrowserFeature } from "../apps/electron/main/browser/external/feature";
+import channels from "../apps/browser-extension/channels.json";
 
 const DOWNLOAD = "https://download.example.com/browser-extension";
 let directory: string;
@@ -103,6 +104,19 @@ describe("setEnabled / openDownload：渲染进程服务 ↔ preload 放行 ↔ 
     expect(await browserExternalService.openDownload()).toEqual({ ok: true, data: { ok: true } });
     expect(mocks.exec.mock.calls.map((call) => call.slice(0, 2))).toEqual([
       ["/usr/bin/open", ["-a", "/Applications/Google Chrome.app", `${DOWNLOAD}/ftai-browser-extension-1.2.3.zip`]],
+    ]);
+  });
+
+  it("渲染进程 openWebStore 经 preload 放行，主进程用 Chrome 打开正式档商店详情页", async () => {
+    feature = new ExternalBrowserFeature({
+      socketPath: join(directory, "browser-host.sock"), appVersion: "0.15.0", platform: "darwin", channel: "production",
+      hostBinary: "/repo/binaries/ftai-browser-host", downloadUrl: "", extensionVersion: "1.2.3",
+    });
+    const { browserExternalService } = await import("@/services/browser-external.service");
+    await browserExternalService.setEnabled({ enabled: true });
+    expect(await browserExternalService.openWebStore()).toEqual({ ok: true, data: { ok: true } });
+    expect(mocks.exec.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+      ["/usr/bin/open", ["-a", "/Applications/Google Chrome.app", `https://chromewebstore.google.com/detail/${channels.production.extensionId}`]],
     ]);
   });
 });

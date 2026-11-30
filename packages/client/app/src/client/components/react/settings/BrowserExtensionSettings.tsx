@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "zustand";
-import { IconCopy, IconCheck, IconLoader2 } from "@tabler/icons-react";
+import { IconCopy, IconCheck, IconChevronDown, IconChevronRight, IconLoader2 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
@@ -90,7 +90,7 @@ function OpenButton({
   label,
 }: {
   model: ChromeSettings;
-  kind: "extensions" | "detail" | "download";
+  kind: "extensions" | "detail" | "store" | "download";
   label: string;
 }) {
   const { t } = useCoreMessages(),
@@ -131,6 +131,7 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
     internalMark = useFeatureAvailability().internalMark(BROWSER_EXTENSION_PACKAGE),
     { status, ready, error } = useStore(model.store),
     [copied, setCopied] = useState(""),
+    [showOffline, setShowOffline] = useState(false),
     timer = useRef<ReturnType<typeof setTimeout>>(),
     ui = getExternalBrowserSettingsUi(status, error);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -209,48 +210,93 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
           }
         />
       </SettingsGroup>
-      {ready && ui.downloadGuide && (
-        <SettingsGroup
-          title={t("settings.browserExtension.guide.title")}
-          description={t("settings.browserExtension.guide.downloadDescription")}
-        >
-          <SettingsRow
-            title={t("settings.browserExtension.guide.download")}
-            description={t("settings.browserExtension.guide.downloadHint")}
-            action={
-              <OpenButton model={model} kind="download" label="downloadExtension" />
-            }
-          />
-          <SettingsRow
-            title={t("settings.browserExtension.guide.enableDeveloperMode")}
-            description={t(
-              "settings.browserExtension.guide.enableDeveloperModeHint",
-            )}
-            action={
-              <OpenButton
-                model={model}
-                kind="extensions"
-                label="openExtensions"
-              />
-            }
-          />
-          <SettingsRow
-            title={t("settings.browserExtension.guide.dragInstall")}
-            description={t("settings.browserExtension.guide.dragInstallHint")}
-          />
-          <SettingsRow
-            title={t("settings.browserExtension.guide.confirm")}
-            description={t("settings.browserExtension.guide.confirmHint")}
-          />
-        </SettingsGroup>
-      )}
-      {/* 构建没有注入下载地址：引导整组只有这一句，没有按钮 */}
-      {ready && ui.downloadUnavailable && (
-        <SettingsGroup title={t("settings.browserExtension.guide.title")}>
-          <SettingsRow
-            title={t("settings.browserExtension.guide.downloadUnavailable")}
-          />
-        </SettingsGroup>
+      {ready && ui.storeGuide && (
+        <>
+          <SettingsGroup
+            title={t("settings.browserExtension.guide.title")}
+            description={t("settings.browserExtension.guide.storeDescription")}
+          >
+            <SettingsRow
+              title={t("settings.browserExtension.guide.storeOpen")}
+              description={t("settings.browserExtension.guide.storeOpenHint")}
+              action={
+                <OpenButton model={model} kind="store" label="openWebStore" />
+              }
+            />
+            <SettingsRow
+              title={t("settings.browserExtension.guide.storeConfirm")}
+              description={t("settings.browserExtension.guide.storeConfirmHint")}
+            />
+          </SettingsGroup>
+          {/* 离线直装作为折叠兜底，覆盖无法访问 Chrome 应用商店的环境；仅当构建注入了下载地址时显示 */}
+          {ui.downloadFallback && (
+            <SettingsGroup variant="plain">
+              <button
+                type="button"
+                aria-expanded={showOffline}
+                className="inline-flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                onClick={() => setShowOffline((value) => !value)}
+              >
+                {showOffline ? (
+                  <IconChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
+                ) : (
+                  <IconChevronRight aria-hidden="true" className="size-3.5 shrink-0" />
+                )}
+                {t("settings.browserExtension.guide.offlineToggle")}
+              </button>
+              {showOffline && (
+                <div className="mt-3">
+                  <SettingsGroup
+                    description={t(
+                      "settings.browserExtension.guide.downloadDescription",
+                    )}
+                  >
+                    <SettingsRow
+                      title={t("settings.browserExtension.guide.download")}
+                      description={t(
+                        "settings.browserExtension.guide.downloadHint",
+                      )}
+                      action={
+                        <OpenButton
+                          model={model}
+                          kind="download"
+                          label="downloadExtension"
+                        />
+                      }
+                    />
+                    <SettingsRow
+                      title={t(
+                        "settings.browserExtension.guide.enableDeveloperMode",
+                      )}
+                      description={t(
+                        "settings.browserExtension.guide.enableDeveloperModeHint",
+                      )}
+                      action={
+                        <OpenButton
+                          model={model}
+                          kind="extensions"
+                          label="openExtensions"
+                        />
+                      }
+                    />
+                    <SettingsRow
+                      title={t("settings.browserExtension.guide.dragInstall")}
+                      description={t(
+                        "settings.browserExtension.guide.dragInstallHint",
+                      )}
+                    />
+                    <SettingsRow
+                      title={t("settings.browserExtension.guide.confirm")}
+                      description={t(
+                        "settings.browserExtension.guide.confirmHint",
+                      )}
+                    />
+                  </SettingsGroup>
+                </div>
+              )}
+            </SettingsGroup>
+          )}
+        </>
       )}
       {ready && ui.installGuide && (
         <SettingsGroup
@@ -330,10 +376,10 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
   useEffect(() => {
     if (ready && ui.primary !== "manage") shell.setSettingsDetail(null);
   }, [ready, ui.primary, shell]);
-  // 正式档的扩展不上架，没装时这一行引导下载安装包；开发档照旧从源码构建后加载已解压的扩展
+  // 正式档以 Chrome 应用商店为主路径（带离线下载兜底）；开发档照旧从源码构建后加载已解压的扩展
   const productionInstall =
     ui.extensionAction === "install" && status.channel === "production";
-  // 正式档要更新扩展时，说明与下载按钮由下面的更新分组给出，页头不再重复
+  // 正式档要更新扩展时，说明与更新入口由下面的更新分组给出，页头不再重复
   const description =
     status.state === "version_mismatch"
       ? ui.updateRequired
@@ -375,18 +421,28 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
               "settings.browserExtension." +
                 (ui.updateRequired ? "updateRequired" : "updateAvailable"),
             )}
-            // 构建没有下载地址时给不了新版：「需要更新」照常提示，按钮的位置换成说明（「有新版」这时不出）
-            description={
-              status.download
-                ? undefined
-                : t("settings.browserExtension.guide.downloadUnavailable")
-            }
             action={
-              status.download ? (
-                <OpenButton model={model} kind="download" label="downloadUpdate" />
-              ) : undefined
+              <OpenButton
+                model={model}
+                kind="store"
+                label="openWebStoreUpdate"
+              />
             }
           />
+          {/* 构建带离线下载地址时，同步提供离线更新行覆盖无法访问商店的用户 */}
+          {status.download && (
+            <SettingsRow
+              title={t("settings.browserExtension.offlineUpdate")}
+              description={t("settings.browserExtension.offlineUpdateHint")}
+              action={
+                <OpenButton
+                  model={model}
+                  kind="download"
+                  label="downloadUpdate"
+                />
+              }
+            />
+          )}
         </SettingsGroup>
       )}
       {ready && ui.extensionAction && (
@@ -396,11 +452,7 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
             description={
               ui.extensionAction === "install"
                 ? productionInstall
-                  ? t(
-                      status.download
-                        ? "settings.browserExtension.downloadInstallHint"
-                        : "settings.browserExtension.guide.downloadUnavailable",
-                    )
+                  ? t("settings.browserExtension.storeInstallHint")
                   : t("settings.browserExtension.developerInstallHint", {
                       directory: installGuideDirectory(status),
                     })
@@ -410,14 +462,11 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
             }
             action={
               productionInstall ? (
-                // 正式档没装：下载 zip 拖进扩展管理页；构建没有下载地址时不放按钮
-                status.download ? (
-                  <OpenButton
-                    model={model}
-                    kind="download"
-                    label="downloadExtension"
-                  />
-                ) : undefined
+                <OpenButton
+                  model={model}
+                  kind="store"
+                  label="openWebStore"
+                />
               ) : (
                 <OpenButton
                   model={model}
@@ -433,6 +482,19 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
               )
             }
           />
+          {productionInstall && status.download && (
+            <SettingsRow
+              title={t("settings.browserExtension.offlineInstall")}
+              description={t("settings.browserExtension.downloadInstallHint")}
+              action={
+                <OpenButton
+                  model={model}
+                  kind="download"
+                  label="downloadExtension"
+                />
+              }
+            />
+          )}
         </SettingsGroup>
       )}
       <ChromeError error={error} />

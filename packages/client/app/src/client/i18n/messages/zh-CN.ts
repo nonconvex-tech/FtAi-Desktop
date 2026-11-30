@@ -1588,14 +1588,20 @@ const zhCN = {
       extensionMissing: "未安装扩展",
       removeExtension: "移除扩展程序",
       openExtensions: "打开 Chrome 扩展管理页",
+      openWebStore: "前往应用商店",
+      openWebStoreUpdate: "前往商店更新",
       downloadExtension: "下载扩展",
       downloadUpdate: "下载新版扩展",
+      offlineInstall: "离线安装",
+      offlineUpdate: "离线更新",
+      offlineUpdateHint: "无法访问 Chrome 应用商店时，下载新版安装包并拖进 Chrome 扩展管理页。",
       enableHint: "请确认扩展已在 Chrome 中启用。关过开发者模式的话，重新打开后扩展会自动恢复。",
       developerInstallHint: "在 Chrome 扩展管理页开启开发者模式，点击“加载已解压的扩展程序”，选择 {directory}。",
-      downloadInstallHint: "下载扩展安装包，在 Chrome 扩展管理页打开开发者模式后拖进去。",
+      storeInstallHint: "前往 Chrome 应用商店添加扩展，装好后会自动连接。",
+      downloadInstallHint: "无法访问 Chrome 应用商店时，下载离线安装包，在 Chrome 扩展管理页打开开发者模式后拖进去。",
       guide: {
         title: "安装步骤",
-        // 开发档专用说明：正式档的扩展从下载站下载安装包，没有从源码构建这一步。
+        // 开发档专用说明：正式档的扩展优先从 Chrome 应用商店安装，没有从源码构建这一步。
         description: "开发版使用开发档扩展，需要从源码构建后在 Chrome 里手动加载。",
         build: "1. 构建扩展",
         buildHint: "在仓库根目录运行 {command}",
@@ -1605,8 +1611,15 @@ const zhCN = {
         loadUnpackedHint: "点击“加载已解压的扩展程序”，选择 {directory}。在选择窗口里按 ⌘⇧G 可以直接粘贴路径。",
         verify: "4. 确认连接",
         verifyHint: "装好后，上方会显示“已安装扩展”，这组步骤随之隐藏。",
-        // 正式档四行引导：扩展不上架，用 Chrome 下载安装包，在开发者模式下拖进扩展管理页。
-        downloadDescription: "扩展不在 Chrome 应用商店，需要在 Chrome 的开发者模式下安装。如果开发者模式开关是灰的（由管理员管理），就装不了，请联系管理员。",
+        // 正式档主路径：从 Chrome 应用商店安装；无法访问商店时可展开下方离线直装兜底。
+        storeDescription: "推荐从 Chrome 应用商店直接安装，无需开发者模式，并可自动更新。",
+        storeOpen: "1. 从 Chrome 应用商店安装",
+        storeOpenHint: "点击右侧按钮，用 Chrome 打开扩展商店页并点击“添加至 Chrome”。",
+        storeConfirm: "2. 确认连接",
+        storeConfirmHint: "装好后，上方会显示“已安装扩展”，这组步骤随之隐藏。",
+        offlineToggle: "无法访问 Chrome 应用商店？使用离线安装包手动安装",
+        // 正式档离线兜底四行引导：用 Chrome 下载安装包，在开发者模式下拖进扩展管理页。
+        downloadDescription: "无法访问 Chrome 应用商店时，可下载离线安装包并在 Chrome 开发者模式下手动安装。如果开发者模式开关是灰的（由管理员管理），就装不了，请联系管理员。",
         download: "1. 下载扩展",
         downloadHint: "点击右侧按钮，用 Chrome 下载扩展安装包（.zip 文件）。",
         enableDeveloperMode: "2. 打开开发者模式",
@@ -1615,8 +1628,6 @@ const zhCN = {
         dragInstallHint: "把下载的 .zip 文件拖进扩展管理页，可以直接从 Chrome 的下载列表里拖。升级时同样拖入新版。",
         confirm: "4. 确认连接",
         confirmHint: "装好后，上方会显示“已安装扩展”，这组步骤随之隐藏。",
-        // 构建没有注入下载地址（开源构建、默认开发版以外的自行构建）时，引导整组只有这一句
-        downloadUnavailable: "这个版本没有提供扩展下载。",
       },
       connection: "连接状态",
       connected: "已连接",
@@ -1624,10 +1635,10 @@ const zhCN = {
       mismatch: "协议版本不兼容",
       unsupported: "当前仅支持 macOS 上的 Google Chrome。",
       upgradeApp: "请升级 FtAi。扩展使用的协议版本比当前应用更新。",
-      // 扩展比应用旧时按档位给不同的升级办法：正式档下载新版拖进扩展管理页，开发档要自己重建并重新加载。
-      updateRequired: "扩展需要更新：下载新版扩展，拖进 Chrome 扩展管理页。",
+      // 扩展比应用旧时按档位给不同的升级办法：正式档优先去 Chrome 商店更新（并支持离线包兜底），开发档要自己重建并重新加载。
+      updateRequired: "扩展需要更新：请前往 Chrome 应用商店更新，或使用离线安装包手动更新。",
       // 协议没变、只是扩展版本落后：只在详情页轻提示，模型照常可用
-      updateAvailable: "有新版扩展，下载后拖进 Chrome 扩展管理页即可升级。",
+      updateAvailable: "有新版扩展可用，可在 Chrome 应用商店更新或下载离线安装包升级。",
       upgradeExtensionDev: "请重新构建开发档扩展，并在扩展管理页点“重新加载”。",
       versions: "{browser} {browserVersion} · 扩展 {extensionVersion}",
       errors: {

@@ -5,8 +5,8 @@
     "nativeHostName": "tech.ft.ftai.browser.dev"
   },
   "production": {
-    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8e6ViWFG4uIxZyxf4n/BzTfVFQ2Wl4IrzYJITZNU8KhuFIs3lPkRn0gi20m0RxiuT8S1CcJXbWmLSdqwcxjr6xnWR/rYtvMZeGg/U0wcd8yRu27PkXjNHlVmqexiKJDAKW+3olR8pzl/3cinBgJyFiGba8ynl/nYnBFG6c6qidt0bwxd6HToOtjSd+gG5lsXP5MQZu1BFCzeeaAx4e8jruk9XzdNjTcvumORjeEHND/c4uU1tilXojvfOyrWvJYkgAFhebyxN5x8YOfiBnnHRfdzeVKFoHVT+BCvzNJF6WVfSHGaVJdl2LvieneXJlAg+sMnMf8blB22BgnGqoyCnQIDAQAB",
-    "extensionId": "apenpgnochbbhlhnamihcmfiajajlmmk",
+    "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAkgHVz7IoS0LA3HpXcQAH47StFuBrFR3P3PTPngYpMEnE9CXrUrVA+R2nDZn06tyPQnXhFAtH6OZKhU/+NcLbylI62pOFRclGLPa9dYoEEaqYbCaWHgMfooO0JzFTyvb0o4QhmjTksyMREixUJx6KeTehyB78xjUFEQnU0KwywrTGyycGfYt9JOmmZko5mdDJGSNnWUTRpyD8AQBDaapiJnCQhlaOWfHYA2ZsdZeqiQqukADpNcmVCf6IHFh2uGCJf91Wa8a8O9fW3M/No/Ckcn20ufb2yHyoNrBP3OkTEbTyM1mz7oSFtYzSFTKpuvvyUmrA6tk50KhG3MaK26xsMQIDAQAB",
+    "extensionId": "cdppicojcgejabligdihhmadlglgmnil",
     "nativeHostName": "tech.ft.ftai.browser"
   }
 }

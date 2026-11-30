@@ -296,15 +296,17 @@ export function createChromeSettings(
         if (!disposed) store.setState({ error: "browser_disconnected" });
       }
     },
-    async open(action: "extensions" | "detail" | "download") {
+    async open(action: "extensions" | "detail" | "store" | "download") {
       if (disposed || store.getState().opening) return;
       store.setState({ opening: true, error: null });
       try {
-        const result = await (action === "download"
-          ? services.chrome.openDownload()
-          : action === "detail"
-            ? services.chrome.openExtensionSettings()
-            : services.chrome.openExtensionsPage());
+        const result = await (action === "store"
+          ? services.chrome.openWebStore()
+          : action === "download"
+            ? services.chrome.openDownload()
+            : action === "detail"
+              ? services.chrome.openExtensionSettings()
+              : services.chrome.openExtensionsPage());
         if (!disposed && !result.ok)
           store.setState({ error: code(result.error.code) });
       } catch {

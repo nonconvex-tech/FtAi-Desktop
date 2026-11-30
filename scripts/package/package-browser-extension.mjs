@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * 正式档扩展的 zip：`apps/browser-extension/dist/store/ftai-browser-extension-<版本>.zip`。两种用法：
- * - 直装：`--keep-key` 出带正式档公钥的包，放进下载目录供设置页引导下载（见 apps/browser-extension/README.md「直装与发布」）；
- * - 上架（暂停）：不带 `key`，由商店分配 ID。
+ * - 上架包（默认）：不带 `key`，供 Chrome 应用商店后台上传；
+ * - 离线直装包（`--keep-key`）：写入 `channels.json` 正式档公钥（与商店一致），放进下载目录供无法访问商店的用户直装（见 apps/browser-extension/README.md「上架与离线直装」）。
  *
  * 出包脚本一律走**白名单**收文件：只放构建产物（清单、`background.js`、清单里声明的图标、两份 `_locales`）。
  * 不用「把整个产物目录塞进 ZIP」那种做法，正是因为产物目录里会混进不该上传的东西：

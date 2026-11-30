@@ -79,7 +79,7 @@ describe("确保宿主就绪：缺了装上", () => {
     expect(production.hostPath).toBe(join(homeDirectory, "Library/Application Support/FtAi/NativeMessagingHosts/tech.ft.ftai.browser/FtAi for Chrome"));
     expect(await readManifest(production.manifestPath)).toMatchObject({
       name: "tech.ft.ftai.browser",
-      allowed_origins: ["chrome-extension://apenpgnochbbhlhnamihcmfiajajlmmk/"],
+      allowed_origins: ["chrome-extension://cdppicojcgejabligdihhmadlglgmnil/"],
     });
   });
 
@@ -100,7 +100,7 @@ describe("确保宿主就绪：缺了装上", () => {
     await build({ entryPoints: ["apps/electron/main/browser/external/host-install.ts"], outfile, bundle: true, platform: "node", format: "esm" });
     const bundled = await import(/* @vite-ignore */ pathToFileURL(outfile).href);
     const result = await bundled.ensureNativeHost(optionsFor("production"));
-    expect((await readManifest(result.manifestPath)).allowed_origins).toEqual(["chrome-extension://apenpgnochbbhlhnamihcmfiajajlmmk/"]);
+    expect((await readManifest(result.manifestPath)).allowed_origins).toEqual(["chrome-extension://cdppicojcgejabligdihhmadlglgmnil/"]);
   });
 });
 

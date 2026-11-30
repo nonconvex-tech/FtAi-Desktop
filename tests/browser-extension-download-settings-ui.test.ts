@@ -4,11 +4,11 @@ import { getExternalBrowserSettingsUi } from "@/lib/browser/external/settings-ui
 
 /**
  * 设置页 Chrome 部分的显示规则：
- * - `downloadGuide`：正式档、本机组件就绪、扩展没装、构建有下载地址 → 四行下载引导；
- * - `downloadUnavailable`：同上但构建没有下载地址 → 只显示「这个版本没有提供扩展下载」；
- * - `updateRequired`：正式档、协议不符且要更新的是扩展 → 「需要更新」+「下载新版扩展」；
+ * - `storeGuide`：正式档、本机组件就绪、扩展没装 → Chrome 应用商店主引导（无论构建是否有离线下载地址）；
+ * - `downloadFallback`：同上且构建有离线下载地址 → 商店引导下方折叠提供离线直装兜底；
+ * - `updateRequired`：正式档、协议不符且要更新的是扩展 → 「需要更新」；
  * - `updateAvailable`：正式档、已连接、协议没变、扩展版本低于配套版本 → 详情页「有新版扩展」；开发档一律不出；
- * - 开发档照旧是构建 + 加载 `dist/dev` 的四步（`installGuide`），不显示下载。
+ * - 开发档照旧是构建 + 加载 `dist/dev` 的四步（`installGuide`），不显示商店引导与离线兜底。
  */
 type Common = Partial<Pick<ExternalBrowserStatus, "channel" | "nativeHost" | "extensionInstalled" | "download" | "pairedExtensionVersion">>;
 const base: Common = { channel: "production", nativeHost: { state: "ready" }, extensionInstalled: false, download: true, pairedExtensionVersion: "1.2.3" };
@@ -23,20 +23,20 @@ const mismatch = (upgrade: "app" | "extension", patch: Common = {}) => ({
 }) as ExternalBrowserStatus;
 const ui = (status: ExternalBrowserStatus) => getExternalBrowserSettingsUi(status, null);
 
-describe("下载引导与「没有提供下载」", () => {
-  it("正式档、就绪、没装、有下载地址 → 下载引导；不出开发档引导与「没有提供下载」", () => {
-    expect(ui(disconnected())).toMatchObject({ downloadGuide: true, downloadUnavailable: false, installGuide: false });
+describe("商店主引导与离线直装兜底", () => {
+  it("正式档、就绪、没装、有下载地址 → 商店主引导 + 离线兜底；不出开发档引导", () => {
+    expect(ui(disconnected())).toMatchObject({ storeGuide: true, downloadFallback: true, installGuide: false });
   });
 
-  it("构建没有下载地址 → 只出「没有提供下载」", () => {
+  it("正式档、就绪、没装、没有下载地址 → 照常显示商店主引导，不显示离线兜底", () => {
     for (const download of [false, undefined]) {
-      expect(ui(disconnected({ download })), `download=${download}`).toMatchObject({ downloadGuide: false, downloadUnavailable: true, installGuide: false });
+      expect(ui(disconnected({ download })), `download=${download}`).toMatchObject({ storeGuide: true, downloadFallback: false, installGuide: false });
     }
   });
 
-  it("开发档是构建 + 加载四步，有下载地址也不出下载引导", () => {
+  it("开发档是构建 + 加载四步，有下载地址也不出商店引导与离线兜底", () => {
     for (const channel of ["dev", undefined] as const) {
-      expect(ui(disconnected({ channel })), `channel=${channel}`).toMatchObject({ installGuide: true, downloadGuide: false, downloadUnavailable: false });
+      expect(ui(disconnected({ channel })), `channel=${channel}`).toMatchObject({ installGuide: true, storeGuide: false, downloadFallback: false });
     }
   });
 
@@ -47,8 +47,8 @@ describe("下载引导与「没有提供下载」", () => {
     ["本机组件状态还没到", disconnected({ nativeHost: undefined })],
     ["本机组件安装失败", disconnected({ nativeHost: { state: "failed", code: "host_install_failed" } })],
     ["不支持的平台", { state: "unsupported", channel: "production", download: true } as ExternalBrowserStatus],
-  ])("%s：两种引导都不出", (_label, status) => {
-    expect(ui(status)).toMatchObject({ downloadGuide: false, downloadUnavailable: false, installGuide: false });
+  ])("%s：三种引导都不出", (_label, status) => {
+    expect(ui(status)).toMatchObject({ storeGuide: false, downloadFallback: false, installGuide: false });
   });
 });
 
@@ -65,7 +65,7 @@ describe("需要更新（协议不符）", () => {
     expect(ui(mismatch("extension", { channel: "dev" })).updateRequired).toBe(false);
   });
 
-  it("构建没有下载地址时照常出「需要更新」（下载按钮的位置由页面换成「没有提供下载」）", () => {
+  it("构建没有离线下载地址时照常出「需要更新」（仍可去商店更新）", () => {
     for (const download of [false, undefined]) {
       expect(ui(mismatch("extension", { download })).updateRequired, `download=${download}`).toBe(true);
     }
@@ -102,9 +102,9 @@ describe("有新版扩展（协议没变、版本落后）", () => {
     expect(ui(connected(current, { pairedExtensionVersion: paired })).updateAvailable).toBe(false);
   });
 
-  it("构建没有下载地址 → 版本落后也不出", () => {
+  it("构建没有离线下载地址 → 版本落后时仍提示「有新版扩展」（可去商店更新）", () => {
     for (const download of [false, undefined]) {
-      expect(ui(connected("1.0.0", { download })).updateAvailable, `download=${download}`).toBe(false);
+      expect(ui(connected("1.0.0", { download })).updateAvailable, `download=${download}`).toBe(true);
     }
   });
 
