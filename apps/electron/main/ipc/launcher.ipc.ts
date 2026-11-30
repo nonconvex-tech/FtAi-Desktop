@@ -13,6 +13,12 @@ import {
   type WorkspaceOpenTarget,
   type WorkspaceOpenTargetKind,
 } from "@shared/ipc/launcher";
+import {
+  isAnyImageFilePath,
+  isAudioFilePath,
+  isVideoFilePath,
+  prefersNativeOpenTarget,
+} from "@shared/local-media";
 import { IpcError } from "@shared/ipc/result";
 import { handle } from "./handle";
 
@@ -817,6 +823,47 @@ export async function openWorkspaceTarget(targetPath: string, targetId: string):
   }
 }
 
+/** 媒体文件常用原生播放器/查看器候选（避免对视频/音频/图片推荐代码编辑器）。 */
+const NATIVE_MEDIA_APP_SPECS: (AppCandidateSpec & { match: (targetPath: string) => boolean })[] = [
+  {
+    id: "quicktime",
+    label: "QuickTime Player",
+    kind: "application",
+    macBundleIds: ["com.apple.QuickTimePlayerX"],
+    macAppNames: ["QuickTime Player.app"],
+    match: (p) => isVideoFilePath(p) || isAudioFilePath(p),
+  },
+  {
+    id: "iina",
+    label: "IINA",
+    kind: "application",
+    macBundleIds: ["com.colliderli.iina"],
+    macAppNames: ["IINA.app"],
+    match: (p) => isVideoFilePath(p) || isAudioFilePath(p),
+  },
+  {
+    id: "vlc",
+    label: "VLC",
+    kind: "application",
+    macBundleIds: ["org.videolan.vlc"],
+    macAppNames: ["VLC.app"],
+    winPaths: [
+      `${process.env.ProgramFiles || "C:\\Program Files"}\\VideoLAN\\VLC\\vlc.exe`,
+      `${process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)"}\\VideoLAN\\VLC\\vlc.exe`,
+    ],
+    linuxExecs: ["vlc"],
+    match: (p) => isVideoFilePath(p) || isAudioFilePath(p),
+  },
+  {
+    id: "preview",
+    label: "Preview",
+    kind: "application",
+    macBundleIds: ["com.apple.Preview"],
+    macAppNames: ["Preview.app"],
+    match: (p) => isAnyImageFilePath(p),
+  },
+];
+
 /**
  * 探测单文件的可用打开应用列表 (STUB-09 / ftai_file_open_targets)
  */
@@ -862,6 +909,24 @@ export async function listFileOpenTargets(targetPath: string): Promise<FileOpenT
     },
   ];
 
+  // 对齐 Codex：媒体、文档与压缩包走原生查看/播放应用，不把代码编辑器混进打开列表。
+  if (prefersNativeOpenTarget(targetPath)) {
+    for (const spec of NATIVE_MEDIA_APP_SPECS) {
+      if (!spec.match(targetPath)) continue;
+      const appPath = resolveAppPath(spec);
+      if (appPath !== null) {
+        const icon = await getApplicationIconDataUrl(appPath);
+        targets.push({
+          id: spec.id,
+          label: spec.label,
+          icon,
+          isDefault: false,
+        });
+      }
+    }
+    return targets;
+  }
+
   for (const spec of WORKSPACE_APP_SPECS) {
     if (spec.kind === "editor") {
       const appPath = resolveAppPath(spec);
@@ -898,7 +963,9 @@ export async function openFileWithTarget(targetPath: string, targetId: string): 
     return;
   }
 
-  const spec = WORKSPACE_APP_SPECS.find((s) => s.id === targetId);
+  const spec =
+    NATIVE_MEDIA_APP_SPECS.find((s) => s.id === targetId)
+    ?? WORKSPACE_APP_SPECS.find((s) => s.id === targetId);
   if (process.platform === "darwin") {
     try {
       if (spec?.macBundleIds?.[0]) {

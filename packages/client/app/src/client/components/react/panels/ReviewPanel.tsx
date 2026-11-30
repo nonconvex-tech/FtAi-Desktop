@@ -176,7 +176,7 @@ export const ReviewPanel = memo(function ReviewPanel({
     }),
     options = useStore(workbench.store, (s) => s.options),
     scopeKey = panels.find(tab.id)?.key ?? "chat:" + tab.ownerId,
-    treeOpen = useStore(panels.store, (s) => s.scopes.get(scopeKey)?.treeOpen ?? true);
+    treeOpen = useStore(panels.store, (s) => s.scopes.get(scopeKey)?.reviewTreeOpen ?? true);
   const [selection, setSelection] = useState(() => {
       const saved = panels.reviewState(scopeKey) as
         | { scope?: ChangeScope; commit?: string; branch?: string }
@@ -646,7 +646,7 @@ export const ReviewPanel = memo(function ReviewPanel({
   const onTreeCollapse = useCallback(() => {
     // 拖拽收起：宽度复位默认值，下次展开有合理宽度
     workbench.setTreeWidth(240);
-    panels.toggleTree(scopeKey);
+    panels.toggleReviewTree(scopeKey);
   }, [workbench, panels, scopeKey]);
   const onTreeSelect = useCallback((path: string) => {
     setTreeSelected(path);
@@ -1309,7 +1309,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                   }
                   aria-label={treeToggleLabel}
                   aria-pressed={treeOpen}
-                  onClick={() => panels.toggleTree(scopeKey)}
+                  onClick={() => panels.toggleReviewTree(scopeKey)}
                 >
                   <IconSubtask />
                 </Button>

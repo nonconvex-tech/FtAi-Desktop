@@ -53,9 +53,25 @@ describe("fileViewerService.read", () => {
     });
   });
 
-  it("二进制文件解不出文本，不会被 U+FFFD 伪装成正文", async () => {
+  it("二进制文件解不出文本，不会被 U+FFFD 或 NUL 字节伪装成正文", async () => {
     mockFile(new Uint8Array([0xff, 0xfe, 0x00, 0x80, 0x9f]));
     expect(await fileViewerService.read("/repo/blob.dat")).toMatchObject({ exists: true, text: null, base64: null });
+
+    // 含 NUL 字节的 ASCII 文件头（如容器魔数）也必须识别为二进制
+    mockFile(new Uint8Array([0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70]));
+    expect(await fileViewerService.read("/repo/raw.bin")).toMatchObject({ exists: true, text: null, base64: null });
+
+    // 已知不可内联预览的二进制封装（如 .mov/.zip）直接只取 stat，不读取字节
+    remote.stat.mockReturnValueOnce(ok(metadata({ size: 20 })));
+    expect(await fileViewerService.read("/repo/clip.mov")).toMatchObject({
+      exists: true,
+      isFile: true,
+      text: null,
+      base64: null,
+      mimeType: null,
+      tooLarge: false,
+      sizeBytes: 20,
+    });
   });
 
   it("目录与超限文件只回元信息，不读取内容", async () => {
@@ -70,6 +86,31 @@ describe("fileViewerService.read", () => {
       sizeBytes: 10 * 1024 * 1024 + 1,
     });
     expect(remote.stat).toHaveBeenCalledTimes(2);
+    expect(remote.read).not.toHaveBeenCalled();
+  });
+
+  it("可播放音视频只取 stat 走流式预览，不整文件读取且不受 10MB 限制", async () => {
+    remote.stat.mockReturnValueOnce(ok(metadata({ size: 25 * 1024 * 1024 })));
+    expect(await fileViewerService.read("/repo/demo.mp4")).toMatchObject({
+      exists: true,
+      isFile: true,
+      mimeType: "video/mp4",
+      text: null,
+      base64: null,
+      tooLarge: false,
+      sizeBytes: 25 * 1024 * 1024,
+    });
+
+    remote.stat.mockReturnValueOnce(ok(metadata({ size: 12 * 1024 * 1024 })));
+    expect(await fileViewerService.read("/repo/track.mp3")).toMatchObject({
+      exists: true,
+      isFile: true,
+      mimeType: "audio/mpeg",
+      text: null,
+      base64: null,
+      tooLarge: false,
+      sizeBytes: 12 * 1024 * 1024,
+    });
     expect(remote.read).not.toHaveBeenCalled();
   });
 

@@ -43,7 +43,10 @@ export interface PanelScopeState {
   bottomActive: string | null
   open: boolean
   bottomOpen: boolean
+  /** 文件预览标签右侧的工作区目录树开关；对齐 Codex 默认收起，避免单文件预览被目录树挤占。 */
   treeOpen: boolean
+  /** 审阅面板右侧的改动过滤树开关；与文件目录树独立，默认展开以便查看本轮改动列表。 */
+  reviewTreeOpen: boolean
 }
 /** SDK 只接收声明过的标签值，注册所有者与代际记录留在核心内部。 */
 export function featureTabValue(tab: FeatureTab): FeatureTab {
@@ -72,7 +75,8 @@ const empty = (): PanelScopeState => ({
   bottomActive: null,
   open: false,
   bottomOpen: false,
-  treeOpen: true
+  treeOpen: false,
+  reviewTreeOpen: true
 })
 const record = (value: unknown): value is Record<string, unknown> =>
   !!value && typeof value === 'object' && !Array.isArray(value)
@@ -252,7 +256,8 @@ export function createPanels(
         ...original,
         ...list('side'),
         bottom: list('bottom'),
-        fileTreeOpen: scope.treeOpen
+        fileTreeOpen: scope.treeOpen,
+        reviewTreeOpen: scope.reviewTreeOpen
       }
     }
     try {
@@ -520,7 +525,11 @@ export function createPanels(
     if (!store.getState().scopes.has(key))
       writeScope(key, { ...empty(), open: openScopes.has(key) })
     if (!original) return
-    patchScope(key, { treeOpen: original.fileTreeOpen !== false })
+    // 文件目录树默认收起，仅显式记录为 true 时恢复展开；审阅树独立恢复且默认展开。
+    patchScope(key, {
+      treeOpen: original.fileTreeOpen === true,
+      reviewTreeOpen: original.reviewTreeOpen !== false
+    })
     suppressReveal = true
     try {
       for (const surface of ['side', 'bottom'] as const) {
@@ -1001,6 +1010,8 @@ export function createPanels(
     const tab: PanelTab = { id, kind: 'file', ownerId, path, preview: same && same.kind === 'file' ? preview && same.preview : preview, line, revealSeq: (slot?.kind === 'file' ? slot.revealSeq ?? 0 : 0) + 1 }
     if (slot) patchScope(key, { side: scope.side.map(t => t.id === id ? tab : t) })
     else add(key, tab)
+    // 仅在主动打开空「打开文件」浏览标签时自动展开文件树；打开具体文件（视频/图片/文档/源码）保持目录树收起。
+    if (!path) patchScope(key, { treeOpen: true })
     activate(id)
     return true
   }
@@ -1303,7 +1314,8 @@ export function createPanels(
     },
     openFile, updateFile, openReview,
     pinFile(id: string) { const f = find(id); if (f?.tab.kind === 'file') patchScope(f.key, { [f.surface]: f.scope[f.surface].map(t => t.id === id ? { ...f.tab, preview: undefined } : t) }) },
-    toggleTree(key = store.getState().scopeKey) { if (key) patchScope(key, { treeOpen: !(store.getState().scopes.get(key)?.treeOpen ?? true) }) },
+    toggleTree(key = store.getState().scopeKey) { if (key) patchScope(key, { treeOpen: !(store.getState().scopes.get(key)?.treeOpen ?? false) }) },
+    toggleReviewTree(key = store.getState().scopeKey) { if (key) patchScope(key, { reviewTreeOpen: !(store.getState().scopes.get(key)?.reviewTreeOpen ?? true) }) },
     reviewState(key: string) { return raw.get(key)?.review },
     setReviewState(key: string, review: unknown) { raw.set(key, { ...(raw.get(key) ?? {}), review }); schedulePersist() },
     persist,

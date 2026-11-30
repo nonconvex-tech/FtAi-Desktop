@@ -224,6 +224,15 @@ describe("Launcher Electron Main IPC (STUB-08 ~ STUB-13)", () => {
       await openFileWithTarget(testFile, "finder");
       expect(shell.showItemInFolder).toHaveBeenCalledWith(testFile);
     });
+
+    it("媒体文件不把代码编辑器混入打开目标列表", async () => {
+      const videoFile = createTestFile("clip.mp4");
+      const targets = await listFileOpenTargets(videoFile);
+
+      expect(targets[0].id).toBe("default");
+      expect(targets[1].id).toMatch(/finder|explorer|fileManager/);
+      expect(targets.some((t) => ["vscode", "cursor", "windsurf", "zed", "webstorm"].includes(t.id))).toBe(false);
+    });
   });
 
   describe("STUB-10 & STUB-11: Document Open", () => {

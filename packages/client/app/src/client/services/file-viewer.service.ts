@@ -1,6 +1,12 @@
 import { bytesToBase64 } from "@/lib/base64";
 import { ftaiFiles } from "./rust/files.rust";
 import { IMAGE_MIME_BY_EXTENSION } from "@/lib/local-file-reference";
+import {
+  isUnsupportedBinaryMediaPath,
+  playableAudioMimeType,
+  playableVideoMimeType,
+  streamableImageMimeType,
+} from "@shared/local-media";
 
 /**
  * 文件查看面板读取结果。调用方（文件查看面板、会话网站产物卡、工具调用的图片预览）都以
@@ -47,10 +53,12 @@ const FILE_VIEW_MIME_BY_EXTENSION: Record<string, string> = {
 
 /** 与 path.extname 一致：以点开头的文件名（如 .env）没有扩展名。 */
 function fileViewMimeType(path: string): string | null {
+  const playable = playableVideoMimeType(path) ?? playableAudioMimeType(path);
+  if (playable) return playable;
   const name = path.split(/[\\/]/).pop() ?? "";
   const dot = name.lastIndexOf(".");
   if (dot <= 0) return null;
-  return FILE_VIEW_MIME_BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? null;
+  return FILE_VIEW_MIME_BY_EXTENSION[name.slice(dot + 1).toLowerCase()] ?? streamableImageMimeType(path);
 }
 
 function emptyFileViewSnapshot(mimeType: string | null): FileViewSnapshot {
@@ -66,8 +74,12 @@ function emptyFileViewSnapshot(mimeType: string | null): FileViewSnapshot {
   };
 }
 
-/** 严格解码：宽松解码会把非法字节替换成 U+FFFD，那样二进制文件会被当成文本。 */
+/** 严格解码：同时拒绝非法 UTF-8 字节与前 8KB 内的 NUL 字节，避免二进制文件头被伪装成源码正文。 */
 function decodeUtf8Strict(bytes: Uint8Array): string | null {
+  const probeLimit = Math.min(bytes.length, 8192);
+  for (let i = 0; i < probeLimit; i += 1) {
+    if (bytes[i] === 0) return null;
+  }
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
@@ -95,7 +107,46 @@ export const fileViewerService = {
       if (!metadata.isFile) {
         return { ...emptyFileViewSnapshot(mimeType), exists: true, sizeBytes: metadata.size };
       }
+      // 音视频由主进程自定义协议按 HTTP Range 流式播放，不经宿主整文件 base64 读入内存，也不受 10MB 文本上限限制。
+      if (mimeType?.startsWith("video/") || mimeType?.startsWith("audio/")) {
+        return {
+          exists: true,
+          isDirectory: false,
+          isFile: true,
+          text: null,
+          base64: null,
+          mimeType,
+          tooLarge: false,
+          sizeBytes: metadata.size,
+        };
+      }
+      // 明确不支持预览的二进制媒体/压缩包（如 .mov/.mkv/.zip）直接只取元信息，不读字节也不误判为文本。
+      if (isUnsupportedBinaryMediaPath(filePath)) {
+        return {
+          exists: true,
+          isDirectory: false,
+          isFile: true,
+          text: null,
+          base64: null,
+          mimeType: null,
+          tooLarge: false,
+          sizeBytes: metadata.size,
+        };
+      }
       if (metadata.size > MAX_FILE_VIEW_BYTES) {
+        // 大图片（>10MB）同样交由本地媒体流式协议按需读取，避免误报超出预览上限。
+        if (mimeType?.startsWith("image/") && streamableImageMimeType(filePath)) {
+          return {
+            exists: true,
+            isDirectory: false,
+            isFile: true,
+            text: null,
+            base64: null,
+            mimeType,
+            tooLarge: false,
+            sizeBytes: metadata.size,
+          };
+        }
         return {
           ...emptyFileViewSnapshot(mimeType),
           exists: true,

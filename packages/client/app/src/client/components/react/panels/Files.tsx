@@ -18,6 +18,9 @@ import {
   IconChevronDown,
   IconChevronRight,
   IconCode,
+  IconCopy,
+  IconDots,
+  IconEye,
   IconFileUnknown,
   IconFolder,
   IconFolderOpen,
@@ -27,6 +30,11 @@ import {
   IconSubtask,
   IconTerminal2,
 } from "@tabler/icons-react";
+import {
+  buildLocalMediaUrl,
+  classifyUnsupportedPreviewKind,
+  prefersNativeOpenTarget,
+} from "@shared/local-media";
 import type { PanelTab } from "@/stores/react/panels";
 import type { FileTree, ReactWorkbench } from "@/stores/react/workbench";
 import type { FileViewSnapshot } from "@/services/file-viewer.service";
@@ -45,6 +53,7 @@ import {
   isFilePathOutsideRoots,
 } from "@/lib/path-display";
 import { isDocumentPreviewPath } from "@/lib/document-preview";
+import { revealInFileManagerKey } from "@/lib/reveal-label";
 import { createColumnResize } from "@/lib/column-resize";
 import { Button } from "../ui/Button";
 import { ColResizeHandle } from "../ui/ColResizeHandle";
@@ -60,7 +69,8 @@ import { Markdown } from "../chat/Markdown";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { SourceText } from "./SourceText";
 import { DocumentPreview } from "./DocumentPreview";
-import { FileEmptyState, OpenExternalButton } from "./FileEmptyState";
+import { AudioPreview, VideoPreview } from "./MediaPreview";
+import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
 
 /** 面包屑：工作区内从工作区目录名开始，工作区外展示完整路径；最后一段是文件名。 */
 function fileBreadcrumbs(path: string, cwd?: string) {
@@ -118,9 +128,10 @@ export const FilePanel = memo(function FilePanel({
     app.workspace.store,
     (s) => resolveSessionWorkspace(s.sessions.get(tab.ownerId), [...s.projects]).cwd,
   );
+  // 对齐 Codex：文件目录树默认收起，不挤占单文件预览空间。
   const treeOpen = useStore(
     panels.store,
-    () => panels.find(tab.id)?.scope.treeOpen ?? true,
+    () => panels.find(tab.id)?.scope.treeOpen ?? false,
   );
   const handleSelect = useCallback(
     (path: string) => panels.updateFile(tab.id, path),
@@ -132,6 +143,7 @@ export const FilePanel = memo(function FilePanel({
     > | null>(null),
     [refresh, setRefresh] = useState(0),
     [source, setSource] = useState(false),
+    [copiedPath, setCopiedPath] = useState(false),
     // 树内高亮（可以是目录）只决定标题栏「打开」作用的目标，查看内容只跟随文件选择
     [highlight, setHighlight] = useState<string | null>(null);
   const activated = visible || hasBeenVisible;
@@ -148,23 +160,65 @@ export const FilePanel = memo(function FilePanel({
     if (activated && reader) void reader.load(tab.path);
     setSource(false);
     setHighlight(null);
+    setCopiedPath(false);
   }, [activated, reader, tab.path, tab.ownerId, cwd, refresh]);
+  useEffect(() => {
+    if (!copiedPath) return;
+    const timer = setTimeout(() => setCopiedPath(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copiedPath]);
+  const copyFilePath = useCallback(
+    (targetPath: string) => {
+      void app.content.copy(targetPath).then(
+        () => {
+          setCopiedPath(true);
+          app.foundation.notices.showNotice("success", t("sidePanel.tabMenu.file.pathCopied"));
+        },
+        () =>
+          app.foundation.notices.showNotice("error", t("sidePanel.tabMenu.file.copyPathFailed")),
+      );
+    },
+    [app, t],
+  );
+  const revealFilePath = useCallback(
+    (targetPath: string) => {
+      void app.content
+        .revealFile(targetPath)
+        .catch(() =>
+          app.foundation.notices.showNotice("error", t("sidePanel.tabMenu.file.revealFailed")),
+        );
+    },
+    [app, t],
+  );
   const row = useStore(reader?.store ?? emptyFileStore);
   const snapshot = row.path === tab.path ? row.snapshot : null;
   const document = isDocumentPreviewPath(tab.path),
     markdown = snapshot?.mimeType === "text/markdown" && snapshot.text !== null,
+    isVideo = Boolean(snapshot?.mimeType?.startsWith("video/")),
+    isAudio = Boolean(snapshot?.mimeType?.startsWith("audio/")),
+    isImage = Boolean(snapshot?.mimeType?.startsWith("image/")),
+    mediaSrc = tab.path ? buildLocalMediaUrl(tab.path, refresh) : "",
     crumbs = fileBreadcrumbs(tab.path, cwd),
     openTarget = highlight || tab.path,
+    revealLabel = t(revealInFileManagerKey()),
     treeLabel = t(
       treeOpen ? "sidePanel.fileTree.close" : "sidePanel.fileTree.open",
     );
+  const unsupportedMessageKey = (() => {
+    const kind = classifyUnsupportedPreviewKind(tab.path);
+    if (kind === "video") return "sidePanel.file.unsupportedVideo";
+    if (kind === "audio") return "sidePanel.file.unsupportedAudio";
+    if (kind === "image") return "sidePanel.file.unsupportedImage";
+    if (kind === "archive") return "sidePanel.file.unsupportedArchive";
+    return "sidePanel.file.binary";
+  })();
   return (
     <section
       data-resource-session={tab.ownerId}
       data-file-panel={tab.id}
       className="flex min-h-0 min-w-0 flex-1 flex-col"
     >
-      {/* 路径只消费剩余宽度，右侧操作区固定保留，窄栏时优先截断路径。 */}
+      {/* 路径只消费剩余宽度，右侧操作区按 Codex 顺序排列（刷新 / 打开方式 / 文件选项 / 文件树开关）。 */}
       <header
         className="page-toolbar window-no-drag shrink-0"
         data-size="panel"
@@ -173,50 +227,62 @@ export const FilePanel = memo(function FilePanel({
         <div className="page-toolbar-content">
           <div
             data-file-breadcrumbs
-            className="flex min-w-0 flex-1 items-center overflow-hidden text-xs"
+            className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden text-xs"
           >
             {!tab.path ? (
               <span className="shrink-0 font-medium text-foreground">/</span>
             ) : (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span data-file-breadcrumb-content className={truncateFromStart}>
-                    <span className={truncateFromStartContent}>
-                      {crumbs.directories.map((segment, index) => (
-                        <span key={index + ":" + segment}>
-                          {index > 0 && (
-                            <span className="mx-1 text-muted-foreground/40">›</span>
-                          )}
-                          <span className="text-muted-foreground">{segment}</span>
+              <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span data-file-breadcrumb-content className={truncateFromStart}>
+                      <span className={truncateFromStartContent}>
+                        {crumbs.directories.map((segment, index) => (
+                          <span key={index + ":" + segment}>
+                            {index > 0 && (
+                              <span className="mx-1 text-muted-foreground/40">›</span>
+                            )}
+                            <span className="text-muted-foreground">{segment}</span>
+                          </span>
+                        ))}
+                        {crumbs.directories.length > 0 && (
+                          <span className="mx-1 text-muted-foreground/40">›</span>
+                        )}
+                        <span className="font-medium text-foreground">
+                          {crumbs.fileName}
                         </span>
-                      ))}
-                      {crumbs.directories.length > 0 && (
-                        <span className="mx-1 text-muted-foreground/40">›</span>
-                      )}
-                      <span className="font-medium text-foreground">
-                        {crumbs.fileName}
                       </span>
                     </span>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="max-w-96 break-all">
-                  {tab.path}
-                </TooltipContent>
-              </Tooltip>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom" className="max-w-96 break-all">
+                    {tab.path}
+                  </TooltipContent>
+                </Tooltip>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      className="page-toolbar-button shrink-0"
+                      aria-label={t(copiedPath ? "sidePanel.file.pathCopied" : "sidePanel.file.copyPath")}
+                      onClick={() => copyFilePath(tab.path)}
+                    >
+                      {copiedPath ? (
+                        <IconCheck className="size-3.5 text-success" aria-hidden="true" />
+                      ) : (
+                        <IconCopy className="size-3.5" aria-hidden="true" />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="bottom">
+                    {t(copiedPath ? "sidePanel.file.pathCopied" : "sidePanel.file.copyPath")}
+                  </TooltipContent>
+                </Tooltip>
+              </>
             )}
           </div>
         </div>
         <div className="page-toolbar-actions window-no-drag">
-          {markdown && (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="w-auto shrink-0 px-2 text-xs font-normal text-muted-foreground hover:text-foreground"
-              onClick={() => setSource(!source)}
-            >
-              {t(source ? "sidePanel.file.viewPreview" : "sidePanel.file.viewSource")}
-            </Button>
-          )}
           {tab.path && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -235,6 +301,47 @@ export const FilePanel = memo(function FilePanel({
                 {t("sidePanel.file.refresh")}
               </TooltipContent>
             </Tooltip>
+          )}
+          {openTarget && <FileOpen path={openTarget} visible={visible} />}
+          {openTarget && (
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      className="page-toolbar-button"
+                      aria-label={t("sidePanel.file.options")}
+                    >
+                      <IconDots aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  {t("sidePanel.file.options")}
+                </TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end" side="bottom" sideOffset={4} className="w-48">
+                {markdown && (
+                  <>
+                    <DropdownMenuItem onSelect={() => setSource((value) => !value)}>
+                      {source ? <IconEye aria-hidden="true" /> : <IconCode aria-hidden="true" />}
+                      {t(source ? "sidePanel.file.viewPreview" : "sidePanel.file.viewSource")}
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                  </>
+                )}
+                <DropdownMenuItem onSelect={() => revealFilePath(openTarget)}>
+                  <IconFolderOpen aria-hidden="true" />
+                  {revealLabel}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => copyFilePath(openTarget)}>
+                  <IconCopy aria-hidden="true" />
+                  {t("sidePanel.file.copyPath")}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
           {cwd && (
             <Tooltip>
@@ -258,7 +365,6 @@ export const FilePanel = memo(function FilePanel({
               <TooltipContent side="bottom">{treeLabel}</TooltipContent>
             </Tooltip>
           )}
-          {openTarget && <FileOpen path={openTarget} visible={visible} />}
         </div>
       </header>
       <div className="flex min-h-0 min-w-0 flex-1">
@@ -301,9 +407,9 @@ export const FilePanel = memo(function FilePanel({
             ) : snapshot.isDirectory ? (
               <FileEmptyState>
                 <p>{t("sidePanel.file.directory")}</p>
-                <OpenExternalButton
+                <FileFallbackActions
                   path={tab.path}
-                  label={t("sidePanel.file.openExternal")}
+                  openLabel={t("sidePanel.file.openExternal")}
                 />
               </FileEmptyState>
             ) : snapshot.tooLarge ? (
@@ -313,16 +419,36 @@ export const FilePanel = memo(function FilePanel({
                     size: fileSizeLabel(snapshot.sizeBytes, n),
                   })}
                 </p>
-                <OpenExternalButton
+                <FileFallbackActions
                   path={tab.path}
-                  label={t("sidePanel.file.openExternal")}
+                  openLabel={t("sidePanel.file.openExternal")}
                 />
               </FileEmptyState>
-            ) : snapshot.base64 && snapshot.mimeType?.startsWith("image/") ? (
+            ) : isVideo ? (
+              <VideoPreview
+                key={mediaSrc}
+                path={tab.path}
+                src={mediaSrc}
+                name={crumbs.fileName}
+                sizeBytes={snapshot.sizeBytes}
+              />
+            ) : isAudio ? (
+              <AudioPreview
+                key={mediaSrc}
+                path={tab.path}
+                src={mediaSrc}
+                name={crumbs.fileName}
+                sizeBytes={snapshot.sizeBytes}
+              />
+            ) : isImage && (snapshot.base64 || mediaSrc) ? (
               <div className="min-h-0 min-w-0 flex-1 overflow-auto">
                 <div className="flex min-h-full items-center justify-center p-4">
                   <img
-                    src={`data:${snapshot.mimeType};base64,${snapshot.base64}`}
+                    src={
+                      snapshot.base64
+                        ? `data:${snapshot.mimeType};base64,${snapshot.base64}`
+                        : mediaSrc
+                    }
                     alt={crumbs.fileName}
                     className="max-w-full rounded-md border border-border/60"
                   />
@@ -353,10 +479,12 @@ export const FilePanel = memo(function FilePanel({
               )
             ) : (
               <FileEmptyState>
-                <p>{t("sidePanel.file.binary")}</p>
-                <OpenExternalButton
+                <IconFileUnknown className="size-6 text-muted-foreground/50" />
+                <p className="font-medium text-foreground">{t(unsupportedMessageKey)}</p>
+                <p>{t("sidePanel.file.openExternalHint")}</p>
+                <FileFallbackActions
                   path={tab.path}
-                  label={t("sidePanel.file.openExternal")}
+                  openLabel={t("sidePanel.file.openExternal")}
                 />
               </FileEmptyState>
             ))
@@ -446,10 +574,17 @@ export const FileOpen = memo(function FileOpen({
       active = false;
     };
   }, [workbench, path, wanted, attempt]);
-  const selected = resolveOpenTarget(targets, selection);
+  const FILE_MANAGER_IDS = new Set(["finder", "explorer", "fileManager"]);
+  const visibleTargets = inMenu
+    ? targets
+    : targets.filter((target) => !FILE_MANAGER_IDS.has(target.id));
+  const selected = resolveOpenTarget(visibleTargets.length ? visibleTargets : targets, selection);
   function openIn(target: OpenTarget) {
     if (opening) return;
-    workbench.selectOpenTarget("file", target.id);
+    // 媒体/文档的原生打开目标不覆盖全局源码编辑器偏好，避免用 QuickTime 开过视频后影响代码文件。
+    if (!prefersNativeOpenTarget(path)) {
+      workbench.selectOpenTarget("file", target.id);
+    }
     setOpening(target.id);
     void workbench.services.launcher
       .file(path, target.id)
@@ -484,10 +619,10 @@ export const FileOpen = memo(function FileOpen({
       >
         {t("workspaceOpen.loadFailed")}
       </DropdownMenuItem>
-    ) : !targets.length ? (
+    ) : !visibleTargets.length ? (
       <DropdownMenuItem disabled>{t("workspaceOpen.empty")}</DropdownMenuItem>
     ) : (
-      targets.map((target) => {
+      visibleTargets.map((target) => {
         const Fallback = fallbackOpenIcon(target.kind);
         return (
           <DropdownMenuItem
@@ -603,13 +738,13 @@ export const FileOpen = memo(function FileOpen({
                       .catch(() =>
                         app.foundation.notices.showNotice(
                           "error",
-                          t("workspaceOpen.errors.openFailed"),
+                          t("sidePanel.tabMenu.file.revealFailed"),
                         ),
                       )
                   }
                 >
                   <IconFolderOpen />
-                  {t("workspaceOpen.revealInFolder")}
+                  {t(revealInFileManagerKey())}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -785,6 +920,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
     [tree, setTree] = useState<FileTree | null>(null),
     [query, setQuery] = useState(""),
     host = useRef<HTMLDivElement>(null),
+    filterInputRef = useRef<HTMLInputElement>(null),
     visibleRef = useRef(visible),
     hasSearchedRef = useRef(false),
     [panelWidth, setPanelWidth] = useState(0),
@@ -824,6 +960,12 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
             ?.scrollIntoView?.({ block: "nearest" }),
         );
   }, [tree, selected, shown, visible]);
+  useEffect(() => {
+    if (!selected && shown && visible) {
+      // 主动打开空「打开文件」浏览标签时自动聚焦筛选框（对齐 Codex autoFocusSearch）
+      filterInputRef.current?.focus({ preventScroll: true });
+    }
+  }, [selected, shown, visible]);
   useEffect(() => {
     if (!tree) return;
     if (!query && !hasSearchedRef.current) return;
@@ -931,6 +1073,7 @@ export const FileTreeSidebar = memo(function FileTreeSidebar({
         <div className="relative shrink-0 px-2 pb-1 pt-2">
           <IconSearch className="pointer-events-none absolute left-4 top-1/2 mt-0.5 size-3 -translate-y-1/2 text-muted-foreground/60" />
           <input
+            ref={filterInputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}

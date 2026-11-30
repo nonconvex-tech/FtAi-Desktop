@@ -6,7 +6,7 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useShell } from '@/composables/react/useShell'
 import { chatSummaryVisible, chatSummaryWorkspaceTitle } from '@/stores/react/chat-summary'
 import { CHAT_SUMMARY_ROWS, mergeSessionArtifacts, orderSubAgents, sessionTurnOutputs, turnOutputsKey } from '@/lib/chat-summary-items'
-import type { GeneratedArtifactCandidate } from '@/lib/generated-artifacts'
+import { isSidebarPreviewArtifactKind, type GeneratedArtifactCandidate } from '@/lib/generated-artifacts'
 import type { Session } from '@/types'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -105,7 +105,7 @@ function OutputsSection({ session }: { session: Session }) {
   return <ChatSummarySection title={t('chat.summary.outputs')} count={n(artifacts.length)}>
     {(expanded ? artifacts : artifacts.slice(0, CHAT_SUMMARY_ROWS)).map(artifact => {
       const icon = ARTIFACT_ICONS[artifact.kind]
-      if (artifact.kind === 'file') return <ChatSummaryRow key={artifact.path} icon={icon} label={artifact.title} title={artifact.path} onClick={() => { void app.content.previewFile(artifact.path, session.id) }} />
+      if (isSidebarPreviewArtifactKind(artifact.kind)) return <ChatSummaryRow key={artifact.path} icon={icon} label={artifact.title} title={artifact.path} onClick={() => { void app.content.previewFile(artifact.path, session.id) }} />
       return <ArtifactOpenMenu key={artifact.path} artifact={artifact} ownerId={session.id} align="start" onOpened={() => {}} onFailed={failed}>
         <ChatSummaryRowButton icon={icon} label={artifact.title} title={artifact.path} />
       </ArtifactOpenMenu>

@@ -1,8 +1,16 @@
-import { app, net, protocol, session, type BrowserWindow } from "electron";
-import { readFile } from "node:fs/promises";
+import { app, protocol, session, type BrowserWindow } from "electron";
+import { createReadStream } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { Readable } from "node:stream";
+import { fileURLToPath } from "node:url";
 import { deepLinkIpc } from "@shared/ipc/deep-link";
+import {
+  LOCAL_FILE_PROTOCOL_HOST,
+  LOCAL_FILE_PROTOCOL_SCHEME,
+  localMediaMimeType,
+  parseByteRangeHeader,
+} from "@shared/local-media";
 import { emit } from "./ipc/handle";
 import {
   MCP_APP_PROTOCOL_SCHEME,
@@ -15,17 +23,17 @@ import {
   type McpAppVendorAsset,
 } from "./mcp-app-sandbox";
 import { installMcpAppNetworkPolicy } from "./mcp-app-network-policy";
-import { APP_SCHEME } from "./host/web-app";
+import { APP_ORIGIN, APP_SCHEME } from "./host/web-app";
 
 /**
  * 协议与 Deep Link 模块：
  * 注册并捕获 `ftai://` 自定义协议，处理外部调起的 Deep Link（语法见 `docs/url-schemes.md`）；
- * 同时在渲染进程内把 `ftai://local-file/<path>` 映射为本地文件读取，
- * 对齐原 Tauri `assetProtocol` 的 `convertFileSrc` 图片预览能力。
+ * 同时在渲染进程内把 `ftai://local-file/<path>` 映射为带 HTTP Range / 206 流式读取的本地媒体访问，
+ * 仅放行 video / audio / image 白名单 MIME，支持侧栏视频与音频零拷贝拖拽播放。
  */
 
-const PROTOCOL_SCHEME = "ftai";
-const LOCAL_FILE_HOST = "local-file";
+const PROTOCOL_SCHEME = LOCAL_FILE_PROTOCOL_SCHEME;
+const LOCAL_FILE_HOST = LOCAL_FILE_PROTOCOL_HOST;
 
 /** 渲染进程长期不就绪时的积压上限，避免异常场景下队列无限增长。 */
 const MAX_PENDING_DEEP_LINKS = 16;
@@ -50,6 +58,17 @@ export function registerPrivilegedSchemes(): void {
         corsEnabled: true,
         stream: true,
         codeCache: true,
+      },
+    },
+    {
+      // 渲染进程内流式读取本地媒体（视频/音频/图片，支持 HTTP Range 与 stream），与系统 Deep Link 共用 scheme 互不冲突
+      scheme: PROTOCOL_SCHEME,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+        stream: true,
       },
     },
     {
@@ -101,6 +120,42 @@ function isAbsoluteLocalPath(filePath: string): boolean {
     /^[A-Za-z]:[\\/]/.test(filePath) ||
     filePath.startsWith("\\\\")
   );
+}
+
+/** 拒绝含 `..` 路径段的穿越写法，避免拼接路径绕过预期目录。 */
+function hasPathTraversalSegment(filePath: string): boolean {
+  return filePath.split(/[\\/]/).some((segment) => segment === "..");
+}
+
+/** 仅允许主窗口应用来源（`ftai-app://app` 与开发态 localhost）访问本地媒体协议。 */
+function isAllowedLocalMediaSource(headerValue: string | null): boolean {
+  if (!headerValue || headerValue === "null") return true;
+  if (headerValue === APP_ORIGIN || headerValue.startsWith(`${APP_ORIGIN}/`)) return true;
+  if (!app.isPackaged) {
+    try {
+      const parsed = new URL(headerValue);
+      if (
+        (parsed.protocol === "http:" || parsed.protocol === "https:")
+        && (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1")
+      ) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/** 把 Node ReadStream 包装成 Web ReadableStream；Chromium 拖动进度条取消旧流时自动关闭文件描述符。 */
+function createLocalFileBody(
+  filePath: string,
+  range?: { start: number; end: number },
+): ReadableStream<Uint8Array> {
+  const nodeStream = range
+    ? createReadStream(filePath, { start: range.start, end: range.end })
+    : createReadStream(filePath);
+  return Readable.toWeb(nodeStream) as unknown as ReadableStream<Uint8Array>;
 }
 
 export class ProtocolManager {
@@ -208,13 +263,35 @@ export class ProtocolManager {
 
   /**
    * 处理渲染进程发起的 ftai:// 协议请求。
-   * 仅放行 local-file 主机名，路径由前端 encodeURIComponent 编码，
-   * 解码后必须是绝对本地路径，避免目录穿越与外部资源外泄。
+   * 安全与流式边界对齐 Codex `app://fs/@fs`：
+   * 1. 仅放行 `local-file` 主机名与 `GET`/`HEAD`；
+   * 2. 校验来源仅限主窗口，拒绝相对路径、NUL 字节与 `..` 目录穿越；
+   * 3. 严格限制 MIME 白名单（仅 `video/*`、`audio/*`、`image/*`），避免泄露任意本地文件；
+   * 4. 完整支持 HTTP `Range` / `206 Partial Content` / `416` 分片流式读取，保障视频拖动秒响应。
    */
-  private handleProtocolRequest(request: Request): Response | Promise<Response> {
+  private async handleProtocolRequest(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.protocol !== `${PROTOCOL_SCHEME}:` || url.hostname !== LOCAL_FILE_HOST) {
       return new Response("Not Found", { status: 404 });
+    }
+
+    const method = request.method.toUpperCase();
+    if (method !== "GET" && method !== "HEAD") {
+      return new Response("Method Not Allowed", {
+        status: 405,
+        headers: { Allow: "GET, HEAD" },
+      });
+    }
+
+    const headers = request.headers;
+    if (
+      headers
+      && (
+        !isAllowedLocalMediaSource(headers.get("origin"))
+        || !isAllowedLocalMediaSource(headers.get("referer"))
+      )
+    ) {
+      return new Response("Forbidden", { status: 403 });
     }
 
     let filePath: string;
@@ -224,12 +301,62 @@ export class ProtocolManager {
       return new Response("Bad Request", { status: 400 });
     }
 
-    if (!isAbsoluteLocalPath(filePath)) {
+    if (!isAbsoluteLocalPath(filePath) || filePath.includes("\0") || hasPathTraversalSegment(filePath)) {
       return new Response("Bad Request", { status: 400 });
     }
 
-    // 交由 Chromium 网络层读取，自动推断图片 MIME 并支持缓存。
-    return net.fetch(pathToFileURL(filePath).toString());
+    const mimeType = localMediaMimeType(filePath);
+    if (!mimeType) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    let info;
+    try {
+      info = await stat(filePath);
+    } catch {
+      return new Response("Not Found", { status: 404 });
+    }
+    if (!info.isFile()) {
+      return new Response("Not Found", { status: 404 });
+    }
+
+    const responseHeaders = new Headers({
+      "Content-Type": mimeType,
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    if (mimeType === "image/svg+xml") {
+      // 防止直接打开 SVG 时执行内嵌脚本
+      responseHeaders.set("Content-Security-Policy", "default-src 'none'; sandbox");
+    }
+
+    const rangeHeader = headers?.get("range");
+    if (rangeHeader) {
+      const parsedRange = parseByteRangeHeader(rangeHeader, info.size);
+      if (!parsedRange) {
+        return new Response(null, {
+          status: 416,
+          headers: {
+            "Content-Range": `bytes */${info.size}`,
+            "Accept-Ranges": "bytes",
+          },
+        });
+      }
+      const chunkLength = parsedRange.end - parsedRange.start + 1;
+      responseHeaders.set("Content-Range", `bytes ${parsedRange.start}-${parsedRange.end}/${info.size}`);
+      responseHeaders.set("Content-Length", String(chunkLength));
+      return new Response(
+        method === "HEAD" ? null : createLocalFileBody(filePath, parsedRange),
+        { status: 206, headers: responseHeaders },
+      );
+    }
+
+    responseHeaders.set("Content-Length", String(info.size));
+    return new Response(
+      method === "HEAD" || info.size === 0 ? null : createLocalFileBody(filePath),
+      { status: 200, headers: responseHeaders },
+    );
   }
 
   /**
