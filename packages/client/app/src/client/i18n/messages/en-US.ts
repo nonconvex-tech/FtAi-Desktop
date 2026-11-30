@@ -4025,6 +4025,9 @@ const enUS = {
       emptyHint: "Try another task title or clear the search.",
     },
     targetUnavailable: "Target chat unavailable",
+    modelUnavailable: "Original model unavailable — needs a new model",
+    modelUnavailableHint: "The original model is currently unavailable. This task won't run automatically until you switch models.",
+    railModelUnavailable: "Some scheduled tasks need a different model",
     nextRun: "Next {time}",
     endedAt: "Ended: {time}",
     chatCard: {
@@ -4122,6 +4125,7 @@ const enUS = {
       archiveSuccessfulRuns: "Archive successful runs",
       newChatPerRun: "Start a new chat for each run",
       name: "Name",
+      namePlaceholder: "Leave blank to name it from the task",
       prompt: "Instructions",
       project: "Project",
       model: "Model",
@@ -4189,6 +4193,7 @@ const enUS = {
       invalidContent: "The title or prompt is invalid.",
       targetRefused: "This chat can't receive scheduled tasks.",
       targetUnavailable: "The target chat no longer exists or has been archived.",
+      modelUnavailable: "The original model is currently unavailable. Edit the task to choose another model.",
       actionFailed: "The action failed. Try again.",
     },
     delete: {

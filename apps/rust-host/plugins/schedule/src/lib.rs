@@ -264,6 +264,44 @@ fn register_run_archive(ctx: &Context, schedule: &Arc<Schedule>) {
     });
 }
 
+/// 界面新建时没起名的任务跟随会话标题：模型起的标题改任务名，用户改会话名就不再跟；回退标题不管。
+/// 会话改选模型或 Orchestrator 时顺带唤醒调度器，让此前因模型不可用被跳过的一次性任务及时重新评估。
+fn register_session_watchers(ctx: &Context, schedule: &Arc<Schedule>) {
+    let scope = ctx.clone();
+    let weak = Arc::downgrade(schedule);
+    ctx.on::<SessionEventPoint, _, _>(move |notice: SessionEventNotice| {
+        let kind = notice.event["type"].as_str().unwrap_or_default();
+        if matches!(kind, "model/selection" | "orchestrator/selection") {
+            if let Some(schedule) = weak.upgrade() {
+                schedule.wake.notify_one();
+            }
+        } else {
+            let data = &notice.event["data"];
+            let source = data["source"]["kind"].as_str().unwrap_or_default();
+            let title = (kind == "session/title" && source != "fallback")
+                .then(|| {
+                    data["title"]
+                        .as_str()
+                        .map(|title| (title.to_owned(), source == "provider"))
+                })
+                .flatten();
+            if let (Some((title, by_model)), Some(schedule)) = (title, weak.upgrade()) {
+                let session_id = notice.session_id.clone();
+                // 改任务要排进任务队列，不占着会话事件分发
+                scope.spawn(async move {
+                    if let Err(error) = schedule
+                        .follow_chat_title(&session_id, &title, by_model)
+                        .await
+                    {
+                        tracing::warn!("schedule: could not follow a chat title: {error:?}");
+                    }
+                });
+            }
+        }
+        async {}
+    });
+}
+
 async fn archive_run(
     ctx: &Context,
     schedule: std::sync::Weak<Schedule>,
@@ -363,7 +401,20 @@ pub fn plugin_with_clock(clock: Arc<dyn Clock>) -> PluginSpec {
             register_remote(&ctx, &schedule)?;
             register_archive(&ctx, &schedule);
             register_run_archive(&ctx, &schedule);
+            register_session_watchers(&ctx, &schedule);
             api::provide(&ctx, &schedule)?;
+            // 模型路由变动（切账号/主体、改自定义模型）时唤醒调度器，让此前因模型不可用被跳过的一次性任务及时恢复调度
+            let mut route_changes = engine.watch_routes();
+            let route_wake = Arc::downgrade(&schedule);
+            ctx.spawn(async move {
+                while route_changes.recv().await.is_some() {
+                    while route_changes.try_recv().is_ok() {}
+                    let Some(schedule) = route_wake.upgrade() else {
+                        break;
+                    };
+                    schedule.wake.notify_one();
+                }
+            });
             // 改动的通知（0.12 的 `schedule/changed`）：订阅时的第一次推送不算改动；一批变化只通知一次，载荷是空的，监听者都是重新读
             let mut changes = schedule.watch();
             let notifying = ctx.clone();

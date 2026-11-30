@@ -13,6 +13,7 @@ const MESSAGE_KEYS = {
   schedule_not_found: "automations.errors.notFound",
   schedule_ended: "automations.errors.ended",
   schedule_conflict: "automations.errors.conflict",
+  model_unavailable: "automations.errors.modelUnavailable",
 } as const;
 
 /** 应用自己判定的失败（不经宿主）：带上稳定错误码，与宿主的拒绝一样经 `scheduleErrorKey` 出文案，消息只进日志。 */

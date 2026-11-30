@@ -94,11 +94,11 @@ export const scheduleService = {
   },
 
   /**
-   * 在会话里建一个任务，到点时投递到这个会话。
+   * 在会话里建一个任务，到点时投递到这个会话。`titleFromChat` 时标题只是占位，宿主改用会话第一次由模型起的标题。
    * @throws ScheduleError 输入不合法（如时间已过）或会话收不到投递时。
    */
-  async create(sessionId: string, input: ScheduleCreateInput): Promise<ScheduleRecord> {
-    const result = await ftaiSchedule.create({ ...input, sessionId });
+  async create(sessionId: string, input: ScheduleCreateInput, options: { titleFromChat?: boolean } = {}): Promise<ScheduleRecord> {
+    const result = await ftaiSchedule.create({ ...input, ...options, sessionId });
     return orThrow(result).record;
   },
 

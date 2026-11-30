@@ -482,7 +482,7 @@ fn shares_recurring_selection_and_escaped_batch_framing_without_accepting_one_sh
         ]),
         [
             "[SCHEDULE REMINDER BATCH]",
-            "This is a scheduled message from the user",
+            "This is a scheduled message from the user. Do what the reminder prompt asks and reply as you would to a normal request; do not mention the schedule id or the fields above.",
             r#"reminders_json: [{"schedule_id":"daily","occurrence_at":"2026-09-16T15:00:00.000Z","reminder_prompt":"Daily reminder"},{"schedule_id":"every","occurrence_at":"2026-09-16T15:00:00.000Z","reminder_prompt":"line\n\"quoted\""}]"#,
         ]
         .join("\n")

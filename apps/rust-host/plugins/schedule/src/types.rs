@@ -125,6 +125,10 @@ pub struct ScheduleCreateRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ScheduleCreateTaskRequest {
     pub session_id: String,
+    /// 名字是界面的占位：会话第一次由模型起好标题时，任务名改用这个标题。
+    #[serde(default)]
+    #[ts(optional)]
+    pub title_from_chat: Option<bool>,
     #[serde(flatten)]
     pub request: ScheduleCreateRequest,
 }
@@ -205,8 +209,8 @@ pub struct ScheduleToolError {
     pub message: String,
 }
 
-/// 没做成的原因：找不到这个任务（或它不属于这个会话）、任务已结束、调用方看到的记录已经不是现在的，或者翻页的游标
-/// 找不到了。
+/// 没做成的原因：找不到这个任务（或它不属于这个会话）、任务已结束、调用方看到的记录已经不是现在的、翻页的游标
+/// 找不到了，或者任务会话选中的模型在当前账号下不可用。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum ScheduleMissCode {
@@ -214,6 +218,7 @@ pub enum ScheduleMissCode {
     ScheduleEnded,
     ScheduleConflict,
     DeliveryCursorNotFound,
+    ModelUnavailable,
 }
 
 /// 没做成，任务不变。

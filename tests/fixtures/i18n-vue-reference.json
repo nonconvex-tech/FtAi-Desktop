@@ -1,11 +1,11 @@
 {
   "core:zh-CN": {
-    "keys": 3500,
-    "hash": "b3ac19891d14a803039282c1487552316fd87e4c2853490c8db2331cfea9806a"
+    "keys": 3505,
+    "hash": "4328420bd3c1585a942f86b6a00b33d28a8daefa1db23f45a7d5a3b341e60101"
   },
   "core:en-US": {
-    "keys": 3500,
-    "hash": "f1887cbac4cd25b1b2c3efe4bbb69efe3731cb323c906bdda4eeff95d76cefaf"
+    "keys": 3505,
+    "hash": "a6dfd3fcd4d7c80c4b6f6b668e5952cee385c86f2532ce29e1e1970b45d43848"
   },
   "announcement:zh-CN": {
     "keys": 4,
@@ -78,5 +78,13 @@
   "superagent:en-US": {
     "keys": 174,
     "hash": "6d96bd537fa6ec7ee05be06906c1e44b00ed8f01ccadb90efd7260a372b30f54"
+  },
+  "artifacts:zh-CN": {
+    "keys": 82,
+    "hash": "8a4989bbb801549538ad9f1a02b7cb64b32accb1410b79dae69e3f8468034eae"
+  },
+  "artifacts:en-US": {
+    "keys": 82,
+    "hash": "831052ba07a381f1fbccab76364947753a9f3c7f2e465013d2c1f363e5883f97"
   }
 }

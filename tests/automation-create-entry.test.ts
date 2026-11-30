@@ -9,16 +9,16 @@ import {
 } from "@/prompts/automation-suggestions.ts";
 import type { ScheduleRecord } from "@/types/host/schedule";
 import { automationSetupPrompt } from "@/prompts/automation-setup.ts";
-import { automationCreatePrompt } from "@/prompts/automation-create.ts";
+import { automationCreateMessage } from "@/prompts/automation-create.ts";
 
 test("使用 FtAi 设置填入用户口吻的双语引导提示词", () => {
   assert.equal(
     automationSetupPrompt("zh-CN"),
-    "帮我设置一个已安排任务。先用一两句话告诉我已安排任务是怎么运行的，再问我要安排什么、什么时候运行。",
+    "帮我设置一个已安排任务。先用一两句话告诉我已安排任务是怎么运行的，再问我要安排什么、什么时候运行。全程用日常说法，不要讲代码或技术细节。",
   );
   assert.equal(
     automationSetupPrompt("en-US"),
-    "Help me set up an automation. First tell me in one or two sentences how automations run, then ask me what to schedule and when it should run.",
+    "Help me set up an automation. First tell me in one or two sentences how automations run, then ask me what to schedule and when it should run. Use everyday language throughout and skip code or technical details.",
   );
 });
 
@@ -29,12 +29,17 @@ test("已安排创建入口的中英文资源保持一致", () => {
   assert.equal(enUS.automations.actions.manualSetup, "Set up manually");
 });
 
-test("手动创建将同一份参数 JSON 原样附在中英文说明之后", () => {
-  const parameters = { prompt: "Check @A | then {B}\n\\quoted", at: "2030-01-01T08:00:00.000Z", new_chat_per_run: true, archive_successful_runs: false };
+test("手动创建的确认消息用日常说法写出时间、开关与原样的说明，不带工具名或参数", () => {
+  const prompt = "Check @A | then {B}\n\\quoted";
   for (const locale of ["zh-CN", "en-US"] as const) {
-    const [instruction, json] = automationCreatePrompt(locale, parameters).split("\n\n");
-    assert.match(instruction, /schedule_create/);
-    assert.deepEqual(JSON.parse(json), parameters);
+    const plain = automationCreateMessage(locale, { prompt, frequency: "Cron: 0 9 * * 1-5", newChatPerRun: false, archiveSuccessfulRuns: false });
+    const archived = automationCreateMessage(locale, { prompt, frequency: "Cron: 0 9 * * 1-5", newChatPerRun: true, archiveSuccessfulRuns: true });
+    for (const text of [plain, archived]) {
+      assert.ok(text.includes(prompt));
+      assert.ok(text.includes("0 9 * * 1-5"));
+      assert.doesNotMatch(text, /schedule_create|new_chat_per_run|archive_successful_runs|JSON/);
+    }
+    assert.ok(archived.length > plain.length);
   }
 });
 

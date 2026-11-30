@@ -205,7 +205,7 @@
     }
   },
   "reminders": {
-    "once": "[SCHEDULE REMINDER]\nThis is a scheduled message from the user\nschedule_id_json: \"schedule-a\"\noccurrence_at: 2026-10-17T00:00:00.000Z\nreminder_prompt_json: \"看看\\n\\\"构建\\\"\"",
-    "batch": "[SCHEDULE REMINDER BATCH]\nThis is a scheduled message from the user\nreminders_json: [{\"schedule_id\":\"schedule-b\",\"occurrence_at\":\"2026-10-16T00:05:00.000Z\",\"reminder_prompt\":\"第一\"},{\"schedule_id\":\"schedule-c\",\"occurrence_at\":\"2026-10-16T00:10:00.000Z\",\"reminder_prompt\":\"第二\"}]"
+    "once": "[SCHEDULE REMINDER]\nThis is a scheduled message from the user. Do what the reminder prompt asks and reply as you would to a normal request; do not mention the schedule id or the fields above.\nschedule_id_json: \"schedule-a\"\noccurrence_at: 2026-10-17T00:00:00.000Z\nreminder_prompt_json: \"看看\\n\\\"构建\\\"\"",
+    "batch": "[SCHEDULE REMINDER BATCH]\nThis is a scheduled message from the user. Do what the reminder prompt asks and reply as you would to a normal request; do not mention the schedule id or the fields above.\nreminders_json: [{\"schedule_id\":\"schedule-b\",\"occurrence_at\":\"2026-10-16T00:05:00.000Z\",\"reminder_prompt\":\"第一\"},{\"schedule_id\":\"schedule-c\",\"occurrence_at\":\"2026-10-16T00:10:00.000Z\",\"reminder_prompt\":\"第二\"}]"
   }
 }

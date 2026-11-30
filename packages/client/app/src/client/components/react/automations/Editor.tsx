@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 import { IconChevronDown } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { isModelAvailable } from "@/lib/model-selection";
 import { MAX_INTERVAL_MINUTES, SCHEDULE_REPEATS, SCHEDULE_WEEKDAY_KEYS, systemTimeZone } from "@/lib/schedule-timing";
 import type { AutomationDraft } from "@/stores/react/automations";
 import type { ActiveChatReasoningEffort } from "@/types";
@@ -36,7 +37,7 @@ const EFFORT_KEYS: Record<ActiveChatReasoningEffort, string> = {
 };
 function AutomationEditor() {
   const app = useApplication(), { t } = useCoreMessages(), automations = app.automations!;
-  const { editor, busy, error } = useStore(automations.store);
+  const { editor, busy, busyTasks, error } = useStore(automations.store);
   const workspace = useStore(app.workspace.store);
   if (!editor) return null;
   const { draft: d, expected } = editor;
@@ -52,6 +53,12 @@ function AutomationEditor() {
     label: `${provider.displayName || provider.name} · ${model.name || model.id}`,
   })));
   const modelKey = JSON.stringify([d.session.providerName, d.session.model]);
+  const modelUnavailable =
+    !!expected &&
+    workspace.ready &&
+    !!d.session.providerName &&
+    !!d.session.model &&
+    !isModelAvailable(workspace.models.providers, d.session.providerName, d.session.model);
   const times = Array.from(
     { length: 96 },
     (_, n) =>
@@ -94,9 +101,10 @@ function AutomationEditor() {
       </DialogHeader>
       <form data-automation-editor={editor.source.mode} className="space-y-4" noValidate onSubmit={event => { event.preventDefault(); void automations.save(); }}>
         <fieldset disabled={!!busy || ended || missing} className="space-y-4">
-          {expected && <label className="block space-y-1.5 text-sm font-medium">
-            <span>{t("automations.fields.name")}</span><Input value={d.name} onChange={event => patch({ name: event.target.value })} />
-          </label>}
+          <label className="block space-y-1.5 text-sm font-medium">
+            <span>{t("automations.fields.name")}</span>
+            <Input value={d.name} placeholder={expected ? undefined : t("automations.fields.namePlaceholder")} onChange={event => patch({ name: event.target.value })} />
+          </label>
           <label className="block space-y-1.5 text-sm font-medium">
             <span>{t("automations.fields.prompt")}</span><Textarea value={d.prompt} onChange={event => patch({ prompt: event.target.value })} />
           </label>
@@ -272,7 +280,8 @@ function AutomationEditor() {
 
           </SettingsGroup>
           {timeZoneHint && <p className="text-xs text-muted-foreground">{t("automations.hints.timeZone", { timeZone: d.timeZone })}</p>}
-          <details className="space-y-2">
+          {/* 已有任务的模型不可用时默认展开高级选项，方便用户直接更换模型 */}
+          <details key={editor.serial} open={modelUnavailable || undefined} className="space-y-2">
             <summary className="cursor-pointer text-sm font-medium">{t("automations.editor.advanced")}</summary>
             <SettingsGroup>
               <Row title={t("automations.fields.newChatPerRun")}><Switch aria-label={t("automations.fields.newChatPerRun")} checked={d.newChatPerRun} onCheckedChange={value => patch({ newChatPerRun: value, ...(!value ? { archiveSuccessfulRuns: false } : {}) })} /></Row>
@@ -285,7 +294,7 @@ function AutomationEditor() {
                   ]} onValueChange={value => settings({ projectId: value || null })} />}
               </Row>
               <Row title={t("automations.fields.model")}>
-                <Select aria-label={t("automations.fields.model")} className={TRIGGER} value={modelKey} options={models} onValueChange={value => {
+                <Select aria-label={t("automations.fields.model")} className={TRIGGER} value={modelKey} placeholder={models.length ? t("automations.placeholders.model") : t("automations.placeholders.modelEmpty")} options={models} onValueChange={value => {
                   const choice = models.find(model => model.value === value);
                   if (choice) settings({ providerName: choice.providerName, model: choice.model });
                 }} />
@@ -294,14 +303,16 @@ function AutomationEditor() {
                 <Select aria-label={t("automations.fields.reasoningEffort")} className={TRIGGER} value={d.session.reasoningEffort} options={EFFORTS.map(value => ({ value, label: t(EFFORT_KEYS[value]) }))} onValueChange={value => settings({ reasoningEffort: value as ActiveChatReasoningEffort })} />
               </Row>
             </SettingsGroup>
+            {modelUnavailable && <p role="alert" className="text-xs text-destructive">{t("automations.modelUnavailableHint")}</p>}
           </details>
         </fieldset>
         {(error || missing) && <p role="alert" className="text-sm text-destructive">{t(error ?? "automations.errors.notFound")}</p>}
         <DialogFooter>
-          {expected ? <Button type="button" variant="outline" disabled={!!busy || ended || !task} onClick={() => task && void automations.toggle(task)}>
+          {expected ? <Button type="button" variant="outline" disabled={!!busy || ended || !task || busyTasks.includes(task.id)} onClick={() => task && void automations.toggle(task)}>
             {t(task?.status === "paused" ? "automations.actions.continue" : "automations.actions.pause")}
           </Button> : <Button type="button" variant="ghost" disabled={!!busy} onClick={() => automations.close()}>{t("common.cancel")}</Button>}
-          <Button type="submit" disabled={!!busy || ended || missing}>{t(expected ? "common.save" : "automations.actions.create")}</Button>
+          {/* 这个任务正在暂停、运行或删除时不接保存，免得两个写入撞在一起 */}
+          <Button type="submit" disabled={!!busy || ended || missing || (!!task && busyTasks.includes(task.id))}>{t(expected ? "common.save" : "automations.actions.create")}</Button>
         </DialogFooter>
       </form>
     </DialogContent>
@@ -321,6 +332,8 @@ function Dialogs() {
   const a = useApplication().automations!,
     { t } = useCoreMessages(),
     state = useStore(a.store);
+  // 删除只锁被删的那个任务；其他任务的操作不影响确认框。
+  const deleting = !!state.busy || (!!state.deleteTarget && state.busyTasks.includes(state.deleteTarget.id));
   return (
     <>
       <Dialog
@@ -362,12 +375,12 @@ function Dialogs() {
         {/* 删除在确认框里等结果：进行中不能关闭，失败留在框内说明并可重试。 */}
         <DialogContent
           className="max-w-md"
-          hideClose={!!state.busy}
+          hideClose={deleting}
           onEscapeKeyDown={(event) => {
-            if (state.busy) event.preventDefault();
+            if (deleting) event.preventDefault();
           }}
           onInteractOutside={(event) => {
-            if (state.busy) event.preventDefault();
+            if (deleting) event.preventDefault();
           }}
         >
           <DialogHeader>
@@ -388,14 +401,14 @@ function Dialogs() {
           <DialogFooter>
             <Button
               variant="ghost"
-              disabled={!!state.busy}
+              disabled={deleting}
               onClick={() => a.requestDelete(null)}
             >
               {t("common.cancel")}
             </Button>
             <Button
               variant="destructive"
-              disabled={!!state.busy}
+              disabled={deleting}
               onClick={() => void a.remove()}
             >
               {t("common.delete")}

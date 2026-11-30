@@ -4011,6 +4011,9 @@ const zhCN = {
       emptyHint: "尝试其他任务标题或清空搜索条件。",
     },
     targetUnavailable: "目标聊天不可用",
+    modelUnavailable: "原定模型不可用，需要更换",
+    modelUnavailableHint: "原定模型当前不可用，更换前任务不会自动运行。",
+    railModelUnavailable: "部分定时任务的原定模型不可用，需要更换",
     nextRun: "下次 {time}",
     endedAt: "已结束：{time}",
     chatCard: {
@@ -4108,6 +4111,7 @@ const zhCN = {
       archiveSuccessfulRuns: "归档成功运行记录",
       newChatPerRun: "每次运行时都开启新聊天",
       name: "名称",
+      namePlaceholder: "留空时根据任务内容自动命名",
       prompt: "说明",
       project: "项目",
       model: "模型",
@@ -4175,6 +4179,7 @@ const zhCN = {
       invalidContent: "标题或提示词无效。",
       targetRefused: "这个聊天不能接收定时任务。",
       targetUnavailable: "目标聊天已不存在或已归档。",
+      modelUnavailable: "原定模型当前不可用，请先编辑并更换模型。",
       actionFailed: "操作失败，请重试。",
     },
     delete: {

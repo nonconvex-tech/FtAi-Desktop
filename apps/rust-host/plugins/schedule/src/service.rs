@@ -4,6 +4,7 @@
 //! - 改动与投递在一个先进先出的队列里串行（0.12 的 `serialize`）：归档时删任务排在还没写完的新建之后，不会漏掉刚建的。
 //! - 每次改动落盘之后通知订阅者（0.12 的 `schedule/changed` 事件，这里是 `ftaiSchedule.changes` 流）并重算定时器。
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -45,6 +46,10 @@ pub trait Sessions: Send + Sync + 'static {
     fn delegated(&self, session_id: &str) -> bool;
     /// 投递之前取会话（不在内存里时读进来）；没有这个会话时报错。
     fn resolve(&self, session_id: &str) -> anyhow::Result<()>;
+    /// 检查会话选中的模型在当前账号/模型路由下是否可用；不可用时跳过定时投递并拒绝立即运行。
+    fn model_available<'a>(&'a self, _session_id: &'a str) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async { Ok(true) })
+    }
     fn create_run<'a>(
         &'a self,
         main_id: &'a str,
@@ -81,6 +86,10 @@ impl Sessions for EngineSessions {
             .session(session_id)?
             .map(drop)
             .ok_or_else(|| anyhow::anyhow!("session {session_id} does not exist"))
+    }
+
+    fn model_available<'a>(&'a self, session_id: &'a str) -> BoxFuture<'a, anyhow::Result<bool>> {
+        Box::pin(async move { self.engine()?.session_model_available(session_id).await })
     }
 
     fn deliver(&self, session_id: &str, text: String) -> anyhow::Result<String> {
@@ -164,6 +173,8 @@ pub struct Schedule {
     watchers: Mutex<Vec<mpsc::UnboundedSender<()>>>,
     /// 唤醒定时投递（重算最近的到期）。
     pub(crate) wake: Arc<Notify>,
+    /// 等会话标题的任务：会话 → (任务, 占位的名字)。只在内存里维护，宿主在模型起好标题前重启时任务保留占位名。
+    title_followers: Mutex<HashMap<String, (String, String)>>,
 }
 
 impl Schedule {
@@ -182,6 +193,7 @@ impl Schedule {
             stopping: AtomicBool::new(false),
             watchers: Mutex::new(Vec::new()),
             wake: Arc::new(Notify::new()),
+            title_followers: Mutex::new(HashMap::new()),
         }
     }
 
@@ -196,6 +208,11 @@ impl Schedule {
     /// 停下：不再接新的改动，定时投递随之退出（插件停用时）。
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+        self.wake.notify_one();
+    }
+
+    /// 唤醒定时调度循环（如模型路由或会话模型变化后，重新评估因模型不可用被跳过的到期任务）。
+    pub fn wake_scheduler(&self) {
         self.wake.notify_one();
     }
 
@@ -383,6 +400,15 @@ impl Schedule {
             });
         }
         self.store.delete(id)?;
+        {
+            let mut followers = self.title_followers.lock().unwrap();
+            if followers
+                .get(session_id)
+                .is_some_and(|(task_id, _)| task_id == id)
+            {
+                followers.remove(session_id);
+            }
+        }
         self.changed();
         Ok(ScheduleDeleteResult {
             id: id.to_owned(),
@@ -465,11 +491,59 @@ impl Schedule {
     ) -> Outcome<ScheduleCreateTaskResult> {
         let selectors = serde_json::to_value(&request.request).map_err(anyhow::Error::from)?;
         match self.create(&request.session_id, &selectors).await {
-            Ok(record) => Ok(ScheduleCreateTaskResult::Created { record }),
+            Ok(record) => {
+                if request.title_from_chat == Some(true) {
+                    self.title_followers.lock().unwrap().insert(
+                        request.session_id.clone(),
+                        (record.id.clone(), record.title.clone()),
+                    );
+                }
+                Ok(ScheduleCreateTaskResult::Created { record })
+            }
             Err(failure) => failure
                 .into_tool_error()
                 .map(ScheduleCreateTaskResult::Invalid),
         }
+    }
+
+    /// 会话有了标题（`by_model` 是模型起的）：等这个会话标题的任务改用它，只跟一次。用户改了会话名就不再跟；
+    /// 任务名已经不是占位的（用户在编辑里改过）时不动。回退标题不算，继续等。
+    pub async fn follow_chat_title(
+        &self,
+        session_id: &str,
+        title: &str,
+        by_model: bool,
+    ) -> Outcome<()> {
+        let follower = {
+            let mut followers = self.title_followers.lock().unwrap();
+            if !by_model {
+                followers.remove(session_id);
+                return Ok(());
+            }
+            followers.remove(session_id)
+        };
+        let Some((id, placeholder)) = follower else {
+            return Ok(());
+        };
+        let Ok(title) = rules::schedule_title(title) else {
+            return Ok(());
+        };
+        let _queued = self.serialize().await?;
+        let Some(current) = self.owned(session_id, &id)? else {
+            return Ok(());
+        };
+        if current.record.title != placeholder {
+            return Ok(());
+        }
+        self.store.put(&Task {
+            record: ScheduleRecord {
+                title,
+                ..current.record.clone()
+            },
+            ..current
+        })?;
+        self.changed();
+        Ok(())
     }
 
     /// 暂停：不再投递、不参与定时，规则与发送记录不变。已暂停时原样返回。
@@ -553,7 +627,8 @@ impl Schedule {
         })
     }
 
-    /// 立即运行：现在就投递，不改下次时间与状态；暂停与结束的任务也可以。投递失败时报错、任务不变。
+    /// 立即运行：现在就投递，不改下次时间与状态；暂停与结束的任务也可以。会话模型不可用时直接拒绝（`model_unavailable`），
+    /// 投递失败时报错、任务不变。
     pub async fn trigger(&self, session_id: &str, id: &str) -> Outcome<ScheduleTriggerResult> {
         let _queued = self.serialize().await?;
         let Some(current) = self.owned(session_id, id)? else {
@@ -562,6 +637,13 @@ impl Schedule {
                 ScheduleMissCode::ScheduleNotFound,
             )));
         };
+        self.sessions.resolve(&current.session_id)?;
+        if !self.sessions.model_available(&current.session_id).await? {
+            return Ok(ScheduleTriggerResult::Miss(Schedule::miss(
+                id,
+                ScheduleMissCode::ModelUnavailable,
+            )));
+        }
         self.deliver_now(current).await?;
         Ok(ScheduleTriggerResult::Delivered {
             id: id.to_owned(),
@@ -591,6 +673,11 @@ impl Schedule {
             })?;
         }
         if !owned.is_empty() {
+            let mut followers = self.title_followers.lock().unwrap();
+            if let Some(entry) = followers.remove(from) {
+                followers.insert(to.to_owned(), entry);
+            }
+            drop(followers);
             self.changed();
         }
         Ok(ScheduleTransferResult::Moved { moved: owned.len() })
@@ -616,6 +703,7 @@ impl Schedule {
                 }
             }
         }
+        self.title_followers.lock().unwrap().remove(session_id);
         if removed {
             self.changed();
         }

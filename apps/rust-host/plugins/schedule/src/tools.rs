@@ -24,12 +24,13 @@ use crate::time::safe_integer;
 use crate::types::{ScheduleDeleteResult, ScheduleMissCode};
 use crate::update::{Content, UpdateOutcome};
 
-// 明确区分支久化未来提醒（schedule_*）与当前会话后台命令（job_list/job_output），将共用的时间/时区格式说明收敛到主描述中以减少重复 schema 占用
-const CREATE_DESCRIPTION: &str = "Create a persisted reminder in the current session delivering prompt as a future user turn when due (use job_list/job_output for active in-session commands). Pass exactly one timing field: after_seconds, at, every_seconds, daily, weekly, or cron. Local time uses HH:mm:ss[.fff] (1-3 fractional digits); time_zone requires UTC or IANA Area/Location (e.g. Asia/Shanghai). Nonexistent local times skip; repeated times fire once at the earlier instant. After a host restart, a recurring rule delivers only its latest missed run; missed unattended runs skip on resume. Delivery can repeat after a crash.";
+// 明确区分持久化未来提醒（schedule_*）与当前会话后台命令（job_list/job_output），将共用的时间/时区格式说明收敛到主描述中以减少重复 schema 占用；
+// 末句要求对用户用日常说法讲时间，不出现 cron 表达式、工具名与参数名（用户反馈会话里暴露了代码层面的说法）。
+const CREATE_DESCRIPTION: &str = "Create a persisted reminder in the current session delivering prompt as a future user turn when due (use job_list/job_output for active in-session commands). Pass exactly one timing field: after_seconds, at, every_seconds, daily, weekly, or cron. Local time uses HH:mm:ss[.fff] (1-3 fractional digits); time_zone requires UTC or IANA Area/Location (e.g. Asia/Shanghai). Nonexistent local times skip; repeated times fire once at the earlier instant. After a host restart, a recurring rule delivers only its latest missed run; missed unattended runs skip on resume. Delivery can repeat after a crash. When talking to the user, describe timing in plain words (e.g. \"every weekday at 09:00\"); do not show cron expressions, tool names, or parameter names.";
 const LIST_DESCRIPTION: &str = "List active reminders in this session (paused and ended omitted).";
 const DELETE_DESCRIPTION: &str =
     "Delete any reminder in this session; already-queued messages are not retracted.";
-const UPDATE_DESCRIPTION: &str = "Update an active or paused reminder in place by id (new title, prompt, or at most one timing field; omitted fields stay unchanged). To change a relative delay, create a new reminder and call schedule_delete on the old one (or update it to at).";
+const UPDATE_DESCRIPTION: &str = "Update an active or paused reminder in place by id (new title, prompt, or at most one timing field; omitted fields stay unchanged). To change a relative delay, create a new reminder and call schedule_delete on the old one (or update it to at). Describe timing to the user as schedule_create says.";
 const TIME_DESCRIPTION: &str = "HH:mm:ss[.fff].";
 const ZONE_DESCRIPTION: &str = "UTC or IANA Area/Location.";
 
@@ -529,6 +530,9 @@ fn miss_message(code: ScheduleMissCode) -> &'static str {
             "This reminder changed before the update could be saved; list or inspect the latest state and retry."
         }
         ScheduleMissCode::DeliveryCursorNotFound => "The delivery history cursor was not found.",
+        ScheduleMissCode::ModelUnavailable => {
+            "The session's original model is currently unavailable."
+        }
     }
 }
 
