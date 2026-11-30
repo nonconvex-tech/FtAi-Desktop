@@ -406,3 +406,22 @@ describe("openDownload：固定用 Chrome 打开配套版本的 zip", () => {
     expect(mocks.handlers.has(browserExternalIpc.openDownload.channel)).toBe(false);
   });
 });
+
+describe("openWebStore：固定用 Chrome 打开正式档商店详情页", () => {
+  it("忽略渲染进程传入的任何参数，固定打开 channels.json 正式档商店页", async () => {
+    await feature({ downloadUrl: "" }).setEnabled(true);
+    expect(await invokeHandler(mocks.handlers, browserExternalIpc.openWebStore, { url: "https://evil.example/" } as never)).toEqual({ ok: true, data: { ok: true } });
+    expect(mocks.exec.mock.calls.map((call) => call.slice(0, 2))).toEqual([
+      ["/usr/bin/open", ["-a", CHROME, "https://chromewebstore.google.com/detail/cdppicojcgejabligdihhmadlglgmnil"]],
+    ]);
+  });
+
+  it("关着时没有这条通道（全停）：建好时没有，开着时有，关掉之后又没有", async () => {
+    const value = feature();
+    expect(mocks.handlers.has(browserExternalIpc.openWebStore.channel)).toBe(false);
+    await value.setEnabled(true);
+    expect(mocks.handlers.has(browserExternalIpc.openWebStore.channel)).toBe(true);
+    await value.setEnabled(false);
+    expect(mocks.handlers.has(browserExternalIpc.openWebStore.channel)).toBe(false);
+  });
+});

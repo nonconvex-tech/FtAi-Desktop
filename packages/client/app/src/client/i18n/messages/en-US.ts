@@ -1594,14 +1594,20 @@ const enUS = {
       extensionMissing: "Extension not installed",
       removeExtension: "Remove extension",
       openExtensions: "Open Chrome extensions",
+      openWebStore: "Open Web Store",
+      openWebStoreUpdate: "Update from Web Store",
       downloadExtension: "Download extension",
       downloadUpdate: "Download new version",
+      offlineInstall: "Offline installation",
+      offlineUpdate: "Offline update",
+      offlineUpdateHint: "If you can't reach the Chrome Web Store, download the new package and drag it onto Chrome's extensions page.",
       enableHint: "Make sure the extension is enabled in Chrome. If you turned off developer mode, the extension comes back once you turn it on again.",
       developerInstallHint: "In Chrome extensions, turn on Developer mode, click “Load unpacked”, and select {directory}.",
-      downloadInstallHint: "Download the extension package, turn on Developer mode on Chrome's extensions page, and drag the package onto it.",
+      storeInstallHint: "Add the extension from the Chrome Web Store. It connects automatically once installed.",
+      downloadInstallHint: "If you can't reach the Chrome Web Store, download the offline package, turn on Developer mode on Chrome's extensions page, and drag the package onto it.",
       guide: {
         title: "Installation steps",
-        // 开发档专用说明：正式档的扩展从下载站下载安装包，没有从源码构建这一步。
+        // 开发档专用说明：正式档的扩展优先从 Chrome 应用商店安装，没有从源码构建这一步。
         description: "The development build uses the development extension. Build it from source, then load it in Chrome manually.",
         build: "1. Build the extension",
         buildHint: "In the repository root, run {command}",
@@ -1611,8 +1617,15 @@ const enUS = {
         loadUnpackedHint: "Click “Load unpacked” and select {directory}. In the file picker, press ⌘⇧G to paste the path.",
         verify: "4. Check the connection",
         verifyHint: "Once the extension is installed, “Extension installed” appears above and these steps hide.",
-        // 正式档四行引导：扩展不上架，用 Chrome 下载安装包，在开发者模式下拖进扩展管理页。
-        downloadDescription: "The extension isn't on the Chrome Web Store. Install it in Chrome's developer mode. If the developer mode switch is greyed out (managed by your administrator), it can't be installed; contact your administrator.",
+        // 正式档主路径：从 Chrome 应用商店安装；无法访问商店时可展开下方离线直装兜底。
+        storeDescription: "Recommended: install directly from the Chrome Web Store with automatic updates and no developer mode required.",
+        storeOpen: "1. Install from the Chrome Web Store",
+        storeOpenHint: "Click the button to open the extension page in Chrome, then click “Add to Chrome”.",
+        storeConfirm: "2. Check the connection",
+        storeConfirmHint: "Once the extension is installed, “Extension installed” appears above and these steps hide.",
+        offlineToggle: "Can't reach the Chrome Web Store? Install manually with the offline package",
+        // 正式档离线兜底四行引导：用 Chrome 下载安装包，在开发者模式下拖进扩展管理页。
+        downloadDescription: "If you can't reach the Chrome Web Store, download the offline package and install it in Chrome's developer mode. If the developer mode switch is greyed out (managed by your administrator), it can't be installed; contact your administrator.",
         download: "1. Download the extension",
         downloadHint: "Click the button to download the extension package (a .zip file) with Chrome.",
         enableDeveloperMode: "2. Turn on developer mode",
@@ -1621,8 +1634,6 @@ const enUS = {
         dragInstallHint: "Drag the downloaded .zip file onto the extensions page. You can drag it straight from Chrome's download list. Do the same with a new version to update.",
         confirm: "4. Check the connection",
         confirmHint: "Once the extension is installed, “Extension installed” appears above and these steps hide.",
-        // 构建没有注入下载地址时，引导整组只有这一句
-        downloadUnavailable: "This version doesn't provide an extension download.",
       },
       connection: "Connection status",
       connected: "Connected",
@@ -1630,10 +1641,10 @@ const enUS = {
       mismatch: "Incompatible protocol versions",
       unsupported: "Currently available only for Google Chrome on macOS.",
       upgradeApp: "Update FtAi. The extension uses a newer protocol version than this app.",
-      // 扩展比应用旧时按档位给不同的升级办法：正式档下载新版拖进扩展管理页，开发档要自己重建并重新加载。
-      updateRequired: "The extension needs an update: download the new version and drag it onto Chrome's extensions page.",
+      // 扩展比应用旧时按档位给不同的升级办法：正式档优先去 Chrome 商店更新（并支持离线包兜底），开发档要自己重建并重新加载。
+      updateRequired: "The extension needs an update: update it from the Chrome Web Store, or install the offline package manually.",
       // 协议没变、只是扩展版本落后：只在详情页轻提示，模型照常可用
-      updateAvailable: "A new version of the extension is available. Download it and drag it onto Chrome's extensions page to update.",
+      updateAvailable: "A new version of the extension is available. Update it from the Chrome Web Store or install the offline package.",
       upgradeExtensionDev: "Rebuild the development extension and click “Reload” on the extensions page.",
       versions: "{browser} {browserVersion} · Extension {extensionVersion}",
       errors: {

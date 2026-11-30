@@ -60,7 +60,13 @@ export const browserExternalIpc = {
    */
   setEnabled: defineInvoke<{ enabled: boolean }, null>("browser_external_set_enabled"),
   /**
-   * 用 Chrome 打开配套版本的扩展 zip：地址由主进程用构建时注入的下载目录与配套版本拼出，渲染进程**不带任何参数**。
+   * 用 Chrome 打开正式档扩展的 Chrome 应用商店页：地址由主进程按 channels.json 的正式档 ID 拼出，
+   * 渲染进程**不带任何参数**（传不了网址），避免商店地址出现第二个来源。
+   */
+  openWebStore: defineInvoke<void, { ok: true }>("browser_external_open_web_store"),
+  /**
+   * 用 Chrome 打开配套版本的扩展 zip（无法访问 Chrome 应用商店时的离线直装兜底）：
+   * 地址由主进程用构建时注入的下载目录与配套版本拼出，渲染进程**不带任何参数**。
    * 构建没有下载地址时报 `download_unavailable`。
    */
   openDownload: defineInvoke<void, { ok: true }>("browser_external_open_download"),

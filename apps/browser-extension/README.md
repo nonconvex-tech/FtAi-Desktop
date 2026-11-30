@@ -2,7 +2,7 @@
 
 让模型操作 Chrome 里本对话自己的标签页。扩展经 Chrome 原生消息连到本机宿主 `ftai-browser-host`（`apps/browser-host`），宿主再连到 FtAi。目前只支持 macOS + Google Chrome。
 
-Chrome 扩展开不开放跟随管理端的远程开关（能力键 `@ftai/browser-extension`，见下文「开放开关」），开发版与正式版同一规则，运行中当场生效；关着时没有「设置 → 浏览器」里的 Chrome 分组、模型工具里没有 Chrome、主进程不建 socket 也不装本机组件。扩展**不上架** Chrome 应用商店：正式档出成带公钥的 zip，设置页引导用户用 Chrome 下载后在开发者模式下拖进 `chrome://extensions`（见「直装与发布」）；开发档仍是从源码构建后用「加载已解压的扩展程序」安装。上架暂停，材料与出包脚本保留，见「上架（暂停）」。
+Chrome 扩展开不开放跟随管理端的远程开关（能力键 `@ftai/browser-extension`，见下文「开放开关」），开发版与正式版同一规则，运行中当场生效；关着时没有「设置 → 浏览器」里的 Chrome 分组、模型工具里没有 Chrome、主进程不建 socket 也不装本机组件。正式档以 **Chrome 应用商店上架**为主路径，同时保留**离线直装包**作为兜底（覆盖无法访问应用商店的环境，见「上架与离线直装」）；两者共用商店分配的同一个扩展 ID 与公钥，无需维护双 ID；开发档仍是从源码构建后用「加载已解压的扩展程序」安装。
 
 Chrome 与内置浏览器共用一套工具：模型只看到 `ftai_browser` / `browser_*`。`browser_open` 带 `browser: "chrome"` 时在 Chrome 打开，其余工具按 `external:` 开头的标签页编号交给 Chrome。Chrome 一侧只操作本对话自己的标签页分组，不列出、不读取用户已有的标签页。
 
@@ -52,43 +52,41 @@ env -u NODE_OPTIONS FTAI_BROWSER_CHANNEL=production pnpm dev:electron
 | Chrome 中重新启用扩展 | 保留 | 启动并尝试连接 | App 运行时自动恢复；组件缺失时 FtAi 下次启动会补上 |
 | 关闭／重启 FtAi | 保留；下次启动确保就绪（缺了装、坏了修） | 启用时在离线期间重试 | App 回来后自动恢复，无须重新安装或切扩展开关 |
 
-## 直装与发布
+## 上架与离线直装
 
-**版本号**：扩展单独管理版本号（`apps/browser-extension/package.json` 的 `version`），从 `1.0.0` 起，**只有改了扩展才升**，不跟着 FtAi 的版本走。FtAi 构建时把这个版本作为配套版本带上（主进程常量 `__FTAI_BROWSER_EXTENSION_VERSION__`），设置页只引导下载这一版；已连接的扩展比它旧、协议没变时，详情页提示「有新版扩展」（模型照常可用）。版本比较逐段按数字比，缺的段按 0，最多 4 段，读不懂的版本号不提示。
+正式档支持两条安装渠道，共用 Chrome 应用商店分配的**同一个扩展 ID 与公钥**（写在 `channels.json` 的 `production` 档）：
 
-**出包**（在仓库根目录）：
+- **主路径（Chrome 应用商店）**：设置页直接引导用 Chrome 打开 `https://chromewebstore.google.com/detail/<正式档 ID>` 安装，无需开启开发者模式并支持商店自动更新；
+- **兜底路径（离线直装包）**：覆盖无法访问 Chrome 应用商店的环境。构建注入了 `FTAI_BROWSER_EXTENSION_DOWNLOAD_URL` 时，设置页在商店引导下方折叠提供离线安装包下载，引导用户用 Chrome 下载带商店公钥的 zip，在开发者模式下拖进 `chrome://extensions`（与商店版同 ID，可直接复用同一本机组件清单与宿主身份核对）。没设下载地址的构建（开源构建、本地构建）只显示商店入口。
+
+**版本号**：扩展单独管理版本号（`apps/browser-extension/package.json` 的 `version`），从 `1.0.0` 起，**只有改了扩展才升**，不跟着 FtAi 的版本走。FtAi 构建时把这个版本作为配套版本带上（主进程常量 `__FTAI_BROWSER_EXTENSION_VERSION__`）；已连接的扩展比它旧、协议没变时，详情页提示「有新版扩展」（模型照常可用）。版本比较逐段按数字比，缺的段按 0，最多 4 段，读不懂的版本号不提示。
+
+**两种出包**（在仓库根目录）：
 
 ```bash
-pnpm package:browser-extension --keep-key
+pnpm package:browser-extension            # Chrome 应用商店上架包（不带 manifest.key）
+pnpm package:browser-extension --keep-key # 离线直装包（写入 channels.json 正式档公钥，派生出与商店相同的扩展 ID）
 ```
 
-产物是 `apps/browser-extension/dist/store/ftai-browser-extension-<版本>.zip`，按**正式档**构建，`--keep-key` 把 `channels.json` 正式档的公钥写进 `manifest.key`：拖进 Chrome 后 ID 由公钥决定（与解压到哪里无关），和本机组件清单的 `allowed_origins` 对得上。ZIP 里只有构建产物：`manifest.json`、`background.js`、四档图标（16/32/48/128）与两份 `_locales`；出包脚本按白名单逐条点名收文件，私钥（`apps/browser-extension/keys.local/*.pem`）、源码与 `node_modules` 都进不去。
+产物均为 `apps/browser-extension/dist/store/ftai-browser-extension-<版本>.zip`。ZIP 里只有白名单构建产物：`manifest.json`、`background.js`、四档图标（16/32/48/128）与两份 `_locales`；私钥（`apps/browser-extension/keys.local/*.pem`）、源码与 `node_modules` 都进不去。
 
-**下载地址**：安装包本身不带扩展，出好的 zip 放在一个 https 下载目录里。构建时经环境变量 `FTAI_BROWSER_EXTENSION_DOWNLOAD_URL` 把这个目录注入主进程（`__FTAI_BROWSER_EXTENSION_DOWNLOAD_URL__`，计算在 `scripts/lib/browser-extension-build.mjs`；不是 https 地址时构建失败），主进程拼成 `<下载目录>/ftai-browser-extension-<配套版本>.zip`，固定用 Chrome 打开；没设这个变量的构建设置页只说「这个版本没有提供扩展下载」。
+**离线下载地址**：安装包本身不带扩展，商业装配仓发版流水线用 `--keep-key` 打出直装 zip 传到下载站的 `browser-extension/` 目录（同名版本已在则跳过不覆盖），并在构建主进程时经环境变量 `FTAI_BROWSER_EXTENSION_DOWNLOAD_URL` 注入（`__FTAI_BROWSER_EXTENSION_DOWNLOAD_URL__`，计算在 `scripts/lib/browser-extension-build.mjs`；不是 https 地址时构建失败）。主进程拼成 `<下载目录>/ftai-browser-extension-<配套版本>.zip`，固定用 Chrome 打开。
 
-**用户怎么装**：设置 → 浏览器的 Chrome 分组给四行引导：①下载扩展（用 Chrome 下载 zip）；②打开开发者模式（要一直开着，关掉时已解压的扩展当场停用，重新打开后自动恢复）；③把 zip 拖进扩展管理页（可从 Chrome 的下载列表直接拖）；④确认连接。开发者模式开关是灰的（由管理员管理）时装不了，引导里请用户联系管理员。Chrome 把拖入的 zip 解压到自己的配置目录，之后删掉下载的 zip 不影响扩展；升级时把新版 zip 再拖一次，同 ID 原地升级。
+**用户怎么装（离线兜底）**：在商店引导下方展开「无法访问 Chrome 应用商店？使用离线安装包手动安装」：①用 Chrome 下载 zip；②打开开发者模式（要一直开着，关掉时扩展停用，重新打开后自动恢复）；③把 zip 拖进扩展管理页（可从 Chrome 的下载列表直接拖）；④确认连接。开发者模式开关是灰的（由管理员管理）时装不了，引导里请用户联系管理员。Chrome 把拖入的 zip 解压到自己的配置目录，之后删掉下载的 zip 不影响扩展；升级时把新版 zip 再拖一次，同 ID 原地升级。
 
-**改协议时的约定**：协议版本变了（`packages/shared/browser/external/protocol.ts`）就**先升扩展版本**，让同一次发版带上新版 zip。用户升级 FtAi 后旧扩展连上时看到「扩展需要更新」，详情页给「下载新版扩展」；协议没变时两边各发各的，互不影响。
-
-## 上架（暂停）
-
-上架 Chrome 应用商店暂停，下面的材料保留，恢复时照做：
-
-- 上架包**不写** `key`（不带 `--keep-key`）：商店自己分配 ID，带着本机公钥上传会报「密钥与已有条目冲突」。上架包不入库，由开发者本机出包后手动上传；
-- 上传与提交：商店后台建条目上传 zip 作为草稿 → 以「不公开」提交审核 → 从商店安装验收（FtAi 自动装好本机组件、设置页显示「已连接」）→ 改成「公开」；
-- **扩展 ID**：直装沿用 `channels.json` 的正式档 ID。以后上架时，商店分配的 ID 若与它不同，本机组件清单的 `allowed_origins` 与宿主的身份核对要**同时认两个 ID**（直装的老用户与商店的新用户并存），不能直接把 `channels.json` 换成商店的 ID；
-- 上架后改协议时，要先上架新版扩展、审核通过后再发 FtAi，否则用户会先看到「扩展需要更新」而商店里还没有新版。
-
-宿主的身份核对把 `apps/browser-extension/channels.json` 编译时嵌进了 `ftai-browser-host`：**替换 `channels.json` 里的 ID 之后必须重新编译并分发宿主**（`pnpm build:browser-host`）。
+**发版与改协议时的约定**：
+- 扩展更新（尤其改了协议版本 `packages/shared/browser/external/protocol.ts`）时，**必须先升扩展版本、打无 `key` 上架包提交 Chrome 应用商店审核通过并发布**，再发带新版直装包与新协议的 FtAi，避免商店用户先看到「扩展需要更新」而商店里拉不到新版；
+- 协议没变时两边可独立迭代，详情页轻提示有新版，模型照常可用。
+- 宿主的身份核对把 `apps/browser-extension/channels.json` 编译时嵌进了 `ftai-browser-host`：**改动 `channels.json` 里的 ID 之后必须重新编译并分发宿主**（`pnpm build:browser-host`）。
 
 ## 身份、协议与进程
 
 | 档位 | 固定扩展 ID | 宿主名称 |
 |---|---|---|
 | dev | `ikbhbhihckknlaklbahdfbcbhgabgmaf` | `tech.ft.ftai.browser.dev` |
-| production | `apenpgnochbbhlhnamihcmfiajajlmmk` | `tech.ft.ftai.browser` |
+| production | `cdppicojcgejabligdihhmadlglgmnil` | `tech.ft.ftai.browser` |
 
-公钥和 ID 在 `channels.json`，本地构建与直装包都把公钥写入 `manifest.key`（上架包不写，见「上架（暂停）」），主进程安装模块从同一份数据生成 `allowed_origins`。私钥不入库（仓库的 `*.local` 规则忽略 `keys.local/`），构建和加载已解压扩展都不需要私钥，也不会重新生成身份。
+公钥和 ID 在 `channels.json`（`production` 使用 Chrome 应用商店分配的 ID 与公钥），本地构建与离线直装包把公钥写入 `manifest.key`（商店上架包不写），主进程安装模块从同一份数据生成 `allowed_origins`。私钥不入库（仓库的 `*.local` 规则忽略 `keys.local/`），构建和加载已解压扩展都不需要私钥，也不会重新生成身份。
 
 两端共用 `packages/shared/browser/external/protocol.ts`。扩展发起请求使用 `ext-<n>`，App 使用 `app-<n>`。协议版本为 **8**，方法清单见下文「协议」；通知不带 id，不产生响应，未知通知直接忽略。握手必带 `extensionId`，业务错误的语义在 `error.data.code`，渲染进程按稳定码翻译。
 

@@ -12,16 +12,15 @@ import { renderFixture } from './helpers/react-render'
 
 /**
  * 设置 → 浏览器 的 Chrome 部分（真实 DOM）：
- * - 正式档没装扩展、有下载地址：四行引导——①下载扩展（按钮调 openDownload）②打开开发者模式（按钮打开扩展页）③拖入安装包
- *   ④确认连接；分组说明写明不在商店、要开发者模式、开关是灰的时联系管理员；
- * - 没有下载地址：引导分组只有一句「这个版本没有提供扩展下载」，没有按钮；
- * - 协议不符：Chrome 行与详情页提示「需要更新」，下载按钮只在详情页；版本落后：只在详情页提示「有新版扩展」；
- * - 详情页「Chrome 扩展」行在扩展没装时：正式档给「下载扩展」或「这个版本没有提供扩展下载」，开发档照旧说明加载 dist/dev；
+ * - 正式档没装扩展：主路径为 Chrome 应用商店两步引导（①前往应用商店调 openWebStore、②确认连接）；
+ * - 构建有离线下载地址：商店引导下方提供默认折叠的「无法访问 Chrome 应用商店？使用离线安装包手动安装」，
+ *   展开后显示四行直装步骤（①下载扩展调 openDownload、②打开开发者模式调 openExtensionsPage、③拖入安装包、④确认连接）；
+ * - 没有离线下载地址：只显示商店主引导，不显示离线折叠入口；
+ * - 协议不符 / 版本落后：详情页主按钮调 openWebStore，有下载地址时同步提供离线更新行调 openDownload；
+ * - 详情页「Chrome 扩展」行没装时：正式档主操作调 openWebStore，有下载地址时附「离线安装」行调 openDownload；
  * - 受众为内部时 Chrome 行标题旁有「内部」标记（只给内部用户看）；
  * - 远程开关关着时整个 Chrome 分组不在，运行中打开 / 关掉当场出现 / 消失；
- * - 切换语言，引导文案当场换成另一种语言；商店入口已不存在。
- * 文案键：`settings.browserExtension.guide.{download,enableDeveloperMode,dragInstall,confirm,downloadDescription,downloadUnavailable}`、
- * `settings.browserExtension.{downloadExtension,downloadUpdate,updateRequired,updateAvailable}`。
+ * - 切换语言，主引导与离线折叠兜底文案当场换成另一种语言。
  */
 const KEY = '@ftai/browser-extension'
 type Availability = Record<string, { available: boolean; internalOnly: boolean }>
@@ -55,34 +54,47 @@ async function fixture(status: ExternalBrowserStatus, options: { availability?: 
   return { ...f, ports, t, rows, rowTitled, guide, chromeRow, chromeSection, buttonLabelled, click }
 }
 
-describe('正式档下载引导', () => {
-  it('四行引导：①下载扩展有按钮、调 openDownload 一次；②打开开发者模式有按钮、打开扩展页；③④没有按钮', async () => {
+describe('正式档商店主引导与离线折叠兜底', () => {
+  it('默认展示商店两步引导：①前往应用商店调 openWebStore；②确认连接无按钮；离线四步默认折叠', async () => {
     const f = await fixture(production())
+    expect(f.el.textContent).toContain(f.t('settings.browserExtension.guide.storeDescription'))
+    expect(f.guide('storeOpen')).toBeDefined()
+    expect(f.guide('storeConfirm')).toBeDefined()
+    expect(f.guide('storeConfirm')!.querySelector('button')).toBeNull()
+    // 离线四步默认收起，开发档步骤不出现
+    for (const key of ['download', 'enableDeveloperMode', 'dragInstall', 'confirm', 'build', 'loadUnpacked']) {
+      expect(f.guide(key), key).toBeUndefined()
+    }
+    const storeButton = f.guide('storeOpen')!.querySelector('button')!
+    await f.click(storeButton)
+    expect(f.ports.chrome.openWebStore).toHaveBeenCalledOnce()
+    expect(f.ports.chrome.openDownload).not.toHaveBeenCalled()
+  })
+
+  it('展开离线折叠区后，显示四行直装步骤：①下载扩展调 openDownload、②打开开发者模式调 openExtensionsPage、③④无按钮', async () => {
+    const f = await fixture(production())
+    const toggle = f.buttonLabelled(f.el, f.t('settings.browserExtension.guide.offlineToggle'))!
+    expect(toggle).toBeDefined()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    await f.click(toggle)
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(f.el.textContent).toContain(f.t('settings.browserExtension.guide.downloadDescription'))
     for (const key of ['download', 'enableDeveloperMode', 'dragInstall', 'confirm']) expect(f.guide(key), key).toBeDefined()
-    const download = f.guide('download')!.querySelector('button')!
-    await f.click(download)
+    await f.click(f.guide('download')!.querySelector('button')!)
     expect(f.ports.chrome.openDownload).toHaveBeenCalledOnce()
-    expect(f.ports.chrome.openExtensionsPage).not.toHaveBeenCalled()
     await f.click(f.guide('enableDeveloperMode')!.querySelector('button')!)
     expect(f.ports.chrome.openExtensionsPage).toHaveBeenCalledOnce()
     expect(f.guide('dragInstall')!.querySelector('button')).toBeNull()
     expect(f.guide('confirm')!.querySelector('button')).toBeNull()
-    // 开发档的构建与加载步骤不出现
-    for (const key of ['build', 'loadUnpacked']) expect(f.guide(key), key).toBeUndefined()
   })
 
-  it('分组说明：扩展不在 Chrome 应用商店、要在开发者模式下安装；开关是灰的时联系管理员', async () => {
-    const f = await fixture(production())
-    expect(f.el.textContent).toContain(f.t('settings.browserExtension.guide.downloadDescription'))
-  })
-
-  it('「下载扩展」打开期间禁用、只提交一次，结束后可以再点', async () => {
+  it('「前往应用商店」打开期间禁用、只提交一次，结束后可以再点', async () => {
     const f = await fixture(production())
     let finish!: (value: never) => void
-    f.ports.chrome.openDownload.mockImplementation(() => new Promise((resolve) => { finish = resolve }))
-    const button = f.guide('download')!.querySelector('button')!
+    f.ports.chrome.openWebStore.mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    const button = f.guide('storeOpen')!.querySelector('button')!
     await act(async () => { button.click(); button.click() })
-    expect(f.ports.chrome.openDownload).toHaveBeenCalledOnce()
+    expect(f.ports.chrome.openWebStore).toHaveBeenCalledOnce()
     expect(button.disabled).toBe(true)
     await act(async () => finish({ ok: true, data: { ok: true } } as never))
     expect(button.disabled).toBe(false)
@@ -90,38 +102,45 @@ describe('正式档下载引导', () => {
 
   it('打开失败（没装 Chrome）：显示「无法打开」的说明，可以重试', async () => {
     const f = await fixture(production())
-    f.ports.chrome.openDownload.mockResolvedValue({ ok: false, error: { code: 'chrome_open_failed', message: 'chrome_open_failed' } } as never)
-    await f.click(f.guide('download')!.querySelector('button')!)
+    f.ports.chrome.openWebStore.mockResolvedValue({ ok: false, error: { code: 'chrome_open_failed', message: 'chrome_open_failed' } } as never)
+    await f.click(f.guide('storeOpen')!.querySelector('button')!)
     expect(f.el.querySelector('[role="alert"]')?.textContent).toBe(f.t('settings.browserExtension.errors.chrome_open_failed'))
   })
 
-  it('点「下载扩展」经真实服务走已登记的 openDownload 通道，不带参数', async () => {
+  it('点「前往应用商店」与「下载扩展」分别经真实服务走已登记的 openWebStore / openDownload 通道，不带参数', async () => {
     const f = await fixture(production())
     const invoke = vi.fn(async () => ({ ok: true, data: { ok: true } }))
     Object.defineProperty(window, 'electronAPI', { configurable: true, value: { invoke } })
     cleanup.push(async () => { delete (window as unknown as Record<string, unknown>).electronAPI })
+    f.ports.chrome.openWebStore.mockImplementation(browserExternalService.openWebStore)
     f.ports.chrome.openDownload.mockImplementation(browserExternalService.openDownload)
+    await f.click(f.guide('storeOpen')!.querySelector('button')!)
+    await f.click(f.buttonLabelled(f.el, f.t('settings.browserExtension.guide.offlineToggle'))!)
     await f.click(f.guide('download')!.querySelector('button')!)
-    expect(invoke.mock.calls).toEqual([['browser_external_open_download', undefined]])
+    expect(invoke.mock.calls).toEqual([
+      ['browser_external_open_web_store', undefined],
+      ['browser_external_open_download', undefined],
+    ])
   })
 })
 
-describe('没有下载地址', () => {
-  it('引导分组只有一句「这个版本没有提供扩展下载」，没有四行，也没有下载按钮', async () => {
+describe('没有离线下载地址', () => {
+  it('照常显示商店两步引导，不显示离线折叠入口与下载按钮', async () => {
     const f = await fixture(production({ download: false }))
-    expect(f.el.textContent).toContain(f.t('settings.browserExtension.guide.downloadUnavailable'))
-    for (const key of ['download', 'enableDeveloperMode', 'dragInstall', 'confirm']) expect(f.guide(key), key).toBeUndefined()
+    expect(f.guide('storeOpen')).toBeDefined()
+    expect(f.guide('storeConfirm')).toBeDefined()
+    expect(f.buttonLabelled(f.el, f.t('settings.browserExtension.guide.offlineToggle'))).toBeUndefined()
     expect(f.buttonLabelled(f.el, f.t('settings.browserExtension.downloadExtension'))).toBeUndefined()
     expect(f.ports.chrome.openDownload).not.toHaveBeenCalled()
   })
 })
 
 describe('开发档', () => {
-  it('照旧构建 + 加载 dist/dev 四步，不显示下载', async () => {
+  it('照旧构建 + 加载 dist/dev 四步，不显示商店与离线引导', async () => {
     const f = await fixture(production({ channel: 'dev' }))
     for (const key of ['build', 'developerMode', 'loadUnpacked', 'verify']) expect(f.guide(key), key).toBeDefined()
-    expect(f.guide('download')).toBeUndefined()
-    expect(f.el.textContent).not.toContain(f.t('settings.browserExtension.guide.downloadUnavailable'))
+    expect(f.guide('storeOpen')).toBeUndefined()
+    expect(f.buttonLabelled(f.el, f.t('settings.browserExtension.guide.offlineToggle'))).toBeUndefined()
   })
 })
 
@@ -130,48 +149,53 @@ describe('需要更新与有新版', () => {
     state: 'version_mismatch', upgrade: 'extension', appProtocolVersion: 8, extensionProtocolVersion: 7, extensionInstalled: true,
   } as Partial<ExternalBrowserStatus>)
 
-  it('协议不符：Chrome 行提示「需要更新」；详情页同样提示，并给「下载新版扩展」，点了调 openDownload', async () => {
+  it('协议不符：Chrome 行提示「需要更新」；详情页主按钮调 openWebStore，有下载地址时同步给「下载新版扩展」调 openDownload', async () => {
     const f = await fixture(mismatch)
     expect(f.chromeRow()!.textContent).toContain(f.t('settings.browserExtension.updateRequired'))
     await act(async () => f.shell.setSettingsDetail('chrome'))
     expect(f.el.textContent).toContain(f.t('settings.browserExtension.updateRequired'))
-    const button = f.buttonLabelled(f.el, f.t('settings.browserExtension.downloadUpdate'))
-    expect(button).toBeDefined()
-    await f.click(button!)
+    const storeBtn = f.buttonLabelled(f.el, f.t('settings.browserExtension.openWebStoreUpdate'))
+    const downloadBtn = f.buttonLabelled(f.el, f.t('settings.browserExtension.downloadUpdate'))
+    expect(storeBtn).toBeDefined()
+    expect(downloadBtn).toBeDefined()
+    await f.click(storeBtn!)
+    expect(f.ports.chrome.openWebStore).toHaveBeenCalledOnce()
+    await f.click(downloadBtn!)
     expect(f.ports.chrome.openDownload).toHaveBeenCalledOnce()
   })
 
-  it('主列表 Chrome 行只有「需要更新」文字和「管理」按钮，没有下载按钮', async () => {
+  it('主列表 Chrome 行只有「需要更新」文字和「管理」按钮，没有更新按钮', async () => {
     const f = await fixture(mismatch)
     const row = f.chromeRow()!
     expect(row.textContent).toContain(f.t('settings.browserExtension.updateRequired'))
     expect(f.buttonLabelled(row, f.t('settings.browserExtension.manage'))).toBeDefined()
+    expect(f.buttonLabelled(row, f.t('settings.browserExtension.openWebStoreUpdate'))).toBeUndefined()
     expect(f.buttonLabelled(row, f.t('settings.browserExtension.downloadUpdate'))).toBeUndefined()
-    expect(f.buttonLabelled(row, f.t('settings.browserExtension.downloadExtension'))).toBeUndefined()
     expect(row.querySelectorAll('button')).toHaveLength(1)
   })
 
-  it('协议不符但构建没有下载地址：照常提示「需要更新」，详情页下载按钮的位置换成「这个版本没有提供扩展下载」', async () => {
+  it('协议不符但构建没有离线下载地址：详情页照常给「前往商店更新」，隐藏离线下载按钮', async () => {
     const f = await fixture({ ...mismatch, download: false } as ExternalBrowserStatus)
     expect(f.chromeRow()!.textContent).toContain(f.t('settings.browserExtension.updateRequired'))
     await act(async () => f.shell.setSettingsDetail('chrome'))
     expect(f.el.textContent).toContain(f.t('settings.browserExtension.updateRequired'))
-    expect(f.el.textContent).toContain(f.t('settings.browserExtension.guide.downloadUnavailable'))
+    expect(f.buttonLabelled(f.el, f.t('settings.browserExtension.openWebStoreUpdate'))).toBeDefined()
     expect(f.buttonLabelled(f.el, f.t('settings.browserExtension.downloadUpdate'))).toBeUndefined()
     expect(f.ports.chrome.openDownload).not.toHaveBeenCalled()
   })
 
-  it('构建没有下载地址时，版本落后也不提示「有新版扩展」，没有下载按钮', async () => {
+  it('构建没有离线下载地址时，版本落后仍提示「有新版扩展」并给商店更新按钮，不显示离线下载按钮', async () => {
     const f = await fixture(production({
       state: 'connected', extensionInstalled: true, download: false,
       browser: { name: 'Chrome', version: '159', extensionVersion: '1.2.2', instanceId: 'i' },
     } as Partial<ExternalBrowserStatus>))
     await act(async () => f.shell.setSettingsDetail('chrome'))
-    expect(f.el.textContent).not.toContain(f.t('settings.browserExtension.updateAvailable'))
+    expect(f.el.textContent).toContain(f.t('settings.browserExtension.updateAvailable'))
+    expect(f.buttonLabelled(f.el, f.t('settings.browserExtension.openWebStoreUpdate'))).toBeDefined()
     expect(f.buttonLabelled(f.el, f.t('settings.browserExtension.downloadUpdate'))).toBeUndefined()
   })
 
-  it('协议没变、扩展版本落后：只有详情页提示「有新版扩展」并给下载按钮，主列表不提示', async () => {
+  it('协议没变、扩展版本落后：只有详情页提示「有新版扩展」并给商店更新与离线下载按钮，主列表不提示', async () => {
     const f = await fixture(production({
       state: 'connected', extensionInstalled: true,
       browser: { name: 'Chrome', version: '159', extensionVersion: '1.2.2', instanceId: 'i' },
@@ -179,9 +203,9 @@ describe('需要更新与有新版', () => {
     expect(f.el.textContent).not.toContain(f.t('settings.browserExtension.updateAvailable'))
     await act(async () => f.shell.setSettingsDetail('chrome'))
     expect(f.el.textContent).toContain(f.t('settings.browserExtension.updateAvailable'))
-    const button = f.buttonLabelled(f.el, f.t('settings.browserExtension.downloadUpdate'))
-    expect(button).toBeDefined()
-    await f.click(button!)
+    await f.click(f.buttonLabelled(f.el, f.t('settings.browserExtension.openWebStoreUpdate'))!)
+    expect(f.ports.chrome.openWebStore).toHaveBeenCalledOnce()
+    await f.click(f.buttonLabelled(f.el, f.t('settings.browserExtension.downloadUpdate'))!)
     expect(f.ports.chrome.openDownload).toHaveBeenCalledOnce()
   })
 
@@ -192,36 +216,39 @@ describe('需要更新与有新版', () => {
     } as Partial<ExternalBrowserStatus>))
     await act(async () => f.shell.setSettingsDetail('chrome'))
     expect(f.el.textContent).not.toContain(f.t('settings.browserExtension.updateAvailable'))
+    expect(f.buttonLabelled(f.el, f.t('settings.browserExtension.openWebStoreUpdate'))).toBeUndefined()
     expect(f.buttonLabelled(f.el, f.t('settings.browserExtension.downloadUpdate'))).toBeUndefined()
   })
 })
 
 describe('详情页的「Chrome 扩展」行：扩展没装时怎么装', () => {
   const extensionRow = (f: Awaited<ReturnType<typeof fixture>>) => f.rowTitled(f.t('settings.browserExtension.extension'))
+  const offlineRow = (f: Awaited<ReturnType<typeof fixture>>) => f.rowTitled(f.t('settings.browserExtension.offlineInstall'))
 
-  it('正式档、有下载地址：这一行的按钮是「下载扩展」，点了调 openDownload；不再让人去加载 dist/production', async () => {
+  it('正式档、有下载地址：主行按钮是「前往应用商店」，下方附「离线安装」行按钮「下载扩展」', async () => {
     const f = await fixture(production())
     await act(async () => f.shell.setSettingsDetail('chrome'))
     const row = extensionRow(f)!
     expect(row).toBeDefined()
     expect(row.textContent).not.toContain('dist/production')
-    expect(row.textContent).not.toContain(f.t('settings.browserExtension.developerInstallHint', { directory: 'apps/browser-extension/dist/production' }))
-    const button = f.buttonLabelled(row, f.t('settings.browserExtension.downloadExtension'))
-    expect(button).toBeDefined()
-    await f.click(button!)
+    await f.click(f.buttonLabelled(row, f.t('settings.browserExtension.openWebStore'))!)
+    expect(f.ports.chrome.openWebStore).toHaveBeenCalledOnce()
+
+    const fallback = offlineRow(f)!
+    expect(fallback).toBeDefined()
+    await f.click(f.buttonLabelled(fallback, f.t('settings.browserExtension.downloadExtension'))!)
     expect(f.ports.chrome.openDownload).toHaveBeenCalledOnce()
     expect(f.ports.chrome.openExtensionsPage).not.toHaveBeenCalled()
   })
 
-  it('正式档、没有下载地址：这一行说明「这个版本没有提供扩展下载」，没有下载按钮', async () => {
+  it('正式档、没有下载地址：主行仍提供「前往应用商店」，不显示「离线安装」行', async () => {
     const f = await fixture(production({ download: false }))
     await act(async () => f.shell.setSettingsDetail('chrome'))
     const row = extensionRow(f)!
     expect(row).toBeDefined()
-    expect(row.textContent).toContain(f.t('settings.browserExtension.guide.downloadUnavailable'))
-    expect(row.textContent).not.toContain('dist/production')
-    expect(f.buttonLabelled(row, f.t('settings.browserExtension.downloadExtension'))).toBeUndefined()
-    expect(f.ports.chrome.openDownload).not.toHaveBeenCalled()
+    expect(f.buttonLabelled(row, f.t('settings.browserExtension.openWebStore'))).toBeDefined()
+    expect(offlineRow(f)).toBeUndefined()
+    expect(f.buttonLabelled(f.el, f.t('settings.browserExtension.downloadExtension'))).toBeUndefined()
   })
 
   it('开发档照旧：说明加载 dist/dev，按钮打开扩展管理页（现有行为）', async () => {
@@ -230,7 +257,8 @@ describe('详情页的「Chrome 扩展」行：扩展没装时怎么装', () => 
     const row = extensionRow(f)!
     expect(row).toBeDefined()
     expect(row.textContent).toContain(f.t('settings.browserExtension.developerInstallHint', { directory: 'apps/browser-extension/dist/dev' }))
-    expect(f.buttonLabelled(row, f.t('settings.browserExtension.downloadExtension'))).toBeUndefined()
+    expect(f.buttonLabelled(row, f.t('settings.browserExtension.openWebStore'))).toBeUndefined()
+    expect(offlineRow(f)).toBeUndefined()
     await f.click(f.buttonLabelled(row, f.t('settings.browserExtension.openExtensions'))!)
     expect(f.ports.chrome.openExtensionsPage).toHaveBeenCalledOnce()
     expect(f.ports.chrome.openDownload).not.toHaveBeenCalled()
@@ -277,23 +305,17 @@ describe('远程开关决定 Chrome 分组在不在', () => {
   })
 })
 
-describe('切换语言与商店入口', () => {
-  it('切到英文，引导与说明当场换成英文文案', async () => {
+describe('切换语言', () => {
+  it('切到英文，商店主引导与离线兜底文案当场换成英文', async () => {
     const f = await fixture(production())
     const en = createMessages('en-US').scope({ 'zh-CN': zhCN, 'en-US': enUS })
-    const zh = f.t('settings.browserExtension.guide.download')
+    const zh = f.t('settings.browserExtension.guide.storeOpen')
     await act(async () => f.app.foundation.preferences.setLocale('en-US'))
-    const english = en.t('settings.browserExtension.guide.download')
+    const english = en.t('settings.browserExtension.guide.storeOpen')
     expect(english).not.toBe(zh)
-    expect(f.guide('download')?.querySelector('.font-medium')?.textContent).toBe(english)
-    expect(f.el.textContent).toContain(en.t('settings.browserExtension.guide.downloadDescription'))
-  })
-
-  it('商店入口不存在：服务上没有 openWebStore，页面上没有商店两步', async () => {
-    expect(browserExternalService).not.toHaveProperty('openWebStore')
-    const f = await fixture(production())
-    expect(f.el.textContent).not.toContain('chromewebstore')
-    expect(f.ports.chrome.openWebStore).not.toHaveBeenCalled()
-    for (const key of ['storeOpen', 'storeInstall']) expect(f.guide(key), key).toBeUndefined()
+    expect(f.guide('storeOpen')?.querySelector('.font-medium')?.textContent).toBe(english)
+    expect(f.el.textContent).toContain(en.t('settings.browserExtension.guide.storeDescription'))
+    await f.click(f.buttonLabelled(f.el, en.t('settings.browserExtension.guide.offlineToggle'))!)
+    expect(f.guide('download')?.querySelector('.font-medium')?.textContent).toBe(en.t('settings.browserExtension.guide.download'))
   })
 })

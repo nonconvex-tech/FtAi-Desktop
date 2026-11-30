@@ -24,7 +24,9 @@ export interface BrowserExternalService {
   setEnabled(params: { enabled: boolean }): Response<typeof browserExternalIpc.setEnabled>;
   /** 最后一次经 setEnabled 告诉主进程的值；没告诉过时为 false。 */
   enabled(): boolean;
-  /** 用 Chrome 下载配套版本的扩展 zip（地址由主进程拼出，不带参数）。 */
+  /** 用 Chrome 打开正式档扩展的 Chrome 应用商店页（地址由主进程拼出，不带参数）。 */
+  openWebStore(): Response<typeof browserExternalIpc.openWebStore>;
+  /** 用 Chrome 下载配套版本的扩展 zip（离线直装兜底，地址由主进程拼出，不带参数）。 */
   openDownload(): Response<typeof browserExternalIpc.openDownload>;
   subscribe(listener: (status: ExternalBrowserStatus) => void): Promise<() => void>;
   // 以对话分组为边界的方法；没有列出用户全部标签页、切换标签页
@@ -65,6 +67,7 @@ export const browserExternalService: BrowserExternalService = {
     return callResult(browserExternalIpc.setEnabled, { enabled: params.enabled });
   },
   enabled: () => lastEnabled,
+  openWebStore: () => callResult(browserExternalIpc.openWebStore),
   openDownload: () => callResult(browserExternalIpc.openDownload),
   subscribe: async (listener) => subscribe(browserExternalIpc.statusChanged, listener),
   // 事件来自主进程，同样按不可信数据处理：没有对话 ID 或不是字符串的丢弃，不记任何对话

@@ -9,7 +9,7 @@ import type { InvokeContract } from "@shared/ipc/contract";
 import { ChromeAgentController } from "../browser/external/chrome-agent-controller";
 import type { NativeHostManager } from "../browser/external/host-install";
 import { detectChromeExtension } from "../browser/external/extension-status";
-import { openChromeExtensionsPage, openExtensionDownload } from "../browser/external/chrome-pages";
+import { openChromeExtensionsPage, openChromeWebStore, openExtensionDownload } from "../browser/external/chrome-pages";
 import { emit, handle as handleOnce, unhandle } from "./handle";
 
 /**
@@ -75,6 +75,8 @@ export function registerBrowserExternalIpc(
     openChromeExtensionsPage(server.getStatus().channel ?? "dev", false)));
   handle(browserExternalIpc.openExtensionSettings, () => expected(() =>
     openChromeExtensionsPage(server.getStatus().channel ?? "dev", true)));
+  // 商店地址只从 channels.json 正式档 ID 拼出：handler 不接收参数，避免渲染进程注入外部 URL。
+  handle(browserExternalIpc.openWebStore, () => expected(() => openChromeWebStore()));
   // 下载地址只由构建时的下载目录与配套版本拼出：handler 有意不接收参数，渲染进程传什么都不参与构造地址。
   // 构建没有下载地址时界面本来不显示下载按钮，这里只是兜底：错误码是 openDownload 自己的，不是 Chrome 协议的错误码
   handle(browserExternalIpc.openDownload, () => {
