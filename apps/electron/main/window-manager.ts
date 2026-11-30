@@ -23,6 +23,8 @@ export class WindowManager {
   private mainWindow: BrowserWindow | null = null;
   private options: WindowManagerOptions;
   private isQuitting = false;
+  /** macOS 原生全屏下触发关窗拦截后，等待退出全屏再隐藏的状态标志（防止直接 hide 遗留黑屏 Space）。 */
+  private pendingHideAfterFullScreen = false;
   /** 窗口当前的页面：网页应用或故障页。重建窗口时据此加载。 */
   private pageUrl = APP_URL;
 
@@ -36,6 +38,7 @@ export class WindowManager {
    */
   setQuitting(quitting: boolean): void {
     this.isQuitting = quitting;
+    if (quitting) this.pendingHideAfterFullScreen = false;
   }
 
   /**
@@ -44,6 +47,7 @@ export class WindowManager {
    */
   createMainWindow(): BrowserWindow {
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      this.pendingHideAfterFullScreen = false;
       if (this.mainWindow.isMinimized()) this.mainWindow.restore();
       this.mainWindow.focus();
       return this.mainWindow;
@@ -153,15 +157,34 @@ export class WindowManager {
       });
     }
 
+    // macOS 全屏关窗收尾：等系统退出独立全屏 Space 回到桌面后再隐藏，避免遗留黑屏空间
+    win.on("leave-full-screen", () => {
+      if (!this.pendingHideAfterFullScreen) return;
+      this.pendingHideAfterFullScreen = false;
+      if (!this.isQuitting && !win.isDestroyed()) {
+        win.hide();
+      }
+    });
+
     // 拦截关窗事件：默认收起隐藏至托盘，仅显式退出时允许真正销毁窗口
     win.on("close", (event) => {
       if (!this.isQuitting) {
         event.preventDefault();
+        // macOS 原生全屏位于独立 Space，直接 win.hide() 会把用户留在空黑屏空间；
+        // 先退出全屏，待 leave-full-screen 触发后再隐藏（退出动画期间忽略重复触发）。
+        if (isMac && win.isFullScreen()) {
+          if (!this.pendingHideAfterFullScreen) {
+            this.pendingHideAfterFullScreen = true;
+            win.setFullScreen(false);
+          }
+          return;
+        }
         win.hide();
       }
     });
 
     win.on("closed", () => {
+      this.pendingHideAfterFullScreen = false;
       this.mainWindow = null;
     });
 
@@ -194,6 +217,7 @@ export class WindowManager {
    * 唤起并置顶主窗口（支持从隐藏/最小化状态中恢复）。
    */
   showMainWindow(): BrowserWindow {
+    this.pendingHideAfterFullScreen = false;
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       if (this.mainWindow.isMinimized()) this.mainWindow.restore();
       if (!this.mainWindow.isVisible()) this.mainWindow.show();

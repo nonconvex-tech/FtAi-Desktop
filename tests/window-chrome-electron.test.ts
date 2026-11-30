@@ -25,9 +25,13 @@ vi.mock("electron", () => {
       mockBrowserWindowCalls.push(options);
       this.isDestroyed = vi.fn(() => false);
       this.isMinimized = vi.fn(() => false);
+      this.isVisible = vi.fn(() => true);
+      this.isFullScreen = vi.fn(() => false);
+      this.setFullScreen = vi.fn();
       this.restore = vi.fn();
       this.focus = vi.fn();
       this.show = vi.fn();
+      this.hide = vi.fn();
       this.loadFile = vi.fn().mockResolvedValue(undefined);
       this.loadURL = vi.fn().mockResolvedValue(undefined);
       this.webContents = {
@@ -245,6 +249,101 @@ describe("Window Chrome & 原生窗口能力测试", () => {
 
       expect(options.frame).toBe(false);
       expect(options.backgroundColor).toBe("#18181b");
+    });
+  });
+
+  describe("WindowManager 关窗隐藏与 macOS 全屏退出处理", () => {
+    const originalPlatform = process.platform;
+
+    afterEach(() => {
+      Object.defineProperty(process, "platform", { value: originalPlatform });
+    });
+
+    const getListener = (win: any, event: string) =>
+      win.on.mock.calls.find(([name]: [string]) => name === event)?.[1];
+
+    it("macOS 原生全屏下触发 close 时应先退出全屏，待 leave-full-screen 后再隐藏", () => {
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      const wm = new WindowManager({ preloadPath: "/path/to/preload.js" });
+      const win = wm.createMainWindow() as any;
+      win.isFullScreen.mockReturnValue(true);
+
+      const closeListener = getListener(win, "close");
+      const leaveFullScreenListener = getListener(win, "leave-full-screen");
+      const event = { preventDefault: vi.fn() };
+
+      closeListener(event);
+      expect(event.preventDefault).toHaveBeenCalledTimes(1);
+      expect(win.setFullScreen).toHaveBeenCalledWith(false);
+      expect(win.hide).not.toHaveBeenCalled();
+
+      // 退出全屏动画期间再次触发 close（如连按 Cmd+W）不重复调用 setFullScreen
+      const secondEvent = { preventDefault: vi.fn() };
+      closeListener(secondEvent);
+      expect(secondEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(win.setFullScreen).toHaveBeenCalledTimes(1);
+      expect(win.hide).not.toHaveBeenCalled();
+
+      // 系统退出全屏 Space 回到桌面后才执行隐藏
+      leaveFullScreenListener();
+      expect(win.hide).toHaveBeenCalledTimes(1);
+
+      // 后续用户手动退出全屏不再误触发隐藏
+      leaveFullScreenListener();
+      expect(win.hide).toHaveBeenCalledTimes(1);
+    });
+
+    it("macOS 退出全屏期间重新唤起窗口或进入退出流程时，leave-full-screen 不应误隐藏", () => {
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      const wm = new WindowManager({ preloadPath: "/path/to/preload.js" });
+      const win = wm.createMainWindow() as any;
+      win.isFullScreen.mockReturnValue(true);
+
+      const closeListener = getListener(win, "close");
+      const leaveFullScreenListener = getListener(win, "leave-full-screen");
+
+      // 场景 1：退出全屏动画期间用户点 Dock 唤起窗口
+      closeListener({ preventDefault: vi.fn() });
+      expect(win.setFullScreen).toHaveBeenCalledTimes(1);
+      wm.showMainWindow();
+      leaveFullScreenListener();
+      expect(win.hide).not.toHaveBeenCalled();
+
+      // 场景 2：退出全屏动画期间进入退出应用流程（如 Cmd+Q）
+      closeListener({ preventDefault: vi.fn() });
+      expect(win.setFullScreen).toHaveBeenCalledTimes(2);
+      wm.setQuitting(true);
+      leaveFullScreenListener();
+      expect(win.hide).not.toHaveBeenCalled();
+
+      // 已进入退出流程后 close 直接放行，不再拦截
+      const quitEvent = { preventDefault: vi.fn() };
+      closeListener(quitEvent);
+      expect(quitEvent.preventDefault).not.toHaveBeenCalled();
+    });
+
+    it("macOS 非全屏及 Windows/Linux 平台触发 close 时直接隐藏窗口", () => {
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      const macWm = new WindowManager({ preloadPath: "/path/to/preload.js" });
+      const macWin = macWm.createMainWindow() as any;
+      macWin.isFullScreen.mockReturnValue(false);
+
+      const macEvent = { preventDefault: vi.fn() };
+      getListener(macWin, "close")(macEvent);
+      expect(macEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(macWin.setFullScreen).not.toHaveBeenCalled();
+      expect(macWin.hide).toHaveBeenCalledTimes(1);
+
+      Object.defineProperty(process, "platform", { value: "win32" });
+      const winWm = new WindowManager({ preloadPath: "/path/to/preload.js" });
+      const winWin = winWm.createMainWindow() as any;
+      winWin.isFullScreen.mockReturnValue(true);
+
+      const winEvent = { preventDefault: vi.fn() };
+      getListener(winWin, "close")(winEvent);
+      expect(winEvent.preventDefault).toHaveBeenCalledTimes(1);
+      expect(winWin.setFullScreen).not.toHaveBeenCalled();
+      expect(winWin.hide).toHaveBeenCalledTimes(1);
     });
   });
 });
