@@ -19,6 +19,7 @@ import { featureKey } from '@/lib/feature-ids'
 import type { ReactApplication } from '@/stores/react/application'
 import type { FeatureHost } from '@/stores/react/feature-host'
 import { coreSettingsAvailable, computerUseListed } from '@/stores/react/settings-pages'
+import { hasUnavailableActiveTask } from '@/stores/react/automations'
 import type { ReactShell } from '@/stores/react/shell'
 import { FeatureSlot } from './FeatureSlot'
 import { NoticeToast } from './NoticeToast'
@@ -51,11 +52,12 @@ const IconHomeDoorFilled = createReactComponent('filled', 'home-door-filled', 'H
  * 图标栏的一个入口。给了 `onUnpin` 的是用户从「更多」固定过来的功能页：右键给「从侧边栏移除」，
  * 左键仍是普通打开，悬停提示照常。ContextMenu 的触发器与 Tooltip 的触发器叠在同一个按钮上。
  */
-function RailButton({ label, active, internal, tipAnchor, onClick, onUnpin, children }: { label: string; active: boolean; internal?: boolean; tipAnchor?: string; onClick(): void; onUnpin?(): void; children: ReactNode }) {
+function RailButton({ label, active, internal, badge, tipAnchor, onClick, onUnpin, children }: { label: string; active: boolean; internal?: boolean; badge?: string; tipAnchor?: string; onClick(): void; onUnpin?(): void; children: ReactNode }) {
   const { t } = useCoreMessages()
-  const button = <Button variant="ghost" size="icon-sm" className="app-shell-rail-button icon-button-tertiary" aria-label={label} aria-current={active ? 'page' : undefined} data-feature-tip={tipAnchor} onClick={onClick}>{children}</Button>
+  const ariaLabel = badge ? `${label} (${badge})` : label
+  const button = <Button variant="ghost" size="icon-sm" className="app-shell-rail-button icon-button-tertiary relative" aria-label={ariaLabel} aria-current={active ? 'page' : undefined} data-feature-tip={tipAnchor} onClick={onClick}>{children}{badge && <span data-rail-badge="attention" aria-hidden="true" className="pointer-events-none absolute end-1.5 top-1.5 size-1.5 rounded-full bg-destructive" />}</Button>
   const tooltip = <Tooltip><TooltipTrigger asChild>{onUnpin ? <ContextMenuTrigger asChild>{button}</ContextMenuTrigger> : button}</TooltipTrigger>
-    <TooltipContent side="right" className="flex items-center gap-1.5">{label}{internal && <InternalUserMark />}</TooltipContent></Tooltip>
+    <TooltipContent side="right" className="flex flex-col gap-0.5"><span className="flex items-center gap-1.5">{label}{internal && <InternalUserMark />}</span>{badge && <span className="text-xs text-destructive">{badge}</span>}</TooltipContent></Tooltip>
   if (!onUnpin) return tooltip
   return <ContextMenu>
     {tooltip}
@@ -66,7 +68,7 @@ function RailButton({ label, active, internal, tipAnchor, onClick, onUnpin, chil
  * 一级入口：核心入口与功能入口一起按 order 升序排列（首页 10、插件 20、自动化 30，功能取 `view.rail.order`）。
  * tipAnchor 是新功能引导指向它时用的名字（`rail:<入口>`，功能入口是 `rail:feature:<功能 id>`），见 feature-tips/tips.ts。
  */
-interface RailItem { key: string; tipAnchor: string; order: number; label: string; icon: FeatureIcon; activeIcon: FeatureIcon; active: boolean; internal?: boolean; open(): void; unpin?(): void }
+interface RailItem { key: string; tipAnchor: string; order: number; label: string; icon: FeatureIcon; activeIcon: FeatureIcon; active: boolean; internal?: boolean; badge?: string; open(): void; unpin?(): void }
 
 export function RuntimeFailure() {
   const { t } = useCoreMessages()
@@ -77,6 +79,7 @@ export function RuntimeFailure() {
 
 // 切离首页时主对话区保留在 DOM 中但跳过样式/排版/绘制，切回时免去冷重建与滚动复位。
 const HIDDEN_CHAT_STYLE: CSSProperties = { contentVisibility: 'hidden' }
+const EMPTY_AUTOMATION_TASKS: readonly never[] = []
 
 /** 外壳只消费统一视图描述；业务运行与持久资源继续归应用实例。 */
 export function AppShell({ application, features, shell }: { application: ReactApplication; features: FeatureHost; shell: ReactShell }) {
@@ -130,6 +133,14 @@ export function AppShell({ application, features, shell }: { application: ReactA
     return shell.layout.store.subscribe(apply)
   }, [shell, root, expanded, failed])
   const pending = useStore(application.workspace.store, state => state.currentSessionId ? state.sessions.get(state.currentSessionId)?.pending : undefined)
+  // 切换账号后若有处于开启状态的定时任务绑定了不可用模型，在「已安排」图标上显示克制红点提示手动更换模型。
+  const automationTasks = useSyncExternalStore(
+    application.automations?.store.subscribe ?? (() => () => {}),
+    () => application.automations?.store.getState().tasks ?? EMPTY_AUTOMATION_TASKS,
+  )
+  const automationsModelUnavailable = useStore(application.workspace.store, state =>
+    hasUnavailableActiveTask(automationTasks, state.sessions, state.models.providers, state.ready),
+  )
   const pinned = useStore(shell.railPins.store, state => state.pinned)
   // 非 macOS 的窗口控制覆盖所有页面：门户到 body，账号页隐藏外壳时也在右上角。
   const windowControls = !isMac && createPortal(<WindowControls shell={shell} />, document.body)
@@ -149,7 +160,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
     // 首页已是当前入口时再点，重新展开被收起的会话侧栏；已安排页已是当前入口时再点，取消选中回到工作建议。
     { key: 'core:chat', tipAnchor: 'rail:home', order: 10, label: t('sidebar.home'), icon: IconHome, activeIcon: IconHomeDoorFilled, active: homeActive, open: () => { shell.openHome(); if (homeActive) shell.layout.setOpen(true) } },
     ...(application.capabilities ? [{ key: 'core:plugins', tipAnchor: 'rail:plugins', order: 20, label: t('sidebar.plugins'), icon: IconPuzzle, activeIcon: IconPuzzleFilled, active: !settingsOpen && capabilitiesOpen, open: () => shell.openCapabilities() }] : []),
-    ...(application.automations ? [{ key: 'core:automations', tipAnchor: 'rail:automations', order: 30, label: t('sidebar.automations'), icon: IconClock, activeIcon: IconClockFilled, active: !settingsOpen && coreView === 'automations' && !view, open: () => { if (!settingsOpen && coreView === 'automations' && !view) application.automations!.showSuggestions(); shell.openAutomations() } }] : []),
+    ...(application.automations ? [{ key: 'core:automations', tipAnchor: 'rail:automations', order: 30, label: t('sidebar.automations'), icon: IconClock, activeIcon: IconClockFilled, active: !settingsOpen && coreView === 'automations' && !view, badge: automationsModelUnavailable ? t('automations.railModelUnavailable') : undefined, open: () => { if (!settingsOpen && coreView === 'automations' && !view) application.automations!.showSuggestions(); shell.openAutomations() } }] : []),
     ...views.map(({ serial, feature, owner }) => {
       const entry = feature.view!.rail!
       return { key: `feature:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: entry.order, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon, active: !settingsOpen && view === featureKey(feature.id), internal: feature.view!.internal || availability.internalMark(owner), open: () => shell.openView(feature.id) }
@@ -176,7 +187,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
     <div className="app-shell-body">
       <nav className="app-shell-navigation-rail" aria-label={t('sidebar.appNavigation')}>
         <div className="app-shell-rail-destinations">
-          {rail.map(item => { const Icon = item.active ? item.activeIcon : item.icon; return <RailButton key={item.key} label={item.label} active={item.active} internal={item.internal} tipAnchor={item.tipAnchor} onClick={item.open} onUnpin={item.unpin}><Icon aria-hidden="true" /></RailButton> })}
+          {rail.map(item => { const Icon = item.active ? item.activeIcon : item.icon; return <RailButton key={item.key} label={item.label} active={item.active} internal={item.internal} badge={item.badge} tipAnchor={item.tipAnchor} onClick={item.open} onUnpin={item.unpin}><Icon aria-hidden="true" /></RailButton> })}
           {hasMoreViews(features) && <RailMoreMenu items={more} active={moreActive} />}
         </div>
         {/* 设置齿轮与账号头像常驻；设置已打开时再点齿轮只展开分类，不把正在编辑的子页重置。 */}

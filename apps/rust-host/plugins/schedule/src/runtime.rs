@@ -47,13 +47,14 @@ impl Schedule {
     }
 
     /// 投递一组：会话读得到才算数；读的期间墙钟可能回拨，只投仍然到期的成员。`admitted` 与 `committed` 留给失败时
-    /// 判断哪些没投成。
+    /// 判断哪些没投成；`skipped` 记录因会话模型不可用而暂不投递的一次性任务，防止调度循环紧轮询。
     async fn deliver_group<'a>(
         &self,
         task: &'a Task,
         group: &[&'a Task],
         admitted: &mut Vec<&'a Task>,
         committed: &mut HashSet<String>,
+        skipped: &mut HashSet<String>,
     ) -> anyhow::Result<()> {
         self.sessions.resolve(&task.session_id)?;
         // 取会话（可能要读盘）期间插件停下了：不再写会话与任务，这一轮的外层随之结束
@@ -74,6 +75,44 @@ impl Schedule {
             .filter(|member| member.record.is_recurring())
             .map(|member| Ok((*member, resolve_recurring(&member.record, now)?)))
             .collect::<anyhow::Result<Vec<(&Task, RecurringOccurrence)>>>()?;
+        // 切换账号/主体后若会话模型不可用，跳过本次投递、绝不自动换模型消耗新账号额度：
+        // 重复任务推进到下一次触发点（不写发送记录），一次性任务保持 active 等待用户手动换模型或切回原账号。
+        if !self.sessions.model_available(&task.session_id).await? {
+            if self.stopping() {
+                return Ok(());
+            }
+            let ids: Vec<&str> = admitted
+                .iter()
+                .map(|member| member.record.id.as_str())
+                .collect();
+            tracing::info!(
+                "schedule: skipped reminders {ids:?} in session {} because its model is unavailable",
+                task.session_id
+            );
+            if !task.record.is_recurring() {
+                skipped.insert(task.record.id.clone());
+                return Ok(());
+            }
+            for (member, occurrence) in occurrences {
+                let mut next = member.clone();
+                next.status = if occurrence.next_scheduled_at.is_some() {
+                    Status::Active
+                } else {
+                    Status::Inactive
+                };
+                next.record.scheduled_at = occurrence
+                    .next_scheduled_at
+                    .clone()
+                    .unwrap_or_else(|| occurrence.occurrence_at.clone());
+                self.store.put(&next)?;
+                self.notify();
+                committed.insert(member.record.id.clone());
+            }
+            return Ok(());
+        }
+        if self.stopping() {
+            return Ok(());
+        }
         let text = if task.record.is_recurring() {
             let reminders: Vec<_> = occurrences
                 .iter()
@@ -186,7 +225,7 @@ impl Schedule {
             let mut admitted = group.clone();
             let mut committed = HashSet::new();
             if let Err(error) = self
-                .deliver_group(task, &group, &mut admitted, &mut committed)
+                .deliver_group(task, &group, &mut admitted, &mut committed, &mut failed)
                 .await
             {
                 // 投成了的与（墙钟回拨后）又不到期的照常等定时器

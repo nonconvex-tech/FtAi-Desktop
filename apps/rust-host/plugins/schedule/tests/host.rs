@@ -344,7 +344,7 @@ async fn a_due_reminder_lands_in_the_real_session_as_a_scheduled_user_message() 
 
     let message = scheduled_message(&h, "main").await;
     let text = message["data"]["content"][0]["text"].as_str().unwrap();
-    assert!(text.starts_with("[SCHEDULE REMINDER]\nThis is a scheduled message from the user\n"));
+    assert!(text.starts_with("[SCHEDULE REMINDER]\nThis is a scheduled message from the user. Do what the reminder prompt asks and reply as you would to a normal request; do not mention the schedule id or the fields above.\n"));
     assert!(text.contains(&format!("schedule_id_json: \"{id}\"")));
     assert!(text.ends_with("reminder_prompt_json: \"Stand up and stretch\""));
     assert_eq!(message["data"]["source"], json!({ "kind": "schedule" }));

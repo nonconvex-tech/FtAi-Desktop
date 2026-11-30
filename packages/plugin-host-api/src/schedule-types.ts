@@ -136,10 +136,10 @@ export type ScheduleToolError = { code: string,
 message: string, };
 
 /**
- * 没做成的原因：找不到这个任务（或它不属于这个会话）、任务已结束、调用方看到的记录已经不是现在的，或者翻页的游标
- * 找不到了。
+ * 没做成的原因：找不到这个任务（或它不属于这个会话）、任务已结束、调用方看到的记录已经不是现在的、翻页的游标
+ * 找不到了，或者任务会话选中的模型在当前账号下不可用。
  */
-export type ScheduleMissCode = "schedule_not_found" | "schedule_ended" | "schedule_conflict" | "delivery_cursor_not_found";
+export type ScheduleMissCode = "schedule_not_found" | "schedule_ended" | "schedule_conflict" | "delivery_cursor_not_found" | "model_unavailable";
 
 /**
  * 定位一个任务：任务 id 与它绑定的会话（宿主按两者一起核对）。暂停、恢复、立即运行与删除用它。

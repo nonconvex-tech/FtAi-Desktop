@@ -1,4 +1,5 @@
-import { supportedEffort } from "@/lib/model-selection";
+import { isModelAvailable, supportedEffort } from "@/lib/model-selection";
+import { onRemoteDevice } from "@/lib/session-location";
 import { createStore } from "zustand/vanilla";
 import { createLifetime } from "@/lib/lifetime";
 import { logger } from "@/lib/logger";
@@ -11,11 +12,12 @@ import {
   scheduleTimeZoneOf,
   scheduleTiming,
   scheduleCreateSelector,
+  scheduleFrequencyLabel,
   systemTimeZone,
   MAX_SCHEDULE_TITLE_LENGTH,
   type ScheduleForm,
 } from "@/lib/schedule-timing";
-import { automationCreatePrompt } from "@/prompts/automation-create";
+import { automationCreateMessage } from "@/prompts/automation-create";
 import { automationSetupPrompt } from "@/prompts/automation-setup";
 import {
   automationSuggestions,
@@ -32,7 +34,8 @@ import type { ReactWorkspace } from "./workspace";
 import type { createNotifications } from "./notifications";
 import type { createMessages } from "@/i18n/react";
 import type { NoticeController } from "./notices";
-import type { ActiveChatReasoningEffort } from "@/types";
+import type { ActiveChatReasoningEffort, Session } from "@/types";
+import type { ProviderEntry } from "@/types/provider";
 
 export type AutomationSource =
   | { mode: "create"; suggestionId?: AutomationSuggestionId }
@@ -68,7 +71,7 @@ export interface AutomationServices {
     | "setPermissionMode"
     | "setWebSearchEnabled"
     | "setDataSourceSelections"
-  >;
+  > & Partial<Pick<SessionService, "archive">>;
   /** 新建、修改、暂停或恢复、立即运行、删除的埋点；没给时不上报。 */
   tracking?: Pick<
     TrackingService,
@@ -98,6 +101,97 @@ export function shownSessionId(state: { creationSessionId: string | null; select
   return state.creationSessionId ?? state.selected?.sessionId ?? null;
 }
 const serialized = (value: unknown) => JSON.stringify(value);
+/** 没起名时的占位任务名：说明的首行，超过 30 个字符截断。 */
+const PLACEHOLDER_TITLE_LENGTH = 30;
+export function placeholderTitle(prompt: string): string {
+  const line = [...prompt.trim().split("\n")[0].trim()];
+  return line.length > PLACEHOLDER_TITLE_LENGTH ? `${line.slice(0, PLACEHOLDER_TITLE_LENGTH).join("")}…` : line.join("");
+}
+
+/**
+ * 判断任务的模型在当前账号下是否不可用：
+ * 仅在工作区与模型目录就绪后、且会话为本机未归档会话并绑定了具体模型时检查，避免冷启动阶段误报红点。
+ */
+export function isTaskModelUnavailable(
+  session: Pick<Session, "archived" | "device" | "selectedProviderName" | "selectedModel"> | undefined,
+  providers: readonly ProviderEntry[],
+  ready: boolean,
+): boolean {
+  if (!ready || !session || session.archived || onRemoteDevice(session)) return false;
+  if (!session.selectedProviderName || !session.selectedModel) return false;
+  return !isModelAvailable(providers, session.selectedProviderName, session.selectedModel);
+}
+
+/** 是否存在至少一个处于开启状态（active）且模型不可用的定时任务，用于侧边栏「已安排」图标的克制红点。 */
+export function hasUnavailableActiveTask(
+  tasks: readonly ScheduleCatalogEntry[],
+  sessions: ReadonlyMap<string, Session>,
+  providers: readonly ProviderEntry[],
+  ready: boolean,
+): boolean {
+  if (!ready) return false;
+  return tasks.some(
+    (task) => task.status === "active" && isTaskModelUnavailable(sessions.get(task.sessionId), providers, ready),
+  );
+}
+
+/**
+ * 多个非「每次运行另开新聊天」的任务可能共享同一会话。返回应该承接共享会话状态标（运行中/出错/未读等）的任务 id 集合：
+ * - 单任务独占会话：直接承接，新建确认或手动触发都能正常显示；
+ * - 多任务共享会话：优先归属给当前在途投递（`activeDeliveries`）命中的任务，其次归属给该会话最近一次投递（含同批共用
+ *   同一 `messageId` 的任务），避免点其中一个立即运行时所有共享会话的任务全部一起转圈。
+ */
+export function sharedSessionStatusOwners(
+  tasks: readonly ScheduleCatalogEntry[],
+  activeDeliveries: readonly string[],
+): Set<string> {
+  const bySession = new Map<string, ScheduleCatalogEntry[]>();
+  for (const task of tasks) {
+    if (task.newChatPerRun) continue;
+    const list = bySession.get(task.sessionId);
+    if (list) list.push(task);
+    else bySession.set(task.sessionId, [task]);
+  }
+  const activeSet = new Set(activeDeliveries);
+  const owners = new Set<string>();
+  for (const [sessionId, group] of bySession) {
+    if (group.length === 1) {
+      owners.add(group[0].id);
+      continue;
+    }
+    const inFlight = group.filter(
+      (entry) =>
+        entry.lastDelivery &&
+        activeSet.has(serialized([entry.lastDelivery.sessionId ?? sessionId, entry.lastDelivery.messageId])),
+    );
+    if (inFlight.length > 0) {
+      for (const entry of inFlight) owners.add(entry.id);
+      continue;
+    }
+    let latestAt = -Infinity;
+    let latestMessageId: string | undefined;
+    for (const entry of group) {
+      if (!entry.lastDelivery) continue;
+      const at = Date.parse(entry.lastDelivery.deliveredAt);
+      if (at > latestAt) {
+        latestAt = at;
+        latestMessageId = entry.lastDelivery.messageId;
+      }
+    }
+    if (latestMessageId !== undefined) {
+      for (const entry of group) {
+        if (
+          entry.lastDelivery &&
+          (entry.lastDelivery.messageId === latestMessageId ||
+            Date.parse(entry.lastDelivery.deliveredAt) === latestAt)
+        ) {
+          owners.add(entry.id);
+        }
+      }
+    }
+  }
+  return owners;
+}
 
 /** 宿主是唯一调度者；目录、单例编辑草稿和投递提示归应用实例，页面只订阅。 */
 export function createAutomations(
@@ -130,7 +224,12 @@ export function createAutomations(
     editor: null as Editor | null,
     pending: null as Pending | null,
     deleteTarget: null as ScheduleCatalogEntry | null,
+    /** 进行中的全局操作（保存、引导新建）：期间整页不可操作。 */
     busy: null as string | null,
+    /** 进行中的单个任务操作（暂停/继续、立即运行、删除）：只禁用这些任务自己的行，其他任务照常可操作。 */
+    busyTasks: [] as readonly string[],
+    /** 正在等待本轮结局的投递键（`JSON.stringify([sessionId, messageId])`），用于共享会话精准归属运行态。 */
+    activeDeliveries: [] as readonly string[],
     error: null as string | null,
     notices: [] as readonly {
       key: string;
@@ -146,6 +245,8 @@ export function createAutomations(
     following = new Set<string>();
   /** 从任务页新建、还没在目录里出现任务的聊天 → 建它时用的工作建议（埋点用）。 */
   const createdHere = new Map<string, AutomationSuggestionId | undefined>();
+  /** 这里新建、没起名的任务所在的会话：名字由宿主跟随会话标题，不能把会话改成占位名（改名会定住标题）。 */
+  const untitled = new Set<string>();
   const t = messages.t;
   /**
    * 只有用户点选（或通知跳转、新建成功）才选中任务，从不自动选中：首次进入、删除任务、再点左侧入口，
@@ -204,6 +305,7 @@ export function createAutomations(
     for (const [key, group] of fresh) {
       if (following.has(key)) continue;
       following.add(key);
+      store.setState({ activeDeliveries: [...following] });
       const [, messageId] = JSON.parse(key) as [string, string];
       void services.schedules
         .deliveryOutcome(group.sessionId, messageId)
@@ -230,7 +332,10 @@ export function createAutomations(
               error,
             });
         })
-        .finally(() => following.delete(key));
+        .finally(() => {
+          following.delete(key);
+          if (!lifetime.disposed) store.setState({ activeDeliveries: [...following] });
+        });
     }
   }
   async function refresh() {
@@ -262,14 +367,15 @@ export function createAutomations(
         if (!createdHere.has(entry.sessionId)) continue;
         const suggestionId = createdHere.get(entry.sessionId);
         createdHere.delete(entry.sessionId);
-        // 任务由模型在宿主建，界面在目录里第一次看到它时才算建成；只统计任务页发起的创建（同旧版只统计表单保存）。
+        // 手动表单由界面直接建、引导新建由模型建，都在目录里第一次看到时才算建成；只统计任务页发起的创建（同旧版只统计表单保存）。
         // target 沿用旧取值：每次另开聊天记 new_chat，投进这条聊天记 existing_chat。
         services.tracking?.trackScheduleCreate({
           target: entry.newChatPerRun ? "new_chat" : "existing_chat",
           repeat: scheduleRepeatOf(entry),
           suggestionId,
         });
-        void services.session.rename(entry.sessionId, entry.title).catch(report);
+        if (!untitled.delete(entry.sessionId))
+          void services.session.rename(entry.sessionId, entry.title).catch(report);
         if (store.getState().creationSessionId === entry.sessionId) {
           // 新任务可能被旧筛选隐藏；仍然停在刚创建的主会话。
           store.setState({ filter: "all", search: "" });
@@ -373,7 +479,7 @@ export function createAutomations(
     const d = e.draft,
       state = workspace.store.getState();
     if (e.expected && !d.name.trim()) return "automations.validation.name";
-    if (e.expected && d.name.trim().length > MAX_SCHEDULE_TITLE_LENGTH) return "automations.validation.nameTooLong";
+    if (d.name.trim().length > MAX_SCHEDULE_TITLE_LENGTH) return "automations.validation.nameTooLong";
     if (!d.prompt.trim()) return "automations.validation.prompt";
     if (!e.expected && d.session.projectId && (!state.projects.some(p => p.id === d.session.projectId && !p.device) || state.blockedProjects.has(d.session.projectId)))
       return "automations.validation.projectUnavailable";
@@ -396,13 +502,22 @@ export function createAutomations(
       return "automations.errors.invalidSchedule";
     return scheduleFormProblem(d.schedule);
   }
+  /**
+   * 一次操作：`taskId` 给了是只锁这个任务的操作，与其他任务的操作可以并行；没给是全局操作（保存、引导新建），
+   * 进行中不接任何新操作；同一任务的操作进行中不再接第二个。
+   */
   async function operation(
     key: string,
     run: () => Promise<void>,
     success?: string,
+    taskId?: string,
   ) {
-    if (lifetime.disposed || store.getState().busy) return false;
-    store.setState({ busy: key, error: null });
+    const state = store.getState();
+    if (lifetime.disposed || state.busy) return false;
+    if (taskId) {
+      if (state.busyTasks.includes(taskId)) return false;
+      store.setState({ busyTasks: [...state.busyTasks, taskId], error: null });
+    } else store.setState({ busy: key, error: null });
     try {
       await run();
       if (lifetime.disposed) return false;
@@ -414,7 +529,9 @@ export function createAutomations(
       report(error);
       return false;
     } finally {
-      if (!lifetime.disposed) store.setState({ busy: null });
+      if (!lifetime.disposed) store.setState(taskId
+        ? s => ({ busyTasks: s.busyTasks.filter(id => id !== taskId) })
+        : { busy: null });
     }
   }
   function modelChoice(settings: AutomationDraft["session"]) {
@@ -422,28 +539,63 @@ export function createAutomations(
     const spec = workspace.store.getState().models.providers.find(p => p.name === providerName)?.models.find(m => m.id === model);
     return { providerName, model, reasoningEffort: supportedEffort(spec, reasoningEffort) };
   }
-  /** 手动表单的创建：在所选项目建好聊天、写入运行设置，再直接发出带确切工具参数的消息。 */
-  async function startChat(settings: AutomationDraft["session"], text: string, suggestionId?: AutomationSuggestionId) {
+  /**
+   * 手动表单的创建：在所选项目建好聊天、写入运行设置，由界面直接建任务（输入不对时在这里报错，不打开聊天），
+   * 再发一条用户口吻的确认消息。没起名时先用说明的首行占位，宿主在会话第一次由模型起好标题时改用那个标题。
+   */
+  async function startChat(draft: AutomationDraft, suggestionId?: AutomationSuggestionId) {
     const sessionId = `session-${crypto.randomUUID()}`;
+    const settings = draft.session;
     const choice = modelChoice(settings);
     await services.session.create(sessionId, settings.projectId);
     if (lifetime.disposed) return;
-    // 主会话的配置先落盘，首条消息才可以按同一套权限与模型执行。
-    await services.session.selectModel(sessionId, choice);
-    await services.session.setPermissionMode(sessionId, "autoReview");
-    await services.session.setWebSearchEnabled(sessionId, true);
-    await services.session.setDataSourceSelections(sessionId, []);
+    const name = draft.name.trim(), prompt = draft.prompt.trim();
+    const newChatPerRun = draft.newChatPerRun, archiveSuccessfulRuns = newChatPerRun && draft.archiveSuccessfulRuns;
+    let record;
+    try {
+      // 主会话的配置先落盘，首条消息才可以按同一套权限与模型执行。
+      await services.session.selectModel(sessionId, choice);
+      await services.session.setPermissionMode(sessionId, "autoReview");
+      await services.session.setWebSearchEnabled(sessionId, true);
+      await services.session.setDataSourceSelections(sessionId, []);
+      // 建任务前先登记：目录刷新可能在 create 返回前就带上新任务，晚登记会漏掉统计与改名。
+      if (!name) untitled.add(sessionId);
+      createdHere.set(sessionId, suggestionId);
+      record = await services.schedules.create(sessionId, {
+        title: name || placeholderTitle(prompt),
+        prompt,
+        ...scheduleCreateSelector(scheduleTiming(draft.schedule, draft.timeZone)),
+        new_chat_per_run: newChatPerRun,
+        archive_successful_runs: archiveSuccessfulRuns,
+      }, { titleFromChat: !name });
+    } catch (error) {
+      // 配置或建任务校验失败时撤掉登记并归档刚建的空会话，避免重试反复产生孤儿空聊天。
+      untitled.delete(sessionId);
+      createdHere.delete(sessionId);
+      void services.session.archive?.(sessionId).catch(() => {});
+      throw error;
+    }
+    if (lifetime.disposed) return;
     if (!workspace.adoptCreatedChat({ id: sessionId, title: t("session.newChat"), projectId: settings.projectId,
       selectedProviderName: choice.providerName, selectedModel: choice.model, reasoningEffort: choice.reasoningEffort,
       permissionMode: "autoReview", webSearchEnabled: true, dataSourceSelections: [], updatedAt: Date.now() })) return;
-    createdHere.set(sessionId, suggestionId);
     store.setState({ creationSessionId: sessionId });
     close(true);
-    if (!await ensureHistory(sessionId) || !await send(sessionId, text)) throw new ScheduleFailure("setup_message_not_sent");
+    const text = automationCreateMessage(messages.locale(), {
+      prompt,
+      frequency: scheduleFrequencyLabel(record, messages.locale(), t, systemTimeZone()),
+      newChatPerRun,
+      archiveSuccessfulRuns,
+    });
+    // 任务已建好、聊天已打开，确认消息只是让模型回一句；发不出去不报失败，免得用户以为没建成再建一个。
+    if (!await ensureHistory(sessionId) || !await send(sessionId, text))
+      logger.warn("[react:automations] create confirmation not sent", { sessionId });
   }
   async function save() {
     const editor = store.getState().editor;
-    if (!editor || lifetime.disposed || store.getState().busy) return false;
+    // 同一任务的暂停、立即运行、删除进行中不接保存（按钮已置灰，这里兜住快捷键提交）
+    if (!editor || lifetime.disposed || store.getState().busy
+      || (editor.expected && store.getState().busyTasks.includes(editor.expected.id))) return false;
     const problem = validate(editor);
     if (problem) { store.setState({ error: problem }); return false; }
     const { draft, expected } = editor;
@@ -469,12 +621,7 @@ export function createAutomations(
           await services.session.selectModel(expected.sessionId, modelChoice(draft.session));
         }
       } else {
-        await startChat(draft.session, automationCreatePrompt(messages.locale(), {
-          prompt: draft.prompt,
-          ...scheduleCreateSelector(timing()),
-          new_chat_per_run: draft.newChatPerRun,
-          archive_successful_runs: draft.newChatPerRun && draft.archiveSuccessfulRuns,
-        }), editor.source.mode === "create" ? editor.source.suggestionId : undefined);
+        await startChat(draft, editor.source.mode === "create" ? editor.source.suggestionId : undefined);
       }
     }, expected ? "automations.notices.saved" : undefined);
     if (ok && expected) { services.tracking?.trackScheduleUpdate(); close(true); }
@@ -559,7 +706,7 @@ export function createAutomations(
         enabled
           ? services.schedules.resume(entry)
           : services.schedules.pause(entry),
-      );
+      undefined, entry.id);
       if (ok) services.tracking?.trackScheduleToggle(enabled);
       return ok;
     },
@@ -568,6 +715,7 @@ export function createAutomations(
         entry.id,
         () => services.schedules.trigger(entry),
         "automations.notices.runStarted",
+        entry.id,
       );
       if (ok) services.tracking?.trackScheduleRunNow();
       return ok;
@@ -584,6 +732,7 @@ export function createAutomations(
         entry.id,
         () => services.schedules.remove(entry),
         "automations.notices.deleted",
+        entry.id,
       );
       if (ok) services.tracking?.trackScheduleDelete();
       if (ok && !lifetime.disposed) {
@@ -610,10 +759,13 @@ export function createAutomations(
         deleteTarget: null,
         notices: [],
         busy: null,
+        busyTasks: [],
+        activeDeliveries: [],
       });
       deliveries.clear();
       following.clear();
       createdHere.clear();
+      untitled.clear();
     },
   };
 }

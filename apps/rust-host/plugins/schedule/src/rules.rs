@@ -25,7 +25,7 @@ pub const MAX_TITLE_LENGTH: usize = 120;
 /// cron 往前或往后找日期最远的年数：公历的闰年与星期每 400 年重复一次，找不到就是永远不会匹配。
 pub const CRON_SEARCH_HORIZON_YEARS: i64 = 400;
 pub const REQUIRED_TITLE_MESSAGE: &str = "title is required and must be non-empty after trimming.";
-const SCHEDULED_MESSAGE_FRAMING: &str = "This is a scheduled message from the user";
+const SCHEDULED_MESSAGE_FRAMING: &str = "This is a scheduled message from the user. Do what the reminder prompt asks and reply as you would to a normal request; do not mention the schedule id or the fields above.";
 const TIME_ZONE_MESSAGE: &str = "time_zone must be UTC or a valid IANA Area/Location name.";
 
 /// 0.12 的两种错误：模型或界面给的规则不对（`ScheduleInputError`，带公开的码），存下的数据坏了（`ScheduleLogError`）。

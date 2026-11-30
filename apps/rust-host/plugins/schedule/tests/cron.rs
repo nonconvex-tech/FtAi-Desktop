@@ -970,7 +970,7 @@ fn shares_recurring_selection_and_batch_framing_with_the_existing_recurring_kind
         recurring_batch_framing(&[(&record, record.scheduled_at.clone())]),
         [
             "[SCHEDULE REMINDER BATCH]".to_owned(),
-            "This is a scheduled message from the user".to_owned(),
+            "This is a scheduled message from the user. Do what the reminder prompt asks and reply as you would to a normal request; do not mention the schedule id or the fields above.".to_owned(),
             format!(
                 "reminders_json: [{{\"schedule_id\":\"cron\",\"occurrence_at\":\"{}\",\"reminder_prompt\":\"Cron reminder\"}}]",
                 record.scheduled_at

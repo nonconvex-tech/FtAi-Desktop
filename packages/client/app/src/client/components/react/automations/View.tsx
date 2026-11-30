@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
-import { IconBell, IconChevronDown, IconChevronRight, IconClock, IconDots, IconFileSearch, IconFilter, IconLoader2, IconNotebook, IconPlus, IconSearch, IconSparkles, IconAdjustmentsHorizontal } from "@tabler/icons-react";
+import { IconAlertCircle, IconBell, IconChevronDown, IconChevronRight, IconClock, IconDots, IconFileSearch, IconFilter, IconLoader2, IconNotebook, IconPlus, IconSearch, IconSparkles, IconAdjustmentsHorizontal } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useSessionStates } from "@/composables/react/useSessionStates";
@@ -8,7 +8,7 @@ import type { SessionState, SessionStatus } from "@/lib/sidebar-sessions";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { scheduleFrequencyLabel, systemTimeZone } from "@/lib/schedule-timing";
 import { cn } from "@/lib/utils";
-import { automationGroups, shownSessionId, visibleTasks, type AutomationFilter, type ReactAutomations } from "@/stores/react/automations";
+import { automationGroups, isTaskModelUnavailable, sharedSessionStatusOwners, shownSessionId, visibleTasks, type AutomationFilter, type ReactAutomations } from "@/stores/react/automations";
 import type { ScheduleCatalogEntry, ScheduleDeliveryRecord, ScheduleHistoryPage } from "@/services/schedule.service";
 import { automationSuggestions, unscheduledAutomationSuggestions, type AutomationSuggestionId } from "@/prompts/automation-suggestions";
 import { createMessages as createCoreMessages } from "@/i18n/core";
@@ -49,9 +49,11 @@ const filters = { all: "all", active: "enabled", paused: "paused", inactive: "co
 
 export const AutomationSidebar = memo(function AutomationSidebar() {
   const app = useApplication(), automation = app.automations!, messages = useCoreMessages(), { t } = messages;
-  const { tasks, filter, search, status, busy, selected, collapsed } = useStore(automation.store);
+  const { tasks, filter, search, status, busy, busyTasks, activeDeliveries, selected, collapsed } = useStore(automation.store);
   const [searchOpen, setSearchOpen] = useState(false);
   const entries = visibleTasks(tasks, filter, search);
+  // 多个非「每次运行另开新聊天」任务共享同一会话时，只把会话状态标归属给当前在途或最近一次投递的任务，避免全员转圈。
+  const sharedStatusOwners = useMemo(() => sharedSessionStatusOwners(tasks, activeDeliveries), [tasks, activeDeliveries]);
   return <aside className="window-drag-region flex h-full min-h-0 flex-col px-1 pb-1 text-sidebar-foreground" aria-label={t("automations.listTitle")}>
     <div className="px-1 pb-1">
       <div className="app-shell-context-header">
@@ -97,7 +99,7 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
             <span className="min-w-0 truncate">{t(`automations.groups.${group}`)}</span>
             <IconChevronDown className={cn("size-3.5 shrink-0", open ? "opacity-0 group-hover/row:opacity-100 group-focus-visible/row:opacity-100" : "-rotate-90")} />
           </button>
-          {open && items.map(task => <TaskRow key={task.id} task={task} automation={automation} activeId={selected?.taskId === task.id ? selected.sessionId : undefined} busy={!!busy} />)}
+          {open && items.map(task => <TaskRow key={task.id} task={task} automation={automation} activeId={selected?.taskId === task.id ? selected.sessionId : undefined} busy={!!busy || busyTasks.includes(task.id)} ownsSharedStatus={!!task.newChatPerRun || sharedStatusOwners.has(task.id)} />)}
         </section>;
       })}
     </div>
@@ -126,13 +128,16 @@ function mergeHistory(latest: ScheduleHistoryPage, current: ScheduleHistoryPage 
   return current.nextBefore === undefined ? { ...rest, records } : { ...rest, records, nextBefore: current.nextBefore };
 }
 
-function TaskRow({ task, automation, activeId, busy }: { task: ScheduleCatalogEntry; automation: ReactAutomations; activeId?: string; busy: boolean }) {
+function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task: ScheduleCatalogEntry; automation: ReactAutomations; activeId?: string; busy: boolean; ownsSharedStatus: boolean }) {
   const app = useApplication(), shell = useShell(), messages = useCoreMessages(), { t } = messages;
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState<ScheduleHistoryPage | null>(null);
   const [failed, setFailed] = useState(false);
   const [more, setMore] = useState(false);
   const id = task.id, sessionId = task.sessionId, latest = task.lastDelivery?.messageId, perRun = task.newChatPerRun, showRuns = expanded && perRun;
+  // 切换账号后若开启中的任务所绑定的模型不可用，行上直接提示手动更换模型。
+  const modelUnavailable = useStore(app.workspace.store, state =>
+    task.status === "active" && isTaskModelUnavailable(state.sessions.get(sessionId), state.models.providers, state.ready));
   // 每次开新对话的任务收起时也读第一页：任务行的状态标要看各次运行会话的状态。
   useEffect(() => {
     if (!perRun) return;
@@ -161,11 +166,11 @@ function TaskRow({ task, automation, activeId, busy }: { task: ScheduleCatalogEn
     .filter(record => record.sessionId && (!ready || state.sessions.has(record.sessionId)))
     .map(record => record.messageId).join("\n"));
   const runs = page?.records.filter(record => listed.split("\n").includes(record.messageId)) ?? [];
-  // 每次开新对话：看各次运行会话（第一页没读到时先看最近一次投递）；否则看主会话。
+  // 每次开新对话：看各次运行会话（第一页没读到时先看最近一次投递）；否则仅在拥有共享会话状态归属时看主会话。
   const lastRun = task.lastDelivery?.sessionId;
-  const statusIds = useMemo(() => !perRun ? [sessionId] : page ? runs.map(record => record.sessionId!) : lastRun ? [lastRun] : [],
+  const statusIds = useMemo(() => !perRun ? (ownsSharedStatus ? [sessionId] : []) : page ? runs.map(record => record.sessionId!) : lastRun ? [lastRun] : [],
     // runs 由 page 与 listed 决定，不另列依赖
-    [perRun, sessionId, page, listed, lastRun]);
+    [perRun, ownsSharedStatus, sessionId, page, listed, lastRun]);
   const states = useSessionStates(app, shell, statusIds);
   const archived = useStore(app.workspace.store, state => statusIds.filter(sid => state.sessions.get(sid)?.archived).join("\n")).split("\n");
   const status = (sid: string) => shown(states.get(sid), archived.includes(sid));
@@ -179,15 +184,19 @@ function TaskRow({ task, automation, activeId, busy }: { task: ScheduleCatalogEn
     <div className="group/menu-item relative">
       {task.newChatPerRun && <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-xs" className="absolute start-0.5 top-1/2 z-10 -translate-y-1/2 hover:bg-sidebar-row-fill-strong" aria-label={t(expanded ? "automations.history.collapse" : "automations.history.expand")} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><IconChevronRight className={expanded ? "rotate-90" : ""} /></Button></TooltipTrigger><TooltipContent>{t(expanded ? "automations.history.collapse" : "automations.history.expand")}</TooltipContent></Tooltip>}
       <button type="button" data-sidebar="menu-button" data-active={mainSelected} aria-current={mainSelected || undefined} className={`${sidebarMenuButtonVariants({ size: "sm" })} h-auto min-h-10 py-1 pe-8 text-left group-hover/menu-item:bg-sidebar-row-fill group-hover/menu-item:text-sidebar-accent-foreground data-[active=true]:group-hover/menu-item:bg-sidebar-row-fill-strong ${task.newChatPerRun ? "ps-7" : ""}`} onClick={() => automation.select(task)}>
-        <span className="min-w-0 flex-1"><span className="block truncate font-medium">{task.title}</span><span className="block truncate text-xs text-muted-foreground">
-          {/* 只有开着的任务有下次运行；暂停的写状态与频率；结束的只写最后那次的时间（宿主把它留在 scheduledAt）。 */}
-          {task.status === "inactive" ? t("automations.endedAt", { time })
-            : t("automations.rowTiming", { time: task.status === "active" ? t("automations.nextRun", { time }) : t("automations.groups.paused"), frequency })}
+        <span className="min-w-0 flex-1"><span className="block truncate font-medium">{task.title}</span><span className={cn("block truncate text-xs", modelUnavailable ? "text-destructive" : "text-muted-foreground")}>
+          {/* 模型不可用时明确提示更换模型；否则按状态展示下次运行/暂停/结束。 */}
+          {modelUnavailable ? t("automations.modelUnavailable")
+            : task.status === "inactive" ? t("automations.endedAt", { time })
+              : t("automations.rowTiming", { time: task.status === "active" ? t("automations.nextRun", { time }) : t("automations.groups.paused"), frequency })}
         </span></span>
-        {/* 悬浮时让位给「更多」按钮；没连上的设备上的会话不显示状态，与主侧栏一致。 */}
-        {rowStatus && <span className="flex shrink-0 items-center group-hover/menu-item:hidden">
-          <StatusMark status={rowStatus} />
-        </span>}
+        {/* 悬浮时让位给「更多」按钮；模型不可用优先提示，其余按主侧栏规则画状态标。 */}
+        {modelUnavailable ? <Tooltip><TooltipTrigger asChild><span className="flex shrink-0 items-center group-hover/menu-item:hidden">
+          <IconAlertCircle className="size-4 text-destructive" aria-label={t("automations.modelUnavailable")} />
+        </span></TooltipTrigger><TooltipContent>{t("automations.modelUnavailable")}</TooltipContent></Tooltip>
+          : rowStatus && <span className="flex shrink-0 items-center group-hover/menu-item:hidden">
+            <StatusMark status={rowStatus} />
+          </span>}
       </button>
       <DropdownMenu>
         {/* 菜单触发器放在外层，保留按钮的 data-state=open，避免 Tooltip 的状态覆盖菜单常显态。 */}

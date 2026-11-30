@@ -1201,6 +1201,69 @@ impl Engine {
         session.record_one(Event::new("model/selection", selection.clone()))?;
         Ok(Some(selection))
     }
+
+    /// 检查会话当前选中的模型（以及 Orchestrator 模式的规划/执行双模型）在当前账号路由下是否可用。
+    ///
+    /// 已安排任务到点或手动触发前调用：切换账号/主体后旧模型可能不再可用，此时跳过执行、提示用户手动更换模型，
+    /// 而不自动切换模型偷偷消耗新账号额度。冷启动阶段若涉及的路由尚未初始化完成，先等路由就绪后再判断。
+    pub async fn session_model_available(&self, session_id: &str) -> anyhow::Result<bool> {
+        let Some(session) = self.session(session_id)? else {
+            return Ok(false);
+        };
+        let (selection, pair) = {
+            let state = session.state.lock().unwrap();
+            let selection = state
+                .events
+                .iter()
+                .rev()
+                .find(|event| event.kind == "model/selection")
+                .map(|event| {
+                    (
+                        event.data["provider"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned(),
+                        event.data["model"].as_str().unwrap_or_default().to_owned(),
+                    )
+                });
+            let pair = crate::orchestrator::pair(&state.events);
+            (selection, pair)
+        };
+        if let Some((provider, _)) = &selection
+            && !provider.is_empty()
+        {
+            self.await_routes(Some(provider)).await;
+        }
+        if let Some(pair) = &pair {
+            let main_provider = selection.as_ref().map(|(p, _)| p.as_str()).unwrap_or("");
+            if !pair.planner.provider.is_empty() && pair.planner.provider != main_provider {
+                self.await_routes(Some(&pair.planner.provider)).await;
+            }
+            if !pair.executor.provider.is_empty()
+                && pair.executor.provider != main_provider
+                && pair.executor.provider != pair.planner.provider
+            {
+                self.await_routes(Some(&pair.executor.provider)).await;
+            }
+        }
+        // 尚未写入过 model/selection 的会话没有绑定旧账号模型，不按模型不可用拦截
+        let selected_ok = selection
+            .as_ref()
+            .is_none_or(|(provider, model)| self.ensure_model(provider, model).is_ok());
+        let pair_ok = pair.as_ref().is_none_or(|pair| {
+            self.ensure_model(&pair.planner.provider, &pair.planner.model)
+                .is_ok()
+                && self
+                    .ensure_model(&pair.executor.provider, &pair.executor.model)
+                    .is_ok()
+        });
+        Ok(selected_ok && pair_ok)
+    }
+
+    /// 订阅模型路由变动（账号/主体切换、自定义模型增删等），供定时调度器在模型恢复可用时重新唤醒。
+    pub fn watch_routes(&self) -> tokio::sync::mpsc::UnboundedReceiver<()> {
+        self.routes.watch()
+    }
 }
 
 /// 子 agent 的会话只经父会话收消息、改设置（0.12 会话控制器的 resolveAgent 拒绝它们）。

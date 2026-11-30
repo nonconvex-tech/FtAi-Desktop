@@ -62,6 +62,7 @@ pub struct FakeSessions {
     pub resolved: Mutex<Vec<String>>,
     pub missing: Mutex<HashSet<String>>,
     pub delegated: Mutex<HashSet<String>>,
+    pub unavailable_models: Mutex<HashSet<String>>,
     pub on_resolve: Mutex<Option<Hook>>,
     pub on_deliver: Mutex<Option<Hook>>,
     /// 为真时建运行会话失败。
@@ -91,6 +92,15 @@ impl FakeSessions {
 
     pub fn set_delegated(&self, session_id: &str) {
         self.delegated.lock().unwrap().insert(session_id.to_owned());
+    }
+
+    pub fn set_model_available(&self, session_id: &str, available: bool) {
+        let mut set = self.unavailable_models.lock().unwrap();
+        if available {
+            set.remove(session_id);
+        } else {
+            set.insert(session_id.to_owned());
+        }
     }
 
     pub fn on_resolve(&self, hook: impl FnMut(&str) -> anyhow::Result<()> + Send + 'static) {
@@ -134,6 +144,14 @@ impl Sessions for FakeSessions {
             "missing Session"
         );
         Ok(())
+    }
+
+    fn model_available<'a>(
+        &'a self,
+        session_id: &'a str,
+    ) -> futures::future::BoxFuture<'a, anyhow::Result<bool>> {
+        let available = !self.unavailable_models.lock().unwrap().contains(session_id);
+        Box::pin(async move { Ok(available) })
     }
 
     fn deliver(&self, session_id: &str, text: String) -> anyhow::Result<String> {
