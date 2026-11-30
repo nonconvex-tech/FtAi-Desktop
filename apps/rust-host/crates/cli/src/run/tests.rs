@@ -502,8 +502,8 @@ fn options_and_the_task_are_parsed() {
         "tests",
     ])
     .unwrap();
-    assert_eq!(args.provider, "ftai");
-    assert_eq!(args.model, "m");
+    assert_eq!(args.provider.as_deref(), Some("ftai"));
+    assert_eq!(args.model.as_deref(), Some("m"));
     assert!(args.json);
     assert_eq!(args.task, ["fix", "the", "tests"]);
     assert_eq!(args.preset, "workspace-write");
@@ -528,11 +528,16 @@ fn options_and_the_task_are_parsed() {
     assert_eq!(args.task, ["--json", "-"]);
     assert_eq!(args.timeout, Duration::from_millis(2500));
     assert_eq!(args.preset, "read-only");
+
+    // 省略 --provider 和 --model 时正常解析，由运行时自动选择默认模型
+    let args = parse(&["summarize"]).unwrap();
+    assert_eq!(args.provider, None);
+    assert_eq!(args.model, None);
+    assert_eq!(args.task, ["summarize"]);
 }
 
 #[test]
 fn bad_options_are_reported() {
-    assert_eq!(parse(&["--model", "m"]), Err(BadArgs::Required));
     assert_eq!(
         parse(&["--provider", "p", "--model", "m", "--verbose"]),
         Err(BadArgs::UnknownOption("--verbose".into()))
@@ -575,4 +580,41 @@ fn the_task_comes_from_the_command_line_or_stdin() {
         task(&args(&[]), false, || "\n".to_owned()),
         Err(BadArgs::EmptyTask)
     );
+}
+
+#[tokio::test]
+async fn omitting_model_resolves_default_from_catalog() {
+    let args = parse(&["--json"]).unwrap();
+    let (code, console) = scenario(args, Captured::default(), |mut host, _| async move {
+        let (attend, _) = host.expect("host.attend").await;
+        host.push(attend, Value::Null);
+        let (catalog, _) = host.expect("models.catalog").await;
+        host.reply(
+            catalog,
+            json!({
+                "providers": [{
+                    "name": "ftai",
+                    "displayName": "FtAi",
+                    "models": [{ "id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash", "reasoningEfforts": [] }]
+                }],
+                "defaultSelection": { "providerName": "ftai", "model": "deepseek-v4-flash" }
+            }),
+        );
+        let (create, params) = host.expect("session.create").await;
+        assert_eq!(
+            params["model"],
+            json!({ "provider": "ftai", "model": "deepseek-v4-flash" })
+        );
+        host.reply(create, Value::Null);
+        let started = host
+            .subscribed(params["sessionId"].as_str().unwrap())
+            .await;
+        host.completes(started.follow, "ok");
+    })
+    .await;
+    assert_eq!(code, OK);
+    let last = console.records().pop().unwrap();
+    assert_eq!(last["provider"], "ftai");
+    assert_eq!(last["model"], "deepseek-v4-flash");
+    assert_eq!(last["text"], "ok");
 }

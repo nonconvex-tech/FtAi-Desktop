@@ -15,6 +15,8 @@ path = "src/main.rs"
 anyhow.workspace = true
 # 入口码是图片的 data URL，存成文件前解码
 base64 = "0.22"
+# 命令行参数解析与拼写纠错建议（仅 builder API，不引过程宏，文案与帮助由本地双语层控制）
+clap = { version = "4", default-features = false, features = ["std", "suggestions"] }
 # 交互命令的行内界面（src/tui）：读按键要异步的事件流，与宿主的推送一起等
 crossterm = { version = "0.29", features = ["event-stream"] }
 futures.workspace = true

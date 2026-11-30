@@ -85,6 +85,15 @@ pub fn stop() -> anyhow::Result<bool> {
     Ok(systemctl(&["is-enabled", UNIT]).is_ok_and(|output| output.trim() == "enabled"))
 }
 
+/// 若已为当前安装配置了开机自启 systemd 用户服务，则通过 systemd 启动它；返回是否已由 systemd 启动。
+pub fn start_if_enabled() -> anyhow::Result<bool> {
+    if !matches!(state(), State::On { .. }) {
+        return Ok(false);
+    }
+    systemctl(&["start", UNIT])?;
+    Ok(true)
+}
+
 /// 能不能用用户级 systemd：在 Linux 上、系统由 systemd 启动、连得上当前用户的 systemd。`su` 进来没有登录会话时连不上。
 fn supported() -> bool {
     cfg!(target_os = "linux")

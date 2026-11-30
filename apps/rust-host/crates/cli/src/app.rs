@@ -38,13 +38,48 @@ pub struct AppArgs {
 pub enum BadArgs {
     /// 没给 `--profile`：用户 `plugins/` 里的插件已经在后台服务的插件进程里跑，再起一份会重复注册。
     MissingProfile,
+    #[allow(dead_code)]
     UnknownOption(String),
     MissingValue(String),
     /// 交给插件的参数写在了 `--` 之前。
     StrayArgs(Vec<String>),
 }
 
+/// 从 `clap::ArgMatches` 构造 [`AppArgs`]，校验必填项与空值。
+pub fn from_matches(matches: &clap::ArgMatches) -> Result<AppArgs, BadArgs> {
+    let stray: Vec<String> = matches
+        .get_many::<String>("stray")
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    if !stray.is_empty() {
+        return Err(BadArgs::StrayArgs(stray));
+    }
+    let profile = matches
+        .get_one::<String>("profile")
+        .filter(|value| !value.is_empty())
+        .cloned()
+        .ok_or(BadArgs::MissingProfile)?;
+    let preset = matches.get_one::<String>("preset").cloned();
+    if preset.as_deref() == Some("") {
+        return Err(BadArgs::MissingValue("--preset".into()));
+    }
+    let args = matches
+        .get_many::<String>("args")
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    Ok(AppArgs {
+        profile,
+        preset,
+        args,
+    })
+}
+
 /// `app` 之后的参数：`--` 之前是 `ftai` 的，之后原样交给插件。
+#[cfg(test)]
 pub fn parse(args: &[&str]) -> Result<AppArgs, BadArgs> {
     let split = args.iter().position(|arg| *arg == "--");
     let (own, plugin) = match split {

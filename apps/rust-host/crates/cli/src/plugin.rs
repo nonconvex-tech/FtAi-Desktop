@@ -32,13 +32,38 @@ pub struct PluginArgs {
 pub enum BadArgs {
     /// 没给 `--profile`：用户自己的插件在设置页装。
     MissingProfile,
+    #[allow(dead_code)]
     UnknownOption(String),
+    #[allow(dead_code)]
     MissingValue(String),
     /// 不是 `add <包>`、`remove <包名>`、`list` 之一。
     Usage,
 }
 
+/// 从 `clap::ArgMatches` 构造 [`PluginArgs`]。
+pub fn from_matches(matches: &clap::ArgMatches) -> Result<PluginArgs, BadArgs> {
+    let positional: Vec<&str> = matches
+        .get_many::<String>("positional")
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    let action = match positional.as_slice() {
+        ["add", package] => Action::Add((*package).to_owned()),
+        ["remove", name] => Action::Remove((*name).to_owned()),
+        ["list"] => Action::List,
+        _ => return Err(BadArgs::Usage),
+    };
+    let profile = matches
+        .get_one::<String>("profile")
+        .filter(|value| !value.is_empty())
+        .cloned()
+        .ok_or(BadArgs::MissingProfile)?;
+    Ok(PluginArgs { profile, action })
+}
+
 /// `plugin` 之后的参数。`--profile` 写在动作前后都行。
+#[cfg(test)]
 pub fn parse(args: &[&str]) -> Result<PluginArgs, BadArgs> {
     let mut profile = None;
     let mut positional = Vec::new();
