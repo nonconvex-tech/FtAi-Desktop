@@ -153,6 +153,44 @@
   vertical-align: baseline;
   white-space: nowrap;
 }
+/* 已发送用户消息里的行内 Skill 提及：与输入框 .skill-composer-chip 及 @插件/@数据 共用同一套轻主题色芯片 */
+.markdown-view :where(.markdown-skill-mention) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  border-radius: 0.3125rem;
+  padding: 0.0625rem 0.3125rem;
+  background: color-mix(in oklch, var(--primary) 9%, transparent);
+  box-shadow: 0 0 0 0.5px color-mix(in oklch, var(--primary) 22%, transparent);
+  color: var(--primary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.25;
+  text-decoration: none;
+  vertical-align: baseline;
+  white-space: nowrap;
+}
+.markdown-view :where(a.markdown-skill-mention) {
+  cursor: pointer;
+  transition: background-color 120ms ease, box-shadow 120ms ease;
+}
+.markdown-view :where(a.markdown-skill-mention:hover) {
+  background: color-mix(in oklch, var(--primary) 14%, transparent);
+  box-shadow: 0 0 0 0.5px color-mix(in oklch, var(--primary) 34%, transparent);
+}
+.markdown-view :where(.markdown-skill-mention-icon) {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex: 0 0 auto;
+  color: currentColor;
+  opacity: 0.8;
+}
+.markdown-view :where(.markdown-skill-mention-label) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .markdown-view :where(.code-block-card) {
   margin: calc(var(--markdown-space) * 5) 0;
   border-radius: 0.5rem;

@@ -257,9 +257,10 @@ export function createMarkdownEditorLink(token: Extract<MarkdownEditorToken, { t
   return link;
 }
 
-// Skill 身份图标统一为 Tabler sparkles，chip 内联同一字形。
-const EDITOR_CHIP_ICON_SKILL =
-  '<svg class="skill-composer-chip-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 18a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m0 -12a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m-7 12a6 6 0 0 1 6 -6a6 6 0 0 1 -6 -6a6 6 0 0 1 -6 6a6 6 0 0 1 6 6"/></svg>';
+// Skill 身份图标统一为 Tabler sparkles，输入框与已发送气泡 chip 共用同一字形。
+export function skillChipIconHtml(className = "skill-composer-chip-icon"): string {
+  return `<svg class="${className}" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 18a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m0 -12a2 2 0 0 1 2 2a2 2 0 0 1 2 -2a2 2 0 0 1 -2 -2a2 2 0 0 1 -2 2m-7 12a6 6 0 0 1 6 -6a6 6 0 0 1 -6 -6a6 6 0 0 1 -6 6a6 6 0 0 1 6 6"/></svg>`;
+}
 
 /**
  * 插件提及 chip：与 Skill chip 同一套不可编辑 token + 图标 + 两侧 ZWSP 边界。
@@ -306,7 +307,7 @@ export function createMarkdownEditorSessionMention(label: string, serialized: st
 }
 
 /**
- * 行内 Skill chip：不可编辑 token，随正文排版，退格整体删除，发送时剥离。
+ * 行内 Skill chip：不可编辑 token，随正文排版，退格整体删除，发送时按原位转成 `/<name>` 手势。
  */
 export function createMarkdownEditorSkill(label: string, skillPath: string, serialized: string): HTMLSpanElement {
   const chip = document.createElement("span");
@@ -316,7 +317,7 @@ export function createMarkdownEditorSkill(label: string, skillPath: string, seri
   chip.dataset.skillPath = skillPath;
   chip.dataset.serialized = serialized;
   chip.className = "skill-composer-chip";
-  chip.insertAdjacentHTML("beforeend", EDITOR_CHIP_ICON_SKILL);
+  chip.insertAdjacentHTML("beforeend", skillChipIconHtml());
   chip.append(document.createTextNode(label));
   return chip;
 }

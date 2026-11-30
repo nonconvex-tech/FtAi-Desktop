@@ -188,7 +188,17 @@ it('历史恢复重建仍启用的 Skill，缺失 chip 剥除；提交按出现�
   expect(
     f.composer.capture('a')?.payload.skills.map((item) => item.path),
   ).toEqual(['/two', '/one', '/two'])
-  expect(f.composer.capture('a')?.payload.content).toBe('')
+  expect(f.composer.capture('a')?.payload.content).toBe('/two /one /two')
+
+  // 句中紧邻中文时按原位生成带空格边界的手势；粘贴已启用 Skill token 自动补齐 draftSkills。
+  f.services.composer.chat.listSkills.mockResolvedValueOnce([
+    { id: '/skills/video/SKILL.md', name: 'finance-motion-video', configName: 'finance-motion-video', path: '/skills/video/SKILL.md', enabled: true, description: 'video', scope: 'user' } as Skill,
+  ])
+  await f.composer.loadSkills('a', '/repo')
+  const pasted = `帮我用${serializeSkillEditorToken('finance-motion-video', '/skills/video/SKILL.md')}生成视频`
+  f.composer.setText('a', pasted)
+  expect(f.workspace.drafts.get('a').draftSkills?.map((item) => item.name)).toEqual(['finance-motion-video'])
+  expect(f.composer.capture('a')?.payload.content).toBe('帮我用 /finance-motion-video 生成视频')
 })
 it('提交快照深拷贝引用锚点及附件，切模型/权限不改已捕获输入，真实提交门禁保持关闭', async () => {
   const f = await fixture(),

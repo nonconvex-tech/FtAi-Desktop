@@ -2,7 +2,9 @@ import DOMPurify from 'dompurify'
 import MarkdownIt, { type Token } from 'markdown-it'
 import markdownItCjkFriendly from 'markdown-it-cjk-friendly'
 import { katex } from '@mdit/plugin-katex'
-import { markdownLinkIconHtml } from '@/lib/markdown-links'
+import { markdownLinkIconHtml, serializeSkillEditorToken, skillChipIconHtml } from '@/lib/markdown-links'
+import { findSkillGestures, type ResolvedInlineSkill } from '@/lib/skill-gestures'
+import { skillScopeKey } from '@/lib/skill-presentation'
 import { resolveFileReference } from '@/lib/local-file-reference'
 import type { MessageScope } from '@/i18n/react'
 import { parseStockCardParams } from '@/services/stock-quote.service'
@@ -39,8 +41,24 @@ function setCachedNodes(key: string, nodes: MarkdownNode[]): void {
 }
 
 /** tableActions：表格包进带复制、下载按钮的卡片，默认开；插件与更新说明用的 MarkdownView 关掉，渲染结果不变。 */
-type MarkdownOptions = { cwd?: string; allowRemoteImages?: boolean; stockCards?: boolean; tableActions?: boolean; locale?: string; cache?: boolean; streaming?: boolean; readImage: (path: string) => Promise<string | undefined> }
-type MarkdownRenderEnv = { tableActions: boolean; t: MessageScope['t']; skipHighlight?: boolean }
+type MarkdownOptions = { cwd?: string; allowRemoteImages?: boolean; stockCards?: boolean; tableActions?: boolean; locale?: string; cache?: boolean; streaming?: boolean; skills?: readonly ResolvedInlineSkill[]; readImage: (path: string) => Promise<string | undefined> }
+type MarkdownRenderEnv = { tableActions: boolean; t: MessageScope['t']; skipHighlight?: boolean; skills?: ReadonlyMap<string, ResolvedInlineSkill> }
+
+function skillCacheFingerprint(skills: readonly ResolvedInlineSkill[] | undefined): string {
+  if (!skills?.length) return ''
+  return skills.map((skill) => `${skill.name}\x1f${skill.displayName}\x1f${skill.path}\x1f${skill.scope ?? ''}\x1f${skill.description}`).join('\x1e')
+}
+
+function isTokenBoundaryWhitespace(token: Token | undefined, edge: 'before' | 'after'): boolean {
+  if (!token) return true
+  if (token.type === 'softbreak' || token.type === 'hardbreak') return true
+  if (token.type === 'text') {
+    if (!token.content) return true
+    const ch = edge === 'before' ? token.content.charAt(token.content.length - 1) : token.content.charAt(0)
+    return /\s/.test(ch)
+  }
+  return false
+}
 /** 每段正文最多渲染的行情卡片数，多出的仍按代码块显示。 */
 const MAX_STOCK_CARDS = 8
 function parseStockCard(content: string): StockCardParams | null {
@@ -157,6 +175,80 @@ function getSharedMarkdownEngine(): MarkdownEngine {
     const serialized = md.utils.escapeHtml(String(tokens[index].meta?.serialized ?? ""));
     const ariaLabel = md.utils.escapeHtml(translate(env)("chat.sessionMentionLabel", { name: label }));
     return `<span class="markdown-plugin-mention" data-session-mention="true" data-serialized="${serialized}" aria-label="${ariaLabel}">@${label}</span>`;
+  };
+
+  // 用户消息里实际触发的 Skill 手势（`/<name>`）：`/` 不是 markdown-it 的默认文本终止符，
+  // 因此在 inline 解析完成后按文本节点拆分，天然跳过行内代码、围栏代码块、公式与已有链接。
+  md.core.ruler.after("inline", "skill_mention", (state) => {
+    const skills = (state.env as MarkdownRenderEnv | undefined)?.skills;
+    if (!skills?.size) return;
+    for (const block of state.tokens) {
+      if (block.type !== "inline" || !block.children?.length) continue;
+      const children = block.children;
+      let linkDepth = 0;
+      let mutated = false;
+      const next: Token[] = [];
+      for (let index = 0; index < children.length; index += 1) {
+        const child = children[index]!;
+        if (child.type === "link_open") { linkDepth += 1; next.push(child); continue; }
+        if (child.type === "link_close") { linkDepth = Math.max(0, linkDepth - 1); next.push(child); continue; }
+        if (linkDepth > 0 || child.type !== "text" || !child.content.includes("/")) {
+          next.push(child);
+          continue;
+        }
+        const raw = child.content;
+        const matches = findSkillGestures(raw).filter((item) => {
+          if (!skills.has(item.name)) return false;
+          if (item.start === 0 && !isTokenBoundaryWhitespace(children[index - 1], "before")) return false;
+          if (item.end === raw.length && !isTokenBoundaryWhitespace(children[index + 1], "after")) return false;
+          return true;
+        });
+        if (!matches.length) {
+          next.push(child);
+          continue;
+        }
+        mutated = true;
+        let cursor = 0;
+        for (const item of matches) {
+          if (item.start > cursor) {
+            const before = new state.Token("text", "", 0);
+            before.content = raw.slice(cursor, item.start);
+            next.push(before);
+          }
+          const skillToken = new state.Token("skill_mention", "span", 0);
+          skillToken.meta = { skill: skills.get(item.name) };
+          next.push(skillToken);
+          cursor = item.end;
+        }
+        if (cursor < raw.length) {
+          const after = new state.Token("text", "", 0);
+          after.content = raw.slice(cursor);
+          next.push(after);
+        }
+      }
+      if (mutated) block.children = next;
+    }
+  });
+
+  md.renderer.rules.skill_mention = (tokens, index, _options, env) => {
+    const skill = (tokens[index].meta as { skill?: ResolvedInlineSkill } | null)?.skill;
+    if (!skill) return "";
+    const tr = translate(env);
+    const labelText = skill.displayName || skill.name;
+    const label = md.utils.escapeHtml(labelText);
+    const serialized = md.utils.escapeHtml(
+      skill.path ? serializeSkillEditorToken(labelText, skill.path) : `/${skill.name}`,
+    );
+    const ariaLabel = md.utils.escapeHtml(tr("chat.skillMentionLabel", { name: labelText }));
+    const detailText = skill.path ? `${tr(skillScopeKey(skill.scope))} · ${skill.path}` : `/${skill.name}`;
+    const detail = md.utils.escapeHtml(detailText);
+    const descAttr = skill.description ? ` data-markdown-tooltip-desc="${md.utils.escapeHtml(skill.description)}"` : "";
+    const inner = `${skillChipIconHtml("markdown-skill-mention-icon")}<span class="markdown-skill-mention-label">${label}</span>`;
+    if (skill.path) {
+      const escapedPath = md.utils.escapeHtml(skill.path);
+      return `<a href="#" class="markdown-skill-mention soft-ring focus-visible:soft-ring-active" data-skill-mention="true" data-skill-path="${escapedPath}" data-serialized="${serialized}" data-markdown-tooltip="${detail}" data-markdown-tooltip-title="${label}"${descAttr} aria-label="${ariaLabel}">${inner}</a>`;
+    }
+    return `<span class="markdown-skill-mention" data-skill-mention="true" data-serialized="${serialized}" data-markdown-tooltip="${detail}" data-markdown-tooltip-title="${label}"${descAttr} aria-label="${ariaLabel}">${inner}</span>`;
   };
 
   // 替换默认 fence 渲染器：输出带语言标头 + 独立复制按钮的代码块卡片
@@ -338,19 +430,21 @@ export function createMarkdown(t: MessageScope['t']) {
   /** 纯解析在渲染阶段完成；只把真正的图片读取和首次高亮加载留给 effect。 */
   function prepare(source: string, options: MarkdownOptions): MarkdownDocument {
     enableHighlight(md)
+    const skillsKey = skillCacheFingerprint(options.skills)
     const canCache =
       options.cache !== false &&
       !!options.locale &&
       !source.includes('![') &&
       (!!highlighter || (!source.includes('```') && !source.includes('~~~')))
     const cacheKey = canCache
-      ? `${options.locale}\0${highlighter ? '1' : '0'}\0${options.allowRemoteImages ? '1' : '0'}\0${options.stockCards ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${source}`
+      ? `${options.locale}\0${highlighter ? '1' : '0'}\0${options.allowRemoteImages ? '1' : '0'}\0${options.stockCards ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${skillsKey}\0${source}`
       : null
     if (cacheKey) {
       const hit = getCachedNodes(cacheKey)
       if (hit) return { nodes: hit }
     }
-    const env: MarkdownRenderEnv = { tableActions: options.tableActions !== false, t }
+    const skillMap = options.skills?.length ? new Map(options.skills.map((skill) => [skill.name, skill])) : undefined
+    const env: MarkdownRenderEnv = { tableActions: options.tableActions !== false, t, ...(skillMap ? { skills: skillMap } : {}) }
     // 共享引擎下若正文定义过全局 TeX 宏，先借 md.render('') 触发 katex 插件复位 macros，避免串味到其他消息。
     if (source.includes('\\gdef') || source.includes('\\global')) md.render('', env)
     const tokens = md.parse(source, env), pending: (() => Promise<void>)[] = []
@@ -401,7 +495,7 @@ export function createMarkdown(t: MessageScope['t']) {
       const nodes: MarkdownNode[] = [], buffered: Token[] = [], used = new Set<string>()
       // 高亮器可能在两次 renderNodes 之间加载好（resolve），键按渲染时的状态取。
       const prefix = reusable
-        ? `${options.locale ?? ''}\0${highlighter ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${references === undefined ? '' : JSON.stringify(references)}\0`
+        ? `${options.locale ?? ''}\0${highlighter ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${skillsKey}\0${references === undefined ? '' : JSON.stringify(references)}\0`
         : null
       /** 渲染一个顶层块；块的源文本没变时直接取上次的结果。分块清洗与整组清洗等价：每块都是完整闭合的片段。 */
       const renderBlock = (block: Token[]) => {

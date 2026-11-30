@@ -68,7 +68,7 @@ describe("从宿主的会话事件还原消息", () => {
     expect(blocks.find((block) => block.type === "tool")).toMatchObject({ item: { type: "toolCall", tool: "exit_plan_mode", arguments: { plan: "# 改名\n\nRe-plan if:\n- 有别的调用方" }, error: null } });
   });
 
-  it("用户消息带回界面的消息 id；宿主为显式调用注入的 Skill 记到这条消息上，正文去掉手势", () => {
+  it("用户消息带回界面的消息 id；宿主为显式调用注入的 Skill 记到这条消息上，正文保留行内手势", () => {
     const messages = messagesFromSessionEvents(SESSION, "/w", [
       turnStart(1),
       event("user/message", { role: "user", content: [{ type: "text", text: "/review\n看一下" }], source: { kind: "user", rpcId: "m-42" } }),
@@ -79,7 +79,7 @@ describe("从宿主的会话事件还原消息", () => {
     expect(messages.map((message) => message.role)).toEqual(["user", "assistant"]);
     expect(messages[0]).toMatchObject({
       clientUserMessageId: "m-42",
-      content: "看一下",
+      content: "/review\n看一下",
       skills: [{ id: "review", name: "review", displayName: "review", path: "" }],
     });
   });

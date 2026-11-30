@@ -10,7 +10,6 @@ import { appOnly } from '@/lib/session-app'
 import type { EditState } from '@/stores/react/thread-ops'
 import { Button } from '../ui/Button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import { SkillPill } from './SkillPill'
 import { MentionEditor } from './MentionEditor'
 import { FileSelectionReferenceChip, MessageAnnotationChip, ReferencePill, ReviewCommentChip } from './ReferenceChips'
 
@@ -129,7 +128,6 @@ export function MessageEditCard({ edit: providedEdit, sessionId, cwd }: { edit?:
   const remove = (ids: readonly string[]) => target.removeReferences(sessionId, [...ids])
   return <section data-message-edit={edit.message.id} aria-label={t('chat.message.editMessage')} className="w-full rounded-surface border border-border/70 bg-background">
     {/* 内边距分在各行，输入区自带 px-3.5 pt-3 pb-1。 */}
-    {!!draft.skills.length && <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5">{draft.skills.map(skill => <SkillPill key={skill.id} skill={skill} />)}</div>}
     {!!(draft.reviewComments.length || draft.references.length) && <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-2.5 pb-0.5">
       {!!draft.reviewComments.length && <ReviewCommentChip comments={draft.reviewComments} cwd={cwd} sessionId={sessionId} onRemove={ids => target.update(sessionId, { reviewComments: draft.reviewComments.filter(item => !ids.includes(item.id)) })} />}
       {!!references.annotations.length && <MessageAnnotationChip annotations={references.annotations} onRemove={remove} onEdit={id => target.editAnnotation(sessionId, id)} />}

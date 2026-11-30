@@ -393,7 +393,7 @@ export function createApplication(services: ApplicationServices) {
     ready: () => !lifetime.disposed && store.getState().phase === 'ready',
     busy: sessionBusy,
     canStart: sending.canStart, history: id => chat.ensureHistory(id), replace: replacements.replace, beforeSend: id => sending.gate.pass(id, 'send'), send: (snapshot, onAttempt) => sending.submitEdited(snapshot, onAttempt, undefined, true),
-    begin: () => composer.closeAnnotation(), discardSide: id => { void sideChats.discard(id) }, t: foundation.messages.t,
+    begin: () => composer.closeAnnotation(), discardSide: id => { void sideChats.discard(id) }, skills: id => composer.store.getState().skills.get(id)?.items ?? [], t: foundation.messages.t,
   })
   const sideChats: ReactSideChats = createSideChats(workspace, { chat: services.chat, session: services.session }, foundation.notices, {
     ready: () => !lifetime.disposed && store.getState().phase === 'ready', history: id => chat.ensureHistory(id),

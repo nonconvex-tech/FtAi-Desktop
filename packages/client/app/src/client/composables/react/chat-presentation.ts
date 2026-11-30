@@ -2,6 +2,7 @@ import type { ChatBlock, Message } from '@/types'
 import { presentMessagesByBackendTurn, canCollapseStreamingTrajectory, type PresentedChatMessage } from '@/lib/chat-turn-presentation'
 import { isSendFileItem } from '@/lib/send-file-display'
 import { markdownPlainText } from '@/lib/markdown-plain-text'
+import { ensureInlineSkillGestures } from '@/lib/skill-gestures'
 
 /** 展示投影也保持引用，B 的 delta 不能让 A 的 Markdown 重新解析。 */
 export function presentMessages(messages: readonly Message[], previous: readonly PresentedChatMessage[] = []) {
@@ -86,7 +87,7 @@ export function turnPreview(turn: ConversationTurn) {
   const { prompt, reply } = turn
   const answer = reply && reply.status !== 'error' ? reply.blocks?.length ? answerText(messageLayout(reply, false).answer) : reply.content : ''
   return {
-    prompt: markdownPlainText(prompt.promptDigest?.summary ?? prompt.content, PROMPT_PREVIEW_CHARS),
+    prompt: markdownPlainText(prompt.promptDigest?.summary ?? ensureInlineSkillGestures(prompt.content, prompt.skills), PROMPT_PREVIEW_CHARS),
     reply: markdownPlainText(answer, REPLY_PREVIEW_CHARS),
   }
 }

@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useState, useRef, type FocusEvent, type Mouse
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useApplication } from '@/composables/react/useApplication'
 import { createMarkdown, type MarkdownDocument } from '@/composables/react/markdown'
+import type { ResolvedInlineSkill } from '@/lib/skill-gestures'
 import { FeatureMarkdown } from '../FeatureSlot'
 import { useChatFeatures } from './context'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
@@ -32,21 +33,29 @@ function stockCardId(turnId: string | undefined, scope: string, cardIndex: numbe
  * stockCards 关掉时（用户消息、文件预览）```stock-card 按普通代码块显示。
  * streaming：回复还在生成，表格的复制、下载按钮隐藏（占位保留），生成结束后出现。
  */
-export const Markdown = memo(function Markdown({ source, cwd, messageId, role, segment = 'body', trusted = false, className = '', stockCards = true, stockCard, stockCardScope = 'content', streaming = false }: {
+export const Markdown = memo(function Markdown({ source, cwd, messageId, role, segment = 'body', trusted = false, className = '', stockCards = true, stockCard, stockCardScope = 'content', streaming = false, skills }: {
   source: string; cwd?: string; messageId?: string; role?: 'user' | 'assistant'; segment?: string; trusted?: boolean; className?: string
-  stockCards?: boolean; stockCard?: MarkdownStockCards; stockCardScope?: string; streaming?: boolean
+  stockCards?: boolean; stockCard?: MarkdownStockCards; stockCardScope?: string; streaming?: boolean; skills?: readonly ResolvedInlineSkill[]
 }) {
   const messages = useCoreMessages(), { t } = messages, locale = messages.locale(), application = useApplication(), features = useChatFeatures()
   const renderer = useMemo(() => createMarkdown(t), [t])
-  const prepared = useMemo(() => renderer.prepare(source, { cwd, allowRemoteImages: trusted, stockCards, locale, cache: !streaming, streaming, readImage: path => application.content.readImage(path) }), [source, cwd, trusted, stockCards, renderer, application, locale, streaming])
+  const prepared = useMemo(() => renderer.prepare(source, { cwd, allowRemoteImages: trusted, stockCards, locale, cache: !streaming, streaming, skills, readImage: path => application.content.readImage(path) }), [source, cwd, trusted, stockCards, renderer, application, locale, streaming, skills])
   const nodes = useMarkdownNodes(prepared)
-  const sourceGeneration = useRef(0), linkTooltip = useMarkdownTooltip(source), tables = useTableActions(linkTooltip.root, streaming)
+  const sourceGeneration = useRef(0), linkTooltip = useMarkdownTooltip(source, skills), tables = useTableActions(linkTooltip.root, streaming)
   useEffect(() => { sourceGeneration.current++; return () => { sourceGeneration.current++ } }, [source, cwd, messageId])
   function click(event: MouseEvent<HTMLDivElement>) {
     const target = event.target instanceof Element ? event.target : null
     const tableAction = target?.closest<HTMLElement>('[data-table-action]')
     if (tableAction) { event.preventDefault(); event.stopPropagation(); linkTooltip.clear(); if (event.type === 'click') tables.run(tableAction, event.detail === 0); return }
     if (target?.closest('[data-resource-link-ignore]')) { event.preventDefault(); return }
+    const skill = target?.closest<HTMLElement>('[data-skill-path]')
+    if (skill) {
+      event.preventDefault(); event.stopPropagation(); linkTooltip.clear()
+      const path = skill.dataset.skillPath
+      const ownerId = target?.closest<HTMLElement>('[data-resource-session], [data-chat-session]')?.dataset.resourceSession ?? target?.closest<HTMLElement>('[data-chat-session]')?.dataset.chatSession ?? application.workspace.store.getState().currentSessionId ?? undefined
+      if (path && (event.button === 0 || event.button === 1)) void application.content.previewFile(path, ownerId)
+      return
+    }
     // 图片提示 span 只提供悬停地址，点击仍属于外层链接，沿用原 resourceAnchorFromTarget 的语义。
     const link = target?.closest<HTMLElement>('a[data-resource-href]')
     if (link) { event.preventDefault(); event.stopPropagation(); linkTooltip.clear(); const generation = sourceGeneration.current; const ownerId = target?.closest<HTMLElement>('[data-resource-session], [data-chat-session]')?.dataset.resourceSession ?? target?.closest<HTMLElement>('[data-chat-session]')?.dataset.chatSession ?? application.workspace.store.getState().currentSessionId ?? undefined; if (event.button === 0 || event.button === 1) void application.content.requestLink(link.dataset.resourceHref ?? '', cwd, ownerId, () => sourceGeneration.current === generation) }
@@ -148,12 +157,12 @@ function anchorOf(element: HTMLElement, host: HTMLElement): Anchor {
  * 它们都在 innerHTML 里，Tooltip 挂不上去：根节点（relative）里放一个与元素同位同尺寸、不接收指针的隐形锚点作为 Trigger；没有锚点时不挂 Tooltip。
  * 取最近的 data-resource-href：图片文字嵌在外层链接里时显示图片自己的网址；批注编号等 ignore 区域主动撤下提示。
  */
-function useMarkdownTooltip(source: string) {
-  const root = useRef<HTMLDivElement>(null), hovered = useRef<HTMLElement | null>(null), focused = useRef<HTMLElement | null>(null), [anchor, setAnchor] = useState<Anchor & { text: string } | null>(null)
+function useMarkdownTooltip(source: string, skills?: readonly ResolvedInlineSkill[]) {
+  const root = useRef<HTMLDivElement>(null), hovered = useRef<HTMLElement | null>(null), focused = useRef<HTMLElement | null>(null), [anchor, setAnchor] = useState<Anchor & { text: string; title?: string; desc?: string } | null>(null)
   function sync() {
     const element = hovered.current ?? focused.current, text = element?.dataset.resourceHref ?? element?.dataset.markdownTooltip, host = root.current
     if (!element || !text || !host) { setAnchor(null); return }
-    setAnchor({ text, ...anchorOf(element, host) })
+    setAnchor({ text, title: element.dataset.markdownTooltipTitle, desc: element.dataset.markdownTooltipDesc, ...anchorOf(element, host) })
   }
   function resolve(target: EventTarget | null) {
     const element = target instanceof Element ? target : target instanceof Node ? target.parentElement : null
@@ -170,7 +179,7 @@ function useMarkdownTooltip(source: string) {
   }
   function clear() { hovered.current = null; focused.current = null; setAnchor(null) }
   // 正文重渲染会整块替换 innerHTML，旧锚点随之作废；没有提示时不写状态，流式增量不多出一次提交。
-  useEffect(() => { if (hovered.current || focused.current) clear() }, [source])
+  useEffect(() => { if (hovered.current || focused.current) clear() }, [source, skills])
   return {
     root, clear,
     handlers: {
@@ -181,7 +190,13 @@ function useMarkdownTooltip(source: string) {
     },
     tooltip: anchor && <Tooltip open onOpenChange={open => { if (!open) clear() }}>
       <TooltipTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={{ left: anchor.left, top: anchor.top, width: anchor.width, height: anchor.height }} /></TooltipTrigger>
-      <TooltipContent side="top" className="max-w-80 break-all">{anchor.text}</TooltipContent>
+      {anchor.title
+        ? <TooltipContent side="top" className="max-w-md text-left">
+          <div className="font-medium">{anchor.title}</div>
+          {anchor.desc && <div className="mt-0.5 text-muted-foreground">{anchor.desc}</div>}
+          <div className="mt-0.5 break-all text-muted-foreground">{anchor.text}</div>
+        </TooltipContent>
+        : <TooltipContent side="top" className="max-w-80 break-all">{anchor.text}</TooltipContent>}
     </Tooltip>,
   }
 }

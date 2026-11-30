@@ -21,12 +21,14 @@ import { AnswerCards, Outputs } from './Outputs'
 import { AttachmentList } from './AttachmentList'
 import { FileSelectionReferenceChip, MessageAnnotationChip, ReferencePill, ReviewCommentChip } from './ReferenceChips'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import { SkillPill } from './SkillPill'
 import { HandoffMilestone } from '../panels/Worktrees'
 import { MessageAction, MessageEditCard } from './MessageEdit'
 import { TurnUsageButton } from './TurnUsage'
+import { ensureInlineSkillGestures, resolveMessageSkills } from '@/lib/skill-gestures'
+import type { Skill } from '@/types'
 
 const EMPTY_ANSWER: ReturnType<typeof messageLayout>['answer'] = []
+const EMPTY_SKILLS: readonly Skill[] = []
 
 function hasMoreThanLines(text: string, max: number): boolean {
   let lines = 1, pos = -1
@@ -83,10 +85,15 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const activeTranscript = layout.visible.some(block => block.type === 'reasoning' ? !block.endedAt : block.type === 'tool' && taskItemStatus(block.item) === 'inProgress')
   const answer = collapsed ? layout.answer : EMPTY_ANSWER, intermediate = collapsed ? layout.intermediate : layout.visible
   const hasTrajectory = intermediate.length > 0 || entry.turnHistory.length > 0
+  const hasSkills = isPromptMessage(message) && !!message.skills?.length
+  // 仅含 Skill 的用户消息才订阅会话 Skill 目录，避免目录加载唤醒普通消息重渲染。
+  const sessionSkills = useStore(application.composer.store, state => hasSkills ? state.skills.get(message.sessionId)?.items : undefined)
+  const resolvedSkills = useMemo(() => hasSkills ? resolveMessageSkills(message.skills, sessionSkills ?? EMPTY_SKILLS, t) : undefined, [hasSkills, message.skills, sessionSkills, t])
+  const displayContent = useMemo(() => hasSkills ? ensureInlineSkillGestures(message.content, message.skills) : message.content, [hasSkills, message.content, message.skills])
   const digest = message.promptDigest
-  const body = digest && !expanded ? digest.summary : message.content
+  const body = digest && !expanded ? digest.summary : displayContent
   // 有摘要的消息由摘要按钮统一控制折叠，不再叠一层长消息截断。
-  const long = !digest && (message.content.length > 600 || hasMoreThanLines(message.content, 8))
+  const long = !digest && (displayContent.length > 600 || hasMoreThanLines(displayContent, 8))
   // 已发送的引用分成审阅评论、编号批注、文件选区与其余引用四类芯片，只读。
   const sent = useMemo(() => { const references = message.references ?? []; return { annotations: numberMessageAnnotations(references), files: fileSelectionReferences(references), others: otherNonMessageReferences(references) } }, [message.references])
   // 定时任务卡与打开聊天卡按整轮（含同轮前置片段）收集 id，流式期间也显示。
@@ -159,22 +166,21 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     <div className={'relative '+(editing ? 'w-full max-w-full' : 'max-w-(--user-chat-width)')}>
       {/* 附件在编辑时仍留在卡片上方，编辑卡里不再重复列出。 */}
       {!!message.attachments?.length && <AttachmentList className="mb-1.5 justify-end" attachments={message.attachments} />}
-      {!editing && !!message.skills?.length && <div className="mb-1.5 flex flex-wrap items-center justify-end gap-1">{message.skills.map(skill => <SkillPill key={skill.id} skill={skill} />)}</div>}
       {!editing && (!!message.reviewComments?.length || !!message.references?.length) && <div className="mb-1.5 flex flex-wrap items-center justify-end gap-1">
         {!!message.reviewComments?.length && <ReviewCommentChip comments={message.reviewComments} cwd={cwd} sessionId={message.sessionId} />}
         {!!sent.annotations.length && <MessageAnnotationChip annotations={sent.annotations} />}
         {!!sent.files.length && <FileSelectionReferenceChip references={sent.files} />}
         {sent.others.map(reference => <ReferencePill key={reference.id} reference={reference} />)}
       </div>}
-      {editing ? <MessageEditCard sessionId={message.sessionId} cwd={cwd} /> : message.content && <div className="user-message-bubble text-chat text-foreground">
+      {editing ? <MessageEditCard sessionId={message.sessionId} cwd={cwd} /> : displayContent && <div className="user-message-bubble text-chat text-foreground">
         {/* 长消息默认收起：限高与底部渐隐只作用在正文层，展开按钮留在气泡内。 */}
-        <div className={'user-message-content text-selectable'+(long && !expanded ? ' user-message-collapsed' : '')}><Markdown source={body} cwd={cwd} messageId={message.id} role="user" trusted stockCards={false} /></div>
+        <div className={'user-message-content text-selectable'+(long && !expanded ? ' user-message-collapsed' : '')}><Markdown source={body} cwd={cwd} messageId={message.id} role="user" trusted stockCards={false} skills={resolvedSkills} /></div>
         {digest ? <Tooltip><TooltipTrigger asChild><button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}><IconPrompt className="size-3" aria-hidden="true" />{t('chat.message.promptDigest.badge')}<IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="top">{t(expanded ? 'chat.message.promptDigest.hideOriginal' : 'chat.message.promptDigest.showOriginal')}</TooltipContent></Tooltip>
           : long && <button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}><IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" />{t(expanded ? 'chat.message.collapse' : 'chat.message.expandAll')}</button>}
       </div>}
       {!editing && !embedded && <div className="absolute right-0 top-full mt-1 hidden items-center justify-end gap-1.5 text-xs text-muted-foreground group-hover:flex">
         <span className="whitespace-nowrap text-2xs text-muted-foreground/70">{formatMessageTime(message.createdAt, messages.locale(), t('time.yesterday'))}</span>
-        <CopyButton text={message.content} />{message.role === 'user' && canEdit !== false && <MessageAction sessionId={message.sessionId} messageId={message.id} kind="edit" shown={canEdit} hasTurnId={!!message.turnId} />}
+        <CopyButton text={displayContent} />{message.role === 'user' && canEdit !== false && <MessageAction sessionId={message.sessionId} messageId={message.id} kind="edit" shown={canEdit} hasTurnId={!!message.turnId} />}
       </div>}
     </div>
   </article>

@@ -1,6 +1,7 @@
-import type { ChatAttachment, ChatReference, ChatSkill, Message, ReviewComment } from "@/types";
+import type { ChatAttachment, ChatReference, ChatSkill, Message, ReviewComment, Skill } from "@/types";
 import { cloneChatReferences } from "./chat-reference.ts";
 import { cloneReviewComments } from "./review-comment.ts";
+import { resolveMessageSkills, skillGesturesToEditorTokens } from "./skill-gestures.ts";
 
 const FORK_TITLE_SUFFIX = /^(.*)（(\d+)）$/u;
 
@@ -82,13 +83,28 @@ export interface MessageEditDraft {
   skills: ChatSkill[];
 }
 
-/** 编辑器始终从已发送消息创建独立草稿，取消时无需回滚主消息或 composer。 */
-export function createMessageEditDraft(message: Message): MessageEditDraft {
+/** 编辑器始终从已发送消息创建独立草稿，取消时无需回滚主消息或 composer；行内 Skill 还原为可编辑 chip。 */
+export function createMessageEditDraft(
+  message: Message,
+  availableSkills: readonly Skill[] = [],
+  t: (key: string) => string = (key) => key,
+): MessageEditDraft {
+  const resolved = resolveMessageSkills(message.skills, availableSkills, t);
+  const skills: ChatSkill[] = resolved
+    .filter((item) => Boolean(item.path))
+    .map((item) => ({
+      id: item.path,
+      name: item.name,
+      displayName: item.displayName,
+      path: item.path,
+      scope: item.scope,
+      pluginId: item.pluginId,
+    }));
   return {
-    content: message.content,
+    content: skillGesturesToEditorTokens(message.content, resolved),
     references: cloneChatReferences(message.references ?? []),
     reviewComments: cloneReviewComments(message.reviewComments ?? []),
-    skills: message.skills?.map((item) => ({ ...item })) ?? [],
+    skills,
   };
 }
 
