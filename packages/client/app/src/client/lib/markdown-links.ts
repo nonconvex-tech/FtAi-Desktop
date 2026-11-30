@@ -318,7 +318,10 @@ export function createMarkdownEditorSkill(label: string, skillPath: string, seri
   chip.dataset.serialized = serialized;
   chip.className = "skill-composer-chip";
   chip.insertAdjacentHTML("beforeend", skillChipIconHtml());
-  chip.append(document.createTextNode(label));
+  const labelNode = document.createElement("span");
+  labelNode.className = "skill-composer-chip-label";
+  labelNode.textContent = label;
+  chip.append(labelNode);
   return chip;
 }
 

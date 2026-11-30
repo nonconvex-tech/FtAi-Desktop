@@ -138,6 +138,15 @@
   opacity: 0.8;
 }
 
+/* 同 .markdown-skill-mention-label：避免 inline-flex 取首子项 SVG 底边作基线导致芯片整体偏高。 */
+.plugin-composer-editor :is(.skill-composer-chip-label),
+.react-mention-editor :is(.skill-composer-chip-label) {
+  min-width: 0;
+  overflow: clip;
+  text-overflow: ellipsis;
+  align-self: baseline;
+}
+
 .plugin-composer-editor :is(.plugin-mention-chip) {
   color: var(--primary);
 }
