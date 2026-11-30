@@ -64,6 +64,31 @@ export function marketDisplayVersion(
   );
 }
 
+/**
+ * 合成能力包图标数据源：
+ * - 市场托管包（`namespace === "market"` 或由该市场条目托管）优先采用市场下发的 `icon`（管理端换图可即时生效，不必重发包），缺失时回退包内清单 `icon`；
+ * - 手动/内置包保留包内清单 `icon`，仅在本地未声明图标时按同名市场条目补全；
+ * - 同时透传市场分类以统一无图兜底图标。
+ */
+export function resolvePackGlyphSource(
+  pack: PackEntry | undefined,
+  marketEntry: PackMarketEntry | undefined,
+): { id?: string; name: string; icon?: string; category?: string } {
+  if (!pack) return marketEntry!;
+  const managedByMarket =
+    pack.namespace === "market" ||
+    Boolean(marketEntry?.managedByMarket && marketEntry.installedId === pack.id);
+  const icon = managedByMarket
+    ? marketEntry?.icon || pack.icon
+    : pack.icon || marketEntry?.icon;
+  return {
+    id: pack.id,
+    name: pack.name,
+    icon,
+    category: marketEntry?.category,
+  };
+}
+
 /** 结合进行中的安装态与已安装列表，组装市场条目的展示视图。 */
 export function resolveMarketItem(
   entry: PackMarketEntry,

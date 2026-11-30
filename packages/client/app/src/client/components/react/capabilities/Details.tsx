@@ -72,6 +72,7 @@ import {
   packErrorText,
   packSourceLabel,
   resolveMarketItem,
+  resolvePackGlyphSource,
   useCapabilities,
   useCapabilityAction,
   useMarketPackInstall,
@@ -368,7 +369,7 @@ export function PackDetail({
       : "",
   ].filter(Boolean);
 
-  const glyphSource = pack ?? resolvedMarketEntry!;
+  const glyphSource = resolvePackGlyphSource(pack, resolvedMarketEntry);
   const version = pack?.version ?? displayVersion?.version ?? "";
   const developer =
     pack?.developerName ||

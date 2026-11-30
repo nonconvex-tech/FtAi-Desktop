@@ -1709,3 +1709,105 @@ it("「更多」里的功能页可以固定到图标栏，右键入口移回「�
   await openMenu(moreTrigger());
   expect(menuLabels().some((label) => label.includes("Alpha"))).toBe(true);
 });
+
+it("市场托管已安装能力包在列表卡与详情页复用市场下发的图标，且精选标签可跨分类筛选", async () => {
+  const f = await fixture();
+  const marketIcon = "https://cdn.ft.tech/uploads/desktop-pack-market/icons/finance-motion-video.png";
+  const installedPack = {
+    ...testPack("finance-motion-video@market"),
+    name: "finance-motion-video",
+    namespace: "market",
+    displayName: "财经动态视频",
+    description: "基于真实财经数据生成动态视频",
+    icon: undefined,
+  };
+  vi.mocked(f.capabilities.packs.list).mockResolvedValue([installedPack]);
+  vi.mocked(f.capabilities.market).mockResolvedValue({
+    categories: [
+      { id: "productivity", name: { "zh-CN": "效率", "en-US": "Productivity" } },
+      { id: "development", name: { "zh-CN": "研发协作", "en-US": "Development" } },
+    ],
+    packs: [
+      {
+        name: "finance-motion-video",
+        locales: {
+          "zh-CN": {
+            displayName: "财经动态视频",
+            description: "基于真实财经数据生成动态视频",
+            tags: ["财经视频"],
+          },
+        },
+        author: "FtAi Team",
+        category: "productivity",
+        icon: marketIcon,
+        preinstalled: true,
+        featured: true,
+        versions: [
+          {
+            version: "1.0.0",
+            source: { type: "npm", package: "@ftai-packs/finance-motion-video", integrity: "sha512-TEST" },
+            capabilities: { skills: 1, mcpServers: 0, apps: 0, hooks: 0, mcpServerNames: [], hasStdioMcp: false },
+            withdrawn: false,
+            compatible: true,
+          },
+        ],
+        status: "installed",
+        managedByMarket: true,
+        installedId: "finance-motion-video@market",
+        installedScope: "market",
+        installedVersion: "1.0.0",
+        targetVersion: "1.0.0",
+        installedWithdrawn: false,
+      },
+      {
+        name: "github",
+        locales: {
+          "zh-CN": { displayName: "GitHub", description: "GitHub 仓库协作", tags: [] },
+        },
+        category: "development",
+        preinstalled: false,
+        featured: false,
+        versions: [
+          {
+            version: "1.0.0",
+            source: { type: "git", url: "https://example.com/github.git" },
+            capabilities: { skills: 1, mcpServers: 1, apps: 0, hooks: 0, mcpServerNames: ["github"], hasStdioMcp: true },
+            withdrawn: false,
+            compatible: true,
+          },
+        ],
+        status: "notInstalled",
+        managedByMarket: false,
+        installedId: null,
+        installedScope: null,
+        installedVersion: null,
+        targetVersion: "1.0.0",
+        installedWithdrawn: false,
+      },
+    ],
+  });
+
+  f.shell.openCapabilities({ tab: "packs" });
+  await f.render(h(CapabilityCenter));
+  await vi.waitFor(() => {
+    const imgs = [...f.el.querySelectorAll<HTMLImageElement>('img[alt="finance-motion-video"]')];
+    // 顶部已安装卡片 + 底部市场条目均展示市场图标
+    expect(imgs.length).toBe(2);
+    expect(imgs.every((img) => img.src === marketIcon)).toBe(true);
+  });
+
+  // 点击「精选」筛选，仅保留 featured 条目
+  const featuredTab = [...f.el.querySelectorAll("button")].find(
+    (btn) => btn.textContent?.includes("精选") && btn.textContent?.includes("1"),
+  );
+  expect(featuredTab).toBeTruthy();
+  await click(featuredTab!);
+  expect(f.el.textContent).not.toContain("GitHub 仓库协作");
+
+  // 进入已安装能力包详情页，同样显示市场图标
+  f.shell.openCapabilities({ tab: "packs", id: "finance-motion-video@market" });
+  await vi.waitFor(() => {
+    const detailImg = f.el.querySelector<HTMLImageElement>('img[alt="finance-motion-video"]');
+    expect(detailImg?.src).toBe(marketIcon);
+  });
+});

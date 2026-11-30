@@ -60,6 +60,7 @@ import {
   packErrorText,
   packSourceLabel,
   resolveMarketItem,
+  resolvePackGlyphSource,
   useCapabilities,
   useCapabilityAction,
   useMarketPackInstall,
@@ -470,10 +471,12 @@ function PluginCenter({
       resolveMarketItem(entry, packs, installing),
     );
 
-  // 为已安装能力包建立市场条目索引（仅市场托管包支持更新与已撤回标注）。
+  // 为已安装能力包建立市场条目索引（仅市场托管包支持更新与已撤回标注；按名索引仅用于图标与分类补全）。
   const marketByPackId = new Map<string, MarketItem>();
+  const marketByPackName = new Map<string, PackMarketEntry>();
   const updateByPackId = new Map<string, MarketItem>();
   for (const item of allMarket) {
+    marketByPackName.set(item.entry.name, item.entry);
     if (item.installed && item.entry.managedByMarket) {
       marketByPackId.set(item.installed.id, item);
       if (item.status === "updateAvailable") {
@@ -663,7 +666,10 @@ function PluginCenter({
                   >
                     <div className="relative shrink-0">
                       <Glyph
-                        plugin={pack}
+                        plugin={resolvePackGlyphSource(
+                          pack,
+                          marketItem?.entry ?? marketByPackName.get(pack.name),
+                        )}
                         className={cn(
                           "size-10 rounded-xl",
                           !pack.enabled && "opacity-50",
