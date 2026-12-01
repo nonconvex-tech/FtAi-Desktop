@@ -27,7 +27,10 @@ use cu_protocol::{
 };
 use ftai_agent::registry::{TOOLS, Tool};
 use ftai_agent::remote::{ENGINE, EngineConfig};
-use ftai_ext::{AgentRef, ModelApi, ModelRoute, ModelSpec, RouteCredentials, ToolExecution};
+use ftai_ext::{
+    AgentRef, ModelApi, ModelRoute, ModelSpec, RouteCredentials, SessionActivityRequest,
+    ToolExecution, WorkspaceSessionStop,
+};
 use ftai_framework::{App, PluginStatus};
 use ftai_llm::LlmError;
 use ftai_llm::routes::{CredentialSource, LLM, ModelRoutes};
@@ -74,7 +77,8 @@ const UNKNOWN_MODIFIER_MESSAGE: &str = "Invalid params: unknown modifier \"hyper
 // ── 假小程序 ──────────────────────────────────────────────────────────────────
 
 /// 每个方法一条预先定好的回复（`{"result": …}` 或 `{"error": …}`），没准备的回「方法不存在」；
-/// 收到的请求交给测试。
+/// 收到的请求交给测试。回复写成 `{"sequence": [回复, …]}` 时按这个方法收到的次数依次回，
+/// 回完了一直回最后一条（同一个窗口先截图、后不截图地读两次）。
 fn fake_helper(
     dir: &tempfile::TempDir,
     replies: HashMap<&'static str, Value>,
@@ -82,15 +86,34 @@ fn fake_helper(
     let socket = dir.path().join("h.sock");
     let listener = UnixListener::bind(&socket).unwrap();
     let replies = Arc::new(replies);
+    let counts = Arc::new(std::sync::Mutex::new(HashMap::new()));
     let (sender, receiver) = mpsc::unbounded_channel();
     tokio::spawn(async move {
         while let Ok((stream, _)) = listener.accept().await {
             let sender = sender.clone();
             let replies = replies.clone();
-            tokio::spawn(async move { serve(stream, sender, replies).await });
+            let counts = counts.clone();
+            tokio::spawn(async move { serve(stream, sender, replies, counts).await });
         }
     });
     (socket, receiver)
+}
+
+/// 这个方法这一次该回哪条：普通回复原样回；`sequence` 按收到的次数取，取完了回最后一条。
+fn next_reply(
+    replies: &HashMap<&'static str, Value>,
+    counts: &std::sync::Mutex<HashMap<String, usize>>,
+    method: &str,
+) -> Option<Value> {
+    let reply = replies.get(method)?;
+    let Some(sequence) = reply.get("sequence").and_then(Value::as_array) else {
+        return Some(reply.clone());
+    };
+    let mut counts = counts.lock().unwrap();
+    let seen = counts.entry(method.to_string()).or_insert(0);
+    let picked = sequence.get(*seen).or_else(|| sequence.last()).cloned();
+    *seen += 1;
+    picked
 }
 
 /// 回复按原样写上线（`error` 或 `result` 整段照抄，不经协议类型）。
@@ -98,13 +121,14 @@ async fn serve(
     stream: UnixStream,
     sender: mpsc::UnboundedSender<Request>,
     replies: Arc<HashMap<&'static str, Value>>,
+    counts: Arc<std::sync::Mutex<HashMap<String, usize>>>,
 ) {
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let request: Request = serde_json::from_str(&line).unwrap();
         let id = request.id.clone().unwrap_or(Value::Null);
-        let reply = replies.get(request.method.as_str()).cloned();
+        let reply = next_reply(&replies, &counts, request.method.as_str());
         let _ = sender.send(request);
         let response = match reply {
             Some(reply) if reply.get("error").is_some() => {
@@ -171,6 +195,24 @@ fn state(screenshot_error: &ErrorData) -> AppStateResult {
 
 fn state_reply(screenshot_error: &ErrorData) -> Value {
     json!({ "result": serde_json::to_value(state(screenshot_error)).unwrap() })
+}
+
+/// 读状态的回复带一张截图，`scale` 是截图像素对窗口里点的比例。
+fn shot_state_reply(scale: f64) -> Value {
+    json!({ "result": {
+        "app": { "bundle_id": APP, "name": "企业微信", "pid": 47573 },
+        "window_id": WINDOW,
+        "launched": false,
+        "total_elements": 1,
+        "elements": [{
+            "index": 1, "role": "AXButton", "title": "会议", "enabled": true, "focused": false,
+            "selected": false, "actions": ["AXPress"], "depth": 0
+        }],
+        "screenshot": {
+            "path": "/var/folders/x/T/ftai-cu-screenshots/window-1-0.jpg",
+            "width": 1600, "height": 1200, "scale": scale
+        }
+    }})
 }
 
 fn windows_reply() -> Value {
@@ -333,6 +375,24 @@ impl Harness {
             .unwrap_or_else(|| panic!("没注册 {name}"))
     }
 
+    /// 给企业微信的窗口截一张图（按坐标的动作要先有这个窗口的截图），返回模型看到的文字。
+    async fn snap(&mut self) -> String {
+        let (text, requests) = self
+            .run(
+                "computer_get_app_state",
+                json!({
+                    "display_title": "截图看看",
+                    "bundle_id": APP,
+                    "window_id": WINDOW,
+                    "screenshot": true
+                }),
+            )
+            .await;
+        assert!(requests.iter().any(|r| r.method == "app.state"), "{text}");
+        assert!(text.contains("Screenshot:"), "截图要成功：{text}");
+        text
+    }
+
     /// 执行一次工具，返回模型看到的文本与这次发给小程序的请求。
     async fn run(&mut self, name: &str, arguments: Value) -> (String, Vec<Request>) {
         let exec = ToolExecution {
@@ -359,11 +419,12 @@ impl Harness {
 
 /// 悬停一下企业微信窗口里的一点，返回模型看到的文字。
 async fn hover_with(screenshot_error: &ErrorData) -> Option<String> {
-    let mut h = harness(HashMap::from([(
-        "app.hover",
-        hover_reply(screenshot_error),
-    )]))
+    let mut h = harness(HashMap::from([
+        ("app.hover", hover_reply(screenshot_error)),
+        ("app.state", shot_state_reply(1.0)),
+    ]))
     .await?;
+    h.snap().await;
     let (text, requests) = h
         .run(
             "computer_hover",
@@ -570,7 +631,12 @@ async fn 认不出的键名与修饰键_模型看到参数错误与原样的说�
 
 /// 点一下企业微信窗口里的一点，小程序回 `reply`；返回模型看到的失败结果（JSON）。
 async fn click_failing_with(reply: Value) -> Option<Value> {
-    let mut h = harness(HashMap::from([("app.click", reply)])).await?;
+    let mut h = harness(HashMap::from([
+        ("app.click", reply),
+        ("app.state", shot_state_reply(1.0)),
+    ]))
+    .await?;
+    h.snap().await;
     let (text, requests) = h
         .run(
             "computer_click",
@@ -609,9 +675,16 @@ async fn 命中到元素那条路被本应用窗口盖住_模型同样看到_win
     // 插件只看得到回复、分不出是哪条路：小程序一侧的用例（`helper/tests/point_click_fallback.rs`
     // 「命中元素在本应用盖住请求窗口的另一个窗口里…」）断言那条路回的就是 `window_covered_wire` 这一段，
     // 这里锁住插件拿到它给模型的码与提示，并核对点击参数原样下发（给的是坐标、没有编号）。
-    let Some(mut h) = harness(HashMap::from([("app.click", window_covered_wire())])).await else {
+    let Some(mut h) = harness(HashMap::from([
+        ("app.click", window_covered_wire()),
+        ("app.state", shot_state_reply(1.0)),
+    ]))
+    .await
+    else {
         return;
     };
+    // 坐标是截图像素；截图比例为 1 时换算前后一样，这里核对的仍是原样下发。
+    h.snap().await;
     let (text, requests) = h
         .run(
             "computer_click",
@@ -674,8 +747,10 @@ async fn 契约_window_covered_的线上名与插件给模型的码和提示() {
 const TIMEOUT_HINT: &str = "The app did not respond in time. It may still be busy, and the action \
      may already have taken effect. Read the app state again before retrying.";
 
-/// 点击、悬停、拖拽共用的坐标参数精简说明原文（详细看图/禁猜/禁脚本算坐标规则移至已加载提示词段）。
-const POINT_DESCRIPTION: &str = "Window pt from top-left (never guess).";
+/// 点击、悬停、拖拽共用的坐标参数说明原文：只用截图里看到的位置，坐标就是
+/// 这个窗口最近一次截图的像素，由插件换成点。
+const POINT_DESCRIPTION: &str = "Pixel (x, y) in this window's latest screenshot, from its top-left; \
+     the same pixels as element boxes in computer_get_app_state (never guess).";
 
 /// 小程序按协议类型回的超时（线上形状由协议类型给，不手写）。
 fn timeout_wire() -> Value {
@@ -755,6 +830,7 @@ fn action_replies() -> HashMap<&'static str, Value> {
     HashMap::from([
         ("app.click", ok.clone()),
         ("app.drag", ok),
+        ("app.state", shot_state_reply(1.0)),
         (
             "app.hover",
             json!({ "result": { "method": "mouse", "confirmed": false } }),
@@ -856,6 +932,7 @@ async fn 当前模型收图_按坐标照常发给小程序() {
         return;
     };
     h.use_model(true);
+    h.snap().await;
     for (tool, args) in point_calls() {
         let (text, requests) = h.run(tool, args).await;
         assert!(
@@ -872,21 +949,23 @@ async fn 当前模型收图_按坐标照常发给小程序() {
 }
 
 #[tokio::test]
-async fn 读应用状态说明引导视觉模型用_read_image_并按_scale_换算坐标() {
+async fn 读应用状态说明引导视觉模型用_read_image_坐标就是截图像素_不再要模型换算() {
     let Some(h) = harness(HashMap::new()).await else {
         return;
     };
-    let state_tool = h.tool("computer_get_app_state");
+    let description = &h.tool("computer_get_app_state").schema.description;
     assert!(
-        state_tool.schema.description.contains("read_image")
-            && state_tool.schema.description.contains("scale"),
-        "读状态说明应给出 read_image 与 scale 换算：{}",
-        state_tool.schema.description
+        description.contains("read_image") && description.contains("pixels"),
+        "读状态说明应给出 read_image，并说明坐标是截图像素：{description}"
+    );
+    assert!(
+        !description.contains("scale") && !description.contains("divide"),
+        "不再要模型按 scale 换算：{description}"
     );
 }
 
 #[tokio::test]
-async fn 悬停截图输出对齐_render_state_带_px_per_pt_与引号路径() {
+async fn 悬停截图输出对齐_render_state_只写像素尺寸与引号路径() {
     let reply = json!({
         "result": {
             "method": "mouse",
@@ -914,8 +993,10 @@ async fn 悬停截图输出对齐_render_state_带_px_per_pt_与引号路径() {
         )
         .await;
     assert!(
-        text.contains("Screenshot: 1200x800 px, scale 2 px/pt."),
-        "悬停截图尺寸行要与 render_state 一致：{text}"
+        text.contains("Screenshot: 1200x800 px.")
+            && !text.contains("scale")
+            && !text.contains("px/pt"),
+        "悬停截图尺寸行要与 render_state 一致，不再给模型 scale：{text}"
     );
     assert!(
         text.contains("Screenshot file: \"/var/folders/x/T/ftai-cu-screenshots/window-1-0.jpg\""),
@@ -1123,4 +1204,422 @@ async fn 连接失败文案报_ftai_computer_use_而非内部_helper_术语() {
     let text = result.text();
     assert!(text.contains("FtAi Computer Use"), "{text}");
     assert!(!text.contains("computer-use helper"), "{text}");
+}
+
+// ── 坐标是截图像素 ─────────────────────────────────
+
+/// 这个窗口还没截过图就按坐标操作时给模型的提示原文。
+const POINT_NEEDS_SCREENSHOT_HINT: &str = "Points are pixels in this window's latest screenshot, and \
+     this window has no screenshot yet. Call computer_get_app_state with screenshot: true, view it \
+     with read_image, then give the point in its pixels.";
+
+/// 这次发给小程序的某个方法的参数。
+fn sent<'a>(requests: &'a [Request], method: &str) -> &'a Value {
+    requests
+        .iter()
+        .find(|request| request.method == method)
+        .and_then(|request| request.params.as_ref())
+        .unwrap_or_else(|| {
+            panic!(
+                "要发出 {method}：{:?}",
+                requests.iter().map(|r| &r.method).collect::<Vec<_>>()
+            )
+        })
+}
+
+#[tokio::test]
+async fn 截图之后按像素点击悬停拖拽_换成点再发给小程序() {
+    let mut replies = action_replies();
+    replies.insert("app.state", shot_state_reply(2.0));
+    let Some(mut h) = harness(replies).await else {
+        return;
+    };
+    h.snap().await;
+    let mut calls = point_calls().into_iter();
+
+    let (tool, args) = calls.next().unwrap();
+    let (text, requests) = h.run(tool, args).await;
+    assert_eq!(
+        sent(&requests, "app.click")["point"],
+        json!({ "x": 120.0, "y": 95.0 }),
+        "{text}"
+    );
+
+    let (tool, args) = calls.next().unwrap();
+    let (text, requests) = h.run(tool, args).await;
+    assert_eq!(
+        sent(&requests, "app.hover")["point"],
+        json!({ "x": 120.0, "y": 95.0 }),
+        "{text}"
+    );
+
+    let (tool, args) = calls.next().unwrap();
+    let (text, requests) = h.run(tool, args).await;
+    let drag = sent(&requests, "app.drag");
+    assert_eq!(drag["from"], json!({ "x": 5.0, "y": 5.0 }), "{text}");
+    assert_eq!(drag["to"], json!({ "x": 120.0, "y": 95.0 }), "{text}");
+}
+
+#[tokio::test]
+async fn 这个窗口没截过图就按坐标操作_都拒绝并提示先截图_不连小程序() {
+    let Some(mut h) = harness(action_replies()).await else {
+        return;
+    };
+    for (tool, args) in point_calls() {
+        let (text, requests) = h.run(tool, args).await;
+        let reply: Value = serde_json::from_str(&text)
+            .unwrap_or_else(|error| panic!("{tool}：失败结果是一段 JSON（{error}）：{text}"));
+        assert_eq!(reply["status"], "error", "{tool}：{reply}");
+        assert_eq!(
+            reply["code"], "computer_point_needs_screenshot",
+            "{tool}：{reply}"
+        );
+        assert_eq!(
+            reply["hint"], POINT_NEEDS_SCREENSHOT_HINT,
+            "{tool}：{reply}"
+        );
+        assert!(
+            requests.is_empty(),
+            "{tool}：拦在插件里，不连小程序：{:?}",
+            requests.iter().map(|r| &r.method).collect::<Vec<_>>()
+        );
+    }
+}
+
+#[tokio::test]
+async fn 别的窗口的截图不算() {
+    let Some(mut h) = harness(action_replies()).await else {
+        return;
+    };
+    h.snap().await;
+    let (text, requests) = h
+        .run(
+            "computer_click",
+            json!({
+                "display_title": "点另一个窗口",
+                "bundle_id": APP,
+                "window_id": WINDOW + 1,
+                "point": { "x": 240.0, "y": 190.0 }
+            }),
+        )
+        .await;
+    assert!(text.contains("computer_point_needs_screenshot"), "{text}");
+    assert!(
+        requests.is_empty(),
+        "{:?}",
+        requests.iter().map(|r| &r.method).collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
+async fn 悬停带回的截图也算这个窗口最近一次截图() {
+    let mut replies = action_replies();
+    replies.insert("app.state", shot_state_reply(2.0));
+    replies.insert(
+        "app.hover",
+        json!({ "result": {
+            "method": "mouse", "confirmed": false,
+            "screenshot": { "path": "/var/folders/x/T/hover.jpg", "width": 1200, "height": 900, "scale": 1.5 }
+        }}),
+    );
+    let Some(mut h) = harness(replies).await else {
+        return;
+    };
+    h.snap().await;
+    // 按编号悬停，带回一张比例 1.5 的截图：之后的坐标按它换算
+    h.run(
+        "computer_hover",
+        json!({ "display_title": "悬停", "bundle_id": APP, "window_id": WINDOW, "element": 1 }),
+    )
+    .await;
+    let (text, requests) = h
+        .run(
+            "computer_click",
+            json!({
+                "display_title": "点按钮",
+                "bundle_id": APP,
+                "window_id": WINDOW,
+                "point": { "x": 300.0, "y": 150.0 }
+            }),
+        )
+        .await;
+    assert_eq!(
+        sent(&requests, "app.click")["point"],
+        json!({ "x": 200.0, "y": 100.0 }),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn 读状态结果只写截图像素尺寸_不再给模型_scale() {
+    let mut replies = action_replies();
+    replies.insert("app.state", shot_state_reply(2.0));
+    let Some(mut h) = harness(replies).await else {
+        return;
+    };
+    let text = h.snap().await;
+    assert!(text.contains("Screenshot: 1600x1200 px."), "{text}");
+    assert!(!text.contains("scale") && !text.contains("px/pt"), "{text}");
+}
+
+// ── 编号表附元素在截图里的框（照 Claude） ──────────────────────────────────
+
+/// 读状态的回复：一个没名字的按钮，窗口里 (18, 197.5) 起 16×24 点；`scale` 为 None 时这次没截图。
+fn framed_state_reply(scale: Option<f64>) -> Value {
+    let mut result = json!({
+        "app": { "bundle_id": APP, "name": "企业微信", "pid": 47573 },
+        "window_id": WINDOW,
+        "launched": false,
+        "total_elements": 1,
+        "elements": [{
+            "index": 98, "role": "AXButton", "enabled": true, "focused": false,
+            "selected": false, "actions": ["AXPress"], "depth": 0,
+            "frame": { "x": 18.0, "y": 197.5, "width": 16.0, "height": 24.0 }
+        }]
+    });
+    if let Some(scale) = scale {
+        result["screenshot"] = json!({
+            "path": "/var/folders/x/T/ftai-cu-screenshots/window-1-0.jpg",
+            "width": 1600, "height": 1200, "scale": scale
+        });
+    }
+    json!({ "result": result })
+}
+
+/// 不截图读一次这个窗口的状态。
+async fn read_without_screenshot(h: &mut Harness) -> String {
+    h.run(
+        "computer_get_app_state",
+        json!({ "display_title": "再读一次", "bundle_id": APP, "window_id": WINDOW }),
+    )
+    .await
+    .0
+}
+
+#[tokio::test]
+async fn 截图后编号表的元素行附截图像素的框() {
+    let mut replies = action_replies();
+    replies.insert("app.state", framed_state_reply(Some(2.0)));
+    let Some(mut h) = harness(replies).await else {
+        return;
+    };
+    let text = h.snap().await;
+    assert!(
+        text.contains("[98] \"AXButton\" [36,395 32×48] actions=\"AXPress\""),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn 这次没截图时按这个窗口上次截图的倍数附框() {
+    let mut replies = action_replies();
+    replies.insert(
+        "app.state",
+        json!({ "sequence": [framed_state_reply(Some(2.0)), framed_state_reply(None)] }),
+    );
+    let Some(mut h) = harness(replies).await else {
+        return;
+    };
+    let _ = h.snap().await;
+    let text = read_without_screenshot(&mut h).await;
+    assert!(!text.contains("Screenshot:"), "这次确实没截图：{text}");
+    assert!(text.contains(" [36,395 32×48] "), "{text}");
+}
+
+#[tokio::test]
+async fn 会话归档后_它记下的截图倍数一并清掉_再读不附框() {
+    let mut replies = action_replies();
+    replies.insert(
+        "app.state",
+        json!({ "sequence": [framed_state_reply(Some(2.0)), framed_state_reply(None)] }),
+    );
+    let Some(mut h) = harness(replies).await else {
+        return;
+    };
+    let _ = h.snap().await;
+
+    // 会话归档：按会话记下的状态都要丢掉，截图倍数也在其中
+    h.app
+        .context()
+        .parallel::<WorkspaceSessionStop, ftai_remote::RemoteError>(SessionActivityRequest {
+            session_id: SESSION.into(),
+        })
+        .await;
+
+    let text = read_without_screenshot(&mut h).await;
+    assert!(
+        text.contains("[98] \"AXButton\" actions="),
+        "归档前截的图不再用来附框：{text}"
+    );
+    assert!(!text.contains('×'), "{text}");
+}
+
+#[tokio::test]
+async fn 这个窗口没截过图时编号表不附框() {
+    let mut replies = action_replies();
+    replies.insert("app.state", framed_state_reply(None));
+    let Some(mut h) = harness(replies).await else {
+        return;
+    };
+    let text = read_without_screenshot(&mut h).await;
+    assert!(text.contains("[98] \"AXButton\" actions="), "{text}");
+    assert!(!text.contains('×'), "没有截图就没有像素坐标：{text}");
+}
+
+#[tokio::test]
+async fn 查找结果按上次截图的倍数附框() {
+    let mut replies = action_replies();
+    replies.insert("app.state", framed_state_reply(Some(2.0)));
+    replies.insert(
+        "app.find",
+        json!({ "result": { "elements": [{
+            "index": 98, "role": "AXButton", "enabled": true, "focused": false,
+            "selected": false, "actions": ["AXPress"], "depth": 0,
+            "frame": { "x": 18.0, "y": 197.5, "width": 16.0, "height": 24.0 }
+        }] } }),
+    );
+    let Some(mut h) = harness(replies).await else {
+        return;
+    };
+    let _ = h.snap().await;
+    let (text, _) = h
+        .run(
+            "computer_find",
+            json!({ "display_title": "找按钮", "bundle_id": APP, "window_id": WINDOW, "role": "AXButton" }),
+        )
+        .await;
+    assert!(text.contains("[98] AXButton [36,395 32×48]"), "{text}");
+}
+
+#[tokio::test]
+async fn 读状态说明讲清元素框是截图像素() {
+    let Some(h) = harness(HashMap::new()).await else {
+        return;
+    };
+    let description = &h.tool("computer_get_app_state").schema.description;
+    assert!(
+        description.contains("[x,y width×height]"),
+        "读状态说明要讲元素行里框的写法：{description}"
+    );
+}
+
+#[tokio::test]
+async fn 执行动作说明照_codex_按下用点击_不以_axpress_为例() {
+    let Some(h) = harness(HashMap::new()).await else {
+        return;
+    };
+    let description = &h.tool("computer_perform_action").schema.description;
+    assert!(
+        !description.contains("AXPress"),
+        "不再拿 AXPress 当例子：{description}"
+    );
+    assert!(
+        description.contains("computer_click"),
+        "按下、点击要指向 computer_click：{description}"
+    );
+    let action =
+        &h.tool("computer_perform_action").schema.parameters["properties"]["action"]["description"];
+    assert!(
+        !action.to_string().contains("AXPress"),
+        "参数说明也不拿 AXPress 当例子：{action}"
+    );
+}
+
+#[tokio::test]
+async fn 点击说明事先讲后台点击的按下可能带_command_键() {
+    let Some(h) = harness(HashMap::new()).await else {
+        return;
+    };
+    let description = &h.tool("computer_click").schema.description;
+    assert!(
+        description.contains("Command key") && description.contains("background"),
+        "照 Claude：事先讲清后台点击可能带 Command 键、结果会注明：{description}"
+    );
+    assert!(!description.contains("held"), "{description}");
+}
+
+#[tokio::test]
+async fn 坐标参数说明讲明与编号表元素框同一套像素() {
+    // 照 Claude（「the AX summary lines use the same space」）：给模型一个能核对的锚点，不提倍数与换算。
+    let Some(h) = harness(HashMap::new()).await else {
+        return;
+    };
+    for (tool, key) in [
+        ("computer_click", "point"),
+        ("computer_hover", "point"),
+        ("computer_drag", "from"),
+        ("computer_drag", "to"),
+    ] {
+        let description = h.tool(tool).schema.parameters["properties"][key]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            description.contains("element boxes") && description.contains("computer_get_app_state"),
+            "{tool}.{key}：要说清与编号表元素框同一套像素：{description}"
+        );
+        assert!(
+            !description.contains("scale") && !description.contains("divide"),
+            "{tool}.{key}：不提倍数与换算：{description}"
+        );
+    }
+}
+
+/// 按键时目标窗口抬了却没成主窗口（或应用不让抬），小程序回 `action_unsupported`，模型该先点一下这个窗口。
+const PRESS_KEY_WINDOW_HINT: &str = "Keys go to the app's main window, and this window could not be \
+     made the main window in the background. Click inside this window first, then retry.";
+
+#[tokio::test]
+async fn 按键回_action_unsupported_模型看到先点一下这个窗口的提示() {
+    let Some(mut h) = harness(HashMap::from([(
+        "app.pressKey",
+        json!({
+            "error": serde_json::to_value(RpcError::business(ErrorData::code(ErrorCode::ActionUnsupported)))
+                .unwrap()
+        }),
+    )]))
+    .await
+    else {
+        return;
+    };
+    let (text, _) = h
+        .run(
+            "computer_press_key",
+            json!({ "display_title": "按回车", "bundle_id": APP, "window_id": WINDOW, "key": "return" }),
+        )
+        .await;
+    let reply: Value = serde_json::from_str(&text)
+        .unwrap_or_else(|error| panic!("失败结果是一段 JSON（{error}）：{text}"));
+    assert_eq!(reply["code"], "computer_action_unsupported", "{reply}");
+    assert_eq!(reply["hint"], PRESS_KEY_WINDOW_HINT, "{reply}");
+}
+
+/// 按键回报里提示模型重读状态的那句。
+const PRESS_KEY_UNCONFIRMED_NOTE: &str =
+    "Key presses cannot be confirmed; read the app state again to check the effect.";
+
+/// 按一次回车，小程序回 `report`；返回模型看到的文字。
+async fn press_return_with(report: Value) -> Option<String> {
+    let mut h = harness(HashMap::from([(
+        "app.pressKey",
+        json!({ "result": report }),
+    )]))
+    .await?;
+    let (text, _) = h
+        .run(
+            "computer_press_key",
+            json!({ "display_title": "按回车", "bundle_id": APP, "window_id": WINDOW, "key": "return" }),
+        )
+        .await;
+    Some(text)
+}
+
+#[tokio::test]
+async fn 按键投出去没确认_照旧提示模型重读状态() {
+    let Some(text) = press_return_with(json!({ "method": "keyboard", "confirmed": false })).await
+    else {
+        return;
+    };
+    assert!(text.contains("keyboard, NOT confirmed"), "{text}");
+    assert!(text.contains(PRESS_KEY_UNCONFIRMED_NOTE), "{text}");
 }

@@ -134,6 +134,7 @@ struct Probe {
     holds: Arc<Mutex<Vec<(&'static str, Instant)>>>,
     keys: PostedKeys,
     moved: Arc<Mutex<Vec<Point>>>,
+    warped: Arc<Mutex<Vec<Point>>>,
 }
 
 impl Probe {
@@ -144,6 +145,7 @@ impl Probe {
             holds: system.hold_log.clone(),
             keys: system.posted_keys.clone(),
             moved: system.moved_mouse.clone(),
+            warped: system.warped_cursor.clone(),
         }
     }
 
@@ -478,7 +480,12 @@ fn 坐标处拿不到元素_目标在后台_后台带_cmd_定向点这个坐标_
     );
     assert!(probe.activated.lock().unwrap().is_empty(), "前台不动");
     assert!(probe.holds.lock().unwrap().is_empty(), "后台点击不暂扣");
-    assert!(probe.moved.lock().unwrap().is_empty(), "光标不动");
+    assert!(probe.moved.lock().unwrap().is_empty(), "不发全局的光标移动");
+    assert_eq!(
+        *probe.warped.lock().unwrap(),
+        vec![SCREEN, CURSOR_HOME],
+        "光标瞬移到落点，点完放回原位"
+    );
 }
 
 #[test]

@@ -57,8 +57,11 @@ fn state_with(error: Option<ErrorData>) -> AppStateResult {
         focused: None,
         selected_text: None,
         truncated: None,
+        hidden_items: 0,
         screenshot: None,
         screenshot_error: error,
+        changes: None,
+        settle: None,
     }
 }
 

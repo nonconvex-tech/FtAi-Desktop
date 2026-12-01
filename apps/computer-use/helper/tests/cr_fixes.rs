@@ -152,7 +152,9 @@ fn 对非主窗口按键时先_raise_再投递_前台始终不变() {
                 window(OTHER_WINDOW, false, window_node().build()),
             ],
         ))
-        .with_frontmost(FINDER);
+        .with_frontmost(FINDER)
+        // 抬完要回读：这里是抬成了的情形。
+        .raising_makes_main();
     let events = system.events.clone();
     let keys = system.posted_keys.clone();
     let activated = system.activated_pids.clone();

@@ -33,8 +33,11 @@ fn state(focus_stolen: FocusStolen) -> AppStateResult {
         focused: None,
         selected_text: None,
         truncated: None,
+        hidden_items: 0,
         screenshot: None,
         screenshot_error: None,
+        changes: None,
+        settle: None,
     }
 }
 
@@ -44,6 +47,7 @@ fn report(focus_stolen: FocusStolen) -> ActionReport {
         confirmed: true,
         value_after: None,
         press_carried_command: false,
+        command_may_change_selection: None,
         foreground_held_ms: None,
         waited_ms: None,
         menu_closed: false,

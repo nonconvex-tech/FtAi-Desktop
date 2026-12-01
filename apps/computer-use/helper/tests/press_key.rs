@@ -93,8 +93,9 @@ fn 按回车_投递_return_键() {
     let report: ActionReport = result_of(&reply);
 
     assert_eq!(report.method, ActionMethod::Keyboard, "{report:?}");
-    // §十：按键没法回读，投递成功即 confirmed = true，value_after 不给。
-    assert!(report.confirmed, "投递成功即算确认：{report:?}");
+    // 按键没法回读：照 Claude，投递成功也报未确认（原来投出去即算确认，
+    // 「打开」面板上 Esc 没生效也报了已确认），value_after 不给。
+    assert!(!report.confirmed, "按键没法核对，报未确认：{report:?}");
     assert_eq!(report.value_after, None, "按键没有可回读的值");
     assert_eq!(
         *keys.lock().unwrap(),
@@ -567,4 +568,134 @@ fn 窗口不存在时按键报_window_unavailable_且不投递() {
         "不该有 raise 或 activate"
     );
     assert!(activated.lock().unwrap().is_empty());
+}
+
+// ---------- 抬窗口之后回读焦点窗口 ----------
+//
+// 按键落在应用的焦点窗口上。面板窗口（提醒框、独立的打开/存储面板）能成为焦点窗口，却成不了主窗口，
+// 所以按键前要求的是「目标成为焦点窗口」，不是主窗口。
+
+const OTHER_WINDOW: u32 = 12;
+
+/// 文本编辑两个窗口：`DOC_WINDOW` 是主窗口，`OTHER_WINDOW` 不是。
+fn textedit_two_windows() -> FakeSystem {
+    FakeSystem::new()
+        .with_app(app(
+            TEXTEDIT,
+            "文本编辑",
+            501,
+            vec![
+                window(DOC_WINDOW, true, window_node().node(text_field()).build()),
+                window(
+                    OTHER_WINDOW,
+                    false,
+                    window_node().node(text_field()).build(),
+                ),
+            ],
+        ))
+        .with_frontmost(FINDER)
+}
+
+#[test]
+fn 目标不是焦点窗口_抬了也没成焦点窗口_一个键都不投_报_action_unsupported() {
+    // 实机上文本编辑在后台时 `AXRaise` 把窗口排到最前，主窗口却没变，按键落进了原来的主窗口。
+    let system = textedit_two_windows();
+    let keys = system.posted_keys.clone();
+    let events = system.events.clone();
+    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
+
+    let reply = press_key(&service, TEXTEDIT, OTHER_WINDOW, "return", &[]);
+
+    assert_eq!(business_code(&reply), "action_unsupported", "{reply}");
+    assert!(keys.lock().unwrap().is_empty(), "明知会落进别的窗口就不投");
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec![raised(OTHER_WINDOW)],
+        "抬过一次，没投"
+    );
+}
+
+#[test]
+fn 目标不是焦点窗口_抬成了焦点窗口_照常投键() {
+    let system = textedit_two_windows().raising_makes_main();
+    let keys = system.posted_keys.clone();
+    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
+
+    let reply = press_key(&service, TEXTEDIT, OTHER_WINDOW, "return", &[]);
+
+    let report: ActionReport = result_of(&reply);
+    assert_eq!(report.method, ActionMethod::Keyboard, "{report:?}");
+    assert_eq!(
+        {
+            let posted = keys.lock().unwrap().clone();
+            posted
+                .into_iter()
+                .map(|(pid, key, _)| (pid, key))
+                .collect::<Vec<_>>()
+        },
+        vec![(501, KeyName::Return)]
+    );
+}
+
+/// 文本编辑的文档窗口（主窗口）与一个面板。`panel_focused` 为真时面板已是焦点窗口（主窗口仍是文档窗口）。
+fn textedit_with_panel(panel_focused: bool) -> FakeSystem {
+    let mut doc = window(DOC_WINDOW, true, window_node().node(text_field()).build());
+    let mut panel = window(
+        OTHER_WINDOW,
+        false,
+        window_node().node(text_field()).build(),
+    )
+    .into_panel();
+    if panel_focused {
+        doc.info.focused = false;
+        panel.info.focused = true;
+    }
+    FakeSystem::new()
+        .with_app(app(TEXTEDIT, "文本编辑", 501, vec![doc, panel]))
+        .with_frontmost(FINDER)
+}
+
+#[test]
+fn 目标是面板_抬起来成了焦点窗口但成不了主窗口_照常投键() {
+    let system = textedit_with_panel(false).raising_makes_main();
+    let keys = system.posted_keys.clone();
+    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
+
+    let reply = press_key(&service, TEXTEDIT, OTHER_WINDOW, "return", &[]);
+
+    let report: ActionReport = result_of(&reply);
+    assert_eq!(report.method, ActionMethod::Keyboard, "{report:?}");
+    assert_eq!(
+        {
+            let posted = keys.lock().unwrap().clone();
+            posted
+                .into_iter()
+                .map(|(pid, key, _)| (pid, key))
+                .collect::<Vec<_>>()
+        },
+        vec![(501, KeyName::Return)]
+    );
+}
+
+#[test]
+fn 目标面板已是焦点窗口_不用抬_直接投键() {
+    let system = textedit_with_panel(true);
+    let keys = system.posted_keys.clone();
+    let events = system.events.clone();
+    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
+
+    let reply = press_key(&service, TEXTEDIT, OTHER_WINDOW, "escape", &[]);
+
+    let report: ActionReport = result_of(&reply);
+    assert_eq!(report.method, ActionMethod::Keyboard, "{report:?}");
+    assert_eq!(keys.lock().unwrap().len(), 1, "投了一个键");
+    assert!(
+        !events
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|event| event.starts_with("raise:")),
+        "已是焦点窗口就不抬：{:?}",
+        events.lock().unwrap()
+    );
 }

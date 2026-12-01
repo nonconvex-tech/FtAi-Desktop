@@ -93,6 +93,7 @@ fn 结果用现有的动作回报() {
         confirmed: false,
         value_after: None,
         press_carried_command: false,
+        command_may_change_selection: None,
         foreground_held_ms: None,
         waited_ms: None,
         menu_closed: false,

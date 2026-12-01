@@ -28,6 +28,7 @@ fn report(method: ActionMethod) -> ActionReport {
         confirmed: false,
         value_after: None,
         press_carried_command: false,
+        command_may_change_selection: None,
         foreground_held_ms: None,
         waited_ms: None,
         menu_closed: false,
@@ -208,6 +209,7 @@ fn app_activate_已从方法表删除() {
 fn 动作回报的新字段_线上名字与缺省() {
     let full = ActionReport {
         press_carried_command: true,
+        command_may_change_selection: None,
         foreground_held_ms: Some(120),
         waited_ms: Some(1500),
         menu_closed: true,
@@ -276,11 +278,12 @@ fn 悬停结果是动作回报加截图_回报字段平铺在顶层() {
 
 // ---------- 给模型看的文字 ----------
 
-/// 带 Cmd 的点击回报里的那句：说清 Cmd 只在这一下按着、没有键一直按着、为什么要先看选区。
-/// 取代原来的 `, pressed with Cmd` 与句末 ` Check the selection and caret before typing or deleting.`
-/// （模型把前者读成了 Cmd 键卡住）。
-const CMD_CLICK_NOTE: &str = ", Cmd held during this click only. No key stays held. A Cmd-click can \
-     extend the selection or add a caret, so check the selection and caret before typing or deleting.";
+/// 带 Cmd 的点击回报里的那几句（照 Claude）：说清是为了在后台送达应用、这一下按下带了
+/// Command 键，以及为什么要先看选区。不再说「held」「没有键一直按着」：原来的说法 `Cmd held during this
+/// click only. No key stays held.` 仍被 DeepSeek Flash 读成用户的 Cmd 键卡住了。单独成句，接在动作行的句号后面。
+const CMD_CLICK_NOTE: &str = "To reach the app in the background, the press carried the Command key. \
+     Most targets ignore it, but a list may have toggled this item instead of selecting only it, and \
+     an editor may have added a second caret; check the selection and carets before typing or deleting.";
 
 #[test]
 fn 带_cmd_的原始点击_回报是新说法_没带_cmd_的没有这句() {
@@ -290,17 +293,21 @@ fn 带_cmd_的原始点击_回报是新说法_没带_cmd_的没有这句() {
     });
     assert_eq!(
         text,
-        format!("Action: raw_event, NOT confirmed{CMD_CLICK_NOTE}"),
+        format!("Action: raw_event, NOT confirmed. {CMD_CLICK_NOTE}"),
         "只有这一项时整行一字不差"
     );
     assert!(
-        !text.contains("pressed with Cmd"),
+        !text.contains("pressed with Cmd") && !text.contains("Cmd held"),
         "旧说法会被读成 Cmd 键卡住：{text}"
+    );
+    assert!(
+        !CMD_CLICK_NOTE.contains("held"),
+        "不用「held」，免得读成键一直按着"
     );
     assert_eq!(text.lines().count(), 1, "回报只占一行：{text}");
 
-    // 与别的几项同时出现：那句挪到整行最后，前面各项照原来的顺序用逗号连接；
-    // 整行只有这句末尾一个句号收尾，不出现 `., ` 这种断句。
+    // 与别的几项同时出现：那几句放在整行最后，前面各项照原来的顺序用逗号连接、以句号收尾；
+    // 不出现 `., ` 这种断句（那几句单独成句）。
     let text = render_action(&ActionReport {
         press_carried_command: true,
         waited_ms: Some(300),
@@ -317,7 +324,7 @@ fn 带_cmd_的原始点击_回报是新说法_没带_cmd_的没有这句() {
         text,
         format!(
             "Action: raw_event, NOT confirmed, waited 300 ms for the user, foreground held 120 ms, \
-             popup menu closed, focus taken by \"com.example.app\" (focus restored){CMD_CLICK_NOTE}"
+             popup menu closed, focus taken by \"com.example.app\" (focus restored). {CMD_CLICK_NOTE}"
         ),
         "那句在整行最后"
     );
@@ -333,12 +340,12 @@ fn 带_cmd_的原始点击_回报是新说法_没带_cmd_的没有这句() {
     });
     assert_eq!(
         text,
-        format!("Action: raw_event, NOT confirmed, waited 300 ms for the user{CMD_CLICK_NOTE}"),
+        format!("Action: raw_event, NOT confirmed, waited 300 ms for the user. {CMD_CLICK_NOTE}"),
         "那句在整行最后"
     );
 
     // 别的应用跳上来时：逗号项照旧以句号收尾，接因果那句，Cmd 那几句自成一句放在最后。
-    let cmd_sentences = CMD_CLICK_NOTE.trim_start_matches(", ");
+    let cmd_sentences = CMD_CLICK_NOTE;
     let text = render_action(&ActionReport {
         press_carried_command: true,
         focus_stolen: Some(FocusStolen {
@@ -393,6 +400,8 @@ fn 带_cmd_的原始点击_回报是新说法_没带_cmd_的没有这句() {
             "Cmd-click",
             "pressed with Cmd",
             "Check the selection and caret",
+            "Command key",
+            "check the selection and carets",
         ] {
             assert!(
                 !text.contains(fragment),

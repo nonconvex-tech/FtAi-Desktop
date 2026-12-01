@@ -4,7 +4,10 @@
 //! 大部分是没有文字、没有动作的中间分组层，对模型没有用。
 
 use crate::system::{AxError, AxNode, NodeInfo};
-use cu_protocol::{Element, Rect, Truncation, truncate_value};
+use cu_protocol::{
+    Element, ElementChange, MAX_LISTED_CHANGES, Rect, StateChanges, Truncation, truncate_value,
+};
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 /// 一次遍历的上限，先到哪个算哪个。
@@ -29,6 +32,8 @@ pub struct ElementTable {
     pub selected_text: Option<String>,
     /// 遍历被截断的原因。
     pub truncated: Option<Truncation>,
+    /// 可滚动的容器只读了看得见的那部分时，滚出可视区、没读的子元素个数（见 [`AxNode::hidden_children`]）。
+    pub hidden_items: usize,
 }
 
 /// 遍历以 `window` 为根的 AX 树，裁剪、编号。
@@ -59,7 +64,13 @@ pub struct Snapshot<N: AxNode> {
     /// 读这张表时窗口在屏幕上的原点。动作前核对位置要用它把表里的窗口内坐标换回屏幕坐标：
     /// 之后窗口可能被挪走，那时再问系统要原点会把整张表都算成过期。
     pub origin: Option<(f64, f64)>,
+    /// 遍历时见过加载迹象（进度条、忙碌转圈，见 [`LOADING_ROLES`]）：等界面稳定时据此多等一段。
+    /// 转圈通常没有文字、没有动作，不进编号表，所以在遍历时记，不从编号表里找。
+    pub loading: bool,
 }
+
+/// 算作「还在加载」的角色：进度条与忙碌转圈。
+pub const LOADING_ROLES: [&str; 2] = ["AXProgressIndicator", "AXBusyIndicator"];
 
 /// 遍历并编号，同时留下每个编号的元素引用。裁剪规则与 `build_table` 相同。
 pub fn build_snapshot<N: AxNode>(
@@ -76,6 +87,7 @@ pub fn build_snapshot<N: AxNode>(
         focused: None,
         selected_text: None,
         truncated: None,
+        hidden_items: 0,
     };
     let mut nodes: Vec<N> = Vec::new();
     // 第一个自报 `AXFocused` 的元素（编号与选中文字）。应用级焦点读不到时（Chromium 内核的应用
@@ -92,6 +104,7 @@ pub fn build_snapshot<N: AxNode>(
         .map(|n| (n, 0))
         .collect();
     let mut visited = 0usize;
+    let mut loading = false;
     while let Some((node, depth)) = stack.pop() {
         // 先判上限再读节点：每读一个节点都可能跨进程问对方应用，慢应用要靠这里及时停下。
         if visited >= limits.max_nodes {
@@ -108,6 +121,9 @@ pub fn build_snapshot<N: AxNode>(
         let Ok(info) = node.info() else {
             continue;
         };
+        if LOADING_ROLES.contains(&info.role.as_str()) {
+            loading = true;
+        }
         if info.focused && table.selected_text.is_none() {
             table.selected_text = info
                 .selected_text
@@ -124,8 +140,13 @@ pub fn build_snapshot<N: AxNode>(
             depth
         };
         // 先取子节点再把节点本身收进 `nodes`：`children` 借的是这个节点，
-        // 一旦把它移走就借不到了。
-        let children = node.children().ok();
+        // 一旦把它移走就借不到了。容器报了看得见的那部分就只读那部分（见
+        // `system::visible_subset`）：滚出可视区的行不读、不编号。
+        let children = node.visible_children().ok();
+        // 略过的行累加起来：编号表与查找结果据此告诉模型还有几行没读、要用先滚动。
+        if children.is_some() {
+            table.hidden_items += node.hidden_children();
+        }
         if kept {
             let index = table.elements.len() as u32 + 1;
             if info.focused && table.focused.is_none() {
@@ -162,7 +183,139 @@ pub fn build_snapshot<N: AxNode>(
         table,
         nodes,
         origin,
+        loading,
     })
+}
+
+/// 两次读到的界面是不是一样（等界面稳定用）：元素的文字、状态、层级与顺序都一样就算一样，
+/// 不看位置：动画、滚动条之类只让位置抖动，等它停下没有意义，也可能永远停不下。
+pub fn same_state(before: &ElementTable, after: &ElementTable) -> bool {
+    before.selected_text == after.selected_text
+        && before.elements.len() == after.elements.len()
+        && before
+            .elements
+            .iter()
+            .zip(&after.elements)
+            .all(|(a, b)| without_frame(a) == without_frame(b))
+}
+
+fn without_frame(element: &Element) -> Element {
+    Element {
+        frame: None,
+        ..element.clone()
+    }
+}
+
+/// 认同一个元素用的键：角色、子角色、标题、说明（编号每次读都重排，不能用编号认）。
+fn identity(element: &Element) -> (&str, Option<&str>, Option<&str>, Option<&str>) {
+    (
+        element.role.as_str(),
+        element.subrole.as_deref(),
+        element.title.as_deref(),
+        element.description.as_deref(),
+    )
+}
+
+/// 这几项变了算「变化」；只挪了位置不算。
+fn state_differs(before: &Element, after: &Element) -> bool {
+    before.value != after.value
+        || before.enabled != after.enabled
+        || before.selected != after.selected
+        || before.focused != after.focused
+}
+
+/// 相对上一次读状态的变化。先按元素引用对上（两次读到的是同一个界面元素），对不上的再按 [`identity`]
+/// 对上，同一个键出现多次的按出现顺序一一对上；都对不上的，这次有的是新增、上次有的是消失。
+/// 三类各自的个数是全部的；列出来的合计最多 [`MAX_LISTED_CHANGES`] 条，先列变化（最能说明上一个动作的效果），
+/// 再列新增、消失。
+///
+/// 为什么先按引用：文字元素的内容在值里，名字基本为空，只按角色和名字对就只能按顺序配对；列表顶部插入或
+/// 滚动一行，后面的行全被错配成「变化」，名额被噪声占满。`before_nodes`、`after_nodes` 与两份元素一一对应，
+/// 给不全（长度对不上）时只按名字对。
+pub fn diff_elements<N: AxNode>(
+    before: &[Element],
+    before_nodes: &[N],
+    after: &[Element],
+    after_nodes: &[N],
+) -> StateChanges {
+    // 每个这次的元素对上的上次元素的位置；没对上为 None。
+    let mut pair: Vec<Option<usize>> = vec![None; after.len()];
+    let mut matched = vec![false; before.len()];
+    if before_nodes.len() == before.len() && after_nodes.len() == after.len() {
+        // 按引用：先按哈希分桶，桶里再用 `is_same` 确认（哈希可能撞上）。
+        let mut buckets: HashMap<u64, Vec<usize>> = HashMap::new();
+        for (i, node) in before_nodes.iter().enumerate() {
+            if let Some(hash) = node.identity_hash() {
+                buckets.entry(hash).or_default().push(i);
+            }
+        }
+        for (k, node) in after_nodes.iter().enumerate() {
+            let Some(candidates) = node.identity_hash().and_then(|hash| buckets.get(&hash)) else {
+                continue;
+            };
+            if let Some(&i) = candidates
+                .iter()
+                .find(|&&i| !matched[i] && before_nodes[i].is_same(node))
+            {
+                matched[i] = true;
+                pair[k] = Some(i);
+            }
+        }
+    }
+    // 剩下的按角色与名字、按出现顺序对。
+    let mut pending: HashMap<_, VecDeque<usize>> = HashMap::new();
+    for (i, element) in before.iter().enumerate() {
+        if !matched[i] {
+            pending.entry(identity(element)).or_default().push_back(i);
+        }
+    }
+    for (k, element) in after.iter().enumerate() {
+        if pair[k].is_some() {
+            continue;
+        }
+        if let Some(i) = pending
+            .get_mut(&identity(element))
+            .and_then(VecDeque::pop_front)
+        {
+            matched[i] = true;
+            pair[k] = Some(i);
+        }
+    }
+    let mut added = Vec::new();
+    let mut changed = Vec::new();
+    for (k, element) in after.iter().enumerate() {
+        match pair[k] {
+            Some(i) => {
+                if state_differs(&before[i], element) {
+                    changed.push(ElementChange {
+                        before: before[i].clone(),
+                        after: element.clone(),
+                    });
+                }
+            }
+            None => added.push(element.clone()),
+        }
+    }
+    let removed: Vec<Element> = before
+        .iter()
+        .zip(&matched)
+        .filter(|(_, matched)| !**matched)
+        .map(|(element, _)| element.clone())
+        .collect();
+
+    let (added_count, removed_count, changed_count) = (added.len(), removed.len(), changed.len());
+    let mut room = MAX_LISTED_CHANGES;
+    let changed = take_listed(changed, &mut room);
+    let added = take_listed(added, &mut room);
+    let removed = take_listed(removed, &mut room);
+    StateChanges {
+        added_count,
+        removed_count,
+        changed_count,
+        added,
+        removed,
+        changed,
+    }
 }
 
 /// 节点要不要进编号表：带文字（标题、值、说明任一非空）、可操作或有焦点（含自报的焦点）。
@@ -250,4 +403,11 @@ impl ElementTable {
             .cloned()
             .collect()
     }
+}
+
+/// 按剩下的名额截断一个列表，并扣掉用掉的名额。
+fn take_listed<T>(mut list: Vec<T>, room: &mut usize) -> Vec<T> {
+    list.truncate(*room);
+    *room -= list.len();
+    list
 }

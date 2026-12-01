@@ -226,13 +226,22 @@ async fn serve(stream: UnixStream, helper: FakeHelper) {
                 "total_elements": 0,
                 "elements": [],
             }),
-            "app.state" => json!({
-                "app": { "bundle_id": TEXTEDIT, "name": "文本编辑", "pid": 501 },
-                "window_id": params["window_id"].as_u64().unwrap_or(DOC as u64),
-                "launched": false,
-                "total_elements": 0,
-                "elements": [],
-            }),
+            "app.state" => {
+                let mut state = json!({
+                    "app": { "bundle_id": TEXTEDIT, "name": "文本编辑", "pid": 501 },
+                    "window_id": params["window_id"].as_u64().unwrap_or(DOC as u64),
+                    "launched": false,
+                    "total_elements": 0,
+                    "elements": [],
+                });
+                // 要了截图就回一张比例为 1 的（坐标按它从像素换成点，比例 1 时不变）。
+                if !params["screenshot"].is_null() {
+                    state["screenshot"] = json!({
+                        "path": "/tmp/ftai-cu-test.jpg", "width": 800, "height": 600, "scale": 1.0
+                    });
+                }
+                state
+            }
             "app.click" => {
                 let (x, y) = helper
                     .click_landing
@@ -487,20 +496,22 @@ impl Harness {
             .text()
     }
 
+    /// 读一次状态，带截图：按坐标的动作要先有这个窗口的截图（假小程序回的截图比例为 1）。
     async fn read_state(&self, session: &str, window_id: u32) -> String {
         self.tool(
             session,
             "computer_get_app_state",
-            json!({ "bundle_id": TEXTEDIT, "window_id": window_id }),
+            json!({ "bundle_id": TEXTEDIT, "window_id": window_id, "screenshot": true }),
         )
         .await
     }
 
+    /// 点一下（按编号）。卡片光标取假小程序回报的落点，与点击用编号还是坐标无关。
     async fn click(&self, session: &str, window_id: u32) -> String {
         self.tool(
             session,
             "computer_click",
-            json!({ "bundle_id": TEXTEDIT, "window_id": window_id, "point": { "x": 400.0, "y": 150.0 } }),
+            json!({ "bundle_id": TEXTEDIT, "window_id": window_id, "element": 1 }),
         )
         .await
     }

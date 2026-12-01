@@ -159,3 +159,48 @@ fn 守卫_窗口不存在时照旧报_window_unavailable() {
         "不存在的窗口什么都没做"
     );
 }
+
+// ---------- 单查看不到最小化的窗口 ----------
+//
+// 实机上按窗口号只查一个窗口时，最小化的窗口拿不到（在 macOS 15.3.1 上一条都不回），
+// 查全部窗口才有它。等恢复每轮先单查，单查为空要退回全量再判；不退回就会把「还在恢复」
+// 「一直没恢复」都当成「窗口没了」。替身用 `blind_single_window` 模拟这个现象。
+
+#[test]
+fn 单查看不到最小化的窗口时退回全量_照样等到恢复完() {
+    // 恢复之后前两次回读仍是最小化：第一轮单查看不到它，只有退回全量才知道它还在、还没恢复。
+    let system = minimized_textedit()
+        .restoring_after_reads(2)
+        .blind_single_window();
+    let windows_calls = system.windows_calls.clone();
+    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
+
+    let reply = restore(&service);
+    assert!(
+        reply.get("error").is_none(),
+        "单查看不到最小化的窗口时不能当成窗口没了：{reply}"
+    );
+    assert!(
+        *windows_calls.lock().unwrap() > 0,
+        "单查为空时必须真的退回全量"
+    );
+}
+
+#[test]
+fn 单查看不到且一直没恢复_到截止报超时而不是窗口没了() {
+    let system = minimized_textedit()
+        .restoring_after_reads(usize::MAX)
+        .blind_single_window();
+    let limits = Limits {
+        request_timeout: Duration::from_secs(1),
+        ..test_limits()
+    };
+    let service = Service::new(system, limits, PeerCheck::SameUser);
+
+    let reply = restore(&service);
+    assert_eq!(
+        business_code(&reply),
+        "timeout",
+        "窗口还在、只是一直最小化，要按超时报：{reply}"
+    );
+}

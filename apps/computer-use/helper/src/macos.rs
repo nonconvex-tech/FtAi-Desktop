@@ -17,11 +17,12 @@ use crate::system::{
     AxError, AxNode, CapturedImage, ClipboardItem, ClipboardSnapshot, DRAG_STEP_INTERVAL,
     DRAG_STEPS, InputKind, InstalledApp, KeyModifier, KeyName, MENU_WINDOW_LAYER, NodeInfo,
     RawClick, RawWheel, RunningApp, System, SystemError, TextRange, USER_ACTIVE_SECONDS,
-    WindowAtPoint, classify_hit, input_target, on_menu_bar, pointer_owner, without_cursor_window,
+    WindowAtPoint, classify_hit, input_target, on_menu_bar, pointer_owner, visible_subset,
+    without_cursor_window,
 };
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::attributed_string::CFAttributedString;
-use core_foundation::base::{Boolean, CFType, CFTypeID, CFTypeRef, TCFType};
+use core_foundation::base::{Boolean, CFHash, CFType, CFTypeID, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::data::CFData;
 use core_foundation::date::CFAbsoluteTimeGetCurrent;
@@ -414,6 +415,11 @@ unsafe extern "C" {
     /// 滚轮落点就是此刻的光标位置，所以投滚轮之前要能确认光标到了没有。
     fn CGEventCreate(source: CFTypeRef) -> CFTypeRef;
     fn CGEventGetLocation(event: CFTypeRef) -> CGPoint;
+    // 光标瞬移：只挪光标，不发事件。返回 `CGError`，0 是成功。
+    fn CGWarpMouseCursorPosition(point: CGPoint) -> i32;
+    fn CGAssociateMouseAndMouseCursorPosition(connected: u32) -> i32;
+    /// 某个鼠标键此刻是不是按着。`state_id` 取汇总了真实输入与合成事件的会话状态（0），读状态不需要输入监控。
+    fn CGEventSourceButtonState(state_id: i32, button: u32) -> bool;
     /// 「输入监控」授权（与辅助功能是两项）。监听键盘事件需要它。
     fn CGPreflightListenEventAccess() -> bool;
     /// 申请「输入监控」授权：第一次调用时系统弹框，之后不再弹，只返回当前状态。
@@ -551,6 +557,9 @@ struct InputActivity {
     last_external: Option<Instant>,
     /// 最近一次外部的光标移动（移动或拖着键移动）：真实光标的动作进行中用户动了鼠标就中止。
     last_pointer_move: Option<Instant>,
+    /// 最近一次外部的鼠标输入（移动、拖动、按下抬起、滚轮，不含键盘）：原始点击瞬移光标前只等鼠标停手
+    /// （`user_mouse_recent`）。
+    last_mouse: Option<Instant>,
     /// 「用户自己切应用」的两种信号：左键按下与光标下是谁、松开 Cmd 的时刻。
     signals: SwitchSignals,
     /// 回调刚记下、还没判定的左键按下：时刻与屏幕坐标。判定要枚举窗口、对程序坞做 AX 命中
@@ -647,6 +656,13 @@ impl UserInputMonitor {
     fn recent(&self) -> bool {
         self.lock()
             .last_external
+            .is_some_and(|at| at.elapsed().as_secs_f64() < USER_ACTIVE_SECONDS)
+    }
+
+    /// 最近 `USER_ACTIVE_SECONDS` 秒内有没有外部的鼠标输入（不看键盘）。
+    fn mouse_recent(&self) -> bool {
+        self.lock()
+            .last_mouse
             .is_some_and(|at| at.elapsed().as_secs_f64() < USER_ACTIVE_SECONDS)
     }
 
@@ -774,6 +790,10 @@ unsafe extern "C" fn on_user_input_event(
     let mut activity = state.lock().unwrap_or_else(|e| e.into_inner());
     if activity_event {
         activity.last_external = Some(now);
+        // 键盘之外的都是鼠标：移动、拖动、按下抬起、滚轮。
+        if !KEY_EVENT_TYPES.contains(&event_type) {
+            activity.last_mouse = Some(now);
+        }
     }
     if POINTER_MOVE_EVENT_TYPES.contains(&event_type) {
         activity.last_pointer_move = Some(now);
@@ -1790,11 +1810,12 @@ impl System for MacSystem {
     ///
     /// 不能每轮调 `windows()`：那条路要 `CGWindowListCopyWindowInfo(0, 0)` 枚举全系统的窗口，
     /// 恢复慢的时候几十上百次压在同一条串行队列上，别的连接的请求全排队。
-    /// 这里 CG 一侧限定窗口号只取它自己；AX 一侧读的是这个应用自己的窗口列表（不跨系统），
+    /// 这里 CG 一侧限定窗口号只查它自己；AX 一侧读的是这个应用自己的窗口列表（不跨系统），
     /// 与 `windows()` 同一套匹配规则，配上之后报的就是该窗口的 `AXMinimized`。
     ///
-    /// **最小化的窗口查不到**（实机验收发现的）：窗口最小化之后，`kCGWindowListOptionIncludingWindow`
-    /// 拿回来的窗口信息与该窗口对不上，匹配结果为空。这里如实返回 `None`，
+    /// **最小化的窗口查不到**：窗口最小化之后，`kCGWindowListOptionIncludingWindow` 拿不到它
+    /// （实机验收看到回来的信息与它对不上，在 macOS 15.3.1 上看到一条都不回），
+    /// 匹配结果为空。这里如实返回 `None`，
     /// 由 trait 的默认实现退回全量——那条策略与平台无关，放在默认实现里才测得到。
     ///
     /// 顺序是「先 CG 单查、为空就直接返回」：AX 读才是贵的（每个窗口 5 个属性），
@@ -2190,6 +2211,17 @@ impl System for MacSystem {
         self.user_input.recent()
     }
 
+    /// 最近 `USER_ACTIVE_SECONDS` 秒内有没有外部的鼠标输入（见 `UserInputMonitor`）。
+    fn user_mouse_recent(&self) -> bool {
+        self.user_input.mouse_recent()
+    }
+
+    /// 左、右、中三个键任一按着就算（`kCGEventSourceStateCombinedSessionState` = 0，键号 0、1、2）。
+    fn mouse_button_down(&self) -> bool {
+        // SAFETY: 只读系统汇总的按键状态，参数都是合法常量。
+        (0..3).any(|button| unsafe { CGEventSourceButtonState(0, button) })
+    }
+
     /// 进程最后一次被用户操作的时刻（见 `UserInputMonitor`）。缺输入监控时恒为 `None`：
     /// 与 `user_input_recent` 同一个取舍，宁可少让路，也不让所有调用在缺授权的机器上一直被挡。
     fn last_app_interaction(&self, pid: i32) -> Option<Instant> {
@@ -2262,6 +2294,33 @@ impl System for MacSystem {
     fn move_mouse(&self, point: Point) -> Result<(), SystemError> {
         let event = mouse_event(CG_EVENT_MOUSE_MOVED, point, 0)?;
         post_event(&event);
+        Ok(())
+    }
+
+    /// 光标瞬移（`CGWarpMouseCursorPosition`）：不发事件，系统事件流里看不到，输入监视不会把它算成
+    /// 用户在动鼠标，压在落点上的别的应用也收不到移动。
+    ///
+    /// 瞬移之后系统会把本机鼠标的移动压住一小段（资料说约 0.25 秒，**未实机验证**），用户这时推鼠标会
+    /// 觉得卡一下；紧接着把鼠标与光标重新关联上（`CGAssociateMouseAndMouseCursorPosition`）据说能立刻解除。
+    /// 关联失败只记日志，不影响这次瞬移。
+    fn warp_cursor(&self, point: Point) -> Result<(), SystemError> {
+        // SAFETY: 按值传坐标的系统调用，没有指针。
+        let error = unsafe {
+            CGWarpMouseCursorPosition(CGPoint {
+                x: point.x,
+                y: point.y,
+            })
+        };
+        if error != 0 {
+            return Err(SystemError::Other(format!(
+                "CGWarpMouseCursorPosition failed: {error}"
+            )));
+        }
+        // SAFETY: 无指针参数。
+        let associated = unsafe { CGAssociateMouseAndMouseCursorPosition(1) };
+        if associated != 0 {
+            log::info!("CGAssociateMouseAndMouseCursorPosition failed after a warp: {associated}");
+        }
         Ok(())
     }
 
@@ -2416,7 +2475,7 @@ impl System for MacSystem {
     }
 
     /// 原始点击：先投一个定向的移动事件，再按次数投按下、抬起，全部经 `CGEventPostToPid`
-    /// 定向给目标进程，系统光标不动。每个事件都写字段 51（窗口号）、58（手势编号，同一次点击
+    /// 定向给目标进程，这一步本身不动系统光标（投之前服务层会把光标瞬移到落点）。每个事件都写字段 51（窗口号）、58（手势编号，同一次点击
     /// 共用一个）与点击计数。只有按下带 Cmd，抬起不带。
     ///
     /// 事件全部先建好再投：建到一半出错时一个都还没投，不会留下没抬起的按下。
@@ -3419,6 +3478,23 @@ fn keyboard_event(virtual_key: u16, flags: u64, key_down: bool) -> Result<CFType
 #[derive(Clone)]
 struct AxElement(CFType);
 
+// 相等与哈希按 CFEqual / CFHash：两个引用指向同一个界面元素就相等。挑看得见的子元素时用集合判断
+// （`visible_subset`），表格的行可能成千上万，不能逐个比较。
+impl PartialEq for AxElement {
+    fn eq(&self, other: &AxElement) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for AxElement {}
+
+impl std::hash::Hash for AxElement {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // SAFETY: 元素有效，CFHash 只读。
+        unsafe { CFHash(self.0.as_CFTypeRef()) }.hash(state);
+    }
+}
+
 // SAFETY: 见上：只做引用计数的复制与串行的 AX 调用，没有并发访问同一元素的情况。
 unsafe impl Send for AxElement {}
 unsafe impl Sync for AxElement {}
@@ -3617,7 +3693,10 @@ fn ax_result(code: i32) -> Result<(), AxError> {
 /// 自己有焦点，「有焦点」以应用的 `AXFocusedUIElement` 为准（见 `FocusTarget`）；应用级焦点读不到
 /// 时（Chromium 内核的应用在后台）才看它，那时只有 DOM 焦点所在的元素报它（11-04 实测）。
 /// 同一次批量读里多读一项，不多一次跨进程往返。
-const NODE_ATTRIBUTES: [&str; 13] = [
+///
+/// 后三项是容器报的「看得见的那部分」（见 `system::visible_subset`）：列表报
+/// `AXVisibleChildren`，表格、大纲报 `AXRows` 与 `AXVisibleRows`；不支持的元素在批量读里只是这一项报错，不多一次往返。
+const NODE_ATTRIBUTES: [&str; 16] = [
     "AXRole",
     "AXSubrole",
     "AXTitle",
@@ -3631,6 +3710,9 @@ const NODE_ATTRIBUTES: [&str; 13] = [
     "AXExpanded",
     "AXChildren",
     "AXFocused",
+    "AXVisibleChildren",
+    "AXRows",
+    "AXVisibleRows",
 ];
 
 #[derive(Clone, Copy)]
@@ -3648,6 +3730,9 @@ enum NodeAttr {
     Expanded,
     Children,
     Focused,
+    VisibleChildren,
+    Rows,
+    VisibleRows,
 }
 
 /// 应用的某个焦点属性（`AXFocusedUIElement`、`AXFocusedWindow`）指向的元素；取不到为 `None`。
@@ -3709,6 +3794,10 @@ pub struct MacNode {
     element: AxElement,
     /// `info` 批量读属性时顺带读到的子元素；`children` 直接用，省一次跨进程调用。
     children: RefCell<Option<Vec<AxElement>>>,
+    /// 同一次批量读算出的「读状态要遍历的子元素」，`visible_children` 直接用。
+    visible: RefCell<Option<Vec<AxElement>>>,
+    /// 算「读状态要遍历的子元素」时略过的个数（滚出可视区的行），`hidden_children` 直接用。
+    hidden: std::cell::Cell<usize>,
     /// 整次遍历共用的焦点目标。
     focus: Arc<FocusTarget>,
 }
@@ -3718,6 +3807,8 @@ impl MacNode {
         MacNode {
             element,
             children: RefCell::new(None),
+            visible: RefCell::new(None),
+            hidden: std::cell::Cell::new(0),
             focus,
         }
     }
@@ -3755,8 +3846,20 @@ impl AxNode for MacNode {
         };
         let flag = |attr: NodeAttr| get(attr).and_then(cf_bool);
 
-        *self.children.borrow_mut() =
-            Some(get(NodeAttr::Children).map(elements_of).unwrap_or_default());
+        let children = get(NodeAttr::Children).map(elements_of).unwrap_or_default();
+        // 不支持的属性读出来是错误（`get` 给 None）；读出来不是数组的也当没报。
+        let list = |attr: NodeAttr| get(attr).filter(|value| is_array(value)).map(elements_of);
+        let visible = visible_subset(
+            children.clone(),
+            list(NodeAttr::VisibleChildren),
+            list(NodeAttr::Rows),
+            list(NodeAttr::VisibleRows),
+        );
+        // 略过的就是滚出可视区的行：读状态据此告诉模型还有几行没读
+        self.hidden
+            .set(children.len().saturating_sub(visible.len()));
+        *self.visible.borrow_mut() = Some(visible);
+        *self.children.borrow_mut() = Some(children);
         let frame = match (
             get(NodeAttr::Position).and_then(ax_point),
             get(NodeAttr::Size).and_then(ax_size),
@@ -3793,6 +3896,39 @@ impl AxNode for MacNode {
         })
     }
 
+    /// 没先读 `info` 时现读这四项（与 `info` 里同一条规则）。
+    fn visible_children(&self) -> Result<Vec<Self>, AxError> {
+        let elements = match self.visible.borrow_mut().take() {
+            Some(elements) => elements,
+            None => {
+                let values = self
+                    .element
+                    .attributes(&["AXChildren", "AXVisibleChildren", "AXRows", "AXVisibleRows"])
+                    .map_err(ax_error)?;
+                let list = |index: usize| {
+                    values[index]
+                        .as_ref()
+                        .ok()
+                        .filter(|value| is_array(value))
+                        .map(elements_of)
+                };
+                let children = list(0).unwrap_or_default();
+                let total = children.len();
+                let visible = visible_subset(children, list(1), list(2), list(3));
+                self.hidden.set(total.saturating_sub(visible.len()));
+                visible
+            }
+        };
+        Ok(elements
+            .into_iter()
+            .map(|element| MacNode::new(element, Arc::clone(&self.focus)))
+            .collect())
+    }
+
+    fn hidden_children(&self) -> usize {
+        self.hidden.get()
+    }
+
     fn children(&self) -> Result<Vec<Self>, AxError> {
         let elements = match self.children.borrow_mut().take() {
             Some(elements) => elements,
@@ -3814,6 +3950,12 @@ impl AxNode for MacNode {
     /// 与 `FocusTarget::claim` 认焦点用的是同一个判据，别改成别的语义（比角色、比位置都不对）。
     fn is_same(&self, other: &MacNode) -> bool {
         self.element.0 == other.element.0
+    }
+
+    /// CFHash：与 `is_same`（CFEqual）一致，同一个元素一定相等。
+    fn identity_hash(&self) -> Option<u64> {
+        // SAFETY: 元素有效，CFHash 只读。
+        Some(unsafe { CFHash(self.element.0.as_CFTypeRef()) } as u64)
     }
 
     fn perform_action(&self, action: &str) -> Result<(), AxError> {
@@ -4296,8 +4438,12 @@ pub(crate) fn cg_window_facts(window_id: u32) -> Option<CgWindowFacts> {
     })
 }
 
-/// 列窗口。`only` 给了窗口号就只取那一个（`kCGWindowListOptionIncludingWindow`）：
+/// 列这个进程的窗口。`only` 给了窗口号就只查它（`kCGWindowListOptionIncludingWindow`，不枚举全系统）：
 /// 等窗口恢复时每 50 毫秒查一次，整份枚举全系统的窗口会把串行队列堵住。
+///
+/// 这个选项实机上靠不住：回来的不一定只有那一个窗口（调用方照样按窗口号过滤），对最小化的窗口
+/// 拿不到它（macOS 15.3.1 上一条都不回）。所以单查为空不能当成窗口没了，要退回全量再判，
+/// 见 `System::window_minimized`。
 fn cg_windows(pid: i32, only: Option<u32>) -> Vec<CgWindow> {
     let (option, relative_to) = match only {
         Some(window_id) => (CG_WINDOW_LIST_OPTION_INCLUDING_WINDOW, window_id),

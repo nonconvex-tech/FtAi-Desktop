@@ -40,8 +40,11 @@ fn state(elements: Vec<Element>, total_elements: usize) -> AppStateResult {
         focused: None,
         selected_text: None,
         truncated: None,
+        hidden_items: 0,
         screenshot: None,
         screenshot_error: None,
+        changes: None,
+        settle: None,
     }
 }
 
@@ -127,7 +130,8 @@ fn 截图路径有才写_只多一行_已有的行不变() {
         let text = render_state(&result, false);
         let added = added_lines(&without, &text);
         assert_eq!(added.len(), 2, "尺寸一行、路径一行：\n{text}");
-        assert_eq!(added[0], "Screenshot: 800x600 px, scale 2 px/pt.");
+        // 坐标就是截图像素，不再给模型 scale，免得它再换算一遍。
+        assert_eq!(added[0], "Screenshot: 800x600 px.");
         assert!(added[1].contains(path), "要写明路径：{}", added[1]);
     }
 }
@@ -386,4 +390,145 @@ fn 守卫_真的弹了框时不该出现手动加入列表的提示() {
         !mentions_manual_hint(&text),
         "弹了框就由系统引导用户，不该再写手动加入：{text}"
     );
+}
+
+// ---------- 没读全时告诉模型（照 Claude） ----------
+
+#[test]
+fn 读状态没读全_写明没列出的部分查找也找不到_看得见的用截图坐标() {
+    let mut truncated = state(vec![element(1, "AXButton", "保存")], 1);
+    truncated.truncated = Some(cu_protocol::Truncation::TimeLimit);
+
+    let text = render_state(&truncated, false);
+
+    let line = text
+        .lines()
+        .find(|line| line.starts_with("Traversal truncated"))
+        .unwrap_or_else(|| panic!("要有截断那一行：{text}"));
+    assert!(line.contains("time limit reached"), "{line}");
+    assert!(
+        line.contains("computer_find"),
+        "说明查找也找不到没读到的部分：{line}"
+    );
+    assert!(
+        line.contains("screenshot coordinates"),
+        "让模型用截图坐标：{line}"
+    );
+}
+
+fn found(
+    elements: Vec<Element>,
+    truncated: Option<cu_protocol::Truncation>,
+) -> cu_protocol::AppFindResult {
+    cu_protocol::AppFindResult {
+        elements,
+        truncated,
+        hidden_items: 0,
+    }
+}
+
+#[test]
+fn 查找没找到且编号表没读全_说明没读到的部分没搜_看得见的用截图坐标() {
+    let text = cu_protocol::render_find(
+        &found(Vec::new(), Some(cu_protocol::Truncation::NodeLimit)),
+        None,
+    );
+
+    assert!(text.starts_with("No elements matched."), "{text}");
+    assert!(
+        text.contains("node limit reached"),
+        "写明为什么没读全：{text}"
+    );
+    assert!(text.contains("computer_get_app_state"), "{text}");
+    assert!(text.contains("screenshot coordinates"), "{text}");
+}
+
+#[test]
+fn 查找没找到且编号表读全了_只说没找到() {
+    assert_eq!(
+        cu_protocol::render_find(&found(Vec::new(), None), None),
+        "No elements matched."
+    );
+}
+
+#[test]
+fn 查找找到了_照旧每个元素一行_不加没读全的说明() {
+    let mut cancel = element(1441, "AXButton", "取消");
+    cancel.enabled = false;
+    let text = cu_protocol::render_find(
+        &found(
+            vec![element(7, "AXButton", "保存"), cancel],
+            Some(cu_protocol::Truncation::TimeLimit),
+        ),
+        None,
+    );
+
+    assert_eq!(text.lines().count(), 2, "{text}");
+    assert!(text.starts_with("[7] AXButton title=\"保存\""), "{text}");
+    assert!(
+        text.contains("[1441] AXButton title=\"取消\" disabled"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("screenshot coordinates"),
+        "找到了就不加说明：{text}"
+    );
+}
+
+// ---------- 滚出可视区没读的行 ----------
+
+#[test]
+fn 有滚出可视区的行_编号表写明几行没列出_提示先滚动再读() {
+    let mut shown = state(vec![element(1, "AXButton", "取消")], 1);
+    shown.hidden_items = 290;
+
+    let text = render_state(&shown, false);
+
+    let line = text
+        .lines()
+        .find(|line| has_number(line, 290))
+        .unwrap_or_else(|| panic!("要写明有几行没列出：{text}"));
+    assert!(line.contains("scrolled out of view"), "{line}");
+    assert!(line.contains("Scroll"), "提示先滚动：{line}");
+    assert!(
+        line.contains("computer_get_app_state"),
+        "滚完再读一次：{line}"
+    );
+}
+
+#[test]
+fn 没有滚出可视区的行_编号表不写这句() {
+    let text = render_state(&state(vec![element(1, "AXButton", "取消")], 1), false);
+    assert!(!text.contains("scrolled out of view"), "{text}");
+}
+
+fn found_hidden(elements: Vec<Element>, hidden_items: usize) -> cu_protocol::AppFindResult {
+    cu_protocol::AppFindResult {
+        elements,
+        truncated: None,
+        hidden_items,
+    }
+}
+
+#[test]
+fn 查找没命中且有滚出可视区的行_说明那些行没搜_提示先滚动() {
+    let text = cu_protocol::render_find(&found_hidden(Vec::new(), 290), None);
+
+    assert!(text.starts_with("No elements matched."), "{text}");
+    assert!(has_number(&text, 290), "写明几行没搜：{text}");
+    assert!(text.contains("scrolled out of view"), "{text}");
+    assert!(text.contains("Scroll"), "提示先滚动：{text}");
+}
+
+#[test]
+fn 查找命中了也写明还有几行滚出可视区没搜() {
+    let text =
+        cu_protocol::render_find(&found_hidden(vec![element(3, "AXButton", "取消")], 5), None);
+
+    assert!(text.contains("[3]"), "{text}");
+    let line = text
+        .lines()
+        .find(|line| has_number(line, 5) && line.contains("scrolled out of view"))
+        .unwrap_or_else(|| panic!("要写明还有几行没搜：{text}"));
+    assert!(line.contains("not searched"), "{line}");
 }

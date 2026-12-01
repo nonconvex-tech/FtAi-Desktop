@@ -11,7 +11,8 @@ mod types;
 
 pub use refusal::{BLOCKED_APPS, SELF_APPS, classify_blocked, covers, is_self_app};
 pub use render::{
-    SCREEN_RECORDING_HINT, render_action, render_permissions_request, render_state, truncate_value,
+    SCREEN_RECORDING_HINT, render_action, render_find, render_permissions_request, render_state,
+    render_state_scaled, truncate_value,
 };
 pub use rpc::{
     ErrorCode, ErrorData, JSONRPC_VERSION, Method, Request, Response, RpcError, rpc_code,

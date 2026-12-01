@@ -38,7 +38,7 @@ use cu_protocol::{
     DEFAULT_MAX_ELEMENTS, Element, ErrorCode, ErrorData, Foreground, HelloResult, HoverResult,
     JSONRPC_VERSION, MAX_HOVER_DWELL_MS, Method, MouseButton, PROTOCOL_VERSION, PeerCheck,
     PermissionKind, PermissionsRequestParams, Point, Rect, Response, RpcError, Screenshot,
-    ScreenshotParams, ScrollDirection, Truncation, ViewStreamEnd, ViewStreamEndReason,
+    ScreenshotParams, ScrollDirection, Settle, Truncation, ViewStreamEnd, ViewStreamEndReason,
     ViewStreamLine, ViewStreamParams, ViewWatchParams, WindowInfo, truncate_value,
 };
 use serde::Serialize;
@@ -92,6 +92,12 @@ const MENU_OPEN_RETRY_AFTER: Duration = Duration::from_millis(1000);
 const TYPE_RETRY_SETTLE: Duration = Duration::from_millis(300);
 /// 原始点击之后等多久再看插入点动没动、有没有弹出第 101 层菜单：事件要等目标应用处理完。**无依据**。
 const RAW_CLICK_SETTLE: Duration = Duration::from_millis(100);
+/// 原始点击投完（抬起已投出）之后，光标在落点上再停多久才瞬移回原位。
+/// 应用处理抬起时才去看真实光标在哪，放回早了就点不动。实机（企业微信左侧导航，被盖住带 Cmd 点，
+/// 会议、消息两格交替）：0 毫秒全漏；20 毫秒 19 次漏 1 次；40 毫秒 49 次漏 4 次，漏的都是在会议页点回
+/// 消息（推测会议页刚加载、主线程忙，处理抬起晚了）；100 毫秒 39 次全中。取 100。连同投递本身的移动
+/// 15 毫秒、按住 28 毫秒，光标离开约 145 毫秒。应用比这还忙时这一下照样可能点不动。
+const RAW_CURSOR_HOLD: Duration = Duration::from_millis(100);
 /// 定向发 Esc 关弹出菜单之后，最多等多久看它真的关了。**无依据**（原型实测定向 Esc 关菜单 5/5，没量耗时）。
 const MENU_CLOSE_WAIT: Duration = Duration::from_millis(500);
 /// 用 AX 写完选区之后等多久再回读。取原型实测的做法（写完等 40 毫秒回读，
@@ -1150,6 +1156,18 @@ impl<S: System> Service<S> {
         Ok(())
     }
 
+    /// 这个窗口此刻是不是应用的焦点窗口（`AXFocusedWindow`，读不到窗口列表时按不是）。
+    ///
+    /// 按键落在焦点窗口上。面板窗口（提醒框、独立的打开/存储面板）能成为焦点窗口却成不了主窗口，
+    /// 所以按键前看的是它，不是主窗口。
+    fn is_focused_window(&self, pid: i32, window_id: u32) -> bool {
+        self.system.windows(pid).is_ok_and(|windows| {
+            windows
+                .iter()
+                .any(|window| window.window_id == window_id && window.focused)
+        })
+    }
+
     /// 这个窗口此刻是不是应用的主窗口（读不到窗口列表时按不是）。
     fn is_main_window(&self, pid: i32, window_id: u32) -> bool {
         self.system.windows(pid).is_ok_and(|windows| {
@@ -1200,25 +1218,46 @@ impl<S: System> Service<S> {
             .clone();
         // 取根节点前可能要等应用建树（Chromium 系应用），这段等待也截到本次请求的截止时刻；
         // 等到截止就整个请求超时，不再去遍历。
+        let read_started = Instant::now();
         let root = self
             .system
             .window_root(app.pid, window.window_id, deadline)
             .map_err(system_error)?;
         check_deadline(deadline)?;
 
-        // 遍历时长取「遍历自己的上限」与「这次请求剩下的时间」中小的那个。
-        let budget = deadline.saturating_duration_since(Instant::now());
-        let traversal = TraversalLimits {
-            max_nodes: self.limits.max_nodes,
-            max_duration: budget.min(self.limits.max_traversal),
-        };
-        let snapshot = snapshot::build_snapshot(&root, &traversal).map_err(ax_error)?;
+        let (mut snapshot, timed_out) = self.traverse(&root, deadline)?;
+        // 这一次取根加遍历花了多久：等界面稳定时据此估再读一次要多久。
+        let read_cost = read_started.elapsed();
         // 是被请求的总时限截停的（剩下的时间比遍历上限还短）：整个请求超时，不当成正常截断。
-        if snapshot.table.truncated == Some(Truncation::TimeLimit)
-            && budget < self.limits.max_traversal
-        {
+        if timed_out {
             return Err(business(ErrorCode::Timeout));
         }
+        // 上次读之后对这个应用做过动作，就等界面稳定再回报，免得模型读到动作之前的样子。
+        // 要截图时给截图留出时间：最后一次遍历不能把总时限用光。
+        let capture_reserve = if params.screenshot.is_some() {
+            self.limits.settle_capture_reserve
+        } else {
+            Duration::ZERO
+        };
+        let settle = self.acted_since_read(tables, &app.bundle_id).then(|| {
+            self.wait_until_stable(
+                app.pid,
+                window.window_id,
+                &mut snapshot,
+                deadline,
+                read_cost,
+                capture_reserve,
+            )
+        });
+        // 相对这个窗口上一次读状态的变化：同一窗口读过就附（没变也附，渲染时写明没有变化）。
+        let changes = tables.get(window.window_id, &app.bundle_id).map(|stored| {
+            snapshot::diff_elements(
+                &stored.last_elements,
+                stored.last_nodes(),
+                &snapshot.table.elements,
+                &snapshot.nodes,
+            )
+        });
 
         let (screenshot, screenshot_error) = match &params.screenshot {
             None => (None, None),
@@ -1258,17 +1297,119 @@ impl<S: System> Service<S> {
             focused,
             selected_text: table.selected_text.clone(),
             truncated: table.truncated,
+            hidden_items: table.hidden_items,
             screenshot,
             screenshot_error,
+            changes,
+            settle,
         };
         // 编号表连同元素引用一起留下：动作要落在这次读到的元素上，而不是按编号重新走一遍树。
+        // 完整的元素列表另存一份：动作之后编号表作废（`invalidate`），下次读状态仍要拿它算变化。
         tables.store(StoredTable {
             window_id: window.window_id,
             bundle_id: app.bundle_id,
             pid: app.pid,
+            last_elements: snapshot.table.elements.clone(),
+            invalidated_nodes: Vec::new(),
             snapshot: Some(snapshot),
         });
         Ok(result)
+    }
+
+    /// 遍历一次窗口。遍历时长取「遍历自己的上限」与「这次请求剩下的时间」中小的那个；
+    /// 第二项为真表示是被请求的总时限截停的（剩下的时间比遍历上限还短），不是正常截断。
+    fn traverse(
+        &self,
+        root: &S::Node,
+        deadline: Instant,
+    ) -> Result<(Snapshot<S::Node>, bool), RpcError> {
+        let budget = deadline.saturating_duration_since(Instant::now());
+        let traversal = TraversalLimits {
+            max_nodes: self.limits.max_nodes,
+            max_duration: budget.min(self.limits.max_traversal),
+        };
+        let snapshot = snapshot::build_snapshot(root, &traversal).map_err(ax_error)?;
+        let timed_out = snapshot.table.truncated == Some(Truncation::TimeLimit)
+            && budget < self.limits.max_traversal;
+        Ok((snapshot, timed_out))
+    }
+
+    /// 上次读状态之后小程序对这个应用做过写动作。从没读过时，只要写过就算。
+    fn acted_since_read(&self, tables: &Tables<S::Node>, bundle_id: &str) -> bool {
+        let history = tables.history(bundle_id);
+        match (history.wrote, history.state_read) {
+            (Some(wrote), Some(read)) => wrote > read,
+            (Some(_), None) => true,
+            _ => false,
+        }
+    }
+
+    /// 等界面稳定（照 Codex）：隔 `settle_poll` 再遍历一次，与上一次一样就算稳定；
+    /// 最多等 `settle_wait`，最近一次遍历看到加载迹象时再多等 `settle_loading_wait`。`snapshot` 换成最后一次
+    /// 读到的。不睡过请求的截止时刻，也不让这个请求因为等稳定而失败：
+    /// - 再读一次要花「间隔 + 一次取根加遍历（按上一次的耗时 `read_cost` 估）+ 截图预留 `capture_reserve`」，
+    ///   剩下的时间不够就带着已有的那次返回。只看间隔会让慢的窗口最后一次遍历把总时限用光，截图前整个请求超时；
+    /// - 被截断的遍历（节点数或时长到了上限）比不出稳不稳：两次截断的位置不同，节点数就不同，永远判为还在变，
+    ///   白等到上限还误报「可能还在加载」。所以一开始就截断时不等，之后哪次截断就停在那次，都不报还在变；
+    /// - 重读取不到根、被总时限截停，就带着已有的那次返回；
+    /// - 只有最后一次比较确实不同才报还在变：时间不够、一次都没重读就返回时没比过，不报。
+    ///
+    /// 每次重读都重新取根节点：根节点带着这一次的焦点目标，焦点元素一次遍历里只认一次（`FocusTarget::claim`），
+    /// 拿同一个根再遍历，焦点就认不出来了，之后不给元素的打字会找不到目标。
+    fn wait_until_stable(
+        &self,
+        pid: i32,
+        window_id: u32,
+        snapshot: &mut Snapshot<S::Node>,
+        deadline: Instant,
+        read_cost: Duration,
+        capture_reserve: Duration,
+    ) -> Settle {
+        let started = Instant::now();
+        if snapshot.table.truncated.is_some() {
+            return Settle {
+                waited_ms: 0,
+                still_changing: false,
+            };
+        }
+        let mut cost = read_cost;
+        let mut still_changing = false;
+        loop {
+            let limit = if snapshot.loading {
+                self.limits.settle_wait + self.limits.settle_loading_wait
+            } else {
+                self.limits.settle_wait
+            };
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let next_round = self.limits.settle_poll + cost + capture_reserve;
+            if started.elapsed() >= limit || remaining <= next_round {
+                break;
+            }
+            std::thread::sleep(self.limits.settle_poll);
+            let round = Instant::now();
+            let Ok(root) = self.system.window_root(pid, window_id, deadline) else {
+                break;
+            };
+            let Ok((next, false)) = self.traverse(&root, deadline) else {
+                break;
+            };
+            cost = round.elapsed();
+            if next.table.truncated.is_some() {
+                *snapshot = next;
+                still_changing = false;
+                break;
+            }
+            let same = snapshot::same_state(&snapshot.table, &next.table);
+            *snapshot = next;
+            still_changing = !same;
+            if same {
+                break;
+            }
+        }
+        Settle {
+            waited_ms: started.elapsed().as_millis() as u64,
+            still_changing,
+        }
     }
 
     /// 找到 `app.state` 要读的应用。没在运行就启动它；窗口还没出来就回 `app_launching`。
@@ -1418,6 +1559,10 @@ impl<S: System> Service<S> {
             elements: snapshot
                 .table
                 .find(params.role.as_deref(), params.text.as_deref(), limit),
+            // 编号表没读全时说出来：没读到的部分不在搜索范围里，宿主据此提示模型，
+            // 免得把「没找到」当成「没有」。
+            truncated: snapshot.table.truncated,
+            hidden_items: snapshot.table.hidden_items,
         })
     }
 
@@ -1443,7 +1588,7 @@ impl<S: System> Service<S> {
     /// 让指定窗口成为应用内的主窗口：对窗口根节点执行一次 `AXRaise`。它不切前台。
     ///
     /// 返回三态（见 `RaiseOutcome`），由调用方决定没 raise 成怎么办：
-    /// - 打字退键盘与 `app.pressKey` **不能再往下走**：键盘事件会被交给进程内认的主窗口，
+    /// - 打字退键盘与 `app.pressKey` **不能再往下走**：键盘事件会被交给应用的焦点窗口，
     ///   raise 没成功就意味着文字或按键会落到别的窗口里——明知错投还投，比不做更糟。
     ///   两条路按失败种类分别报：`AXRaise` 被拒是 `action_unsupported`，取根失败按
     ///   `timeout` / `permission_missing` / `window_unavailable` 如实报（见 `raise_before_keyboard`）；
@@ -1504,10 +1649,11 @@ impl<S: System> Service<S> {
         Ok(outcome)
     }
 
-    /// 键盘投递之前把非主窗口 raise 起来，并按结果决定要不要继续投。
+    /// 键盘投递之前把不是焦点窗口的目标 raise 起来，并按结果决定要不要继续投。
     ///
     /// 打字退键盘与 `app.pressKey` 共用这一套映射：两条路的归类必须一致，
-    /// 分开写迟早会一边改了另一边没改。三种结果里只有 `Raised` 能继续投递。
+    /// 分开写迟早会一边改了另一边没改。三种结果里只有 `Raised`、并且回读到目标真成了焦点窗口才能继续投递；
+    /// 抬了没成与 `AXRaise` 被拒同样报 `action_unsupported`。
     fn raise_before_keyboard(
         &self,
         pid: i32,
@@ -1517,7 +1663,16 @@ impl<S: System> Service<S> {
         what: &str,
     ) -> Result<(), RpcError> {
         match self.raise_window(pid, bundle_id, window_id, deadline, what)? {
-            RaiseOutcome::Raised => Ok(()),
+            // 抬完回读：`AXRaise` 没报错不等于窗口成了焦点窗口。实机上文本编辑在后台时窗口排到了最前、
+            // 焦点却没变，按键落进了原来的窗口。没成就不投，模型先点一下这个窗口再试。
+            // 看焦点窗口而不是主窗口：面板窗口成不了主窗口，却能成为焦点窗口、收得到按键。
+            RaiseOutcome::Raised if self.is_focused_window(pid, window_id) => Ok(()),
+            RaiseOutcome::Raised => {
+                log::info!(
+                    "{what}: window {window_id} was raised but did not become the focused window"
+                );
+                Err(business(ErrorCode::ActionUnsupported))
+            }
             // 应用不支持窗口级 raise：换招也没用，如实报「做不到」。
             RaiseOutcome::ActionRejected => Err(business(ErrorCode::ActionUnsupported)),
             // 取根失败是「这次没拿到」，按失败种类如实报：超时该重试，缺权限要提示。
@@ -1703,14 +1858,24 @@ impl<S: System> Service<S> {
     /// 返回等了多久：一上来就没人在操作为 `None`，回报里就不写 `waited_ms`。返回 `Some` 时调用方
     /// 等完要再按被操作的应用判一次让路（`yield_after_wait`）。
     fn wait_for_user(&self, front_busy: bool, deadline: Instant) -> Result<Option<u64>, RpcError> {
+        // 先看键鼠：用户在操作时不必再去读前台应用的 AX（那是决定 9 的例外，能少读就少读）。
+        self.wait_while_busy(deadline, || {
+            self.system.user_input_recent() || (front_busy && self.system.front_app_busy())
+        })
+    }
+
+    /// `busy` 为真就每 `USER_WAIT_POLL` 再看一次，直到它为假。最多等 `Limits::user_wait`，到了报
+    /// `user_active`；本次请求先到截止报 `timeout`。一上来就不忙返回 `None`，真的等过返回等了多少毫秒。
+    fn wait_while_busy(
+        &self,
+        deadline: Instant,
+        busy: impl Fn() -> bool,
+    ) -> Result<Option<u64>, RpcError> {
         let started = Instant::now();
         let give_up = started + self.limits.user_wait;
         let mut waited = false;
         loop {
-            // 先看键鼠：用户在操作时不必再去读前台应用的 AX（那是决定 9 的例外，能少读就少读）。
-            let busy =
-                self.system.user_input_recent() || (front_busy && self.system.front_app_busy());
-            if !busy {
+            if !busy() {
                 return Ok(waited.then(|| started.elapsed().as_millis() as u64));
             }
             waited = true;
@@ -2219,7 +2384,7 @@ impl<S: System> Service<S> {
                 match hit {
                     Some((node, info)) => self.click_node(
                         &view,
-                        &node,
+                        node.node(),
                         &info,
                         Some(screen),
                         ActionMethod::HitTest,
@@ -2766,7 +2931,7 @@ impl<S: System> Service<S> {
         )
     }
 
-    /// 原始点击（定向投给目标进程，光标不动）：
+    /// 原始点击（定向投给目标进程；投的那一刻真实光标瞬移在落点上，见 `post_raw_click_at_cursor`）：
     /// - `Foreground`：直接短抢前台，不带 Cmd 点；
     /// - `Layered`：目标在前台就直接点（不带 Cmd）；在后台、后台原始投递能用、目标窗口设得成主窗口
     ///   就带 Cmd 后台点；否则短抢前台点。`check_caret` 为真且只点一下时，带 Cmd 点完看插入点动没动：
@@ -2800,6 +2965,8 @@ impl<S: System> Service<S> {
             command,
         };
         let mut report = action_report(ActionMethod::RawEvent, false, None);
+        // 瞬移光标只在条件允许时做（见 `post_raw_click_at_cursor`），不为它查权限、等用户：分层的路
+        // （后台带 Cmd、目标在前台直接点）照旧不等用户；直接短抢（`Foreground`）的等待交给 `in_foreground`。
         let background = match route {
             RawRoute::Foreground => None,
             RawRoute::Layered { check_caret } => {
@@ -2812,8 +2979,7 @@ impl<S: System> Service<S> {
         // 投出去、还没收过尾的点击：之后的步骤失败时，它弹的菜单也要关。
         let unsettled = Cell::new(false);
         let post = |command: bool| -> Result<(), RpcError> {
-            self.system
-                .post_raw_click(raw(command))
+            self.post_raw_click_at_cursor(raw(command))
                 .map_err(post_error)?;
             unsettled.set(true);
             Ok(())
@@ -2829,6 +2995,9 @@ impl<S: System> Service<S> {
                     // 带 Cmd 这一下已经投进目标：之后改走短抢重点时，等完重判不通过要回 `user_changed`。
                     act.mark_delivered();
                     report.press_carried_command = true;
+                    // 这一下带 Cmd 会不会改选区，按点中元素自己的角色判断；没点中元素（点在空处）不会。
+                    report.command_may_change_selection =
+                        Some(node.is_some_and(|node| may_change_selection(node)));
                     if let Some((node, before)) = caret_before {
                         nap_until(Instant::now() + RAW_CLICK_SETTLE, act.deadline);
                         check_deadline(act.deadline)?;
@@ -2865,6 +3034,65 @@ impl<S: System> Service<S> {
         }
         self.close_popup_menu(pid, &mut report, act.deadline)?;
         Ok(report)
+    }
+
+    /// 原始点击此刻能不能瞬移真实光标：要判断得了用户在不在动鼠标（有输入监控权限）、用户这
+    /// `USER_ACTIVE_SECONDS` 秒内没动过鼠标、鼠标键也没按着（按着多半在拖动）。任一条不满足都不瞬移。
+    fn cursor_free_to_warp(&self) -> bool {
+        if !self.system.input_monitoring() {
+            log::info!("no input monitoring permission; clicking without moving the cursor");
+            return false;
+        }
+        if self.system.user_mouse_recent() {
+            log::info!("the user is using the mouse; clicking without moving the cursor");
+            return false;
+        }
+        if self.system.mouse_button_down() {
+            log::info!("a mouse button is held down; clicking without moving the cursor");
+            return false;
+        }
+        true
+    }
+
+    /// 定向投一次原始点击；条件允许时，投的那一刻真实光标在落点上。
+    ///
+    /// 有的控件（企业微信左侧导航）除了看点击事件的位置，还要求处理那一刻真实光标也在它上面；定向投递本身
+    /// 不动光标，就点不动。做法：记下光标位置 → 瞬移到落点（不发事件，压在上面的别的应用看不到移动）→
+    /// 投点击 → 再停 `RAW_CURSOR_HOLD` 等应用处理完抬起 → 瞬移回记下的位置。这期间用户动了鼠标也照旧
+    /// 放回原位置，不补用户的移动量。
+    ///
+    /// 只在条件允许时瞬移（见 `cursor_free_to_warp`），否则不动光标、照旧定向点：最坏是这一下在那类控件上
+    /// 点不动，但不会为了瞬移报缺权限、拖住点击，或在用户拖动的中途把光标挪走。
+    /// 读不到光标位置就放不回去：不瞬移，照旧定向点。瞬移到落点失败也照旧点，光标没动就不放回。
+    fn post_raw_click_at_cursor(&self, click: RawClick) -> Result<(), SystemError> {
+        let home = if self.cursor_free_to_warp() {
+            self.system.cursor_position()
+        } else {
+            None
+        };
+        let moved = match home {
+            None => {
+                log::info!("not moving the cursor for this click");
+                false
+            }
+            Some(_) => match self.system.warp_cursor(click.point) {
+                Ok(()) => true,
+                Err(error) => {
+                    log::warn!("cannot move the cursor to the click point: {error:?}");
+                    false
+                }
+            },
+        };
+        let posted = self.system.post_raw_click(click);
+        if moved && let Some(home) = home {
+            if posted.is_ok() {
+                std::thread::sleep(RAW_CURSOR_HOLD);
+            }
+            if let Err(error) = self.system.warp_cursor(home) {
+                log::warn!("cannot put the cursor back after the click: {error:?}");
+            }
+        }
+        posted
     }
 
     /// 原始点击之后：先等 `RAW_CLICK_SETTLE` 让菜单弹出来，再按 `close_open_menu` 关。
@@ -3205,7 +3433,7 @@ impl<S: System> Service<S> {
     /// 打字的第 3 条路：短抢前台，把文字作为真实键盘输入全局投递（只进前台应用的焦点元素）。
     ///
     /// 与定向发键同一个前提：目标元素必须是此刻的焦点元素，否则字会进别的输入框；目标窗口不是
-    /// 主窗口时先 raise（失败就不投，见 `raise_before_keyboard`）。`before` 是投递前读到的状态，
+    /// 焦点窗口时先 raise（失败就不投，见 `raise_before_keyboard`）。`before` 是投递前读到的状态，
     /// 读不到内容时为 `None`：那时没法核对，回报未确认。
     fn type_text_in_foreground(
         &self,
@@ -3221,7 +3449,7 @@ impl<S: System> Service<S> {
             view.pid,
             None,
             || {
-                if view.window.main {
+                if view.window.focused {
                     return Ok(());
                 }
                 self.raise_before_keyboard(
@@ -3266,13 +3494,13 @@ impl<S: System> Service<S> {
         params: &AppTypeTextParams,
         act: &Act<'_>,
     ) -> Result<ActionReport, RpcError> {
-        // 全局键盘交给前台应用的 key window：目标不是应用内主窗口时先 raise，否则字会落到别的窗口。
+        // 全局键盘交给前台应用的 key window：目标不是应用的焦点窗口时先 raise，否则字会落到别的窗口。
         let ((), shown) = self.in_foreground(
             act,
             view.pid,
             None,
             || {
-                if view.window.main {
+                if view.window.focused {
                     return Ok(());
                 }
                 self.raise_before_keyboard(
@@ -3346,9 +3574,9 @@ impl<S: System> Service<S> {
         deadline: Instant,
     ) -> Result<Option<ActionReport>, RpcError> {
         self.require_focus(view, target, deadline)?;
-        // 键盘事件会被交给进程内认的主窗口：目标不是主窗口时先 raise 它，否则文字会落到
-        // 别的窗口里。已经是主窗口就不动焦点——raise 改的是应用内主窗口，能少做就少做。
-        if !view.window.main {
+        // 键盘事件会被交给应用的焦点窗口：目标不是焦点窗口时先 raise 它，否则文字会落到
+        // 别的窗口里。已经是焦点窗口就不动——能少做就少做。
+        if !view.window.focused {
             // raise 没成功就明知会错投：终止，不许「反正投了试试」。失败怎么归类由
             // `raise_before_keyboard` 统一决定（与 `pressKey` 同一套映射）。
             self.raise_before_keyboard(
@@ -3602,7 +3830,7 @@ impl<S: System> Service<S> {
                 self.system.scroll_wheel(center, dx, dy).map_err(post_error)
             },
         )?;
-        // 全局滚轮没有可回读的值：投递成功即算确认（与按键、菜单同口径）。
+        // 全局滚轮没有可回读的值：投递成功即算确认（与菜单同口径；按键改报未确认，滚轮没动）。
         let mut report = action_report(ActionMethod::Mouse, true, None);
         shown.apply(&mut report);
         Ok(with_landing(report, landing))
@@ -3655,8 +3883,8 @@ impl<S: System> Service<S> {
         let pid = pid.ok_or_else(|| business(ErrorCode::AppNotFound))?;
 
         // 窗口号对不上说明调用方拿的是过期状态：往一个不存在的窗口里按键没有意义。
-        // 这里取一次完整的窗口信息（不只是最小化状态）：投递之前还要判断它是不是应用内的
-        // 主窗口，判据与打字那条路同一个来源（`WindowInfo.main`）。
+        // 这里取一次完整的窗口信息（不只是最小化状态）：投递之前还要判断它是不是应用的
+        // 焦点窗口，判据与打字那条路同一个来源（`WindowInfo.focused`）。
         let window = self
             .system
             .windows(pid)
@@ -3674,11 +3902,12 @@ impl<S: System> Service<S> {
         let key = parse_key(&params.key)?;
         let modifiers = parse_modifiers(&params.modifiers)?;
 
-        // 键盘事件会被交给进程内认的主窗口（实机验收证实：发给非主窗口的 `x` 落到了主窗口）；
-        // 全局投递则交给前台的 key window，同样是「窗口说了算」。所以目标不是主窗口时先 raise
-        // 它，与打字那条路一致；已是主窗口就不动焦点。没 raise 成功就明知会错投：一个键都不投。
+        // 键盘事件会被交给应用的焦点窗口（实机验收证实：发给别的窗口的 `x` 落到了焦点窗口）；
+        // 全局投递则交给前台的 key window，同样是「窗口说了算」。所以目标不是焦点窗口时先 raise
+        // 它，与打字那条路一致；已是焦点窗口就不动。没 raise 成功就明知会错投：一个键都不投。
+        // 看焦点窗口而不是主窗口：提醒框、独立的打开/存储面板成不了主窗口，却能成为焦点窗口。
         let raise = || {
-            if window.main {
+            if window.focused {
                 return Ok(());
             }
             self.raise_before_keyboard(
@@ -3703,7 +3932,9 @@ impl<S: System> Service<S> {
                 (key, modifiers.as_slice()),
                 (_, []) | (KeyName::Char(_), [KeyModifier::Shift])
             );
-        let mut report = action_report(ActionMethod::Keyboard, true, None);
+        // 按键没有可回读的值，投出去生没生效没法核对，一律报未确认（照 Claude：「打开」面板上
+        // 定向发的 Esc 根本到不了面板，原来照样报已确认）。
+        let report = action_report(ActionMethod::Keyboard, false, None);
         if directed {
             // 定向发键不再等全局安静：用户在不在操作这个应用，调用开始前已由 `yield_to_user` 判过。
             raise()?;
@@ -3717,8 +3948,9 @@ impl<S: System> Service<S> {
                 ),
                 _ => (key, modifiers.clone()),
             };
+            // 投完不回读、不补做：回读没变分不清是键被丢了还是应用还没处理完，补做可能让同一个键生效两次
+            // （退格删两个字、回车多一个换行），改的是用户的数据。照旧报未确认，由模型重读后决定。
             match self.system.post_key(pid, directed_key, &directed_modifiers) {
-                // 按键没有可回读的值：投递成功即算确认（见 `ActionReport.confirmed` 的文档）。
                 Ok(()) => return Ok(report),
                 // 定向投递被拒收：改走短抢前台全局投递。
                 Err(SystemError::Other(detail)) => {
@@ -3732,9 +3964,9 @@ impl<S: System> Service<S> {
                 .post_key_global(key, &modifiers)
                 .map_err(post_error)
         })?;
-        // 全局投递的键只交给当时的前台应用，按下去生没生效没法回读，不报确认（实测过目标激活后卡住时
+        // 全局投递的键只交给当时的前台应用，按下去生没生效同样没法回读（实机验收：
         // Cmd+A 照样报了已确认）。
-        report.confirmed = false;
+        let mut report = report;
         shown.apply(&mut report);
         Ok(report)
     }
@@ -4066,13 +4298,13 @@ impl<S: System> Service<S> {
             return Err(business(ErrorCode::ActionUnsupported));
         }
 
-        // Cmd+V 是快捷键语义，只有全局投递能表达，只送给前台应用；目标窗口不是主窗口时先 raise。
+        // Cmd+V 是快捷键语义，只有全局投递能表达，只送给前台应用；目标窗口不是焦点窗口时先 raise。
         let delivered = self.in_foreground(
             act,
             pid,
             None,
             || {
-                if window.main {
+                if window.focused {
                     return Ok(());
                 }
                 self.raise_before_keyboard(
@@ -4347,12 +4579,17 @@ impl<S: System> Service<S> {
     ///
     /// 这一点拿不到可用元素（见 `System::element_at_position`）返回 `Ok(None)`，由调用方在坐标上
     /// 原始点击；系统只有超时与缺辅助功能权限两种错误，照常报。
-    fn hit_test(
+    ///
+    /// 系统命中的元素与编号表对不上时改用编号表里的（照 Claude）：实机「打开」面板底部有个隐藏的
+    /// 附属窗口，它里面的弹出按钮压在「取消」上，系统命中检测返回它，点「取消」就被当成「会弹菜单的控件」拒绝。
+    /// 编号表是读状态时模型看到的那一份；这一点上编号表里最深的元素与系统命中的元素谁也不在谁里面时，按编号表里的
+    /// 那个点（核对它还在原处）。命中的是表里元素本身、它里面的（按钮上的字）、或包着它的（表里只读到外层容器），都照旧。
+    fn hit_test<'a>(
         &self,
-        view: &TableView<'_, S::Node>,
+        view: &TableView<'a, S::Node>,
         point: Point,
         deadline: Instant,
-    ) -> Result<Option<(S::Node, NodeInfo)>, RpcError> {
+    ) -> Result<Option<(HitNode<'a, S::Node>, NodeInfo)>, RpcError> {
         let frame = view.window.frame;
         // 窗口内坐标的范围是闭区间 `[0, width] × [0, height]`：右、下边界上的点仍然算窗口里。
         let inside =
@@ -4384,7 +4621,15 @@ impl<S: System> Service<S> {
             return Err(business(ErrorCode::ElementNotActionable));
         }
         let info = node.info().map_err(node_error)?;
-        Ok(Some((node, info)))
+        if let Some((table_node, now)) = table_element_over(view, point, &node) {
+            log::info!(
+                "hit test: the system hit {} is outside the listed element at this point; using the listed {}",
+                info.role,
+                now.role
+            );
+            return Ok(Some((HitNode::Table(table_node), now)));
+        }
+        Ok(Some((HitNode::System(node), info)))
     }
 
     /// 执行一个 AX 动作，然后按「点击口径」核对：事后还读得到、角色没变就算通过。
@@ -4742,6 +4987,21 @@ struct StoredTable<N: AxNode> {
     /// 编号表。动作成功或超时后置空：表还在，但编号一律不可用，
     /// 下次动作报 `stale_element` 而不是 `no_state`。
     snapshot: Option<Snapshot<N>>,
+    /// 上一次读状态的完整元素列表：下次读这个窗口时拿它算变化。编号表作废时它不动。
+    last_elements: Vec<Element>,
+    /// 编号表作废时从它那里留下的元素引用（与 `last_elements` 一一对应），算变化时按引用对上元素。
+    /// 编号表还在时为空，引用取编号表里的。
+    invalidated_nodes: Vec<N>,
+}
+
+impl<N: AxNode> StoredTable<N> {
+    /// 上一次读状态的元素引用，与 `last_elements` 一一对应。
+    fn last_nodes(&self) -> &[N] {
+        match &self.snapshot {
+            Some(snapshot) => &snapshot.nodes,
+            None => &self.invalidated_nodes,
+        }
+    }
 }
 
 impl<N: AxNode> Default for Tables<N> {
@@ -4779,7 +5039,10 @@ impl<N: AxNode> Tables<N> {
             .iter_mut()
             .find(|stored| stored.window_id == window_id)
         {
-            stored.snapshot = None;
+            // 编号作废，元素引用留着：下次读状态拿它们按引用对上元素、算变化。
+            if let Some(snapshot) = stored.snapshot.take() {
+                stored.invalidated_nodes = snapshot.nodes;
+            }
         }
     }
 
@@ -4969,6 +5232,67 @@ struct TableView<'a, N: AxNode> {
     pid: i32,
 }
 
+/// 按坐标点击命中的元素：系统命中检测给的，或者编号表里的（见 `hit_test`）。
+enum HitNode<'a, N: AxNode> {
+    System(N),
+    Table(&'a N),
+}
+
+impl<N: AxNode> HitNode<'_, N> {
+    fn node(&self) -> &N {
+        match self {
+            HitNode::System(node) => node,
+            HitNode::Table(node) => node,
+        }
+    }
+}
+
+/// 沿父链最多往上找几层（`within`）。**无依据**：只为父链异常（成环、极深）时不一直走下去，正常的 AX 树没这么深。
+const MAX_HIT_ANCESTORS: usize = 64;
+
+/// 编号表里窗口内坐标 `point` 处画在最上面的元素：先序遍历里越靠后的越后画，同一棵子树里就是最深的（按钮上的字），
+/// 后面的子树压在前面的子树上（底部按钮条压在文件列表露出半截的行上，实机上按「最深」挑会挑中那一行）。
+/// 它与系统命中的 `hit` 谁也不在谁里面、并且还在原处（角色没变、位置误差在容差内）时交回它与这次读到的属性，
+/// 否则 `None`（照旧用 `hit`）。
+fn table_element_over<'a, N: AxNode>(
+    view: &TableView<'a, N>,
+    point: Point,
+    hit: &N,
+) -> Option<(&'a N, NodeInfo)> {
+    let table = &view.snapshot.table;
+    let index = table.elements.iter().rposition(|element| {
+        element
+            .frame
+            .is_some_and(|frame| contains_point(&frame, point))
+    })?;
+    let listed = &view.snapshot.nodes[index];
+    if within(hit, listed) || within(listed, hit) {
+        return None;
+    }
+    let expected = &table.elements[index];
+    let now = listed.info().ok()?;
+    (now.role == expected.role && position_matches(view.snapshot.origin, expected, now.frame))
+        .then_some((listed, now))
+}
+
+/// `node` 是 `ancestor` 本身，或沿 AXParent 往上能走到它。
+fn within<N: AxNode>(node: &N, ancestor: &N) -> bool {
+    if node.is_same(ancestor) {
+        return true;
+    }
+    let mut current = node.parent();
+    for _ in 0..MAX_HIT_ANCESTORS {
+        let Some(parent) = current else {
+            return false;
+        };
+        if parent.is_same(ancestor) {
+            return true;
+        }
+        current = parent.parent();
+    }
+    false
+}
+
 /// 动作前的核对结果：编号指向的元素引用，加上这次读到的属性。
 /// 后面的检查（是否禁用、值可写、动作列表、安全输入框）都用这一次读到的，不再重复读。
 struct Target<'a, N: AxNode> {
@@ -5142,7 +5466,7 @@ fn frame_center(frame: &Rect) -> Point {
     }
 }
 
-/// 屏幕坐标的点在不在窗口里（闭区间，与 `screen_point` 同一判据）。
+/// 点在不在矩形里（闭区间，与 `screen_point` 同一判据）。窗口用屏幕坐标，编号表里的元素用窗口内坐标。
 fn contains_point(window: &Rect, point: Point) -> bool {
     point.x >= window.x
         && point.y >= window.y
@@ -5771,6 +6095,28 @@ fn with_landing(mut report: ActionReport, landing: Point) -> ActionReport {
 }
 
 /// 组装动作回报：值来自对方应用，按 `MAX_VALUE_CHARS` 截断（与 `app.state` 一致）。
+/// 带 Cmd 点击可能改选区的角色：文本类（文本框、文本区、组合框，以及文字，
+/// 列表行里点到的常是一段文字）与列表类（列表、表格、大纲、行、单元格、分栏浏览器）。只看点中元素自己的角色，
+/// 节点接口取不到上级。
+const SELECTION_ROLES: [&str; 10] = [
+    "AXTextField",
+    "AXTextArea",
+    "AXComboBox",
+    "AXStaticText",
+    "AXList",
+    "AXTable",
+    "AXOutline",
+    "AXRow",
+    "AXCell",
+    "AXBrowser",
+];
+
+/// 带 Cmd 点这个元素可能改选区。读不到它的信息时当作可能：说不清时宁可多提醒一句。
+fn may_change_selection<N: AxNode>(node: &N) -> bool {
+    node.info()
+        .map_or(true, |info| SELECTION_ROLES.contains(&info.role.as_str()))
+}
+
 fn action_report(
     method: ActionMethod,
     confirmed: bool,
@@ -5782,6 +6128,7 @@ fn action_report(
         value_after: value_after.map(|value| truncate_value(&value)),
         // 后台投递、短抢前台相关的几项由调用方按动作实际走的路由补上，缺省就是「没发生」。
         press_carried_command: false,
+        command_may_change_selection: None,
         foreground_held_ms: None,
         waited_ms: None,
         menu_closed: false,

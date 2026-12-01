@@ -67,6 +67,16 @@ pub struct Limits {
     /// 画中画：目标窗口最小化、不在当前桌面、光标藏着时多久看一次它回来没有（以及发 `cursor.show` 的进程还在不在）。
     /// 默认 500 毫秒（无依据）：藏着时没有要跟的位置与层级，只等窗口回来，回来后光标最多晚半秒出现。
     pub cursor_hidden_poll: Duration,
+    /// 上次读之后对这个应用做过动作时，读状态等界面稳定，两次遍历之间隔多久。
+    /// 默认 200 毫秒（无依据）。连续两次读到的一样就算稳定。
+    pub settle_poll: Duration,
+    /// 等界面稳定最多等多久。默认 1 秒（照 Codex）。
+    pub settle_wait: Duration,
+    /// 看到加载迹象（进度条、忙碌转圈）时，在 `settle_wait` 之外最多再等多久。默认 5 秒（照 Codex）。
+    pub settle_loading_wait: Duration,
+    /// 读状态要截图时，等界面稳定给截图留出的时间：剩下的时间不够「再遍历一次 + 截图」就不再遍历，
+    /// 免得最后一次遍历把总时限用光、截图前整个请求超时。默认 1 秒（**无依据**，按窗口截图的常见耗时留余量）。
+    pub settle_capture_reserve: Duration,
     /// 画中画取流：开流后窗口一直在屏上这么久还没有第一帧，就回一行错误、结束这一路。
     /// 默认 5 秒（**无依据**，实机开流约 120 毫秒出第一帧）。
     pub view_first_frame: Duration,
@@ -95,6 +105,10 @@ impl Default for Limits {
             cursor_idle_fade: crate::system::CURSOR_IDLE_FADE,
             cursor_follow_poll: Duration::from_millis(50),
             cursor_hidden_poll: Duration::from_millis(500),
+            settle_poll: Duration::from_millis(200),
+            settle_wait: Duration::from_secs(1),
+            settle_loading_wait: Duration::from_secs(5),
+            settle_capture_reserve: Duration::from_secs(1),
             view_first_frame: Duration::from_secs(5),
         }
     }
