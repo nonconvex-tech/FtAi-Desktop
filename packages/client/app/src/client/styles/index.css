@@ -1071,7 +1071,9 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 /* React 只适配状态与 DOM 结构，窗口/侧栏几何由共享布局计算注入，视觉沿用 app-shell token。 */
 .react-shell [hidden] { display: none; }
-/* 会话侧栏保活隐藏：以 content-visibility: hidden 替代 display: none，保留样式与滚动状态、避免切页回弹；
+/* 会话侧栏保活隐藏：不用 display: none，保留排版与滚动状态、避免切页回弹。
+   也不能用 content-visibility: hidden：它让子树停止样式更新，下面清掉拖窗的规则与继承的 visibility 都落不到侧栏上，
+   隐藏前的拖窗区留在原处，盖住设置侧栏、吞掉点击（Electron 实测）；visibility: hidden 照常传给后代，拖窗区随之失效。
    Tailwind Preflight 在 @layer base 里对 [hidden] 写了 display: none !important，须在同层内覆写 display。
    节点仍携带 hidden / inert / aria-hidden，不参与交互、无障碍树与拖窗命中。 */
 @layer base {
@@ -1082,7 +1084,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 .react-shell .react-shell-context-content > .react-shell-sidebar-keepalive[hidden] {
   position: absolute;
   inset: 0;
-  content-visibility: hidden;
   visibility: hidden;
   pointer-events: none;
   z-index: -1;
