@@ -930,12 +930,18 @@
       }, 120)
     }, { passive: true })
 
+    // 拖动面板时同一帧内的多次 resize 合并成一次图表重排
+    let resizeRaf = 0
     window.addEventListener('resize', () => {
-      for (const item of state.chartInstances) {
-        try {
-          item.instance.resize()
-        } catch {}
-      }
+      if (resizeRaf) return
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0
+        for (const item of state.chartInstances) {
+          try {
+            item.instance.resize()
+          } catch {}
+        }
+      })
     })
   }
 

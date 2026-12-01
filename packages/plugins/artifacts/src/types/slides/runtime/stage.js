@@ -11,6 +11,7 @@
     document.body.classList.add('ftai-thumb')
   }
 
+  const stageFrame = document.getElementById('ftai-stage-frame')
   const canvas = document.getElementById('ftai-canvas')
   const overlayCanvas = document.getElementById('ftai-overlay-canvas')
   const hoverBox = document.getElementById('ftai-hover-box')
@@ -19,6 +20,7 @@
 
   let canvasW = query.get('aspect') === '4:3' ? 1440 : 1920
   let canvasH = 1080
+  let currentZoom = 1
   let currentSlideId = query.get('slide') || ''
   let currentVersion = Number(query.get('v') || '1') || 1
   let currentDeckCssVersion = -1
@@ -52,9 +54,36 @@
   }
 
   function applyCanvasSize() {
-    const availW = window.innerWidth || canvasW
-    const availH = window.innerHeight || canvasH
-    const scale = Math.max(Math.min(availW / canvasW, availH / canvasH), 0.02)
+    if (mode === 'thumb' || !stageFrame) {
+      const availW = window.innerWidth || canvasW
+      const availH = window.innerHeight || canvasH
+      const scale = Math.max(Math.min(availW / canvasW, availH / canvasH), 0.02)
+      const transform = 'translate(-50%, -50%) scale(' + scale + ')'
+      canvas.style.width = canvasW + 'px'
+      canvas.style.height = canvasH + 'px'
+      canvas.style.transform = transform
+      if (overlayCanvas) {
+        overlayCanvas.style.width = canvasW + 'px'
+        overlayCanvas.style.height = canvasH + 'px'
+        overlayCanvas.style.transform = transform
+      }
+      return
+    }
+
+    // 舞台模式：宿主 iframe 铺满容器，等比适配与缩放都在舞台内按自身视口计算，
+    // 拖动面板时不必等宿主 React 重算尺寸再改 iframe 大小（少一轮跨进程往返）；放大后由 #ftai-viewport 自身滚动。
+    const pad = isPresenting ? 0 : 24
+    const availW = Math.max(120, (window.innerWidth || canvasW) - pad * 2)
+    const availH = Math.max(80, (window.innerHeight || canvasH) - pad * 2)
+    const baseScale = Math.min(availW / canvasW, availH / canvasH)
+    const effectiveZoom = isPresenting ? 1 : currentZoom
+    const scale = Math.max(baseScale * effectiveZoom, 0.02)
+    const renderedW = Math.max(120, Math.floor(canvasW * scale))
+    const renderedH = Math.max(80, Math.floor(canvasH * scale))
+
+    stageFrame.style.width = renderedW + 'px'
+    stageFrame.style.height = renderedH + 'px'
+
     const transform = 'translate(-50%, -50%) scale(' + scale + ')'
     canvas.style.width = canvasW + 'px'
     canvas.style.height = canvasH + 'px'
@@ -716,10 +745,18 @@
       return
     }
 
+    if (msg.type === 'set-zoom' && mode === 'stage') {
+      const nextZoom = typeof msg.zoom === 'number' && Number.isFinite(msg.zoom) ? msg.zoom : 1
+      currentZoom = Math.max(0.5, Math.min(3, nextZoom))
+      applyCanvasSize()
+      return
+    }
+
     if (msg.type === 'set-presentation-mode' && mode === 'stage') {
       isPresenting = Boolean(msg.presenting)
       document.body.classList.toggle('ftai-presenting', isPresenting)
       if (isPresenting && activeEditingEl) finishInlineEdit(false)
+      applyCanvasSize()
       renderCommentOverlays()
       return
     }

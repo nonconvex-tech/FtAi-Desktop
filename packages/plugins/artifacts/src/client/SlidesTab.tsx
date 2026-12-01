@@ -49,11 +49,6 @@ export interface ArtifactTabData {
   readonly title?: string
 }
 
-interface StageSize {
-  readonly width: number
-  readonly height: number
-}
-
 const MIN_ZOOM = 0.5
 const MAX_ZOOM = 3
 const ZOOM_STEP = 0.25
@@ -115,7 +110,6 @@ export function createSlidesTabComponent(deps: {
     const [isFullscreen, setIsFullscreen] = useState(false)
     const [editingTitle, setEditingTitle] = useState(false)
     const [titleDraft, setTitleDraft] = useState('')
-    const [stageSize, setStageSize] = useState<StageSize>({ width: 640, height: 360 })
     const [zoom, setZoom] = useState(1)
 
     // Phase 2：通用批注与演讲者备注编辑状态
@@ -139,8 +133,6 @@ export function createSlidesTabComponent(deps: {
     const notesSavedTimerRef = useRef<number | null>(null)
 
     const aspect: SlideAspect = snapshot?.deck?.aspect ?? '16:9'
-    const canvasW = aspect === '4:3' ? 1440 : 1920
-    const canvasH = 1080
     const slides = snapshot?.slides ?? []
     const title = snapshot?.meta.title ?? tab.data.title ?? t('tabTitle')
     const version = snapshot?.meta.version ?? 1
@@ -271,27 +263,6 @@ export function createSlidesTabComponent(deps: {
       }
     }, [])
 
-    // 根据舞台可用区域实时计算等比缩放后的画布盒尺寸
-    useEffect(() => {
-      const container = stageWrapRef.current
-      if (!container) return
-      const updateSize = () => {
-        if (container.clientWidth === 0 || container.clientHeight === 0) return
-        const pad = isFullscreen ? 0 : 24
-        const availW = Math.max(120, container.clientWidth - pad * 2)
-        const availH = Math.max(80, container.clientHeight - pad * 2)
-        const scale = Math.min(availW / canvasW, availH / canvasH)
-        setStageSize({
-          width: Math.max(120, Math.floor(canvasW * scale)),
-          height: Math.max(80, Math.floor(canvasH * scale)),
-        })
-      }
-      updateSize()
-      const observer = new ResizeObserver(updateSize)
-      observer.observe(container)
-      return () => observer.disconnect()
-    }, [canvasW, canvasH, isFullscreen, sidebarOpen, notesOpen, commentsOpen, loading, errorKind])
-
     // 全屏状态同步
     useEffect(() => {
       const onFsChange = () => {
@@ -336,7 +307,11 @@ export function createSlidesTabComponent(deps: {
       })
     }, [activeSlide?.id, activeSlide?.exists, version, aspect, postToStage])
 
-    // 同步演示态、批注模式与批注浮层数据给沙箱舞台
+    // 同步缩放倍数、演示态、批注模式与批注浮层数据给沙箱舞台（缩放在舞台页内完成）
+    useEffect(() => {
+      postToStage({ type: 'set-zoom', zoom })
+    }, [zoom, postToStage])
+
     useEffect(() => {
       postToStage({ type: 'set-presentation-mode', presenting: isFullscreen })
     }, [isFullscreen, postToStage])
@@ -680,6 +655,7 @@ export function createSlidesTabComponent(deps: {
 
         if (data.type === 'ready') {
           stageReadyRef.current = true
+          postToStage({ type: 'set-zoom', zoom })
           postToStage({ type: 'set-presentation-mode', presenting: isFullscreen })
           postToStage({ type: 'set-comment-mode', enabled: !isFullscreen && commentMode })
           postToStage({ type: 'sync-comments', comments, activeCommentId, draftAnchor: pendingAnchor })
@@ -801,6 +777,7 @@ export function createSlidesTabComponent(deps: {
       stepPrev,
       toggleFullscreen,
       version,
+      zoom,
       zoomIn,
       zoomOut,
       resetZoom,
@@ -887,10 +864,6 @@ export function createSlidesTabComponent(deps: {
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [artifactId])
 
-    const effectiveZoom = isFullscreen ? 1 : zoom
-    const renderedStageWidth = Math.max(120, Math.round(stageSize.width * effectiveZoom))
-    const renderedStageHeight = Math.max(80, Math.round(stageSize.height * effectiveZoom))
-
     if (loading) {
       return (
         <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
@@ -925,7 +898,7 @@ export function createSlidesTabComponent(deps: {
       >
         {/* 顶栏 */}
         {!isFullscreen && (
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
             <div className="flex min-w-0 items-center gap-1.5">
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -1105,7 +1078,7 @@ export function createSlidesTabComponent(deps: {
         {/* 中部：左侧缩略图轨 + 自适应舞台 + 可选右侧批注抽屉 */}
         <div className="flex min-h-0 flex-1">
           {!isFullscreen && sidebarOpen && (
-            <div className="flex w-44 shrink-0 flex-col border-r border-border bg-muted/30">
+            <div className="flex w-44 shrink-0 flex-col border-r border-border-subtle bg-muted/30">
               <ScrollArea className="min-h-0 flex-1">
                 <div className="flex flex-col gap-2 p-2">
                   {slides.map((slide, idx) => {
@@ -1122,7 +1095,7 @@ export function createSlidesTabComponent(deps: {
                           type="button"
                           onClick={() => setActiveSlideId(slide.id)}
                           className={`group relative overflow-hidden rounded-md border text-left transition-colors ${
-                            selected ? 'border-primary bg-card' : 'border-border/70 bg-card hover:border-border'
+                            selected ? 'border-primary bg-card' : 'border-border-subtle bg-card hover:border-border'
                           }`}
                         >
                           <div
@@ -1193,9 +1166,7 @@ export function createSlidesTabComponent(deps: {
 
             <div
               ref={stageWrapRef}
-              className={`min-h-0 flex-1 ${
-                isFullscreen ? 'flex items-center justify-center overflow-hidden bg-foreground' : 'overflow-auto bg-muted/40'
-              }`}
+              className={`flex min-h-0 flex-1 overflow-hidden ${isFullscreen ? 'bg-foreground' : 'bg-muted/40'}`}
             >
               {slides.length === 0 ? (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
@@ -1208,20 +1179,14 @@ export function createSlidesTabComponent(deps: {
                   <span>{t('stage.slidePending')}</span>
                 </div>
               ) : (
-                <div className={`flex min-h-full min-w-full ${isFullscreen ? '' : 'p-6'}`}>
-                  <div
-                    style={{ width: renderedStageWidth, height: renderedStageHeight }}
-                    className={`relative m-auto shrink-0 overflow-hidden shadow-md ${isFullscreen ? '' : 'rounded-md border border-border/70'}`}
-                  >
-                    <iframe
-                      ref={stageIframeRef}
-                      title={title}
-                      src={stageInitialUrl}
-                      sandbox="allow-scripts allow-same-origin"
-                      className="block h-full w-full border-0"
-                    />
-                  </div>
-                </div>
+                // iframe 铺满舞台区且背景透明：等比适配、留白与缩放滚动都在舞台页内完成，拖动面板时宿主不再逐帧改 iframe 尺寸
+                <iframe
+                  ref={stageIframeRef}
+                  title={title}
+                  src={stageInitialUrl}
+                  sandbox="allow-scripts allow-same-origin"
+                  className="block h-full w-full border-0"
+                />
               )}
             </div>
 
@@ -1335,8 +1300,8 @@ export function createSlidesTabComponent(deps: {
 
         {/* 底部演讲者备注栏（支持就地编辑并经 OCC 写回 `<aside>`） */}
         {!isFullscreen && notesOpen && (
-          <div className="flex shrink-0 flex-col border-t border-border bg-card">
-            <div className="flex items-center justify-between border-b border-border/60 px-3 py-1.5">
+          <div className="flex shrink-0 flex-col border-t border-border-subtle bg-card">
+            <div className="flex items-center justify-between border-b border-border-subtle px-3 py-1.5">
               <span className="text-xs font-medium text-muted-foreground">{t('notes.title')}</span>
               {notesState !== 'idle' && (
                 <span className={`text-2xs ${notesState === 'saved' ? 'text-success' : 'text-muted-foreground'}`}>

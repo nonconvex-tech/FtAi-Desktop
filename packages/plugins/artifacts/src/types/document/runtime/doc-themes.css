@@ -6,7 +6,9 @@
   --doc-heading: #0f172a;
   --doc-text: #1e293b;
   --doc-muted: #64748b;
-  --doc-border: #e2e8f0;
+  /* 对齐应用「细线与分隔线」一级 --border-subtle（前景色 4.8% 透明度，即 --border 的 60%，Markdown 表格与分隔线同级）。
+     iframe 跨源读不到应用变量，导出也没有宿主，故就地按同式取值；各主题只换 --doc-text，边框随之取色。 */
+  --doc-border: color-mix(in oklab, var(--doc-text) 4.8%, transparent);
   --doc-surface: #ffffff;
   --doc-canvas-bg: #f1f5f9;
   --doc-code-bg: #f8fafc;
@@ -23,7 +25,6 @@
   --doc-heading: #111827;
   --doc-text: #1f2937;
   --doc-muted: #6b7280;
-  --doc-border: #d1d5db;
 }
 
 :root[data-theme="editorial"] {
@@ -32,7 +33,6 @@
   --doc-heading: #1c1917;
   --doc-text: #292524;
   --doc-muted: #78716c;
-  --doc-border: #e7e5e4;
   --doc-font-body: "Songti SC", "Noto Serif SC", Georgia, "Times New Roman", serif;
   --doc-font-heading: "Songti SC", "Noto Serif SC", Georgia, "Times New Roman", serif;
   --doc-body-size: 16px;
@@ -45,7 +45,6 @@
   --doc-heading: #0f172a;
   --doc-text: #1e293b;
   --doc-muted: #64748b;
-  --doc-border: #e2e8f0;
 }
 
 * {
@@ -79,7 +78,6 @@ html[data-view="flow"] #doc-viewport {
   margin: 0 auto;
   background: var(--doc-surface);
   color: var(--doc-text);
-  transition: width 150ms ease, padding 150ms ease;
 }
 
 html[data-view="flow"] #doc-sheet {

@@ -43,6 +43,40 @@ const ZOOM_STEP = 0.25
 const TOC_DOCK_MIN_WIDTH = 680
 /** 面板宽度低于该阈值时左右两翼（目录大纲与批注抽屉）自动互斥折叠。 */
 const DUAL_WING_MIN_WIDTH = 860
+/** 与 doc-themes.css 的 `--doc-surface` / `--doc-canvas-bg` 保持一致，用作 iframe 底色。 */
+const DOC_FLOW_SURFACE_BG = '#ffffff'
+const DOC_PAPER_CANVAS_BG = '#f1f5f9'
+
+interface DocLayoutBreakpoints {
+  readonly isNarrowToc: boolean
+  readonly showWordCount: boolean
+  readonly showZoom: boolean
+  readonly showViewSwitch: boolean
+  readonly showSourceLabel: boolean
+  readonly compactExport: boolean
+}
+
+function computeDocBreakpoints(width: number): DocLayoutBreakpoints {
+  return {
+    isNarrowToc: width > 0 && width < TOC_DOCK_MIN_WIDTH,
+    showWordCount: width >= 740,
+    showZoom: width >= 660,
+    showViewSwitch: width >= 520,
+    showSourceLabel: width >= 600,
+    compactExport: width > 0 && width < 460,
+  }
+}
+
+function sameDocBreakpoints(a: DocLayoutBreakpoints, b: DocLayoutBreakpoints): boolean {
+  return (
+    a.isNarrowToc === b.isNarrowToc
+    && a.showWordCount === b.showWordCount
+    && a.showZoom === b.showZoom
+    && a.showViewSwitch === b.showViewSwitch
+    && a.showSourceLabel === b.showSourceLabel
+    && a.compactExport === b.compactExport
+  )
+}
 
 function clampZoom(value: number): number {
   return Math.round(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value)) * 100) / 100
@@ -68,7 +102,7 @@ export function createDocumentTabComponent(deps: {
     const [errorKind, setErrorKind] = useState<'notFound' | 'failed' | null>(null)
 
     const [tocOpen, setTocOpen] = useState(false)
-    const [panelWidth, setPanelWidth] = useState(0)
+    const [breakpoints, setBreakpoints] = useState<DocLayoutBreakpoints>(() => computeDocBreakpoints(0))
     const [viewMode, setViewMode] = useState<'flow' | 'paper'>('flow')
     const [editMode, setEditMode] = useState<'read' | 'source'>('read')
     const [zoom, setZoom] = useState(1)
@@ -244,7 +278,7 @@ export function createDocumentTabComponent(deps: {
       postToViewer({ type: 'sync-comments', comments })
     }, [comments, editMode, postToViewer])
 
-    // 监听面板容器真实宽度：宽度不足时智能收起大纲栏，拉宽后自动恢复停靠态
+    // 监听面板容器真实宽度：仅在跨越离散断点时更新 React 状态（拖拽普通像素 0 次重渲染），宽度不足自动收起大纲
     useEffect(() => {
       const node = rootRef.current
       if (!node) return
@@ -252,7 +286,8 @@ export function createDocumentTabComponent(deps: {
         if (width <= 0) return
         const prev = prevPanelWidthRef.current
         prevPanelWidthRef.current = width
-        setPanelWidth(width)
+        const nextBp = computeDocBreakpoints(width)
+        setBreakpoints((cur) => (sameDocBreakpoints(cur, nextBp) ? cur : nextBp))
 
         if (prev === 0) {
           // 首次挂载：宽屏自动展开目录，窄屏默认收起让正文占满视野
@@ -281,26 +316,21 @@ export function createDocumentTabComponent(deps: {
       return () => observer.disconnect()
     }, [loading, errorKind])
 
-    const isNarrowToc = panelWidth > 0 && panelWidth < TOC_DOCK_MIN_WIDTH
-    const showWordCount = panelWidth >= 740
-    const showZoom = panelWidth >= 660
-    const showViewSwitch = panelWidth >= 520
-    const showSourceLabel = panelWidth >= 600
-    const compactExport = panelWidth > 0 && panelWidth < 460
+    const { isNarrowToc, showWordCount, showZoom, showViewSwitch, showSourceLabel, compactExport } = breakpoints
 
     // 窄侧栏下打开批注抽屉与目录轨互斥，保证正文阅读区宽度充足
     const openCommentsDrawer = useCallback(() => {
       setCommentsOpen(true)
-      const rootW = rootRef.current?.clientWidth ?? panelWidth
+      const rootW = rootRef.current?.clientWidth ?? prevPanelWidthRef.current
       if (rootW > 0 && rootW < DUAL_WING_MIN_WIDTH) {
         setTocOpen(false)
       }
-    }, [panelWidth])
+    }, [])
 
     const toggleToc = useCallback(() => {
       setTocOpen((prev) => {
         const next = !prev
-        const rootW = rootRef.current?.clientWidth ?? panelWidth
+        const rootW = rootRef.current?.clientWidth ?? prevPanelWidthRef.current
         if (rootW >= TOC_DOCK_MIN_WIDTH) {
           tocUserClosedRef.current = !next
         }
@@ -309,7 +339,7 @@ export function createDocumentTabComponent(deps: {
         }
         return next
       })
-    }, [panelWidth])
+    }, [])
 
     const toggleCommentsDrawer = useCallback(() => {
       if (commentsOpen) {
@@ -404,7 +434,7 @@ export function createDocumentTabComponent(deps: {
 
       window.addEventListener('message', handleMessage)
       return () => window.removeEventListener('message', handleMessage)
-    }, [artifactId, comments, currentLocale, loadSnapshot, openCommentsDrawer, postToViewer, showNotice, t, viewMode, zoom])
+    }, [artifactId, comments, currentLocale, loadSnapshot, openCommentsDrawer, postToViewer, sections.length, showNotice, snapshot?.hasDocCss, t, viewMode, zoom])
 
     // 导出 Word 前向阅读态 iframe 抓取 ECharts/Mermaid 高清截图（源码模式或超时时优雅回退空表）
     const captureVisuals = useCallback((): Promise<Record<string, DocumentVisualSnapshot>> => {
@@ -692,7 +722,7 @@ export function createDocumentTabComponent(deps: {
     return (
       <div ref={rootRef} className="flex h-full min-h-0 flex-col bg-background">
         {/* 顶栏（按容器真实宽度渐进显隐控件，避免窄侧栏文字重叠或导出按钮被裁切） */}
-        <header className="flex shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-border bg-card px-2.5 py-1.5">
+        <header className="flex shrink-0 items-center justify-between gap-2 overflow-hidden border-b border-border-subtle bg-card px-2.5 py-1.5">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
             <Button
               variant={tocOpen ? 'secondary' : 'ghost'}
@@ -894,11 +924,11 @@ export function createDocumentTabComponent(deps: {
             <aside
               className={
                 isNarrowToc
-                  ? 'absolute inset-y-0 left-0 z-20 flex w-56 flex-col border-r border-border bg-card shadow-lg'
-                  : 'flex w-52 shrink-0 flex-col border-r border-border bg-card/60'
+                  ? 'absolute inset-y-0 left-0 z-20 flex w-56 flex-col border-r border-border-subtle bg-card shadow-lg'
+                  : 'flex w-52 shrink-0 flex-col border-r border-border-subtle bg-card/60'
               }
             >
-              <div className="flex shrink-0 items-center justify-between border-b border-border/70 px-3 py-2">
+              <div className="flex shrink-0 items-center justify-between border-b border-border-subtle px-3 py-2">
                 <span className="text-2xs font-medium text-muted-foreground">{t('doc.outlineTitle')}</span>
                 <span className="text-3xs tabular-nums text-muted-foreground">
                   {t('summary.sectionCount', { count: sections.length })}
@@ -942,7 +972,7 @@ export function createDocumentTabComponent(deps: {
                             )}
                           </button>
                           {section.headings.length > 1 && (
-                            <div className="ml-4 flex flex-col border-l border-border/70 pl-2">
+                            <div className="ml-4 flex flex-col border-l border-border-subtle pl-2">
                               {section.headings.slice(1).map((h) => (
                                 <button
                                   key={h.id}
@@ -974,11 +1004,13 @@ export function createDocumentTabComponent(deps: {
                 src={viewerUrl}
                 title={title}
                 sandbox="allow-scripts allow-same-origin"
-                className="h-full w-full flex-1 border-0 bg-background"
+                className="h-full w-full flex-1 border-0"
+                // 底色与沙箱页画布一致（流式白纸 / 分页灰底）：拖动面板时跨进程子帧晚一帧重绘，露出的也是同色而不是白边
+                style={{ backgroundColor: viewMode === 'paper' ? DOC_PAPER_CANVAS_BG : DOC_FLOW_SURFACE_BG }}
               />
             ) : (
               <div className="flex min-h-0 flex-1 flex-col bg-background">
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-muted/30 px-3 py-1.5">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border-subtle bg-muted/30 px-3 py-1.5">
                   <div className="flex min-w-0 items-center gap-2 text-xs">
                     <span className="truncate font-mono text-2xs text-muted-foreground">
                       project/sections/{activeSection?.id ?? 'body'}.md

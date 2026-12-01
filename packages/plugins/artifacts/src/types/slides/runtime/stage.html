@@ -21,6 +21,31 @@
       inset: 0;
       overflow: hidden;
     }
+    body:not(.ftai-thumb) #ftai-viewport {
+      display: flex;
+      overflow: auto;
+      padding: 24px;
+    }
+    body.ftai-presenting #ftai-viewport {
+      padding: 0;
+      overflow: hidden;
+    }
+    #ftai-stage-frame {
+      position: relative;
+      margin: auto;
+      flex: 0 0 auto;
+      overflow: hidden;
+    }
+    body:not(.ftai-thumb):not(.ftai-presenting) #ftai-stage-frame {
+      border-radius: 6px;
+      /* 对齐应用「细线与分隔线」一级 --border-subtle（前景色 #171717 的 4.8% 透明度）；舞台跨源读不到应用变量，就地按同式取值。 */
+      border: 1px solid color-mix(in oklab, #171717 4.8%, transparent);
+      box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+    }
+    body.ftai-thumb #ftai-stage-frame {
+      width: 100%;
+      height: 100%;
+    }
     #ftai-canvas,
     #ftai-overlay-canvas {
       position: absolute;
@@ -256,11 +281,13 @@
 </head>
 <body>
   <div id="ftai-viewport">
-    <div id="ftai-canvas"></div>
-    <div id="ftai-overlay-canvas" aria-hidden="true">
-      <div id="ftai-hover-box"></div>
-      <div id="ftai-drag-box"></div>
-      <div id="ftai-pins-layer"></div>
+    <div id="ftai-stage-frame">
+      <div id="ftai-canvas"></div>
+      <div id="ftai-overlay-canvas" aria-hidden="true">
+        <div id="ftai-hover-box"></div>
+        <div id="ftai-drag-box"></div>
+        <div id="ftai-pins-layer"></div>
+      </div>
     </div>
   </div>
   <script src="/_stage/stage.js"></script>
