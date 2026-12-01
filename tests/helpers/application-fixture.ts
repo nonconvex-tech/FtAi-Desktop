@@ -57,6 +57,7 @@ export function createApplicationFixture(spy: typeof vi.fn) {
     settings: createChannel<[]>(spy, 'settings', trace),
     newChat: createChannel<[]>(spy, 'newChat', trace),
     traySession: createChannel<[string]>(spy, 'traySession', trace),
+    traySectionItem: createChannel<[{ sectionId: string; itemId: string }]>(spy, 'traySectionItem', trace),
     closeTab: createChannel<[]>(spy, 'closeTab', trace),
     folder: createChannel<[]>(spy, 'folder', trace),
     command: createChannel<[string]>(spy, 'command', trace),
@@ -121,7 +122,7 @@ export function createApplicationFixture(spy: typeof vi.fn) {
       menu: {
         sync: spy(async () => {}), syncTray: spy(async () => {}), syncSettingsAccelerator: spy(async () => {}),
         onOpenSettings: events.settings.subscribe, onNewChat: events.newChat.subscribe, onOpenFolder: events.folder.subscribe,
-        onTraySessionOpen: events.traySession.subscribe, onCloseTabOrWindow: events.closeTab.subscribe,
+        onTraySessionOpen: events.traySession.subscribe, onTraySectionItem: events.traySectionItem.subscribe, onCloseTabOrWindow: events.closeTab.subscribe,
         onRunCommand: events.command.subscribe, onZoomIn: events.zoomIn.subscribe, onZoomOut: events.zoomOut.subscribe, onZoomReset: events.zoomReset.subscribe,
       },
       notifications: {

@@ -368,6 +368,9 @@ const zhCN = {
     quit: "退出 {app}",
     untitledSession: "未命名对话",
     noProject: "无项目",
+    running: "运行中",
+    // 托盘里插件给的会话项：点了打开这个对话
+    openSession: "打开对话：{title}",
   },
   sidebar: {
     drivenBy: "另一台设备正通过{feature}访问此对话",

@@ -7,6 +7,7 @@ import { logger } from '@/lib/logger'
 import { latestTurnScheduled } from '@/lib/agent-view/agent-view-source'
 import type { ReactApplication } from './application'
 import { connectFeatureViewSources } from './agent-view-features'
+import { connectFeatureTrayMenus } from './tray-features'
 import type { FeatureRegistry, FeatureRegistration, InstalledCommand } from './features'
 
 /** 应用拥有启动钩子与命令的实际资源；StrictMode 的组件 effect 不创建或撤销它们。 */
@@ -95,6 +96,8 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
       lifetime.add(application.interactions.addDriver(sessionId => registry.store.getState().registrations.some(({ feature }) => feature.sessionDriver?.drives(sessionId))))
       // 画中画：插件给的画面源登记进画中画；无人值守按这个会话最近一轮判断（插件的卡片不带轮次）。
       lifetime.add(connectFeatureViewSources(registry, application.agentView, sessionId => latestTurnScheduled(application.workspace.messages.get(sessionId))))
+      // 托盘：插件给的块登记进应用的托盘，随功能撤销移除；点击事件由应用自己订阅。
+      lifetime.add(connectFeatureTrayMenus(registry, application.foundation))
       // 应用初始化/渲染失败同样结束插件运行资源，不能只等外层正常卸载。
       lifetime.add(application.store.subscribe(state => { if (state.phase === 'failed' || state.phase === 'disposed') dispose() }))
       lifetime.add(registry.store.subscribe(sync))

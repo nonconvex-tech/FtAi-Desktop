@@ -16,7 +16,9 @@ import {
   isSidebarOrganization,
   isUnread,
   rangeBetween,
+  sessionRunning,
   sessionStatus,
+  sideChatsBySource,
   stepIn,
   type SessionState,
   type SidebarOrganization
@@ -228,9 +230,7 @@ export function createSidebar(
     const workspace = app.workspace.store.getState(),
       chat = app.chat.store.getState().sessions,
       requests = app.interactions.store.getState().requests
-    const related = new Map<string, string[]>()
-    for (const tab of app.sideChats.store.getState().tabs.values())
-      if (tab.sessionId) related.set(tab.sourceId, [...(related.get(tab.sourceId) ?? []), tab.sessionId])
+    const related = sideChatsBySource(app.sideChats.store.getState().tabs.values())
     const online = new Set(
       (app.remoteDevices?.store.getState().devices ?? []).filter((d) => d.status.kind === 'ready').map((d) => d.serverId)
     )
@@ -244,7 +244,7 @@ export function createSidebar(
         approval: asks.some((request) => request.type === 'approval'),
         question: asks.some((request) => request.type === 'question'),
         error: !!session.worktreeCreationFailure || endedInError(session.readState),
-        running: own.some((sid) => chat.get(sid)?.running || chat.get(sid)?.queue.running),
+        running: own.some((sid) => sessionRunning(chat.get(sid))),
         unread: own.some((sid) => isUnread(workspace.sessions.get(sid)?.readState))
       }
       const status = sessionStatus(facts)

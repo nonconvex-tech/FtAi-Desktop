@@ -1,5 +1,5 @@
 import { menuIpc, type AppMenuCommand } from "@shared/ipc/menu";
-import { trayIpc, type TraySession } from "@shared/ipc/tray";
+import { trayIpc, type TrayMenuPayload, type TraySectionItemEvent, type TraySession } from "@shared/ipc/tray";
 import { APP_DISPLAY_NAME } from "@shared/app-name";
 import { call, subscribe, type UnlistenFn } from "@/lib/ipc";
 import { translate } from "@/i18n";
@@ -8,7 +8,10 @@ import { isDesktopRuntime } from "@/lib/platform";
 import { logger } from "@/lib/logger";
 
 export type { AppMenuCommand } from "@shared/ipc/menu";
-export type { TraySession } from "@shared/ipc/tray";
+export type { TrayMenuSection, TraySectionItemEvent, TraySession } from "@shared/ipc/tray";
+
+/** 托盘菜单里除最近会话以外的部分：正在跑一轮的会话与插件的块。 */
+export type TrayMenuExtras = Pick<TrayMenuPayload, "running" | "sections">;
 
 /**
  * 原生应用菜单与菜单栏图标（托盘）菜单。
@@ -42,8 +45,8 @@ export const appMenuService = {
     }
   },
 
-  /** 菜单栏图标的菜单由桌面端持有：文案与会话列表都在这里整份重建。 */
-  async syncTray(sessions: TraySession[]): Promise<void> {
+  /** 菜单栏图标的菜单由桌面端持有：文案、会话列表与插件的块都在这里整份重建。 */
+  async syncTray(sessions: TraySession[], extras: TrayMenuExtras): Promise<void> {
     if (!isDesktopRuntime()) return;
     try {
       const updated = await call(trayIpc.syncMenu, {
@@ -53,8 +56,11 @@ export const appMenuService = {
           newChat: translate("tray.newChat"),
           openApp: translate("tray.openApp", { app: APP_DISPLAY_NAME }),
           quit: translate("tray.quit", { app: APP_DISPLAY_NAME }),
+          running: translate("tray.running"),
         },
         sessions,
+        running: extras.running,
+        sections: extras.sections,
       });
       if (!updated) logger.warn("未找到菜单栏图标菜单，无法同步内容");
     } catch (error) {
@@ -108,8 +114,12 @@ export const appMenuService = {
   onZoomReset(handler: () => void): UnlistenFn {
     return subscribe(menuIpc.zoomReset, handler);
   },
-  /** 托盘「最近会话」中被点击的一条，载荷是会话 id。 */
+  /** 托盘「最近会话」或「运行中」中被点击的一条，载荷是会话 id。 */
   onTraySessionOpen(handler: (sessionId: string) => void): UnlistenFn {
     return subscribe(trayIpc.openSession, handler);
+  },
+  /** 托盘里插件一块中被点击的一项，载荷带块 id（`feature:<功能 id>`）与项 id。 */
+  onTraySectionItem(handler: (event: TraySectionItemEvent) => void): UnlistenFn {
+    return subscribe(trayIpc.sectionItem, handler);
   },
 };

@@ -54,6 +54,11 @@ const enUS = {
     revoke: 'Revoke “{name}” for this conversation',
     revokeFailed: "Couldn't revoke. Try again later.",
   },
+  tray: {
+    title: 'Computer use',
+    empty: 'No active sessions',
+    stop: 'Stop using {app}',
+  },
 } satisfies ComputerUseMessages
 
 export default enUS

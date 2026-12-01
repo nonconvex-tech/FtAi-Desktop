@@ -115,7 +115,7 @@ const CORE_NAMESPACES: Record<string, CoreNamespace> = {
     },
   },
   // 电脑操控（apps/rust-host/plugins/computer-use）：设置页查三项系统权限、申请一项、读与移除
-  // 「始终允许的应用」；对话「来源」卡片列出、撤销本对话授权。`stop` / `busy` 这轮界面还用不到，不登记。审批卡选定授权范围之后的记账
+  // 「始终允许的应用」；对话「来源」卡片列出、撤销本对话授权；托盘菜单里的「电脑操控」跟随占用、停止操控。审批卡选定授权范围之后的记账
   // 由 `chat.service.rust.ts` 直接发协议（同一个命名空间），不经过这里。
   ftaiComputerUse: {
     methods: {
@@ -138,6 +138,9 @@ const CORE_NAMESPACES: Record<string, CoreNamespace> = {
       // 「在屏幕上显示操控光标」开关：读不带参数（按 null 发），写按对象传。
       cursorSetting: call(() => null),
       setCursorSetting: call((params: { showCursor: boolean }) => params),
+      // 托盘：占用不带参数（按 null 发），先推当前状态、之后变化时推；停止按对象传、原样转发。
+      busy: stream(() => null),
+      stop: call((params: { sessionId: string }) => params),
     },
   },
 };

@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, describe, it, expect, vi, beforeEach } from "vitest";
 import { trayIpc } from "@shared/ipc/tray";
 import { invokeHandlerData } from "./helpers/ipc-main";
 
@@ -102,6 +102,10 @@ vi.mock("electron", () => {
 });
 
 import { TrayManager, resolveTrayIconPath } from "../apps/electron/main/tray-manager";
+
+const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+const setPlatform = (value: string) => Object.defineProperty(process, "platform", { ...realPlatform, value });
+afterEach(() => { Object.defineProperty(process, "platform", realPlatform); });
 import { APP_DISPLAY_NAME } from "@shared/app-name";
 import { resolveAppIconPath } from "../apps/electron/main/icon-utils";
 import { registerTrayIpc } from "../apps/electron/main/ipc/tray.ipc";
@@ -157,7 +161,8 @@ describe("系统托盘与单实例生命周期测试", () => {
     expect(mockTrayInstance.setToolTip).toHaveBeenCalledWith(APP_DISPLAY_NAME);
   });
 
-  it("点击或双击托盘图标应始终唤起并置顶主窗口，绝不触发隐藏", () => {
+  it("Windows 与 Linux：点击或双击托盘图标应始终唤起并置顶主窗口，绝不触发隐藏", () => {
+    setPlatform("win32");
     trayManager.createTray();
 
     const clickListener = mockTrayListeners.get("click");
@@ -186,6 +191,23 @@ describe("系统托盘与单实例生命周期测试", () => {
     dblClickListener!();
     expect(mockWin.focus).toHaveBeenCalled();
     expect(mockWin.hide).not.toHaveBeenCalled();
+  });
+
+  it("macOS：单击、双击托盘图标只弹菜单（系统按菜单栏图标的菜单弹出），不唤起、不恢复主窗口（照 Codex）", () => {
+    setPlatform("darwin");
+    trayManager.createTray();
+    const clickListener = mockTrayListeners.get("click");
+    const dblClickListener = mockTrayListeners.get("double-click");
+
+    mockWin.isMinimized.mockReturnValue(true);
+    mockWin.isVisible.mockReturnValue(false);
+    clickListener?.();
+    dblClickListener?.();
+
+    expect(mockWin.restore).not.toHaveBeenCalled();
+    expect(mockWin.show).not.toHaveBeenCalled();
+    expect(mockWin.focus).not.toHaveBeenCalled();
+    expect(mockTrayInstance.setContextMenu, "菜单仍挂在图标上，由系统弹出").toHaveBeenCalled();
   });
 
   it("动态同步托盘菜单能够正确构建最近会话与更多子菜单", () => {

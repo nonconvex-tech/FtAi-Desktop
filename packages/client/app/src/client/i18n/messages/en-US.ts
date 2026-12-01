@@ -374,6 +374,8 @@ const enUS = {
     quit: "Quit {app}",
     untitledSession: "Untitled chat",
     noProject: "No project",
+    running: "Running",
+    openSession: "Open chat: {title}",
   },
   sidebar: {
     drivenBy: "Accessed from another device via {feature}",

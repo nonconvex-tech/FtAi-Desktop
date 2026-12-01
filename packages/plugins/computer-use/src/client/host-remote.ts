@@ -52,7 +52,25 @@ export interface SessionGrant {
   name: string
 }
 
+/** 宿主 `busy` 推来的占用：哪个对话正在操控哪个应用（同一时刻只有一个对话能用电脑）。 */
+export interface ComputerUseBusy {
+  sessionId: string
+  /** 被操控的应用的包名。 */
+  bundleId: string
+  /** 应用显示名。 */
+  appName: string
+}
+
 export interface ComputerUseHostRemote {
+  /**
+   * 占用：先推当前状态（没有对话在用电脑时为 null），之后变化时推。不带参数。
+   */
+  busy(signal?: AbortSignal): RemoteStream<ComputerUseBusy | null>
+  /**
+   * 停止这个对话的电脑操控：释放占用，取消进行中的电脑操控调用，这一轮之后的电脑操控调用都拒绝；这一轮本身继续。
+   * 这个对话没在用电脑时什么也不做。
+   */
+  stop(params: { sessionId: string }): Promise<RemoteResult<null>>
   listAppPermissions(): Promise<RemoteResult<AppPermission[]>>
   /** 返回移除后的完整名单，调用方用它替换本地列表。 */
   revokeAppPermission(params: { bundleId: string }): Promise<RemoteResult<AppPermission[]>>
