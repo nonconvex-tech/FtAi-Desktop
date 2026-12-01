@@ -330,3 +330,31 @@ async fn a_correct_code_clears_the_wrong_code_history() {
     let _outcome = registry.request(candidate("k9", "phone-9"), CancellationToken::new());
     assert_eq!(registry.pending_requests().len(), 1);
 }
+
+#[tokio::test]
+async fn unpair_by_public_key_removes_only_current_user_device_and_clears_stale_revocation() {
+    let host = Host::new("u1", Vec::new());
+    let registry = PairingRegistry::new(host.clone(), Vec::new(), Vec::new());
+    let _outcome = registry.request(candidate("pk-self", "phone-self"), CancellationToken::new());
+    registry
+        .respond(&first_request(&registry), Some("123456"), |_| {})
+        .unwrap();
+    let _outcome = registry.request(
+        candidate("pk-other", "phone-other"),
+        CancellationToken::new(),
+    );
+    registry
+        .respond(&first_request(&registry), Some("123456"), |_| {})
+        .unwrap();
+    assert_eq!(registry.trusted_devices().len(), 2);
+
+    assert!(registry.unpair_by_public_key("pk-self").unwrap());
+    assert!(!registry.is_trusted("pk-self"));
+    assert!(registry.is_trusted("pk-other"));
+    assert_eq!(registry.trusted_devices().len(), 1);
+    assert_eq!(host.persisted().len(), 1);
+    assert!(host.revocations().is_empty());
+
+    // 重复解绑幂等返回 false
+    assert!(!registry.unpair_by_public_key("pk-self").unwrap());
+}

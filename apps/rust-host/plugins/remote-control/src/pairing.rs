@@ -444,6 +444,33 @@ impl PairingRegistry {
         Ok(Some(removed.public_key))
     }
 
+    /// 控制端主动在自己那一侧删除了这台机器（`remoteControl/device/unpair`）：按它已验证的长期公钥移出当前账号的已配对名单，
+    /// 同时清掉同公钥的历史离线移除记录（它是自己主动解绑的，之后再扫码应直接走正常配对）。
+    pub fn unpair_by_public_key(&self, public_key: &str) -> anyhow::Result<bool> {
+        let Some(user_id) = self.host.user_id() else {
+            return Ok(false);
+        };
+        let _serial = self.mutation.lock().unwrap();
+        let mut next = self.devices();
+        let before = next.len();
+        next.retain(|device| !(device.user_id == user_id && device.public_key == public_key));
+        let removed = next.len() < before;
+        let cleared_revocation = {
+            let mut state = self.state.lock().unwrap();
+            let rev_before = state.revocations.len();
+            state
+                .revocations
+                .retain(|item| !(item.user_id == user_id && item.public_key == public_key));
+            state.revocations.len() < rev_before
+        };
+        if removed {
+            self.persist(next)?;
+        } else if cleared_revocation {
+            self.write_revocations();
+        }
+        Ok(removed)
+    }
+
     /// 这台设备在当前账号下有没有移除记录；有则从内存删掉（一次性）并返回 true，调用方告诉它已被移除。
     /// 在虚拟客户端的锁里调用，所以不等落盘：调用方随后在锁外经 [`PairingRegistry::save_revocations`] 写回。
     pub fn take_revocation(&self, public_key: &str) -> bool {

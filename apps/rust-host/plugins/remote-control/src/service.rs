@@ -512,6 +512,15 @@ impl StreamSecurity for PhoneSecurity {
             Some(reply)
         })
     }
+
+    fn unpair_device(&self, public_key: &str) -> BoxFuture<'static, anyhow::Result<()>> {
+        let pairing = self.pairing.clone();
+        let public_key = public_key.to_owned();
+        Box::pin(async move {
+            pairing.unpair_by_public_key(&public_key)?;
+            Ok(())
+        })
+    }
 }
 
 /// 本机作为被控端展示给界面的身份与环境摘要。

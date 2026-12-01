@@ -135,6 +135,11 @@ struct SendParams {
 }
 
 #[derive(Deserialize)]
+struct ConnectionParams {
+    connection: u64,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RespondParams {
     request_id: String,
@@ -364,6 +369,15 @@ fn register_controller(ctx: &Context, controller: &Arc<Controller>) -> anyhow::R
                 .send(params.connection, params.frame)
         }
     })?;
+    let weak = Arc::downgrade(controller);
+    remote.call(
+        ctx,
+        "ftaiRemoteControl.unpair",
+        move |params: ConnectionParams| {
+            let controller = weak.upgrade();
+            async move { controller.ok_or_else(gone)?.unpair(params.connection).await }
+        },
+    )?;
     Ok(())
 }
 

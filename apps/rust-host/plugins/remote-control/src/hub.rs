@@ -47,7 +47,8 @@ use crate::interactions::{
 };
 use crate::pairing::PairingOutcome;
 use crate::rpc::{
-    Desktop, RPC_INTERNAL_ERROR, RPC_INVALID_REQUEST, RPC_METHOD_NOT_FOUND, RpcError, dispatch_rpc,
+    Desktop, PostDispatch, RPC_INTERNAL_ERROR, RPC_INVALID_REQUEST, RPC_METHOD_NOT_FOUND, RpcError,
+    dispatch_rpc,
 };
 use crate::translate::{SessionNotifier, ToolCall};
 
@@ -513,8 +514,8 @@ impl<D: Desktop> Hub<D> {
         method: String,
         params: Map<String, Value>,
     ) {
-        let (reply, watch_session) = match dispatch_rpc(&self, conn, &method, &params).await {
-            Ok((result, watch_session)) => (json!({ "id": id, "result": result }), watch_session),
+        let (reply, post) = match dispatch_rpc(&self, conn, &method, &params).await {
+            Ok((result, post)) => (json!({ "id": id, "result": result }), post),
             Err(error) => {
                 if error.code == RPC_INTERNAL_ERROR {
                     tracing::warn!("remote-control: {method} failed: {}", error.message);
@@ -531,8 +532,17 @@ impl<D: Desktop> Hub<D> {
         self.with_state(|state, after| {
             if state.connections.contains_key(&conn) {
                 state.send(conn, reply, after);
-                if let Some(session_id) = watch_session {
-                    self.watch_locked(state, after, conn, &session_id);
+                match post {
+                    Some(PostDispatch::WatchSession(session_id)) => {
+                        self.watch_locked(state, after, conn, &session_id);
+                    }
+                    Some(PostDispatch::CloseUnpaired(public_key)) => {
+                        let events = state
+                            .clients
+                            .close_after_unpair(conn, public_key.as_deref());
+                        state.apply(events, after);
+                    }
+                    None => {}
                 }
             }
         });
@@ -582,6 +592,26 @@ impl<D: Desktop> Hub<D> {
             state.apply(events, after);
         });
         closed
+    }
+
+    /// 控制端主动解绑后关闭连接（供 `rpc::dispatch` 单测入口使用）。
+    pub fn close_after_unpair(self: &Arc<Self>, caller: ConnId, public_key: Option<&str>) {
+        self.with_state(|state, after| {
+            let events = state.clients.close_after_unpair(caller, public_key);
+            state.apply(events, after);
+        });
+    }
+
+    /// 控制端主动删除这台被控端：解除该连接所属长期公钥的配对登记，返回该公钥供发完回包后断流。
+    pub async fn unpair_caller(self: &Arc<Self>, conn: ConnId) -> Result<Option<String>, RpcError> {
+        let public_key = self.state.lock().unwrap().clients.device_of(conn);
+        if let (Some(security), Some(public_key)) = (&self.security, &public_key) {
+            security
+                .unpair_device(public_key)
+                .await
+                .map_err(|error| RpcError::internal(error.to_string()))?;
+        }
+        Ok(public_key)
     }
 
     /// 记录对端在 `initialize` 里报的客户端名称与版本，并触发状态快照刷新。
