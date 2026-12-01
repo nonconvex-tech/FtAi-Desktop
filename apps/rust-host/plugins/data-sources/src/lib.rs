@@ -31,6 +31,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use ftai_agent::attachments::ATTACHMENTS;
 use ftai_agent::engine::Engine;
 use ftai_agent::registry::{TOOLS, ToolRegistry};
 use ftai_agent::remote::ENGINE;
@@ -315,7 +316,7 @@ impl FtaiDataSources {
         }
     }
 
-    fn query_deps(&self) -> QueryDeps {
+    fn query_deps(&self, agent: &str) -> QueryDeps {
         let provider = self.credentials.provider.clone();
         QueryDeps {
             credentials: Arc::new(move |source_id: String| {
@@ -335,6 +336,11 @@ impl FtaiDataSources {
                 }) as Arc<dyn FtshareApiKeyAccess>
             }),
             client: self.network.no_redirect_client(),
+            attachments: self.ctx.get(ATTACHMENTS),
+            model_accepts_images: self
+                .engine
+                .current_model(agent)
+                .and_then(|model| model.images),
         }
     }
 
@@ -635,13 +641,15 @@ pub fn plugin() -> PluginSpec {
             .boxed()
         });
         let weak = Arc::downgrade(&service);
-        let deps: QueryDepsOf = Arc::new(move || match weak.upgrade() {
-            Some(service) => service.query_deps(),
+        let deps: QueryDepsOf = Arc::new(move |agent: &str| match weak.upgrade() {
+            Some(service) => service.query_deps(agent),
             None => QueryDeps {
                 credentials: Arc::new(|_| async { Ok(BTreeMap::new()) }.boxed()),
                 sso: None,
                 ftshare_api_key: None,
                 client: reqwest::Client::new(),
+                attachments: None,
+                model_accepts_images: None,
             },
         });
         let track_ctx = ctx.clone();

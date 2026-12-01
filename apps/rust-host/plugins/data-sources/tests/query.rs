@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::{Reply, Request, Server};
+use ftai_agent::attachments::AttachmentStore;
 use ftai_plugin_data_sources::ftshare_limit::{
     FtshareAuthMode, FtshareLimitKind, FtshareLimitNotice,
 };
@@ -160,6 +161,8 @@ fn with_credentials(pairs: &[(&str, &str)]) -> QueryDeps {
         sso: None,
         ftshare_api_key: None,
         client: client(),
+        attachments: None,
+        model_accepts_images: None,
     }
 }
 
@@ -437,7 +440,7 @@ async fn path_segments_keep_only_unreserved_and_queries_are_form_encoded() {
         "/v1/a%20b%2F%E4%B8%AD%21%27%28%29%2A~?q=x+y%26z*"
     );
     assert_eq!(request.headers["x-trace"], "7");
-    assert_eq!(request.headers["accept"], "application/json");
+    assert_eq!(request.headers["accept"], "application/json, */*;q=0.8");
 }
 
 #[tokio::test]
@@ -747,6 +750,8 @@ async fn unknown_auth_shapes_and_unreadable_credentials() {
         sso: None,
         ftshare_api_key: None,
         client: client(),
+        attachments: None,
+        model_accepts_images: None,
     };
     assert_eq!(
         rejection(
@@ -1732,4 +1737,260 @@ async fn other_ftshare_responses_and_other_sources_are_not_limit_notices() {
     assert_eq!(outcome.result["status"], 429);
     assert_eq!(outcome.ftshare_limit, None);
     assert_eq!(outcome.result["warnings"], json!([]));
+}
+
+// ── 二进制与图片响应 ──────────────────────────────────────────────────────────
+
+/// 最小合法 1×1 PNG 字节，用于端到端验证图片落盘与内联图片附件。
+fn tiny_png() -> Vec<u8> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
+        .unwrap()
+}
+
+fn with_attachments(home: &std::path::Path, model_accepts_images: Option<bool>) -> QueryDeps {
+    QueryDeps {
+        attachments: Some(AttachmentStore::new(home)),
+        model_accepts_images,
+        ..deps()
+    }
+}
+
+#[tokio::test]
+async fn custom_accept_header_replaces_default() {
+    let server = ok_json().await;
+    query(
+        &with_base(
+            &server.url,
+            mapping_schema(json!({
+                "method": "GET",
+                "path": "/v1/chart",
+                "headerParameters": ["Accept"],
+            })),
+        ),
+        json!({ "Accept": "image/png" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(received(&server)[0].headers["accept"], "image/png");
+}
+
+#[tokio::test]
+async fn png_response_saves_file_and_attaches_inline_image_for_vision_models() {
+    let png = tiny_png();
+    let expected = png.clone();
+    let hash = "d2047e6eb2382ceb3ef9c1ba965a364aa0be67f5ee5cfc7697df6c940301305d";
+    let server = serve(move |_| {
+        Reply::new(200)
+            .header("content-type", "image/png")
+            .header(
+                "content-disposition",
+                &format!("attachment; filename=\"{hash}.png\""),
+            )
+            .body(&png)
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let target = with_base(
+        &server.url,
+        mapping_schema(json!({
+            "method": "GET",
+            "path": "/api/v3/market/data/kline-pattern-annotations/{image_hash}",
+            "pathParameters": ["image_hash"],
+        })),
+    );
+    let outcome = run_query(
+        &target.loaded,
+        &item(json!({ "id": "l31zj3q1--kline_pattern_image" })),
+        "ftshare",
+        "l31zj3q1--kline_pattern_image",
+        &params(json!({ "image_hash": hash })),
+        &with_attachments(home.path(), Some(true)),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome.result["ok"], true);
+    assert_eq!(outcome.result["binary"], true);
+    assert_eq!(outcome.result["content_type"], "image/png");
+    assert_eq!(outcome.result["byte_size"], expected.len());
+    assert_eq!(outcome.result["filename"], format!("{hash}.png"));
+    assert_eq!(outcome.result["body_truncated"], false);
+    assert!(outcome.result.get("body").is_none());
+    assert_eq!(outcome.result["width"], 1);
+    assert_eq!(outcome.result["height"], 1);
+    assert_eq!(outcome.result["warnings"], json!([]));
+
+    let saved_path = outcome.result["file_path"].as_str().unwrap();
+    assert!(saved_path.ends_with(&format!("/{hash}.png")));
+    assert_eq!(std::fs::read(saved_path).unwrap(), expected);
+
+    let image = outcome
+        .image
+        .expect("vision model should receive inline ImageRef");
+    assert_eq!(image.width, 1);
+    assert_eq!(image.height, 1);
+
+    let display = query_display(&outcome.result, &outcome.method);
+    assert!(display.contains("[binary image/png,"));
+    assert!(display.contains(&format!("{hash}.png")));
+    assert!(display.contains("Dimensions: 1×1"));
+    assert!(display.contains(&format!("Saved to: {saved_path}")));
+}
+
+#[tokio::test]
+async fn png_response_saves_file_without_inline_image_when_model_rejects_images() {
+    let png = tiny_png();
+    let expected = png.clone();
+    let server = serve(move |_| {
+        Reply::new(200)
+            .header("content-type", "image/png")
+            .body(&png)
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let target = with_base(
+        &server.url,
+        mapping_schema(json!({
+            "method": "GET",
+            "path": "/v1/images/{id}",
+            "pathParameters": ["id"],
+        })),
+    );
+    let outcome = run_query(
+        &target.loaded,
+        &item(json!({})),
+        "demo",
+        "quotes",
+        &params(json!({ "id": "chart-01" })),
+        &with_attachments(home.path(), Some(false)),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome.result["binary"], true);
+    assert_eq!(outcome.result["filename"], "chart-01.png");
+    assert!(outcome.image.is_none());
+    let saved_path = outcome.result["file_path"].as_str().unwrap();
+    assert_eq!(std::fs::read(saved_path).unwrap(), expected);
+    assert_eq!(
+        outcome.result["warnings"],
+        json!([
+            "inline image omitted because the current model does not accept images; the original image file is saved on disk"
+        ])
+    );
+}
+
+#[tokio::test]
+async fn octet_stream_pdf_and_rfc5987_filename_are_saved_without_corruption() {
+    let pdf_bytes = b"%PDF-1.7\n\x00\xff\xfe binary payload %%EOF".to_vec();
+    let expected = pdf_bytes.clone();
+    let server = serve(move |_| {
+        Reply::new(200)
+            .header("content-type", "application/octet-stream")
+            .header(
+                "content-disposition",
+                "attachment; filename=\"fallback.pdf\"; filename*=UTF-8''%E5%85%AC%E5%91%8A.pdf",
+            )
+            .body(&pdf_bytes)
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let target = with_base(
+        &server.url,
+        mapping_schema(json!({
+            "method": "GET",
+            "path": "/api/v2/market/data/announcements/stock-announcements/{url_hash}",
+            "pathParameters": ["url_hash"],
+        })),
+    );
+    let outcome = run_query(
+        &target.loaded,
+        &item(json!({})),
+        "ftshare",
+        "ann_pdf",
+        &params(json!({ "url_hash": "abc123" })),
+        &with_attachments(home.path(), Some(true)),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome.result["binary"], true);
+    assert_eq!(outcome.result["filename"], "公告.pdf");
+    assert!(outcome.image.is_none());
+    let saved_path = outcome.result["file_path"].as_str().unwrap();
+    assert!(saved_path.ends_with("/公告.pdf"));
+    assert_eq!(std::fs::read(saved_path).unwrap(), expected);
+}
+
+#[tokio::test]
+async fn json_error_from_binary_endpoint_stays_text_body() {
+    let server = serve(|_| {
+        Reply::new(400)
+            .header("content-type", "application/json")
+            .body(br#"{"error":"image_hash must be 64 hex chars"}"#)
+    })
+    .await;
+    let home = tempfile::tempdir().unwrap();
+    let target = with_base(
+        &server.url,
+        mapping_schema(json!({
+            "method": "GET",
+            "path": "/api/v3/market/data/kline-pattern-annotations/{image_hash}",
+            "pathParameters": ["image_hash"],
+        })),
+    );
+    let outcome = run_query(
+        &target.loaded,
+        &item(json!({})),
+        "ftshare",
+        "kline_img",
+        &params(json!({ "image_hash": "bad" })),
+        &with_attachments(home.path(), Some(true)),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome.result["ok"], false);
+    assert_eq!(outcome.result["status"], 400);
+    assert!(outcome.result.get("binary").is_none());
+    assert_eq!(
+        outcome.result["body"],
+        r#"{"error":"image_hash must be 64 hex chars"}"#
+    );
+    assert!(outcome.image.is_none());
+}
+
+#[tokio::test]
+async fn binary_response_without_attachment_store_warns_instead_of_corrupting_body() {
+    let png = tiny_png();
+    let server = serve(move |_| {
+        Reply::new(200)
+            .header("content-type", "image/png")
+            .body(&png)
+    })
+    .await;
+    let target = with_base(
+        &server.url,
+        mapping_schema(json!({ "method": "GET", "path": "/v1/chart.png" })),
+    );
+    let outcome = run_query(
+        &target.loaded,
+        &item(json!({})),
+        "demo",
+        "quotes",
+        &params(json!({})),
+        &deps(),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(outcome.result["binary"], true);
+    assert!(outcome.result.get("body").is_none());
+    assert!(outcome.result.get("file_path").is_none());
+    assert_eq!(
+        outcome.result["warnings"],
+        json!(["binary response could not be saved because no attachment store is available"])
+    );
 }

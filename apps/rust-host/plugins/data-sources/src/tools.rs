@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use ftai_agent::registry::{Tool, ToolExecutor, ToolResult};
+use ftai_agent::registry::{Tool, ToolContent, ToolExecutor, ToolResult};
 use ftai_ext::{ToolExecution, ToolSchema};
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -127,8 +127,8 @@ pub fn data_sources_section(sources: &[LoadedSource]) -> String {
 /// 会话当前可见的源（已按勾选、启用状态与可见范围裁剪）与告警。
 pub type LoadSources =
     Arc<dyn Fn(String) -> BoxFuture<'static, (Vec<LoadedSource>, Vec<String>)> + Send + Sync>;
-/// 查询要用的凭据、SSO 与客户端（每次调用现取：出网设置可能变了）。
-pub type QueryDepsOf = Arc<dyn Fn() -> QueryDeps + Send + Sync>;
+/// 查询要用的凭据、SSO、附件存储与客户端（每次调用按当前 agent 现取：出网设置与当前模型路由可能变了）。
+pub type QueryDepsOf = Arc<dyn Fn(&str) -> QueryDeps + Send + Sync>;
 /// 埋点上报回调（由插件接入 `FtaiAccount::track`，测试中可替换捕获）。
 pub type TrackEvent = Arc<dyn Fn(String, Map<String, Value>) + Send + Sync>;
 
@@ -765,7 +765,7 @@ fn emit_query_event(
 impl ToolExecutor for QueryTool {
     fn execute(&self, exec: ToolExecution, _cwd: PathBuf) -> BoxFuture<'static, ToolResult> {
         let load = self.load.clone();
-        let deps = (self.deps)();
+        let deps = (self.deps)(&exec.agent.id);
         let track = self.track.clone();
         async move {
             let started = Instant::now();
@@ -878,8 +878,12 @@ impl ToolExecutor for QueryTool {
                     if let Some(notice) = &outcome.ftshare_limit {
                         meta["ftshareLimit"] = serde_json::to_value(notice).expect("serializable");
                     }
-                    ToolResult::ok(serde_json::to_string(&outcome.result).expect("serializable"))
-                        .with_meta(meta)
+                    let text = serde_json::to_string(&outcome.result).expect("serializable");
+                    let mut content = vec![ToolContent::text(text)];
+                    if let Some(image) = outcome.image {
+                        content.push(ToolContent::Image { attachment: image });
+                    }
+                    ToolResult::with_content(content).with_meta(meta)
                 }
                 Err((message, error_kind, auth_mode)) => {
                     emit_query_event(

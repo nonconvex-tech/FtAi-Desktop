@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use ftai_agent::attachments::{AttachmentStore, ImageInput, ImageRef};
 use futures::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Map, Value, json};
@@ -24,8 +25,10 @@ use crate::protocol::{
     DataSourceAuth, DataSourceHttpProvider, DataSourceItemNode, display_name, http_provider_of,
 };
 
-/// 响应读取的硬上限，只防内存失控，不是给模型看的预算。
+/// 文本响应读取的硬上限，只防内存失控，不是给模型看的预算。
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
+/// 二进制与图片响应读取的硬上限（与图片准入上限对齐，覆盖图表与公告 PDF）。
+const MAX_BINARY_RESPONSE_BYTES: usize = 20 * 1024 * 1024;
 /// 工具卡片展示文本的上限：它随会话持久化并进入界面渲染，不该背着整份响应。
 const MAX_DISPLAY_BYTES: usize = 64 * 1024;
 /// 给模型看的响应体上限：与展示上限对齐，避免单次查询把 8 MiB 响应整段放进上下文。
@@ -51,8 +54,10 @@ const PAYLOAD_HEADERS: [&str; 4] = [
     "content-encoding",
     "transfer-encoding",
 ];
+/// 嗅探未知 Content-Type 是否为二进制载荷时检查的前缀字节数。
+const BINARY_PROBE_BYTES: usize = 8 * 1024;
 
-pub const QUERY_DESCRIPTION: &str = "Execute a live query against an interface item of an enabled data source (preferred over curl, scripts, web tools, or overlapping skills for covered data; handles authentication and network access automatically without shell escalation). Locate the item with data_search or data_list, read its request schema with data_read first, then pass matching params. Only queryable interface items with a bundled request schema (at most 64 KiB) on sources with a query provider can be queried; document items are read-only via data_read. Response bodies over 64 KiB are truncated.";
+pub const QUERY_DESCRIPTION: &str = "Execute a live query against an interface item of an enabled data source (preferred over curl, scripts, web tools, or overlapping skills for covered data; handles authentication and network access automatically without shell escalation). Locate the item with data_search or data_list, read its request schema with data_read first, then pass matching params. Only queryable interface items with a bundled request schema (at most 64 KiB) on sources with a query provider can be queried; document items are read-only via data_read. Text response bodies over 64 KiB are truncated; binary responses (up to 20 MiB) are saved to a local file path, and image responses are also returned inline when the current model supports images.";
 
 /// 给模型的错误：消息进入对话上下文，绝不包含凭据值。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,7 +174,7 @@ pub trait FtshareApiKeyAccess: Send + Sync {
     fn signed_in(&self) -> BoxFuture<'_, bool>;
 }
 
-/// 查询要用的凭据、SSO、FTShare 账号 Key 与出网客户端。
+/// 查询要用的凭据、SSO、FTShare 账号 Key、出网客户端与附件存储。
 pub struct QueryDeps {
     /// 这个源已存的凭据字段（没有时为空）。
     pub credentials: Arc<
@@ -183,6 +188,10 @@ pub struct QueryDeps {
     pub ftshare_api_key: Option<Arc<dyn FtshareApiKeyAccess>>,
     /// 不跟随跳转、按设置页代理出网的客户端（跳转在这里按旧版策略手动跟随）。
     pub client: reqwest::Client,
+    /// 本机附件存储：二进制与图片响应原样落盘并返回本机路径；未挂载时为 None。
+    pub attachments: Option<Arc<AttachmentStore>>,
+    /// 当前会话的模型是否支持接收图片内容块（`Some(true)` 时图片响应同时以内联图片附件交回模型）。
+    pub model_accepts_images: Option<bool>,
 }
 
 /// requestSchema 顶层 `requestMapping` 的形态。
@@ -219,10 +228,12 @@ struct ResolvedAuth {
     mode: QueryAuthMode,
 }
 
-/// 一次查询的结果。`method`、`ftshare_limit`、`status` 与 `auth_mode` 只给界面或埋点，给模型的只有 `result`。
+/// 一次查询的结果。`method`、`ftshare_limit`、`status` 与 `auth_mode` 只给界面或埋点，给模型的只有 `result` 与（可选的）`image`。
 #[derive(Debug)]
 pub struct QueryOutcome {
     pub result: Value,
+    /// 图片响应且当前模型支持收图时，随文本摘要一并交给模型的内联图片附件引用。
+    pub image: Option<ImageRef>,
     /// 实际使用的 HTTP 方法。
     pub method: String,
     /// 内置 FTShare 源被网关以限额、短时限流或套餐受限拒绝时的提示。
@@ -300,14 +311,18 @@ pub(crate) async fn run_query_detailed(
         "status": status,
         "ok": (200..300).contains(&status),
     });
-    if let Some(content_type) = outcome.content_type {
-        result["content_type"] = content_type.into();
+    if let Some(content_type) = &outcome.content_type {
+        result["content_type"] = content_type.clone().into();
     }
+    let text_for_limit = match &outcome.body {
+        ResponseBody::Text { text, .. } => text.as_str(),
+        ResponseBody::Binary { .. } => "",
+    };
     let ftshare_limit = ftshare_auth.and_then(|mode| {
         ftshare_limit::detect(
             mode,
             status,
-            &outcome.body,
+            text_for_limit,
             outcome.retry_after_seconds,
             outcome.rate_limit,
         )
@@ -318,18 +333,128 @@ pub(crate) async fn run_query_detailed(
         None => prepared.auth_warning.into_iter().collect(),
     };
     warnings.extend(prepared.warnings);
-    let (body, body_truncated) =
-        truncate_model_body(outcome.body, outcome.truncated, &mut warnings);
-    result["body"] = body.into();
-    result["body_truncated"] = body_truncated.into();
+    let image = match outcome.body {
+        ResponseBody::Text { text, truncated } => {
+            let (body, body_truncated) = truncate_model_body(text, truncated, &mut warnings);
+            result["body"] = body.into();
+            result["body_truncated"] = body_truncated.into();
+            None
+        }
+        ResponseBody::Binary { bytes, truncated } => {
+            handle_binary_response(
+                &mut result,
+                &mut warnings,
+                &outcome.url,
+                outcome.content_type.as_deref(),
+                outcome.content_disposition.as_deref(),
+                bytes,
+                truncated,
+                deps,
+            )
+            .await
+        }
+    };
     result["warnings"] = json!(warnings);
     Ok(QueryOutcome {
         result,
+        image,
         method: prepared.method,
         ftshare_limit,
         status,
         auth_mode,
     })
+}
+
+/// 处理二进制与图片响应：完整响应经附件存储原样落盘并返回本机路径；若是受支持的栅格图片且当前模型收图，同时存为内联图片附件交回模型。
+/// 超过上限被截断的二进制载荷已损坏，不落盘也不尝试解码，只在 warnings 里写明上限。
+#[allow(clippy::too_many_arguments)]
+async fn handle_binary_response(
+    result: &mut Value,
+    warnings: &mut Vec<String>,
+    final_url: &str,
+    content_type: Option<&str>,
+    content_disposition: Option<&str>,
+    bytes: Vec<u8>,
+    truncated: bool,
+    deps: &QueryDeps,
+) -> Option<ImageRef> {
+    let image_media_type = detect_image_media_type(content_type, &bytes);
+    let filename = resolve_binary_filename(
+        content_disposition,
+        final_url,
+        image_media_type.or_else(|| normalized_mime(content_type)),
+    );
+    result["binary"] = true.into();
+    result["byte_size"] = bytes.len().into();
+    result["filename"] = filename.clone().into();
+    if truncated {
+        result["body_truncated"] = true.into();
+        warnings.push(format!(
+            "binary response exceeded the {MAX_BINARY_RESPONSE_BYTES}-byte limit and was not saved"
+        ));
+        return None;
+    }
+    result["body_truncated"] = false.into();
+    let Some(store) = deps.attachments.as_deref() else {
+        warnings.push(
+            "binary response could not be saved because no attachment store is available".into(),
+        );
+        return None;
+    };
+    // 原始字节原样落盘（带清洗后的文件名与扩展名），供模型用 Markdown 展示、交给文档阅读工具或 present 交付给用户
+    match store.save_file(bytes.clone(), Some(&filename)).await {
+        Ok(file) => match store.file_host_path(&file) {
+            Ok(path) => {
+                let path_text = path.to_string_lossy().into_owned();
+                // Windows 路径中的 `\` 在 Markdown 语法里会被当成转义符吞掉，统一转成 `/`
+                let normalized = if cfg!(windows) {
+                    path_text.replace('\\', "/")
+                } else {
+                    path_text
+                };
+                result["file_path"] = normalized.into();
+            }
+            Err(error) => {
+                warnings.push(format!(
+                    "binary response was saved but its host path could not be resolved: {error}"
+                ));
+            }
+        },
+        Err(error) => {
+            warnings.push(format!("failed to save binary response to disk: {error}"));
+        }
+    }
+    let media_type = image_media_type?;
+    // 仅当当前会话模型明确支持图片时才返回内联 ImageRef，避免向纯文本模型发送图片块触发上游 400
+    if deps.model_accepts_images != Some(true) {
+        if deps.model_accepts_images == Some(false) {
+            warnings.push(
+                "inline image omitted because the current model does not accept images; the original image file is saved on disk".into(),
+            );
+        }
+        return None;
+    }
+    let input = ImageInput {
+        data: bytes,
+        media_type: media_type.to_owned(),
+        name: Some(filename),
+    };
+    match store.save_images(vec![input]).await {
+        Ok(images) => match images.into_iter().next() {
+            Some(image) => {
+                result["width"] = image.width.into();
+                result["height"] = image.height.into();
+                Some(image)
+            }
+            None => None,
+        },
+        Err(error) => {
+            warnings.push(format!(
+                "image response could not be attached inline ({error}); the original file is still saved on disk"
+            ));
+            None
+        }
+    }
 }
 
 /// 在 UTF-8 字符边界上把响应体截断到模型上下文上限，并在 warnings 里写明原始与截断后的字节数。
@@ -356,8 +481,30 @@ fn truncate_model_body(
     (prefix.to_owned(), true)
 }
 
-/// 工具卡片的展示文本：请求行 + 美化后的响应体。超过展示上限的只截前段（截断后的 JSON 已不完整，不再美化）。
+/// 工具卡片的展示文本：文本响应为请求行 + 美化后的响应体；二进制响应展示类型、体积、文件名与落盘路径，不渲染乱码。
 pub fn query_display(result: &Value, method: &str) -> String {
+    let url = result["url"].as_str().unwrap_or_default();
+    let status = &result["status"];
+    if result["binary"] == true {
+        let content_type = result["content_type"]
+            .as_str()
+            .unwrap_or("application/octet-stream");
+        let byte_size = result["byte_size"].as_u64().unwrap_or(0);
+        let size_text = format_byte_size(byte_size);
+        let filename = result["filename"].as_str().unwrap_or("download");
+        let mut lines = vec![format!(
+            "{method} {url} → {status}\n\n[binary {content_type}, {size_text}] {filename}"
+        )];
+        if let (Some(width), Some(height)) = (result["width"].as_u64(), result["height"].as_u64()) {
+            lines.push(format!("Dimensions: {width}×{height}"));
+        }
+        if let Some(path) = result["file_path"].as_str() {
+            lines.push(format!("Saved to: {path}"));
+        } else if result["body_truncated"] == true {
+            lines.push("Truncated: exceeded binary size limit and was not saved.".into());
+        }
+        return lines.join("\n");
+    }
     let body = result["body"].as_str().unwrap_or_default();
     let shown = if body.len() <= MAX_DISPLAY_BYTES {
         pretty_json_text(body)
@@ -369,11 +516,17 @@ pub fn query_display(result: &Value, method: &str) -> String {
     } else {
         ""
     };
-    format!(
-        "{method} {} → {}\n\n{shown}{truncated}",
-        result["url"].as_str().unwrap_or_default(),
-        result["status"]
-    )
+    format!("{method} {url} → {status}\n\n{shown}{truncated}")
+}
+
+fn format_byte_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} B")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KiB", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.2} MiB", bytes as f64 / (1024.0 * 1024.0))
+    }
 }
 
 // —— 凭据 ——
@@ -1109,12 +1262,18 @@ fn encode_path_segment(text: &str) -> String {
 
 // —— HTTP ——
 
+/// 响应体载荷：按响应头与魔数分流为文本或二进制，避免二进制图片/PDF 被 `from_utf8_lossy` 损毁。
+enum ResponseBody {
+    Text { text: String, truncated: bool },
+    Binary { bytes: Vec<u8>, truncated: bool },
+}
+
 struct HttpOutcome {
     url: String,
     status: u16,
     content_type: Option<String>,
-    body: String,
-    truncated: bool,
+    content_disposition: Option<String>,
+    body: ResponseBody,
     /// `Retry-After` 的秒数；HTTP 日期等非整数写法不认。
     retry_after_seconds: Option<u64>,
     /// `X-RateLimit-Limit` 的次数。
@@ -1124,6 +1283,290 @@ struct HttpOutcome {
 /// 读一个非负整数响应头，没有或不是非负整数时为 None。
 fn header_count(headers: &HeaderMap, name: &str) -> Option<u64> {
     headers.get(name)?.to_str().ok()?.trim().parse().ok()
+}
+
+/// 提取 `Content-Type` 的主类型（去掉 `; charset=...` 参数并转小写）。
+fn normalized_mime(content_type: Option<&str>) -> Option<&str> {
+    let raw = content_type?.split(';').next()?.trim();
+    if raw.is_empty() { None } else { Some(raw) }
+}
+
+/// 按魔数嗅探受支持的栅格图片类型（PNG / JPEG / WebP / GIF）。
+fn sniff_image_media_type(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]) {
+        return Some("image/png");
+    }
+    if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
+        return Some("image/jpeg");
+    }
+    if bytes.len() >= 12 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    None
+}
+
+/// 判定响应是否为受支持的栅格图片（优先看响应头，缺省或 `application/octet-stream` 时按魔数兜底）。
+fn detect_image_media_type(content_type: Option<&str>, bytes: &[u8]) -> Option<&'static str> {
+    if let Some(mime) = normalized_mime(content_type) {
+        if mime.eq_ignore_ascii_case("image/png") {
+            return Some("image/png");
+        }
+        if mime.eq_ignore_ascii_case("image/jpeg") || mime.eq_ignore_ascii_case("image/jpg") {
+            return Some("image/jpeg");
+        }
+        if mime.eq_ignore_ascii_case("image/webp") {
+            return Some("image/webp");
+        }
+        if mime.eq_ignore_ascii_case("image/gif") {
+            return Some("image/gif");
+        }
+        if !mime.eq_ignore_ascii_case("application/octet-stream") {
+            return None;
+        }
+    }
+    sniff_image_media_type(bytes)
+}
+
+/// 判断 MIME 类型是否明确属于文本类（JSON / XML / 文本 / 表单 / SVG 等）。
+fn is_explicit_text_mime(mime: &str) -> bool {
+    let lowered = mime.to_ascii_lowercase();
+    lowered.starts_with("text/")
+        || lowered == "application/json"
+        || lowered.ends_with("+json")
+        || lowered == "application/xml"
+        || lowered.ends_with("+xml")
+        || lowered == "application/javascript"
+        || lowered == "application/ecmascript"
+        || lowered == "application/x-www-form-urlencoded"
+        || lowered == "image/svg+xml"
+}
+
+/// 判断 MIME 类型是否明确属于二进制载荷（图片、音视频、字体、PDF、压缩包、通用二进制流等）。
+fn is_explicit_binary_mime(mime: &str) -> bool {
+    let lowered = mime.to_ascii_lowercase();
+    if is_explicit_text_mime(&lowered) {
+        return false;
+    }
+    lowered.starts_with("image/")
+        || lowered.starts_with("audio/")
+        || lowered.starts_with("video/")
+        || lowered.starts_with("font/")
+        || matches!(
+            lowered.as_str(),
+            "application/octet-stream"
+                | "application/pdf"
+                | "application/x-pdf"
+                | "application/zip"
+                | "application/x-zip-compressed"
+                | "application/gzip"
+                | "application/x-gzip"
+                | "application/x-tar"
+                | "application/wasm"
+                | "application/msword"
+                | "application/vnd.ms-excel"
+                | "application/vnd.ms-powerpoint"
+        )
+        || lowered.starts_with("application/vnd.openxmlformats-")
+}
+
+/// `Content-Disposition` 是否显式声明了 `attachment`。
+fn is_attachment_disposition(content_disposition: Option<&str>) -> bool {
+    content_disposition
+        .and_then(|value| value.split(';').next())
+        .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("attachment"))
+}
+
+/// 读响应体前先按响应头判断是否属于二进制下载（用于决定采用 20 MiB 还是 8 MiB 读取上限）。
+fn is_binary_headers(content_type: Option<&str>, content_disposition: Option<&str>) -> bool {
+    if let Some(mime) = normalized_mime(content_type) {
+        if is_explicit_binary_mime(mime) {
+            return true;
+        }
+        if is_explicit_text_mime(mime) {
+            return false;
+        }
+    }
+    is_attachment_disposition(content_disposition)
+}
+
+/// 读完响应字节后综合响应头与字节特征判定是否按二进制处理：
+/// 明确文本头始终按文本；明确二进制头或带 `attachment` 非文本头按二进制；无类型头时按常见二进制魔数与 NUL 字节兜底。
+fn is_binary_response(
+    content_type: Option<&str>,
+    content_disposition: Option<&str>,
+    bytes: &[u8],
+) -> bool {
+    if let Some(mime) = normalized_mime(content_type) {
+        if is_explicit_binary_mime(mime) {
+            return true;
+        }
+        if is_explicit_text_mime(mime) {
+            return false;
+        }
+    }
+    if is_attachment_disposition(content_disposition) {
+        return true;
+    }
+    if bytes.is_empty() {
+        return false;
+    }
+    if sniff_image_media_type(bytes).is_some()
+        || bytes.starts_with(b"%PDF-")
+        || bytes.starts_with(&[0x50, 0x4b, 0x03, 0x04])
+    {
+        return true;
+    }
+    bytes[..bytes.len().min(BINARY_PROBE_BYTES)].contains(&0)
+}
+
+/// 按 RFC 6266 / RFC 5987 从 `Content-Disposition` 提取文件名；`filename*` 优先于 `filename`。
+fn parse_content_disposition_filename(header: &str) -> Option<String> {
+    let mut plain: Option<String> = None;
+    let mut extended: Option<String> = None;
+    for part in split_header_params(header).into_iter().skip(1) {
+        let Some((raw_key, raw_value)) = part.split_once('=') else {
+            continue;
+        };
+        let key = raw_key.trim().to_ascii_lowercase();
+        let value = raw_value.trim();
+        if key == "filename*" {
+            // RFC 5987: charset'language'percent-encoded-value
+            let unquoted = strip_quotes(value);
+            let encoded = unquoted.splitn(3, '\'').nth(2).unwrap_or(unquoted.as_str());
+            let decoded = percent_decode_utf8(encoded);
+            if let Some(name) = sanitize_leaf_candidate(&decoded) {
+                extended = Some(name);
+            }
+        } else if key == "filename" {
+            let unquoted = strip_quotes(value);
+            if let Some(name) = sanitize_leaf_candidate(&unquoted) {
+                plain = Some(name);
+            }
+        }
+    }
+    extended.or(plain)
+}
+
+/// 按 `;` 切分响应头参数，忽略引号内的分号。
+fn split_header_params(header: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for (idx, ch) in header.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_quotes => escaped = true,
+            '"' => in_quotes = !in_quotes,
+            ';' if !in_quotes => {
+                parts.push(&header[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&header[start..]);
+    parts
+}
+
+fn strip_quotes(value: &str) -> String {
+    let trimmed = value.trim();
+    let Some(inner) = trimmed.strip_prefix('"').and_then(|s| s.strip_suffix('"')) else {
+        return trimmed.to_owned();
+    };
+    let mut out = String::with_capacity(inner.len());
+    let mut chars = inner.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\'
+            && let Some(next) = chars.next()
+        {
+            out.push(next);
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let (Some(hi), Some(lo)) = (hex_nibble(bytes[i + 1]), hex_nibble(bytes[i + 2]))
+        {
+            out.push((hi << 4) | lo);
+            i += 3;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn sanitize_leaf_candidate(raw: &str) -> Option<String> {
+    let leaf = raw.rsplit(['/', '\\']).next()?.trim();
+    if leaf.is_empty() || leaf == "." || leaf == ".." {
+        return None;
+    }
+    Some(leaf.to_owned())
+}
+
+fn extension_for_mime(mime: Option<&str>) -> &'static str {
+    match mime.map(str::to_ascii_lowercase).as_deref() {
+        Some("image/png") => "png",
+        Some("image/jpeg" | "image/jpg") => "jpg",
+        Some("image/webp") => "webp",
+        Some("image/gif") => "gif",
+        Some("application/pdf" | "application/x-pdf") => "pdf",
+        Some("application/zip" | "application/x-zip-compressed") => "zip",
+        Some("application/gzip" | "application/x-gzip") => "gz",
+        _ => "bin",
+    }
+}
+
+/// 解析二进制响应的建议文件名：优先 `Content-Disposition`，其次 URL 末尾路径段，按需补齐与类型一致的扩展名。
+fn resolve_binary_filename(
+    content_disposition: Option<&str>,
+    final_url: &str,
+    mime: Option<&str>,
+) -> String {
+    let ext = extension_for_mime(mime);
+    let candidate = content_disposition
+        .and_then(parse_content_disposition_filename)
+        .or_else(|| {
+            Url::parse(final_url)
+                .ok()
+                .and_then(|url| {
+                    url.path_segments()
+                        .and_then(|mut segments| segments.rfind(|s| !s.is_empty()))
+                        .map(percent_decode_utf8)
+                })
+                .and_then(|segment| sanitize_leaf_candidate(&segment))
+        });
+    match candidate {
+        Some(name) if name.contains('.') && !name.ends_with('.') => name,
+        Some(name) => format!("{name}.{ext}"),
+        None => format!("download.{ext}"),
+    }
 }
 
 /// 没收到任何 HTTP 响应的失败。点明这一点，让模型区分「上游返回了错误」与「根本没连上」：后者重试无益，应把原因转告用户。
@@ -1165,6 +1608,7 @@ fn start_url(prepared: &PreparedQuery) -> Result<Url, String> {
 }
 
 /// 一跳的请求头。头不合法时只报头名与原因：值可能就是令牌。
+/// 默认 `Accept` 优先请求 JSON 同时接受任意二进制/图片响应（`application/json, */*;q=0.8`）；若入参显式传入 `Accept` 则覆盖默认值。
 fn request_headers(
     prepared: &PreparedQuery,
     with_credentials: bool,
@@ -1172,10 +1616,6 @@ fn request_headers(
     has_body: bool,
 ) -> Result<HeaderMap, QueryError> {
     let mut headers = HeaderMap::new();
-    headers.insert(
-        reqwest::header::ACCEPT,
-        HeaderValue::from_static("application/json"),
-    );
     let mut append = |name: &str, value: &str| -> Result<(), QueryError> {
         match (
             HeaderName::from_bytes(name.as_bytes()),
@@ -1215,6 +1655,12 @@ fn request_headers(
             append(name, value)?;
         }
     }
+    if !headers.contains_key(reqwest::header::ACCEPT) {
+        headers.insert(
+            reqwest::header::ACCEPT,
+            HeaderValue::from_static("application/json, */*;q=0.8"),
+        );
+    }
     if has_body && !headers.contains_key(reqwest::header::CONTENT_TYPE) {
         headers.insert(
             reqwest::header::CONTENT_TYPE,
@@ -1235,20 +1681,26 @@ fn redirect_target(response: &reqwest::Response, current: &Url) -> Option<Url> {
     current.join(location).ok()
 }
 
-/// 流式读取响应体，超过硬上限即停，在 UTF-8 字符边界截断；不合法的字节换成替换字符，BOM 原样保留（同旧版）。
-async fn read_capped_body(
+/// 流式读取原始响应字节，超过 `max_bytes` 即停并标记截断。
+async fn read_capped_bytes(
     response: &mut reqwest::Response,
-) -> Result<(String, bool), reqwest::Error> {
+    max_bytes: usize,
+) -> Result<(Vec<u8>, bool), reqwest::Error> {
     let mut bytes = Vec::new();
     let mut truncated = false;
     while let Some(chunk) = response.chunk().await? {
-        if bytes.len() + chunk.len() > MAX_RESPONSE_BYTES {
-            bytes.extend_from_slice(&chunk[..MAX_RESPONSE_BYTES - bytes.len()]);
+        if bytes.len() + chunk.len() > max_bytes {
+            bytes.extend_from_slice(&chunk[..max_bytes - bytes.len()]);
             truncated = true;
             break;
         }
         bytes.extend_from_slice(&chunk);
     }
+    Ok((bytes, truncated))
+}
+
+/// 把文本响应字节转为 UTF-8 字符串：截断时退回完整 UTF-8 字符边界，不合法字节换成替换字符，BOM 原样保留（同旧版）。
+fn decode_text_body(mut bytes: Vec<u8>, truncated: bool) -> String {
     if truncated {
         // 先退过尾部的续字节（10xxxxxx），再去掉那个可能不完整的多字节序列的首字节
         let mut end = bytes.len();
@@ -1260,7 +1712,7 @@ async fn read_capped_body(
         }
         bytes.truncate(end);
     }
-    Ok((String::from_utf8_lossy(&bytes).into_owned(), truncated))
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// 发出请求并读取响应。非 2xx 不是错误（交给模型看状态码与响应体）。重定向手动跟随，策略同旧版：最多 5 次请求；起始是 HTTPS
@@ -1323,30 +1775,57 @@ async fn send(
                 .get(reqwest::header::CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
+            let content_disposition = response
+                .headers()
+                .get(reqwest::header::CONTENT_DISPOSITION)
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_owned);
             let retry_after_seconds = header_count(response.headers(), "retry-after");
             let rate_limit = header_count(response.headers(), "x-ratelimit-limit");
-            let (body, truncated) =
-                match tokio::time::timeout_at(deadline, read_capped_body(&mut response)).await {
-                    Err(_) => {
-                        return Err(DetailedQueryError::new(
-                            QueryErrorKind::Transport,
-                            "failed to read data query response: operation timed out",
-                        ));
-                    }
-                    Ok(Err(error)) => {
-                        return Err(DetailedQueryError::new(
-                            QueryErrorKind::Transport,
-                            format!("failed to read data query response: {}", detail_of(&error)),
-                        ));
-                    }
-                    Ok(Ok(read)) => read,
-                };
+            let cap = if is_binary_headers(content_type.as_deref(), content_disposition.as_deref())
+            {
+                MAX_BINARY_RESPONSE_BYTES
+            } else {
+                MAX_RESPONSE_BYTES
+            };
+            let (bytes, truncated) = match tokio::time::timeout_at(
+                deadline,
+                read_capped_bytes(&mut response, cap),
+            )
+            .await
+            {
+                Err(_) => {
+                    return Err(DetailedQueryError::new(
+                        QueryErrorKind::Transport,
+                        "failed to read data query response: operation timed out",
+                    ));
+                }
+                Ok(Err(error)) => {
+                    return Err(DetailedQueryError::new(
+                        QueryErrorKind::Transport,
+                        format!("failed to read data query response: {}", detail_of(&error)),
+                    ));
+                }
+                Ok(Ok(read)) => read,
+            };
+            let body = if is_binary_response(
+                content_type.as_deref(),
+                content_disposition.as_deref(),
+                &bytes,
+            ) {
+                ResponseBody::Binary { bytes, truncated }
+            } else {
+                ResponseBody::Text {
+                    text: decode_text_body(bytes, truncated),
+                    truncated,
+                }
+            };
             return Ok(HttpOutcome {
                 url: url.to_string(),
                 status,
                 content_type,
+                content_disposition,
                 body,
-                truncated,
                 retry_after_seconds,
                 rate_limit,
             });
