@@ -1,11 +1,11 @@
 {
   "core:zh-CN": {
-    "keys": 3505,
-    "hash": "4328420bd3c1585a942f86b6a00b33d28a8daefa1db23f45a7d5a3b341e60101"
+    "keys": 3507,
+    "hash": "c8f64a74e153c6496c15fefa846e4cb60384d7ab5e733cff53fe653250f4710e"
   },
   "core:en-US": {
-    "keys": 3505,
-    "hash": "a6dfd3fcd4d7c80c4b6f6b668e5952cee385c86f2532ce29e1e1970b45d43848"
+    "keys": 3507,
+    "hash": "c4acd7a9b2a6dac32f57b50cb585d2b639c395448564b94fd72b9efe5c8e5844"
   },
   "announcement:zh-CN": {
     "keys": 4,
@@ -64,12 +64,12 @@
     "hash": "f57974e33434c3cf5f9ca69b084dfa0b4e7869dafa7e4956560d44dc50102704"
   },
   "computer-use:zh-CN": {
-    "keys": 35,
-    "hash": "c430df62cc7a4944d586fc7b7ba1856e1acb94d49ac5fdd67f699e5546b9a91f"
+    "keys": 38,
+    "hash": "57344045ce7b23c7cf110284f96f1ac202e30da27ea2d7d70f90972335d543a9"
   },
   "computer-use:en-US": {
-    "keys": 35,
-    "hash": "d92ec32f2b3440644b5e73b62f8fa5efaa961052949e45f967e236fb80d110ed"
+    "keys": 38,
+    "hash": "fb088ff99ce2289142455ee2f13c87d3bd38e7382d02f279438c808543cb7d42"
   },
   "superagent:zh-CN": {
     "keys": 174,

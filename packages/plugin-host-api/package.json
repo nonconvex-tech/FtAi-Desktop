@@ -1,7 +1,7 @@
 {
   "name": "@ftai/plugin-host-api",
   "description": "FtAi Desktop 插件后端（宿主一半）的接口，插件经 @ftai/plugin-sdk/host 使用：服务与扩展点的类型由宿主的扩展点表生成，另有以 0.12 写法包的一层与常用函数",
-  "version": "2.7.0",
+  "version": "2.8.0",
   "license": "MIT",
   "homepage": "https://ftai.chat/desktop/docs/plugins/",
   "repository": {

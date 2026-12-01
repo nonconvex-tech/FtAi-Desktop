@@ -180,6 +180,54 @@ export interface AgentViewCard {
   /** 用户点画面：跳到被控的地方。 */
   focus(): void
 }
+/**
+ * 菜单栏图标（托盘）菜单里插件的一块（2.8 起）：菜单最上面带子菜单的一行，照 Codex 菜单栏菜单的「Computer Use」。
+ * 应用订阅它，内容变化时整份重建托盘菜单；用户点了子菜单里的一项，应用调 `select`。随功能撤销移除。
+ */
+export interface FeatureTrayMenu {
+  /** 当前这一块；null 表示不显示。应用同步托盘时读取，按内容判断要不要重建菜单。 */
+  getSnapshot(): FeatureTraySection | null
+  /** 内容变化时通知（没变时不必通知）；返回取消订阅的函数。 */
+  subscribe(listener: () => void): () => void
+  /** 用户点了这一块里的某个普通项；`itemId` 是快照里那一项的 `id`。会话项由应用处理，不经过这里。 */
+  select(itemId: string): void
+}
+/** 托盘菜单里插件的一块：一行文字、行左侧的图标与它的子菜单。只放纯数据，应用整份交给主进程画。 */
+export interface FeatureTraySection {
+  /** 这一行的文字，已按当前语言。 */
+  label: string
+  /**
+   * 应用图标的 `data:image/` 地址，画在这一行左侧（多个时合成一张）；没有时为空数组。
+   * 最多取前 3 个；不是 `data:image/` 地址或长度超过 65536 个字符的不算、不占名额；解不出的不画。
+   */
+  icons: readonly string[]
+  /** 子菜单的各项，按顺序画。 */
+  items: readonly FeatureTrayItem[]
+  /** `items` 为空时子菜单里唯一的一项，灰色、点不了，已按当前语言。 */
+  emptyLabel: string
+  /**
+   * 这一块正在进行（如有对话正在用电脑）：应用在菜单栏图标旁画一个进行中的圆点（照 Codex），任一块进行中就画。
+   * 不给或为 false 时不算。只在 macOS 上画。
+   */
+  active?: boolean
+}
+/** 托盘菜单子菜单里的一项：插件自己处理的普通项，或由应用打开对话的会话项。 */
+export type FeatureTrayItem = FeatureTrayActionItem | FeatureTraySessionItem
+/** 普通项：文字由插件给，点了应用调 `select`，不唤起主窗口。 */
+export interface FeatureTrayActionItem {
+  kind: 'action'
+  /** 在这一块里唯一；点了原样交回 `select`。 */
+  id: string
+  /** 已按当前语言。 */
+  label: string
+  /** false 时灰色、点不了。 */
+  enabled: boolean
+}
+/** 会话项：文字「打开对话：<标题>」由应用按会话标题生成；点了应用调出主窗口并打开这个对话，不调 `select`。 */
+export interface FeatureTraySessionItem {
+  kind: 'session'
+  sessionId: string
+}
 export interface FeatureDefinition {
   /** 功能标识；小写字母开头，后接小写字母、数字与单个连字符，重复时拒绝整份注册。 */
   id: string
@@ -231,6 +279,8 @@ export interface FeatureDefinition {
   setup?(): () => void
   /** 画中画的画面源（2.7 起）：应用把它登记进画中画，随功能撤销移除；无人值守的轮次（本轮由定时任务发起）由应用不弹画中画。 */
   viewSource?: AgentViewSource
+  /** 菜单栏图标菜单里的一块（2.8 起）：排在菜单最上面，块 id 是 `feature:<功能 id>`，随功能撤销移除。 */
+  trayMenu?: FeatureTrayMenu
 }
 export interface FtaiFeatures {
   /** id 撞名拒绝整份；代码块语言撞名只跳过该块；撤销不会自动补上先前被拒的项。 */

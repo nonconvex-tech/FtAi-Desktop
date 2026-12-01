@@ -14,7 +14,7 @@
     "locale"
   ],
   "ftai": {
-    "contract": "^2.7.0",
+    "contract": "^2.8.0",
     "client": {
       "entry": "./lib/client.js",
       "external": [

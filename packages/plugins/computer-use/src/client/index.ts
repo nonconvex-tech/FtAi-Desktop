@@ -1,6 +1,6 @@
 /**
  * 界面一半：把电脑操控的设置页挂到「功能与插件」页那一行，在对话「来源」卡片里列出本对话已允许的应用，
- * 并把电脑操控这一路的画面源交给画中画（`viewSource`，契约 2.7 起）。
+ * 把电脑操控这一路的画面源交给画中画（`viewSource`，契约 2.7 起），并在菜单栏图标菜单里放「电脑操控」一块（`trayMenu`，契约 2.8 起）。
  *
  * 后端是 Rust 宿主的核心插件 `ftai-plugin-computer-use`，remote 命名空间 `ftaiComputerUse`
  * 由应用的桥挂上。这一行默认关着，用户在「功能与插件」页打开后两半一起启用，设置页出现在
@@ -22,6 +22,7 @@ import { createCursorSettingRuntime } from './react/cursor-setting.ts'
 import { createSettings } from './react/Settings.tsx'
 import { createSessionGrants } from './react/SessionGrants.tsx'
 import { createComputerUseViewSource, type ViewDecoder, type ViewFrame } from './view-source.ts'
+import { createComputerUseTrayMenu } from './tray-menu.ts'
 
 /**
  * 画中画的解码器：WebCodecs 的 `VideoDecoder`（Electron 里有，硬件解码 H.264）。编码数据由画面源解成字节后
@@ -55,9 +56,12 @@ export function apply(ctx: Context) {
       runtime = createComputerUseRuntime(port, logger.warn, report),
       cursor = createCursorSettingRuntime(port, logger.warn),
       sessionGrants = createSessionGrants(port, streams, messages, logger.warn, report),
-      viewSource = createComputerUseViewSource({ remote: port, createDecoder: createVideoDecoder, warn: logger.warn })
+      viewSource = createComputerUseViewSource({ remote: port, createDecoder: createVideoDecoder, warn: logger.warn }),
+      // 托盘里的一块随 remote 一起建：它一建好就订阅宿主的占用，插件停用或 remote 撤掉时由下面的 effect 停掉
+      trayMenu = createComputerUseTrayMenu({ remote: port, streams, messages, warn: logger.warn })
     scope.effect(() => () => runtime.dispose(), 'computer-use: React state')
     scope.effect(() => () => cursor.dispose(), 'computer-use: cursor setting state')
+    scope.effect(() => () => trayMenu.dispose(), 'computer-use: tray menu state')
     scope.effect(
       () =>
         scope.ftaiFeatures.register({
@@ -77,6 +81,8 @@ export function apply(ctx: Context) {
           overlay: sessionGrants.FailureNotices,
           // 画中画：被操控的窗口的实时画面与光标；随这一份注册登记进画中画、随撤销移除
           viewSource,
+          // 菜单栏图标菜单最上面的「电脑操控」：停止正在操控的应用、打开那个对话（会话项的文字与点击归应用）
+          trayMenu,
         }),
       'computer-use: feature',
     )

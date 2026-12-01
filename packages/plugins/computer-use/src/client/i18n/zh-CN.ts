@@ -56,6 +56,12 @@ const zhCN = {
     revoke: '撤销「{name}」的本对话授权',
     revokeFailed: '撤销失败，请稍后重试',
   },
+  // 菜单栏图标菜单里的一块：这一行、没有对话在用电脑时的空状态、停止某个应用的操控
+  tray: {
+    title: '电脑操控',
+    empty: '没有进行中的操控',
+    stop: '停止使用 {app}',
+  },
 }
 
 export default zhCN

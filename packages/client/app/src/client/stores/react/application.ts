@@ -1,4 +1,5 @@
 import { onRemoteDevice } from '@/lib/session-location'
+import { sessionRunning, sideChatsBySource } from '@/lib/sidebar-sessions'
 import { getManagedModelExtension } from '@/lib/managed-provider-registry'
 import { createAccountFlow, type AccountFlowServices } from './account-flow'
 import { createAutomations, type AutomationServices } from './automations'
@@ -145,18 +146,45 @@ export function createApplication(services: ApplicationServices) {
   const chromeAvailable = () => !!featureAvailability && remotelyAvailable(featureAvailability.store.getState().features, BROWSER_EXTENSION_PACKAGE)
   const browserSettings = services.browserSettings ? createBrowserSettings(services.browserSettings) : undefined
   lifetime.add(() => browserSettings?.dispose())
-  const foundation = createFoundation(services.foundation, () => {
-    const { projects, sessions } = catalogs.getState()
-    if (!projects.ready || !sessions.ready) return null
-    const names = new Map(projects.projects.map(project => [project.id, project.name]))
-    // 托盘只消费宿主元数据；不提前水合聊天历史，也不把后台目录排序写回原状态。
-    return sessions.sessions.filter(session => !session.archived)
-      .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 100)
-      .map(session => ({
-        id: session.id,
-        title: session.title?.trim() || foundation.messages.t('tray.untitledSession'),
-        project: (session.projectId ? names.get(session.projectId) : undefined) ?? foundation.messages.t('tray.noProject'),
-      }))
+  /**
+   * 托盘「运行中」的先后，按主对话记（见下面的 syncTrayRunning）：主对话在这个应用实例里从不在跑变成在跑时记一个递增序号，
+   * 不在跑了就删掉，最近开始的排在前面。宿主不给一轮开始的时刻，所以按本机看到的先后排；
+   * 应用启动时已经在跑的对话按运行通知或队列推送到达的先后排。
+   */
+  const runningSince = new Map<string, number>()
+  let runningSerial = 0
+  /** 托盘的一条会话：标题为空时用占位文案，项目按目录里的名字。 */
+  const traySession = (session: SessionCatalog['sessions'][number], names: ReadonlyMap<string, string>) => ({
+    id: session.id,
+    title: session.title?.trim() || foundation.messages.t('tray.untitledSession'),
+    project: (session.projectId ? names.get(session.projectId) : undefined) ?? foundation.messages.t('tray.noProject'),
+  })
+  const projectNames = (projects: ProjectCatalog) => new Map(projects.projects.map(project => [project.id, project.name]))
+  const foundation = createFoundation(services.foundation, {
+    recent() {
+      const { projects, sessions } = catalogs.getState()
+      if (!projects.ready || !sessions.ready) return null
+      const names = projectNames(projects)
+      // 托盘只消费宿主元数据；不提前水合聊天历史，也不把后台目录排序写回原状态。
+      return sessions.sessions.filter(session => !session.archived)
+        .sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 100)
+        .map(session => traySession(session, names))
+    },
+    running() {
+      const { projects, sessions } = catalogs.getState()
+      const names = projectNames(projects), byId = new Map(sessions.sessions.map(session => [session.id, session]))
+      // 只列目录里的主对话：侧聊已算到主对话头上；标签关掉后还在跑的侧聊不在目录的主对话里，不列。归档的对话侧栏不显示，也不列。
+      return [...runningSince].sort((a, b) => b[1] - a[1]).flatMap(([id]) => {
+        const session = byId.get(id)
+        if (!session || session.archived || workspace.getSession(id)?.ephemeralKind === 'sideChat') return []
+        return [traySession(session, names)]
+      })
+    },
+    title(sessionId) {
+      const { sessions } = catalogs.getState()
+      const session = sessions.sessions.find(each => each.id === sessionId) ?? sessions.sideChats.find(each => each.id === sessionId)
+      return session?.title?.trim() || foundation.messages.t('tray.untitledSession')
+    },
   })
   const workspace = createWorkspace(services.foundation.persistence, services.session, key => foundation.messages.t(key))
   // 主列正在显示的会话由外壳接上：首页就是当前会话，已安排页是右栏的会话（首页当前会话不变）。
@@ -460,6 +488,23 @@ export function createApplication(services: ApplicationServices) {
   }))
   lifetime.add(foundation.messages.subscribe(() => { void browserRuntime.syncLabels().catch(error => logger.warn('[react:browser-runtime] labels failed', error)) }))
   lifetime.add(catalogs.subscribe(() => { foundation.refreshTray() }))
+  /**
+   * 托盘「运行中」与侧栏转圈同一口径：主对话自己在跑，或它在这个窗口里开着的侧聊在跑（侧聊算到主对话头上，不单列；
+   * 标签关掉之后侧聊即使还在跑也不算）。主对话一直在跑期间（哪怕先是侧聊、后是它自己）序号不变、不重排，停下再开始才排回最前。
+   * 会话开始或结束在跑、侧聊标签增减时重算；只是消息流式更新时集合不变，不重建托盘。
+   */
+  function syncTrayRunning() {
+    const sourceOf = new Map<string, string>()
+    for (const [source, ids] of sideChatsBySource(sideChats.store.getState().tabs.values())) for (const id of ids) sourceOf.set(id, source)
+    const running = new Set<string>()
+    for (const [id, state] of chat.store.getState().sessions) if (sessionRunning(state)) running.add(sourceOf.get(id) ?? id)
+    let changed = false
+    for (const id of [...runningSince.keys()]) if (!running.has(id)) { runningSince.delete(id); changed = true }
+    for (const id of running) if (!runningSince.has(id)) { runningSince.set(id, ++runningSerial); changed = true }
+    if (changed) foundation.refreshTray()
+  }
+  lifetime.add(chat.store.subscribe((next, before) => { if (next.sessions !== before.sessions) syncTrayRunning() }))
+  lifetime.add(sideChats.store.subscribe((next, before) => { if (next.tabs !== before.tabs) syncTrayRunning() }))
   lifetime.add(() => interactions.dispose())
   lifetime.add(() => browserTools.dispose())
   // 跟随可能立即收到审批或浏览器调用：基础目录与实际执行器必须同时就绪。

@@ -44,6 +44,23 @@ export function sessionStatus(facts: SessionStatusFacts): SessionStatus {
   return ORDER.find((status) => status === 'idle' || facts[status]) ?? 'idle'
 }
 
+/**
+ * 侧栏转圈的口径里「这个会话自己在跑」：本机跟随着一轮，或它的队列在跑。会话行把它名下侧聊的也算上（见 {@link sideChatsBySource}）。
+ * 托盘「运行中」用同一口径。
+ */
+export function sessionRunning(state: { running: boolean; queue: { running: boolean } } | undefined) {
+  return !!state?.running || !!state?.queue.running
+}
+/**
+ * 这个窗口里还开着的侧聊标签，按主对话归组（主对话 id → 侧聊的会话 id）。侧栏把侧聊的请求、运行与未读算到主对话头上，
+ * 托盘「运行中」把在跑的侧聊算到主对话头上，都只认这里的：标签关掉之后侧聊即使还在跑也不算。还没建好会话的标签跳过。
+ */
+export function sideChatsBySource(tabs: Iterable<{ sourceId: string; sessionId?: string }>) {
+  const related = new Map<string, string[]>()
+  for (const tab of tabs) if (tab.sessionId) related.set(tab.sourceId, [...(related.get(tab.sourceId) ?? []), tab.sessionId])
+  return related
+}
+
 /** 计进头部数字的「待处理」：要用户动手的三种。 */
 export function isPending(status: SessionStatus) {
   return status === 'question' || status === 'approval' || status === 'error'
