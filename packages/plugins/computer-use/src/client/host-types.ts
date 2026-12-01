@@ -35,11 +35,11 @@ aspect: number | null,
  */
 activeAt: number, 
 /**
- * 本轮已结束。
+ * 本轮以完成结束（完成态）。以别的原因结束的一轮不经过完成态，卡片直接从整组里消失。
  */
 done: boolean, 
 /**
- * 光标位置；本轮还没有带落点的动作、或本轮已结束时为 null。
+ * 光标位置；本轮还没有带落点的动作、或已是完成态时为 null。
  */
 cursor: ComputerUseViewCursor | null, };
 

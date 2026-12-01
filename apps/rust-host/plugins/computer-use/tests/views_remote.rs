@@ -4,7 +4,7 @@
 //! （授权在 `tools/pre-execute`，这里不经过）；界面一侧经宿主协议的客户端订阅推送、发调用。
 //!
 //! 场景：「agent 本轮第一次操控某个应用」「同一轮里操控了同一应用的两个窗口」「『打开』面板关掉」
-//! 「点画中画的画面」「本轮结束」「定时任务等无人值守的轮次」「另一个对话正占用着电脑」「设置页关掉『在屏幕上显示
+//! 「点画中画的画面」「本轮结束」「本轮不是以完成结束（照 Codex，卡片直接消失）」「定时任务等无人值守的轮次」「另一个对话正占用着电脑」「设置页关掉『在屏幕上显示
 //! 操控光标』」「小程序没有屏幕录制权限，或取流失败」「模型这边」，以及第四节「卡片」「真实屏幕上的光标」「动作回报的
 //! 落点」「设置开关」与第五节的远程方法。
 
@@ -543,6 +543,17 @@ impl Harness {
             .emit::<SessionEventPoint>(SessionEventNotice {
                 session_id: session.into(),
                 event: json!({ "type": "turn/end", "data": { "turn": turn, "reason": { "kind": "completed" } } }),
+            })
+            .await;
+    }
+
+    /// 同 [`Self::turn_ended`]，事件的 `data` 原样由调用方给：结束原因可以是别的类别，也可以缺失。
+    async fn turn_ended_with(&self, session: &str, data: Value) {
+        self.app
+            .context()
+            .emit::<SessionEventPoint>(SessionEventNotice {
+                session_id: session.into(),
+                event: json!({ "type": "turn/end", "data": data }),
             })
             .await;
     }
@@ -1197,6 +1208,192 @@ async fn 动作之后只查这次落到的应用的窗口_别的应用与本轮�
         [json!({ "bundle_id": TEXTEDIT })],
         "只查了这次点的文本编辑一次；板上的备忘录、本轮结束、之后没有动作时都不查：{:?}",
         h.helper.requests()
+    );
+}
+
+// ── 用例：本轮不是以完成结束（照 Codex 实测：停止时卡片约 1 秒内直接消失，没有对勾） ─────────────
+
+/// 等到推送里这个会话一张卡片都不剩；途中收到的每一份推送里都不能有完成态的卡片。
+async fn expect_removed_without_done(views: &mut Watch, what: &str) {
+    loop {
+        let cards = views.next().await;
+        let list = cards
+            .as_array()
+            .unwrap_or_else(|| panic!("卡片应当是数组：{cards}"));
+        assert!(
+            list.iter().all(|card| card["done"] != true),
+            "{what}：不是完成的一轮，卡片不能变成完成态，应当直接消失：{cards}"
+        );
+        if list.is_empty() {
+            return;
+        }
+    }
+}
+
+/// 本轮读了面板、点了文档（两张卡片，屏幕上的光标显示着），之后这一轮的 `turn/end` 带着 `data`：
+/// 两张卡片立刻从推送里消失，途中不变完成态；屏幕上的光标照样隐藏。
+async fn assert_ends_without_done(data: Value, what: &str) {
+    let Some(h) = harness().await else { return };
+    h.session("s", vec![turn_started(1)]);
+    let mut views = h.views("s");
+    let _ = views.next().await;
+    h.read_state("s", PANEL).await;
+    h.read_state("s", DOC).await;
+    h.click("s", DOC).await;
+    let _ = views
+        .wait_for(|cards| {
+            window_ids(cards) == vec![DOC as u64, PANEL as u64]
+                && !card(cards, DOC)["cursor"].is_null()
+        })
+        .await;
+    let hides = h.helper.calls("cursor.hide").len();
+
+    h.turn_ended_with("s", data).await;
+
+    expect_removed_without_done(&mut views, what).await;
+    wait_helper(
+        &h.helper,
+        "本轮结束后隐藏屏幕上的光标",
+        |helper| helper.calls("cursor.hide").len() > hides,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn 本轮输出到上限结束_卡片立刻从推送里消失_不经过完成态() {
+    assert_ends_without_done(
+        json!({ "turn": 1, "reason": { "kind": "max-tokens" } }),
+        "max-tokens",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn 本轮被用户停止_卡片立刻从推送里消失_不经过完成态() {
+    assert_ends_without_done(
+        json!({ "turn": 1, "reason": { "kind": "aborted", "reason": { "kind": "user" } } }),
+        "aborted",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn 本轮被中断_卡片立刻从推送里消失_不经过完成态() {
+    assert_ends_without_done(
+        json!({ "turn": 1, "reason": { "kind": "interrupted" } }),
+        "interrupted",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn 本轮被拦下_卡片立刻从推送里消失_不经过完成态() {
+    assert_ends_without_done(
+        json!({ "turn": 1, "reason": { "kind": "blocked" } }),
+        "blocked",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn 本轮出错结束_卡片立刻从推送里消失_不经过完成态() {
+    assert_ends_without_done(
+        json!({
+            "turn": 1,
+            "reason": { "kind": "error", "error": { "message": "upstream failed", "code": null } },
+        }),
+        "error",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn 结束原因认不出_按不是完成处理_卡片立刻从推送里消失() {
+    assert_ends_without_done(
+        json!({ "turn": 1, "reason": { "kind": "paused" } }),
+        "认不出的类别",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn 轮末通知没有结束原因_按不是完成处理_卡片立刻从推送里消失() {
+    assert_ends_without_done(json!({ "turn": 1 }), "没有 reason").await;
+}
+
+#[tokio::test]
+async fn 结束原因里没有类别_按不是完成处理_卡片立刻从推送里消失() {
+    assert_ends_without_done(json!({ "turn": 1, "reason": {} }), "reason 里没有 kind").await;
+}
+
+#[tokio::test]
+async fn 上一轮被停止的结束通知晚到_新一轮的卡片不受影响() {
+    // 第 1 轮的 turn/end 还没分发到，第 2 轮已经开始、操作了文档。插件按会话里最近一次 turn/start 取轮次。
+    let Some(h) = harness().await else { return };
+    h.session("s", vec![turn_started(1), turn_started(2)]);
+    let mut views = h.views("s");
+    let _ = views.next().await;
+    h.read_state("s", DOC).await;
+    let _ = views
+        .wait_for(|cards| window_ids(cards) == vec![DOC as u64])
+        .await;
+
+    h.turn_ended_with(
+        "s",
+        json!({ "turn": 1, "reason": { "kind": "aborted", "reason": { "kind": "user" } } }),
+    )
+    .await;
+    // 第 2 轮正常完成：卡片变完成态。迟到的第 1 轮若把它去掉了，这里就等不到完成态。
+    h.turn_ended("s", 2).await;
+
+    let cards = views
+        .wait_for(|cards| {
+            cards
+                .as_array()
+                .is_some_and(|list| list.is_empty() || list.iter().all(|card| card["done"] == true))
+        })
+        .await;
+    assert_eq!(
+        window_ids(&cards),
+        vec![DOC as u64],
+        "迟到的第 1 轮结束不去掉第 2 轮的卡片：{cards}"
+    );
+    assert_eq!(card(&cards, DOC)["done"], true, "{cards}");
+}
+
+#[tokio::test]
+async fn 一轮被停止_卡片消失后同一对话新一轮又操作同一窗口_卡片重新出现且是进行中() {
+    let Some(h) = harness().await else { return };
+    h.session("s", vec![turn_started(1)]);
+    let mut views = h.views("s");
+    let _ = views.next().await;
+    h.read_state("s", DOC).await;
+    h.click("s", DOC).await;
+    let _ = views
+        .wait_for(|cards| {
+            window_ids(cards) == vec![DOC as u64] && !card(cards, DOC)["cursor"].is_null()
+        })
+        .await;
+    h.turn_ended_with(
+        "s",
+        json!({ "turn": 1, "reason": { "kind": "aborted", "reason": { "kind": "user" } } }),
+    )
+    .await;
+    expect_removed_without_done(&mut views, "停止").await;
+
+    // 插件的轮次取自引擎里这个会话已记下的 turn/start，这里改不到；新一轮的轮次比对由卡片状态机的用例覆盖，
+    // 这里看的是卡片消失之后同一个窗口再被操作时，推送里重新出现进行中的卡片。
+    h.turn_started("s", 2).await;
+    h.read_state("s", DOC).await;
+
+    let cards = views
+        .wait_for(|cards| window_ids(cards) == vec![DOC as u64])
+        .await;
+    let doc = card(&cards, DOC);
+    assert_eq!(doc["done"], false, "新一轮的卡片是进行中：{cards}");
+    assert!(
+        doc["cursor"].is_null(),
+        "重新出现的卡片还没有带落点的动作，没有光标：{cards}"
     );
 }
 
@@ -2142,4 +2339,34 @@ async fn 停用电脑操控_盯窗口的连接都断开() {
         helper.watching().is_empty()
     })
     .await;
+}
+
+/// 托盘或横幅的「停止使用」：这一轮的电脑操控被停掉，卡片立刻从推送里消失、不经过完成态，屏幕上的光标隐藏；
+/// 这一轮之后照常以「完成」结束，也不再推出带对勾的卡片。
+#[tokio::test]
+async fn 停止使用_卡片立刻消失_之后这一轮正常结束也不打对勾() {
+    let Some(h) = harness().await else { return };
+    h.session("s", vec![turn_started(1)]);
+    let mut views = h.views("s");
+    let _ = views.next().await;
+    h.read_state("s", DOC).await;
+    h.click("s", DOC).await;
+    let _ = views
+        .wait_for(|cards| !card(cards, DOC)["cursor"].is_null())
+        .await;
+    let hides = h.helper.calls("cursor.hide").len();
+
+    h.client
+        .call("ftaiComputerUse.stop", json!({ "sessionId": "s" }))
+        .await
+        .expect("停止应当成功");
+
+    expect_removed_without_done(&mut views, "停止使用").await;
+    wait_helper(&h.helper, "停止后隐藏屏幕上的光标", |helper| {
+        helper.calls("cursor.hide").len() > hides
+    })
+    .await;
+
+    h.turn_ended("s", 1).await;
+    views.expect_quiet().await;
 }

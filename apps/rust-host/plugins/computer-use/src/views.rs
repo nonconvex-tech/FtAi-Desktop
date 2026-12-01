@@ -13,14 +13,16 @@
 //! 卡片的规则：每个被本轮操作过的窗口一张，在本轮第一次操作这个窗口时出现（只读的动作
 //! 也算）；光标位置是画面内的比例（0～1），由动作落点换算，**第一次带落点的动作（点击、悬停、拖拽、滚动）之前为 null**，
 //! 没有落点的动作（读状态、打字、按键、设值、菜单、显式执行动作）不让它出现也不移动它；点击时 `pulse` 加 1，本轮结束为
-//! null；本轮结束这个会话的卡片都变 `done`；窗口关掉它的卡片立刻消失（不经过 `done`），其他卡片不受影响。
+//! null；本轮以完成结束（`turn/end` 的 `reason.kind` 原样是 `completed`）时这一轮的卡片都变 `done`，以别的原因结束
+//! （输出到上限、停止、中断、被拦下、出错，以及缺失或认不出的值）时这一轮的卡片立刻消失、不经过 `done`（照 Codex）；
+//! 窗口关掉它的卡片立刻消失（不经过 `done`），其他卡片不受影响。
 //!
 //! 窗口关掉只有一条路：板上每张卡片的窗口都由小程序盯着（`view.watch`），关掉的当下插件调 [`ViewBoard::window_closed`]，
 //! 不论卡片在不在最前、有没有在取流、是不是完成态。插件只在动作之后查一次这次落到的应用的窗口，决定给不给它出卡片
 //! （这一步可能把它自己落到的窗口关掉了）、按窗口尺寸算光标比例，不按卡片涉及的应用逐个核对。
 //!
 //! 完成态卡片：退场之前一直能点、能切前台，插件保留 [`DONE_LINGER_MS`]（同核心的退场计时），新一轮开始
-//! 也不提前失效。
+//! 也不提前失效；新一轮不是以完成结束时同样留着，除非新一轮又操作了它的窗口（那张卡片已归新一轮，随新一轮去掉）。
 //!
 //! 应用图标：插件每个应用只向小程序要一次 `app.icon`，缓存起来，放进卡片的 `icon`（[`icon_data_url`]）；
 //! 取不到时卡片没有 `icon`，照常出现。
@@ -60,9 +62,9 @@ pub struct ViewCard {
     /// 最近一次被操作的时刻（Unix 毫秒）。
     #[ts(type = "number")]
     pub active_at: u64,
-    /// 本轮已结束。
+    /// 本轮以完成结束（完成态）。以别的原因结束的一轮不经过完成态，卡片直接从整组里消失。
     pub done: bool,
-    /// 光标位置；本轮还没有带落点的动作、或本轮已结束时为 null。
+    /// 光标位置；本轮还没有带落点的动作、或已是完成态时为 null。
     pub cursor: Option<ViewCursor>,
 }
 
@@ -153,6 +155,8 @@ pub struct Touch {
 pub struct ViewBoard {
     /// 会话 → 卡片，按第一次出现的先后。
     sessions: HashMap<String, Vec<Card>>,
+    /// 会话 → 被「停止使用」的那一轮：这一轮（及更早的轮次）之后再到的操作不出卡片，直到新的一轮操作进来。
+    stopped: HashMap<String, u64>,
 }
 
 /// 状态机里的一张卡片（比推给界面的 [`ViewCard`] 多记轮次、尺寸、脉冲计数与变成完成态的时刻）。
@@ -168,7 +172,7 @@ struct Card {
     active_at: u64,
     /// 卡片最近一次被操作所在的轮次。
     turn: u64,
-    /// 光标位置（比例）；还没有带落点的动作、或本轮已结束为 `None`。
+    /// 光标位置（比例）；还没有带落点的动作、或已是完成态为 `None`。
     cursor: Option<(f64, f64)>,
     /// 点击计数：这一轮里每点击一次加 1。
     pulse: u32,
@@ -200,6 +204,15 @@ impl Card {
             .is_some_and(|done_at| now_ms.saturating_sub(done_at) >= DONE_LINGER_MS)
     }
 
+    /// 第 `turn` 轮结束时由它决定去留的卡片：所在的轮次不晚于 `turn`、还没变成完成态。
+    ///
+    /// 轮次更晚的是新一轮的（迟到的旧轮次结束通知不动它）；已经是完成态的是更早一轮完成的，留到退场时限。
+    /// 轮次更早、还没结束的卡片也算进来：同一会话的结束通知按先后分发，到这里时更早那一轮的通知已经处理过，
+    /// 不会再有通知来结束它。
+    fn ends_with(&self, turn: u64) -> bool {
+        self.turn <= turn && self.done_at.is_none()
+    }
+
     /// 回到一轮刚开始的样子：没结束、没有光标、脉冲从头计。
     fn restart(&mut self, turn: u64) {
         self.turn = turn;
@@ -213,6 +226,7 @@ impl ViewBoard {
     pub fn new() -> ViewBoard {
         ViewBoard {
             sessions: HashMap::new(),
+            stopped: HashMap::new(),
         }
     }
 
@@ -222,6 +236,14 @@ impl ViewBoard {
     /// 光标：有落点时按 [`cursor_ratio`] 换成比例；没有落点（读状态、打字、按键、设值、菜单、显式执行动作）时不动——
     /// 还没有光标就仍是 null（照 Codex 实测）。点击时 `pulse` 加 1。
     pub fn touch(&mut self, touch: Touch) {
+        // 被「停止使用」的那一轮：停止之后才回来的在途调用不让卡片复活（否则这一轮之后以完成结束时会打上对勾）。
+        // 新的一轮操作进来时清掉记录。
+        if let Some(&stopped) = self.stopped.get(&touch.session_id) {
+            if touch.turn <= stopped {
+                return;
+            }
+            self.stopped.remove(&touch.session_id);
+        }
         let cards = self.sessions.entry(touch.session_id.clone()).or_default();
         let index = match cards
             .iter()
@@ -271,18 +293,51 @@ impl ViewBoard {
         }
     }
 
-    /// 这个会话的这一轮结束了：卡片都变 `done`，光标置为 null，记下变成完成态的时刻 `at_ms`（插件的单调时钟，毫秒）。
-    /// 迟到的旧轮次（`turn` 小于卡片所在的轮次）不动。
-    pub fn turn_ended(&mut self, session_id: &str, turn: u64, at_ms: u64) {
+    /// 这个会话的这一轮结束了。`reason` 是会话事件 `turn/end` 里 `reason.kind` 的原值，没有时为 `None`。
+    ///
+    /// - `Some("completed")`：这一轮的卡片都变 `done`，光标置为 null，记下变成完成态的时刻 `at_ms`（单调时钟的毫秒）；
+    /// - 其余（输出到上限、停止、中断、被拦下、出错，以及缺失或认不出的值）：这一轮的卡片立刻去掉，不经过 `done`（照 Codex）。
+    ///
+    /// 两种结束都只动这一轮的卡片：上一轮已经完成、还在保留期里的卡片照常留着；迟到的旧轮次（`turn` 小于卡片所在的
+    /// 轮次）不动。
+    pub fn turn_ended(&mut self, session_id: &str, turn: u64, reason: Option<&str>, at_ms: u64) {
         let Some(cards) = self.sessions.get_mut(session_id) else {
             return;
         };
-        for card in cards.iter_mut() {
+        // 只认原样的 `completed`：宁可少显示一次对勾，也不在没做完时显示对勾，所以大小写不同、缺失都按没做完处理。
+        if reason == Some("completed") {
             // 已经是完成态的保留原来的时刻：30 秒从它第一次变成完成态算起。
-            if card.turn <= turn && card.done_at.is_none() {
+            for card in cards.iter_mut().filter(|card| card.ends_with(turn)) {
                 card.done_at = Some(at_ms);
                 card.cursor = None;
             }
+            return;
+        }
+        cards.retain(|card| !card.ends_with(turn));
+        if cards.is_empty() {
+            self.sessions.remove(session_id);
+        }
+    }
+
+    /// 这个会话被「停止使用」停掉的那一轮（先后停过几轮时取最晚的）；新一轮的操作到来后清掉，没停过为 `None`。
+    /// 画中画的后台任务据此不再为已停的那一轮显示屏幕光标：停止之前已经做完、停止之后才排到的调用，卡片由
+    /// [`Self::touch`] 挡住，光标要另外挡。
+    pub fn stopped_turn(&self, session_id: &str) -> Option<u64> {
+        self.stopped.get(session_id).copied()
+    }
+
+    /// 「停止使用」（托盘或横幅的停止）：这一轮的电脑操控被停掉、这一轮本身继续，之后多半以「完成」结束。
+    /// 卡片在停止的那一刻就去掉（范围同 [`Self::turn_ended`] 不是完成的那一路：只动这一轮的，上一轮完成的留着），
+    /// 并记下这一轮：之后同一轮再到的操作不出卡片，轮末也就没有卡片可以打对勾。
+    pub fn turn_stopped(&mut self, session_id: &str, turn: u64) {
+        let stopped = self.stopped.entry(session_id.to_string()).or_insert(turn);
+        *stopped = (*stopped).max(turn);
+        let Some(cards) = self.sessions.get_mut(session_id) else {
+            return;
+        };
+        cards.retain(|card| !card.ends_with(turn));
+        if cards.is_empty() {
+            self.sessions.remove(session_id);
         }
     }
 

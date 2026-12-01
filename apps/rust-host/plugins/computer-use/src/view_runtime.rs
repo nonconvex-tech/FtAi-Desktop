@@ -93,8 +93,15 @@ pub(crate) struct Observed {
 pub(crate) enum ViewJob {
     /// 一次要取占用、落在窗口上的工具调用结束了。
     AfterCall(AfterCall),
-    /// 这个会话的这一轮结束了。
-    TurnEnded { session_id: String, turn: u64 },
+    /// 这个会话的这一轮结束了。`reason` 是 `turn/end` 里 `reason.kind` 的原值，取不到时为 `None`
+    /// （怎么分类由 [`ViewBoard::turn_ended`] 定，这里不预先判断）。
+    TurnEnded {
+        session_id: String,
+        turn: u64,
+        reason: Option<String>,
+    },
+    /// 这个会话这一轮的电脑操控被「停止使用」停掉了（这一轮本身继续）。
+    TurnStopped { session_id: String, turn: u64 },
     /// 盯窗口（`view.watch`）推来结束行：这个窗口关掉了。
     WindowClosed { window_id: u32 },
     /// 设置里关掉了「在屏幕上显示操控光标」。
@@ -313,8 +320,16 @@ impl ComputerUse {
     async fn handle_view_job(&self, job: ViewJob) {
         match job {
             ViewJob::AfterCall(call) => self.view_after_call(call).await,
-            ViewJob::TurnEnded { session_id, turn } => {
-                self.view_turn_ended(&session_id, turn).await
+            ViewJob::TurnEnded {
+                session_id,
+                turn,
+                reason,
+            } => {
+                self.view_turn_ended(&session_id, turn, reason.as_deref())
+                    .await
+            }
+            ViewJob::TurnStopped { session_id, turn } => {
+                self.view_turn_stopped(&session_id, turn).await
             }
             ViewJob::WindowClosed { window_id } => self.view_window_closed(window_id).await,
             ViewJob::HideCursor => {
@@ -372,6 +387,15 @@ impl ComputerUse {
     /// 只查这次落到的应用，板上别的卡片关没关交给盯窗口（见模块文档）。这一次省不掉：这一步可能把它自己落到的窗口
     /// 关掉了（点了「关闭」「取消」），不能再给它出卡片、挪光标；光标比例也要按窗口此刻的尺寸（单位点）算。
     async fn view_after_call(&self, call: AfterCall) {
+        // 「停止使用」之后才排到的调用（停止前已做完，结果入队晚于停止）：卡片由 `touch` 挡住，屏幕光标也不能再显示，
+        // 否则会一直留到轮末。要在 `touch` 之前读：新一轮的操作会清掉停止记录。
+        let stopped = self
+            .views
+            .board
+            .lock()
+            .unwrap()
+            .stopped_turn(&call.session_id)
+            .is_some_and(|turn| call.turn <= turn);
         let Some(window_id) = call.window_id.filter(|_| call.succeeded) else {
             return;
         };
@@ -400,21 +424,47 @@ impl ComputerUse {
             click: call.click,
             at_ms: call.at_ms,
         });
-        if let Some((x, y)) = call.landing {
+        if !stopped && let Some((x, y)) = call.landing {
             self.show_real_cursor(&call.session_id, call.turn, window_id, x, y, call.click)
                 .await;
         }
         self.views.notify([call.session_id]);
     }
 
-    /// 本轮结束：这个会话的卡片都标成完成；光标在这个会话上就隐藏。关掉的窗口已经由盯窗口让卡片退场，这里不再核对。
-    async fn view_turn_ended(&self, session_id: &str, turn: u64) {
+    /// 本轮结束：按结束原因处理这一轮的卡片——以完成结束的标成完成，其余立刻去掉（规则在 [`ViewBoard::turn_ended`]）；
+    /// 不论哪种原因，光标在这个会话上就隐藏。关掉的窗口已经由盯窗口让卡片退场，这里不再核对。
+    async fn view_turn_ended(&self, session_id: &str, turn: u64, reason: Option<&str>) {
         let now = self.views.monotonic_ms();
         self.views
             .board
             .lock()
             .unwrap()
-            .turn_ended(session_id, turn, now);
+            .turn_ended(session_id, turn, reason, now);
+        let owned = {
+            let mut cursor_on = self.views.cursor_on.lock().unwrap();
+            let owned = cursor_on
+                .as_ref()
+                .is_some_and(|on| on.session_id == session_id && on.turn <= turn);
+            if owned {
+                cursor_on.take();
+            }
+            owned
+        };
+        if owned {
+            self.hide_real_cursor().await;
+        }
+        self.views.notify([session_id.to_string()]);
+    }
+
+    /// 「停止使用」：这一轮的卡片立刻退场、不经过完成态（之后这一轮多半以完成结束，不该打对勾），屏幕上的光标
+    /// 若属于这一轮就隐藏。排在这一轮已入队的动作之后处理，所以停止前已经完成的动作不会在它之后再把卡片带回来；
+    /// 停止之后才回来的在途调用由 [`ViewBoard::turn_stopped`] 记下的轮次挡住。
+    async fn view_turn_stopped(&self, session_id: &str, turn: u64) {
+        self.views
+            .board
+            .lock()
+            .unwrap()
+            .turn_stopped(session_id, turn);
         let owned = {
             let mut cursor_on = self.views.cursor_on.lock().unwrap();
             let owned = cursor_on

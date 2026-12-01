@@ -1,8 +1,9 @@
 //! 画中画：电脑操控这一路的卡片状态机（纯逻辑，不起宿主）。
 //!
 //! 卡片：每个被本轮操作过的窗口一张，本轮第一次操作时出现（只读的动作也算）；光标是画面内的
-//! 比例，由动作落点换算，点击时 `pulse` 加 1，本轮结束为 null；本轮结束这个会话的卡片都变 `done`；窗口关掉它的卡片
-//! 立刻消失，不经过 `done`，其他卡片不受影响。
+//! 比例，由动作落点换算，点击时 `pulse` 加 1，本轮结束为 null；本轮以完成结束（`turn/end` 的 `reason.kind` 是
+//! `completed`）时这个会话的卡片都变 `done`，以别的原因结束（含缺失或认不出的值）时立刻去掉，不经过 `done`（照 Codex）；
+//! 窗口关掉它的卡片立刻消失，不经过 `done`，其他卡片不受影响。
 
 use ftai_plugin_computer_use::views::{
     DONE_LINGER_MS, Touch, ViewBoard, ViewCard, ViewCursor, aspect_of, cursor_ratio, icon_data_url,
@@ -220,7 +221,7 @@ fn 本轮结束_这个会话的卡片都变完成_光标为空() {
     board.touch(touch("s", 1, PANEL));
     board.touch(touch("other", 1, 30));
 
-    board.turn_ended("s", 1, NOW);
+    board.turn_ended("s", 1, Some("completed"), NOW);
 
     let cards = board.cards("s", NOW);
     assert_eq!(
@@ -239,9 +240,202 @@ fn 迟到的旧轮次结束不动新一轮的卡片() {
     let mut board = ViewBoard::new();
     board.touch(touch("s", 2, DOC));
 
-    board.turn_ended("s", 1, NOW);
+    board.turn_ended("s", 1, Some("completed"), NOW);
 
     assert!(!board.cards("s", NOW)[0].done);
+}
+
+// ── 本轮不是以完成结束：卡片立刻去掉，不经过完成态（照 Codex 实测：停止时卡片直接消失，没有对勾） ──────
+
+/// 会话 `s` 本轮点了文档、读了面板，另一个会话 `other` 操作了窗口 30；`s` 的这一轮以 `reason` 结束之后：
+/// `s` 的卡片都不在了——不再返回、不再认、不再盯，也没有完成态的退场时刻；`other` 照常。
+fn assert_removed_when_ended_with(reason: Option<&str>) {
+    let mut board = ViewBoard::new();
+    board.touch(Touch {
+        landing: Some((400.0, 150.0)),
+        click: true,
+        ..touch("s", 1, DOC)
+    });
+    board.touch(touch("s", 1, PANEL));
+    board.touch(touch("other", 1, 30));
+
+    board.turn_ended("s", 1, reason, NOW);
+
+    let cards = board.cards("s", NOW);
+    assert!(
+        cards.is_empty(),
+        "结束原因 {reason:?} 不是完成：卡片立刻去掉，不经过完成态：{cards:?}"
+    );
+    for window_id in [DOC, PANEL] {
+        assert_eq!(
+            board.bundle_of("s", window_id, NOW),
+            None,
+            "结束原因 {reason:?}：去掉的卡片不再认（窗口 {window_id}）"
+        );
+    }
+    assert_eq!(
+        board.watched(NOW),
+        vec![(30, TEXTEDIT.to_string())],
+        "结束原因 {reason:?}：去掉的卡片不再盯，别的会话的照常盯"
+    );
+    assert_eq!(
+        board.next_expiry(),
+        None,
+        "结束原因 {reason:?}：没有完成态卡片，也就没有退场时刻"
+    );
+    let other = board.cards("other", NOW);
+    assert_eq!(window_ids(&other), vec![30], "别的会话不受影响");
+    assert!(!other[0].done, "别的会话不受影响：{other:?}");
+}
+
+#[test]
+fn 本轮输出到上限结束_卡片立刻去掉_不经过完成态() {
+    assert_removed_when_ended_with(Some("max-tokens"));
+}
+
+#[test]
+fn 本轮被用户停止_卡片立刻去掉_不经过完成态() {
+    assert_removed_when_ended_with(Some("aborted"));
+}
+
+#[test]
+fn 本轮被中断_卡片立刻去掉_不经过完成态() {
+    assert_removed_when_ended_with(Some("interrupted"));
+}
+
+#[test]
+fn 本轮被拦下_卡片立刻去掉_不经过完成态() {
+    assert_removed_when_ended_with(Some("blocked"));
+}
+
+#[test]
+fn 本轮出错结束_卡片立刻去掉_不经过完成态() {
+    assert_removed_when_ended_with(Some("error"));
+}
+
+#[test]
+fn 结束原因认不出_按不是完成处理_卡片立刻去掉() {
+    // 宁可少显示一次对勾，也不在没做完时显示对勾：只认原样的 `completed`，大小写不同的也算认不出。
+    for reason in ["paused", "Completed", ""] {
+        assert_removed_when_ended_with(Some(reason));
+    }
+}
+
+#[test]
+fn 没有结束原因_按不是完成处理_卡片立刻去掉() {
+    assert_removed_when_ended_with(None);
+}
+
+#[test]
+fn 上一轮不是以完成结束的通知迟到_不动新一轮的卡片_新一轮这样结束时才去掉() {
+    let mut board = ViewBoard::new();
+    board.touch(touch("s", 1, DOC));
+    // 上一轮的结束通知还没到，新一轮已经操作了同一个窗口。
+    board.touch(touch("s", 2, DOC));
+
+    board.turn_ended("s", 1, Some("aborted"), NOW);
+
+    let cards = board.cards("s", NOW);
+    assert_eq!(
+        window_ids(&cards),
+        vec![DOC],
+        "迟到的旧轮次不去掉新一轮的卡片"
+    );
+    assert!(!cards[0].done, "{cards:?}");
+    assert_eq!(board.bundle_of("s", DOC, NOW).as_deref(), Some(TEXTEDIT));
+
+    board.turn_ended("s", 2, Some("aborted"), NOW);
+
+    let cards = board.cards("s", NOW);
+    assert!(
+        cards.is_empty(),
+        "新一轮自己被停止：它的卡片立刻去掉：{cards:?}"
+    );
+}
+
+#[test]
+fn 停止后卡片已去掉_新一轮又操作同一个窗口_卡片重新出现且是进行中() {
+    let mut board = ViewBoard::new();
+    board.touch(Touch {
+        landing: Some((400.0, 150.0)),
+        click: true,
+        ..touch("s", 1, DOC)
+    });
+    board.turn_ended("s", 1, Some("aborted"), NOW);
+    let removed = board.cards("s", NOW);
+    assert!(removed.is_empty(), "停止的那一轮卡片立刻去掉：{removed:?}");
+
+    board.touch(Touch {
+        at_ms: 5_000,
+        ..touch("s", 2, DOC)
+    });
+
+    let cards = board.cards("s", NOW);
+    assert_eq!(window_ids(&cards), vec![DOC]);
+    assert!(!cards[0].done, "新一轮的卡片是进行中：{cards:?}");
+    assert_eq!(cards[0].active_at, 5_000);
+    assert_eq!(
+        cards[0].cursor, None,
+        "新一轮从没有光标开始，等第一次带落点的动作"
+    );
+    assert_eq!(board.next_expiry(), None, "没有完成态卡片");
+}
+
+#[test]
+fn 新一轮不是以完成结束_只去掉这一轮的卡片_上一轮完成态的卡片在保留期里照常() {
+    // 照 Codex：作废按轮次，上一轮真的完成了，它的对勾不受这一轮结束原因的影响。
+    let mut board = ViewBoard::new();
+    board.touch(touch("s", 1, PANEL));
+    let done_at = 10_000;
+    board.turn_ended("s", 1, Some("completed"), done_at);
+    assert!(board.cards("s", done_at)[0].done, "第 1 轮完成：完成态");
+
+    // 第 2 轮只操作了文档，然后被停止。
+    board.touch(touch("s", 2, DOC));
+    let stopped_at = done_at + 1_000;
+    board.turn_ended("s", 2, Some("aborted"), stopped_at);
+
+    let cards = board.cards("s", stopped_at);
+    assert_eq!(
+        window_ids(&cards),
+        vec![PANEL],
+        "第 2 轮的卡片去掉，第 1 轮的完成态卡片留着：{cards:?}"
+    );
+    assert!(card(&cards, PANEL).done, "{cards:?}");
+    assert_eq!(
+        board.bundle_of("s", PANEL, stopped_at).as_deref(),
+        Some(TEXTEDIT),
+        "保留期里照样能切前台"
+    );
+    assert_eq!(board.bundle_of("s", DOC, stopped_at), None);
+    assert_eq!(
+        board.next_expiry(),
+        Some(done_at + DONE_LINGER_MS),
+        "退场时刻仍从第 1 轮完成时算起"
+    );
+}
+
+#[test]
+fn 新一轮又操作了上一轮完成的窗口后不是以完成结束_那张卡片已属于新一轮_一起去掉() {
+    // 同一窗口只有一张卡片：第 2 轮操作了第 1 轮完成的面板，那张卡片就是第 2 轮的。
+    let mut board = ViewBoard::new();
+    board.touch(touch("s", 1, DOC));
+    board.touch(touch("s", 1, PANEL));
+    let done_at = 10_000;
+    board.turn_ended("s", 1, Some("completed"), done_at);
+
+    board.touch(touch("s", 2, PANEL));
+    let stopped_at = done_at + 1_000;
+    board.turn_ended("s", 2, Some("aborted"), stopped_at);
+
+    let cards = board.cards("s", stopped_at);
+    assert_eq!(
+        window_ids(&cards),
+        vec![DOC],
+        "面板那张随第 2 轮去掉，只操作过一次的文档留着完成态：{cards:?}"
+    );
+    assert!(card(&cards, DOC).done, "{cards:?}");
+    assert_eq!(board.bundle_of("s", PANEL, stopped_at), None);
 }
 
 #[test]
@@ -272,7 +466,7 @@ fn 关掉的窗口不在任何卡片里_不影响任何会话() {
 fn 上一轮完成的窗口在新一轮再被操作_回到没结束的样子() {
     let mut board = ViewBoard::new();
     board.touch(touch("s", 1, DOC));
-    board.turn_ended("s", 1, NOW);
+    board.turn_ended("s", 1, Some("completed"), NOW);
 
     board.touch(Touch {
         at_ms: 5_000,
@@ -362,7 +556,7 @@ fn 完成态的卡片退场前一直能切前台_新一轮开始也不失效_满
     board.touch(touch("s", 1, PANEL));
     board.touch(touch("s", 1, DOC));
     let done_at = 10_000;
-    board.turn_ended("s", 1, done_at);
+    board.turn_ended("s", 1, Some("completed"), done_at);
 
     // 本轮结束后马上开始新一轮，新一轮操作了别的窗口：上一轮完成态的面板卡片照样认。
     board.touch(Touch {
@@ -399,7 +593,7 @@ fn 完成态的卡片退场前一直能切前台_新一轮开始也不失效_满
 fn 完成态卡片的窗口已经关掉_不再认() {
     let mut board = ViewBoard::new();
     board.touch(touch("s", 1, PANEL));
-    board.turn_ended("s", 1, NOW);
+    board.turn_ended("s", 1, Some("completed"), NOW);
 
     board.window_closed(PANEL);
 
@@ -413,7 +607,7 @@ fn 完成态满_30_秒后_这个会话再推的整组里不再有那张旧卡片
     let mut board = ViewBoard::new();
     board.touch(touch("s", 1, PANEL));
     let done_at = 10_000;
-    board.turn_ended("s", 1, done_at);
+    board.turn_ended("s", 1, Some("completed"), done_at);
 
     let lingering = board.cards("s", done_at + DONE_LINGER_MS - 1);
     assert_eq!(window_ids(&lingering), vec![PANEL], "30 秒以内照常返回");
@@ -444,7 +638,7 @@ fn 完成态满_30_秒后_这个会话再推的整组里不再有那张旧卡片
 fn 正好满_30_秒的完成态卡片不再返回() {
     let mut board = ViewBoard::new();
     board.touch(touch("s", 1, PANEL));
-    board.turn_ended("s", 1, 10_000);
+    board.turn_ended("s", 1, Some("completed"), 10_000);
 
     assert!(board.cards("s", 10_000 + DONE_LINGER_MS).is_empty());
 }
@@ -453,7 +647,7 @@ fn 正好满_30_秒的完成态卡片不再返回() {
 fn 过期之后新一轮重新操作同一窗口_照常出卡片() {
     let mut board = ViewBoard::new();
     board.touch(touch("s", 1, PANEL));
-    board.turn_ended("s", 1, 10_000);
+    board.turn_ended("s", 1, Some("completed"), 10_000);
     let later = 10_000 + DONE_LINGER_MS + 5_000;
     assert!(board.cards("s", later).is_empty());
 
@@ -475,7 +669,7 @@ fn 过期之后新一轮重新操作同一窗口_照常出卡片() {
 fn 过期的只是那个会话的完成态卡片_别的会话与没结束的卡片不动() {
     let mut board = ViewBoard::new();
     board.touch(touch("a", 1, PANEL));
-    board.turn_ended("a", 1, 10_000);
+    board.turn_ended("a", 1, Some("completed"), 10_000);
     board.touch(touch("a", 2, DOC));
     board.touch(touch("b", 1, 30));
     let later = 10_000 + DONE_LINGER_MS + 1;
@@ -518,7 +712,7 @@ fn 该盯的窗口_完成态退场前照样盯_满_30_秒不再盯() {
     board.touch(touch("s", 1, DOC));
     board.touch(touch("s", 1, PANEL));
     let done_at = 5_000;
-    board.turn_ended("s", 1, done_at);
+    board.turn_ended("s", 1, Some("completed"), done_at);
 
     assert_eq!(
         board.watched(done_at + DONE_LINGER_MS - 1),
@@ -551,9 +745,9 @@ fn 最早一张完成态卡片满_30_秒的时刻_没有完成态时为空() {
     board.touch(touch("a", 1, DOC));
     assert_eq!(board.next_expiry(), None, "还没有完成态卡片");
 
-    board.turn_ended("a", 1, 7_000);
+    board.turn_ended("a", 1, Some("completed"), 7_000);
     board.touch(touch("b", 1, PANEL));
-    board.turn_ended("b", 1, 4_000);
+    board.turn_ended("b", 1, Some("completed"), 4_000);
 
     assert_eq!(
         board.next_expiry(),
@@ -564,4 +758,100 @@ fn 最早一张完成态卡片满_30_秒的时刻_没有完成态时为空() {
     // b 的卡片在新一轮又被操作，不再是完成态：只剩 a 的。
     board.touch(touch("b", 2, PANEL));
     assert_eq!(board.next_expiry(), Some(7_000 + DONE_LINGER_MS));
+}
+
+// 「停止使用」（托盘或横幅的停止）：这一轮的电脑操控被停掉、这一轮本身继续，之后多半以「完成」结束。
+// 卡片在停止的那一刻就去掉，不等轮末，也就不会在轮末打上对勾；停止之后才回来的在途调用不让卡片复活。
+
+#[test]
+fn 停止使用_这一轮的卡片立刻去掉_上一轮完成的卡片留着() {
+    let mut board = ViewBoard::new();
+    board.touch(touch("s", 1, PANEL));
+    board.turn_ended("s", 1, Some("completed"), 1_500);
+    board.touch(touch("s", 2, DOC));
+
+    board.turn_stopped("s", 2);
+
+    let cards = board.cards("s", NOW);
+    assert_eq!(
+        window_ids(&cards),
+        vec![PANEL],
+        "只剩上一轮完成的卡片：{cards:?}"
+    );
+    assert!(card(&cards, PANEL).done);
+}
+
+#[test]
+fn 停止之后这一轮的在途调用回来_不让卡片复活_下一轮照常出卡片() {
+    let mut board = ViewBoard::new();
+    board.touch(touch("s", 1, DOC));
+    board.turn_stopped("s", 1);
+
+    board.touch(touch("s", 1, DOC));
+    assert!(board.cards("s", NOW).is_empty(), "停掉的这一轮不再出卡片");
+
+    board.touch(touch("s", 2, DOC));
+    assert_eq!(
+        window_ids(&board.cards("s", NOW)),
+        vec![DOC],
+        "下一轮照常出卡片"
+    );
+}
+
+#[test]
+fn 停止之后这一轮以完成结束_不打对勾() {
+    let mut board = ViewBoard::new();
+    board.touch(touch("s", 1, DOC));
+    board.turn_stopped("s", 1);
+
+    board.turn_ended("s", 1, Some("completed"), NOW);
+    board.touch(touch("s", 1, DOC));
+
+    assert!(
+        board.cards("s", NOW).is_empty(),
+        "{:?}",
+        board.cards("s", NOW)
+    );
+}
+
+#[test]
+fn 停止只动这个会话() {
+    let mut board = ViewBoard::new();
+    board.touch(touch("s", 1, DOC));
+    board.touch(touch("other", 1, 30));
+
+    board.turn_stopped("s", 1);
+
+    assert!(board.cards("s", NOW).is_empty());
+    assert_eq!(window_ids(&board.cards("other", NOW)), vec![30]);
+}
+
+#[test]
+fn 停止使用之后_记得停的是哪一轮_同一轮迟到的操作不清_新一轮来了就清掉() {
+    let mut board = ViewBoard::new();
+    assert_eq!(board.stopped_turn("s"), None, "没停过");
+    board.touch(touch("s", 2, DOC));
+
+    board.turn_stopped("s", 2);
+
+    assert_eq!(board.stopped_turn("s"), Some(2));
+    assert_eq!(board.stopped_turn("other"), None, "只记这个会话");
+    board.touch(touch("s", 2, DOC));
+    assert_eq!(
+        board.stopped_turn("s"),
+        Some(2),
+        "同一轮迟到的操作不清掉记录"
+    );
+    board.touch(touch("s", 3, DOC));
+    assert_eq!(board.stopped_turn("s"), None, "新一轮来了就不再算停着");
+}
+
+#[test]
+fn 停止使用_先后停了两轮_记较晚的那一轮() {
+    let mut board = ViewBoard::new();
+
+    board.turn_stopped("s", 3);
+    board.turn_stopped("s", 2);
+
+    assert_eq!(board.stopped_turn("s"), Some(3));
 }
