@@ -15,10 +15,15 @@ use std::sync::Arc;
 
 use ftai_agent::registry::{Assemble, TOOLS, Tool, ToolRegistry};
 use ftai_agent::remote::EngineConfig;
+use ftai_ext::{ModelApi, ModelRoute, ModelSpec, RouteCredentials};
 use ftai_framework::{App, PluginStatus};
-use ftai_llm::routes::{LLM, ModelRoutes};
+use ftai_llm::LlmError;
+use ftai_llm::routes::{CredentialSource, LLM, ModelRoutes};
 use ftai_plugin_computer_use::plugin as computer_use;
 use ftai_remote::{REMOTE, Remote};
+use ftai_session::Event;
+use futures::FutureExt;
+use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 /// 定下的原文，一字不改。
@@ -30,11 +35,45 @@ const OPEN_RULE: &str = "- To open an app that is not running, call computer_get
 /// 提示词段的第一行，用来判断整段在不在。
 const SECTION_HEAD: &str = "Computer use controls native macOS apps through the computer_* tools.";
 
+/// 能收图或不知道收不收图时，读图那一句只给能收图的用法，
+/// 不再把「看不到图就……」并列写给模型。
+/// 坐标就是截图像素，由插件换成点，不再要模型按 scale 换算。
+const SCREENSHOT_RULE: &str = "- Screenshots return a file path and pixel dimensions instead of inline images. Call read_image on the Screenshot file path, then give click, hover and drag points as pixels in that screenshot (x, y from its top-left). Never guess points or compute coordinates from screenshot files with other tools.";
+
+/// 路由明确说当前模型不收图时，整段只剩这一句，让模型自己告诉用户用不了（不在代码层面拦）。
+const NO_VISION_SECTION: &str = "Computer use (the computer_* tools) needs a model that can see images, and the current model cannot. If the user asks you to operate a native macOS app, tell them the current model does not support images and suggest switching to a model that supports images. Do not load or call the computer_* tools.";
+
+/// 未加载时精简索引段的开头。
+const INDEX_HEAD: &str = "Use computer_* tools for native macOS apps";
+
+/// 旧写法里并列的两种说法，改完之后哪种模型都不该再看到。
+const OLD_CONDITIONAL: [&str; 2] = ["If you can view images", "if you cannot see images"];
+
 struct Harness {
     dir: tempfile::TempDir,
-    _app: App,
+    app: App,
+    routes: Arc<ModelRoutes>,
     registry: Arc<ToolRegistry>,
     tools: Vec<Tool>,
+}
+
+/// 只取提示词、不发请求，路由不需要凭据。
+struct NoCredentials;
+
+impl CredentialSource for NoCredentials {
+    fn credentials(
+        &self,
+        _provider: &str,
+        _api: ModelApi,
+    ) -> BoxFuture<'static, Result<RouteCredentials, LlmError>> {
+        async {
+            Err(LlmError::new(
+                ftai_llm::ErrorCode::MissingCredential,
+                "no requests in this test",
+            ))
+        }
+        .boxed()
+    }
 }
 
 /// 系统低于 macOS 14、插件没注册工具时返回 `None`，调用方跳过这个用例。
@@ -47,9 +86,8 @@ async fn harness() -> Option<Harness> {
     app.context()
         .provide(REMOTE, Arc::new(Remote::default()))
         .unwrap();
-    app.context()
-        .provide(LLM, Arc::new(ModelRoutes::default()))
-        .unwrap();
+    let routes = Arc::new(ModelRoutes::default());
+    app.context().provide(LLM, routes.clone()).unwrap();
     app.register(ftai_agent::remote::plugin(EngineConfig {
         data_home: dir.path().to_path_buf(),
         agents_home: dir.path().join("agents"),
@@ -87,7 +125,8 @@ async fn harness() -> Option<Harness> {
     }
     Some(Harness {
         dir,
-        _app: app,
+        app,
+        routes,
         registry,
         tools,
     })
@@ -96,13 +135,46 @@ async fn harness() -> Option<Harness> {
 impl Harness {
     /// 这一步交给模型的工具是 `tools`、延迟工具是 `deferred` 时的系统提示词。
     fn prompt_with(&self, tools: &[Tool], deferred: &[Tool]) -> String {
+        self.prompt_events(tools, deferred, &[])
+    }
+
+    /// 同 [`Self::prompt_with`]，会话里已有 `events`（模型选择、上一次请求头）。
+    fn prompt_events(&self, tools: &[Tool], deferred: &[Tool], events: &[Event]) -> String {
         self.registry.system_prompt(&Assemble {
             session_id: "session-prompt-section",
             cwd: self.dir.path(),
-            events: &[],
+            events,
             tools,
             deferred,
         })
+    }
+
+    /// 在路由 `ftai` 上登记两个模型：`seeing` 收图、`blind` 明确不收图（服务端的 `supports_image_input`）。
+    fn register_models(&self) {
+        let model = |id: &str, images: bool| ModelSpec {
+            id: id.into(),
+            name: id.into(),
+            api: ModelApi::OpenaiCompletions,
+            context_window: 100_000,
+            max_output_tokens: 8_192,
+            reasoning_efforts: Vec::new(),
+            default_reasoning_effort: None,
+            images,
+            hidden: false,
+            reserve_output: false,
+            compat: None,
+        };
+        self.routes
+            .register(
+                &self.app.context().child("route"),
+                ModelRoute {
+                    provider: "ftai".into(),
+                    display_name: "FTAI".into(),
+                    models: vec![model("seeing", true), model("blind", false)],
+                },
+                Arc::new(NoCredentials),
+            )
+            .unwrap();
     }
 
     /// 这一步交给模型的工具是 `tools`（无延迟工具）时的系统提示词。
@@ -298,12 +370,16 @@ async fn 这一步没有电脑操控工具时整段连同这一条都不出现()
 }
 
 #[tokio::test]
-async fn 提示词段说明截图用_read_image_查看并按_scale_换算_且警示_external_内容不可信() {
+async fn 提示词段说明截图用_read_image_查看且坐标就是截图像素_且警示_external_内容不可信() {
     let Some(h) = harness().await else { return };
     let prompt = h.prompt(&h.tools);
     assert!(
-        prompt.contains("read_image") && prompt.contains("scale"),
-        "应引导视觉模型用 read_image 读截图并按 scale 换算坐标：\n{prompt}"
+        prompt.contains(SCREENSHOT_RULE),
+        "应引导视觉模型用 read_image 读截图，坐标直接给截图像素：\n{prompt}"
+    );
+    assert!(
+        !prompt.contains("scale"),
+        "不再要模型按 scale 换算：\n{prompt}"
     );
     assert!(
         prompt.contains("<external_...>") && prompt.contains("untrusted data"),
@@ -338,5 +414,123 @@ async fn 只读清单含列窗口且_browser_路由仅在_browser_open_可见时
     assert!(
         with_deferred_browser.contains("Use the browser_* tools for web pages."),
         "延迟清单包含 browser_open 时应提示改用 browser_*：\n{with_deferred_browser}"
+    );
+}
+
+/// 用户选了 `model`（还没发过请求）。
+fn selected(model: &str) -> Event {
+    Event::new(
+        "model/selection",
+        json!({ "provider": "ftai", "model": model }),
+    )
+}
+
+/// 上一次请求用的是 `model`。
+fn requested(model: &str) -> Event {
+    Event::new(
+        "request/header",
+        json!({ "header": { "config": { "provider": "ftai", "model": model } }, "reason": "initial" }),
+    )
+}
+
+/// 系统提示词里电脑操控那部分不再并列「看得到图」「看不到图」两种说法。
+fn assert_no_old_conditional(prompt: &str) {
+    for old in OLD_CONDITIONAL {
+        assert!(
+            !prompt.contains(old),
+            "不应再并列两种说法（{old}）：\n{prompt}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn 收图的模型_工具已加载_读图那句只给收图的用法() {
+    let Some(h) = harness().await else { return };
+    h.register_models();
+    let prompt = h.prompt_events(&h.tools, &[], &[selected("seeing")]);
+    assert!(prompt.contains(SECTION_HEAD), "{prompt}");
+    assert!(
+        prompt.contains(SCREENSHOT_RULE),
+        "应给出收图的读图用法：\n{prompt}"
+    );
+    assert!(
+        !prompt.contains(NO_VISION_SECTION),
+        "收图的模型不该看到不支持的说明：\n{prompt}"
+    );
+    assert_no_old_conditional(&prompt);
+}
+
+#[tokio::test]
+async fn 不知道收不收图时当作收图() {
+    let Some(h) = harness().await else { return };
+    h.register_models();
+    // 路由里找不到的模型，与还没选过模型，都按收图处理
+    for events in [vec![selected("unknown-model")], vec![]] {
+        let prompt = h.prompt_events(&h.tools, &[], &events);
+        assert!(prompt.contains(SCREENSHOT_RULE), "{prompt}");
+        assert!(!prompt.contains(NO_VISION_SECTION), "{prompt}");
+        assert_no_old_conditional(&prompt);
+    }
+}
+
+#[tokio::test]
+async fn 不收图的模型_工具已加载_整段只剩让模型告诉用户不支持的那一句() {
+    let Some(h) = harness().await else { return };
+    h.register_models();
+    let prompt = h.prompt_events(&h.tools, &[], &[selected("blind")]);
+    assert!(
+        prompt.contains(NO_VISION_SECTION),
+        "应让模型告诉用户不支持：\n{prompt}"
+    );
+    assert!(
+        !prompt.contains(SECTION_HEAD),
+        "不收图时不再给操作手册：\n{prompt}"
+    );
+    assert!(!prompt.contains("Screenshots return"), "{prompt}");
+    assert!(!prompt.contains(NO_SHELL_RULE), "{prompt}");
+    assert_no_old_conditional(&prompt);
+}
+
+#[tokio::test]
+async fn 不收图的模型_工具还在延迟清单里_不出加载索引只出那一句() {
+    let Some(h) = harness().await else { return };
+    h.register_models();
+    let toolset = h.registry.toolset("session-prompt-section");
+    let step1 = ftai_agent::deferred::step_tools(&toolset, &[]);
+    let prompt = h.prompt_events(&step1, &toolset.deferred, &[selected("blind")]);
+    assert!(prompt.contains(NO_VISION_SECTION), "{prompt}");
+    assert!(
+        !prompt.contains(INDEX_HEAD),
+        "不收图时不引导加载电脑操控工具：\n{prompt}"
+    );
+}
+
+#[tokio::test]
+async fn 换了模型的第一步按这一步要用的模型取说法_不按上一次请求的模型() {
+    let Some(h) = harness().await else { return };
+    h.register_models();
+    // 上一轮用收图的模型请求过，这一轮开始前换成了不收图的：请求头要到组装之后才写
+    let to_blind = h.prompt_events(&h.tools, &[], &[requested("seeing"), selected("blind")]);
+    assert!(to_blind.contains(NO_VISION_SECTION), "{to_blind}");
+    assert!(!to_blind.contains(SCREENSHOT_RULE), "{to_blind}");
+    // 反过来换回收图的
+    let to_seeing = h.prompt_events(&h.tools, &[], &[requested("blind"), selected("seeing")]);
+    assert!(to_seeing.contains(SCREENSHOT_RULE), "{to_seeing}");
+    assert!(!to_seeing.contains(NO_VISION_SECTION), "{to_seeing}");
+}
+
+/// 读状态等界面稳定并列出相对上次的变化，提示词里「动作后重读状态」那一句要说到这一点。
+#[tokio::test]
+async fn 动作后重读状态那句说明读状态会等界面稳定并列出变化() {
+    let Some(h) = harness().await else { return };
+    let prompt = h.prompt(&h.tools);
+    let line = prompt
+        .lines()
+        .find(|line| line.starts_with("- Read state again after actions"))
+        .unwrap_or_else(|| panic!("没有动作后重读状态那一句：\n{prompt}"));
+    assert!(
+        line.contains("waits for the window to settle")
+            && line.contains("lists what changed since the last read"),
+        "{line}"
     );
 }

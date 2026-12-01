@@ -329,7 +329,8 @@ fn 退到键盘时_非主窗口先_raise_再投递_前台始终不变() {
     // 场景 1、2 的键盘侧 + §六 的「顺序」：键盘事件会落到进程内的主窗口，
     // 所以投递之前必须先把目标窗口 raise 成应用内主窗口；但前台自始至终是访达。
     let field = unwritable_field();
-    let system = textedit_two_windows(field.clone());
+    // 抬完要回读：这里是抬成了的情形。
+    let system = textedit_two_windows(field.clone()).raising_makes_main();
     let events = system.events.clone();
     let activated = system.activated_pids.clone();
     let front = system.frontmost.clone();
@@ -628,4 +629,23 @@ fn 时限用完时打字报_timeout_且一段都没投递() {
         attempts.lock().unwrap()
     );
     assert!(posted.lock().unwrap().is_empty());
+}
+
+// ---------- 抬窗口之后回读主窗口 ----------
+
+#[test]
+fn 退到键盘时_目标不是主窗口_抬了却没成主窗口_不投递_报_action_unsupported() {
+    let field = unwritable_field();
+    let system = textedit_two_windows(field.clone());
+    let posted = system.posted_texts.clone();
+    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
+
+    let index = only_index(&state_of(&service, TEXTEDIT, OTHER_WINDOW));
+    let reply = type_text(&service, TEXTEDIT, OTHER_WINDOW, index, "你好");
+
+    assert_eq!(business_code(&reply), "action_unsupported", "{reply}");
+    assert!(
+        posted.lock().unwrap().is_empty(),
+        "明知会落进别的窗口就不投"
+    );
 }

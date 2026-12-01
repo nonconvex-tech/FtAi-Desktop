@@ -88,6 +88,18 @@ pub trait AxNode: Sized + Send {
     fn info(&self) -> Result<NodeInfo, AxError>;
     fn children(&self) -> Result<Vec<Self>, AxError>;
 
+    /// 读状态时要遍历的子元素：容器报了「看得见的那部分」时只给那部分。
+    /// 规则见 [`visible_subset`]。默认是全部子元素：不报这类属性的平台与节点照旧。
+    fn visible_children(&self) -> Result<Vec<Self>, AxError> {
+        self.children()
+    }
+
+    /// 刚才 [`Self::visible_children`] 没给出的子元素个数：容器只报了看得见的那部分时，滚出可视区的行。
+    /// 读状态把它们累加起来告诉模型「还有几行没读，要用先滚动」。默认 0：不报这类属性的平台与节点照旧。
+    fn hidden_children(&self) -> usize {
+        0
+    }
+
     /// 对这个元素执行一个 AX 动作（如 `AXPress`、`AXScrollDownByPage`）。
     ///
     /// 服务层先用 `NodeInfo.actions` 判断元素有没有这个动作（没有就回 `action_unsupported`），
@@ -98,6 +110,13 @@ pub trait AxNode: Sized + Send {
     ///
     /// macOS 上等价于 CFEqual：两个 AXUIElement 指向同一个元素时相等。
     fn is_same(&self, other: &Self) -> bool;
+
+    /// 给「是不是同一个界面元素」用的哈希：同一个元素一定相等，不同的元素可能撞上，最后以 [`Self::is_same`] 为准。
+    /// 两次读状态之间按它先把元素分桶，再在桶里用 `is_same` 对上，免得逐个两两比较。
+    /// macOS 上是 CFHash。默认 `None`：算不出时不按元素引用对，只按角色与名字对。
+    fn identity_hash(&self) -> Option<u64> {
+        None
+    }
 
     /// 写这个元素的 AXValue（文本框的内容），成功后回读到的值与写进去的一致。
     fn set_value(&self, value: &str) -> Result<(), AxError>;
@@ -191,7 +210,8 @@ pub struct TextRange {
     pub length: usize,
 }
 
-/// 一次原始点击：鼠标事件定向投给目标进程（`CGEventPostToPid`），不移动系统光标。
+/// 一次原始点击：鼠标事件定向投给目标进程（`CGEventPostToPid`）。投递本身不移动系统光标；
+/// 服务层投之前把光标瞬移到落点、投完放回。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RawClick {
     pub pid: i32,
@@ -685,9 +705,10 @@ pub trait System: Send + Sync + 'static {
     ) -> Result<Option<bool>, SystemError>;
     /// 窗口当前是否最小化；窗口读不到（应用退了、窗口关了）为 `None`。
     ///
-    /// **单查为空就退回全量**：单窗口查询对最小化窗口不可靠（实机验收发现的，
-    /// `kCGWindowListOptionIncludingWindow` 拿回来的窗口信息与该窗口对不上），
+    /// **单查为空就退回全量**：单窗口查询拿不到最小化的窗口（`kCGWindowListOptionIncludingWindow`：
+    /// 实机验收看到回来的信息与它对不上，在 macOS 15.3.1 上看到一条都不回；全部窗口里有它），
     /// 而这时恰恰最需要知道它恢复没有。退回后与 `app.windows`、`restoreWindow` 同一条路。
+    /// 代价是窗口最小化期间每轮都枚举一次全部窗口；恢复一般不到 1 秒，最多十来轮，不另做优化。
     ///
     /// 这条策略放在默认实现而不是平台实现里，是因为它与平台无关，放这里才测得到：
     /// 假系统可以模拟「单查对最小化窗口视而不见」，从而覆盖退回分支。
@@ -836,6 +857,17 @@ pub trait System: Send + Sync + 'static {
     /// 挡死。系统事件流里只看得到全局投递的事件与真实输入，前者的来源是本进程，据此区分。
     fn user_input_recent(&self) -> bool;
 
+    /// 最近 `USER_ACTIVE_SECONDS` 秒内有没有「不是本进程投的」**鼠标**输入（移动、拖动、按下抬起、滚轮），
+    /// 不看键盘。判据来源同 `user_input_recent`。
+    ///
+    /// 原始点击要瞬移光标，只与用户的鼠标冲突、与打字无关，所以只等鼠标停手：用户在别处
+    /// 一直打字时 agent 照样能点。
+    fn user_mouse_recent(&self) -> bool;
+
+    /// 鼠标键此刻是不是按着（任意一个键）。原始点击据此决定要不要瞬移光标：用户按着键时多半在拖动，
+    /// 这时把光标挪走会打断用户的拖动。读的是系统汇总的按键状态，不需要输入监控权限。
+    fn mouse_button_down(&self) -> bool;
+
     /// 进程 `pid` 最后一次被用户操作的时刻（按 [`input_target`] 的规则算在它头上的输入）；
     /// 输入监视开起来之后没被操作过为 `None`。
     ///
@@ -858,6 +890,13 @@ pub trait System: Send + Sync + 'static {
     /// 把系统光标移到屏幕坐标。合成事件，真的会挪动用户的光标。
     fn move_mouse(&self, point: Point) -> Result<(), SystemError>;
 
+    /// 把系统光标瞬移到屏幕坐标，不发任何事件（macOS 是 `CGWarpMouseCursorPosition`）。
+    ///
+    /// 原始点击用：有的控件（企业微信左侧导航）除了看点击事件的位置，还要求
+    /// 那一刻真实光标也在它上面，定向投递不动光标就点不动。瞬移不进系统事件流：压在落点上的别的应用
+    /// 收不到移动、不出悬停效果，输入监视也不会把它当成用户在动鼠标。
+    fn warp_cursor(&self, point: Point) -> Result<(), SystemError>;
+
     /// 从 `from` 到 `to` 做一次左键拖拽。全部事件先建好再投，投递途中出错也补发抬起。
     ///
     /// 拖拽中监视到用户动了鼠标就中止：先发 Esc、再松开左键，返回 `UserInterrupted`。
@@ -872,7 +911,8 @@ pub trait System: Send + Sync + 'static {
     /// 带 Cmd 的原始点击，不走 AX 定位插入点。
     fn is_chromium(&self, pid: i32) -> bool;
 
-    /// 投一次原始点击（按下、抬起各一个事件，按 `count` 连点），定向给 `click.pid`，光标不动。
+    /// 投一次原始点击（按下、抬起各一个事件，按 `count` 连点），定向给 `click.pid`。这一步不动光标，
+    /// 光标由服务层瞬移（`warp_cursor`）。
     fn post_raw_click(&self, click: RawClick) -> Result<(), SystemError>;
 
     /// 投一次后台滚轮，定向给 `wheel.pid`，光标不动。
@@ -1062,4 +1102,36 @@ pub trait System: Send + Sync + 'static {
     /// 应用的图标，边长 `size` 像素的 PNG 字节（画中画用，`app.icon`）。按包名找，运行中、已安装的都行；
     /// 找不到这个应用回 `AppNotFound`。
     fn app_icon_png(&self, bundle_id: &str, size: u32) -> Result<Vec<u8>, SystemError>;
+}
+
+/// 容器报了「看得见的那部分」时，读状态要遍历哪些子元素（照 Claude）。
+///
+/// 为什么：长列表里滚出可视区的行也在 `AXChildren` 里，每读一个都要跨进程问对方。实机「打开」面板的文件列表
+/// 358 行只有 18 行看得见，完整读一遍 1442 个元素要 13 秒，3 秒时限内走不到列表后面的「取消」；Claude 的电脑操控
+/// 同一个面板只读了看得见的 32 个文件条目，「取消」读得到。滚出去的行模型本来也点不到，要用就先滚动。
+///
+/// - 报了全部行（`AXRows`）与看得见的行（`AXVisibleRows`，表格、大纲）：子元素里的行只留看得见的，列、表头等
+///   不是行的子元素照留，顺序不变；
+/// - 否则报了看得见的子元素（`AXVisibleChildren`，列表、行）：只用它，可以是空的（整列滚出了可视区）；
+/// - 都没报：全部子元素，与原来一样。
+///
+/// 行可能成千上万，用集合判断，不逐个比较。
+pub fn visible_subset<T: Eq + std::hash::Hash>(
+    children: Vec<T>,
+    visible_children: Option<Vec<T>>,
+    rows: Option<Vec<T>>,
+    visible_rows: Option<Vec<T>>,
+) -> Vec<T> {
+    if let (Some(rows), Some(visible_rows)) = (rows, visible_rows) {
+        let rows: std::collections::HashSet<T> = rows.into_iter().collect();
+        let visible: std::collections::HashSet<T> = visible_rows.into_iter().collect();
+        return children
+            .into_iter()
+            .filter(|child| !rows.contains(child) || visible.contains(child))
+            .collect();
+    }
+    if let Some(visible) = visible_children {
+        return visible;
+    }
+    children
 }

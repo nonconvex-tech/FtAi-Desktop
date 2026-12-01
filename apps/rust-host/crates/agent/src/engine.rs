@@ -1330,6 +1330,23 @@ impl Engine {
         })
     }
 
+    /// 按会话事件算这一步将用的模型（`agent/request` 的默认结论，监听者改判的不算），不要求会话在跑。组装提示词时用它：
+    /// 换了模型的第一步，请求头要到组装之后才写，[`Self::current_model`] 那时还是上一次请求的模型。还没有选择时为 None。
+    pub fn upcoming_model(&self, events: &[Event]) -> Option<CurrentModel> {
+        let selection = crate::turn::proposed_selection(events);
+        let provider = selection["provider"].as_str().filter(|s| !s.is_empty())?;
+        let model = selection["model"].as_str().filter(|s| !s.is_empty())?;
+        let images = self
+            .routes
+            .resolve(provider, model)
+            .map(|route| route.model.images);
+        Some(CurrentModel {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+            images,
+        })
+    }
+
     pub fn registry(&self) -> &Arc<ToolRegistry> {
         &self.registry
     }

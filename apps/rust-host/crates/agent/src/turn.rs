@@ -1011,18 +1011,7 @@ impl Engine {
     /// 运行中换了模型从下一步起生效（同 0.12 的 model-selection）。这里不解析路由：监听者可以把没有路由的选择换成有路由的。
     pub(crate) fn request_proposal(&self, session: &LiveSession) -> LlmCallConfig {
         let state = session.state.lock().unwrap();
-        // Orchestrator 模式的执行轮用执行模型，其余用会话自己的选择
-        let selection = crate::orchestrator::executing_model(&state.events)
-            .or_else(|| {
-                state
-                    .events
-                    .iter()
-                    .rev()
-                    .find(|event| event.kind == "model/selection")
-                    .map(|event| event.data.clone())
-            })
-            .or_else(|| crate::subagent::descriptor_route(&state.events))
-            .unwrap_or_default();
+        let selection = proposed_selection(&state.events);
         LlmCallConfig {
             provider: selection["provider"]
                 .as_str()
@@ -2913,6 +2902,21 @@ pub fn update_queue(
         send(engine, &session, message, Target::NextStep)?;
     }
     Ok(Ok(()))
+}
+
+/// 这一步默认用的模型选择（`request_proposal` 与 [`Engine::upcoming_model`] 共用）：Orchestrator 模式的执行轮用执行模型，
+/// 其余用会话最后一次的选择，子 agent 退到它描述里的路由；都没有时是空对象。
+pub(crate) fn proposed_selection(events: &[Event]) -> Value {
+    crate::orchestrator::executing_model(events)
+        .or_else(|| {
+            events
+                .iter()
+                .rev()
+                .find(|event| event.kind == "model/selection")
+                .map(|event| event.data.clone())
+        })
+        .or_else(|| crate::subagent::descriptor_route(events))
+        .unwrap_or_default()
 }
 
 /// 取消会话正在运行的这一轮，队列留着（同 0.12 界面的停止）；没有在运行时什么也不做。

@@ -595,7 +595,8 @@ fn 按键名_space_仍投成_space_键() {
     let report: ActionReport = result_of(&reply);
 
     assert_eq!(report.method, ActionMethod::Keyboard, "{report:?}");
-    assert!(report.confirmed, "{report:?}");
+    // 按键没法核对，一律报未确认。
+    assert!(!report.confirmed, "{report:?}");
     // 先取出来再比：比较值里留着锁的话，断言失败时格式化消息再锁会自锁死锁。
     assert_eq!(
         {

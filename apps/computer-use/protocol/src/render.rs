@@ -6,7 +6,8 @@
 use crate::ErrorCode;
 use crate::MAX_VALUE_CHARS;
 use crate::types::{
-    ActionReport, AppStateResult, Element, PermissionKind, PermissionsRequestResult, Truncation,
+    ActionReport, AppFindResult, AppStateResult, Element, PermissionKind, PermissionsRequestResult,
+    StateChanges, Truncation,
 };
 use std::fmt::Write as _;
 
@@ -19,12 +20,15 @@ const ELLIPSIS: char = '…';
 /// 悬停截图两处的边界闭合之后追加，靠这一份常量对齐。
 pub const SCREEN_RECORDING_HINT: &str = "Ask the user to turn on Screen Recording for FtAi Computer Use in System Settings > Privacy & Security. Until then, work from the element list and do not capture the screen with shell commands.";
 
-/// 按下带了 Cmd 的点击回报末尾的说明。
+/// 按下带了 Cmd 的点击回报末尾的说明（照 Claude 的说法）。
 ///
-/// 旧说法 `pressed with Cmd` 被模型读成 Cmd 键卡住了；这里说清 Cmd 只在这一下按着、没有键一直按着，
-/// 再说为什么打字或删除前要先看选区（Cmd 点击在列表里多选、在编辑器里加光标）。
-const CMD_CLICK_NOTE: &str = "Cmd held during this click only. No key stays held. A Cmd-click can \
-     extend the selection or add a caret, so check the selection and caret before typing or deleting.";
+/// 先说是谁、为什么带了 Command 键（为了在后台送达应用，是这一下按下的属性），再说为什么打字或删除前要先看
+/// 选区（列表里可能切换了这一项、编辑器里可能多了一个光标）。不说「held」「没有键一直按着」：原来的
+/// `Cmd held during this click only. No key stays held.` 仍被 DeepSeek Flash 读成用户的 Cmd 键卡住了；更早的
+/// `pressed with Cmd` 也是这样。
+const CMD_CLICK_NOTE: &str = "To reach the app in the background, the press carried the Command key. \
+     Most targets ignore it, but a list may have toggled this item instead of selecting only it, and \
+     an editor may have added a second caret; check the selection and carets before typing or deleting.";
 
 /// 渲染 `app.state` 的结果。
 ///
@@ -40,6 +44,25 @@ const CMD_CLICK_NOTE: &str = "Cmd held during this click only. No key stays held
 /// 对方应用能控制的内容，不转义就能用换行伪造出新的行，打乱「一个元素一行」。
 /// 元素按层级缩进，缩进两格对应深一层。
 pub fn render_state(state: &AppStateResult, window_minimized: bool) -> String {
+    render_state_scaled(state, window_minimized, None)
+}
+
+/// 同 [`render_state`]，元素的框按截图像素写（照 Claude）。
+///
+/// 倍数（截图像素 / 窗口里的点）先用这次读状态的截图；这次没截图时用 `latest_scale`，即调用方记下的这个窗口
+/// 最近一次截图的倍数；都没有就不写框：没截过图的窗口不能按坐标操作，写点的坐标反而会让模型
+/// 拿两套单位去比。
+pub fn render_state_scaled(
+    state: &AppStateResult,
+    window_minimized: bool,
+    latest_scale: Option<f64>,
+) -> String {
+    let scale = state
+        .screenshot
+        .as_ref()
+        .map(|shot| shot.scale)
+        .or(latest_scale)
+        .filter(|scale| scale.is_finite() && *scale > 0.0);
     let mut out = String::new();
     // 写进 String 不会失败，下面的 `let _ =` 只是吞掉 fmt::Result。
     let _ = writeln!(
@@ -79,10 +102,21 @@ pub fn render_state(state: &AppStateResult, window_minimized: bool) -> String {
         }
     }
 
+    // 等到上限界面还在变。只写事实，不写成指令：这段输出整段在插件给的不可信内容边界里。
+    if let Some(settle) = state.settle
+        && settle.still_changing
+    {
+        let _ = writeln!(
+            out,
+            "The window was still changing after waiting {} ms; it may still be loading.",
+            settle.waited_ms
+        );
+    }
+
     let shown = state.elements.len();
     let _ = writeln!(out, "Elements: showing {shown} of {}", state.total_elements);
     for element in &state.elements {
-        let _ = writeln!(out, "{}", element_line(element));
+        let _ = writeln!(out, "{}", element_line(element, scale));
     }
     // 编号表里没列出来的：只写个数，提示可以用 computer_find 按角色或文字找。
     let hidden = state.total_elements.saturating_sub(shown);
@@ -93,28 +127,38 @@ pub fn render_state(state: &AppStateResult, window_minimized: bool) -> String {
         );
     }
     if let Some(reason) = state.truncated {
-        let reason = match reason {
-            Truncation::NodeLimit => "node limit reached",
-            Truncation::TimeLimit => "time limit reached",
-        };
+        let reason = truncation_reason(reason);
+        // 照 Claude：说清没读到的部分查找也找不到，看得见的用截图坐标。原来只说「还有更多内容」，
+        // 模型在「打开」面板里按名字找不到「取消」就认定它不存在。
         let _ = writeln!(
             out,
-            "Traversal truncated: {reason}; the window has more content."
+            "Traversal truncated: {reason}. Parts of this window are not in this list or in computer_find results; for something you can see in the screenshot but cannot find, use its screenshot coordinates."
+        );
+    }
+    // 可滚动的列表只读了看得见的行：写明还有几行没读、要用先滚动。原来什么都不说，查找没命中时
+    // 模型会当成不存在。
+    if state.hidden_items > 0 {
+        let _ = writeln!(
+            out,
+            "{} items in scrollable lists are scrolled out of view and not listed here or searched by computer_find. Scroll the list to bring them into view, then call computer_get_app_state again.",
+            state.hidden_items
         );
     }
 
+    if let Some(changes) = &state.changes {
+        render_changes(&mut out, changes, scale);
+    }
+
     if let Some(focused) = &state.focused {
-        let _ = writeln!(out, "Focused: {}", element_summary(focused));
+        let _ = writeln!(out, "Focused: {}", element_summary(focused, scale));
     }
     if let Some(selected) = &state.selected_text {
         let _ = writeln!(out, "Selected text: {}", quote(&truncate_value(selected)));
     }
     if let Some(shot) = &state.screenshot {
-        let _ = writeln!(
-            out,
-            "Screenshot: {}x{} px, scale {} px/pt.",
-            shot.width, shot.height, shot.scale
-        );
+        // 只写像素尺寸：坐标就是截图像素，由插件按 `scale` 换成点；
+        // 给模型看 scale 反而可能让它再换算一遍，偏一倍。
+        let _ = writeln!(out, "Screenshot: {}x{} px.", shot.width, shot.height);
         let _ = writeln!(out, "Screenshot file: {}", quote(&shot.path));
     }
     if let Some(error) = &state.screenshot_error {
@@ -226,16 +270,18 @@ pub fn render_action(report: &ActionReport) -> String {
         .focus_stolen
         .as_ref()
         .is_some_and(|stolen| stolen.other_app);
+    // 带 Cmd 的那句提醒只在可能改了选区时附（点中文本类、列表类元素）；小程序说不会改（点画布、
+    // 按钮、空处）时不附，免得模型起疑。旧版小程序不给这一项，照旧附。
+    let cmd_note =
+        report.press_carried_command && report.command_may_change_selection != Some(false);
     if other_app {
         line.push_str(". The previous action may have opened it.");
-        if report.press_carried_command {
-            let _ = write!(line, " {CMD_CLICK_NOTE}");
-        }
-    } else if report.press_carried_command {
-        // 作为最后一个逗号项，它自己的句号就是整行的句号，不再补一个。
-        let _ = write!(line, ", {CMD_CLICK_NOTE}");
     } else {
         line.push('.');
+    }
+    // 那几句单独成句，接在整行的句号后面（原来作为最后一个逗号项）。
+    if cmd_note {
+        let _ = write!(line, " {CMD_CLICK_NOTE}");
     }
     line
 }
@@ -267,17 +313,105 @@ pub fn render_permissions_request(result: &PermissionsRequestResult) -> String {
         .to_string()
 }
 
-/// 一个元素的一行：缩进、`[编号] 角色`、各段文字与状态。
-fn element_line(element: &Element) -> String {
-    let indent = "  ".repeat(element.depth as usize);
-    format!("{indent}{}", element_summary(element))
+/// 相对这个窗口上一次读状态的变化：新增 `+`、消失 `-`、变化 `~` 各一行。消失的元素编号已经
+/// 作废，不写编号；变化的写这次的编号，末尾括号里写变之前的状态（只写变了的几项）。没列完的写还有几条。
+/// 新增、变化的行按这次的位置写框；消失的元素不写，那是上一次读到的位置。
+fn render_changes(out: &mut String, changes: &StateChanges, scale: Option<f64>) {
+    let total = changes.added_count + changes.removed_count + changes.changed_count;
+    if total == 0 {
+        let _ = writeln!(out, "No changes since the last read of this window.");
+        return;
+    }
+    let _ = writeln!(
+        out,
+        "Changes since the last read of this window: {} added, {} removed, {} changed.",
+        changes.added_count, changes.removed_count, changes.changed_count
+    );
+    for element in &changes.added {
+        let _ = writeln!(out, "+ {}", element_summary(element, scale));
+    }
+    for element in &changes.removed {
+        let _ = writeln!(out, "- {}", element_unnumbered(element));
+    }
+    for change in &changes.changed {
+        let _ = writeln!(
+            out,
+            "~ {} (before: {})",
+            element_summary(&change.after, scale),
+            before_note(&change.before, &change.after)
+        );
+    }
+    let listed = changes.added.len() + changes.removed.len() + changes.changed.len();
+    if total > listed {
+        let _ = writeln!(out, "... {} more changes not listed.", total - listed);
+    }
 }
 
-/// 不带缩进的元素描述，焦点元素那一行也用它。
-fn element_summary(element: &Element) -> String {
+/// 不带编号的元素描述：消失的元素用（它的编号属于上一次读状态，已经作废）。
+fn element_unnumbered(element: &Element) -> String {
+    let summary = element_summary(element, None);
+    match summary.split_once("] ") {
+        Some((_, rest)) => rest.to_string(),
+        None => summary,
+    }
+}
+
+/// 变之前的状态，只写和现在不同的几项（值、可用、焦点、选中）。
+fn before_note(before: &Element, after: &Element) -> String {
+    let mut notes = Vec::new();
+    if before.value != after.value {
+        notes.push(match &before.value {
+            Some(value) => format!("value={}", quote(&truncate_value(value))),
+            None => "no value".to_string(),
+        });
+    }
+    if before.enabled != after.enabled {
+        notes.push(
+            if before.enabled {
+                "enabled"
+            } else {
+                "disabled"
+            }
+            .to_string(),
+        );
+    }
+    if before.focused != after.focused {
+        notes.push(
+            if before.focused {
+                "focused"
+            } else {
+                "not focused"
+            }
+            .to_string(),
+        );
+    }
+    if before.selected != after.selected {
+        notes.push(
+            if before.selected {
+                "selected"
+            } else {
+                "not selected"
+            }
+            .to_string(),
+        );
+    }
+    notes.join(", ")
+}
+
+/// 一个元素的一行：缩进、`[编号] 角色`、框、各段文字与状态。
+fn element_line(element: &Element, scale: Option<f64>) -> String {
+    let indent = "  ".repeat(element.depth as usize);
+    format!("{indent}{}", element_summary(element, scale))
+}
+
+/// 不带缩进的元素描述，焦点元素那一行也用它。给了倍数且读得到位置时，角色后面写框。
+fn element_summary(element: &Element, scale: Option<f64>) -> String {
     let mut line = format!("[{}] {}", element.index, quote(&element.role));
     if let Some(subrole) = &element.subrole {
         let _ = write!(line, ":{}", quote(subrole));
+    }
+    if let Some(frame) = frame_label(element, scale) {
+        let _ = write!(line, " {frame}");
     }
     for (label, text) in [
         ("title", &element.title),
@@ -308,8 +442,86 @@ fn element_summary(element: &Element) -> String {
     line
 }
 
+/// 元素在截图里的框，写成 `[x,y 宽×高]`（照 Claude 的写法），单位是截图像素、四舍五入到整数。
+/// 没给倍数或元素读不到位置时为 `None`。
+///
+/// 起因：没名字的按钮在编号表里一行行全都一样，模型对不上截图，只能按顺序猜编号（企业微信按到了「文档」）。
+fn frame_label(element: &Element, scale: Option<f64>) -> Option<String> {
+    let scale = scale?;
+    let frame = element.frame.as_ref()?;
+    let px = |points: f64| (points * scale).round() as i64;
+    Some(format!(
+        "[{},{} {}×{}]",
+        px(frame.x),
+        px(frame.y),
+        px(frame.width),
+        px(frame.height)
+    ))
+}
+
 /// 带引号输出一段文字：用 Rust 字符串字面量的转义规则，换行等控制字符被转义成 `\n`，
 /// 中文、表情等可打印字符原样保留。
 fn quote(text: &str) -> String {
     format!("{text:?}")
+}
+
+/// 渲染 `app.find` 的结果，给模型看（从宿主插件挪过来，好在协议这边测）。
+///
+/// 没找到且编号表没读全时说清楚没读到的部分没搜，看得见的用截图坐标；找到了就不加这句。
+///
+/// 元素的框与编号表同一种写法，倍数由调用方给（这个窗口最近一次截图的），不给就不写。
+pub fn render_find(found: &AppFindResult, scale: Option<f64>) -> String {
+    let scale = scale.filter(|scale| scale.is_finite() && *scale > 0.0);
+    // 滚出可视区的行没读，也就没搜：命中与否都写明，没命中时提示先滚动。
+    let hidden = found.hidden_items;
+    if found.elements.is_empty() {
+        let mut text = match found.truncated {
+            Some(reason) => format!(
+                "No elements matched. The latest computer_get_app_state did not read the whole window ({}), so its unread parts were not searched; for something you can see in the screenshot, use its screenshot coordinates.",
+                truncation_reason(reason)
+            ),
+            None => "No elements matched.".to_string(),
+        };
+        if hidden > 0 {
+            let _ = write!(
+                text,
+                " {hidden} items in scrollable lists are scrolled out of view and were not searched. Scroll the list to bring them into view, call computer_get_app_state, and search again."
+            );
+        }
+        return text;
+    }
+    let mut body = String::new();
+    for element in &found.elements {
+        let _ = write!(body, "[{}] {}", element.index, element.role);
+        if let Some(subrole) = &element.subrole {
+            let _ = write!(body, ":{subrole}");
+        }
+        if let Some(frame) = frame_label(element, scale) {
+            let _ = write!(body, " {frame}");
+        }
+        if let Some(title) = &element.title {
+            let _ = write!(body, " title={title:?}");
+        }
+        if let Some(value) = &element.value {
+            let _ = write!(body, " value={:?}", truncate_value(value));
+        }
+        if !element.enabled {
+            body.push_str(" disabled");
+        }
+        body.push('\n');
+    }
+    if hidden > 0 {
+        let _ = writeln!(
+            body,
+            "{hidden} items in scrollable lists are scrolled out of view and were not searched."
+        );
+    }
+    body.trim_end().to_string()
+}
+
+fn truncation_reason(reason: Truncation) -> &'static str {
+    match reason {
+        Truncation::NodeLimit => "node limit reached",
+        Truncation::TimeLimit => "time limit reached",
+    }
 }

@@ -42,6 +42,8 @@ pub struct FakeNode(Arc<Mutex<NodeData>>);
 struct NodeData {
     info: NodeInfo,
     children: Vec<FakeNode>,
+    /// 看得见的子元素的下标；`None` = 不报这类属性，全部算。
+    visible: Option<Vec<usize>>,
     delay: Duration,
     /// 写进去不生效：回读还是旧值，用来造「动作做了但核对不上」的元素。
     ignore_writes: bool,
@@ -125,6 +127,8 @@ struct NodeData {
     command_click_keeps_caret: bool,
     /// 键盘投进来的字（定向或全局）不落到这个节点上：模拟读得到值、键盘却打不进去的元素。
     ignores_keyboard: bool,
+    /// 按选区编辑文字的文本框：写 AXSelectedText 时替换选区、插入点停在新文字后面。
+    text_model: bool,
 }
 
 /// 假节点换算字符位置的方式。
@@ -334,10 +338,36 @@ impl AxNode for FakeNode {
         Ok(self.0.lock().unwrap().children.clone())
     }
 
+    /// 配了「看得见的子元素」（`NodeBuilder::visible_children`）就只给那几个，模拟实机列表报的
+    /// `AXVisibleChildren`；没配就是全部子元素。
+    fn visible_children(&self) -> Result<Vec<FakeNode>, AxError> {
+        std::thread::sleep(self.delay());
+        let data = self.0.lock().unwrap();
+        Ok(match &data.visible {
+            Some(indices) => indices
+                .iter()
+                .map(|index| data.children[*index].clone())
+                .collect(),
+            None => data.children.clone(),
+        })
+    }
+
+    fn hidden_children(&self) -> usize {
+        let data = self.0.lock().unwrap();
+        data.visible.as_ref().map_or(0, |visible| {
+            data.children.len().saturating_sub(visible.len())
+        })
+    }
+
     fn is_same(&self, other: &FakeNode) -> bool {
         // 同一实例（`Arc` 同一份数据）就是同一个界面元素；编号表里存的是克隆，克隆共享
         // 同一块数据，所以动作时拿到的节点与「现在问到的焦点」能对上。
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// 同一份数据的地址：与 `is_same` 一致。
+    fn identity_hash(&self) -> Option<u64> {
+        Some(Arc::as_ptr(&self.0) as usize as u64)
     }
 
     fn perform_action(&self, action: &str) -> Result<(), AxError> {
@@ -421,6 +451,10 @@ impl AxNode for FakeNode {
         // 不支持这条写路径：先记账再报错，服务层据此退到写 AXValue。
         if let Some(error) = data.selected_text_error.clone() {
             return Err(error);
+        }
+        if !data.ignore_writes && data.text_model {
+            data.replace_selection(text);
+            return Ok(());
         }
         if !data.ignore_writes {
             if data.replaces_selected_text {
@@ -564,6 +598,65 @@ impl AxNode for FakeNode {
     }
 }
 
+impl NodeData {
+    /// 值的 UTF-16 码元（选区、字数都按它算）。
+    fn units(&self) -> Vec<u16> {
+        self.info
+            .value
+            .as_deref()
+            .unwrap_or_default()
+            .encode_utf16()
+            .collect()
+    }
+
+    /// 把选区换成 `text`，插入点停在新文字后面。没有选区时接在最后。
+    fn replace_selection(&mut self, text: &str) {
+        let units = self.units();
+        let range = self.selection.unwrap_or(TextRange {
+            location: units.len(),
+            length: 0,
+        });
+        let start = range.location.min(units.len());
+        let end = (range.location + range.length).min(units.len());
+        let inserted: Vec<u16> = text.encode_utf16().collect();
+        let mut next = units[..start].to_vec();
+        next.extend_from_slice(&inserted);
+        next.extend_from_slice(&units[end..]);
+        self.info.value = Some(String::from_utf16_lossy(&next));
+        self.selection = Some(TextRange {
+            location: start + inserted.len(),
+            length: 0,
+        });
+    }
+
+    /// 键盘上的回车、Tab、空格、退格在这个文本框里生效（投进来的命名键落地了）。
+    fn take_named_key(&mut self, key: KeyName) {
+        match key {
+            KeyName::Return => self.replace_selection("\n"),
+            KeyName::Tab => self.replace_selection("\t"),
+            KeyName::Space => self.replace_selection(" "),
+            KeyName::Delete => {
+                let range = self.selection.unwrap_or(TextRange {
+                    location: self.units().len(),
+                    length: 0,
+                });
+                if range.length == 0 && range.location == 0 {
+                    return;
+                }
+                if range.length == 0 {
+                    // 只删一个码元：够测「投进来的退格生效了」。
+                    self.selection = Some(TextRange {
+                        location: range.location - 1,
+                        length: 1,
+                    });
+                }
+                self.replace_selection("");
+            }
+            _ => {}
+        }
+    }
+}
+
 impl FakeNode {
     /// 改元素位置（屏幕坐标），模拟界面重排后同一个编号指向的元素挪了地方。
     pub fn set_frame(&self, x: f64, y: f64, width: f64, height: f64) {
@@ -573,6 +666,11 @@ impl FakeNode {
     /// 改角色，模拟同一个位置的元素换了种类。
     pub fn set_role(&self, role: &str) {
         self.0.lock().unwrap().info.role = role.to_string();
+    }
+
+    /// 整组换掉子节点（读状态之间界面增删元素）。
+    pub fn set_children(&self, children: Vec<FakeNode>) {
+        self.0.lock().unwrap().children = children;
     }
 
     /// 改标题。角色与位置没变时不算失效，用来核对「核对时不看标题」。
@@ -752,6 +850,7 @@ impl FakeNode {
 pub struct NodeBuilder {
     info: NodeInfo,
     children: Vec<FakeNode>,
+    visible: Option<Vec<usize>>,
     delay: Duration,
     ignore_writes: bool,
     invalidates_on_action: bool,
@@ -770,6 +869,7 @@ pub struct NodeBuilder {
     caret_on_click: Option<usize>,
     command_click_keeps_caret: bool,
     ignores_keyboard: bool,
+    text_model: bool,
     late_selected_text: Option<Duration>,
     enabled_only_in_front: Option<(Arc<Mutex<Option<String>>>, String)>,
     text_extent: Option<Rect>,
@@ -795,6 +895,7 @@ pub fn n(role: &str) -> NodeBuilder {
             ..NodeInfo::default()
         },
         children: Vec::new(),
+        visible: None,
         delay: Duration::ZERO,
         ignore_writes: false,
         invalidates_on_action: false,
@@ -813,6 +914,7 @@ pub fn n(role: &str) -> NodeBuilder {
         caret_on_click: None,
         command_click_keeps_caret: false,
         ignores_keyboard: false,
+        text_model: false,
         late_selected_text: None,
         enabled_only_in_front: None,
         text_extent: None,
@@ -827,6 +929,12 @@ pub fn n(role: &str) -> NodeBuilder {
 }
 
 impl NodeBuilder {
+    /// 这个容器只报这几个子元素看得见（按下标），见 `FakeNode::visible_children`。
+    pub fn visible_children(mut self, indices: &[usize]) -> Self {
+        self.visible = Some(indices.to_vec());
+        self
+    }
+
     pub fn title(mut self, title: &str) -> Self {
         self.info.title = Some(title.to_string());
         self
@@ -1093,6 +1201,13 @@ impl NodeBuilder {
         self
     }
 
+    /// 按选区编辑文字：写 AXSelectedText 替换选区。
+    /// 选区要另用 `caret` / `selection_range` 给。
+    pub fn edits_at_caret(mut self) -> Self {
+        self.text_model = true;
+        self
+    }
+
     /// 挂一个已经建好的节点（测试要留着它的句柄在事后改它、看它的记录）。
     pub fn node(mut self, node: FakeNode) -> Self {
         self.children.push(node);
@@ -1127,6 +1242,7 @@ impl NodeBuilder {
         FakeNode(Arc::new(Mutex::new(NodeData {
             info: self.info,
             children: self.children,
+            visible: self.visible,
             delay: self.delay,
             ignore_writes: self.ignore_writes,
             invalid: false,
@@ -1156,6 +1272,7 @@ impl NodeBuilder {
             caret_on_click: self.caret_on_click,
             command_click_keeps_caret: self.command_click_keeps_caret,
             ignores_keyboard: self.ignores_keyboard,
+            text_model: self.text_model,
             late_selected_text: self.late_selected_text,
             enabled_only_in_front: self.enabled_only_in_front,
             fronts_at_action: Vec::new(),
@@ -1235,6 +1352,9 @@ pub struct FakeWindow {
     /// 窗口层（`CGWindowLayer`）：0 是普通窗口，20 是程序坞铺满屏幕的那一层。
     /// `window()` 建出来是 0，用 `at_layer` 改。
     pub layer: i64,
+    /// 面板窗口（提醒框、独立的打开/存储面板）：raise 之后能成为应用的焦点窗口，但成不了主窗口。
+    /// `window()` 建出来不是，用 `into_panel` 改。
+    pub panel: bool,
 }
 
 pub struct FakeApp {
@@ -1349,6 +1469,7 @@ pub fn window(window_id: u32, main: bool, root: FakeNode) -> FakeWindow {
         root,
         root_delay: Duration::ZERO,
         layer: 0,
+        panel: false,
     }
 }
 
@@ -1356,6 +1477,12 @@ impl FakeWindow {
     /// 这个窗口在第 `layer` 层。
     pub fn at_layer(mut self, layer: i64) -> Self {
         self.layer = layer;
+        self
+    }
+
+    /// 这是个面板窗口：raise 之后成为焦点窗口，主窗口不变。
+    pub fn into_panel(mut self) -> Self {
+        self.panel = true;
         self
     }
 }
@@ -1450,8 +1577,11 @@ pub fn plant_screenshot(dir: &Path) -> PathBuf {
 }
 
 /// 命中测试时系统回什么：不配就照旧在窗口树里找（见 `FakeSystem::hit_override`）。
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Clone)]
 pub enum FakeHit {
+    /// 系统命中检测返回这个节点：它不在窗口树里（如「打开」面板底部一个隐藏的附属窗口里的弹出按钮，
+    /// 压在「取消」上，实机的命中检测返回它）。
+    Node(FakeNode),
     /// 系统层已经归类成「这一点没有可用元素」：`element_at_position` 直接回 `Ok(None)`。
     /// 企业微信会议卡片上的按钮不在 AX 树上，就是这个样子（接口约定见 `System::element_at_position`）。
     Nothing,
@@ -1558,6 +1688,12 @@ pub struct FakeSystem {
     /// 用户最近一次**外部**键鼠输入过了多少秒（`user_input_recent` 的判据来源）。
     /// 默认 `f64::INFINITY`：用户一直没碰过键盘鼠标。
     pub idle: Arc<Mutex<f64>>,
+    /// 用户最近一次**外部鼠标**输入（移动、拖动、按下抬起、滚轮）过了多少秒（`user_mouse_recent` 的判据来源）。
+    /// 默认 `f64::INFINITY`。鼠标输入也是键鼠输入：`with_mouse_idle` 与 `UserHands` 的鼠标输入会连带刷新 `idle`，
+    /// 反过来只动 `idle`（`with_idle`，用户在敲键盘）不碰它。
+    pub mouse_idle: Arc<Mutex<f64>>,
+    /// 鼠标键此刻是不是按着（`mouse_button_down` 的判据来源）。默认没按着。
+    pub mouse_button_down: Arc<Mutex<bool>>,
     /// 每个进程最后一次被用户操作的时刻（`last_app_interaction` 的判据来源）。
     /// 测试直接喂时刻（`with_app_interaction`），或经 `user_input` 按真实规则（`input_target`）记下。
     pub app_interactions: Arc<Mutex<HashMap<i32, Instant>>>,
@@ -1569,11 +1705,20 @@ pub struct FakeSystem {
     pub posted_texts: Arc<Mutex<Vec<(i32, String)>>>,
     /// `post_key` 真的投出去的流水。
     pub posted_keys: Arc<Mutex<Vec<(i32, KeyName, Vec<KeyModifier>)>>>,
+    /// 定向投的回车、Tab、空格、退格（不带修饰键）落进焦点元素。默认不落：
+    /// 实机上新建的文档窗口就是这样，键投进进程却被丢掉。
+    named_keys_land: bool,
     /// `post_key_global` 真的投出去的流水。与 `posted_keys` 分开记：这是两条不同性质的
     /// 通道，混在一起就验不出「组合键到底走了哪条」。
     pub posted_global_keys: Arc<Mutex<Vec<(KeyName, Vec<KeyModifier>)>>>,
     /// `move_mouse` **尝试过**的流水（含失败）：合成光标移动的落点，屏幕坐标。
     pub moved_mouse: Arc<Mutex<Vec<Point>>>,
+    /// `warp_cursor` **尝试过**的流水（含失败）：光标瞬移的落点，屏幕坐标。瞬移不发事件，与 `moved_mouse` 分开记。
+    pub warped_cursor: Arc<Mutex<Vec<Point>>>,
+    /// `warp_cursor` 一律失败。
+    pub warp_cursor_fails: bool,
+    /// `cursor_position` 读不到（`None`）。
+    pub cursor_unreadable: bool,
     /// `drag_mouse` **尝试过**的流水（含失败），只记起止。步数与间隔在平台层，假系统看不到。
     pub dragged_mouse: Arc<Mutex<Vec<(Point, Point)>>>,
     /// `scroll_wheel` **尝试过**的流水（含失败）：（落点、dx、dy）。
@@ -2028,12 +2173,18 @@ impl FakeSystem {
             nameless_front: Arc::new(Mutex::new(None)),
             events: Arc::new(Mutex::new(Vec::new())),
             idle: Arc::new(Mutex::new(f64::INFINITY)),
+            mouse_idle: Arc::new(Mutex::new(f64::INFINITY)),
+            mouse_button_down: Arc::new(Mutex::new(false)),
             app_interactions: Arc::new(Mutex::new(HashMap::new())),
             text_attempts: Arc::new(Mutex::new(Vec::new())),
             posted_texts: Arc::new(Mutex::new(Vec::new())),
             posted_keys: Arc::new(Mutex::new(Vec::new())),
+            named_keys_land: false,
             posted_global_keys: Arc::new(Mutex::new(Vec::new())),
             moved_mouse: Arc::new(Mutex::new(Vec::new())),
+            warped_cursor: Arc::new(Mutex::new(Vec::new())),
+            warp_cursor_fails: false,
+            cursor_unreadable: false,
             dragged_mouse: Arc::new(Mutex::new(Vec::new())),
             wheeled: Arc::new(Mutex::new(Vec::new())),
             move_mouse_fails: false,
@@ -2132,6 +2283,12 @@ impl FakeSystem {
         self
     }
 
+    /// 命中测试时系统返回 `node`（它不在窗口树里，见 `FakeHit::Node`）。
+    pub fn with_hit_node(self, node: FakeNode) -> Self {
+        *self.hit_override.lock().unwrap() = Some(FakeHit::Node(node));
+        self
+    }
+
     /// 任何一点上含住它的窗口都是 `windows`（从前往后），见 `windows_at_point_override`。
     pub fn with_windows_at_point(self, windows: Vec<WindowAtPoint>) -> Self {
         *self.windows_at_point_override.lock().unwrap() = Some(windows);
@@ -2218,7 +2375,13 @@ impl FakeSystem {
     /// 应用此刻的主窗口：配了 `raise_makes_main` 时是最近被 raise 的那个，否则是构造时标的那个。
     fn main_window_of(&self, app: &FakeApp) -> Option<u32> {
         if self.raise_makes_main {
-            let ids: Vec<u32> = app.windows.iter().map(|w| w.info.window_id).collect();
+            // 面板 raise 之后只拿焦点，成不了主窗口：不算进来
+            let ids: Vec<u32> = app
+                .windows
+                .iter()
+                .filter(|w| !w.panel)
+                .map(|w| w.info.window_id)
+                .collect();
             let raised = self.events.lock().unwrap().iter().rev().find_map(|event| {
                 let id: u32 = event.strip_prefix("raise:")?.parse().ok()?;
                 ids.contains(&id).then_some(id)
@@ -2311,6 +2474,34 @@ impl FakeSystem {
         self
     }
 
+    /// 用户最近一次鼠标输入是 `seconds` 秒以前（连带刷新键鼠的 `idle`）。`0.2` 表示用户刚动过鼠标。
+    pub fn with_mouse_idle(self, seconds: f64) -> Self {
+        *self.mouse_idle.lock().unwrap() = seconds;
+        {
+            let mut idle = self.idle.lock().unwrap();
+            *idle = idle.min(seconds);
+        }
+        self
+    }
+
+    /// 用户正按着鼠标键（例如拖动到一半）。
+    pub fn with_mouse_button_down(self) -> Self {
+        *self.mouse_button_down.lock().unwrap() = true;
+        self
+    }
+
+    /// 光标瞬移一律失败。
+    pub fn with_warp_cursor_failure(mut self) -> Self {
+        self.warp_cursor_fails = true;
+        self
+    }
+
+    /// 读不到光标位置。
+    pub fn with_cursor_unreadable(mut self) -> Self {
+        self.cursor_unreadable = true;
+        self
+    }
+
     /// 进程 `pid` 在 `ago` 以前被用户操作过（直接喂时刻，不经 `input_target`）。
     pub fn with_app_interaction(self, pid: i32, ago: Duration) -> Self {
         touch_app(&self.app_interactions, pid, ago);
@@ -2345,6 +2536,7 @@ impl FakeSystem {
             dock_icons: self.dock_icons.clone(),
             interactions: self.app_interactions.clone(),
             idle: self.idle.clone(),
+            mouse_idle: self.mouse_idle.clone(),
             overlay: self.view.overlay.clone(),
         }
     }
@@ -2376,6 +2568,12 @@ impl FakeSystem {
     /// 合成滚轮一律失败。
     pub fn with_scroll_wheel_failure(mut self) -> Self {
         self.scroll_wheel_fails = true;
+        self
+    }
+
+    /// 定向投的回车、Tab、空格、退格落进焦点元素：模拟窗口收得下命名键。
+    pub fn named_keys_land(mut self) -> Self {
+        self.named_keys_land = true;
         self
     }
 
@@ -2672,9 +2870,18 @@ impl System for FakeSystem {
             .iter()
             .map(|window| {
                 let mut info = window.info.clone();
-                if let Some(main) = raised_main {
-                    info.main = info.window_id == main;
-                    info.focused = info.main;
+                if let Some(raised) = raised_main {
+                    // 面板 raise 之后成为焦点窗口，主窗口不变；普通窗口两者都变成它
+                    let raised_panel = app
+                        .windows
+                        .iter()
+                        .any(|w| w.info.window_id == raised && w.panel);
+                    if raised_panel {
+                        info.focused = info.window_id == raised;
+                    } else {
+                        info.main = info.window_id == raised;
+                        info.focused = info.main;
+                    }
                 }
                 if let Some(title) = titles.get(&info.window_id) {
                     info.title = Some(title.clone());
@@ -2907,8 +3114,10 @@ impl System for FakeSystem {
         self.require(PermissionKind::Accessibility)?;
         let app = self.app_by_pid(pid).ok_or(SystemError::WindowUnavailable)?;
         // 配了命中结果就先按它：实机的返回码与假系统走同一条归类规则（`classify_hit`）。
-        match *self.hit_override.lock().unwrap() {
+        let hit_override = self.hit_override.lock().unwrap().clone();
+        match hit_override {
             None => {}
+            Some(FakeHit::Node(node)) => return Ok(Some(node)),
             Some(FakeHit::Nothing) => return Ok(None),
             Some(FakeHit::Code { code, hit_pid }) => match classify_hit(code, hit_pid, pid) {
                 Ok(true) => {}
@@ -2997,6 +3206,15 @@ impl System for FakeSystem {
             .lock()
             .unwrap()
             .push((pid, key, modifiers.to_vec()));
+        // 配了落地时，命名键在焦点元素里生效（只认按选区编辑文字的假节点）。
+        if self.named_keys_land && modifiers.is_empty() {
+            if let Some(node) = self.focus.lock().unwrap().clone() {
+                let mut data = node.0.lock().unwrap();
+                if data.text_model {
+                    data.take_named_key(key);
+                }
+            }
+        }
         // 定向发 Esc 关掉这个进程弹出的菜单（配了关不掉就留着）。
         if key == KeyName::Escape && modifiers.is_empty() && self.escape_closes_menu {
             self.menus_open.lock().unwrap().remove(&pid);
@@ -3050,6 +3268,22 @@ impl System for FakeSystem {
         Ok(())
     }
 
+    /// 光标瞬移。**尝试**记进 `warped_cursor`，成功才挪光标、进 `events` 时间线。
+    fn warp_cursor(&self, point: Point) -> Result<(), SystemError> {
+        self.warped_cursor.lock().unwrap().push(point);
+        if self.warp_cursor_fails {
+            return Err(SystemError::Other(
+                "the cursor could not be warped".to_string(),
+            ));
+        }
+        *self.cursor.lock().unwrap() = point;
+        self.events
+            .lock()
+            .unwrap()
+            .push(format!("warp_cursor:{}", point_label(point)));
+        Ok(())
+    }
+
     /// 左键拖拽。步数与间隔在平台层（假系统看不到），这里只记起止。
     fn drag_mouse(&self, from: Point, to: Point) -> Result<(), SystemError> {
         self.dragged_mouse.lock().unwrap().push((from, to));
@@ -3092,6 +3326,14 @@ impl System for FakeSystem {
     /// 小于窗口就表示用户刚动过，`f64::INFINITY` 表示一直没动。
     fn user_input_recent(&self) -> bool {
         *self.idle.lock().unwrap() < cu_helper::system::USER_ACTIVE_SECONDS
+    }
+
+    fn user_mouse_recent(&self) -> bool {
+        *self.mouse_idle.lock().unwrap() < cu_helper::system::USER_ACTIVE_SECONDS
+    }
+
+    fn mouse_button_down(&self) -> bool {
+        *self.mouse_button_down.lock().unwrap()
     }
 
     fn last_app_interaction(&self, pid: i32) -> Option<Instant> {
@@ -3247,6 +3489,9 @@ impl System for FakeSystem {
     }
 
     fn cursor_position(&self) -> Option<Point> {
+        if self.cursor_unreadable {
+            return None;
+        }
         Some(*self.cursor.lock().unwrap())
     }
 
@@ -3701,6 +3946,12 @@ pub fn test_limits() -> Limits {
         cursor_follow_poll: Duration::from_millis(10),
         // 光标藏着时同样缩短：等「窗口回来后光标再出现」不用等满实机的半秒。
         cursor_hidden_poll: Duration::from_millis(20),
+        // 等界面稳定的间隔缩到 10 毫秒、上限缩短，免得做过动作之后的每次读状态都多等；
+        // 要看等待本身的用例自己给（见 `state_changes.rs`）。
+        settle_poll: Duration::from_millis(10),
+        settle_wait: Duration::from_millis(300),
+        settle_loading_wait: Duration::from_millis(600),
+        settle_capture_reserve: Duration::from_millis(200),
         // 等第一帧的时限与默认一致（5 秒）；要等它到点的用例自己缩短（见 `view_stream.rs`）。
         view_first_frame: Duration::from_secs(5),
     }
@@ -3807,6 +4058,7 @@ pub struct UserHands {
     dock_icons: Vec<Rect>,
     interactions: Arc<Mutex<HashMap<i32, Instant>>>,
     idle: Arc<Mutex<f64>>,
+    mouse_idle: Arc<Mutex<f64>>,
     /// 真实屏幕上的光标：显示着、并且盖住输入位置时，它紧贴在目标窗口前面。
     overlay: Arc<Mutex<Option<CursorOverlay>>>,
 }
@@ -3815,6 +4067,12 @@ impl UserHands {
     /// 用户此刻的一次输入：`kind` 是哪类输入，`at` 是光标位置（屏幕坐标），`on_menu_bar` 是光标在不在菜单栏上。
     pub fn input(&self, kind: InputKind, at: Point, on_menu_bar: bool) {
         self.input_ago(kind, at, on_menu_bar, Duration::ZERO);
+    }
+
+    /// 用户停手：键鼠与鼠标的「最近一次外部输入」都挪回很久以前（实机上两样一起变老）。
+    pub fn stop(&self) {
+        *self.idle.lock().unwrap() = f64::INFINITY;
+        *self.mouse_idle.lock().unwrap() = f64::INFINITY;
     }
 
     /// 用户在 `ago` 以前的一次输入。
@@ -3869,6 +4127,10 @@ impl UserHands {
         }
         let mut idle = self.idle.lock().unwrap();
         *idle = idle.min(ago.as_secs_f64());
+        if kind != InputKind::Key {
+            let mut mouse_idle = self.mouse_idle.lock().unwrap();
+            *mouse_idle = mouse_idle.min(ago.as_secs_f64());
+        }
     }
 }
 
@@ -3933,6 +4195,7 @@ pub fn dock() -> FakeApp {
             root: n("AXWindow").frame(0.0, 0.0, 1920.0, 1080.0).build(),
             root_delay: Duration::ZERO,
             layer: DOCK_LAYER,
+            panel: false,
         }],
     )
 }

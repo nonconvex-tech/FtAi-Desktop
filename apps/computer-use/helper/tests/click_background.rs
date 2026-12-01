@@ -97,6 +97,7 @@ fn 点没有_ax_动作的位置_走后台带_cmd_的原始点击_前台不动() 
     let activated = system.activated_pids.clone();
     let holds = system.hold_log.clone();
     let moved = system.moved_mouse.clone();
+    let warped = system.warped_cursor.clone();
     let service = common::service(system);
 
     let _ = read_state(&service);
@@ -123,7 +124,12 @@ fn 点没有_ax_动作的位置_走后台带_cmd_的原始点击_前台不动() 
     );
     assert!(activated.lock().unwrap().is_empty(), "前台不动");
     assert!(holds.lock().unwrap().is_empty(), "后台点击不暂扣");
-    assert!(moved.lock().unwrap().is_empty(), "光标不动");
+    assert!(moved.lock().unwrap().is_empty(), "不发全局的光标移动");
+    assert_eq!(
+        *warped.lock().unwrap(),
+        vec![cu_protocol::Point { x: 200.0, y: 300.0 }, CURSOR_HOME],
+        "光标瞬移到落点，点完放回原位"
+    );
 }
 
 #[test]
@@ -1019,4 +1025,85 @@ fn 目标在后台时用户在操作_后台点击不等() {
         "后台点击不等用户：{reply}"
     );
     assert_eq!(clicks.lock().unwrap().len(), 1);
+}
+
+// ── 带 Cmd 的那句提醒只在点中文本类或列表类元素时附 ──────────
+// 小程序按点中元素自己的角色判断（取不到上级）：文本框、文本区、组合框、文字，以及列表、表格、大纲、行、
+// 单元格、分栏浏览器算「可能改了选区」；画布、按钮、空处不算。
+
+#[test]
+fn 后台带_cmd_点画布_带了_cmd_但标明不会改选区() {
+    let service = common::service(textedit_behind_notes(window_node().child(canvas()).build()));
+    let _ = read_state(&service);
+    let reply = click_canvas(&service, json!({}));
+    let result = wire(&reply);
+    assert_eq!(result["press_carried_command"], true, "{reply}");
+    assert_eq!(
+        result["command_may_change_selection"], false,
+        "点画布不会改选区：{reply}"
+    );
+}
+
+#[test]
+fn 后台带_cmd_点文本框_标明可能改了选区() {
+    let field = text_area("hello world")
+        .char_index(6)
+        .caret(0)
+        .selection_writes_ignored()
+        .caret_on_click(6)
+        .build();
+    let service = common::service(textedit_behind_notes(window_node().node(field).build()));
+    let _ = read_state(&service);
+    let reply = click(
+        &service,
+        json!({ "point": text_point(), "foreground": "auto" }),
+    );
+    let result = wire(&reply);
+    assert_eq!(result["press_carried_command"], true, "{reply}");
+    assert_eq!(
+        result["command_may_change_selection"], true,
+        "点文本框可能多一个插入点：{reply}"
+    );
+}
+
+#[test]
+fn 后台带_cmd_点列表行里的文字_标明可能改了选区() {
+    // 列表行里点到的是一段文字（没有 AX 动作，走后台带 Cmd 的原始点击）：Cmd 点击会多选。
+    let row = n("AXRow")
+        .frame(150.0, 260.0, 400.0, 24.0)
+        .node(
+            n("AXStaticText")
+                .value("报告.txt")
+                .frame(150.0, 260.0, 200.0, 24.0)
+                .build(),
+        )
+        .build();
+    let list = n("AXList")
+        .frame(150.0, 260.0, 400.0, 300.0)
+        .node(row)
+        .build();
+    let service = common::service(textedit_behind_notes(window_node().node(list).build()));
+    let _ = read_state(&service);
+    // 窗口内 (60, 70) → 屏幕 (160, 270)，落在那段文字上
+    let reply = click(&service, json!({ "point": { "x": 60.0, "y": 70.0 } }));
+    let result = wire(&reply);
+    assert_eq!(result["press_carried_command"], true, "{reply}");
+    assert_eq!(
+        result["command_may_change_selection"], true,
+        "列表里 Cmd 点击会多选：{reply}"
+    );
+}
+
+#[test]
+fn 后台带_cmd_点在空处_标明不会改选区() {
+    let service = common::service(textedit_behind_notes(window_node().child(canvas()).build()));
+    let _ = read_state(&service);
+    // 窗口内 (600, 500) 在画布之外，没点中任何元素
+    let reply = click(&service, json!({ "point": { "x": 600.0, "y": 500.0 } }));
+    let result = wire(&reply);
+    assert_eq!(result["press_carried_command"], true, "{reply}");
+    assert_eq!(
+        result["command_may_change_selection"], false,
+        "点在空处不会改选区：{reply}"
+    );
 }

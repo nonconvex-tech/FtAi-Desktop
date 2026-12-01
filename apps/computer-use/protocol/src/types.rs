@@ -209,12 +209,60 @@ pub struct AppStateResult {
     /// 遍历被截断的原因；没截断为 `None`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub truncated: Option<Truncation>,
+    /// 可滚动的列表、表格只读了看得见的那部分时，滚出可视区、没读也没编号的子元素个数（行）。
+    /// 模型要用它们得先滚动；为 0 时不写。旧版小程序不给这一项。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hidden_items: usize,
     /// 要了截图且截成功时有。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screenshot: Option<Screenshot>,
     /// 要了截图但没截成时有（如缺屏幕录制）；元素照常返回。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screenshot_error: Option<ErrorData>,
+    /// 相对这个窗口上一次读状态的变化；这个窗口之前没读过时为 `None`。
+    /// 旧版小程序不给，按没有处理。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<StateChanges>,
+    /// 这次读状态前等界面稳定的情况：只在上次读之后对这个应用做过动作时等，没等为 `None`。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settle: Option<Settle>,
+}
+
+/// 「变化」最多列出多少条（新增、消失、变化合计），超出的只给个数（30，无依据）。
+pub const MAX_LISTED_CHANGES: usize = 30;
+
+/// 相对上一次读状态的变化。元素按角色、子角色、标题、说明对上（重复的按出现顺序），值、可用、选中、焦点
+/// 变了算变化；只挪了位置不算。三个列表合计最多 [`MAX_LISTED_CHANGES`] 条，个数字段是全部的数目。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct StateChanges {
+    pub added_count: usize,
+    pub removed_count: usize,
+    pub changed_count: usize,
+    /// 新出现的元素，编号是这次的。
+    #[serde(default)]
+    pub added: Vec<Element>,
+    /// 不见了的元素，取自上一次读状态，编号已经作废。
+    #[serde(default)]
+    pub removed: Vec<Element>,
+    /// 还在但状态变了的元素。
+    #[serde(default)]
+    pub changed: Vec<ElementChange>,
+}
+
+/// 一个元素变化前后的样子：`before` 来自上一次读状态，`after` 是这次的（编号是这次的）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ElementChange {
+    pub before: Element,
+    pub after: Element,
+}
+
+/// 读状态前等界面稳定的结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settle {
+    /// 从第一次遍历到返回等了多久（毫秒）。
+    pub waited_ms: u64,
+    /// 等到上限界面仍在变：返回的是最后一次读到的样子，可能还在加载。
+    pub still_changing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -238,6 +286,10 @@ pub struct FocusStolen {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
 }
 
 /// 遍历被截断的原因。
@@ -357,6 +409,13 @@ pub struct AppFindParams {
 pub struct AppFindResult {
     /// 编号来自最近一次 `app.state` 的编号表，不另编新号；搜不到为空列表。
     pub elements: Vec<Element>,
+    /// 最近一次 `app.state` 的编号表没读全：没读到的部分不在搜索范围里。
+    /// 旧版小程序不给这一项。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub truncated: Option<Truncation>,
+    /// 最近一次 `app.state` 里滚出可视区、没读到的子元素个数：它们不在搜索范围里。为 0 时不写。
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub hidden_items: usize,
 }
 
 // ---------- 写入动作 ----------
@@ -459,9 +518,10 @@ pub struct ActionReport {
     /// - 打字（`AXSelectedText` / `AXValue`）：回读到的内容就是写入的内容（应用规范化过的
     ///   大小写、引号也算）；
     /// - 打字退到键盘投递（`method: keyboard`）：**同样要回读核对**，`confirmed` 就是回读
-    ///   结果，不是「事件已投出」——不能顺着下面按键那条把它也理解成投递成功即为 `true`；
-    /// - 按键（`app.pressKey`）、菜单（`app.menu`）：没有可回读的东西，投递/按下成功即为 `true`
-    ///   ——它说的是「事件已经交给系统/动作已经发出」，不是「回读核对过」；
+    ///   结果，不是「事件已投出」；
+    /// - 按键（`app.pressKey`）：没有可回读的东西，投出去生没生效没法核对，固定为 `false`
+    ///   （照 Claude，原来投递成功即为 `true`，「打开」面板上 Esc 根本没送到也报了已确认）；
+    /// - 菜单（`app.menu`）：按下成功即为 `true`——它说的是「动作已经发出」，不是「回读核对过」；
     /// - 用 AX 放插入点或选区（`method: ax_caret`）：回读到的选区就是写进去的；
     /// - 原始事件（`method: raw_event`，后台原始点击、后台滚轮、短抢前台时的定向点击）：
     ///   没法核对，固定为 `false`。
@@ -484,6 +544,10 @@ pub struct ActionReport {
     /// 先看选区和光标。原始点击的 `confirmed` 固定为 `false`。
     #[serde(default)]
     pub press_carried_command: bool,
+    /// 带 Cmd 的这一下可能改了选区：点中的是文本类或列表类元素（含文字）时为真，
+    /// 点画布、按钮、空处时为假，回报给模型的文字只在为真时附那句提醒。旧版小程序不给（`None`），照旧附。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command_may_change_selection: Option<bool>,
     /// 自动短抢前台时目标占着前台的时长（毫秒）。没抢过前台就没有这个字段。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground_held_ms: Option<u64>,

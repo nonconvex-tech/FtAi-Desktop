@@ -142,6 +142,7 @@ fn notes_with_window() -> FakeApp {
             root: n("AXWindow").frame(1000.0, 100.0, 600.0, 500.0).build(),
             root_delay: Duration::ZERO,
             layer: 0,
+            panel: false,
         }],
     )
 }
@@ -1573,7 +1574,7 @@ impl Desk {
         user_during_wait_on(
             &self.hands,
             &self.menus_open,
-            &self.idle,
+            InputKind::Other,
             meanwhile,
             MEANWHILE_AFTER,
             then_stop_after,
@@ -1583,18 +1584,21 @@ impl Desk {
 
 /// `Desk::user_during_wait` 的本体，给不用 `Desk` 的桌面用：`meanwhile_after` 是起线程之后多久做
 /// `meanwhile`（动作在等全局安静之前还要先做一段事时，要把它挪到等待开始之后）。
+///
+/// `opening` 是用户一上来在备忘录上做的那种输入：`Other` 是晃鼠标，`Key` 是打字（备忘录是前台时算在它头上）。
+/// 原始点击瞬移光标前要等鼠标停手，「先带 Cmd 投过一下、短抢时才等」的用例要用 `Key`：
+/// 一上来就晃鼠标的话，带 Cmd 那一下之前就会先等，投过一下的局面出不来。
 fn user_during_wait_on(
     hands: &UserHands,
     menus_open: &Arc<Mutex<HashSet<i32>>>,
-    idle: &Arc<Mutex<f64>>,
+    opening: InputKind,
     meanwhile: Meanwhile,
     meanwhile_after: Duration,
     then_stop_after: Duration,
 ) -> std::thread::JoinHandle<Instant> {
-    hands.input(InputKind::Other, ON_NOTES, false);
+    hands.input(opening, ON_NOTES, false);
     let hands = hands.clone();
     let menus = menus_open.clone();
-    let idle = idle.clone();
     std::thread::spawn(move || {
         std::thread::sleep(meanwhile_after);
         match meanwhile {
@@ -1610,7 +1614,7 @@ fn user_during_wait_on(
         }
         let happened = Instant::now();
         std::thread::sleep(then_stop_after);
-        *idle.lock().unwrap() = f64::INFINITY;
+        hands.stop();
         happened
     })
 }
@@ -2037,7 +2041,6 @@ fn 已投递_后台带_cmd_点过再短抢_等待中用户点了目标_等完回
     let system = editor_behind_notes(field.clone());
     let hands = system.hands();
     let menus = system.menus_open.clone();
-    let idle = system.idle.clone();
     let clicks = system.raw_clicks.clone();
     let activated = system.activated_pids.clone();
     let events = system.events.clone();
@@ -2048,7 +2051,8 @@ fn 已投递_后台带_cmd_点过再短抢_等待中用户点了目标_等完回
     let user = user_during_wait_on(
         &hands,
         &menus,
-        &idle,
+        // 用户先在备忘录里打字：不挡原始点击（只等鼠标），带 Cmd 那一下照常先投出去。
+        InputKind::Key,
         Meanwhile::ClickTarget,
         Duration::from_millis(300),
         STOP_SOON,
@@ -2105,7 +2109,6 @@ fn 已投递_打字前两条路试过再短抢_等待中用户点了目标_等�
     let system = editor_behind_notes(field.clone());
     let hands = system.hands();
     let menus = system.menus_open.clone();
-    let idle = system.idle.clone();
     let posted = system.posted_texts.clone();
     let globals = system.global_texts.clone();
     let activated = system.activated_pids.clone();
@@ -2116,7 +2119,7 @@ fn 已投递_打字前两条路试过再短抢_等待中用户点了目标_等�
     let user = user_during_wait_on(
         &hands,
         &menus,
-        &idle,
+        InputKind::Other,
         Meanwhile::ClickTarget,
         Duration::from_millis(1500),
         Duration::from_millis(300),
@@ -2241,7 +2244,6 @@ fn click_then_blocked_by_menu(
     let system = editor_behind_notes(field);
     let hands = system.hands();
     let menus = system.menus_open.clone();
-    let idle = system.idle.clone();
     let keys = system.posted_keys.clone();
     let service = service_with_limits(system, limits);
 
@@ -2250,7 +2252,8 @@ fn click_then_blocked_by_menu(
     let user = user_during_wait_on(
         &hands,
         &menus,
-        &idle,
+        // 用户先在备忘录里打字：不挡原始点击（只等鼠标），带 Cmd 那一下照常先投出去。
+        InputKind::Key,
         meanwhile,
         Duration::from_millis(300),
         then_stop_after,

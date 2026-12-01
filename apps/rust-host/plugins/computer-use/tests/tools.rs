@@ -108,6 +108,39 @@ fn 点击工具说明在第一句后补上_截图里看得见却没有编号的�
 }
 
 #[test]
+fn 输入文字走打字工具_按键工具说明讲清字符键会被系统自动更正() {
+    // 只改说明：逐个按字符键会经过系统自动更正（句首大写、弯引号、破折号），
+    // 只打一个词时还会留下更正气泡；打字工具直接写进文本框，不受影响。两边说明互相指向、说法一致。
+    let find = |name: &str| {
+        tool_schemas()
+            .into_iter()
+            .find(|schema| schema.name == name)
+            .unwrap_or_else(|| panic!("注册了 {name}"))
+    };
+    let press = find("computer_press_key");
+    assert!(
+        press
+            .description
+            .contains("To enter text, use computer_type_text"),
+        "{}",
+        press.description
+    );
+    assert!(
+        press.description.contains("autocorrect"),
+        "{}",
+        press.description
+    );
+    let typing = find("computer_type_text");
+    assert!(
+        typing
+            .description
+            .contains("Use this, not computer_press_key, to enter text."),
+        "{}",
+        typing.description
+    );
+}
+
+#[test]
 fn 只有_macos14及以上才支持() {
     assert!(platform_supported("macos", "14.0"));
     assert!(platform_supported("macos", "14.6.1"));
