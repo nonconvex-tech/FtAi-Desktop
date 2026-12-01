@@ -592,12 +592,22 @@ export declare const registerChatTurnCardProvider: (provider: ChatTurnCardProvid
 export interface ArtifactPdfExportOptions {
   readonly artifactId: string
   readonly title: string
-  readonly aspect: '16:9' | '4:3'
+  readonly type?: 'slides' | 'document'
+  readonly aspect?: '16:9' | '4:3'
+  readonly paper?: 'a4' | 'letter'
 }
 
 export interface ArtifactHtmlSaveOptions {
   readonly title: string
   readonly html: string
+}
+
+export interface ArtifactFileSaveOptions {
+  readonly title: string
+  readonly extension: 'html' | 'md' | 'docx'
+  readonly filterName: string
+  readonly encoding: 'utf8' | 'base64'
+  readonly content: string
 }
 
 export interface ArtifactExportOutcome {
@@ -610,3 +620,6 @@ export declare const exportArtifactPdf: (options: ArtifactPdfExportOptions) => P
 
 /** 弹出保存对话框并将单文件离线 HTML 原子写入用户选定位置。 */
 export declare const saveArtifactHtml: (options: ArtifactHtmlSaveOptions) => Promise<ArtifactExportOutcome>
+
+/** 弹出保存对话框并将导出文件（HTML / Markdown / DOCX）原子写入用户选定位置。 */
+export declare const saveArtifactFile: (options: ArtifactFileSaveOptions) => Promise<ArtifactExportOutcome>

@@ -1,0 +1,725 @@
+/* 文档产物只读主题与排版样式表（支持 research / business / editorial / minimal 四套主题与流式/纸张/打印三态） */
+
+:root {
+  --doc-primary: #1d4ed8;
+  --doc-primary-soft: rgba(29, 78, 216, 0.08);
+  --doc-heading: #0f172a;
+  --doc-text: #1e293b;
+  --doc-muted: #64748b;
+  --doc-border: #e2e8f0;
+  --doc-surface: #ffffff;
+  --doc-canvas-bg: #f1f5f9;
+  --doc-code-bg: #f8fafc;
+  --doc-font-body: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --doc-font-heading: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --doc-font-mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+  --doc-body-size: 15px;
+  --doc-line-height: 1.78;
+}
+
+:root[data-theme="business"] {
+  --doc-primary: #0f766e;
+  --doc-primary-soft: rgba(15, 118, 110, 0.08);
+  --doc-heading: #111827;
+  --doc-text: #1f2937;
+  --doc-muted: #6b7280;
+  --doc-border: #d1d5db;
+}
+
+:root[data-theme="editorial"] {
+  --doc-primary: #9a3412;
+  --doc-primary-soft: rgba(154, 52, 18, 0.07);
+  --doc-heading: #1c1917;
+  --doc-text: #292524;
+  --doc-muted: #78716c;
+  --doc-border: #e7e5e4;
+  --doc-font-body: "Songti SC", "Noto Serif SC", Georgia, "Times New Roman", serif;
+  --doc-font-heading: "Songti SC", "Noto Serif SC", Georgia, "Times New Roman", serif;
+  --doc-body-size: 16px;
+  --doc-line-height: 1.86;
+}
+
+:root[data-theme="minimal"] {
+  --doc-primary: #334155;
+  --doc-primary-soft: rgba(51, 65, 85, 0.06);
+  --doc-heading: #0f172a;
+  --doc-text: #1e293b;
+  --doc-muted: #64748b;
+  --doc-border: #e2e8f0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: var(--doc-canvas-bg);
+  color: var(--doc-text);
+  font-family: var(--doc-font-body);
+  font-size: var(--doc-body-size);
+  line-height: var(--doc-line-height);
+  -webkit-font-smoothing: antialiased;
+}
+
+#doc-viewport {
+  min-height: 100vh;
+  padding: 20px 18px 48px;
+  overflow-x: auto;
+}
+
+html[data-view="flow"] #doc-viewport {
+  background: var(--doc-surface);
+  padding: 24px 28px 64px;
+}
+
+#doc-sheet {
+  margin: 0 auto;
+  background: var(--doc-surface);
+  color: var(--doc-text);
+  transition: width 150ms ease, padding 150ms ease;
+}
+
+html[data-view="flow"] #doc-sheet {
+  width: 100%;
+  max-width: 780px;
+  padding: 8px 4px;
+}
+
+html[data-view="paper"] #doc-sheet {
+  width: 794px;
+  padding: 56px 60px 64px;
+  border: 1px solid var(--doc-border);
+  border-radius: 6px;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+html[data-view="paper"][data-paper="letter"] #doc-sheet {
+  width: 816px;
+}
+
+/* 文档页首标题区 */
+.doc-header {
+  margin-bottom: 28px;
+  padding-bottom: 18px;
+  border-bottom: 2px solid var(--doc-primary);
+}
+
+.doc-header-title {
+  margin: 0 0 8px;
+  font-family: var(--doc-font-heading);
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.28;
+  color: var(--doc-heading);
+  letter-spacing: -0.01em;
+}
+
+.doc-header-subtitle {
+  margin: 0 0 10px;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--doc-muted);
+}
+
+.doc-header-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13px;
+  color: var(--doc-muted);
+}
+
+/* 封面页（打印态单独成页，预览态带视觉分隔） */
+.doc-cover {
+  padding: 64px 0 48px;
+  margin-bottom: 36px;
+  border-bottom: 1px solid var(--doc-border);
+}
+
+.doc-cover-accent {
+  width: 64px;
+  height: 4px;
+  background: var(--doc-primary);
+  border-radius: 2px;
+  margin-bottom: 24px;
+}
+
+.doc-cover .doc-header-title {
+  font-size: 34px;
+  margin-bottom: 14px;
+}
+
+.doc-cover .doc-header-subtitle {
+  font-size: 18px;
+  margin-bottom: 28px;
+}
+
+/* 打印目录块 */
+.doc-print-toc {
+  margin: 0 0 28px;
+  padding: 16px 20px;
+  background: var(--doc-code-bg);
+  border: 1px solid var(--doc-border);
+  border-radius: 8px;
+}
+
+.doc-print-toc-title {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--doc-primary);
+  margin: 0 0 10px;
+}
+
+.doc-print-toc ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.doc-print-toc li {
+  margin: 4px 0;
+  font-size: 13.5px;
+  color: var(--doc-text);
+}
+
+.doc-print-toc li[data-level="2"] {
+  padding-left: 14px;
+  color: var(--doc-muted);
+}
+
+.doc-print-toc li[data-level="3"] {
+  padding-left: 28px;
+  font-size: 12.5px;
+  color: var(--doc-muted);
+}
+
+/* 章节与正文排版 */
+.doc-section {
+  position: relative;
+  margin-bottom: 24px;
+}
+
+.doc-section h1,
+.doc-section h2,
+.doc-section h3,
+.doc-section h4 {
+  font-family: var(--doc-font-heading);
+  color: var(--doc-heading);
+  font-weight: 700;
+  line-height: 1.35;
+  scroll-margin-top: 20px;
+}
+
+.doc-section h1 {
+  font-size: 24px;
+  margin: 28px 0 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--doc-border);
+}
+
+.doc-section h2 {
+  font-size: 19px;
+  margin: 26px 0 12px;
+  color: var(--doc-heading);
+}
+
+.doc-section h3 {
+  font-size: 16px;
+  margin: 20px 0 8px;
+  color: var(--doc-primary);
+}
+
+.doc-section h4 {
+  font-size: 14.5px;
+  margin: 16px 0 6px;
+}
+
+.doc-section p {
+  margin: 0 0 12px;
+}
+
+.doc-section ul,
+.doc-section ol {
+  margin: 0 0 14px;
+  padding-left: 24px;
+}
+
+.doc-section li {
+  margin: 4px 0;
+}
+
+.doc-section li > p {
+  margin: 0 0 6px;
+}
+
+.doc-section blockquote {
+  margin: 14px 0;
+  padding: 8px 16px;
+  border-left: 3px solid var(--doc-primary);
+  background: var(--doc-primary-soft);
+  border-radius: 0 6px 6px 0;
+  color: var(--doc-text);
+}
+
+.doc-section blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+.doc-section a {
+  color: var(--doc-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.doc-section hr {
+  border: 0;
+  border-top: 1px solid var(--doc-border);
+  margin: 24px 0;
+}
+
+.doc-section code {
+  font-family: var(--doc-font-mono);
+  font-size: 0.88em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--doc-code-bg);
+  border: 1px solid var(--doc-border);
+  color: var(--doc-primary);
+}
+
+.doc-section pre {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border-radius: 8px;
+  background: var(--doc-code-bg);
+  border: 1px solid var(--doc-border);
+  overflow-x: auto;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.doc-section pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--doc-text);
+  font-size: inherit;
+}
+
+.doc-section img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 16px auto;
+  border-radius: 6px;
+}
+
+/* 表格 */
+.doc-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  margin: 16px 0;
+}
+
+.doc-section table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.doc-section th,
+.doc-section td {
+  padding: 8px 11px;
+  border: 1px solid var(--doc-border);
+  vertical-align: top;
+}
+
+.doc-section thead th {
+  background: var(--doc-primary-soft);
+  color: var(--doc-heading);
+  font-weight: 600;
+  border-bottom: 2px solid var(--doc-primary);
+}
+
+.doc-section tbody tr:nth-child(even) {
+  background: rgba(248, 250, 252, 0.75);
+}
+
+/* 自定义容器：Callout */
+.doc-callout {
+  margin: 16px 0;
+  padding: 12px 16px;
+  border-radius: 8px;
+  border-left: 4px solid #2563eb;
+  background: #eff6ff;
+}
+
+.doc-callout[data-variant="tip"] {
+  border-left-color: #059669;
+  background: #ecfdf5;
+}
+
+.doc-callout[data-variant="warning"] {
+  border-left-color: #d97706;
+  background: #fffbeb;
+}
+
+.doc-callout[data-variant="danger"] {
+  border-left-color: #dc2626;
+  background: #fef2f2;
+}
+
+.doc-callout-title {
+  font-weight: 700;
+  font-size: 13.5px;
+  margin-bottom: 4px;
+  color: #1e3a8a;
+}
+
+.doc-callout[data-variant="tip"] .doc-callout-title {
+  color: #065f46;
+}
+
+.doc-callout[data-variant="warning"] .doc-callout-title {
+  color: #92400e;
+}
+
+.doc-callout[data-variant="danger"] .doc-callout-title {
+  color: #991b1b;
+}
+
+.doc-callout-body p:last-child {
+  margin-bottom: 0;
+}
+
+/* 自定义容器：KPI 指标卡 */
+.doc-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+  margin: 16px 0 20px;
+}
+
+.doc-kpi-card {
+  padding: 12px 14px;
+  border: 1px solid var(--doc-border);
+  border-radius: 8px;
+  background: var(--doc-primary-soft);
+}
+
+.doc-kpi-label {
+  font-size: 12px;
+  color: var(--doc-muted);
+  margin-bottom: 4px;
+}
+
+.doc-kpi-value {
+  font-family: var(--doc-font-heading);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--doc-primary);
+  line-height: 1.2;
+}
+
+.doc-kpi-delta {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--doc-muted);
+}
+
+/* 可视化图表与 Mermaid 流程图容器 */
+.doc-visual {
+  margin: 18px 0;
+  padding: 12px;
+  border: 1px solid var(--doc-border);
+  border-radius: 8px;
+  background: #ffffff;
+}
+
+.doc-echarts-host {
+  width: 100%;
+  height: 320px;
+}
+
+.doc-mermaid-host {
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+}
+
+.doc-mermaid-host svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.doc-visual-error {
+  padding: 10px 12px;
+  font-size: 12.5px;
+  color: #b91c1c;
+  background: #fef2f2;
+  border-radius: 6px;
+  font-family: var(--doc-font-mono);
+}
+
+/* 数学公式块 */
+.doc-math-block {
+  margin: 16px 0;
+  padding: 8px 0;
+  text-align: center;
+  overflow-x: auto;
+}
+
+/* 显式分页符（屏幕态显示虚线提示，打印态直接换页） */
+.doc-pagebreak {
+  margin: 24px 0;
+  border-top: 1px dashed var(--doc-border);
+  position: relative;
+  text-align: center;
+  height: 12px;
+}
+
+.doc-pagebreak::after {
+  content: "PAGE BREAK";
+  position: relative;
+  top: -10px;
+  padding: 0 8px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  color: var(--doc-muted);
+  background: var(--doc-surface);
+}
+
+/* 可双击编辑块微弱悬浮态 */
+[data-doc-editable="true"] {
+  border-radius: 4px;
+  transition: background-color 120ms ease;
+}
+
+[data-doc-editable="true"]:hover {
+  background-color: rgba(148, 163, 184, 0.08);
+}
+
+.doc-inline-editor-wrap {
+  margin: 8px 0 12px;
+  padding: 8px;
+  border: 1.5px solid var(--doc-primary);
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
+}
+
+.doc-inline-editor-textarea {
+  display: block;
+  width: 100%;
+  min-height: 68px;
+  border: 0;
+  outline: none;
+  resize: vertical;
+  font-family: var(--doc-font-mono);
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--doc-text);
+  background: transparent;
+}
+
+.doc-inline-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--doc-border);
+  font-size: 11.5px;
+  color: var(--doc-muted);
+}
+
+.doc-inline-editor-btns {
+  display: flex;
+  gap: 6px;
+}
+
+.doc-inline-editor-btn {
+  border: 1px solid var(--doc-border);
+  background: #ffffff;
+  color: var(--doc-text);
+  border-radius: 5px;
+  padding: 3px 9px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.doc-inline-editor-btn.primary {
+  background: var(--doc-primary);
+  border-color: var(--doc-primary);
+  color: #ffffff;
+}
+
+/* 划词批注高亮标记 */
+mark.doc-quote-mark {
+  background: rgba(250, 204, 21, 0.34);
+  color: inherit;
+  border-bottom: 2px solid rgba(217, 119, 6, 0.65);
+  border-radius: 2px;
+  padding: 0 1px;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+mark.doc-quote-mark[data-status="open"] {
+  background: rgba(59, 130, 246, 0.18);
+  border-bottom-color: rgba(37, 99, 235, 0.7);
+}
+
+mark.doc-quote-mark[data-status="resolved"] {
+  background: rgba(16, 185, 129, 0.12);
+  border-bottom: 1.5px dashed rgba(5, 150, 105, 0.5);
+}
+
+mark.doc-quote-mark.active-pulse {
+  animation: doc-quote-pulse 1.4s ease;
+}
+
+@keyframes doc-quote-pulse {
+  0% { background: rgba(245, 158, 11, 0.72); }
+  50% { background: rgba(245, 158, 11, 0.25); }
+  100% { background: rgba(250, 204, 21, 0.34); }
+}
+
+/* 划词悬浮「批注」按钮 */
+#doc-selection-bar {
+  position: fixed;
+  z-index: 9999;
+  display: none;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.25);
+  cursor: pointer;
+  user-select: none;
+}
+
+#doc-selection-bar:hover {
+  background: #1e293b;
+}
+
+.doc-empty-state {
+  padding: 48px 16px;
+  text-align: center;
+  color: var(--doc-muted);
+  font-size: 14px;
+}
+
+/* 打印态分页与页眉页脚规范 */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 20mm 18mm 20mm 18mm;
+    @top-right {
+      content: string(doc-title);
+      font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 9pt;
+      color: #64748b;
+    }
+    @bottom-center {
+      content: counter(page) " / " counter(pages);
+      font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+      font-size: 9pt;
+      color: #64748b;
+    }
+  }
+
+  html[data-paper="letter"] {
+    /* Chromium 读取 @page 中的尺寸；Letter 由 doc-view.js 动态注入 @page { size: letter portrait; } */
+  }
+
+  html[data-has-cover="true"] @page :first {
+    @top-right { content: none; }
+    @bottom-center { content: none; }
+  }
+
+  html,
+  body,
+  #doc-viewport,
+  #doc-sheet {
+    background: #ffffff !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    zoom: 1 !important;
+  }
+
+  .doc-header-title {
+    string-set: doc-title content();
+  }
+
+  .doc-cover {
+    break-after: page;
+    page-break-after: always;
+    border-bottom: 0;
+    padding-top: 32mm;
+  }
+
+  .doc-pagebreak {
+    break-before: page;
+    page-break-before: always;
+    border: 0;
+    margin: 0;
+    height: 0;
+  }
+
+  .doc-pagebreak::after,
+  #doc-selection-bar,
+  .doc-inline-editor-wrap {
+    display: none !important;
+  }
+
+  mark.doc-quote-mark {
+    background: transparent !important;
+    border-bottom: 0 !important;
+    padding: 0 !important;
+  }
+
+  h1, h2, h3, h4 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .doc-visual,
+  .doc-callout,
+  .doc-kpi-grid,
+  .doc-kpi-card,
+  pre,
+  blockquote,
+  figure,
+  img {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .doc-table-wrap {
+    overflow: visible !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

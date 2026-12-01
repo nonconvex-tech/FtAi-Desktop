@@ -126,6 +126,7 @@ const api: typeof import('@ftai/plugin-sdk-internal/app') = {
   streamHostCore: streamHostCoreImpl,
   exportArtifactPdf: (options) => artifactExportService.exportPdf(options),
   saveArtifactHtml: (options) => artifactExportService.saveHtml(options),
+  saveArtifactFile: (options) => artifactExportService.saveFile(options),
 }
 
 export const {
@@ -170,4 +171,5 @@ export const {
   streamHostCore,
   exportArtifactPdf,
   saveArtifactHtml,
+  saveArtifactFile,
 } = api

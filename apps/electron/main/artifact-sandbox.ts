@@ -23,11 +23,12 @@ const WINDOWS_RESERVED_SEGMENT = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
 
 export interface ArtifactStageAsset {
   readonly file: string;
+  readonly devRelPath: string;
   readonly contentType: string;
   readonly isHtml: boolean;
 }
 
-/** 固定白名单映射舞台运行时文件，避免请求路径被拼接成任意文件读取。 */
+/** 固定白名单映射各产物类型的舞台运行时文件，避免请求路径被拼接成任意文件读取。 */
 const ARTIFACT_STAGE_ASSETS: ReadonlyMap<string, ArtifactStageAsset> = new Map<
   string,
   ArtifactStageAsset
@@ -36,6 +37,7 @@ const ARTIFACT_STAGE_ASSETS: ReadonlyMap<string, ArtifactStageAsset> = new Map<
     "/_stage/stage.html",
     Object.freeze({
       file: "stage.html",
+      devRelPath: "packages/plugins/artifacts/src/types/slides/runtime/stage.html",
       contentType: "text/html; charset=utf-8",
       isHtml: true,
     }),
@@ -44,6 +46,7 @@ const ARTIFACT_STAGE_ASSETS: ReadonlyMap<string, ArtifactStageAsset> = new Map<
     "/_stage/stage.js",
     Object.freeze({
       file: "stage.js",
+      devRelPath: "packages/plugins/artifacts/src/types/slides/runtime/stage.js",
       contentType: "text/javascript; charset=utf-8",
       isHtml: false,
     }),
@@ -52,8 +55,54 @@ const ARTIFACT_STAGE_ASSETS: ReadonlyMap<string, ArtifactStageAsset> = new Map<
     "/_stage/print.html",
     Object.freeze({
       file: "print.html",
+      devRelPath: "packages/plugins/artifacts/src/types/slides/runtime/print.html",
       contentType: "text/html; charset=utf-8",
       isHtml: true,
+    }),
+  ],
+  [
+    "/_stage/doc-view.html",
+    Object.freeze({
+      file: "doc-view.html",
+      devRelPath: "packages/plugins/artifacts/src/types/document/runtime/doc-view.html",
+      contentType: "text/html; charset=utf-8",
+      isHtml: true,
+    }),
+  ],
+  [
+    "/_stage/doc-view.js",
+    Object.freeze({
+      file: "doc-view.js",
+      devRelPath: "packages/plugins/artifacts/src/types/document/runtime/doc-view.js",
+      contentType: "text/javascript; charset=utf-8",
+      isHtml: false,
+    }),
+  ],
+  [
+    "/_stage/doc-print.html",
+    Object.freeze({
+      file: "doc-print.html",
+      devRelPath: "packages/plugins/artifacts/src/types/document/runtime/doc-print.html",
+      contentType: "text/html; charset=utf-8",
+      isHtml: true,
+    }),
+  ],
+  [
+    "/_stage/doc-themes.css",
+    Object.freeze({
+      file: "doc-themes.css",
+      devRelPath: "packages/plugins/artifacts/src/types/document/runtime/doc-themes.css",
+      contentType: "text/css; charset=utf-8",
+      isHtml: false,
+    }),
+  ],
+  [
+    "/_stage/markdown-it.umd.min.js",
+    Object.freeze({
+      file: "markdown-it.umd.min.js",
+      devRelPath: "node_modules/markdown-it/dist/browser/markdown-it.umd.min.js",
+      contentType: "text/javascript; charset=utf-8",
+      isHtml: false,
     }),
   ],
 ]);
@@ -109,6 +158,9 @@ export function mimeTypeForArtifactFile(filePath: string): string {
       return "text/javascript; charset=utf-8";
     case ".json":
       return "application/json; charset=utf-8";
+    case ".md":
+    case ".markdown":
+      return "text/markdown; charset=utf-8";
     case ".svg":
       return "image/svg+xml";
     case ".png":
@@ -245,13 +297,14 @@ async function readStageBytes(asset: ArtifactStageAsset, isPackaged: boolean): P
   const candidates = [join(bundledDir, asset.file)];
   if (!isPackaged) {
     candidates.push(
-      fileURLToPath(
-        new URL(`../../../packages/plugins/artifacts/src/types/slides/runtime/${asset.file}`, import.meta.url),
-      ),
+      fileURLToPath(new URL(`../../../${asset.devRelPath}`, import.meta.url)),
+      // 商业装配仓中 node_modules 位于子模块上层目录
+      fileURLToPath(new URL(`../../../../${asset.devRelPath}`, import.meta.url)),
     );
     if (process.env.NODE_ENV === "test") {
       candidates.push(
-        resolve(process.cwd(), "packages/plugins/artifacts/src/types/slides/runtime", asset.file),
+        resolve(process.cwd(), asset.devRelPath),
+        resolve(process.cwd(), "upstream", asset.devRelPath),
       );
     }
   }

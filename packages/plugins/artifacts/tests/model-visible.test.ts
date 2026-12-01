@@ -6,6 +6,7 @@ import { ArtifactCommentStore } from '../src/core/comments.ts'
 import { ArtifactTypeRegistry } from '../src/core/registry.ts'
 import { ArtifactStore } from '../src/core/store.ts'
 import { ARTIFACT_SYSTEM_PROMPT, ARTIFACT_TOOLS, createArtifactTools } from '../src/core/tools.ts'
+import { documentTypeDefinition } from '../src/types/document/index.ts'
 import { slidesTypeDefinition } from '../src/types/slides/index.ts'
 
 const FORBIDDEN = ['dsh', 'harness', 'rollout', 'codex', 'claude'] as const
@@ -42,6 +43,7 @@ describe('@ftai/plugin-artifacts 模型可见文本守卫', () => {
     tempDirs.push(rootDir)
     const registry = new ArtifactTypeRegistry()
     registry.register(slidesTypeDefinition)
+    registry.register(documentTypeDefinition)
     const store = new ArtifactStore(rootDir, registry)
     const comments = new ArtifactCommentStore(store)
     const tools = createArtifactTools({ ctx: {} as never, store, comments, registry })
@@ -59,10 +61,12 @@ describe('@ftai/plugin-artifacts 模型可见文本守卫', () => {
       allTexts.push(serialized)
     }
 
-    const skill = registry.describe('slides')
-    allTexts.push(skill.content)
-    for (const ref of skill.references) {
-      allTexts.push(registry.describe('slides', ref).content)
+    for (const typeKey of ['slides', 'document'] as const) {
+      const skill = registry.describe(typeKey)
+      allTexts.push(skill.content)
+      for (const ref of skill.references) {
+        allTexts.push(registry.describe(typeKey, ref).content)
+      }
     }
 
     const hits = allTexts.flatMap(findForbidden)

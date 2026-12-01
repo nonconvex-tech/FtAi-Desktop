@@ -7,25 +7,35 @@ const __dirname = dirname(__filename);
 const rootDir = resolve(__dirname, "../..");
 
 /**
- * 随主进程打包进 `dist-electron/artifact-stage/` 的只读 Slides 舞台运行时文件。
- * 打包态（app.asar）不再依赖插件源码目录，由 `ftai-artifact://<id>/_stage/*` 固定白名单读取。
+ * 随主进程打包进 `dist-electron/artifact-stage/` 的只读产物舞台运行时文件（Slides + Document）。
+ * 打包态（app.asar）不再依赖插件源码目录与 node_modules，由 `ftai-artifact://<id>/_stage/*` 固定白名单读取。
  */
-export const ARTIFACT_STAGE_FILES = [
-  "stage.html",
-  "stage.js",
-  "print.html",
+export const ARTIFACT_STAGE_ENTRIES = [
+  { dest: "stage.html", rel: "packages/plugins/artifacts/src/types/slides/runtime/stage.html" },
+  { dest: "stage.js", rel: "packages/plugins/artifacts/src/types/slides/runtime/stage.js" },
+  { dest: "print.html", rel: "packages/plugins/artifacts/src/types/slides/runtime/print.html" },
+  { dest: "doc-view.html", rel: "packages/plugins/artifacts/src/types/document/runtime/doc-view.html" },
+  { dest: "doc-view.js", rel: "packages/plugins/artifacts/src/types/document/runtime/doc-view.js" },
+  { dest: "doc-print.html", rel: "packages/plugins/artifacts/src/types/document/runtime/doc-print.html" },
+  { dest: "doc-themes.css", rel: "packages/plugins/artifacts/src/types/document/runtime/doc-themes.css" },
+  { dest: "markdown-it.umd.min.js", rel: "node_modules/markdown-it/dist/browser/markdown-it.umd.min.js", allowParentNodeModules: true },
 ];
+
+export const ARTIFACT_STAGE_FILES = ARTIFACT_STAGE_ENTRIES.map((item) => item.dest);
 
 export function copyArtifactRuntime(
   outDir = resolve(rootDir, "dist-electron/artifact-stage"),
 ) {
-  const sourceDir = resolve(rootDir, "packages/plugins/artifacts/src/types/slides/runtime");
   mkdirSync(outDir, { recursive: true });
-  for (const file of ARTIFACT_STAGE_FILES) {
-    const sourcePath = join(sourceDir, file);
-    if (!existsSync(sourcePath)) {
-      throw new Error(`[ArtifactRuntime] 缺少舞台运行时文件: ${sourcePath}`);
+  for (const entry of ARTIFACT_STAGE_ENTRIES) {
+    const candidates = [resolve(rootDir, entry.rel)];
+    if (entry.allowParentNodeModules) {
+      candidates.push(resolve(rootDir, "..", entry.rel));
     }
-    copyFileSync(sourcePath, join(outDir, file));
+    const sourcePath = candidates.find((p) => existsSync(p));
+    if (!sourcePath) {
+      throw new Error(`[ArtifactRuntime] 缺少舞台运行时文件: ${candidates[0]}`);
+    }
+    copyFileSync(sourcePath, join(outDir, entry.dest));
   }
 }

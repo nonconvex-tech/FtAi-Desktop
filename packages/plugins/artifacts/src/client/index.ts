@@ -1,5 +1,7 @@
-/** 文档产物框架界面一半：注册 Slides 右栏播放器、对话摘要区块、消息卡片与自动打开监听。 */
+/** 文档产物框架界面一半：注册 Slides / Document 右栏面板、对话摘要区块、消息卡片与自动打开监听。 */
+import { createElement } from 'react'
 import type { Context } from 'cordis'
+import type { FeatureTab } from '@ftai/plugin-sdk/features'
 import type {} from '@ftai/plugin-sdk/features'
 import type {} from '@ftai/plugin-sdk/remote'
 import type {} from '@ftai/plugin-artifacts/remote'
@@ -8,6 +10,7 @@ import { registerChatTurnCardProvider } from '@ftai/plugin-sdk-internal/app'
 import { IconPresentation } from '@tabler/icons-react'
 import enMeta from '../../locale/en.json'
 import zhMeta from '../../locale/zh-CN.json'
+import { createDocumentTabComponent } from './DocumentTab.tsx'
 import enUS from './i18n/en-US.ts'
 import zhCN from './i18n/zh-CN.ts'
 import { createArtifactsBridge } from './remote-store.ts'
@@ -50,6 +53,19 @@ export function apply(ctx: Context) {
     logger,
     invalidate: () => ctx.ftaiFeatures.invalidate(),
   })
+  const DocumentTab = createDocumentTabComponent({
+    bridge,
+    messages,
+    logger,
+    invalidate: () => ctx.ftaiFeatures.invalidate(),
+  })
+
+  /** 统一产物路由壳：按 `tab.data.type` 分发到 Document 或 Slides 右栏面板。 */
+  function ArtifactTab(props: { tab: FeatureTab<ArtifactTabData> }) {
+    return props.tab.data.type === 'document'
+      ? createElement(DocumentTab, props)
+      : createElement(SlidesTab, props)
+  }
   const { ChatSummary, SlidesCard, TurnSlidesCards, AutoOpenListener } = createSlidesCards({
     bridge,
     messages,
@@ -75,17 +91,19 @@ export function apply(ctx: Context) {
       },
     ],
     sidePanelTab: {
-      component: SlidesTab,
+      component: ArtifactTab,
       icon: IconPresentation,
       title: (tab) => {
         const data = tab.data as ArtifactTabData | undefined
-        if (!data?.artifactId) return messages.t('tabTitle')
-        return bridge.cachedTitle(data.artifactId) ?? data.title ?? messages.t('tabTitle')
+        const fallback = data?.type === 'document' ? messages.t('doc.tabTitle') : messages.t('tabTitle')
+        if (!data?.artifactId) return fallback
+        return bridge.cachedTitle(data.artifactId) ?? data.title ?? fallback
       },
       tooltip: (tab) => {
         const data = tab.data as ArtifactTabData | undefined
-        if (!data?.artifactId) return messages.t('tabTitle')
-        return bridge.cachedTitle(data.artifactId) ?? data.title ?? messages.t('tabTitle')
+        const fallback = data?.type === 'document' ? messages.t('doc.tabTitle') : messages.t('tabTitle')
+        if (!data?.artifactId) return fallback
+        return bridge.cachedTitle(data.artifactId) ?? data.title ?? fallback
       },
       surfaces: ['side'],
       minWidth: 520,

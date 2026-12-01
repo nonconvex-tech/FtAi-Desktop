@@ -14,6 +14,11 @@ import { ArtifactTypeRegistry } from './core/registry.ts'
 import { ArtifactError } from './core/security.ts'
 import { ArtifactStore } from './core/store.ts'
 import { ARTIFACT_SYSTEM_PROMPT, createArtifactTools } from './core/tools.ts'
+import { buildDocumentDocx } from './types/document/docx-export.ts'
+import { documentTypeDefinition } from './types/document/index.ts'
+import { buildCombinedDocumentMarkdown } from './types/document/markdown-export.ts'
+import { parseDocJson, resolveOrderedSections, SECTION_ID_PATTERN } from './types/document/schema.ts'
+import { patchDocumentBlockMarkdown } from './types/document/text-patch.ts'
 import { buildStandaloneSlidesHtml } from './types/slides/html-export.ts'
 import { slidesTypeDefinition } from './types/slides/index.ts'
 import { parseDeckJson, resolveOrderedSlides, SLIDE_ID_PATTERN } from './types/slides/schema.ts'
@@ -21,12 +26,17 @@ import { patchSlideSpeakerNotesHtml, patchSlideStaticTextHtml } from './types/sl
 import type {
   ArtifactCommentStatus,
   ArtifactCommentThread,
+  ArtifactDocumentPatchResult,
+  ArtifactDocxExport,
   ArtifactEvent,
   ArtifactHtmlExport,
+  ArtifactMarkdownExport,
   ArtifactMeta,
   ArtifactSummary,
   ArtifactTextPatchResult,
   CreateArtifactCommentInput,
+  DocumentSnapshot,
+  DocumentVisualSnapshot,
   SlidesSnapshot,
 } from './types.ts'
 
@@ -93,6 +103,7 @@ export class FtaiArtifacts extends TypertRemoteService {
     super(ctx, 'ftaiArtifacts')
     this.registry = new ArtifactTypeRegistry()
     this.registry.register(slidesTypeDefinition)
+    this.registry.register(documentTypeDefinition)
 
     const artifactsDir = config.artifactsDir?.trim() || defaultArtifactsDir()
     this.store = new ArtifactStore(artifactsDir, this.registry)
@@ -173,6 +184,120 @@ export class FtaiArtifacts extends TypertRemoteService {
   async exportStandaloneHtml(artifactId: string): Promise<ArtifactHtmlExport> {
     try {
       return buildStandaloneSlidesHtml(this.store, artifactId)
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  @Remote
+  async readDocumentSnapshot(artifactId: string): Promise<DocumentSnapshot> {
+    try {
+      const { meta, files: fileEntries } = this.store.listFiles(artifactId)
+      const { files } = this.store.readAllProjectFiles(artifactId)
+      const updatedAtByPath = new Map(fileEntries.map((entry) => [entry.path, entry.updatedAt]))
+      const docRaw = files.get('project/doc.json')
+      const parsed = docRaw ? parseDocJson(docRaw) : null
+      const doc = parsed?.ok ? parsed.doc : null
+      const sections = resolveOrderedSections(doc, files, updatedAtByPath)
+      const totalWordCount = sections.reduce((sum, section) => sum + section.wordCount, 0)
+      return {
+        meta,
+        doc,
+        sections,
+        totalWordCount,
+        hasDocCss: files.has('project/doc.css'),
+      }
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  /** 文档块级双击就地编辑回写：按 `markdown-it` 行范围精准替换目标块并走 OCC 版本校验。 */
+  @Remote
+  async patchDocumentBlock(
+    artifactId: string,
+    baseVersion: number,
+    sectionId: string,
+    startLine: number,
+    endLine: number,
+    newMarkdown: string,
+    expectedSlice?: string,
+  ): Promise<ArtifactDocumentPatchResult> {
+    try {
+      if (!SECTION_ID_PATTERN.test(sectionId)) {
+        throw new ArtifactError('invalid_path', `Invalid sectionId: "${sectionId}"`)
+      }
+      const sectionPath = sectionId === 'document' && !this.store.readFiles(artifactId, ['project/sections/document.md']).files['project/sections/document.md']
+        ? 'project/document.md'
+        : `project/sections/${sectionId}.md`
+      const { meta, files } = this.store.readFiles(artifactId, [sectionPath])
+      if (meta.version !== baseVersion) {
+        throw new ArtifactError('version_conflict', 'Document was updated before your edit could be saved', {
+          current_version: meta.version,
+        })
+      }
+      const currentMd = files[sectionPath]
+      if (currentMd === undefined) {
+        throw new ArtifactError('artifact_not_found', `Section not found: "${sectionId}"`, { id: artifactId })
+      }
+      const nextMd = patchDocumentBlockMarkdown(currentMd, startLine, endLine, newMarkdown, expectedSlice)
+      const result = await this.store.writePatch({
+        id: artifactId,
+        baseVersion,
+        files: { [sectionPath]: nextMd },
+      })
+      return { meta: result.meta, sectionId }
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  /** 文档源码模式整章保存：直接写回 `project/sections/<id>.md` 并递增版本号。 */
+  @Remote
+  async writeDocumentSection(
+    artifactId: string,
+    baseVersion: number,
+    sectionId: string,
+    markdown: string,
+  ): Promise<ArtifactDocumentPatchResult> {
+    try {
+      if (!SECTION_ID_PATTERN.test(sectionId)) {
+        throw new ArtifactError('invalid_path', `Invalid sectionId: "${sectionId}"`)
+      }
+      const fallbackCheck = sectionId === 'document'
+        ? this.store.readFiles(artifactId, ['project/sections/document.md', 'project/document.md']).files
+        : null
+      const sectionPath =
+        fallbackCheck && !fallbackCheck['project/sections/document.md'] && fallbackCheck['project/document.md'] !== undefined
+          ? 'project/document.md'
+          : `project/sections/${sectionId}.md`
+      const result = await this.store.writePatch({
+        id: artifactId,
+        baseVersion,
+        files: { [sectionPath]: markdown },
+      })
+      return { meta: result.meta, sectionId }
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  @Remote
+  async exportDocumentMarkdown(artifactId: string): Promise<ArtifactMarkdownExport> {
+    try {
+      return buildCombinedDocumentMarkdown(this.store, artifactId)
+    } catch (error) {
+      throw toRemoteError(error)
+    }
+  }
+
+  @Remote
+  async exportDocumentDocx(
+    artifactId: string,
+    visualSnapshots?: Record<string, DocumentVisualSnapshot>,
+  ): Promise<ArtifactDocxExport> {
+    try {
+      return await buildDocumentDocx(this.store, artifactId, visualSnapshots ?? {})
     } catch (error) {
       throw toRemoteError(error)
     }

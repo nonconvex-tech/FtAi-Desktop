@@ -5,5 +5,5 @@
     "outDir": "lib"
   },
   "include": ["src"],
-  "exclude": ["src/client", "src/types/slides/runtime"]
+  "exclude": ["src/client", "src/types/slides/runtime", "src/types/document/runtime"]
 }

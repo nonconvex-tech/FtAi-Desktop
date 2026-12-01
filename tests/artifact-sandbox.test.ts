@@ -62,6 +62,11 @@ describe("Artifact Sandbox", () => {
     expect(resolveArtifactRoute("/_stage/stage.html")).toMatchObject({ kind: "stage" });
     expect(resolveArtifactRoute("/_stage/stage.js")).toMatchObject({ kind: "stage" });
     expect(resolveArtifactRoute("/_stage/print.html")).toMatchObject({ kind: "stage" });
+    expect(resolveArtifactRoute("/_stage/doc-view.html")).toMatchObject({ kind: "stage" });
+    expect(resolveArtifactRoute("/_stage/doc-view.js")).toMatchObject({ kind: "stage" });
+    expect(resolveArtifactRoute("/_stage/doc-print.html")).toMatchObject({ kind: "stage" });
+    expect(resolveArtifactRoute("/_stage/doc-themes.css")).toMatchObject({ kind: "stage" });
+    expect(resolveArtifactRoute("/_stage/markdown-it.umd.min.js")).toMatchObject({ kind: "stage" });
     expect(resolveArtifactRoute("/_stage/unknown.html")).toBeNull();
 
     expect(resolveArtifactRoute("/_vendor/echarts.min.js")).toMatchObject({ kind: "vendor" });
@@ -79,6 +84,11 @@ describe("Artifact Sandbox", () => {
       kind: "project",
       relativePath: "deck.json",
       contentType: "application/json; charset=utf-8",
+    });
+    expect(resolveArtifactRoute("/project/sections/summary.md")).toMatchObject({
+      kind: "project",
+      relativePath: "sections/summary.md",
+      contentType: "text/markdown; charset=utf-8",
     });
     expect(resolveArtifactRoute("/meta.json")).toBeNull();
   });

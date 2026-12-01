@@ -10,7 +10,7 @@ import {
 
 const PRINT_SESSION_PARTITION = "ftai-artifact-print";
 const PRINT_LOAD_TIMEOUT_MS = 15_000;
-const PRINT_READY_TIMEOUT_MS = 5_000;
+const PRINT_READY_TIMEOUT_MS = 8_000;
 
 let printSessionInitialized = false;
 
@@ -48,12 +48,14 @@ export function writeFileAtomically(destination: string, data: Buffer | string):
 
 export interface ExportArtifactPdfOptions {
   readonly artifactId: string;
-  readonly aspect: "16:9" | "4:3";
+  readonly type?: "slides" | "document";
+  readonly aspect?: "16:9" | "4:3";
+  readonly paper?: "a4" | "letter";
   readonly destination: string;
 }
 
 /**
- * 使用隐藏无头 `BrowserWindow` 加载 `ftai-artifact://<id>/_stage/print.html`，
+ * 使用隐藏无头 `BrowserWindow` 加载产物打印页（Slides `print.html` 或 Document `doc-print.html`），
  * 等待字体、图片、图表脚本与两帧渲染稳定后，通过 Chromium `printToPDF` 输出高保真矢量 PDF。
  */
 export async function exportArtifactToPdf(options: ExportArtifactPdfOptions): Promise<void> {
@@ -61,8 +63,13 @@ export async function exportArtifactToPdf(options: ExportArtifactPdfOptions): Pr
     throw new Error("artifact_id_invalid");
   }
 
-  const width = options.aspect === "4:3" ? 1440 : 1920;
-  const height = 1080;
+  const isDocument = options.type === "document";
+  const width = isDocument
+    ? (options.paper === "letter" ? 816 : 794)
+    : (options.aspect === "4:3" ? 1440 : 1920);
+  const height = isDocument
+    ? (options.paper === "letter" ? 1056 : 1123)
+    : 1080;
   const printSession = ensurePrintSession();
 
   const win = new BrowserWindow({
@@ -82,7 +89,9 @@ export async function exportArtifactToPdf(options: ExportArtifactPdfOptions): Pr
   });
 
   try {
-    const printUrl = `${ARTIFACT_PROTOCOL_SCHEME}://${options.artifactId}/_stage/print.html`;
+    const stageEntry = isDocument ? "doc-print.html" : "print.html";
+    const readyHook = isDocument ? "__FTAI_DOC_PRINT_READY__" : "__FTAI_SLIDES_PRINT_READY__";
+    const printUrl = `${ARTIFACT_PROTOCOL_SCHEME}://${options.artifactId}/_stage/${stageEntry}`;
     await Promise.race([
       win.loadURL(printUrl),
       new Promise<never>((_, reject) => {
@@ -90,12 +99,12 @@ export async function exportArtifactToPdf(options: ExportArtifactPdfOptions): Pr
       }),
     ]);
 
-    // 等待 print.html 完成全部幻灯片挂载、字体与图片解码、图表渲染以及两帧稳定帧；超限时兜底继续导出。
+    // 等待打印宿主完成全部内容挂载、字体与图片解码、图表渲染以及两帧稳定帧；超限时兜底继续导出。
     await win.webContents.executeJavaScript(
       `(() => {
         const timeout = new Promise((resolve) => setTimeout(resolve, ${String(PRINT_READY_TIMEOUT_MS)}));
-        const ready = typeof window.__FTAI_SLIDES_PRINT_READY__ === "function"
-          ? Promise.resolve(window.__FTAI_SLIDES_PRINT_READY__()).catch(() => {})
+        const ready = typeof window.${readyHook} === "function"
+          ? Promise.resolve(window.${readyHook}()).catch(() => {})
           : Promise.resolve();
         return Promise.race([ready, timeout]);
       })()`,

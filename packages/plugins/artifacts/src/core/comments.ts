@@ -22,6 +22,9 @@ export const COMMENT_LIMITS = {
   maxOuterHtmlLength: 300,
   maxSelectorLength: 200,
   maxAreaElements: 4,
+  maxQuoteLength: 500,
+  maxQuoteContextLength: 64,
+  maxHeadingLength: 160,
 } as const
 
 interface CommentsFile {
@@ -30,7 +33,7 @@ interface CommentsFile {
   readonly threads: ArtifactCommentThread[]
 }
 
-const SLIDE_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
+const ITEM_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/
 
 function createId(prefix: 'cmt' | 'msg'): string {
   return `${prefix}_${randomBytes(6).toString('hex')}`
@@ -89,7 +92,48 @@ function sanitizeAnchor(anchor: ArtifactCommentAnchor): ArtifactCommentAnchor {
   if (!anchor || typeof anchor !== 'object') {
     throw new ArtifactError('invalid_comment_anchor', 'Comment anchor is required')
   }
-  if (typeof anchor.slideId !== 'string' || !SLIDE_ID_PATTERN.test(anchor.slideId)) {
+  if (anchor.kind === 'text-quote') {
+    if (typeof anchor.sectionId !== 'string' || !ITEM_ID_PATTERN.test(anchor.sectionId)) {
+      throw new ArtifactError('invalid_comment_anchor', `Invalid anchor sectionId: ${JSON.stringify(anchor.sectionId)}`)
+    }
+    const exact = typeof anchor.exact === 'string'
+      ? anchor.exact.replace(/\s+/g, ' ').trim().slice(0, COMMENT_LIMITS.maxQuoteLength)
+      : ''
+    if (!exact) {
+      throw new ArtifactError('invalid_comment_anchor', 'Text-quote anchor requires non-empty exact text')
+    }
+    const prefix = typeof anchor.prefix === 'string' && anchor.prefix.trim()
+      ? anchor.prefix.replace(/\s+/g, ' ').trim().slice(-COMMENT_LIMITS.maxQuoteContextLength)
+      : undefined
+    const suffix = typeof anchor.suffix === 'string' && anchor.suffix.trim()
+      ? anchor.suffix.replace(/\s+/g, ' ').trim().slice(0, COMMENT_LIMITS.maxQuoteContextLength)
+      : undefined
+    const blockIndex = typeof anchor.blockIndex === 'number' && Number.isInteger(anchor.blockIndex) && anchor.blockIndex >= 0
+      ? anchor.blockIndex
+      : undefined
+    return {
+      kind: 'text-quote',
+      sectionId: anchor.sectionId,
+      exact,
+      ...(prefix ? { prefix } : {}),
+      ...(suffix ? { suffix } : {}),
+      ...(blockIndex !== undefined ? { blockIndex } : {}),
+    }
+  }
+  if (anchor.kind === 'section') {
+    if (typeof anchor.sectionId !== 'string' || !ITEM_ID_PATTERN.test(anchor.sectionId)) {
+      throw new ArtifactError('invalid_comment_anchor', `Invalid anchor sectionId: ${JSON.stringify(anchor.sectionId)}`)
+    }
+    const heading = typeof anchor.heading === 'string' && anchor.heading.trim()
+      ? anchor.heading.replace(/\s+/g, ' ').trim().slice(0, COMMENT_LIMITS.maxHeadingLength)
+      : undefined
+    return {
+      kind: 'section',
+      sectionId: anchor.sectionId,
+      ...(heading ? { heading } : {}),
+    }
+  }
+  if (typeof anchor.slideId !== 'string' || !ITEM_ID_PATTERN.test(anchor.slideId)) {
     throw new ArtifactError('invalid_comment_anchor', `Invalid anchor slideId: ${JSON.stringify(anchor.slideId)}`)
   }
   if (anchor.kind === 'slide') {

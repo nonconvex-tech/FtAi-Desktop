@@ -166,6 +166,7 @@ export function createSlidesTabComponent(deps: {
       const counts = new Map<string, { total: number; hasDraft: boolean }>()
       for (const item of comments) {
         if (item.status === 'resolved') continue
+        if (item.anchor.kind === 'text-quote' || item.anchor.kind === 'section') continue
         const prev = counts.get(item.anchor.slideId) ?? { total: 0, hasDraft: false }
         counts.set(item.anchor.slideId, {
           total: prev.total + 1,
@@ -569,6 +570,7 @@ export function createSlidesTabComponent(deps: {
     const handleSelectComment = useCallback(
       (thread: ArtifactCommentThread) => {
         setActiveCommentId(thread.id)
+        if (thread.anchor.kind === 'text-quote' || thread.anchor.kind === 'section') return
         if (thread.anchor.slideId !== activeSlide?.id) {
           pendingHighlightRef.current = thread.id
           setActiveSlideId(thread.anchor.slideId)

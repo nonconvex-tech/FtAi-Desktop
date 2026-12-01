@@ -17,6 +17,7 @@ import {
 import type {
   ArtifactCommentAnchor,
   ArtifactCommentThread,
+  DocumentSectionInfo,
   SlideItemInfo,
 } from '../types.ts'
 
@@ -25,8 +26,11 @@ export type CommentScopeFilter = 'current' | 'all'
 
 export interface CommentsPanelProps {
   readonly messages: MessageScope
-  readonly slides: readonly SlideItemInfo[]
-  readonly activeSlideId: string
+  readonly mode?: 'slides' | 'document'
+  readonly slides?: readonly SlideItemInfo[]
+  readonly activeSlideId?: string
+  readonly sections?: readonly DocumentSectionInfo[]
+  readonly activeSectionId?: string
   readonly comments: readonly ArtifactCommentThread[]
   readonly activeCommentId: string | null
   readonly pendingAnchor: ArtifactCommentAnchor | null
@@ -44,11 +48,33 @@ export interface CommentsPanelProps {
   readonly onSelectComment: (thread: ArtifactCommentThread) => void
 }
 
+function anchorTargetId(anchor: ArtifactCommentAnchor): string {
+  return anchor.kind === 'text-quote' || anchor.kind === 'section' ? anchor.sectionId : anchor.slideId
+}
+
 function anchorLabel(
   anchor: ArtifactCommentAnchor,
   slides: readonly SlideItemInfo[],
+  sections: readonly DocumentSectionInfo[],
   t: MessageScope['t'],
 ): { readonly slideLabel: string; readonly kindLabel: string; readonly detail?: string } {
+  if (anchor.kind === 'text-quote') {
+    const found = sections.find((item) => item.id === anchor.sectionId)
+    const sectionLabel = found?.title || anchor.sectionId
+    return {
+      slideLabel: sectionLabel,
+      kindLabel: t('comments.anchorQuote'),
+      detail: `“${anchor.exact}”`,
+    }
+  }
+  if (anchor.kind === 'section') {
+    const found = sections.find((item) => item.id === anchor.sectionId)
+    const sectionLabel = anchor.heading || found?.title || anchor.sectionId
+    return {
+      slideLabel: sectionLabel,
+      kindLabel: t('comments.anchorSection'),
+    }
+  }
   const idx = slides.findIndex((item) => item.id === anchor.slideId)
   const slideLabel = idx >= 0 ? t('comments.slideIndex', { index: idx + 1 }) : anchor.slideId
   if (anchor.kind === 'slide') {
@@ -77,8 +103,11 @@ function anchorLabel(
 export function CommentsPanel(props: CommentsPanelProps) {
   const {
     messages: scope,
-    slides,
-    activeSlideId,
+    mode = 'slides',
+    slides = [],
+    activeSlideId = '',
+    sections = [],
+    activeSectionId = '',
     comments,
     activeCommentId,
     pendingAnchor,
@@ -96,6 +125,8 @@ export function CommentsPanel(props: CommentsPanelProps) {
     onSelectComment,
   } = props
   const { t } = useMessages(scope)
+  const isDoc = mode === 'document'
+  const activeTargetId = isDoc ? activeSectionId : activeSlideId
 
   const [statusFilter, setStatusFilter] = useState<CommentStatusFilter>('unresolved')
   const [scopeFilter, setScopeFilter] = useState<CommentScopeFilter>('all')
@@ -138,14 +169,14 @@ export function CommentsPanel(props: CommentsPanelProps) {
 
   const filtered = useMemo(() => {
     return comments.filter((item) => {
-      if (scopeFilter === 'current' && activeSlideId && item.anchor.slideId !== activeSlideId) {
+      if (scopeFilter === 'current' && activeTargetId && anchorTargetId(item.anchor) !== activeTargetId) {
         return false
       }
       if (statusFilter === 'unresolved') return item.status !== 'resolved'
       if (statusFilter === 'resolved') return item.status === 'resolved'
       return true
     })
-  }, [comments, scopeFilter, activeSlideId, statusFilter])
+  }, [comments, scopeFilter, activeTargetId, statusFilter])
 
   const handleSubmitNew = async (sendNow: boolean) => {
     if (!pendingAnchor || !newBody.trim() || submittingNew) return
@@ -183,7 +214,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
     })
   }
 
-  const pendingMeta = pendingAnchor ? anchorLabel(pendingAnchor, slides, t) : null
+  const pendingMeta = pendingAnchor ? anchorLabel(pendingAnchor, slides, sections, t) : null
 
   return (
     <div className="flex w-72 shrink-0 flex-col border-l border-border bg-card">
@@ -199,12 +230,12 @@ export function CommentsPanel(props: CommentsPanelProps) {
           <Button
             variant="ghost"
             size="2xs"
-            disabled={!activeSlideId}
+            disabled={!activeTargetId}
             onClick={onAddSlideComment}
             className="gap-1 text-2xs"
           >
             <IconMessageCirclePlus className="size-3.5" aria-hidden="true" />
-            <span>{t('comments.addSlideComment')}</span>
+            <span>{isDoc ? t('comments.addSectionComment') : t('comments.addSlideComment')}</span>
           </Button>
           <Button
             variant="ghost"
@@ -265,8 +296,8 @@ export function CommentsPanel(props: CommentsPanelProps) {
         <div className="flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5">
           {(
             [
-              ['current', t('comments.scopeCurrent')],
-              ['all', t('comments.scopeAll')],
+              ['current', isDoc ? t('comments.scopeCurrentSection') : t('comments.scopeCurrent')],
+              ['all', isDoc ? t('comments.scopeAllSections') : t('comments.scopeAll')],
             ] as const
           ).map(([key, label]) => (
             <button
@@ -369,13 +400,17 @@ export function CommentsPanel(props: CommentsPanelProps) {
           {/* 空态 */}
           {filtered.length === 0 && !pendingAnchor && (
             <div className="px-2 py-8 text-center text-xs leading-relaxed text-muted-foreground">
-              {comments.length === 0 ? t('comments.empty') : t('comments.emptyFiltered')}
+              {comments.length === 0
+                ? isDoc
+                  ? t('comments.emptyDoc')
+                  : t('comments.empty')
+                : t('comments.emptyFiltered')}
             </div>
           )}
 
           {/* 线程卡片列表 */}
           {filtered.map((thread) => {
-            const meta = anchorLabel(thread.anchor, slides, t)
+            const meta = anchorLabel(thread.anchor, slides, sections, t)
             const isActive = thread.id === activeCommentId
             const isResolved = thread.status === 'resolved'
             const isCollapsed = isResolved && !expandedResolved.has(thread.id)

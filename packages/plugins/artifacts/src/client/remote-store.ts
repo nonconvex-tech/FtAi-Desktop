@@ -5,12 +5,17 @@ import type { AppLogger } from '@ftai/plugin-sdk/app'
 import type {
   ArtifactCommentStatus,
   ArtifactCommentThread,
+  ArtifactDocumentPatchResult,
+  ArtifactDocxExport,
   ArtifactEvent,
   ArtifactHtmlExport,
+  ArtifactMarkdownExport,
   ArtifactMeta,
   ArtifactSummary,
   ArtifactTextPatchResult,
   CreateArtifactCommentInput,
+  DocumentSnapshot,
+  DocumentVisualSnapshot,
   SlidesSnapshot,
 } from '../types.ts'
 
@@ -25,6 +30,27 @@ export interface ArtifactsClientBridge {
   renameArtifact(artifactId: string, title: string): Promise<ArtifactMeta>
   readSlidesSnapshot(artifactId: string): Promise<SlidesSnapshot>
   exportStandaloneHtml(artifactId: string): Promise<ArtifactHtmlExport>
+  readDocumentSnapshot(artifactId: string): Promise<DocumentSnapshot>
+  patchDocumentBlock(
+    artifactId: string,
+    baseVersion: number,
+    sectionId: string,
+    startLine: number,
+    endLine: number,
+    newMarkdown: string,
+    expectedSlice?: string,
+  ): Promise<ArtifactDocumentPatchResult>
+  writeDocumentSection(
+    artifactId: string,
+    baseVersion: number,
+    sectionId: string,
+    markdown: string,
+  ): Promise<ArtifactDocumentPatchResult>
+  exportDocumentMarkdown(artifactId: string): Promise<ArtifactMarkdownExport>
+  exportDocumentDocx(
+    artifactId: string,
+    visualSnapshots?: Record<string, DocumentVisualSnapshot>,
+  ): Promise<ArtifactDocxExport>
   patchSlideText(
     artifactId: string,
     baseVersion: number,
@@ -165,6 +191,33 @@ export function createArtifactsBridge(ctx: Context, logger: AppLogger): Artifact
     },
     async exportStandaloneHtml(artifactId) {
       return unwrap(await requireApi().exportStandaloneHtml(artifactId))
+    },
+    async readDocumentSnapshot(artifactId) {
+      const snap = unwrap(await requireApi().readDocumentSnapshot(artifactId))
+      titles.set(snap.meta.id, snap.meta.title)
+      return snap
+    },
+    async patchDocumentBlock(artifactId, baseVersion, sectionId, startLine, endLine, newMarkdown, expectedSlice) {
+      return unwrap(
+        await requireApi().patchDocumentBlock(
+          artifactId,
+          baseVersion,
+          sectionId,
+          startLine,
+          endLine,
+          newMarkdown,
+          expectedSlice,
+        ),
+      )
+    },
+    async writeDocumentSection(artifactId, baseVersion, sectionId, markdown) {
+      return unwrap(await requireApi().writeDocumentSection(artifactId, baseVersion, sectionId, markdown))
+    },
+    async exportDocumentMarkdown(artifactId) {
+      return unwrap(await requireApi().exportDocumentMarkdown(artifactId))
+    },
+    async exportDocumentDocx(artifactId, visualSnapshots) {
+      return unwrap(await requireApi().exportDocumentDocx(artifactId, visualSnapshots))
     },
     async patchSlideText(artifactId, baseVersion, slideId, textPath, newText, expectedText) {
       return unwrap(await requireApi().patchSlideText(artifactId, baseVersion, slideId, textPath, newText, expectedText))

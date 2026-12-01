@@ -1,8 +1,12 @@
 /** 前后端共享的文档产物公开 DTO 类型（纯 JSON 可序列化，不含 Node 依赖）。 */
 
-export type ArtifactTypeKey = 'slides' | (string & {})
+export type ArtifactTypeKey = 'slides' | 'document' | (string & {})
 
 export type SlideAspect = '16:9' | '4:3'
+
+export type DocumentTheme = 'editorial' | 'business' | 'research' | 'minimal'
+
+export type DocumentPaper = 'a4' | 'letter'
 
 export interface ArtifactMeta {
   readonly schemaVersion: 1
@@ -71,6 +75,66 @@ export interface SlidesSnapshot {
   readonly hasDeckCss: boolean
 }
 
+export interface DocumentConfig {
+  readonly v: 1
+  readonly title: string
+  readonly subtitle?: string
+  readonly author?: string
+  readonly date?: string
+  readonly theme: DocumentTheme
+  readonly paper: DocumentPaper
+  readonly toc: boolean
+  readonly cover: boolean
+  readonly pageNumbers: boolean
+  readonly order: readonly string[]
+}
+
+export interface DocumentHeadingInfo {
+  readonly id: string
+  readonly level: number
+  readonly text: string
+  readonly sectionId: string
+}
+
+export interface DocumentSectionInfo {
+  readonly id: string
+  readonly exists: boolean
+  readonly title: string
+  readonly wordCount: number
+  readonly headings: readonly DocumentHeadingInfo[]
+  readonly markdown: string
+  readonly updatedAt?: string
+}
+
+export interface DocumentSnapshot {
+  readonly meta: ArtifactMeta
+  readonly doc: DocumentConfig | null
+  readonly sections: readonly DocumentSectionInfo[]
+  readonly totalWordCount: number
+  readonly hasDocCss: boolean
+}
+
+export interface DocumentVisualSnapshot {
+  readonly dataUrl: string
+  readonly width: number
+  readonly height: number
+}
+
+export interface ArtifactMarkdownExport {
+  readonly title: string
+  readonly markdown: string
+}
+
+export interface ArtifactDocxExport {
+  readonly title: string
+  readonly base64: string
+}
+
+export interface ArtifactDocumentPatchResult {
+  readonly meta: ArtifactMeta
+  readonly sectionId: string
+}
+
 export type ArtifactCommentStatus = 'draft' | 'open' | 'resolved'
 
 export interface AnchorElementSnapshot {
@@ -100,6 +164,19 @@ export type ArtifactCommentAnchor =
       readonly w: number
       readonly h: number
       readonly elements?: readonly AnchorElementSnapshot[]
+    }
+  | {
+      readonly kind: 'text-quote'
+      readonly sectionId: string
+      readonly exact: string
+      readonly prefix?: string
+      readonly suffix?: string
+      readonly blockIndex?: number
+    }
+  | {
+      readonly kind: 'section'
+      readonly sectionId: string
+      readonly heading?: string
     }
 
 export interface ArtifactCommentMessage {

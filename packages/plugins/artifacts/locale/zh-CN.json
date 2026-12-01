@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "文档产物",
-    "description": "使用交互式幻灯片等文档产物框架进行创作、播放、全屏演示与确定性导出。"
+    "description": "使用交互式幻灯片与结构化文档产物框架进行创作、批注审阅与确定性导出（PDF / Word / Markdown / HTML）。"
   }
 }

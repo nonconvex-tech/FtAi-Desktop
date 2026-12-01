@@ -13,7 +13,7 @@ import {
   type ChatTurnToolCall,
   type SessionActivity,
 } from '@ftai/plugin-sdk-internal/app'
-import { IconPresentation } from '@tabler/icons-react'
+import { IconFileText, IconPresentation } from '@tabler/icons-react'
 import type { ArtifactSummary } from '../types.ts'
 import type { ArtifactsClientBridge } from './remote-store.ts'
 import type { ArtifactTabData } from './SlidesTab.tsx'
@@ -148,27 +148,32 @@ export function createSlidesCards(deps: {
 
     return (
       <ChatSummarySection title={t('summary.title')} count={n(items.length)}>
-        {items.map((item) => (
-          <ChatSummaryRow
-            key={item.id}
-            icon={IconPresentation}
-            label={item.title}
-            meta={
-              item.slideCount > 0
-                ? t('summary.slideCount', { count: n(item.slideCount) })
-                : t('summary.generating')
-            }
-            onClick={() => openArtifact(item)}
-          />
-        ))}
+        {items.map((item) => {
+          const isDoc = item.type === 'document'
+          return (
+            <ChatSummaryRow
+              key={item.id}
+              icon={isDoc ? IconFileText : IconPresentation}
+              label={item.title}
+              meta={
+                item.slideCount > 0
+                  ? t(isDoc ? 'summary.sectionCount' : 'summary.slideCount', { count: n(item.slideCount) })
+                  : t('summary.generating')
+              }
+              onClick={() => openArtifact(item)}
+            />
+          )
+        })}
       </ChatSummarySection>
     )
   }
 
-  /** 对话消息流内的 Slides 入口卡片（与原生文件产物卡视觉规范完全统一）。 */
+  /** 对话消息流内的文档产物入口卡片（按类型展示幻灯片或文档样式，与原生文件产物卡视觉规范统一）。 */
   function SlidesCard({ data }: { data: SlidesCardData }) {
     const { t, n } = useMessages(scope)
     const panels = useSidePanel()
+    const isDoc = data.type === 'document'
+    const Icon = isDoc ? IconFileText : IconPresentation
 
     const handleOpen = () => {
       bridge.rememberTitle(data.id, data.title)
@@ -183,19 +188,19 @@ export function createSlidesCards(deps: {
       <section className="overflow-hidden rounded-surface border border-border/70 bg-background">
         <div className="flex items-center gap-3 px-3 py-3">
           <div className="flex size-9 shrink-0 items-center justify-center text-primary">
-            <IconPresentation className="size-4" aria-hidden="true" />
+            <Icon className="size-4" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-medium text-foreground">{data.title}</p>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {t('card.typeSlides')}
+              {t(isDoc ? 'card.typeDocument' : 'card.typeSlides')}
               {typeof data.slideCount === 'number' && data.slideCount > 0
-                ? ` · ${t('summary.slideCount', { count: n(data.slideCount) })}`
+                ? ` · ${t(isDoc ? 'summary.sectionCount' : 'summary.slideCount', { count: n(data.slideCount) })}`
                 : ''}
             </p>
           </div>
           <Button variant="outline" size="xs" className="shrink-0" onClick={handleOpen}>
-            {t('card.open')}
+            {t(isDoc ? 'card.openDocument' : 'card.open')}
           </Button>
         </div>
       </section>

@@ -17,13 +17,13 @@ export const ARTIFACT_TOOLS = {
   commentReply: 'artifact_comment_reply',
 } as const
 
-/** 极短系统提示词引导段（英文，约 140 tokens，遵循模型可见文本规范，详细规范通过 artifact_describe 按需拉取）。 */
+/** 极短系统提示词引导段（英文，约 190 tokens，遵循模型可见文本规范，详细规范通过 artifact_describe 按需拉取）。 */
 export const ARTIFACT_SYSTEM_PROMPT = [
-  '## Document Artifacts (Slides)',
-  '- When the user asks to create or revise a presentation, slide deck, pitch deck, or PPT, build a `slides` artifact with `artifact_describe`, `artifact_create`, `artifact_write`, `artifact_read`, `artifact_list_files`, and `artifact_upload_asset`. Do not generate `.pptx` or `.ppt` files.',
-  '- Before creating or editing a `slides` artifact, call `artifact_describe` with `type: "slides"` first to read its workflow, file contract, and visual guidelines.',
-  '- When addressing user review comments on an artifact, inspect threads with `artifact_comments_list`, apply edits via `artifact_write`, and close each addressed thread with `artifact_comment_reply` (`resolve: true`).',
-  '- Users preview, annotate, edit text, present, and export the deck (PDF or standalone HTML) directly in the right panel.',
+  '## Document Artifacts (Slides & Documents)',
+  '- **Slides (`type: "slides"`)**: When the user asks to create or revise a presentation, slide deck, pitch deck, or PPT, build a `slides` artifact via `artifact_describe(type: "slides")` + `artifact_create` / `artifact_write`. Do not generate `.pptx` or `.ppt` files.',
+  '- **Documents (`type: "document"`)**: When the user asks to create a new report, research memo, proposal, PRD, meeting notes, essay, or long-form document (even if they mention Word, PDF, or Markdown), build a `document` artifact via `artifact_describe(type: "document")` + `artifact_create` / `artifact_write`. Do not write duplicate `.md`/`.docx`/`.pdf` copies to the workspace. Keep using `documents_*` tools when editing an existing user-supplied `.docx` file/template or working with `.xlsx`/`.pdf`.',
+  '- **Review comments**: When addressing user comments on any artifact, inspect threads with `artifact_comments_list`, apply edits via `artifact_write`, and close each addressed thread with `artifact_comment_reply` (`resolve: true`).',
+  '- Users read, annotate, edit, and export artifacts directly in the right panel (Slides: PDF / standalone HTML; Documents: PDF / Word `.docx` / Markdown).',
 ].join('\n')
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
@@ -65,9 +65,9 @@ export function createArtifactTools({ ctx, store, comments, registry }: Artifact
   const describe = defineTool({
     name: ARTIFACT_TOOLS.describe,
     description:
-      'Read the authoring guide (`SKILL.md`) or a named reference doc for an artifact type (e.g. `slides`). Call this before creating or modifying an artifact of that type.',
+      'Read the authoring guide (`SKILL.md`) or a named reference doc for an artifact type (`slides` or `document`). Call this before creating or modifying an artifact of that type.',
     parameters: {
-      type: { type: 'string', required: true, description: 'Artifact type key, such as "slides".' },
+      type: { type: 'string', required: true, description: 'Artifact type key: "slides" or "document".' },
       ref: { type: 'string', description: 'Optional reference filename returned in `references`, e.g. "craft.md".' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -82,9 +82,9 @@ export function createArtifactTools({ ctx, store, comments, registry }: Artifact
   const create = defineTool({
     name: ARTIFACT_TOOLS.create,
     description:
-      'Create a new empty managed artifact instance (such as `slides`) and open it in the right panel. Returns its `id` and initial `version` (1) for subsequent `artifact_write` calls.',
+      'Create a new empty managed artifact instance (`slides` or `document`) and open it in the right panel. Returns its `id` and initial `version` (1) for subsequent `artifact_write` calls.',
     parameters: {
-      type: { type: 'string', required: true, description: 'Artifact type key, e.g. "slides".' },
+      type: { type: 'string', required: true, description: 'Artifact type key: "slides" or "document".' },
       title: { type: 'string', required: true, description: 'Concise user-facing title for the artifact.' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
