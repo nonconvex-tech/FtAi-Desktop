@@ -4,6 +4,9 @@
 
   const CHANNEL = 'ftai-doc'
   const IS_PRINT = Boolean(window.__FTAI_DOC_PRINT_MODE__)
+  // 宿主源由宿主经查询参数交来：只收宿主发来的消息、只把消息发给宿主（同幻灯片舞台）
+  const expectedHostOrigin = new URLSearchParams(window.location.search).get('hostOrigin') || ''
+  const targetOrigin = expectedHostOrigin || '*'
   const sheetEl = document.getElementById('doc-sheet')
   const selectionBarEl = document.getElementById('doc-selection-bar')
 
@@ -27,10 +30,15 @@
   let dynamicPageStyleEl = null
   let mermaidInitialized = false
 
+  /** 系统开了「减少动态效果」时跳转不做平滑滚动。 */
+  function scrollBehavior() {
+    return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'
+  }
+
   function postToHost(payload) {
     if (IS_PRINT || window.parent === window) return
     try {
-      window.parent.postMessage({ channel: CHANNEL, ...payload }, '*')
+      window.parent.postMessage({ channel: CHANNEL, ...payload }, targetOrigin)
     } catch {
       // 忽略宿主页已卸载时的消息错误
     }
@@ -910,6 +918,34 @@
       textarea.focus()
     })
 
+    /* ── 面板快捷键转给宿主（同幻灯片舞台）：缩放键与 Esc ──
+       只收不带 ⌘/Ctrl/Alt 的单键：组合键留给应用（视图菜单的整窗缩放）与系统（复制、查找）；
+       就地编辑与输入时不拦，选中文字时 Esc 先收起「批注选中内容」浮条。 */
+    const HOST_KEYS = new Set(['+', '=', '-', '0', 'Escape'])
+    window.addEventListener('keydown', (event) => {
+      if (state.editingBlock || event.metaKey || event.ctrlKey || event.altKey) return
+      if (!HOST_KEYS.has(event.key)) return
+      const target = event.target
+      if (target instanceof HTMLElement && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
+      if (event.key === 'Escape' && selectionBarEl && selectionBarEl.style.display === 'inline-flex') {
+        hideSelectionBar()
+        return
+      }
+      event.preventDefault()
+      postToHost({ type: 'keydown', key: event.key })
+    })
+
+    // 触控板捏合与 Ctrl/Cmd + 滚轮交给宿主缩放，不让页面自己缩放或无响应
+    window.addEventListener(
+      'wheel',
+      (event) => {
+        if (!event.ctrlKey && !event.metaKey) return
+        event.preventDefault()
+        postToHost({ type: 'wheel-zoom', deltaY: event.deltaY })
+      },
+      { passive: false },
+    )
+
     /* ── 滚动监听：同步当前可见章节给左侧目录大纲 ── */
     let scrollTimer = 0
     window.addEventListener('scroll', () => {
@@ -1018,6 +1054,8 @@
 
   /* ── 宿主 postMessage 协议 ── */
   window.addEventListener('message', (event) => {
+    if (event.source !== window.parent) return
+    if (expectedHostOrigin && event.origin !== expectedHostOrigin) return
     const data = event.data
     if (!data || data.channel !== CHANNEL) return
 
@@ -1060,10 +1098,10 @@
     if (data.type === 'scroll-to-heading') {
       const target = data.headingId ? document.getElementById(data.headingId) : null
       if (target) {
-        target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        target.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
       } else if (data.sectionId) {
         const sec = sheetEl.querySelector(`.doc-section[data-section-id="${CSS.escape(data.sectionId)}"]`)
-        if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        if (sec) sec.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
       }
       return
     }
@@ -1073,13 +1111,13 @@
         ? sheetEl.querySelector(`mark.doc-quote-mark[data-comment-id="${CSS.escape(data.commentId)}"]`)
         : null
       if (mark) {
-        mark.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        mark.scrollIntoView({ behavior: scrollBehavior(), block: 'center' })
         mark.classList.remove('active-pulse')
         void mark.offsetWidth
         mark.classList.add('active-pulse')
       } else if (data.sectionId) {
         const sec = sheetEl.querySelector(`.doc-section[data-section-id="${CSS.escape(data.sectionId)}"]`)
-        if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        if (sec) sec.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
       }
       return
     }

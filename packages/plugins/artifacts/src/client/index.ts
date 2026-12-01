@@ -7,7 +7,7 @@ import type {} from '@ftai/plugin-sdk/remote'
 import type {} from '@ftai/plugin-artifacts/remote'
 import { createLogger } from '@ftai/plugin-sdk/app'
 import { registerChatTurnCardProvider } from '@ftai/plugin-sdk-internal/app'
-import { IconPresentation } from '@tabler/icons-react'
+import { IconFileSpark } from '@tabler/icons-react'
 import enMeta from '../../locale/en.json'
 import zhMeta from '../../locale/zh-CN.json'
 import { createDocumentTabComponent } from './DocumentTab.tsx'
@@ -15,7 +15,8 @@ import enUS from './i18n/en-US.ts'
 import zhCN from './i18n/zh-CN.ts'
 import { createArtifactsBridge } from './remote-store.ts'
 import { createSlidesCards, type SlidesCardData } from './SlidesCard.tsx'
-import { createSlidesTabComponent, type ArtifactTabData } from './SlidesTab.tsx'
+import { createSlidesTabComponent } from './SlidesTab.tsx'
+import type { ArtifactTabData } from './workspace/tab-data.ts'
 
 export const name = '@ftai/plugin-artifacts'
 export const inject = ['ftaiFeatures', 'remote']
@@ -92,7 +93,8 @@ export function apply(ctx: Context) {
     ],
     sidePanelTab: {
       component: ArtifactTab,
-      icon: IconPresentation,
+      // 标签图标按功能注册、不能按标签区分：用两种产物通用的图标，不让文档也显示成幻灯片
+      icon: IconFileSpark,
       title: (tab) => {
         const data = tab.data as ArtifactTabData | undefined
         const fallback = data?.type === 'document' ? messages.t('doc.tabTitle') : messages.t('tabTitle')

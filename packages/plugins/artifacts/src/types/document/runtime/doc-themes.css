@@ -496,7 +496,6 @@ html[data-view="paper"][data-paper="letter"] #doc-sheet {
 /* 可双击编辑块微弱悬浮态 */
 [data-doc-editable="true"] {
   border-radius: 4px;
-  transition: background-color 120ms ease;
 }
 
 [data-doc-editable="true"]:hover {
@@ -566,7 +565,6 @@ mark.doc-quote-mark {
   border-radius: 2px;
   padding: 0 1px;
   cursor: pointer;
-  transition: background-color 150ms ease;
 }
 
 mark.doc-quote-mark[data-status="open"] {
@@ -587,6 +585,12 @@ mark.doc-quote-mark.active-pulse {
   0% { background: rgba(245, 158, 11, 0.72); }
   50% { background: rgba(245, 158, 11, 0.25); }
   100% { background: rgba(250, 204, 21, 0.34); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  mark.doc-quote-mark.active-pulse {
+    animation: none;
+  }
 }
 
 /* 划词悬浮「批注」按钮 */

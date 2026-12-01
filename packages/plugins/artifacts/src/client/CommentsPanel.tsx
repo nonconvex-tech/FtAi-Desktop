@@ -1,5 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Button, ScrollArea, Textarea, useMessages } from '@ftai/plugin-sdk/app'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Button,
+  ScrollArea,
+  Textarea,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+  useMessages,
+} from '@ftai/plugin-sdk/app'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
   IconCheck,
@@ -20,6 +28,9 @@ import type {
   DocumentSectionInfo,
   SlideItemInfo,
 } from '../types.ts'
+import { MOTION } from './workspace/motion.ts'
+import { useRevealActive } from './workspace/reveal.ts'
+import { PanelHeader } from './workspace/shell.tsx'
 
 export type CommentStatusFilter = 'unresolved' | 'resolved' | 'all'
 export type CommentScopeFilter = 'current' | 'all'
@@ -38,13 +49,14 @@ export interface CommentsPanelProps {
   readonly onClose: () => void
   readonly onAddSlideComment: () => void
   readonly onCancelPending: () => void
-  readonly onCreateComment: (anchor: ArtifactCommentAnchor, body: string, sendNow: boolean) => Promise<void>
-  readonly onSendAllDrafts: () => Promise<void>
-  readonly onSendSingleDraft: (commentId: string) => Promise<void>
-  readonly onUpdateDraft: (commentId: string, body: string) => Promise<void>
-  readonly onReplyComment: (commentId: string, body: string, sendToAi: boolean) => Promise<void>
-  readonly onSetStatus: (commentId: string, status: 'open' | 'resolved') => Promise<void>
-  readonly onDeleteComment: (commentId: string) => Promise<void>
+  // 各操作返回是否成功：失败时保留输入框里已写的内容
+  readonly onCreateComment: (anchor: ArtifactCommentAnchor, body: string, sendNow: boolean) => Promise<boolean>
+  readonly onSendAllDrafts: () => Promise<boolean>
+  readonly onSendSingleDraft: (commentId: string) => Promise<boolean>
+  readonly onUpdateDraft: (commentId: string, body: string) => Promise<boolean>
+  readonly onReplyComment: (commentId: string, body: string, sendToAi: boolean) => Promise<boolean>
+  readonly onSetStatus: (commentId: string, status: 'open' | 'resolved') => Promise<boolean>
+  readonly onDeleteComment: (commentId: string) => Promise<boolean>
   readonly onSelectComment: (thread: ArtifactCommentThread) => void
 }
 
@@ -139,6 +151,9 @@ export function CommentsPanel(props: CommentsPanelProps) {
   const [replyingId, setReplyingId] = useState<string | null>(null)
   const [replyBody, setReplyBody] = useState('')
   const [expandedResolved, setExpandedResolved] = useState<ReadonlySet<string>>(() => new Set())
+  // 在画布上点批注或在列表里选中时，把那一条滚进可见区；筛选切换后同一条可能换了位置，一并重算
+  const activeCardRef = useRef<HTMLDivElement | null>(null)
+  useRevealActive(activeCardRef, activeCommentId ? `${activeCommentId}|${statusFilter}|${scopeFilter}` : null, true)
 
   // 当用户点选新锚点时清空上一次输入框草稿
   useEffect(() => {
@@ -182,8 +197,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
     if (!pendingAnchor || !newBody.trim() || submittingNew) return
     setSubmittingNew(true)
     try {
-      await onCreateComment(pendingAnchor, newBody.trim(), sendNow)
-      setNewBody('')
+      if (await onCreateComment(pendingAnchor, newBody.trim(), sendNow)) setNewBody('')
     } finally {
       setSubmittingNew(false)
     }
@@ -192,7 +206,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
   const handleSaveEdit = async (commentId: string) => {
     const trimmed = editingBody.trim()
     if (!trimmed) return
-    await onUpdateDraft(commentId, trimmed)
+    if (!(await onUpdateDraft(commentId, trimmed))) return
     setEditingId(null)
     setEditingBody('')
   }
@@ -200,7 +214,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
   const handleSubmitReply = async (commentId: string, sendToAi: boolean) => {
     const trimmed = replyBody.trim()
     if (!trimmed) return
-    await onReplyComment(commentId, trimmed, sendToAi)
+    if (!(await onReplyComment(commentId, trimmed, sendToAi))) return
     setReplyingId(null)
     setReplyBody('')
   }
@@ -217,40 +231,26 @@ export function CommentsPanel(props: CommentsPanelProps) {
   const pendingMeta = pendingAnchor ? anchorLabel(pendingAnchor, slides, sections, t) : null
 
   return (
-    <div className="flex w-72 shrink-0 flex-col border-l border-border bg-card">
-      {/* 抽屉头 */}
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2">
-        <div className="flex items-center gap-1.5">
-          <span className="text-xs font-medium text-foreground">{t('comments.title')}</span>
-          <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs tabular-nums text-muted-foreground">
-            {String(comments.length)}
-          </span>
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="ghost"
-            size="2xs"
-            disabled={!activeTargetId}
-            onClick={onAddSlideComment}
-            className="gap-1 text-2xs"
-          >
-            <IconMessageCirclePlus className="size-3.5" aria-hidden="true" />
-            <span>{isDoc ? t('comments.addSectionComment') : t('comments.addSlideComment')}</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="icon-2xs"
-            onClick={onClose}
-            aria-label={t('comments.cancel')}
-          >
-            <IconX className="size-3.5" aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
+    <div className={`flex w-72 shrink-0 flex-col border-l border-border-subtle bg-background ${MOTION.drawer}`}>
+      {/* 抽屉头：与左侧栏同一标题行 */}
+      <PanelHeader title={t('comments.title')} count={String(comments.length)}>
+        <Button variant="ghost" size="3xs" disabled={!activeTargetId} onClick={onAddSlideComment}>
+          <IconMessageCirclePlus aria-hidden="true" />
+          <span>{isDoc ? t('comments.addSectionComment') : t('comments.addSlideComment')}</span>
+        </Button>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon-2xs" onClick={onClose} aria-label={t('comments.close')}>
+              <IconX aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{t('comments.close')}</TooltipContent>
+        </Tooltip>
+      </PanelHeader>
 
       {/* 批量派发待发批注横幅 */}
       {draftComments.length > 0 && (
-        <div className="shrink-0 border-b border-border bg-muted/40 px-3 py-2">
+        <div className="shrink-0 border-b border-border-subtle bg-muted/40 px-3 py-2">
           <Button
             variant="default"
             size="xs"
@@ -269,7 +269,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
       )}
 
       {/* 双维筛选条 */}
-      <div className="flex shrink-0 items-center justify-between gap-1 border-b border-border/70 px-2.5 py-1.5">
+      <div className="flex shrink-0 items-center justify-between gap-1 border-b border-border-subtle px-2.5 py-1.5">
         <div className="flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5">
           {(
             [
@@ -282,7 +282,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
               key={key}
               type="button"
               onClick={() => setStatusFilter(key)}
-              className={`rounded px-1.5 py-0.5 text-2xs transition-colors ${
+              className={`rounded px-1.5 py-0.5 text-2xs ${
                 statusFilter === key
                   ? 'bg-background font-medium text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground'
@@ -304,7 +304,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
               key={key}
               type="button"
               onClick={() => setScopeFilter(key)}
-              className={`rounded px-1.5 py-0.5 text-2xs transition-colors ${
+              className={`rounded px-1.5 py-0.5 text-2xs ${
                 scopeFilter === key
                   ? 'bg-background font-medium text-foreground shadow-xs'
                   : 'text-muted-foreground hover:text-foreground'
@@ -433,7 +433,8 @@ export function CommentsPanel(props: CommentsPanelProps) {
             return (
               <div
                 key={thread.id}
-                className={`flex flex-col gap-1.5 rounded-md border p-2.5 transition-colors ${
+                ref={isActive ? activeCardRef : undefined}
+                className={`flex flex-col gap-1.5 rounded-md border p-2.5 ${
                   isActive ? 'border-primary bg-background shadow-xs' : 'border-border/80 bg-background/70 hover:border-border'
                 }`}
               >

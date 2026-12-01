@@ -25,6 +25,14 @@
   let currentVersion = Number(query.get('v') || '1') || 1
   let currentDeckCssVersion = -1
   let renderToken = 0
+  /** 上一次画出的页：换页时新页淡入，同一页的流式刷新原地替换不闪。 */
+  let shownSlideId = ''
+  let zoomAnimTimer = 0
+
+  /** 系统开了「减少动态效果」时不播放换页与缩放过渡。 */
+  function reducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+  }
 
   let isPresenting = false
   let commentMode = false
@@ -701,6 +709,10 @@
 
     canvas.innerHTML = ''
     canvas.appendChild(template.content)
+    if (mode === 'stage' && slideId !== shownSlideId && !reducedMotion() && typeof canvas.animate === 'function') {
+      canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+    }
+    shownSlideId = slideId
 
     // 先对静态 DOM 标注路径，再执行页面脚本，确保动态生成节点不会被误标为静态可编辑文本
     const rootSection = canvas.querySelector(':scope > section')
@@ -746,8 +758,14 @@
     }
 
     if (msg.type === 'set-zoom' && mode === 'stage') {
-      const nextZoom = typeof msg.zoom === 'number' && Number.isFinite(msg.zoom) ? msg.zoom : 1
-      currentZoom = Math.max(0.5, Math.min(3, nextZoom))
+      const nextZoom = Math.max(0.5, Math.min(3, typeof msg.zoom === 'number' && Number.isFinite(msg.zoom) ? msg.zoom : 1))
+      // 缩放的那一下才开过渡（见 stage.html 的 .ftai-zoom-anim）；拖动面板引起的尺寸变化仍即时跟随
+      if (nextZoom !== currentZoom && !reducedMotion()) {
+        document.body.classList.add('ftai-zoom-anim')
+        window.clearTimeout(zoomAnimTimer)
+        zoomAnimTimer = window.setTimeout(() => document.body.classList.remove('ftai-zoom-anim'), 200)
+      }
+      currentZoom = nextZoom
       applyCanvasSize()
       return
     }
@@ -823,16 +841,12 @@
 
   if (mode === 'stage') {
     window.addEventListener('keydown', (event) => {
-      // 静态文本内联编辑期间不拦截键盘，避免空格/方向键/快捷键干扰打字
-      if (activeEditingEl) return
+      // 静态文本内联编辑期间不拦截键盘，避免空格/方向键/快捷键干扰打字；
+      // 面板快捷键都是单键，带 ⌘/Ctrl/Alt 的组合留给应用（视图菜单的整窗缩放）与系统（复制、查找）
+      if (activeEditingEl || event.metaKey || event.ctrlKey || event.altKey) return
       if (['ArrowRight', 'ArrowLeft', 'ArrowUp', 'ArrowDown', ' ', 'PageUp', 'PageDown', 'Escape', 'f', 'F', 'c', 'C', '+', '=', '-', '0'].includes(event.key)) {
         event.preventDefault()
-        postToHost({
-          type: 'keydown',
-          key: event.key,
-          ctrlKey: event.ctrlKey,
-          metaKey: event.metaKey,
-        })
+        postToHost({ type: 'keydown', key: event.key })
       }
     })
 

@@ -16,7 +16,7 @@ import {
 import { IconFileText, IconPresentation } from '@tabler/icons-react'
 import type { ArtifactSummary } from '../types.ts'
 import type { ArtifactsClientBridge } from './remote-store.ts'
-import type { ArtifactTabData } from './SlidesTab.tsx'
+import type { ArtifactTabData } from './workspace/tab-data.ts'
 
 export interface SlidesCardData {
   readonly id: string
