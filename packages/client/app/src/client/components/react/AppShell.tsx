@@ -218,7 +218,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
               </div>
             </aside>}
             {/* 会话侧栏常驻挂载：切到无侧栏一级视图时由外层 react-shell-context 隐藏并置 inert，
-                打开设置或其他上下文侧栏时以 content-visibility: hidden 保活，避免 display: none 引发重排与溢出回弹。 */}
+                打开设置或其他上下文侧栏时以 visibility: hidden 保活，避免 display: none 引发重排与溢出回弹（不用 content-visibility 的原因见 index.css）。 */}
             <div className="react-shell-sidebar-keepalive flex h-full min-h-0 w-full flex-col" hidden={settingsOpen || !!ContextPane} {...(settingsOpen || ContextPane ? { inert: '', 'aria-hidden': true as const } : {})}>
               <Sidebar application={application} shell={shell} />
             </div>
