@@ -45,7 +45,7 @@ FtAi Desktop 是一个装在你电脑上的全功能 AI Agent：会读写文件�
 
 前往[官网](https://ftai.chat/desktop/)下载安装包：
 
-- macOS 12 及以上（Apple 芯片）；Intel 版本已暂停发布
+- macOS 13 及以上（Apple 芯片）；Intel 版本已暂停发布
 - Windows 10 及以上（64 位）
 - Linux 服务器：安装 `ftai` 命令行，见 [Linux 服务器](https://ftai.chat/desktop/docs/linux)
 

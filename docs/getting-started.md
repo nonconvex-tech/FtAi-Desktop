@@ -10,7 +10,7 @@ description: 下载、安装并启动 FtAi Desktop，完成登录或自定义模
 
 | 平台 | 最低要求 | 说明 |
 | --- | --- | --- |
-| **macOS** | macOS 12 及以上（Apple 芯片） | 提供 Apple 芯片（M 系列）安装包；Intel 芯片版本已暂停发布。「电脑操控」功能需 macOS 14 及以上。 |
+| **macOS** | macOS 13 及以上（Apple 芯片） | 提供 Apple 芯片（M 系列）安装包；Intel 芯片版本已暂停发布。「电脑操控」功能需 macOS 14 及以上。 |
 | **Windows** | Windows 10 及以上（64 位 / x64） | 提供 64 位安装程序。 |
 | **Linux** | 64 位（x86_64）主流发行版 | 无桌面服务器使用 `ftai` 命令行工具，由手机或电脑远程连接，见 [Linux 服务器](linux.md)。 |
 

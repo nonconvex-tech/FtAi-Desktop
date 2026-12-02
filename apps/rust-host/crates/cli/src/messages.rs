@@ -1453,11 +1453,11 @@ impl Text {
         text!(
             self.lang,
             format!(
-                "{}：回到 FtAi 桌面端「添加新的 Linux 服务器」，重新生成命令再运行",
+                "{}：回到 FtAi 桌面端「接入 Linux 服务器」，重新生成命令再运行",
                 s.bad("这条命令里的添加码已失效")
             ),
             format!(
-                "{}: go back to \"Add a new Linux server\" in the FtAi desktop app, get a new command and run it",
+                "{}: go back to \"Add Linux server\" in the FtAi desktop app, get a new command and run it",
                 s.bad("The join code in this command is no longer valid")
             ),
         )

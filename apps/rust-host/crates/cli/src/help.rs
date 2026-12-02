@@ -105,8 +105,8 @@ pub const COMMANDS: &[CommandHelp] = &[
             short: None,
             takes_value: true,
             about: (
-                "桌面端「添加新的 Linux 服务器」提供的添加码：浏览器确认一次即可自动配对",
-                "Join code from \"Add a new Linux server\" in the desktop app for automatic pairing",
+                "桌面端「接入 Linux 服务器」提供的添加码：浏览器确认一次即可自动配对",
+                "Join code from \"Add Linux server\" in the desktop app for automatic pairing",
             ),
         }],
         notes: Some((

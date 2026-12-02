@@ -40,7 +40,7 @@ pub fn audit_record(
         "turn_id": reviewed.turn.to_string(),
         "review_id": reviewed.review_id,
         "target_item_id": reviewed.call_id,
-        // 子 Agent 不送审，只有主会话的回合
+        // 委派子 Agent 也会送审，此处保留 "main_turn" 以兼容 v1 审计记录格式
         "request_source": "main_turn",
         "action": redact_json(&reviewed.action.to_json()),
     });

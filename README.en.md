@@ -47,7 +47,7 @@ FtAi Desktop is a full-featured AI agent that runs on your own computer. It read
 
 Download installers from the [website](https://ftai.chat/desktop/):
 
-- macOS 12 or later (Apple silicon); Intel builds are paused
+- macOS 13 or later (Apple silicon); Intel builds are paused
 - Windows 10 or later (64-bit)
 - Linux servers: install the `ftai` command line; see [Linux servers](https://ftai.chat/desktop/docs/linux)
 
