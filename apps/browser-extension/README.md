@@ -2,7 +2,7 @@
 
 让模型操作 Chrome 里本对话自己的标签页。扩展经 Chrome 原生消息连到本机宿主 `ftai-browser-host`（`apps/browser-host`），宿主再连到 FtAi。目前只支持 macOS + Google Chrome。
 
-Chrome 扩展开不开放跟随管理端的远程开关（能力键 `@ftai/browser-extension`，见下文「开放开关」），开发版与正式版同一规则，运行中当场生效；关着时没有「设置 → 浏览器」里的 Chrome 分组、模型工具里没有 Chrome、主进程不建 socket 也不装本机组件。正式档以 **Chrome 应用商店上架**为主路径，同时保留**离线直装包**作为兜底（覆盖无法访问应用商店的环境，见「上架与离线直装」）；两者共用商店分配的同一个扩展 ID 与公钥，无需维护双 ID；开发档仍是从源码构建后用「加载已解压的扩展程序」安装。
+Chrome 扩展开不开放跟随管理端的远程开关（能力键 `@ftai/browser-extension`，见下文「开放开关」），开发版与正式版同一规则，运行中当场生效；关着时没有「设置 → 浏览器」里的 Chrome 分组、模型工具里没有 Chrome、主进程不建 socket 也不装本机组件。正式档以 **Chrome 应用商店上架**为基础：设置页的主按钮是「安装到 Chrome」（外部安装，Chrome 重启后自己从应用商店下载，见「外部安装」），应用商店页作为备用入口，同时保留**离线直装包**作为兜底（覆盖无法访问应用商店的环境，见「上架与离线直装」）；几条路共用商店分配的同一个扩展 ID 与公钥，无需维护双 ID；开发档仍是从源码构建后用「加载已解压的扩展程序」安装。
 
 Chrome 与内置浏览器共用一套工具：模型只看到 `ftai_browser` / `browser_*`。`browser_open` 带 `browser: "chrome"` 时在 Chrome 打开，其余工具按 `external:` 开头的标签页编号交给 Chrome。Chrome 一侧只操作本对话自己的标签页分组，不列出、不读取用户已有的标签页。
 
@@ -43,7 +43,7 @@ env -u NODE_OPTIONS FTAI_BROWSER_CHANNEL=production pnpm dev:electron
 
 | 操作 | 本机宿主 | Chrome 扩展 | 预期状态与恢复方式 |
 |---|---|---|---|
-| Chrome 扩展开放（FtAi 启动时开关已开，或运行中打开） | 确保当前档位副本及清单就绪：缺了装、坏了修、正常不动 | 不代为安装或启用 | 无须操作，后续自动连接 |
+| Chrome 扩展开放（FtAi 启动时开关已开，或运行中打开） | 确保当前档位副本及清单就绪：缺了装、坏了修、正常不动 | 不自动安装；正式档用户在设置页点「安装到 Chrome」并确认后才写外部安装清单，启用仍由用户在 Chrome 的提示里点 | 扩展装好、启用后自动连接 |
 | 运行中关掉开关 | 保留（不删清单与副本） | socket 停掉，扩展按断线照旧低频重试 | Chrome 分组与模型的 Chrome 工具当场撤下；再打开时自动连上 |
 | 设置页「重试」（只在安装失败时出现） | 再确保一次当前档位副本及清单 | 不变 | 成功后变为「管理」；再次失败仍显示原因 |
 | FtAi「打开 Chrome 扩展管理页」 | 不变 | 指定 Chrome 打开管理首页 | 用户自行用开发者模式加载当前档位产物 |
@@ -56,8 +56,28 @@ env -u NODE_OPTIONS FTAI_BROWSER_CHANNEL=production pnpm dev:electron
 
 正式档支持两条安装渠道，共用 Chrome 应用商店分配的**同一个扩展 ID 与公钥**（写在 `channels.json` 的 `production` 档）：
 
-- **主路径（Chrome 应用商店）**：设置页直接引导用 Chrome 打开 `https://chromewebstore.google.com/detail/<正式档 ID>` 安装，无需开启开发者模式并支持商店自动更新；
+- **主路径（安装到 Chrome）**：FtAi 写一份外部安装清单，Chrome 重启后从应用商店下载扩展并提示启用，无需开启开发者模式并支持商店自动更新，见下节「外部安装」；
+- **备用（应用商店页）**：设置页在「安装到 Chrome」下方给「也可以在应用商店安装」，用 Chrome 打开 `https://chromewebstore.google.com/detail/<正式档 ID>`；用户在 Chrome 里移除过扩展时它改为主操作；
 - **兜底路径（离线直装包）**：覆盖无法访问 Chrome 应用商店的环境。构建注入了 `FTAI_BROWSER_EXTENSION_DOWNLOAD_URL` 时，设置页在商店引导下方折叠提供离线安装包下载，引导用户用 Chrome 下载带商店公钥的 zip，在开发者模式下拖进 `chrome://extensions`（与商店版同 ID，可直接复用同一本机组件清单与宿主身份核对）。没设下载地址的构建（开源构建、本地构建）只显示商店入口。
+
+### 外部安装
+
+只做 macOS、正式档、Google Chrome（Beta、Canary 等其他版本和其他浏览器不做），入口只在「设置 → 浏览器」的 Chrome 分组与「管理」详情页，扩展没装时出现。做法参考 Claude 桌面端：
+
+1. 用户点「安装到 Chrome」，先弹确认框说明扩展能读取和操作 Chrome 里打开的网页、这些内容只在用户让 FtAi 操作 Chrome 时读取并发给用户选择的模型；取消则什么都不写。
+2. 确认后主进程依次检查：没找到 Google Chrome → 提示先安装，不写；扩展已经装上 → 不写；用户在 Chrome 里移除过（任一配置的 `Secure Preferences` 或 `Preferences` 里 `extensions.external_uninstalls` 记着这个 ID，扫描范围与扩展检测相同）→ 不写，引导去应用商店；否则写清单。
+3. 清单是 `~/Library/Application Support/Google/Chrome/External Extensions/<正式档 ID>.json`，内容只有应用商店的更新地址 `{"external_update_url":"https://clients2.google.com/service/update2/crx"}`，先写临时文件再改名。写好后设置页显示「已添加到 Chrome」，并问要不要现在重启 Chrome。
+4. Chrome 只在启动时读清单。选「现在重启」：Chrome 开着就用 `osascript` 请它正常退出（与在 Chrome 里选「退出」一样），最多等 20 秒（取自 Claude 桌面端，产品约束），退出后再用 Chrome 打开；Chrome 没开就直接打开。没能让 Chrome 退出时——20 秒内没退出（比如卡在网页的离开提示）、`osascript` 失败（比如 macOS 没放行）、查不了 Chrome 进程——提示用户手动重启，不强制结束 Chrome。选「以后」时设置页留着「重启 Chrome」，点它同样先问一次再重启；不点的话，下次打开 Chrome 时一样会提示。
+5. Chrome 读到清单后从应用商店下载扩展，弹框让用户启用；启用后扩展连上，设置页显示已连接。重启后没看到提示多半是连不上应用商店，有离线包的构建引导改用离线安装。
+
+约定：
+
+- **不清除移除记录**：用户在 Chrome 里移除过就是不要它，FtAi 不改 Chrome 的配置去重新装上，只引导去应用商店；移除记录只读，不写回。
+- **清单从不删除**：关掉管理端开关、退出 FtAi 都不删，与本机组件一样；开关关着时也不写，关的时候等在途的写入写完。
+- **所有 Chrome 用户都会看到提示**：清单在 Chrome 数据目录的根上，对这台电脑这个系统账号下的每个 Chrome 用户（配置）都生效，每个 Chrome 用户各自在提示里点启用。
+- 状态里的 `externalManifest` 是清单文件在不在，与扩展是否已装在同一次检测里算；清单在而扩展没装，设置页按「等 Chrome 重启」显示。这时还会只读地查一次移除记录（`externalRemoved`）：扩展按清单装上后用户又在 Chrome 里移除了（或在启用提示里点了移除），Chrome 不会再按清单安装，设置页改为说明移除过、引导去应用商店，不一直停在等待状态。
+- **自动重启不保证成功**：FtAi 没有为退出 Chrome 申请发送 Apple 事件的签名权限，签名版能不能用 `osascript` 让 Chrome 退出，取决于 macOS 是否放行（可能先询问用户，也可能直接拒绝）。不放行时按上面第 4 步提示用户手动重启；清单已经写好，用户自己重启 Chrome 后一样会提示启用。主进程日志里有 `[ExternalBrowser] chrome_quit_failed`（带退出码与错误输出）可查原因。
+- 外部安装同样从应用商店下载，商店条目发布之前装不上；连不上商店的用户仍要靠离线包。
 
 **版本号**：扩展单独管理版本号（`apps/browser-extension/package.json` 的 `version`），从 `1.0.0` 起，**只有改了扩展才升**，不跟着 FtAi 的版本走。FtAi 构建时把这个版本作为配套版本带上（主进程常量 `__FTAI_BROWSER_EXTENSION_VERSION__`）；已连接的扩展比它旧、协议没变时，详情页提示「有新版扩展」（模型照常可用）。版本比较逐段按数字比，缺的段按 0，最多 4 段，读不懂的版本号不提示。
 

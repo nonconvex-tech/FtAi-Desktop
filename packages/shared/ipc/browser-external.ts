@@ -6,10 +6,12 @@ import type {
   ExternalCloseResult,
   ExternalGroupParams,
   ExternalGroupTab,
+  ExternalInstallResult,
   ExternalNavigationResult,
   ExternalOpenParams,
   ExternalReadParams,
   ExternalReadResult,
+  ExternalRestartResult,
   ExternalTabParams,
 } from "../browser/external/protocol";
 
@@ -70,6 +72,18 @@ export const browserExternalIpc = {
    * 构建没有下载地址时报 `download_unavailable`。
    */
   openDownload: defineInvoke<void, { ok: true }>("browser_external_open_download"),
+  /**
+   * 「安装到 Chrome」（外部安装，macOS 正式档）：往 Chrome 的 External Extensions 目录写一份指向应用商店的清单。
+   * 渲染进程**不带任何参数**：扩展 ID 与更新地址都由主进程决定。用户在 Chrome 里移除过、或没装 Chrome 时不写清单，
+   * 以结果交回（不作为 IPC 失败）；写文件失败报 `external_install_failed`，它与 `download_unavailable` 一样不是 Chrome 协议的错误。
+   */
+  installToChrome: defineInvoke<void, { result: ExternalInstallResult }>("browser_external_install_to_chrome"),
+  /**
+   * 写好清单后重启 Chrome，让它读到清单：开着就退出再打开，没开就直接打开；
+   * 没能让它退出时交回 `quit_timeout`（时限内没退出、osascript 失败如 macOS 没放行控制 Chrome、查不了 Chrome 进程），
+   * 不强制结束，由用户手动重启。打不开 Chrome 报 `chrome_open_failed`。
+   */
+  restartChrome: defineInvoke<void, { result: ExternalRestartResult }>("browser_external_restart_chrome"),
   /** 推给所有窗口；带上扩展是否已装、扩展目录与宿主状态，界面无需再查一次。 */
   statusChanged: defineEvent<ExternalBrowserStatus>("browser_external_status_changed"),
   /**

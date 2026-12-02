@@ -35,14 +35,27 @@ async function profileHasExtension(profile: string, id: string): Promise<boolean
   return isDirectory(join(profile, "Extensions", id));
 }
 
-export async function detectChromeExtension(options: { channel: BrowserChannel; chromeDirectory?: string }): Promise<boolean> {
-  const root = options.chromeDirectory ?? join(homedir(), "Library", "Application Support", "Google", "Chrome");
+/** macOS 上 Google Chrome 的用户数据目录（各配置目录与 External Extensions 都在它下面）。 */
+export function defaultChromeDirectory(): string {
+  return join(homedir(), "Library", "Application Support", "Google", "Chrome");
+}
+
+/**
+ * 要扫描的 Chrome 配置目录：Chrome 根目录本身加它下面每个一级子目录，不往下递归。
+ * 扩展检测与「是否移除过」共用这一个范围，两者对「本机 Chrome」的理解才一致。
+ */
+export async function chromeProfileDirectories(root: string): Promise<string[]> {
   const profiles = [root];
   try {
     for (const entry of await readdir(root, { withFileTypes: true })) {
       if (entry.isDirectory()) profiles.push(join(root, entry.name));
     }
   } catch { /* 根目录不可读时仍尝试根配置，不扩大扫描范围。 */ }
+  return profiles;
+}
+
+export async function detectChromeExtension(options: { channel: BrowserChannel; chromeDirectory?: string }): Promise<boolean> {
+  const profiles = await chromeProfileDirectories(options.chromeDirectory ?? defaultChromeDirectory());
   for (const profile of profiles) {
     if (await profileHasExtension(profile, channels[options.channel].extensionId)) return true;
   }

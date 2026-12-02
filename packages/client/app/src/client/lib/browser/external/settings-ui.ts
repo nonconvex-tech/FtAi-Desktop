@@ -1,4 +1,9 @@
-import type { ExternalBrowserErrorCode, ExternalBrowserStatus, ExternalNativeHostErrorCode } from "@shared/browser/external/protocol";
+import type {
+  ExternalBrowserErrorCode,
+  ExternalBrowserStatus,
+  ExternalInstallResult,
+  ExternalNativeHostErrorCode,
+} from "@shared/browser/external/protocol";
 
 export interface ExternalBrowserSettingsUi {
   /**
@@ -15,7 +20,7 @@ export interface ExternalBrowserSettingsUi {
   /** 设置页主页面是否显示安装步骤卡片（开发档：从源码构建后「加载已解压」）。 */
   installGuide: boolean;
   /**
-   * 正式档的 Chrome 应用商店安装引导（主路径）：前往商店安装 → 确认连接。
+   * 正式档的安装引导：主按钮「安装到 Chrome」（形态见 `externalInstall`）→ 确认连接，应用商店降为备用一行。
    * 显示条件与 `installGuide` 相同（本机组件就绪、扩展没装），只是档位不同，两者互斥。
    */
   storeGuide: boolean;
@@ -34,6 +39,20 @@ export interface ExternalBrowserSettingsUi {
    * 商店可作为更新入口，不依赖构建是否带离线下载地址。
    */
   updateAvailable: boolean;
+  /**
+   * 外部安装（正式档、本机组件就绪、扩展没装）：
+   * - `"available"`：显示「安装到 Chrome」主按钮（移除过时主按钮换成前往应用商店，见 `externalInstallBlocked`）；
+   * - `"pending"`：清单已写好、Chrome 没有记着移除过，等 Chrome 重启后安装；
+   * 开发档、扩展已装（含已连接、已装未启用、用离线包装的）、本机组件没就绪、平台不支持时为 null。
+   */
+  externalInstall: "available" | "pending" | null;
+  /**
+   * 装不上的原因，只在 `externalInstall` 为 `"available"` 时有（等 Chrome 安装时不看）：
+   * - `"removed"`：Chrome 记着用户移除过（状态里的 `externalRemoved`，或上一次「安装到 Chrome」因此没写清单），
+   *   Chrome 不会再按清单安装，改为引导去应用商店；
+   * - `"chrome_missing"`：上一次「安装到 Chrome」没有找到 Google Chrome。
+   */
+  externalInstallBlocked: "removed" | "chrome_missing" | null;
 }
 
 /**
@@ -58,9 +77,27 @@ export function extensionVersionBehind(current: string | undefined, paired: stri
   return false;
 }
 
+/**
+ * 外部安装两项的推导，调用方已确认前提（正式档、本机组件就绪、扩展没装）：
+ * - Chrome 记着移除过：不会再按清单安装，清单在也不再等，说明移除过、引导去应用商店；
+ * - 清单在：等 Chrome 重启后安装，这时不说明上一次没写清单的原因；
+ * - 其余可以安装，带上上一次没写清单的原因（移除过 / 找不到 Chrome）。
+ */
+function externalInstallState(
+  status: ExternalBrowserStatus,
+  lastInstall: ExternalInstallResult | null | undefined,
+): Pick<ExternalBrowserSettingsUi, "externalInstall" | "externalInstallBlocked"> {
+  if (status.externalRemoved) return { externalInstall: "available", externalInstallBlocked: "removed" };
+  if (status.externalManifest) return { externalInstall: "pending", externalInstallBlocked: null };
+  const blocked = lastInstall === "removed" || lastInstall === "chrome_missing" ? lastInstall : null;
+  return { externalInstall: "available", externalInstallBlocked: blocked };
+}
+
 export function getExternalBrowserSettingsUi(
   status: ExternalBrowserStatus,
-  _error: ExternalBrowserErrorCode | "download_unavailable" | null,
+  _error: ExternalBrowserErrorCode | "download_unavailable" | "external_install_failed" | null,
+  /** 上一次「安装到 Chrome」的结果；没点过为 null 或不传。 */
+  lastInstall?: ExternalInstallResult | null,
 ): ExternalBrowserSettingsUi {
   const supported = status.state !== "unsupported";
   // 平台不支持时不看宿主状态：按「当前系统暂不支持」显示，不算安装失败
@@ -83,6 +120,11 @@ export function getExternalBrowserSettingsUi(
   // 有新版：协议没变才比版本（协议不符时由上一条接手），商店可直接更新所以不再强依赖离线下载地址；开发档随源码走、不比
   const updateAvailable = production && status.state === "connected"
     && extensionVersionBehind(status.browser.extensionVersion, status.pairedExtensionVersion);
+  // 外部安装与商店引导同一前提（正式档、本机组件就绪、扩展没装）：扩展一装上（不论从哪装的）就不再出现，
+  // 上一次的结果与移除记录也随之不看，换到开发档同样不看
+  const { externalInstall, externalInstallBlocked } = guide && production
+    ? externalInstallState(status, lastInstall)
+    : { externalInstall: null, externalInstallBlocked: null };
   return {
     // 字段缺省（主进程还没开始检查）与正在装一样按「正在准备」显示；「重试」只在失败时出现
     primary: !supported ? null : hostReady ? "manage" : hostFailure ? "retry" : "preparing",
@@ -96,6 +138,8 @@ export function getExternalBrowserSettingsUi(
     downloadFallback: guide && production && download,
     updateRequired,
     updateAvailable,
+    externalInstall,
+    externalInstallBlocked,
   };
 }
 

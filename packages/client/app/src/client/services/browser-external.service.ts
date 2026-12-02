@@ -28,6 +28,10 @@ export interface BrowserExternalService {
   openWebStore(): Response<typeof browserExternalIpc.openWebStore>;
   /** 用 Chrome 下载配套版本的扩展 zip（离线直装兜底，地址由主进程拼出，不带参数）。 */
   openDownload(): Response<typeof browserExternalIpc.openDownload>;
+  /** 「安装到 Chrome」：主进程写外部安装清单（不带参数）；移除过、没装 Chrome 以结果交回，写文件失败报 `external_install_failed`。 */
+  installToChrome(): Response<typeof browserExternalIpc.installToChrome>;
+  /** 写好清单后重启 Chrome；没能让它退出（含超时、macOS 没放行、查不了进程）交回 `quit_timeout`，打不开 Chrome 报 `chrome_open_failed`。 */
+  restartChrome(): Response<typeof browserExternalIpc.restartChrome>;
   subscribe(listener: (status: ExternalBrowserStatus) => void): Promise<() => void>;
   // 以对话分组为边界的方法；没有列出用户全部标签页、切换标签页
   groupList(params: ExternalGroupParams): Promise<IpcResult<{ tabs: ExternalGroupTab[] }>>;
@@ -69,6 +73,8 @@ export const browserExternalService: BrowserExternalService = {
   enabled: () => lastEnabled,
   openWebStore: () => callResult(browserExternalIpc.openWebStore),
   openDownload: () => callResult(browserExternalIpc.openDownload),
+  installToChrome: () => callResult(browserExternalIpc.installToChrome),
+  restartChrome: () => callResult(browserExternalIpc.restartChrome),
   subscribe: async (listener) => subscribe(browserExternalIpc.statusChanged, listener),
   // 事件来自主进程，同样按不可信数据处理：没有对话 ID 或不是字符串的丢弃，不记任何对话
   onControlCancelled: (handler) => subscribe(browserExternalIpc.controlCancelled, (payload) => {
