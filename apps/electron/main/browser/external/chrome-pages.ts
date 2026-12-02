@@ -4,9 +4,17 @@ import { ExternalBrowserError } from "@shared/browser/external/protocol";
 import { resolveMacAppPath } from "../../ipc/launcher.ipc";
 import type { BrowserChannel } from "./channel";
 
+/**
+ * 本机 Google Chrome 应用的路径，找不到时为 null。打开 Chrome 页面、外部安装判断有没有 Chrome、重启 Chrome 都用它，
+ * 几处对「本机的 Chrome」的理解才一致。
+ */
+export function findChromeApp(): string | null {
+  return resolveMacAppPath({ macAppNames: ["Google Chrome.app"], macBundleIds: ["com.google.Chrome"] });
+}
+
 export async function openChromeExtensionsPage(channel: BrowserChannel, detail = false): Promise<{ ok: true }> {
   try {
-    const appPath = resolveMacAppPath({ macAppNames: ["Google Chrome.app"], macBundleIds: ["com.google.Chrome"] });
+    const appPath = findChromeApp();
     if (!appPath) throw new Error("chrome_missing");
     const url = detail ? `chrome://extensions/?id=${channels[channel].extensionId}` : "chrome://extensions";
     // 固定 Chrome 与管理地址，既不经过默认浏览器，也不接受 Renderer 传任意 URL 或命令参数。
@@ -34,7 +42,7 @@ export function chromeWebStoreUrl(): string {
  */
 export async function openChromeWebStore(): Promise<{ ok: true }> {
   try {
-    const appPath = resolveMacAppPath({ macAppNames: ["Google Chrome.app"], macBundleIds: ["com.google.Chrome"] });
+    const appPath = findChromeApp();
     if (!appPath) throw new Error("chrome_missing");
     await new Promise<void>((resolve, reject) => {
       execFile("/usr/bin/open", ["-a", appPath, chromeWebStoreUrl()], error => error ? reject(error) : resolve());
@@ -60,7 +68,7 @@ export function extensionDownloadUrl(directory: string, version: string): string
  */
 export async function openExtensionDownload(directory: string, version: string): Promise<{ ok: true }> {
   try {
-    const appPath = resolveMacAppPath({ macAppNames: ["Google Chrome.app"], macBundleIds: ["com.google.Chrome"] });
+    const appPath = findChromeApp();
     if (!appPath) throw new Error("chrome_missing");
     const url = extensionDownloadUrl(directory, version);
     await new Promise<void>((resolve, reject) => {

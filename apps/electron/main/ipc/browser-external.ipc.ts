@@ -9,7 +9,12 @@ import type { InvokeContract } from "@shared/ipc/contract";
 import { ChromeAgentController } from "../browser/external/chrome-agent-controller";
 import type { NativeHostManager } from "../browser/external/host-install";
 import { detectChromeExtension } from "../browser/external/extension-status";
-import { openChromeExtensionsPage, openChromeWebStore, openExtensionDownload } from "../browser/external/chrome-pages";
+import {
+  findChromeApp, openChromeExtensionsPage, openChromeWebStore, openExtensionDownload,
+} from "../browser/external/chrome-pages";
+import {
+  externalManifestExists, installToChrome, removedFromChrome, restartChrome,
+} from "../browser/external/external-install";
 import { emit, handle as handleOnce, unhandle } from "./handle";
 
 /**
@@ -34,6 +39,11 @@ export interface BrowserExternalIpcOptions {
   downloadUrl?: string;
   /** 配套的扩展版本：下载 `ftai-browser-extension-<版本>.zip`，界面据此判断已连接的扩展是否落后。 */
   extensionVersion?: string;
+  /**
+   * 外部安装（「安装到 Chrome」「重启 Chrome」两个通道与状态里的 `externalManifest`）：只在 macOS 正式档给，
+   * 不给时两个通道不注册、状态里不带清单。`track` 把写清单记成在途写入：管理端关掉开关时等它写完再撤，关好之后不再写。
+   */
+  externalInstall?: { track: <T>(write: Promise<T>) => Promise<T> };
 }
 
 /**
@@ -51,7 +61,12 @@ export function registerBrowserExternalIpc(
     registered.push(contract);
   };
   let extensionInstalled = false;
+  // 外部安装清单在不在：与 extensionInstalled 在同一次磁盘检测里算，写好清单后当场置为 true
+  let externalManifest = false;
+  // Chrome 是否记着移除过：只在清单在、扩展没装时查（这时才会卡在「等 Chrome 安装」），其余情况为 false
+  let externalRemoved = false;
   let revision = 0;
+  const externalInstall = options.externalInstall;
   // 扩展目录启动时算一次，查询和推送都带上；定位不到仓库时不带这个字段，界面退回相对路径
   const directory = options.extensionDirectory ? { extensionDirectory: options.extensionDirectory } : {};
   // 下载信息是构建时定下的：两项查询和推送都必带，界面据此决定给下载按钮还是「这个版本没有提供扩展下载」
@@ -59,15 +74,38 @@ export function registerBrowserExternalIpc(
   const pairedExtensionVersion = options.extensionVersion ?? "";
   const withExtension = (status: ExternalBrowserConnectionStatus): ExternalBrowserStatus => {
     if (status.state === "connected") extensionInstalled = true;
-    return { ...status, extensionInstalled, ...directory, download: downloadUrl !== "", pairedExtensionVersion };
+    return {
+      ...status, extensionInstalled, ...(externalInstall ? { externalManifest, externalRemoved } : {}), ...directory,
+      download: downloadUrl !== "", pairedExtensionVersion,
+    };
+  };
+  // 整组撤下后不再推：开关关掉时还在写的清单会等写完，写完那一刻这一套已经撤了
+  let unregistered = false;
+  // 推给所有窗口；修订号随之前进，推送前发出、推送后才返回的磁盘扫描不能再覆盖推送里的状态
+  const push = (status: ExternalBrowserConnectionStatus) => {
+    if (unregistered) return;
+    revision++;
+    const next = withExtension(status);
+    for (const window of BrowserWindow.getAllWindows()) emit(window.webContents, browserExternalIpc.statusChanged, next);
   };
   handle(browserExternalIpc.status, async () => {
     const current = server.getStatus();
     const started = ++revision;
     if (current.state !== "connected" && current.state !== "unsupported") {
-      const detected = await detectChromeExtension({ channel: current.channel ?? "dev" });
+      const channel = current.channel ?? "dev";
+      const [detected, manifest] = await Promise.all([
+        detectChromeExtension({ channel }),
+        externalInstall ? externalManifestExists(channel) : Promise.resolve(false),
+      ]);
+      // 清单在而扩展没装：可能是装上后用户又在 Chrome 里移除了（或在启用提示里点了移除），Chrome 不会再按清单安装，
+      // 只读地查一次移除记录，界面据此改为引导去商店，不一直停在等待状态。不清除这条记录
+      const removed = manifest && !detected ? await removedFromChrome({ channel }) : false;
       // 扫描期间的新握手或更新的扫描优先，旧磁盘快照不能覆盖已经证实的安装状态。
-      if (started === revision) extensionInstalled = detected;
+      if (started === revision) {
+        extensionInstalled = detected;
+        externalManifest = manifest;
+        externalRemoved = removed;
+      }
     }
     return withExtension(server.getStatus());
   });
@@ -126,12 +164,43 @@ export function registerBrowserExternalIpc(
   // 与启动时的检查共用 statusChanged 推送这一条显示路径；这里把最终状态（含失败与错误码）正常交回，
   // IPC 只在通道本身出错时失败。安装器只在扩展功能开放且是 macOS 时才有。
   if (hostManager) handle(browserExternalIpc.ensureHost, () => hostManager.ensure());
-  const unsubscribe = server.subscribe((status) => {
-    revision++;
-    const next = withExtension(status);
-    for (const window of BrowserWindow.getAllWindows()) emit(window.webContents, browserExternalIpc.statusChanged, next);
-  });
+  if (externalInstall) {
+    // 渲染进程不带参数：扩展 ID 固定是正式档（商店上架的那个），更新地址由主进程写死，界面传什么都不参与。
+    // 移除过、没装 Chrome 不算失败，以结果交回；只有写文件失败报 external_install_failed
+    handle(browserExternalIpc.installToChrome, async () => {
+      let result;
+      try {
+        result = await externalInstall.track(installToChrome({
+          channel: "production",
+          chromeInstalled: () => findChromeApp() !== null,
+          extensionInstalled: async () =>
+            server.getStatus().state === "connected" || await detectChromeExtension({ channel: "production" }),
+        }));
+      } catch (error) {
+        console.warn("[ExternalBrowser] external_install_failed", error);
+        throw new IpcError("external_install_failed");
+      }
+      // 写好清单、或发现其实已经装上，都推一次状态：界面当场换成「等 Chrome 重启」或已安装，不必等下一次扫描
+      // 写之前刚查过没有移除记录
+      if (result === "written") {
+        externalManifest = true;
+        externalRemoved = false;
+      }
+      if (result === "already_installed") extensionInstalled = true;
+      if (result === "written" || result === "already_installed") push(server.getStatus());
+      return { result };
+    });
+    // 重启最长要等 20 秒，不记成在途写入：它不写 FtAi 的文件，开关撤下时让它照常做完即可，不必拖住撤销。
+    // 撤下后迟到的结果照常交回，渲染进程那边的设置页已经不在，会丢弃它
+    handle(browserExternalIpc.restartChrome, () => expected(async () => {
+      const chromeApp = findChromeApp();
+      if (!chromeApp) throw new ExternalBrowserError("chrome_open_failed");
+      return { result: await restartChrome(chromeApp) };
+    }));
+  }
+  const unsubscribe = server.subscribe(push);
   return () => {
+    unregistered = true;
     for (const contract of registered) unhandle(contract);
     unsubscribe(); stopCancelled(); agent?.dispose();
   };

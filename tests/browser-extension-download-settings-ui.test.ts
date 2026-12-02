@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ExternalBrowserStatus } from "@shared/browser/external/protocol";
+import type { ExternalBrowserStatus, ExternalInstallResult } from "@shared/browser/external/protocol";
 import { getExternalBrowserSettingsUi } from "@/lib/browser/external/settings-ui";
 
 /**
@@ -8,9 +8,12 @@ import { getExternalBrowserSettingsUi } from "@/lib/browser/external/settings-ui
  * - `downloadFallback`：同上且构建有离线下载地址 → 商店引导下方折叠提供离线直装兜底；
  * - `updateRequired`：正式档、协议不符且要更新的是扩展 → 「需要更新」；
  * - `updateAvailable`：正式档、已连接、协议没变、扩展版本低于配套版本 → 详情页「有新版扩展」；开发档一律不出；
- * - 开发档照旧是构建 + 加载 `dist/dev` 的四步（`installGuide`），不显示商店引导与离线兜底。
+ * - 开发档照旧是构建 + 加载 `dist/dev` 的四步（`installGuide`），不显示商店引导与离线兜底；
+ * - `externalInstall`：正式档、本机组件就绪、扩展没装 → 「安装到 Chrome」（`available`），清单已写好时为 `pending`；
+ * - `externalInstallBlocked`：同上且上一次「安装到 Chrome」因移除过 / 找不到 Chrome 没写清单 → 对应原因；
+ *   状态里 Chrome 记着移除过（`externalRemoved`）时，清单在也按移除过处理（Chrome 不会再按清单安装）。
  */
-type Common = Partial<Pick<ExternalBrowserStatus, "channel" | "nativeHost" | "extensionInstalled" | "download" | "pairedExtensionVersion">>;
+type Common = Partial<Pick<ExternalBrowserStatus, "channel" | "nativeHost" | "extensionInstalled" | "download" | "pairedExtensionVersion" | "externalManifest" | "externalRemoved">>;
 const base: Common = { channel: "production", nativeHost: { state: "ready" }, extensionInstalled: false, download: true, pairedExtensionVersion: "1.2.3" };
 const disconnected = (patch: Common = {}) => ({ state: "disconnected", ...base, ...patch }) as ExternalBrowserStatus;
 const connected = (extensionVersion: string, patch: Common = {}) => ({
@@ -22,6 +25,7 @@ const mismatch = (upgrade: "app" | "extension", patch: Common = {}) => ({
   ...base, extensionInstalled: true, ...patch,
 }) as ExternalBrowserStatus;
 const ui = (status: ExternalBrowserStatus) => getExternalBrowserSettingsUi(status, null);
+const uiAfter = (status: ExternalBrowserStatus, lastInstall: ExternalInstallResult | null) => getExternalBrowserSettingsUi(status, null, lastInstall);
 
 describe("商店主引导与离线直装兜底", () => {
   it("正式档、就绪、没装、有下载地址 → 商店主引导 + 离线兜底；不出开发档引导", () => {
@@ -118,5 +122,95 @@ describe("有新版扩展（协议没变、版本落后）", () => {
 
   it("没连上（不知道扩展版本）→ 不出", () => {
     expect(ui(disconnected({ extensionInstalled: true })).updateAvailable).toBe(false);
+  });
+});
+
+describe("安装到 Chrome（外部安装）", () => {
+  it("正式档、就绪、没装、没写过清单 → 「安装到 Chrome」；商店引导与离线兜底照旧", () => {
+    for (const externalManifest of [undefined, false]) {
+      expect(ui(disconnected({ externalManifest })), `externalManifest=${externalManifest}`).toMatchObject({
+        externalInstall: "available", externalInstallBlocked: null, storeGuide: true, downloadFallback: true,
+      });
+    }
+  });
+
+  it("没点过（上一次结果为 null）→ 「安装到 Chrome」", () => {
+    expect(uiAfter(disconnected(), null)).toMatchObject({ externalInstall: "available", externalInstallBlocked: null });
+  });
+
+  it("清单已写好、扩展还没装上 → 等 Chrome 安装", () => {
+    expect(ui(disconnected({ externalManifest: true }))).toMatchObject({ externalInstall: "pending", externalInstallBlocked: null });
+    expect(uiAfter(disconnected({ externalManifest: true }), "written")).toMatchObject({ externalInstall: "pending", externalInstallBlocked: null });
+  });
+
+  it("上一次因移除过没写清单 → 仍可安装，同时说明移除过", () => {
+    expect(uiAfter(disconnected(), "removed")).toMatchObject({ externalInstall: "available", externalInstallBlocked: "removed" });
+  });
+
+  it("上一次没找到 Google Chrome → 仍可安装，同时说明找不到 Chrome", () => {
+    expect(uiAfter(disconnected(), "chrome_missing")).toMatchObject({ externalInstall: "available", externalInstallBlocked: "chrome_missing" });
+  });
+
+  it("上一次的结果是已装上 → 不算没写清单的原因", () => {
+    expect(uiAfter(disconnected(), "already_installed")).toMatchObject({ externalInstall: "available", externalInstallBlocked: null });
+  });
+
+  it.each([
+    ["扩展已装、没启用", disconnected({ extensionInstalled: true })],
+    ["已连接", connected("1.2.3")],
+    ["清单还在、扩展已装上", disconnected({ extensionInstalled: true, externalManifest: true })],
+    ["开发档", disconnected({ channel: "dev" })],
+    ["档位缺省", disconnected({ channel: undefined })],
+    ["本机组件正在准备", disconnected({ nativeHost: { state: "installing" } })],
+    ["本机组件状态还没到", disconnected({ nativeHost: undefined })],
+    ["本机组件安装失败", disconnected({ nativeHost: { state: "failed", code: "host_install_failed" } })],
+    ["不支持的平台", { state: "unsupported", channel: "production", download: true } as ExternalBrowserStatus],
+  ])("%s → 没有「安装到 Chrome」", (_label, status) => {
+    expect(ui(status)).toMatchObject({ externalInstall: null, externalInstallBlocked: null });
+  });
+
+  it.each([
+    ["扩展已装、没启用", disconnected({ extensionInstalled: true })],
+    ["已连接", connected("1.2.3")],
+  ])("扩展装上后（%s）不再显示上一次的移除过", (_label, status) => {
+    expect(uiAfter(status, "removed")).toMatchObject({ externalInstall: null, externalInstallBlocked: null });
+  });
+
+  it("开发档不显示上一次的结果", () => {
+    expect(uiAfter(disconnected({ channel: "dev" }), "removed")).toMatchObject({ externalInstall: null, externalInstallBlocked: null });
+    expect(uiAfter(disconnected({ channel: "dev" }), "chrome_missing")).toMatchObject({ externalInstall: null, externalInstallBlocked: null });
+  });
+
+  // 清单装上后用户又在 Chrome 里移除：清单还在、扩展没装，Chrome 不会再按清单安装，不能一直停在等待状态
+  it("清单在、Chrome 记着移除过 → 改为引导去商店，不再等 Chrome 安装", () => {
+    const status = disconnected({ externalManifest: true, externalRemoved: true });
+    expect(ui(status)).toMatchObject({ externalInstall: "available", externalInstallBlocked: "removed" });
+    expect(uiAfter(status, "written")).toMatchObject({ externalInstall: "available", externalInstallBlocked: "removed" });
+  });
+
+  it("清单在、没有移除记录 → 仍等 Chrome 安装", () => {
+    for (const externalRemoved of [false, undefined]) {
+      expect(ui(disconnected({ externalManifest: true, externalRemoved })), `externalRemoved=${externalRemoved}`)
+        .toMatchObject({ externalInstall: "pending", externalInstallBlocked: null });
+    }
+  });
+
+  it.each([
+    ["扩展已装、没启用", disconnected({ extensionInstalled: true, externalManifest: true, externalRemoved: true })],
+    ["已连接", connected("1.2.3", { externalManifest: true, externalRemoved: true })],
+  ])("记着移除过但扩展已装上（%s）→ 没有「安装到 Chrome」", (_label, status) => {
+    expect(ui(status)).toMatchObject({ externalInstall: null, externalInstallBlocked: null });
+  });
+
+  it("开发档记着移除过 → 没有「安装到 Chrome」", () => {
+    expect(ui(disconnected({ channel: "dev", externalManifest: true, externalRemoved: true })))
+      .toMatchObject({ externalInstall: null, externalInstallBlocked: null });
+  });
+
+  it("清单不在但记着移除过 → 「安装到 Chrome」并说明移除过", () => {
+    for (const externalManifest of [false, undefined]) {
+      expect(ui(disconnected({ externalManifest, externalRemoved: true })), `externalManifest=${externalManifest}`)
+        .toMatchObject({ externalInstall: "available", externalInstallBlocked: "removed" });
+    }
   });
 });

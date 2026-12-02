@@ -26,6 +26,8 @@ import {
 import type {
   ExternalBrowserStatus,
   ExternalBrowserErrorCode,
+  ExternalInstallResult,
+  ExternalRestartResult,
 } from "@shared/browser/external/protocol";
 import { logger } from "@/lib/logger";
 
@@ -35,8 +37,11 @@ import { logger } from "@/lib/logger";
  */
 export const BROWSER_EXTENSION_PACKAGE = "@ftai/browser-extension";
 
-/** 设置页 Chrome 部分的错误：Chrome 协议的错误码，加上下载自己的 `download_unavailable`（没有下载地址时界面本来不给按钮，它只是兜底，所以不进协议错误码）。 */
-export type ChromeSettingsError = ExternalBrowserErrorCode | "download_unavailable";
+/**
+ * 设置页 Chrome 部分的错误：Chrome 协议的错误码，加上两个不属于协议的：下载自己的 `download_unavailable`（没有下载地址时界面
+ * 本来不给按钮，它只是兜底）与「安装到 Chrome」写清单失败的 `external_install_failed`。
+ */
+export type ChromeSettingsError = ExternalBrowserErrorCode | "download_unavailable" | "external_install_failed";
 
 export interface BrowserSettingsServices {
   persistence: PersistenceService;
@@ -231,6 +236,14 @@ export function createChromeSettings(
     ready: false,
     opening: false,
     retrying: false,
+    /** 「安装到 Chrome」进行中。 */
+    installing: false,
+    /** 「重启 Chrome」进行中（最长要等 Chrome 退出 20 秒）。 */
+    restarting: false,
+    /** 上一次「安装到 Chrome」的结果：界面据此说明移除过、找不到 Chrome；页面存活期间有效。 */
+    lastInstall: null as ExternalInstallResult | null,
+    /** 上一次「重启 Chrome」的结果：没能退出时界面提示手动重启。 */
+    lastRestart: null as ExternalRestartResult | null,
     error: null as ChromeSettingsError | null,
   }));
   let disposed = false,
@@ -242,6 +255,7 @@ export function createChromeSettings(
     [
       "chrome_open_failed",
       "download_unavailable",
+      "external_install_failed",
       "invalid_params",
       "protocol_version_mismatch",
       "host_binary_missing",
@@ -313,6 +327,44 @@ export function createChromeSettings(
         if (!disposed) store.setState({ error: "chrome_open_failed" });
       } finally {
         if (!disposed) store.setState({ opening: false });
+      }
+    },
+    /**
+     * 「安装到 Chrome」（确认框确认之后调）：交回结果，`written` 时界面接着问要不要重启 Chrome；失败或页面已撤为 null。
+     * 写好清单后主进程会推一次状态（`externalManifest`），界面随之换成等 Chrome 重启。
+     */
+    async install(): Promise<ExternalInstallResult | null> {
+      if (disposed || store.getState().installing) return null;
+      store.setState({ installing: true, error: null, lastRestart: null });
+      try {
+        const result = await services.chrome.installToChrome();
+        if (disposed) return null;
+        if (!result.ok) {
+          store.setState({ error: code(result.error.code) });
+          return null;
+        }
+        store.setState({ lastInstall: result.data.result });
+        return result.data.result;
+      } catch {
+        if (!disposed) store.setState({ error: "external_install_failed" });
+        return null;
+      } finally {
+        if (!disposed) store.setState({ installing: false });
+      }
+    },
+    /** 写好清单后重启 Chrome，让它读到清单。主进程同一时间只跑一次，这里也不重复发。 */
+    async restartChrome() {
+      if (disposed || store.getState().restarting) return;
+      store.setState({ restarting: true, error: null, lastRestart: null });
+      try {
+        const result = await services.chrome.restartChrome();
+        if (disposed) return;
+        if (result.ok) store.setState({ lastRestart: result.data.result });
+        else store.setState({ error: code(result.error.code) });
+      } catch {
+        if (!disposed) store.setState({ error: "chrome_open_failed" });
+      } finally {
+        if (!disposed) store.setState({ restarting: false });
       }
     },
     async retry() {

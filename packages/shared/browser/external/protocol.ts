@@ -238,10 +238,37 @@ export type ExternalNativeHostStatus =
   | { state: "ready" }
   | { state: "failed"; code: ExternalNativeHostErrorCode };
 
+/**
+ * 「安装到 Chrome」的结果（外部安装，只在 macOS 正式档）：
+ * - `written`：清单已写好，Chrome 下次启动时从应用商店安装；
+ * - `already_installed`：扩展已经装上，没有写清单；
+ * - `removed`：用户在 Chrome 里移除过这个扩展，Chrome 不会再按清单安装，没有写清单，改为引导去应用商店；
+ * - `chrome_missing`：本机没有 Google Chrome，没有写清单。
+ */
+export type ExternalInstallResult = "written" | "already_installed" | "removed" | "chrome_missing";
+/**
+ * 「重启 Chrome」的结果：
+ * - `restarted`：Chrome 开着，已退出并重新打开；
+ * - `launched`：Chrome 没开，直接打开；
+ * - `quit_timeout`：没能自动重启，不强制结束，由用户手动重启。包括 Chrome 在时限内没退出、osascript 失败（如 macOS 没放行
+ *   FtAi 控制 Chrome）而 Chrome 还开着、查不了 Chrome 进程（不知道开没开，不贸然退出或打开）。
+ */
+export type ExternalRestartResult = "restarted" | "launched" | "quit_timeout";
+
 type ExternalBrowserStatusCommon = {
   channel?: "dev" | "production";
   nativeHost?: ExternalNativeHostStatus;
   extensionInstalled?: boolean;
+  /**
+   * 外部安装的清单文件（Chrome External Extensions 目录下本档位扩展 ID 的 json）在不在：
+   * 在而扩展还没装上，说明已写好清单、等 Chrome 重启后安装。只有正式档、macOS 上才检查，缺省按不在。
+   */
+  externalManifest?: boolean;
+  /**
+   * Chrome 的配置里是否记着用户移除过本档位扩展（只读检查，不清除记录）：
+   * 正式档、清单在、扩展没装时由状态检测顺带查一次。记着时 Chrome 不会再按清单安装，界面改为引导去应用商店。缺省按没有。
+   */
+  externalRemoved?: boolean;
   /**
    * 当前档位扩展产物的绝对路径，给设置页安装引导显示和复制。
    * 只有主进程能从开发版入口定位到仓库时才有；正式安装包里没有仓库，这个字段缺省，界面退回相对路径。

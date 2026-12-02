@@ -11,10 +11,10 @@ import { ExternalBrowserServer } from "./server";
  * Chrome 扩展功能在主进程的开关（管理端开关的能力键 `@ftai/browser-extension`，由渲染进程经 setEnabled 告诉主进程）。
  *
  * - 建好对象就注册 `browserExternalIpc.setEnabled` 这一条，之后一直在：渲染进程拿到可用性的第一份快照、以及之后每次变化时调它；
- * - 开：新建 socket 服务、注册其余外部浏览器 IPC、在后台确保本机组件就绪（只在 macOS）；
- * - 关：撤销其余 IPC，等在途的本机组件准备写完，再停 socket 服务；不删已装的本机组件（清单与副本留着，再开时接着用；扩展照旧
- *   低频重试，每次由 Chrome 拉起本机组件，连不上 socket 就退出），关好之后也不再写它们。不删是有意的：换账号时可用性会先置为
- *   不可用再拉取，删了又装会让清单随之来回写；
+ * - 开：新建 socket 服务、注册其余外部浏览器 IPC（外部安装的两个通道只在 macOS 正式档）、在后台确保本机组件就绪（只在 macOS）；
+ * - 关：撤销其余 IPC，等在途的本机组件准备与外部安装清单写完，再停 socket 服务；不删已装的本机组件（清单与副本留着，再开时接着用；
+ *   扩展照旧低频重试，每次由 Chrome 拉起本机组件，连不上 socket 就退出），也不删外部安装清单，关好之后也不再写它们。不删是有意的：
+ *   换账号时可用性会先置为不可用再拉取，删了又装会让清单随之来回写；
  * - 切换串行，按调用顺序执行；重复同值不重复做。
  *
  * socket 服务停掉之后不能再起（`ExternalBrowserServer.stop` 是终态），所以每次开都新建一个，关时丢掉。本机组件安装器整个生命周期
@@ -88,10 +88,15 @@ export class ExternalBrowserFeature {
     const hostManager = supported ? this.ensureHostManager() : undefined;
     // 设置页「重试」也经这里，好让关的时候一并等它写完
     const tracked = hostManager && { ensure: () => this.track(hostManager.ensure()) };
+    // 外部安装只在 macOS 正式档：它装的是应用商店上架的扩展，开发档照旧从源码加载。写清单同样记成在途写入，关的时候等它写完
+    const externalInstall = supported && options.channel === "production"
+      ? { track: <T>(write: Promise<T>) => this.track(write) }
+      : undefined;
     const unregister = registerBrowserExternalIpc(server, tracked, {
       extensionDirectory: options.extensionDirectory,
       downloadUrl: options.downloadUrl,
       extensionVersion: options.extensionVersion,
+      externalInstall,
     });
     this.running = { server, unregister };
     // socket 起不来（目录权限不对等）不影响 IPC：设置页照常显示未连接，下次再开时重来

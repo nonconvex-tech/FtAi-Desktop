@@ -10,12 +10,21 @@ import {
   getExternalBrowserSettingsUi,
   extensionBuildCommand,
   installGuideDirectory,
+  type ExternalBrowserSettingsUi,
 } from "@/lib/browser/external/settings-ui";
 import type { ExternalBrowserStatus } from "@shared/browser/external/protocol";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { Button } from "../ui/Button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/Dialog";
 import { InternalUserMark } from "./AccountSettings";
 
 export type ChromeSettings = ReturnType<typeof createChromeSettings>;
@@ -88,16 +97,19 @@ function OpenButton({
   model,
   kind,
   label,
+  primary = false,
 }: {
   model: ChromeSettings;
   kind: "extensions" | "detail" | "store" | "download";
   label: string;
+  /** 这一行唯一且明确的主操作（如移除过后改去应用商店）。 */
+  primary?: boolean;
 }) {
   const { t } = useCoreMessages(),
     opening = useStore(model.store, (state) => state.opening);
   return (
     <Button
-      variant="outline"
+      variant={primary ? "default" : "outline"}
       size="sm"
       className="h-8 shrink-0 gap-2 px-3"
       disabled={opening}
@@ -122,6 +134,150 @@ function ChromeError({ error }: { error: string | null }) {
   );
 }
 
+/**
+ * 「安装到 Chrome」那一行（正式档，主页的安装步骤与详情页共用）：没写清单时是安装入口，写好后换成等 Chrome 重启。
+ * 确认框与重启询问框跟着这一行：确认后主进程才检查移除过、有没有 Chrome 并写清单，写好再问要不要现在重启。
+ * 装不上（Chrome 记着移除过 / 找不到 Chrome，见 `externalInstallBlocked`）或没能自动重启时整行警示，说明原因；显示规则都在推导里，这里不再判断。
+ */
+function ExternalInstallRow({
+  model,
+  ui,
+  title,
+}: {
+  model: ChromeSettings;
+  ui: ExternalBrowserSettingsUi;
+  title: string;
+}) {
+  const { t } = useCoreMessages(),
+    { installing, restarting, lastRestart } = useStore(model.store),
+    [confirming, setConfirming] = useState(false),
+    [askRestart, setAskRestart] = useState(false),
+    key = (name: string) => "settings.browserExtension.externalInstall." + name,
+    pending = ui.externalInstall === "pending",
+    blocked = ui.externalInstallBlocked,
+    quitTimeout = pending && lastRestart === "quit_timeout";
+  async function install() {
+    setConfirming(false);
+    // 只有写好清单才问重启；移除过、找不到 Chrome 由这一行的说明接手，失败由页尾的错误提示接手
+    if ((await model.install()) === "written") setAskRestart(true);
+  }
+  function restart() {
+    setAskRestart(false);
+    void model.restartChrome();
+  }
+  const description = pending
+    ? t(key(quitTimeout ? "quitTimeout" : "pendingHint"))
+    : t(key(blocked === "removed" ? "removed" : blocked === "chrome_missing" ? "chromeMissing" : "hint"));
+  const action = pending ? (
+    // 重启会关掉所有 Chrome 窗口，这里点了也先问一次；重启要等 Chrome 退出（最长 20 秒），等待期间按钮保留位置并禁用
+    <Button
+      variant="default"
+      size="sm"
+      className="h-8 shrink-0 gap-2 px-3"
+      disabled={restarting}
+      onClick={() => setAskRestart(true)}
+    >
+      {restarting && <IconLoader2 className="size-4 animate-spin" />}
+      {t(key(restarting ? "restarting" : "restart"))}
+    </Button>
+  ) : blocked === "removed" ? (
+    // 移除过的 Chrome 不会再按清单安装，主操作改为去应用商店
+    <OpenButton model={model} kind="store" label="openWebStore" primary />
+  ) : (
+    <Button
+      variant="default"
+      size="sm"
+      className="h-8 shrink-0 gap-2 px-3"
+      disabled={installing}
+      onClick={() => setConfirming(true)}
+    >
+      {installing && <IconLoader2 className="size-4 animate-spin" />}
+      {t(key("install"))}
+    </Button>
+  );
+  return (
+    <>
+      <SettingsRow
+        title={pending ? t(key("pendingTitle")) : title}
+        description={description}
+        className={blocked || quitTimeout ? "settings-row-attention" : undefined}
+        action={action}
+      />
+      {/* 外部安装绕过了应用商店页面上的说明，安装前在这里讲清扩展能做什么、数据怎么用 */}
+      <Dialog open={confirming} onOpenChange={setConfirming}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t(key("confirmTitle"))}</DialogTitle>
+            <DialogDescription>
+              {t(key("confirmDescription"), {
+                name: t("settings.browserExtension.manifestName"),
+              })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button variant="default" size="sm" onClick={() => void install()}>
+              {t(key("confirm"))}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {/* Chrome 只在启动时读清单：现在重启才会马上提示启用；选「以后」时这一行留着「重启 Chrome」，再点仍先问这一次 */}
+      <Dialog open={askRestart} onOpenChange={setAskRestart}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t(key("restartTitle"))}</DialogTitle>
+            <DialogDescription>{t(key("restartDescription"))}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" size="sm" onClick={() => setAskRestart(false)}>
+              {t(key("restartLater"))}
+            </Button>
+            <Button variant="default" size="sm" onClick={restart}>
+              {t(key("restartNow"))}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/**
+ * 正式档安装引导里跟在「安装到 Chrome」后面的几行（主页与详情页共用）：
+ * 清单已写好且构建有离线包时，提示重启后没看到启用提示可改用离线安装；应用商店作为备用一行，移除过时它已是主操作，不再重复。
+ */
+function ExternalInstallFallbackRows({
+  model,
+  ui,
+  download,
+}: {
+  model: ChromeSettings;
+  ui: ExternalBrowserSettingsUi;
+  download: boolean;
+}) {
+  const { t } = useCoreMessages(),
+    removed = ui.externalInstallBlocked === "removed";
+  return (
+    <>
+      {ui.externalInstall === "pending" && download && (
+        <SettingsRow
+          title={t("settings.browserExtension.externalInstall.noPromptTitle")}
+          description={t("settings.browserExtension.externalInstall.noPromptHint")}
+        />
+      )}
+      {!removed && (
+        <SettingsRow
+          title={t("settings.browserExtension.externalInstall.storeBackup")}
+          action={<OpenButton model={model} kind="store" label="openWebStore" />}
+        />
+      )}
+    </>
+  );
+}
+
 /** 浏览器页里的 Chrome 扩展分组：连接状态与未安装时的引导。 */
 export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
   const app = useApplication(),
@@ -129,11 +285,11 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
     { t } = useCoreMessages(),
     // 受众为内部时，内部用户在 Chrome 行标题旁看到「内部」标记（与其他受管控功能一致）
     internalMark = useFeatureAvailability().internalMark(BROWSER_EXTENSION_PACKAGE),
-    { status, ready, error } = useStore(model.store),
+    { status, ready, error, lastInstall } = useStore(model.store),
     [copied, setCopied] = useState(""),
     [showOffline, setShowOffline] = useState(false),
     timer = useRef<ReturnType<typeof setTimeout>>(),
-    ui = getExternalBrowserSettingsUi(status, error);
+    ui = getExternalBrowserSettingsUi(status, error, lastInstall);
   useEffect(() => () => clearTimeout(timer.current), []);
   async function copy(target: "command" | "directory") {
     const text =
@@ -212,20 +368,30 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
       </SettingsGroup>
       {ready && ui.storeGuide && (
         <>
+          {/* 「安装到 Chrome」为主路径，应用商店降为备用一行；清单写好后第一行换成等 Chrome 重启，确认连接这一步随之收起 */}
           <SettingsGroup
             title={t("settings.browserExtension.guide.title")}
-            description={t("settings.browserExtension.guide.storeDescription")}
+            description={t(
+              "settings.browserExtension.externalInstall.guideDescription",
+            )}
           >
-            <SettingsRow
-              title={t("settings.browserExtension.guide.storeOpen")}
-              description={t("settings.browserExtension.guide.storeOpenHint")}
-              action={
-                <OpenButton model={model} kind="store" label="openWebStore" />
-              }
+            <ExternalInstallRow
+              model={model}
+              ui={ui}
+              title={t("settings.browserExtension.externalInstall.step")}
             />
-            <SettingsRow
-              title={t("settings.browserExtension.guide.storeConfirm")}
-              description={t("settings.browserExtension.guide.storeConfirmHint")}
+            {ui.externalInstall !== "pending" && (
+              <SettingsRow
+                title={t("settings.browserExtension.guide.storeConfirm")}
+                description={t(
+                  "settings.browserExtension.guide.storeConfirmHint",
+                )}
+              />
+            )}
+            <ExternalInstallFallbackRows
+              model={model}
+              ui={ui}
+              download={ui.downloadFallback}
             />
           </SettingsGroup>
           {/* 离线直装作为折叠兜底，覆盖无法访问 Chrome 应用商店的环境；仅当构建注入了下载地址时显示 */}
@@ -371,12 +537,12 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
 export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
   const shell = useShell(),
     { t } = useCoreMessages(),
-    { status, ready, error } = useStore(model.store),
-    ui = getExternalBrowserSettingsUi(status, error);
+    { status, ready, error, lastInstall } = useStore(model.store),
+    ui = getExternalBrowserSettingsUi(status, error, lastInstall);
   useEffect(() => {
     if (ready && ui.primary !== "manage") shell.setSettingsDetail(null);
   }, [ready, ui.primary, shell]);
-  // 正式档以 Chrome 应用商店为主路径（带离线下载兜底）；开发档照旧从源码构建后加载已解压的扩展
+  // 正式档以「安装到 Chrome」为主路径（应用商店备用，带离线下载兜底）；开发档照旧从源码构建后加载已解压的扩展
   const productionInstall =
     ui.extensionAction === "install" && status.channel === "production";
   // 正式档要更新扩展时，说明与更新入口由下面的更新分组给出，页头不再重复
@@ -447,27 +613,33 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
       )}
       {ready && ui.extensionAction && (
         <SettingsGroup>
-          <SettingsRow
-            title={t("settings.browserExtension.extension")}
-            description={
-              ui.extensionAction === "install"
-                ? productionInstall
-                  ? t("settings.browserExtension.storeInstallHint")
-                  : t("settings.browserExtension.developerInstallHint", {
+          {productionInstall ? (
+            <>
+              <ExternalInstallRow
+                model={model}
+                ui={ui}
+                title={t("settings.browserExtension.externalInstall.title")}
+              />
+              <ExternalInstallFallbackRows
+                model={model}
+                ui={ui}
+                download={status.download === true}
+              />
+            </>
+          ) : (
+            <SettingsRow
+              title={t("settings.browserExtension.extension")}
+              description={
+                ui.extensionAction === "install"
+                  ? t("settings.browserExtension.developerInstallHint", {
                       directory: installGuideDirectory(status),
                     })
-                : ui.enableHint
-                  ? t("settings.browserExtension.enableHint")
-                  : undefined
-            }
-            action={
-              productionInstall ? (
-                <OpenButton
-                  model={model}
-                  kind="store"
-                  label="openWebStore"
-                />
-              ) : (
+                  : ui.enableHint
+                    ? t("settings.browserExtension.enableHint")
+                    : undefined
+              }
+              action={
+                // 装了没连上时引导去打开扩展的开关；扩展详情页里开关与移除都在，所以与「移除扩展程序」打开的是同一页
                 <OpenButton
                   model={model}
                   kind={
@@ -475,13 +647,15 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
                   }
                   label={
                     ui.extensionAction === "remove"
-                      ? "removeExtension"
+                      ? ui.enableHint
+                        ? "externalInstall.openExtensionPage"
+                        : "removeExtension"
                       : "openExtensions"
                   }
                 />
-              )
-            }
-          />
+              }
+            />
+          )}
           {productionInstall && status.download && (
             <SettingsRow
               title={t("settings.browserExtension.offlineInstall")}
