@@ -83,7 +83,7 @@ export function applyRunEvent(
   }
   function resetAssistant(id: string) {
     edit(id, item => Object.assign(item, { content: '', reasoning: '', steps: [], items: [], blocks: [], status: 'streaming',
-      endedAt: undefined, interruption: undefined, retryState: undefined, error: undefined, completedGoalRounds: undefined, turnUsage: undefined }))
+      hiddenReasoningStartedAt: undefined, endedAt: undefined, interruption: undefined, retryState: undefined, error: undefined, completedGoalRounds: undefined, turnUsage: undefined }))
     cursor.replayUsed?.add(id)
   }
   function appendAssistant(): string {
@@ -179,11 +179,17 @@ export function applyRunEvent(
         if (index >= 0) steps[index] = { ...steps[index]!, status: event.status, result: event.result, error: event.error, endedAt: nowMs() }
         break
       }
-      case 'text-delta': message.content += event.delta; appendText(message.blocks ??= [], event.delta, event.itemId, event.phase); break
+      case 'text-delta': message.hiddenReasoningStartedAt = undefined; message.content += event.delta; appendText(message.blocks ??= [], event.delta, event.itemId, event.phase); break
       case 'text-phase': setTextPhase(message.blocks ?? [], event.itemId, event.phase); break
-      case 'reasoning-delta': message.reasoning = (message.reasoning ?? '') + event.delta; appendReasoning(message.blocks ??= [], event.itemId, event.delta, event.startedAt); break
-      case 'reasoning-full': if (event.text && !message.reasoning) message.reasoning = event.text; setReasoning(message.blocks ??= [], event.itemId, event.text, event.startedAt, event.endedAt); break
-      case 'tool-lifecycle': applyToolLifecycle(message.blocks ??= [], structuredClone(event.event)); break
+      case 'reasoning-delta': message.hiddenReasoningStartedAt = undefined; message.reasoning = (message.reasoning ?? '') + event.delta; appendReasoning(message.blocks ??= [], event.itemId, event.delta, event.startedAt); break
+      case 'reasoning-full': message.hiddenReasoningStartedAt = undefined; if (event.text && !message.reasoning) message.reasoning = event.text; setReasoning(message.blocks ??= [], event.itemId, event.text, event.startedAt, event.endedAt); break
+      case 'stream-activity':
+        if (event.kind === 'reasoning') message.hiddenReasoningStartedAt ??= event.startedAt ?? nowMs()
+        break
+      case 'tool-lifecycle':
+        if (event.event.stage !== 'discarded') message.hiddenReasoningStartedAt = undefined
+        applyToolLifecycle(message.blocks ??= [], structuredClone(event.event))
+        break
       case 'retrying': updateRetryState(message, event); break
       case 'interrupted': markMessageInterrupted(message, event.cause ?? (stopped ? 'user' : 'backend'), event.endedAt); break
       case 'error': appendTerminalError(message, structuredClone(event.error)); break

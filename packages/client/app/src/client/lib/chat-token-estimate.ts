@@ -136,13 +136,18 @@ function isWhitespaceCode(code: number): boolean {
   )
 }
 
-export function estimateTextTokens(value: string): number {
-  const text = value.trim()
-  if (!text) return 0
+export interface TokenEstimateCounter {
+  cjk: number
+  other: number
+  whitespace: number
+}
 
-  let cjk = 0
-  let other = 0
-  let whitespace = 0
+export function createTokenEstimateCounter(): TokenEstimateCounter {
+  return { cjk: 0, other: 0, whitespace: 0 }
+}
+
+/** 增量统计一段文本的字符构成，供流式工具参数在 O(delta) 内累计估算 token 数。 */
+export function addTextToTokenCounter(counter: TokenEstimateCounter, text: string): void {
   for (let index = 0; index < text.length; index += 1) {
     const code = text.charCodeAt(index)
     if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
@@ -150,25 +155,38 @@ export function estimateTextTokens(value: string): number {
       if (low >= 0xdc00 && low <= 0xdfff) {
         const codePoint = ((code - 0xd800) << 10) + (low - 0xdc00) + 0x10000
         index += 1
-        if (isCjkCodePoint(codePoint)) cjk += 1
-        else other += 1
+        if (isCjkCodePoint(codePoint)) counter.cjk += 1
+        else counter.other += 1
         continue
       }
     }
     if (code <= 0x20) {
-      if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) whitespace += 1
-      else other += 1
+      if (code === 0x20 || (code >= 0x09 && code <= 0x0d)) counter.whitespace += 1
+      else counter.other += 1
     } else if (code < 0x80) {
-      other += 1
+      counter.other += 1
     } else if (isWhitespaceCode(code)) {
-      whitespace += 1
+      counter.whitespace += 1
     } else if (isCjkCodePoint(code)) {
-      cjk += 1
+      counter.cjk += 1
     } else {
-      other += 1
+      counter.other += 1
     }
   }
-  return Math.max(1, Math.ceil(cjk * 1.1 + other / 4 + whitespace / 8))
+}
+
+/** 根据累计字符构成换算估算 token 数（与 estimateTextTokens 同口径）。 */
+export function tokenCounterEstimate(counter: TokenEstimateCounter): number {
+  if (counter.cjk === 0 && counter.other === 0 && counter.whitespace === 0) return 0
+  return Math.max(1, Math.ceil(counter.cjk * 1.1 + counter.other / 4 + counter.whitespace / 8))
+}
+
+export function estimateTextTokens(value: string): number {
+  const text = value.trim()
+  if (!text) return 0
+  const counter = createTokenEstimateCounter()
+  addTextToTokenCounter(counter, text)
+  return tokenCounterEstimate(counter)
 }
 
 export function estimateChatMessagesTokens(messages: readonly Message[]): number {

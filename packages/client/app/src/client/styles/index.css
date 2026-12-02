@@ -2754,7 +2754,8 @@ body.bottom-dock-resizing .bottom-dock {
 }
 
 .transcript-row:hover .transcript-row-meta,
-.transcript-row:focus-visible .transcript-row-meta {
+.transcript-row:focus-visible .transcript-row-meta,
+.transcript-row-meta.is-visible {
   opacity: 1;
 }
 
@@ -2767,7 +2768,8 @@ body.bottom-dock-resizing .bottom-dock {
 }
 
 .transcript-row-button:hover .transcript-disclosure,
-.transcript-row-button:focus-visible .transcript-disclosure {
+.transcript-row-button:focus-visible .transcript-disclosure,
+.transcript-disclosure.is-visible {
   opacity: 1;
 }
 

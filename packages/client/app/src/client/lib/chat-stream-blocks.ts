@@ -41,10 +41,21 @@ export function finalizeAssistantMessage(message: Message, gotDone: boolean, abo
 
   const endedAt = message.endedAt;
   message.lastActivityAt = endedAt;
+  message.hiddenReasoningStartedAt = undefined;
   const blocks = message.blocks ?? [];
+  let hasUncommittedStreamingTool = false;
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index]!;
     if (block.type === "reasoning" && !block.endedAt) blocks[index] = { ...block, endedAt };
+    else if (block.type === "tool" && "streamingInput" in block.item && block.item.streamingInput !== undefined) {
+      hasUncommittedStreamingTool = true;
+    }
+  }
+  // 流式阶段建出、但尚未落盘为持久 tool/call 的工具占位在轮次中止或结束时移除，与历史还原保持一致。
+  if (hasUncommittedStreamingTool) {
+    message.blocks = blocks.filter(
+      (block) => !(block.type === "tool" && "streamingInput" in block.item && block.item.streamingInput !== undefined),
+    );
   }
   if (message.status === "stopped") message.retryState = undefined;
 }
@@ -60,6 +71,7 @@ export function updateRetryState(
 ) {
   const updatedAt = nowMs();
   const previous = message.retryState;
+  message.hiddenReasoningStartedAt = undefined;
   const discardItemIds = new Set(event.discardItemIds ?? []);
   if (discardItemIds.size && message.blocks) {
     message.blocks = message.blocks.filter(
@@ -230,8 +242,14 @@ function updateTool(blocks: ChatBlock[], item: ChatItem) {
   if (prev?.type === "tool" && prev.endedAt === undefined) blocks[idx] = { ...prev, item };
 }
 
+function discardTool(blocks: ChatBlock[], id: string) {
+  const idx = blocks.findIndex((b) => b.type === "tool" && b.item.id === id);
+  if (idx >= 0) blocks.splice(idx, 1);
+}
+
 export function applyToolLifecycle(blocks: ChatBlock[], event: ToolLifecycleEvent) {
   if (event.stage === "started") appendTool(blocks, event.item);
   else if (event.stage === "updated") updateTool(blocks, event.item);
+  else if (event.stage === "discarded") discardTool(blocks, event.id);
   else completeTool(blocks, event.item);
 }

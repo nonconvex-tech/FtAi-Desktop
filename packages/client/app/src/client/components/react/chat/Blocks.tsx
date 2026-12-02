@@ -4,7 +4,7 @@ import { mcpAppKey } from '@/stores/react/mcp-apps'
 import { TodoChecklist } from './RunStatus'
 import { McpAppAnchor } from './McpApps'
 import { IconAlertCircle, IconBrowser, IconBulb, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconDatabase, IconFileSearch, IconFileText, IconFold, IconListCheck, IconLoader2, IconPencil, IconPlayerStop, IconPlug, IconRobotFace, IconTerminal, IconTerminal2, IconTool, IconWallet, IconWorld, IconWorldSearch, type Icon } from '@tabler/icons-react'
-import type { ChatBlock, ChatItem, ChatErrorInfo } from '@/types'
+import type { ChatBlock, ChatItem, ChatErrorInfo, ToolInputStreamState } from '@/types'
 import type { DataSourceCatalogNode } from '@/types/host/data-sources'
 import { toolDisplayTitle, toolDisplayScript } from '@/lib/tool-display-title'
 import { dataToolKind, dataToolTarget, dataToolVerbKey, formatDurationMs, handedOffPlan, isHandbackCall, isSubAgentToolCall, isWebFetchToolCall, taskItemStatus, webFetchUrl } from '@/lib/chat-task'
@@ -220,9 +220,54 @@ function visualizeGuideModulesSummary(args: Record<string, unknown>, t: (key: st
   return labels.join(' · ')
 }
 
+/** 流式工具参数达到该估算 token 数才在行尾挂出数量，避免短工具调用出现瞬时闪烁。 */
+const STREAMING_TOKEN_VISIBLE_MIN = 100
+
+function itemStreamingInput(item: ChatItem): ToolInputStreamState | undefined {
+  return 'streamingInput' in item ? item.streamingInput : undefined
+}
+
+/** 独立秒级计时叶子：流式工具参数超过 15 秒才挂出耗时，避免每 1 秒重绘外层工具行。 */
+const StreamingToolElapsed = memo(function StreamingToolElapsed({ startedAt, frozen }: { startedAt: number; frozen: boolean }) {
+  const messages = useCoreMessages()
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    if (frozen) return
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [frozen, startedAt])
+  const elapsed = Math.max(0, now - startedAt)
+  if (elapsed < DURATION_VISIBLE_MS) return null
+  return <span className="transcript-row-meta is-visible tabular-nums">· {formatDuration(elapsed, messages.locale())}</span>
+})
+
+/** 流式工具参数的尾部内容只读预览：默认贴底跟随，用户主动向上滚阅时停止拉回底部。 */
+function StreamingInputPreview({ preview, truncated }: { preview: string; truncated: boolean }) {
+  const { t } = useCoreMessages()
+  const preRef = useRef<HTMLPreElement | null>(null)
+  const stickBottomRef = useRef(true)
+  useEffect(() => {
+    const el = preRef.current
+    if (el && stickBottomRef.current) el.scrollTop = el.scrollHeight
+  }, [preview])
+  const onScroll = () => {
+    const el = preRef.current
+    if (!el) return
+    stickBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24
+  }
+  return <div className="transcript-detail-card text-selectable">
+    <section className="transcript-detail-section">
+      <span className="transcript-detail-label">{t(truncated ? 'chat.tool.streamingPreviewTailLabel' : 'chat.tool.streamingPreviewLabel')}</span>
+      <pre ref={preRef} onScroll={onScroll} className="transcript-detail-pre max-h-60 overflow-auto">{preview}</pre>
+    </section>
+  </div>
+}
+
 type ToolProps = { item: ChatItem; streaming?: boolean; cwd?: string; sessionId?: string }
 /** 工具条目的分派：发送的文件与内置可视化直接铺在正文里，Orchestrator 的交接是一行交接行，其余（含留在执行轨迹里的浏览器截图与图片读取）是可展开的工具行。 */
 export const Tool = memo(function Tool(props: ToolProps) {
+  if (itemStreamingInput(props.item)) return <ToolCall {...props} />
   if (isSendFileItem(props.item)) {
     const payload = sendFileDisplayPayload(props.item, props.cwd)
     if (payload) return <SendFiles payload={payload} sessionId={props.sessionId} />
@@ -246,6 +291,7 @@ function useToolRow(item: ChatItem, cwd?: string) {
   const messages = useCoreMessages(), { t, n } = messages, application = useApplication(), status = taskItemStatus(item)
   // 运行与失败只看条目状态；无 status 的条目（网页搜索）两者都不成立。
   const running = status === 'inProgress', failed = status === 'failed', aborted = item.type === 'commandExecution' && !!item.aborted, title = toolDisplayTitle(item)
+  const streamingInput = running ? itemStreamingInput(item) : undefined
   // 能力包自带的 MCP 服务器在行尾标出能力包；能力包已卸载时退回 id。
   const pack = item.type === 'mcpToolCall' ? item.pack : undefined
   const packName = useStore(application.composer.store, state => {
@@ -256,10 +302,22 @@ function useToolRow(item: ChatItem, cwd?: string) {
   const dataKind = dataToolKind(item), dataTarget = useDataTargetLabel(item, messages.locale())
   const webFetch = isWebFetchToolCall(item), screenshot = isBrowserScreenshotItem(item)
   const read = item.type === 'toolCall' && (item.tool === 'read' || item.tool === 'read_image')
+  const writeTool = item.type === 'toolCall' && item.tool === 'write'
+  const editTool = item.type === 'toolCall' && item.tool === 'edit'
+  const filePathTool = read || (streamingInput !== undefined && (writeTool || editTool))
   const visualizeGuide = item.type === 'toolCall' && item.tool === READ_GUIDE_TOOL_NAME
   const args = item.type === 'toolCall' && item.arguments && typeof item.arguments === 'object' && !Array.isArray(item.arguments) ? item.arguments as Record<string, unknown> : {}
-  const path = read ? toolFilePath(item) : undefined
-  const verb = item.type === 'commandExecution' ? t(item.aborted ? 'chat.tool.runAborted' : failed ? 'chat.tool.runFailed' : running ? 'chat.tool.running' : 'chat.tool.ran')
+  const path = filePathTool ? toolFilePath(item) : undefined
+  const verb = streamingInput !== undefined
+    ? item.type === 'commandExecution' ? t('chat.tool.preparingCommand')
+      : writeTool ? t('chat.tool.writing')
+      : editTool ? t('chat.tool.editing')
+      : read ? t('chat.tool.reading')
+      : webFetch ? t('chat.tool.fetching')
+      : visualizeGuide ? t('chat.tool.visualizeGuide.reading')
+      : dataKind ? t(dataToolVerbKey(dataKind, status))
+      : t('chat.tool.preparingCall')
+    : item.type === 'commandExecution' ? t(item.aborted ? 'chat.tool.runAborted' : failed ? 'chat.tool.runFailed' : running ? 'chat.tool.running' : 'chat.tool.ran')
     : item.type === 'contextCompaction' ? t(failed ? 'chat.tool.compactFailed' : running ? 'chat.tool.compacting' : 'chat.tool.compacted')
     : item.type === 'todoList' ? t('chat.tool.updateTodos') : item.type === 'webSearch' ? t('chat.tool.searchedWeb')
     : screenshot ? t(failed ? 'chat.tool.callFailed' : running ? 'chat.tool.calling' : 'chat.browserScreenshot.label')
@@ -277,23 +335,28 @@ function useToolRow(item: ChatItem, cwd?: string) {
     : item.type === 'dynamicToolCall' ? item.tool
     : dataKind ? dataTarget : webFetch ? webFetchUrl(item) || item.tool
     : visualizeGuide ? visualizeGuideModulesSummary(args, t)
-    : read ? path ? displayFilePath(path, { cwd }) : t('chat.tool.file') : item.tool
+    : filePathTool ? path ? displayFilePath(path, { cwd }) : t('chat.tool.file') : item.tool
   const summary = title ?? original
   // 自然语言摘要（展示标题、待办进度、可视化模块名）用正文字体，命令、工具名、路径等用等宽字体。
   const plainSummary = !!title || item.type === 'todoList' || visualizeGuide
   const lineRange = item.type === 'toolCall' && item.tool === 'read' ? readLineRangeText(readLineRange(item, args), t) : undefined
+  const streamingTokens = streamingInput && streamingInput.estimatedTokens >= STREAMING_TOKEN_VISIBLE_MIN
+    ? t('chat.tool.streamingTokens', { tokens: n(streamingInput.estimatedTokens, { notation: 'compact', maximumFractionDigits: 1 }) })
+    : ''
   // FTShare 拒绝这次查询（限额、短时限流、套餐受限）：常显的警示色纯文字，不加底色；原因与入口在回答下方的提示卡里
   const ftshareLimit = item.type === 'toolCall' ? item.ftshareLimit : undefined
   const row = <>
     <ActivityIcon kind={toolActivityKind(item)} running={running} aborted={aborted} />
     {/* 有标题时不显示动词前缀，运行、失败与中止只留读屏文字（状态在图标上） */}
     {title ? (running || failed || aborted) && <span className="sr-only">{verb}</span> : <span className="shrink-0 transcript-row-verb">{verb}</span>}
-    {!title && read ? <FilePathLabel path={summary} tone="inherit" className="min-w-0" /> : summary && <span className={'transcript-row-title'+(plainSummary ? '' : ' font-mono text-xs')}>{summary}</span>}
+    {!title && filePathTool ? <FilePathLabel path={summary} tone="inherit" className="min-w-0" /> : summary && <span className={'transcript-row-title'+(plainSummary ? '' : ' font-mono text-xs')}>{summary}</span>}
     {lineRange && <span className="transcript-row-meta">{lineRange}</span>}
+    {streamingTokens && <span className="transcript-row-meta is-visible tabular-nums">· {streamingTokens}</span>}
+    {streamingInput && <StreamingToolElapsed startedAt={streamingInput.startedAt} frozen={!!streamingInput.frozen} />}
     {ftshareLimit && <span className="shrink-0 text-xs text-warning" data-ftshare-limit={ftshareLimit.kind}>{t('dataSources.ftshareLimit.rowBadge.'+ftshareLimit.kind)}</span>}
     {packName && <span className="shrink-0 rounded-full bg-accent/70 px-1.5 py-0.5 text-3xs leading-4 text-muted-foreground">{t('chat.tool.fromPlugin', { name: packName })}</span>}
   </>
-  return { t, application, status, running, failed, title, dataKind, webFetch, visualizeGuide, screenshot, read, args, path, verb, original, summary, row }
+  return { t, application, status, running, failed, title, dataKind, webFetch, visualizeGuide, screenshot, read, args, path, verb, original, summary, streamingInput, row }
 }
 /** 生成中步骤组头里正在执行的那一步：只要主行内容。 */
 function ToolRowLabel({ item, cwd }: { item: ChatItem; cwd?: string }) {
@@ -301,7 +364,7 @@ function ToolRowLabel({ item, cwd }: { item: ChatItem; cwd?: string }) {
 }
 /** 参数与文本结果保留原查看入口；MCP App 的位置与应用持有的实例分开。 */
 function ToolCall({ item, streaming = false, cwd, sessionId }: ToolProps) {
-  const { t, application, status, running, failed, title, dataKind, webFetch, visualizeGuide, screenshot, read, args, path, verb, original, summary, row } = useToolRow(item, cwd), [open, setOpen] = useState(false)
+  const { t, application, status, running, failed, title, dataKind, webFetch, visualizeGuide, screenshot, read, args, path, verb, original, summary, streamingInput, row } = useToolRow(item, cwd), [open, setOpen] = useState(false)
   const appKey = mcpAppKey(sessionId ?? '', item.id)
   const app = useStore(application.mcpApps.store, state => state.entries.get(appKey))
   const hasApp = !streaming && !!sessionId && item.type === 'mcpToolCall' && !!item.resourceUri
@@ -319,43 +382,51 @@ function ToolCall({ item, streaming = false, cwd, sessionId }: ToolProps) {
   // 新结果已有宿主附件时直接显示附件；按路径预览只兼容未保存图片结果的旧会话。
   const imageRead = item.type === 'toolCall' && read && args.type === 'image' && !item.resultImages?.length, canPreviewImageRead = imageRead && status === 'completed'
   const readImageFailed = item.type === 'toolCall' && item.tool === 'read_image' && (failed || !!item.error)
-  // 进行中不展开；动态工具只看有没有结果，其余按类型与实际内容判断。
-  const hasDetail = !running && (item.type === 'dynamicToolCall' ? dynamicResults.length > 0 : !!title || (
+  const streamingPreview = streamingInput?.preview
+  const hasStreamingPreview = running && !!streamingPreview
+  // 流式预览结束进入本地执行态时自动收起，避免执行完成后直接展开原始参数卡片。
+  useEffect(() => {
+    if (!hasStreamingPreview && running) setOpen(false)
+  }, [hasStreamingPreview, running])
+  // 进行中仅当达到流式内容预览门槛时允许展开；完成后按类型与实际内容判断。
+  const hasDetail = hasStreamingPreview || (!running && (item.type === 'dynamicToolCall' ? dynamicResults.length > 0 : !!title || (
     item.type === 'commandExecution' ? true
       : item.type === 'mcpToolCall' ? !!argumentsJson || !!resultJson
       : item.type === 'contextCompaction' ? !!item.error
       : item.type === 'todoList' ? item.todos.length > 0
       : item.type === 'toolCall' ? !!item.resultImages?.length || (visualizeGuide ? failed || !!item.error : !webFetch && (read ? canPreviewImageRead || readImageFailed : !!item.output || !!item.error || !!argumentsJson))
-      : !!webSearchDetail))
+      : !!webSearchDetail)))
   const rowClass = (failed ? ' is-error' : '')+(running ? ' is-running' : '')
   const errorText = 'error' in item && item.error?.message ? t('chat.tool.error', { value: item.error.message }) : ''
   return <div className="transcript-row-host" data-tool-id={item.id}>
-    {hasDetail ? <button type="button" className={'transcript-row transcript-row-button transcript-item-row'+rowClass} aria-expanded={detailOpen} onClick={() => appUsable ? application.mcpApps.toggle(appKey) : setOpen(!open)}>{row}<IconChevronRight className={'transcript-disclosure '+(detailOpen ? 'is-open' : '')} aria-hidden="true" /></button>
+    {hasDetail ? <button type="button" className={'transcript-row transcript-row-button transcript-item-row'+rowClass} aria-expanded={detailOpen} onClick={() => appUsable ? application.mcpApps.toggle(appKey) : setOpen(!open)}>{row}<IconChevronRight className={'transcript-disclosure '+(detailOpen ? 'is-open ' : '')+(hasStreamingPreview ? 'is-visible' : '')} aria-hidden="true" /></button>
       : <span className={'transcript-row transcript-row-static transcript-item-row'+rowClass}>{row}</span>}
     {!detailOpen && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
     {sessionId && item.type === 'mcpToolCall' && <McpAppAnchor sessionId={sessionId} item={item} active={!streaming} />}
     {open && hasDetail && <div className="transcript-item-details">
-      {titledOperation && <div className="transcript-detail-card text-selectable"><section className="transcript-detail-section"><pre className="transcript-detail-pre">{titledOperation}</pre></section></div>}
-      {item.type === 'commandExecution' ? <CommandCard item={item} failed={failed} titled={!!title} />
-        : item.type === 'mcpToolCall' && <div className="transcript-detail-card text-selectable">
-          {argumentsJson && <section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.argumentsLabel')}</span><pre className="transcript-detail-pre">{argumentsJson}</pre></section>}
-          {resultJson && <section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.resultLabel')}</span><pre className="transcript-detail-pre">{resultJson}</pre></section>}
-        </div>}
-      {/* 待办清单与思考一样按自然语言长文的 prose 密度。 */}
-      {item.type === 'todoList' ? <div className="transcript-detail-prose"><TodoChecklist todos={item.todos} /></div>
-        : item.type === 'contextCompaction' ? errorText && <p className="transcript-detail-error">{errorText}</p>
-        : item.type === 'dynamicToolCall' ? <DynamicResults results={dynamicResults} failed={failed} />
-        : item.type === 'toolCall' && dataKind ? <DataResult argumentsJson={argumentsJson} output={item.output ?? ''} error={errorText} />
-        // read、web_fetch 与 visualize_read_guide 原本省略超长正文；失败时给出具体原因。
-        : item.type === 'toolCall' && ((title && (read || webFetch)) || readImageFailed || visualizeGuide) && (failed || item.error) ? <p className="transcript-detail-error">{errorText || verb}</p>
-        : item.type === 'toolCall' && !webFetch && !visualizeGuide && (!read || canPreviewImageRead) ? imageRead ? <ReadImagePreview path={legacyReadImagePath(item, cwd)} name={summary} />
-          : <>
-            {item.output && <pre className="transcript-detail-text text-selectable">{item.output}</pre>}
-            {errorText && <p className="transcript-detail-error">{errorText}</p>}
-            {!item.output && !errorText && argumentsJson && <div className="transcript-detail-card text-selectable"><section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.argumentsLabel')}</span><pre className="transcript-detail-pre">{argumentsJson}</pre></section></div>}
-          </>
-        : webSearchDetail && <p className="transcript-detail-text">{webSearchDetail}</p>}
-      {item.type === 'toolCall' && !!item.resultImages?.length && <ToolResultImages images={item.resultImages} />}
+      {hasStreamingPreview ? <StreamingInputPreview preview={streamingPreview} truncated={!!streamingInput?.previewTruncated} /> : <>
+        {titledOperation && <div className="transcript-detail-card text-selectable"><section className="transcript-detail-section"><pre className="transcript-detail-pre">{titledOperation}</pre></section></div>}
+        {item.type === 'commandExecution' ? <CommandCard item={item} failed={failed} titled={!!title} />
+          : item.type === 'mcpToolCall' && <div className="transcript-detail-card text-selectable">
+            {argumentsJson && <section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.argumentsLabel')}</span><pre className="transcript-detail-pre">{argumentsJson}</pre></section>}
+            {resultJson && <section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.resultLabel')}</span><pre className="transcript-detail-pre">{resultJson}</pre></section>}
+          </div>}
+        {/* 待办清单与思考一样按自然语言长文的 prose 密度。 */}
+        {item.type === 'todoList' ? <div className="transcript-detail-prose"><TodoChecklist todos={item.todos} /></div>
+          : item.type === 'contextCompaction' ? errorText && <p className="transcript-detail-error">{errorText}</p>
+          : item.type === 'dynamicToolCall' ? <DynamicResults results={dynamicResults} failed={failed} />
+          : item.type === 'toolCall' && dataKind ? <DataResult argumentsJson={argumentsJson} output={item.output ?? ''} error={errorText} />
+          // read、web_fetch 与 visualize_read_guide 原本省略超长正文；失败时给出具体原因。
+          : item.type === 'toolCall' && ((title && (read || webFetch)) || readImageFailed || visualizeGuide) && (failed || item.error) ? <p className="transcript-detail-error">{errorText || verb}</p>
+          : item.type === 'toolCall' && !webFetch && !visualizeGuide && (!read || canPreviewImageRead) ? imageRead ? <ReadImagePreview path={legacyReadImagePath(item, cwd)} name={summary} />
+            : <>
+              {item.output && <pre className="transcript-detail-text text-selectable">{item.output}</pre>}
+              {errorText && <p className="transcript-detail-error">{errorText}</p>}
+              {!item.output && !errorText && argumentsJson && <div className="transcript-detail-card text-selectable"><section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.argumentsLabel')}</span><pre className="transcript-detail-pre">{argumentsJson}</pre></section></div>}
+            </>
+          : webSearchDetail && <p className="transcript-detail-text">{webSearchDetail}</p>}
+        {item.type === 'toolCall' && !!item.resultImages?.length && <ToolResultImages images={item.resultImages} />}
+      </>}
     </div>}
   </div>
 }

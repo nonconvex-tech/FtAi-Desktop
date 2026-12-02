@@ -2711,6 +2711,10 @@ const zhCN = {
     tool: {
       runFailed: "运行失败", runAborted: "已中止", running: "正在运行", ran: "已运行",
       callFailed: "调用失败", calling: "正在调用", called: "已调用",
+      writing: "正在编写", editing: "正在编辑", preparingCommand: "正在准备命令", preparingCall: "正在准备调用",
+      streamingTokens: "约 {tokens} tokens",
+      streamingPreviewLabel: "正在生成内容",
+      streamingPreviewTailLabel: "正在生成内容（末尾预览）",
       fetchFailed: "获取失败", fetching: "正在获取", fetched: "已获取",
       readFailed: "读取失败", reading: "正在读取", read: "已读取",
       visualizeGuide: {
@@ -2873,6 +2877,8 @@ const zhCN = {
       waitingResponse: "等待响应中",
       waitingResponseWithDuration: "等待响应 {duration}",
       waitingResponseSlow: "等待响应中（可能需要检查网络或上游服务是否正常）",
+      thinking: "思考中",
+      thinkingWithDuration: "思考中 {duration}",
       responding: "生成回复中",
       respondingWithDuration: "生成回复中 {duration}",
       stopped: "已停止生成",

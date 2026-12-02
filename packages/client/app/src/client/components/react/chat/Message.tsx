@@ -4,7 +4,7 @@ import { IconChevronDown, IconChevronRight, IconLoader2, IconPlayerStop, IconPro
 import type { ChatRetryState } from '@/types'
 import type { StockCardSnapshot } from '@/types/stock-quote'
 import type { PresentedChatMessage } from '@/lib/chat-turn-presentation'
-import { messageLayout, answerText, formatDuration, markdownAsText, isPromptMessage } from '@/composables/react/chat-presentation'
+import { messageLayout, answerText, DURATION_VISIBLE_MS, formatDuration, markdownAsText, isPromptMessage } from '@/composables/react/chat-presentation'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { resolveSessionWorkspace } from '@/lib/workspace'
@@ -83,6 +83,11 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const layout = useMemo(() => messageLayout(message, reasoning), [message, reasoning])
   const streaming = message.status === 'streaming', collapsed = layout.collapsed && !entry.turnContinues && !embedded
   const activeTranscript = layout.visible.some(block => block.type === 'reasoning' ? !block.endedAt : block.type === 'tool' && taskItemStatus(block.item) === 'inProgress')
+  // 本地工具执行期间不会有模型流式增量到达，不应据此判定上游网络静默；只有等待或接收模型流式输出时才监测静默超时。
+  const executingLocalTool = layout.visible.some(block => block.type === 'tool' && taskItemStatus(block.item) === 'inProgress' && !('streamingInput' in block.item && block.item.streamingInput !== undefined))
+  const responding = layout.blocks[layout.blocks.length - 1]?.type === 'text' || (!layout.blocks.length && !!message.content)
+  const runPhase: RunStatusPhase = responding ? 'responding' : message.hiddenReasoningStartedAt !== undefined ? 'thinking' : 'waiting'
+  const lastStreamActivityAt = message.lastActivityAt ?? message.createdAt
   const answer = collapsed ? layout.answer : EMPTY_ANSWER, intermediate = collapsed ? layout.intermediate : layout.visible
   const hasTrajectory = intermediate.length > 0 || entry.turnHistory.length > 0
   const hasSkills = isPromptMessage(message) && !!message.skills?.length
@@ -203,7 +208,9 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     {!failed && answer.map(block => { const segment = 'text:'+(block.itemId ?? message.blocks?.indexOf(block)); return <Markdown key={segment} source={block.text} cwd={cwd} messageId={message.id} role="assistant" segment={segment} stockCard={stockCard} stockCardScope={stockCardScope(block)} streaming={streaming} /> })}
     {!layout.blocks.length && message.content && !failed && <Markdown source={message.content} cwd={cwd} messageId={message.id} role="assistant" stockCard={stockCard} stockCardScope="content" streaming={streaming} />}
     {failed && !layout.blocks.some(block => block.type === 'error') && <ErrorCard error={message.error ?? chatErrorOf(message.content ?? '')} retryCount={message.retryState?.attempt} sessionId={message.sessionId} />}
-    {streaming && message.retryState?.status !== 'retrying' && !activeTranscript && <RunStatus responding={layout.blocks[layout.blocks.length-1]?.type === 'text' || (!layout.blocks.length && !!message.content)} />}
+    {streaming && message.retryState?.status !== 'retrying' && (!activeTranscript || !executingLocalTool) && (
+      <RunStatus phase={runPhase} phaseStartedAt={runPhase === 'thinking' ? message.hiddenReasoningStartedAt : undefined} lastActivityAt={lastStreamActivityAt} onlyWhenStalled={activeTranscript} />
+    )}
     {!embedded && <AnswerCards messages={turnMessages} />}
     {!streaming && !embedded && <Outputs message={message} cwd={cwd} />}
     {/* 复制与分叉只在最后一条、目标完成或分叉中常显，其余悬停才出现；模型与用量、完成时间始终悬停显现。 */}
@@ -228,12 +235,34 @@ function ChatRetryStatus({ state }: { state: ChatRetryState }) {
   </div>
 }
 
-/** 生成中指示器（扫光文字）：阶段计时独立于整轮计时，工具/思考已有运行态时不再重复显示。 */
-function RunStatus({ responding }: { responding: boolean }) {
-  const scope = useCoreMessages(), { t } = scope, [start, setStart] = useState(() => Date.now())
-  useEffect(() => { setStart(Date.now()) }, [responding])
-  const elapsed = useElapsed(start, start, true), duration = formatDuration(elapsed, scope.locale())
-  const label = responding ? elapsed >= 15000 ? 'chat.message.respondingWithDuration' : 'chat.message.responding'
-    : elapsed >= 120000 ? 'chat.message.waitingResponseSlow' : elapsed >= 15000 ? 'chat.message.waitingResponseWithDuration' : 'chat.message.waitingResponse'
+/** 真实无新流式数据静默超过 90 秒后才提示可能存在网络或上游服务异常。 */
+const STREAM_IDLE_SLOW_MS = 90_000
+type RunStatusPhase = 'waiting' | 'thinking' | 'responding'
+
+/** 生成中指示器（扫光文字）：阶段计时与静默检测分离，只有真实无新流式数据达到 90 秒才提示检查网络/上游。 */
+function RunStatus({ phase, phaseStartedAt, lastActivityAt, onlyWhenStalled = false }: {
+  phase: RunStatusPhase
+  phaseStartedAt?: number
+  lastActivityAt: number
+  onlyWhenStalled?: boolean
+}) {
+  const scope = useCoreMessages(), { t } = scope
+  const [start, setStart] = useState(() => phaseStartedAt ?? Date.now())
+  useEffect(() => { setStart(phaseStartedAt ?? Date.now()) }, [phase, phaseStartedAt])
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    setNow(Date.now())
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const idleElapsed = Math.max(0, now - lastActivityAt)
+  const stalled = idleElapsed >= STREAM_IDLE_SLOW_MS
+  if (onlyWhenStalled && !stalled) return null
+  const phaseElapsed = Math.max(0, now - start)
+  const duration = formatDuration(phaseElapsed, scope.locale())
+  const label = stalled ? 'chat.message.waitingResponseSlow'
+    : phase === 'responding' ? phaseElapsed >= DURATION_VISIBLE_MS ? 'chat.message.respondingWithDuration' : 'chat.message.responding'
+    : phase === 'thinking' ? phaseElapsed >= DURATION_VISIBLE_MS ? 'chat.message.thinkingWithDuration' : 'chat.message.thinking'
+    : phaseElapsed >= DURATION_VISIBLE_MS ? 'chat.message.waitingResponseWithDuration' : 'chat.message.waitingResponse'
   return <div role="status" className="generating-indicator">{t(label, { duration })}</div>
 }

@@ -13,12 +13,13 @@ import { DENIAL_LIMIT_REASON as GUARDIAN_DENIAL_LIMIT } from "@/types/host/guard
 import type { McpAppResultMeta } from "@/types/host/mcp";
 import type { FtshareAuthMode, FtshareLimitKind, FtshareLimitNotice } from "@/types/host/data-sources";
 import type { ChatRequestUsage, ChatStreamEvent } from "@/services/chat.service";
-import type { ChatGoal, ChatItem, ChatTodo, JsonValue, TurnUsage } from "@/types";
+import type { ChatGoal, ChatItem, ChatTodo, JsonValue, ToolInputStreamState, TurnUsage } from "@/types";
 import { failureError } from "@/lib/chat-error";
 import { logger } from "@/lib/logger";
 import { browserScreenshotAttachmentUrl } from "@/lib/chat-browser-activity";
 import { dataToolKindOfName, isSubAgentToolName } from "@/lib/chat-task";
 import { SHOW_WIDGET_TOOL_NAME, VISUALIZE_MCP_SERVER, VISUALIZE_RESOURCE_URI } from "@/lib/mcp-app-host";
+import { PartialToolArgsScanner } from "@/lib/partial-json-tool";
 import { parsePartialWidgetArgs } from "@/lib/partial-json-widget";
 import { BROWSER_AGENT_PAGE_TOOLS, BROWSER_AGENT_TAB_TOOLS, BROWSER_AGENT_TOOL_NAMESPACE, BROWSER_CHROME_ONLY_TOOLS } from "@shared/browser/agent/browser-agent-contract";
 import { chatTurnId } from "@/services/chat.service";
@@ -119,6 +120,10 @@ export interface ToolCallRecord {
   args: string;
   startedAt: number;
   view?: ToolCardView;
+  /** 仅普通工具在 `tool-call-delta` 阶段存在；持久 `tool/call` 到达后清除。 */
+  streamingInput?: ToolInputStreamState;
+  /** 普通工具流式阶段已解析出的顶层短字段（路径、命令说明等）。 */
+  partialArgs?: Record<string, JsonValue>;
 }
 
 /** 插件工具给的卡片视图里界面用的部分：标题与展开时看到的结果。其余的卡片（diff、search 等）按通用卡片显示，同 0.12 不支持这些卡片的界面。 */
@@ -160,24 +165,39 @@ export interface ToolCallResult {
 
 /** 流式 show_widget 卡片的最短更新间隔（毫秒），与画布的 tool-input-partial 节流一致。 */
 const STREAMED_WIDGET_INTERVAL_MS = 50;
+/** 普通工具流式参数进度的常规刷新间隔（毫秒），避免高频 token 引发无谓重渲染。 */
+const STREAMED_TOOL_INTERVAL_MS = 500;
+/** 普通工具首次解析出路径/命令说明等短元信息时允许的更快刷新间隔（毫秒）。 */
+const STREAMED_TOOL_META_INTERVAL_MS = 100;
+/** 流式活性心跳的最短发射间隔（毫秒），用于 `block-start` 等无可见卡片时的保活。 */
+const STREAM_HEARTBEAT_INTERVAL_MS = 1000;
+/** 工具名尚未到达前暂存原始增量的防御上限（字符）。 */
+const MAX_PENDING_RAW_CHARS = 4096;
 
 interface StreamedToolCall {
   id: string;
   name: string;
-  /** 只累积 show_widget 的参数。 */
+  /** 只累积 show_widget 的参数；普通工具改由 scanner 增量扫描。 */
   args: string;
+  /** 工具名尚未到达时的临时缓冲。 */
+  pendingRaw: string;
+  scanner?: PartialToolArgsScanner;
   startedAt: number;
   emitted: boolean;
   /** 上次发出卡片的墙钟时刻。 */
   emittedAt: number;
   /** 有还没发出卡片的增量。 */
   dirty: boolean;
+  /** 后续工具调用开始后，本工具的参数已流完、正等待回复落盘后执行。 */
+  frozen: boolean;
 }
 
 interface StreamedAttempt {
   text: string;
   reasoning: string;
   reasoningStartedAt?: number;
+  reasoningSignaled: boolean;
+  lastHeartbeatAt: number;
   toolCalls: Map<number, StreamedToolCall>;
 }
 
@@ -304,6 +324,50 @@ export function toolCardItem(sessionId: string, callId: string, call: ToolCallRe
       resourceUri: VISUALIZE_RESOURCE_URI,
       result: { content: [] },
       durationMs: null,
+    };
+  }
+  // 普通工具仍在流式生成参数时，统一以轻量行形态呈现并携带 streamingInput 进度，
+  // 避免 send_file / web_search / todo_write 在半截 JSON 阶段提前升级为残缺卡片。
+  if (call.streamingInput !== undefined && result === undefined) {
+    const partialArgs: JsonValue = call.partialArgs ?? {};
+    if (COMMAND_TOOLS.has(call.name)) {
+      const description = descriptionOf(partialArgs);
+      return {
+        type: "commandExecution",
+        id: callId,
+        command: commandOf(partialArgs, ""),
+        ...(description === undefined ? {} : { displayTitle: description }),
+        cwd,
+        status: "inProgress",
+        aggregatedOutput: null,
+        durationMs: null,
+        streamingInput: call.streamingInput,
+      };
+    }
+    if (BROWSER_TOOLS.has(call.name)) {
+      return {
+        type: "dynamicToolCall",
+        id: callId,
+        namespace: BROWSER_AGENT_TOOL_NAMESPACE,
+        tool: call.name,
+        arguments: partialArgs,
+        status: "inProgress",
+        contentItems: null,
+        success: null,
+        durationMs: null,
+        streamingInput: call.streamingInput,
+      };
+    }
+    return {
+      type: "toolCall",
+      id: callId,
+      tool: call.name,
+      arguments: partialArgs,
+      status: "inProgress",
+      output: null,
+      error: null,
+      durationMs: null,
+      streamingInput: call.streamingInput,
     };
   }
   const args = parseArguments(call.args);
@@ -765,6 +829,16 @@ export class RunTranslator {
   translate(entries: readonly RunEntry[]): ChatStreamEvent[] {
     const events: ChatStreamEvent[] = [];
     for (const entry of entries) this.entry(entry, events);
+    // 中途跟随补放会一次性吃进一整批增量；批尾为仍在流式中的普通工具补发一次最新快照，避免漏掉累计进度。
+    if (entries.length > 1) {
+      for (const attempt of this.streamed.values()) {
+        for (const tc of attempt.toolCalls.values()) {
+          if (tc.name !== SHOW_WIDGET_TOOL_NAME && tc.name !== ASK_USER_TOOL && tc.emitted && tc.dirty) {
+            this.emitStreamedTool(tc, events);
+          }
+        }
+      }
+    }
     return events;
   }
 
@@ -790,11 +864,21 @@ export class RunTranslator {
 
   /** `time` 是宿主推出这段增量的时刻：中途开始的跟随补放增量时，思考的开始时间仍是第一段推出的那一刻。 */
   private chunk(attemptId: string, chunk: StreamChunk, time: number, events: ChatStreamEvent[]): void {
-    if (chunk.type !== "text-delta" && chunk.type !== "reasoning-delta" && chunk.type !== "tool-call-delta") return;
+    if (chunk.type !== "block-start" && chunk.type !== "text-delta" && chunk.type !== "reasoning-delta" && chunk.type !== "tool-call-delta") return;
     let attempt = this.streamed.get(attemptId);
     if (attempt === undefined) {
-      attempt = { text: "", reasoning: "", toolCalls: new Map() };
+      attempt = { text: "", reasoning: "", reasoningSignaled: false, lastHeartbeatAt: 0, toolCalls: new Map() };
       this.streamed.set(attemptId, attempt);
+    }
+    if (chunk.type === "block-start") {
+      if (chunk.blockType === "reasoning" && !attempt.reasoningSignaled) {
+        attempt.reasoningSignaled = true;
+        attempt.lastHeartbeatAt = Date.now();
+        events.push({ type: "stream-activity", kind: "reasoning", startedAt: time });
+      } else {
+        this.emitStreamHeartbeat(attempt, events);
+      }
+      return;
     }
     if (chunk.type === "text-delta") {
       attempt.text += chunk.text;
@@ -806,35 +890,100 @@ export class RunTranslator {
     } else if (chunk.type === "tool-call-delta") {
       let tc = attempt.toolCalls.get(chunk.index);
       if (tc === undefined) {
-        // 模型按顺序流出各个工具调用：下一个开始时，前一个的参数已经流完，补发合并掉的尾巴
-        for (const previous of attempt.toolCalls.values()) this.emitStreamedWidget(previous, events);
-        tc = { id: chunk.id, name: chunk.name ?? "", args: "", startedAt: time, emitted: false, emittedAt: 0, dirty: false };
+        // 模型按顺序流出各个工具调用：下一个开始时，前一个的参数已经流完，补发合并掉的尾巴并冻结进度
+        for (const previous of attempt.toolCalls.values()) {
+          if (previous.name === SHOW_WIDGET_TOOL_NAME) {
+            this.emitStreamedWidget(previous, events);
+          } else if (previous.emitted && !previous.frozen) {
+            previous.frozen = true;
+            previous.dirty = true;
+            this.emitStreamedTool(previous, events);
+          }
+        }
+        tc = { id: chunk.id, name: chunk.name ?? "", args: "", pendingRaw: "", startedAt: time, emitted: false, emittedAt: 0, dirty: false, frozen: false };
         attempt.toolCalls.set(chunk.index, tc);
       } else {
         if (chunk.id !== "" && tc.id === "") tc.id = chunk.id;
         if (chunk.name !== undefined && chunk.name !== "" && tc.name === "") tc.name = chunk.name;
       }
-      // 只有 show_widget 要边流边画；其他工具的参数不累积，等持久的 tool/call
-      if (tc.name !== "" && tc.name !== SHOW_WIDGET_TOOL_NAME) return;
-      tc.args += chunk.argumentsDelta;
-      if (tc.name !== SHOW_WIDGET_TOOL_NAME || tc.id === "") return;
-      this.calls.set(tc.id, { name: tc.name, args: tc.args, startedAt: tc.startedAt });
+      if (tc.name === SHOW_WIDGET_TOOL_NAME) {
+        if (tc.pendingRaw !== "") {
+          tc.args += tc.pendingRaw;
+          tc.pendingRaw = "";
+        }
+        tc.args += chunk.argumentsDelta;
+        if (tc.id === "") {
+          this.emitStreamHeartbeat(attempt, events);
+          return;
+        }
+        this.calls.set(tc.id, { name: tc.name, args: tc.args, startedAt: tc.startedAt });
+        tc.dirty = true;
+        // 每次出卡片都要把累积的参数整段重新解析，按墙钟合并：逐个增量出卡片是 O(n²)，中途跟随补放的一批增量也只出一次。
+        // 合并掉的尾巴由下一个增量、下一个工具调用开始或持久的 tool/call 补上。
+        if (!tc.emitted || Date.now() - tc.emittedAt >= STREAMED_WIDGET_INTERVAL_MS) this.emitStreamedWidget(tc, events);
+        return;
+      }
+      if (tc.name === ASK_USER_TOOL) {
+        this.emitStreamHeartbeat(attempt, events);
+        return;
+      }
+      if (tc.name === "") {
+        if (tc.pendingRaw.length < MAX_PENDING_RAW_CHARS) {
+          tc.pendingRaw += chunk.argumentsDelta.slice(0, MAX_PENDING_RAW_CHARS - tc.pendingRaw.length);
+        }
+        this.emitStreamHeartbeat(attempt, events);
+        return;
+      }
+      if (tc.scanner === undefined) {
+        tc.scanner = new PartialToolArgsScanner(tc.name);
+        if (tc.pendingRaw !== "") {
+          tc.scanner.push(tc.pendingRaw);
+          tc.pendingRaw = "";
+        }
+      }
+      const { metadataChanged } = tc.scanner.push(chunk.argumentsDelta);
+      if (tc.id === "") {
+        this.emitStreamHeartbeat(attempt, events);
+        return;
+      }
       tc.dirty = true;
-      // 每次出卡片都要把累积的参数整段重新解析，按墙钟合并：逐个增量出卡片是 O(n²)，中途跟随补放的一批增量也只出一次。
-      // 合并掉的尾巴由下一个增量、下一个工具调用开始或持久的 tool/call 补上。
-      if (!tc.emitted || Date.now() - tc.emittedAt >= STREAMED_WIDGET_INTERVAL_MS) this.emitStreamedWidget(tc, events);
+      const now = Date.now();
+      const elapsed = now - tc.emittedAt;
+      if (!tc.emitted || (metadataChanged && elapsed >= STREAMED_TOOL_META_INTERVAL_MS) || elapsed >= STREAMED_TOOL_INTERVAL_MS) {
+        this.emitStreamedTool(tc, events);
+        attempt.lastHeartbeatAt = now;
+      } else {
+        this.emitStreamHeartbeat(attempt, events);
+      }
     }
   }
 
-  /** 一次模型调用落盘：补发临时块没覆盖到的正文尾部，思考过程整段定稿。 */
+  /** 一次模型调用落盘：补发临时块没覆盖到的正文尾部，思考过程整段定稿，并清理被截断丢弃的流式工具占位。 */
   private settle(attemptId: string, event: SessionEvent<"assistant/message">, events: ChatStreamEvent[]): void {
     if (this.turn === undefined || event.data.turn !== this.turn) return;
     this.requests += 1;
     this.lastUsage = event.data.usage;
     this.usage = addTurnUsage(this.usage, event);
     this.attemptByStep.delete(`${String(event.data.turn)}:${String(event.data.step)}`);
-    const attempt: StreamedAttempt = this.streamed.get(attemptId) ?? { text: "", reasoning: "", toolCalls: new Map() };
+    const attempt: StreamedAttempt = this.streamed.get(attemptId) ?? {
+      text: "",
+      reasoning: "",
+      reasoningSignaled: false,
+      lastHeartbeatAt: 0,
+      toolCalls: new Map(),
+    };
     this.streamed.delete(attemptId);
+    const settledToolIds = new Set<string>();
+    for (const block of event.data.message.content) {
+      if (block.type === "tool-call") settledToolIds.add(block.id);
+    }
+    // 撞到 max_tokens 上限时，宿主会把参数被截断的 tool-call 整块丢掉而不发持久 tool/call；这里同步撤回对应的流式占位。
+    for (const tc of attempt.toolCalls.values()) {
+      if (tc.emitted && tc.id !== "" && !settledToolIds.has(tc.id)) {
+        this.calls.delete(tc.id);
+        events.push({ type: "tool-lifecycle", event: { stage: "discarded", id: tc.id } });
+      }
+    }
     const text = textOf(event.data.message.content, "text");
     const reasoning = textOf(event.data.message.content, "reasoning");
     if (reasoning.length > 0) {
@@ -926,10 +1075,13 @@ export class RunTranslator {
       case "tool/call": {
         if (event.data.turn !== this.turn) break;
         const existing = this.calls.get(event.data.callId);
+        // 普通工具的流式参数占位不计入本地执行耗时：持久 tool/call 到达时以本事件时刻作起点，与历史还原的 durationMs 一致；
+        // show_widget 在流式阶段即持续渲染，沿用首次流式开始的 startedAt。
+        const startedAt = existing !== undefined && existing.streamingInput === undefined ? existing.startedAt : event.time;
         this.calls.set(event.data.callId, {
           name: event.data.name,
           args: event.data.arguments,
-          startedAt: existing?.startedAt ?? event.time,
+          startedAt,
           ...(existing?.view === undefined ? {} : { view: existing.view }),
         });
         if (event.data.name !== ASK_USER_TOOL) {
@@ -1001,6 +1153,10 @@ export class RunTranslator {
         if (event.data.turn !== this.turn) break;
         this.turn = undefined;
         this.turnStartSeq = undefined;
+        this.streamed.clear();
+        for (const [callId, record] of this.calls) {
+          if (record.streamingInput !== undefined) this.calls.delete(callId);
+        }
         // 同历史（chat-history.ts）：没走到第一步就停了的一轮没有内容，占位由界面收口
         if (event.data.reason.kind === "aborted" && !this.stepped) break;
         this.end(event.data.turn, event.data.reason, event.time, events);
@@ -1065,6 +1221,40 @@ export class RunTranslator {
     tc.emitted = true;
     tc.emittedAt = Date.now();
     events.push({ type: "tool-lifecycle", event: { stage, item: this.toolItem(tc.id, undefined) } });
+  }
+
+  /** 按增量扫描快照发出普通工具的流式准备卡片；没有新增量或无扫描器时不发。 */
+  private emitStreamedTool(tc: StreamedToolCall, events: ChatStreamEvent[]): void {
+    if (!tc.dirty || tc.scanner === undefined || tc.id === "" || tc.name === "") return;
+    tc.dirty = false;
+    const snapshot = tc.scanner.snapshot();
+    const streamingInput: ToolInputStreamState = {
+      bytes: snapshot.bytes,
+      estimatedTokens: snapshot.estimatedTokens,
+      startedAt: tc.startedAt,
+      ...(snapshot.preview === undefined ? {} : { preview: snapshot.preview }),
+      ...(snapshot.previewTruncated ? { previewTruncated: true } : {}),
+      ...(tc.frozen ? { frozen: true } : {}),
+    };
+    this.calls.set(tc.id, {
+      name: tc.name,
+      args: "",
+      startedAt: tc.startedAt,
+      streamingInput,
+      partialArgs: snapshot.args,
+    });
+    const stage = tc.emitted ? "updated" : "started";
+    tc.emitted = true;
+    tc.emittedAt = Date.now();
+    events.push({ type: "tool-lifecycle", event: { stage, item: this.toolItem(tc.id, undefined) } });
+  }
+
+  /** 节流发送流式活性心跳，确保无可见卡片变化期间也能刷新 lastActivityAt。 */
+  private emitStreamHeartbeat(attempt: StreamedAttempt, events: ChatStreamEvent[]): void {
+    const now = Date.now();
+    if (now - attempt.lastHeartbeatAt < STREAM_HEARTBEAT_INTERVAL_MS) return;
+    attempt.lastHeartbeatAt = now;
+    events.push({ type: "stream-activity", kind: "stream" });
   }
 
   private toolItem(callId: string, result: ToolCallResult | undefined): ChatItem {

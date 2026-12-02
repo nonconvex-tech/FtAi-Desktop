@@ -2721,6 +2721,10 @@ const enUS = {
     tool: {
       runFailed: "Run failed", runAborted: "Aborted", running: "Running", ran: "Ran",
       callFailed: "Call failed", calling: "Calling", called: "Called",
+      writing: "Writing", editing: "Editing", preparingCommand: "Preparing command", preparingCall: "Preparing",
+      streamingTokens: "~{tokens} tokens",
+      streamingPreviewLabel: "Generating content",
+      streamingPreviewTailLabel: "Generating content (tail preview)",
       fetchFailed: "Fetch failed", fetching: "Fetching", fetched: "Fetched",
       readFailed: "Read failed", reading: "Reading", read: "Read",
       visualizeGuide: {
@@ -2885,6 +2889,8 @@ const enUS = {
       waitingResponse: "Waiting for response",
       waitingResponseWithDuration: "Waiting for response {duration}",
       waitingResponseSlow: "Still waiting for response (check your network or the upstream service)",
+      thinking: "Thinking",
+      thinkingWithDuration: "Thinking {duration}",
       responding: "Responding",
       respondingWithDuration: "Responding {duration}",
       stopped: "Generation stopped",

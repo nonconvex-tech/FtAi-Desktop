@@ -596,8 +596,10 @@ export interface Message {
   /** 有序内容块：按后端事件到达顺序穿插 text/reasoning/tool，渲染只看它；空则回退 content */
   blocks?: ChatBlock[]
   createdAt: number
-  /** 最近一次收到流式事件的时间，用于异常退出后冻结真实耗时。 */
+  /** 最近一次收到流式事件的时间，用于异常退出后冻结真实耗时以及判定上游是否真正静默无响应。 */
   lastActivityAt?: number
+  /** 收到 `block-start(reasoning)` 但尚未收到明文思考增量时的开始时刻（纯流式瞬态，不落盘）。 */
+  hiddenReasoningStartedAt?: number
   /** 结束时刻：助手流式结束（done/stopped/error）时写入，用于固定耗时与完成时间展示 */
   endedAt?: number
   status?: MessageStatus
@@ -715,12 +717,33 @@ export interface PendingUserInput {
 
 export type PendingInteraction = PendingApproval | PendingUserInput
 
+/**
+ * 模型正在流式生成工具调用参数时的瞬态进度（尚未收到持久 `tool/call`，不落盘）。
+ * 持久 `tool/call` 到达后清除该字段，同一张卡片原地过渡为本地执行态。
+ */
+export interface ToolInputStreamState {
+  /** 已接收参数 UTF-8 字节数（用于判断是否达到可展开预览门槛）。 */
+  bytes: number
+  /** 按流式增量估算的已生成 token 数。 */
+  estimatedTokens: number
+  /** 开始流式生成该工具参数的时刻（毫秒时间戳）。 */
+  startedAt: number
+  /** 写入/编辑/命令类工具达到体积门槛后的尾部内容预览（最多保留约 4 KB）。 */
+  preview?: string
+  /** 尾部预览是否已从头部截断（仅展示末尾片段）。 */
+  previewTruncated?: boolean
+  /** 同一条模型回复已切到后续工具调用，当前工具参数已流完、正等待整条回复落盘后执行。 */
+  frozen?: boolean
+}
+
 /** 工具卡片的生命周期：调用开始时建卡，拿到结果后整张换成完成的卡片。 */
 export type ToolLifecycleEvent =
   | { stage: "started"; item: ChatItem }
-  /** 还在运行的卡片有了新内容（如插件工具的标题）；已经完成或没有这张卡片时不起作用。 */
+  /** 还在运行的卡片有了新内容（如流式参数进度或插件工具的标题）；已经完成或没有这张卡片时不起作用。 */
   | { stage: "updated"; item: ChatItem }
   | { stage: "completed"; item: ChatItem }
+  /** 流式阶段建出的未落盘工具卡片被截断或放弃时移除，避免残留永久运行态。 */
+  | { stage: "discarded"; id: string }
 
 /**
  * 工具卡片：一轮里按顺序出现的工具调用与上下文压缩。由 services/rust 按宿主的会话事件生成，实时与历史还原同一来源
@@ -749,6 +772,8 @@ export type ChatItem =
       ftshareLimit?: FtshareLimitNotice
       /** 工具写在 `tool/result.meta` 里给界面的内容，模型看不到，格式归工具所有。 */
       meta?: JsonValue
+      /** 模型仍在流式生成工具参数时的瞬态进度；持久 `tool/call` 到达后清除。 */
+      streamingInput?: ToolInputStreamState
     }
   /** 浏览器工具（`namespace` 是浏览器工具的命名空间）：结果是说明文字与截图，截图按附件地址读。 */
   | {
@@ -761,6 +786,8 @@ export type ChatItem =
       contentItems: ({ type: "inputText"; text: string } | { type: "inputImage"; imageUrl: string })[] | null
       success: boolean | null
       durationMs: number | null
+      /** 模型仍在流式生成工具参数时的瞬态进度；持久 `tool/call` 到达后清除。 */
+      streamingInput?: ToolInputStreamState
     }
   /** 命令执行（bash、pwsh）；输出是结束后的完整输出。 */
   | {
@@ -775,6 +802,8 @@ export type ChatItem =
       durationMs: number | null
       /** 工具执行已收敛，但被中止而非执行失败；不把中止伪装成退出码错误。 */
       aborted?: boolean
+      /** 模型仍在流式生成命令参数时的瞬态进度；持久 `tool/call` 到达后清除。 */
+      streamingInput?: ToolInputStreamState
     }
   /** 联网搜索：`queries` 是这次调用的全部查询词，`query` 是拼起来的显示文本，`results` 是搜到的网页。失败的搜索按通用工具卡片显示。 */
   | { type: "webSearch"; id: string; query: string; queries: string[]; results?: { url: string; title?: string }[] }

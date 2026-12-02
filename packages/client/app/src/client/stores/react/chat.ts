@@ -285,8 +285,8 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
           if (event.type === 'turn-output') receiveOutput(id, event.turnId, event.output)
           else {
             const beforeTarget = run.cursor.streamingMessageId
-            // 正文、思考与运行中工具的增量按帧合并发布（写入立即生效）；其余事件立即发布，并带上之前积压的增量。
-            const delta = event.type === 'text-delta' || event.type === 'reasoning-delta' || (event.type === 'tool-lifecycle' && event.event.stage === 'updated')
+            // 正文、思考、活性心跳与运行中工具的增量按帧合并发布（写入立即生效）；其余事件立即发布，并带上之前积压的增量。
+            const delta = event.type === 'text-delta' || event.type === 'reasoning-delta' || event.type === 'stream-activity' || (event.type === 'tool-lifecycle' && event.event.stage === 'updated')
             workspace.updateMessages(id, messages => applyRunEvent(id, messages, run.cursor, event, messageId => takeInput(id, messageId), run.controller.signal.aborted), delta)
             if (!beforeTarget || event.type === 'user-message' || event.type === 'schedule-note') replayOutputs(id)
             patch(id, { operation: run.cursor.operation, streamingMessageId: run.cursor.streamingMessageId })

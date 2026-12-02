@@ -28,6 +28,8 @@ export type ChatStreamEvent =
   /** agentMessage 完成时才拿到阶段标记（started 时可能还没有），补写到对应正文块。 */
   | { type: "text-phase"; itemId: string; phase: MessagePhase }
   | { type: "reasoning-delta"; itemId: string; delta: string; startedAt?: number }
+  /** 流式活性心跳：收到 `block-start` 或无可见卡片的流式增量时刷新活跃时间；`reasoning` 表示已进入无明文思考阶段。 */
+  | { type: "stream-activity"; kind: "stream" | "reasoning"; startedAt?: number }
   | { type: "tool-lifecycle"; event: ToolLifecycleEvent }
   | { type: "reasoning-full"; itemId: string; text: string; startedAt?: number; endedAt: number }
   /** 宿主留下了这一轮的产出：文件改动记录，或 `present` 交付的文件。 */
