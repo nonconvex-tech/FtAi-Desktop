@@ -55,7 +55,7 @@ flowchart LR
 ### 文档、浏览与日常办公
 
 - **文档与幻灯片**：支持读取、编辑和校验 Word、Excel、PowerPoint 与 PDF；起草新报告或演示文稿时，会在右侧面板中打开，支持浏览与批注——其中「结构化文档」支持导出为 PDF、Word（`.docx`）和 Markdown（`.md`），「交互式幻灯片」仅支持导出为 PDF 和独立 HTML。
-- **内置浏览器**：在应用内打开网页、查阅资料并允许 Agent 在授权站点上读取或操作页面，无需反复切换窗口。在已开放该功能的 macOS 环境中，还可配合 Chrome 扩展连接本机 Google Chrome（该能力受可用性开关管控，并非所有 macOS 用户默认可见）。
+- **内置浏览器**：在应用内打开网页、查阅资料并允许 Agent 在授权站点上读取或操作页面，无需反复切换窗口；在支持的 macOS 环境中还可配合 Chrome 扩展连接本机 Google Chrome，详见 [内置浏览器与浏览器扩展](../capabilities/browser.md)。
 - **电脑操控（macOS 14+）**：开启并授予系统权限后，可让 Agent 读取并操作本机桌面应用，默认先征求你的确认。
 
 ### 定时任务、远程控制与服务器
@@ -68,7 +68,7 @@ flowchart LR
 
 - **沙箱与权限分级**：命令默认在沙箱中运行，可按对话在「替我审批」「请求批准」「完全访问权限」三档之间切换。详见 [沙箱与权限分级](../security/sandbox-and-permissions.md)。
 - **个性化与记忆**：在「设置 → 个性化」调整回复风格、配置全局「个人指令」，并启用「自动记忆」让 Agent 跨会话记住你的偏好与项目约定。
-- **开放扩展**：可在「设置 → 模型」接入自己的 API Key（BYOK）或本机推理服务（Ollama、LM Studio）；在「插件」能力中心浏览安装官方与社区插件、能力包、技能（Skill）与 MCP 服务。详见 [扩展能力怎么选](../concepts/extending.md) 与 [插件开发概览](../plugins/index.md)。
+- **开放扩展**：可在「设置 → 模型」接入自己的 API Key（BYOK）或本机推理服务（Ollama、LM Studio）；在「插件」能力中心浏览安装插件、能力包、技能（Skill）与 MCP 服务。详见 [扩展能力怎么选](../concepts/extending.md) 与 [插件开发概览](../plugins/index.md)。
 
 ## 下一步
 

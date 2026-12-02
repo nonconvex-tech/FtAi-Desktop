@@ -29,7 +29,7 @@
 | 配置与扩展 | [使用 Skills（技能）](configuration/skills.md) | 技能触发方式、多来源安装、目录优先级与自定义 `SKILL.md` 编写指南 |
 | 配置与扩展 | [连接 MCP 服务器](configuration/mcp.md) | `stdio` 与 Streamable HTTP 接入、JSON 导入、鉴权、单工具审批与 MCP App |
 | 配置与扩展 | [使用插件市场](configuration/plugins.md) | 插件与能力包安装更新、下载源设置、能力授权弹窗与插件开发入口 |
-| 安全与权限 | [沙箱与权限分级](security/sandbox-and-permissions.md) | 三种权限模式、跨平台命令沙箱、命令规则与 Guardian 自动审批 |
+| 安全与权限 | [沙箱与权限分级](security/sandbox-and-permissions.md) | 三种权限模式、跨平台命令沙箱、命令规则与后台自动审批 |
 | 安全与权限 | [凭据、数据与隐私](security/privacy-and-credentials.md) | 系统钥匙串凭据存储、本地与云端数据边界、扩展信任模型与浏览器/远程隐私 |
 | 参考与排障 | [常见问题与故障排查](reference/troubleshooting.md) | 全平台日志路径、安装/登录/代理/扩展/沙箱/远程故障排查与反馈 |
 
