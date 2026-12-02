@@ -1609,6 +1609,8 @@ export function DetailAside(props: DetailAsideProps) {
                                       onAdd={(groupIds) =>
                                         void toggleRelated(item, setRelatedMutationMessage, groupIds)
                                       }
+                                      // 跟「＋」按钮同为 20px 并同样用 -my-1 抵掉行高，否则两半一高一低。
+                                      className="-my-1 h-5"
                                     />
                                   </span>
                                 </td>

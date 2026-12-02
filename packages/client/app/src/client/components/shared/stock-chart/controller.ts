@@ -1,5 +1,6 @@
 import { init, type EChartsType } from "echarts/core";
 import type { StockCandlestick, StockSeries } from "@ftai/market-data";
+import { createMarkPopover } from "./mark-popover";
 import {
   CANDLE_MARK_SERIES_ID,
   createStockChartModel,
@@ -26,8 +27,6 @@ import {
 
 // 多个列表格子的 tooltip 挂在 body：接管前收起上一实例，只共享悬浮所有权，不共享图表状态。
 let activeTooltipHide: (() => void) | undefined;
-// 浮层里有可点的链接，所以离开标记后延迟收起，鼠标移进浮层就保持打开，移出浮层再收起。
-const MARK_POPOVER_HIDE_DELAY_MS = 200;
 // 按下到松开移动超过这么多像素算拖动；拖动后这么久内的双击不算数。
 const DRAG_THRESHOLD_PX = 4;
 const DRAG_DBLCLICK_GUARD_MS = 500;
@@ -131,8 +130,7 @@ export function createStockChartController(
   // 键盘放下的十字光标，记那根 K 线的收盘时间而不是下标：补页往前插入、交易时段轮询的整体重绘都不会让它错位或丢失。
   // ECharts 的十字线只跟指针，每次重绘后按这根补画；鼠标移动或离开即清空，交还给指针。
   let keyboardCursorTime: number | null = null;
-  let markOpen = false;
-  let markHideTimer: ReturnType<typeof setTimeout> | undefined;
+  const markPopover = createMarkPopover(ports);
   let pointerDownAt: { x: number; y: number } | undefined;
   let lastDragAt = -Infinity;
   // 鼠标在图上按着（可能正在拖动）时的重绘方式，见 render。
@@ -157,19 +155,6 @@ export function createStockChartController(
     chart.dispatchAction({ type: "updateAxisPointer", currTrigger: "leave" });
     chart.dispatchAction({ type: "hideTip" });
   }
-  function keepMarkPopover() {
-    clearTimeout(markHideTimer);
-    markHideTimer = undefined;
-  }
-  function scheduleMarkHide() {
-    if (!markOpen) return;
-    clearTimeout(markHideTimer);
-    markHideTimer = setTimeout(() => {
-      markHideTimer = undefined;
-      markOpen = false;
-      ports.onMarkPopover?.(null);
-    }, MARK_POPOVER_HIDE_DELAY_MS);
-  }
   function markHover(event: {
     seriesId?: string;
     dataIndex?: number;
@@ -186,25 +171,15 @@ export function createStockChartController(
       !element
     )
       return;
-    keepMarkPopover();
-    const { offsetX, offsetY } = event.event;
-    markOpen = true;
-    // 坐标相对图表外壳：图表容器在外壳里排在头部之下，事件坐标相对容器。
-    ports.onMarkPopover?.({
-      left: element.offsetLeft + offsetX,
-      top: element.offsetTop + offsetY,
-      flipX: offsetX > element.clientWidth / 2,
-      flipY: offsetY > element.clientHeight / 2,
-      ...item,
-    });
+    markPopover.show(element, event.event.offsetX, event.event.offsetY, item);
   }
   function markOut(event: { seriesId?: string }) {
-    if (event.seriesId === CANDLE_MARK_SERIES_ID) scheduleMarkHide();
+    if (event.seriesId === CANDLE_MARK_SERIES_ID) markPopover.scheduleHide();
   }
   function leave() {
     activeIndex = null;
     keyboardCursorTime = null;
-    scheduleMarkHide();
+    markPopover.scheduleHide();
     hideTooltip();
     if (activeTooltipHide === hideTooltip) activeTooltipHide = undefined;
     publish();
@@ -582,14 +557,9 @@ export function createStockChartController(
           : candles[next.cursor]?.closeTimeMillis ?? null;
       showKeyboardCursor();
     },
-    keepMarkPopover,
-    scheduleMarkHide,
-    openMarkLink(mark: StockChartMark) {
-      keepMarkPopover();
-      markOpen = false;
-      ports.onMarkPopover?.(null);
-      mark.link?.open();
-    },
+    keepMarkPopover: markPopover.enterPopover,
+    scheduleMarkHide: markPopover.leavePopover,
+    openMarkLink: markPopover.openLink,
     range: () => props.candleRange,
     syncHeaders,
     dispose() {
@@ -600,7 +570,7 @@ export function createStockChartController(
       observed.clear();
       if (frame !== undefined) cancelAnimationFrame(frame);
       frame = undefined;
-      keepMarkPopover();
+      markPopover.dispose();
       hideTooltip();
       if (activeTooltipHide === hideTooltip) activeTooltipHide = undefined;
       chart?.off("updateAxisPointer", pointer);

@@ -69,6 +69,8 @@ export function WatchGroupMenu(props: {
   /** 读屏与命名弹窗说明用的标的名称。 */
   name: string;
   onAdd(groupIds: string[]): void;
+  /** 与旁边 WatchButton 的 className 对齐尺寸，如相关股票行的 20px 小档。 */
+  className?: string | undefined;
 }) {
   const state = useRuntimeSelector(
       (value) => ({
@@ -99,6 +101,7 @@ export function WatchGroupMenu(props: {
                 watched
                   ? "text-muted-foreground hover:text-foreground"
                   : "border-primary text-primary hover:bg-primary/10 hover:text-primary",
+                props.className,
               )}
             >
               <IconChevronDown />

@@ -193,6 +193,25 @@ describe("React 自选实例状态与资源", () => {
     expect(broken.runtime.getSnapshot().miniIndices).toEqual(["000001.SH", "399001.SZ", "399006.SZ"]);
     broken.runtime.dispose();
   });
+  it("详情 K 线的图表库默认 ECharts，从偏好读回、坏值忽略，切换后写回偏好", async () => {
+    const set = vi.fn();
+    const { runtime } = setup({
+      preferences: { get: async (key: string, fallback: unknown) => (key === "chartEngine" ? "klinecharts" : fallback), set },
+    });
+    expect(runtime.getSnapshot().chartEngine).toBe("echarts");
+    await flush();
+    expect(runtime.getSnapshot().chartEngine).toBe("klinecharts");
+    runtime.setChartEngine("echarts");
+    expect(runtime.getSnapshot().chartEngine).toBe("echarts");
+    expect(set).toHaveBeenCalledWith("chartEngine", "echarts");
+    runtime.dispose();
+    const broken = setup({
+      preferences: { get: async (key: string, fallback: unknown) => (key === "chartEngine" ? "tradingview" : fallback), set: vi.fn() },
+    });
+    await flush();
+    expect(broken.runtime.getSnapshot().chartEngine).toBe("echarts");
+    broken.runtime.dispose();
+  });
   it("加自选后后台刷新：不进加载态，只给新加的一只拉小图", async () => {
     const { runtime, ports } = setup();
     await flush();

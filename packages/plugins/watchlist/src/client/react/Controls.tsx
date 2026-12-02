@@ -53,7 +53,12 @@ import {
 } from "./context.tsx";
 import { arrayEqual, useStoreSelector } from "./store-selector.ts";
 import type { Environment } from "./context.tsx";
-import { CANDLE_ADJUST_SELECTABLE, CANDLE_ADJUSTS } from "./runtime.ts";
+import {
+  CANDLE_ADJUST_SELECTABLE,
+  CANDLE_ADJUSTS,
+  CHART_ENGINES,
+  isChartEngine,
+} from "./runtime.ts";
 import { MarketSyncStatus } from "./MarketSyncStatus.tsx";
 import { isPinnedTab } from "./ui-state.ts";
 
@@ -298,6 +303,50 @@ export function IndicatorPanel({
         ))}
       </PopoverContent>
     </Popover>
+  );
+}
+/**
+ * 详情 K 线的图表库选择器：全局一份，切换后各处详情 K 线当场换库重画。
+ * 只放在 K 线的周期按钮旁；分时只有 ECharts 一种画法，调用方在分时下不渲染它。
+ */
+export function ChartEngineMenu({
+  size = "2xs",
+}: {
+  size?: "3xs" | "2xs" | "xs";
+}) {
+  const { t } = useMessages(),
+    { runtime } = useEnvironment(),
+    chartEngine = useRuntimeSelector((state) => state.chartEngine);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size={size}
+          className="shrink-0"
+          aria-label={t("detail.engine.label")}
+          title={t("detail.engine.label")}
+        >
+          {t(`detail.engine.${chartEngine}`)}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-0">
+        <DropdownMenuRadioGroup
+          value={chartEngine}
+          aria-label={t("detail.engine.label")}
+          onValueChange={(value) => {
+            if (isChartEngine(value) && value !== chartEngine)
+              runtime.setChartEngine(value);
+          }}
+        >
+          {CHART_ENGINES.map((engine) => (
+            <DropdownMenuRadioItem key={engine} value={engine} className="py-1">
+              {t(`detail.engine.${engine}`)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 /**

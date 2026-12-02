@@ -11,6 +11,7 @@ import {
 import { shallowEqual, useStoreSelector } from "./store-selector.ts";
 import {
   type AppLogger,
+  type StockChartCandleRange,
   type StockChartIndicator,
   useMessages as useAppMessages,
   stockChartOptions,
@@ -36,7 +37,7 @@ import {
 } from "../lib/realtime-quote.ts";
 import type { Block } from "../components/watchlist-financials.ts";
 import { createChartSelection } from "../lib/chart-selection.ts";
-import { createCandlePager } from "../lib/candle-pager.ts";
+import { createCandlePager, deepRangeYears, loadEarlierUntil } from "../lib/candle-pager.ts";
 import type { WatchlistRuntime, WatchlistState } from "./runtime.ts";
 import type { WatchlistItem } from "../services/watchlist-api.ts";
 import type { WatchlistUI } from "./ui-state.ts";
@@ -261,21 +262,42 @@ export function useSeries(
   days = 1,
   fallback = false,
   enabled = true,
+  range?: StockChartCandleRange,
 ) {
   const { data } = useEnvironment(),
-    adjust = useRuntimeSelector((state) => state.candleAdjust);
+    adjust = useRuntimeSelector((state) => state.candleAdjust),
+    years = deepRangeYears(interval, range);
   // 多日分时（2 日起）已加载的序列：轮询只取最新一日并进来，见 spliceLatestIntradayDay。
   const multiDay = useRef<{ owner: string; series: StockSeries } | null>(null),
     multiDayOwner = `${symbol}:${days}`;
+  // 往前补过页的长范围 K 线：轮询只取最新一页并进来，不重翻整段。
+  const deep = useRef<{ owner: string; candles: StockCandlestick[] } | null>(null),
+    deepOwner = `${symbol}:${interval}:${adjust}:${years}`;
   const result = useBlock(
-    // 分时是实际成交价，不看复权，换复权不重载。
-    `series:${symbol}:${interval}:${days}${interval === "intraday" ? "" : `:${adjust}`}`,
+    // 分时是实际成交价，不看复权，换复权不重载。长范围（近 3 年起）多一段键，短范围之间切换不重载。
+    `series:${symbol}:${interval}:${days}${interval === "intraday" ? "" : `:${adjust}`}${years === undefined ? "" : `:${years}`}`,
     async (signal, background) => {
-      if (interval !== "intraday")
-        return data.loadStockSeries(symbol, interval, signal, {
+      if (interval !== "intraday") {
+        const latest = await data.loadStockSeries(symbol, interval, signal, {
           limit: 500,
           adjust,
         });
+        if (years === undefined || latest?.kind !== "candlesticks") return latest;
+        const loaded = background && deep.current?.owner === deepOwner ? deep.current.candles : null,
+          first = latest.candles[0],
+          last = loaded?.at(-1);
+        // 最新一页与已补的历史接得上时直接并入；接不上（休眠太久）或前台加载时整段重翻。
+        const candles =
+          loaded && last && first && first.openTimeMillis <= last.openTimeMillis
+            ? mergeCandlesticks(loaded, latest.candles)
+            : await loadEarlierUntil(latest.candles, years, async (untilTsMillis) => {
+                const page = await data.loadCandlestickPage(symbol, interval, { adjust, untilTsMillis }, signal);
+                signal.throwIfAborted();
+                return page;
+              });
+        deep.current = candles.length ? { owner: deepOwner, candles } : null;
+        return { kind: "candlesticks", candles } satisfies StockSeries;
+      }
       if (days > 1) {
         const loaded =
           background && multiDay.current?.owner === multiDayOwner

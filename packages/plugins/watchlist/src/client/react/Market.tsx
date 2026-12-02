@@ -979,6 +979,8 @@ function MarketConstituents({
                         symbol={item.symbol}
                         name={formatWatchlistName(item.name, item.symbol)}
                         onAdd={(groupIds) => void toggle(item, groupIds)}
+                        // 跟「＋」按钮同为 20px 并同样用 -my-1 抵掉行高，否则两半一高一低。
+                        className="-my-1 h-5"
                       />
                     </span>
                   </td>

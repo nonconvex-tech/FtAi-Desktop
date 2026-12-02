@@ -27,7 +27,11 @@ import { BatchGroupMenu, WatchGroupMenu } from "./GroupPicker.tsx";
 import { GroupBar } from "./GroupBar.tsx";
 import { SelectBox } from "./SelectBox.tsx";
 import { SortHeader } from "./SortHeader.tsx";
-import { CandleAdjustMenu, IndicatorPanel } from "./Controls.tsx";
+import {
+  CandleAdjustMenu,
+  ChartEngineMenu,
+  IndicatorPanel,
+} from "./Controls.tsx";
 import { CANDLE_ADJUST_SELECTABLE, type WatchlistRuntime } from "./runtime.ts";
 import { Spinner } from "./status.tsx";
 import { useChartSelection } from "./use-chart-selection.ts";
@@ -464,7 +468,8 @@ export function createView(
       presetsRef = useRef<HTMLDivElement>(null),
       intervalsRef = useRef<HTMLDivElement>(null),
       indicatorsRef = useRef<HTMLDivElement>(null),
-      adjustRef = useRef<HTMLDivElement>(null);
+      adjustRef = useRef<HTMLDivElement>(null),
+      engineRef = useRef<HTMLDivElement>(null);
     const [collapseSearch, setCollapseSearch] = useState(false),
       [collapseIntervals, setCollapseIntervals] = useState(false);
     // 拖拽出来的面板尺寸只存在本组件里，按预设各记一份（主分栏、行情分栏的右栏比例，列表、多栏的底部面板高度），
@@ -490,13 +495,13 @@ export function createView(
     const panelHeight = panelHeights[view.preset] ?? null,
       setPanelHeight = (height: number) =>
         setPanelHeights((previous) => ({ ...previous, [view.preset]: height }));
-    // 复权全局一份；主分栏右侧的几张 K 线与六宫格各格的选择器放在这里的周期 / 指标旁。
-    // 六宫格选分时时不复权，不给；主分栏只在右侧露出（有指标入口）时给。
-    const showAdjust =
-      CANDLE_ADJUST_SELECTABLE &&
-      (view.preset === "six-grid"
+    // 复权与图表基座都全局一份、只管 K 线：主分栏右侧的几张 K 线与六宫格各格的选择器放在这里的周期 / 指标旁。
+    // 六宫格选分时时不给；主分栏只在右侧露出（有指标入口）时给。复权另受是否开放限制。
+    const showEngine =
+      view.preset === "six-grid"
         ? view.gridInterval !== "intraday"
-        : view.preset === "primary-split" && mainPanes.right);
+        : view.preset === "primary-split" && mainPanes.right;
+    const showAdjust = CANDLE_ADJUST_SELECTABLE && showEngine;
     const chartProps: LayoutCharts = {
       selection,
       ranges: ranges[view.preset] ?? {},
@@ -662,7 +667,8 @@ export function createView(
         const actions =
           intervalsRef.current?.parentElement ??
           indicatorsRef.current?.parentElement ??
-          adjustRef.current?.parentElement;
+          adjustRef.current?.parentElement ??
+          engineRef.current?.parentElement;
         const actionGap = actions
           ? parseFloat(getComputedStyle(actions).columnGap) || 0
           : 0;
@@ -679,6 +685,9 @@ export function createView(
           (indicatorsRef.current?.getBoundingClientRect().width ?? 0) -
           (adjustRef.current
             ? adjustRef.current.getBoundingClientRect().width + actionGap
+            : 0) -
+          (engineRef.current
+            ? engineRef.current.getBoundingClientRect().width + actionGap
             : 0) -
           intervalWidth -
           gap * 2;
@@ -703,11 +712,19 @@ export function createView(
         intervalsRef.current,
         indicatorsRef.current,
         adjustRef.current,
+        engineRef.current,
       ])
         if (el) observer.observe(el);
       measure();
       return () => observer.disconnect();
-    }, [isHome, view.preset, mainPanes.right, showAdjust, messages.locale()]);
+    }, [
+      isHome,
+      view.preset,
+      mainPanes.right,
+      showAdjust,
+      showEngine,
+      messages.locale(),
+    ]);
     const selectExtra = selecting ? SELECT_COLUMN_WIDTH : 0;
     // 列几何只随列布局版本与勾选列变：表头与各行共用一份，行的 memo 才不被每次渲染的新对象打破。
     const geometry = useMemo<ListGeometry>(() => {
@@ -1219,6 +1236,11 @@ export function createView(
               {showAdjust && (
                 <div ref={adjustRef} className="flex shrink-0">
                   <CandleAdjustMenu />
+                </div>
+              )}
+              {showEngine && (
+                <div ref={engineRef} className="flex shrink-0">
+                  <ChartEngineMenu />
                 </div>
               )}
               {(view.preset === "six-grid" ||

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Decimal from 'decimal.js'
 import type { CandlestickPage, StockCandlestick } from '@ftai/market-data'
-import { createCandlePager, EARLIER_PAGE_RETRY_DELAY_MS, minuteInitialCandles } from '../src/client/lib/candle-pager.ts'
+import { createCandlePager, deepRangeYears, EARLIER_PAGE_RETRY_DELAY_MS, loadEarlierUntil, minuteInitialCandles } from '../src/client/lib/candle-pager.ts'
 
 const MINUTE = 60_000
 const candle = (openTimeMillis: number): StockCandlestick => ({
@@ -109,5 +109,37 @@ describe('K 线翻页', () => {
     few.host.loadPage.mockResolvedValueOnce(page([]))
     await few.pager.loadEarlier('A', '5m', false)
     expect(few.host.loadPage).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('长范围往前补页', () => {
+  const DAY = 86_400_000
+  const days = (from: number, count: number) => Array.from({ length: count }, (_, index) => (from + index) * DAY)
+
+  it('只有近 3 年、近 5 年与全部的日、周、月 K 要补', () => {
+    expect(deepRangeYears('1d', '3y')).toBe(3)
+    expect(deepRangeYears('1w', 'all')).toBe(Infinity)
+    expect(deepRangeYears('1d', '1y')).toBeUndefined()
+    expect(deepRangeYears('15m', '5y')).toBeUndefined()
+  })
+
+  it('翻到覆盖范围起点为止；不足一整页说明已到头，不再请求', async () => {
+    const loadPage = vi.fn<(until: number) => Promise<CandlestickPage>>()
+      .mockResolvedValueOnce(page(days(2000, 500)))
+      .mockResolvedValueOnce(page(days(1500, 500)))
+    const latest = days(3000, 500).map(candle)
+    const merged = await loadEarlierUntil(latest, 5, loadPage)
+    // 最新一根（第 3499 天）往前 5 年约第 1660 天：第一页到第 2000 天还不够，第二页到第 1500 天停。
+    expect(loadPage).toHaveBeenNthCalledWith(1, 3000 * DAY - 1)
+    expect(loadPage).toHaveBeenCalledTimes(2)
+    expect(merged).toHaveLength(1500)
+
+    loadPage.mockClear()
+    expect(await loadEarlierUntil(days(3000, 200).map(candle), Infinity, loadPage)).toHaveLength(200)
+    expect(loadPage).not.toHaveBeenCalled()
+
+    loadPage.mockResolvedValueOnce(page(days(2900, 100), true))
+    expect(await loadEarlierUntil(latest, Infinity, loadPage)).toHaveLength(600)
+    expect(loadPage).toHaveBeenCalledTimes(1)
   })
 })

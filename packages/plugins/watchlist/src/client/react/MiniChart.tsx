@@ -81,11 +81,11 @@ import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 export const MINI_CHART_KINDS = ["intraday", "kline"] as const;
 export type MiniChartKind = (typeof MINI_CHART_KINDS)[number];
 
-/** 均线配色沿用详情图的 MA token。 */
+/** 均线配色与详情图同一套调色板：MA5/10/20 取第 1～3 色。 */
 const MA_COLORS = {
-  5: "var(--market-ma5)",
-  10: "var(--market-ma10)",
-  20: "var(--market-ma20)",
+  5: "var(--market-line-1)",
+  10: "var(--market-line-2)",
+  20: "var(--market-line-3)",
 } as const;
 const UP = "var(--market-up)";
 const DOWN = "var(--market-down)";
@@ -377,7 +377,7 @@ function Readout({ children }: { children: ReactNode }) {
 /** 十字线：竖线贯穿价格区，横线标在悬停点的价格上；按归一化坐标画在价格区 SVG 里。 */
 function Crosshair({ x, y, width, height }: { x: number; y: number | null; width: number; height: number }) {
   return (
-    <g stroke="var(--muted-foreground)" strokeWidth={0.8} strokeDasharray="2 2">
+    <g stroke="var(--market-crosshair)" strokeWidth={0.8} strokeDasharray="2 2">
       <line x1={x} x2={x} y1={0} y2={height} style={LINE} />
       {y !== null && <line x1={0} x2={width} y1={y} y2={y} style={LINE} />}
     </g>
@@ -386,7 +386,7 @@ function Crosshair({ x, y, width, height }: { x: number; y: number | null; width
 
 /** 成交量区的竖线，与价格区的竖线对齐。 */
 function VolumeCursor({ x }: { x: number }) {
-  return <line x1={x} x2={x} y1={0} y2={1} stroke="var(--muted-foreground)" strokeWidth={0.8} strokeDasharray="2 2" style={LINE} />;
+  return <line x1={x} x2={x} y1={0} y2={1} stroke="var(--market-crosshair)" strokeWidth={0.8} strokeDasharray="2 2" style={LINE} />;
 }
 
 function points(values: readonly (number | null)[], x: (index: number) => number, y: (value: number) => number) {
@@ -464,7 +464,7 @@ function IntradayChart({
             y={1 - volume / volumeMax}
             height={volume / volumeMax}
             fill={plot.rising[index] ? UP : DOWN}
-            opacity={0.6}
+            opacity={0.7}
           />
         ))}
         {active !== null && <VolumeCursor x={x(active)} />}

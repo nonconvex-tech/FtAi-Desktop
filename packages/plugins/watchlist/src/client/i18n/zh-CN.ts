@@ -224,6 +224,11 @@ const zhCN = {
       Forward: '前复权',
       Backward: '后复权',
     },
+    engine: {
+      label: '图表基座',
+      echarts: 'ECharts',
+      klinecharts: 'KLineChart',
+    },
     open: '打开{name}（{symbol}）详情',
     panelLabel: '{name}（{symbol}）详情内容',
     compact: {

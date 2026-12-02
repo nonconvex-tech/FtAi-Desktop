@@ -46,7 +46,12 @@ import {
 } from "./context.tsx";
 import { Chart } from "./Charts.tsx";
 import { QuoteHeader, QuotePanel, DetailAside, MarketQuoteList } from "./Quote.tsx";
-import { CandleAdjustMenu, IndicatorPanel, OptionBar } from "./Controls.tsx";
+import {
+  CandleAdjustMenu,
+  ChartEngineMenu,
+  IndicatorPanel,
+  OptionBar,
+} from "./Controls.tsx";
 import { Split } from "./Split.tsx";
 import { DayIntradayDialog } from "./DayIntraday.tsx";
 import { INTRADAY_DAYS } from "./ui-state.ts";
@@ -236,6 +241,7 @@ export function MarketDetail({
               </Button>
             ))}
             <CandleAdjustMenu />
+            <ChartEngineMenu />
           </div>
           {/* 与列表底部面板、主分栏一样用指标面板：按钮显示当前选择，点开再选主图叠加与 K 线副图。 */}
           <IndicatorPanel
@@ -562,6 +568,7 @@ export function Detail({
       ))}
       {/* 复权全局一份，与自选页其他 K 线的选择器读写同一份；分时不复权，不显示。 */}
       {candle && <CandleAdjustMenu size={compact ? "3xs" : "2xs"} />}
+      {candle && <ChartEngineMenu size={compact ? "3xs" : "2xs"} />}
     </div>
   );
   const market = (

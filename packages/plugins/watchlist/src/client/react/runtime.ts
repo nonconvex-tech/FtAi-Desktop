@@ -1,8 +1,10 @@
-import type {
-  StockCandleAdjust,
-  StockSeries,
-  StockTradingStatus,
+import {
+  tradingMinuteOf,
+  type StockCandleAdjust,
+  type StockSeries,
+  type StockTradingStatus,
 } from "@ftai/market-data";
+import type { StockChartEngine } from "@ftai/plugin-sdk/app";
 import { track } from "@ftai/plugin-sdk-internal/app";
 import {
   applyQuoteToSeries,
@@ -89,6 +91,8 @@ export interface WatchlistState {
   candleAdjust: StockCandleAdjust;
   /** 小窗底部指数条的 3 只指数，全局一份（偏好）。 */
   miniIndices: readonly string[];
+  /** 详情 K 线用哪个图表库画，全局一份（偏好）；分时与其他图不受影响。 */
+  chartEngine: StockChartEngine;
   /** 当前分组的条目（组内按加入顺序）：六宫格按它翻页。 */
   visibleItems: readonly WatchlistItem[];
   /** 再按表头排序后的显示顺序：列表、多栏与键盘选择按它走。 */
@@ -126,6 +130,7 @@ export const REMOVE_CONCURRENCY = 4;
 const SORT_PREFERENCE = "sort";
 const GROUPS_PREFERENCE = "groups";
 const CANDLE_ADJUST_PREFERENCE = "candleAdjust";
+const CHART_ENGINE_PREFERENCE = "chartEngine";
 const MINI_INDICES_PREFERENCE = "miniIndices";
 const MINI_SORT_PREFERENCE = "miniSort";
 const COLUMN_CONFIG_PREFERENCE = "columns";
@@ -141,6 +146,14 @@ export const CANDLE_ADJUSTS: readonly StockCandleAdjust[] = [
  * 等上游统一口径前先关掉：选择器全部隐藏，也不读回已存的偏好，K 线与指标一律按前复权请求。
  */
 export const CANDLE_ADJUST_SELECTABLE: boolean = false;
+/** 详情 K 线可选的图表库；缺省 ECharts（产品约束，见需求文档）。 */
+export const CHART_ENGINES: readonly StockChartEngine[] = [
+  "echarts",
+  "klinecharts",
+];
+export function isChartEngine(value: unknown): value is StockChartEngine {
+  return CHART_ENGINES.some((engine) => engine === value);
+}
 
 /**
  * 显示列表由条目、分组与排序推出。当前选中不在显示列表里时（删自选、切分组、移出分组）
@@ -192,6 +205,7 @@ export function createWatchlist(ports: WatchlistPorts) {
     miniSort: null,
     candleAdjust: "Forward",
     miniIndices: MINI_INDEX_DEFAULT,
+    chartEngine: "echarts",
     visibleItems: [],
     sortedItems: [],
     activeSymbol: null,
@@ -242,12 +256,25 @@ export function createWatchlist(ports: WatchlistPorts) {
   const marketSymbolOwners = new Map<object, readonly string[]>();
   let marketSymbols: readonly string[] = [];
   let visibleSymbols: () => string[] = () => [];
+  // 每行小图拉取时数据能覆盖到的时段：工作日取 tradingMinuteOf 的分钟 K（午休记 11:30、收盘后记 15:00），
+  // 周末没有交易、按自然日记。小图跨离页缓存，非盘中轮询不重拉；离页或窗口隐藏期间错过了交易时段的行，
+  // 靠它在下一轮轮询认出来补拉。
+  const chartMinutes = new Map<string, number>();
+  const currentMinute = () => {
+    const minute = tradingMinuteOf(Date.now());
+    // dayStartMillis 是上海 0 点，加 8 小时落在 UTC 同一天，getUTCDay 即上海的星期
+    const weekday = new Date(minute.dayStartMillis + 8 * 3_600_000).getUTCDay();
+    return weekday === 0 || weekday === 6
+      ? minute.dayStartMillis
+      : minute.closeTimeMillis;
+  };
   const listeners = new Set<() => void>();
   // 偏好异步读回：读回前用户已点过表头或改过分组时以用户的为准。
   let sortTouched = false,
     columnConfigTouched = false,
     groupsTouched = false,
     candleAdjustTouched = false,
+    chartEngineTouched = false,
     miniIndicesTouched = false,
     miniSortTouched = false;
   const publish = (patch: Partial<WatchlistState>) => {
@@ -556,6 +583,8 @@ export function createWatchlist(ports: WatchlistPorts) {
         },
       });
     try {
+      // 记发请求时刻：请求期间跨过的分钟由下一轮再补。
+      const minute = currentMinute();
       const result = await ports.series(symbol, request.signal, background);
       if (
         !valid(generation, request.signal) ||
@@ -572,6 +601,9 @@ export function createWatchlist(ports: WatchlistPorts) {
         )
           row[key] = cell(symbol, key, result[key]);
       }
+      // 只有每格都拿到结果才算这一时段已更新；有格子失败时留旧标记，下一轮轮询照常补。
+      if (chartKeys.every((key) => result[key].status === "fulfilled"))
+        chartMinutes.set(symbol, minute);
       publish({ charts: { ...state.charts, [symbol]: row } });
     } catch {
       if (
@@ -817,8 +849,23 @@ export function createWatchlist(ports: WatchlistPorts) {
         if (row && chartKeys.some((key) => row[key].status !== "loading"))
           void loadChart(symbol, undefined, true);
       }
-    } else if (!initial && listStale && state.loaded && !state.loading && !state.error) {
-      await load(true);
+    } else {
+      if (!initial && listStale && state.loaded && !state.loading && !state.error) {
+        await load(true);
+      }
+      // 休市时不整表重拉，只补拉停在更早时段的行（如周四看过、周五没进自选页，周末回来时的两日图）。
+      // 首轮也做：回到自选页的后台加载只给新代码拉图，已缓存的行靠这里补。
+      // ponytail: 按工作日时钟判断、不认节假日，节假日里每过一个自然日多重拉一次可见行；要省时接交易日历。
+      const minute = currentMinute();
+      for (const symbol of visibleSymbols()) {
+        const row = state.charts[symbol];
+        if (
+          row &&
+          chartMinutes.get(symbol) !== minute &&
+          chartKeys.every((key) => row[key].status !== "loading")
+        )
+          void loadChart(symbol, undefined, true);
+      }
     }
     wasOpen = status === "open";
   }
@@ -869,6 +916,9 @@ export function createWatchlist(ports: WatchlistPorts) {
   void ports.preferences.get(MINI_INDICES_PREFERENCE, null).then((value) => {
     const miniIndices = normalizeMiniIndices(value);
     if (miniIndices && !miniIndicesTouched) publish({ miniIndices });
+  });
+  void ports.preferences.get(CHART_ENGINE_PREFERENCE, null).then((value) => {
+    if (isChartEngine(value) && !chartEngineTouched) publish({ chartEngine: value });
   });
   // 选择暂不开放时不读回，固定前复权；开放后同样异步读回，读回前已选过时以用户的为准，坏值忽略。
   if (CANDLE_ADJUST_SELECTABLE)
@@ -1037,6 +1087,11 @@ export function createWatchlist(ports: WatchlistPorts) {
       miniIndicesTouched = true;
       publish({ miniIndices });
       ports.preferences.set(MINI_INDICES_PREFERENCE, miniIndices);
+    },
+    setChartEngine(chartEngine: StockChartEngine) {
+      chartEngineTouched = true;
+      publish({ chartEngine });
+      ports.preferences.set(CHART_ENGINE_PREFERENCE, chartEngine);
     },
     setCandleAdjust(candleAdjust: StockCandleAdjust) {
       candleAdjustTouched = true;

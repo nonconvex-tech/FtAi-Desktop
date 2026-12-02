@@ -138,10 +138,11 @@ export interface ChartProps {
 /** 只管当前标的/周期的数据与图表，布局和范围所有权由父级持有；指标由图表按已加载的 K 线在本地计算。 */
 export function Chart(props: ChartProps) {
   const { symbol, name, interval, selection, days = 1 } = props,
-    { candleAdjust: adjust, marketStatus } = useRuntimeSelector(
+    { candleAdjust: adjust, marketStatus, chartEngine } = useRuntimeSelector(
       (state) => ({
         candleAdjust: state.candleAdjust,
         marketStatus: state.marketStatus,
+        chartEngine: state.chartEngine,
       }),
       shallowEqual,
     ),
@@ -150,7 +151,7 @@ export function Chart(props: ChartProps) {
   const quote = props.security ?? props.quote;
   const intraday = interval === "intraday",
     paged = !!props.paged && !intraday,
-    plain = useSeries(symbol, interval, days, props.fallback, !paged),
+    plain = useSeries(symbol, interval, days, props.fallback, !paged, props.range),
     pages = usePagedCandles(symbol, interval, paged, !!props.zoom),
     { block, retry } = paged ? pages : plain,
     candlePanes = intraday ? EMPTY : props.panes ?? (selection.candlePane ? [selection.candlePane] : EMPTY),
@@ -235,6 +236,7 @@ export function Chart(props: ChartProps) {
             detail
             volumePane
             candleInterval={interval}
+            engine={chartEngine}
             candleRange={props.range ?? (props.detail ? "recent180" : "recent60")}
             onCandleRangeChange={(range) => props.onRange?.(range)}
             candleZoomRange={props.zoom}
