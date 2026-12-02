@@ -76,6 +76,10 @@ pub trait StreamSecurity: Send + Sync {
     ) -> BoxFuture<'static, Option<serde_json::Map<String, serde_json::Value>>> {
         Box::pin(async { None })
     }
+    /// 控制端主动在自己那一侧删除了这台被控端（`remoteControl/device/unpair`）：按已验证的长期公钥移出已配对名单。在锁外调用。
+    fn unpair_device(&self, _public_key: &str) -> BoxFuture<'static, anyhow::Result<()>> {
+        Box::pin(async { Ok(()) })
+    }
 }
 
 /// 一台没配对的设备握手完成、要请本机确认。
@@ -443,6 +447,28 @@ impl RemoteClients {
         let mut events = Vec::new();
         for key in self.streams_of_device(public_key) {
             self.fail(&key, E2eErrorCode::DeviceRevoked, &mut events);
+        }
+        events
+    }
+
+    /// 控制端主动解绑后关闭连接：发起调用的 `caller` 已先把成功回包排入发送队列，直接关流即可；
+    /// 同一公钥下的其余流（若存在）按 `deviceRevoked` 通知并断开。
+    pub fn close_after_unpair(
+        &mut self,
+        caller: ConnId,
+        public_key: Option<&str>,
+    ) -> Vec<ClientEvent> {
+        let mut events = Vec::new();
+        let caller_key = self.conns.get(&caller).cloned();
+        if let Some(key) = &caller_key {
+            self.close_stream(key, &mut events);
+        }
+        if let Some(public_key) = public_key {
+            for key in self.streams_of_device(public_key) {
+                if Some(&key) != caller_key.as_ref() {
+                    self.fail(&key, E2eErrorCode::DeviceRevoked, &mut events);
+                }
+            }
         }
         events
     }

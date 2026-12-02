@@ -388,6 +388,12 @@ fn thread_response(info: &ThreadInfo) -> Value {
     })
 }
 
+/// RPC 回包发出后要在集线器同一把锁里追加的收尾动作。
+pub(crate) enum PostDispatch {
+    WatchSession(String),
+    CloseUnpaired(Option<String>),
+}
+
 /// 执行手机端的一个请求。`thread/start`、`thread/resume` 之后这条连接看着那个会话。
 pub async fn dispatch<D: Desktop>(
     hub: &Arc<Hub<D>>,
@@ -395,9 +401,13 @@ pub async fn dispatch<D: Desktop>(
     method: &str,
     params: &Map<String, Value>,
 ) -> Result<Value, RpcError> {
-    let (result, watch_session) = dispatch_rpc(hub, conn, method, params).await?;
-    if let Some(session_id) = watch_session {
-        hub.watch(conn, &session_id);
+    let (result, post) = dispatch_rpc(hub, conn, method, params).await?;
+    match post {
+        Some(PostDispatch::WatchSession(session_id)) => hub.watch(conn, &session_id),
+        Some(PostDispatch::CloseUnpaired(public_key)) => {
+            hub.close_after_unpair(conn, public_key.as_deref());
+        }
+        None => {}
     }
     Ok(result)
 }
@@ -409,7 +419,7 @@ pub(crate) async fn dispatch_rpc<D: Desktop>(
     conn: ConnId,
     method: &str,
     params: &Map<String, Value>,
-) -> Result<(Value, Option<String>), RpcError> {
+) -> Result<(Value, Option<PostDispatch>), RpcError> {
     let desktop = hub.desktop();
     let result = match method {
         "initialize" => {
@@ -443,7 +453,10 @@ pub(crate) async fn dispatch_rpc<D: Desktop>(
             };
             let cwd = optional_string(params, "cwd")?;
             let info = desktop.start_thread(choice, cwd).await?;
-            return Ok((thread_response(&info), Some(info.session_id)));
+            return Ok((
+                thread_response(&info),
+                Some(PostDispatch::WatchSession(info.session_id)),
+            ));
         }
         "thread/resume" => {
             let thread_id = required_string(params, "threadId")?;
@@ -453,7 +466,10 @@ pub(crate) async fn dispatch_rpc<D: Desktop>(
                 reasoning_effort: optional_string(params, "reasoningEffort")?,
             };
             let info = desktop.resume_thread(thread_id, choice).await?;
-            return Ok((thread_response(&info), Some(info.session_id)));
+            return Ok((
+                thread_response(&info),
+                Some(PostDispatch::WatchSession(info.session_id)),
+            ));
         }
         "thread/read" => {
             let thread_id = required_string(params, "threadId")?;
@@ -512,6 +528,10 @@ pub(crate) async fn dispatch_rpc<D: Desktop>(
             let session_id = required_string(params, "sessionId")?;
             desktop.delete_session(session_id.clone()).await?;
             json!({ "threadId": session_id })
+        }
+        "remoteControl/device/unpair" => {
+            let public_key = hub.unpair_caller(conn).await?;
+            return Ok((json!({}), Some(PostDispatch::CloseUnpaired(public_key))));
         }
         "host/open" => {
             let methods = hub.open_host(conn)?;

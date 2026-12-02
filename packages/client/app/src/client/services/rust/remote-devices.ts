@@ -128,6 +128,12 @@ class Link {
     this.settle(new RustHostError("disconnected", `device ${this.device.serverId} was removed`));
   }
 
+  /** 控制端移除设备前尽力通知被控端同步解除配对并断流；未就绪或失败时不阻塞本机移除。 */
+  async unpair(): Promise<void> {
+    if (this.connection === undefined) return;
+    await rustRequest("ftaiRemoteControl.unpair", { connection: this.connection }).catch(() => undefined);
+  }
+
   retry(): void {
     this.wake?.();
   }
@@ -471,13 +477,14 @@ export const remoteDeviceService = {
     }
   },
 
-  /** 撤掉一台设备：断开，它的会话与项目从侧栏消失（被控端上的不动）。写不进偏好时抛错，设备留着。 */
+  /** 撤掉一台设备：若当前连着则先通知被控端同步解除配对，再断开并移除侧栏里的会话与项目。写不进偏好时抛错，设备留着。 */
   async remove(serverId: string): Promise<void> {
     await load();
     const removed = await commit((current) =>
       current.some((entry) => entry.serverId === serverId) ? current.filter((entry) => entry.serverId !== serverId) : undefined
     );
     if (!removed) return;
+    await links.get(serverId)?.unpair();
     disconnect(serverId);
     publish();
   },

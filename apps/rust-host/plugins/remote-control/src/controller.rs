@@ -60,6 +60,12 @@ const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(240);
 const INITIALIZE_ID: u64 = 1;
 const HOST_OPEN_ID: u64 = 2;
 const JOIN_COMPLETE_ID: u64 = 3;
+const UNPAIR_ID: u64 = 4;
+
+enum Outgoing {
+    Frame(Value),
+    Unpair(tokio::sync::oneshot::Sender<()>),
+}
 
 /// 添加新机器时的几个时间，测试里调短。
 #[derive(Debug, Clone, Copy)]
@@ -223,8 +229,8 @@ pub struct Controller {
     direct: reqwest::Client,
     /// 控制端长期私钥；还没读过凭据时为 None。读与生成串行，免得并发的两次连接各生成一把。
     key: tokio::sync::Mutex<Option<Key>>,
-    /// 就绪的连接：编号到发往被控端的帧。
-    connections: Mutex<HashMap<u64, mpsc::UnboundedSender<Value>>>,
+    /// 就绪的连接：编号到发往被控端的动作。
+    connections: Mutex<HashMap<u64, mpsc::UnboundedSender<Outgoing>>>,
     next: AtomicU64,
     /// 进行中的添加（见模块说明）。
     join: Mutex<Option<Arc<Join>>>,
@@ -534,8 +540,25 @@ impl Controller {
             .get(&connection)
             .ok_or_else(|| error("not-connected", "the connection is closed"))?;
         to_device
-            .send(frame)
+            .send(Outgoing::Frame(frame))
             .map_err(|_| error("not-connected", "the connection is closed"))
+    }
+
+    /// 控制端主动移除这台被控端：在关闭前向被控端发出解绑请求，让对方同步从已配对名单移除本机并断流。
+    pub async fn unpair(&self, connection: u64) -> Result<(), RemoteError> {
+        let to_device = self
+            .connections
+            .lock()
+            .unwrap()
+            .get(&connection)
+            .cloned()
+            .ok_or_else(|| error("not-connected", "the connection is closed"))?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        to_device
+            .send(Outgoing::Unpair(tx))
+            .map_err(|_| error("not-connected", "the connection is closed"))?;
+        let _ = tokio::time::timeout(Duration::from_secs(2), rx).await;
+        Ok(())
     }
 
     /// 控制端长期私钥：凭据里有就用，没有（或不合法）就生成并存下。存不下时这次照常用，记日志；重启后换成新的，被控端会要求重新配对。
@@ -649,7 +672,7 @@ impl Controller {
         channel
             .send_sealed(&json!({ "id": HOST_OPEN_ID, "method": "host/open", "params": {} }))
             .await?;
-        let (to_device, mut outgoing) = mpsc::unbounded_channel::<Value>();
+        let (to_device, mut outgoing) = mpsc::unbounded_channel::<Outgoing>();
         // 就绪后登记，这一次连接结束（任何一条返回路径）时随之摘掉
         let mut _registered: Option<Registered> = None;
         let mut host_info: Option<HostInfo> = None;
@@ -696,11 +719,24 @@ impl Controller {
                         // 其余（initialize 的应答、手机用的通知）用不上
                     }
                 },
-                Some(frame) = outgoing.recv() => {
-                    channel.send_sealed(&json!({ "method": "host/frame", "params": { "frame": frame } })).await?;
-                    // 有业务上行帧即已刷新被控端 `stream.active_at`，重置空闲保活计时。
-                    keepalive.as_mut().reset(tokio::time::Instant::now() + keepalive_interval);
-                }
+                Some(outgoing) = outgoing.recv() => match outgoing {
+                    Outgoing::Frame(frame) => {
+                        channel.send_sealed(&json!({ "method": "host/frame", "params": { "frame": frame } })).await?;
+                        // 有业务上行帧即已刷新被控端 `stream.active_at`，重置空闲保活计时。
+                        keepalive.as_mut().reset(tokio::time::Instant::now() + keepalive_interval);
+                    }
+                    Outgoing::Unpair(done) => {
+                        let _ = channel
+                            .send_sealed(&json!({
+                                "id": UNPAIR_ID,
+                                "method": "remoteControl/device/unpair",
+                                "params": {},
+                            }))
+                            .await;
+                        let _ = done.send(());
+                        return Ok(());
+                    }
+                },
                 () = &mut keepalive, if _registered.is_some() => {
                     // 仅在连接就绪且持续空闲时发无 id 加密通知刷新被控端 `stream.active_at`，
                     // 新旧版本被控端均会静默忽略该通知，避免 10 分钟空闲清理误断开。
