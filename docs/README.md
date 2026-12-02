@@ -11,13 +11,26 @@
 | 开始使用 | [常见工作流与提示词示例](guide/workflows.md) | 投研、办公文档、代码开发、浏览器与自动化实操范例 |
 | 开始使用 | [Linux 服务器](linux.md) | 在无桌面环境的 Linux 服务器上安装与使用 `ftai` 命令行工具 |
 | 核心概念 | [Agent 如何工作](concepts/how-it-works.md) | 对话循环、插话排队、提问、Todo、Goal、子 Agent、编排与压缩分叉 |
+| 核心概念 | [工作区、会话与上下文](concepts/workspaces-and-sessions.md) | 项目绑定、默认工作区、侧栏整理与批量管理、侧边对话、上下文压缩、编辑与分叉 |
+| 核心概念 | [记忆、个性化与项目规则](concepts/memory-and-rules.md) | 回复风格、个人指令、项目规则文件（`AGENTS.md` / `CLAUDE.md`）与双层自动记忆 |
 | 核心概念 | [扩展能力怎么选](concepts/extending.md) | 个人/项目指令、自动记忆、Skills、MCP、能力包、插件与定时任务对比 |
 | 核心功能 | [专业数据与来源追溯](capabilities/data-sources.md) | 接入 FTShare 等数据源、按会话勾选分类与「来源」核验 |
 | 核心功能 | [图表可视化与交互工具](capabilities/visualization.md) | 内联图表、示意图、交互推演与右侧文档/幻灯片批注导出 |
+| 核心功能 | [自选与市场行情](capabilities/market-and-watchlist.md) | A 股自选分组与多布局、K 线与指标详情、市场指数/行业热力与置顶小窗盯盘 |
 | 核心功能 | [代码开发与改动审阅](capabilities/coding-and-git.md) | 项目绑定、审阅面板 Diff 与 Git 操作、工作树并行开发 |
+| 核心功能 | [内置终端](capabilities/terminal.md) | 集成伪终端、多标签与面板拖拽、跨平台 Shell 及与 Agent 执行环境的分工 |
+| 核心功能 | [Office 文档与 PDF](capabilities/documents.md) | Word、Excel、PPT 与 PDF 的导入、预览、读写编辑及扫描件处理建议 |
+| 核心功能 | [联网搜索与网页读取](capabilities/web-search.md) | 联网搜索开关与账号前提、公开网页读取边界、来源核验及与浏览器对比 |
+| 核心功能 | [内置浏览器与浏览器扩展](capabilities/browser.md) | 内置隔离浏览器与 Chrome 扩展安装、标签页分组隔离、站点授权与停止方式 |
+| 核心功能 | [电脑操控（Computer Use）](capabilities/computer-use.md) | macOS 14+ 桌面应用操控、三项系统权限、逐应用授权与安全中断机制 |
 | 核心功能 | [远程控制与多端协作](capabilities/remote-control.md) | 微信小程序与多电脑互联、接入 Linux 服务器与端到端加密配对 |
 | 核心功能 | [定时任务](capabilities/schedule.md) | 一次性与周期任务、会话模式、离线补跑规则与通知管理 |
+| 配置与扩展 | [模型与提供方配置](configuration/providers.md) | 内置模型与自定义提供方（BYOK / 本机模型）、协议预设、模型参数与推理强度 |
+| 配置与扩展 | [使用 Skills（技能）](configuration/skills.md) | 技能触发方式、多来源安装、目录优先级与自定义 `SKILL.md` 编写指南 |
+| 配置与扩展 | [连接 MCP 服务器](configuration/mcp.md) | `stdio` 与 Streamable HTTP 接入、JSON 导入、鉴权、单工具审批与 MCP App |
+| 配置与扩展 | [使用插件市场](configuration/plugins.md) | 插件与能力包安装更新、下载源设置、能力授权弹窗与插件开发入口 |
 | 安全与权限 | [沙箱与权限分级](security/sandbox-and-permissions.md) | 三种权限模式、跨平台命令沙箱、命令规则与 Guardian 自动审批 |
+| 安全与权限 | [凭据、数据与隐私](security/privacy-and-credentials.md) | 系统钥匙串凭据存储、本地与云端数据边界、扩展信任模型与浏览器/远程隐私 |
 | 参考与排障 | [常见问题与故障排查](reference/troubleshooting.md) | 全平台日志路径、安装/登录/代理/扩展/沙箱/远程故障排查与反馈 |
 
 ## 架构与公开协议

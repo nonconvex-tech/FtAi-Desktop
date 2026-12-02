@@ -115,7 +115,12 @@ FtAi Desktop 提供了多种定制和扩展 Agent 能力的方式：从几句话
 ## 延伸阅读
 
 - [Agent 如何工作](./how-it-works.md)：了解这些扩展如何融入 Agent 的对话循环。
+- [记忆、个性化与项目规则](./memory-and-rules.md)：深入配置回复风格、`AGENTS.md` 与双层自动记忆。
+- [使用 Skills（技能）](../configuration/skills.md)：安装、管理与编写自定义 `SKILL.md`。
+- [连接 MCP 服务器](../configuration/mcp.md)：接入本地与远程 MCP 服务及 MCP App。
+- [使用插件市场](../configuration/plugins.md)：浏览和安装能力包与插件、管理下载源与权限。
 - [定时任务](../capabilities/schedule.md)：配置周期与一次性自动化任务。
 - [专业数据与来源追溯](../capabilities/data-sources.md)：了解内置与市场数据源的用法。
 - [沙箱与权限分级](../security/sandbox-and-permissions.md)：了解工具与 MCP 审批如何受权限模式控制。
+- [凭据、数据与隐私](../security/privacy-and-credentials.md)：了解各类扩展的信任与安全边界。
 - [插件开发概览](../plugins/index.md)：面向开发者的插件架构与开发指南。

@@ -54,6 +54,7 @@ docs/*
 !docs/guide/
 !docs/concepts/
 !docs/capabilities/
+!docs/configuration/
 !docs/security/
 !docs/reference/
 !docs/plugins/
