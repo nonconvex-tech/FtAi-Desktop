@@ -343,8 +343,9 @@ export function messagesFromSessionEvents(sessionId: string, cwd: string, events
         }
         const message = assistantOf(turn, event);
         if (turn.usage !== undefined) message.turnUsage = turn.usage;
-        // aborted 是被取消（用户停止的记为「已停止」，自动审批拒绝过多的单独说明）；interrupted 是宿主崩溃后补记的收尾，同样是没有完成的回答
-        if (reason.kind === "aborted" || reason.kind === "interrupted") {
+        // aborted 是被取消（用户停止的记为「已停止」，自动审批拒绝过多的单独说明）；interrupted 是宿主崩溃后补记的收尾；
+        // max-tokens 是单步回复触及输出上限被截断，均按未完成的回答收口并明确展示原因
+        if (reason.kind === "aborted" || reason.kind === "interrupted" || reason.kind === "max-tokens") {
           markMessageInterrupted(message, interruptionCause(reason) ?? "backend", event.time);
         } else if (reason.kind === "error") {
           appendTerminalError(message, failureError(reason.error));

@@ -114,9 +114,8 @@ pub fn filter_orchestrator_efforts(
 
 /// 服务端没给上下文窗口时的取值，与旧版本给未知模型的默认值一致。
 pub const DEFAULT_CONTEXT_WINDOW: u32 = 200_000;
-/// 请求的输出上限。服务端清单的 max_output_tokens 不可靠（不少模型直接填了上下文长度，网关只收 ≤131072），
-/// 所以它只用来调低、不用来调高（同 0.12）。
-const MAX_OUTPUT_TOKENS: u32 = 32_768;
+/// 服务端没给输出上限时的回退值。服务端清单的 `max_output_tokens` 可信，有值时直接采用、不再人为封顶。
+const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 32_768;
 /// 推理强度的档位与默认，与旧版本的模型模板一致。
 const EFFORTS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 const DEFAULT_EFFORT: &str = "medium";
@@ -146,10 +145,7 @@ pub fn spec(model: &ServerModel) -> ModelSpec {
         name: model.name.clone(),
         api,
         context_window: model.context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW),
-        max_output_tokens: model
-            .max_tokens
-            .unwrap_or(MAX_OUTPUT_TOKENS)
-            .min(MAX_OUTPUT_TOKENS),
+        max_output_tokens: model.max_tokens.unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS),
         reasoning_efforts: EFFORTS.map(str::to_owned).to_vec(),
         default_reasoning_effort: Some(DEFAULT_EFFORT.into()),
         // 服务端没有配置时按能收图处理（同旧版），新增字段不会让既有模型开始拒绝图片。

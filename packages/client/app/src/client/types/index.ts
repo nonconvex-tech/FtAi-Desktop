@@ -94,8 +94,8 @@ export interface ChatGoal {
   armed: boolean
 }
 
-/** 中断的来源；`autoReviewLimit` 为「替我审批」下自动审批在一轮里拒绝过多，宿主中断了这一轮。 */
-export type ChatInterruptionSource = "user" | "backend" | "appRestart" | "streamEnded" | "autoReviewLimit"
+/** 中断的来源；`autoReviewLimit` 为「替我审批」下自动审批在一轮里拒绝过多，`maxTokens` 为单次回复触及输出上限被截断。 */
+export type ChatInterruptionSource = "user" | "backend" | "appRestart" | "streamEnded" | "autoReviewLimit" | "maxTokens"
 
 export interface ChatInterruptionInfo {
   source: ChatInterruptionSource

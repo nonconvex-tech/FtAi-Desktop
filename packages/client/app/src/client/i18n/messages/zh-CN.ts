@@ -2885,6 +2885,7 @@ const zhCN = {
       interrupted: "生成已中断",
       interruptedAfterRestart: "上次生成已中断",
       interruptedByAutoReview: "自动审批拒绝过多，已中断本轮",
+      interruptedByMaxTokens: "已达单次输出上限，回复被截断",
       interruptionHint: "停止前的内容已保留，回复可能不完整",
       retrying: "正在重试",
       retryReason: "重试原因：{reason}",

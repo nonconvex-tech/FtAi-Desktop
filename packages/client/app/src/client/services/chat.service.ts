@@ -44,9 +44,9 @@ export type ChatStreamEvent =
     }
   /**
    * 这一轮被中断。`cause` 是宿主记的原因：`user` 为用户停止（停止按钮、暂停 Goal 等，不限于这个界面），
-   * `autoReviewLimit` 为自动审批在这一轮里拒绝过多、宿主中断了这一轮；其他中断不带。
+   * `autoReviewLimit` 为自动审批在这一轮里拒绝过多、宿主中断了这一轮，`maxTokens` 为单次回复触及输出上限被截断；其他中断不带。
    */
-  | { type: "interrupted"; endedAt?: number; cause?: "user" | "autoReviewLimit"; turnUsage?: TurnUsage }
+  | { type: "interrupted"; endedAt?: number; cause?: "user" | "autoReviewLimit" | "maxTokens"; turnUsage?: TurnUsage }
   | {
       type: "done"
       messageId: string

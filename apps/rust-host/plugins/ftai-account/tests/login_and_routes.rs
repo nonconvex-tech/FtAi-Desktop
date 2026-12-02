@@ -297,3 +297,30 @@ async fn the_orchestrator_pairs_follow_the_route_and_drop_efforts_the_model_lack
     models.set_orchestrators(FTAI_ROUTE, Vec::new());
     assert!(routes.orchestrators(FTAI_ROUTE).is_empty());
 }
+
+#[tokio::test]
+async fn server_max_output_tokens_is_used_without_32k_cap_and_falls_back_when_missing() {
+    let (_app, routes, models) = setup();
+    let large = ServerModel {
+        max_tokens: Some(943_718),
+        ..server_model("large", "Large", Some(1_048_576), true)
+    };
+    let small = ServerModel {
+        max_tokens: Some(8_192),
+        ..server_model("small", "Small", Some(128_000), false)
+    };
+    let omitted = server_model("omitted", "Omitted", None, false);
+    models
+        .publish(FTAI_ROUTE, vec![large, small, omitted], None)
+        .unwrap();
+    let max_out = |id: &str| {
+        routes
+            .resolve(FTAI_ROUTE, id)
+            .unwrap()
+            .model
+            .max_output_tokens
+    };
+    assert_eq!(max_out("large"), 943_718);
+    assert_eq!(max_out("small"), 8_192);
+    assert_eq!(max_out("omitted"), 32_768);
+}

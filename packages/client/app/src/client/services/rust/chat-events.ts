@@ -689,10 +689,11 @@ export function compactionItem(id: string, error: string | undefined, done: bool
 }
 
 /**
- * 宿主记的这一轮的中断原因：用户停止（任何客户端的停止、暂停 Goal 等），或自动审批拒绝过多；
+ * 宿主记的这一轮的中断原因：用户停止（任何客户端的停止、暂停 Goal 等）、自动审批拒绝过多，或达到单次输出上限；
  * 不是中断、或是别的原因中断时为 undefined。
  */
-export function interruptionCause(reason: SessionEvent<"turn/end">["data"]["reason"]): "user" | "autoReviewLimit" | undefined {
+export function interruptionCause(reason: SessionEvent<"turn/end">["data"]["reason"]): "user" | "autoReviewLimit" | "maxTokens" | undefined {
+  if (reason.kind === "max-tokens") return "maxTokens";
   if (reason.kind !== "aborted") return undefined;
   if (reason.reason.kind === "user") return "user";
   return reason.reason.kind === "hook" && reason.reason.reason === GUARDIAN_DENIAL_LIMIT ? "autoReviewLimit" : undefined;
@@ -1196,7 +1197,7 @@ export class RunTranslator {
   private end(turn: number, reason: SessionEvent<"turn/end">["data"]["reason"], time: number, events: ChatStreamEvent[]): void {
     const usage = this.usage === undefined ? {} : { turnUsage: this.usage };
     this.usage = undefined;
-    if (reason.kind === "aborted" || reason.kind === "interrupted") {
+    if (reason.kind === "aborted" || reason.kind === "interrupted" || reason.kind === "max-tokens") {
       const cause = interruptionCause(reason);
       events.push({ type: "interrupted", endedAt: time, ...(cause === undefined ? {} : { cause }), ...usage });
     } else if (reason.kind === "error") {

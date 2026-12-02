@@ -165,6 +165,7 @@ describe("从宿主的会话事件还原消息", () => {
       .find((message) => message.role === "assistant")!;
     expect(ended({ kind: "aborted", reason: { kind: "user" } })).toMatchObject({ status: "stopped", interruption: { source: "user" } });
     expect(ended({ kind: "aborted", reason: { kind: "hook", reason: "ftai-guardian/denial-limit" } })).toMatchObject({ status: "stopped", interruption: { source: "autoReviewLimit" } });
+    expect(ended({ kind: "max-tokens" })).toMatchObject({ status: "stopped", interruption: { source: "maxTokens" } });
     expect(ended({ kind: "aborted", reason: { kind: "parent" } })).toMatchObject({ status: "stopped", interruption: { source: "backend" } });
     expect(ended({ kind: "interrupted" })).toMatchObject({ status: "stopped", interruption: { source: "backend" } });
     expect(ended({ kind: "error", error: { message: "boom", code: "SERVER", status: 503 } })).toMatchObject({ status: "error", error: { type: "failure", code: "SERVER", message: "boom", status: 503 } });

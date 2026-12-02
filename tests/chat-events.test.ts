@@ -422,6 +422,7 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
     const cases: [unknown, string][] = [
       [{ kind: "completed" }, "done"],
       [{ kind: "aborted", reason: { kind: "parent" } }, "interrupted"],
+      [{ kind: "max-tokens" }, "interrupted"],
       [{ kind: "error", error: { message: "boom" } }, "error"],
     ];
     for (const [reason, type] of cases) {
@@ -429,16 +430,17 @@ describe("宿主的会话事件翻译成 ChatStreamEvent", () => {
       translator.translate(append(turnStart(1, 1), stepStart(2, 1)));
       expect(translator.translate(append(turnEnd(3, 1, reason)))[0]?.type).toBe(type);
     }
-    // 宿主记的中断原因：用户停止（任何客户端的停止、暂停 Goal）、Guardian 拒绝过多；其他 hook 取消不带原因
+    // 宿主记的中断原因：用户停止（任何客户端的停止、暂停 Goal）、Guardian 拒绝过多、输出超限；其他 hook 取消不带原因
     const causes = [
-      [{ kind: "user" }, "user"],
-      [{ kind: "hook", reason: "ftai-guardian/denial-limit" }, "autoReviewLimit"],
-      [{ kind: "hook", reason: "some-hook" }, undefined],
+      [{ kind: "aborted", reason: { kind: "user" } }, "user"],
+      [{ kind: "aborted", reason: { kind: "hook", reason: "ftai-guardian/denial-limit" } }, "autoReviewLimit"],
+      [{ kind: "aborted", reason: { kind: "hook", reason: "some-hook" } }, undefined],
+      [{ kind: "max-tokens" }, "maxTokens"],
     ] as const;
-    for (const [cancel, cause] of causes) {
+    for (const [reason, cause] of causes) {
       const translator = new RunTranslator(SESSION, 0, "/w");
       translator.translate(append(turnStart(1, 1), stepStart(2, 1)));
-      expect(translator.translate(append(turnEnd(3, 1, { kind: "aborted", reason: cancel })))[0]).toEqual({ type: "interrupted", endedAt: expect.any(Number), ...(cause === undefined ? {} : { cause }) });
+      expect(translator.translate(append(turnEnd(3, 1, reason)))[0]).toEqual({ type: "interrupted", endedAt: expect.any(Number), ...(cause === undefined ? {} : { cause }) });
     }
   });
 

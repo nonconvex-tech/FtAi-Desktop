@@ -2897,6 +2897,7 @@ const enUS = {
       interrupted: "Generation interrupted",
       interruptedAfterRestart: "Previous generation was interrupted",
       interruptedByAutoReview: "Stopped: auto-review blocked too many actions in this turn",
+      interruptedByMaxTokens: "Stopped: reached the single-response output limit",
       interruptionHint: "Content produced before the interruption was kept and may be incomplete",
       retrying: "Retrying",
       retryReason: "Retry reason: {reason}",
