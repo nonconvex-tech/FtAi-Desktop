@@ -6,7 +6,7 @@ import { McpAppAnchor } from './McpApps'
 import { IconAlertCircle, IconBrowser, IconBulb, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconDatabase, IconFileSearch, IconFileText, IconFold, IconListCheck, IconLoader2, IconPencil, IconPlayerStop, IconPlug, IconRobotFace, IconTerminal, IconTerminal2, IconTool, IconWallet, IconWorld, IconWorldSearch, type Icon } from '@tabler/icons-react'
 import type { ChatBlock, ChatItem, ChatErrorInfo, ToolInputStreamState } from '@/types'
 import type { DataSourceCatalogNode } from '@/types/host/data-sources'
-import { toolDisplayTitle, toolDisplayScript } from '@/lib/tool-display-title'
+import { formatMcpToolName, toolDisplayTitle, toolDisplayScript } from '@/lib/tool-display-title'
 import { dataToolKind, dataToolTarget, dataToolVerbKey, formatDurationMs, handedOffPlan, isHandbackCall, isSubAgentToolCall, isWebFetchToolCall, taskItemStatus, webFetchUrl } from '@/lib/chat-task'
 import { parseCommand } from '@/lib/command'
 import { displayFilePath } from '@/lib/path-display'
@@ -335,7 +335,7 @@ function useToolRow(item: ChatItem, cwd?: string) {
     : item.type === 'dynamicToolCall' ? item.tool
     : dataKind ? dataTarget : webFetch ? webFetchUrl(item) || item.tool
     : visualizeGuide ? visualizeGuideModulesSummary(args, t)
-    : filePathTool ? path ? displayFilePath(path, { cwd }) : t('chat.tool.file') : item.tool
+    : filePathTool ? path ? displayFilePath(path, { cwd }) : t('chat.tool.file') : formatMcpToolName(item.tool)
   const summary = title ?? original
   // 自然语言摘要（展示标题、待办进度、可视化模块名）用正文字体，命令、工具名、路径等用等宽字体。
   const plainSummary = !!title || item.type === 'todoList' || visualizeGuide

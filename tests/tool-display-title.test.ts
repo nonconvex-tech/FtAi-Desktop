@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ChatItem } from "@/types";
-import { toolDisplayTitle, toolDisplayScript } from "@/lib/tool-display-title";
+import { formatMcpToolName, parseMcpToolName, toolDisplayTitle, toolDisplayScript } from "@/lib/tool-display-title";
 import { collapseBrowserToolBlocks } from "@/lib/chat-browser-activity";
 
 function call(args: unknown, namespace = "ftai_browser"): ChatItem {
@@ -45,5 +45,17 @@ describe("工具调用展示标题", () => {
     expect(collapseBrowserToolBlocks([untitled, titled, untitled]).map((block) => block.type))
       .toEqual(["browserActivity", "tool", "browserActivity"]);
     expect(collapseBrowserToolBlocks([untitled, untitled])).toHaveLength(1);
+  });
+
+  it("MCP 工具名拆成 server · tool；工具名含双下划线只按首个分隔符拆，非法或非 MCP 名原样保留", () => {
+    expect(parseMcpToolName("mcp__github__create_issue")).toEqual({ server: "github", tool: "create_issue" });
+    expect(parseMcpToolName("mcp__my-server__a__b")).toEqual({ server: "my-server", tool: "a__b" });
+    expect(formatMcpToolName("mcp__github__create_issue")).toBe("github · create_issue");
+    expect(formatMcpToolName("mcp__my-server__a__b")).toBe("my-server · a__b");
+
+    for (const invalid of ["read", "mcp__only_server", "mcp____tool", "mcp__server__", "mcp__"]) {
+      expect(parseMcpToolName(invalid)).toBeNull();
+      expect(formatMcpToolName(invalid)).toBe(invalid);
+    }
   });
 });

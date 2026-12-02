@@ -42,3 +42,26 @@ export function toolDisplayScript(item: ChatItem): string | null {
   const code = record(item.arguments)?.code;
   return typeof code === "string" && code.length > 0 ? code : null;
 }
+
+/**
+ * 把宿主注册的 MCP 工具名（`mcp__<服务器>__<工具>`）拆成服务器与工具两段；
+ * 服务器名里不含 `__`（见 Rust 宿主 mcp 插件），格式不符或任一段为空时返回 null。
+ */
+export function parseMcpToolName(name: string): { server: string; tool: string } | null {
+  if (!name.startsWith("mcp__")) return null;
+  const rest = name.slice(5);
+  const split = rest.indexOf("__");
+  if (split <= 0) return null;
+  const server = rest.slice(0, split);
+  const tool = rest.slice(split + 2);
+  return tool ? { server, tool } : null;
+}
+
+/**
+ * MCP 工具在轨迹行里的可读名称（与 `mcpToolCall` 一致的 `server · tool`）；
+ * 非 MCP 工具或无法拆出两段时原样返回。
+ */
+export function formatMcpToolName(name: string): string {
+  const parsed = parseMcpToolName(name);
+  return parsed ? `${parsed.server} · ${parsed.tool}` : name;
+}
