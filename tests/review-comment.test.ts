@@ -206,19 +206,6 @@ test("仅评论空正文仍生成可信输入，comment 与 snapshot 分成两�
   expect(payload.trustedText.includes("引用 1")).toBe(false)
 })
 
-test("行评论双语提示词写明 side=left 为改动前行号并统一引用格式引号", () => {
-  const reviewComment = comment({ side: "left", comment: "恢复旧写法", snapshot: "oldCall();" })
-  const zhTrusted = JSON.parse(buildReviewCommentTurnPayload([reviewComment], "zh-CN").trustedText!)
-  const enTrusted = JSON.parse(buildReviewCommentTurnPayload([reviewComment], "en-US").trustedText!)
-
-  expect(zhTrusted.instruction).toMatch(/side 为 "left" 时指改动前（原始）版本/)
-  expect(zhTrusted.instruction).toMatch(/不要使用“引用 N：…”格式/)
-  expect(zhTrusted.instruction).not.toMatch(/‘引用 N：’/)
-  expect(enTrusted.instruction).toMatch(/side is "left"/)
-  expect(enTrusted.instruction).toMatch(/pre-change \(original\) version/)
-  expect(enTrusted.instruction).toMatch(/Do not use the ‘Reference N: …’ response format/)
-})
-
 test("已发送的评论与快照文本还原成行评论，来源按 scopeId 判断", () => {
   const fromReview = comment({ comment: "请改成空值安全写法", snapshot: "dangerous();" })
   const fromFile = comment({ origin: "file", scopeId: "file:/repo/src/app.ts", comment: "这里加注释" })

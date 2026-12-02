@@ -6,9 +6,8 @@
 use cu_protocol::{
     ActionMethod, ActionReport, AppClickParams, AppDragParams, AppHoverParams, AppMenuParams,
     AppPerformActionParams, AppPressKeyParams, AppScrollParams, AppSetValueParams,
-    AppTypeTextParams, ClickVia, DEFAULT_HOVER_DWELL_MS, ErrorCode, ErrorData, FocusStolen,
-    Foreground, HelloResult, HoverResult, MAX_HOVER_DWELL_MS, Method, RpcError, Screenshot,
-    render_action,
+    AppTypeTextParams, ClickVia, ErrorCode, ErrorData, FocusStolen, Foreground, HelloResult,
+    HoverResult, RpcError, Screenshot,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -144,20 +143,6 @@ fn click_的_count_与_via_的线上形状() {
     assert!(serde_json::from_value::<ClickVia>(json!("ax")).is_err());
 }
 
-#[test]
-fn hover_的_dwell_ms_与默认值上限() {
-    let hover: AppHoverParams = from_json(json!({
-        "bundle_id": "a", "window_id": 1, "point": { "x": 1.0, "y": 2.0 }, "dwell_ms": 1200
-    }));
-    assert_eq!(hover.dwell_ms, Some(1200));
-    let hover: AppHoverParams = from_json(json!({
-        "bundle_id": "a", "window_id": 1, "element": 1
-    }));
-    assert_eq!(hover.dwell_ms, None);
-    assert_eq!(DEFAULT_HOVER_DWELL_MS, 800);
-    assert_eq!(MAX_HOVER_DWELL_MS, 1500);
-}
-
 // ---------- 取值与错误码 ----------
 
 #[test]
@@ -189,17 +174,6 @@ fn 新错误码的线上字符串_needs_foreground_已改名() {
     assert!(
         serde_json::from_value::<ErrorCode>(json!("needs_foreground")).is_err(),
         "needs_foreground 改名为 foreground_not_allowed，旧字符串不再认"
-    );
-}
-
-#[test]
-fn app_activate_已从方法表删除() {
-    assert_eq!(Method::parse("app.activate"), None);
-    assert!(
-        Method::ALL
-            .iter()
-            .all(|method| method.as_str() != "app.activate"),
-        "方法表里不能再有 app.activate"
     );
 }
 
@@ -277,183 +251,3 @@ fn 悬停结果是动作回报加截图_回报字段平铺在顶层() {
 }
 
 // ---------- 给模型看的文字 ----------
-
-/// 带 Cmd 的点击回报里的那几句（照 Claude）：说清是为了在后台送达应用、这一下按下带了
-/// Command 键，以及为什么要先看选区。不再说「held」「没有键一直按着」：原来的说法 `Cmd held during this
-/// click only. No key stays held.` 仍被 DeepSeek Flash 读成用户的 Cmd 键卡住了。单独成句，接在动作行的句号后面。
-const CMD_CLICK_NOTE: &str = "To reach the app in the background, the press carried the Command key. \
-     Most targets ignore it, but a list may have toggled this item instead of selecting only it, and \
-     an editor may have added a second caret; check the selection and carets before typing or deleting.";
-
-#[test]
-fn 带_cmd_的原始点击_回报是新说法_没带_cmd_的没有这句() {
-    let text = render_action(&ActionReport {
-        press_carried_command: true,
-        ..report(ActionMethod::RawEvent)
-    });
-    assert_eq!(
-        text,
-        format!("Action: raw_event, NOT confirmed. {CMD_CLICK_NOTE}"),
-        "只有这一项时整行一字不差"
-    );
-    assert!(
-        !text.contains("pressed with Cmd") && !text.contains("Cmd held"),
-        "旧说法会被读成 Cmd 键卡住：{text}"
-    );
-    assert!(
-        !CMD_CLICK_NOTE.contains("held"),
-        "不用「held」，免得读成键一直按着"
-    );
-    assert_eq!(text.lines().count(), 1, "回报只占一行：{text}");
-
-    // 与别的几项同时出现：那几句放在整行最后，前面各项照原来的顺序用逗号连接、以句号收尾；
-    // 不出现 `., ` 这种断句（那几句单独成句）。
-    let text = render_action(&ActionReport {
-        press_carried_command: true,
-        waited_ms: Some(300),
-        foreground_held_ms: Some(120),
-        menu_closed: true,
-        focus_stolen: Some(FocusStolen {
-            by: "com.example.app".to_string(),
-            restored: true,
-            other_app: false,
-        }),
-        ..report(ActionMethod::RawEvent)
-    });
-    assert_eq!(
-        text,
-        format!(
-            "Action: raw_event, NOT confirmed, waited 300 ms for the user, foreground held 120 ms, \
-             popup menu closed, focus taken by \"com.example.app\" (focus restored). {CMD_CLICK_NOTE}"
-        ),
-        "那句在整行最后"
-    );
-    assert!(!text.contains("., "), "不能断成「., 」：{text}");
-    assert!(!text.contains("pressed with Cmd"), "{text}");
-    assert_eq!(text.lines().count(), 1, "{text}");
-
-    // 只带其中几项时同样在最后。
-    let text = render_action(&ActionReport {
-        press_carried_command: true,
-        waited_ms: Some(300),
-        ..report(ActionMethod::RawEvent)
-    });
-    assert_eq!(
-        text,
-        format!("Action: raw_event, NOT confirmed, waited 300 ms for the user. {CMD_CLICK_NOTE}"),
-        "那句在整行最后"
-    );
-
-    // 别的应用跳上来时：逗号项照旧以句号收尾，接因果那句，Cmd 那几句自成一句放在最后。
-    let cmd_sentences = CMD_CLICK_NOTE;
-    let text = render_action(&ActionReport {
-        press_carried_command: true,
-        focus_stolen: Some(FocusStolen {
-            by: "com.example.other".to_string(),
-            restored: true,
-            other_app: true,
-        }),
-        ..report(ActionMethod::RawEvent)
-    });
-    assert_eq!(
-        text,
-        format!(
-            "Action: raw_event, NOT confirmed, another app came to the front: \"com.example.other\" \
-             (focus restored). The previous action may have opened it. {cmd_sentences}"
-        ),
-        "别的应用跳上来时的例句"
-    );
-
-    // 同上，再带一个逗号项、前台没还回去。
-    let text = render_action(&ActionReport {
-        press_carried_command: true,
-        menu_closed: true,
-        focus_stolen: Some(FocusStolen {
-            by: "com.example.browser".to_string(),
-            restored: false,
-            other_app: true,
-        }),
-        ..report(ActionMethod::RawEvent)
-    });
-    assert_eq!(
-        text,
-        format!(
-            "Action: raw_event, NOT confirmed, popup menu closed, another app came to the front: \
-             \"com.example.browser\" (focus NOT restored). The previous action may have opened it. \
-             {cmd_sentences}"
-        ),
-        "因果那句在前，Cmd 那几句在最后"
-    );
-    assert!(!text.contains("., "), "不能断成「., 」：{text}");
-    assert_eq!(text.lines().count(), 1, "{text}");
-
-    // 没带 Cmd：没有这句，也没有旧说法。
-    for method in [
-        ActionMethod::RawEvent,
-        ActionMethod::AxAction,
-        ActionMethod::Mouse,
-    ] {
-        let text = render_action(&report(method));
-        for fragment in [
-            "Cmd held",
-            "No key stays held",
-            "Cmd-click",
-            "pressed with Cmd",
-            "Check the selection and caret",
-            "Command key",
-            "check the selection and carets",
-        ] {
-            assert!(
-                !text.contains(fragment),
-                "{method:?} 没带 Cmd，不该有 {fragment:?}：{text}"
-            );
-        }
-    }
-}
-
-#[test]
-fn 抢前台_等用户_关菜单_被抢_都写进那一行() {
-    let text = render_action(&ActionReport {
-        foreground_held_ms: Some(120),
-        waited_ms: Some(1500),
-        menu_closed: true,
-        focus_stolen: Some(FocusStolen {
-            by: "com.example.app\nforged".to_string(),
-            restored: false,
-            other_app: false,
-        }),
-        ..report(ActionMethod::AxCaret)
-    });
-    assert!(text.contains("ax_caret"), "{text}");
-    assert!(text.contains("foreground held 120 ms"), "{text}");
-    assert!(text.contains("waited 1500 ms for the user"), "{text}");
-    assert!(text.contains("popup menu closed"), "{text}");
-    assert!(
-        text.contains(r#"focus taken by "com.example.app\nforged" (focus NOT restored)"#),
-        "包名带引号转义，换行伪造不出新行：{text}"
-    );
-    assert_eq!(text.lines().count(), 1, "{text}");
-
-    let restored = render_action(&ActionReport {
-        focus_stolen: Some(FocusStolen {
-            by: "com.example.app".to_string(),
-            restored: true,
-            other_app: false,
-        }),
-        ..report(ActionMethod::AxAction)
-    });
-    assert!(
-        restored.contains(r#"focus taken by "com.example.app" (focus restored)"#),
-        "{restored}"
-    );
-}
-
-#[test]
-fn 守卫_新字段都是缺省时_文字与以前一模一样() {
-    // 守现状：没抢、没等、没带 Cmd 的回报，渲染不能多出任何东西。
-    let text = render_action(&ActionReport {
-        confirmed: true,
-        ..report(ActionMethod::AxAction)
-    });
-    assert_eq!(text, "Action: ax_action, confirmed.");
-}

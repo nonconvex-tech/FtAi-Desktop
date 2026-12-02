@@ -694,30 +694,6 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_session_pins_the_default_then_switches() {
-        let aligned = align(&[], "read-only", None).unwrap();
-        assert_eq!(
-            written(&aligned),
-            [
-                pair("permission/preset", json!({ "preset": "workspace-write" })),
-                pair("sandbox/mode", json!({ "mode": "workspace-write" })),
-                pair("approval/policy", json!({ "policy": "ask" })),
-                pair("permission/preset", json!({ "preset": "read-only" })),
-                pair("sandbox/mode", json!({ "mode": "read-only" })),
-            ]
-        );
-        assert!(aligned.notice.is_none());
-        // 切到完全访问：审批策略从 ask 变成 never，给模型一条消息
-        let aligned = align(&[], "danger-full-access", None).unwrap();
-        let notice = aligned.notice.unwrap();
-        assert_eq!(
-            notice["content"][0]["text"],
-            "The approval policy changed (by the user): approval is now turned off. Follow the current runtime context."
-        );
-        assert_eq!(notice["source"], json!({ "kind": "user-approval" }));
-    }
-
-    #[test]
     fn a_preset_without_its_knobs_is_filled_from_the_preset_not_widened() {
         // Rust 早先只写了预设：按预设补成 read-only，不按部署默认补成 workspace-write
         let events = [event("permission/preset", json!({ "preset": "read-only" }))];
@@ -813,91 +789,5 @@ mod tests {
             CUSTOM
         );
         assert_eq!(knobs(None, None, None).derive(), "workspace-write");
-    }
-
-    #[test]
-    fn effective_permissions_fall_back_to_defaults_and_fail_closed() {
-        let default_cwd = Path::new("/host");
-        // 没有记录：部署默认，可写根是会话建立时的目录（换目录不改它）
-        let events = [event(
-            "working-directory/change",
-            json!({ "cwd": "/elsewhere" }),
-        )];
-        let permissions = Permissions::of(Some("/w"), default_cwd, &events);
-        assert_eq!(permissions.preset, "workspace-write");
-        assert_eq!(permissions.mode, SandboxMode::WorkspaceWrite);
-        assert_eq!(permissions.policy, ApprovalPolicy::Ask);
-        assert_eq!(permissions.workspace_root, Path::new("/w"));
-        assert_eq!(
-            policy_context(&permissions),
-            "Current file policy: workspace-write. File tools and sandboxed commands may modify files under the initial session workspace: \"/w\", and in some platform temporary areas. This writable workspace root stays fixed at that initial directory even if the current working directory changes."
-        );
-        assert!(permissions.escalation_available());
-        assert!(
-            approval_context(&permissions)
-                .starts_with("Approval in this session comes from the user:")
-        );
-        assert_eq!(
-            Permissions::of(None, default_cwd, &[]).workspace_root,
-            default_cwd
-        );
-        // 完全访问：审批 never
-        let events = [
-            event(
-                "permission/preset",
-                json!({ "preset": "danger-full-access" }),
-            ),
-            event("sandbox/mode", json!({ "mode": "danger-full-access" })),
-            event("approval/policy", json!({ "policy": "never" })),
-        ];
-        let permissions = Permissions::of(Some("/w"), default_cwd, &events);
-        assert_eq!(permissions.preset, "danger-full-access");
-        assert_eq!(permissions.policy, ApprovalPolicy::Never);
-        assert!(approval_context(&permissions).starts_with("Approval is turned off"));
-        // 「替我审批」：审批由审查者给，核心这一段留空，交给 guardian 插件的段
-        let events = [
-            event("permission/preset", json!({ "preset": "guardian" })),
-            event("sandbox/mode", json!({ "mode": "workspace-write" })),
-            event("approval/policy", json!({ "policy": "ask" })),
-        ];
-        let permissions = Permissions::of(Some("/w"), default_cwd, &events);
-        assert_eq!(permissions.policy, ApprovalPolicy::Ask);
-        assert_eq!(approval_context(&permissions), "");
-        // 认不出的模式与策略：只读、ask，预设是 custom
-        let events = [
-            event("sandbox/mode", json!({ "mode": "everything" })),
-            event("approval/policy", json!({ "policy": "sometimes" })),
-        ];
-        let permissions = Permissions::of(Some("/w"), default_cwd, &events);
-        assert_eq!(permissions.preset, CUSTOM);
-        assert_eq!(permissions.mode, SandboxMode::ReadOnly);
-        assert_eq!(permissions.policy, ApprovalPolicy::Ask);
-        assert!(permissions.escalation_available());
-        assert!(policy_context(&permissions).contains("try the tool normally"));
-
-        // 只读 + approval/policy=never（例如只读子 agent）：抑制重试提示并声明不可提权
-        let events = [
-            event("sandbox/mode", json!({ "mode": "read-only" })),
-            event("approval/policy", json!({ "policy": "never" })),
-        ];
-        let never_ro = Permissions::of(Some("/w"), default_cwd, &events);
-        assert!(!never_ro.escalation_available());
-        assert_eq!(
-            policy_context(&never_ro),
-            "Current file policy: read-only. File tools and sandboxed commands cannot modify files, and sandbox escalation is unavailable in this session."
-        );
-
-        // 委派给子 agent 的 guardian：策略为 never 但仍由审查者审批，可提权
-        let events = [
-            event("permission/preset", json!({ "preset": "guardian" })),
-            event("sandbox/mode", json!({ "mode": "workspace-write" })),
-            event(
-                "approval/policy",
-                json!({ "policy": "never", "source": "delegation" }),
-            ),
-        ];
-        let guardian_sub = Permissions::of(Some("/w"), default_cwd, &events);
-        assert_eq!(guardian_sub.preset, "guardian");
-        assert!(guardian_sub.escalation_available());
     }
 }

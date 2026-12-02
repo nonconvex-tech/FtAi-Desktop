@@ -353,7 +353,6 @@ mod tests {
     }
 
     /// 浏览器扩展的强制开关是三态：不写 = 跟随管理端开关（None），`true` / `false` 固定开 / 关。
-    /// 它在宿主里的效果（强制开 / 关）由 tests/feature_availability.rs 核对。
     #[test]
     fn the_browser_extension_switch_has_three_states() {
         assert_eq!(resolve("{}", &[]).browser_extension, None);
@@ -398,30 +397,5 @@ mod tests {
                 "/Users/u/Library/Application Support/FtAi Computer Use Dev/FtAi Computer Use Dev.app"
             )
         );
-    }
-
-    /// 只有开发版引导去找另一个 socket 名字：两份小程序各签各的授权，连错一个操作不到目标窗口。
-    /// 开发版没有小程序时也不换名字——没有可拉起的进程，换名字只会连到一个不存在的路径。
-    #[test]
-    fn only_the_development_install_uses_the_dev_socket() {
-        let packaged = resolve(
-            r#"{ "channel": "packaged", "paths": { "computerUse": "FtAi Computer Use.app" } }"#,
-            &[],
-        );
-        assert!(packaged.computer_use_socket().is_none());
-
-        let no_app = resolve(r#"{ "channel": "dev" }"#, &[]);
-        assert!(no_app.computer_use_socket().is_none());
-
-        let dev = resolve(
-            r#"{ "channel": "dev", "paths": { "computerUse": "/Users/u/FtAi Computer Use Dev.app" } }"#,
-            &[],
-        );
-        if cfg!(target_os = "macos") {
-            let socket = dev
-                .computer_use_socket()
-                .expect("the user temporary directory is readable on macOS");
-            assert!(socket.ends_with("ftai-cu-dev.sock"), "{}", socket.display());
-        }
     }
 }

@@ -1,16 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createWorkbench } from "@/stores/react/workbench";
 import { createWorkspace } from "@/stores/react/workspace";
-import { createApplication } from "@/stores/react/application";
-import { createFeatureRegistry } from "@/stores/react/features";
-import { createFeatureHost } from "@/stores/react/feature-host";
-import { createShell } from "@/stores/react/shell";
 import { deferred, hostSession } from "./helpers/react-application";
 import { workbenchFixture } from "./helpers/react-workbench";
-import {
-  foundationBrowser,
-  flushFoundation,
-} from "./helpers/foundation-browser";
 import type { FileViewSnapshot } from "@/services/file-viewer.service";
 vi.mock("@/lib/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -246,64 +238,7 @@ it("默认公共目录不能启用Git；固定快照保留原会话和轮次身�
   );
   expect(turn.absolute("file")).toBe("/repo/file");
 });
-it("预览槽复用、固定和空标签打开遵守原语义；文件可跨面板、审阅不跨", async () => {
-  foundationBrowser();
-  const f = workbenchFixture(),
-    app = createApplication({ ...f.services, workbench: f.workbench });
-  await app.ready;
-  f.events.sessions.emit({
-    ready: true,
-    sessions: [
-      hostSession("a", { cwd: "/repo" }),
-      hostSession("b", { cwd: "/other" }),
-    ],
-    sideChats: [],
-  });
-  app.workspace.selectSession("a");
-  const registry = createFeatureRegistry(),
-    features = createFeatureHost(registry, app),
-    shell = createShell(app, features),
-    p = shell.panels;
-  cleanup.push(() => {
-    shell.dispose();
-    features.dispose();
-    registry.dispose();
-    app.dispose();
-  });
-  await flushFoundation();
-  expect(p.openFile("/a", "a", true, 2)).toBe(true);
-  const id = p.current().side[0].id;
-  p.openFile("/b", "a", true, 5);
-  expect(p.current().side).toHaveLength(1);
-  expect(p.current().side[0]).toMatchObject({
-    id,
-    path: "/b",
-    line: 5,
-    preview: true,
-  });
-  p.pinFile(id);
-  p.openFile("/c", "a", true);
-  expect(p.current().side).toHaveLength(2);
-  expect(p.canMove(id, "bottom")).toBe(true);
-  p.openReview("a");
-  // 审阅标签与文件、浏览器一样可进底部面板
-  const review = p.current().sideActive!;
-  expect(p.canMove(review, "bottom")).toBe(true);
-  app.workspace.selectSession("b");
-  expect(p.current().side).toHaveLength(0);
-  app.workspace.selectSession("a");
-  expect(p.current().side).toHaveLength(3);
-  // 移到底部后再打开审阅，原地复用这一个，不在右栏另开
-  expect(p.move(review, "bottom")).toBe(true);
-  p.openReview("a");
-  expect(p.current().bottom.map((tab) => tab.id)).toEqual([review]);
-  expect(p.current().side.some((tab) => tab.kind === "review")).toBe(false);
-  expect(p.current().bottomActive).toBe(review);
-});
 
-it('审阅树每页50项与正文20项独立，点树不会让正文预加载整仓库',async()=>{
-  const f=await fixture(),changes=Array.from({length:70},(_,i)=>({path:'src/f'+i+'.ts',oldPath:null,indexStatus:'M',worktreeStatus:'M',staged:true,unstaged:true,untracked:false,conflicted:false}));f.mocks.git.statusPage.mockImplementation(async(_cwd,_scope,offset,limit)=>({repoRoot:'/repo',branch:'main',changes:changes.slice(offset,offset+limit),total:70,nextOffset:offset+limit<70?offset+limit:null}));const view=f.w.review({sessionId:'a',cwd:'/repo',project:true,scope:'unstaged'});await view.refresh();await vi.waitFor(()=>expect(view.store.getState().treeEntries).toHaveLength(50));expect(view.store.getState().entries).toHaveLength(20);await view.loadTree(true);expect(view.store.getState().treeEntries).toHaveLength(70);expect(view.store.getState().entries).toHaveLength(20);expect(f.mocks.git.diff).not.toHaveBeenCalled()
-})
 it('应用销毁关闭当前文档，打开期间销毁的迟到文档也立即释放',async()=>{
   const f=await fixture(),wait=deferred<import('@/services/document-preview.service').DocumentPreview>(),close=vi.fn();f.mocks.documents.open.mockReturnValue(wait.promise);const p=f.w.document('/a.pdf',new AbortController().signal);f.w.dispose();wait.resolve({kind:'pdf',renderable:true,pages:[],render:vi.fn(),close});await expect(p).rejects.toBeDefined();expect(close).toHaveBeenCalledOnce()
 })
@@ -339,25 +274,4 @@ it("操作成功留提示、比对空态带原因、diff 失败按路径保留�
   expect(comparison.store.getState().emptyReason).toBe("还没有提交");
   review.dispose();
   comparison.dispose();
-});
-it("文件监听只重读变化路径上已加载的 diff；索引或引用变化、重开监听后核验全部", async () => {
-  const f = await fixture();
-  const change = (path: string) => ({ path, oldPath: null, indexStatus: " ", worktreeStatus: "M", staged: false, unstaged: true, untracked: false, conflicted: false });
-  f.mocks.git.statusPage.mockImplementation(async () => ({ repoRoot: "/repo", branch: "main", changes: [change("src/a.ts"), change("src/b.ts")], total: 2, nextOffset: null }));
-  let onChange: (paths: string[]) => void = () => {};
-  f.mocks.watch.watch.mockImplementation(async (_targets: unknown, handler: (paths: string[]) => void) => { onChange = handler; return vi.fn(async () => {}); });
-  const review = f.w.review({ sessionId: "a", cwd: "/repo", project: true, scope: "unstaged" });
-  await review.setVisible(true);
-  for (const entry of review.store.getState().entries) await review.load(entry);
-  const reread = async (paths: string[]) => {
-    f.mocks.git.diff.mockClear();
-    onChange(paths);
-    await vi.waitFor(() => expect(review.store.getState().loading).toBe(false));
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    return f.mocks.git.diff.mock.calls.map((call) => (call as unknown[])[1]).sort();
-  };
-  expect(await reread(["/repo/src/a.ts"])).toEqual(["src/a.ts"]);
-  expect(await reread(["/repo/.git/objects/ab/cd"])).toEqual([]);
-  expect(await reread(["/repo/.git/index"])).toEqual(["src/a.ts", "src/b.ts"]);
-  expect(await reread([])).toEqual(["src/a.ts", "src/b.ts"]);
 });

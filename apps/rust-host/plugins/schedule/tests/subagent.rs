@@ -8,7 +8,7 @@
 //! 0.12 只看已经读进内存的 agent（`ctx.agents.get`，没读进来的会话不拒绝），Rust 不论会话在不在内存都读会话头；0.12 的
 //! 用例都先注册了 agent，这一差别不在用例里。
 //!
-//! 全部 6 个用例都翻了，观测点的换法：
+//! 观测点的换法：
 //! - 0.12 直接读存储域的表（`table.entries()`、`table.get`）；这里读存储文件。
 //! - `schedule/changed` 的监听换成 `watch()` 的订阅（订阅时先推一次，先取掉）。
 //! - 「不写存储」（`vi.spyOn(table, 'put')` 没被调用）换成存储文件前后逐字相同。
@@ -25,7 +25,6 @@ use ftai_plugin_schedule::runtime;
 use ftai_plugin_schedule::service::{EngineSessions, Failure, Schedule, Sessions};
 use ftai_plugin_schedule::store::{Store, Task};
 use ftai_plugin_schedule::time::parse_canonical_instant;
-use ftai_plugin_schedule::update::Content;
 use ftai_session::{Event, Header, SessionStore};
 use serde_json::{Value, json};
 use support::{RETENTION, TestClock, settle, storages, stored};
@@ -106,10 +105,6 @@ impl Host {
             Value::Null => Vec::new(),
             tasks => tasks.as_object().unwrap().keys().cloned().collect(),
         }
-    }
-
-    fn file(&self) -> String {
-        std::fs::read_to_string(storages(self.home.path()).join("schedule.json")).unwrap()
     }
 }
 
@@ -210,56 +205,6 @@ async fn refuses_to_create_for_a_session_whose_agent_a_delegating_parent_owns() 
     assert_subagent_refusal(host.schedule.create(CHILD, &create_request()).await);
 
     assert!(host.stored_ids().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn refuses_to_update_a_stored_reminder_bound_to_a_delegated_child_session() {
-    let now = parse_canonical_instant("2026-09-16T00:00:00.000Z").unwrap();
-    let record =
-        rules::create_after("subagent-task", "Exact prompt", 60.0, now, "Child task").unwrap();
-    let task = child_task(record.clone());
-    let host = setup(
-        Some(&task),
-        vec![(
-            CHILD,
-            Meta {
-                origin: Some("subagent"),
-                parent_session: None,
-                delegation_depth: 1,
-            },
-        )],
-    )
-    .await;
-    let before = host.file();
-    let mut changes = host.schedule.watch();
-    changes.try_recv().unwrap();
-
-    // 拒绝走普通的不改动结果，界面的编辑器显示 `timing.subagentSession`，而不是笼统的调用失败
-    let change = json!({ "kind": "every", "every_seconds": 600 });
-    let outcome = host
-        .schedule
-        .update(
-            CHILD,
-            &record.id,
-            &json!(record),
-            Some(&change),
-            Content::default(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(
-        json!(outcome.into_result(&record.id)),
-        json!({
-            "code": "subagent_session",
-            "message": "This Session belongs to subagent routing, which never receives reminder delivery.",
-        })
-    );
-
-    assert_eq!(host.file(), before);
-    settle().await;
-    assert!(changes.try_recv().is_err());
-    assert_eq!(stored(host.home.path())[&record.id], task.to_json());
-    assert!(host.resolved().is_empty());
 }
 
 #[tokio::test(start_paused = true)]

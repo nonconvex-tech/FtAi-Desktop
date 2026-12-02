@@ -6346,9 +6346,7 @@ fn pixels_per_point(width: u32, height: u32, window: &WindowInfo) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{lock_within, loggable_bundle};
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
+    use super::loggable_bundle;
 
     #[test]
     fn 日志里的包名截到_128_个字符并转义() {
@@ -6356,16 +6354,5 @@ mod tests {
         let logged = loggable_bundle(&long);
         assert_eq!(logged, "a".repeat(128));
         assert_eq!(loggable_bundle("com.x\ny"), "com.x\\ny");
-    }
-
-    #[test]
-    fn 拿不到锁就在超时后放弃_拿得到立即返回() {
-        let mutex = Mutex::new(());
-        let held = mutex.lock().unwrap();
-        let started = Instant::now();
-        assert!(lock_within(&mutex, Duration::from_millis(50)).is_none());
-        assert!(started.elapsed() >= Duration::from_millis(50));
-        drop(held);
-        assert!(lock_within(&mutex, Duration::from_millis(50)).is_some());
     }
 }

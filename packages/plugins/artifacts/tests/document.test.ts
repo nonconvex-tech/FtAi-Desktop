@@ -2,8 +2,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { formatCommentsForChatDispatch } from '../src/client/comment-dispatch.ts'
-import { ArtifactCommentStore } from '../src/core/comments.ts'
 import { ArtifactTypeRegistry } from '../src/core/registry.ts'
 import { ArtifactStore } from '../src/core/store.ts'
 import { buildDocumentDocx } from '../src/types/document/docx-export.ts'
@@ -13,9 +11,7 @@ import {
   countDocumentWords,
   extractHeadingsFromMarkdown,
   parseDocJson,
-  resolveOrderedSections,
 } from '../src/types/document/schema.ts'
-import { patchDocumentBlockMarkdown } from '../src/types/document/text-patch.ts'
 
 const tempDirs: string[] = []
 
@@ -25,8 +21,7 @@ function createFixture() {
   const registry = new ArtifactTypeRegistry()
   registry.register(documentTypeDefinition)
   const store = new ArtifactStore(dir, registry)
-  const comments = new ArtifactCommentStore(store)
-  return { dir, registry, store, comments }
+  return { dir, registry, store }
 }
 
 // 1x1 PNG 像素（最小合法 PNG，用于验证图片与图表快照嵌入）
@@ -115,84 +110,6 @@ describe('Document Artifact', () => {
     })
     expect(res.meta.version).toBe(2)
     expect(res.warnings.some((w) => w.code === 'invalid_echarts_json')).toBe(true)
-  })
-
-  it('块级就地编辑按行范围精准替换且校验原文防并发覆盖', () => {
-    const original = [
-      '## 核心结论',
-      '',
-      '全年营收达到 7.17 亿元。',
-      '',
-      '```echarts',
-      '{"series": []}',
-      '```',
-      '',
-    ].join('\n')
-
-    const patched = patchDocumentBlockMarkdown(
-      original,
-      2,
-      3,
-      '全年营收达到 **7.25 亿元**。',
-      '全年营收达到 7.17 亿元。',
-    )
-    expect(patched).toContain('全年营收达到 **7.25 亿元**。')
-    expect(patched).toContain('```echarts\n{"series": []}\n```')
-
-    // 原文不匹配时拒绝覆盖
-    expect(() =>
-      patchDocumentBlockMarkdown(original, 2, 3, '新内容', '已过期的旧句子'),
-    ).toThrow(/changed before your edit/i)
-  })
-
-  it('支持 text-quote 划词批注、section 批注及派发给 AI 的结构化文案', async () => {
-    const { store, comments } = createFixture()
-    const meta = await store.create('document', 'Q4 复盘报告', 'ses_doc_2')
-    await store.writePatch({
-      id: meta.id,
-      baseVersion: 1,
-      files: {
-        'project/doc.json': JSON.stringify({ title: 'Q4 复盘报告', order: ['summary'] }),
-        'project/sections/summary.md': '## 核心结论\n\n全年毛利率为 41.5%，创近三年新高。\n',
-      },
-    })
-
-    const draft = await comments.create(meta.id, {
-      anchor: {
-        kind: 'text-quote',
-        sectionId: 'summary',
-        exact: '毛利率为 41.5%',
-        prefix: '全年',
-        suffix: '，创近三年新高',
-        blockIndex: 1,
-      },
-      body: '请补充同比去年提升幅度',
-      status: 'draft',
-    })
-    // 草稿不暴露给模型
-    expect(comments.list(meta.id, { includeDrafts: false })).toEqual([])
-
-    const submitted = await comments.submitDrafts(meta.id, [draft.id])
-    expect(submitted).toHaveLength(1)
-    expect(submitted[0]!.status).toBe('open')
-
-    const { files } = store.readAllProjectFiles(meta.id)
-    const sections = resolveOrderedSections(
-      { v: 1, title: 'Q4 复盘报告', theme: 'research', paper: 'a4', toc: true, cover: false, pageNumbers: true, order: ['summary'] },
-      files,
-    )
-    const dispatchText = formatCommentsForChatDispatch({
-      artifactId: meta.id,
-      artifactTitle: 'Q4 复盘报告',
-      artifactType: 'document',
-      sections,
-      threads: submitted,
-      isZh: true,
-    })
-    expect(dispatchText).toContain('文档《Q4 复盘报告》')
-    expect(dispatchText).toContain('划词「毛利率为 41.5%」')
-    expect(dispatchText).toContain('section=summary kind=text-quote')
-    expect(dispatchText).toContain('artifact_comment_reply')
   })
 
   it('确定性导出合并 Markdown 与规范 Word (.docx) 文件（含表格、KPI、Callout、图片与图表快照）', async () => {

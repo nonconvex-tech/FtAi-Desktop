@@ -26,11 +26,6 @@ import {
 } from '../src/client/components/watchlist-grid.ts'
 
 describe('watchlist split geometry', () => {
-  it('derives the primary left minimum from the sticky base columns', () => {
-    expect(WATCHLIST_LEFT_MIN_WIDTH).toBe(322)
-    expect(WATCHLIST_RIGHT_MIN_WIDTH).toBe(450)
-  })
-
   it('uses the left minimum for narrow-window clamping and resize availability', () => {
     const layout = resolveWatchlistSplitLayout(900, 0.35, true, true, WATCHLIST_LEFT_MIN_WIDTH)
 

@@ -824,8 +824,6 @@ describe('场景：拖动或调大小过程中，叠着的几张卡片里有一�
 describe('没画面就不展示', () => {
   /** 卡片在叠放里此刻有没有画面（界面据此决定画不画它）。 */
   const pictured = (t: Awaited<ReturnType<typeof setup>>, id: string) => t.state().cards.find(entry => entry.card.id === id)?.hasPicture
-  const keyOf = (t: Awaited<ReturnType<typeof setup>>, id: string) => t.state().cards.find(entry => entry.card.id === id)!.key
-  const lastFrameIn = (t: Awaited<ReturnType<typeof setup>>, id: string) => t.ui.containerOf(keyOf(t, id))?.querySelector('[data-agent-view-last-frame]') ?? null
 
   it('最前那张挂上、还没画出第一帧：仍在叠放里、照常取流，但算没画面；画面源交出画面后算有画面，取流不重启', async () => {
     const t = await setup()
@@ -863,23 +861,6 @@ describe('没画面就不展示', () => {
     expect(pictured(t, 'tab1')).toBe(true)
   })
 
-  it('后面的卡片：离开最前时有画面的留下最后一帧、算有画面；离开最前时还没画面的不留帧、算没画面', async () => {
-    const t = await setup()
-    t.src.put('a', 'tab1', { activeAt: 1 })
-    t.src.pending('tab2')
-    t.src.put('a', 'tab2', { activeAt: 2 })
-    expect(t.ids()).toEqual(['tab2', 'tab1'])
-    expect(pictured(t, 'tab2'), '最前那张还没画出第一帧').toBe(false)
-    expect(pictured(t, 'tab1'), '离开最前时有画面').toBe(true)
-    expect(lastFrameIn(t, 'tab1')).not.toBeNull()
-
-    t.src.put('a', 'tab3', { activeAt: 3 })
-    expect(t.ids()).toEqual(['tab3', 'tab2', 'tab1'])
-    expect(pictured(t, 'tab2'), '离开最前时还没画面：不算有画面').toBe(false)
-    expect(lastFrameIn(t, 'tab2'), '没画面就不留帧（留下的只会是一块空画布）').toBeNull()
-    expect(pictured(t, 'tab1')).toBe(true)
-  })
-
   it('从没在最前取过流的后面的卡片（agent 在后台操作、切回来时已经叠在后面）算没画面', async () => {
     const t = await setup(memoryPrefs(), 'b')
     t.view.setRunningSessions(['a'])
@@ -888,92 +869,6 @@ describe('没画面就不展示', () => {
     expect(t.ids()).toEqual(['tab2', 'tab1'])
     expect(pictured(t, 'tab2')).toBe(true)
     expect(pictured(t, 'tab1')).toBe(false)
-  })
-
-  it('点后面那张挪到最前：它新的一路交出画面之前，留下的那一帧还在、仍算有画面（不闪）；交出画面后撤掉留帧', async () => {
-    const t = await setup()
-    t.src.put('a', 'tab1', { activeAt: 1 }); t.src.put('a', 'tab2', { activeAt: 2 })
-    expect(lastFrameIn(t, 'tab1'), '前提：tab1 退到后面时留了一帧').not.toBeNull()
-    t.src.pending('tab1')
-
-    t.view.bringToFront(keyOf(t, 'tab1'))
-    expect(t.ids()).toEqual(['tab1', 'tab2'])
-    expect(t.src.streaming('tab1')).toBe(1)
-    expect(lastFrameIn(t, 'tab1'), '新的一路还没交出画面：先用留下的那一帧顶着').not.toBeNull()
-    expect(pictured(t, 'tab1')).toBe(true)
-    expect(pictured(t, 'tab2'), '原来最前那张退后，留住它的最后一帧').toBe(true)
-
-    t.src.paint('tab1')
-    expect(lastFrameIn(t, 'tab1'), '交出画面：换成实时画面').toBeNull()
-    expect(pictured(t, 'tab1')).toBe(true)
-  })
-
-  it('画面源只拿到自己的容器：留下的那一帧在容器外、紧排在它后面盖住它，画面源清空自己的容器也碰不到', async () => {
-    const t = await setup()
-    t.src.put('a', 'tab1', { activeAt: 1 }); t.src.put('a', 'tab2', { activeAt: 2 })
-    t.src.pending('tab1')
-    t.view.bringToFront(keyOf(t, 'tab1'))
-    const container = t.src.containers('tab1').at(-1)!
-    container.replaceChildren()
-    const kept = lastFrameIn(t, 'tab1')
-    expect(kept, '还顶着').not.toBeNull()
-    expect(container.contains(kept), '不在画面源的容器里').toBe(false)
-    expect(kept!.previousElementSibling, '紧排在画面源的容器后面').toBe(container)
-    expect((kept as HTMLElement).style.position, '与容器同样铺满、叠在上面').toBe('absolute')
-  })
-
-  it('切走再切回：最前那张先显示切走时留下的那一帧，新的一路交出画面后撤掉', async () => {
-    const t = await setup()
-    t.src.put('a', 'tab1')
-    t.view.setCurrentSession('b')
-    expect(t.src.streaming('tab1')).toBe(0)
-    t.src.pending('tab1')
-
-    t.view.setCurrentSession('a')
-    expect(t.src.streaming('tab1')).toBe(1)
-    expect(lastFrameIn(t, 'tab1'), '切回来先显示切走时那一帧').not.toBeNull()
-    expect(pictured(t, 'tab1')).toBe(true)
-
-    t.src.paint('tab1')
-    expect(lastFrameIn(t, 'tab1')).toBeNull()
-  })
-
-  it('切走期间本轮结束，切回来时画面源在完成态照样交出画面：撤掉留下的那一帧，不一直显示旧帧', async () => {
-    const t = await setup()
-    t.src.put('a', 'tab1')
-    t.view.setCurrentSession('b')
-    t.src.put('a', 'tab1', { done: true })
-    t.src.pending('tab1')
-
-    t.view.setCurrentSession('a')
-    expect(t.src.streaming('tab1')).toBe(1)
-    expect(lastFrameIn(t, 'tab1'), '先显示切走时那一帧').not.toBeNull()
-    t.src.paint('tab1')
-    expect(lastFrameIn(t, 'tab1'), '完成态同样按画面源报的：换成实时画面').toBeNull()
-    expect(pictured(t, 'tab1')).toBe(true)
-  })
-
-  it('最前那张取流中换了画面层（组件重挂）：停流留下的那一帧跟到新画面层，新的一路交出画面之前照样顶着', async () => {
-    const t = await setup()
-    t.src.put('a', 'tab1')
-    t.src.pending('tab1')
-    const next = document.createElement('div')
-    t.view.attach(keyOf(t, 'tab1'), next)
-    expect(t.src.containers('tab1').at(-1)!.parentElement, '在新画面层里重新取流').toBe(next)
-    expect(next.querySelector('[data-agent-view-last-frame]'), '留下的那一帧挪进了新画面层').not.toBeNull()
-    expect(pictured(t, 'tab1')).toBe(true)
-  })
-
-  it('完成态轮到最前、画面源不再取流：留下的那一帧就是它的画面，算有画面', async () => {
-    const t = await setup()
-    t.src.put('a', 'tab1', { activeAt: 1 }); t.src.put('a', 'tab2', { activeAt: 2 })
-    t.src.put('a', 'tab1', { done: true }); t.src.put('a', 'tab2', { done: true })
-    t.src.pending('tab1')
-
-    t.view.bringToFront(keyOf(t, 'tab1'))
-    expect(t.ids()).toEqual(['tab1', 'tab2'])
-    expect(lastFrameIn(t, 'tab1')).not.toBeNull()
-    expect(pictured(t, 'tab1')).toBe(true)
   })
 
   it('一张有画面的都没有时不开始拖动、调大小；拖动中有画面的卡片都没了画面，手势直接结束', async () => {

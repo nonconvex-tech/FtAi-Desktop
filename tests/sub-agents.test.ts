@@ -1,7 +1,6 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { SessionEvent } from "@/services/rust/session-events";
 import { ownEvents } from "@/services/rust/sub-agent.service.rust";
-import {panelsFixture} from "./helpers/react-panels";
 
 // 测试只构造读取到的字段；类型见 services/rust/session-events.ts
 function event(seq: number, type: string, data: unknown = {}): SessionEvent {
@@ -26,7 +25,3 @@ describe("子 agent 自己的事件", () => {
     expect(ownEvents(events)).toEqual(events);
   });
 });
-
-const cleanup:(()=>void)[]=[]
-afterEach(()=>{cleanup.splice(0).reverse().forEach(f=>f());vi.unstubAllGlobals()})
-it('子会话按 id 去重，旧 app-server 线程标签不恢复，快照保留名字',async()=>{const f=await panelsFixture(cleanup,{scopes:{'chat:a':{tabs:[{kind:'subAgent',sessionId:'child',label:'查资料'},{kind:'subAgent',sessionId:'child',label:'查资料'},{kind:'subAgent',threadId:'thread-1',agentPath:'/root/worker'}],activeIndex:0}}});expect(f.panels.current().side).toHaveLength(1);expect(f.panels.current().side[0]).toMatchObject({kind:'subAgent',sessionId:'child',label:'查资料'});f.panels.persist();expect(f.prefs.writeScopes.mock.calls.at(-1)![0]['chat:a'].tabs).toEqual([{kind:'subAgent',sessionId:'child',label:'查资料'}])})

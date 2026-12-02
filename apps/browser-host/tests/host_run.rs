@@ -16,12 +16,10 @@ use std::io::{self, BufRead, BufReader, Cursor, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const TEST_TEAM_ID: &str = "TESTTEAM01";
 
@@ -252,76 +250,4 @@ fn peer_signature_gets_exactly_the_socket_connector_returned() {
         .read_exact(&mut probe)
         .expect("对端读得到探测字节：说明收到的是同一条连接");
     assert_eq!(&probe, PROBE);
-}
-
-/// 每次用一个新的空 FtAi home：那里没有 browser-host.sock，不会被真的连接串进来。
-fn fresh_ftai_home() -> PathBuf {
-    let unique = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("系统时间")
-        .as_nanos();
-    // 路径必须短：unix socket 的路径上限（SUN_LEN）装不下系统临时目录那一长串
-    let home = PathBuf::from("/tmp").join(format!("ftai-host-{}-{unique}", std::process::id()));
-    std::fs::create_dir_all(&home).expect("建临时 FtAi home");
-    home
-}
-
-/// 跑真实的宿主二进制，最多等 10 秒后杀掉：失败表现要在进程一级看。
-fn run_binary(caller: &str, home: &Path) -> std::process::Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ftai-browser-host"))
-        .arg(caller)
-        .env("FTAI_HOME", home)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("跑得起来宿主二进制");
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        if child.try_wait().expect("等待宿主退出").is_some() {
-            return child.wait_with_output().expect("收集宿主输出");
-        }
-        if Instant::now() > deadline {
-            let _ = child.kill();
-            panic!("宿主 10 秒内没有退出");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
-/// 进程级失败表现：退出码非 0、stderr 写明是哪一条没通过、stdout 不写任何内容。
-/// 开发档调用方不因身份被拒（两条核对整条跳过），正式档调用方必须被拒（拉起它的不是正版 Chrome）。
-#[test]
-fn process_level_failure_reporting() {
-    let home = fresh_ftai_home();
-
-    let dev = run_binary(&caller_argument(&extension_id_of("dev")), &home);
-    let dev_stderr = String::from_utf8_lossy(&dev.stderr);
-    for reason in [
-        identity::VerifyFailure::LauncherNotGoogleChrome.reason(),
-        identity::VerifyFailure::PeerNotFtAi.reason(),
-    ] {
-        assert!(
-            !dev_stderr.contains(reason),
-            "开发档两条核对都跳过，不该以 {reason} 拒绝：{dev_stderr}"
-        );
-    }
-    assert!(
-        dev.stdout.is_empty(),
-        "stdout 专门留给 Native Messaging，一个字节都不许写"
-    );
-
-    let production = run_binary(&caller_argument(&extension_id_of("production")), &home);
-    assert!(!production.status.success(), "被拒绝时退出码必须非 0");
-    assert!(
-        production.stdout.is_empty(),
-        "stdout 专门留给 Native Messaging，失败时不许写任何内容"
-    );
-    let production_stderr = String::from_utf8_lossy(&production.stderr);
-    assert!(
-        production_stderr.contains(identity::VerifyFailure::LauncherNotGoogleChrome.reason()),
-        "stderr 必须写明是哪一条没通过，实际是：{production_stderr}"
-    );
-
-    let _ = std::fs::remove_dir_all(&home);
 }

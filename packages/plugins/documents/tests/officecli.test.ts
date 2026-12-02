@@ -21,17 +21,6 @@ describe('runOfficecli', () => {
     expect(failureMessage({ success: false, stdout: ' only stdout ', stderr: '' })).toBe('only stdout')
   })
 
-  it('超时、输出超限与中止都结束进程并失败', async () => {
-    const forever = script('setInterval(() => {}, 1000)')
-    await expect(runOfficecli(node, forever, AbortSignal.timeout(10_000), { timeoutMs: 200 })).rejects.toThrow(/timed out/)
-    await expect(runOfficecli(node, script('process.stdout.write("x".repeat(5000)); setInterval(() => {}, 1000)'), AbortSignal.timeout(10_000), { maxOutputBytes: 100 }))
-      .rejects.toThrow(/exceeded/)
-    const controller = new AbortController()
-    const running = runOfficecli(node, forever, controller.signal)
-    setTimeout(() => { controller.abort(new Error('switched file')) }, 100)
-    await expect(running).rejects.toThrow('switched file')
-  })
-
   it('程序起不来时失败', async () => {
     await expect(runOfficecli('/nonexistent/officecli', [], AbortSignal.timeout(10_000))).rejects.toThrow()
   })

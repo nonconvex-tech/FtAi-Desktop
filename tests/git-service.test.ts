@@ -23,17 +23,6 @@ const { gitService, GitCheckoutBlockedError } = await import("@/services/git.ser
 describe("工作区 Git 服务", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("查询原样返回，变更操作给出对应的成功提示", async () => {
-    const status = { repoRoot: "/repo", branch: "main", changes: [], truncated: false };
-    remote.status.mockReturnValueOnce(ok(status));
-    expect(await gitService.status("/repo")).toEqual(status);
-    expect(remote.status).toHaveBeenLastCalledWith("/repo");
-
-    remote.stage.mockReturnValueOnce(ok(undefined));
-    expect(await gitService.stage("/repo", "new.ts", "old.ts")).toEqual({ message: "changes.git.backend.staged" });
-    expect(remote.stage).toHaveBeenLastCalledWith({ cwd: "/repo", path: "new.ts", oldPath: "old.ts" });
-  });
-
   it("probe 本地化原因并保留原因本身", async () => {
     remote.probe.mockReturnValueOnce(ok({ available: false, canInitialize: true, reason: "not-initialized", repoRoot: null, watchPaths: [] }));
     expect(await gitService.probe("/tmp/x")).toMatchObject({ reason: "changes.git.backend.notInitialized", reasonCode: "not-initialized" });

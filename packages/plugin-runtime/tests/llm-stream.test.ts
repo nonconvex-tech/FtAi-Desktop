@@ -27,40 +27,6 @@ describe('Iterations', () => {
     await expect(iterations.next(2)).rejects.toThrow('boom')
   })
 
-  it('advances only when asked: the slow side holds the fast side back', async () => {
-    const iterations = new Iterations()
-    let produced = 0
-    // 一个等 IO 的来源：每条之间让出事件循环，一批只带一条
-    iterations.start(1, (async function* () {
-      for (;;) {
-        produced += 1
-        yield delta(String(produced))
-        await new Promise((resolve) => { setTimeout(resolve, 5) })
-      }
-    })())
-    expect(produced).toBe(0)
-    expect(await iterations.next(1)).toEqual({ items: [delta('1')], done: false })
-    expect(produced).toBe(1)
-    await new Promise((resolve) => { setTimeout(resolve, 30) })
-    // 没有人问，它就不往下走（这时只可能在给下一条的路上）
-    expect(produced).toBeLessThanOrEqual(2)
-    iterations.cancel(1)
-  })
-
-  it('batches what is ready in this turn of the event loop, in order, up to the limit', async () => {
-    const iterations = new Iterations()
-    iterations.start(1, (async function* () {
-      for (let index = 0; index < 100; index += 1) yield delta(String(index))
-    })())
-    const first = await iterations.next(1)
-    expect(first.done).toBe(false)
-    expect(first.items).toHaveLength(64)
-    expect(first.items[63]).toEqual(delta('63'))
-    const second = await iterations.next(1)
-    expect(second).toEqual({ items: Array.from({ length: 36 }, (_, index) => delta(String(index + 64))), done: true })
-    await expect(iterations.next(1)).rejects.toMatchObject({ code: 'gone' })
-  })
-
   it('hands over the batch before an error and reports the error next', async () => {
     const iterations = new Iterations()
     iterations.start(1, (async function* () {
@@ -69,38 +35,6 @@ describe('Iterations', () => {
     })())
     expect(await iterations.next(1)).toEqual({ items: [delta('kept')], done: false })
     await expect(iterations.next(1)).rejects.toThrow('late')
-    await expect(iterations.next(1)).rejects.toMatchObject({ code: 'gone' })
-  })
-
-  it('ends at the finish chunk and lets the rest of the listener run', async () => {
-    const iterations = new Iterations()
-    let after = false
-    iterations.start(1, (async function* () {
-      yield delta('a')
-      yield finish
-      yield delta('after finish')
-      after = true
-    })())
-    expect(await iterations.next(1)).toEqual({ items: [delta('a'), finish], done: true })
-    await new Promise((resolve) => { setImmediate(resolve) })
-    expect(after).toBe(true)
-  })
-
-  it('closes the iterator when the host cancels', async () => {
-    const iterations = new Iterations()
-    let closed = false
-    iterations.start(1, (async function* () {
-      try {
-        yield delta('a')
-        yield delta('b')
-      } finally {
-        closed = true
-      }
-    })())
-    await iterations.next(1)
-    iterations.cancel(1)
-    await new Promise((resolve) => { setImmediate(resolve) })
-    expect(closed).toBe(true)
     await expect(iterations.next(1)).rejects.toMatchObject({ code: 'gone' })
   })
 

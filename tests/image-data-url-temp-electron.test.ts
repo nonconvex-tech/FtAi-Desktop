@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import {
   MAX_IMAGE_DATA_URL_BYTES,
-  registerAttachmentsIpc,
   saveImageDataUrlToTempFile,
 } from "../apps/electron/main/ipc/attachments.ipc";
 
@@ -12,9 +11,8 @@ import {
  * 修 bug B2：对话里的浏览器截图只有 data: 地址，拖进输入框要先落成临时文件才能当附件。
  * 落盘方式同粘贴截图（系统临时目录），按图片内容命名，让现有「附件重复」逻辑识别同一张图。
  */
-const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>());
 vi.mock("electron", () => ({
-  ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler) },
+  ipcMain: { handle: () => {} },
   app: { getPath: () => tmpdir() },
 }));
 
@@ -36,7 +34,6 @@ beforeEach(() => {
 
 afterEach(() => {
   rmSync(tempDir, { recursive: true, force: true });
-  handlers.clear();
 });
 
 describe("saveImageDataUrlToTempFile：data: 图片存成临时文件", () => {
@@ -46,10 +43,6 @@ describe("saveImageDataUrlToTempFile：data: 图片存成临时文件", () => {
     expect(dirname(path)).toBe(tempDir);
     expect(extname(path)).toBe(".png");
     expect(readFileSync(path).equals(PNG_BYTES)).toBe(true);
-  });
-
-  it("文件名以 ftai- 开头，与粘贴截图的临时文件同一前缀，便于辨认来源", () => {
-    expect(basename(saveImageDataUrlToTempFile(tempDir, PNG_DATA_URL))).toMatch(/^ftai-/);
   });
 
   it("按内容命名：同一张图存两次得到同一路径，目录里只有一个文件", () => {
@@ -109,36 +102,5 @@ describe("saveImageDataUrlToTempFile：data: 图片存成临时文件", () => {
 
     expect(() => saveImageDataUrlToTempFile(tempDir, huge)).toThrow("image_temp_source_too_large");
     expect(readdirSync(tempDir)).toEqual([]);
-  });
-});
-
-describe("IPC 通道 ftai_image_data_url_save_temp", () => {
-  it("落进系统临时目录并返回 { path }", async () => {
-    registerAttachmentsIpc();
-    const handler = handlers.get("ftai_image_data_url_save_temp");
-    expect(handler).toBeDefined();
-
-    const result = (await handler!({}, { dataUrl: PNG_DATA_URL })) as { ok: boolean; data: { path: string } };
-    try {
-      expect(result.ok).toBe(true);
-      expect(dirname(result.data.path)).toBe(tmpdir());
-      expect(readFileSync(result.data.path).equals(PNG_BYTES)).toBe(true);
-    } finally {
-      if (result?.data?.path && existsSync(result.data.path)) rmSync(result.data.path);
-    }
-  });
-
-  it("坏数据与缺参数返回错误码，不抛到渲染进程", async () => {
-    registerAttachmentsIpc();
-    const handler = handlers.get("ftai_image_data_url_save_temp")!;
-
-    expect(await handler({}, { dataUrl: "data:text/plain;base64,aGk=" })).toMatchObject({
-      ok: false,
-      error: { code: "image_temp_source_unsupported" },
-    });
-    expect(await handler({}, undefined)).toMatchObject({
-      ok: false,
-      error: { code: "image_temp_source_unsupported" },
-    });
   });
 });

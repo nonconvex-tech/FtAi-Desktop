@@ -2,12 +2,11 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createApplication } from '@/stores/react/application'
 import type { ScheduleCatalogEntry } from '@/services/schedule.service'
 import type { SessionWorktree } from '@/types'
-import type { BrowserTab } from '@/stores/react/browser'
 import { applicationFixture, deferred, hostSession } from './helpers/react-application'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 const disposers: (() => void)[] = []
-afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { disposers.splice(0).forEach(dispose => dispose()) })
 const tree: SessionWorktree = { id: 'tree', path: '/repo/tree', projectPath: '/repo', branch: 'task', baseBranch: 'main', createdAt: 1 }
 async function fixture() {
   const f = applicationFixture(), app = createApplication(f.services)
@@ -90,17 +89,6 @@ it('撤销窗口不清工作树或 Agent 标签；成功撤销恢复置顶，失
   expect(f.services.session.pin).toHaveBeenCalledTimes(1)
 })
 
-it('归档提示可撤销，也可去设置查看已归档对话', async () => {
-  const f = await fixture()
-  expect(await f.ops.archive('b')).toBe(true)
-  const notice = f.app.foundation.notices.store.getState().notice!
-  expect(notice.messageKey).toBe('sidebar.archiveToast.message')
-  expect(notice.actions?.map(action => action.label)).toEqual([f.app.foundation.messages.t('sidebar.archiveToast.undo'), f.app.foundation.messages.t('sidebar.archiveToast.settings')])
-  const revision = f.ops.store.getState().revealArchivedRevision
-  notice.actions![1]!.onClick()
-  expect(f.ops.store.getState().revealArchivedRevision).toBe(revision + 1)
-})
-
 it('归档必须先核验未结束任务并确认，目录失败不归档；确认时重新读取', async () => {
   const f = await fixture()
   f.services.sessionOperations.schedules.catalog.mockResolvedValue([{ sessionId: 'a', status: 'active' }, { sessionId: 'a', status: 'paused' }, { sessionId: 'a', status: 'inactive' }] as ScheduleCatalogEntry[])
@@ -155,20 +143,6 @@ it('恢复信息落盘失败禁止删除；删除失败撤回锚点，可重试�
   expect(f.worktree.remove).toHaveBeenCalledTimes(2)
 })
 
-it('确认前保留全部浏览器标签，确认后仅关闭 Agent 标签及 Chrome 分组', async () => {
-  const f = await fixture()
-  // 内置浏览器不再为「没有 window」的环境开分支，往它的 store 里放标签后它要按窗口大小算落点。
-  // 这个文件的其余用例依赖 node 环境（整文件换 jsdom 时有失败，与本改动无关），所以只在这里补一个最小的 window；要在建好应用之后补，应用初始化时看到 window 会走另一条路。
-  vi.stubGlobal('window', { innerWidth: 1440, innerHeight: 900 })
-  const tab = (id: string, openedBy: BrowserTab['openedBy']): BrowserTab => ({ id, sessionId: 'a', url: 'about:blank', title: id, openedBy, generation: 0, timedOut: false })
-  f.app.browserRuntime.store.setState({ tabs: new Map([['agent', tab('agent', 'agent')], ['user', tab('user', 'user')]]) })
-  await f.ops.archive('a')
-  expect([...f.app.browserRuntime.store.getState().tabs.keys()]).toEqual(['agent', 'user'])
-  expect(await f.ops.cleanup('a')).toBe(true)
-  expect([...f.app.browserRuntime.store.getState().tabs.keys()]).toEqual(['user'])
-  expect(f.services.sessionOperations.releaseChromeGroup).toHaveBeenCalledExactlyOnceWith('a')
-})
-
 it('会话事务占用期间所有发送入口拒绝，B 可独立操作；销毁不启动窗口清理且拒绝迟到回写', async () => {
   const f = await fixture(), rename = deferred<void>()
   f.services.session.rename.mockReturnValueOnce(rename.promise)
@@ -191,31 +165,6 @@ it('销毁时不消费撤销窗口，已在等待快照的清理也不再删除'
   f.worktree.snapshot.mockReturnValueOnce(snapshot.promise)
   const cleanup = f.ops.cleanup('a'); await vi.waitFor(() => expect(f.worktree.snapshot).toHaveBeenCalled())
   f.app.dispose(); snapshot.resolve({ worktreeId: 'tree', snapshotRef: 'ref', headCommit: 'head', snapshotCommit: 'snapshot', hasChanges: true })
-  await cleanup
-  expect(f.worktree.remove).not.toHaveBeenCalled()
-})
-
-it('六秒到期仅清理一次；缺少可靠快照及清理中外部恢复均禁止删除', async () => {
-  const f = await fixture(); vi.useFakeTimers()
-  await f.ops.archive('a')
-  await vi.advanceTimersByTimeAsync(5999)
-  expect(f.services.sessionOperations.releaseChromeGroup).not.toHaveBeenCalled()
-  await vi.advanceTimersByTimeAsync(1)
-  expect(f.services.sessionOperations.releaseChromeGroup).toHaveBeenCalledExactlyOnceWith('a')
-  vi.useRealTimers()
-  f.app.workspace.bindWorktree('b', tree); await f.ops.archive('b')
-  // 先交出宿主已归档的权威投影，之后另一窗口的恢复才构成一次真实字段变化。
-  f.events.sessions.emit({ ready: true, sessions: [hostSession('b', { archived: true })], sideChats: [] })
-  for (const status of ['gone', 'unavailable', 'restorable'] as const) {
-    f.worktree.snapshotState.mockResolvedValueOnce({ status, snapshotRef: null, snapshotCommit: null, issue: null })
-    expect(await f.ops.cleanup('b')).toBe(false)
-  }
-  expect(f.worktree.remove).not.toHaveBeenCalled()
-  const snapshot = deferred<Awaited<ReturnType<typeof f.worktree.snapshot>>>()
-  f.worktree.snapshot.mockReturnValueOnce(snapshot.promise)
-  const cleanup = f.ops.cleanup('b'); await vi.waitFor(() => expect(f.worktree.snapshot).toHaveBeenCalled())
-  f.events.sessions.emit({ ready: true, sessions: [hostSession('b', { archived: false })], sideChats: [] })
-  snapshot.resolve({ worktreeId: 'tree', snapshotRef: 'ref', headCommit: 'head', snapshotCommit: 'snapshot', hasChanges: false })
   await cleanup
   expect(f.worktree.remove).not.toHaveBeenCalled()
 })

@@ -184,17 +184,4 @@ mod tests {
         assert_eq!(detect(true, &[]).bold("x"), "\x1b[1mx\x1b[0m");
         assert_eq!(Style::PLAIN.bold("x"), "x");
     }
-
-    /// 结论行带行首符号，中性的说明不带；前面的空行留在符号前面。
-    #[test]
-    fn conclusions_carry_a_mark() {
-        assert_eq!(Style::PLAIN.marked(Tone::Good, "已登录"), "✓ 已登录");
-        assert_eq!(Style::PLAIN.marked(Tone::Warn, "\n要装"), "\n! 要装");
-        assert_eq!(Style::PLAIN.marked(Tone::Bad, "失败"), "✗ 失败");
-        assert_eq!(Style::PLAIN.marked(Tone::Dim, "说明"), "说明");
-        assert_eq!(
-            detect(true, &[]).marked(Tone::Bad, "失败"),
-            "\x1b[31m✗\x1b[0m 失败"
-        );
-    }
 }

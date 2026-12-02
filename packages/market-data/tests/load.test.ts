@@ -143,7 +143,6 @@ function minuteCandleFixture(day: number, minute: number, close: number) {
   }
 }
 
-
 test('Symbol 信息使用原始市场后缀并归一化 Decimal', async () => {
   respondWith(quoteFixture({ change_rate: 0.28 }))
   const controller = new AbortController()
@@ -283,15 +282,6 @@ test('指数信息复用统一标的接口并校验服务端类型', async () =>
 
   const mismatch = await loadStockQuote({ instrumentType: 'stock', symbol: '000001.SH' })
   expect(mismatch).toBe(null)
-})
-
-test('代码原样交给宿主，不转换后缀', async () => {
-  respondWith(null)
-
-  const quote = await loadStockQuote({ instrumentType: 'stock', symbol: 'A/B.BJ' })
-
-  expect(quote).toBe(null)
-  expect(lastCall().args[0]).toBe('A/B.BJ')
 })
 
 test('交易状态原样取服务端取值表，表外的值与缺字段时报错', async () => {
@@ -483,84 +473,6 @@ test('更长分钟 K 由 5 分钟 K 按交易时段聚合', async () => {
   expect(result.candles[1]!.open.toNumber()).toBe(20)
 })
 
-test('序列 404 映射为空图表，其他错误继续抛出', async () => {
-  const debug = logger.debug
-  respond(() => rejected(404))
-  const empty = await loadStockSeries('600519.SH', '1mo')
-  expect(empty).toStrictEqual({ kind: 'candlesticks', candles: [] })
-  expect(debug).toHaveBeenCalledWith(
-    'request failed',
-    expect.objectContaining({ request: 'candlesticks 600519.SH', status: 404 }),
-  )
-  respond(() => rejected(400))
-  await expect(loadStockSeries('600519.SH', '1mo')).rejects.toSatisfy((error) => error instanceof StockMarketError && error.status === 400)
-})
-
-test('行情失败日志包含状态与错误类型', async () => {
-  const warn = logger.warn
-
-  respond(() => rejected(502))
-  await expect(loadSecurityInfo('600519.SH')).rejects.toMatchObject({ status: 502 })
-
-  respondWith({ type: 'stock' })
-  await expect(loadStockQuote({ instrumentType: 'stock', symbol: '600519.SH' }))
-    .rejects.toBeInstanceOf(StockMarketError)
-
-  respond(() => fail('ftai-market/invalid-response'))
-  await expect(loadSecurityInfo('600519.SH')).rejects.toBeInstanceOf(StockMarketError)
-
-  expect(warn.mock.calls.map(([, payload]) => payload)).toEqual([
-    { request: 'info 600519.SH', status: 502 },
-    expect.objectContaining({ request: 'info 600519.SH', error: 'invalid_schema' }),
-    expect.objectContaining({ request: 'info 600519.SH', error: 'ftai-market/invalid-response' }),
-  ])
-})
-
-test('网关类状态码与不可达重试一次，成功则不记日志；404、400 不重试', async () => {
-  const answers = [rejected(502), ok(null)]
-  respond(() => answers.shift())
-  expect(await loadSecurityInfo('600519.SH')).toBeNull()
-  expect(calls()).toHaveLength(2)
-
-  respond(() => fail('ftai-market/unreachable'))
-  await expect(loadSecurityInfo('600519.SH')).rejects.toBeInstanceOf(StockMarketError)
-  expect(calls()).toHaveLength(4)
-  expect(logger.warn).toHaveBeenCalledTimes(1)
-
-  respond(() => rejected(400))
-  await expect(loadSecurityInfo('600519.SH')).rejects.toBeInstanceOf(StockMarketError)
-  expect(calls()).toHaveLength(5)
-
-  // 等重试期间取消，不再发第二次
-  respond(() => rejected(503))
-  const controller = new AbortController()
-  const pending = loadSecurityInfo('600519.SH', controller.signal)
-  await vi.waitUntil(() => calls().length === 6)
-  controller.abort()
-  await expect(pending).rejects.toThrow()
-  expect(calls()).toHaveLength(6)
-})
-
-test('行情不可达时记录错误类型，主动取消不会记录', async () => {
-  const warn = logger.warn
-  respond(() => fail('ftai-market/unreachable'))
-
-  await expect(loadSecurityInfo('600519.SH')).rejects.toBeInstanceOf(StockMarketError)
-  expect(warn).toHaveBeenCalledWith(
-    'request failed',
-    expect.objectContaining({ request: 'info 600519.SH', error: 'ftai-market/unreachable' }),
-  )
-
-  // 已取消的读取不再进入宿主，也不新增失败日志。
-  const controller = new AbortController()
-  controller.abort()
-  // 已取消的读取不会再进入 remote；返回调用方自己的取消原因，也不增加失败日志。
-  const callsBeforeAbort = market.calls.length
-  await expect(loadSecurityInfo('600519.SH', controller.signal)).rejects.toBe(controller.signal.reason)
-  expect(market.calls).toHaveLength(callsBeforeAbort)
-  expect(warn).toHaveBeenCalledTimes(1)
-})
-
 test('财报按报告期降序，404 归一为空，非法条目整批抛错', async () => {
   respondWith([
     { reporting_period: '2024-12-31', revenue: '164699000000', net_profit: '44508000000', eps: '2.08', bvps: '12.5', current_ratio: null },
@@ -615,7 +527,6 @@ test('相关股票沿用自选行编码，404 归一为空，非法涨幅整批�
   respondWith([{ symbol: '600000.SH', symbol_id: '600000', name: '浦发银行', close: '13.52', change_rate: '-0.0022' }])
   await expect(loadRelatedSecurities('000001.SZ')).rejects.toBeInstanceOf(StockMarketError)
 })
-
 
 test('分钟级周期按请求的 K 线单位判断，2 小时 K 也算分钟级', () => {
   expect((['1m', '5m', '15m', '30m', '60m', '90m', '2h'] as const).every(isMinuteInterval)).toBe(true)

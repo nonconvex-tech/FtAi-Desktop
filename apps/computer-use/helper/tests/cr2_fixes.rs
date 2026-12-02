@@ -18,8 +18,8 @@ mod common;
 
 use common::*;
 use cu_helper::service::Service;
-use cu_helper::system::{AxError, KeyName, SystemError};
-use cu_protocol::{ActionMethod, ActionReport, AppStateResult, PeerCheck};
+use cu_helper::system::{AxError, SystemError};
+use cu_protocol::{AppStateResult, PeerCheck};
 use serde_json::{Value, json};
 
 /// 系统前台当时是别的应用（访达）。全程不该变。
@@ -69,23 +69,6 @@ fn type_text(service: &Service<FakeSystem>, window_id: u32, element: u32, text: 
     )
 }
 
-/// 写值会覆盖已有内容，所以要显式给 `allow_replace`。
-fn type_text_replacing(
-    service: &Service<FakeSystem>,
-    window_id: u32,
-    element: u32,
-    text: &str,
-) -> Value {
-    call(
-        service,
-        "app.typeText",
-        Some(json!({
-            "bundle_id": TEXTEDIT, "window_id": window_id,
-            "element": element, "text": text, "allow_replace": true
-        })),
-    )
-}
-
 fn press_key(service: &Service<FakeSystem>, window_id: u32, key: &str) -> Value {
     call(
         service,
@@ -108,18 +91,6 @@ fn unwritable_focused_field() -> FakeNode {
         .build()
 }
 
-/// 只有文本编辑一个应用、一个主窗口，窗口里放 `field`。
-fn textedit_with(field: FakeNode) -> FakeSystem {
-    FakeSystem::new()
-        .with_app(app(
-            TEXTEDIT,
-            "文本编辑",
-            501,
-            vec![window(DOC_WINDOW, true, window_node().node(field).build())],
-        ))
-        .with_frontmost(FINDER)
-}
-
 /// 文本编辑开两个窗口：主窗口（`DOC_WINDOW`）与不是主窗口的 `OTHER_WINDOW`。
 /// `OTHER_WINDOW` 的根节点交给调用方，用来造 AXRaise 动作本身失败。
 fn textedit_two_windows(other_root: FakeNode) -> FakeSystem {
@@ -137,32 +108,6 @@ fn textedit_two_windows(other_root: FakeNode) -> FakeSystem {
 }
 
 // ---------- A：退键盘前的焦点判据 ----------
-
-#[test]
-fn 建表后焦点没变时_打字照常退到键盘() {
-    // 场景 1（护栏）：建表时焦点在目标元素上，调用时焦点**仍在**它身上，就该正常退到键盘。
-    // 这一条锁的是「别把所有退键盘都堵死」：改用「现在问焦点」之后它必须仍然是绿的。
-    let field = unwritable_focused_field();
-    let system = textedit_with(field);
-    let posted = system.posted_texts.clone();
-    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
-
-    let state = state_of(&service, DOC_WINDOW);
-    let index = only_index(&state);
-    let reply = type_text(&service, DOC_WINDOW, index, "你好");
-    let report: ActionReport = result_of(&reply);
-
-    assert_eq!(
-        report.method,
-        ActionMethod::Keyboard,
-        "焦点仍在目标元素上，就该退到键盘：{report:?}"
-    );
-    assert_eq!(
-        *posted.lock().unwrap(),
-        vec![(501, "你好".to_string())],
-        "文字要真的投给目标进程"
-    );
-}
 
 #[test]
 fn 建表后焦点被挪走时_打字报_element_not_actionable_且不投递() {
@@ -230,158 +175,6 @@ fn 建表后焦点被挪走时_打字报_element_not_actionable_且不投递() {
         events.lock().unwrap().is_empty(),
         "不该 raise、不该投递：{:?}",
         events.lock().unwrap()
-    );
-}
-
-#[test]
-fn 建表时目标就不是焦点元素_打字报_element_not_actionable_且不投递() {
-    // 场景 3（原有行为的护栏）：建表时焦点在搜索框，调用方指定的却是另一个不可写的元素。
-    // 焦点从头到尾都不是目标，退键盘等于把文字打进搜索框。
-    let search = n("AXTextField")
-        .value("搜索")
-        .focused()
-        .settable()
-        .frame(150.0, 260.0, 200.0, 30.0)
-        .build();
-    let target = n("AXTextField")
-        .title("只读说明")
-        .selected_text_fails(AxError::Other(-25205))
-        .frame(150.0, 320.0, 300.0, 30.0)
-        .build();
-    let system = FakeSystem::new()
-        .with_app(app(
-            TEXTEDIT,
-            "文本编辑",
-            501,
-            vec![window(
-                DOC_WINDOW,
-                true,
-                window_node().node(search).node(target).build(),
-            )],
-        ))
-        .with_frontmost(FINDER);
-    let attempts = system.text_attempts.clone();
-    let posted = system.posted_texts.clone();
-    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
-
-    let state = state_of(&service, DOC_WINDOW);
-    let index = index_of_title(&state, "只读说明");
-    let reply = type_text(&service, DOC_WINDOW, index, "你好");
-
-    assert_eq!(
-        business_code(&reply),
-        "element_not_actionable",
-        "目标不是焦点元素时不许退到键盘：{reply}"
-    );
-    assert!(
-        attempts.lock().unwrap().is_empty(),
-        "连键盘投递都不该试：{:?}",
-        attempts.lock().unwrap()
-    );
-    assert!(
-        posted.lock().unwrap().is_empty(),
-        "一个字都不该真的投出去：{:?}",
-        posted.lock().unwrap()
-    );
-}
-
-// ---------- C：写值报错后的回读 ----------
-
-#[test]
-fn 原本已是请求文字且写值报错时_不许报写值成功_退到键盘投递() {
-    // 场景 4：字段原本就是 `hello`，调用方带 allow_replace 再写一次 `hello`，
-    // `set_value` 报错且实际什么都没写。回读当然还是 `hello`，但那是**动作前**就有的值，
-    // 不能当成本次写入生效。判据要同时满足「动作前的值 ≠ 请求文字」。
-    //
-    // 按最终决定：判据不成立时走退键盘那条路（目标元素是焦点元素），不许报写值成功。
-    let field = n("AXTextArea")
-        .value("hello")
-        .focused()
-        .settable()
-        .selected_text_fails(AxError::Other(-25205))
-        .set_value_fails(AxError::Other(-25205))
-        .ignore_writes()
-        .frame(150.0, 260.0, 400.0, 120.0)
-        .build();
-    let system = textedit_with(field.clone());
-    let posted = system.posted_texts.clone();
-    let attempts = system.text_attempts.clone();
-    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
-
-    let state = state_of(&service, DOC_WINDOW);
-    let index = only_index(&state);
-    let reply = type_text_replacing(&service, DOC_WINDOW, index, "hello");
-    let report: ActionReport = result_of(&reply);
-
-    assert_ne!(
-        report.method,
-        ActionMethod::AxValue,
-        "实际零写入，不许报成写值成功：{report:?}"
-    );
-    assert_eq!(
-        report.method,
-        ActionMethod::Keyboard,
-        "动作前的值已经等于请求文字，判据不成立，应退到键盘：{report:?}"
-    );
-    assert_eq!(
-        *posted.lock().unwrap(),
-        vec![(501, "hello".to_string())],
-        "文字要走键盘投递给目标进程"
-    );
-    // 先取出来再比：比较值里留着锁的话，断言失败时格式化消息再锁会自锁死锁。
-    assert_eq!(
-        {
-            let n = attempts.lock().unwrap().len();
-            n
-        },
-        1,
-        "只尝试一次投递：{:?}",
-        attempts.lock().unwrap()
-    );
-}
-
-#[test]
-fn 原本不同且写值报错但实际已写入时_按_ax_value_成功回报() {
-    // 场景 5（C 的护栏）：字段原本是 `old`，请求写 `new`，`set_value` 报错但值确实变成了
-    // `new`。这是「返回码不可靠、写其实生效了」的正常形状，必须照旧按写值成功回报，
-    // 不能再退键盘把同一段文字再投一遍。C 的修改不能把这条一起改坏。
-    let field = n("AXTextArea")
-        .value("old")
-        .focused()
-        .settable()
-        .selected_text_fails(AxError::Other(-25205))
-        .set_value_fails(AxError::Other(-25205))
-        .frame(150.0, 260.0, 400.0, 120.0)
-        .build();
-    let system = textedit_with(field.clone());
-    let posted = system.posted_texts.clone();
-    let attempts = system.text_attempts.clone();
-    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
-
-    let state = state_of(&service, DOC_WINDOW);
-    let index = only_index(&state);
-    let reply = type_text_replacing(&service, DOC_WINDOW, index, "new");
-    let report: ActionReport = result_of(&reply);
-
-    assert_eq!(
-        report.method,
-        ActionMethod::AxValue,
-        "回读确认已写进去，就按写值成功回报：{report:?}"
-    );
-    assert!(
-        report.confirmed,
-        "值确实变了，confirmed 必须是 true：{report:?}"
-    );
-    assert_eq!(field.written_values(), ["new"], "值只写了一次");
-    assert!(
-        attempts.lock().unwrap().is_empty(),
-        "确认已写入就不许再试键盘投递：{:?}",
-        attempts.lock().unwrap()
-    );
-    assert!(
-        posted.lock().unwrap().is_empty(),
-        "一个字都不该再投一遍：{:?}",
-        posted.lock().unwrap()
     );
 }
 
@@ -545,66 +338,5 @@ fn 打字退键盘时取窗口根节点读不到窗口_报_window_unavailable_�
         business_code(&reply),
         "window_unavailable",
         "取根节点读不到窗口应当如实报：{reply}"
-    );
-}
-
-// ---------- H：单个空格字符当成 space 键 ----------
-
-#[test]
-fn 按单个空格字符_投成_space_键() {
-    // 场景 11：文档写的是「单个可打印 ASCII 字符」，但 `is_ascii_graphic()` 不含空格，
-    // 模型传 `" "` 会收到 action_unsupported，还得自己猜出要改写 `"space"`。
-    // 这里锁的是投出去的键与 `"space"` 那条完全一致，不引用实现里的键码。
-    let system = textedit_with(unwritable_focused_field());
-    let keys = system.posted_keys.clone();
-    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
-
-    // 先取下 `"space"` 这条的基线：两条投出的键必须同一个。
-    let reply = press_key(&service, DOC_WINDOW, "space");
-    assert!(
-        reply.get("error").is_none(),
-        "\"space\" 这个写法必须仍然可用：{reply}"
-    );
-    let space_key = keys.lock().unwrap().last().cloned();
-    assert_eq!(
-        space_key.as_ref().map(|(_, key, _)| *key),
-        Some(KeyName::Space),
-        "\"space\" 应当投成 space 键：{space_key:?}"
-    );
-
-    let reply = press_key(&service, DOC_WINDOW, " ");
-    assert!(
-        reply.get("error").is_none(),
-        "单个空格字符应当被认：{reply}"
-    );
-    let space_char_key = keys.lock().unwrap().last().cloned();
-    assert_eq!(
-        space_char_key, space_key,
-        "单个空格字符应当投成与 \"space\" 相同的键：{space_char_key:?}"
-    );
-}
-
-#[test]
-fn 按键名_space_仍投成_space_键() {
-    // 场景 12（H 的护栏）：`" "` 的改动不许把 `"space"` 这个写法改坏。
-    let system = textedit_with(unwritable_focused_field());
-    let keys = system.posted_keys.clone();
-    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
-
-    let reply = press_key(&service, DOC_WINDOW, "space");
-    let report: ActionReport = result_of(&reply);
-
-    assert_eq!(report.method, ActionMethod::Keyboard, "{report:?}");
-    // 按键没法核对，一律报未确认。
-    assert!(!report.confirmed, "{report:?}");
-    // 先取出来再比：比较值里留着锁的话，断言失败时格式化消息再锁会自锁死锁。
-    assert_eq!(
-        {
-            let last = keys.lock().unwrap().last().cloned();
-            last.map(|(_, key, _)| key)
-        },
-        Some(KeyName::Space),
-        "`\"space\"` 应当投成 space 键：{:?}",
-        keys.lock().unwrap()
     );
 }

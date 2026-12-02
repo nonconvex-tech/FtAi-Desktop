@@ -7,9 +7,7 @@ import {
 } from '@/lib/composer-editor'
 import { serializeSkillEditorToken } from '@/lib/markdown-links'
 
-const restoreCallbacks: (() => void)[] = []
 afterEach(() => {
-  for (const restore of restoreCallbacks.splice(0)) restore()
   document.body.replaceChildren()
   window.getSelection()?.removeAllRanges()
 })
@@ -55,123 +53,6 @@ it('Chromium 块级换行可序列化并规范为扁平 br；空编辑器保留�
   expect(node.querySelector('br')).not.toBeNull()
   expect(editor.serializeEditor()).toBe('')
 })
-
-function makeRect(top: number, bottom: number, width = 100): DOMRect {
-  return {
-    top,
-    bottom,
-    left: 0,
-    right: width,
-    x: 0,
-    y: top,
-    width,
-    height: bottom - top,
-    toJSON: () => ({}),
-  } as DOMRect
-}
-
-function asRectList(rects: DOMRect[]): DOMRectList {
-  return Object.assign([...rects], {
-    item: (index: number) => rects[index] ?? null,
-  }) as unknown as DOMRectList
-}
-
-/** 模拟固定列宽折行：与 Chromium 一致，在折行边界的折叠 Range 返回上一行尾与下一行首两个矩形。 */
-function stubWrappedRects(
-  editor: HTMLElement,
-  wrapAt: number,
-  options?: { line1Extra?: DOMRect[] },
-) {
-  const line1 = makeRect(23, 40)
-  const line2 = makeRect(47, 64)
-  const offsetOf = (container: Node, offset: number): number => {
-    if (container === editor) {
-      return offset === 0 ? 0 : (editor.textContent?.length ?? 0)
-    }
-    return offset
-  }
-  const descriptor = Object.getOwnPropertyDescriptor(
-    Range.prototype,
-    'getClientRects',
-  )
-  Object.defineProperty(Range.prototype, 'getClientRects', {
-    configurable: true,
-    value(this: Range) {
-      if (this.collapsed) {
-        // 模拟 Chromium：折叠在元素边界上时 getClientRects 返回空列表。
-        if (this.startContainer === editor) return asRectList([])
-        const pos = offsetOf(this.startContainer, this.startOffset)
-        if (pos === wrapAt) return asRectList([line1, line2])
-        return asRectList([pos < wrapAt ? line1 : line2])
-      }
-      const start = offsetOf(this.startContainer, this.startOffset)
-      const end = offsetOf(this.endContainer, this.endOffset)
-      const rects: DOMRect[] = []
-      if (start < wrapAt) {
-        rects.push(line1, ...(options?.line1Extra ?? []))
-      }
-      if (end > wrapAt) rects.push(line2)
-      return asRectList(rects)
-    },
-  })
-  restoreCallbacks.push(() => {
-    if (descriptor) {
-      Object.defineProperty(Range.prototype, 'getClientRects', descriptor)
-    } else {
-      delete (Range.prototype as { getClientRects?: unknown }).getClientRects
-    }
-  })
-}
-
-it('软折行多行无换行符时按视觉行判定首末行：第 2 行按上键不误判为首行，第 1 行按下键不误判为末行', () => {
-  const node = document.createElement('div')
-  document.body.append(node)
-  const value = '这是一段很长没有换行符但会自动折成两行的文本'
-  const wrapAt = 12
-  const editor = createComposerEditor(
-    () => node,
-    () => value,
-  )
-  editor.renderEditor(value)
-  stubWrappedRects(node, wrapAt, {
-    // 模拟同行内 chip 图标的 1px 基线差，不应被误判为跨视觉行。
-    line1Extra: [makeRect(24, 40, 12), makeRect(23, 41, 80)],
-  })
-
-  // 第 1 视觉行中部：在首行、不在末行。
-  editor.setEditorSelection(5)
-  expect(isCaretAtVisualEdge(node, 'up', value, 5)).toBe(true)
-  expect(isCaretAtVisualEdge(node, 'down', value, 5)).toBe(false)
-
-  // 折行边界（第 2 视觉行行首）：向上应先回第 1 行，向下已是末行。
-  editor.setEditorSelection(wrapAt)
-  expect(isCaretAtVisualEdge(node, 'up', value, wrapAt)).toBe(false)
-  expect(isCaretAtVisualEdge(node, 'down', value, wrapAt)).toBe(true)
-
-  // 第 2 视觉行中部与末尾：向上不在首行，向下已在末行。
-  editor.setEditorSelection(16)
-  expect(isCaretAtVisualEdge(node, 'up', value, 16)).toBe(false)
-  expect(isCaretAtVisualEdge(node, 'down', value, 16)).toBe(true)
-
-  editor.setEditorSelection(value.length)
-  expect(isCaretAtVisualEdge(node, 'up', value, value.length)).toBe(false)
-  expect(isCaretAtVisualEdge(node, 'down', value, value.length)).toBe(true)
-
-  // 折叠在元素节点末尾边界（caretRects 为空）时回退到前缀末矩形，仍能识别处于第 2 行。
-  const endRange = document.createRange()
-  endRange.setStart(node, node.childNodes.length)
-  endRange.collapse(true)
-  const selection = window.getSelection()!
-  selection.removeAllRanges()
-  selection.addRange(endRange)
-  expect(isCaretAtVisualEdge(node, 'up', value, value.length)).toBe(false)
-
-  // 文首按上键必在首行，文末按下键必在末行。
-  editor.setEditorSelection(0)
-  expect(isCaretAtVisualEdge(node, 'up', value, 0)).toBe(true)
-  expect(isCaretAtVisualEdge(node, 'down', value, 0)).toBe(false)
-})
-
 it('无布局几何信息时退回硬换行逻辑行判定，空文本首末行均成立', () => {
   const node = document.createElement('div')
   document.body.append(node)

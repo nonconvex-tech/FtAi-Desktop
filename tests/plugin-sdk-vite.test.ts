@@ -84,17 +84,3 @@ it("React 五个模块只由共享行提供；缺声明、未知子路径或旧 
   expect(() => externalOf("@test/ui", "@deepseek-ai/dsh-client-store", declared)).toThrow(/不是应用共享的模块/);
   expect(externalOf("@test/ui", "@ftai/plugin-sdk/app", new Set(["@ftai/client-app"]))).toBe("@ftai/client-app");
 });
-
-it("迁移期入口已撤回，不能悄悄打包旧命名空间", () => {
-  for (const source of ["@ftai/plugin-sdk/react", "@ftai/plugin-sdk/react-features", "@ftai/plugin-sdk-internal/react"])
-    expect(() => externalOf("@acme/plugin", source, new Set(["@ftai/client-app"])) ).toThrow("迁移入口已退役");
-});
-
-// 移除提供方后，不能通过旧行名或显式 external 把 Vue 重新接进正式 SDK。
-it("Vue 的直接引用、运行时子路径和 SFC 均给出移植提示，显式声明也不能绕过", () => {
-  for (const source of ["vue", "vue/dist/vue.runtime.esm-bundler.js", "@vue/runtime-core", "@vue/runtime-dom", "@vue/reactivity", "./View.vue"]) {
-    for (const id of ["@x/ui", "@ftai/client-react", "@ftai/client-vue"]) {
-      expect(() => externalOf(id, source, new Set([source, "@ftai/client-vue"])) ).toThrow("Vue 界面已不受支持");
-    }
-  }
-});

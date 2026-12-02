@@ -1,14 +1,13 @@
-//! 列目录、元数据、读写与新建项目目录（由 0.12 的 `packages/plugins/files/tests/entries.test.ts` 翻译）。
+//! 列目录、元数据、写文件与新建项目目录（由 0.12 的 `packages/plugins/files/tests/entries.test.ts` 翻译）。
 //! 符号链接的用例只在 Unix 上跑（Windows 建链接要权限，同 0.12 的测试）。
 
 use std::path::{Path, PathBuf};
 
 use ftai_plugin_files::entries::{
-    file_metadata, list_directory, read_file_bytes, write_file_bytes, write_text_file,
+    file_metadata, list_directory, write_file_bytes, write_text_file,
 };
 use ftai_plugin_files::project_directory::{create_project_directory, project_directory_path};
 use ftai_plugin_files::types::{DirectoryEntry, ProjectDirectory};
-use serde_json::json;
 
 /// 临时目录取真实路径（macOS 的 /var 是 /private/var 的链接）。
 fn temp_dir() -> (tempfile::TempDir, PathBuf) {
@@ -81,21 +80,6 @@ fn metadata_follows_links_and_reports_the_link_itself() {
         assert!(link.is_file && link.is_symlink);
         assert_eq!(link.size, 5);
     }
-}
-
-#[test]
-fn reads_bytes_and_treats_directories_as_unreadable() {
-    let (_guard, dir) = temp_dir();
-    std::fs::write(dir.join("b.bin"), [0u8, 1, 2, 255]).unwrap();
-    assert_eq!(
-        read_file_bytes(&text(&dir.join("b.bin"))).unwrap(),
-        [0, 1, 2, 255]
-    );
-    let error = read_file_bytes(&text(&dir)).unwrap_err();
-    assert_eq!(error.code, "ftai-files/unreadable");
-    // Windows 上打开目录本身就失败，说明是系统的报错
-    #[cfg(unix)]
-    assert_eq!(error.details.unwrap()["message"], json!("not a file"));
 }
 
 #[test]

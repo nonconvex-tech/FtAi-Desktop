@@ -1,14 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /** 数据源在 Rust 宿主的核心插件上（ftaiDataSources.*），这里桩掉宿主的方法与翻译。 */
-const remote = vi.hoisted(() => ({ list: vi.fn(), installPackage: vi.fn(), market: vi.fn() }));
+const remote = vi.hoisted(() => ({ list: vi.fn() }));
 vi.mock("@/services/rust/data-sources.rust", () => ({ ftaiDataSources: remote }));
 vi.mock("@/i18n", () => ({ translate: (key: string) => `t:${key}` }));
 
 import {
   DataSourceRequestError,
-  getDataSourceMarket,
-  installDataSource,
   listDataSources,
 } from "@/services/data-sources.service";
 import { RustHostError } from "@/services/rust/rust-client";
@@ -26,21 +24,5 @@ describe("数据源包服务经宿主调用", () => {
 
     remote.list.mockRejectedValueOnce(fail("disconnected"));
     await expect(listDataSources()).rejects.toBeInstanceOf(DataSourceRequestError);
-  });
-
-  it("安装只交源 id，版本与包由宿主按市场目录定；市场上没有时翻成文案", async () => {
-    remote.installPackage.mockResolvedValueOnce({ id: "demo" });
-    await expect(installDataSource("demo")).resolves.toEqual({ id: "demo" });
-    expect(remote.installPackage).toHaveBeenCalledWith("demo");
-    remote.installPackage.mockRejectedValueOnce(fail("ftai-data-sources/not-in-market", { sourceId: "demo" }));
-    await expect(installDataSource("demo")).rejects.toThrow("t:dataSources.errors.notInMarket");
-  });
-
-  it("市场目录按要求刷新，取不到时翻成文案", async () => {
-    remote.market.mockResolvedValueOnce({ sources: [] });
-    await expect(getDataSourceMarket(true)).resolves.toEqual({ sources: [] });
-    expect(remote.market).toHaveBeenCalledWith(true);
-    remote.market.mockRejectedValueOnce(fail("ftai-data-sources/market-unavailable"));
-    await expect(getDataSourceMarket(false)).rejects.toThrow("t:dataSources.errors.marketUnavailable");
   });
 });

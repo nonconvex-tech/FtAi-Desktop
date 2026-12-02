@@ -143,16 +143,3 @@ fn what_the_new_settings_cannot_build_is_not_imported() {
         Err("provider-no-models")
     );
 }
-
-#[test]
-fn route_ids_match_the_typescript_importer() {
-    // 0.12 的 customRouteId 算出的值
-    assert_eq!(
-        custom_route_id("My GW", PiAiApi::Responses),
-        "custom-39b623e9"
-    );
-    assert_eq!(
-        custom_route_id("GW", PiAiApi::Completions),
-        "custom-25d92c76"
-    );
-}

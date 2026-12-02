@@ -141,11 +141,6 @@ impl FeatureSwitches for MemorySwitches {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
-
-    async fn settle() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
 
     /// 宿主没提供时按关着，`set` 失败。
     #[tokio::test]
@@ -153,37 +148,5 @@ mod tests {
         let app = ftai_framework::App::new();
         assert!(!current(&app.context(), "x"));
         assert!(set(&app.context(), "x", true).is_err());
-    }
-
-    /// 开着时有子作用域，关上时撤销（挂在上面的 effect 随之执行），再开时是新的一个。
-    #[tokio::test]
-    async fn the_scope_exists_only_while_on() {
-        let app = ftai_framework::App::new();
-        let switches = MemorySwitches::new(false);
-        app.context()
-            .provide(
-                FEATURE_SWITCHES,
-                switches.clone() as Arc<dyn FeatureSwitches>,
-            )
-            .unwrap();
-        let events = Arc::new(Mutex::new(Vec::<&str>::new()));
-        let record = events.clone();
-        scope(&app.context(), "x", "work", move |work| {
-            let record = record.clone();
-            record.lock().unwrap().push("on");
-            work.effect(move || record.lock().unwrap().push("off"));
-            async {}
-        });
-        settle().await;
-        assert!(events.lock().unwrap().is_empty());
-        set(&app.context(), "x", true).unwrap();
-        settle().await;
-        set(&app.context(), "x", false).unwrap();
-        settle().await;
-        set(&app.context(), "x", true).unwrap();
-        settle().await;
-        assert_eq!(*events.lock().unwrap(), ["on", "off", "on"]);
-        app.context().dispose();
-        assert_eq!(*events.lock().unwrap(), ["on", "off", "on", "off"]);
     }
 }

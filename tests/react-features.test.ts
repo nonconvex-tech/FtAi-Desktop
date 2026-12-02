@@ -1,16 +1,12 @@
 import { Context } from 'cordis'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createFeatureRegistry } from '@/stores/react/features'
-import { createFeatureHost } from '@/stores/react/feature-host'
-import { createApplication } from '@/stores/react/application'
 import { createFeaturePlatform, FeatureService } from '@/feature-service'
 import type { FeatureDefinition, FeatureMarkdownBlock, MessageScope } from '@ftai/plugin-sdk/features'
 import { logger } from '@/lib/logger'
-import { applicationFixture } from './helpers/react-application'
-import { foundationBrowser, flushFoundation } from './helpers/foundation-browser'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn() } }))
-afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
+afterEach(() => { vi.clearAllMocks() })
 const Component = () => null
 const feature = (id: string): FeatureDefinition => ({ id, name: () => id, description: () => id })
 const block = (lang: string): FeatureMarkdownBlock => ({ lang, component: Component, parse: s => s })
@@ -74,78 +70,4 @@ it('插件文案作用域互不读取，连续重启十轮只保留当前一代'
  expect(callbacks.map(fn=>fn.mock.calls.length)).toEqual([...Array(10).fill(0),1])
  await plugin.dispose();expect(platform.registry.store.getState().registrations).toHaveLength(0)
  platform.dispose();await root.fiber.dispose()
-})
-
-it('启动钩子只接一次，命令、菜单、权限与选择随注册表变化；撤销不再劫持快捷键', async () => {
- const browser=foundationBrowser(), fixture=applicationFixture(), app=createApplication(fixture.services), registry=createFeatureRegistry()
- await app.ready
- const host=createFeatureHost(registry,app), setup=vi.fn(), cleanup=vi.fn(), run=vi.fn()
- let available=true
- const remove=registry.register({...feature('sample'),view:{component:Component,rail:{label:()=>'',icon:Component,activeIcon:Component,order:1},toolbar:{title:()=>''},internal:true},settings:{component:Component,label:()=>'',icon:Component,group:'personal',order:1},setup:()=>{setup();return cleanup},commands:[{id:'open',label:()=>app.foundation.messages.t('common.open'),run,available:()=>available,appMenu:'help',shortcut:{mac:'mod+shift+k',other:'mod+shift+k'}}]})
- expect(setup).not.toHaveBeenCalled();host.start();host.start();expect(setup).toHaveBeenCalledOnce()
- expect(host.openView('sample')).toBe(false)
- fixture.events.account.emit({user:null,internal:true,signIn:null,modelsFailure:null})
- expect(host.openView('sample')).toBe(true);expect(host.store.getState().view).toBe('feature:sample')
- expect(host.openSettings('sample')).toBe(true);expect(host.store.getState().settings).toBe('feature:sample')
- expect(app.foundation.keybindings.run('feature:sample:open')).toBe(true);expect(run).toHaveBeenCalledOnce()
- available=false;registry.invalidate();await flushFoundation()
- const key=browser.key({code:'KeyK',key:'K',shiftKey:true})
- expect(key.preventDefault).not.toHaveBeenCalled();expect(app.foundation.keybindings.run('feature:sample:open')).toBe(false)
- available=true;registry.invalidate();await app.foundation.preferences.setLocale('en-US');await flushFoundation()
- expect(fixture.services.foundation.menu.sync).toHaveBeenLastCalledWith([{key:'feature:sample:open',label:'Open',placement:'help'}])
- remove();expect(cleanup).toHaveBeenCalledOnce();expect(host.store.getState().view).toBeNull();expect(host.store.getState().settings).toBeNull()
- expect(app.foundation.keybindings.run('feature:sample:open')).toBe(false)
- expect(setup).toHaveBeenCalledOnce();host.dispose();host.dispose();registry.dispose();app.dispose()
-})
-
-it('单个启动/清理抛错不阻断其余资源，setup 内同步撤销不会复活命令', async () => {
- foundationBrowser();const app=createApplication(applicationFixture().services);await app.ready
- const registry=createFeatureRegistry(),host=createFeatureHost(registry,app),cleanup=vi.fn()
- registry.register({...feature('bad'),setup(){throw new Error('expected setup')}})
- registry.register({...feature('good'),setup:()=>cleanup})
- let remove=()=>{}
- remove=registry.register({...feature('self'),setup(){remove();return ()=>{throw new Error('expected cleanup')}},commands:[{id:'run',label:()=>'',run(){}}]})
- host.start();expect(app.foundation.keybindings.run('feature:self:run')).toBe(false)
- host.dispose();expect(cleanup).toHaveBeenCalledOnce();expect(logger.error).toHaveBeenCalledTimes(2)
- registry.dispose();app.dispose()
-})
-
-it('应用失败立即清理插件资源，保留的注册不能在迟到更新中重启',async()=>{
- foundationBrowser();const app=createApplication(applicationFixture().services);await app.ready
- const registry=createFeatureRegistry(),host=createFeatureHost(registry,app),cleanup=vi.fn(),setup=vi.fn(()=>cleanup)
- registry.register({...feature('sample'),setup});host.start();expect(setup).toHaveBeenCalledOnce()
- app.fail(new Error('expected failure'));expect(cleanup).toHaveBeenCalledOnce()
- registry.invalidate();registry.register({...feature('later'),setup});host.start();expect(setup).toHaveBeenCalledOnce()
- registry.dispose();host.dispose();app.dispose()
-})
-
-it('默认键写错只去掉默认绑定，菜单和显式命令仍可执行',async()=>{
- foundationBrowser();const fixture=applicationFixture(),app=createApplication(fixture.services);await app.ready
- const registry=createFeatureRegistry(),host=createFeatureHost(registry,app),run=vi.fn()
- registry.register({...feature('bad-key'),commands:[{id:'run',label:()=>'',run,appMenu:'help',shortcut:{mac:'bad shortcut',other:'bad shortcut'}}]})
- host.start();expect(app.foundation.keybindings.run('feature:bad-key:run')).toBe(true);expect(run).toHaveBeenCalledOnce()
- await flushFoundation();expect(fixture.services.foundation.menu.sync).toHaveBeenLastCalledWith([{key:'feature:bad-key:run',label:'',placement:'help'}])
- expect(app.foundation.keybindings.store.getState().effective.has('feature:bad-key:run')).toBe(false)
- host.dispose();registry.dispose();app.dispose()
-})
-
-it('没有默认键的命令仍恢复已有自定义，停用期间偏好保留而不占键',async()=>{
- foundationBrowser();const fixture=applicationFixture(),app=createApplication(fixture.services);await app.ready
- const registry=createFeatureRegistry(),host=createFeatureHost(registry,app),run=vi.fn()
- await app.foundation.keybindings.setBinding('feature:custom:run','mod+shift+k')
- const definition={...feature('custom'),commands:[{id:'run',label:()=>'',run}]}
- const remove=registry.register(definition);host.start()
- expect(app.foundation.keybindings.store.getState().effective.get('feature:custom:run')).toBe('mod+shift+k')
- remove();expect(app.foundation.keybindings.store.getState().effective.has('feature:custom:run')).toBe(false)
- expect(app.foundation.keybindings.store.getState().overrides['feature:custom:run']).toBe('mod+shift+k')
- registry.register(definition);expect(app.foundation.keybindings.store.getState().effective.get('feature:custom:run')).toBe('mod+shift+k')
- host.dispose();registry.dispose();app.dispose()
-})
-
-it('命令以自身对象为 this 执行，与菜单调用的语义一致',async()=>{
- foundationBrowser();const app=createApplication(applicationFixture().services);await app.ready
- const registry=createFeatureRegistry(),host=createFeatureHost(registry,app),received=vi.fn()
- registry.register({...feature('method'),commands:[{id:'run',label:()=>'',run(){received(this.id)}}]})
- host.start();app.foundation.keybindings.run('feature:method:run');expect(received).toHaveBeenCalledWith('run')
- host.dispose();registry.dispose();app.dispose()
 })

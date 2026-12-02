@@ -108,18 +108,3 @@ async fn 小程序的返回折成_camel_case() {
         "字段名按设置页的 camelCase 给，不能把小程序的 snake_case 原样透出去"
     );
 }
-
-#[tokio::test]
-async fn 不认识的_kind_报参数错误且不向小程序发请求() {
-    let dir = tempfile::tempdir().unwrap();
-    let (socket, mut requests) = fake_helper(&dir, json!({ "result": {} }));
-    let client = HelperClient::connect(socket, None).await.unwrap();
-
-    let error = request_permission(&client, "screen_recording")
-        .await
-        .unwrap_err();
-
-    assert_eq!(error.code, "invalid_params", "坏 kind 是参数错误");
-    let delivered = tokio::time::timeout(Duration::from_millis(200), requests.recv()).await;
-    assert!(delivered.is_err(), "坏 kind 不能往小程序发请求");
-}

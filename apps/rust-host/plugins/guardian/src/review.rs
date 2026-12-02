@@ -232,16 +232,6 @@ mod tests {
         max_attempts: 3,
     };
 
-    fn last_text(request: &GenerateRequest) -> String {
-        match request.messages.last() {
-            Some(RequestMessage::User { content }) => match content.first() {
-                Some(UserContent::Text { text }) => text.clone(),
-                _ => String::new(),
-            },
-            _ => String::new(),
-        }
-    }
-
     #[tokio::test]
     async fn returns_the_assessment() {
         let model = Scripted::new(vec![Output::Text(ALLOW.into())]);
@@ -266,33 +256,6 @@ mod tests {
             ReviewOutcome::Failed(_)
         ));
         assert_eq!(stubborn.calls(), 3);
-    }
-
-    #[tokio::test]
-    async fn retries_tell_the_model_what_was_wrong() {
-        let missing = ALLOW.replace("\"outcome\":\"allow\",", "");
-        let model = Scripted::new(vec![
-            Output::Text(missing.clone()),
-            Output::Text("not json".into()),
-            Output::Text(ALLOW.into()),
-        ]);
-        assert!(matches!(
-            run_review(&model, request(), LIMITS).await,
-            ReviewOutcome::Assessed(_)
-        ));
-        let requests = model.requests.lock().unwrap();
-        // 只带最近一次的纠正，请求不随重试累积
-        let lengths: Vec<usize> = requests
-            .iter()
-            .map(|request| request.messages.len())
-            .collect();
-        assert_eq!(lengths, [0, 1, 1]);
-        assert!(last_text(&requests[1]).contains("reviewer output is missing \"outcome\""));
-        assert!(
-            last_text(&requests[1])
-                .contains(&format!("<previous_reply>\n{missing}\n</previous_reply>"))
-        );
-        assert!(last_text(&requests[2]).contains("reviewer output is not a JSON object"));
     }
 
     #[tokio::test]

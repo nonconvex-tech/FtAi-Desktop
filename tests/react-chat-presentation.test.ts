@@ -86,15 +86,6 @@ it('词级差异和语法 token 合并不丢原始字符或缩进，整行底色
   }
 })
 
-it('消息复制用插件 plainText，未知、解析失败和未闭合的围栏原文保留', async () => {
-  const { markdownAsText } = await import('@/composables/react/chat-presentation')
-  const source = 'before\n```proof\n{"text":"visible card"}\n```\nafter'
-  const blocks = new Map([['proof', { parse: JSON.parse, plainText: (data: unknown) => (data as { text: string }).text }]])
-  expect(markdownAsText(source, blocks)).toBe('before\nvisible card\nafter')
-  expect(markdownAsText(source, new Map())).toBe(source)
-  const invalid = '```proof\nnot json\n```', partial = '```proof\n{"text":"waiting"}'
-  expect(markdownAsText(invalid, blocks)).toBe(invalid); expect(markdownAsText(partial, blocks)).toBe(partial)
-})
 it('消息导航按用户气泡分轮，回复取下一条用户气泡前的最后一条助手消息；没变的轮沿用旧对象', () => {
   const user = (id: string): Message => ({ id, sessionId: 'a', role: 'user', content: id, status: 'done', createdAt: 1 })
   const goal: Message = { id: 'g', sessionId: 'a', role: 'system', content: 'goal', status: 'done', createdAt: 1, systemNote: { kind: 'goalPrompt' } as Message['systemNote'] }

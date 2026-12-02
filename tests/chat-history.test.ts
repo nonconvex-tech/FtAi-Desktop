@@ -1,6 +1,5 @@
 import type { StockInterval, StockSeries } from "@ftai/market-data";
-import { readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import Decimal from "decimal.js";
 import type { SessionEvent } from "@/services/rust/session-events";
 import { createStockCardSnapshot } from "@/services/stock-quote.service";
@@ -462,33 +461,5 @@ describe("还原的历史与内存里的消息合并", () => {
   it("内存里没有消息时直接用还原的历史", () => {
     const history = [message("h-1", "t1")];
     expect(mergeRestoredHistory(history, [])).toBe(history);
-  });
-});
-
-describe("0.12 的团队（ACN）会话", () => {
-  // 与 Rust 宿主的用例 `team_sessions_from_0_12_open_and_continue_without_acn` 共用的夹具：第一行是会话头，之后每行一个事件
-  const fixture = readFileSync(new URL("../apps/rust-host/crates/agent/tests/fixtures/acn-team-session.jsonl", import.meta.url), "utf8");
-  const logged = fixture.trim().split("\n").slice(1).map((line) => JSON.parse(line) as SessionEvent);
-
-  it("没有 ACN 时照常还原：归属记录与团队的上下文不显示，consult_router 按通用工具卡片显示，不报错", () => {
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      // 宿主打开时在日志之后补的恢复标记（见 Rust 用例）
-      const events = [...logged, { type: "session/end-seed", seq: logged.length, time: 1, data: {} } as unknown as SessionEvent];
-      const messages = messagesFromSessionEvents("acn-team-session", "/Users/demo/team-project", events);
-      expect(brief(messages)).toEqual([
-        { role: "user", status: "done", content: "团队里关于发布节奏定过什么？", blocks: [] },
-        {
-          role: "assistant",
-          status: "done",
-          content: "团队在 release 范围里记过一条：每月第二个周二发布（置信度 0.8）。",
-          blocks: ["reasoning", "toolCall:completed", "text"],
-        },
-      ]);
-      expect(messages.some((message) => message.content.includes("external_acn_knowledge"))).toBe(false);
-      expect(errors).not.toHaveBeenCalled();
-    } finally {
-      errors.mockRestore();
-    }
   });
 });

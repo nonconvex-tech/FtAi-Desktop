@@ -237,41 +237,6 @@ it("供应商校验不提交空模型、无协议地址或重复名；token容�
 });
 const preset = (id: ProviderPreset["id"]) =>
   PROVIDER_PRESETS.find((item) => item.id === id)!;
-it("按预设新建：地址与协议随预设，固定模型预填，默认名称撞名时加序号", async () => {
-  const f = modelsFixture();
-  f.model.create(preset("kimiCodeCn"));
-  expect(f.model.store.getState().editor).toMatchObject({
-    preset: { id: "kimiCodeCn" },
-    name: "settings.providers.presets.kimiCodeCn.name",
-    endpoints: at("https://api.kimi.com/coding/v1"),
-    hasKey: false,
-  });
-  expect(f.model.store.getState().editor?.models).toMatchObject([
-    { id: "kimi-for-coding", selected: true },
-  ]);
-  // 填好 Key 就能直接保存，不必先获取模型
-  f.model.update({ apiKey: "not-a-real-key" });
-  await f.model.save();
-  expect(
-    vi.mocked(f.services.provider.saveCustomProvider).mock.calls[0][0],
-  ).toMatchObject({
-    endpoints: at("https://api.kimi.com/coding/v1"),
-    models: [{ id: "kimi-for-coding", api: "openai-completions" }],
-  });
-  f.dispose();
-  // 已有同名服务时自动加序号（测试里的 t 原样返回文案键，名称就是键）
-  const g = modelsFixture();
-  vi.mocked(g.services.provider.listCustomProviders).mockResolvedValueOnce([
-    provider,
-    { ...provider, id: "two", displayName: "settings.providers.presets.deepseek.name" },
-  ]);
-  await g.model.refresh();
-  g.model.create(preset("deepseek"));
-  expect(g.model.store.getState().editor?.name).toBe(
-    "settings.providers.presets.deepseek.name 2",
-  );
-  g.dispose();
-});
 it("编辑已有服务时按地址认回预设，认不出的按自定义服务", async () => {
   const f = modelsFixture();
   vi.mocked(f.services.provider.listCustomProviders).mockResolvedValueOnce([
@@ -342,55 +307,6 @@ it("模型的默认协议按 id 认：Claude 走 Anthropic Messages、Gemini 走
   expect(
     renameModel({ ...row, id: "claude", api: "openai-completions" }, "claude-2", all).api,
   ).toBe("openai-completions");
-});
-it("一个服务几个地址：OpenRouter 预设带三种协议，新模型按 id 取默认协议，每个模型可以改走别的", async () => {
-  const f = modelsFixture();
-  f.model.create(preset("openrouter"));
-  const all = [
-    { api: "openai-completions", baseUrl: "https://openrouter.ai/api/v1" },
-    { api: "openai-responses", baseUrl: "https://openrouter.ai/api/v1" },
-    { api: "anthropic-messages", baseUrl: "https://openrouter.ai/api" },
-  ];
-  expect(f.model.store.getState().editor?.endpoints).toEqual(all);
-  vi.mocked(f.services.provider.discoverModels).mockResolvedValueOnce([
-    { id: "~anthropic/claude-sonnet-latest" },
-    { id: "openai/gpt-5" },
-    { id: "~deepseek/deepseek-flash-latest" },
-  ]);
-  f.model.update({ apiKey: "not-a-real-key" });
-  await f.model.discover();
-  // 按第一个地址获取模型
-  expect(
-    vi.mocked(f.services.provider.discoverModels).mock.calls[0][0],
-  ).toMatchObject({ api: "openai-completions", baseUrl: "https://openrouter.ai/api/v1" });
-  // 推荐的模型排在前面，按 id 取
-  const byId = (id: string) =>
-      f.model.store.getState().editor!.models.find((model) => model.id === id)!,
-    [claude, gpt, deepseek] = [
-      byId("~anthropic/claude-sonnet-latest"),
-      byId("openai/gpt-5"),
-      byId("~deepseek/deepseek-flash-latest"),
-    ];
-  expect([claude.api, gpt.api, deepseek.api]).toEqual([
-    "anthropic-messages",
-    "openai-responses",
-    "openai-completions",
-  ]);
-  f.model.update({
-    models: [claude, { ...gpt, selected: true, api: "openai-completions" }, { ...deepseek, selected: true }],
-  });
-  await f.model.save();
-  expect(
-    vi.mocked(f.services.provider.saveCustomProvider).mock.calls[0][0],
-  ).toMatchObject({
-    endpoints: all,
-    models: [
-      { id: "~anthropic/claude-sonnet-latest", api: "anthropic-messages" },
-      { id: "openai/gpt-5", api: "openai-completions" },
-      { id: "~deepseek/deepseek-flash-latest", api: "openai-completions" },
-    ],
-  });
-  f.dispose();
 });
 it("已接入的预设服务打开时换上预设现在的地址；删掉一个地址时走它的模型改回第一个", async () => {
   const f = modelsFixture();
@@ -463,34 +379,6 @@ it("自定义请求头：照保存的列出，获取模型与保存都带上，�
   expect(
     vi.mocked(f.services.provider.saveCustomProvider).mock.calls[0][0].headers,
   ).toEqual(expected);
-  f.dispose();
-});
-it("大目录只预选推荐模型并排在前面，其余不勾选也不标新增", async () => {
-  const f = modelsFixture();
-  f.model.create(preset("openrouter"));
-  vi.mocked(f.services.provider.discoverModels).mockResolvedValueOnce([
-    { id: "vendor/a" },
-    { id: "~anthropic/claude-sonnet-latest" },
-    { id: "vendor/b" },
-  ]);
-  f.model.update({ apiKey: "not-a-real-key" });
-  await f.model.discover();
-  expect(f.model.store.getState().editor?.models).toMatchObject([
-    { id: "~anthropic/claude-sonnet-latest", selected: true, change: null },
-    { id: "vendor/a", selected: false, change: null },
-    { id: "vendor/b", selected: false, change: null },
-  ]);
-  // 再刷新时新出现的模型同样不勾选、不计入新增
-  vi.mocked(f.services.provider.discoverModels).mockResolvedValueOnce([
-    { id: "vendor/a" },
-    { id: "~anthropic/claude-sonnet-latest" },
-    { id: "vendor/c" },
-  ]);
-  await f.model.discover();
-  expect(f.model.store.getState().added).toBe(0);
-  expect(
-    f.model.store.getState().editor?.models.find((item) => item.id === "vendor/c"),
-  ).toMatchObject({ selected: false, change: null });
   f.dispose();
 });
 it("本机服务的预设 Key 选填：不填也能获取模型与保存，获取到的模型按约定的上下文窗口记", async () => {

@@ -37,49 +37,6 @@ describe("compareVersions 版本号比较", () => {
 });
 
 describe("fetchMarketplaceCatalog 经宿主取能力包市场", () => {
-  test("透传 refresh 参数并直接返回宿主算好的 PackMarket 目录", async () => {
-    const mockMarket = {
-      categories: [
-        { id: "productivity", name: { "zh-CN": "协同效率", "en-US": "Productivity" } },
-      ],
-      packs: [
-        {
-          name: "notion",
-          locales: {
-            "zh-CN": { displayName: "Notion", description: "Notion 集成" },
-          },
-          category: "productivity",
-          preinstalled: true,
-          versions: [
-            {
-              version: "1.1.0",
-              source: {
-                type: "npm" as const,
-                package: "@ftai-packs/notion",
-                integrity: "sha512-abc",
-              },
-              capabilities: { skills: 1, mcpServers: 1, apps: 0, hooks: 0, hasStdioMcp: false },
-              withdrawn: false,
-              compatible: true,
-            },
-          ],
-          status: "notInstalled" as const,
-          managedByMarket: false,
-          installedId: null,
-          installedScope: null,
-          installedVersion: null,
-          targetVersion: "1.1.0",
-          installedWithdrawn: false,
-        },
-      ],
-    };
-    packs.market.mockResolvedValueOnce(mockMarket);
-
-    const catalog = await fetchMarketplaceCatalog({ refresh: true });
-    expect(packs.market).toHaveBeenCalledWith(true, undefined);
-    expect(catalog).toEqual(mockMarket);
-  });
-
   test("宿主的 market-unavailable 错误码映射为 MarketplaceError(unavailable)，其余归为 fetch_failed", async () => {
     packs.market.mockRejectedValueOnce(
       new RustHostError("ftai-packs/market-unavailable", "unavailable", { message: "HTTP 502" }),

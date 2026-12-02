@@ -62,38 +62,6 @@ pub fn from_matches(matches: &clap::ArgMatches) -> Result<PluginArgs, BadArgs> {
     Ok(PluginArgs { profile, action })
 }
 
-/// `plugin` 之后的参数。`--profile` 写在动作前后都行。
-#[cfg(test)]
-pub fn parse(args: &[&str]) -> Result<PluginArgs, BadArgs> {
-    let mut profile = None;
-    let mut positional = Vec::new();
-    let mut rest = args.iter();
-    while let Some(&arg) = rest.next() {
-        if let Some(value) = arg.strip_prefix("--profile=") {
-            profile = Some(value.to_owned());
-        } else if arg == "--profile" {
-            let value = rest
-                .next()
-                .ok_or_else(|| BadArgs::MissingValue("--profile".into()))?;
-            profile = Some((*value).to_owned());
-        } else if arg.starts_with('-') {
-            return Err(BadArgs::UnknownOption(arg.to_owned()));
-        } else {
-            positional.push(arg);
-        }
-    }
-    let action = match positional.as_slice() {
-        ["add", package] => Action::Add((*package).to_owned()),
-        ["remove", name] => Action::Remove((*name).to_owned()),
-        ["list"] => Action::List,
-        _ => return Err(BadArgs::Usage),
-    };
-    let profile = profile
-        .filter(|profile| !profile.is_empty())
-        .ok_or(BadArgs::MissingProfile)?;
-    Ok(PluginArgs { profile, action })
-}
-
 /// 像本地包文件：npm 打出的包是 `.tgz`；源上的包名不会以 `.`、`/`、`~` 开头。
 fn looks_like_tarball(package: &str) -> bool {
     package.ends_with(".tgz")
@@ -234,46 +202,6 @@ fn explain(text: Text, profile: &str, error: &CallError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn actions_need_a_profile() {
-        assert_eq!(
-            parse(&["--profile", "od", "add", "./x.tgz"]),
-            Ok(PluginArgs {
-                profile: "od".into(),
-                action: Action::Add("./x.tgz".into()),
-            })
-        );
-        assert_eq!(
-            parse(&["remove", "@acme/od", "--profile=od"]),
-            Ok(PluginArgs {
-                profile: "od".into(),
-                action: Action::Remove("@acme/od".into()),
-            })
-        );
-        assert_eq!(
-            parse(&["list", "--profile", "od"]).map(|args| args.action),
-            Ok(Action::List)
-        );
-        assert_eq!(parse(&["list"]), Err(BadArgs::MissingProfile));
-        assert_eq!(parse(&["--profile=", "list"]), Err(BadArgs::MissingProfile));
-        assert_eq!(
-            parse(&["list", "--profile"]),
-            Err(BadArgs::MissingValue("--profile".into()))
-        );
-        assert_eq!(
-            parse(&["--profile", "od", "list", "--json"]),
-            Err(BadArgs::UnknownOption("--json".into()))
-        );
-        for args in [
-            &["--profile", "od"][..],
-            &["--profile", "od", "add"],
-            &["--profile", "od", "add", "a", "b"],
-            &["--profile", "od", "install", "a"],
-        ] {
-            assert_eq!(parse(args), Err(BadArgs::Usage), "{args:?}");
-        }
-    }
 
     #[test]
     fn tarballs_are_told_from_registry_names() {

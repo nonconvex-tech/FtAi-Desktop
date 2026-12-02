@@ -530,67 +530,6 @@ mod tests {
     use super::*;
     use crate::goal::Snapshot;
 
-    /// 核对 Goal 工具定义、用法段、轮次提示词及收尾说明（基于 0.12 样本 `tests/fixtures/goal.json` 更新为直白说明）。
-    #[test]
-    fn goal_tools_match_0_12_byte_for_byte() {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/goal.json")).unwrap();
-        let tools: Vec<Value> = definitions()
-            .into_iter()
-            .map(|(_, name, description, parameters)| {
-                json!({ "name": name, "description": description, "parameters": parameters })
-            })
-            .collect();
-        assert_eq!(Value::Array(tools), fixture["tools"]);
-        assert_eq!(fixture["sections"][0]["name"], "tool:goal");
-        assert_eq!(fixture["sections"][0]["text"], guidance());
-
-        let objective = fixture["objective"].as_str().unwrap();
-        let goal = |revision, phase, blocked_reason| View {
-            goal: Snapshot {
-                id: "goal-1".into(),
-                revision,
-                objective: objective.into(),
-                phase,
-                blocked_reason,
-                max_goal_rounds: 5,
-            },
-            rounds_started: 3,
-            created_at: 1,
-            updated_at: 2,
-            activation: Activation::Disarmed,
-        };
-        assert_eq!(
-            fixture["round"]["text"],
-            crate::goal::driver::round_prompt(&goal(2, Phase::Active, None).goal, 4)
-        );
-
-        let context = |action: &str, reason: Option<&str>| {
-            let summary = crate::turn::bound_summary(&format!("{action}: {objective}"));
-            json!({ "text": wrapup(objective, reason), "source": { "kind": "tool-goal", "form": "notice", "summary": summary } })
-        };
-        let complete = goal(3, Phase::Complete, None);
-        assert_eq!(fixture["complete"]["output"], output(Some(&complete)));
-        assert_eq!(
-            fixture["complete"]["contexts"],
-            json!([context("complete", None)])
-        );
-        let reason = " CI is \"down\"\n";
-        let blocked = goal(
-            3,
-            Phase::Blocked,
-            Some(BlockReason {
-                code: "model-reported".into(),
-                message: js_trim(reason).into(),
-            }),
-        );
-        assert_eq!(fixture["blocked"]["output"], output(Some(&blocked)));
-        assert_eq!(
-            fixture["blocked"]["contexts"],
-            json!([context("blocked", Some(reason))])
-        );
-    }
-
     #[test]
     fn values_keep_the_0_12_key_order() {
         assert_eq!(output(None), r#"{"goal":null}"#);

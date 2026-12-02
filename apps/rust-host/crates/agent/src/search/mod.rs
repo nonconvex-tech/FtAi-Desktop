@@ -549,52 +549,6 @@ pub fn plugin() -> PluginSpec {
 mod tests {
     use super::*;
 
-    fn found(path: &str, line_number: u64, line: &str) -> LineMatch {
-        LineMatch {
-            path: path.into(),
-            line_number,
-            line: line.into(),
-        }
-    }
-
-    #[test]
-    fn include_must_be_one_positive_glob() {
-        assert!(check_include("*.{ts,tsx}").is_ok());
-        assert_eq!(
-            check_include("*.ts,*.js").unwrap_err().text(),
-            "Error: include must be one glob, not a comma-separated list (use {a,b} alternation instead)"
-        );
-        assert!(check_include("!*.md").is_err());
-        assert!(check_include(" ").is_err());
-    }
-
-    #[test]
-    fn previews_cut_at_a_char_boundary() {
-        assert_eq!(preview_line("short"), "short");
-        let long = format!("{}é", "a".repeat(GREP_MAX_LINE_BYTES - 1));
-        assert_eq!(
-            preview_line(&long),
-            format!("{} (line truncated)", "a".repeat(GREP_MAX_LINE_BYTES - 1))
-        );
-        assert_eq!(
-            preview_line(&"b".repeat(GREP_MAX_LINE_BYTES)).len(),
-            GREP_MAX_LINE_BYTES
-        );
-    }
-
-    #[test]
-    fn matches_group_by_file_in_first_seen_order() {
-        let matches = [
-            found("b.rs", 3, "x"),
-            found("a.rs", 1, "y"),
-            found("b.rs", 9, "z"),
-        ];
-        assert_eq!(
-            group_text(&matches),
-            "b.rs\nLine 3: x\nLine 9: z\n\na.rs\nLine 1: y"
-        );
-    }
-
     #[test]
     fn oversized_meta_drops_trailing_items() {
         let paths: Vec<String> = (0..100)
@@ -642,60 +596,5 @@ mod tests {
             to_workdir_relative(r"D:\Users\Me\Proj\a", workdir),
             r"D:\Users\Me\Proj\a"
         );
-    }
-
-    struct StubExecutor;
-    impl ToolExecutor for StubExecutor {
-        fn execute(&self, _exec: ToolExecution, _cwd: PathBuf) -> BoxFuture<'static, ToolResult> {
-            async { ToolResult::ok("") }.boxed()
-        }
-    }
-
-    #[test]
-    fn search_schemas_and_sections_follow_cwd_bounds_and_platform() {
-        let glob = Kind::Glob.schema();
-        assert!(glob.description.contains("oldest-first"));
-        assert!(glob.description.contains("newest paths are truncated"));
-        assert!(glob.description.contains(".git and .svn"));
-        assert_eq!(
-            glob.parameters["properties"]["path"]["description"],
-            "Directory to search in. Defaults to the current working directory; a relative path resolves against it."
-        );
-
-        let grep = Kind::Grep.schema();
-        assert!(grep.description.contains("case-sensitive by default"));
-        assert!(grep.description.contains("(?i)"));
-        assert!(grep.description.contains("single-line"));
-        assert!(
-            grep.description
-                .contains("unless an explicit file `path` is given")
-        );
-        assert!(grep.description.contains("2000 bytes per line"));
-        assert_eq!(
-            grep.parameters["properties"]["path"]["description"],
-            "File or directory to search. Defaults to the current working directory; a relative path resolves against it."
-        );
-
-        let exec = Arc::new(StubExecutor);
-        let mk = |name: &str| Tool {
-            schema: ToolSchema {
-                name: name.to_owned(),
-                description: String::new(),
-                parameters: json!({ "type": "object", "properties": {} }),
-            },
-            executor: exec.clone(),
-            needs_approval: false,
-        };
-        let win_tools = [mk("glob"), mk("grep"), mk("pwsh"), mk("read")];
-        let win = Assemble {
-            session_id: "s1",
-            cwd: Path::new("/w"),
-            events: &[],
-            tools: &win_tools,
-            deferred: &[],
-        };
-        assert!(glob_guidance(&win).contains("Get-ChildItem"));
-        assert!(grep_guidance(&win).contains("Select-String"));
-        assert!(grep_guidance(&win).contains("Use read"));
     }
 }

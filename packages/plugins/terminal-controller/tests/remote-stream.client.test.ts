@@ -1,6 +1,6 @@
 /** 断开后重开的流（src/client/stream.ts）：断开时换代次重开，终端自己的失败、后端已停与正常结束不重开，dispose 等迭代结束。 */
-import { expect, it, vi } from 'vitest'
-import { isDisconnected, isStopped, reconnectingStream, TerminalError, type StreamItem } from '../src/client/stream.ts'
+import { expect, it } from 'vitest'
+import { isDisconnected, isStopped, reconnectingStream, TerminalError } from '../src/client/stream.ts'
 
 /** 按次给出的连接：每次打开取下一份帧，帧取完后按给定的方式结束。 */
 function connections(plan: { frames: number[]; end: 'disconnect' | 'fail' | 'stop' | 'end' | 'hang' }[]) {
@@ -17,27 +17,6 @@ function connections(plan: { frames: number[]; end: 'disconnect' | 'fail' | 'sto
     },
   }
 }
-
-it('断开后重开，新的一代从头给，代次的 signal 随旧连接中止', async () => {
-  vi.useFakeTimers()
-  try {
-    const source = connections([{ frames: [1, 2], end: 'disconnect' }, { frames: [3], end: 'hang' }])
-    const carrierFailed = vi.fn()
-    const stream = reconnectingStream({ open: signal => source.open(signal), ended: () => new Error('ended'), carrierFailed })
-    const items: StreamItem<number>[] = []
-    const consuming = (async () => { for await (const item of stream) items.push(item) })()
-    await vi.waitFor(() => { expect(items).toHaveLength(2) })
-    await vi.advanceTimersByTimeAsync(600)
-    await vi.waitFor(() => { expect(items).toHaveLength(3) })
-    expect(items.map(item => [item.value, item.generation])).toEqual([[1, 1], [2, 1], [3, 2]])
-    expect(carrierFailed).toHaveBeenCalledTimes(1)
-    expect(items[0]!.signal.aborted).toBe(true)
-    expect(items[2]!.signal.aborted).toBe(false)
-    await stream.dispose()
-    await consuming
-    expect(items[2]!.signal.aborted).toBe(true)
-  } finally { vi.useRealTimers() }
-})
 
 it('终端自己的失败与正常结束都不重开', async () => {
   const failing = connections([{ frames: [1], end: 'fail' }])

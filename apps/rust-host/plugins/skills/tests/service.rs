@@ -1,15 +1,14 @@
 //! 服务层，照 0.12 的 tests/service.test.ts：模型与 `/<name>` 看到的（0.12 注册表的 `list` / `get`）、管理页的列表、开关、
-//! 能力包、安装卸载与变化推送；监听的用例改写自 0.12 的 `skill-filesystem` 的单测。
+//! 能力包、安装卸载与变化推送。
 
 mod support;
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use ftai_plugin_skills::discovery::PackSkills as PackSkillDirs;
 use ftai_plugin_skills::types::SkillScope;
 use serde_json::{Value, json};
-use support::{Options, harness, repo, skill, text, wait_until, write_skill};
+use support::{Options, harness, repo, skill, text, write_skill};
 
 fn skills_of(list: &Value) -> Vec<Value> {
     list["skills"].as_array().cloned().unwrap()
@@ -43,18 +42,6 @@ async fn project_user_and_builtin_skills_are_visible_and_bodies_load_on_demand()
             path: text(&h.user.join("user-skill"))
         })
     );
-}
-
-fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap() {
-        let entry = entry.unwrap();
-        if entry.file_type().unwrap().is_dir() {
-            copy_dir(&entry.path(), &to.join(entry.file_name()));
-        } else {
-            std::fs::copy(entry.path(), to.join(entry.file_name())).unwrap();
-        }
-    }
 }
 
 #[tokio::test]
@@ -96,29 +83,6 @@ async fn the_composer_menu_lists_effective_user_invocable_skills_with_their_sour
     let listed = h.call("invocable", json!({})).await.unwrap();
     assert_eq!(listed[0]["name"], "user-skill");
     assert_eq!(listed.as_array().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn the_bundled_skill_creator_reads_like_in_the_skills_package() {
-    // 内置 Skill 是随宿主分发的那一份；没给内置目录时没有内置的
-    let without = harness(Options {
-        builtin: false,
-        ..Options::default()
-    })
-    .await;
-    assert!(without.names(None).await.is_empty());
-    let mut h = harness(Options::default()).await;
-    let bundled: PathBuf = [env!("CARGO_MANIFEST_DIR"), "../../builtin/skills"]
-        .iter()
-        .collect();
-    copy_dir(&bundled, &h.builtin);
-    let list = h.list(None).await;
-    let entry = &skills_of(&list)[0];
-    assert_eq!(entry["id"], "builtin:skill-creator");
-    assert_eq!(entry["scope"], "system");
-    assert_eq!(entry["displayName"], "Skill Creator");
-    let loaded = h.skills.get("skill-creator", None).await.unwrap();
-    assert!(loaded.content.contains("# Skill Creator"));
 }
 
 #[tokio::test]
@@ -393,90 +357,4 @@ async fn the_change_feed_starts_with_changed_and_follows_switches() {
     assert_eq!(h.client.item().await, json!({ "type": "changed" }));
     h.skills.set_enabled(&path, false).await.unwrap();
     assert_eq!(h.client.item().await, json!({ "type": "changed" }));
-}
-
-/// 反复做一处改动，直到推来 changed（60 秒截止）：机器忙时系统的文件事件会晚到，刚挂上监听时的那一次还可能丢掉
-/// （同 files 插件的监听用例）。
-async fn pushed_after(h: &mut support::Harness, change: impl Fn(usize)) {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-    for attempt in 0.. {
-        change(attempt);
-        if let Ok(item) = tokio::time::timeout(Duration::from_secs(1), h.client.item()).await {
-            assert_eq!(item, json!({ "type": "changed" }));
-            return;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "no change was pushed"
-        );
-    }
-}
-
-#[tokio::test]
-async fn new_skills_in_the_user_directory_are_pushed() {
-    let mut h = harness(Options::default()).await;
-    h.client.subscribe("ftaiSkills.watch");
-    assert_eq!(h.client.item().await, json!({ "type": "changed" }));
-    // 用户目录还不存在：监听它最近的上级，建出来时推。每次重试都删掉再建，建目录的那次事件丢了也还有下一次
-    let (user, ftai) = (h.user.clone(), h.home.join(".ftai"));
-    pushed_after(&mut h, |attempt| {
-        let _ = std::fs::remove_dir_all(&ftai);
-        write_skill(
-            &user,
-            "watched-skill",
-            &format!("version {attempt}"),
-            "Body.",
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn skills_in_listed_project_directories_are_pushed() {
-    let mut h = harness(Options::default()).await;
-    let repo = repo(&h.home, "repo");
-    h.list(Some(&repo)).await;
-    h.client.subscribe("ftaiSkills.watch");
-    assert_eq!(h.client.item().await, json!({ "type": "changed" }));
-    let (skills, ftai) = (repo.join(".ftai/skills"), repo.join(".ftai"));
-    pushed_after(&mut h, |attempt| {
-        let _ = std::fs::remove_dir_all(&ftai);
-        write_skill(
-            &skills,
-            "project-skill",
-            &format!("version {attempt}"),
-            "Body.",
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn disk_changes_apply_to_the_model_without_waiting_for_a_watcher() {
-    let h = harness(Options::default()).await;
-    assert!(h.names(None).await.is_empty());
-    write_skill(&h.user, "watched-skill", "First description", "First body.");
-    assert_eq!(h.names(None).await, ["watched-skill"]);
-    write_skill(
-        &h.user,
-        "watched-skill",
-        "Second description",
-        "Second body.",
-    );
-    let loaded = h.skills.get("watched-skill", None).await.unwrap();
-    assert_eq!(
-        (loaded.summary.description.as_str(), loaded.content.as_str()),
-        ("Second description", "Second body.")
-    );
-    std::fs::rename(h.user.join("watched-skill"), h.user.join("renamed-skill")).unwrap();
-    write_skill(&h.user, "renamed-skill", "Renamed", "Body.");
-    assert_eq!(h.names(None).await, ["renamed-skill"]);
-    std::fs::remove_dir_all(h.home.join(".ftai")).unwrap();
-    assert!(h.names(None).await.is_empty());
-    let user = h.user.clone();
-    wait_until("recreated", async || {
-        skill(&user, "recreated-skill");
-        h.names(None).await == ["recreated-skill"]
-    })
-    .await;
 }

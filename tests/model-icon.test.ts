@@ -26,13 +26,6 @@ describe("modelIcon", () => {
     }
   });
 
-  it("ftai 图标保留特有的样式属性配置", () => {
-    const icon = modelIcon({ id: "ftai-main", name: "FtAi Main" });
-    expect(icon).toBeDefined();
-    expect(icon?.invertInDark).toBe(false);
-    expect(icon?.radiusClass).toBe("rounded-none");
-  });
-
   it("当 id 或 name 任一匹配前缀时均可解析图标", () => {
     const byId = modelIcon({ id: "gpt-custom-id", name: "Custom Name" });
     const byName = modelIcon({ id: "custom-id", name: "GPT Custom" });

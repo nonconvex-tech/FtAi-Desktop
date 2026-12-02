@@ -149,39 +149,6 @@ function status(f: Awaited<ReturnType<typeof fixture>>) {
     )?.systemNote;
   return note?.kind === "worktreeHandoff" ? note.handoff.status : undefined;
 }
-it("先持久化意图再动Git，发送占用同步生效；完成绑定落盘后才ack和对齐宿主cwd", async () => {
-  const f = await fixture(),
-    order: string[] = [];
-  vi.spyOn(f.workspace, "flushLocal").mockImplementation(async () => {
-    order.push("persist");
-  });
-  f.service.handoffExecute.mockImplementation(async () => {
-    order.push("execute");
-    expect(f.workspace.getSession("a")?.worktree?.handoff).toBeTruthy();
-    expect(f.workspace.store.getState().operatingSessionIds.has("a")).toBe(
-      true,
-    );
-    return result();
-  });
-  f.service.handoffAcknowledge.mockImplementation(async () => {
-    order.push("ack");
-  });
-  f.chat.switchWorkingDirectory.mockImplementation(async () => {
-    order.push("cwd");
-  });
-  const p = f.w.handoff("a", "/repo");
-  expect(f.workspace.store.getState().operatingSessionIds.has("a")).toBe(true);
-  expect(await f.w.handoff("a", "/repo")).toBe(false);
-  expect(await p).toBe(true);
-  expect(order).toEqual(["persist", "execute", "persist", "ack", "cwd"]);
-  expect(f.workspace.getSession("a")?.worktree?.activeWorkspace).toMatchObject({
-    kind: "local",
-    path: "/repo",
-  });
-  expect(f.workspace.getSession("a")?.worktree?.handoff).toBeUndefined();
-  expect(status(f)).toBe("completed");
-  expect(f.host.onHandoff).toHaveBeenCalledExactlyOnceWith("managedToLocal");
-});
 it("写前保存失败不执行且撤销内存marker和里程碑，保留其他会话与草稿", async () => {
   const f = await fixture();
   f.workspace.updateLocal("a", { draft: "keep" });

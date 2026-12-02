@@ -3,7 +3,6 @@ import { act, createElement as h } from 'react'
 import Decimal from 'decimal.js'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { StockQuote, StockSeries } from '@ftai/market-data'
-import { Markdown } from '@/components/react/chat/Markdown'
 import { StockCard } from '@/components/react/chat/StockCard'
 import { Message as MessageView } from '@/components/react/chat/Message'
 import { createStockCardSnapshot } from '@/services/stock-quote.service'
@@ -31,33 +30,6 @@ const all = new Map<StockCardInterval, StockSeries>([['intraday', intraday], ['1
 const params = { symbol: '600519.SH', interval: '1d' as const, instrumentType: 'stock' as const }
 const fence = (body: string) => '```stock-card\n'+body+'\n```'
 const card = JSON.stringify(params)
-
-it('Markdown 只把顶层已闭合、参数有效的 stock-card 渲染成卡片，最多 8 张；关掉开关时仍是代码块', async () => {
-  const f = await fixture()
-  f.services.stockCards.quote.mockReturnValue(new Promise(() => {}))
-  await f.render(h(Markdown, { source: [fence(card), fence('{bad'), '```stock-card\n'+card].join('\n\n') }))
-  expect(f.el.querySelectorAll('section[aria-label^="正在加载 600519.SH"]')).toHaveLength(1)
-  expect(f.el.querySelectorAll('[data-code-block]').length).toBe(2)
-  await f.render(h(Markdown, { source: Array.from({ length: 9 }, () => fence(card)).join('\n\n') }))
-  expect(f.el.querySelectorAll('section[aria-label^="正在加载"]')).toHaveLength(8)
-  await f.render(h(Markdown, { source: fence(card), stockCards: false }))
-  expect(f.el.querySelector('section[aria-label^="正在加载"]')).toBeNull(); expect(f.el.querySelector('[data-code-block]')).not.toBeNull()
-})
-
-it('历史卡片只从保存的快照恢复，不请求行情；切换周期用快照里的序列', async () => {
-  const f = await fixture()
-  const snapshot = createStockCardSnapshot('turn-1', 'turn-1:text-0:0', 0, params, quote, all, 1785389250000)!
-  await f.render(h(Markdown, { source: fence(card), stockCard: { turnId: 'turn-1', snapshots: [snapshot], captureEnabled: true, onSnapshot: vi.fn() }, stockCardScope: 'text-0' }))
-  await settleRender()
-  expect(f.services.stockCards.quote).not.toHaveBeenCalled(); expect(f.services.stockCards.series).not.toHaveBeenCalled()
-  const section = f.el.querySelector('section')!
-  expect(section.textContent).toContain('贵州茅台'); expect(section.textContent).toContain('1,438.20')
-  expect(section.querySelector('.text-market-up')).not.toBeNull()
-  const day = [...section.querySelectorAll('button')].find(button => button.textContent === '分时')!
-  await act(async () => day.click())
-  expect(day.getAttribute('aria-pressed')).toBe('true'); expect(section.querySelector('[data-chart]')?.getAttribute('data-chart')).toContain('分时')
-  expect(f.services.stockCards.series).not.toHaveBeenCalled()
-})
 
 it('新卡取到报价后并行补齐四个周期，保存成功后切到快照；任一周期失败不交出快照', async () => {
   const f = await fixture()

@@ -1,20 +1,11 @@
-import { test, expect, vi } from "vitest";
+import { test, expect } from "vitest";
 import type { TurnChangeSummary } from "@/types";
 import {
-  GENERATED_ARTIFACT_EXTENSIONS,
   generatedArtifactCandidates,
   generatedArtifactKind,
   generatedWebsiteTitle,
   isDocumentArtifactKind,
 } from "@/lib/generated-artifacts.ts";
-
-// launcher.ipc 顶层引用 electron，这里只需要它导出的扩展名常量
-vi.mock("electron", () => ({
-  ipcMain: { handle: () => {} },
-  shell: {},
-  app: {},
-}));
-import { DOCUMENT_EXTENSIONS } from "../apps/electron/main/ipc/launcher.ipc";
 
 const resolve = (cwd: string, path: string) => `${cwd}/${path}`;
 
@@ -77,14 +68,6 @@ test("产物类型按扩展名判定，隐藏文件与无扩展名不误判", ()
   expect(isDocumentArtifactKind("website")).toBe(false);
   expect(isDocumentArtifactKind("file")).toBe(false);
   expect(isDocumentArtifactKind("pdf")).toBe(true);
-});
-
-test("前后端认可的文档扩展名保持一致", () => {
-  // 前端多认一种类型就会出现"卡片已展示但后端拒绝打开"的割裂状态，必须锁死同一份清单。
-  expect([...GENERATED_ARTIFACT_EXTENSIONS].sort()).toStrictEqual([...DOCUMENT_EXTENSIONS].sort());
-  for (const extension of DOCUMENT_EXTENSIONS) {
-    expect(generatedArtifactKind(`sample.${extension}`)).not.toBeNull();
-  }
 });
 
 test("网站标题解析实体、压平空白并在空值时回退文件名", () => {

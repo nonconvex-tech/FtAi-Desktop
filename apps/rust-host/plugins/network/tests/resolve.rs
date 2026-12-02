@@ -7,8 +7,8 @@ use std::sync::Arc;
 use ftai_plugin_network::config::ProxyConfig;
 use ftai_plugin_network::no_proxy::{bypasses_proxy, parse_no_proxy};
 use ftai_plugin_network::resolve::{
-    EnvReader, ProxyAuth, ProxyEntry, display_address, needs_system_proxy, plan_summary,
-    resolve_proxy_plan, route_for, route_summary,
+    EnvReader, ProxyAuth, ProxyEntry, display_address, needs_system_proxy, resolve_proxy_plan,
+    route_for,
 };
 use ftai_plugin_network::system::{
     SystemProxy, SystemProxyEntry, parse_scutil_proxy, parse_windows_internet_settings,
@@ -391,54 +391,5 @@ mod modes {
             Some("proxy.corp:443")
         );
         assert_eq!(display_address("not a url"), None);
-    }
-
-    // 给日志看的写法：模式、各条代理与来源、没用上的系统设置；地址不带凭据
-    #[test]
-    fn log_summaries_name_the_proxies_without_credentials() {
-        let off = resolve_proxy_plan(&config(ProxyMode::Off), &env(&[]), &system(), None);
-        assert_eq!(plan_summary(ProxyMode::Off, &off), "mode=off, direct");
-        let followed = resolve_proxy_plan(&config(ProxyMode::System), &env(&[]), &system(), None);
-        assert_eq!(
-            plan_summary(ProxyMode::System, &followed),
-            "mode=system, both via 127.0.0.1:7890 (system)"
-        );
-        let target = |url: &str| Url::parse(url).unwrap();
-        assert_eq!(
-            route_summary(&followed, &target("http://team.corp:8072/")),
-            "proxy 127.0.0.1:7890 (system)"
-        );
-        assert_eq!(
-            route_summary(&followed, &target("http://printer.local/")),
-            "direct"
-        );
-        let variables = resolve_proxy_plan(
-            &config(ProxyMode::System),
-            &env(&[
-                ("HTTP_PROXY", "http://user:pass@proxy.corp:3128"),
-                ("HTTPS_PROXY", "socks5://127.0.0.1:1080"),
-            ]),
-            &system(),
-            None,
-        );
-        assert_eq!(
-            plan_summary(ProxyMode::System, &variables),
-            "mode=system, http via proxy.corp:3128 (env), SOCKS proxy is not used"
-        );
-        assert_eq!(
-            route_summary(&variables, &target("http://team.corp:8072/")),
-            "proxy proxy.corp:3128 (env)"
-        );
-        let pac = SystemProxy {
-            pac: true,
-            ..SystemProxy::default()
-        };
-        assert_eq!(
-            plan_summary(
-                ProxyMode::System,
-                &resolve_proxy_plan(&config(ProxyMode::System), &env(&[]), &pac, None)
-            ),
-            "mode=system, direct, system PAC is not used"
-        );
     }
 }

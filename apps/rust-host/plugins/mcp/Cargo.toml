@@ -49,8 +49,6 @@ doc = false
 
 [dev-dependencies]
 axum = "0.8"
-# rmcp 自带的 streamable HTTP 服务端：对照它的 SEP-2243 请求头校验（tests/standard_headers.rs）
-rmcp = { version = "3.7.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 ftai-llm = { path = "../../crates/llm" }
 ftai-session = { path = "../../crates/session" }
 tempfile = "3"

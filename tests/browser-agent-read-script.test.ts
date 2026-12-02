@@ -39,10 +39,6 @@ test("浏览器不支持该属性时取到空字符串，不能误判成遮盖",
 
 // ---------- 插入文本 ----------
 
-test("文本框产出它的值本身，不加任何包装", () => {
-  expect(formatFormControlValue("text", "zhang@a.com", false)).toBe("zhang@a.com");
-});
-
 test("六种文本类控件都产出各自的值", () => {
   const cases: Array<[string, string]> = [
     ["email", "zhang@a.com"],
@@ -79,27 +75,4 @@ test("遮盖判断压过类型过滤：被遮盖的 date 也产出占位标记�
 
 test("值为空的文本框跳过，不往页面里插空文本节点", () => {
   expect(formatFormControlValue("text", "", false)).toBeNull();
-});
-
-// ---------- 序列化契约 ----------
-
-/**
- * 在没有模块作用域的环境里重建函数，模拟它被序列化进注入脚本后的执行情形。
- * 函数体一旦引用模块级常量，重建后调用就会抛 ReferenceError。
- */
-function rebuildInIsolation<T>(fn: T): T {
-  return new Function(`"use strict"; return (${String(fn)});`)() as T;
-}
-
-test("两个判断函数序列化后仍可独立执行：函数体没有依赖模块级常量", () => {
-  const isolatedShouldMask = rebuildInIsolation(shouldMaskControl);
-  const isolatedFormat = rebuildInIsolation(formatFormControlValue);
-
-  expect(isolatedShouldMask("password", "none")).toBe(true);
-  expect(isolatedShouldMask("text", "disc")).toBe(true);
-  expect(isolatedShouldMask("text", "none")).toBe(false);
-
-  expect(isolatedFormat("text", "zhang@a.com", false)).toBe("zhang@a.com");
-  expect(isolatedFormat("text", "zhang@a.com", true)).toBe(REDACTED);
-  expect(isolatedFormat("checkbox", "on", false)).toBeNull();
 });

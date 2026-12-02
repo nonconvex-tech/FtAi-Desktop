@@ -26,8 +26,4 @@ tracing.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-# 模拟的模型网关：跑真的一轮，会话的模型与审查模型都由它答
-axum = "0.8"
-ftai-llm = { path = "../../crates/llm" }
-ftai-remote = { path = "../../crates/remote" }
 tempfile = "3"

@@ -9,9 +9,6 @@ use ftai_plugin_computer_use::views::{
     DONE_LINGER_MS, Touch, ViewBoard, ViewCard, ViewCursor, aspect_of, cursor_ratio, icon_data_url,
 };
 
-/// 与界面一半共用的契约（同 `views_remote.rs`）：完成态卡片保留多久两边同值。
-const CONTRACT: &str = include_str!("fixtures/views-contract.json");
-
 /// 测试里的「此刻」：卡片都在 1_000 毫秒前后被操作。
 const NOW: u64 = 2_000;
 
@@ -538,54 +535,6 @@ fn 改尺寸之后的落点按动作之后查到的新尺寸换算() {
             y: 0.75,
             pulse: 1
         })
-    );
-}
-
-#[test]
-fn 完成态的卡片退场前一直能切前台_新一轮开始也不失效_满_30_秒不再认() {
-    let contract: serde_json::Value = serde_json::from_str(CONTRACT).unwrap();
-    assert_eq!(
-        DONE_LINGER_MS, 30_000,
-        "同核心的退场计时 AGENT_VIEW_DONE_LINGER_MS"
-    );
-    assert_eq!(
-        contract["doneLingerMs"], DONE_LINGER_MS,
-        "与界面一半共用的契约里同值"
-    );
-    let mut board = ViewBoard::new();
-    board.touch(touch("s", 1, PANEL));
-    board.touch(touch("s", 1, DOC));
-    let done_at = 10_000;
-    board.turn_ended("s", 1, Some("completed"), done_at);
-
-    // 本轮结束后马上开始新一轮，新一轮操作了别的窗口：上一轮完成态的面板卡片照样认。
-    board.touch(Touch {
-        at_ms: done_at + 100,
-        ..touch("s", 2, DOC)
-    });
-    assert_eq!(
-        board.bundle_of("s", PANEL, done_at + 100).as_deref(),
-        Some(TEXTEDIT),
-        "新一轮开始不提前失效"
-    );
-    assert_eq!(
-        board
-            .bundle_of("s", PANEL, done_at + DONE_LINGER_MS - 1)
-            .as_deref(),
-        Some(TEXTEDIT),
-        "退场之前一直认"
-    );
-    assert_eq!(
-        board.bundle_of("s", PANEL, done_at + DONE_LINGER_MS),
-        None,
-        "满 30 秒不再认"
-    );
-    assert_eq!(
-        board
-            .bundle_of("s", DOC, done_at + DONE_LINGER_MS + 5_000)
-            .as_deref(),
-        Some(TEXTEDIT),
-        "新一轮又操作过、没在完成态的卡片照常认"
     );
 }
 

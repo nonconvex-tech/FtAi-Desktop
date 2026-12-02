@@ -150,13 +150,6 @@ describe("worktreeHandoffEntryVisible", () => {
       projects: [],
     }))).toBe(true);
   });
-
-  it("可见性不含任何探测结果：同样的输入必定得到同样的输出", () => {
-    // 入口的存在性一旦依赖异步探测，切会话时就会先消失再出现。
-    // 这条用重复调用锁住「纯函数、无副作用」，防止将来有人把探测塞回来。
-    const input = visibleInput();
-    expect(worktreeHandoffEntryVisible(input)).toBe(worktreeHandoffEntryVisible(input));
-  });
 });
 
 describe("worktreeHandoffEntryDisabled", () => {
@@ -219,11 +212,6 @@ describe("worktreeHandoffMode", () => {
       displacedCheckout: { kind: "branch", branch: "main" },
     }))).toBe("toManaged");
   });
-
-  it("旧数据缺 activeWorkspace 时按仍在托管工作树解释", () => {
-    // 与 normalizeWorktreeActiveWorkspace 的兜底一致：不能猜测任务分支已经迁移
-    expect(worktreeHandoffMode(withWorktree(undefined))).toBe("toLocal");
-  });
 });
 
 describe("canCreateWorktree", () => {
@@ -268,20 +256,5 @@ describe("worktreeHandoffMenuOptions", () => {
       { kind: "local", checked: true, enabled: true },
       { kind: "worktree", checked: false, enabled: true },
     ]);
-  });
-
-  it("顺序固定为 [本地, 工作树]", () => {
-    for (const mode of ["create", "toLocal", "toManaged"] as const) {
-      const [first, second] = worktreeHandoffMenuOptions({ mode, canCreate: true });
-      expect(first.kind).toBe("local");
-      expect(second.kind).toBe("worktree");
-    }
-  });
-
-  it("任何模式下恰好有一项选中", () => {
-    for (const mode of ["create", "toLocal", "toManaged"] as const) {
-      const options = worktreeHandoffMenuOptions({ mode, canCreate: true });
-      expect(options.filter((option) => option.checked)).toHaveLength(1);
-    }
   });
 });

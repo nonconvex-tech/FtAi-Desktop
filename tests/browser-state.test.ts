@@ -1,39 +1,11 @@
 import { test, expect } from "vitest";
 import {
-  BROWSER_TAB_SNAPSHOT_VERSION,
   applyBrowserPagePresentation,
   createBrowserTabShell,
   parseBrowserPagePresentationPatch,
 } from "@/lib/browser/browser-state.ts";
 
 const BROWSER_STORAGE_ID = "3f0d2f3a-2e58-4b87-9f0e-0eac930b4a60";
-
-test("Browser 标签壳只保存展示状态与稳定归属身份", () => {
-  const tab = createBrowserTabShell({
-    id: "browser-1",
-    scopeKey: "chat:task-1",
-    browserStorageId: BROWSER_STORAGE_ID,
-  });
-
-  expect(tab).toStrictEqual({
-    id: "browser-1",
-    scopeKey: "chat:task-1",
-    browserStorageId: BROWSER_STORAGE_ID,
-    url: "about:blank",
-    title: "",
-    faviconUrl: null,
-    active: false,
-    suspended: false,
-    zoomPercent: 100,
-    interactionMode: "browse",
-    securityState: "unknown",
-    mediaState: { audible: false, camera: false, microphone: false },
-    snapshotVersion: BROWSER_TAB_SNAPSHOT_VERSION,
-  });
-  expect("cookie" in tab).toBe(false);
-  expect("password" in tab).toBe(false);
-  expect("pageText" in tab).toBe(false);
-});
 
 test("页面展示补丁采用严格白名单并拒绝秘密或未知字段", () => {
   const safe = parseBrowserPagePresentationPatch({

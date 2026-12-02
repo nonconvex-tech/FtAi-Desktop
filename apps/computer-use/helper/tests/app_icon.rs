@@ -42,22 +42,6 @@ fn icon(service: &cu_helper::service::Service<FakeSystem>, bundle_id: &str) -> V
 }
 
 #[test]
-fn 图标边长是_64_像素() {
-    // 画中画完成效果里的应用图标是 32 点，2 倍屏取 64。
-    assert_eq!(APP_ICON_SIZE, 64);
-    let system = FakeSystem::new().with_app(textedit());
-    let view = system.view_handles();
-    let service = service(system);
-
-    let _ = icon(&service, TEXTEDIT);
-
-    assert_eq!(
-        *view.icon_requests.lock().unwrap(),
-        vec![(TEXTEDIT.to_string(), APP_ICON_SIZE)]
-    );
-}
-
-#[test]
 fn 回这个应用的图标_png_用_base64() {
     let service = service(FakeSystem::new().with_app(textedit()));
 

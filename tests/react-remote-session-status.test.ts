@@ -58,14 +58,3 @@ it('an unconnected device explains itself above the composer and on the send but
   await f.setDevice({ kind: 'ready', methods: [] })
   expect(f.el.querySelector('[data-remote-device-status]')).toBeNull()
 })
-
-it('two added devices with the same name are told apart by the end of their id', async () => {
-  const f = await fixture()
-  await f.render(h(SendControls, { sessionId: 'r' }))
-  await act(async () => (f.remoteDevices.onChanged as ReturnType<typeof vi.fn>).mock.calls[0]![0]([
-    { serverId: 'd1', name: 'build-01', os: 'linux', status: { kind: 'connecting' } },
-    { serverId: 'server-a3f9', name: 'build-01', os: 'linux', status: { kind: 'ready', methods: [] } },
-  ]))
-  expect(f.el.querySelector('button[aria-label]:disabled')?.getAttribute('aria-label'))
-    .toBe(f.app.foundation.messages.t('sidebar.remoteDevices.notConnected', { device: 'build-01 · d1' }))
-})

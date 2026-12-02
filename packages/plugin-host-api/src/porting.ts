@@ -2,12 +2,11 @@
  * 对照表：0.12 写法（0.12 插件契约）的每项服务、扩展点与常用函数在 SDK 2.x 里的对应（docs/architecture.md
  * 「移植路径」）。插件契约文档里的对照表、codemod 的改写与插件运行时加载失败的提示都取自这里。
  *
- * 覆盖面由测试守住（tests/porting-table.test.ts）：0.12 宿主的 255 项核心接口（tests/fixtures/dsh-core-surface.json）、
- * 0.12 契约的 17 项服务、现有 TS 插件与 0.12 模板用到的全部 0.12 导出、服务、成员与扩展点都要有一行；写着 SDK 对应名字的行，
- * SDK 里要真有这个导出。
+ * 覆盖面：0.12 宿主的 255 项核心接口、0.12 契约的 17 项服务、现有 TS 插件与 0.12 模板用到的全部 0.12 导出、服务、成员与
+ * 扩展点都要有一行；写着 SDK 对应名字的行，SDK 里要真有这个导出。
  *
  * 0.12 是 dsh 0.2.1-alpha.2，表以它为准；也覆盖第三方插件实际依赖的 dsh 0.1.0-rc.7 到 0.2.2-rc.1：形状与 0.12 不同的
- * 在说明里按版本写明（「dsh 0.2.2-rc.1 起…」），只在别的版本里有的服务也各有一行（tests/fixtures/dsh-services-versions.json）。
+ * 在说明里按版本写明（「dsh 0.2.2-rc.1 起…」），只在别的版本里有的服务也各有一行。
  *
  * 表里的 `@deepseek-ai/*` 是 0.12 插件里写的旧包名，仓库已不依赖这些包：留着是为了给按 0.12 写的第三方插件指出对应，
  * codemod 也要按它们认出要改写的引用。
@@ -69,7 +68,7 @@ const UNSCHEDULED = '没有排期：不在补齐接口的 255 项之内，宿主
 /** 0.12 只在界面一侧的服务。 */
 const CLIENT_SIDE = '没有排期：0.12 界面一侧的服务。插件界面一半用 `@ftai/plugin-sdk/app` 与 `/features`；插件后端给界面的接口写成 remote（插件契约「前后端通信」）'
 /**
- * 依赖这些服务的插件按「尚未提供」加载失败、写明服务名，不再一直等它出现。名单来自 tests/fixtures/dsh-services.json；
+ * 依赖这些服务的插件按「尚未提供」加载失败、写明服务名，不再一直等它出现。名单来自 0.12 宿主的服务清单；
  * 有替代做法的单独成行，写在「现有插件用到的其他服务」之后。
  */
 const UNSCHEDULED_HOST = [
@@ -91,7 +90,7 @@ const UNSCHEDULED_CLIENT = [
   'uiRenderer', 'uiSession', 'uiWorkspace', 'userQuestionPanels',
   'cotTranslation',
 ] as const
-/** 只在 dsh 的其他版本里有、0.12 没有的服务（按版本比对得出，tests/fixtures/dsh-services-versions.json）。 */
+/** 只在 dsh 的其他版本里有、0.12 没有的服务（按版本比对得出）。 */
 const OTHER_VERSIONS = '没有排期：dsh 其他版本里的服务（0.12 没有），宿主没有提供'
 const OTHER_VERSIONS_HOST = [
   'actionCards', 'apiProxy', 'codeRuntime', 'cuaAccess', 'e2b', 'forge', 'forgeSession', 'headlessStartup', 'invariants',

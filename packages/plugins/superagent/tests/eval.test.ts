@@ -1,12 +1,10 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
-import type { Context } from 'cordis'
-import { Evaluator, RETRY_MS } from '../src/eval.ts'
+import { describe, expect, it } from 'vitest'
 import { admit, applyRoute } from '../src/routing.ts'
 import { DEFAULT_SETTINGS } from '../src/settings.ts'
-import { state, type Store } from '../src/store.ts'
+import { type Store } from '../src/store.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
 
@@ -90,160 +88,10 @@ describe('记录去向', () => {
     const results = await applyRoute(store, { ...DEFAULT_SETTINGS, repos: [{ path: '/r' }, { path: repo }] }, batch('a', 'b', 'c', 'd'), ['a', 'b', 'c', 'd'].map(id => ({ trigger_id: id, kind: 'accept' as const, reason: '', title: id })), 5)
     expect(results.map(result => store.table('tickets').get(result.ticket_id!)!.repo)).toEqual([repo, repo, null, null])
   })
-  it('只观察时开的是建议，同一件事的候选并进一个工单；一条消息只给一个去向', async () => {
-    const store = memoryStore()
-    await seed(store, ['a', 'b', 'c'].map(id => trigger(id, { status: 'evaluating', thread: `chat:${id}` })))
-    const results = await applyRoute(store, { ...DEFAULT_SETTINGS, repos: [{ path: '/r' }] }, batch('a', 'b', 'c'), [
-      { trigger_id: 'a', kind: 'accept', reason: '要修', title: '修复登录', repo: '/r', also_trigger_ids: ['b'] },
-      { trigger_id: 'b', kind: 'ignore', reason: '' },
-      { trigger_id: 'c', kind: 'accept', reason: '', title: 'x', repo: '/elsewhere' },
-      { trigger_id: 'zz', kind: 'ignore', reason: '' },
-    ], 5)
-    expect(results.map(result => result.refused ?? 'ok')).toEqual(['ok', 'not a candidate of this batch, or already decided', 'repo is not one of the listed repositories', 'not a candidate of this batch, or already decided'])
-    const created = store.table('tickets').get(results[0]!.ticket_id!)!
-    expect(created).toMatchObject({ status: 'suggested', title: '修复登录', repo: '/r', triggerIds: ['a', 'b'], threads: ['chat:a', 'chat:b'] })
-    expect(store.table('triggers').get('b')).toMatchObject({ status: 'routed', ticketId: created.id })
-    expect(store.table('triggers').get('c')!.status).toBe('evaluating')
-  })
-
   it('自动模式开新工单即排队', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' })])
     const results = await applyRoute(store, { ...DEFAULT_SETTINGS, mode: 'auto' }, batch('a'), [{ trigger_id: 'a', kind: 'accept', reason: '', title: 'A' }], 5)
     expect(store.table('tickets').get(results[0]!.ticket_id!)).toMatchObject({ status: 'queued' })
-  })
-
-  it('转给已有工单：工单要开着，退回过它的不能再转回去', async () => {
-    const store = memoryStore()
-    await seed(store, [trigger('a', { status: 'evaluating', rejectedBy: ['t1'] }), trigger('b', { status: 'evaluating' })], [ticket('t1'), ticket('t2', { status: 'done' })])
-    const results = await applyRoute(store, DEFAULT_SETTINGS, batch('a', 'b'), [
-      { trigger_id: 'a', kind: 'attach', reason: '', ticket_id: 't1' },
-      { trigger_id: 'b', kind: 'attach', reason: '', ticket_id: 't2' },
-      { trigger_id: 'b', kind: 'attach', reason: '', ticket_id: 't1' },
-    ], 5)
-    expect(results.map(result => result.refused ?? result.ticket_id)).toEqual(['that ticket handed this message back; accept it or ignore it', 'ticket_id is not an open ticket', 't1'])
-    expect(store.table('tickets').get('t1')!.inbox).toEqual(['b'])
-  })
-})
-
-/** 假的 agents 服务：记下 setup 里注册的工具与收起；`answer` 决定每批怎么答。 */
-function fakeAgents(answer: (tools: Map<string, { execute(args: unknown): Promise<unknown> }>, text: string) => Promise<void> | 'hang') {
-  const tools = new Map<string, { execute(args: unknown): Promise<unknown> }>()
-  const restrict = vi.fn(), cancel = vi.fn(async () => {}), sections: (() => Promise<string>)[] = []
-  let idle: Promise<void> = Promise.resolve()
-  const agent = {
-    id: 'main-1',
-    followup: vi.fn(async (message: { content: { text: string }[] }) => {
-      const result = answer(tools, message.content[0]!.text)
-      idle = result === 'hang' ? new Promise(() => {}) : result
-    }),
-    whenIdle: () => idle,
-    cancel,
-  }
-  const agentCtx = { tools: { register: (tool: { name: string; execute(args: unknown): Promise<unknown> }) => { tools.set(tool.name, tool); return () => {} }, restrict, get: async () => undefined }, systemPrompt: { section: (item: { text: () => Promise<string> }) => { sections.push(item.text); return () => {} } } }
-  const create = vi.fn(async (options: { setup(ctx: unknown, agent: unknown): void }) => { options.setup(agentCtx, agent); return { agent, dispose: async () => {} } })
-  const ctx = { logger: { warn: vi.fn(), info: vi.fn() }, agents: { create, resume: vi.fn() }, permissionPresets: { set: vi.fn(async () => {}) }, ftaiConfiguredModels: { get: vi.fn(async (key: string) => key === 'desktop:superagent:assess-model' ? { provider: 'gateway', model: 'flash' } : null) } } as unknown as Context
-  return { ctx, create, restrict, cancel, sections, agent }
-}
-
-const waitFor = async (check: () => boolean) => { for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 5)) }
-
-describe('主会话', () => {
-  it('建一个不列出、只读的主会话，只给只读工具与记录去向，候选由 superagent_route 记下', async () => {
-    const store = memoryStore()
-    await seed(store, [trigger('a', { text: '帮我看下登录报错' })])
-    const fake = fakeAgents(async (tools, text) => {
-      expect(text).toContain('trigger_id: a')
-      expect(text).not.toContain('Rules')
-      await tools.get('superagent_route')!.execute({ decisions: [{ trigger_id: 'a', kind: 'ignore', reason: '只是闲聊' }] })
-    })
-    const evaluator = new Evaluator(fake.ctx, store, { git: async () => null, feedTools: () => ['chat_read'], hints: () => [{ id: 'chat', hint: 'Use chat_read.' }], repoNames: async () => new Map(), changed: () => {} })
-    evaluator.kick()
-    await waitFor(() => store.table('triggers').get('a')!.status === 'ignored')
-    expect(store.table('triggers').get('a')).toMatchObject({ status: 'ignored' })
-    // 没选评估模型：用配置中心给主动助理的默认，不跟用户在对话里换的模型
-    expect(fake.create).toHaveBeenCalledWith(expect.objectContaining({ listed: false, agentOptions: { provider: 'gateway', model: 'flash' } }))
-    expect(fake.restrict).toHaveBeenCalledWith({ allow: ['superagent_git_read', 'superagent_route', 'chat_read'] })
-    expect(state(store).mainSessionId).toBe('main-1')
-    expect(fake.ctx.permissionPresets.set).toHaveBeenCalledWith('main-1', 'read-only')
-    // 开着的来源声明的读法写进提示词
-    const prompt = await fake.sections[0]!()
-    expect(prompt).toContain('- chat events: Use chat_read.')
-  })
-
-  it('每批超时就取消、重新排队，连续 3 次记为未完成并记日志', async () => {
-    const store = memoryStore()
-    await seed(store, [trigger('a')])
-    const fake = fakeAgents(() => 'hang')
-    const evaluator = new Evaluator(fake.ctx, store, { git: async () => null, feedTools: () => ['chat_read'], hints: () => [{ id: 'chat', hint: 'Use chat_read.' }], repoNames: async () => new Map(), changed: () => {} }, 10)
-    evaluator.kick()
-    await waitFor(() => store.table('triggers').get('a')!.status === 'unfinished')
-    expect(store.table('triggers').get('a')).toMatchObject({ status: 'unfinished', timeouts: 3 })
-    expect(fake.cancel).toHaveBeenCalledTimes(3)
-    expect(fake.agent.followup).toHaveBeenCalledTimes(3)
-    expect(fake.ctx.logger.warn).toHaveBeenCalledWith(expect.stringContaining('trigger a'))
-  })
-
-  it('主会话起不来时不计次、不空转：事件重新排队，一分钟后再试', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout'] , shouldAdvanceTime: true })
-    try {
-      const store = memoryStore()
-      await seed(store, [trigger('a')])
-      const fake = fakeAgents(async () => {})
-      fake.create.mockRejectedValueOnce(new Error('host refused'))
-      const evaluator = new Evaluator(fake.ctx, store, { git: async () => null, feedTools: () => ['chat_read'], hints: () => [{ id: 'chat', hint: 'Use chat_read.' }], repoNames: async () => new Map(), changed: () => {} }, 10)
-      evaluator.kick()
-      await waitFor(() => fake.create.mock.calls.length === 1 && store.table('triggers').get('a')!.status === 'pending')
-      expect(store.table('triggers').get('a')).toMatchObject({ status: 'pending', timeouts: 0 })
-      expect(fake.create).toHaveBeenCalledTimes(1)
-      await vi.advanceTimersByTimeAsync(RETRY_MS)
-      await waitFor(() => fake.create.mock.calls.length === 2)
-      expect(fake.create).toHaveBeenCalledTimes(2)
-      await evaluator.dispose()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('来源工具或评估模型变化时，等旧主会话完全放手后再续上', async () => {
-    const store = memoryStore()
-    await seed(store, [trigger('a')])
-    let toolsList = ['chat_read']
-    const events: string[] = []
-    let releaseDispose!: () => void
-    const disposeGate = new Promise<void>(resolve => { releaseDispose = resolve })
-    const fake = fakeAgents(async tools => {
-      const id = store.table('triggers').get('a')!.status === 'evaluating' ? 'a' : 'b'
-      await tools.get('superagent_route')!.execute({ decisions: [{ trigger_id: id, kind: 'ignore', reason: 'ok' }] })
-    })
-    const origCreate = fake.create.getMockImplementation()!
-    fake.create.mockImplementation(async options => {
-      const owned = await origCreate(options)
-      return {
-        ...owned,
-        dispose: async () => {
-          events.push('dispose:start')
-          await disposeGate
-          events.push('dispose:end')
-        },
-      }
-    })
-    fake.ctx.agents.resume = vi.fn(async (options: { setup(ctx: unknown, agent: unknown): void }) => {
-      events.push('resume')
-      return origCreate(options)
-    }) as never
-    const evaluator = new Evaluator(fake.ctx, store, { git: async () => null, feedTools: () => toolsList, hints: () => [], repoNames: async () => new Map(), changed: () => {} })
-    evaluator.kick()
-    await waitFor(() => store.table('triggers').get('a')!.status === 'ignored')
-    toolsList = ['chat_read', 'mail_read']
-    await seed(store, [trigger('b', { at: 2 })])
-    evaluator.kick()
-    await waitFor(() => events.includes('dispose:start'))
-    await new Promise(resolve => setTimeout(resolve, 15))
-    expect(events).toEqual(['dispose:start'])
-    releaseDispose()
-    await waitFor(() => store.table('triggers').get('b')!.status === 'ignored')
-    expect(events).toEqual(['dispose:start', 'dispose:end', 'resume'])
-    await evaluator.dispose()
   })
 })

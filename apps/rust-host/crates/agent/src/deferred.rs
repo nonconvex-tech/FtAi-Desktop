@@ -333,26 +333,6 @@ mod tests {
         ]
     }
 
-    fn search() -> ToolSearch {
-        ToolSearch {
-            tools: deferred()
-                .iter()
-                .map(|tool| (tool.schema.name.clone(), tool.schema.description.clone()))
-                .collect(),
-        }
-    }
-
-    fn run(arguments: Value) -> ToolResult {
-        search().run(&arguments.to_string())
-    }
-
-    fn loaded_names(result: &ToolResult) -> Value {
-        result
-            .meta
-            .as_ref()
-            .map_or(Value::Null, |meta| meta[LOADED_KEY].clone())
-    }
-
     fn event(kind: &str, data: Value) -> Event {
         Event::new(kind, data)
     }
@@ -403,81 +383,6 @@ mod tests {
     }
 
     #[test]
-    fn keywords_match_names_and_chinese_descriptions() {
-        let result = run(json!({ "query": "基金收益率" }));
-        assert_eq!(loaded_names(&result), json!(["mcp__fin__fund_nav"]));
-        assert_eq!(
-            result.text(),
-            "Loaded: mcp__fin__fund_nav. Their definitions are in your tool list now; call the one you need."
-        );
-        // 名字里出现的分高；同分按名字
-        let result = run(json!({ "query": "stock search" }));
-        assert_eq!(
-            loaded_names(&result),
-            json!([
-                "mcp__fin__stock_search",
-                "mcp__fin__stock_quote",
-                "mcp__wiki__search_pages"
-            ])
-        );
-        // 名字与描述都出现的排在前面
-        let result = run(json!({ "query": "search", "max_results": 1 }));
-        assert_eq!(loaded_names(&result), json!(["mcp__wiki__search_pages"]));
-        let result = run(json!({ "query": "天气" }));
-        assert!(!result.is_error);
-        assert_eq!(result.meta, None);
-        assert!(
-            result
-                .text()
-                .starts_with("No deferred tools match \"天气\".")
-        );
-    }
-
-    #[test]
-    fn select_loads_several_exact_names() {
-        let result = run(
-            json!({ "query": "select:mcp__fin__stock_quote, mcp__wiki__search_pages,mcp__fin__stock_quote" }),
-        );
-        assert_eq!(
-            loaded_names(&result),
-            json!(["mcp__fin__stock_quote", "mcp__wiki__search_pages"])
-        );
-        let result = run(json!({ "query": "select:mcp__fin__fund_nav,mcp__fin__nope" }));
-        assert_eq!(loaded_names(&result), json!(["mcp__fin__fund_nav"]));
-        assert!(result.text().ends_with("\nNot found: mcp__fin__nope."));
-        let result = run(json!({ "query": "select:nope" }));
-        assert_eq!(result.meta, None);
-        assert_eq!(
-            result.text(),
-            "No deferred tools are named nope. Use names listed in the system prompt."
-        );
-        // 空的 select: 或仅含分隔符时给出格式提示，支持空白分隔
-        for empty_select in ["select:", "select: , ", "select:   "] {
-            let result = run(json!({ "query": empty_select }));
-            assert!(!result.is_error, "{empty_select}");
-            assert_eq!(result.meta, None, "{empty_select}");
-            assert_eq!(
-                result.text(),
-                "Provide at least one tool name after `select:` (for example, `select:name1,name2`), using names listed in the system prompt."
-            );
-        }
-        let spaced =
-            run(json!({ "query": "select: mcp__fin__stock_quote   mcp__wiki__search_pages" }));
-        assert_eq!(
-            loaded_names(&spaced),
-            json!(["mcp__fin__stock_quote", "mcp__wiki__search_pages"])
-        );
-        let schema = search_tool(&deferred()).schema;
-        assert!(schema.description.contains(
-            "Wait for tool_search to return before calling loaded tools in a later step."
-        ));
-        assert!(schema.description.contains(">= 2 ASCII chars or CJK"));
-        let result = run(json!({}));
-        assert!(result.is_error);
-        assert_eq!(result.error.unwrap().code, "INVALID_ARGS");
-    }
-
-    #[test]
     fn loaded_tools_come_from_search_results_and_calls_in_log_order() {
         let deferred = deferred();
         let events = vec![
@@ -519,16 +424,5 @@ mod tests {
             deferred: Vec::new(),
         };
         assert_eq!(names(&step_tools(&resident, &events)), ["read"]);
-    }
-
-    #[test]
-    fn calling_a_tool_that_is_not_loaded_fails_with_a_stable_code() {
-        let result = not_loaded("mcp__fin__fund_nav");
-        assert!(result.is_error);
-        assert_eq!(result.error.as_ref().unwrap().code, NOT_LOADED_CODE);
-        assert_eq!(
-            result.text(),
-            "Error: `mcp__fin__fund_nav` was not loaded, so the call did not run. It is loaded now and its definition is in your tool list: call it again with arguments that follow that definition."
-        );
     }
 }

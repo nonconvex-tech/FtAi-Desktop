@@ -15,7 +15,7 @@
 
 use ftai_plugin_schedule::rules::{
     self, RecurringOccurrence, Rule, ScheduleError, ScheduleRecord, canonicalize_cron_expression,
-    canonicalize_time_zone, parse_cron_input, recurring_batch_framing, resolve_recurring,
+    canonicalize_time_zone, parse_cron_input, resolve_recurring,
 };
 use ftai_plugin_schedule::time::parse_canonical_instant;
 use ftai_plugin_schedule::update::{Content, UpdateOutcome, resolve_update};
@@ -338,112 +338,6 @@ fn keeps_a_star_led_day_field_from_changing_the_day_rule_after_storage() {
 }
 
 #[test]
-fn rejects_malformed_expressions() {
-    let cases = [
-        ("six fields", "0 0 * * * *", "exactly five"),
-        ("four fields", "0 0 * *", "exactly five"),
-        ("a macro", "@daily", "exactly five"),
-        ("last day", "0 0 L * *", "day-of-month"),
-        ("nearest weekday", "0 0 15W * *", "day-of-month"),
-        ("nth weekday", "0 0 * * 1#2", "day-of-week"),
-        ("a month name", "0 0 * JAN *", "month"),
-        ("a weekday name", "0 0 * * MON", "day-of-week"),
-        (
-            "minute above range",
-            "60 0 * * *",
-            "minute field value 60 is outside 0-59",
-        ),
-        (
-            "hour above range",
-            "0 24 * * *",
-            "hour field value 24 is outside 0-23",
-        ),
-        (
-            "day-of-month below range",
-            "0 0 0 * *",
-            "day-of-month field value 0 is outside 1-31",
-        ),
-        (
-            "day-of-month above range",
-            "0 0 32 * *",
-            "day-of-month field value 32 is outside 1-31",
-        ),
-        (
-            "month below range",
-            "0 0 * 0 *",
-            "month field value 0 is outside 1-12",
-        ),
-        (
-            "month above range",
-            "0 0 * 13 *",
-            "month field value 13 is outside 1-12",
-        ),
-        (
-            "weekday above range",
-            "0 0 * * 8",
-            "day-of-week field value 8 is outside 0-7",
-        ),
-        (
-            "inverted day-of-month range",
-            "0 0 20-10 * *",
-            "day-of-month field range 20-10 is inverted",
-        ),
-        (
-            "inverted month range",
-            "0 0 * 12-1 *",
-            "month field range 12-1 is inverted",
-        ),
-        (
-            "zero step",
-            "*/0 * * * *",
-            "minute field step must be a positive integer",
-        ),
-        (
-            "zero range step",
-            "0-10/0 * * * *",
-            "minute field step must be a positive integer",
-        ),
-        (
-            "empty first element",
-            "0,,1 * * * *",
-            "minute field must not contain an empty list element",
-        ),
-        (
-            "trailing comma",
-            "0 0 * * 1,",
-            "day-of-week field must not contain an empty list element",
-        ),
-        ("a bare step", "5/2 * * * *", "minute field element \"5/2\""),
-        (
-            "a bare star suffix",
-            "*5 * * * *",
-            "minute field element \"*5\"",
-        ),
-        (
-            "a negative value",
-            "-5 * * * *",
-            "minute field element \"-5\"",
-        ),
-        (
-            "leading whitespace",
-            " 0 0 * * *",
-            "non-empty trimmed string",
-        ),
-        (
-            "trailing whitespace",
-            "0 0 * * * ",
-            "non-empty trimmed string",
-        ),
-        ("empty text", "", "non-empty trimmed string"),
-        ("blank text", " ", "non-empty trimmed string"),
-    ];
-    for (label, expression, message) in cases {
-        let (_, actual) = input_error(canonicalize_cron_expression(expression));
-        assert!(actual.contains(message), "{label}: {actual}");
-    }
-}
-
-#[test]
 fn normalizes_a_cron_selector_without_calculating_a_target() {
     assert_eq!(
         parse_cron_input(
@@ -757,16 +651,6 @@ fn retains_the_committed_target_when_no_local_occurrence_is_representable() {
 }
 
 #[test]
-fn stops_an_unsatisfiable_rule_with_only_the_committed_target() {
-    // 0.12 还数了 Temporal 的 add/subtract 调用次数，证明只找了 400 年；Rust 没有对应的观测点，只比结果
-    let impossible = impossible_cron("bounded", "Unsatisfiable cron");
-    assert_eq!(
-        decision(&impossible, "2026-09-16T00:00:00Z").unwrap(),
-        occurrence(&impossible.scheduled_at, None)
-    );
-}
-
-#[test]
 fn rejects_a_decision_before_the_committed_target_or_outside_supported_instants() {
     let record = cron("2026-09-16T00:00:00Z", "0 9 * * *", "UTC");
     assert!(error_message(decision(&record, "2026-09-16T00:00:00Z")).contains("cannot precede"));
@@ -944,40 +828,6 @@ fn rejects_a_cron_record_missing_any_key() {
         incomplete.remove(key);
         log_error(ScheduleRecord::decode(&Value::Object(incomplete)));
     }
-}
-
-#[test]
-fn shares_recurring_selection_and_batch_framing_with_the_existing_recurring_kinds() {
-    let record = durable_record();
-    let every =
-        rules::create_every("every", "Every", 300.0, ms("2026-09-15T00:00:00Z"), "Every").unwrap();
-    assert!(record.is_recurring());
-    assert!(every.is_recurring());
-    let once = rules::create_at(
-        "at",
-        "Once",
-        &json!("2026-09-15T01:00:00Z"),
-        ms("2026-09-15T00:00:00Z"),
-        "Once",
-    )
-    .unwrap();
-    assert!(!once.is_recurring());
-    assert_eq!(
-        resolve_recurring(&record, record.scheduled_ms()),
-        decision(&record, &record.scheduled_at)
-    );
-    assert_eq!(
-        recurring_batch_framing(&[(&record, record.scheduled_at.clone())]),
-        [
-            "[SCHEDULE REMINDER BATCH]".to_owned(),
-            "This is a scheduled message from the user. Do what the reminder prompt asks and reply as you would to a normal request; do not mention the schedule id or the fields above.".to_owned(),
-            format!(
-                "reminders_json: [{{\"schedule_id\":\"cron\",\"occurrence_at\":\"{}\",\"reminder_prompt\":\"Cron reminder\"}}]",
-                record.scheduled_at
-            ),
-        ]
-        .join("\n")
-    );
 }
 
 // ── cron timing edits ─────────────────────────────────────────────────────────

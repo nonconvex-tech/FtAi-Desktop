@@ -14,7 +14,6 @@ import {
   defaultChangePanelWidth,
   resolveWorkspaceColumnLayout,
 } from '@/lib/app-layout'
-import { panelPreferencesService } from '@/services/panel-preferences.service'
 import { panelsFixture } from './helpers/react-panels'
 
 const cleanup: (() => void)[] = []
@@ -85,18 +84,6 @@ describe('面板状态：比例的初值与迁移', () => {
     expect(f.panels.store.getState().ratio).toBe(0.25)
     expect(f.prefs.writeRatio).not.toHaveBeenCalled()
   })
-  it('只存过旧比例（占工作区 35%）：换成同样的像素宽度，再转成新比例写进新键', async () => {
-    const f = await panelsFixture(cleanup, { ratio: 0.35, panelRatio: Number.NaN })
-    f.panels.setSize(1000, 800)
-    const ratio = f.panels.store.getState().ratio
-    expect(changePanelWidthFromRatio(ratio, 1000)).toBe(350)
-    expect(f.prefs.writeRatio).toHaveBeenCalledWith(ratio)
-  })
-  it('旧比例超过旧版的上限（旧版给对话留 440）：按旧版实际画出来的宽度换', async () => {
-    const f = await panelsFixture(cleanup, { ratio: 0.9, panelRatio: Number.NaN })
-    f.panels.setSize(1000, 800)
-    expect(changePanelWidthFromRatio(f.panels.store.getState().ratio, 1000)).toBe(560)
-  })
   it('第一次量到之后窗口再变：比例不跟着重算', async () => {
     vi.stubGlobal('innerHeight', 900)
     const f = await panelsFixture(cleanup, { ratio: Number.NaN, panelRatio: Number.NaN })
@@ -107,15 +94,3 @@ describe('面板状态：比例的初值与迁移', () => {
   })
 })
 
-describe('偏好存储', () => {
-  it('新含义的比例写进新键，旧键不动', () => {
-    localStorage.setItem('ftai.change-sidebar-width', '0.35')
-    panelPreferencesService.writeRatio(0.4)
-    expect(localStorage.getItem('ftai.change-sidebar-width')).toBe('0.35')
-    expect(panelPreferencesService.read()).toMatchObject({ ratio: 0.35, panelRatio: 0.4 })
-  })
-  it('没有新键时 panelRatio 是 NaN', () => {
-    localStorage.setItem('ftai.change-sidebar-width', '0.35')
-    expect(panelPreferencesService.read().panelRatio).toBeNaN()
-  })
-})

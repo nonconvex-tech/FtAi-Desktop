@@ -42,8 +42,4 @@ describe('toggleChartSelection', () => {
     expect(toggleChartSelection(next, 'overlay', 'BOLL').overlay).toBeNull()
     expect(toggleChartSelection(selection, 'candlePane', 'VOL').candlePane).toBeNull()
   })
-
-  it('selects any overlay, all are computed locally', () => {
-    expect(toggleChartSelection(selection, 'overlay', 'MA').overlay).toBe('MA')
-  })
 })

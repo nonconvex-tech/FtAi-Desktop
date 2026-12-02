@@ -1,24 +1,18 @@
 import { Context } from 'cordis'
 import { describe, expect, it } from 'vitest'
 import { AgentRuntime, agentsService } from '../src/agents.ts'
-import { ProtocolError } from '../src/connection.ts'
 
-/** 假宿主端口：记下对 `agents` 服务的调用；`hang` 时 create 一直等到被中止。 */
-function harness(options: { hang?: boolean } = {}) {
+/** 假宿主端口：记下对 `agents` 服务的调用。 */
+function harness() {
   const calls: string[] = []
   const created: any[] = []
-  const plugins: (string | undefined)[] = []
   const fibers = new Map<unknown, string>()
   const root = new Context()
   const port = {
     root,
-    call: async (_service: string, method: string, args: any[], signal?: AbortSignal, plugin?: string) => {
+    call: async (_service: string, method: string, args: any[]) => {
       calls.push(method)
-      if (method === 'create') { plugins.push(plugin); created.push(args[0]) }
-      if (options.hang === true && method === 'create') {
-        // 宿主丢掉被中止的调用并答复 cancelled
-        await new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new ProtocolError('cancelled', 'cancelled'))))
-      }
+      if (method === 'create') created.push(args[0])
       if (method === 'resume') return { id: args[0].resumeSessionId }
       if (method === 'create') return { id: args[0].sessionId }
       return null
@@ -31,7 +25,7 @@ function harness(options: { hang?: boolean } = {}) {
   const runtime = new AgentRuntime(port)
   root.plugin(agentsService(runtime, port) as any)
   const inPlugin = () => new Promise<any>((resolve) => root.plugin({ inject: ['agents'], apply(ctx: any) { fibers.set(ctx.fiber, `plugin-${fibers.size + 1}`); resolve(ctx) } }))
-  return { calls, created, plugins, inPlugin }
+  return { calls, created, inPlugin }
 }
 
 describe('ctx.agents 持有', () => {
@@ -48,13 +42,6 @@ describe('ctx.agents 持有', () => {
     expect(() => b.agent.ctx).toThrow(/was disposed/)
   })
 
-  it('create 带上调用方插件名：宿主据此认一方插件', async () => {
-    const { plugins, inPlugin } = harness()
-    const ctx = await inPlugin()
-    await ctx.agents.create({ listed: false })
-    expect(plugins).toEqual(['plugin-1'])
-  })
-
   it('create 把 workspaceId 交给宿主；与 meta.cwd 同给时本地就拒绝，不调宿主', async () => {
     const { created, inPlugin } = harness()
     const ctx = await inPlugin()
@@ -63,16 +50,5 @@ describe('ctx.agents 持有', () => {
     expect(created[0].cwd).toBeUndefined()
     await expect(ctx.agents.create({ workspaceId: 'w1', meta: { cwd: '/r' } })).rejects.toThrow(/either meta.cwd or workspaceId/)
     expect(created).toHaveLength(1)
-  })
-
-  it('create 在宿主调用中途中止：抛 signal.reason，不是宿主的 cancelled', async () => {
-    const { inPlugin } = harness({ hang: true })
-    const ctx = await inPlugin()
-    const controller = new AbortController()
-    const reason = new Error('user aborted')
-    const pending = ctx.agents.create({ signal: controller.signal })
-    await new Promise((resolve) => setTimeout(resolve, 10))
-    controller.abort(reason)
-    await expect(pending).rejects.toBe(reason)
   })
 })

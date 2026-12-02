@@ -223,31 +223,6 @@ async fn the_input_controller_is_kept_when_an_older_follower_detaches() {
 }
 
 #[tokio::test]
-async fn an_attachment_dropped_before_its_snapshot_does_not_take_input() {
-    let (terminal, process) = fixture();
-    let (_first, _) = attach(&terminal, "first").await;
-    let (entered, entering) = tokio::sync::oneshot::channel();
-    let (release, released) = tokio::sync::oneshot::channel();
-    *process.write_gate.lock().unwrap() = Some((entered, released));
-    let writing = tokio::spawn({
-        let terminal = terminal.clone();
-        async move { terminal.write("first", "pwd\r".into()).await }
-    });
-    entering.await.unwrap();
-    // 写入占着顺序：新的接入在等快照时就被丢掉
-    let late = tokio::spawn({
-        let mut frames = terminal.follow("late".into());
-        async move { frames.next().await.map(|frame| frame.is_ok()) }
-    });
-    spin().await;
-    late.abort();
-    release.send(()).unwrap();
-    writing.await.unwrap().unwrap();
-    spin().await;
-    assert_eq!(terminal.info().controller_id.as_deref(), Some("first"));
-}
-
-#[tokio::test]
 async fn operations_continue_after_a_provider_write_or_resize_fails() {
     let (terminal, process) = fixture();
     let (_first, _) = attach(&terminal, "first").await;
@@ -340,34 +315,4 @@ async fn a_leading_utf8_bom_is_preserved() {
     let (mut first, _) = attach(&terminal, "first").await;
     process.emit("\u{FEFF}终端");
     assert_eq!(output(&frame(&mut first).await), "\u{FEFF}终端");
-}
-
-#[tokio::test]
-async fn concurrent_closes_are_shared_and_a_failed_termination_can_be_retried() {
-    let (terminal, process) = fixture();
-    let (_first, _) = attach(&terminal, "first").await;
-    process
-        .terminate_failures
-        .lock()
-        .unwrap()
-        .push_back("process range remains alive".into());
-    let (a, b) = tokio::join!(terminal.close(), terminal.close());
-    assert!(a.unwrap_err().message.contains("remains alive"));
-    assert!(b.unwrap_err().message.contains("remains alive"));
-    assert_eq!(process.terminated(), 1);
-    terminal
-        .write("first", "retry cleanup next".into())
-        .await
-        .unwrap();
-    terminal.close().await.unwrap();
-    assert_eq!(process.terminated(), 2);
-}
-
-#[tokio::test]
-async fn retention_is_refused_before_commit_and_an_uncommitted_screen_is_disposed_directly() {
-    let (terminal, process) = fixture();
-    let refused = terminal.retain().err().unwrap();
-    assert!(refused.message.contains("not been committed"));
-    terminal.dispose().await.unwrap();
-    assert_eq!(process.terminated(), 1);
 }

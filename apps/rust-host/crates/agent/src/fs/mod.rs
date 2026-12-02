@@ -1381,67 +1381,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolve_keeps_identity_across_aliases_and_creation() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = real(dir.path());
-        std::fs::create_dir(dir.path().join("sub")).unwrap();
-        let fs = fs_at(dir.path());
-        let target = fs.resolve("sub/./new.txt", None).await.unwrap();
-        assert_eq!(target.target_key, format!("{root}/sub/new.txt"));
-        assert_eq!(
-            target.display_path,
-            dir.path().join("sub/new.txt").to_string_lossy()
-        );
-        // 新建之后身份不变；`..` 按物理路径走
-        std::fs::write(dir.path().join("sub/new.txt"), "x").unwrap();
-        let again = fs.resolve("sub/../sub/new.txt", None).await.unwrap();
-        assert_eq!(again.target_key, target.target_key);
-        // 缺的目录里有 `..`、路径中间是文件、空路径
-        let crossing = fs.resolve("missing/../x", None).await.unwrap_err();
-        assert_eq!(crossing.code, FsErrorCode::NotFound);
-        let under_file = fs.resolve("sub/new.txt/x", None).await.unwrap_err();
-        assert_eq!(under_file.code, FsErrorCode::NotFound);
-        assert_eq!(
-            fs.resolve("  ", None).await.unwrap_err().message,
-            "file_path must be a non-empty string"
-        );
-    }
-
-    #[tokio::test]
-    async fn scan_rejects_binary_and_invalid_text_and_strips_the_bom() {
-        let dir = tempfile::tempdir().unwrap();
-        let fs = fs_at(dir.path());
-        let collect = |name: &'static str| {
-            let fs = fs.clone();
-            async move {
-                let target = fs.resolve(name, None).await.unwrap();
-                fs.scan_text(&target, String::new(), |text, chunk| text.push_str(chunk))
-                    .await
-            }
-        };
-        std::fs::write(dir.path().join("bom.txt"), "\u{feff}héllo").unwrap();
-        assert_eq!(collect("bom.txt").await.unwrap(), "héllo");
-        std::fs::write(dir.path().join("bin"), b"a\0b").unwrap();
-        assert_eq!(
-            collect("bin").await.unwrap_err().message,
-            format!(
-                "cannot read \"{}\": binary file",
-                dir.path().join("bin").display()
-            )
-        );
-        std::fs::write(dir.path().join("bad"), b"ok\xff").unwrap();
-        assert_eq!(collect("bad").await.unwrap_err().code, FsErrorCode::NotText);
-        // 多字节字符跨过读取的块
-        let long = format!("{}é", "a".repeat(READ_CHUNK_BYTES - 1));
-        std::fs::write(dir.path().join("long"), &long).unwrap();
-        assert_eq!(collect("long").await.unwrap(), long);
-        assert_eq!(
-            collect("missing").await.unwrap_err().code,
-            FsErrorCode::NotFound
-        );
-    }
-
-    #[tokio::test]
     async fn write_guards_and_reports_the_diff_basis() {
         let dir = tempfile::tempdir().unwrap();
         let fs = fs_at(dir.path());

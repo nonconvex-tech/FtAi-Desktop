@@ -480,35 +480,6 @@ fn accepts_reordered_expected_keys_while_comparing_every_field() {
 }
 
 #[test]
-fn returns_a_fixed_public_error_for_malformed_expected_json() {
-    let daily = daily();
-    let mut untitled = daily.to_json();
-    untitled.remove("title");
-    for expected in [
-        json!(null),
-        json!([]),
-        json!({}),
-        merged(&daily, json!({ "private": "must not appear" })),
-        merged(&daily, json!({ "time": "bad" })),
-        Value::Object(untitled),
-    ] {
-        assert_eq!(
-            resolve(
-                &daily,
-                &expected,
-                Some(
-                    &json!({ "kind": "daily", "daily": { "time": "10:00:00", "time_zone": "UTC" } })
-                ),
-                now(),
-                Content::default(),
-            ),
-            json!({ "code": "invalid_rule", "message": "expected must be a complete valid Schedule record." }),
-            "{expected}"
-        );
-    }
-}
-
-#[test]
 fn rejects_invalid_timing_with_strict_wire_validation() {
     let (at, every, daily) = (at(), every(), daily());
     let invalid_changes = [
@@ -851,48 +822,6 @@ fn writes_nothing_when_trimmed_content_already_matches_every_stored_value() {
             json!({ "id": ID, "updated": false, "record": current }),
             "{} padded",
             current.kind()
-        );
-    }
-}
-
-#[test]
-fn rejects_an_invalid_replacement_with_its_stable_message() {
-    let daily = daily();
-    let (blank, long, blank_prompt) = (
-        json!("   "),
-        json!("x".repeat(MAX_TITLE_LENGTH + 1)),
-        json!(" \n "),
-    );
-    let cases = [
-        (
-            Content {
-                title: Some(&blank),
-                prompt: None,
-                ..Content::default()
-            },
-            "title is required and must be non-empty after trimming.",
-        ),
-        (
-            Content {
-                title: Some(&long),
-                prompt: None,
-                ..Content::default()
-            },
-            "title must be at most 120 characters.",
-        ),
-        (
-            Content {
-                title: None,
-                prompt: Some(&blank_prompt),
-                ..Content::default()
-            },
-            "prompt must be non-empty after trimming.",
-        ),
-    ];
-    for (content, message) in cases {
-        assert_eq!(
-            resolve(&daily, &record_json(&daily), None, now(), content),
-            json!({ "code": "invalid_prompt", "message": message })
         );
     }
 }

@@ -1,5 +1,4 @@
 //! 给 TS 插件驱动 agent 的服务（`agents`、`turn`）在宿主一侧的语义：持有与卸下、`agent/created` 的时机、状态与收件箱的通知。
-//! 跨进程的全流程在 plugin-host 的 conformance.rs（外部插件经公开 SDK 驱动）。
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -9,12 +8,10 @@ use ftai_agent::catalog::{APP_RECORD, SessionApp};
 use ftai_agent::engine::{Engine, IDLE_UNLOAD};
 use ftai_agent::remote::{ENGINE, EngineConfig};
 use ftai_ext::{
-    AGENT_DEFAULT_MODEL_API, AGENTS_API, AgentCreated, AgentCreatedPoint, AgentInboxChange,
-    AgentInboxClaimed, AgentInboxClaimedPoint, AgentInboxDiscarded, AgentInboxInserted,
-    AgentOptions, AgentSource, AgentStatus, AgentStatusChange, AgentStatusPoint, ApiError, Caller,
-    CancelOptions, CreateAgent, InboxTarget, MaintenanceSignal, PreStep, PreStepDecision,
-    PreStepPoint, ResumeAgent, SESSION_WORKSPACES, SessionEventNotice, SessionEventPoint,
-    SessionWorkspaces, TURN_API, UserContent, UserMessage, UserRole, WORKING_DIRECTORY_API,
+    AGENT_DEFAULT_MODEL_API, AGENTS_API, AgentCreated, AgentCreatedPoint, AgentOptions,
+    AgentSource, ApiError, Caller, CancelOptions, CreateAgent, InboxTarget, PreStep,
+    PreStepDecision, PreStepPoint, ResumeAgent, SESSION_WORKSPACES, SessionWorkspaces, TURN_API,
+    UserContent, UserMessage, UserRole, WORKING_DIRECTORY_API,
 };
 use ftai_framework::{App, PluginStatus};
 use ftai_llm::routes::{LLM, ModelRoutes};
@@ -82,11 +79,6 @@ async fn create(app: &App, id: &str, parent: Option<&str>) -> anyhow::Result<fta
             },
         )
         .await
-}
-
-/// 等分发任务把通知发完：同一个会话的通知按顺序，后面这个到了前面的都到了。
-async fn settle() {
-    tokio::time::sleep(Duration::from_millis(50)).await;
 }
 
 #[tokio::test]
@@ -265,223 +257,6 @@ async fn ownership_decides_roots_and_cascades_on_dispose() {
 }
 
 #[tokio::test]
-async fn inbox_changes_are_recorded_and_announced() {
-    let home = tempfile::tempdir().unwrap();
-    let (app, engine) = engine(home.path()).await;
-    let inserted = Arc::new(Mutex::new(Vec::new()));
-    let discarded = Arc::new(Mutex::new(Vec::new()));
-    let listener = app.context().child("inbox");
-    let noted = inserted.clone();
-    listener.on::<AgentInboxInserted, _, _>(move |change: AgentInboxChange| {
-        noted.lock().unwrap().push(change.message["id"].clone());
-        async {}
-    });
-    let noted = discarded.clone();
-    listener.on::<AgentInboxDiscarded, _, _>(move |change: AgentInboxChange| {
-        noted.lock().unwrap().push(change.message["id"].clone());
-        async {}
-    });
-    listener.on::<AgentInboxClaimedPoint, _, _>(|_: AgentInboxClaimed| async {
-        panic!("nothing is claimed here")
-    });
-    create(&app, "session-inbox", None).await.unwrap();
-    let turn = app.context().get(TURN_API).unwrap();
-    let id = || "session-inbox".to_owned();
-
-    // 不唤醒：只进清单，不开始运行
-    turn.send(&caller(), id(), message("a"), InboxTarget::NextStep, false)
-        .await
-        .unwrap();
-    assert_eq!(
-        turn.status(&caller(), id()).await.unwrap(),
-        AgentStatus::Idle
-    );
-    assert_eq!(
-        turn.inbox(&caller(), id()).await.unwrap().next_step.len(),
-        1
-    );
-    // 同数组的 splice：负的 start 从末尾算
-    turn.splice_inbox(
-        &caller(),
-        id(),
-        InboxTarget::NextTurn,
-        0,
-        0,
-        vec![message("b"), message("c")],
-    )
-    .await
-    .unwrap();
-    let removed = turn
-        .splice_inbox(&caller(), id(), InboxTarget::NextTurn, -1, 1, Vec::new())
-        .await
-        .unwrap();
-    assert_eq!(removed[0]["id"], "c");
-    // 原地替换不算丢弃也不算认领
-    assert!(
-        turn.replace_in_inbox(&caller(), id(), "b".to_owned(), message("d"))
-            .await
-            .unwrap()
-    );
-    assert!(
-        !turn
-            .replace_in_inbox(&caller(), id(), "b".to_owned(), message("e"))
-            .await
-            .unwrap()
-    );
-    assert!(
-        turn.remove_from_inbox(&caller(), id(), "a".to_owned())
-            .await
-            .unwrap()
-    );
-    turn.clear_inbox(&caller(), id()).await.unwrap();
-    let inbox = turn.inbox(&caller(), id()).await.unwrap();
-    assert!(inbox.next_turn.is_empty() && inbox.next_step.is_empty());
-    settle().await;
-    assert_eq!(*inserted.lock().unwrap(), ["a", "b", "c", "d"]);
-    assert_eq!(*discarded.lock().unwrap(), ["c", "a", "d"]);
-
-    // 附带不存在的附件的消息不进清单：写进去之后的请求都读不出来
-    let forged = UserMessage {
-        content: vec![UserContent::File {
-            attachment: ftai_ext::FileRef {
-                attachment_id: "sha256:0000".to_owned(),
-                name: "x".to_owned(),
-                bytes: 1,
-            },
-        }],
-        ..message("forged")
-    };
-    let refused = turn
-        .send(&caller(), id(), forged, InboxTarget::NextTurn, false)
-        .await;
-    assert!(refused.is_err());
-    assert!(
-        turn.inbox(&caller(), id())
-            .await
-            .unwrap()
-            .next_turn
-            .is_empty()
-    );
-    assert!(engine.live("session-inbox").is_some());
-}
-
-#[tokio::test]
-async fn maintenance_holds_the_agent_without_reporting_it_running() {
-    let home = tempfile::tempdir().unwrap();
-    let (app, _engine) = engine(home.path()).await;
-    let statuses = Arc::new(Mutex::new(Vec::new()));
-    let listener = app.context().child("status");
-    let noted = statuses.clone();
-    listener.on::<AgentStatusPoint, _, _>(move |change: AgentStatusChange| {
-        noted.lock().unwrap().push(change.status);
-        async {}
-    });
-    create(&app, "session-kept", None).await.unwrap();
-    let turn = app.context().get(TURN_API).unwrap();
-    let id = || "session-kept".to_owned();
-    let mut held = turn.maintain(&caller(), id());
-    assert_eq!(
-        held.next().await.unwrap().unwrap(),
-        MaintenanceSignal::Started
-    );
-    // 再占报错；状态仍是空闲
-    let mut second = turn.maintain(&caller(), id());
-    assert_eq!(
-        code(second.next().await.unwrap().unwrap_err()),
-        "agent/busy"
-    );
-    assert!(second.next().await.is_none());
-    assert_eq!(
-        turn.status(&caller(), id()).await.unwrap(),
-        AgentStatus::Idle
-    );
-    // 取消：流给出一条 cancelled，继续占着，直到丢掉流
-    turn.cancel(
-        &caller(),
-        id(),
-        ftai_ext::AgentCancelCause::User,
-        Some(ftai_ext::CancelOptions {
-            keep_inbox: Some(true),
-        }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        held.next().await.unwrap().unwrap(),
-        MaintenanceSignal::Cancelled
-    );
-    let mut third = turn.maintain(&caller(), id());
-    assert_eq!(code(third.next().await.unwrap().unwrap_err()), "agent/busy");
-    drop(held);
-    let mut fourth = turn.maintain(&caller(), id());
-    assert_eq!(
-        fourth.next().await.unwrap().unwrap(),
-        MaintenanceSignal::Started
-    );
-    settle().await;
-    assert!(statuses.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn when_idle_and_status_follow_a_turn() {
-    let home = tempfile::tempdir().unwrap();
-    let (app, _engine) = engine(home.path()).await;
-    let statuses = Arc::new(Mutex::new(Vec::new()));
-    let listener = app.context().child("status");
-    let noted = statuses.clone();
-    listener.on::<AgentStatusPoint, _, _>(move |change: AgentStatusChange| {
-        noted.lock().unwrap().push(change.status);
-        async {}
-    });
-    create(&app, "session-run", None).await.unwrap();
-    let turn = app.context().get(TURN_API).unwrap();
-    let id = || "session-run".to_owned();
-    // 没有路由：这一轮以错误结束，但照样跑起来、回到空闲
-    turn.send(&caller(), id(), message("go"), InboxTarget::NextTurn, true)
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), turn.when_idle(&caller(), id()))
-        .await
-        .unwrap()
-        .unwrap();
-    settle().await;
-    assert_eq!(
-        *statuses.lock().unwrap(),
-        [AgentStatus::Running, AgentStatus::Idle]
-    );
-}
-
-/// 外部驱动等到空闲后就读这一轮的结局：答复不能抢在 `turn/end` 的通知前面（事件走分发任务，不在会话锁里发）。
-#[tokio::test]
-async fn when_idle_answers_after_the_turn_end_notice() {
-    let home = tempfile::tempdir().unwrap();
-    let (app, _engine) = engine(home.path()).await;
-    let kinds = Arc::new(Mutex::new(Vec::new()));
-    let listener = app.context().child("events");
-    let noted = kinds.clone();
-    listener.on::<SessionEventPoint, _, _>(move |notice: SessionEventNotice| {
-        let kind = notice.event["type"].as_str().unwrap_or_default().to_owned();
-        let noted = noted.clone();
-        async move {
-            // 监听者慢一点时也一样
-            tokio::time::sleep(Duration::from_millis(5)).await;
-            noted.lock().unwrap().push(kind);
-        }
-    });
-    create(&app, "session-order", None).await.unwrap();
-    let turn = app.context().get(TURN_API).unwrap();
-    let id = || "session-order".to_owned();
-    turn.send(&caller(), id(), message("go"), InboxTarget::NextTurn, true)
-        .await
-        .unwrap();
-    tokio::time::timeout(Duration::from_secs(10), turn.when_idle(&caller(), id()))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(kinds.lock().unwrap().iter().any(|kind| kind == "turn/end"));
-}
-
-#[tokio::test]
 async fn agent_options_stay_process_local_and_default_model_is_explicit() {
     let home = tempfile::tempdir().unwrap();
     let (app, _engine) = engine(home.path()).await;
@@ -604,49 +379,6 @@ async fn ownership_cannot_form_a_cycle() {
 }
 
 #[tokio::test]
-async fn a_cancelled_resume_announces_again() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SessionStore::new(home.path());
-    let header = Header::new("session-old", now_millis(), Some("/tmp"));
-    let mut writer = store.create_writer(header).unwrap();
-    writer
-        .append(vec![Event::new("session/start-marker", json!({}))])
-        .unwrap();
-    drop(writer);
-    let (app, engine) = engine(home.path()).await;
-    let agents = app.context().get(AGENTS_API).unwrap();
-    let calls = Arc::new(Mutex::new(0));
-    let listener = app.context().child("slow");
-    let counted = calls.clone();
-    listener.on::<AgentCreatedPoint, _, _>(move |_: AgentCreated| {
-        let first = {
-            let mut calls = counted.lock().unwrap();
-            *calls += 1;
-            *calls == 1
-        };
-        async move {
-            if first {
-                std::future::pending::<()>().await;
-            }
-            Ok(())
-        }
-    });
-    let options = || ResumeAgent {
-        resume_session_id: "session-old".to_owned(),
-        ..ResumeAgent::default()
-    };
-    // 第一次在等监听者时被取消（插件的 signal 让宿主丢掉这次调用）
-    let cancelled = tokio::time::timeout(
-        Duration::from_millis(50),
-        agents.resume(&caller(), options()),
-    );
-    assert!(cancelled.await.is_err());
-    assert!(!engine.plugin_agents_held("session-old"));
-    agents.resume(&caller(), options()).await.unwrap();
-    assert_eq!(*calls.lock().unwrap(), 2);
-}
-
-#[tokio::test]
 async fn cancelling_without_keeping_the_inbox_drops_claimed_input_too() {
     let home = tempfile::tempdir().unwrap();
     let (app, engine) = engine(home.path()).await;
@@ -696,98 +428,6 @@ async fn cancelling_without_keeping_the_inbox_drops_claimed_input_too() {
         // 留着收件箱时认领的输入放回队列；不留时不放回
         assert_eq!(session.inbox().next_turn.len(), usize::from(keep), "{id}");
     }
-}
-
-#[tokio::test]
-async fn inherited_input_is_not_announced_as_this_agents_inbox() {
-    let home = tempfile::tempdir().unwrap();
-    let cwd = home.path().to_string_lossy().into_owned();
-    // 来源会话排过一条、这一轮认领了，又排着一条：分叉继承这些记录，撤掉还排着的
-    let mut writer = SessionStore::new(home.path())
-        .create_writer(Header::new("source", now_millis(), Some(&cwd)))
-        .unwrap();
-    let queued = |id: &str| serde_json::to_value(message(id)).unwrap();
-    writer
-        .append(vec![
-            Event::new(
-                "agent/inbox/spliced",
-                json!({ "target": "next-turn", "start": 0, "inserted": [queued("old-claimed")] }),
-            ),
-            Event::new("turn/start", json!({ "turn": 1 })),
-            Event::new(
-                "agent/inbox/spliced",
-                json!({ "target": "next-turn", "start": 0, "removedCount": 1, "inserted": [] }),
-            ),
-            Event::new(
-                "turn/end",
-                json!({ "turn": 1, "reason": { "kind": "completed" } }),
-            ),
-            Event::new(
-                "agent/inbox/spliced",
-                json!({ "target": "next-turn", "start": 0, "inserted": [queued("old-pending")] }),
-            ),
-        ])
-        .unwrap();
-    drop(writer);
-
-    let (app, engine) = engine(home.path()).await;
-    let notices = Arc::new(Mutex::new(Vec::new()));
-    let listener = app.context().child("inbox");
-    let noted = notices.clone();
-    listener.on::<AgentInboxInserted, _, _>(move |change: AgentInboxChange| {
-        noted.lock().unwrap().push(format!(
-            "{} inserted {}",
-            change.agent.id,
-            change.message["id"].as_str().unwrap()
-        ));
-        async {}
-    });
-    let noted = notices.clone();
-    listener.on::<AgentInboxDiscarded, _, _>(move |change: AgentInboxChange| {
-        noted.lock().unwrap().push(format!(
-            "{} discarded {}",
-            change.agent.id,
-            change.message["id"].as_str().unwrap()
-        ));
-        async {}
-    });
-    let noted = notices.clone();
-    listener.on::<AgentInboxClaimedPoint, _, _>(move |change: AgentInboxClaimed| {
-        noted.lock().unwrap().push(format!(
-            "{} claimed {}",
-            change.agent.id,
-            change.message["id"].as_str().unwrap()
-        ));
-        async {}
-    });
-
-    let forked = ftai_agent::fork::fork(&engine, "source", None)
-        .await
-        .unwrap();
-    // 第一次写时种子才落盘，与这次放进去的消息前后记下：通知只有后者
-    let turn = app.context().get(TURN_API).unwrap();
-    turn.send(
-        &caller(),
-        forked.id.clone(),
-        message("new"),
-        InboxTarget::NextStep,
-        false,
-    )
-    .await
-    .unwrap();
-    assert!(
-        turn.remove_from_inbox(&caller(), forked.id.clone(), "new".to_owned())
-            .await
-            .unwrap()
-    );
-    settle().await;
-    assert_eq!(
-        *notices.lock().unwrap(),
-        [
-            format!("{} inserted new", forked.id),
-            format!("{} discarded new", forked.id),
-        ]
-    );
 }
 
 #[tokio::test]

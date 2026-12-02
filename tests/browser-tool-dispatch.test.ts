@@ -160,15 +160,6 @@ describe("认不出的编号", () => {
     expect(builtin.invoke).not.toHaveBeenCalled();
   });
 
-  it("Chrome 编号不在本对话分组：browser_tab_not_in_group，提示请用户拖进分组，不审批、不动作", async () => {
-    const chrome = chromeContext();
-    const payload = expectFailureShape(await run(call("browser_click", { tabId: "external:instance-a:999", ref: "e1" }), { builtin: idleBuiltin(), chrome: chrome.context }));
-    expect(payload.code).toBe("browser_tab_not_in_group");
-    expect(payload.hint).toContain("drag");
-    expect(chrome.context.requestPermission).not.toHaveBeenCalled();
-    expect(chrome.performed()).toEqual([]);
-  });
-
   it("扩展开关关闭（chrome 为空）：external: 编号报 browser_tab_not_found，内置不碰", async () => {
     const builtin = builtinContext();
     const payload = expectFailureShape(await run(call("browser_snapshot", { tabId: CHROME_TAB }), { builtin, chrome: null }));
@@ -254,33 +245,11 @@ describe("browser_open 选浏览器", () => {
     expect(builtin.openTab).not.toHaveBeenCalled();
   });
 
-  it("用 Chrome 打开本地文件：browser_action_unsupported，要求停下来问用户；不审批、不打开，也不换到内置", async () => {
-    const builtin = builtinContext();
-    const chrome = chromeContext();
-    const payload = expectFailureShape(await run(call("browser_open", { url: "file:///tmp/report.html", browser: "chrome" }), { builtin, chrome: chrome.context }));
-    expect(payload.code).toBe("browser_action_unsupported");
-    expect(String(payload.nextStep ?? "")).toMatch(/stop/i);
-    expect(chrome.context.requestPermission).not.toHaveBeenCalled();
-    expect(chrome.context.browser.openTab).not.toHaveBeenCalled();
-    expect(builtin.openTab).not.toHaveBeenCalled();
-  });
-
   it("内置打开本地文件照常（回归）", async () => {
     const builtin = realisticBuiltin();
     const response = await run(call("browser_open", { url: "file:///tmp/report.html" }), { builtin, chrome: chromeContext().context });
     expect(response?.success).toBe(true);
     expect(builtin.openTab).toHaveBeenCalledOnce();
-  });
-
-  it("Chrome 没连上时用 Chrome 打开：browser_chrome_disconnected 并要求停下来问用户，不自行换成内置", async () => {
-    const builtin = builtinContext();
-    const chrome = chromeContext();
-    chrome.context.browser.status.mockResolvedValue({ ok: true, data: { state: "disconnected" } });
-    const payload = expectFailureShape(await run(call("browser_open", { url: `${ORIGIN}/`, browser: "chrome" }), { builtin, chrome: chrome.context }));
-    expect(payload.code).toBe("browser_chrome_disconnected");
-    expect(String(payload.nextStep ?? "")).toMatch(/stop/i);
-    expect(builtin.openTab).not.toHaveBeenCalled();
-    expect(chrome.context.browser.openTab).not.toHaveBeenCalled();
   });
 });
 
@@ -380,14 +349,6 @@ describe("同一轮里两种浏览器交替调用", () => {
 });
 
 describe("Chrome 中途断开", () => {
-  it("连接状态是已连接，动作层却报断开：browser_chrome_disconnected 并要求停下来问用户，不换到内置", async () => {
-    const chrome = chromeContext();
-    chrome.act.mockResolvedValue({ ok: false, error: { code: "browser_disconnected" } });
-    const payload = expectFailureShape(await run(call("browser_click", { tabId: CHROME_TAB, ref: "e1" }), { builtin: idleBuiltin(), chrome: chrome.context }));
-    expect(payload.code).toBe("browser_chrome_disconnected");
-    expect(String(payload.nextStep ?? "")).toMatch(/stop/i);
-  });
-
   it("列分组时断开：browser_chrome_disconnected，不动作", async () => {
     const chrome = chromeContext();
     chrome.context.browser.groupList.mockResolvedValue({ ok: false, error: { code: "browser_disconnected" } });

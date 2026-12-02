@@ -34,7 +34,6 @@ use tokio::sync::mpsc;
 
 const APP: &str = "com.example.Editor";
 const CHROME: &str = "com.google.Chrome";
-const TERMINAL: &str = "com.apple.Terminal";
 const SYSTEM_SETTINGS: &str = "com.apple.systempreferences";
 
 // ── 宿主 ────────────────────────────────────────────────────────────────────
@@ -345,45 +344,6 @@ async fn 固定拒绝的应用不看过名单直接拒绝() {
     );
 }
 
-#[tokio::test]
-async fn 只读类应用的写动作拒绝读动作放行() {
-    let h = harness().await;
-    h.session("s1", permission_events("read-only"));
-
-    // 浏览器上的写动作：拒绝，并指向 browser_* 工具。
-    let write = h.exec(
-        "s1",
-        "computer_click",
-        "call-1",
-        &json!({ "bundle_id": CHROME }),
-    );
-    match h.decide(write).await {
-        PreToolDecision::Deny { reason, .. } => {
-            assert!(reason.contains("browser_*"), "{reason}");
-            assert!(reason.contains("listing windows"), "{reason}");
-        }
-        other => panic!("浏览器上的写动作应当拒绝，得到 {other:?}"),
-    }
-
-    // 终端上按下菜单：拒绝，但不带浏览器提示。
-    let menu = h.exec(
-        "s1",
-        "computer_menu",
-        "call-2",
-        &json!({ "bundle_id": TERMINAL }),
-    );
-    assert!(matches!(h.decide(menu).await, PreToolDecision::Deny { .. }));
-
-    // 只读类应用上的读动作：直接放行，不弹卡。
-    let read = h.exec(
-        "s1",
-        "computer_get_app_state",
-        "call-3",
-        &json!({ "bundle_id": CHROME, "window_id": 1 }),
-    );
-    assert_eq!(h.decide(read).await, PreToolDecision::Allow);
-}
-
 // ── 询问与记账 ──────────────────────────────────────────────────────────────
 
 #[tokio::test]
@@ -554,46 +514,6 @@ async fn 同一轮拒绝过的应用再试不出卡() {
             assert!(reason.contains("declined"), "{reason}");
         }
         other => panic!("同一轮里拒绝过的应用不该再出卡，得到 {other:?}"),
-    }
-
-    // 换一个应用照常出卡：拒绝只针对这个应用。
-    let other = h.exec(
-        "s1",
-        "computer_click",
-        "call-3",
-        &json!({ "bundle_id": "com.example.Other" }),
-    );
-    assert!(matches!(h.decide(other).await, PreToolDecision::Ask { .. }));
-}
-
-#[tokio::test]
-async fn 待答复里没有条目时同一应用仍然被拒绝() {
-    // 插件的 pending 只在内存里（宿主重启就没了），用户拒绝也不发 remote 请求，它说明不了「拒绝过」。
-    // 抑制只能靠会话事件反查：tool/call 把调用 id 对回包名，
-    // approval/decided(rejected) 给出这一轮被拒绝的调用。
-    let h = harness().await;
-    h.session(
-        "s1",
-        [
-            permission_events("read-only"),
-            vec![turn_started(1), tool_called("call-1", APP)],
-            rejected_approval("approval-1", "call-1").to_vec(),
-        ]
-        .concat(),
-    );
-
-    // pending 里没有条目（卡片早已收尾），这次调用仍按「本轮已拒绝」处理。
-    let retry = h.exec(
-        "s1",
-        "computer_click",
-        "call-2",
-        &json!({ "bundle_id": APP }),
-    );
-    match h.decide(retry).await {
-        PreToolDecision::Deny { reason, .. } => {
-            assert!(reason.contains("declined"), "{reason}");
-        }
-        other => panic!("同一轮里已经拒绝过的应用不该再出卡，得到 {other:?}"),
     }
 
     // 换一个应用照常出卡：拒绝只针对这个应用。

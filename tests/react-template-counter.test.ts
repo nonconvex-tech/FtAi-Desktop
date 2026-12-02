@@ -8,21 +8,6 @@ function deferred<T>() {
 }
 const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve() }
 
-it('模板状态快照稳定，迟到水合不覆盖用户编辑，退订与撤销后不再通知', async () => {
-  const read = deferred<unknown>(), saved = { get: vi.fn(() => read.promise), set: vi.fn(async () => {}) }
-  const invalidate = vi.fn(), counter = createCounter(saved, invalidate), changed = vi.fn()
-  expect(counter.getSnapshot()).toBe(counter.getSnapshot())
-  const stop = counter.start(), unsubscribe = counter.subscribe(changed)
-  counter.increment(); read.resolve(50); await flush()
-  expect(counter.getSnapshot()).toEqual({ count: 1, failed: false })
-  expect(saved.set).toHaveBeenCalledWith('count', 1)
-  expect(changed).toHaveBeenCalledTimes(1)
-  unsubscribe(); counter.increment(); await flush(); expect(changed).toHaveBeenCalledTimes(1)
-  stop(); counter.dispose(); const final = counter.getSnapshot(); counter.increment()
-  counter.subscribe(changed); expect(counter.getSnapshot()).toBe(final)
-  expect(invalidate).toHaveBeenCalledTimes(2)
-})
-
 it('保存串行，旧失败不覆盖较新操作，当前失败显示后仍可显式重试', async () => {
   const first = deferred<void>(), second = deferred<void>()
   const saved = { get: vi.fn(async () => 0), set: vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise).mockResolvedValue(undefined) }

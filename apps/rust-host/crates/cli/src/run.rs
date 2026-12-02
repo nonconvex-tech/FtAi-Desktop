@@ -117,64 +117,6 @@ fn parse_cwd(cwd: Option<&str>) -> Result<PathBuf, BadArgs> {
     Ok(path)
 }
 
-/// `run` 之后的参数（供单元测试直接调用）。选项与任务可以穿插，`--` 之后都是任务；同一个选项给了几次时取最后一次。
-#[cfg(test)]
-pub fn parse(args: &[&str]) -> Result<RunArgs, BadArgs> {
-    let (mut provider, mut model, mut preset, mut reasoning, mut session, mut timeout, mut cwd) =
-        (None, None, None, None, None, None, None);
-    let mut json = false;
-    let mut task = Vec::new();
-    let mut rest = args.iter();
-    while let Some(&arg) = rest.next() {
-        if arg == "--" {
-            task.extend(rest.map(|arg| (*arg).to_owned()));
-            break;
-        }
-        if arg == "-" || !arg.starts_with('-') {
-            task.push(arg.to_owned());
-            continue;
-        }
-        let (name, inline) = match arg.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (arg, None),
-        };
-        if name == "--json" && inline.is_none() {
-            json = true;
-            continue;
-        }
-        let slot = match name {
-            "--provider" | "-p" => &mut provider,
-            "--model" | "-m" => &mut model,
-            "--preset" => &mut preset,
-            "--reasoning" => &mut reasoning,
-            "--session" | "-s" => &mut session,
-            "--timeout" | "-t" => &mut timeout,
-            "--cwd" | "-C" => &mut cwd,
-            _ => return Err(BadArgs::UnknownOption(arg.to_owned())),
-        };
-        let value = match inline {
-            Some(value) => value,
-            None => rest
-                .next()
-                .ok_or_else(|| BadArgs::MissingValue(name.to_owned()))?,
-        };
-        *slot = Some(value.to_owned());
-    }
-    let timeout = parse_timeout(timeout.as_deref())?;
-    let cwd = parse_cwd(cwd.as_deref())?;
-    Ok(RunArgs {
-        provider,
-        model,
-        preset: preset.unwrap_or_else(|| DEFAULT_PRESET.to_owned()),
-        reasoning,
-        session,
-        timeout,
-        cwd,
-        json,
-        task,
-    })
-}
-
 /// 要跑的任务：命令行上给了（不是 `-`）就用它，否则读 stdin；没给任务又在终端里时报错，不干等着输入。
 pub fn task(
     args: &[String],

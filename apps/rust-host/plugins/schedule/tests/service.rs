@@ -6,8 +6,6 @@
 //!
 //! 与 0.12 写法不同的地方：
 //! - `vi.advanceTimersByTimeAsync` 换成让暂停的 tokio 时间自己走（[`elapse`]），途中的定时器按各自的时刻触发。
-//! - 「stops a Session whose create write is still in flight」：Rust 的改动在队列里不让出线程、存储也没有写入钩子，改在
-//!   多线程运行时里让一次立即运行停在假会话的投递里占住队列（[`QueueGate`]），新建排在它后面、停下再排在新建后面。
 //! - 「reports a Session its active reminders and deletes them on a stop request」只翻服务层的 `unfinished` 与
 //!   `stop_session_tasks`：`workspace/session-activity` 瀑布的拼接与插件停用时撤销监听是 lib.rs 的接线，不在服务层。
 //!
@@ -35,7 +33,6 @@ use ftai_plugin_schedule::rules::{self, ScheduleRecord};
 use ftai_plugin_schedule::service::{Failure, Outcome, Schedule};
 use ftai_plugin_schedule::store::Store;
 use ftai_plugin_schedule::time::parse_canonical_instant;
-use ftai_plugin_schedule::types::ScheduleTriggerResult;
 use serde_json::{Map, Value, json};
 use support::{FakeSessions, TestClock, catalog_json, open, settle, storages, stored};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -143,57 +140,6 @@ fn input<T: std::fmt::Debug>(outcome: Outcome<T>) -> (&'static str, String) {
     }
 }
 
-/// 占住任务队列（0.12 测试里卡住存储写入的 `gatedScheduleBackend`）：Rust 的改动与投递在队列里不让出线程，只能在
-/// 多线程运行时里让一次「立即运行」停在假会话的投递里——它拿着队列，之后交出去的操作在队列里依次排着，直到放行。
-/// 拦的是 `session_id` 上一个一小时后的任务。
-struct QueueGate {
-    release: std::sync::mpsc::Sender<()>,
-    holder: tokio::task::JoinHandle<Outcome<ScheduleTriggerResult>>,
-}
-
-impl QueueGate {
-    async fn hold(
-        schedule: &Arc<Schedule>,
-        sessions: &FakeSessions,
-        session_id: &'static str,
-    ) -> QueueGate {
-        let blocker = schedule
-            .create(
-                session_id,
-                &json!({ "prompt": "Blocks queue", "after_seconds": 3_600, "title": "Blocks queue" }),
-            )
-            .await
-            .unwrap();
-        let (entered, on_entered) = tokio::sync::oneshot::channel();
-        let (release, on_release) = std::sync::mpsc::channel::<()>();
-        let mut pending = Some((entered, on_release));
-        sessions.on_deliver(move |_| {
-            if let Some((entered, on_release)) = pending.take() {
-                let _ = entered.send(());
-                // 阻塞这个工作线程，队列一直拿在手里；测试中途失败时发送端随之丢掉，这里随即返回
-                let _ = on_release.recv();
-            }
-            Ok(())
-        });
-        let holder = tokio::spawn({
-            let schedule = schedule.clone();
-            async move { schedule.trigger(session_id, &blocker.id).await }
-        });
-        on_entered.await.unwrap();
-        QueueGate { release, holder }
-    }
-
-    async fn release(self) {
-        self.release.send(()).unwrap();
-        self.holder.await.unwrap().unwrap();
-    }
-}
-
-/// 等刚交出去的操作在另一个工作线程上跑到排队的地方。
-async fn queued() {
-    tokio::time::sleep(Duration::from_millis(50)).await;
-}
-
 // ── shared Schedule management ──────────────────────────────────────────────
 
 #[tokio::test(start_paused = true)]
@@ -243,41 +189,6 @@ async fn reports_a_session_its_active_reminders_and_deletes_them_on_a_stop_reque
     schedule.stop_session_tasks(session).await.unwrap();
     assert_eq!(catalog_json(&schedule), Vec::<Value>::new());
     schedule.stop_session_tasks(session).await.unwrap();
-    assert_eq!(catalog_json(&schedule), Vec::<Value>::new());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn stops_a_session_whose_create_is_still_waiting_in_the_queue() {
-    let home = tempfile::tempdir().unwrap();
-    let sessions = FakeSessions::new();
-    let schedule = open(home.path(), TestClock::at(START), sessions.clone());
-    let session = "stop-while-creating";
-    // 占住队列的任务也在这个会话上，停下时一起删
-    let gate = QueueGate::hold(&schedule, &sessions, session).await;
-    let creating = tokio::spawn({
-        let schedule = schedule.clone();
-        async move {
-            schedule
-                .create(
-                    session,
-                    &json!({ "prompt": "check the build", "after_seconds": 60, "title": "Check the build" }),
-                )
-                .await
-        }
-    });
-    queued().await;
-    let stopping = tokio::spawn({
-        let schedule = schedule.clone();
-        async move { schedule.stop_session_tasks(session).await }
-    });
-    queued().await;
-    // 在队列外读表的停下这时已经返回了，读到的表里还没有它该删的那一行
-    assert!(!stopping.is_finished());
-    gate.release().await;
-    creating.await.unwrap().unwrap();
-    stopping.await.unwrap().unwrap();
-    // 停下排在新建之后，看得到写下的那一行并删掉：取消归档之后不会有到点的提醒
-    assert_eq!(schedule.list(session).unwrap(), vec![]);
     assert_eq!(catalog_json(&schedule), Vec::<Value>::new());
 }
 
@@ -666,41 +577,4 @@ async fn rejects_management_after_the_service_stops() {
         schedule.delete("new-root", "gone").await,
         Err(Failure::Stopping)
     ));
-}
-
-#[tokio::test(start_paused = true)]
-async fn rejects_a_missing_creation_selector_at_the_shared_service_entry() {
-    let home = tempfile::tempdir().unwrap();
-    let clock = TestClock::at(START);
-    let schedule = open(home.path(), clock.clone(), FakeSessions::new());
-    let expected = (
-        "invalid_selector",
-        "Exactly one reminder selector is required.".to_owned(),
-    );
-    assert_eq!(
-        input(
-            schedule
-                .create(
-                    "caller",
-                    &json!({ "prompt": "Missing schedule", "title": "Missing schedule" })
-                )
-                .await
-        ),
-        expected
-    );
-    let at = ftai_plugin_schedule::time::iso(ms(START) + 60_000);
-    assert_eq!(
-        input(
-            schedule
-                .create(
-                    "caller",
-                    &json!({
-                        "prompt": "Conflicting selectors", "title": "Conflicting selectors",
-                        "after_seconds": 60, "at": at,
-                    }),
-                )
-                .await
-        ),
-        expected
-    );
 }

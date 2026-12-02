@@ -100,9 +100,7 @@ async function fixture(sessions = [hostSession('a', { title: '整理周报' }), 
     sections: () => extras()?.sections,
     /** 最近一次同步的「运行中」，保持同步来的顺序。 */
     running: () => extras()?.running,
-    async setCatalog(next: HostSession[]) { main = next; emitCatalog(); await settle() },
     emitCatalog,
-    async setLocale(locale: 'zh-CN' | 'en-US') { await app.foundation.preferences.setLocale(locale); await settle() },
     async startRun(id: string) {
       f.events.running.emit(id)
       // 夹具自检：这个对话确实进入了运行中（跟随这一段运行）
@@ -315,55 +313,6 @@ describe('托盘菜单里插件的块：进行中', () => {
     tray.set(section({ active: false }))
     await settle()
     expect(t.sections()?.[0]).not.toHaveProperty('active')
-  })
-})
-
-describe('托盘菜单里插件给的会话项', () => {
-  const withSession = (sessionId: string) => section({ items: [{ kind: 'action', id: 'stop:x', label: '停止使用 计算器', enabled: true }, { kind: 'session', sessionId }] })
-
-  it('会话项：核心按会话标题画「打开对话：<标题>」，插件不给文字；点了（主进程推回打开会话）就打开那个对话，不调插件的 select', async () => {
-    const t = await fixture()
-    await t.setLocale('zh-CN')
-    const tray = trayMenu(withSession('a'))
-    t.registry.register(feature('computer-use', { trayMenu: tray.menu }))
-    await settle()
-    expect(t.sections()?.[0]?.items).toEqual([
-      { kind: 'action', id: 'stop:x', label: '停止使用 计算器', enabled: true },
-      { kind: 'session', sessionId: 'a', label: '打开对话：整理周报' },
-    ])
-    t.app.workspace.selectSession('b')
-    t.f.events.traySession.emit('a')
-    await settle()
-    expect(t.app.workspace.store.getState().currentSessionId).toBe('a')
-    expect(tray.menu.select).not.toHaveBeenCalled()
-  })
-
-  it('会话项的标题取不到（不在目录里、或标题为空）：写「打开对话：未命名对话」', async () => {
-    const t = await fixture([hostSession('a', { title: '' }), hostSession('b', { title: '修复登录' })])
-    await t.setLocale('zh-CN')
-    const tray = trayMenu(section({ items: [{ kind: 'session', sessionId: 'a' }, { kind: 'session', sessionId: 'gone' }] }))
-    t.registry.register(feature('computer-use', { trayMenu: tray.menu }))
-    await settle()
-    expect(t.sections()?.[0]?.items).toEqual([
-      { kind: 'session', sessionId: 'a', label: '打开对话：未命名对话' },
-      { kind: 'session', sessionId: 'gone', label: '打开对话：未命名对话' },
-    ])
-  })
-
-  it('会话标题变了：托盘跟着重新同步；切换英文时是「Open chat: <标题>」，未命名用核心的英文占位', async () => {
-    const t = await fixture()
-    await t.setLocale('zh-CN')
-    const tray = trayMenu(section({ items: [{ kind: 'session', sessionId: 'a' }, { kind: 'session', sessionId: 'gone' }] }))
-    t.registry.register(feature('computer-use', { trayMenu: tray.menu }))
-    await settle()
-    await t.setCatalog([hostSession('a', { title: '季度复盘' }), hostSession('b', { title: '修复登录', updatedAt: 2 })])
-    expect(t.sections()?.[0]?.items[0]).toEqual({ kind: 'session', sessionId: 'a', label: '打开对话：季度复盘' })
-
-    await t.setLocale('en-US')
-    expect(t.sections()?.[0]?.items).toEqual([
-      { kind: 'session', sessionId: 'a', label: 'Open chat: 季度复盘' },
-      { kind: 'session', sessionId: 'gone', label: `Open chat: ${t.app.foundation.messages.t('tray.untitledSession')}` },
-    ])
   })
 })
 

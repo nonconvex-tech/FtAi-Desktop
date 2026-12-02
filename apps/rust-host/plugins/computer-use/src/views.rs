@@ -444,8 +444,7 @@ impl ViewBoard {
     }
 }
 
-/// 完成态卡片保留多久（毫秒）：与画中画核心的退场计时 `AGENT_VIEW_DONE_LINGER_MS` 同值，两边由
-/// `tests/fixtures/views-contract.json` 的 `doneLingerMs` 锁住。
+/// 完成态卡片保留多久（毫秒）：与画中画核心的退场计时 `AGENT_VIEW_DONE_LINGER_MS` 同值。
 pub const DONE_LINGER_MS: u64 = 30_000;
 
 /// 小程序 `app.icon` 回的 PNG（base64）换成卡片的 `icon`：`data:image/png;base64,` 开头的地址。

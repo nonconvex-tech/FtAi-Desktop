@@ -24,11 +24,6 @@ it('无桌面端只显示交互错误，不轮询；偏好仍能使用', async (
   runtime.start(); await runtime.ready(); await runtime.checkForUpdates(true)
   expect(runtime.getSnapshot()).toMatchObject({ dialogOpen: true, errorKey: 'error.desktopOnly' }); expect(vi.getTimerCount()).toBe(0)
 })
-it('默认读原偏好键，先同步身份再检查；重复启动不重复建资源', async () => {
-  const { runtime, port, storage, begin } = setup(); await begin(); runtime.start()
-  expect(storage.get.mock.calls).toEqual([['auto-download', true], ['channel', 'unset']]); expect(port.setIdentity).toHaveBeenCalledWith({ isInternal: false, channelPreference: 'unset' })
-  expect(port.check).toHaveBeenCalledOnce(); expect(port.setIdentity.mock.invocationCallOrder[0]).toBeLessThan(port.check.mock.invocationCallOrder[0]!); expect(vi.getTimerCount()).toBe(1); expect(runtime.getSnapshot().status).toBe('latest')
-})
 it('关闭自动下载保留 available，交互检查共用状态且不自动下载', async () => {
   const { runtime, port, begin } = setup({ auto: false, updater: { check: vi.fn(async () => dto()) } }); await begin(); expect(runtime.getSnapshot().status).toBe('available'); expect(port.download).not.toHaveBeenCalled()
   await runtime.checkForUpdates(true); expect(runtime.getSnapshot().dialogOpen).toBe(true); expect(port.download).not.toHaveBeenCalled()

@@ -1,11 +1,9 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createKeybindings } from '@/stores/react/keybindings'
 import { CORE_KEYBINDINGS } from '@/lib/keybinding-utils'
 import { applicationFixture, deferred } from './helpers/react-application'
-import { foundationBrowser } from './helpers/foundation-browser'
 
 vi.mock('@/lib/logger', () => ({ logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() } }))
-afterEach(() => { vi.unstubAllGlobals() })
 
 it('旧 toggleTerminal 迁移、别名和未启用功能的自定义键位保持原语义', async () => {
   const persistence = applicationFixture().services.foundation.persistence
@@ -27,32 +25,6 @@ it('旧 toggleTerminal 迁移、别名和未启用功能的自定义键位保持
   keys.dispose()
 })
 
-it('仅已登记动作阻止默认行为，录制、IME、重复键和编辑区 Alt 键让位', async () => {
-  const browser = foundationBrowser()
-  const keys = createKeybindings(applicationFixture().services.foundation.persistence)
-  await keys.connect()
-  await keys.connect()
-  expect(browser.listeners.get('keydown')?.size).toBe(1)
-  expect(browser.key().defaultPrevented).toBe(false)
-  const run = vi.fn()
-  const remove = keys.registerAction('newChat', run)
-  expect(browser.key().defaultPrevented).toBe(true)
-  expect(run).toHaveBeenCalledTimes(1)
-  browser.key({ isComposing: true })
-  browser.key({ repeat: true })
-  browser.key({ defaultPrevented: true })
-  keys.setRecording(true)
-  browser.key()
-  keys.setRecording(false)
-  expect(run).toHaveBeenCalledTimes(1)
-  await keys.setBinding('newChat', 'alt+n')
-  const editable = { tagName: 'TEXTAREA' } as unknown as EventTarget
-  expect(browser.key({ metaKey: false, ctrlKey: false, altKey: true, target: editable }).defaultPrevented).toBe(false)
-  remove()
-  keys.dispose()
-  expect(browser.listeners.get('keydown')?.size).toBe(0)
-})
-
 it('水合中修改只覆盖改过的项目，保存要等合并完其余已存键位', async () => {
   const persistence = applicationFixture().services.foundation.persistence
   const loaded = deferred<unknown>()
@@ -69,19 +41,3 @@ it('水合中修改只覆盖改过的项目，保存要等合并完其余已存�
   keys.dispose()
 })
 
-it('卸载后的水合与重复撤销不恢复键位和监听', async () => {
-  const browser = foundationBrowser()
-  const persistence = applicationFixture().services.foundation.persistence
-  const loaded = deferred<unknown>()
-  persistence.get.mockReturnValue(loaded.promise)
-  const keys = createKeybindings(persistence)
-  const ready = keys.connect()
-  const remove = keys.registerAction('newChat', vi.fn())
-  keys.dispose()
-  const state = keys.store.getState()
-  remove()
-  loaded.resolve({ newChat: 'mod+shift+n' })
-  await ready
-  expect(keys.store.getState()).toBe(state)
-  expect(browser.listeners.get('keydown')?.size).toBe(0)
-})

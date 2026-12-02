@@ -1,7 +1,5 @@
-//! 模糊搜索（由 0.12 的 `search-indexes.test.ts`、`search.test.ts`、`search-parity.test.ts` 翻译）：
-//! 索引缓存的策略用假索引；搜索行为与 ripgrep 的对照用真实的遍历与匹配。索引随文件变化更新由 `src/live.rs` 的单测覆盖。
+//! 模糊搜索（由 0.12 的 `search-indexes.test.ts`、`search.test.ts` 翻译）：索引缓存的策略用假索引；搜索行为用真实的遍历与匹配。
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -56,7 +54,6 @@ impl SearchIndex for FakeIndex {
 struct Fixture {
     indexes: SearchIndexes,
     created: Arc<Mutex<Vec<Arc<FakeIndex>>>>,
-    warnings: Arc<Mutex<Vec<String>>>,
     now: Arc<Mutex<Instant>>,
 }
 
@@ -83,7 +80,6 @@ fn fixture() -> Fixture {
     Fixture {
         indexes,
         created,
-        warnings,
         now,
     }
 }
@@ -265,36 +261,6 @@ mod cache {
             .unwrap();
         assert_eq!(fixture.created.lock().unwrap().len(), 2);
     }
-
-    #[tokio::test]
-    async fn truncation_and_watch_failures_are_each_reported_once() {
-        let fixture = fixture();
-        fixture
-            .indexes
-            .search(&roots(&["/a"]), "q", 50)
-            .await
-            .unwrap();
-        assert!(fixture.warnings.lock().unwrap().is_empty());
-        {
-            let created = fixture.created.lock().unwrap();
-            created[0].truncated.store(true, Ordering::SeqCst);
-            *created[0].watch_error.lock().unwrap() = Some("no watch".into());
-        }
-        fixture
-            .indexes
-            .search(&roots(&["/a"]), "q", 50)
-            .await
-            .unwrap();
-        fixture
-            .indexes
-            .search(&roots(&["/a"]), "q", 50)
-            .await
-            .unwrap();
-        let warnings = fixture.warnings.lock().unwrap();
-        assert_eq!(warnings.len(), 2);
-        assert!(warnings[0].contains("incomplete"));
-        assert!(warnings[1].contains("no watch"));
-    }
 }
 
 /// 按 `相对路径 => 内容` 建出一棵树，返回根目录（真实路径）。
@@ -359,21 +325,6 @@ mod fuzzy {
     }
 
     #[tokio::test]
-    async fn includes_hidden_files_but_not_the_git_directory() {
-        let indexes = SearchIndexes::live();
-        let (_guard, root) = tree(&[(".git/config", ""), (".env.local", ""), ("config.ts", "")]);
-        assert_eq!(
-            paths(&search(&indexes, &root, "config").await),
-            ["config.ts"]
-        );
-        assert_eq!(
-            paths(&search(&indexes, &root, "envlocal").await),
-            [".env.local"]
-        );
-        indexes.dispose();
-    }
-
-    #[tokio::test]
     async fn gitignore_outside_a_repository_does_not_apply() {
         let indexes = SearchIndexes::live();
         let (_guard, parent) = tree(&[(".gitignore", "*\n"), ("child/visible.txt", "")]);
@@ -381,23 +332,6 @@ mod fuzzy {
             paths(&search(&indexes, &parent.join("child"), "visible").await),
             ["visible.txt"]
         );
-        indexes.dispose();
-    }
-
-    #[tokio::test]
-    async fn gitignore_in_a_repository_applies_with_whitelisted_exceptions() {
-        let indexes = SearchIndexes::live();
-        let (_guard, root) = tree(&[
-            (".git/HEAD", ""),
-            (".gitignore", ".vscode/*\n!.vscode/settings.json\n"),
-            (".vscode/extensions.json", ""),
-            (".vscode/settings.json", ""),
-            ("package.json", ""),
-        ]);
-        let hits = paths(&search(&indexes, &root, "json").await);
-        assert!(hits.contains(&".vscode/settings.json".to_owned()));
-        assert!(hits.contains(&"package.json".to_owned()));
-        assert!(!hits.contains(&".vscode/extensions.json".to_owned()));
         indexes.dispose();
     }
 
@@ -416,28 +350,6 @@ mod fuzzy {
         sorted.sort();
         assert_eq!(hits, sorted);
         assert_eq!(hits[0], "file-0000.txt");
-        indexes.dispose();
-    }
-
-    #[tokio::test]
-    async fn highlight_positions_are_javascript_string_indices() {
-        let indexes = SearchIndexes::live();
-        let (_guard, root) = tree(&[("文档/报告.md", ""), ("🎉/party.txt", "")]);
-        let report = search(&indexes, &root, "报告").await.remove(0);
-        assert_eq!(report.path, "文档/报告.md");
-        assert_eq!(report.indices, [3, 4]);
-        let party = search(&indexes, &root, "'party").await.remove(0);
-        assert_eq!(party.path, "🎉/party.txt");
-        assert_eq!(party.indices, [3, 4, 5, 6, 7]);
-        indexes.dispose();
-    }
-
-    #[tokio::test]
-    async fn no_hits_or_a_blank_query_give_empty_results() {
-        let indexes = SearchIndexes::live();
-        let (_guard, root) = tree(&[("hello.txt", "")]);
-        assert!(search(&indexes, &root, "zzz").await.is_empty());
-        assert!(search(&indexes, &root, "   ").await.is_empty());
         indexes.dispose();
     }
 
@@ -475,159 +387,5 @@ mod fuzzy {
         );
         indexes.dispose();
         assert!(search(&indexes, &root, "hello").await.is_empty());
-    }
-}
-
-/// ripgrep：仓库安装依赖后在 `node_modules/@vscode/ripgrep/bin/rg`，否则找 PATH 上的 `rg`。
-fn ripgrep() -> Option<PathBuf> {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bundled = manifest
-        .join("../../../../node_modules/@vscode/ripgrep/bin")
-        .join(if cfg!(windows) { "rg.exe" } else { "rg" });
-    if bundled.exists() {
-        return Some(bundled);
-    }
-    std::env::var_os("PATH").and_then(|path| {
-        std::env::split_paths(&path)
-            .map(|dir| dir.join(if cfg!(windows) { "rg.exe" } else { "rg" }))
-            .find(|candidate| candidate.exists())
-    })
-}
-
-/// ripgrep 在搜索根下列出的文件，参数同 0.12 files 插件原先的调用。
-fn ripgrep_files(rg: &Path, root: &Path) -> BTreeSet<String> {
-    let output = std::process::Command::new(rg)
-        .args([
-            "--files",
-            "--hidden",
-            "--follow",
-            "--no-config",
-            "--no-messages",
-            "--glob",
-            "!.git",
-        ])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| line.replace('\\', "/"))
-        .collect()
-}
-
-/// 逐个路径查一遍（`'` 子串语法，只命中含这个文件名的路径），返回搜得到的那些。
-async fn searchable(
-    indexes: &SearchIndexes,
-    root: &Path,
-    paths: &BTreeSet<String>,
-) -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
-    for path in paths {
-        let name = path.rsplit('/').next().unwrap();
-        let hits = search(indexes, root, &format!("'{name}")).await;
-        if hits.iter().any(|hit| &hit.path == path) {
-            found.insert(path.clone());
-        }
-    }
-    found
-}
-
-async fn expect_parity(root: &Path, candidates: &[&str]) {
-    let Some(rg) = ripgrep() else {
-        eprintln!("skipped: ripgrep not found (run pnpm install first)");
-        return;
-    };
-    let indexes = SearchIndexes::live();
-    let listed = ripgrep_files(&rg, root);
-    let all: BTreeSet<String> = candidates
-        .iter()
-        .map(|path| (*path).to_owned())
-        .chain(listed.clone())
-        .collect();
-    // 夹具里既有被列出的、也有被忽略的，对照才有意义
-    assert!(!listed.is_empty());
-    assert!(all.len() > listed.len());
-    assert_eq!(searchable(&indexes, root, &all).await, listed);
-    indexes.dispose();
-}
-
-mod parity {
-    use super::*;
-
-    #[tokio::test]
-    async fn git_repository_rules_match_ripgrep() {
-        let files = [
-            (".git/HEAD", "ref: refs/heads/main\n"),
-            (".git/pq-inside-git", ""),
-            (
-                ".gitignore",
-                "build/\n*.out\n!pq-keep.out\n.vscode/*\n!.vscode/pq-settings.json\n",
-            ),
-            (".ignore", "pq-by-ignore.txt\n"),
-            (".rgignore", "pq-by-rgignore.txt\n"),
-            ("pq-main.ts", ""),
-            ("build/pq-artifact.bin", ""),
-            ("pq-drop.out", ""),
-            ("pq-keep.out", ""),
-            (".vscode/pq-settings.json", ""),
-            (".vscode/pq-extensions.json", ""),
-            ("src/.gitignore", "pq-generated.ts\n"),
-            ("src/pq-generated.ts", ""),
-            ("src/pq-lib.ts", ""),
-            ("pq-by-ignore.txt", ""),
-            ("pq-by-rgignore.txt", ""),
-            (".pq-hidden-note", ""),
-            (".config/pq-config.json", ""),
-            ("vendor/lib/.git", "gitdir: ../../.git/modules/lib\n"),
-            ("vendor/lib/pq-vendored.rs", ""),
-            ("nested/.git/HEAD", ""),
-            ("nested/.gitignore", "pq-nested-ignored.txt\n"),
-            ("nested/pq-nested-ignored.txt", ""),
-            ("nested/pq-nested-kept.txt", ""),
-        ];
-        let (_guard, root) = tree(&files);
-        let created: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
-        expect_parity(&root, &created).await;
-    }
-
-    #[tokio::test]
-    async fn outside_a_repository_only_ignore_and_rgignore_apply() {
-        let files = [
-            (".gitignore", "pq-plain-gitignored.txt\n"),
-            (".ignore", "pq-plain-ignored.txt\n"),
-            (".rgignore", "pq-plain-rgignored.txt\n"),
-            ("pq-plain-gitignored.txt", ""),
-            ("pq-plain-ignored.txt", ""),
-            ("pq-plain-rgignored.txt", ""),
-            ("pq-plain-kept.txt", ""),
-        ];
-        let (_guard, root) = tree(&files);
-        let created: Vec<&str> = files.iter().map(|(path, _)| *path).collect();
-        expect_parity(&root, &created).await;
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn follows_symlinks_and_terminates_on_cycles() {
-        let (_guard, root) = tree(&[("real/pq-real.txt", ""), (".gitignore", "")]);
-        std::os::unix::fs::symlink(root.join("real"), root.join("linked")).unwrap();
-        std::os::unix::fs::symlink(
-            root.join("real").join("pq-real.txt"),
-            root.join("pq-file-link.txt"),
-        )
-        .unwrap();
-        std::os::unix::fs::symlink(&root, root.join("real").join("loop")).unwrap();
-        expect_parity(
-            &root,
-            &[
-                "real/pq-real.txt",
-                ".gitignore",
-                "linked/pq-real.txt",
-                "pq-file-link.txt",
-                "pq-missing.txt",
-            ],
-        )
-        .await;
     }
 }

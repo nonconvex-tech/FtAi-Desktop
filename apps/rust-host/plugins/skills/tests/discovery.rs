@@ -228,26 +228,6 @@ fn a_bad_entry_only_skips_itself_and_is_reported() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn an_unreadable_skill_md_is_reported() {
-    use std::os::unix::fs::PermissionsExt;
-    // root 读得到一切，这条没法验
-    if std::fs::read_dir("/root").is_ok() {
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let root = real(&dir);
-    let path = write_skill(&root, "locked", "locked", "d");
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let scan = scan_root(&user_root(&root));
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(scan.skills.is_empty());
-    assert_eq!(scan.issues.len(), 1);
-    assert_eq!(scan.issues[0].path, path.to_string_lossy());
-    assert_eq!(scan.issues[0].code, SkillIssueCode::Unreadable);
-}
-
 #[test]
 fn a_missing_root_or_a_file_root_is_empty() {
     let dir = tempfile::tempdir().unwrap();

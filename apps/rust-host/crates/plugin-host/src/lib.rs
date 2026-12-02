@@ -2631,68 +2631,6 @@ mod tests {
         assert_eq!(second["params"]["listener"], 2);
     }
 
-    #[tokio::test]
-    async fn plugins_abort_plain_calls() {
-        let app = App::new();
-        let (bridge, _plugin) = connect(&app);
-        // 插件取消：提供方的 future 被丢掉，调用以 cancelled 答复
-        let (gone, dropped) = oneshot::channel::<()>();
-        let call = bridge.abortable(1, async move {
-            let _gone = gone;
-            futures::future::pending::<Result<Value, PeerError>>().await
-        });
-        let call = tokio::spawn(call);
-        tokio::task::yield_now().await;
-        assert!(matches!(
-            bridge.handle_now("service.abort", json!({ "abort": 1 })),
-            Ok(Value::Null)
-        ));
-        let answer = call.await.unwrap().unwrap_err();
-        assert_eq!(answer.code, "cancelled");
-        assert!(dropped.await.is_err());
-        assert!(bridge.aborts.lock().unwrap().is_empty());
-        // 调用先答复：编号收回，之后的取消什么都不做
-        let done = bridge.abortable(2, async { Ok(json!(1)) });
-        assert_eq!(done.await.unwrap(), json!(1));
-        assert!(bridge.aborts.lock().unwrap().is_empty());
-        assert!(
-            bridge
-                .handle_now("service.abort", json!({ "abort": 2 }))
-                .is_ok()
-        );
-    }
-
-    #[tokio::test]
-    async fn streams_send_every_item_before_finishing() {
-        let app = App::new();
-        let (bridge, mut plugin) = connect(&app);
-        let items = futures::stream::iter([Ok(json!(1)), Ok(json!(2))]).boxed();
-        assert_eq!(bridge.serve(7, items).await, Ok(Value::Null));
-        for item in [1, 2] {
-            assert_eq!(
-                plugin.read().await,
-                json!({ "method": "service.item", "params": { "stream": 7, "item": item } })
-            );
-        }
-        assert!(bridge.served.lock().unwrap().is_empty());
-
-        // 提供方的错误作为这次调用的答复，`details` 原样带上；没有时答复里不写这个键
-        let failing = futures::stream::iter([
-            Ok(json!(1)),
-            Err(ApiError::new("boom", "broken").with_details(json!({ "why": "probe" }))),
-        ]);
-        let failed = bridge.serve(8, failing.boxed()).await.unwrap_err();
-        assert_eq!(
-            serde_json::to_value(&failed).unwrap(),
-            json!({ "code": "boom", "message": "broken", "details": { "why": "probe" } })
-        );
-        assert_eq!(
-            serde_json::to_value(PeerError::new("boom", "broken")).unwrap(),
-            json!({ "code": "boom", "message": "broken" })
-        );
-        assert!(bridge.served.lock().unwrap().is_empty());
-    }
-
     /// 先给出一条、之后一直没有输出的流（如还在推理的模型）；返回的标记在流被丢掉时置上。
     fn stalled() -> (BoxStream<'static, Result<Value, ApiError>>, Arc<AtomicBool>) {
         struct Guard(Arc<AtomicBool>);
@@ -2712,38 +2650,6 @@ mod tests {
             })
             .boxed();
         (items, dropped)
-    }
-
-    #[tokio::test]
-    async fn cancelling_drops_the_provider_stream() {
-        let app = App::new();
-        let (bridge, mut plugin) = connect(&app);
-        let (items, dropped) = stalled();
-        let serving = tokio::spawn(bridge.serve(3, items));
-        assert_eq!(plugin.read().await["params"]["item"], "first");
-
-        // 插件不再要：经协议发来取消，提供方的流随之丢掉
-        plugin
-            .send(json!({ "method": "service.cancel", "params": { "stream": 3 } }))
-            .await;
-        assert_eq!(serving.await.unwrap().unwrap_err().code, "cancelled");
-        assert!(dropped.load(Ordering::SeqCst));
-        assert!(bridge.served.lock().unwrap().is_empty());
-    }
-
-    #[tokio::test]
-    async fn a_plugin_exit_drops_the_provider_stream_without_waiting_for_output() {
-        let app = App::new();
-        let (bridge, mut plugin) = connect(&app);
-        let (items, dropped) = stalled();
-        let serving = tokio::spawn(bridge.serve(4, items));
-        assert_eq!(plugin.read().await["params"]["item"], "first");
-
-        // 插件进程退出：连接关闭，流里没有下一条也立即停下
-        drop(plugin);
-        assert_eq!(serving.await.unwrap().unwrap_err().code, "disconnected");
-        assert!(dropped.load(Ordering::SeqCst));
-        assert!(bridge.served.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

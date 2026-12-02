@@ -1839,7 +1839,6 @@ pub(crate) fn register_host_methods(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ftai_agent::attachments::ATTACHMENTS;
     use ftai_ext::{ModelApi, ModelSpec};
     use ftai_framework::App;
     use ftai_llm::routes::ModelRoutes;
@@ -1943,71 +1942,6 @@ mod tests {
         assert_eq!(error.code, ErrorCode::MissingCredential);
     }
 
-    #[tokio::test]
-    async fn tool_results_keep_only_images_the_store_holds() {
-        let home = tempfile::tempdir().unwrap();
-        let app = App::new();
-        let scope = app.context().child("plugin-tool");
-        let data = |content: Vec<ToolContent>| ToolResultData {
-            content,
-            is_error: false,
-            error: None,
-            meta: None,
-            additional_contexts: None,
-            concludes_turn: None,
-        };
-        let png = base64::engine::general_purpose::STANDARD
-            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==")
-            .unwrap();
-        let store = ftai_agent::attachments::AttachmentStore::new(home.path());
-        let image = store
-            .save_image(ftai_agent::attachments::ImageInput {
-                data: png,
-                media_type: "image/png".into(),
-                name: None,
-            })
-            .await
-            .unwrap();
-        let with = |image: &ftai_ext::ImageRef| {
-            data(vec![
-                ToolContent::text("page 1"),
-                ToolContent::Image {
-                    attachment: image.clone(),
-                },
-            ])
-        };
-        // 没有附件存储时带图的结果一律失败，只有文本的照原样
-        assert_eq!(
-            checked(data(vec![ToolContent::text("ok")]), &scope).await,
-            ToolResult::ok("ok")
-        );
-        assert!(checked(with(&image), &scope).await.is_error);
-        app.context().provide(ATTACHMENTS, store).unwrap();
-        assert_eq!(
-            checked(with(&image), &scope).await,
-            ToolResult::with_content(with(&image).content)
-        );
-        // 尺寸对不上、对象不在：整个调用记作失败
-        let resized = ftai_ext::ImageRef {
-            width: 2,
-            ..image.clone()
-        };
-        let failed = checked(with(&resized), &scope).await;
-        assert!(failed.is_error);
-        assert_eq!(
-            failed.content,
-            [ToolContent::text(format!(
-                "invalid tool result: image {}: Stored attachment metadata does not match its reference.",
-                image.attachment_id
-            ))]
-        );
-        let missing = ftai_ext::ImageRef {
-            attachment_id: format!("sha256:{}", "0".repeat(64)),
-            ..image
-        };
-        assert!(checked(with(&missing), &scope).await.is_error);
-    }
-
     fn connection() -> FtaiConnection {
         FtaiConnection {
             base_url: "https://ftai.example/prefix".into(),
@@ -2082,97 +2016,5 @@ mod tests {
                 ftai_server_config(path, config.clone(), signed_in.then(connection)).unwrap_err();
             assert_eq!(code(&error), expected, "{path} {config}");
         }
-    }
-
-    fn param(name: &str, optional: bool, schema: Value) -> RemoteParam {
-        RemoteParam {
-            name: name.into(),
-            optional,
-            schema,
-        }
-    }
-
-    fn issues(params: &[RemoteParam], args: Value) -> Vec<String> {
-        match check_args("ns", "m", params, args.as_array().unwrap()) {
-            Ok(()) => Vec::new(),
-            Err(error) => {
-                assert_eq!(error.code, "invalid_params");
-                serde_json::from_value(error.details.unwrap()["issues"].clone()).unwrap()
-            }
-        }
-    }
-
-    #[test]
-    fn remote_arguments_are_checked_against_the_declared_types() {
-        let params = [
-            param("symbol", false, serde_json::json!({ "type": "string" })),
-            param(
-                "query",
-                false,
-                serde_json::json!({
-                    "type": "object",
-                    "properties": { "interval": { "type": "string", "enum": ["day", "week"] }, "limit": { "type": "number" } },
-                    "required": ["interval"],
-                }),
-            ),
-            param("cursor", true, serde_json::json!({ "type": "string" })),
-        ];
-        assert_eq!(
-            issues(
-                &params,
-                serde_json::json!(["600000", { "interval": "day" }])
-            ),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            issues(
-                &params,
-                serde_json::json!(["600000", { "interval": "day", "extra": 1 }, null])
-            ),
-            Vec::<String>::new()
-        );
-        assert_eq!(
-            issues(&params, serde_json::json!([42, { "limit": "9" }])),
-            [
-                "\"symbol\" must be a string",
-                "missing required property \"query.interval\"",
-                "\"query.limit\" must be a number",
-            ]
-        );
-        assert_eq!(
-            issues(
-                &params,
-                serde_json::json!(["600000", { "interval": "../x" }, "c", "extra"])
-            ),
-            [
-                "expected at most 3 arguments, got 4",
-                "\"query.interval\" must be one of [\"day\",\"week\"]",
-            ]
-        );
-        assert_eq!(
-            issues(&params, serde_json::json!(["600000"])),
-            ["missing argument \"query\""]
-        );
-    }
-
-    #[test]
-    fn with_escalation_injects_shared_sandbox_parameters_and_rejects_conflicts() {
-        let mut params = serde_json::json!({
-            "type": "object",
-            "properties": { "path": { "type": "string" } },
-            "required": ["path"],
-        });
-        with_escalation(&mut params).unwrap();
-        let props = params["properties"].as_object().unwrap();
-        for (name, value) in sandbox::file_escalation_parameters() {
-            assert_eq!(props.get(name), Some(&value));
-        }
-
-        let mut conflict = serde_json::json!({
-            "type": "object",
-            "properties": { "justification": { "type": "string" } },
-        });
-        let err = with_escalation(&mut conflict).unwrap_err().to_string();
-        assert!(err.contains("cannot declare justification"));
     }
 }

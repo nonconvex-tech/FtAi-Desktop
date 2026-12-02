@@ -1,5 +1,5 @@
 {
-  "about": "电脑操控画中画给界面的远程方法：方法名、参数字段、卡片与帧推送条目的字段。Rust 一侧（apps/rust-host/plugins/computer-use/tests/views_remote.rs 的契约用例）按这里的方法名与参数真的调用宿主插件，核对读状态之后推来的卡片（activeAt 除外；带图标、光标为 null）与帧条目和这里相同；界面一半（根目录 tests/agent-view-computer-use.test.ts）挂上应用的桥与电脑操控插件，核对插件发到宿主协议上的方法名与参数和这里相同，并把这里的卡片与帧条目喂给插件的画面源。改名必须两侧一起改，否则有一侧变红。 doneLingerMs 是完成态卡片保留多久（毫秒）：Rust 一侧的 DONE_LINGER_MS 与核心的 AGENT_VIEW_DONE_LINGER_MS 都要等于它。 setCursorSetting.notSavedCode 是开关写不进去时的错误码：Rust 一侧让开关文件写不进去、核对回的是它，界面一半的用例从这里读它。 帧推送的解码配置与真实小程序一致，不带 description（固定出 Annex B）。",
+  "about": "电脑操控画中画给界面的远程方法：方法名、参数字段、卡片与帧推送条目的字段。doneLingerMs 是完成态卡片保留多久（毫秒），与 Rust 一侧的 DONE_LINGER_MS、核心的 AGENT_VIEW_DONE_LINGER_MS 同值。setCursorSetting.notSavedCode 是开关写不进去时的错误码，界面一半的用例从这里读它。帧推送的解码配置与真实小程序一致，不带 description（固定出 Annex B）。",
   "session": "contract-session",
   "views": {
     "method": "ftaiComputerUse.views",

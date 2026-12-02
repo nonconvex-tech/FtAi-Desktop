@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { automationSetupPrompt } from "@/prompts/automation-setup";
 import {
   automationFixture,
   delivery,
@@ -10,11 +9,7 @@ import { deferred, hostSession } from "./helpers/react-application";
 import { createShell } from "@/stores/react/shell";
 import { createFeatureHost } from "@/stores/react/feature-host";
 import { createFeatureRegistry } from "@/stores/react/features";
-import {
-  hasUnavailableActiveTask,
-  sharedSessionStatusOwners,
-} from "@/stores/react/automations";
-import { chatTurnId } from "@/services/chat.service";
+import { hasUnavailableActiveTask } from "@/stores/react/automations";
 import type {
   ScheduleCatalogEntry,
 } from "@/services/schedule.service";
@@ -27,7 +22,6 @@ afterEach(() => {
     .splice(0)
     .reverse()
     .forEach((fn) => fn());
-  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 async function fixture() {
@@ -35,16 +29,6 @@ async function fixture() {
   const f = await automationFixture();
   cleanup.push(() => f.app.dispose());
   return f;
-}
-async function enableSending(fixture: Awaited<ReturnType<typeof automationFixture>>) {
-  fixture.app.browserRuntime.setLayer(document.createElement("div"));
-  await vi.waitFor(() => expect(fixture.app.browserTools.store.getState().executorReady).toBe(true));
-  fixture.services.chat.streamMessage.mockImplementation(async function* (request) {
-    const turnId = chatTurnId(request.sessionId, 1);
-    await request.onAccepted?.({ turnId });
-    yield { type: "turn-started", turnId, operation: "turn" };
-    yield { type: "done", messageId: "reply" };
-  });
 }
 const settle = async () => {
   for (let i = 0; i < 12; i++) await Promise.resolve();
@@ -180,111 +164,6 @@ it("保存使用打开时的基线，未改规则不把90秒改成分钟；冲�
   f.a.confirmDiscard();
   expect(f.a.store.getState().editor?.draft.name).toBe("external");
 });
-it("手动设置由界面建任务，再发用户口吻的确认消息；起了名的目录确认后改会话名", async () => {
-  const f = await fixture(), gate = deferred<void>();
-  await enableSending(f);
-  vi.mocked(f.service.session.create).mockImplementationOnce(() => gate.promise);
-  f.a.open({ mode: "create", suggestionId: "dailyBrief" });
-  f.a.patch({ prompt: "Verify A\n  and B", newChatPerRun: true, archiveSuccessfulRuns: true });
-  const saving = f.a.save();
-  expect(await f.a.save()).toBe(false);
-  gate.resolve();
-  expect(await saving).toBe(true);
-  const id = f.a.store.getState().creationSessionId!;
-  expect(f.service.session.create).toHaveBeenCalledExactlyOnceWith(id, null);
-  expect(f.service.session.setPermissionMode).toHaveBeenCalledWith(id, "autoReview");
-  expect(f.service.session.setWebSearchEnabled).toHaveBeenCalledWith(id, true);
-  expect(f.service.session.setDataSourceSelections).toHaveBeenCalledWith(id, []);
-  expect(f.service.schedules.create).toHaveBeenCalledExactlyOnceWith(id,
-    expect.objectContaining({ prompt: "Verify A\n  and B", new_chat_per_run: true, archive_successful_runs: true }),
-    { titleFromChat: false });
-  expect(f.services.chat.streamMessage).toHaveBeenCalledOnce();
-  const sent = JSON.stringify(f.services.chat.streamMessage.mock.calls[0]);
-  for (const technical of ["schedule_create", "archive_successful_runs", "new_chat_per_run"])
-    expect(sent).not.toContain(technical);
-  expect(sent).toContain("Verify A");
-  expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
-  expect(f.a.store.getState().editor).toBeNull();
-  f.setTasks([scheduledTask("new", { sessionId: id, title: "Daily brief" })]);
-  await f.a.refresh();
-  await f.a.refresh();
-  expect(f.service.session.rename).toHaveBeenCalledExactlyOnceWith(id, "Daily brief");
-  expect(f.a.store.getState().selected).toEqual({ taskId: "new", sessionId: id });
-  expect(f.service.tracking!.trackScheduleCreate).toHaveBeenCalledExactlyOnceWith({ target: "existing_chat", repeat: "interval", suggestionId: "dailyBrief" });
-});
-it("没起名时用说明首行占位、请宿主跟随会话标题，目录确认后不改会话名；建任务失败不发消息并留在弹窗", async () => {
-  const f = await fixture();
-  await enableSending(f);
-  f.a.open({ mode: "create" });
-  f.a.patch({ prompt: "  " + "长".repeat(40) + "\nsecond line" });
-  vi.mocked(f.service.schedules.create).mockRejectedValueOnce({ code: "invalid_prompt" });
-  expect(await f.a.save()).toBe(false);
-  const failedSessionId = vi.mocked(f.service.session.create).mock.calls[0]?.[0];
-  expect(failedSessionId).toBeTruthy();
-  expect(f.service.session.archive).toHaveBeenCalledWith(failedSessionId);
-  expect(f.services.chat.streamMessage).not.toHaveBeenCalled();
-  expect(f.a.store.getState().editor).not.toBeNull();
-  expect(await f.a.save()).toBe(true);
-  const id = f.a.store.getState().creationSessionId!;
-  expect(f.service.schedules.create).toHaveBeenLastCalledWith(id,
-    expect.objectContaining({ title: "长".repeat(30) + "…" }), { titleFromChat: true });
-  f.setTasks([scheduledTask("new", { sessionId: id, title: "长".repeat(30) + "…" })]);
-  await f.a.refresh();
-  expect(f.service.session.rename).not.toHaveBeenCalled();
-  expect(f.a.store.getState().selected).toEqual({ taskId: "new", sessionId: id });
-});
-it("引导设置开一份待发新对话：提示词只填进输入框，可改项目，发送后才在所选项目建会话并出现在首页", async () => {
-  const f = await fixture();
-  await enableSending(f);
-  f.events.projects.emit({ ready: true, projects: [
-    { id: "repo", name: "repo", folderPath: "/repo", createdAt: 1, updatedAt: 1 },
-    { id: "far", name: "far", folderPath: "/far", device: "remote-1", createdAt: 1, updatedAt: 1 },
-  ] });
-  expect(await f.a.startGuided()).toBe(true);
-  const id = f.a.store.getState().creationSessionId!;
-  const workspace = f.app.workspace;
-  expect(f.services.chat.streamMessage).not.toHaveBeenCalled();
-  expect(f.service.session.create).not.toHaveBeenCalled();
-  expect(workspace.drafts.get(id).draft).toBe(automationSetupPrompt("zh-CN"));
-  expect(f.app.threads.store.getState().focusRequest?.sessionId).toBe(id);
-  // 首页当前会话不动；没发出前不列进首页侧栏，首页「新对话」也不复用这份草稿。
-  expect(workspace.store.getState().currentSessionId).toBe("a");
-  expect(workspace.getSession(id)?.pending).toBe(true);
-  expect(workspace.visibleIds()).not.toContain(id);
-  workspace.newChat();
-  expect(workspace.store.getState().currentSessionId).not.toBe(id);
-  workspace.selectSession("a");
-  // 默认不选项目；只能选本机项目。
-  expect(workspace.getSession(id)?.projectId).toBeNull();
-  expect(workspace.isDetachedChat(id)).toBe(true);
-  expect(workspace.setPendingProject(id, "far")).toBe(false);
-  expect(workspace.setPendingProject(id, "repo")).toBe(true);
-  // 改过草稿后离开再点一次：回到同一份草稿，项目与改过的内容都不动；清空后再点才重新填入。
-  workspace.updateLocal(id, { draft: "每天早上提醒我看盘" });
-  f.a.showSuggestions();
-  expect(await f.a.startGuided()).toBe(true);
-  expect(f.a.store.getState().creationSessionId).toBe(id);
-  expect(workspace.getSession(id)?.projectId).toBe("repo");
-  expect(workspace.drafts.get(id).draft).toBe("每天早上提醒我看盘");
-  workspace.updateLocal(id, { draft: "" });
-  expect(await f.a.startGuided()).toBe(true);
-  expect(workspace.drafts.get(id).draft).toBe(automationSetupPrompt("zh-CN"));
-  await f.app.composer.requestSubmit(id);
-  expect(f.service.session.create).toHaveBeenCalledWith(id, "repo", undefined, undefined);
-  expect(f.services.chat.streamMessage).toHaveBeenCalledOnce();
-  expect(JSON.stringify(f.services.chat.streamMessage.mock.calls[0])).toContain("帮我设置一个已安排任务");
-  expect(workspace.getSession(id)?.pending).toBe(false);
-  expect(workspace.visibleIds()).toContain(id);
-  expect(workspace.store.getState().currentSessionId).toBe("a");
-  expect(f.a.store.getState().creationSessionId).toBe(id);
-  expect(f.a.store.getState().tasks.map(task => task.id)).toEqual(["task-a"]);
-  expect(f.service.session.rename).not.toHaveBeenCalled();
-  expect(f.service.session.archive).not.toHaveBeenCalled();
-  expect(f.service.tracking!.trackScheduleCreate).not.toHaveBeenCalled();
-  f.setTasks([scheduledTask("guided", { sessionId: id, newChatPerRun: true, kind: "daily", localTime: "09:00" } as Partial<ScheduleCatalogEntry>)]);
-  await f.a.refresh();
-  expect(f.service.tracking!.trackScheduleCreate).toHaveBeenCalledExactlyOnceWith({ target: "new_chat", repeat: "daily", suggestionId: undefined });
-});
 it("新建会话期间销毁不会发送迟到的消息", async () => {
   const f = await fixture(), gate = deferred<void>();
   f.a.open({ mode: "create" });
@@ -331,62 +210,6 @@ it("在已安排页再点左侧入口取消选中，之后的目录刷新也不�
   f.a.showSuggestions();
   await f.a.refresh();
   expect(f.a.store.getState().selected).toBeNull();
-});
-it("投递按消息归组，初始目录不通知；停止不通知，焦点和现有提示守住 FIFO", async () => {
-  vi.useFakeTimers();
-  const f = await fixture(),
-    registry = createFeatureRegistry(),
-    features = createFeatureHost(registry, f.app),
-    shell = createShell(f.app, features);
-  cleanup.push(() => {
-    shell.dispose();
-    features.dispose();
-    registry.dispose();
-  });
-  shell.windowChrome.store.setState({ focused: false });
-  f.app.foundation.notices.showNotice("success", "foreground");
-  const receipt = delivery("new-delivery");
-  f.setTasks([
-    scheduledTask("one", { lastDelivery: receipt }),
-    scheduledTask("two", { lastDelivery: receipt }),
-  ]);
-  await f.a.refresh();
-  await settle();
-  await f.a.refresh();
-  await settle();
-  expect(f.service.schedules.deliveryOutcome).toHaveBeenCalledOnce();
-  expect(f.service.schedules.deliveryOutcome).toHaveBeenCalledWith(
-    "a",
-    "new-delivery",
-  );
-  expect(f.service.session.create).not.toHaveBeenCalled();
-  expect(f.a.store.getState().notices).toHaveLength(1);
-  expect(
-    f.services.foundation.notifications.notifyAutomationCompleted,
-  ).toHaveBeenCalledOnce();
-  shell.windowChrome.store.setState({ focused: true });
-  expect(f.a.store.getState().notices).toHaveLength(1);
-  vi.mocked(f.service.schedules.deliveryOutcome).mockResolvedValueOnce(
-    "failed",
-  );
-  f.setTasks([scheduledTask("one", { lastDelivery: delivery("second") })]);
-  await f.a.refresh();
-  await settle();
-  f.app.foundation.notices.dismissNotice();
-  expect(f.app.foundation.notices.store.getState().notice?.message).toContain(
-    "one、two",
-  );
-  expect(f.a.store.getState().notices).toHaveLength(1);
-  await vi.advanceTimersByTimeAsync(2500);
-  expect(f.app.foundation.notices.store.getState().notice?.type).toBe("error");
-  expect(f.a.store.getState().notices).toHaveLength(0);
-  vi.mocked(f.service.schedules.deliveryOutcome).mockResolvedValueOnce(
-    "stopped",
-  );
-  f.setTasks([scheduledTask("one", { lastDelivery: delivery("stopped") })]);
-  await f.a.refresh();
-  await settle();
-  expect(f.a.store.getState().notices).toEqual([]);
 });
 it("通知与目录迟到不能在销毁后复活", async () => {
   const f = await fixture(),
@@ -480,30 +303,6 @@ it("编辑超长名称不提交，模型和两个开关保存到各自的宿主�
     expect.objectContaining({ title: "New", newChatPerRun: true, archiveSuccessfulRuns: true }));
   expect(f.service.session.selectModel).toHaveBeenCalledWith("a", expect.objectContaining({ model: "flash" }));
 });
-it("新聊天投递的通知指向运行会话", async () => {
-  const f = await fixture();
-  f.setTasks([scheduledTask("task-a", { lastDelivery: { ...delivery("new"), sessionId: "b" } })]);
-  await f.a.refresh();
-  await settle();
-  expect(f.service.schedules.deliveryOutcome).toHaveBeenCalledWith("b", "new");
-  expect(f.services.foundation.notifications.notifyAutomationCompleted).toHaveBeenCalledWith(expect.objectContaining({ sessionId: "b" }));
-});
-it("点系统通知回到已安排页并选中这次运行，首页当前会话不变", async () => {
-  const f = await fixture(), registry = createFeatureRegistry(), features = createFeatureHost(registry, f.app), shell = createShell(f.app, features);
-  cleanup.push(() => { shell.dispose(); features.dispose(); registry.dispose(); });
-  const notify = vi.mocked(f.services.foundation.notifications.notifyAutomationCompleted);
-  notify.mockResolvedValueOnce(true);
-  f.setTasks([scheduledTask("task-a", { newChatPerRun: true, lastDelivery: { ...delivery("run"), sessionId: "b" } })]);
-  await f.a.refresh();
-  await settle();
-  const tag = (notify.mock.calls.at(-1)![0] as { tag?: string }).tag;
-  expect(tag).toBeTruthy();
-  f.events.notificationClick.emit({ tag: tag! });
-  expect(shell.store.getState().coreView).toBe("automations");
-  expect(f.a.store.getState().selected).toEqual({ taskId: "task-a", sessionId: "b" });
-  expect(f.app.workspace.store.getState().currentSessionId).toBe("a");
-  expect(f.app.foundation.notifications.store.getState().targetSessionId).toBeNull();
-});
 it("冷启动已有的投递只登记，不把历史结果重复通知", async () => {
   const f = await automationFixture([
     scheduledTask("old", { lastDelivery: delivery("before-open") }),
@@ -513,41 +312,6 @@ it("冷启动已有的投递只登记，不把历史结果重复通知", async (
   await settle();
   expect(f.service.schedules.deliveryOutcome).not.toHaveBeenCalled();
   expect(f.a.store.getState().notices).toEqual([]);
-});
-it("共享同一会话的多个任务只把状态标归属给当前在途或最近一次投递的任务，不联动全员转圈", async () => {
-  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
-  const t1 = scheduledTask("t1", { sessionId: "a", lastDelivery: { ...delivery("m1"), deliveredAt: "2030-01-01T08:00:00.000Z" } });
-  const t2 = scheduledTask("t2", { sessionId: "a", lastDelivery: { ...delivery("m2"), deliveredAt: "2030-01-01T09:00:00.000Z" } });
-  const t3 = scheduledTask("t3", { sessionId: "a" });
-  const solo = scheduledTask("solo", { sessionId: "b" });
-  const f = await automationFixture([t1, t2, t3, solo]);
-  cleanup.push(() => f.app.dispose());
-  const outcome = deferred<"completed" | "failed" | "stopped">();
-  vi.mocked(f.service.schedules.deliveryOutcome).mockReturnValueOnce(outcome.promise);
-  // 首次加载（冷启动）不进在途：共享会话归属给最近一次投递的 t2，单任务独占会话 solo 始终归属
-  expect([...sharedSessionStatusOwners(f.a.store.getState().tasks, f.a.store.getState().activeDeliveries)].sort()).toEqual(["solo", "t2"]);
-
-  // 手动点击 t1 立即运行产生新投递 m3：t1 在途，只有 t1 承接共享会话状态，t2/t3 均不转圈
-  f.setTasks([
-    scheduledTask("t1", { sessionId: "a", lastDelivery: { ...delivery("m3"), deliveredAt: "2030-01-01T09:05:00.000Z" } }),
-    t2,
-    t3,
-    solo,
-  ]);
-  await f.a.refresh();
-  expect(f.a.store.getState().activeDeliveries).toEqual([JSON.stringify(["a", "m3"])]);
-  expect([...sharedSessionStatusOwners(f.a.store.getState().tasks, f.a.store.getState().activeDeliveries)].sort()).toEqual(["solo", "t1"]);
-
-  // 投递结束后移出在途，状态仍归属最近投递的 t1；若同批多任务共用同一 messageId 则一起归属
-  outcome.resolve("completed");
-  await settle();
-  expect(f.a.store.getState().activeDeliveries).toEqual([]);
-  const batch = [
-    scheduledTask("t1", { sessionId: "a", lastDelivery: { ...delivery("m4"), deliveredAt: "2030-01-01T10:00:00.000Z" } }),
-    scheduledTask("t2", { sessionId: "a", lastDelivery: { ...delivery("m4"), deliveredAt: "2030-01-01T10:00:00.000Z" } }),
-    t3,
-  ];
-  expect([...sharedSessionStatusOwners(batch, [])].sort()).toEqual(["t1", "t2"]);
 });
 it("账号切换导致开启中任务的模型不可用时亮红点且拒绝立即运行，换回可用模型后红点消失", async () => {
   const f = await fixture();

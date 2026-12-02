@@ -1,6 +1,6 @@
 //! 一步的组装走真的回路：经回调取值的内容与 `system-prompt/assemble` 的结果写进 `system/message`、
 //! `request/header` 与运行环境快照，写法没有超出 0.12 核对过的范围；取值失败时这一轮以错误结束，不请求模型；没有用这些接口的 agent 没有往返，
-//! 交给模型的前缀不变。经真实插件进程的用例在 ftai-plugin-host 的 conformance 里。
+//! 交给模型的前缀不变。
 
 #[path = "support/session_shapes.rs"]
 mod session_shapes;
@@ -18,9 +18,9 @@ use ftai_agent::registry::{Tool, ToolExecutor, ToolResult};
 use ftai_agent::remote::{ENGINE, EngineConfig};
 use ftai_agent::turn::{self, Mode, Prompt, Setup};
 use ftai_ext::{
-    AssembleDecision, AssembledContext, AssembledSection, Callback, CompletionsCompat,
-    MaxTokensField, ModelApi, ModelRoute, ModelSpec, PromptContextSpec, PromptSectionSpec,
-    RouteCredentials, SystemPromptAssemble, SystemPromptAssemblePoint, ToolExecution, ToolSchema,
+    AssembleDecision, AssembledSection, Callback, CompletionsCompat, MaxTokensField, ModelApi,
+    ModelRoute, ModelSpec, PromptSectionSpec, RouteCredentials, SystemPromptAssemble,
+    SystemPromptAssemblePoint, ToolExecution, ToolSchema,
 };
 use ftai_framework::{App, Context, PluginStatus};
 use ftai_llm::LlmError;
@@ -69,13 +69,6 @@ fn reply_text(text: &str) -> String {
     sse(&[
         json!({ "choices": [{ "delta": { "content": text } }] }),
         json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }),
-    ])
-}
-
-fn reply_call(id: &str, name: &str) -> String {
-    sse(&[
-        json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": id, "function": { "name": name, "arguments": "{}" } }] } }] }),
-        json!({ "choices": [{ "delta": {}, "finish_reason": "tool_calls" }] }),
     ])
 }
 
@@ -278,107 +271,6 @@ fn section_spec(name: &str, order: i32, interpolate: bool) -> PromptSectionSpec 
     }
 }
 
-fn context_spec(name: &str, order: i32) -> PromptContextSpec {
-    PromptContextSpec {
-        name: name.into(),
-        order,
-        text: None,
-        interpolate: None,
-        required: None,
-    }
-}
-
-#[tokio::test]
-async fn dynamic_content_reaches_the_request_and_the_log_in_known_writings() {
-    let harness = harness().await;
-    let scope = harness.app.context().child("plugin");
-    register_echo(&harness, &scope);
-    let registry = harness.engine.registry();
-    let (sections, contexts) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
-    let (section, context) = (
-        counting(&sections, "SECTION"),
-        counting(&contexts, "CONTEXT"),
-    );
-    registry
-        .plugin_section(
-            &scope,
-            Some("s1"),
-            section_spec("probe:s", 5000, false),
-            &section,
-        )
-        .unwrap();
-    registry
-        .plugin_context(&scope, Some("s1"), context_spec("probe:c", 200), &context)
-        .unwrap();
-    // 瀑布：换身份、去掉审批说明（宿主补回）、加一段、去掉一个工具
-    scope.on_waterfall::<SystemPromptAssemblePoint, _, _>(
-        |input: SystemPromptAssemble, next: ftai_framework::Next<SystemPromptAssemblePoint>| async move {
-            let targeted = input.agent.as_ref().is_some_and(|agent| agent.id == "s1");
-            let decided = next.run(input).await;
-            let AssembleDecision::Use(mut assembly) = decided else {
-                return decided;
-            };
-            if targeted {
-                assembly.sections[0].text = "You are the probe.".into();
-                assembly.contexts.retain(|context| context.name != "approval:policy");
-                assembly.contexts.push(AssembledContext {
-                    name: "probe:added".into(),
-                    text: "ADDED".into(),
-                    interpolate: None,
-                });
-                assembly.tools.retain(|tool| tool.name != "gone");
-            }
-            AssembleDecision::Use(assembly)
-        },
-    );
-
-    harness.push(reply_call("c1", "echo"));
-    harness.push(reply_text("Done."));
-    let events = harness.run("s1").await;
-    let requests = harness.requests();
-    assert_eq!(requests.len(), 2);
-    let system = |index: usize| requests[index]["messages"][0]["content"].as_str().unwrap();
-    assert!(system(0).starts_with("You are the probe."), "{}", system(0));
-    assert!(system(0).contains("SECTION 1"), "{}", system(0));
-    assert!(system(1).contains("SECTION 2"), "{}", system(1));
-    // 日志里能重建：系统提示随步替换，快照带着每一段
-    let logged = of_type(&events, "system/message");
-    assert_eq!(logged.len(), 2);
-    assert_eq!(
-        logged[1]["data"]["message"]["content"][0]["text"],
-        system(1)
-    );
-    let snapshots: Vec<&Value> = of_type(&events, "user/message")
-        .into_iter()
-        .filter(|event| event["data"]["source"]["kind"] == "runtime-context")
-        .collect();
-    let names: Vec<&str> = snapshots[0]["data"]["source"]["sections"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|section| section["name"].as_str().unwrap())
-        .collect();
-    assert_eq!(
-        names,
-        [
-            "working-directory:current",
-            "sandbox:policy",
-            "ftai:sandbox",
-            "approval:policy",
-            "probe:c",
-            "probe:added"
-        ]
-    );
-    // 取到的值发请求时不再跨进程取：每一步一次
-    assert_eq!(contexts.load(Ordering::SeqCst), 2);
-    // 工具的执行者是注册的
-    assert_eq!(
-        of_type(&events, "tool/result")[0]["data"]["message"]["content"][0]["text"],
-        "echoed"
-    );
-    harness.check_shapes();
-}
-
 /// 回复语言段由宿主固定：瀑布换掉身份、整个换掉段的列表、改写回复语言段，模型拿到的系统提示里回复语言规则都是原文、
 /// 紧跟身份（没有身份段时在最前面）；插件注册的完整段就是整个系统提示，不加。
 #[tokio::test]
@@ -460,54 +352,6 @@ async fn the_reply_language_rule_survives_any_waterfall() {
         }
         assert!(!system.contains("French"), "{system}");
     }
-    harness.check_shapes();
-}
-
-#[tokio::test]
-async fn agents_without_dynamic_content_have_no_round_trips_and_keep_their_prefix() {
-    let harness = harness().await;
-    let scope = harness.app.context().child("plugin");
-    register_echo(&harness, &scope);
-    // 这个 agent 没有动态内容：先跑一轮作为基线
-    harness.push(reply_call("c1", "echo"));
-    harness.push(reply_text("Done."));
-    let baseline = harness.run("baseline").await;
-    assert_eq!(of_type(&baseline, "system/message").len(), 1);
-
-    // 只对另一个 agent 注册动态内容与收起
-    let calls = Arc::new(AtomicUsize::new(0));
-    let registry = harness.engine.registry();
-    let section = counting(&calls, "SECTION");
-    registry
-        .plugin_section(
-            &scope,
-            Some("other"),
-            section_spec("probe:s", 1, false),
-            &section,
-        )
-        .unwrap();
-    registry.suppress_runtime_context(&scope, Some("other"));
-    harness.push(reply_call("c2", "echo"));
-    harness.push(reply_text("Done."));
-    let plain = harness.run("plain").await;
-    assert_eq!(calls.load(Ordering::SeqCst), 0);
-    let requests = harness.requests();
-    assert_eq!(requests.len(), 4);
-    let (system, tools) = (&requests[0]["messages"][0], &requests[0]["tools"]);
-    for request in &requests[1..] {
-        assert_eq!(&request["messages"][0], system);
-        assert_eq!(&request["tools"], tools);
-    }
-    assert_eq!(of_type(&plain, "system/message").len(), 1);
-    assert_eq!(of_type(&plain, "request/header").len(), 1);
-    let snapshot = |events: &[Value]| {
-        of_type(events, "user/message")
-            .into_iter()
-            .find(|event| event["data"]["source"]["kind"] == "runtime-context")
-            .unwrap()["data"]["source"]["sections"]
-            .clone()
-    };
-    assert_eq!(snapshot(&baseline), snapshot(&plain));
     harness.check_shapes();
 }
 

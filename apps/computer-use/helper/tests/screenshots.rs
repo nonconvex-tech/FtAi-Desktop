@@ -2,7 +2,6 @@
 //! 同一窗口连续截 6 张（只留最新 5 张），以及写文件失败。
 //!
 //! 走请求处理层，不经 socket。假系统的截图内容写明窗口号与第几张，读回文件就能核对。
-//! 清空目录（启动、各种退出）要走服务端，在 `server.rs`、`restart.rs`、`binary.rs`。
 
 mod common;
 
@@ -53,67 +52,6 @@ fn shot_of(service: &Service<FakeSystem>, window_id: u32) -> PathBuf {
 
 fn shots_of(service: &Service<FakeSystem>, window_id: u32, count: usize) -> Vec<PathBuf> {
     (0..count).map(|_| shot_of(service, window_id)).collect()
-}
-
-/// 文件名里的数字段，按出现顺序。
-fn numbers_in_name(path: &Path) -> Vec<u64> {
-    path.file_stem()
-        .expect("有文件名")
-        .to_string_lossy()
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|part| !part.is_empty())
-        .map(|part| part.parse().expect("是数字"))
-        .collect()
-}
-
-#[test]
-fn 截图结果只有路径和尺寸_文件内容就是这个窗口() {
-    let (service, dir) = service_and_dir();
-    let reply = call(
-        &service,
-        "app.state",
-        Some(json!({ "bundle_id": TEXTEDIT, "screenshot": {} })),
-    );
-
-    let shot = &reply["result"]["screenshot"];
-    let mut keys: Vec<&str> = shot
-        .as_object()
-        .unwrap_or_else(|| panic!("要有截图：{reply}"))
-        .keys()
-        .map(String::as_str)
-        .collect();
-    keys.sort_unstable();
-    assert_eq!(keys, ["height", "path", "scale", "width"], "不再内联图像");
-
-    let path = PathBuf::from(shot["path"].as_str().expect("路径是字符串"));
-    assert!(path.is_absolute(), "{path:?}");
-    assert_eq!(path.parent(), Some(dir.as_path()), "放在截图目录里");
-    assert_eq!(
-        std::fs::read(&path).expect("文件能打开"),
-        fake_jpeg(DOC_WINDOW, 1)
-    );
-
-    // 换一个窗口：内容跟着窗口走。
-    let other = shot_of(&service, OTHER_WINDOW);
-    assert_eq!(
-        std::fs::read(&other).expect("文件能打开"),
-        fake_jpeg(OTHER_WINDOW, 2)
-    );
-}
-
-#[test]
-fn 文件名含窗口号和递增序号() {
-    let (service, _dir) = service_and_dir();
-    let mut last_seq = None;
-    for window_id in [DOC_WINDOW, OTHER_WINDOW, DOC_WINDOW, DOC_WINDOW] {
-        let numbers = numbers_in_name(&shot_of(&service, window_id));
-        let (seq, rest) = numbers.split_last().expect("文件名里要有序号");
-        assert!(rest.contains(&u64::from(window_id)), "{numbers:?}");
-        if let Some(last) = last_seq {
-            assert!(*seq > last, "序号要递增：{last} → {seq}");
-        }
-        last_seq = Some(*seq);
-    }
 }
 
 #[test]

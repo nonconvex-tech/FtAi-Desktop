@@ -140,18 +140,6 @@ function graphOf(appUrl: string, withA = true): Graph {
   };
 }
 
-/** 拿到服务后要等一会儿才登记功能的插件（apply 是异步的）：它比提供方晚激活。 */
-const pluginSlow = bundle("plugin-slow", `
-  const app = require("app/client");
-  exports.default = {
-    name: "plugin-slow",
-    inject: ["features"],
-    async apply(ctx) {
-      await new Promise(resolve => setTimeout(resolve, 30));
-      ctx.effect(() => ctx.features.register("slow"));
-    },
-  };`);
-
 function setup() {
   const modules = new ModuleSystem({});
   const page = new FakePage(modules);
@@ -163,7 +151,6 @@ function setup() {
   page.scripts.set("app@1", appBundle(1));
   page.scripts.set("plugin-a", pluginA);
   page.scripts.set("plugin-b", pluginB);
-  page.scripts.set("plugin-slow", pluginSlow);
   return { modules, page, root, entries, container, mount };
 }
 
@@ -253,28 +240,6 @@ describe("页面启动壳", () => {
     ping(root);
     // 只有 a、b 两个监听：出错插件登记的监听随它的实例撤销
     expect(page.probe.pings - before).toBe(2);
-  });
-
-  it("替换应用：先卸载旧的、再撤销插件，新的等这一轮的行（含晚激活的）都登记之后再挂", async () => {
-    const { page, entries, container, mount } = setup();
-    const graph = (url: string): Graph => ({ rows: [...graphOf(url).rows, row("plugin-slow", "plugin-slow", ["app"])] });
-    expect(await entries.sync(graph("app@1"))).toEqual([]);
-    // 初次启动：挂载在启动成功之后，晚激活的插件也已登记
-    expect(container.mounted).toEqual([]);
-    mount.release();
-    expect(page.probe.events).toEqual(["mount 1 a,b,slow"]);
-
-    page.probe.events = [];
-    page.scripts.set("app@2", appBundle(2));
-    expect(await entries.sync(graph("app@2"))).toEqual([]);
-    const { events } = page.probe;
-    // 旧应用先卸载，插件的登记之后才撤销：还挂着的应用看不到功能被撤销
-    expect(events[0]).toBe("unmount 1");
-    expect(events.filter(event => event.startsWith("unregister ")).sort()).toEqual(["unregister a@1", "unregister b@1", "unregister slow@1"]);
-    // 新应用挂上时三个插件都已登记，挂载只有一次、在最后
-    expect(events.at(-1)).toBe("mount 2 a,b,slow");
-    expect(events.filter(event => event.startsWith("mount "))).toHaveLength(1);
-    expect(container.mounted.length - container.unmounted.length).toBe(1);
   });
 
   it("不替换应用的对账（插件开关）不重新挂载", async () => {

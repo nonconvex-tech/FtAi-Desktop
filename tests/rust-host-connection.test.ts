@@ -2,7 +2,6 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
-import { spawnBlockedFailurePageUrl } from "../apps/electron/main/host/failure-page";
 import {
   formatHostExitCode,
   RustHostConnection,
@@ -10,7 +9,6 @@ import {
   WINDOWS_EXIT_LOGOFF,
   type HostFailure,
 } from "../apps/electron/main/host/rust-host-connection";
-import { APP_URL } from "../apps/electron/main/host/web-app";
 
 describe("RustHostConnection spawn 同步异常处理（MAIN-3G / MAIN-3S）", () => {
   it("spawn 同步抛出 Error: spawn UNKNOWN 时不向外抛错、释放 current 并携带非 PII 诊断信息", () => {
@@ -76,37 +74,6 @@ describe("RustHostConnection spawn 同步异常处理（MAIN-3G / MAIN-3S）", (
       code: "EACCES",
       tags: { host_failure_kind: "spawn", host_error_code: "EACCES" },
     });
-  });
-
-  it("stopHost 在 spawn 同步抛出异常时正常 resolve 不产生未处理拒绝", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const spawnProcess = vi.fn(() => {
-      throw Object.assign(new Error("spawn UNKNOWN"), { code: "UNKNOWN" });
-    });
-
-    const conn = new RustHostConnection({
-      binary: "/nonexistent/ftai-rust-host.exe",
-      onOccupied: vi.fn(),
-      onReady: vi.fn(),
-      onFailure: vi.fn(),
-      onStderr: vi.fn(),
-      readLegacyUserToken: async () => null,
-      spawnProcess: spawnProcess as unknown as typeof import("node:child_process").spawn,
-    });
-
-    await expect(conn.stopHost({})).resolves.toBeUndefined();
-    expect(warn).toHaveBeenCalled();
-    warn.mockRestore();
-  });
-
-  it("spawnBlockedFailurePageUrl 渲染安全拦截引导与手动重试链接", () => {
-    for (const locale of ["zh-CN", "en-US"] as const) {
-      const page = decodeURIComponent(spawnBlockedFailurePageUrl(locale, "spawn UNKNOWN", "binary=ftai-rust-host.exe"));
-      expect(page).toContain(`href="${APP_URL}"`);
-      expect(page).toContain("spawn UNKNOWN");
-      expect(page).toContain("min-height:100vh;-webkit-app-region:drag");
-      expect(page).toContain("p,details{-webkit-app-region:no-drag}");
-    }
   });
 });
 

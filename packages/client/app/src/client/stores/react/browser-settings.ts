@@ -30,7 +30,7 @@ import type {
 import { logger } from "@/lib/logger";
 
 /**
- * Chrome 扩展的能力键：就是扩展自己的包名，宿主登记的也是它（tests/browser-extension-availability-contract.test.ts 核对两侧）。
+ * Chrome 扩展的能力键：就是扩展自己的包名，宿主登记的也是它。
  * 开不开放跟随它的远程可用性，快照里缺这一键时按不开放。
  */
 export const BROWSER_EXTENSION_PACKAGE = "@ftai/browser-extension";

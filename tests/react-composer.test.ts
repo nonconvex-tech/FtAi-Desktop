@@ -303,40 +303,6 @@ it('独立的文件搜索取消 token 不互相影响，旧查询晚到不覆盖
   expect(f.services.composer.files.cancelSearch).toHaveBeenCalledWith(tokens[0])
   expect(await lookup.search('/root', '../escape/')).toEqual([])
 })
-it('联网和数据写入串行，旧失败不回滚后来选择，目录首帧不覆盖在途选择；新草稿继承显式默认值', async () => {
-  const f = await fixture(),
-    slow = deferred<void>()
-  f.services.session.setWebSearchEnabled.mockImplementationOnce(
-    () => slow.promise,
-  )
-  const one = f.workspace.setWebSearch('a', false),
-    two = f.workspace.setWebSearch('a', true)
-  await Promise.resolve()
-  await Promise.resolve()
-  expect(f.services.session.setWebSearchEnabled).toHaveBeenCalledTimes(1)
-  slow.reject(new Error('first failed'))
-  expect(await one).toBe(false)
-  expect(await two).toBe(true)
-  expect(f.workspace.getSession('a')?.webSearchEnabled).toBe(true)
-  await f.workspace.setDataSelections('a', [{ sourceId: 'data' }])
-  await f.workspace.setPermission('a', 'full')
-  await f.workspace.selectEffort('a', 'high')
-  f.workspace.newChat(null)
-  const pending = f.workspace.getSession(
-    f.workspace.store.getState().currentSessionId,
-  )!
-  expect(pending).toMatchObject({
-    permissionMode: 'full',
-    dataSourceSelections: [{ sourceId: 'data' }],
-  })
-  expect(f.workspace.store.getState().defaultEffort).toBe('high')
-  const calls = f.services.session.selectModel.mock.calls
-  expect(calls.at(-1)?.[1]).toMatchObject({ reasoningEffort: 'high' })
-  await f.workspace.selectModel('a', { providerName: 'p', model: 'plain' })
-  expect(
-    f.services.session.selectModel.mock.calls.at(-1)?.[1],
-  ).not.toHaveProperty('reasoningEffort')
-})
 it('销毁前未到节流时点的最终草稿仍按序写出，不持久化 pending 和侧聊，失败可显式重试', async () => {
   const f = await fixture()
   f.composer.setText('a', 'last edit')

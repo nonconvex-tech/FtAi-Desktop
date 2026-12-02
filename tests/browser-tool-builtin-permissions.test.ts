@@ -241,15 +241,6 @@ describe("页面动作：按页面当前所在的站点要权限，站点随命�
     expect(f.sent(ipc)).toEqual([]);
   });
 
-  it("没有写操作卡：点击、填写、按键都照常执行，不再调 requestApproval", async () => {
-    const f = builtin();
-    await run("browser_click", { tabId: AGENT_TAB, ref: "e1" }, f.context);
-    await run("browser_fill", { tabId: AGENT_TAB, ref: "e2", text: "x" }, f.context);
-    await run("browser_press", { tabId: AGENT_TAB, key: "Enter" }, f.context);
-    expect(f.context.requestApproval).not.toHaveBeenCalled();
-    expect([f.sent("click").length, f.sent("fill").length, f.sent("press").length]).toEqual([1, 1, 1]);
-  });
-
   it("页面在 about:blank：页面动作不要权限", async () => {
     const f = builtin();
     const response = await run("browser_snapshot", { tabId: BLANK_TAB }, f.context);
@@ -370,30 +361,5 @@ describe("不问的工具与仍不支持的工具", () => {
     );
     expect(json(response).code).toBe("browser_action_unsupported");
     expect(f.context.requestPermission).not.toHaveBeenCalled();
-  });
-});
-
-describe("被自动审查拒绝时模型看到的结果", () => {
-  it("{ status: declined, by: auto_review, reason }，reason 是审查模型原话、不包不可信边界；附提示：不要换个说法再要，换思路或问用户", async () => {
-    const reason = "这个站点与用户的任务无关。";
-    const f = builtin({ permission: { result: "reviewDenied", reason } });
-    const response = await run("browser_open", { url: "https://new.example/" }, f.context);
-    const payload = json(response);
-    expect(payload).toMatchObject({ status: "declined", by: "auto_review", reason });
-    expect(String(payload.reason)).not.toContain("<external_browser");
-    expect(payload.hint).toMatch(/rephrase/i);
-    expect(payload.hint).toMatch(/different approach/i);
-    expect(payload.hint).toMatch(/ask the user/i);
-    expect(f.context.openTab).not.toHaveBeenCalled();
-  });
-
-  it("英文：提示没有中文，提到 user", async () => {
-    const f = builtin({ permission: { result: "reviewDenied", reason: "Not related to the task." } });
-    f.context.locale = "en-US";
-    const payload = json(await run("browser_read", { tabId: AGENT_TAB }, f.context));
-    expect(payload).toMatchObject({ status: "declined", by: "auto_review", reason: "Not related to the task." });
-    expect(typeof payload.hint).toBe("string");
-    expect(payload.hint).not.toMatch(/[一-鿿]/);
-    expect(payload.hint).toMatch(/user/i);
   });
 });

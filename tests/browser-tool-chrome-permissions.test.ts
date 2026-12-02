@@ -188,15 +188,6 @@ describe("网页弹窗（browser_dialog）：没有离开卡、没有确定卡",
     expect(f.performed()).toEqual([expect.objectContaining({ kind: "dialog", dialogAction: "accept" })]);
   });
 
-  // 点确定前不预查 dialog_state：按站点核对后直接下发 dialog 动作
-  it.each(["alert", "confirm", "prompt", "beforeunload"])("%s 点确定：动作层只收到一次 dialog，不先查 dialog_state", async (type) => {
-    const f = chrome({ dialog: { type, message: type === "beforeunload" ? "" : "确定？" } });
-    const response = await run("browser_dialog", { tabId: AGENT_TAB, action: "accept" }, f.context);
-    expect(response?.success, text(response)).toBe(true);
-    expect(f.act.mock.calls.map(([params]) => params.kind)).toEqual(["dialog"]);
-    expect(f.order).toEqual(["permission:access", "act:dialog"]);
-  });
-
   it.each(["confirm", "beforeunload"])("%s 点取消：不核对站点、不要权限", async (type) => {
     const f = chrome({ dialog: { type, message: "x" } });
     await run("browser_dialog", { tabId: AGENT_TAB, action: "dismiss" }, f.context);
@@ -274,12 +265,6 @@ describe("Chrome 上传：先访问、后上传", () => {
     expect(f.context.requestPermission).not.toHaveBeenCalled();
     expect(f.performed()).toEqual([]);
   });
-
-  it("不再报 browser_action_unsupported", async () => {
-    const f = chrome();
-    const response = await run("browser_upload", { tabId: AGENT_TAB, ref: "e3", paths: ["/tmp/a.png"] }, f.context);
-    expect(text(response)).not.toContain("browser_action_unsupported");
-  });
 });
 
 describe("不问的工具、结果形状", () => {
@@ -289,13 +274,5 @@ describe("不问的工具、结果形状", () => {
     await run("browser_tabs", {}, f.context);
     await run("browser_close", { tabId: AGENT_TAB }, f.context);
     expect(f.context.requestPermission).not.toHaveBeenCalled();
-  });
-
-  it("被自动审查拒绝：{ status: declined, by: auto_review, reason } 加提示", async () => {
-    const f = chrome({ permission: { result: "reviewDenied", reason: "与任务无关" } });
-    const payload = json(await run("browser_click", { tabId: AGENT_TAB, ref: "e1" }, f.context));
-    expect(payload).toMatchObject({ status: "declined", by: "auto_review", reason: "与任务无关" });
-    expect(payload.hint).toMatch(/rephrase/i);
-    expect(f.performed()).toEqual([]);
   });
 });

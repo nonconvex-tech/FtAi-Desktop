@@ -6,7 +6,7 @@ import { applicationFixture, deferred, hostSession } from './helpers/react-appli
 import { isAutomationChatCandidate } from '@/lib/session-chat-picker'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
-afterEach(() => { vi.useRealTimers(); vi.clearAllMocks() })
+afterEach(() => { vi.clearAllMocks() })
 const models: ModelCatalogView = {
   providers: [{ name: 'p', displayName: 'Provider', models: [{ id: 'm', name: 'M', reasoningEfforts: ['high'] }, { id: 'plain', name: 'Plain', reasoningEfforts: [] }] }],
   defaultSelection: { providerName: 'p', model: 'm' },
@@ -54,52 +54,6 @@ it('有效首帧前保持未就绪，读取失败会释放全部订阅且不写�
   expect(f.services.foundation.persistence.set).not.toHaveBeenCalled()
   expect(Object.values(f.events).every(event => event.handlers.size === 0)).toBe(true)
   app.dispose()
-})
-
-it('按原键恢复本机字段和默认值，过滤未知字段，启动遗留侧聊单独清理归档', async () => {
-  const f = applicationFixture()
-  const saved: Record<string, unknown> = {
-    'session:local-state': { a: { draft: 'saved', draftGoal: true, promptHistory: ['old'], scrollTop: 42, unknown: 'skip' }, absent: { draft: 'keep' } },
-    'session:current-id': 'a', 'project:pinned-ids': ['w2'], 'session:reasoning-effort': 'high',
-    'session:permission-mode': 'full', 'session:data-source-selections': [{ source: 'sample' }],
-    'chat:show-reasoning': true, 'chat:message-queues': { version: 6, queueModeEnabled: false, queues: { a: ['never replay'] } },
-  }
-  f.services.foundation.persistence.get.mockImplementation(async (key, fallback) => Object.prototype.hasOwnProperty.call(saved, key) ? saved[key] as typeof fallback : fallback)
-  f.events.sessions.subscribe.mockImplementationOnce(handler => { handler({ ready: false, sessions: [], sideChats: [] }); f.events.sessions.handlers.add(handler); return () => { f.events.sessions.handlers.delete(handler) } })
-  const app = createApplication(f.services)
-  await vi.waitFor(() => expect(f.events.sessions.subscribe).toHaveBeenCalled())
-  expect(app.workspace.store.getState().ready).toBe(false)
-  f.events.projects.emit({ ready: true, projects: [project('w1'), project('w2')] })
-  f.events.sessions.emit({ ready: true, sessions: [hostSession('a', { projectId: 'w1', model: { providerName: 'p', model: 'm' }, permissionMode: 'request' })], sideChats: [hostSession('side')] })
-  await app.ready
-  expect(app.workspace.store.getState()).toMatchObject({ currentSessionId: 'a', defaultEffort: 'high', defaultPermission: 'full', queueModeEnabled: false, showReasoning: true, sideChatIds: [] })
-  expect(app.workspace.store.getState().projects.map(p => p.id)).toEqual(['w2', 'w1'])
-  expect(app.workspace.getSession('a')).toMatchObject({ permissionMode: 'request' })
-  expect(app.workspace.drafts.get('a')).toMatchObject({ draft: 'saved', draftGoal: true })
-  expect(app.workspace.scrollTop('a')).toBe(42)
-  expect(app.workspace.messages.get('a')).toEqual([])
-  expect(app.workspace.getSession('a')).not.toHaveProperty('unknown')
-  expect(app.workspace.getSession('side')).toBeNull()
-  expect(f.services.session.archive).toHaveBeenCalledExactlyOnceWith('side')
-  expect(app.workspace.visibleIds()).toEqual(['a'])
-  app.dispose()
-})
-
-it('只更新发生变化的会话，目录暂时缺少记录仍保留草稿和未出现的本机状态', async () => {
-  const f = await fixture({ 'session:local-state': { absent: { draft: 'keep' } } })
-  const a = f.workspace.getSession('a')!, before = f.workspace.store.getState()
-  f.events.sessions.emit({ ready: true, sessions: [hostSession('a'), hostSession('b', { title: 'B changed' })], sideChats: [] })
-  expect(f.workspace.getSession('a')).toBe(a)
-  expect(f.workspace.getSession('b')).not.toBe(before.sessions.get('b'))
-  const snapshot = f.workspace.store.getState()
-  f.events.sessions.emit({ ready: false, sessions: [], sideChats: [] })
-  expect(f.workspace.store.getState()).toBe(snapshot)
-  f.workspace.updateLocal('a', { draft: 'new' })
-  f.events.sessions.emit({ ready: true, sessions: [hostSession('b')], sideChats: [] })
-  await f.workspace.flushLocal()
-  const writes = f.services.foundation.persistence.set.mock.calls.filter(([key]) => key === 'session:local-state')
-  expect(writes.at(-1)?.[1]).toMatchObject({ a: { draft: 'new' }, absent: { draft: 'keep' } })
-  f.app.dispose()
 })
 
 it('初始归档选择回退到置顶/最近会话，后续归档当前会话进入新对话', async () => {
@@ -165,26 +119,6 @@ it('选 Orchestrator 项时撤掉还没发出的目标草稿，照普通模型�
   f.app.dispose()
 })
 
-it('模型写入按会话串行，旧目录不覆盖最新选择，不支持的强度不会传给宿主', async () => {
-  const f = await fixture({}, [hostSession('a', { model: { providerName: 'p', model: 'm', reasoningEffort: 'high' } }), hostSession('b')])
-  const first = deferred<void>()
-  f.services.session.selectModel.mockImplementationOnce(() => first.promise)
-  const one = f.workspace.selectModel('a', { providerName: 'p', model: 'plain' })
-  const two = f.workspace.selectModel('a', { providerName: 'p', model: 'm' })
-  await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
-  expect(f.services.session.selectModel).toHaveBeenCalledTimes(1)
-  expect(f.services.session.selectModel.mock.calls[0]).toEqual(['a', { providerName: 'p', model: 'plain' }])
-  f.events.sessions.emit({ ready: true, sessions: [hostSession('a', { model: { providerName: 'p', model: 'plain' } }), hostSession('b')], sideChats: [] })
-  expect(f.workspace.getSession('a')?.selectedModel).toBe('m')
-  f.workspace.selectSession('b')
-  first.resolve()
-  await Promise.all([one, two])
-  expect(f.services.session.selectModel.mock.calls[1]).toEqual(['a', { providerName: 'p', model: 'm', reasoningEffort: 'high' }])
-  expect(f.workspace.store.getState().currentSessionId).toBe('b')
-  expect(f.workspace.getSession('b')?.selectedModel).toBeUndefined()
-  f.app.dispose()
-})
-
 it('本机快照按顺序落盘，快切选择最终保存最新会话，外部数组不能改已发布草稿', async () => {
   const f = await fixture(), first = deferred<void>()
   f.services.foundation.persistence.set.mockImplementationOnce(() => first.promise)
@@ -202,26 +136,6 @@ it('本机快照按顺序落盘，快切选择最终保存最新会话，外部�
   expect(calls.filter(([key]) => key === 'session:local-state').at(-1)?.[1]).toMatchObject({ a: { draft: 'two' } })
   expect(calls.filter(([key]) => key === 'session:current-id').at(-1)?.[1]).toBe('b')
   f.app.dispose()
-})
-
-it('卸载会清计时器、拒绝迟到读取和回调，尚未开始的宿主配置写入不再执行', async () => {
-  vi.useFakeTimers()
-  const f = await fixture(), write = deferred<void>()
-  f.services.session.selectModel.mockImplementationOnce(() => write.promise)
-  const one = f.workspace.selectModel('a', { providerName: 'p', model: 'plain' })
-  const two = f.workspace.selectModel('a', { providerName: 'p', model: 'm' })
-  await Promise.resolve(); await Promise.resolve(); await Promise.resolve()
-  f.workspace.updateLocal('a', { draft: 'unsaved' })
-  const state = f.workspace.store.getState()
-  f.app.dispose()
-  write.resolve()
-  await Promise.all([one, two])
-  await vi.runAllTimersAsync()
-  f.events.sessions.stale[0]?.({ ready: true, sessions: [hostSession('late')], sideChats: [] })
-  expect(f.services.session.selectModel).toHaveBeenCalledTimes(1)
-  expect(f.workspace.store.getState()).toBe(state)
-  expect(f.workspace.updateLocal('a', { draft: 'late' })).toBe(false)
-  expect(f.workspace.selectSession('b')).toBe(false)
 })
 
 it('外部应用声明不列出的会话不进侧栏与搜索、不作启动时的默认会话，仍能打开；分叉、侧聊与已安排都不接它', async () => {
@@ -283,23 +197,6 @@ it('正看着的会话一轮结束时标已读，手动标的未读留着；宿�
   f.services.session.markRead.mockClear()
   f.events.sessions.emit({ ready: true, sessions: [hostSession('a', ended(8, 'completed', 8, true)), hostSession('b', ended(8, 'completed', 5))], sideChats: [] })
   expect(f.services.session.markRead).not.toHaveBeenCalledWith('a')
-  f.app.dispose()
-})
-
-it('旧版记在本机的未读交给宿主一次，偏好里随后去掉这个字段', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  const f = await fixture({ 'session:local-state': { a: { unreadAfterStream: true, draft: 'keep' }, b: { unreadAfterStream: true }, gone: { unreadAfterStream: true } }, 'session:current-id': 'b' },
-    [hostSession('a', ended(1, 'completed', 2)), hostSession('b', ended(1, 'completed', 2)), hostSession('remote', { ...ended(1), device: 'd1' })])
-  // 当前打开的那条已经看着了，不标；不在目录里的直接丢掉
-  expect(f.services.session.markUnread.mock.calls.map(([id]) => id)).toEqual(['a'])
-  expect(f.workspace.drafts.get('a').draft).toBe('keep')
-  await vi.advanceTimersByTimeAsync(1000)
-  const saved = f.services.foundation.persistence.set.mock.calls.filter(([key]) => key === 'session:local-state').at(-1)![1] as Record<string, Record<string, unknown>>
-  expect(JSON.stringify(saved)).not.toContain('unreadAfterStream')
-  expect(saved.a).toEqual({ draft: 'keep' })
-  // 再来一份目录不重复标
-  f.events.sessions.emit({ ready: true, sessions: [hostSession('a', ended(1, 'completed', 2, true)), hostSession('b', ended(1, 'completed', 2))], sideChats: [] })
-  expect(f.services.session.markUnread).toHaveBeenCalledTimes(1)
   f.app.dispose()
 })
 

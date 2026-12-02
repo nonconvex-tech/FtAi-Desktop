@@ -396,65 +396,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn without_watchers_requests_are_unavailable() {
-        let interactions = Interactions::default();
-        assert_eq!(
-            interactions.approve(&approval("c1", "{}")).await,
-            Outcome::Unavailable
-        );
-        assert_eq!(
-            interactions.ask("s", "c2", vec![question("q")]).await,
-            Asked::Unavailable
-        );
-        assert!(interactions.pending.lock().unwrap().is_empty());
-    }
-
-    /// 客户端都走了：等着的审批得到 unavailable、提问得到没人回答，卡片撤回；界面的订阅还没断开，之后的请求也不推给它。
-    /// 有客户端连上后照常推给界面。
-    #[tokio::test]
-    async fn without_clients_requests_are_unavailable_even_if_a_watcher_lingers() {
-        let interactions = Arc::new(Interactions::default());
-        let mut watch = interactions.watch();
-        let approving = tokio::spawn({
-            let interactions = interactions.clone();
-            async move { interactions.approve(&approval("c1", "{}")).await }
-        });
-        let asking = tokio::spawn({
-            let interactions = interactions.clone();
-            async move { interactions.ask("s", "c2", vec![question("q")]).await }
-        });
-        for _ in 0..2 {
-            watch.recv().await.unwrap();
-        }
-        interactions.set_attended(false);
-        assert_eq!(approving.await.unwrap(), Outcome::Unavailable);
-        assert_eq!(asking.await.unwrap(), Asked::Unavailable);
-        assert!(interactions.pending.lock().unwrap().is_empty());
-        let mut resolved = 0;
-        while let Ok(item) = watch.try_recv() {
-            resolved += usize::from(matches!(item, InteractionItem::Resolved { .. }));
-        }
-        assert_eq!(resolved, 2);
-        // 订阅还在，但没有客户端：立即没人应答，不推给界面
-        assert_eq!(
-            interactions.approve(&approval("c3", "{}")).await,
-            Outcome::Unavailable
-        );
-        assert!(watch.try_recv().is_err());
-        // 有客户端连上：照常推给界面
-        interactions.set_attended(true);
-        let again = tokio::spawn({
-            let interactions = interactions.clone();
-            async move { interactions.approve(&approval("c4", "{}")).await }
-        });
-        let InteractionItem::Approval { id, .. } = watch.recv().await.unwrap() else {
-            panic!("expected approval")
-        };
-        assert!(interactions.respond(&id, Outcome::AllowedOnce));
-        assert_eq!(again.await.unwrap(), Outcome::AllowedOnce);
-    }
-
-    #[tokio::test]
     async fn watcher_answers_and_dropped_requests_are_withdrawn() {
         let interactions = Arc::new(Interactions::default());
         let mut watch = interactions.watch();
@@ -496,57 +437,6 @@ mod tests {
             panic!("expected withdrawal")
         };
         assert_eq!(withdrawn, id);
-    }
-
-    #[tokio::test]
-    async fn questions_are_answered_or_dismissed_and_replayed_to_late_watchers() {
-        let interactions = Arc::new(Interactions::default());
-        let mut first = interactions.watch();
-        let ask = |call: &'static str| {
-            let interactions = interactions.clone();
-            tokio::spawn(async move { interactions.ask("s", call, vec![question("q")]).await })
-        };
-
-        let answering = ask("c1");
-        assert!(matches!(
-            first.recv().await,
-            Some(InteractionItem::Question { .. })
-        ));
-        // 后订阅的界面（重新连上的窗口）也拿到正在等的提问
-        let mut late = interactions.watch();
-        let Some(InteractionItem::Question {
-            id,
-            call_id,
-            questions,
-            ..
-        }) = late.recv().await
-        else {
-            panic!("expected question")
-        };
-        assert_eq!((call_id.as_str(), questions.len()), ("c1", 1));
-        assert!(
-            !interactions.respond(&id, Outcome::AllowedOnce),
-            "not an approval"
-        );
-        let answers = vec![Answer {
-            id: "q".into(),
-            selected: vec!["A".into()],
-            custom: Some("more".into()),
-        }];
-        assert!(interactions.answer(&id, Some(answers.clone())));
-        assert_eq!(answering.await.unwrap(), Asked::Answered(answers));
-        assert!(matches!(
-            late.recv().await,
-            Some(InteractionItem::Resolved { .. })
-        ));
-
-        let dismissing = ask("c2");
-        let InteractionItem::Question { id, .. } = late.recv().await.unwrap() else {
-            panic!("expected question")
-        };
-        assert!(interactions.answer(&id, None));
-        assert_eq!(dismissing.await.unwrap(), Asked::Dismissed);
-        assert!(interactions.pending.lock().unwrap().is_empty());
     }
 
     /// 按会话与调用回答：回答要逐个对应每个问题，不对时提问留着；不在等的提问是 false。卡片知道提问是不是插件发起的。

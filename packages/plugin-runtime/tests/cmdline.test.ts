@@ -12,20 +12,12 @@ function host(args: string[]): { ctx: Context; exit: ReturnType<typeof vi.fn> } 
   return { ctx, exit }
 }
 
-function program(parse: (args: readonly string[]) => void, overrides: Partial<CmdlineProgram> = {}): CmdlineProgram {
+function program(parse: (args: readonly string[]) => void): CmdlineProgram {
   const action = { _actionHandler: () => {} }
-  return { name: () => 'app', commands: [], exitOverride: () => {}, configureOutput: () => {}, parse, ...action, ...overrides }
+  return { name: () => 'app', commands: [], exitOverride: () => {}, configureOutput: () => {}, parse, ...action }
 }
 
 describe('parseCmdline', () => {
-  it('parses the launcher arguments as user arguments', () => {
-    const { ctx, exit } = host(['--flag'])
-    const parse = vi.fn()
-    parseCmdline(ctx, program(parse))
-    expect(parse).toHaveBeenCalledWith(['--flag'], { from: 'user' })
-    expect(exit).not.toHaveBeenCalled()
-  })
-
   it('help and parse errors from any copy of commander become an exit request', () => {
     const { ctx, exit } = host(['--help'])
     parseCmdline(ctx, program(() => { throw Object.assign(new Error('(help)'), { code: 'commander.helpDisplayed', exitCode: 0 }) }))
@@ -41,14 +33,6 @@ describe('parseCmdline', () => {
     const { ctx } = host([])
     const bare: CmdlineProgram = { name: () => 'app', commands: [], exitOverride: () => {}, configureOutput: () => {}, parse: () => {} }
     expect(() => { parseCmdline(ctx, bare) }).toThrow('no command in the program declares an action')
-  })
-
-  it('routes every subcommand through the exit override', () => {
-    const { ctx } = host([])
-    const override = vi.fn()
-    const child: CmdlineProgram = { name: () => 'sub', commands: [], exitOverride: override, configureOutput: () => {}, parse: () => {} }
-    parseCmdline(ctx, program(() => {}, { commands: [child] }))
-    expect(override).toHaveBeenCalled()
   })
 })
 

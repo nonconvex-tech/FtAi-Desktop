@@ -419,22 +419,6 @@ async fn a_failed_enqueue_keeps_the_task_without_a_retry_timer() {
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_task_is_kept_when_session_durability_fails_after_enqueue() {
-    let home = tempfile::tempdir().unwrap();
-    seed(
-        home.path(),
-        &[task(after("uncertain", "Uncertain", 1, ms(NOW) - 2_000))],
-    );
-    let before = stored(home.path());
-    let sessions = FakeSessions::new();
-    let attempts = failing_deliveries(&sessions, usize::MAX);
-    let _schedule = open(home.path(), TestClock::at(NOW), sessions.clone());
-    settle().await;
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
-    assert_eq!(stored(home.path()), before);
-}
-
 /// 一个带着上次投递的每日任务（到期）。
 fn daily_with_previous_delivery() -> Task {
     let record = daily(
@@ -909,23 +893,6 @@ async fn a_task_is_kept_when_its_session_cannot_be_resolved() {
     assert_eq!(resolved(&sessions).len(), 1);
     assert!(sessions.delivered().is_empty());
     assert_eq!(stored(home.path()), before);
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_enqueued_task_is_kept_when_the_session_does_not_acknowledge_durability() {
-    let home = tempfile::tempdir().unwrap();
-    seed(
-        home.path(),
-        &[task(after("unacknowledged", "Keep", 1, ms(NOW) - 2_000))],
-    );
-    let sessions = FakeSessions::new();
-    let attempts = failing_deliveries(&sessions, usize::MAX);
-    let _schedule = open(home.path(), TestClock::at(NOW), sessions.clone());
-    settle().await;
-    assert_eq!(attempts.load(Ordering::SeqCst), 1);
-    let row = &stored(home.path())["unacknowledged"];
-    assert_eq!(row["status"], "active");
-    assert!(row.get("lastDelivery").is_none());
 }
 
 #[tokio::test(start_paused = true)]

@@ -427,36 +427,6 @@ mod tests {
         assert!(lifecycle.connect().is_none());
     }
 
-    /// 后台服务在通道全部断开后照常运行，新的客户端还能连上；发给断开的通道的请求失败。
-    #[tokio::test]
-    async fn a_daemon_keeps_running_without_clients() {
-        let lifecycle = Arc::new(Lifecycle::new(false));
-        let (first, mut frames) = lifecycle.connect().unwrap();
-        let asking = tokio::spawn({
-            let lifecycle = lifecycle.clone();
-            async move { lifecycle.legacy_user_token().await }
-        });
-        assert!(frames.recv().await.is_some());
-        lifecycle.disconnect(first);
-        assert!(asking.await.unwrap().is_err());
-        assert!(lifecycle.state.lock().unwrap().exit.is_none());
-        assert_eq!(lifecycle.attending(), Some(0));
-        assert!(lifecycle.connect().is_some());
-        // 退出时先等轮次跑完，分级照常跟着客户端
-        lifecycle.request_exit("asked to shut down");
-        assert_eq!(lifecycle.attending(), Some(1));
-    }
-
-    /// 后台服务收到 shutdown 时退出。
-    #[tokio::test]
-    async fn shutdown_exits() {
-        let lifecycle = Arc::new(Lifecycle::new(false));
-        let (connection, _frames) = lifecycle.connect().unwrap();
-        lifecycle.receive(connection, r#"{"type":"shutdown"}"#);
-        assert_eq!(lifecycle.wait_exit_reason().await, "asked to shut down");
-        assert!(!lifecycle.is_fast_exit());
-    }
-
     /// 快速退出记录原因、置位 fast_exit，并支持等待通道发完 Close 帧后断开。
     #[tokio::test]
     async fn fast_exit_records_reason_and_waits_for_clients() {

@@ -26,5 +26,4 @@ tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-axum = "0.8"
 tempfile = "3"

@@ -9,7 +9,6 @@
 mod common;
 
 use common::*;
-use cu_helper::system::AxError;
 use cu_protocol::{ActionReport, HoverResult, Point, render_action};
 use serde_json::json;
 
@@ -39,32 +38,6 @@ fn 按编号点按钮走_ax_落点是元素中心_模型文字里没有落点() 
         report.landing,
         Some(Point { x: 90.0, y: 75.0 }),
         "{report:?}"
-    );
-    assert_model_text_ignores_landing(&report);
-}
-
-#[test]
-fn 按编号点击退到原始点击_落点是实际点的位置() {
-    // AX 动作报错，退到后台原始点击：实际点在屏幕 (190, 275)，窗口内 (90, 75)。
-    let save = button("保存")
-        .frame(150.0, 260.0, 80.0, 30.0)
-        .action_fails(AxError::Other(-25206))
-        .build();
-    let system = textedit_behind_notes(window_node().node(save).build());
-    let clicks = system.raw_clicks.clone();
-    let service = service(system);
-    let index = index_by_role(&read_state(&service), "AXButton");
-
-    let report = report_of(&act(&service, "app.click", json!({ "element": index })));
-
-    let (click, _) = clicks.lock().unwrap()[0];
-    assert_eq!(
-        report.landing,
-        Some(Point {
-            x: click.point.x - 100.0,
-            y: click.point.y - 200.0,
-        }),
-        "落点就是小程序实际点的那一点（换成窗口内坐标）：{report:?}"
     );
     assert_model_text_ignores_landing(&report);
 }

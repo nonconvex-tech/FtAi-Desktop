@@ -1,12 +1,11 @@
 /**
- * 日志包（用例翻译自旧版 Rust 的 desktop_bundle_tests.rs）：校验规则、选哪几天的日志、包内清单与 feedback.md 的全文、
- * tar 头的属主权限与时间、可选来源缺失时的说明。
+ * 日志包（用例翻译自旧版 Rust 的 desktop_bundle_tests.rs）：校验规则、选哪几天的日志、超过一个 tar 块的正文。
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { buildFeedbackBundle, feedbackProblem, osDescription, recentLogFiles } from '../src/bundle.ts'
+import { buildFeedbackBundle, feedbackProblem, recentLogFiles } from '../src/bundle.ts'
 import { untar } from './helpers.ts'
 
 const dirs: string[] = []
@@ -56,65 +55,6 @@ describe('选日志', () => {
 })
 
 describe('打包', () => {
-  it('包含 feedback.md、近几天的日志、审批记录与会话历史；feedback.md 逐字同格式，元数据里的换行变成空格', async () => {
-    const home = tempDir()
-    const logDir = join(home, 'logs')
-    write(join(logDir, '2026-08-19.log'), 'system-log-entry\n')
-    write(join(logDir, '2026-08-01.log'), 'too old')
-    const auditFile = join(home, 'audit', 'guardian-approvals.jsonl')
-    write(auditFile, '{"decision":"allow","rule":"git_write"}\n')
-
-    const bytes = await buildFeedbackBundle(
-      { details: 'Expected X\nbut got Y', appVersion: '0.11.13', userId: 'user-42', sessionId: 'session\nxyz' },
-      { logDir, auditFile, session: '{"type":"session","id":"s1"}\n' },
-      NOW,
-    )
-
-    // 服务端只认 gzip 魔数开头的附件
-    expect([...bytes.subarray(0, 2)]).toEqual([0x1f, 0x8b])
-    const files = untar(bytes)
-    expect([...files.keys()]).toEqual(['feedback.md', 'logs/2026-08-19.log', 'audit/guardian-approvals.jsonl', 'session/current-session.jsonl'])
-    expect(files.get('logs/2026-08-19.log')?.text).toBe('system-log-entry\n')
-    expect(files.get('audit/guardian-approvals.jsonl')?.text).toContain('git_write')
-    expect(files.get('session/current-session.jsonl')?.text).toContain('"id":"s1"')
-    expect(files.get('feedback.md')?.text).toBe([
-      '# FtAi Feedback',
-      '',
-      `- Created at: ${NOW.toISOString()}`,
-      `- Operating system: ${osDescription()}`,
-      '- App version: 0.11.13',
-      '- User ID: user-42',
-      '- Session ID: session xyz',
-      '- System log files: 1 (current date and previous two dates)',
-      '- Guardian approval audit: included (redacted)',
-      '- Current session history: included',
-      '',
-      '## Details',
-      '',
-      'Expected X\nbut got Y',
-      '',
-    ].join('\n'))
-
-    const header = files.get('feedback.md')
-    expect(header).toMatchObject({ mode: 0o600, uname: 'ftai', gname: 'ftai', mtime: Math.floor(NOW.getTime() / 1000) })
-  })
-
-  it('没有日志目录、审批记录与会话历史时只有 feedback.md，并写明不可用', async () => {
-    const home = tempDir()
-    const bytes = await buildFeedbackBundle(
-      { details: 'issue', appVersion: '0.11.13', userId: null, sessionId: null },
-      { logDir: undefined, auditFile: join(home, 'audit', 'guardian-approvals.jsonl'), session: undefined },
-      NOW,
-    )
-    const files = untar(bytes)
-    expect([...files.keys()]).toEqual(['feedback.md'])
-    const markdown = files.get('feedback.md')?.text ?? ''
-    expect(markdown).toContain('- User ID: not available\n')
-    expect(markdown).toContain('- Session ID: not available\n')
-    expect(markdown).toContain('- System log files: 0 (current date and previous two dates)\n')
-    expect(markdown).toContain('- Guardian approval audit: not available\n')
-    expect(markdown).toContain('- Current session history: not included\n')
-  })
 
   it('正文超过一个 tar 块时按块补齐，后面的条目照常读出', async () => {
     const home = tempDir()

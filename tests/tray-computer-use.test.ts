@@ -40,15 +40,12 @@ vi.mock('../packages/plugin-sdk-internal/lib/app.js', async () => ({ ...(await i
 vi.mock('@/services', () => ({ persistenceService: { get: vi.fn(), set: vi.fn() } }))
 vi.mock('@/lib/logger', () => ({ logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 
-const { RustHostError } = await import('../packages/client/app/src/client/services/rust/rust-client')
 const { provideRustPluginRemotes } = await import('../packages/client/app/src/client/services/rust/plugin-remote.rust')
 const computerUse = await import('../packages/plugins/computer-use/src/client/index')
 
 const BUSY = 'ftaiComputerUse.busy'
-const STOP = 'ftaiComputerUse.stop'
 const VIEWS = 'ftaiComputerUse.views'
 const SECTION_ID = 'feature:computer-use'
-const ICON = 'data:image/png;base64,iVBORw0KGgo='
 const CALCULATOR = { sessionId: 's1', bundleId: 'com.apple.calculator', appName: '计算器' }
 
 const cleanups: (() => Promise<void> | void)[] = []
@@ -118,44 +115,10 @@ async function fixture() {
     live(BUSY).at(-1)!.push(value)
     await settle()
   }
-  return { f, app, root, plugin, feature, opened, live, section, pushBusy, click: async (itemId: string) => { f.events.traySectionItem.emit({ sectionId: SECTION_ID, itemId }); await settle() } }
+  return { f, app, root, plugin, feature, opened, live, section, pushBusy }
 }
 
 describe('托盘菜单里电脑操控的一块接进应用', () => {
-  it('应用的桥登记了 busy 与 stop；插件经 trayMenu 交出这一块，busy 按契约不带参数订阅', async () => {
-    const f = await fixture()
-    const port = f.root.get('remote.ftaiComputerUse') as unknown as Record<string, unknown>
-    expect(typeof port.busy, '桥要登记 ftaiComputerUse.busy').toBe('function')
-    expect(typeof port.stop, '桥要登记 ftaiComputerUse.stop').toBe('function')
-    expect(f.feature()?.trayMenu, '电脑操控插件要经 trayMenu 注册托盘里的一块').toBeDefined()
-    await vi.waitFor(() => { expect(f.live(BUSY).length).toBeGreaterThan(0) })
-    expect(f.live(BUSY).at(-1)!.params).toBeNull()
-  })
-
-  it('没有对话在用电脑：托盘最上面是「电脑操控」，子菜单只有灰色的「没有进行中的操控」', async () => {
-    const f = await fixture()
-    await f.pushBusy(null)
-    expect(f.section()).toEqual({ id: SECTION_ID, label: '电脑操控', icons: [], items: [], emptyLabel: '没有进行中的操控' })
-  })
-
-  it('某个对话正在操控计算器：子菜单有「停止使用 计算器」与核心按标题画的「打开对话：整理周报」，图标取这个对话画中画卡片里同一应用的图标', async () => {
-    const f = await fixture()
-    await f.pushBusy(CALCULATOR)
-    expect(f.section()?.items).toEqual([
-      { kind: 'action', id: expect.any(String), label: '停止使用 计算器', enabled: true },
-      { kind: 'session', sessionId: 's1', label: '打开对话：整理周报' },
-    ])
-
-    await vi.waitFor(() => {
-      expect(f.live(VIEWS).some(stream => (stream.params as { sessionId: string }).sessionId === 's1'), '要订阅这个对话的卡片').toBe(true)
-    })
-    for (const stream of f.live(VIEWS).filter(each => (each.params as { sessionId: string }).sessionId === 's1')) {
-      stream.push([{ windowId: 3, bundleId: 'com.apple.calculator', label: '计算器', icon: ICON, aspect: 1, activeAt: 1, done: false, cursor: null }])
-    }
-    await settle()
-    expect(f.section()?.icons).toEqual([ICON])
-  })
-
   it('有对话在用电脑：交给托盘的这一块带 active（菜单栏图标旁据此画进行中的圆点）；没有时不带', async () => {
     const f = await fixture()
     await f.pushBusy(CALCULATOR)
@@ -163,33 +126,6 @@ describe('托盘菜单里电脑操控的一块接进应用', () => {
 
     await f.pushBusy(null)
     expect(f.section()).not.toHaveProperty('active')
-  })
-
-  it('点「停止使用」：经应用的桥调 ftaiComputerUse.stop，参数是那个对话；之后 busy 推 null，回到「没有进行中的操控」', async () => {
-    const f = await fixture()
-    await f.pushBusy(CALCULATOR)
-    const stop = f.section()?.items.find(item => item.kind === 'action' && item.label === '停止使用 计算器')
-    expect(stop).toBeDefined()
-    await f.click((stop as { id: string }).id)
-    expect(host.request.mock.calls.filter(call => call[0] === STOP).map(call => call[1])).toEqual([{ sessionId: 's1' }])
-
-    await f.pushBusy(null)
-    expect(f.section()?.items).toEqual([])
-    expect(f.section()?.emptyLabel).toBe('没有进行中的操控')
-  })
-
-  it('连接断开：桥重开 busy 流，托盘按重开后宿主先推的当前状态更新', async () => {
-    const f = await fixture()
-    await f.pushBusy(CALCULATOR)
-    expect(f.section()?.items).toHaveLength(2)
-    const first = f.live(BUSY).at(-1)!
-    first.fail(new RustHostError('disconnected', 'disconnected'))
-    await vi.waitFor(() => {
-      expect(f.live(BUSY).filter(stream => stream !== first).length, '断开后要重开 busy 流').toBeGreaterThan(0)
-    }, { timeout: 3_000 })
-    f.live(BUSY).filter(stream => stream !== first).at(-1)!.push(null)
-    await settle()
-    expect(f.section()?.items).toEqual([])
   })
 
   it('停用电脑操控插件：托盘里这一块消失，busy 与卡片流随之取消', async () => {

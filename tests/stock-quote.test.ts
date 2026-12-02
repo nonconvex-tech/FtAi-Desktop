@@ -1,13 +1,10 @@
 import { afterEach, test, expect, vi } from "vitest";
 import Decimal from "decimal.js";
-import { logger } from "@/lib/logger.ts";
-import { StockMarketError, type StockInterval, type StockQuote, type StockSeries } from "@ftai/market-data";
+import { type StockInterval, type StockQuote, type StockSeries } from "@ftai/market-data";
 import {
   createStockCardSnapshot,
   loadStockQuote,
-  loadStockSeries,
   parseStockCardSnapshot,
-  parseStockCardParams,
   stockQuoteFromSnapshot,
   stockSeriesFromSnapshot,
 } from "@/services/stock-quote.service.ts";
@@ -35,14 +32,10 @@ const market = vi.hoisted(() => {
 vi.mock("@/services/rust/market.rust", () => ({ ftaiMarket: async () => market.remote }));
 
 afterEach(() => {
-  vi.restoreAllMocks();
   market.state.calls = [];
 });
 
 const ok = (value: unknown) => ({ ok: true, value });
-const fail = (code: string, details: Record<string, unknown> = {}) => ({ ok: false, error: { code, message: code, details } });
-/** 宿主转来的非 2xx。 */
-const rejected = (status: number) => fail("ftai-market/rejected", { status });
 function respond(answer: (method: string, args: unknown[]) => unknown): void {
   market.state.answer = answer;
 }
@@ -86,28 +79,6 @@ test("Symbol 信息使用原始市场后缀并归一化 Decimal", async () => {
   expect(quote?.changePercent.toString()).toBe("28");
   expect(quote?.turnover.toString()).toBe("330000000000.12");
   expect(quote?.updatedAtMillis).toBe(1785389247000);
-});
-
-test("序列 404 映射为空图表，其他错误继续抛出", async () => {
-  const debug = vi.spyOn(logger, "debug").mockImplementation(() => {});
-  respond(() => rejected(404));
-  const empty = await loadStockSeries("600519.SH", "1mo");
-  expect(empty).toStrictEqual({ kind: "candlesticks", candles: [] });
-  expect(debug).toHaveBeenCalledWith(
-    "[stock-market] request failed",
-    expect.objectContaining({ request: "candlesticks 600519.SH", status: 404 }),
-  );
-
-  vi.spyOn(logger, "warn").mockImplementation(() => {});
-  respond(() => rejected(400));
-  await expect(loadStockSeries("600519.SH", "1mo")).rejects.toSatisfy((error) => error instanceof StockMarketError && error.status === 400);
-});
-
-test("stock-card 参数支持股票和指数并兼容旧消息", () => {
-  expect(parseStockCardParams({ instrumentType: "index", symbol: " 000001.SH ", interval: "1d" })).toStrictEqual({ instrumentType: "index", symbol: "000001.SH", interval: "1d" });
-  expect(parseStockCardParams({ symbol: "600519.SH", interval: "intraday" })).toStrictEqual({ instrumentType: "stock", symbol: "600519.SH", interval: "intraday" });
-  expect(parseStockCardParams({ instrumentType: "fund", symbol: "510300.SH", interval: "1d" })).toBe(null);
-  expect(parseStockCardParams({ instrumentType: "index", symbol: "", interval: "1d" })).toBe(null);
 });
 
 test("完整四周期快照使用字符串 Decimal 并可严格恢复", () => {

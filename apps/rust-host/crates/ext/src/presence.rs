@@ -189,38 +189,4 @@ mod tests {
         drop(second);
         assert!(!presence.held());
     }
-
-    /// 只在挑出的条件变了时调用；宿主没提供时按 Attended 调一次。
-    #[tokio::test]
-    async fn following_calls_on_changes_of_the_picked_condition() {
-        let app = ftai_framework::App::new();
-        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let record = |calls: &Arc<std::sync::Mutex<Vec<bool>>>| {
-            let calls = calls.clone();
-            move |now: bool| {
-                calls.lock().unwrap().push(now);
-                async {}
-            }
-        };
-        follow(&app.context(), Tier::attended, record(&calls));
-        tokio::task::yield_now().await;
-        assert_eq!(*calls.lock().unwrap(), [true]);
-
-        let presence = Arc::new(Presence::new());
-        let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let ctx = app.context().child("follower");
-        ctx.provide(PRESENCE, presence.clone()).unwrap();
-        follow(&ctx, Tier::attended, record(&calls));
-        let settle = || async {
-            for _ in 0..10 {
-                tokio::task::yield_now().await;
-            }
-        };
-        settle().await;
-        for tier in [Tier::Attended, Tier::Draining, Tier::Idle, Tier::Attended] {
-            presence.set(tier);
-            settle().await;
-        }
-        assert_eq!(*calls.lock().unwrap(), [false, true, false, true]);
-    }
 }

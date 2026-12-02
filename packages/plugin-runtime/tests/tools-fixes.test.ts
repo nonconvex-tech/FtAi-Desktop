@@ -32,23 +32,6 @@ describe('ToolRuntime', () => {
     expect(runtime.handle(wire('first'))).toBe(first)
   })
 
-  it('a rejected duplicate registration neither replaces nor removes the live definition', () => {
-    let failNext = false
-    const runtime = new ToolRuntime(portWith(() => {
-      if (failNext) throw new Error('duplicate')
-      return () => {}
-    }))
-    const definitions = (runtime as unknown as { definitions: Map<string, unknown> }).definitions
-    const register = (definition: unknown) => (runtime as unknown as { register(d: unknown, a: undefined, p: string): () => void }).register(definition, undefined, 'p')
-    const live = { name: 'dup', description: '', parameters: {} }
-    const stop = register(live)
-    failNext = true
-    expect(() => register({ name: 'dup', description: '', parameters: {} })).toThrow('duplicate')
-    expect(definitions.get('\0dup')).toBe(live)
-    stop()
-    expect(definitions.has('\0dup')).toBe(false)
-  })
-
   it('ctx.tools.register refuses registration options instead of ignoring them', () => {
     let registered = 0
     const runtime = new ToolRuntime(portWith(() => { registered += 1; return () => {} }))

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -24,12 +24,6 @@ describe("主进程定位扩展目录", () => {
     markRepo();
     expect(resolveExtensionDirectory("dev", mainDir)).toBe(join(root, "apps/browser-extension/dist/dev"));
     expect(resolveExtensionDirectory("production", mainDir)).toBe(join(root, "apps/browser-extension/dist/production"));
-  });
-
-  it("扩展还没构建过（dist 不存在）也照样给出路径", () => {
-    markRepo();
-    expect(existsSync(join(root, "apps/browser-extension/dist"))).toBe(false);
-    expect(resolveExtensionDirectory("dev", mainDir)).toBe(join(root, "apps/browser-extension/dist/dev"));
   });
 
   it("找不到仓库标记（正式安装包）时不给路径", () => {

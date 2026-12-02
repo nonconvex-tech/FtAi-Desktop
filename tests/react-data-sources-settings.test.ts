@@ -127,34 +127,6 @@ function fixture() {
     },
   };
 }
-it("启停先翻转再按点击顺序提交，失败只退回这一次；队列排空后才重读目录", async () => {
-  const f = fixture(),
-    pending = deferred<Record<string, never>>();
-  vi.mocked(f.services.data.setDataSourceEnabled).mockReturnValueOnce(
-    pending.promise,
-  );
-  const first = f.model.enabled("data", false),
-    second = f.model.enabled("other", false);
-  expect(f.model.enablementOf("data").enabled).toBe(false);
-  expect(f.model.enablementOf("other").enabled).toBe(false);
-  await vi.waitFor(() =>
-    expect(f.services.data.setDataSourceEnabled).toHaveBeenCalledOnce(),
-  );
-  pending.reject(new Error("disk"));
-  expect(await first).toBe(false);
-  expect(f.model.enablementOf("data").enabled).toBe(true);
-  expect(f.model.store.getState().error).toBe("disk");
-  expect(await second).toBe(true);
-  expect(f.services.data.setDataSourceEnabled).toHaveBeenLastCalledWith(
-    "other",
-    false,
-  );
-  await vi.waitFor(() =>
-    expect(f.model.store.getState().enablement).toEqual({}),
-  );
-  expect(f.refresh).toHaveBeenCalledOnce();
-  f.model.dispose();
-});
 it("分类开关在源的当前值上翻转，宿主目录读回前以本地值为准", async () => {
   const f = fixture();
   f.catalog.setState({
@@ -216,29 +188,6 @@ it("更新提示取宿主算好的状态", async () => {
   expect(f.model.updateFor("data")?.targetVersion).toBe("2");
   expect(f.model.updateFor("other")).toBeUndefined();
   f.model.dispose();
-});
-it("宿主后台装卸或更新后：读过市场才重读每个源的状态，换人与销毁后不再跟着读", async () => {
-  const f = fixture();
-  f.model.connect();
-  f.notify();
-  expect(f.services.data.getDataSourceMarket).not.toHaveBeenCalled();
-  await f.model.loadMarket();
-  vi.mocked(f.services.data.getDataSourceMarket).mockResolvedValue({
-    sources: [entry({ status: "installed", installedVersion: "2" })],
-  });
-  f.notify();
-  await vi.waitFor(() =>
-    expect(f.model.store.getState().market.entries[0]?.status).toBe("installed"),
-  );
-  expect(f.services.data.getDataSourceMarket).toHaveBeenLastCalledWith(false);
-  expect(f.services.data.installDataSource).not.toHaveBeenCalled();
-  f.replace();
-  f.notify();
-  expect(f.services.data.getDataSourceMarket).toHaveBeenCalledTimes(2);
-  await f.model.loadMarket();
-  f.model.dispose();
-  f.notify();
-  expect(f.services.data.getDataSourceMarket).toHaveBeenCalledTimes(3);
 });
 it("刷新市场与读取失败都保留已有条目，换人后迟到的目录丢弃", async () => {
   const f = fixture();

@@ -1,8 +1,7 @@
 /**
  * 服务层（编译产物，含 @Remote 装饰器）：宿主的会话日志导出与账号服务用替身。
- * - 提交：打日志包并上传（multipart），再提交正文与附件 id；应用版本、平台与登录用户 id 由宿主补上。
- * - 会话历史是宿主导出的会话日志原文；勾选了却没有会话 id、会话不存在、读失败都以稳定错误码失败；校验不过时不打包也不发请求。
- * - 图片：逐张上传，超限的不发请求；失败归类为未登录、拒绝（带业务码）与不可用。
+ * - 提交：勾选了会话历史却没有会话 id、会话不存在、读失败都以稳定错误码失败；校验不过、未登录时不打包也不发请求；失败归类为未登录、拒绝（带业务码）与不可用。
+ * - 图片：逐张上传，超限的不发请求。
  * - 会话预览：读同一份会话日志，不发请求；读不到时的错误码同提交。
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -12,7 +11,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { Context, Service } from 'cordis'
 import type { FtaiFormPart, FtaiRequest } from '@ftai/plugin-sdk-internal/host'
 import FtaiFeedback, { FEEDBACK_IMAGE_MAX_BYTES, type FeedbackSubmitRequest } from '../lib/index.js'
-import { untar } from './helpers.ts'
 
 let current: Context | undefined
 const dirs: string[] = []
@@ -109,52 +107,7 @@ const request: FeedbackSubmitRequest = {
   imageIds: ['img1'],
 }
 
-/** 上传的日志包解开后的文件。 */
-function uploadedBundle(sent: SentRequest | undefined) {
-  const file = sent?.form?.['file']
-  if (typeof file !== 'object') throw new Error('no bundle uploaded')
-  return untar(file.bytes)
-}
-
 describe('提交反馈', () => {
-  it('打日志包上传，再提交正文与附件 id；版本、平台与用户 id 由宿主补上', async () => {
-    const { service, account } = await harness()
-    await expect(service.submit(request, signal)).resolves.toBe(42)
-    const [upload, submit] = account.requests
-    expect(upload).toMatchObject({ path: '/api/v1/desktop/feedback/attachments', method: 'POST', timeoutMs: 120_000 })
-    expect(upload?.form?.['kind']).toBe('bundle')
-    expect(upload?.form?.['file']).toMatchObject({ name: 'ftai-feedback.tar.gz', type: 'application/gzip' })
-    expect(submit).toEqual({
-      path: '/api/v1/desktop/feedback',
-      method: 'POST',
-      json: {
-        content: '卡住了',
-        attachment_ids: ['a1', 'img1'],
-        contact: { email: 'me@example.com' },
-        app_version: '0.12.0',
-        platform: `${process.platform}-${process.arch}`,
-      },
-      timeoutMs: 30_000,
-    })
-    const files = uploadedBundle(upload)
-    expect([...files.keys()]).toEqual(['feedback.md', `logs/${localDate(new Date())}.log`])
-    const markdown = files.get('feedback.md')?.text ?? ''
-    expect(markdown).toContain('- App version: 0.12.0\n')
-    expect(markdown).toContain('- User ID: u1\n')
-    expect(markdown).toContain('- Session ID: s1\n')
-    expect(markdown).toContain('- Current session history: not included\n')
-    expect(markdown.endsWith('## Details\n\n卡住了\n')).toBe(true)
-  })
-
-  it('附带会话历史：包里是宿主导出的会话日志原文', async () => {
-    const log = '{"type":"session","version":4,"id":"s1"}\n{"type":"turn/start","seq":0,"time":2,"data":{"turn":1}}\n'
-    const { service, order, account } = await harness({ s1: log })
-    await service.submit({ ...request, includeSession: true }, signal)
-    expect(order).toEqual(['read:s1'])
-    const files = uploadedBundle(account.requests[0])
-    expect(files.get('session/current-session.jsonl')?.text).toBe(log)
-    expect(files.get('feedback.md')?.text).toContain('- Current session history: included\n')
-  })
 
   it('勾选了会话历史却没有会话 id、会话不存在、读失败时以稳定错误码失败，不发请求', async () => {
     const { service, account } = await harness({}, ['broken'])

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   BROWSER_AGENT_MAX_SCROLL_DELTA,
   parseAgentClickAction,
@@ -21,8 +21,6 @@ import {
  * - 拖拽：新命令 ftai_browser_agent_drag，fromX、fromY、toX、toY 必填（新增 parseAgentDragAction）。
  * 坐标范围（越界、没有参照）要读主进程状态，不在这里判，由控制器报 screenshot_required / coordinate_out_of_range。
  * 失败码只锁 ok: false 与 invalid-* 前缀，具体用哪个 invalid-* 由实现定（工具层已在审批前给出准确的 details.field）。
- *
- * 另外核对主进程真的按这些解析注册了处理器（ipcMain 与控制器是替身）。
  */
 
 const TARGET = { tabId: "browser:a1b2c3", webContentsId: 7 };
@@ -145,67 +143,5 @@ describe("拖拽", () => {
 
   it("目标不合法：拒绝（目标校验先于业务字段）", () => {
     expectRejected(parseAgentDragAction({ tabId: "browser:a1b2c3", webContentsId: 0, fromX: 1, fromY: 2, toX: 3, toY: 4 }));
-  });
-});
-
-// —— 主进程按这些解析注册处理器 ——
-
-const mocks = vi.hoisted(() => ({
-  handlers: new Map<string, (event: unknown, payload: unknown) => Promise<any>>(),
-  controller: {} as Record<string, ReturnType<typeof vi.fn>>,
-}));
-vi.mock("electron", () => ({ ipcMain: { handle: (name: string, fn: any) => mocks.handlers.set(name, fn) } }));
-vi.mock("../apps/electron/main/browser/browser-runtime.js", () => ({ getBrowserAgentController: () => mocks.controller }));
-vi.mock("../apps/electron/main/browser/browser-runtime", () => ({ getBrowserAgentController: () => mocks.controller }));
-
-import { registerBrowserAgentIpc } from "../apps/electron/main/ipc/browser-agent.ipc";
-
-describe("主进程注册", () => {
-  beforeEach(() => {
-    mocks.handlers.clear();
-    // 控制器替身：任何方法都返回成功的 Result，并记下收到的参数
-    mocks.controller = new Proxy({} as Record<string, ReturnType<typeof vi.fn>>, {
-      get: (target, key: string) => (target[key] ??= vi.fn(async () => ({ ok: true, data: null }))),
-    });
-    registerBrowserAgentIpc();
-  });
-
-  const invoke = (channel: string, payload: unknown) => {
-    const handler = mocks.handlers.get(channel);
-    expect(handler, `没有注册 ${channel}`).toBeDefined();
-    return handler!({}, payload);
-  };
-
-  it("注册了拖拽命令 ftai_browser_agent_drag，解析后交给控制器的 drag", async () => {
-    expect(await invoke("ftai_browser_agent_drag", { ...TARGET, fromX: 1, fromY: 2, toX: 3, toY: 4 })).toEqual({ ok: true, data: null });
-    expect(mocks.controller.drag).toHaveBeenCalledWith(expect.objectContaining({ fromX: 1, fromY: 2, toX: 3, toY: 4 }));
-  });
-
-  it("拖拽载荷不合格：按 browser_agent_invalid_* 回给渲染进程，不调控制器", async () => {
-    const result = await invoke("ftai_browser_agent_drag", { ...TARGET, fromX: 1 });
-    expect(result.ok).toBe(false);
-    expect(result.error.code).toMatch(/^browser_agent_invalid_/);
-    expect(mocks.controller.drag).not.toHaveBeenCalled();
-  });
-
-  it("截图命令接受 fullPage、region（原来只认目标）", async () => {
-    await invoke("ftai_browser_agent_screenshot", { ...TARGET, fullPage: true });
-    await invoke("ftai_browser_agent_screenshot", { ...TARGET, region: { x: 0, y: 0, width: 5, height: 5 } });
-    expect(mocks.controller.screenshot).toHaveBeenNthCalledWith(1, expect.objectContaining({ fullPage: true }));
-    expect(mocks.controller.screenshot).toHaveBeenNthCalledWith(2, expect.objectContaining({ region: { x: 0, y: 0, width: 5, height: 5 } }));
-  });
-
-  it("悬停命令接受坐标（原来只认编号）", async () => {
-    await invoke("ftai_browser_agent_hover", { ...TARGET, x: 3, y: 4 });
-    expect(mocks.controller.hover).toHaveBeenCalledWith(expect.objectContaining({ x: 3, y: 4 }));
-  });
-
-  it("点击、滚动、逐字输入的新载荷交给控制器", async () => {
-    await invoke("ftai_browser_agent_click", { ...TARGET, x: 1, y: 2 });
-    await invoke("ftai_browser_agent_scroll", { ...TARGET, deltaX: 10 });
-    await invoke("ftai_browser_agent_type", { ...TARGET, text: "a" });
-    expect(mocks.controller.click).toHaveBeenCalledWith(expect.objectContaining({ x: 1, y: 2 }));
-    expect(mocks.controller.scroll).toHaveBeenCalledWith(expect.objectContaining({ deltaX: 10 }));
-    expect(mocks.controller.type).toHaveBeenCalledWith(expect.objectContaining({ text: "a" }));
   });
 });

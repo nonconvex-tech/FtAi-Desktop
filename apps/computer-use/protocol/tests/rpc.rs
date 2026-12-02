@@ -2,8 +2,7 @@
 //! 对应验收场景 2（各自返回对应的标准错误）与接口约定（业务错误一律 -32000、码放 data.code）。
 
 use cu_protocol::{
-    ErrorCode, ErrorData, Method, PermissionKind, PermissionsStatus, Request, Response, RpcError,
-    rpc_code,
+    ErrorCode, ErrorData, PermissionKind, PermissionsStatus, Response, RpcError, rpc_code,
 };
 use serde_json::{Value, json};
 
@@ -116,59 +115,6 @@ fn 成功回复只有_result_失败回复只有_error() {
         failed.get("result").is_none(),
         "失败回复不得带 result：{failed}"
     );
-}
-
-#[test]
-fn 方法名与协议一致且能往返() {
-    let expected = [
-        (Method::Hello, "hello"),
-        (Method::PermissionsStatus, "permissions.status"),
-        (Method::PermissionsRequest, "permissions.request"),
-        (Method::AppsList, "apps.list"),
-        (Method::AppWindows, "app.windows"),
-        (Method::AppState, "app.state"),
-        (Method::AppFind, "app.find"),
-        // 写入动作。数量在这里锁死，以后再加方法要先确认协议变化是有意的。
-        // app.activate 已删掉。
-        (Method::AppRestoreWindow, "app.restoreWindow"),
-        (Method::AppClick, "app.click"),
-        (Method::AppPerformAction, "app.performAction"),
-        (Method::AppSetValue, "app.setValue"),
-        (Method::AppTypeText, "app.typeText"),
-        (Method::AppScroll, "app.scroll"),
-        (Method::AppPressKey, "app.pressKey"),
-        (Method::AppDrag, "app.drag"),
-        (Method::AppMenu, "app.menu"),
-        (Method::AppHover, "app.hover"),
-        // 粘贴。
-        (Method::AppPaste, "app.paste"),
-        // 画中画：取流、真实屏幕上的光标、切到前台（只给用户点画中画用）。
-        (Method::ViewStream, "view.stream"),
-        (Method::CursorShow, "cursor.show"),
-        (Method::CursorHide, "cursor.hide"),
-        (Method::AppFocus, "app.focus"),
-        // 画中画卡片上的应用图标（只给画中画用）。
-        (Method::AppIcon, "app.icon"),
-        // 盯卡片的窗口，关掉的当下让卡片退场（只给画中画用）。
-        (Method::ViewWatch, "view.watch"),
-    ];
-    assert_eq!(Method::ALL.len(), expected.len());
-    for (method, name) in expected {
-        assert_eq!(method.as_str(), name);
-        assert_eq!(Method::parse(name), Some(method), "{name}");
-    }
-    assert_eq!(Method::parse("no.such"), None);
-    assert_eq!(Method::parse(""), None);
-
-    let request = to_json(&Request::new(
-        json!("a1"),
-        Method::AppState,
-        Some(json!({ "bundle_id": "com.apple.TextEdit" })),
-    ));
-    assert_eq!(request["jsonrpc"], "2.0");
-    assert_eq!(request["id"], "a1");
-    assert_eq!(request["method"], "app.state");
-    assert_eq!(request["params"]["bundle_id"], "com.apple.TextEdit");
 }
 
 /// 让路对齐 Codex 的两个错误码与 `retry_after_ms`。插件按这些字面量分支

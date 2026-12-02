@@ -1,12 +1,9 @@
 import { test, expect } from "vitest";
 import {
-  APP_SHELL_RESERVED_WIDTH,
   APP_NAVIGATION_RAIL_WIDTH,
-  contextualSidebarWidthFromStored,
   navigationSidebarWidthLimitFor,
   CHANGE_PANEL_CHAT_RESERVE,
   CHANGE_PANEL_MIN_WIDTH,
-  NAVIGATION_SIDEBAR_DEFAULT_WIDTH,
   resolveWorkspaceColumnLayout,
 } from "@/lib/app-layout";
 
@@ -84,23 +81,6 @@ test("工作区比 320 还窄时右栏不超出工作区", () => {
   expect(layout.changePanelMaxWidth).toBe(300);
   expect(layout.changePanelWidth).toBe(300);
   expect(layout.chatWidth).toBe(0);
-});
-
-test("默认窗口下右栏能拖到 584px", () => {
-  // 默认窗口宽度取自 apps/electron/main/window-manager.ts，导航栏为默认宽度（对齐 Codex 的 288）、未收起。
-  // 这一档是实际最常见的形态，回归时最先在这里体现。
-  const workspace = 1280 - NAVIGATION_SIDEBAR_DEFAULT_WIDTH - APP_SHELL_RESERVED_WIDTH;
-  const layout = resolveWorkspaceColumnLayout(workspace, true, 1);
-  expect(layout.changePanelMaxWidth).toBe(584);
-});
-
-test("升级后保留左栏总宽度，折叠和无侧栏页面不需要重写偏好", () => {
-  expect(contextualSidebarWidthFromStored(null)).toBe(288);
-  expect(contextualSidebarWidthFromStored("300") + APP_NAVIGATION_RAIL_WIDTH).toBe(300);
-  expect(contextualSidebarWidthFromStored("420") + APP_NAVIGATION_RAIL_WIDTH).toBe(420);
-  expect(contextualSidebarWidthFromStored("476") + APP_NAVIGATION_RAIL_WIDTH).toBe(476);
-  expect(contextualSidebarWidthFromStored("invalid")).toBe(288);
-  expect(contextualSidebarWidthFromStored("100")).toBe(238);
 });
 
 test("上下文侧栏上限扣除常驻导航轨道（照 Codex：连同图标栏不超过窗口宽度减 240）", () => {

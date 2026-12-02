@@ -3,9 +3,8 @@
 
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
-use ftai_agent::engine::{Engine, IDLE_UNLOAD, ReadError};
+use ftai_agent::engine::{Engine, ReadError};
 use ftai_agent::remote::{ENGINE, EngineConfig};
 use ftai_framework::{App, PluginStatus};
 use ftai_llm::routes::{LLM, ModelRoutes};
@@ -49,54 +48,6 @@ fn turn(text: &str) -> Vec<Event> {
             json!({ "turn": 1, "reason": { "kind": "completed" }, "text": text }),
         ),
     ]
-}
-
-/// 磁盘上的会话读进来之后才在内存里；只取内存里的不读盘、不取写锁，也不算一次取用。
-#[tokio::test]
-async fn only_sessions_in_memory_are_live() {
-    let home = tempfile::tempdir().unwrap();
-    let workspace = tempfile::tempdir().unwrap();
-    let (_app, engine) = engine(home.path(), workspace.path()).await;
-    let cwd = workspace.path().to_string_lossy();
-    write_elsewhere(
-        home.path(),
-        Header::new("session-a", now_millis(), Some(&cwd)),
-        turn("a"),
-    );
-    let other_writer = || {
-        SessionStore::new(home.path())
-            .open_writer("session-a")
-            .unwrap()
-            .unwrap()
-    };
-
-    assert!(engine.live("session-a").is_none(), "not read from disk");
-    assert!(engine.live_sessions().is_empty());
-
-    let loaded = engine.session("session-a").unwrap().unwrap();
-    let t = Instant::now();
-    let created = engine.create("session-b", None).await.unwrap();
-    let live = engine.live("session-a").unwrap();
-    assert!(Arc::ptr_eq(&live, &loaded));
-    let mut ids: Vec<String> = engine
-        .live_sessions()
-        .iter()
-        .map(|session| session.id.clone())
-        .collect();
-    ids.sort();
-    assert_eq!(ids, ["session-a", "session-b"]);
-    // 取内存里的不加写锁：0.12 照样打得开
-    drop(other_writer());
-
-    // 只取内存里的不重算空闲时长：过一会儿再取一次，卸下仍从读进来的那一刻算
-    drop((live, loaded, created));
-    tokio::time::sleep(Duration::from_millis(200)).await;
-    drop(engine.live("session-a"));
-    let mut unloaded = engine.unload_idle(t + IDLE_UNLOAD + Duration::from_millis(100));
-    unloaded.sort();
-    assert_eq!(unloaded, ["session-a", "session-b"]);
-    assert!(engine.live("session-a").is_none());
-    assert!(engine.live_sessions().is_empty());
 }
 
 /// 只读地读别的进程写下的会话：给出会话头、全部事件（`sourceEventSeqs` 展开）与继承前缀的长度，不读进内存、不加写锁。

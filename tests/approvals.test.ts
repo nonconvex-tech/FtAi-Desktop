@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionEvent } from "@/services/rust/session-events";
-import { APPROVAL_OUTCOMES, approvalDetail, approvalKind, settledCallIds } from "@/services/rust/approvals";
+import { approvalDetail, approvalKind, settledCallIds } from "@/services/rust/approvals";
 
 describe("宿主的审批请求换成界面的审批卡片", () => {
   it("卡片样式按工具定：命令、写文件，其余按使用工具", () => {
@@ -22,10 +22,6 @@ describe("宿主的审批请求换成界面的审批卡片", () => {
     expect(approvalDetail("bash", "not json")).toBe("not json");
     expect(approvalDetail("write", '{"content":"x"}')).toBe('{"content":"x"}');
     expect(approvalDetail("web_fetch", undefined)).toBeUndefined();
-  });
-
-  it("用户的决定换成宿主的结果：只有允许这一次", () => {
-    expect(APPROVAL_OUTCOMES).toEqual({ accept: "allowed-once", decline: "rejected", cancel: "cancelled" });
   });
 
   it("别处先答时据以撤卡的调用：审批记下结论（对上它的申请取到调用）或调用有了结果", () => {

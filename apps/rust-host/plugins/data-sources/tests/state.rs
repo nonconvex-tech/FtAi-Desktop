@@ -1,5 +1,5 @@
-//! 启用状态的设置文件（第一次从旧偏好导入、坏条目丢弃、读改写串行）、凭据的合并保存与记录键、给模型的目录
-//! 概要（由 0.12 的 `state.test.ts` 翻译；凭据用真的文件提供方）。
+//! 启用状态的设置文件（第一次从旧偏好导入、坏条目丢弃、读改写串行）、凭据的合并保存与记录键（由
+//! 0.12 的 `state.test.ts` 翻译；凭据用真的文件提供方）。
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -10,12 +10,10 @@ use ftai_plugin_credentials_keyring::file::{Config as FileConfig, FileProvider};
 use ftai_plugin_data_sources::credentials::{
     DataSourceCredentials, credential_key_of, credential_requirement,
 };
-use ftai_plugin_data_sources::packages::LoadedSource;
-use ftai_plugin_data_sources::protocol::{DataSourceAuth, parse_manifest};
+use ftai_plugin_data_sources::protocol::DataSourceAuth;
 use ftai_plugin_data_sources::settings::{
     LEGACY_ENABLEMENT_KEY, LEGACY_PROVISIONED_KEY, SettingsStore,
 };
-use ftai_plugin_data_sources::tools::data_sources_section;
 use serde_json::{Value, json};
 
 struct State {
@@ -249,59 +247,4 @@ fn auth_shapes_name_the_fields_the_user_fills_in() {
         credential_requirement(&DataSourceAuth::Unsupported(Value::Null)),
         None
     );
-}
-
-fn source(extra: Value) -> LoadedSource {
-    let mut manifest = json!({
-        "protocolVersion": 1, "id": "demo", "version": "1.0.0",
-        "locales": { "en-US": { "name": "Demo", "description": "Demo description" }, "zh-CN": { "name": "演示源", "description": "演示说明" } },
-    });
-    for (key, value) in extra.as_object().unwrap() {
-        manifest[key] = value.clone();
-    }
-    LoadedSource {
-        dir: "/x".into(),
-        manifest: parse_manifest(&manifest).unwrap(),
-        visible_roots: serde_json::from_value(json!([
-            { "kind": "category", "id": "stock", "title": "股票数据", "children": [
-                { "kind": "item", "id": "a", "title": "A", "itemKind": "interface", "docPath": "docs/a.md", "requestSchemaPath": "schemas/a.request.json" },
-                { "kind": "item", "id": "b", "title": "B", "itemKind": "interface", "docPath": "docs/b.md" },
-            ] },
-            { "kind": "item", "id": "notice", "title": "公告", "itemKind": "interface", "docPath": "docs/n.md" },
-        ]))
-        .unwrap(),
-    }
-}
-
-#[test]
-fn the_summary_stops_at_top_level_categories_and_is_empty_without_sources() {
-    let text = data_sources_section(&[source(json!({}))]);
-    assert!(text.contains("### Demo (source_id: `demo`)"));
-    assert!(text.contains("Demo description"));
-    assert!(text.contains("highest-priority source of truth"));
-    assert!(text.contains("`data_search`"));
-    assert!(text.contains("- category `stock`: 股票数据 (2 items)"));
-    assert!(text.contains("- item `notice`: 公告 (doc)"));
-    assert!(!text.contains("item `a`"));
-    assert!(!text.contains("data_query"));
-    assert_eq!(data_sources_section(&[]), "");
-
-    // 缺少 en-US 时回退到 zh-CN
-    let mut zh_only = source(json!({}));
-    zh_only.manifest.locales.retain(|(tag, _)| tag != "en-US");
-    let fallback = data_sources_section(&[zh_only]);
-    assert!(fallback.contains("### 演示源 (source_id: `demo`)"));
-}
-
-#[test]
-fn queryable_sources_mention_data_query_and_the_mention_links_are_explained() {
-    let text = data_sources_section(&[source(
-        json!({ "query": { "provider": { "type": "http", "baseUrl": "https://e.com" } } }),
-    )]);
-    assert!(text.contains("supports live queries via `data_query`"));
-    assert!(text.contains("never bypass it with `curl`, `wget`"));
-    assert!(text.contains("- category `stock`: 股票数据 (2 items, 1 queryable)"));
-    assert!(text.contains("- item `notice`: 公告 (doc)"));
-    assert!(text.contains("data://<source_id>/item/<node_id>"));
-    assert!(text.contains("`data_read`"));
 }

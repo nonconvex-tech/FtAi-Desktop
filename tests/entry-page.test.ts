@@ -4,9 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { APP_DISPLAY_NAME } from "@shared/app-name";
 import { renderEntryPage, SHELL_SCRIPT } from "../apps/electron/main/host/entry-page";
-import { bootFailurePageUrl, failurePageUrl } from "../apps/electron/main/host/failure-page";
 import {
   APP_ORIGIN,
   forwardWebRequest,
@@ -18,26 +16,6 @@ import {
 } from "../apps/electron/main/host/web-app";
 
 describe("网页应用入口页", () => {
-  it("标题、图标与启动画面是我们自己的，脚本只有启动壳", () => {
-    const page = renderEntryPage();
-    expect(page).toContain(`<title>${APP_DISPLAY_NAME}</title>`);
-    expect(page).toContain('<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,');
-    expect(page).toContain('<div id="root"><div id="ftai-splash">');
-    expect(page.match(/<script\b/g)).toEqual(["<script"]);
-    // 启动壳一执行就取 #root，必须等文档解析完
-    expect(page).toContain(`<script defer src="${SHELL_SCRIPT}"></script>`);
-    expect(page).not.toMatch(/deepseek|harness|manifest|favicon|stylesheet/i);
-  });
-
-  it("启动画面与故障页整页都能拖动窗口，故障页的文字与诊断退出拖窗才能选中和点开", () => {
-    expect(renderEntryPage()).toContain("-webkit-app-region: drag");
-    for (const url of [failurePageUrl("zh-CN", "摘要", "诊断", 3), bootFailurePageUrl("en-US", "诊断")]) {
-      const page = decodeURIComponent(url);
-      expect(page).toContain("min-height:100vh;-webkit-app-region:drag");
-      expect(page).toContain("p,details{-webkit-app-region:no-drag}");
-    }
-  });
-
   it("主进程提供入口页与启动壳的脚本，其余转发给宿主", async () => {
     const dist = mkdtempSync(join(tmpdir(), "ftai-shell-"));
     mkdirSync(join(dist, "assets"));

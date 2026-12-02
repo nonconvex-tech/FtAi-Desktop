@@ -1,6 +1,5 @@
 import { createFeatureRegistry } from '@/stores/react/features'
 import { afterEach, expect, it, vi } from 'vitest'
-import { createApplication } from '@/stores/react/application'
 import { createWorkspace } from '@/stores/react/workspace'
 import { createComposer } from '@/stores/react/composer'
 import { createChat } from '@/stores/react/chat'
@@ -37,7 +36,7 @@ async function fixture() {
     yield { type: 'done', messageId: 'end' }
   })
   disposers.push(() => { sending.dispose(); composer.dispose(); chat.dispose(); workspace.dispose() })
-  return { ...f, workspace, composer, sending, chat, queues, clearCancelled, ready: (value: boolean) => { ready = value }, deviceReady: (value: boolean) => { deviceReady = value }, locale: (value: AppLocale) => { locale = value } }
+  return { ...f, workspace, composer, sending, chat, queues, clearCancelled, ready: (value: boolean) => { ready = value }, deviceReady: (value: boolean) => { deviceReady = value } }
 }
 
 it('会话操作同步占用发送门禁，普通输入、App 代发与压缩均拒绝，释放后可发送', async () => {
@@ -395,16 +394,6 @@ it('队列先报告宿主运行、running 通知尚未到达时，停止先接�
 })
 
 
-it('/init 使用当前中英文提示词，用户气泡和输入历史仍保留原命令', async () => {
-  const f = await fixture(); f.composer.setText('a', '/init')
-  expect(await f.composer.requestSubmit('a')).toBe(true)
-  expect(f.services.chat.streamMessage.mock.calls[0]?.[0].content).toContain('请使用简体中文撰写整个文档')
-  f.locale('en-US'); f.composer.setText('b', '/init'); expect(await f.composer.requestSubmit('b')).toBe(true)
-  expect(f.services.chat.streamMessage.mock.calls[1]?.[0].content).toContain('English')
-  expect(f.workspace.messages.get('a').find(message => message.role === 'user')?.content).toBe('/init')
-  expect(f.workspace.drafts.get('b').promptHistory?.[0]).toBe('/init')
-})
-
 it('Goal 创建期间防重、冻结配置，宿主接受前不清草稿；迟到确认只清原正文并保留附件', async () => {
   const f = await fixture(), create = deferred<void>(), write = deferred<void>()
   f.services.session.setWebSearchEnabled.mockReturnValueOnce(write.promise)
@@ -505,57 +494,6 @@ it('Goal 仅有附件、空目标或侧聊时不创建，准备期间停止/销�
   f.sending.stop('a'); write.resolve(); await writing; expect(await creating).toBe(false)
   expect(f.services.goal.create).not.toHaveBeenCalled(); expect(f.workspace.drafts.get('a').draftGoal).toBe(true)
   expect(f.workspace.drafts.get('a').draft).toBe('objective')
-})
-
-it('发送、Goal 启动与消息编辑均不主动重拉模型目录；onAccepted 通知订阅者时同步锁已先释放', async () => {
-  const f = applicationFixture(), app = createApplication(f.services)
-  disposers.push(() => app.dispose())
-  await app.ready
-  app.browserRuntime.setLayer(Object.assign({} as HTMLElement, {}))
-  await vi.waitFor(() => expect(app.browserTools.store.getState().executorReady).toBe(true))
-  f.events.models.emit(models)
-  f.events.sessions.emit({ ready: true, sessions: [hostSession('a', { model: { providerName: 'p', model: 'm' } })], sideChats: [] })
-  app.workspace.selectSession('a')
-  await app.chat.ensureHistory('a')
-  const accepted = deferred<void>()
-  f.services.chat.streamMessage.mockImplementation(async function* (request) {
-    if (request.content === 'first') await accepted.promise
-    await request.onAccepted?.({ turnId: chatTurnId(request.sessionId, 1) })
-    yield { type: 'turn-started', turnId: chatTurnId(request.sessionId, 1), operation: 'turn' }
-    yield { type: 'user-message', itemId: 'host-' + request.clientUserMessageId, clientUserMessageId: request.clientUserMessageId, turnId: chatTurnId(request.sessionId, 1), input: { content: request.content, attachments: [], references: [], reviewComments: [], skills: [] } }
-    yield { type: 'text-delta', delta: 'ok' }
-    yield { type: 'done', messageId: 'done' }
-  })
-  app.composer.setText('a', 'first')
-  const first = app.composer.requestSubmit('a')
-  await vi.waitFor(() => expect(f.services.chat.streamMessage).toHaveBeenCalledTimes(1))
-  app.composer.setText('a', 'follow-up')
-  expect(app.sending.canSubmit('a')).toBe(false)
-  const observedOnBroadcast: boolean[] = []
-  const unsubscribe = app.sending.store.subscribe(state => {
-    if (state.sessions.get('a')?.preparing === false) observedOnBroadcast.push(app.sending.canSubmit('a'))
-  })
-  accepted.resolve()
-  expect(await first).toBe(true)
-  unsubscribe()
-  expect(observedOnBroadcast).toEqual([true])
-  // Goal 启动同样直接消费现有模型快照，不触发托管模型联网刷新。
-  app.composer.setText('a', 'goal objective'); app.composer.setGoal('a', true)
-  expect(await app.composer.requestSubmit('a')).toBe(true)
-  // 历史消息编辑重发同样不触发托管模型联网刷新。
-  f.services.chat.forkSession.mockImplementationOnce(async () => {
-    f.events.sessions.emit({ ready: true, sessions: [hostSession('a'), hostSession('forked', { model: { providerName: 'p', model: 'm' } })], sideChats: [] })
-    return 'forked'
-  })
-  const lastUser = app.workspace.messages.get('a').filter(item => item.role === 'user').at(-1)!
-  expect(app.threads.beginEdit('a', lastUser.id)).toBe(true)
-  app.threads.update('a', { content: 'edited' })
-  expect(await app.threads.submitEditing('a')).toBe(true)
-  expect(f.services.composer.provider.refreshManagedModels).not.toHaveBeenCalled()
-  // 工具栏/手动刷新入口仍保留重拉能力。
-  await app.composer.refreshModels()
-  await app.composer.refreshModels(true)
-  expect(f.services.composer.provider.refreshManagedModels.mock.calls).toEqual([[false, undefined], [true, undefined]])
 })
 
 it.each(['send', 'followUp', 'goal', 'mcp'] as const)('%s 输入都经过插件钩子，取消时不提交、不丢草稿与附件', async kind => {

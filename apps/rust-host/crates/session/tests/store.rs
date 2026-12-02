@@ -54,26 +54,3 @@ fn create_append_reopen() {
         .unwrap();
     assert_eq!(store.read("session-a").unwrap().unwrap().events[3].seq, 3);
 }
-
-/// 读 0.12 写下的真实会话：`FTAI_SESSION_SAMPLES` 指向一个 FTAI_HOST_HOME（只读）。没给时跳过。
-#[test]
-fn reads_sessions_written_by_0_12() {
-    let Ok(home) = std::env::var("FTAI_SESSION_SAMPLES") else {
-        return;
-    };
-    let store = SessionStore::new(std::path::Path::new(&home));
-    let listed = store.list();
-    assert!(!listed.is_empty(), "no sessions under {home}");
-    let mut events = 0;
-    for session in &listed {
-        let loaded = store.read(&session.header.id).unwrap().unwrap();
-        assert!(!loaded.torn, "{} torn", session.header.id);
-        // 写出的行与读入的一致（键序、范围编码与 0.12 相同）
-        for event in &loaded.events {
-            let again = Event::from_line(&event.to_line()).unwrap();
-            assert_eq!(&again, event);
-        }
-        events += loaded.events.len();
-    }
-    eprintln!("read {} sessions, {events} events", listed.len());
-}

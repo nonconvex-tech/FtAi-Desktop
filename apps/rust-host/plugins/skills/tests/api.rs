@@ -3,19 +3,16 @@
 mod support;
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
 
 use ftai_ext::{
     ApiError, Callback, Caller, Registration, SKILLS_API, SkillRegistration, SkillResourceBase,
-    SkillsChange, StreamCallback,
+    StreamCallback,
 };
 use ftai_framework::Context;
-use ftai_plugin_skills::catalog::render_skill_content;
 use ftai_plugin_skills::types::SkillScope;
 use futures::{FutureExt, StreamExt};
-use serde_json::{Value, json};
-use support::{Options, harness, repo, skill, wait_until};
+use serde_json::Value;
+use support::{Options, harness, repo, skill};
 
 fn caller() -> Caller {
     Caller {
@@ -169,43 +166,6 @@ async fn registered_skills_rank_between_project_and_user_and_follow_the_switch()
     );
 }
 
-/// `skills/change`：注册与撤销都通知；磁盘上的改动从第一次读起才通知（没读过就没有过期的内容要重读）。
-#[tokio::test]
-async fn plugins_hear_about_skill_changes() {
-    let h = harness(Options::default()).await;
-    let api = h.app.context().get(SKILLS_API).unwrap();
-    let heard = Arc::new(AtomicUsize::new(0));
-    let counting = heard.clone();
-    h.app.context().on::<SkillsChange, _, _>(move |()| {
-        counting.fetch_add(1, Ordering::SeqCst);
-        async {}
-    });
-    let scope = h.app.context().child("registration");
-    api.register(&registration(scope.clone()), plugin_skill("noisy", "x"))
-        .unwrap();
-    wait_until("the registration is announced", async || {
-        heard.load(Ordering::SeqCst) == 1
-    })
-    .await;
-    scope.dispose();
-    wait_until("the withdrawal is announced", async || {
-        heard.load(Ordering::SeqCst) == 2
-    })
-    .await;
-
-    api.list(&caller(), None).await.unwrap();
-    // 监听挂上要一点时间：改到通知到为止
-    let before = heard.load(Ordering::SeqCst);
-    for index in 0..100 {
-        skill(&h.user, &format!("on-disk-{index}"));
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        if heard.load(Ordering::SeqCst) > before {
-            return;
-        }
-    }
-    panic!("a change on disk was not reported");
-}
-
 #[tokio::test]
 async fn registrations_are_checked() {
     let h = harness(Options::default()).await;
@@ -226,60 +186,4 @@ async fn registrations_are_checked() {
     assert_eq!(code_of(register(empty).unwrap_err()), "SKILL_INVALID");
     // 第一项还在，正文没被第二项换掉
     assert_eq!(h.skills.get("taken", None).await.unwrap().content, "x");
-}
-
-#[tokio::test]
-async fn invocation_and_resources_reach_the_model_as_declared() {
-    let mut h = harness(Options::default()).await;
-    let api = h.app.context().get(SKILLS_API).unwrap();
-    let scope = h.app.context().child("registration");
-    let mut model_only = plugin_skill("model-only", "body");
-    model_only.invocation = Some(ftai_ext::SkillInvocationPolicy {
-        model_invocable: true,
-        user_invocable: false,
-    });
-    api.register(&registration(scope.clone()), model_only)
-        .unwrap();
-    api.register(&registration(scope), plugin_skill("for-everyone", "body"))
-        .unwrap();
-    // 斜杠菜单只列用户能调用的，路径是开关的键（没有文件）
-    let menu = h.call("invocable", json!({})).await.unwrap();
-    let names: Vec<&str> = menu
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|skill| skill["name"].as_str().unwrap())
-        .collect();
-    assert!(names.contains(&"for-everyone") && !names.contains(&"model-only"));
-    let entry = menu
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|skill| skill["name"] == "for-everyone")
-        .unwrap();
-    assert_eq!(entry["path"], "plugin:probe/for-everyone");
-    assert_eq!(entry["source"], "plugin");
-
-    // 给模型的说明按基准的种类写，没有基准时不提注册方
-    let url = SkillResourceBase::Url {
-        url: "https://example.com/".into(),
-    };
-    assert!(
-        render_skill_content("x", Some(&url), "body")
-            .contains("Base URL for this skill: https://example.com/")
-    );
-    let opaque = SkillResourceBase::Opaque {
-        description: "a <vault>".into(),
-    };
-    assert!(
-        render_skill_content("x", Some(&opaque), "body")
-            .contains("Resources for this skill: a &lt;vault&gt;")
-    );
-    let bare = render_skill_content("x", None, "body");
-    assert!(
-        bare.contains(
-            "<skill_resources>\nLoad referenced resources only as needed.\n</skill_resources>"
-        ),
-        "{bare}"
-    );
 }

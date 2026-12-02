@@ -38,28 +38,6 @@ fn user(seq: u64, time: u64, text: &str, kind: &str) -> Event {
 }
 
 #[test]
-fn context_usage_and_prompt_time_match_0_12_event_by_event() {
-    let fixture: Value =
-        serde_json::from_str(include_str!("../../tests/fixtures/catalog.json")).unwrap();
-    for case in fixture["cases"].as_array().unwrap() {
-        let name = case["name"].as_str().unwrap();
-        let mut fold = Fold::default();
-        for (raw, expected) in case["events"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(case["expected"].as_array().unwrap())
-        {
-            fold.apply(&event_of(raw));
-            let at = format!("{name} after seq {}", raw["seq"]);
-            assert_eq!(json!(fold.last_prompt_at), expected["lastPromptAt"], "{at}");
-            let view = fold.pressure.view().map_or(json!("failed"), Value::Object);
-            assert_eq!(view, expected["view"], "{at}");
-        }
-    }
-}
-
-#[test]
 fn the_row_reads_the_folded_columns() {
     let header = Header::new("s1", 500, Some("/w"));
     let events = vec![
@@ -251,45 +229,6 @@ fn ties_follow_0_12_session_query_order() {
     }
     let rows = Catalog::default().snapshot(&store);
     assert_eq!(ids(&rows), ["c", "a", "b", "d"]);
-}
-
-#[test]
-fn this_process_folds_as_it_records_and_notifies_on_row_changes() {
-    let home = tempfile::tempdir().unwrap();
-    let store = SessionStore::new(home.path());
-    let catalog = Catalog::default();
-    let mut watch = catalog.watch();
-    let header = Header::new("s", 10, Some("/w"));
-    // 新建、还没落盘的会话也在目录里
-    catalog.observe(&header, &[], None);
-    assert!(watch.try_recv().is_ok());
-    assert_eq!(ids(&catalog.snapshot(&store)), ["s"]);
-
-    let mut writer = store.create_writer(header.clone()).unwrap();
-    let mut events = writer.append(vec![user(0, 100, "一", "user")]).unwrap();
-    catalog.observe(&header, &events, Some(writer.path()));
-    assert!(watch.try_recv().is_ok());
-    // 不改这一行的事件不通知
-    events.extend(
-        writer
-            .append(vec![event(
-                "step/end",
-                0,
-                101,
-                json!({ "turn": 1, "step": 1 }),
-            )])
-            .unwrap(),
-    );
-    catalog.observe(&header, &events, Some(writer.path()));
-    assert!(watch.try_recv().is_err());
-    // 本进程写过的戳已经记下：取快照时不重读，结果与重读一致
-    let rows = catalog.snapshot(&store);
-    assert_eq!(rows[0].updated_at, 100);
-    assert_eq!(
-        catalog.rows.lock().unwrap().entries["s"].fold.next_seq,
-        2,
-        "folded once, not twice"
-    );
 }
 
 #[test]

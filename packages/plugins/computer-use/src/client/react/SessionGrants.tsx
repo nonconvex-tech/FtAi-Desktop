@@ -204,8 +204,8 @@ function focusLost(): boolean {
 /**
  * 这个对话的输入框。插件拿不到应用的组件，SDK 也没有聚焦输入框的接口，这里依赖应用页面上的标记：聊天窗格的
  * `data-chat-pane` 与 `data-chat-session`（会话 id），输入框的 `data-composer-editor`。这几个标记不属于插件契约，
- * 应用改了它们，这里就找不到输入框，焦点留在页面上，不报错；渲染真实工作区的用例（tests/computer-use-session-grants.test.ts）
- * 会因此变红。逐个比对会话 id，不拼选择器，免得 id 里的字符要转义。
+ * 应用改了它们，这里就找不到输入框，焦点留在页面上，不报错。
+ * 逐个比对会话 id，不拼选择器，免得 id 里的字符要转义。
  */
 function composerOf(sessionId: string): HTMLElement | null {
   for (const pane of document.querySelectorAll<HTMLElement>('[data-chat-pane][data-chat-session]')) {

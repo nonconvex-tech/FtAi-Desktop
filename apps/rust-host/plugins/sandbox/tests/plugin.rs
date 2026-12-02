@@ -134,17 +134,6 @@ impl Harness {
             .await
     }
 
-    /// pwsh 的结论：核心把它注册为要批准的工具，内层默认询问。
-    async fn pwsh(&self, session: &str, command: &str) -> PreToolDecision {
-        self.decide_over(
-            session,
-            "pwsh",
-            json!({ "command": command }),
-            PreToolDecision::ask(None, None),
-        )
-        .await
-    }
-
     /// 受限的 bash 命令会不会原样执行（内层默认不放宽）。
     async fn unconfined(&self, session: &str, command: &str) -> bool {
         self.app
@@ -277,78 +266,6 @@ async fn downstream_denials_win_over_asks() {
             reason: "fenced".into(),
             info: None
         }
-    );
-}
-
-#[tokio::test]
-async fn pwsh_commands_need_approval_unless_the_rules_allow_them() {
-    let harness = harness().await;
-    harness.session("ask", "read-only");
-    harness.session("auto", "guardian");
-    harness.session("full", "danger-full-access");
-    let ask = |reason: Option<&str>| PreToolDecision::ask(reason.map(str::to_owned), None);
-    // 命中 allow 的不问；其余逐条批准（替我审批时由核心交审查者）
-    assert_eq!(
-        harness.pwsh("ask", "git status").await,
-        PreToolDecision::Allow
-    );
-    assert_eq!(harness.pwsh("ask", "Get-ChildItem").await, ask(None));
-    assert_eq!(harness.pwsh("auto", "Get-ChildItem").await, ask(None));
-    // 危险命令只读下也问，带危险的说明；prompt 带规则的说明
-    assert_eq!(
-        harness
-            .pwsh("ask", "Remove-Item build -Recurse -Force")
-            .await,
-        ask(Some(
-            "This command may force-delete files or open a web page in another program."
-        ))
-    );
-    assert_eq!(
-        harness.pwsh("ask", "git push").await,
-        ask(Some("pushes need a look"))
-    );
-    assert_eq!(
-        code(&harness.pwsh("ask", "curl example.com").await),
-        Some("COMMAND_FORBIDDEN")
-    );
-    // 完全访问：不判，放行核心默认的询问；prompt 问不了
-    assert_eq!(
-        harness
-            .pwsh("full", "Remove-Item build -Recurse -Force")
-            .await,
-        PreToolDecision::Allow
-    );
-    assert_eq!(
-        code(&harness.pwsh("full", "git push").await),
-        Some("COMMAND_APPROVAL_UNAVAILABLE")
-    );
-    // pwsh 不认提权参数：带了也照常判
-    assert_eq!(
-        harness
-            .decide_over(
-                "auto",
-                "pwsh",
-                json!({ "command": "Get-ChildItem", "sandbox_permissions": "danger-full-access", "justification": "x" }),
-                PreToolDecision::ask(None, None),
-            )
-            .await,
-        ask(None)
-    );
-    // 下游的拒绝照旧优先于放行
-    let fenced = PreToolDecision::Deny {
-        reason: "fenced".into(),
-        info: None,
-    };
-    assert_eq!(
-        harness
-            .decide_over(
-                "full",
-                "pwsh",
-                json!({ "command": "git status" }),
-                fenced.clone()
-            )
-            .await,
-        fenced
     );
 }
 

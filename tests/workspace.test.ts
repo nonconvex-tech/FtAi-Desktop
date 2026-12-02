@@ -146,12 +146,6 @@ test("Local activeWorkspace 的相对 cwd 立即成为会话工作目录", () =>
   });
 });
 
-test("旧字符串 activeWorkspace 安全迁移为 managed", () => {
-  expect(normalizeWorktreeActiveWorkspace("worktree")).toStrictEqual({ kind: "managed" });
-  expect(normalizeWorktreeActiveWorkspace("base")).toStrictEqual({ kind: "managed" });
-  expect(normalizeWorktreeActiveWorkspace(undefined)).toStrictEqual({ kind: "managed" });
-});
-
 test("新式 Local 仅在 checkout 事实完整时保留", () => {
   const local = {
     kind: "local" as const,

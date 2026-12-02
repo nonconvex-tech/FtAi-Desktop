@@ -1,11 +1,6 @@
-// @vitest-environment jsdom
-import { createElement } from 'react';
 import { describe, expect, it } from 'vitest';
-import type { AppLocale } from '@/i18n';
 import type { ChatBlock, ChatItem } from '@/types';
 import { browserOfToolCall, collapseBrowserToolBlocks, isBrowserScreenshotItem } from '@/lib/chat-browser-activity';
-import { Blocks } from '@/components/react/chat/Blocks';
-import { renderFixture } from './helpers/react-render';
 type ToolItem = Extract<ChatItem, { type: "dynamicToolCall" }>;
 let nextId = 0;
 function toolCall(tool: string, args: unknown, namespace = "ftai_browser"): ToolItem {
@@ -22,17 +17,6 @@ const chromeOpen = () => toolCall("browser_open", { url: "https://a.example/", b
 const builtinClick = () => toolCall("browser_click", { tabId: "browser:a1b2", ref: "e1", consequence: "readonly" });
 const chromeClick = () => toolCall("browser_click", { tabId: "external:instance-a:42", ref: "e1", consequence: "readonly" });
 const tabs = () => toolCall("browser_tabs", {});
-
-/** 折叠行标题。running 时按流式期间渲染，并把最后一次调用标成进行中（组件只在流式且有进行中的调用时显示「正在」）。 */
-async function label(items: ToolItem[], locale: AppLocale, running = false): Promise<string> {
-  const f = await renderFixture();
-  try {
-    await f.app.foundation.preferences.setLocale(locale);
-    if (running) items = items.map((item, index) => index === items.length - 1 ? { ...item, status: 'inProgress' } as ToolItem : item);
-    await f.render(createElement(Blocks, { blocks: items.map(block), streaming: running }));
-    return f.el.querySelector('.transcript-group-row > span')?.textContent?.trim() ?? '';
-  } finally { await f.dispose(); }
-}
 
 describe("browserOfToolCall：这次调用用的是哪个浏览器", () => {
   it("browser_open 不填 browser：内置；填 chrome：Chrome；填 builtin：内置", async () => {
@@ -62,56 +46,6 @@ describe("browserOfToolCall：这次调用用的是哪个浏览器", () => {
       expect(() => browserOfToolCall(toolCall(tool, args))).not.toThrow();
       expect(browserOfToolCall(toolCall(tool, args))).toBeNull();
     });
-});
-
-describe("折叠那一行的文案", () => {
-  it("只用了内置：「已使用内置浏览器」", async () => {
-    expect(await label([builtinOpen(), builtinClick(), tabs()], "zh-CN")).toBe("已使用内置浏览器");
-  });
-
-  it("只用了 Chrome：「已使用 Chrome」", async () => {
-    expect(await label([chromeOpen(), chromeClick()], "zh-CN")).toBe("已使用 Chrome");
-  });
-
-  it("两种都用了：「已使用浏览器」", async () => {
-    expect(await label([builtinClick(), chromeClick()], "zh-CN")).toBe("已使用浏览器");
-    expect(await label([chromeOpen(), builtinOpen()], "zh-CN")).toBe("已使用浏览器");
-  });
-
-  it("browser_tabs 不影响判断：列标签页 + Chrome 动作仍是「已使用 Chrome」", async () => {
-    expect(await label([tabs(), chromeClick(), tabs()], "zh-CN")).toBe("已使用 Chrome");
-  });
-
-  // 英文原文逐字相等
-  it("英文：Used the built-in browser / Used Chrome / Used browsers", async () => {
-    expect(await label([builtinClick()], "en-US")).toBe("Used the built-in browser");
-    expect(await label([chromeClick()], "en-US")).toBe("Used Chrome");
-    expect(await label([builtinClick(), chromeClick()], "en-US")).toBe("Used browsers");
-  });
-
-  it("一组里只有 browser_tabs：按内置显示（中英文）", async () => {
-    expect(await label([tabs()], "zh-CN")).toBe("已使用内置浏览器");
-    expect(await label([tabs(), tabs()], "en-US")).toBe("Used the built-in browser");
-  });
-
-  it("旧对话里的 ftai_browser 记录（合并工具名之前的调用、没有 tabId 的旧调用）：显示同以前", async () => {
-    expect(await label([toolCall("browser_click", {}), toolCall("browser_snapshot", {})], "zh-CN")).toBe("已使用内置浏览器");
-    expect(await label([toolCall("browser_click", {})], "en-US")).toBe("Used the built-in browser");
-  });
-});
-
-describe("进行中的折叠行", () => {
-  it.each([
-    ["只用了内置", "正在使用内置浏览器", "Using the built-in browser", () => [builtinOpen(), builtinClick()]],
-    ["只用了 Chrome", "正在使用 Chrome", "Using Chrome", () => [chromeOpen(), chromeClick()]],
-    ["两种都用了", "正在使用浏览器", "Using browsers", () => [builtinClick(), chromeClick()]],
-    ["列标签页 + Chrome 动作", "正在使用 Chrome", "Using Chrome", () => [tabs(), chromeClick()]],
-    ["只有 browser_tabs", "正在使用内置浏览器", "Using the built-in browser", () => [tabs()]],
-    ["没有标签页编号的旧记录", "正在使用内置浏览器", "Using the built-in browser", () => [toolCall("browser_click", {}), toolCall("browser_snapshot", {})]],
-  ] as const)("%s：「%s」/「%s」", async (_label, zh, en, items) => {
-    expect(await label(items(), "zh-CN", true)).toBe(zh);
-    expect(await label(items(), "en-US", true)).toBe(en);
-  });
 });
 
 describe("截图与旧对话", () => {

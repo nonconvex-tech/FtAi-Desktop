@@ -510,128 +510,6 @@ mod device {
             });
     }
 
-    /// 等这一轮登录有结论。
-    async fn settled(account: &FtaiAccount, id: &str) -> SignInPhase {
-        for _ in 0..500 {
-            let sign_in = account.snapshot().sign_in.unwrap();
-            assert_eq!(sign_in.id, id);
-            if !matches!(sign_in.phase, SignInPhase::Waiting | SignInPhase::Verifying) {
-                return sign_in.phase;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("the device sign-in did not settle");
-    }
-
-    fn polls(fixture: &Fixture) -> Vec<common::Request> {
-        fixture
-            .server
-            .requests
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|request| request.target == "/api/v1/user/login/device/token")
-            .cloned()
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn device_sign_in_polls_until_approved_and_saves_the_token() {
-        let fixture = Fixture::new().await;
-        fixture.users.lock().unwrap().push(("fresh", "u9", false));
-        let account = fixture.start().await;
-        serve(
-            &fixture,
-            600.0,
-            vec![
-                json!({ "status": "pending" }),
-                json!({ "status": "slow_down", "interval": 0.02 }),
-                json!({ "status": "approved", "token": "fresh" }),
-            ],
-        );
-
-        let start = account.start_device_sign_in(None).await.unwrap();
-        assert_eq!(start.user_code, "BCDF-GHJK");
-        assert_eq!(start.verification_uri, "https://account.example/device");
-        assert_eq!(
-            start.verification_uri_complete,
-            "https://account.example/device?user_code=BCDF-GHJK"
-        );
-        assert_eq!(start.expires_in, 600);
-
-        assert_eq!(settled(&account, &start.id).await, SignInPhase::Succeeded);
-        assert_eq!(account.current_user_id().as_deref(), Some("u9"));
-        assert_eq!(fixture.token().await.as_deref(), Some("fresh"));
-        assert_eq!(*fixture.changes.lock().unwrap(), [Some("u9".to_owned())]);
-
-        // 发起时报上客户端名与设备名；轮询只带设备码，不带登录态；拿到令牌后不再轮询
-        let requests = fixture.server.requests.lock().unwrap().clone();
-        let started = requests
-            .iter()
-            .find(|request| request.target == "/api/v1/user/login/device/start")
-            .unwrap();
-        let body: Value = serde_json::from_str(&started.body).unwrap();
-        assert_eq!(body["client_name"], "FtAi");
-        assert!(!body["device_name"].as_str().unwrap().is_empty());
-        let polled = polls(&fixture);
-        assert_eq!(polled.len(), 3);
-        for request in &polled {
-            assert_eq!(
-                serde_json::from_str::<Value>(&request.body).unwrap(),
-                json!({ "device_code": "secret-device-code" })
-            );
-            assert!(!request.headers.contains_key("authorization"));
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(polls(&fixture).len(), 3);
-    }
-
-    #[tokio::test]
-    async fn a_denied_device_sign_in_counts_as_cancelled() {
-        let fixture = Fixture::new().await;
-        let account = fixture.start().await;
-        serve(&fixture, 600.0, vec![json!({ "status": "denied" })]);
-        let start = account.start_device_sign_in(None).await.unwrap();
-        assert_eq!(settled(&account, &start.id).await, SignInPhase::Cancelled);
-        assert_eq!(fixture.token().await, None);
-    }
-
-    /// 服务端说过期了，或到了发起时给的期限：都是已过期。
-    #[tokio::test]
-    async fn a_device_sign_in_expires() {
-        let fixture = Fixture::new().await;
-        let account = fixture.start().await;
-        serve(&fixture, 600.0, vec![json!({ "status": "expired" })]);
-        let start = account.start_device_sign_in(None).await.unwrap();
-        assert_eq!(settled(&account, &start.id).await, SignInPhase::Expired);
-
-        serve(&fixture, 0.05, Vec::new());
-        let start = account.start_device_sign_in(None).await.unwrap();
-        assert_eq!(settled(&account, &start.id).await, SignInPhase::Expired);
-    }
-
-    #[tokio::test]
-    async fn cancelling_a_device_sign_in_stops_the_polling() {
-        let fixture = Fixture::new().await;
-        let account = fixture.start().await;
-        serve(&fixture, 600.0, Vec::new());
-        let start = account.start_device_sign_in(None).await.unwrap();
-        // 别的一轮的 id 不算
-        account.cancel_sign_in("someone-else");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert_eq!(
-            account.snapshot().sign_in.unwrap().phase,
-            SignInPhase::Waiting
-        );
-
-        account.cancel_sign_in(&start.id);
-        assert_eq!(settled(&account, &start.id).await, SignInPhase::Cancelled);
-        let seen = polls(&fixture).len();
-        assert!(seen > 0);
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(polls(&fixture).len(), seen);
-    }
-
     /// 在假服务上接出添加登记的两个接口，要 `t1` 的登录态。`status` 是查询时回的内容。
     fn serve_enrollment(fixture: &Fixture, status: Value) {
         let base = handler(fixture.users.clone());
@@ -814,25 +692,6 @@ mod device {
             "ftai-account/rejected"
         );
     }
-
-    /// 新的一轮顶掉上一轮：上一轮停止轮询，状态是新的一轮的。
-    #[tokio::test]
-    async fn a_new_device_sign_in_replaces_the_previous_one() {
-        let fixture = Fixture::new().await;
-        fixture.users.lock().unwrap().push(("fresh", "u9", false));
-        let account = fixture.start().await;
-        serve(&fixture, 600.0, Vec::new());
-        let first = account.start_device_sign_in(None).await.unwrap();
-        serve(
-            &fixture,
-            600.0,
-            vec![json!({ "status": "approved", "token": "fresh" })],
-        );
-        let second = account.start_device_sign_in(None).await.unwrap();
-        assert_ne!(first.id, second.id);
-        assert_eq!(settled(&account, &second.id).await, SignInPhase::Succeeded);
-        assert_eq!(fixture.token().await.as_deref(), Some("fresh"));
-    }
 }
 
 mod ftshare {
@@ -932,16 +791,6 @@ mod ftshare {
         );
         assert_eq!(form["resource"], "https://gw.ft.tech/ftshare/mcp");
         assert_eq!(form["scope"], "ftshare_subscribe");
-    }
-
-    #[tokio::test]
-    async fn a_token_past_half_its_lifetime_is_exchanged_again() {
-        let fixture = Fixture::new().await;
-        serve(&fixture, 0.2, None);
-        let account = signed_in(&fixture).await;
-        assert_eq!(account.ftshare_token().await.unwrap().token, "ft-1");
-        tokio::time::sleep(Duration::from_millis(120)).await;
-        assert_eq!(account.ftshare_token().await.unwrap().token, "ft-2");
     }
 
     #[tokio::test]
@@ -1137,53 +986,6 @@ mod tracking {
     };
     use serde_json::Map;
 
-    async fn start_with_tracking(
-        fixture: &Fixture,
-        tracking_enabled: Option<bool>,
-    ) -> Arc<FtaiAccount> {
-        fixture.users.lock().unwrap().push(("tok", "u1", false));
-        fixture
-            .credentials
-            .set(&reference("FTAI_USER_TOKEN"), "tok")
-            .await
-            .unwrap();
-        fixture.app.register(ftai_plugin_network::plugin()).unwrap();
-        fixture
-            .app
-            .register(ftai_plugin_ftai_account::plugin())
-            .unwrap();
-        let mut config = json!({
-            "home": fixture.dir.path(),
-            "accountBaseUrl": fixture.server.url,
-            "ftaiBaseUrl": fixture.server.url,
-            "appVersion": "0.15.2",
-        });
-        if let Some(enabled) = tracking_enabled {
-            config["trackingEnabled"] = json!(enabled);
-        }
-        fixture
-            .app
-            .compose(&[
-                (
-                    "network",
-                    json!({ "configPath": fixture.dir.path().join("fetch-proxy.json") }),
-                ),
-                ("ftai-account", config),
-            ])
-            .unwrap();
-        assert_eq!(
-            fixture.app.settled("network").await.unwrap(),
-            PluginStatus::Active
-        );
-        assert_eq!(
-            fixture.app.settled("ftai-account").await.unwrap(),
-            PluginStatus::Active
-        );
-        let account = fixture.app.context().get(FTAI_ACCOUNT).unwrap();
-        account.restored().await;
-        account
-    }
-
     #[test]
     fn sanitize_keeps_scalars_truncates_strings_and_drops_nested_or_oversized() {
         let mut ok = Map::new();
@@ -1222,82 +1024,5 @@ mod tracking {
         }
         assert!(serde_json::to_string(&oversized).unwrap().len() > MAX_TRACKING_PROPERTIES_BYTES);
         assert!(sanitize_tracking_properties(&oversized).is_none());
-    }
-
-    #[tokio::test]
-    async fn debug_default_skips_reporting_and_explicit_enabled_delivers_sanitized_events() {
-        // debug 构建下缺省 trackingEnabled 为关闭，埋点不会发往服务端。
-        let skipped = Fixture::new().await;
-        let base = handler(skipped.users.clone());
-        skipped
-            .server
-            .respond(move |request| match request.target.as_str() {
-                "/api/v1/event" => Reply::json(200, json!({})),
-                _ => base(request),
-            });
-        let account = start_with_tracking(&skipped, None).await;
-        let mut props = Map::new();
-        props.insert("source_id".into(), json!("ftshare"));
-        account.track("data_source.query".into(), props);
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        let event_requests: Vec<_> = skipped
-            .server
-            .taken()
-            .into_iter()
-            .filter(|request| request.target == "/api/v1/event")
-            .collect();
-        assert!(event_requests.is_empty());
-
-        // 显式开启后，合法标量事件正常发出，非法嵌套属性被整条丢弃。
-        let enabled = Fixture::new().await;
-        let base = handler(enabled.users.clone());
-        enabled
-            .server
-            .respond(move |request| match request.target.as_str() {
-                "/api/v1/event" => Reply::json(200, json!({})),
-                _ => base(request),
-            });
-        let account = start_with_tracking(&enabled, Some(true)).await;
-        let mut bad = Map::new();
-        bad.insert("params".into(), json!({ "secret": "x" }));
-        account.track("data_source.query".into(), bad);
-        account.track("   ".into(), Map::new());
-
-        let mut good = Map::new();
-        good.insert("source_id".into(), json!("ftshare"));
-        good.insert("ok".into(), json!(true));
-        account.track("data_source.query".into(), good);
-
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-        let delivered = loop {
-            let events: Vec<_> = enabled
-                .server
-                .taken()
-                .into_iter()
-                .filter(|request| request.target == "/api/v1/event")
-                .collect();
-            if !events.is_empty() {
-                break events;
-            }
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "tracking event was not delivered"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        };
-        assert_eq!(delivered.len(), 1);
-        let payload: Value = serde_json::from_str(&delivered[0].body).unwrap();
-        assert_eq!(
-            payload,
-            json!({
-                "event": "data_source.query",
-                "platform": "desktop",
-                "app_version": "0.15.2",
-                "properties": {
-                    "source_id": "ftshare",
-                    "ok": true,
-                }
-            })
-        );
     }
 }

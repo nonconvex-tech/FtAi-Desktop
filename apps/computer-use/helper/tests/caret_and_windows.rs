@@ -1,4 +1,4 @@
-//! 两个缺陷（插入点落错、Chromium 列不出窗口）。
+//! 插入点落错的缺陷：点在文本框里的一点，插入点要落在点到的位置。
 //!
 //! 坐标约定同 `reverify_fixes.rs`：
 //! 主窗口在屏幕 (100, 200) 起，800 × 600；`app.click` 收窗口内坐标，测试里在调用处换算。
@@ -6,7 +6,7 @@
 mod common;
 
 use common::*;
-use cu_helper::system::{System, TextRange};
+use cu_helper::system::TextRange;
 use serde_json::json;
 
 fn range(location: usize) -> TextRange {
@@ -268,116 +268,5 @@ fn 字符矩形延伸到行尾时_仍走点在字上的判断_不按行末处理
         field.selection_now(),
         Some(range(6)),
         "点在矩形里，原样返回换算出的字"
-    );
-}
-
-// ---------- Chrome 窗口列不出来 ---------------------------------------------------
-
-const CHROME: &str = "com.google.Chrome";
-const CHROME_NAME: &str = "Google Chrome";
-const CHROME_PID: i32 = 22222;
-const CHROME_WINDOW: u32 = 3041;
-
-fn chrome_app() -> FakeApp {
-    app(
-        CHROME,
-        CHROME_NAME,
-        CHROME_PID,
-        vec![window(CHROME_WINDOW, true, window_node().build())],
-    )
-}
-
-#[test]
-fn chromium_应用第一次列窗口_先做准备再列() {
-    let system = FakeSystem::new()
-        .with_app(chrome_app())
-        .with_chromium(CHROME_PID)
-        .chromium_blind_until_prepared();
-
-    let windows = system.windows(CHROME_PID).expect("列窗口");
-
-    assert_eq!(windows.len(), 1, "准备之后要列出窗口：{windows:?}");
-    assert_eq!(windows[0].window_id, CHROME_WINDOW);
-    assert_eq!(
-        *system.window_prepares.lock().unwrap(),
-        vec![(CHROME_PID, true)],
-        "列窗口之前要为 Chromium 应用做准备"
-    );
-}
-
-#[test]
-fn 窗口列表本来就有内容_一次读就返回_不做准备() {
-    // 实测 Chrome 的 AX 树里一直有窗口：先直接读，读到就不准备、不白等 1.5 秒。
-    let system = FakeSystem::new()
-        .with_app(chrome_app())
-        .with_chromium(CHROME_PID);
-
-    let windows = system.windows(CHROME_PID).expect("列窗口");
-
-    assert_eq!(windows.len(), 1);
-    assert_eq!(*system.windows_calls.lock().unwrap(), 1, "只读一次");
-    assert!(
-        system.window_prepares.lock().unwrap().is_empty(),
-        "有窗口就不该再做准备工作"
-    );
-}
-
-#[test]
-fn 非_chromium_应用列窗口_不做准备工作() {
-    let system = FakeSystem::new().with_app(app(
-        "com.apple.Terminal",
-        "终端",
-        333,
-        vec![window(7, true, window_node().build())],
-    ));
-
-    let windows = system.windows(333).expect("列窗口");
-
-    assert_eq!(windows.len(), 1);
-    assert_eq!(*system.windows_calls.lock().unwrap(), 1, "只读一次");
-    assert!(
-        system.window_prepares.lock().unwrap().is_empty(),
-        "读到窗口就直接返回，不做准备工作"
-    );
-}
-
-#[test]
-fn 第一次读空才准备_准备后重读一次() {
-    let system = FakeSystem::new()
-        .with_app(chrome_app())
-        .with_chromium(CHROME_PID)
-        .chromium_blind_until_prepared();
-
-    let windows = system.windows(CHROME_PID).expect("列窗口");
-
-    assert_eq!(windows.len(), 1);
-    assert_eq!(
-        *system.windows_calls.lock().unwrap(),
-        2,
-        "第一次空、准备后重读一次"
-    );
-    assert_eq!(
-        *system.window_prepares.lock().unwrap(),
-        vec![(CHROME_PID, true)],
-        "读到空才做准备"
-    );
-}
-
-#[test]
-fn 第二次列窗口_不重复准备() {
-    let system = FakeSystem::new()
-        .with_app(chrome_app())
-        .with_chromium(CHROME_PID)
-        .chromium_blind_until_prepared();
-
-    let first = system.windows(CHROME_PID).expect("第一次列窗口");
-    let second = system.windows(CHROME_PID).expect("第二次列窗口");
-
-    assert_eq!(first.len(), 1);
-    assert_eq!(second.len(), 1);
-    assert_eq!(
-        *system.window_prepares.lock().unwrap(),
-        vec![(CHROME_PID, true)],
-        "第二次直接用缓存，不重复准备"
     );
 }

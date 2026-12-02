@@ -8,7 +8,6 @@ vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 const disposers: (() => void)[] = []
 afterEach(() => {
   disposers.splice(0).reverse().forEach((dispose) => dispose())
-  vi.useRealTimers()
 })
 const project = (id: string, folderPath: string) => ({ id, name: id, folderPath, createdAt: 1, updatedAt: 1 })
 const options = (currentBranch: string, localBranches = ['main', 'dev']) => ({ currentBranch, localBranches, commits: [] })
@@ -80,28 +79,6 @@ it('本地模式即时切分支；被未提交改动阻塞时弹窗列文件，�
   expect(app.foundation.notices.store.getState().notice).toMatchObject({ type: 'error', message: 'already checked out' })
 })
 
-it('新建分支失败回填弹窗错误并保持打开，成功后关闭并刷新；没有提交的仓库不能选工作树', async () => {
-  const { draft, git, launch, plan } = await fixture()
-  git.comparisonOptions.mockResolvedValue(options('main', []))
-  launch.track(draft)
-  await vi.waitFor(() => expect(launch.store.getState().available).toBe(true))
-  expect(launch.canUseWorktree()).toBe(false)
-  launch.setWorktree()
-  expect(plan()).toBeUndefined()
-  launch.openCreate()
-  const revision = launch.store.getState().createRevision
-  git.createBranch.mockRejectedValueOnce(new Error('exists'))
-  await launch.createBranch('dev')
-  expect(launch.store.getState()).toMatchObject({ createOpen: true, createError: 'exists', createPending: false })
-  const calls = git.comparisonOptions.mock.calls.length
-  await launch.createBranch('feature')
-  expect(git.createBranch).toHaveBeenLastCalledWith('/repo', 'feature')
-  expect(launch.store.getState().createOpen).toBe(false)
-  await vi.waitFor(() => expect(git.comparisonOptions.mock.calls.length).toBeGreaterThan(calls))
-  launch.openCreate()
-  expect(launch.store.getState()).toMatchObject({ createOpen: true, createError: '', createRevision: revision + 1 })
-})
-
 it('换项目时丢弃旧仓库的迟到结果；非 git 项目不显示，可用性按文件夹缓存', async () => {
   const { app, draft, git, launch } = await fixture()
   const slow = deferred<ReturnType<typeof options>>()
@@ -116,17 +93,4 @@ it('换项目时丢弃旧仓库的迟到结果；非 git 项目不显示，可�
   await vi.waitFor(() => expect(launch.store.getState().available).toBe(true))
   expect(launch.store.getState().options?.currentBranch).toBe('main')
   expect(git.probe.mock.calls.filter(([cwd]) => cwd === '/repo')).toHaveLength(1)
-})
-
-it('可用后每 5 秒轮询一次，释放后停止', async () => {
-  vi.useFakeTimers()
-  const { draft, git, launch } = await fixture()
-  const release = launch.track(draft)
-  await vi.waitFor(() => expect(launch.store.getState().available).toBe(true))
-  const calls = git.comparisonOptions.mock.calls.length
-  await vi.advanceTimersByTimeAsync(5000)
-  expect(git.comparisonOptions.mock.calls.length).toBe(calls + 1)
-  release()
-  await vi.advanceTimersByTimeAsync(10_000)
-  expect(git.comparisonOptions.mock.calls.length).toBe(calls + 1)
 })

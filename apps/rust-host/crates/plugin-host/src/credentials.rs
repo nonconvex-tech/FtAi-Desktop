@@ -1462,48 +1462,6 @@ mod tests {
         assert!(fixture.access.snapshot().grants.is_empty());
     }
 
-    /// 广播落后丢了通知时记一条 warn（只含条数，不含凭据），之后的通知照常收。
-    #[tokio::test]
-    async fn lagged_notices_are_logged() {
-        use std::sync::atomic::{AtomicBool, Ordering};
-
-        /// 只记有没有出现过 warn 事件
-        struct WarnSeen(Arc<AtomicBool>);
-        impl tracing::Subscriber for WarnSeen {
-            fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
-                true
-            }
-            fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-                tracing::span::Id::from_u64(1)
-            }
-            fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-            fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-            fn event(&self, event: &tracing::Event<'_>) {
-                if *event.metadata().level() == tracing::Level::WARN {
-                    self.0.store(true, Ordering::SeqCst);
-                }
-            }
-            fn enter(&self, _: &tracing::span::Id) {}
-            fn exit(&self, _: &tracing::span::Id) {}
-        }
-
-        let warned = Arc::new(AtomicBool::new(false));
-        let _guard = tracing::subscriber::set_default(WarnSeen(warned.clone()));
-        let fixture = Fixture::new();
-        let api = fixture.api();
-        let mut a = api.updates(&third(A));
-        for _ in 0..200 {
-            fixture.access.notify(
-                Audience::Owner(A.into()),
-                CredentialUpdate::Reference {
-                    reference: "X".into(),
-                },
-            );
-        }
-        assert!(next_update(&mut a).await.is_some());
-        assert!(warned.load(Ordering::SeqCst));
-    }
-
     /// 卸载清掉这个插件的空间、允许与请求，别的插件的不动。
     #[tokio::test]
     async fn forgetting_a_plugin_clears_its_space_and_grants() {

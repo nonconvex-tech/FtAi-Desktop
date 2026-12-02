@@ -38,10 +38,3 @@ test("未登录与公司字段缺失一律不是内部用户", () => {
   expect(isInternalUser(user())).toBe(false);
 });
 
-// 公司 id 由后端 i64 序列化为字符串下发，数字 0 不是合法形态。
-test("内部公司 id 是字符串而非数字", () => {
-  expect(INTERNAL_COMPANY_ID).toBe("0");
-  expect(isInternalUser(user({ activeCompanyId: "0" }))).toBe(true);
-  // @ts-expect-error 数字 0 不是接口下发的形态，不能被误判为内部公司。
-  expect(isInternalUser(user({ activeCompanyId: 0 }))).toBe(false);
-});

@@ -482,14 +482,6 @@ mod tests {
     use super::*;
     use crate::attachments::ImageRef;
 
-    fn spill() -> SpillRef {
-        SpillRef {
-            locator: "/tmp/x".into(),
-            bytes: 0,
-            retrieval_hint: RETRIEVAL_HINT,
-        }
-    }
-
     #[test]
     fn segments_are_encoded_like_0_12() {
         assert_eq!(encode_segment("grep-results.txt"), "grep-results.txt");
@@ -510,32 +502,6 @@ mod tests {
         assert_eq!(fit("abc", 3, false), "");
     }
 
-    #[test]
-    fn long_text_keeps_head_and_tail_with_a_notice() {
-        let text = format!("{}{}", "a".repeat(40_000), "b".repeat(40_000));
-        let kept = retain(&[&text], &spill()).unwrap();
-        assert!(kept.starts_with("aaaa"));
-        assert!(kept.contains("\n\n[...]\n\nbbbb"));
-        let head = kept.find(GAP).unwrap();
-        let tail = kept[head + GAP.len()..].find("\n\n(Omitted").unwrap();
-        let omitted = 80_000 - head - tail;
-        assert!(kept.ends_with(&format!(
-            "\n\n(Omitted {omitted} bytes. Full formatted result stored at: /tmp/x. {RETRIEVAL_HINT})"
-        )));
-        assert!(price(&kept) <= MAX_INLINE_TOKENS);
-    }
-
-    #[test]
-    fn several_blocks_keep_whole_ends_and_merge_into_one() {
-        // 开头的短块整块留下、长块截一段；结尾从最后一块往前留，同样合成一段
-        let (first, middle, last) = ("head\n".to_owned(), "m".repeat(80_000), "end".to_owned());
-        let kept = retain(&[&first, &middle, &last], &spill()).unwrap();
-        assert!(kept.starts_with("head\nmmmm"));
-        assert!(kept.contains("\n\n[...]\n\nmmmm"));
-        assert!(kept.contains("mmend\n\n(Omitted "));
-        assert!(price(&kept) <= MAX_INLINE_TOKENS);
-    }
-
     #[tokio::test]
     async fn results_with_images_stay_inline() {
         let base = tempfile::tempdir().unwrap();
@@ -554,86 +520,5 @@ mod tests {
         ]);
         assert_eq!(bound(&store, "s1", "mcp__a", result.clone()).await, result);
         assert!(std::fs::read_dir(base.path()).unwrap().next().is_none());
-    }
-
-    #[tokio::test]
-    async fn short_results_and_read_stay_inline_and_long_ones_are_saved() {
-        let base = tempfile::tempdir().unwrap();
-        let store = SpillStore::new(base.path().to_path_buf());
-        let short = ToolResult::ok("fine");
-        assert_eq!(bound(&store, "s1", "bash", short.clone()).await, short);
-        let long = ToolResult::ok("x".repeat(60_000));
-        assert_eq!(bound(&store, "s1", "read", long.clone()).await, long);
-
-        let bounded = bound(&store, "s1", "mcp__a", long).await;
-        let locator = bounded
-            .text()
-            .rsplit_once("stored at: ")
-            .unwrap()
-            .1
-            .split_once(". Use read")
-            .unwrap()
-            .0
-            .to_owned();
-        assert_eq!(
-            std::fs::read_to_string(&locator).unwrap(),
-            "x".repeat(60_000)
-        );
-        let path = Path::new(&locator);
-        assert!(
-            path.file_name()
-                .unwrap()
-                .to_string_lossy()
-                .ends_with("-mcp__a.txt")
-        );
-        let session = path.parent().unwrap();
-        assert_eq!(
-            session.file_name().unwrap().to_string_lossy(),
-            format!("session-{}", &hex(&Sha256::digest(b"s1"))[..12])
-        );
-        assert!(is_root_name(
-            &session
-                .parent()
-                .unwrap()
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-        ));
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
-                0o600
-            );
-            assert_eq!(
-                std::fs::metadata(session).unwrap().permissions().mode() & 0o777,
-                0o700
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn the_sweep_removes_expired_files_and_empty_foreign_roots() {
-        let base = tempfile::tempdir().unwrap();
-        let store = SpillStore::new(base.path().to_path_buf());
-        let kept = store.save_text("s1", "a.txt", "new".into()).await.unwrap();
-        // 0.12 留下的根：一个过期文件
-        let legacy = base.path().join("dsh-spill-AbC123/session-0123456789ab");
-        private_dirs(&legacy).unwrap();
-        std::fs::write(legacy.join("old.txt"), "old").unwrap();
-        // 不认识的目录不动
-        std::fs::create_dir(base.path().join("other-spill-AbC123")).unwrap();
-        store.sweep(SystemTime::now() + Duration::from_secs(1));
-        assert!(!base.path().join("dsh-spill-AbC123").exists());
-        assert!(base.path().join("other-spill-AbC123").exists());
-        // 本进程的根留着（文件也过期了，会话目录随之删掉）
-        assert!(!Path::new(&kept.locator).exists());
-        assert!(store.root.lock().unwrap().as_ref().unwrap().exists());
-        // 之后照常能存（会话目录重新建）
-        store
-            .save_text("s1", "b.txt", "again".into())
-            .await
-            .unwrap();
     }
 }

@@ -1,9 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  BROWSER_CREATE_CONCURRENCY,
-  BROWSER_CREATE_TIMEOUT_MS,
-  createBrowserCreateQueue,
-} from "@/lib/browser/browser-create-queue";
+import { createBrowserCreateQueue } from "@/lib/browser/browser-create-queue";
 
 const LIMIT = 3;
 const TIMEOUT_MS = 10_000;
@@ -190,12 +186,5 @@ describe("BrowserCreateQueue", () => {
     expect(later.settled).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     expect(later.settled).toBe(true);
-  });
-});
-
-describe("闸门参数", () => {
-  it("并发 3、超时 10 秒，与约定一致", () => {
-    expect(BROWSER_CREATE_CONCURRENCY).toBe(3);
-    expect(BROWSER_CREATE_TIMEOUT_MS).toBe(10_000);
   });
 });

@@ -1,9 +1,5 @@
 import { test, expect } from "vitest";
-import { FTAI_BASE_URL, normalizeBaseUrl } from "@/services/ftai-base-url.ts";
-
-test("FTAI 网站默认是生产地址", () => {
-  expect(FTAI_BASE_URL).toBe("https://ftai.chat");
-});
+import { normalizeBaseUrl } from "@/services/ftai-base-url.ts";
 
 test("基址保留部署路径并去除尾斜杠", () => {
   expect(normalizeBaseUrl(" https://example.com/gateway/// ", "TEST_BASE_URL")).toBe("https://example.com/gateway");

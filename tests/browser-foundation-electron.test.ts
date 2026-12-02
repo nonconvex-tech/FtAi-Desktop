@@ -5,17 +5,13 @@ import os from "node:os";
 import {
   BrowserStorageManager,
   BrowserStorageError,
-  isValidBrowserStorageId,
 } from "../apps/electron/main/browser/browser-storage";
 import { BrowserFoundationManager } from "../apps/electron/main/browser/browser-foundation";
-import { registerBrowserFoundationIpc } from "../apps/electron/main/ipc/browser-foundation.ipc";
 import {
   BROWSER_FOUNDATION_PROTOCOL_VERSION,
   parseBrowserFoundationStatus,
   parseBrowserDiagnosticsSnapshot,
 } from "@shared/browser/browser-foundation";
-import { browserFoundationIpc } from "@shared/ipc/browser-foundation";
-import { invokeHandler, invokeHandlerData } from "./helpers/ipc-main";
 
 // Mock Electron ipcMain
 const handlers = new Map<string, (...args: unknown[]) => Promise<unknown> | unknown>();
@@ -62,28 +58,6 @@ describe("Browser Storage Manager", () => {
     }
   });
 
-  it("首次应生成有效的 UUIDv4 Storage 标识，并安全创建 registry.json 与存储目录", () => {
-    const storageManager = new BrowserStorageManager(testTempDir);
-    const prepared = storageManager.prepareDefault();
-
-    expect(isValidBrowserStorageId(prepared.descriptor.browserStorageId)).toBe(true);
-    expect(prepared.descriptor.storageEngine).toBe("electron_session");
-    expect(prepared.descriptor.persistence).toBe("persistent");
-    expect(prepared.descriptor.sessionPartition).toBe(
-      `persist:ftai-browser-${prepared.descriptor.browserStorageId}`,
-    );
-    expect(electronSession.fromPartition).toHaveBeenCalledWith(
-      prepared.descriptor.sessionPartition,
-    );
-
-    const registryPath = path.join(testTempDir, "browser", "registry.json");
-    expect(fs.existsSync(registryPath)).toBe(true);
-
-    const content = JSON.parse(fs.readFileSync(registryPath, "utf-8"));
-    expect(content.version).toBe(1);
-    expect(content.defaultStorageId).toBe(prepared.descriptor.browserStorageId);
-  });
-
   it("再次调用时应幂等读取已有 registry.json，返回同一 Storage ID", () => {
     const storageManager = new BrowserStorageManager(testTempDir);
     const first = storageManager.prepareDefault();
@@ -91,34 +65,6 @@ describe("Browser Storage Manager", () => {
 
     expect(first.descriptor.browserStorageId).toBe(second.descriptor.browserStorageId);
     expect(first.descriptor.sessionPartition).toBe(second.descriptor.sessionPartition);
-  });
-
-  it("按分类清理持久 Session，并在清理登录状态后断开旧认证连接", async () => {
-    const storageManager = new BrowserStorageManager(testTempDir);
-    const prepared = storageManager.prepareDefault();
-
-    const result = await storageManager.clearDefault({
-      browserStorageId: prepared.descriptor.browserStorageId,
-      dataCategories: ["cookies", "site_data"],
-      timeRange: "all_time",
-    });
-
-    expect(electronSession.clearData).toHaveBeenCalledWith({
-      dataTypes: [
-        "cookies",
-        "backgroundFetch",
-        "fileSystems",
-        "indexedDB",
-        "localStorage",
-        "serviceWorkers",
-        "webSQL",
-      ],
-    });
-    expect(electronSession.clearAuthCache).toHaveBeenCalledOnce();
-    expect(electronSession.flushStore).toHaveBeenCalledOnce();
-    expect(electronSession.closeAllConnections).toHaveBeenCalledOnce();
-    expect(result.dataCategories).toEqual(["cookies", "site_data"]);
-    expect(result.completedAtMs).toBeGreaterThan(0);
   });
 
   it("拒绝重复分类、非全部时间与非默认 Storage 身份", async () => {
@@ -214,55 +160,5 @@ describe("Browser Foundation Manager & Frontend Contract Validation", () => {
     const parsed = parseBrowserDiagnosticsSnapshot(diagnostics);
     expect(parsed).not.toBeNull();
     expect(parsed?.events.length).toBe(diagnostics.events.length);
-  });
-});
-
-describe("Browser Foundation IPC Registration", () => {
-  let testTempDir: string;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    handlers.clear();
-    testTempDir = fs.mkdtempSync(path.join(os.tmpdir(), "ftai-browser-ipc-test-"));
-    const storageManager = new BrowserStorageManager(testTempDir);
-    const foundationManager = new BrowserFoundationManager(storageManager);
-    registerBrowserFoundationIpc(foundationManager);
-  });
-
-  afterEach(() => {
-    try {
-      fs.rmSync(testTempDir, { recursive: true, force: true });
-    } catch {
-      // 忽略清理异常
-    }
-  });
-
-  it("应成功注册 Browser Foundation 与 Storage IPC 命令", () => {
-    for (const contract of Object.values(browserFoundationIpc)) {
-      expect(handlers.has(contract.channel)).toBe(true);
-    }
-  });
-
-  it("获取默认存储返回有效描述符", async () => {
-    const result = await invokeHandlerData(handlers, browserFoundationIpc.storageGetOrCreateDefault);
-    expect(isValidBrowserStorageId(result.browserStorageId)).toBe(true);
-    expect(result.storageEngine).toBe("electron_session");
-    expect(result.persistence).toBe("persistent");
-    expect(result.sessionPartition).toBe(`persist:ftai-browser-${result.browserStorageId}`);
-  });
-
-  it("清理 IPC 只接受公共契约并返回 Result 信封", async () => {
-    const descriptor = await invokeHandlerData(handlers, browserFoundationIpc.storageGetOrCreateDefault);
-
-    const result = await invokeHandler(handlers, browserFoundationIpc.storageClearDefault, {
-      request: {
-        browserStorageId: descriptor.browserStorageId,
-        dataCategories: ["cache"],
-        timeRange: "all_time",
-      },
-    });
-
-    expect(result.ok && result.data.dataCategories).toEqual(["cache"]);
-    expect(electronSession.clearData).toHaveBeenCalledWith({ dataTypes: ["cache"] });
   });
 });

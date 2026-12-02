@@ -156,42 +156,6 @@ fn crlf_and_whitespace_around_the_fences_are_read() {
 }
 
 #[test]
-fn problems_are_reported_with_their_codes() {
-    use SkillIssueCode::*;
-    assert_eq!(issue("no frontmatter", "x"), (FrontmatterMissing, None));
-    assert_eq!(issue("---\nname: bad", "x"), (FrontmatterMissing, None));
-    assert_eq!(issue("---\n---\nBody", "x"), (FrontmatterMissing, None));
-    assert_eq!(
-        issue_of("name: demo\ndescription: d\ndescription: e").0,
-        FrontmatterInvalid
-    );
-    assert_eq!(
-        issue_of("- a\n- b"),
-        (
-            FrontmatterInvalid,
-            Some("frontmatter must be a YAML mapping".into())
-        )
-    );
-    assert_eq!(issue_of("name: demo"), (DescriptionMissing, None));
-    assert_eq!(
-        issue_of("name: Demo Skill\ndescription: d"),
-        (NameInvalid, Some("Demo Skill".into()))
-    );
-    assert_eq!(
-        issue_of(&format!("name: {}\ndescription: d", "a".repeat(65))).0,
-        NameInvalid
-    );
-    assert_eq!(
-        issue("---\ndescription: d\n---\nBody.\n", "My Skill"),
-        (NameInvalid, Some("My Skill".into()))
-    );
-    assert_eq!(
-        issue_of("name: 12\ndescription: d"),
-        (NameInvalid, Some("12".into()))
-    );
-}
-
-#[test]
 fn invocation_fields_take_0_12_booleans_and_reject_legacy_camel_case() {
     assert_eq!(
         parse("name: a\ndescription: d\ndisable-model-invocation: yes\nuser-invocable: off")

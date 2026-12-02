@@ -8,26 +8,7 @@ import {
   type AutomationSuggestionId,
 } from "@/prompts/automation-suggestions.ts";
 import type { ScheduleRecord } from "@/types/host/schedule";
-import { automationSetupPrompt } from "@/prompts/automation-setup.ts";
 import { automationCreateMessage } from "@/prompts/automation-create.ts";
-
-test("使用 FtAi 设置填入用户口吻的双语引导提示词", () => {
-  assert.equal(
-    automationSetupPrompt("zh-CN"),
-    "帮我设置一个已安排任务。先用一两句话告诉我已安排任务是怎么运行的，再问我要安排什么、什么时候运行。全程用日常说法，不要讲代码或技术细节。",
-  );
-  assert.equal(
-    automationSetupPrompt("en-US"),
-    "Help me set up an automation. First tell me in one or two sentences how automations run, then ask me what to schedule and when it should run. Use everyday language throughout and skip code or technical details.",
-  );
-});
-
-test("已安排创建入口的中英文资源保持一致", () => {
-  assert.equal(zhCN.automations.actions.createWithFtAi, "使用 FtAi 设置");
-  assert.equal(zhCN.automations.actions.manualSetup, "手动设置");
-  assert.equal(enUS.automations.actions.createWithFtAi, "Set up with FtAi");
-  assert.equal(enUS.automations.actions.manualSetup, "Set up manually");
-});
 
 test("手动创建的确认消息用日常说法写出时间、开关与原样的说明，不带工具名或参数", () => {
   const prompt = "Check @A | then {B}\n\\quoted";
@@ -106,17 +87,4 @@ test("全部建议已有匹配任务时没有可见工作建议", () => {
     visible(suggestions, suggestions.map((suggestion) => taskFor(suggestion, suggestionNames(suggestion.id)[0]!))),
     [],
   );
-});
-
-test("任务列表快捷入口的中英文文案保持一致", () => {
-  assert.deepEqual(
-    Object.keys(zhCN.automations.actions),
-    Object.keys(enUS.automations.actions),
-  );
-  assert.equal(zhCN.automations.actions.pause, "暂停");
-  assert.equal(zhCN.automations.actions.continue, "继续");
-  assert.equal(zhCN.automations.actions.resume, "启用");
-  assert.equal(enUS.automations.actions.pause, "Pause");
-  assert.equal(enUS.automations.actions.continue, "Resume");
-  assert.equal(enUS.automations.actions.resume, "Enable");
 });

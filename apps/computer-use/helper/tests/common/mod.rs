@@ -5,9 +5,6 @@
 //! 结果才不随机器变化。真实系统的行为留给实机验收。
 #![allow(dead_code)]
 
-#[cfg(target_os = "macos")]
-pub mod socket;
-
 use cu_helper::config::Limits;
 use cu_helper::focus_guard::{FrontApp, SwitchSignals};
 use cu_helper::service::{Peer, Service};
@@ -1553,8 +1550,7 @@ pub fn files_in(dir: &Path) -> Vec<String> {
     names
 }
 
-/// 在 `within` 内反复检查，条件成立返回 true。走 socket 的夹具里有同样的 `wait_until`，
-/// 但那个文件只在 macOS 编译，这里给不经 socket 的用例用。
+/// 在 `within` 内反复检查，条件成立返回 true。
 pub fn wait_for(within: Duration, mut condition: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + within;
     loop {

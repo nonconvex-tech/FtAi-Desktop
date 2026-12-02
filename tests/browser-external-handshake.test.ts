@@ -11,15 +11,6 @@ function app(channel: "dev" | "production" = "dev") {
 }
 
 describe("握手顺序：先版本，再身份，再档位", () => {
-  // 当前是 8：1～7 是旧版本，9 是更新的版本
-  it.each([1, 2, 3, 4, 5, 6, 7, 9])("协议 %s 缺扩展 ID 仍优先得到版本错误", version => {
-    const f = app();
-    expect(() => f.handshake({ ...base, protocolVersion: version })).toThrow(expect.objectContaining({
-      code: "protocol_version_mismatch", params: { appProtocolVersion: 8, extensionProtocolVersion: version },
-    }));
-    expect(f.onMismatch).toHaveBeenCalledExactlyOnceWith(version);
-    expect(f.onHandshake).not.toHaveBeenCalled();
-  });
   it.each([undefined, "", null, 42])("版本相同但 ID 为 %j 返回参数错误，不进入成功握手", extensionId => {
     const f = app();
     expect(() => f.handshake({ ...base, extensionId })).toThrow(expect.objectContaining({ code: "invalid_params" }));

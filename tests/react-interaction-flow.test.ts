@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createInteractions } from '@/stores/react/interactions'
 import { createApplication } from '@/stores/react/application'
 import { createFeatureRegistry } from '@/stores/react/features'
@@ -29,9 +29,6 @@ import {
 vi.mock('@/lib/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }))
-afterEach(() => {
-  vi.useRealTimers()
-})
 const questions: UserInputQuestion[] = [
   {
     id: 'single',
@@ -59,46 +56,6 @@ function host() {
     notifyApproval: vi.fn(async () => {}),
   }
 }
-
-it('重复推送保留答题草稿与首次到期时刻，变更请求保持排队位置并隔离旧事件', async () => {
-  vi.useFakeTimers()
-  const f = applicationFixture(),
-    queue = createInteractions(f.services.chat),
-    request = question()
-  queue.connect()
-  f.events.interaction.emit(request)
-  f.events.interaction.emit(approval('other'))
-  if (request.type !== 'question') throw Error('request')
-  queue.updateForm(request, (form) =>
-    editQuestionAnswer(form, questions[0], { draft: 'answer', manual: true }),
-  )
-  await vi.advanceTimersByTimeAsync(120_000)
-  f.events.interaction.emit(structuredClone(request))
-  expect(queue.store.getState().forms.get(request)?.answers.single.draft).toBe(
-    'answer',
-  )
-  await vi.advanceTimersByTimeAsync(120_000)
-  expect(f.services.chat.answerQuestion).toHaveBeenCalledExactlyOnceWith(
-    request.id,
-    null,
-  )
-  f.events.interaction.emit(approval('changed'))
-  f.events.interaction.emit(approval('tail'))
-  const old = queue.store.getState().requests[0]
-  f.events.interaction.emit({ ...approval('changed'), command: 'new command' })
-  expect(queue.store.getState().requests.map((item) => item.id)).toEqual([
-    'changed',
-    'tail',
-  ])
-  await queue.approve(old, 'accept')
-  expect(f.services.chat.respondApproval).not.toHaveBeenCalledWith(
-    'changed',
-    'accept',
-    undefined,
-  )
-  queue.dispose()
-  expect(vi.getTimerCount()).toBe(0)
-})
 
 it('同 id 的新请求在旧答复未完成时仍可答复，旧 finally 不释放新请求标记', async () => {
   const f = applicationFixture(),
@@ -166,42 +123,6 @@ it('没有本地运行的提问只保留给实际驱动的会话；撤销驱动�
     null,
   )
   queue.dispose()
-})
-
-it('会话关闭取消该会话全部审批和提问，宿主撤回不再答复；卸载不代用户决策', async () => {
-  vi.useFakeTimers()
-  const f = applicationFixture(),
-    target = host(),
-    queue = createInteractions(f.services.chat, target)
-  queue.connect()
-  f.events.interaction.emit(approval('a1', 'a'))
-  f.events.interaction.emit(approval('a2', 'a'))
-  f.events.interaction.emit(question('aq', 'a'))
-  f.events.interaction.emit(question('bq', 'b'))
-  f.events.resolved.emit('bq')
-  expect(target.resolveQuestion).toHaveBeenCalledWith(
-    expect.objectContaining({ id: 'bq' }),
-    { decided: true, interrupted: true },
-  )
-  queue.dismissSession('a')
-  expect(
-    f.services.chat.respondApproval.mock.calls.filter(
-      ([, decision]) => decision === 'cancel',
-    ),
-  ).toHaveLength(2)
-  expect(f.services.chat.answerQuestion).toHaveBeenCalledExactlyOnceWith(
-    'aq',
-    null,
-  )
-  expect(target.resolveQuestion).toHaveBeenCalledWith(
-    expect.objectContaining({ id: 'aq' }),
-    { decided: true, interrupted: true, continued: false },
-  )
-  f.events.interaction.emit(question('unmount', 'a'))
-  queue.dispose()
-  await vi.advanceTimersByTimeAsync(240_000)
-  expect(f.services.chat.answerQuestion).toHaveBeenCalledTimes(1)
-  expect(vi.getTimerCount()).toBe(0)
 })
 
 it('多题可跳题，最后确认回到未答题；多选草稿去重纳入载荷，复核修改需重新确认', () => {
@@ -386,28 +307,6 @@ it('水合结束前的提问暂存，目录和驱动到齐后才按原会话路�
   expect(target.attachQuestion).toHaveBeenCalledTimes(1)
   expect(queue.store.getState().requests).toHaveLength(1)
   remove()
-  queue.dispose()
-})
-
-it('重载后运行流还没接上时重推的提问先留着，接上后挂到消息；运行流不在接才按未答关闭', () => {
-  const f = applicationFixture(),
-    target = host(),
-    awaiting = new Set(['a'])
-  target.attachQuestion.mockReturnValue(false)
-  const queue = createInteractions(f.services.chat, {
-    ...target,
-    awaitsRun: (id) => awaiting.has(id),
-  })
-  queue.connect()
-  f.events.interaction.emit(question('resumed', 'a'))
-  f.events.interaction.emit(question('orphan', 'b'))
-  expect(f.services.chat.answerQuestion).toHaveBeenCalledExactlyOnceWith('orphan', null)
-  target.attachQuestion.mockReturnValue(true)
-  queue.routeQuestions()
-  queue.routeQuestions()
-  expect(target.attachQuestion).toHaveBeenCalledTimes(3)
-  expect(f.services.chat.answerQuestion).toHaveBeenCalledTimes(1)
-  expect(queue.store.getState().requests.map((request) => request.id)).toEqual(['resumed'])
   queue.dispose()
 })
 

@@ -32,9 +32,4 @@ url = "2"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-# 模拟的模型网关：跑一轮真的对话，在轮次里出审批卡
-axum = "0.8"
-ftai-llm = { path = "../../crates/llm" }
-ftai-session = { path = "../../crates/session" }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tempfile = "3"

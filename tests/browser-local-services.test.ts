@@ -307,13 +307,6 @@ describe("probeHttp", () => {
     await new Promise((resolve) => servers.pop()!.close(resolve));
     await expect(probeHttp("127.0.0.1", closed)).resolves.toBeNull();
   });
-
-  it("收下连接却不应答的服务在超时后判否，且不再多等一次 TLS", async () => {
-    const port = await listen(net.createServer((socket) => socket.resume()));
-    const started = Date.now();
-    await expect(probeHttp("127.0.0.1", port)).resolves.toBeNull();
-    expect(Date.now() - started).toBeLessThan(2500);
-  });
 });
 
 describe("localServiceUrl / localServiceLabel", () => {

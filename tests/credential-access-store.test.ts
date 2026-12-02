@@ -24,22 +24,6 @@ function model() {
 
 const request = { plugin: "@acme/hello", reference: "PROVIDER_KEY" };
 
-it("新请求提示一次，提示上的「允许」交给宿主", async () => {
-  const { service, notices, access, push } = model();
-  push({ grants: [], requests: [request] });
-  const notice = notices.store.getState().notice!;
-  expect(notice.message).toBe(`settings.pluginManager.credentials.requestNotice${JSON.stringify(request)}`);
-  expect(notice.actions?.map((action) => action.label)).toEqual(["settings.pluginManager.credentials.allow"]);
-  expect(access.store.getState().snapshot.requests).toEqual([request]);
-
-  notices.runAction(notice.id, 0);
-  await vi.waitFor(() => expect(service.allow).toHaveBeenCalledExactlyOnceWith(request));
-  await vi.waitFor(() => expect(notices.store.getState().notice?.message).toBe(`settings.pluginManager.credentials.allowed${JSON.stringify(request)}`));
-  // 同一条请求再出现也不再提示
-  push({ grants: [], requests: [request] });
-  expect(notices.store.getState().notice?.message).not.toContain("requestNotice");
-});
-
 it("撤销失败时提示，忙碌状态随之清掉", async () => {
   const { service, notices, access } = model();
   vi.mocked(service.revoke).mockRejectedValueOnce(new Error("disk full"));

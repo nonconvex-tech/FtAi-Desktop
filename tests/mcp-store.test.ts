@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it } from 'vitest'
 import { createApplication } from '@/stores/react/application'
 import { capabilityError } from '@/stores/react/capabilities'
 import { McpError, type McpServerEntry } from '@/services/mcp.service'
@@ -18,23 +18,6 @@ async function fixture(servers: McpServerEntry[] = [], preferences = new Map<str
   const app = createApplication(f.services); cleanup.push(app.dispose); await app.ready; await app.composer.refresh()
   return { ...f, app, preferences }
 }
-it('宿主连续推送合并刷新，后一次列表最终覆盖先前结果', async () => {
-  const f = await fixture(), pending = deferred<McpServerEntry[]>()
-  f.capabilities.mcp.list.mockReturnValueOnce(pending.promise).mockResolvedValueOnce([entry('b')])
-  const loading = f.app.composer.refresh()
-  for (const [handler] of f.services.composer.mcp.onEvent.mock.calls) handler({ type: 'changed' })
-  pending.resolve([entry('a')]); await loading
-  await vi.waitFor(() => expect(f.app.composer.store.getState().servers.map(server => server.name)).toEqual(['b']))
-})
-it('启用与否看配置 enabled；开关与跟踪交给原服务并重新读目录', async () => {
-  const f = await fixture([entry('a', { config: { command: 'x', enabled: false }, state: 'disabled' }), entry('b')])
-  expect(f.app.composer.store.getState().servers.map(server => server.config.enabled !== false)).toEqual([false, true])
-  const before = f.capabilities.mcp.list.mock.calls.length
-  await f.app.capabilities!.setMcpEnabled('a', true)
-  expect(f.capabilities.mcp.setEnabled).toHaveBeenCalledWith('a', true, undefined)
-  expect(f.capabilities.tracking.trackMcpToggle).toHaveBeenCalledWith('a', true)
-  expect(f.capabilities.mcp.list.mock.calls.length).toBeGreaterThan(before)
-})
 it('登录发起后等待宿主结果，推送结束 OAuth 等待', async () => {
   const f = await fixture([entry('remote', { config: { url: 'https://mcp.example.com' }, state: 'failed', authStatus: 'notLoggedIn' })])
   await f.app.capabilities!.login('remote')

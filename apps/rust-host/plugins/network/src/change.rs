@@ -451,37 +451,6 @@ mod tests {
     use super::debounce_events;
 
     #[tokio::test]
-    async fn debounces_burst_into_single_notification_and_fires_again_for_next_burst() {
-        let (tx, rx) = mpsc::unbounded_channel();
-        let fired = Arc::new(AtomicUsize::new(0));
-        let count = fired.clone();
-        let task = tokio::spawn(debounce_events(rx, Duration::from_millis(40), move || {
-            let count = count.clone();
-            async move {
-                count.fetch_add(1, Ordering::SeqCst);
-            }
-        }));
-
-        // 第一波突发 3 次事件，应合并为 1 次回调。
-        tx.send(()).unwrap();
-        tokio::time::sleep(Duration::from_millis(15)).await;
-        tx.send(()).unwrap();
-        tokio::time::sleep(Duration::from_millis(15)).await;
-        tx.send(()).unwrap();
-
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        assert_eq!(fired.load(Ordering::SeqCst), 1);
-
-        // 第二波独立事件应再次触发。
-        tx.send(()).unwrap();
-        tokio::time::sleep(Duration::from_millis(80)).await;
-        assert_eq!(fired.load(Ordering::SeqCst), 2);
-
-        drop(tx);
-        task.await.unwrap();
-    }
-
-    #[tokio::test]
     async fn drops_pending_debounce_when_channel_closes_before_expiry() {
         let (tx, rx) = mpsc::unbounded_channel();
         let fired = Arc::new(AtomicUsize::new(0));

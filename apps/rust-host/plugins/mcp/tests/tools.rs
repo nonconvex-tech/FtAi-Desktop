@@ -1,8 +1,6 @@
 //! 模型看到的工具名与结果交给模型的文本，照 0.12 的 tests/mcp-client.test.ts 里 publicToolName 与工具执行的投影部分。
 
-use ftai_plugin_mcp::tools::{
-    call_tool_result, extract_text, public_tool_name, render_resource_result,
-};
+use ftai_plugin_mcp::tools::{call_tool_result, extract_text, public_tool_name};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -78,64 +76,6 @@ fn text_blocks_are_joined_with_newlines() {
 }
 
 #[test]
-fn non_text_blocks_are_described_without_claiming_they_were_dropped() {
-    let content = [
-        json!({ "type": "text", "text": "before" }),
-        json!({ "type": "image", "mimeType": "image/png", "data": "AAAA" }),
-        json!({ "type": "audio", "mimeType": "audio/wav", "data": "AAAA" }),
-        json!({ "type": "resource", "resource": { "uri": "file:///a", "text": "a" } }),
-        json!({ "type": "resource_link", "name": "doc", "uri": "file:///doc" }),
-        json!({ "type": "resource_link", "uri": "file:///doc" }),
-        json!({ "type": "video" }),
-        json!(42),
-    ];
-    assert_eq!(
-        extract_text(&content, "tool"),
-        [
-            "before",
-            "[image unavailable: image/png; this result was not admitted to durable model context; raw image data remains available to programmatic callers]",
-            "[audio result unsupported: audio/wav; raw audio data remains available to programmatic callers]",
-            "[embedded resource unsupported; raw resource data remains available to programmatic callers]",
-            "Resource link: doc (file:///doc)",
-            "[resource link unavailable: the MCP block is missing its name or URI]",
-            "[unsupported MCP content type: video]",
-            "[unsupported MCP content block: expected an object]",
-        ]
-        .join("\n")
-    );
-}
-
-#[test]
-fn media_types_missing_from_images_and_audio_are_reported_as_unknown() {
-    let content = [json!({ "type": "image" }), json!({ "type": "audio" })];
-    let text = extract_text(&content, "tool");
-    assert!(
-        text.contains("[image unavailable: unknown media type;"),
-        "{text}"
-    );
-    assert!(
-        text.contains("[audio result unsupported: unknown media type;"),
-        "{text}"
-    );
-}
-
-#[test]
-fn empty_content_and_text_blocks_without_text_get_a_placeholder() {
-    assert_eq!(
-        extract_text(&[], "tool"),
-        "(tool returned no model-visible content)"
-    );
-    assert_eq!(
-        extract_text(&[json!({ "type": "text" })], "tool"),
-        "(tool returned no model-visible content)"
-    );
-    assert_eq!(
-        extract_text(&[json!({ "type": "text", "text": "" })], "tool"),
-        ""
-    );
-}
-
-#[test]
 fn results_for_apps_keep_only_the_four_spec_fields() {
     let raw = json!({
         "content": [{ "type": "text", "text": "ok" }],
@@ -155,13 +95,4 @@ fn results_for_apps_keep_only_the_four_spec_fields() {
         })
     );
     assert_eq!(shown(&json!({})), json!({ "content": [] }));
-}
-
-#[test]
-fn resource_results_keep_binary_payloads_out_of_the_model_text() {
-    let value = json!({ "contents": [{ "uri": "file:///b", "blob": "AAECAw==" }, { "uri": "file:///a", "text": "hi" }] });
-    assert_eq!(
-        render_resource_result("files", &value),
-        "MCP server: files\n{\"contents\":[{\"uri\":\"file:///b\",\"blob\":\"[binary resource omitted (8 base64 chars); cannot be read inline]\"},{\"uri\":\"file:///a\",\"text\":\"hi\"}]}"
-    );
 }

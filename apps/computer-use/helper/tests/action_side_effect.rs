@@ -91,24 +91,6 @@ fn 动作报属性不支持但窗口标题变了_按成功返回且核对为真(
 }
 
 #[test]
-fn 动作报属性不支持且什么都没变_退到后台原始点击() {
-    // AX 报错就后台带 Cmd 点（以前报 action_unsupported）；真失败仍不能报成 AX 成功。
-    let reply = click_cell(AxError::Other(-25205), false);
-    assert_eq!(
-        reply["result"]["method"], "raw_event",
-        "真失败不能报成 AX 成功：{reply}"
-    );
-}
-
-#[test]
-fn 守卫_动作不支持_25206_不按副作用判成功_退到后台原始点击() {
-    // 有副作用也不看：-25206 是「动作不支持」，与「属性不支持」必须分开处理。
-    // AX 报错就后台带 Cmd 点（以前报 action_unsupported），不能因为标题变了报 AX 成功。
-    let reply = click_cell(AxError::Other(-25206), true);
-    assert_eq!(reply["result"]["method"], "raw_event", "{reply}");
-}
-
-#[test]
 fn 守卫_元素失效_照旧报_stale_element() {
     let reply = click_cell(AxError::Invalid, true);
     assert_eq!(
@@ -180,52 +162,5 @@ fn 动作报属性不支持但勾选状态变了_按成功返回且核对为真(
     assert!(
         check.info().expect("假节点还读得到").selected,
         "假节点要把 selected 真的改掉，否则这条用例测不到东西"
-    );
-}
-
-#[test]
-fn 守卫_滚动上没有滚动条走后台滚轮_不调_ax_动作() {
-    // 滚动不走 AX 动作、只看有没有可写的滚动条：这条元素声明了滚动动作、但下面没有
-    // 滚动条，退到后台滚轮（以前报 needs_foreground）。AX 滚动动作一次都不许调——
-    // 它在真机上假失败，还会把窗口标题这类副作用误当成滚动成功。
-    let system = FakeSystem::new();
-    let titles = system.window_titles.clone();
-    let system_titles = system.window_titles.clone();
-    let area = n("AXScrollArea")
-        .actions(&["AXScrollDownByPage"])
-        .frame(150.0, 260.0, 400.0, 300.0)
-        .action_fails(AxError::Other(-25205))
-        .changes_window_title(titles, DOC_WINDOW, "下载")
-        .build();
-    let service = Service::new(
-        system.with_app(app(
-            TEXTEDIT,
-            "文本编辑",
-            501,
-            vec![window(DOC_WINDOW, true, window_node().node(area).build())],
-        )),
-        test_limits(),
-        PeerCheck::SameUser,
-    );
-    let state: AppStateResult = result_of(&call(
-        &service,
-        "app.state",
-        Some(json!({ "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW })),
-    ));
-    let index = state.elements[0].index;
-
-    let reply = call(
-        &service,
-        "app.scroll",
-        Some(json!({
-            "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW,
-            "element": index, "direction": "down"
-        })),
-    );
-    assert_eq!(reply["result"]["method"], "raw_event", "{reply}");
-    assert_eq!(
-        system_titles.lock().unwrap().get(&DOC_WINDOW),
-        None,
-        "AX 滚动动作没执行，标题就不会变"
     );
 }

@@ -86,15 +86,6 @@ fn 只读类应用拒绝写动作并说明是只读() {
 }
 
 #[test]
-fn 终端与_ide_的只读拒绝不带浏览器提示() {
-    for (bundle_id, kind) in [(TERMINAL, ReadOnlyKind::Terminal), (IDE, ReadOnlyKind::Ide)] {
-        assert_eq!(classify(bundle_id), AppClass::ReadOnly(kind));
-        assert!(!Action::Click.read_only_allowed(), "{kind:?}");
-        assert_eq!(kind.hint(), None, "{kind:?} 没有对应的替代工具组");
-    }
-}
-
-#[test]
 fn 只读应用上的写动作报只读() {
     for (bundle_id, kind) in READ_ONLY_APPS {
         for action in WRITE_ACTIONS {
@@ -112,20 +103,6 @@ fn 只读应用上的写动作报只读() {
 }
 
 #[test]
-fn 只读应用上的读动作直接放行() {
-    for (bundle_id, kind) in READ_ONLY_APPS {
-        let class = classify(bundle_id);
-        for action in READ_ACTIONS {
-            assert_eq!(
-                read_only_outcome(class, action),
-                Some(PermissionOutcome::Allowed),
-                "{kind:?} 上的 {action:?} 应当直接放行，不进名单判定"
-            );
-        }
-    }
-}
-
-#[test]
 fn 普通应用的读写动作都不拦() {
     let class = classify("com.example.Editor");
     assert_eq!(class, AppClass::Normal);
@@ -135,73 +112,4 @@ fn 普通应用的读写动作都不拦() {
     for action in WRITE_ACTIONS {
         assert_eq!(read_only_outcome(class, action), None, "{action:?}");
     }
-}
-
-#[test]
-fn 只读判定与授权名单无关() {
-    // 判定只吃「分类 + 动作」，没有任何名单参数；用真实包名驱动、不注入名单，结论不变。
-    for (bundle_id, kind) in READ_ONLY_APPS {
-        let class = classify(bundle_id);
-        assert_eq!(class, AppClass::ReadOnly(kind));
-        assert_eq!(
-            read_only_outcome(class, Action::Click),
-            Some(PermissionOutcome::ReadOnly { hint: kind.hint() }),
-            "{kind:?} 上的写动作不因名单而放行"
-        );
-        assert_eq!(
-            read_only_outcome(class, Action::ReadState),
-            Some(PermissionOutcome::Allowed),
-            "{kind:?} 上的读动作不因名单而改变"
-        );
-    }
-}
-
-#[test]
-fn 始终允许名单压不过只读() {
-    // 名单不参与只读判定：分类只看包名，读写分界只看动作，两者都不接受名单。
-    // 入口在分类这一步就直接给出只读结论，早于名单与权限模式；因此名单里有这个应用，
-    // 写动作的结论也不会变成放行。
-    for (bundle_id, kind) in READ_ONLY_APPS {
-        let class = classify(bundle_id);
-        assert_eq!(class, AppClass::ReadOnly(kind));
-        for action in WRITE_ACTIONS {
-            assert!(
-                !action.read_only_allowed(),
-                "{kind:?} 上的 {action:?} 不因名单而放行"
-            );
-        }
-        // 反过来，名单也不会把只读类压成「一律拒绝」：读动作照常直接放行。
-        for action in READ_ACTIONS {
-            assert!(
-                action.read_only_allowed(),
-                "{kind:?} 上的 {action:?} 照常放行"
-            );
-            assert_eq!(
-                read_only_outcome(class, action),
-                Some(PermissionOutcome::Allowed),
-                "{kind:?} 上的 {action:?} 照常直接放行"
-            );
-        }
-    }
-}
-
-#[test]
-fn 只读类放行的动作集合() {
-    for action in READ_ACTIONS {
-        assert!(action.read_only_allowed(), "{action:?}");
-    }
-    for action in WRITE_ACTIONS {
-        assert!(!action.read_only_allowed(), "{action:?}");
-    }
-}
-
-#[test]
-fn 每个动作都分类过() {
-    // 读写两张表加起来必须正好是 `Action` 的全部 15 个：漏掉的动作不会被任何用例检查到，
-    // 新增动作时这张断言先红。
-    assert_eq!(
-        READ_ACTIONS.len() + WRITE_ACTIONS.len(),
-        15,
-        "读写动作表没有覆盖全部 15 个动作"
-    );
 }

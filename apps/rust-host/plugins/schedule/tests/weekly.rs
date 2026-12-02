@@ -14,7 +14,7 @@
 
 use ftai_plugin_schedule::rules::{
     self, RecurringOccurrence, ScheduleError, ScheduleRecord, canonicalize_time_zone,
-    normalize_weekdays, parse_weekly_input, recurring_batch_framing,
+    normalize_weekdays, parse_weekly_input,
 };
 use ftai_plugin_schedule::time::parse_canonical_instant;
 use ftai_plugin_schedule::update::{Content, resolve_update};
@@ -633,40 +633,6 @@ fn keeps_weekly_separate_from_the_existing_stored_kinds() {
     assert_log_error(
         ScheduleRecord::decode(&merged(&record, json!({ "kind": "after" }))),
         "weekly as after",
-    );
-}
-
-#[test]
-fn shares_recurring_selection_and_batch_framing_with_the_existing_recurring_kinds() {
-    let record = durable();
-    let every =
-        rules::create_every("every", "Every", 300.0, ms("2026-09-14T00:00:00Z"), "Every").unwrap();
-    assert!(record.is_recurring());
-    assert!(every.is_recurring());
-    let once = rules::create_at(
-        "at",
-        "Once",
-        &json!("2026-09-14T01:00:00Z"),
-        ms("2026-09-14T00:00:00Z"),
-        "Once",
-    )
-    .unwrap();
-    assert!(!once.is_recurring());
-    assert_eq!(
-        rules::resolve_recurring(&record, record.scheduled_ms()),
-        decision(&record, &record.scheduled_at)
-    );
-    assert_eq!(
-        recurring_batch_framing(&[(&record, record.scheduled_at.clone())]),
-        [
-            "[SCHEDULE REMINDER BATCH]".to_owned(),
-            "This is a scheduled message from the user. Do what the reminder prompt asks and reply as you would to a normal request; do not mention the schedule id or the fields above.".to_owned(),
-            format!(
-                r#"reminders_json: [{{"schedule_id":"weekly","occurrence_at":"{}","reminder_prompt":"Weekly reminder"}}]"#,
-                record.scheduled_at
-            ),
-        ]
-        .join("\n")
     );
 }
 

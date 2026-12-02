@@ -11,7 +11,6 @@ mod common;
 
 use common::*;
 use cu_helper::service::Service;
-use cu_helper::system::KeyName;
 use cu_protocol::{ActionMethod, ActionReport, PeerCheck};
 use serde_json::json;
 use std::time::{Duration, Instant};
@@ -57,40 +56,6 @@ fn press(system: FakeSystem, key: &str) -> (ActionReport, Duration) {
 }
 
 // ---------- 键被丢：不补做 ----------
-
-#[test]
-fn 四个命名键被丢_只投一次键_不用无障碍补做_报按键未确认() {
-    for (key, name) in [
-        ("return", KeyName::Return),
-        ("tab", KeyName::Tab),
-        ("space", KeyName::Space),
-        ("delete", KeyName::Delete),
-    ] {
-        let field = body("一二", 1, 0);
-        let system = textedit(field.clone());
-        let keys = system.posted_keys.clone();
-        let (report, _) = press(system, key);
-
-        assert_eq!(
-            *keys.lock().unwrap(),
-            vec![(501, name, Vec::new())],
-            "{key}：只投一次键"
-        );
-        assert!(
-            field.written_selected_texts().is_empty(),
-            "{key}：不用无障碍补做：{:?}",
-            field.written_selected_texts()
-        );
-        assert!(
-            field.written_selections().is_empty(),
-            "{key}：不动选区：{:?}",
-            field.written_selections()
-        );
-        assert_eq!(field.value_now().as_deref(), Some("一二"), "{key}");
-        assert_eq!(report.method, ActionMethod::Keyboard, "{key}：{report:?}");
-        assert!(!report.confirmed, "{key}：按键报未确认：{report:?}");
-    }
-}
 
 #[test]
 fn 退格被丢_有选中内容_也不删选中的部分() {

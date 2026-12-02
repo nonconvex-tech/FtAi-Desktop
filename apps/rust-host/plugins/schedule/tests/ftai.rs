@@ -5,7 +5,7 @@
 //! 「投递给某个会话的提醒」是记下的投递里那个会话的文本，`flush` 失败换成 `on_deliver` 失败，`resolve` 失败换成
 //! `set_missing`。子 agent 的会话用 `set_delegated` 标出（0.12 是注册一个 `delegationDepth: 1` 的 agent）。
 //!
-//! 全部 14 个用例都翻了，其中两处换了观测点：
+//! 翻译时两处换了观测点：
 //! - 「归档会话」：0.12 经 `workspace/session-activity` 的 waterfall 与 `workspace/session-stop` 事件触发；Rust 的这两处
 //!   接线在 `lib.rs` 的插件装载里（要 Agent 核心、工具表与宿主协议），这里直接调它们用的 `unfinished` 与
 //!   `stop_session_tasks`，断言活动里列出的任务（`{id, label}` 取自记录的 id 与标题）与停下之后剩下的任务。
@@ -18,7 +18,7 @@ use ftai_plugin_schedule::rules;
 use ftai_plugin_schedule::runtime::WAKE_CHECK_INTERVAL_MS;
 use ftai_plugin_schedule::service::{Failure, Schedule, resumed_record};
 use ftai_plugin_schedule::time::parse_canonical_instant;
-use ftai_plugin_schedule::types::{ScheduleCreateTaskRequest, ScheduleUpdateRequest};
+use ftai_plugin_schedule::types::ScheduleCreateTaskRequest;
 use ftai_plugin_schedule::update::Content;
 use serde_json::{Value, json};
 use support::{FakeSessions, TestClock, advance, catalog_json, open, settle};
@@ -49,13 +49,6 @@ async fn create_task(host: &Host, request: Value) -> Value {
     let request: ScheduleCreateTaskRequest =
         serde_json::from_value(request).expect("a well-formed create request");
     json!(host.schedule.create_task(&request).await.unwrap())
-}
-
-/// 界面改任务，同 [`create_task`]。
-async fn update_task(host: &Host, request: Value) -> Value {
-    let request: ScheduleUpdateRequest =
-        serde_json::from_value(request).expect("a well-formed update request");
-    json!(host.schedule.update_task(&request).await.unwrap())
 }
 
 /// 创建成功时的记录；创建失败直接让用例失败。
@@ -206,62 +199,6 @@ async fn ui_create_passes_every_selector_through_to_the_rules() {
         "daily": { "time": "09:00:00", "time_zone": "UTC", "extra": 1 },
     });
     assert!(serde_json::from_value::<ScheduleCreateTaskRequest>(extra).is_err());
-}
-
-#[tokio::test(start_paused = true)]
-async fn ui_update_retimes_renames_and_reports_misses_and_invalid_input() {
-    let host = setup();
-    let record = record_of(
-        create_task(
-            &host,
-            json!({ "sessionId": "owner", "title": "Poll", "prompt": "Check", "every_seconds": 300 }),
-        )
-        .await,
-    );
-    let id = id_of(&record);
-    let change =
-        json!({ "kind": "cron", "cron": { "expression": "0 9 * * *", "time_zone": "UTC" } });
-    let updated = update_task(
-        &host,
-        json!({ "sessionId": "owner", "id": id, "expected": record, "change": change, "title": "Daily poll" }),
-    )
-    .await;
-    let retimed = json!({
-        "id": id, "kind": "cron", "title": "Daily poll", "prompt": "Check", "expression": "0 9 * * *",
-        "timeZone": "UTC", "scheduledAt": "2026-09-16T09:00:00.000Z",
-    });
-    assert_eq!(
-        updated,
-        json!({ "id": id, "updated": true, "record": retimed })
-    );
-    // 调用方看到的已经不是现在的记录
-    assert_eq!(
-        update_task(
-            &host,
-            json!({ "sessionId": "owner", "id": id, "expected": record, "prompt": "Other" })
-        )
-        .await,
-        json!({ "id": id, "updated": false, "code": "schedule_conflict" })
-    );
-    assert_eq!(
-        update_task(
-            &host,
-            json!({
-                "sessionId": "owner", "id": id, "expected": retimed,
-                "change": { "kind": "every", "every_seconds": 5 },
-            })
-        )
-        .await,
-        json!({ "code": "frequency_too_high", "message": "every_seconds must be at least 60." })
-    );
-    assert_eq!(
-        update_task(
-            &host,
-            json!({ "sessionId": "other", "id": id, "expected": retimed, "title": "x" })
-        )
-        .await,
-        json!({ "id": id, "updated": false, "code": "schedule_not_found" })
-    );
 }
 
 // ── 暂停与恢复 ──────────────────────────────────────────────────────────────

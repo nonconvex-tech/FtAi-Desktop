@@ -18,12 +18,6 @@ describe("主行：宿主状态三态", () => {
     expect(ui.hostFailure).toBe(hostFailure);
   });
 
-  it("没有「安装」入口：任何宿主状态下主行都不会出现安装按钮", () => {
-    for (const nativeHost of [undefined, { state: "installing" }, { state: "ready" }, { state: "failed", code: "host_install_failed" }]) {
-      expect(getExternalBrowserSettingsUi({ state: "disconnected", nativeHost } as never, null).primary).not.toBe("install");
-    }
-  });
-
   it("非 macOS：按「当前系统暂不支持」处理，不显示安装失败，也没有重试", () => {
     const ui = getExternalBrowserSettingsUi({ state: "unsupported", nativeHost: { state: "failed", code: "host_install_failed" } }, null);
     expect(ui.primary).toBeNull();

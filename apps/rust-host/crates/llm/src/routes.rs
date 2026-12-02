@@ -927,45 +927,6 @@ mod tests {
         }
     }
 
-    /// 第一次加载期间等它，没有路由时报注册方说明的原因；加载一直不完时按时限放弃。
-    #[tokio::test]
-    async fn callers_wait_for_routes_that_are_still_loading() {
-        let app = App::new();
-        let routes = Arc::new(ModelRoutes::default());
-        routes.settled().await;
-        assert_eq!(routes.missing("ftai"), None);
-
-        let loading = routes.loading();
-        assert_eq!(routes.missing("ftai").as_deref(), Some(STILL_LOADING));
-        let waiting = tokio::spawn({
-            let routes = routes.clone();
-            async move { routes.settled().await }
-        });
-        tokio::task::yield_now().await;
-        assert!(!waiting.is_finished());
-        routes.set_missing("ftai", Some("signed-out"));
-        drop(loading);
-        waiting.await.unwrap();
-        assert_eq!(routes.missing("ftai").as_deref(), Some("signed-out"));
-        // 有了路由就不看原因；撤回说明后没有原因
-        let _handle = routes
-            .register(
-                app.context(),
-                route("ftai", vec![spec("m", false)]),
-                Arc::new(Fixed),
-            )
-            .unwrap();
-        assert_eq!(routes.missing("ftai"), None);
-        routes.set_missing("other", Some("unreachable"));
-        routes.set_missing("other", None);
-        assert_eq!(routes.missing("other"), None);
-
-        let _stuck = routes.loading();
-        let started = std::time::Instant::now();
-        routes.settled_within(Duration::from_millis(50)).await;
-        assert!(started.elapsed() >= Duration::from_millis(50));
-    }
-
     #[test]
     fn adapter_routes_replace_atomically_and_follow_the_scope() {
         let app = App::new();

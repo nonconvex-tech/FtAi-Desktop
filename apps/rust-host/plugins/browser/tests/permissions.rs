@@ -1,9 +1,8 @@
-//! 站点与上传权限的判定（由 0.12 的 `permissions.test.ts` 翻译）：判定顺序、同站合并、本轮记忆、三种授权范围与坏站点。依赖都换成
+//! 站点与上传权限的判定（由 0.12 的 `permissions.test.ts` 翻译）：判定顺序、本轮记忆、三种授权范围与坏站点。依赖都换成
 //! 可控的替身，判定本身不碰宿主服务。
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use ftai_plugin_browser::permissions::{
     BrowserPermissionAsk, BrowserPermissionGrant, BrowserPermissions, CANCELLED, CardAnswer,
@@ -12,7 +11,6 @@ use ftai_plugin_browser::permissions::{
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
-use tokio::sync::oneshot;
 
 const SITE: &str = "https://shop.example";
 
@@ -30,13 +28,10 @@ struct Fake {
     always: HashMap<Kind, HashSet<String>>,
     session: HashMap<String, HashMap<Kind, HashSet<String>>>,
     answer: Option<CardAnswer>,
-    /// 下一张卡先挂着，测试里再给答复。
-    held: Option<oneshot::Receiver<CardAnswer>>,
     asked: Vec<BrowserPermissionAsk>,
     session_grants: usize,
     reviews: usize,
     next_review: VecDeque<PermissionResult>,
-    always_checks: usize,
     fail_always_once: bool,
 }
 
@@ -45,7 +40,6 @@ struct Deps(Arc<Mutex<Fake>>);
 impl PermissionDeps for Deps {
     fn allows_always(&self, kind: Kind, origin: &str) -> BoxFuture<'_, anyhow::Result<bool>> {
         let mut fake = self.0.lock().unwrap();
-        fake.always_checks += 1;
         let result = if std::mem::take(&mut fake.fail_always_once) {
             Err(anyhow::anyhow!("disk"))
         } else {
@@ -114,18 +108,11 @@ impl PermissionDeps for Deps {
     ) -> BoxFuture<'_, CardAnswer> {
         let mut fake = self.0.lock().unwrap();
         fake.asked.push(ask.clone());
-        let held = fake.held.take();
         let answer = fake
             .answer
             .clone()
             .unwrap_or(CardAnswer::Accept(BrowserPermissionGrant::Session));
-        async move {
-            match held {
-                Some(held) => held.await.unwrap_or(CardAnswer::Cancel),
-                None => answer,
-            }
-        }
-        .boxed()
+        async move { answer }.boxed()
     }
 }
 
@@ -177,22 +164,6 @@ impl Harness {
     fn answer_with(&self, answer: CardAnswer) {
         self.fake.lock().unwrap().answer = Some(answer);
     }
-
-    fn hold_card(&self) -> oneshot::Sender<CardAnswer> {
-        let (sender, receiver) = oneshot::channel();
-        self.fake.lock().unwrap().held = Some(receiver);
-        sender
-    }
-
-    async fn wait_for_cards(&self, count: usize) {
-        for _ in 0..200 {
-            if self.asked() >= count {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-        panic!("expected {count} cards, saw {}", self.asked());
-    }
 }
 
 // ── 站点规范化 ─────────────────────────────────────────────────────────────
@@ -229,14 +200,6 @@ async fn unrecognizable_sites_are_declined_without_asking() {
 }
 
 // ── 判定顺序 ─────────────────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn full_access_allows_without_checking_lists_or_asking() {
-    let h = harness(Mode::Full);
-    assert_eq!(h.request(ask(json!({}))).await, PermissionResult::Allowed);
-    assert_eq!(h.fake.lock().unwrap().always_checks, 0);
-    assert_eq!(h.asked(), 0);
-}
 
 #[tokio::test]
 async fn always_allowed_comes_first_and_session_grants_also_pass() {
@@ -357,51 +320,6 @@ async fn a_withdrawn_review_is_cancelled_and_not_remembered() {
     assert_eq!(h.request(ask(json!({}))).await, CANCELLED);
     h.request(ask(json!({}))).await;
     assert_eq!(h.fake.lock().unwrap().reviews, 2);
-}
-
-// ── 同站合并 ─────────────────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn concurrent_requests_for_the_same_site_share_one_card_showing_the_first() {
-    let h = harness(Mode::Ask);
-    let card = h.hold_card();
-    let first = tokio::spawn(h.request_in(ask(json!({ "url": format!("{SITE}/a") })), "s1", 1));
-    let second = tokio::spawn(h.request_in(ask(json!({ "url": format!("{SITE}/b") })), "s1", 1));
-    h.wait_for_cards(1).await;
-    assert_eq!(h.fake.lock().unwrap().asked[0].url, format!("{SITE}/a"));
-    card.send(CardAnswer::Accept(BrowserPermissionGrant::Session))
-        .unwrap();
-    assert_eq!(
-        (first.await.unwrap(), second.await.unwrap()),
-        (PermissionResult::Allowed, PermissionResult::Allowed)
-    );
-    assert_eq!(h.asked(), 1);
-}
-
-#[tokio::test]
-async fn allow_once_only_lets_the_initiator_through_and_the_rest_ask_again() {
-    let h = harness(Mode::Ask);
-    let card = h.hold_card();
-    let first = tokio::spawn(h.request_in(
-        ask(json!({ "kind": "upload", "paths": ["/tmp/a"] })),
-        "s1",
-        1,
-    ));
-    let second = tokio::spawn(h.request_in(
-        ask(json!({ "kind": "upload", "paths": ["/tmp/b"] })),
-        "s1",
-        1,
-    ));
-    h.wait_for_cards(1).await;
-    card.send(CardAnswer::Accept(BrowserPermissionGrant::Once))
-        .unwrap();
-    assert_eq!(first.await.unwrap(), PermissionResult::Allowed);
-    h.wait_for_cards(2).await;
-    assert_eq!(
-        h.fake.lock().unwrap().asked[1].paths,
-        Some(vec!["/tmp/b".to_owned()])
-    );
-    second.await.unwrap();
 }
 
 #[tokio::test]

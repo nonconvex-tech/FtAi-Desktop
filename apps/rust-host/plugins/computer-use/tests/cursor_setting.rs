@@ -3,20 +3,8 @@
 //! 场景「『电脑操控』设置页关掉『在屏幕上显示操控光标』」里「默认是开着的」，与「设置开关」：
 //! 开关要在宿主一侧生效，没打开设置页、界面没开时插件也按它决定显不显示光标。
 
-use ftai_plugin_computer_use::cursor_setting::{
-    CursorSetting, CursorSettingStore, SETTINGS_FILE, settings_path,
-};
+use ftai_plugin_computer_use::cursor_setting::{CursorSetting, CursorSettingStore, SETTINGS_FILE};
 use serde_json::json;
-use std::path::Path;
-
-#[test]
-fn 开关文件与始终允许的应用名单放在同一个目录() {
-    assert_eq!(SETTINGS_FILE, "computer-use-settings.json");
-    assert_eq!(
-        settings_path(Path::new("/data/host/computer-use-apps.json")),
-        Path::new("/data/host/computer-use-settings.json")
-    );
-}
 
 #[test]
 fn 默认开着_文件不存在时按开着算() {

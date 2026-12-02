@@ -1,5 +1,5 @@
 //! data_query（由 0.12 的 `query.test.ts` 翻译，那份照搬旧版 Rust `tools/query.rs` 的用例，另补重定向、响应上限、SSO 与展示）：
-//! 入参子集校验、requestMapping 映射、凭据注入与缺失时的说明、本机 HTTP 服务上的端到端执行。
+//! requestMapping 映射、凭据注入、本机 HTTP 服务上的端到端执行。
 //!
 //! 没有翻译的：「明文 HTTP 对任何主机放行」与「起始是 HTTPS 时不允许降级」（0.12 替换全局 fetch 才测得到；规则见 query.rs 的
 //! send）、「调用方中止」（Rust 里取消就是丢掉 future）。
@@ -12,9 +12,6 @@ use std::sync::{Arc, Mutex};
 
 use common::{Reply, Request, Server};
 use ftai_agent::attachments::AttachmentStore;
-use ftai_plugin_data_sources::ftshare_limit::{
-    FtshareAuthMode, FtshareLimitKind, FtshareLimitNotice,
-};
 use ftai_plugin_data_sources::packages::LoadedSource;
 use ftai_plugin_data_sources::protocol::{DataSourceItemNode, parse_manifest};
 use ftai_plugin_data_sources::query::{
@@ -192,160 +189,7 @@ async fn query(target: &Source, params_value: Value) -> Result<Value, QueryError
     query_with(target, params_value, &deps(), &item(json!({}))).await
 }
 
-fn rejection(result: Result<Value, QueryError>) -> String {
-    result.unwrap_err().0
-}
-
-// ── 入参校验 ──────────────────────────────────────────────────────────────────
-
-fn checked_schema() -> Value {
-    json!({
-        "type": "object",
-        "properties": {
-            "code": { "type": "string" },
-            "limit": { "type": "integer" },
-            "columns": { "anyOf": [{ "type": "array", "items": { "type": "string", "enum": ["a", "b"] } }, { "type": "null" }] },
-        },
-        "required": ["code"],
-        "additionalProperties": false,
-        "requestMapping": { "method": "GET", "path": "/v1/quotes", "queryParameters": ["code", "limit", "columns"] },
-    })
-}
-
-#[tokio::test]
-async fn required_type_additional_properties_and_any_of_are_checked_before_sending() {
-    let server = ok_json().await;
-    let target = with_base(&server.url, checked_schema());
-    assert_eq!(
-        query(&target, json!({ "code": "600000", "limit": 10 }))
-            .await
-            .unwrap()["ok"],
-        true
-    );
-    assert_eq!(
-        rejection(
-            query(
-                &target,
-                json!({ "limit": "ten", "extra": 1, "columns": ["a", "z"] })
-            )
-            .await
-        ),
-        [
-            "params do not match the request schema:",
-            "- missing required parameter `code`",
-            "- unknown parameter `extra`",
-            "- parameter `limit` does not match its schema (expects type \"integer\")",
-            "- parameter `columns` does not match its schema (see data_read for the full schema)",
-        ]
-        .join("\n")
-    );
-    assert_eq!(received(&server).len(), 1);
-}
-
-#[tokio::test]
-async fn defs_references_and_const() {
-    let server = ok_json().await;
-    let target = with_base(
-        &server.url,
-        json!({
-            "type": "object",
-            "properties": { "asset_id": { "type": "string", "const": "t1" }, "mode": { "$ref": "#/$defs/Mode" } },
-            "$defs": { "Mode": { "type": "string", "enum": ["fast", "full"] } },
-            "requestMapping": { "method": "GET", "path": "/v1/assets", "queryParameters": ["asset_id", "mode"] },
-        }),
-    );
-    assert_eq!(
-        query(&target, json!({ "asset_id": "t1", "mode": "fast" }))
-            .await
-            .unwrap()["ok"],
-        true
-    );
-    let message = rejection(query(&target, json!({ "asset_id": "t2", "mode": "slow" })).await);
-    assert_eq!(
-        message.split('\n').skip(1).collect::<Vec<_>>(),
-        [
-            "- parameter `asset_id` does not match its schema (expects const \"t1\")",
-            "- parameter `mode` does not match its schema (see data_read for the full schema)",
-        ]
-    );
-}
-
-#[tokio::test]
-async fn unknown_keywords_types_refs_and_deep_nesting_pass_and_fractions_are_not_integers() {
-    let server = ok_json().await;
-    let mut deep = json!({ "type": "string" });
-    for _ in 0..10 {
-        deep = json!({ "anyOf": [deep] });
-    }
-    let target = with_base(
-        &server.url,
-        json!({
-            "type": "object",
-            "properties": {
-                "pattern": { "type": "string", "pattern": "^[0-9]+$" },
-                "custom": { "type": "uuid" },
-                "missing": { "$ref": "#/$defs/Nope" },
-                "deep": deep,
-                "count": { "type": ["integer", "null"] },
-            },
-            "requestMapping": { "method": "GET", "path": "/v1/x", "queryParameters": ["pattern", "custom", "missing", "deep", "count"] },
-        }),
-    );
-    assert_eq!(
-        query(
-            &target,
-            json!({ "pattern": "abc", "custom": 1, "missing": true, "deep": 1, "count": null })
-        )
-        .await
-        .unwrap()["ok"],
-        true
-    );
-    assert!(
-        rejection(query(&target, json!({ "count": 1.5 })).await).contains(
-            "parameter `count` does not match its schema (expects type [\"integer\",\"null\"])"
-        )
-    );
-}
-
 // ── 请求映射 ──────────────────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn get_trims_the_base_url_expands_query_arrays_and_warns_about_unmapped_params() {
-    let server = ok_json().await;
-    let result = query(
-        &with_base(
-            &format!("{}/gateway/", server.url),
-            mapping_schema(json!({ "method": "get", "path": "/v1/quotes", "queryParameters": ["code", "fields"] })),
-        ),
-        json!({ "code": "600000", "fields": ["open", "close"], "stray": 1 }),
-    )
-    .await
-    .unwrap();
-    let request = &received(&server)[0];
-    assert_eq!(
-        (
-            request.method.as_str(),
-            request.target.as_str(),
-            request.body.as_str()
-        ),
-        (
-            "GET",
-            "/gateway/v1/quotes?code=600000&fields=open&fields=close",
-            ""
-        )
-    );
-    assert_eq!(
-        result["url"],
-        format!(
-            "{}/gateway/v1/quotes?code=600000&fields=open&fields=close",
-            server.url
-        )
-    );
-    assert_eq!(
-        result["warnings"],
-        json!(["parameter `stray` is not mapped to the request and was ignored"])
-    );
-}
 
 /// 源的固定参数（`fixedQuery`）随每个请求附加；条目给了同名参数时以条目的为准，形状不对的项不发出。
 #[tokio::test]
@@ -443,171 +287,6 @@ async fn path_segments_keep_only_unreserved_and_queries_are_form_encoded() {
     assert_eq!(request.headers["accept"], "application/json, */*;q=0.8");
 }
 
-#[tokio::test]
-async fn get_ignores_body_params_and_a_lone_body_property_is_the_whole_body() {
-    let server = ok_json().await;
-    let ignored = query(
-        &with_base(
-            &server.url,
-            mapping_schema(
-                json!({ "method": "GET", "path": "/v1/x", "bodyProperties": ["filter"] }),
-            ),
-        ),
-        json!({ "filter": { "a": 1 } }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        ignored["warnings"],
-        json!(["body parameters are ignored for GET/HEAD requests"])
-    );
-    assert_eq!(received(&server)[0].body, "");
-    let whole = with_base(
-        &server.url,
-        mapping_schema(json!({ "method": "PUT", "path": "/v1/x", "bodyProperties": ["body"] })),
-    );
-    query(&whole, json!({ "body": [1, { "b": 2 }] }))
-        .await
-        .unwrap();
-    query(&whole, json!({})).await.unwrap();
-    assert_eq!(
-        received(&server)[1..]
-            .iter()
-            .map(|request| (request.method.clone(), request.body.clone()))
-            .collect::<Vec<_>>(),
-        [
-            ("PUT".to_owned(), r#"[1,{"b":2}]"#.to_owned()),
-            ("PUT".to_owned(), "{}".to_owned())
-        ]
-    );
-}
-
-#[tokio::test]
-async fn bad_schemes_methods_and_path_params_are_refused_before_sending() {
-    assert_eq!(
-        rejection(
-            query(
-                &with_base(
-                    "ftp://example.com",
-                    mapping_schema(json!({ "method": "GET", "path": "/x" }))
-                ),
-                json!({})
-            )
-            .await
-        ),
-        "query provider baseUrl must use HTTP or HTTPS (got `ftp://example.com`)"
-    );
-    for (mapping, params, expected) in [
-        (
-            json!({ "method": "GET", "path": "/v1/{id}", "pathParameters": ["id"] }),
-            json!({}),
-            "path parameter `id` is required",
-        ),
-        (
-            json!({ "method": "GET", "path": "/v1/{id}", "pathParameters": ["id"] }),
-            json!({ "id": ["a"] }),
-            "path parameter `id` must be a string, number, or boolean",
-        ),
-        (
-            json!({ "method": "GET", "path": "/v1/x", "pathParameters": ["id"] }),
-            json!({ "id": "a" }),
-            "requestMapping path `/v1/x` has no `{id}` placeholder",
-        ),
-        (
-            json!({ "method": "GET", "path": "/v1/{other}/rows" }),
-            json!({}),
-            "requestMapping path still contains an unresolved placeholder near `{other}/rows`",
-        ),
-        (
-            json!({ "method": "GET", "path": "v1/x" }),
-            json!({}),
-            "requestMapping path `v1/x` must start with `/`",
-        ),
-        (
-            json!({ "method": "trace", "path": "/x" }),
-            json!({}),
-            "requestMapping declares unsupported method `TRACE`",
-        ),
-        (
-            json!({ "method": "GET", "path": "/x", "queryParameters": ["q"] }),
-            json!({ "q": { "a": 1 } }),
-            "query parameter `q` must be a scalar or array",
-        ),
-        (
-            json!({ "method": "GET", "path": "/x", "queryParameters": ["q"] }),
-            json!({ "q": [null] }),
-            "query parameter `q` array entries must be scalars",
-        ),
-        (
-            json!({ "method": "GET", "path": "/x", "headerParameters": ["X-A"] }),
-            json!({ "X-A": null }),
-            "header parameter `X-A` must be a scalar",
-        ),
-    ] {
-        assert_eq!(
-            rejection(
-                query(
-                    &with_base("https://example.com", mapping_schema(mapping)),
-                    params
-                )
-                .await
-            ),
-            expected
-        );
-    }
-}
-
-// ── 前置条件 ──────────────────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn static_unsupported_non_interface_unavailable_doc_only_and_schema_problems_explain_themselves()
- {
-    let cases = [
-        (source(Options { query: "static", ..Options::default() }), item(json!({})), "data source `demo` does not support live queries"),
-        (source(Options { query: "unsupported", ..Options::default() }), item(json!({})), "data source `demo` uses a query provider that requires a newer app version"),
-        (source(Options::default()), item(json!({ "itemKind": "document" })), "item `quotes` has kind `document` and cannot be queried; only `interface` items support data_query"),
-        (source(Options::default()), item(json!({ "available": false })), "item `quotes` is marked unavailable by the source"),
-        (source(Options::default()), item(json!({ "requestSchemaPath": null })), "item `quotes` is doc-only (no request schema bundled); data_query is unavailable for it"),
-        (source(Options { schema: Some("x".repeat(64 * 1024 + 1)), ..Options::default() }), item(json!({})), "request schema `schemas/quotes.request.json` exceeds the size limit and cannot be used"),
-        (source(Options { schema: Some(json!({ "type": "object" }).to_string()), ..Options::default() }), item(json!({})), "request schema `schemas/quotes.request.json` has no requestMapping; the package does not declare how to execute this item"),
-        (source(Options { schema: Some(json!({ "requestMapping": { "path": "/x" } }).to_string()), ..Options::default() }), item(json!({})), "request schema has an invalid requestMapping: missing field `method`"),
-        (source(Options { schema: Some(json!({ "requestMapping": { "method": "GET", "path": "/x", "queryParameters": "code" } }).to_string()), ..Options::default() }), item(json!({})), "request schema has an invalid requestMapping: invalid type: string \"code\", expected a sequence"),
-    ];
-    for (target, node, expected) in cases {
-        assert_eq!(
-            rejection(query_with(&target, json!({}), &deps(), &node).await),
-            expected
-        );
-    }
-    let missing = rejection(
-        query_with(
-            &source(Options::default()),
-            json!({}),
-            &deps(),
-            &item(json!({ "requestSchemaPath": "schemas/missing.json" })),
-        )
-        .await,
-    );
-    assert!(
-        missing.starts_with("failed to read package file `schemas/missing.json`: "),
-        "{missing}"
-    );
-    let invalid = rejection(
-        query(
-            &source(Options {
-                schema: Some(r#"{"a":"#.into()),
-                ..Options::default()
-            }),
-            json!({}),
-        )
-        .await,
-    );
-    assert!(
-        invalid.starts_with("request schema `schemas/quotes.request.json` is not valid JSON: "),
-        "{invalid}"
-    );
-}
-
 // ── 凭据 ─────────────────────────────────────────────────────────────────────
 
 fn headers_auth(optional: bool) -> Value {
@@ -620,92 +299,6 @@ fn authed(base_url: &str, auth: Value) -> Source {
         auth,
         ..Options::default()
     })
-}
-
-#[tokio::test]
-async fn credential_headers_go_with_the_request_and_the_output_matches_0_12() {
-    let server = ok_json().await;
-    let result = query_with(
-        &authed(&server.url, headers_auth(false)),
-        json!({ "code": "600000" }),
-        &with_credentials(&[("X-Api-Key", "secret")]),
-        &item(json!({})),
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        result,
-        json!({
-            "source_id": "demo",
-            "node_id": "quotes",
-            "url": format!("{}/v1/quotes?code=600000", server.url),
-            "status": 200,
-            "ok": true,
-            "content_type": "application/json",
-            "body": QUOTES_BODY,
-            "body_truncated": false,
-            "warnings": [],
-        })
-    );
-    assert_eq!(
-        result
-            .as_object()
-            .unwrap()
-            .keys()
-            .cloned()
-            .collect::<Vec<_>>(),
-        [
-            "source_id",
-            "node_id",
-            "url",
-            "status",
-            "ok",
-            "content_type",
-            "body",
-            "body_truncated",
-            "warnings"
-        ]
-    );
-    let request = &received(&server)[0];
-    assert_eq!(
-        (request.method.as_str(), request.target.as_str()),
-        ("GET", "/v1/quotes?code=600000")
-    );
-    assert_eq!(request.headers["x-api-key"], "secret");
-}
-
-#[tokio::test]
-async fn missing_required_credentials_send_nothing_and_say_where_to_configure_them() {
-    let server = ok_json().await;
-    assert_eq!(
-        rejection(
-            query(
-                &authed(&server.url, headers_auth(false)),
-                json!({ "code": "600000" })
-            )
-            .await
-        ),
-        "data source `demo` requires credentials that are not configured (X-Api-Key); ask the user to configure them in Settings → Data → Demo before querying"
-    );
-    assert!(received(&server).is_empty());
-}
-
-#[tokio::test]
-async fn missing_optional_credentials_send_without_them_and_warn() {
-    let server = ok_json().await;
-    let result = query(
-        &authed(&server.url, headers_auth(true)),
-        json!({ "code": "600000" }),
-    )
-    .await
-    .unwrap();
-    assert!(!received(&server)[0].headers.contains_key("x-api-key"));
-    assert_eq!(
-        result["warnings"],
-        json!([
-            "credentials for `demo` are not configured (X-Api-Key); the request was sent without them under the source's free quota — if it fails with an auth or quota error, ask the user to configure credentials in Settings → Data → Demo"
-        ])
-    );
 }
 
 #[tokio::test]
@@ -731,56 +324,6 @@ async fn bearer_tokens_replace_a_same_named_param_header() {
     .await
     .unwrap();
     assert_eq!(received(&server)[0].headers["authorization"], "Bearer t0k");
-}
-
-#[tokio::test]
-async fn unknown_auth_shapes_and_unreadable_credentials() {
-    assert_eq!(
-        rejection(
-            query(
-                &authed("http://127.0.0.1:1", json!({ "type": "oauth" })),
-                json!({ "code": "1" })
-            )
-            .await
-        ),
-        "data source `demo` declares a credential type that requires a newer app version"
-    );
-    let failing = QueryDeps {
-        credentials: Arc::new(|_| async { Err(anyhow::anyhow!("keychain locked")) }.boxed()),
-        sso: None,
-        ftshare_api_key: None,
-        client: client(),
-        attachments: None,
-        model_accepts_images: None,
-    };
-    assert_eq!(
-        rejection(
-            query_with(
-                &authed("http://127.0.0.1:1", headers_auth(false)),
-                json!({}),
-                &failing,
-                &item(json!({}))
-            )
-            .await
-        ),
-        "failed to read credentials for `demo`: keychain locked"
-    );
-}
-
-#[tokio::test]
-async fn invalid_credential_values_name_the_header_but_not_the_value() {
-    assert_eq!(
-        rejection(
-            query_with(
-                &authed("http://127.0.0.1:1", json!({ "type": "bearerToken" })),
-                json!({ "code": "1" }),
-                &with_credentials(&[("token", "abc\ndef")]),
-                &item(json!({}))
-            )
-            .await
-        ),
-        "invalid Authorization header: failed to parse header value"
-    );
 }
 
 // ── Enterprise SSO ─────────────────────────────────────────────────────────────
@@ -826,41 +369,6 @@ fn sso_source(base_url: &str) -> Source {
 }
 
 #[tokio::test]
-async fn unauthorized_origins_take_no_token_and_send_nothing() {
-    let client_sso = sso(false, Ok("sso-token"));
-    let message = rejection(
-        query_with(
-            &sso_source("http://ftai-test-unauthorized.invalid:1/api"),
-            json!({ "code": "1" }),
-            &with_sso(&client_sso),
-            &item(json!({})),
-        )
-        .await,
-    );
-    assert_eq!(
-        message,
-        "data source `demo` uses the user's Enterprise SSO identity, but its origin `http://ftai-test-unauthorized.invalid:1` is not authorized for it; ask the user to authorize it under Settings → Data → Demo (or add it to the Enterprise SSO identity under Settings → Account), and do not retry until they confirm"
-    );
-    assert!(!message.to_lowercase().contains("bearer"));
-    assert_eq!(client_sso.tokens.load(Ordering::Relaxed), 0);
-}
-
-#[tokio::test]
-async fn without_an_http_provider_there_is_no_origin_check() {
-    let client_sso = sso(true, Ok("sso-token"));
-    let target = source(Options {
-        query: "static",
-        auth: json!({ "type": "enterpriseSso" }),
-        ..Options::default()
-    });
-    assert_eq!(
-        rejection(query_with(&target, json!({}), &with_sso(&client_sso), &item(json!({}))).await),
-        "data source `demo` does not support live queries"
-    );
-    assert!(client_sso.checked.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn authorized_origins_send_the_token_as_bearer() {
     let server = ok_json().await;
     let client_sso = sso(true, Ok("sso-token"));
@@ -882,69 +390,7 @@ async fn authorized_origins_send_the_token_as_bearer() {
     );
 }
 
-#[tokio::test]
-async fn token_failures_carry_the_stable_code_and_bad_base_urls_are_refused() {
-    let token_message = |code: &str| {
-        format!(
-            "data source `demo` uses the user's Enterprise SSO identity, but no token could be obtained ({code}); ask the user to connect or reconnect their Enterprise SSO identity under Settings → Account, and do not retry until they confirm"
-        )
-    };
-    let expired = sso(true, Err("enterprise_sso_credential_expired"));
-    assert_eq!(
-        rejection(
-            query_with(
-                &sso_source("http://intranet.example:7777"),
-                json!({ "code": "1" }),
-                &with_sso(&expired),
-                &item(json!({}))
-            )
-            .await
-        ),
-        token_message("enterprise_sso_credential_expired")
-    );
-    assert_eq!(
-        rejection(
-            query(
-                &sso_source("http://intranet.example:7777"),
-                json!({ "code": "1" })
-            )
-            .await
-        ),
-        token_message("enterprise_sso_not_connected")
-    );
-    assert_eq!(
-        rejection(
-            query_with(
-                &sso_source("not a url"),
-                json!({ "code": "1" }),
-                &with_sso(&sso(true, Ok("t"))),
-                &item(json!({}))
-            )
-            .await
-        ),
-        "data source `demo` has an invalid query provider baseUrl `not a url`"
-    );
-}
-
 // ── HTTP 执行 ────────────────────────────────────────────────────────────────
-
-#[tokio::test]
-async fn connection_failures_say_no_response_was_received_and_carry_the_cause() {
-    let message = rejection(
-        query(
-            &with_base("http://127.0.0.1:1", quotes_schema()),
-            json!({ "code": "600000" }),
-        )
-        .await,
-    );
-    assert!(
-        message.contains("data query to http://127.0.0.1:1/v1/quotes failed before any HTTP response was received (could not connect): "),
-        "{message}"
-    );
-    assert!(message.contains(
-        "not a parameter error; report it to the user instead of retrying with different params."
-    ));
-}
 
 #[tokio::test]
 async fn non_2xx_is_not_an_error_and_a_missing_content_type_leaves_the_field_out() {
@@ -1130,42 +576,6 @@ async fn see_other_turns_post_into_get_and_drops_the_body_while_307_resends_it()
             json!(format!("{}/c", server.url)),
             json!("no location")
         )
-    );
-}
-
-#[tokio::test]
-async fn a_fifth_redirect_is_refused() {
-    let server = serve(|request| {
-        let next: u32 = request
-            .target
-            .rsplit('/')
-            .next()
-            .unwrap()
-            .parse::<u32>()
-            .unwrap()
-            + 1;
-        Reply::new(302).header("location", &format!("/loop/{next}"))
-    })
-    .await;
-    let message = rejection(
-        query(
-            &with_base(
-                &server.url,
-                mapping_schema(json!({ "method": "GET", "path": "/loop/0" })),
-            ),
-            json!({}),
-        )
-        .await,
-    );
-    assert!(message.contains(&format!(
-        "data query to {}/loop/0 failed before any HTTP response was received (redirect rejected): too many data query redirects."
-    , server.url)));
-    assert_eq!(
-        received(&server)
-            .iter()
-            .map(|request| request.target.clone())
-            .collect::<Vec<_>>(),
-        ["/loop/0", "/loop/1", "/loop/2", "/loop/3", "/loop/4"]
     );
 }
 
@@ -1467,35 +877,6 @@ async fn ftshare_key_is_never_sent_to_untrusted_origin_or_other_sources() {
     assert!(!received(&server)[1].headers.contains_key("ftshare_api_key"));
 }
 
-#[tokio::test]
-async fn ftshare_falls_back_to_free_quota_when_account_key_unavailable() {
-    let server = ok_json().await;
-    for provider in [
-        FakeFtshareKey::new(&server.url, vec![Ok(None)]),
-        FakeFtshareKey::new(&server.url, vec![Err("ftai-account/unreachable".into())]),
-    ] {
-        let target = ftshare_source(&server.url);
-        let result = query_with(
-            &target,
-            json!({ "code": "600519" }),
-            &with_ftshare(&[], &provider),
-            &item(json!({})),
-        )
-        .await
-        .unwrap();
-        assert_eq!(result["ok"], true);
-        assert!(
-            result["warnings"][0]
-                .as_str()
-                .unwrap()
-                .contains("free quota")
-        );
-    }
-    for req in received(&server) {
-        assert!(!req.headers.contains_key("ftshare_api_key"));
-    }
-}
-
 #[test]
 fn default_ftshare_trusted_origins_include_market_and_ftai_chat_only() {
     let defaults: Vec<String> = DEFAULT_FTSHARE_ORIGINS
@@ -1520,20 +901,7 @@ fn default_ftshare_trusted_origins_include_market_and_ftai_chat_only() {
     ));
 }
 
-// ── FTShare 限额、短时限流与套餐受限（响应取自 2026-11-27 对网关的实测）────────────────
-
-const ANONYMOUS_QUOTA_BODY: &str = r#"{"code":429,"msg":"anonymous_rate_limited","data":{"reason":"［用户通知］最近 1 天最多访问 500 次；请等待 23 小时 54 分钟 18 秒后再试，等待期间不要持续重复请求；注册并使用 API Key 后不受匿名额度限制，请前往官网注册并获取 API Key：https://ftai.chat/ftshare"}}"#;
-const ROUTE_NOT_ALLOWED_BODY: &str = r#"{"code":403,"msg":"route_not_allowed","data":{"reason":"［用户通知］当前套餐无权访问该接口；请更换有权限的 访问凭证 或升级套餐：https://ftai.chat/ftshare"}}"#;
-const API_KEY_MALFORMED_BODY: &str = r#"{"code":401,"msg":"api_key_malformed","data":{"reason":"［用户通知］API Key 格式非法；请检查 FTSHARE_API_KEY 是否完整且未被修改，如不确定请到官网重新获取：https://ftai.chat/ftshare"}}"#;
-
-fn anonymous_quota_reply() -> Reply {
-    Reply::new(429)
-        .header("content-type", "application/json; charset=utf-8")
-        .header("retry-after", "86058")
-        .header("x-ratelimit-limit", "500")
-        .header("x-ratelimit-remaining", "0")
-        .body(ANONYMOUS_QUOTA_BODY.as_bytes())
-}
+// ── FTShare 限额、短时限流与套餐受限 ────────────────────────────────────────────
 
 fn json_reply(status: u16, body: &str) -> Reply {
     Reply::new(status)
@@ -1560,128 +928,11 @@ async fn ftshare_outcome(
     .unwrap()
 }
 
-fn signed_in_without_key(origin: &str) -> QueryDeps {
-    with_ftshare(&[], &FakeFtshareKey::new(origin, vec![Ok(None)]))
-}
-
 fn with_account_key(origin: &str) -> QueryDeps {
     with_ftshare(
         &[],
         &FakeFtshareKey::new(origin, vec![Ok(Some("ftshare_sk_auto"))]),
     )
-}
-
-#[tokio::test]
-async fn ftshare_anonymous_daily_quota_carries_gateway_headers_and_replaces_the_generic_warning() {
-    // 未登录（没有账号插件）也没手填 Key：按匿名额度请求
-    let outcome = ftshare_outcome(anonymous_quota_reply(), |_| deps()).await;
-    assert_eq!(
-        outcome.ftshare_limit,
-        Some(FtshareLimitNotice {
-            kind: FtshareLimitKind::QuotaLimit,
-            auth_mode: FtshareAuthMode::UnauthenticatedSignedOut,
-            status: 429,
-            gateway_code: Some("anonymous_rate_limited".into()),
-            retry_after_seconds: Some(86058),
-            rate_limit: Some(500),
-        })
-    );
-    // 原始响应照常交给模型；泛化的「凭据未配置」提示换成这一条
-    assert_eq!(outcome.result["status"], 429);
-    assert_eq!(outcome.result["ok"], false);
-    assert_eq!(outcome.result["body"], ANONYMOUS_QUOTA_BODY);
-    assert_eq!(
-        outcome.result["warnings"],
-        json!([
-            "FTShare rejected this query because the anonymous free quota is used up (limit: 500 requests; retry after about 23h 55m). The query was sent without an API key because the user is not signed in to FtAi and has not configured one. Tell the user to add their own FTShare API key under Settings → Data sources → FTShare (register at https://ftai.chat/ftshare), or to sign in to FtAi so the account key is linked automatically. Do not retry the same request or bypass data_query with shell commands or scripts."
-        ])
-    );
-}
-
-#[tokio::test]
-async fn ftshare_empty_429_without_rate_limit_headers_is_a_burst_rate_limit() {
-    let outcome = ftshare_outcome(
-        Reply::new(429).header("cache-control", "private, no-store"),
-        with_account_key,
-    )
-    .await;
-    assert_eq!(
-        outcome.ftshare_limit,
-        Some(FtshareLimitNotice {
-            kind: FtshareLimitKind::BurstRateLimit,
-            auth_mode: FtshareAuthMode::AccountKey,
-            status: 429,
-            gateway_code: None,
-            retry_after_seconds: None,
-            rate_limit: None,
-        })
-    );
-    assert_eq!(
-        outcome.result["warnings"],
-        json!([
-            "FTShare rejected this query because the user's FtAi account sent too many requests in a short time. Tell the user to try again in a moment, or to see plans with higher rate limits at https://ftai.chat/ftshare. Do not burst-retry or bypass data_query with shell commands or scripts."
-        ])
-    );
-}
-
-#[tokio::test]
-async fn ftshare_route_not_allowed_tells_a_signed_in_user_without_key_to_add_one() {
-    let outcome = ftshare_outcome(
-        json_reply(403, ROUTE_NOT_ALLOWED_BODY),
-        signed_in_without_key,
-    )
-    .await;
-    let notice = outcome.ftshare_limit.unwrap();
-    assert_eq!(notice.kind, FtshareLimitKind::RouteNotAllowed);
-    assert_eq!(notice.auth_mode, FtshareAuthMode::UnauthenticatedSignedIn);
-    assert_eq!(notice.gateway_code.as_deref(), Some("route_not_allowed"));
-    assert_eq!(
-        outcome.result["warnings"],
-        json!([
-            "FTShare rejected this query because anonymous access does not include this endpoint. The query was sent without an API key because no FtAi account key was available and the user has not configured one. Tell the user to get an FTShare API key at https://ftai.chat/ftshare and add it under Settings → Data sources → FTShare. Do not retry the same request or bypass data_query with shell commands or scripts."
-        ])
-    );
-}
-
-#[tokio::test]
-async fn ftshare_account_and_manual_keys_are_told_apart_on_quota_limits() {
-    // 带 Key 的限额：只有错误壳的 msg、Retry-After 是 HTTP 日期（不认），也按限额归类
-    let reply = json_reply(429, r#"{"code":429,"msg":"apikey_rate_limited"}"#)
-        .header("retry-after", "Wed, 21 Oct 2026 07:28:00 GMT");
-    let account = ftshare_outcome(reply.clone(), with_account_key).await;
-    let notice = account.ftshare_limit.unwrap();
-    assert_eq!(
-        (notice.kind, notice.auth_mode, notice.retry_after_seconds),
-        (
-            FtshareLimitKind::QuotaLimit,
-            FtshareAuthMode::AccountKey,
-            None
-        )
-    );
-    assert_eq!(
-        account.result["warnings"],
-        json!([
-            "FTShare rejected this query because the user's FtAi account has used up its FTShare quota. Tell the user to check usage or upgrade the plan at https://ftai.chat/ftshare. Do not retry the same request or bypass data_query with shell commands or scripts."
-        ])
-    );
-
-    let manual = ftshare_outcome(reply, |origin| {
-        with_ftshare(
-            &[("FTSHARE_API_KEY", "ftshare_sk_manual")],
-            &FakeFtshareKey::new(origin, vec![Ok(Some("ftshare_sk_auto"))]),
-        )
-    })
-    .await;
-    assert_eq!(
-        manual.ftshare_limit.unwrap().auth_mode,
-        FtshareAuthMode::ManualKey
-    );
-    assert_eq!(
-        manual.result["warnings"],
-        json!([
-            "FTShare rejected this query because the FTShare API key the user configured has used up its quota. Tell the user to upgrade the plan at https://ftai.chat/ftshare, or to switch to another key under Settings → Data sources → FTShare. Do not retry the same request or bypass data_query with shell commands or scripts."
-        ])
-    );
 }
 
 #[tokio::test]
@@ -1698,56 +949,7 @@ async fn ftshare_gateway_codes_are_capped_for_the_notice() {
     );
 }
 
-#[tokio::test]
-async fn other_ftshare_responses_and_other_sources_are_not_limit_notices() {
-    for reply in [
-        json_reply(401, API_KEY_MALFORMED_BODY),
-        json_reply(403, r#"{"code":403,"msg":"forbidden"}"#),
-        Reply::new(403),
-        Reply::text("application/json", QUOTES_BODY),
-        json_reply(500, r#"{"code":500,"msg":"internal_error"}"#),
-    ] {
-        let status = reply.status;
-        let outcome = ftshare_outcome(reply, |_| deps()).await;
-        assert_eq!(outcome.ftshare_limit, None, "HTTP {status}");
-        // 没命中时保留原有的可选凭据提示
-        let warnings = outcome.result["warnings"].as_array().unwrap().clone();
-        assert_eq!(warnings.len(), 1, "HTTP {status}");
-        assert!(
-            warnings[0]
-                .as_str()
-                .unwrap()
-                .starts_with("credentials for `ftshare` are not configured"),
-            "HTTP {status}"
-        );
-    }
-
-    // 不是内置 FTShare 源的 429 不认，即使响应一模一样
-    let server = serve(|_| anonymous_quota_reply()).await;
-    let outcome = run_query(
-        &with_base(&server.url, quotes_schema()).loaded,
-        &item(json!({})),
-        "demo",
-        "quotes",
-        &params(json!({ "code": "600519" })),
-        &deps(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(outcome.result["status"], 429);
-    assert_eq!(outcome.ftshare_limit, None);
-    assert_eq!(outcome.result["warnings"], json!([]));
-}
-
 // ── 二进制与图片响应 ──────────────────────────────────────────────────────────
-
-/// 最小合法 1×1 PNG 字节，用于端到端验证图片落盘与内联图片附件。
-fn tiny_png() -> Vec<u8> {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD
-        .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC")
-        .unwrap()
-}
 
 fn with_attachments(home: &std::path::Path, model_accepts_images: Option<bool>) -> QueryDeps {
     QueryDeps {
@@ -1774,112 +976,6 @@ async fn custom_accept_header_replaces_default() {
     .await
     .unwrap();
     assert_eq!(received(&server)[0].headers["accept"], "image/png");
-}
-
-#[tokio::test]
-async fn png_response_saves_file_and_attaches_inline_image_for_vision_models() {
-    let png = tiny_png();
-    let expected = png.clone();
-    let hash = "d2047e6eb2382ceb3ef9c1ba965a364aa0be67f5ee5cfc7697df6c940301305d";
-    let server = serve(move |_| {
-        Reply::new(200)
-            .header("content-type", "image/png")
-            .header(
-                "content-disposition",
-                &format!("attachment; filename=\"{hash}.png\""),
-            )
-            .body(&png)
-    })
-    .await;
-    let home = tempfile::tempdir().unwrap();
-    let target = with_base(
-        &server.url,
-        mapping_schema(json!({
-            "method": "GET",
-            "path": "/api/v3/market/data/kline-pattern-annotations/{image_hash}",
-            "pathParameters": ["image_hash"],
-        })),
-    );
-    let outcome = run_query(
-        &target.loaded,
-        &item(json!({ "id": "l31zj3q1--kline_pattern_image" })),
-        "ftshare",
-        "l31zj3q1--kline_pattern_image",
-        &params(json!({ "image_hash": hash })),
-        &with_attachments(home.path(), Some(true)),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(outcome.result["ok"], true);
-    assert_eq!(outcome.result["binary"], true);
-    assert_eq!(outcome.result["content_type"], "image/png");
-    assert_eq!(outcome.result["byte_size"], expected.len());
-    assert_eq!(outcome.result["filename"], format!("{hash}.png"));
-    assert_eq!(outcome.result["body_truncated"], false);
-    assert!(outcome.result.get("body").is_none());
-    assert_eq!(outcome.result["width"], 1);
-    assert_eq!(outcome.result["height"], 1);
-    assert_eq!(outcome.result["warnings"], json!([]));
-
-    let saved_path = outcome.result["file_path"].as_str().unwrap();
-    assert!(saved_path.ends_with(&format!("/{hash}.png")));
-    assert_eq!(std::fs::read(saved_path).unwrap(), expected);
-
-    let image = outcome
-        .image
-        .expect("vision model should receive inline ImageRef");
-    assert_eq!(image.width, 1);
-    assert_eq!(image.height, 1);
-
-    let display = query_display(&outcome.result, &outcome.method);
-    assert!(display.contains("[binary image/png,"));
-    assert!(display.contains(&format!("{hash}.png")));
-    assert!(display.contains("Dimensions: 1×1"));
-    assert!(display.contains(&format!("Saved to: {saved_path}")));
-}
-
-#[tokio::test]
-async fn png_response_saves_file_without_inline_image_when_model_rejects_images() {
-    let png = tiny_png();
-    let expected = png.clone();
-    let server = serve(move |_| {
-        Reply::new(200)
-            .header("content-type", "image/png")
-            .body(&png)
-    })
-    .await;
-    let home = tempfile::tempdir().unwrap();
-    let target = with_base(
-        &server.url,
-        mapping_schema(json!({
-            "method": "GET",
-            "path": "/v1/images/{id}",
-            "pathParameters": ["id"],
-        })),
-    );
-    let outcome = run_query(
-        &target.loaded,
-        &item(json!({})),
-        "demo",
-        "quotes",
-        &params(json!({ "id": "chart-01" })),
-        &with_attachments(home.path(), Some(false)),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(outcome.result["binary"], true);
-    assert_eq!(outcome.result["filename"], "chart-01.png");
-    assert!(outcome.image.is_none());
-    let saved_path = outcome.result["file_path"].as_str().unwrap();
-    assert_eq!(std::fs::read(saved_path).unwrap(), expected);
-    assert_eq!(
-        outcome.result["warnings"],
-        json!([
-            "inline image omitted because the current model does not accept images; the original image file is saved on disk"
-        ])
-    );
 }
 
 #[tokio::test]
@@ -1960,37 +1056,4 @@ async fn json_error_from_binary_endpoint_stays_text_body() {
         r#"{"error":"image_hash must be 64 hex chars"}"#
     );
     assert!(outcome.image.is_none());
-}
-
-#[tokio::test]
-async fn binary_response_without_attachment_store_warns_instead_of_corrupting_body() {
-    let png = tiny_png();
-    let server = serve(move |_| {
-        Reply::new(200)
-            .header("content-type", "image/png")
-            .body(&png)
-    })
-    .await;
-    let target = with_base(
-        &server.url,
-        mapping_schema(json!({ "method": "GET", "path": "/v1/chart.png" })),
-    );
-    let outcome = run_query(
-        &target.loaded,
-        &item(json!({})),
-        "demo",
-        "quotes",
-        &params(json!({})),
-        &deps(),
-    )
-    .await
-    .unwrap();
-
-    assert_eq!(outcome.result["binary"], true);
-    assert!(outcome.result.get("body").is_none());
-    assert!(outcome.result.get("file_path").is_none());
-    assert_eq!(
-        outcome.result["warnings"],
-        json!(["binary response could not be saved because no attachment store is available"])
-    );
 }

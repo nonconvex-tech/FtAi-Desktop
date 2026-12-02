@@ -78,56 +78,6 @@ pub fn from_matches(matches: &clap::ArgMatches) -> Result<AppArgs, BadArgs> {
     })
 }
 
-/// `app` 之后的参数：`--` 之前是 `ftai` 的，之后原样交给插件。
-#[cfg(test)]
-pub fn parse(args: &[&str]) -> Result<AppArgs, BadArgs> {
-    let split = args.iter().position(|arg| *arg == "--");
-    let (own, plugin) = match split {
-        Some(at) => (&args[..at], &args[at + 1..]),
-        None => (args, &[][..]),
-    };
-    let (mut profile, mut preset) = (None, None);
-    let mut stray = Vec::new();
-    let mut rest = own.iter();
-    while let Some(&arg) = rest.next() {
-        let (name, inline) = match arg.split_once('=') {
-            Some((name, value)) => (name, Some(value)),
-            None => (arg, None),
-        };
-        let slot = match name {
-            "--profile" => &mut profile,
-            "--preset" => &mut preset,
-            _ if arg.starts_with('-') => return Err(BadArgs::UnknownOption(arg.to_owned())),
-            _ => {
-                stray.push(arg.to_owned());
-                continue;
-            }
-        };
-        let value = match inline {
-            Some(value) => value,
-            None => rest
-                .next()
-                .copied()
-                .ok_or_else(|| BadArgs::MissingValue(name.into()))?,
-        };
-        *slot = Some(value.to_owned());
-    }
-    if !stray.is_empty() {
-        return Err(BadArgs::StrayArgs(stray));
-    }
-    let profile = profile
-        .filter(|profile| !profile.is_empty())
-        .ok_or(BadArgs::MissingProfile)?;
-    if preset.as_deref() == Some("") {
-        return Err(BadArgs::MissingValue("--preset".into()));
-    }
-    Ok(AppArgs {
-        profile,
-        preset,
-        args: plugin.iter().map(|arg| (*arg).to_owned()).collect(),
-    })
-}
-
 /// 跑应用直到它退出，返回退出码。
 pub async fn app(text: Text, args: AppArgs) -> u8 {
     let mut interruption = super::interruption();
@@ -295,82 +245,6 @@ async fn forward_stdin(client: &Client, id: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn arguments_after_the_separator_go_to_the_plugins() {
-        assert_eq!(
-            parse(&["--profile", "open-design", "--", "--stdio", "x"]),
-            Ok(AppArgs {
-                profile: "open-design".into(),
-                preset: None,
-                args: vec!["--stdio".into(), "x".into()],
-            })
-        );
-        assert_eq!(
-            parse(&["--profile=od"]),
-            Ok(AppArgs {
-                profile: "od".into(),
-                preset: None,
-                args: Vec::new(),
-            })
-        );
-        assert_eq!(
-            parse(&["--preset", "danger-full-access", "--profile", "od"]),
-            Ok(AppArgs {
-                profile: "od".into(),
-                preset: Some("danger-full-access".into()),
-                args: Vec::new(),
-            })
-        );
-        assert_eq!(
-            parse(&[
-                "--profile",
-                "od",
-                "--preset=read-only",
-                "--",
-                "--preset",
-                "x"
-            ]),
-            Ok(AppArgs {
-                profile: "od".into(),
-                preset: Some("read-only".into()),
-                args: vec!["--preset".into(), "x".into()],
-            })
-        );
-        // `--` 之后的 `--profile` 也是插件的
-        assert_eq!(
-            parse(&["--profile", "a", "--", "--profile", "b"])
-                .unwrap()
-                .args,
-            ["--profile", "b"]
-        );
-    }
-
-    #[test]
-    fn bad_arguments_are_reported() {
-        assert_eq!(parse(&[]), Err(BadArgs::MissingProfile));
-        assert_eq!(parse(&["--profile="]), Err(BadArgs::MissingProfile));
-        assert_eq!(
-            parse(&["--profile"]),
-            Err(BadArgs::MissingValue("--profile".into()))
-        );
-        assert_eq!(
-            parse(&["--profile", "a", "--stdio"]),
-            Err(BadArgs::UnknownOption("--stdio".into()))
-        );
-        assert_eq!(
-            parse(&["--profile", "a", "stdio"]),
-            Err(BadArgs::StrayArgs(vec!["stdio".into()]))
-        );
-        assert_eq!(
-            parse(&["--profile", "a", "--preset"]),
-            Err(BadArgs::MissingValue("--preset".into()))
-        );
-        assert_eq!(
-            parse(&["--profile", "a", "--preset="]),
-            Err(BadArgs::MissingValue("--preset".into()))
-        );
-    }
 
     #[test]
     fn exit_codes_outside_a_byte_are_failures() {

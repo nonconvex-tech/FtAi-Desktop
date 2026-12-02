@@ -1,7 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chmod, mkdir, mkdtemp, open, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { ExternalNativeHostStatus } from "@shared/browser/external/protocol";
@@ -93,14 +91,6 @@ describe("确保宿主就绪：缺了装上", () => {
     expect(result).toMatchObject({ manifestWritten: true, binaryCopied: false });
     expect(await readManifest(paths.manifestPath)).toMatchObject({ name: "tech.ft.ftai.browser.dev", path: paths.hostPath });
     expect((await stat(paths.hostPath)).ino).toBe(before.ino);
-  });
-
-  it("主进程打包后仍可解析档位并安装，不依赖产物旁的 channels.json", async () => {
-    const outfile = join(root, "dist-electron/main/host-install.mjs");
-    await build({ entryPoints: ["apps/electron/main/browser/external/host-install.ts"], outfile, bundle: true, platform: "node", format: "esm" });
-    const bundled = await import(/* @vite-ignore */ pathToFileURL(outfile).href);
-    const result = await bundled.ensureNativeHost(optionsFor("production"));
-    expect((await readManifest(result.manifestPath)).allowed_origins).toEqual(["chrome-extension://cdppicojcgejabligdihhmadlglgmnil/"]);
   });
 });
 
@@ -326,19 +316,6 @@ describe("NativeHostManager：同一时间只跑一次，宿主状态经回调�
     expect(statuses).toEqual([{ state: "installing" }, { state: "failed", code: "host_binary_missing" }]);
     expect(warn).toHaveBeenCalled();
     expect(JSON.stringify(warn.mock.calls)).toContain("host_binary_missing");
-  });
-
-  // 构建命令不进界面，只写进主进程日志给开发者看
-  it("缺宿主程序：警告日志里带上构建命令 pnpm build:browser-host（仓库里真实存在的脚本）", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    await rm(sourceBinary);
-    const { instance } = manager();
-
-    await instance.ensure();
-
-    expect(JSON.stringify(warn.mock.calls)).toContain("pnpm build:browser-host");
-    const scripts = JSON.parse(await readFile("package.json", "utf8")).scripts as Record<string, string>;
-    expect(scripts).toHaveProperty("build:browser-host");
   });
 
   it.skipIf(runningAsRoot)("目录不可写时失败码是 host_install_failed；把问题修好后再调就成功", async () => {

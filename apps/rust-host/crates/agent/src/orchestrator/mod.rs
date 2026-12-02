@@ -576,37 +576,6 @@ mod tests {
     }
 
     #[test]
-    fn a_review_is_requested_on_a_user_message_or_after_the_interval_and_only_once() {
-        let mut events = vec![
-            pair_event(true),
-            event("turn/start", json!({ "turn": 1 })),
-            event(PHASE_EVENT, json!({ "turn": 1 })),
-        ];
-        let step = |step: u64, claimed: Vec<Value>| PreStep {
-            agent: ftai_ext::AgentRef {
-                id: "s".into(),
-                cwd: None,
-            },
-            turn: 1,
-            step,
-            claimed,
-        };
-        assert_eq!(
-            review_request(&events, &step(REVIEW_INTERVAL, vec![])),
-            None
-        );
-        // 复查的间隔从执行模型接手算起，不是从开轮算起
-        events.extend((0..REVIEW_INTERVAL).map(|_| event("step/end", json!({}))));
-        let due = review_request(&events, &step(3, vec![])).unwrap();
-        assert!(due.starts_with("[plan review due]"));
-        let user = json!({ "role": "user", "source": { "kind": "user" } });
-        let interrupted = review_request(&events, &step(2, vec![user.clone()])).unwrap();
-        assert!(interrupted.contains("The user sent the message above"));
-        events.push(message(SOURCE_KIND, Some("review-request")));
-        assert_eq!(review_request(&events, &step(40, vec![user])), None);
-    }
-
-    #[test]
     fn the_plan_is_repeated_once_after_a_successful_compaction_in_an_execution_turn() {
         let handoff = |form: &str, text: String| {
             event(

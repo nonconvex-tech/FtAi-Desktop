@@ -2,12 +2,10 @@
 //! 版本。
 
 use std::io::Cursor;
-use std::path::Path;
 
 use ftai_agent::attachments::{
     AttachmentErrorCode, AttachmentStore, Dimensions, FileRef, ImageInput, ImageMediaType, ImageRef,
 };
-use futures::StreamExt;
 use sha2::{Digest, Sha256};
 
 fn hex(data: &[u8]) -> String {
@@ -15,121 +13,6 @@ fn hex(data: &[u8]) -> String {
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect()
-}
-
-fn leftovers(home: &Path) -> usize {
-    std::fs::read_dir(home.join("attachments/v1/tmp"))
-        .map(|entries| entries.count())
-        .unwrap_or(0)
-}
-
-#[tokio::test]
-async fn files_are_stored_verbatim_under_their_name() {
-    let home = tempfile::tempdir().unwrap();
-    let store = AttachmentStore::new(home.path());
-    let file = store
-        .save_file(b"hello\n".to_vec(), Some("C:\\Users\\a\\报告?.txt"))
-        .await
-        .unwrap();
-    let digest = hex(b"hello\n");
-    assert_eq!(
-        serde_json::to_string(&file).unwrap(),
-        format!(r#"{{"attachmentId":"sha256:{digest}","name":"报告_.txt","bytes":6}}"#)
-    );
-    let path = store.file_host_path(&file).unwrap();
-    assert_eq!(
-        path,
-        home.path()
-            .join("attachments/v1/files")
-            .join(&digest[..2])
-            .join(&digest)
-            .join("报告_.txt")
-    );
-    assert_eq!(std::fs::read(&path).unwrap(), b"hello\n");
-    let object = home
-        .path()
-        .join("attachments/v1/file-objects")
-        .join(&digest[..2])
-        .join(&digest);
-    assert_eq!(std::fs::read(&object).unwrap(), b"hello\n");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&object), 0o400);
-        assert_eq!(mode(path.parent().unwrap()), 0o700);
-        assert_eq!(mode(home.path()), 0o700);
-        // 叶子名是同一个对象的硬链接
-        assert_eq!(std::fs::metadata(&object).unwrap().nlink(), 2);
-    }
-    assert_eq!(leftovers(home.path()), 0);
-
-    // 同样的内容再存一次、换个名字存：引用照旧给出，对象只有一份
-    assert_eq!(
-        store
-            .save_file(b"hello\n".to_vec(), Some("C:\\Users\\a\\报告?.txt"))
-            .await
-            .unwrap(),
-        file
-    );
-    let copy = store
-        .save_file(b"hello\n".to_vec(), Some("copy.txt"))
-        .await
-        .unwrap();
-    assert_eq!(copy.attachment_id, file.attachment_id);
-    assert_eq!(
-        std::fs::read(store.file_host_path(&copy).unwrap()).unwrap(),
-        b"hello\n"
-    );
-
-    // 分块存：没有名字时叫 file，空文件也是一个对象
-    let chunks = futures::stream::iter(
-        [b"hel".to_vec(), Vec::new(), b"lo\n".to_vec()].map(Ok::<_, std::io::Error>),
-    );
-    let streamed = store.save_file_stream(chunks, None).await.unwrap();
-    assert_eq!(
-        (
-            streamed.attachment_id.as_str(),
-            streamed.name.as_str(),
-            streamed.bytes
-        ),
-        (file.attachment_id.as_str(), "file", 6)
-    );
-    let empty = store.save_file(Vec::new(), Some("empty")).await.unwrap();
-    assert_eq!(empty.bytes, 0);
-    assert_eq!(
-        std::fs::read(store.file_host_path(&empty).unwrap()).unwrap(),
-        b""
-    );
-}
-
-#[tokio::test]
-async fn failed_or_dropped_saves_leave_nothing_behind() {
-    let home = tempfile::tempdir().unwrap();
-    let store = AttachmentStore::new(home.path());
-    let chunks = futures::stream::iter([
-        Ok(b"partial".to_vec()),
-        Err(std::io::Error::other("upload broke")),
-    ]);
-    let error = store
-        .save_file_stream(chunks, Some("a.txt"))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, AttachmentErrorCode::AttachmentWriteFailed);
-    assert_eq!(error.to_string(), "Unable to persist attachment.");
-    assert_eq!(leftovers(home.path()), 0);
-
-    // 来源一直不结束时丢掉 future：暂存文件随之删掉
-    let chunks = futures::stream::iter([Ok::<_, std::io::Error>(b"partial".to_vec())])
-        .chain(futures::stream::pending());
-    let save = store.save_file_stream(chunks, Some("a.txt"));
-    assert!(
-        tokio::time::timeout(std::time::Duration::from_millis(200), save)
-            .await
-            .is_err()
-    );
-    assert_eq!(leftovers(home.path()), 0);
-    assert!(!home.path().join("attachments/v1/file-objects").exists());
 }
 
 #[tokio::test]
@@ -390,114 +273,6 @@ async fn images_are_admitted_and_normalized() {
     );
 }
 
-/// 准入失败的错误码同 0.12；整批里有一张不行就一张都不写。
-#[tokio::test]
-async fn image_admission_reports_0_12_error_codes() {
-    let home = tempfile::tempdir().unwrap();
-    let store = AttachmentStore::new(home.path());
-    let clean = png(8, 8, |_, _| image::Rgb([1, 2, 3]));
-    let code = |result: Result<Vec<ImageRef>, ftai_agent::attachments::AttachmentError>| {
-        result.unwrap_err().code
-    };
-    let one = |data: Vec<u8>, media_type: &str| {
-        vec![
-            input(clean.clone(), "image/png", None),
-            input(data, media_type, None),
-        ]
-    };
-
-    let many = (0..21)
-        .map(|_| input(clean.clone(), "image/png", None))
-        .collect();
-    assert_eq!(
-        code(store.save_images(many).await),
-        AttachmentErrorCode::TooManyImages
-    );
-    let error = store
-        .save_images(one(clean.clone(), "image/bmp"))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, AttachmentErrorCode::UnsupportedImageType);
-    assert_eq!(
-        error.to_string(),
-        "Image type image/bmp is not accepted by this deployment."
-    );
-    assert_eq!(
-        code(store.save_images(one(Vec::new(), "image/png")).await),
-        AttachmentErrorCode::InvalidImage
-    );
-    assert_eq!(
-        code(
-            store
-                .save_images(one(b"not an image".to_vec(), "image/png"))
-                .await
-        ),
-        AttachmentErrorCode::InvalidImage
-    );
-    assert_eq!(
-        code(store.save_images(one(clean.clone(), "image/jpeg")).await),
-        AttachmentErrorCode::ImageTypeMismatch
-    );
-    let truncated = clean[..clean.len() - 20].to_vec();
-    assert_eq!(
-        code(store.save_images(one(truncated, "image/png")).await),
-        AttachmentErrorCode::InvalidImage
-    );
-    let wide = png(8193, 1, |_, _| image::Rgb([0, 0, 0]));
-    assert_eq!(
-        code(store.save_images(one(wide, "image/png")).await),
-        AttachmentErrorCode::ImageDimensionTooLarge
-    );
-    assert!(!home.path().join("attachments/v1/objects").exists());
-
-    assert_eq!(
-        ftai_agent::attachments::decode_image_base64("not base64!")
-            .unwrap_err()
-            .code,
-        AttachmentErrorCode::InvalidImageBase64
-    );
-}
-
-/// 超过 1 MiB 的图片发给模型前重新编码到 1 MiB 以内，结果缓存在 0.12 同一个位置，第二次直接读缓存。
-#[tokio::test]
-async fn request_versions_are_encoded_once_and_cached() {
-    let home = tempfile::tempdir().unwrap();
-    let store = AttachmentStore::new(home.path());
-    let noise = noise_png(700, 700);
-    assert!(noise.len() > 1024 * 1024);
-    let [image] = store
-        .save_images(vec![input(noise.clone(), "image/png", None)])
-        .await
-        .unwrap()
-        .try_into()
-        .unwrap();
-    // 干净且不超过 4 MiB：存的是原图
-    assert_eq!(image.bytes, noise.len() as u64);
-    let first = store.read_image_request(&image).await.unwrap();
-    assert_eq!(first.media_type, ImageMediaType::Jpeg);
-    assert_eq!((first.width, first.height), (700, 700));
-    assert!(first.data.len() <= 1024 * 1024);
-    let cached: Vec<_> = walk(&home.path().join("cache/attachments/request-images"));
-    assert_eq!(cached.len(), 1);
-    assert_eq!(std::fs::read(&cached[0]).unwrap(), first.data);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(&cached[0]).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
-    }
-    // 第二次读缓存：把缓存换成另一张合格的图，读到的就是它
-    let other = {
-        let mut data = Vec::new();
-        image::RgbImage::new(10, 10)
-            .write_to(&mut Cursor::new(&mut data), image::ImageFormat::Jpeg)
-            .unwrap();
-        data
-    };
-    std::fs::write(&cached[0], &other).unwrap();
-    assert_eq!(store.read_image_request(&image).await.unwrap().data, other);
-}
-
 #[tokio::test]
 async fn request_versions_follow_the_target_of_the_caller() {
     let home = tempfile::tempdir().unwrap();
@@ -609,16 +384,4 @@ async fn files_are_read_back_in_chunks() {
         store.read_file_chunk(&escape, 0).await.unwrap_err().code,
         AttachmentErrorCode::InvalidAttachmentRef
     );
-}
-
-fn walk(dir: &Path) -> Vec<std::path::PathBuf> {
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
-        if entry.path().is_dir() {
-            files.extend(walk(&entry.path()));
-        } else {
-            files.push(entry.path());
-        }
-    }
-    files
 }

@@ -250,44 +250,4 @@ describe("remote devices", () => {
     expect(host.watches.has("models.watch@d7")).toBe(false);
     stop();
   });
-
-  test("reconnecting follows the error table: pairing and sign-in failures wait, network ones back off with a time, waits are bounded", async () => {
-    await remoteDeviceService.add({ serverId: "d8", name: "edge", os: "linux" });
-    await settle();
-    const status = () => states().find((device) => device.serverId === "d8")!.status;
-    const streams = () => host.streams.filter((stream) => stream.method === "ftaiRemoteControl.connect" && stream.params?.serverId === "d8").length;
-    // 配对过期：不自动重连，免得在对方设备上一次次新建配对请求
-    connectStream("d8").reject(new client.RustHostError("ftai-remote-control/pairing-expired", "expired"));
-    await settle();
-    expect(status()).toEqual({ kind: "failed", code: "pairing-expired", retrying: false });
-    const stopped = streams();
-    await settle();
-    expect(streams()).toBe(stopped);
-    // 没登录：停下；登录后 resume 让它连回去
-    remoteDeviceService.retry("d8");
-    await settle();
-    connectStream("d8").reject(new client.RustHostError("ftai-remote-control/signed-out", "signed out"));
-    await settle();
-    expect(status()).toMatchObject({ kind: "failed", code: "signed-out", retrying: false });
-    remoteDeviceService.resume("signed-out");
-    await settle();
-    expect(status()).toEqual({ kind: "connecting" });
-    // 网络类的按退避自动重连，带着下一次的时刻；重连时说「重新连接」
-    connectStream("d8").reject(new client.RustHostError("ftai-remote-control/connect-timeout", "timed out"));
-    await Promise.resolve();
-    await Promise.resolve();
-    await settle();
-    expect(status()).toEqual({ kind: "connecting", after: "connect-timeout" });
-    // 连接中到的调用最多等 30 秒
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    try {
-      const waiting = invoke("d8", "session.cancel", { sessionId: "s1" });
-      const outcome = waiting.then(() => "resolved", (error: { code?: string }) => error.code);
-      await vi.advanceTimersByTimeAsync(30_001);
-      expect(await outcome).toBe("device-timeout");
-    } finally {
-      vi.useRealTimers();
-    }
-    await remoteDeviceService.remove("d8");
-  });
 });

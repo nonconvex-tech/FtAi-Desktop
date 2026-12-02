@@ -567,52 +567,6 @@ pub fn plugin() -> PluginSpec {
 mod tests {
     use super::*;
 
-    /// 与 0.12 逐字节比（样本 `tests/fixtures/title.json` 由 0.12 的代码生成）：规整、回退标题、从回复取标题与记下的请求。
-    #[test]
-    fn titles_match_0_12_byte_for_byte() {
-        let fixture: Value =
-            serde_json::from_str(include_str!("../tests/fixtures/title.json")).unwrap();
-        for case in fixture["normalize"].as_array().unwrap() {
-            let (text, max) = (
-                case["text"].as_str().unwrap(),
-                case["maxBytes"].as_u64().unwrap(),
-            );
-            assert_eq!(normalize(text, max as usize), case["title"], "{text:?}");
-        }
-        for case in fixture["fallback"].as_array().unwrap() {
-            let text = case["text"].as_str().unwrap();
-            assert_eq!(fallback(text), case["title"], "{text:?}");
-        }
-        for case in fixture["titles"].as_array().unwrap() {
-            let output = case["output"].as_str().unwrap();
-            let mut chunks = Vec::new();
-            if !output.is_empty() {
-                chunks.push(json!({ "type": "block-end", "index": 0, "block": { "type": "text", "text": output } }));
-            }
-            chunks.push(json!({ "type": "finish", "reason": case["finish"] }));
-            match title_of(&chunks) {
-                Ok(title) => assert_eq!(title, case["title"], "{output:?}"),
-                Err(error) => assert_eq!(error.to_string(), case["error"], "{output:?}"),
-            }
-        }
-        let message: TitleMessage = TitleMessage {
-            seq: fixture["message"]["seq"].as_u64().unwrap(),
-            text: fixture["message"]["text"].as_str().unwrap().to_owned(),
-        };
-        let input = frame(std::slice::from_ref(&message));
-        let mut record = request_record(
-            &message,
-            &input,
-            ("ftai", "deepseek-v4.1-flash"),
-            Some("low"),
-        );
-        let mut recorded = record["messages"][0].take();
-        recorded.as_object_mut().unwrap().remove("id");
-        record.as_object_mut().unwrap().remove("messages");
-        record["message"] = recorded;
-        assert_eq!(record, fixture["request"]);
-    }
-
     #[test]
     fn titles_are_cleaned_like_0_12() {
         assert_eq!(

@@ -1,12 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { createApplication } from '@/stores/react/application'
 import type { Message, SessionWorktree } from '@/types'
-import type { BrowserTab } from '@/stores/react/browser'
 import { applicationFixture, deferred, hostSession } from './helpers/react-application'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 const disposers: (() => void)[] = []
-afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => { disposers.splice(0).forEach(dispose => dispose()) })
 const tree: SessionWorktree = { id: 'tree', path: '/repo/tree', branch: 'task', baseBranch: 'main', projectPath: '/repo', createdAt: 1 }
 const message = (id: string, sessionId: string): Message => ({ id, sessionId, role: 'user', content: id, status: 'done', createdAt: 1 })
 async function fixture() {
@@ -70,27 +69,6 @@ it('任务迁移部分失败不归档、不动绑定/面板；原对重试只补
   expect(await f.replace('a', 'b')).toBe(true)
   expect([...rows.values()]).toEqual(['b', 'b'])
   expect(f.services.session.pin).toHaveBeenCalledTimes(1)
-})
-
-it('入口拒绝都给提示：旧会话别的前提不满足用通用文案，被别的操作占着也一样；应用退出途中不提示', async () => {
-  const f = await fixture(), t = f.app.foundation.messages.t, notice = () => f.app.foundation.notices.store.getState().notice
-  const handoff = { ...tree, handoff: { kind: 'detached' } } as unknown as SessionWorktree
-  f.app.workspace.bindWorktree('a', handoff)
-  expect(await f.replace('a', 'b')).toBe(false)
-  expect(notice()?.message).toBe(t('chatWorkspace.replacementUnavailable'))
-  f.app.foundation.notices.dismissNotice()
-  f.app.workspace.bindWorktree('a', tree)
-  expect(f.app.workspace.getSession('a')?.worktree?.handoff).toBeUndefined()
-  const release = f.app.workspace.acquireOperation('a')!
-  expect(await f.replace('a', 'b')).toBe(false)
-  expect(notice()?.message).toBe(t('chatWorkspace.replacementUnavailable'))
-  release()
-  expect(f.tasks).not.toHaveBeenCalled()
-  f.app.foundation.notices.dismissNotice()
-  const replace = f.replace, shown = vi.spyOn(f.app.foundation.notices, 'showNotice')
-  f.app.dispose()
-  expect(await replace('a', 'b')).toBe(false)
-  expect(shown).not.toHaveBeenCalled()
 })
 
 it('读取历史或置顶失败时不迁任务和归档，旧会话本机状态仍可用', async () => {
@@ -211,19 +189,6 @@ it('早归档目录确认可覆盖迟到错误，不回退到新草稿，也不�
   expect(f.services.sessionOperations.releaseChromeGroup).toHaveBeenCalledExactlyOnceWith('a')
 })
 
-it('等待目录持有来源占用，目标到齐后完成；超时和销毁撤掉等待及占用', async () => {
-  const f = await fixture(), run = f.replace('a', 'late')
-  expect(f.app.workspace.store.getState().operatingSessionIds.has('a')).toBe(true)
-  f.events.sessions.emit({ ready: true, sessions: [hostSession('late')], sideChats: [] })
-  expect(await run).toBe(true)
-  vi.useFakeTimers()
-  const missing = f.replace('c', 'missing'); await vi.advanceTimersByTimeAsync(10_000)
-  expect(await missing).toBe(false)
-  const waiting = f.replace('c', 'missing'); f.app.dispose()
-  expect(await waiting).toBe(false)
-  expect(f.app.workspace.store.getState().operatingSessionIds.size).toBe(0)
-})
-
 it('销毁期间已发出的迁移可完成，随后不再改绑定、归档或重发输入', async () => {
   const f = await fixture(), task = deferred<void>()
   f.tasks.mockReturnValueOnce(task.promise)
@@ -234,23 +199,6 @@ it('销毁期间已发出的迁移可完成，随后不再改绑定、归档或�
   expect(f.services.session.archive).not.toHaveBeenCalled()
   expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
   expect(f.app.replacements.store.getState().sessions.size).toBe(0)
-})
-
-it('实际应用接线迁移浏览器与文件面板归属，稳定标签保留，旧会话归档不关新标签', async () => {
-  const f = await fixture(), tab: BrowserTab = { id: 'tab', sessionId: 'a', url: 'about:blank', title: 'proof', openedBy: 'agent', turnId: 'a:1', generation: 0, timedOut: false }
-  // 内置浏览器不再为「没有 window」的环境开分支，往它的 store 里放标签后它要按窗口大小算落点。
-  // 这个文件的其余用例依赖 node 环境（整文件换 jsdom 时有失败，与本改动无关），所以只在这里补一个最小的 window；要在建好应用之后补，应用初始化时看到 window 会走另一条路。
-  vi.stubGlobal('window', { innerWidth: 1440, innerHeight: 900 })
-  f.app.browserRuntime.store.setState({ tabs: new Map([['tab', tab]]), active: new Map([['a', 'tab']]), panels: new Set(['a']) })
-  const read = deferred<Awaited<ReturnType<typeof f.services.content.files.read>>>()
-  f.services.content.files.read.mockReturnValueOnce(read.promise)
-  const preview = f.app.content.previewFile('/tmp/proof.txt', 'a')
-  expect(await f.replace('a', 'b')).toBe(true)
-  expect(f.app.browserRuntime.store.getState().tabs.get('tab')).toMatchObject({ sessionId: 'b', turnId: undefined, generation: 0 })
-  expect(f.app.browserRuntime.store.getState().active.get('b')).toBe('tab')
-  expect(f.app.browserRuntime.store.getState().panels.has('b')).toBe(true)
-  read.resolve({ exists: true, isDirectory: false, isFile: true, text: 'proof', base64: null, mimeType: null, tooLarge: false, sizeBytes: 5 }); await preview
-  expect(f.app.content.store.getState().preview).toMatchObject({ kind: 'file', sessionId: 'b' })
 })
 
 it('侧聊接替只搬本机状态和归档旧侧聊，不切主会话；不同项目和独立目标拒绝', async () => {

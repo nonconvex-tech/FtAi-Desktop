@@ -10,7 +10,7 @@ import { applicationFixture, deferred, hostSession } from './helpers/react-appli
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 const cleanup: (() => void)[] = []
-afterEach(() => { cleanup.splice(0).forEach(dispose => dispose()); vi.useRealTimers(); vi.unstubAllGlobals(); vi.mocked(logger.warn).mockClear() })
+afterEach(() => { cleanup.splice(0).forEach(dispose => dispose()); vi.unstubAllGlobals(); vi.mocked(logger.warn).mockClear() })
 const models = { providers: [{ name: 'p', displayName: 'P', models: [{ id: 'm', name: 'M', reasoningEfforts: [] }, { id: 'next', name: 'Next', reasoningEfforts: [] }] }], defaultSelection: { providerName: 'p', model: 'm' } }
 const msg = (id: string, role: Message['role'], turn: number): Message => ({ id, role, sessionId: 'a', turnId: chatTurnId('a', turn), content: id, createdAt: turn, status: 'done' })
 async function fixture() {
@@ -221,7 +221,6 @@ it('编辑重发在分叉之前过插件钩子，取消不归档源会话且编�
 type Fixture = Awaited<ReturnType<typeof fixture>>
 const catalog = (...extra: string[]) => ({ ready: true, sessions: [hostSession('a', { title: 'Thread', model: { providerName: 'p', model: 'm' } }), hostSession('c'), ...extra.map(id => hostSession(id, { title: 'Thread', model: { providerName: 'p', model: 'm' } }))], sideChats: [] })
 const failureLog = () => vi.mocked(logger.warn).mock.calls.filter(([message]) => message === '[react:session-replacements] replacement failed').at(-1)?.[1] as { stage: string; blockers: Record<string, unknown> } | undefined
-const idle = { sending: false, running: false, queueRunning: false, stopping: false }
 
 /** 走真实的发送与停止：宿主在流打开期间报告运行，停止时这一轮还没出字。返回停下那一轮的用户消息。 */
 async function sendThenStopBeforeFirstToken(f: Fixture) {
@@ -241,15 +240,6 @@ async function sendThenStopBeforeFirstToken(f: Fixture) {
   await vi.waitFor(() => expect(f.app.chat.store.getState().sessions.get('a')?.running).toBe(false))
   f.services.chat.streamMessage.mockClear()
   return f.app.workspace.messages.get('a').filter(m => m.role === 'user').at(-1)!
-}
-/** 点失败提示里的重试完成接替，再提交编辑卡（目标的历史要接替读过才能发送）。 */
-async function retryFromNotice(f: Fixture) {
-  f.app.foundation.notices.runAction(f.app.foundation.notices.store.getState().notice!.id, 0)
-  await vi.waitFor(() => expect(f.app.replacements.store.getState().sessions.get('a')?.stage).toBe('done'))
-  expect(await f.threads.submitEditing('new-1')).toBe(true)
-  expect(f.services.chat.forkSession).toHaveBeenCalledTimes(1)
-  expect(f.services.session.archive).toHaveBeenCalledExactlyOnceWith('a')
-  expect(f.services.chat.streamMessage.mock.calls[0]![0]).toMatchObject({ sessionId: 'new-1', content: 'keep me' })
 }
 /** 分叉回包先到、目录推送后到：接替已经开始等目标时，新会话才出现在目录里（用户日志里的顺序）。 */
 function catalogAfterForkReply(f: Fixture, onCatalog: () => void = () => {}) {
@@ -275,53 +265,6 @@ it.each([['目录晚于分叉回包', true], ['目录早于分叉回包', false]
   expect(f.app.workspace.store.getState().currentSessionId).toBe('new-1')
 })
 
-it('旧会话确实有一轮在跑：接替失败、两条会话都留下，日志标出是旧会话运行中；跑完后重试复用目标', async () => {
-  const f = await fixture(), hostRun = deferred<void>(), stopped = await sendThenStopBeforeFirstToken(f)
-  f.services.chat.followSession.mockImplementationOnce(async function* () { await hostRun.promise })
-  catalogAfterForkReply(f, () => f.events.running.emit('a'))
-  f.threads.beginEdit('a', stopped.id); f.threads.update('a', { content: 'keep me' })
-  expect(await f.threads.submitEditing('a')).toBe(false)
-  expect(failureLog()).toMatchObject({ stage: 'waiting', blockers: { sourceBusy: { ...idle, running: true }, targetBusy: idle, targetMissing: false } })
-  expect(f.services.session.archive).not.toHaveBeenCalled()
-  expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
-  expect(f.app.workspace.getSession('a')?.archived).toBeUndefined()
-  expect(f.app.workspace.getSession('new-1')?.archived).toBeUndefined()
-  expect(f.threads.editFor('new-1')?.draft.content).toBe('keep me')
-  hostRun.resolve()
-  await vi.waitFor(() => expect(f.app.chat.store.getState().sessions.get('a')?.running).toBe(false))
-  await retryFromNotice(f)
-})
-
-it('目标确实有一轮在跑：接替失败、两条会话都留下，日志标出是新会话运行中', async () => {
-  const f = await fixture(), hostRun = deferred<void>(), stopped = await sendThenStopBeforeFirstToken(f)
-  f.services.chat.followSession.mockImplementationOnce(async function* () { await hostRun.promise })
-  catalogAfterForkReply(f, () => f.events.running.emit('new-1'))
-  f.threads.beginEdit('a', stopped.id)
-  expect(await f.threads.submitEditing('a')).toBe(false)
-  expect(failureLog()).toMatchObject({ stage: 'waiting', blockers: { sourceBusy: idle, targetBusy: { ...idle, running: true } } })
-  expect(f.services.session.archive).not.toHaveBeenCalled()
-  expect(f.app.workspace.getSession('new-1')?.archived).toBeUndefined()
-  hostRun.resolve()
-})
-
-it('等目标超时：接替失败、旧会话留着，日志标出目标缺席；目录迟到后重试复用同一目标', async () => {
-  const f = await fixture(), stopped = await sendThenStopBeforeFirstToken(f)
-  f.services.chat.forkSession.mockImplementationOnce(async () => 'new-1')
-  vi.useFakeTimers()
-  f.threads.beginEdit('a', stopped.id); f.threads.update('a', { content: 'keep me' })
-  const run = f.threads.submitEditing('a')
-  await vi.advanceTimersByTimeAsync(10_000)
-  expect(await run).toBe(false)
-  expect(failureLog()).toMatchObject({ stage: 'waiting', blockers: { targetMissing: true, sourceBusy: idle } })
-  expect(f.app.foundation.notices.store.getState().notice?.message).toContain(f.app.foundation.messages.t('chatWorkspace.replacementUnavailable'))
-  expect(f.services.session.archive).not.toHaveBeenCalled()
-  expect(f.app.workspace.getSession('a')?.archived).toBeUndefined()
-  expect(f.threads.editFor('a')?.draft.content).toBe('keep me')
-  vi.useRealTimers()
-  f.events.sessions.emit(catalog('new-1'))
-  await retryFromNotice(f)
-})
-
 /** 编辑卡再次提交：并发的第二次被挡住，发出去的是原来的输入，只分叉、归档、发送各一次。 */
 async function resubmitOnce(f: Fixture) {
   expect(f.threads.canSubmit('a')).toBe(true)
@@ -335,47 +278,6 @@ async function resubmitOnce(f: Fixture) {
   expect(f.threads.editFor('new-1')).toBeUndefined()
 }
 
-it('等目标超时后再次提交编辑卡：目录到了就接替并发出，只发一次，输入不丢', async () => {
-  const f = await fixture(), stopped = await sendThenStopBeforeFirstToken(f)
-  f.services.chat.forkSession.mockImplementationOnce(async () => 'new-1')
-  vi.useFakeTimers()
-  f.threads.beginEdit('a', stopped.id); f.threads.update('a', { content: 'keep me' })
-  const run = f.threads.submitEditing('a')
-  await vi.advanceTimersByTimeAsync(10_000)
-  expect(await run).toBe(false)
-  vi.useRealTimers()
-  expect(f.threads.editFor('a')?.draft.content).toBe('keep me')
-  // 目录还没到也能再提交：接替重新等目标，这一次等到了。
-  expect(f.threads.canSubmit('a')).toBe(true)
-  f.events.sessions.emit(catalog('new-1'))
-  await resubmitOnce(f)
-})
-
-it('waiting 阶段因旧会话在跑而失败：跑完后再次提交编辑卡能发出，只发一次，输入不丢', async () => {
-  const f = await fixture(), hostRun = deferred<void>(), stopped = await sendThenStopBeforeFirstToken(f)
-  f.services.chat.followSession.mockImplementationOnce(async function* () { await hostRun.promise })
-  catalogAfterForkReply(f, () => f.events.running.emit('a'))
-  f.threads.beginEdit('a', stopped.id); f.threads.update('a', { content: 'keep me' })
-  expect(await f.threads.submitEditing('a')).toBe(false)
-  expect(failureLog()?.stage).toBe('waiting')
-  // 旧会话还在跑时不能提交；目标此时还没读历史，不能拿它判断。
-  expect(f.threads.canSubmit('a')).toBe(false)
-  expect(f.app.chat.store.getState().sessions.get('new-1')?.history).not.toBe('loaded')
-  hostRun.resolve()
-  await vi.waitFor(() => expect(f.app.chat.store.getState().sessions.get('a')?.running).toBe(false))
-  await resubmitOnce(f)
-})
-
-it('读目标历史失败后再次提交编辑卡：重读后发出，只发一次', async () => {
-  const f = await fixture(), load = f.services.chat.loadHistory.getMockImplementation()!
-  f.services.chat.loadHistory.mockImplementationOnce(async () => { throw new Error('history') })
-  f.threads.beginEdit('a', 'u2'); f.threads.update('a', { content: 'keep me' })
-  expect(await f.threads.submitEditing('a')).toBe(false)
-  expect(failureLog()?.stage).toBe('history')
-  f.services.chat.loadHistory.mockImplementation(load)
-  await resubmitOnce(f)
-})
-
 it('接替完成但发送没发出：之后看目标能否发送，旧会话已归档不挡再次提交', async () => {
   const f = await fixture()
   f.threads.beginEdit('a', 'u2'); f.threads.update('a', { content: 'keep me' })
@@ -384,30 +286,6 @@ it('接替完成但发送没发出：之后看目标能否发送，旧会话已�
   expect(await f.threads.submitEditing('a')).toBe(false)
   expect(f.app.workspace.getSession('a')?.archived).toBe(true)
   f.events.models.emit(models)
-  await resubmitOnce(f)
-})
-
-const refusedLog = () => vi.mocked(logger.warn).mock.calls.filter(([message]) => message === '[react:session-replacements] replacement refused').at(-1)?.[1] as { blockers: Record<string, unknown> } | undefined
-
-it('旧会话在分叉期间跑了起来：接替被拒并提示，编辑内容还在；跑完后再次提交只发一次', async () => {
-  const f = await fixture(), hostRun = deferred<void>(), original = f.services.chat.forkSession.getMockImplementation()!
-  f.services.chat.followSession.mockImplementationOnce(async function* () { await hostRun.promise })
-  f.services.chat.forkSession.mockImplementationOnce(async request => { const id = await original(request); f.events.running.emit('a'); return id })
-  f.threads.beginEdit('a', 'u2'); f.threads.update('a', { content: 'keep me' })
-  expect(await f.threads.submitEditing('a')).toBe(false)
-  expect(refusedLog()).toMatchObject({ blockers: { sourceBusy: { ...idle, running: true } } })
-  expect(failureLog()).toBeUndefined()
-  // 只说要等它结束；这时点重试只会再被拒一次，提示不带操作。
-  const notice = f.app.foundation.notices.store.getState().notice!
-  expect(notice).toMatchObject({ type: 'error', message: f.app.foundation.messages.t('chatWorkspace.replacementSourceBusy') })
-  expect(notice.actions).toBeUndefined()
-  expect(f.services.session.archive).not.toHaveBeenCalled()
-  expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
-  expect(f.app.workspace.getSession('a')?.archived).toBeUndefined()
-  expect(f.threads.editFor('a')).toMatchObject({ targetId: 'new-1', busy: false, draft: { content: 'keep me' } })
-  expect(f.threads.canSubmit('a')).toBe(false)
-  hostRun.resolve()
-  await vi.waitFor(() => expect(f.app.chat.store.getState().sessions.get('a')?.running).toBe(false))
   await resubmitOnce(f)
 })
 

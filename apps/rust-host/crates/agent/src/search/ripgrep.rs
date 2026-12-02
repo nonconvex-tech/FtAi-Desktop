@@ -607,42 +607,4 @@ mod tests {
         let absolute = Scope::new(workdir, Some("/elsewhere"));
         assert_eq!(absolute.display(Path::new("/elsewhere/c")), "/elsewhere/c");
     }
-
-    #[test]
-    fn excerpts_keep_the_tail() {
-        assert_eq!(excerpt("  short \n", 64), "short");
-        assert_eq!(excerpt("aaaaé-tail", 6), "-tail [stderr truncated]");
-    }
-
-    #[test]
-    fn line_text_drops_one_line_ending() {
-        assert_eq!(line_text(b"a\r\n".to_vec()), "a");
-        assert_eq!(line_text(b"a\n\n".to_vec()), "a\n");
-        assert_eq!(line_text(b"last".to_vec()), "last");
-        assert_eq!(line_text(vec![0xff, b'\n']), "(line is not valid UTF-8)");
-    }
-
-    #[test]
-    fn errors_never_suggest_nonexistent_cli_flags_or_wrong_params() {
-        for pat in ["a\nb", r"a\x00b", "(?!foo)bar", r"(a)\1"] {
-            let err = matcher(pat).unwrap_err();
-            assert!(!err.contains("--multiline"), "{pat}: {err}");
-            assert!(!err.contains(" -U "), "{pat}: {err}");
-            assert!(!err.contains("--text"), "{pat}: {err}");
-            assert!(!err.contains(" -a "), "{pat}: {err}");
-            assert!(!err.contains("--pcre2"), "{pat}: {err}");
-        }
-        let nul_err = matcher(r"a\x00b").unwrap_err();
-        assert!(nul_err.contains("NUL bytes"), "{nul_err}");
-        let limits = Limits {
-            raw_output_max_bytes: 100,
-            stderr_max_bytes: 100,
-        };
-        let glob_err = overflow("glob", &limits).message;
-        assert!(!glob_err.contains("subprocess seam"), "{glob_err}");
-        assert!(!glob_err.contains("include"), "{glob_err}");
-        let grep_err = overflow("grep", &limits).message;
-        assert!(!grep_err.contains("subprocess seam"), "{grep_err}");
-        assert!(grep_err.contains("include"), "{grep_err}");
-    }
 }

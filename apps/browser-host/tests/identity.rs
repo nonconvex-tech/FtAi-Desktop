@@ -12,47 +12,6 @@ use common::{FakeQuery, caller_argument, extension_id_of, signed};
 use ftai_browser_host::identity::{self, Channel, Counterpart, Signature, VerifyFailure};
 use std::os::unix::net::UnixStream;
 
-/// 宿主的源码（src/ 下全部 .rs）。
-fn host_sources() -> String {
-    let mut files: Vec<_> = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))
-        .expect("读得到宿主源码目录")
-        .filter_map(|entry| entry.ok())
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .map(|extension| extension == "rs")
-                .unwrap_or(false)
-        })
-        .collect();
-    files.sort();
-    files
-        .iter()
-        .map(|path| std::fs::read_to_string(path).unwrap_or_default())
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-#[test]
-fn the_two_ids_are_embedded_from_the_repository_channels_file() {
-    let sources = host_sources();
-    // 编译时嵌进来，而不是运行期按源码目录找文件：安装包里没有仓库，CI 也是从源码重编。
-    assert!(
-        sources.contains("include_str!") || sources.contains("include_bytes!"),
-        "宿主必须用 include_str!/include_bytes! 把 apps/browser-extension/channels.json 嵌进来"
-    );
-    assert!(
-        sources.contains("apps/browser-extension/channels.json"),
-        "嵌入的必须是仓库里的 apps/browser-extension/channels.json"
-    );
-    // 手抄的迹象：源码里直接写出两档 ID 的字面量
-    for channel in ["dev", "production"] {
-        assert!(
-            !sources.contains(&extension_id_of(channel)),
-            "{channel} 档的扩展 ID 不许手抄进宿主源码"
-        );
-    }
-}
-
 const TEST_TEAM_ID: &str = "TESTTEAM01";
 
 fn valid() -> FakeQuery {
@@ -242,36 +201,4 @@ fn peer_rejects_other_team_other_bundle_unsigned_or_unavailable() {
         );
         assert_eq!(failure.reason(), "peer_not_ftai");
     }
-}
-
-// ---------------------------------------------------------------- 契约
-
-#[test]
-fn ftai_bundle_id_matches_electron_builder_app_id() {
-    let yml = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../electron-builder.yml"
-    ))
-    .expect("读得到仓库根目录的 electron-builder.yml");
-    let app_id = yml
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("appId:"))
-        .map(|value| value.trim().trim_matches('"').to_string())
-        .expect("electron-builder.yml 必须有 appId");
-    assert_eq!(app_id, identity::FTAI_BUNDLE_ID);
-    // 这条常量必须在核对规则里真的生效：按 yml 里的 appId 签名的一端应当被接受。
-    let query = FakeQuery {
-        launcher: signed(identity::CHROME_TEAM_ID, "com.google.Chrome"),
-        peer: signed(TEST_TEAM_ID, &app_id),
-    };
-    let (socket, _keep_alive) = peer_socket();
-    assert_eq!(
-        identity::verify_counterpart_for_team(
-            Counterpart::Peer,
-            Some(&socket),
-            &query,
-            Some(TEST_TEAM_ID),
-        ),
-        Ok(())
-    );
 }

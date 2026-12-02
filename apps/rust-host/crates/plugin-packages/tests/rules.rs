@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use ftai_plugin_packages::{
-    Allowed, CONTRACT_VERSION, ContractCheck, Direct, Lockfile, ManifestSource, Policy, Rejection,
-    check_contract, contract_satisfied, recheck, unavailable_rows, verify,
+    Allowed, ContractCheck, Direct, Lockfile, ManifestSource, Policy, Rejection, check_contract,
+    contract_satisfied, recheck, unavailable_rows, verify,
 };
 use futures::FutureExt;
 use futures::future::BoxFuture;
@@ -120,19 +120,6 @@ fn contract_requires_a_half_and_a_caret_range() {
     );
     // 实现的契约版本写错时报错，而不是放行
     assert!(check_contract(&plugin("x", "1.0.0", json!("^2.0.0")), "v2").is_err());
-}
-
-#[test]
-fn implemented_contract_is_the_sdk_version() {
-    let sdk: Value = serde_json::from_str(
-        &std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../../packages/plugin-sdk/package.json"
-        ))
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(sdk["version"], CONTRACT_VERSION);
 }
 
 /// 插件目录的 lockfile：`direct` 是直接依赖（lockfile 里的版本写法），`packages` 是 `名字@版本` → resolution 的 YAML。

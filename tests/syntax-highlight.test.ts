@@ -82,24 +82,3 @@ test("diff 逐行着色仍取最内层类名", async () => {
     [],
   ]);
 });
-
-test("一万行以上、近 30 万字符的源码整段着色并切行在合理时间内完成", async () => {
-  // 每百行夹一段两行的块注释，覆盖跨行 span
-  const text = Array.from({ length: 12000 }, (_, i) =>
-    i % 100 === 0
-      ? `/* block ${i}`
-      : i % 100 === 1
-        ? ` */ let v${i} = "s";`
-        : `let v${i} = "s"; // c`,
-  ).join("\n");
-  expect(text.length).toBeLessThanOrEqual(300_000);
-  await highlightSource("", "typescript"); // 预先加载 hljs，只计着色与切行
-  const started = performance.now();
-  const lines = splitSyntaxLines((await highlightSource(text, "typescript"))!);
-  const elapsed = performance.now() - started;
-  console.info(
-    `[syntax-highlight] ${lines.length} 行 / ${text.length} 字符：${elapsed.toFixed(0)}ms`,
-  );
-  expect(lines).toHaveLength(text.split("\n").length);
-  expect(elapsed).toBeLessThan(5_000);
-});

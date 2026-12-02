@@ -1,9 +1,7 @@
 /**
  * 宿主把浏览器工具的结构化结果整理成模型拿到的内容（0.12 TS 宿主一半的 result.ts 与 boundary.ts），只给根测试按「模型拿到的
- * 结果」断言用。真正的实现是 Rust 宿主的 apps/rust-host/plugins/browser/src/result.rs；两边都对着同两份样例
- * apps/rust-host/plugins/browser/tests/results-0.12.jsonl 与 results-since-0.12.jsonl（0.12 之后新增的规则，按规则手写）核对
- * （这里的见 tests/browser-host-result.test.ts），改了整理规则要一起改，并在后一份里补样例。提示词取 Rust 一侧的 browser.json，
- * 不另存一份。
+ * 结果」断言用。真正的实现是 Rust 宿主的 apps/rust-host/plugins/browser/src/result.rs，改了整理规则要一起改。
+ * 提示词取 Rust 一侧的 browser.json，不另存一份。
  */
 import type { BrowserContentSource, BrowserToolOutcome } from "@/types/host/browser";
 import definitions from "../../apps/rust-host/plugins/browser/src/browser.json";

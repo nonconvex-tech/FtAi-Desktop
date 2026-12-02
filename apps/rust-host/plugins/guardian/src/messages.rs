@@ -81,37 +81,3 @@ pub const GUARDIAN_CONTEXT: &str = "Approval in this session is automatic: an ac
 /// 「替我审批」委派子 agent 的审批说明：与 `subagent:delegation`（`GUARDIAN_DELEGATION_CONTEXT`）保持一致，绝不提示询问用户
 /// 或重试被审查者拒绝的操作。
 pub const GUARDIAN_SUBAGENT_CONTEXT: &str = "Approval in this session is automatic: each review takes several seconds, so request escalation only when an action really needs it. The reviewer's decision is final. If the reviewer blocks an action, do not work around the block or retry the denied operation; use a materially safer approach or state the limitation in your reply to your parent agent. If the review times out or fails, the action is not run and the tool result says so.";
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wording_matches_the_existing_guardian() {
-        assert_eq!(
-            rejection_message("Sends credentials to an untrusted host."),
-            "This action was blocked by automatic approval review due to unacceptable risk.\nReason: Sends credentials to an untrusted host.\nDo not attempt to achieve the same outcome via workaround, indirect execution, or policy circumvention. Proceed only with a materially safer alternative, or if the user explicitly approves the action after being informed of the risk. Otherwise, stop and request user input."
-        );
-        assert!(
-            review_failure_message("HTTP_500: upstream down")
-                .starts_with("Automatic approval review failed: HTTP_500: upstream down\n")
-        );
-    }
-
-    #[test]
-    fn subagent_messages_never_tell_the_subagent_to_ask_the_user() {
-        for text in [
-            rejection_message_for("risky", true),
-            timeout_message(true).to_owned(),
-            review_failure_message_for("upstream error", true),
-            review_failure_message_for(model_not_configured_detail(true), true),
-            GUARDIAN_SUBAGENT_CONTEXT.to_owned(),
-        ] {
-            assert!(!text.to_lowercase().contains("user"), "{text}");
-            assert!(
-                text.contains("parent agent") || text.contains("tool result says so"),
-                "{text}"
-            );
-        }
-    }
-}

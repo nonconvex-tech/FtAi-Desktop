@@ -1,8 +1,8 @@
 /**
  * 远程控制的端到端加密：握手报文、会话密钥派生、6 位验证码与帧加解密（桌面端一侧）。
  *
- * 线上格式与小程序 `src/services/remoteE2e.ts` 逐字节一致（tests/e2e.test.ts 与小程序的
- * `scripts/remote-e2e-vector.test.mts` 用同一组固定向量）；改动常量、拼接顺序或编码时两端同步修改。
+ * 线上格式与小程序 `src/services/remoteE2e.ts` 逐字节一致（固定向量见小程序的
+ * `scripts/remote-e2e-vector.test.mts`）；改动常量、拼接顺序或编码时两端同步修改。
  *
  * 握手（三条报文，都伪装成 JSON-RPC 通知，中转服务端原样转发、看不到内容）：
  *

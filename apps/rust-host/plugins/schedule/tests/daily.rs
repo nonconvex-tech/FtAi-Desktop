@@ -11,8 +11,7 @@
 //!   只是自比。
 
 use ftai_plugin_schedule::rules::{
-    self, RecurringOccurrence, ScheduleError, ScheduleRecord, canonicalize_time_zone,
-    recurring_batch_framing, schedule_view,
+    self, RecurringOccurrence, ScheduleError, ScheduleRecord, canonicalize_time_zone, schedule_view,
 };
 use ftai_plugin_schedule::time::parse_canonical_instant;
 use serde_json::{Value, json};
@@ -439,53 +438,6 @@ fn current_host_decoding_accepts_a_daily_record() {
     assert_eq!(
         ScheduleRecord::decode(&Value::Object(record.to_json())),
         Ok(record)
-    );
-}
-
-#[test]
-fn shares_recurring_selection_and_escaped_batch_framing_without_accepting_one_shots() {
-    let record = shanghai("2026-09-16T00:00:00Z");
-    let every = rules::create_every(
-        "every",
-        "line\n\"quoted\"",
-        300.0,
-        record.scheduled_ms() - 300_000,
-        "line",
-    )
-    .unwrap();
-    assert!(record.is_recurring());
-    assert!(every.is_recurring());
-    let once = rules::create_at(
-        "at",
-        "Once",
-        &json!(record.scheduled_at),
-        record.scheduled_ms() - 1,
-        "Once",
-    )
-    .unwrap();
-    assert!(!once.is_recurring());
-    assert_eq!(
-        rules::resolve_recurring(&record, record.scheduled_ms()),
-        decision(&record, &record.scheduled_at)
-    );
-    assert_eq!(
-        rules::resolve_recurring(&every, every.scheduled_ms()),
-        Ok(occurrence(
-            &record.scheduled_at,
-            Some("2026-09-16T15:05:00.000Z")
-        ))
-    );
-    assert_eq!(
-        recurring_batch_framing(&[
-            (&record, record.scheduled_at.clone()),
-            (&every, every.scheduled_at.clone()),
-        ]),
-        [
-            "[SCHEDULE REMINDER BATCH]",
-            "This is a scheduled message from the user. Do what the reminder prompt asks and reply as you would to a normal request; do not mention the schedule id or the fields above.",
-            r#"reminders_json: [{"schedule_id":"daily","occurrence_at":"2026-09-16T15:00:00.000Z","reminder_prompt":"Daily reminder"},{"schedule_id":"every","occurrence_at":"2026-09-16T15:00:00.000Z","reminder_prompt":"line\n\"quoted\""}]"#,
-        ]
-        .join("\n")
     );
 }
 

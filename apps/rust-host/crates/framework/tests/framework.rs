@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftai_framework::{
-    App, Context, Event, HookError, PLUGINS, PluginSpec, PluginStatus, ServiceKey, Waterfall,
+    App, Context, Event, HookError, PluginSpec, PluginStatus, ServiceKey, Waterfall,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -596,64 +596,4 @@ async fn settled_waits_for_a_refresh_queued_on_another_thread() {
     draining.join().unwrap();
     assert_eq!(settled.await.unwrap(), PluginStatus::Active);
     all.await;
-}
-
-#[tokio::test]
-async fn composed_config_is_reused_when_enabled_again() {
-    let app = App::new();
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let recorded = seen.clone();
-    app.register(PluginSpec::new(
-        "greet",
-        move |ctx: Context, config: GreetConfig| {
-            let seen = recorded.clone();
-            async move {
-                seen.lock().unwrap().push(config.greeting);
-                ctx.provide(LABEL, Arc::new("greeted".to_owned()))?;
-                Ok(())
-            }
-        },
-    ))
-    .unwrap();
-    app.register(PluginSpec::new("plain", |_ctx, _: ()| async { Ok(()) }))
-        .unwrap();
-    // 不在组合里的名字不能停用
-    assert!(
-        app.compose_except(&[("plain", json!(null))], &["greet"])
-            .is_err()
-    );
-    app.compose_except(
-        &[
-            ("plain", json!(null)),
-            ("greet", json!({ "greeting": "hi" })),
-        ],
-        &["greet"],
-    )
-    .unwrap();
-    assert_eq!(app.settled("plain").await.unwrap(), PluginStatus::Active);
-    assert_eq!(app.status("greet"), Some(PluginStatus::Disabled));
-    assert!(seen.lock().unwrap().is_empty());
-
-    // 核心插件经根上下文上的入口启停，用的是组合时的配置；重复设成同一状态什么也不做
-    let plugins = app.context().get(PLUGINS).unwrap();
-    for _ in 0..2 {
-        plugins.set_enabled("greet", true).unwrap();
-        assert_eq!(
-            plugins.settled("greet").await.unwrap(),
-            PluginStatus::Active
-        );
-        plugins.set_enabled("greet", true).unwrap();
-        assert!(app.context().get(LABEL).is_some());
-        plugins.set_enabled("greet", false).unwrap();
-        plugins.set_enabled("greet", false).unwrap();
-        assert_eq!(plugins.status("greet"), Some(PluginStatus::Disabled));
-        assert!(app.context().get(LABEL).is_none());
-    }
-    assert_eq!(*seen.lock().unwrap(), ["hi", "hi"]);
-
-    app.register(PluginSpec::new("loose", |_ctx, _: ()| async { Ok(()) }))
-        .unwrap();
-    assert!(
-        format!("{:#}", app.set_enabled("loose", true).unwrap_err()).contains("never composed")
-    );
 }

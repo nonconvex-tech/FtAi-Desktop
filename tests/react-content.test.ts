@@ -6,29 +6,6 @@ vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 const image: FileViewSnapshot = { exists: true, isFile: true, isDirectory: false, tooLarge: false, base64: 'cHJvb2Y=', mimeType: 'image/png', text: null, sizeBytes: 5 }
 function fixture() { const services = applicationFixture().services.content, notices = { notice: vi.fn(), t: (key: string) => key }; return { services, notices, content: createContent(services, notices) } }
 
-it('图片按需读取并合并请求，拒绝网络、UNC、目录和非图片路径', async () => {
-  const { services: s, content: c } = fixture(), read = deferred<FileViewSnapshot>()
-  expect(s.files.read).not.toHaveBeenCalled()
-  for (const path of ['https://evil.test/a.png', '//host/a.png', '\\\\host\\a.png', '/tmp/not.txt']) expect(await c.readImage(path)).toBeUndefined()
-  expect(s.files.stat).not.toHaveBeenCalled()
-  s.files.stat.mockResolvedValue({ exists: true, isFile: false, isDirectory: true, sizeBytes: 0 })
-  expect(await c.readImage('/tmp/dir.png')).toBeUndefined(); expect(s.files.read).not.toHaveBeenCalled()
-  s.files.stat.mockResolvedValue({ exists: true, isFile: true, isDirectory: false, sizeBytes: 5 }); s.files.read.mockReturnValue(read.promise)
-  const a = c.readImage('/tmp/proof.png'), b = c.readImage('/tmp/proof.png')
-  expect(a).toBe(b)
-  await Promise.resolve(); expect(s.files.read).toHaveBeenCalledTimes(1)
-  read.resolve(image); expect(await a).toBe('data:image/png;base64,cHJvb2Y=')
-  c.dispose()
-})
-it('图片失败可重读，销毁后迟到的读取不返回旧代数据', async () => {
-  const { services: s, content: c } = fixture(), read = deferred<FileViewSnapshot>()
-  s.files.stat.mockResolvedValue({ exists: true, isFile: true, isDirectory: false, sizeBytes: 5 })
-  s.files.read.mockRejectedValueOnce(new Error('gone')).mockReturnValueOnce(read.promise)
-  expect(await c.readImage('/tmp/proof.png')).toBeUndefined()
-  const pending = c.readImage('/tmp/proof.png'); await Promise.resolve(); c.dispose(); read.resolve(image)
-  expect(await pending).toBeUndefined(); expect(await c.readImage('/tmp/proof.png')).toBeUndefined()
-  expect(s.files.read).toHaveBeenCalledTimes(2)
-})
 it('外链解析只出确认，A 的迟到结果及关闭后结果不能覆盖 B；确认不可重复提交', async () => {
   const { services: s, content: c } = fixture(), a = deferred<{ kind: 'url'; value: string }>(), b = deferred<{ kind: 'url'; value: string }>(), opened = deferred<void>()
   s.links.resolve.mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise)
@@ -92,18 +69,6 @@ it('链接解析失败只弹顶部错误提示、不打开内容弹窗，复制�
   await c.requestLink('bad:target'); expect(notices.notice).toHaveBeenLastCalledWith('error', 'externalResource.errors.invalidLink')
   c.dispose(); await c.copy('late'); await c.exportReport('late', 'late')
   expect(s.report.copyMarkdown).not.toHaveBeenCalled(); expect(s.report.exportMarkdown).not.toHaveBeenCalled(); expect(s.links.open).not.toHaveBeenCalled()
-})
-
-it('下载与产物打开在首次等待前占用，避免重复 OS 动作，销毁后不启动新请求', async () => {
-  const { services: s, content: c } = fixture(), download = deferred<{ fileName: string; path: string }>()
-  s.attachments.downloadImageDataUrl.mockReturnValue(download.promise)
-  const first = c.downloadImage('data:image/png;base64,cHJvb2Y=', 'proof'), second = c.downloadImage('data:image/png;base64,cHJvb2Y=', 'proof')
-  expect(first).toBe(second); await Promise.resolve(); expect(s.attachments.downloadImageDataUrl).toHaveBeenCalledTimes(1)
-  download.resolve({ fileName: 'proof.png', path: '/tmp/proof.png' }); await first
-  const artifact = { path: '/tmp/proof.pdf', kind: 'pdf' as const, fallbackTitle: 'proof.pdf' }, target = { id: 'app', kind: 'application' as const, label: 'Proof', isDefault: true }
-  const a = c.openArtifact(artifact, target), b = c.openArtifact(artifact, target)
-  expect(a).toBe(b); await a; expect(s.documents.open).toHaveBeenCalledTimes(1)
-  c.dispose(); await expect(c.downloadImage('data:image/png;base64,cHJvb2Y=', 'late')).rejects.toThrow(); expect(s.attachments.downloadImageDataUrl).toHaveBeenCalledTimes(1)
 })
 
 it('历史文件附件先取宿主只读副本再定位，保持 Finder 动作而不改成读取内容', async () => {

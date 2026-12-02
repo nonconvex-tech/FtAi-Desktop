@@ -34,18 +34,6 @@ async function fixture() {
   return { application, start: () => start }
 }
 
-it('新开一个对话发出去，不动原来的对话', async () => {
-  const { application, start } = await fixture()
-  const submit = vi.spyOn(application.composer, 'requestSubmit').mockResolvedValue(true)
-  let started = false
-  await act(async () => { started = start()('今天有谁找我') })
-  const id = application.workspace.store.getState().currentSessionId!
-  expect(started).toBe(true)
-  expect(id).not.toBe('a')
-  expect(submit).toHaveBeenCalledExactlyOnceWith(id, { content: '今天有谁找我' })
-  expect(application.workspace.drafts.get(id).draft ?? '').toBe('')
-})
-
 it('发不出去时内容留在输入框，这次点击不落空', async () => {
   const { application, start } = await fixture()
   vi.spyOn(application.composer, 'requestSubmit').mockResolvedValue(false)

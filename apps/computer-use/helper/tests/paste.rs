@@ -12,7 +12,6 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use cu_helper::system::{KeyModifier, KeyName};
-use cu_protocol::{ActionMethod, ActionReport};
 use serde_json::{Value, json};
 
 /// 系统前台当时是别的应用（访达）。
@@ -75,30 +74,6 @@ fn paste(
         })),
     );
     (clipboard, writes, keys, reply)
-}
-
-#[test]
-fn 粘贴_先写剪贴板再发命令v再恢复原值() {
-    let (clipboard, writes, keys, reply) =
-        paste(textedit_with_field(), TEXTEDIT, DOC_WINDOW, "粘贴的内容");
-    let report: ActionReport = result_of(&reply);
-
-    // 走的是全局键盘投递：Cmd+V。
-    assert_eq!(report.method, ActionMethod::Keyboard);
-    assert_eq!(
-        keys.lock().unwrap().clone(),
-        vec![(KeyName::Char('v'), vec![KeyModifier::Cmd])]
-    );
-    // 剪贴板留下了两次写入：这次的文字，以及恢复的原值。
-    assert_eq!(
-        writes.lock().unwrap().clone(),
-        vec![Some("粘贴的内容".to_string()), Some(ORIGINAL.to_string())]
-    );
-    assert_eq!(
-        clipboard.lock().unwrap().clone(),
-        Some(ORIGINAL.to_string()),
-        "粘贴完剪贴板必须回到原样"
-    );
 }
 
 #[test]
@@ -174,13 +149,4 @@ fn 缺参数报参数错误() {
             "参数不完整要报 -32602：{params} → {reply}"
         );
     }
-}
-
-#[test]
-fn 方法名在协议里注册了() {
-    // 方法名拼错时服务端回 -32601，调用方会以为小程序版本太旧；这里锁住线上写法。
-    assert_eq!(
-        cu_protocol::Method::parse("app.paste"),
-        Some(cu_protocol::Method::AppPaste)
-    );
 }

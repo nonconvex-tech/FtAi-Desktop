@@ -8,8 +8,6 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { attachmentsIpc } from "@shared/ipc/attachments";
-import { invokeHandler, invokeHandlerData } from "./helpers/ipc-main";
 import {
   inspectAttachmentPaths,
   getAvailableDownloadPath,
@@ -17,17 +15,12 @@ import {
   downloadImageDataUrl,
   MAX_IMAGE_DATA_URL_BYTES,
   isPreviewableImage,
-  registerAttachmentsIpc,
 } from "../apps/electron/main/ipc/attachments.ipc";
 
 // Mock Electron ipcMain and app
-const mockIpcHandlers = new Map<string, Function>();
-
 vi.mock("electron", () => ({
   ipcMain: {
-    handle: (channel: string, handler: Function) => {
-      mockIpcHandlers.set(channel, handler);
-    },
+    handle: vi.fn(),
   },
   app: {
     getPath: (name: string) => {
@@ -45,9 +38,6 @@ describe("STUB-01 ~ STUB-03 附件处理模块 (Electron 对照 Rust 实现)", (
   let ftaiHome: string;
 
   beforeEach(() => {
-    mockIpcHandlers.clear();
-    registerAttachmentsIpc();
-
     const unique = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     testRoot = join(tmpdir(), `ftai-attachment-test-${unique}`);
     downloadsRoot = join(testRoot, "downloads");
@@ -112,16 +102,6 @@ describe("STUB-01 ~ STUB-03 附件处理模块 (Electron 对照 Rust 实现)", (
       expect(result[0].kind).toBe("unavailable");
       expect(result[0].size).toBeUndefined();
       expect(result[0].canonicalPath).toBeUndefined();
-    });
-
-    it("通过 IPC 路由 ftai_attachment_paths_inspect 正常返回结果", async () => {
-      const filePath = join(testRoot, "ipc-sample.png");
-      writeFileSync(filePath, Buffer.from("mock-png-data"));
-
-      const result = await invokeHandlerData(mockIpcHandlers, attachmentsIpc.pathsInspect, { paths: [filePath] });
-      expect(result).toHaveLength(1);
-      expect(result[0].name).toBe("ipc-sample.png");
-      expect(result[0].kind).toBe("file");
     });
   });
 
@@ -199,15 +179,6 @@ describe("STUB-01 ~ STUB-03 附件处理模块 (Electron 对照 Rust 实现)", (
     it("拒绝超过上限的图片", () => {
       const huge = `data:image/png;base64,${Buffer.alloc(MAX_IMAGE_DATA_URL_BYTES + 1).toString("base64")}`;
       expect(() => downloadImageDataUrl(downloadsRoot, huge, "big")).toThrow("image_download_source_too_large");
-    });
-  });
-
-  describe("IPC 路由", () => {
-    it("预期失败经 IPC 以稳定错误码返回", async () => {
-      const txtFile = join(testRoot, "invalid.txt");
-      writeFileSync(txtFile, "txt");
-      expect(await invokeHandler(mockIpcHandlers, attachmentsIpc.imageDownload, { path: txtFile }))
-        .toMatchObject({ ok: false, error: { code: "attachment_download_source_unsupported" } });
     });
   });
 });

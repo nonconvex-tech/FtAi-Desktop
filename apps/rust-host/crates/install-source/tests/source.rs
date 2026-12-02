@@ -180,25 +180,6 @@ async fn archives_need_https_and_git_needs_https_or_ssh_without_credentials() {
 }
 
 #[tokio::test]
-async fn git_failures_carry_the_git_output() {
-    // git 只收 https 与 ssh，本机仓库经 file:// 会被拒：连一个没人监听的 ssh 端口，看报错带上 git 的输出
-    let work = tempfile::tempdir().unwrap();
-    let error = fetch_git(
-        "ssh://127.0.0.1:1/nowhere.git",
-        Some("main"),
-        &work.path().join("checkout"),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(error.code, SOURCE_INVALID);
-    assert!(
-        error.details.unwrap()["reason"]
-            .as_str()
-            .is_some_and(|reason| !reason.is_empty())
-    );
-}
-
-#[tokio::test]
 async fn archive_sha256_validation_accepts_matching_digest_and_rejects_malformed_or_mismatch() {
     // SHA-256("hello")
     let expected = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824";

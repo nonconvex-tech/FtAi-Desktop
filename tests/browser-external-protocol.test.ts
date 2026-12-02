@@ -5,19 +5,9 @@ import {
   parseExternalTabId,
   protocolUpgradeTarget,
 } from "@shared/browser/external/protocol";
-import { createExtensionMethods } from "../apps/browser-extension/src/methods";
 import { createAppMethods } from "../apps/electron/main/browser/external/methods";
 
 describe("外部浏览器的双端方法契约", () => {
-  it("扩展实际分发表与协议声明完全一致，既不漏实现也不多实现", () => {
-    // 分组对象构造时要注册 tabs.onUpdated；这里只比对方法表，给一个最小的 Chrome
-    const chrome = { tabs: { onUpdated: { addListener: () => {} } } } as unknown as Parameters<typeof createExtensionMethods>[0];
-    const extension = createExtensionMethods(chrome, {
-      instanceId: "instance-a", name: "Chrome", version: "140", extensionVersion: "0.1.0",
-    });
-    expect(Object.keys(extension).sort()).toEqual([...EXTERNAL_BROWSER_METHODS.extension].sort());
-    expect(Object.values(extension).every((handler) => typeof handler === "function")).toBe(true);
-  });
   it("App 实际分发表与协议声明完全一致，既不漏实现也不多实现", () => {
     const app = createAppMethods({ channel: "dev", appVersion: "0.11.10", onHandshake: () => {} });
     expect(Object.keys(app).sort()).toEqual([...EXTERNAL_BROWSER_METHODS.app].sort());

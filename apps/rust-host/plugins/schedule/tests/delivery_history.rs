@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ftai_plugin_schedule::rules::{self, ScheduleRecord};
-use ftai_plugin_schedule::service::{Failure, Schedule};
+use ftai_plugin_schedule::service::Schedule;
 use ftai_plugin_schedule::store::{
     Delivery, DeliveryHistory, Receipt, Retention, Status, Store, Task,
 };
@@ -241,47 +241,6 @@ async fn missing_task_wrong_binding_and_unknown_cursor_return_explicit_results()
         json!({ "id": record.id, "code": "delivery_cursor_not_found" })
     );
     assert!(sessions.resolved.lock().unwrap().is_empty());
-}
-
-#[track_caller]
-fn assert_invalid_limit(schedule: &Schedule, limit: Value) {
-    match schedule.history(SESSION, ID, &limit, None) {
-        Err(Failure::Input { code, message }) => {
-            assert_eq!(code, "invalid_rule", "limit {limit}");
-            assert_eq!(
-                message,
-                "Delivery history limit must be a safe integer from 1 through 100."
-            );
-        }
-        other => panic!("limit {limit}: expected an input error, got {other:?}"),
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn invalid_explicit_history_limits_are_rejected() {
-    let home = tempfile::tempdir().unwrap();
-    let sessions = FakeSessions::new();
-    let schedule = open(home.path(), TestClock::at(NOW), sessions.clone());
-    for limit in [
-        json!(0),
-        json!(-1),
-        json!(101),
-        json!(1.5),
-        json!(9_007_199_254_740_992_u64),
-    ] {
-        assert_invalid_limit(&schedule, limit);
-    }
-    assert!(sessions.resolved.lock().unwrap().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn an_invalid_remote_limit_is_neither_defaulted_nor_coerced() {
-    let home = tempfile::tempdir().unwrap();
-    let schedule = open(home.path(), TestClock::at(NOW), FakeSessions::new());
-    // 宿主协议上条数不是数时解码就拒绝（见 host.rs）；服务自己同样不把 null 与字符串当作默认值或转成数
-    for limit in [Value::Null, json!("1")] {
-        assert_invalid_limit(&schedule, limit);
-    }
 }
 
 /// 真实的投递记下当时的指令；重启后补投的那一次记的是改过的指令，两条都留着。

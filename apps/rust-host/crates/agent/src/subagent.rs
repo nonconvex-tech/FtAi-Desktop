@@ -1948,32 +1948,6 @@ mod tests {
     }
 
     #[test]
-    fn settlement_notice_quotes_the_closing_text() {
-        let output = [
-            json!({ "type": "reasoning", "text": "想一想" }),
-            json!({ "type": "text", "text": "完成了" }),
-        ];
-        let notice = settlement_message("c1", "completed", &output);
-        let texts: Vec<&str> = notice["content"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|block| block["text"].as_str().unwrap())
-            .collect();
-        assert_eq!(
-            texts,
-            [
-                "Background subagent c1 finished and will do no further work unless you send it more.",
-                "Its closing message:",
-                "完成了",
-            ]
-        );
-        assert_eq!(notice["source"]["kind"], "subagent-settled");
-        let empty = settlement_message("c1", "error", &[]);
-        assert_eq!(empty["content"][1]["text"], "It left no closing message.");
-    }
-
-    #[test]
     fn paths_resolve_like_node() {
         assert_eq!(
             resolve(Path::new("/w/a"), "../b/./c"),

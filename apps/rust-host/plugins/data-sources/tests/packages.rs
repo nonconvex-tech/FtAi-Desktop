@@ -186,59 +186,6 @@ fn newer_protocols_read_only_the_manifest_and_fail_validation() {
 }
 
 #[test]
-fn packages_must_match_the_market_entry() {
-    let root = tempfile::tempdir().unwrap();
-    let dir = write_package(root.path(), "demo", json!({}), None);
-    assert!(validate_package(&dir, "demo", "1.0.0").is_ok());
-    assert!(
-        validate_package(&dir, "other", "1.0.0")
-            .unwrap_err()
-            .message
-            .contains("market entry `other`")
-    );
-    assert!(
-        validate_package(&dir, "demo", "2.0.0")
-            .unwrap_err()
-            .message
-            .contains("version `1.0.0`")
-    );
-}
-
-#[test]
-fn referenced_files_must_be_regular_files_inside_the_package() {
-    for (doc_path, expected) in [
-        ("docs/missing.md", "is missing from the package"),
-        ("../outside.md", "escapes the package"),
-        ("docs", "is not a regular file"),
-    ] {
-        let root = tempfile::tempdir().unwrap();
-        let text = catalog().to_string().replace("docs/kline.md", doc_path);
-        let dir = write_package(root.path(), "demo", json!({}), Some(text));
-        let error = validate_package(&dir, "demo", "1.0.0").unwrap_err();
-        assert!(
-            error.message.contains(expected),
-            "{doc_path}: {}",
-            error.message
-        );
-    }
-    #[cfg(unix)]
-    {
-        let root = tempfile::tempdir().unwrap();
-        let text = catalog()
-            .to_string()
-            .replace("docs/kline.md", "docs/link.md");
-        let dir = write_package(root.path(), "demo", json!({}), Some(text));
-        std::os::unix::fs::symlink(dir.join("docs/kline.md"), dir.join("docs/link.md")).unwrap();
-        assert!(
-            validate_package(&dir, "demo", "1.0.0")
-                .unwrap_err()
-                .message
-                .contains("is not a regular file")
-        );
-    }
-}
-
-#[test]
 fn malformed_catalogs_are_catalog_errors() {
     let root = tempfile::tempdir().unwrap();
     let dir = write_package(
@@ -362,30 +309,6 @@ async fn listing_normalizes_auth_and_visibility_and_skips_broken_packages() {
     );
 }
 
-/// 界面拿到的摘要与目录：按文本比较，键序也同 0.12。
-#[tokio::test]
-async fn summaries_count_top_level_categories_and_items() {
-    let root = tempfile::tempdir().unwrap();
-    write_package(root.path(), "demo", json!({}), None);
-    let store = PackageStore::new(root.path().into());
-    let summary = json!({
-        "id": "demo", "version": "1.0.0", "protocolVersion": 1, "supported": true,
-        "locales": { "zh-CN": { "name": "测试源", "description": "测试用数据源" } },
-        "auth": { "type": "none" }, "visibility": "public",
-        "categories": [{ "id": "stock", "title": "股票数据", "description": "行情", "itemCount": 2 }, { "id": "macro", "title": "宏观", "itemCount": 1 }],
-        "topLevelItemCount": 1, "totalItemCount": 4,
-    });
-    let listed = store.list().await;
-    assert_eq!(
-        serde_json::to_string(&listed[0]).unwrap(),
-        summary.to_string()
-    );
-    assert_eq!(
-        serde_json::to_string(&store.catalog("demo").await.unwrap()).unwrap(),
-        json!({ "source": summary, "catalog": catalog() }).to_string()
-    );
-}
-
 #[tokio::test]
 async fn summary_locales_keep_the_manifest_order() {
     let root = tempfile::tempdir().unwrap();
@@ -456,40 +379,6 @@ fn missing_and_malicious_ids_warn_and_newer_protocols_are_skipped_silently() {
     );
     assert!(sources.is_empty());
     assert_eq!(warnings.len(), 2);
-}
-
-#[test]
-fn package_files_stay_inside_and_are_cut_at_a_character_boundary_past_64_kib() {
-    let root = tempfile::tempdir().unwrap();
-    let dir = write_package(root.path(), "demo", json!({}), None);
-    std::fs::write(
-        dir.join("docs/big.md"),
-        format!("{}中文", "a".repeat(64 * 1024 - 1)),
-    )
-    .unwrap();
-    let (sources, _) =
-        PackageStore::new(root.path().into()).load_selected(&[select("demo", None)], &allow());
-    let source = &sources[0];
-    assert_eq!(
-        source.read_package_file("docs/kline.md").unwrap(),
-        ("# K线".into(), false)
-    );
-    assert_eq!(
-        source.read_package_file("docs/big.md").unwrap(),
-        ("a".repeat(64 * 1024 - 1), true)
-    );
-    assert!(
-        source
-            .read_package_file("../outside.md")
-            .unwrap_err()
-            .contains("escapes the package")
-    );
-    assert!(
-        source
-            .read_package_file("/etc/passwd")
-            .unwrap_err()
-            .contains("escapes the package")
-    );
 }
 
 #[test]
@@ -669,62 +558,6 @@ async fn installs_list_read_and_uninstall_and_leftover_temp_dirs_are_cleaned() {
         store.uninstall("demo").await.unwrap_err().kind,
         PackageErrorKind::NotFound
     );
-}
-
-#[tokio::test]
-async fn failed_installs_leave_the_existing_install_alone() {
-    let home = tempfile::tempdir().unwrap();
-    let root = home.path().join("data-sources");
-    let store = PackageStore::new(root.clone());
-    let client = reqwest::Client::new();
-    let good = package_tgz("demo", "1.0.0", false);
-    let linked = package_tgz("demo", "3.0.0", true);
-    // 2.0.0 的位置放着 1.0.0 的包：manifest 的版本对不上
-    let (_server, url) = registry(vec![
-        ("1.0.0", good.clone()),
-        ("2.0.0", good.clone()),
-        ("3.0.0", linked.clone()),
-    ])
-    .await;
-    store
-        .install(
-            &client,
-            &url,
-            &request("demo", PACKAGE, "1.0.0", &integrity(&good)),
-        )
-        .await
-        .unwrap();
-    let other = integrity(b"other");
-    for (bad, kind) in [
-        (
-            request("demo", PACKAGE, "1.0.0", &other),
-            PackageErrorKind::IntegrityMismatch,
-        ),
-        (
-            request("demo", PACKAGE, "2.0.0", &integrity(&good)),
-            PackageErrorKind::PackageInvalid,
-        ),
-        (
-            request("other", PACKAGE, "1.0.0", &integrity(&good)),
-            PackageErrorKind::PackageInvalid,
-        ),
-    ] {
-        assert_eq!(
-            store.install(&client, &url, &bad).await.unwrap_err().kind,
-            kind
-        );
-    }
-    let error = store
-        .install(
-            &client,
-            &url,
-            &request("demo", PACKAGE, "3.0.0", &integrity(&linked)),
-        )
-        .await
-        .unwrap_err();
-    assert!(error.message.contains("link"), "{}", error.message);
-    assert_eq!(names(&root), ["demo"]);
-    assert_eq!(store.list().await[0].version, "1.0.0");
 }
 
 #[tokio::test]

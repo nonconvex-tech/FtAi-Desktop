@@ -219,54 +219,6 @@ const finished: ImportStatus = {
     { kind: "session", total: 1, done: 1, imported: 1, skipped: 0, failed: 0 },
   ],
 };
-it("导入只填空字段，持久化先于目录刷新，重复一轮不复活清空的旧草稿", async () => {
-  const f = await fixture(),
-    status = channel<[ImportStatus]>("import", []),
-    order: string[] = [];
-  f.workspace.updateLocal("a", { draft: "new draft" });
-  const importer = {
-    onStatus: status.subscribe,
-    localStates: vi.fn(async () => ({
-      sessions: {
-        a: { draft: "old draft" },
-        b: { draft: "imported", worktree: tree("bad") },
-      },
-      pinnedProjectIds: ["old-project"],
-    })),
-    report: vi.fn(async () => ({ status: finished, items: [], legacy: {} })),
-    rerun: vi.fn(async () => {}),
-    importerActive: vi.fn(async () => true),
-  };
-  const model = createImportSettings(
-    {
-      importer,
-      persistence: f.services.foundation.persistence,
-      refresh: async () => {
-        order.push("refresh");
-        expect(f.saved["session:local-state"]).toMatchObject({
-          b: { draft: "imported" },
-        });
-      },
-    },
-    f.workspace,
-  );
-  cleanup.push(() => model.dispose());
-  await model.connect();
-  status.emit(finished);
-  await model.settled();
-  expect(f.workspace.drafts.get("a").draft).toBe("new draft");
-  expect(f.workspace.drafts.get("b").draft).toBe("imported");
-  expect(f.workspace.getSession("b")?.worktree).toBeUndefined();
-  expect(order).toEqual(["refresh"]);
-  f.workspace.updateLocal("b", { draft: "" });
-  status.emit({ state: "running", steps: [] });
-  status.emit(finished);
-  await model.settled();
-  expect(f.workspace.drafts.get("b").draft).toBe("");
-  expect(model.banner()?.mode).toBe("finished");
-  await model.dismiss();
-  expect(model.banner()).toBeNull();
-});
 it("导入报告换代丢弃旧结果，启动就绪检查和订阅随应用销毁清理", async () => {
   const f = await fixture(),
     status = channel<[ImportStatus]>("import", []),

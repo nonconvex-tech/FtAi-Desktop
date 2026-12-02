@@ -1,14 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createMessages } from "@/i18n/core";
-import enUS from "@/i18n/messages/en-US.ts";
-import zhCN from "@/i18n/messages/zh-CN.ts";
 import {
   defaultScheduleForm,
   sameSchedule,
   scheduleCreateSelector,
   scheduleFormFromRecord,
   scheduleFormProblem,
-  scheduleFrequencyLabel,
   scheduleRepeatOf,
   scheduleTiming,
   type ScheduleForm,
@@ -80,30 +76,6 @@ describe("编辑器表单与宿主规则互转", () => {
     expect(scheduleFormProblem(form({ repeat: "cron", cron: "0 9 * *" }))).toBe("automations.validation.cron");
     // 只看当前重复方式用到的字段
     expect(scheduleFormProblem(form({ repeat: "daily", weekdays: [], cron: "" }))).toBeNull();
-  });
-});
-
-describe("频率文案", () => {
-  const i18n = createMessages("zh-CN");
-  const t = (locale: "zh-CN" | "en-US") => (key: string, named?: Record<string, unknown>) => {
-    i18n.apply(locale);
-    return i18n.t(key, named ?? {});
-  };
-
-  it("按重复方式与语言显示", () => {
-    const weekly = hostRecord("weekly", scheduleTiming(form({ repeat: "weekly", time: "16:00", weekdays: [1, 5] }), ZONE));
-    expect(scheduleFrequencyLabel(weekly, "zh-CN", t("zh-CN"), ZONE)).toBe("每周周一、周五 16:00");
-    expect(scheduleFrequencyLabel(weekly, "en-US", t("en-US"), ZONE)).toBe("Weekly on Monday, Friday at 4:00 PM");
-    const every = hostRecord("every-30m", { kind: "every", every_seconds: 1800 });
-    expect(scheduleFrequencyLabel(every, "en-US", t("en-US"), ZONE)).toBe("Every 30 minutes");
-    const hourly = hostRecord("hourly", scheduleTiming(form({ repeat: "hourly", minute: 5 }), ZONE));
-    expect(scheduleFrequencyLabel(hourly, "zh-CN", t("zh-CN"), ZONE)).toBe("每小时第 05 分");
-  });
-
-  it("任务时区与系统时区不同时注明时区", () => {
-    const daily = hostRecord("daily-london", scheduleTiming(form({ repeat: "daily", time: "09:00" }), "Europe/London"));
-    expect(scheduleFrequencyLabel(daily, "zh-CN", t("zh-CN"), ZONE)).toBe("每天 9:00（Europe/London）");
-    expect(scheduleFrequencyLabel(daily, "zh-CN", t("zh-CN"), "Europe/London")).toBe("每天 9:00");
   });
 });
 

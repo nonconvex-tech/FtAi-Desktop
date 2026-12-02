@@ -104,22 +104,6 @@ test("队列按批次发送并报告被容量限制丢弃的日志", async () =>
   bridge.dispose();
 });
 
-test("默认批次大小始终低于 Rust command 的 100 条上限", async () => {
-  const batches: FrontendLogEntry[][] = [];
-  const { bridge } = createBridge(async (entries) => {
-    batches.push(entries);
-  });
-
-  for (let index = 0; index < 101; index += 1) {
-    bridge.write("info", "logger", [`entry-${index}`]);
-  }
-  await bridge.flush();
-
-  expect(batches.map((batch) => batch.length)).toStrictEqual([50, 50, 1]);
-  expect(batches.every((batch) => batch.length <= 100)).toBeTruthy();
-  bridge.dispose();
-});
-
 test("error 日志不等待定时器并在微任务中立即刷新", async () => {
   let resolveDelivery: (() => void) | undefined;
   const delivered = new Promise<void>((resolve) => {

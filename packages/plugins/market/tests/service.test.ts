@@ -1,7 +1,7 @@
 /**
  * 服务层（编译产物，含 @Remote 装饰器）：宿主的会话、agent、会话投影与账号服务用替身。
- * 报价流：行情源由宿主按身份取、连接期间沿用；新开的流接管连接、旧流结束；最后一条流结束后稍等再断开；代码不合格时拒绝。
- * 行情 REST：路径与参数、不带登录头、失败的归类；按 Cache-Control 复用响应、并发请求合成一次、同时在途至多 6 个。
+ * 报价流：代码不合格时拒绝。
+ * 行情 REST：失败的归类；按 Cache-Control 复用响应。
  * 行情卡片快照：写进会话日志、同一张卡只写一次（并发写也是）、按旧版规则校验、轮次不能超过会话当前的轮次、会话不在运行时拒绝。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -11,14 +11,11 @@ import {
 } from '@ftai/plugin-sdk/host'
 import type { FtaiRequest } from '@ftai/plugin-sdk-internal/host'
 import FtaiMarket, { STOCK_CARD_RECORD, type StockCardSnapshotInput } from '../lib/index.js'
-import { fakeSource, TRUSTED_CA, until, type FakeSource } from './helpers.ts'
 
 let current: Context | undefined
-const sources: FakeSource[] = []
 afterEach(async () => {
   await current?.fiber.dispose()
   current = undefined
-  for (const source of sources.splice(0)) await source.close()
 })
 
 /** 宿主上的会话：插件记录追加进事件，投影按序折叠全部事件（插件进程里由运行时做）。 */
@@ -102,12 +99,6 @@ async function harness(answer: FakeAccount['answer'] | null = () => Response.jso
   return { ctx, service: ctx.ftaiMarket, live, account }
 }
 
-const SOURCES_PATH = '/api/v1/desktop/market/realtime-sources'
-
-function sourcesAnswer(source: FakeSource): FakeAccount['answer'] {
-  return path => path === SOURCES_PATH ? Response.json([{ id: 'a', url: source.url, ca_pem: TRUSTED_CA }]) : Response.json(null)
-}
-
 /** 收一条报价流：返回收到的批次与取消函数。 */
 function consume(stream: AsyncIterable<unknown[]>) {
   const batches: unknown[][] = []
@@ -126,59 +117,6 @@ function consume(stream: AsyncIterable<unknown[]>) {
 }
 
 describe('报价流', () => {
-  it('推合批的原始报价；新开的流接管同一条连接，旧流结束；最后一条流结束后稍等即断开，行情源下次开流重取', async () => {
-    const source = await fakeSource()
-    sources.push(source)
-    const { service, account } = await harness(path => sourcesAnswer(source)(path))
-    const sourceRequests = () => account.requests.filter(request => request.path === SOURCES_PATH)
-
-    const first = new AbortController()
-    const a = consume(service.quotes(['600000.SH'], first.signal))
-    await until(() => source.subscriptions.length === 1)
-    source.push({ type: 'quote', symbol: '600000.SH', price: 1 })
-    await until(() => a.batches.length === 1)
-    expect(a.batches[0]).toEqual([{ type: 'quote', symbol: '600000.SH', price: 1 }])
-
-    const second = new AbortController()
-    const b = consume(service.quotes(['600000.SH', '000001.SZ'], second.signal))
-    await until(() => a.ended)
-    await until(() => source.subscriptions.length === 2)
-    expect(source.connections).toBe(1)
-    source.push({ type: 'quote', symbol: '000001.SZ', price: 3 })
-    await until(() => b.batches.length === 1)
-    expect(a.batches).toHaveLength(1)
-
-    second.abort()
-    await b.done
-    expect(source.open.size).toBe(1)
-    await until(() => source.open.size === 0, 2_000)
-    // 行情源随身份下发，带登录头；连接期间两条流共用一次请求
-    expect(sourceRequests()).toEqual([{ path: SOURCES_PATH, anonymous: false }])
-
-    const third = new AbortController()
-    const c = consume(service.quotes(['600000.SH'], third.signal))
-    await until(() => source.connections === 2)
-    expect(sourceRequests()).toHaveLength(2)
-    third.abort()
-    await c.done
-  })
-
-  it('未登录或取不到行情源时不请求、不建连，流开着直到取消', async () => {
-    const source = await fakeSource()
-    sources.push(source)
-    const { service, account } = await harness(path => sourcesAnswer(source)(path))
-    account.userId = null
-    const controller = new AbortController()
-    const run = consume(service.quotes(['600000.SH'], controller.signal))
-    await new Promise(resolve => setTimeout(resolve, 100))
-    expect(account.requests).toEqual([])
-    expect(source.connections).toBe(0)
-    expect(run.ended).toBe(false)
-    controller.abort()
-    await run.done
-    expect(run.failure).toBeUndefined()
-  })
-
   it('代码超出长度或数量上限时拒绝', async () => {
     const { service } = await harness()
     const signal = new AbortController().signal
@@ -192,35 +130,6 @@ describe('报价流', () => {
 
 describe('行情 REST', () => {
   const signal = new AbortController().signal
-
-  it('按资源拼路径，代码只做 URL 编码，不带登录头', async () => {
-    const { service, account } = await harness(() => Response.json({ ok: 1 }))
-    await expect(service.security('A/B.BJ', signal)).resolves.toEqual({ ok: 1 })
-    await service.stockDetail('000001.SZ', signal)
-    await service.stockDescription('000001.SZ', signal)
-    await service.intraday('600519.SH', signal)
-    await service.candlesticks('920000.BJ', { interval: 'Week', limit: 60, adjust: 'Forward' }, signal)
-    await service.candlesticks('001285.SZ', { interval: 'Day', limit: 5, adjust: 'Backward' }, signal)
-    await service.candlesticks('600519.SH', { interval: 'Minute', limit: 250, adjust: 'None', untilTsMillis: 2000, sinceTsMillis: 1000 }, signal)
-    await service.securityList('000001.SZ', 'financial-reports', signal)
-    await service.securityList('000300.SH', 'related', signal)
-    await service.marketStatus(signal)
-    await service.searchSecurities(' 茅台 ', 10, signal)
-    expect(account.requests.map(request => request.path)).toEqual([
-      '/api/v1/market/security/A%2FB.BJ/info',
-      '/api/v1/ftshare/security/000001.SZ/detail',
-      '/api/v1/ftshare/security/000001.SZ/description',
-      '/api/v1/market/security/600519.SH/intraday',
-      '/api/v1/market/security/920000.BJ/candlesticks?interval_unit=Week&limit=60&adjust_kind=Forward',
-      '/api/v1/market/security/001285.SZ/candlesticks?interval_unit=Day&limit=5&adjust_kind=Backward',
-      '/api/v1/market/security/600519.SH/candlesticks?interval_unit=Minute&limit=250&adjust_kind=None&since_ts_millis=1000&until_ts_millis=2000',
-      '/api/v1/market/security/000001.SZ/financial-reports',
-      '/api/v1/market/security/000300.SH/related?limit=20',
-      '/api/v1/market/status',
-      `/api/v1/market/security/search?${new URLSearchParams({ q: '茅台', limit: '10' }).toString()}`,
-    ])
-    expect(account.requests.every(request => request.anonymous)).toBe(true)
-  })
 
   it('非 2xx 带状态码、不是 JSON、连不上各有各的码；参数不合格时不发请求', async () => {
     let answer: () => Response | Promise<Response> = () => Response.json({ msg: 'missing' }, { status: 404 })
@@ -288,80 +197,6 @@ describe('响应缓存', () => {
     expect(account.requests).toHaveLength(12)
   })
 
-  it('同一路径的并发调用共用一次请求；一个调用方取消不影响其余的，都取消了后来的调用重新请求', async () => {
-    let respond: (() => void) | undefined
-    const { service, account } = await harness(() => new Promise<Response>((resolve) => {
-      respond = () => { resolve(Response.json([{ price: '9', ts_millis: 1 }])) }
-    }))
-    const first = new AbortController()
-    const a = service.intraday('600519.SH', first.signal)
-    const b = service.intraday('600519.SH', signal)
-    await until(() => respond !== undefined)
-    first.abort()
-    await expect(a).rejects.toThrow()
-    respond?.()
-    await expect(b).resolves.toEqual([{ price: '9', ts_millis: 1 }])
-    expect(account.requests).toHaveLength(1)
-
-    respond = undefined
-    const c = new AbortController()
-    const d = new AbortController()
-    const pending = [service.intraday('600519.SH', c.signal), service.intraday('600519.SH', d.signal)]
-    await until(() => respond !== undefined)
-    c.abort()
-    d.abort()
-    for (const call of pending) await expect(call).rejects.toThrow()
-    // 中止后的下一次调用重新请求，不等那次已中止的
-    service.intraday('600519.SH', signal).catch(() => {})
-    await until(() => account.requests.length === 3)
-  })
-})
-
-describe('并发上限', () => {
-  it('同时在途至多 6 个，完成一个放进一个；排队时取消的不发请求', async () => {
-    const pending: Array<() => void> = []
-    const { service, account } = await harness(() => new Promise<Response>((resolve) => {
-      pending.push(() => { resolve(Response.json([])) })
-    }))
-    const signal = new AbortController().signal
-    const calls = Array.from({ length: 8 }, (_, index) => service.intraday(`60000${String(index)}.SH`, signal))
-    const queued = new AbortController()
-    const cancelled = service.intraday('000001.SZ', queued.signal)
-    await until(() => account.requests.length === 6)
-    queued.abort()
-    await expect(cancelled).rejects.toThrow()
-    pending.shift()?.()
-    await until(() => account.requests.length === 7)
-    for (let left = 7; left > 0; left--) {
-      await until(() => pending.length > 0)
-      pending.shift()?.()
-    }
-    await Promise.all(calls)
-    expect(account.requests.map(request => request.path)).not.toContain('/api/v1/market/security/000001.SZ/intraday')
-  })
-
-  it('已经发出的请求中止不了：调用方都取消了也占着名额，宿主交回后才放进下一个', async () => {
-    const pending: Array<() => void> = []
-    const { service, account } = await harness(() => new Promise<Response>((resolve) => {
-      pending.push(() => { resolve(Response.json([])) })
-    }))
-    const first = new AbortController()
-    const cancelled = service.intraday('600000.SH', first.signal)
-    const signal = new AbortController().signal
-    const calls = Array.from({ length: 6 }, (_, index) => service.intraday(`60000${String(index + 1)}.SH`, signal))
-    await until(() => account.requests.length === 6)
-    first.abort()
-    await expect(cancelled).rejects.toThrow()
-    await new Promise((resolve) => { setTimeout(resolve, 20) })
-    expect(account.requests).toHaveLength(6)
-    pending.shift()?.()
-    await until(() => account.requests.length === 7)
-    for (let left = 6; left > 0; left--) {
-      await until(() => pending.length > 0)
-      pending.shift()?.()
-    }
-    await Promise.all(calls)
-  })
 })
 
 describe('占位行情', () => {

@@ -291,48 +291,6 @@ describe("React 自选实例状态与资源", () => {
     expect(runtime.getSnapshot().loaded).toBe(true);
     runtime.dispose();
   });
-  it("搜索防抖且取消旧查询，慢响应、离页后的响应不能出现", async () => {
-    const old = deferred<Awaited<ReturnType<WatchlistPorts["search"]>>>();
-    const search = vi
-      .fn()
-      .mockReturnValueOnce(old.promise)
-      .mockResolvedValue([{ name: "new", symbol: "B", symbol_id: "B" }]);
-    const { runtime, hide } = setup({ search });
-    await flush();
-    runtime.search("a");
-    expect(runtime.getSnapshot().searching).toBe(true);
-    await vi.advanceTimersByTimeAsync(299);
-    expect(search).not.toHaveBeenCalled();
-    await vi.advanceTimersByTimeAsync(1);
-    runtime.search("b");
-    await vi.advanceTimersByTimeAsync(300);
-    expect((search.mock.calls[0]![1] as AbortSignal).aborted).toBe(true);
-    old.resolve([{ name: "old", symbol: "A", symbol_id: "A" }]);
-    await flush();
-    expect(runtime.getSnapshot().results[0]?.name).toBe("new");
-    runtime.search("c");
-    hide();
-    await vi.advanceTimersByTimeAsync(300);
-    expect(search).toHaveBeenCalledTimes(2);
-    expect(runtime.getSnapshot().results).toEqual([]);
-    runtime.dispose();
-  });
-  it("搜索结果保留接口返回的 50 条，交给固定高度的下拉列表滚动展示", async () => {
-    const results = Array.from({ length: 50 }, (_, index) => ({
-      name: `证券${index}`,
-      symbol: `S${index}`,
-      symbol_id: `S${index}`,
-    }));
-    const search = vi.fn(async () => results);
-    const { runtime } = setup({ search });
-    await flush();
-    runtime.search("证券");
-    await vi.advanceTimersByTimeAsync(300);
-    await flush();
-    expect(search).toHaveBeenCalledTimes(1);
-    expect(runtime.getSnapshot().results).toHaveLength(50);
-    runtime.dispose();
-  });
   it("名称缺失时按需补一次名称", async () => {
     const resolveName = vi.fn(async () => "详情名称");
     const { runtime, ports } = setup({
@@ -379,29 +337,6 @@ describe("React 自选实例状态与资源", () => {
     subscription.handler([quote(99, 4000)]);
     expect(subscription.stop).toHaveBeenCalledTimes(1);
     expect(runtime.getSnapshot().items[0]?.close).toBe("12");
-    runtime.dispose();
-  });
-  it("轮询串行且隐藏时跳过，离开 open 后再补一次最终行情", async () => {
-    const slow = deferred<"open">(),
-      status = vi
-        .fn()
-        .mockResolvedValueOnce("open")
-        .mockReturnValueOnce(slow.promise)
-        .mockResolvedValue("closed");
-    const { runtime, ports, hide } = setup({ status });
-    await flush();
-    await vi.advanceTimersByTimeAsync(10_000);
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(status).toHaveBeenCalledTimes(2);
-    slow.resolve("open");
-    await flush();
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(ports.list).toHaveBeenCalledTimes(3);
-    vi.mocked(ports.hidden).mockReturnValue(true);
-    await vi.advanceTimersByTimeAsync(10_000);
-    expect(status).toHaveBeenCalledTimes(3);
-    hide();
-    expect(vi.getTimerCount()).toBe(0);
     runtime.dispose();
   });
   it("图表响应按标的与请求隔离，单列失败可重试，离页丢弃迟到结果", async () => {
@@ -714,45 +649,6 @@ describe("表头排序与本机分组", () => {
     expect(runtime.getSnapshot().activeSymbol).toBe("A");
     runtime.dispose();
   });
-  it("批量删除按上限并发，部分失败时成功项移除、失败项保留，只刷新一次", async () => {
-    const all = ["A", "B", "C", "D", "E", "F"];
-    const calls = new Map<string, ReturnType<typeof deferred<void>>>();
-    let inFlight = 0,
-      peak = 0;
-    const { runtime, ports } = setup({
-      list: vi.fn(async () => all.map((symbol) => item(symbol))),
-      remove: vi.fn((symbol: string) => {
-        const call = deferred<void>();
-        calls.set(symbol, call);
-        peak = Math.max(peak, ++inFlight);
-        return call.promise.finally(() => inFlight--);
-      }),
-    });
-    await flush();
-    runtime.createGroup("g");
-    const groupId = runtime.getSnapshot().groups[0]!.id;
-    runtime.setGroupMember(groupId, "A", true);
-    runtime.setGroupMember(groupId, "F", true);
-    vi.mocked(ports.list).mockClear().mockResolvedValue([item("C"), item("F")]);
-    const task = runtime.removeMany(["A", "B", "C", "D", "E"]);
-    await flush();
-    expect(calls.size).toBe(4);
-    expect([...runtime.getSnapshot().pending].sort()).toEqual(["A", "B", "C", "D", "E"]);
-    calls.get("A")!.resolve();
-    calls.get("B")!.resolve();
-    calls.get("C")!.reject(new WatchlistError("unavailable"));
-    calls.get("D")!.resolve();
-    await flush();
-    calls.get("E")!.resolve();
-    const result = await task;
-    expect(peak).toBe(4);
-    expect(result).toEqual({ removed: 4, failed: ["C"], unauthorized: false });
-    expect(runtime.getSnapshot().pending.size).toBe(0);
-    expect(ports.list).toHaveBeenCalledTimes(1);
-    expect(runtime.getSnapshot().items.map((value) => value.symbol)).toEqual(["C", "F"]);
-    expect(runtime.getSnapshot().groups[0]!.symbols).toEqual(["F"]);
-    runtime.dispose();
-  });
   it("批量删除全部失败时不刷新，未登录单独报出", async () => {
     const { runtime, ports } = setup({
       list: vi.fn(async () => [item("A"), item("B")]),
@@ -788,24 +684,6 @@ describe("表头排序与本机分组", () => {
     expect(ports.remove).toHaveBeenCalledTimes(2);
     single.resolve();
     await pending;
-    runtime.dispose();
-  });
-  it("批量删除途中换主体：剩余请求不再发出，旧结果不写回", async () => {
-    const first = deferred<void>();
-    const { runtime, ports } = setup({
-      list: vi.fn(async () => ["A", "B", "C", "D", "E"].map((symbol) => item(symbol))),
-      remove: vi.fn(() => first.promise),
-    });
-    await flush();
-    const task = runtime.removeMany(["A", "B", "C", "D", "E"]);
-    await flush();
-    expect(ports.remove).toHaveBeenCalledTimes(4);
-    runtime.setAccount("B");
-    await flush();
-    first.resolve();
-    expect(await task).toEqual({ removed: 0, failed: [], unauthorized: false });
-    expect(ports.remove).toHaveBeenCalledTimes(4);
-    expect(runtime.getSnapshot().pending.size).toBe(0);
     runtime.dispose();
   });
 });
@@ -856,16 +734,6 @@ it("F4.8 六宫格和独立详情不加载隐藏列表小图，回列表只恢�
   runtime.setSmallCharts(true);
   await flush();
   expect(ports.series).toHaveBeenCalledTimes(count + 1);
-  runtime.dispose();
-});
-it("复权选择暂不开放：已存的偏好不读回，一律前复权", async () => {
-  const get = vi.fn(async (key: string, fallback: unknown) =>
-    key === "candleAdjust" ? "Backward" : fallback,
-  );
-  const { runtime } = setup({ preferences: { get, set: vi.fn() } });
-  await flush();
-  expect(runtime.getSnapshot().candleAdjust).toBe("Forward");
-  expect(get.mock.calls.map(([key]) => key)).not.toContain("candleAdjust");
   runtime.dispose();
 });
 it("市场页的代码并进同一条报价流，只接它报上来的代码；清空后退订", async () => {

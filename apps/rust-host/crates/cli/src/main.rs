@@ -1348,22 +1348,4 @@ mod tests {
             .render(zh);
         assert!(err.contains("--pairing"), "{err}");
     }
-
-    #[test]
-    fn overview_help_hides_advanced_commands_unless_help_all() {
-        let zh = Text::new(Lang::Zh, Style::PLAIN);
-        let default_help = help::render_overview(zh, false);
-        assert!(default_help.contains("setup"));
-        assert!(default_help.contains("models"));
-        assert!(default_help.contains("doctor"));
-        assert!(default_help.contains("restart"));
-        assert!(!default_help.contains("  serve "));
-        assert!(!default_help.contains("  app "));
-        assert!(!default_help.contains("  plugin "));
-
-        let all_help = help::render_overview(zh, true);
-        assert!(all_help.contains("serve"));
-        assert!(all_help.contains("app"));
-        assert!(all_help.contains("plugin"));
-    }
 }

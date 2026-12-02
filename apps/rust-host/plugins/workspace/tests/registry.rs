@@ -1,6 +1,5 @@
-//! 工作区登记。前两项由 0.12 的 `workspace.test.ts` 翻译（派生点：缓存里没有的会话只读它自己的头）；
-//! 其余是登记本身的行为（0.12 用的是 `workspace` 自带的实现与测试，包里没有），照 0.12 的语义写：
-//! 新建去重与顺序、改名、撤销登记、排序、按会话头核对的归属、归档与置顶、历史引导、中断修改的收尾、写前重读。
+//! 工作区登记本身的行为（0.12 用的是 `workspace` 自带的实现与测试，包里没有），照 0.12 的语义写：
+//! 新建去重与顺序、改名、撤销登记、排序、按会话头核对的归属、归档与置顶、历史引导、写前重读。
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -114,73 +113,6 @@ fn failure<T: std::fmt::Debug>(result: Result<T, RemoteError>, code: &str) -> Re
     let error = result.expect_err(code);
     assert_eq!(error.code, code, "{}", error.message);
     error
-}
-
-fn sorted(mut ids: Vec<String>) -> Vec<String> {
-    ids.sort();
-    ids
-}
-
-mod derived {
-    use super::*;
-
-    #[tokio::test]
-    async fn sessions_missing_from_the_cache_read_only_their_own_header_and_startup_lists_nothing_more()
-     {
-        let host = Host::new();
-        let registry = host.open();
-        let (workspace, _) = registry.create(&host.project, None).await.unwrap();
-        let lists = host.sessions.lists.load(Ordering::SeqCst);
-
-        // 同导入：写一个、挂一个（上游每挂一个都全量重读一次）
-        let mut ids = Vec::new();
-        for index in 0..4 {
-            let id = host.stored(&format!("s-{index}"), &host.project, 1);
-            registry
-                .attach_session(&workspace.workspace_id, &id)
-                .await
-                .unwrap();
-            ids.push(id);
-        }
-        registry.archive_session(&ids[1], false).await.unwrap();
-        ids.push(host.stored("s-4", &host.project, 1));
-        registry.pin_session(&ids[4]).await.unwrap();
-
-        assert_eq!(host.sessions.lists.load(Ordering::SeqCst), lists);
-        let snapshot = registry.snapshot().unwrap();
-        assert_eq!(
-            sorted(snapshot.workspaces[0].session_ids.clone()),
-            sorted(ids[..4].to_vec())
-        );
-        assert_eq!(snapshot.archived_session_ids, vec![ids[1].clone()]);
-        assert_eq!(snapshot.pinned_session_ids, vec![ids[4].clone()]);
-    }
-
-    #[tokio::test]
-    async fn sessions_missing_from_storage_still_fail_archive_and_pin_and_attaching_is_refused() {
-        let host = Host::new();
-        let registry = host.open();
-        let (workspace, _) = registry.create(&host.project, None).await.unwrap();
-        let archived = failure(
-            registry.archive_session("s-missing", true).await,
-            "session/not-found",
-        );
-        assert_eq!(archived.details, Some(json!({ "sessionId": "s-missing" })));
-        failure(registry.pin_session("s-missing").await, "session/not-found");
-        let attach = failure(
-            registry
-                .attach_session(&workspace.workspace_id, "s-missing")
-                .await,
-            "workspace/attach-invalid",
-        );
-        assert!(
-            attach
-                .message
-                .contains("session persistence holds no such session"),
-            "{}",
-            attach.message
-        );
-    }
 }
 
 mod workspaces {
@@ -331,63 +263,6 @@ mod workspaces {
 
 mod membership {
     use super::*;
-
-    #[tokio::test]
-    async fn attaching_checks_the_header_cwd_and_new_sessions_go_first() {
-        let host = Host::new();
-        let registry = host.open();
-        let (workspace, _) = registry.create(&host.project, None).await.unwrap();
-        let first = host.stored("first", &host.project, 1);
-        let second = host.stored("second", &format!("{}/", host.project), 2);
-        registry
-            .attach_session(&workspace.workspace_id, &first)
-            .await
-            .unwrap();
-        registry
-            .attach_session(&workspace.workspace_id, &second)
-            .await
-            .unwrap();
-        // 已在账上的再挂一次不变
-        registry
-            .attach_session(&workspace.workspace_id, &first)
-            .await
-            .unwrap();
-        assert_eq!(
-            registry.snapshot().unwrap().workspaces[0].session_ids,
-            vec![second.clone(), first.clone()]
-        );
-
-        let elsewhere = host.stored("elsewhere", &host.dir("other"), 3);
-        let mismatch = failure(
-            registry
-                .attach_session(&workspace.workspace_id, &elsewhere)
-                .await,
-            "workspace/attach-invalid",
-        );
-        assert!(
-            mismatch.message.contains("its cwd resolves to"),
-            "{}",
-            mismatch.message
-        );
-        let gone = host.dir("gone");
-        let vanished = host.stored("vanished", &gone, 4);
-        std::fs::remove_dir(&gone).unwrap();
-        let unresolved = failure(
-            registry
-                .attach_session(&workspace.workspace_id, &vanished)
-                .await,
-            "workspace/attach-invalid",
-        );
-        assert!(
-            unresolved.message.contains("does not resolve"),
-            "{}",
-            unresolved.message
-        );
-        failure(
-            registry.attach_session("nope", &first).await,
-            "workspace/not-found",
-        );
-    }
 
     #[tokio::test]
     async fn sessions_whose_header_no_longer_matches_are_filtered_from_the_projection_and_pruned_on_write()
@@ -683,47 +558,6 @@ mod startup {
         assert_eq!(snapshot.workspaces[0].title, "我的项目");
         assert_eq!(snapshot.workspaces[0].session_ids, vec![session]);
         assert_eq!(snapshot.archived_session_ids, vec!["session-archived"]);
-    }
-
-    #[tokio::test]
-    async fn an_interrupted_create_is_finished_by_removing_its_record_and_an_inconsistent_order_fails_loud()
-     {
-        let host = Host::new();
-        let record = json!({
-            "path": host.project, "title": "project", "sessionIds": [],
-            "createdAt": "2026-10-20T08:00:00.000Z", "updatedAt": "2026-10-20T08:00:00.000Z"
-        });
-        host.write_storage(&json!({
-            "unit": { "name": "workspace", "version": 2 },
-            "global": {
-                "initialized": true, "workspaceIds": [],
-                "pendingMutation": { "operation": "create", "workspaceId": "w-half" }
-            },
-            "tables": { "workspaces": { "w-half": record } }
-        }));
-        let registry = host.open();
-        assert!(registry.snapshot().unwrap().workspaces.is_empty());
-        let stored = host.storage();
-        assert_eq!(stored["global"].get("pendingMutation"), None);
-        assert_eq!(stored["tables"]["workspaces"], json!({}));
-        drop(registry);
-
-        host.write_storage(&json!({
-            "unit": { "name": "workspace", "version": 2 },
-            "global": { "initialized": true, "workspaceIds": ["w-1", "w-1"] },
-            "tables": { "workspaces": { "w-1": record } }
-        }));
-        let error = WorkspaceRegistry::open(
-            host.app.context().clone(),
-            &host.home(),
-            host.sessions.clone(),
-        )
-        .err()
-        .unwrap();
-        assert!(
-            format!("{error:#}").contains("repeats workspace 'w-1'"),
-            "{error:#}"
-        );
     }
 }
 

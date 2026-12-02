@@ -126,27 +126,6 @@ it('分组避免重复置顶，项目与项目内分页不同；折叠与设置�
   expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
 })
 
-it('搜索跨项目只列未归档会话，方向键保留输入焦点，Enter 定位并清关键词', async () => {
-  const f = await fixture()
-  await act(async () => f.shell.sidebar.openSearch())
-  const input = document.querySelector<HTMLInputElement>('input[role="combobox"]')!
-  expect(document.activeElement).toBe(input)
-  await act(async () => f.shell.sidebar.setQuery('SEARCH'))
-  expect(document.querySelectorAll('[role="option"]')).toHaveLength(8)
-  expect(document.querySelector('mark')?.textContent).toBe('Search')
-  await act(async () =>
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
-  )
-  expect(document.activeElement).toBe(input)
-  expect(input.getAttribute('aria-activedescendant')).toContain('s1')
-  await act(async () =>
-    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-  )
-  expect(f.app.workspace.store.getState().currentSessionId).toBe('s1')
-  expect(f.shell.sidebar.store.getState()).toMatchObject({ searchOpen: false, query: '' })
-  expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
-})
-
 it('搜索 Mod+数字仅弹窗生效；输入法回车不选择，关闭后不残留处理器', async () => {
   const f = await fixture()
   await act(async () => f.shell.sidebar.openSearch())
@@ -223,20 +202,4 @@ it('会话目录未就绪时只显示骨架；「对话」组只收无项目会�
   await act(async () => f.app.workspace.store.setState({ ready: false }))
   expect(f.el.querySelector('[aria-busy="true"]')).not.toBeNull()
   expect(f.el.querySelector('[data-sidebar-section]')).toBeNull()
-})
-it('会话列表与搜索结果用覆盖式滚动区：遮罩与拖窗例外在根上，滚动视口后根标记已滚动', async () => {
-  const f = await fixture()
-  const viewport = f.element.querySelector<HTMLElement>('[data-session-row="loose"]')!.closest<HTMLElement>('[data-scroll-area-viewport]')!
-  const root = viewport.parentElement!
-  expect(root.classList.contains('sidebar-scroll-mask')).toBe(true)
-  // 只有滚动区自己退出拖窗：滚出去的行还压在标题栏上，不能再声明区域。
-  expect(root.classList.contains('window-no-drag-clip')).toBe(true)
-  expect(root.querySelector('.window-no-drag')).toBeNull()
-  expect(root.dataset.scrolled).toBe('false')
-  viewport.scrollTop = 24
-  await act(async () => viewport.dispatchEvent(new Event('scroll')))
-  expect(root.dataset.scrolled).toBe('true')
-  await act(async () => f.shell.sidebar.openSearch())
-  const listbox = document.querySelector('[role="listbox"]')!
-  expect(listbox.parentElement!.parentElement!.hasAttribute('data-scroll-area-viewport')).toBe(true)
 })

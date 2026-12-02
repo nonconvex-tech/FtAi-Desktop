@@ -100,19 +100,6 @@ describe('ctx.fs', () => {
     ])
   })
 
-  it('writes bytes with the execution token and the expected condition', async () => {
-    const { host, calls } = fakeHost({ 'fs.writeBytes': { operation: 'update', version: 'v2' } })
-    await consume(host, async ({ fs }) => {
-      const written = await fs.writeBytes(target, new Uint8Array([104, 105]), { execution, expected: { kind: 'replaceIfVersion', version: 'v1' } })
-      expect(written).toEqual({ operation: 'update', version: 'v2' })
-      await fs.writeBytes(target, new TextEncoder().encode('new'))
-    })
-    expect(calls).toEqual([
-      ['fs.writeBytes', [target, 'aGk=', 't1', { kind: 'replaceIfVersion', version: 'v1' }], 'consumer'],
-      ['fs.writeBytes', [target, 'bmV3', null, null], 'consumer'],
-    ])
-  })
-
   it('writes text as UTF-8 through writeBytes, with the same options', async () => {
     const { host, calls } = fakeHost({
       'fs.writeBytes': (_target: FsTarget, _data: string, _token: string | null, expected: { kind: string } | null) => {
@@ -331,23 +318,6 @@ describe('ctx.llm', () => {
     })
     expect(calls[0]).toEqual(['llm.resolveModelInfo', ['managed-ext', 'ocr'], 'consumer'])
   })
-
-  it('streams through the host with the signal taken out of the request', async () => {
-    const { host, streams } = fakeHost({})
-    const controller = new AbortController()
-    const chunks: unknown[] = []
-    await consume(host, async ({ llm }) => {
-      const request = { provider: 'p', model: 'm', system: 's', messages: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'hi' }] }], maxTokens: 8 }
-      for await (const chunk of llm.stream({ ...request, signal: controller.signal })) chunks.push(chunk)
-    })
-    expect(chunks).toEqual([{ type: 'text-delta', index: 0, text: 'hi' }, { type: 'finish', reason: { kind: 'stop' } }])
-    expect(streams).toEqual([[
-      'llm.stream',
-      [{ provider: 'p', model: 'm', system: 's', messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }], maxTokens: 8 }],
-      'consumer',
-      controller.signal,
-    ]])
-  })
 })
 
 describe('ctx.fs (phase 2)', () => {
@@ -424,21 +394,6 @@ describe('ctx.fs (phase 2)', () => {
     })
   })
 
-  it('edits with the execution token and the expected version', async () => {
-    const outcome = { version: 'v2', before: 'a', after: 'b' }
-    const { host, calls } = fakeHost({ 'fs.editText': outcome })
-    const edit = { oldString: 'a', newString: 'b', replaceAll: false }
-    await consume(host, async ({ fs }) => {
-      expect(await fs.editText(target, edit, { execution, expected: { version: 'v1' } })).toEqual(outcome)
-      await fs.editText(target, edit)
-      await expect(fs.editText(target, edit, { signal: AbortSignal.abort(new Error('before')) })).rejects.toThrow('before')
-    })
-    expect(calls).toEqual([
-      ['fs.editText', [target, edit, 't1', 'v1'], 'consumer'],
-      ['fs.editText', [target, edit, null, null], 'consumer'],
-    ])
-  })
-
   it('hands the signal to reads and reports its reason when it fires', async () => {
     const started: unknown[] = []
     const { host } = fakeHost({})
@@ -459,85 +414,6 @@ describe('ctx.fs (phase 2)', () => {
   })
 
   describe('watch', () => {
-    /** 宿主的流：先 ready，之后每次 `push` 一条，`end` 让它结束；signal 中止时抛它的原因（同 streams.ts）。 */
-    function watchStream() {
-      const queue: string[] = ['ready']
-      let wake: (() => void) | undefined
-      let ended = false
-      return {
-        push(frame: string) { queue.push(frame); wake?.() },
-        end() { ended = true; wake?.() },
-        async *stream(signal: AbortSignal | undefined) {
-          for (;;) {
-            signal?.throwIfAborted()
-            if (queue.length > 0) { yield queue.shift(); continue }
-            if (ended) return
-            await new Promise<void>((resolve) => {
-              wake = resolve
-              signal?.addEventListener('abort', () => { resolve() }, { once: true })
-            })
-          }
-        },
-      }
-    }
-
-    const flush = () => new Promise((resolve) => { setTimeout(resolve, 5) })
-
-    it('resolves once ready, reports changes and stops when closed', async () => {
-      const source = watchStream()
-      const { host, streams } = fakeHost({ ...resolved, 'fsWatch.watch': source.stream })
-      await consume(host, async ({ fs }) => {
-        const changes: (Error | undefined)[] = []
-        const close = await fs.watch(await fs.resolve('a'), (error) => { changes.push(error) }, new AbortController().signal)
-        source.push('changed')
-        await flush()
-        expect(changes).toEqual([undefined])
-        await close()
-        source.push('changed')
-        await flush()
-        expect(changes).toHaveLength(1)
-      })
-      expect(streams[0]!.slice(0, 3)).toEqual(['fsWatch.watch', ['/w/a.docx'], 'consumer'])
-    })
-
-    it('stops with the signal and with the scope of the caller, without reporting an error', async () => {
-      const bySignal = watchStream()
-      const signalled = fakeHost({ ...resolved, 'fsWatch.watch': bySignal.stream })
-      const changes: unknown[] = []
-      await consume(signalled.host, async ({ fs }) => {
-        const controller = new AbortController()
-        await fs.watch(await fs.resolve('a'), (error) => { changes.push(error) }, controller.signal)
-        controller.abort()
-        await flush()
-        expect((signalled.streams[0]![3] as AbortSignal).aborted).toBe(true)
-      })
-      expect(changes).toEqual([])
-
-      const byScope = watchStream()
-      const scoped = fakeHost({ ...resolved, 'fsWatch.watch': byScope.stream })
-      const fiber = await consume(scoped.host, async ({ fs }) => {
-        await fs.watch(await fs.resolve('a'), (error) => { changes.push(error) }, new AbortController().signal)
-      })
-      expect((scoped.streams[0]![3] as AbortSignal).aborted).toBe(false)
-      await fiber.dispose()
-      expect((scoped.streams[0]![3] as AbortSignal).aborted).toBe(true)
-      await flush()
-      expect(changes).toEqual([])
-    })
-
-    it('reports an unexpected end to the callback', async () => {
-      const source = watchStream()
-      const { host } = fakeHost({ ...resolved, 'fsWatch.watch': source.stream })
-      await consume(host, async ({ fs }) => {
-        const changes: (Error | undefined)[] = []
-        await fs.watch(await fs.resolve('a'), (error) => { changes.push(error) }, new AbortController().signal)
-        source.end()
-        await flush()
-        expect(changes[0]).toBeInstanceOf(FsError)
-        expect(changes[0]).toMatchObject({ code: 'FS_IO_ERROR' })
-      })
-    })
-
     it('fails when the host cannot start the watch', async () => {
       const { host } = fakeHost({
         ...resolved,

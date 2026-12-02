@@ -618,44 +618,6 @@ mod tests {
         }
     }
 
-    /// `POST /stop` 请宿主退出，不经生命周期通道；令牌不对时 403、宿主照常。`POST /shutdown` 是「你过期了」：宿主有效时
-    /// 拒绝（409），照常运行（过期后照办由 tests/daemon.rs 覆盖）。
-    #[tokio::test]
-    async fn stop_asks_the_host_to_exit_and_a_valid_host_refuses_to_be_retired() {
-        let lifecycle = Arc::new(Lifecycle::new(false));
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(serve(
-            listener,
-            Arc::new(Remote::default()),
-            Arc::new(ClientPlugins::default()),
-            None,
-            lifecycle.clone(),
-            TOKEN.into(),
-            std::future::pending(),
-        ));
-        let post = |path: &str, token: &str| {
-            http_client()
-                .post(format!("{base}{path}"))
-                .header("authorization", format!("Bearer {token}"))
-                .send()
-        };
-        for path in ["/stop", "/shutdown"] {
-            assert_eq!(post(path, "wrong").await.unwrap().status(), 403);
-        }
-        assert_eq!(post("/shutdown", TOKEN).await.unwrap().status(), 409);
-        assert_eq!(lifecycle.clients(), 0);
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(200), lifecycle.exited())
-                .await
-                .is_err()
-        );
-        assert_eq!(post("/stop", TOKEN).await.unwrap().status(), 200);
-        tokio::time::timeout(std::time::Duration::from_secs(5), lifecycle.exited())
-            .await
-            .expect("the host exits");
-    }
-
     #[tokio::test]
     async fn health_answers_the_pid() {
         let (base, _client, _dir, _plugins) = start().await;

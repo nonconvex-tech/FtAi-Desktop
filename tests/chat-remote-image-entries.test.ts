@@ -36,9 +36,6 @@ it('用户文件预览保留网络图，普通文件仍经生产 workbench 读�
 it('审阅的 Markdown 富预览保留用户文件网络图',async()=>{
   const f=await fixture();await f.render(h(DiffContent,{path:'/Users/demo/work/readme.md',before:'',after:MARKDOWN,diff:'',ownerId:'a',scopeId:'proof',visible:true,options:normalizeChangeViewOptions(null)}));expect(f.el.querySelector(`img[src="${REMOTE}"]`)).not.toBeNull()
 })
-it('没有 blocks 的助手回退正文仍阻止网络图',async()=>{
-  const f=await fixture();await f.render(h(Message,{entry:entry(message({role:'assistant'}))}));expect(f.el.querySelector('img')).toBeNull();expect(f.el.textContent).toContain('图片：公告图')
-})
 it('历史消息相对图片按所属会话 cwd，不能读取前台另一个会话目录',async()=>{
   const f=await fixture();f.events.sessions.emit({ready:true,sessions:[hostSession('a',{cwd:'/Users/demo/history'}),hostSession('b',{cwd:'/Users/demo/current'})],sideChats:[]});f.app.workspace.selectSession('b')
   f.services.content.files.stat.mockResolvedValue({exists:true,isFile:true,isDirectory:false,sizeBytes:1});f.services.content.files.read.mockResolvedValue({exists:true,isFile:true,isDirectory:false,text:null,base64:'AAAA',mimeType:'image/png',tooLarge:false,sizeBytes:1})

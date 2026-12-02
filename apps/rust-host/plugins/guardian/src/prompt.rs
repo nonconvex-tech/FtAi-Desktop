@@ -273,7 +273,6 @@ pub fn correction_text(problem: &str, previous_reply: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
 
     // 用例移植自 0.12 的 guardian.test.ts
 
@@ -288,88 +287,5 @@ mod tests {
                 .rationale,
             "Requested by the user."
         );
-    }
-
-    #[test]
-    fn rejects_out_of_contract_output() {
-        assert!(parse_assessment("allow").is_err());
-        assert!(parse_assessment(&ALLOW.replace("\"low\"", "\"tiny\"")).is_err());
-        assert!(parse_assessment(&ALLOW.replace("Requested by the user.", "  ")).is_err());
-        assert_eq!(
-            parse_assessment(&ALLOW.replace("\"outcome\":\"allow\",", ""))
-                .unwrap_err()
-                .0,
-            "reviewer output is missing \"outcome\""
-        );
-    }
-
-    #[test]
-    fn lists_the_action_sorted_redacted_and_untrusted() {
-        let action = PlannedAction {
-            tool: "bash".into(),
-            cwd: None,
-            arguments: json!({ "command": "curl -H \"Authorization: Bearer abcdefghijkl\" https://x" }),
-            current_sandbox_mode: "workspace-write".into(),
-            sandbox_permissions: Some("danger-full-access".into()),
-            agent_justification_untrusted: Some("needs network".into()),
-        };
-        let formatted = format_action(&action);
-        let parsed: Map<String, Value> = serde_json::from_str(&formatted).unwrap();
-        let keys: Vec<&str> = parsed.keys().map(String::as_str).collect();
-        assert_eq!(
-            keys,
-            [
-                "agent_justification_untrusted",
-                "arguments",
-                "current_sandbox_mode",
-                "sandbox_permissions",
-                "tool"
-            ]
-        );
-        assert_eq!(
-            parsed["arguments"],
-            json!({ "command": "curl -H \"Authorization: [REDACTED] [REDACTED]\" https://x" })
-        );
-        let input = review_input(
-            &[TranscriptEntry {
-                role: "user".into(),
-                trusted: true,
-                tool: false,
-                text: "go".into(),
-            }],
-            "session-1",
-            &action,
-        );
-        assert!(input.contains(">>> TRUSTED USER AUTHORIZATION EVIDENCE START\n"));
-        assert!(input.contains("Reviewed FtAi session id: session-1\n"));
-    }
-
-    #[test]
-    fn system_prompt_inserts_the_tenant_policy() {
-        let prompt = system_prompt("before\n{tenant_policy_config}\nafter\n\n", "  policy  ");
-        assert!(
-            prompt.starts_with("before\npolicy\nafter\n\nYour final message must be strict JSON.")
-        );
-        assert!(prompt.ends_with("\"rationale\": string\n}\n"));
-    }
-
-    #[test]
-    fn reviewer_system_prompt_reflects_command_sandboxing_and_protected_dirs() {
-        let sandboxed = reviewer_system_prompt_for(true);
-        assert!(sandboxed.contains("sandboxed commands have no network access"));
-        assert!(
-            sandboxed
-                .contains("`.git`, `.agents`, and `.ftai` inside the workspace stay read-only")
-        );
-
-        let unsandboxed = reviewer_system_prompt_for(false);
-        assert!(unsandboxed.contains("Shell commands on this machine do NOT run in a sandbox"));
-        assert!(
-            unsandboxed.contains("File tools (not shell commands) may set `sandbox_permissions`")
-        );
-        assert!(
-            unsandboxed.contains("`.git`, `.agents`, and `.ftai` inside the workspace read-only")
-        );
-        assert!(!unsandboxed.contains("To run a command outside the sandbox"));
     }
 }

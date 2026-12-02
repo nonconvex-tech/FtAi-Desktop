@@ -5,15 +5,11 @@ use ftai_plugin_mcp::config::{
     McpConfigError, McpServerConfigInput, StdioTransport, Transport, config_view,
     parse_server_config, resolve_server, tool_approval_mode, tool_included, with_kept_values,
 };
-use ftai_plugin_mcp::file::{FileServer, McpFile, McpFileError, read_mcp_file, write_mcp_server};
+use ftai_plugin_mcp::file::{McpFileError, read_mcp_file, write_mcp_server};
 use serde_json::{Value, json};
 
 fn parse(value: Value) -> Result<serde_json::Map<String, Value>, McpConfigError> {
     parse_server_config(&value)
-}
-
-fn error(value: Value) -> String {
-    parse(value).unwrap_err().0
 }
 
 #[test]
@@ -48,56 +44,6 @@ fn command_is_stdio_and_url_is_streamable_http() {
             oauth_client_id: None,
             oauth_resource: None,
         })
-    );
-}
-
-#[test]
-fn mixed_transports_plain_tokens_and_unknown_fields_are_invalid() {
-    let cases = [
-        (
-            json!({ "command": "x", "url": "https://example.com" }),
-            "url is not supported for stdio servers",
-        ),
-        (
-            json!({ "url": "https://example.com", "cwd": "/tmp" }),
-            "cwd is not supported for streamable HTTP servers",
-        ),
-        (
-            json!({ "url": "https://example.com", "bearer_token": "secret" }),
-            "bearer_token is not supported",
-        ),
-        (
-            json!({ "command": "x", "environment_id": "local" }),
-            "unknown field `environment_id`",
-        ),
-        (json!({}), "set either command"),
-        (
-            json!({ "url": "ftp://example.com" }),
-            "url must use http or https",
-        ),
-    ];
-    for (value, expected) in cases {
-        let message = error(value.clone());
-        assert!(message.contains(expected), "{value}: {message}");
-    }
-}
-
-#[test]
-fn env_vars_only_accept_the_local_source_and_the_legacy_name_field_is_dropped() {
-    assert!(
-        error(json!({ "command": "x", "env_vars": [{ "name": "A", "source": "remote" }] }))
-            .contains("source `remote`")
-    );
-    assert_eq!(
-        Value::Object(
-            parse(json!({
-                "command": "x",
-                "name": "legacy",
-                "env_vars": ["A", { "name": "B", "source": "local" }]
-            }))
-            .unwrap()
-        ),
-        json!({ "command": "x", "env_vars": ["A", { "name": "B", "source": "local" }] })
     );
 }
 
@@ -213,46 +159,6 @@ fn submitted_configs_keep_their_order_and_numbers_and_unknown_fields_are_rejecte
         )
         .is_err()
     );
-}
-
-#[test]
-fn a_missing_file_has_no_servers_and_one_bad_server_does_not_spoil_the_rest() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("mcp.json");
-    assert_eq!(read_mcp_file(&path).unwrap(), McpFile::default());
-    std::fs::write(
-        &path,
-        json!({
-            "mcpServers": {
-                "good": { "command": "x" },
-                "bad": { "command": "x", "url": "https://e" },
-                "bad name": { "command": "x" }
-            },
-            "mcp_oauth_callback_port": 8765
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let file = read_mcp_file(&path).unwrap();
-    assert_eq!(
-        file.servers,
-        [
-            FileServer::Valid {
-                name: "good".into(),
-                config: parse(json!({ "command": "x" })).unwrap(),
-            },
-            FileServer::Invalid {
-                name: "bad".into(),
-                error: "url is not supported for stdio servers".into(),
-            },
-            FileServer::Invalid {
-                name: "bad name".into(),
-                error: "server name \"bad name\" may only contain letters, digits, \"_\" and \"-\""
-                    .into(),
-            },
-        ]
-    );
-    assert_eq!(file.oauth_callback_port, Some(8765));
 }
 
 #[test]

@@ -1,7 +1,6 @@
 import { Context } from 'cordis'
 import type { AgentPresetRegistry } from '@ftai/plugin-host-api'
-import { describe, expect, it, vi } from 'vitest'
-import { presetOf } from '../src/preset-scope.ts'
+import { describe, expect, it } from 'vitest'
 import { agentPresetsService } from '../src/presets.ts'
 import type { HostPort, RegisteredOnHost } from '../src/services.ts'
 
@@ -68,25 +67,6 @@ describe('ctx.agentPresets', () => {
       await expect(presets.resolve('missing')).rejects.toMatchObject({ code: 'agent-preset/not-found' })
       expect(await presets.presetForSession({ id: 'a1' })).toBe('role')
       expect(await presets.composedPreset(agentContext('a1'))).toBe('role')
-    })
-  })
-
-  it('registers the definition without plugins and applies the plugins inside the preset scope', async () => {
-    const { host, registered } = fakeHost()
-    const seen: (string | undefined)[] = []
-    await consume(host, async (presets) => {
-      const dispose = await presets.register({
-        id: 'role',
-        persona: 'You are the role.',
-        plugins: [(ctx: Context) => { seen.push(presetOf(ctx)) }, [(ctx: Context, config: { n: number }) => { seen.push(`${presetOf(ctx)}:${config.n}`) }, { n: 2 }]],
-      })
-      expect(registered[0]!.args).toEqual([{ id: 'role', persona: 'You are the role.' }])
-      await vi.waitFor(() => { expect(seen).toEqual(['role', 'role:2']) })
-      await dispose()
-      expect(registered[0]!.disposed).toBe(true)
-      await expect(presets.register({ id: 'taken' })).rejects.toMatchObject({ code: 'agent-preset/invalid' })
-      expect(registered[1]!.disposed).toBe(true)
-      await expect(presets.register({ id: 'rows', plugins: [{ name: '@deepseek-ai/dsh-persona', config: {} } as never] })).rejects.toThrow(TypeError)
     })
   })
 

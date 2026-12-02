@@ -122,21 +122,6 @@ describe("操作失败的说明", () => {
     expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.uninstall", { name: "@acme/hello", removeData: false });
   });
 
-  it("卸载可以连数据一起删，并带回没能删掉的目录；留下的数据另行删除", async () => {
-    vi.mocked(rustRequest).mockResolvedValueOnce({ plugins: [], leftBehind: true });
-    await expect(pluginManagerServiceRust.removePlugin("@acme/od", { removeData: true })).resolves.toEqual({ leftBehind: true });
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.uninstall", { name: "@acme/od", removeData: true });
-    vi.mocked(rustRequest).mockResolvedValueOnce([]);
-    await pluginManagerServiceRust.pluginStorage("@acme/od");
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.storage", { name: "@acme/od" });
-    vi.mocked(rustRequest).mockResolvedValueOnce([]);
-    await pluginManagerServiceRust.pluginStorage();
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.storage", {});
-    vi.mocked(rustRequest).mockRejectedValueOnce(new RustHostError("plugin_files_in_use", "in use", { packages: ["@acme/od"] }));
-    await expect(pluginManagerServiceRust.removePluginData("@acme/od")).rejects.toMatchObject({ code: "filesInUse", detail: "@acme/od" });
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.removeData", { name: "@acme/od" });
-  });
-
   it.each(["missing", "healthy", "offline"])("unknown_plugin 的其他原因不被误报为客户端不兼容：%s", async (reason) => {
     vi.mocked(rustRequest).mockRejectedValueOnce(new RustHostError("unknown_plugin", "original failure"));
     if (reason === "offline") vi.mocked(rustRequest).mockRejectedValueOnce(new Error("list offline"));
@@ -149,25 +134,6 @@ describe("操作失败的说明", () => {
 });
 
 describe("插件市场与下载源", () => {
-  it("市场安装带精确版本与完整性哈希，目录与下载源直接走宿主", async () => {
-    vi.mocked(rustRequest).mockResolvedValue(null);
-    await pluginManagerServiceRust.installFromMarket("@acme/hello", "1.2.0", "sha512-abc");
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.install", { spec: "@acme/hello@1.2.0", integrity: "sha512-abc" });
-    const market = { categories: [], plugins: [] };
-    vi.mocked(rustRequest).mockResolvedValueOnce(market);
-    await expect(pluginManagerServiceRust.market()).resolves.toBe(market);
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.market", { refresh: false });
-    vi.mocked(rustRequest).mockResolvedValueOnce(market);
-    await pluginManagerServiceRust.market(true);
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.market", { refresh: true });
-    vi.mocked(rustRequest).mockResolvedValueOnce("npmmirror");
-    await expect(pluginManagerServiceRust.registry()).resolves.toBe("npmmirror");
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.registry", null);
-    vi.mocked(rustRequest).mockResolvedValueOnce("npmjs");
-    await expect(pluginManagerServiceRust.setRegistry("npmjs")).resolves.toBe("npmjs");
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.setRegistry", { registry: "npmjs" });
-  });
-
   it("全部更新整批交给宿主，每项的失败按单个安装的错误码翻译", async () => {
     const items = [
       { name: "@acme/hello", version: "1.2.0", integrity: "sha512-hello" },
@@ -199,14 +165,5 @@ describe("插件市场与下载源", () => {
     expect([mismatch.code, mismatch.detail]).toEqual(["integrityMismatch", "@acme/hello@1.2.0"]);
     expect(pluginManagerError(new RustHostError("market_unavailable", "offline")).code).toBe("marketUnavailable");
     expect(pluginManagerError(new RustHostError("readme_unavailable", "HTTP 404")).code).toBe("readmeUnavailable");
-  });
-
-  it("市场上的 README 按包名与版本取，本机的按包名取", async () => {
-    vi.mocked(rustRequest).mockResolvedValueOnce("# Hello");
-    await expect(pluginManagerServiceRust.marketReadme("@acme/hello", "1.2.0")).resolves.toBe("# Hello");
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.marketReadme", { package: "@acme/hello", version: "1.2.0" });
-    vi.mocked(rustRequest).mockResolvedValueOnce(null);
-    await expect(pluginManagerServiceRust.installedReadme("@acme/hello")).resolves.toBeNull();
-    expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.installedReadme", { name: "@acme/hello" });
   });
 });

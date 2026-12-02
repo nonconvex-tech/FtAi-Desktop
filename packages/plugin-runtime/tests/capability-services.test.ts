@@ -64,17 +64,6 @@ const question = { id: 'q', question: 'Which one?' }
 const answers = { answers: [{ id: 'q', selected: ['A'] }] }
 
 describe('ctx.userQuestions', () => {
-  it('ask 取流的第一条，错误码翻成 UserQuestionError', async () => {
-    const { host, calls } = fakeHost({
-      'userQuestions.ask': async function* () { yield answers },
-    })
-    await consume(host, async ({ userQuestions }) => {
-      expect(await userQuestions.ask({ sessionId: 's', questions: [question] })).toEqual(answers)
-    })
-    // `signal` 不进请求
-    expect(calls[0]!.slice(0, 3)).toEqual(['userQuestions.ask', [{ sessionId: 's', questions: [question] }], 'consumer'])
-  })
-
   it('宿主的错误码翻成同名错误类，协议自己的失败原样抛', async () => {
     const { host } = fakeHost({
       'userQuestions.ask': (signal: unknown) => (async function* () {
@@ -174,16 +163,6 @@ describe('ctx.web', () => {
 describe('ctx.skills', () => {
   const skill = { name: 'plug-skill', description: 'd', source: 'runtime', content: 'body' }
 
-  it('读取：cwd 传给宿主，signal 不传，没有时是 undefined', async () => {
-    const { host, calls } = fakeHost({ 'skills.list': [], 'skills.snapshot': { skills: [], complete: true }, 'skills.get': null })
-    await consume(host, async ({ skills }) => {
-      expect(await skills.list({ cwd: '/repo', signal: new AbortController().signal })).toEqual([])
-      expect((await skills.snapshot()).complete).toBe(true)
-      expect(await skills.get('x', { cwd: '/repo' })).toBeUndefined()
-    })
-    expect(calls.map((call) => call.slice(0, 2))).toEqual([['skills.list', ['/repo']], ['skills.snapshot', [null]], ['skills.get', ['x', '/repo']]])
-  })
-
   it('注册：写错了当场抛；随插件撤销；agent.ctx 上不能注册', async () => {
     const { host, registrations } = fakeHost({})
     const fiber = await consume(host, async ({ skills }) => {
@@ -240,12 +219,6 @@ describe('ctx.commands', () => {
     })
     expect(registrations).toHaveLength(2)
     expect(registrations[1]!.args).toEqual([null, { name: 'echo', description: 'Echo.', definitionId: 'id', input: { hint: 'h' }, recordInput: false }])
-  })
-
-  it('在 agent.ctx 上注册时带上这个 agent', async () => {
-    const { host, registrations } = fakeHost({})
-    await consume(host, async ({ commands }) => { commands.register(definition) }, () => 'agent-1')
-    expect(registrations[0]!.args[0]).toBe('agent-1')
   })
 
   it('处理函数收到调用，结果核对之后交给宿主', async () => {

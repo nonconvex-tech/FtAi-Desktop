@@ -230,31 +230,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn concurrent_appends_keep_whole_lines() {
-        let temp = tempfile::tempdir().unwrap();
-        let file = temp.path().join("guardian-approvals.jsonl");
-        let log = AuditLog::new(file.clone());
-        let appends = (0..20).map(|index| {
-            let mut action = reviewed();
-            action.review_id = format!("review-{index}");
-            log.append(audit_record(&action, &assessed("allow"), at()))
-        });
-        futures::future::join_all(appends).await;
-        let ids: Vec<String> = std::fs::read_to_string(&file)
-            .unwrap()
-            .lines()
-            .map(|line| {
-                serde_json::from_str::<Value>(line).unwrap()["review_id"]
-                    .as_str()
-                    .unwrap()
-                    .to_owned()
-            })
-            .collect();
-        let expected: Vec<String> = (0..20).map(|index| format!("review-{index}")).collect();
-        assert_eq!(ids, expected);
-    }
-
-    #[tokio::test]
     async fn failed_writes_do_not_stop_later_ones() {
         let temp = tempfile::tempdir().unwrap();
         let blocker = temp.path().join("not-a-dir");

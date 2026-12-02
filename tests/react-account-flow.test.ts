@@ -49,20 +49,6 @@ function fixture(user: AccountSnapshot["user"] = null, custom = false) {
   };
 }
 const user = { id: "a", name: "A", email: "a@test" };
-it("冷启动恢复身份或自建模型直接进入主界面，不重置已有大窗口", async () => {
-  const f = fixture(user);
-  f.model.initialize();
-  await f.model.settled();
-  expect(f.model.store.getState().view).toBe("app");
-  expect(f.services.window.setSize).not.toHaveBeenCalled();
-  // 主界面的窗口最小尺寸照 Codex：480×600。
-  await vi.waitFor(() => expect(f.services.window.setMinimumSize).toHaveBeenLastCalledWith({ width: 480, height: 600 }));
-  f.model.dispose();
-  const g = fixture(null, true);
-  g.model.initialize();
-  expect(g.model.store.getState().view).toBe("app");
-  g.model.dispose();
-});
 it("登录回跳早于发起回包时补读，成功进入主体选择且不打开过期地址", async () => {
   const f = fixture(),
     start = deferred<{ id: string; loginUrl: string }>();

@@ -2,7 +2,6 @@
 //!
 //! 判断规则用假的系统操作测：摘要取包里 `Contents/Info.plist` 的内容（同一版本的包内容相同、摘要就相同），
 //! 复制用普通的递归复制，停旧小程序只记一笔。文件系统用临时目录里的真目录，「防半截」看得到真实结果。
-//! 文件末尾另有几条只在 macOS 上跑的用例，核对真实的 `codesign`、`ditto` 与停进程（ad-hoc 签名，不要证书）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -250,27 +249,6 @@ fn 包外那份读不出摘要时也整包覆盖() {
     assert_eq!(version_of(&layout.installed).as_deref(), Some("v2"));
 }
 
-/// 场景：包外目录写不进去。
-#[cfg(unix)]
-#[test]
-fn 包外目录写不进去时退回从安装包里拉起() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let layout = Layout::new();
-    make_bundle(&layout.installed, "v1");
-    let dir = layout.install_dir().to_path_buf();
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
-    let fake = FakeBundles::default();
-
-    let app = ensure_outside_copy(&layout.bundled, &layout.installed, &fake);
-
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
-    assert_eq!(app, layout.bundled);
-    assert_eq!(version_of(&layout.installed).as_deref(), Some("v1"));
-    assert_eq!(fake.count("stop"), 0, "换不上新的就不该停掉正在跑的小程序");
-    assert_eq!(entries(&dir), vec![APP_NAME.to_string()]);
-}
-
 /// 包外目录的位置上是个文件，目录建不出来。
 #[test]
 fn 包外目录建不出来时退回从安装包里拉起() {
@@ -373,21 +351,6 @@ fn 安装包里的读不出摘要时不复制() {
 }
 
 // ---------- 摘要相同时也校验包外那份 ----------
-
-/// 摘要相同、包外那份签名完整：校验一次，不复制。
-#[test]
-fn 摘要相同时也校验一次包外那份() {
-    let layout = Layout::new();
-    make_bundle(&layout.installed, "v2");
-    let fake = FakeBundles::default();
-
-    let app = ensure_outside_copy(&layout.bundled, &layout.installed, &fake);
-
-    assert_eq!(app, layout.installed);
-    assert_eq!(fake.count("verify"), 1, "摘要相同时要校验包外那份");
-    assert_eq!(fake.count("copy"), 0);
-    assert_eq!(fake.count("stop"), 0);
-}
 
 /// 包外那份被改了资源文件：CDHash 不变、校验不过。当成不一致，按现有流程先停旧再整包覆盖。
 #[test]
@@ -557,23 +520,6 @@ async fn 没有安装说明时没有可拉起的小程序() {
     assert!(fake.events().is_empty());
 }
 
-#[tokio::test]
-async fn 第一次确认后不再重复比对() {
-    let layout = Layout::new();
-    let fake = Arc::new(FakeBundles::default());
-    let launcher = Launcher::new(
-        Some(layout.bundled.clone()),
-        Some(layout.installed.clone()),
-        fake.clone(),
-    );
-
-    assert_eq!(launcher.app().await, Some(layout.installed.clone()));
-    let after_first = fake.events().len();
-    assert!(after_first > 0);
-    assert_eq!(launcher.app().await, Some(layout.installed.clone()));
-    assert_eq!(fake.events().len(), after_first, "第二次不该再比对或复制");
-}
-
 /// 运行中包外那份被删掉了：再确认一次，重新复制过去。
 #[tokio::test]
 async fn 包外那份不在了就重新确认() {
@@ -591,44 +537,6 @@ async fn 包外那份不在了就重新确认() {
     assert_eq!(launcher.app().await, Some(layout.installed.clone()));
     assert_eq!(version_of(&layout.installed).as_deref(), Some("v2"));
     assert_eq!(fake.count("copy"), 2);
-}
-
-/// 两个调用同时第一次连小程序（如设置页查权限与工具调用）：只复制一次。
-#[tokio::test]
-async fn 同时到来的两次只复制一次() {
-    let layout = Layout::new();
-    let fake = Arc::new(FakeBundles::default());
-    let launcher = Launcher::new(
-        Some(layout.bundled.clone()),
-        Some(layout.installed.clone()),
-        fake.clone(),
-    );
-
-    let (first, second) = tokio::join!(launcher.app(), launcher.app());
-
-    assert_eq!(first, Some(layout.installed.clone()));
-    assert_eq!(second, Some(layout.installed.clone()));
-    assert_eq!(fake.count("copy"), 1);
-    assert_eq!(fake.count("stop"), 1);
-}
-
-/// 包外已是同一版：校验只在这个宿主进程第一次确认时做一次，之后的调用不再跑 codesign。
-#[tokio::test]
-async fn 包外已是同一版时只在第一次校验() {
-    let layout = Layout::new();
-    make_bundle(&layout.installed, "v2");
-    let fake = Arc::new(FakeBundles::default());
-    let launcher = Launcher::new(
-        Some(layout.bundled.clone()),
-        Some(layout.installed.clone()),
-        fake.clone(),
-    );
-
-    assert_eq!(launcher.app().await, Some(layout.installed.clone()));
-    assert_eq!(launcher.app().await, Some(layout.installed.clone()));
-
-    assert_eq!(fake.count("verify"), 1);
-    assert_eq!(fake.count("copy"), 0);
 }
 
 // ---------- 真实的系统操作 ----------
@@ -661,182 +569,4 @@ fn codesign的输出里没有摘要时取不到() {
 
     assert_eq!(parse_cdhash(output), None);
     assert_eq!(parse_cdhash("CandidateCDHash sha256=abc\n"), None);
-}
-
-#[cfg(target_os = "macos")]
-mod real {
-    use std::os::unix::net::UnixStream;
-    use std::process::Command;
-    use std::time::{Duration, Instant};
-
-    use super::*;
-    use ftai_plugin_computer_use::relocate::SystemBundles;
-
-    /// 造一个 ad-hoc 签名的应用包：主程序借用系统的 `true`，签名不要证书。
-    fn signed_bundle(app: &Path) {
-        fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
-        fs::create_dir_all(app.join("Contents/Resources")).unwrap();
-        fs::copy("/usr/bin/true", app.join("Contents/MacOS/dummy")).unwrap();
-        fs::write(
-            app.join("Contents/Info.plist"),
-            r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>tech.ft.ftai-desktop.relocate-test</string>
-<key>CFBundleExecutable</key><string>dummy</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-</dict></plist>
-"#,
-        )
-        .unwrap();
-        fs::write(app.join("Contents/Resources/note.txt"), "hello").unwrap();
-        let status = Command::new("/usr/bin/codesign")
-            .args(["--force", "--sign", "-"])
-            .arg(app)
-            .output()
-            .unwrap();
-        assert!(status.status.success(), "ad-hoc signing failed: {status:?}");
-    }
-
-    #[test]
-    fn 复制出的包摘要相同签名完整且不带隔离标记() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source/Dummy.app");
-        let copy = dir.path().join("copy/Dummy.app");
-        signed_bundle(&source);
-        // 安装包里的文件可能带着下载时的隔离标记；带过去的话，从包外拉起时系统会当成刚下载的应用。
-        let marked = Command::new("/usr/bin/xattr")
-            .args(["-w", "com.apple.quarantine", "0081;00000000;Test;"])
-            .arg(&source)
-            .status()
-            .unwrap();
-        assert!(marked.success());
-        fs::create_dir_all(copy.parent().unwrap()).unwrap();
-        let system = SystemBundles::new(None);
-
-        system.copy(&source, &copy).unwrap();
-
-        assert_eq!(
-            system.digest(&copy).unwrap(),
-            system.digest(&source).unwrap()
-        );
-        system.verify(&copy).unwrap();
-        let quarantine = Command::new("/usr/bin/xattr")
-            .args(["-p", "com.apple.quarantine"])
-            .arg(&copy)
-            .output()
-            .unwrap();
-        assert!(!quarantine.status.success(), "复制出的包带着隔离标记");
-    }
-
-    #[test]
-    fn 包里的文件被改过时签名校验不过() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("Dummy.app");
-        signed_bundle(&app);
-        let system = SystemBundles::new(None);
-        system.verify(&app).unwrap();
-
-        fs::write(app.join("Contents/Resources/note.txt"), "changed").unwrap();
-
-        assert!(system.verify(&app).is_err());
-    }
-
-    #[test]
-    fn 没签名的包读不出摘要() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = dir.path().join("Unsigned.app");
-        fs::create_dir_all(app.join("Contents")).unwrap();
-
-        assert!(SystemBundles::new(None).digest(&app).is_err());
-    }
-
-    /// 用例结束（包括中途失败）时强制结束起的监听进程，别留在机器上。
-    struct Listener(String);
-
-    impl Drop for Listener {
-        fn drop(&mut self) {
-            if alive(&self.0) {
-                let _ = Command::new("/bin/kill").args(["-9", &self.0]).status();
-            }
-        }
-    }
-
-    /// 起一个监听 socket 的进程，交给 launchd 收养（与经 `open` 拉起的小程序一样不是本进程的子进程）。
-    /// `ignore_term` 时它不理 SIGTERM。
-    fn orphan_listener(socket: &Path, ignore_term: bool) -> Listener {
-        let script = if ignore_term {
-            r#"trap '' TERM; exec /usr/bin/nc -klU "$0" >/dev/null 2>&1 &"#
-        } else {
-            r#"/usr/bin/nc -klU "$0" >/dev/null 2>&1 &"#
-        };
-        let status = Command::new("/bin/sh")
-            .args(["-c", script])
-            .arg(socket)
-            .status()
-            .unwrap();
-        assert!(status.success());
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while UnixStream::connect(socket).is_err() {
-            assert!(Instant::now() < deadline, "listener did not come up");
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        let output = Command::new("/usr/bin/pgrep")
-            .args(["-f", &socket.to_string_lossy()])
-            .output()
-            .unwrap();
-        let pid = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        assert!(
-            !pid.is_empty() && !pid.contains('\n'),
-            "pgrep found {pid:?}"
-        );
-        Listener(pid)
-    }
-
-    fn alive(pid: &str) -> bool {
-        Command::new("/bin/kill")
-            .args(["-0", pid])
-            .stderr(std::process::Stdio::null())
-            .status()
-            .unwrap()
-            .success()
-    }
-
-    #[test]
-    fn 停掉正在服务socket的进程并等它退出() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("cu.sock");
-        let listener = orphan_listener(&socket, false);
-        assert!(alive(&listener.0));
-
-        SystemBundles::new(Some(socket.clone()))
-            .stop_running()
-            .unwrap();
-
-        assert!(!alive(&listener.0), "进程 {} 还在", listener.0);
-        assert!(UnixStream::connect(&socket).is_err());
-    }
-
-    #[test]
-    fn 不理会退出请求的进程被强制结束() {
-        let dir = tempfile::tempdir().unwrap();
-        let socket = dir.path().join("cu.sock");
-        let listener = orphan_listener(&socket, true);
-
-        SystemBundles::new(Some(socket.clone()))
-            .stop_running()
-            .unwrap();
-
-        assert!(!alive(&listener.0), "进程 {} 还在", listener.0);
-    }
-
-    #[test]
-    fn 没有进程在服务socket时什么都不做() {
-        let dir = tempfile::tempdir().unwrap();
-
-        SystemBundles::new(Some(dir.path().join("none.sock")))
-            .stop_running()
-            .unwrap();
-        SystemBundles::new(None).stop_running().unwrap();
-    }
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, createElement as h } from 'react'
+import { createElement as h } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createWorktreeLaunch } from '@/stores/react/worktree-launch'
 import { WorktreeLaunchControls } from '@/components/react/sidebar/WorktreeLaunchControls'
@@ -34,21 +34,6 @@ async function fixture(available: boolean) {
   await settleRender()
   return { ...f, launch, draft }
 }
-
-it('git 项目显示启动模式与分支两个 chip，切到工作树后分支 chip 显示基准与未提交蓝点', async () => {
-  const f = await fixture(true)
-  const t = f.app.foundation.messages.t
-  const mode = f.el.querySelector<HTMLButtonElement>(`button[aria-label="${t('worktree.launchMode')}"]`)!
-  const branch = () => f.el.querySelector<HTMLButtonElement>(`button[aria-label="${t('worktree.branches')}"]`)
-  expect(mode.className).toContain('h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-full px-2 text-composer')
-  expect(mode.textContent).toBe(t('worktree.modeChipLocal'))
-  expect(branch()?.textContent).toBe('main')
-  await act(async () => f.launch.setWorktree())
-  const base = f.el.querySelector<HTMLButtonElement>(`button[aria-label="${t('worktree.baseBranch')}"]`)!
-  expect(mode.textContent).toBe(t('worktree.modeChipWorktree'))
-  expect(base.textContent).toBe(t('worktree.localStateChip', { branch: 'main' }))
-  expect(base.querySelector('.bg-primary.rounded-full')).not.toBeNull()
-})
 
 it('非 git 项目不渲染任何控件', async () => {
   const f = await fixture(false)

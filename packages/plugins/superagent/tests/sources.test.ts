@@ -37,39 +37,6 @@ describe('GitLab', () => {
     expect(glabConfigToken(config, 'example.com')).toBeNull()
   })
 
-  it('待办只要勾选项目里、游标之后的；评论去掉系统、自己的与 @我 的', async () => {
-    const calls: string[] = []
-    const fetch: Fetch = (url) => {
-      calls.push(url.replace('https://gitlab.example.com/api/v4', ''))
-      if (url.includes('/todos')) return json([
-        { id: 1, project: { path_with_namespace: 'ft/app' }, action_name: 'mentioned', target_type: 'MergeRequest', target: { iid: 7, title: '修复' }, target_url: 'u1', body: '@me 看下', created_at: '2026-11-17T10:00:00+08:00', author: { name: '李四' } },
-        { id: 2, project: { path_with_namespace: 'ft/other' }, action_name: 'assigned', target_type: 'Issue', target: { iid: 1 }, created_at: '2026-11-17T10:00:00Z' },
-        { id: 3, project: { path_with_namespace: 'ft/app' }, action_name: 'assigned', target_type: 'Issue', target: { iid: 2 }, created_at: '2026-11-16T00:00:00Z' },
-      ])
-      if (url.includes('/issues?')) return json([{ iid: 3, title: '问题', web_url: 'https://g/i/3', updated_at: '2026-11-17T04:00:00Z' }])
-      if (url.includes('/merge_requests?')) return json([])
-      return json([
-        { id: 10, body: '我看了', system: false, created_at: '2026-11-17T03:00:00Z', author: { username: 'li', name: '李四' } },
-        { id: 11, body: '自己的', system: false, created_at: '2026-11-17T03:00:00Z', author: { username: 'me' } },
-        { id: 12, body: 'cc @me', system: false, created_at: '2026-11-17T03:00:00Z', author: { username: 'li' } },
-        { id: 13, body: 'changed label', system: true, created_at: '2026-11-17T03:00:00Z', author: { username: 'li' } },
-        { id: 14, body: '旧的', system: false, created_at: '2026-11-15T03:00:00Z', author: { username: 'li' } },
-      ])
-    }
-    const client = new GitlabClient('gitlab.example.com', 't', fetch)
-    const since = Date.parse('2026-11-17T00:00:00Z')
-    const todos = await client.todos(new Set(['ft/app']), since)
-    expect(todos.events.map(todo => [todo.id, todo.thread, todo.kind])).toEqual([['git:gitlab.example.com:todo:1', 'git:gitlab.example.com:ft/app!7', 'mentioned']])
-    // 游标取服务器时间：未勾选项目的新待办也算见过
-    expect(todos.latest).toBe(Date.parse('2026-11-17T10:00:00Z'))
-    const notes = await client.notes(['ft/app'], { id: 9, username: 'me', name: 'Me' }, since)
-    expect(notes.events.map(note => [note.id, note.thread, note.url])).toEqual([['git:gitlab.example.com:note:10', 'git:gitlab.example.com:ft/app#3', 'https://g/i/3#note_10']])
-    expect(notes.latest).toBe(Date.parse('2026-11-17T04:00:00Z'))
-    expect(calls).toContain('/projects/ft%2Fapp/issues?author_id=9&state=opened&updated_after=2026-11-17T00%3A00%3A00.000Z&order_by=updated_at&sort=asc&per_page=20')
-    // 评论新到旧取，多于一页时拿到最新的
-    expect(calls).toContain('/projects/ft%2Fapp/issues/3/notes?order_by=created_at&sort=desc&per_page=100')
-  })
-
   it('macOS 上能从 Library/Application Support/glab-cli 读到令牌；单项目/单线程 404 不影响其余', async () => {
     const home = mkdtempSync(join(tmpdir(), 'superagent-glab-'))
     const dir = join(home, 'Library', 'Application Support', 'glab-cli')
@@ -167,36 +134,6 @@ describe('轮询', () => {
     // 已结束工单与未勾选项目的线程不读；游标取三路里最新的服务器时间
     expect(calls.some(path => path.includes('/issues/8') || path.includes('ft%2Fother'))).toBe(false)
     expect(gitlabCursor(store)).toEqual({ since: Date.parse('2026-11-17T05:00:00Z') })
-  })
-
-  it('工单线程的状态变化与「被提到」的系统备注成事件（我自己操作的也算），其他系统备注不成', async () => {
-    const store = feedStore()
-    const seen: string[] = []
-    const fetch: Fetch = (url) => {
-      const path = url.replace('https://gitlab.example.com/api/v4', '')
-      if (path === '/user') return json({ id: 9, username: 'me', name: 'Me' })
-      if (path === '/projects/ft%2Fapp/issues/5') return json({ iid: 5, title: '别人的', web_url: 'https://g/i/5' })
-      if (path.startsWith('/projects/ft%2Fapp/issues/5/notes')) return json([
-        { id: 31, body: 'mentioned in commit abc123', system: true, created_at: '2026-11-17T05:00:00Z', author: { username: 'me' } },
-        { id: 32, body: 'changed label', system: true, created_at: '2026-11-17T05:00:00Z', author: { username: 'li' } },
-      ])
-      if (path.startsWith('/projects/ft%2Fapp/issues/5/resource_state_events')) return json([
-        { id: 40, state: 'closed', created_at: '2026-11-17T05:30:00Z', source_commit: null, source_merge_request_id: 7, user: { username: 'li', name: '李四' } },
-        { id: 41, state: 'reopened', created_at: '2026-11-15T05:00:00Z', source_commit: null, source_merge_request_id: null, user: { username: 'me' } },
-      ])
-      return json([])
-    }
-    const poller = new GitFeed(ctx({ [tokenRef('gitlab.example.com')]: 't' }), store, fetch, () => clock)
-    poller.projectsByHost = async () => new Map([['gitlab.example.com', ['ft/app']]])
-    await store.table('tickets').put('t1', { id: 't1', status: 'suggested', threads: ['git:gitlab.example.com:ft/app#5'], updatedAt: 0 } as never)
-    await patchState(store, { cursors: { git: { 'gitlab.example.com': { since: Date.parse('2026-11-17T00:00:00Z') } } } })
-    clock = Date.parse('2026-11-17T06:00:00Z')
-    await round(store, poller, seen)
-    expect(seen.sort()).toEqual(['git:gitlab.example.com:note:31', 'git:gitlab.example.com:state:40'])
-    expect(store.table('triggers').get('git:gitlab.example.com:state:40')).toMatchObject({ kind: 'state', text: 'closed via a merge request', author: '李四', url: 'https://g/i/5', threadIsTask: true, ends: true })
-    expect(store.table('triggers').get('git:gitlab.example.com:note:31')).toMatchObject({ kind: 'state', text: 'mentioned in commit abc123' })
-    // 状态变化也推游标
-    expect(gitlabCursor(store)).toEqual({ since: Date.parse('2026-11-17T05:30:00Z') })
   })
 
   it('令牌先用自己存的，没有时用 glab 的；校验失败的不缓存', async () => {

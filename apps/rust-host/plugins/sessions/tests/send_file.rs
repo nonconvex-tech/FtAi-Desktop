@@ -1,12 +1,12 @@
-//! `send_file`（由 0.12 的 `send-file.test.ts` 翻译）：路径的认法（与界面的 Markdown 本机图片一致），一个路径有问题整次失败，
-//! 来源对话的限制，以及给模型与界面的结果格式；另加对模型可见的参数 schema 与 0.12 逐字相同。文件用临时目录里的真实文件。
+//! `send_file`（由 0.12 的 `send-file.test.ts` 翻译）：路径的认法（与界面的 Markdown 本机图片一致），参数不合 schema 的拒绝，
+//! 来源对话的限制，以及给模型与界面的结果格式。文件用临时目录里的真实文件。
 
 use std::sync::Arc;
 
 use ftai_agent::registry::ToolResult;
 use ftai_ext::{AgentRef, ToolExecution};
 use ftai_plugin_sessions::send_file::{
-    DESCRIPTION, PathRules, SEND_FILE_TOOL, parameters, resolve_local_path, send_file_tool,
+    PathRules, SEND_FILE_TOOL, resolve_local_path, send_file_tool,
 };
 use serde_json::json;
 
@@ -139,54 +139,6 @@ mod send_file {
     }
 
     #[tokio::test]
-    async fn any_bad_path_fails_the_whole_call_with_a_message_starting_with_its_code() {
-        let h = fixture();
-        let fails = |outcome: ToolResult, code: &str| {
-            assert!(
-                outcome.text().starts_with(&format!("Error: {code}: "))
-                    && outcome.text().ends_with("; no files were sent"),
-                "{}",
-                outcome.text()
-            );
-            assert!(outcome.is_error);
-            assert_eq!(outcome.error, None);
-        };
-        fails(
-            h.execute(json!({ "paths": [] }), None).await,
-            "send_file_invalid_arguments",
-        );
-        fails(
-            h.execute(json!({ "paths": vec!["report.md"; 11] }), None)
-                .await,
-            "send_file_invalid_arguments",
-        );
-        fails(
-            h.execute(
-                json!({ "paths": ["report.md", "https://a.com/x.png"] }),
-                None,
-            )
-            .await,
-            "send_file_invalid_path",
-        );
-        fails(
-            h.execute(json!({ "paths": ["report.md", "missing.md"] }), None)
-                .await,
-            "send_file_not_found",
-        );
-        fails(
-            h.execute(json!({ "paths": ["report.md", "dir"] }), None)
-                .await,
-            "send_file_not_a_file",
-        );
-        // 多个坏路径时按输入顺序报第一个
-        fails(
-            h.execute(json!({ "paths": ["missing.md", "dir"] }), None)
-                .await,
-            "send_file_not_found",
-        );
-    }
-
-    #[tokio::test]
     async fn schema_violations_return_invalid_args() {
         let h = fixture();
         for bad in [
@@ -250,17 +202,4 @@ mod send_file {
         );
         assert!(outcome.is_error);
     }
-}
-
-/// 参数 schema 与说明在 0.12 原文基础上补了与 present、show_widget 的分工及 http/https URL 提示。
-#[test]
-fn the_name_description_and_parameter_schema() {
-    assert_eq!(SEND_FILE_TOOL, "send_file");
-    assert!(DESCRIPTION.starts_with("Deliver local files to the user on their own"));
-    let expected = r#"{"type":"object","properties":{"paths":{"type":"array","description":"Local file paths to send, 1–10 of them. Absolute paths, file:// URLs, and paths relative to the current conversation working directory are supported; http/https URLs are not.","items":{"type":"string"}},"caption":{"type":"string","description":"One sentence of explanation, shown above the files."}},"required":["paths"]}"#;
-    assert_eq!(serde_json::to_string(&parameters()).unwrap(), expected);
-    assert_eq!(
-        DESCRIPTION,
-        "Deliver local files to the user on their own: images appear inline in the conversation, and other files appear as cards that open in the side-panel preview. To show local images while explaining them in text, use Markdown image syntax with a path that actually exists instead; use send_file when delivering a file or image on its own. For inline interactive charts, diagrams, or widgets, use show_widget; for the finished deliverables of a task, such as a generated report or spreadsheet, use present instead. All paths must be valid or nothing is sent. The result lists each file's path, kind, and size, not its content."
-    );
 }

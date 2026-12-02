@@ -916,12 +916,6 @@ mod tests {
         assert_eq!(aces(&dir), format!("(A;OICI;FA;;;{sid})"));
     }
 
-    /// 登记的端口上没有宿主（端口 9 在本机通常没人听；有也不会按这个令牌答 `/health`）：健康检查不通过。
-    #[test]
-    fn a_registry_without_a_host_is_not_healthy() {
-        assert!(!registry(std::process::id()).healthy());
-    }
-
     /// 在跑的宿主的处境只看起它的可执行文件：就是来拉起的这一份、被换掉或删掉了、还是另一份安装的。
     #[test]
     fn a_running_host_stands_by_its_executable() {

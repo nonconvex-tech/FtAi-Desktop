@@ -34,11 +34,33 @@
   - `pnpm test`：先跑根目录 `tests/` 的单测，再对 `pnpm build` 构建的那些包跑各自的 `test` 脚本（如一方插件的 `tests/`）。两者经 `scripts/build/run-app-packages.mjs` 选同一组包，不加载、不构建的包不测。
   - Rust 测试与格式（`pnpm fmt:rust`）：**禁止在本地执行全仓 `pnpm test:rust`**（会串行跑完所有 Cargo 工作区与重型集成测试，耗时极长，全量测试交给 CI）；本地改动后只运行 `pnpm fmt:rust` 与受影响 crate/工作区的精准测试（如 `cargo test --manifest-path apps/rust-host/Cargo.toml -p <crate>`、`cargo test --manifest-path apps/browser-host/Cargo.toml`，或 `apps/computer-use` 下带与不带 `--all-features` 的 `cargo test --workspace`）。要 Rust 工具链（rustup，版本由各工作区的 `rust-toolchain.toml` 固定；Windows 上另需 Visual Studio 生成工具的 C++ 工作负载；Linux 上要装 lld，`.cargo/config.toml` 让 Linux 目标用它链接）。
   - CI（`.github/workflows/ci.yml`）在 macOS 上运行 `pnpm build`（含类型检查）、`pnpm check:deps` 与 `pnpm test`，Rust 宿主的格式检查与全量测试，以及 `apps/browser-host`、`apps/computer-use` 的格式检查与测试；e2e 不在 CI 里。
-  - 新增断言按服务、状态、真实 DOM 的边界验证，不靠匹配组件源码或新建框架替身验证自己。
+  - 单测怎么写、哪些不写，见「单元测试」。
 - 渲染进程用的宿主边界类型由 Rust 用 ts-rs 生成，在 `packages/client/app/src/client/types/host/`，不手改：改了 Rust 一侧的类型后运行 `UPDATE_GENERATED=1 cargo test --manifest-path apps/rust-host/Cargo.toml -p <crate> --test typescript`（文件头写明是哪个 crate）。
 - 开发用 `pnpm dev:electron`：
   - 应用（`packages/client/app`）以开发模式持续构建，界面改动由启动壳就地换上（替换应用时引用它的插件界面一并换代），页面不刷新；插件的界面一半在插件目录里 `vite build --watch` 后同样就地换上。
   - Rust 宿主、TS 插件与启动壳只在启动时构建一次，改动后重跑本命令。宿主是后台服务，应用退出后还留在后台：本命令每次启动先停掉这个数据目录上的宿主（有对话在跑时等它跑完，最多 60 秒），构建完再拉起新的。
+
+## 单元测试
+
+- 单测只守输入与输出的契约：纯函数、解析与编解码、序列化格式、状态机、稳定错误码与状态枚举、安全判定函数。界面、跨进程与整条链路的验收靠走查（见「e2e 与走查」），不拿单测补。
+- 下面这些用例不写。已有的这类用例变红时直接删，不修用例，也不为它改产品代码：
+  - 读源码、样式或配置文件的文本做断言；
+  - 手写 Electron、浏览器、DOM 平台接口、Node 模块或系统接口的替身：被测代码一用到替身没实现的接口就红，或者主要断言对替身调了什么、传了什么；
+  - 锁实现细节：界面文案、提示词与报错的原文，CSS 类名、DOM 层级、像素与尺寸，条目或键的精确数量，内部调用的次数与顺序，私有状态，快照；
+  - 依赖时序：真实 sleep、固定毫秒的等待、墙钟阈值、轮询加超时、推进固定次数的微任务后断言；
+  - 依赖运行环境：本机 git 的版本与配置、PATH、环境变量、平台、文件权限、真实网络、系统字体；
+  - 起整个宿主或应用、多个进程或真实子进程，经长链路断言某个细节；
+  - 一次性的迁移，或与旧版逐条对照；
+  - 同义反复：测替身自己的返回值、常量等于常量、只测不抛错；
+  - 与已有用例断言同一件事。
+- 断言用稳定错误码、状态枚举与结构化结果，不比对说明文字。安全边界直接测判定函数；判定抽不成纯函数时不写单测，靠走查验证。
+- 守卫是例外：它们照常保留，红了改代码。各自的规则表只按文件里写明的办法增删，不为通过检查放宽。守卫有这些：
+  - 文案：`tests/i18n-messages.test.ts`、`tests/react-plugin-messages.test.ts`；
+  - UI 风格：`tests/ui-style-guard.test.ts`；
+  - 内部 SDK 的依赖者：`tests/plugin-sdk-internal.test.ts`；
+  - 模型可见文本：`apps/rust-host/crates/host/tests/model_visible.rs`；
+  - 生成文件与清单的一致性：ts-rs 的 `typescript.rs`，远程控制开放清单 `controller_methods.rs`；
+  - 会话写法的范围：对照 `crates/agent/tests/fixtures/session-shapes.json` 的核对。
 
 ## e2e 与走查
 

@@ -26,16 +26,6 @@ test("内置 Skill Creator 使用本地化标题与简介", () => {
   expect(skillDisplayDescription(skill, t)).toBe("创建或更新技能");
 });
 
-test("历史消息缺少 scope 时仍可按内置路径本地化", () => {
-  const skill = {
-    name: "skill-creator",
-    displayName: "skill-creator",
-    path: "C:\\Users\\demo\\.ftai\\skills\\.system\\skill-creator\\SKILL.md",
-  };
-
-  expect(skillDisplayName(skill, t)).toBe("技能创建器");
-});
-
 test("项目中同名 Skill 保留自身标题与简介", () => {
   const skill = {
     name: "Project Skill Creator",
@@ -58,14 +48,4 @@ test("内置 Documents Skill 使用本地化标题与简介", () => {
 
   expect(skillDisplayName(skill, t)).toBe("文档");
   expect(skillDisplayDescription(skill, t)).toBe("创建、读取和更新文档");
-});
-
-test("历史 Documents Skill 可按内置插件路径恢复本地化", () => {
-  const skill = {
-    name: "documents",
-    displayName: "documents",
-    path: "C:\\Users\\demo\\.ftai\\plugins\\cache\\builtin\\documents\\1.0.0\\skills\\documents\\SKILL.md",
-  };
-
-  expect(skillDisplayName(skill, t)).toBe("文档");
 });

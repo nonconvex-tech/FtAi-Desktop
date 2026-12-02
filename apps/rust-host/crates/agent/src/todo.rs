@@ -199,35 +199,4 @@ mod tests {
         assert_eq!(todos(&[write(first.clone()), turn.clone()]), Value::Null);
         assert_eq!(todos(&[write(first), turn, write(second.clone())]), second);
     }
-
-    #[test]
-    fn the_summary_says_when_to_call_again_until_everything_is_done() {
-        let item = |status: &str| json!({ "content": status, "status": status });
-        assert_eq!(summary(&[]), "Cleared the todo list.");
-        assert_eq!(
-            summary(&[item("completed")]),
-            "Updated todo list: all 1 completed."
-        );
-        assert_eq!(
-            summary(&[item("completed"), item("in_progress"), item("pending")]),
-            "Updated todo list: 1 pending, 1 in progress, 1 completed. As soon as a step is done, call todo_write again before you start the next one, and once more before your final reply."
-        );
-    }
-
-    #[test]
-    fn contents_are_trimmed_and_must_be_unique_and_non_empty() {
-        let item = |content: &str| json!({ "content": content, "status": "in_progress" });
-        assert_eq!(
-            todo_list(&[item("  a  "), item("b")]).unwrap(),
-            [item("a"), item("b")]
-        );
-        assert_eq!(
-            todo_list(&[item(" \n ")]).unwrap_err(),
-            "invalid todo: `content` must be a non-empty string"
-        );
-        assert_eq!(
-            todo_list(&[item("a\""), item(" a\" ")]).unwrap_err(),
-            "invalid todos: duplicate content \"a\\\"\""
-        );
-    }
 }

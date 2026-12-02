@@ -71,10 +71,7 @@ tracing.workspace = true
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry"] }
 
 [dev-dependencies]
-# 应用进程的 stdio 推送是 base64（tests/app_process.rs）
-base64 = "0.22"
 ftai-plugin-packages = { path = "../plugin-packages" }
-ftai-session = { path = "../session" }
 tempfile = "3"
 tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 

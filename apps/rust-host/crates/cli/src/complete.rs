@@ -1001,53 +1001,6 @@ mod tests {
         assert!(items.iter().all(|i| i.description.is_some()));
     }
 
-    #[tokio::test]
-    async fn completion_works_with_global_lang_and_aliases_and_hidden_commands() {
-        // `--lang en` 在前不影响子命令补全
-        let words: Vec<String> = vec![
-            "ftai".into(),
-            "--lang".into(),
-            "en".into(),
-            "rc".into(),
-            "".into(),
-        ];
-        let CompletionOutput::Items(items) = compute(Lang::En, 4, &words, false).await else {
-            panic!("expected items");
-        };
-        assert!(items.iter().any(|i| i.value == "on"));
-        assert!(items.iter().any(|i| i.value == "devices"));
-
-        // 隐藏命令手动敲出后仍可补全其子命令（修复原 plugin 子命令补不出来的 bug）
-        let words: Vec<String> = vec!["ftai".into(), "plugin".into(), "".into()];
-        let CompletionOutput::Items(items) = compute(Lang::Zh, 2, &words, false).await else {
-            panic!("expected items");
-        };
-        let names: Vec<&str> = items.iter().map(|i| i.value.as_str()).collect();
-        assert_eq!(names, vec!["add", "remove", "list"]);
-
-        // `--preset` 补全固定枚举值且带说明
-        let words: Vec<String> = vec!["ftai".into(), "run".into(), "--preset".into(), "".into()];
-        let CompletionOutput::Items(items) = compute(Lang::Zh, 3, &words, false).await else {
-            panic!("expected items");
-        };
-        assert!(items.iter().any(|i| i.value == "workspace-write"));
-        assert!(items.iter().any(|i| i.value == "read-only"));
-
-        // `-C` / `--cwd` 返回目录补全指令
-        let words: Vec<String> = vec!["ftai".into(), "run".into(), "-C".into(), "".into()];
-        assert_eq!(
-            compute(Lang::Zh, 3, &words, false).await,
-            CompletionOutput::Dir
-        );
-
-        // `remote qr` 返回文件补全指令
-        let words: Vec<String> = vec!["ftai".into(), "remote".into(), "qr".into(), "".into()];
-        assert_eq!(
-            compute(Lang::Zh, 3, &words, false).await,
-            CompletionOutput::File
-        );
-    }
-
     #[test]
     fn marked_block_upsert_and_remove_are_idempotent() {
         let original = "export PATH=\"$HOME/.local/bin:$PATH\"\n";

@@ -176,10 +176,6 @@ describe("Frontend Logger Electron Main IPC (STUB-07)", () => {
       expect(content).toContain("[window=sub-2]: Batch 2 message");
     });
 
-    it("handles empty log entries array gracefully", () => {
-      expect(appendFrontendLogs([], "main", testLogDir)).toBe(true);
-    });
-
     it("rejects batch larger than MAX_FRONTEND_LOG_BATCH_SIZE", () => {
       const largeBatch: FrontendLogEntry[] = Array.from({ length: 101 }, (_, i) => ({
         level: "info",

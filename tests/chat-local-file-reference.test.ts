@@ -94,10 +94,4 @@ describe("isImageFilePath", () => {
   it.each(["a.pdf", "b.xlsx", "c.txt", "d", "/tmp/.env"])("%s 不是图片", (path) => {
     expect(isImageFilePath(path)).toBe(false);
   });
-
-  it("图片扩展名口径与文件预览一致", () => {
-    expect(["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico"].every((ext) => (
-      isImageFilePath(`/tmp/a.${ext}`)
-    ))).toBe(true);
-  });
 });

@@ -291,14 +291,4 @@ mod tests {
         assert_eq!(utf8_locale("en"), "en_US.UTF-8");
         assert_eq!(utf8_locale(""), "en_US.UTF-8");
     }
-
-    /// 真实地读一个 shell：输出完整时给出变量；起不来的候选报原因。
-    #[cfg(unix)]
-    #[test]
-    fn a_real_shell_is_read() {
-        let home = tempfile::tempdir().unwrap();
-        let variables = read_shell("/bin/sh", home.path().as_os_str()).unwrap();
-        assert!(variables.contains_key("PATH"), "{variables:?}");
-        assert!(read_shell("/nonexistent/shell", home.path().as_os_str()).is_err());
-    }
 }

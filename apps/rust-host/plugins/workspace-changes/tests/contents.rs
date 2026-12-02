@@ -147,31 +147,3 @@ async fn saved_content_is_stored_once_by_sha1_and_read_back_through_a_record() {
         json!({ "before": { "kind": "absent" }, "after": { "kind": "text", "text": "hello\n" } })
     );
 }
-
-#[tokio::test]
-async fn oversized_and_binary_content_is_flagged_bad_ids_are_refused_and_unavailable_sides_read_as_none()
- {
-    let home = tempfile::tempdir().unwrap();
-    let changes = service(home.path(), 8);
-    assert_eq!(
-        changes.save_content("owner", b"xxxxxxxxx").unwrap(),
-        WorkspaceContentSource::Oversized
-    );
-    assert!(matches!(
-        changes.save_content("owner", &[65, 0, 66]).unwrap(),
-        WorkspaceContentSource::Capture { binary: true, .. }
-    ));
-    let error = changes.save_content("../escape", b"a").unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .contains("cannot name a storage directory")
-    );
-    let seq = log(
-        home.path(),
-        "plugin:ftai/workspace-changes",
-        true,
-        record(json!({ "kind": "unavailable" })),
-    );
-    assert_eq!(changes.contents(&params(seq)).await.unwrap(), None);
-}

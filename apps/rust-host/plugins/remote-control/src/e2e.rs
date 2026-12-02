@@ -304,17 +304,6 @@ impl FrameSealer {
     }
 }
 
-#[cfg(test)]
-impl FrameSealer {
-    /// 计数器已用尽的发送端（实际要发 2^53 帧），测试加密失败用。
-    pub(crate) fn exhausted(key: &Key, direction: Direction) -> FrameSealer {
-        FrameSealer {
-            counter: MAX_SAFE_INTEGER,
-            ..FrameSealer::new(key, direction)
-        }
-    }
-}
-
 /// JS 的安全整数（`Number.isSafeInteger`）：整数值的 JSON 数字，写成 `1.0` 也算。
 fn safe_integer(value: Option<&Value>) -> Option<i64> {
     let number = value?.as_f64()?;

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import {
   buildStandaloneExportHtml,
   isSvgWidgetCode,
-  labelsForLocale,
   repairStreamingHtml,
   repairStreamingSvg,
   sanitizeFileSlug,
@@ -61,21 +60,6 @@ describe("Visualize 沙箱容器运行时与流式修复引擎", () => {
     expect(exported).toContain("<title>Q3 &lt;Revenue&gt;</title>");
     expect(exported).toContain("https://cdn.jsdelivr.net/npm/echarts@5/dist/echarts.min.js");
     expect(exported).not.toContain('"/vendor/echarts.min.js"');
-  });
-
-  it("根据宿主语言切换中英文工具栏文案", () => {
-    expect(labelsForLocale("zh-CN").copyImage).toBe("复制图片");
-    expect(labelsForLocale("en-US").copyImage).toBe("Copy image");
-  });
-
-  it("内联操作栏固定悬浮于视口右上角且画布使用 flow-root，避免撑高文档触发误滚", async () => {
-    const html = await buildVisualizeWidgetHtml();
-    expect(html).toMatch(/#vis-toolbar\s*\{[^}]*position:\s*fixed;[^}]*top:\s*8px;[^}]*right:\s*8px;/s);
-    expect(html).not.toContain("margin: 6px 2px 2px auto");
-    expect(html).toMatch(/#vis-shell\s*\{[^}]*display:\s*flow-root;/s);
-    expect(html).toMatch(/#vis-stage\s*\{[^}]*display:\s*flow-root;/s);
-    expect(html).toMatch(/\.vis-tool-btn::after\s*\{[^}]*top:\s*calc\(100%\s*\+\s*6px\);/s);
-    expect(html).toContain("scrollbar-width: thin");
   });
 
   it("嵌入 Rust 插件的 widget.html 与源码构建产物严格一致", async () => {

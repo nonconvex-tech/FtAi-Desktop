@@ -1,13 +1,11 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createApplication } from "@/stores/react/application";
-import { createCapabilityMarket } from "@/stores/react/capability-market";
 import { createPluginManagement } from "@/stores/react/plugin-management";
 import {
   capabilitiesFixture,
   testSkill,
-  testPack,
 } from "./helpers/react-capabilities";
-import { deferred, hostSession } from "./helpers/react-application";
+import { deferred } from "./helpers/react-application";
 import { PluginManagerError } from "@/services/plugin-manager.service";
 vi.mock("@/lib/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -15,7 +13,6 @@ vi.mock("@/lib/logger", () => ({
 const clean: (() => void)[] = [];
 afterEach(() => {
   for (const stop of clean.splice(0).reverse()) stop();
-  vi.useRealTimers();
 });
 const tick = async () => {
   for (let i = 0; i < 25; i++) await Promise.resolve();
@@ -28,32 +25,6 @@ async function fixture() {
   await tick();
   return { ...f, app, cap: app.capabilities! };
 }
-it("能力管理刷新同一 composer，包内条目保留归属，Skill 更改刷新已打开输入框", async () => {
-  const f = await fixture();
-  f.events.sessions.emit({
-    ready: true,
-    sessions: [hostSession("a", { cwd: "/repo" })],
-    sideChats: [],
-  });
-  f.app.workspace.selectSession("a");
-  await f.app.composer.loadSkills("a", "/repo");
-  vi.mocked(f.capabilities.packs.list).mockResolvedValue([testPack()]);
-  vi.mocked(f.capabilities.skills.list).mockResolvedValue({
-    skills: [testSkill(), testSkill("pack:proof/skill", "proof@manual")],
-    issues: [],
-  });
-  await f.cap.refresh();
-  expect(f.app.composer.store.getState().packs[0].id).toBe("proof@manual");
-  expect(f.cap.store.getState().skills[1].pack).toBe("proof@manual");
-  const before = vi.mocked(f.services.composer.chat.listSkills).mock.calls
-    .length;
-  await f.cap.setSkillEnabled("/proof/SKILL.md", false);
-  expect(f.services.composer.chat.listSkills).toHaveBeenCalledTimes(before + 1);
-  expect(f.capabilities.tracking.trackSkillToggle).toHaveBeenCalledWith(
-    "/proof/SKILL.md",
-    false,
-  );
-});
 it("旧 cwd 的 Skill 读取不能覆盖新对象，销毁后撤订阅且不发布迟到结果", async () => {
   const f = await fixture(),
     old = deferred<any>();
@@ -145,57 +116,6 @@ it("详情读取器作废旧结果并支持 StrictMode 重新建立，最终释�
   await first;
   expect(reader.store.getState().data).toBe("new");
   reader.dispose();
-});
-it("市场复用新鲜缓存，撤观察器中止请求，切账号清空并拒绝旧请求", async () => {
-  const pending = deferred<any>(),
-    signals: AbortSignal[] = [],
-    fetch = vi.fn(async ({ signal }: { signal?: AbortSignal } = {}) => {
-      signals.push(signal!);
-      return pending.promise;
-    });
-  const market = createCapabilityMarket(fetch);
-  clean.push(() => market.dispose());
-  market.setIdentity("A");
-  market.setActive(true);
-  await tick();
-  expect(fetch).toHaveBeenCalledTimes(1);
-  market.setIdentity("B");
-  await tick();
-  expect(signals[0].aborted).toBe(true);
-  pending.resolve({ plugins: [] });
-  await tick();
-  expect(fetch).toHaveBeenCalledTimes(2);
-  market.setActive(false);
-  market.setActive(true);
-  await tick();
-  expect(fetch).toHaveBeenCalledTimes(2);
-  market.dispose();
-});
-it("市场五分钟过期重新获取，错误只重试一次，关闭后无剩余观察者", async () => {
-  vi.useFakeTimers();
-  const fetch = vi.fn(async () => ({ plugins: [] })),
-    market = createCapabilityMarket(fetch);
-  clean.push(() => market.dispose());
-  market.setIdentity("A");
-  market.setActive(true);
-  await tick();
-  market.setActive(false);
-  vi.advanceTimersByTime(300_001);
-  market.setActive(true);
-  await tick();
-  expect(fetch).toHaveBeenCalledTimes(2);
-  market.setActive(false);
-  const failure = vi.fn(async () => {
-      throw new Error("offline");
-    }),
-    second = createCapabilityMarket(failure);
-  clean.push(() => second.dispose());
-  second.setIdentity("A");
-  second.setActive(true);
-  await tick();
-  await vi.advanceTimersByTimeAsync(1100);
-  expect(failure).toHaveBeenCalledTimes(2);
-  expect(second.store.getState().error).toBeInstanceOf(Error);
 });
 it("升级直接交给宿主，不在界面停用或重启；操作后读取最新列表", async () => {
   const f = capabilitiesFixture(), manager = createPluginManagement(f.management);

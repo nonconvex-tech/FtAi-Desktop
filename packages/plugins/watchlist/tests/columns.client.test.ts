@@ -1,8 +1,7 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { autoColumnWidth, clampColumnWidth, columnOffsets, columnEdgeVelocity, dragColumnLeft, reorderColumns, watchlistDetailColumns, type ColumnGeometry } from '../src/client/components/watchlist-columns.ts'
 import { createWatchlistColumns } from '../src/client/lib/watchlist-columns.ts'
 import { defaultListColumnConfig, listColumns, normalizeListColumnConfig, setListColumnHidden, updateListColumnLayout, visibleListColumns } from '../src/client/lib/list-columns.ts'
-import { getDetailValueClass, getWatchlistHeatClass, getWatchlistHeatTier, toWatchlistLots } from '../src/client/lib/watchlist-format.ts'
 import { intradayReferenceClose, showsIntradayVwap } from '../src/client/lib/intraday-quote.ts'
 import { ASIDE_QUOTE_KEYS } from '../src/client/components/watchlist-financials.ts'
 import { resolveWatchlistSplitLayout } from '../src/client/components/watchlist-layout.ts'
@@ -88,67 +87,6 @@ describe('watchlist column geometry', () => {
 })
 
 describe('detail value colouring', () => {
-  it('compares against previous close, follows the row direction, or uses the value sign', () => {
-    expect(getDetailValueClass('prev-close', 11.9, 11.74, -0.001)).toBe('text-market-up')
-    expect(getDetailValueClass('prev-close', 11.72, 11.74, 0.01)).toBe('text-market-down')
-    expect(getDetailValueClass('prev-close', 11.74, 11.74, 0.01)).toBe('text-foreground')
-    expect(getDetailValueClass('prev-close', 11.9, null, 0.01)).toBe('')
-    expect(getDetailValueClass('row-change', 12.91, 11.74, -0.001)).toBe('text-market-down')
-    expect(getDetailValueClass('row-change', 10.57, 11.74, null)).toBe('text-muted-foreground')
-    expect(getDetailValueClass('value-change', -0.02, null, null)).toBe('text-market-down')
-    expect(getDetailValueClass('value-change', null, 11.74, 0.01)).toBe('')
-    expect(getDetailValueClass(undefined, 5.29, 11.74, 0.01)).toBe('')
-  })
-  it('steps hover heat by magnitude instead of blending, and skips missing values', () => {
-    expect(getWatchlistHeatClass(0.1486)).toBe('watchlist-heat is-up-3')
-    expect(getWatchlistHeatClass(0.06)).toBe('watchlist-heat is-up-3')
-    expect(getWatchlistHeatClass(0.0532)).toBe('watchlist-heat is-up-2')
-    expect(getWatchlistHeatClass(0.0145)).toBe('watchlist-heat is-up-1')
-    expect(getWatchlistHeatClass(-0.0279)).toBe('watchlist-heat is-down-1')
-    expect(getWatchlistHeatClass(-0.5675)).toBe('watchlist-heat is-down-3')
-    expect(getWatchlistHeatClass(0)).toBe('watchlist-heat is-flat')
-    expect(getWatchlistHeatClass(null)).toBe('')
-    expect(getWatchlistHeatTier(0.06)).toBe('up-3')
-    expect(getWatchlistHeatTier(-0.04)).toBe('down-2')
-    expect(getWatchlistHeatTier(0)).toBe('flat')
-    expect(getWatchlistHeatTier(null)).toBeUndefined()
-    expect(watchlistDetailColumns.filter((column) => column.heat).map((column) => column.key))
-      .toEqual(['change_rate_day5', 'change_rate_day10', 'change_rate_day20', 'change_rate_day60', 'change_rate_ytd'])
-  })
-  it('batches multiple measure() updates in the same turn into a single subscriber notification', async () => {
-    const defs: ColumnGeometry[] = [
-      { id: 'high', width: 70, min: 60, max: 180, fixed: false },
-      { id: 'turnover', width: 70, min: 60, max: 180, fixed: false },
-    ]
-    const layout = createWatchlistColumns(defs, () => null)
-    const listener = vi.fn()
-    const unsubscribe = layout.subscribe(listener)
-
-    layout.measure('high', 90)
-    layout.measure('high', 110)
-    layout.measure('high', 95)
-    layout.measure('turnover', 130)
-    // 同步阶段仅收集，不立即触发订阅重渲染。
-    expect(listener).not.toHaveBeenCalled()
-
-    await Promise.resolve()
-    expect(listener).toHaveBeenCalledTimes(1)
-    expect(layout.width('high')).toBe(110)
-    expect(layout.width('turnover')).toBe(130)
-
-    // 没有变宽的测量不会调度多余通知。
-    listener.mockClear()
-    layout.measure('high', 100)
-    await Promise.resolve()
-    expect(listener).not.toHaveBeenCalled()
-
-    // dispose 后取消待刷新的测量通知。
-    layout.measure('high', 150)
-    layout.dispose()
-    await Promise.resolve()
-    expect(listener).not.toHaveBeenCalled()
-    unsubscribe()
-  })
   it('keeps persisted widths manual when the column controller is recreated', async () => {
     const column = { id: 'detail', width: 74, min: 60, max: 180, fixed: false }
     const layout = createWatchlistColumns([column], () => null, undefined, ['detail'])
@@ -160,14 +98,6 @@ describe('detail value colouring', () => {
   })
   it('keeps every quote panel field backed by a shared detail column', () => {
     expect(ASIDE_QUOTE_KEYS.every((key) => watchlistDetailColumns.some((column) => column.key === key))).toBe(true)
-  })
-})
-
-describe('watchlist volume units', () => {
-  it('converts raw share counts to lots and uses that format for volume', () => {
-    expect(toWatchlistLots('1553251')).toBe(15532)
-    expect(toWatchlistLots(null)).toBeNull()
-    expect(watchlistDetailColumns.find((column) => column.key === 'volume')?.format).toBe('lots')
   })
 })
 

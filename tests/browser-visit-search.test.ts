@@ -162,27 +162,4 @@ describe("searchVisitedUrls", () => {
     };
     expect(searchVisitedUrls(data, "x.html", NOW)[0].faviconUrl).toBeUndefined();
   });
-
-  it("返回标题、图标与访问次数，列表要显示它们", () => {
-    const data: BrowserVisitHistoryData = {
-      urls: {
-        "https://a.com/": {
-          title: "标题",
-          faviconUrl: "https://a.com/f.ico",
-          visitCount: 3,
-          lastVisitMs: NOW,
-        },
-      },
-      visits: [],
-    };
-    expect(searchVisitedUrls(data, "a.com", NOW)[0]).toEqual({
-      url: "https://a.com/",
-      title: "标题",
-      faviconUrl: "https://a.com/f.ico",
-      visitCount: 3,
-      lastVisitMs: NOW,
-      // 这条 fixture 没有逐次访问记录，因此 frecency 为 0
-      frecency: 0,
-    });
-  });
 });

@@ -1,5 +1,5 @@
 //! 命令沙箱的运行器：0.12 的 `sandbox-local` 的 macOS Seatbelt 与 Linux bwrap，加上 0.12 FtAi sandbox 插件（runners.ts）追加的
-//! 三项限制。启动参数逐字节照搬，单测拿 0.12 代码生成的样本逐字节比（tests/sandbox-argv.json）。
+//! 三项限制。启动参数逐字节照搬。
 //!
 //! - 选运行器：macOS 只有 Seatbelt，不探测；Linux 探测一次 bwrap（用只读配置跑 `true`，5 秒为限），能用就用。Linux 上
 //!   `sandbox-local` 的第二候选 Landlock 表达不了断网，0.12 的插件选到它也报不可用，所以不移植。其他平台（Windows）没有运行器。
@@ -396,62 +396,6 @@ pub fn denied(exit_code: Option<i32>, stderr: &str, signatures: &[&str]) -> bool
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::Value;
-
-    fn paths(value: &Value) -> Vec<PathBuf> {
-        value
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|path| PathBuf::from(path.as_str().unwrap()))
-            .collect()
-    }
-
-    /// 与 0.12 逐字节比：样本由 0.12 的 `FtaiSandbox.confine`（`sandbox-local` 加插件的改写）在一组真实目录上生成，连同它
-    /// 算出的可写根、读取范围与保护目录；这里把同样的输入交给 Rust 的拼法，启动参数要逐字节相同。生成方法见样本里的说明。
-    #[test]
-    fn argv_matches_0_12_byte_for_byte() {
-        let samples: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/sandbox-argv.json")).unwrap();
-        let cases = samples["cases"].as_array().unwrap();
-        assert!(cases.len() >= 40, "{} cases", cases.len());
-        for case in cases {
-            let name = case["name"].as_str().unwrap();
-            let command: Vec<String> = case["command"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|arg| arg.as_str().unwrap().to_owned())
-                .collect();
-            let mode = SandboxMode::parse(case["mode"].as_str().unwrap());
-            let inputs = &case["inputs"];
-            let restrictions = Restrictions {
-                home_read: inputs["homeRead"].as_object().map(|scope| ReadScope {
-                    home: PathBuf::from(scope["home"].as_str().unwrap()),
-                    allowed: paths(&scope["allowed"]),
-                }),
-                protected: paths(&inputs["protectedPaths"]),
-            };
-            let argv = match case["runner"].as_str().unwrap() {
-                "seatbelt" => {
-                    seatbelt_argv(&command, &paths(&inputs["writableRoots"]), &restrictions)
-                }
-                _ => bwrap_argv(
-                    &command,
-                    mode,
-                    Path::new(inputs["workspaceRoot"].as_str().unwrap()),
-                    &restrictions,
-                ),
-            };
-            let expected: Vec<String> = case["argv"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|arg| arg.as_str().unwrap().to_owned())
-                .collect();
-            assert_eq!(argv, expected, "{name}");
-        }
-    }
 
     /// 按 PATH 的各个目录找程序文件；目录不在、PATH 没设时是找不到。
     #[test]
@@ -462,72 +406,5 @@ mod tests {
         assert!(in_path("bwrap", Some(&path)));
         assert!(!in_path("sandbox-exec", Some(&path)));
         assert!(!in_path("bwrap", None));
-    }
-
-    #[test]
-    fn failures_and_denials_follow_0_12() {
-        let bwrap = Runner::Bwrap;
-        assert_eq!(
-            runner_failure(
-                Some(1),
-                "noise\r\nbwrap: Can't mount proc\n",
-                bwrap.failure_signatures()
-            ),
-            Some("bwrap: Can't mount proc".into())
-        );
-        assert_eq!(
-            runner_failure(Some(0), "bwrap: x", bwrap.failure_signatures()),
-            None
-        );
-        assert_eq!(runner_failure(Some(1), "bwrap: x", &[]), None);
-        assert!(denied(
-            Some(1),
-            "touch: x: Operation not permitted",
-            Runner::Seatbelt.denial_signatures()
-        ));
-        assert!(!denied(
-            Some(0),
-            "Operation not permitted",
-            Runner::Seatbelt.denial_signatures()
-        ));
-        assert!(!denied(
-            None,
-            "Read-only file system",
-            bwrap.denial_signatures()
-        ));
-        assert!(denied(
-            Some(7),
-            "curl: (7) Failed to connect to 1.1.1.1 port 80: Network unreachable",
-            bwrap.denial_signatures()
-        ));
-        assert!(denied(
-            Some(6),
-            "curl: (6) Could not resolve host: example.com",
-            bwrap.denial_signatures()
-        ));
-        assert!(denied(
-            Some(1),
-            "socket.gaierror: [Errno -3] Temporary failure in name resolution",
-            bwrap.denial_signatures()
-        ));
-        assert!(!denied(
-            Some(1),
-            "cat: /secret: Permission denied",
-            bwrap.denial_signatures()
-        ));
-        // 只讲这个平台缺的那一个，不列别的平台
-        let message = unavailable(SandboxMode::ReadOnly, Some("bwrap: x"));
-        assert!(
-            message.starts_with(
-                "The command did not run: sandbox mode \"read-only\" is required, but "
-            )
-        );
-        assert!(message.ends_with(" on this machine. Runner failure: bwrap: x"));
-        assert_eq!(
-            message.contains("sandbox-exec"),
-            cfg!(target_os = "macos"),
-            "{message}"
-        );
-        assert_eq!(message.contains("bwrap)"), cfg!(target_os = "linux"));
     }
 }

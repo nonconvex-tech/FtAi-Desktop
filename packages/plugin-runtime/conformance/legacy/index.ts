@@ -1,6 +1,6 @@
 /**
- * 契约一致性测试插件：0.12 写法的基准版。只作迁移 codemod 与对照表测试的输入
- * （`tests/plugin-sdk-migrate.test.ts`、`tests/porting-table.test.ts` 按文本读它），仓库已不依赖 0.12 的包，它不再编译，也不在 Rust 宿主里运行；
+ * 契约一致性测试插件：0.12 写法的基准版。只作迁移 codemod 测试的输入
+ * （`tests/plugin-sdk-migrate.test.ts` 按文本读它），仓库已不依赖 0.12 的包，它不再编译，也不在 Rust 宿主里运行；
  * 迁到 Rust 宿主的版本在 ../next/index.ts，两份的差别只能是对照表里的三类改动（同步读取改异步、活对象改句柄、内部类型改 SDK 类型）
  * 加上 codemod 改写的 import。
  *

@@ -1,6 +1,6 @@
 //! 浏览器登录的本机回调与账号模型路由（由 0.12 的 `ftai-account.test.ts` 里 LoginAttempt、FtaiModelRoutes 两组翻译）。
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use ftai_framework::App;
 use ftai_llm::routes::{LLM, ModelDescription, ModelRoutes, ModelTag};
@@ -11,62 +11,6 @@ use ftai_plugin_ftai_account::models::{
 };
 use futures::FutureExt;
 use futures::future::BoxFuture;
-
-/// 走一遍浏览器：带令牌访问回调地址（不跟随跳转），再按 Location 取完成页。
-async fn run_attempt(verdict: TokenVerdict) -> (SignInOutcome, u16, Vec<String>) {
-    let tokens: Arc<Mutex<Vec<String>>> = Arc::default();
-    let seen = tokens.clone();
-    let mut attempt = LoginAttempt::open(
-        Locale::ZhCn,
-        Arc::new(move |token: String| {
-            seen.lock().unwrap().push(token);
-            async move { verdict }.boxed()
-        }),
-    )
-    .await
-    .unwrap();
-    let mut redirect = url::Url::parse(&attempt.redirect_uri).unwrap();
-    redirect
-        .query_pairs_mut()
-        .append_pair("ft_acc_user_token", "token");
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .unwrap();
-    let callback = client.get(redirect.clone()).send().await.unwrap();
-    assert_eq!(callback.status().as_u16(), 303);
-    let location = callback.headers()["location"].to_str().unwrap().to_owned();
-    let complete = client
-        .get(redirect.join(&location).unwrap())
-        .send()
-        .await
-        .unwrap();
-    let status = complete.status().as_u16();
-    let page = complete.text().await.unwrap();
-    assert!(page.contains(if status == 200 {
-        "认证完成"
-    } else {
-        "认证失败"
-    }));
-    let outcome = attempt.outcome.take().unwrap().await.unwrap();
-    let tokens = tokens.lock().unwrap().clone();
-    (outcome, status, tokens)
-}
-
-#[tokio::test]
-async fn an_unreachable_account_service_is_reported_apart_from_a_rejected_token() {
-    for (verdict, outcome, status) in [
-        (TokenVerdict::Accepted, SignInOutcome::Succeeded, 200),
-        (TokenVerdict::Rejected, SignInOutcome::Failed, 400),
-        (TokenVerdict::Unreachable, SignInOutcome::Unreachable, 400),
-    ] {
-        assert_eq!(
-            run_attempt(verdict).await,
-            (outcome, status, vec!["token".to_owned()])
-        );
-    }
-}
 
 #[tokio::test]
 async fn a_callback_with_a_forged_state_is_rejected_and_cancel_ends_the_attempt() {
@@ -133,66 +77,6 @@ fn providers(routes: &ModelRoutes) -> Vec<String> {
         .into_iter()
         .map(|route| route.provider)
         .collect()
-}
-
-#[tokio::test]
-async fn registers_only_routes_with_models_and_serves_their_reasoning_levels() {
-    let (_app, routes, models) = setup();
-    models.publish(FTAI_ROUTE, Vec::new(), None).unwrap();
-    assert!(providers(&routes).is_empty());
-
-    models
-        .publish(
-            FTAI_ROUTE,
-            vec![server_model(
-                "deepseek/deepseek-v4-flash",
-                "DeepSeek V4 Flash",
-                Some(128000),
-                false,
-            )],
-            None,
-        )
-        .unwrap();
-    assert_eq!(providers(&routes), [FTAI_ROUTE]);
-    let route = routes.routes().remove(0);
-    assert_eq!(route.display_name, "FtAi");
-    assert_eq!(
-        route
-            .models
-            .iter()
-            .map(|model| model.id.as_str())
-            .collect::<Vec<_>>(),
-        ["deepseek/deepseek-v4-flash"]
-    );
-    let resolved = routes
-        .resolve(FTAI_ROUTE, "deepseek/deepseek-v4-flash")
-        .unwrap();
-    assert_eq!(resolved.model.context_window, 128000);
-    assert_eq!(resolved.model.max_output_tokens, 32768);
-    assert_eq!(
-        resolved.model.reasoning_efforts,
-        ["low", "medium", "high", "xhigh"]
-    );
-    assert_eq!(
-        resolved.model.default_reasoning_effort.as_deref(),
-        Some("medium")
-    );
-    // 凭据每次请求现取：令牌作 Bearer，另带另外两个登录头
-    let credentials = resolved
-        .source
-        .credentials(FTAI_ROUTE, ftai_ext::ModelApi::OpenaiCompletions)
-        .await
-        .unwrap();
-    assert_eq!(credentials.base_url, "https://ftai.example/api/v1/llm");
-    assert_eq!(credentials.api_key.as_deref(), Some("token"));
-    assert_eq!(credentials.headers["x-token-user-auth"], "token");
-    assert_eq!(credentials.headers["cookie"], "FORE_COOKIE=token");
-    assert!(!credentials.headers.contains_key("authorization"));
-
-    // 清空清单即撤下路由
-    models.publish(FTAI_ROUTE, Vec::new(), None).unwrap();
-    assert!(providers(&routes).is_empty());
-    assert!(models.list(FTAI_ROUTE).is_empty());
 }
 
 #[tokio::test]

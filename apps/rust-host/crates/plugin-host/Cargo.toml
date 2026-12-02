@@ -42,12 +42,5 @@ ts-rs.workspace = true
 url = "2"
 
 [dev-dependencies]
-axum = "0.8"
-ftai-plugin-schedule = { path = "../../plugins/schedule" }
-ftai-plugin-sandbox = { path = "../../plugins/sandbox" }
-ftai-plugin-skills = { path = "../../plugins/skills" }
-ftai-plugin-workspace = { path = "../../plugins/workspace" }
-ftai-plugin-web = { path = "../../plugins/web" }
-ftai-session = { path = "../session" }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }

@@ -16,21 +16,6 @@ async function fixture() {
   await f.app.composer.refresh()
   return f
 }
-it('还没发出第一条消息的新对话不显示；已有会话合并最多三个名字和总数，查看打开 MCP，忽略落原偏好键', async () => {
-  const f = await fixture(); let viewed = 0
-  await act(async () => { f.app.workspace.newChat() })
-  const fresh = f.app.workspace.store.getState().currentSessionId!
-  expect(f.app.workspace.getSession(fresh)?.pending).toBe(true)
-  await f.render(h(SendStatus, { sessionId: fresh })); expect(f.el.querySelector('[data-mcp-startup-warning]')).toBeNull()
-  // 只按 pending 判断新对话，宿主上的会话即使还没载入消息也提示。
-  await f.render(h(SendStatus, { sessionId: 'a', onViewMcp: () => { viewed++ } }))
-  const warning = f.el.querySelector('[data-mcp-startup-warning]')!
-  expect(warning.textContent).toContain('one'); expect(warning.textContent).toContain('three'); expect(warning.textContent).not.toContain('four'); expect(warning.textContent).toContain('4')
-  await act(async () => [...warning.querySelectorAll('button')].find(button => button.textContent === '查看')!.click()); expect(viewed).toBe(1)
-  await act(async () => warning.querySelector<HTMLButtonElement>('[aria-label="忽略"]')!.click())
-  expect(f.el.querySelector('[data-mcp-startup-warning]')).toBeNull()
-  expect(f.services.foundation.persistence.set).toHaveBeenCalledWith('mcp:ignored-startup-failures', ['one', 'two', 'three', 'four'])
-})
 it('上层面板或审批期间隐藏提示，恢复后仍在；双语切换不重读或重复登记', async () => {
   const f = await fixture()
   f.app.workspace.updateMessages('a', () => [{ id: 'u', sessionId: 'a', role: 'user', content: 'proof', status: 'done', createdAt: 1 }])

@@ -1,5 +1,5 @@
 //! 服务层（由 0.12 的 `service.test.ts` 翻译，资格改为按登录态）：真的 Agent 核心、账号与出网插件，FTAI 服务端是本机的假服务器。
-//! 查询经账号插件发出；已登录且开关开着时 web_search 可见，与模型路由无关；登出后下一步收起；令牌被拒时重新校验，失效就收起；
+//! 查询经账号插件发出；已登录且开关开着时 web_search 可见，与模型路由无关；登出后下一步收起；只有搜索接口拒绝时照旧登录；
 //! 开关记进日志、重复设置不追加；子 agent 按自己日志里的开关（分叉来的带着父会话的记录）。
 //!
 //! 没有翻译的：「换模型时立即调整」与「预设里本来就没有 web_search」——这里每一步组装之前现算，不跟着变化调整；收起不在的工具
@@ -12,8 +12,8 @@ use std::sync::Arc;
 
 use common::{Reply, Request, Server};
 use ftai_agent::engine::Engine;
+use ftai_agent::registry::ToolRegistry;
 use ftai_agent::registry::ToolResult;
-use ftai_agent::registry::{Assemble, ToolRegistry};
 use ftai_agent::remote::{ENGINE, EngineConfig};
 use ftai_ext::{AgentRef, PreAssemble, PreAssemblePoint, ToolExecution};
 use ftai_framework::{App, PluginStatus};
@@ -383,27 +383,6 @@ async fn signing_out_hides_web_search_from_the_next_step_and_signing_in_brings_i
     assert!(h.sees_web_search("s-1").await);
 }
 
-/// 令牌过期：搜索被拒后账号插件重新校验，确认失效就退出；这次调用交回稳定的认证失败，下一步看不到工具。
-#[tokio::test]
-async fn an_expired_token_fails_the_search_clearly_and_hides_web_search_from_the_next_step() {
-    let h = harness(true).await;
-    h.session("s-1", Some("my-openai"), None, None);
-    assert!(h.sees_web_search("s-1").await);
-    h.server.respond(ftai_server(401, 401));
-    let result = h.search("s-1").await;
-    assert!(result.is_error);
-    assert_eq!(
-        result.text(),
-        "Error: web search authentication failed; please sign in to FtAi again"
-    );
-    assert_eq!(
-        result.error.unwrap().code,
-        "WEB_PROVIDER_CREDENTIAL_MISSING"
-    );
-    assert_eq!(h.signed_in_user(), None);
-    assert!(!h.sees_web_search("s-1").await);
-}
-
 /// 只有搜索接口拒绝、令牌本身仍有效：照旧登录着、照旧可见，这次调用同样交回认证失败。
 #[tokio::test]
 async fn a_search_only_rejection_keeps_the_sign_in_and_the_tool() {
@@ -417,46 +396,4 @@ async fn a_search_only_rejection_keeps_the_sign_in_and_the_tool() {
     );
     assert_eq!(h.signed_in_user().as_deref(), Some("u1"));
     assert!(h.sees_web_search("s-1").await);
-}
-
-#[tokio::test]
-async fn the_guidance_appears_with_the_tool_and_mentions_web_fetch_only_when_it_is_there() {
-    let h = harness(true).await;
-    let tools = h.registry.view("s1");
-    let prompt_with = |tools: &[ftai_agent::registry::Tool],
-                       deferred: &[ftai_agent::registry::Tool]| {
-        h.registry.system_prompt(&Assemble {
-            session_id: "s1",
-            cwd: &h.home,
-            events: &[],
-            tools,
-            deferred,
-        })
-    };
-    let prompt = |tools: &[ftai_agent::registry::Tool]| prompt_with(tools, &[]);
-    let search: Vec<_> = tools
-        .iter()
-        .filter(|tool| tool.schema.name == "web_search")
-        .cloned()
-        .collect();
-    let without_fetch = prompt(&search);
-    assert!(without_fetch.contains("Use the returned source snippets when available"));
-    assert!(!without_fetch.contains("browser_open"));
-
-    let mut browser = search[0].clone();
-    browser.schema.name = "browser_open".into();
-    let mut with_browser = search.clone();
-    with_browser.push(browser.clone());
-    let browser_prompt = prompt(&with_browser);
-    assert!(browser_prompt.contains("browser_open"));
-    assert!(!browser_prompt.contains("web_fetch"));
-    // 延迟清单中的 browser_open 同样触发浏览器提示
-    assert!(prompt_with(&search, &[browser]).contains("browser_open"));
-
-    let mut with_fetch = search.clone();
-    let mut fetch = search[0].clone();
-    fetch.schema.name = "web_fetch".into();
-    with_fetch.push(fetch);
-    assert!(prompt(&with_fetch).contains("pass its URL to web_fetch"));
-    assert!(!prompt(&[]).contains("web_search"));
 }

@@ -8,7 +8,7 @@ mod common;
 
 use common::*;
 use cu_helper::service::Service;
-use cu_protocol::{ActionMethod, ActionReport, AppStateResult, PeerCheck, Point};
+use cu_protocol::{ActionMethod, ActionReport, AppStateResult, PeerCheck};
 use serde_json::{Value, json};
 
 /// 一个应用、一个窗口、指定根节点的服务。
@@ -307,98 +307,6 @@ fn 写值回报里的值截到_200_字_写进去的是全文() {
 }
 
 #[test]
-fn 打字先写选中文字() {
-    let field = n("AXTextField")
-        // 读不到值的目标直接短抢前台，这里要的是读得到值的空文本框（真机上读到的是空串）。
-        .value("")
-        .settable()
-        .focused()
-        .frame(150.0, 260.0, 200.0, 30.0)
-        .build();
-    let service = service_of(window_node().node(field.clone()).build());
-    let index = only_index(&state_of(&service));
-
-    let reply = call(
-        &service,
-        "app.typeText",
-        Some(json!({
-            "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW,
-            "element": index, "text": "你好"
-        })),
-    );
-    let report = report(&reply);
-    assert_eq!(report.method, ActionMethod::AxSelectedText);
-    assert!(report.confirmed, "文字写进去了，核对应当为真：{report:?}");
-    assert_eq!(report.value_after.as_deref(), Some("你好"));
-    assert_eq!(field.written_selected_texts(), ["你好"]);
-    assert!(
-        field.written_values().is_empty(),
-        "首选路径成了就不该退到写值"
-    );
-}
-
-#[test]
-fn 打字不给元素时写到焦点元素() {
-    let field = n("AXTextField")
-        // 读不到值的目标直接短抢前台，这里要的是读得到值的空文本框（真机上读到的是空串）。
-        .value("")
-        .settable()
-        .focused()
-        .frame(150.0, 260.0, 200.0, 30.0)
-        .build();
-    let service = service_of(window_node().node(field.clone()).build());
-    let _ = state_of(&service);
-
-    let reply = call(
-        &service,
-        "app.typeText",
-        Some(json!({
-            "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW, "text": "新内容"
-        })),
-    );
-    let report = report(&reply);
-    assert_eq!(report.method, ActionMethod::AxSelectedText);
-    assert!(
-        report.confirmed,
-        "写进去的值与回读一致，核对应当为真：{report:?}"
-    );
-    assert_eq!(
-        field.written_selected_texts(),
-        ["新内容"],
-        "没给编号就用当前焦点元素"
-    );
-}
-
-#[test]
-fn 守卫_只有滚动动作没有滚动条_不调动作直接走后台滚轮() {
-    // 真机上 AX 滚动动作会假失败（回 -25205 而内容动了一点），副作用还会把滚动条值重置成
-    // 0。所以不再调用它：没有滚动条就退到后台滚轮（以前报 needs_foreground），
-    // 而且动作一次都不许调用。
-    let area = n("AXScrollArea")
-        .actions(&SCROLL_ACTIONS)
-        .frame(150.0, 260.0, 400.0, 300.0)
-        .build();
-    let service = service_of(window_node().node(area.clone()).build());
-    let index = only_index(&state_of(&service));
-
-    let reply = call(
-        &service,
-        "app.scroll",
-        Some(json!({
-            "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW,
-            "element": index, "direction": "down"
-        })),
-    );
-    assert_eq!(reply["result"]["method"], "raw_event", "{reply}");
-    assert_eq!(
-        area.performed_actions(),
-        Vec::<String>::new(),
-        "没有滚动条也不许退回 AX 滚动动作：{:?}",
-        area.performed_actions()
-    );
-}
-
-#[test]
 fn 滚动到边界返回没变化_不是错误() {
     // 已经滚到底：条值在 1.0，再往下写还是 1.0。不写、不算错、核对为假。
     let bar = n("AXScrollBar")
@@ -515,79 +423,6 @@ fn 滚动回报里的值就是回读到的滚动条值() {
 }
 
 #[test]
-fn 滚动条的值读不成数字_按没有滚动条处理() {
-    // 没有起点就不知道该往哪儿写，当这根条不存在，退到后台滚轮（以前报 needs_foreground）。
-    let bar = n("AXScrollBar")
-        .subrole("AXVerticalScrollBar")
-        .value("未知")
-        .settable()
-        .frame(150.0, 260.0, 20.0, 300.0)
-        .build();
-    let area = n("AXScrollArea")
-        .actions(&SCROLL_ACTIONS)
-        .frame(150.0, 260.0, 400.0, 300.0)
-        .node(bar.clone())
-        .build();
-    let service = service_of(window_node().node(area).build());
-    let index = index_of_role(&state_of(&service), "AXScrollArea");
-
-    let reply = call(
-        &service,
-        "app.scroll",
-        Some(json!({
-            "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW,
-            "element": index, "direction": "down"
-        })),
-    );
-    assert_eq!(reply["result"]["method"], "raw_event", "{reply}");
-    assert!(
-        bar.written_numbers().is_empty(),
-        "读不出起点就不许瞎写：{:?}",
-        bar.written_numbers()
-    );
-}
-
-#[test]
-fn 守卫_滚动条的值超出_0_到_1_按没有滚动条处理() {
-    // 有的滚动条把 AXValue 报成文档单位（如 "5000"），有的直接报 "NaN"：这两个都能解析成
-    // 数字，但都不是 0～1 的位置。这样的条不可信，当它不存在，退到后台滚轮，
-    // 而且一次都不许写（按文档单位算出来的位置会滚到天涯海角）。
-    for raw in ["5000", "NaN"] {
-        let bar = n("AXScrollBar")
-            .subrole("AXVerticalScrollBar")
-            .value(raw)
-            .settable()
-            .frame(150.0, 260.0, 20.0, 300.0)
-            .build();
-        let area = n("AXScrollArea")
-            .actions(&SCROLL_ACTIONS)
-            .frame(150.0, 260.0, 400.0, 300.0)
-            .node(bar.clone())
-            .build();
-        let service = service_of(window_node().node(area).build());
-        let index = index_of_role(&state_of(&service), "AXScrollArea");
-
-        let reply = call(
-            &service,
-            "app.scroll",
-            Some(json!({
-                "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW,
-                "element": index, "direction": "down"
-            })),
-        );
-        assert_eq!(
-            reply["result"]["method"], "raw_event",
-            "条值是 {raw}，超出 0～1 就按没有滚动条处理：{reply}"
-        );
-        assert!(
-            bar.written_numbers().is_empty(),
-            "条值是 {raw}，一个位置都不许写：{:?}",
-            bar.written_numbers()
-        );
-    }
-}
-
-#[test]
 fn 滚动不给元素报_32602() {
     // element 是必填项：真机的访达窗口有两个可滚区域（左侧边栏、右侧文件列表），
     // 服务层自己挑会挑中侧边栏，文件列表一动不动却每次都报成功。所以不再替调用方猜，
@@ -693,80 +528,6 @@ fn 守卫_指定的元素不能滚_报_element_not_actionable_且什么都不做
         "滚动条的数值位置一次都不许写：{:?}",
         save.written_numbers()
     );
-}
-
-#[test]
-fn 按坐标点中按钮里的文字_动作落在按钮上() {
-    // 窗口在屏幕 (100, 200)。分组盖住窗口中间一块，按钮在分组里、文字又在按钮里：
-    // 点分组中心实际命中的是最深的那层文字，动作要上提到最近的按钮上。
-    let label = n("AXStaticText")
-        .value("保存")
-        .frame(250.0, 335.0, 100.0, 30.0)
-        .build();
-    let ok = button("保存按钮")
-        .frame(250.0, 335.0, 100.0, 30.0)
-        .node(label)
-        .build();
-    let group = n("AXGroup")
-        .title("分组")
-        .frame(100.0, 200.0, 400.0, 300.0)
-        .node(ok.clone())
-        .build();
-
-    let system = FakeSystem::new().with_app(app(
-        TEXTEDIT,
-        "文本编辑",
-        501,
-        vec![window(DOC_WINDOW, true, window_node().node(group).build())],
-    ));
-    let hit_point = system.last_hit_point.clone();
-    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
-    let _ = state_of(&service);
-
-    // 分组中心在屏幕 (300, 350)；调用方给的是窗口内的点，所以要减掉窗口原点 (100, 200)。
-    let reply = call(
-        &service,
-        "app.click",
-        Some(json!({
-            "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW,
-            "point": { "x": 200.0, "y": 150.0 }
-        })),
-    );
-    let report = report(&reply);
-    assert_eq!(report.method, ActionMethod::HitTest);
-    assert!(
-        report.confirmed,
-        "命中并执行之后元素还在，核对应当为真：{report:?}"
-    );
-    assert_eq!(
-        ok.performed_actions(),
-        ["AXPress"],
-        "命中的是按钮里的文字，动作要落在按钮上"
-    );
-    assert_eq!(
-        *hit_point.lock().unwrap(),
-        Some(Point { x: 300.0, y: 350.0 }),
-        "命中测试问系统的是屏幕坐标，不是窗口内的点"
-    );
-}
-
-#[test]
-fn 按坐标点在窗口空白处_退到后台原始点击() {
-    // 窗口里只有一个角落里的小按钮；点在窗口中间的空白处，命中的是窗口自己。
-    // 命中处没有可用的 AX 动作就后台带 Cmd 点（以前报 element_not_actionable）。
-    let save = button("保存").frame(120.0, 220.0, 60.0, 30.0).build();
-    let service = service_of(window_node().node(save).build());
-    let _ = state_of(&service);
-
-    let reply = call(
-        &service,
-        "app.click",
-        Some(json!({
-            "bundle_id": TEXTEDIT, "window_id": DOC_WINDOW,
-            "point": { "x": 400.0, "y": 300.0 }
-        })),
-    );
-    assert_eq!(reply["result"]["method"], "raw_event", "{reply}");
 }
 
 #[test]

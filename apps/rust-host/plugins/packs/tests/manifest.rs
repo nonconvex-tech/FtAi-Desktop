@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use ftai_plugin_packs::contents::{pack_apps, pack_hooks, pack_servers, pack_skill_paths};
 use ftai_plugin_packs::manifest::{
-    ManifestHooks, ManifestServers, active_version, compare_versions, install_version,
-    parse_manifest, read_manifest, resolve_manifest_path,
+    ManifestHooks, ManifestServers, active_version, compare_versions, parse_manifest,
+    read_manifest, resolve_manifest_path,
 };
-use ftai_plugin_packs::mention::{mentioned_packs, render_mention_hint};
+use ftai_plugin_packs::mention::mentioned_packs;
 use ftai_plugin_packs::types::{PackApp, PackHook};
 use serde_json::{Value, json};
 
@@ -86,24 +86,6 @@ fn top_level_display_name_locales_and_icon_are_read_with_interface_first() {
 }
 
 #[test]
-fn blank_names_take_the_root_name_and_broken_manifests_fail() {
-    let (_dir, root) = temp();
-    assert_eq!(read_manifest(&root).unwrap(), None);
-    write(&root, ".ftai-plugin/plugin.json", &json!({ "name": " " }));
-    assert_eq!(
-        read_manifest(&root).unwrap().unwrap().name,
-        root.file_name().unwrap().to_string_lossy()
-    );
-    write(&root, ".ftai-plugin/plugin.json", &json!("{ broken"));
-    assert!(
-        read_manifest(&root)
-            .unwrap_err()
-            .0
-            .contains("not valid JSON")
-    );
-}
-
-#[test]
 fn manifest_paths_start_with_dot_slash_and_stay_inside() {
     assert_eq!(
         resolve_manifest_path(Path::new("/p"), &json!("./skills/a")),
@@ -165,26 +147,6 @@ fn path_fields_take_strings_arrays_paths_or_inline_values() {
         manifest.hooks,
         Some(ManifestHooks::Inline(vec![json!({ "hooks": {} })]))
     );
-}
-
-#[test]
-fn install_versions_default_to_local_and_reject_bad_values() {
-    assert_eq!(install_version("{}").unwrap(), "local");
-    assert_eq!(
-        install_version(r#"{"version":" 2.0.0 "}"#).unwrap(),
-        "2.0.0"
-    );
-    for (text, message) in [
-        (r#"{"version":1}"#, "expected string"),
-        (r#"{"version":"  "}"#, "must not be blank"),
-        (r#"{"version":"1/2"}"#, "only ASCII"),
-        (r#"{"version":".."}"#, "only ASCII"),
-    ] {
-        assert!(
-            install_version(text).unwrap_err().0.contains(message),
-            "{text}"
-        );
-    }
 }
 
 #[test]
@@ -310,19 +272,4 @@ fn only_menu_links_in_user_messages_count_once_each() {
         ]),
         ["github@manual-1", "docs@builtin"]
     );
-}
-
-#[test]
-fn mention_hints_list_live_skills_and_servers_or_nothing() {
-    assert_eq!(
-        render_mention_hint("GitHub", &["github-workflows".into()], &["github".into()]).unwrap(),
-        [
-            "Capabilities from the `GitHub` plugin:",
-            "- Skills from this plugin: `github-workflows`.",
-            "- MCP servers from this plugin available in this session: `github`.",
-            "Use these plugin-associated capabilities to help solve the task.",
-        ]
-        .join("\n")
-    );
-    assert_eq!(render_mention_hint("Empty", &[], &[]), None);
 }

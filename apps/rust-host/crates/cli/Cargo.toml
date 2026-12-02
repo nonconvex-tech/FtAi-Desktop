@@ -36,6 +36,3 @@ uuid = { version = "1", features = ["v4"] }
 # 粘贴扩展凭据密钥时关掉终端回显（src/input.rs）
 libc = "0.2"
 
-[dev-dependencies]
-# 行内界面按屏、按语言、按宽度的快照（src/tui/snapshots）
-insta = "1"

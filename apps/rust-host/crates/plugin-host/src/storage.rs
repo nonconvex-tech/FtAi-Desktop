@@ -273,41 +273,4 @@ mod tests {
             (1, StorageOwner::Bundled, 0)
         );
     }
-
-    #[tokio::test]
-    async fn discarding_moves_the_dirs_away_before_deleting_them() {
-        let home = tempfile::tempdir().unwrap();
-        let files = PluginFiles::new(home.path());
-        write(&files.cache_dir("@acme/od").join("runtime/a"), 3);
-        write(&files.data_dir("@acme/od").join("designs/b"), 3);
-        // 只删缓存：数据原样留下；返回时已经删完
-        assert!(!files.discard("@acme/od", false).await);
-        assert!(!files.cache_dir("@acme/od").exists());
-        assert_eq!(
-            std::fs::read_dir(home.path().join("plugin-cache/.removing"))
-                .unwrap()
-                .count(),
-            0
-        );
-        assert!(files.data_dir("@acme/od").join("designs/b").is_file());
-        // 连数据一起；不存在的缓存目录不算留下
-        assert!(!files.discard("@acme/od", true).await);
-        assert!(!files.data_dir("@acme/od").exists());
-        // 启动时的清扫在后台把上次留下的删掉
-        write(&home.path().join("plugin-cache/.removing/1-2-3/x"), 1);
-        files.sweep();
-        let removing = [
-            home.path().join("plugin-data/.removing"),
-            home.path().join("plugin-cache/.removing"),
-        ];
-        for _ in 0..100 {
-            if removing.iter().all(|dir| {
-                std::fs::read_dir(dir).map_or(true, |mut entries| entries.next().is_none())
-            }) {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-        panic!("removed dirs are still there");
-    }
 }

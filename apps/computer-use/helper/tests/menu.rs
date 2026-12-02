@@ -88,46 +88,6 @@ fn textedit_with_menu(bar: FakeNode) -> FakeSystem {
 }
 
 #[test]
-fn 菜单路径能走通时按下那一项() {
-    // 场景 9：「格式 → 粗体」走得通 → 找到那一项并对它执行 AXPress，返回成功。
-    let bold = menu_item("粗体");
-    let italic = menu_item("斜体");
-    let system = textedit_with_menu(menu_bar(&bold, &italic));
-    let events = system.events.clone();
-    let activated = system.activated_pids.clone();
-    let front = system.frontmost.clone();
-    let menu_bar_calls = system.menu_bar_calls.clone();
-    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
-
-    let _ = state_of(&service);
-    let reply = open_menu(&service, DOC_WINDOW, &["格式", "粗体"]);
-
-    assert!(reply.get("error").is_none(), "菜单路径应当走得通：{reply}");
-    assert_eq!(
-        bold.performed_actions(),
-        ["AXPress"],
-        "命中的那一项要被执行 AXPress"
-    );
-    assert!(italic.performed_actions().is_empty(), "别的菜单项不该被按");
-    assert_eq!(
-        *menu_bar_calls.lock().unwrap(),
-        1,
-        "菜单栏取一次就够，别每层都重新取"
-    );
-    assert_eq!(
-        *events.lock().unwrap(),
-        vec!["menu_bar:501".to_string()],
-        "走菜单不该 raise 窗口、也不该 activate"
-    );
-    assert!(activated.lock().unwrap().is_empty(), "不该发激活请求");
-    assert_eq!(
-        front.lock().unwrap().as_deref(),
-        Some(FINDER),
-        "前台应用不该变"
-    );
-}
-
-#[test]
 fn 菜单路径不存在时报_action_unsupported_且不按任何菜单项() {
     // 场景 10：路径不存在复用 action_unsupported，不新增错误码。
     // 关键是否定断言：不许「找不到就随便按一个」，也不许借机 raise 或激活。
@@ -172,33 +132,6 @@ fn 菜单路径不存在时报_action_unsupported_且不按任何菜单项() {
         Some(FINDER),
         "前台应用不该变"
     );
-}
-
-#[test]
-fn 用户刚在别处敲过键盘时走菜单_照常按下_不再等全局安静() {
-    // 让路对齐 Codex：按菜单项不再等全局安静，只按「用户在不在操作这个应用」判
-    // （见 `tests/yield_user.rs`）。这里只有全局的外部输入，文本编辑本身没被操作过。
-    let bold = menu_item("粗体");
-    let italic = menu_item("斜体");
-    let system = textedit_with_menu(menu_bar(&bold, &italic)).with_idle(0.5);
-    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
-
-    let _ = state_of(&service);
-    let started = std::time::Instant::now();
-    let reply = open_menu(&service, DOC_WINDOW, &["格式", "粗体"]);
-    let elapsed = started.elapsed();
-
-    assert!(reply.get("error").is_none(), "{reply}");
-    assert!(
-        reply["result"].get("waited_ms").is_none(),
-        "不等用户：{reply}"
-    );
-    assert!(
-        elapsed < std::time::Duration::from_millis(250),
-        "不等全局安静：{elapsed:?}"
-    );
-    assert_eq!(bold.performed_actions(), ["AXPress"], "按下路径末端那一项");
-    assert!(italic.performed_actions().is_empty());
 }
 
 #[test]

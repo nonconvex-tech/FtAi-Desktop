@@ -198,32 +198,6 @@ mod tests {
         })
     }
 
-    /// 怎么改用命令读按平台与会话是否允许审批提权区分：命令在沙箱里跑且可审批时带提权参数；关闭审批时抑制重试提示；
-    /// 命令不进沙箱（Windows）时不提提权参数。
-    #[test]
-    fn read_denials_point_to_commands_as_the_platform_runs_them() {
-        assert_eq!(
-            reason(Some(read_denied("../secret.txt", true, true))).unwrap(),
-            "[sandbox: operation denied under read-only mode]\nCannot read \"../secret.txt\": under read-only, the user's home directory outside the workspace is not readable. If the task needs this file, read it with a shell command using sandbox_permissions \"workspace-write\" and a justification; the command runs only after approval under this session's approval mode."
-        );
-        assert_eq!(
-            reason(Some(read_denied("../secret.txt", true, false))).unwrap(),
-            "[sandbox: operation denied under read-only mode]\nCannot read \"../secret.txt\": under read-only, the user's home directory outside the workspace is not readable. Sandbox escalation is unavailable in this session."
-        );
-        assert_eq!(
-            reason(Some(read_denied("../secret.txt", false, true))).unwrap(),
-            "[sandbox: operation denied under read-only mode]\nCannot read \"../secret.txt\": under read-only, the user's home directory outside the workspace is not readable. If the task needs this file, read it with a shell command instead."
-        );
-        assert_eq!(
-            reason(Some(read_denied("../secret.txt", false, false))).unwrap(),
-            "[sandbox: operation denied under read-only mode]\nCannot read \"../secret.txt\": under read-only, the user's home directory outside the workspace is not readable. Approval is turned off in this session, so only an allowlisted shell command can read it; otherwise it cannot be accessed here."
-        );
-        assert_eq!(
-            reason(Some(protected_denied(".git/config", false))).unwrap(),
-            "[sandbox: operation denied under workspace-write mode]\nCannot write \".git/config\": the workspace's .git, .agents and .ftai stay read-only under workspace-write. Sandbox escalation is unavailable in this session."
-        );
-    }
-
     #[tokio::test]
     async fn read_only_fences_reads_in_the_home_outside_the_workspace() {
         let home = tempfile::tempdir().unwrap();

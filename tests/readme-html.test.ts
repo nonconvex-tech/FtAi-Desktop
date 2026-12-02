@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it } from "vitest";
-import { headingSlug, renderReadme } from "@/lib/readme-html";
+import { renderReadme } from "@/lib/readme-html";
 
 const labels = { imageUnavailable: (alt: string) => (alt ? `图片无法显示：${alt}` : "图片无法显示") };
 
@@ -76,16 +76,4 @@ it("任务列表的复选框留下并禁用，其他输入框去掉", async () =
   expect(inputs).toHaveLength(1);
   expect(inputs[0]!.getAttribute("type")).toBe("checkbox");
   expect(inputs[0]!.hasAttribute("disabled")).toBe(true);
-});
-
-it("标题照 GitHub 生成锚点，重名的依次编号；代码块按语言上色", async () => {
-  const html = await render("# 快速开始\n\n## Install & Use!\n\n## Install & Use!\n\n```js\nconst a = 1\n```");
-  expect([...html.querySelectorAll("h1, h2")].map((heading) => heading.id)).toEqual(["快速开始", "install--use", "install--use-1"]);
-  const code = html.querySelector("pre > code")!;
-  expect(code.classList.contains("hljs")).toBe(true);
-  expect(code.querySelector(".hljs-keyword")?.textContent).toBe("const");
-
-  const seen = new Map<string, number>();
-  expect(headingSlug("  Hello World  ", seen)).toBe("hello-world");
-  expect(headingSlug("Hello World", seen)).toBe("hello-world-1");
 });

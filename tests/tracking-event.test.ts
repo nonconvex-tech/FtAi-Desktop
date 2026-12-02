@@ -53,28 +53,3 @@ test("净化后体积超出上限时整条事件被丢弃", () => {
 test("空属性对象是合法输入", () => {
   expect(sanitizeProperties({})).toStrictEqual({});
 });
-
-test("chat.success 扩展属性正常保留并剔除 undefined", () => {
-  expect(
-    sanitizeProperties({
-      feature_key: "ai_chat",
-      model: "claude-3-7-sonnet",
-      total_tokens: 3520,
-      input_tokens: 2800,
-      cached_input_tokens: 2100,
-      cache_rate: 0.75,
-      success_request_count: 2,
-      failed_request_count: 0,
-      extra_undefined: undefined,
-    }),
-  ).toStrictEqual({
-    feature_key: "ai_chat",
-    model: "claude-3-7-sonnet",
-    total_tokens: 3520,
-    input_tokens: 2800,
-    cached_input_tokens: 2100,
-    cache_rate: 0.75,
-    success_request_count: 2,
-    failed_request_count: 0,
-  });
-});

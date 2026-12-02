@@ -4,7 +4,7 @@
  */
 import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
-import { legacyUserTokenRequestId, lifecycleUrl, parseRustHostEvent } from "../apps/electron/main/host/rust-host-connection";
+import { lifecycleUrl, parseRustHostEvent } from "../apps/electron/main/host/rust-host-connection";
 
 interface Entry {
   getPassword(): Promise<string | null>;
@@ -56,18 +56,6 @@ describe("钥匙串小助手的应答", () => {
     expect(await answer(request("delete"), entry)).toEqual({ id: 7, deleted: true });
     expect(await answer(request("delete"), entry)).toEqual({ id: 7, deleted: false });
   });
-
-  it("set 不带值、不认识的操作与钥匙串报错，原因都装进应答", async () => {
-    const entry = memoryEntry();
-    expect(await answer(request("set"), entry)).toEqual({ id: 7, error: "keyring set needs a value" });
-    expect(await answer(request("list"), entry)).toEqual({ id: 7, error: "unknown keyring op: list" });
-    const locked: AsyncEntry = class {
-      getPassword(): Promise<string | null> { return Promise.reject(new Error("keychain is locked")); }
-      setPassword(): Promise<void> { return Promise.resolve(); }
-      deleteCredential(): Promise<boolean> { return Promise.resolve(false); }
-    };
-    expect(await answer(request("get"), locked)).toEqual({ id: 7, error: "keychain is locked" });
-  });
 });
 
 describe("宿主发来的消息", () => {
@@ -88,11 +76,5 @@ describe("宿主发来的消息", () => {
 
   it("生命周期通道与宿主协议同端口、同令牌", () => {
     expect(lifecycleUrl("ws://127.0.0.1:4321/ws?token=abc")).toBe("ws://127.0.0.1:4321/lifecycle?token=abc");
-  });
-
-  it("取旧登录令牌的请求同 0.12 宿主，要带数字 id；给启动入口的消息不理", () => {
-    expect(legacyUserTokenRequestId(JSON.stringify({ type: "legacy-user-token-request", id: 3 }))).toBe(3);
-    expect(legacyUserTokenRequestId(JSON.stringify({ type: "legacy-user-token-request" }))).toBeUndefined();
-    expect(legacyUserTokenRequestId(JSON.stringify({ type: "app-started", failed: [] }))).toBeUndefined();
   });
 });

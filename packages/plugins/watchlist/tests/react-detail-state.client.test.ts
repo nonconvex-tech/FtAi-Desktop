@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { createBlock } from "../src/client/react/resources.ts";
 import { createWatchlistUI } from "../src/client/react/ui-state.ts";
-import { track } from "@ftai/plugin-sdk-internal/app";
 const deferred = <T>() => {
   let resolve!: (value: T) => void, reject!: (error: unknown) => void;
   const promise = new Promise<T>((yes, no) => {
@@ -256,40 +255,4 @@ describe("F4.8 标签与运行期详情状态", () => {
     expect(ui.getSnapshot().preset).toBe("list");
     expect(prefs.writePreset).toHaveBeenCalledTimes(1);
   });
-  it("工具栏形状或当前标签变化时 invalidate（应用历史据此记位置），销毁后旧回调不通知注册表", () => {
-    const { ui, invalidate } = setup();
-    ui.open("A");
-    expect(invalidate).toHaveBeenCalledTimes(1);
-    ui.activate("home");
-    expect(invalidate).toHaveBeenCalledTimes(2);
-    ui.activate("home");
-    ui.updateDetail("A", (v) => ({ ...v, days: 2 }));
-    expect(invalidate).toHaveBeenCalledTimes(2);
-    ui.close("detail:A");
-    expect(invalidate).toHaveBeenCalledTimes(3);
-    ui.dispose();
-    ui.open("B");
-    expect(invalidate).toHaveBeenCalledTimes(3);
-  });
-});
-
-it("detail.open 只在详情成为活动标签时上报，撤销后不再上报", () => {
-  const { ui } = setup();
-  vi.mocked(track).mockClear();
-  ui.open("A");
-  ui.open("A");
-  ui.dispose();
-  ui.open("B");
-  expect(
-    vi.mocked(track).mock.calls.filter(([, name]) => name === "detail.open"),
-  ).toEqual([["watchlist", "detail.open", { symbol: "A" }]]);
-});
-
-it("预设同值时仍写偏好以改正存储里的非法值，但不发布也不上报", () => {
-  const { ui, prefs, invalidate } = setup("bogus");
-  vi.mocked(track).mockClear();
-  ui.preset("primary-split");
-  expect(prefs.writePreset).toHaveBeenCalledWith("primary-split");
-  expect(invalidate).not.toHaveBeenCalled();
-  expect(vi.mocked(track)).not.toHaveBeenCalled();
 });

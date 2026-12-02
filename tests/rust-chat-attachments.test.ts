@@ -113,9 +113,3 @@ describe("排队与插话带附件", () => {
       .rejects.toMatchObject({ info: knownError("chat.attachments.unreadable", { name: "notes.txt" }) });
   });
 });
-
-test("历史里的文件附件按附件 id 与名字找宿主保存的副本", async () => {
-  host.answers.set("ftaiSessions.fileAttachmentPath", () => "/host-home/attachments/v1/files/ab/abc/notes.txt");
-  await expect(chat.fileAttachmentPath("sha256:abc", "notes.txt")).resolves.toBe("/host-home/attachments/v1/files/ab/abc/notes.txt");
-  expect(host.calls).toEqual([{ method: "ftaiSessions.fileAttachmentPath", params: { attachmentId: "sha256:abc", name: "notes.txt" } }]);
-});

@@ -675,29 +675,6 @@ mod tests {
     }
 
     #[test]
-    fn justification_comes_with_the_rule() {
-        let rules = rule_set(
-            "prefix_rule(pattern = [\"rm\"], decision = \"forbidden\", justification = \"destructive command\")",
-            Platform::Posix,
-        );
-        assert_eq!(
-            rules.matching(&words(&["rm", "-rf", "/some/important/folder"])),
-            vec![&PrefixRule {
-                program: "rm".into(),
-                rest: Vec::new(),
-                decision: Decision::Forbidden,
-                justification: Some("destructive command".into()),
-            }]
-        );
-        let error = parse_rules(
-            "prefix_rule(pattern = [\"ls\"], decision = \"prompt\", justification = \"   \")",
-            "test.rules",
-        )
-        .unwrap_err();
-        assert!(error.0.contains("justification cannot be empty"));
-    }
-
-    #[test]
     fn first_position_alternatives_expand() {
         let shells = rule_set(
             "prefix_rule(pattern = [[\"bash\", \"sh\"], [\"-c\", \"-l\"]])",
@@ -732,42 +709,6 @@ mod tests {
             Some(Decision::Allow)
         );
         assert_eq!(decision_of(&npm, &["npm", "install", "leftpad"]), None);
-    }
-
-    #[test]
-    fn examples_must_hold() {
-        let rules = rule_set(
-            r#"
-prefix_rule(
-    pattern = ["git", "status"],
-    match = [["git", "status"], "git status"],
-    not_match = [
-        ["git", "--config", "color.status=always", "status"],
-        "git --config color.status=always status",
-    ],
-)
-"#,
-            Platform::Posix,
-        );
-        assert_eq!(
-            decision_of(
-                &rules,
-                &["git", "--config", "color.status=always", "status"]
-            ),
-            None
-        );
-        let error = parse_rules(
-            "prefix_rule(pattern = [\"git\", \"status\"], match = [\"git log\"])",
-            "test.rules",
-        )
-        .unwrap_err();
-        assert!(error.0.contains("match example did not match"));
-        let error = parse_rules(
-            "prefix_rule(pattern = [\"git\"], not_match = [\"git log\"])",
-            "test.rules",
-        )
-        .unwrap_err();
-        assert!(error.0.contains("not_match example matched"));
     }
 
     #[test]

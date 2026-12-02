@@ -291,52 +291,6 @@ mod tests {
     }
 
     #[test]
-    fn reads_routes_written_by_the_settings_page() {
-        let config = json!({ "providers": {
-            "custom-a": { "displayName": "CPA", "api": "openai-responses", "baseURL": "http://localhost:8317/v1", "apiKeyEnv": "CUSTOM_A_API_KEY",
-                "models": [{ "id": "m1", "name": "M1" }, { "id": "m2", "contextWindow": 1000, "maxTokens": 200, "images": true, "reasoning": true }] },
-            "custom-b": { "displayName": "B", "api": "bedrock-converse-stream", "baseURL": "http://x", "models": [{ "id": "c" }] },
-            "custom-c": { "displayName": "C", "api": "openai-completions", "baseURL": "http://y", "models": [], "compat": { "x": "y" } },
-        } });
-        let listed = providers(Some(&config));
-        assert_eq!(listed.len(), 3);
-        let a = route(&listed[0].0, &listed[0].1).unwrap();
-        assert_eq!(a.route.display_name, "CPA");
-        assert_eq!(a.key_ref.as_deref(), Some("CUSTOM_A_API_KEY"));
-        assert_eq!(a.route.models[0].name, "M1");
-        assert_eq!(a.route.models[0].context_window, DEFAULT_CONTEXT_WINDOW);
-        assert_eq!(a.route.models[1].name, "m2");
-        assert_eq!(a.route.models[1].max_output_tokens, 200);
-        assert!(a.route.models[0].reasoning_efforts.is_empty() && !a.route.models[0].images);
-        // 设置页打开了「支持图片」的才收图；这一项照原样写回
-        assert!(a.route.models[1].images);
-        assert!(
-            serde_json::to_string(&listed[0].1)
-                .unwrap()
-                .contains(r#""maxTokens":200,"images":true,"reasoning":true"#)
-        );
-        // 打开「思考强度」的才有档位可选
-        assert_eq!(
-            a.route.models[1].reasoning_efforts,
-            ["low", "medium", "high", "xhigh"]
-        );
-        assert_eq!(
-            a.route.models[1].default_reasoning_effort.as_deref(),
-            Some("medium")
-        );
-        // 不支持的协议、没有模型的路由不注册
-        assert!(route(&listed[1].0, &listed[1].1).is_err());
-        assert!(route(&listed[2].0, &listed[2].1).is_err());
-        assert!(listed[2].1.unsupported.contains_key("compat"));
-        // 写回时只有 0.12 设置页的那几个字段，键序同 0.12
-        let written = serde_json::to_string(&listed[2].1).unwrap();
-        assert_eq!(
-            written,
-            r#"{"displayName":"C","api":"openai-completions","baseURL":"http://y","models":[]}"#
-        );
-    }
-
-    #[test]
     fn anthropic_routes_carry_their_request_headers() {
         let config = json!({ "providers": {
             "custom-d": { "displayName": "Anthropic", "api": "anthropic-messages", "baseURL": "https://api.anthropic.com",

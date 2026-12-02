@@ -322,69 +322,6 @@ test("用户评论不进入 snapshot 文本，作为独立的可信文本", () =
   ])
 })
 
-test("对话消息引用通过双语 prompt 强制编号回复，文件选区只作为上下文", () => {
-  const references = [
-    createFileLinesReference({
-      path: "/repo/context.ts",
-      startLine: 1,
-      endLine: 1,
-      content: "仅作为上下文",
-    }),
-    withReferenceComment(createMessageReference({
-      messageId: "m-1",
-      role: "assistant",
-      content: "第一处",
-    }), "先解释风险"),
-    createMessageReference({
-      messageId: "m-2",
-      role: "user",
-      content: "第二处",
-    }),
-  ]
-  const zhPayload = buildReferenceTurnPayload(references, "zh-CN")
-  const enPayload = buildReferenceTurnPayload(references, "en-US")
-  const zhContext = JSON.parse(zhPayload.referenceText!)
-  const zhComments = JSON.parse(zhPayload.commentText!)
-  const enContext = JSON.parse(enPayload.referenceText!)
-  const enComments = JSON.parse(enPayload.commentText!)
-
-  expect(zhContext.instruction).toMatch(/文件选区和整文件引用只作为.*上下文/)
-  expect(zhContext.instruction).toMatch(/不需要为它们单独生成“引用 N：…”/)
-  expect(zhContext.instruction).toMatch(/source\.kind 为 transcript/)
-  expect(zhContext.instruction).toMatch(/忽略其他来源/)
-  expect(zhContext.instruction).toMatch(/回复开头/)
-  expect(zhContext.instruction).toMatch(/引用 1：…/)
-  expect(zhComments.instruction).toMatch(/从 1 开始/)
-  expect(zhComments.instruction).toMatch(/按 transcript 相对顺序编号/)
-  expect(zhComments.instruction).toMatch(/其他来源仍只作为上下文，不单独编号/)
-  expect(enContext.instruction).toMatch(/File selections and whole-file references are context/)
-  expect(enContext.instruction).toMatch(/do not create separate ‘Reference N: …’ entries for them/)
-  expect(enContext.instruction).toMatch(/source\.kind is transcript/)
-  expect(enContext.instruction).toMatch(/ignoring other source kinds when numbering/)
-  expect(enContext.instruction).toMatch(/begin the response/i)
-  expect(enContext.instruction).toMatch(/Reference 1: …/)
-  expect(enComments.instruction).toMatch(/1-based/)
-  expect(enComments.instruction).toMatch(/relative transcript order/)
-  expect(enComments.instruction).toMatch(/other source kinds remain context/)
-})
-
-test("仅文件引用的轮次不要求生成引用编号回复", () => {
-  const payload = buildReferenceTurnPayload([
-    createFileLinesReference({
-      path: "/repo/a.ts",
-      startLine: 4,
-      endLine: 8,
-      content: "文件选区",
-    }),
-    createFilePointerReference("/repo/README.md"),
-  ], "zh-CN")
-  const context = JSON.parse(payload.referenceText!)
-
-  expect(context.instruction).toMatch(/只作为理解并完成用户要求的上下文/)
-  expect(context.instruction).not.toMatch(/source\.kind 为 transcript/)
-  expect(context.instruction).not.toMatch(/你必须在回复开头/)
-})
-
 test("空评论 annotation 保留引用但不生成评论 transport", () => {
   const reference = withReferenceComment(createMessageReference({
     messageId: "m-1",

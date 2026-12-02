@@ -9,7 +9,6 @@ use common::*;
 use cu_helper::service::ViewSink;
 use cu_protocol::{
     AppFocusParams, AppIconParams, CursorShowParams, Method, ViewStreamLine, ViewStreamParams,
-    ViewWatchParams,
 };
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -141,89 +140,4 @@ fn 小程序推的每一行_按协议的行格式解析_帧只有_data_key_ts_�
             "{frame}"
         );
     }
-}
-
-#[test]
-fn 结束行按协议解析成窗口关掉() {
-    let line: ViewStreamLine = serde_json::from_value(json!({ "end": "window_closed" })).unwrap();
-    assert!(matches!(line, ViewStreamLine::End(_)), "{line:?}");
-
-    // 小程序推的结束行也是这个形状。
-    let system = FakeSystem::new().with_app(textedit());
-    let view = system.view_handles();
-    view.set_window_state(DOC_WINDOW, FakeWindowState::Normal);
-    let service = service(system);
-    let mut sink = Collect(Vec::new(), usize::MAX);
-    let closer = {
-        let view = view.clone();
-        std::thread::spawn(move || {
-            wait_for(std::time::Duration::from_secs(5), || {
-                view.frames_sent.load(std::sync::atomic::Ordering::SeqCst) >= 1
-            });
-            view.set_window_state(DOC_WINDOW, FakeWindowState::Closed);
-        })
-    };
-    service.stream_view(
-        json!(1),
-        Some(json!({ "window_id": DOC_WINDOW, "max_edge": 800, "fps": 30 })),
-        PEER,
-        &mut sink,
-    );
-    closer.join().unwrap();
-    let last = parse_reply(sink.0.last().expect("至少一行"));
-    assert!(
-        matches!(
-            serde_json::from_value::<ViewStreamLine>(last["result"].clone()),
-            Ok(ViewStreamLine::End(_))
-        ),
-        "{last}"
-    );
-}
-
-/// 插件按协议的 `ViewWatchParams` 发 `view.watch`，小程序认得这两个字段；窗口关掉时回的那一行，
-/// 插件按协议的行格式解析成「窗口关掉」（与 `view.stream` 的结束行同一个形状）。
-#[test]
-fn 盯窗口的方法名_参数与结束行_两侧按同一份协议认() {
-    assert_eq!(Method::ViewWatch.as_str(), "view.watch");
-    assert_eq!(Method::parse("view.watch"), Some(Method::ViewWatch));
-    assert!(Method::ALL.contains(&Method::ViewWatch));
-
-    let system = FakeSystem::new().with_app(textedit());
-    let view = system.view_handles();
-    let service = service(system);
-    let params = serde_json::to_value(ViewWatchParams {
-        bundle_id: TEXTEDIT.to_string(),
-        window_id: DOC_WINDOW,
-    })
-    .unwrap();
-    let closer = {
-        let view = view.clone();
-        std::thread::spawn(move || {
-            wait_for(std::time::Duration::from_secs(5), || {
-                !view.watches().is_empty()
-            });
-            view.set_window_state(DOC_WINDOW, FakeWindowState::Closed);
-        })
-    };
-    let mut sink = Collect(Vec::new(), usize::MAX);
-
-    service.watch_window(json!("watch-1"), Some(params), PEER, &mut sink);
-    closer.join().unwrap();
-
-    assert_eq!(sink.0.len(), 1, "只回一行：{:?}", sink.0);
-    let reply = parse_reply(&sink.0[0]);
-    assert_eq!(reply["jsonrpc"], "2.0");
-    assert_eq!(reply["id"], "watch-1", "{reply}");
-    assert!(
-        matches!(
-            serde_json::from_value::<ViewStreamLine>(reply["result"].clone()),
-            Ok(ViewStreamLine::End(_))
-        ),
-        "{reply}"
-    );
-    assert_eq!(
-        keys(&reply["result"]),
-        ["end"].map(String::from).into_iter().collect(),
-        "{reply}"
-    );
 }

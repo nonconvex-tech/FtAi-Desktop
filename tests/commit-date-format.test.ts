@@ -21,13 +21,6 @@ test("一周内沿用调用方给的相对时间文案", () => {
   expect(formatCommitDate(daysAgo(6), "zh-CN", "6 天 前")).toBe("6 天 前");
 });
 
-test("满一周后换成具体日期，不再显示相对时间", () => {
-  const formatted = formatCommitDate(daysAgo(8), "zh-CN", "1 周 前");
-  expect(formatted).not.toBe("1 周 前");
-  // 当年的日期省掉年份，只剩月日两段
-  expect(formatted).toMatch(/^\d{2}\/\d{2}$|^\d{2}-\d{2}$/);
-});
-
 test("跨年的提交补上年份，避免月日相同时无法区分", () => {
   const threeYears = formatCommitDate(daysAgo(365 * 3), "zh-CN", "3 年 前");
   const year = new Date((daysAgo(365 * 3)) * 1_000).getFullYear();

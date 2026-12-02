@@ -28,7 +28,3 @@ tokio.workspace = true
 tracing.workspace = true
 url = "2"
 
-[dev-dependencies]
-ftai-plugin-credentials-keyring = { path = "../credentials-keyring" }
-ftai-remote = { path = "../../crates/remote" }
-tempfile = "3"

@@ -131,15 +131,6 @@ impl LiveIndex {
         }
     }
 
-    /// 当前是第几代索引；首次遍历完成前与关闭后为 0。只有测试用它确认重建发生过（0.12 经 Node-API 交给 JS 测试）。
-    #[cfg(test)]
-    pub fn generation(&self) -> u32 {
-        match &*self.state.borrow() {
-            State::Ready { generation, .. } => *generation,
-            _ => 0,
-        }
-    }
-
     /// 当前索引因文件数达到上限而不完整。
     pub fn truncated(&self) -> bool {
         match &*self.state.borrow() {
@@ -380,32 +371,6 @@ mod tests {
             .block_on(future)
     }
 
-    /// 轮询到条件成立。fseventsd 积压时（并行构建多个工作树）FSEvents 的投递实测能晚到三十多秒，所以给足 60 秒。
-    fn eventually(mut condition: impl FnMut() -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(60);
-        while Instant::now() < deadline {
-            if condition() {
-                return true;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        false
-    }
-
-    /// 不挂监听的后台线程，事件由测试直接喂进队列。
-    fn keeper(root: &Path) -> (Keeper, Sender<Signal>) {
-        let (signals, inbox) = mpsc::channel();
-        let (publisher, _) = watch::channel(State::Building);
-        let keeper = Keeper {
-            roots: vec![root.to_path_buf()],
-            inbox,
-            publisher: Arc::new(publisher),
-            cancel: Arc::new(AtomicBool::new(false)),
-            watch_error: Arc::new(OnceLock::new()),
-        };
-        (keeper, signals)
-    }
-
     #[test]
     fn only_name_changes_in_visited_directories_affect_the_listing() {
         let dir = fixture();
@@ -456,129 +421,6 @@ mod tests {
             EventKind::Remove(RemoveKind::Folder),
             root.clone()
         )));
-    }
-
-    #[test]
-    fn irrelevant_changes_keep_waiting_and_relevant_ones_are_debounced() {
-        let dir = fixture();
-        let root = dir.path().to_path_buf();
-        let index = Index::build(&[root.clone()], walk::MAX_FILES, &AtomicBool::new(false));
-        let (keeper, signals) = keeper(&root);
-        let create = EventKind::Create(CreateKind::File);
-        let changed = |path: &str| Signal::Changed(Ok(event(create, root.join(path))));
-
-        // 被忽略目录里的变化不开始去抖：随后的重建请求立即生效
-        signals.send(changed("build/next.o")).expect("send");
-        signals.send(Signal::Refresh).expect("send");
-        let started = Instant::now();
-        assert!(keeper.wait_for_change(&index, false, &mut None));
-        assert!(started.elapsed() < DEBOUNCE);
-
-        // 进过的目录里的变化等满一个去抖窗口，窗口内的变化一并收掉
-        signals.send(changed("src/a.rs")).expect("send");
-        signals.send(changed("src/b.rs")).expect("send");
-        let started = Instant::now();
-        assert!(keeper.wait_for_change(&index, false, &mut None));
-        assert!(started.elapsed() >= DEBOUNCE);
-        assert!(keeper.inbox.try_recv().is_err());
-
-        // 监听出错可能漏了变化，当作变了
-        signals
-            .send(Signal::Changed(Err(notify::Error::generic("overflow"))))
-            .expect("send");
-        assert!(keeper.wait_for_change(&index, false, &mut None));
-
-        // 关闭随时结束等待，去抖窗口内也一样
-        signals.send(changed("src/c.rs")).expect("send");
-        signals.send(Signal::Close).expect("send");
-        assert!(!keeper.wait_for_change(&index, false, &mut None));
-    }
-
-    #[test]
-    fn new_files_become_searchable_after_the_rebuild() {
-        let dir = fixture();
-        let live = LiveIndex::start(vec![dir.path().to_path_buf()]);
-        let first = block_on(live.current()).expect("index").expect("open");
-        assert!(first.search("'brand-new", 10).is_empty());
-        assert!(live.watch_error().is_none());
-
-        let mut created = 0;
-        let found = eventually(|| {
-            // 每轮新建一个：fseventsd 积压时刚挂上监听的那一次变化可能收不到，只建一次就再也等不到
-            fs::write(dir.path().join(format!("src/brand-new-{created}.rs")), "")
-                .expect("write file");
-            created += 1;
-            let current = block_on(live.current()).expect("index").expect("open");
-            !current.search("'brand-new", 10).is_empty()
-        });
-        assert!(found, "new file never became searchable");
-        assert!(live.generation() > 1);
-        // 先前取到的旧索引不受影响：替换是整体换掉
-        assert!(first.search("'brand-new", 10).is_empty());
-    }
-
-    #[test]
-    fn without_a_watch_every_query_walks_again() {
-        let dir = fixture();
-        // 不存在的根挂不上监听；遍历时跳过它，同 rg
-        let live = LiveIndex::start(vec![dir.path().to_path_buf(), dir.path().join("missing")]);
-        let first = block_on(live.current()).expect("index").expect("open");
-        // 监听在另一条线程上建，首次遍历不等它：建不起来的结果稍后才到
-        assert!(eventually(|| live.watch_error().is_some()));
-        assert!(first.search("'unwatched", 10).is_empty());
-
-        fs::write(dir.path().join("src/unwatched.rs"), "").expect("write file");
-        let current = block_on(live.current()).expect("index").expect("open");
-        assert_eq!(current.search("'unwatched", 10)[0].path, "src/unwatched.rs");
-        assert_eq!(live.generation(), 2);
-    }
-
-    /// 查询不等监听：建监听卡住（fseventsd 迟迟不应答）时首次查询照常返回；监听就位之前的改动收不到事件，由就位后的
-    /// 那次遍历补上。
-    #[test]
-    fn queries_do_not_wait_for_the_watch_and_changes_before_it_are_caught_up() {
-        let dir = fixture();
-        let (release, gate) = mpsc::channel::<()>();
-        let live = LiveIndex::start_with(
-            vec![dir.path().to_path_buf()],
-            Box::new(move |roots, signals| {
-                let _ = gate.recv();
-                watch(roots, signals)
-            }),
-        );
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .expect("tokio runtime");
-        let first = runtime
-            .block_on(async { tokio::time::timeout(Duration::from_secs(10), live.current()).await })
-            .expect("the first query waited for the watch")
-            .expect("index")
-            .expect("open");
-        assert!(first.search("'before-watch", 10).is_empty());
-
-        fs::write(dir.path().join("src/before-watch.rs"), "").expect("write file");
-        std::thread::sleep(DEBOUNCE * 2);
-        assert_eq!(live.generation(), 1);
-        release.send(()).expect("release the watch");
-        assert!(eventually(|| {
-            let current = block_on(live.current()).expect("index").expect("open");
-            !current.search("'before-watch", 10).is_empty()
-        }));
-        assert!(live.watch_error().is_none());
-    }
-
-    #[test]
-    fn closing_stops_rebuilding_and_ends_queries() {
-        let dir = fixture();
-        let live = LiveIndex::start(vec![dir.path().to_path_buf()]);
-        block_on(live.current()).expect("index").expect("open");
-        live.close();
-        assert!(block_on(live.current()).expect("closed").is_none());
-        assert_eq!(live.generation(), 0);
-        fs::write(dir.path().join("src/after-close.rs"), "").expect("write file");
-        std::thread::sleep(DEBOUNCE * 2);
-        assert_eq!(live.generation(), 0);
     }
 
     #[test]

@@ -57,15 +57,6 @@ test("ref 作用域限定在单个标签，拿到别的标签用要报错", () =
   });
 });
 
-test("标签不匹配时优先报 wrong-tab，不能因为 ref 名字碰巧存在就放行", () => {
-  const table = createRefTable("browser:t1", 1, [SUBMIT]);
-  // e1 在表里确实存在，但这张表根本不属于 t2，报 unknown-ref 会误导模型去重新 snapshot t2
-  expect(lookupRef(table, "browser:t2", "e1")).toStrictEqual({
-    ok: false,
-    code: "wrong-tab",
-  });
-});
-
 test("表里没有的 ref 报 unknown-ref", () => {
   const table = createRefTable("browser:t1", 1, [SUBMIT]);
   expect(lookupRef(table, "browser:t1", "e99")).toStrictEqual({

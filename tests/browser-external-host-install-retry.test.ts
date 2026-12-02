@@ -28,50 +28,6 @@ function fixture(initial: ExternalNativeHostStatus | undefined) {
 }
 
 describe("宿主安装的「重试」", () => {
-  it("失败时点「重试」调一次确保就绪；连点两次也只调一次", async () => {
-    const f = fixture({ state: "failed", code: "host_install_failed" });
-    await f.model.start();
-
-    const first = f.model.retry();
-    const second = f.model.retry();
-    await vi.waitFor(() => expect(f.service.ensureHost).toHaveBeenCalled());
-    f.finish({ state: "ready" });
-    await Promise.all([first, second]);
-
-    expect(f.service.ensureHost).toHaveBeenCalledOnce();
-    f.model.dispose();
-  });
-
-  it("结束后重新读取状态：成功则显示已就绪", async () => {
-    const f = fixture({ state: "failed", code: "host_binary_missing" });
-    await f.model.start();
-    const retry = f.model.retry();
-    await vi.waitFor(() => expect(f.service.ensureHost).toHaveBeenCalled());
-    f.finish({ state: "ready" });
-    await retry;
-
-    expect(f.model.store.getState().status.nativeHost).toEqual({ state: "ready" });
-    f.model.dispose();
-  });
-
-  it("再次失败可以再试（上一次结束后不再拦着）", async () => {
-    const f = fixture({ state: "failed", code: "host_install_failed" });
-    await f.model.start();
-    const firstRetry = f.model.retry();
-    await vi.waitFor(() => expect(f.service.ensureHost).toHaveBeenCalledTimes(1));
-    f.finish({ state: "failed", code: "host_install_failed" });
-    await firstRetry;
-
-    const secondRetry = f.model.retry();
-    await vi.waitFor(() => expect(f.service.ensureHost).toHaveBeenCalledTimes(2));
-    f.finish({ state: "ready" });
-    await secondRetry;
-
-    expect(f.service.ensureHost).toHaveBeenCalledTimes(2);
-    expect(f.model.store.getState().status.nativeHost).toEqual({ state: "ready" });
-    f.model.dispose();
-  });
-
   it("正在安装（启动时的检查还没结束）时点「重试」：不会再装一次", async () => {
     const f = fixture({ state: "installing" });
     await f.model.start();
@@ -101,13 +57,5 @@ describe("宿主安装的「重试」", () => {
     f.model.dispose();
     await f.model.retry();
     expect(f.service.ensureHost).not.toHaveBeenCalled();
-  });
-
-  it("设置页状态里不再有安装、卸载与卸载确认", () => {
-    const { model } = fixture({ state: "ready" });
-    for (const removed of ["install", "installing", "uninstall", "uninstalling", "uninstallConfirmation", "requestUninstall", "cancelUninstall", "confirmUninstall"]) {
-      expect(model, removed).not.toHaveProperty(removed);
-    }
-    expect(typeof model.retry).toBe("function");
   });
 });

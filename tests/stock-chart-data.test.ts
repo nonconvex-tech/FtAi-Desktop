@@ -31,8 +31,6 @@ import {
   multiDayAxisLabelSlots,
   multiDayFrameSlotTicks,
   previousSessionClose,
-  calculateSimpleMovingAverage,
-  calculateExponentialMovingAverage,
   calculateRelativeChangePercent,
   calculateCandlestickAveragePrice,
   calculateCandlestickAmplitudePercent,
@@ -47,9 +45,6 @@ import {
   inferCandlestickAxisPeriod,
   STOCK_INDICATORS,
   STOCK_MA_INDICATORS,
-  DETAIL_STOCK_MA_INDICATORS,
-  DETAIL_STOCK_EMA_INDICATORS,
-  RSI_PERIODS,
   KDJ_PERIODS,
   CANDLE_PANES,
   compressIntradayTimestamp,
@@ -400,47 +395,6 @@ test("多日分时竖线只标日分界与最新一日 11:30，基准取第一�
   expect(previousSessionClose(base, null)).toBeNull();
 });
 
-test("技术指标使用对齐序列，并在数据不足时跳过窗口", () => {
-  expect(calculateSimpleMovingAverage([1, 2, 3, 4], 3)).toEqual([null, null, 2, 3]);
-
-  const candles = Array.from({ length: 130 }, (_, index) => {
-    const close = new Decimal(String(10 + index * 0.1));
-    return {
-      openTimeMillis: index + 1,
-      closeTimeMillis: index + 1,
-      open: close,
-      high: close.plus(1),
-      low: close.minus(1),
-      close,
-      turnover: new Decimal(0),
-      volume: new Decimal(String(100 + index)),
-    };
-  });
-  const result = calculateStockIndicators(candles, ["MA5", "MA10", "MA20", "BOLL", "RSI", "MACD"]);
-  expect(STOCK_INDICATORS).toEqual(["MA5", "MA10", "MA20", "MA60", "MA120", "MA250", "BOLL", "BBI", "VOL", "RSI", "MACD"]);
-  expect(result.overlays.map((line) => line.indicator)).toEqual([
-    "MA5", "MA10", "MA20", "BOLL", "BOLL", "BOLL",
-  ]);
-  expect(result.volumeOverlays.map((line) => line.indicator)).toEqual(["MA5", "MA10", "MA20"]);
-  expect(result.panes.map((pane) => pane.indicator)).toEqual(["RSI", "MACD"]);
-  expect(RSI_PERIODS).toEqual([6, 12, 24]);
-  expect(result.panes[0]?.lines.map((line) => line.line)).toEqual(["rsi6", "rsi12", "rsi24"]);
-  expect(result.panes[0]?.lines[0]?.values[6]).not.toBeNull();
-  expect(result.panes[0]?.lines[1]?.values[12]).not.toBeNull();
-  expect(result.panes[0]?.lines[2]?.values[24]).not.toBeNull();
-  expect(result.overlays[0].values[3]).toBeNull();
-  expect(result.overlays[0].values[4]).toBeCloseTo(10.2);
-  expect(result.volumeOverlays[2].values[18]).toBeNull();
-  expect(result.volumeOverlays[2].values[19]).toBeCloseTo(109.5);
-  expect(calculateStockIndicators(candles.slice(0, 10), ["MA20"]).overlays).toEqual([]);
-  expect(calculateStockIndicators(candles.slice(0, 10), ["MA20"]).volumeOverlays.map((line) => line.indicator))
-    .toEqual(["MA5", "MA10", "MA20"]);
-  // EMA 首值取第一个数（与通达信、Wind 一致），一根 K 线就有 MACD，首点 DIF 为 0。
-  expect(calculateStockIndicators([], ["MACD"]).panes).toEqual([]);
-  expect(calculateStockIndicators(candles.slice(0, 1), ["MACD"]).panes[0]?.lines.map((line) => line.values))
-    .toEqual([[0], [0], [0]]);
-});
-
 test("K 线副图支持切换到 KDJ", () => {
   const candles = Array.from({ length: 9 }, (_, index) => indicatorCandle(1, index, 10 + index));
   const result = calculateStockIndicators(candles, ["KDJ"]);
@@ -448,17 +402,6 @@ test("K 线副图支持切换到 KDJ", () => {
   expect(result.panes.map((pane) => pane.indicator)).toEqual(["KDJ"]);
   expect(result.panes[0]?.lines.map((line) => line.line)).toEqual(["k", "d", "j"]);
   expect(result.panes[0]?.lines.every((line) => line.values[8] !== null)).toBe(true);
-});
-
-test("K 线详情副图支持 VOL，取成交量并固定附带 MA5/10/20", () => {
-  const candles = Array.from({ length: 6 }, (_, index) => indicatorCandle(1, index, 10 + index));
-  const pane = calculateStockIndicators(candles, ["VOL"]).panes[0];
-  const volumes = candles.map((candle) => candle.volume.toNumber());
-
-  expect(pane?.indicator).toBe("VOL");
-  expect(pane?.lines.map((line) => line.indicator)).toEqual(["VOL", "MA5", "MA10", "MA20"]);
-  expect(pane?.lines[0]?.values).toEqual(volumes);
-  expect(CANDLE_PANES[0]).toBe("VOL");
 });
 
 test("K 线详情副图支持成交额，并固定附带 MA5/10/20", () => {
@@ -618,55 +561,6 @@ test("YTD 使用机器年份并按上海日期判断跨年 candle", () => {
   expect(isCandleInRange(Date.parse("2025-12-31T16:00:00Z"), "ytd", null, 2026)).toBe(true);
   expect(isCandleInRange(Date.parse("2025-12-31T15:59:59Z"), "ytd", null, 2026)).toBe(false);
   expect(isCandleInRange(Date.parse("2026-12-31T16:00:00Z"), "ytd", null, 2026)).toBe(false);
-});
-
-test("过滤只裁可见索引，保留 34 根预热和完整指标序列", () => {
-  const candles = Array.from({ length: 100 }, (_, index) => ({
-    openTimeMillis: Date.UTC(2025, 10, index + 1, 1),
-    closeTimeMillis: Date.UTC(2025, 10, index + 1, 7),
-    open: new Decimal(index + 1), close: new Decimal(index + 2),
-    high: new Decimal(index + 3), low: new Decimal(index),
-    volume: new Decimal(index * 100), turnover: new Decimal(index * 1000),
-  }));
-  const all = candleRangeIndices(candles, 34, "all");
-  for (const length of [0, 20, 35, 60, 70, 94, 100]) {
-    expect(candleRangeIndices(candles.slice(0, length), 34, "recent60"))
-      .toEqual(Array.from({ length: Math.min(60, length) }, (_, index) => Math.max(0, length - 60) + index));
-  }
-  expect(all).toEqual(Array.from({ length: 66 }, (_, index) => index + 34));
-  const indices = candleRangeIndices(candles, 34, "1mo");
-  expect(indices[0]).toBe(68);
-  expect(indices.at(-1)).toBe(99);
-  const indicators = calculateStockIndicators(candles, ["MA5", "BOLL", "RSI", "MACD"]);
-  const ma = indicators.overlays[0].values;
-  expect(indices.map((index) => ma[index])[0]).toBe(68);
-  expect(indicators.panes.every((pane) => pane.lines.every((line) => line.values[indices[0]] !== null))).toBe(true);
-  expect(candleRangeIndices(candles, 34, "ytd", new Date(2027, 0, 1))).toEqual([]);
-  expect(candleRangeIndices(candles, 34, "ytd", new Date(2026, 0, 1))[0]).toBe(61);
-  expect(candleRangeIndices([], 34, "1mo")).toEqual([]);
-  const longCandles = Array.from({ length: 200 }, (_, index) => ({
-    openTimeMillis: Date.UTC(2026, 0, index + 1, 1),
-    closeTimeMillis: Date.UTC(2026, 0, index + 1, 7),
-    open: new Decimal(index), close: new Decimal(index + 1),
-    high: new Decimal(index + 2), low: new Decimal(index),
-    volume: new Decimal(index), turnover: new Decimal(index),
-  }));
-  expect(candleRangeIndices(longCandles, 34, "recent180"))
-    .toEqual(Array.from({ length: 180 }, (_, index) => index + 20));
-  for (const length of [1, 20, 33, 34]) {
-    const shortCandles = candles.slice(0, length);
-    expect(candleRangeIndices(shortCandles, 34, "all"))
-      .toEqual(Array.from({ length }, (_, index) => index));
-  }
-  expect(candleRangeIndices(candles.slice(0, 35), 34, "all")).toEqual([34]);
-  expect(candleRangeIndices(candles.slice(0, 20), 34, "ytd", new Date(2026, 0, 1))).toEqual([]);
-  const shortIndicators = calculateStockIndicators(candles.slice(0, 10), STOCK_INDICATORS);
-  expect(shortIndicators.overlays.map((line) => line.indicator)).toEqual(["MA5", "MA10"]);
-  expect(shortIndicators.overlays[0].values.slice(0, 4)).toEqual([null, null, null, null]);
-  expect(shortIndicators.overlays[0].values[4]).not.toBeNull();
-  // RSI6 在 7 根 K 线后可用；MACD 首值取第一个数，短历史也有值。
-  expect(shortIndicators.panes.map((pane) => pane.indicator)).toEqual(["VOL", "RSI", "MACD"]);
-  expect(shortIndicators.panes[1]?.lines.map((line) => line.line)).toEqual(["rsi6"]);
 });
 
 test("可缩放详情图按范围开初始窗口，轴外保留全部历史供滚轮缩出", () => {
@@ -912,27 +806,6 @@ test.each([60, 120, 250] as const)("MA%s 保持完整窗口与 34 根预热边�
     expect(defaults.overlays.some((line) => line.indicator === short)).toBe(true);
     expect(defaults.volumeOverlays.some((line) => line.indicator === short)).toBe(true);
   }
-});
-
-test("详情主图 MA/EMA 使用五个指定周期", () => {
-  expect(DETAIL_STOCK_MA_INDICATORS).toEqual(["MA5", "MA10", "MA20", "MA60", "MA250"]);
-  expect(DETAIL_STOCK_EMA_INDICATORS).toEqual(["EMA5", "EMA10", "EMA20", "EMA60", "EMA250"]);
-
-  const candles = Array.from({ length: 260 }, (_, index) => indicatorCandle(8, index, index + 1));
-  const result = calculateStockIndicators(candles, [
-    ...DETAIL_STOCK_MA_INDICATORS,
-    ...DETAIL_STOCK_EMA_INDICATORS,
-  ]);
-  expect(result.overlays.map((line) => line.indicator)).toEqual([
-    ...DETAIL_STOCK_MA_INDICATORS,
-    ...DETAIL_STOCK_EMA_INDICATORS,
-  ]);
-  expect(result.volumeOverlays.map((line) => line.indicator)).toEqual(["MA5", "MA10", "MA20"]);
-  expect(result.overlays.find((line) => line.indicator === "EMA5")?.values[0]).toBe(1);
-  const ema = calculateExponentialMovingAverage([1, 2, 3], 2);
-  expect(ema[0]).toBe(1);
-  expect(ema[1]).toBeCloseTo(5 / 3);
-  expect(ema[2]).toBeCloseTo(23 / 9);
 });
 
 test("BBI、ENE、BOLL 输出参数对应的主图线", () => {

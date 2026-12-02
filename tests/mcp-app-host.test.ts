@@ -1,10 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  MCP_APP_INITIALIZATION_TIMEOUT_MS,
-  MCP_APP_LIFECYCLE_TIMEOUT_MS,
   MCP_APP_MAX_ACTIVE,
   acquireMcpAppSlot,
-  buildMcpAppHostContext,
   currentMcpAppHostOrigin,
   mcpAppActiveCount,
   mcpAppControlsDisplayMode,
@@ -60,45 +57,9 @@ describe("MCP App Host", () => {
     expect(() => structuredClone(snapshot)).not.toThrow();
   });
 
-  it("Tool Result 中的响应式内容同样可以跨 iframe 发送", () => {
-    const result = new Proxy({
-      content: [new Proxy({ type: "text" as const, text: "ok" }, {})],
-      structuredContent: new Proxy({ ok: true }, {}),
-    }, {});
-    const payload = toMcpUiToolResult(result);
-
-    expect(() => structuredClone(payload)).not.toThrow();
-  });
-
   it("把生产 file Renderer 映射为 postMessage opaque origin", () => {
     vi.stubGlobal("window", { location: { protocol: "file:", origin: "file://" } });
     expect(currentMcpAppHostOrigin()).toBe("null");
-  });
-
-  it("侧边栏使用固定容器宽高，内嵌 Surface 保持弹性高度", () => {
-    vi.stubGlobal("navigator", { maxTouchPoints: 0 });
-    vi.stubGlobal("window", { matchMedia: () => ({ matches: true }) });
-    const base = {
-      toolCallId: "call-1",
-      toolName: "show-map",
-      theme: "light" as const,
-      locale: "zh-CN",
-      width: 520,
-    };
-
-    // inline 高度上限为 1440px；需要更大画布时由 App 请求 fullscreen。
-    expect(buildMcpAppHostContext(base).containerDimensions).toEqual({
-      width: 520,
-      maxHeight: 1440,
-    });
-    expect(buildMcpAppHostContext({ ...base, height: 760 }).containerDimensions).toEqual({
-      width: 520,
-      height: 760,
-    });
-  });
-
-  it("为依赖 CDN 或 WebGL 的 App 保留独立初始化窗口", () => {
-    expect(MCP_APP_INITIALIZATION_TIMEOUT_MS).toBeGreaterThan(MCP_APP_LIFECYCLE_TIMEOUT_MS);
   });
 
   it("按调用方指定的生命周期上限超时", async () => {

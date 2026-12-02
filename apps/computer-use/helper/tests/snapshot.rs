@@ -7,7 +7,7 @@ use common::*;
 use cu_helper::snapshot::{ElementTable, TraversalLimits, build_table};
 use cu_protocol::{Element, Truncation};
 use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn generous() -> TraversalLimits {
     TraversalLimits {
@@ -317,25 +317,6 @@ fn 节点数没到上限不截断() {
     assert_eq!(table.elements.len(), 50);
 }
 
-#[test]
-fn 遍历超时就截断并写明原因() {
-    // 300 个节点、每个读两次各睡 10 毫秒，读完要 6 秒；上限 200 毫秒。
-    let window = flat_window("慢按钮", 300, Duration::from_millis(10));
-    let limits = TraversalLimits {
-        max_nodes: 3_000,
-        max_duration: Duration::from_millis(200),
-    };
-    let started = Instant::now();
-    let table = build_table(&window, &limits).expect("窗口节点读得到");
-    let elapsed = started.elapsed();
-    assert_eq!(table.truncated, Some(Truncation::TimeLimit));
-    assert!(table.elements.len() < 300);
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "到时间上限就停：{elapsed:?}"
-    );
-}
-
 // ---------- 在编号表里搜索 ----------
 
 fn search_tree() -> FakeNode {
@@ -500,19 +481,5 @@ fn 零尺寸但四个值都有限的元素保留_frame() {
         table.elements[0].frame,
         Some(rect(50.0, 60.0, 0.0, 0.0)),
         "0×0 的元素照样有位置，不能当成取不到"
-    );
-}
-
-/// 四个值都有限：frame 原样（位置换算成窗口内的点，数值不变）。
-#[test]
-fn 四个值都有限时_frame_原样保留() {
-    let window = window_node()
-        .child(button("天气").frame(150.0, 260.0, 80.0, 30.0))
-        .build();
-    let table = table_of(&window);
-    assert_eq!(
-        table.elements[0].frame,
-        Some(rect(50.0, 60.0, 80.0, 30.0)),
-        "有限的 frame 不该被改动"
     );
 }

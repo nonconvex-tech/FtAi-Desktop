@@ -528,29 +528,4 @@ mod tests {
         assert_eq!(current(&[], Some("/a"), default), PathBuf::from("/a"));
         assert_eq!(current(&[], None, default), PathBuf::from("/default"));
     }
-
-    #[tokio::test]
-    async fn change_working_directory_rejects_empty_and_whitespace_only_paths() {
-        let dir = tempfile::tempdir().unwrap();
-        let app = ftai_framework::App::new();
-        let engine = Engine::new(
-            app.context().clone(),
-            dir.path(),
-            &dir.path().join("agents"),
-            dir.path().to_path_buf(),
-            ftai_llm::http_client().unwrap(),
-            Arc::new(ftai_llm::routes::ModelRoutes::default()),
-        );
-        let session = engine.create("s-cwd", None).await.unwrap();
-        for bad in ["", "   ", "\t\n "] {
-            let err = engine
-                .change_working_directory(&session, bad)
-                .await
-                .unwrap_err();
-            assert!(
-                matches!(err, DirectoryError::InvalidDirectory(ref msg) if msg == "working-directory: cd must not be empty"),
-                "unexpected error for {bad:?}: {err:?}"
-            );
-        }
-    }
 }

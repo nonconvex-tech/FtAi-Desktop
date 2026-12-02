@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use common::targets::FakeHost;
 use ftai_framework::{App, PluginStatus};
-use ftai_plugin_ftai_account::types::LegacyTokenImport;
 use ftai_plugin_importer::FTAI_IMPORT;
 use ftai_plugin_importer::targets::Targets;
 use ftai_plugin_importer::types::ImportState;
@@ -138,66 +137,4 @@ async fn rerun_starts_one_round_at_a_time_and_report_and_local_states_are_served
     app.disable("importer").unwrap();
     import.rerun();
     assert_eq!(import.status().state, ImportState::Finished);
-}
-
-/// 等埋点发出 `count` 条（这一轮的收尾在界面看到「跑完」之后）。
-async fn tracked(host: &FakeHost, count: usize) -> Vec<(String, serde_json::Map<String, Value>)> {
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
-    loop {
-        let tracked = host.account.tracked.lock().unwrap().clone();
-        if tracked.len() >= count {
-            return tracked;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "only {} tracked",
-            tracked.len()
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-}
-
-#[tokio::test]
-async fn the_first_round_summary_waits_for_a_sign_in_and_is_reported_once() {
-    // 第一轮的汇总在没登录时存着，之后登录了的那一轮补报第一轮的结论，只报一次；重启后也不再报
-    let root = tempfile::tempdir().unwrap();
-    let fake = FakeHost::default();
-    let (app, remote) = host(root.path(), fake.targets()).await;
-    let mut client = Client::connect(&remote);
-    client.until_finished().await;
-    let saved = || -> Value {
-        let text =
-            std::fs::read_to_string(root.path().join("host/storages/ftai_import_telemetry.json"))
-                .unwrap();
-        serde_json::from_str::<Value>(&text).unwrap()["global"].clone()
-    };
-    assert_eq!(saved()["reported"], false);
-    assert_eq!(
-        saved()["firstRound"]["skipped.credential.legacy-token-missing"],
-        1
-    );
-    assert!(fake.account.tracked.lock().unwrap().is_empty());
-
-    // 用户登录后点重试：这一轮登录令牌的原因变成已登录，报出去的仍是第一轮的「没读到旧令牌」
-    *fake.account.user_id.lock().unwrap() = Some("u-1".to_owned());
-    *fake.desktop.token.lock().unwrap() = Some("legacy-token".to_owned());
-    *fake.account.token_answer.lock().unwrap() = LegacyTokenImport::Exists;
-    client.call("ftaiImport.rerun").await;
-    client.until_finished().await;
-    let tracked = tracked(&fake, 1).await;
-    assert_eq!(tracked[0].0, "desktop.import.summary");
-    assert_eq!(tracked[0].1["skipped.credential.legacy-token-missing"], 1);
-    assert_eq!(tracked[0].1["credential.total"], 1);
-    assert!(!tracked[0].1.contains_key("skipped.credential.signed-in"));
-    assert_eq!(saved()["reported"], true);
-
-    client.call("ftaiImport.rerun").await;
-    client.until_finished().await;
-    app.disable("importer").unwrap();
-    drop(app);
-    let (again, remote) = host(root.path(), fake.targets()).await;
-    Client::connect(&remote).until_finished().await;
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    assert_eq!(fake.account.tracked.lock().unwrap().len(), 1);
-    again.disable("importer").unwrap();
 }

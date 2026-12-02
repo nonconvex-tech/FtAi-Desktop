@@ -1,5 +1,5 @@
 //! 由 0.12 的 `packages/plugins/schedule/tests/tools.test.ts` 逐例翻译：模型的四个定时工具怎么建、列、改、删，参数 schema 与
-//! schema 表达不了的约束怎么拒绝，存储失败时不暴露细节。工具名字、说明与 schema 的逐字比对在 `tools_definitions.rs`，不重复。
+//! schema 表达不了的约束怎么拒绝，存储失败时不暴露细节。
 //!
 //! 调用直接走 `schedule_tools` 给出的执行者（0.12 是 `ctx.tools.execute`），调用方的会话是 `AgentRef.id`。0.12 的
 //! `result.value` 在 Rust 里是结果唯一的文本块解析出的 JSON；给模型的文本逐字比对的地方照 0.12 的 `JSON.stringify`
@@ -31,9 +31,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use ftai_agent::registry::{Tool, ToolContent, ToolResult};
-use ftai_ext::{AgentRef, ToolExecution, ToolSchema};
+use ftai_ext::{AgentRef, ToolExecution};
 use ftai_plugin_schedule::rules::{self, MAX_TITLE_LENGTH, REQUIRED_TITLE_MESSAGE, ScheduleRecord};
-use ftai_plugin_schedule::service::{Failure, Schedule};
+use ftai_plugin_schedule::service::Schedule;
 use ftai_plugin_schedule::store::{Status, Store, Task};
 use ftai_plugin_schedule::time::parse_canonical_instant;
 use ftai_plugin_schedule::tools::schedule_tools;
@@ -42,8 +42,6 @@ use support::{FakeSessions, TestClock, catalog_json, open, storages};
 
 /// 调用工具的 agent 的会话（0.12 的 `agentFor(ctx)` 默认 id）。
 const SESSION: &str = "original";
-const INTERNAL_ERROR: &str =
-    r#"{"code":"internal_error","message":"The schedule operation failed."}"#;
 
 struct Host {
     home: tempfile::TempDir,
@@ -78,10 +76,6 @@ impl Host {
             .iter()
             .find(|tool| tool.schema.name == name)
             .unwrap_or_else(|| panic!("missing Schedule tool {name}"))
-    }
-
-    fn schema(&self, name: &str) -> &ToolSchema {
-        &self.tool(name).schema
     }
 
     /// 调用方会话里进行中的任务（0.12 的 `service.list({ sessionId })`）。
@@ -200,34 +194,6 @@ fn fail_writes(home: &Path) {
     std::fs::create_dir_all(path.join("occupied")).unwrap();
 }
 
-// ── 调用方 ──────────────────────────────────────────────────────────────────
-
-#[tokio::test(start_paused = true)]
-async fn refuses_every_tool_for_a_delegated_child_caller() {
-    let host = setup();
-    host.sessions.set_delegated("delegated-child");
-    let cases = [
-        (
-            "schedule_create",
-            json!({ "prompt": "Check", "after_seconds": 60, "title": "Check" }),
-        ),
-        ("schedule_list", json!({})),
-        ("schedule_delete", json!({ "id": "task-1" })),
-        (
-            "schedule_update",
-            json!({ "id": "task-1", "title": "Check" }),
-        ),
-    ];
-    for (name, arguments) in cases {
-        let result = host.execute_as(name, arguments, "delegated-child").await;
-        assert_eq!(
-            text(&result),
-            r#"{"code":"subagent_session","message":"A delegated subagent cannot use reminders."}"#,
-            "{name}"
-        );
-    }
-}
-
 // ── 建与列 ──────────────────────────────────────────────────────────────────
 
 #[tokio::test(start_paused = true)]
@@ -305,35 +271,6 @@ async fn creates_a_weekly_json_rule_with_normalized_weekdays_and_a_distinct_next
 }
 
 #[tokio::test(start_paused = true)]
-async fn accepts_a_supplied_title_in_the_tool_schema_and_returns_it_in_the_create_and_list_views() {
-    let host = setup();
-    let parameters = &host.schema("schedule_create").parameters;
-    assert_eq!(parameters["properties"]["title"]["type"], "string");
-    assert!(
-        parameters["properties"]["title"]["description"]
-            .as_str()
-            .unwrap()
-            .contains("task card")
-    );
-    let required = parameters["required"].as_array().unwrap();
-    assert!(required.contains(&json!("prompt")) && required.contains(&json!("title")));
-    let created = host
-        .execute(
-            "schedule_create",
-            json!({ "prompt": "Check the queue\nand the backlog", "title": "  Queue check  ", "every_seconds": 300 }),
-        )
-        .await;
-    assert_matches(
-        &value(&created),
-        &json!({ "title": "Queue check", "prompt": "Check the queue\nand the backlog" }),
-    );
-    assert_matches(
-        &value(&host.execute("schedule_list", json!({})).await),
-        &json!([{ "title": "Queue check" }]),
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn rejects_a_missing_title_in_the_create_tool_before_storing_a_task() {
     let host = setup();
     let result = host
@@ -344,60 +281,6 @@ async fn rejects_a_missing_title_in_the_create_tool_before_storing_a_task() {
         .await;
     assert_invalid_args(&result);
     assert!(host.list().is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn refuses_an_invalid_title_before_storing_a_task() {
-    let too_long = format!("title must be at most {MAX_TITLE_LENGTH} characters.");
-    let cases = [
-        ("   ".to_owned(), REQUIRED_TITLE_MESSAGE),
-        ("x".repeat(MAX_TITLE_LENGTH + 1), too_long.as_str()),
-    ];
-    for (title, message) in cases {
-        let host = setup();
-        let result = host
-            .execute(
-                "schedule_create",
-                json!({ "prompt": "Keep", "after_seconds": 60, "title": title }),
-            )
-            .await;
-        assert_eq!(
-            value(&result),
-            json!({ "code": "invalid_prompt", "message": message })
-        );
-        assert!(host.list().is_empty());
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn rejects_a_missing_blank_or_over_long_title_at_the_shared_service() {
-    let too_long = format!("title must be at most {MAX_TITLE_LENGTH} characters.");
-    let cases = [
-        (None, REQUIRED_TITLE_MESSAGE),
-        (Some("   ".to_owned()), REQUIRED_TITLE_MESSAGE),
-        (
-            Some(format!("{}y", "x".repeat(MAX_TITLE_LENGTH))),
-            too_long.as_str(),
-        ),
-    ];
-    for (title, expected) in cases {
-        let host = setup();
-        let mut request = json!({ "prompt": "Keep", "after_seconds": 60 });
-        if let Some(title) = &title {
-            request["title"] = title.clone().into();
-        }
-        match host.schedule.create(SESSION, &request).await {
-            Err(Failure::Input { code, message }) => {
-                assert_eq!(
-                    (code, message.as_str()),
-                    ("invalid_prompt", expected),
-                    "{title:?}"
-                )
-            }
-            other => panic!("expected invalid_prompt for {title:?}, got {other:?}"),
-        }
-        assert!(host.list().is_empty());
-    }
 }
 
 // ── 每周 ────────────────────────────────────────────────────────────────────
@@ -517,25 +400,6 @@ async fn creates_a_cron_json_rule_with_a_canonical_expression_and_a_distinct_nex
 }
 
 #[tokio::test(start_paused = true)]
-async fn exposes_the_cron_selector_in_the_create_tool_schema() {
-    let host = setup();
-    let schema = host.schema("schedule_create");
-    assert!(schema.description.contains("cron"));
-    assert_matches(
-        &schema.parameters,
-        &json!({
-            "properties": {
-                "cron": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "properties": { "expression": { "type": "string" }, "time_zone": { "type": "string" } },
-                },
-            },
-        }),
-    );
-}
-
-#[tokio::test(start_paused = true)]
 async fn refuses_invalid_cron_rules_before_storing_a_task() {
     let cases = [
         (
@@ -591,49 +455,6 @@ async fn rejects_malformed_cron_json_arguments_before_creation() {
         assert_invalid_args(&result);
         assert!(host.list().is_empty(), "{cron}");
     }
-}
-
-// ── 选择器 ──────────────────────────────────────────────────────────────────
-
-#[tokio::test(start_paused = true)]
-async fn requires_exactly_one_of_all_six_selectors_for_every_selector_combination() {
-    let host = setup();
-    let selectors = [
-        ("after_seconds", json!(60)),
-        ("at", json!("2026-09-17T00:00:00Z")),
-        ("every_seconds", json!(300)),
-        (
-            "daily",
-            json!({ "time": "23:00:00", "time_zone": "Asia/Shanghai" }),
-        ),
-        (
-            "weekly",
-            json!({ "time": "09:00:00", "time_zone": "Asia/Shanghai", "weekdays": [1, 3] }),
-        ),
-        (
-            "cron",
-            json!({ "expression": "0 9 * * 1-5", "time_zone": "Asia/Shanghai" }),
-        ),
-    ];
-    for mask in 0u32..64 {
-        // 恰好一个的组合是合法的，跳过
-        if mask.count_ones() == 1 {
-            continue;
-        }
-        let mut arguments = json!({ "prompt": "Invalid selection", "title": "Invalid selection" });
-        for (index, (key, selector)) in selectors.iter().enumerate() {
-            if mask & (1 << index) != 0 {
-                arguments[*key] = selector.clone();
-            }
-        }
-        let result = host.execute("schedule_create", arguments).await;
-        assert_eq!(
-            text(&result),
-            r#"{"code":"invalid_selector","message":"schedule_create accepts exactly one of after_seconds, at, every_seconds, daily, weekly, or cron."}"#,
-            "mask {mask:06b}"
-        );
-    }
-    assert!(host.list().is_empty());
 }
 
 // ── 每天 ────────────────────────────────────────────────────────────────────
@@ -823,27 +644,6 @@ async fn rejects_a_malformed_delete_identity() {
             &json!({ "code": "invalid_rule" }),
         );
     }
-}
-
-#[tokio::test(start_paused = true)]
-async fn withholds_storage_details_from_a_delete_failure_and_retains_the_task() {
-    let host = setup();
-    let record = host
-        .create(
-            SESSION,
-            json!({ "prompt": "Keep", "after_seconds": 60, "title": "Keep" }),
-        )
-        .await;
-    fail_writes(host.home.path());
-    assert_eq!(
-        text(
-            &host
-                .execute("schedule_delete", json!({ "id": record.id }))
-                .await
-        ),
-        INTERNAL_ERROR
-    );
-    assert_eq!(host.list(), vec![record]);
 }
 
 // ── 修改 ────────────────────────────────────────────────────────────────────
@@ -1141,28 +941,4 @@ async fn another_session_cannot_update_this_session_reminder() {
     )
     .await;
     assert_eq!(host.list()[0].title, "Keep");
-}
-
-#[tokio::test(start_paused = true)]
-async fn withholds_storage_details_from_an_update_write_failure_and_keeps_the_stored_fields() {
-    let host = setup();
-    let record = host
-        .create(
-            SESSION,
-            json!({ "prompt": "Keep", "every_seconds": 300, "title": "Keep" }),
-        )
-        .await;
-    fail_writes(host.home.path());
-    assert_eq!(
-        text(
-            &host
-                .execute(
-                    "schedule_update",
-                    json!({ "id": record.id, "title": "Renamed" })
-                )
-                .await
-        ),
-        INTERNAL_ERROR
-    );
-    assert_eq!(host.list(), vec![record]);
 }

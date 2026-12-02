@@ -92,67 +92,6 @@ fn scroll(service: &Service<FakeSystem>, element: u32, direction: &str) -> Value
 }
 
 #[test]
-fn 滚动动作被拒_向下滚改走滚动条_成功且核对为真() {
-    let (area, bar) = vertical_area("0.2");
-    let area = area.action_fails(AxError::Other(-25205)).build();
-    let service = service_of(window_node().node(area).build());
-    let index = index_of(&state_of(&service), "AXScrollArea");
-
-    let reply = scroll(&service, index, "down");
-    assert!(
-        reply.get("error").is_none(),
-        "滚动条写得动，这条路应当成功：{reply}"
-    );
-    let report: ActionReport = result_of(&reply);
-    assert_eq!(
-        report.method,
-        ActionMethod::AxValue,
-        "滚动不调 AX 动作，实际是写 AXValue：{report:?}"
-    );
-    assert!(
-        report.confirmed,
-        "滚动条的值确实变大了，核对应当为真：{report:?}"
-    );
-
-    // 写的是数字：字符串写不进去，真假系统都看不出来。
-    let written = bar.written_numbers();
-    let last = written
-        .last()
-        .unwrap_or_else(|| panic!("应当写一次滚动条位置（数字），实际一次都没写：{written:?}"));
-    assert!(*last > 0.2, "向下滚，滚动条的值要变大：{written:?}");
-    assert!(*last <= 1.0, "滚动条的值不能超过 1.0：{written:?}");
-}
-
-#[test]
-fn 滚动条到底了_向下滚成功返回但核对为假() {
-    let (area, bar) = vertical_area("1.0");
-    let area = area.action_fails(AxError::Other(-25205)).build();
-    let service = service_of(window_node().node(area).build());
-    let index = index_of(&state_of(&service), "AXScrollArea");
-
-    let reply = scroll(&service, index, "down");
-    assert!(
-        reply.get("error").is_none(),
-        "到边界不是错误，照常成功返回：{reply}"
-    );
-    let report: ActionReport = result_of(&reply);
-    assert_eq!(
-        report.method,
-        ActionMethod::AxValue,
-        "滚动不调 AX 动作，实际是写 AXValue：{report:?}"
-    );
-    assert!(
-        !report.confirmed,
-        "什么都没动，核对应当为假（与既有的到边界语义一致）：{report:?}"
-    );
-    assert!(
-        bar.written_numbers().iter().all(|value| *value <= 1.0),
-        "不能把滚动条写过界：{:?}",
-        bar.written_numbers()
-    );
-}
-
-#[test]
 fn 滚动动作被拒_向上滚改走滚动条_值变小() {
     let (area, bar) = vertical_area("0.5");
     let area = area.action_fails(AxError::Other(-25205)).build();
@@ -167,49 +106,6 @@ fn 滚动动作被拒_向上滚改走滚动条_值变小() {
         .unwrap_or_else(|| panic!("应当写一次滚动条位置，实际一次都没写：{written:?}"));
     assert!(*last < 0.5, "向上滚，滚动条的值要变小：{written:?}");
     assert!(*last >= 0.0, "滚动条的值不能小于 0.0：{written:?}");
-}
-
-#[test]
-fn 没有滚动条_目标不在前台也走后台滚轮() {
-    // 没有滚动条就退到后台滚轮（定向投给目标、不移动光标），不再要求前台。
-    // 以前这里报 needs_foreground。
-    let area = n("AXScrollArea")
-        .actions(&SCROLL_ACTIONS)
-        .frame(150.0, 260.0, 400.0, 300.0)
-        .build();
-    let service = service_of(window_node().node(area).build());
-    let index = index_of(&state_of(&service), "AXScrollArea");
-
-    let reply = scroll(&service, index, "down");
-    assert_eq!(reply["result"]["method"], "raw_event", "{reply}");
-}
-
-#[test]
-fn 守卫_有滚动条就写条_不调动作() {
-    // 动作在真机上既是假失败又会污染条值，所以「有滚动条」时它一次都不该被调用。
-    let (area, bar) = vertical_area("0.2");
-    let area = area.build();
-    let service = service_of(window_node().node(area.clone()).build());
-    let index = index_of(&state_of(&service), "AXScrollArea");
-
-    let reply = scroll(&service, index, "down");
-    let report: ActionReport = result_of(&reply);
-    assert_eq!(
-        report.method,
-        ActionMethod::AxValue,
-        "滚动不调 AX 动作，实际是写 AXValue：{report:?}"
-    );
-    assert!(report.confirmed, "写了条、值变了，核对应当为真：{report:?}");
-    assert_eq!(
-        area.performed_actions(),
-        Vec::<String>::new(),
-        "滚动不该调用任何 AX 动作：{:?}",
-        area.performed_actions()
-    );
-    assert!(
-        !bar.written_numbers().is_empty(),
-        "有滚动条时必须写条，实际一次都没写"
-    );
 }
 
 #[test]

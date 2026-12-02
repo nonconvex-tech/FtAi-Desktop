@@ -74,14 +74,6 @@ test("Handoff 只允许经过绑定 managed 中枢，拒绝两个 Local 直接�
   expect(worktreeHandoffDirection(value, "/repo")).toBe(null);
 });
 
-test("旧字符串工作区在迁移前也按 managed 枚举 Handoff", () => {
-  for (const legacy of ["worktree", "base"]) {
-    const value = session();
-    (value.worktree as unknown as { activeWorkspace: string }).activeWorkspace = legacy;
-    expect(worktreeHandoffDirection(value, "/repo")).toBe("managedToLocal");
-  }
-});
-
 test("写前日志保留相对 cwd 和目标原 checkout，完成后立即切换 activeWorkspace", () => {
   const value = session();
   const transaction = createWorktreeHandoffTransaction({

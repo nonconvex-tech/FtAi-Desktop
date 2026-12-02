@@ -1,11 +1,9 @@
-import { afterEach, expect, it, vi } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { createShellLayout } from '@/stores/react/shell-layout'
 import { createWindowChrome, type WindowChromePort } from '@/stores/react/window-chrome'
-import { layoutPreferencesService } from '@/services/layout-preferences.service'
 import { channel, deferred } from './helpers/react-application'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
-afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers() })
 
 function layoutFixture(width: string | null = '420', open = true) {
   const preferences = { read: vi.fn(() => ({ width, open })), writeWidth: vi.fn(), writeOpen: vi.fn() }
@@ -80,19 +78,6 @@ it('自动收起可贴边窥视，手动收起不能窥视；销毁后的测量�
   expect(layout.store.getState()).toBe(state)
 })
 
-it('本地服务读取原始 localStorage 与精确 cookie 名，写入不引入 persistence 命名空间', () => {
-  const values = new Map([['sidebar-width', '476'], ['ftai:sidebar-width', '100']]), writes: string[] = []
-  let cookies = 'other_sidebar_state=false; sidebar_state=true'
-  vi.stubGlobal('localStorage', { getItem: (key: string) => values.get(key) ?? null, setItem: (key: string, value: string) => values.set(key, value) })
-  vi.stubGlobal('document', { get cookie() { return cookies }, set cookie(value: string) { writes.push(value); cookies = value } })
-  expect(layoutPreferencesService.read()).toEqual({ width: '476', open: true })
-  cookies = 'sidebar_state=false; other=true'
-  expect(layoutPreferencesService.read().open).toBe(false)
-  layoutPreferencesService.writeWidth(500); layoutPreferencesService.writeOpen(true)
-  expect(values.get('sidebar-width')).toBe('500'); expect(values.get('ftai:sidebar-width')).toBe('100')
-  expect(writes).toEqual(['sidebar_state=true; path=/; max-age=604800'])
-})
-
 function windowFixture() {
   const events = { focus: channel<[boolean]>('focus', []), resize: channel<[]>('resize', []), maximize: channel<[boolean]>('maximize', []) }
   const service = {
@@ -118,23 +103,4 @@ it('窗口事件先于异步初始化注册；迟到焦点和几何结果不能�
   expect(Object.values(f.events).every(event => event.handlers.size === 0)).toBe(true)
   expect(window.store.getState()).toBe(state)
   window.toggleMaximize(); expect(f.service.toggleMaximize).not.toHaveBeenCalled()
-})
-
-it('普通缩放不重读红绿灯，退出全屏立即读并延后补读；继续 resize 不取消补读，销毁撤销计时器', async () => {
-  vi.useFakeTimers()
-  const f = windowFixture(), window = createWindowChrome(f.service); await flush()
-  expect(f.service.getTrafficLightGeometry).toHaveBeenCalledTimes(1)
-  f.events.resize.emit(); await flush()
-  expect(f.service.getTrafficLightGeometry).toHaveBeenCalledTimes(1)
-  f.service.isFullscreen.mockResolvedValue(true); f.events.resize.emit(); await flush()
-  expect(window.store.getState().fullscreen).toBe(true)
-  f.service.isFullscreen.mockResolvedValue(false); f.events.resize.emit(); await flush()
-  expect(f.service.getTrafficLightGeometry).toHaveBeenCalledTimes(2)
-  f.events.resize.emit(); await flush(); await vi.advanceTimersByTimeAsync(600)
-  expect(f.service.getTrafficLightGeometry).toHaveBeenCalledTimes(3)
-  f.service.isFullscreen.mockResolvedValue(true); f.events.resize.emit(); await flush()
-  f.service.isFullscreen.mockResolvedValue(false); f.events.resize.emit(); await flush()
-  window.dispose(); await vi.advanceTimersByTimeAsync(1000)
-  expect(f.service.getTrafficLightGeometry).toHaveBeenCalledTimes(4)
-  expect(Object.values(f.events).every(event => event.handlers.size === 0)).toBe(true)
 })

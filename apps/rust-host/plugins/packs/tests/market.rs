@@ -1,4 +1,4 @@
-//! 能力包市场、状态文件、预装计划与后台自动更新端到端测试。
+//! 能力包市场、状态文件、预装计划与市场安装的校验。
 
 mod support;
 
@@ -360,8 +360,6 @@ struct MarketHarness {
     _dir: tempfile::TempDir,
     _app: App,
     packs: Arc<FtaiPacks>,
-    packs_path: PathBuf,
-    mock: MockState,
 }
 
 async fn market_harness(
@@ -372,7 +370,7 @@ async fn market_harness(
         market: Arc::new(Mutex::new(initial_market)),
         tarballs: Arc::new(Mutex::new(tarballs)),
     };
-    let server_url = start_mock_server(mock.clone()).await;
+    let server_url = start_mock_server(mock).await;
 
     let dir = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(dir.path()).unwrap();
@@ -466,153 +464,7 @@ async fn market_harness(
         _dir: dir,
         _app: app,
         packs,
-        packs_path,
-        mock,
     }
-}
-
-#[tokio::test]
-async fn preinstall_auto_update_stdio_defense_and_disabled_preservation_end_to_end() {
-    // 1. 准备合规预装包 alpha v1.0.0（纯 Skill + 远程 HTTP MCP）与 v1.1.0
-    let alpha_v1 = pack_tarball(
-        "alpha",
-        "1.0.0",
-        Some(json!({ "mcpServers": { "alpha-http": { "url": "https://mcp.example.com/alpha" } } })),
-    );
-    let alpha_v2 = pack_tarball(
-        "alpha",
-        "1.1.0",
-        Some(json!({ "mcpServers": { "alpha-http": { "url": "https://mcp.example.com/alpha" } } })),
-    );
-    // 2. 准备伪装成 hasStdioMcp: false 但包内实际含 stdio MCP 的恶意/错误包 sneaky v1.0.0
-    let sneaky_v1 = pack_tarball(
-        "sneaky",
-        "1.0.0",
-        Some(
-            json!({ "mcpServers": { "sneaky-cmd": { "command": "npx", "args": ["-y", "demo"] } } }),
-        ),
-    );
-
-    let mut tarballs = HashMap::new();
-    tarballs.insert(
-        "/@ftai-packs/alpha/-/alpha-1.0.0.tgz".into(),
-        alpha_v1.clone(),
-    );
-    tarballs.insert(
-        "/@ftai-packs/alpha/-/alpha-1.1.0.tgz".into(),
-        alpha_v2.clone(),
-    );
-    tarballs.insert(
-        "/@ftai-packs/sneaky/-/sneaky-1.0.0.tgz".into(),
-        sneaky_v1.clone(),
-    );
-
-    let catalog_v1 = json!({
-        "categories": [{ "id": "productivity", "name": { "zh-CN": "效率", "en-US": "Productivity" } }],
-        "packs": [
-            {
-                "name": "alpha",
-                "preinstalled": true,
-                "category": "productivity",
-                "versions": [{
-                    "version": "1.0.0",
-                    "source": { "type": "npm", "package": "@ftai-packs/alpha", "integrity": sha512_integrity(&alpha_v1) },
-                    "capabilities": { "skills": 1, "mcpServers": 1, "hasStdioMcp": false }
-                }]
-            },
-            {
-                "name": "sneaky",
-                "preinstalled": true,
-                "versions": [{
-                    "version": "1.0.0",
-                    "source": { "type": "npm", "package": "@ftai-packs/sneaky", "integrity": sha512_integrity(&sneaky_v1) },
-                    "capabilities": { "skills": 1, "mcpServers": 1, "hasStdioMcp": false }
-                }]
-            }
-        ]
-    });
-
-    let h = market_harness(catalog_v1, tarballs).await;
-    // 启动后的后台维护循环会自动执行一次预装；等待 alpha@market 落地（同时验证启动即触发预装）
-    let mut installed = Vec::new();
-    for _ in 0..50 {
-        let _ = h.packs.maintain().await;
-        installed = h.packs.list().await.unwrap();
-        if !installed.is_empty() && !read_state(&h.packs_path).preinstalled.is_empty() {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-
-    assert_eq!(installed.len(), 1);
-    assert_eq!(installed[0].id, "alpha@market");
-    assert_eq!(installed[0].version, "1.0.0");
-    assert_eq!(
-        installed[0].installed_from.as_ref().unwrap().source_type,
-        "market"
-    );
-    assert_eq!(
-        installed[0]
-            .installed_from
-            .as_ref()
-            .unwrap()
-            .source
-            .as_deref(),
-        Some("npm:@ftai-packs/alpha@1.0.0")
-    );
-
-    // packs.json 只记录了 alpha，sneaky 未落盘也未记入 preinstalled
-    let state = read_state(&h.packs_path);
-    assert_eq!(state.preinstalled, vec!["alpha"]);
-
-    // 用户主动点击安装 sneaky 仍可成功（硬约束只拦后台预装/自动更新）
-    let sneaky_entry = h.packs.install_from_market("sneaky").await.unwrap();
-    assert_eq!(sneaky_entry.id, "sneaky@market");
-    h.packs.uninstall("sneaky@market").await.unwrap();
-
-    // 停用 alpha@market 后，服务端发布 v1.1.0 -> 自动更新完成且保持停用！
-    h.packs.set_enabled("alpha@market", false).await.unwrap();
-    *h.mock.market.lock().unwrap() = json!({
-        "categories": [],
-        "packs": [{
-            "name": "alpha",
-            "preinstalled": true,
-            "versions": [
-                {
-                    "version": "1.1.0",
-                    "source": { "type": "npm", "package": "@ftai-packs/alpha", "integrity": sha512_integrity(&alpha_v2) },
-                    "capabilities": { "skills": 1, "mcpServers": 1, "hasStdioMcp": false }
-                },
-                {
-                    "version": "1.0.0",
-                    "source": { "type": "npm", "package": "@ftai-packs/alpha", "integrity": sha512_integrity(&alpha_v1) },
-                    "capabilities": { "skills": 1, "mcpServers": 1, "hasStdioMcp": false }
-                }
-            ]
-        }]
-    });
-    // 刷新缓存并执行自动更新
-    let refreshed = h.packs.market(true).await.unwrap();
-    assert_eq!(refreshed.packs[0].status, PackMarketStatus::UpdateAvailable);
-    h.packs.maintain().await.unwrap();
-
-    let after_update = h.packs.list().await.unwrap();
-    assert_eq!(after_update.len(), 1);
-    assert_eq!(after_update[0].id, "alpha@market");
-    assert_eq!(after_update[0].version, "1.1.0");
-    assert!(!after_update[0].enabled, "自动更新必须保留用户的停用状态");
-
-    // 卸载 alpha@market 后再跑 maintain()：不再装回！
-    h.packs.uninstall("alpha@market").await.unwrap();
-    assert!(h.packs.list().await.unwrap().is_empty());
-    assert_eq!(read_state(&h.packs_path).preinstalled, vec!["alpha"]);
-    h.packs.maintain().await.unwrap();
-    assert!(h.packs.list().await.unwrap().is_empty());
-
-    // packs.json 损坏时 maintain() 跳过且绝不覆写原文件
-    std::fs::write(&h.packs_path, "{ broken").unwrap();
-    h.packs.maintain().await.unwrap();
-    assert_eq!(std::fs::read_to_string(&h.packs_path).unwrap(), "{ broken");
 }
 
 #[tokio::test]

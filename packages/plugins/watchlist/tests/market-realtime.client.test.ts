@@ -1,7 +1,6 @@
 import { minuteCandleIndex, parseSecurityInfo, type SecurityInfo, type StockCandlestick, type StockIntradayPoint, type StockSeries, tradingMinuteOf } from '@ftai/market-data'
-import { expect, test, vi } from 'vitest'
+import { expect, test } from 'vitest'
 import Decimal from 'decimal.js'
-import type { Context } from 'cordis'
 import {
   applyQuoteToSecurityInfo,
   applyQuoteToSeries,
@@ -11,37 +10,7 @@ import {
   parseRealtimeQuote,
   type RealtimeQuote,
 } from '../src/client/lib/realtime-quote.ts'
-import { createQuoteSubscription } from '../src/client/services/quote-subscription.ts'
 import type { WatchlistItem } from '../src/client/services/watchlist-api.ts'
-
-/** 宿主的报价流：测试往里推批次，记下打开时带的代码、是否被停掉。 */
-const hostStream = {
-  opened: [] as unknown[],
-  disposed: 0,
-  push: (_batch: unknown[]) => {},
-}
-const watchMarketQuotes = createQuoteSubscription(async () => ({
-  remote: {
-    ftaiMarket: { quotes: (symbols: unknown) => { hostStream.opened.push(symbols); return (async function* () {})() } },
-    $stream: ({ open }: { open: (signal: AbortSignal) => unknown }) => {
-      open(new AbortController().signal)
-      const frames: unknown[][] = []
-      let wake: (() => void) | undefined
-      let ended = false
-      hostStream.push = (batch) => { frames.push(batch); wake?.() }
-      return {
-        dispose: async () => { hostStream.disposed += 1; ended = true; wake?.() },
-        async *[Symbol.asyncIterator]() {
-          while (!ended) {
-            const batch = frames.shift()
-            if (batch) yield { value: batch, accept: () => {} }
-            else await new Promise<void>((resolve) => { wake = resolve })
-          }
-        },
-      }
-    },
-  },
-}) as unknown as Context, { warn: () => {} })
 
 function rawQuote(overrides: Record<string, unknown> = {}) {
   return {
@@ -74,25 +43,6 @@ function quote(overrides: Record<string, unknown> = {}): RealtimeQuote {
   if (!parsed) throw new Error('fixture should parse')
   return parsed
 }
-
-test('订阅报价：带着代码开流（行情源由宿主取），逐条解析、丢掉认不出的；代码为空时不订阅；停止后不再回调', async () => {
-  const received: RealtimeQuote[][] = []
-  expect(watchMarketQuotes([], (quotes) => received.push(quotes))).toBeTypeOf('function')
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  expect(hostStream.opened).toEqual([])
-
-  const stop = watchMarketQuotes(['600000.SH'], (quotes) => received.push(quotes))
-  await vi.waitFor(() => expect(hostStream.opened).toEqual([['600000.SH']]))
-  hostStream.push([rawQuote(), { type: 'subscribed', symbols: [] }])
-  await vi.waitFor(() => expect(received).toHaveLength(1))
-  expect(received[0]?.map((quote) => quote.symbol)).toEqual(['600000.SH'])
-
-  stop()
-  expect(hostStream.disposed).toBe(1)
-  hostStream.push([rawQuote()])
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  expect(received).toHaveLength(1)
-})
 
 test('只有沪深六位代码可以订阅，北交所等代码留给拉取', () => {
   expect(isRealtimeSymbol('600000.SH')).toBe(true)

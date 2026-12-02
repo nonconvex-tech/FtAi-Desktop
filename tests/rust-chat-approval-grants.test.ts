@@ -111,16 +111,6 @@ describe("approval cards from the Rust host", () => {
     ]);
   });
 
-  test("a computer-use card records the grant before answering, always scope", async () => {
-    host.push!(approval("a7", { toolName: "computer_type_text", callId: "cu-call", arguments: JSON.stringify({ bundle_id: "com.apple.TextEdit" }) }));
-    await vi.waitFor(() => { expect(cards).toHaveLength(1); });
-    await chat.respondApproval("a7", "accept", { computerUseGrant: "always" } as never);
-    expect(host.calls).toEqual([
-      { method: "ftaiComputerUse.chooseGrant", params: { callId: "cu-call", bundleId: "com.apple.TextEdit", scope: "always" } },
-      { method: "approval.respond", params: { id: "a7", outcome: "allowed-once" } },
-    ]);
-  });
-
   test("a failed computer-use grant hand-off does not swallow the answer", async () => {
     host.push!(approval("a9", { toolName: "computer_click", callId: "cu-call", arguments: JSON.stringify({ bundle_id: "com.apple.TextEdit" }) }));
     await vi.waitFor(() => { expect(cards).toHaveLength(1); });

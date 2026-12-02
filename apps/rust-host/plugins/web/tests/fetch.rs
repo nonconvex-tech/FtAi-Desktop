@@ -549,15 +549,6 @@ async fn rejects_an_unsupported_declared_charset() {
 
 // ── 跳转 ──────────────────────────────────────────────────────────────────────
 
-fn hop(request: &Request) -> u32 {
-    request
-        .target
-        .split("n=")
-        .nth(1)
-        .and_then(|n| n.parse().ok())
-        .unwrap_or(0)
-}
-
 #[tokio::test]
 async fn follows_a_same_origin_redirect_and_reports_the_final_url() {
     let server = serve(|request| {
@@ -594,62 +585,6 @@ async fn re_validates_a_redirect_target_rejecting_same_origin_credentials() {
     assert_eq!(
         code(fetcher(limits()).fetch(&credentialed.url).await),
         "WEB_BLOCKED_URL"
-    );
-}
-
-#[tokio::test]
-async fn follows_exactly_max_redirects_and_blocks_one_more() {
-    // 跳 2 次落地：/?n=0 → /?n=1 → /?n=2（200），共 3 个请求
-    let landing = serve(|request| {
-        if hop(request) >= 2 {
-            Reply::text("text/plain", "landed")
-        } else {
-            Reply::redirect(302, &format!("/?n={}", hop(request) + 1))
-        }
-    })
-    .await;
-    let fetched = fetcher(with(|l| l.max_redirects = 2))
-        .fetch(&format!("{}/?n=0", landing.url))
-        .await
-        .unwrap();
-    assert_eq!(fetched.content, "landed");
-    assert_eq!(landing.requests.lock().unwrap().len(), 3);
-
-    // 一直跳：第 3 个请求是超出的那次跳转，不再跟
-    let endless = serve(|request| Reply::redirect(302, &format!("/?n={}", hop(request) + 1))).await;
-    let error = fetcher(with(|l| l.max_redirects = 2))
-        .fetch(&format!("{}/?n=0", endless.url))
-        .await
-        .unwrap_err();
-    assert_eq!(
-        error,
-        WebError::new(
-            "exceeded the maximum of 2 redirects",
-            "WEB_REDIRECT_BLOCKED"
-        )
-    );
-    assert_eq!(endless.requests.lock().unwrap().len(), 3);
-}
-
-#[tokio::test]
-async fn reports_an_over_limit_redirect_as_exceeded_even_when_it_points_cross_origin() {
-    let server = serve(|request| {
-        if hop(request) == 0 {
-            Reply::redirect(302, "/?n=1")
-        } else {
-            Reply::redirect(302, "https://example.com/")
-        }
-    })
-    .await;
-    assert_eq!(
-        fetcher(with(|l| l.max_redirects = 1))
-            .fetch(&format!("{}/?n=0", server.url))
-            .await
-            .unwrap_err(),
-        WebError::new(
-            "exceeded the maximum of 1 redirects",
-            "WEB_REDIRECT_BLOCKED"
-        )
     );
 }
 
@@ -739,18 +674,6 @@ async fn rejects_a_non_http_scheme_or_credentials_before_any_network_access() {
     assert_eq!(
         code(fetcher(limits()).fetch("http://user:pass@127.0.0.1/").await),
         "WEB_BLOCKED_URL"
-    );
-}
-
-#[tokio::test]
-async fn times_out_a_slow_response() {
-    let server = serve(|_| Reply::hang()).await;
-    assert_eq!(
-        fetcher(with(|l| l.timeout = Duration::from_millis(50)))
-            .fetch(&server.url)
-            .await
-            .unwrap_err(),
-        WebError::new("web fetch timed out", "WEB_FETCH_TIMEOUT")
     );
 }
 

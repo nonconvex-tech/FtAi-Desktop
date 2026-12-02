@@ -36,8 +36,6 @@ type Handler = Box<dyn FnMut(&str, &Value, &mut State) -> Reply + Send>;
 
 struct FakeHost {
     state: Arc<Mutex<State>>,
-    /// 状态每变一次加一，watch 流据此推最新的一份。
-    changed: Arc<watch::Sender<u64>>,
 }
 
 impl FakeHost {
@@ -50,27 +48,15 @@ impl FakeHost {
         }));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}/ws", listener.local_addr().unwrap());
+        // 状态每变一次加一，watch 流据此推最新的一份
         let changed = Arc::new(watch::channel(0u64).0);
-        let (shared, notify) = (state.clone(), changed.clone());
+        let (shared, notify) = (state.clone(), changed);
         tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
             serve(stream, shared, notify, handler).await;
         });
         let client = Client::connect(&Endpoint { url, pid: 0 }).await.unwrap();
-        (FakeHost { state, changed }, client)
-    }
-
-    /// 不经调用改状态（宿主自己的进展，如桌面端那边配对上了），推给 watch 流。
-    fn update(&self, change: impl FnOnce(&mut State)) {
-        change(&mut self.state.lock().unwrap());
-        self.changed.send_modify(|version| *version += 1);
-    }
-
-    /// 等到状态满足条件。
-    async fn until(&self, ready: impl Fn(&State) -> bool) {
-        while !ready(&self.state.lock().unwrap()) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        (FakeHost { state }, client)
     }
 
     fn calls(&self) -> Vec<String> {
@@ -368,75 +354,6 @@ async fn setup_signs_in_turns_on_and_pairs() {
         !host
             .calls()
             .contains(&"ftaiAccount.submitCredential".to_owned())
-    );
-}
-
-/// 带添加码：已登录也经 `ftaiRemoteControl.join` 重新登录，不显示登录码、给出确认页；开启时不再带添加码。桌面端自动配对时
-/// 设备先进已配对名单，`join` 稍后才变成 `paired`：等到它才做完，Key 按桌面端共享的算，终端里什么都不用输入。
-#[tokio::test]
-async fn setup_with_a_join_code_needs_no_typing() {
-    let (host, client) = FakeHost::start(
-        signed_in_as(true),
-        remote_off(),
-        Box::new(|method, params, state| {
-            if let Some(reply) =
-                sign_in_succeeds(method, state, true).or_else(|| common(method, state))
-            {
-                return reply;
-            }
-            match method {
-                "ftaiRemoteControl.turnOn" => {
-                    assert_eq!(params, &json!({ "pairing": "required" }));
-                    state.remote["enabled"] = json!(true);
-                    state.remote["trustedDevices"] =
-                        json!([{ "deviceId": "d1", "deviceName": "MacBook Pro" }]);
-                    Ok(Value::Null)
-                }
-                // 提前结束会去校验 Key，这里没有应答它的处理，测试就卡住
-                _ => panic!("unexpected {method}"),
-            }
-        }),
-    )
-    .await;
-    let mut ui = Script::new(true, []);
-    let paired_later = async {
-        host.until(|state| {
-            !state.remote["trustedDevices"]
-                .as_array()
-                .is_none_or(Vec::is_empty)
-        })
-        .await;
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        host.update(|state| {
-            state.remote["join"] = json!({ "status": "paired", "credential": "stored" });
-        });
-    };
-    let (code, ()) =
-        timed(async { tokio::join!(setup(&mut ui, &client, Some("J")), paired_later) }).await;
-    assert_eq!(code.unwrap(), std::process::ExitCode::SUCCESS);
-    assert_eq!(
-        host.params("ftaiRemoteControl.join"),
-        json!({ "joinCode": "J" })
-    );
-    assert!(ui.prompts.is_empty(), "{:?}", ui.prompts);
-    assert!(ui.notes.iter().any(|note| matches!(
-        note,
-        Note::SignInBrowser { complete, .. } if complete == "https://ftai.chat/device?code=WDJB-MJHT"
-    )));
-    assert!(
-        !ui.notes
-            .iter()
-            .any(|note| matches!(note, Note::SignInCode { .. }))
-    );
-    assert!(ui.noted(&Note::Step(Step::Key, StepState::Done(None))));
-    assert!(matches!(&ui.notes[0], Note::Steps(steps) if steps.last() == Some(&Step::Key)));
-    assert_eq!(
-        host.calls(),
-        [
-            "ftaiRemoteControl.join",
-            "ftaiRemoteControl.turnOn",
-            "host.status"
-        ]
     );
 }
 

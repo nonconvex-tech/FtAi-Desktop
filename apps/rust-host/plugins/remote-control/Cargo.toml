@@ -50,8 +50,4 @@ webpki-roots = "1"
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 
 [dev-dependencies]
-# 假的 ft-ai-server（登记接口与长连接）与模拟的模型网关
-axum = { version = "0.8", features = ["ws"] }
-ftai-llm = { path = "../../crates/llm" }
-tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }

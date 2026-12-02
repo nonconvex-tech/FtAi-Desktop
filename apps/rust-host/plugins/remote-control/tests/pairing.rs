@@ -4,7 +4,6 @@
 
 mod common;
 
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use common::{Host, candidate};
@@ -173,22 +172,6 @@ async fn an_unanswered_request_expires_after_its_lifetime() {
     assert_eq!(registry.pending_requests().len(), 1);
     assert_eq!(outcome.await.unwrap(), PairingOutcome::Expired);
     assert!(registry.pending_requests().is_empty());
-}
-
-#[tokio::test]
-async fn the_last_seen_time_is_written_back_only_when_it_moved_by_a_minute() {
-    let host = Host::new("u1", vec![old_device()]);
-    let registry = PairingRegistry::new(host.clone(), vec![old_device()], Vec::new());
-    registry.seen("old-key").unwrap();
-    assert_eq!(host.saves.load(Ordering::SeqCst), 1);
-    let seen_at = host.persisted()[0].last_seen_at;
-    host.advance(59_999);
-    registry.seen("old-key").unwrap();
-    assert_eq!(host.saves.load(Ordering::SeqCst), 1);
-    host.advance(1);
-    registry.seen("old-key").unwrap();
-    assert_eq!(host.saves.load(Ordering::SeqCst), 2);
-    assert_eq!(host.persisted()[0].last_seen_at, seen_at + 60_000);
 }
 
 #[tokio::test]

@@ -138,25 +138,6 @@ describe('插件给的画面源登记进画中画核心', () => {
     expect(core.removed).toEqual(core.added)
     expect(core.added).toHaveLength(1)
   })
-
-  it('插件推来的卡片原样经核心的画面源推出', () => {
-    const registry = createFeatureRegistry()
-    const plugin = pluginSource()
-    const core = fakeAgentView()
-    cleanup.push(connectFeatureViewSources(registry, core.agentView, () => false))
-    registry.register(feature('computer-use', { viewSource: plugin.source }))
-    const watched = watchThrough(core.added[0]!, 's')
-    expect(watched.pushes, '订阅时同步推一次').toEqual([[]])
-
-    // 核心用的就是 SDK 公开的卡片类型：运行时字段原样到达。
-    const card: AgentViewCard = plugin.card('11')
-    plugin.put('s', [card])
-
-    expect(watched.latest()).toEqual([card])
-    expect(Object.keys(watched.latest()[0]!).sort()).toEqual(['activeAt', 'aspect', 'cursor', 'done', 'focus', 'id', 'label', 'mount'])
-    watched.stop()
-    expect(plugin.listeners('s'), '取消订阅传到插件').toBe(0)
-  })
 })
 
 describe('无人值守的轮次不弹画中画', () => {

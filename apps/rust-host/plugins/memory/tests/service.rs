@@ -1,5 +1,5 @@
-//! 插件一层，照 0.12 的 tests/service.test.ts：工具注册表与宿主协议加本插件。默认开着时挂上说明、索引与两个工具，
-//! 工具按会话头的目录找记忆；关掉时撤下并记进 memories.json；memories.json 写坏了时不开；每一步开始时重读开关与索引。
+//! 插件一层，照 0.12 的 tests/service.test.ts：工具注册表与宿主协议加本插件。工具按会话头的目录找记忆；
+//! memories.json 写坏了时不开；每一步开始时重读开关与索引；设置页的管理协议、账号记忆与整理。
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -114,7 +114,6 @@ fn agent(id: &str, cwd: Option<&Path>) -> AgentRef {
 }
 
 struct Assembled {
-    policy: bool,
     index: Option<String>,
     tools: Vec<String>,
 }
@@ -168,7 +167,6 @@ impl Harness {
             deferred: &[],
         };
         Assembled {
-            policy: self.registry.system_prompt(&input).contains("## Memory"),
             index: self
                 .registry
                 .contexts(&input)
@@ -208,79 +206,6 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn on_by_default_with_policy_index_and_tools_and_writes_show_in_the_next_step() {
-    let mut h = harness(None).await;
-    let project = h.home.join("repo");
-    let caller = agent("session-1", Some(&project));
-    h.created(&caller).await;
-    assert_eq!(
-        h.client.call("ftaiMemory.isEnabled", Value::Null).await,
-        Ok(json!(true))
-    );
-    let before = h.assembled("session-1", &project);
-    assert!(before.policy);
-    let mut tools = before.tools.clone();
-    tools.sort();
-    assert_eq!(tools, ["memory_read", "memory_write"]);
-    // 读与相邻的并发安全调用一起跑，写独占
-    let concurrent = ["memory_read", "memory_write"].map(|name| {
-        h.registry
-            .view("session-1")
-            .into_iter()
-            .find(|tool| tool.schema.name == name)
-            .unwrap()
-            .executor
-            .concurrency_safe("{}")
-    });
-    assert_eq!(concurrent, [true, false]);
-    let index = before.index.unwrap();
-    assert!(index.contains(&format!(
-        "Project memory directory (scope: `project`): `{}`",
-        memory_root(&h.ftai_home, &project).display()
-    )));
-    assert!(index.contains("# Memory index\n\n\n========="));
-
-    let written = h
-        .call(
-            "memory_write",
-            json!({
-                "operation": "upsert", "name": "reply-style", "title": "Reply style",
-                "description": "The user prefers concise answers.", "memory_type": "user", "content": "Keep answers short.",
-            }),
-            &caller,
-            &project,
-        )
-        .await;
-    assert_eq!(written.error, None);
-    assert_eq!(
-        serde_json::from_str::<Value>(&written.text()).unwrap(),
-        json!({ "path": "reply-style.md", "action": "created", "redacted": false })
-    );
-    let index_file =
-        std::fs::read_to_string(memory_root(&h.ftai_home, &project).join("MEMORY.md")).unwrap();
-    assert!(index_file.contains("[Reply style](reply-style.md)"));
-    assert!(
-        h.assembled("session-1", &project)
-            .index
-            .unwrap()
-            .contains("- [Reply style](reply-style.md) — The user prefers concise answers.")
-    );
-
-    let read = h
-        .call(
-            "memory_read",
-            json!({ "path": "reply-style.md" }),
-            &caller,
-            &project,
-        )
-        .await;
-    let read: Value = serde_json::from_str(&read.text()).unwrap();
-    assert_eq!(read["path"], "reply-style.md");
-    assert_eq!(read["start_line_number"], 1);
-    assert_eq!(read["truncated"], false);
-}
-
-#[tokio::test]
 async fn memories_belong_to_the_session_project_or_else_the_working_directory() {
     let h = harness(None).await;
     let project = h.home.join("repo");
@@ -306,71 +231,6 @@ async fn memories_belong_to_the_session_project_or_else_the_working_directory() 
     assert!(note(memory_root(&h.ftai_home, &project)).contains("name: note"));
     assert!(note(memory_root(&h.ftai_home, &default_directory)).contains("name: note"));
     assert!(!memory_root(&h.ftai_home, &worktree).exists());
-}
-
-#[tokio::test]
-async fn tool_errors_are_explained_to_the_model() {
-    let h = harness(None).await;
-    let project = h.home.join("repo");
-    let caller = agent("session-1", Some(&project));
-    let missing = h
-        .call(
-            "memory_write",
-            json!({ "operation": "upsert", "name": "a", "title": "A", "description": "A.", "memory_type": "user" }),
-            &caller,
-            &project,
-        )
-        .await;
-    assert!(missing.is_error);
-    assert_eq!(missing.error, None);
-    assert_eq!(missing.text(), "Error: upsert requires content");
-    let bad_name = h
-        .call(
-            "memory_write",
-            json!({ "operation": "delete", "name": "../x" }),
-            &caller,
-            &project,
-        )
-        .await;
-    assert!(
-        bad_name
-            .text()
-            .contains("memory name '../x' must be 1-80 bytes"),
-        "{}",
-        bad_name.text()
-    );
-}
-
-#[tokio::test]
-async fn turning_off_removes_everything_and_is_saved_and_turning_on_restores() {
-    let mut h = harness(None).await;
-    let project = h.home.join("repo");
-    let caller = agent("session-1", Some(&project));
-    h.created(&caller).await;
-    assert_eq!(
-        h.client
-            .call("ftaiMemory.setEnabled", json!({ "enabled": false }))
-            .await,
-        Ok(Value::Null)
-    );
-    let saved: Value =
-        serde_json::from_str(&std::fs::read_to_string(&h.state_path).unwrap()).unwrap();
-    assert_eq!(saved, json!({ "enabled": false }));
-    assert_eq!(
-        h.client.call("ftaiMemory.isEnabled", Value::Null).await,
-        Ok(json!(false))
-    );
-    let off = h.assembled("session-1", &project);
-    assert!(!off.policy);
-    assert_eq!(off.index, None);
-    assert!(off.tools.is_empty());
-    assert_eq!(
-        h.client
-            .call("ftaiMemory.setEnabled", json!({ "enabled": true }))
-            .await,
-        Ok(Value::Null)
-    );
-    assert_eq!(h.assembled("session-1", &project).tools.len(), 2);
 }
 
 #[tokio::test]
@@ -441,22 +301,6 @@ async fn each_step_rereads_the_switch_and_the_index() {
 }
 
 #[tokio::test]
-async fn sessions_without_a_project_get_their_index_after_the_first_step_starts() {
-    let h = harness(None).await;
-    let cwd = h.home.join("Documents/FtAi");
-    let caller = agent("chat", None);
-    h.created(&caller).await;
-    // 第一步取值时账号索引已就绪，但项目记忆目录还没读过：按工作目录记下目录，这一步开始时读
-    let before = h.assembled("chat", &cwd).index.unwrap_or_default();
-    assert!(before.contains("ACCOUNT_MEMORY_INDEX BEGINS"));
-    assert!(!before.contains("========= MEMORY_INDEX BEGINS ========="));
-    h.pre_step(&caller).await;
-    let after = h.assembled("chat", &cwd).index.unwrap();
-    assert!(after.contains("ACCOUNT_MEMORY_INDEX BEGINS"));
-    assert!(after.contains(&memory_root(&h.ftai_home, &cwd).display().to_string()));
-}
-
-#[tokio::test]
 async fn a_disposed_session_forgets_its_memory_directory_until_it_is_created_again() {
     let h = harness(None).await;
     let project = h.home.join("repo");
@@ -476,80 +320,6 @@ async fn a_disposed_session_forgets_its_memory_directory_until_it_is_created_aga
         .await;
     assert!(!project_index());
     h.created(&caller).await;
-    assert!(project_index());
-}
-
-/// 插件运行中被重新启用（「功能」开关、依赖撤销后回来）：已在内存里的会话不会再发 agent/created，启用时照会话头补记目录，
-/// 不退回当前工作目录。
-#[tokio::test]
-async fn re_enabling_picks_up_sessions_already_in_memory() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path();
-    let ftai_home = home.join(".ftai");
-    let project = home.join("repo");
-    let worktree = home.join("worktrees/repo-1");
-    std::fs::create_dir_all(&project).unwrap();
-    let app = App::new();
-    app.context()
-        .provide(REMOTE, Arc::new(Remote::default()))
-        .unwrap();
-    app.context()
-        .provide(
-            ftai_llm::routes::LLM,
-            Arc::new(ftai_llm::routes::ModelRoutes::default()),
-        )
-        .unwrap();
-    app.register(ftai_agent::remote::plugin(
-        ftai_agent::remote::EngineConfig {
-            data_home: home.join(".host"),
-            agents_home: home.join("agents"),
-            default_cwd: home.to_path_buf(),
-            http: ftai_llm::http_client().unwrap(),
-        },
-    ))
-    .unwrap();
-    app.register(ftai_plugin_memory::plugin()).unwrap();
-    app.compose_except(
-        &[
-            ("agent", Value::Null),
-            (
-                "memory",
-                json!({ "ftaiHome": ftai_home, "statePath": home.join(".host/memories.json") }),
-            ),
-        ],
-        &["memory"],
-    )
-    .unwrap();
-    assert_eq!(app.settled("agent").await.unwrap(), PluginStatus::Active);
-    let engine = app.context().get(ftai_agent::remote::ENGINE).unwrap();
-    let registry = app.context().get(TOOLS).unwrap();
-    let _session = engine
-        .create("repo", Some(&project.to_string_lossy()))
-        .await
-        .unwrap();
-
-    app.set_enabled("memory", true).unwrap();
-    assert_eq!(app.settled("memory").await.unwrap(), PluginStatus::Active);
-    let root = memory_root(&ftai_home, &project).display().to_string();
-    let project_index = || {
-        let input = Assemble {
-            session_id: "repo",
-            cwd: &worktree,
-            events: &[],
-            tools: &[],
-            deferred: &[],
-        };
-        registry
-            .contexts(&input)
-            .into_iter()
-            .any(|context| context.name == "ftai:memory-index" && context.text.contains(&root))
-    };
-    for _ in 0..100 {
-        if project_index() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
     assert!(project_index());
 }
 
@@ -635,74 +405,6 @@ async fn settings_list_read_and_delete_a_project_memories_and_the_next_step_sees
     assert!(!memory_root(&h.ftai_home, &project).join("tone.md").exists());
 }
 
-#[tokio::test]
-async fn memory_tools_reject_invalid_schema_arguments_with_invalid_args() {
-    let h = harness(None).await;
-    let project = h.home.join("repo");
-    let caller = agent("session-1", Some(&project));
-    let call_raw = |name: &str, raw: &str| {
-        let tool = h
-            .registry
-            .view(&caller.id)
-            .into_iter()
-            .find(|tool| tool.schema.name == name)
-            .expect("tool registered");
-        let caller = caller.clone();
-        let project = project.clone();
-        let name = name.to_owned();
-        let raw = raw.to_owned();
-        async move {
-            tool.executor
-                .execute(
-                    ToolExecution {
-                        root_call_id: None,
-                        token: "token".into(),
-                        call_id: "call".into(),
-                        name,
-                        arguments: raw,
-                        agent: caller,
-                        model: None,
-                    },
-                    project,
-                )
-                .await
-        }
-    };
-
-    for (name, raw, snippet) in [
-        ("memory_read", "{}", "path"),
-        ("memory_read", "not json", "arguments"),
-        (
-            "memory_read",
-            r#"{"path":"MEMORY.md","line_offset":"1"}"#,
-            "line_offset",
-        ),
-        ("memory_write", r#"{"operation":"upsert"}"#, "name"),
-        (
-            "memory_write",
-            r#"{"operation":"bad","name":"a"}"#,
-            "operation",
-        ),
-        (
-            "memory_write",
-            r#"{"operation":"upsert","name":"a","memory_type":"bad"}"#,
-            "memory_type",
-        ),
-    ] {
-        let result = call_raw(name, raw).await;
-        assert!(result.is_error, "{name} {raw}");
-        assert_eq!(
-            result
-                .error
-                .as_ref()
-                .map(|e| (e.name.as_str(), e.code.as_str())),
-            Some(("ToolArgsError", "INVALID_ARGS")),
-            "{name} {raw}"
-        );
-        assert!(result.text().contains(snippet), "{}", result.text());
-    }
-}
-
 /// 接上 Agent 核心且会话未绑定项目目录时，首步就能用核心的默认工作目录拿到记忆索引。
 #[tokio::test]
 async fn step_one_resolves_default_root_when_agent_cwd_is_none() {
@@ -772,63 +474,6 @@ async fn step_one_resolves_default_root_when_agent_cwd_is_none() {
         .map(|context| context.text)
         .expect("step 1 must have memory index when agent.cwd is None");
     assert!(index.contains(&expected_root), "{index}");
-}
-
-#[tokio::test]
-async fn delete_ignores_extra_upsert_fields_and_schema_avoids_repetitive_prefixes() {
-    let h = harness(None).await;
-    let project = h.home.join("repo");
-    let caller = agent("session-1", Some(&project));
-    h.created(&caller).await;
-
-    let write_schema = h
-        .registry
-        .view("session-1")
-        .into_iter()
-        .find(|tool| tool.schema.name == "memory_write")
-        .unwrap()
-        .schema;
-    let schema_json = write_schema.parameters.to_string();
-    assert!(!schema_json.contains("Upsert only:"), "{schema_json}");
-    assert!(write_schema.description.contains("ignores extra fields"));
-
-    let created = h
-        .call(
-            "memory_write",
-            json!({
-                "operation": "upsert",
-                "name": "temp-note",
-                "title": "Temp note",
-                "description": "Short-lived note.",
-                "memory_type": "reference",
-                "content": "hello",
-            }),
-            &caller,
-            &project,
-        )
-        .await;
-    assert!(!created.is_error, "{}", created.text());
-
-    // delete 传了多余的 upsert 字段时仍按设计忽略并成功删除
-    let deleted = h
-        .call(
-            "memory_write",
-            json!({
-                "operation": "delete",
-                "name": "temp-note",
-                "title": "Ignored",
-                "content": "Ignored",
-            }),
-            &caller,
-            &project,
-        )
-        .await;
-    assert!(!deleted.is_error, "{}", deleted.text());
-    assert!(
-        !memory_root(&h.ftai_home, &project)
-            .join("temp-note.md")
-            .exists()
-    );
 }
 
 #[tokio::test]

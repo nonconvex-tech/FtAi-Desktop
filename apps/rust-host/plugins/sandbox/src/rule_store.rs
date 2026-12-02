@@ -226,34 +226,4 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&file).unwrap(), expected);
         }
     }
-
-    #[tokio::test]
-    async fn concurrent_appends_write_each_rule_once() {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path().join("rules");
-        let store = RuleStore::new(dir.clone());
-        let (npm, ls) = (words(&["npm", "test"]), words(&["ls"]));
-        let (a, b, c) = tokio::join!(
-            store.append_allow_rule(&npm),
-            store.append_allow_rule(&npm),
-            store.append_allow_rule(&ls)
-        );
-        a.unwrap();
-        b.unwrap();
-        c.unwrap();
-        store.append_allow_rule(&npm).await.unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.join("default.rules")).unwrap(),
-            "prefix_rule(pattern=[\"npm\", \"test\"], decision=\"allow\")\nprefix_rule(pattern=[\"ls\"], decision=\"allow\")\n"
-        );
-        assert_eq!(
-            store
-                .current()
-                .await
-                .unwrap()
-                .matching(&words(&["npm", "test", "--watch"]))
-                .len(),
-            1
-        );
-    }
 }

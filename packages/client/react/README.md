@@ -8,4 +8,4 @@ ReactDOM 18 的 `root.unmount()` 清理组件树，根容器和 document 上的�
 
 这是一份锁定版本的构建适配：保留原文件的 strict prologue 和 sourcemap；核对 ReactDOM 版本及开发/正式源文件的调用数量，结构变化时构建失败。页面的 EventTarget 方法、React 私有标记和加载器算法均不改动，SDK 使用者不增加调用。
 
-升级 React 时先重新评审这份适配，不能只改版本或放宽数量断言。`tests/react-runtime-lifecycle.test.ts` 使用实际开发/正式产物覆盖连续十轮、StrictMode、Context、Portal 点击、多根、同容器重挂和监听所有权，并保留去掉构建适配的负例；完整应用还须走真实宿主的联合热替换。
+升级 React 时先重新评审这份适配，不能只改版本或放宽数量断言；完整应用还须走真实宿主的联合热替换。

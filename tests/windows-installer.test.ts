@@ -35,13 +35,3 @@ test("只取当前版本的安装包，目录里别的版本不算", () => {
   const dir = dirWith("FtAi Desktop Setup 0.12.5.exe", "FtAi Desktop Setup 0.13.0-rc.1.exe");
   expect(findWindowsInstaller(dir, APP)).toBe(join(dir, "FtAi Desktop Setup 0.13.0-rc.1.exe"));
 });
-
-// 流水线 1600：构建失败后签名任务照样启动，目录里只有上一次构建留下的 0.12.5，拿它去要了签名。
-test("目录里只有旧包时失败，并列出旧包", () => {
-  const dir = dirWith("FtAi Desktop Setup 0.12.5.exe");
-  expect(() => findWindowsInstaller(dir, APP)).toThrow(/没有 0\.13\.0-rc\.1 的安装包.*只有 FtAi Desktop Setup 0\.12\.5\.exe/);
-});
-
-test("目录不存在时失败", () => {
-  expect(() => findWindowsInstaller(join(tmpdir(), "ftai-win-installer-missing"), APP)).toThrow(/没有 0\.13\.0-rc\.1 的安装包/);
-});

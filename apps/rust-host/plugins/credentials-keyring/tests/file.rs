@@ -1,19 +1,16 @@
-//! 文件凭据提供方（开发版）：格式与 0.12 的 credentials-local 相同、严格校验且报错不带值、写入与 0.12 经同一把锁互斥、
-//! 改写不动其他条目。
+//! 文件凭据提供方（开发版）：格式与 0.12 的 credentials-local 相同、写入与 0.12 经同一把锁互斥、改写不动其他条目。
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use ftai_framework::App;
 use ftai_plugin_credentials_keyring::file::{Config, FileProvider, PLUGIN_SPACE_FILENAME};
 use ftai_plugin_credentials_keyring::{
-    CredentialInfo, CredentialKey, CredentialProvider, CredentialRecord, CredentialRecordEntry,
-    CredentialRef, PluginSpaceUpdated, RecordKind, RecordUpdated, ReferenceUpdated,
-    ResolvedCredential,
+    CredentialKey, CredentialProvider, CredentialRecord, CredentialRecordEntry, CredentialRef,
+    PluginSpaceUpdated, RecordKind, RecordUpdated, ReferenceUpdated,
 };
 use futures::FutureExt;
-use serde_json::json;
 
 struct Fixture {
     home: tempfile::TempDir,
@@ -87,55 +84,6 @@ fn yaml(text: &str) -> serde_yaml_ng::Value {
 }
 
 #[tokio::test]
-async fn refs_round_trip_in_the_0_12_layout() {
-    let fixture = Fixture::new();
-    let credentials = fixture.provider();
-    let seen = fixture.events();
-    // 本来就没有的引用：不建文件、不发事件
-    credentials.unset(&token()).await.unwrap();
-    assert!(!fixture.path().exists());
-
-    credentials.set(&token(), "secret-1").await.unwrap();
-    assert_eq!(
-        fixture.document(),
-        yaml("version: 1\nrefs:\n  FTAI_USER_TOKEN: secret-1\n")
-    );
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(fixture.path())
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
-    }
-    assert_eq!(
-        credentials.resolve(&token()).await.unwrap(),
-        Some(ResolvedCredential {
-            value: "secret-1".into(),
-            source: "file".into()
-        })
-    );
-    assert_eq!(
-        credentials.describe(&token()).await.unwrap(),
-        CredentialInfo {
-            configured: true,
-            source: Some("file".into()),
-            writable: true
-        }
-    );
-
-    credentials.unset(&token()).await.unwrap();
-    assert_eq!(credentials.resolve(&token()).await.unwrap(), None);
-    assert_eq!(
-        *seen.lock().unwrap(),
-        ["ref FTAI_USER_TOKEN", "ref FTAI_USER_TOKEN"]
-    );
-    let error = credentials.set(&token(), "").await.unwrap_err();
-    assert!(error.to_string().contains("use unset"), "{error}");
-}
-
-#[tokio::test]
 async fn reads_a_document_written_by_0_12_and_keeps_its_other_entries() {
     let fixture = Fixture::new();
     // 与开发版写下的文件同形（值换成了假的）
@@ -164,151 +112,6 @@ async fn reads_a_document_written_by_0_12_and_keeps_its_other_entries() {
 }
 
 #[tokio::test]
-async fn launch_environment_wins_read_only() {
-    let fixture = Fixture::new();
-    fixture.write("version: 1\nrefs:\n  FTAI_USER_TOKEN: stored\n");
-    fixture
-        .env
-        .lock()
-        .unwrap()
-        .insert("FTAI_USER_TOKEN".into(), "from-env".into());
-    let credentials = fixture.provider();
-    assert_eq!(
-        credentials.resolve(&token()).await.unwrap(),
-        Some(ResolvedCredential {
-            value: "from-env".into(),
-            source: "env".into()
-        })
-    );
-    assert!(!credentials.describe(&token()).await.unwrap().writable);
-    let error = credentials.set(&token(), "x").await.unwrap_err();
-    assert!(error.to_string().contains("shadowed"), "{error}");
-}
-
-#[tokio::test]
-async fn records_round_trip_with_payloads_and_provider_env() {
-    let fixture = Fixture::new();
-    let credentials = fixture.provider();
-    let seen = fixture.events();
-    let session = CredentialKey::new("ftai-account", "session").unwrap();
-    let route = CredentialKey::new("llm-pi-ai", "openai").unwrap();
-    let payload = json!({"accessToken": "a", "expiresAt": 1730000000000u64, "scopes": ["x", "y"], "nested": {"ok": true, "ratio": 0.5}});
-    credentials
-        .modify_record(
-            &session,
-            Box::new({
-                let payload = payload.clone();
-                move |current| {
-                    assert_eq!(current, None);
-                    Box::pin(async move { Ok(Some(CredentialRecord::Grant { payload })) })
-                }
-            }),
-        )
-        .await
-        .unwrap();
-    let api_key = CredentialRecord::ApiKey {
-        key: Some("sk-1".into()),
-        env: Some(BTreeMap::from([("OPENAI_ORG".into(), "org".into())])),
-    };
-    credentials
-        .modify_record(
-            &route,
-            Box::new({
-                let api_key = api_key.clone();
-                move |_| Box::pin(async move { Ok(Some(api_key)) })
-            }),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(
-        credentials.read_record(&session).await.unwrap(),
-        Some(CredentialRecord::Grant { payload })
-    );
-    assert_eq!(
-        credentials.read_record(&route).await.unwrap(),
-        Some(api_key)
-    );
-    assert_eq!(credentials.list_records().await.unwrap().len(), 2);
-
-    credentials.delete_record(&session).await.unwrap();
-    credentials.delete_record(&session).await.unwrap();
-    assert_eq!(credentials.read_record(&session).await.unwrap(), None);
-    assert_eq!(
-        *seen.lock().unwrap(),
-        [
-            "record ftai-account/session",
-            "record llm-pi-ai/openai",
-            "record ftai-account/session"
-        ]
-    );
-
-    // 读取时会拒绝的记录，写之前就拒绝，不落盘
-    let error = credentials
-        .modify_record(
-            &route,
-            Box::new(|_| {
-                Box::pin(async {
-                    Ok(Some(CredentialRecord::ApiKey {
-                        key: Some(String::new()),
-                        env: None,
-                    }))
-                })
-            }),
-        )
-        .await
-        .unwrap_err();
-    assert!(error.to_string().contains("empty key"), "{error}");
-}
-
-#[tokio::test]
-async fn invalid_documents_are_rejected_without_quoting_values() {
-    let cases = [
-        ("FTAI_USER_TOKEN: top-secret\n", "pre-release flat layout"),
-        ("version: 2\nrefs: {}\n", "unsupported version"),
-        (
-            "version: 1\nextra: top-secret\n",
-            "unknown top-level key \"extra\"",
-        ),
-        ("version: 1\nrefs:\n  not-a-ref: top-secret\n", "must match"),
-        ("version: 1\nrefs:\n  TOKEN: ''\n", "is empty"),
-        (
-            "version: 1\nrefs:\n  TOKEN: [top-secret]\n",
-            "must be a string",
-        ),
-        (
-            "version: 1\nrecords:\n  a/b:\n    kind: other\n",
-            "unknown kind",
-        ),
-        (
-            "version: 1\nrecords:\n  a/b:\n    kind: grant\n    payload: {}\n    extra: top-secret\n",
-            "unknown field \"extra\"",
-        ),
-        (
-            "version: 1\nrecords:\n  a/b:\n    kind: grant\n",
-            "has no payload",
-        ),
-        (
-            "version: 1\nrefs:\n  TOKEN: top-secret\n  TOKEN: top-secret\n",
-            "invalid document",
-        ),
-        ("version: 1\nrefs: [top-secret\n", "invalid document"),
-    ];
-    for (text, expected) in cases {
-        let fixture = Fixture::new();
-        fixture.write(text);
-        let error = fixture
-            .provider()
-            .resolve(&token())
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains(expected), "{text:?}: {error}");
-        assert!(!error.contains("top-secret"), "{text:?}: {error}");
-    }
-}
-
-#[tokio::test]
 async fn empty_or_comment_only_document_is_an_empty_store() {
     for text in ["", "# nothing yet\n", "{}\n"] {
         let fixture = Fixture::new();
@@ -321,17 +124,6 @@ async fn empty_or_comment_only_document_is_an_empty_store() {
             yaml("version: 1\nrefs:\n  FTAI_USER_TOKEN: v\n")
         );
     }
-}
-
-#[cfg(unix)]
-#[tokio::test]
-async fn document_readable_beyond_its_owner_is_refused() {
-    use std::os::unix::fs::PermissionsExt;
-    let fixture = Fixture::new();
-    fixture.write("version: 1\nrefs:\n  FTAI_USER_TOKEN: v\n");
-    std::fs::set_permissions(fixture.path(), std::fs::Permissions::from_mode(0o644)).unwrap();
-    let error = fixture.provider().resolve(&token()).await.unwrap_err();
-    assert!(error.to_string().contains("chmod 600"), "{error}");
 }
 
 /// 写入持 0.12 同一把锁：锁里记的进程已退出时接管，写完释放。

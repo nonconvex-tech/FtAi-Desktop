@@ -38,5 +38,3 @@ libc = "0.2"
 ftai-llm = { path = "../../crates/llm" }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tempfile = "3"
-# 让路的 60 秒上限与重发前的睡眠用暂停的时钟测（`tests/yield_user.rs`），不为测试加配置项
-tokio = { workspace = true, features = ["test-util"] }

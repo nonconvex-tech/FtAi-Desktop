@@ -10,11 +10,6 @@ import { IpcError, isResult, normalizeIpcError, unwrapResult } from "@shared/ipc
 import { IPC_CONTRACT_GROUPS } from "@shared/ipc";
 import { call, callResult, sanitizeIpcPayload, subscribe } from "@/lib/ipc";
 
-const handlers = vi.hoisted(() => new Map<string, (event: unknown, payload: unknown) => Promise<unknown>>());
-vi.mock("electron", () => ({
-  ipcMain: { handle: (channel: string, handler: (event: unknown, payload: unknown) => Promise<unknown>) => handlers.set(channel, handler) },
-}));
-
 const echo = defineInvoke<{ text: string }, string>("test_echo");
 const ping = defineInvoke("test_ping");
 const changed = defineEvent<{ id: string }>("test_changed");
@@ -68,38 +63,6 @@ describe("normalizeIpcError", () => {
     expect(unwrapResult({ ok: true, data: 1 })).toBe(1);
     expect(() => unwrapResult({ ok: false, error: { code: "invalid_key", message: "API key is invalid" } })).toThrow(IpcError);
     expect(isResult({ ok: true })).toBe(false);
-  });
-});
-
-describe("主进程 handle / emit", () => {
-  beforeEach(() => handlers.clear());
-
-  it("成功返回数据包成信封；IpcError 不记日志，意外异常记录后规整", async () => {
-    const { handle } = await import("../apps/electron/main/ipc/handle");
-    const errorLog = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    handle(echo, ({ text }) => {
-      if (text === "expected") throw new IpcError("echo_rejected");
-      if (text === "crash") throw new Error("boom");
-      return text.toUpperCase();
-    });
-    const invoke = handlers.get("test_echo")!;
-    expect(await invoke({}, { text: "hi" })).toEqual({ ok: true, data: "HI" });
-    expect(await invoke({}, { text: "expected" })).toMatchObject({ ok: false, error: { code: "echo_rejected" } });
-    expect(errorLog).not.toHaveBeenCalled();
-    expect(await invoke({}, { text: "crash" })).toMatchObject({ ok: false, error: { code: "boom" } });
-    expect(errorLog).toHaveBeenCalledWith("Error occurred in handler for 'test_echo':", expect.any(Error));
-    errorLog.mockRestore();
-  });
-
-  it("emit 跳过已销毁的窗口", async () => {
-    const { emit } = await import("../apps/electron/main/ipc/handle");
-    const live = { isDestroyed: () => false, send: vi.fn() };
-    const dead = { isDestroyed: () => true, send: vi.fn() };
-    emit(live as never, changed, { id: "1" });
-    emit(dead as never, changed, { id: "2" });
-    emit(null, changed, { id: "3" });
-    expect(live.send).toHaveBeenCalledWith("test_changed", { id: "1" });
-    expect(dead.send).not.toHaveBeenCalled();
   });
 });
 

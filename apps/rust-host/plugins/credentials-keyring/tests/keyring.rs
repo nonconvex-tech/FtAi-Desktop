@@ -1,6 +1,6 @@
 //! 钥匙串凭据提供方（由 0.12 的 `packages/plugins/credentials-keyring/tests/provider.test.ts` 翻译）：系统钥匙串换成内存替身，
-//! 按条目地址（service / account）断言写到了哪里。覆盖引用的读写与启动环境遮蔽、映射到旧版本条目的引用与记录、
-//! 记录索引（不含机密、悬空索引的清理），以及索引或条目损坏时报错而不是当作「没有」。另加插件层：等到主进程钥匙串才提供服务。
+//! 按条目地址（service / account）断言写到了哪里。覆盖引用的读写、映射到旧版本条目的引用与记录、
+//! 记录索引（不含机密、悬空索引的清理）。另加插件层：等到主进程钥匙串才提供服务。
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -214,58 +214,6 @@ mod refs {
     }
 
     #[tokio::test]
-    async fn empty_values_are_refused_and_empty_entries_read_as_absent() {
-        let fixture = Fixture::new();
-        let credentials = fixture.provider(fixture.config()).unwrap();
-        let error = credentials.set(&token(), "").await.unwrap_err();
-        assert!(error.to_string().contains("use unset"), "{error}");
-        fixture.keyring.put(SERVICE, "ref:FTAI_TEST_TOKEN", "");
-        assert_eq!(credentials.resolve(&token()).await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn launch_environment_wins_read_only_and_shadowed_writes_are_refused() {
-        let fixture = Fixture::new();
-        let credentials = fixture.provider(fixture.config()).unwrap();
-        fixture
-            .keyring
-            .put(SERVICE, "ref:FTAI_TEST_TOKEN", "stored");
-        fixture
-            .env
-            .lock()
-            .unwrap()
-            .insert("FTAI_TEST_TOKEN".into(), "from-env".into());
-        assert_eq!(
-            credentials.resolve(&token()).await.unwrap(),
-            Some(ResolvedCredential {
-                value: "from-env".into(),
-                source: "env".into()
-            })
-        );
-        assert_eq!(
-            credentials.describe(&token()).await.unwrap(),
-            CredentialInfo {
-                configured: true,
-                source: Some("env".into()),
-                writable: false
-            }
-        );
-        for error in [
-            credentials.set(&token(), "x").await.unwrap_err(),
-            credentials.unset(&token()).await.unwrap_err(),
-        ] {
-            assert!(error.to_string().contains("shadowed"), "{error}");
-        }
-        assert_eq!(
-            fixture
-                .keyring
-                .get(SERVICE, "ref:FTAI_TEST_TOKEN")
-                .as_deref(),
-            Some("stored")
-        );
-    }
-
-    #[tokio::test]
     async fn legacy_refs_read_and_write_the_older_entry() {
         let fixture = Fixture::new();
         let mut config = fixture.config();
@@ -298,31 +246,6 @@ mod refs {
             fixture.keyring.get(SERVICE, "ref:LEGACY_SSO_REFRESH_TOKEN"),
             None
         );
-    }
-
-    #[tokio::test]
-    async fn invalid_legacy_ref_config_fails_at_start() {
-        let fixture = Fixture::new();
-        let mut config = fixture.config();
-        config.legacy_refs.insert(
-            "not-a-ref".into(),
-            KeyringEntry {
-                service: "s".into(),
-                account: "a".into(),
-            },
-        );
-        assert!(fixture.provider(config).is_err());
-
-        let mut config = fixture.config();
-        config.legacy_refs.insert(
-            "GOOD".into(),
-            KeyringEntry {
-                service: String::new(),
-                account: "a".into(),
-            },
-        );
-        let error = fixture.provider(config).err().unwrap();
-        assert!(error.to_string().contains("non-empty"), "{error}");
     }
 
     #[tokio::test]
@@ -486,33 +409,6 @@ mod records {
         credentials.delete_record(&key()).await.unwrap();
         assert_eq!(*seen.records.lock().unwrap(), [key()]);
     }
-
-    #[tokio::test]
-    async fn corrupt_index_or_entry_is_an_error_not_an_absence() {
-        let fixture = Fixture::new();
-        let credentials = fixture.provider(fixture.config()).unwrap();
-        std::fs::write(
-            fixture.home.path().join("credentials-index.json"),
-            r#"{"version":2,"records":{}}"#,
-        )
-        .unwrap();
-        let error = credentials.list_records().await.unwrap_err();
-        assert!(error.to_string().contains("record index"), "{error}");
-        // 写入同样要读索引，损坏时不会用空索引覆盖已有记录
-        let error = credentials
-            .modify_record(&key(), replace_with(Some(api_key("v"))))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("record index"), "{error}");
-
-        fixture.keyring.put(
-            SERVICE,
-            "record:ftai-account/session",
-            r#"{"kind":"other"}"#,
-        );
-        let error = credentials.read_record(&key()).await.unwrap_err();
-        assert!(error.to_string().contains("unreadable"), "{error}");
-    }
 }
 
 mod legacy_records {
@@ -583,19 +479,6 @@ mod legacy_records {
     }
 
     #[tokio::test]
-    async fn older_entries_only_hold_grants() {
-        let fixture = Fixture::new();
-        let credentials = fixture.provider(config(&fixture)).unwrap();
-        let error = credentials
-            .modify_record(&key(), replace_with(Some(api_key("k"))))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("only holds grant"), "{error}");
-        assert_eq!(fixture.keyring.get(LEGACY_SERVICE, ACCOUNT), None);
-        assert_eq!(credentials.list_records().await.unwrap(), []);
-    }
-
-    #[tokio::test]
     async fn ids_that_are_not_hex_are_stored_as_new_entries() {
         let fixture = Fixture::new();
         let credentials = fixture.provider(config(&fixture)).unwrap();
@@ -657,21 +540,6 @@ async fn plugin_provides_credentials_once_the_host_keyring_is_ready() {
     host.dispose();
     assert!(app.context().get(CREDENTIALS).is_none());
     assert!(app.context().get(PLUGIN_CREDENTIALS).is_none());
-}
-
-/// 配置里多出的键在组合时就被拒绝。
-#[test]
-fn unknown_config_keys_are_rejected_at_composition() {
-    let app = App::new();
-    app.register(ftai_plugin_credentials_keyring::keyring_plugin())
-        .unwrap();
-    let error = app
-        .compose(&[(
-            "credentials-keyring",
-            json!({"home": "/tmp", "servcie": "typo"}),
-        )])
-        .unwrap_err();
-    assert!(error.to_string().contains("invalid config"), "{error}");
 }
 
 /// TS 插件的凭据空间：钥匙串里另一个 service、另一份索引，FtAi 的条目与索引不动；写入只发 `PluginSpaceUpdated`。

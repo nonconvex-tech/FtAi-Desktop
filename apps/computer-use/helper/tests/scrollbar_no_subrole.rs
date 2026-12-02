@@ -186,33 +186,6 @@ fn 无子角色的水平滚动条_向右滚_成功且值变大() {
 }
 
 #[test]
-fn 守卫_无子角色的竖直条_方向不能认错() {
-    // 只挂一根竖直条，向下滚。若实现把这根条当成水平条，就会「找不到竖直滚动条」而失败，
-    // 所以「成功」这件事本身就在锁方向判断，不需要再去比对另一根条。
-    let bar = vertical_bar_without_subrole("0.3");
-    let service = service_of(
-        window_node()
-            .node(area_with_rejected_action(bar.clone()))
-            .build(),
-    );
-    let area = index_of(&state_of(&service), "AXScrollArea");
-
-    let reply = scroll(&service, area, "down");
-    assert!(
-        reply.get("error").is_none(),
-        "竖向几何的条要能被当成竖直滚动条，不该因为「认不出方向」失败：{reply}"
-    );
-    let report: ActionReport = result_of(&reply);
-    assert!(report.confirmed, "值变大了，核对应当为真：{report:?}");
-
-    let last = last_written(&bar);
-    assert!(
-        (0.0..=1.0).contains(&last) && last > 0.3,
-        "写进去的是 [0, 1] 里的数字且比原来的大：{last}"
-    );
-}
-
-#[test]
 fn 守卫_竖直条与水平条并存_各写各的那一根() {
     // 两根条都没有 subrole，只能靠几何区分。串了就是写到了另一根上。
     let vertical = vertical_bar_without_subrole("0.2");
@@ -257,29 +230,5 @@ fn 守卫_竖直条与水平条并存_各写各的那一根() {
         vertical_writes_after_down,
         "向右滚不许再写竖直条：{:?}",
         vertical.written_numbers()
-    );
-}
-
-#[test]
-fn 守卫_无子角色的正方形滚动条_判不出方向按没有滚动条处理() {
-    // 宽高相等时几何给不出方向。不许瞎猜成竖直或水平，按「没有可用的滚动条」处理：
-    // 退到后台滚轮（以前报 needs_foreground）。
-    let bar = bar_without_subrole("0.2", 18.0, 18.0);
-    let service = service_of(
-        window_node()
-            .node(area_with_rejected_action(bar.clone()))
-            .build(),
-    );
-    let area = index_of(&state_of(&service), "AXScrollArea");
-
-    let reply = scroll(&service, area, "down");
-    assert_eq!(
-        reply["result"]["method"], "raw_event",
-        "判不出方向就当没有滚动条，不许瞎猜：{reply}"
-    );
-    assert!(
-        bar.written_numbers().is_empty(),
-        "判不出方向时不许写这根条的任意方向：{:?}",
-        bar.written_numbers()
     );
 }

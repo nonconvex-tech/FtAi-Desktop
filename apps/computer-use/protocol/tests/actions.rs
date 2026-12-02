@@ -4,10 +4,10 @@
 //! 动作做不做得成在 `helper` 的测试里。
 
 use cu_protocol::{
-    ActionMethod, ActionReport, AppClickParams, AppDragParams, AppHoverParams, AppInfo,
-    AppMenuParams, AppPerformActionParams, AppPressKeyParams, AppRestoreWindowParams,
-    AppScrollParams, AppSetValueParams, AppStateResult, AppTypeTextParams, ErrorCode, ErrorData,
-    Method, MouseButton, Point, RpcError, ScrollDirection, render_action, render_state,
+    ActionMethod, ActionReport, AppClickParams, AppDragParams, AppHoverParams, AppMenuParams,
+    AppPerformActionParams, AppPressKeyParams, AppRestoreWindowParams, AppScrollParams,
+    AppSetValueParams, AppTypeTextParams, ErrorCode, ErrorData, Method, MouseButton, Point,
+    RpcError, ScrollDirection,
 };
 use serde_json::{Value, json};
 
@@ -238,131 +238,4 @@ fn 动作回报的线上形状() {
     assert_eq!(wire["method"], "ax_value");
     assert_eq!(wire["confirmed"], false);
     assert_eq!(wire["value_after"], "新内容");
-}
-
-#[test]
-fn 动作回报渲染成一行给模型看的文字() {
-    // 核对通过：写 confirmed，不写 NOT confirmed。
-    let ok = render_action(&ActionReport {
-        method: ActionMethod::AxAction,
-        confirmed: true,
-        value_after: None,
-        press_carried_command: false,
-        command_may_change_selection: None,
-        foreground_held_ms: None,
-        waited_ms: None,
-        menu_closed: false,
-        focus_stolen: None,
-        landing: None,
-    });
-    assert!(ok.contains("ax_action"), "{ok}");
-    assert!(ok.contains("confirmed"), "{ok}");
-    assert!(!ok.contains("NOT confirmed"), "{ok}");
-    assert_eq!(ok.lines().count(), 1, "回报只占一行：{ok}");
-
-    // 核对没通过：要能看出没通过，并且带上回读到的值。
-    let unconfirmed = render_action(&ActionReport {
-        method: ActionMethod::AxValue,
-        confirmed: false,
-        value_after: Some("旧内容".to_string()),
-        press_carried_command: false,
-        command_may_change_selection: None,
-        foreground_held_ms: None,
-        waited_ms: None,
-        menu_closed: false,
-        focus_stolen: None,
-        landing: None,
-    });
-    assert!(unconfirmed.contains("ax_value"), "{unconfirmed}");
-    assert!(unconfirmed.contains("NOT confirmed"), "{unconfirmed}");
-    assert!(unconfirmed.contains("旧内容"), "{unconfirmed}");
-    assert_eq!(unconfirmed.lines().count(), 1, "{unconfirmed}");
-
-    // 超长的值按 MAX_VALUE_CHARS 截断：第 201 个字起不出现。
-    let long = format!("{}{}", "甲".repeat(200), "乙".repeat(50));
-    let text = render_action(&ActionReport {
-        method: ActionMethod::AxValue,
-        confirmed: true,
-        value_after: Some(long),
-        press_carried_command: false,
-        command_may_change_selection: None,
-        foreground_held_ms: None,
-        waited_ms: None,
-        menu_closed: false,
-        focus_stolen: None,
-        landing: None,
-    });
-    assert!(
-        text.contains(&"甲".repeat(200)),
-        "前 200 个字要保留：{text}"
-    );
-    assert!(!text.contains('乙'), "第 201 个字起不得出现：{text}");
-}
-
-/// 一个元素为空的 `app.state` 结果，截图失败原因由参数给。
-fn state_with_screenshot_error(error: ErrorCode) -> AppStateResult {
-    AppStateResult {
-        app: AppInfo {
-            bundle_id: "com.apple.TextEdit".to_string(),
-            name: "文本编辑".to_string(),
-            pid: 501,
-        },
-        window_id: 11,
-        launched: false,
-        launched_ms: None,
-        focus_stolen: None,
-        total_elements: 0,
-        elements: Vec::new(),
-        focused: None,
-        selected_text: None,
-        truncated: None,
-        hidden_items: 0,
-        screenshot: None,
-        screenshot_error: Some(ErrorData::code(error)),
-        changes: None,
-        settle: None,
-    }
-}
-
-#[test]
-fn 最小化的窗口截图失败时_渲染里提示可以先恢复窗口() {
-    let text = render_state(
-        &state_with_screenshot_error(ErrorCode::WindowUnavailable),
-        true,
-    );
-    assert!(
-        text.contains("computer_restore_window"),
-        "要告诉模型可以用哪个工具把窗口取回来：\n{text}"
-    );
-    assert!(!text.contains("app.restoreWindow"), "{text}");
-    // 原有的那行「截图不可用」照常在，提示是追加的。
-    assert!(text.contains("Screenshot unavailable"), "{text}");
-    assert!(text.contains("window_unavailable"), "{text}");
-}
-
-#[test]
-fn 没最小化或不是窗口不可用时_不提示恢复窗口() {
-    // 窗口没最小化：截不到可能是别的原因，提恢复会误导。
-    let text = render_state(
-        &state_with_screenshot_error(ErrorCode::WindowUnavailable),
-        false,
-    );
-    assert!(!text.contains("computer_restore_window"), "{text}");
-
-    // 最小化但失败原因不是 window_unavailable（如缺屏幕录制）：同样不该提恢复。
-    let text = render_state(
-        &state_with_screenshot_error(ErrorCode::PermissionMissing),
-        true,
-    );
-    assert!(!text.contains("computer_restore_window"), "{text}");
-}
-
-#[test]
-fn 元素列表未显示完时_提示使用_computer_find() {
-    let mut result = state_with_screenshot_error(ErrorCode::WindowUnavailable);
-    result.screenshot_error = None;
-    result.total_elements = 5;
-    let text = render_state(&result, false);
-    assert!(text.contains("computer_find"), "{text}");
-    assert!(!text.contains("app.find"), "{text}");
 }

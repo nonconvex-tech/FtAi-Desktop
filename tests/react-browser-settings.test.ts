@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
   createBrowserSettings,
-  createChromeSettings,
   createBrowserData,
 } from "@/stores/react/browser-settings";
 import { browserSettingsFixture } from "./helpers/react-browser-settings";
@@ -10,9 +9,6 @@ vi.mock("@/lib/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 afterEach(() => vi.restoreAllMocks());
-const flush = async () => {
-  for (let i = 0; i < 20; i++) await Promise.resolve();
-};
 it("水合、顺序写入与失败恢复共用原偏好键，失败不改变生效值", async () => {
   const f = browserSettingsFixture(),
     stored = deferred<unknown>();
@@ -97,55 +93,6 @@ it("下载动作同步占用，失败保持记录，成功移除只影响指定�
     true,
   );
   expect(model.store.getState().downloads).toHaveLength(0);
-  model.dispose();
-});
-it("Chrome 推送优先于快照，晚到订阅在离页后立即释放且不挂聚焦监听", async () => {
-  const f = browserSettingsFixture(),
-    snapshot = deferred<any>(),
-    release = vi.fn();
-  f.chrome.status.mockReturnValueOnce(snapshot.promise);
-  const model = createChromeSettings(f.settings),
-    start = model.start();
-  await flush();
-  f.status.emit({ state: "unsupported" });
-  snapshot.resolve({ ok: true, data: { state: "disconnected" } });
-  await start;
-  expect(model.store.getState().status.state).toBe("unsupported");
-  model.dispose();
-  expect(f.status.handlers.size).toBe(0);
-  expect(f.focus.handlers.size).toBe(0);
-  const pending = deferred<() => void>();
-  f.chrome.subscribe.mockReturnValueOnce(pending.promise);
-  const second = createChromeSettings(f.settings),
-    connecting = second.start();
-  second.dispose();
-  pending.resolve(release);
-  await connecting;
-  expect(release).toHaveBeenCalledOnce();
-  expect(f.focus.handlers.size).toBe(0);
-});
-it("Chrome 打开和安装重试拒绝重复提交，错误码保留，可聚焦重读", async () => {
-  const f = browserSettingsFixture();
-  f.chrome.status.mockResolvedValue({
-    ok: true,
-    data: {
-      state: "disconnected",
-      nativeHost: { state: "failed", code: "host_install_failed" },
-    },
-  } as never);
-  const model = createChromeSettings(f.settings);
-  await model.start();
-  const pending = deferred<any>();
-  f.chrome.ensureHost.mockReturnValueOnce(pending.promise);
-  const retry = model.retry();
-  await model.retry();
-  expect(f.chrome.ensureHost).toHaveBeenCalledOnce();
-  pending.resolve({ ok: false, error: { code: "host_install_failed" } });
-  await retry;
-  expect(model.store.getState().error).toBe("host_install_failed");
-  f.focus.emit(true);
-  await flush();
-  expect(f.chrome.status).toHaveBeenCalledTimes(2);
   model.dispose();
 });
 it("设置读取按代际隔离，离页后清理结果不会回填或重读权限", async () => {

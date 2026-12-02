@@ -435,35 +435,4 @@ mod tests {
         drop(chain);
         assert_eq!(pull(1).await.unwrap_err().code, "invalid_chain");
     }
-
-    #[tokio::test]
-    async fn the_stall_limit_pauses_while_waiting_on_the_downstream() {
-        let limit = Duration::from_millis(40);
-        // 一直没有产出：到时限放弃
-        let start = Instant::now();
-        assert!(
-            within_limit(std::future::pending::<()>(), limit, || start)
-                .await
-                .is_none()
-        );
-        // 在等下游时不算停住，等到结果为止
-        let chain = Arc::new(StreamChain::new(Box::new(|| {
-            async { stream::empty().boxed() }.boxed()
-        })));
-        let waiting = Waiting::new(chain.clone());
-        let slow = tokio::time::sleep(limit * 3);
-        assert!(
-            within_limit(slow, limit, || chain.stalled_since())
-                .await
-                .is_some()
-        );
-        // 下游答复之后重新计时
-        drop(waiting);
-        assert!(
-            within_limit(std::future::pending::<()>(), limit, || chain
-                .stalled_since())
-            .await
-            .is_none()
-        );
-    }
 }

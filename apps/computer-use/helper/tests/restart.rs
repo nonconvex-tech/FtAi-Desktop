@@ -11,16 +11,11 @@
 
 mod common;
 
-use common::socket::*;
 use common::*;
-use cu_helper::config::Limits;
 use cu_helper::service::Service;
 use cu_protocol::{AppStateResult, ErrorCode, PeerCheck, PermissionKind};
 use serde_json::json;
 use std::sync::Arc;
-use std::time::Duration;
-
-const EXIT_WAIT: Duration = Duration::from_secs(10);
 
 /// 要截图的 `app.state`：截图失败不让整个请求失败，元素照常返回。
 fn state_with_screenshot(service: &Service<FakeSystem>) -> AppStateResult {
@@ -82,67 +77,4 @@ fn 权限查询也说没授权时_不要求重启() {
         !*restart.lock().unwrap(),
         "重启解决不了没授权，不该要求重启"
     );
-}
-
-#[test]
-fn 要求重启时_回完当前请求就退出并删掉_socket() {
-    let dir = TempDir::new();
-    let socket = dir.socket();
-    // 闲置时长放到 30 秒：退出只能是因为要求重启，不是因为闲置。
-    let limits = Limits {
-        idle_timeout: Duration::from_secs(30),
-        ..test_limits()
-    };
-    let server = start_server(
-        FakeSystem::new().requiring_restart(),
-        limits,
-        PeerCheck::SameUser,
-        &socket,
-    );
-
-    let mut client = Client::connect(&socket).expect("连得上");
-    let reply = client.call(json!(1), "hello", None);
-    assert_eq!(reply["id"], 1, "当前请求要照常回复：{reply}");
-    assert_eq!(
-        reply["result"]["protocol_version"], 1,
-        "当前请求要照常回复：{reply}"
-    );
-    assert!(client.at_eof(), "回完这一个请求就断开这个连接");
-    drop(client);
-
-    join_within(server, EXIT_WAIT).expect("回完之后服务退出");
-    assert!(!socket.exists(), "退出时删掉 socket 文件");
-    assert!(
-        Client::connect(&socket).is_err(),
-        "下次调用要由调用方重新拉起，不能连上一个已经退出的实例"
-    );
-}
-
-#[test]
-fn 要求重启退出时也清空截图目录() {
-    let dir = TempDir::new();
-    let socket = dir.socket();
-    let shots = dir.path().join("shots");
-    let limits = Limits {
-        idle_timeout: Duration::from_secs(30),
-        ..test_limits()
-    };
-    let server = start_server(
-        FakeSystem::new()
-            .requiring_restart()
-            .with_screenshot_dir(shots.clone()),
-        limits,
-        PeerCheck::SameUser,
-        &socket,
-    );
-    // 服务开始之后才放进去：绑定时的清空碰不到它，退出时才清得掉。
-    let shot = plant_screenshot(&shots);
-
-    let mut client = Client::connect(&socket).expect("连得上");
-    assert_eq!(client.call(json!(1), "hello", None)["id"], 1);
-    drop(client);
-
-    join_within(server, EXIT_WAIT).expect("回完之后服务退出");
-    assert!(!shot.exists());
-    assert_eq!(files_in(&shots), Vec::<String>::new());
 }

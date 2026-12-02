@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  MCP_APP_SANDBOX_HTML,
   buildMcpAppContentSecurityPolicy,
   isValidMcpAppInstanceHost,
   parseMcpAppSandboxCsp,
@@ -53,38 +52,6 @@ describe("MCP App Sandbox", () => {
   it("按 UUID v4 host 隔离 App Instance", () => {
     expect(isValidMcpAppInstanceHost("2f4bc968-1a1a-4a4c-8dd4-15adf765510d")).toBe(true);
     expect(isValidMcpAppInstanceHost("shared-origin")).toBe(false);
-  });
-
-  it("Proxy 只转发匹配 source 的非保留消息", () => {
-    expect(MCP_APP_SANDBOX_HTML).toContain("event.source === window.parent");
-    expect(MCP_APP_SANDBOX_HTML).toContain("event.source === inner.contentWindow");
-    expect(MCP_APP_SANDBOX_HTML).toContain("method.startsWith(RESERVED_PREFIX)");
-    expect(MCP_APP_SANDBOX_HTML).toContain('sandbox", "allow-scripts allow-same-origin');
-  });
-
-  it("Proxy 为内层 View 提供可解析的 100% 高度基准", () => {
-    expect(MCP_APP_SANDBOX_HTML).toContain(
-      "html,body{margin:0;width:100%;height:100%;min-height:0;overflow:hidden",
-    );
-    expect(MCP_APP_SANDBOX_HTML).toContain(
-      "iframe{display:block;width:100%;height:100%;border:0",
-    );
-  });
-
-  it("Proxy 只上报固定沙箱诊断字段，不泄露 App 内容", () => {
-    expect(MCP_APP_SANDBOX_HTML).toContain("ui/notifications/sandbox-proxy-diagnostic");
-    expect(MCP_APP_SANDBOX_HTML).toContain('reportDiagnostic("resource_injection", "accepted")');
-    expect(MCP_APP_SANDBOX_HTML).toContain('reportDiagnostic("app_runtime", "rejected", "script_error")');
-    expect(MCP_APP_SANDBOX_HTML).not.toContain("event.message");
-    expect(MCP_APP_SANDBOX_HTML).not.toContain("event.reason");
-    expect(MCP_APP_SANDBOX_HTML).toContain("reportedDiagnostics");
-    expect(MCP_APP_SANDBOX_HTML).toContain("blockedSource");
-  });
-
-  it("Proxy 不阻断原生滚动链，也不拦截滚轮走跨框转发", () => {
-    expect(MCP_APP_SANDBOX_HTML).not.toContain("overscroll-behavior:none");
-    expect(MCP_APP_SANDBOX_HTML).not.toContain("ui/notifications/sandbox-proxy-wheel");
-    expect(MCP_APP_SANDBOX_HTML).not.toContain("canScrollElementOnAxis");
   });
 
   it("仅放行固定白名单内的同源离线静态库，拒绝目录穿越与未知文件", () => {

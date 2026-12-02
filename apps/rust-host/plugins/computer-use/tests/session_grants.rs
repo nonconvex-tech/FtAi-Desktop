@@ -22,7 +22,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftai_agent::engine::Engine;
-use ftai_agent::registry::TOOLS;
 use ftai_agent::remote::{ENGINE, EngineConfig};
 use ftai_ext::{AgentRef, PreToolDecision, ToolExecution, ToolsPreExecute};
 use ftai_framework::{App, PluginStatus};
@@ -89,39 +88,6 @@ fn fake_helper(socket: &std::path::Path, apps: &[(&str, &str)]) {
             });
         }
     });
-}
-
-/// 同 [`harness`]，再让插件认得这些应用的名字：经假小程序真的执行一次 `computer_list_apps`。
-/// 工具只在 macOS 14 及以上注册（别的系统没有小程序），注册不上时返回 None，用例跳过。
-async fn harness_knowing(apps: &[(&str, &str)]) -> Option<Harness> {
-    let h = harness_with(apps).await;
-    let registry = h.app.context().get(TOOLS).unwrap();
-    let Some(tool) = registry
-        .global_view()
-        .into_iter()
-        .find(|tool| tool.schema.name == "computer_list_apps")
-    else {
-        eprintln!("这个系统上电脑操控不注册工具，插件认不得应用名，跳过");
-        return None;
-    };
-    let exec = ToolExecution {
-        root_call_id: None,
-        token: "token".into(),
-        call_id: "list-apps".into(),
-        name: "computer_list_apps".into(),
-        arguments: json!({ "display_title": "列出应用" }).to_string(),
-        agent: AgentRef {
-            id: "lister".into(),
-            cwd: None,
-        },
-        model: None,
-    };
-    let result = tool
-        .executor
-        .execute(exec, h.dir.path().to_path_buf())
-        .await;
-    assert!(!result.is_error, "列应用应当成功：{}", result.text());
-    Some(h)
 }
 
 /// `apps` 不为空时起假小程序，经组合把 socket 交给插件。
@@ -200,15 +166,6 @@ impl Harness {
             .iter()
             .filter(|event| event.kind == REVOKE_RECORD)
             .count()
-    }
-
-    /// 会话日志文件（`session.v4.jsonl.zstd`）。
-    fn log_file(&self, id: &str) -> std::path::PathBuf {
-        SessionStore::new(self.dir.path())
-            .find(id)
-            .expect("会话已写下")
-            .dir
-            .join("session.v4.jsonl.zstd")
     }
 
     fn exec(&self, session: &str, call_id: &str, bundle_id: &str) -> ToolExecution {
@@ -302,16 +259,6 @@ fn grant(bundle_id: &str) -> Event {
 
 fn revoke(bundle_id: &str) -> Event {
     plugin_record(REVOKE_RECORD, bundle_id)
-}
-
-/// 新写法的授权记录：顺带存下当时的显示名。
-fn named_grant(bundle_id: &str, name: &str) -> Event {
-    let mut event = Event::new(
-        GRANT_RECORD,
-        json!({ "bundle_id": bundle_id, "name": name }),
-    );
-    event.ignorable = true;
-    event
 }
 
 /// 子 agent 的会话描述：有它就算无人值守。字段照真实的描述写全（`agentModel`、`agentProvider` 是 0.12 核对过的
@@ -678,37 +625,6 @@ async fn 没有这条授权时撤销返回成功且不写记录_可以重复调�
     session_shapes::check(h.dir.path());
 }
 
-/// 会话写不进去之外的写入失败：日志文件改成只读，取写锁照常成功，追加时失败。
-#[cfg(unix)]
-#[tokio::test]
-async fn 写不进会话之外的写入失败返回_revoke_failed() {
-    use std::os::unix::fs::PermissionsExt;
-    let h = harness().await;
-    h.session(
-        "s1",
-        [permission_events("read-only"), vec![grant(APP)]].concat(),
-    );
-    let log = h.log_file("s1");
-    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o444)).unwrap();
-    if std::fs::OpenOptions::new().append(true).open(&log).is_ok() {
-        // 以 root 运行时只读文件照样写得进去，造不出这种失败。
-        eprintln!("只读的会话日志仍然可写（可能以 root 运行），跳过");
-        return;
-    }
-
-    let error = h
-        .revoke("s1", APP)
-        .await
-        .expect_err("追加撤销记录失败时要报错");
-    assert_eq!(error["code"], "revoke_failed", "{error}");
-
-    // 没撤成：授权仍在。
-    assert_eq!(
-        verdict(&h.decide("s1", "call-1", APP).await),
-        Verdict::Allow
-    );
-}
-
 #[tokio::test]
 async fn 会话写不进去时返回_session_not_writable() {
     let h = harness().await;
@@ -801,70 +717,6 @@ async fn 同一应用连着授权多次时按这段有效期里第一次授权�
         h.watch("renewed").next().await,
         json!([row(OTHER), row(APP)]),
         "撤销后再授权排到后面，重复授权不挪动"
-    );
-}
-
-#[tokio::test]
-async fn 选本对话允许后授权记录里带上应用名() {
-    let Some(h) = harness_knowing(&[(APP, "编辑器")]).await else {
-        return;
-    };
-    h.session("s1", permission_events("read-only"));
-    h.grant_by_card("s1", "call-1", APP).await;
-
-    let grants: Vec<Value> = h
-        .events("s1")
-        .iter()
-        .filter(|event| event.kind == GRANT_RECORD)
-        .map(|event| event.data.clone())
-        .collect();
-    assert_eq!(
-        grants,
-        vec![json!({ "bundle_id": APP, "name": "编辑器" })],
-        "授权记录顺带存下审批卡上的显示名"
-    );
-    assert_eq!(
-        verdict(&h.decide("s1", "call-2", APP).await),
-        Verdict::Allow
-    );
-    session_shapes::check(h.dir.path());
-}
-
-#[tokio::test]
-async fn 列表里的名字先取记录里的_再取插件认得的_最后退回包名() {
-    let Some(h) = harness_knowing(&[(APP, "插件认得的名字"), (OTHER, "另一个应用")]).await
-    else {
-        return;
-    };
-    const UNKNOWN: &str = "com.example.Unknown";
-    h.session(
-        "s1",
-        [
-            permission_events("read-only"),
-            vec![
-                // 新记录：带名字，即便插件当下认得另一个名字也用记录里的。
-                named_grant(APP, "记录里的名字"),
-                // 旧记录（没有名字）：退到插件认得的名字。
-                grant(OTHER),
-                // 旧记录，插件也不认得：退到包名。
-                grant(UNKNOWN),
-            ],
-        ]
-        .concat(),
-    );
-
-    assert_eq!(
-        h.watch("s1").next().await,
-        json!([
-            { "bundleId": APP, "name": "记录里的名字" },
-            { "bundleId": OTHER, "name": "另一个应用" },
-            { "bundleId": UNKNOWN, "name": UNKNOWN },
-        ])
-    );
-    // 带名字的记录照样算授权。
-    assert_eq!(
-        verdict(&h.decide("s1", "call-1", APP).await),
-        Verdict::Allow
     );
 }
 

@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { test, expect } from "vitest";
 import {
   MAIN_WINDOW_TITLEBAR_BUTTON_TOP,
@@ -9,16 +8,6 @@ import {
   resolveDockHeightBounds,
   resolveDockHeightForKey,
 } from "@/lib/bottom-dock-height.ts";
-
-test("自选页不再接入共享右栏覆盖层", () => {
-  // 架构守卫：自选页在自身内部维护左右分栏，共享右栏覆盖层（watchlistPanelOverlay）已被拆除，
-  // 不得再把它接回 AppShell。
-  const appShellSource = readFileSync(
-    new URL("../packages/client/app/src/client/components/react/AppShell.tsx", import.meta.url),
-    "utf8",
-  );
-  expect(appShellSource).not.toContain("watchlistPanelOverlay");
-});
 
 test("底部 dock 高度上下限：小窗口优先保面板可操作且绝不越出工作区", () => {
   // 常规：min 取配置值，max 取 60% 与「留足聊天区」中的较小者

@@ -27,6 +27,3 @@ export function minimalPdf(pages: readonly string[], options: { cjk?: boolean } 
   body += `trailer\n<< /Size ${String(objects.length)} /Root 1 0 R >>\nstartxref\n${String(xref)}\n%%EOF\n`
   return Buffer.from(body, 'latin1')
 }
-
-/** PNG 文件头。 */
-export const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47]

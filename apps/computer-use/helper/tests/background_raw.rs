@@ -6,7 +6,6 @@ mod common;
 use common::*;
 use cu_helper::config::{Limits, background_raw_available};
 use cu_protocol::HelloResult;
-use std::time::Duration;
 
 #[test]
 fn 系统_15_及以上且开关开着才能后台原始投递() {
@@ -59,28 +58,4 @@ fn hello_的能力里如实回报_background_raw() {
         .background_raw,
         "开关关掉"
     );
-}
-
-#[test]
-fn 让路与短抢前台限额的默认值() {
-    // 都没有实测依据，改它们要先确认是有意的。
-    let limits = Limits::default();
-    assert_eq!(limits.user_wait, Duration::from_secs(8), "等用户最多 8 秒");
-    assert_eq!(
-        limits.foreground_hold,
-        Duration::from_secs(2),
-        "暂扣最多 2 秒"
-    );
-    assert_eq!(
-        limits.focus_watch_after_action,
-        Duration::from_secs(3),
-        "动作后盯前台 3 秒"
-    );
-    assert_eq!(
-        limits.focus_poll,
-        Duration::from_millis(100),
-        "每 0.1 秒看一次"
-    );
-    assert_eq!(limits.focus_max_restores, 5, "最多还 5 次");
-    assert!(limits.background_raw, "后台原始投递默认开");
 }

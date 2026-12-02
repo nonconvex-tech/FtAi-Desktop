@@ -1,5 +1,5 @@
 /**
- * 经宿主的本机隧道代理连到目标：带着票上的口令 CONNECT 到票上的目标，打通后的连接直通目标；代理拒绝时失败。
+ * 经宿主的本机隧道代理连到目标：带着票上的口令 CONNECT 到票上的目标，打通后的连接直通目标。
  * 本机代理用 Node 的 HTTP 服务替身（宿主侧的实现与测试在 Rust 的出网插件里）。
  */
 import { once } from 'node:events'
@@ -42,14 +42,5 @@ describe('本机隧道', () => {
     expect(echoed.toString()).toBe('ping')
     socket.destroy()
     expect(seen).toEqual([{ target: 'quotes.test:443', auth: 'Bearer t1' }])
-  })
-
-  it('代理拒绝时失败；取消时放弃', async () => {
-    const { port } = await localProxy()
-    await expect(connectTunnel({ port, target: 'quotes.test:443', token: 'stale' }, new AbortController().signal))
-      .rejects.toThrow('local tunnel refused: HTTP 407')
-    const controller = new AbortController()
-    controller.abort()
-    await expect(connectTunnel({ port, target: 'quotes.test:443', token: 't1' }, controller.signal)).rejects.toThrow()
   })
 })

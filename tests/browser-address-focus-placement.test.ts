@@ -5,7 +5,6 @@ import { BROWSER_BLANK_URL } from '@shared/browser/browser-navigation';
 const SHOP = 'https://shop.example';
 const turnIdOf = (id: string, turn: number) => `${id}:${turn}`;
 import { parseBrowserGuestEvent } from '@shared/browser/browser-guest-events';
-// 新开、前后台与聚焦的应用编排由 browser-application-focus.test.ts 测真实 React 应用；以下纯规则保持。
 describe("地址栏聚焦", () => {
   it("用户自己新开的空白标签：聚焦", () => {
     expect(shouldFocusAddressOnActivation({ url: BROWSER_BLANK_URL })).toBe(true);

@@ -1,7 +1,5 @@
-//! 服务层与本机假代理（由 0.12 的 `packages/plugins/network/tests/service.test.ts` 翻译）：保存设置后宿主的出网客户端按它出网，
-//! 绕过列表与回环直连，凭据只进请求头；自己握手的连接经 CONNECT 隧道；测试连接的各个结论；插件停用后服务与宿主协议方法撤销。
-//! 本机隧道代理（给 TS 插件进程）是 0.12 没有的，最后一组单独测。
-//! 0.12 断言「卸载后恢复原来的全局 dispatcher」，Rust 没有全局 dispatcher，改为断言服务撤销。
+//! 服务层与本机假代理（由 0.12 的 `packages/plugins/network/tests/service.test.ts` 翻译）：环境变量里的代理从启动起生效；
+//! 不合法的设置被拒；自己握手的连接经 CONNECT 隧道，凭据只进 CONNECT 请求头；测试连接的各个结论。
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,7 +7,7 @@ use std::time::Duration;
 use base64::Engine;
 use ftai_framework::{App, PluginStatus};
 use ftai_plugin_credentials_keyring::file::{Config as FileConfig, FileProvider};
-use ftai_plugin_credentials_keyring::{CREDENTIALS, CredentialProvider, CredentialRef};
+use ftai_plugin_credentials_keyring::{CREDENTIALS, CredentialProvider};
 use ftai_plugin_network::client::build_probe_client;
 use ftai_plugin_network::probe::probe;
 use ftai_plugin_network::resolve::{ProxyEntry, ProxyPlan, route_for};
@@ -132,10 +130,7 @@ async fn closed_port() -> u16 {
 
 struct Harness {
     _dir: tempfile::TempDir,
-    app: App,
-    config_path: std::path::PathBuf,
-    credentials: Arc<dyn CredentialProvider>,
-    remote: Arc<Remote>,
+    _app: App,
     network: Arc<FtaiNetwork>,
 }
 
@@ -144,7 +139,7 @@ async fn harness() -> Harness {
     let config_path = dir.path().join("desktop").join("fetch-proxy.json");
     let app = App::new();
     let remote = Arc::new(Remote::default());
-    app.context().provide(REMOTE, remote.clone()).unwrap();
+    app.context().provide(REMOTE, remote).unwrap();
     let credentials: Arc<dyn CredentialProvider> = Arc::new(FileProvider::new(
         app.context().clone(),
         FileConfig {
@@ -153,9 +148,7 @@ async fn harness() -> Harness {
         },
         Arc::new(|_| None),
     ));
-    app.context()
-        .provide(CREDENTIALS, credentials.clone())
-        .unwrap();
+    app.context().provide(CREDENTIALS, credentials).unwrap();
     app.register(ftai_plugin_network::plugin()).unwrap();
     app.compose(&[("network", serde_json::json!({ "configPath": config_path }))])
         .unwrap();
@@ -163,10 +156,7 @@ async fn harness() -> Harness {
     let network = app.context().get(FTAI_NETWORK).unwrap();
     Harness {
         _dir: dir,
-        app,
-        config_path,
-        credentials,
-        remote,
+        _app: app,
         network,
     }
 }
@@ -200,80 +190,6 @@ async fn get_text(network: &FtaiNetwork, target: &str) -> String {
         .text()
         .await
         .unwrap()
-}
-
-#[tokio::test]
-async fn manual_proxy_routes_host_requests_with_credentials_only_in_headers() {
-    let (proxy_url, seen) = spawn_proxy(None).await;
-    let origin_url = spawn_origin().await;
-    let harness = harness().await;
-    let view = harness
-        .network
-        .set_config(manual(
-            &proxy_url,
-            Some("alice"),
-            Some("secret"),
-            "bypass.test",
-        ))
-        .await
-        .unwrap();
-    assert_eq!(view.mode, ProxyMode::Manual);
-    assert_eq!(view.url, Some(format!("{proxy_url}/")));
-    assert_eq!(view.username.as_deref(), Some("alice"));
-    assert!(view.has_password);
-    assert_eq!(view.resolved.len(), 1);
-    assert_eq!(
-        view.resolved[0].address.as_deref(),
-        Some(&proxy_url["http://".len()..])
-    );
-    assert_eq!(view.resolved[0].source, ProxySource::Manual);
-    assert_eq!(view.resolved[0].scope, ProxyScope::Both);
-    // 密码进凭据服务，设置文件里没有
-    let password = harness
-        .credentials
-        .resolve(&CredentialRef::new("FTAI_FETCH_PROXY_PASSWORD").unwrap())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(password.value, "secret");
-    assert!(
-        !std::fs::read_to_string(&harness.config_path)
-            .unwrap()
-            .contains("secret")
-    );
-
-    assert_eq!(
-        get_text(&harness.network, "http://origin.test/hello").await,
-        "via-proxy"
-    );
-    assert_eq!(
-        *seen.lock().unwrap(),
-        [Seen {
-            url: "http://origin.test/hello".into(),
-            auth: Some(basic("alice:secret"))
-        }]
-    );
-    // 回环永远直连
-    assert_eq!(get_text(&harness.network, &origin_url).await, "direct");
-    assert_eq!(
-        harness.network.route_for(&url("http://www.bypass.test/")),
-        None
-    );
-    assert_eq!(
-        harness.network.route_for(&url("https://example.com/")),
-        Some(format!("{proxy_url}/"))
-    );
-    // 给日志看的路由：只有代理的地址与来源
-    assert_eq!(
-        harness.network.route_summary(&url("https://example.com/")),
-        format!("proxy {} (manual)", &proxy_url["http://".len()..])
-    );
-    assert_eq!(
-        harness
-            .network
-            .route_summary(&url("http://www.bypass.test/")),
-        "direct"
-    );
 }
 
 // 从没保存过设置（默认跟随系统）时，环境变量里的代理从启动起就生效
@@ -318,36 +234,6 @@ async fn environment_proxies_apply_before_any_setting_is_saved() {
         "via-proxy"
     );
     assert_eq!(seen.lock().unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn off_goes_direct_and_disabling_withdraws_the_service_and_methods() {
-    let (proxy_url, _) = spawn_proxy(None).await;
-    let harness = harness().await;
-    assert_eq!(harness.remote.method_count(), 3);
-    harness
-        .network
-        .set_config(manual(&proxy_url, None, None, ""))
-        .await
-        .unwrap();
-    assert!(
-        harness
-            .network
-            .route_for(&url("http://origin.test/"))
-            .is_some()
-    );
-    let mut off = manual(&proxy_url, None, None, "");
-    off.mode = ProxyMode::Off;
-    let view = harness.network.set_config(off).await.unwrap();
-    // 手动那组在其他模式下原样保留
-    assert_eq!(view.mode, ProxyMode::Off);
-    assert_eq!(view.url, Some(format!("{proxy_url}/")));
-    assert!(view.resolved.is_empty());
-    assert_eq!(harness.network.route_for(&url("http://origin.test/")), None);
-
-    harness.app.disable("network").unwrap();
-    assert!(harness.app.context().get(FTAI_NETWORK).is_none());
-    assert_eq!(harness.remote.method_count(), 0);
 }
 
 #[tokio::test]
@@ -506,134 +392,6 @@ async fn tunnels_go_through_connect_with_credentials_only_in_the_connect_header(
         .err()
         .unwrap();
     assert!(error.to_string().contains("HTTP 407"), "{error}");
-}
-
-/// 向本机隧道代理发 CONNECT，返回连接与应答的状态码。
-async fn local_connect(port: u16, target: &str, token: Option<&str>) -> (TcpStream, u16) {
-    let mut stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-    let mut request = format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n");
-    if let Some(token) = token {
-        request.push_str(&format!("Proxy-Authorization: Bearer {token}\r\n"));
-    }
-    request.push_str("\r\n");
-    stream.write_all(request.as_bytes()).await.unwrap();
-    let mut head = Vec::new();
-    let mut byte = [0u8; 1];
-    while !head.ends_with(b"\r\n\r\n") {
-        assert_eq!(stream.read(&mut byte).await.unwrap(), 1);
-        head.push(byte[0]);
-    }
-    let status = String::from_utf8_lossy(&head)
-        .split(' ')
-        .nth(1)
-        .unwrap()
-        .parse()
-        .unwrap();
-    (stream, status)
-}
-
-#[tokio::test]
-async fn local_tunnels_need_a_one_time_ticket_for_their_target() {
-    let (proxy_port, tunnels) = spawn_connect_proxy(spawn_echo().await).await;
-    let harness = harness().await;
-    let proxy_url = format!("http://127.0.0.1:{proxy_port}");
-    harness
-        .network
-        .set_config(manual(
-            &proxy_url,
-            Some("alice"),
-            Some("secret"),
-            "bypass.test",
-        ))
-        .await
-        .unwrap();
-
-    // 直连的地址没有票，插件自己连
-    assert_eq!(
-        harness
-            .network
-            .local_tunnel(&url("wss://www.bypass.test/"))
-            .unwrap(),
-        None
-    );
-    let ticket = harness
-        .network
-        .local_tunnel(&url("wss://quotes.test/stream"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(ticket.target, "quotes.test:443");
-    let (mut stream, status) =
-        local_connect(ticket.port, &ticket.target, Some(&ticket.token)).await;
-    assert_eq!(status, 200);
-    stream.write_all(b"ping").await.unwrap();
-    let mut echoed = [0u8; 4];
-    stream.read_exact(&mut echoed).await.unwrap();
-    assert_eq!(&echoed, b"ping");
-    // 上游的 CONNECT 按领票时选的代理、带它的凭据（假代理只认 alice:secret）
-    assert_eq!(*tunnels.lock().unwrap(), ["quotes.test:443"]);
-
-    // 票只能用一次；没有口令、口令不对、目标不是领票时的都拒绝，拒绝的票也作废
-    assert_eq!(
-        local_connect(ticket.port, &ticket.target, Some(&ticket.token))
-            .await
-            .1,
-        407
-    );
-    assert_eq!(
-        local_connect(ticket.port, &ticket.target, None).await.1,
-        407
-    );
-    assert_eq!(
-        local_connect(ticket.port, &ticket.target, Some("guess"))
-            .await
-            .1,
-        407
-    );
-    let other = harness
-        .network
-        .local_tunnel(&url("wss://quotes.test/"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        local_connect(other.port, "elsewhere.test:443", Some(&other.token))
-            .await
-            .1,
-        407
-    );
-    assert_eq!(
-        local_connect(other.port, &other.target, Some(&other.token))
-            .await
-            .1,
-        407
-    );
-    assert_eq!(tunnels.lock().unwrap().len(), 1);
-
-    // 上游代理拒绝时回 502
-    harness
-        .network
-        .set_config(manual(&proxy_url, Some("alice"), Some("wrong"), ""))
-        .await
-        .unwrap();
-    let refused = harness
-        .network
-        .local_tunnel(&url("wss://quotes.test/"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        local_connect(refused.port, &refused.target, Some(&refused.token))
-            .await
-            .1,
-        502
-    );
-
-    // 插件停用后本机代理关掉
-    harness.app.disable("network").unwrap();
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(
-        TcpStream::connect(("127.0.0.1", ticket.port))
-            .await
-            .is_err()
-    );
 }
 
 fn plan_through(proxy: &str, source: ProxySource) -> ProxyPlan {

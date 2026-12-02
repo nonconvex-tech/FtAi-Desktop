@@ -1,5 +1,4 @@
-//! 插件一层：工具注册表与宿主协议加本插件。默认没有风格段；保存后写进 personalization.json，主对话下一步起带上风格段，
-//! 子 Agent 不带；设置文件写坏了时按默认、读取报错，保存一次即覆盖；个人说明读写宿主数据目录的 AGENTS.md。
+//! 插件一层：工具注册表与宿主协议加本插件。默认没有风格段、不写文件；个人说明读写宿主数据目录的 AGENTS.md。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -121,18 +120,6 @@ impl Harness {
     }
 }
 
-const CANDID_LESS_EMOJI: &str = "## Response style\n\nThe user set these preferences for how you write messages to them. Follow them unless the user asks for something else in the conversation. They apply to your messages only, not to files, code, or commit messages you write, and they never override accuracy, safety, or the reply language rules.\n\n- Be candid: give your honest assessment plainly, including disagreement and risks, without hedging.\n- Structure longer replies with Markdown headings and bulleted or numbered lists.\n- Do not use emoji.";
-
-fn candid() -> Value {
-    json!({
-        "baseStyle": "candid",
-        "warmth": "default",
-        "enthusiasm": "default",
-        "headersAndLists": "more",
-        "emoji": "less",
-    })
-}
-
 #[tokio::test]
 async fn defaults_add_nothing_and_write_nothing() {
     let dirs = dirs();
@@ -149,78 +136,6 @@ async fn defaults_add_nothing_and_write_nothing() {
     );
     assert_eq!(h.prompt(&[]), "");
     assert!(!dirs.host.join("personalization.json").exists());
-}
-
-#[tokio::test]
-async fn saved_style_applies_to_main_sessions_but_not_subagents() {
-    let dirs = dirs();
-    let mut h = harness(&dirs.host, &dirs.agents).await;
-    assert_eq!(
-        h.client
-            .call("ftaiPersonalization.set", json!({ "settings": candid() }))
-            .await,
-        Ok(candid())
-    );
-    assert_eq!(h.prompt(&[]), CANDID_LESS_EMOJI);
-    let subagent = [Event::new("subagent/descriptor", json!({}))];
-    assert_eq!(h.prompt(&subagent), "");
-
-    // 写进了文件：重新起插件仍然生效
-    let saved: Value = serde_json::from_str(
-        &std::fs::read_to_string(dirs.host.join("personalization.json")).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(saved, candid());
-    let mut again = harness(&dirs.host, &dirs.agents).await;
-    assert_eq!(
-        again
-            .client
-            .call("ftaiPersonalization.get", json!(null))
-            .await,
-        Ok(candid())
-    );
-    assert_eq!(again.prompt(&[]), CANDID_LESS_EMOJI);
-
-    // 改回全部默认：这一段消失
-    let defaults = json!({
-        "baseStyle": "default",
-        "warmth": "default",
-        "enthusiasm": "default",
-        "headersAndLists": "default",
-        "emoji": "default",
-    });
-    h.client
-        .call("ftaiPersonalization.set", json!({ "settings": defaults }))
-        .await
-        .unwrap();
-    assert_eq!(h.prompt(&[]), "");
-}
-
-#[tokio::test]
-async fn unreadable_settings_fall_back_to_defaults_until_saved() {
-    let dirs = dirs();
-    std::fs::write(
-        dirs.host.join("personalization.json"),
-        r#"{ "baseStyle": "quirky" }"#,
-    )
-    .unwrap();
-    let mut h = harness(&dirs.host, &dirs.agents).await;
-    let error = h
-        .client
-        .call("ftaiPersonalization.get", json!(null))
-        .await
-        .unwrap_err();
-    assert_eq!(error["code"], "ftai-personalization/state-unreadable");
-    assert_eq!(h.prompt(&[]), "");
-    h.client
-        .call("ftaiPersonalization.set", json!({ "settings": candid() }))
-        .await
-        .unwrap();
-    assert_eq!(
-        h.client.call("ftaiPersonalization.get", json!(null)).await,
-        Ok(candid())
-    );
-    assert_eq!(h.prompt(&[]), CANDID_LESS_EMOJI);
 }
 
 #[tokio::test]

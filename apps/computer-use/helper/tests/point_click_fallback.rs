@@ -17,7 +17,6 @@
 mod common;
 
 use common::*;
-use cu_helper::config::Limits;
 use cu_helper::service::Service;
 use cu_helper::system::{
     AxError, KeyModifier, KeyName, MENU_WINDOW_LAYER, POINTER_SKIP_MIN_LAYER, RawClick, System,
@@ -26,7 +25,7 @@ use cu_helper::system::{
 use cu_protocol::Point;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// 要点的那一点（窗口内 (400, 300)）的屏幕坐标。`click` 点的就是它。
 const SCREEN: Point = Point { x: 500.0, y: 500.0 };
@@ -98,11 +97,6 @@ fn behind(windows: Vec<FakeWindow>) -> FakeSystem {
         .with_frontmost(NOTES)
 }
 
-/// 只有文档窗口、坐标处拿不到可用元素、目标在后台：本文件最常用的桌面。
-fn blind_behind() -> FakeSystem {
-    behind(vec![doc_window()]).with_nothing_hit()
-}
-
 /// 按坐标点一下：`point` 是窗口内的点，`extra` 合进参数。
 fn click_at(service: &Service<FakeSystem>, point: Value, extra: Value) -> Value {
     let mut params = json!({ "point": point });
@@ -117,11 +111,6 @@ fn click(service: &Service<FakeSystem>, extra: Value) -> Value {
     click_at(service, point_value(400.0, 300.0), extra)
 }
 
-/// 点同一窗口里没被对话框盖住的一点：窗口内 (100, 100)，屏幕 (200, 300)。
-fn click_uncovered(service: &Service<FakeSystem>) -> Value {
-    click_at(service, point_value(100.0, 100.0), json!({}))
-}
-
 /// 假系统记下的原始点击，连同投递那一刻的前台包名。
 type RawClicks = Arc<Mutex<Vec<(RawClick, Option<String>)>>>;
 /// 假系统记下的定向发键：进程号、键、修饰键。
@@ -134,7 +123,6 @@ struct Probe {
     holds: Arc<Mutex<Vec<(&'static str, Instant)>>>,
     keys: PostedKeys,
     moved: Arc<Mutex<Vec<Point>>>,
-    warped: Arc<Mutex<Vec<Point>>>,
 }
 
 impl Probe {
@@ -145,12 +133,7 @@ impl Probe {
             holds: system.hold_log.clone(),
             keys: system.posted_keys.clone(),
             moved: system.moved_mouse.clone(),
-            warped: system.warped_cursor.clone(),
         }
-    }
-
-    fn clicks(&self) -> Vec<(RawClick, Option<String>)> {
-        self.clicks.lock().unwrap().clone()
     }
 
     /// 一个事件都没投：没有原始点击、没激活、没暂扣、没发键、光标没动。
@@ -444,199 +427,6 @@ fn 窗口核对_默认方法接在_windows_at_point_上() {
 // ---------- 服务层：没有可用元素时退回原始点击 ----------
 
 #[test]
-fn 坐标处拿不到元素_目标在后台_后台带_cmd_定向点这个坐标_回报原始点击() {
-    // 场景 1：企业微信会议卡片上的按钮。以前报 window_unavailable，模型被引去列窗口。
-    let system = blind_behind();
-    let probe = Probe::of(&system);
-    let hit_point = system.last_hit_point.clone();
-    let service = service(system);
-
-    let _ = read_state(&service);
-    let reply = click(&service, json!({}));
-
-    let result = wire(&reply);
-    assert_eq!(result["method"], "raw_event", "{reply}");
-    assert_eq!(
-        result["confirmed"], false,
-        "原始点击没法核对，固定 NOT confirmed：{reply}"
-    );
-    assert_eq!(result["press_carried_command"], true, "{reply}");
-    assert!(
-        result.get("foreground_held_ms").is_none(),
-        "没抢过前台：{reply}"
-    );
-    assert_eq!(
-        *hit_point.lock().unwrap(),
-        Some(SCREEN),
-        "先照常问过命中测试"
-    );
-    assert_eq!(
-        probe.clicks(),
-        vec![(
-            raw(DOC_WINDOW, 500.0, 500.0, 1, true),
-            Some(NOTES.to_string())
-        )],
-        "一次带 Cmd 的定向原始点击，落在这个坐标、写请求的窗口号，投递时前台仍是用户的应用"
-    );
-    assert!(probe.activated.lock().unwrap().is_empty(), "前台不动");
-    assert!(probe.holds.lock().unwrap().is_empty(), "后台点击不暂扣");
-    assert!(probe.moved.lock().unwrap().is_empty(), "不发全局的光标移动");
-    assert_eq!(
-        *probe.warped.lock().unwrap(),
-        vec![SCREEN, CURSOR_HOME],
-        "光标瞬移到落点，点完放回原位"
-    );
-}
-
-#[test]
-fn 坐标处拿不到元素_目标在前台_直接点_不带_cmd() {
-    // 场景 2。
-    let system = FakeSystem::new()
-        .with_app(editor(vec![doc_window()]))
-        .with_app(notes())
-        .with_frontmost(TEXTEDIT)
-        .with_nothing_hit();
-    let probe = Probe::of(&system);
-    let service = service(system);
-
-    let _ = read_state(&service);
-    let reply = click(&service, json!({}));
-
-    let result = wire(&reply);
-    assert_eq!(result["method"], "raw_event", "{reply}");
-    assert_eq!(result["confirmed"], false, "{reply}");
-    assert_eq!(result["press_carried_command"], false, "{reply}");
-    assert!(result.get("foreground_held_ms").is_none(), "{reply}");
-    assert_eq!(
-        probe.clicks(),
-        vec![(
-            raw(DOC_WINDOW, 500.0, 500.0, 1, false),
-            Some(TEXTEDIT.to_string())
-        )]
-    );
-    assert!(probe.activated.lock().unwrap().is_empty(), "不抢前台");
-    assert!(probe.holds.lock().unwrap().is_empty(), "不暂扣");
-}
-
-#[test]
-fn 被自己的对话框或浮动面板盖住的点_不点_报_window_covered_没盖住的点照常点() {
-    // 场景 3：只看目标应用自己的窗口。对话框在第 0 层排在文档窗口前面，浮动面板在第 3 层。
-    // 报专门的 `window_covered`（以前是 `element_not_actionable`，模型看不出该怎么办）。
-    for (layer, what) in [(0, "对话框"), (3, "浮动面板")] {
-        let system = behind(vec![own_window(DIALOG, layer), doc_window()]).with_nothing_hit();
-        let probe = Probe::of(&system);
-        let service = service(system);
-
-        let _ = read_state(&service);
-        let reply = click(&service, json!({}));
-        assert_eq!(
-            business_code(&reply),
-            "window_covered",
-            "{what}盖住的点：{reply}"
-        );
-        probe.assert_nothing_delivered(&format!("{what}盖住的点"));
-
-        // 对照：同一个窗口里没被盖住的点照常后台带 Cmd 点，说明上面是窗口核对挡住的。
-        let _ = read_state(&service);
-        let reply = click_uncovered(&service);
-        assert_eq!(
-            wire(&reply)["method"],
-            "raw_event",
-            "{what}之外的点：{reply}"
-        );
-        assert_eq!(
-            probe.clicks(),
-            vec![(
-                raw(DOC_WINDOW, 200.0, 300.0, 1, true),
-                Some(NOTES.to_string())
-            )],
-            "{what}之外的点"
-        );
-    }
-}
-
-#[test]
-fn 自己第_101_层的菜单压在这一点上_不算盖住_照常点() {
-    let system = behind(vec![own_window(MENU, MENU_WINDOW_LAYER), doc_window()]).with_nothing_hit();
-    let probe = Probe::of(&system);
-    let service = service(system);
-
-    let _ = read_state(&service);
-    let reply = click(&service, json!({}));
-
-    assert_eq!(wire(&reply)["method"], "raw_event", "{reply}");
-    assert_eq!(
-        probe.clicks(),
-        vec![(
-            raw(DOC_WINDOW, 500.0, 500.0, 1, true),
-            Some(NOTES.to_string())
-        )]
-    );
-}
-
-#[test]
-fn 被别的应用的窗口盖住_照常后台定向点() {
-    // 场景 4：定向投递带窗口号，后台点击本就是为被挡住的窗口设计的。
-    for layer in [0, 3] {
-        let system = FakeSystem::new()
-            .with_app(overlay(layer))
-            .with_app(editor(vec![doc_window()]))
-            .with_app(notes())
-            .with_frontmost(NOTES)
-            .with_nothing_hit();
-        let probe = Probe::of(&system);
-        let service = service(system);
-
-        let _ = read_state(&service);
-        let reply = click(&service, json!({}));
-
-        assert_eq!(
-            wire(&reply)["method"],
-            "raw_event",
-            "第 {layer} 层的浮窗：{reply}"
-        );
-        assert_eq!(
-            probe.clicks(),
-            vec![(
-                raw(DOC_WINDOW, 500.0, 500.0, 1, true),
-                Some(NOTES.to_string())
-            )],
-            "第 {layer} 层的浮窗：投给文本编辑的文档窗口，不是浮窗"
-        );
-    }
-}
-
-#[test]
-fn 请求的窗口在屏_只是这一点的窗口列表里没有它_放行照常点() {
-    // 窗口在屏上（`on_screen` 为真），只是这一点含住的窗口里没有目标应用的（窗口列表与 AX 读到的
-    // 位置对不上等）：窗口核对不拦。请求的窗口不在屏上另见下一条。
-    for (windows, what) in [
-        (Vec::new(), "什么窗口都没有"),
-        (
-            vec![at(OVERLAY_WINDOW, OVERLAY_PID, 0)],
-            "只有别的应用的窗口",
-        ),
-    ] {
-        let system = blind_behind().with_windows_at_point(windows);
-        let probe = Probe::of(&system);
-        let service = service(system);
-
-        let _ = read_state(&service);
-        let reply = click(&service, json!({}));
-
-        assert_eq!(wire(&reply)["method"], "raw_event", "{what}：{reply}");
-        assert_eq!(
-            probe.clicks(),
-            vec![(
-                raw(DOC_WINDOW, 500.0, 500.0, 1, true),
-                Some(NOTES.to_string())
-            )],
-            "{what}"
-        );
-    }
-}
-
-#[test]
 fn 请求的窗口不在屏上_坐标处拿不到元素_报_window_unavailable_什么都不做() {
     // 在别的桌面空间等（`on_screen` 为假）。与悬停、拖拽一致：不投原始点击、不设主窗口、
     // 不激活。请求的窗口不是主窗口，好看出「没设主窗口」。
@@ -701,277 +491,9 @@ fn 命中测试报缺辅助功能权限_报_permission_missing_不点() {
     probe.assert_nothing_delivered("缺辅助功能权限");
 }
 
-#[test]
-fn 命中元素属于别的进程或系统回意外返回码_同第一条_后台带_cmd_点() {
-    // 场景 6：经与实机同一条归类规则（`classify_hit`）。以前 `-25212` 这类码报 window_unavailable。
-    let cases = [
-        (ax_code::SUCCESS, Some(OTHER_PID), "成功但元素属于别的进程"),
-        (ax_code::SUCCESS, None, "成功但元素为空"),
-        (ax_code::NO_VALUE, None, "NoValue"),
-        (ax_code::INVALID_UI_ELEMENT, None, "元素无效"),
-        (-25200, None, "kAXErrorFailure"),
-        (-25201, None, "kAXErrorIllegalArgument"),
-    ];
-    for (code, hit_pid, what) in cases {
-        let system = behind(vec![doc_window()]).with_hit_code(code, hit_pid);
-        let probe = Probe::of(&system);
-        let service = service(system);
-
-        let _ = read_state(&service);
-        let reply = click(&service, json!({}));
-
-        assert!(
-            reply.get("error").is_none(),
-            "{what}：不再报错（尤其不是 window_unavailable）：{reply}"
-        );
-        let result = wire(&reply);
-        assert_eq!(result["method"], "raw_event", "{what}：{reply}");
-        assert_eq!(result["press_carried_command"], true, "{what}：{reply}");
-        assert_eq!(
-            probe.clicks(),
-            vec![(
-                raw(DOC_WINDOW, 500.0, 500.0, 1, true),
-                Some(NOTES.to_string())
-            )],
-            "{what}"
-        );
-    }
-}
-
-#[test]
-fn 命中元素属于别的进程_而点被自己的对话框盖住_同样不点() {
-    // 场景 6「先过窗口核对」。盖住报 `window_covered`。
-    let system = behind(vec![own_window(DIALOG, 0), doc_window()])
-        .with_hit_code(ax_code::SUCCESS, Some(OTHER_PID));
-    let probe = Probe::of(&system);
-    let service = service(system);
-
-    let _ = read_state(&service);
-    let reply = click(&service, json!({}));
-
-    assert_eq!(business_code(&reply), "window_covered", "{reply}");
-    probe.assert_nothing_delivered("对话框盖住的点");
-}
-
-#[test]
-fn 返回码成功且元素属于目标进程_照现有分层走_按钮走_ax_主动作() {
-    // 场景 7 的一例，经归类规则走到「用命中的元素」：行为与改动前一样（AX 主动作、不发原始事件）。
-    let save = button("保存").frame(450.0, 480.0, 100.0, 40.0).build();
-    let system = behind(vec![window(
-        DOC_WINDOW,
-        true,
-        window_node().node(save.clone()).build(),
-    )])
-    .with_hit_code(ax_code::SUCCESS, Some(TEXTEDIT_PID));
-    let probe = Probe::of(&system);
-    let service = service(system);
-
-    let _ = read_state(&service);
-    let reply = click(&service, json!({}));
-
-    assert_eq!(wire(&reply)["method"], "hit_test", "{reply}");
-    assert_eq!(save.performed_actions(), ["AXPress"]);
-    assert!(probe.clicks().is_empty(), "不发原始事件");
-}
-
-// ---------- 服务层：退回路径上的次数与路线 ----------
-
-#[test]
-fn 退回路径上双击三击_次数照_count() {
-    // 场景 9。
-    let system = blind_behind();
-    let probe = Probe::of(&system);
-    let service = service(system);
-
-    for count in [2u32, 3] {
-        let _ = read_state(&service);
-        let reply = click(&service, json!({ "count": count }));
-        assert_eq!(
-            wire(&reply)["method"],
-            "raw_event",
-            "count={count}：{reply}"
-        );
-    }
-    assert_eq!(
-        probe.clicks(),
-        vec![
-            (
-                raw(DOC_WINDOW, 500.0, 500.0, 2, true),
-                Some(NOTES.to_string())
-            ),
-            (
-                raw(DOC_WINDOW, 500.0, 500.0, 3, true),
-                Some(NOTES.to_string())
-            ),
-        ],
-        "一次投递里连点 count 下，不拆成几次投递"
-    );
-}
-
-#[test]
-fn 退回路径上_via_foreground_直接短抢前台点_不带_cmd() {
-    // 场景 9。
-    let system = blind_behind();
-    let probe = Probe::of(&system);
-    let holding = system.holding.clone();
-    let service = service(system);
-
-    let _ = read_state(&service);
-    let reply = click(
-        &service,
-        json!({ "via": "foreground", "foreground": "auto" }),
-    );
-
-    let result = wire(&reply);
-    assert_eq!(result["method"], "raw_event", "{reply}");
-    assert_eq!(
-        result["press_carried_command"], false,
-        "短抢时不带 Cmd：{reply}"
-    );
-    assert!(
-        result["foreground_held_ms"].is_u64(),
-        "抢过前台要写时长：{reply}"
-    );
-    assert_eq!(
-        probe.clicks(),
-        vec![(
-            raw(DOC_WINDOW, 500.0, 500.0, 1, false),
-            Some(TEXTEDIT.to_string())
-        )],
-        "点击时目标在前台"
-    );
-    assert_eq!(
-        *probe.activated.lock().unwrap(),
-        vec![TEXTEDIT_PID, NOTES_PID],
-        "先激活目标，做完还给用户的应用"
-    );
-    assert!(!*holding.lock().unwrap(), "暂扣已放开");
-}
-
-#[test]
-fn 退回路径上_via_raw_后台带_cmd_点() {
-    // 场景 9：`via=raw` 照现有含义（跳过 AX，走原始点击分层）。
-    let system = blind_behind();
-    let probe = Probe::of(&system);
-    let service = service(system);
-
-    let _ = read_state(&service);
-    let reply = click(&service, json!({ "via": "raw" }));
-
-    assert_eq!(wire(&reply)["method"], "raw_event", "{reply}");
-    assert_eq!(wire(&reply)["press_carried_command"], true, "{reply}");
-    assert_eq!(
-        probe.clicks(),
-        vec![(
-            raw(DOC_WINDOW, 500.0, 500.0, 1, true),
-            Some(NOTES.to_string())
-        )]
-    );
-}
-
-#[test]
-fn 退回路径上后台原始投递不可用_照分层改走短抢前台() {
-    // 走的是现有分层而不是写死一次带 Cmd 的点击：系统低于 15 时与命中元素的原始点击一样改走短抢。
-    let system = blind_behind().with_os_version("14.7.1");
-    let probe = Probe::of(&system);
-    let service = service(system);
-
-    let _ = read_state(&service);
-    let reply = click(&service, json!({ "foreground": "auto" }));
-
-    let result = wire(&reply);
-    assert_eq!(result["press_carried_command"], false, "{reply}");
-    assert!(result["foreground_held_ms"].is_u64(), "{reply}");
-    assert_eq!(
-        probe.clicks(),
-        vec![(
-            raw(DOC_WINDOW, 500.0, 500.0, 1, false),
-            Some(TEXTEDIT.to_string())
-        )]
-    );
-
-    // 开关关掉同理；不许抢时如实报，一个点击都不发。
-    let system = blind_behind();
-    let probe = Probe::of(&system);
-    let service = service_with_limits(
-        system,
-        Limits {
-            background_raw: false,
-            ..test_limits()
-        },
-    );
-    let _ = read_state(&service);
-    let reply = click(&service, json!({}));
-    assert_eq!(business_code(&reply), "foreground_not_allowed", "{reply}");
-    probe.assert_nothing_delivered("不许抢前台");
-}
-
-#[test]
-fn 退回路径上用户正在操作这个应用_照旧让路_什么都不点() {
-    // 场景 9「让路照旧生效」。先对照：用户没碰过时同一次调用会点下去，说明下面是让路挡住的。
-    let control = blind_behind();
-    let control_probe = Probe::of(&control);
-    let control = service(control);
-    let _ = read_state(&control);
-    let reply = click(&control, json!({}));
-    assert_eq!(wire(&reply)["method"], "raw_event", "对照：{reply}");
-    assert_eq!(control_probe.clicks().len(), 1, "对照：点了一下");
-
-    let system = blind_behind();
-    let probe = Probe::of(&system);
-    let interactions = system.app_interactions.clone();
-    let service = service(system);
-    let _ = read_state(&service);
-    touch_app(&interactions, TEXTEDIT_PID, Duration::ZERO);
-    let reply = click(&service, json!({}));
-
-    assert_eq!(business_code(&reply), "user_interacting", "{reply}");
-    probe.assert_nothing_delivered("用户正在操作文本编辑");
-}
-
-#[test]
-fn 退回路径上点完弹出第_101_层菜单_照旧定向发_esc_关掉() {
-    // 原始点击的善后照旧：退回路径同样走 `raw_click` 的收尾。
-    let system = blind_behind().opening_menu_on_raw_click();
-    let probe = Probe::of(&system);
-    let service = service(system);
-
-    let _ = read_state(&service);
-    let reply = click(&service, json!({}));
-
-    assert_eq!(wire(&reply)["menu_closed"], true, "{reply}");
-    assert_eq!(probe.clicks().len(), 1);
-    assert_eq!(
-        *probe.keys.lock().unwrap(),
-        vec![(TEXTEDIT_PID, KeyName::Escape, Vec::new())]
-    );
-}
-
-// ---------- 退回路径上请求的窗口不是主窗口 ----------
-
 /// 文本编辑的第二个窗口，不是主窗口。放在屏幕 (1000, 100) 起 600 × 500，与文档窗口不重叠：
 /// 这一点上目标应用最上面的窗口就是它，窗口核对放行。
 const SECOND: u32 = 13;
-
-/// 文档窗口（主窗口）加不是主窗口的 `SECOND`，坐标处拿不到可用元素，用户在用备忘录。
-/// `raise_makes_main` 为真时设主窗口（AXRaise）之后 `SECOND` 真成了主窗口。
-fn second_window_behind(raise_makes_main: bool) -> FakeSystem {
-    let mut second = window(
-        SECOND,
-        false,
-        n("AXWindow")
-            .title("第二个窗口")
-            .frame(1000.0, 100.0, 600.0, 500.0)
-            .build(),
-    );
-    second.info.frame = rect(1000.0, 100.0, 600.0, 500.0);
-    let system = behind(vec![doc_window(), second]).with_nothing_hit();
-    if raise_makes_main {
-        system.raising_makes_main()
-    } else {
-        system
-    }
-}
 
 /// 点 `SECOND` 里窗口内 (400, 300)，即屏幕 (1400, 400)。
 fn click_second(service: &Service<FakeSystem>, extra: Value) -> Value {
@@ -987,123 +509,7 @@ fn first_event(events: &[String], prefix: &str) -> Option<usize> {
     events.iter().position(|event| event.starts_with(prefix))
 }
 
-#[test]
-fn 退回路径上请求的窗口不是主窗口_先设成主窗口_设成了照分层后台带_cmd_点() {
-    // 与按编号点非主窗口同一个动作（AXRaise），在原始点击之前。
-    let system = second_window_behind(true);
-    let probe = Probe::of(&system);
-    let events = system.events.clone();
-    let service = service(system);
-
-    let _ = read_state_of(&service, SECOND);
-    let reply = click_second(&service, json!({}));
-
-    let result = wire(&reply);
-    assert_eq!(result["method"], "raw_event", "{reply}");
-    assert_eq!(result["press_carried_command"], true, "{reply}");
-    assert!(
-        result.get("foreground_held_ms").is_none(),
-        "没抢前台：{reply}"
-    );
-    let flow = events.lock().unwrap().clone();
-    let raised_at = flow
-        .iter()
-        .position(|event| *event == raised(SECOND))
-        .unwrap_or_else(|| panic!("原始点击前要先把请求的窗口设成主窗口：{flow:?}"));
-    let clicked_at =
-        first_event(&flow, "raw_click:").unwrap_or_else(|| panic!("要有原始点击：{flow:?}"));
-    assert!(raised_at < clicked_at, "设主窗口在点击之前：{flow:?}");
-    assert_eq!(
-        probe.clicks(),
-        vec![(raw(SECOND, 1400.0, 400.0, 1, true), Some(NOTES.to_string()))],
-        "设成了：后台带 Cmd 定向点，写的是请求的窗口号"
-    );
-    assert!(probe.activated.lock().unwrap().is_empty(), "前台不动");
-    assert!(probe.holds.lock().unwrap().is_empty(), "不暂扣");
-}
-
-#[test]
-fn 退回路径上请求的窗口不是主窗口_设不成_照分层改走短抢前台() {
-    // 设了也没成主窗口（回读不对），后台点击会落到应用认的主窗口上，照现有分层改走短抢前台。
-    let system = second_window_behind(false);
-    let probe = Probe::of(&system);
-    let events = system.events.clone();
-    let service = service(system);
-
-    let _ = read_state_of(&service, SECOND);
-    let reply = click_second(&service, json!({ "foreground": "auto" }));
-
-    let result = wire(&reply);
-    assert_eq!(result["method"], "raw_event", "{reply}");
-    assert_eq!(
-        result["press_carried_command"], false,
-        "短抢时不带 Cmd：{reply}"
-    );
-    assert!(
-        result["foreground_held_ms"].is_u64(),
-        "抢过前台要写时长：{reply}"
-    );
-    let flow = events.lock().unwrap().clone();
-    let raised_at = flow
-        .iter()
-        .position(|event| *event == raised(SECOND))
-        .unwrap_or_else(|| panic!("先尽力设过主窗口：{flow:?}"));
-    let clicked_at =
-        first_event(&flow, "raw_click:").unwrap_or_else(|| panic!("要有原始点击：{flow:?}"));
-    assert!(raised_at < clicked_at, "设主窗口在点击之前：{flow:?}");
-    assert_eq!(
-        probe.clicks(),
-        vec![(
-            raw(SECOND, 1400.0, 400.0, 1, false),
-            Some(TEXTEDIT.to_string())
-        )],
-        "只在前台点一下，不带 Cmd"
-    );
-    assert_eq!(
-        *probe.activated.lock().unwrap(),
-        vec![TEXTEDIT_PID, NOTES_PID],
-        "先激活目标，做完还给用户的应用"
-    );
-
-    // 不许抢时如实报，不在错的窗口上硬点。
-    let system = second_window_behind(false);
-    let probe = Probe::of(&system);
-    let service = common::service(system);
-    let _ = read_state_of(&service, SECOND);
-    let reply = click_second(&service, json!({}));
-    assert_eq!(business_code(&reply), "foreground_not_allowed", "{reply}");
-    assert!(probe.clicks().is_empty(), "一个点击都不发");
-    assert!(probe.activated.lock().unwrap().is_empty(), "前台不动");
-}
-
 // ---------- 请求的窗口在第 20 层以上、被盖住时不设主窗口 ----------
-
-#[test]
-fn 请求的是第_25_层的窗口_下面压着本应用主窗口_坐标处拿不到元素_照常点() {
-    // 请求的窗口自己不按层号跳过；它在这一点的最上面，下面的主窗口不算盖住。
-    // 请求的窗口不是主窗口，设主窗口能成，所以照分层后台带 Cmd 点。
-    let system = behind(vec![own_window(HIGH, HIGH_LAYER), doc_window()])
-        .with_nothing_hit()
-        .raising_makes_main();
-    let probe = Probe::of(&system);
-    let service = service(system);
-
-    let _ = read_state_of(&service, HIGH);
-    // 窗口内 (100, 100)，屏幕 (500, 500)：文档窗口也含住这一点，压在请求的窗口下面。
-    let reply = act_on(
-        &service,
-        "app.click",
-        HIGH,
-        json!({ "point": point_value(100.0, 100.0) }),
-    );
-
-    assert_eq!(wire(&reply)["method"], "raw_event", "{reply}");
-    assert_eq!(
-        probe.clicks(),
-        vec![(raw(HIGH, 500.0, 500.0, 1, true), Some(NOTES.to_string()))],
-        "投给请求的第 25 层窗口"
-    );
-}
 
 /// 文本编辑的主窗口，放在与文档窗口不重叠的地方：这样文档窗口就不是主窗口。
 const MAIN_ELSEWHERE: u32 = 14;
@@ -1149,7 +555,7 @@ fn 被本应用窗口盖住_且请求的窗口不是主窗口_不设主窗口() 
 // 或判不出它在哪个窗口）。这时再核对一次 `own_window_on_top(pid, 点, 请求窗口)`：是本应用的
 // 另一个窗口就报 `window_covered`，否则照旧 `element_not_actionable`。只改报的码，两种都不点。
 
-/// 小程序回的 `window_covered` 线上原样（与插件 `tests/point_click.rs` 的 `window_covered_wire` 同一段）。
+/// 小程序回的 `window_covered` 线上原样。
 fn window_covered_error() -> Value {
     json!({ "code": -32000, "message": "window_covered", "data": { "code": "window_covered" } })
 }

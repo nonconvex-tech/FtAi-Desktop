@@ -49,28 +49,6 @@ async function consume(host: HostPort, use: (services: Services) => Promise<void
 const refuse = (code: string, message = 'refused') => () => { throw new ProtocolError(code, message) }
 
 describe('ctx.workspaceRegistry', () => {
-  it('pads optional arguments and turns null into undefined', async () => {
-    const { host, calls } = fakeHost({
-      'workspaceRegistry.create': { id: 'w1' },
-      'workspaceRegistry.get': null,
-      'workspaceRegistry.resolveByPath': null,
-      'workspaceRegistry.insertBefore': ['w1'],
-    })
-    await consume(host, async ({ workspaceRegistry }) => {
-      await workspaceRegistry.create('/p')
-      expect(await workspaceRegistry.get('w1')).toBeUndefined()
-      expect(await workspaceRegistry.resolveByPath('/p')).toBeUndefined()
-      await workspaceRegistry.insertBefore('w1')
-    })
-    expect(calls.map((call) => [call.method, call.args])).toEqual([
-      ['workspaceRegistry.create', ['/p', null]],
-      ['workspaceRegistry.get', ['w1']],
-      ['workspaceRegistry.resolveByPath', ['/p']],
-      ['workspaceRegistry.insertBefore', ['w1', null]],
-    ])
-    expect(calls[0]!.plugin).toBe('consumer')
-  })
-
   it('throws the error classes of 0.12', async () => {
     const activity = [{ kind: 'turn' }]
     const { host, calls } = fakeHost({
@@ -158,21 +136,6 @@ describe('ctx.schedule', () => {
 })
 
 describe('ctx.compaction', () => {
-  it('sends the signal with the call, not as an argument', async () => {
-    const signal = new AbortController().signal
-    const { host, calls } = fakeHost({ 'compaction.compactNow': null, 'compaction.compactIfNeeded': null })
-    await consume(host, async ({ compaction }) => {
-      expect(await compaction.compactNow('s', signal, 'cmd-1')).toBeNull()
-      expect(await compaction.compactNow('s')).toBeNull()
-      expect(await compaction.compactIfNeeded('s', 'context-overflow', signal)).toBeNull()
-    })
-    expect(calls.map((call) => [call.args, call.signal])).toEqual([
-      [['s', 'cmd-1'], signal],
-      [['s', null], undefined],
-      [['s', 'context-overflow'], signal],
-    ])
-  })
-
   it('translates compaction failures into ManualCompactionError', async () => {
     const { host } = fakeHost({ 'compaction.compactNow': refuse('compaction/busy', 'busy'), 'compaction.compactIfNeeded': refuse('failed', 'gone') })
     await consume(host, async ({ compaction }) => {

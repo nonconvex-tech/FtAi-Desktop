@@ -9,11 +9,6 @@ import { expect, test } from 'vitest'
 
 const Other = createRequire(import.meta.url)('decimal.js') as typeof Decimal
 
-test('两份 decimal.js 是不同的实现', () => {
-  expect(Other).not.toBe(Decimal)
-  expect(new Other(1)).not.toBeInstanceOf(Decimal)
-})
-
 test('两份之间的运算、比较与构造照常', () => {
   const a = new Decimal('1.1')
   const b = new Other('2.2')

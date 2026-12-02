@@ -45,8 +45,9 @@ use serde_json::{Value, json};
 const FORBIDDEN: [&str; 5] = ["dsh", "harness", "rollout", "codex", "claude"];
 
 /// 不是工具、参数或枚举值、但可以出现在说明里的 snake_case 名字：工具返回的错误码与网页内容的边界标签、Chrome 弹窗/截断
-/// 状态码，以及审查者自己的输出字段与截断标记。守卫校验每项都必须在采集文本中真实出现，且不得与已知工具/参数名重复。
-const NON_TOOL_NAMES: [&str; 11] = [
+/// 状态码，审查者自己的输出字段与截断标记，以及 Skill 目录与 Skill 正文的包裹标签（`<available_skills>`、`<skill_content>`，
+/// skills 插件注入的用户消息里用它们框住内容，说明里要指名）。守卫校验每项都必须在采集文本中真实出现，且不得与已知工具/参数名重复。
+const NON_TOOL_NAMES: [&str; 13] = [
     "browser_no_history",
     "browser_tab_not_closable",
     "browser_tab_not_found",
@@ -58,6 +59,8 @@ const NON_TOOL_NAMES: [&str; 11] = [
     "risk_level",
     "user_authorization",
     "guardian_truncated",
+    "available_skills",
+    "skill_content",
 ];
 
 /// 单个工具定义（名字、描述与参数 schema 的紧凑 JSON）的字符数上限。

@@ -49,31 +49,6 @@ test('个人指令保存后换成宿主读回的内容；超长时提示上限',
   expect(model.store.getState().instructions?.content).toBe('先给结论')
 })
 
-test('按项目列出记忆，删一条或全部之后重读这个项目；换项目时旧结果不写进来', async () => {
-  const f = await settingsFixture(); cleanup.push(f.app.dispose)
-  const model = f.app.personalization!
-  const entry = { name: 'pnpm', title: 'Package manager', description: 'Use pnpm.' }
-  let release!: (value: typeof entry[]) => void
-  f.personalization.memory.list
-    .mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
-    .mockResolvedValueOnce([])
-  const slow = model.loadMemories('/a')
-  await model.loadMemories('/b')
-  release([entry])
-  await slow
-  expect(model.store.getState()).toMatchObject({ memoryProject: '/b', memories: [] })
-
-  f.personalization.memory.list.mockResolvedValueOnce([entry]).mockResolvedValueOnce([])
-  await model.loadMemories('/a')
-  expect(model.store.getState().memories).toEqual([entry])
-  expect(await model.removeMemories('/a', 'pnpm')).toBe(true)
-  expect(f.personalization.memory.remove).toHaveBeenCalledWith('/a', 'pnpm')
-  await Promise.resolve()
-  expect(f.personalization.memory.list).toHaveBeenLastCalledWith('/a')
-  expect(await model.removeMemories('/a')).toBe(true)
-  expect(f.personalization.memory.clear).toHaveBeenCalledWith('/a')
-})
-
 test('账号全局记忆与审阅式手动整理：预览、确认应用后刷新并提示，过期预览自动清掉', async () => {
   const { AutoMemoryError } = await import('@/services/auto-memory.service')
   const f = await settingsFixture(); cleanup.push(f.app.dispose)

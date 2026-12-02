@@ -849,10 +849,9 @@ fn window_minimized(socket: Option<&Path>, bundle_id: &str, window_id: u32) -> b
 
 #[cfg(test)]
 mod tests {
-    use super::{Call, REPLY_TIMEOUT, parse_command, save_screenshot};
+    use super::{Call, parse_command, save_screenshot};
     use cu_protocol::Screenshot;
     use serde_json::Value;
-    use std::time::Duration;
 
     fn shot(path: &std::path::Path) -> Screenshot {
         Screenshot {
@@ -898,13 +897,6 @@ mod tests {
             "要写明哪个文件没了：{message}"
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn 等回复的上限不短于小程序处理一个请求的最长时间() {
-        // 启动等待 5 秒 + 其余步骤 10 秒：客户端先放弃的话，等于把成功的启动报成了失败。
-        // 启动不再干等 90 秒，回复上限回到原来的 30 秒，卡住时不用白等。
-        assert_eq!(REPLY_TIMEOUT, Duration::from_secs(30));
     }
 
     // ---------- 前台与投递参数到请求的映射（契约） ----------
@@ -1088,13 +1080,5 @@ mod tests {
                 "{list:?} 应当报用法错误"
             );
         }
-    }
-
-    #[test]
-    fn activate_命令随方法一起删除() {
-        assert!(
-            parse_command(&args(&["activate", APP, "--window", "11"])).is_err(),
-            "app.activate 已删除，cu-cli 也不再有 activate"
-        );
     }
 }

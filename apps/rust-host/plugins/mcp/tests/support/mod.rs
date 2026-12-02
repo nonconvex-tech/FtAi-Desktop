@@ -3,7 +3,6 @@
 
 #![allow(dead_code)]
 
-pub mod gateway;
 pub mod oauth;
 #[path = "../fixture/server.rs"]
 mod server;

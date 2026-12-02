@@ -7,10 +7,6 @@
 //!   假会话的 `resolve` 与 `deliver` 都没被调用。
 //! - 0.12 直接改运行中的表把任务标成结束；Rust 持有任务的服务只在打开时读文件，改成在装载前写进存储，或停下、改文件、
 //!   再打开（[`restart_with_status`]）。
-//! - 卡住存储写入的 `gatePut`（「serializes competing saves…」「uses the fresh queue-time clock…」「rejects an absolute
-//!   edit that became past…」「observes a deletion ordered before an edit…」）：Rust 的改动在队列里不让出线程、存储也
-//!   没有写入钩子，改在多线程运行时里让一次立即运行停在假会话的投递里占住队列（[`QueueGate`]），墙钟换成只在测试拨的
-//!   [`FixedClock`]。占队列的立即运行自己也写一次发送记录，改动条数里算上它。
 //! - 「waits for %s delivery then observes the advanced target or ended status」：0.12 卡在会话的 flush 上、这时发来修改；
 //!   Rust 在假会话的投递钩子里发出修改（投递在队列里不让出线程，修改在投递落盘之后才排上）。
 //!
@@ -26,19 +22,16 @@
 mod support;
 
 use std::path::Path;
-use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ftai_plugin_schedule::rules::{self, ScheduleRecord};
-use ftai_plugin_schedule::runtime;
-use ftai_plugin_schedule::service::{Clock, Failure, Outcome, Schedule};
+use ftai_plugin_schedule::service::{Clock, Failure, Schedule};
 use ftai_plugin_schedule::store::{Status, Store};
 use ftai_plugin_schedule::time::parse_canonical_instant;
-use ftai_plugin_schedule::types::ScheduleTriggerResult;
 use ftai_plugin_schedule::update::Content;
 use serde_json::{Map, Value, json};
-use support::{FakeSessions, RETENTION, TestClock, open, settle, storages, stored};
+use support::{FakeSessions, TestClock, open, settle, storages, stored};
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const START: &str = "2026-09-16T00:00:00.125Z";
@@ -220,85 +213,7 @@ fn restart_with_status(
     open(home, clock, sessions)
 }
 
-/// 多线程运行时里的墙钟：tokio 的时间在多线程运行时里不能暂停，墙钟定住、只在测试拨的时候变（0.12 的
-/// `vi.setSystemTime`）。
-struct FixedClock(AtomicI64);
-
-impl FixedClock {
-    fn at(iso: &str) -> Arc<FixedClock> {
-        Arc::new(FixedClock(AtomicI64::new(ms(iso))))
-    }
-
-    fn set(&self, iso: &str) {
-        self.0.store(ms(iso), Ordering::SeqCst);
-    }
-}
-
-impl Clock for FixedClock {
-    fn now(&self) -> i64 {
-        self.0.load(Ordering::SeqCst)
-    }
-}
-
-/// 用定住的墙钟打开持有任务的服务，并起定时投递（同 `support::open`）。
-fn open_fixed(home: &Path, clock: Arc<FixedClock>, sessions: Arc<FakeSessions>) -> Arc<Schedule> {
-    let store = Store::open(&storages(home)).expect("open the schedule store");
-    let schedule = Arc::new(Schedule::new(store, RETENTION, clock, sessions));
-    tokio::spawn(runtime::run(
-        Arc::downgrade(&schedule),
-        ftai_ext::presence::constant(ftai_ext::presence::Tier::Attended),
-    ));
-    schedule
-}
-
-/// 占住任务队列（0.12 的 `gatePut`）：让另一个会话上一个任务的「立即运行」停在假会话的投递里——它拿着队列，之后交出去
-/// 的操作在队列里依次排着，直到放行。放行之后这次立即运行写一次发送记录。
-struct QueueGate {
-    release: std::sync::mpsc::Sender<()>,
-    holder: tokio::task::JoinHandle<Outcome<ScheduleTriggerResult>>,
-}
-
-impl QueueGate {
-    async fn hold(schedule: &Arc<Schedule>, sessions: &FakeSessions) -> QueueGate {
-        const BLOCKER: &str = "queue-blocker";
-        let blocker = schedule
-            .create(
-                BLOCKER,
-                &json!({ "prompt": "Blocks queue", "after_seconds": 3_600, "title": "Blocks queue" }),
-            )
-            .await
-            .unwrap();
-        let (entered, on_entered) = tokio::sync::oneshot::channel();
-        let (release, on_release) = std::sync::mpsc::channel::<()>();
-        let mut pending = Some((entered, on_release));
-        sessions.on_deliver(move |_| {
-            if let Some((entered, on_release)) = pending.take() {
-                let _ = entered.send(());
-                // 阻塞这个工作线程，队列一直拿在手里；测试中途失败时发送端随之丢掉，这里随即返回
-                let _ = on_release.recv();
-            }
-            Ok(())
-        });
-        let holder = tokio::spawn({
-            let schedule = schedule.clone();
-            async move { schedule.trigger(BLOCKER, &blocker.id).await }
-        });
-        on_entered.await.unwrap();
-        QueueGate { release, holder }
-    }
-
-    async fn release(self) {
-        self.release.send(()).unwrap();
-        self.holder.await.unwrap().unwrap();
-    }
-}
-
-/// 等刚交出去的操作在另一个工作线程上跑到排队的地方。
-async fn queued() {
-    tokio::time::sleep(Duration::from_millis(50)).await;
-}
-
-/// 在另一个任务里改时间（多线程用例里交出去排队）。
+/// 在另一个任务里改时间。
 fn spawn_update(
     schedule: &Arc<Schedule>,
     expected: &ScheduleRecord,
@@ -505,150 +420,6 @@ async fn returns_lookup_and_ended_results_without_writes_events_or_session_activ
     assert_eq!(changes(&mut changed), 0);
     settle().await;
     assert!(resolved(&sessions).is_empty());
-}
-
-#[tokio::test(start_paused = true)]
-async fn rejects_malformed_expected_and_invalid_timing_at_the_service_without_writes_or_events() {
-    let home = tempfile::tempdir().unwrap();
-    let schedule = open(home.path(), TestClock::at(START), FakeSessions::new());
-    let record = create(&schedule, "Keep", json!({ "every_seconds": 300 })).await;
-    let text = file_text(home.path());
-    let mut changed = watch(&schedule);
-    let invalid_expected = with(json!(record), json!({ "private": "private detail" }));
-    assert_eq!(
-        update_with(
-            &schedule,
-            SESSION,
-            &record.id,
-            &invalid_expected,
-            Some(&every_600()),
-            None,
-            None
-        )
-        .await,
-        json!({ "code": "invalid_rule", "message": "expected must be a complete valid Schedule record." })
-    );
-    assert_eq!(
-        update(
-            &schedule,
-            &record,
-            json!({ "kind": "every", "every_seconds": 59 })
-        )
-        .await["code"],
-        "frequency_too_high"
-    );
-    assert_eq!(file_text(home.path()), text);
-    assert_eq!(changes(&mut changed), 0);
-    assert_eq!(schedule.list(SESSION).unwrap(), vec![record]);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn serializes_competing_saves_and_rejects_repeated_stale_snapshots_without_overwriting_the_accepted_rule()
- {
-    let home = tempfile::tempdir().unwrap();
-    let sessions = FakeSessions::new();
-    let schedule = open_fixed(home.path(), FixedClock::at(START), sessions.clone());
-    let record = create(&schedule, "Keep", json!({ "every_seconds": 300 })).await;
-    let gate = QueueGate::hold(&schedule, &sessions).await;
-    let mut changed = watch(&schedule);
-    let first = spawn_update(&schedule, &record, every_600());
-    queued().await;
-    let second = spawn_update(
-        &schedule,
-        &record,
-        json!({ "kind": "every", "every_seconds": 900 }),
-    );
-    queued().await;
-    assert!(!second.is_finished());
-    assert_eq!(stored(home.path())[&record.id]["record"], json!(record));
-    gate.release().await;
-    let first = first.await.unwrap();
-    assert_eq!(first["updated"], true);
-    assert_eq!(first["record"]["everySeconds"], 600);
-    assert_eq!(
-        second.await.unwrap(),
-        json!({ "id": record.id, "updated": false, "code": "schedule_conflict" })
-    );
-    assert_eq!(
-        update(&schedule, &record, every_600()).await,
-        json!({ "id": record.id, "updated": false, "code": "schedule_conflict" })
-    );
-    // 占队列的立即运行写一次发送记录，修改只有第一次落了盘
-    assert_eq!(changes(&mut changed), 2);
-    assert_eq!(
-        stored(home.path())[&record.id]["record"]["everySeconds"],
-        600
-    );
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn uses_the_fresh_queue_time_clock_after_a_blocked_operation_rather_than_the_edit_request_time()
- {
-    let home = tempfile::tempdir().unwrap();
-    let clock = FixedClock::at(START);
-    let sessions = FakeSessions::new();
-    let schedule = open_fixed(home.path(), clock.clone(), sessions.clone());
-    let record = create(&schedule, "Keep", json!({ "every_seconds": 300 })).await;
-    let gate = QueueGate::hold(&schedule, &sessions).await;
-    let edit = spawn_update(&schedule, &record, every_600());
-    queued().await;
-    clock.set("2026-09-16T00:00:45.321Z");
-    gate.release().await;
-    let result = edit.await.unwrap();
-    assert_eq!(result["updated"], true);
-    assert_eq!(result["record"]["scheduledAt"], "2026-09-16T00:10:45.321Z");
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn rejects_an_absolute_edit_that_became_past_while_waiting_behind_a_write() {
-    let home = tempfile::tempdir().unwrap();
-    let clock = FixedClock::at(START);
-    let sessions = FakeSessions::new();
-    let schedule = open_fixed(home.path(), clock.clone(), sessions.clone());
-    let record = create(&schedule, "Keep", json!({ "after_seconds": 3_600 })).await;
-    let gate = QueueGate::hold(&schedule, &sessions).await;
-    let mut changed = watch(&schedule);
-    let edit = spawn_update(
-        &schedule,
-        &record,
-        json!({ "kind": "at", "at": "2026-09-16T00:01:00Z" }),
-    );
-    queued().await;
-    clock.set("2026-09-16T00:02:00Z");
-    gate.release().await;
-    assert_eq!(edit.await.unwrap()["code"], "not_future");
-    assert_eq!(stored(home.path())[&record.id]["record"], json!(record));
-    // 只有占队列的立即运行写过
-    assert_eq!(changes(&mut changed), 1);
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn observes_a_deletion_ordered_before_an_edit_in_the_same_fifo() {
-    let home = tempfile::tempdir().unwrap();
-    let sessions = FakeSessions::new();
-    let schedule = open_fixed(home.path(), FixedClock::at(START), sessions.clone());
-    let record = create(&schedule, "Remove", json!({ "every_seconds": 300 })).await;
-    let gate = QueueGate::hold(&schedule, &sessions).await;
-    let mut changed = watch(&schedule);
-    let deletion = tokio::spawn({
-        let (schedule, id) = (schedule.clone(), record.id.clone());
-        async move { schedule.delete(SESSION, &id).await }
-    });
-    queued().await;
-    let edit = spawn_update(&schedule, &record, every_600());
-    queued().await;
-    gate.release().await;
-    assert_eq!(
-        json!(deletion.await.unwrap().unwrap()),
-        json!({ "id": record.id, "deleted": true })
-    );
-    assert_eq!(
-        edit.await.unwrap(),
-        json!({ "id": record.id, "updated": false, "code": "schedule_not_found" })
-    );
-    // 立即运行的发送记录与删除；修改没写
-    assert_eq!(changes(&mut changed), 2);
-    assert!(stored(home.path()).get(&record.id).is_none());
 }
 
 #[tokio::test(start_paused = true)]

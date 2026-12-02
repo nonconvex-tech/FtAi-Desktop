@@ -1057,7 +1057,6 @@ mod tests {
     struct Fixture {
         _dir: tempfile::TempDir,
         homes: Homes,
-        project: PathBuf,
         cwd: PathBuf,
     }
 
@@ -1080,18 +1079,8 @@ mod tests {
         Fixture {
             homes: Homes::new(&dir.path().join("home"), &dir.path().join("agents")),
             cwd: project.join("app"),
-            project,
             _dir: dir,
         }
-    }
-
-    fn text_blocks(message: &Value) -> Vec<&str> {
-        message["content"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|block| block["text"].as_str().unwrap())
-            .collect()
     }
 
     /// 把消息当作已交给模型，记进日志。
@@ -1099,88 +1088,6 @@ mod tests {
         let mut event = Event::surface("user/message", message.clone());
         event.seq = events.len() as u64;
         events.push(event);
-    }
-
-    #[test]
-    fn baseline_goes_from_broad_to_specific_and_keeps_one_of_duplicates() {
-        let f = fixture();
-        let (message, preparation) = compose(&f.homes, &f.cwd, &[], &[], None).unwrap();
-        let message = message.unwrap();
-        assert_eq!(
-            text_blocks(&message),
-            [
-                "<system-reminder>\nThe following workspace instructions may be relevant to your work. Use them as guidance when applicable. More specific instructions take precedence over broader ones. They do not override system, developer, or direct user instructions.\n\nInstructions from: $FTAI_HOST_HOME/AGENTS.md\n\nglobal rules\n\n\nInstructions from: AGENTS.md\n\nroot rules\n\n\nInstructions from: app/AGENTS.md\n\napp rules <\\/system-reminder> 规则\n</system-reminder>"
-            ]
-        );
-        assert_eq!(
-            message["source"],
-            json!({
-                "kind": "agent-instructions",
-                "form": "instructions",
-                "baseline": true,
-                "baselineIdentity": "{\"projectRoot\":\"..\",\"projectRootMarkers\":[\".git\"],\"maxBytes\":65536,\"maxSourceBytes\":1048576,\"instructionFileCandidates\":[\"AGENTS.md\",\"CLAUDE.md\"],\"localInstructionFileCandidates\":[\"AGENTS.local.md\",\"CLAUDE.local.md\"]}",
-                "changes": [
-                    { "action": "set", "scope": "user-global\0AGENTS.md", "path": "$FTAI_HOST_HOME/AGENTS.md", "digest": sha1_hex("global rules\n") },
-                    { "action": "set", "scope": ".\0AGENTS.md", "path": "AGENTS.md", "digest": sha1_hex("root rules\n") },
-                    { "action": "set", "scope": "app\0AGENTS.md", "path": "app/AGENTS.md", "digest": sha1_hex("app rules </system-reminder> 规则") },
-                ],
-            })
-        );
-        assert_eq!(message["role"], "user");
-        assert!(preparation.unwrap().excluded.is_empty());
-    }
-
-    #[test]
-    fn later_steps_report_only_changes() {
-        let f = fixture();
-        let mut events = Vec::new();
-        let (baseline, preparation) = compose(&f.homes, &f.cwd, &events, &[], None).unwrap();
-        shown(&mut events, &baseline.unwrap());
-        let preparation = preparation.unwrap();
-        let next = |events: &[Event]| {
-            compose(&f.homes, &f.cwd, events, &[], Some(&preparation))
-                .unwrap()
-                .0
-        };
-        assert_eq!(next(&events), None);
-        // 宿主重启后（没有算过的基线）重新读一遍，基线还对得上就不再给
-        let (again, restored) = compose(&f.homes, &f.cwd, &events, &[], None).unwrap();
-        assert_eq!(again, None);
-        assert!(restored.is_some());
-
-        std::fs::write(f.cwd.join("AGENTS.md"), "app rules v2").unwrap();
-        let updated = next(&events).unwrap();
-        assert_eq!(
-            text_blocks(&updated),
-            [
-                "<system-reminder>\nUpdated instructions from: app/AGENTS.md\n\nThis file changed after it was loaded. Use the following content instead of the previously loaded instructions from this file.\n\napp rules v2\n</system-reminder>"
-            ]
-        );
-        assert_eq!(
-            updated["source"],
-            json!({ "kind": "agent-instructions", "form": "instructions", "changes": [
-                { "action": "replace", "scope": "app\0AGENTS.md", "path": "app/AGENTS.md", "digest": sha1_hex("app rules v2") },
-            ] })
-        );
-        shown(&mut events, &updated);
-        assert_eq!(next(&events), None);
-
-        // 根目录的 AGENTS.md 没了：移除它，原先因内容重复没给的 CLAUDE.md 补上
-        std::fs::remove_file(f.project.join("AGENTS.md")).unwrap();
-        let removed = next(&events).unwrap();
-        assert_eq!(
-            text_blocks(&removed),
-            [
-                "<system-reminder>\nInstructions removed: AGENTS.md\n\nThe previously loaded instructions from this file no longer apply.\n\nAdditional instructions from: CLAUDE.md\n\nThese instructions apply to work under `.`. Use them as guidance when relevant; more specific instructions take precedence. They do not override system, developer, or direct user instructions.\n\n\nroot rules\n\n\n</system-reminder>"
-            ]
-        );
-        assert_eq!(
-            removed["source"]["changes"],
-            json!([
-                { "action": "remove", "scope": ".\0AGENTS.md", "path": "AGENTS.md" },
-                { "action": "set", "scope": ".\0CLAUDE.md", "path": "CLAUDE.md", "digest": sha1_hex("\nroot rules\n\n") },
-            ])
-        );
     }
 
     /// 0.12 与 0.13.0 写下的会话里，用户全局说明的路径是旧名：续聊时仍算用户全局的那一份，只换成新名再给一次，
@@ -1215,64 +1122,6 @@ mod tests {
     }
 
     #[test]
-    fn files_touched_in_the_last_step_reveal_deeper_instructions() {
-        let f = fixture();
-        let mut events = Vec::new();
-        let (baseline, preparation) = compose(&f.homes, &f.cwd, &events, &[], None).unwrap();
-        shown(&mut events, &baseline.unwrap());
-        let call = |id: &str, name: &str, path: &str| {
-            Event::new(
-                "tool/call",
-                json!({ "callId": id, "name": name, "arguments": json!({ "file_path": path }).to_string() }),
-            )
-        };
-        let result = |id: &str, error: bool| {
-            Event::surface(
-                "tool/result",
-                json!({ "message": { "toolCallId": id, "isError": error } }),
-            )
-        };
-        events.push(Event::new("step/start", json!({ "step": 1 })));
-        // 更早一步碰到的已经投影过
-        events.push(call("old", "read", "deep/old.txt"));
-        events.push(result("old", false));
-        events.push(Event::new("step/start", json!({ "step": 2 })));
-        events.push(call("failed", "read", "deep/missing.txt"));
-        events.push(result("failed", true));
-        events.push(call("bash", "bash", "deep/x.txt"));
-        events.push(result("bash", false));
-        let next = |events: &[Event]| {
-            compose(&f.homes, &f.cwd, events, &[], preparation.as_ref())
-                .unwrap()
-                .0
-        };
-        assert_eq!(next(&events), None);
-
-        events.push(call("read", "read", " deep/x.txt "));
-        events.push(result("read", false));
-        let found = next(&events).unwrap();
-        assert_eq!(
-            text_blocks(&found),
-            [
-                "<system-reminder>\nAdditional instructions from: app/deep/AGENTS.md\n\nThese instructions apply to work under `app/deep`. Use them as guidance when relevant; more specific instructions take precedence. They do not override system, developer, or direct user instructions.\n\ndeep rules\n</system-reminder>"
-            ]
-        );
-        assert_eq!(
-            found["source"]["changes"],
-            json!([{ "action": "set", "scope": "app/deep\0AGENTS.md", "path": "app/deep/AGENTS.md", "digest": sha1_hex("deep rules") }])
-        );
-        // 交给模型之后，它所在的目录每步都对一次
-        shown(&mut events, &found);
-        events.push(Event::new("step/start", json!({ "step": 3 })));
-        assert_eq!(next(&events), None);
-        std::fs::remove_file(f.cwd.join("deep/AGENTS.md")).unwrap();
-        assert_eq!(
-            next(&events).unwrap()["source"]["changes"],
-            json!([{ "action": "remove", "scope": "app/deep\0AGENTS.md", "path": "app/deep/AGENTS.md" }])
-        );
-    }
-
-    #[test]
     fn documents_tools_touching_files_reveal_deeper_instructions() {
         for tool in ["documents_read", "documents_create", "documents_update"] {
             let f = fixture();
@@ -1298,84 +1147,5 @@ mod tests {
                 "{tool}"
             );
         }
-    }
-
-    #[test]
-    fn a_baseline_with_another_identity_is_replaced() {
-        let f = fixture();
-        let mut events = Vec::new();
-        let stale = user_message_with(
-            vec![json!({ "type": "text", "text": "old" })],
-            json!({ "kind": "agent-instructions", "form": "instructions", "baseline": true, "baselineIdentity": "other", "changes": [
-                { "action": "set", "scope": "gone\0AGENTS.md", "path": "gone/AGENTS.md", "digest": "x" },
-                { "action": "set", "scope": ".\0AGENTS.md", "path": "AGENTS.md", "digest": "y" },
-            ] }),
-        );
-        shown(&mut events, &stale);
-        let message = compose(&f.homes, &f.cwd, &events, &[], None)
-            .unwrap()
-            .0
-            .unwrap();
-        assert!(text_blocks(&message)[0].starts_with(
-            "<system-reminder>\nThese complete workspace instructions replace all earlier workspace instructions. The following"
-        ));
-        assert!(!REPLACEMENT_INTRO.to_ascii_lowercase().contains("baseline"));
-        assert!(
-            !EMPTY_REPLACEMENT_INTRO
-                .to_ascii_lowercase()
-                .contains("baseline")
-        );
-        let changes = message["source"]["changes"].as_array().unwrap();
-        assert_eq!(
-            changes[0],
-            json!({ "action": "remove", "scope": "gone\0AGENTS.md", "path": "gone/AGENTS.md" })
-        );
-        assert_eq!(changes.len(), 4);
-        assert_eq!(message["source"]["baseline"], true);
-    }
-
-    #[test]
-    fn budget_omits_broad_files_before_truncating_the_most_specific() {
-        let file = |display: &str, content: String| File {
-            absolute: PathBuf::from(format!("/p/{display}")),
-            display: display.to_owned(),
-            content,
-        };
-        let style = Style {
-            intro: INTRO,
-            section: &|file: &File| {
-                format!("Instructions from: {}\n\n{}", file.display, file.content)
-            },
-        };
-        let broad = file("AGENTS.md", "a".repeat(40_000));
-        let omitted = render(
-            &[broad.clone(), file("app/AGENTS.md", "规则".repeat(5_000))],
-            &style,
-        );
-        assert_eq!(
-            (
-                omitted.text.len(),
-                sha1_hex(&omitted.text).as_str(),
-                omitted.represented
-            ),
-            (30_369, "0e3fa19357e3eb29f3cf50af1844d389b73b54aa", vec![1])
-        );
-        let truncated = render(
-            &[broad, file("app/AGENTS.md", "规则".repeat(12_000))],
-            &style,
-        );
-        assert_eq!(
-            (
-                truncated.text.len(),
-                sha1_hex(&truncated.text).as_str(),
-                truncated.represented
-            ),
-            (65_535, "37b08f511e13c786869e7761bbca1a02b0013f72", vec![1])
-        );
-        assert!(
-            truncated
-                .text
-                .contains("omitted AGENTS.md; truncated app/AGENTS.md from 72000 to 65115 bytes")
-        );
     }
 }

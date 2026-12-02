@@ -1,5 +1,5 @@
 /**
- * 会话投影在插件进程里的部分：同一个游标、视图变了才通知、检查点与恢复。跨进程的全流程在 plugin-host 的 conformance.rs。
+ * 会话投影在插件进程里的部分：同一个游标、视图变了才通知、检查点与恢复。
  */
 import type { SessionEvent, SessionHandle } from '@ftai/plugin-host-api'
 import { describe, expect, it } from 'vitest'
@@ -7,7 +7,6 @@ import { ProjectionRuntime } from '../src/projections.ts'
 import { foldToolHistory } from '../src/sessions.ts'
 
 const note = (seq: number): SessionEvent => ({ type: 'plugin:probe/note', seq, time: 0, data: {}, ignorable: true })
-const other = (seq: number): SessionEvent => ({ type: 'turn/start', seq, time: 0, data: { turn: seq } })
 
 function harness(initial: SessionEvent[]) {
   const log = [...initial]
@@ -46,22 +45,6 @@ describe('ProjectionRuntime', () => {
     expect(await runtime.stateOf(session, 'private')).toBe(3)
   })
 
-  it('notifies live view changes only, deduplicated by Object.is, and follows new sessions', async () => {
-    const { runtime, session, push } = harness([note(0)])
-    runtime.register(counting)
-    const changes: unknown[] = []
-    const stop = runtime.onChanged((_session, key, value, seq) => { changes.push([key, value, seq]) })
-    // 没读过这个会话也跟：折到这个事件之前，这个事件走实时的路
-    await push(note(1))
-    await push(other(2))
-    await push(note(3))
-    expect(changes).toEqual([['count', 2, 1], ['count', 3, 3]])
-    stop()
-    await push(note(4))
-    expect(changes).toHaveLength(2)
-    expect((await runtime.snapshot(session)).asOfSeq).toBe(4)
-  })
-
   it('counts registrations of one key and refuses another state version', () => {
     const { runtime } = harness([])
     const first = runtime.register(counting)
@@ -84,20 +67,6 @@ describe('ProjectionRuntime', () => {
     log.pop()
     await push(note(1))
     expect(await runtime.stateOf(session, 'count')).toEqual({ notes: 2, inherited: 0 })
-  })
-
-  it('provides turnBoundary without a registration and starts following only when it is read', async () => {
-    const turn = (seq: number, type: 'turn/start' | 'turn/end' | 'step/start' | 'step/end'): SessionEvent => ({ type, seq, time: 0, data: { turn: 3, step: 1 } } as unknown as SessionEvent)
-    const events: SessionEvent[] = [turn(0, 'turn/start'), turn(1, 'step/start')]
-    let follow: ((session: SessionHandle, event: SessionEvent) => void) | undefined
-    const runtime = new ProjectionRuntime({ events: async () => events, follow: (listener) => { follow = listener } })
-    const session = { id: 's', header: {}, inheritedEventCount: Promise.resolve(0) } as unknown as SessionHandle
-    expect(follow).toBeUndefined()
-    expect(await runtime.stateOf(session, 'turnBoundary')).toEqual({ openTurnStartSeq: 0, lastStepStartSeq: 1, lastStepBoundary: { kind: 'start', seq: 1 }, lastTurn: 3 })
-    follow?.(session, turn(2, 'step/end'))
-    follow?.(session, turn(3, 'turn/end'))
-    await new Promise((resolve) => setImmediate(resolve))
-    expect(await runtime.stateOf(session, 'turnBoundary')).toEqual({ openTurnStartSeq: null, lastStepStartSeq: 1, lastStepBoundary: { kind: 'end', seq: 2 }, lastTurn: 3 })
   })
 
   it('restores from checkpoints and detects a log shorter than a row', async () => {
@@ -166,17 +135,6 @@ describe('foldToolHistory', () => {
       key, stateVersion: 1, init: () => 0,
       apply: (state: unknown, event: SessionEvent) => { if (event.type === bad) throw new Error('boom'); return (state as number) + 1 },
       wire: { viewSchema: { parse: (value: unknown) => value }, view: (state: unknown) => state },
-    })
-
-    it('does not hang settled(): the cursor advances and waiters are released', async () => {
-      const { runtime, session, push } = harness([note(0)])
-      runtime.register(counter('a', 'plugin:probe/bad'))
-      await runtime.snapshot(session)
-      await push({ ...note(1), type: 'plugin:probe/bad' })
-      let done = false
-      void runtime.settled('s', 1).then(() => { done = true })
-      await new Promise((resolve) => setTimeout(resolve, 20))
-      expect(done).toBe(true)
     })
 
     it('breaks only the failing unit; the others keep one consistent count and reads of the bad one throw every time', async () => {

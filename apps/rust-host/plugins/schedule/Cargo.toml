@@ -28,10 +28,6 @@ ts-rs.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-# 模拟的模型网关
-axum = "0.8"
-ftai-llm = { path = "../../crates/llm" }
-ftai-plugin-workspace = { path = "../workspace" }
 tempfile = "3"
 # 暂停的时间（对应 vitest 的假定时器）
 tokio = { workspace = true, features = ["test-util"] }

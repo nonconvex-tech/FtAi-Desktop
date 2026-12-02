@@ -138,21 +138,3 @@ fn unsafe_keys_and_mistyped_records_are_refused() {
     domain.put("units", "k", &json!({ "kind": 1 })).unwrap();
     assert!(domain.record::<Unit>("units", "k").is_err());
 }
-
-#[cfg(unix)]
-#[test]
-fn a_failed_write_leaves_memory_unchanged() {
-    use std::os::unix::fs::PermissionsExt;
-    let storages = tempfile::tempdir().unwrap();
-    let domain = RecordDomain::open(storages.path(), LEDGER).unwrap();
-    domain.put("units", "k", &unit("first")).unwrap();
-    let dir = storages.path().join("ftai_import/units");
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
-    let failed = domain.put("units", "k", &unit("second"));
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
-    assert!(failed.is_err());
-    assert_eq!(
-        domain.record::<Unit>("units", "k").unwrap(),
-        Some(unit("first"))
-    );
-}

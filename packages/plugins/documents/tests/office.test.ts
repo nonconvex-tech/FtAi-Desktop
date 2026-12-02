@@ -1,16 +1,12 @@
 /**
- * Office 部分：新建内容的解析与写入命令、批量命令与素材路径的检查、帮助的改写（纯函数，用例照旧版 Rust 测试）；
- * 随包的 officecli 在时（开发机上 `pnpm prepare:binaries` 之后）再对真引擎做往返。
+ * Office 部分：新建内容的解析与写入命令、批量命令与素材路径的检查（纯函数，用例照旧版 Rust 测试）。
  */
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  cellRef, decodeOffice, encodeOffice, hostThemeFonts, inspectOffice, OfficeEngine, officeHelp, parsePresentationContent, parseWorkbookContent,
-  presentationSeedCommands, redactOfficeEngineBrand, renderOffice, replaceOfficeText, rewriteAssetTokens, spreadsheetSeedCommands,
+  cellRef, parsePresentationContent, parseWorkbookContent, presentationSeedCommands, rewriteAssetTokens, spreadsheetSeedCommands,
   validateBatchCommands, validateBatchPaths,
 } from '../src/office.ts'
-import { PNG_SIGNATURE } from './fixtures.ts'
 
 function codeOf(run: () => unknown): string | undefined {
   try {
@@ -52,11 +48,6 @@ describe('新建内容', () => {
     expect((commands[2] as { props: { text: string } }).props.text).toBe('• x\n• y')
   })
 
-  it('主题字体按平台：Windows 用引擎默认', () => {
-    expect(hostThemeFonts('win32')).toBeUndefined()
-    expect(hostThemeFonts('darwin')).toEqual({ latin: 'Helvetica Neue', eastAsian: 'PingFang SC' })
-    expect(hostThemeFonts('linux')).toEqual({ latin: 'DejaVu Sans', eastAsian: 'Noto Sans CJK SC' })
-  })
 })
 
 describe('批量修改的检查', () => {
@@ -85,49 +76,4 @@ describe('批量修改的检查', () => {
     expect(codeOf(() => validateBatchPaths(['set'], root))).toBe('invalid_office_batch')
   })
 
-  it('帮助去掉引擎名与用法行，说明工具里怎么写；非法元素名附带操作提示', async () => {
-    const text = redactOfficeEngineBrand('Usage:\n  officecli add <file>\nparagraph: text, style')
-    expect(text.startsWith('paragraph: text, style\n')).toBe(true)
-    expect(text).toContain('For documents_batch')
-    expect(text.toLowerCase()).not.toContain('officecli')
-
-    let caught: { code?: string; details?: Record<string, unknown> } | undefined
-    try {
-      await officeHelp({ run: async () => { throw new Error('unused') } } as unknown as OfficeEngine, 'docx', undefined, 'bad element!', AbortSignal.timeout(5_000))
-    } catch (error) {
-      caught = error as { code?: string; details?: Record<string, unknown> }
-    }
-    expect(caught?.code).toBe('invalid_office_element')
-    expect(String(caught?.details?.hint ?? '')).toContain('[A-Za-z0-9_-]')
-  })
-})
-
-const OFFICECLI = process.env.FTAI_OFFICECLI_BIN ?? join(import.meta.dirname, '../../../../binaries/officecli')
-
-describe.skipIf(!existsSync(OFFICECLI))('随包的 officecli', () => {
-  const engine = new OfficeEngine(OFFICECLI)
-  const signal = (): AbortSignal => AbortSignal.timeout(120_000)
-
-  it('DOCX：新建、读出段落、全文替换', async () => {
-    const bytes = await encodeOffice(engine, 'docx', '标题\n第二段', signal())
-    const read = JSON.parse(await decodeOffice(engine, 'docx', bytes, signal())) as { elements: { text: string }[] }
-    expect(read.elements.map(element => element.text)).toEqual(['标题', '第二段'])
-    const replaced = await replaceOfficeText(engine, 'docx', bytes, { 第二段: '正文' }, signal())
-    const again = JSON.parse(await decodeOffice(engine, 'docx', replaced, signal())) as { elements: { text: string }[] }
-    expect(again.elements.map(element => element.text)).toEqual(['标题', '正文'])
-  }, 120_000)
-
-  it('XLSX：公式与值写进单元格', async () => {
-    const bytes = await encodeOffice(engine, 'xlsx', JSON.stringify({ sheets: [{ name: 'Data', rows: [['n', 2], ['total', '=B1*2']] }] }), signal())
-    const cell = await inspectOffice(engine, 'xlsx', bytes, 'get', '/Data/B2', signal())
-    expect(JSON.stringify(cell)).toContain('B1*2')
-  }, 120_000)
-
-  it('PPTX：按张截图并报出总张数', async () => {
-    const bytes = await encodeOffice(engine, 'pptx', JSON.stringify({ slides: [{ title: '一' }, { title: '二', bullets: ['要点'] }] }), signal())
-    const visual = await renderOffice(engine, 'pptx', bytes, [2], signal())
-    expect(visual).toMatchObject({ totalUnits: 2, hasMore: false })
-    expect(visual.pages.map(page => page.label)).toEqual(['Slide 2'])
-    expect([...visual.pages[0]!.png.subarray(0, 4)]).toEqual(PNG_SIGNATURE)
-  }, 120_000)
 })

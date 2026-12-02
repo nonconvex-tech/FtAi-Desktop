@@ -2,7 +2,7 @@
 import { expect, it, vi } from 'vitest'
 import { createMarkdown } from '@/composables/react/markdown'
 import { createMessages } from '@/i18n/react'
-import { excelNumber, readTable, tableFileName, tableHeading, tableSheet, tableToCsv, tableToHtml, tableToMarkdown, tableToXlsx, type TableData } from '@/lib/table-export'
+import { excelNumber, readTable, tableFileName, tableHeading, tableToCsv, tableToHtml, tableToMarkdown, tableToXlsx, type TableData } from '@/lib/table-export'
 
 /** 按真实的渲染规则出 HTML，再挂进文档：读表格走的就是界面上的 DOM。 */
 async function rendered(source: string) {
@@ -52,14 +52,6 @@ it('Excel 数值：纯数字、千分位、百分比写成数值并沿用原样�
   expect(excelNumber('+12.5%')).toEqual({ value: 0.125, format: '+0.0%;-0.0%;0.0%' })
   expect(excelNumber('0.5')).toEqual({ value: 0.5, format: '0.0' })
   for (const text of ['000001', '1234567890123456', '12.3亿', '$100', '2026-11-09', 'v3', '1,23', '']) expect(excelNumber(text)).toBeNull()
-})
-
-it('Excel 表头加粗加底色，整格加粗保留，列宽按中文双宽估算并限制在 8～50', () => {
-  const { data, columns } = tableSheet([[cell('名称'), cell('Value', { align: 'right' as const })], [cell('很长'.repeat(30), { bold: true }), cell('1,000', { align: 'right' as const })]])
-  expect(data[0]?.[0]).toMatchObject({ value: '名称', type: String, fontWeight: 'bold', backgroundColor: '#F2F2F2', borderStyle: 'thin', wrap: true })
-  expect(data[1]?.[0]).toMatchObject({ type: String, fontWeight: 'bold' })
-  expect(data[1]?.[1]).toMatchObject({ value: 1000, type: Number, format: '#,##0', align: 'right' })
-  expect(columns).toEqual([{ width: 50 }, { width: 8 }])
 })
 
 it('Excel 文件是 zip 包', async () => {

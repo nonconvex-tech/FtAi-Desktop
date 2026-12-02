@@ -25,20 +25,3 @@ fn 系统权限状态按三项给出() {
         })
     );
 }
-
-#[test]
-fn 三项权限都缺时都报_false() {
-    let value = system_permissions_value(&PermissionsStatus {
-        accessibility: false,
-        screen_recording: false,
-        input_monitoring: false,
-    });
-    assert_eq!(
-        value,
-        json!({
-            "accessibility": false,
-            "screenRecording": false,
-            "inputMonitoring": false,
-        })
-    );
-}

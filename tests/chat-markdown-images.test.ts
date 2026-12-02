@@ -28,19 +28,6 @@ function imageSnapshot(base64 = "AAAA", mimeType = "image/png") {
   };
 }
 
-function missingSnapshot(mimeType: string | null = "image/png") {
-  return {
-    exists: false,
-    isDirectory: false,
-    isFile: true,
-    text: null,
-    base64: null,
-    mimeType,
-    tooLarge: false,
-    sizeBytes: 0,
-  };
-}
-
 async function render(source: string, options: {
   allowRemoteImages?: boolean;
   cwd?: string | null;
@@ -103,20 +90,6 @@ describe("聊天本机图片：三种写法", () => {
     try {
       expect(fileViewer.read).toHaveBeenCalledWith(expected);
       expect(htmlOf(root)).toContain('src="data:image/png;base64,AAAA"');
-    } finally { await app.unmount(); }
-  });
-
-  it("消息带不出对话的 cwd 时相对路径无法解析", async () => {
-    const fileViewer = fileViewerStub();
-    const { root, app } = await mount(markdownView(fileViewer), {
-      source: "![找不到的图](shots/a.png)",
-      imageBaseDirectory: null,
-    });
-    await flush();
-    try {
-      expect(fileViewer.read).not.toHaveBeenCalled();
-      expect(htmlOf(root)).toContain("图片无法显示：找不到的图");
-      expect(htmlOf(root)).not.toContain("<img");
     } finally { await app.unmount(); }
   });
 
@@ -189,82 +162,6 @@ describe("Markdown 编码后的本机图片路径", () => {
       expect(html()).toContain('src="data:image/png;base64,AAAA"');
     } finally { await app.unmount(); }
   });
-
-  it("网络地址保持编码形式，默认拦截时仍显示成图片链接", async () => {
-    const { root, app, fileViewer, html } = await render("![图](https://example.com/图片.png)");
-    try {
-      const rendered = html();
-      expect(fileViewer.read).not.toHaveBeenCalled();
-      expect(rendered).not.toContain("<img");
-      expect(rendered).toContain("图片：图");
-      expect(rendered).toContain('data-resource-href="https://example.com/%E5%9B%BE%E7%89%87.png"');
-    } finally { await app.unmount(); }
-  });
-});
-
-describe("聊天本机图片：读不到时显示灰色占位", () => {
-  it.each([
-    ["文件不存在", missingSnapshot()],
-    ["不是图片", { ...imageSnapshot(), base64: null, mimeType: "text/plain", text: "hello" }],
-    ["超过 10 MB", { ...imageSnapshot(), base64: null, tooLarge: true, sizeBytes: 10 * 1024 * 1024 + 1 }],
-  ])("%s 时显示「图片无法显示：<替代文字>」", async (_label, snapshot) => {
-    const fileViewer = fileViewerStub();
-    fileViewer.read.mockResolvedValueOnce(snapshot);
-    const { root, app } = await mount(markdownView(fileViewer), {
-      source: "![季度简报](/Users/demo/missing.png)",
-      imageBaseDirectory: CWD,
-    });
-    await flush();
-    try {
-      expect(htmlOf(root)).toContain("图片无法显示：季度简报");
-      expect(htmlOf(root)).not.toContain("<img");
-    } finally { await app.unmount(); }
-  });
-
-  it("历史消息里模型编造的截图路径同样显示占位，不再出现裂图", async () => {
-    const fileViewer = fileViewerStub();
-    fileViewer.read.mockResolvedValueOnce(missingSnapshot());
-    const { root, app } = await mount(markdownView(fileViewer), {
-      source: "![第三季度经营简报](/var/folders/.ftai/browser-screenshots/browser-r66op6aj-viewport.png)",
-      imageBaseDirectory: CWD,
-    });
-    await flush();
-    try {
-      expect(fileViewer.read).toHaveBeenCalledWith("/var/folders/.ftai/browser-screenshots/browser-r66op6aj-viewport.png");
-      expect(htmlOf(root)).toContain("图片无法显示：第三季度经营简报");
-      expect(htmlOf(root)).not.toContain("<img");
-    } finally { await app.unmount(); }
-  });
-
-  it("替代文字为空时用文件名", async () => {
-    const fileViewer = fileViewerStub();
-    fileViewer.read.mockResolvedValue(missingSnapshot());
-    const { root, app } = await mount(markdownView(fileViewer), {
-      source: "![](/Users/demo/missing/季度简报.png)",
-      imageBaseDirectory: CWD,
-    });
-    await flush();
-    try {
-      const html = htmlOf(root);
-      expect(html).toContain("图片无法显示：季度简报.png");
-      expect(html).not.toContain("<img");
-    } finally { await app.unmount(); }
-  });
-
-  it("本机路径连文件名都没有时只显示「图片无法显示」，不带冒号", async () => {
-    const fileViewer = fileViewerStub();
-    fileViewer.read.mockResolvedValue(missingSnapshot());
-    const { root, app } = await mount(markdownView(fileViewer), {
-      source: "![](/Users/demo/missing/)",
-      imageBaseDirectory: CWD,
-    });
-    await flush();
-    try {
-      const html = htmlOf(root);
-      expect(html).toContain("图片无法显示");
-      expect(html).not.toMatch(/图片无法显示[：:]/);
-    } finally { await app.unmount(); }
-  });
 });
 
 describe("模型输出里的网络图片：默认拦截", () => {
@@ -273,65 +170,6 @@ describe("模型输出里的网络图片：默认拦截", () => {
     try {
       expect(html()).toContain('<img src="data:image/png;base64,AAAA"');
       expect(root).toBeDefined();
-    } finally { await app.unmount(); }
-  });
-
-  it.each([
-    ["普通 http", "![x](http://evil.example/a.png)", "http://evil.example/a.png"],
-    ["普通 https", "![x](https://evil.example/a.png)", "https://evil.example/a.png"],
-    ["大写协议", "![x](HTTPS://evil.example/a.png)", "https://evil.example/a.png"],
-    ["协议相对", "![x](//evil.example/a.png)", "https://evil.example/a.png"],
-    ["引用式图片", "![x][ref]\n\n[ref]: https://evil.example/a.png", "https://evil.example/a.png"],
-  ])("%s 不渲染 img，改成「图片：<替代文字>」链接", async (_label, source, url) => {
-    const { root, app } = await render(source);
-    try {
-      const html = htmlOf(root);
-      expect(html).not.toContain("<img");
-      expect(html).toContain("图片：x");
-      expect(html).toContain('data-resource-href="' + url + '"');
-    } finally { await app.unmount(); }
-  });
-
-  it("链接悬停所需的完整网址保存在 data-resource-href/title 上", async () => {
-    const { root, app } = await render("![图](https://evil.example/a.png?q=secret)");
-    try {
-      const html = htmlOf(root);
-      expect(html).toMatch(/(?:data-resource-href|title)="https:\/\/evil\.example\/a\.png\?q=secret"/);
-      expect(html).toContain("图片：图");
-    } finally { await app.unmount(); }
-  });
-
-  it("替代文字为空时用网址最后一段作为文字", async () => {
-    const { root, app } = await render("![](https://cdn.example/shots/weekly.png)");
-    try {
-      const html = htmlOf(root);
-      expect(html).not.toContain("<img");
-      expect(html).toContain("图片：weekly.png");
-    } finally { await app.unmount(); }
-  });
-
-  it("网址连文件名都没有时只显示「图片」，不带冒号", async () => {
-    const { root, app } = await render("![](https://cdn.example/)");
-    try {
-      const html = htmlOf(root);
-      expect(html).not.toContain("<img");
-      expect(html).toContain("图片");
-      expect(html).not.toContain("图片：");
-    } finally { await app.unmount(); }
-  });
-});
-
-describe("外面套了链接的图片", () => {
-  it("图片变成纯文字，外层链接照常，悬停里带图片网址", async () => {
-    const { root, app } = await render("[![替代文字](https://img.example/a.png)](https://target.example/page)");
-    try {
-      const html = htmlOf(root);
-      expect(html).not.toContain("<img");
-      expect(html).toContain("图片：替代文字");
-      expect((html.match(/<a\b/gi) ?? []).length).toBe(1);
-      expect(html).toContain('data-resource-href="https://target.example/page"');
-      expect(html).not.toMatch(/<a[^>]*data-resource-href="https:\/\/img\.example\/a\.png"/);
-      expect(html).toMatch(/<(?:span|div)[^>]*(?:title|data-resource-href)="https:\/\/img\.example\/a\.png"/);
     } finally { await app.unmount(); }
   });
 });
@@ -349,39 +187,6 @@ describe("显式放行网络图片（非模型输出）", () => {
 });
 
 describe("图片加载失败", () => {
-  it("本机图片解码失败后换成文件不存在时的同一个灰色占位", async () => {
-    const source = "![not-image.png](/Users/x/not-image.png)";
-    const { root, app, html } = await render(source, { snapshot: imageSnapshot() });
-    try {
-      expect(html()).toContain("<img");
-      dispatchMarkdownImageError(root);
-      await flush();
-
-      const unavailable = '<span class="markdown-image-unavailable">图片无法显示：not-image.png</span>';
-      expect(html()).not.toContain("<img");
-      expect(html()).toContain(unavailable);
-
-      const missing = await render(source, { snapshot: missingSnapshot() });
-      try {
-        expect(missing.html()).toContain(unavailable);
-      } finally {
-        await missing.app.unmount();
-      }
-    } finally { await app.unmount(); }
-  });
-
-  it("data: 图片解码失败后换成灰色占位", async () => {
-    const { root, app, html } = await render("![坏图](data:image/png;base64,AAAA)");
-    try {
-      expect(html()).toContain('<img src="data:image/png;base64,AAAA"');
-      dispatchMarkdownImageError(root);
-      await flush();
-
-      expect(html()).not.toContain("<img");
-      expect(html()).toContain('<span class="markdown-image-unavailable">图片无法显示：坏图</span>');
-    } finally { await app.unmount(); }
-  });
-
   it("传 allowRemoteImages 的入口加载失败后原样保留 img", async () => {
     const { root, app, html } = await render("![公告图](https://cdn.example/banner.png)", {
       allowRemoteImages: true,

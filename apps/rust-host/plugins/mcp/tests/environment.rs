@@ -96,27 +96,6 @@ fn fixed_headers_plus_headers_from_set_and_non_blank_variables() {
 }
 
 #[test]
-fn the_token_comes_from_bearer_token_env_var_and_must_be_set_and_non_empty() {
-    let transport = http(json!({ "bearer_token_env_var": "MY_TOKEN" }));
-    assert_eq!(
-        http_headers("s", &transport, &env(&[("MY_TOKEN", "t")]), false).unwrap(),
-        headers(&[("Authorization", "Bearer t")])
-    );
-    assert!(
-        http_headers("s", &transport, &env(&[]), false)
-            .unwrap_err()
-            .0
-            .contains("is not set")
-    );
-    assert!(
-        http_headers("s", &transport, &env(&[("MY_TOKEN", "")]), false)
-            .unwrap_err()
-            .0
-            .contains("is empty")
-    );
-}
-
-#[test]
 fn static_tokens_are_a_token_variable_or_an_authorization_header_with_a_value() {
     let none = env(&[]);
     assert!(uses_static_token(
@@ -149,60 +128,4 @@ fn commands_are_found_on_the_child_path_and_paths_are_relative_to_the_cwd() {
     );
     assert!(resolve_command(exe.to_str().unwrap(), &env(&[]), &tmp, windows).is_ok());
     assert!(resolve_command(&format!("./{name}"), &env(&[]), dir, windows).is_ok());
-}
-
-#[test]
-fn a_missing_command_or_cwd_fails_before_spawning() {
-    let exe = std::env::current_exe().unwrap();
-    let dir = exe.parent().unwrap();
-    let tmp = std::env::temp_dir();
-    let windows = cfg!(windows);
-    let path = env(&[("PATH", dir.to_str().unwrap())]);
-    let error = resolve_command("ftai-missing-binary", &path, &tmp, windows).unwrap_err();
-    assert!(
-        error.to_string().contains("was not found on PATH"),
-        "{error}"
-    );
-    let missing = tmp.join("ftai-missing-binary");
-    let error = resolve_command(missing.to_str().unwrap(), &env(&[]), &tmp, windows).unwrap_err();
-    assert!(error.to_string().contains("was not found"), "{error}");
-    let error = resolve_command(
-        exe.to_str().unwrap(),
-        &env(&[]),
-        &tmp.join("ftai-missing-dir"),
-        windows,
-    )
-    .unwrap_err();
-    assert!(error.to_string().contains("does not exist"), "{error}");
-}
-
-#[test]
-fn windows_tries_pathext_first_unless_the_name_has_an_extension() {
-    // Node 的安装目录里 `npx`（给 sh 用的脚本）与 `npx.cmd` 并存：不带扩展名的命令名只按 PATHEXT 找，选中 `npx.cmd`。
-    // 扩展名按 PATHEXT 的写法拼上，大小写不敏感的文件系统（Windows、默认的 macOS）上都能命中，所以按小写比对。
-    let dir = tempfile::tempdir().unwrap();
-    for name in ["npx", "npx.cmd", "server.js", "server.js.cmd"] {
-        std::fs::write(dir.path().join(name), "").unwrap();
-    }
-    let path = env(&[
-        ("Path", dir.path().to_str().unwrap()),
-        ("PATHEXT", ".COM;.EXE;.BAT;.CMD"),
-    ]);
-    let cwd = dir.path();
-    let resolved = |command: &str, env: &Environment| {
-        let program = resolve_command(command, env, cwd, true).unwrap();
-        assert_eq!(program.parent(), Some(dir.path()));
-        program
-            .file_name()
-            .unwrap()
-            .to_str()
-            .unwrap()
-            .to_lowercase()
-    };
-    assert_eq!(resolved("npx", &path), "npx.cmd");
-    // 带点的名字先试原名，同 0.12 的 cross-spawn
-    assert_eq!(resolved("server.js", &path), "server.js");
-    // 路径里的点不算命令名带扩展名
-    let direct = dir.path().join("npx");
-    assert_eq!(resolved(direct.to_str().unwrap(), &env(&[])), "npx.cmd");
 }

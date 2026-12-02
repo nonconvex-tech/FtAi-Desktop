@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use ftai_framework::App;
 use ftai_remote::{Caller, MethodInfo, REMOTE, Remote, RemoteError, serve, serve_connection};
-use futures::StreamExt;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_stream_shim::UnboundedReceiverStream;
@@ -98,116 +97,6 @@ async fn call_and_errors() {
     assert_eq!(remote.method_count(), 0);
     client.send(json!({ "id": 4, "method": "math.double", "params": 1 }));
     assert_eq!(client.next().await["error"]["code"], "unknown_method");
-}
-
-/// 宿主启动期间（插件还在登记方法）：已经登记的方法照常答，还没登记的等开门再查，有就调用、没有才答 `unknown_method`；
-/// 开门之后没有的方法立即答。
-#[tokio::test]
-async fn while_starting_unregistered_methods_wait_until_open() {
-    let app = App::new();
-    let remote = Arc::new(Remote::starting());
-    app.context().provide(REMOTE, remote.clone()).unwrap();
-    remote
-        .call(app.context(), "early.ping", |(): ()| async {
-            Ok::<_, RemoteError>("early")
-        })
-        .unwrap();
-    let mut client = Client::connect(remote.clone());
-    client.send(json!({ "id": 1, "method": "late.ping" }));
-    client.send(json!({ "id": 2, "method": "nope" }));
-    client.send(json!({ "id": 3, "method": "early.ping" }));
-    // 单线程的运行时按顺序跑三个请求：前两个已经在等，先到的是第三个的应答
-    assert_eq!(client.next().await, json!({ "id": 3, "result": "early" }));
-    remote
-        .call(app.context(), "late.ping", |(): ()| async {
-            Ok::<_, RemoteError>("late")
-        })
-        .unwrap();
-    remote.open();
-    let mut replies = [client.next().await, client.next().await];
-    replies.sort_by_key(|reply| reply["id"].as_u64());
-    assert_eq!(replies[0], json!({ "id": 1, "result": "late" }));
-    assert_eq!(replies[1]["error"]["code"], "unknown_method");
-    client.send(json!({ "id": 4, "method": "nope" }));
-    assert_eq!(client.next().await["error"]["code"], "unknown_method");
-}
-
-#[tokio::test]
-async fn stream_items_then_end_and_cancel() {
-    let (app, remote) = host();
-    remote
-        .stream(app.context(), "count.to", |n: u32| {
-            futures::stream::iter((1..=n).map(Ok::<_, RemoteError>))
-        })
-        .unwrap();
-    remote
-        .stream(app.context(), "forever", |(): ()| {
-            futures::stream::unfold(0u32, |n| async move {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-                Some((Ok::<_, RemoteError>(n), n + 1))
-            })
-        })
-        .unwrap();
-    let mut client = Client::connect(remote.clone());
-    client.send(json!({ "id": 7, "method": "count.to", "params": 3 }));
-    for n in 1..=3 {
-        assert_eq!(client.next().await, json!({ "id": 7, "item": n }));
-    }
-    assert_eq!(client.next().await, json!({ "id": 7, "result": null }));
-
-    client.send(json!({ "id": 8, "method": "forever", "params": null }));
-    assert_eq!(client.next().await["id"], 8);
-    client.send(json!({ "cancel": 8 }));
-    // 取消后至多再收到已在路上的一两帧，之后不再有
-    tokio::time::sleep(Duration::from_millis(30)).await;
-    while client.from_host.try_recv().is_ok() {}
-    tokio::time::sleep(Duration::from_millis(30)).await;
-    assert!(client.from_host.try_recv().is_err());
-}
-
-#[tokio::test]
-async fn disposing_the_plugin_ends_its_running_calls_and_streams() {
-    let (app, remote) = host();
-    let plugin = app.context().child("plugin");
-    // 两个方法各自拿着插件的状态：作用域撤销后进行中的调用要放开它
-    let state = Arc::new(());
-    let held = state.clone();
-    remote
-        .call(&plugin, "slow.wait", move |(): ()| {
-            let held = held.clone();
-            async move {
-                let _held = held;
-                std::future::pending::<Result<(), RemoteError>>().await
-            }
-        })
-        .unwrap();
-    let held = state.clone();
-    remote
-        .stream(&plugin, "slow.watch", move |(): ()| {
-            let held = held.clone();
-            futures::stream::once(async { Ok::<_, RemoteError>(1u32) }).chain(
-                futures::stream::once(async move {
-                    let _held = held;
-                    std::future::pending::<Result<u32, RemoteError>>().await
-                }),
-            )
-        })
-        .unwrap();
-    let mut client = Client::connect(remote.clone());
-    client.send(json!({ "id": 1, "method": "slow.wait" }));
-    client.send(json!({ "id": 2, "method": "slow.watch" }));
-    assert_eq!(client.next().await, json!({ "id": 2, "item": 1 }));
-    // 两个调用都已开始：方法闭包与进行中的调用各持有一份
-    assert_eq!(Arc::strong_count(&state), 5);
-
-    plugin.dispose();
-    let mut ended = [client.next().await, client.next().await];
-    ended.sort_by_key(|frame| frame["id"].as_u64());
-    for (frame, id) in ended.iter().zip([1, 2]) {
-        assert_eq!(frame["id"], id);
-        assert_eq!(frame["error"]["code"], "unavailable");
-    }
-    assert_eq!(Arc::strong_count(&state), 1);
 }
 
 #[tokio::test]

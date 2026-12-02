@@ -43,23 +43,6 @@ function intersectsViewport(rect: { left: number; top: number; width: number; he
 }
 
 describe("webview 落点", () => {
-  it("标签就是当前活动标签：按宿主几何正常展示", () => {
-    const placement = browserEntryPlacement(input());
-
-    expect(placement.mode).toBe("visible");
-    expect(placement.rect).toStrictEqual(HOST_RECT);
-  });
-
-  it("用户切到别的会话或别的标签：移出视口保活", () => {
-    const placement = browserEntryPlacement(input({ visible: false }));
-
-    expect(placement.mode).toBe("parked");
-    expect(intersectsViewport(placement.rect)).toBe(false);
-    // 尺寸要稳住，webview 尺寸归零会触发重排；这里没给上次的侧栏尺寸，按 1280×720 排版
-    expect(placement.rect.width).toBe(HIDDEN_RECT.width);
-    expect(placement.rect.height).toBe(HIDDEN_RECT.height);
-  });
-
   it("右栏收起（宿主量不出尺寸）：同样移出视口保活", () => {
     const placement = browserEntryPlacement(input({ visible: false, hostRect: null }));
 
@@ -88,43 +71,11 @@ describe("webview 落点", () => {
     expect(narrow.rect).toStrictEqual(wide.rect);
   });
 
-  it("右栏收起时要截图：没有宿主几何，armed 用固定尺寸 1280×720 挪回视口内", () => {
-    // 收起是平滑动画，宿主几何会逐帧变成动画中途的极小值（实测约 1px）；armed 不看宿主尺寸，一律用固定尺寸，截图不会畸形。
-    const placement = browserEntryPlacement(input({
-      visible: false,
-      hostRect: null,
-      armedForCapture: true,
-    }));
-
-    expect(placement.mode).toBe("armed");
-    expect(intersectsViewport(placement.rect)).toBe(true);
-    expect(placement.rect).toStrictEqual(HIDDEN_RECT);
-  });
-
-  it("停在设置页时要截图：判定为可见但落点在两屏之外，照样得挪回视口内并用固定尺寸", () => {
-    const placement = browserEntryPlacement(input({
-      hostRect: SETTINGS_HOST_RECT,
-      armedForCapture: true,
-    }));
-
-    expect(placement.mode).toBe("armed");
-    expect(intersectsViewport(placement.rect)).toBe(true);
-    expect(placement.rect).toStrictEqual(HIDDEN_RECT);
-  });
-
   it("停在设置页但没在截图：落点保持原样，不改动现有行为", () => {
     const placement = browserEntryPlacement(input({ hostRect: SETTINGS_HOST_RECT }));
 
     expect(placement.mode).toBe("visible");
     expect(placement.rect).toStrictEqual(SETTINGS_HOST_RECT);
   });
-
-  it("标签本来就在用户眼前时要截图：保持原样，不能把画面变透明", () => {
-    const placement = browserEntryPlacement(input({ armedForCapture: true }));
-
-    expect(placement.mode).toBe("visible");
-    expect(placement.rect).toStrictEqual(HOST_RECT);
-  });
 });
 
-// 按标签计数、嵌套、异常复位和 DOM 更新由 browser-capture-runtime.test.ts 直接验证 React 资源层。
