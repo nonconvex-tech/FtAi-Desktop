@@ -226,6 +226,11 @@ const enUS = {
       Forward: 'Forward adjusted',
       Backward: 'Backward adjusted',
     },
+    engine: {
+      label: 'Chart engine',
+      echarts: 'ECharts',
+      klinecharts: 'KLineChart',
+    },
     open: 'Open details for {name} ({symbol})',
     panelLabel: 'Details for {name} ({symbol})',
     compact: {

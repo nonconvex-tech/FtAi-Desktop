@@ -1,5 +1,6 @@
 import {
   aggregateMinute5Candles,
+  CANDLE_PAGE_LIMIT,
   isMinuteInterval,
   mergeCandlesticks,
   type CandlestickPage,
@@ -7,6 +8,7 @@ import {
   type StockInterval,
   type StockSeries,
 } from "@ftai/market-data";
+import type { StockChartCandleRange } from "@ftai/plugin-sdk/app";
 
 export type CandleInterval = Exclude<StockInterval, "intraday">;
 type MinuteCandleInterval = Exclude<CandleInterval, "1d" | "1w" | "1mo">;
@@ -161,4 +163,39 @@ export function createCandlePager(host: {
       ended = false;
     },
   };
+}
+
+/** 一页 500 根装不下、要往前补页的范围及其年数；「全部」补到上市首日。更短的范围一页日 K 已够，请求量不变。 */
+const DEEP_RANGE_YEARS: Readonly<Partial<Record<StockChartCandleRange, number>>> = { "3y": 3, "5y": 5, all: Infinity };
+/** 补页上限：日 K 一页约两年，30 页够任何标的翻到头，只防上游游标不前进时死循环。 */
+const MAX_RANGE_PAGES = 30;
+
+/** 不分页的图（六宫格、分栏、底部面板）要往前补到的年数；分钟周期没有范围菜单，不补。 */
+export function deepRangeYears(
+  interval: StockInterval,
+  range: StockChartCandleRange | undefined,
+): number | undefined {
+  return range && !isMinuteInterval(interval) ? DEEP_RANGE_YEARS[range] : undefined;
+}
+
+/**
+ * 从已加载的最新一页往前翻，直到最早一根早于最新一根往前 years 年，或上游没有更早的数据。
+ * 截止点多留一周余量，按上海日期精确截取交给图表的范围过滤；多取几根无害。
+ */
+export async function loadEarlierUntil(
+  candles: StockCandlestick[],
+  years: number,
+  loadPage: (untilTsMillis: number) => Promise<CandlestickPage>,
+): Promise<StockCandlestick[]> {
+  const latest = candles.at(-1);
+  if (!latest || candles.length < CANDLE_PAGE_LIMIT) return candles;
+  const cutoff = latest.openTimeMillis - years * 366 * 86_400_000 - 7 * 86_400_000;
+  for (let page = 0; page < MAX_RANGE_PAGES; page++) {
+    const oldest = candles[0]!;
+    if (oldest.openTimeMillis <= cutoff) break;
+    const earlier = await loadPage(oldest.openTimeMillis - 1);
+    candles = mergeCandlesticks(earlier.candles, candles);
+    if (earlier.ended || candles[0]!.openTimeMillis >= oldest.openTimeMillis) break;
+  }
+  return candles;
 }

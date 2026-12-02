@@ -351,7 +351,7 @@ export declare const useSidePanel: () => AppSidePanel
 /** 自动加 feature:<id>: 前缀，禁止传入含冒号的功能 id。 */
 export declare const preferences: (featureId: string) => AppPreferences
 
-export type { StockChartInterval, StockChartPoint, StockChartCandle, StockChartSeries, StockChartPane, StockChartIntradayPane, StockChartIndicator, StockChartAdjust, StockChartCandleRange, StockChartIndicatorLine, StockChartIndicatorPane, StockChartIndicatorResult, StockChartZoomRange, StockChartOptions, StockChartMark } from "./stock-chart.js"
+export type { StockChartInterval, StockChartPoint, StockChartCandle, StockChartSeries, StockChartPane, StockChartIntradayPane, StockChartIndicator, StockChartAdjust, StockChartCandleRange, StockChartIndicatorLine, StockChartIndicatorPane, StockChartIndicatorResult, StockChartZoomRange, StockChartOptions, StockChartMark, StockChartEngine } from "./stock-chart.js"
 import type { StockChartProps as BaseStockChartProps, StockChartCandle, StockChartCandleRange, StockChartZoomRange, StockChartOptions } from "./stock-chart.js"
 export interface StockChartProps extends BaseStockChartProps {
   onCandleRangeChange?(range: StockChartCandleRange): void

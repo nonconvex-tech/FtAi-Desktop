@@ -50,7 +50,11 @@ import { SortHeader } from "./SortHeader.tsx";
 import { Chart } from "./Charts.tsx";
 import { QuoteHeader, QuotePanel } from "./Quote.tsx";
 import { Spinner } from "./status.tsx";
-import { CandleAdjustMenu, IndicatorPanel } from "./Controls.tsx";
+import {
+  CandleAdjustMenu,
+  ChartEngineMenu,
+  IndicatorPanel,
+} from "./Controls.tsx";
 import { INTERVALS } from "./Detail.tsx";
 
 /** 多栏的收盘价、涨跌额与涨跌幅可点表头排序；序号、代码与名称不排序。 */
@@ -652,8 +656,9 @@ export function BottomPanel({
                     {t("grid.intervals." + value)}
                   </Button>
                 ))}
-                {/* 排在周期之后：窄宽度下先被截掉的是它，不是周期按钮。分时不复权，不显示。 */}
+                {/* 排在周期之后：窄宽度下先被截掉的是它们，不是周期按钮。分时不复权、只用 ECharts，都不显示。 */}
                 {interval !== "intraday" && <CandleAdjustMenu />}
+                {interval !== "intraday" && <ChartEngineMenu />}
               </div>
               <IndicatorPanel
                 selection={selection}

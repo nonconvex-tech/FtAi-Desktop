@@ -9,6 +9,7 @@ import {
   createStockChartController,
   type StockChartMarkPopover,
 } from "@/components/shared/stock-chart/controller";
+import { createKLineChartController } from "@/components/shared/stock-chart/klinecharts/controller";
 import type { StockChartView } from "@/components/shared/stock-chart/model";
 import type { IndicatorInfoKey } from "@/components/shared/stock-chart/types";
 import { Button } from "../ui/Button";
@@ -29,6 +30,16 @@ import "@/components/shared/stock-chart/style.css";
  */
 export function StockChart(props: StockChartProps) {
   const { t } = useCoreMessages();
+  // KLineChart 只接管详情 K 线（含六宫格，那里是只读模式，见 klinecharts/controller.ts）；
+  // 分时、列表小图、紧凑图等其余形态即使选了它也仍用 ECharts。
+  const engine =
+    props.engine === "klinecharts" &&
+    props.series.kind === "candlesticks" &&
+    props.detail &&
+    props.fill &&
+    !props.compact
+      ? "klinecharts"
+      : "echarts";
   return (
     <ReactErrorBoundary
       resetKey={props.series}
@@ -47,7 +58,8 @@ export function StockChart(props: StockChartProps) {
         </div>
       }
     >
-      <StockChartBody {...props} />
+      {/* 换图表库就是换一个控制器实例：按库名重新挂载，不在一个实例里来回切。 */}
+      <StockChartBody key={engine} {...props} engine={engine} />
     </ReactErrorBoundary>
   );
 }
@@ -56,7 +68,10 @@ function StockChartBody(props: StockChartProps) {
   const { t, locale } = useCoreMessages();
   const shell = useRef<HTMLDivElement>(null),
     container = useRef<HTMLDivElement>(null);
-  const controller = useRef<ReturnType<typeof createStockChartController>>();
+  const controller = useRef<
+    | ReturnType<typeof createStockChartController>
+    | ReturnType<typeof createKLineChartController>
+  >();
   const callbacks = useRef(props);
   const infoTrigger = useRef<HTMLButtonElement | null>(null);
   const [view, setView] = useState<StockChartView | null>(null);
@@ -70,7 +85,11 @@ function StockChartBody(props: StockChartProps) {
     callbacks.current = props;
   });
   useLayoutEffect(() => {
-    const current = createStockChartController(
+    const createController =
+      props.engine === "klinecharts"
+        ? createKLineChartController
+        : createStockChartController;
+    const current = createController(
       props,
       { t, locale: locale() },
       {

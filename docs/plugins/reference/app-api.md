@@ -241,6 +241,7 @@ interface StockChartCandle {
 | `candleMarks?`                                 | K 线顶部的外部事件标记，例如除权除息                      |
 | `onReachStart?`                                | 可缩放 K 线的窗口左侧剩不到一屏时触发，可以加载更早的数据 |
 | `onCandleDblclick?`                            | 双击详情 K 线的某一根时触发                               |
+| `engine?`                                      | 绘制详情 K 线（`detail`、`fill` 且不 `compact`，含 `gridNavigation` 的只读格子）的图表库：`echarts`（缺省）或 `klinecharts`，其余图都用 `echarts` |
 
 完整的 props 和指标类型（如 `StockChartIndicator`、`StockChartPane`、`StockChartMark`）见 SDK 的 `lib/stock-chart.d.ts` 和 `lib/app.d.ts`。
 

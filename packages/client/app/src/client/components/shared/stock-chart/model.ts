@@ -25,7 +25,12 @@ import {
   type TooltipComponentOption,
   type VisualMapComponentOption,
 } from "echarts/components";
-import { use, type ComposeOption } from "echarts/core";
+import {
+  PRIORITY,
+  registerLayout,
+  use,
+  type ComposeOption,
+} from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { isMinuteInterval, type StockIntradayPoint } from "@ftai/market-data";
 import type Decimal from "decimal.js";
@@ -93,6 +98,33 @@ use([
   CanvasRenderer,
 ]);
 
+/**
+ * K 线实体以影线为中心重新对齐。ECharts 的蜡烛图布局把实体左右边与影线分别做亚像素对齐，
+ * 实体两边一律往外取整，影线却单独取整，二者最多差 1px，窄柱上影线就贴到实体一侧，看起来是歪的。
+ * 这里在它的布局之后，以已对齐的影线为中心，左右各取实体半宽（取整），保证线宽 1 的描边仍落在半像素上。
+ * 实体本身已是偶数宽时（如列表小图）不变；奇数宽的会宽出 1px。
+ * 大数据量模式与窄到只画一条线（isSimpleBox）的情况没有实体，不处理。
+ */
+registerLayout(PRIORITY.VISUAL.LAYOUT + 1, (ecModel) => {
+  ecModel.eachSeriesByType("candlestick", (series) => {
+    const data = series.getData();
+    if (series.pipelineContext?.large || data.getLayout("isSimpleBox")) return;
+    data.each((index) => {
+      // ends：0–3 是实体四角（各两个点共享左右两条边），4–7 是上下影线的端点
+      const ends = (data.getItemLayout(index) as { ends?: number[][] } | null)
+        ?.ends;
+      const wick = ends?.[4]?.[0];
+      if (!ends || ends.length < 8 || wick === undefined || !Number.isFinite(wick))
+        return;
+      const xs = ends.slice(0, 4).map((point) => point[0]!);
+      const left = Math.min(...xs);
+      const half = Math.max(1, Math.round((Math.max(...xs) - left) / 2));
+      for (const point of ends.slice(0, 4))
+        point[0] = point[0] === left ? wick - half : wick + half;
+    });
+  });
+});
+
 export type StockChartOption = ComposeOption<
   | LineSeriesOption
   | ScatterSeriesOption
@@ -107,6 +139,12 @@ export type StockChartOption = ComposeOption<
   | DataZoomComponentOption
 >;
 
+import {
+  CROSSHAIR_DASH,
+  MARKET_BAR_OPACITY,
+  cssColor,
+  lineColorVariable,
+} from "./colors";
 import type {
   ResolvedStockChartInput,
   StockChartGeometry,
@@ -126,6 +164,31 @@ function memo<T>(calculate: () => T): () => T {
   };
 }
 type MainIndicatorInfoKey = "MA" | "EMA" | "BBI" | "SAR" | "ENE" | "BOLL";
+/** 指标线的名称（图例与头部共用）；两个图表基座取同一份文案。 */
+export function stockIndicatorLineLabel(
+  t: StockChartText["t"],
+  line: StockIndicatorLine,
+): string {
+  if (line.line !== "value")
+    return t(`stockChart.indicatorLines.${line.indicator}.${line.line}`);
+  if (line.indicator === "WR") {
+    return t("stockChart.indicators.WR", CANDLE_INDICATOR_PERIODS.wr);
+  }
+  if (line.indicator === "CCI") {
+    return t("stockChart.indicators.CCI", {
+      period: CANDLE_INDICATOR_PERIODS.cci,
+    });
+  }
+  if (line.indicator === "DMI") {
+    return t("stockChart.indicators.DMI", {
+      window: CANDLE_INDICATOR_PERIODS.dmi.direction,
+    });
+  }
+  if (line.indicator === "DMA") {
+    return t("stockChart.indicators.DMA", CANDLE_INDICATOR_PERIODS.dma);
+  }
+  return t(`stockChart.indicators.${line.indicator}`);
+}
 export const CANDLE_MARK_SERIES_ID = "candle-marks";
 // 六宫格没有滚轮缩放，时间范围仍需真正裁掉轴数据；其余详情图把全部 K 线装进轴，范围只决定初始窗口。
 export function isCandleZoomEnabled(props: ResolvedStockChartInput): boolean {
@@ -538,56 +601,18 @@ export function createStockChartModel(
     return value > 0 ? "text-market-up" : "text-market-down";
   }
 
-  const indicatorColorVariables: Record<
-    Exclude<StockIndicator, "KDJ">,
-    string
-  > = {
-    MA5: "--market-ma5",
-    MA10: "--market-ma10",
-    MA20: "--market-ma20",
-    MA60: "--market-ma60",
-    MA120: "--market-ma120",
-    MA250: "--market-ma250",
-    EMA5: "--market-ma5",
-    EMA10: "--market-ma10",
-    EMA20: "--market-ma20",
-    EMA60: "--market-ma60",
-    EMA250: "--market-ma250",
-    BOLL: "--primary",
-    BBI: "--success",
-    SAR: "--warning",
-    ENE: "--info",
-    RSI: "--info",
-    MACD: "--destructive",
-    WR: "--info",
-    CCI: "--primary",
-    OBV: "--success",
-    DMI: "--destructive",
-    DMA: "--info",
-    VOL: "--info",
-    AMOUNT: "--info",
-  };
+  function indicatorLineColor(
+    indicator: StockIndicatorLine["indicator"],
+    line: StockIndicatorLine["line"],
+  ): string {
+    return cssColor(lineColorVariable(indicator, line));
+  }
+
+  // 量比副图只有一条线，曲线与头部数值共用调色板第 1 色。
+  const INTRADAY_RATIO_COLOR = "--market-line-1";
 
   function indicatorLabel(line: StockIndicatorLine): string {
-    if (line.line !== "value")
-      return t(`stockChart.indicatorLines.${line.indicator}.${line.line}`);
-    if (line.indicator === "WR") {
-      return t("stockChart.indicators.WR", CANDLE_INDICATOR_PERIODS.wr);
-    }
-    if (line.indicator === "CCI") {
-      return t("stockChart.indicators.CCI", {
-        period: CANDLE_INDICATOR_PERIODS.cci,
-      });
-    }
-    if (line.indicator === "DMI") {
-      return t("stockChart.indicators.DMI", {
-        window: CANDLE_INDICATOR_PERIODS.dmi.direction,
-      });
-    }
-    if (line.indicator === "DMA") {
-      return t("stockChart.indicators.DMA", CANDLE_INDICATOR_PERIODS.dma);
-    }
-    return t(`stockChart.indicators.${line.indicator}`);
+    return stockIndicatorLineLabel(t, line);
   }
 
   function headerIndicatorLabel(line: StockIndicatorLine): string {
@@ -598,70 +623,6 @@ export function createStockChartModel(
       return t(`stockChart.header.indicatorLines.${line.line}`);
     }
     return indicatorLabel(line);
-  }
-
-  function indicatorColor(indicator: StockIndicatorLine["indicator"]): string {
-    return cssColor(
-      indicator === "KDJ" ? "--success" : indicatorColorVariables[indicator],
-    );
-  }
-
-  // 成交量与价格共用开关，但颜色身份不同；头部和曲线必须通过同一映射取色。
-  const volumeIndicatorColorVariables: Partial<Record<StockIndicator, string>> =
-    {
-      MA5: "--market-volume-ma5",
-      MA10: "--market-volume-ma10",
-      MA20: "--market-volume-ma20",
-    };
-
-  function volumeIndicatorColorVariable(
-    indicator: StockIndicatorLine["indicator"],
-  ): string {
-    if (indicator === "KDJ") return "--success";
-    return (
-      volumeIndicatorColorVariables[indicator] ??
-      indicatorColorVariables[indicator]
-    );
-  }
-
-  // 量比副图只有一条线，曲线与头部数值共用该 token。
-  const INTRADAY_RATIO_COLOR = "--warning";
-
-  function indicatorLineColor(
-    indicator: StockIndicatorLine["indicator"],
-    line: StockIndicatorLine["line"],
-  ): string {
-    if (indicator === "RSI") {
-      return cssColor(
-        line === "rsi6"
-          ? "--market-ma5"
-          : line === "rsi12"
-            ? "--info"
-            : "--warning",
-      );
-    }
-    if (indicator === "KDJ") {
-      return cssColor(
-        line === "k" ? "--market-ma5" : line === "d" ? "--info" : "--warning",
-      );
-    }
-    if (indicator === "DMI") {
-      return cssColor(
-        line === "di1"
-          ? "--market-ma5"
-          : line === "di2"
-            ? "--info"
-            : "--warning",
-      );
-    }
-    if (indicator === "DMA")
-      return cssColor(line === "ddd" ? "--info" : "--warning");
-    if (indicator !== "MACD") return indicatorColor(indicator);
-    return line === "dif"
-      ? cssColor("--info")
-      : line === "dea"
-        ? cssColor("--warning")
-        : indicatorColor(indicator);
   }
 
   type DetailHeaderItem = {
@@ -776,7 +737,7 @@ export function createStockChartModel(
       }),
       // DOM 直接引用 token，避免主题响应先于根节点 class 更新时缓存旧色。
       style: {
-        color: `var(${line.indicator === "KDJ" ? "--success" : indicatorColorVariables[line.indicator]})`,
+        color: `var(${lineColorVariable(line.indicator, line.line)})`,
       },
     }));
     const summaryItems = dedicatedCandlestickDetail()
@@ -952,21 +913,6 @@ export function createStockChartModel(
     return typeof dataIndex === "number" ? dataIndex : null;
   }
 
-  function cssColor(variable: string, opacity = 1): string {
-    const source = getComputedStyle(document.documentElement)
-      .getPropertyValue(variable)
-      .trim();
-    const canvas = document.createElement("canvas");
-    canvas.width = 1;
-    canvas.height = 1;
-    const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (!context) return source;
-    context.clearRect(0, 0, 1, 1);
-    context.fillStyle = source;
-    context.fillRect(0, 0, 1, 1);
-    const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
-    return `rgba(${red}, ${green}, ${blue}, ${(alpha / 255) * opacity})`;
-  }
 
   /** 股票价格轴不允许出现负数；保留自动缩放，仅在下限越过 0 时钳回。 */
   function nonNegativeAxisMin({ min }: { min: number; max: number }): number {
@@ -1196,7 +1142,7 @@ export function createStockChartModel(
               color:
                 line.indicator === pane.indicator
                   ? cssColor("--foreground")
-                  : cssColor(volumeIndicatorColorVariable(line.indicator)),
+                  : indicatorLineColor(line.indicator, line.line),
             },
           }))
         : pane.ratio
@@ -1271,7 +1217,7 @@ export function createStockChartModel(
     const items = volumeIndicators.map((line) => ({
       label: indicatorLabel(line),
       value: formatVolumeAverage(line.values[candleIndex]),
-      style: { color: `var(${volumeIndicatorColorVariable(line.indicator)})` },
+      style: { color: `var(${lineColorVariable(line.indicator, line.line)})` },
     }));
     items.unshift({
       label: t("stockChart.header.indicators.volume"),
@@ -1373,8 +1319,10 @@ export function createStockChartModel(
   ): StockChartOption {
     const card = cssColor("--card");
     const foreground = cssColor("--foreground");
-    const muted = cssColor("--muted-foreground");
     const border = cssColor("--border");
+    const crosshair = cssColor("--market-crosshair");
+    const crosshairLabel = cssColor("--market-crosshair-label");
+    const crosshairLabelText = cssColor("--market-crosshair-label-foreground");
     const fontFamily = getComputedStyle(document.documentElement).fontFamily;
     // RSI 与 MACD 同时显示时收窄副图步进，给主图底部留出更舒适的纵向节奏。
     const paneGapReduction = oscillatorCount === 2 ? 8 : 0;
@@ -1436,8 +1384,12 @@ export function createStockChartModel(
           : {
               show: true,
               triggerOn: "mousemove|click",
+              // 十字线与刻度标签取 KLineChart 的样式：中性色虚线（4/2），标签为中性底白字。
+              lineStyle: { color: crosshair, type: CROSSHAIR_DASH },
               label: {
                 show: true,
+                backgroundColor: crosshairLabel,
+                color: crosshairLabelText,
                 formatter: ({
                   value,
                   axisDimension,
@@ -1511,8 +1463,8 @@ export function createStockChartModel(
         textStyle: { color: foreground, fontFamily, fontSize: 12 },
         axisPointer: {
           type: props.interactive ? "cross" : "none",
-          lineStyle: { color: muted },
-          crossStyle: { color: muted },
+          lineStyle: { color: crosshair, type: CROSSHAIR_DASH },
+          crossStyle: { color: crosshair, type: CROSSHAIR_DASH },
           label: { show: false },
         },
       },
@@ -1522,8 +1474,10 @@ export function createStockChartModel(
   function intradayOption(): StockChartOption {
     if (props.series.kind !== "intraday") return {};
     const lineColor = cssColor("--market-intraday-line");
-    const border = cssColor("--border");
-    const muted = cssColor("--muted-foreground");
+    // 坐标轴线、网格线与坐标文字取 KLineChart 的中性色（--market-axis / grid / axis-text），不借全局边框色。
+    const axis = cssColor("--market-axis");
+    const grid = cssColor("--market-grid");
+    const muted = cssColor("--market-axis-text");
     const marketUp = cssColor("--market-up");
     const marketDown = cssColor("--market-down");
     const points = sortedIntradayPoints();
@@ -1622,7 +1576,7 @@ export function createStockChartModel(
       ...intradayAxisRange(points),
       // 避免边缘量柱扩展 time 轴，使上下图严格对齐开收盘边界。
       containShape: false,
-      axisLine: { show: !props.compact, lineStyle: { color: border } },
+      axisLine: { show: !props.compact, lineStyle: { color: axis } },
       // 竖向分隔线复用 axisTick 的自定义刻度位置，刻度本身不画。
       axisTick: {
         show: false,
@@ -1658,11 +1612,11 @@ export function createStockChartModel(
             show: true,
             lineStyle: {
               color: [
-                border,
-                border,
-                cssColor("--muted-foreground", 0.6),
-                border,
-                border,
+                grid,
+                grid,
+                cssColor("--market-axis-text", 0.6),
+                grid,
+                grid,
               ],
               width: 1,
             },
@@ -1682,7 +1636,7 @@ export function createStockChartModel(
       min: 0,
       max: categoryAxisLastIndex,
       boundaryGap: false,
-      axisLine: { show: !props.compact, lineStyle: { color: border } },
+      axisLine: { show: !props.compact, lineStyle: { color: axis } },
       axisTick: { show: false },
       axisLabel: {
         show: !props.compact,
@@ -1751,7 +1705,7 @@ export function createStockChartModel(
             axisLine: {
               show: true,
               onZero: false,
-              lineStyle: { color: border },
+              lineStyle: { color: axis },
             },
             axisLabel: { ...xAxis.axisLabel, show: false },
             axisPointer: { label: { show: false } },
@@ -1805,7 +1759,7 @@ export function createStockChartModel(
           splitLine: {
             show: true,
             showMinLine: false,
-            lineStyle: { color: border },
+            lineStyle: { color: grid },
           },
         }
       : {
@@ -1824,7 +1778,7 @@ export function createStockChartModel(
           splitLine: {
             show: !props.compact,
             showMinLine: false,
-            lineStyle: { color: border },
+            lineStyle: { color: grid },
           },
         };
     // 右轴只标涨跌幅：跌幅不带负号，颜色已经说明方向；横线由左轴统一画，避免重叠双线。
@@ -1900,7 +1854,7 @@ export function createStockChartModel(
         show: !props.compact,
         showMinLine: false,
         showMaxLine: false,
-        lineStyle: { color: border },
+        lineStyle: { color: grid },
       },
     };
     const paneAxisIndex = percentAxis ? 3 : 2;
@@ -1963,7 +1917,7 @@ export function createStockChartModel(
         },
         splitLine: {
           show: !props.compact && !data.loading,
-          lineStyle: { color: border },
+          lineStyle: { color: grid },
         },
       };
     });
@@ -2047,6 +2001,25 @@ export function createStockChartModel(
       connectNulls: true,
       lineStyle: { color: lineColor, width: 1 },
       itemStyle: { color: lineColor },
+      // 价格线下方的渐变填充同 KLineChart 的分时：上沿 0.2、下沿 0.01 的同色。
+      // 只给完整分时图；列表里的小图（compact）只画线。
+      ...(props.compact
+        ? {}
+        : {
+            areaStyle: {
+              color: {
+                type: "linear" as const,
+                x: 0,
+                y: 0,
+                x2: 0,
+                y2: 1,
+                colorStops: [
+                  { offset: 0, color: cssColor("--market-intraday-line", 0.2) },
+                  { offset: 1, color: cssColor("--market-intraday-line", 0.01) },
+                ],
+              },
+            },
+          }),
       // 昨收线是参考系的横轴，实线加深；无参考系（缺昨收或多日缺基准）时不画。
       markLine:
         frame && previousClose !== null
@@ -2055,7 +2028,7 @@ export function createStockChartModel(
               symbol: ["none", "none"],
               label: { show: false },
               lineStyle: {
-                color: cssColor("--muted-foreground", 0.6),
+                color: cssColor("--market-axis-text", 0.6),
                 type: "solid",
                 width: 1,
               },
@@ -2091,7 +2064,7 @@ export function createStockChartModel(
         itemStyle: { color: volumeColors[volumeDirections[index]!] },
       })),
       barMaxWidth: 8,
-      itemStyle: { opacity: 0.55 },
+      itemStyle: { opacity: MARKET_BAR_OPACITY },
     };
     const vwapSeries: LineSeriesOption = {
       type: "line",
@@ -2128,7 +2101,7 @@ export function createStockChartModel(
               itemStyle: {
                 color:
                   value === null ? color : value >= 0 ? marketUp : marketDown,
-                opacity: 0.5,
+                opacity: MARKET_BAR_OPACITY,
               },
             })),
             barMaxWidth: 6,
@@ -2152,7 +2125,7 @@ export function createStockChartModel(
                   silent: true,
                   symbol: ["none", "none"],
                   label: { show: false },
-                  lineStyle: { color: border, type: "dashed", width: 1 },
+                  lineStyle: { color: axis, type: "dashed", width: 1 },
                   data: [{ yAxis: 0 }],
                 }
               : undefined,
@@ -2280,8 +2253,10 @@ export function createStockChartModel(
     if (props.series.kind !== "candlesticks") return {};
     const marketUp = cssColor("--market-up");
     const marketDown = cssColor("--market-down");
-    const border = cssColor("--border");
-    const muted = cssColor("--muted-foreground");
+    // 坐标轴线、网格线与坐标文字取 KLineChart 的中性色（--market-axis / grid / axis-text），不借全局边框色。
+    const axis = cssColor("--market-axis");
+    const grid = cssColor("--market-grid");
+    const muted = cssColor("--market-axis-text");
     const candles = sortedCandles();
     // 历史充足时跳过预热段，不足时保留全部；K 线与指标共享索引，未满窗口的指标值仍为 null。
     const candleIndices = visibleCandleIndices();
@@ -2348,7 +2323,7 @@ export function createStockChartModel(
       containShape: false,
       boundaryGap: true,
       data: data.timestamps,
-      axisLine: { show: !props.compact, lineStyle: { color: border } },
+      axisLine: { show: !props.compact, lineStyle: { color: axis } },
       axisTick: { show: false },
       axisLabel: {
         show: !props.compact,
@@ -2375,7 +2350,7 @@ export function createStockChartModel(
             show: true,
             interval: axisInterval,
             alignWithLabel: true,
-            lineStyle: { color: border },
+            lineStyle: { color: grid },
           }
         : { show: false },
     };
@@ -2391,7 +2366,7 @@ export function createStockChartModel(
             axisLine: {
               show: true,
               onZero: false,
-              lineStyle: { color: border },
+              lineStyle: { color: axis },
             },
             // 没有量柱网格也没有副图时，主图自己承担日期轴标签。
             axisLabel: {
@@ -2449,7 +2424,7 @@ export function createStockChartModel(
       splitLine: {
         show: !props.compact,
         showMinLine: false,
-        lineStyle: { color: border },
+        lineStyle: { color: grid },
       },
     };
     const volumeAxis = {
@@ -2472,7 +2447,7 @@ export function createStockChartModel(
         show: !props.compact,
         showMinLine: false,
         showMaxLine: false,
-        lineStyle: { color: border },
+        lineStyle: { color: grid },
       },
     };
     const oscillatorAxes = indicators.panes.map((pane, index) => {
@@ -2532,7 +2507,7 @@ export function createStockChartModel(
         splitNumber: paneSplitNumber,
         splitLine: {
           show: !props.compact && !pane.loading,
-          lineStyle: { color: border },
+          lineStyle: { color: grid },
         },
       };
     });
@@ -2617,7 +2592,7 @@ export function createStockChartModel(
           value,
           itemStyle: {
             color: candle?.close.gte(candle.open) ? marketUp : marketDown,
-            opacity: 0.5,
+            opacity: MARKET_BAR_OPACITY,
           },
         };
       }),
@@ -2625,7 +2600,7 @@ export function createStockChartModel(
     };
     const overlaySeries: Array<LineSeriesOption | ScatterSeriesOption> = [];
     for (const line of indicators.overlays) {
-      const color = indicatorColor(line.indicator);
+      const color = indicatorLineColor(line.indicator, line.line);
       if (line.indicator === "SAR") {
         overlaySeries.push({
           type: "scatter",
@@ -2680,7 +2655,7 @@ export function createStockChartModel(
     }
     const volumeOverlaySeries: LineSeriesOption[] =
       indicators.volumeOverlays.map((line) => {
-        const color = cssColor(volumeIndicatorColorVariable(line.indicator));
+        const color = indicatorLineColor(line.indicator, line.line);
         return {
           type: "line",
           name: indicatorLabel(line),
@@ -2696,11 +2671,7 @@ export function createStockChartModel(
       });
     const paneSeries = indicators.panes.flatMap((pane, paneIndex) =>
       pane.lines.map((line) => {
-        // 成交额副图里的 MA 参考线沿用成交量均线配色，避免与主图 MA 混淆。
-        const color =
-          isVolumePane(pane.indicator) && line.indicator !== pane.indicator
-            ? cssColor(volumeIndicatorColorVariable(line.indicator))
-            : indicatorLineColor(line.indicator, line.line);
+        const color = indicatorLineColor(line.indicator, line.line);
         // 成交额柱与主图 K 线、成交量柱同色（按该根 K 线涨跌着色）。
         if (isVolumePane(line.indicator)) {
           return {
@@ -2719,7 +2690,7 @@ export function createStockChartModel(
                       color: candle?.close.gte(candle.open)
                         ? marketUp
                         : marketDown,
-                      opacity: 0.5,
+                      opacity: MARKET_BAR_OPACITY,
                     },
                   };
             }),
@@ -2741,7 +2712,7 @@ export function createStockChartModel(
                       value,
                       itemStyle: {
                         color: value >= 0 ? marketUp : marketDown,
-                        opacity: 0.5,
+                        opacity: MARKET_BAR_OPACITY,
                       },
                     },
               ),
@@ -2766,7 +2737,7 @@ export function createStockChartModel(
                   symbol: ["none", "none"],
                   label: { show: false },
                   lineStyle: {
-                    color: border,
+                    color: axis,
                     type: "dashed",
                     width: 1,
                   },
@@ -2893,6 +2864,8 @@ export function createStockChartModel(
     candleWindowOf(range: StockCandleZoomRange) {
       return candleZoomPercentToIndices(range, visibleCandles().length);
     },
+    /** 当前画出的标记（按可见 K 线落根、分钟周期为空），下标与 markAt 一致。 */
+    renderedMarks,
     markAt(dataIndex: number) {
       const item = renderedMarks()[dataIndex];
       return item

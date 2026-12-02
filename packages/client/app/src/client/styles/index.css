@@ -469,24 +469,33 @@
   --automation-suggestion-daily: var(--primary);
   --automation-suggestion-weekly: oklch(0.56 0.19 305);
   --automation-suggestion-blocker: var(--success);
-  --market-up: oklch(0.637 0.237 26);
-  --market-down: oklch(0.508 0.118 165.612);
-  --market-vwap: oklch(0.62 0.13 88);
-  /* K 线顶部的事件标记（除权除息等）：橙色小方块配白字，与涨跌红绿和均价黄都分得开。 */
+  /* 行情配色对齐 KLineChart：涨跌红绿取它的 #F92855 / #2DC08E（顺序按 A 股红涨绿跌），文字与图形同色。
+     浅色下 #2DC08E 做文字太浅（白底对比 2.3），同色相压暗到 3:1 左右，与主流行情软件浅色绿字同档。 */
+  --market-up: #f92855;
+  --market-down: #27a77c;
+  /* 均线与指标线的调色板：前 5 色即 KLineChart 默认调色板，同一指标内第几条线取第几色；
+     第 6 色只给 MA250，取橙与跌色绿之间空着的黄绿，饱和度与明度贴着橙、青两色。深浅模式共用。 */
+  --market-line-1: #ff9600;
+  --market-line-2: #935ebd;
+  --market-line-3: #1677ff;
+  --market-line-4: #e11d74;
+  --market-line-5: #01c5c4;
+  --market-line-6: #94c20a;
+  /* 分时均价线取调色板第 1 色（分时图上没有均线，不撞色）。 */
+  --market-vwap: var(--market-line-1);
+  /* K 线顶部的事件标记（除权除息等）：橙色小方块配白字。 */
   --market-event: oklch(0.66 0.16 52);
   --market-event-foreground: #fff;
-  /* 分时价格线：浅色纯黑、深色纯白，把红绿留给涨跌刻度与量柱。 */
-  --market-intraday-line: #000;
-  /* 浅底压低均线明度，保留参考图色相；成交量白线改用深中性色。 */
-  --market-ma5: #b85c00;
-  --market-ma10: #827600;
-  --market-ma20: #bf00bf;
-  --market-ma60: #008540;
-  --market-ma120: #008080;
-  --market-ma250: #bf4c4c;
-  --market-volume-ma5: var(--foreground);
-  --market-volume-ma10: var(--market-ma5);
-  --market-volume-ma20: var(--market-ma20);
+  /* 分时价格线与它下方的渐变填充：KLineChart 的蓝，深浅模式同色。 */
+  --market-intraday-line: #1677ff;
+  /* 图表中性色取 KLineChart 的 light 样式：网格、坐标轴线、坐标文字、十字线与十字线标签底色。 */
+  --market-grid: #ededed;
+  --market-axis: #dddddd;
+  --market-axis-text: #76808f;
+  --market-crosshair: #76808f;
+  --market-crosshair-label: #76808f;
+  /* 十字线标签的文字：两档底色都够深，深浅模式同为白字。 */
+  --market-crosshair-label-foreground: #fff;
   --border: color-mix(in oklab, var(--foreground) 8%, transparent);
   --border-heavy: color-mix(in oklab, var(--foreground) 12%, transparent);
   --border-light: color-mix(in oklab, var(--foreground) 5%, transparent);
@@ -633,23 +642,16 @@
   --plan-badge-plus-fg: #8ab8ff;
   --plan-badge-dark-border: rgb(255 255 255 / 12%);
   --automation-suggestion-weekly: oklch(0.73 0.16 305);
-  --market-up: oklch(0.66 0.226 26);
-  --market-down: oklch(0.845 0.143 164.978);
-  --market-vwap: oklch(0.86 0.16 92);
+  /* 深底上 KLineChart 原色的绿已足够清楚，不再压暗；涨色与调色板沿用浅色的取值。 */
+  --market-down: #2dc08e;
   /* 深色背景上压低明度，避免橙块比 K 线还抢眼；白字对比仍够。 */
   --market-event: oklch(0.62 0.13 52);
-  --market-event-foreground: #fff;
-  --market-intraday-line: #fff;
-  /* 深色均线身份色对齐行情参考图，不复用全局图表或涨跌色。 */
-  --market-ma5: #ff8000;
-  --market-ma10: #ffff00;
-  --market-ma20: #ff00ff;
-  --market-ma60: #00c050;
-  --market-ma120: #40ffff;
-  --market-ma250: #ff8080;
-  --market-volume-ma5: var(--foreground);
-  --market-volume-ma10: var(--market-ma5);
-  --market-volume-ma20: var(--market-ma20);
+  /* 图表中性色取 KLineChart 的 dark 样式（为接近我们深色底的 #151517 设计）。 */
+  --market-grid: #292929;
+  --market-axis: #333333;
+  --market-axis-text: #929aa5;
+  --market-crosshair: #929aa5;
+  --market-crosshair-label: #373a40;
   --border: oklch(1 0 0 / 8%);
   --border-heavy: oklch(1 0 0 / 16%);
   --border-light: oklch(1 0 0 / 4%);

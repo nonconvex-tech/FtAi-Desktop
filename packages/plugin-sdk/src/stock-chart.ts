@@ -141,6 +141,8 @@ export interface StockChartOptions {
   /** 分时副图的量比取前几个交易日为基准：`intradayVolumeBasePoints` 要这么多天的 5 分钟 K。 */
   readonly volumeRatioBaseDays: number;
 }
+/** 绘制 K 线的图表库：`echarts` 是缺省；`klinecharts` 只用于可缩放的详情 K 线，其余图仍按 `echarts` 画。 */
+export type StockChartEngine = "echarts" | "klinecharts";
 /** 可选 prop 都接受 undefined（按缺省处理），插件在 `exactOptionalPropertyTypes` 下也能直接传计算出的值。 */
 export interface StockChartProps {
   series: StockChartSeries;
@@ -200,6 +202,8 @@ export interface StockChartProps {
   candleInitialCount?: number | undefined;
   /** K 线顶部的外部事件标记；分钟周期不画，早于已加载的第一根或晚于最后一根的不画。 */
   candleMarks?: readonly StockChartMark[] | undefined;
+  /** 绘制详情 K 线的图表库，缺省 `echarts`；换库时图表重新挂载。 */
+  engine?: StockChartEngine | undefined;
 }
 
 /** K 线顶部的外部事件标记（如除权除息）。 */
