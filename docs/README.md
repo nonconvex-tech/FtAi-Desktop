@@ -9,7 +9,7 @@
 | 开始使用 | [产品概览](guide/overview.md) | 核心能力、界面布局与适用场景 |
 | 开始使用 | [安装与启动](getting-started.md) | 下载安装、登录或自定义模型配置与首次对话 |
 | 开始使用 | [常见工作流与提示词示例](guide/workflows.md) | 投研、办公文档、代码开发、浏览器与自动化实操范例 |
-| 开始使用 | [Linux 服务器](linux.md) | 在无桌面环境的 Linux 服务器上安装与使用 `ftai` 命令行工具 |
+| 开始使用 | [数据迁移与配置导入](guide/import.md) | 从其他 AI 工具迁移规则/技能/MCP/模型，以及旧版（0.12 之前）数据自动导入 |
 | 核心概念 | [Agent 如何工作](concepts/how-it-works.md) | 对话循环、插话排队、提问、Todo、Goal、子 Agent、编排与压缩分叉 |
 | 核心概念 | [工作区、会话与上下文](concepts/workspaces-and-sessions.md) | 项目绑定、默认工作区、侧栏整理与批量管理、侧边对话、上下文压缩、编辑与分叉 |
 | 核心概念 | [记忆、个性化与项目规则](concepts/memory-and-rules.md) | 回复风格、个人指令、项目规则文件（`AGENTS.md` / `CLAUDE.md`）与双层自动记忆 |
@@ -29,8 +29,15 @@
 | 配置与扩展 | [使用 Skills（技能）](configuration/skills.md) | 技能触发方式、多来源安装、目录优先级与自定义 `SKILL.md` 编写指南 |
 | 配置与扩展 | [连接 MCP 服务器](configuration/mcp.md) | `stdio` 与 Streamable HTTP 接入、JSON 导入、鉴权、单工具审批与 MCP App |
 | 配置与扩展 | [使用插件市场](configuration/plugins.md) | 插件与能力包安装更新、下载源设置、能力授权弹窗与插件开发入口 |
+| 配置与扩展 | [网络、代理与存储管理](configuration/network-and-storage.md) | 代理模式、绕过规则、生效范围、下载源配置与本地存储空间清理 |
 | 安全与权限 | [沙箱与权限分级](security/sandbox-and-permissions.md) | 三种权限模式、跨平台命令沙箱、命令规则与后台自动审批 |
 | 安全与权限 | [凭据、数据与隐私](security/privacy-and-credentials.md) | 系统钥匙串凭据存储、本地与云端数据边界、扩展信任模型与浏览器/远程隐私 |
+| 平台指南 | [macOS 权限与环境](platforms/macos.md) | macOS 13+（Apple 芯片）系统要求、隐私权限授权、卸载清理、Shell 环境与常见问题 |
+| 平台指南 | [Windows 使用指南](platforms/windows.md) | 64 位 Windows 安装卸载、终端与 Shell、危险命令权限、Git 工作树与常见问题 |
+| 平台指南 | [Linux 服务器](linux.md) | 在无桌面环境的 Linux 服务器上安装与使用 `ftai` 命令行工具 |
+| 参考与排障 | [快捷键与命令行参考](reference/commands-and-shortcuts.md) | 桌面端快捷键自定义与一览、输入框斜杠命令/`@` 引用及 `ftai` CLI 参考 |
+| 参考与排障 | [目录结构与环境变量](reference/files-and-env.md) | 全平台数据与日志目录、项目配置文件、公开环境变量与迁移备份建议 |
+| 参考与排障 | [术语表](reference/glossary.md) | 核心概念、工作区、扩展体系、安全机制与专业功能术语速查 |
 | 参考与排障 | [常见问题与故障排查](reference/troubleshooting.md) | 全平台日志路径、安装/登录/代理/扩展/沙箱/远程故障排查与反馈 |
 
 ## 架构与公开协议
