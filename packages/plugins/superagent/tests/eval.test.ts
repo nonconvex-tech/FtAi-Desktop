@@ -88,6 +88,13 @@ describe('记录去向', () => {
     const results = await applyRoute(store, { ...DEFAULT_SETTINGS, repos: [{ path: '/r' }, { path: repo }] }, batch('a', 'b', 'c', 'd'), ['a', 'b', 'c', 'd'].map(id => ({ trigger_id: id, kind: 'accept' as const, reason: '', title: id })), 5)
     expect(results.map(result => store.table('tickets').get(result.ticket_id!)!.repo)).toEqual([repo, repo, null, null])
   })
+  it('列给模型的本地仓库不必勾选也能落工单', async () => {
+    const store = memoryStore()
+    await seed(store, [trigger('a', { status: 'evaluating', thread: 'wecom:c1' })])
+    const results = await applyRoute(store, { ...DEFAULT_SETTINGS, repos: [{ path: '/r' }] }, batch('a'), [{ trigger_id: 'a', kind: 'accept', reason: '', title: 'A', repo: '/unchecked' }], 5, [{ path: '/r' }, { path: '/unchecked' }])
+    expect(store.table('tickets').get(results[0]!.ticket_id!)).toMatchObject({ repo: '/unchecked' })
+  })
+
   it('自动模式开新工单即排队', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' })])

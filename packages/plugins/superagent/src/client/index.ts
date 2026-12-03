@@ -41,6 +41,8 @@ export function apply(ctx: Context) {
       component: createView(runtime, messages),
       context: createContextPane(runtime, messages),
       session: () => runtime.session(),
+      // 选中的工单还没有会话（建议）时用页面自己的右栏浏览器：卡片上的原消息、MR 链接在应用里打开，几张建议共用
+      sidePanel: 'browser',
       // 同一入口再点一次回到默认页；先 openView 再选中的调用方（通知、聊天标题栏）不受影响
       onOpen: () => { runtime.reopen() },
       rail: { label: () => messages.t('page.title'), icon: IconRadar, activeIcon: IconRadarFilled, order: 40 },
