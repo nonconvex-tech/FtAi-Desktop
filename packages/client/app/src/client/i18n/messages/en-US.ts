@@ -2595,6 +2595,7 @@ const enUS = {
       },
       rounds: "Round {count}",
       blockedReason: "Blocked: {reason}",
+      completed: "Goal completed",
       completedSummary: "Goal completed in {count} round | Goal completed in {count} rounds",
       edit: "Edit goal",
       editTitle: "Edit goal",

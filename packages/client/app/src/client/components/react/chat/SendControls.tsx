@@ -203,7 +203,7 @@ export const SendStatus = memo(function SendStatus({ sessionId, hidden = false, 
       {!!queued.length && <QueuedMessageList className={cn((rows.length || orchestratorModel) && 'border-t border-border/60')} sessionId={sessionId} items={queued} parked={parked} steerable={!!queue?.running} />}
       {!!batch.length && <div className={cn('flex min-h-0 flex-col', (rows.length || orchestratorModel || queued.length) && 'border-t border-border/60')}><SubAgentStatusRow key={sessionId} batch={batch} status={subAgents.status} idle={!state?.running && !queue?.running} cwd={session?.cwd ?? ''} /></div>}
       {!!todos.length && <div className={cn('flex min-h-0 flex-col', (rows.length || orchestratorModel || queued.length || batch.length) && 'border-t border-border/60')}><TodoStatus key={sessionId} todos={todos} /></div>}
-      {goal && <div className={cn((rows.length || orchestratorModel || queued.length || batch.length || todos.length) && 'border-t border-border/60')}><GoalStatus key={sessionId} sessionId={sessionId} /></div>}
+      {goal && <div className={cn('shrink-0', (rows.length || orchestratorModel || queued.length || batch.length || todos.length) && 'border-t border-border/60')}><GoalStatus key={sessionId} sessionId={sessionId} /></div>}
     </div>}
   </div>
 })

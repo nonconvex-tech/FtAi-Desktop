@@ -9,6 +9,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { resolveSessionWorkspace } from '@/lib/workspace'
 import { chatErrorOf, chatErrorTitleKey } from '@/lib/chat-error'
+import { goalVisibleRounds } from '@/lib/chat-goal'
 import { formatMessageTime } from '@/lib/time'
 import { taskItemStatus } from '@/lib/chat-task'
 import { numberMessageAnnotations, applyMessageAnnotationHighlights, updateMessageAnnotationActiveState, fileSelectionReferences, otherNonMessageReferences } from '@/lib/chat-annotation'
@@ -69,7 +70,7 @@ const AssistantCopyButton = memo(function AssistantCopyButton({ answer, content 
 export const Message = memo(function Message({ entry, cwd: providedCwd, embedded = false, last = false, canEdit, canFork, historical = false }: {
   entry: PresentedChatMessage; cwd?: string; embedded?: boolean; last?: boolean; canEdit?: boolean; canFork?: boolean; historical?: boolean
 }) {
-  const { message } = entry, application = useApplication(), messages = useCoreMessages(), { t } = messages
+  const { message } = entry, application = useApplication(), messages = useCoreMessages(), { t, n } = messages
   // 相对资源仍按所属对话解析；只订阅实际 cwd，避免滚动/其他消息增量替换会话对象时重绘整列气泡。
   const cwd = useStore(application.workspace.store, state => {
     if (providedCwd != null) return providedCwd
@@ -88,6 +89,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const responding = layout.blocks[layout.blocks.length - 1]?.type === 'text' || (!layout.blocks.length && !!message.content)
   const runPhase: RunStatusPhase = responding ? 'responding' : message.hiddenReasoningStartedAt !== undefined ? 'thinking' : 'waiting'
   const lastStreamActivityAt = message.lastActivityAt ?? message.createdAt
+  const completedGoalRounds = message.completedGoalRounds === undefined ? undefined : goalVisibleRounds(message.completedGoalRounds)
   const answer = collapsed ? layout.answer : EMPTY_ANSWER, intermediate = collapsed ? layout.intermediate : layout.visible
   const hasTrajectory = intermediate.length > 0 || entry.turnHistory.length > 0
   const hasSkills = isPromptMessage(message) && !!message.skills?.length
@@ -216,7 +218,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     {/* 复制与分叉只在最后一条、目标完成或分叉中常显，其余悬停才出现；模型与用量、完成时间始终悬停显现。 */}
     {!streaming && !entry.turnContinues && !embedded && <div className="flex items-center gap-1.5 pt-1">
       <div className={'flex items-center gap-1 text-muted-foreground'+(last || message.completedGoalRounds !== undefined || forking ? '' : ' invisible group-hover:visible')}><AssistantCopyButton answer={answer} content={message.content} />{canFork !== false && <MessageAction sessionId={message.sessionId} messageId={message.id} kind="fork" shown={canFork} hasTurnId={!!message.turnId} />}{message.turnUsage && <TurnUsageButton sessionId={message.sessionId} usage={message.turnUsage} />}</div>
-      {message.completedGoalRounds !== undefined && <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground"><span aria-hidden="true">|</span><span className="tabular-nums">{t('chat.goal.completedSummary', { count: message.completedGoalRounds })}</span></span>}
+      {completedGoalRounds !== undefined && <span className="inline-flex items-center gap-1 text-2xs text-muted-foreground"><span aria-hidden="true">|</span><span className="tabular-nums">{completedGoalRounds !== null ? t('chat.goal.completedSummary', { count: n(completedGoalRounds) }, completedGoalRounds) : t('chat.goal.completed')}</span></span>}
       <span className="invisible text-2xs text-muted-foreground/60 group-hover:visible">{formatMessageTime(message.endedAt ?? message.createdAt, messages.locale(), t('time.yesterday'))}</span>
     </div>}
   </article>

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { IconArrowsExchange, IconTarget, IconPencil, IconPlayerPause, IconPlayerPlay, IconTrash, IconLoader2, IconListCheck, IconChevronDown, IconCircle, IconCircleDot, IconCircleCheck } from '@tabler/icons-react'
 import type { ChatGoal, ChatTodo } from '@/types'
-import { composerVisibleGoal, goalDisplayStatus, goalToggleAction } from '@/lib/chat-goal'
+import { composerVisibleGoal, goalDisplayStatus, goalToggleAction, goalVisibleRounds } from '@/lib/chat-goal'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Button } from '../ui/Button'
@@ -51,26 +51,42 @@ export function GoalStatus({ sessionId }: { sessionId: string }) {
   const app = useApplication(), { t, n } = useCoreMessages()
   const goal = composerVisibleGoal(useStore(app.goals.store, state => state.goals.get(sessionId)))
   const sending = useStore(app.sending.store, state => state.sessions.get(sessionId))
+  const [expanded, setExpanded] = useState(false)
   const [dialog, setDialog] = useState<{ action: 'edit' | 'clear'; goal: ChatGoal } | null>(null)
   if (!goal) return null
   // 只在目标动作进行中禁用，发送准备阶段按钮仍可点。
   const busy = !!sending?.goalAction, toggle = goalToggleAction(goal)
+  const rounds = goalVisibleRounds(goal.roundsStarted)
   const action = (expected: ChatGoal, kind: GoalAction, value?: string) => { void app.sending.changeGoal(sessionId, expected, kind, value) }
-  return <section className={STATUS_ROW} aria-label={t('chat.goal.label')} aria-busy={busy}>
-    <IconTarget className={STATUS_ICON} aria-hidden="true" />
-    <div className="flex min-w-0 flex-1 items-baseline gap-1.5" aria-live="polite" aria-atomic="true"><span className={STATUS_TITLE}>{t('chat.goal.status.'+goalDisplayStatus(goal))}</span>
-      <Tooltip><TooltipTrigger asChild><span tabIndex={0} className={cn(STATUS_DETAIL, 'soft-ring flex-1 rounded-md focus-visible:soft-ring-active')}>{goal.objective}</span></TooltipTrigger><TooltipContent side="top" className="max-w-md"><p className="whitespace-pre-wrap">{goal.objective}</p>{goal.phase === 'blocked' && goal.blockedReason && <p className="mt-1">{t('chat.goal.blockedReason', { reason: goal.blockedReason })}</p>}</TooltipContent></Tooltip>
-      <span className={STATUS_META} aria-live="off">{t('chat.goal.rounds', { count: n(goal.roundsStarted) })}</span>
+  return <section aria-label={t('chat.goal.label')} aria-busy={busy}>
+    {/* 左内边距放在展开按钮内，保证焦点环几何与上方待办行一致；外层不加 min-h-0，避免待办展开时压缩 Goal 行。 */}
+    <div className="flex h-7 shrink-0 items-center gap-1 pr-3">
+      {/* 点击左侧目标区域可展开/收起完整目标说明，右侧操作按钮保持独立兄弟节点避免嵌套 button。 */}
+      <button type="button" className="soft-ring flex h-full min-w-0 flex-1 items-center gap-2 rounded-md pl-3 pr-1.5 text-left focus-visible:soft-ring-active" aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
+        <IconTarget className={STATUS_ICON} aria-hidden="true" />
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          {/* aria-live 只包状态标题，避免展开/收起切换截断文本时读屏软件重复播报整段目标。 */}
+          <span className={STATUS_TITLE} aria-live="polite" aria-atomic="true">{t('chat.goal.status.'+goalDisplayStatus(goal))}</span>
+          {!expanded && <span className={cn(STATUS_DETAIL, 'flex-1')}>{goal.objective}</span>}
+        </span>
+        {rounds !== null && <span className={STATUS_META} aria-live="off">{t('chat.goal.rounds', { count: n(rounds) })}</span>}
+        <IconChevronDown className={cn(STATUS_CHEVRON, expanded && 'rotate-180')} aria-hidden="true" />
+      </button>
+      <div className="flex shrink-0 items-center gap-1" role="group" aria-label={t('chat.goal.actions')}>
+        {(['edit', ...(toggle ? [toggle] : []), 'clear'] as GoalAction[]).map(kind => {
+          const name = kind === 'clear' ? 'delete' : kind, Glyph = kind === 'edit' ? IconPencil : kind === 'pause' ? IconPlayerPause : kind === 'resume' ? IconPlayerPlay : IconTrash
+          return <Tooltip key={kind}><TooltipTrigger asChild><Button variant="ghost" size="icon-2xs" className={kind === 'clear' ? 'text-muted-foreground hover:bg-destructive/10 hover:text-destructive' : 'text-muted-foreground hover:text-foreground'} disabled={busy} aria-label={t('chat.goal.'+name)} onClick={() => {
+            if (kind === 'edit' || kind === 'clear') setDialog({ action: kind, goal: structuredClone(goal) })
+            else action(goal, kind)
+          }}>{sending?.goalAction === kind ? <IconLoader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Glyph className="size-3.5" />}</Button></TooltipTrigger><TooltipContent side="top">{t('chat.goal.'+name)}</TooltipContent></Tooltip>
+        })}
+      </div>
     </div>
-    <div className="flex shrink-0 items-center gap-1" role="group" aria-label={t('chat.goal.actions')}>
-      {(['edit', ...(toggle ? [toggle] : []), 'clear'] as GoalAction[]).map(kind => {
-        const name = kind === 'clear' ? 'delete' : kind, Glyph = kind === 'edit' ? IconPencil : kind === 'pause' ? IconPlayerPause : kind === 'resume' ? IconPlayerPlay : IconTrash
-        return <Tooltip key={kind}><TooltipTrigger asChild><Button variant="ghost" size="icon-2xs" className={kind === 'clear' ? 'text-muted-foreground hover:bg-destructive/10 hover:text-destructive' : 'text-muted-foreground hover:text-foreground'} disabled={busy} aria-label={t('chat.goal.'+name)} onClick={() => {
-          if (kind === 'edit' || kind === 'clear') setDialog({ action: kind, goal: structuredClone(goal) })
-          else action(goal, kind)
-        }}>{sending?.goalAction === kind ? <IconLoader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Glyph className="size-3.5" />}</Button></TooltipTrigger><TooltipContent side="top">{t('chat.goal.'+name)}</TooltipContent></Tooltip>
-      })}
-    </div>
+    {/* 展开正文自带 max-h-24 内部滚动，避免挤压同一状态卡里的队列或展开待办。 */}
+    {expanded && <div className="max-h-24 overflow-y-auto overscroll-contain px-3 pb-2 text-xs">
+      <p className="text-selectable whitespace-pre-wrap wrap-anywhere leading-relaxed text-foreground">{goal.objective}</p>
+      {goal.phase === 'blocked' && goal.blockedReason && <p className="text-selectable mt-1.5 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{t('chat.goal.blockedReason', { reason: goal.blockedReason })}</p>}
+    </div>}
     <span className="sr-only" aria-live="polite">{sending?.goalAction && t('chat.goal.pending.'+(sending.goalAction === 'clear' ? 'delete' : sending.goalAction))}</span>
     <Dialog open={!!dialog} onOpenChange={open => { if (!open) setDialog(null) }}>
       {dialog?.action === 'edit' && <GoalEditDialog initial={dialog.goal.objective} onCancel={() => setDialog(null)} onConfirm={value => { action(dialog.goal, 'edit', value); setDialog(null) }} />}

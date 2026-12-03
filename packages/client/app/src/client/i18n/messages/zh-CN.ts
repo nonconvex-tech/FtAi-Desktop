@@ -2584,6 +2584,7 @@ const zhCN = {
       },
       rounds: "第 {count} 轮",
       blockedReason: "阻塞原因：{reason}",
+      completed: "已完成目标",
       completedSummary: "已完成目标，共 {count} 轮",
       edit: "编辑目标",
       editTitle: "编辑目标",

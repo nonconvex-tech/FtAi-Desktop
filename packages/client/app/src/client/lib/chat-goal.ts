@@ -23,3 +23,11 @@ export function goalToggleAction(goal: ChatGoal): GoalToggleAction | null {
 export function composerVisibleGoal(goal: ChatGoal | null | undefined): ChatGoal | null {
   return !goal || goal.phase === "complete" ? null : goal;
 }
+
+/**
+ * 界面展示的续跑轮数：宿主的 `roundsStarted` 仅统计自动续跑轮次，创建后尚未进入自动续跑
+ * （例如模型在用户首轮直接调用 `create_goal` 执行期间）为 0，界面不显示「第 0 轮」或「共 0 轮」。
+ */
+export function goalVisibleRounds(roundsStarted: number): number | null {
+  return roundsStarted > 0 ? roundsStarted : null;
+}

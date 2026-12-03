@@ -3,6 +3,7 @@ import {
   composerVisibleGoal,
   goalDisplayStatus,
   goalToggleAction,
+  goalVisibleRounds,
 } from "@/components/app/chat/goal-status.ts";
 import type { ChatGoal } from "@/types";
 
@@ -39,4 +40,10 @@ test("输入框上方不显示已完成的 Goal", () => {
   expect(composerVisibleGoal(null)).toBeNull();
   expect(composerVisibleGoal(goal("complete"))).toBeNull();
   expect(composerVisibleGoal(goal("paused"))?.phase).toBe("paused");
+});
+
+test("尚未进入自动续跑时不展示 0 轮，进入后展示对应轮次", () => {
+  expect(goalVisibleRounds(0)).toBeNull();
+  expect(goalVisibleRounds(1)).toBe(1);
+  expect(goalVisibleRounds(3)).toBe(3);
 });
