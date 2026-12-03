@@ -210,7 +210,9 @@ describe("图片链接与正文普通链接共用打开方式", () => {
         const link = root.querySelector('a[data-resource-href]')!;
         await import('react').then(({ act }) => act(async () => { link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })); }));
         expect(fixture.services.content.links.resolve).toHaveBeenCalledWith(href, CWD);
-        expect(fixture.app.content.store.getState().target?.value).toBe(href);
+        // 带来源会话的网页链接直接在右栏内置浏览器打开，不弹确认
+        expect(fixture.app.content.store.getState().target).toBeNull();
+        expect([...fixture.app.browserRuntime.store.getState().tabs.values()].map(tab => tab.url)).toEqual([href]);
       } finally { await app.unmount(); }
     }
   });
