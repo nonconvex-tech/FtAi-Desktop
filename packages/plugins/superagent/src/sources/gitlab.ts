@@ -52,7 +52,7 @@ interface Todo {
   author?: { username?: string; name?: string }
   action_name: string
   target_type: string
-  target?: { iid?: number; title?: string; web_url?: string }
+  target?: { iid?: number; title?: string; web_url?: string; author?: { username?: string; name?: string } }
   target_url?: string
   body?: string
   created_at: string
@@ -100,11 +100,13 @@ export class GitlabClient implements HostClient {
     const latest = todos.length ? Math.max(...todos.map(todo => Date.parse(todo.created_at))) : null
     const events = todos.filter(todo => projectSet.has((todo.project?.path_with_namespace ?? '').toLowerCase()) && todo.target?.iid !== undefined).map(todo => {
       const project = todo.project!.path_with_namespace!
+      // 用户自己加的 To-Do（marked）的 author 是用户本人：改记 Issue / MR 的作者，免得执行模型说成是用户自己提的
+      const author = todo.action_name === 'marked' ? todo.target?.author : todo.author
       return hostEvent({
         id: `git:${this.host}:todo:${todo.id}`,
         thread: threadOf(this.host, project, todo.target_type === 'MergeRequest', todo.target!.iid!),
         at: Date.parse(todo.created_at),
-        author: todo.author?.name ?? todo.author?.username ?? '',
+        author: author?.name ?? author?.username ?? '',
         title: `${project} ${todo.target_type === 'MergeRequest' ? '!' : '#'}${todo.target!.iid} ${todo.target?.title ?? ''}`.trim(),
         text: todo.body ?? '',
         url: todo.target_url ?? todo.target?.web_url ?? null,

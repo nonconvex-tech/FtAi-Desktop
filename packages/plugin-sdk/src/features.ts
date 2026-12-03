@@ -42,7 +42,8 @@ export interface FeatureView {
   context?: ComponentType
   /**
    * 视图托管的会话：主列显示的会话，右栏、子 agent 与作用于主列的快捷键都跟着它，首页的当前会话保持不变（同已安排页）。
-   * 返回 null 表示此刻没有会话；变化时 invalidate。给了它就按会话使用右栏，不再看 `sidePanel`。
+   * 返回 null 表示此刻没有会话；变化时 invalidate。有会话时按会话使用右栏，不看 `sidePanel`；
+   * 没有会话时按 `sidePanel` 用页面自己的右栏（作用域 `feature:<id>`），没声明就没有右栏。
    */
   session?(): string | null
   onOpen?(): void

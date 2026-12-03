@@ -17,6 +17,7 @@ import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
 import { GitFeed } from './sources/git-feed.ts'
 import { inboxFeed, watchInbox } from './sources/inbox.ts'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { repoRemote } from './repos.ts'
 import { validateSettings } from './settings.ts'
@@ -72,7 +73,7 @@ export class Superagent extends TypertRemoteService {
       git: host => this.git.client(host),
       feedTools: () => this.feeds.tools(state(store).settings),
       hints: () => this.feeds.hints(state(store).settings),
-      repoNames: async () => new Map(await Promise.all(state(store).settings.repos.map(async repo => [repo.path, (await repoRemote(repo.path))?.project ?? ''] as const))),
+      repos: () => this.localRepos(store),
       changed: () => this.changed(),
     }))
     this.executor = this.store.then(store => new Executor(ctx, store, {
@@ -282,6 +283,16 @@ export class Superagent extends TypertRemoteService {
     const lists = await Promise.all(providers.map(async provider => (await this.home.llm.listModels(provider.id).catch(() => []))
       .map(model => ({ provider: provider.id, providerName: provider.name, model: model.id, name: model.name }))))
     return lists.flat()
+  }
+
+  /**
+   * 评估与开工单可用的本地仓库：勾选的，加上应用里根目录有 `.git` 的项目（不往子目录或别处找）。路径 → 项目路径。
+   * 读不出项目列表时只给勾选的。
+   */
+  private async localRepos(store: Store): Promise<Map<string, string>> {
+    const workspaces = await this.home.workspaceRegistry.list().catch(() => [])
+    const paths = new Set([...state(store).settings.repos.map(repo => repo.path), ...workspaces.map(workspace => workspace.path).filter(path => existsSync(join(path, '.git')))])
+    return new Map(await Promise.all([...paths].map(async path => [path, (await repoRemote(path))?.project ?? ''] as const)))
   }
 
   private async repoCandidates(): Promise<RepoCandidate[]> {

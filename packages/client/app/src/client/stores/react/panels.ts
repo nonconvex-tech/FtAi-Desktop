@@ -587,8 +587,11 @@ export function createPanels(
         const registry = features.registry.store.getState().registrations,
           view = features.store.getState().view
         const feature = registry.find((r) => 'feature:' + r.feature.id === view && r.feature.view)
-        const host = hosted(), id = host ? host.session : app.workspace.store.getState().currentSessionId
+        const hosting = hosted(), id = hosting ? hosting.session : app.workspace.store.getState().currentSessionId
         if (id !== store.getState().mainSessionId) store.setState({ mainSessionId: id })
+        // 托管会话的视图此刻没有会话、又声明了 `sidePanel` 时，右栏按功能页自己的来（作用域 `feature:<id>`），
+        // 例如主动助理的建议还没有会话，卡片上的链接仍能在右栏浏览器打开；有会话时右栏跟着会话。
+        const host = hosting && (hosting.session || !feature?.feature.view?.sidePanel) ? hosting : undefined
         const key = host ? (id ? chatScopeKey(id) : null) : coreView === 'chat' ? (feature?.feature.view?.sidePanel ? view : !view && id ? chatScopeKey(id) : null) : null
         if (key !== store.getState().scopeKey)
           store.setState({
@@ -923,6 +926,8 @@ export function createPanels(
     })
   )
   function browserOnly() {
+    // 托管会话的视图有会话时右栏属于那个会话，不受页面 `sidePanel` 限制（与 sync 中 host 的判断一致）。
+    if (hosted()?.session) return false
     const view = features.store.getState().view
     return (
       !!view &&

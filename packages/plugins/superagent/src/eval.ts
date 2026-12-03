@@ -34,8 +34,11 @@ export interface EvaluatorDeps {
   feedTools(): string[]
   /** 开着的来源怎么读上下文。 */
   hints(): SourceHint[]
-  /** 勾选仓库的路径 → 项目路径（给模型看）。 */
-  repoNames(): Promise<Map<string, string>>
+  /**
+   * 给模型看、开工单时可选的本地仓库：路径 → 项目路径（认不出远程时为空串）。
+   * 不止勾选的：勾选只决定读哪些仓库的 Git 事件，别的来源（如聊天）提到的代码任务也要能落到用户应用里的任一仓库。
+   */
+  repos(): Promise<Map<string, string>>
   /** 记录变了（事件的去向、新工单）。 */
   changed(): void
 }
@@ -95,8 +98,7 @@ export class Evaluator {
     let failed = false
     try {
       const { agent } = await this.session()
-      const settings = state(this.store).settings
-      const text = batchInput(candidates, liveTickets(this.store), settings, await this.deps.repoNames())
+      const text = batchInput(candidates, liveTickets(this.store), await this.deps.repos())
       await agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'superagent-batch' } }))
       const timer = new AbortController()
       const finished = await Promise.race([agent.whenIdle().then(() => true), sleep(this.timeoutMs, false, { signal: timer.signal })])
@@ -150,7 +152,8 @@ export class Evaluator {
     const options = agentOptions(choice)
     const setup = (agentCtx: Context) => {
       agentCtx.tools.register(routeTool(async decisions => {
-        const results = await applyRoute(this.store, state(this.store).settings, this.batch, decisions, Date.now())
+        const repos = [...(await this.deps.repos()).keys()].map(path => ({ path }))
+        const results = await applyRoute(this.store, state(this.store).settings, this.batch, decisions, Date.now(), repos)
         this.deps.changed()
         return results
       }))

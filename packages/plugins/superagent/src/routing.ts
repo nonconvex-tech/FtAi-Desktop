@@ -91,9 +91,9 @@ const newTicketId = (now: number) => `t${now.toString(36)}${Math.random().toStri
 
 /**
  * 记下主会话给的去向，逐项处理，一项被拒不影响其他项。只认这一批交给它的事件（`batch`）。
- * 开新工单：只观察时记成建议，自动时排队。
+ * 开新工单：只观察时记成建议，自动时排队。`repos`：工单能落到的本地仓库（给模型列出的那些），默认只有勾选的。
  */
-export async function applyRoute(store: Store, settings: Settings, batch: ReadonlySet<string>, decisions: RouteDecision[], now: number): Promise<RouteResult[]> {
+export async function applyRoute(store: Store, settings: Settings, batch: ReadonlySet<string>, decisions: RouteDecision[], now: number, repos: readonly { path: string }[] = settings.repos): Promise<RouteResult[]> {
   const triggers = store.table('triggers'), tickets = store.table('tickets')
   const results: RouteResult[] = []
   // 这一次调用里已经有去向的事件：一条消息最多开一个工单
@@ -125,14 +125,14 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
     // accept
     const title = decision.title?.trim()
     if (!title) { results.push({ ...head, refused: 'accept needs a title' }); continue }
-    if (decision.repo && !settings.repos.some(repo => repo.path === decision.repo)) { results.push({ ...head, refused: 'repo is not one of the listed repositories' }); continue }
+    if (decision.repo && !repos.some(repo => repo.path === decision.repo)) { results.push({ ...head, refused: 'repo is not one of the listed repositories' }); continue }
     const members = [trigger, ...(decision.also_trigger_ids ?? []).filter(id => id !== trigger.id).map(open).filter((item): item is Trigger => item !== undefined)]
     const id = newTicketId(now)
     const ticket: Ticket = {
       id, title, status: settings.mode === 'auto' ? 'queued' : 'suggested', createdAt: now, updatedAt: now, endedAt: null,
       triggerIds: members.map(member => member.id), threads: [...new Set(members.map(member => member.thread))],
       // 没给仓库时按 Git 事件的远程补上（主会话常漏填）；明确给了的以它为准
-      judgment: reason, repo: decision.repo ?? await repoOfThread(settings.repos, trigger.thread),
+      judgment: reason, repo: decision.repo ?? await repoOfThread(repos, trigger.thread),
       sessionId: null, worktree: null, reportedAt: null, inbox: [],
     }
     await tickets.put(id, ticket)

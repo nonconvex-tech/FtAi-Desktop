@@ -80,6 +80,17 @@ it('历史文件附件先取宿主只读副本再定位，保持 Finder 动作�
 it('网站内置打开经公开解析服务，携带来源会话；并拒绝已撤销工作区的迟到URL',async()=>{
   const {services:s,content:c}=fixture(),wait=deferred<string>(),browser=vi.fn(()=>true),port={file:vi.fn(()=>true),review:vi.fn(()=>true),browser};s.web.resolve=vi.fn(()=>wait.promise);const detach=c.attachWorkspace(port);const artifact={kind:'website' as const,path:'/tmp/site/index.html',fallbackTitle:'site'},target={kind:'builtInPreview' as const,id:'builtin',label:'builtin'};const p=c.openArtifact(artifact,target,'a');detach();wait.resolve('ftai-preview://site/');await expect(p).rejects.toHaveProperty('code','openUnavailable');expect(browser).not.toHaveBeenCalled();c.attachWorkspace(port);await c.openArtifact(artifact,target,'a');expect(browser).toHaveBeenCalledWith('ftai-preview://site/','a');c.dispose()
 })
+it('会话消息里的网页链接在内置浏览器打开；没有来源会话或开不了时退回确认弹窗', async () => {
+  const { services: s, content: c } = fixture(), browser = vi.fn(() => true), port = { file: vi.fn(() => true), review: vi.fn(() => true), browser }
+  c.attachWorkspace(port); s.links.resolve.mockResolvedValue({ kind: 'url', value: 'https://git.test/mr/1' })
+  await c.requestLink('https://git.test/mr/1', undefined, 'a')
+  expect(browser).toHaveBeenCalledExactlyOnceWith('https://git.test/mr/1', 'a'); expect(c.store.getState().target).toBeNull()
+  await c.requestLink('https://git.test/mr/1')
+  expect(browser).toHaveBeenCalledOnce(); expect(c.store.getState().target).toEqual({ kind: 'url', value: 'https://git.test/mr/1' })
+  c.close(); browser.mockReturnValue(false)
+  await c.requestLink('https://git.test/mr/1', undefined, 'a')
+  expect(c.store.getState().target).toEqual({ kind: 'url', value: 'https://git.test/mr/1' }); c.dispose()
+})
 it('文件链接在解析期间来源卸载后不再打开标签或确认弹窗',async()=>{
   const {services:s,content:c}=fixture(),wait=deferred<{kind:'path';value:string}>(),port={file:vi.fn(()=>true),review:vi.fn(()=>true),browser:vi.fn(()=>true)};c.attachWorkspace(port);s.links.resolve.mockReturnValue(wait.promise);let active=true;const pending=c.requestLink('/tmp/file',undefined,'a',()=>active);active=false;wait.resolve({kind:'path',value:'/tmp/file'});await pending;expect(port.file).not.toHaveBeenCalled();expect(c.store.getState().target).toBeNull();c.dispose()
 })

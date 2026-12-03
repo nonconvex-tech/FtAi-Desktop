@@ -205,6 +205,9 @@ export function createContent(services: ContentServices, notices: ContentNotices
         const target = await services.links.resolve(href, cwd)
         if (!disposed && request === version && sourceActive && !sourceActive()) { close(); return }
         if (!disposed && request === version && target.kind === 'path' && workspace?.file(target.value, ownerId, target.line)) { close(); return }
+        // 会话消息里的网页链接（带来源会话）直接在内置浏览器侧栏打开，不弹确认；会话已归档或此处开不了浏览器时退回确认后用系统浏览器打开。
+        // 不带来源会话的调用方（插件正文、附件按钮等）照旧走确认。
+        if (!disposed && request === version && target.kind === 'url' && ownerId && workspace?.browser(target.value, ownerId)) { close(); return }
         if (!disposed && request === version) store.setState({ target, pending: null })
       } catch (error) {
         if (disposed || request !== version) return
