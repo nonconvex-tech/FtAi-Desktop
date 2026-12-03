@@ -8,9 +8,11 @@ import {
   IconFolder,
   IconMessageCircle,
   IconSearch,
+  IconTrash,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { NO_REMOTE_DEVICES } from "@/composables/react/useSessionStates";
 import { useShell } from "@/composables/react/useShell";
 import { formatDateTime } from "@/lib/time";
 import { SettingsPage } from "./SettingsPage";
@@ -35,9 +37,13 @@ export function ArchivedSettings() {
   const app = useApplication(),
     workspace = useStore(app.workspace.store),
     pending = useStore(app.sessionOperations.store, (state) => state.pending),
+    devices = useStore(app.remoteDevices?.store ?? NO_REMOTE_DEVICES, (state) => state.devices),
     shell = useShell(),
     messages = useCoreMessages(),
     { t } = messages;
+  const offlineDevices = new Set(
+    devices.filter((device) => device.status.kind !== "ready").map((device) => device.serverId),
+  );
   const [query, setQuery] = useState(""),
     [sort, setSort] = useState("updatedAt"),
     [filter, setFilter] = useState("__all__");
@@ -258,33 +264,55 @@ export function ArchivedSettings() {
               </span>
             }
           >
-            {group.sessions.map((session) => (
-              <SettingsRow
-                key={session.id}
-                title={session.title || t("session.newSession")}
-                description={formatDateTime(
-                  session.updatedAt,
-                  messages.locale(),
-                )}
-                truncateTitle
-                action={
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 shrink-0 px-3"
-                    disabled={
-                      pending.has(session.id) ||
-                      !app.sessionOperations.canOperate(session.id, "restore")
-                    }
-                    onClick={() => {
-                      void restore(session.id);
-                    }}
-                  >
-                    {t("settings.archivedProjects.restore")}
-                  </Button>
-                }
-              />
-            ))}
+            {group.sessions.map((session) => {
+              const offline = session.device !== undefined && offlineDevices.has(session.device);
+              return (
+                <SettingsRow
+                  key={session.id}
+                  title={session.title || t("session.newSession")}
+                  description={formatDateTime(
+                    session.updatedAt,
+                    messages.locale(),
+                  )}
+                  truncateTitle
+                  action={
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8 shrink-0 px-3"
+                        disabled={
+                          offline ||
+                          pending.has(session.id) ||
+                          !app.sessionOperations.canOperate(session.id, "restore")
+                        }
+                        onClick={() => {
+                          void restore(session.id);
+                        }}
+                      >
+                        {t("settings.archivedProjects.restore")}
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="group h-8 shrink-0 gap-1.5 px-3"
+                        disabled={
+                          offline ||
+                          pending.has(session.id) ||
+                          !app.sessionOperations.canRequestDelete(session.id)
+                        }
+                        onClick={() => {
+                          void app.sessionOperations.requestDelete(session.id);
+                        }}
+                      >
+                        <IconTrash className="size-4 group-hover:text-destructive" />
+                        {t("common.delete")}
+                      </Button>
+                    </div>
+                  }
+                />
+              );
+            })}
           </SettingsGroup>
         ))
       )}

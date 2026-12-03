@@ -49,6 +49,8 @@ type ProjectDialog =
   | { kind: 'addServer' }
   /** 多选后的批量归档：`ids` 是要归档的（已剔掉运行中的），`skipped` 是剔掉的条数。 */
   | { kind: 'batchArchive'; ids: readonly string[]; taskCount: number; skipped: number }
+  /** 多选后的批量永久删除：`ids` 是要删除的（已剔掉运行中的），`skipped` 是剔掉的条数，`worktreeCount` 是将一并删除的托管工作树数。 */
+  | { kind: 'batchDelete'; ids: readonly string[]; taskCount: number; worktreeCount: number; skipped: number }
 
 /** 侧栏操作归窗口实例；请求完成只更新捕获的项目/草稿，不凭当前选中项猜目标。 */
 export function createSidebar(
@@ -780,6 +782,42 @@ export function createSidebar(
       if (!dialog || dialog.kind !== 'batchArchive' || !active()) return false
       store.setState({ dialog: null, selection: new Set(), anchor: null })
       const result = await app.sessionOperations.archiveMany(dialog.ids)
+      return result.failed === 0
+    },
+    /** 批量永久删除先弹破坏性确认框：写明条数、连带删除的已安排任务与独享工作树、以及跳过的运行中会话。 */
+    requestBatchDelete(ids: readonly string[]) {
+      const operable = ids.filter((id) => app.sessionOperations.canOperate(id, 'delete'))
+      if (!operable.length) {
+        app.foundation.notices.showNotice('error', t('sidebar.batch.nothingToDelete'))
+        return Promise.resolve(false)
+      }
+      const selectedSet = new Set(operable)
+      const worktreePaths = new Set<string>()
+      for (const id of operable) {
+        const worktree = app.workspace.getSession(id)?.worktree
+        if (worktree && app.sessionOperations.hasUnsharedWorktree(id, selectedSet)) worktreePaths.add(worktree.path)
+      }
+      return run(async () => {
+        const tasks = await services!.schedules.catalog()
+        if (active())
+          store.setState({
+            dialog: {
+              kind: 'batchDelete',
+              ids: operable,
+              skipped: ids.length - operable.length,
+              taskCount: tasks.filter((task) => operable.includes(task.sessionId) && task.status !== 'inactive').length,
+              worktreeCount: worktreePaths.size
+            },
+            error: ''
+          })
+      }, 'sidebar.deleteFailed')
+    },
+    /** 确认即关闭对话框、清空选择，逐条永久删除；不可撤销。 */
+    async confirmBatchDelete() {
+      const dialog = store.getState().dialog
+      if (!dialog || dialog.kind !== 'batchDelete' || !active()) return false
+      store.setState({ dialog: null, selection: new Set(), anchor: null })
+      const result = await app.sessionOperations.deleteMany(dialog.ids)
       return result.failed === 0
     },
     /** 快捷键：按侧栏可见顺序切到上一条或下一条，首尾相接。 */

@@ -648,7 +648,8 @@ export const Sidebar = memo(function Sidebar({
         shell.features.store.getState().view ||
         sb.searchOpen ||
         sb.dialog ||
-        app.sessionOperations.store.getState().archivePrompt
+        app.sessionOperations.store.getState().archivePrompt ||
+        app.sessionOperations.store.getState().deletePrompt
       )
         return
       sidebar.clearSelection()
@@ -2133,8 +2134,9 @@ const SessionRow = memo(function SessionRow({
     batchSelection && batchSelection.size >= 2 && batchSelection.has(id)
       ? [...batchSelection]
       : null
-  const archiving =
-    useStore(app.sessionOperations.store, (state) => state.pending.get(id)) === 'archive'
+  const pendingAction = useStore(app.sessionOperations.store, (state) => state.pending.get(id))
+  const archiving = pendingAction === 'archive'
+  const deleting = pendingAction === 'delete'
   useStore(app.workspace.store, (state) => state.operatingSessionIds.has(id))
   // 置顶、归档能否操作还看应用是否就绪；冷启动时列表先于就绪渲染，不订阅它按钮会一直停在禁用。
   useStore(app.store, (state) => state.phase)
@@ -2150,7 +2152,8 @@ const SessionRow = memo(function SessionRow({
       ? (fallbackStatus ?? 'idle')
       : status
   const canPin = !offline && app.sessionOperations.canOperate(id, 'pin')
-  const canArchive = !offline && !archiving && app.sessionOperations.canRequestArchive(id)
+  const canArchive = !offline && !archiving && !deleting && app.sessionOperations.canRequestArchive(id)
+  const canDelete = !offline && !archiving && !deleting && app.sessionOperations.canRequestDelete(id)
   const canRename = !offline && app.sessionOperations.canOperate(id, 'rename')
   const showScheduled = shownStatus === 'idle' && task
   const showMark = shownStatus === 'idle' && !task && mark
@@ -2336,6 +2339,16 @@ const SessionRow = memo(function SessionRow({
               <IconArchive className="size-4" />
               {t('sidebar.archiveChat')}
             </ContextMenuItem>
+            <ContextMenuItem
+              className="text-destructive"
+              disabled={!canDelete}
+              onSelect={() => {
+                void app.sessionOperations.requestDelete(id)
+              }}
+            >
+              <IconTrash className="size-4" />
+              {t('sidebar.deleteChat')}
+            </ContextMenuItem>
           </>
         )}
       </ContextMenuContent>
@@ -2343,7 +2356,7 @@ const SessionRow = memo(function SessionRow({
   )
 })
 
-/** 选中多条时右键的批量菜单：同批量栏的置顶、已读与归档。 */
+/** 选中多条时右键的批量菜单：同批量栏的置顶、已读、归档与删除。 */
 function BatchMenuItems({ app, shell, ids }: { app: ReactApplication; shell: ReactShell; ids: readonly string[] }) {
   const { t, n } = useCoreMessages()
   const allPinned = ids.every((id) => app.workspace.getSession(id)?.pinned)
@@ -2362,6 +2375,10 @@ function BatchMenuItems({ app, shell, ids }: { app: ReactApplication; shell: Rea
       <ContextMenuItem onSelect={() => void shell.sidebar.requestBatchArchive(ids)}>
         <IconArchive className="size-4" />
         {t('sidebar.batch.menuArchive', count)}
+      </ContextMenuItem>
+      <ContextMenuItem className="text-destructive" onSelect={() => void shell.sidebar.requestBatchDelete(ids)}>
+        <IconTrash className="size-4" />
+        {t('sidebar.batch.menuDelete', count)}
       </ContextMenuItem>
     </>
   )

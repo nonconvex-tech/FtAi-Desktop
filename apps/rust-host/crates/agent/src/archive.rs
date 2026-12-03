@@ -61,11 +61,15 @@ pub(crate) fn register(ctx: &Context, engine: &Arc<Engine>) {
     ctx.on_waterfall::<PreStepPoint, _, _>(move |input: PreStep, next| {
         let engine = weak.clone();
         async move {
-            if let Some(engine) = engine.upgrade()
-                && let Some(workspaces) = engine.ctx.get(SESSION_WORKSPACES)
-                && under_archived(&engine, &*workspaces, &input.agent.id)
-            {
-                return PreStepDecision::Reject;
+            if let Some(engine) = engine.upgrade() {
+                if engine.is_deleting(&input.agent.id) {
+                    return PreStepDecision::Reject;
+                }
+                if let Some(workspaces) = engine.ctx.get(SESSION_WORKSPACES)
+                    && under_archived(&engine, &*workspaces, &input.agent.id)
+                {
+                    return PreStepDecision::Reject;
+                }
             }
             next.run(input).await
         }

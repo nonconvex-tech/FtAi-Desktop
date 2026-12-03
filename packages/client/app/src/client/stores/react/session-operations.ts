@@ -11,12 +11,18 @@ export interface SessionOperationServices {
   worktree: Pick<typeof worktreeService, 'snapshotState' | 'snapshot' | 'remove'>
   releaseChromeGroup(sessionId: string): void
 }
-type Action = 'rename' | 'pin' | 'archive' | 'restore' | 'cleanup'
+type Action = 'rename' | 'pin' | 'archive' | 'restore' | 'cleanup' | 'delete'
 interface ArchiveWindow { pinned: boolean; undo: boolean; resourcesReleased?: boolean }
+export interface DeletePromptState {
+  sessionId: string
+  running: boolean
+  taskCount: number
+  hasUnsharedWorktree: boolean
+}
 
 /** 元数据由宿主确认，操作与撤销窗口归应用实例；行卸载不丢提示或提前清理资源。 */
 export function createSessionOperations(workspace: ReactWorkspace,
-  service: Pick<SessionService, 'rename' | 'pin' | 'unpin' | 'archive' | 'unarchive'>,
+  service: Pick<SessionService, 'rename' | 'pin' | 'unpin' | 'archive' | 'unarchive' | 'delete'>,
   services: SessionOperationServices, notices: NoticeController,
   host: {
     ready(): boolean
@@ -29,25 +35,38 @@ export function createSessionOperations(workspace: ReactWorkspace,
   const store = createStore<{
     pending: ReadonlyMap<string, Action>; errors: ReadonlyMap<string, { action: Action; error: unknown }>
     archivePrompt: { sessionId: string; count: number; running?: boolean } | null
+    deletePrompt: DeletePromptState | null
     /** 归档提示或侧栏选项里点「已归档对话」时递增，由外壳订阅后打开「已归档对话」设置页（同数据源设置的 revealRevision）。 */
     revealArchivedRevision: number
-  }>(() => ({ pending: new Map(), errors: new Map(), archivePrompt: null, revealArchivedRevision: 0 }))
+  }>(() => ({ pending: new Map(), errors: new Map(), archivePrompt: null, deletePrompt: null, revealArchivedRevision: 0 }))
   const windows = new Map<string, ArchiveWindow>()
   const releases = new Set<() => void>()
   const requestingArchive = new Set<string>()
+  const requestingDelete = new Set<string>()
   let disposed = false
   const unsubscribe = workspace.store.subscribe(state => {
     if (disposed) return
     for (const id of windows.keys()) if (!state.sessions.get(id)?.archived) windows.delete(id)
     const prompt = store.getState().archivePrompt
     if (prompt && (!state.sessions.has(prompt.sessionId) || state.sessions.get(prompt.sessionId)?.archived)) store.setState({ archivePrompt: null })
+    const delPrompt = store.getState().deletePrompt
+    if (delPrompt && !state.sessions.has(delPrompt.sessionId)) store.setState({ deletePrompt: null })
   })
   const active = () => !disposed && host.ready()
+  /** 检查会话绑定的托管工作树是否只归它（排除 `excludeIds`）所有，用于决定永久删除时是否连带删除工作树。 */
+  function hasUnsharedWorktree(id: string, excludeIds?: ReadonlySet<string>): boolean {
+    const worktree = workspace.getSession(id)?.worktree
+    if (!worktree || worktree.cleanupSnapshot || worktree.handoff) return false
+    return ![...workspace.store.getState().sessions.values()].some(
+      s => s.id !== id && !excludeIds?.has(s.id) && s.worktree?.path === worktree.path
+    )
+  }
   function canOperate(id: string, action: Action) {
     const session = workspace.getSession(id)
+    const archiveAllowed = action === 'delete' ? true : action === 'restore' || action === 'cleanup' ? !!session?.archived : !session?.archived
     return active() && !!session && !session.ephemeralKind && !session.worktree?.handoff && ((action === 'rename' || action === 'pin') || !host.busy(id))
       && !workspace.store.getState().operatingSessionIds.has(id)
-      && (action === 'restore' || action === 'cleanup' ? !!session.archived : !session.archived)
+      && archiveAllowed
       && (action === 'rename' || !session.pending)
   }
   /** 侧栏用户发起归档：运行中会话也允许点击，经「停止并归档」确认后再停掉并归档（对齐 Codex）。 */
@@ -56,6 +75,14 @@ export function createSessionOperations(workspace: ReactWorkspace,
     if (!host.stop) return false
     const session = workspace.getSession(id)
     return active() && !!session && !session.ephemeralKind && !session.worktree?.handoff && !session.archived && !session.pending
+      && !workspace.store.getState().operatingSessionIds.has(id)
+  }
+  /** 发起单条永久删除：未归档与已归档会话均可删除；运行中会话经「停止并删除」确认后先停再删。 */
+  function canRequestDelete(id: string) {
+    if (canOperate(id, 'delete')) return true
+    if (!host.stop) return false
+    const session = workspace.getSession(id)
+    return active() && !!session && !session.ephemeralKind && !session.worktree?.handoff && !session.pending
       && !workspace.store.getState().operatingSessionIds.has(id)
   }
   /** `quiet`：用户没有发起的操作（自动归档）失败时只记日志，不弹提示。 */
@@ -145,7 +172,7 @@ export function createSessionOperations(workspace: ReactWorkspace,
     })
   }
   return {
-    store, canOperate, canRequestArchive, restore, cleanup,
+    store, canOperate, canRequestArchive, canRequestDelete, hasUnsharedWorktree, restore, cleanup,
     revealArchived() { if (!disposed) store.setState(state => ({ revealArchivedRevision: state.revealArchivedRevision + 1 })) },
     protectedForQuota(id: string) { return windows.has(id) || store.getState().pending.has(id) },
     rename(id: string, title: string) {
@@ -261,6 +288,117 @@ export function createSessionOperations(workspace: ReactWorkspace,
       return this.archive(sessionId, true)
     },
     dismissArchivePrompt() { if (!disposed) store.setState({ archivePrompt: null }) },
-    dispose() { if (disposed) return; disposed = true; unsubscribe(); for (const release of releases) release(); releases.clear(); windows.clear(); requestingArchive.clear(); store.setState({ pending: new Map(), errors: new Map(), archivePrompt: null }) },
+    /**
+     * 永久删除单条会话（须在确认弹窗后调用）：不可撤销，无定时恢复窗口。
+     * 先让宿主永久删除磁盘日志与附属记录，再清理前端状态；若绑定了未被其他会话共享的托管工作树，直接删除目录与分支而不留快照。
+     */
+    async deleteSession(id: string, options?: { silent?: boolean }) {
+      type DeleteWorktreeRef = { projectPath: string; worktreePath: string; branch: string; baseBranch: string; worktreeId: string }
+      const pendingWorktree: { ref: DeleteWorktreeRef | null } = { ref: null }
+      const deleted = await run(id, 'delete', 'sidebar.deleteFailed', async () => {
+        const session = workspace.getSession(id)
+        if (!session) return false
+        const worktree = session.worktree
+        const shouldRemove = hasUnsharedWorktree(id)
+        await workspace.hostWritesSettled(id)
+        if (!active() || host.busy(id)) return false
+        await service.delete(id)
+        if (disposed) return
+        windows.delete(id)
+        store.setState(state => ({
+          deletePrompt: state.deletePrompt?.sessionId === id ? null : state.deletePrompt,
+          archivePrompt: state.archivePrompt?.sessionId === id ? null : state.archivePrompt,
+        }))
+        workspace.removeSession(id)
+        if (shouldRemove && worktree) {
+          pendingWorktree.ref = { projectPath: worktree.projectPath, worktreePath: worktree.path, branch: worktree.branch, baseBranch: worktree.baseBranch, worktreeId: worktree.id }
+        }
+        if (!options?.silent) notices.showNotice('success', host.t('sidebar.deleteToast.message'))
+      })
+      const ref = pendingWorktree.ref
+      if (deleted && !disposed && ref) {
+        // 会话本身已永久删除，后续清理工作树失败只提示不回滚会话删除结果。
+        try {
+          const state = await services.worktree.snapshotState(ref)
+          if (!disposed && state.status === 'available') {
+            await services.worktree.remove(ref, true)
+            logger.info('[react:session-operations] deleted session worktree removed', { sessionId: id, path: ref.worktreePath })
+          }
+        } catch (error) {
+          if (!disposed) {
+            logger.warn('[react:session-operations] worktree removal after session delete failed', { sessionId: id, path: ref.worktreePath, error })
+            notices.showNotice('error', host.t('sidebar.deleteToast.worktreeCleanupFailed', { detail: error instanceof Error ? error.message : String(error) }))
+          }
+        }
+      }
+      return deleted
+    },
+    /** 批量永久删除（侧栏多选）：不可撤销，逐条执行并在结束后统一出一条提示。 */
+    async deleteMany(ids: readonly string[]) {
+      const deleted: string[] = []
+      let failed = 0
+      for (const id of ids) {
+        if (disposed) break
+        if (await this.deleteSession(id, { silent: true })) deleted.push(id)
+        else failed++
+      }
+      if (disposed) return { deleted, failed }
+      if (!failed && deleted.length) {
+        notices.showNotice('success', host.t('sidebar.batch.deleted', { count: deleted.length }))
+      } else if (failed) {
+        notices.showNotice('error', host.t('sidebar.batch.deletePartial', { deleted: deleted.length, failed }))
+      }
+      return { deleted, failed }
+    },
+    /** 发起单条永久删除：始终弹破坏性确认框，提前核对运行状态、未结束定时任务与独享工作树。 */
+    async requestDelete(id: string) {
+      if (!canRequestDelete(id) || requestingDelete.has(id)) return false
+      requestingDelete.add(id)
+      try {
+        const session = workspace.getSession(id)
+        if (!session) return false
+        const tasks = session.device === undefined ? await services.schedules.catalog() : []
+        if (!active() || !workspace.getSession(id)) return false
+        const taskCount = tasks.filter(task => task.sessionId === id && task.status !== 'inactive').length
+        store.setState({
+          deletePrompt: {
+            sessionId: id,
+            running: host.busy(id),
+            taskCount,
+            hasUnsharedWorktree: hasUnsharedWorktree(id),
+          },
+        })
+        return true
+      } catch (error) {
+        report(id, 'delete', 'sidebar.deleteFailed', error)
+        return false
+      } finally {
+        requestingDelete.delete(id)
+      }
+    },
+    /** 确认删除弹窗：若会话正在运行（含弹窗打开期间由闲转忙），先停止并等待空闲后再执行永久删除。 */
+    async confirmDeletePrompt() {
+      const prompt = store.getState().deletePrompt
+      if (!prompt || !active()) return false
+      const { sessionId } = prompt
+      if (store.getState().pending.has(sessionId)) return false
+      if (host.busy(sessionId)) {
+        store.setState(state => ({ pending: new Map(state.pending).set(sessionId, 'delete') }))
+        try {
+          host.stop?.(sessionId)
+          const idle = host.waitUntilIdle ? await host.waitUntilIdle(sessionId) : !host.busy(sessionId)
+          if (!active()) return false
+          if (!idle) {
+            report(sessionId, 'delete', 'sidebar.deleteFailed', new Error(host.t('sidebar.stopAndDeleteTimeout')))
+            return false
+          }
+        } finally {
+          if (!disposed) store.setState(state => { const pending = new Map(state.pending); pending.delete(sessionId); return { pending } })
+        }
+      }
+      return this.deleteSession(sessionId)
+    },
+    dismissDeletePrompt() { if (!disposed) store.setState({ deletePrompt: null }) },
+    dispose() { if (disposed) return; disposed = true; unsubscribe(); for (const release of releases) release(); releases.clear(); windows.clear(); requestingArchive.clear(); requestingDelete.clear(); store.setState({ pending: new Map(), errors: new Map(), archivePrompt: null, deletePrompt: null }) },
   }
 }

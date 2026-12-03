@@ -858,6 +858,88 @@ impl WorkspaceRegistry {
         .await
     }
 
+    /// 会话被永久删除后，清掉工作区归属账、归档集、置顶集、已读状态与内存索引中的残余记录。
+    pub async fn forget_sessions(&self, session_ids: &[String]) -> Result<(), RemoteError> {
+        if session_ids.is_empty() {
+            return Ok(());
+        }
+        let _queued = self.queue.lock().await;
+        self.prepare()?;
+        let doomed: HashSet<&str> = session_ids.iter().map(String::as_str).collect();
+        let mut changed = false;
+
+        let records = self.records().map_err(internal)?;
+        for (id, record) in records {
+            if record
+                .session_ids
+                .iter()
+                .any(|sid| doomed.contains(sid.as_str()))
+            {
+                let next_ids: Vec<String> = record
+                    .session_ids
+                    .into_iter()
+                    .filter(|sid| !doomed.contains(sid.as_str()))
+                    .collect();
+                self.domain
+                    .put(
+                        TABLE,
+                        &id,
+                        &WorkspaceRecord {
+                            session_ids: next_ids,
+                            updated_at: iso_now(),
+                            ..record
+                        },
+                    )
+                    .map_err(internal)?;
+                changed = true;
+            }
+        }
+
+        let state = self.state().map_err(internal)?;
+        let archived: Vec<String> = state
+            .archived_session_ids
+            .iter()
+            .filter(|sid| !doomed.contains(sid.as_str()))
+            .cloned()
+            .collect();
+        let pinned: Vec<String> = state
+            .pinned_session_ids
+            .iter()
+            .filter(|sid| !doomed.contains(sid.as_str()))
+            .cloned()
+            .collect();
+        let mut read_states = state.read_states.clone();
+        let read_removed = session_ids
+            .iter()
+            .fold(false, |acc, sid| read_states.remove(sid).is_some() || acc);
+        if archived.len() != state.archived_session_ids.len()
+            || pinned.len() != state.pinned_session_ids.len()
+            || read_removed
+        {
+            self.set_state(&WorkspaceDomainState {
+                archived_session_ids: archived,
+                pinned_session_ids: pinned,
+                read_states,
+                ..state
+            })?;
+            changed = true;
+        }
+
+        {
+            let mut index = self.index.lock().unwrap();
+            for sid in session_ids {
+                index.headers.remove(sid);
+                index.paths.remove(sid);
+                index.invalid.remove(sid);
+            }
+        }
+
+        if changed {
+            self.changed().await;
+        }
+        Ok(())
+    }
+
     /// 改一个会话的已读状态；没变时不写盘、不推送。没有记录的会话按 `read_since` 读过，所以第一次标未读时已读时间取它。
     async fn set_read_state(
         &self,

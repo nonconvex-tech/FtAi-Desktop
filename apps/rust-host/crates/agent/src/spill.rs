@@ -104,6 +104,18 @@ impl SpillStore {
         Ok(created)
     }
 
+    /// 删除指定会话在本进程溢出根下的临时目录（会话永久删除时顺带回收，失败只忽略）。
+    pub(crate) fn remove_session(&self, session_id: &str) {
+        let Some(root) = self.root.lock().unwrap().clone() else {
+            return;
+        };
+        let dir = root.join(format!(
+            "session-{}",
+            &hex(&Sha256::digest(session_id.as_bytes()))[..12]
+        ));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// 清掉过期的溢出文件（0.12 的 sweepSpillRoots）。
     fn sweep(&self, cutoff: SystemTime) {
         let active = self.root.lock().unwrap().clone();

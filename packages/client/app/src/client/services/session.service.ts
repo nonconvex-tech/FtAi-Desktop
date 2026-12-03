@@ -46,6 +46,8 @@ export interface SessionCatalog {
    * 不给时（没有远程设备的实现）只增改不删。断开但没移除的设备仍在其中，它的会话留着最后一份快照。
    */
   devices?: readonly string[]
+  /** 本次宿主目录快照相较上一次被永久删除的会话 id；合并时从工作区与本机状态中清理。 */
+  removedSessionIds?: readonly string[]
 }
 
 export interface ModelChoice {
@@ -76,6 +78,8 @@ export interface SessionService {
   /** 归档；会话正在运行时先停下它。 */
   archive(sessionId: string): Promise<void>
   unarchive(sessionId: string): Promise<void>
+  /** 永久删除会话（含磁盘日志与附属记录）；会话正在运行时先停下它。 */
+  delete(sessionId: string): Promise<void>
   pin(sessionId: string): Promise<void>
   unpin(sessionId: string): Promise<void>
   /** 标为已读：宿主把已读时间记成现在、清掉手动标的未读。远程设备上的会话转到那台设备，那台设备上的界面随之同步。 */

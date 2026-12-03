@@ -175,6 +175,12 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
   // 消息不挂在会话对象上（见 session-messages.ts）；会话被移除时一并丢掉它的消息，各条移除路径不必各自记得清理。
   const sessionMessages = createSessionMessages()
   lifetime.add(sessionMessages.dispose)
+  /** 会话永久删除或随远程设备移除时的外部清理订阅点（供应用层统一释放本窗口与跨窗口的流式态、交互卡片与侧聊标签）。 */
+  const removedListeners = new Set<(ids: readonly string[]) => void>()
+  const notifyRemoved = (ids: readonly string[]) => {
+    if (!ids.length || lifetime.disposed) return
+    for (const listener of removedListeners) listener(ids)
+  }
   /**
    * 各会话的滚动位置：切走时记录、切回时复原，没有记录（新会话、首次打开）时贴底。滚动时每帧都会写，只有切回时才读，
    * 所以不放进响应式状态；持久化随本机状态一起防抖写盘（偏好里仍是各会话的 `scrollTop` 字段）。
@@ -539,6 +545,10 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
 
   return {
     store, visibleIds, selectSession, flushLocal, markRead, markUnread,
+    onSessionsRemoved(listener: (ids: readonly string[]) => void) {
+      removedListeners.add(listener)
+      return () => { removedListeners.delete(listener) }
+    },
     async mergeImported(states: Readonly<Record<string, unknown>>, projectIds: readonly string[]) {
       if (lifetime.disposed || !store.getState().ready) return
       const [savedSessions, savedProjects] = await Promise.all([persistence.get<unknown>('session:imported-local-state', []), persistence.get<unknown>('project:imported-pinned-ids', [])])
@@ -751,6 +761,40 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       // 批量归档的发送门禁不能挡住界面自动离开已归档会话；新草稿仍受项目发送门禁约束。
       if (session?.archived && store.getState().currentSessionId === id) newChat(session.projectId && store.getState().projects.some(p => p.id === session.projectId) ? session.projectId : null, true)
     },
+    /** 永久删除会话后立即从前端工作区移除其会话对象、草稿、消息、滚动位置与置顶顺序，并在当前打开时迁走焦点。 */
+    removeSession(id: string) {
+      if (lifetime.disposed) return
+      const state = store.getState(), session = state.sessions.get(id)
+      if (!session) return
+      const sessions = new Map(state.sessions)
+      sessions.delete(id)
+      hostById.delete(id)
+      scrollPositions.delete(id)
+      sessionMessages.remove(new Set([id]))
+      writeDrafts([[id, {}]])
+      if (Object.prototype.hasOwnProperty.call(savedStates, id)) delete savedStates[id]
+      const sessionIds = state.sessionIds.filter(value => value !== id)
+      const sideChatIds = state.sideChatIds.filter(value => value !== id)
+      const isCurrent = state.currentSessionId === id
+      const isPreview = state.previewArchivedId === id
+      store.setState({
+        sessions,
+        sessionIds,
+        sideChatIds,
+        ...(isCurrent ? { currentSessionId: null, previewArchivedId: null } : isPreview ? { previewArchivedId: null } : {}),
+      })
+      void removePinnedKey(pinnedSessionKey(id))?.catch(() => {})
+      scheduleLocal()
+      notifyRemoved([id])
+      if (isCurrent) {
+        const projectId = session.projectId && store.getState().projects.some(p => p.id === session.projectId) ? session.projectId : null
+        if (!newChat(projectId, true)) {
+          const fallback = visibleIds()[0]
+          if (fallback) selectSession(fallback)
+          else newChat(null, true)
+        }
+      }
+    },
     async hostWritesSettled(id: string) {
       // 等待期间还可能有新的设置写入；只等最初那一份会让发送抢在后来的开关前面。
       while (hostWrites.has(id)) await hostWrites.get(id)
@@ -909,21 +953,34 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
         sessions ??= new Map(state.sessions)
         sessions.delete(id); hostById.delete(id)
       }
-      // 移除的远程设备：它的会话（含建在它上面的草稿）连同本机状态一起删掉，否则会一直留在列表与搜索里直到重启。
-      // 只是断开的设备仍在 catalog.devices 里，会话留着最后一份快照。
+      // 移除的远程设备与宿主目录中明确永久删除的会话（removedSessionIds）：连同本机状态一起清理。
+      // 只是断开的远程设备仍在 catalog.devices 里，会话留着最后一份快照；未发送草稿（pending）与创建中会话不误删。
+      const covered = catalog.devices ? new Set(catalog.devices) : null
+      const explicitlyRemoved = catalog.removedSessionIds?.length ? new Set(catalog.removedSessionIds) : null
       let currentRemoved = false, forgotLocal = false
-      if (catalog.devices) {
-        const covered = new Set(catalog.devices)
+      const removedIds = new Set<string>()
+      const removedPinnedIds: string[] = []
+      if (covered !== null || explicitlyRemoved !== null) {
         for (const [id, session] of sessions ?? state.sessions) {
-          if (session.device === undefined || covered.has(session.device)) continue
+          if (session.ephemeralKind === 'sideChat') continue
+          const deviceRemoved = covered !== null && session.device !== undefined && !covered.has(session.device)
+          const hostDeleted = explicitlyRemoved !== null && explicitlyRemoved.has(id) && !session.pending && !unconfirmedCreations.has(id)
+          if (!deviceRemoved && !hostDeleted) continue
           sessions ??= new Map(state.sessions)
           sessions.delete(id); hostById.delete(id)
+          scrollPositions.delete(id)
+          removedIds.add(id)
+          if (session.pinned) removedPinnedIds.push(id)
           sessionIds ??= [...state.sessionIds]
           const index = sessionIds.indexOf(id)
           if (index !== -1) sessionIds.splice(index, 1)
           if (Object.prototype.hasOwnProperty.call(savedStates, id)) { delete savedStates[id]; forgotLocal = true }
           if (state.currentSessionId === id) currentRemoved = true
         }
+      }
+      if (removedIds.size) {
+        sessionMessages.remove(removedIds)
+        writeDrafts([...removedIds].map(id => [id, {} as SessionDraft] as const))
       }
       const sideChatsChanged = !sameStringArray(sideChatIds, state.sideChatIds)
       if (sessions || sessionIds || !state.ready || sideChatsChanged || currentRemoved) store.setState({
@@ -932,6 +989,8 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
         // 正开着的会话被删掉时交给下面「没有当前会话」的分支，切到列表里的第一条
         ...(currentRemoved ? { currentSessionId: null, previewArchivedId: null } : {}),
       })
+      for (const id of removedPinnedIds) void removePinnedKey(pinnedSessionKey(id))?.catch(() => {})
+      if (removedIds.size) notifyRemoved([...removedIds])
       for (const [id, pinned] of pinnedTransitions) {
         if (pinned) void promotePinnedKey(pinnedSessionKey(id))?.catch(() => {})
         else void removePinnedKey(pinnedSessionKey(id))?.catch(() => {})
@@ -1082,7 +1141,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       if (lifetime.disposed) return
       // 先捕获最终草稿再撤销实例；已排队的最终快照仍需写出，不能被 disposed 守卫跳过。
       void flushLocal().catch(error => logger.warn('[react:workspace] final draft flush failed', error))
-      lifetime.dispose(); operations.clear(); releasedSideChats.clear(); clearTimeout(localTimer); localTimer = undefined
+      lifetime.dispose(); operations.clear(); releasedSideChats.clear(); removedListeners.clear(); clearTimeout(localTimer); localTimer = undefined
     },
   }
 }

@@ -36,6 +36,17 @@ interface RemoteCatalog {
 }
 const remotes = new Map<string, RemoteCatalog>();
 
+/** 计算新旧目录快照之间消失的会话 id，用于通知工作区清理被永久删除（含跨窗口/远程设备删除）的会话。 */
+function diffRemovedSessions(previous: CatalogSnapshot | undefined, next: CatalogSnapshot): string[] {
+  if (!previous?.sessions.length) return [];
+  const present = new Set(next.sessions.map((session) => session.id));
+  const removed: string[] = [];
+  for (const session of previous.sessions) {
+    if (!present.has(session.id) && !sideChatIndex.has(session.id)) removed.push(session.id);
+  }
+  return removed;
+}
+
 /** 跟随加过的远程设备：新加的开始订阅，撤掉的停掉并从目录里拿走。 */
 function followDevices(): void {
   onEachDevice((device) => {
@@ -43,8 +54,9 @@ function followDevices(): void {
     remotes.set(device, remote);
     const stops = [
       rustWatch<CatalogSnapshot>("catalog.watch", null, (snapshot) => {
+        const removed = diffRemovedSessions(remote.catalog, snapshot);
         remote.catalog = snapshot;
-        publishAll();
+        publishAll(removed);
       }, device),
       rustWatch<WorkspaceSnapshot>("workspace.watch", null, (snapshot) => {
         remote.workspaces = snapshot;
@@ -59,8 +71,8 @@ function followDevices(): void {
   });
 }
 
-function publishAll(): void {
-  publishSessions();
+function publishAll(removedSessionIds?: readonly string[]): void {
+  publishSessions(removedSessionIds);
   const projects = projectCatalog();
   for (const handler of projectHandlers) handler(projects);
   for (const handler of runHandlers) handler(allRuns());
@@ -110,9 +122,10 @@ function sessionCatalog(): SessionCatalog {
   return { ready: true, sessions, sideChats, devices: [...remotes.keys()] };
 }
 
-function publishSessions(): void {
+function publishSessions(removedSessionIds?: readonly string[]): void {
   const catalog = sessionCatalog();
-  for (const handler of sessionHandlers) handler(catalog);
+  const payload = removedSessionIds?.length ? { ...catalog, removedSessionIds } : catalog;
+  for (const handler of sessionHandlers) handler(payload);
 }
 
 function projectCatalog(): ProjectCatalog {
@@ -132,8 +145,9 @@ function ensureWatching(): void {
   if (watching) return;
   watching = true;
   rustWatch<CatalogSnapshot>("catalog.watch", null, (snapshot) => {
+    const removed = diffRemovedSessions(latest, snapshot);
     latest = snapshot;
-    publishSessions();
+    publishSessions(removed);
     for (const handler of runHandlers) handler(allRuns());
   });
   rustWatch<WorkspaceSnapshot>("workspace.watch", null, (snapshot) => {
@@ -208,6 +222,10 @@ export const sessionServiceRust: SessionService = {
   },
   async unarchive(sessionId) {
     await rustRequest("workspace.unarchiveSession", { sessionId });
+  },
+  // 永久删除同样先让宿主停下该会话的在途轮次、后台任务、子 agent 与已安排任务
+  async delete(sessionId) {
+    await rustRequest("session.delete", { sessionId, stopActivity: true });
   },
   async pin(sessionId) {
     await rustRequest("workspace.pinSession", { sessionId });

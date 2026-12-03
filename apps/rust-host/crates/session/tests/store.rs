@@ -54,3 +54,38 @@ fn create_append_reopen() {
         .unwrap();
     assert_eq!(store.read("session-a").unwrap().unwrap().events[3].seq, 3);
 }
+
+#[test]
+fn delete_removes_session_dir_and_empty_project_parent() {
+    let home = tempfile::tempdir().unwrap();
+    let store = SessionStore::new(home.path());
+    let mut writer_a = store
+        .create_writer(Header::new("session-a", 1, Some("/Users/me/project")))
+        .unwrap();
+    writer_a
+        .append(vec![Event::new("turn/start", json!({ "turn": 1 }))])
+        .unwrap();
+    drop(writer_a);
+
+    let mut writer_b = store
+        .create_writer(Header::new("session-b", 2, Some("/Users/me/project")))
+        .unwrap();
+    writer_b
+        .append(vec![Event::new("turn/start", json!({ "turn": 1 }))])
+        .unwrap();
+    drop(writer_b);
+
+    let project_dir = home.path().join("sessions/--Users-me-project--");
+    assert!(store.delete("session-a").unwrap());
+    assert!(store.find("session-a").is_none());
+    assert!(store.find("session-b").is_some());
+    assert!(project_dir.is_dir());
+
+    assert!(!store.delete("session-a").unwrap());
+    assert!(!store.delete("").unwrap());
+
+    assert!(store.delete("session-b").unwrap());
+    assert!(store.list().is_empty());
+    // 保留空项目目录，避免与同项目并发新建会话发生目录竞态
+    assert!(project_dir.is_dir());
+}

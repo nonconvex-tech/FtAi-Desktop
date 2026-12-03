@@ -11,7 +11,9 @@
 //! - 模型在侧聊里多看到一段说明（[`SIDE_CHAT_CONTEXT`]），`send_file` 与 `chat_create` 在侧聊里拒绝，浏览器插件经
 //!   [`SideChats::is_side_chat`] 收起工具。
 
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use ftai_agent::engine::Engine;
 use ftai_agent::fork::{ForkError, stage};
@@ -54,12 +56,29 @@ struct Record {
 /// 侧聊记录。
 pub struct SideChats {
     domain: Domain<()>,
+    /// 正在级联删除的侧聊 id 集合，防止 `SessionDeleted` 重入时重复删除。
+    deleting: Arc<Mutex<HashSet<String>>>,
+}
+
+struct SideChatDeletingGuard {
+    deleting: Arc<Mutex<HashSet<String>>>,
+    ids: Vec<String>,
+}
+
+impl Drop for SideChatDeletingGuard {
+    fn drop(&mut self) {
+        let mut set = self.deleting.lock().unwrap();
+        for id in &self.ids {
+            set.remove(id);
+        }
+    }
 }
 
 impl SideChats {
     pub fn open(home: &Path) -> anyhow::Result<SideChats> {
         Ok(SideChats {
             domain: Domain::open(&storages_dir(home), DOMAIN, ())?,
+            deleting: Arc::default(),
         })
     }
 
@@ -155,6 +174,118 @@ impl SideChats {
             session_id: child.id.clone(),
             start_seq,
         })
+    }
+
+    /// 会话被永久删除后：先清理已删会话在 `side_chats` 表的记录，再级联永久删除所有归属于被删会话树的侧聊
+    /// （含侧聊内编辑重发产生的多级侧聊），确保主对话内容不会残留在不可见的侧聊日志里。
+    pub async fn handle_deleted(&self, engine: &Engine, session_ids: &[String]) {
+        if session_ids.is_empty() {
+            return;
+        }
+        self.remove(session_ids);
+
+        let all_side_chats: HashSet<String> = match self.list() {
+            Ok(list) => list.into_iter().map(|entry| entry.session_id).collect(),
+            Err(error) => {
+                tracing::warn!(
+                    "ftai-sessions: listing side chats during cascade delete failed: {}",
+                    error.message
+                );
+                return;
+            }
+        };
+        if all_side_chats.is_empty() {
+            return;
+        }
+        let headers = match engine.session_headers().await {
+            Ok(headers) => headers,
+            Err(error) => {
+                tracing::warn!(
+                    "ftai-sessions: reading session headers during cascade delete failed: {}",
+                    error.message
+                );
+                return;
+            }
+        };
+
+        // 沿 parent_session 广度收集所有属于被删会话树的侧聊（仅限登记在 side_chats 表的会话，不碰用户独立分叉）。
+        let mut doomed_set: HashSet<String> = session_ids.iter().cloned().collect();
+        let mut doomed_side_chats = Vec::new();
+        loop {
+            let mut added = false;
+            for side_id in &all_side_chats {
+                if doomed_set.contains(side_id) {
+                    continue;
+                }
+                let parent_deleted = headers
+                    .get(side_id)
+                    .and_then(|header| header.parent_session.as_deref())
+                    .is_some_and(|parent| doomed_set.contains(parent));
+                if parent_deleted {
+                    doomed_set.insert(side_id.clone());
+                    doomed_side_chats.push(side_id.clone());
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        if doomed_side_chats.is_empty() {
+            return;
+        }
+
+        // 跳过已在级联删除中的侧聊，避免内层 SessionDeleted 重入；表记录等实际删盘成功后再由内层 remove 清理。
+        let pending: Vec<String> = {
+            let mut deleting = self.deleting.lock().unwrap();
+            doomed_side_chats
+                .into_iter()
+                .filter(|id| deleting.insert(id.clone()))
+                .collect()
+        };
+        if pending.is_empty() {
+            return;
+        }
+        let _guard = SideChatDeletingGuard {
+            deleting: self.deleting.clone(),
+            ids: pending.clone(),
+        };
+
+        for side_id in &pending {
+            if let Err(error) = engine.delete_session(side_id, true).await {
+                if error.code == "session_not_found" {
+                    // 磁盘目录已不存在的孤儿侧聊记录也顺带清掉
+                    self.remove(std::slice::from_ref(side_id));
+                } else {
+                    tracing::warn!(
+                        session = side_id,
+                        "ftai-sessions: cascade deleting side chat failed: {}",
+                        error.message
+                    );
+                }
+            }
+        }
+    }
+
+    /// 会话被永久删除后清理 `side_chats` 表中的对应记录。
+    pub fn remove(&self, session_ids: &[String]) {
+        if session_ids.is_empty() {
+            return;
+        }
+        if let Err(error) = self.domain.reload() {
+            tracing::warn!(
+                "ftai-sessions: reloading side chats before delete cleanup failed: {error:#}"
+            );
+            return;
+        }
+        for id in session_ids {
+            if let Err(error) = self.domain.delete(TABLE, id) {
+                tracing::warn!(
+                    session = id,
+                    "ftai-sessions: removing deleted side chat record failed: {error:#}"
+                );
+            }
+        }
     }
 }
 

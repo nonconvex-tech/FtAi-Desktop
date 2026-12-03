@@ -16,7 +16,7 @@ pub mod types;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use ftai_ext::{SESSION_WORKSPACES, SessionCreated, SessionWorkspaces};
+use ftai_ext::{SESSION_WORKSPACES, SessionCreated, SessionDeleted, SessionWorkspaces};
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_remote::{REMOTE, RemoteError};
 use futures::StreamExt;
@@ -122,6 +122,19 @@ pub fn plugin() -> PluginSpec {
         ctx.on::<SessionCreated, _, _>(move |header: ftai_session::Header| {
             noted.note_session(&header);
             async {}
+        });
+        let cleaning = registry.clone();
+        ctx.on::<SessionDeleted, _, _>(move |session_ids: Vec<String>| {
+            let registry = cleaning.clone();
+            async move {
+                if let Err(error) = registry.forget_sessions(&session_ids).await {
+                    tracing::warn!(
+                        sessions = ?session_ids,
+                        "workspace: forgetting deleted sessions failed: {}",
+                        error.message
+                    );
+                }
+            }
         });
 
         // 登记的推送：先给一份快照，之后每次 `workspace/changed` 给一份；取快照前到达的几次变化并成一次

@@ -211,6 +211,19 @@ impl SessionStore {
             _lock: lock,
         })
     }
+
+    /// 永久删除一个已落盘会话在磁盘上的目录（含日志与锁文件）；调用方须先释放该会话的写句柄（Windows 上持锁会删不掉）。
+    /// 不存在时返回 `Ok(false)`；保留 `<projectKey>` 父目录，避免与同项目并发新建会话抢目录。
+    pub fn delete(&self, id: &str) -> anyhow::Result<bool> {
+        let Some(listed) = self.find(id) else {
+            return Ok(false);
+        };
+        match std::fs::remove_dir_all(&listed.dir) {
+            Ok(()) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error.into()),
+        }
+    }
 }
 
 fn load(path: &Path) -> anyhow::Result<Loaded> {

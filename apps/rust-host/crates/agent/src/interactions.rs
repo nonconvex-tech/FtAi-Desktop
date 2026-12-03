@@ -261,6 +261,39 @@ impl Interactions {
         }
     }
 
+    /// 清理某个会话仍挂起的审批与提问请求（会话永久删除时回收独立提问等未被轮次取消带走的交互）。
+    pub(crate) fn clear_session(&self, session_id: &str) {
+        let removed: Vec<(String, Pending)> = {
+            let mut pending = self.pending.lock().unwrap();
+            let ids: Vec<String> = pending
+                .iter()
+                .filter_map(|(id, entry)| match &entry.request {
+                    InteractionItem::Approval { session_id: s, .. }
+                    | InteractionItem::Question { session_id: s, .. }
+                        if s == session_id =>
+                    {
+                        Some(id.clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| pending.remove(&id).map(|entry| (id, entry)))
+                .collect()
+        };
+        for (id, entry) in removed {
+            match entry.reply {
+                Reply::Approval(sender) => {
+                    let _ = sender.send(Outcome::Cancelled);
+                }
+                Reply::Question(sender) => {
+                    let _ = sender.send(Asked::Dismissed);
+                }
+            }
+            self.broadcast(InteractionItem::Resolved { id });
+        }
+    }
+
     /// 界面的审批答复；请求已经撤回、答过或不是审批时返回 false。
     pub fn respond(&self, id: &str, outcome: Outcome) -> bool {
         match self.take(id, |reply| matches!(reply, Reply::Approval(_))) {

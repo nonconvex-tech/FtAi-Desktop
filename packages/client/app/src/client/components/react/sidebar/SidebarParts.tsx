@@ -10,6 +10,7 @@ import {
   IconDevices,
   IconLoader2,
   IconPinned,
+  IconTrash,
   IconX
 } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
@@ -238,32 +239,45 @@ export function OrganizeMenu({
   )
 }
 
-/** 多选两条及以上时，滚动区下方的批量栏。 */
+/** 多选两条及以上时，滚动区下方的批量栏：拆成计数行与操作行，确保 238–288px 侧栏宽度下中英文操作均不溢出。 */
 export function BatchBar({ shell, ids, allPinned }: { shell: ReactShell; ids: readonly string[]; allPinned: boolean }) {
   const { t, n } = useCoreMessages(),
     sidebar = shell.sidebar
   return (
-    <div data-sidebar-batch className="window-no-drag flex items-center gap-1 px-3 pt-1" role="toolbar" aria-label={t('sidebar.batch.selected', { count: n(ids.length) })}>
-      <span className="flex-1 whitespace-nowrap text-xs text-muted-foreground">
-        {t('sidebar.batch.selected', { count: n(ids.length) })}
-      </span>
-      <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => void sidebar.batchPin(ids)}>
-        <IconPinned className="size-3.5" />
-        {t(allPinned ? 'sidebar.batch.unpin' : 'sidebar.batch.pin')}
-      </Button>
-      <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => sidebar.batchRead(ids)}>
-        <IconCheck className="size-3.5" />
-        {t('sidebar.batch.read')}
-      </Button>
-      <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => void sidebar.requestBatchArchive(ids)}>
-        <IconArchive className="size-3.5" />
-        {t('sidebar.batch.archive')}
-      </Button>
-      <Tip label={t('sidebar.batch.cancel')}>
-        <Button variant="ghost" size="icon-2xs" aria-label={t('sidebar.batch.cancel')} onClick={sidebar.clearSelection}>
-          <IconX className="size-3.5" />
+    <div data-sidebar-batch className="window-no-drag flex flex-col gap-1 px-3 pt-1" role="toolbar" aria-label={t('sidebar.batch.selected', { count: n(ids.length) })}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="truncate text-xs text-muted-foreground">
+          {t('sidebar.batch.selected', { count: n(ids.length) })}
+        </span>
+        <Tip label={t('sidebar.batch.cancel')}>
+          <Button variant="ghost" size="icon-2xs" aria-label={t('sidebar.batch.cancel')} onClick={sidebar.clearSelection}>
+            <IconX className="size-3.5" />
+          </Button>
+        </Tip>
+      </div>
+      <div className="flex flex-wrap items-center gap-1">
+        <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => void sidebar.batchPin(ids)}>
+          <IconPinned className="size-3.5" />
+          {t(allPinned ? 'sidebar.batch.unpin' : 'sidebar.batch.pin')}
         </Button>
-      </Tip>
+        <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => sidebar.batchRead(ids)}>
+          <IconCheck className="size-3.5" />
+          {t('sidebar.batch.read')}
+        </Button>
+        <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => void sidebar.requestBatchArchive(ids)}>
+          <IconArchive className="size-3.5" />
+          {t('sidebar.batch.archive')}
+        </Button>
+        <Button
+          variant="ghost"
+          size="2xs"
+          className="gap-1 px-1.5 text-destructive hover:text-destructive"
+          onClick={() => void sidebar.requestBatchDelete(ids)}
+        >
+          <IconTrash className="size-3.5" />
+          {t('sidebar.batch.delete')}
+        </Button>
+      </div>
     </div>
   )
 }

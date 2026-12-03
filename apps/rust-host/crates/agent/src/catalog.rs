@@ -151,6 +151,16 @@ impl Catalog {
         }
     }
 
+    /// 按增量刷新的索引返回全部会话头（含子 agent 与未落盘会话），避免删除等操作反复全盘重读日志。
+    pub(crate) fn headers(&self, store: &SessionStore) -> HashMap<String, Header> {
+        self.refresh(store);
+        let rows = self.rows.lock().unwrap();
+        rows.entries
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.header.clone()))
+            .collect()
+    }
+
     /// 按磁盘文件戳增量同步目录索引：重读新增或变化过的会话文件，并剔除磁盘上已删除的会话。
     fn refresh(&self, store: &SessionStore) {
         let scanned = store.scan();

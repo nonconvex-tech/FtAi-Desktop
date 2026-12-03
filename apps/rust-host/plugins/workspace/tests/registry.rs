@@ -697,3 +697,51 @@ async fn sessions_entering_the_agent_core_are_known_before_they_are_written() {
         json!(["fresh"])
     );
 }
+
+/// 收到 `session/deleted` 时清掉工作区归属、归档集、置顶集、已读状态与内存索引。
+#[tokio::test]
+async fn deleted_sessions_are_forgotten_from_workspace_state() {
+    use ftai_framework::PluginStatus;
+    use ftai_plugin_workspace::WORKSPACE_REGISTRY;
+    let host = Host::new();
+    host.app
+        .context()
+        .provide(
+            ftai_remote::REMOTE,
+            Arc::new(ftai_remote::Remote::default()),
+        )
+        .unwrap();
+    host.app.register(ftai_plugin_workspace::plugin()).unwrap();
+    host.app
+        .compose(&[("workspace", json!({ "home": host.home() }))])
+        .unwrap();
+    assert_eq!(
+        host.app.settled("workspace").await.unwrap(),
+        PluginStatus::Active
+    );
+    let registry = host.app.context().get(WORKSPACE_REGISTRY).unwrap();
+    let (workspace, _) = registry.create(&host.project, None).await.unwrap();
+    let active = host.stored("active-del", &host.project, 1);
+    let archived = host.stored("archived-del", &host.project, 2);
+    let kept = host.stored("kept", &host.project, 3);
+    for id in [&active, &archived, &kept] {
+        registry
+            .attach_session(&workspace.workspace_id, id)
+            .await
+            .unwrap();
+    }
+    registry.pin_session(&active).await.unwrap();
+    registry.mark_session_unread(&active).await.unwrap();
+    registry.archive_session(&archived, false).await.unwrap();
+
+    host.app
+        .context()
+        .emit::<ftai_ext::SessionDeleted>(vec![active.clone(), archived.clone()])
+        .await;
+
+    let snapshot = registry.snapshot().unwrap();
+    assert_eq!(snapshot.workspaces[0].session_ids, vec![kept]);
+    assert!(snapshot.archived_session_ids.is_empty());
+    assert!(snapshot.pinned_session_ids.is_empty());
+    assert!(!snapshot.read_states.contains_key(&active));
+}

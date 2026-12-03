@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use ftai_agent::fs::FS;
 use ftai_agent::remote::ENGINE;
+use ftai_ext::SessionDeleted;
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_remote::{REMOTE, RemoteError};
 use serde::Deserialize;
@@ -221,6 +222,28 @@ pub fn plugin() -> PluginSpec {
                 .ok_or_else(|| anyhow::anyhow!("file service is not provided"))?;
             let service = Arc::new(WorkspaceChanges::new(&config));
             ctx.provide(WORKSPACE_CHANGES, service.clone())?;
+            let cleanup_root = service.root.clone();
+            ctx.on::<SessionDeleted, _, _>(move |session_ids: Vec<String>| {
+                let root = cleanup_root.clone();
+                async move {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        for id in session_ids {
+                            let Some(dir) = session_directory(&root, &id) else {
+                                continue;
+                            };
+                            if let Err(error) = std::fs::remove_dir_all(&dir)
+                                && error.kind() != std::io::ErrorKind::NotFound
+                            {
+                                tracing::warn!(
+                                    session = id,
+                                    "workspace-changes: removing session directory failed: {error}"
+                                );
+                            }
+                        }
+                    })
+                    .await;
+                }
+            });
             recording::attach(
                 &ctx,
                 Recording::new(&ctx, service.clone(), engine, &config.home),

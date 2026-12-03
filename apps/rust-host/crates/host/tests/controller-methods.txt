@@ -21,6 +21,7 @@ session.attachment
 session.cancel
 session.compact
 session.create
+session.delete
 session.events
 session.follow (stream)
 session.fork

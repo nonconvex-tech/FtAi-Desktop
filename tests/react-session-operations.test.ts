@@ -179,3 +179,63 @@ it('十轮挂载、归档窗口与销毁不累积资源，退出不消费窗口'
     expect(f.worktree.remove).not.toHaveBeenCalled()
   }
 })
+
+it('永久删除可作用于未归档与已归档会话：先确认、独享工作树直接删除不留快照、共享工作树保留', async () => {
+  const f = await fixture()
+  f.app.workspace.bindWorktree('a', tree)
+  f.services.sessionOperations.schedules.catalog.mockResolvedValue([
+    { sessionId: 'a', status: 'active' } as ScheduleCatalogEntry,
+  ])
+
+  expect(await f.ops.requestDelete('a')).toBe(true)
+  expect(f.ops.store.getState().deletePrompt).toEqual({
+    sessionId: 'a',
+    running: false,
+    taskCount: 1,
+    hasUnsharedWorktree: true,
+  })
+  expect(f.services.session.delete).not.toHaveBeenCalled()
+
+  expect(await f.ops.confirmDeletePrompt()).toBe(true)
+  expect(f.services.session.delete).toHaveBeenCalledExactlyOnceWith('a')
+  expect(f.app.workspace.getSession('a')).toBeNull()
+  expect(f.ops.store.getState().deletePrompt).toBeNull()
+  expect(f.worktree.snapshot).not.toHaveBeenCalled()
+  expect(f.worktree.remove).toHaveBeenCalledTimes(1)
+  expect(f.services.sessionOperations.releaseChromeGroup).toHaveBeenCalledWith('a')
+
+  // 归档后的会话也允许永久删除，且与其他会话共享同一工作树时不删除工作树
+  f.events.sessions.emit({
+    ready: true,
+    sessions: [hostSession('b', { archived: true }), hostSession('c')],
+    sideChats: [],
+  })
+  f.app.workspace.bindWorktree('b', tree)
+  f.app.workspace.bindWorktree('c', tree)
+  expect(await f.ops.requestDelete('b')).toBe(true)
+  expect(f.ops.store.getState().deletePrompt?.hasUnsharedWorktree).toBe(false)
+  expect(await f.ops.confirmDeletePrompt()).toBe(true)
+  expect(f.app.workspace.getSession('b')).toBeNull()
+  expect(f.worktree.remove).toHaveBeenCalledTimes(1)
+})
+
+it('宿主目录移除某会话时工作区同步清理该会话、消息、侧聊标签与外围资源（不重复发 archive）', async () => {
+  const f = await fixture()
+  f.services.chat.forkSideChat.mockImplementationOnce(async () => {
+    f.events.sessions.emit({
+      ready: true,
+      sessions: [hostSession('a', { title: 'A', projectId: 'repo', pinned: true }), hostSession('b', { title: 'B' })],
+      sideChats: [hostSession('side-b')],
+    })
+    return 'side-b'
+  })
+  expect(await f.app.sideChats.open('b')).toBe(true)
+  expect(f.app.sideChats.tabsFor('b')).toHaveLength(1)
+  f.app.workspace.updateMessages('b', () => [{ id: 'm1', sessionId: 'b', role: 'user', content: 'hi', status: 'done', createdAt: 1 }])
+  f.events.sessions.emit({ ready: true, sessions: [hostSession('a', { title: 'A', projectId: 'repo', pinned: true })], sideChats: [], removedSessionIds: ['b'] })
+  expect(f.app.workspace.getSession('b')).toBeNull()
+  expect(f.app.workspace.messages.get('b')).toEqual([])
+  expect(f.app.sideChats.tabsFor('b')).toHaveLength(0)
+  expect(f.services.sessionOperations.releaseChromeGroup).toHaveBeenCalledWith('b')
+  expect(f.services.session.archive).not.toHaveBeenCalled()
+})

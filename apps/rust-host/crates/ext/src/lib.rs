@@ -2007,6 +2007,18 @@ impl Event for SessionDisposed {
     type Output = ();
 }
 
+/// 会话被永久删除：日志目录与内存态已清理，参数为被删除的会话 id 列表（含该会话及其派生子 agent 会话）。
+/// 监听者（workspace、workspace-changes、sessions 等）据此回收该会话的持久化登记与附属存储；失败只记日志，不影响本次删除结果。
+///
+/// 只在 Rust 插件之间，不在扩展点表里。
+pub struct SessionDeleted;
+
+impl Event for SessionDeleted {
+    const NAME: &'static str = "session/deleted";
+    type Input = Vec<String>;
+    type Output = ();
+}
+
 /// [`FtaiUserChanging`] 的载荷：现在的与新的 FtAi 用户 id，未登录为 None。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FtaiUserChange {

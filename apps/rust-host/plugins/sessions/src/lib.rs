@@ -17,7 +17,7 @@ use std::sync::Arc;
 use ftai_agent::attachments::ATTACHMENTS;
 use ftai_agent::registry::{PromptContext, TOOLS};
 use ftai_agent::remote::ENGINE;
-use ftai_ext::ToolExecution;
+use ftai_ext::{SessionDeleted, ToolExecution};
 use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_remote::{REMOTE, RemoteError};
 use futures::FutureExt;
@@ -81,6 +81,15 @@ pub fn plugin() -> PluginSpec {
             .ok_or_else(|| anyhow::anyhow!("agent engine is not provided"))?;
         let side_chats = Arc::new(SideChats::open(&config.home)?);
         ctx.provide(FTAI_SESSIONS, side_chats.clone())?;
+        let cleaning = side_chats.clone();
+        let cleaning_engine = engine.clone();
+        ctx.on::<SessionDeleted, _, _>(move |session_ids: Vec<String>| {
+            let side_chats = cleaning.clone();
+            let engine = cleaning_engine.clone();
+            async move {
+                side_chats.handle_deleted(&engine, &session_ids).await;
+            }
+        });
         let store = Arc::new(ftai_session::SessionStore::new(&config.home));
         let refusing = side_chats.clone();
         let refusal = Arc::new(move |session_id: &str| {

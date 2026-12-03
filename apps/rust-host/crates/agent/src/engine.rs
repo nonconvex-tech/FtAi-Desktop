@@ -18,9 +18,10 @@ use ftai_ext::{
     AgentCommandEnv, AgentCreated, AgentCreatedPoint, AgentDisposed, AgentDisposedPoint,
     AgentInboxChange, AgentInboxClaimed, AgentInboxClaimedPoint, AgentInboxDiscarded,
     AgentInboxInserted, AgentRef, AgentSource, AgentStatus, AgentStatusChange, AgentStatusPoint,
-    ApiError, PreparedSession, SESSION_WORKSPACES, SessionCreated, SessionCreatedPoint,
-    SessionDisposed, SessionDisposedPoint, SessionEventNotice, SessionEventPoint,
-    SessionFlushPoint, SessionLifecycle, ToolExecution,
+    ApiError, PreparedSession, SESSION_WORKSPACES, SessionActivityRequest, SessionCreated,
+    SessionCreatedPoint, SessionDeleted, SessionDisposed, SessionDisposedPoint, SessionEventNotice,
+    SessionEventPoint, SessionFlushPoint, SessionLifecycle, ToolExecution,
+    WorkspaceSessionActivity, WorkspaceSessionStop,
 };
 use ftai_framework::Context;
 use ftai_llm::routes::ModelRoutes;
@@ -1150,8 +1151,25 @@ pub struct Engine {
     catalog: Arc<Catalog>,
     /// 进行中的工具调用（按 token）：插件拿 token 回来调用宿主服务时（如 `fs.writeBytes`）据此找回这次调用。
     executions: Arc<Mutex<HashMap<String, Registered>>>,
+    /// 正在永久删除的会话 id 集合：阻止并发删除、阻止删除途中被重新加载或启动新步骤。
+    deleting: Arc<Mutex<HashSet<String>>>,
     /// 只读模式下主目录里仍可读的目录（crate::sandbox::scope），宿主启动时按环境变量取定。
     pub(crate) sandbox_homes: crate::sandbox::scope::Homes,
+}
+
+/// 删除锁守卫：无论正常结束还是提前返回，离开作用域时都释放 `deleting` 中的会话 id。
+struct DeletingGuard {
+    deleting: Arc<Mutex<HashSet<String>>>,
+    ids: Vec<String>,
+}
+
+impl Drop for DeletingGuard {
+    fn drop(&mut self) {
+        let mut set = self.deleting.lock().unwrap();
+        for id in &self.ids {
+            set.remove(id);
+        }
+    }
 }
 
 /// 登记着的一次调用，带着「替我审批」在执行前审查放行的提权：工具体内为这次提权申请时凭它批准，用一次就没了，调用结束随
@@ -1213,8 +1231,14 @@ impl Engine {
             lifecycles: Arc::default(),
             catalog: Arc::default(),
             executions: Arc::default(),
+            deleting: Arc::default(),
             sandbox_homes: crate::sandbox::scope::Homes::from_env(data_home),
         }
+    }
+
+    /// 该会话是否正处于永久删除流程中。
+    pub(crate) fn is_deleting(&self, id: &str) -> bool {
+        self.deleting.lock().unwrap().contains(id)
     }
 
     /// 宿主数据目录（`FTAI_HOST_HOME`）。
@@ -1502,12 +1526,18 @@ impl Engine {
 
     /// 活着的会话；不在内存里时从磁盘读出来（只读，发送时才取写句柄）。都没有时为 None。取用一次，空闲时长从此刻重算。
     pub fn session(&self, id: &str) -> anyhow::Result<Option<Arc<LiveSession>>> {
+        if self.is_deleting(id) {
+            return Ok(None);
+        }
         let session = match self.live(id) {
             Some(session) => session,
             None => {
                 let Some(loaded) = self.store.read(id)? else {
                     return Ok(None);
                 };
+                if self.is_deleting(id) {
+                    return Ok(None);
+                }
                 self.insert(loaded.header, loaded.events, false)
             }
         };
@@ -1928,6 +1958,227 @@ impl Engine {
         state.discarded = true;
         state.writer = None;
         state.followers.clear();
+    }
+
+    /// 返回增量同步后的全部会话头（磁盘索引与内存态合并），供删除后代收集、侧聊级联清理等复用，避免每次全盘重读。
+    pub async fn session_headers(&self) -> Result<HashMap<String, Header>, RemoteError> {
+        let catalog = self.catalog.clone();
+        let data_home = self.data_home.clone();
+        let mut headers =
+            tokio::task::spawn_blocking(move || catalog.headers(&SessionStore::new(&data_home)))
+                .await
+                .map_err(RemoteError::internal)?;
+        for session in self.live_sessions() {
+            let header = session.header();
+            headers.insert(header.id.clone(), header);
+        }
+        Ok(headers)
+    }
+
+    /// 永久删除一个顶层会话及其派生子 agent 会话：停掉活跃工作（`stop_activity` 为 true 时）、释放内存态与写锁、
+    /// 删除磁盘上的会话目录与溢出目录，再通知各插件（workspace、workspace-changes、sessions 等）清理持久化登记。
+    ///
+    /// 分叉出的普通用户会话（`origin == None`）是独立对话，不会随父会话删除；仅 `origin == Some("subagent")` 的派生子会话一并删除
+    /// （侧聊由 `sessions` 插件在监听 `session/deleted` 时按侧聊登记表级联删除）。
+    pub async fn delete_session(
+        &self,
+        session_id: &str,
+        stop_activity: bool,
+    ) -> Result<(), RemoteError> {
+        if session_id.is_empty() {
+            return Err(crate::remote::not_found(session_id));
+        }
+
+        // 从目录增量索引与内存态取会话头（不反复全盘解压），确认目标存在且不是子 agent，并找出所有派生的子 agent 后代。
+        let headers = self.session_headers().await?;
+
+        let Some(root_header) = headers.get(session_id) else {
+            return Err(crate::remote::not_found(session_id));
+        };
+        if root_header.origin.as_deref() == Some("subagent") {
+            return Err(RemoteError::new(
+                "gateway/bad-request",
+                format!("subagent session {session_id} cannot be deleted directly"),
+            ));
+        }
+
+        // 按 parent_session 广度收集所有 subagent 后代，避免误删用户分叉出的独立会话。
+        let mut target_ids = vec![session_id.to_owned()];
+        let mut target_set: HashSet<String> = HashSet::from([session_id.to_owned()]);
+        loop {
+            let mut added = false;
+            for header in headers.values() {
+                if header.origin.as_deref() != Some("subagent") {
+                    continue;
+                }
+                if header
+                    .parent_session
+                    .as_deref()
+                    .is_some_and(|parent| target_set.contains(parent))
+                    && target_set.insert(header.id.clone())
+                {
+                    target_ids.push(header.id.clone());
+                    added = true;
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+
+        let activity_request = SessionActivityRequest {
+            session_id: session_id.to_owned(),
+        };
+        // `stop_activity == false` 时必须先检查活跃再挂 deleting 锁，避免失败的删除误拦正在跑的轮次与 session() 读取。
+        if !stop_activity {
+            let activity = self
+                .ctx
+                .waterfall::<WorkspaceSessionActivity, _, _>(activity_request.clone(), |_| async {
+                    Vec::new()
+                })
+                .await;
+            if !activity.is_empty() {
+                let kinds: Vec<&str> = activity.iter().map(|entry| entry.kind.as_str()).collect();
+                return Err(RemoteError::new(
+                    "session/active",
+                    format!(
+                        "cannot delete session '{session_id}': the session is active ({})",
+                        kinds.join(", ")
+                    ),
+                )
+                .with_details(json!({ "sessionId": session_id, "activity": activity })));
+            }
+        }
+
+        // 登记删除锁：阻止并发删除及删除途中被重新加载或启动新步骤。
+        let _guard = {
+            let mut deleting = self.deleting.lock().unwrap();
+            if deleting.contains(session_id) {
+                return Err(RemoteError::new(
+                    "session/deleting",
+                    format!("session {session_id} is already being deleted"),
+                ));
+            }
+            for id in &target_ids {
+                deleting.insert(id.clone());
+            }
+            DeletingGuard {
+                deleting: self.deleting.clone(),
+                ids: target_ids.clone(),
+            }
+        };
+
+        if !stop_activity {
+            // 挂锁后再同步复查一次内存运行态，兜底查活跃与挂锁之间的瞬时启动竞态。
+            if target_ids
+                .iter()
+                .filter_map(|id| self.live(id))
+                .any(|session| session.running())
+            {
+                return Err(RemoteError::new(
+                    "session/active",
+                    format!("cannot delete session '{session_id}': the session is active (turn)"),
+                )
+                .with_details(json!({
+                    "sessionId": session_id,
+                    "activity": [{ "kind": "turn" }],
+                })));
+            }
+        } else {
+            for failure in self
+                .ctx
+                .parallel::<WorkspaceSessionStop, RemoteError>(activity_request)
+                .await
+            {
+                tracing::warn!(
+                    "agent: stopping session '{session_id}' for delete failed: {failure}"
+                );
+            }
+            // 收集仍在内存里的目标会话，确保取消排队输入并等待驱动退出，释放写锁（Windows 删目录前必须释放）。
+            let live_targets: Vec<Arc<LiveSession>> =
+                target_ids.iter().filter_map(|id| self.live(id)).collect();
+            for session in &live_targets {
+                if session.running() {
+                    crate::turn::cancel_dropping_queue(session, json!({ "kind": "user" }));
+                }
+            }
+            for session in &live_targets {
+                if session.running()
+                    && tokio::time::timeout(Duration::from_secs(10), session.when_idle())
+                        .await
+                        .is_err()
+                {
+                    tracing::warn!(
+                        session = session.id,
+                        "agent: timed out waiting for session to become idle before delete"
+                    );
+                }
+            }
+        }
+
+        // 先撤销常驻子 agent 作用域，再从内存表摘除并立即释放写句柄与跟随者；未落盘行随 unloaded 移除，落盘行等删盘后再通知刷新。
+        let scopes = self.subagents.lock().unwrap().forget(&target_set);
+        for scope in scopes {
+            scope.dispose();
+        }
+        let mut evicted = Vec::new();
+        {
+            let mut live = self.live.lock().unwrap();
+            let mut plugin_agents = self.plugin_agents.lock().unwrap();
+            let mut command_env = self.command_env.lock().unwrap();
+            let mut plugin_sessions = self.plugin_sessions.lock().unwrap();
+            for id in &target_ids {
+                if let Some(session) = live.remove(id) {
+                    evicted.push(session);
+                }
+                self.registry.forget_agent(id);
+                self.presets.unbind(id);
+                plugin_agents.remove(id);
+                command_env.remove(id);
+                plugin_sessions.remove(id);
+                self.interactions.clear_session(id);
+                self.catalog.unloaded(id);
+            }
+        }
+        for session in evicted {
+            let mut state = session.state.lock().unwrap();
+            state.discarded = true;
+            state.writer = None;
+            state.followers.clear();
+            state.staged_files.clear();
+        }
+
+        // 写锁已全部释放，在阻塞线程删除磁盘上的会话目录与临时溢出文件。
+        let data_home = self.data_home.clone();
+        let disk_targets = target_ids.clone();
+        let primary = session_id.to_owned();
+        let spill = self.ctx.get(crate::spill::SPILL);
+        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            let store = SessionStore::new(&data_home);
+            for id in &disk_targets {
+                if let Err(error) = store.delete(id) {
+                    if id == &primary {
+                        return Err(error);
+                    }
+                    tracing::warn!(
+                        session = id,
+                        "agent: deleting descendant subagent session failed: {error:#}"
+                    );
+                }
+                if let Some(spill) = &spill {
+                    spill.remove_session(id);
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(RemoteError::internal)?
+        .map_err(RemoteError::internal)?;
+
+        // 删盘完成后再通知目录刷新，避免订阅者在删盘前从磁盘读回过期行；随后通知各插件清理登记与附属存储。
+        self.catalog.changed();
+        self.ctx.emit::<SessionDeleted>(target_ids).await;
+        Ok(())
     }
 
     /// 在工作区（界面的项目）里建会话（0.12 会话控制器的 create 带 `workspaceId`）：目录取工作区的路径，建好后挂到它

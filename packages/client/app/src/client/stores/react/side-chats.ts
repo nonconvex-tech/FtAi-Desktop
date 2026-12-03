@@ -215,6 +215,28 @@ export function createSideChats(workspace: ReactWorkspace, services: {
       else if (current?.resourceId === tab.sessionId) scope(tab.sourceId, { resourceId: null })
       return tab.sessionId ? release(tab.sessionId) : Promise.resolve(true)
     },
+    /** 来源主会话被永久删除时直接撤掉其侧聊标签与本地态（宿主已级联永久删除，不再多发 archive 请求）。 */
+    dropSource(sourceId: string) {
+      if (lifetime.disposed) return
+      const doomed = tabsFor(sourceId)
+      if (!doomed.length && !store.getState().scopes.has(sourceId)) return
+      const tabIds = new Set(doomed.map(tab => tab.id))
+      for (const tab of doomed) {
+        owners.get(tab.id)?.dispose(); owners.delete(tab.id); initial.delete(tab.id)
+        for (const releaseLease of leases.get(tab.id) ?? []) releaseLease(); leases.delete(tab.id)
+      }
+      store.setState(state => {
+        const tabs = new Map(state.tabs), scopes = new Map(state.scopes)
+        for (const tabId of tabIds) tabs.delete(tabId)
+        scopes.delete(sourceId)
+        return { tabs, scopes, closePrompt: state.closePrompt && tabIds.has(state.closePrompt) ? null : state.closePrompt }
+      })
+      for (const tab of doomed) {
+        if (!tab.sessionId) continue
+        workspace.releaseSideChat(tab.sessionId)
+        host.release(tab.sessionId)
+      }
+    },
     discard: release,
     async cleanupOrphans(ids: readonly string[]) { for (const id of ids) if (!lifetime.disposed && !owns(id)) await release(id, false) },
     dispose() {

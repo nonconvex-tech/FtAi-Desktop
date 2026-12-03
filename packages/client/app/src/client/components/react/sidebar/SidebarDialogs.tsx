@@ -190,6 +190,13 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
   const archivePending = useStore(app.sessionOperations.store, (state) =>
     prompt ? state.pending.has(prompt.sessionId) : false
   )
+  const deletePrompt = useStore(app.sessionOperations.store, (state) => state.deletePrompt)
+  const [deletePromptView, setDeletePromptView] = useState(deletePrompt)
+  if (deletePrompt && deletePrompt !== deletePromptView) setDeletePromptView(deletePrompt)
+  const shownDeletePrompt = deletePrompt ?? deletePromptView
+  const deletePending = useStore(app.sessionOperations.store, (state) =>
+    deletePrompt ? state.pending.has(deletePrompt.sessionId) : false
+  )
   const dialog = state.dialog
   // 关闭动画期间沿用最后一次的弹窗内容；每次打开新弹窗换一代，表单状态随之重置。
   const [view, setView] = useState({ dialog, generation: 0 })
@@ -304,6 +311,48 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
             </DialogFooter>
           </DialogContent>
         )}
+        {shown?.kind === 'batchDelete' && (
+          // 多选的批量永久删除：始终使用破坏性确认，写明不可恢复、连带删除的任务与独享工作树以及跳过的运行中会话。
+          <DialogContent className="max-w-md" {...guard}>
+            <DialogHeader>
+              <DialogTitle>
+                {t('sidebar.batch.deleteTitle', { count: n(shown.ids.length) }, shown.ids.length)}
+              </DialogTitle>
+              <DialogDescription>
+                <span className="block">{t('sidebar.batch.deleteDescription')}</span>
+                {shown.taskCount > 0 && (
+                  <span className="mt-2 block">
+                    {t('sidebar.batch.deleteTasks', { count: n(shown.taskCount) }, shown.taskCount)}
+                  </span>
+                )}
+                {shown.worktreeCount > 0 && (
+                  <span className="mt-2 block">
+                    {t('sidebar.batch.deleteWorktrees', { count: n(shown.worktreeCount) }, shown.worktreeCount)}
+                  </span>
+                )}
+                {shown.skipped > 0 && (
+                  <span className="mt-2 block">
+                    {t('sidebar.batch.deleteSkipped', { count: n(shown.skipped) }, shown.skipped)}
+                  </span>
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="ghost" disabled={state.busy} onClick={sidebar.dismissDialog}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={state.busy}
+                onClick={() => {
+                  void sidebar.confirmBatchDelete()
+                }}
+              >
+                {t('sidebar.delete')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
         {shown?.kind === 'removeDevice' && (
           // 移除远程设备：说清后果（只影响这台电脑的侧栏，设备上的不动）；确认即关闭，结果由主界面提示说
           <DialogContent className="max-w-md" {...guard}>
@@ -394,6 +443,65 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
                 }}
               >
                 {t(shownPrompt.running ? 'sidebar.stopAndArchive' : 'sidebar.archive')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
+      <Dialog
+        open={!!deletePrompt}
+        onOpenChange={(open) => {
+          if (!open && !deletePending) app.sessionOperations.dismissDeletePrompt()
+        }}
+      >
+        {shownDeletePrompt && (
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>
+                {t(
+                  shownDeletePrompt.running
+                    ? shownDeletePrompt.taskCount
+                      ? 'sidebar.deleteRunningScheduledChatTitle'
+                      : 'sidebar.deleteRunningChatTitle'
+                    : shownDeletePrompt.taskCount
+                      ? 'sidebar.deleteScheduledChatTitle'
+                      : 'sidebar.deleteChatTitle'
+                )}
+              </DialogTitle>
+              <DialogDescription>
+                <span className="block">
+                  {t(
+                    shownDeletePrompt.running
+                      ? 'sidebar.deleteRunningChatDescription'
+                      : 'sidebar.deleteChatDescription'
+                  )}
+                </span>
+                {shownDeletePrompt.taskCount > 0 && (
+                  <span className="mt-2 block">
+                    {t(
+                      'sidebar.deleteScheduledChatNotice',
+                      { count: n(shownDeletePrompt.taskCount) },
+                      shownDeletePrompt.taskCount
+                    )}
+                  </span>
+                )}
+                {shownDeletePrompt.hasUnsharedWorktree && (
+                  <span className="mt-2 block">{t('sidebar.deleteWorktreeNotice')}</span>
+                )}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="ghost" disabled={deletePending} onClick={app.sessionOperations.dismissDeletePrompt}>
+                {t('common.cancel')}
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={deletePending}
+                onClick={() => {
+                  void app.sessionOperations.confirmDeletePrompt()
+                }}
+              >
+                {t(shownDeletePrompt.running ? 'sidebar.stopAndDelete' : 'sidebar.delete')}
               </Button>
             </DialogFooter>
           </DialogContent>

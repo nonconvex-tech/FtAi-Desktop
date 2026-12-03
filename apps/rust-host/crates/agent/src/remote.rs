@@ -107,6 +107,15 @@ struct RenameParams {
     title: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DeleteParams {
+    session_id: String,
+    /// 先停下会话正在进行的工作再删除（界面的删除都带上）；不带时会话有工作就拒绝。
+    #[serde(default)]
+    stop_activity: bool,
+}
+
 /// `session.selectModel` 的参数（同 0.12 的 `session.selectModel`）。
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -367,6 +376,17 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
         async move {
             create(&engine, params).await?;
             Ok::<_, RemoteError>(Value::Null)
+        }
+    })?;
+
+    let e = engine.clone();
+    remote.call(ctx, "session.delete", move |params: DeleteParams| {
+        let engine = e.clone();
+        async move {
+            engine
+                .delete_session(&params.session_id, params.stop_activity)
+                .await?;
+            Ok::<_, RemoteError>(json!({ "deleted": true }))
         }
     })?;
 
@@ -687,6 +707,7 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
     remote.open_to_controllers(&[
         "catalog.watch",
         "session.create",
+        "session.delete",
         "session.events",
         "session.follow",
         "session.prompt",

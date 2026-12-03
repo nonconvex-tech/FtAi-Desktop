@@ -110,7 +110,7 @@ export interface ApplicationServices {
   auth: Pick<AuthService, 'onAccountChanged'>
   provider: Pick<ProviderService, 'onCatalogChanged' | 'onDeviceCatalogs' | 'listCustomProviders'>
   project: Pick<ProjectService, 'onCatalogChanged'>
-  session: Pick<SessionService, 'create' | 'onCatalogChanged' | 'selectModel' | 'setPermissionMode' | 'setWebSearchEnabled' | 'setDataSourceSelections' | 'rename' | 'pin' | 'unpin' | 'archive' | 'unarchive' | 'markRead' | 'markUnread'>
+  session: Pick<SessionService, 'create' | 'onCatalogChanged' | 'selectModel' | 'setPermissionMode' | 'setWebSearchEnabled' | 'setDataSourceSelections' | 'rename' | 'pin' | 'unpin' | 'archive' | 'unarchive' | 'delete' | 'markRead' | 'markUnread'>
   chat: Pick<ChatService, 'onInteractionRequest' | 'onInteractionResolved' | 'respondApproval' | 'answerQuestion' | 'streamMessage' | 'streamCompact' | 'submitFollowUp' | 'updateQueuedPrompt' | 'forkSession' | 'forkSideChat' | 'fileAttachmentPath'> & ChatReadService
   browser: Parameters<typeof createBrowserTools>[0]
   stockCards: StockCardServices
@@ -439,6 +439,15 @@ export function createApplication(services: ApplicationServices) {
     },
     t: foundation.messages.t,
   })
+  // 无论是本窗口删除、其他窗口删除还是远程设备移除，工作区移出某会话时统一释放该会话的全部外围态与侧聊标签。
+  lifetime.add(workspace.onSessionsRemoved(ids => {
+    for (const id of ids) {
+      services.sessionOperations.releaseChromeGroup(id)
+      browserRuntime.closeAgentTabs(id)
+      chat.releaseSession(id); interactions.dismissSession(id); threads.releaseSession(id); sending.releaseSession(id); composer.releaseSession(id); hostCommands.releaseSession(id); content.releaseSession(id)
+      sideChats.dropSource(id)
+    }
+  }))
   let panelVisibility: ((id: string) => boolean) | undefined
   const chatNavigation = createChatNavigation(workspace, sideChats, foundation.notifications, () => !lifetime.disposed && store.getState().phase === 'ready' && catalogs.getState().sessions.ready, id => isSessionVisible(id))
   function relatedSessionIds(sourceId = mainSession()): string[] {

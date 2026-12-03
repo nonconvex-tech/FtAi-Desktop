@@ -161,7 +161,7 @@ export function createApplicationFixture(spy: typeof vi.fn) {
     },
     auth: { onAccountChanged: events.account.subscribe },
     project: { onCatalogChanged: events.projects.subscribe },
-    session: { create: spy(async () => {}), onCatalogChanged: events.sessions.subscribe, selectModel: spy(async () => {}), setPermissionMode: spy(async () => {}), setWebSearchEnabled: spy(async () => {}), setDataSourceSelections: spy(async () => {}), rename: spy(async (_id: string, _title: string) => {}), pin: spy(async (_id: string) => {}), unpin: spy(async (_id: string) => {}), archive: spy(async (_id: string) => {}), unarchive: spy(async (_id: string) => {}), markRead: spy(async (_id: string) => {}), markUnread: spy(async (_id: string) => {}) },
+    session: { create: spy(async () => {}), onCatalogChanged: events.sessions.subscribe, selectModel: spy(async () => {}), setPermissionMode: spy(async () => {}), setWebSearchEnabled: spy(async () => {}), setDataSourceSelections: spy(async () => {}), rename: spy(async (_id: string, _title: string) => {}), pin: spy(async (_id: string) => {}), unpin: spy(async (_id: string) => {}), archive: spy(async (_id: string) => {}), unarchive: spy(async (_id: string) => {}), delete: spy(async (_id: string) => {}), markRead: spy(async (_id: string) => {}), markUnread: spy(async (_id: string) => {}) },
   } satisfies ApplicationServices
   return { services, events, trace }
 }

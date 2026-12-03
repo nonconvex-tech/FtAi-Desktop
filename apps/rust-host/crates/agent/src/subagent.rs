@@ -312,6 +312,42 @@ impl Residents {
             .get(id)
             .map(|activation| activation.parent.as_str())
     }
+
+    /// 会话被永久删除时，撤销并移除所有属于被删会话树的常驻子 agent，避免残留作用域与名额占用。
+    pub(crate) fn forget(&mut self, ids: &HashSet<String>) -> Vec<Context> {
+        let doomed: Vec<String> = self
+            .map
+            .iter()
+            .filter(|(id, activation)| {
+                ids.contains(id.as_str())
+                    || ids.contains(activation.parent.as_str())
+                    || ids.contains(activation.root.as_str())
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut scopes = Vec::with_capacity(doomed.len());
+        for id in &doomed {
+            if let Some(activation) = self.map.remove(id) {
+                if let Some(owner) = self.map.get_mut(&activation.parent) {
+                    owner.owned.remove(id);
+                }
+                self.send_edge(Edge::End(SubagentRunEndInfo {
+                    run_id: activation.run_id,
+                    provider: activation.provider,
+                    id: id.clone(),
+                    local: true,
+                    stop_reason: "aborted".into(),
+                    last_assistant_message: None,
+                }));
+                activation.outcome.send_replace(Some(SubagentResult {
+                    output: Vec::new(),
+                    stop_reason: "aborted".into(),
+                }));
+                scopes.push(activation.scope);
+            }
+        }
+        scopes
+    }
 }
 
 /// 会话自己的事件（fork 继承的前缀之后；0.12 的 inheritedEventCount 指向最后一个 `inherited` 标记）。
