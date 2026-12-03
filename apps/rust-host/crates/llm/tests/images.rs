@@ -163,5 +163,5 @@ fn images_count_as_4800_characters_in_the_estimate() {
         }
     }
     let tokens = |request: &Request| ftai_llm::context::estimate_tokens(&request.context);
-    assert_eq!(tokens(&with) - tokens(&without), 1372 * 3);
+    assert_eq!(tokens(&with) - tokens(&without), 1371 + 1371 + 1372);
 }

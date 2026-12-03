@@ -133,6 +133,11 @@ pub(crate) fn reserialize_arguments(raw: &str) -> String {
         .map_or_else(|_| "{}".to_owned(), |value| value.to_string())
 }
 
+/// JS 字符串长度（UTF-16 码元数）。
+pub(crate) fn js_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
 /// pi-ai 的 shortHash：两路 32 位乘法哈希，结果拼成两段 36 进制。
 pub(crate) fn short_hash(text: &str) -> String {
     let mut h1: u32 = 0xdead_beef;
@@ -296,52 +301,30 @@ pub(crate) fn transform(
     out
 }
 
-/// ASCII 字符按每 3.5 字符约 1 token 估算（同 pi-ai 的 CHARS_PER_TOKEN）。
-const ASCII_CHARS_PER_TOKEN: f64 = 3.5;
-/// 非 ASCII 字符（主要是中文/CJK 与全角标点）在主流 BPE 分词器中通常占 0.6–1.5 token，
-/// 取偏保守的 1.5 token/字，防止 `max_output_tokens` 接近上下文窗口时低估输入而触发上游超限。
-const NON_ASCII_TOKENS_PER_CHAR: f64 = 1.5;
-/// 估算时一张图片折算的 ASCII 等效字符数（pi-ai 的 ESTIMATED_IMAGE_CHARS）。
+const CHARS_PER_TOKEN: f64 = 3.5;
+/// 估算时一张图片算的字符数（pi-ai 的 ESTIMATED_IMAGE_CHARS）。
 const ESTIMATED_IMAGE_CHARS: usize = 4800;
-/// 估算之外给输出留的固定余量（同 pi-ai 的 clampMaxTokensToContext）。
+/// 估算之外给输出留的余量（同 pi-ai 的 clampMaxTokensToContext）。
 const CONTEXT_SAFETY_TOKENS: i64 = 4096;
-/// 除固定余量外，再按估算输入留出约 1/6 的比例缓冲，吸收代码/JSON 密集标点及不同分词器的误差。
-const CONTEXT_SAFETY_RATIO_DIVISOR: i64 = 6;
 
-fn raw_tokens_of_text(text: &str) -> f64 {
-    let mut ascii = 0usize;
-    let mut non_ascii = 0usize;
-    for ch in text.chars() {
-        if ch.is_ascii() {
-            ascii += 1;
-        } else {
-            non_ascii += 1;
-        }
-    }
-    ascii as f64 / ASCII_CHARS_PER_TOKEN + non_ascii as f64 * NON_ASCII_TOKENS_PER_CHAR
+fn tokens_of_chars(chars: usize) -> i64 {
+    (chars as f64 / CHARS_PER_TOKEN).ceil() as i64
 }
 
-fn raw_tokens_of_image() -> f64 {
-    ESTIMATED_IMAGE_CHARS as f64 / ASCII_CHARS_PER_TOKEN
-}
-
-fn ceil_tokens(raw: f64) -> i64 {
-    raw.ceil() as i64
-}
-
-/// 估算上下文的输入 token 数：系统提示、工具定义与各条原始消息分别累加。
-/// 区分 ASCII（按 3.5 字/token）与非 ASCII（按 1.5 token/字），避免中文长对话严重低估输入；
-/// 每张图片按 4800 个 ASCII 等效字符估算。
+/// pi-ai 1.1.0 的 `estimateContextTokens`：系统提示与工具定义先并成开头一条 system 消息（`normalizeContext`）
+/// 各算一次，再在转换之前的原始消息上逐条按字符估算——出错、中断的回复照算，补上的「No result provided」
+/// 还不存在不算，空的工具结果按 0 字算，图片每张按 4800 字。历史里的回复没有用量（0.12 重建时不带），不会走按上次用量
+/// 估算的那条路。
 pub fn estimate_tokens(context: &Context) -> i64 {
-    let tokens = |text: &str| ceil_tokens(raw_tokens_of_text(text));
+    let tokens = |text: &str| tokens_of_chars(js_len(text));
     let content = |content: &Content| match content {
         Content::Text(text) => tokens(text),
-        Content::Parts(parts) => ceil_tokens(
+        Content::Parts(parts) => tokens_of_chars(
             parts
                 .iter()
                 .map(|part| match part {
-                    Part::Text(text) => raw_tokens_of_text(text),
-                    Part::Image { .. } => raw_tokens_of_image(),
+                    Part::Text(text) => js_len(text),
+                    Part::Image { .. } => ESTIMATED_IMAGE_CHARS,
                 })
                 .sum(),
         ),
@@ -356,22 +339,17 @@ pub fn estimate_tokens(context: &Context) -> i64 {
             Message::User { content: body } | Message::ToolResult { content: body, .. } => {
                 content(body)
             }
-            Message::Assistant(assistant) => ceil_tokens(
+            Message::Assistant(assistant) => tokens_of_chars(
                 assistant
                     .blocks
                     .iter()
                     .map(|block| match block {
-                        Block::Text { text, .. } | Block::Thinking { text, .. } => {
-                            raw_tokens_of_text(text)
-                        }
+                        Block::Text { text, .. } | Block::Thinking { text, .. } => js_len(text),
                         // 会话里存的是空文本
-                        Block::Redacted { .. } => 0.0,
+                        Block::Redacted { .. } => 0,
                         Block::ToolCall {
                             name, arguments, ..
-                        } => {
-                            raw_tokens_of_text(name)
-                                + raw_tokens_of_text(&reserialize_arguments(arguments))
-                        }
+                        } => js_len(name) + js_len(&reserialize_arguments(arguments)),
                     })
                     .sum(),
             ),
@@ -380,13 +358,18 @@ pub fn estimate_tokens(context: &Context) -> i64 {
     total
 }
 
-/// 按上下文估算裁过的输出上限：在估算输入之外同时扣掉固定余量与比例缓冲，
-/// 避免 `max_output_tokens` 接近或等于 `context_window` 时因启发式低估导致 `input + max_tokens` 超过窗口。
+/// 估算放不下时仍请求的输出上限。与余量取同一个数：估算准确时，占满余量之前不会超出窗口。
+const CLAMP_FLOOR_TOKENS: u32 = 4096;
+
+/// 按上下文估算裁过的输出上限（pi-ai 的 clampMaxTokensToContext，下限不同）。
+///
+/// 估算是按字符数猜的，偏高偏低都可能，所以只裁到 [`CLAMP_FLOOR_TOKENS`]，不像 pi-ai 那样裁到 1：
+/// 只给几个 token 的请求必然空着被截断，既不报错也不触发压缩。留着下限，估算偏高时照常回答；
+/// 真放不下时由服务端报上下文超限，宿主压缩后重发。模型自己的上限比下限小时以模型的为准。
 pub fn clamp_max_tokens(context: &Context, context_window: u32, max_output_tokens: u32) -> u32 {
-    let estimated = estimate_tokens(context);
-    let safety = CONTEXT_SAFETY_TOKENS + estimated / CONTEXT_SAFETY_RATIO_DIVISOR;
-    let available = i64::from(context_window) - estimated - safety;
-    i64::from(max_output_tokens).min(available.max(1)) as u32
+    let available = i64::from(context_window) - estimate_tokens(context) - CONTEXT_SAFETY_TOKENS;
+    let floor = i64::from(max_output_tokens.min(CLAMP_FLOOR_TOKENS));
+    i64::from(max_output_tokens).min(available.max(floor)) as u32
 }
 
 #[cfg(test)]
@@ -483,24 +466,26 @@ mod tests {
     }
 
     #[test]
-    fn cjk_text_is_estimated_conservatively_and_clamped_safely_for_full_window_output() {
-        let cjk = "测".repeat(20_000);
-        let ctx = Context {
-            system_prompt: String::new(),
+    fn the_output_limit_is_clamped_to_the_window_but_not_below_the_floor() {
+        // 35,000 个 ASCII 字符估算为 10,000 token
+        let context = |chars: usize| Context {
+            system_prompt: "a".repeat(chars),
             tools: Vec::new(),
-            messages: vec![Message::User {
-                content: Content::Text(cjk),
-            }],
+            messages: Vec::new(),
         };
-        let estimated = estimate_tokens(&ctx);
-        // 20,000 个汉字按 1.5 token/字估算为 30,000（旧算法按 3.5 字/token 会低估到 5,715）
-        assert_eq!(estimated, 30_000);
-
-        // 当模型 max_output_tokens 等于 context_window（如 1M 窗口）时，裁剪结果同时扣掉估算值与安全余量
-        let clamped = clamp_max_tokens(&ctx, 1_048_576, 1_048_576);
-        assert_eq!(clamped, 1_048_576 - 30_000 - (4_096 + 30_000 / 6));
-
-        // 即使估算输入已超窗口，返回值仍保底为 1
-        assert_eq!(clamp_max_tokens(&ctx, 10_000, 10_000), 1);
+        // 放得下：窗口减去估算与余量
+        assert_eq!(
+            clamp_max_tokens(&context(35_000), 100_000, 200_000),
+            100_000 - 10_000 - 4096
+        );
+        // 模型的上限更小时用模型的
+        assert_eq!(clamp_max_tokens(&context(35_000), 100_000, 8_000), 8_000);
+        // 估算已经占满窗口：停在下限，不裁到只剩几个 token
+        assert_eq!(
+            clamp_max_tokens(&context(700_000), 100_000, 200_000),
+            CLAMP_FLOOR_TOKENS
+        );
+        // 模型的上限比下限还小：以模型的为准
+        assert_eq!(clamp_max_tokens(&context(700_000), 100_000, 100), 100);
     }
 }
