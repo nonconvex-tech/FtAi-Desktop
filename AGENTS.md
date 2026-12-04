@@ -58,7 +58,7 @@
   - 文案：`tests/i18n-messages.test.ts`、`tests/react-plugin-messages.test.ts`；
   - UI 风格：`tests/ui-style-guard.test.ts`；
   - 内部 SDK 的依赖者：`tests/plugin-sdk-internal.test.ts`；
-  - 模型可见文本：`apps/rust-host/crates/host/tests/model_visible.rs`；
+  - 模型可见文本：`apps/rust-host/crates/host/tests/model_visible.rs`（属于集成测试，暂时标了 `#[ignore]`，CI 不跑）；
   - 生成文件与清单的一致性：ts-rs 的 `typescript.rs`，远程控制开放清单 `controller_methods.rs`；
   - 会话写法的范围：对照 `crates/agent/tests/fixtures/session-shapes.json` 的核对。
 
@@ -157,7 +157,7 @@
   - 语言。宿主与插件注入的系统提示词、运行环境、工具说明与内部提示词只写英文一份，回复语言由 `REPLY_LANGUAGE` 决定；界面发起、作为用户消息发出的提示词按「国际化要求」维护中英两份，两份内容对应。
 - 新增或修改模型可见文本时：
   - 对照上面的写法逐条自查。改了跨插件的说法（联网、审批、沙箱、文件交付），把相关的段落与工具说明一起读一遍，确认没有新的矛盾。
-  - 跑改到的 crate 或包的测试，以及守卫 `cargo test --manifest-path apps/rust-host/Cargo.toml -p ftai-host --test model_visible`。
+  - 跑改到的 crate 或包的测试，以及守卫 `cargo test --manifest-path apps/rust-host/Cargo.toml -p ftai-host --test model_visible -- --include-ignored`（暂时不进 CI，要手动跑）。
     - 守卫用宿主真实的组合（未登录），模型路由换成本机网关，按每个权限预设各跑一轮，看网关收到的请求：系统提示词、全部工具定义、运行环境、工作区说明与标题生成。另外加上注册了而这一轮没发出的工具（如未登录时的 web_search）与 Guardian 审查者的系统提示词。
     - 检查三项：禁用词（请求里的全部字段名与字符串），提到的 snake_case 名字都是注册了的工具、参数或取值，单个工具定义不超过 4000 字符。
     - 禁用词与例外是那个文件里的表，只维护这一张，增删要写明理由，不为通过检查放宽规则。
