@@ -12,6 +12,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::Engine;
+use ftai_ext::browser_page::{
+    CallbackLocale, CallbackPage, CallbackTone, HoverDetail, HoverIcon, SECURE_HEADERS,
+    invalid_callback_page, render_callback_page,
+};
 use futures::future::BoxFuture;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -40,53 +44,8 @@ pub enum TokenVerdict {
 /// 校验回调带回的令牌并保存。
 pub type Accept = Arc<dyn Fn(String) -> BoxFuture<'static, TokenVerdict> + Send + Sync>;
 
-/// 浏览器里完成页的文案。宿主没有界面层的 i18n，这里按界面给的语言在中英两份之间选择。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Locale {
-    ZhCn,
-    EnUs,
-}
-
-impl Locale {
-    /// 界面给的语言不在支持范围内时按系统语言选：中文用简体中文，其余一律英文。
-    pub fn resolve(requested: &str) -> Locale {
-        match requested {
-            "zh-CN" => Locale::ZhCn,
-            "en-US" => Locale::EnUs,
-            _ => {
-                let system = ["LC_ALL", "LC_MESSAGES", "LANG"]
-                    .iter()
-                    .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
-                    .unwrap_or_default();
-                if system.to_lowercase().starts_with("zh") {
-                    Locale::ZhCn
-                } else {
-                    Locale::EnUs
-                }
-            }
-        }
-    }
-
-    fn tag(self) -> &'static str {
-        match self {
-            Locale::ZhCn => "zh-CN",
-            Locale::EnUs => "en-US",
-        }
-    }
-
-    /// 成功与失败两种完成页的标题与说明。
-    fn copy(self, success: bool) -> (&'static str, &'static str) {
-        match (self, success) {
-            (Locale::ZhCn, true) => ("认证完成", "现在您可以关闭这个页面。"),
-            (Locale::ZhCn, false) => ("认证失败", "请返回 FtAi Desktop 后重试。"),
-            (Locale::EnUs, true) => ("Authentication complete", "You may now close this page."),
-            (Locale::EnUs, false) => (
-                "Authentication failed",
-                "Return to FtAi Desktop and try again.",
-            ),
-        }
-    }
-}
+/// 浏览器里完成页的语言，复用 `ftai_ext::browser_page::CallbackLocale`。
+pub type Locale = CallbackLocale;
 
 const LOGIN_TOKEN_PARAM: &str = "ft_acc_user_token";
 /// 用户可能中途先去完成第三方登录（如扫码），整个尝试留足 10 分钟。
@@ -97,9 +56,6 @@ const CLOSE_AFTER_COMPLETE: Duration = Duration::from_secs(1);
 const COMPLETE_PAGE_GRACE: Duration = Duration::from_secs(10);
 const MAX_TOKEN_BYTES: usize = 64 * 1024;
 const MAX_REQUEST_HEAD: usize = 128 * 1024;
-
-/// 回调与完成页的每个响应都带：页面不缓存、不外泄 Referer、只允许内联样式。
-const SECURE_HEADERS: &str = "Cache-Control: no-store, max-age=0\r\nPragma: no-cache\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'\r\n";
 
 /// 一次性随机标识（base64url，无填充），用于 state 与回调路径 nonce。
 fn random_url_token(bytes: usize) -> String {
@@ -118,35 +74,94 @@ fn same_secret(left: &str, right: &str) -> bool {
             == 0
 }
 
-fn escape_html(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#x27;")
+/// 渲染登录完成页（与 Desktop 本体风格一致的极简页；失败原因收敛进 HoverCard）。
+pub fn callback_page_html(locale: Locale, success: bool) -> String {
+    let verdict = if success {
+        Some(TokenVerdict::Accepted)
+    } else {
+        Some(TokenVerdict::Rejected)
+    };
+    complete_page_html(locale, verdict)
 }
 
-/// 完成页，样式与旧版本一致。
-pub fn callback_page_html(locale: Locale, success: bool) -> String {
-    let (title, message) = locale.copy(success);
-    let (tone, icon) = if success {
-        (
-            "#248a3d",
-            r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.75 12.25 3.5 3.5 7-7.5"/></svg>"#,
-        )
-    } else {
-        (
-            "#c9342f",
-            r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.5 8.5 7 7m0-7-7 7"/></svg>"#,
-        )
+/// 按令牌校验结论渲染完成页；尚未经过回调直接访问完成页时按无效链接兜底。
+fn complete_page_html(locale: Locale, verdict: Option<TokenVerdict>) -> String {
+    let Some(verdict) = verdict else {
+        return invalid_callback_page(locale);
     };
-    format!(
-        r#"<!doctype html><html lang="{lang}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>{title}</title><style>html{{color-scheme:light dark}}body{{margin:0;min-height:100vh;display:grid;place-items:center;background:#f5f5f7;color:#1d1d1f;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}}main{{width:min(420px,calc(100% - 48px));padding:32px;border-radius:20px;background:rgba(255,255,255,.9);box-shadow:0 16px 50px rgba(0,0,0,.12);text-align:center}}.mark{{display:grid;place-items:center;width:44px;height:44px;margin:0 auto 20px;border-radius:50%;background:{tone};color:#fff}}.mark svg{{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}}h1{{margin:0;font-size:22px;line-height:1.3}}p{{margin:12px 0 0;color:#6e6e73;line-height:1.6}}@media(prefers-color-scheme:dark){{body{{background:#1c1c1e;color:#f5f5f7}}main{{background:rgba(44,44,46,.94)}}p{{color:#aeaeb2}}}}</style></head><body><main><div class="mark" aria-hidden="true">{icon}</div><h1>{title}</h1><p>{message}</p></main></body></html>"#,
-        lang = escape_html(locale.tag()),
-        title = escape_html(title),
-        message = escape_html(message),
-    )
+    if verdict == TokenVerdict::Accepted {
+        let (tab_title, title, message) = match locale {
+            Locale::ZhCn => ("登录完成 · FtAi", "登录完成", "现在可以关闭此页面。"),
+            Locale::EnUs => (
+                "Sign-in complete · FtAi",
+                "Sign-in complete",
+                "You can close this page.",
+            ),
+        };
+        return render_callback_page(&CallbackPage {
+            locale,
+            tone: CallbackTone::Success,
+            tab_title,
+            title,
+            message,
+            hover: None,
+        });
+    }
+    let (tab_title, title, message, trigger) = match locale {
+        Locale::ZhCn => (
+            "登录未完成 · FtAi",
+            "登录未完成",
+            "请返回 FtAi Desktop 重试。",
+            "查看原因",
+        ),
+        Locale::EnUs => (
+            "Sign-in failed · FtAi",
+            "Sign-in failed",
+            "Return to FtAi Desktop and try again.",
+            "Details",
+        ),
+    };
+    let (heading, body) = match (locale, verdict) {
+        (Locale::ZhCn, TokenVerdict::KeyringFailed) => (
+            "无法访问系统钥匙串",
+            "登录凭据保存失败。请在系统钥匙串权限中允许访问后重试。",
+        ),
+        (Locale::ZhCn, TokenVerdict::Unreachable) => (
+            "账号服务不可达",
+            "校验登录时网络不可达，请检查网络连接或代理设置后重试。",
+        ),
+        (Locale::ZhCn, _) => (
+            "凭据校验未通过",
+            "本次回调携带的登录凭据无效或已过期，请重新从应用发起登录。",
+        ),
+        (Locale::EnUs, TokenVerdict::KeyringFailed) => (
+            "Keychain access blocked",
+            "Could not save credentials to the system keychain. Allow access in Keychain Access and try again.",
+        ),
+        (Locale::EnUs, TokenVerdict::Unreachable) => (
+            "Service unreachable",
+            "Could not reach the account service to verify sign-in. Check your network or proxy settings.",
+        ),
+        (Locale::EnUs, _) => (
+            "Verification failed",
+            "The credential returned by the callback was invalid or expired. Start sign-in again from the app.",
+        ),
+    };
+    render_callback_page(&CallbackPage {
+        locale,
+        tone: CallbackTone::Error,
+        tab_title,
+        title,
+        message,
+        hover: Some(HoverDetail {
+            icon: HoverIcon::Info,
+            trigger,
+            heading,
+            meta: None,
+            body: Some(body),
+            code: None,
+        }),
+    })
 }
 
 /// 一次登录尝试。丢掉它即取消（同 0.12 的 `cancel`）。
@@ -297,12 +312,26 @@ async fn handle(shared: Arc<Shared>, mut stream: TcpStream) {
         return;
     }
     let Ok(url) = url::Url::parse(&format!("http://127.0.0.1{target}")) else {
-        respond(&mut stream, "400 Bad Request", "", "").await;
+        let page = invalid_callback_page(shared.locale);
+        respond(
+            &mut stream,
+            "400 Bad Request",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            &page,
+        )
+        .await;
         return;
     };
     if url.path() == shared.callback_path {
         let Some(token) = acceptable_token(&url, &shared.state) else {
-            respond(&mut stream, "400 Bad Request", "", "").await;
+            let page = invalid_callback_page(shared.locale);
+            respond(
+                &mut stream,
+                "400 Bad Request",
+                "Content-Type: text/html; charset=utf-8\r\n",
+                &page,
+            )
+            .await;
             return;
         };
         let verdict = (shared.accept)(token).await;
@@ -317,7 +346,7 @@ async fn handle(shared: Arc<Shared>, mut stream: TcpStream) {
     if url.path() == shared.complete_path {
         let verdict = *shared.verdict.lock().unwrap();
         let success = verdict == Some(TokenVerdict::Accepted);
-        let page = callback_page_html(shared.locale, success);
+        let page = complete_page_html(shared.locale, verdict);
         respond(
             &mut stream,
             if success { "200 OK" } else { "400 Bad Request" },
@@ -334,7 +363,18 @@ async fn handle(shared: Arc<Shared>, mut stream: TcpStream) {
         shared.schedule_finish(outcome, CLOSE_AFTER_COMPLETE);
         return;
     }
-    respond(&mut stream, "404 Not Found", "", "").await;
+    if url.path() == "/favicon.ico" {
+        respond(&mut stream, "404 Not Found", "", "").await;
+        return;
+    }
+    let page = invalid_callback_page(shared.locale);
+    respond(
+        &mut stream,
+        "404 Not Found",
+        "Content-Type: text/html; charset=utf-8\r\n",
+        &page,
+    )
+    .await;
 }
 
 /// state 一致且令牌非空、不超长时返回令牌。与浏览器的 `URLSearchParams.get` 一致取第一个值。

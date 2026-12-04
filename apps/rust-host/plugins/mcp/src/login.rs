@@ -10,6 +10,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use ftai_ext::browser_page::{
+    CallbackLocale, CallbackPage, CallbackTone, HoverDetail, HoverIcon, SECURE_HEADERS,
+    invalid_callback_page, render_callback_page,
+};
 use rmcp::transport::auth::{AuthorizationManager, AuthorizationRequest, AuthorizationSession};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -23,8 +27,6 @@ use crate::oauth_http::NetworkOAuthHttp;
 pub const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
 /// 向授权服务器动态注册时报的客户端名。
 const CLIENT_NAME: &str = "FtAi";
-/// 授权完成页的文字（浏览器里显示，不随界面语言，中英文都给出）。
-const SUCCESS_PAGE: &str = "<!doctype html><meta charset=\"utf-8\"><title>FtAi</title><p>授权完成，可以关闭此窗口。</p><p>Authentication complete. You may close this window.</p>";
 /// 回调请求头的长度上限。
 const MAX_REQUEST_HEAD: usize = 16 * 1024;
 
@@ -207,17 +209,25 @@ async fn serve(listener: TcpListener, callback: Arc<Callback>, timeout: Duration
     connections.abort_all();
 }
 
-async fn respond(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) {
+async fn respond(stream: &mut TcpStream, status: &str, content_type: Option<&str>, body: &str) {
+    let type_header = content_type
+        .map(|value| format!("Content-Type: {value}\r\n"))
+        .unwrap_or_default();
     let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\n{SECURE_HEADERS}{type_header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     let _ = stream.write_all(response.as_bytes()).await;
     let _ = stream.shutdown().await;
 }
 
-/// 读请求头，返回请求目标；连接断开、头太长或不成样子时为 None。
-async fn read_target(stream: &mut TcpStream) -> Option<String> {
+struct HttpRequest {
+    target: String,
+    accept_language: Option<String>,
+}
+
+/// 读请求头，提取请求目标与 `Accept-Language`；连接断开、头太长或不成样子时为 None。
+async fn read_request(stream: &mut TcpStream) -> Option<HttpRequest> {
     let mut head = Vec::new();
     let mut buffer = [0u8; 4096];
     while !head.windows(4).any(|window| window == b"\r\n\r\n") {
@@ -228,32 +238,138 @@ async fn read_target(stream: &mut TcpStream) -> Option<String> {
         head.extend_from_slice(&buffer[..read]);
     }
     let head = String::from_utf8_lossy(&head);
-    let mut parts = head.lines().next()?.split_whitespace();
+    let mut lines = head.lines();
+    let mut parts = lines.next()?.split_whitespace();
     let (_method, target) = (parts.next()?, parts.next()?);
-    Some(target.to_owned())
+    let accept_language = lines.find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.trim()
+            .eq_ignore_ascii_case("accept-language")
+            .then(|| value.trim().to_owned())
+    });
+    Some(HttpRequest {
+        target: target.to_owned(),
+        accept_language,
+    })
+}
+
+/// 从 MCP 服务配置里提取展示名、HoverCard 标题与主机名（不暴露完整路径与查询串）。
+fn server_display(server: &OAuthServer) -> (String, String, Option<String>) {
+    let name = server.name.trim();
+    let trigger = if name.is_empty() {
+        "MCP".to_owned()
+    } else {
+        name.to_owned()
+    };
+    let heading = if name.is_empty() {
+        "MCP".to_owned()
+    } else {
+        format!("MCP · {name}")
+    };
+    let host = url::Url::parse(&server.url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned));
+    (trigger, heading, host)
+}
+
+/// MCP OAuth 授权成功页：首屏极简，目标服务名与主机端点收纳进 HoverCard。
+fn success_page(locale: CallbackLocale, server: &OAuthServer) -> String {
+    let (trigger, heading, host) = server_display(server);
+    let (tab_title, title, message, body) = match locale {
+        CallbackLocale::ZhCn => (
+            "授权完成 · FtAi",
+            "授权完成",
+            "现在可以关闭此页面。",
+            "已收到授权回调，FtAi Desktop 正在完成令牌交换与连接。",
+        ),
+        CallbackLocale::EnUs => (
+            "Authorization complete · FtAi",
+            "Authorization complete",
+            "You can close this page.",
+            "Callback received. FtAi Desktop is finishing token exchange and connecting.",
+        ),
+    };
+    render_callback_page(&CallbackPage {
+        locale,
+        tone: CallbackTone::Success,
+        tab_title,
+        title,
+        message,
+        hover: Some(HoverDetail {
+            icon: HoverIcon::Plug,
+            trigger: &trigger,
+            heading: &heading,
+            meta: host.as_deref(),
+            body: Some(body),
+            code: None,
+        }),
+    })
+}
+
+/// MCP OAuth 授权失败页：首屏极简，服务名与 OAuth 原始错误详情收纳进 HoverCard。
+fn error_page(locale: CallbackLocale, server: &OAuthServer, detail: &str) -> String {
+    let (_trigger, heading, host) = server_display(server);
+    let (tab_title, title, message, trigger) = match locale {
+        CallbackLocale::ZhCn => (
+            "授权未完成 · FtAi",
+            "授权未完成",
+            "请返回 FtAi Desktop 重试。",
+            "查看详情",
+        ),
+        CallbackLocale::EnUs => (
+            "Authorization failed · FtAi",
+            "Authorization failed",
+            "Return to FtAi Desktop and try again.",
+            "Details",
+        ),
+    };
+    render_callback_page(&CallbackPage {
+        locale,
+        tone: CallbackTone::Error,
+        tab_title,
+        title,
+        message,
+        hover: Some(HoverDetail {
+            icon: HoverIcon::Info,
+            trigger,
+            heading: &heading,
+            meta: host.as_deref(),
+            body: None,
+            code: Some(detail),
+        }),
+    })
 }
 
 async fn handle(mut stream: TcpStream, callback: Arc<Callback>) {
-    let Some(target) = read_target(&mut stream).await else {
+    let Some(request) = read_request(&mut stream).await else {
         return;
     };
-    let Ok(url) = url::Url::parse("http://127.0.0.1/").and_then(|base| base.join(&target)) else {
+    let locale = CallbackLocale::from_accept_language(request.accept_language.as_deref())
+        .unwrap_or_else(CallbackLocale::from_system);
+    let Ok(url) = url::Url::parse("http://127.0.0.1/").and_then(|base| base.join(&request.target))
+    else {
+        let page = invalid_callback_page(locale);
         respond(
             &mut stream,
             "400 Bad Request",
-            "text/plain",
-            "Invalid OAuth callback",
+            Some("text/html; charset=utf-8"),
+            &page,
         )
         .await;
         return;
     };
-    // 路径不对的请求（浏览器的 favicon 等）不算回调，继续等
+    if url.path() == "/favicon.ico" {
+        respond(&mut stream, "404 Not Found", None, "").await;
+        return;
+    }
+    // 路径不对的请求（浏览器预取等）不算回调，继续等
     if url.path() != callback.path || callback.answered.load(Ordering::SeqCst) {
+        let page = invalid_callback_page(locale);
         respond(
             &mut stream,
             "400 Bad Request",
-            "text/plain",
-            "Invalid OAuth callback",
+            Some("text/html; charset=utf-8"),
+            &page,
         )
         .await;
         return;
@@ -268,11 +384,12 @@ async fn handle(mut stream: TcpStream, callback: Arc<Callback>) {
             Some(description) => format!("{error}: {description}"),
             None => error,
         };
+        let page = error_page(locale, &callback.server, &message);
         respond(
             &mut stream,
             "400 Bad Request",
-            "text/plain; charset=utf-8",
-            &message,
+            Some("text/html; charset=utf-8"),
+            &page,
         )
         .await;
         finish(
@@ -284,11 +401,12 @@ async fn handle(mut stream: TcpStream, callback: Arc<Callback>) {
     let code = param("code");
     let Some(code) = code.filter(|_| param("state").as_deref() == Some(callback.state.as_str()))
     else {
+        let page = invalid_callback_page(locale);
         respond(
             &mut stream,
             "400 Bad Request",
-            "text/plain",
-            "Invalid OAuth callback",
+            Some("text/html; charset=utf-8"),
+            &page,
         )
         .await;
         finish(
@@ -298,20 +416,22 @@ async fn handle(mut stream: TcpStream, callback: Arc<Callback>) {
         return;
     };
     if callback.answered.swap(true, Ordering::SeqCst) {
+        let page = invalid_callback_page(locale);
         respond(
             &mut stream,
             "400 Bad Request",
-            "text/plain",
-            "Invalid OAuth callback",
+            Some("text/html; charset=utf-8"),
+            &page,
         )
         .await;
         return;
     }
+    let page = success_page(locale, &callback.server);
     respond(
         &mut stream,
         "200 OK",
-        "text/html; charset=utf-8",
-        SUCCESS_PAGE,
+        Some("text/html; charset=utf-8"),
+        &page,
     )
     .await;
     let issuer = param("iss");

@@ -9,6 +9,7 @@
 //! `ToolExecution` 的 token），字段与会话格式 v4 一致。表里只收录现有插件用到的部分。
 
 pub mod availability;
+pub mod browser_page;
 mod capabilities;
 mod commands;
 mod credentials;
