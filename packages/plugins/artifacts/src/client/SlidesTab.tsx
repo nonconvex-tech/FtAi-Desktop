@@ -135,6 +135,8 @@ export function createSlidesTabComponent(deps: {
 
     const [notesDraft, setNotesDraft] = useState('')
     const [notesFocused, setNotesFocused] = useState(false)
+    // 备注从哪一页、哪份原文改起（聚焦编辑框时记下）。保存只写回这一页：当前页被删后回退到别的页时，备注不会跟着写到那一页上
+    const notesBaseRef = useRef<{ slideId: string; notes: string } | null>(null)
     const [notesState, setNotesState] = useState<'idle' | 'saving' | 'saved'>('idle')
 
     const stageWrapRef = useRef<HTMLDivElement | null>(null)
@@ -306,11 +308,20 @@ export function createSlidesTabComponent(deps: {
     )
 
     const commitSpeakerNotes = useCallback(async () => {
-      if (!activeSlide?.exists) return
-      if (notesDraft.trim() === (activeSlide.notes ?? '').trim()) return
+      const base = notesBaseRef.current
+      if (!base || notesDraft.trim() === base.notes.trim()) return
+      // 改起的那一页已被删掉或备注被别处改过（重读后快照变了）时按冲突处理：不写到别的页上，也不覆盖别人的改动。
+      // 写回时的版本号随重读前进，只防重读之后的并发写入，页级的冲突要在这里先挡住。
+      const slide = slides.find((item) => item.id === base.slideId)
+      if (!slide?.exists || (slide.notes ?? '') !== base.notes) {
+        showNotice('error', t('edit.textConflict'))
+        return
+      }
       setNotesState('saving')
       try {
-        await bridge.patchSlideNotes(artifactId, version, activeSlide.id, notesDraft)
+        await bridge.patchSlideNotes(artifactId, version, base.slideId, notesDraft)
+        // 还在编辑框里（Cmd+Enter 保存）时接着改，下一次以刚存的内容为原文；宿主存的是去掉首尾空白的备注，读回来也是
+        notesBaseRef.current = { slideId: base.slideId, notes: notesDraft.trim() }
         setNotesState('saved')
         if (notesSavedTimerRef.current !== null) window.clearTimeout(notesSavedTimerRef.current)
         notesSavedTimerRef.current = window.setTimeout(() => {
@@ -320,11 +331,11 @@ export function createSlidesTabComponent(deps: {
       } catch (cause) {
         setNotesState('idle')
         const code = (cause as { code?: string } | null)?.code
-        logger.warn('patch speaker notes failed', { artifactId, slideId: activeSlide.id, error: cause })
+        logger.warn('patch speaker notes failed', { artifactId, slideId: base.slideId, error: cause })
         showNotice('error', code === 'ftai-artifacts/conflict' ? t('edit.textConflict') : t('notes.saveFailed'))
         if (code === 'ftai-artifacts/conflict') void reload()
       }
-    }, [activeSlide?.exists, activeSlide?.id, activeSlide?.notes, artifactId, notesDraft, reload, showNotice, t, version])
+    }, [artifactId, notesDraft, reload, showNotice, slides, t, version])
 
     /**
      * 舞台与面板共用的快捷键（舞台 iframe 里的按键经消息转来）：翻页、全屏、批注模式、缩放与 Esc。返回是否处理。
@@ -801,7 +812,11 @@ export function createSlidesTabComponent(deps: {
                 disabled={!activeSlide?.exists}
                 value={notesDraft}
                 placeholder={t('notes.placeholder')}
-                onFocus={() => setNotesFocused(true)}
+                onFocus={() => {
+                  // 没聚焦时编辑框一直跟着当前页同步，聚焦这一刻的内容就是这一页的原文
+                  notesBaseRef.current = activeSlide ? { slideId: activeSlide.id, notes: activeSlide.notes ?? '' } : null
+                  setNotesFocused(true)
+                }}
                 onChange={(event) => setNotesDraft(event.target.value)}
                 onBlur={() => {
                   setNotesFocused(false)

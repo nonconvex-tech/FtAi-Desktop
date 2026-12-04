@@ -91,7 +91,9 @@ export function createDocumentTabComponent(deps: {
 
     // Markdown 源码编辑器
     const [sourceDraft, setSourceDraft] = useState('')
-    const [sourceDirty, setSourceDirty] = useState(false)
+    // 草稿从哪一章、哪份原文改起（没改动时为空）。保存只写回这一章：章节随批注跳转、被删后的回退或重读换掉时，草稿不会跟着挂到别的章节上
+    const [sourceBase, setSourceBase] = useState<{ sectionId: string; markdown: string } | null>(null)
+    const sourceDirty = sourceBase !== null
     const [sourceSaving, setSourceSaving] = useState(false)
 
     const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -379,28 +381,38 @@ export function createDocumentTabComponent(deps: {
       [artifactId, showNotice, t],
     )
 
+    /** 保存源码草稿，返回是否已保存。 */
     const handleSaveSource = useCallback(async () => {
-      if (!activeSection || sourceSaving || !sourceDirty) return
+      if (!sourceBase || sourceSaving) return false
+      // 改起的那一章已被删掉或别处改过（重读后快照里的原文变了）时按冲突处理：不写进别的章节，也不覆盖别人的改动。
+      // 写回时的版本号随重读前进，只防重读之后的并发写入，章节级的冲突要在这里先挡住。
+      const section = sections.find((s) => s.id === sourceBase.sectionId)
+      if (!section || section.markdown !== sourceBase.markdown) {
+        showNotice('error', t('edit.textConflict'))
+        return false
+      }
       setSourceSaving(true)
       try {
         const res = await bridge.writeDocumentSection(
           artifactId,
           snapshotVersionRef.current,
-          activeSection.id,
+          sourceBase.sectionId,
           sourceDraft,
         )
         snapshotVersionRef.current = res.meta.version
-        setSourceDirty(false)
+        setSourceBase(null)
         showNotice('success', t('doc.sourceSaved'))
         await reload()
+        return true
       } catch (cause) {
         const code = (cause as { code?: string }).code
         logger.warn('save document section failed', { artifactId, error: cause })
         showNotice('error', code === 'ftai-artifacts/conflict' ? t('edit.textConflict') : t('edit.textFailed'))
+        return false
       } finally {
         setSourceSaving(false)
       }
-    }, [activeSection, artifactId, reload, showNotice, sourceDirty, sourceDraft, sourceSaving, t])
+    }, [artifactId, reload, sections, showNotice, sourceBase, sourceDraft, sourceSaving, t])
 
     const toggleSourceMode = useCallback(() => {
       if (editMode === 'source' && sourceDirty) {
@@ -408,20 +420,34 @@ export function createDocumentTabComponent(deps: {
         return
       }
       if (activeSection) setSourceDraft(activeSection.markdown)
-      setSourceDirty(false)
+      setSourceBase(null)
       setEditMode((mode) => (mode === 'read' ? 'source' : 'read'))
     }, [activeSection, editMode, handleSaveSource, sourceDirty])
+
+    /** 源码模式下换章节：有草稿时先保存，保存成功才换，免得草稿留在编辑框里、挂到别的章节名下。 */
+    const switchSourceSection = useCallback(
+      (sectionId: string) => {
+        if (!sourceDirty) setActiveSectionId(sectionId)
+        else
+          void handleSaveSource().then((saved) => {
+            if (saved) setActiveSectionId(sectionId)
+          })
+      },
+      [handleSaveSource, sourceDirty],
+    )
 
     const handleSelectComment = useCallback(
       (thread: ArtifactCommentThread) => {
         setActiveCommentId(thread.id)
         if (thread.anchor.kind !== 'text-quote' && thread.anchor.kind !== 'section') return
-        setActiveSectionId(thread.anchor.sectionId)
-        if (editMode === 'read') {
-          postToViewer({ type: 'focus-comment', commentId: thread.id, sectionId: thread.anchor.sectionId })
+        if (editMode === 'source') {
+          switchSourceSection(thread.anchor.sectionId)
+          return
         }
+        setActiveSectionId(thread.anchor.sectionId)
+        postToViewer({ type: 'focus-comment', commentId: thread.id, sectionId: thread.anchor.sectionId })
       },
-      [editMode, postToViewer, setActiveCommentId],
+      [editMode, postToViewer, setActiveCommentId, switchSourceSection],
     )
 
     const handleAddSectionComment = useCallback(() => {
@@ -438,14 +464,13 @@ export function createDocumentTabComponent(deps: {
       (sectionId: string, headingId?: string) => {
         if (layout.sidebarOverlay) layout.closeSidebar()
         if (editMode === 'source') {
-          if (sourceDirty) void handleSaveSource().then(() => setActiveSectionId(sectionId))
-          else setActiveSectionId(sectionId)
+          switchSourceSection(sectionId)
           return
         }
         setActiveSectionId(sectionId)
         postToViewer({ type: 'scroll-to-heading', sectionId, ...(headingId ? { headingId } : {}) })
       },
-      [editMode, handleSaveSource, layout.closeSidebar, layout.sidebarOverlay, postToViewer, sourceDirty],
+      [editMode, layout.closeSidebar, layout.sidebarOverlay, postToViewer, switchSourceSection],
     )
 
     const exportItems = useMemo((): ExportMenuItem[] => {
@@ -685,7 +710,7 @@ export function createDocumentTabComponent(deps: {
                 <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="truncate font-mono text-2xs text-muted-foreground">
-                      project/sections/{activeSection?.id ?? 'body'}.md
+                      project/sections/{sourceBase?.sectionId ?? activeSection?.id ?? 'body'}.md
                     </span>
                     {sourceDirty && (
                       <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-3xs font-medium text-warning">
@@ -700,7 +725,7 @@ export function createDocumentTabComponent(deps: {
                       disabled={!sourceDirty || sourceSaving}
                       onClick={() => {
                         if (activeSection) setSourceDraft(activeSection.markdown)
-                        setSourceDirty(false)
+                        setSourceBase(null)
                       }}
                     >
                       {t('comments.cancel')}
@@ -721,7 +746,9 @@ export function createDocumentTabComponent(deps: {
                     value={sourceDraft}
                     onChange={(event) => {
                       setSourceDraft(event.target.value)
-                      setSourceDirty(true)
+                      // 第一次改动时记下改起的章节与原文；编辑框此前一直跟着这一章同步，内容就是这份原文
+                      if (activeSection)
+                        setSourceBase((base) => base ?? { sectionId: activeSection.id, markdown: activeSection.markdown })
                     }}
                     onKeyDown={(event) => {
                       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {
