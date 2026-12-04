@@ -705,6 +705,7 @@ fn call(socket: Option<&Path>, method: &str, params: Option<Value>) -> Result<Va
         id: Some(json!(1)),
         method: method.to_string(),
         params,
+        caller: None,
     };
     let mut line = serde_json::to_string(&request).map_err(|e| e.to_string())?;
     line.push('\n');

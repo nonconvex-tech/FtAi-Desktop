@@ -57,7 +57,8 @@ const enUS = {
   tray: {
     title: 'Computer use',
     empty: 'No active sessions',
-    stop: 'Stop using {app}',
+    stop: 'Stop using {apps}',
+    stopMore: 'Stop using {apps} and {more} more',
   },
 } satisfies ComputerUseMessages
 

@@ -23,8 +23,11 @@
 //!
 //! # 光标窗口（`show_overlay` / `hide_overlay`）
 //!
-//! - 一个不接鼠标、透明、无阴影的无边框小窗，画内置浏览器同款的圆点（实心点加白描边、外圈光晕、点击时外圈
-//!   扩散一次），数值取 `packages/shared/browser/agent/agent-overlay-style.ts`。
+//! - 每个光标编号一个不接鼠标、透明、无阴影的无边框小窗，画内置浏览器同款的圆点（实心点加白描边、外圈光晕、
+//!   点击时外圈扩散一次），数值取 `packages/shared/browser/agent/agent-overlay-style.ts`。几个对话同时用电脑时
+//!   各有一个，这里只认编号、不认对话。第一次显示时建，收回时关掉并释放，不留着复用，数量不设上限。
+//! - 显示着的光标窗口的窗口号登记在一张表里（`cursor_window_numbers`）：落点上的窗口、最上层的窗口、用户的输入
+//!   落在谁头上，这些判断都去掉全部光标窗口（`macos::on_screen_windows`）。
 //! - 用 `orderWindow:NSWindowAbove relativeTo:` 放在目标窗口正上面一层（层号取目标窗口的层号）：被别的窗口
 //!   盖住时跟着被盖住，不浮在用户正在用的窗口上。层级之后的变化由服务层的跟随线程盯着、再调这里。
 //! - AppKit 的窗口只能在主线程动：这里经主 dispatch 队列同步执行（主线程一直在跑 run loop，见 `macos`
@@ -33,6 +36,7 @@
 //!   看得到它（用户经远程看屏幕时原来看不到光标）。agent 按窗口截图与画中画按窗口取流只抓被控的那一个
 //!   窗口（`SCContentFilter` 的单窗口过滤），截不到光标窗口，所以模型看到的截图与画中画画面里都没有它。
 
+use crate::cursor::CursorSlot;
 use crate::macos::{CGPoint, CGRect, CGSize, cg_window_facts, encode_png, shareable_content};
 use crate::system::{CaptureEvent, CursorOverlay, SystemError, ViewCapture, stream_size};
 use core_foundation::array::{CFArrayGetCount, CFArrayGetValueAtIndex, CFArrayRef};
@@ -53,10 +57,11 @@ use objc2_screen_capture_kit::{
 };
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::collections::btree_map::{BTreeMap, Entry};
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 // ---------- 取值（标了「无依据」的验收时按观感与 CPU 调） ----------
@@ -1185,19 +1190,32 @@ unsafe fn is_sync(sample: *mut c_void) -> bool {
 
 // ---------- 光标窗口 ----------
 
-/// 光标窗口此刻显示着时的窗口号，没显示为 0。`cursor_window`、排除光标窗口（`macos::on_screen_windows`）读它，
-/// 主线程上显示、隐藏时写它。
-static CURSOR_WINDOW_NUMBER: AtomicU32 = AtomicU32::new(0);
+/// 显示着的光标窗口：光标编号 → 窗口号。排除光标窗口（`macos::on_screen_windows`、`macos::windows_at_point`）
+/// 与 `System::cursor_windows` 在任意线程上读它，主线程上显示、收回时写它。
+///
+/// 只在很短的读写里拿着，拿着它时不去主线程（`on_main`）：主线程写它时别的线程不会正拿着它等主线程。
+static CURSOR_WINDOW_NUMBERS: Mutex<BTreeMap<u64, u32>> = Mutex::new(BTreeMap::new());
 
-/// 光标窗口此刻显示着时的窗口号。
-pub(crate) fn cursor_window_number() -> Option<u32> {
-    match CURSOR_WINDOW_NUMBER.load(Ordering::SeqCst) {
-        0 => None,
-        number => Some(number),
-    }
+fn cursor_numbers() -> MutexGuard<'static, BTreeMap<u64, u32>> {
+    // 只存窗口号，没有要保持一致的中间状态：锁被毒化了照常用。
+    CURSOR_WINDOW_NUMBERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
-/// 光标窗口与它的几层图层。只在主线程上建、动（`thread_local`，也就只有主线程那一份）。
+/// 此刻显示着的全部光标窗口的窗口号，按光标编号排；没有时为空。
+///
+/// 读不到窗口号（登记成 0）的不列：CG 窗口列表里读不到窗口号的窗口也记成 0，列上会把它们一起滤掉。
+/// 登记表里仍留着它，收回时靠它知道这个编号显示着。
+pub(crate) fn cursor_window_numbers() -> Vec<u32> {
+    cursor_numbers()
+        .values()
+        .copied()
+        .filter(|number| *number != 0)
+        .collect()
+}
+
+/// 一个光标窗口与它的几层图层。只在主线程上建、动（`thread_local`，也就只有主线程那一份）。
 struct CursorWindow {
     window: Retained<AnyObject>,
     burst: Retained<AnyObject>,
@@ -1207,43 +1225,45 @@ struct CursorWindow {
 }
 
 thread_local! {
-    static CURSOR: RefCell<Option<CursorWindow>> = const { RefCell::new(None) };
+    /// 光标编号 → 它的光标窗口。几个对话同时用电脑时各有一个；收回就从这里拿掉并释放，不留着复用。
+    static CURSORS: RefCell<BTreeMap<u64, CursorWindow>> = const { RefCell::new(BTreeMap::new()) };
 }
 
-/// 显示或挪动光标窗口（`System::show_cursor_overlay` 的 macOS 实现）。
-pub(crate) fn show_overlay(overlay: CursorOverlay) -> Result<(), SystemError> {
+/// 显示或挪动 `slot` 号光标窗口（`System::show_cursor_overlay` 的 macOS 实现）。这个编号还没有光标窗口就建一个。
+pub(crate) fn show_overlay(slot: CursorSlot, overlay: CursorOverlay) -> Result<(), SystemError> {
     let target = cg_window_facts(overlay.above).ok_or(SystemError::WindowUnavailable)?;
     on_main(move || {
         autoreleasepool(|_| {
-            CURSOR.with(|cell| {
-                let mut cell = cell.borrow_mut();
-                let cursor = match cell.as_mut() {
-                    Some(cursor) => cursor,
-                    None => cell.insert(create_cursor_window()?),
+            CURSORS.with(|cell| {
+                let mut cursors = cell.borrow_mut();
+                let cursor = match cursors.entry(slot.0) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => entry.insert(create_cursor_window()?),
                 };
                 cursor.place(overlay, target.bounds, target.layer);
+                // 放好、排到目标窗口上一层之后才登记窗口号：从这一刻起它在屏幕上，排除光标窗口要算上它。
+                let number = cursor.number();
+                cursor_numbers().insert(slot.0, number);
                 Ok(())
             })
         })
     })
 }
 
-/// 隐藏光标窗口（`System::hide_cursor_overlay` 的 macOS 实现）。没显示时什么都不做。
-pub(crate) fn hide_overlay() {
-    if cursor_window_number().is_none() {
+/// 收回 `slot` 号光标窗口并释放它（`System::hide_cursor_overlay` 的 macOS 实现）。这个编号没显示时什么都不做。
+pub(crate) fn hide_overlay(slot: CursorSlot) {
+    // 没显示就不去主线程：跟随线程在目标窗口藏着时也会走到这里。
+    let shown = cursor_numbers().contains_key(&slot.0);
+    if !shown {
         return;
     }
-    on_main(|| {
-        CURSOR.with(|cell| {
-            if let Some(cursor) = cell.borrow_mut().as_mut() {
-                // SAFETY: 主线程上的有效窗口。
-                let () =
-                    unsafe { msg_send![&*cursor.window, orderOut: std::ptr::null::<AnyObject>()] };
-                cursor.visible = false;
-                cursor.last = None;
-            }
-            CURSOR_WINDOW_NUMBER.store(0, Ordering::SeqCst);
-        });
+    on_main(move || {
+        let cursor = CURSORS.with(|cell| cell.borrow_mut().remove(&slot.0));
+        if let Some(cursor) = cursor {
+            cursor.close();
+        }
+        // 窗口从屏幕上拿掉之后才去掉窗口号：排除光标窗口不会漏掉一个还在屏幕上的光标。
+        cursor_numbers().remove(&slot.0);
     });
 }
 
@@ -1395,11 +1415,26 @@ impl CursorWindow {
             if overlay.pulse {
                 self.play_burst();
             }
-            let number: isize = msg_send![window, windowNumber];
-            CURSOR_WINDOW_NUMBER.store(u32::try_from(number).unwrap_or(0), Ordering::SeqCst);
         }
         self.visible = true;
         self.last = Some((overlay, target));
+    }
+
+    /// 这个光标窗口的窗口号（与 CG 窗口列表里的 `kCGWindowNumber` 同一个号）。
+    fn number(&self) -> u32 {
+        // SAFETY: 主线程上的有效窗口。
+        let number: isize = unsafe { msg_send![&*self.window, windowNumber] };
+        u32::try_from(number).unwrap_or(0)
+    }
+
+    /// 收回并释放：从屏幕上拿掉、关掉窗口，图层随它一起释放。下次显示这个编号时重建。
+    fn close(self) {
+        // SAFETY: 主线程上的有效窗口。建窗口时关掉了「关掉即释放」（`setReleasedWhenClosed: false`），
+        // `close` 不会替我们放掉引用，引用随 `self` 丢弃时放掉，不会多放一次。
+        unsafe {
+            let () = msg_send![&*self.window, orderOut: std::ptr::null::<AnyObject>()];
+            let () = msg_send![&*self.window, close];
+        }
     }
 
     /// 点击时外圈扩散一次：放大到 2.1 倍、同时淡出。模型值保持透明，动画结束就看不见。

@@ -4,6 +4,7 @@
 //! - 与平台无关、用假系统单测的：`config`（限额）、`system`（注入用的抽象）、`base64`（帧与图标的编码）、
 //!   `h264`（取流声明的编码档次、改写 SPS 写明码流没有帧重排）、
 //!   `snapshot`（裁剪、编号、搜索）、`refusal`（固定拒绝）、`screenshots`（截图文件）、
+//!   `conversation`（请求是哪个对话发来的）、`cursor`（真实屏幕上的光标按对话记账）、
 //!   `focus_guard`（前台被抢时还不还）、`launch_watch`（启动后的后台监视）、
 //!   `foreground`（短抢前台的暂扣看门狗、动作之后的善后）、`service`（JSON-RPC 请求处理）、
 //!   `prompted`（权限「申请过」的标记与搬到安装包外后的一次性清除）；
@@ -14,6 +15,8 @@
 
 pub mod base64;
 pub mod config;
+pub mod conversation;
+pub mod cursor;
 pub mod focus_guard;
 mod foreground;
 pub mod h264;

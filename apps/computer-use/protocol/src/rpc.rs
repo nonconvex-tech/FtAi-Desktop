@@ -78,10 +78,15 @@ pub enum Method {
     /// 窗口不存在回 `window_unavailable`，都是一行错误之后关连接。
     ViewStream,
     /// `cursor.show`（画中画）：显示或挪动真实屏幕上的光标，参数 `CursorShowParams`，结果是空对象。
+    /// 光标按 `caller` 分对话：每个对话最多一个光标，跟着这个对话最近一次 `cursor.show` 走，换了窗口就挪过去、
+    /// 旧窗口上不再有它；不带 `caller` 的是匿名对话的那一个。一个窗口上只留一个光标：别的对话先停在这个窗口上的
+    /// 光标让给后来的（被收掉），挪自己的光标不算替掉谁。
     /// 窗口不存在回 `window_unavailable`；窗口此刻最小化或不在当前桌面时照样成功，窗口回来后再显示。
     /// 只画在屏幕上、不碰应用，不过让路。
     CursorShow,
-    /// `cursor.hide`（画中画）：隐藏真实屏幕上的光标，不再盯着目标窗口。无参数，结果是空对象，可重复调用。
+    /// `cursor.hide`（画中画）：收回真实屏幕上的光标，不再盯着目标窗口。参数 `CursorHideParams`，结果是空对象，
+    /// 可重复调用。只收发请求的对话（按 `caller`，不带算匿名对话）的光标，别的对话的照旧；`all` 为真时收全部对话的：
+    /// 设置里关掉光标、插件停用这类收尾不属于哪个对话，要一次把所有对话的光标都收干净。
     CursorHide,
     /// `app.focus`（画中画）：把应用连同窗口切到前台，参数 `AppFocusParams`，结果是空对象。只给用户点画中画时
     /// 用，不开放给模型，不过让路。成功时应用在前台、这个窗口是应用的主窗口；应用没到前台、或到了前台但这个窗口
@@ -167,6 +172,33 @@ impl Method {
     }
 }
 
+/// 这个请求是哪个对话发来的，放在请求最外层的 `caller`。不带 `caller` 的请求都算同一个匿名对话。
+///
+/// 打印（`Debug`）时不写对话 id：带着它的 `Request` 可能被整个打进日志。
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caller {
+    /// 对话的 id，只用来认「是不是同一个对话」，不进小程序日志。
+    pub conversation: String,
+    /// 同一应用里正被别的对话占着的窗口号。
+    #[serde(default)]
+    pub others: Vec<u32>,
+}
+
+impl std::fmt::Debug for Caller {
+    /// 只写对话 id 是不是空的、`others` 有几个。
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let conversation = if self.conversation.is_empty() {
+            "<empty>"
+        } else {
+            "<hidden>"
+        };
+        f.debug_struct("Caller")
+            .field("conversation", &format_args!("{conversation}"))
+            .field("others", &self.others.len())
+            .finish()
+    }
+}
+
 /// 一个请求。没有 `id` 的是通知，服务端不回复。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Request {
@@ -176,6 +208,9 @@ pub struct Request {
     pub method: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub params: Option<Value>,
+    /// 是哪个对话发来的。不给时不上线；线上为 null 等于没给。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<Caller>,
 }
 
 impl Request {
@@ -186,6 +221,7 @@ impl Request {
             id: Some(id),
             method: method.as_str().to_string(),
             params,
+            caller: None,
         }
     }
 }
@@ -301,9 +337,16 @@ pub struct ErrorData {
     /// `blocked_app`：被拒的原因。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<BlockReason>,
-    /// `user_interacting`：还差多少毫秒，用户停手才满 `user_quiet`。调用方睡这么久再原样重发。
+    /// `user_interacting`：还差多少毫秒，用户停手才满 `user_quiet`；被开着的菜单挡住时是个固定值（菜单什么时候
+    /// 关小程序不知道）。调用方睡这么久再原样重发。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after_ms: Option<u64>,
+    /// `user_interacting`：挡住的是另一个对话开着的菜单，不是用户在操作。为假时不上线。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub other_conversation: bool,
+    /// `window_busy`：挡住这次请求的、被别的对话占着的窗口。没有时不上线。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_id: Option<u32>,
 }
 
 /// 业务错误码。线上是 snake_case 字符串，调用方按它分支。
@@ -361,13 +404,19 @@ pub enum ErrorCode {
     /// 动作会弹出、或已经弹出了要一直留在前台才能操作的菜单（下拉控件、菜单按钮、右键），
     /// 关不掉时也报它。这类操作要长期占前台，不做。
     MenuPresenting,
-    /// 用户正在操作被操作的应用（最近 `user_quiet` 内在它上面按过键、按过鼠标或滚动过）。
-    /// 小程序不等，立刻回它，`data.retry_after_ms` 写明还差多久；由调用方睡一会儿再原样重发。
+    /// 用户正在操作被操作的应用（最近 `user_quiet` 内在它上面按过键、按过鼠标或滚动过），或写动作被它开着的
+    /// 菜单挡住。小程序不等，立刻回它，`data.retry_after_ms` 写明还差多久；由调用方睡一会儿再原样重发。
+    /// 挡住的是另一个对话弹的菜单时 `data.other_conversation` 为真。
     UserInteracting,
-    /// 被操作的应用在上次 `app.state` 之后被用户操作过：查找与写动作一律不做，先重读状态。
+    /// 被操作的应用在这个对话上次 `app.state` 之后被用户操作过：查找与写动作一律不做，先重读状态。
     UserChanged,
     /// 按坐标点击时，这一点被目标应用自己的另一个窗口（对话框、浮动面板）盖住，没有点。
     WindowCovered,
+    /// 这个窗口最近一次是另一个对话用的（读过状态，或写动作通过了让路）：查找与写动作一律不做，先重读状态。
+    ConversationChanged,
+    /// 这个窗口正被另一个对话占着（读状态）；或同一应用里有窗口被别的对话占着，按菜单前没能把请求的窗口
+    /// 抬成主窗口。没有做。
+    WindowBusy,
 }
 
 impl ErrorCode {
@@ -396,6 +445,8 @@ impl ErrorCode {
             ErrorCode::UserInteracting => "user_interacting",
             ErrorCode::UserChanged => "user_changed",
             ErrorCode::WindowCovered => "window_covered",
+            ErrorCode::ConversationChanged => "conversation_changed",
+            ErrorCode::WindowBusy => "window_busy",
         }
     }
 }
@@ -408,6 +459,8 @@ impl ErrorData {
             permission: None,
             reason: None,
             retry_after_ms: None,
+            other_conversation: false,
+            window_id: None,
         }
     }
 }

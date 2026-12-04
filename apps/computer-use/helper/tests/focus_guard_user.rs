@@ -5,7 +5,7 @@
 
 use cu_helper::focus_guard::{
     FocusGuard, FocusGuardPolicy, FocusObservation, FocusVerdict, FrontApp, GuardEnd, PointerOwner,
-    SwitchSignals, user_switched,
+    SwitchSignals, user_switched, user_switched_since,
 };
 use cu_protocol::FocusStolen;
 use std::time::{Duration, Instant};
@@ -88,6 +88,136 @@ fn 一秒以前的信号不算() {
 fn 没有信号不算_打字移动鼠标滚动都不记成信号() {
     // 输入监视只记左键按下与 Cmd 松开两种：打字、移动鼠标、滚动不会进 SwitchSignals。
     assert!(!user_switched(&SwitchSignals::default(), TARGET_PID, now()));
+}
+
+// ---------- 动作返回后的第一眼：从动作开始算起 ----------
+//
+// 动作执行期间善后不看前台，第一眼要等动作返回。用户在动作中途点程序坞切走，第一眼时那次点击可能已超过 1 秒；
+// 第一眼按「动作开始的时刻」往后认信号，才不会被当成应用自己跳上来还回去。
+
+/// 一次动作：开始的时刻，以及动作返回后第一眼的时刻（开始后 `look_after` 毫秒）。
+struct Action {
+    started: Instant,
+    first_look: Instant,
+}
+
+fn action(look_after: u64) -> Action {
+    let started = now();
+    Action {
+        started,
+        first_look: started + ms(look_after),
+    }
+}
+
+#[test]
+fn 动作中途左键点在目标窗口或程序坞_第一眼从动作开始算_算用户自己切的() {
+    for owner in [PointerOwner::App(TARGET_PID), PointerOwner::Dock] {
+        // 动作开始后 0.3 秒点，第一眼在开始后 1.2 秒。
+        let short = action(1200);
+        let signals = left_down(short.started + ms(300), owner);
+        assert!(
+            user_switched_since(&signals, TARGET_PID, short.started, short.first_look),
+            "{owner:?}：动作开始后 0.3 秒点，开始后 1.2 秒第一眼"
+        );
+        // 动作更长：点击离第一眼已超过 1 秒，仍在动作开始之后，照样算。
+        let long = action(3000);
+        let signals = left_down(long.started + ms(300), owner);
+        assert!(
+            user_switched_since(&signals, TARGET_PID, long.started, long.first_look),
+            "{owner:?}：动作开始后 0.3 秒点，开始后 3 秒第一眼"
+        );
+    }
+}
+
+#[test]
+fn 动作中途松开_cmd_第一眼从动作开始算_算用户自己切的() {
+    let short = action(1200);
+    let signals = cmd_up(short.started + ms(300));
+    assert!(user_switched_since(
+        &signals,
+        TARGET_PID,
+        short.started,
+        short.first_look
+    ));
+    let long = action(3000);
+    let signals = cmd_up(long.started + ms(300));
+    assert!(user_switched_since(
+        &signals,
+        TARGET_PID,
+        long.started,
+        long.first_look
+    ));
+}
+
+#[test]
+fn 信号在动作开始之前且早于第一眼前一秒_不算() {
+    let long = action(2000);
+    let before = long.started - ms(500);
+    assert!(!user_switched_since(
+        &left_down(before, PointerOwner::App(TARGET_PID)),
+        TARGET_PID,
+        long.started,
+        long.first_look
+    ));
+    assert!(!user_switched_since(
+        &left_down(before, PointerOwner::Dock),
+        TARGET_PID,
+        long.started,
+        long.first_look
+    ));
+    assert!(!user_switched_since(
+        &cmd_up(before),
+        TARGET_PID,
+        long.started,
+        long.first_look
+    ));
+}
+
+#[test]
+fn 动作短于一秒_按第一眼前一秒算() {
+    // 动作开始在第一眼前 0.3 秒：起点晚于 now − 1 秒，按 now − 1 秒。
+    let now = now();
+    let since = now - ms(300);
+    for (situation, signals, expected) in [
+        (
+            "0.8 秒前左键点在目标窗口",
+            left_down(now - ms(800), PointerOwner::App(TARGET_PID)),
+            true,
+        ),
+        (
+            "0.8 秒前左键点在程序坞",
+            left_down(now - ms(800), PointerOwner::Dock),
+            true,
+        ),
+        ("0.8 秒前松开 Cmd", cmd_up(now - ms(800)), true),
+        (
+            "1.5 秒前左键点在目标窗口",
+            left_down(now - ms(1500), PointerOwner::App(TARGET_PID)),
+            false,
+        ),
+        ("1.5 秒前松开 Cmd", cmd_up(now - ms(1500)), false),
+    ] {
+        assert_eq!(
+            user_switched_since(&signals, TARGET_PID, since, now),
+            expected,
+            "{situation}"
+        );
+    }
+}
+
+#[test]
+fn 动作中途左键点在别的应用或判断不了的地方_不算() {
+    let long = action(2000);
+    for owner in [PointerOwner::App(EDITOR_PID), PointerOwner::Unknown] {
+        // 点在动作开始之后、离第一眼不到 1 秒和超过 1 秒的各一次。
+        for clicked_after in [300, 1500] {
+            let signals = left_down(long.started + ms(clicked_after), owner);
+            assert!(
+                !user_switched_since(&signals, TARGET_PID, long.started, long.first_look),
+                "{owner:?}，动作开始后 {clicked_after} 毫秒点"
+            );
+        }
+    }
 }
 
 // ---------- 善后时的盯前台 ----------

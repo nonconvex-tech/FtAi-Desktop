@@ -1,5 +1,6 @@
 //! 画中画里与平台无关的判定规则：取流尺寸、长边与帧率的上限、声明的编码档次、光标落点换算、光标显示与否、
-//! 静止降透明度、判断里排除光标窗口。实机与假系统共用这些纯函数（同 `input_target`、`topmost_own_window`）。
+//! 静止降透明度、判断里排除全部光标窗口。除最后一项外，实机与假系统共用这些纯函数（同 `input_target`、
+//! `topmost_own_window`）；排除光标窗口只有实机在用，假系统不复现光标窗口。
 //!
 //! 「取流」「真实屏幕上的光标」的规则细节。
 
@@ -11,7 +12,7 @@ use cu_helper::h264::VIEW_CODEC;
 use cu_helper::system::{
     CURSOR_ACTIVE_OPACITY, CURSOR_IDLE_FADE, CURSOR_IDLE_OPACITY, WindowAtPoint, cursor_opacity,
     cursor_screen_point, cursor_visible, pointer_owner, stream_size, topmost_own_window, view_fps,
-    view_max_edge, without_cursor_window,
+    view_max_edge, without_cursor_windows,
 };
 use cu_protocol::{Point, VIEW_STREAM_MAX_EDGE, VIEW_STREAM_MAX_FPS};
 use std::time::Duration;
@@ -201,7 +202,10 @@ fn 静止满阈值降到_40_透明度() {
 const TARGET: u32 = 11;
 const OTHER: u32 = 21;
 
-// ---------- 判断里排除光标窗口 ----------
+// ---------- 判断里排除全部光标窗口 ----------
+
+/// 另一个对话的光标窗口：几个对话同时用电脑时各有一个。
+const OTHER_CURSOR: u32 = CURSOR_WINDOW + 1;
 
 fn at_point(window_id: u32, pid: i32, layer: i64) -> WindowAtPoint {
     WindowAtPoint {
@@ -212,32 +216,34 @@ fn at_point(window_id: u32, pid: i32, layer: i64) -> WindowAtPoint {
 }
 
 #[test]
-fn 去掉光标窗口_其余窗口原样保留顺序() {
+fn 去掉全部光标窗口_其余窗口原样保留顺序() {
     let windows = vec![
+        at_point(OTHER_CURSOR, HELPER_PID, 0),
         at_point(OTHER, 600, 0),
         at_point(CURSOR_WINDOW, HELPER_PID, 0),
         at_point(TARGET, TEXTEDIT_PID, 0),
     ];
     assert_eq!(
-        without_cursor_window(windows, Some(CURSOR_WINDOW)),
+        without_cursor_windows(windows, &[CURSOR_WINDOW, OTHER_CURSOR]),
         vec![at_point(OTHER, 600, 0), at_point(TARGET, TEXTEDIT_PID, 0)]
     );
 }
 
 #[test]
-fn 光标没显示时原样返回() {
+fn 没有光标显示时原样返回() {
     let windows = vec![at_point(OTHER, 600, 0), at_point(TARGET, TEXTEDIT_PID, 0)];
-    assert_eq!(without_cursor_window(windows.clone(), None), windows);
+    assert_eq!(without_cursor_windows(windows.clone(), &[]), windows);
 }
 
 #[test]
-fn 去掉光标窗口后_光标下面是谁按目标应用算() {
-    // 光标窗口紧贴目标窗口前面：不去掉的话，用户点在光标上会被算成点了小程序自己。
+fn 去掉全部光标窗口后_光标下面是谁按目标应用算() {
+    // 两个对话的光标叠在目标窗口前面：不去掉的话，用户点在光标上会被算成点了小程序自己。
     let raw = vec![
+        at_point(OTHER_CURSOR, HELPER_PID, 0),
         at_point(CURSOR_WINDOW, HELPER_PID, 0),
         at_point(TARGET, TEXTEDIT_PID, 0),
     ];
-    let windows = without_cursor_window(raw, Some(CURSOR_WINDOW));
+    let windows = without_cursor_windows(raw, &[CURSOR_WINDOW, OTHER_CURSOR]);
     assert_eq!(
         pointer_owner(&windows, false),
         PointerOwner::App(TEXTEDIT_PID)
@@ -245,12 +251,13 @@ fn 去掉光标窗口后_光标下面是谁按目标应用算() {
 }
 
 #[test]
-fn 去掉光标窗口后_遮挡核对照旧认请求的窗口() {
+fn 去掉全部光标窗口后_遮挡核对照旧认请求的窗口() {
     let raw = vec![
+        at_point(OTHER_CURSOR, HELPER_PID, 0),
         at_point(CURSOR_WINDOW, HELPER_PID, 0),
         at_point(TARGET, TEXTEDIT_PID, 0),
     ];
-    let windows = without_cursor_window(raw, Some(CURSOR_WINDOW));
+    let windows = without_cursor_windows(raw, &[CURSOR_WINDOW, OTHER_CURSOR]);
     assert_eq!(
         topmost_own_window(&windows, TEXTEDIT_PID, TARGET),
         Some(TARGET)

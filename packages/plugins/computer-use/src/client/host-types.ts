@@ -96,3 +96,21 @@ export type ComputerUseCursorSetting = {
  * 在屏幕上显示操控光标。默认 true。
  */
 showCursor: boolean, };
+
+/**
+ * 托盘里会话下的一个应用。
+ */
+export type ComputerUseUsedApp = { 
+/**
+ * 应用的包名。
+ */
+bundleId: string, 
+/**
+ * 应用显示名；认不得时是包名。
+ */
+appName: string, };
+
+/**
+ * 托盘用：一个会话在用的应用，最近用的在前（宿主 `busy` 流推的列表元素）。
+ */
+export type ComputerUseInUse = { sessionId: string, apps: Array<ComputerUseUsedApp>, };

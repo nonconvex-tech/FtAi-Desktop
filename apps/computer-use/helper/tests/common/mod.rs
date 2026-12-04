@@ -6,13 +6,14 @@
 #![allow(dead_code)]
 
 use cu_helper::config::Limits;
+use cu_helper::cursor::CursorSlot;
 use cu_helper::focus_guard::{FrontApp, SwitchSignals};
 use cu_helper::service::{Peer, Service};
 use cu_helper::system::{
     AxError, AxNode, CaptureEvent, CapturedImage, CursorOverlay, InputKind, InstalledApp,
     KeyModifier, KeyName, NodeInfo, RawClick, RawWheel, RunningApp, System, SystemError, TextRange,
     ViewCapture, WindowAtPoint, WindowWatch, classify_hit, input_target, pointer_owner,
-    stream_size, without_cursor_window,
+    stream_size,
 };
 use cu_protocol::{
     PeerCheck, PermissionKind, PermissionsRequestResult, PermissionsStatus, Point, Rect, ViewFrame,
@@ -1851,8 +1852,8 @@ pub struct FakeView {
     pub window_states: Arc<Mutex<HashMap<u32, FakeWindowState>>>,
     /// 屏幕上窗口从前往后的窗口号（含光标窗口）。空的时候按各应用窗口的顺序现算。
     pub order: Arc<Mutex<Vec<u32>>>,
-    /// 光标此刻的样子；没显示为 `None`。
-    pub overlay: Arc<Mutex<Option<CursorOverlay>>>,
+    /// 此刻显示着的光标，每个编号一个光标窗口，按光标窗口号从小到大；都没显示时为空。
+    pub cursors: Arc<Mutex<Vec<FakeCursor>>>,
     /// 光标的每次显示与隐藏，按顺序：`show:(x,y):above:11:a1.0` 加 `:pulse`，或 `hide`。
     pub overlay_log: Arc<Mutex<Vec<String>>>,
     /// 开始过的取流，按顺序。
@@ -1882,12 +1883,19 @@ pub struct FakeView {
     pub state_queries: Arc<AtomicUsize>,
 }
 
-/// 假系统里光标窗口的窗口号。
+/// 假系统里光标窗口的窗口号：第一个显示的光标用它，同时显示着的再往后排（9101、9102……），
+/// 收回的光标窗口号空出来给之后新显示的用。只有一个光标时它总是这个号。
 pub const CURSOR_WINDOW: u32 = 9100;
+
+/// 假系统里一个显示着的光标：平台层给的编号、它的光标窗口号、此刻的样子。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FakeCursor {
+    pub slot: CursorSlot,
+    pub window_id: u32,
+    pub overlay: CursorOverlay,
+}
 /// 假系统里小程序自己的进程号（光标窗口的属主）。
 pub const HELPER_PID: i32 = 7700;
-/// 假系统里光标窗口的边长（点），以落点为中心。
-pub const CURSOR_SIZE: f64 = 24.0;
 
 impl FakeView {
     /// 改窗口状态：最小化、移到别的桌面、关掉、回来。
@@ -1933,8 +1941,45 @@ impl FakeView {
         self.order.lock().unwrap().clone()
     }
 
+    /// 光标此刻的样子（同时显示着几个时取光标窗口号最小的那个）；没显示为 `None`。
     pub fn overlay_now(&self) -> Option<CursorOverlay> {
-        *self.overlay.lock().unwrap()
+        self.cursors
+            .lock()
+            .unwrap()
+            .first()
+            .map(|cursor| cursor.overlay)
+    }
+
+    /// 此刻显示着的全部光标，按光标窗口号从小到大。
+    pub fn cursors_now(&self) -> Vec<FakeCursor> {
+        self.cursors.lock().unwrap().clone()
+    }
+
+    /// 按编号显示或挪动光标：这个编号已有光标窗口就改它的样子，没有就占一个空着的光标窗口号。
+    /// 返回它的光标窗口号。
+    fn place_cursor(&self, slot: CursorSlot, overlay: CursorOverlay) -> u32 {
+        let mut cursors = self.cursors.lock().unwrap();
+        if let Some(cursor) = cursors.iter_mut().find(|cursor| cursor.slot == slot) {
+            cursor.overlay = overlay;
+            return cursor.window_id;
+        }
+        let window_id = (CURSOR_WINDOW..)
+            .find(|id| !cursors.iter().any(|cursor| cursor.window_id == *id))
+            .expect("光标窗口号用不完");
+        cursors.push(FakeCursor {
+            slot,
+            window_id,
+            overlay,
+        });
+        cursors.sort_by_key(|cursor| cursor.window_id);
+        window_id
+    }
+
+    /// 按编号收回光标，返回它原来的光标窗口号；这个编号没显示为 `None`。
+    fn remove_cursor(&self, slot: CursorSlot) -> Option<u32> {
+        let mut cursors = self.cursors.lock().unwrap();
+        let at = cursors.iter().position(|cursor| cursor.slot == slot)?;
+        Some(cursors.remove(at).window_id)
     }
 
     pub fn overlay_log(&self) -> Vec<String> {
@@ -1964,21 +2009,6 @@ impl FakeView {
 
     pub fn state_queries(&self) -> usize {
         self.state_queries.load(Ordering::SeqCst)
-    }
-
-    /// 光标此刻占住的屏幕范围（以落点为中心的小方块）。
-    fn overlay_rect(&self) -> Option<(CursorOverlay, Rect)> {
-        let overlay = self.overlay_now()?;
-        let half = CURSOR_SIZE / 2.0;
-        Some((
-            overlay,
-            rect(
-                overlay.at.x - half,
-                overlay.at.y - half,
-                CURSOR_SIZE,
-                CURSOR_SIZE,
-            ),
-        ))
     }
 }
 
@@ -2533,7 +2563,6 @@ impl FakeSystem {
             interactions: self.app_interactions.clone(),
             idle: self.idle.clone(),
             mouse_idle: self.mouse_idle.clone(),
-            overlay: self.view.overlay.clone(),
         }
     }
 
@@ -3510,31 +3539,37 @@ impl System for FakeSystem {
     ///   仍压着，不论问哪一点都回它（服务层核对哪一点都看得到「还没退下去」）；
     /// - 其余在前台应用的窗口里找包含这一点的：最近 raise 过的优先，其次主窗口。
     ///   前台应用没有窗口（备忘录夹具）就是 `None`。
+    ///
+    /// 光标窗口从不出现在结果里：真实平台取到的事实含光标窗口，经 `without_cursor_windows` 去掉之后才用。
+    /// 排除光标窗口由 `without_cursor_windows` 的纯函数测试与实机覆盖，假系统不复现，直接给去掉之后的结果。
     fn topmost_window_at(&self, point: Point) -> Option<u32> {
-        let top = self.topmost_ignoring_cursor(point);
-        // 光标紧贴在最上层的目标窗口前面、并且盖住这一点时，它才是这一点上真正最上层的窗口；
-        // 平台层经 `without_cursor_window` 去掉它（见 system.rs），假系统照做。
-        if let (Some((overlay, frame)), Some(top_id)) = (self.view.overlay_rect(), top)
-            && rect_contains(&frame, point)
-            && overlay.above == top_id
-        {
-            let raw = vec![
-                WindowAtPoint {
-                    window_id: CURSOR_WINDOW,
-                    pid: HELPER_PID,
-                    layer: 0,
-                },
-                WindowAtPoint {
-                    window_id: top_id,
-                    pid: -1,
-                    layer: 0,
-                },
-            ];
-            return without_cursor_window(raw, self.cursor_window())
-                .first()
-                .map(|window| window.window_id);
+        if let Some(window_id) = *self.covering_window.lock().unwrap() {
+            return Some(window_id);
         }
-        top
+        let log = self.activation_times.lock().unwrap().clone();
+        if let Some(&(pid, at)) = log.last() {
+            let now = Instant::now();
+            let has_windows = self
+                .app_by_pid(pid)
+                .is_some_and(|app| !app.windows.is_empty());
+            if has_windows && now < at + self.layer_up_lag {
+                return Some(USER_TOP_WINDOW);
+            }
+            if !has_windows && now < at + self.layer_down_lag {
+                let lingering = log
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .and_then(|&(previous, _)| self.app_by_pid(previous))
+                    .and_then(|app| self.top_window_of(app, None));
+                if lingering.is_some() {
+                    return lingering;
+                }
+            }
+        }
+        let front = self.frontmost.lock().unwrap().clone()?;
+        let app = self.apps.iter().find(|app| app.bundle_id == front)?;
+        self.top_window_of(app, Some(point))
     }
 
     // ---------- 画中画 ----------
@@ -3595,41 +3630,51 @@ impl System for FakeSystem {
         })
     }
 
-    fn show_cursor_overlay(&self, overlay: CursorOverlay) -> Result<(), SystemError> {
+    fn show_cursor_overlay(
+        &self,
+        slot: CursorSlot,
+        overlay: CursorOverlay,
+    ) -> Result<(), SystemError> {
         self.view
             .overlay_log
             .lock()
             .unwrap()
             .push(overlay_label(&overlay));
-        *self.view.overlay.lock().unwrap() = Some(overlay);
-        // 照平台的做法放层级：光标窗口挪到 `above` 的正前面。
+        let cursor_window = self.view.place_cursor(slot, overlay);
+        // 照平台的做法放层级：这个编号的光标窗口挪到 `above` 的正前面，别的光标窗口不动。
         let mut order = self.seeded_order();
-        order.retain(|id| *id != CURSOR_WINDOW);
+        order.retain(|id| *id != cursor_window);
         let at = order
             .iter()
             .position(|id| *id == overlay.above)
             .unwrap_or(0);
-        order.insert(at, CURSOR_WINDOW);
+        order.insert(at, cursor_window);
         Ok(())
     }
 
-    fn hide_cursor_overlay(&self) {
-        if self.view.overlay.lock().unwrap().take().is_some() {
-            self.view
-                .overlay_log
-                .lock()
-                .unwrap()
-                .push("hide".to_string());
-        }
+    /// 只收这个编号的光标窗口，别的照旧；这个编号没显示时什么都不做。
+    fn hide_cursor_overlay(&self, slot: CursorSlot) {
+        let Some(cursor_window) = self.view.remove_cursor(slot) else {
+            return;
+        };
+        self.view
+            .overlay_log
+            .lock()
+            .unwrap()
+            .push("hide".to_string());
         self.view
             .order
             .lock()
             .unwrap()
-            .retain(|id| *id != CURSOR_WINDOW);
+            .retain(|id| *id != cursor_window);
     }
 
-    fn cursor_window(&self) -> Option<u32> {
-        self.view.overlay_now().map(|_| CURSOR_WINDOW)
+    fn cursor_windows(&self) -> Vec<u32> {
+        self.view
+            .cursors_now()
+            .into_iter()
+            .map(|cursor| cursor.window_id)
+            .collect()
     }
 
     fn window_state(&self, window_id: u32) -> Option<WindowInfo> {
@@ -3726,26 +3771,8 @@ impl System for FakeSystem {
             }
         }
         found.sort_by_key(|window| std::cmp::Reverse(window.layer));
-        // 光标显示着、并且盖住这一点时，它作为小程序自己的窗口紧贴在目标窗口前面（同层）。
-        // 平台层取这类事实时一律经 `without_cursor_window` 去掉它（见 system.rs），假系统照做。
-        if let Some((overlay, frame)) = self.view.overlay_rect()
-            && rect_contains(&frame, point)
-        {
-            let at = found
-                .iter()
-                .position(|window| window.window_id == overlay.above)
-                .unwrap_or(0);
-            let layer = found.get(at).map_or(0, |window| window.layer);
-            found.insert(
-                at,
-                WindowAtPoint {
-                    window_id: CURSOR_WINDOW,
-                    pid: HELPER_PID,
-                    layer,
-                },
-            );
-            return without_cursor_window(found, self.cursor_window());
-        }
+        // 不插光标窗口：真实平台取到的事实含光标窗口，经 `without_cursor_windows` 去掉之后才用。
+        // 排除光标窗口由 `without_cursor_windows` 的纯函数测试与实机覆盖，假系统不复现，直接给去掉之后的结果。
         found
     }
 
@@ -3810,39 +3837,6 @@ impl System for FakeSystem {
             .lock()
             .unwrap()
             .is_some_and(|at| at >= since)
-    }
-}
-
-impl FakeSystem {
-    /// 不看光标窗口时这一点最上层的窗口（原来的判法）。
-    fn topmost_ignoring_cursor(&self, point: Point) -> Option<u32> {
-        if let Some(window_id) = *self.covering_window.lock().unwrap() {
-            return Some(window_id);
-        }
-        let log = self.activation_times.lock().unwrap().clone();
-        if let Some(&(pid, at)) = log.last() {
-            let now = Instant::now();
-            let has_windows = self
-                .app_by_pid(pid)
-                .is_some_and(|app| !app.windows.is_empty());
-            if has_windows && now < at + self.layer_up_lag {
-                return Some(USER_TOP_WINDOW);
-            }
-            if !has_windows && now < at + self.layer_down_lag {
-                let lingering = log
-                    .iter()
-                    .rev()
-                    .nth(1)
-                    .and_then(|&(previous, _)| self.app_by_pid(previous))
-                    .and_then(|app| self.top_window_of(app, None));
-                if lingering.is_some() {
-                    return lingering;
-                }
-            }
-        }
-        let front = self.frontmost.lock().unwrap().clone()?;
-        let app = self.apps.iter().find(|app| app.bundle_id == front)?;
-        self.top_window_of(app, Some(point))
     }
 }
 
@@ -4055,8 +4049,6 @@ pub struct UserHands {
     interactions: Arc<Mutex<HashMap<i32, Instant>>>,
     idle: Arc<Mutex<f64>>,
     mouse_idle: Arc<Mutex<f64>>,
-    /// 真实屏幕上的光标：显示着、并且盖住输入位置时，它紧贴在目标窗口前面。
-    overlay: Arc<Mutex<Option<CursorOverlay>>>,
 }
 
 impl UserHands {
@@ -4083,39 +4075,14 @@ impl UserHands {
                 .find(|(own, _)| own.eq_ignore_ascii_case(&bundle_id))
                 .map(|(_, pid)| *pid)
         });
-        let mut under: Vec<WindowAtPoint> = self
+        // 不插光标窗口：真实平台取到的事实含光标窗口，经 `without_cursor_windows` 去掉之后才判给谁。
+        // 排除光标窗口由 `without_cursor_windows` 的纯函数测试与实机覆盖，假系统不复现，直接给去掉之后的结果。
+        let under: Vec<WindowAtPoint> = self
             .windows
             .iter()
             .filter(|(frame, _)| rect_contains(frame, at))
             .map(|(_, window)| *window)
             .collect();
-        // 光标窗口盖住输入位置时，平台层取到的事实里有它（紧贴目标窗口前面），经共用规则去掉（system.rs）。
-        let overlay = *self.overlay.lock().unwrap();
-        if let Some(overlay) = overlay {
-            let half = CURSOR_SIZE / 2.0;
-            let frame = rect(
-                overlay.at.x - half,
-                overlay.at.y - half,
-                CURSOR_SIZE,
-                CURSOR_SIZE,
-            );
-            if rect_contains(&frame, at) {
-                let index = under
-                    .iter()
-                    .position(|window| window.window_id == overlay.above)
-                    .unwrap_or(0);
-                let layer = under.get(index).map_or(0, |window| window.layer);
-                under.insert(
-                    index,
-                    WindowAtPoint {
-                        window_id: CURSOR_WINDOW,
-                        pid: HELPER_PID,
-                        layer,
-                    },
-                );
-                under = without_cursor_window(under, Some(CURSOR_WINDOW));
-            }
-        }
         let on_dock_icon = self.dock_icons.iter().any(|icon| rect_contains(icon, at));
         let pointer = pointer_owner(&under, on_dock_icon);
         if let Some(pid) = input_target(kind, front_pid, pointer, on_menu_bar) {
