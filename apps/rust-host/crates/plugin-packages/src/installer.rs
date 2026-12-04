@@ -99,6 +99,12 @@ impl Pnpm {
                 .iter()
                 .collect()
         };
+        // 完整命令与原始输出记入宿主日志，供排查；返回上层前再按类型归类并去掉内部路径与参数
+        tracing::warn!(
+            status = %output.status,
+            args = ?args,
+            "pnpm command failed:\n{tail}"
+        );
         anyhow::bail!("pnpm {} failed ({}): {tail}", args.join(" "), output.status)
     }
 }
@@ -116,7 +122,30 @@ pub enum InstallError {
     InstalledUnavailable { plugins: Vec<String> },
     /// 源上这个版本（`包名@版本`）的完整性哈希不是要求的那个（[`Installer::install_verified`]）。
     IntegrityMismatch(String),
-    /// pnpm 或文件操作失败。
+    /// 要安装的插件包在当前源里不存在（404）。
+    PackageNotFound { package: String },
+    /// 要安装的插件版本在当前源里不存在；`latest` 是源上当前最新发布的版本（若 pnpm 输出中带出）。
+    VersionNotFound {
+        spec: String,
+        latest: Option<String>,
+    },
+    /// 插件自身的传递依赖缺失、版本无匹配或 peer 依赖冲突（问题在插件包本身）。
+    DependencyUnavailable { package: Option<String> },
+    /// 依赖或版本发布未满冷却期，被 pnpm 供应链策略拦截。
+    ReleaseCooldown { packages: Vec<String> },
+    /// 插件或依赖包含被安全策略阻止的安装脚本，或构建脚本执行失败。
+    BuildScriptBlocked,
+    /// 连不上插件源（网络错误、超时或源返回 5xx）。
+    RegistryUnreachable,
+    /// 插件源拒绝访问（401/403，如私有包未授权）。
+    RegistryAuthRequired { package: Option<String> },
+    /// 下载的包文件校验失败或解压损坏。
+    TarballCorrupted,
+    /// 本机磁盘空间不足（ENOSPC）。
+    DiskFull,
+    /// 安装目录中有文件正被占用或无写权限（EBUSY/EPERM/EACCES）。
+    InstallFilesInUse,
+    /// 其余未能归类的 pnpm 或文件操作失败（文本已经过脱敏，不含内部参数与目录路径）。
     Failed(anyhow::Error),
 }
 
@@ -128,6 +157,16 @@ impl InstallError {
             InstallError::InvalidTarball(_) => "invalid_tarball",
             InstallError::InstalledUnavailable { .. } => "installed_plugin_unavailable",
             InstallError::IntegrityMismatch(_) => "integrity_mismatch",
+            InstallError::PackageNotFound { .. } => "package_not_found",
+            InstallError::VersionNotFound { .. } => "version_not_found",
+            InstallError::DependencyUnavailable { .. } => "dependency_unavailable",
+            InstallError::ReleaseCooldown { .. } => "release_cooldown",
+            InstallError::BuildScriptBlocked => "build_script_blocked",
+            InstallError::RegistryUnreachable => "registry_unreachable",
+            InstallError::RegistryAuthRequired { .. } => "registry_auth_required",
+            InstallError::TarballCorrupted => "tarball_corrupted",
+            InstallError::DiskFull => "disk_full",
+            InstallError::InstallFilesInUse => "install_files_in_use",
             InstallError::Failed(_) => "install_failed",
         }
     }
@@ -147,6 +186,42 @@ impl std::fmt::Display for InstallError {
                     f,
                     "{package} on the registry does not match the expected integrity"
                 )
+            }
+            InstallError::PackageNotFound { package } => {
+                write!(f, "package {package} was not found on the registry")
+            }
+            InstallError::VersionNotFound { spec, latest } => match latest {
+                Some(latest) => write!(
+                    f,
+                    "no matching version found for {spec} (latest available: {latest})"
+                ),
+                None => write!(f, "no matching version found for {spec}"),
+            },
+            InstallError::DependencyUnavailable { package } => match package {
+                Some(package) => write!(f, "plugin dependency {package} could not be resolved"),
+                None => f.write_str("plugin dependencies could not be resolved"),
+            },
+            InstallError::ReleaseCooldown { packages } => {
+                write!(
+                    f,
+                    "blocked by minimum release age policy: {}",
+                    packages.join(", ")
+                )
+            }
+            InstallError::BuildScriptBlocked => {
+                f.write_str("plugin install or build script was blocked or failed")
+            }
+            InstallError::RegistryUnreachable => f.write_str("plugin registry is unreachable"),
+            InstallError::RegistryAuthRequired { package } => match package {
+                Some(package) => write!(f, "authentication required to access {package}"),
+                None => f.write_str("authentication required to access the plugin registry"),
+            },
+            InstallError::TarballCorrupted => {
+                f.write_str("downloaded package archive is corrupted or failed verification")
+            }
+            InstallError::DiskFull => f.write_str("not enough disk space to install the plugin"),
+            InstallError::InstallFilesInUse => {
+                f.write_str("plugin files are in use or not writable")
             }
             InstallError::Failed(error) => write!(f, "{error:#}"),
         }
@@ -498,11 +573,13 @@ impl ManifestSource for Manifests<'_> {
     }
 }
 
-/// 源上一个包的发布信息（[`Installer::inspect`]）：按包名安装商店外的插件之前给用户看。
+/// 源上一个包的发布信息（[`Installer::inspect`]）：按包名安装商店外的插件与检查更新之前给用户看。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PublishedPackage {
-    /// 要看的精确版本；只写了包名、范围或标签时为 None，下面版本才有的几项也没有（实际装哪个版本受发布冷却约束，这里说不准）。
+    /// 要看的精确版本；只写了包名、范围或标签、或源上不存在该版本时为 None，下面版本才有的几项也没有。
     pub version: Option<String>,
+    /// 源上这个包的 `dist-tags.latest` 版本号（不依赖是否传入精确版本）。
+    pub latest_version: Option<String>,
     /// 发布这个版本的 npm 账号；没有版本时是包的第一个维护者。
     pub publisher: Option<String>,
     /// 这个版本的发布时间（RFC 3339，源上的原样）。
@@ -511,6 +588,38 @@ pub struct PublishedPackage {
     pub contract: Option<String>,
     pub capabilities: Option<Vec<String>>,
 }
+
+/// [`Installer::inspect`] 的失败分类：供宿主协议映射为稳定错误码，避免把原始 HTTP 报错当作通用失败。
+#[derive(Debug)]
+pub enum InspectError {
+    /// 源上没有这个包（HTTP 404）。
+    NotFound(String),
+    /// 源拒绝访问（HTTP 401/403）。
+    AuthRequired(String),
+    /// 源不可达（网络错误、超时或 HTTP 5xx）。
+    RegistryUnreachable(anyhow::Error),
+    /// 其他错误（如包名非法、元数据过大或解析失败）。
+    Failed(anyhow::Error),
+}
+
+impl std::fmt::Display for InspectError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            InspectError::NotFound(name) => {
+                write!(f, "package {name} was not found on the registry")
+            }
+            InspectError::AuthRequired(name) => {
+                write!(f, "authentication required to inspect {name}")
+            }
+            InspectError::RegistryUnreachable(error) => {
+                write!(f, "plugin registry is unreachable: {error:#}")
+            }
+            InspectError::Failed(error) => write!(f, "{error:#}"),
+        }
+    }
+}
+
+impl std::error::Error for InspectError {}
 
 /// 源上的包元数据最多读这么多：插件的包元数据一般在几十 KiB 以内，过大的不读，按取不到处理。
 const MAX_PACKUMENT_BYTES: usize = 8 * 1024 * 1024;
@@ -586,14 +695,18 @@ impl Installer {
         Ok(())
     }
 
-    /// 向当前的源取一个包的发布信息（[`PublishedPackage`]）。`version` 只认精确版本，其余（范围、标签、不写）按 None：只给
-    /// 包的维护者。包不存在、源不可用、元数据过大时报错。
+    /// 向当前的源取一个包的发布信息（[`PublishedPackage`]）。`version` 只认精确版本，其余（范围、标签、不写）或该版本在源上
+    /// 不存在时 `PublishedPackage::version` 为 None，但仍返回 `latest_version` 与维护者信息。包不存在、源不可用、元数据过大时报错。
     pub async fn inspect(
         &self,
         name: &str,
         version: Option<&str>,
-    ) -> anyhow::Result<PublishedPackage> {
-        anyhow::ensure!(valid_name(name), "not a package name: {name:?}");
+    ) -> Result<PublishedPackage, InspectError> {
+        if !valid_name(name) {
+            return Err(InspectError::Failed(anyhow::anyhow!(
+                "not a package name: {name:?}"
+            )));
+        }
         let url = format!("{}{}", self.registry(), name.replace('/', "%2f"));
         let response = self
             .http
@@ -601,21 +714,47 @@ impl Installer {
             .header(reqwest::header::ACCEPT, "application/json")
             .timeout(FETCH_TIMEOUT)
             .send()
-            .await?
-            .error_for_status()?;
-        anyhow::ensure!(
-            response
-                .content_length()
-                .is_none_or(|length| length <= MAX_PACKUMENT_BYTES as u64),
-            "the package metadata of {name} is too large"
-        );
-        let bytes = response.bytes().await?;
-        anyhow::ensure!(
-            bytes.len() <= MAX_PACKUMENT_BYTES,
-            "the package metadata of {name} is too large"
-        );
-        let packument: Value = serde_json::from_slice(&bytes)?;
+            .await
+            .map_err(|error| InspectError::RegistryUnreachable(error.into()))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::NOT_FOUND {
+            return Err(InspectError::NotFound(name.to_owned()));
+        }
+        if matches!(
+            status,
+            reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+        ) {
+            return Err(InspectError::AuthRequired(name.to_owned()));
+        }
+        if status.is_server_error() {
+            return Err(InspectError::RegistryUnreachable(anyhow::anyhow!(
+                "registry returned HTTP {status}"
+            )));
+        }
+        let response = response
+            .error_for_status()
+            .map_err(|error| InspectError::Failed(error.into()))?;
+        if !response
+            .content_length()
+            .is_none_or(|length| length <= MAX_PACKUMENT_BYTES as u64)
+        {
+            return Err(InspectError::Failed(anyhow::anyhow!(
+                "the package metadata of {name} is too large"
+            )));
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| InspectError::RegistryUnreachable(error.into()))?;
+        if bytes.len() > MAX_PACKUMENT_BYTES {
+            return Err(InspectError::Failed(anyhow::anyhow!(
+                "the package metadata of {name} is too large"
+            )));
+        }
+        let packument: Value =
+            serde_json::from_slice(&bytes).map_err(|error| InspectError::Failed(error.into()))?;
         let text = |value: &Value| value.as_str().map(str::to_owned);
+        let latest_version = packument.pointer("/dist-tags/latest").and_then(text);
         let maintainer = packument
             .pointer("/maintainers/0/name")
             .and_then(Value::as_str)
@@ -623,6 +762,7 @@ impl Installer {
         let Some(version) = version.filter(|version| packument["versions"].get(*version).is_some())
         else {
             return Ok(PublishedPackage {
+                latest_version,
                 publisher: maintainer,
                 ..PublishedPackage::default()
             });
@@ -630,6 +770,7 @@ impl Installer {
         let document = &packument["versions"][version];
         Ok(PublishedPackage {
             version: Some(version.to_owned()),
+            latest_version,
             publisher: document
                 .pointer("/_npmUser/name")
                 .and_then(Value::as_str)
@@ -841,12 +982,23 @@ impl Installer {
         }
         match installed {
             Err(InstallError::Failed(error)) => {
+                let raw = format!("{error:#}");
                 let plugins = self.unavailable_plugins(&error).await;
-                Err(if plugins.is_empty() {
-                    InstallError::Failed(error)
-                } else {
-                    InstallError::InstalledUnavailable { plugins }
-                })
+                if !plugins.is_empty() {
+                    return Err(InstallError::InstalledUnavailable { plugins });
+                }
+                let target_names: Vec<&str> = specs
+                    .iter()
+                    .filter(|spec| !spec.starts_with("file:"))
+                    .map(|spec| spec_name_of(spec))
+                    .collect();
+                if let Some(classified) = classify_pnpm_failure(&raw, &target_names) {
+                    return Err(classified);
+                }
+                Err(InstallError::Failed(anyhow::anyhow!(
+                    "{}",
+                    sanitize_pnpm_output(&raw)
+                )))
             }
             other => other,
         }
@@ -1092,7 +1244,8 @@ impl Installer {
         if removed.is_ok() {
             self.prune_tarballs().await;
         }
-        removed
+        // 完整命令与原始输出已在 Pnpm::run 记入宿主日志，返回给调用方前去掉内部参数与路径
+        removed.map_err(|error| anyhow::anyhow!("{}", sanitize_pnpm_output(&format!("{error:#}"))))
     }
 
     /// 在插件目录或暂存目录里运行 pnpm（目录已由 [`Self::prepare`] 建好）。包仓库、元数据缓存与状态都放在插件目录里
@@ -1209,6 +1362,235 @@ fn reports_locked_package_gone(output: &str, lockfile: &Lockfile) -> bool {
                     && line.contains("version not present in registry manifest"))
         })
     })
+}
+
+/// 从 `name`、`name@version`、`@scope/name@version` 中取出包名部分。
+fn spec_name_of(spec: &str) -> &str {
+    let at = spec.strip_prefix('@').map_or(0, |_| 1);
+    match spec[at..].find('@') {
+        Some(end) => &spec[..at + end],
+        None => spec,
+    }
+}
+
+/// 从 pnpm 报错里包含的 `GET <registry>/<pkg>` URL 提取包名（跳过 tarball `/-/` 地址）。
+fn extract_package_from_get(output: &str, marker: &str) -> Option<String> {
+    let pos = output.find(marker)?;
+    let rest = &output[pos + marker.len()..];
+    let get_pos = rest.find("GET ")?;
+    let url = rest[get_pos + 4..]
+        .split_whitespace()
+        .next()?
+        .trim_end_matches(':');
+    // tarball 下载地址形如 `<registry>/<pkg>/-/<file>.tgz`，不属于包元数据 404
+    if url.contains("/-/") {
+        return None;
+    }
+    let after_scheme = url.find("://").map(|i| &url[i + 3..]).unwrap_or(url);
+    let slash = after_scheme.find('/')?;
+    let path = after_scheme[slash + 1..].trim_matches('/');
+    let decoded = path.replace("%2F", "/").replace("%2f", "/");
+    // 兼容 `<registry>/<pkg>/<version>` 或 `<registry>/<pkg>`：只取包名部分
+    let candidate = if decoded.starts_with('@') {
+        let mut parts = decoded.splitn(3, '/');
+        match (parts.next(), parts.next()) {
+            (Some(scope), Some(name)) => format!("{scope}/{name}"),
+            _ => return None,
+        }
+    } else {
+        decoded.split('/').next()?.to_owned()
+    };
+    valid_name(&candidate).then_some(candidate)
+}
+
+/// 解析 pnpm 的错误输出，按归因归类为稳定的 [`InstallError`]（需在排除 [`InstallError::InstalledUnavailable`] 之后调用）。
+///
+/// `target_names` 是本次直接请求安装的包名，用来区分「目标插件本身不存在/版本无匹配」与「插件的传递依赖出问题」。
+fn classify_pnpm_failure(output: &str, target_names: &[&str]) -> Option<InstallError> {
+    let is_target = |name: &str| target_names.is_empty() || target_names.contains(&name);
+
+    // 1. 目标版本或依赖版本无匹配（pnpm 同时常给出当前最新版本号）
+    const NO_MATCH: &str = "[ERR_PNPM_NO_MATCHING_VERSION] No matching version found for ";
+    if let Some(pos) = output.find(NO_MATCH) {
+        let rest = &output[pos + NO_MATCH.len()..];
+        let spec = rest
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .trim_end_matches([',', '.', ';']);
+        if !spec.is_empty() {
+            let name = spec_name_of(spec);
+            if is_target(name) {
+                let latest = extract_latest_release(output, name);
+                return Some(InstallError::VersionNotFound {
+                    spec: spec.to_owned(),
+                    latest,
+                });
+            }
+            return Some(InstallError::DependencyUnavailable {
+                package: Some(spec.to_owned()),
+            });
+        }
+    }
+
+    // 2. 包元数据 404（排除 tarball 404，后者归入包文件损坏/缺失）
+    if output.contains("[ERR_PNPM_FETCH_404]") {
+        if let Some(package) = extract_package_from_get(output, "[ERR_PNPM_FETCH_404]") {
+            if is_target(&package) {
+                return Some(InstallError::PackageNotFound { package });
+            }
+            return Some(InstallError::DependencyUnavailable {
+                package: Some(package),
+            });
+        }
+        if output.contains("/-/") {
+            return Some(InstallError::TarballCorrupted);
+        }
+    }
+
+    // 3. 供应链发布冷却策略拦截（排除 `version not present in registry manifest`，那不是冷却不满）
+    if output.contains("[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION]")
+        && !output.contains("version not present in registry manifest")
+    {
+        let packages: Vec<String> = output
+            .lines()
+            .filter_map(|line| {
+                let trimmed = line.trim_start();
+                trimmed
+                    .contains(" was published at ")
+                    .then(|| trimmed.split_whitespace().next().map(str::to_owned))
+                    .flatten()
+            })
+            .collect();
+        return Some(InstallError::ReleaseCooldown { packages });
+    }
+
+    // 4. 鉴权拒绝（私有包或源要求登录）
+    for marker in ["[ERR_PNPM_FETCH_401]", "[ERR_PNPM_FETCH_403]"] {
+        if output.contains(marker) {
+            let package = extract_package_from_get(output, marker);
+            return Some(InstallError::RegistryAuthRequired { package });
+        }
+    }
+    if output.contains("[ERR_PNPM_NO_AUTH]") {
+        return Some(InstallError::RegistryAuthRequired { package: None });
+    }
+
+    // 5. 安装脚本被安全策略拦截或构建失败
+    if output.contains("ERR_PNPM_IGNORED_BUILDS")
+        || output.contains("ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL")
+        || output.contains("ERR_PNPM_LIFECYCLE_SCRIPT")
+        || output.contains("ELIFECYCLE")
+    {
+        return Some(InstallError::BuildScriptBlocked);
+    }
+
+    // 6. 包文件校验失败或解压损坏
+    if output.contains("ERR_PNPM_TARBALL_INTEGRITY")
+        || output.contains("ERR_PNPM_BAD_TARBALL_SIZE")
+        || output.contains("ERR_PNPM_TARBALL_EXTRACT")
+        || output.contains("Z_DATA_ERROR")
+    {
+        return Some(InstallError::TarballCorrupted);
+    }
+
+    // 7. 源不可达 / 超时 / 5xx
+    if output.contains("ERR_PNPM_META_FETCH_FAIL")
+        || output.contains("ERR_PNPM_FETCH_5")
+        || output.contains("ECONNREFUSED")
+        || output.contains("ETIMEDOUT")
+        || output.contains("ENOTFOUND")
+        || output.contains("EAI_AGAIN")
+        || output.contains("ECONNRESET")
+        || output.contains("EHOSTUNREACH")
+        || output.contains("ERR_TLS_")
+        || output.contains("CERT_HAS_EXPIRED")
+        || output.contains("UNABLE_TO_VERIFY_LEAF_SIGNATURE")
+        || output.contains("socket hang up")
+        || output.contains("fetch failed")
+    {
+        return Some(InstallError::RegistryUnreachable);
+    }
+
+    // 8. 本机磁盘空间不足或文件被占用/无权限
+    if output.contains("ENOSPC") {
+        return Some(InstallError::DiskFull);
+    }
+    if output.contains("EBUSY")
+        || output.contains("EPERM")
+        || output.contains("EACCES")
+        || output.contains("ETXTBSY")
+    {
+        return Some(InstallError::InstallFilesInUse);
+    }
+
+    // 9. peer 依赖冲突
+    if output.contains("ERR_PNPM_PEER_DEP_ISSUES") {
+        return Some(InstallError::DependencyUnavailable { package: None });
+    }
+
+    None
+}
+
+/// 从 pnpm 提示里提取 `The latest release of <name> is "<version>"`。
+fn extract_latest_release(output: &str, name: &str) -> Option<String> {
+    let prefix = format!("The latest release of {name} is \"");
+    let pos = output.find(&prefix)?;
+    let rest = &output[pos + prefix.len()..];
+    let end = rest.find('"')?;
+    let version = rest[..end].trim();
+    (!version.is_empty()).then(|| version.to_owned())
+}
+
+/// 对兜底报错去噪：剥离 `pnpm <args> failed (...):` 的内部命令行与目录路径，过滤进度与 `.staging` 噪音行，
+/// 优先保留带 `ERR_` 的核心诊断行。
+fn sanitize_pnpm_output(raw: &str) -> String {
+    // 去掉 `Pnpm::run` 拼接的前缀 `pnpm ... failed (exit status: N): `
+    let body = if raw.starts_with("pnpm ")
+        && let Some(idx) = raw.find(" failed (")
+        && let Some(colon) = raw[idx..].find("): ")
+    {
+        &raw[idx + colon + 3..]
+    } else {
+        raw
+    };
+    let mut err_lines = Vec::new();
+    let mut other_lines = Vec::new();
+    for line in body.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        if line.starts_with('\u{2713}')
+            || line.starts_with("Progress:")
+            || line.starts_with("Already up to date")
+            || line.starts_with("This error happened while installing a direct dependency of ")
+            || line.starts_with("If you need the full list of ")
+            || line.contains(".pnpm-home")
+            || line.contains("/.staging")
+            || line.contains("\\.staging")
+        {
+            continue;
+        }
+        if line.contains("ERR_PNPM_") || line.contains("ERR_") || line.starts_with("Error:") {
+            err_lines.push(line);
+        } else {
+            other_lines.push(line);
+        }
+    }
+    let chosen = if !err_lines.is_empty() {
+        err_lines.join("\n")
+    } else if !other_lines.is_empty() {
+        other_lines.join("\n")
+    } else {
+        "pnpm exited with an error".to_owned()
+    };
+    const MAX_SUMMARY_CHARS: usize = 400;
+    let chars: Vec<char> = chosen.chars().collect();
+    if chars.len() <= MAX_SUMMARY_CHARS {
+        chosen
+    } else {
+        format!(
+            "{}…",
+            chars[..MAX_SUMMARY_CHARS - 1].iter().collect::<String>()
+        )
+    }
 }
 
 #[cfg(test)]
@@ -1343,5 +1725,86 @@ snapshots:
         ] {
             assert_eq!(registry_spec(spec), None, "{spec}");
         }
+    }
+
+    #[test]
+    fn classifies_pnpm_failures_by_cause_and_target() {
+        // 目标插件版本不存在，带最新版本号
+        let missing_ver = "pnpm add ftai-plugin-background@0.1.4 --lockfile-only --store-dir /home/.ftai/plugins/.pnpm-home/store failed (exit status: 1): ✓ Lockfile passes supply-chain policies (verified 1h ago)\nProgress: resolved 1, reused 0\n[ERR_PNPM_NO_MATCHING_VERSION] No matching version found for ftai-plugin-background@0.1.4 while fetching it from https://registry.npmmirror.com/\nThis error happened while installing a direct dependency of /home/.ftai/plugins/.staging\nThe latest release of ftai-plugin-background is \"0.1.2\". Published at 12/4/2026 2:20:07 PM";
+        assert!(matches!(
+            classify_pnpm_failure(missing_ver, &["ftai-plugin-background"]),
+            Some(InstallError::VersionNotFound { ref spec, ref latest })
+                if spec == "ftai-plugin-background@0.1.4" && latest.as_deref() == Some("0.1.2")
+        ));
+
+        // 传递依赖版本不存在：归因为插件依赖问题而非目标版本写错
+        let dep_missing_ver = "[ERR_PNPM_NO_MATCHING_VERSION] No matching version found for missing-dep@^9.0.0 while fetching it from https://registry.npmmirror.com/";
+        assert!(matches!(
+            classify_pnpm_failure(dep_missing_ver, &["ftai-plugin-background"]),
+            Some(InstallError::DependencyUnavailable { package: Some(ref pkg) }) if pkg == "missing-dep@^9.0.0"
+        ));
+
+        // 目标包 404（含 scoped 包 URL 编码）与传递依赖 404
+        let pkg_404 = "[ERR_PNPM_FETCH_404] GET https://registry.npmmirror.com/@acme%2Fhello: Not Found - 404";
+        assert!(matches!(
+            classify_pnpm_failure(pkg_404, &["@acme/hello"]),
+            Some(InstallError::PackageNotFound { ref package }) if package == "@acme/hello"
+        ));
+        assert!(matches!(
+            classify_pnpm_failure(pkg_404, &["other-plugin"]),
+            Some(InstallError::DependencyUnavailable { package: Some(ref pkg) }) if pkg == "@acme/hello"
+        ));
+
+        // tarball 404 归类为包文件损坏/缺失，而非整包不存在
+        let tgz_404 = "[ERR_PNPM_FETCH_404] GET https://registry.npmmirror.com/hello/-/hello-1.0.0.tgz: Not Found - 404";
+        assert!(matches!(
+            classify_pnpm_failure(tgz_404, &["hello"]),
+            Some(InstallError::TarballCorrupted)
+        ));
+
+        // 发布冷却拦截
+        let cooldown = "[ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION] 1 lockfile entries failed verification:\n  helper@1.0.0 was published at 2026-11-05T00:00:00.000Z, within the minimumReleaseAge cutoff";
+        assert!(matches!(
+            classify_pnpm_failure(cooldown, &["hello"]),
+            Some(InstallError::ReleaseCooldown { ref packages }) if packages == &["helper@1.0.0"]
+        ));
+
+        // 网络不可达、鉴权、脚本拦截、磁盘满、文件占用
+        assert!(matches!(
+            classify_pnpm_failure(
+                "[ERR_PNPM_META_FETCH_FAIL] GET https://registry.npmmirror.com/x: fetch failed",
+                &["x"]
+            ),
+            Some(InstallError::RegistryUnreachable)
+        ));
+        assert!(matches!(
+            classify_pnpm_failure("[ERR_PNPM_FETCH_403] GET https://registry.npmmirror.com/@priv%2Fpkg: Forbidden - 403", &["@priv/pkg"]),
+            Some(InstallError::RegistryAuthRequired { package: Some(ref pkg) }) if pkg == "@priv/pkg"
+        ));
+        assert!(matches!(
+            classify_pnpm_failure(
+                "[ERR_PNPM_IGNORED_BUILDS] Ignored build scripts: native-addon",
+                &["x"]
+            ),
+            Some(InstallError::BuildScriptBlocked)
+        ));
+        assert!(matches!(
+            classify_pnpm_failure("ENOSPC: no space left on device, write", &["x"]),
+            Some(InstallError::DiskFull)
+        ));
+        assert!(matches!(
+            classify_pnpm_failure("EBUSY: resource busy or locked, unlink 'foo.node'", &["x"]),
+            Some(InstallError::InstallFilesInUse)
+        ));
+    }
+
+    #[test]
+    fn sanitizes_fallback_pnpm_output_without_leaking_internal_paths() {
+        let raw = "pnpm add foo@1.0.0 --lockfile-only --store-dir /Users/alice/.ftai/harness/plugins/.pnpm-home/store --cache-dir /Users/alice/.ftai/harness/plugins/.pnpm-home/cache failed (exit status: 1): ✓ Lockfile passes supply-chain policies (verified 1h ago)\nProgress: resolved 1, reused 0\n[ERR_PNPM_UNEXPECTED] Something unexpected happened\nThis error happened while installing a direct dependency of /Users/alice/.ftai/harness/plugins/.staging";
+        let clean = sanitize_pnpm_output(raw);
+        assert_eq!(clean, "[ERR_PNPM_UNEXPECTED] Something unexpected happened");
+        assert!(!clean.contains("--store-dir"));
+        assert!(!clean.contains(".pnpm-home"));
+        assert!(!clean.contains(".staging"));
     }
 }

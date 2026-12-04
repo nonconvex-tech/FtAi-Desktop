@@ -52,15 +52,65 @@ export interface ManagedPlugin {
  * - `readmeUnavailable`：取不到市场上某个版本的 README（没联网、服务端出错、账号服务不在，或这个账号看不到它）；
  * - `filesInUse`：删除已卸载插件留下的数据时有文件正被别的程序占用（多见于 Windows），`detail` 是包名；
  * - `capabilitiesInvalid`：契约 2.3.0 起的插件 `ftai.capabilities` 写错了（不是字符串的列表、有本版本不认识的能力名），`detail` 是被拒的包与原因；
- * - `inspectFailed`：按包名安装之前取不到源上的发布信息（包不存在、没联网、源出错），`detail` 是原始诊断；
- * - `operationFailed`：宿主或包管理器报错，`detail` 是原始诊断（技术文本，不翻译）。
+ * - `packageNotFound`：要安装的包在当前插件源里不存在（404），`detail` 是包名；
+ * - `versionNotFound`：要安装的版本在当前插件源里不存在，`detail` 是「包名@版本」，`latest` 是当前源最新版本（若有）；
+ * - `dependencyUnavailable`：插件自身的传递依赖缺失、版本无匹配或 peer 依赖冲突，`detail` 是缺失依赖（若有）；
+ * - `releaseCooldown`：版本或依赖发布未满冷却期，被供应链策略拦截，`detail` 是受阻包列表（若有）；
+ * - `buildScriptBlocked`：插件或依赖包含被禁止的安装脚本，或原生构建脚本执行失败；
+ * - `registryUnreachable`：连不上插件源（网络错误、超时或 5xx）；
+ * - `registryAuthRequired`：插件源拒绝访问（401/403，如私有包未授权），`detail` 是包名（若有）；
+ * - `tarballCorrupted`：下载的插件包文件校验失败或解压损坏；
+ * - `diskFull`：本机磁盘空间不足；
+ * - `installFilesInUse`：插件目录文件正被占用或没有写权限；
+ * - `inspectFailed`：按包名安装之前取不到源上的发布信息（元数据过大、解析失败等），`detail` 是原始诊断；
+ * - `operationFailed`：宿主或包管理器其余未归类报错，`detail` 是脱敏后的摘要（技术文本，不翻译）。
  */
-export type PluginManagerErrorCode = "notAllowed" | "unsupportedPlugin" | "incompatiblePlugin" | "clientUnavailable" | "installedUnavailable" | "reservedName" | "integrityMismatch" | "marketUnavailable" | "readmeUnavailable" | "filesInUse" | "capabilitiesInvalid" | "inspectFailed" | "operationFailed"
+export type PluginManagerErrorCode =
+  | "notAllowed"
+  | "unsupportedPlugin"
+  | "incompatiblePlugin"
+  | "clientUnavailable"
+  | "installedUnavailable"
+  | "reservedName"
+  | "integrityMismatch"
+  | "marketUnavailable"
+  | "readmeUnavailable"
+  | "filesInUse"
+  | "capabilitiesInvalid"
+  | "packageNotFound"
+  | "versionNotFound"
+  | "dependencyUnavailable"
+  | "releaseCooldown"
+  | "buildScriptBlocked"
+  | "registryUnreachable"
+  | "registryAuthRequired"
+  | "tarballCorrupted"
+  | "diskFull"
+  | "installFilesInUse"
+  | "inspectFailed"
+  | "operationFailed"
+
+/** 插件管理错误的附带结构化信息（供界面展示最新版本号或可折叠的技术详情）。 */
+export interface PluginManagerErrorMeta {
+  /** `versionNotFound` 时当前插件源上的最新可用版本。 */
+  latest?: string
+  /** 供错误弹窗「查看技术详情」折叠区展示与复制的原始诊断（已由宿主脱敏）。 */
+  rawDetail?: string
+}
 
 export class PluginManagerError extends Error {
-  constructor(readonly code: PluginManagerErrorCode, readonly detail = "", readonly rows: readonly string[] = []) {
+  readonly latest?: string
+  readonly rawDetail?: string
+  constructor(
+    readonly code: PluginManagerErrorCode,
+    readonly detail = "",
+    readonly rows: readonly string[] = [],
+    meta?: PluginManagerErrorMeta,
+  ) {
     super(detail ? `${code}: ${detail}` : code)
     this.name = "PluginManagerError"
+    this.latest = meta?.latest
+    this.rawDetail = meta?.rawDetail
   }
 }
 

@@ -131,14 +131,18 @@ export type PluginMarket = { categories: Array<MarketCategory>, plugins: Array<M
 export type PluginRegistry = "npmmirror" | "npmjs";
 
 /**
- * `tsPlugins.inspect`：按包名安装之前向源取的发布信息，商店外的插件在安装确认里列出（docs/plugins/capabilities.md
+ * `tsPlugins.inspect`：按包名安装之前向源取的发布信息，商店外的插件在安装确认与检查更新里用（docs/plugins/capabilities.md
  * 「按包名安装的强提示」）。取不到的项没有。
  */
 export type PublishedPlugin = { name: string, 
 /**
- * 要看的精确版本；只写了包名、范围或标签时没有，下面版本才有的几项也没有。
+ * 要看的精确版本；只写了包名、范围或标签、或源上没有该版本时没有，下面版本才有的几项也没有。
  */
 version: string | null, 
+/**
+ * 源上这个包的 `dist-tags.latest` 最新版本号。
+ */
+latestVersion: string | null, 
 /**
  * 发布这个版本的 npm 账号；没有版本时是包的第一个维护者。
  */
@@ -153,7 +157,7 @@ publishedAt: string | null,
 contract: string | null, capabilities: Array<string> | null, };
 
 /**
- * 批量安装里没装上的一项：错误码与说明同 `tsPlugins.install` 的失败，`details` 里的两项摊开。
+ * 批量安装里没装上的一项：错误码与说明同 `tsPlugins.install` 的失败，`details` 里的结构化字段摊开。
  */
 export type BatchInstallFailure = { name: string, code: string, 
 /**
@@ -161,13 +165,17 @@ export type BatchInstallFailure = { name: string, code: string,
  */
 message: string, 
 /**
- * 被拒的包，或造成失败的已装插件（同 `details.packages`）。
+ * 被拒的包，或造成失败的已装插件/版本（同 `details.packages`）。
  */
 packages: Array<string>, 
 /**
  * `plugin_client_unavailable` 时组合不提供的行（同 `details.rows`）。
  */
-rows: Array<string>, };
+rows: Array<string>, 
+/**
+ * `version_not_found` 时当前源上的最新版本（同 `details.latest`）。
+ */
+latest?: string | null, };
 
 /**
  * `tsPlugins.installBatch` 的结果：装上的与没装上的，各按请求的顺序。

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { pluginPackageName } from "@/lib/plugin-spec";
+import { isNewerVersion, pluginPackageName } from "@/lib/plugin-spec";
 import { PluginManagerError } from "@/services/plugin-manager.service";
 import { pluginManagerError, pluginManagerServiceRust, toFeaturePlugin, toManagedPlugin, type TsPluginItem } from "@/services/rust/plugin-manager.rust";
 import { RustHostError, rustRequest } from "@/services/rust/rust-client";
@@ -22,6 +22,17 @@ describe("插件安装规格", () => {
     expect(pluginPackageName("./local/dir")).toBeUndefined();
     expect(pluginPackageName("@acme/hello@1@2")).toBeUndefined();
     expect(pluginPackageName("")).toBeUndefined();
+  });
+
+  it("semver 版本比较只在新版本严格更高时返回真", () => {
+    expect(isNewerVersion("0.1.2", "0.1.1")).toBe(true);
+    expect(isNewerVersion("0.1.10", "0.1.2")).toBe(true);
+    expect(isNewerVersion("1.0.0", "1.0.0-beta.1")).toBe(true);
+    expect(isNewerVersion("1.0.0-beta.2", "1.0.0-beta.1")).toBe(true);
+    expect(isNewerVersion("0.1.1", "0.1.1")).toBe(false);
+    expect(isNewerVersion("0.1.1", "0.1.2")).toBe(false);
+    expect(isNewerVersion("1.0.0-beta.1", "1.0.0")).toBe(false);
+    expect(isNewerVersion("latest", "0.1.1")).toBe(false);
   });
 });
 
@@ -93,10 +104,45 @@ describe("操作失败的说明", () => {
     expect([failed.code, failed.detail]).toEqual(["installedUnavailable", "gone, also-gone"]);
   });
 
-  it("其余失败给宿主的错误码与说明", () => {
+  it("其余失败给宿主的错误码与截断首行，完整原文留在 rawDetail", () => {
     const failed = pluginManagerError(new RustHostError("install_failed", "pnpm add failed"));
     expect([failed.code, failed.detail]).toEqual(["operationFailed", "install_failed: pnpm add failed"]);
+    expect(failed.rawDetail).toBe("install_failed: pnpm add failed");
+    const multiline = pluginManagerError(new RustHostError("install_failed", "first line\nsecond line"));
+    expect(multiline.detail).toBe("install_failed: first line");
+    expect(multiline.rawDetail).toBe("install_failed: first line\nsecond line");
     expect(pluginManagerError(new Error("boom")).detail).toBe("boom");
+  });
+
+  it("pnpm 归类错误保留稳定错误码、包名与最新版本号", () => {
+    const missingVer = pluginManagerError(
+      new RustHostError("version_not_found", "no matching version", {
+        packages: ["ftai-plugin-background@0.1.4"],
+        latest: "0.1.2",
+      }),
+    );
+    expect([missingVer.code, missingVer.detail, missingVer.latest]).toEqual([
+      "versionNotFound",
+      "ftai-plugin-background@0.1.4",
+      "0.1.2",
+    ]);
+    expect(
+      pluginManagerError(new RustHostError("package_not_found", "404", { packages: ["@acme/nope"] })),
+    ).toMatchObject({ code: "packageNotFound", detail: "@acme/nope" });
+    expect(
+      pluginManagerError(new RustHostError("dependency_unavailable", "missing dep", { packages: ["sub-dep@^9"] })),
+    ).toMatchObject({ code: "dependencyUnavailable", detail: "sub-dep@^9" });
+    expect(
+      pluginManagerError(new RustHostError("release_cooldown", "cooldown", { packages: ["helper@1.0.0"] })),
+    ).toMatchObject({ code: "releaseCooldown", detail: "helper@1.0.0" });
+    expect(pluginManagerError(new RustHostError("build_script_blocked", "ignored")).code).toBe("buildScriptBlocked");
+    expect(pluginManagerError(new RustHostError("registry_unreachable", "timeout")).code).toBe("registryUnreachable");
+    expect(
+      pluginManagerError(new RustHostError("registry_auth_required", "403", { packages: ["@priv/pkg"] })),
+    ).toMatchObject({ code: "registryAuthRequired", detail: "@priv/pkg" });
+    expect(pluginManagerError(new RustHostError("tarball_corrupted", "sha")).code).toBe("tarballCorrupted");
+    expect(pluginManagerError(new RustHostError("disk_full", "ENOSPC")).code).toBe("diskFull");
+    expect(pluginManagerError(new RustHostError("install_files_in_use", "EBUSY")).code).toBe("installFilesInUse");
   });
 
   it("安装拒绝直接取包名和缺失行，不从 message 提取参数", () => {
@@ -144,15 +190,15 @@ describe("插件市场与下载源", () => {
       succeeded: ["@acme/hello"],
       failed: [
         { name: "@acme/vue", code: "plugin_client_unavailable", message: "x", packages: ["@acme/vue@2.0.0"], rows: ["@ftai/client-vue"] },
-        { name: "@acme/gone", code: "install_failed", message: "pnpm add failed", packages: [], rows: [] },
+        { name: "@acme/gone", code: "version_not_found", message: "missing", packages: ["@acme/gone@1.0.0"], rows: [], latest: "0.9.0" },
       ],
     });
     const outcome = await pluginManagerServiceRust.installBatchFromMarket(items);
     expect(rustRequest).toHaveBeenLastCalledWith("tsPlugins.installBatch", { items });
     expect(outcome.succeeded).toEqual(["@acme/hello"]);
-    expect(outcome.failed.map(({ name, error }) => [name, error.code, error.detail, error.rows])).toEqual([
-      ["@acme/vue", "clientUnavailable", "@acme/vue@2.0.0", ["@ftai/client-vue"]],
-      ["@acme/gone", "operationFailed", "install_failed: pnpm add failed", []],
+    expect(outcome.failed.map(({ name, error }) => [name, error.code, error.detail, error.rows, error.latest])).toEqual([
+      ["@acme/vue", "clientUnavailable", "@acme/vue@2.0.0", ["@ftai/client-vue"], undefined],
+      ["@acme/gone", "versionNotFound", "@acme/gone@1.0.0", [], "0.9.0"],
     ]);
     expect(outcome.failed.every(({ error }) => error instanceof PluginManagerError)).toBe(true);
     // 宿主本身出错时整个调用失败，同单个安装

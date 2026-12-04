@@ -384,6 +384,16 @@ impl Text {
             (Lang::Zh, "invalid_spec") => "不是包名或「包名@版本」",
             (Lang::Zh, "invalid_tarball") => "不是能用的插件包文件",
             (Lang::Zh, "installed_plugin_unavailable") => "已装的插件在源上找不到了，先卸载它",
+            (Lang::Zh, "package_not_found") => "插件源上找不到这个包",
+            (Lang::Zh, "version_not_found") => "插件源上找不到这个版本",
+            (Lang::Zh, "dependency_unavailable") => "插件的依赖无法解析",
+            (Lang::Zh, "release_cooldown") => "版本发布未满冷却期，暂时无法安装",
+            (Lang::Zh, "build_script_blocked") => "插件包含被禁止的安装脚本或构建失败",
+            (Lang::Zh, "registry_unreachable") => "暂时连不上插件源",
+            (Lang::Zh, "registry_auth_required") => "插件源拒绝访问（需要权限）",
+            (Lang::Zh, "tarball_corrupted") => "下载的插件包文件损坏或校验失败",
+            (Lang::Zh, "disk_full") => "磁盘空间不足",
+            (Lang::Zh, "install_files_in_use") => "插件文件被占用或没有写权限",
             (Lang::Zh, "install_failed") => "安装失败",
             (Lang::Zh, "uninstall_failed") => "卸载失败",
             (Lang::Zh, "profile/plugin-not-installed") => "这个 profile 里没装这个插件",
@@ -403,6 +413,22 @@ impl Text {
             (Lang::En, "installed_plugin_unavailable") => {
                 "An installed plugin is gone from the registry. Remove it first"
             }
+            (Lang::En, "package_not_found") => "Package not found on the plugin registry",
+            (Lang::En, "version_not_found") => "Version not found on the plugin registry",
+            (Lang::En, "dependency_unavailable") => "A plugin dependency could not be resolved",
+            (Lang::En, "release_cooldown") => {
+                "Blocked by the release cooldown policy for newly published versions"
+            }
+            (Lang::En, "build_script_blocked") => {
+                "The plugin's install or build script was blocked or failed"
+            }
+            (Lang::En, "registry_unreachable") => "Cannot reach the plugin registry",
+            (Lang::En, "registry_auth_required") => "Access to the plugin registry was denied",
+            (Lang::En, "tarball_corrupted") => {
+                "The downloaded plugin package is corrupted or failed verification"
+            }
+            (Lang::En, "disk_full") => "Not enough disk space",
+            (Lang::En, "install_files_in_use") => "Plugin files are in use or not writable",
             (Lang::En, "install_failed") => "The installation failed",
             (Lang::En, "uninstall_failed") => "Removing the plugin failed",
             (Lang::En, "profile/plugin-not-installed") => {

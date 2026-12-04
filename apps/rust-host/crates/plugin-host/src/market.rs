@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use ftai_framework::Context;
 use ftai_plugin_ftai_account::{FTAI_ACCOUNT, FtaiAccount};
-use ftai_plugin_packages::{CONTRACT_VERSION, contract_satisfied};
+use ftai_plugin_packages::{CONTRACT_VERSION, InspectError, contract_satisfied};
 use ftai_remote::{Remote, RemoteError};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -412,14 +412,17 @@ struct MarketParams {
     refresh: bool,
 }
 
-/// `tsPlugins.inspect`：按包名安装之前向源取的发布信息，商店外的插件在安装确认里列出（docs/plugins/capabilities.md
+/// `tsPlugins.inspect`：按包名安装之前向源取的发布信息，商店外的插件在安装确认与检查更新里用（docs/plugins/capabilities.md
 /// 「按包名安装的强提示」）。取不到的项没有。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishedPlugin {
     pub name: String,
-    /// 要看的精确版本；只写了包名、范围或标签时没有，下面版本才有的几项也没有。
+    /// 要看的精确版本；只写了包名、范围或标签、或源上没有该版本时没有，下面版本才有的几项也没有。
     pub version: Option<String>,
+    /// 源上这个包的 `dist-tags.latest` 最新版本号。
+    #[serde(default)]
+    pub latest_version: Option<String>,
     /// 发布这个版本的 npm 账号；没有版本时是包的第一个维护者。
     pub publisher: Option<String>,
     /// 这个版本在 npm 的发布时间（RFC 3339）。
@@ -511,10 +514,28 @@ pub(crate) fn register_host_methods(
                 .installer
                 .inspect(&params.name, params.version.as_deref())
                 .await
-                .map_err(|error| RemoteError::new("inspect_failed", format!("{error:#}")))?;
+                .map_err(|error| match error {
+                    InspectError::NotFound(name) => RemoteError::new(
+                        "package_not_found",
+                        format!("package {name} was not found on the registry"),
+                    )
+                    .with_details(serde_json::json!({ "packages": [name] })),
+                    InspectError::AuthRequired(name) => RemoteError::new(
+                        "registry_auth_required",
+                        format!("authentication required to inspect {name}"),
+                    )
+                    .with_details(serde_json::json!({ "packages": [name] })),
+                    InspectError::RegistryUnreachable(err) => {
+                        RemoteError::new("registry_unreachable", format!("{err:#}"))
+                    }
+                    InspectError::Failed(err) => {
+                        RemoteError::new("inspect_failed", format!("{err:#}"))
+                    }
+                })?;
             Ok::<_, RemoteError>(PublishedPlugin {
                 name: params.name,
                 version: published.version,
+                latest_version: published.latest_version,
                 publisher: published.publisher,
                 published_at: published.published_at,
                 contract: published.contract,

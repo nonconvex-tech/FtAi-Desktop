@@ -25,7 +25,7 @@ pub use contract::{
 };
 pub use gate::{Allowed, ManifestSource, Policy, Rechecked, Rejection, Verified, recheck, verify};
 pub use installer::{
-    BatchInstallOutcome, ClientHalf, HostRow, InstallError, Installer, Pnpm, PublishedPackage,
-    VerifiedInstallItem, client_half, host_entry, host_rows, tarball_manifest,
+    BatchInstallOutcome, ClientHalf, HostRow, InspectError, InstallError, Installer, Pnpm,
+    PublishedPackage, VerifiedInstallItem, client_half, host_entry, host_rows, tarball_manifest,
 };
 pub use lockfile::{Direct, Lockfile, Resolution};

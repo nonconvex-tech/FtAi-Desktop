@@ -744,6 +744,26 @@ pub(crate) fn install_error(error: InstallError) -> RemoteError {
         InstallError::IntegrityMismatch(package) => {
             remote.with_details(serde_json::json!({ "packages": [package] }))
         }
+        InstallError::PackageNotFound { package } => {
+            remote.with_details(serde_json::json!({ "packages": [package] }))
+        }
+        InstallError::VersionNotFound { spec, latest } => {
+            let mut details = serde_json::json!({ "packages": [spec] });
+            if let Some(latest) = latest {
+                details["latest"] = serde_json::json!(latest);
+            }
+            remote.with_details(details)
+        }
+        InstallError::DependencyUnavailable { package } => match package {
+            Some(package) => remote.with_details(serde_json::json!({ "packages": [package] })),
+            None => remote,
+        },
+        InstallError::ReleaseCooldown { packages } if !packages.is_empty() => {
+            remote.with_details(serde_json::json!({ "packages": packages }))
+        }
+        InstallError::RegistryAuthRequired {
+            package: Some(package),
+        } => remote.with_details(serde_json::json!({ "packages": [package] })),
         _ => remote,
     }
 }
@@ -762,7 +782,7 @@ struct InstallBatch {
     items: Vec<VerifiedInstallItem>,
 }
 
-/// 批量安装里没装上的一项：错误码与说明同 `tsPlugins.install` 的失败，`details` 里的两项摊开。
+/// 批量安装里没装上的一项：错误码与说明同 `tsPlugins.install` 的失败，`details` 里的结构化字段摊开。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct BatchInstallFailure {
@@ -770,10 +790,13 @@ pub struct BatchInstallFailure {
     pub code: String,
     /// 给日志看的说明，不翻译。
     pub message: String,
-    /// 被拒的包，或造成失败的已装插件（同 `details.packages`）。
+    /// 被拒的包，或造成失败的已装插件/版本（同 `details.packages`）。
     pub packages: Vec<String>,
     /// `plugin_client_unavailable` 时组合不提供的行（同 `details.rows`）。
     pub rows: Vec<String>,
+    /// `version_not_found` 时当前源上的最新版本（同 `details.latest`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
 }
 
 impl BatchInstallFailure {
@@ -789,6 +812,12 @@ impl BatchInstallFailure {
                 .filter_map(|item| item.as_str().map(str::to_owned))
                 .collect()
         };
+        let latest = error
+            .details
+            .as_ref()
+            .and_then(|details| details.get("latest"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let (packages, rows) = (list("packages"), list("rows"));
         BatchInstallFailure {
             name,
@@ -796,6 +825,7 @@ impl BatchInstallFailure {
             message: error.message,
             packages,
             rows,
+            latest,
         }
     }
 }
@@ -1205,6 +1235,18 @@ mod tests {
             remote.details,
             Some(serde_json::json!({ "packages": ["gone", "also-gone"] }))
         );
+        let missing = install_error(InstallError::VersionNotFound {
+            spec: "demo@0.1.4".to_owned(),
+            latest: Some("0.1.2".to_owned()),
+        });
+        assert_eq!(missing.code, "version_not_found");
+        assert_eq!(
+            missing.details,
+            Some(serde_json::json!({ "packages": ["demo@0.1.4"], "latest": "0.1.2" }))
+        );
+        let batch = BatchInstallFailure::new("demo".to_owned(), missing);
+        assert_eq!(batch.latest.as_deref(), Some("0.1.2"));
+        assert_eq!(batch.packages, vec!["demo@0.1.4"]);
     }
 
     #[test]

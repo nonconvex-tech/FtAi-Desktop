@@ -36,7 +36,7 @@ const CONTRACT_ISSUES: Readonly<Record<string, ManagedPlugin["contractIssue"]>> 
   reserved_plugin_name: "reservedName",
 };
 
-/** 安装被拒与删不掉插件数据的错误码；涉及的包（已装插件查不到时是造成它的插件）在错误的 `details.packages` 里。 */
+/** 安装被拒、常见安装故障与删不掉插件数据的错误码；涉及的包在错误的 `details.packages` 里。 */
 const REJECTIONS: Readonly<Record<string, Exclude<PluginManagerErrorCode, "operationFailed">>> = {
   package_not_allowed: "notAllowed",
   plugin_unsupported: "unsupportedPlugin",
@@ -49,6 +49,16 @@ const REJECTIONS: Readonly<Record<string, Exclude<PluginManagerErrorCode, "opera
   market_unavailable: "marketUnavailable",
   readme_unavailable: "readmeUnavailable",
   plugin_files_in_use: "filesInUse",
+  package_not_found: "packageNotFound",
+  version_not_found: "versionNotFound",
+  dependency_unavailable: "dependencyUnavailable",
+  release_cooldown: "releaseCooldown",
+  build_script_blocked: "buildScriptBlocked",
+  registry_unreachable: "registryUnreachable",
+  registry_auth_required: "registryAuthRequired",
+  tarball_corrupted: "tarballCorrupted",
+  disk_full: "diskFull",
+  install_files_in_use: "installFilesInUse",
   inspect_failed: "inspectFailed",
 };
 
@@ -96,16 +106,26 @@ export function toFeaturePlugin(item: TsPluginItem): FeaturePlugin | null {
   return { name: item.name, title: item.title, description: item.description ?? null, enableNotice: item.enableNotice ?? null, enabled: item.enabled };
 }
 
-/** 宿主的失败换成插件页的：门禁拒绝按错误码带出被拒的包，其余给错误码与宿主的说明。 */
+/** 宿主的失败换成插件页的：已知错误按错误码带出结构化参数，未知错误截断首行并保留原始诊断供「技术详情」查看。 */
 export function pluginManagerError(error: unknown): PluginManagerError {
-  if (!(error instanceof RustHostError)) return new PluginManagerError("operationFailed", error instanceof Error ? error.message : String(error));
+  if (!(error instanceof RustHostError)) {
+    const raw = error instanceof Error ? error.message : String(error);
+    return new PluginManagerError("operationFailed", firstLine(raw) ?? raw, [], { rawDetail: raw });
+  }
   const rejection = REJECTIONS[error.code];
   if (rejection !== undefined) {
-    const details = error.details as { packages?: unknown; rows?: unknown } | undefined;
-    return new PluginManagerError(rejection, strings(details?.packages).join(", "),
-      rejection === "clientUnavailable" ? strings(details?.rows) : []);
+    const details = error.details as { packages?: unknown; rows?: unknown; latest?: unknown } | undefined;
+    const latest = typeof details?.latest === "string" && details.latest ? details.latest : undefined;
+    const rawDetail = error.message.trim() ? `${error.code}: ${error.message}` : undefined;
+    return new PluginManagerError(
+      rejection,
+      strings(details?.packages).join(", "),
+      rejection === "clientUnavailable" ? strings(details?.rows) : [],
+      { latest, rawDetail },
+    );
   }
-  return new PluginManagerError("operationFailed", `${error.code}: ${error.message}`);
+  const full = `${error.code}: ${error.message}`;
+  return new PluginManagerError("operationFailed", firstLine(full) ?? full, [], { rawDetail: full });
 }
 
 async function request<T>(method: string, params: unknown = null): Promise<T> {
@@ -134,9 +154,9 @@ export const pluginManagerServiceRust: PluginManagerService = {
     // 每项的失败与单个安装同一套错误码与参数，按同一张表翻译
     return {
       succeeded: result.succeeded,
-      failed: result.failed.map(({ name, code, message, packages, rows }) => ({
+      failed: result.failed.map(({ name, code, message, packages, rows, latest }) => ({
         name,
-        error: pluginManagerError(new RustHostError(code, message, { packages, rows })),
+        error: pluginManagerError(new RustHostError(code, message, { packages, rows, latest })),
       })),
     };
   },

@@ -194,6 +194,13 @@ export function createPluginManagement(service: PluginManagerService, tracking?:
         return null
       }
     },
+    /**
+     * 向源查询包的发布与最新版本信息，失败时原样抛出（保留 `packageNotFound`、`registryUnreachable` 等稳定错误码），
+     * 供「按包名安装」提交前预检使用。
+     */
+    inspectStrict(name: string, version?: string) {
+      return service.inspect(name, version)
+    },
     /** 读插件下载源；读不到时保持 null，设置页不显示这一行。 */
     async loadRegistry() {
       try {

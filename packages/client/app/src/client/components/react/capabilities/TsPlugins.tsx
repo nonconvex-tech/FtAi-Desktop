@@ -5,7 +5,9 @@ import {
   IconBox,
   IconCheck,
   IconChevronDown,
+  IconChevronRight,
   IconCircleArrowUp,
+  IconCopy,
   IconExternalLink,
   IconLoader2,
   IconPackage,
@@ -15,13 +17,14 @@ import {
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
-import { pluginManagerErrorText } from "@/composables/react/plugin-manager-errors";
+import { pluginManagerErrorDetail, pluginManagerErrorText } from "@/composables/react/plugin-manager-errors";
 import { useShell } from "@/composables/react/useShell";
 import { declaredCapabilities } from "@/lib/plugin-capabilities";
-import { pluginPackageName, pluginSpecVersion } from "@/lib/plugin-spec";
+import { isNewerVersion, pluginPackageName, pluginSpecVersion } from "@/lib/plugin-spec";
 import { formatLocalStorageSize } from "@/lib/storage-usage";
 import { cn } from "@/lib/utils";
 import {
+  PluginManagerError,
   type ManagedPlugin,
   type MarketLocalized,
   type MarketOrigin,
@@ -195,6 +198,26 @@ function usePluginReadme(name: string, revision: string, waiting: boolean) {
   return { readme, retry: () => setAttempt((count) => count + 1) };
 }
 
+/** 未上架的已安装插件：静默向当前源查一次 `latestVersion`，供详情页展示与一键更新；取不到时为 null。 */
+function useUnlistedLatest(name: string, enabled: boolean, revision?: string | null) {
+  const manager = usePluginManagement(),
+    [latest, setLatest] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled) {
+      setLatest(null);
+      return;
+    }
+    let live = true;
+    manager.inspect(name).then((published) => {
+      if (live) setLatest(published?.latestVersion ?? null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [manager, name, enabled, revision]);
+  return latest;
+}
+
 /** 详情页的版本列表最多先列几个，其余折叠。 */
 const VERSION_LIMIT = 5;
 
@@ -299,29 +322,170 @@ function RemovePluginDialog({
   );
 }
 
+/** 可折叠的技术详情与一键复制：默认收起，避免把底层诊断铺满界面。 */
+function TechnicalDetails({ detail }: { detail: string }) {
+  const { t } = useCoreMessages(),
+    [open, setOpen] = useState(false),
+    [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(detail);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // 剪贴板不可用时静默忽略
+    }
+  }
+  return (
+    <div className="mt-2 border-t border-border/50 pt-2">
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          onClick={() => setOpen((value) => !value)}
+        >
+          {open ? (
+            <IconChevronDown className="size-3.5 shrink-0" />
+          ) : (
+            <IconChevronRight className="size-3.5 shrink-0" />
+          )}
+          <span>{t("capabilityCenter.tsPlugins.errorDialog.technicalDetails")}</span>
+        </button>
+        {open && (
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+            onClick={() => void copy()}
+          >
+            {copied ? (
+              <IconCheck className="size-3.5 shrink-0" />
+            ) : (
+              <IconCopy className="size-3.5 shrink-0" />
+            )}
+            <span>
+              {t(
+                copied
+                  ? "capabilityCenter.tsPlugins.errorDialog.copied"
+                  : "capabilityCenter.tsPlugins.errorDialog.copyDetails",
+              )}
+            </span>
+          </button>
+        )}
+      </div>
+      {open && (
+        <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-muted p-2.5 font-mono text-xs leading-5 text-muted-foreground">
+          {detail}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+/** 安装、更新或卸载失败时的清晰错误弹窗：替代易消失且遮挡顶部的长 Toast。 */
+interface PluginErrorReport {
+  title: string;
+  summary?: string;
+  items: { name?: string; reason: string; detail?: string }[];
+}
+
+function PluginErrorDialog({
+  report,
+  onClose,
+}: {
+  report: PluginErrorReport;
+  onClose(): void;
+}) {
+  const { t } = useCoreMessages();
+  const combinedDetail = report.items
+    .map((item) => (item.detail ? (item.name ? `[${item.name}] ${item.detail}` : item.detail) : null))
+    .filter((entry): entry is string => Boolean(entry))
+    .join("\n\n");
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
+            <IconAlertCircle className="size-4.5 shrink-0 text-destructive" />
+            <span>{report.title}</span>
+          </DialogTitle>
+          {report.summary && <DialogDescription>{report.summary}</DialogDescription>}
+        </DialogHeader>
+        <div className="grid gap-2.5">
+          {report.items.length === 1 ? (
+            <div className="grid gap-1 text-sm leading-6 text-foreground">
+              {report.items[0]!.name && (
+                <p className="font-medium">{report.items[0]!.name}</p>
+              )}
+              <p className="text-muted-foreground">{report.items[0]!.reason}</p>
+            </div>
+          ) : (
+            <ul className="max-h-60 divide-y divide-border/60 overflow-auto rounded-surface-inner border border-border/70 bg-card">
+              {report.items.map((item, index) => (
+                <li key={`${item.name ?? "item"}:${index}`} className="grid gap-0.5 px-3 py-2.5">
+                  {item.name && <p className="text-sm font-medium">{item.name}</p>}
+                  <p className="text-xs leading-5 text-muted-foreground">{item.reason}</p>
+                </li>
+              ))}
+            </ul>
+          )}
+          {combinedDetail && <TechnicalDetails detail={combinedDetail} />}
+        </div>
+        <DialogFooter>
+          <Button onClick={onClose}>{t("common.close")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /**
  * 插件页的操作：跑一个操作并给出结果提示（失败按错误码翻译）；第一次装某个包前请用户确认信任（插件与应用同权限），已装的
- * 换版本时不再问。
+ * 换版本时不再问。安装、更新与卸载失败用清晰对话框承载，避免长诊断铺满顶部提示条。
  */
 function usePluginActions() {
   const manager = usePluginManagement(),
     app = useApplication(),
-    { t, n, locale } = useCoreMessages(),
+    { t, n } = useCoreMessages(),
     pluginTitle = usePluginTitle(),
     plugins = useStore(manager.store, (s) => s.plugins),
     [confirm, setConfirm] = useState<
       | InstallConfirm
       | { kind: "remove"; plugin: ManagedPlugin; title: string }
       | null
-    >(null);
+    >(null),
+    [errorReport, setErrorReport] = useState<PluginErrorReport | null>(null);
   const notices = app.foundation.notices;
-  async function run(done: string, action: () => Promise<boolean>) {
+  function showOperationError(title: string, error: unknown, name?: string) {
+    setErrorReport({
+      title,
+      items: [
+        {
+          name,
+          reason: pluginManagerErrorText(error, t),
+          detail: pluginManagerErrorDetail(error),
+        },
+      ],
+    });
+  }
+  async function run(
+    done: string,
+    action: () => Promise<boolean>,
+    failure?: { title: string; name?: string },
+  ) {
     if (await action()) {
       notices.showNotice("success", done);
       return true;
     }
     const error = manager.store.getState().error;
-    if (error) notices.showNotice("error", pluginManagerErrorText(error, t));
+    if (error) {
+      if (failure) showOperationError(failure.title, error, failure.name);
+      else notices.showNotice("error", pluginManagerErrorText(error, t));
+    }
     return false;
   }
   const installed = (name: string) =>
@@ -334,6 +498,7 @@ function usePluginActions() {
   const actions = {
     installFromMarket(plugin: MarketPlugin, label: string) {
       const version = plugin.versions.find((item) => item.version === plugin.targetVersion);
+      const updating = plugin.status === "updateAvailable";
       guard({
         name: plugin.package,
         offMarket: false,
@@ -341,21 +506,39 @@ function usePluginActions() {
         run: () =>
         void run(
           t(
-            plugin.status === "updateAvailable"
+            updating
               ? "capabilityCenter.tsPlugins.updatedNotice"
               : "settings.pluginManager.done.install",
             { name: label },
           ),
           () => manager.installFromMarket(plugin),
+          {
+            title: t(
+              updating
+                ? "capabilityCenter.tsPlugins.errorDialog.updateTitle"
+                : "capabilityCenter.tsPlugins.errorDialog.installTitle",
+            ),
+            name: label,
+          },
         ),
       });
     },
+    /** 未上架的已安装插件直接更新到源上最新版本（已装插件不重复问信任）。 */
+    updateUnlisted(name: string, label: string, version: string) {
+      void run(
+        t("capabilityCenter.tsPlugins.updatedNotice", { name: label }),
+        () => manager.install(`${name}@${version}`),
+        {
+          title: t("capabilityCenter.tsPlugins.errorDialog.updateTitle"),
+          name: label,
+        },
+      );
+    },
     /**
-     * 按包名安装：要装的「包名@版本」在市场上（这个版本上架着、能装）时照市场的确认；否则是商店外的插件，换成强提示，并向源
-     * 取一次发布信息（docs/plugins/capabilities.md「界面展示与商店外安装强提示」）。只写包名、范围或标签的说不准装哪个
-     * 版本，一律按商店外；取不到市场列表时也是。
+     * 按包名安装（由 {@link InstallSpecDialog} 预检通过后触发首次安装确认，或直接安装）：
+     * 要装的「包名@版本」在市场上（这个版本上架着、能装）时照市场的确认；否则是商店外的插件，换成强提示，并复用预检到的发布信息。
      */
-    installSpec(spec: string, done?: () => void) {
+    installSpec(spec: string, prechecked?: PublishedPlugin | null, done?: () => void) {
       const name = pluginPackageName(spec);
       if (!name) return;
       const exact = pluginSpecVersion(spec);
@@ -363,17 +546,45 @@ function usePluginActions() {
         .getState()
         .market?.plugins.find((plugin) => plugin.package === name)
         ?.versions.find((version) => version.version === exact && version.compatible && !version.withdrawn);
+      const alreadyInstalled = installed(name);
       const install = () =>
-        void run(t("settings.pluginManager.done.install", { name }), () =>
-          manager.install(spec),
+        void run(
+          t(
+            alreadyInstalled
+              ? "capabilityCenter.tsPlugins.updatedNotice"
+              : "settings.pluginManager.done.install",
+            { name },
+          ),
+          () => manager.install(spec),
+          {
+            title: t(
+              alreadyInstalled
+                ? "capabilityCenter.tsPlugins.errorDialog.updateTitle"
+                : "capabilityCenter.tsPlugins.errorDialog.installTitle",
+            ),
+            name,
+          },
         ).then((ok) => {
           if (ok) done?.();
         });
-      if (listed || installed(name)) {
+      if (listed || alreadyInstalled) {
         guard({
           name,
           offMarket: false,
           capabilities: listed ? declaredCapabilities(listed.contract, listed.capabilities) : undefined,
+          run: install,
+        });
+        return;
+      }
+      if (prechecked !== undefined) {
+        setConfirm({
+          kind: "install",
+          name,
+          offMarket: true,
+          capabilities: prechecked?.version
+            ? declaredCapabilities(prechecked.contract, prechecked.capabilities)
+            : undefined,
+          published: prechecked,
           run: install,
         });
         return;
@@ -409,14 +620,18 @@ function usePluginActions() {
       setConfirm({ kind: "remove", plugin, title });
     },
     /**
-     * 全部更新：装着的插件换版本，不问信任（同单个更新）。全成功报数量；只有一个、且没装上时同单个更新的失败提示；其余列出
-     * 没装上的插件与第一个失败的原因。
+     * 全部更新：装着的插件换版本，不问信任（同单个更新）。全成功用轻提示报数量；有失败项时用错误弹窗逐条列清原因与技术详情。
      */
     async updateAll() {
       const outcome = await manager.updateAllFromMarket();
       if (!outcome) {
         const error = manager.store.getState().error;
-        if (error) notices.showNotice("error", pluginManagerErrorText(error, t));
+        if (error) {
+          showOperationError(
+            t("capabilityCenter.tsPlugins.errorDialog.updateAllFailedTitle"),
+            error,
+          );
+        }
         return;
       }
       const { succeeded, failed } = outcome;
@@ -427,32 +642,30 @@ function usePluginActions() {
         );
         return;
       }
-      const reason = pluginManagerErrorText(failed[0]!.error, t);
-      if (!succeeded.length && failed.length === 1) {
-        notices.showNotice("error", reason);
-        return;
-      }
-      const { plugins: installed, market } = manager.store.getState();
-      const names = new Intl.ListFormat(locale(), { type: "conjunction" }).format(
-        failed.map(({ name }) =>
-          pluginTitle(
-            name,
-            installed.find((plugin) => plugin.name === name),
-            market?.plugins.find((plugin) => plugin.package === name),
-          ),
+      const { plugins: installedPlugins, market } = manager.store.getState();
+      const items = failed.map(({ name, error }) => ({
+        name: pluginTitle(
+          name,
+          installedPlugins.find((plugin) => plugin.name === name),
+          market?.plugins.find((plugin) => plugin.package === name),
         ),
-      );
-      notices.showNotice(
-        "error",
-        succeeded.length
-          ? t("capabilityCenter.tsPlugins.updateAllPartialNotice", {
+        reason: pluginManagerErrorText(error, t),
+        detail: pluginManagerErrorDetail(error),
+      }));
+      setErrorReport({
+        title: t(
+          succeeded.length
+            ? "capabilityCenter.tsPlugins.errorDialog.updateAllTitle"
+            : "capabilityCenter.tsPlugins.errorDialog.updateAllFailedTitle",
+        ),
+        summary: succeeded.length
+          ? t("capabilityCenter.tsPlugins.errorDialog.updateAllSummary", {
               succeeded: n(succeeded.length),
               failed: n(failed.length),
-              names,
-              reason,
             })
-          : t("capabilityCenter.tsPlugins.updateAllFailedNotice", { names, reason }),
-      );
+          : undefined,
+        items,
+      });
     },
   };
   /** 卸载完了按结果提示：有目录正被占用、没能删掉时说明可以稍后在「存储空间」里删。 */
@@ -471,36 +684,48 @@ function usePluginActions() {
       );
     else {
       const error = manager.store.getState().error;
-      if (error) notices.showNotice("error", pluginManagerErrorText(error, t));
+      if (error) {
+        showOperationError(
+          t("capabilityCenter.tsPlugins.errorDialog.removeTitle"),
+          error,
+          title,
+        );
+      }
     }
   }
-  const dialog =
-    confirm?.kind === "remove" ? (
-      <RemovePluginDialog
-        name={confirm.plugin.name}
-        title={confirm.title}
-        dataLabel={confirm.plugin.dataLabel}
-        onClose={() => setConfirm(null)}
-        onConfirm={(removeData) => {
-          setConfirm(null);
-          void remove(confirm.plugin, confirm.title, removeData);
-        }}
-      />
-    ) : (
-      confirm && (
-        <InstallPluginDialog
-          name={confirm.name}
-          offMarket={confirm.offMarket}
-          capabilities={confirm.capabilities}
-          published={confirm.published}
+  const dialog = (
+    <>
+      {confirm?.kind === "remove" ? (
+        <RemovePluginDialog
+          name={confirm.plugin.name}
+          title={confirm.title}
+          dataLabel={confirm.plugin.dataLabel}
           onClose={() => setConfirm(null)}
-          onConfirm={() => {
+          onConfirm={(removeData) => {
             setConfirm(null);
-            confirm.run();
+            void remove(confirm.plugin, confirm.title, removeData);
           }}
         />
-      )
-    );
+      ) : (
+        confirm && (
+          <InstallPluginDialog
+            name={confirm.name}
+            offMarket={confirm.offMarket}
+            capabilities={confirm.capabilities}
+            published={confirm.published}
+            onClose={() => setConfirm(null)}
+            onConfirm={() => {
+              setConfirm(null);
+              confirm.run();
+            }}
+          />
+        )
+      )}
+      {errorReport && (
+        <PluginErrorDialog report={errorReport} onClose={() => setErrorReport(null)} />
+      )}
+    </>
+  );
   return { actions, dialog };
 }
 
@@ -562,24 +787,109 @@ function TsPluginActions({ onInstallSpec }: { onInstallSpec(): void }) {
   );
 }
 
-/** 按包名安装：包名或「包名@版本」，与插件源上的写法一致。 */
+/**
+ * 按包名安装：包名或「包名@版本」，与插件源上的写法一致。
+ *
+ * 提交前先向源预检包与精确版本是否存在，失败时留在弹窗内就地展示原因与快捷修正，避免直接关窗导致用户输入丢失；
+ * 已安装的插件无需二次信任确认，直接在弹窗内完成安装并就地反馈失败。
+ */
 function InstallSpecDialog({
   onClose,
-  onInstall,
+  onConfirmInstall,
 }: {
   onClose(): void;
-  onInstall(spec: string): void;
+  onConfirmInstall(spec: string, published: PublishedPlugin | null): void;
 }) {
-  const { t } = useCoreMessages(),
+  const manager = usePluginManagement(),
+    app = useApplication(),
+    { t } = useCoreMessages(),
     [spec, setSpec] = useState(""),
+    [phase, setPhase] = useState<"idle" | "checking" | "installing">("idle"),
+    [error, setError] = useState<unknown>(null),
     id = useId();
-  const valid = pluginPackageName(spec) !== undefined,
-    invalid = spec.trim() !== "" && !valid;
+  const trimmed = spec.trim(),
+    name = pluginPackageName(trimmed),
+    valid = name !== undefined,
+    invalid = trimmed !== "" && !valid,
+    busy = phase !== "idle";
+  const suggestedSpec =
+    error instanceof PluginManagerError &&
+    error.code === "versionNotFound" &&
+    error.latest &&
+    name
+      ? `${name}@${error.latest}`
+      : null;
+  const technicalDetail = error ? pluginManagerErrorDetail(error) : undefined;
+
+  async function submit() {
+    if (!valid || !name || busy) return;
+    setError(null);
+    const exact = pluginSpecVersion(trimmed);
+    const { plugins, market } = manager.store.getState();
+    const alreadyInstalled = plugins.some((plugin) => plugin.name === name);
+    const listed = market?.plugins
+      .find((plugin) => plugin.package === name)
+      ?.versions.find((version) => version.version === exact && version.compatible && !version.withdrawn);
+
+    // 未命中已上架兼容版本时先向源预检：包 404 或精确版本不存在直接就地拦截，不必跑一遍 pnpm
+    let published: PublishedPlugin | null = null;
+    if (!listed) {
+      setPhase("checking");
+      try {
+        published = await manager.inspectStrict(name, exact);
+        if (exact && !published.version) {
+          setError(
+            new PluginManagerError("versionNotFound", `${name}@${exact}`, [], {
+              latest: published.latestVersion ?? undefined,
+            }),
+          );
+          setPhase("idle");
+          return;
+        }
+      } catch (inspectError) {
+        if (
+          inspectError instanceof PluginManagerError &&
+          (inspectError.code === "packageNotFound" ||
+            inspectError.code === "registryAuthRequired" ||
+            inspectError.code === "registryUnreachable")
+        ) {
+          setError(inspectError);
+          setPhase("idle");
+          return;
+        }
+        // 非致命预检错误（如元数据过大）不阻断安装，交由 pnpm 正式路径处理
+        published = null;
+      }
+    }
+
+    // 已装插件直接在此换版本：失败留在弹窗里就地改版本号重试，成功弹提示并关窗
+    if (alreadyInstalled) {
+      setPhase("installing");
+      const ok = await manager.install(trimmed);
+      if (ok) {
+        app.foundation.notices.showNotice(
+          "success",
+          t("capabilityCenter.tsPlugins.updatedNotice", { name }),
+        );
+        onClose();
+        return;
+      }
+      setError(manager.store.getState().error ?? new Error("install failed"));
+      setPhase("idle");
+      return;
+    }
+
+    // 首次安装进入信任确认弹窗，并复用刚刚预检到的发布信息
+    setPhase("idle");
+    onClose();
+    onConfirmInstall(trimmed, published);
+  }
+
   return (
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !busy) onClose();
       }}
     >
       <DialogContent className="max-w-md">
@@ -590,10 +900,10 @@ function InstallSpecDialog({
           </DialogDescription>
         </DialogHeader>
         <form
-          className="grid gap-2"
+          className="grid gap-2.5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (valid) onInstall(spec.trim());
+            void submit();
           }}
         >
           <Input
@@ -602,22 +912,60 @@ function InstallSpecDialog({
             autoFocus
             autoComplete="off"
             spellCheck={false}
+            disabled={busy}
             aria-label={t("settings.pluginManager.install.title")}
-            aria-invalid={invalid}
+            aria-invalid={invalid || !!error}
             placeholder={t("settings.pluginManager.install.placeholder")}
-            onChange={(event) => setSpec(event.target.value)}
+            onChange={(event) => {
+              setSpec(event.target.value);
+              if (error) setError(null);
+            }}
           />
           {invalid && (
             <p role="alert" className="text-xs text-destructive">
               {t("settings.pluginManager.install.invalidSpec")}
             </p>
           )}
-          <DialogFooter className="mt-2">
-            <Button type="button" variant="ghost" onClick={onClose}>
+          {error !== null && (
+            <div
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs"
+            >
+              <div className="flex items-start gap-2 text-destructive">
+                <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="leading-5">{pluginManagerErrorText(error, t)}</p>
+                  {suggestedSpec && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        setSpec(suggestedSpec);
+                        setError(null);
+                      }}
+                    >
+                      {t("settings.pluginManager.install.useLatestAction", {
+                        spec: suggestedSpec,
+                      })}
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {technicalDetail && <TechnicalDetails detail={technicalDetail} />}
+            </div>
+          )}
+          <DialogFooter className="mt-1">
+            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={!valid}>
-              {t("settings.pluginManager.install.action")}
+            <Button type="submit" disabled={!valid || busy}>
+              {busy && <IconLoader2 className="mr-1.5 size-3.5 animate-spin" />}
+              {phase === "checking"
+                ? t("settings.pluginManager.install.checking")
+                : phase === "installing"
+                  ? t("settings.pluginManager.install.installing")
+                  : t("settings.pluginManager.install.action")}
             </Button>
           </DialogFooter>
         </form>
@@ -1032,9 +1380,8 @@ export function TsPluginCenter({
       {installing && (
         <InstallSpecDialog
           onClose={() => setInstalling(false)}
-          onInstall={(spec) => {
-            setInstalling(false);
-            actions.installSpec(spec);
+          onConfirmInstall={(spec, published) => {
+            actions.installSpec(spec, published);
           }}
         />
       )}
@@ -1137,6 +1484,7 @@ export function TsPluginDetail({ name }: { name: string }) {
     busy = state.operation !== null,
     removing = state.operation === `remove:${name}`,
     storage = usePluginStorage(name, !!plugin, plugin?.version),
+    unlistedLatest = useUnlistedLatest(name, Boolean(plugin && !listing && state.market), plugin?.version),
     { readme, retry: retryReadme } = usePluginReadme(
       name,
       `${plugin?.version ?? ""}|${readmeVersion(listing, plugin?.version) ?? ""}|${state.market ? "market" : ""}`,
@@ -1191,6 +1539,9 @@ export function TsPluginDetail({ name }: { name: string }) {
         current.host && t("capabilityCenter.tsPlugins.hasHost"),
       ].filter(Boolean)
     : [];
+  const unlistedHasUpdate = Boolean(
+    plugin && !listing && plugin.version && unlistedLatest && isNewerVersion(unlistedLatest, plugin.version),
+  );
   return (
     <>
       <PageHeading
@@ -1238,6 +1589,21 @@ export function TsPluginDetail({ name }: { name: string }) {
                 updating={state.updatingPackages.has(name)}
                 onInstall={() => actions.installFromMarket(listing, title)}
               />
+            )}
+            {unlistedHasUpdate && unlistedLatest && (
+              state.operation === `install:${name}` ? (
+                <PendingButton>{t("capabilityCenter.tsPlugins.updating")}</PendingButton>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  className="h-7.5 shrink-0 cursor-pointer rounded-full px-3.5 text-xs font-semibold shadow-xs"
+                  onClick={() => actions.updateUnlisted(name, title, unlistedLatest)}
+                >
+                  <IconCircleArrowUp className="mr-1 size-3.5" />
+                  {t("capabilityCenter.tsPlugins.updateToVersion", { version: unlistedLatest })}
+                </Button>
+              )
             )}
             {plugin && (
               <>
@@ -1331,6 +1697,11 @@ export function TsPluginDetail({ name }: { name: string }) {
         {plugin && !listing && state.market && (
           <Info label={t("capabilityCenter.tsPlugins.market")}>
             {t("capabilityCenter.tsPlugins.notListed")}
+          </Info>
+        )}
+        {plugin && !listing && unlistedLatest && (
+          <Info label={t("capabilityCenter.tsPlugins.registryLatestVersion")}>
+            <span className="tabular-nums">{unlistedLatest}</span>
           </Info>
         )}
         {plugin && storage !== null && (
