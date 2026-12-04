@@ -18,7 +18,7 @@ use crate::system::{
     DRAG_STEPS, InputKind, InstalledApp, KeyModifier, KeyName, MENU_WINDOW_LAYER, NodeInfo,
     RawClick, RawWheel, RunningApp, System, SystemError, TextRange, USER_ACTIVE_SECONDS,
     WindowAtPoint, classify_hit, input_target, on_menu_bar, pointer_owner, visible_subset,
-    without_cursor_window,
+    without_cursor_windows,
 };
 use core_foundation::array::{CFArray, CFArrayRef};
 use core_foundation::attributed_string::CFAttributedString;
@@ -1028,8 +1028,8 @@ fn windows_at_point(point: Point) -> Vec<WindowAtPoint> {
         .into_iter()
         .map(|(window, _)| window)
         .collect();
-    // `on_screen_windows` 已经去掉了光标窗口；这里照共用规则再过一次，判断的入口只认这一条规则。
-    without_cursor_window(windows, crate::macos_view::cursor_window_number())
+    // `on_screen_windows` 已经去掉了全部光标窗口；这里照共用规则再过一次，判断的入口只认这一条规则。
+    without_cursor_windows(windows, &crate::macos_view::cursor_window_numbers())
 }
 
 /// 同 `windows_at_point`，从给定的窗口列表里挑，另带上每个窗口的属主名（只给诊断日志用，看判定
@@ -2893,17 +2893,18 @@ impl System for MacSystem {
 
     fn show_cursor_overlay(
         &self,
+        slot: crate::cursor::CursorSlot,
         overlay: crate::system::CursorOverlay,
     ) -> Result<(), SystemError> {
-        crate::macos_view::show_overlay(overlay)
+        crate::macos_view::show_overlay(slot, overlay)
     }
 
-    fn hide_cursor_overlay(&self) {
-        crate::macos_view::hide_overlay();
+    fn hide_cursor_overlay(&self, slot: crate::cursor::CursorSlot) {
+        crate::macos_view::hide_overlay(slot);
     }
 
-    fn cursor_window(&self) -> Option<u32> {
-        crate::macos_view::cursor_window_number()
+    fn cursor_windows(&self) -> Vec<u32> {
+        crate::macos_view::cursor_window_numbers()
     }
 
     /// 只按窗口号查 CG 的这一个窗口（`cg_window_facts`），不碰 AX。CG 分不出最小化与在别的桌面（两种都是不在屏上），
@@ -3154,11 +3155,12 @@ struct ScreenWindow {
 
 /// 此刻在屏幕上的窗口，从最上面往下排（`CGWindowListCopyWindowInfo` 给的就是这个顺序）。
 ///
-/// 不含画中画真实屏幕上的光标窗口：它是小程序自己的窗口，紧贴在目标窗口上一层，常常正好停在
-/// 下一次要点的位置上。落点上有哪些窗口、最上面是谁、用户的输入落在谁头上，这些判断都从这份列表出发，
-/// 在这里去掉它就一处都不漏（与 `system::without_cursor_window` 同一条规则，那里是给按窗口号列表用的）。
+/// 不含画中画真实屏幕上的光标窗口（几个对话各有一个，全部去掉）：它们是小程序自己的窗口，各自紧贴在目标窗口
+/// 上一层，常常正好停在下一次要点的位置上。落点上有哪些窗口、最上面是谁、用户的输入落在谁头上，这些判断都从
+/// 这份列表出发，在这里去掉它们就一处都不漏（与 `system::without_cursor_windows` 同一条规则，那里是给按窗口号
+/// 列表用的）。
 fn on_screen_windows() -> Vec<ScreenWindow> {
-    let cursor = crate::macos_view::cursor_window_number();
+    let cursors = crate::macos_view::cursor_window_numbers();
     // SAFETY: 参数都是常量；返回值按创建规则交给包装。
     let list = unsafe {
         CGWindowListCopyWindowInfo(
@@ -3228,7 +3230,7 @@ fn on_screen_windows() -> Vec<ScreenWindow> {
                     .unwrap_or_default(),
             })
         })
-        .filter(|window| Some(window.id) != cursor)
+        .filter(|window| !cursors.contains(&window.id))
         .collect()
 }
 

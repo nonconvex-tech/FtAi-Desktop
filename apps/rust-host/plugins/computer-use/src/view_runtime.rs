@@ -32,16 +32,25 @@
 //!
 //! # 光标
 //!
-//! 插件记着真实光标此刻在哪个会话、哪个窗口上（`cursor_on`）：每次带落点的动作之后发 `cursor.show`（开关关着
-//! 就不发），本轮结束、它所在的窗口关掉时发 `cursor.hide`。无人值守的轮次照常显示（画中画显不显示
-//! 由核心判断）。每次带落点的动作都重新发，不按「已经显示着」省掉：小程序可能崩溃重启过，屏幕上已经没有光标。
+//! 每个会话（子 agent 与父对话各算一个）在真实屏幕上有自己的光标，跟着它最近一次带落点的动作走；一个窗口上只留
+//! 一个光标，后来的会话显示到同一窗口时，原来停在上面的那个由小程序收掉。插件记着每个会话的光标属于哪一轮、停在哪个
+//! 窗口（[`CursorOwners`]）：
+//!
+//! - 每次带落点的动作之后发带本会话 `caller` 的 `cursor.show`（开关关着就不发），成功后记下；同一窗口上被替掉的
+//!   会话只去掉记录，不再发隐藏；
+//! - 本轮结束、托盘停止时，光标属于不晚于这一轮的才给这个会话发带 `caller` 的 `cursor.hide`；它所在的窗口关掉时给停在
+//!   上面的会话发；
+//! - 关掉开关、插件停用时清空记录，发一次带 `all` 的 `cursor.hide`，小程序收掉全部光标。
+//!
+//! 无人值守的轮次照常显示（画中画显不显示由核心判断）。每次带落点的动作都重新发，不按「已经显示着」省掉：小程序
+//! 可能崩溃重启过，屏幕上已经没有光标。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use cu_protocol::{AppIconResult, AppWindowsResult, ErrorCode, Method, ViewStreamLine};
+use cu_protocol::{AppIconResult, AppWindowsResult, Caller, ErrorCode, Method, ViewStreamLine};
 use ftai_remote::RemoteError;
 use futures::Stream;
 use serde_json::{Value, json};
@@ -49,6 +58,7 @@ use tokio::sync::{broadcast, mpsc};
 use tokio::task::{AbortHandle, JoinSet};
 
 use crate::cursor_setting::{CursorSetting, CursorSettingStore};
+use crate::cursors::CursorOwners;
 use crate::helper::{HelperClient, HelperStream};
 use crate::views::{FrameItem, FramesParams, Touch, ViewBoard, ViewCard, icon_data_url};
 use crate::{CallFailure, ComputerUse};
@@ -68,16 +78,9 @@ pub(crate) struct Views {
     observed: Mutex<HashMap<String, Observed>>,
     /// 应用图标（小写包名 → 卡片的 `icon`；取过但没有图标时为 `None`）。每个应用只取一次，不失效。
     icons: Mutex<HashMap<String, Option<String>>>,
-    /// 真实光标此刻在哪：会话、轮次、窗口号。没显示为 `None`。
-    cursor_on: Mutex<Option<CursorOn>>,
+    /// 真实屏幕上的光标归谁：每个会话一个，记轮次与窗口号。
+    cursors: Mutex<CursorOwners>,
     pub(crate) setting: CursorSettingStore,
-}
-
-#[derive(Debug, Clone)]
-struct CursorOn {
-    session_id: String,
-    turn: u64,
-    window_id: u32,
 }
 
 /// 一次工具调用里，从小程序的回复看到的东西（给卡片用，不进模型的结果）。
@@ -141,7 +144,7 @@ impl Views {
             jobs,
             observed: Mutex::new(HashMap::new()),
             icons: Mutex::new(HashMap::new()),
-            cursor_on: Mutex::new(None),
+            cursors: Mutex::new(CursorOwners::new()),
             setting: CursorSettingStore::new(settings),
         };
         (views, receiver)
@@ -193,9 +196,9 @@ impl Views {
             .bundle_of(session_id, window_id, now)
     }
 
-    /// 插件停用时屏幕上还有光标没有（要不要发一次 `cursor.hide`）。
-    pub(crate) fn cursor_shown(&self) -> bool {
-        self.cursor_on.lock().unwrap().is_some()
+    /// 插件停用：清空光标记录，返回屏幕上原来还有没有光标（要不要发一次全部收的 `cursor.hide`）。
+    pub(crate) fn clear_cursors(&self) -> bool {
+        self.cursors.lock().unwrap().clear()
     }
 }
 
@@ -333,9 +336,9 @@ impl ComputerUse {
             }
             ViewJob::WindowClosed { window_id } => self.view_window_closed(window_id).await,
             ViewJob::HideCursor => {
-                // 关掉开关：不管插件记着什么，都让小程序隐藏一次（宁可多发一次）。
-                self.views.cursor_on.lock().unwrap().take();
-                self.hide_real_cursor().await;
+                // 关掉开关：不管插件记着什么，都让小程序全部收一次（宁可多发一次）。
+                self.views.cursors.lock().unwrap().clear();
+                self.hide_real_cursor(None).await;
             }
         }
     }
@@ -432,7 +435,8 @@ impl ComputerUse {
     }
 
     /// 本轮结束：按结束原因处理这一轮的卡片——以完成结束的标成完成，其余立刻去掉（规则在 [`ViewBoard::turn_ended`]）；
-    /// 不论哪种原因，光标在这个会话上就隐藏。关掉的窗口已经由盯窗口让卡片退场，这里不再核对。
+    /// 不论哪种原因，这个会话的光标属于这一轮或更早就只收它的，别的会话的光标不动。关掉的窗口已经由盯窗口让卡片退场，
+    /// 这里不再核对。
     async fn view_turn_ended(&self, session_id: &str, turn: u64, reason: Option<&str>) {
         let now = self.views.monotonic_ms();
         self.views
@@ -440,24 +444,20 @@ impl ComputerUse {
             .lock()
             .unwrap()
             .turn_ended(session_id, turn, reason, now);
-        let owned = {
-            let mut cursor_on = self.views.cursor_on.lock().unwrap();
-            let owned = cursor_on
-                .as_ref()
-                .is_some_and(|on| on.session_id == session_id && on.turn <= turn);
-            if owned {
-                cursor_on.take();
-            }
-            owned
-        };
+        let owned = self
+            .views
+            .cursors
+            .lock()
+            .unwrap()
+            .turn_over(session_id, turn);
         if owned {
-            self.hide_real_cursor().await;
+            self.hide_real_cursor(Some(session_id)).await;
         }
         self.views.notify([session_id.to_string()]);
     }
 
-    /// 「停止使用」：这一轮的卡片立刻退场、不经过完成态（之后这一轮多半以完成结束，不该打对勾），屏幕上的光标
-    /// 若属于这一轮就隐藏。排在这一轮已入队的动作之后处理，所以停止前已经完成的动作不会在它之后再把卡片带回来；
+    /// 「停止使用」：这一轮的卡片立刻退场、不经过完成态（之后这一轮多半以完成结束，不该打对勾），这个会话的光标
+    /// 若属于这一轮就只收它的。排在这一轮已入队的动作之后处理，所以停止前已经完成的动作不会在它之后再把卡片带回来；
     /// 停止之后才回来的在途调用由 [`ViewBoard::turn_stopped`] 记下的轮次挡住。
     async fn view_turn_stopped(&self, session_id: &str, turn: u64) {
         self.views
@@ -465,37 +465,24 @@ impl ComputerUse {
             .lock()
             .unwrap()
             .turn_stopped(session_id, turn);
-        let owned = {
-            let mut cursor_on = self.views.cursor_on.lock().unwrap();
-            let owned = cursor_on
-                .as_ref()
-                .is_some_and(|on| on.session_id == session_id && on.turn <= turn);
-            if owned {
-                cursor_on.take();
-            }
-            owned
-        };
+        let owned = self
+            .views
+            .cursors
+            .lock()
+            .unwrap()
+            .turn_over(session_id, turn);
         if owned {
-            self.hide_real_cursor().await;
+            self.hide_real_cursor(Some(session_id)).await;
         }
         self.views.notify([session_id.to_string()]);
     }
 
-    /// 盯窗口推来结束行：窗口关掉了，它的卡片在所有会话里立刻退场；光标正停在它上面就隐藏。
+    /// 盯窗口推来结束行：窗口关掉了，它的卡片在所有会话里立刻退场；停在它上面的光标只收那个会话的。
     async fn view_window_closed(&self, window_id: u32) {
         let affected = self.views.board.lock().unwrap().window_closed(window_id);
-        let owned = {
-            let mut cursor_on = self.views.cursor_on.lock().unwrap();
-            let owned = cursor_on
-                .as_ref()
-                .is_some_and(|on| on.window_id == window_id);
-            if owned {
-                cursor_on.take();
-            }
-            owned
-        };
-        if owned {
-            self.hide_real_cursor().await;
+        let owners = self.views.cursors.lock().unwrap().window_closed(window_id);
+        for session_id in &owners {
+            self.hide_real_cursor(Some(session_id.as_str())).await;
         }
         self.views.notify(affected);
     }
@@ -503,7 +490,12 @@ impl ComputerUse {
     /// 查一个应用此刻的窗口（`app.windows`）。查不到时只记警告，不进模型的结果。
     async fn view_windows(&self, bundle_id: &str) -> WindowsCheck {
         match self
-            .call_reconnecting(Method::AppWindows, json!({ "bundle_id": bundle_id }), None)
+            .call_reconnecting(
+                Method::AppWindows,
+                json!({ "bundle_id": bundle_id }),
+                None,
+                None,
+            )
             .await
         {
             Ok(value) => match serde_json::from_value::<AppWindowsResult>(value) {
@@ -539,7 +531,12 @@ impl ComputerUse {
             return cached.clone();
         }
         let icon = match self
-            .call_reconnecting(Method::AppIcon, json!({ "bundle_id": bundle_id }), None)
+            .call_reconnecting(
+                Method::AppIcon,
+                json!({ "bundle_id": bundle_id }),
+                None,
+                None,
+            )
             .await
         {
             Ok(value) => match serde_json::from_value::<AppIconResult>(value) {
@@ -567,7 +564,7 @@ impl ComputerUse {
         }
     }
 
-    /// 把真实屏幕上的光标挪到这个窗口的落点（开关关着就不发）。
+    /// 把这个会话在真实屏幕上的光标挪到这个窗口的落点（开关关着就不发）。
     async fn show_real_cursor(
         &self,
         session_id: &str,
@@ -581,16 +578,18 @@ impl ComputerUse {
             return;
         }
         let params = json!({ "window_id": window_id, "x": x, "y": y, "pulse": pulse });
+        let caller = cursor_caller(session_id);
         match self
-            .call_reconnecting(Method::CursorShow, params, None)
+            .call_reconnecting(Method::CursorShow, params, None, Some(&caller))
             .await
         {
             Ok(_) => {
-                *self.views.cursor_on.lock().unwrap() = Some(CursorOn {
-                    session_id: session_id.to_string(),
-                    turn,
-                    window_id,
-                });
+                // 同一窗口上别的会话的光标小程序已经收掉，这里只跟着去掉它们的记录，不再发隐藏。
+                self.views
+                    .cursors
+                    .lock()
+                    .unwrap()
+                    .showed(session_id, turn, window_id);
             }
             Err(error) => tracing::warn!(
                 "picture-in-picture: cursor.show failed: {}",
@@ -599,9 +598,12 @@ impl ComputerUse {
         }
     }
 
-    pub(crate) async fn hide_real_cursor(&self) {
+    /// 收光标：给了会话就发带它 `caller` 的 `cursor.hide`，只收它的；`None` 发 `all`，小程序收掉全部光标。
+    pub(crate) async fn hide_real_cursor(&self, session_id: Option<&str>) {
+        let caller = session_id.map(cursor_caller);
+        let params = json!({ "all": session_id.is_none() });
         if let Err(error) = self
-            .call_reconnecting(Method::CursorHide, json!({}), None)
+            .call_reconnecting(Method::CursorHide, params, None, caller.as_ref())
             .await
         {
             tracing::warn!(
@@ -626,7 +628,10 @@ impl ComputerUse {
             .bundle_of(session_id, window_id)
             .ok_or_else(unknown_window)?;
         let params = json!({ "bundle_id": bundle_id, "window_id": window_id });
-        match self.call_reconnecting(Method::AppFocus, params, None).await {
+        match self
+            .call_reconnecting(Method::AppFocus, params, None, None)
+            .await
+        {
             Ok(_) => Ok(Value::Null),
             Err(CallFailure::Helper(error)) => Err(match error.code {
                 Some(code) => RemoteError::new(code.as_str(), error.message),
@@ -649,6 +654,14 @@ impl ComputerUse {
     }
 }
 
+/// 光标请求的 `caller`：只说是哪个会话的光标。光标只画在屏幕上、不碰应用，不带别的对话占着的窗口。
+fn cursor_caller(session_id: &str) -> Caller {
+    Caller {
+        conversation: session_id.to_string(),
+        others: Vec::new(),
+    }
+}
+
 fn unknown_window() -> RemoteError {
     RemoteError::new(
         "unknown_window",
@@ -667,9 +680,14 @@ fn failure_label(error: &CallFailure) -> String {
             Some(code) => code.as_str().to_string(),
             None => error.message.clone(),
         },
+        CallFailure::Unanswered(_, message) => message.clone(),
         CallFailure::Stopped => "stopped".to_string(),
         CallFailure::UserChanged(_) => "user_changed".to_string(),
-        CallFailure::UserStillInteracting(_) => "user_interacting".to_string(),
+        CallFailure::UserStillInteracting(_) | CallFailure::MenuStillOpen(_) => {
+            "user_interacting".to_string()
+        }
+        CallFailure::ConversationChanged(_) => "conversation_changed".to_string(),
+        CallFailure::WindowBusy(..) => "window_busy".to_string(),
     }
 }
 

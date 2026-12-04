@@ -12,7 +12,9 @@
 //!   不会把一行无限读进内存。
 //!
 //! 线程模型：`run` 所在的线程只管接受连接与判断退出；每个连接一个线程，按行读、按行回。
-//! 多个连接的请求在 `Service` 里排队（全局串行），同一连接的回复天然按请求顺序。
+//! 多个连接的请求在 `Service` 里排队（全局串行），同一连接的回复天然按请求顺序。轮到一个请求时它的客户端
+//! 已经断开（哪怕只关了写端），就不执行，这条连接一个字节都不回：等的那一方超时了、或用户点了停止，照做只会
+//! 在没人看着时改界面。
 //!
 //! 例外是画中画的 `view.stream`（一次请求、多次回复）与 `view.watch`（盯窗口）：每一行都先看
 //! 是不是这两个，是就分别交给 `Service::stream_view` / `Service::watch_window`，不经串行锁、不进 `handle_line`。
@@ -332,7 +334,9 @@ fn serve_connection<S: System>(
                     let _ = writer.shutdown(std::net::Shutdown::Both);
                     return;
                 }
-                service.handle_line(line, peer)
+                // 读下一行时才会发现断开，而这一行还要排队：轮到它的那一刻另外问一次连接还在不在。
+                let fd = reader.get_ref().as_raw_fd();
+                service.handle_line_while(line, peer, &|| !hung_up(fd))
             }
             Err(_) => {
                 guard.used = true;
@@ -354,6 +358,25 @@ fn serve_connection<S: System>(
             return;
         }
     }
+}
+
+/// 对端是不是已经不会再发、或已经走了：关了连接，或只关了写端。
+///
+/// 看 `POLLHUP` 而不是窥一个字节：对端走之前可能还发过别的（同一连接上的后一行请求），窥得到内容不等于还连着。
+/// 没断开时缓冲里有没有后一行都不影响。`POLLERR`、`POLLNVAL`（描述符无效）与 `POLLHUP` 一样按断开算；`poll` 本身
+/// 出错时按还连着，请求照常执行。
+///
+/// 只关写端也报 `POLLHUP` 是 macOS 的语义：它的 `poll` 由 kqueue 转换而来，对端只关写端时读端收到 `EV_EOF`，转成
+/// `POLLHUP`。Linux 上只关写端报的是 `POLLRDHUP`，要移植到别的系统得改这里。
+fn hung_up(fd: libc::c_int) -> bool {
+    let mut poll = libc::pollfd {
+        fd,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: fd 在这条连接的生命周期内有效；只传一个本地的 pollfd，超时 0 不会等。
+    let ready = unsafe { libc::poll(&mut poll, 1, 0) };
+    ready > 0 && poll.revents & (libc::POLLHUP | libc::POLLERR | libc::POLLNVAL) != 0
 }
 
 /// 这一行是不是要独占连接的请求（`view.stream` 或 `view.watch`）：是的话交回方法、`id` 与参数。

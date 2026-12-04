@@ -16,6 +16,7 @@
 //! 要拦住得在系统层面拦激活，只能用私有接口，没做。
 
 use crate::config::Limits;
+use crate::conversation::Conversation;
 use crate::focus_guard::{FocusGuard, FocusGuardPolicy, FocusObservation, FrontApp};
 use crate::service::loggable_bundle;
 use crate::system::System;
@@ -28,10 +29,18 @@ use std::time::{Duration, Instant};
 /// 一次启动的进展。请求线程与后台线程共用。
 pub(crate) struct Launch {
     bundle_id: String,
+    /// 发起启动的对话：启动耗时、启动期间应用抢了前台，只回报给它。
+    conversation: Conversation,
     started: Instant,
+    /// 从发起启动算，最多盯多久（`Limits::launch_watch`）。
+    watch_for: Duration,
+    /// 窗口出现之后再盯多久（`Limits::focus_watch_after_window`）。
+    after_window: Duration,
     progress: Mutex<Progress>,
     window_seen: Condvar,
     stopped: AtomicBool,
+    /// 盯前台的线程已经结束（应用退出、还的次数用完、到了时限）。
+    foreground_done: AtomicBool,
 }
 
 #[derive(Default)]
@@ -45,14 +54,45 @@ struct Progress {
 }
 
 impl Launch {
-    pub(crate) fn new(bundle_id: &str) -> Arc<Launch> {
+    pub(crate) fn new(
+        bundle_id: &str,
+        conversation: &Conversation,
+        limits: &Limits,
+    ) -> Arc<Launch> {
         Arc::new(Launch {
             bundle_id: bundle_id.to_string(),
+            conversation: conversation.clone(),
             started: Instant::now(),
+            watch_for: limits.launch_watch,
+            after_window: limits.focus_watch_after_window,
             progress: Mutex::new(Progress::default()),
             window_seen: Condvar::new(),
             stopped: AtomicBool::new(false),
+            foreground_done: AtomicBool::new(false),
         })
+    }
+
+    pub(crate) fn conversation(&self) -> &Conversation {
+        &self.conversation
+    }
+
+    /// 启动监视在 `now` 还盯不盯前台。到了时限就不算：线程要过一个轮询周期才发现，这之间跳上来的它不会还。
+    pub(crate) fn watching(&self, now: Instant) -> bool {
+        if self.is_stopped() || self.foreground_done.load(Ordering::SeqCst) {
+            return false;
+        }
+        let until = self.started + self.watch_for;
+        let until = match self.first_window_at() {
+            Some(at) => until.min(at + self.after_window),
+            None => until,
+        };
+        now < until
+    }
+
+    /// `front` 是不是这次启动的应用：按包名认；没有包名的按进程号认（见 `recognize_target`）。
+    pub(crate) fn is_target(&self, front: &FrontApp) -> bool {
+        front.is_app(&self.bundle_id)
+            || (front.bundle_id.is_none() && self.pid() == Some(front.pid))
     }
 
     pub(crate) fn started(&self) -> Instant {
@@ -145,20 +185,9 @@ pub(crate) fn watch<S: System>(
     let policy = FocusGuardPolicy {
         max_restores: limits.focus_max_restores,
     };
-    let mut guard = FocusGuard::new(
-        &launch.bundle_id,
-        policy,
-        launch.started + limits.launch_watch,
-    );
-    let after_window = limits.focus_watch_after_window;
+    let mut guard = FocusGuard::new(&launch.bundle_id, policy, launch.started + launch.watch_for);
     let mut last_front = system.frontmost_app_now();
-    look_at_foreground(
-        system.as_ref(),
-        launch,
-        &mut guard,
-        after_window,
-        last_front.as_ref(),
-    );
+    look_at_foreground(system.as_ref(), launch, &mut guard, last_front.as_ref());
 
     let poll = limits.focus_poll;
     let check = limits.launch_front_check;
@@ -195,19 +224,14 @@ pub(crate) fn watch<S: System>(
                 }
                 last_front = front;
                 last_look = Instant::now();
-                if look_at_foreground(
-                    system.as_ref(),
-                    &launch,
-                    &mut guard,
-                    after_window,
-                    last_front.as_ref(),
-                ) {
+                if look_at_foreground(system.as_ref(), &launch, &mut guard, last_front.as_ref()) {
+                    launch.foreground_done.store(true, Ordering::SeqCst);
                     return;
                 }
             }
         }
     };
-    let give_up_after = limits.launch_watch;
+    let give_up_after = launch.watch_for;
     let windows = {
         let (system, launch) = (Arc::clone(system), Arc::clone(launch));
         move || {
@@ -219,14 +243,21 @@ pub(crate) fn watch<S: System>(
             }
         }
     };
-    spawn("launch-foreground", foreground);
+    // 起不来也不影响请求：请求自己还会读窗口，只是前台被抢时没人还，那就不能再算它在盯。
+    if !spawn("launch-foreground", foreground) {
+        launch.foreground_done.store(true, Ordering::SeqCst);
+    }
     spawn("launch-windows", windows);
 }
 
-fn spawn(name: &str, body: impl FnOnce() + Send + 'static) {
-    // 起不来也不影响请求：请求自己还会读窗口，只是前台被抢时没人还。
-    if let Err(e) = thread::Builder::new().name(name.to_string()).spawn(body) {
-        log::warn!("cannot start {name}: {e}");
+/// 起一个线程，返回起没起来。
+fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> bool {
+    match thread::Builder::new().name(name.to_string()).spawn(body) {
+        Ok(_) => true,
+        Err(e) => {
+            log::warn!("cannot start {name}: {e}");
+            false
+        }
     }
 }
 
@@ -235,11 +266,10 @@ fn look_at_foreground<S: System>(
     system: &S,
     launch: &Launch,
     guard: &mut FocusGuard,
-    after_window: Duration,
     front: Option<&FrontApp>,
 ) -> bool {
     if let Some(at) = launch.first_window_at() {
-        guard.stop_at(at + after_window);
+        guard.stop_at(at + launch.after_window);
     }
     let front = front.map(|front| recognize_target(front, launch));
     let front = front.as_ref();

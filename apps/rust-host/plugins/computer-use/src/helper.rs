@@ -3,19 +3,20 @@
 //! 传输是本用户临时目录下的 Unix socket，按行分隔的 JSON-RPC 2.0。小程序持有系统权限，
 //! 插件经它执行所有 `computer_*` 动作；方法名、参数与错误码都来自 `cu-protocol`。
 //!
-//! 小程序没起来、socket 断了或调用超时都由这里翻译成 `HelperError`，上层按错误码整理结果。
+//! 小程序没起来、socket 断了或调用超时都由这里翻译成 `HelperError`，上层按错误码整理结果；请求走到了哪一步
+//! （`Delivery`）也由这里说清，上层据此决定重发会不会把同一个动作做两遍。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
-use cu_protocol::{ErrorCode, ErrorData, Method};
+use cu_protocol::{Caller, ErrorCode, ErrorData, Method};
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde_json::Value;
 
 #[cfg(unix)]
-use cu_protocol::{Request, Response};
+use cu_protocol::{Request, Response, RpcError};
 #[cfg(unix)]
 use serde_json::json;
 /// 传输与超时只对 Unix socket 有意义：小程序只有 macOS 版，别的平台的实现见文件末尾。
@@ -68,16 +69,28 @@ pub fn default_socket() -> anyhow::Result<PathBuf> {
     anyhow::bail!("FtAi Computer Use is only available on macOS")
 }
 
+/// 失败的那次调用，请求走到了哪一步。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delivery {
+    /// 没送到：连不上，或一行没写完连接就断了。没写完的一行小程序不会执行，重发不会多做一次。
+    NotSent,
+    /// 写出去了，没等到完整的回复连接就断了（一个字节没回、回到一半、回的读不懂都算）：做没做不知道。
+    Lost,
+    /// 写出去了，等满 30 秒没有回复：小程序那边可能还在排队或正在做。
+    TimedOut,
+    /// 小程序完整地回了一行：业务错误、参数错误都是。
+    Answered,
+}
+
 /// 一次调用的失败。`code` 是小程序给的业务错误码；协议层错误或连接问题时为 `None`。
-///
-/// `rpc_code` 是线上的 JSON-RPC 错误码：连接问题与小程序自己出错时也是 `None`，
-/// 调用方据此区分「可以重连一次」的传输失败与参数错误（`-32602`）这类不该重试的错。
+/// `rpc_code` 是线上的 JSON-RPC 错误码，连接问题时也是 `None`。
 #[derive(Debug, Clone, PartialEq)]
 pub struct HelperError {
     pub code: Option<ErrorCode>,
     pub rpc_code: Option<i64>,
     pub message: String,
     pub data: Option<ErrorData>,
+    pub delivery: Delivery,
 }
 
 pub struct HelperClient {
@@ -141,54 +154,69 @@ impl HelperClient {
         .boxed()
     }
 
-    /// 发一次请求并等回复。业务错误按 `HelperError` 带出错误码与 `data`。
+    /// 发一次请求并等回复。业务错误按 `HelperError` 带出错误码与 `data`。请求不带是哪个对话。
     pub fn call(
         &self,
         method: Method,
         params: Value,
     ) -> BoxFuture<'static, Result<Value, HelperError>> {
+        self.call_from(method, params, None)
+    }
+
+    /// 同 [`HelperClient::call`]，请求最外层带上是哪个对话（`caller`）；不给就不带。
+    pub fn call_from(
+        &self,
+        method: Method,
+        params: Value,
+        caller: Option<Caller>,
+    ) -> BoxFuture<'static, Result<Value, HelperError>> {
         let socket = self.socket.clone();
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         async move {
-            let request = Request::new(json!(id), method, Some(params));
+            let request = Request {
+                caller,
+                ..Request::new(json!(id), method, Some(params))
+            };
             let mut line = serde_json::to_string(&request)
-                .map_err(|error| internal(format!("could not encode the request: {error}")))?;
+                .map_err(|error| not_sent(format!("could not encode the request: {error}")))?;
             line.push('\n');
 
             let stream = UnixStream::connect(&socket).await.map_err(|error| {
-                internal(format!(
+                not_sent(format!(
                     "could not connect to FtAi Computer Use ({}): {error}",
                     socket.display()
                 ))
             })?;
+            // 写端要留到读完回复：tokio 的写半端被丢掉时会只关写端，小程序把只关写端也算断开，轮到这个请求时
+            // 不执行、不回复。现在靠它活到这个 async 块结束，不要提前 drop。
             let (reader, mut writer) = stream.into_split();
             writer
                 .write_all(line.as_bytes())
                 .await
-                .map_err(|error| internal(format!("could not send the request: {error}")))?;
+                .map_err(|error| not_sent(format!("could not send the request: {error}")))?;
+            // 从这里起请求已经写出去了：之后的失败都不能当成没送到。
+            let lost = |message| transport(Delivery::Lost, message);
             let mut reply = String::new();
             // `read_line` 的 future 借用 reader，临时值不能直接塞进它。
             let mut reader = BufReader::new(reader);
             let read = reader.read_line(&mut reply);
             tokio::time::timeout(REPLY_TIMEOUT, read)
                 .await
-                .map_err(|_| internal("FtAi Computer Use did not reply in time".to_string()))?
-                .map_err(|error| internal(format!("could not read the reply: {error}")))?;
+                .map_err(|_| {
+                    transport(
+                        Delivery::TimedOut,
+                        "FtAi Computer Use did not reply in time".to_string(),
+                    )
+                })?
+                .map_err(|error| lost(format!("could not read the reply: {error}")))?;
             if reply.trim_end().is_empty() {
-                return Err(internal(
-                    "FtAi Computer Use closed the connection".to_string(),
-                ));
+                return Err(lost("FtAi Computer Use closed the connection".to_string()));
             }
+            // 回到一半就断了的也在这里读不出来。
             let response: Response = serde_json::from_str(reply.trim_end())
-                .map_err(|error| internal(format!("the reply is not valid JSON: {error}")))?;
+                .map_err(|error| lost(format!("the reply is not valid JSON: {error}")))?;
             if let Some(error) = response.error {
-                let code = error.business_code();
-                return Err(HelperError {
-                    code,
-                    rpc_code: Some(error.code),
-                    message: error.message,
-                    data: error.data,
-                });
+                return Err(answered(error));
             }
             Ok(response.result.unwrap_or(Value::Null))
         }
@@ -214,23 +242,23 @@ impl HelperStream {
     ///
     /// 不设超时：窗口最小化、不在当前桌面时小程序本来就不推新帧，等多久都正常。
     pub async fn next(&mut self) -> Result<Option<Value>, HelperError> {
-        let line = self
-            .lines
-            .next_line()
-            .await
-            .map_err(|error| internal(format!("could not read the stream: {error}")))?;
+        let line = self.lines.next_line().await.map_err(|error| {
+            transport(
+                Delivery::Lost,
+                format!("could not read the stream: {error}"),
+            )
+        })?;
         let Some(line) = line else {
             return Ok(None);
         };
-        let response: Response = serde_json::from_str(line.trim_end())
-            .map_err(|error| internal(format!("the stream line is not valid JSON: {error}")))?;
+        let response: Response = serde_json::from_str(line.trim_end()).map_err(|error| {
+            transport(
+                Delivery::Lost,
+                format!("the stream line is not valid JSON: {error}"),
+            )
+        })?;
         if let Some(error) = response.error {
-            return Err(HelperError {
-                code: error.business_code(),
-                rpc_code: Some(error.code),
-                message: error.message,
-                data: error.data,
-            });
+            return Err(answered(error));
         }
         Ok(Some(response.result.unwrap_or(Value::Null)))
     }
@@ -249,10 +277,10 @@ impl HelperClient {
         async move {
             let request = Request::new(json!(id), method, Some(params));
             let mut line = serde_json::to_string(&request)
-                .map_err(|error| internal(format!("could not encode the request: {error}")))?;
+                .map_err(|error| not_sent(format!("could not encode the request: {error}")))?;
             line.push('\n');
             let stream = UnixStream::connect(&socket).await.map_err(|error| {
-                internal(format!(
+                not_sent(format!(
                     "could not connect to the computer-use helper ({}): {error}",
                     socket.display()
                 ))
@@ -261,7 +289,7 @@ impl HelperClient {
             writer
                 .write_all(line.as_bytes())
                 .await
-                .map_err(|error| internal(format!("could not send the request: {error}")))?;
+                .map_err(|error| not_sent(format!("could not send the request: {error}")))?;
             Ok(HelperStream {
                 lines: BufReader::new(reader).lines(),
                 _writer: writer,
@@ -286,7 +314,7 @@ impl HelperClient {
         _params: Value,
     ) -> BoxFuture<'static, Result<HelperStream, HelperError>> {
         async move {
-            Err(internal(
+            Err(not_sent(
                 "the computer-use helper is only available on macOS".to_string(),
             ))
         }
@@ -294,17 +322,36 @@ impl HelperClient {
     }
 }
 
-fn internal(message: String) -> HelperError {
+/// 没拿到回复的失败：没有错误码，只有走到了哪一步。
+pub(crate) fn transport(delivery: Delivery, message: String) -> HelperError {
     HelperError {
         code: None,
         rpc_code: None,
         message,
         data: None,
+        delivery,
+    }
+}
+
+/// 请求没送到小程序。
+pub(crate) fn not_sent(message: String) -> HelperError {
+    transport(Delivery::NotSent, message)
+}
+
+/// 小程序回的一行错误。
+#[cfg(unix)]
+fn answered(error: RpcError) -> HelperError {
+    HelperError {
+        code: error.business_code(),
+        rpc_code: Some(error.code),
+        message: error.message,
+        data: error.data,
+        delivery: Delivery::Answered,
     }
 }
 
 /// 非 unix 平台没有小程序（它只有 macOS 版）。这里给同名的方法只为让插件在 Windows 上照常编译：
-/// 运行时的 `platform_supported` 只在 macOS 14 以上注册工具，工具走不到这两个方法。
+/// 运行时的 `platform_supported` 只在 macOS 14 以上注册工具，工具走不到这几个方法。
 #[cfg(not(unix))]
 impl HelperClient {
     pub fn connect(
@@ -316,11 +363,20 @@ impl HelperClient {
 
     pub fn call(
         &self,
+        method: Method,
+        params: Value,
+    ) -> BoxFuture<'static, Result<Value, HelperError>> {
+        self.call_from(method, params, None)
+    }
+
+    pub fn call_from(
+        &self,
         _method: Method,
         _params: Value,
+        _caller: Option<Caller>,
     ) -> BoxFuture<'static, Result<Value, HelperError>> {
         async move {
-            Err(internal(
+            Err(not_sent(
                 "FtAi Computer Use is only available on macOS".to_string(),
             ))
         }

@@ -7,7 +7,11 @@
 //!   后台监视（`launch_watch`）。这一段等待不占 `request_timeout`，等到窗口后剩余步骤重新取一个；
 //! - 编号表保存在服务里，跨连接保留，直到进程退出或被新的 `app.state` 覆盖；
 //! - 读状态、查找与写动作开始前给正在操作被操作应用的用户让路（`yield_to_user`）：小程序不等，
-//!   立刻回 `user_interacting` 或 `user_changed`，等待由调用方做。
+//!   立刻回 `user_interacting` 或 `user_changed`，等待由调用方做；
+//! - 请求最外层的 `caller` 写明是哪个对话（不带的算同一个匿名对话）。一个窗口最近一次是另一个对话用的，查找与
+//!   写动作回 `conversation_changed`，先重读；「用户改过」、前台被抢与冷启动的回报按对话分开（见 `Tables`、
+//!   `foreground::Aftercare`、`launch_watch::Launch`）。对话 id 不进日志；
+//! - 轮到一个请求（拿到串行锁）时它的客户端已经断开，就不执行、不回复（`handle_line_while`）。
 //!
 //! 超时的做法是「协作式」的：请求开始时定下截止时刻，耗时的步骤（主要是遍历 AX 树）
 //! 自己看着截止时刻停下，而不是另起线程、到点丢下不管。这样超时之后不会有一个还在跑的旧请求
@@ -16,8 +20,10 @@
 //! 截图这两步还直接收本次请求的截止时刻：各段等待不超过剩余时间，回来时已过截止就回 `timeout`。
 
 use crate::config::{Limits, background_raw_available};
+use crate::conversation::Conversation;
+use crate::cursor::{CursorSlot, Cursors};
 use crate::focus_guard::FrontApp;
-use crate::foreground::{Aftercare, Hold};
+use crate::foreground::{Acted, Aftercare, Hold};
 use crate::launch_watch::{self, Launch};
 use crate::refusal::{self, Refusal};
 use crate::screenshots::ScreenshotStore;
@@ -33,19 +39,20 @@ use cu_protocol::{
     AppFindParams, AppFindResult, AppFocusParams, AppHoverParams, AppIconParams, AppIconResult,
     AppInfo, AppMenuParams, AppPasteParams, AppPerformActionParams, AppPressKeyParams,
     AppRestoreWindowParams, AppScrollParams, AppSetValueParams, AppStateParams, AppStateResult,
-    AppTypeTextParams, AppWindowsParams, AppWindowsResult, AppsListResult, ClickVia,
-    CursorShowParams, DEFAULT_FIND_LIMIT, DEFAULT_HOVER_DWELL_MS, DEFAULT_MAX_EDGE,
-    DEFAULT_MAX_ELEMENTS, Element, ErrorCode, ErrorData, Foreground, HelloResult, HoverResult,
-    JSONRPC_VERSION, MAX_HOVER_DWELL_MS, Method, MouseButton, PROTOCOL_VERSION, PeerCheck,
-    PermissionKind, PermissionsRequestParams, Point, Rect, Response, RpcError, Screenshot,
-    ScreenshotParams, ScrollDirection, Settle, Truncation, ViewStreamEnd, ViewStreamEndReason,
-    ViewStreamLine, ViewStreamParams, ViewWatchParams, WindowInfo, truncate_value,
+    AppTypeTextParams, AppWindowsParams, AppWindowsResult, AppsListResult, Caller, ClickVia,
+    CursorHideParams, CursorShowParams, DEFAULT_FIND_LIMIT, DEFAULT_HOVER_DWELL_MS,
+    DEFAULT_MAX_EDGE, DEFAULT_MAX_ELEMENTS, Element, ErrorCode, ErrorData, Foreground, HelloResult,
+    HoverResult, JSONRPC_VERSION, MAX_HOVER_DWELL_MS, Method, MouseButton, PROTOCOL_VERSION,
+    PeerCheck, PermissionKind, PermissionsRequestParams, Point, Rect, Response, RpcError,
+    Screenshot, ScreenshotParams, ScrollDirection, Settle, Truncation, ViewStreamEnd,
+    ViewStreamEndReason, ViewStreamLine, ViewStreamParams, ViewWatchParams, WindowInfo,
+    truncate_value,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::cell::Cell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::{Duration, Instant};
@@ -179,6 +186,31 @@ pub struct Peer {
     pub uid: u32,
 }
 
+/// 一个请求是谁发来的。
+struct Origin {
+    /// 连接对端的进程：判 `self_app` 用。
+    peer: Peer,
+    /// 哪个对话。认的是它，不是连接：同一个对话的请求可能来自不同的连接。
+    conversation: Conversation,
+    /// 同一应用里正被别的对话占着的窗口号。
+    others: Vec<u32>,
+}
+
+/// 一次写动作：由 `managed_write` 建，借给各方法。
+struct WriteCall<'a> {
+    origin: &'a Origin,
+    /// 真正开始向目标投递的时刻：动作返回后善后的第一眼从它起认用户自己切应用的信号（`Acted::started`）。
+    /// 起先是通过让路、开始执行的时刻（`managed_write` 记「写过」用的也是那一刻，那一处不跟着变）；动作前要等用户
+    /// 停下的路径（`in_foreground`）等完、重判通过之后改成那一刻。
+    ///
+    /// 不能早于等待结束：等待期间用户按的 Cmd、点的程序坞是用户在用电脑，与这次动作把谁带到前台无关；
+    /// 第一眼若从等待之前算，用户等待期间的这些操作会被当成「用户自己切过去的」，目标或被带起来的应用跳上来也不还了。
+    /// 只在请求线程里置、读，用 `Cell`。
+    delivery_started: Cell<Instant>,
+    /// 这次调用已经向目标投递过东西（见 `Act::mark_delivered`）。只在同一个线程里置、读，用 `Cell`。
+    delivered: Cell<bool>,
+}
+
 /// 一次 `raise_window` 的结果。用三态而不是 `bool`，是因为「没 raise 成」有两种来路，
 /// 调用方要给模型完全不同的信号：
 /// - `AXRaise` 动作被拒是应用不支持窗口级 raise（换招也没用）；
@@ -226,30 +258,36 @@ pub struct Service<S: System> {
     active_hold: Mutex<Option<Arc<Hold>>>,
     /// 动作之后的善后：盯守线程与等着回报的被抢结果。
     aftercare: Arc<Aftercare>,
-    /// 真实屏幕上的光标：`cursor.show` 定下目标，跟随线程盯着目标窗口改层级、位置与透明度。
+    /// 真实屏幕上的光标（每个对话一个）：`cursor.show` 定下目标，跟随线程盯着各自的目标窗口改层级、位置与透明度。
     cursor: Arc<Mutex<CursorState>>,
 }
 
-/// 真实屏幕上的光标此刻的状态。请求线程（`cursor.show` / `cursor.hide`）与跟随线程都只在这把锁里改，
+/// 真实屏幕上全部光标此刻的状态。请求线程（`cursor.show` / `cursor.hide`）与跟随线程都只在这把锁里改，
 /// 并且拿着锁调平台层，所以两边交给平台层的样子不会交错。
 #[derive(Default)]
 struct CursorState {
-    /// 最近一次 `cursor.show` 的目标；`cursor.hide`、目标窗口关掉之后为 `None`。
-    target: Option<CursorTarget>,
-    /// 此刻交给平台层的样子（脉冲只播一次，这里一律记成不带脉冲）；平台层隐藏着时为 `None`。
-    shown: Option<CursorOverlay>,
-    /// 跟随线程在跑。没有目标时线程自己退出，下一次 `cursor.show` 再起。
+    /// 哪个对话的光标是几号、停在哪个窗口（一个窗口只留一个光标）。
+    cursors: Cursors,
+    /// 编号 → 这个光标的目标与此刻的样子。与 `cursors` 同进同出：`cursors` 里有的编号这里都有。
+    /// 按编号排，跟随线程每次按同样的先后过一遍。
+    targets: BTreeMap<CursorSlot, CursorTarget>,
+    /// 跟随线程在跑。一个光标都没有时线程自己退出，下一次 `cursor.show` 再起。
     following: bool,
 }
 
-/// 光标的目标：落在哪个窗口的哪一点上（窗口内坐标，单位点），最近一次动作在什么时候，是哪个进程发的。
-#[derive(Debug, Clone, Copy)]
+/// 一个光标的目标：哪个对话的，落在哪个窗口的哪一点上（窗口内坐标，单位点），最近一次动作在什么时候，
+/// 是哪个进程发的，此刻交给平台层的样子。
+#[derive(Debug, Clone)]
 struct CursorTarget {
+    /// 只用来收这个对话的光标（`Cursors::hide`），不进日志（`Debug` 不写 id）。
+    conversation: Conversation,
     window_id: u32,
     local: Point,
     moved_at: Instant,
-    /// 发 `cursor.show` 的调用方进程（宿主）。光标只有它会收回：它没了（FtAi 崩溃、被强退）就由跟随线程隐藏。
+    /// 发 `cursor.show` 的调用方进程（宿主）。光标只有它会收回：它没了（FtAi 崩溃、被强退）就由跟随线程收回它名下的光标。
     owner: i32,
+    /// 此刻交给平台层的样子（脉冲只播一次，这里一律记成不带脉冲）；平台层没显示着它时为 `None`。
+    shown: Option<CursorOverlay>,
 }
 
 impl<S: System> Drop for Service<S> {
@@ -282,6 +320,19 @@ impl<S: System> Service<S> {
     /// 通知（没有 `id` 的请求）不回复，返回 `None`；解析失败时回复的 `id` 为 `null`。
     /// `peer` 用于 `self_app` 的父进程判定。
     pub fn handle_line(&self, line: &str, peer: Peer) -> Option<String> {
+        self.handle_line_while(line, peer, &|| true)
+    }
+
+    /// 同 [`Service::handle_line`]，多给一个「客户端还在不在」：轮到这个请求（拿到串行锁）时客户端已经
+    /// 断开，就不执行，返回 `None`。调用方已经不等结果了，照做只会在没人看着时改界面。
+    ///
+    /// 只在轮到它的那一刻问一次，执行中途断开不管：做到一半停下来比做完更难收拾。
+    pub fn handle_line_while(
+        &self,
+        line: &str,
+        peer: Peer,
+        connected: &dyn Fn() -> bool,
+    ) -> Option<String> {
         let request = match parse_request(line) {
             Ok(request) => request,
             Err((id, error)) => {
@@ -305,6 +356,15 @@ impl<S: System> Service<S> {
             )));
         };
 
+        // 形状不对就不执行，不论哪个方法：照看得出的那部分做，可能替错了对话、碰了被别的对话占着的窗口。
+        let origin = match origin_of(request.caller, peer) {
+            Ok(origin) => origin,
+            Err(error) => {
+                log::info!("{} error={} (caller)", method.as_str(), error.code);
+                return Some(encode(Response::failure(id, error)));
+            }
+        };
+
         let bundle_id = request
             .params
             .as_ref()
@@ -316,8 +376,12 @@ impl<S: System> Service<S> {
             // 全局串行：拿到锁才开始处理，截止时刻也从拿到锁时算起（排队的时间不算进请求时限）。
             // 前一个请求 panic 毒化了锁时照常接着用：编号表只是缓存，最坏是一张表不完整。
             let mut tables = self.tables.lock().unwrap_or_else(|e| e.into_inner());
+            if !connected() {
+                log::info!("{}: the client is gone; not executed", method.as_str());
+                return None;
+            }
             let deadline = Instant::now() + self.limits.request_timeout;
-            self.dispatch(method, request.params, peer, &mut tables, deadline)
+            self.dispatch(method, request.params, &origin, &mut tables, deadline)
         };
 
         // 日志只记方法名、耗时、错误码、包名与结果里的几个协议枚举，不记界面里的任何文字。
@@ -571,8 +635,8 @@ impl<S: System> Service<S> {
         if lock.is_none() {
             log::warn!("cleanup: a request is still running; cleaning up without the lock");
         }
-        // 闲置退出、要求重启时屏幕上不留下光标。
-        self.cursor_hide();
+        // 闲置退出、要求重启时屏幕上不留下光标，哪个对话的都不留。
+        self.cursor_hide(None);
         self.system.cleanup();
         self.screenshots.clear();
         drop(lock);
@@ -596,7 +660,7 @@ impl<S: System> Service<S> {
         &self,
         method: Method,
         params: Option<Value>,
-        peer: Peer,
+        origin: &Origin,
         tables: &mut Tables<S::Node>,
         deadline: Instant,
     ) -> Result<Value, RpcError> {
@@ -614,19 +678,19 @@ impl<S: System> Service<S> {
                 let params: PermissionsRequestParams = params_of(params)?;
                 to_json(self.system.request_permission(params.kind))
             }
-            Method::AppsList => to_json(self.apps_list(peer)),
-            Method::AppWindows => to_json(self.app_windows(params_of(params)?, peer)?),
+            Method::AppsList => to_json(self.apps_list(origin.peer)),
+            Method::AppWindows => to_json(self.app_windows(params_of(params)?, origin.peer)?),
             // 以下是受管的调用：参数解析成功之后、方法本身开始之前先过一次让路（`yield_to_user`）。
-            // 写动作经 `managed_write`：让路通过才执行，执行完记下写过这个应用。
+            // 写动作经 `managed_write`：让路通过才执行，执行完记下写过这个应用、用过这个窗口。
             Method::AppState => {
                 let params: AppStateParams = params_of(params)?;
                 // 不传窗口号：与 `app_state` 的拒绝判定一致，只按在运行的进程判，不看编号表。
                 let arrived =
-                    self.yield_to_user(&params.bundle_id, None, Managed::State, peer, tables)?;
+                    self.yield_to_user(&params.bundle_id, None, Managed::State, origin, tables)?;
                 let bundle_id = params.bundle_id.clone();
-                let result = self.app_state(params, peer, tables, deadline)?;
-                // 只有成功的读状态才算读过（被让路挡回来的、失败的都不算）。
-                tables.note_state_read(&bundle_id, arrived);
+                let result = self.app_state(params, origin, tables, deadline)?;
+                // 只有成功的读状态才算读过、用过（被让路挡回来的、失败的都不算）。
+                tables.note_state_read(&origin.conversation, &bundle_id, result.window_id, arrived);
                 to_json(result)
             }
             Method::AppFind => {
@@ -635,16 +699,16 @@ impl<S: System> Service<S> {
                     &params.bundle_id,
                     Some(params.window_id),
                     Managed::Find,
-                    peer,
+                    origin,
                     tables,
                 )?;
-                to_json(self.app_find(params, peer, tables)?)
+                to_json(self.app_find(params, origin.peer, tables)?)
             }
             Method::AppRestoreWindow => {
                 let params: AppRestoreWindowParams = params_of(params)?;
                 let (bundle_id, window_id) = (params.bundle_id.clone(), params.window_id);
-                self.managed_write(&bundle_id, window_id, peer, tables, |tables, _delivered| {
-                    self.app_restore_window(params, peer, tables, deadline)
+                self.managed_write(&bundle_id, window_id, origin, tables, |tables, _call| {
+                    self.app_restore_window(params, origin.peer, tables, deadline)
                 })?;
                 // 这个方法没有返回体：回一个空对象，调用方只看有没有 error。
                 Ok(Value::Object(Map::new()))
@@ -655,9 +719,9 @@ impl<S: System> Service<S> {
                 to_json(self.managed_write(
                     &bundle_id,
                     window_id,
-                    peer,
+                    origin,
                     tables,
-                    |tables, delivered| self.app_click(params, peer, tables, delivered, deadline),
+                    |tables, call| self.app_click(params, tables, call, deadline),
                 )?)
             }
             Method::AppPerformAction => {
@@ -666,11 +730,9 @@ impl<S: System> Service<S> {
                 to_json(self.managed_write(
                     &bundle_id,
                     window_id,
-                    peer,
+                    origin,
                     tables,
-                    |tables, delivered| {
-                        self.app_perform_action(params, peer, tables, delivered, deadline)
-                    },
+                    |tables, call| self.app_perform_action(params, tables, call, deadline),
                 )?)
             }
             Method::AppSetValue => {
@@ -679,11 +741,9 @@ impl<S: System> Service<S> {
                 to_json(self.managed_write(
                     &bundle_id,
                     window_id,
-                    peer,
+                    origin,
                     tables,
-                    |tables, delivered| {
-                        self.app_set_value(params, peer, tables, delivered, deadline)
-                    },
+                    |tables, call| self.app_set_value(params, tables, call, deadline),
                 )?)
             }
             Method::AppTypeText => {
@@ -692,11 +752,9 @@ impl<S: System> Service<S> {
                 to_json(self.managed_write(
                     &bundle_id,
                     window_id,
-                    peer,
+                    origin,
                     tables,
-                    |tables, delivered| {
-                        self.app_type_text(params, peer, tables, delivered, deadline)
-                    },
+                    |tables, call| self.app_type_text(params, tables, call, deadline),
                 )?)
             }
             Method::AppScroll => {
@@ -705,9 +763,9 @@ impl<S: System> Service<S> {
                 to_json(self.managed_write(
                     &bundle_id,
                     window_id,
-                    peer,
+                    origin,
                     tables,
-                    |tables, delivered| self.app_scroll(params, peer, tables, delivered, deadline),
+                    |tables, call| self.app_scroll(params, tables, call, deadline),
                 )?)
             }
             Method::AppPressKey => {
@@ -716,11 +774,9 @@ impl<S: System> Service<S> {
                 to_json(self.managed_write(
                     &bundle_id,
                     window_id,
-                    peer,
+                    origin,
                     tables,
-                    |tables, delivered| {
-                        self.app_press_key(params, peer, tables, delivered, deadline)
-                    },
+                    |tables, call| self.app_press_key(params, tables, call, deadline),
                 )?)
             }
             Method::AppDrag => {
@@ -729,9 +785,9 @@ impl<S: System> Service<S> {
                 to_json(self.managed_write(
                     &bundle_id,
                     window_id,
-                    peer,
+                    origin,
                     tables,
-                    |tables, delivered| self.app_drag(params, peer, tables, delivered, deadline),
+                    |tables, call| self.app_drag(params, tables, call, deadline),
                 )?)
             }
             Method::AppMenu => {
@@ -740,9 +796,9 @@ impl<S: System> Service<S> {
                 to_json(self.managed_write(
                     &bundle_id,
                     window_id,
-                    peer,
+                    origin,
                     tables,
-                    |tables, delivered| self.app_menu(params, peer, tables, delivered, deadline),
+                    |tables, call| self.app_menu(params, tables, call, deadline),
                 )?)
             }
             Method::AppHover => {
@@ -751,9 +807,9 @@ impl<S: System> Service<S> {
                 to_json(self.managed_write(
                     &bundle_id,
                     window_id,
-                    peer,
+                    origin,
                     tables,
-                    |tables, delivered| self.app_hover(params, peer, tables, delivered, deadline),
+                    |tables, call| self.app_hover(params, tables, call, deadline),
                 )?)
             }
             Method::AppPaste => {
@@ -762,9 +818,9 @@ impl<S: System> Service<S> {
                 to_json(self.managed_write(
                     &bundle_id,
                     window_id,
-                    peer,
+                    origin,
                     tables,
-                    |tables, delivered| self.app_paste(params, peer, tables, delivered, deadline),
+                    |tables, call| self.app_paste(params, tables, call, deadline),
                 )?)
             }
             // 画中画。`view.stream` 走 `stream_view`（服务端按方法名分流，不经串行锁）；
@@ -782,36 +838,43 @@ impl<S: System> Service<S> {
                 "view.stream is handed to stream_view by the server",
             )),
             Method::CursorShow => {
-                self.cursor_show(params_of(params)?, peer)?;
+                self.cursor_show(params_of(params)?, &origin.conversation, origin.peer)?;
                 Ok(Value::Object(Map::new()))
             }
             Method::CursorHide => {
-                self.cursor_hide();
+                // `all` 是全部收（关掉光标开关、插件停用）；否则只收发请求的对话的，不带 `caller` 就是匿名对话的那一个。
+                let params: CursorHideParams = params_of(params)?;
+                self.cursor_hide((!params.all).then_some(&origin.conversation));
                 Ok(Value::Object(Map::new()))
             }
             Method::AppFocus => {
-                self.app_focus(params_of(params)?, peer, deadline)?;
+                self.app_focus(params_of(params)?, origin.peer, deadline)?;
                 Ok(Value::Object(Map::new()))
             }
             Method::AppIcon => to_json(self.app_icon(params_of(params)?)?),
         }
     }
 
-    /// 受管的调用开始前的检查（对齐 Codex）：
+    /// 受管的调用开始前的检查（对齐 Codex），同时成立时按这个先后报：
     /// 1. 先挡「怎么等都做不了」的：拒绝清单（`blocked_app`）、自己的应用（`self_app`）、缺辅助功能
     ///    （`permission_missing`）。这些陪用户等多久都不会变，不该让调用方白等；
     /// 2. 再给用户让路：被操作的应用最近 `user_quiet` 内被用户操作过，立刻回 `user_interacting`，
     ///    带还差多久才满（`retry_after_ms`）。小程序不等：等待放在插件里，串行锁不因为用户在操作而被
     ///    长时间占着，这一轮被中止时等待也随插件一起取消；
-    /// 3. 停手之后，被操作应用的进程此刻开着菜单（第 101 层菜单窗口，前台、后台都算），且这个菜单算
-    ///    用户的，写动作回 `user_interacting`，`retry_after_ms` 固定为 `MENU_OPEN_RETRY_AFTER`。用户点开
-    ///    菜单后在里面移动光标不算操作，满了 `user_quiet` 模型的按键、点击就会落进菜单。读状态与查找不碰
-    ///    应用，照常。菜单算谁的按小程序最后一次写这个应用的时刻判（见 `yield_for_app`）：从没写过、
-    ///    或用户最后一次操作它晚于小程序最后一次写它，算用户的；否则算模型自己弹的，放行。
+    /// 3. 停手之后，被操作应用的进程此刻开着菜单（第 101 层菜单窗口，前台、后台都算），且这个菜单算用户的
+    ///    或别的对话的，写动作回 `user_interacting`，`retry_after_ms` 固定为 `MENU_OPEN_RETRY_AFTER`，是别的对话的
+    ///    再标 `other_conversation`。用户点开菜单后在里面移动光标不算操作，满了 `user_quiet` 模型的按键、点击就会
+    ///    落进菜单；别的对话弹的菜单也一样，落进去就替那个对话选了。读状态与查找不碰应用，照常。菜单算谁的按
+    ///    各对话最后一次写这个应用的时刻判（见 `yield_for_app`）：都没写过、或用户最后一次操作它晚于最后一次写它，
+    ///    算用户的；否则算最后写它的那个对话弹的，那个对话自己放行。
     ///    不看前台的弹出框与组字（`front_app_busy`）：弹出框可能是模型自己点开的，组字可能是输入法的
     ///    残字，挡了会卡住；
-    /// 4. 读过状态而之后又被用户操作过的应用，查找与写动作回 `user_changed`（编号表、焦点都
-    ///    可能已经变了），读状态照常（由调用方记下这次读过）。没读过状态的不判「改过」。
+    /// 4. 这个对话读过状态而之后又被用户操作过的应用，查找与写动作回 `user_changed`（编号表、焦点都
+    ///    可能已经变了），读状态照常（由调用方记下这次读过）。没读过状态的不判「改过」；按对话记，别的对话读过
+    ///    不算它读过；
+    /// 5. 这个窗口最近一次是另一个对话用的（读过状态，或写动作通过了让路），查找与写动作回
+    ///    `conversation_changed`：编号表已经是那个对话读的，同一个编号可能指着另一个元素；没编号的动作
+    ///    （按键、按坐标点、菜单）照的也是那之前的样子。没读过状态的同样挡。应用没在运行也判：编号表还在。
     ///
     /// 依赖编号表的检查（`no_state`、`stale_element`）留给各方法自己做，排在这之后。各方法里原有的拒绝
     /// 判定照旧保留：方法自成一体，这里多查一次只多几次进程号查询。
@@ -828,7 +891,7 @@ impl<S: System> Service<S> {
         bundle_id: &str,
         window_id: Option<u32>,
         managed: Managed,
-        peer: Peer,
+        origin: &Origin,
         tables: &Tables<S::Node>,
     ) -> Result<Instant, RpcError> {
         let now = Instant::now();
@@ -837,24 +900,31 @@ impl<S: System> Service<S> {
         let stored_pid = window_id
             .and_then(|window_id| tables.get(window_id, bundle_id))
             .map(|stored| stored.pid);
-        self.check_target(bundle_id, running_pid.or(stored_pid), peer)?;
+        self.check_target(bundle_id, running_pid.or(stored_pid), origin.peer)?;
         if managed.needs_accessibility() && !self.system.accessibility() {
             return Err(permission_missing(PermissionKind::Accessibility));
         }
         // 让路只看在运行的进程：没在运行的应用（`app.state` 会去启动它）此刻没人能操作，
         // 已退出的旧进程上记的操作也与新进程无关。
-        let Some(pid) = running_pid else {
-            return Ok(now);
-        };
-        self.yield_for_app(pid, managed, tables.history(bundle_id), now)?;
+        if let Some(pid) = running_pid {
+            let history = tables.history(&origin.conversation, bundle_id);
+            self.yield_for_app(pid, managed, history, now)?;
+        }
+        if managed != Managed::State
+            && let Some(window_id) = window_id
+            && tables.used_by_other(&origin.conversation, bundle_id, window_id)
+        {
+            return Err(business(ErrorCode::ConversationChanged));
+        }
         Ok(now)
     }
 
     /// 按被操作的应用让路：`yield_to_user` 的第 2～4 步（`user_quiet` 内被操作过 → 写动作且开着菜单
     /// → 读过之后改过），规则只写在这一处。调用开始时由 `yield_to_user` 做；动作前真的等过全局安静时，
-    /// `in_foreground` 等完再做一次（见那里）。拒绝清单、自己的应用、权限不在这里：等待期间不会变。
+    /// `in_foreground` 等完再做一次（见那里）。拒绝清单、自己的应用、权限、窗口被谁用过不在这里：等待期间
+    /// 不会变（串行锁一直拿着，别的对话的请求进不来）。
     ///
-    /// `history` 是小程序对这个应用此前的读写记录（`AppHistory`），`now` 是判定的时刻。
+    /// `history` 是这个对话看来这个应用此前的读写记录（`AppHistory`），`now` 是判定的时刻。
     fn yield_for_app(
         &self,
         pid: i32,
@@ -866,26 +936,31 @@ impl<S: System> Service<S> {
         if let Some(last) = last {
             let quiet_for = now.saturating_duration_since(last);
             if quiet_for < self.limits.user_quiet {
-                return Err(user_interacting(self.limits.user_quiet - quiet_for));
+                return Err(user_interacting(self.limits.user_quiet - quiet_for, false));
             }
         }
         // 菜单只挡写动作，且排在「改过」之前：菜单开着时写下去会落进菜单，关了之后才轮到「改过」。
         // 没有操作记录时同样要走到这一步。
         //
-        // 只挡用户的菜单。原先的前提是小程序不替模型弹菜单，开着的菜单就是用户开的；但模型
+        // 只挡用户的与别的对话的菜单。原先的前提是小程序不替模型弹菜单，开着的菜单就是用户开的；但模型
         // 能用执行无障碍动作（`AXShowMenu`）自己弹出右键菜单、留在屏上，接着点菜单项或按 Esc 关它都会被
-        // 挡到插件的等待上限。所以按小程序最后一次写这个应用的时刻分：从没写过，或用户最后一次操作它晚于
-        // 小程序最后一次写它，菜单算用户的（从没记到用户操作过、也没写过时同样算：菜单可能是应用自己弹的，
-        // 或在输入监视起来之前就开着）；否则算模型自己弹的，放行。小程序点开而没关掉的菜单（回过
-        // `menu_presenting`）由此也不再挡住用来关它的 Esc。
+        // 挡到插件的等待上限。所以按各对话最后一次写这个应用的时刻分：都没写过，或用户最后一次操作它晚于
+        // 最后一次写它，菜单算用户的（从没记到用户操作过、也没写过时同样算：菜单可能是应用自己弹的，
+        // 或在输入监视起来之前就开着）；否则算最后写它的那个对话弹的：是自己就放行，是别的对话就挡。更早
+        // 写过的不算，那之后弹的菜单不会是它的。小程序点开而没关掉的菜单（回过 `menu_presenting`）由此也
+        // 不再挡住用来关它的 Esc。
         let users_menu = match history.wrote {
             None => true,
             Some(wrote) => last.is_some_and(|last| last > wrote),
         };
-        if managed == Managed::Write && users_menu && self.system.menu_window_open(pid) {
-            return Err(user_interacting(MENU_OPEN_RETRY_AFTER));
+        let others_menu = !users_menu && history.written_by_other;
+        if managed == Managed::Write
+            && (users_menu || others_menu)
+            && self.system.menu_window_open(pid)
+        {
+            return Err(user_interacting(MENU_OPEN_RETRY_AFTER, others_menu));
         }
-        // 「改过」：读过状态，且用户最后一次操作它晚于最后一次读状态。没读过状态的不算改过：模型没拿过
+        // 「改过」：这个对话读过状态，且用户最后一次操作它晚于它最后一次读状态。没读过状态的不算改过：模型没拿过
         // 界面，谈不上「拿到的已经过时」。读状态本身不判。
         if let Some(last) = last
             && managed != Managed::State
@@ -897,7 +972,7 @@ impl<S: System> Service<S> {
     }
 
     /// 写动作：先让路（`yield_to_user`，按写动作判），通过了才执行 `run`；执行完以开头让路通过的时刻
-    /// 记下小程序写过这个应用（`Tables::note_write`，判开着的菜单是谁弹的）。
+    /// 记下这个对话写过这个应用、用过这个窗口（`Tables::note_write`，判开着的菜单是谁弹的、窗口被谁用过）。
     ///
     /// 记的不是真正动手的时刻：动作前要等全局安静的，等待与等完重判都在这之后。已知局限：这样
     /// 的调用自己留下了菜单，而等待期间用户操作过目标、又从没读过状态（重判不会因「改过」挡回）时，
@@ -906,21 +981,34 @@ impl<S: System> Service<S> {
     /// 执行完才记，不在通过让路时就记：等完全局安静的重判（`yield_after_wait`）要按这次调用之前的记录
     /// 判——等待期间开的菜单不可能是这次调用弹的。`Act` 在执行开始时取的也就是之前的记录。
     ///
-    /// 「这次调用已经向目标投递过东西」的标记（`Act::delivered`）由这里建、借给 `run`，执行完连同结果
-    /// 一起交给 `note_write`。
+    /// 「这次调用已经向目标投递过东西」的标记（`WriteCall::delivered`）由这里建、借给 `run`，执行完连同结果
+    /// 一起交给 `note_write`。执行期间别的对话的善后要知道正在动手的是哪个对话（`Aftercare::begin`）。
     fn managed_write<T>(
         &self,
         bundle_id: &str,
         window_id: u32,
-        peer: Peer,
+        origin: &Origin,
         tables: &mut Tables<S::Node>,
-        run: impl FnOnce(&mut Tables<S::Node>, &Cell<bool>) -> Result<T, RpcError>,
+        run: impl FnOnce(&mut Tables<S::Node>, &WriteCall<'_>) -> Result<T, RpcError>,
     ) -> Result<T, RpcError> {
-        self.yield_to_user(bundle_id, Some(window_id), Managed::Write, peer, tables)?;
+        self.yield_to_user(bundle_id, Some(window_id), Managed::Write, origin, tables)?;
         let started = Instant::now();
-        let delivered = Cell::new(false);
-        let outcome = run(tables, &delivered);
-        tables.note_write(bundle_id, started, delivered.get(), &outcome);
+        let call = WriteCall {
+            origin,
+            delivery_started: Cell::new(started),
+            delivered: Cell::new(false),
+        };
+        let acting = self.aftercare.begin(&origin.conversation, bundle_id);
+        let outcome = run(tables, &call);
+        drop(acting);
+        tables.note_write(
+            &origin.conversation,
+            bundle_id,
+            window_id,
+            started,
+            call.delivered.get(),
+            &outcome,
+        );
         outcome
     }
 
@@ -997,14 +1085,22 @@ impl<S: System> Service<S> {
 
     // ---------- 画中画：真实屏幕上的光标、切到前台、应用图标 ----------
 
-    /// `cursor.show`：在目标窗口内 (`x`, `y`) 显示或挪动真实屏幕上的光标，并交给跟随线程盯着这个窗口。
+    /// `cursor.show`：在目标窗口内 (`x`, `y`) 显示或挪动这个对话的光标，并交给跟随线程盯着这个窗口。
+    ///
+    /// 每个对话最多一个光标，跟着它最近一次带落点的动作走：换了窗口就挪过去，旧窗口上不再有它。同一窗口上别的
+    /// 对话的光标收掉（一个窗口只留一个光标，见 `Cursors::show`）。点击脉冲只在这一个光标上播。
     ///
     /// 只画在屏幕上、不碰应用，所以不过让路、不看占用（插件只在自己发出的动作之后调它）。窗口此刻最小化或
     /// 不在当前桌面时先不显示，记下目标，窗口回来后由跟随线程显示出来。
     ///
     /// 光标记在调用方进程名下（`peer`）：收回光标的只有它的 `cursor.hide`，它崩溃或被强退时发不出来，跟随线程看到
-    /// 它不在了就隐藏、停下（见 `follow_cursor`），不让光标一直贴在目标窗口上等到小程序闲置退出。
-    fn cursor_show(&self, params: CursorShowParams, peer: Peer) -> Result<(), RpcError> {
+    /// 它不在了就收回它名下的光标（见 `follow_cursor`），不让光标一直贴在目标窗口上等到小程序闲置退出。
+    fn cursor_show(
+        &self,
+        params: CursorShowParams,
+        conversation: &Conversation,
+        peer: Peer,
+    ) -> Result<(), RpcError> {
         let window = self
             .system
             .window_state(params.window_id)
@@ -1014,30 +1110,49 @@ impl<S: System> Service<S> {
             y: params.y,
         };
         let mut state = self.cursor.lock().unwrap_or_else(|e| e.into_inner());
-        if cursor_visible(Some(&window)) {
+        let (slot, replaced) = state.cursors.show(conversation, params.window_id);
+        for old in replaced {
+            state.targets.remove(&old);
+            self.system.hide_cursor_overlay(old);
+        }
+        let was_shown = state
+            .targets
+            .get(&slot)
+            .is_some_and(|target| target.shown.is_some());
+        // 先记下目标再交给平台层：显示失败时目标照样在，跟随线程按它重试，目标窗口没了就收回。
+        let target = state.targets.entry(slot).or_insert(CursorTarget {
+            conversation: conversation.clone(),
+            window_id: params.window_id,
+            local,
+            moved_at: Instant::now(),
+            owner: peer.pid,
+            shown: None,
+        });
+        target.window_id = params.window_id;
+        target.local = local;
+        target.moved_at = Instant::now();
+        target.owner = peer.pid;
+        let shown = if cursor_visible(Some(&window)) {
             let overlay = CursorOverlay {
                 at: cursor_screen_point(window.frame, local),
                 above: params.window_id,
                 opacity: CURSOR_ACTIVE_OPACITY,
                 pulse: params.pulse,
             };
-            self.system
-                .show_cursor_overlay(overlay)
-                .map_err(system_error)?;
             // 脉冲只播这一次：跟随线程之后按同样的位置再交给平台层时不能再播。
-            state.shown = Some(CursorOverlay {
-                pulse: false,
-                ..overlay
-            });
-        } else if state.shown.take().is_some() {
-            self.system.hide_cursor_overlay();
-        }
-        state.target = Some(CursorTarget {
-            window_id: params.window_id,
-            local,
-            moved_at: Instant::now(),
-            owner: peer.pid,
-        });
+            self.system.show_cursor_overlay(slot, overlay).map(|()| {
+                Some(CursorOverlay {
+                    pulse: false,
+                    ..overlay
+                })
+            })
+        } else {
+            if was_shown {
+                self.system.hide_cursor_overlay(slot);
+            }
+            Ok(None)
+        };
+        target.shown = shown.as_ref().ok().copied().flatten();
         if !state.following {
             state.following = true;
             let system = Arc::clone(&self.system);
@@ -1046,17 +1161,23 @@ impl<S: System> Service<S> {
             let limits = self.limits.clone();
             std::thread::spawn(move || follow_cursor(system.as_ref(), &cursor, &limits, &shutdown));
         }
-        Ok(())
+        shown.map(|_| ()).map_err(system_error)
     }
 
-    /// `cursor.hide`：隐藏真实屏幕上的光标，不再盯着目标窗口（本轮结束、设置里关掉光标都走这里）。
+    /// `cursor.hide`：收回光标，不再盯着它们的目标窗口。`only` 给了对话就只收这个对话的（本轮结束、托盘停止、
+    /// 它所在的窗口关掉），为 `None` 时全部收（设置里关掉光标、插件停用、小程序退出前的收尾）。
     /// 没显示时什么都不做，可重复调用。
-    fn cursor_hide(&self) {
+    fn cursor_hide(&self, only: Option<&Conversation>) {
         let mut state = self.cursor.lock().unwrap_or_else(|e| e.into_inner());
-        state.target = None;
-        state.shown = None;
-        // 平台层的隐藏本身可重复调用；不看 `shown`，平台层与这里的记录对不上时也一定藏掉。
-        self.system.hide_cursor_overlay();
+        let slots: Vec<CursorSlot> = match only {
+            Some(conversation) => state.cursors.hide(conversation).into_iter().collect(),
+            None => state.cursors.hide_all(),
+        };
+        for slot in slots {
+            state.targets.remove(&slot);
+            // 平台层的收回本身可重复调用；不看 `shown`，平台层与这里的记录对不上时也一定收掉。
+            self.system.hide_cursor_overlay(slot);
+        }
     }
 
     /// `app.focus`：把应用连同这个窗口切到前台。用户点画中画的画面时由插件调用，不是模型的工具，
@@ -1097,7 +1218,13 @@ impl<S: System> Service<S> {
                 .restore_window(app.pid, window.window_id)
                 .map_err(system_error)?;
         }
-        self.make_main(app.pid, &params.bundle_id, window.window_id, deadline)?;
+        self.make_main(
+            app.pid,
+            &params.bundle_id,
+            window.window_id,
+            deadline,
+            "focus",
+        )?;
         self.system.activate_app(app.pid).map_err(system_error)?;
         // 激活是异步的，系统也可能不给（协作式激活）：同短抢前台，回读到它真的到了前台才算成功。
         let target = FrontApp {
@@ -1116,7 +1243,13 @@ impl<S: System> Service<S> {
             return Ok(());
         }
         // 后台时抬不起来的窗口，应用到了前台之后再抬一次。
-        self.make_main(app.pid, &params.bundle_id, window.window_id, deadline)?;
+        self.make_main(
+            app.pid,
+            &params.bundle_id,
+            window.window_id,
+            deadline,
+            "focus",
+        )?;
         let until = (Instant::now() + ACTIVATE_WAIT).min(deadline);
         loop {
             if self.is_main_window(app.pid, window.window_id) {
@@ -1135,22 +1268,24 @@ impl<S: System> Service<S> {
     }
 
     /// 把窗口设成应用的主窗口并排到最前：写 `AXMain`（尽力而为）再 `AXRaise`。成没成由调用方回读主窗口判断。
+    /// `what` 进日志与 raise 失败的去重键，同 `raise_window`。
     fn make_main(
         &self,
         pid: i32,
         bundle_id: &str,
         window_id: u32,
         deadline: Instant,
+        what: &str,
     ) -> Result<(), RpcError> {
         if let Ok(root) = self.system.window_root(pid, window_id, deadline)
             && let Err(error) = root.set_main()
         {
-            log::info!("focus window {window_id}: cannot set AXMain: {error:?}");
+            log::info!("{what} window {window_id}: cannot set AXMain: {error:?}");
         }
-        match self.raise_window(pid, bundle_id, window_id, deadline, "focus")? {
+        match self.raise_window(pid, bundle_id, window_id, deadline, what)? {
             RaiseOutcome::Raised => {}
             RaiseOutcome::ActionRejected | RaiseOutcome::RootUnavailable(_) => {
-                log::info!("focus window {window_id}: could not raise it")
+                log::info!("{what} window {window_id}: could not raise it")
             }
         }
         Ok(())
@@ -1177,6 +1312,16 @@ impl<S: System> Service<S> {
         })
     }
 
+    /// 应用此刻的主窗口；读不到窗口列表或没有主窗口时为 `None`。
+    fn main_window(&self, pid: i32) -> Option<u32> {
+        self.system
+            .windows(pid)
+            .ok()?
+            .iter()
+            .find(|window| window.main)
+            .map(|window| window.window_id)
+    }
+
     /// `app.icon`：应用图标，边长 `APP_ICON_SIZE` 的 PNG（base64）。只给画中画的卡片用：不碰应用，不过让路。
     fn app_icon(&self, params: AppIconParams) -> Result<AppIconResult, RpcError> {
         let png = self
@@ -1191,7 +1336,7 @@ impl<S: System> Service<S> {
     fn app_state(
         &self,
         params: AppStateParams,
-        peer: Peer,
+        origin: &Origin,
         tables: &mut Tables<S::Node>,
         deadline: Instant,
     ) -> Result<AppStateResult, RpcError> {
@@ -1201,10 +1346,22 @@ impl<S: System> Service<S> {
             ));
         }
         let running = self.system.running_app(&params.bundle_id);
-        self.check_target(&params.bundle_id, running.as_ref().map(|app| app.pid), peer)?;
+        self.check_target(
+            &params.bundle_id,
+            running.as_ref().map(|app| app.pid),
+            origin.peer,
+        )?;
         // 缺辅助功能什么都读不了：先报，免得为一个读不了的应用把它启动起来。
         if !self.system.accessibility() {
             return Err(permission_missing(PermissionKind::Accessibility));
+        }
+        // 要读的窗口正被别的对话占着：读了会换掉那个对话手里的编号表。填了窗口号的现在就知道，不为它启动应用；
+        // 没填的要先看主窗口是哪个（见下）。
+        if let Some(window_id) = params
+            .window_id
+            .filter(|window_id| origin.others.contains(window_id))
+        {
+            return Err(window_busy(Some(window_id)));
         }
 
         let ReadyApp {
@@ -1212,10 +1369,14 @@ impl<S: System> Service<S> {
             windows,
             launch,
             deadline,
-        } = self.ready_app(&params.bundle_id, running, deadline)?;
+        } = self.ready_app(&params.bundle_id, running, &origin.conversation, deadline)?;
         let window = pick_window(&windows, params.window_id)
             .ok_or_else(|| business(ErrorCode::WindowUnavailable))?
             .clone();
+        // 没填窗口号、读到的这个正被占着：不自动换到别的窗口，模型不知道自己读的是哪一个。
+        if origin.others.contains(&window.window_id) {
+            return Err(window_busy(Some(window.window_id)));
+        }
         // 取根节点前可能要等应用建树（Chromium 系应用），这段等待也截到本次请求的截止时刻；
         // 等到截止就整个请求超时，不再去遍历。
         let read_started = Instant::now();
@@ -1239,7 +1400,8 @@ impl<S: System> Service<S> {
         } else {
             Duration::ZERO
         };
-        let settle = self.acted_since_read(tables, &app.bundle_id).then(|| {
+        let history = tables.history(&origin.conversation, &app.bundle_id);
+        let settle = acted_since_read(history).then(|| {
             self.wait_until_stable(
                 app.pid,
                 window.window_id,
@@ -1249,15 +1411,19 @@ impl<S: System> Service<S> {
                 capture_reserve,
             )
         });
-        // 相对这个窗口上一次读状态的变化：同一窗口读过就附（没变也附，渲染时写明没有变化）。
-        let changes = tables.get(window.window_id, &app.bundle_id).map(|stored| {
-            snapshot::diff_elements(
-                &stored.last_elements,
-                stored.last_nodes(),
-                &snapshot.table.elements,
-                &snapshot.nodes,
-            )
-        });
+        // 相对这个对话上一次读这个窗口的变化：读过就附（没变也附，渲染时写明没有变化）。那之后别的对话读过它的，
+        // 表已经是那个对话的，当作第一次读：拿别的对话读到的样子比，模型会以为那些变化是它的动作带来的。
+        let changes = tables
+            .get(window.window_id, &app.bundle_id)
+            .filter(|stored| stored.conversation == origin.conversation)
+            .map(|stored| {
+                snapshot::diff_elements(
+                    &stored.last_elements,
+                    stored.last_nodes(),
+                    &snapshot.table.elements,
+                    &snapshot.nodes,
+                )
+            });
 
         let (screenshot, screenshot_error) = match &params.screenshot {
             None => (None, None),
@@ -1270,12 +1436,17 @@ impl<S: System> Service<S> {
             }
         };
 
-        // 到这里请求一定成功了才取走：失败的请求不能把这两项回报用掉。
+        // 到这里请求一定成功了才取走：失败的请求不能把这两项回报用掉。启动的回报只给发起启动的对话，
+        // 别的对话先读成也不能把它用掉。
         let (launched_ms, launch_stolen) = launch
             .as_ref()
+            .filter(|launch| *launch.conversation() == origin.conversation)
             .map_or((None, None), |launch| launch.take_report());
         // 动作之后的善后与启动监视各记各的，这次都取走。善后的那份更新（动作总在启动之后），优先回报它。
-        let focus_stolen = self.aftercare.take(&app.bundle_id).or(launch_stolen);
+        let focus_stolen = self
+            .aftercare
+            .take(&origin.conversation, &app.bundle_id)
+            .or(launch_stolen);
         let max_elements = params.max_elements.unwrap_or(DEFAULT_MAX_ELEMENTS);
         let table = &snapshot.table;
         let focused = table
@@ -1306,6 +1477,7 @@ impl<S: System> Service<S> {
         // 编号表连同元素引用一起留下：动作要落在这次读到的元素上，而不是按编号重新走一遍树。
         // 完整的元素列表另存一份：动作之后编号表作废（`invalidate`），下次读状态仍要拿它算变化。
         tables.store(StoredTable {
+            conversation: origin.conversation.clone(),
             window_id: window.window_id,
             bundle_id: app.bundle_id,
             pid: app.pid,
@@ -1332,16 +1504,6 @@ impl<S: System> Service<S> {
         let timed_out = snapshot.table.truncated == Some(Truncation::TimeLimit)
             && budget < self.limits.max_traversal;
         Ok((snapshot, timed_out))
-    }
-
-    /// 上次读状态之后小程序对这个应用做过写动作。从没读过时，只要写过就算。
-    fn acted_since_read(&self, tables: &Tables<S::Node>, bundle_id: &str) -> bool {
-        let history = tables.history(bundle_id);
-        match (history.wrote, history.state_read) {
-            (Some(wrote), Some(read)) => wrote > read,
-            (Some(_), None) => true,
-            _ => false,
-        }
     }
 
     /// 等界面稳定（照 Codex）：隔 `settle_poll` 再遍历一次，与上一次一样就算稳定；
@@ -1417,6 +1579,7 @@ impl<S: System> Service<S> {
         &self,
         bundle_id: &str,
         running: Option<RunningApp>,
+        conversation: &Conversation,
         deadline: Instant,
     ) -> Result<ReadyApp, RpcError> {
         let launch = self.current_launch(bundle_id, running.as_ref());
@@ -1440,7 +1603,7 @@ impl<S: System> Service<S> {
             (None, Some(launch)) if launch.elapsed() < self.limits.launch_watch => {
                 Err(business(ErrorCode::AppLaunching))
             }
-            (None, _) => self.begin_launch(bundle_id),
+            (None, _) => self.begin_launch(bundle_id, conversation),
         }
     }
 
@@ -1462,12 +1625,19 @@ impl<S: System> Service<S> {
         None
     }
 
-    /// 发起启动，最多等 `Limits::launch_wait`。之后窗口有没有出来都回，不干等。
+    /// 发起启动，最多等 `Limits::launch_wait`。之后窗口有没有出来都回，不干等。启动的回报归 `conversation`：
+    /// 应用退出后被另一个对话重新启动的，归后一次的发起者，前一次没取走的回报随那次启动丢掉。
     ///
     /// 这段时间拿着串行锁，别的请求要排队，所以只等这么一小段。
-    fn begin_launch(&self, bundle_id: &str) -> Result<ReadyApp, RpcError> {
-        let launch = Launch::new(bundle_id);
+    fn begin_launch(
+        &self,
+        bundle_id: &str,
+        conversation: &Conversation,
+    ) -> Result<ReadyApp, RpcError> {
+        let launch = Launch::new(bundle_id, conversation, &self.limits);
         let wait_until = launch.started() + self.limits.launch_wait;
+        // 别的对话的善后不能把正在启动的应用当成第三个应用：启动的途中就会跳上来，先登记再启动。
+        self.aftercare.note_launch(&launch);
         // 先盯再启动：要在启动之前记下前台是谁。
         launch_watch::watch(
             &self.system,
@@ -1769,14 +1939,14 @@ impl<S: System> Service<S> {
     // - 必须抢前台的那一步：`foreground=auto` 才抢，否则报 `foreground_not_allowed`；
     // - 写动作成功之后：带上之前被抢前台的回报（只报一次），目标在动作前不在前台的话开始善后。
 
-    /// 一个写动作的公共上下文。`tables` 只用来取小程序对这个应用此前的读写记录（见 `Act::history`）。
+    /// 一个写动作的公共上下文。`tables` 只用来取这个应用此前的读写记录（见 `Act::history`）。
     fn act<'a>(
         &self,
         bundle_id: &'a str,
         window_id: u32,
         foreground: Option<Foreground>,
         tables: &Tables<S::Node>,
-        delivered: &'a Cell<bool>,
+        call: &'a WriteCall<'a>,
         deadline: Instant,
     ) -> Act<'a> {
         // 动作开始前的前台：既判断「目标本来就在前台」，也是善后要还的对象（目标可能在动作
@@ -1800,8 +1970,8 @@ impl<S: System> Service<S> {
             front_before,
             user_front,
             running_before,
-            history: tables.history(bundle_id),
-            delivered,
+            history: tables.history(&call.origin.conversation, bundle_id),
+            call,
             deadline,
         }
     }
@@ -1819,20 +1989,27 @@ impl<S: System> Service<S> {
         Ok(report)
     }
 
-    /// 写动作成功之后：取走之前的动作被抢前台的回报（谁先到谁拿，只报一次），再开始这次的善后。
+    /// 写动作成功之后：取走这个对话之前的动作被抢前台的回报（谁先到谁拿，只报一次），再开始这次的善后。
+    /// 这次动作执行期间别的对话的善后替它还过的，算下一次的：回报里带的是之前的动作的结果。
     ///
     /// 目标在动作前就在前台时也盯：目标留在前台是用户自己的状态，善后不管它（动作前的前台就是目标），
     /// 但这次动作可能把别的应用带到前台（天气 App 在前台时点了预警，浏览器跳上来），要还给目标。
     fn after_write(&self, act: &Act<'_>, report: &mut ActionReport) {
-        report.focus_stolen = self.aftercare.take(act.bundle_id);
+        let conversation = &act.call.origin.conversation;
+        report.focus_stolen = self.aftercare.take(conversation, act.bundle_id);
+        self.aftercare.settle_acting();
         let Some(app) = self.system.running_app(act.bundle_id) else {
             return;
         };
         self.aftercare.watch(
             &self.system,
-            &app.bundle_id,
-            act.user_front.as_ref(),
-            &act.running_before,
+            Acted {
+                conversation,
+                bundle_id: &app.bundle_id,
+                user_front: act.user_front.as_ref(),
+                running_before: &act.running_before,
+                started: act.call.delivery_started.get(),
+            },
             &self.limits,
             &self.shutdown,
             &self.grabbing,
@@ -1901,7 +2078,7 @@ impl<S: System> Service<S> {
     /// 回什么错误看这次调用之前做过什么：
     /// - 还没向目标投递过东西：照判定的结果回（`user_interacting` 带剩余毫秒或 1000，或 `user_changed`），
     ///   这时什么都还没投，插件按 `user_interacting` 重发整个调用不会多做一次；
-    /// - 已经投递过（`Act::delivered`：后台带 Cmd 点过、或定向发过键，之后才改走短抢）：一律回
+    /// - 已经投递过（`WriteCall::delivered`：后台带 Cmd 点过、或定向发过键，之后才改走短抢）：一律回
     ///   `user_changed`。东西已经投进目标，插件若按 `user_interacting` 重发，点击、打字会再来一遍；
     ///   `user_changed` 插件不重发，模型先重读状态再决定。
     ///
@@ -1910,7 +2087,8 @@ impl<S: System> Service<S> {
     /// 改过就拒绝。没等过的不重判：那时与开头那次判定是同一时刻。
     ///
     /// 只有写动作会走到 `in_foreground`，按写动作判；`pid` 是 `in_foreground` 收到的目标进程。
-    /// 菜单算谁的按这次调用之前的写记录判（`act.history`）：等待期间开的菜单不可能是这次调用弹的。
+    /// 菜单算谁的按这次调用之前的写记录判（`act.history`）：等待期间开的菜单不可能是这次调用弹的。它可能是另一个
+    /// 对话之前的动作弹得晚了，照样挡。
     fn yield_after_wait(
         &self,
         act: &Act<'_>,
@@ -1922,7 +2100,7 @@ impl<S: System> Service<S> {
         }
         self.yield_for_app(pid, Managed::Write, act.history, Instant::now())
             .map_err(|error| {
-                if !act.delivered.get() {
+                if !act.call.delivered.get() {
                     return error;
                 }
                 log::info!(
@@ -1932,6 +2110,14 @@ impl<S: System> Service<S> {
                 );
                 business(ErrorCode::UserChanged)
             })
+    }
+
+    /// 动作前真的等过用户（`waited_ms` 为 `Some`）、等完重判也通过了：从这一刻起才算开始投递，善后的第一眼从这里
+    /// 认用户信号（见 `WriteCall::delivery_started`）。没等过的不动，仍是调用开始执行的时刻。
+    fn note_delivery_start(&self, act: &Act<'_>, waited_ms: Option<u64>) {
+        if waited_ms.is_some() {
+            act.call.delivery_started.set(Instant::now());
+        }
     }
 
     /// 现在的前台是不是 `app`：有包名按包名比（不区分大小写），没有就按进程号比。
@@ -2000,6 +2186,7 @@ impl<S: System> Service<S> {
             };
             // 等的时候用户可能操作了目标或开了它的菜单：等过就再按应用判一次，判过才动光标。
             self.yield_after_wait(act, pid, waited_ms)?;
+            self.note_delivery_start(act, waited_ms);
             prepare()?;
             check_deadline(deadline)?;
             // 目标在前台也要核对落点：真实光标的动作按坐标落下，落点被别的应用的浮动窗口盖住时
@@ -2053,6 +2240,7 @@ impl<S: System> Service<S> {
         let waited_ms = self.wait_for_user(true, deadline)?;
         // 等的时候用户可能操作了目标或开了它的菜单：等过就再按应用判一次，在 `prepare`、暂扣、激活之前。
         self.yield_after_wait(act, pid, waited_ms)?;
+        self.note_delivery_start(act, waited_ms);
         prepare()?;
         check_deadline(deadline)?;
         let user_front = self.system.frontmost_app();
@@ -2319,9 +2507,8 @@ impl<S: System> Service<S> {
     fn app_click(
         &self,
         params: AppClickParams,
-        peer: Peer,
         tables: &mut Tables<S::Node>,
-        delivered: &Cell<bool>,
+        call: &WriteCall<'_>,
         deadline: Instant,
     ) -> Result<ActionReport, RpcError> {
         let act = self.act(
@@ -2329,10 +2516,10 @@ impl<S: System> Service<S> {
             params.window_id,
             params.foreground,
             tables,
-            delivered,
+            call,
             deadline,
         );
-        let outcome = self.click(&params, &act, peer, tables);
+        let outcome = self.click(&params, &act, call.origin.peer, tables);
         self.finish_write(&act, tables, outcome)
     }
 
@@ -3161,9 +3348,8 @@ impl<S: System> Service<S> {
     fn app_perform_action(
         &self,
         params: AppPerformActionParams,
-        peer: Peer,
         tables: &mut Tables<S::Node>,
-        delivered: &Cell<bool>,
+        call: &WriteCall<'_>,
         deadline: Instant,
     ) -> Result<ActionReport, RpcError> {
         let act = self.act(
@@ -3171,10 +3357,10 @@ impl<S: System> Service<S> {
             params.window_id,
             params.foreground,
             tables,
-            delivered,
+            call,
             deadline,
         );
-        let outcome = self.perform_action(&params, peer, tables, deadline);
+        let outcome = self.perform_action(&params, call.origin.peer, tables, deadline);
         self.finish_write(&act, tables, outcome)
     }
 
@@ -3211,9 +3397,8 @@ impl<S: System> Service<S> {
     fn app_set_value(
         &self,
         params: AppSetValueParams,
-        peer: Peer,
         tables: &mut Tables<S::Node>,
-        delivered: &Cell<bool>,
+        call: &WriteCall<'_>,
         deadline: Instant,
     ) -> Result<ActionReport, RpcError> {
         let act = self.act(
@@ -3221,10 +3406,10 @@ impl<S: System> Service<S> {
             params.window_id,
             params.foreground,
             tables,
-            delivered,
+            call,
             deadline,
         );
-        let outcome = self.set_value(&params, peer, tables, deadline);
+        let outcome = self.set_value(&params, call.origin.peer, tables, deadline);
         self.finish_write(&act, tables, outcome)
     }
 
@@ -3281,9 +3466,8 @@ impl<S: System> Service<S> {
     fn app_type_text(
         &self,
         params: AppTypeTextParams,
-        peer: Peer,
         tables: &mut Tables<S::Node>,
-        delivered: &Cell<bool>,
+        call: &WriteCall<'_>,
         deadline: Instant,
     ) -> Result<ActionReport, RpcError> {
         let act = self.act(
@@ -3291,10 +3475,10 @@ impl<S: System> Service<S> {
             params.window_id,
             params.foreground,
             tables,
-            delivered,
+            call,
             deadline,
         );
-        let outcome = self.type_text(&params, &act, peer, tables);
+        let outcome = self.type_text(&params, &act, call.origin.peer, tables);
         self.finish_write(&act, tables, outcome)
     }
 
@@ -3712,9 +3896,8 @@ impl<S: System> Service<S> {
     fn app_scroll(
         &self,
         params: AppScrollParams,
-        peer: Peer,
         tables: &mut Tables<S::Node>,
-        delivered: &Cell<bool>,
+        call: &WriteCall<'_>,
         deadline: Instant,
     ) -> Result<ActionReport, RpcError> {
         let act = self.act(
@@ -3722,10 +3905,10 @@ impl<S: System> Service<S> {
             params.window_id,
             params.foreground,
             tables,
-            delivered,
+            call,
             deadline,
         );
-        let outcome = self.scroll(&params, &act, peer, tables);
+        let outcome = self.scroll(&params, &act, call.origin.peer, tables);
         self.finish_write(&act, tables, outcome)
     }
 
@@ -3847,9 +4030,8 @@ impl<S: System> Service<S> {
     fn app_press_key(
         &self,
         params: AppPressKeyParams,
-        peer: Peer,
         tables: &mut Tables<S::Node>,
-        delivered: &Cell<bool>,
+        call: &WriteCall<'_>,
         deadline: Instant,
     ) -> Result<ActionReport, RpcError> {
         let act = self.act(
@@ -3857,10 +4039,10 @@ impl<S: System> Service<S> {
             params.window_id,
             params.foreground,
             tables,
-            delivered,
+            call,
             deadline,
         );
-        let outcome = self.press_key(&params, &act, peer);
+        let outcome = self.press_key(&params, &act, call.origin.peer);
         self.finish_write(&act, tables, outcome)
     }
 
@@ -3986,9 +4168,8 @@ impl<S: System> Service<S> {
     fn app_drag(
         &self,
         params: AppDragParams,
-        peer: Peer,
         tables: &mut Tables<S::Node>,
-        delivered: &Cell<bool>,
+        call: &WriteCall<'_>,
         deadline: Instant,
     ) -> Result<ActionReport, RpcError> {
         let act = self.act(
@@ -3996,10 +4177,10 @@ impl<S: System> Service<S> {
             params.window_id,
             params.foreground,
             tables,
-            delivered,
+            call,
             deadline,
         );
-        let outcome = self.drag(&params, &act, peer);
+        let outcome = self.drag(&params, &act, call.origin.peer);
         self.finish_write(&act, tables, outcome)
     }
 
@@ -4112,12 +4293,15 @@ impl<S: System> Service<S> {
     ///
     /// 菜单栏挂在**应用**上而不是窗口上，所以走 `menu_bar_root` 而不是窗口树；全程不碰焦点。
     /// 同样不需要先 `app.state`，只校验窗口还在。后台应用的菜单项被系统置灰时短抢前台再按。
+    ///
+    /// 菜单命令作用在应用的主窗口上。同一应用里有窗口正被别的对话占着时（`Origin::others` 不空），先确认主窗口
+    /// 就是请求的窗口，不是就抬成主窗口再按，抬不成回 `window_busy`、一项都不按（见 `claim_main`）：按下去会做到
+    /// 别的对话的窗口上。没有窗口被占着时不抬也不核对，照原来的。
     fn app_menu(
         &self,
         params: AppMenuParams,
-        peer: Peer,
         tables: &mut Tables<S::Node>,
-        delivered: &Cell<bool>,
+        call: &WriteCall<'_>,
         deadline: Instant,
     ) -> Result<ActionReport, RpcError> {
         let act = self.act(
@@ -4125,10 +4309,10 @@ impl<S: System> Service<S> {
             params.window_id,
             params.foreground,
             tables,
-            delivered,
+            call,
             deadline,
         );
-        let outcome = self.open_menu(&params, &act, peer);
+        let outcome = self.open_menu(&params, &act, call.origin.peer);
         self.finish_write(&act, tables, outcome)
     }
 
@@ -4161,6 +4345,8 @@ impl<S: System> Service<S> {
         // 按菜单项不再等全局安静：用户在不在操作这个应用，调用开始前已由 `yield_to_user`
         // 判过，被挡回来时连菜单栏都没读。
         check_deadline(deadline)?;
+        // 排在读菜单之前：菜单项亮不亮、叫什么，应用多半按主窗口定。
+        self.claim_main(act, pid)?;
         let root = self
             .system
             .menu_bar_root(pid, deadline)
@@ -4206,22 +4392,52 @@ impl<S: System> Service<S> {
         if self.is_frontmost(&params.bundle_id) {
             return Err(business(ErrorCode::ActionUnsupported));
         }
-        // 短抢前台，到了前台再读一次：亮了就按，还是灰的就是真禁用。
+        // 短抢前台，到了前台再读一次：亮了就按，还是灰的就是真禁用。等用户停下的那几秒里、激活的那一下，
+        // 主窗口都可能换了：抢之前再确认一次（抬不成就不抢），按之前再回读一次。
         let ((), shown) = self.in_foreground(
             act,
             pid,
             None,
-            || Ok(()),
+            || self.claim_main(act, pid),
             || {
                 let info = item.info().map_err(menu_ax_error)?;
                 if !info.enabled {
                     return Err(business(ErrorCode::ActionUnsupported));
+                }
+                if !act.call.origin.others.is_empty() && !self.is_main_window(pid, act.window_id) {
+                    log::info!(
+                        "menu: window {} is no longer the main window; not pressing",
+                        act.window_id
+                    );
+                    // 带上此刻的主窗口：挡住这次按菜单的就是它。
+                    return Err(window_busy(self.main_window(pid)));
                 }
                 answered_late(item.perform_action(PRIMARY_ACTION)).map_err(menu_ax_error)
             },
         )?;
         shown.apply(&mut report);
         Ok(report)
+    }
+
+    /// 同一应用里有窗口正被别的对话占着时，按菜单之前让请求的窗口成为主窗口：已经是就什么都不做，不是就抬，
+    /// 抬完回读，没成回 `window_busy`。没有窗口被占着时什么都不做。
+    ///
+    /// 抬用 `make_main`（写 `AXMain` 再 `AXRaise`）：实机文本编辑在后台时只做 `AXRaise`，窗口排到了最前、主窗口却不变。
+    /// 怎么没抬成的不分开报：应用不让抬、取不到根节点，对调用方都是「这会儿按不到这个窗口上」。超过请求时限的照常报超时。
+    fn claim_main(&self, act: &Act<'_>, pid: i32) -> Result<(), RpcError> {
+        if act.call.origin.others.is_empty() || self.is_main_window(pid, act.window_id) {
+            return Ok(());
+        }
+        self.make_main(pid, act.bundle_id, act.window_id, act.deadline, "menu")?;
+        if self.is_main_window(pid, act.window_id) {
+            return Ok(());
+        }
+        log::info!(
+            "menu: window {} did not become the main window while another conversation is using this app; not pressing",
+            act.window_id
+        );
+        // 带上抬完之后的主窗口：挡住这次按菜单的就是它。
+        Err(window_busy(self.main_window(pid)))
     }
 
     /// `app.paste`：把文字粘贴进目标窗口。
@@ -4232,9 +4448,8 @@ impl<S: System> Service<S> {
     fn app_paste(
         &self,
         params: AppPasteParams,
-        peer: Peer,
         tables: &mut Tables<S::Node>,
-        delivered: &Cell<bool>,
+        call: &WriteCall<'_>,
         deadline: Instant,
     ) -> Result<ActionReport, RpcError> {
         let act = self.act(
@@ -4242,10 +4457,10 @@ impl<S: System> Service<S> {
             params.window_id,
             params.foreground,
             tables,
-            delivered,
+            call,
             deadline,
         );
-        let outcome = self.paste(&params, &act, peer);
+        let outcome = self.paste(&params, &act, call.origin.peer);
         self.finish_write(&act, tables, outcome)
     }
 
@@ -4368,9 +4583,8 @@ impl<S: System> Service<S> {
     fn app_hover(
         &self,
         params: AppHoverParams,
-        peer: Peer,
         tables: &mut Tables<S::Node>,
-        delivered: &Cell<bool>,
+        call: &WriteCall<'_>,
         deadline: Instant,
     ) -> Result<HoverResult, RpcError> {
         let act = self.act(
@@ -4378,10 +4592,10 @@ impl<S: System> Service<S> {
             params.window_id,
             params.foreground,
             tables,
-            delivered,
+            call,
             deadline,
         );
-        let outcome = self.hover(&params, &act, peer, tables);
+        let outcome = self.hover(&params, &act, call.origin.peer, tables);
         tables.after_action(act.window_id, &outcome);
         let mut result = outcome?;
         self.after_write(&act, &mut result.report);
@@ -4952,6 +5166,8 @@ impl<S: System> Service<S> {
                     Refusal::Blocked(reason) => Some(reason),
                 },
                 retry_after_ms: None,
+                other_conversation: false,
+                window_id: None,
             })
         })
     }
@@ -4962,25 +5178,44 @@ impl<S: System> Service<S> {
 struct Tables<N: AxNode> {
     /// 按最近更新排列，最后一个最新。
     stored: Vec<StoredTable<N>>,
-    /// 小程序对各应用的读写记录（让路用，见 `AppHistory`），键是小写的包名。
+    /// 各对话最后一次成功读各应用状态的时刻：判「用户改过」。键是对话与小写的包名。
     ///
     /// 按应用记、不按窗口：用户在 A 窗口里的操作可能改到 B 窗口（关掉、弹出对话框），
-    /// 读了 A 之后被改过，对 B 的动作同样要先重读。不随编号表的淘汰一起丢：表被挤掉只是缓存没了，
-    /// 「读过」「写过」这些事还在。键只有用过的包名那么多，不设上限。
-    history: HashMap<String, AppHistory>,
+    /// 读了 A 之后被改过，对 B 的动作同样要先重读。按对话分开记：别的对话读过，这个对话手里的仍是旧的。
+    reads: HashMap<(Conversation, String), Instant>,
+    /// 各应用最后一次写动作是什么时候、哪个对话的：判开着的菜单是谁弹的。键是小写的包名。
+    writes: HashMap<String, LastWrite>,
+    /// 各窗口最近一次是哪个对话用的（读状态成功，或写动作通过了让路），键是小写的包名与窗口号。
+    ///
+    /// 带上包名：写动作里的窗口号不一定真是这个应用的，写错了应用的请求不能算用过别的应用的窗口。
+    ///
+    /// 三样都不随编号表的淘汰一起丢：表被挤掉只是缓存没了，「读过」「写过」「用过」这些事还在。键只有各对话用过的
+    /// 应用与窗口那么多，不设上限；小程序闲置退出时一起清掉。画中画开着时（`view.watch`、`view.stream` 是长连接）
+    /// 小程序不会闲置退出，`reads`、`used` 会一直留着；单条只有几十字节，涨不了多少。
+    used: HashMap<(String, u32), Conversation>,
 }
 
-/// 小程序对一个应用的读写记录，让路时用（见 `yield_for_app`）。
+/// 一个应用最后一次写动作。
+struct LastWrite {
+    /// 那次调用开头让路通过的时刻（不是真正动手的时刻，已知局限见 `managed_write`）。
+    at: Instant,
+    conversation: Conversation,
+}
+
+/// 一个对话看来，一个应用此前的读写记录，让路时用（见 `yield_for_app`）。
 #[derive(Debug, Clone, Copy, Default)]
 struct AppHistory {
-    /// 最后一次成功读状态的时刻：判「用户改过」。
+    /// 这个对话最后一次成功读状态的时刻：判「用户改过」。
     state_read: Option<Instant>,
-    /// 最后一次对它执行写动作的时刻，取那次调用开头让路通过的时刻（不是真正动手的时刻，已知局限见
-    /// `managed_write`）：判开着的菜单是不是模型自己弹的。
+    /// 所有对话里最后一次对它执行写动作的时刻：判开着的菜单是用户的，还是哪个对话弹的。
     wrote: Option<Instant>,
+    /// 最后写它的是别的对话。
+    written_by_other: bool,
 }
 
 struct StoredTable<N: AxNode> {
+    /// 读这张表的对话。一个窗口只留最近读的那一张，不论是哪个对话读的。
+    conversation: Conversation,
     window_id: u32,
     bundle_id: String,
     pid: i32,
@@ -5008,7 +5243,9 @@ impl<N: AxNode> Default for Tables<N> {
     fn default() -> Self {
         Tables {
             stored: Vec::new(),
-            history: HashMap::new(),
+            reads: HashMap::new(),
+            writes: HashMap::new(),
+            used: HashMap::new(),
         }
     }
 }
@@ -5046,16 +5283,23 @@ impl<N: AxNode> Tables<N> {
         }
     }
 
-    /// 记下这个应用在 `at` 成功读过一次状态：之前的「用户改过」就此清掉。
-    fn note_state_read(&mut self, bundle_id: &str, at: Instant) {
-        self.history
-            .entry(bundle_id.to_lowercase())
-            .or_default()
-            .state_read = Some(at);
+    /// 记下这个对话在 `at` 成功读过一次这个应用的 `window_id`：它之前的「用户改过」就此清掉，这个窗口算它用过。
+    fn note_state_read(
+        &mut self,
+        conversation: &Conversation,
+        bundle_id: &str,
+        window_id: u32,
+        at: Instant,
+    ) {
+        let bundle_id = bundle_id.to_lowercase();
+        self.reads
+            .insert((conversation.clone(), bundle_id.clone()), at);
+        self.used
+            .insert((bundle_id, window_id), conversation.clone());
     }
 
-    /// 记下小程序在 `at`（调用开头让路通过的时刻）对这个应用执行过一次写动作。
-    /// 调用开始时就被挡回的根本走不到这里。
+    /// 记下这个对话在 `at`（调用开头让路通过的时刻）对这个应用执行过一次写动作、用过这个窗口。
+    /// 调用开始时就被挡回的（含 `conversation_changed`）根本走不到这里。
     ///
     /// - 这次调用已经向目标投递过东西（`delivered`）：不论最后回什么码都记。那下后台点击、
     ///   定向发键可能自己弹出了菜单；不记的话目标若从没被写过，这个菜单就被当成用户的，重判被它挡回之后，
@@ -5063,9 +5307,13 @@ impl<N: AxNode> Tables<N> {
     ///   碰过目标的话，那次操作仍晚于它，用户开的菜单照样算用户的，不会因此少挡；
     /// - 没投递过：被等完重判挡回的（`user_interacting`、`user_changed`，只有让路会回这两个）什么都还没
     ///   做，不算写过；其余结果成败不论都算，口径是开头通过让路就算写过。
+    ///
+    /// 「用过这个窗口」与「写过」同一个口径：没做成的也算，别的对话不知道它做到了哪一步。
     fn note_write<T>(
         &mut self,
+        conversation: &Conversation,
         bundle_id: &str,
+        window_id: u32,
         at: Instant,
         delivered: bool,
         outcome: &Result<T, RpcError>,
@@ -5080,18 +5328,34 @@ impl<N: AxNode> Tables<N> {
         if held_back && !delivered {
             return;
         }
-        self.history
-            .entry(bundle_id.to_lowercase())
-            .or_default()
-            .wrote = Some(at);
+        let bundle_id = bundle_id.to_lowercase();
+        self.writes.insert(
+            bundle_id.clone(),
+            LastWrite {
+                at,
+                conversation: conversation.clone(),
+            },
+        );
+        self.used
+            .insert((bundle_id, window_id), conversation.clone());
     }
 
-    /// 小程序对这个应用此前的读写记录，没读写过的全为 `None`（见 `yield_for_app`）。
-    fn history(&self, bundle_id: &str) -> AppHistory {
-        self.history
-            .get(&bundle_id.to_lowercase())
-            .copied()
-            .unwrap_or_default()
+    /// 这个对话看来这个应用此前的读写记录，没读写过的全为 `None`（见 `yield_for_app`）。
+    fn history(&self, conversation: &Conversation, bundle_id: &str) -> AppHistory {
+        let bundle_id = bundle_id.to_lowercase();
+        let wrote = self.writes.get(&bundle_id);
+        AppHistory {
+            wrote: wrote.map(|wrote| wrote.at),
+            written_by_other: wrote.is_some_and(|wrote| wrote.conversation != *conversation),
+            state_read: self.reads.get(&(conversation.clone(), bundle_id)).copied(),
+        }
+    }
+
+    /// 这个窗口最近一次是不是别的对话用的。谁都没用过不算。
+    fn used_by_other(&self, conversation: &Conversation, bundle_id: &str, window_id: u32) -> bool {
+        self.used
+            .get(&(bundle_id.to_lowercase(), window_id))
+            .is_some_and(|user| user != conversation)
     }
 
     /// 动作结束后的表处理：成功或超时都作废这个窗口的表。
@@ -5115,6 +5379,8 @@ struct ParsedRequest {
     id: Option<Value>,
     method: String,
     params: Option<Value>,
+    /// 最外层的 `caller`，原样：形状由 `origin_of` 看。
+    caller: Option<Value>,
 }
 
 /// 解析一行。失败时给出回复用的 id（拿不到为 `null`）与错误。
@@ -5155,6 +5421,35 @@ fn parse_request(line: &str) -> Result<ParsedRequest, (Value, RpcError)> {
         id,
         method,
         params: object.remove("params"),
+        caller: object.remove("caller"),
+    })
+}
+
+/// 请求是谁发来的。`caller` 没给、为 null 都是匿名对话；形状不对是 -32602。
+///
+/// 先要求它是对象：反序列化结构体时，按字段顺序排成的数组也会被收下。说明写死，不带 serde 的说明：那里面可能有
+/// 对话 id。
+fn origin_of(caller: Option<Value>, peer: Peer) -> Result<Origin, RpcError> {
+    let caller = match caller {
+        None | Some(Value::Null) => {
+            return Ok(Origin {
+                peer,
+                conversation: Conversation::anonymous(),
+                others: Vec::new(),
+            });
+        }
+        Some(caller @ Value::Object(_)) => serde_json::from_value::<Caller>(caller).ok(),
+        Some(_) => None,
+    };
+    let Some(caller) = caller else {
+        return Err(RpcError::invalid_params(
+            "caller must be an object with a string conversation and an optional array of window ids in others",
+        ));
+    };
+    Ok(Origin {
+        peer,
+        conversation: Conversation::named(&caller.conversation),
+        others: caller.others,
     })
 }
 
@@ -5335,26 +5630,24 @@ struct Act<'a> {
     /// 动作开始时在运行的普通应用：之后多出来的算这次动作带起来的，善后为它延长（见 `foreground`）。
     /// 要在动作之前记：被操作的应用可能等被打开的应用启动完才返回（实测 AXPress 卡 1.5 秒）。
     running_before: HashSet<i32>,
-    /// 小程序对被操作的应用此前的读写记录。动作前真的等过全局安静时，`in_foreground` 等完要再按应用判
+    /// 这个对话看来，被操作的应用此前的读写记录。动作前真的等过全局安静时，`in_foreground` 等完要再按应用判
     /// 一次让路，判菜单与「改过」要用它（`in_foreground` 拿不到编号表）。动作开始时取一次就够：读状态
-    /// 时刻只有 `app.state` 会改，写过的时刻由 `managed_write` 在这次动作结束后才记，调用又是串行的，
-    /// 所以这里一定是这次调用之前的记录——重判要的就是它。
+    /// 时刻只有 `app.state` 会改，写过的时刻由 `managed_write` 在这次动作结束后才记，调用又是串行的（别的对话的
+    /// 请求也排在后面），所以这里一定是这次调用之前的记录——重判要的就是它。
     history: AppHistory,
-    /// 这次调用已经向目标投递过东西：后台带 Cmd 的原始点击投出去了，或定向发键已交给系统
-    /// （哪怕回读没对上、可能迟到落地）。之后在短抢前台的等待里等完重判不通过，就不能回
-    /// `user_interacting` 让插件重发整个调用，那样已投过的点击、打字会再来一遍（见 `yield_after_wait`）。
-    /// 无障碍写选区（幂等，重发不会多一次）、投递本身报错什么都没投出去的不算。
-    ///
-    /// 标记归 `managed_write` 所有、借给这里：方法返回之后它要按标记决定记不记「写过」，
-    /// 那时 `Act` 已经不在了。只在同一个线程里置、读，用 `Cell`。
-    delivered: &'a Cell<bool>,
+    /// 这次写动作：谁发来的、向目标投递过东西没有。归 `managed_write` 所有、借给这里：方法返回之后它要按投递过没有
+    /// 决定记不记「写过」，那时 `Act` 已经不在了。
+    call: &'a WriteCall<'a>,
     deadline: Instant,
 }
 
 impl Act<'_> {
-    /// 记下这次调用已经向目标投递过东西（见 `delivered`）。
+    /// 记下这次调用已经向目标投递过东西：后台带 Cmd 的原始点击投出去了，或定向发键已交给系统
+    /// （哪怕回读没对上、可能迟到落地）。之后在短抢前台的等待里等完重判不通过，就不能回
+    /// `user_interacting` 让插件重发整个调用，那样已投过的点击、打字会再来一遍（见 `yield_after_wait`）。
+    /// 无障碍写选区（幂等，重发不会多一次）、投递本身报错什么都没投出去的不算。
     fn mark_delivered(&self) {
-        self.delivered.set(true);
+        self.call.delivered.set(true);
     }
 }
 
@@ -5365,7 +5658,7 @@ enum Managed {
     State,
     /// `app.find`：停手之后判「改过」。
     Find,
-    /// 写动作：停手之后先看被操作的应用开没开着用户的菜单（模型自己弹的不算），再判「改过」。
+    /// 写动作：停手之后先看被操作的应用开没开着用户的或别的对话的菜单（这个对话自己弹的不算），再判「改过」。
     Write,
 }
 
@@ -5997,18 +6290,19 @@ fn send_failure(sink: &mut dyn ViewSink, id: &Value, error: RpcError) {
     let _ = sink.send(&encode(Response::failure(id.clone(), error)));
 }
 
-/// 真实屏幕上光标的跟随线程：光标显示着时每 `Limits::cursor_follow_poll` 看一次目标窗口，把光标窗口摆成该有的样子。
+/// 真实屏幕上光标的跟随线程：有光标时每 `Limits::cursor_follow_poll` 把全部光标过一遍，各自看自己的目标窗口，
+/// 把光标窗口摆成该有的样子（`follow_one`）。几个对话的光标共用这一个线程，各管各的：
 ///
-/// - 发 `cursor.show` 的进程不在了（FtAi 崩溃、被强退，发不出 `cursor.hide`）：隐藏，不再盯；
-/// - 目标窗口关掉：隐藏，不再盯它（之后的 `cursor.show` 换目标、重新起线程）；
-/// - 最小化、不在当前桌面：隐藏；回来后按原来的落点再显示。藏着时没有位置与层级要跟，放慢到
-///   `Limits::cursor_hidden_poll` 只等它回来；
+/// - 发 `cursor.show` 的进程不在了（FtAi 崩溃、被强退，发不出 `cursor.hide`）：收回它名下的光标；
+/// - 目标窗口关掉：收回这一个，不再盯它（之后这个对话的 `cursor.show` 重新建）；
+/// - 最小化、不在当前桌面：先藏起；回来后按原来的落点再显示。全部光标都藏着时没有位置与层级要跟，放慢到
+///   `Limits::cursor_hidden_poll` 只等它们回来；
 /// - 窗口被挪动、被抬到光标前面（用户点了它、短抢前台）：重新放到目标的上一层，不等下一次动作；
-/// - 静止满 `cursor_idle_fade` 降透明度，下一次 `cursor.show` 恢复。
+/// - 静止满 `cursor_idle_fade` 降透明度，各按各的最近一次动作算，下一次这个对话的 `cursor.show` 恢复。
 ///
-/// 每一轮只查目标这一个窗口（`window_state`）与紧贴它前面的那一个（`window_above`），不枚举屏幕上的全部窗口：
-/// 线程拿着光标锁查，`cursor.show` / `cursor.hide` 最多等它一次查询。只在样子真的要变时才交给平台层：平台层每改一次
-/// 都会动光标窗口，没变化时什么都不做。没有目标（`cursor.hide` 之后）或服务要退出时线程结束。
+/// 每个光标每一轮只查它的目标窗口（`window_state`）与紧贴目标前面的那一个（`window_above`），不枚举屏幕上的全部
+/// 窗口：线程拿着光标锁查，`cursor.show` / `cursor.hide` 最多等它一轮查询。只在样子真的要变时才交给平台层：平台层每改
+/// 一次都会动光标窗口，没变化时什么都不做。一个光标都没有了（`cursor.hide` 之后、都被收回）或服务要退出时线程结束。
 fn follow_cursor<S: System>(
     system: &S,
     cursor: &Mutex<CursorState>,
@@ -6025,59 +6319,90 @@ fn follow_cursor<S: System>(
             state.following = false;
             return;
         }
-        let Some(target) = state.target else {
+        let slots: Vec<CursorSlot> = state.targets.keys().copied().collect();
+        let mut any_on_screen = false;
+        for slot in slots {
+            any_on_screen |= follow_one(system, &mut state, slot, limits, &mut warned);
+        }
+        if state.cursors.is_empty() {
             state.following = false;
             return;
-        };
-        let window = system
-            .process_alive(target.owner)
-            .then(|| system.window_state(target.window_id))
-            .flatten();
-        let Some(window) = window else {
-            // 调用方没了，或目标窗口关了：光标没人会再收回，也没有窗口可贴，隐藏并结束。
-            if state.shown.take().is_some() {
-                system.hide_cursor_overlay();
-            }
-            state.target = None;
-            state.following = false;
-            return;
-        };
-        if !cursor_visible(Some(&window)) {
-            if state.shown.take().is_some() {
-                system.hide_cursor_overlay();
-            }
-            poll = limits.cursor_hidden_poll;
-            continue;
         }
-        poll = limits.cursor_follow_poll;
-        let wanted = CursorOverlay {
-            at: cursor_screen_point(window.frame, target.local),
-            above: target.window_id,
-            opacity: cursor_opacity(target.moved_at.elapsed(), limits.cursor_idle_fade),
-            pulse: false,
+        // 有一个光标在屏幕上就按跟随的间隔查；全都藏着才放慢。只有一个光标时与它自己的快慢一样。
+        poll = if any_on_screen {
+            limits.cursor_follow_poll
+        } else {
+            limits.cursor_hidden_poll
         };
-        // 紧贴的样子只有一种：光标窗口正排在目标前面一个。目标被别的窗口盖住时光标跟着被盖住，正是想要的，不用动；
-        // 目标被抬到光标前面、平台层没有光标窗口（刚被隐藏过）时要重新摆。
-        let attached = system.cursor_window().is_some_and(|cursor_window| {
-            system.window_above(target.window_id) == Some(cursor_window)
-        });
-        if state.shown == Some(wanted) && attached {
-            continue;
+    }
+}
+
+/// 跟随线程照看 `slot` 号光标一轮。返回它的目标窗口此刻在不在屏幕上（要跟它的位置与层级）；藏着、已收回为假。
+fn follow_one<S: System>(
+    system: &S,
+    state: &mut CursorState,
+    slot: CursorSlot,
+    limits: &Limits,
+    warned: &mut bool,
+) -> bool {
+    let Some(target) = state.targets.get(&slot) else {
+        return false;
+    };
+    let window = system
+        .process_alive(target.owner)
+        .then(|| system.window_state(target.window_id))
+        .flatten();
+    let Some(window) = window else {
+        // 调用方没了，或目标窗口关了：这个光标没人会再收回，也没有窗口可贴，只收回这一个，别的对话的照旧。
+        let conversation = target.conversation.clone();
+        state.cursors.hide(&conversation);
+        state.targets.remove(&slot);
+        system.hide_cursor_overlay(slot);
+        return false;
+    };
+    let Some(target) = state.targets.get_mut(&slot) else {
+        return false;
+    };
+    if !cursor_visible(Some(&window)) {
+        if target.shown.take().is_some() {
+            system.hide_cursor_overlay(slot);
         }
-        match system.show_cursor_overlay(wanted) {
-            Ok(()) => state.shown = Some(wanted),
-            Err(error) => {
-                if !warned {
-                    log::warn!(
-                        "cursor overlay could not follow window {}: {error:?}",
-                        target.window_id
-                    );
-                    warned = true;
-                }
-                state.shown = None;
+        return false;
+    }
+    let wanted = CursorOverlay {
+        at: cursor_screen_point(window.frame, target.local),
+        above: target.window_id,
+        opacity: cursor_opacity(target.moved_at.elapsed(), limits.cursor_idle_fade),
+        pulse: false,
+    };
+    // 紧贴的样子只有一种：光标窗口正排在目标前面一个。目标被别的窗口盖住时光标跟着被盖住，正是想要的，不用动；
+    // 目标被抬到光标前面、平台层没有这个光标窗口（刚被藏过）时要重新摆。
+    //
+    // 平台层只列出全部光标窗口、不说哪个是几号，所以这里认「紧贴在目标前面的是一个光标窗口」：一个窗口只留一个
+    // 光标，贴在目标前面的光标窗口就是这一个。别的光标被挤得一时错位、正好排到这里时会多认一轮，那个光标这一轮
+    // 自己会摆回去，下一轮这里就看得出来。
+    let attached = || {
+        system
+            .window_above(target.window_id)
+            .is_some_and(|above| system.cursor_windows().contains(&above))
+    };
+    if target.shown == Some(wanted) && attached() {
+        return true;
+    }
+    match system.show_cursor_overlay(slot, wanted) {
+        Ok(()) => target.shown = Some(wanted),
+        Err(error) => {
+            if !*warned {
+                log::warn!(
+                    "cursor overlay could not follow window {}: {error:?}",
+                    target.window_id
+                );
+                *warned = true;
             }
+            target.shown = None;
         }
     }
+    true
 }
 
 /// 屏幕坐标换成窗口内坐标（相对窗口左上角，单位点）：动作回报的落点按它给。
@@ -6214,6 +6539,15 @@ fn menu_system_error(error: SystemError) -> RpcError {
 
 // ---------- 选窗口、错误映射与小工具 ----------
 
+/// 这个对话上次读状态之后有对话对这个应用做过写动作（哪个对话都算：界面是同一个）。从没读过时，只要写过就算。
+fn acted_since_read(history: AppHistory) -> bool {
+    match (history.wrote, history.state_read) {
+        (Some(wrote), Some(read)) => wrote > read,
+        (Some(_), None) => true,
+        _ => false,
+    }
+}
+
 /// 指定了窗口号就只认它；没指定取主窗口，没有主窗口时依次退到焦点窗口、没最小化的窗口、第一个。
 fn pick_window(windows: &[WindowInfo], wanted: Option<u32>) -> Option<&WindowInfo> {
     if let Some(window_id) = wanted {
@@ -6235,13 +6569,15 @@ fn check_deadline(deadline: Instant) -> Result<(), RpcError> {
     }
 }
 
-/// 用户正在操作被操作的应用：还差 `remaining` 才满 `user_quiet`。
+/// 用户正在操作被操作的应用，还差 `remaining` 才满 `user_quiet`；或被它开着的菜单挡住，过 `remaining` 再问。
+/// `other_conversation`：挡住的是别的对话弹的菜单。
 ///
 /// 向上取整到毫秒、至少 1：差零点几毫秒也报 1，免得调用方睡 0 毫秒、马上又被挡回来。
-fn user_interacting(remaining: Duration) -> RpcError {
+fn user_interacting(remaining: Duration, other_conversation: bool) -> RpcError {
     let retry_after_ms = remaining.as_micros().div_ceil(1000).max(1);
     RpcError::business(ErrorData {
         retry_after_ms: Some(u64::try_from(retry_after_ms).unwrap_or(u64::MAX)),
+        other_conversation,
         ..ErrorData::code(ErrorCode::UserInteracting)
     })
 }
@@ -6250,12 +6586,22 @@ fn business(code: ErrorCode) -> RpcError {
     RpcError::business(ErrorData::code(code))
 }
 
+/// 窗口正被别的对话占着。`window_id` 是挡住这次请求的那个窗口，宿主据它告诉模型是哪个窗口；不知道是哪个时不带。
+fn window_busy(window_id: Option<u32>) -> RpcError {
+    RpcError::business(ErrorData {
+        window_id,
+        ..ErrorData::code(ErrorCode::WindowBusy)
+    })
+}
+
 fn permission_missing(kind: PermissionKind) -> RpcError {
     RpcError::business(ErrorData {
         code: ErrorCode::PermissionMissing,
         permission: Some(kind),
         reason: None,
         retry_after_ms: None,
+        other_conversation: false,
+        window_id: None,
     })
 }
 
@@ -6323,6 +6669,8 @@ fn screenshot_error(error: SystemError) -> ErrorData {
             permission: Some(kind),
             reason: None,
             retry_after_ms: None,
+            other_conversation: false,
+            window_id: None,
         },
         SystemError::Ax(AxError::Timeout) => ErrorData::code(ErrorCode::Timeout),
         SystemError::Other(detail) => {

@@ -155,6 +155,8 @@ async fn 小程序报缺系统权限时带出缺哪一项() {
                 permission: Some(PermissionKind::ScreenRecording),
                 reason: None,
                 retry_after_ms: None,
+                other_conversation: false,
+                window_id: None,
             }))
             .unwrap()
         }),
@@ -202,6 +204,8 @@ async fn 契约_user_interacting_带出_retry_after_ms_user_changed_不带() {
             permission: None,
             reason: None,
             retry_after_ms: Some(1500),
+            other_conversation: false,
+            window_id: None,
         }))
         .unwrap(),
         interacting

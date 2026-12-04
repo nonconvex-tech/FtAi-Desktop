@@ -871,6 +871,8 @@ pub struct ViewWatchParams {
 /// `cursor.show` 的参数：在真实屏幕上显示或挪动光标，落在窗口 `window_id` 内的 (`x`, `y`)
 /// （窗口内坐标，单位点）。`pulse` 为真时播一次点击脉冲。
 ///
+/// 请求的是发这个请求的对话自己的光标：按请求最外层的 `caller` 认是哪个对话（不带算匿名对话），参数里不写对话。
+///
 /// 显示之后小程序自己盯着目标窗口：层级变了持续跟随；窗口最小化、不在当前桌面或关掉时隐藏，
 /// 回来后再出现；静止一段时间后降透明度。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -880,6 +882,13 @@ pub struct CursorShowParams {
     pub y: f64,
     #[serde(default)]
     pub pulse: bool,
+}
+
+/// `cursor.hide` 的参数。`all` 为真时收全部对话的光标，否则只收发请求的对话的（按请求最外层的 `caller`）。
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CursorHideParams {
+    #[serde(default)]
+    pub all: bool,
 }
 
 /// `app.focus` 的参数：把应用连同这个窗口切到前台。只给用户点画中画时用，不是模型的工具。

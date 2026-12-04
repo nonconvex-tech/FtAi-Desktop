@@ -15,7 +15,7 @@ pub use render::{
     render_state_scaled, truncate_value,
 };
 pub use rpc::{
-    ErrorCode, ErrorData, JSONRPC_VERSION, Method, Request, Response, RpcError, rpc_code,
+    Caller, ErrorCode, ErrorData, JSONRPC_VERSION, Method, Request, Response, RpcError, rpc_code,
 };
 pub use types::*;
 

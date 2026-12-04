@@ -14,10 +14,13 @@
 //! （`remember_front` 记下的），用户又没有按上面的信号自己切过去，就当它是被这次动作带起来的
 //! （比如天气 App 把预警网页交给浏览器），同样还给动作前的前台，回报里标明是别的应用。
 //! 启动盯守不记动作前的前台，不管第三个应用：启动要好几秒，用户这期间切去别的应用是常事。
+//!
+//! 几个对话的善后会同时在盯（`observe_among`）。第三个应用归不归这一路管由调用方说：不归它管的那一眼只跳过
+//! 「还、记回报」这一步，目标离开前台、用户自己切走这些照常看得出来。
 
 use crate::system::USER_ACTIVE_SECONDS;
 use cu_protocol::FocusStolen;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// 鼠标左键按下时光标下面是谁。由平台的输入监视在按下那一刻判定。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,9 +47,30 @@ pub struct SwitchSignals {
 /// `now` 之前 `USER_ACTIVE_SECONDS` 秒内满足任一条就算：① 鼠标左键按在目标（`target_pid`）的窗口
 /// 或程序坞上；② 松开过 Cmd。其余一律不算，包括打字、移动鼠标、滚动，以及左键按在别的应用上。
 pub fn user_switched(signals: &SwitchSignals, target_pid: i32, now: Instant) -> bool {
+    let window = Duration::from_secs_f64(USER_ACTIVE_SECONDS);
+    // `now` 比进程里最早的时刻还早不到 1 秒时减不出来：起点按 `now`，下面照样按 1 秒算。
+    let since = now.checked_sub(window).unwrap_or(now);
+    user_switched_since(signals, target_pid, since, now)
+}
+
+/// 同 [`user_switched`]，只是从 `since` 起到 `now` 的信号都算（`since` 晚于 now − 1 秒时按 now − 1 秒）。
+///
+/// 动作执行期间善后不看前台，动作返回后才看第一眼：用户在动作中途点程序坞或 Cmd-Tab 切走，到第一眼时那次信号可能
+/// 已经超过 1 秒，只看最近 1 秒会把用户自己切的当成目标自己跳上来、又还回去。第一眼从动作开始算起就不会；第二眼起
+/// 照旧只看最近 1 秒。
+pub fn user_switched_since(
+    signals: &SwitchSignals,
+    target_pid: i32,
+    since: Instant,
+    now: Instant,
+) -> bool {
+    // 往回看多久：不短于 `USER_ACTIVE_SECONDS`，起点更早时一直看到起点。
+    let lookback = now
+        .saturating_duration_since(since)
+        .as_secs_f64()
+        .max(USER_ACTIVE_SECONDS);
     // 信号的时刻晚于 `now`（监视线程刚记下）按「就在刚才」算：饱和减法得 0。
-    let recent =
-        |at: Instant| now.saturating_duration_since(at).as_secs_f64() <= USER_ACTIVE_SECONDS;
+    let recent = |at: Instant| now.saturating_duration_since(at).as_secs_f64() <= lookback;
     // 判断不了光标下是谁（`Unknown`）不算：宁可还回去，也不把目标自己跳上来当成用户切的。
     let clicked_target = signals.left_down.is_some_and(|(at, owner)| {
         let on_target = owner == PointerOwner::Dock || owner == PointerOwner::App(target_pid);
@@ -99,7 +123,8 @@ pub enum GuardEnd {
     TargetExited,
     /// 还的次数用完了，再跳也不还。
     GaveUp,
-    /// 用户自己切到了目标（只有 `observe_with_user` 会这样结束）：之后不再管，不跟用户抢。
+    /// 用户自己切到了目标，或切到了第三个应用（只有 `observe_with_user`、`observe_among` 会这样结束）：之后不再管，
+    /// 不跟用户抢。
     UserSwitched,
 }
 
@@ -130,6 +155,10 @@ pub struct FocusGuard {
     user_front: Option<i32>,
     /// 上一次观察到的前台进程：判断第三个应用是不是刚跳上来。
     last_front: Option<i32>,
+    /// 正在前台、不归这一路管而放过的第三个应用（见 `observe_among`）。它离开前台就清掉。
+    passed_over: Option<i32>,
+    /// 这一路第一次放过 `passed_over` 的那一眼的时刻：「用户自己切的」只在这之后 `USER_ACTIVE_SECONDS` 秒内认。
+    passed_since: Option<Instant>,
 }
 
 impl FocusGuard {
@@ -145,6 +174,8 @@ impl FocusGuard {
             ended: None,
             user_front: None,
             last_front: None,
+            passed_over: None,
+            passed_since: None,
         }
     }
 
@@ -172,17 +203,25 @@ impl FocusGuard {
         self.until = self.until.min(until);
     }
 
-    pub fn observe(&mut self, observation: FocusObservation<'_>) -> FocusVerdict {
+    /// 这一眼要不要不看前台就结束：已经结束、目标退出了、到了时限。
+    fn over(&mut self, observation: &FocusObservation<'_>) -> Option<FocusVerdict> {
         if let Some(end) = self.ended {
-            return ended(end);
+            return Some(ended(end));
         }
         if observation.target_running {
             self.target_seen = true;
         } else if self.target_seen {
-            return self.end(GuardEnd::TargetExited);
+            return Some(self.end(GuardEnd::TargetExited));
         }
         if observation.now >= self.until {
-            return self.end(GuardEnd::TimeUp);
+            return Some(self.end(GuardEnd::TimeUp));
+        }
+        None
+    }
+
+    pub fn observe(&mut self, observation: FocusObservation<'_>) -> FocusVerdict {
+        if let Some(over) = self.over(&observation) {
+            return over;
         }
         let Some(front) = observation.front else {
             return FocusVerdict::default();
@@ -270,6 +309,60 @@ impl FocusGuard {
             return self.end(GuardEnd::UserSwitched);
         }
         self.observe(observation)
+    }
+
+    /// 几个对话的善后同时在盯时用：与 `observe_with_user` 相同，只是 `not_ours` 为真时，此刻在前台的第三个应用
+    /// 不归这一路管（最近动手的是别的对话，或别的对话正盯着它），不还、不记回报、不占次数。
+    ///
+    /// - 归不归这一路管看它跳上来的时候：放过一次，它留在前台期间就一直放过。管它的那一路可能先结束
+    ///   （认出是用户自己切的、还的次数用完），不能轮到这一路把它当成刚跳上来的还掉。它离开前台再跳上来
+    ///   是另一回事，按那时的 `not_ours` 判；
+    /// - 用户自己切到它的，这一路照样结束（与 `observe_with_user` 一样，不跟用户抢）。只在放过开始（这一路第一次
+    ///   放过它的那一眼）之后 `USER_ACTIVE_SECONDS` 秒内认，恰好到点也认，这段时间里每一眼都认：点击「光标下面是谁」
+    ///   由另一个线程判定，先看到它的那一眼可能还没判好。过了这段时间它早已在前台，这时的点击、松开 Cmd 是用户在
+    ///   它里面操作，不是切过来；认作切过来就会结束这一路，之后自己的目标跳上来没人还。所以之后的信号不理会，
+    ///   照旧放过、接着盯。它离开前台再跳上来重新起算；
+    /// - 目标不在前台了照常记下，目标下一次跳上来才认得出是刚跳上来的。
+    pub fn observe_among(
+        &mut self,
+        observation: FocusObservation<'_>,
+        user_switched: bool,
+        not_ours: bool,
+    ) -> FocusVerdict {
+        // 读不到前台的那一眼不算它离开了。
+        if let Some(front) = observation.front
+            && self.passed_over != Some(front.pid)
+        {
+            self.passed_over = None;
+        }
+        let passing = observation.front.filter(|front| {
+            !self.is_target(front)
+                && self.is_foreign(front)
+                && (not_ours || self.passed_over == Some(front.pid))
+        });
+        let Some(front) = passing else {
+            return self.observe_with_user(observation, user_switched);
+        };
+        if let Some(over) = self.over(&observation) {
+            return over;
+        }
+        self.target_in_front = false;
+        self.last_front = Some(front.pid);
+        if self.passed_over != Some(front.pid) {
+            self.passed_since = Some(observation.now);
+        }
+        self.passed_over = Some(front.pid);
+        let just_passed = self.passed_since.is_some_and(|since| {
+            observation
+                .now
+                .saturating_duration_since(since)
+                .as_secs_f64()
+                <= USER_ACTIVE_SECONDS
+        });
+        if user_switched && just_passed {
+            return self.end(GuardEnd::UserSwitched);
+        }
+        FocusVerdict::default()
     }
 
     /// 第三个应用：既不是目标，也不是动作前用户的前台。没记过动作前的前台（启动盯守）就一律不算。

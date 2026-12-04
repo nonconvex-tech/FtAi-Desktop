@@ -5,6 +5,7 @@
 
 use ftai_ext::{TypeModule, check_typescript};
 use ftai_plugin_computer_use::cursor_setting::CursorSetting;
+use ftai_plugin_computer_use::occupancy::{InUse, UsedApp};
 use ftai_plugin_computer_use::views::{
     FocusWindowParams, FrameItem, FramesParams, ViewCard, ViewCursor, ViewsParams,
 };
@@ -21,6 +22,8 @@ fn generated_typescript_is_current() {
             .add::<FramesParams>()
             .add::<FrameItem>()
             .add::<FocusWindowParams>()
-            .add::<CursorSetting>(),
+            .add::<CursorSetting>()
+            .add::<UsedApp>()
+            .add::<InUse>(),
     );
 }

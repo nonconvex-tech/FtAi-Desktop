@@ -9,6 +9,7 @@
 //! 必须自己写」的方法（如合成事件的投递）才不带：那时给默认实现反而会把「这边还没做」
 //! 藏起来，留下一句「能编译、跑起来什么都不做」的假成功。
 
+use crate::cursor::CursorSlot;
 use crate::focus_guard::{FrontApp, PointerOwner, SwitchSignals};
 use cu_protocol::{
     PermissionKind, PermissionsRequestResult, PermissionsStatus, Point, Rect, ViewFrame,
@@ -508,21 +509,19 @@ pub fn cursor_opacity(idle: Duration, fade_after: Duration) -> f64 {
     }
 }
 
-/// 去掉真实屏幕上的光标窗口（`cursor` 是它的窗口号，没显示时为 `None`）。
+/// 去掉真实屏幕上的全部光标窗口（`cursors` 是此刻显示着的光标窗口号，没有时为空）。
 ///
-/// 光标窗口是小程序自己的窗口，紧贴目标窗口上一层，常常正好停在下一次要点的位置上。平台层取「含住
-/// 某一点的窗口」「某一点最上层的窗口」这类事实时一律先经它去掉光标窗口，让路判定（用户的输入落在
-/// 哪个应用）、按坐标点击前的遮挡核对、真实光标动作的落点核对都看不到它。假系统同样调它。
-pub fn without_cursor_window(
-    windows: Vec<WindowAtPoint>,
-    cursor: Option<u32>,
-) -> Vec<WindowAtPoint> {
-    let Some(cursor) = cursor else {
+/// 光标窗口是小程序自己的窗口，紧贴目标窗口上一层，常常正好停在下一次要点的位置上；几个对话各有一个。
+/// 平台层取「含住某一点的窗口」「某一点最上层的窗口」这类事实时一律先经它去掉全部光标窗口，让路判定
+/// （用户的输入落在哪个应用）、按坐标点击前的遮挡核对、真实光标动作的落点核对都看不到它们。假系统不复现
+/// 光标窗口，这条规则由本函数的纯函数测试与实机覆盖。
+pub fn without_cursor_windows(windows: Vec<WindowAtPoint>, cursors: &[u32]) -> Vec<WindowAtPoint> {
+    if cursors.is_empty() {
         return windows;
-    };
+    }
     windows
         .into_iter()
-        .filter(|window| window.window_id != cursor)
+        .filter(|window| !cursors.contains(&window.window_id))
         .collect()
 }
 
@@ -1073,15 +1072,19 @@ pub trait System: Send + Sync + 'static {
     /// 不带默认实现：每个平台都得自己接窗口通知或定时查询。
     fn watch_window(&self, pid: i32, window_id: u32) -> Box<dyn WindowWatch>;
 
-    /// 显示真实屏幕上的光标，或按 `overlay` 挪位置、改层级、改透明度、播脉冲。光标窗口不接鼠标
-    /// （点击穿透到下面的窗口），也不进 AX 命中测试。
-    fn show_cursor_overlay(&self, overlay: CursorOverlay) -> Result<(), SystemError>;
+    /// 显示 `slot` 号光标，或按 `overlay` 挪位置、改层级、改透明度、播脉冲。每个编号一个光标窗口，
+    /// 第一次显示时建。光标窗口不接鼠标（点击穿透到下面的窗口），也不进 AX 命中测试。
+    fn show_cursor_overlay(
+        &self,
+        slot: CursorSlot,
+        overlay: CursorOverlay,
+    ) -> Result<(), SystemError>;
 
-    /// 隐藏真实屏幕上的光标。没显示时什么都不做，可重复调用。
-    fn hide_cursor_overlay(&self);
+    /// 收回 `slot` 号光标并释放它的光标窗口。没显示时什么都不做，可重复调用。
+    fn hide_cursor_overlay(&self, slot: CursorSlot);
 
-    /// 光标窗口的窗口号；没显示时为 `None`。给 [`without_cursor_window`] 用。
-    fn cursor_window(&self) -> Option<u32>;
+    /// 此刻显示着的全部光标窗口的窗口号；没有时为空。光标跟随时用它判断紧贴目标前面的是不是光标窗口。
+    fn cursor_windows(&self) -> Vec<u32>;
 
     /// 按窗口号查窗口此刻的状态（位置、是否最小化、在不在当前桌面）；窗口关了为 `None`。
     /// 光标盯目标窗口时用，只有窗口号、不知道属于哪个进程。光标显示期间每 `Limits::cursor_follow_poll`
