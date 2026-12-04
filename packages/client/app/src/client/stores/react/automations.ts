@@ -275,6 +275,12 @@ export function createAutomations(
     if (creationSessionId || !selected) return;
     if (!visibleTasks(tasks, filter, search).some(entry => entry.id === selected.taskId)) select(null);
   }
+  // 选中的会话（另开聊天时是某次运行的会话）或这里新建的聊天被永久删除时同样回到工作建议：任务本身可能还在，reconcile 管不到，
+  // 不处理的话主列会停在通用的「选择或新建会话」占位上。
+  lifetime.add(workspace.onSessionsRemoved((ids) => {
+    const { selected, creationSessionId } = store.getState();
+    if (ids.some((id) => id === selected?.sessionId || id === creationSessionId)) select(null);
+  }));
   const task = (id: string) =>
     store.getState().tasks.find((entry) => entry.id === id);
   const dirty = () => {
