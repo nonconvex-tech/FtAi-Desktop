@@ -448,7 +448,8 @@ function PluginErrorDialog({
  * 换版本时不再问。安装、更新与卸载失败用清晰对话框承载，避免长诊断铺满顶部提示条。
  */
 function usePluginActions() {
-  const manager = usePluginManagement(),
+  const cap = useCapabilities(),
+    manager = usePluginManagement(),
     app = useApplication(),
     { t, n } = useCoreMessages(),
     pluginTitle = usePluginTitle(),
@@ -668,11 +669,17 @@ function usePluginActions() {
       });
     },
   };
-  /** 卸载完了按结果提示：有目录正被占用、没能删掉时说明可以稍后在「存储空间」里删。 */
+  /**
+   * 卸载完了按结果提示：有目录正被占用、没能删掉时说明可以稍后在「存储空间」里删。在这个插件的详情页卸载的回到插件列表（同能力包、
+   * 技能与 MCP），卸载期间已离开详情页的不动。
+   */
   async function remove(plugin: ManagedPlugin, title: string, removeData: boolean) {
+    const location = cap.store.getState().location;
     const removed = await manager.remove(plugin.name, removeData);
-    // 卸载本身成功了，没删掉的目录只在文案里说明
-    if (removed)
+    if (removed) {
+      if (location.tab === "plugins" && location.id === plugin.name && cap.store.getState().location === location)
+        cap.navigate({ tab: "plugins" });
+      // 卸载本身成功了，没删掉的目录只在文案里说明
       notices.showNotice(
         "success",
         t(
@@ -682,7 +689,7 @@ function usePluginActions() {
           { name: title },
         ),
       );
-    else {
+    } else {
       const error = manager.store.getState().error;
       if (error) {
         showOperationError(
