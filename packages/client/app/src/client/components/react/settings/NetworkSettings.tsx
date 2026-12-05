@@ -210,7 +210,7 @@ export function NetworkSettings() {
                   key={url}
                   variant="outline"
                   size="xs"
-                  className={`h-6 gap-1.5 rounded-full px-2.5 font-mono text-2xs ${state.testUrl === url ? "border-primary/60 bg-primary/10 font-medium text-primary" : "text-muted-foreground hover:text-foreground"}`}
+                  className={`h-6 gap-1.5 rounded-full px-2.5 font-mono text-2xs ${state.testUrl === url ? "border-primary/60 bg-primary/10 font-medium text-link" : "text-muted-foreground hover:text-foreground"}`}
                   onClick={() => controller.setTestUrl(url)}
                 >
                   <span>{url}</span>

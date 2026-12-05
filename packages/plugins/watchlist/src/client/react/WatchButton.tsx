@@ -51,7 +51,7 @@ export function WatchButton(props: {
         props.iconOnly ? "size-5 [&_svg]:size-3" : "min-w-[4.5rem]",
         watched
           ? "text-muted-foreground hover:text-foreground"
-          : "border-primary text-primary hover:bg-primary/10 hover:text-primary",
+          : "border-primary text-link hover:bg-primary/10 hover:text-link",
         props.className,
       )}
     >

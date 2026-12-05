@@ -584,7 +584,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
               </span>
               {effective.length > 0 && (
                 <span
-                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-3xs font-medium tabular-nums text-primary"
+                  className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-primary/15 px-1 text-3xs font-medium tabular-nums text-link"
                   aria-hidden="true"
                 >
                   {effective.length}
@@ -792,7 +792,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                   }
                 }}
               >
-                <span className="text-sm font-medium text-primary">
+                <span className="text-sm font-medium text-link">
                   {effortLabel(displayEffort)}
                 </span>
                 <span className="flex min-w-0 max-w-full items-center gap-0.5 text-xs text-muted-foreground">

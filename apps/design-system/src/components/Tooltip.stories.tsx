@@ -68,6 +68,7 @@ export const 规格: Story = {
           <Rule>应用根部挂一个 TooltipProvider，相邻目标零延迟靠它共享计时。</Rule>
           <Rule>禁用的按钮收不到悬停。要说明为什么不可用，就像上面第三个例子那样包一层可聚焦的 span 再挂提示。</Rule>
           <Rule kind="dont">不要给已有文字的按钮再配同样内容的提示。</Rule>
+          <Rule kind="dont">不要用原生 title 属性代替提示，长文本截断后看全名的辅助场景除外。</Rule>
           <Rule kind="dont">不要在提示里放链接、按钮等可交互内容，用弹出层。</Rule>
         </Rules>
       </Section>

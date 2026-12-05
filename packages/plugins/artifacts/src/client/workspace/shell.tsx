@@ -268,7 +268,7 @@ export function CommentCountBadge(props: { readonly total: number; readonly hasD
       : 'bg-primary text-primary-foreground'
     : hasDraft
       ? 'bg-warning/15 text-warning'
-      : 'bg-primary/15 text-primary'
+      : 'bg-primary/15 text-link'
   return (
     <span
       className={`inline-flex min-w-5 shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 text-3xs font-medium tabular-nums ${tone}`}

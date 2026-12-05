@@ -1351,7 +1351,7 @@ export function TsPluginCenter({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className="truncate text-sm font-medium tracking-tight text-foreground group-hover:text-primary"
+                              className="truncate text-sm font-medium tracking-tight text-foreground group-hover:text-link"
                               title={name}
                             >
                               {name}
@@ -1439,7 +1439,7 @@ function OriginMark({ origin }: { origin: MarketOrigin }) {
     <span
       className={cn(
         "inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-2xs font-medium",
-        origin === "official" ? "bg-primary/10 text-primary" : "bg-secondary text-muted-foreground",
+        origin === "official" ? "bg-primary/10 text-link" : "bg-secondary text-muted-foreground",
       )}
     >
       {t(`capabilityCenter.tsPlugins.origin.${origin}`)}
@@ -1453,7 +1453,7 @@ function ExternalAddress({ url }: { url: string }) {
   return (
     <button
       type="button"
-      className="inline-flex items-center gap-1 text-primary hover:underline"
+      className="inline-flex items-center gap-1 text-link hover:underline"
       onClick={() => void cap.services.openExternal(url)}
     >
       {url}
@@ -1670,7 +1670,7 @@ export function TsPluginDetail({ name }: { name: string }) {
             {!!listing.versions.length && (
               <button
                 type="button"
-                className="ml-3 text-primary hover:underline"
+                className="ml-3 text-link hover:underline"
                 onClick={() => document.getElementById(versionsId)?.scrollIntoView({ block: "start" })}
               >
                 {t("capabilityCenter.tsPlugins.versionHistory")}
@@ -1815,7 +1815,7 @@ export function TsPluginDetail({ name }: { name: string }) {
             {listing.versions.length > VERSION_LIMIT && !allVersions && (
               <button
                 type="button"
-                className="self-start py-3 text-xs text-primary hover:underline"
+                className="self-start py-3 text-xs text-link hover:underline"
                 onClick={() => setExpandedVersions(name)}
               >
                 {t("capabilityCenter.tsPlugins.showAllVersions", { count: listing.versions.length })}

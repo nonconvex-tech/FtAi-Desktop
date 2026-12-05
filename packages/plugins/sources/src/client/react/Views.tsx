@@ -119,7 +119,7 @@ export function createViews(scope: MessageScope) {
 
   function Pages({ pages, open }: { pages: readonly WebPage[]; open(url: string): void }) {
     return <ul className="mt-1 space-y-0.5">{pages.map(page => <li key={page.url}>
-      <button type="button" className="soft-ring block max-w-full truncate rounded-sm text-left text-xs text-primary hover:underline focus-visible:soft-ring-active" title={page.url} onClick={() => open(page.url)}>{page.title}</button>
+      <button type="button" className="soft-ring block max-w-full truncate rounded-sm text-left text-xs text-link hover:underline focus-visible:soft-ring-active" title={page.url} onClick={() => open(page.url)}>{page.title}</button>
     </li>)}</ul>
   }
 

@@ -990,7 +990,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
             {parent ? (
               <button
                 type="button"
-                className="soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
+                className="soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-link hover:underline focus-visible:soft-ring-active"
                 onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
               >
                 {t("capabilityCenter.sourcePlugin", {
@@ -1133,7 +1133,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
               <Button
                 variant="ghost"
                 size="xs"
-                className="gap-1.5 text-xs text-primary hover:text-primary"
+                className="gap-1.5 text-xs text-link hover:text-link"
                 onClick={() => void app.content.revealFile(skill.path)}
               >
                 <IconFolderOpen className="size-3.5" />
@@ -1316,7 +1316,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             {parent && (
               <button
                 type="button"
-                className="soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
+                className="soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-link hover:underline focus-visible:soft-ring-active"
                 onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
               >
                 {t("capabilityCenter.sourcePlugin", {
@@ -1707,7 +1707,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               {parent ? (
                 <button
                   type="button"
-                  className="soft-ring cursor-pointer rounded text-primary hover:underline focus-visible:soft-ring-active"
+                  className="soft-ring cursor-pointer rounded text-link hover:underline focus-visible:soft-ring-active"
                   onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
                 >
                   {t("capabilityCenter.mcp.sourcePackReadonly", {

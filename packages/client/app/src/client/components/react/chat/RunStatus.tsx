@@ -18,7 +18,7 @@ export function TodoChecklist({ todos }: { todos: readonly ChatTodo[] }) {
   return <ul className="flex min-w-0 flex-col gap-0.5">{todos.map((todo, index) => {
     const Glyph = todo.status === 'completed' ? IconCircleCheck : todo.status === 'inProgress' ? IconCircleDot : IconCircle
     return <li key={index} className={'flex min-w-0 items-start gap-2 '+(todo.status === 'inProgress' ? 'text-foreground' : 'text-muted-foreground')}>
-      <Glyph className={'h-[1lh] w-3.5 shrink-0 '+(todo.status === 'completed' ? 'text-success' : todo.status === 'inProgress' ? 'text-primary' : '')} aria-hidden="true" />
+      <Glyph className={'h-[1lh] w-3.5 shrink-0 '+(todo.status === 'completed' ? 'text-success' : todo.status === 'inProgress' ? 'text-link' : '')} aria-hidden="true" />
       <span className="sr-only">{t('chat.todo.status.'+todo.status)}</span><span className={'min-w-0 flex-1 wrap-anywhere '+(todo.status === 'completed' ? 'line-through' : '')}>{todo.content}</span>
     </li>
   })}</ul>

@@ -562,7 +562,7 @@ export function DataSourcesSettings() {
                       )
                     )}
                     {controller.updateFor(source.id) && (
-                      <span className={`${BADGE} bg-primary/10 text-primary`}>
+                      <span className={`${BADGE} bg-primary/10 text-link`}>
                         {t("settings.dataSources.badges.updateAvailable")}
                       </span>
                     )}

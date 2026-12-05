@@ -15,7 +15,7 @@ declare module "vitest" {
 }
 
 /**
- * UI 风格规范核心红线的静态守卫：
+ * UI 风格规范核心红线的静态守卫（规范本身见 packages/design-system 的 README 与 Storybook）：
  * 1. 禁止新增 `text-[Npx]` 任意像素字号；
  * 2. 禁止新增 Tailwind 调色板刻度色（`red-500`、`emerald-700` 等）；
  * 3. 禁止新增硬聚焦环（`focus-visible:ring-2`、`ring-offset-*`）；

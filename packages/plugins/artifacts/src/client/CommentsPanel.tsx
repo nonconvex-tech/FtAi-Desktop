@@ -323,7 +323,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
           {pendingAnchor && pendingMeta && (
             <div className="flex flex-col gap-2 rounded-md border border-primary/50 bg-background p-2.5 shadow-xs">
               <div className="flex items-center justify-between gap-1.5 text-2xs">
-                <span className="inline-flex items-center gap-1 font-medium text-primary">
+                <span className="inline-flex items-center gap-1 font-medium text-link">
                   {pendingAnchor.kind === 'point' ? (
                     <IconPin className="size-3" aria-hidden="true" />
                   ) : pendingAnchor.kind === 'area' ? (
@@ -421,7 +421,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
               thread.status === 'draft'
                 ? 'bg-warning/15 text-warning'
                 : thread.status === 'open'
-                  ? 'bg-primary/15 text-primary'
+                  ? 'bg-primary/15 text-link'
                   : 'bg-success/15 text-success'
             const statusText =
               thread.status === 'draft'

@@ -146,7 +146,7 @@
   padding: 0.0625rem 0.3125rem;
   background: color-mix(in oklch, var(--primary) 9%, transparent);
   box-shadow: 0 0 0 0.5px color-mix(in oklch, var(--primary) 22%, transparent);
-  color: var(--primary);
+  color: var(--link);
   font-size: 0.8125rem;
   font-weight: 500;
   line-height: 1.25;
@@ -163,7 +163,7 @@
   padding: 0.0625rem 0.3125rem;
   background: color-mix(in oklch, var(--primary) 9%, transparent);
   box-shadow: 0 0 0 0.5px color-mix(in oklch, var(--primary) 22%, transparent);
-  color: var(--primary);
+  color: var(--link);
   font-size: 0.8125rem;
   font-weight: 500;
   line-height: 1.25;

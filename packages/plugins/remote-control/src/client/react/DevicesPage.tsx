@@ -103,7 +103,7 @@ function MetaChip({ children, mono = false, tone = 'muted' }: { children: ReactN
     : tone === 'warning'
       ? 'bg-warning/12 text-warning'
       : tone === 'primary'
-        ? 'bg-primary/10 text-primary'
+        ? 'bg-primary/10 text-link'
         : 'bg-muted text-muted-foreground'
   return (
     <span className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-md px-1.5 text-2xs font-medium ${mono ? 'font-mono tabular-nums' : ''} ${toneClass}`}>
@@ -682,7 +682,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                 <ul className="space-y-1.5 text-xs text-muted-foreground">
                   {(['promo.pointAway', 'promo.pointLocal'] as const).map((key) => (
                     <li key={key} className="flex items-start gap-2">
-                      <IconCheck className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                      <IconCheck className="mt-0.5 size-3.5 shrink-0 text-link" aria-hidden="true" />
                       <span>{t(key)}</span>
                     </li>
                   ))}

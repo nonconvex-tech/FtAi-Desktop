@@ -103,7 +103,7 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
     // 模型给出的网络图只作为待确认的链接，不进入 img.src；与 Markdown 图片的外链门禁一致。
     if (source && /^https?:\/\//i.test(source)) {
       const open = (event: MouseEvent<HTMLAnchorElement>) => { if (event.button !== 0 && event.button !== 1) return; event.preventDefault(); event.stopPropagation(); void application.content.requestLink(source, undefined, undefined, () => live.current) }
-      return <a href="#" data-resource-href={source} className="markdown-image-remote text-primary underline" title={source} onClick={open} onAuxClick={open}>{t('chat.image.link', { alt: name })}</a>
+      return <a href="#" data-resource-href={source} className="markdown-image-remote text-link underline" title={source} onClick={open} onAuxClick={open}>{t('chat.image.link', { alt: name })}</a>
     }
     if (thumbnail) return <span className={'flex items-center justify-center text-muted-foreground '+THUMBNAIL_FRAME_CLASS+' '+(compact ? 'size-[54px]' : 'size-20')} title={name}><IconPhoto className="size-6" aria-hidden="true" /><span className="sr-only">{t('chat.image.unavailable', { alt: name })}</span></span>
     if (source && /^https?:/i.test(source)) return <Button size="xs" variant="link" onClick={() => void application.content.requestLink(source)}>{t('chat.image.link', { alt: name })}</Button>

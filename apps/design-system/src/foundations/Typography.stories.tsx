@@ -32,7 +32,7 @@ export const 字阶: Story = {
         </div>
       </Section>
 
-      <Section title="字重" note="400 正文、500 控件与强调、600 标题。现有默认字重 430 只对可变西文字体生效：macOS 实测 430 下苹方仍是 Regular、西文变粗，中西混排粗细不一（Windows 未测），目标改回 400。">
+      <Section title="字重" note="400 正文、500 控件与强调、600 标题。默认字重是 400，不用 430 这类中间档：它只对可变西文字体生效，macOS 实测 430 下苹方仍是 Regular、西文变粗，中西混排粗细不一（Windows 未测）。">
         <div className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-background p-6 md:grid-cols-3">
           {[
             ["font-normal", "400 Regular", "正文与描述"],

@@ -62,7 +62,7 @@ export function AccountMenu() {
   // 触发按钮与菜单账号卡片共用头像内容，尺寸分两档：按钮 28px、卡片 36px。
   const avatar = (size: "trigger" | "card") => (
     <span
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-primary ${size === "card" ? "size-9" : "size-7"}`}
+      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-link ${size === "card" ? "size-9" : "size-7"}`}
     >
       {user?.avatar && !failedAvatar ? (
         <img

@@ -23,7 +23,7 @@ export const FeaturePage = forwardRef<HTMLDivElement, FeaturePageProps>(function
 })
 
 export function FeatureBadge({ icon: Icon }: { icon: Icon }) {
-  return <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Icon className="size-5" /></span>
+  return <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-link"><Icon className="size-5" /></span>
 }
 
 /** 名字首字的头像，给人、会话、团队和账户。「[运维]张三」这类前缀不算名字。 */
@@ -132,7 +132,7 @@ export function FeatureTiles({ items }: FeatureTilesProps) {
   return <div className="grid gap-3 sm:grid-cols-3">
     {items.map(({ key, icon: TileIcon, title, description, onClick }) => {
       const body = <>
-        <TileIcon className="size-5 text-primary" />
+        <TileIcon className="size-5 text-link" />
         <span>
           <span className="block text-sm font-medium leading-5">{title}</span>
           {description && <span className="mt-1 block text-xs leading-5 text-muted-foreground">{description}</span>}

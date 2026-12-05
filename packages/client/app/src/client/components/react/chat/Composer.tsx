@@ -512,7 +512,7 @@ export function Composer({ session, globalKeyboardNavigation = true }: { session
       <span className={className}>
         {item.highlight
           ? highlightMatches(item.label, query).map((part, index) => (
-              <span key={index} className={part.match ? 'text-primary' : undefined}>
+              <span key={index} className={part.match ? 'text-link' : undefined}>
                 {part.text}
               </span>
             ))

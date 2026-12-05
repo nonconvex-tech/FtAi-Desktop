@@ -28,7 +28,7 @@ const DIFF = [
 ]
 
 const PHASES = [
-  ["1", "token 换值不换名", "在应用的 index.css 里按本系统改值、补上状态层、动效、层级、link 等新 token；旧名保留为别名。插件 SDK 的 27 个公开 token 名字不变。风险最低，全局观感先变。"],
+  ["1", "token 换值不换名", "应用的 index.css 直接引入 packages/design-system 的 tokens.css，状态层、动效、层级、link 等新 token 随之可用；旧名在应用里保留为别名。插件 SDK 公开的 token 名不变。（已完成）"],
   ["2", "基础组件内置交互", "Button 加按压与 loading、新增 Spinner / Badge / Skeleton / EmptyState / Tabs / SegmentedControl / Checkbox，并从插件 SDK 导出。插件不改代码就拿到新反馈。"],
   ["3", "替换手写与守卫棘轮", "替换 156 处手写 spinner、49 处插件手写按钮、7 处各自实现的 tablist。ui-style-guard 改成按文件计数只减不增，新规则先统计后拦截。"],
   ["4", "清理与收尾", "组件级 token 移回组件旁；按钮旧尺寸别名下线；自选插件（体量最大）最后分阶段迁移。"],

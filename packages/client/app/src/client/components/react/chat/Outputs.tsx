@@ -90,7 +90,7 @@ function LocalOutputs({ message, cwd }: { message: ChatMessage; cwd?: string }) 
     {message.report && <ReportCard report={message.report} cwd={cwd} />}
     {artifacts.map(artifact => { const Icon = ARTIFACT_ICONS[artifact.kind], type = t('generatedArtifact.kinds.'+artifact.kind), error = errors[artifact.path], revealLabel = t(revealInFileManagerKey())
       return <section key={artifact.path} className="overflow-hidden rounded-surface border border-border/70 bg-background" aria-label={t('generatedArtifact.cardLabel', { type, title: artifact.title })}><div className="flex items-center gap-3 px-3 py-3">
-        <div className="flex size-9 shrink-0 items-center justify-center text-primary"><Icon className="size-4" aria-hidden="true" /></div>
+        <div className="flex size-9 shrink-0 items-center justify-center text-link"><Icon className="size-4" aria-hidden="true" /></div>
         <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{artifact.title}</p><p className="mt-0.5 text-xs text-muted-foreground">{type}</p>{error && <p className="mt-1 text-xs text-destructive" role="alert">{t(error)}</p>}</div>
         {isSidebarPreviewArtifactKind(artifact.kind) ? <div className="flex shrink-0 items-center gap-1">
           <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="text-muted-foreground hover:text-foreground" aria-label={revealLabel} onClick={() => void application.content.revealFile(artifact.path).catch(() => application.foundation.notices.showNotice('error', t('sidePanel.tabMenu.file.revealFailed')))}><IconFolderOpen aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{revealLabel}</TooltipContent></Tooltip>

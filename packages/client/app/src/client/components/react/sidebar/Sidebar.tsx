@@ -977,7 +977,7 @@ export const Sidebar = memo(function Sidebar({
             clearable && (
               <button
                 type="button"
-                className="soft-ring shrink-0 rounded-md text-xs font-normal text-primary hover:underline focus-visible:soft-ring-active"
+                className="soft-ring shrink-0 rounded-md text-xs font-normal text-link hover:underline focus-visible:soft-ring-active"
                 onClick={sidebar.clearRead}
               >
                 {t('sidebar.attention.clearRead')}
@@ -1909,7 +1909,7 @@ export function ProjectHoverCard({
             }}
           >
             {project.pinned ? (
-              <IconPinnedFilled className="size-3.5 text-primary" />
+              <IconPinnedFilled className="size-3.5 text-link" />
             ) : (
               <IconPinned className="size-3.5" />
             )}
@@ -2269,7 +2269,7 @@ const SessionRow = memo(function SessionRow({
               >
                 {/* 同形图钉：已置顶为 filled 加主题色，未置顶为描边，靠实心与否区分 */}
                 {session.pinned ? (
-                  <IconPinnedFilled className="size-3 text-primary" />
+                  <IconPinnedFilled className="size-3 text-link" />
                 ) : (
                   <IconPinned className="size-3 text-muted-foreground" />
                 )}

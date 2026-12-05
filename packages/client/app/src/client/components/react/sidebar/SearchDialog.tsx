@@ -27,7 +27,7 @@ function Highlight({ title, query }: { title: string; query: string }) {
     if (index < 0) break
     parts.push(
       title.slice(cursor, index),
-      <mark key={index} className="bg-transparent font-semibold text-primary">
+      <mark key={index} className="bg-transparent font-semibold text-link">
         {title.slice(index, index + needle.length)}
       </mark>
     )

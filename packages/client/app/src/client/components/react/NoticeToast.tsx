@@ -38,7 +38,7 @@ export function NoticeToast({ application, page = false }: { application: ReactA
       controller.showNotice('error', messages.t('shell.noticeActionFailed'))
     }
   }
-  const actions = current.actions?.map((action, index) => <button key={index} type="button" className="soft-ring rounded-sm font-medium text-primary hover:underline focus-visible:soft-ring-active" onClick={() => run(index)}>{action.label}</button>) ?? []
+  const actions = current.actions?.map((action, index) => <button key={index} type="button" className="soft-ring rounded-sm font-medium text-link hover:underline focus-visible:soft-ring-active" onClick={() => run(index)}>{action.label}</button>) ?? []
   const plain = !actions.length
   return createPortal(<div role="status" aria-live="polite" aria-atomic="true" className={cn(
     'react-foundation-notice surface-card z-[120] flex items-center gap-2 px-3 py-2 text-sm',

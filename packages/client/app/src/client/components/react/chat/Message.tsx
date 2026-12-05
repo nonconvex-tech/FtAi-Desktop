@@ -229,7 +229,7 @@ function ChatRetryStatus({ state }: { state: ChatRetryState }) {
   const { t } = useCoreMessages()
   const attempt = state.attempt ? t(state.maxAttempts ? 'chat.message.retryAttemptOf' : 'chat.message.retryAttempt', { attempt: state.attempt, maxAttempts: state.maxAttempts }) : ''
   return <div className="flex min-h-7 items-start gap-1.5 text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
-    <IconLoader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
+    <IconLoader2 className="mt-0.5 size-4 shrink-0 animate-spin text-link motion-reduce:animate-none" aria-hidden="true" />
     <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center gap-1.5"><span className="font-medium text-foreground">{t('chat.message.retrying')}</span>{attempt && <><span aria-hidden="true">·</span><span className="text-xs tabular-nums">{attempt}</span></>}</div>
       <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{t('chat.message.retryReason', { reason: t(chatErrorTitleKey(state.error)) })}</p>

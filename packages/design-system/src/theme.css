@@ -1,0 +1,313 @@
+/*
+ * 设计系统的 Tailwind v4 预设：token + 映射 + 交互原语 + 基础样式。
+ * 由使用方在 `@import "tailwindcss"` 之后引入，扫描范围（@source）也由使用方给，见 README。
+ * 应用目前还用着 Tailwind 默认的调色板、字号与圆角档，只引入 tokens.css；第 4 阶段清理后再整份引入本文件。
+ */
+@import "./tokens.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * 清空 Tailwind 自带的调色板、字号、圆角、阴影与缓动，只留下面登记的语义档位：
+ * 写出 red-500、text-lg、rounded-3xl 这类类名时不会生成样式，漂移在构建期就被挡住。
+ * 间距沿用 Tailwind 默认的 4px 步进。
+ */
+@theme {
+  --color-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+  --ease-*: initial;
+  --animate-*: initial;
+}
+
+@theme inline {
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-white: oklch(1 0 0);
+  --color-black: oklch(0 0 0);
+
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-card: var(--card);
+  --color-popover: var(--popover);
+  --color-muted: var(--muted);
+  --color-muted-hover: var(--muted-hover);
+  --color-muted-pressed: var(--muted-pressed);
+  --color-foreground: var(--foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-faint-foreground: var(--faint-foreground);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-border-subtle: var(--border-subtle);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-input: var(--input);
+  --color-input-hover: var(--input-hover);
+  --color-thumb: var(--thumb);
+  --color-hover: var(--state-hover);
+  --color-selected: var(--state-selected);
+  --color-pressed: var(--state-pressed);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-pressed: var(--primary-pressed);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-subtle: var(--primary-subtle);
+  --color-link: var(--link);
+  --color-destructive: var(--destructive);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-destructive-solid-hover: var(--destructive-solid-hover);
+  --color-destructive-solid-pressed: var(--destructive-solid-pressed);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-market-up: var(--market-up);
+  --color-market-down: var(--market-down);
+  --color-market-flat: var(--market-flat);
+  --color-ring: var(--ring);
+  --color-overlay: var(--overlay);
+
+  /* 字号：7 档语义角色，行高随档位给定 */
+  --text-caption: 11px;
+  --text-caption--line-height: 16px;
+  --text-small: 12px;
+  --text-small--line-height: 18px;
+  --text-control: 13px;
+  --text-control--line-height: 18px;
+  --text-body: 14px;
+  --text-body--line-height: 22px;
+  --text-subtitle: 16px;
+  --text-subtitle--line-height: 24px;
+  --text-title: 20px;
+  --text-title--line-height: 28px;
+  --text-headline: 24px;
+  --text-headline--line-height: 32px;
+  --leading-reading: 1.65;
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  /* 圆角五档，取值与同心原则见 tokens.css */
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
+  --radius-full: var(--radius-full);
+
+  --shadow-raised: var(--shadow-raised);
+  --shadow-overlay: var(--shadow-overlay);
+  --shadow-modal: var(--shadow-modal);
+
+  /* 控件高度：24 / 28 / 32 / 36 / 40，默认 32 */
+  --spacing-control-xs: 24px;
+  --spacing-control-sm: 28px;
+  --spacing-control-md: 32px;
+  --spacing-control-lg: 36px;
+  --spacing-control-xl: 40px;
+
+  --ease-enter: var(--ease-enter);
+  --ease-exit: var(--ease-exit);
+  --ease-move: var(--ease-move);
+  --ease-spring: var(--ease-spring);
+
+  /* 弹层与对话框的进出场。transform-origin 由 Radix 给出，弹层从触发点长出来 */
+  --animate-pop-in: ds-pop-in var(--duration-base) var(--ease-enter) both;
+  --animate-pop-out: ds-fade-out var(--duration-fast) var(--ease-exit) both;
+  --animate-fade-in: ds-fade-in var(--duration-moderate) var(--ease-enter) both;
+  --animate-fade-out: ds-fade-out var(--duration-base) var(--ease-exit) both;
+  --animate-dialog-in: ds-dialog-in var(--duration-slow) var(--ease-enter) both;
+  --animate-dialog-out: ds-dialog-out var(--duration-base) var(--ease-exit) both;
+  --animate-spin: ds-spin 0.8s linear infinite;
+  --animate-shake: ds-shake var(--duration-slow) var(--ease-move);
+  /* 就地出现的小块内容：错误文字、切换后的面板、结果提示 */
+  --animate-appear: ds-fade-in var(--duration-base) var(--ease-enter) both;
+  /* 运行中的呼吸光晕：只在透明度间往返 */
+  --animate-breathe: ds-fade-in 1s var(--ease-move) infinite alternate;
+  --animate-shimmer: ds-shimmer 1.6s linear infinite;
+  /* 结果确认：对勾、复制成功的图标以弹簧弹出 */
+  --animate-check-in: ds-check-in var(--duration-moderate) var(--ease-spring) both;
+  /* 行情数值变化：底色闪一下再褪去，不做位移，高频刷新也不晃眼 */
+  --animate-tick-up: ds-tick-up 900ms var(--ease-exit) both;
+  --animate-tick-down: ds-tick-down 900ms var(--ease-exit) both;
+}
+
+@keyframes ds-pop-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--ds-enter-x, 0), var(--ds-enter-y, 0)) scale(var(--enter-scale));
+  }
+}
+@keyframes ds-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes ds-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes ds-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--dialog-enter-offset)) scale(var(--dialog-enter-scale));
+  }
+}
+@keyframes ds-dialog-out {
+  to {
+    opacity: 0;
+    transform: scale(var(--dialog-enter-scale));
+  }
+}
+@keyframes ds-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+/* 错误抖动：左右各两次，幅度递减。减少动态效果时由 .ds-shake 的降级规则换成描边闪烁 */
+@keyframes ds-shake {
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  20% {
+    transform: translateX(-4px);
+  }
+  40% {
+    transform: translateX(4px);
+  }
+  60% {
+    transform: translateX(-2px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+@keyframes ds-check-in {
+  from {
+    opacity: 0;
+    transform: scale(var(--pop-scale));
+  }
+}
+@keyframes ds-tick-up {
+  from {
+    background-color: color-mix(in oklab, var(--market-up) 22%, transparent);
+  }
+}
+@keyframes ds-tick-down {
+  from {
+    background-color: color-mix(in oklab, var(--market-down) 22%, transparent);
+  }
+}
+@keyframes ds-shimmer {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+@layer base {
+  /* 正文字号设在 body 而不是 html：rem 保持 16px，Tailwind 的 0.25rem 间距单位才是 4px */
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    background: var(--background);
+    color: var(--foreground);
+  }
+  body {
+    font-size: 14px;
+    line-height: 22px;
+  }
+  * {
+    border-color: var(--border);
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 24%, transparent);
+  }
+  /* 数字默认等宽：行情、计数、时间对齐不靠逐处补类 */
+  .num,
+  table,
+  time {
+    font-variant-numeric: tabular-nums;
+  }
+  code,
+  kbd,
+  pre {
+    font-family: var(--font-mono);
+  }
+}
+
+/*
+ * 焦点环：只在键盘聚焦时出现，出现时不加过渡（跟手）。
+ * 2px 实线 + 2px 间隙，对页面底色对比度 ≥ 3:1。
+ */
+@utility focus-ring {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  &:focus-visible {
+    outline-color: var(--ring);
+  }
+}
+/* 输入类控件的焦点：描边换成强调色，外加 3px 柔光，不用偏移的外框 */
+@utility focus-field {
+  &:focus-visible,
+  &:focus-within {
+    border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 22%, transparent);
+  }
+}
+
+/*
+ * 按压反馈：按下 60ms 内缩到 --press-scale，松开用弹簧回到原位（160ms）。
+ * 背景色的切换不走过渡（hover/active 颜色瞬时），只有 transform 有时长。
+ * 图标按钮加 pressable-icon，把幅度换成 --press-scale-icon。
+ */
+@utility pressable {
+  transition: transform var(--duration-base) var(--ease-spring);
+  &:active:not(:disabled):not([aria-disabled="true"]) {
+    transform: scale(var(--ds-press-scale, var(--press-scale)));
+    transition-duration: var(--duration-press);
+    transition-timing-function: var(--ease-exit);
+  }
+}
+@utility pressable-icon {
+  --ds-press-scale: var(--press-scale-icon);
+}
+@utility press-none {
+  --ds-press-scale: 1;
+}
+
+/* 弹层朝弹出方向位移 4px 进场（配合 animate-pop-in） */
+@utility pop-from-side {
+  &[data-side="bottom"] {
+    --ds-enter-y: calc(var(--enter-offset) * -1);
+  }
+  &[data-side="top"] {
+    --ds-enter-y: var(--enter-offset);
+  }
+  &[data-side="left"] {
+    --ds-enter-x: var(--enter-offset);
+  }
+  &[data-side="right"] {
+    --ds-enter-x: calc(var(--enter-offset) * -1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* 抖动换成一次描边闪烁；骨架停在静态底色；旋转放慢但保留（它是状态，不是装饰） */
+  .animate-shake {
+    animation: none;
+    box-shadow: 0 0 0 2px var(--destructive);
+  }
+  .animate-shimmer {
+    animation: none;
+  }
+  .animate-spin {
+    animation-duration: 1.6s;
+  }
+}

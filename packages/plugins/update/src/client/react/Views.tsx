@@ -122,7 +122,7 @@ export function createViews(runtime: Updater, messages: MessageScope) {
       const busy = ['checking', 'downloading', 'installing', 'restarting'].includes(state.status)
       const notes = visibleNotes(state, scope.locale()), title = statusTitle(state, t), description = statusDescription(state, t)
       const Icon = busy ? IconLoader2 : state.status === 'available' ? IconCircleArrowUp : state.status === 'latest' || state.status === 'ready-to-install' ? IconCircleCheck : state.status === 'error' ? IconAlertCircle : IconRefresh
-      const iconColor = state.status === 'available' ? 'text-primary' : state.status === 'latest' || state.status === 'ready-to-install' ? 'text-success' : state.status === 'error' ? 'text-destructive' : 'text-muted-foreground'
+      const iconColor = state.status === 'available' ? 'text-link' : state.status === 'latest' || state.status === 'ready-to-install' ? 'text-success' : state.status === 'error' ? 'text-destructive' : 'text-muted-foreground'
       // KB/MB 固定一位小数（5.0 MB）；单位名交给 Intl，不手写。
       const bytes = (value: number) => {
         const divisor = value >= 1024 ** 2 ? 1024 ** 2 : value >= 1024 ? 1024 : 1, digits = divisor === 1 ? 0 : 1

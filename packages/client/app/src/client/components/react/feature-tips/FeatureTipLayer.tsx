@@ -71,6 +71,7 @@ function FeatureTipCard({ tip, anchor, onDismiss, onAction, onEscape }: { tip: S
         </> : <p className="text-xs leading-5 text-primary-foreground">{t(tip.description, tip.params)}</p>}
         <div className="mt-3 flex justify-end gap-1">
           <Button size="xs" variant="ghost" className="text-primary-foreground/90 hover:bg-primary-foreground/15 hover:text-primary-foreground active:bg-primary-foreground/20" onClick={onDismiss}>{t(tip.dismissLabel)}</Button>
+          {/* 主色卡片上的反色按钮：白底配主色字（主色压白字的反面，对比相同）；不能用 text-link，深色下链接色是浅蓝，压白底不够对比。 */}
           <Button size="xs" className="bg-primary-foreground text-primary shadow-none hover:bg-primary-foreground/90 active:bg-primary-foreground/80" onClick={onAction}>{t(tip.actionLabel)}</Button>
         </div>
         <Primitive.Arrow width={14} height={7} className="fill-primary" />

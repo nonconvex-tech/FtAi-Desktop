@@ -39,7 +39,7 @@ import {
 
 const pillBase = 'inline-flex h-4.5 shrink-0 items-center rounded-full px-1.5 text-2xs font-medium leading-4.5'
 const pillTone: Record<'question' | 'approval', string> = {
-  question: `${pillBase} bg-primary/12 text-primary`,
+  question: `${pillBase} bg-primary/12 text-link`,
   approval: `${pillBase} bg-success/12 text-success`
 }
 

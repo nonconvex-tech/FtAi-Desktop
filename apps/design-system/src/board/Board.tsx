@@ -73,7 +73,7 @@ const DURATIONS: [string, number][] = [
   ["slower", 450],
 ]
 const PHASES = [
-  ["token 换值不换名", "改应用 index.css 的取值，补状态层、动效、层级 token；SDK 公开的 27 个名字不变。"],
+  ["token 换值不换名", "应用直接引入设计系统的 tokens.css，旧名保留为别名；SDK 公开的 token 名不变。"],
   ["基础组件内置交互", "Button 按压与 loading，新增 Spinner、Badge、Skeleton、Tabs 等并从 SDK 导出。"],
   ["替换手写与守卫棘轮", "替换 156 处手写 spinner、49 处插件手写按钮；风格守卫按文件计数只减不增。"],
   ["清理与收尾", "组件级 token 回到组件旁，旧尺寸别名下线，自选插件最后分阶段迁移。"],

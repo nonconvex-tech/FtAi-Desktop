@@ -86,6 +86,7 @@ export const 规格: Story = {
       <Section title="使用规则">
         <Rules>
           <Rule>一句话说结果：「已归档」「已复制链接」，不用句号。</Rule>
+          <Rule>句子里带可点击的词时，用 Intlify 的 renderParts 拼装，不按中文语序手拼字符串。操作失败另发一条错误提示。</Rule>
           <Rule>失败要说原因；能重试的，把「重试」做成操作按钮。</Rule>
           <Rule>能撤销的操作直接执行，再给一条带「撤销」的提示，不弹确认框。</Rule>
           <Rule kind="dont">不要用轻提示让用户做决定，那是对话框。</Rule>

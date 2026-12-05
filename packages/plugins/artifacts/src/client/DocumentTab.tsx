@@ -652,7 +652,7 @@ export function createDocumentTabComponent(deps: {
                           aria-current={isActive ? 'true' : undefined}
                           onClick={() => handleJumpToHeading(section.id)}
                           className={`flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs ${
-                            isActive ? 'bg-primary/10 font-medium text-primary' : 'text-foreground hover:bg-muted'
+                            isActive ? 'bg-primary/10 font-medium text-link' : 'text-foreground hover:bg-muted'
                           }`}
                         >
                           <span className="flex min-w-0 items-center gap-1.5">

@@ -187,7 +187,7 @@ export function ReviewCommentChip({
                       <TooltipTrigger asChild>
                         <button
                           type="button"
-                          className="soft-ring rounded-sm font-medium text-primary hover:underline focus-visible:soft-ring-active"
+                          className="soft-ring rounded-sm font-medium text-link hover:underline focus-visible:soft-ring-active"
                           onClick={(event) => {
                             event.stopPropagation()
                             openFile(comment)

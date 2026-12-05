@@ -1276,7 +1276,7 @@ export function createView(
             >
               <span
                 role="status"
-                className="shrink-0 px-1 text-xs font-medium tabular-nums text-primary"
+                className="shrink-0 px-1 text-xs font-medium tabular-nums text-link"
               >
                 {t("deletion.batch.selected", { count: messages.n(chosen.length) }, chosen.length)}
               </span>

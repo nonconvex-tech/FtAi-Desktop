@@ -346,6 +346,6 @@ function DownloadStatus({
             ? [IconAlertTriangle, "text-warning"]
             : d.status === "paused"
               ? [IconPlayerPause, "text-muted-foreground"]
-              : [IconLoader2, "animate-spin text-primary"];
+              : [IconLoader2, "animate-spin text-link"];
   return <Icon className={"size-4 shrink-0 " + color} />;
 }

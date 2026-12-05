@@ -2,6 +2,9 @@
 @import "tailwindcss" source("..");
 /* 一方插件界面一半的类名也由这份样式生成：构建时按插件运行时的依赖补上它们的 @source，见 packages/client/app/vite.config.ts。 */
 @import "tw-animate-css";
+/* 设计 token 的唯一真源：语义色、状态层、圆角、层级、动效的取值都在 packages/design-system 里改，
+   本文件只给应用自己的旧名做别名、放组件级 token。规则见该包的 README 与 Storybook（apps/design-system）。 */
+@import "@ftai/design-system/tokens.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -23,6 +26,10 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  /* 实心危险底（压白字的按钮）与它的悬停、按下档；错误文字与图标仍用 destructive */
+  --color-destructive-solid: var(--destructive-solid);
+  --color-destructive-solid-hover: var(--destructive-solid-hover);
+  --color-destructive-solid-pressed: var(--destructive-solid-pressed);
   --color-link: var(--link);
   --color-border: var(--border);
   --color-input: var(--input);
@@ -61,14 +68,14 @@
   --color-border-heavy: var(--border-heavy);
   --color-border-light: var(--border-light);
 
-  /* 圆角五档 4 / 6 / 8 / 12 / 16，由 --radius（12px）派生；嵌套时内圆角 = 外圆角 − 内边距。 */
-  --radius-xs: calc(var(--radius) - 8px);
-  --radius-sm: calc(var(--radius) - 6px);
-  --radius-md: calc(var(--radius) - 4px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  /* 圆角五档 4 / 6 / 8 / 12 / 16，取值在设计系统的 tokens.css。 */
+  --radius-xs: var(--radius-xs);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
 
-  /* 缓动四条，生成 ease-enter 等类；取值在 :root 的动效 token。 */
+  /* 缓动四条，生成 ease-enter 等类；取值在设计系统的 tokens.css。 */
   --ease-enter: var(--ease-enter);
   --ease-exit: var(--ease-exit);
   --ease-move: var(--ease-move);
@@ -140,42 +147,9 @@
 }
 
 :root {
-  /* ── 目标设计系统的通用 token（Wiki「设计/目标设计系统」，参考实现 apps/design-system/src/styles/tokens.css）──
-     下面各处旧的同义 token 改为引用这里，旧名保留为别名，组件与插件不用跟着改。 */
-
-  /* 交互状态层：前景色（深色主题纯白，见 .dark）叠透明度，铺在毛玻璃与不透明面上方向一致。 */
-  --state-hover: color-mix(in oklab, var(--foreground) 4.5%, transparent);
-  --state-selected: color-mix(in oklab, var(--foreground) 7%, transparent);
-  --state-pressed: color-mix(in oklab, var(--foreground) 9%, transparent);
-
-  /* 层级：浮层统一一档，同档按挂载先后叠放；Toast 要盖过模态。 */
-  --z-sticky: 10;
-  --z-dock: 30;
-  --z-overlay: 50;
-  --z-toast: 100;
-
-  /* 动效时长：进场取一档，退场比进场短一档；hover 与键盘高亮的颜色变化一律 instant。 */
-  --duration-instant: 0ms;     /* hover 变色、键盘触发、连续悬停的 tooltip */
-  --duration-press: 60ms;      /* 按下的收缩 */
-  --duration-fast: 100ms;      /* 按压回弹、退场淡出、小图标切换 */
-  --duration-base: 160ms;      /* 开关、勾选、菜单与 tooltip 进场 */
-  --duration-moderate: 220ms;  /* Toast、折叠展开、Tabs 指示条、侧栏与面板尺寸 */
-  --duration-slow: 300ms;      /* 对话框进场、页面级切换 */
-  --duration-slower: 450ms;    /* 大面积舞台变化，少用 */
-
-  /* 动效缓动 */
-  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);  /* 进场与落位：起步快、收尾柔 */
-  --ease-exit: cubic-bezier(0.4, 0, 1, 1);       /* 退场：加速离开 */
-  --ease-move: cubic-bezier(0.65, 0, 0.35, 1);   /* 同屏位移与尺寸变化 */
-  /* 轻微过冲（约 4%）的弹簧，只用于开关滑块、勾选、成功对勾等「落定」时刻 */
-  --ease-spring: linear(0, 0.0419 4.2%, 0.1434 8.3%, 0.2749 12.5%, 0.4153 16.7%, 0.5505 20.8%, 0.6717 25%,
-    0.7746 29.2%, 0.8578 33.3%, 0.922 37.5%, 0.9689 41.7%, 1.0013 45.8%, 1.0219 50%, 1.0333 54.2%, 1.0379 58.3%,
-    1.038 62.5%, 1.035 66.7%, 1.0304 70.8%, 1.0251 75%, 1.0197 79.2%, 1.0148 83.3%, 1.0105 87.5%, 1.0069 91.7%,
-    1.0041 95.8%, 1);
-
   /* 文档纸面不会跟随主题变暗，沿用 PDF/幻灯片的原白纸背景。 */
   --document-paper-background: #fff;
-  --dialog-overlay: rgb(0 0 0 / 28%);
+  --dialog-overlay: var(--overlay);
   /* 图片灯箱（UI-STYLE-GUIDE「附件缩略图与图片灯箱」）：对齐 Claude Code，两个主题都是深色遮罩，
      控件与说明画成浅色，所以不在 .dark 里另设。 */
   --lightbox-backdrop: rgb(0 0 0 / 80%);
@@ -186,9 +160,10 @@
   /* 轨迹缩略图的悬停预览卡：宽度固定，图按比例缩放、过高时限高居中。 */
   --image-peek-width: 20rem;
   --image-peek-max-height: 15rem;
-  --radius: 0.75rem;
-  --surface-radius: 1rem;
-  --surface-inner-radius: 0.75rem;
+  /* 插件 SDK 公开的三个圆角名（@ftai/plugin-sdk/tokens），取设计系统的 lg / xl 档。 */
+  --radius: var(--radius-lg);
+  --surface-radius: var(--radius-xl);
+  --surface-inner-radius: var(--radius-lg);
   /* 画中画（UI-STYLE-GUIDE「画中画（agentView）」）：几何两个主题通用；颜色消费已有语义 token，只有卡片描边与投影在 .dark 里另设一份（深色页底上黑色投影看不出）。 */
   --agent-view-radius: var(--surface-inner-radius);
   /* 吸附回角、调大小松手、叠放张数变化时的几何过渡时长：同屏位移与尺寸取 moderate 档。叠放错开的距离由组件按停靠角算（agent-view-geometry.ts 的 AGENT_VIEW_STACK_STEP_*）。 */
@@ -259,11 +234,9 @@
   --height-toolbar-sm: 2.25rem;
   --app-shell-main-content-frame-top-offset: var(--height-toolbar);
   --app-content-top-fade-height: 1rem;
-  --surface: var(--background);
   --surface-secondary: oklch(1 0 0);
   --surface-tertiary: oklch(0.96 0 0);
   --surface-elevated: var(--card);
-  --border-subtle: color-mix(in oklab, var(--border) 60%, transparent);
   --border-hairline: color-mix(in oklab, var(--border) 35%, transparent);
   --elevation-sidebar: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 2px 8px -2px rgb(0 0 0 / 6%);
   /* 主窗口标题栏的回退顶部安全区；MainWindowTitlebar 会用红绿灯运行时几何覆盖。 */
@@ -475,28 +448,12 @@
   --review-diff-remove-line: oklch(0.72 0.16 22 / 0.13);
   --review-diff-remove-word: oklch(0.72 0.16 22 / 0.3);
   /* 中性色（对齐 Codex App / Apple 纯净灰阶系统，纯中性无色偏，浅色采用 #1a1c1f 碳灰基底） */
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.205 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: var(--foreground);
-  --popover: oklch(1 0 0);
-  --popover-foreground: var(--foreground);
   /* 键盘选中项用选中档，鼠标悬停用 hover 档，两者深浅可分。 */
   --browser-suggestion-active-bg: var(--state-selected);
   --browser-suggestion-hover-bg: var(--state-hover);
-  /* 主操作底色，压白字约 5:1；也是浅色主题的链接色（--link）。 */
-  --primary: oklch(0.55 0.2 257);
-  --primary-foreground: oklch(1 0 0);
-  /* 链接、内联操作与强调文字。浅色同主色；深色单独提亮，见 .dark。 */
-  --link: var(--primary);
+  /* 插件 SDK 公开的旧名：次级按钮即填充控件。 */
   --secondary: var(--muted);
   --secondary-foreground: var(--foreground);
-  /* 填充类控件的底：次要按钮、分段轨道、中性徽标；悬停深一档。 */
-  --muted: oklch(0.965 0 0);
-  --muted-hover: oklch(0.948 0 0);
-  /* 落在填充轨道上的滑块：分段控件、开关。 */
-  --thumb: oklch(1 0 0);
-  --muted-foreground: oklch(0.45 0 0);
   --text-secondary: color-mix(in oklab, var(--foreground) 70%, transparent);
   --text-tertiary: color-mix(in oklab, var(--foreground) 50%, transparent);
   --icon-primary: var(--foreground);
@@ -507,13 +464,7 @@
      换成半透明的状态层会透出来；改用 bg-hover / bg-selected 的组件不受此限。 */
   --accent: var(--muted-hover);
   --accent-foreground: var(--foreground);
-  /* 浅色下错误文字与实心危险按钮共用一档：白字与白底上都约 5:1。 */
-  --destructive: oklch(0.56 0.21 25);
-  --destructive-foreground: oklch(1 0 0);
-  /* 状态语义色浅色版：兼顾浅底文字可读性与清晰色相；指示灯圆点另取下方 --status-* 亮色档 */
-  --success: oklch(0.52 0.14 155);
-  --warning: oklch(0.56 0.14 60);
-  --info: oklch(0.52 0.15 240);
+  /* 状态语义色（success / warning / info / destructive）在设计系统里；指示灯圆点另取下方 --status-* 亮色档 */
   /* 状态指示灯（6~10px 圆点与图标角标，浅色版） */
   --status-online: oklch(0.723 0.191 149.579);
   --status-pending: oklch(0.769 0.188 70.08);
@@ -527,10 +478,6 @@
   --automation-suggestion-daily: var(--primary);
   --automation-suggestion-weekly: oklch(0.56 0.19 305);
   --automation-suggestion-blocker: var(--success);
-  /* 行情配色对齐 KLineChart：涨跌红绿取它的 #F92855 / #2DC08E（顺序按 A 股红涨绿跌），文字与图形同色。
-     浅色下 #2DC08E 做文字太浅（白底对比 2.3），同色相压暗到 3:1 左右，与主流行情软件浅色绿字同档。 */
-  --market-up: #f92855;
-  --market-down: #27a77c;
   /* 均线与指标线的调色板：前 5 色即 KLineChart 默认调色板，同一指标内第几条线取第几色；
      第 6 色只给 MA250，取橙与跌色绿之间空着的黄绿，饱和度与明度贴着橙、青两色。深浅模式共用。 */
   --market-line-1: #ff9600;
@@ -554,19 +501,12 @@
   --market-crosshair-label: #76808f;
   /* 十字线标签的文字：两档底色都够深，深浅模式同为白字。 */
   --market-crosshair-label-foreground: #fff;
-  /* 描边三档：卡片内分隔线 --border-subtle（6%）< 卡片与面板外框 --border（10%）< 输入框 --input（18%）。 */
-  --border: color-mix(in oklab, var(--foreground) 10%, transparent);
   --border-heavy: color-mix(in oklab, var(--foreground) 12%, transparent);
   --border-light: color-mix(in oklab, var(--foreground) 5%, transparent);
-  --input: color-mix(in oklab, var(--foreground) 18%, transparent);
-  /* 输入框、复选框悬停时的描边 */
-  --input-hover: color-mix(in oklab, var(--foreground) 30%, transparent);
   /* 开关关闭态轨道：比输入框描边收敛，暗色另取，见 .dark 分支。 */
   --switch-track: color-mix(in oklab, var(--foreground) 8%, transparent);
   /* 推理强度滑杆的白色滑块：0.5px 描边勾出边界，再加一圈轻投影，压在浅色轨道与 primary 填充上都看得清。 */
   --effort-slider-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 12%), 0 0 2px rgb(0 0 0 / 10%);
-  /* 焦点环：2px 实线，对页面底色 ≥ 3:1。 */
-  --ring: oklch(0.6 0.19 257);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -594,18 +534,11 @@
 }
 
 .dark {
-  /* 交互状态层：深色底上黑色叠加几乎看不出，换成纯白提亮。 */
-  --state-hover: rgb(255 255 255 / 6%);
-  --state-selected: rgb(255 255 255 / 9%);
-  --state-pressed: rgb(255 255 255 / 12%);
-  --dialog-overlay: rgb(0 0 0 / 50%);
   --app-shell-page-shadow: 0 0 0 0.5px rgb(255 255 255 / 6%), 0 4px 16px rgb(0 0 0 / 15%);
   /* 暗色整体框架与表面层级 Token（对齐 Codex App 深色石墨黑系统） */
-  --surface: var(--background);
   --surface-secondary: oklch(0.24 0 0);
   --surface-tertiary: oklch(0.27 0 0);
   --surface-elevated: oklch(0.24 0 0);
-  --border-subtle: oklch(1 0 0 / 6%);
   --border-hairline: oklch(1 0 0 / 3.5%);
   --elevation-sidebar: 0 0 0 0.5px rgb(255 255 255 / 7%), 0 2px 8px -2px rgb(0 0 0 / 30%);
   /* 暗色同形状但更深，另加 0.5px 顶部内高光模拟受光边缘 */
@@ -653,31 +586,11 @@
   --review-diff-add-word: oklch(0.75 0.15 160 / 0.3);
   --review-diff-remove-line: oklch(0.7 0.17 22 / 0.15);
   --review-diff-remove-word: oklch(0.7 0.17 22 / 0.32);
-  /* 暗色表面由低到高、浮起的层更亮：页底 0.18 → 嵌入面 0.205 → 卡片 0.235 → 弹层 0.255 → 填充控件 0.28。 */
-  --background: oklch(0.18 0 0);
-  --foreground: oklch(0.93 0 0);
-  --card: oklch(0.235 0 0);
-  --popover: oklch(0.255 0 0);
-  /* 目标值是 0.56（压白字约 4.8:1），但应用里大量 text-primary 还把主色当文字用，降下去后深底上只剩约 3.9:1。
-     文字用法换成 text-link 之前先保持现值。 */
-  --primary: oklch(0.62 0.2 257);
-  --primary-foreground: oklch(1 0 0);
-  /* 链接色单列并提亮：对深色页底约 8:1。 */
-  --link: oklch(0.74 0.13 257);
-  /* 深色填充控件比卡片、弹层都高一档，次要按钮与分段轨道才看得出；滑块再亮一档。 */
-  --muted: oklch(0.28 0 0);
-  --muted-hover: oklch(0.32 0 0);
-  --thumb: oklch(0.38 0 0);
-  --muted-foreground: oklch(0.76 0 0);
   --text-secondary: color-mix(in oklab, var(--foreground) 70%, transparent);
   --text-tertiary: color-mix(in oklab, var(--foreground) 50%, transparent);
   --icon-primary: color-mix(in oklab, var(--foreground) 90%, transparent);
   --icon-secondary: color-mix(in oklab, var(--foreground) 70%, transparent);
   --icon-tertiary: color-mix(in oklab, var(--foreground) 50%, transparent);
-  /* 目标把错误文字（0.72）与实心危险按钮底（0.58）拆成两档；Button 的 destructive 变体还在用这一个 token 压白字，
-     拆开之前先保持现值。 */
-  --destructive: oklch(0.66 0.226 26);
-  --destructive-foreground: oklch(1 0 0);
   --transcript-error-foreground: oklch(0.74 0.08 25);
   --transcript-tool-result-error-border: color-mix(in oklch, var(--destructive) 45%, transparent);
   --transcript-detail-border: color-mix(in oklab, rgb(255 255 255) 8%, transparent);
@@ -686,10 +599,6 @@
   --transcript-detail-header-surface: color-mix(in oklab, rgb(255 255 255) 3.5%, var(--background));
   --transcript-thumb-border: color-mix(in oklab, rgb(255 255 255) 14%, transparent);
   --transcript-thumb-hover-border: color-mix(in oklab, rgb(255 255 255) 26%, transparent);
-  /* 状态语义色暗色版：深底上保持同等对比 */
-  --success: oklch(0.77 0.15 160);
-  --warning: oklch(0.82 0.14 80);
-  --info: oklch(0.76 0.12 240);
   /* 状态指示灯（深色版；idle 取不透明中灰，在半透明深灰与纯黑侧栏上均清晰且不透底层线条） */
   --status-online: oklch(0.792 0.185 150.5);
   --status-pending: oklch(0.828 0.169 84.429);
@@ -700,8 +609,6 @@
   --plan-badge-plus-fg: #8ab8ff;
   --plan-badge-dark-border: rgb(255 255 255 / 12%);
   --automation-suggestion-weekly: oklch(0.73 0.16 305);
-  /* 深底上 KLineChart 原色的绿已足够清楚，不再压暗；涨色与调色板沿用浅色的取值。 */
-  --market-down: #2dc08e;
   /* 深色背景上压低明度，避免橙块比 K 线还抢眼；白字对比仍够。 */
   --market-event: oklch(0.62 0.13 52);
   /* 图表中性色取 KLineChart 的 dark 样式（为接近我们深色底的 #151517 设计）。 */
@@ -710,17 +617,13 @@
   --market-axis-text: #929aa5;
   --market-crosshair: #929aa5;
   --market-crosshair-label: #373a40;
-  --border: oklch(1 0 0 / 10%);
   --border-heavy: oklch(1 0 0 / 16%);
   --border-light: oklch(1 0 0 / 4%);
-  --input: oklch(1 0 0 / 18%);
-  --input-hover: oklch(1 0 0 / 30%);
   /* 关闭态轨道从 24% 降到 14%：24% 叠在设置卡片上实测 L=0.510，是整张卡片里最亮的
      元素，比标题文字之外的任何东西都抢眼。关闭态应当是收敛的，亮度留给打开态的
      primary 蓝。仍用白 scrim 而非固定色，才能同时贴合卡片与页底两种深浅。 */
   --switch-track: oklch(1 0 0 / 14%);
   --effort-slider-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 40%), 0 0 2px rgb(0 0 0 / 30%);
-  --ring: oklch(0.7 0.15 257);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
@@ -1465,7 +1368,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 .app-shell-main-surface {
   isolation: isolate;
-  background-color: var(--color-surface, var(--background));
+  background-color: var(--background);
   position: relative;
   min-height: 0;
   min-width: 0;
@@ -1490,7 +1393,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   top: 0;
   inset-inline: 0;
   height: var(--app-content-top-fade-height, 1.5rem);
-  background-image: linear-gradient(to bottom, var(--color-surface, var(--background)), transparent);
+  background-image: linear-gradient(to bottom, var(--background), transparent);
   z-index: 20;
 }
 
@@ -1538,7 +1441,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 [data-feature-tip][data-feature-tip-active],
 [data-feature-tip][data-feature-tip-active] > svg {
-  color: var(--primary);
+  color: var(--link);
   opacity: 1;
 }
 

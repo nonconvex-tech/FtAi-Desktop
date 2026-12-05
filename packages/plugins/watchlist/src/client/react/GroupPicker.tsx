@@ -100,7 +100,7 @@ export function WatchGroupMenu(props: {
                 "-ml-px w-5 shrink-0 rounded-l-none px-0 [&_svg]:size-3",
                 watched
                   ? "text-muted-foreground hover:text-foreground"
-                  : "border-primary text-primary hover:bg-primary/10 hover:text-primary",
+                  : "border-primary text-link hover:bg-primary/10 hover:text-link",
                 props.className,
               )}
             >

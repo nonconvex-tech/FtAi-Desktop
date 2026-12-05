@@ -29,7 +29,7 @@ export const buttonVariants = cva(
         outline: "border border-border-strong bg-transparent text-foreground hover:bg-hover active:bg-pressed",
         ghost: "bg-transparent text-foreground hover:bg-hover active:bg-pressed",
         destructive:
-          "bg-destructive-solid text-destructive-foreground hover:bg-destructive-solid-hover active:bg-destructive-solid",
+          "bg-destructive-solid text-destructive-foreground hover:bg-destructive-solid-hover active:bg-destructive-solid-pressed",
         "destructive-ghost": "bg-transparent text-destructive hover:bg-destructive/10 active:bg-destructive/16",
         link: "rounded-xs text-link underline-offset-4 hover:underline active:opacity-70 press-none",
       },

@@ -716,7 +716,7 @@ export function createSlidesTabComponent(deps: {
               <div
                 className={`absolute top-3 left-1/2 z-10 flex max-w-[calc(100%-16px)] -translate-x-1/2 items-center gap-2 rounded-full border border-border-subtle bg-background/95 py-0.5 pr-0.5 pl-3 text-xs text-foreground shadow-sm backdrop-blur ${MOTION.fade}`}
               >
-                <IconMessagePlus className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                <IconMessagePlus className="size-3.5 shrink-0 text-link" aria-hidden="true" />
                 <span className="truncate">{t('comments.modeBanner')}</span>
                 <Button variant="ghost" size="3xs" className="rounded-full" onClick={() => setCommentMode(false)}>
                   <IconX aria-hidden="true" />

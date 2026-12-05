@@ -126,6 +126,7 @@ export const 规格: Story = {
       <Section title="使用规则">
         <Rules>
           <Rule>主按钮写动词（删除、保存、退出），不写「确定」「是」。</Rule>
+          <Rule>确认框与单值输入框都用 Dialog 组合，不自制遮罩；必须有标题。单值输入打开时聚焦并全选，空值提交就地提示。</Rule>
           <Rule>确认是异步的，就把 Promise 交给 onConfirm：按钮转圈，对话框等完成才关；失败时保持打开。</Rule>
           <Rule>不可撤销的操作用 destructive 确认框；能撤销的（归档、移出列表）直接做，再给一条带「撤销」的轻提示。</Rule>
           <Rule kind="dont">不要在对话框里再打开对话框。</Rule>

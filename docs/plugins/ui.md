@@ -212,10 +212,11 @@ import './style.css'
 | 卡片                 | `--card`、`--card-foreground`                                                          |
 | 弹出层               | `--popover`、`--popover-foreground`                                                    |
 | 次要文字与底色       | `--muted`、`--muted-foreground`                                                        |
-| 主色                 | `--primary`、`--primary-foreground`                                                    |
+| 主色                 | `--primary`（主操作的底色）、`--primary-foreground`（底色上的文字）                    |
+| 链接与强调文字       | `--link`：链接、内联操作和强调文字用它，不要拿 `--primary` 当文字色（深色主题下对比不够） |
 | 次级按钮             | `--secondary`、`--secondary-foreground`                                                |
 | 悬停与选中           | `--accent`、`--accent-foreground`                                                      |
-| 危险操作             | `--destructive`                                                                        |
+| 危险操作             | `--destructive`（错误文字与图标）、`--destructive-solid`（实心危险按钮的底色，压白字）   |
 | 边框、输入框、聚焦环 | `--border`、`--input`、`--ring`                                                        |
 | 状态                 | `--success`、`--warning`、`--info`                                                     |
 | 行情涨跌             | `--market-up`、`--market-down`                                                         |

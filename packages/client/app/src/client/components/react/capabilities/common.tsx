@@ -299,7 +299,7 @@ export type StatusTone =
 
 const STATUS_TONE_CLASSES: Record<StatusTone, string> = {
   neutral: "bg-muted text-muted-foreground",
-  primary: "bg-primary/10 text-primary",
+  primary: "bg-primary/10 text-link",
   success: "bg-success/10 text-success",
   warning: "bg-warning/10 text-warning",
   destructive: "bg-destructive/10 text-destructive",

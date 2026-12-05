@@ -947,7 +947,7 @@ function MarketRow({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-1.5">
             <span
-              className="truncate text-sm font-medium tracking-tight text-foreground group-hover:text-primary"
+              className="truncate text-sm font-medium tracking-tight text-foreground group-hover:text-link"
               title={name}
             >
               {name}
@@ -1347,7 +1347,7 @@ function SkillCenterRow({
             <Stop>
               <button
                 type="button"
-                className="soft-ring inline-flex shrink-0 cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
+                className="soft-ring inline-flex shrink-0 cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-link hover:underline focus-visible:soft-ring-active"
                 onClick={() => cap.navigate({ tab: "packs", id: parentPack.id })}
               >
                 {t("capabilityCenter.sourcePlugin", {
@@ -1669,7 +1669,7 @@ function McpCenterRow({
             <Stop>
               <button
                 type="button"
-                className="soft-ring inline-flex shrink-0 cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
+                className="soft-ring inline-flex shrink-0 cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-link hover:underline focus-visible:soft-ring-active"
                 onClick={() => cap.navigate({ tab: "packs", id: parentPack.id })}
               >
                 {t("capabilityCenter.sourcePlugin", {
