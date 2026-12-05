@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconEye, IconEyeOff, IconSearch, IconX } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button, IconButton } from "./Button"
+import { Button, IconButton } from "@ftai/design-system"
 import { Input, Textarea, type InputSize } from "./Input"
 
 const meta = {

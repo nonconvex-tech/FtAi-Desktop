@@ -2,8 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconCalendar, IconDownload, IconFileZip, IconMessageCircle, IconPlus, IconSearch, IconStar } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, Stage } from "../docs/kit"
-import { Button } from "./Button"
-import { EmptyState } from "./EmptyState"
+import { Button, EmptyState } from "@ftai/design-system"
 import { ListRow } from "./ListRow"
 
 const meta = {

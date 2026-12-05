@@ -1,6 +1,6 @@
 import { forwardRef, type ComponentPropsWithoutRef } from "react";
 import * as Primitive from "@radix-ui/react-slider";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 
 /** 通用滑块原语（基于 Radix Slider），用于媒体播放进度与音量控制，遵循项目语义色与柔焦环规范。 */
 export const Slider = forwardRef<

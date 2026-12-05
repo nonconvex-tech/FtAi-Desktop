@@ -1,7 +1,7 @@
 import * as ContextMenuPrimitive from "@radix-ui/react-context-menu"
 import { IconCheck, IconChevronRight } from "@tabler/icons-react"
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef, type ReactNode } from "react"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 import { MenuItemBody, menuStyles, type MenuItemBodyProps } from "./DropdownMenu"
 
 /*

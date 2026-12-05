@@ -13,10 +13,8 @@ import {
   IconTrash,
 } from "@tabler/icons-react"
 import { useState, type ReactNode } from "react"
-import { Badge, CountBadge } from "../components/Badge"
-import { Button, IconButton } from "../components/Button"
+import { Badge, CountBadge, Button, IconButton, Checkbox, EmptyState, SegmentedControl, Skeleton, SkeletonText, Tabs, TabsContent, TabsList, TabsTrigger, cn } from "@ftai/design-system"
 import { Card } from "../components/Card"
-import { Checkbox } from "../components/Checkbox"
 import { ConfirmDialog } from "../components/Dialog"
 import {
   DropdownMenu,
@@ -25,18 +23,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../components/DropdownMenu"
-import { EmptyState } from "../components/EmptyState"
 import { Field } from "../components/Field"
 import { Input } from "../components/Input"
 import { Kbd } from "../components/Kbd"
 import { ListRow } from "../components/ListRow"
 import { Progress } from "../components/Progress"
-import { SegmentedControl } from "../components/SegmentedControl"
-import { Skeleton, SkeletonText } from "../components/Skeleton"
 import { Switch } from "../components/Switch"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/Tabs"
 import { Tooltip, TooltipProvider } from "../components/Tooltip"
-import { cn } from "../lib/cn"
 import { ToastTile } from "./ToastTile"
 
 /** 组件墙的一格：标题 + 可操作的组件。格子本身是内容区卡片，只用描边。 */

@@ -1,5 +1,5 @@
 import { createContext, useContext, useId, type ReactNode } from "react"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 /*
  * 表单字段：标签 + 控件 + 提示或错误。

@@ -4,11 +4,11 @@ import { IconAlertTriangle, IconLoader2 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { DANGEROUS_CAPABILITIES, capabilityMessageKey, grantsForUser, sortedCapabilities } from "@/lib/plugin-capabilities";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import type { PublishedPlugin } from "@/services/plugin-manager.service";
 import type { Capability, GrantRequest } from "@/services/plugin-trust.service";
 import type { ReactPluginTrust } from "@/stores/react/plugin-trust";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import {
   Dialog,
   DialogContent,
@@ -134,7 +134,7 @@ function Capabilities({
                 {allowed && onRevoke && (
                   <Button
                     variant="outline"
-                    size="xs"
+                    size="md"
                     className="shrink-0"
                     disabled={busy}
                     onClick={() => onRevoke(capability)}
@@ -245,10 +245,10 @@ export function InstallPluginDialog({
           </label>
         )}
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button size="xl" variant="ghost" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button disabled={offMarket && !understood} onClick={onConfirm}>
+          <Button size="xl" variant="primary" disabled={offMarket && !understood} onClick={onConfirm}>
             {offMarket
               ? t("capabilityCenter.tsPlugins.offMarket.action")
               : t("settings.pluginManager.confirmInstall.action")}
@@ -308,13 +308,13 @@ function GrantRequestDialog({ access }: { access: ReactPluginTrust }) {
           <DialogDescription>{text.description}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="ghost" disabled={busy} onClick={() => void access.answer(request.id, "deny")}>
+          <Button size="xl" variant="ghost" disabled={busy} onClick={() => void access.answer(request.id, "deny")}>
             {t("capabilityCenter.tsPlugins.grantRequest.deny")}
           </Button>
-          <Button variant="outline" disabled={busy} onClick={() => void access.answer(request.id, "always")}>
+          <Button size="xl" variant="outline" disabled={busy} onClick={() => void access.answer(request.id, "always")}>
             {t("capabilityCenter.tsPlugins.grantRequest.always")}
           </Button>
-          <Button disabled={busy} onClick={() => void access.answer(request.id, "once")}>
+          <Button size="xl" variant="primary" disabled={busy} onClick={() => void access.answer(request.id, "once")}>
             {t("capabilityCenter.tsPlugins.grantRequest.once")}
           </Button>
         </DialogFooter>

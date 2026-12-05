@@ -2,8 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconAlertTriangle, IconArrowUp, IconCheck, IconLock, IconSparkles, IconX } from "@tabler/icons-react"
 import { useEffect, useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Badge, CountBadge, type BadgeTone } from "./Badge"
-import { Button } from "./Button"
+import { Badge, CountBadge, type BadgeTone, Button } from "@ftai/design-system"
 
 const meta = {
   title: "组件/徽标 Badge",
@@ -25,18 +24,18 @@ export const 调参台: Story = {
 
 const TONES: { tone: BadgeTone; spec: string; label: string; dotLabel: string; use: string }[] = [
   { tone: "neutral", spec: "bg-muted · text-muted-foreground", label: "已停用", dotLabel: "离线", use: "默认：未启用、草稿、次要标签" },
-  { tone: "primary", spec: "bg-primary/12 · text-link", label: "新功能", dotLabel: "处理中", use: "需要注意但不是问题：新、有更新、推荐" },
-  { tone: "success", spec: "bg-success/12 · text-success", label: "已启用", dotLabel: "在线", use: "完成、正常、已连接" },
-  { tone: "warning", spec: "bg-warning/12 · text-warning", label: "即将到期", dotLabel: "重连中", use: "可能出问题：额度将满、凭据快过期" },
-  { tone: "danger", spec: "bg-destructive/12 · text-destructive", label: "安装失败", dotLabel: "已断开", use: "已经出问题，需要用户处理" },
-  { tone: "info", spec: "bg-info/12 · text-info", label: "测试版", dotLabel: "同步中", use: "中性的说明信息：测试版、只读" },
+  { tone: "primary", spec: "bg-primary/8 · text-link-strong", label: "新功能", dotLabel: "处理中", use: "需要注意但不是问题：新、有更新、推荐" },
+  { tone: "success", spec: "bg-success/8 · text-success-strong", label: "已启用", dotLabel: "在线", use: "完成、正常、已连接" },
+  { tone: "warning", spec: "bg-warning/8 · text-warning-strong", label: "即将到期", dotLabel: "重连中", use: "可能出问题：额度将满、凭据快过期" },
+  { tone: "danger", spec: "bg-destructive/8 · text-destructive-strong", label: "安装失败", dotLabel: "已断开", use: "已经出问题，需要用户处理" },
+  { tone: "info", spec: "bg-info/8 · text-info-strong", label: "测试版", dotLabel: "同步中", use: "中性的说明信息：测试版、只读" },
 ]
 
 export const 规格: Story = {
   render: () => (
     <Page
       title="徽标 Badge"
-      lead="只读的状态标签：20px 高的胶囊，11px 中粗字。六种色调，都是 12% 语义色浅底配同色文字。可带前置圆点或图标；计数用单独的计数徽标。"
+      lead="只读的状态标签：20px 高的胶囊，11px 中粗字。六种色调，彩色的五种都是 8% 语义色浅底配加深一档的同色文字（-strong），两种主题下放在页面底、侧栏、卡片上都 ≥ 4.5:1。可带前置圆点或图标；计数用单独的计数徽标。"
     >
       <Section
         title="色调"

@@ -23,7 +23,7 @@ import {
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useShell } from "@/composables/react/useShell";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import { useManagedModelExtension } from "@/lib/managed-provider-registry";
 import {
   PROVIDER_PRESETS,
@@ -44,7 +44,7 @@ import type { ProviderEndpoint, ProviderProtocol } from "@/types/provider";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
@@ -203,7 +203,7 @@ export function ModelsSettings() {
                   <>
                     <Button
                       variant="outline"
-                      size="sm"
+                      size="lg"
                       className="h-8 gap-2 px-3"
                       onClick={() => shell.setSettingsDetail(provider.id)}
                     >
@@ -212,7 +212,7 @@ export function ModelsSettings() {
                     </Button>
                     <Button
                       variant="outline"
-                      size="sm"
+                      size="lg"
                       className="group h-8 gap-2 px-3"
                       disabled={state.deleting === provider.id}
                       onClick={() => {
@@ -330,6 +330,7 @@ function ProviderEditor() {
       aside={
         preset?.keyUrl && (
           <Button
+            size="xl"
             variant="link"
             className="h-auto gap-1 p-0 text-xs"
             onClick={() => {
@@ -369,19 +370,18 @@ function ProviderEditor() {
         />
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon-xs"
+              size="sm"
               className="absolute right-1.5 top-1/2 -translate-y-1/2"
-              aria-label={t(
+              label={t(
                 showKey
                   ? "settings.providers.editor.hide"
                   : "settings.providers.editor.show",
               )}
               onClick={() => setShowKey(!showKey)}
-            >
-              {showKey ? <IconEyeOff /> : <IconEye />}
-            </Button>
+              icon={showKey ? <IconEyeOff /> : <IconEye />}
+            />
           </TooltipTrigger>
           <TooltipContent>
             {t(
@@ -434,7 +434,8 @@ function ProviderEditor() {
       }
       footer={
         <Button
-          size="sm"
+          variant="primary"
+          size="lg"
           disabled={state.saving}
           onClick={() => {
             const opened = shell.store.getState().settingsDetail;
@@ -515,7 +516,7 @@ function ProviderEditor() {
           {!preset && (
             <Button
               variant="ghost"
-              size="2xs"
+              size="sm"
               className="-ml-2.5 w-fit text-muted-foreground"
               aria-expanded={advanced}
               onClick={() => setAdvanced(!advanced)}
@@ -567,7 +568,7 @@ function ProviderEditor() {
           <>
             <Button
               variant="ghost"
-              size="sm"
+              size="lg"
               className="gap-2"
                 onClick={() => controller.addModel()}
             >
@@ -576,7 +577,7 @@ function ProviderEditor() {
             </Button>
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="gap-2"
               disabled={state.connection === "checking"}
               onClick={() => {
@@ -633,7 +634,7 @@ function ProviderEditor() {
               <Button
                 key={String(value)}
                 variant="ghost"
-                size="sm"
+                size="lg"
                     onClick={() =>
                   controller.update({
                     models: editor.models.map((model) =>
@@ -714,10 +715,10 @@ function ProviderEditor() {
                       </div>
                     )}
                   </div>
-                  <Button
+                  <IconButton
                     variant="ghost"
-                    size="icon-xs"
-                            aria-label={t(
+                    size="sm"
+                            label={t(
                       model.expanded
                         ? "settings.providers.editor.collapseModel"
                         : "settings.providers.editor.expandModel",
@@ -725,13 +726,12 @@ function ProviderEditor() {
                     onClick={() =>
                       updateModel(model.uid, { expanded: !model.expanded })
                     }
-                  >
-                    <IconAdjustmentsHorizontal className="size-4 text-muted-foreground" />
-                  </Button>
-                  <Button
+                    icon={<IconAdjustmentsHorizontal className="size-4 text-muted-foreground" />}
+                  />
+                  <IconButton
                     variant="ghost"
-                    size="icon-xs"
-                            aria-label={t("settings.providers.editor.removeModel")}
+                    size="sm"
+                            label={t("settings.providers.editor.removeModel")}
                     onClick={() =>
                       controller.update({
                         models: editor.models.filter(
@@ -739,9 +739,8 @@ function ProviderEditor() {
                         ),
                       })
                     }
-                  >
-                    <IconTrash className="size-4 text-muted-foreground" />
-                  </Button>
+                    icon={<IconTrash className="size-4 text-muted-foreground" />}
+                  />
                 </div>
                 {/* 四个字段都带标签：只靠 placeholder 的话，填过之后就看不出这一格是什么了 */}
                 {model.expanded && (
@@ -955,7 +954,7 @@ function EndpointsField({
         unused.length > 0 && (
           <Button
             variant="ghost"
-            size="sm"
+            size="lg"
             className="gap-2"
             onClick={() =>
               onChange([...endpoints, { api: unused[0], baseUrl: "" }])
@@ -995,18 +994,17 @@ function EndpointsField({
               placeholder={ENDPOINT_PLACEHOLDERS[endpoint.api]}
               autoComplete="off"
             />
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon-sm"
+              size="lg"
               className={cn(endpoints.length === 1 && "invisible")}
               disabled={endpoints.length === 1}
-              aria-label={t("settings.providers.editor.removeEndpoint", {
+              label={t("settings.providers.editor.removeEndpoint", {
                 index: index + 1,
               })}
               onClick={() => onChange(endpoints.filter((_, i) => i !== index))}
-            >
-              <IconTrash className="size-4 text-muted-foreground hover:text-destructive" />
-            </Button>
+              icon={<IconTrash className="size-4 text-muted-foreground hover:text-destructive" />}
+            />
           </div>
         ))}
       </div>
@@ -1032,7 +1030,7 @@ function HeadersField({
       aside={
         <Button
           variant="ghost"
-          size="sm"
+          size="lg"
           className="gap-2"
           onClick={() => onChange([...rows, { key: "", value: "" }])}
         >
@@ -1066,16 +1064,15 @@ function HeadersField({
                 })}
                 autoComplete="off"
               />
-              <Button
+              <IconButton
                 variant="ghost"
-                size="icon-sm"
-                aria-label={t("settings.providers.editor.removeHeader", {
+                size="lg"
+                label={t("settings.providers.editor.removeHeader", {
                   index: index + 1,
                 })}
                 onClick={() => onChange(rows.filter((_, i) => i !== index))}
-              >
-                <IconTrash className="size-4 text-muted-foreground hover:text-destructive" />
-              </Button>
+                icon={<IconTrash className="size-4 text-muted-foreground hover:text-destructive" />}
+              />
             </div>
           ))}
         </div>

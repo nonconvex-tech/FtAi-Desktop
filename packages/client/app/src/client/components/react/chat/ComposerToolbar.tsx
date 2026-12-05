@@ -47,7 +47,7 @@ import type {
   Session,
   SessionDraft,
 } from '@/types'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import { Switch } from '../ui/Switch'
 import { SendControls } from './SendControls'
 import { ContextProgress } from './ContextProgress'
@@ -358,14 +358,13 @@ export const ComposerToolbar = memo(function ComposerToolbar({
     remote = onRemoteDevice(session),
     permissionLocked = remote && !session.pending
   const addButton = (
-    <Button
+    <IconButton
       variant="ghost"
-      size="icon-sm"
+      size="lg"
       className="size-7 rounded-full text-foreground hover:bg-muted/60 hover:text-foreground"
-      aria-label={t('chat.composer.addContent')}
-    >
-      <IconPlus className="size-4" />
-    </Button>
+      label={t('chat.composer.addContent')}
+      icon={<IconPlus className="size-4" />}
+    />
   )
   return (
     <div className="composer-toolbar flex min-h-8 items-center justify-between gap-2 px-2 pb-2 pt-0.5">
@@ -425,7 +424,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           'preset',
           <Button
             variant="ghost"
-            size="sm"
+            size="lg"
             className={control}
             aria-label={t('chat.composer.agentPreset.selectCurrent', {
               preset: presetName(chosenPreset, t),
@@ -475,7 +474,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           'permission',
           <Button
             variant="ghost"
-            size="sm"
+            size="lg"
             className={
               control +
               (permission === 'full'
@@ -553,7 +552,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
         )}
         {!!visibleSources.length && remote && (
           <RemoteUnsupported reason={unsupported('dataSources')!}>
-            <Button variant="ghost" size="sm" className={control} aria-label={t('chat.composer.dataMenu')}>
+            <Button variant="ghost" size="lg" className={control} aria-label={t('chat.composer.dataMenu')}>
               <IconDatabase className="size-3.5" />
               <span className="composer-toolbar-detail">{t('chat.composer.dataMenu')}</span>
             </Button>
@@ -564,7 +563,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             'data',
             <Button
               variant="ghost"
-              size="sm"
+              size="lg"
               className={
                 control +
                 (effective.length
@@ -726,15 +725,14 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-2xs"
+                  size="xs"
                   className="size-5 text-muted-foreground hover:bg-background/80 hover:text-foreground"
-                  aria-label={t('chat.composer.goalDraftCancel')}
+                  label={t('chat.composer.goalDraftCancel')}
                   onClick={() => composer.setGoal(session.id, false)}
-                >
-                  <IconX className="size-3" />
-                </Button>
+                  icon={<IconX className="size-3" />}
+                />
               </TooltipTrigger>
               <TooltipContent side="top">{t('chat.composer.goalDraftCancel')}</TooltipContent>
             </Tooltip>
@@ -750,7 +748,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           'model',
           <Button
             variant="ghost"
-            size="sm"
+            size="lg"
             className={control + ' min-w-0 max-w-[20rem]'}
             aria-label={t('chat.composer.chooseModel')}
             // 主对话的模型按钮是不推荐模型提示的锚点（stores/react/deprecated-model-tip.ts）；侧边对话不提示。

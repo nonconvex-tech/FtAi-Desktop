@@ -7,13 +7,13 @@ import { useSessionStates } from "@/composables/react/useSessionStates";
 import type { SessionState, SessionStatus } from "@/lib/sidebar-sessions";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { scheduleFrequencyLabel, systemTimeZone } from "@/lib/schedule-timing";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import { automationGroups, isTaskModelUnavailable, sharedSessionStatusOwners, shownSessionId, visibleTasks, type AutomationFilter, type ReactAutomations } from "@/stores/react/automations";
 import type { ScheduleCatalogEntry, ScheduleDeliveryRecord, ScheduleHistoryPage } from "@/services/schedule.service";
 import { automationSuggestions, unscheduledAutomationSuggestions, type AutomationSuggestionId } from "@/prompts/automation-suggestions";
 import { createMessages as createCoreMessages } from "@/i18n/core";
 import { sidebarMenuButtonVariants } from "@/components/ui/sidebar/variants";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../ui/DropdownMenu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
@@ -60,7 +60,7 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("automations.listTitle")}</h2>
         <DropdownMenu>
           <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-xs" className="window-no-drag" aria-label={t("automations.filters.label")}><IconFilter /></Button>
+            <IconButton variant="ghost" size="sm" className="window-no-drag" label={t("automations.filters.label")} icon={<IconFilter />} />
           </DropdownMenuTrigger></TooltipTrigger><TooltipContent>{t("automations.filters.label")}</TooltipContent></Tooltip>
           <DropdownMenuContent align="end">
             <DropdownMenuRadioGroup value={filter} onValueChange={value => automation.setFilter(value as AutomationFilter)}>
@@ -68,14 +68,14 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="window-no-drag" aria-label={t("automations.search.label")} aria-expanded={searchOpen} onClick={() => {
+        <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" className="window-no-drag" label={t("automations.search.label")} aria-expanded={searchOpen} onClick={() => {
           setSearchOpen(!searchOpen);
           if (searchOpen) automation.setSearch("");
-        }}><IconSearch /></Button></TooltipTrigger><TooltipContent>{t("automations.search.label")}</TooltipContent></Tooltip>
+        }} icon={<IconSearch />} /></TooltipTrigger><TooltipContent>{t("automations.search.label")}</TooltipContent></Tooltip>
       </div>
       {searchOpen && <Input autoFocus type="search" className="window-no-drag mb-1 h-8" aria-label={t("automations.search.label")} placeholder={t("automations.search.placeholder")} value={search} onChange={event => automation.setSearch(event.target.value)} />}
       <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="sm" className="window-no-drag w-full justify-start" disabled={!!busy}>
+        <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="lg" className="window-no-drag w-full justify-start" disabled={!!busy}>
           <IconPlus />{t("automations.actions.newTask")}
         </Button></DropdownMenuTrigger>
         {/* 菜单与「新建任务」按钮同宽，不再缩成默认最小宽度挂在按钮左下角。 */}
@@ -182,7 +182,7 @@ function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task:
   return <div>
     {/* 展开箭头与「更多」叠在行按钮两端，行按钮占满整行并在悬浮整行时高亮，两端按钮落在高亮框内。 */}
     <div className="group/menu-item relative">
-      {task.newChatPerRun && <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-xs" className="absolute start-0.5 top-1/2 z-10 -translate-y-1/2 hover:bg-sidebar-row-fill-strong" aria-label={t(expanded ? "automations.history.collapse" : "automations.history.expand")} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><IconChevronRight className={expanded ? "rotate-90" : ""} /></Button></TooltipTrigger><TooltipContent>{t(expanded ? "automations.history.collapse" : "automations.history.expand")}</TooltipContent></Tooltip>}
+      {task.newChatPerRun && <Tooltip><TooltipTrigger asChild><IconButton type="button" variant="ghost" size="sm" className="absolute start-0.5 top-1/2 z-10 -translate-y-1/2 hover:bg-sidebar-row-fill-strong" label={t(expanded ? "automations.history.collapse" : "automations.history.expand")} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} icon={<IconChevronRight className={expanded ? "rotate-90" : ""} />} /></TooltipTrigger><TooltipContent>{t(expanded ? "automations.history.collapse" : "automations.history.expand")}</TooltipContent></Tooltip>}
       <button type="button" data-sidebar="menu-button" data-active={mainSelected} aria-current={mainSelected || undefined} className={`${sidebarMenuButtonVariants({ size: "sm" })} h-auto min-h-10 py-1 pe-8 text-left group-hover/menu-item:bg-sidebar-row-fill group-hover/menu-item:text-sidebar-accent-foreground data-[active=true]:group-hover/menu-item:bg-sidebar-row-fill-strong ${task.newChatPerRun ? "ps-7" : ""}`} onClick={() => automation.select(task)}>
         <span className="min-w-0 flex-1"><span className="block truncate font-medium">{task.title}</span><span className={cn("block truncate text-xs", modelUnavailable ? "text-destructive" : "text-muted-foreground")}>
           {/* 模型不可用时明确提示更换模型；否则按状态展示下次运行/暂停/结束。 */}
@@ -200,7 +200,7 @@ function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task:
       </button>
       <DropdownMenu>
         {/* 菜单触发器放在外层，保留按钮的 data-state=open，避免 Tooltip 的状态覆盖菜单常显态。 */}
-        <Tooltip><DropdownMenuTrigger asChild><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={t("automations.actions.more", { name: task.title })} className="absolute end-1 top-1/2 z-10 -translate-y-1/2 opacity-0 hover:bg-sidebar-row-fill-strong group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"><IconDots /></Button></TooltipTrigger></DropdownMenuTrigger><TooltipContent>{t("automations.actions.more", { name: task.title })}</TooltipContent></Tooltip>
+        <Tooltip><DropdownMenuTrigger asChild><TooltipTrigger asChild><IconButton variant="ghost" size="sm" label={t("automations.actions.more", { name: task.title })} className="absolute end-1 top-1/2 z-10 -translate-y-1/2 opacity-0 hover:bg-sidebar-row-fill-strong group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100" icon={<IconDots />} /></TooltipTrigger></DropdownMenuTrigger><TooltipContent>{t("automations.actions.more", { name: task.title })}</TooltipContent></Tooltip>
         <DropdownMenuContent align="end">
           <DropdownMenuItem disabled={busy || task.status === "inactive"} onSelect={() => void automation.toggle(task)}>{t(task.status === "paused" ? "automations.actions.continue" : "automations.actions.pause")}</DropdownMenuItem>
           <DropdownMenuItem disabled={busy} onSelect={() => void automation.runNow(task)}>{t("automations.actions.runNow")}</DropdownMenuItem>
@@ -213,7 +213,7 @@ function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task:
     {showRuns && <div className="ms-5">
       {runs.map(record => <RunRow key={record.messageId} record={record} status={status(record.sessionId!)} selected={activeId === record.sessionId} open={() => automation.select(task, record.sessionId)} />)}
       <p role="status" className="px-2 text-xs text-muted-foreground">{failed ? t("automations.history.failed") : !page ? t("automations.history.loading") : !page.nextBefore && !runs.length ? t("automations.history.empty") : null}</p>
-      {page?.nextBefore && <Button variant="ghost" size="xs" disabled={more} onClick={loadMore}>{t("automations.history.more")}</Button>}
+      {page?.nextBefore && <Button variant="ghost" size="md" disabled={more} onClick={loadMore}>{t("automations.history.more")}</Button>}
     </div>}
   </div>;
 }

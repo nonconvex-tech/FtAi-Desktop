@@ -21,12 +21,13 @@ declare module "vitest" {
  * 3. 禁止新增硬聚焦环（`focus-visible:ring-2`、`ring-offset-*`）；
  * 4. 禁止在设置页手写页头、列宽、卡片外壳或逐行 `border-t border-border/60`；
  * 5. 禁止重新引入已移除的图标/组件库（`lucide-react`、`reka-ui`）；
- * 6. `@theme inline` 中新增的单词型 `--text-*` 字号 token 必须同步登记到 `lib/utils.ts` 的 `extendTailwindMerge`。
+ * 6. 应用与设计系统 `@theme inline` 中的单词型 `--text-*` 字号 token 必须登记到设计系统 `cn`（`packages/design-system/src/lib/cn.ts`）的 `extendTailwindMerge`。
  *
  * 历史存量登记在 `LEGACY_ALLOWLIST`，只许缩减、不许新增；清零后应从清单中移除。
  */
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const APP_CLIENT_DIR = join(ROOT, "packages/client/app/src/client");
+const DESIGN_SYSTEM_DIR = join(ROOT, "packages/design-system");
 const REACT_COMPONENTS_DIR = join(APP_CLIENT_DIR, "components/react");
 const SETTINGS_DIR = join(REACT_COMPONENTS_DIR, "settings");
 /** 随插件运行时分发的一方插件的界面一半（scripts/lib/plugin-runtime.mjs），下游发行版换了运行时时也包括它的插件。 */
@@ -74,8 +75,9 @@ function walkTsFiles(dir: string): string[] {
   return results.sort();
 }
 
+/** 应用组件、设计系统组件（应用与插件经 SDK 用的同一份）与一方插件的界面一半。 */
 function collectUiFiles(): string[] {
-  return [REACT_COMPONENTS_DIR, ...PLUGIN_CLIENT_DIRS].flatMap(walkTsFiles).sort();
+  return [REACT_COMPONENTS_DIR, join(DESIGN_SYSTEM_DIR, "src"), ...PLUGIN_CLIENT_DIRS].flatMap(walkTsFiles).sort();
 }
 
 function isCommentLine(line: string): boolean {
@@ -154,25 +156,28 @@ describe("UI 风格规范静态守卫", () => {
     expect([...hits.values()].flat()).toEqual([]);
   });
 
-  it("@theme inline 的单词型 --text-* 字号 token 全部登记在 lib/utils.ts 的 extendTailwindMerge", () => {
-    const css = readFileSync(join(APP_CLIENT_DIR, "styles/index.css"), "utf8");
-    const themeBlock = /@theme\s+inline\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
-    expect(themeBlock.length).toBeGreaterThan(0);
-
+  it("@theme inline 的单词型 --text-* 字号 token 全部登记在设计系统 cn 的 extendTailwindMerge", () => {
+    // 应用的旧字号与设计系统的语义字号都会经同一个 cn 合并（应用把 className 传给设计系统组件时也是），两处都要登记
+    const stylesheets = [join(APP_CLIENT_DIR, "styles/index.css"), join(DESIGN_SYSTEM_DIR, "src/extend.css")];
     const declaredWordSizes = new Set<string>();
-    for (const match of themeBlock.matchAll(/^\s*--text-([a-z0-9-]+):/gm)) {
-      const token = match[1]!;
-      if (token.endsWith("--line-height") || token.includes("--")) continue;
-      if (/^(?:\d*xs|\d*xl|sm|base|lg)$/.test(token)) continue;
-      declaredWordSizes.add(token);
+    for (const file of stylesheets) {
+      const css = readFileSync(file, "utf8");
+      const themeBlock = /@theme\s+inline\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+      expect(themeBlock.length, file).toBeGreaterThan(0);
+      for (const match of themeBlock.matchAll(/^\s*--text-([a-z0-9-]+):/gm)) {
+        const token = match[1]!;
+        if (token.endsWith("--line-height") || token.includes("--")) continue;
+        if (/^(?:\d*xs|\d*xl|sm|base|lg)$/.test(token)) continue;
+        declaredWordSizes.add(token);
+      }
     }
     expect(declaredWordSizes.size).toBeGreaterThan(0);
 
-    const utils = readFileSync(join(APP_CLIENT_DIR, "lib/utils.ts"), "utf8");
+    const utils = readFileSync(join(DESIGN_SYSTEM_DIR, "src/lib/cn.ts"), "utf8");
     const fontSizeGroup = /"font-size"\s*:\s*\[\s*\{\s*text\s*:\s*\[([^\]]+)\]/.exec(utils)?.[1] ?? "";
     const registered = new Set([...fontSizeGroup.matchAll(/["']([^"']+)["']/g)].map((m) => m[1]!));
 
     const missing = [...declaredWordSizes].filter((token) => !registered.has(token));
-    expect(missing, "请在 packages/client/app/src/client/lib/utils.ts 的 extendTailwindMerge 补充字号 token").toEqual([]);
+    expect(missing, "请在 packages/design-system/src/lib/cn.ts 的 extendTailwindMerge 补充字号 token").toEqual([]);
   });
 });

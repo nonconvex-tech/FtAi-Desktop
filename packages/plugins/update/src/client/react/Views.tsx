@@ -10,6 +10,7 @@ import {
 } from '@tabler/icons-react'
 import {
   Button,
+  IconButton,
   Dialog,
   DialogContent,
   DialogHeader,
@@ -55,7 +56,7 @@ function visibleNotes(state: UpdateState, locale: ReturnType<MessageScope['local
 }
 /** 状态行右侧的按钮：等用户动作的状态用主操作，其余用 outline。 */
 function StatusButton({ label, icon: Icon, onClick, primary, pending }: { label: string; icon: FeatureIcon; onClick(): void; primary?: boolean; pending?: boolean }) {
-  return <Button variant={primary ? 'default' : 'outline'} size="sm" className="h-8 shrink-0 gap-2 px-3" disabled={pending} onClick={onClick}>
+  return <Button variant={primary ? 'primary' : 'outline'} size="lg" className="h-8 shrink-0 gap-2 px-3" disabled={pending} onClick={onClick}>
     {pending ? <IconLoader2 className="size-4 animate-spin" /> : <Icon className="size-4" />}{label}
   </Button>
 }
@@ -104,14 +105,12 @@ export function createViews(runtime: Updater, messages: MessageScope) {
         : installing ? t('sidebar.installingVersion', { version: state.update.version })
           : t(state.status === 'ready-to-install' ? 'sidebar.readyVersion' : 'sidebar.newVersion', { version: state.update.version })
       return <Tooltip><TooltipTrigger asChild>
-        <Button variant="ghost" size="icon" className="app-shell-rail-button relative" aria-label={label} onClick={runtime.openDialog}>
-          <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground">
+        <IconButton variant="ghost" size="xl" className="app-shell-rail-button relative" label={label} onClick={runtime.openDialog} icon={<span className="inline-flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground">
             {downloading && progress !== null ? <svg className="size-4 -rotate-90" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.3" strokeWidth="2" />
               <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" pathLength="100" strokeDasharray="100" strokeDashoffset={100 - progress} className="transition-[stroke-dashoffset] motion-reduce:transition-none" />
             </svg> : downloading || installing ? <IconLoader2 className="size-4 animate-spin" /> : <IconArrowUp className="size-4" />}
-          </span>
-        </Button>
+          </span>} />
       </TooltipTrigger><TooltipContent side="right">{label}</TooltipContent></Tooltip>
     },
     Overlay() {
@@ -151,16 +150,16 @@ export function createViews(runtime: Updater, messages: MessageScope) {
           </div>}
           <DialogFooter>
             {state.status === 'ready-to-install' ? <>
-              {!locked && <Button variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('later')}</Button>}
-              <Button onClick={() => { void runtime.installAndRestart() }}><IconRefresh className="size-4" />{t('restartNow')}</Button>
+              {!locked && <Button size="xl" variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('later')}</Button>}
+              <Button size="xl" variant="primary" onClick={() => { void runtime.installAndRestart() }}><IconRefresh className="size-4" />{t('restartNow')}</Button>
             </> : state.status === 'available' ? <>
-              <Button variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('later')}</Button>
-              <Button onClick={() => { void runtime.downloadAndInstall() }}><IconDownload className="size-4" />{t('downloadAndInstall')}</Button>
-            </> : state.status === 'latest' ? <Button onClick={() => runtime.setDialogOpen(false)}>{t('gotIt')}</Button>
-              : state.status === 'error' ? <><Button variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('close')}</Button><Button onClick={() => { void runtime.retry() }}>{t('retry')}</Button></>
-                : state.status === 'checking' ? <Button variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('close')}</Button>
-                  : busy ? <Button variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('continueInBackground')}</Button>
-                    : <Button onClick={() => { void runtime.checkForUpdates(true) }}>{t('checkForUpdates')}</Button>}
+              <Button size="xl" variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('later')}</Button>
+              <Button size="xl" variant="primary" onClick={() => { void runtime.downloadAndInstall() }}><IconDownload className="size-4" />{t('downloadAndInstall')}</Button>
+            </> : state.status === 'latest' ? <Button size="xl" variant="primary" onClick={() => runtime.setDialogOpen(false)}>{t('gotIt')}</Button>
+              : state.status === 'error' ? <><Button size="xl" variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('close')}</Button><Button size="xl" variant="primary" onClick={() => { void runtime.retry() }}>{t('retry')}</Button></>
+                : state.status === 'checking' ? <Button size="xl" variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('close')}</Button>
+                  : busy ? <Button size="xl" variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('continueInBackground')}</Button>
+                    : <Button size="xl" variant="primary" onClick={() => { void runtime.checkForUpdates(true) }}>{t('checkForUpdates')}</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

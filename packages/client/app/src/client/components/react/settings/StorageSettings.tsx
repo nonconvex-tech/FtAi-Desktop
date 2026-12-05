@@ -11,7 +11,7 @@ import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { localizedText } from "./FeatureDetail";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Confirmation } from "../capabilities/common";
 
 /** 一行的占比条：这一项占总计的比例。 */
@@ -89,13 +89,13 @@ export function StorageSettings() {
     // 每行至多一个入口，排在数值之前，数值一列始终在最右才对得齐
     const entry =
       item.kind === "core" && item.id === "browser" && browserPage ? (
-        <Button variant="outline" size="sm" className="h-8 shrink-0 gap-2 px-3" onClick={() => shell.openSettings("browserData")}>
+        <Button variant="outline" size="lg" className="h-8 shrink-0 gap-2 px-3" onClick={() => shell.openSettings("browserData")}>
           {t("settings.storage.manageBrowser")}
         </Button>
       ) : item.kind === "plugin" && item.uninstalled ? (
         <Button
           variant="outline"
-          size="sm"
+          size="lg"
           className="h-8 shrink-0 gap-2 px-3"
           disabled={state.removing !== null}
           aria-label={t("settings.storage.plugins.removeLabel", { name: title })}
@@ -107,7 +107,7 @@ export function StorageSettings() {
       ) : item.kind === "plugin" ? (
         <Button
           variant="outline"
-          size="sm"
+          size="lg"
           className="h-8 shrink-0 gap-2 px-3"
           aria-label={t("settings.storage.plugins.manageLabel", { name: title })}
           onClick={() => shell.openCapabilities({ tab: "plugins", id: item.name })}
@@ -158,7 +158,7 @@ export function StorageSettings() {
       title={t("settings.storage.title")}
       description={t("settings.storage.description")}
       action={
-        <Button variant="ghost" size="sm" disabled={state.loading} onClick={refresh}>
+        <Button variant="ghost" size="lg" disabled={state.loading} onClick={refresh}>
           <IconRefresh className={`size-4 ${state.loading ? "animate-spin" : ""}`} />
           {t("settings.storage.refresh")}
         </Button>
@@ -177,7 +177,7 @@ export function StorageSettings() {
             <p role="alert" className="text-sm text-muted-foreground">
               {t("settings.storage.failed")}
             </p>
-            <Button variant="outline" size="sm" className="h-8 gap-2 px-3" onClick={refresh}>
+            <Button variant="outline" size="lg" className="h-8 gap-2 px-3" onClick={refresh}>
               <IconRefresh className="size-4" />
               {t("settings.storage.retry")}
             </Button>

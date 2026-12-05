@@ -15,7 +15,7 @@ import { FeatureChatOverlay } from '../chat/FeatureComposer'
 import { Composer } from '../chat/Composer'
 import { FilePanel } from './Files'
 import { ReviewPanel } from './ReviewPanel'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 /** 固定树位置的内容宿主：跨面板移动只改外壳几何，不换 portal 容器或 key；memo 隔离避免外壳尺寸变动重渲染内部重内容。 */
@@ -121,7 +121,7 @@ function SideChatContent({ id, visible }: { id: string; visible: boolean }) {
             </p>
           )}
           <Button
-            size="xs"
+            size="md"
             variant="outline"
             className="mt-4"
             onClick={() => {
@@ -211,15 +211,14 @@ function SubAgentContent({
         </div>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon-xs"
-              aria-label={t('sidePanel.subAgent.refresh')}
+              size="sm"
+              label={t('sidePanel.subAgent.refresh')}
               disabled={loading}
               onClick={() => app.subAgents.retry()}
-            >
-              <IconRefresh className={loading ? 'animate-spin' : ''} />
-            </Button>
+              icon={<IconRefresh className={loading ? 'animate-spin' : ''} />}
+            />
           </TooltipTrigger>
           <TooltipContent side="bottom">{t('sidePanel.subAgent.refresh')}</TooltipContent>
         </Tooltip>
@@ -232,7 +231,7 @@ function SubAgentContent({
       ) : panel?.failed && !loaded ? (
         <div role="alert" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
           <p className="text-sm font-medium text-foreground">{t('sidePanel.subAgent.loadFailed')}</p>
-          <Button size="sm" variant="outline" onClick={() => app.subAgents.retry()}>
+          <Button size="lg" variant="outline" onClick={() => app.subAgents.retry()}>
             {t('common.retry')}
           </Button>
         </div>
@@ -248,7 +247,7 @@ function SubAgentContent({
           {panel?.failed && (
             <div role="alert" className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-2 text-xs text-destructive">
               <span>{t('sidePanel.subAgent.refreshFailed')}</span>
-              <Button size="xs" variant="ghost" className="h-6 px-2 text-muted-foreground" onClick={() => app.subAgents.retry()}>
+              <Button size="md" variant="ghost" className="h-6 px-2 text-muted-foreground" onClick={() => app.subAgents.retry()}>
                 {t('common.retry')}
               </Button>
             </div>

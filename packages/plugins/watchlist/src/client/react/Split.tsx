@@ -6,7 +6,7 @@ import {
   type SetStateAction,
 } from "react";
 import {
-  Button,
+  IconButton,
   Tooltip,
   TooltipTrigger,
   TooltipContent,
@@ -115,19 +115,17 @@ export function SplitGutter({
       )}
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button
-            size="icon-2xs"
+          <IconButton
+            size="xs"
             variant="ghost"
             className="watchlist-split-button z-40 cursor-pointer watchlist-split-collapse"
-            aria-label={label}
+            label={label}
             onClick={leftOpen ? onToggleRight : onOpenLeft}
-          >
-            {!leftOpen || rightOpen ? (
+           icon={!leftOpen || rightOpen ? (
               <IconChevronRight aria-hidden="true" />
             ) : (
               <IconChevronLeft aria-hidden="true" />
-            )}
-          </Button>
+            )} />
         </TooltipTrigger>
         <TooltipContent side="bottom">{label}</TooltipContent>
       </Tooltip>

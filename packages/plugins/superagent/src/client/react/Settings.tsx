@@ -26,7 +26,7 @@ const buttonClass = 'h-8 shrink-0 gap-2 px-3'
 function Choice({ value, options, onChange, disabled }: { value: string; options: [string, string][]; onChange(value: string): void; disabled?: boolean }) {
   const label = options.find(([key]) => key === value)?.[1] ?? value
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button variant="outline" size="sm" className={buttonClass} disabled={disabled}><span className="max-w-48 truncate">{label}</span><IconChevronDown className="size-4" /></Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><Button variant="outline" size="lg" className={buttonClass} disabled={disabled}><span className="max-w-48 truncate">{label}</span><IconChevronDown className="size-4" /></Button></DropdownMenuTrigger>
     <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
       <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
         {options.map(([key, text]) => <DropdownMenuRadioItem key={key} value={key}>{text}</DropdownMenuRadioItem>)}
@@ -99,15 +99,15 @@ function ConnectDialog({ host, port, onClose, onSaved, messages }: { host: GitHo
       {connected ? <label className="block space-y-1 text-sm"><span>{t('settings.replaceToken')}</span>{input}</label>
         : platform && ui ? <ol className="space-y-4">
           {step(1, t(`settings.platforms.${platform}.step1`), t(`settings.platforms.${platform}.step1Hint`),
-            <Button variant="outline" size="sm" className={buttonClass} onClick={() => { if (host) void openExternal(ui.tokenPage(host.host)) }}>
+            <Button variant="outline" size="lg" className={buttonClass} onClick={() => { if (host) void openExternal(ui.tokenPage(host.host)) }}>
               <IconExternalLink className="size-4" />{t(`settings.platforms.${platform}.openTokenPage`)}</Button>)}
           {step(2, t('settings.connectStep2'), t('settings.connectStep2Hint'), input)}
         </ol> : <label className="block space-y-1 text-sm"><span>{t('settings.tokenLabel')}</span>{input}</label>}
       {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
       <DialogFooter>
-        {connected && host?.source === 'token' && <Button variant="outline" className="group mr-auto gap-2" disabled={busy} onClick={() => run(() => port.clearGitToken(host.host))}><IconPlugConnectedX className="size-4 group-hover:text-destructive" />{t('settings.disconnect')}</Button>}
-        <Button variant="outline" onClick={onClose}>{t(connected ? 'actions.close' : 'actions.cancel')}</Button>
-        <Button className="gap-2" disabled={busy || !token.trim()} onClick={() => { if (host) void run(() => port.setGitToken(host.host, token)) }}>{busy && <IconLoader2 className="size-4 animate-spin" />}{t(connected ? 'settings.replace' : 'settings.connect')}</Button>
+        {connected && host?.source === 'token' && <Button size="xl" variant="outline" className="group mr-auto gap-2" disabled={busy} onClick={() => run(() => port.clearGitToken(host.host))}><IconPlugConnectedX className="size-4 group-hover:text-destructive" />{t('settings.disconnect')}</Button>}
+        <Button size="xl" variant="outline" onClick={onClose}>{t(connected ? 'actions.close' : 'actions.cancel')}</Button>
+        <Button size="xl" variant="primary" className="gap-2" disabled={busy || !token.trim()} onClick={() => { if (host) void run(() => port.setGitToken(host.host, token)) }}>{busy && <IconLoader2 className="size-4 animate-spin" />}{t(connected ? 'settings.replace' : 'settings.connect')}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>
@@ -222,7 +222,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
     }
     const copy = (text: string) => navigator.clipboard.writeText(text).then(() => showNotice('success', t('settings.copied')), () => showNotice('error', t('settings.copyFailed')))
     const page = (children: ReactNode) => <SettingsPage title={t('settings.title')} description={t('settings.description')} titleSuffix={internalMark ? <InternalUserMark /> : undefined}
-      action={<Button variant="outline" size="sm" className={buttonClass} onClick={() => { actions.openView() }}>{t('page.title')}</Button>}>{children}</SettingsPage>
+      action={<Button variant="outline" size="lg" className={buttonClass} onClick={() => { actions.openView() }}>{t('page.title')}</Button>}>{children}</SettingsPage>
     if (!host) return page(<SettingsGroup variant="plain"><p className="text-sm leading-6 text-muted-foreground">{t('settings.off')}</p></SettingsGroup>)
     if (!settings || !view) return page(<SettingsGroup variant="plain"><p className="text-sm text-muted-foreground" role="status">{failed ? t('settings.loadFailed') : ''}</p></SettingsGroup>)
     const label = (model: ModelOption) => `${model.name} · ${model.providerName}`
@@ -241,7 +241,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
     const isOn = (id: string) => settings.feeds[id] === true
     /** 来源行右侧：开着且有细节可配时先放「设置」，开关始终在最右（规范「设置行右侧控件」）。 */
     const sourceAction = (id: string, name: string, open: (() => void) | null, disabled = false) => <>
-      {open && isOn(id) && <Button variant="outline" size="sm" className={buttonClass} onClick={open}>{t('settings.configure')}</Button>}
+      {open && isOn(id) && <Button variant="outline" size="lg" className={buttonClass} onClick={open}>{t('settings.configure')}</Button>}
       <Switch checked={isOn(id)} disabled={disabled} aria-label={name} onCheckedChange={on => save({ ...settings, feeds: { ...settings.feeds, [id]: on } })} />
     </>
 
@@ -289,7 +289,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
           action={<Choice value={modelKey(settings.execModel)} options={models(defaults?.execute ?? null)} onChange={key => save({ ...settings, execModel: pickModel(key) })} />} />
       </SettingsGroup>
       <SettingsGroup title={t('settings.sourcesGroup')} description={t('settings.sourcesDescription')}
-        action={<Button variant="outline" size="sm" className={buttonClass} onClick={() => setOpened('types')}><IconInfoCircle className="size-4" />{t('settings.aboutSources')}</Button>}>
+        action={<Button variant="outline" size="lg" className={buttonClass} onClick={() => setOpened('types')}><IconInfoCircle className="size-4" />{t('settings.aboutSources')}</Button>}>
         <SettingsRow title={t('settings.git')} description={gitSummary}
           {...gitAttention ? { className: 'settings-row-attention' } : {}}
           action={sourceAction('git', t('settings.git'), () => {
@@ -306,8 +306,8 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
         })}
         {others.length === 0
           ? <SettingsRow title={t('settings.pluginsEmpty')} description={t('settings.pluginsEmptyHint')}
-            action={<Button variant="outline" size="sm" className={buttonClass} onClick={() => setOpened('guide')}><IconCode className="size-4" />{t('settings.guideOpen')}</Button>} />
-          : <div className="px-4 py-2"><Button variant="ghost" size="sm" className="-ml-2 h-8 gap-2 px-2 text-muted-foreground" onClick={() => setOpened('guide')}><IconPlus className="size-4" />{t('settings.guideTitle')}</Button></div>}
+            action={<Button variant="outline" size="lg" className={buttonClass} onClick={() => setOpened('guide')}><IconCode className="size-4" />{t('settings.guideOpen')}</Button>} />
+          : <div className="px-4 py-2"><Button variant="ghost" size="lg" className="-ml-2 h-8 gap-2 px-2 text-muted-foreground" onClick={() => setOpened('guide')}><IconPlus className="size-4" />{t('settings.guideTitle')}</Button></div>}
       </SettingsGroup>
 
       <Dialog open={opened === 'types'} onOpenChange={value => { if (!value) close() }}>
@@ -318,7 +318,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
             <SettingsRow title={t('settings.inbox')} description={t('settings.typesInbox')} />
             <SettingsRow title={t('settings.kinds.plugin')} description={t('settings.typesPlugin')} />
           </div>
-          <DialogFooter><Button onClick={close}>{t('actions.close')}</Button></DialogFooter>
+          <DialogFooter><Button size="xl" variant="primary" onClick={close}>{t('actions.close')}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -334,7 +334,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
             <p className="mt-4 text-xs text-muted-foreground">{t('settings.guideMore')}</p>
           </div>
           <DialogFooter>
-            <Button onClick={close}>{t('actions.close')}</Button>
+            <Button size="xl" variant="primary" onClick={close}>{t('actions.close')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -362,12 +362,12 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
                 <CheckRow checked={chosen} disabled={unusable && !chosen} label={candidate?.title ?? path} hint={hint}
                   // 托管地址随勾选的仓库变：宿主保存后重校，新的连接状态随推来的状态到
                   onToggle={() => save({ ...settings, repos: chosen ? settings.repos.filter(repo => repo.path !== path) : [...settings.repos, { path }] })}
-                  action={Connect && gitHost && <Button variant={state === 'no-token' ? 'default' : 'outline'} size="sm" className={buttonClass} onClick={() => setTokenHost(gitHost)}><Connect className="size-4" />{t(connectLabel)}</Button>}>
+                  action={Connect && gitHost && <Button variant={state === 'no-token' ? 'primary' : 'outline'} size="lg" className={buttonClass} onClick={() => setTokenHost(gitHost)}><Connect className="size-4" />{t(connectLabel)}</Button>}>
                   {status && <span className={`block break-words text-xs ${state === 'no-token' ? 'text-warning' : 'text-muted-foreground'}`}>{status}</span>}
                 </CheckRow>
               </div>
             })}</div>}
-          <DialogFooter><Button onClick={close}>{t('actions.close')}</Button></DialogFooter>
+          <DialogFooter><Button size="xl" variant="primary" onClick={close}>{t('actions.close')}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -378,7 +378,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
             <div className="text-xs text-muted-foreground">{t('settings.inboxFolder')}</div>
             <div className="flex items-center gap-2">
               <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs" title={inbox}>{inbox}</code>
-              <Button variant="outline" size="sm" className={buttonClass} disabled={!inbox} onClick={() => { void copy(inbox) }}><IconCopy className="size-4" />{t('settings.inboxCopy')}</Button>
+              <Button variant="outline" size="lg" className={buttonClass} disabled={!inbox} onClick={() => { void copy(inbox) }}><IconCopy className="size-4" />{t('settings.inboxCopy')}</Button>
             </div>
           </div>
           <div className="space-y-1.5">
@@ -389,7 +389,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
             <SettingsRow title={t('settings.inboxRequired')} description={t('settings.inboxRequiredHint')} />
             <SettingsRow title={t('settings.inboxOptional')} description={t('settings.inboxOptionalHint')} />
           </div>
-          <DialogFooter><Button onClick={close}>{t('actions.close')}</Button></DialogFooter>
+          <DialogFooter><Button size="xl" variant="primary" onClick={close}>{t('actions.close')}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -427,7 +427,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
                 <div className="text-xs text-muted-foreground">{chosen.length ? t('settings.optionCount', { count: n(chosen.length) }, chosen.length) : t('settings.optionNone')}</div>
               </div>
             })}
-            <DialogFooter><Button onClick={close}>{t('actions.close')}</Button></DialogFooter>
+            <DialogFooter><Button size="xl" variant="primary" onClick={close}>{t('actions.close')}</Button></DialogFooter>
           </>}
         </DialogContent>
       </Dialog>

@@ -11,7 +11,7 @@ import { useOptionalShell } from '@/composables/react/useShell'
 import { logger } from '@/lib/logger'
 import { isMac } from '@/lib/platform'
 import { formatShortcut, type KeybindingId } from '@/lib/keybinding-utils'
-import { Button } from '../ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '../ui/DropdownMenu'
 import { ShortcutHint } from '../common/ShortcutHint'
@@ -29,7 +29,7 @@ export function windowTitlebarGeometry(shell: ReactShell) {
   }
 }
 function WindowButton({ label, shortcut, onClick, expanded, disabled, children }: { label: string; shortcut: KeybindingId; onClick(): void; expanded?: boolean; disabled?: boolean; children: ReactNode }) {
-  return <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="window-navigation-control window-no-drag icon-button-tertiary rounded-md hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong disabled:opacity-25 [&_svg]:size-4" disabled={disabled} aria-label={label} aria-expanded={expanded} onClick={onClick}>{children}</Button></TooltipTrigger>
+  return <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="xl" className="window-navigation-control window-no-drag icon-button-tertiary rounded-md hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong disabled:opacity-25 [&_svg]:size-4" disabled={disabled} label={label} aria-expanded={expanded} onClick={onClick} icon={children} /></TooltipTrigger>
     <TooltipContent side="bottom" className="flex items-center gap-1.5">{label}<ShortcutHint actionId={shortcut} /></TooltipContent></Tooltip>
 }
 /** window：macOS 窗口栏导航组里的 32px 控件；page：非 macOS 页面顶栏标题前的 28px 控件（窗口栏是菜单行，放不下它）。 */
@@ -37,7 +37,7 @@ export function NewChatButton({ application, placement }: { application: ReactAp
   const { t } = useCoreMessages(), shell = useOptionalShell()
   const start = () => { if (shell) shell.sidebar.newChat(); else application.chatNavigation.newChat() }
   return placement === 'window' ? <WindowButton label={t('sidebar.newChat')} shortcut="newChat" onClick={start}><IconEdit /></WindowButton>
-    : <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="page-toolbar-button window-no-drag me-(--page-toolbar-action-gap) [&_svg]:size-4" aria-label={t('sidebar.newChat')} onClick={start}><IconEdit /></Button></TooltipTrigger>
+    : <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" className="page-toolbar-button window-no-drag me-(--page-toolbar-action-gap) [&_svg]:size-4" label={t('sidebar.newChat')} onClick={start} icon={<IconEdit />} /></TooltipTrigger>
       <TooltipContent side="bottom" className="flex items-center gap-1.5">{t('sidebar.newChat')}<ShortcutHint actionId="newChat" /></TooltipContent></Tooltip>
 }
 export function WindowNavigation({ application, shell, mac, showNewChat }: { application: ReactApplication; shell: ReactShell; mac: boolean; showNewChat: boolean }) {
@@ -81,7 +81,7 @@ export function WindowPage({ back, children, ...props }: ComponentPropsWithoutRe
   const { t } = useCoreMessages()
   return <main {...props} className="window-drag-region flex h-screen flex-col bg-background text-foreground">
     <header className="relative z-20 shrink-0" style={{ height: WINDOW_TITLEBAR_HEIGHT }}>
-      {back && <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="window-no-drag absolute text-muted-foreground hover:text-foreground" style={{ left: WINDOW_TITLEBAR_BUTTON_LEFT, top: WINDOW_TITLEBAR_BUTTON_TOP }} aria-label={t('common.back')} onClick={back}><IconArrowLeft /></Button></TooltipTrigger><TooltipContent side="bottom">{t('common.back')}</TooltipContent></Tooltip>}
+      {back && <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" className="window-no-drag absolute text-muted-foreground hover:text-foreground" style={{ left: WINDOW_TITLEBAR_BUTTON_LEFT, top: WINDOW_TITLEBAR_BUTTON_TOP }} label={t('common.back')} onClick={back} icon={<IconArrowLeft />} /></TooltipTrigger><TooltipContent side="bottom">{t('common.back')}</TooltipContent></Tooltip>}
       {/* 非 macOS 的窗口控制是门户到 body 的浮层，同 WindowMenuBar 在拖窗区域内为它让位。 */}
       {!isMac && <div className="window-no-drag absolute inset-y-0 right-0 w-(--window-controls-width)" />}
     </header>

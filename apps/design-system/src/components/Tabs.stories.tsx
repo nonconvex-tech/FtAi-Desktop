@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconChartPie, IconListDetails, IconReceipt } from "@tabler/icons-react"
 import type { ReactNode } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "./Tabs"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ftai/design-system"
 
 const meta = { title: "组件/标签页 Tabs" } satisfies Meta
 export default meta

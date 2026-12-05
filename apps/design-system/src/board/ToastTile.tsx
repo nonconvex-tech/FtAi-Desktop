@@ -1,4 +1,4 @@
-import { Button } from "../components/Button"
+import { Button } from "@ftai/design-system"
 import { toast } from "../components/Toast"
 
 /** 展板里的轻提示演示：连点几次能看到堆叠，悬停展开并暂停计时。Toaster 挂在展板根上。 */

@@ -33,10 +33,10 @@ import {
   formatMcpFormToJson,
   parseMcpJsonSnippet,
 } from "../../app/settings/mcp-json-import";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import { SettingsPage } from "../settings/SettingsPage";
 import { SettingsGroup } from "../settings/SettingsGroup";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import { Textarea } from "../ui/Textarea";
@@ -437,7 +437,7 @@ export function McpEditor({
           {mode === "json" && (
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               disabled={busy}
               onClick={applyJsonToForm}
             >
@@ -445,7 +445,8 @@ export function McpEditor({
             </Button>
           )}
           <Button
-            size="sm"
+            variant="primary"
+            size="lg"
             className="gap-2"
             disabled={busy}
             onClick={() => void save()}
@@ -654,7 +655,7 @@ function Section({
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <label className={LABEL}>{title}</label>
-        <Button variant="ghost" size="sm" onClick={onAdd}>
+        <Button variant="ghost" size="lg" onClick={onAdd}>
           <IconPlus className="size-3.5" /> {t("settings.mcpEditor.add")}
         </Button>
       </div>
@@ -665,14 +666,13 @@ function Section({
 function RemoveRow({ onClick }: { onClick(): void }) {
   const { t } = useCoreMessages();
   return (
-    <Button
+    <IconButton
       variant="ghost"
-      size="icon-sm"
-      aria-label={t("common.delete")}
+      size="lg"
+      label={t("common.delete")}
       onClick={onClick}
-    >
-      <IconTrash className="size-4 text-muted-foreground hover:text-destructive" />
-    </Button>
+      icon={<IconTrash className="size-4 text-muted-foreground hover:text-destructive" />}
+    />
   );
 }
 function Pairs({

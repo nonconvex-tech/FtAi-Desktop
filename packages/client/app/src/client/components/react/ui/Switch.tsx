@@ -1,5 +1,5 @@
 import { forwardRef, type ComponentPropsWithoutRef } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 // 聚焦环按规范用 soft-ring（outline 已为透明，不再叠 outline-none）。
 export const Switch = forwardRef<
   HTMLButtonElement,

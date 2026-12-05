@@ -58,7 +58,7 @@ vi.mock('../packages/plugin-sdk-internal/lib/app.js', () => ({
 // SDK 是运行时由加载器提供的公开入口；组件仍用应用的真实 Radix 封装，不替换弹窗行为。
 vi.mock('../packages/plugin-sdk/lib/app.js', async () => ({
   ...await import('@/components/react/ui/Dialog'),
-  ...await import('@/components/react/ui/Button'),
+  ...await import('../packages/design-system/src/index.ts'),
   ...await import('@/components/react/ui/Input'),
   ...await import('@/components/react/ui/DropdownMenu'),
   ...await import('@/components/react/ui/Tooltip'),

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconFolder, IconMessageCircle, IconSearch, IconSettings } from "@tabler/icons-react"
 import type { ReactNode } from "react"
 import { Page, Rule, Rules, Section, SpecRow } from "../docs/kit"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 const meta = { title: "基础/尺寸、圆角与层级 Shape" } satisfies Meta
 export default meta

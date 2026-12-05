@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import type { ModelTag } from '@/types/host/models'
 import type { ProviderModel } from '@/types/provider'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'

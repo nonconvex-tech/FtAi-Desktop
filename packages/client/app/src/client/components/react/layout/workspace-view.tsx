@@ -25,7 +25,7 @@ import { deviceHealth } from '@/lib/remote-device-status'
 import { NO_REMOTE_DEVICES } from '@/composables/react/useSessionStates'
 import { IconFolder, IconPictureInPicture } from '@tabler/icons-react'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import { WorktreeHandoff } from '../panels/Worktrees'
 import { ProjectHoverCard } from '../sidebar/Sidebar'
 import { useShell } from '@/composables/react/useShell'
@@ -96,13 +96,13 @@ function ChatToolbar() {
     {!remote && <span className="window-no-drag inline-flex min-w-0 items-center empty:hidden"><FeatureSlot host={features} kind="chatHeader" /></span>}
     {/* 设备名带连接状态点；点它在侧栏定位到这台设备（设备撤掉后只剩名字） */}
     {remote && (remoteDevice
-      ? <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="2xs" className="page-toolbar-button window-no-drag max-w-40 shrink-0 gap-1.5 px-1.5 font-normal text-text-tertiary" onClick={() => { if (!shell.layout.store.getState().open) shell.layout.setOpen(true); shell.sidebar.revealDevice(device) }}>
+      ? <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="sm" className="page-toolbar-button window-no-drag max-w-40 shrink-0 gap-1.5 px-1.5 font-normal text-text-tertiary" onClick={() => { if (!shell.layout.store.getState().open) shell.layout.setOpen(true); shell.sidebar.revealDevice(device) }}>
           <DeviceStatusDot status={remoteDevice.status} />
           <span className="truncate">{deviceName}</span>
         </Button></TooltipTrigger><TooltipContent side="bottom">{`${deviceName} · ${t(deviceHealthKey(deviceHealth(remoteDevice.status)))}`}</TooltipContent></Tooltip>
       : <span className="max-w-40 shrink-0 truncate text-text-tertiary" title={deviceName}>{deviceName}</span>)}
     {/* 项目图标复用侧栏的项目悬浮卡片。 */}
-    {project && <ProjectHoverCard app={application} shell={shell} project={project} side="bottom" align="start" sideOffset={6}><Button variant="ghost" size="icon-xs" className="page-toolbar-button window-no-drag" aria-label={project.name}><IconFolder className="size-4" /></Button></ProjectHoverCard>}
+    {project && <ProjectHoverCard app={application} shell={shell} project={project} side="bottom" align="start" sideOffset={6}><IconButton variant="ghost" size="sm" className="page-toolbar-button window-no-drag" label={project.name} icon={<IconFolder className="size-4" />} /></ProjectHoverCard>}
     <span className="thread-header-title min-w-0 max-w-[320px] truncate font-medium text-foreground" title={text}>{text}</span>
   </div>{/* 顶栏动作只有运行位置菜单；侧边对话从右栏「＋」菜单与快捷键打开。 */}
   {id && !remote && <div className="page-toolbar-actions window-no-drag ms-auto"><AgentViewIndicator sessionId={id} /><WorktreeHandoff key={id} sessionId={id}/>{!pending && <ChatSummaryToggle />}</div>}</>
@@ -122,7 +122,7 @@ export function AgentViewIndicator({ sessionId }: { sessionId: string }) {
   const label = hidden ? t('chat.agentView.indicator') : t('chat.agentView.indicatorFocus')
   const activate = () => { if (hidden) void application.agentView.showSession(sessionId); else application.agentView.focusFront() }
   return <Tooltip>
-    <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="page-toolbar-button" aria-label={label} onClick={activate}><IconPictureInPicture className="size-4" /></Button></TooltipTrigger>
+    <TooltipTrigger asChild><IconButton variant="ghost" size="sm" className="page-toolbar-button" label={label} onClick={activate} icon={<IconPictureInPicture className="size-4" />} /></TooltipTrigger>
     <TooltipContent side="bottom">{label}</TooltipContent>
   </Tooltip>
 }

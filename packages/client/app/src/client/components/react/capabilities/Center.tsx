@@ -29,7 +29,7 @@ import {
   skillDisplayDescription,
   skillIssueKey,
 } from "@/lib/skill-presentation";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import { marketplaceErrorCode } from "@/services/plugin-marketplace.service";
 import type { PackEntry, PackMarketEntry } from "@/services/plugin.service";
 import type { SkillEntry } from "@/services/skill.service";
@@ -42,10 +42,10 @@ import {
   configSummary,
   serverTitle,
 } from "../../app/mcp/mcp-presentation";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Switch } from "../ui/Switch";
 import { PageHeading } from "../ui/PageHeading";
-import { Skeleton } from "../ui/Skeleton";
+import { Skeleton } from "@ftai/design-system";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { Install } from "./Install";
 import {
@@ -403,13 +403,14 @@ function PackActions() {
     <>
       <TooltipButton
         label={t("settings.pluginSettings.refresh")}
-        size="icon"
-        className="size-8.5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+        size="lg"
+        className="shrink-0 text-muted-foreground hover:text-foreground"
         disabled={busy}
         onClick={() => void refresh(true)}
-      >
-        <IconRefresh className={cn("size-4", busy && "animate-spin")} />
-      </TooltipButton>
+        icon={
+          <IconRefresh className={cn("size-4", busy && "animate-spin")} />
+        }
+      />
       <Install />
     </>
   );
@@ -766,7 +767,7 @@ function PluginCenter({
                         {updateItem && (
                           <Button
                             variant="outline"
-                            size="3xs"
+                            size="xs"
                             className="border-success/30 bg-success/10 text-success hover:bg-success/15 hover:text-success"
                             disabled={installBusy}
                             onClick={() =>
@@ -834,7 +835,7 @@ function PluginCenter({
               </div>
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-7 shrink-0 rounded-full border-destructive/40 text-xs hover:bg-destructive/10"
                 onClick={() => void refresh(true)}
               >
@@ -875,7 +876,7 @@ function PluginCenter({
               </p>
               <Button
                 variant="ghost"
-                size="sm"
+                size="lg"
                 className="mt-3 h-7.5 rounded-full text-xs"
                 onClick={() => {
                   onQuery("");
@@ -992,7 +993,7 @@ function MarketRow({
           {status === "installing" ? (
             <Button
               variant="secondary"
-              size="sm"
+              size="lg"
               disabled
               className="h-7.5 shrink-0 rounded-full bg-muted px-3.5 text-xs font-medium text-muted-foreground"
             >
@@ -1001,7 +1002,8 @@ function MarketRow({
             </Button>
           ) : status === "updateAvailable" ? (
             <Button
-              size="sm"
+              variant="primary"
+              size="lg"
               disabled={disabled}
               className="h-7.5 shrink-0 cursor-pointer rounded-full bg-success px-3.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-success/90"
               onClick={() => onUpdate(entry)}
@@ -1012,7 +1014,7 @@ function MarketRow({
           ) : status === "installed" ? (
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-7.5 shrink-0 cursor-pointer rounded-full px-3 text-xs text-muted-foreground hover:text-foreground"
               onClick={onOpen}
             >
@@ -1021,7 +1023,7 @@ function MarketRow({
           ) : status === "incompatible" ? (
             <Button
               variant="secondary"
-              size="sm"
+              size="lg"
               disabled
               className="h-7.5 shrink-0 rounded-full bg-muted px-3 text-xs font-medium text-muted-foreground"
             >
@@ -1030,7 +1032,7 @@ function MarketRow({
           ) : (
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               disabled={disabled}
               className="h-7.5 shrink-0 cursor-pointer rounded-full border-border/80 bg-secondary/80 px-3.5 text-xs font-semibold text-foreground shadow-2xs hover:border-foreground/30 hover:bg-secondary active:scale-95"
               onClick={() => onInstall(entry)}
@@ -1149,15 +1151,16 @@ function SkillCenter({
           <div className="flex shrink-0 items-center gap-2">
             <TooltipButton
               label={t("settings.refreshSkills")}
-              size="icon"
-              className="size-8.5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              size="lg"
+              className="shrink-0 text-muted-foreground hover:text-foreground"
               disabled={state.loading}
               onClick={() => void run(() => cap.refresh())}
-            >
-              <IconRefresh
-                className={cn("size-4", state.loading && "animate-spin")}
-              />
-            </TooltipButton>
+              icon={
+                <IconRefresh
+                  className={cn("size-4", state.loading && "animate-spin")}
+                />
+              }
+            />
             <Install skill />
           </div>
         }
@@ -1527,17 +1530,19 @@ function McpCenter({
           <div className="flex shrink-0 items-center gap-2">
             <TooltipButton
               label={t("settings.reloadMcp")}
-              size="icon"
-              className="size-8.5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              size="lg"
+              className="shrink-0 text-muted-foreground hover:text-foreground"
               disabled={reloading}
               onClick={() => void run(() => cap.reloadMcp())}
-            >
-              <IconRefresh
-                className={cn("size-4", reloading && "animate-spin")}
-              />
-            </TooltipButton>
+              icon={
+                <IconRefresh
+                  className={cn("size-4", reloading && "animate-spin")}
+                />
+              }
+            />
             <Button
-              size="sm"
+              variant="primary"
+              size="lg"
               className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
               aria-label={t("capabilityCenter.mcp.add")}
               onClick={() => cap.navigate({ tab: "mcp", editor: "new" })}
@@ -1707,7 +1712,7 @@ function McpCenterRow({
             status.needsLogin ? (
               <Button
                 variant="outline"
-                size="xs"
+                size="md"
                 className="h-7 gap-1 border-warning/35 bg-warning/10 px-2.5 text-xs text-warning hover:bg-warning/15 hover:text-warning"
                 disabled={oauthPending}
                 onClick={() => void run(() => cap.login(server.name))}
@@ -1722,7 +1727,7 @@ function McpCenterRow({
             ) : (
               <Button
                 variant="outline"
-                size="xs"
+                size="md"
                 className="h-7 gap-1 px-2.5 text-xs"
                 disabled={retrying}
                 onClick={() => void run(() => cap.reloadMcp())}
@@ -1737,7 +1742,7 @@ function McpCenterRow({
           {!server.pack && (
             <Button
               variant="ghost"
-              size="xs"
+              size="md"
               className="h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground"
               aria-label={t("common.edit")}
               onClick={() =>

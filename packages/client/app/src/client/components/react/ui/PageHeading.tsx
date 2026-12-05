@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react'
 import { IconArrowLeft } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { cn } from '@/lib/utils'
-import { Button } from './Button'
+import { cn } from '@ftai/design-system'
+import { IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from './Tooltip'
 
 /**
@@ -57,9 +57,7 @@ function BackButton({ onBack }: { onBack(): void }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-xs" className="page-toolbar-button" aria-label={t('common.back')} onClick={onBack}>
-          <IconArrowLeft />
-        </Button>
+        <IconButton variant="ghost" size="sm" className="page-toolbar-button" label={t('common.back')} onClick={onBack} icon={<IconArrowLeft />} />
       </TooltipTrigger>
       <TooltipContent side="bottom">{t('common.back')}</TooltipContent>
     </Tooltip>

@@ -9,8 +9,7 @@ import {
   type HTMLAttributes,
   type ReactNode,
 } from "react"
-import { cn } from "../lib/cn"
-import { Button, IconButton } from "./Button"
+import { cn, Button, IconButton } from "@ftai/design-system"
 
 /*
  * 对话框的交互规则：

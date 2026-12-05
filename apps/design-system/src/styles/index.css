@@ -1,4 +1,4 @@
-/* Storybook 与展板的样式入口：Tailwind + 设计系统预设（packages/design-system）。扫描范围限定在本目录 src/ 与展板入口。 */
+/* Storybook 与展板的样式入口：Tailwind + 设计系统预设（packages/design-system）。这里只给本目录 src/ 与展板入口的扫描范围，包里组件的扫描范围由预设自己给。 */
 @import "tailwindcss" source(none);
 @source "../";
 @source "../../board";

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconLayoutGrid, IconLayoutList } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { SegmentedControl, type SegmentedControlSize, type SegmentedOption } from "./SegmentedControl"
+import { SegmentedControl, type SegmentedControlSize, type SegmentedOption } from "@ftai/design-system"
 
 const meta = { title: "组件/分段控件 SegmentedControl" } satisfies Meta
 export default meta

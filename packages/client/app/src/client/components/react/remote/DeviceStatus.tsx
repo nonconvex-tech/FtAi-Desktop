@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { IconLoader2 } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { deviceError, deviceErrorKey, deviceHealth, formatPairingCode, type DeviceHealth } from '@/lib/remote-device-status'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import type { RemoteDeviceState } from '@/services/remote-devices.service'
 import type { ReactApplication } from '@/stores/react/application'
 import type { ReactShell } from '@/stores/react/shell'
-import { Button } from '../ui/Button'
+import { Button } from '@ftai/design-system'
 
 /**
  * 远程设备连接状态的共用小件。侧栏的设备组、会话行的设备标签、顶栏与
@@ -99,7 +99,7 @@ export function DeviceProblem({
   const rule = deviceError(status.code)
   // 出路是次级按钮，不是夹在说明里的小链接：一眼认得出能点
   const action = (label: string, run: () => void) => (
-    <Button variant="outline" size="3xs" className="shrink-0" onClick={run}>
+    <Button variant="outline" size="xs" className="shrink-0" onClick={run}>
       {label}
     </Button>
   )

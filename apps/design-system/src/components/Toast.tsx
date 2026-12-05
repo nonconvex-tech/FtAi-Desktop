@@ -1,8 +1,7 @@
 import { IconAlertCircle, IconCircleCheck, IconX } from "@tabler/icons-react"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { createPortal } from "react-dom"
-import { cn } from "../lib/cn"
-import { Button, IconButton } from "./Button"
+import { cn, Button, IconButton } from "@ftai/design-system"
 
 /*
  * 轻提示的规则：

@@ -21,8 +21,8 @@
   | `packages/plugin-sdk/` | 插件 SDK `@ftai/plugin-sdk`：插件后端的接口（`./host`，转出 `@ftai/plugin-host-api`）、插槽类型（`src/features.ts`）、应用公开给插件的React 组件与接口（`src/app.ts`，实现在 client-app 的 `public-api.ts`）、设计 token 清单、两半的编译选项（`tsconfig.host.json`、`tsconfig.client.json`）、界面一半的 Vite 构建预设、remote 产物生成命令 `ftai-plugin-remote`、0.12 插件的迁移命令 `ftai-migrate-plugin`、双半插件模板 `template/` 与生成命令 `ftai-create-plugin` |
   | `packages/plugin-host-api/` | 插件后端的接口 `@ftai/plugin-host-api`：服务与扩展点的类型由 Rust 宿主的扩展点表生成，随 SDK 发布 |
   | `packages/plugin-sdk-internal/` | 应用给一方插件的内部接口 `@ftai/plugin-sdk-internal`（用户身份与账号、会改变应用状态的操作、扩展点表里标为内部的服务）。不发布，不属于插件契约 |
-  | `packages/design-system/` | 设计系统 `@ftai/design-system`：UI 规范的唯一真源，token（`src/tokens.css`）、Tailwind v4 预设（`src/theme.css`）与跨组件的通用规则（README）。纯 CSS，应用的样式表引入它的 token |
-  | `apps/design-system/` | 设计系统的 Storybook 与展板：基础规范页、参考组件与交互模式，经 `link:` 引用 `packages/design-system`。独立 pnpm workspace（自带 lockfile），不进主仓的 workspace、锁文件与 CI |
+  | `packages/design-system/` | 设计系统 `@ftai/design-system`：UI 规范的唯一真源，token（`src/tokens.css`）、Tailwind v4 预设（`src/theme.css`，由 `strict.css` 与 `extend.css` 组成）、内置交互的基础组件与 `cn()`（`src/index.ts`）以及跨组件的通用规则（README）。应用的样式表引入它的 token 与 `extend.css`，应用与插件 SDK 的组件就是它的组件 |
+  | `apps/design-system/` | 设计系统的 Storybook 与展板：基础规范页、组件示例与交互模式，经 `link:` 引用 `packages/design-system`。独立 pnpm workspace（自带 lockfile），不进主仓的 workspace、锁文件与 CI；组件新增依赖时，`packages/design-system` 的 `peerDependencies` 与这里的 `dependencies` 各写一次 |
   | `packages/market-data/` | 行情的浏览器端纯库 `@ftai/market-data`，应用的行情卡片与自选插件共用 |
   | `packages/shared/` | 主进程、渲染进程与浏览器扩展共用的契约与纯逻辑，别名 `@shared/`。不是 workspace 包 |
   | `apps/computer-use/` | macOS 的电脑操控小程序 `FtAi Computer Use.app`（Rust）：持有辅助功能与屏幕录制权限，经本用户临时目录下的 Unix socket（按行 JSON-RPC）被调用。自成一个 Cargo 工作区，含协议 `cu-protocol`、小程序 `cu-helper`（产物 `ftai-computer-use`，开发版 feature `dev-peer`）与自测客户端 `cu-cli`；开发版用 `pnpm dev:computer-use` 编译、签名并装到 `~/Library/Application Support/FtAi Computer Use Dev/FtAi Computer Use Dev.app`。打包时由 `scripts/package/prepare-binaries.mjs` 编 release 版、组装成 `binaries/FtAi Computer Use.app` 随安装包分发。改动后运行 `pnpm fmt:rust`，并在该目录里带与不带 `--all-features` 各跑一遍 `cargo test --workspace`（分别覆盖开发版与正式构建，只跑前一遍会漏掉正式构建的测试；不要用全仓 `pnpm test:rust`）；格式由 `.githooks/pre-commit` 检查，CI 跑格式检查与这两遍测试 |
@@ -121,7 +121,7 @@
 
 ## UI 风格规范
 
-- UI 规范以设计系统为唯一真源：token、Tailwind 预设与跨组件的通用规则在 `packages/design-system`（先读它的 README），基础规范与组件用法看 Storybook（`apps/design-system`，独立安装）。改动 `packages/client/app/src/client/components` 或一方插件界面前按它们写。
+- UI 规范以设计系统为唯一真源：token、Tailwind 预设、基础组件与跨组件的通用规则在 `packages/design-system`（先读它的 README），基础规范与组件用法看 Storybook（`apps/design-system`，独立安装）。改动 `packages/client/app/src/client/components` 或一方插件界面前按它们写；按钮、转圈、骨架、空状态、标签页、分段控件与复选框用设计系统的组件，不另写一份。
 - token 的取值只在 `packages/design-system/src/tokens.css` 改；应用 `packages/client/app/src/client/styles/index.css` 引入它，只放旧名别名与组件级 token，不重写设计系统的取值。插件 SDK 公开的 token 名（`packages/plugin-sdk/src/tokens.ts`）不能改名或删除，`tests/plugin-design-tokens.test.ts` 核对。
 - 静态红线由 `tests/ui-style-guard.test.ts` 守卫。
 

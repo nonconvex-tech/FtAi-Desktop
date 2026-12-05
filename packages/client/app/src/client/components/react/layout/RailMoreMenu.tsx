@@ -7,7 +7,7 @@ import { useShell } from '@/composables/react/useShell'
 import type { FeatureRegistration } from '@/stores/react/features'
 import type { FeatureHost } from '@/stores/react/feature-host'
 import { InternalUserMark } from '../settings/AccountSettings'
-import { Button } from '../ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/DropdownMenu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
@@ -50,7 +50,7 @@ export function RailMoreMenu({ items, active }: { items: ReturnType<typeof moreV
     <DropdownMenu open={menuOpen} onOpenChange={open => { setMenuOpen(open); setTooltipOpen(false) }}>
       <TooltipTrigger asChild>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon-sm" className="app-shell-rail-button icon-button-tertiary" aria-label={t('sidebar.moreFeatures')} aria-current={active ? 'page' : undefined}><Icon aria-hidden="true" /></Button>
+          <IconButton variant="ghost" size="lg" className="app-shell-rail-button icon-button-tertiary" label={t('sidebar.moreFeatures')} aria-current={active ? 'page' : undefined} icon={<Icon aria-hidden="true" />} />
         </DropdownMenuTrigger>
       </TooltipTrigger>
       {/* 还焦点到触发器时不要把悬停提示带出来，同账号菜单。 */}

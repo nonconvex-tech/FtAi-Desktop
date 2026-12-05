@@ -170,7 +170,7 @@ export function NewsFeed({
           >
             <p>{t("detail.news.loginRequired")}</p>
             {typeof signIn === "function" && (
-              <Button variant="outline" size="xs" onClick={signIn}>
+              <Button variant="outline" size="md" onClick={signIn}>
                 {t("detail.news.signIn")}
               </Button>
             )}
@@ -180,7 +180,7 @@ export function NewsFeed({
             <p className="text-xs text-destructive">{t("detail.error")}</p>
             <Button
               variant="outline"
-              size="xs"
+              size="md"
               className="mt-2"
               onClick={() => setRetry((n) => n + 1)}
             >
@@ -253,7 +253,7 @@ export function NewsFeed({
                         {item.data.source_urls[0] && (
                           <Button
                             variant="link"
-                            size="2xs"
+                            size="sm"
                             className="mt-1 h-auto px-0 text-2xs text-muted-foreground"
                             onClick={(event) => {
                               event.stopPropagation();
@@ -284,7 +284,7 @@ export function NewsFeed({
                   {t("detail.news.loadMoreError")}
                 </span>
                 <Button
-                  size="2xs"
+                  size="sm"
                   variant="outline"
                   onClick={() => loadNext.current()}
                 >

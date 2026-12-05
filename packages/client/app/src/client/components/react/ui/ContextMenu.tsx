@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useRef, useState, type ComponentPropsWithoutRef } from "react";
 import * as Primitive from "@radix-ui/react-context-menu";
 import { IconCheck, IconChevronRight } from "@tabler/icons-react";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import { EscapeLayer } from './EscapeLayer'
 import { stillWhileClosing } from './menu-item-pointer'
 import { usePortalContainer } from './PortalContainer'

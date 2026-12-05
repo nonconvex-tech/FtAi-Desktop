@@ -14,7 +14,7 @@ import { reviewCommentLocation, type ReviewComment } from '@/lib/review-comment'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
-import { Button } from '../ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 /**
@@ -49,18 +49,17 @@ function ChipShell({
             aria-hidden="true"
             className="pointer-events-none absolute inset-y-px right-px z-10 w-12 rounded-r-xl bg-linear-to-r from-transparent via-background/90 to-background opacity-0 group-hover/chip:opacity-100 group-focus-within/chip:opacity-100"
           />
-          <Button
-            size="icon-2xs"
+          <IconButton
+            size="xs"
             variant="ghost"
             className="absolute right-1.5 top-1/2 z-20 size-5 shrink-0 -translate-y-1/2 rounded-full border border-border bg-background text-foreground opacity-0 hover:bg-background group-hover/chip:opacity-100 group-focus-within/chip:opacity-100 [&_svg]:size-3"
-            aria-label={removeAllLabel}
+            label={removeAllLabel}
             onClick={(event) => {
               event.stopPropagation()
               onRemoveAll()
             }}
-          >
-            <IconX className="size-3" />
-          </Button>
+            icon={<IconX className="size-3" />}
+          />
         </>
       )}
     </div>
@@ -212,15 +211,14 @@ export function ReviewCommentChip({
                   <div className="whitespace-pre-wrap break-words text-foreground">{comment.comment}</div>
                 </div>
                 {onRemove && (
-                  <Button
-                    size="icon-2xs"
+                  <IconButton
+                    size="xs"
                     variant="ghost"
                     className={ROW_ACTION}
-                    aria-label={t('chat.quote.removeReviewComment', { location: reviewCommentLocation(comment) })}
+                    label={t('chat.quote.removeReviewComment', { location: reviewCommentLocation(comment) })}
                     onClick={() => onRemove([comment.id])}
-                  >
-                    <IconX className="size-3" />
-                  </Button>
+                    icon={<IconX className="size-3" />}
+                  />
                 )}
               </div>
             ))}
@@ -271,31 +269,29 @@ export function MessageAnnotationChip({
                   {(onEdit || onRemove) && (
                     <div className="flex shrink-0 items-start gap-0.5">
                       {onEdit && (
-                        <Button
-                          size="icon-2xs"
+                        <IconButton
+                          size="xs"
                           variant="ghost"
                           className={ROW_ACTION}
-                          aria-label={t('chat.quote.editAnnotationComment', { number: annotation.number })}
+                          label={t('chat.quote.editAnnotationComment', { number: annotation.number })}
                           onClick={(event) => {
                             event.stopPropagation()
                             // 先收起详情再打开评论卡，评论卡不与详情浮层叠在一起。
                             setOpen(false)
                             onEdit(annotation.reference.id)
                           }}
-                        >
-                          <IconPencil className="size-3" />
-                        </Button>
+                          icon={<IconPencil className="size-3" />}
+                        />
                       )}
                       {onRemove && (
-                        <Button
-                          size="icon-2xs"
+                        <IconButton
+                          size="xs"
                           variant="ghost"
                           className={ROW_ACTION}
-                          aria-label={t('chat.quote.removeAnnotation', { number: annotation.number })}
+                          label={t('chat.quote.removeAnnotation', { number: annotation.number })}
                           onClick={() => onRemove([annotation.reference.id])}
-                        >
-                          <IconX className="size-3" />
-                        </Button>
+                          icon={<IconX className="size-3" />}
+                        />
                       )}
                     </div>
                   )}
@@ -339,15 +335,14 @@ export function FileSelectionReferenceChip({
                   {t('chat.quote.fileSelectionPreview', { text: fileSelectionPreview(reference.content ?? '') })}
                 </span>
                 {onRemove && (
-                  <Button
-                    size="icon-2xs"
+                  <IconButton
+                    size="xs"
                     variant="ghost"
                     className={'absolute right-2 top-0.5 size-4 ' + ROW_ACTION}
-                    aria-label={t('chat.quote.removeFileSelection', { number: index + 1 })}
+                    label={t('chat.quote.removeFileSelection', { number: index + 1 })}
                     onClick={() => onRemove([reference.id])}
-                  >
-                    <IconX className="size-3" />
-                  </Button>
+                    icon={<IconX className="size-3" />}
+                  />
                 )}
               </div>
             ))}

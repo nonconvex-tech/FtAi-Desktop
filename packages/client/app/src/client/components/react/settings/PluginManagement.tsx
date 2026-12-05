@@ -13,7 +13,7 @@ import { COMPUTER_USE_PLUGIN_NAME } from "@/stores/react/settings-pages";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { InternalUserMark } from "./AccountSettings";
 import { FeatureDetail, localizedText, managedDescription } from "./FeatureDetail";
@@ -119,7 +119,7 @@ export function PluginManagement() {
             </p>
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-8 shrink-0 gap-2 px-3"
               onClick={() => void manager.refresh()}
             >
@@ -242,7 +242,7 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
                 action={
                   <Button
                     variant="outline"
-                    size="sm"
+                    size="lg"
                     className="h-8 shrink-0 gap-2 px-3"
                     disabled={busy}
                     aria-label={t("settings.pluginManager.trust.revokeLabel", params)}
@@ -268,7 +268,7 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
             action={
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8 shrink-0 gap-2 px-3"
                 disabled={busy}
                 aria-label={t("settings.pluginManager.trust.removeLabel", { host: entry })}
@@ -310,7 +310,7 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
                 <Button
                   type="submit"
                   variant="outline"
-                  size="sm"
+                  size="lg"
                   className="h-8 shrink-0 gap-2 px-3"
                   disabled={!host.trim() || busy}
                 >
@@ -364,7 +364,7 @@ function CredentialAccessGroup({ access }: { access: ReactCredentialAccess }) {
             action={
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8 shrink-0 gap-2 px-3"
                 disabled={pending}
                 aria-label={t(

@@ -58,7 +58,7 @@ import { visibleSlice } from '@/components/app/sidebar/list-paging'
 import { displayWorkspaceFilePath } from '@/lib/path-display'
 import { SHOW_BETA_TAG } from '@shared/app-name'
 import ftaiLogo from '@/assets/ftai-logo.svg'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import {
   ContextMenu,
@@ -75,7 +75,7 @@ import {
   DropdownMenuSeparator
 } from '../ui/DropdownMenu'
 import { HoverCard, HoverCardTrigger, HoverCardContent } from '../ui/HoverCard'
-import { Skeleton } from '../ui/Skeleton'
+import { Skeleton } from '@ftai/design-system'
 import { ScrollArea } from '../ui/ScrollArea'
 import { OverflowLabel } from './OverflowLabel'
 import { deviceHealth } from '@/lib/remote-device-status'
@@ -91,7 +91,7 @@ import {
   StatusMark
 } from './SidebarParts'
 import { isMac } from '@/lib/platform-info'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import {
   IDLE_STATE,
   aggregate,
@@ -911,19 +911,18 @@ export const Sidebar = memo(function Sidebar({
   )
   const newChatAction = (
     <Tip label={t('sidebar.newChat')}>
-      <Button
+      <IconButton
         variant="ghost"
-        size="icon-2xs"
+        size="xs"
         className="pointer-events-none shrink-0 text-muted-foreground opacity-0 hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
-        aria-label={t('sidebar.newChat')}
+        label={t('sidebar.newChat')}
         onClick={(event) => {
           event.stopPropagation()
           // 「对话」分组只承载无项目会话，显式传 null，不继承当前项目。
           sidebar.newChat(null)
         }}
-      >
-        <IconEdit className="size-3.5" />
-      </Button>
+        icon={<IconEdit className="size-3.5" />}
+      />
     </Tip>
   )
   const prioritySecondary = (session: Session) => projectNameOf(session) || t('sidebar.chats')
@@ -1247,15 +1246,14 @@ export const Sidebar = memo(function Sidebar({
           <div className="flex shrink-0 items-center gap-0.5">
             <AttentionToggle shell={shell} count={attentionCount} />
             <Tip label={t('sidebar.search')} side="bottom">
-              <Button
+              <IconButton
                 variant="ghost"
-                size="icon-xs"
+                size="sm"
                 className="window-no-drag icon-button-tertiary rounded-md hover:bg-sidebar-row-fill-strong"
-                aria-label={t('sidebar.search')}
+                label={t('sidebar.search')}
                 onClick={sidebar.openSearch}
-              >
-                <IconSearch className="size-4" />
-              </Button>
+                icon={<IconSearch className="size-4" />}
+              />
             </Tip>
           </div>
         </div>
@@ -1316,7 +1314,7 @@ export const Sidebar = memo(function Sidebar({
           >
             <IconDevices2 className="size-4 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1 truncate">{t('sidebar.remoteDevices.savedUnreadable')}</span>
-            <Button variant="link" size="3xs" className="h-auto shrink-0 px-0 text-xs text-foreground" onClick={() => app.remoteDevices?.reload()}>
+            <Button variant="link" size="xs" className="h-auto shrink-0 px-0 text-xs text-foreground" onClick={() => app.remoteDevices?.reload()}>
               {t('sidebar.remoteDevices.reload')}
             </Button>
           </div>
@@ -1395,14 +1393,13 @@ function DeviceSection({
         <div className="flex shrink-0 items-center gap-1">
           <DropdownMenu open={menu} onOpenChange={setMenu}>
             <DropdownMenuTrigger asChild>
-              <Button
+              <IconButton
                 variant="ghost"
-                size="icon-2xs"
+                size="xs"
                 className={`text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${menu ? 'opacity-100' : reveal}`}
-                aria-label={t('sidebar.remoteDevices.more', { device: name })}
-              >
-                <IconDots className="size-3.5" />
-              </Button>
+                label={t('sidebar.remoteDevices.more', { device: name })}
+                icon={<IconDots className="size-3.5" />}
+              />
             </DropdownMenuTrigger>
             <DropdownMenuContent side="bottom" align="start" className="min-w-44" style={opaqueMenuStyle}>
               <DropdownMenuItem disabled={!ready} onSelect={() => shell.sidebar.openRemoteProject(device.serverId)}>
@@ -1425,19 +1422,18 @@ function DeviceSection({
             </DropdownMenuContent>
           </DropdownMenu>
           <Tip label={ready ? t('sidebar.newChat') : t('sidebar.remoteDevices.notConnected', { device: name })}>
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon-2xs"
+              size="xs"
               className={`shrink-0 text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${reveal}`}
-              aria-label={t('sidebar.remoteDevices.newChat', { device: name })}
+              label={t('sidebar.remoteDevices.newChat', { device: name })}
               disabled={!ready}
               onClick={(event) => {
                 event.stopPropagation()
                 shell.sidebar.newChat(null, device.serverId)
               }}
-            >
-              <IconEdit className="size-3.5" />
-            </Button>
+              icon={<IconEdit className="size-3.5" />}
+            />
           </Tip>
         </div>
       }
@@ -1467,15 +1463,14 @@ export function CreateProjectMenu({ shell, target }: { shell: ReactShell; target
         <DropdownMenu open={open} onOpenChange={setOpen}>
           <DropdownMenuTrigger asChild>
             {/* 菜单打开时保持触发按钮可见并保留锚点；focus-visible 同时覆盖键盘访问，鼠标关闭后不残留常亮。 */}
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon-2xs"
+              size="xs"
               className={`text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${open ? 'opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'}`}
-              aria-label={t('sidebar.newProject')}
+              label={t('sidebar.newProject')}
               disabled={!shell.sidebar.available}
-            >
-              <IconPlus className="size-3.5" />
-            </Button>
+              icon={<IconPlus className="size-3.5" />}
+            />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-44">
             <DropdownMenuItem className="gap-2" onSelect={() => shell.sidebar.openCreate(target)}>
@@ -1899,21 +1894,19 @@ export function ProjectHoverCard({
       blocked={blocked}
       accessory={
         <Tip label={t(project.pinned ? 'sidebar.unpinProject' : 'sidebar.pinProject')}>
-          <Button
+          <IconButton
             variant="ghost"
-            size="icon-2xs"
+            size="xs"
             className="shrink-0 text-muted-foreground hover:text-foreground"
-            aria-label={t(project.pinned ? 'sidebar.unpinProject' : 'sidebar.pinProject')}
+            label={t(project.pinned ? 'sidebar.unpinProject' : 'sidebar.pinProject')}
             onClick={() => {
               void shell.sidebar.togglePin(project.id)
             }}
-          >
-            {project.pinned ? (
+           icon={project.pinned ? (
               <IconPinnedFilled className="size-3.5 text-link" />
             ) : (
               <IconPinned className="size-3.5" />
-            )}
-          </Button>
+            )} />
         </Tip>
       }
       title={project.name}

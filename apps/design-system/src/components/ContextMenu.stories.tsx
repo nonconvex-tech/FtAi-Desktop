@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconArchive, IconDots, IconFolder, IconFolderSymlink, IconLink, IconMessage, IconPencil, IconPin, IconTrash } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow } from "../docs/kit"
-import { IconButton } from "./Button"
+import { IconButton } from "@ftai/design-system"
 import {
   ContextMenu,
   ContextMenuCheckboxItem,

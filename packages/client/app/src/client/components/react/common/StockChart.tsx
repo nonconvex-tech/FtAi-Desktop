@@ -12,7 +12,7 @@ import {
 import { createKLineChartController } from "@/components/shared/stock-chart/klinecharts/controller";
 import type { StockChartView } from "@/components/shared/stock-chart/model";
 import type { IndicatorInfoKey } from "@/components/shared/stock-chart/types";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/Dialog";
 import {
   DropdownMenu,
@@ -133,19 +133,18 @@ function StockChartBody(props: StockChartProps) {
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="pointer-events-auto inline-flex self-center">
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon-2xs"
+              size="xs"
               className="!size-3 !rounded-sm shrink-0 text-muted-foreground [&_svg]:!size-2.5"
-              aria-label={label}
+              label={label}
               onClick={(event) => {
                 event.stopPropagation();
                 infoTrigger.current = event.currentTarget;
                 setInfoKey(key);
               }}
-            >
-              <IconHelpCircle aria-hidden />
-            </Button>
+              icon={<IconHelpCircle aria-hidden />}
+            />
           </span>
         </TooltipTrigger>
         <TooltipContent side="top">{label}</TooltipContent>
@@ -242,15 +241,14 @@ function StockChartBody(props: StockChartProps) {
         >
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
+              <IconButton
                 variant="ghost"
-                size="icon-2xs"
+                size="xs"
                 className="text-muted-foreground"
-                aria-label={t("stockChart.candleRange.label")}
+                label={t("stockChart.candleRange.label")}
                 title={t("stockChart.candleRange.label")}
-              >
-                <IconChevronDown className="size-3.5" aria-hidden />
-              </Button>
+                icon={<IconChevronDown className="size-3.5" aria-hidden />}
+              />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-[90px] min-w-0">
               <DropdownMenuRadioGroup
@@ -393,7 +391,7 @@ function StockChartBody(props: StockChartProps) {
                 {mark.link && (
                   <Button
                     variant="link"
-                    size="2xs"
+                    size="sm"
                     className="ml-auto h-auto px-0 text-xs"
                     onClick={() => controller.current?.openMarkLink(mark)}
                   >

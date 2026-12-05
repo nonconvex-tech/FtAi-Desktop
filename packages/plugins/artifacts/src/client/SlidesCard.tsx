@@ -199,7 +199,7 @@ export function createSlidesCards(deps: {
                 : ''}
             </p>
           </div>
-          <Button variant="outline" size="xs" className="shrink-0" onClick={handleOpen}>
+          <Button variant="outline" size="md" className="shrink-0" onClick={handleOpen}>
             {t(isDoc ? 'card.openDocument' : 'card.open')}
           </Button>
         </div>

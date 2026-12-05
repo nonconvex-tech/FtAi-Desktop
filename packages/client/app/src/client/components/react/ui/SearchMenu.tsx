@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { IconCheck, IconChevronDown, IconSearch } from "@tabler/icons-react";
-import { Button } from "./Button";
+import { Button } from "@ftai/design-system";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -41,7 +41,7 @@ export function SearchMenu({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          size="xs"
+          size="md"
           disabled={disabled}
           className="min-w-0 justify-between"
           aria-label={label}

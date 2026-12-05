@@ -10,7 +10,7 @@ import {
   type Ref,
   type UIEventHandler,
 } from 'react'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 
 export interface ScrollAreaProps extends Omit<HTMLAttributes<HTMLDivElement>, 'onScroll'> {
   /** 落在滚动视口上的 class，如焦点环、横向溢出。 */

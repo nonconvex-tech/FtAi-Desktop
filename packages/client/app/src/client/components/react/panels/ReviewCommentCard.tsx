@@ -3,8 +3,8 @@ import { IconTrash } from "@tabler/icons-react";
 import type { ReviewComment, ReviewCommentSide } from "@/types";
 import { reviewCommentEditorKeyAction } from "@/components/app/changes/review-comment-editor";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
-import { cn } from "@/lib/utils";
-import { Button } from "../ui/Button";
+import { cn } from "@ftai/design-system";
+import { Button, IconButton } from "@ftai/design-system";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 
 /**
@@ -135,16 +135,15 @@ export function ReviewCommentCard({
             {comment && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
+                  <IconButton
                     type="button"
                     variant="ghost"
-                    size="icon-2xs"
+                    size="xs"
                     className="mr-auto text-muted-foreground hover:bg-transparent hover:text-destructive"
-                    aria-label={deleteLabel}
+                    label={deleteLabel}
                     onClick={onDelete}
-                  >
-                    <IconTrash className="size-3" />
-                  </Button>
+                    icon={<IconTrash className="size-3" />}
+                  />
                 </TooltipTrigger>
                 <TooltipContent side="top">{deleteLabel}</TooltipContent>
               </Tooltip>
@@ -152,15 +151,15 @@ export function ReviewCommentCard({
             <Button
               type="button"
               variant="outline"
-              size="xs"
+              size="md"
               className="h-6 px-2 text-2xs"
               onClick={cancel}
             >
               {t("changes.reviewComment.cancel")}
             </Button>
             <Button
-              type="submit"
-              size="xs"
+              variant="primary" type="submit"
+              size="md"
               className="h-6 px-2 text-2xs"
               disabled={!canSubmit}
             >

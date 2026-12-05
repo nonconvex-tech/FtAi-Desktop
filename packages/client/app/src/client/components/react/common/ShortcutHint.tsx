@@ -1,7 +1,7 @@
 import { useStore } from 'zustand'
 import { useApplication } from '@/composables/react/useApplication'
 import { formatShortcut, type KeybindingId } from '@/lib/keybinding-utils'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 
 /**
  * 快捷键提示：放在提示气泡或菜单项尾部，显示动作当前生效的组合键。

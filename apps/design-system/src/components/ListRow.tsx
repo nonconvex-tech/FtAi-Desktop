@@ -1,5 +1,5 @@
 import { forwardRef, useId, type ElementType, type HTMLAttributes, type ReactNode } from "react"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 /*
  * 结构：行容器里铺一个撑满整行的 <button>/<a>（承担点击、底色与焦点），内容叠在它上面并让出指针事件。

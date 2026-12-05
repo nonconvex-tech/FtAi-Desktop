@@ -22,7 +22,7 @@ import { useShell } from "@/composables/react/useShell";
 import { declaredCapabilities } from "@/lib/plugin-capabilities";
 import { isNewerVersion, pluginPackageName, pluginSpecVersion } from "@/lib/plugin-spec";
 import { formatLocalStorageSize } from "@/lib/storage-usage";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import {
   PluginManagerError,
   type ManagedPlugin,
@@ -36,7 +36,7 @@ import { readmeVersion, updatablePlugins } from "@/stores/react/plugin-managemen
 import { localizedText, managedDescription } from "../settings/FeatureDetail";
 import { InternalUserMark } from "../settings/AccountSettings";
 import { ContentDialog } from "../chat/ContentDialog";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { PageHeading } from "../ui/PageHeading";
 import { Switch } from "../ui/Switch";
@@ -115,7 +115,7 @@ function PluginPages({ name, title }: { name: string; title: string }) {
         <Button
           key={feature.id}
           variant="outline"
-          size="sm"
+          size="lg"
           className="h-8 shrink-0 px-3"
           aria-label={t("settings.features.openPageLabel", { name: title })}
           onClick={() => shell.openView(feature.id)}
@@ -129,7 +129,7 @@ function PluginPages({ name, title }: { name: string; title: string }) {
       <Button
         key={feature.id}
         variant="outline"
-        size="sm"
+        size="lg"
         className="h-8 shrink-0 px-3"
         aria-label={t("settings.features.openSettingsLabel", {
           name: pages.length > 1 ? label : title,
@@ -310,10 +310,10 @@ function RemovePluginDialog({
           )
         )}
         <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>
+          <Button size="xl" variant="ghost" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button variant="destructive" onClick={() => onConfirm(removeData)}>
+          <Button size="xl" variant="destructive" onClick={() => onConfirm(removeData)}>
             {t("settings.pluginManager.confirmRemove.action")}
           </Button>
         </DialogFooter>
@@ -436,7 +436,7 @@ function PluginErrorDialog({
           {combinedDetail && <TechnicalDetails detail={combinedDetail} />}
         </div>
         <DialogFooter>
-          <Button onClick={onClose}>{t("common.close")}</Button>
+          <Button size="xl" variant="primary" onClick={onClose}>{t("common.close")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -759,20 +759,22 @@ function TsPluginActions({ onInstallSpec }: { onInstallSpec(): void }) {
     <div className="flex shrink-0 items-center gap-2">
       <TooltipButton
         label={t("capabilityCenter.tsPlugins.refresh")}
-        size="icon"
-        className="size-8.5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+        size="lg"
+        className="shrink-0 text-muted-foreground hover:text-foreground"
         disabled={busy}
         onClick={() => {
           void manager.refresh();
           void manager.loadMarket(true);
         }}
-      >
-        <IconRefresh className={cn("size-4", state.marketLoading && "animate-spin")} />
-      </TooltipButton>
+        icon={
+          <IconRefresh className={cn("size-4", state.marketLoading && "animate-spin")} />
+        }
+      />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            size="sm"
+            variant="primary"
+            size="lg"
             className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
             disabled={state.operation !== null}
           >
@@ -946,7 +948,7 @@ function InstallSpecDialog({
                     <Button
                       type="button"
                       variant="outline"
-                      size="xs"
+                      size="md"
                       onClick={() => {
                         setSpec(suggestedSpec);
                         setError(null);
@@ -963,10 +965,10 @@ function InstallSpecDialog({
             </div>
           )}
           <DialogFooter className="mt-1">
-            <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+            <Button size="xl" type="button" variant="ghost" disabled={busy} onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <Button type="submit" disabled={!valid || busy}>
+            <Button size="xl" variant="primary" type="submit" disabled={!valid || busy}>
               {busy && <IconLoader2 className="mr-1.5 size-3.5 animate-spin" />}
               {phase === "checking"
                 ? t("settings.pluginManager.install.checking")
@@ -986,7 +988,7 @@ function PendingButton({ children }: { children: ReactNode }) {
   return (
     <Button
       variant="secondary"
-      size="sm"
+      size="lg"
       disabled
       className="h-7.5 shrink-0 rounded-full bg-muted px-3.5 text-xs font-medium text-muted-foreground"
     >
@@ -1019,7 +1021,8 @@ function MarketButton({
   if (plugin.status === "updateAvailable")
     return (
       <Button
-        size="sm"
+        variant="primary"
+        size="lg"
         disabled={busy}
         className="h-7.5 shrink-0 cursor-pointer rounded-full bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
         onClick={onInstall}
@@ -1044,7 +1047,7 @@ function MarketButton({
   return (
     <Button
       variant="outline"
-      size="sm"
+      size="lg"
       disabled={busy}
       className="h-7.5 shrink-0 cursor-pointer rounded-full border border-border/80 bg-secondary/80 px-3.5 text-xs font-semibold text-foreground shadow-2xs transition-transform hover:border-foreground/30 hover:bg-secondary active:scale-95"
       onClick={onInstall}
@@ -1177,7 +1180,8 @@ export function TsPluginCenter({
           ) : (
             !!updatable.length && (
               <Button
-                size="sm"
+                variant="primary"
+                size="lg"
                 disabled={busy}
                 className="h-7.5 shrink-0 cursor-pointer rounded-full bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
                 onClick={() => void actions.updateAll()}
@@ -1199,7 +1203,7 @@ export function TsPluginCenter({
             </p>
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-7 shrink-0 rounded-full text-xs"
               onClick={() => void manager.refresh()}
             >
@@ -1304,7 +1308,7 @@ export function TsPluginCenter({
             </div>
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-7 shrink-0 rounded-full border-destructive/40 text-xs hover:bg-destructive/10"
               onClick={() => void manager.loadMarket(true)}
             >
@@ -1508,7 +1512,7 @@ export function TsPluginDetail({ name }: { name: string }) {
           <span>{t("capabilityCenter.tsPlugins.notFound")}</span>
           <Button
             variant="ghost"
-            size="sm"
+            size="lg"
             className="h-7 rounded-full text-xs"
             onClick={() => cap.navigate({ tab: "plugins" })}
           >
@@ -1602,7 +1606,8 @@ export function TsPluginDetail({ name }: { name: string }) {
                 <PendingButton>{t("capabilityCenter.tsPlugins.updating")}</PendingButton>
               ) : (
                 <Button
-                  size="sm"
+                  variant="primary"
+                  size="lg"
                   disabled={busy}
                   className="h-7.5 shrink-0 cursor-pointer rounded-full px-3.5 text-xs font-semibold shadow-xs"
                   onClick={() => actions.updateUnlisted(name, title, unlistedLatest)}
@@ -1751,7 +1756,7 @@ export function TsPluginDetail({ name }: { name: string }) {
               </div>
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-7 shrink-0 rounded-full border-destructive/40 text-xs hover:bg-destructive/10"
                 onClick={retryReadme}
               >

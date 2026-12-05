@@ -5,7 +5,7 @@ import { modelLabel } from '@/lib/model-selection'
 import { modelsOn } from '@/stores/react/workspace'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button } from '../ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
@@ -23,7 +23,7 @@ export function TurnUsageButton({ sessionId, usage }: { sessionId: string; usage
   const title = t('chat.message.usage.title')
   return <Popover>
     <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
-      <Button size="icon-2xs" variant="ghost" className="invisible size-5 text-muted-foreground/80 group-hover:visible aria-expanded:visible" aria-label={title}><IconInfoCircle className="size-3.5" aria-hidden="true" /></Button>
+      <IconButton size="xs" variant="ghost" className="invisible size-5 text-muted-foreground/80 group-hover:visible aria-expanded:visible" label={title} icon={<IconInfoCircle className="size-3.5" aria-hidden="true" />} />
     </PopoverTrigger></TooltipTrigger><TooltipContent side="top">{title}</TooltipContent></Tooltip>
     <PopoverContent side="top" align="start" className="w-64 p-2.5" data-turn-usage="">
       <div className="mb-1.5 text-xs font-medium">{title}</div>

@@ -20,7 +20,7 @@ import {
   IconVolumeOff,
 } from "@tabler/icons-react";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
-import { Button } from "../ui/Button";
+import { IconButton } from "@ftai/design-system";
 import { Slider } from "../ui/Slider";
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
@@ -340,18 +340,16 @@ export const VideoPreview = memo(function VideoPreview({
           >
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-xs"
-                  aria-label={playLabel}
+                  size="sm"
+                  label={playLabel}
                   onClick={togglePlay}
-                >
-                  {playing ? (
+                 icon={playing ? (
                     <IconPlayerPauseFilled className="size-3.5" aria-hidden="true" />
                   ) : (
                     <IconPlayerPlayFilled className="size-3.5" aria-hidden="true" />
-                  )}
-                </Button>
+                  )} />
               </TooltipTrigger>
               <TooltipContent side="top">{playLabel}</TooltipContent>
             </Tooltip>
@@ -385,13 +383,11 @@ export const VideoPreview = memo(function VideoPreview({
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <PopoverTrigger asChild>
-                      <Button variant="ghost" size="icon-xs" aria-label={volumeLabel}>
-                        {muted || volume === 0 ? (
+                      <IconButton variant="ghost" size="sm" label={volumeLabel} icon={muted || volume === 0 ? (
                           <IconVolumeOff className="size-3.5" aria-hidden="true" />
                         ) : (
                           <IconVolume className="size-3.5" aria-hidden="true" />
-                        )}
-                      </Button>
+                        )} />
                     </PopoverTrigger>
                   </TooltipTrigger>
                   <TooltipContent side="top">{volumeLabel}</TooltipContent>
@@ -401,19 +397,17 @@ export const VideoPreview = memo(function VideoPreview({
                   align="end"
                   className="flex w-40 items-center gap-2 p-2"
                 >
-                  <Button
+                  <IconButton
                     variant="ghost"
-                    size="icon-xs"
-                    aria-label={muteLabel}
+                    size="sm"
+                    label={muteLabel}
                     aria-pressed={muted || volume === 0}
                     onClick={toggleMute}
-                  >
-                    {muted || volume === 0 ? (
+                   icon={muted || volume === 0 ? (
                       <IconVolumeOff className="size-3.5" aria-hidden="true" />
                     ) : (
                       <IconVolume className="size-3.5" aria-hidden="true" />
-                    )}
-                  </Button>
+                    )} />
                   <Slider
                     aria-label={volumeLabel}
                     min={0}
@@ -435,13 +429,12 @@ export const VideoPreview = memo(function VideoPreview({
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <DropdownMenuTrigger asChild>
-                      <Button
+                      <IconButton
                         variant="ghost"
-                        size="icon-xs"
-                        aria-label={t("sidePanel.media.options")}
-                      >
-                        <IconDots className="size-3.5" aria-hidden="true" />
-                      </Button>
+                        size="sm"
+                        label={t("sidePanel.media.options")}
+                        icon={<IconDots className="size-3.5" aria-hidden="true" />}
+                      />
                     </DropdownMenuTrigger>
                   </TooltipTrigger>
                   <TooltipContent side="top">{t("sidePanel.media.options")}</TooltipContent>
@@ -484,18 +477,16 @@ export const VideoPreview = memo(function VideoPreview({
               {canFullscreen && (
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Button
+                    <IconButton
                       variant="ghost"
-                      size="icon-xs"
-                      aria-label={fullscreenLabel}
+                      size="sm"
+                      label={fullscreenLabel}
                       onClick={toggleFullscreen}
-                    >
-                      {fullscreen ? (
+                     icon={fullscreen ? (
                         <IconMinimize className="size-3.5" aria-hidden="true" />
                       ) : (
                         <IconMaximize className="size-3.5" aria-hidden="true" />
-                      )}
-                    </Button>
+                      )} />
                   </TooltipTrigger>
                   <TooltipContent side="top">{fullscreenLabel}</TooltipContent>
                 </Tooltip>
@@ -654,13 +645,11 @@ export const AudioPreview = memo(function AudioPreview({
         />
 
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 select-none">
-          <Button variant="ghost" size="icon-xs" aria-label={playLabel} onClick={togglePlay}>
-            {playing ? (
+          <IconButton variant="ghost" size="sm" label={playLabel} onClick={togglePlay} icon={playing ? (
               <IconPlayerPauseFilled className="size-3.5" aria-hidden="true" />
             ) : (
               <IconPlayerPlayFilled className="size-3.5" aria-hidden="true" />
-            )}
-          </Button>
+            )} />
 
           <span className="flex min-w-14 flex-1 items-center">
             <Slider
@@ -705,28 +694,24 @@ export const AudioPreview = memo(function AudioPreview({
 
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label={volumeLabel}>
-                {muted || volume === 0 ? (
+              <IconButton variant="ghost" size="sm" label={volumeLabel} icon={muted || volume === 0 ? (
                   <IconVolumeOff className="size-3.5" aria-hidden="true" />
                 ) : (
                   <IconVolume className="size-3.5" aria-hidden="true" />
-                )}
-              </Button>
+                )} />
             </PopoverTrigger>
             <PopoverContent side="top" align="end" className="flex w-40 items-center gap-2 p-2">
-              <Button
+              <IconButton
                 variant="ghost"
-                size="icon-xs"
-                aria-label={muteLabel}
+                size="sm"
+                label={muteLabel}
                 aria-pressed={muted || volume === 0}
                 onClick={toggleMute}
-              >
-                {muted || volume === 0 ? (
+               icon={muted || volume === 0 ? (
                   <IconVolumeOff className="size-3.5" aria-hidden="true" />
                 ) : (
                   <IconVolume className="size-3.5" aria-hidden="true" />
-                )}
-              </Button>
+                )} />
               <Slider
                 aria-label={volumeLabel}
                 min={0}
@@ -745,13 +730,12 @@ export const AudioPreview = memo(function AudioPreview({
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
+              <IconButton
                 variant="ghost"
-                size="icon-xs"
-                aria-label={t("sidePanel.media.options")}
-              >
-                <IconDots className="size-3.5" aria-hidden="true" />
-              </Button>
+                size="sm"
+                label={t("sidePanel.media.options")}
+                icon={<IconDots className="size-3.5" aria-hidden="true" />}
+              />
             </DropdownMenuTrigger>
             <DropdownMenuContent side="top" align="end" className="w-40">
               <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">

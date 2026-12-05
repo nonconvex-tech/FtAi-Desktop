@@ -1,5 +1,5 @@
 import {
-  Button,
+  IconButton,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -27,13 +27,12 @@ export function ColumnPicker(props: {
       <DropdownMenu>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <Button
-              size="icon-xs"
+            <IconButton
+              size="sm"
               variant="ghost"
-              aria-label={t("columns.manage")}
-            >
-              <IconAdjustmentsHorizontal aria-hidden="true" />
-            </Button>
+              label={t("columns.manage")}
+              icon={<IconAdjustmentsHorizontal aria-hidden="true" />}
+            />
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <DropdownMenuContent align="end" className="min-w-44">

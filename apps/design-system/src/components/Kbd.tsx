@@ -1,5 +1,5 @@
 import type { HTMLAttributes } from "react"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 /*
  * 快捷键提示。键名用小写的语义名（mod、shift、enter、up …）传入，按平台换成符号。

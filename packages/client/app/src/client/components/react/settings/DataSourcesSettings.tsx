@@ -28,7 +28,7 @@ import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { InternalUserMark } from "./AccountSettings";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
 import { Tooltip, TooltipTrigger, TooltipContent } from "../ui/Tooltip";
@@ -201,7 +201,7 @@ export function DataSourcesSettings() {
               action={
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="lg"
                   className="h-8 shrink-0 gap-2 px-3"
                   disabled={busy}
                   onClick={() => {
@@ -224,7 +224,7 @@ export function DataSourcesSettings() {
             action={
               <Button
                 variant="destructive"
-                size="sm"
+                size="lg"
                 className="h-8 shrink-0 gap-2 px-3"
                 disabled={busy}
                 onClick={() => {
@@ -254,7 +254,7 @@ export function DataSourcesSettings() {
               action={
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="lg"
                   className="h-8 shrink-0 gap-2 px-3"
                   onClick={() => shell.openSettings("account")}
                 >
@@ -282,7 +282,8 @@ export function DataSourcesSettings() {
                 action={
                   canAuthorize && (
                     <Button
-                      size="sm"
+                      variant="primary"
+                      size="lg"
                       className="h-8 shrink-0 gap-2 px-3"
                       disabled={state.busy.has("origin")}
                       onClick={() => {
@@ -373,23 +374,21 @@ export function DataSourcesSettings() {
                         />
                         <Tooltip>
                           <TooltipTrigger asChild>
-                            <Button
+                            <IconButton
                               variant="ghost"
-                              size="icon-xs"
+                              size="sm"
                               className="absolute right-1.5 top-1/2 -translate-y-1/2"
-                              aria-label={t(
+                              label={t(
                                 show
                                   ? "settings.dataSources.credentials.hide"
                                   : "settings.dataSources.credentials.show",
                               )}
                               onClick={() => setShow(!show)}
-                            >
-                              {show ? (
+                             icon={show ? (
                                 <IconEyeOff className="size-4" />
                               ) : (
                                 <IconEye className="size-4" />
-                              )}
-                            </Button>
+                              )} />
                           </TooltipTrigger>
                           <TooltipContent side="top">
                             {t(
@@ -419,7 +418,7 @@ export function DataSourcesSettings() {
                     <div className="flex shrink-0 gap-2">
                       <Button
                         variant="outline"
-                        size="sm"
+                        size="lg"
                         className="h-8 shrink-0 gap-2 px-3"
                         disabled={credentialBusy || !configured.length}
                         onClick={() => {
@@ -435,7 +434,8 @@ export function DataSourcesSettings() {
                         {t("settings.dataSources.credentials.clear")}
                       </Button>
                       <Button
-                        size="sm"
+                        variant="primary"
+                        size="lg"
                         className="h-8 shrink-0 gap-2 px-3"
                         disabled={
                           credentialBusy ||
@@ -589,7 +589,7 @@ export function DataSourcesSettings() {
                 action={
                   <Button
                     variant="outline"
-                    size="sm"
+                    size="lg"
                     className="h-8 shrink-0 gap-2 px-3"
                     disabled={!source.supported}
                     onClick={() => shell.setSettingsDetail(source.id)}
@@ -606,7 +606,8 @@ export function DataSourcesSettings() {
       <SettingsGroup variant="plain">
         <div className="settings-list-actions">
           <Button
-            size="sm"
+            variant="primary"
+            size="lg"
             className="h-8 shrink-0 gap-2 px-3"
             onClick={() => controller.market(true)}
           >
@@ -615,7 +616,7 @@ export function DataSourcesSettings() {
           </Button>
           <Button
             variant="outline"
-            size="sm"
+            size="lg"
             className="h-8 shrink-0 gap-2 px-3"
             disabled={refreshing}
             onClick={() => {
@@ -672,7 +673,7 @@ function DataSourceMarket() {
             </p>
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-8 gap-2 px-3"
               onClick={() => {
                 void controller.loadMarket(true);
@@ -775,9 +776,9 @@ function DataSourceMarket() {
                     ) : (
                       <Button
                         variant={
-                          entry.status === "updateAvailable" ? "outline" : "default"
+                          entry.status === "updateAvailable" ? "outline" : "primary"
                         }
-                        size="sm"
+                        size="lg"
                         className="h-8 shrink-0 gap-2 px-3"
                         disabled={busy}
                         onClick={() => {

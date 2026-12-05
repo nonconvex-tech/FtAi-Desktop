@@ -1,5 +1,5 @@
 import { forwardRef, type ComponentPropsWithoutRef } from 'react'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 
 /** 原生多行输入，保留输入法、长度限制和焦点环。 */
 export const Textarea = forwardRef<HTMLTextAreaElement, ComponentPropsWithoutRef<'textarea'>>(function Textarea({ className, ...props }, ref) {

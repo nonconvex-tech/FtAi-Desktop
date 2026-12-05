@@ -37,7 +37,7 @@ export function createSettings(runtime: RemoteControlRuntime, scope: MessageScop
         action={
           <Button
             variant="outline"
-            size="sm"
+            size="lg"
             className="h-8 shrink-0 px-3"
             onClick={() => {
               if (state.pageView !== 'addServer') runtime.setPageView('main')
@@ -70,8 +70,9 @@ export function createSettings(runtime: RemoteControlRuntime, scope: MessageScop
               <DialogDescription>{t('pairingOff.description')}</DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="outline" onClick={() => setConfirming(false)}>{t('cancel')}</Button>
+              <Button size="xl" variant="outline" onClick={() => setConfirming(false)}>{t('cancel')}</Button>
               <Button
+                size="xl"
                 variant="destructive"
                 onClick={() => {
                   setConfirming(false)
@@ -86,7 +87,7 @@ export function createSettings(runtime: RemoteControlRuntime, scope: MessageScop
         {state.error?.kind === 'setting' && <SettingsGroup variant="plain">
           <p role="alert" className="text-xs text-destructive">
             {t('errors.setting')}
-            <Button variant="link" size="3xs" className="ml-1 text-destructive" onClick={() => runtime.dismissError()}>{t('dismiss')}</Button>
+            <Button variant="link" size="xs" className="ml-1 text-destructive" onClick={() => runtime.dismissError()}>{t('dismiss')}</Button>
           </p>
         </SettingsGroup>}
       </SettingsPage>

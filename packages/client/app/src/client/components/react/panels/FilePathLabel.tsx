@@ -1,5 +1,5 @@
 import { forwardRef, type HTMLAttributes } from "react";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 
 function splitPath(path: string) {
   const normalized = path.replace(/\\/g, "/");

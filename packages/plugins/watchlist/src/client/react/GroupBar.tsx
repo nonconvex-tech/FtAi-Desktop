@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Button,
+  IconButton,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
@@ -104,16 +105,15 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button
-            size="icon-2xs"
+          <IconButton
+            size="xs"
             variant="ghost"
             // 实底盖住渐隐里残留的半截文字。
             className={`absolute top-1/2 -translate-y-1/2 bg-background ${direction < 0 ? "left-0" : "right-0"}`}
-            aria-label={label}
+            label={label}
             onClick={() => page(direction)}
-          >
-            {direction < 0 ? <IconChevronLeft /> : <IconChevronRight />}
-          </Button>
+            icon={direction < 0 ? <IconChevronLeft /> : <IconChevronRight />}
+          />
         </TooltipTrigger>
         <TooltipContent side="bottom">{label}</TooltipContent>
       </Tooltip>
@@ -132,7 +132,7 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
         className={`watchlist-group-tabs scrollbar-none${overflow.left ? " is-left-faded" : ""}${overflow.right ? " is-right-faded" : ""}`}
       >
       <Button
-        size="2xs"
+        size="sm"
         className="shrink-0"
         variant={state.activeGroupId === null ? "secondary" : "ghost"}
         aria-pressed={state.activeGroupId === null}
@@ -144,7 +144,7 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
         <ContextMenu key={group.id}>
           <ContextMenuTrigger asChild>
             <Button
-              size="2xs"
+              size="sm"
               className="shrink-0"
               variant={state.activeGroupId === group.id ? "secondary" : "ghost"}
               aria-pressed={state.activeGroupId === group.id}
@@ -188,15 +188,14 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
       </div>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button
-            size="icon-xs"
+          <IconButton
+            size="sm"
             variant="ghost"
             className="shrink-0"
-            aria-label={t("groups.create")}
+            label={t("groups.create")}
             onClick={() => openName(null, "")}
-          >
-            <IconPlus />
-          </Button>
+            icon={<IconPlus />}
+          />
         </TooltipTrigger>
         <TooltipContent side="bottom">{t("groups.create")}</TooltipContent>
       </Tooltip>
@@ -224,10 +223,11 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setDeleteOpen(false)}>
+            <Button size="xl" variant="ghost" onClick={() => setDeleteOpen(false)}>
               {t("groups.cancel")}
             </Button>
             <Button
+              size="xl"
               variant="destructive"
               onClick={() => {
                 if (deleteTarget) runtime.deleteGroup(deleteTarget.id);
@@ -302,10 +302,11 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
             ))}
           </ul>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
+            <Button size="xl" variant="ghost" onClick={() => props.onOpenChange(false)}>
               {t("groups.cancel")}
             </Button>
             <Button
+              size="xl"
               variant="destructive"
               disabled={!chosen.length}
               onClick={() => {
@@ -346,6 +347,7 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
           </ul>
           <DialogFooter className="sm:justify-between">
             <Button
+              size="xl"
               variant="ghost"
               disabled={!groups.length}
               onClick={() => setPicked(allPicked ? [] : groups.map((group) => group.id))}
@@ -353,10 +355,10 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
               {t(allPicked ? "groups.manage.clearAll" : "groups.manage.selectAll")}
             </Button>
             <div className="flex gap-2">
-              <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
+              <Button size="xl" variant="ghost" onClick={() => props.onOpenChange(false)}>
                 {t("groups.cancel")}
               </Button>
-              <Button variant="destructive" disabled={!chosen.length} onClick={() => setConfirming(true)}>
+              <Button size="xl" variant="destructive" disabled={!chosen.length} onClick={() => setConfirming(true)}>
                 {t("groups.manage.delete", { count: n(chosen.length) })}
               </Button>
             </div>
@@ -416,10 +418,10 @@ export function GroupNameDialog(props: {
           />
         </form>
         <DialogFooter>
-          <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
+          <Button size="xl" variant="ghost" onClick={() => props.onOpenChange(false)}>
             {t("groups.cancel")}
           </Button>
-          <Button disabled={!trimmed} onClick={submit}>
+          <Button size="xl" variant="primary" disabled={!trimmed} onClick={submit}>
             {t("groups.save")}
           </Button>
         </DialogFooter>

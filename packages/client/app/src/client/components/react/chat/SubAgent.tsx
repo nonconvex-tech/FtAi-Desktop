@@ -10,7 +10,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { useMainSessionId } from '@/composables/react/useMainSessionId'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import { STATUS_CHEVRON, STATUS_DETAIL, STATUS_ICON, STATUS_META, STATUS_ROW, STATUS_ROW_BUTTON, STATUS_TITLE } from './composer-status'
 
 export interface SubAgentTarget { sessionId: string; label: string; cwd: string }

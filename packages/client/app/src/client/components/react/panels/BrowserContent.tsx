@@ -38,7 +38,7 @@ import { shouldFocusAddressOnActivation } from "@/lib/browser/browser-address-fo
 import { resolveBrowserFailure } from "@/lib/browser/browser-error";
 import ftaiMark from "@/assets/ftai-mark.svg";
 import { BrowserAddress, type BrowserAddressHandle } from "./BrowserAddress";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { ShortcutHint } from "../common/ShortcutHint";
 
@@ -739,7 +739,7 @@ function BrowserFailure({
         <Button
           type="button"
           variant="secondary"
-          size="sm"
+          size="lg"
           className="mt-8"
           data-browser-failure-reload
           disabled={loading}

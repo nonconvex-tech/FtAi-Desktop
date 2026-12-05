@@ -13,7 +13,7 @@ import type { MemoryContent, MemoryEntry } from "@/types/host/memory";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 import { Textarea } from "../ui/Textarea";
@@ -100,7 +100,7 @@ function Overview({ model }: { model: ReactPersonalization }) {
         description={t("settings.personalization.style.description")}
         action={
           state.loadFailed && (
-            <Button variant="outline" size="sm" className="h-8 shrink-0 px-3" disabled={state.loading} onClick={() => void model.load()}>
+            <Button variant="outline" size="lg" className="h-8 shrink-0 px-3" disabled={state.loading} onClick={() => void model.load()}>
               {t("settings.personalization.retry")}
             </Button>
           )
@@ -149,7 +149,7 @@ function Overview({ model }: { model: ReactPersonalization }) {
           action={
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-8 shrink-0 gap-2 px-3"
               onClick={() => shell.setSettingsDetail(PERSONALIZATION_DETAILS.instructions)}
             >
@@ -167,7 +167,7 @@ function Overview({ model }: { model: ReactPersonalization }) {
           action={
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-8 shrink-0 px-3"
               onClick={() => shell.setSettingsDetail(PERSONALIZATION_DETAILS.memories)}
             >
@@ -281,7 +281,8 @@ function InstructionsEditor({ model, onBack }: { model: ReactPersonalization; on
       description={t("settings.personalization.instructions.description")}
       footer={
         <Button
-          size="sm"
+          variant="primary"
+          size="lg"
           disabled={!changed || tooLong || state.instructionsSaving}
           onClick={() => {
             if (draft !== null) void model.saveInstructions(draft);
@@ -421,7 +422,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8 shrink-0 gap-2 px-3"
                 disabled={state.memoriesBusy || state.consolidationLoading || state.consolidationApplying}
                 onClick={() => void model.previewConsolidation(currentTarget())}
@@ -439,7 +440,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
               </Button>
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="group h-8 shrink-0 gap-2 px-3"
                 disabled={state.memoriesBusy || state.consolidationLoading || state.consolidationApplying}
                 onClick={() => setConfirmClear(true)}
@@ -456,7 +457,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
               title={entry.title}
               description={entry.description}
               action={
-                <Button variant="outline" size="sm" className="h-8 shrink-0 px-3" onClick={() => void view(entry)}>
+                <Button variant="outline" size="lg" className="h-8 shrink-0 px-3" onClick={() => void view(entry)}>
                   {t("settings.personalization.memory.view")}
                 </Button>
               }
@@ -482,6 +483,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
           )}
           <DialogFooter>
             <Button
+              size="xl"
               variant="outline"
               className="group gap-2"
               disabled={!viewing || state.memoriesBusy}
@@ -506,10 +508,11 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setConfirmClear(false)}>
+            <Button size="xl" variant="ghost" onClick={() => setConfirmClear(false)}>
               {t("common.cancel")}
             </Button>
             <Button
+              size="xl"
               variant="destructive"
               disabled={state.memoriesBusy}
               onClick={() => {
@@ -618,6 +621,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
           )}
           <DialogFooter>
             <Button
+              size="xl"
               variant="ghost"
               disabled={state.consolidationApplying}
               onClick={() => model.cancelConsolidation()}
@@ -626,7 +630,8 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
             </Button>
             {preview?.hasChanges && (
               <Button
-                variant="default"
+                size="xl"
+                variant="primary"
                 disabled={state.consolidationApplying}
                 onClick={() => void model.applyConsolidation()}
               >

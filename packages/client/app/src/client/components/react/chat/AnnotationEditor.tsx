@@ -14,7 +14,7 @@ import { annotationDockSide } from '@/lib/chat-quote-menu'
 import { normalizeReferenceComment } from '@/lib/chat-reference'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 interface Placement {
@@ -363,23 +363,22 @@ export function AnnotationEditor({
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <span className="inline-flex shrink-0">
-                      <Button
-                        size="icon"
+                      <IconButton
+                        variant="primary"
+                        size="xl"
                         className="size-7 shrink-0 bg-foreground text-background shadow-none hover:bg-foreground/90 hover:text-background active:bg-foreground/80"
                         disabled={!draft.trim()}
-                        aria-label={t(
+                        label={t(
                           command
                             ? 'chat.quote.sendCommentAction'
                             : 'chat.quote.saveCommentAction',
                         )}
                         onClick={(event) => save(command || event.metaKey)}
-                      >
-                        {command ? (
+                       icon={command ? (
                           <IconArrowUp className="size-4" />
                         ) : (
                           <IconCheck className="size-4" />
-                        )}
-                      </Button>
+                        )} />
                     </span>
                   </TooltipTrigger>
                   <TooltipContent side="top" align="end" className="flex items-center gap-3 text-xs">
@@ -417,22 +416,21 @@ export function AnnotationEditor({
                   }}
                 />
                 <div className="mt-auto flex items-center justify-between gap-2 px-3 pb-3">
-                  <Button
-                    size="icon-2xs"
+                  <IconButton
+                    size="xs"
                     variant="ghost"
                     className="text-foreground hover:bg-transparent hover:text-foreground active:bg-transparent"
-                    aria-label={t('chat.quote.deleteAnnotation')}
+                    label={t('chat.quote.deleteAnnotation')}
                     onClick={() => {
                       if (sessionId)
                         composer.removeReferences(sessionId, [reference.id])
                       composer.closeAnnotation()
                     }}
-                  >
-                    <IconTrash className="size-4" />
-                  </Button>
+                    icon={<IconTrash className="size-4" />}
+                  />
                   <div className="flex items-center gap-2">
                     <Button
-                      size="xs"
+                      size="md"
                       variant="outline"
                       className="h-7 px-3"
                       onClick={() => composer.closeAnnotation()}
@@ -440,7 +438,8 @@ export function AnnotationEditor({
                       {t('common.cancel')}
                     </Button>
                     <Button
-                      size="xs"
+                      variant="primary"
+                      size="md"
                       className="h-7 bg-foreground px-3 text-background shadow-none hover:bg-foreground/90 hover:text-background active:bg-foreground/80"
                       disabled={!changed}
                       onClick={() => save()}

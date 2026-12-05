@@ -1,6 +1,6 @@
 type RetryKey = "info" | "description" | "reports" | "related" | "dividends";
 import { Fragment, useCallback, useEffect, useRef, useState, useId, type ReactNode } from "react";
-import { Button, Tooltip, TooltipTrigger, TooltipContent, useOpenInApp } from '@ftai/plugin-sdk/app'
+import { Button, IconButton, Tooltip, TooltipTrigger, TooltipContent, useOpenInApp } from '@ftai/plugin-sdk/app'
 import { useBlock, useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
 import {
   formatWatchlistName,
@@ -94,37 +94,34 @@ export function ClampText({ text }: { text: string }) {
         <>
           <span>{text}</span>
           <span aria-hidden="true">&#8288;</span>
-          <Button
+          <IconButton
             variant="ghost"
-            size="icon-2xs"
+            size="xs"
             className="ml-0.5 size-4.5 align-middle text-muted-foreground"
             title={t("detail.aside.collapseIntroduction")}
-            aria-label={t("detail.aside.collapseIntroduction")}
+            label={t("detail.aside.collapseIntroduction")}
             aria-expanded={true}
             onClick={() => setExpandedText(null)}
-          >
-            <span
+           icon={<span
               aria-hidden="true"
               className="watchlist-clamp-toggle-shape is-expanded"
-            />
-          </Button>
+            />} />
         </>
       ) : (
         <>
           <span className="sr-only">{text}</span>
           <span className="watchlist-clamp-collapsed-tail">
             <span aria-hidden="true">…</span>
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon-2xs"
+              size="xs"
               className="size-4.5 text-muted-foreground focus-visible:ring-inset"
               title={t("detail.aside.expandIntroduction")}
-              aria-label={t("detail.aside.expandIntroduction")}
+              label={t("detail.aside.expandIntroduction")}
               aria-expanded={false}
               onClick={() => setExpandedText(text)}
-            >
-              <span aria-hidden="true" className="watchlist-clamp-toggle-shape" />
-            </Button>
+              icon={<span aria-hidden="true" className="watchlist-clamp-toggle-shape" />}
+            />
           </span>
           <span aria-hidden="true">{text}</span>
         </>
@@ -193,7 +190,7 @@ export function QuoteHeader(props: QuoteHeaderProps) {
                 <p className="text-xs text-destructive">{t("detail.error")}</p>
                 <Button
                   variant="outline"
-                  size="xs"
+                  size="md"
                   onClick={() => {
                     props.onRetry();
                   }}
@@ -321,7 +318,7 @@ export function MarketQuoteList({
     return (
       <div role="alert" className="flex flex-col items-center py-4">
         <p className="text-xs text-destructive">{t("detail.error")}</p>
-        <Button variant="outline" size="xs" className="mt-2" onClick={onRetry}>
+        <Button variant="outline" size="md" className="mt-2" onClick={onRetry}>
           {t("detail.retry")}
         </Button>
       </div>
@@ -574,7 +571,7 @@ export function QuotePanel(props: QuotePanelProps) {
           <p className="text-xs text-destructive">{t("detail.error")}</p>
           <Button
             variant="outline"
-            size="xs"
+            size="md"
             onClick={(event) => {
               props.onRetry();
             }}
@@ -1241,7 +1238,7 @@ export function DetailAside(props: DetailAsideProps) {
                                       ? "secondary"
                                       : "ghost"
                                   }
-                                  size="2xs"
+                                  size="sm"
                                   aria-pressed={chartMetric === metric}
                                   onClick={(event) => {
                                     setChartMetric(metric);
@@ -1269,7 +1266,7 @@ export function DetailAside(props: DetailAsideProps) {
                             </p>
                             <Button
                               variant="outline"
-                              size="xs"
+                              size="md"
                               onClick={(event) => {
                                 retrySection(section);
                               }}
@@ -1455,7 +1452,7 @@ export function DetailAside(props: DetailAsideProps) {
                           </p>
                           <Button
                             variant="outline"
-                            size="xs"
+                            size="md"
                             onClick={(event) => {
                               props.onRetry("info");
                             }}
@@ -1500,7 +1497,7 @@ export function DetailAside(props: DetailAsideProps) {
                           </p>
                           <Button
                             variant="outline"
-                            size="xs"
+                            size="md"
                             onClick={(event) => {
                               props.onRetry("related");
                             }}
@@ -1567,10 +1564,10 @@ export function DetailAside(props: DetailAsideProps) {
                                 <td className="w-px whitespace-nowrap text-right">
                                   <Tooltip>
                                     <TooltipTrigger asChild>
-                                      <Button
+                                      <IconButton
                                         variant="ghost"
-                                        size="icon-2xs"
-                                        aria-label={t("detail.open", {
+                                        size="xs"
+                                        label={t("detail.open", {
                                           name: relatedName(item),
                                           symbol: formatWatchlistSymbol(
                                             item.symbol,
@@ -1580,9 +1577,8 @@ export function DetailAside(props: DetailAsideProps) {
                                           ui.open(item.symbol, item.name);
                                         }}
                                         className="-my-1 text-muted-foreground"
-                                      >
-                                        <IconExternalLink></IconExternalLink>
-                                      </Button>
+                                        icon={<IconExternalLink></IconExternalLink>}
+                                      />
                                     </TooltipTrigger>
                                     <TooltipContent side="top">
                                       {t("detail.open", {
@@ -1667,7 +1663,7 @@ export function DetailAside(props: DetailAsideProps) {
                         </p>
                         <Button
                           variant="outline"
-                          size="xs"
+                          size="md"
                           onClick={(event) => {
                             props.onRetry("dividends");
                           }}
@@ -1727,7 +1723,7 @@ export function DetailAside(props: DetailAsideProps) {
                                 {dividend.ann_url !== null ? (
                                   <Button
                                     variant="link"
-                                    size="2xs"
+                                    size="sm"
                                     aria-label={t(
                                       "detail.aside.openAnnouncement",
                                     )}
@@ -1758,7 +1754,7 @@ export function DetailAside(props: DetailAsideProps) {
                         key={tab}
                         type="button"
                         role="tab"
-                        size="2xs"
+                        size="sm"
                         variant={currentTab === tab ? "secondary" : "ghost"}
                         aria-selected={currentTab === tab}
                         aria-controls={asidePanelId(tab)}

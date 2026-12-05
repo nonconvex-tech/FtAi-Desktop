@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Button,
+  IconButton,
   Textarea,
   useMessages,
   useShellNotice,
@@ -718,7 +719,7 @@ export function createSlidesTabComponent(deps: {
               >
                 <IconMessagePlus className="size-3.5 shrink-0 text-link" aria-hidden="true" />
                 <span className="truncate">{t('comments.modeBanner')}</span>
-                <Button variant="ghost" size="3xs" className="rounded-full" onClick={() => setCommentMode(false)}>
+                <Button variant="ghost" size="xs" className="rounded-full" onClick={() => setCommentMode(false)}>
                   <IconX aria-hidden="true" />
                   <span>{t('comments.exitMode')}</span>
                 </Button>
@@ -849,15 +850,14 @@ function PresentButton(props: {
   readonly children: ReactNode
 }) {
   return (
-    <Button
+    <IconButton
       variant="ghost"
-      size="icon-xs"
+      size="sm"
       className="rounded-full"
       disabled={props.disabled}
       onClick={props.onClick}
-      aria-label={props.label}
-    >
-      {props.children}
-    </Button>
+      label={props.label}
+      icon={props.children}
+    />
   )
 }

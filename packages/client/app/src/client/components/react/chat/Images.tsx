@@ -7,7 +7,7 @@ import { chatImageDrag } from '@/lib/chat-image-drag'
 import type { TrajectoryImage } from '@/lib/tool-image'
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '../ui/Dialog'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/HoverCard'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 
 export interface MessageImageInput {
   id?: string
@@ -106,7 +106,7 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
       return <a href="#" data-resource-href={source} className="markdown-image-remote text-link underline" title={source} onClick={open} onAuxClick={open}>{t('chat.image.link', { alt: name })}</a>
     }
     if (thumbnail) return <span className={'flex items-center justify-center text-muted-foreground '+THUMBNAIL_FRAME_CLASS+' '+(compact ? 'size-[54px]' : 'size-20')} title={name}><IconPhoto className="size-6" aria-hidden="true" /><span className="sr-only">{t('chat.image.unavailable', { alt: name })}</span></span>
-    if (source && /^https?:/i.test(source)) return <Button size="xs" variant="link" onClick={() => void application.content.requestLink(source)}>{t('chat.image.link', { alt: name })}</Button>
+    if (source && /^https?:/i.test(source)) return <Button size="md" variant="link" onClick={() => void application.content.requestLink(source)}>{t('chat.image.link', { alt: name })}</Button>
     return resolved && !hideMissing ? <p className="text-xs text-muted-foreground">{t('chat.image.unavailable', { alt: name })}</p> : null
   }
   const image = activeIndex === index ? url : shown?.index === activeIndex ? shown.url : undefined, missing = activeIndex !== index && shown?.index === activeIndex && !shown.url
@@ -169,8 +169,8 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
       if (isBackdropTarget(event.target, event.currentTarget)) { event.stopPropagation(); closeLightbox() }
     }}>
       <div className="absolute right-4 top-3 z-20 flex gap-1">
-        {canDownload && <Button size="icon-sm" variant="ghost" className="lightbox-control" disabled={downloading} aria-label={t('common.lightbox.download')} onClick={download}>{downloading ? <IconLoader2 className="animate-spin" aria-hidden="true" /> : <IconDownload aria-hidden="true" />}</Button>}
-        <DialogClose asChild><Button size="icon-sm" variant="ghost" className="lightbox-control" aria-label={t('common.close')}><IconX aria-hidden="true" /></Button></DialogClose>
+        {canDownload && <IconButton size="lg" variant="ghost" className="lightbox-control" disabled={downloading} label={t('common.lightbox.download')} onClick={download} icon={downloading ? <IconLoader2 className="animate-spin" aria-hidden="true" /> : <IconDownload aria-hidden="true" />} />}
+        <DialogClose asChild><IconButton size="lg" variant="ghost" className="lightbox-control" label={t('common.close')} icon={<IconX aria-hidden="true" />} /></DialogClose>
       </div>
       <div ref={setViewport} data-pan={canPan ? panning ? 'active' : 'ready' : undefined} className={'lightbox-viewport absolute inset-x-0 bottom-14 top-14 overflow-auto overscroll-contain '+(canPan ? panning ? 'select-none touch-none' : 'touch-none' : '')} onPointerDown={startPan} onPointerMove={movePan} onPointerUp={stopPan} onPointerCancel={stopPan} onLostPointerCapture={stopPan}>
         <div ref={stage} data-lightbox-backdrop="" className="grid min-h-full min-w-full place-items-center p-4">
@@ -182,14 +182,14 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 grid h-14 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 px-4">
         <DialogTitle className="lightbox-caption truncate">{captionAt(activeIndex)}</DialogTitle>
         {count > 1 ? <div className="pointer-events-auto flex items-center gap-1">
-          <Button size="icon-xs" variant="ghost" className="lightbox-control" disabled={activeIndex <= 0} aria-label={t('common.lightbox.previousImage')} onClick={() => show(activeIndex - 1)}><IconChevronLeft aria-hidden="true" /></Button>
+          <IconButton size="sm" variant="ghost" className="lightbox-control" disabled={activeIndex <= 0} label={t('common.lightbox.previousImage')} onClick={() => show(activeIndex - 1)} icon={<IconChevronLeft aria-hidden="true" />} />
           <span className="lightbox-caption px-1 tabular-nums">{t('common.lightbox.position', { index: n(activeIndex + 1), count: n(count) })}</span>
-          <Button size="icon-xs" variant="ghost" className="lightbox-control" disabled={activeIndex >= count - 1} aria-label={t('common.lightbox.nextImage')} onClick={() => show(activeIndex + 1)}><IconChevronRight aria-hidden="true" /></Button>
+          <IconButton size="sm" variant="ghost" className="lightbox-control" disabled={activeIndex >= count - 1} label={t('common.lightbox.nextImage')} onClick={() => show(activeIndex + 1)} icon={<IconChevronRight aria-hidden="true" />} />
         </div> : <span />}
         <div className="pointer-events-auto flex items-center justify-self-end">
-          <Button size="icon-xs" variant="ghost" className="lightbox-control" disabled={percent <= 10} aria-label={t('common.lightbox.zoomOut')} onClick={() => setAbsoluteScale(Math.min(400, Math.max(10, percent - 25)) / 100)}><IconMinus aria-hidden="true" /></Button>
-          <Button size="xs" variant="ghost" className="lightbox-control min-w-14 px-2 tabular-nums" aria-label={t('common.lightbox.resetZoom')} onClick={() => setAbsoluteScale(fit)}>{n(percent / 100, { style: 'percent' })}</Button>
-          <Button size="icon-xs" variant="ghost" className="lightbox-control" disabled={percent >= 400} aria-label={t('common.lightbox.zoomIn')} onClick={() => setAbsoluteScale(Math.min(400, Math.max(10, percent + 25)) / 100)}><IconPlus aria-hidden="true" /></Button>
+          <IconButton size="sm" variant="ghost" className="lightbox-control" disabled={percent <= 10} label={t('common.lightbox.zoomOut')} onClick={() => setAbsoluteScale(Math.min(400, Math.max(10, percent - 25)) / 100)} icon={<IconMinus aria-hidden="true" />} />
+          <Button size="md" variant="ghost" className="lightbox-control min-w-14 px-2 tabular-nums" aria-label={t('common.lightbox.resetZoom')} onClick={() => setAbsoluteScale(fit)}>{n(percent / 100, { style: 'percent' })}</Button>
+          <IconButton size="sm" variant="ghost" className="lightbox-control" disabled={percent >= 400} label={t('common.lightbox.zoomIn')} onClick={() => setAbsoluteScale(Math.min(400, Math.max(10, percent + 25)) / 100)} icon={<IconPlus aria-hidden="true" />} />
         </div>
       </div>
     </DialogContent>

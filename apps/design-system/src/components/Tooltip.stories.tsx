@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconLayoutSidebar, IconMessagePlus, IconSearch, IconSettings, IconShare, IconTrash } from "@tabler/icons-react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button, IconButton } from "./Button"
+import { Button, IconButton } from "@ftai/design-system"
 import { Tooltip, TooltipProvider } from "./Tooltip"
 
 const meta = {

@@ -1,6 +1,6 @@
 import { forwardRef, type ComponentPropsWithoutRef } from 'react'
 import * as Primitive from '@radix-ui/react-popover'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import { EscapeLayer } from './EscapeLayer'
 import { usePortalContainer } from './PortalContainer'
 

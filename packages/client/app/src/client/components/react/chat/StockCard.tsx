@@ -6,8 +6,8 @@ import type { StockCardInterval, StockCardParams, StockCardSnapshot } from '@/ty
 import type { ReactStockCards } from '@/stores/react/stock-cards'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button } from '../ui/Button'
-import { Skeleton } from '../ui/Skeleton'
+import { Button } from '@ftai/design-system'
+import { Skeleton } from '@ftai/design-system'
 import { StockChart } from '../common/StockChart'
 
 type InfoStatus = 'loading' | 'ready' | 'missing' | 'error'
@@ -190,7 +190,7 @@ export function StockCard(props: StockCardProps) {
   return <section className="surface-card my-2 rounded-surface border border-border bg-card px-4 py-3 text-sm" aria-label={label}>
     {view.info === 'loading' ? <div className="space-y-2" aria-live="polite"><Skeleton className="h-4 w-32" /><Skeleton className="h-6 w-48" /><span className="sr-only">{t('chat.stockCard.loading')}</span></div>
       : view.info === 'missing' ? <div className="text-muted-foreground">{t('chat.stockCard.noData', { symbol: params.symbol })}</div>
-      : view.info === 'error' ? <div className="flex flex-wrap items-center justify-between gap-2" role="alert"><span className="text-muted-foreground">{t('chat.stockCard.loadFailed')}</span><Button size="xs" variant="outline" onClick={() => runtime.current?.retryInfo()}>{t('common.retry')}</Button></div>
+      : view.info === 'error' ? <div className="flex flex-wrap items-center justify-between gap-2" role="alert"><span className="text-muted-foreground">{t('chat.stockCard.loadFailed')}</span><Button size="md" variant="outline" onClick={() => runtime.current?.retryInfo()}>{t('common.retry')}</Button></div>
       : quote && <>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
@@ -213,7 +213,7 @@ export function StockCard(props: StockCardProps) {
           {view.series === 'loading' || view.series === 'idle' ? <Skeleton className="h-50 w-full" />
             : view.series === 'ready' && view.data ? <StockChart series={view.data} previousClose={quote.previousClose} description={t('chat.stockCard.chartAria', { name: quote.name, interval: intervalLabel, count: pointCount })} />
             : view.series === 'empty' ? <div className="py-8 text-center text-xs text-muted-foreground">{t('chat.stockCard.chartNoData')}</div>
-            : <div className="flex flex-wrap items-center justify-center gap-2 py-8" role="alert"><span className="text-xs text-muted-foreground">{t('chat.stockCard.chartLoadFailed')}</span><Button size="xs" variant="outline" onClick={() => runtime.current?.retrySeries()}>{t('common.retry')}</Button></div>}
+            : <div className="flex flex-wrap items-center justify-center gap-2 py-8" role="alert"><span className="text-xs text-muted-foreground">{t('chat.stockCard.chartLoadFailed')}</span><Button size="md" variant="outline" onClick={() => runtime.current?.retrySeries()}>{t('common.retry')}</Button></div>}
         </div>
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
           <span><span className="text-muted-foreground">{t('chat.stockCard.open')}</span> {price(quote.open)}</span>

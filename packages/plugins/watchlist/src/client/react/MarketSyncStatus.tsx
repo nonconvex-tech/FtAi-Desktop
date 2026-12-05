@@ -196,7 +196,7 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
             </span>
             <Button
               variant="outline"
-              size="2xs"
+              size="sm"
               className="shrink-0 gap-1"
               disabled={!state.connected || state.refreshing}
               onClick={() => void env.runtime.refresh()}

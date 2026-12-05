@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type ComponentType, type ReactNode, type Ref } from 'react'
 import {
   Button,
+  IconButton,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -75,17 +76,18 @@ export function ToolbarButton(props: {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
+        {/* 有文字或计数时变宽，否则是 28px 的方块；同一个元素切换，计数出现时焦点不丢 */}
         <Button
           ref={buttonRef}
           variant="ghost"
-          size={wide ? '2xs' : 'icon-xs'}
-          className={`page-toolbar-button${wide ? ' gap-1 px-1.5' : ''}`}
+          size={wide ? 'lg' : 'sm'}
+          className={`page-toolbar-button ${wide ? 'gap-1 px-1.5' : 'w-control-sm px-0 [&_svg]:size-4'}`}
           disabled={disabled}
           onClick={onClick}
           aria-label={label}
           aria-expanded={expanded}
+          icon={<IconComponent aria-hidden="true" />}
         >
-          <IconComponent aria-hidden="true" />
           {text && <span>{text}</span>}
           {hasCount && <span className="text-2xs font-medium tabular-nums">{String(count)}</span>}
         </Button>
@@ -292,16 +294,15 @@ export function ZoomControl(props: {
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button
+          <IconButton
             variant="ghost"
-            size="icon-2xs"
+            size="xs"
             className="rounded-full"
             disabled={disabled}
             onClick={onClick}
-            aria-label={label}
-          >
-            <IconComponent aria-hidden="true" />
-          </Button>
+            label={label}
+            icon={<IconComponent aria-hidden="true" />}
+          />
         </TooltipTrigger>
         <TooltipLabel label={label} shortcut={shortcut} side="top" />
       </Tooltip>
@@ -314,7 +315,7 @@ export function ZoomControl(props: {
       {iconButton(labels.zoomOut, SHORTCUT_LABELS.zoomOut, IconMinus, onZoomOut, zoom <= ZOOM_MIN)}
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="ghost" size="3xs" className="min-w-12 rounded-full tabular-nums" onClick={onReset}>
+          <Button variant="ghost" size="xs" className="min-w-12 rounded-full tabular-nums" onClick={onReset}>
             {`${String(Math.round(zoom * 100))}%`}
           </Button>
         </TooltipTrigger>
@@ -343,7 +344,7 @@ export function ArtifactStatus(props: {
       {kind === 'failed' && <IconAlertTriangle className="size-6 text-warning" aria-hidden="true" />}
       {message && <p className={kind === 'failed' ? 'text-foreground' : undefined}>{message}</p>}
       {kind === 'failed' && retry && (
-        <Button variant="outline" size="2xs" onClick={retry.onRetry} className="mt-1">
+        <Button variant="outline" size="sm" onClick={retry.onRetry} className="mt-1">
           <IconRefresh aria-hidden="true" />
           <span>{retry.label}</span>
         </Button>
@@ -361,7 +362,7 @@ export function SendDraftsButton(props: {
   readonly onSend: () => void
 }) {
   return (
-    <Button variant="default" size="2xs" disabled={props.disabled} onClick={props.onSend} className="mr-0.5 gap-1">
+    <Button variant="primary" size="sm" disabled={props.disabled} onClick={props.onSend} className="mr-0.5 gap-1">
       <IconSend aria-hidden="true" />
       <span>{props.compact ? props.compactLabel : props.label}</span>
     </Button>
@@ -412,16 +413,18 @@ export function ExportMenu(props: {
     <DropdownMenuTrigger asChild>
       <Button
         variant="outline"
-        size={compact ? 'icon-xs' : '2xs'}
+        size={compact ? 'sm' : 'lg'}
         disabled={disabled || busy !== null}
         aria-label={label}
-        className="ml-0.5"
+        className={`ml-0.5${compact ? ' w-control-sm px-0 [&_svg]:size-4' : ''}`}
+        icon={
+          busy !== null ? (
+            <IconLoader2 className="animate-spin" aria-hidden="true" />
+          ) : (
+            <IconDownload aria-hidden="true" />
+          )
+        }
       >
-        {busy !== null ? (
-          <IconLoader2 className="animate-spin" aria-hidden="true" />
-        ) : (
-          <IconDownload aria-hidden="true" />
-        )}
         {!compact && <span>{label}</span>}
       </Button>
     </DropdownMenuTrigger>

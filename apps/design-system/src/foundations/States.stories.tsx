@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconMessageCircle } from "@tabler/icons-react"
 import type { ReactNode } from "react"
 import { Page, Rule, Rules, Section } from "../docs/kit"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 const meta = { title: "基础/交互状态 States" } satisfies Meta
 export default meta

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 /*
  * 故事页的排版原语：所有故事用同一套标题、分区与说明的写法，页面本身也遵守设计系统。

@@ -14,7 +14,7 @@ import {
 import { useApplication } from '@/composables/react/useApplication'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -170,7 +170,7 @@ export function ApprovalCard({
         <>
           {decline && (
             <Button
-              size="icon-2xs"
+              size="xs"
               variant="outline"
               className="agent-interaction-button"
               onClick={() => decide(decline)}
@@ -183,20 +183,21 @@ export function ApprovalCard({
               <DropdownMenu open={menu} onOpenChange={setMenu}>
                 <div className="agent-interaction-split-button">
                   <Button
-                    size="icon-2xs"
+                    size="xs"
+                    variant="primary"
                     className="agent-interaction-button agent-interaction-primary-button agent-interaction-split-button-main"
                     onClick={() => decide(primary)}
                   >
                     {primary.label}
                   </Button>
                   <DropdownMenuTrigger asChild>
-                    <Button
-                      size="icon-2xs"
+                    <IconButton
+                      variant="primary"
+                      size="xs"
                       className="agent-interaction-primary-button agent-interaction-split-button-trigger"
-                      aria-label={t('chat.approval.moreAllowOptions')}
-                    >
-                      <IconChevronDown className="size-3.5" aria-hidden />
-                    </Button>
+                      label={t('chat.approval.moreAllowOptions')}
+                      icon={<IconChevronDown className="size-3.5" aria-hidden />}
+                    />
                   </DropdownMenuTrigger>
                 </div>
                 <DropdownMenuContent
@@ -218,7 +219,8 @@ export function ApprovalCard({
               </DropdownMenu>
             ) : (
               <Button
-                size="icon-2xs"
+                size="xs"
+                variant="primary"
                 className="agent-interaction-button agent-interaction-primary-button"
                 onClick={() => decide(primary)}
               >
@@ -248,7 +250,7 @@ export function ApprovalCard({
           {permission.url.length > 60 && (
             <Button
               variant="link"
-              size="xs"
+              size="md"
               className="h-auto self-start px-0"
               aria-expanded={expanded}
               aria-label={t(

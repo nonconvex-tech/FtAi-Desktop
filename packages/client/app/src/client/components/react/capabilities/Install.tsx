@@ -14,13 +14,13 @@ import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
 import { pluginDisplayName } from "@/lib/plugin-presentation";
 import { skillDisplayName } from "@/lib/skill-presentation";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import type {
   PackInstallResult,
   PackInstallSource,
 } from "@/services/plugin.service";
 import type { SkillInstallSource } from "@/services/skill.service";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import {
   Dialog,
@@ -193,7 +193,8 @@ function PackInstall() {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            size="sm"
+            variant="primary"
+            size="lg"
             className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
             disabled={busy}
           >
@@ -303,10 +304,10 @@ function PackInstall() {
             )}
           </form>
           <DialogFooter>
-            <Button variant="ghost" disabled={busy} onClick={closeRemote}>
+            <Button size="xl" variant="ghost" disabled={busy} onClick={closeRemote}>
               {t("common.cancel")}
             </Button>
-            <Button disabled={busy} onClick={() => submit()}>
+            <Button size="xl" variant="primary" disabled={busy} onClick={() => submit()}>
               {busy && <IconLoader2 className="size-4 animate-spin" />}
               {t(
                 busy
@@ -363,10 +364,11 @@ function PackInstall() {
             ))}
           </div>
           <DialogFooter className="gap-2 sm:gap-0">
-            <Button variant="ghost" disabled={busy} onClick={closeConflict}>
+            <Button size="xl" variant="ghost" disabled={busy} onClick={closeConflict}>
               {t("settings.pluginSettings.skipInstall")}
             </Button>
             <Button
+              size="xl"
               variant="outline"
               disabled={busy}
               onClick={() => void resolve("installCopy")}
@@ -381,7 +383,7 @@ function PackInstall() {
               )}
             </Button>
             <Button
-              disabled={busy || !target}
+              size="xl" variant="primary" disabled={busy || !target}
               onClick={() => void resolve("updateExisting")}
             >
               {resolving === "updateExisting" && (
@@ -497,7 +499,8 @@ function SkillInstall() {
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            size="sm"
+            variant="primary"
+            size="lg"
             className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
             aria-label={t("capabilityCenter.skills.installMenu")}
             disabled={busy}
@@ -579,10 +582,10 @@ function SkillInstall() {
             )}
           </form>
           <DialogFooter>
-            <Button variant="ghost" disabled={busy} onClick={closeRemote}>
+            <Button size="xl" variant="ghost" disabled={busy} onClick={closeRemote}>
               {t("common.cancel")}
             </Button>
-            <Button disabled={busy} onClick={() => void submit()}>
+            <Button size="xl" variant="primary" disabled={busy} onClick={() => void submit()}>
               {busy && <IconLoader2 className="size-4 animate-spin" />}
               {t(
                 busy

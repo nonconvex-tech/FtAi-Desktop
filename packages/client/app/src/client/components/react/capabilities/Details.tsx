@@ -48,7 +48,7 @@ import {
   skillDisplayName,
   skillDisplayDescription,
 } from "@/lib/skill-presentation";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import {
   authLabelKey,
   configSummary,
@@ -56,7 +56,7 @@ import {
   serverTitle,
   stateLabelKey,
 } from "../../app/mcp/mcp-presentation";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { PageHeading } from "../ui/PageHeading";
 import { Switch } from "../ui/Switch";
@@ -170,17 +170,18 @@ export function RemoveButton({
   return (
     <TooltipButton
       label={label}
-      size="icon-sm"
+      size="lg"
       className="group"
       disabled={busy}
       onClick={onClick}
-    >
-      {busy ? (
-        <IconLoader2 className="size-4 animate-spin" />
-      ) : (
-        <IconTrash className="size-4 text-muted-foreground group-hover:text-destructive" />
-      )}
-    </TooltipButton>
+      icon={
+        busy ? (
+          <IconLoader2 className="size-4 animate-spin" />
+        ) : (
+          <IconTrash className="size-4 text-muted-foreground group-hover:text-destructive" />
+        )
+      }
+    />
   );
 }
 /** 详情页里的空态与失败态：占位高度一致，带底部分隔线。 */
@@ -290,7 +291,7 @@ export function PackDetail({
           <span>{t("capabilityCenter.packs.notFound")}</span>
           <Button
             variant="ghost"
-            size="sm"
+            size="lg"
             className="h-7 rounded-full text-xs"
             onClick={() => cap.navigate({ tab: "packs" })}
           >
@@ -480,12 +481,13 @@ export function PackDetail({
           <div className="flex max-w-full flex-wrap items-center gap-2.5">
             {!pack && resolvedMarketEntry ? (
               isIncompatible ? (
-                <Button size="sm" variant="secondary" disabled>
+                <Button size="lg" variant="secondary" disabled>
                   {t("capabilityCenter.packs.updateAppRequired")}
                 </Button>
               ) : (
                 <Button
-                  size="sm"
+                  variant="primary"
+                  size="lg"
                   className="gap-1.5"
                   disabled={installBusy || isInstallingThis}
                   onClick={() => void install(resolvedMarketEntry, false)}
@@ -507,7 +509,8 @@ export function PackDetail({
                 <>
                   {hasUpdate && resolvedMarketEntry?.targetVersion && (
                     <Button
-                      size="sm"
+                      variant="primary"
+                      size="lg"
                       className="gap-1.5"
                       disabled={installBusy || isInstallingThis}
                       onClick={() => void install(resolvedMarketEntry, true)}
@@ -603,7 +606,7 @@ export function PackDetail({
           <span>{t("capabilityCenter.packs.disabledBanner")}</span>
           <Button
             variant="ghost"
-            size="xs"
+            size="md"
             className="shrink-0 text-warning hover:bg-warning/15 hover:text-warning"
             disabled={packBusy}
             onClick={() =>
@@ -1009,7 +1012,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
             {skill.userInvocable && (
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8 gap-1.5 text-xs"
                 onClick={() =>
                   void copy(
@@ -1080,7 +1083,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
           <span>{t("capabilityCenter.packs.disabledBanner")}</span>
           <Button
             variant="ghost"
-            size="xs"
+            size="md"
             className="shrink-0 text-warning hover:bg-warning/15 hover:text-warning"
             onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
           >
@@ -1132,7 +1135,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
             canRevealSkillPath(skill) && (
               <Button
                 variant="ghost"
-                size="xs"
+                size="md"
                 className="gap-1.5 text-xs text-link hover:text-link"
                 onClick={() => void app.content.revealFile(skill.path)}
               >
@@ -1331,7 +1334,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             {server.authStatus === "notLoggedIn" && (
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8 gap-1.5 text-xs"
                 disabled={oauthPending}
                 onClick={() => void run(() => cap.login(server.name))}
@@ -1347,7 +1350,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             {!server.pack && (
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8 gap-1.5 text-xs"
                 aria-label={t("common.edit")}
                 onClick={() =>
@@ -1435,7 +1438,8 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             <div className="flex shrink-0 items-center gap-2">
               {status.needsLogin ? (
                 <Button
-                  size="sm"
+                  variant="primary"
+                  size="lg"
                   className="h-8 gap-1.5 text-xs"
                   disabled={oauthPending}
                   onClick={() => void run(() => cap.login(server.name))}
@@ -1450,7 +1454,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               ) : (
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="lg"
                   className="h-8 border-destructive/30 bg-background/80 text-xs text-foreground hover:bg-background"
                   disabled={retrying}
                   onClick={() => void run(() => cap.reloadMcp())}

@@ -7,13 +7,13 @@ import { composerVisibleGoal } from '@/lib/chat-goal'
 import { isDeviceNotConnected } from '@/lib/chat-error'
 import { composerSessionOf } from '@/lib/composer-session'
 import { logger } from '@/lib/logger'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import { orchestratorModelName, resolveModelSelection } from '@/lib/model-selection'
 import { draftHasPayload, draftHasTextContent } from '@/stores/react/composer'
 import { modelsOn } from '@/stores/react/workspace'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
 import { OrchestratorStatus, GoalStatus, TodoStatus } from './RunStatus'
 import { SubAgentStatusRow, useSessionSubAgents } from './SubAgent'
@@ -83,10 +83,8 @@ export const SendControls = memo(function SendControls({ sessionId }: { sessionI
   if (action !== 'send') {
     const label = t(action === 'cancelPreparing' ? 'chat.composer.cancelPreparingSend' : 'chat.composer.stop')
     return <div className="flex items-center gap-1">
-      <Tooltip><TooltipTrigger asChild><Button size="icon-sm" className={cn(PRIMARY, '[&_svg]:!size-[15px]')} disabled={state?.stopping} aria-label={label} onClick={() => app.sending.stop(sessionId)}>
-        {/* 实心停止方块只占 24 网格中的 16 格，图标放到 15px，方块才约 10px */}
-        <IconPlayerStopFilled />
-      </Button></TooltipTrigger><TooltipContent side="top">{label}</TooltipContent></Tooltip>
+      {/* 实心停止方块只占 24 网格中的 16 格，图标放到 15px，方块才约 10px */}
+      <Tooltip><TooltipTrigger asChild><IconButton variant="primary" size="lg" className={cn(PRIMARY, '[&_svg]:!size-[15px]')} disabled={state?.stopping} label={label} onClick={() => app.sending.stop(sessionId)} icon={<IconPlayerStopFilled />} /></TooltipTrigger><TooltipContent side="top">{label}</TooltipContent></Tooltip>
     </div>
   }
   const noLocalModels = !device && localModelsLoaded && !localModels.providers.some(group => group.models.length > 0)
@@ -98,7 +96,7 @@ export const SendControls = memo(function SendControls({ sessionId }: { sessionI
     ? t('chat.composer.configureModelToSend')
     : label
   return <div className="flex items-center gap-1">
-    <Tooltip><TooltipTrigger asChild><span tabIndex={disabled ? 0 : undefined} className="inline-flex"><Button size="icon-sm" className={cn(PRIMARY, 'disabled:opacity-30 disabled:hover:bg-foreground disabled:active:bg-foreground')} disabled={disabled} aria-label={label} onClick={() => { void app.composer.requestSubmit(sessionId) }}><IconArrowUp className="size-4" stroke={2.5} /></Button></span></TooltipTrigger><TooltipContent side="top">{tooltip}</TooltipContent></Tooltip>
+    <Tooltip><TooltipTrigger asChild><span tabIndex={disabled ? 0 : undefined} className="inline-flex"><IconButton variant="primary" size="lg" className={cn(PRIMARY, 'disabled:opacity-30 disabled:hover:bg-foreground disabled:active:bg-foreground')} disabled={disabled} label={label} onClick={() => { void app.composer.requestSubmit(sessionId) }} icon={<IconArrowUp className="size-4" stroke={2.5} />} /></span></TooltipTrigger><TooltipContent side="top">{tooltip}</TooltipContent></Tooltip>
   </div>
 })
 
@@ -217,12 +215,12 @@ function NoModelsRow() {
     <p className="min-w-0 flex-1 truncate">{t(signedIn ? 'chat.composer.noModelsGuideSignedIn' : 'chat.composer.noModelsGuideSignedOut')}</p>
     <div className="flex shrink-0 items-center gap-1">
       {!signedIn && app.personalSettings && (
-        <Button variant="ghost" size="3xs" className="shrink-0 text-xs" onClick={() => { void app.personalSettings!.startLogin() }}>
+        <Button variant="ghost" size="xs" className="shrink-0 text-xs" onClick={() => { void app.personalSettings!.startLogin() }}>
           {t('chat.composer.signInAction')}
         </Button>
       )}
       {shell && (
-        <Button variant="ghost" size="3xs" className="shrink-0 text-xs font-medium text-foreground" onClick={() => shell.openSettings('models')}>
+        <Button variant="ghost" size="xs" className="shrink-0 text-xs font-medium text-foreground" onClick={() => shell.openSettings('models')}>
           {t('chat.composer.configureModel')}
         </Button>
       )}
@@ -243,8 +241,8 @@ function McpStartupFailureRow({ names, onView }: { names: readonly string[]; onV
   return <div className="flex items-center gap-2 px-3 pb-1 text-xs leading-5 text-muted-foreground" role="status" data-mcp-startup-warning>
     <IconAlertTriangle className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
     <p className="min-w-0 flex-1 truncate">{summary}</p>
-    <Button variant="ghost" size="3xs" className="shrink-0 text-xs" onClick={onView}>{t('chat.mcpStartupFailure.view')}</Button>
-    <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-2xs" className="shrink-0 text-muted-foreground" aria-label={t('chat.mcpStartupFailure.ignore')} onClick={() => { void app.composer.ignoreStartupFailures() }}><IconX className="size-3.5" aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{t('chat.mcpStartupFailure.ignore')}</TooltipContent></Tooltip>
+    <Button variant="ghost" size="xs" className="shrink-0 text-xs" onClick={onView}>{t('chat.mcpStartupFailure.view')}</Button>
+    <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="xs" className="shrink-0 text-muted-foreground" label={t('chat.mcpStartupFailure.ignore')} onClick={() => { void app.composer.ignoreStartupFailures() }} icon={<IconX className="size-3.5" aria-hidden="true" />} /></TooltipTrigger><TooltipContent side="top">{t('chat.mcpStartupFailure.ignore')}</TooltipContent></Tooltip>
   </div>
 }
 
@@ -265,16 +263,16 @@ export function WorktreeRestoreCard({ sessionId }: { sessionId: string }) {
         <span className="ml-2 text-muted-foreground">{t(unavailable ? 'worktree.restoreUnavailableDescription' : 'worktree.restoreCardDescription')}</span>
       </div>
       {status === 'restorable'
-        ? <Button size="xs" className={cn(CARD_ACTION, 'gap-1')} disabled={sending.preparing || restoring || sending.transferring} onClick={() => { void app.sending.restore(sessionId) }}>
+        ? <Button variant="primary" size="md" className={cn(CARD_ACTION, 'gap-1')} disabled={sending.preparing || restoring || sending.transferring} onClick={() => { void app.sending.restore(sessionId) }}>
           {restoring && <IconLoader2 className="size-3.5 animate-spin" />}
           {t(restoring ? 'worktree.restoring' : 'worktree.restoreWorktree')}
         </Button>
         : status === 'checking'
-          ? <Button size="xs" className="shrink-0 gap-1.5" disabled>
+          ? <Button variant="primary" size="md" className="shrink-0 gap-1.5" disabled>
             <IconLoader2 className="size-3.5 animate-spin" />
             {t('worktree.restoreCardChecking')}
           </Button>
-          : <Button size="xs" className={CARD_ACTION} onClick={() => { void app.sending.inspectRestore(sessionId) }}>{t('worktree.retryRestoreInspection')}</Button>}
+          : <Button variant="primary" size="md" className={CARD_ACTION} onClick={() => { void app.sending.inspectRestore(sessionId) }}>{t('worktree.retryRestoreInspection')}</Button>}
     </div>
   </div>
 }

@@ -8,8 +8,8 @@ import { AGENT_VIEW_CAPSULE_ICONS, type AgentViewCard } from '@/lib/agent-view/a
 import type { AgentViewEntry, AgentViewGesture, ReactAgentView } from '@/stores/react/agent-view'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
-import { cn } from '@/lib/utils'
-import { Button } from '../ui/Button'
+import { cn } from '@ftai/design-system'
+import { IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/DropdownMenu'
 
@@ -320,13 +320,13 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
       <span className={compact ? 'sr-only' : 'popover-card min-w-0 truncate rounded-full px-2 py-0.5 text-2xs text-popover-foreground'}>{top?.card.label}</span>
       <span className="ms-auto inline-flex shrink-0 items-center gap-0.5 popover-card rounded-full p-0.5">
         <Tooltip>
-          <TooltipTrigger asChild><Button variant="ghost" size="icon-2xs" className={controlButton} aria-label={t('chat.agentView.collapse')} onClick={() => view.collapse()}><IconArrowsDiagonalMinimize2 /></Button></TooltipTrigger>
+          <TooltipTrigger asChild><IconButton variant="ghost" size="xs" className={controlButton} label={t('chat.agentView.collapse')} onClick={() => view.collapse()} icon={<IconArrowsDiagonalMinimize2 />} /></TooltipTrigger>
           <TooltipContent side="bottom">{t('chat.agentView.collapse')}</TooltipContent>
         </Tooltip>
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           {/* 菜单开着时不弹 tooltip，免得盖住菜单（同 ProjectPicker）。 */}
           <Tooltip open={hideTip && !menuOpen} onOpenChange={setHideTip}>
-            <TooltipTrigger asChild><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-2xs" className={controlButton} aria-label={t('chat.agentView.hide')}><IconEyeOff /></Button></DropdownMenuTrigger></TooltipTrigger>
+            <TooltipTrigger asChild><DropdownMenuTrigger asChild><IconButton variant="ghost" size="xs" className={controlButton} label={t('chat.agentView.hide')} icon={<IconEyeOff />} /></DropdownMenuTrigger></TooltipTrigger>
             <TooltipContent side="bottom">{t('chat.agentView.hide')}</TooltipContent>
           </Tooltip>
           <DropdownMenuContent align="end">

@@ -15,7 +15,7 @@ import { SettingsRow } from "./SettingsRow";
 import { SettingsSegmented } from "./SettingsSegmented";
 import { InternalUserMark } from "./AccountSettings";
 import { useInternalNetworkTestUrl } from "@/lib/internal-sso-registry";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 
 export function NetworkSettings() {
@@ -131,7 +131,7 @@ export function NetworkSettings() {
               action={
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="lg"
                   className="h-8 shrink-0 gap-2 px-3"
                   disabled={state.saving}
                   onClick={() => {
@@ -163,7 +163,8 @@ export function NetworkSettings() {
             description={t("settings.network.saveManual.hint")}
             action={
               <Button
-                size="sm"
+                variant="primary"
+                size="lg"
                 className="h-8 shrink-0 gap-2 px-3"
                 disabled={saveDisabled}
                 onClick={() => {
@@ -209,7 +210,7 @@ export function NetworkSettings() {
                 <Button
                   key={url}
                   variant="outline"
-                  size="xs"
+                  size="md"
                   className={`h-6 gap-1.5 rounded-full px-2.5 font-mono text-2xs ${state.testUrl === url ? "border-primary/60 bg-primary/10 font-medium text-link" : "text-muted-foreground hover:text-foreground"}`}
                   onClick={() => controller.setTestUrl(url)}
                 >
@@ -230,7 +231,7 @@ export function NetworkSettings() {
           action={
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-8 shrink-0 gap-2 px-3"
               disabled={state.testing || !state.testUrl.trim()}
               onClick={() => {

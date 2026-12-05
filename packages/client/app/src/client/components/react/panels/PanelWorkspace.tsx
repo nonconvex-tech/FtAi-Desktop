@@ -36,7 +36,7 @@ import { TabContent } from './TabContent'
 import { TabsBar, TAB_DRAG_TYPE } from './TabsBar'
 import { PanelControls } from './PanelControls'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from '../ui/Dialog'
-import { Button } from '../ui/Button'
+import { Button } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 export function panelColumns(shell: ReturnType<typeof useShell>) {
@@ -833,10 +833,11 @@ export function PanelWorkspace({
             {t('sidePanel.sideChat.skipCloseConfirmation')}
           </label>
           <DialogFooter>
-            <Button variant="outline" onClick={() => panels.cancelClose()}>
+            <Button size="xl" variant="outline" onClick={() => panels.cancelClose()}>
               {t('common.cancel')}
             </Button>
             <Button
+              size="xl"
               variant="destructive"
               onClick={() => {
                 panels.confirmClose(skip)

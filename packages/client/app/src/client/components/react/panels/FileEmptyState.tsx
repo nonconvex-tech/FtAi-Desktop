@@ -3,7 +3,7 @@ import { IconFolderOpen } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { revealInFileManagerKey } from "@/lib/reveal-label";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 
 /** 文件查看与文档预览共用的空态外壳：图标、说明与操作纵向居中。 */
 export function FileEmptyState({ children }: { children: ReactNode }) {
@@ -24,7 +24,7 @@ export function OpenExternalButton({ path, label }: { path: string; label: strin
   return (
     <Button
       variant="outline"
-      size="sm"
+      size="lg"
       onClick={() =>
         void app.content
           .openExternalPath(path)
@@ -48,7 +48,7 @@ export function RevealInFolderButton({ path }: { path: string }) {
   return (
     <Button
       variant="outline"
-      size="sm"
+      size="lg"
       className="gap-1.5"
       onClick={() =>
         void app.content

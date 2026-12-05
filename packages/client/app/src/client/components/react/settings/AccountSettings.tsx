@@ -11,7 +11,7 @@ import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { QuotaGroup } from "./QuotaGroup";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import internalMark from "@/assets/company-mark.svg";
 import internalMarkWhite from "@/assets/company-mark-white.svg";
@@ -94,7 +94,7 @@ export function AccountSettings() {
               {user && (
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="lg"
                   className="h-8 shrink-0 gap-2 px-3"
                   onClick={() => {
                     void personal.services
@@ -111,8 +111,8 @@ export function AccountSettings() {
                 </Button>
               )}
               <Button
-                variant={user ? "outline" : "default"}
-                size="sm"
+                variant={user ? "outline" : "primary"}
+                size="lg"
                 className={user ? "h-8 shrink-0 gap-2 px-3" : "h-8 gap-2 px-3"}
                 disabled={state.busy}
                 onClick={() => {

@@ -39,7 +39,7 @@ import {
   removeTrailingSuffix,
 } from "@/lib/browser/input-suffix";
 import { highlightMatches } from "@/lib/text-highlight";
-import { Button } from "../ui/Button";
+import { IconButton } from "@ftai/design-system";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 
 export interface BrowserAddressHandle {
@@ -647,20 +647,19 @@ export function BrowserAddress({
                   {item.remove && (
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <Button
+                        <IconButton
                           type="button"
-                          size="icon-2xs"
+                          size="xs"
                           variant="ghost"
-                          aria-label={forget}
+                          label={forget}
                           className="shrink-0 text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-data-[highlighted]:opacity-100"
                           onClick={(event) => {
                             event.stopPropagation();
                             void model.remove(item);
                           }}
                           onMouseDown={(event) => event.preventDefault()}
-                        >
-                          <IconX className="size-3.5" />
-                        </Button>
+                          icon={<IconX className="size-3.5" />}
+                        />
                       </TooltipTrigger>
                       <TooltipContent>{forget}</TooltipContent>
                     </Tooltip>

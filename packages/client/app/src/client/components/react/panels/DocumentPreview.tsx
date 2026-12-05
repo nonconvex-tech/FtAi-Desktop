@@ -11,7 +11,7 @@ import { DocumentPreviewError } from "@/services/document-preview.service";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
-import { Button } from "../ui/Button";
+import { IconButton } from "@ftai/design-system";
 import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
 
 /** 文档始终留在原标签；隐藏只暂停排队，换文件/关标签才取消打开、绘制并关 Worker。 */
@@ -370,29 +370,27 @@ export function DocumentPreview({
             className="preview-pager fixed z-40 flex items-center gap-0.5 rounded-full border p-0.5 shadow-sm"
             style={position}
           >
-            <Button
-              size="icon-xs"
+            <IconButton
+              size="sm"
               variant="ghost"
               className="size-6 shrink-0 rounded-full"
-              aria-label={t("sidePanel.preview.previousPage")}
+              label={t("sidePanel.preview.previousPage")}
               disabled={current <= 1}
               onClick={() => go(current - 1)}
-            >
-              <IconChevronLeft />
-            </Button>
+              icon={<IconChevronLeft />}
+            />
             <span className="px-1 text-2xs tabular-nums">
               {n(current)} / {n(preview.pages.length)}
             </span>
-            <Button
-              size="icon-xs"
+            <IconButton
+              size="sm"
               variant="ghost"
               className="size-6 shrink-0 rounded-full"
-              aria-label={t("sidePanel.preview.nextPage")}
+              label={t("sidePanel.preview.nextPage")}
               disabled={current >= preview.pages.length}
               onClick={() => go(current + 1)}
-            >
-              <IconChevronRight />
-            </Button>
+              icon={<IconChevronRight />}
+            />
           </div>,
           document.body,
         )}

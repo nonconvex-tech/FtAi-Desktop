@@ -43,5 +43,5 @@ export function useSlidingIndicator(containerRef: RefObject<HTMLElement>, active
   return rect
 }
 
-/** 滑块与指示条共用的滑动过渡：只动 transform 与 width */
-export const INDICATOR_MOTION = "transition-[transform,width] duration-(--duration-moderate) ease-move"
+/** 滑块与指示条共用的滑动过渡：只动 transform 与 width；减少动态效果时 --duration-move 归零，直接落位 */
+export const INDICATOR_MOTION = "transition-[transform,width] duration-(--duration-move) ease-move"

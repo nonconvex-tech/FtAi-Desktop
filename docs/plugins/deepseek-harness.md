@@ -440,7 +440,7 @@ import { Button, useMessages } from '@ftai/plugin-sdk/app'
 export function createWeatherButton(messages: MessageScope) {
   return function WeatherButton() {
     const { t } = useMessages(messages)
-    return <Button variant="ghost" size="sm">{t('weather')}</Button>
+    return <Button variant="ghost" size="lg">{t('weather')}</Button>
   }
 }
 ```

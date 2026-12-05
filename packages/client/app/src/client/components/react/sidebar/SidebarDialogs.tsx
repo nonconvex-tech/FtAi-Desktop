@@ -15,7 +15,7 @@ import {
   DialogFooter,
   DialogHeader
 } from '../ui/Dialog'
-import { Button } from '../ui/Button'
+import { Button } from '@ftai/design-system'
 import { Input } from '../ui/Input'
 import { deviceHealth, formatPairingCode } from '@/lib/remote-device-status'
 import { DeviceProblem, deviceHealthKey } from '../remote/DeviceStatus'
@@ -124,10 +124,10 @@ export function PromptContent({
         )}
       </form>
       <DialogFooter>
-        <Button variant="ghost" disabled={busy} onClick={onCancel}>
+        <Button size="xl" variant="ghost" disabled={busy} onClick={onCancel}>
           {t('common.cancel')}
         </Button>
-        <Button disabled={busy} onClick={confirm}>
+        <Button size="xl" variant="primary" disabled={busy} onClick={confirm}>
           {confirmText ?? t('common.confirm')}
         </Button>
       </DialogFooter>
@@ -296,11 +296,11 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="ghost" disabled={state.busy} onClick={sidebar.dismissDialog}>
+              <Button size="xl" variant="ghost" disabled={state.busy} onClick={sidebar.dismissDialog}>
                 {t('common.cancel')}
               </Button>
               <Button
-                variant={shown.taskCount ? 'destructive' : 'default'}
+                size="xl" variant={shown.taskCount ? 'destructive' : 'primary'}
                 disabled={state.busy}
                 onClick={() => {
                   void sidebar.confirmBatchArchive()
@@ -338,10 +338,11 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="ghost" disabled={state.busy} onClick={sidebar.dismissDialog}>
+              <Button size="xl" variant="ghost" disabled={state.busy} onClick={sidebar.dismissDialog}>
                 {t('common.cancel')}
               </Button>
               <Button
+                size="xl"
                 variant="destructive"
                 disabled={state.busy}
                 onClick={() => {
@@ -363,10 +364,10 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
               <DialogDescription>{t('sidebar.remoteDevices.removeDescription')}</DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="ghost" onClick={sidebar.dismissDialog}>
+              <Button size="xl" variant="ghost" onClick={sidebar.dismissDialog}>
                 {t('common.cancel')}
               </Button>
-              <Button variant="destructive" onClick={sidebar.confirmRemoveDevice}>
+              <Button size="xl" variant="destructive" onClick={sidebar.confirmRemoveDevice}>
                 {t('sidebar.remoteDevices.removeConfirm')}
               </Button>
             </DialogFooter>
@@ -384,11 +385,11 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="ghost" disabled={state.busy} onClick={sidebar.dismissDialog}>
+              <Button size="xl" variant="ghost" disabled={state.busy} onClick={sidebar.dismissDialog}>
                 {t('common.cancel')}
               </Button>
               <Button
-                variant={shown.kind === 'remove' || shown.taskCount ? 'destructive' : 'default'}
+                size="xl" variant={shown.kind === 'remove' || shown.taskCount ? 'destructive' : 'primary'}
                 disabled={state.busy}
                 onClick={() => {
                   void sidebar.confirmArchive()
@@ -432,10 +433,11 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="ghost" disabled={archivePending} onClick={app.sessionOperations.dismissArchivePrompt}>
+              <Button size="xl" variant="ghost" disabled={archivePending} onClick={app.sessionOperations.dismissArchivePrompt}>
                 {t('common.cancel')}
               </Button>
               <Button
+                size="xl"
                 variant="destructive"
                 disabled={archivePending}
                 onClick={() => {
@@ -491,10 +493,11 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="ghost" disabled={deletePending} onClick={app.sessionOperations.dismissDeletePrompt}>
+              <Button size="xl" variant="ghost" disabled={deletePending} onClick={app.sessionOperations.dismissDeletePrompt}>
                 {t('common.cancel')}
               </Button>
               <Button
+                size="xl"
                 variant="destructive"
                 disabled={deletePending}
                 onClick={() => {
@@ -600,7 +603,7 @@ function AddDeviceContent({ app, shell }: { app: ReactApplication; shell: ReactS
         </div>
         <Button
           variant="outline"
-          size="sm"
+          size="lg"
           disabled={busy}
           aria-busy={pending || undefined}
           aria-label={t('sidebar.remoteDevices.addOne', { device: name })}
@@ -622,7 +625,7 @@ function AddDeviceContent({ app, shell }: { app: ReactApplication; shell: ReactS
       {failed ? (
         <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
           <span className="min-w-0 flex-1">{t('sidebar.remoteDevices.loadFailed')}</span>
-          <Button variant="outline" size="sm" onClick={reload}>{t('sidebar.remoteDevices.retry')}</Button>
+          <Button variant="outline" size="lg" onClick={reload}>{t('sidebar.remoteDevices.retry')}</Button>
         </p>
       ) : candidates === null ? (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -632,7 +635,7 @@ function AddDeviceContent({ app, shell }: { app: ReactApplication; shell: ReactS
       ) : candidates.length === 0 ? (
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">{t('sidebar.remoteDevices.none')}</p>
-          <Button variant="outline" size="sm" onClick={reload}>{t('sidebar.remoteDevices.refresh')}</Button>
+          <Button variant="outline" size="lg" onClick={reload}>{t('sidebar.remoteDevices.refresh')}</Button>
         </div>
       ) : (
         <div className="max-h-[min(50vh,24rem)] space-y-1 overflow-y-auto">
@@ -661,13 +664,13 @@ function AddDeviceContent({ app, shell }: { app: ReactApplication; shell: ReactS
       {error && !busy && <p role="alert" className="text-sm text-destructive" data-add-device-error>{error}</p>}
       <DialogFooter className="sm:justify-between">
         {app.startServerSetup ? (
-          <Button variant="ghost" className="gap-1.5" disabled={busy} onClick={shell.sidebar.openAddServer}>
+          <Button size="xl" variant="ghost" className="gap-1.5" disabled={busy} onClick={shell.sidebar.openAddServer}>
             <IconServer className="size-4" aria-hidden />
             {t('sidebar.remoteDevices.server.title')}
           </Button>
         ) : <span />}
         {/* 添加进行中关不掉（dismissDialog 也会忽略），取消按钮一并禁用，不做点了没反应的按钮 */}
-        <Button variant="outline" disabled={busy} onClick={shell.sidebar.dismissDialog}>{t('common.cancel')}</Button>
+        <Button size="xl" variant="outline" disabled={busy} onClick={shell.sidebar.dismissDialog}>{t('common.cancel')}</Button>
       </DialogFooter>
     </DialogContent>
   )

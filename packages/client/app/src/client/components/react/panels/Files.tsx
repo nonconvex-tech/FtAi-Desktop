@@ -55,7 +55,7 @@ import {
 import { isDocumentPreviewPath } from "@/lib/document-preview";
 import { revealInFileManagerKey } from "@/lib/reveal-label";
 import { createColumnResize } from "@/lib/column-resize";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { ColResizeHandle } from "../ui/ColResizeHandle";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import {
@@ -260,19 +260,17 @@ export const FilePanel = memo(function FilePanel({
                 </Tooltip>
                 <Tooltip>
                   <TooltipTrigger asChild>
-                    <Button
+                    <IconButton
                       variant="ghost"
-                      size="icon-xs"
+                      size="sm"
                       className="page-toolbar-button shrink-0"
-                      aria-label={t(copiedPath ? "sidePanel.file.pathCopied" : "sidePanel.file.copyPath")}
+                      label={t(copiedPath ? "sidePanel.file.pathCopied" : "sidePanel.file.copyPath")}
                       onClick={() => copyFilePath(tab.path)}
-                    >
-                      {copiedPath ? (
+                     icon={copiedPath ? (
                         <IconCheck className="size-3.5 text-success" aria-hidden="true" />
                       ) : (
                         <IconCopy className="size-3.5" aria-hidden="true" />
-                      )}
-                    </Button>
+                      )} />
                   </TooltipTrigger>
                   <TooltipContent side="bottom">
                     {t(copiedPath ? "sidePanel.file.pathCopied" : "sidePanel.file.copyPath")}
@@ -286,16 +284,15 @@ export const FilePanel = memo(function FilePanel({
           {tab.path && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-xs"
+                  size="sm"
                   className="page-toolbar-button"
-                  aria-label={t("sidePanel.file.refresh")}
+                  label={t("sidePanel.file.refresh")}
                   disabled={row.loading}
                   onClick={() => setRefresh((v) => v + 1)}
-                >
-                  <IconRefresh className={row.loading ? "animate-spin" : ""} />
-                </Button>
+                  icon={<IconRefresh className={row.loading ? "animate-spin" : ""} />}
+                />
               </TooltipTrigger>
               <TooltipContent side="bottom">
                 {t("sidePanel.file.refresh")}
@@ -308,14 +305,13 @@ export const FilePanel = memo(function FilePanel({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <DropdownMenuTrigger asChild>
-                    <Button
+                    <IconButton
                       variant="ghost"
-                      size="icon-xs"
+                      size="sm"
                       className="page-toolbar-button"
-                      aria-label={t("sidePanel.file.options")}
-                    >
-                      <IconDots aria-hidden="true" />
-                    </Button>
+                      label={t("sidePanel.file.options")}
+                      icon={<IconDots aria-hidden="true" />}
+                    />
                   </DropdownMenuTrigger>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
@@ -346,9 +342,9 @@ export const FilePanel = memo(function FilePanel({
           {cwd && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-xs"
+                  size="sm"
                   className={
                     "shrink-0 " +
                     (treeOpen
@@ -356,11 +352,10 @@ export const FilePanel = memo(function FilePanel({
                       : "text-muted-foreground hover:text-foreground")
                   }
                   aria-pressed={treeOpen}
-                  aria-label={treeLabel}
+                  label={treeLabel}
                   onClick={() => panels.toggleTree(panels.find(tab.id)?.key)}
-                >
-                  <IconSubtask />
-                </Button>
+                  icon={<IconSubtask />}
+                />
               </TooltipTrigger>
               <TooltipContent side="bottom">{treeLabel}</TooltipContent>
             </Tooltip>
@@ -674,8 +669,8 @@ export const FileOpen = memo(function FileOpen({
         <TooltipTrigger asChild>
           <Button
             variant="ghost"
-            size="icon-xs"
-            className="window-no-drag w-auto gap-1.5 rounded-l-md rounded-r-none border border-r-0 border-input px-2 text-foreground hover:text-foreground"
+            size="sm"
+            className="window-no-drag gap-1.5 rounded-l-md rounded-r-none border border-r-0 border-input px-2 text-foreground hover:text-foreground"
             aria-label={primaryLabel}
             disabled={loading || !selected || !!opening}
             onMouseDown={(event) => event.stopPropagation()}
@@ -711,16 +706,15 @@ export const FileOpen = memo(function FileOpen({
               }}
             >
               <DropdownMenuTrigger asChild>
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-xs"
+                  size="sm"
                   className="window-no-drag w-5 rounded-l-none rounded-r-md border border-input px-0 pr-0.5 icon-button-tertiary data-[state=open]:bg-sidebar-row-fill"
-                  aria-label={t("workspaceOpen.chooseApplication")}
+                  label={t("workspaceOpen.chooseApplication")}
                   disabled={!!opening}
                   onMouseDown={(event) => event.stopPropagation()}
-                >
-                  <IconChevronDown className="size-3" />
-                </Button>
+                  icon={<IconChevronDown className="size-3" />}
+                />
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="end"

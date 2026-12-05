@@ -11,7 +11,10 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "allowImportingTsExtensions": true,
-    "types": ["vite/client", "node"]
+    "types": ["vite/client", "node"],
+    // packages/design-system 的组件源码经 link: 引用，它 import 的包也从本目录的 node_modules 取（与 .storybook/dedupe.ts 对应）：
+    // 只装 Storybook 时源码旁边没有 node_modules；先找 @types，react 这类自身不带类型的包才能拿到声明
+    "paths": { "*": ["./node_modules/@types/*", "./node_modules/*"] }
   },
   "include": ["src", "board", ".storybook"]
 }

@@ -721,7 +721,7 @@ export function createDocumentTabComponent(deps: {
                   <div className="flex shrink-0 items-center gap-1">
                     <Button
                       variant="ghost"
-                      size="3xs"
+                      size="xs"
                       disabled={!sourceDirty || sourceSaving}
                       onClick={() => {
                         if (activeSection) setSourceDraft(activeSection.markdown)
@@ -731,8 +731,8 @@ export function createDocumentTabComponent(deps: {
                       {t('comments.cancel')}
                     </Button>
                     <Button
-                      variant="default"
-                      size="3xs"
+                      variant="primary"
+                      size="xs"
                       disabled={!sourceDirty || sourceSaving}
                       onClick={() => void handleSaveSource()}
                     >

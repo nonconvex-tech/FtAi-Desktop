@@ -1,5 +1,5 @@
 import { forwardRef, type ComponentPropsWithoutRef } from 'react'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 
 /** 使用 React 原生 value/defaultValue/onChange 语义，保留输入法、原生校验与 DOM ref。 */
 export const Input = forwardRef<HTMLInputElement, ComponentPropsWithoutRef<'input'>>(function Input({ className, ...props }, ref) {

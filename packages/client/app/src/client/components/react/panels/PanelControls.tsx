@@ -13,7 +13,7 @@ import {
 import type { KeybindingId } from '@/lib/keybinding-utils'
 import { useShell } from '@/composables/react/useShell'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button } from '../ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
 import { ShortcutHint } from '../common/ShortcutHint'
 
@@ -38,17 +38,16 @@ export function PanelAction({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button
+        <IconButton
           variant="ghost"
-          size="icon-xs"
+          size="sm"
           className="page-toolbar-button"
           disabled={disabled}
-          aria-label={label}
+          label={label}
           aria-pressed={pressed}
           onClick={onClick}
-        >
-          {children}
-        </Button>
+          icon={children}
+        />
       </TooltipTrigger>
       <TooltipContent side={side} className="flex items-center gap-1.5">
         {label}

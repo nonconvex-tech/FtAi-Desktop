@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { IconArrowLeft } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button } from '../ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 export interface SettingsPageProps {
@@ -31,7 +31,7 @@ export function SettingsPage({ title, description, back, onBack, titleSuffix, ac
         <div className="page-heading-leading">
           {(back || parentBack) && <Tooltip>
             {/* 页面自己声明返回时以它为准：插件页内部的详情要先回到插件页。 */}
-            <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="page-toolbar-button" aria-label={t('common.back')} onClick={back ? onBack : parentBack ?? undefined}><IconArrowLeft /></Button></TooltipTrigger>
+            <TooltipTrigger asChild><IconButton variant="ghost" size="sm" className="page-toolbar-button" label={t('common.back')} onClick={back ? onBack : parentBack ?? undefined} icon={<IconArrowLeft />} /></TooltipTrigger>
             <TooltipContent side="bottom">{t('common.back')}</TooltipContent>
           </Tooltip>}
           <div className="page-heading-copy">

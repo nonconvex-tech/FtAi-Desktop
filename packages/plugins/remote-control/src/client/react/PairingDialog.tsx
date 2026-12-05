@@ -76,8 +76,8 @@ export function createPairingDialog(runtime: RemoteControlRuntime, scope: Messag
             <p className="rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">{t('pairing.trustHint')}</p>
           </form>
           <DialogFooter>
-            <Button variant="ghost" disabled={submitting} onClick={reject}>{t('pairing.reject')}</Button>
-            <Button disabled={digits.length !== CODE_LENGTH || submitting} onClick={() => void confirm()}>
+            <Button size="xl" variant="ghost" disabled={submitting} onClick={reject}>{t('pairing.reject')}</Button>
+            <Button size="xl" variant="primary" disabled={digits.length !== CODE_LENGTH || submitting} onClick={() => void confirm()}>
               {submitting && <IconLoader2 className="animate-spin" aria-hidden="true" />}
               {t(submitting ? 'pairing.approving' : 'pairing.approve')}
             </Button>
@@ -108,7 +108,7 @@ export function createPairingDialog(runtime: RemoteControlRuntime, scope: Messag
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button onClick={() => runtime.dismissPairingResult()}>{t('pairing.close')}</Button>
+              <Button size="xl" variant="primary" onClick={() => runtime.dismissPairingResult()}>{t('pairing.close')}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

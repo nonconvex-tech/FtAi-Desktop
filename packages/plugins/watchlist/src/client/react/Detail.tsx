@@ -232,7 +232,7 @@ export function MarketDetail({
             {INTERVALS.slice(1).map((value) => (
               <Button
                 key={value}
-                size="2xs"
+                size="sm"
                 variant={value === interval ? "secondary" : "ghost"}
                 aria-pressed={value === interval}
                 onClick={() => setInterval(value)}
@@ -508,7 +508,7 @@ export function Detail({
         />
       )}
       <Button
-        size={compact ? "3xs" : "2xs"}
+        size={compact ? "xs" : "sm"}
         variant={!candle ? "secondary" : "ghost"}
         aria-pressed={!candle}
         // 单独点击「分时」始终回到当日窗口，避免保留之前的多日范围。
@@ -519,7 +519,7 @@ export function Detail({
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            size={compact ? "3xs" : "2xs"}
+            size={compact ? "xs" : "sm"}
             variant="ghost"
             aria-label={t("detail.periods.multiDayLabel")}
           >
@@ -558,7 +558,7 @@ export function Detail({
       {CANDLE_INTERVALS.map((value) => (
         <Button
           key={value}
-          size={compact ? "3xs" : "2xs"}
+          size={compact ? "xs" : "sm"}
           variant={value === interval ? "secondary" : "ghost"}
           aria-pressed={value === interval}
           onClick={() => change({ interval: value })}
@@ -567,8 +567,8 @@ export function Detail({
         </Button>
       ))}
       {/* 复权全局一份，与自选页其他 K 线的选择器读写同一份；分时不复权，不显示。 */}
-      {candle && <CandleAdjustMenu size={compact ? "3xs" : "2xs"} />}
-      {candle && <ChartEngineMenu size={compact ? "3xs" : "2xs"} />}
+      {candle && <CandleAdjustMenu size={compact ? "xs" : "sm"} />}
+      {candle && <ChartEngineMenu size={compact ? "xs" : "sm"} />}
     </div>
   );
   const market = (
@@ -689,7 +689,7 @@ export function Detail({
               <Button
                 key={tab}
                 role="tab"
-                size="3xs"
+                size="xs"
                 variant={compactTab === tab ? "secondary" : "ghost"}
                 aria-selected={compactTab === tab}
                 onClick={() => setCompactTab(tab)}

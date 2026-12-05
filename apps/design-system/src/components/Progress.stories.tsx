@@ -2,9 +2,8 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconDownload, IconFileZip } from "@tabler/icons-react"
 import { useId, useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button } from "./Button"
+import { Button, Spinner } from "@ftai/design-system"
 import { Progress, ProgressRing, type ProgressTone } from "./Progress"
-import { Spinner } from "./Spinner"
 
 const meta = {
   title: "组件/进度 Progress",

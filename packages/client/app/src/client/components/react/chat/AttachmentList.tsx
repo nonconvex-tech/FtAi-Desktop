@@ -13,7 +13,7 @@ import {
 } from '@tabler/icons-react'
 import type { ChatAttachment } from '@/types'
 import { attachmentFileCategory, fileExtension } from '@/lib/chat-attachment'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'

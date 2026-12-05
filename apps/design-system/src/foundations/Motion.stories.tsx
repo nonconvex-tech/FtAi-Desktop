@@ -1,9 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconPlayerPlay } from "@tabler/icons-react"
 import { useState, type CSSProperties, type ReactNode } from "react"
-import { Button } from "../components/Button"
+import { Button, cn } from "@ftai/design-system"
 import { Page, Rule, Rules, Section, SpecRow } from "../docs/kit"
-import { cn } from "../lib/cn"
 
 const meta = { title: "基础/动效 Motion" } satisfies Meta
 export default meta

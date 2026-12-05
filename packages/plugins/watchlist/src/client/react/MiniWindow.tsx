@@ -28,6 +28,7 @@ import {
 } from "@tabler/icons-react";
 import {
   Button,
+  IconButton,
   ScrollArea,
   Tooltip,
   TooltipContent,
@@ -374,7 +375,7 @@ function MiniQuotes({
           {MINI_TABS.map((id) => (
             <Button
               key={id}
-              size="3xs"
+              size="xs"
               variant="ghost"
               role="tab"
               aria-selected={tab === id}
@@ -417,36 +418,33 @@ function MiniQuotes({
         <span className="min-w-0 flex-1" />
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button
-              size="icon-2xs"
+            <IconButton
+              size="xs"
               variant="ghost"
               className="window-no-drag"
               data-mini-stop="pin"
-              aria-label={t("miniWindow.pin")}
+              label={t("miniWindow.pin")}
               aria-pressed={pinned}
               onClick={() => onPinnedChange(!pinned)}
-            >
-              {pinned ? (
+             icon={pinned ? (
                 <IconPinnedFilled className="size-3.5" aria-hidden="true" />
               ) : (
                 <IconPinned className="size-3.5" aria-hidden="true" />
-              )}
-            </Button>
+              )} />
           </TooltipTrigger>
           <TooltipContent side="bottom">
             {t(pinned ? "miniWindow.unpin" : "miniWindow.pin")}
           </TooltipContent>
         </Tooltip>
-        <Button
-          size="icon-2xs"
+        <IconButton
+          size="xs"
           variant="ghost"
           className="window-no-drag"
           data-mini-stop="close"
-          aria-label={t("miniWindow.close")}
+          label={t("miniWindow.close")}
           onClick={miniWindow.close}
-        >
-          <IconX className="size-3.5" aria-hidden="true" />
-        </Button>
+          icon={<IconX className="size-3.5" aria-hidden="true" />}
+        />
       </div>
       {tab === "watchlist" ? (
         <div
@@ -733,7 +731,7 @@ function IndexPicker({
       </div>
       <Button
         variant="ghost"
-        size="3xs"
+        size="xs"
         className="m-1 shrink-0 justify-center text-muted-foreground"
         onClick={onReset}
       >

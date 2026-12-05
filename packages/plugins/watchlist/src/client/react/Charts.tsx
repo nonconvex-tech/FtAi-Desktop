@@ -74,7 +74,7 @@ export function BlockContent<T>({
           </p>
           <Button
             variant="outline"
-            size="xs"
+            size="md"
             className={cell ? "mt-3" : "mt-2"}
             onClick={retry}
           >

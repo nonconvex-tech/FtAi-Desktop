@@ -2,8 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconArrowUp, IconBook, IconChartCandle, IconFolder, IconPaperclip, IconPlug, IconTerminal2 } from "@tabler/icons-react"
 import { useState, type ReactNode } from "react"
 import { Page, Rule, Rules, Section, Stage } from "../docs/kit"
-import { Badge } from "./Badge"
-import { Button, IconButton } from "./Button"
+import { Badge, Button, IconButton } from "@ftai/design-system"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "./Card"
 
 const meta = {

@@ -1,5 +1,5 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
-import { Button, StockChart } from "@ftai/plugin-sdk/app";
+import { IconButton, StockChart } from "@ftai/plugin-sdk/app";
 import { IconRefresh } from "@tabler/icons-react";
 import {
   findWatchlistItem,
@@ -227,18 +227,17 @@ export const ListRow = memo(function ListRow({
                 className="flex min-w-0 max-w-full items-center justify-center gap-1 overflow-hidden text-2xs text-destructive"
               >
                 <span className="min-w-0 truncate">{t("chart.error")}</span>
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-2xs"
-                  aria-label={t("chart.retry")}
+                  size="xs"
+                  label={t("chart.retry")}
                   title={t("chart.retry")}
                   onClick={(event) => {
                     event.stopPropagation();
                     void runtime.retryChart(item.symbol, column.chart.key);
                   }}
-                >
-                  <IconRefresh className="size-3" />
-                </Button>
+                  icon={<IconRefresh className="size-3" />}
+                />
               </div>
             )}
           </td>

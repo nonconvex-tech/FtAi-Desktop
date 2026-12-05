@@ -11,7 +11,7 @@ import {
 import * as Primitive from "@radix-ui/react-popover";
 import { IconCheck, IconChevronDown } from "@tabler/icons-react";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import { EscapeLayer } from "./EscapeLayer";
 import { usePortalContainer } from "./PortalContainer";
 

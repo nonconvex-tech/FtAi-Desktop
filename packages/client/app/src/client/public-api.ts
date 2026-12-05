@@ -78,7 +78,23 @@ import { MarkdownView as MarkdownViewImpl } from '@/components/react/chat/Markdo
 import { logger } from '@/lib/logger'
 import { openExternalResource } from '@/services/external-link.service'
 
-import { Button as ButtonImpl } from '@/components/react/ui/Button'
+import {
+  Badge as BadgeImpl,
+  Button as ButtonImpl,
+  Checkbox as CheckboxImpl,
+  CountBadge as CountBadgeImpl,
+  EmptyState as EmptyStateImpl,
+  IconButton as IconButtonImpl,
+  Pending as PendingImpl,
+  SegmentedControl as SegmentedControlImpl,
+  Skeleton as SkeletonImpl,
+  SkeletonText as SkeletonTextImpl,
+  Spinner as SpinnerImpl,
+  Tabs as TabsImpl,
+  TabsContent as TabsContentImpl,
+  TabsList as TabsListImpl,
+  TabsTrigger as TabsTriggerImpl,
+} from '@ftai/design-system'
 import { Input as InputImpl } from '@/components/react/ui/Input'
 import { SettingsPage as SettingsPageImpl } from '@/components/react/settings/SettingsPage'
 import { SettingsGroup as SettingsGroupImpl } from '@/components/react/settings/SettingsGroup'
@@ -102,7 +118,9 @@ const api: typeof import('@ftai/plugin-sdk/app') = {
   droppedFilePaths: files => extractDroppedFilePaths(files, getPathForFile),
   Popover: PopoverImpl, PopoverAnchor: PopoverAnchorImpl, PopoverContent: PopoverContentImpl, PopoverTrigger: PopoverTriggerImpl, PageHeading: PageHeadingImpl, FeaturePage: FeaturePageImpl, FeatureBadge: FeatureBadgeImpl, FeatureMonogram: FeatureMonogramImpl, FeatureIntro: FeatureIntroImpl, FeatureStatus: FeatureStatusImpl, FeatureStats: FeatureStatsImpl, FeatureSteps: FeatureStepsImpl, FeatureTiles: FeatureTilesImpl, ScrollArea: ScrollAreaImpl,
   appInfo: { version: __APP_VERSION__ }, Switch: SwitchImpl, Tooltip: TooltipImpl, TooltipTrigger: TooltipTriggerImpl, TooltipContent: TooltipContentImpl,
-  Button: ButtonImpl, Input: InputImpl, Textarea: TextareaImpl, Dialog: DialogImpl, DialogContent: DialogContentImpl, DialogHeader: DialogHeaderImpl, DialogFooter: DialogFooterImpl, DialogTitle: DialogTitleImpl, DialogDescription: DialogDescriptionImpl, MarkdownView: MarkdownViewImpl,
+  Button: ButtonImpl, IconButton: IconButtonImpl, Spinner: SpinnerImpl, Badge: BadgeImpl, CountBadge: CountBadgeImpl, Skeleton: SkeletonImpl, SkeletonText: SkeletonTextImpl, Pending: PendingImpl, EmptyState: EmptyStateImpl,
+  Tabs: TabsImpl, TabsList: TabsListImpl, TabsTrigger: TabsTriggerImpl, TabsContent: TabsContentImpl, SegmentedControl: SegmentedControlImpl, Checkbox: CheckboxImpl,
+  Input: InputImpl, Textarea: TextareaImpl, Dialog: DialogImpl, DialogContent: DialogContentImpl, DialogHeader: DialogHeaderImpl, DialogFooter: DialogFooterImpl, DialogTitle: DialogTitleImpl, DialogDescription: DialogDescriptionImpl, MarkdownView: MarkdownViewImpl,
   async openExternal(url) {
     const parsed = new URL(url)
     if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('unsupported_protocol')
@@ -178,6 +196,20 @@ export const {
   TooltipTrigger,
   TooltipContent,
   Button,
+  IconButton,
+  Spinner,
+  Badge,
+  CountBadge,
+  Skeleton,
+  SkeletonText,
+  Pending,
+  EmptyState,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  TabsContent,
+  SegmentedControl,
+  Checkbox,
   Input,
   Textarea,
   Dialog,

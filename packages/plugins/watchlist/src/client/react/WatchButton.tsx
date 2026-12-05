@@ -1,5 +1,6 @@
 import {
   Button,
+  IconButton,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -36,36 +37,44 @@ export function WatchButton(props: {
   const label = pending
     ? t("detail.aside.relatedActions.updating", { name: props.name })
     : t(watched ? "search.remove" : "search.add", { name: props.name });
-  const button = (
+  const icon = pending ? (
+    <IconLoader2 className="animate-spin" />
+  ) : watched ? (
+    <>
+      <IconCheck className="group-hover/watch:hidden group-focus-visible/watch:hidden" />
+      <IconX className="hidden group-hover/watch:block group-focus-visible/watch:block" />
+    </>
+  ) : (
+    <IconPlus />
+  );
+  const common = {
+    variant: watched ? ("ghost" as const) : ("outline" as const),
+    disabled: !state.loaded || pending,
+    "aria-pressed": watched,
+    "aria-busy": pending,
+    onClick: props.onToggle,
+  };
+  const tone = watched
+    ? "text-muted-foreground hover:text-foreground"
+    : "border-primary text-link hover:bg-primary/10 hover:text-link";
+  const button = props.iconOnly ? (
+    <IconButton
+      {...common}
+      size="xs"
+      label={label}
+      icon={icon}
+      // 相关股票的行很密，图标档比 xs（24px）再小一档。
+      className={cn("group/watch size-5 [&_svg]:size-3", tone, props.className)}
+    />
+  ) : (
     <Button
-      variant={watched ? "ghost" : "outline"}
-      size={props.iconOnly ? "icon-2xs" : "3xs"}
-      disabled={!state.loaded || pending}
+      {...common}
+      size="md"
       aria-label={label}
-      aria-pressed={watched}
-      aria-busy={pending}
-      onClick={props.onToggle}
-      className={cn(
-        "group/watch shrink-0",
-        // 相关股票的行很密，图标档比 icon-2xs（24px）再小一档。
-        props.iconOnly ? "size-5 [&_svg]:size-3" : "min-w-[4.5rem]",
-        watched
-          ? "text-muted-foreground hover:text-foreground"
-          : "border-primary text-link hover:bg-primary/10 hover:text-link",
-        props.className,
-      )}
+      icon={icon}
+      className={cn("group/watch min-w-[4.5rem]", tone, props.className)}
     >
-      {pending ? (
-        <IconLoader2 className="animate-spin" />
-      ) : watched ? (
-        <>
-          <IconCheck className="group-hover/watch:hidden group-focus-visible/watch:hidden" />
-          <IconX className="hidden group-hover/watch:block group-focus-visible/watch:block" />
-        </>
-      ) : (
-        <IconPlus />
-      )}
-      {props.iconOnly ? null : watched ? (
+      {watched ? (
         <>
           <span className="group-hover/watch:hidden group-focus-visible/watch:hidden">
             {t("watchButton.added")}

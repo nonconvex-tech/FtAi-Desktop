@@ -7,7 +7,7 @@ import { useOptionalShell } from '@/composables/react/useShell'
 import { capabilityError } from '@/stores/react/capabilities'
 import type { McpServerEntry } from '@/services/mcp.service'
 import { authLabelKey, stateLabelKey } from '../../app/mcp/mcp-presentation'
-import { Button } from '../ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 // 只有要引起注意的状态才上色，正常的就绪、停用与认证方式都用次级色，免得一列颜色抢眼。
@@ -86,49 +86,46 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
         <div className="flex items-center gap-1">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button
+              <IconButton
                 variant="ghost"
-                size="icon-sm"
+                size="lg"
                 className={headerButton}
-                aria-label={t('settings.reloadMcp')}
+                label={t('settings.reloadMcp')}
                 disabled={busy}
                 onClick={reload}
-              >
-                <IconRefresh className={'size-4' + (busy ? ' animate-spin' : '')} />
-              </Button>
+                icon={<IconRefresh className={'size-4' + (busy ? ' animate-spin' : '')} />}
+              />
             </TooltipTrigger>
             <TooltipContent side="top">{t('settings.mcp.reload')}</TooltipContent>
           </Tooltip>
           {centerAvailable && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-sm"
+                  size="lg"
                   className={headerButton}
-                  aria-label={t('capabilityCenter.mcp.manage')}
+                  label={t('capabilityCenter.mcp.manage')}
                   onClick={() => {
                     shell.openCapabilities({ tab: 'mcp' })
                     onClose()
                   }}
-                >
-                  <IconPuzzle className="size-4" />
-                </Button>
+                  icon={<IconPuzzle className="size-4" />}
+                />
               </TooltipTrigger>
               <TooltipContent side="top">{t('capabilityCenter.mcp.manage')}</TooltipContent>
             </Tooltip>
           )}
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button
+              <IconButton
                 variant="ghost"
-                size="icon-sm"
+                size="lg"
                 className={headerButton}
-                aria-label={t('settings.mcp.closeStatus')}
+                label={t('settings.mcp.closeStatus')}
                 onClick={onClose}
-              >
-                <IconX className="size-4" />
-              </Button>
+                icon={<IconX className="size-4" />}
+              />
             </TooltipTrigger>
             <TooltipContent side="top">{t('common.close')}</TooltipContent>
           </Tooltip>

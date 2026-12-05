@@ -3,7 +3,7 @@ import * as Primitive from '@radix-ui/react-dialog'
 import { IconX } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { openDialogs } from '@/lib/open-dialogs'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import { EscapeLayer } from './EscapeLayer'
 import { usePortalContainer } from './PortalContainer'
 

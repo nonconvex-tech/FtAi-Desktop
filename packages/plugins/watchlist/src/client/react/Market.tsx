@@ -553,7 +553,7 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
             {MARKET_KEY_INDEX_GROUP_IDS.map((id) => (
               <Button
                 key={id}
-                size="2xs"
+                size="sm"
                 variant={group === id ? "secondary" : "ghost"}
                 aria-pressed={group === id}
                 onClick={() => setGroup(id)}
@@ -581,7 +581,7 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
             {MARKET_CHANGE_PERIODS.map((period) => (
               <Button
                 key={period}
-                size="2xs"
+                size="sm"
                 variant={sectorPeriod === period ? "secondary" : "ghost"}
                 aria-pressed={sectorPeriod === period}
                 onClick={() =>
@@ -680,7 +680,7 @@ function MarketIndices({
           {(["all", ...MARKET_INDEX_EXCHANGES] as const).map((id) => (
             <Button
               key={id}
-              size="2xs"
+              size="sm"
               variant={exchange === id ? "secondary" : "ghost"}
               aria-pressed={exchange === id}
               onClick={() => setExchange(id)}
@@ -693,7 +693,7 @@ function MarketIndices({
           {(["list", "grid"] as const).map((id) => (
             <Button
               key={id}
-              size="2xs"
+              size="sm"
               variant={mode === id ? "secondary" : "ghost"}
               aria-pressed={mode === id}
               onClick={() => onMode(id)}
@@ -763,7 +763,7 @@ function MarketSectors({ selected, onSelect, onOpen }: SubPageProps) {
           {MARKET_CHANGE_PERIODS.map((id) => (
             <Button
               key={id}
-              size="2xs"
+              size="sm"
               variant={period === id ? "secondary" : "ghost"}
               aria-pressed={period === id}
               onClick={() => setPeriod(id)}
@@ -908,7 +908,7 @@ function MarketConstituents({
       ) : block.status === "error" ? (
         <div role="alert" className="flex flex-col items-center py-4">
           <p className="text-xs text-destructive">{t("detail.error")}</p>
-          <Button variant="outline" size="xs" className="mt-2" onClick={retry}>
+          <Button variant="outline" size="md" className="mt-2" onClick={retry}>
             <IconRefresh className="size-3" />
             {t("detail.retry")}
           </Button>
@@ -1119,7 +1119,7 @@ export function MarketView() {
         {MARKET_PAGE_IDS.map((id) => (
           <Button
             key={id}
-            size="2xs"
+            size="sm"
             variant={page === id ? "secondary" : "ghost"}
             aria-pressed={page === id}
             onClick={() => ui.setMarketPage(id)}

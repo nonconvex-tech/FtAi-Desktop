@@ -15,12 +15,12 @@ export function createViews(messages: MessageScope, counter: Counter, greeting: 
     return <SettingsPage title={t('page.title')} description={t('page.description')}>
       <SettingsGroup>
         <SettingsRow title={t('counter.title')} description={t('counter.description')}
-          action={<Button variant="outline" size="sm" onClick={counter.increment}>{t('counter.increment')}</Button>}>
+          action={<Button variant="outline" size="lg" onClick={counter.increment}>{t('counter.increment')}</Button>}>
           <p className="hello-plugin-value" aria-live="polite">{t('counter.value', { count: n(count) }, count)}</p>
           {failed && <p className="hello-plugin-note" role="alert">{t('counter.failed')}</p>}
         </SettingsRow>
         <SettingsRow title={t('greet.title')} description={t('greet.description')}
-          action={<Button variant="outline" size="sm" disabled={!remote.ready || remote.pending}
+          action={<Button variant="outline" size="lg" disabled={!remote.ready || remote.pending}
             onClick={() => { void greeting.greet(name.trim() || t('greet.defaultName')) }}>{t('greet.send')}</Button>}
           content={<Input value={name} onChange={event => { setName(event.target.value) }} aria-label={t('greet.name')} />}>
           {remote.result && <p className="hello-plugin-value" aria-live="polite">{t('greet.value', { name: remote.result.name })} {t('greet.count', { count: n(remote.result.count) }, remote.result.count)}</p>}
@@ -36,7 +36,7 @@ export function createViews(messages: MessageScope, counter: Counter, greeting: 
       <p>{t('card.title')}</p><p>{t('greet.value', { name: data.name })}</p>
       {remote.result && <p>{t('greet.count', { count: n(remote.result.count) }, remote.result.count)}</p>}
       {remote.failed && <p className="hello-plugin-note" role="alert">{t('greet.failed')}</p>}
-      <Button variant="outline" size="sm" disabled={!remote.ready || remote.pending}
+      <Button variant="outline" size="lg" disabled={!remote.ready || remote.pending}
         onClick={() => { void greeting.greet(data.name) }}>{t('greet.again')}</Button>
     </section>
   }

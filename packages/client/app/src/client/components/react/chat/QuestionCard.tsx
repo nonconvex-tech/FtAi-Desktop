@@ -22,7 +22,7 @@ import {
   questionAnswers,
   type QuestionForm,
 } from '@/stores/react/question-form'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import { Input } from '../ui/Input'
 import { AgentInteractionCard } from './AgentInteractionCard'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
@@ -114,11 +114,11 @@ export function QuestionCard({
       actions={
         multiple && (
           <>
-            <Button
-              size="icon-2xs"
+            <IconButton
+              size="xs"
               variant="ghost"
               disabled={form.step === 0}
-              aria-label={t('chat.questions.previous')}
+              label={t('chat.questions.previous')}
               onClick={() =>
                 update((state) => {
                   const next = question
@@ -127,9 +127,8 @@ export function QuestionCard({
                   return { ...next, step: Math.max(0, state.step - 1) }
                 })
               }
-            >
-              <IconChevronLeft className="size-3.5" aria-hidden />
-            </Button>
+              icon={<IconChevronLeft className="size-3.5" aria-hidden />}
+            />
             <span className="agent-interaction-progress">
               {reviewing
                 ? t('chat.questions.reviewProgress')
@@ -138,10 +137,10 @@ export function QuestionCard({
                     total: count,
                   })}
             </span>
-            <Button
-              size="icon-2xs"
+            <IconButton
+              size="xs"
               variant="ghost"
-              aria-label={t('chat.questions.next')}
+              label={t('chat.questions.next')}
               disabled={
                 reviewing ||
                 (form.step === count - 1 &&
@@ -154,16 +153,15 @@ export function QuestionCard({
               onClick={() =>
                 update((state) => advanceQuestion(state, questions))
               }
-            >
-              <IconChevronRight className="size-3.5" aria-hidden />
-            </Button>
+              icon={<IconChevronRight className="size-3.5" aria-hidden />}
+            />
           </>
         )
       }
       footer={
         <>
           <Button
-            size="icon-2xs"
+            size="xs"
             variant="outline"
             className="agent-interaction-button"
             onClick={() => void interactions.answer(request, null)}
@@ -171,7 +169,8 @@ export function QuestionCard({
             {t('chat.questions.continueDiscussion')}
           </Button>
           <Button
-            size="icon-2xs"
+            size="xs"
+            variant="primary"
             className="agent-interaction-button agent-interaction-primary-button"
             disabled={
               reviewing ? !allQuestionsConfirmed(form, questions) : !ready
@@ -310,11 +309,11 @@ export function QuestionCard({
                         ? t('chatContent.answerHidden')
                         : value}
                     </span>
-                    <Button
-                      size="icon-2xs"
+                    <IconButton
+                      size="xs"
                       variant="ghost"
                       className="text-muted-foreground hover:text-foreground"
-                      aria-label={t('chat.questions.removeCustomAnswer', {
+                      label={t('chat.questions.removeCustomAnswer', {
                         answer: question.isSecret
                           ? t('chatContent.answerHidden')
                           : value,
@@ -328,9 +327,8 @@ export function QuestionCard({
                           }),
                         )
                       }
-                    >
-                      <IconX className="size-3.5" aria-hidden />
-                    </Button>
+                      icon={<IconX className="size-3.5" aria-hidden />}
+                    />
                   </div>
                 ))}
                 <div
@@ -395,16 +393,15 @@ export function QuestionCard({
                     }}
                   />
                   {question.isMultiSelect && (
-                    <Button
-                      size="icon-2xs"
+                    <IconButton
+                      size="xs"
                       variant="ghost"
                       className="text-muted-foreground hover:text-foreground"
                       disabled={!answer.draft.trim()}
-                      aria-label={t('chat.questions.addCustomAnswer')}
+                      label={t('chat.questions.addCustomAnswer')}
                       onClick={add}
-                    >
-                      <IconPlus className="size-3.5" aria-hidden />
-                    </Button>
+                      icon={<IconPlus className="size-3.5" aria-hidden />}
+                    />
                   )}
                 </div>
               </div>

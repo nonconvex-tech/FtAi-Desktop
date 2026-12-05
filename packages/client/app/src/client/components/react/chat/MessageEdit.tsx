@@ -8,7 +8,7 @@ import { getForkableAssistantMessageIds, showsMessageEdit } from '@/lib/chat-mes
 import { fileSelectionReferences, numberMessageAnnotations, otherNonMessageReferences } from '@/lib/chat-annotation'
 import { appOnly } from '@/lib/session-app'
 import type { EditState } from '@/stores/react/thread-ops'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { MentionEditor } from './MentionEditor'
 import { FileSelectionReferenceChip, MessageAnnotationChip, ReferencePill, ReviewCommentChip } from './ReferenceChips'
@@ -84,14 +84,14 @@ const MessageActionButton = memo(function MessageActionButton({ sessionId, messa
     timerRef.current = setTimeout(() => { timerRef.current = undefined; setTooltipOpen(true) }, TOOLTIP_DELAY_MS)
   }
   return <span className="relative inline-flex" onPointerEnter={scheduleTooltip} onPointerLeave={hideTooltip} onPointerDown={hideTooltip}>
-    <Button variant="ghost" size="icon-2xs" className="size-5 text-muted-foreground/80 disabled:opacity-40" aria-label={label} disabled={disabled}
+    <IconButton variant="ghost" size="xs" className="size-5 text-muted-foreground/80 disabled:opacity-40" label={label} disabled={disabled}
       onFocus={event => { if (event.currentTarget.matches(':focus-visible') && !event.currentTarget.matches(':hover')) { clearTimeout(timerRef.current); setTooltipOpen(true) } }}
       onBlur={hideTooltip}
       onClick={() => {
         hideTooltip()
         if (kind === 'edit') app.threads.beginEdit(sessionId, messageId)
         else void app.threads.forkFromMessage(sessionId, messageId)
-      }}><Icon className="size-3.5" aria-hidden="true" /></Button>
+      }} icon={<Icon className="size-3.5" aria-hidden="true" />} />
     {tooltipOpen && <Tooltip open onOpenChange={open => { if (!open) hideTooltip() }}>
       <TooltipTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute inset-0" /></TooltipTrigger>
       <TooltipContent side="top">{hint}</TooltipContent>
@@ -138,6 +138,6 @@ export function MessageEditCard({ edit: providedEdit, sessionId, cwd }: { edit?:
       if (event.key === 'Escape') { event.preventDefault(); if (!edit.busy) target.cancel(sessionId); return }
       if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); if (payload) void target.submitEditing(sessionId) }
     }} />
-    <div className="flex min-h-8 items-center justify-end gap-2 px-3 pb-2 pt-0.5"><Button variant="ghost" size="2xs" disabled={edit.busy} onClick={() => target.cancel(sessionId)}>{t('common.cancel')}</Button><Button size="2xs" disabled={edit.busy || !payload || !target.canSubmit(sessionId)} onClick={() => { void target.submitEditing(sessionId) }}>{t(edit.busy ? 'chat.message.processing' : 'chat.message.send')}</Button></div>
+    <div className="flex min-h-8 items-center justify-end gap-2 px-3 pb-2 pt-0.5"><Button variant="ghost" size="sm" disabled={edit.busy} onClick={() => target.cancel(sessionId)}>{t('common.cancel')}</Button><Button variant="primary" size="sm" disabled={edit.busy || !payload || !target.canSubmit(sessionId)} onClick={() => { void target.submitEditing(sessionId) }}>{t(edit.busy ? 'chat.message.processing' : 'chat.message.send')}</Button></div>
   </section>
 }

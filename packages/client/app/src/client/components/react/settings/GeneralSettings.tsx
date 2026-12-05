@@ -17,7 +17,7 @@ import {
 } from "@tabler/icons-react";
 import { useShell } from "@/composables/react/useShell";
 import { Switch } from "../ui/Switch";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { UPSTREAM_SOURCES } from "@/lib/licenses/upstream-sources";
 
 const appearanceOptions = [
@@ -366,7 +366,7 @@ export function GeneralSettings() {
           action={
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-8 shrink-0 px-3"
               onClick={() => shell.setSettingsDetail("licenses")}
             >

@@ -1,6 +1,6 @@
 import * as TooltipPrimitive from "@radix-ui/react-tooltip"
 import { useEffect, type ReactElement, type ReactNode } from "react"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 /*
  * 提示的交互规则：

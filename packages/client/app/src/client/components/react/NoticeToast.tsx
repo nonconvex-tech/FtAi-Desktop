@@ -3,10 +3,10 @@ import { createPortal } from 'react-dom'
 import { IconAlertCircle, IconCircleCheck, IconX } from '@tabler/icons-react'
 import { useNotice } from '@/composables/react/useNotice'
 import { useMessages } from '@/composables/react/useMessages'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import type { ReactApplication } from '@/stores/react/application'
 import type { Notice } from '@/types/notice'
-import { Button } from './ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { logger } from '@/lib/logger'
 
 /** 进场 150ms 上滑淡入，离场反向。 */
@@ -53,6 +53,6 @@ export function NoticeToast({ application, page = false }: { application: ReactA
       ? <span className="min-w-0 break-words">{messages.renderParts(current.messageKey, { action1: actions[0] ?? null, action2: actions[1] ?? null }).map((part, index) => <Fragment key={index}>{part}</Fragment>)}</span>
       : <span>{current.message}</span>}
     {!current.messageKey && actions}
-    {!plain && <Button variant="ghost" size="icon-2xs" className="-mr-1 shrink-0 text-muted-foreground hover:text-foreground" aria-label={messages.t('common.close')} onClick={() => current.dismiss('close')}><IconX aria-hidden="true" className="size-3.5" /></Button>}
+    {!plain && <IconButton variant="ghost" size="xs" className="-mr-1 shrink-0 text-muted-foreground hover:text-foreground" label={messages.t('common.close')} onClick={() => current.dismiss('close')} icon={<IconX aria-hidden="true" className="size-3.5" />} />}
   </div>, document.body)
 }

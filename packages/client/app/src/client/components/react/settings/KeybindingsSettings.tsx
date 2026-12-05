@@ -15,7 +15,7 @@ import { isMac } from "@/lib/platform-info";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 
 export function KeybindingsSettings() {
@@ -118,7 +118,7 @@ export function KeybindingsSettings() {
       action={
         <Button
           variant="outline"
-          size="sm"
+          size="lg"
           className="h-8 shrink-0 gap-2 px-3"
           // 只看当前列出的动作：停用插件遗留的覆盖不算「已改过」。
           disabled={!bindings.some((binding) => state.overrides[binding.id])}
@@ -187,23 +187,22 @@ export function KeybindingsSettings() {
                     </button>
                     <Tooltip>
                       <TooltipTrigger asChild>
-                        <Button
+                        <IconButton
                           variant="ghost"
-                          size="icon-2xs"
+                          size="xs"
                           className={
                             state.overrides[binding.id]
                               ? "shrink-0 text-muted-foreground hover:text-foreground"
                               : "invisible"
                           }
                           disabled={!state.overrides[binding.id]}
-                          aria-label={t("settings.keybindings.reset")}
+                          label={t("settings.keybindings.reset")}
                           onClick={() => {
                             setRecording(null);
                             save(keys.resetBinding(binding.id));
                           }}
-                        >
-                          <IconArrowBackUp />
-                        </Button>
+                          icon={<IconArrowBackUp />}
+                        />
                       </TooltipTrigger>
                       <TooltipContent side="bottom">
                         {t("settings.keybindings.reset")}

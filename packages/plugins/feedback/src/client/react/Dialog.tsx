@@ -111,10 +111,10 @@ function PreviewView({ runtime, state, messages }: { runtime: Feedback; state: S
       {preview.items.length === 0 ? <p className="py-6 text-center text-xs text-muted-foreground">{t('preview.empty')}</p> : preview.items.map((item, index) => <PreviewItem key={index} item={item} messages={messages} />)}
     </div> : <div className="flex flex-col items-center justify-center gap-3 py-10 text-center text-xs text-muted-foreground">
       {state.previewStatus === 'failed'
-        ? <><p>{t('errors.sessionUnavailable')}</p><Button variant="outline" size="sm" onClick={() => runtime.setView('preview')}>{t('preview.retry')}</Button></>
+        ? <><p>{t('errors.sessionUnavailable')}</p><Button variant="outline" size="lg" onClick={() => runtime.setView('preview')}>{t('preview.retry')}</Button></>
         : <><IconLoader2 className="size-4 animate-spin" aria-hidden="true" /><p>{t('preview.loading')}</p></>}
     </div>}
-    <DialogFooter><Button variant="outline" onClick={() => runtime.setView('form')}>{t('preview.back')}</Button></DialogFooter>
+    <DialogFooter><Button size="xl" variant="outline" onClick={() => runtime.setView('form')}>{t('preview.back')}</Button></DialogFooter>
   </>
 }
 
@@ -149,7 +149,7 @@ export function createDialog(runtime: Feedback, messages: MessageScope) {
       body = <>
         <DialogHeader><DialogTitle>{t('title')}</DialogTitle><DialogDescription className="sr-only">{t('submittedHint')}</DialogDescription></DialogHeader>
         <div className="flex flex-col items-center gap-2 py-6 text-center"><IconCircleCheck className="size-8 text-success" aria-hidden="true" /><p className="text-sm font-medium">{t('submitted')}</p><p className="text-xs text-muted-foreground">{t('submittedHint')}</p></div>
-        <DialogFooter><Button onClick={() => runtime.setOpen(false)}>{t('done')}</Button></DialogFooter>
+        <DialogFooter><Button size="xl" variant="primary" onClick={() => runtime.setOpen(false)}>{t('done')}</Button></DialogFooter>
       </>
     } else if (state.view === 'preview') {
       body = <PreviewView runtime={runtime} state={state} messages={scope} />
@@ -172,7 +172,7 @@ export function createDialog(runtime: Feedback, messages: MessageScope) {
               <Check checked={state.includeSession} disabled={state.submitting} onChange={includeSession => runtime.edit({ includeSession })}>
                 <span className="line-clamp-2 break-words">{sessionTitle ? t('sessionIncludeTitled', { title: sessionTitle }) : t('sessionInclude')}</span>
               </Check>
-              <Button variant="link" size="2xs" className="h-5 shrink-0 px-0" disabled={state.submitting} onClick={() => runtime.setView('preview')}>{t('sessionPreview')}</Button>
+              <Button variant="link" size="sm" className="h-5 shrink-0 px-0" disabled={state.submitting} onClick={() => runtime.setView('preview')}>{t('sessionPreview')}</Button>
             </div>}
           </Section>
           <Section title={t('contactLabel')}>
@@ -185,8 +185,8 @@ export function createDialog(runtime: Feedback, messages: MessageScope) {
         </div>
         <DialogFooter className="sm:items-center">
           {state.submitError && <p role="alert" className="mr-auto text-xs text-destructive">{t(state.submitError, params)}</p>}
-          <Button variant="ghost" disabled={state.submitting} onClick={() => runtime.setOpen(false)}>{t('cancel')}</Button>
-          <Button disabled={!canSubmit} onClick={() => { void runtime.submit() }}>{state.submitting && <IconLoader2 className="animate-spin" />}{t(state.submitting ? 'submitting' : 'submit')}</Button>
+          <Button size="xl" variant="ghost" disabled={state.submitting} onClick={() => runtime.setOpen(false)}>{t('cancel')}</Button>
+          <Button size="xl" variant="primary" disabled={!canSubmit} onClick={() => { void runtime.submit() }}>{state.submitting && <IconLoader2 className="animate-spin" />}{t(state.submitting ? 'submitting' : 'submit')}</Button>
         </DialogFooter>
       </>
     }

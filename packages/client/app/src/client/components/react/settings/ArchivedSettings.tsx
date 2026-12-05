@@ -18,7 +18,7 @@ import { formatDateTime } from "@/lib/time";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import { AUTO_ARCHIVE_DAYS, type AutoArchiveDays } from "@/stores/react/auto-archive";
@@ -138,7 +138,7 @@ export function ArchivedSettings() {
             <DropdownMenuTrigger asChild>
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="min-w-44 justify-between gap-3 px-3"
                 aria-label={t("settings.archivedProjects.sortLabel")}
               >
@@ -168,7 +168,7 @@ export function ArchivedSettings() {
             <DropdownMenuTrigger asChild>
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="min-w-44 justify-between gap-3 px-3"
                 aria-label={t("settings.archivedProjects.projectFilterLabel")}
               >
@@ -279,7 +279,7 @@ export function ArchivedSettings() {
                     <div className="flex shrink-0 items-center gap-2">
                       <Button
                         variant="outline"
-                        size="sm"
+                        size="lg"
                         className="h-8 shrink-0 px-3"
                         disabled={
                           offline ||
@@ -294,7 +294,7 @@ export function ArchivedSettings() {
                       </Button>
                       <Button
                         variant="outline"
-                        size="sm"
+                        size="lg"
                         className="group h-8 shrink-0 gap-1.5 px-3"
                         disabled={
                           offline ||

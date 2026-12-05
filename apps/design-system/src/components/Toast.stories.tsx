@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconArchive, IconMessage } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button, IconButton } from "./Button"
+import { Button, IconButton } from "@ftai/design-system"
 import { ToastCard, Toaster, toast } from "./Toast"
 import { Tooltip, TooltipProvider } from "./Tooltip"
 

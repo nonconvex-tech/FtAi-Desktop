@@ -110,7 +110,10 @@
   --border: color-mix(in oklab, var(--gray-12) 10%, transparent);         /* 卡片、表格、面板外框 */
   --border-strong: color-mix(in oklab, var(--gray-12) 18%, transparent);  /* 输入框、悬停描边 */
   --input: var(--border-strong);
-  --input-hover: color-mix(in oklab, var(--gray-12) 30%, transparent);   /* 输入框、复选框悬停描边 */
+  --input-hover: color-mix(in oklab, var(--gray-12) 30%, transparent);   /* 输入框悬停描边 */
+  /* 复选框这类小控件的外框：控件边界只靠这一圈描边表明，对底色 ≥ 3:1（输入框有占位符与尺寸撑着，沿用 --input） */
+  --border-control: color-mix(in oklab, var(--gray-12) 50%, transparent);
+  --border-control-hover: color-mix(in oklab, var(--gray-12) 65%, transparent);
 
   /* ── 语义层：交互状态层。纯黑/纯白叠透明度，铺在毛玻璃与不透明面上表现一致 ── */
   --state-hover: color-mix(in oklab, var(--gray-12) 4.5%, transparent);
@@ -132,6 +135,13 @@
   --success: var(--green);
   --warning: var(--amber);
   --info: var(--cyan);
+  /* 压在同色 8% 浅底上的小字（徽标）：语义色向正文色靠 10%，浅色下压暗、深色下提亮，
+     落在页面底、侧栏、卡片上都 ≥ 4.5:1；原色直接压浅底时浅色侧栏上不到 4.5:1 */
+  --link-strong: color-mix(in oklab, var(--link) 90%, var(--foreground));
+  --success-strong: color-mix(in oklab, var(--success) 90%, var(--foreground));
+  --warning-strong: color-mix(in oklab, var(--warning) 90%, var(--foreground));
+  --destructive-strong: color-mix(in oklab, var(--destructive) 90%, var(--foreground));
+  --info-strong: color-mix(in oklab, var(--info) 90%, var(--foreground));
   --market-up: var(--market-red);
   --market-down: var(--market-green);
   --market-flat: var(--faint-foreground);
@@ -169,6 +179,8 @@
   --border: rgb(255 255 255 / 10%);
   --border-strong: rgb(255 255 255 / 18%);
   --input-hover: rgb(255 255 255 / 30%);
+  --border-control: rgb(255 255 255 / 40%);
+  --border-control-hover: rgb(255 255 255 / 55%);
 
   --state-hover: rgb(255 255 255 / 6%);
   --state-selected: rgb(255 255 255 / 9%);
@@ -242,6 +254,8 @@
   --dialog-enter-scale: 0.97;
   --dialog-enter-offset: 8px;
   --pop-scale: 0.6;            /* 对勾、复制成功等图标弹出的起始缩放 */
+  /* 同屏位移（Tabs 指示条、分段控件滑块滑到新位置）的时长 */
+  --duration-move: var(--duration-moderate);
 }
 
 /* 减少动态效果：位移与缩放归零，动画只剩透明度变化（替换而不是取消） */
@@ -254,5 +268,6 @@
     --dialog-enter-scale: 1;
     --dialog-enter-offset: 0px;
     --pop-scale: 1;
+    --duration-move: 0ms;
   }
 }

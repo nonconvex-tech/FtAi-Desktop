@@ -59,7 +59,7 @@ import {
   reviewStatusTone,
 } from "@/lib/review-tree";
 import type { GitFileVersions } from "@/services/git.service";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import {
   DropdownMenu,
@@ -885,7 +885,7 @@ export const ReviewPanel = memo(function ReviewPanel({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="xs"
+                size="md"
                 className="h-7 min-w-0 gap-1 px-2 text-2xs font-normal text-foreground"
                 aria-label={t("changes.git.selectComparisonBranch")}
               >
@@ -995,7 +995,7 @@ export const ReviewPanel = memo(function ReviewPanel({
           {state.availability.canInitialize && (
             <Button
               variant="secondary"
-              size="xs"
+              size="md"
               className="mt-4"
               disabled={busy}
               onClick={() => mutate("initialize")}
@@ -1104,7 +1104,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                 />
                 <Button
                   variant="secondary"
-                  size="xs"
+                  size="md"
                   className="mt-1.5 w-full bg-accent/70 hover:bg-accent disabled:bg-muted/30 disabled:text-muted-foreground"
                   disabled={!canCommit || busy}
                   onClick={submitCommit}
@@ -1263,34 +1263,31 @@ export const ReviewPanel = memo(function ReviewPanel({
         <div className="page-toolbar-actions window-no-drag">
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button
+              {/* 成对图标同形反向：折叠向内，展开向外 */}
+              <IconButton
                 variant="ghost"
-                size="icon-xs"
+                size="sm"
                 className="page-toolbar-button"
-                aria-label={collapseLabel}
+                label={collapseLabel}
                 disabled={!count || !controller}
                 onClick={toggleAll}
-              >
-                {/* 成对图标同形反向：折叠向内，展开向外 */}
-                {shouldCollapseAll ? <IconFold /> : <IconArrowsMoveVertical />}
-              </Button>
+                icon={shouldCollapseAll ? <IconFold /> : <IconArrowsMoveVertical />}
+              />
             </TooltipTrigger>
             <TooltipContent side="bottom">{collapseLabel}</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button
+              <IconButton
                 variant="ghost"
-                size="icon-xs"
+                size="sm"
                 className="page-toolbar-button"
-                aria-label={t("changes.header.refresh")}
+                label={t("changes.header.refresh")}
                 disabled={manualRefresh || busy || !controller}
                 onClick={() => void refresh()}
-              >
-                <IconRefresh
+               icon={<IconRefresh
                   className={manualRefresh || busy ? "animate-spin" : ""}
-                />
-              </Button>
+                />} />
             </TooltipTrigger>
             <TooltipContent side="bottom">
               {t("changes.header.refresh")}
@@ -1299,34 +1296,32 @@ export const ReviewPanel = memo(function ReviewPanel({
           {current.cwd && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-xs"
+                  size="sm"
                   className={
                     treeOpen
                       ? "bg-accent/60 text-foreground"
                       : "text-muted-foreground hover:text-foreground"
                   }
-                  aria-label={treeToggleLabel}
+                  label={treeToggleLabel}
                   aria-pressed={treeOpen}
                   onClick={() => panels.toggleReviewTree(scopeKey)}
-                >
-                  <IconSubtask />
-                </Button>
+                  icon={<IconSubtask />}
+                />
               </TooltipTrigger>
               <TooltipContent side="bottom">{treeToggleLabel}</TooltipContent>
             </Tooltip>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
+              <IconButton
                 variant="ghost"
-                size="icon-xs"
+                size="sm"
                 className="text-muted-foreground hover:text-foreground data-[state=open]:bg-accent/60 data-[state=open]:text-foreground"
-                aria-label={t("changes.header.reviewOptions")}
-              >
-                <IconDots />
-              </Button>
+                label={t("changes.header.reviewOptions")}
+                icon={<IconDots />}
+              />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
@@ -1412,10 +1407,11 @@ export const ReviewPanel = memo(function ReviewPanel({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setDiscard(null)}>
+            <Button size="xl" variant="ghost" onClick={() => setDiscard(null)}>
               {t("common.cancel")}
             </Button>
             <Button
+              size="xl"
               variant="destructive"
               onClick={() => {
                 if (discard) mutate("discard", discard);

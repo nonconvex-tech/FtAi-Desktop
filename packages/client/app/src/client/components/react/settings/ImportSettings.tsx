@@ -13,7 +13,7 @@ import type { ImportItemRef } from "@/stores/import-report";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { WorkspaceBanner } from "../ui/WorkspaceBanner";
 
 export function ImportSettings() {
@@ -80,7 +80,7 @@ export function ImportSettings() {
             status !== "unavailable" && (
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8 shrink-0 gap-2 px-3"
                 disabled={running}
                 onClick={() => {

@@ -371,8 +371,7 @@ function WeatherPage() {
     <FeaturePage
       title={t('name')}
       actions={(
-        <Button variant="outline" size="sm" onClick={() => openSettings()}>
-          <IconSettings size={16} />
+        <Button variant="outline" icon={<IconSettings />} onClick={() => openSettings()}>
           {t('page.settings')}
         </Button>
       )}
@@ -388,14 +387,14 @@ function WeatherPage() {
                 { key: 'card', icon: IconSun, title: t('page.points.card'), description: t('page.points.cardHint') },
                 { key: 'alert', icon: IconBell, title: t('page.points.alert'), description: t('page.points.alertHint') },
               ]}
-              action={<Button onClick={state.refresh}>{t('refresh')}</Button>}
+              action={<Button variant="primary" onClick={state.refresh}>{t('refresh')}</Button>}
             />
           )
         : (
             <FeatureStatus
               tone="active"
               title={snapshot.city}
-              action={<Button variant="outline" size="sm" onClick={state.refresh}>{t('refresh')}</Button>}
+              action={<Button variant="outline" onClick={state.refresh}>{t('refresh')}</Button>}
             />
           )}
     </FeaturePage>
@@ -665,13 +664,15 @@ ctx.ftaiFeatures.register({
 
 ## 使用应用提供的组件
 
-`@ftai/plugin-sdk/app` 提供按钮、开关、弹窗、菜单、输入框、提示、滚动区域、Markdown 正文、功能页与对话摘要的部件和行情图表等组件，以及当前会话、偏好、日志、打开链接等 API：
+`@ftai/plugin-sdk/app` 提供按钮、开关、复选框、分段控件、标签页、弹窗、菜单、输入框、提示、加载与空状态、徽标、滚动区域、Markdown 正文、功能页与对话摘要的部件和行情图表等组件，以及当前会话、偏好、日志、打开链接等 API：
 
 ```ts
 import { Button, Dialog, DialogContent, useShellNotice, useWorkspace } from '@ftai/plugin-sdk/app'
 ```
 
 这个入口只包含类型声明，运行时使用应用自身的实现，所以要在 `ftai.client.external` 中声明 `@ftai/client-app`。所有以 `use` 开头的 API 都是 hook，只能在组件中调用。完整列表见[应用组件与 API](./reference/app-api.md)。
+
+按压反馈、加载节奏、键盘操作与减少动态效果都由这些组件自带。需要按钮、转圈、骨架、空状态、标签页或复选框时直接用它们，不要自己再写一份。
 
 应用的 store、服务层和领域模型不对插件开放，用户身份、账号信息和会改变应用状态的操作也不开放。
 

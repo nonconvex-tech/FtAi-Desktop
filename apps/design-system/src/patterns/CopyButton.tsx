@@ -1,6 +1,6 @@
 import { IconCheck, IconCopy } from "@tabler/icons-react"
 import { useEffect, useState } from "react"
-import { IconButton, type ButtonSize } from "../components/Button"
+import { IconButton, type ButtonSize } from "@ftai/design-system"
 
 /**
  * 复制按钮：图标原地换成对勾并弹出，1.5 秒后复原。

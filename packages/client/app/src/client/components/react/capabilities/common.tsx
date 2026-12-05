@@ -10,7 +10,7 @@ import type {
   PackMarketStatus,
   PackMarketVersion,
 } from "@/services/plugin.service";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import {
   Dialog,
   DialogContent,
@@ -19,7 +19,7 @@ import {
   DialogDescription,
   DialogFooter,
 } from "../ui/Dialog";
-import { Button, type ButtonProps } from "../ui/Button";
+import { Button, IconButton, type IconButtonProps } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import {
@@ -410,19 +410,13 @@ export function SectionTitle({
   );
 }
 /** 只有图标的幽灵按钮，悬停在上方给出与无障碍名称相同的提示。 */
-export function TooltipButton({
-  label,
-  children,
-  ...props
-}: ButtonProps & { label: string }) {
+export function TooltipButton(props: IconButtonProps) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" aria-label={label} {...props}>
-          {children}
-        </Button>
+        <IconButton {...props} />
       </TooltipTrigger>
-      <TooltipContent side="top">{label}</TooltipContent>
+      <TooltipContent side="top">{props.label}</TooltipContent>
     </Tooltip>
   );
 }
@@ -481,16 +475,16 @@ export function Confirmation({
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>
+          <Button size="xl" variant="ghost" disabled={busy} onClick={onClose}>
             {cancelText ?? t("common.cancel")}
           </Button>
           <Button
-            variant={
+            size="xl" variant={
               destructive && appearance === "solid"
                 ? "destructive"
                 : destructive
                   ? "outline"
-                  : "default"
+                  : "primary"
             }
             className={
               destructive && appearance === "outline"

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { IconBuilding, IconCheck, IconUser } from "@tabler/icons-react";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import type { LoginSubject } from "@/lib/login-subject";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 
 /**
  * 登录主体单选列表，登录流程的选择页与「切换组织」弹窗共用。

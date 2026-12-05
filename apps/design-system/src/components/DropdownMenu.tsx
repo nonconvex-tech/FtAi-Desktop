@@ -1,7 +1,7 @@
 import * as DropdownMenuPrimitive from "@radix-ui/react-dropdown-menu"
 import { IconCheck, IconChevronRight } from "@tabler/icons-react"
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef, type ReactNode } from "react"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 /*
  * 菜单的交互规则（下拉菜单与右键菜单共用外观，见 ContextMenu.tsx）：

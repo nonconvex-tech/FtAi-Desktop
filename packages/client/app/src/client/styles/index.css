@@ -2,47 +2,22 @@
 @import "tailwindcss" source("..");
 /* 一方插件界面一半的类名也由这份样式生成：构建时按插件运行时的依赖补上它们的 @source，见 packages/client/app/vite.config.ts。 */
 @import "tw-animate-css";
-/* 设计 token 的唯一真源：语义色、状态层、圆角、层级、动效的取值都在 packages/design-system 里改，
-   本文件只给应用自己的旧名做别名、放组件级 token。规则见该包的 README 与 Storybook（apps/design-system）。 */
+/* 设计 token 与 Tailwind 档位的唯一真源：语义色、状态层、圆角、层级、动效的取值与映射、交互原语都在 packages/design-system 里改，
+   本文件只给应用自己的旧名做别名、放组件级 token。规则见该包的 README 与 Storybook（apps/design-system）。
+   应用还在用 Tailwind 默认的调色板、字号与圆角档，所以引入叠加的 extend.css，而不是会清空默认档位的完整预设 theme.css。 */
 @import "@ftai/design-system/tokens.css";
+@import "@ftai/design-system/extend.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-hover: var(--muted-hover);
-  --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  /* 实心危险底（压白字的按钮）与它的悬停、按下档；错误文字与图标仍用 destructive */
-  --color-destructive-solid: var(--destructive-solid);
-  --color-destructive-solid-hover: var(--destructive-solid-hover);
-  --color-destructive-solid-pressed: var(--destructive-solid-pressed);
-  --color-link: var(--link);
-  --color-border: var(--border);
-  --color-input: var(--input);
-  --color-input-hover: var(--input-hover);
-  --color-thumb: var(--thumb);
-  /* 交互状态层（目标设计系统）：bg-hover / bg-selected / bg-pressed */
-  --color-hover: var(--state-hover);
-  --color-selected: var(--state-selected);
-  --color-pressed: var(--state-pressed);
   /* 开关关闭态轨道。原先直接复用 --input，但那个 token 同时是 13 处输入框的描边色，
      两者对亮度的要求相反：描边要够显眼，关闭态轨道要够收敛。单列一档才能各自调。 */
   --color-switch-track: var(--switch-track);
-  --color-ring: var(--ring);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -67,19 +42,6 @@
   --color-icon-tertiary: var(--icon-tertiary);
   --color-border-heavy: var(--border-heavy);
   --color-border-light: var(--border-light);
-
-  /* 圆角五档 4 / 6 / 8 / 12 / 16，取值在设计系统的 tokens.css。 */
-  --radius-xs: var(--radius-xs);
-  --radius-sm: var(--radius-sm);
-  --radius-md: var(--radius-md);
-  --radius-lg: var(--radius-lg);
-  --radius-xl: var(--radius-xl);
-
-  /* 缓动四条，生成 ease-enter 等类；取值在设计系统的 tokens.css。 */
-  --ease-enter: var(--ease-enter);
-  --ease-exit: var(--ease-exit);
-  --ease-move: var(--ease-move);
-  --ease-spring: var(--ease-spring);
 
   /* 介于 text-xs(12px) 与 text-[10px] 之间的辅助字号，用于路径/元信息等次级文本 */
   --text-2xs: 11px;
@@ -107,11 +69,6 @@
   --text-chat-code: var(--chat-code-font-size);
   --text-chat-code--line-height: var(--chat-code-line-height);
 
-  /* 状态语义色（与 destructive 同级）：成功/警告/信息，
-     文字直接用 text-success 等，浅色底用 bg-success/10 */
-  --color-success: var(--success);
-  --color-warning: var(--warning);
-  --color-info: var(--info);
   /* 状态指示灯专用色：小圆点与图标角标用明快色阶，与需要保证浅底对比度的文本语义色分离 */
   --color-status-online: var(--status-online);
   --color-status-pending: var(--status-pending);
@@ -133,15 +90,11 @@
   --color-chat-intermediate: var(--chat-intermediate-foreground);
   --color-chat-pulse: var(--chat-pulse-indicator);
   /* 整体框架与表面层级（参考 Codex 最新设计系统） */
-  --color-surface: var(--surface);
   --color-surface-secondary: var(--surface-secondary);
   --color-surface-tertiary: var(--surface-tertiary);
   --color-surface-elevated: var(--surface-elevated);
-  --color-border-subtle: var(--border-subtle);
   --color-border-hairline: var(--border-hairline);
   /* 中国金融行情专用：红涨绿跌，不与操作成功/失败语义混用。 */
-  --color-market-up: var(--market-up);
-  --color-market-down: var(--market-down);
   --color-market-vwap: var(--market-vwap);
   --color-market-event: var(--market-event);
 }

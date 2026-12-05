@@ -1,9 +1,9 @@
 import type { ChatSummaryRowProps, ChatSummarySectionProps } from '@ftai/plugin-sdk/app'
 import { forwardRef, type ButtonHTMLAttributes } from 'react'
 import { IconLoader2 } from '@tabler/icons-react'
-import { Button } from '@/components/react/ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/react/ui/Tooltip'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 
 /** 摘要卡片的一个区块：卡片按区块画分隔线，区块自己不带外边框。 */
 export function ChatSummarySection({ title, count, action, children }: ChatSummarySectionProps) {
@@ -68,19 +68,18 @@ export const ChatSummaryRowButton = forwardRef<HTMLButtonElement, Omit<ButtonHTM
 function ChatSummaryRowAction({ icon: Icon, label, onClick, busy = false }: NonNullable<ChatSummaryRowProps['action']>) {
   return <Tooltip>
     <TooltipTrigger asChild>
-      <Button
+      <IconButton
         variant="ghost"
-        size="icon-2xs"
+        size="xs"
         className={cn(
           'icon-button-tertiary me-1 shrink-0',
           !busy && 'opacity-0 group-hover/summary-row:opacity-100 group-has-[:focus-visible]/summary-row:opacity-100',
         )}
-        aria-label={label}
+        label={label}
         disabled={busy}
         onClick={onClick}
-      >
-        {busy ? <IconLoader2 className="animate-spin" /> : <Icon />}
-      </Button>
+        icon={busy ? <IconLoader2 className="animate-spin" /> : <Icon />}
+      />
     </TooltipTrigger>
     <TooltipContent>{label}</TooltipContent>
   </Tooltip>

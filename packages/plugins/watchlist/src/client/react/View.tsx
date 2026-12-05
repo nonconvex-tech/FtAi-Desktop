@@ -54,6 +54,7 @@ import {
 } from "react";
 import {
   Button,
+  IconButton,
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
@@ -298,14 +299,13 @@ export function createView(
             {collapsed ? (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
+                  <IconButton
                     variant="ghost"
-                    size="icon-xs"
-                    aria-label={t("search.label")}
+                    size="sm"
+                    label={t("search.label")}
                     onClick={() => setOpen((value) => !value)}
-                  >
-                    <IconSearch />
-                  </Button>
+                    icon={<IconSearch />}
+                  />
                 </TooltipTrigger>
                 <TooltipContent>{t("search.label")}</TooltipContent>
               </Tooltip>
@@ -1054,7 +1054,7 @@ export function createView(
                     </p>
                     <Button
                       variant="outline"
-                      size="sm"
+                      size="lg"
                       className="mt-4"
                       onClick={() => void runtime.load()}
                     >
@@ -1121,16 +1121,15 @@ export function createView(
               {PRESETS.map((preset) => (
                 <Tooltip key={preset.id}>
                   <TooltipTrigger asChild>
-                    <Button
-                      size="icon-xs"
+                    <IconButton
+                      size="sm"
                       variant={
                         view.preset === preset.id ? "secondary" : "ghost"
                       }
-                      aria-label={t(preset.labelKey)}
+                      label={t(preset.labelKey)}
                       aria-pressed={view.preset === preset.id}
                       onClick={() => ui.preset(preset.id)}
-                    >
-                      <svg
+                     icon={<svg
                         viewBox="0 0 28 24"
                         fill="none"
                         stroke="currentColor"
@@ -1140,8 +1139,7 @@ export function createView(
                       >
                         <rect x="1" y="3" width="26" height="18" />
                         <path d={preset.iconPath} />
-                      </svg>
-                    </Button>
+                      </svg>} />
                   </TooltipTrigger>
                   <TooltipContent side="bottom">
                     {t(preset.labelKey)}
@@ -1150,16 +1148,15 @@ export function createView(
               ))}
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
-                    size="icon-xs"
+                  <IconButton
+                    size="sm"
                     variant={miniWindowOpen ? "secondary" : "ghost"}
-                    aria-label={t("miniWindow.open")}
+                    label={t("miniWindow.open")}
                     aria-pressed={miniWindowOpen}
                     // 小窗已开时叫到最前，不开第二个（见 createMiniWindowState）
                     onClick={env.miniWindow.open}
-                  >
-                    <IconPictureInPicture aria-hidden="true" />
-                  </Button>
+                    icon={<IconPictureInPicture aria-hidden="true" />}
+                  />
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
                   {t("miniWindow.open")}
@@ -1192,7 +1189,7 @@ export function createView(
                   {INTERVALS.map((interval) => (
                     <Button
                       key={interval}
-                      size="2xs"
+                      size="sm"
                       variant={
                         view.gridInterval === interval ? "secondary" : "ghost"
                       }
@@ -1209,7 +1206,7 @@ export function createView(
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
-                      size="2xs"
+                      size="sm"
                       aria-label={t("grid.intervalLabel")}
                     >
                       {t("grid.intervals." + view.gridInterval)}
@@ -1281,7 +1278,7 @@ export function createView(
                 {t("deletion.batch.selected", { count: messages.n(chosen.length) }, chosen.length)}
               </span>
               <Button
-                size="2xs"
+                size="sm"
                 variant="ghost"
                 className="shrink-0"
                 disabled={!sortedItems.length || batchDeleting}
@@ -1292,7 +1289,7 @@ export function createView(
               <div className="ml-auto flex shrink-0 items-center gap-1">
                 <BatchGroupMenu symbols={chosen.map((item) => item.symbol)} disabled={batchDeleting} />
                 <Button
-                  size="2xs"
+                  size="sm"
                   variant="ghost"
                   disabled={batchDeleting}
                   onClick={exitSelecting}
@@ -1300,7 +1297,7 @@ export function createView(
                   {t("cancel")}
                 </Button>
                 <Button
-                  size="2xs"
+                  size="sm"
                   variant="destructive"
                   disabled={!chosen.length || batchDeleting}
                   onClick={() => {
@@ -1317,7 +1314,7 @@ export function createView(
               actions={
                 view.preset === "multi-column" ? undefined : batchAvailable ? (
                   <Button
-                    size="2xs"
+                    size="sm"
                     variant="ghost"
                     disabled={!state.loaded || !sortedItems.length}
                     onClick={() => setSelecting(true)}
@@ -1330,7 +1327,7 @@ export function createView(
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span tabIndex={0} className="inline-flex rounded-md soft-ring focus-visible:soft-ring-active">
-                        <Button size="2xs" variant="ghost" disabled>
+                        <Button size="sm" variant="ghost" disabled>
                           <IconListCheck />
                           {t("deletion.batch.manage")}
                         </Button>
@@ -1469,10 +1466,10 @@ export function createView(
               ))}
             </ul>
             <DialogFooter>
-              <Button variant="ghost" onClick={() => setBatchOpen(false)}>
+              <Button size="xl" variant="ghost" onClick={() => setBatchOpen(false)}>
                 {t("cancel")}
               </Button>
-              <Button variant="destructive" onClick={() => void confirmBatch()}>
+              <Button size="xl" variant="destructive" onClick={() => void confirmBatch()}>
                 {t("deletion.confirm")}
               </Button>
             </DialogFooter>
@@ -1502,10 +1499,11 @@ export function createView(
               </DialogDescription>
             </DialogHeader>
             <DialogFooter>
-              <Button variant="ghost" onClick={() => setTarget(null)}>
+              <Button size="xl" variant="ghost" onClick={() => setTarget(null)}>
                 {t("cancel")}
               </Button>
               <Button
+                size="xl"
                 variant="destructive"
                 onClick={() => void confirmDelete()}
               >

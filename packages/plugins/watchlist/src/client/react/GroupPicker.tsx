@@ -93,7 +93,7 @@ export function WatchGroupMenu(props: {
           <DropdownMenuTrigger asChild>
             <Button
               variant={watched ? "ghost" : "outline"}
-              size="3xs"
+              size="xs"
               disabled={!state.loaded || pending}
               aria-label={label}
               className={cn(
@@ -153,7 +153,7 @@ export function BatchGroupMenu(props: { symbols: readonly string[]; disabled?: b
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="2xs" variant="ghost" disabled={props.disabled || !props.symbols.length}>
+        <Button size="sm" variant="ghost" disabled={props.disabled || !props.symbols.length}>
           <IconFolderPlus />
           {t("groups.addTo")}
           <IconChevronDown />

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconCircleCheck, IconKey } from "@tabler/icons-react"
 import { useRef, useState, type ReactNode } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button } from "./Button"
+import { Button } from "@ftai/design-system"
 import { Field } from "./Field"
 import { Input, Textarea } from "./Input"
 

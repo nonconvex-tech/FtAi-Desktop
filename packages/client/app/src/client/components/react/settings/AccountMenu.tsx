@@ -23,7 +23,7 @@ import {
   subjectSubscription,
 } from "@/lib/login-subject";
 import { APP_DISPLAY_NAME } from "@shared/app-name";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { ShortcutHint } from "../common/ShortcutHint";
 import {
   DropdownMenu,
@@ -99,14 +99,13 @@ export function AccountMenu() {
       >
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon"
+              size="xl"
               className="app-shell-rail-button window-no-drag"
-              aria-label={t("sidebar.accountMenu", { name })}
-            >
-              {avatar("trigger")}
-            </Button>
+              label={t("sidebar.accountMenu", { name })}
+              icon={avatar("trigger")}
+            />
           </DropdownMenuTrigger>
         </TooltipTrigger>
         <DropdownMenuContent
@@ -260,6 +259,7 @@ export function AccountDialogs() {
           />
           <DialogFooter>
             <Button
+              size="xl"
               variant="ghost"
               disabled={state.busy}
               onClick={() => personal.closeSwitch()}
@@ -267,7 +267,7 @@ export function AccountDialogs() {
               {t("common.cancel")}
             </Button>
             <Button
-              disabled={!subject || subject.active || state.busy}
+              size="xl" variant="primary" disabled={!subject || subject.active || state.busy}
               onClick={() => {
                 if (subject)
                   void personal.switchSubject(subjectCompanyId(subject));

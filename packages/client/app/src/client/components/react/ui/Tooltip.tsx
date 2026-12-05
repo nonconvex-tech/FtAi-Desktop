@@ -2,7 +2,7 @@ import { forwardRef, useContext, useEffect, useState, type ComponentPropsWithout
 import { flushSync } from 'react-dom'
 import { Slot } from '@radix-ui/react-slot'
 import * as Primitive from '@radix-ui/react-tooltip'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import { EscapeLayerRefresh } from './EscapeLayer'
 import { usePortalContainer } from './PortalContainer'
 

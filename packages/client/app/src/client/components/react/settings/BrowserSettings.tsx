@@ -42,7 +42,7 @@ import {
   useChromeSettings,
   type ChromeSettings,
 } from "./BrowserExtensionSettings";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
@@ -113,15 +113,14 @@ const HistoryRow = memo(function HistoryRow({ visit, checked, time, actions }: {
       </span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <Button
+          <IconButton
             variant="ghost"
-            size="icon-2xs"
+            size="xs"
             className="shrink-0 opacity-0 group-hover:opacity-100 data-[state=open]:opacity-100"
-            aria-label={t("settings.browserData.history.more")}
+            label={t("settings.browserData.history.more")}
             onClick={(event) => event.stopPropagation()}
-          >
-            <IconDots className="size-4" />
-          </Button>
+            icon={<IconDots className="size-4" />}
+          />
         </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
@@ -274,7 +273,7 @@ function BrowserSettingsBody({
                 action={
                   <Button
                     variant="outline"
-                    size="sm"
+                    size="lg"
                     className="group h-8 shrink-0 gap-2 px-3"
                     disabled={removing === site.origin}
                     aria-label={t(
@@ -356,7 +355,7 @@ function BrowserSettingsBody({
           action={
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-8 shrink-0 px-3"
               onClick={() => shell.setSettingsDetail("history")}
             >
@@ -372,7 +371,7 @@ function BrowserSettingsBody({
           action={
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="h-8 shrink-0 px-3"
               onClick={() => shell.setSettingsDetail("permissions")}
             >
@@ -388,7 +387,7 @@ function BrowserSettingsBody({
           action={
             <Button
               variant="outline"
-              size="sm"
+              size="lg"
               className="group h-8 shrink-0 gap-2 px-3"
               disabled={
                 state.loading ||
@@ -484,10 +483,11 @@ function BrowserSettingsBody({
             {t("settings.browserData.dialog.consequence")}
           </p>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setClear(false)}>
+            <Button size="xl" variant="ghost" onClick={() => setClear(false)}>
               {t("common.cancel")}
             </Button>
             <Button
+              size="xl"
               variant="destructive"
               disabled={!selected.length}
               onClick={() => {
@@ -601,7 +601,7 @@ function BrowserHistory({
               {selectedUrls.length > 0 && (
                 <Button
                   variant="outline"
-                  size="sm"
+                  size="lg"
                   className="h-8 gap-1.5"
                   onClick={() => remove(selectedUrls)}
                 >
@@ -611,7 +611,7 @@ function BrowserHistory({
               )}
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8"
                 disabled={!state.visits.length && !query}
                 onClick={() => setClear(true)}
@@ -679,7 +679,7 @@ function BrowserHistory({
                 <div className="px-4 pb-3">
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="lg"
                     onClick={() => setLimits((old) => new Map(old).set(group.dayKey, (old.get(group.dayKey) ?? HISTORY_PAGE_SIZE) + HISTORY_PAGE_SIZE))}
                   >
                     {t("settings.browserData.history.showMore", { count: messages.n(group.items.length - (limits.get(group.dayKey) ?? HISTORY_PAGE_SIZE)) })}
@@ -702,12 +702,12 @@ function BrowserHistory({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setClear(false)}>
+            <Button variant="ghost" size="lg" onClick={() => setClear(false)}>
               {t("common.cancel")}
             </Button>
             <Button
               variant="destructive"
-              size="sm"
+              size="lg"
               onClick={() => {
                 setClear(false);
                 setSelected(new Set());

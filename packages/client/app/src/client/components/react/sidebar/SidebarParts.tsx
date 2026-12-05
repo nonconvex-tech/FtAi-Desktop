@@ -22,7 +22,7 @@ import { deviceHealth } from '@/lib/remote-device-status'
 import { DeviceStatusDot, deviceHealthKey } from '../remote/DeviceStatus'
 import type { ReactShell } from '@/stores/react/shell'
 import type { Aggregate, SessionStatus, SidebarOrganization } from '@/lib/sidebar-sessions'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import {
   DropdownMenu,
@@ -163,15 +163,16 @@ export function AttentionToggle({ shell, count }: { shell: ReactShell; count: nu
   const label = count ? t('sidebar.attention.toggleCount', { count: n(count) }) : t('sidebar.attention.toggle')
   return (
     <Tip label={label}>
+      {/* 有计数时按钮变宽，没有时是与分区头其他图标按钮同尺寸的方块；同一个元素切换，计数变化时焦点不丢 */}
       <Button
         variant="ghost"
-        size="icon-xs"
-        className={`${headerButton} ${count ? 'w-auto gap-1 px-1.5' : ''}`}
+        size="sm"
+        className={`${headerButton} ${count ? 'gap-1 px-1.5' : 'w-control-sm px-0'} [&_svg]:size-4`}
         aria-label={label}
         aria-pressed={on}
         onClick={shell.sidebar.toggleAttention}
+        icon={<IconBell />}
       >
-        <IconBell className="size-4" />
         {count > 0 && <span className="text-xs font-medium tabular-nums">{n(count)}</span>}
       </Button>
     </Tip>
@@ -202,14 +203,13 @@ export function OrganizeMenu({
       <span className="inline-flex shrink-0">
         <DropdownMenu open={open} onOpenChange={setOpen}>
           <DropdownMenuTrigger asChild>
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon-2xs"
+              size="xs"
               className={`text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${open ? 'opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'}`}
-              aria-label={t('sidebar.organize.title')}
-            >
-              <IconAdjustmentsHorizontal className="size-3.5" />
-            </Button>
+              label={t('sidebar.organize.title')}
+              icon={<IconAdjustmentsHorizontal className="size-3.5" />}
+            />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="min-w-44">
             <DropdownMenuLabel>{t('sidebar.organize.title')}</DropdownMenuLabel>
@@ -250,27 +250,25 @@ export function BatchBar({ shell, ids, allPinned }: { shell: ReactShell; ids: re
           {t('sidebar.batch.selected', { count: n(ids.length) })}
         </span>
         <Tip label={t('sidebar.batch.cancel')}>
-          <Button variant="ghost" size="icon-2xs" aria-label={t('sidebar.batch.cancel')} onClick={sidebar.clearSelection}>
-            <IconX className="size-3.5" />
-          </Button>
+          <IconButton variant="ghost" size="xs" label={t('sidebar.batch.cancel')} onClick={sidebar.clearSelection} icon={<IconX className="size-3.5" />} />
         </Tip>
       </div>
       <div className="flex flex-wrap items-center gap-1">
-        <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => void sidebar.batchPin(ids)}>
+        <Button variant="ghost" size="sm" className="gap-1 px-1.5" onClick={() => void sidebar.batchPin(ids)}>
           <IconPinned className="size-3.5" />
           {t(allPinned ? 'sidebar.batch.unpin' : 'sidebar.batch.pin')}
         </Button>
-        <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => sidebar.batchRead(ids)}>
+        <Button variant="ghost" size="sm" className="gap-1 px-1.5" onClick={() => sidebar.batchRead(ids)}>
           <IconCheck className="size-3.5" />
           {t('sidebar.batch.read')}
         </Button>
-        <Button variant="ghost" size="2xs" className="gap-1 px-1.5" onClick={() => void sidebar.requestBatchArchive(ids)}>
+        <Button variant="ghost" size="sm" className="gap-1 px-1.5" onClick={() => void sidebar.requestBatchArchive(ids)}>
           <IconArchive className="size-3.5" />
           {t('sidebar.batch.archive')}
         </Button>
         <Button
           variant="ghost"
-          size="2xs"
+          size="sm"
           className="gap-1 px-1.5 text-destructive hover:text-destructive"
           onClick={() => void sidebar.requestBatchDelete(ids)}
         >

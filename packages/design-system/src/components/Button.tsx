@@ -12,6 +12,8 @@ import { Spinner } from "./Spinner"
  * - 键盘聚焦：2px 强调色外框，出现时不加过渡；
  * - loading：立即拦截重复点击（aria-disabled），300ms 后才出现 spinner，出现后至少保持 400ms，
  *   文字淡出但保留占位，按钮宽度不跳；
+ * - 内容结构：不传 loading 时图标与文字直接是按钮的子元素，调用方的 flex 布局类与 `> svg` 选择器照常生效；
+ *   传了 loading（含 false）才包一层内容层与 spinner 层。结构只看传没传、不看取值，loading 切换时 DOM 不变；
  * - disabled：40% 不透明度，不响应按压。
  */
 export const buttonVariants = cva(
@@ -51,7 +53,10 @@ export type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>["var
 export type ButtonSize = NonNullable<VariantProps<typeof buttonVariants>["size"]>
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
-  /** 异步操作进行中：立即拦截点击，等待超过 300ms 才显示 spinner */
+  /**
+   * 异步操作进行中：立即拦截点击，等待超过 300ms 才显示 spinner。
+   * 有异步状态的按钮始终传（空闲时传 false），内容才会包进保留宽度的内容层。
+   */
   loading?: boolean
   /** 前置图标（16px 档会自动缩放） */
   icon?: ReactNode
@@ -61,10 +66,10 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement>, Va
 const SPINNER_SIZE: Record<ButtonSize, "xs" | "sm" | "md"> = { xs: "xs", sm: "xs", md: "sm", lg: "md", xl: "md" }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { className, variant, size, loading = false, icon, asChild, children, onClick, type = "button", ...props },
+  { className, variant, size, loading, icon, asChild, children, onClick, type = "button", ...props },
   ref,
 ) {
-  const showSpinner = usePendingIndicator(loading)
+  const showSpinner = usePendingIndicator(loading ?? false)
   const Comp = asChild ? Slot : "button"
   const resolvedSize = size ?? "md"
   return (
@@ -80,11 +85,18 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     >
       {asChild ? (
         children
+      ) : loading === undefined ? (
+        <>
+          {icon}
+          {children}
+        </>
       ) : (
         <>
+          {/* 内容层沿用按钮自己的对齐与间距，调用方写在按钮上的 justify-between、截断等照常生效 */}
           <span
             className={cn(
-              "inline-flex items-center gap-[inherit] transition-opacity duration-(--duration-base) ease-enter",
+              "inline-flex min-w-0 flex-auto gap-[inherit] [align-items:inherit] [justify-content:inherit]",
+              "transition-opacity duration-(--duration-base) ease-enter",
               showSpinner && "opacity-0",
             )}
           >

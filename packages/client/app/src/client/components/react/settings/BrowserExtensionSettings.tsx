@@ -16,7 +16,7 @@ import type { ExternalBrowserStatus } from "@shared/browser/external/protocol";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import {
   Dialog,
   DialogContent,
@@ -109,8 +109,8 @@ function OpenButton({
     opening = useStore(model.store, (state) => state.opening);
   return (
     <Button
-      variant={primary ? "default" : "outline"}
-      size="sm"
+      variant={primary ? "primary" : "outline"}
+      size="lg"
       className="h-8 shrink-0 gap-2 px-3"
       disabled={opening}
       onClick={() => void model.open(kind)}
@@ -171,8 +171,8 @@ function ExternalInstallRow({
   const action = pending ? (
     // 重启会关掉所有 Chrome 窗口，这里点了也先问一次；重启要等 Chrome 退出（最长 20 秒），等待期间按钮保留位置并禁用
     <Button
-      variant="default"
-      size="sm"
+      variant="primary"
+      size="lg"
       className="h-8 shrink-0 gap-2 px-3"
       disabled={restarting}
       onClick={() => setAskRestart(true)}
@@ -185,8 +185,8 @@ function ExternalInstallRow({
     <OpenButton model={model} kind="store" label="openWebStore" primary />
   ) : (
     <Button
-      variant="default"
-      size="sm"
+      variant="primary"
+      size="lg"
       className="h-8 shrink-0 gap-2 px-3"
       disabled={installing}
       onClick={() => setConfirming(true)}
@@ -215,10 +215,10 @@ function ExternalInstallRow({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
+            <Button variant="ghost" size="lg" onClick={() => setConfirming(false)}>
               {t("common.cancel")}
             </Button>
-            <Button variant="default" size="sm" onClick={() => void install()}>
+            <Button variant="primary" size="lg" onClick={() => void install()}>
               {t(key("confirm"))}
             </Button>
           </DialogFooter>
@@ -232,10 +232,10 @@ function ExternalInstallRow({
             <DialogDescription>{t(key("restartDescription"))}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setAskRestart(false)}>
+            <Button variant="ghost" size="lg" onClick={() => setAskRestart(false)}>
               {t(key("restartLater"))}
             </Button>
-            <Button variant="default" size="sm" onClick={restart}>
+            <Button variant="primary" size="lg" onClick={restart}>
               {t(key("restartNow"))}
             </Button>
           </DialogFooter>
@@ -344,7 +344,7 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
             ready && ui.primary ? (
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8 shrink-0 gap-2 px-3"
                 disabled={ui.primary === "preparing"}
                 onClick={() =>
@@ -477,7 +477,7 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
             action={
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8 shrink-0 gap-2 px-3"
                 onClick={() => void copy("command")}
               >
@@ -509,7 +509,7 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
             action={
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 className="h-8 shrink-0 gap-2 px-3"
                 onClick={() => void copy("directory")}
               >

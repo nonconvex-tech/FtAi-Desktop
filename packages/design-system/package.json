@@ -1,15 +1,24 @@
 {
   "name": "@ftai/design-system",
-  "description": "FtAi Desktop 设计系统：token 与 Tailwind v4 预设，应用与 Storybook 共用的唯一真源；规则见 README",
+  "description": "FtAi Desktop 设计系统：token、Tailwind v4 预设与基础组件，应用、插件运行时与 Storybook 共用的唯一真源；规则见 README",
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "exports": {
+    ".": "./src/index.ts",
     "./tokens.css": "./src/tokens.css",
+    "./extend.css": "./src/extend.css",
     "./theme.css": "./src/theme.css"
   },
   "files": [
     "src"
-  ]
+  ],
+  "peerDependencies": {
+    "@radix-ui/react-slot": "1.5.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "react": "18.3.1",
+    "tailwind-merge": "^3.6.0"
+  }
 }

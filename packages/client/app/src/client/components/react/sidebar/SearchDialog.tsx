@@ -9,7 +9,7 @@ import type { ReactShell } from '@/stores/react/shell'
 import type { Project } from '@/types'
 import { Dialog, DialogClose, DialogTitle, DialogDescription, DialogOpenMark } from '../ui/Dialog'
 import { EscapeLayer } from '../ui/EscapeLayer'
-import { Button } from '../ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { ScrollArea } from '../ui/ScrollArea'
 import { ShortcutHint } from '../common/ShortcutHint'
 import { DeviceTag } from './SidebarParts'
@@ -223,18 +223,17 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
                 }}
               />
               {query && (
-                <Button
-                  size="icon-2xs"
+                <IconButton
+                  size="xs"
                   variant="ghost"
                   className="shrink-0 text-muted-foreground hover:text-foreground"
-                  aria-label={t('sidebar.clearSearch')}
+                  label={t('sidebar.clearSearch')}
                   onClick={() => {
                     sidebar.setQuery('')
                     input.current?.focus()
                   }}
-                >
-                  <IconX />
-                </Button>
+                  icon={<IconX />}
+                />
               )}
             </div>
             {!!results.length && (

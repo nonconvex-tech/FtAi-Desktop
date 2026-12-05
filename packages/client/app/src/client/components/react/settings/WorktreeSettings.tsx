@@ -12,7 +12,7 @@ import { worktreeNeedsAttention } from "@/services/worktree.service";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { Switch } from "../ui/Switch";
 import { Confirmation } from "../capabilities/common";
@@ -83,7 +83,7 @@ export function WorktreeSettings() {
       action={
         <Button
           variant="ghost"
-          size="sm"
+          size="lg"
           disabled={state.loading}
           onClick={() => {
             void controller.refresh();
@@ -141,14 +141,14 @@ export function WorktreeSettings() {
               {state.autoCleanup && (
                 <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 flex-col opacity-0 group-focus-within/limit:opacity-100 group-hover/limit:opacity-100">
                   {[1, -1].map((delta) => (
-                    <Button
+                    <IconButton
                       key={delta}
                       variant="ghost"
-                      size="icon-2xs"
+                      size="xs"
                       tabIndex={-1}
                       // 悬停为 accent 底、前景色文字，按下不再加深。
                       className="h-3.5 w-4 rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent [&_svg]:size-3"
-                      aria-label={t(
+                      label={t(
                         delta === 1
                           ? "settings.worktrees.increase"
                           : "settings.worktrees.decrease",
@@ -161,9 +161,8 @@ export function WorktreeSettings() {
                           state.keepLimit + delta,
                         );
                       }}
-                    >
-                      {delta === 1 ? <IconChevronUp /> : <IconChevronDown />}
-                    </Button>
+                      icon={delta === 1 ? <IconChevronUp /> : <IconChevronDown />}
+                    />
                   ))}
                 </div>
               )}
@@ -208,7 +207,7 @@ export function WorktreeSettings() {
                 action={
                   <Button
                     variant="outline"
-                    size="sm"
+                    size="lg"
                     className="group h-8 gap-2 px-3"
                     disabled={state.busyPath === item.path}
                     onClick={() => {

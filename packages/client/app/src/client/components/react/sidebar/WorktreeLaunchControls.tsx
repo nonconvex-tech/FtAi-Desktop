@@ -11,7 +11,7 @@ import {
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import type { ReactApplication } from '@/stores/react/application'
 import type { ReactWorktreeLaunch } from '@/stores/react/worktree-launch'
-import { Button } from '../ui/Button'
+import { Button } from '@ftai/design-system'
 import {
   Dialog,
   DialogContent,
@@ -308,7 +308,7 @@ export function WorktreeLaunchControls({
           </div>
           <p className="text-xs text-muted-foreground">{t('worktree.checkoutBlockedHint')}</p>
           <DialogFooter>
-            <Button onClick={launch.closeBlocked}>{t('common.close')}</Button>
+            <Button size="xl" variant="primary" onClick={launch.closeBlocked}>{t('common.close')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

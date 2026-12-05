@@ -20,12 +20,57 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 
 ## 按钮和表单
 
-| 组件       | props                                                                                                                                                                                                  | 说明                                                       |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
-| `Button`   | `variant?`：`default`、`destructive`、`outline`、`secondary`、`ghost`、`link`<br>`size?`：`default`、`sm`、`xs`、`2xs`、`3xs`、`lg`、`icon`、`icon-sm`、`icon-lg`、`icon-xs`、`icon-2xs`<br>`asChild?` | 默认 `type="button"`。`asChild` 把按钮样式交给唯一的子元素 |
-| `Switch`   | `checked`、`onCheckedChange(value)`                                                                                                                                                                    | 受控开关                                                   |
-| `Input`    | 原生 `input` 属性，如 `value`、`onChange`、`defaultValue`                                                                                                                                              | 单行输入框                                                 |
-| `Textarea` | 原生 `textarea` 属性                                                                                                                                                                                   | 多行输入框                                                 |
+| 组件                       | props                                                                                                                                                                                         | 说明                                                                                                                                                                     |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Button`                   | `variant?`：`primary`、`secondary`（默认）、`outline`、`ghost`、`destructive`、`destructive-ghost`、`link`<br>`size?`：`xs`、`sm`、`md`（默认）、`lg`、`xl`<br>`loading?`、`icon?`、`asChild?` | 默认 `type="button"`。五档高度依次是 24、28、32、36、40px，同一行的控件用同一档；按钮里的图标尺寸随档位，不用另写。`asChild` 把按钮样式交给唯一的子元素                  |
+| `IconButton`               | `label`、`icon`、`variant?`（默认 `ghost`）、`size?`、`loading?`                                                                                                                              | 正圆的纯图标按钮，`label` 是读屏名称，另配 `Tooltip` 显示同一段文字                                                                                                       |
+| `Checkbox`                 | 原生 `input` 属性，如 `checked`、`onChange`<br>`indeterminate?`、`invalid?`、`children?`                                                                                                       | 复选框，`children` 是可点击的标签文字。`indeterminate` 显示部分选中；`invalid` 是错误态，例如必须勾选的协议。`ref` 指向内部的 `input`                                     |
+| `SegmentedControl`         | `options`、`value?`、`defaultValue?`、`onValueChange?(value)`、`size?`（`sm`、`md`）、`disabled?`、`aria-label` 或 `aria-labelledby`                                                         | 2 到 5 个互斥选项、切换后当场生效，例如筛选与时间粒度；每段是原生单选框，方向键切换                                                                                       |
+| `Switch`                   | `checked`、`onCheckedChange(value)`                                                                                                                                                           | 受控开关                                                                                                                                                                 |
+| `Input`                    | 原生 `input` 属性，如 `value`、`onChange`、`defaultValue`                                                                                                                                     | 单行输入框                                                                                                                                                               |
+| `Textarea`                 | 原生 `textarea` 属性                                                                                                                                                                          | 多行输入框                                                                                                                                                               |
+
+按钮的交互由组件自带：悬停瞬时变色，按下底色深一档并轻微缩小，键盘聚焦显示外框；用户开启减少动态效果时不缩放。一组操作里只放一个 `primary`。
+
+异步操作传 `loading`：组件立即拦截重复点击并保留焦点，等待超过 300ms 才显示转圈，显示后至少保持 400ms，按钮宽度不变。有异步状态的按钮请始终传它，空闲时传 `false`。
+
+```tsx
+<Button variant="primary" loading={saving} onClick={save}>{t('save')}</Button>
+```
+
+## 加载、徽标与空状态
+
+| 组件           | props                                                                           | 说明                                                                                                                          |
+| -------------- | ------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `Spinner`      | `size?`（`xs`、`sm`、`md`、`lg`，12 到 20px）、`label?`                         | 转圈的等待指示，颜色跟随文字色。单独使用时给 `label` 作为读屏文字                                                             |
+| `Skeleton`     | 原生 `div` 属性                                                                 | 骨架块，尺寸用 `className` 或 `style` 给                                                                                      |
+| `SkeletonText` | `lines?`（默认 3）                                                              | 多行文字骨架                                                                                                                  |
+| `Pending`      | `loading`、`fallback`、`children`                                               | 首次加载的占位：300ms 内数据到达就不显示 `fallback`，显示后至少停留 400ms。刷新已有内容时不要用它，保留旧内容                   |
+| `Badge`        | `tone?`（`neutral`、`primary`、`success`、`warning`、`danger`、`info`）、`dot?`（`true` 或 `'pulse'`）、`icon?` | 只读的状态徽标，不可点击。`dot="pulse"` 表示进行中                                                              |
+| `CountBadge`   | `count`、`max?`（默认 99）、`tone?`                                             | 计数徽标，超过 `max` 显示「99+」；为 0 时照常显示，需要时由调用方隐藏                                                          |
+| `EmptyState`   | `icon`、`title`、`description?`、`action?`、`size?`（`default`、`compact`）     | 空状态。`compact` 用于右侧栏、弹出层等窄处                                                                                    |
+
+## 标签页
+
+| 组件          | props                                                         | 说明                                                                            |
+| ------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `Tabs`        | `value?`、`defaultValue?`、`onValueChange?(value)`            | 外层容器，`value` 与 `defaultValue` 至少给一个                                  |
+| `TabsList`    | `aria-label` 或 `aria-labelledby`                             | 标签列表。Tab 键只停在选中的标签，←、→ 切换，Home、End 到首尾                   |
+| `TabsTrigger` | `value`、`disabled?`、`icon?`                                 | 一个标签                                                                        |
+| `TabsContent` | `value`                                                       | 标签对应的面板，只渲染选中的那个                                                |
+
+标签页用于同一对象的几个并列视图；互斥的筛选或时间粒度用 `SegmentedControl`。
+
+```tsx
+<Tabs defaultValue="overview">
+  <TabsList aria-label={t('detail.sections')}>
+    <TabsTrigger value="overview">{t('detail.overview')}</TabsTrigger>
+    <TabsTrigger value="history">{t('detail.history')}</TabsTrigger>
+  </TabsList>
+  <TabsContent value="overview">…</TabsContent>
+  <TabsContent value="history">…</TabsContent>
+</Tabs>
+```
 
 ## 弹窗
 
@@ -49,7 +94,7 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
     </DialogHeader>
     <DialogFooter>
       <Button variant="outline" onClick={() => setOpen(false)}>{t('cancel')}</Button>
-      <Button onClick={save}>{t('save')}</Button>
+      <Button variant="primary" onClick={save}>{t('save')}</Button>
     </DialogFooter>
   </DialogContent>
 </Dialog>
@@ -70,9 +115,7 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 ```tsx
 <Tooltip>
   <TooltipTrigger asChild>
-    <Button size="icon-sm" variant="ghost" aria-label={t('refresh')} onClick={refresh}>
-      <IconRefresh size={16} />
-    </Button>
+    <IconButton label={t('refresh')} icon={<IconRefresh />} onClick={refresh} />
   </TooltipTrigger>
   <TooltipContent>{t('refresh')}</TooltipContent>
 </Tooltip>

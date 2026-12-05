@@ -7,7 +7,7 @@ import {
 } from "react";
 import type { FeatureTab, MessageScope } from "@ftai/plugin-sdk/features";
 import {
-  Button,
+  IconButton,
   Input,
   ContextMenu,
   ContextMenuTrigger,
@@ -259,20 +259,19 @@ export function createTerminalComponents(
             </span>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-2xs"
+                  size="xs"
                   className={
                     caseSensitive
                       ? "!bg-sidebar-row-fill-strong !text-foreground"
                       : ""
                   }
                   aria-pressed={caseSensitive}
-                  aria-label={m.t("search.caseSensitive")}
+                  label={m.t("search.caseSensitive")}
                   onClick={() => setCase(!caseSensitive)}
-                >
-                  <IconLetterCase />
-                </Button>
+                  icon={<IconLetterCase />}
+                />
               </TooltipTrigger>
               <TooltipContent side="bottom">
                 {m.t("search.caseSensitive")}
@@ -280,49 +279,45 @@ export function createTerminalComponents(
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
-                <Button
+                <IconButton
                   variant="ghost"
-                  size="icon-2xs"
+                  size="xs"
                   className={
                     regex ? "!bg-sidebar-row-fill-strong !text-foreground" : ""
                   }
                   aria-pressed={regex}
-                  aria-label={m.t("search.regex")}
+                  label={m.t("search.regex")}
                   onClick={() => setRegex(!regex)}
-                >
-                  <IconRegex />
-                </Button>
+                  icon={<IconRegex />}
+                />
               </TooltipTrigger>
               <TooltipContent side="bottom">
                 {m.t("search.regex")}
               </TooltipContent>
             </Tooltip>
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon-2xs"
+              size="xs"
               disabled={!query}
-              aria-label={m.t("search.previous")}
+              label={m.t("search.previous")}
               onClick={() => runSearch("previous")}
-            >
-              <IconChevronUp />
-            </Button>
-            <Button
+              icon={<IconChevronUp />}
+            />
+            <IconButton
               variant="ghost"
-              size="icon-2xs"
+              size="xs"
               disabled={!query}
-              aria-label={m.t("search.next")}
+              label={m.t("search.next")}
               onClick={() => runSearch("next")}
-            >
-              <IconChevronDown />
-            </Button>
-            <Button
+              icon={<IconChevronDown />}
+            />
+            <IconButton
               variant="ghost"
-              size="icon-2xs"
-              aria-label={m.t("search.close")}
+              size="xs"
+              label={m.t("search.close")}
               onClick={closeSearch}
-            >
-              <IconX />
-            </Button>
+              icon={<IconX />}
+            />
           </div>
         )}
         <ContextMenu

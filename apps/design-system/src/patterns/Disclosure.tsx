@@ -1,6 +1,6 @@
 import { IconChevronRight } from "@tabler/icons-react"
 import { useEffect, useId, useRef, useState, type ReactNode } from "react"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 /**
  * 折叠区：标题行整行可点，内容用 grid-template-rows 0fr → 1fr 展开，不用测量高度。

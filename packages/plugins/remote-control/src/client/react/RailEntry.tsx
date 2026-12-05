@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import {
-  Button,
+  IconButton,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -124,19 +124,22 @@ export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageSco
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="inline-flex shrink-0">
-            <Button
+            <IconButton
               variant="ghost"
-              size="icon"
-              className="app-shell-rail-button relative"
+              size="xl"
+              className="app-shell-rail-button"
               data-active={active || undefined}
               aria-current={active ? 'page' : undefined}
-              aria-label={entryLabel}
+              label={entryLabel}
               aria-describedby={entryHintId}
               onClick={handleClick}
-            >
-              <IconDevices />
-              <ConnectionBadge kind={indicatorKind} />
-            </Button>
+              icon={
+                <>
+                  <IconDevices />
+                  <ConnectionBadge kind={indicatorKind} />
+                </>
+              }
+            />
             <span id={entryHintId} className="sr-only">{t('entryHint')}</span>
             <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
               {account.user ? entryStatus : t('connection.off')}

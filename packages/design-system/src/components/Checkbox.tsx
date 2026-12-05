@@ -31,9 +31,9 @@ const CHECK_ON =
 const DASH_ON =
   "peer-indeterminate:opacity-100 peer-indeterminate:[stroke-dashoffset:0] peer-indeterminate:duration-(--duration-base) peer-indeterminate:ease-enter peer-indeterminate:[transition-delay:0s]"
 
-/** 未选态 hover 描边与输入框同一档；已选、部分选时整块是底色，hover 改底色 */
+/** 未选态 hover 描边加深一档（--border-control-hover）；已选、部分选时整块是底色，hover 改底色 */
 const BOX_HOVER =
-  "group-hover/checkbox:[&:not(:checked,:indeterminate)]:border-input-hover group-hover/checkbox:checked:bg-primary-hover group-hover/checkbox:indeterminate:bg-primary-hover"
+  "group-hover/checkbox:[&:not(:checked,:indeterminate)]:border-border-control-hover group-hover/checkbox:checked:bg-primary-hover group-hover/checkbox:indeterminate:bg-primary-hover"
 
 export interface CheckboxProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "size" | "children"> {
   /** 部分选中：显示横线，读屏读作「部分选中」。点击后浏览器会清掉它，受控用法需在 onChange 里同步 */
@@ -74,7 +74,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
           className={cn(
             "peer absolute inset-0 m-0 size-4 appearance-none rounded-xs border bg-card focus-ring",
             "checked:border-transparent checked:bg-primary indeterminate:border-transparent indeterminate:bg-primary",
-            invalid ? "border-destructive [--ring:var(--destructive)]" : "border-input",
+            invalid ? "border-destructive [--ring:var(--destructive)]" : "border-border-control",
             !disabled && !invalid && BOX_HOVER,
           )}
           {...props}

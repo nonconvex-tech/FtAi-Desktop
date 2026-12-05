@@ -7,7 +7,7 @@ import { isModelAvailable } from "@/lib/model-selection";
 import { MAX_INTERVAL_MINUTES, SCHEDULE_REPEATS, SCHEDULE_WEEKDAY_KEYS, systemTimeZone } from "@/lib/schedule-timing";
 import type { AutomationDraft } from "@/stores/react/automations";
 import type { ActiveChatReasoningEffort } from "@/types";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
@@ -198,7 +198,7 @@ function AutomationEditor() {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="xs"
+                    size="md"
                     className="h-8 min-w-0 max-w-60 justify-end gap-1.5 rounded-md bg-transparent px-2 text-right font-normal shadow-none hover:bg-accent/60 data-[state=open]:bg-accent/60"
                     aria-label={t("automations.fields.enabledOn")}
                   >
@@ -308,11 +308,11 @@ function AutomationEditor() {
         </fieldset>
         {(error || missing) && <p role="alert" className="text-sm text-destructive">{t(error ?? "automations.errors.notFound")}</p>}
         <DialogFooter>
-          {expected ? <Button type="button" variant="outline" disabled={!!busy || ended || !task || busyTasks.includes(task.id)} onClick={() => task && void automations.toggle(task)}>
+          {expected ? <Button size="xl" type="button" variant="outline" disabled={!!busy || ended || !task || busyTasks.includes(task.id)} onClick={() => task && void automations.toggle(task)}>
             {t(task?.status === "paused" ? "automations.actions.continue" : "automations.actions.pause")}
-          </Button> : <Button type="button" variant="ghost" disabled={!!busy} onClick={() => automations.close()}>{t("common.cancel")}</Button>}
+          </Button> : <Button size="xl" type="button" variant="ghost" disabled={!!busy} onClick={() => automations.close()}>{t("common.cancel")}</Button>}
           {/* 这个任务正在暂停、运行或删除时不接保存，免得两个写入撞在一起 */}
-          <Button type="submit" disabled={!!busy || ended || missing || (!!task && busyTasks.includes(task.id))}>{t(expected ? "common.save" : "automations.actions.create")}</Button>
+          <Button size="xl" variant="primary" type="submit" disabled={!!busy || ended || missing || (!!task && busyTasks.includes(task.id))}>{t(expected ? "common.save" : "automations.actions.create")}</Button>
         </DialogFooter>
       </form>
     </DialogContent>
@@ -352,10 +352,11 @@ function Dialogs() {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={a.cancelDiscard}>
+            <Button size="xl" variant="ghost" onClick={a.cancelDiscard}>
               {t("common.cancel")}
             </Button>
             <Button
+              size="xl"
               variant="outline"
               className={OUTLINE_DESTRUCTIVE}
               disabled={!!state.busy}
@@ -400,6 +401,7 @@ function Dialogs() {
           )}
           <DialogFooter>
             <Button
+              size="xl"
               variant="ghost"
               disabled={deleting}
               onClick={() => a.requestDelete(null)}
@@ -407,6 +409,7 @@ function Dialogs() {
               {t("common.cancel")}
             </Button>
             <Button
+              size="xl"
               variant="destructive"
               disabled={deleting}
               onClick={() => void a.remove()}

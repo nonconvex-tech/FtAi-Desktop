@@ -19,7 +19,7 @@ import {
 } from "@/lib/login-subject";
 import type { User } from "@/types";
 import { LoginSubjects } from "./LoginSubjects";
-import { Button } from "../ui/Button";
+import { Button } from "@ftai/design-system";
 import { WindowPage } from "../layout/WindowTitlebar";
 import mark from "@/assets/ftai-mark.svg";
 import logo from "@/assets/ftai-logo.svg";
@@ -110,7 +110,8 @@ function AccountView() {
             </p>
           )}
           <Button
-            size="lg"
+            variant="primary"
+            size="xl"
             className="window-no-drag w-full"
             onClick={() => {
               void flow.startLogin();
@@ -121,7 +122,7 @@ function AccountView() {
           {(state.allowSkipLogin || hasCustomProviders) && (
             <Button
               variant="ghost"
-              size="sm"
+              size="lg"
               className="window-no-drag w-full text-muted-foreground"
               onClick={() => {
                 flow.skipLogin();
@@ -162,7 +163,8 @@ function AccountView() {
           </div>
           <div className="flex shrink-0 flex-col gap-2">
             <Button
-              size="lg"
+              variant="primary"
+              size="xl"
               className="window-no-drag w-full"
               disabled={pending}
               onClick={() => {
@@ -186,7 +188,7 @@ function AccountView() {
             {state.waiting && (
               <Button
                 variant="ghost"
-                size="sm"
+                size="lg"
                 className="window-no-drag"
                 onClick={() => {
                   void flow.cancel(false);
@@ -254,7 +256,8 @@ function SelectSubject() {
           />
         </div>
         <Button
-          size="lg"
+          variant="primary"
+          size="xl"
           className="window-no-drag w-full shrink-0"
           disabled={!subject || switching}
           onClick={async () => {

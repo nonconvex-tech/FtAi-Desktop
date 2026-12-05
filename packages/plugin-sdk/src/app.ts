@@ -1,12 +1,131 @@
 /** 插件公开的 React 组件与窄操作；运行时由应用行以同名具名导出提供。 */
 /// <reference lib="dom" />
-import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, PointerEventHandler, PointerEvent, ReactNode, Ref, RefAttributes, UIEventHandler } from 'react'
+import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, PointerEventHandler, PointerEvent, ReactElement, ReactNode, Ref, RefAttributes, UIEventHandler } from 'react'
 import type { FeatureIcon, MessageScope, TabSurface } from './features.js'
 
+/** 按钮外观。一组操作里只放一个 `primary`，其余显式写 `secondary`、`outline` 或 `ghost`；不写时是 `secondary`。 */
+export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'destructive' | 'destructive-ghost' | 'link'
+/** 控件高度五档：`xs` 24px、`sm` 28px、`md` 32px（默认）、`lg` 36px、`xl` 40px。同一行里的控件用同一档。 */
+export type ButtonSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 export interface ButtonProps extends ComponentPropsWithoutRef<'button'> {
-  variant?: 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link' | null
-  size?: 'default' | 'sm' | 'xs' | '2xs' | '3xs' | 'lg' | 'icon' | 'icon-sm' | 'icon-lg' | 'icon-xs' | 'icon-2xs' | null
+  variant?: ButtonVariant | null
+  size?: ButtonSize | null
+  /**
+   * 异步操作进行中：立即拦截点击并保留焦点，等待超过 300ms 才显示转圈，显示后至少保持 400ms，按钮宽度不变。
+   * 有异步状态的按钮始终传（空闲时传 `false`）：传了才有保留宽度的内容层，不传时图标与文字直接是按钮的子元素。
+   */
+  loading?: boolean
+  /** 文字前的图标，随尺寸缩放。 */
+  icon?: ReactNode
   asChild?: boolean
+}
+export interface IconButtonProps extends Omit<ButtonProps, 'icon' | 'children' | 'asChild'> {
+  /** 读屏名称（`aria-label`）。纯图标按钮另配 Tooltip 显示同一段文字。 */
+  label: string
+  icon: ReactNode
+}
+export interface SpinnerProps {
+  /** 12 / 14 / 16 / 20px，默认 `md`（16px）。 */
+  size?: 'xs' | 'sm' | 'md' | 'lg'
+  className?: string
+  /** 读屏文字；放在已有 `aria-busy` 的容器（如 loading 的按钮）里时不给。 */
+  label?: string
+}
+/** 徽标色调：12% 语义色浅底加同色文字。 */
+export type BadgeTone = 'neutral' | 'primary' | 'success' | 'warning' | 'danger' | 'info'
+export interface BadgeProps extends ComponentPropsWithoutRef<'span'> {
+  tone?: BadgeTone | null
+  /** 前置圆点；`pulse` 表示进行中（运行、同步），圆点外圈缓慢呼吸。与 `icon` 二选一。 */
+  dot?: boolean | 'pulse'
+  /** 前置图标，12px。 */
+  icon?: ReactNode
+}
+export interface CountBadgeProps extends Omit<ComponentPropsWithoutRef<'span'>, 'children'> {
+  count: number
+  /** 超过即显示「max+」，默认 99。 */
+  max?: number
+  tone?: BadgeTone | null
+}
+export interface SkeletonTextProps {
+  /** 行数，默认 3；多于一行时末行缩到 60%。 */
+  lines?: number
+  className?: string
+}
+export interface PendingProps {
+  /** 数据是否还没到。 */
+  loading: boolean
+  /** 等待超过 300ms 后显示的占位，通常是按内容形状拼的骨架。 */
+  fallback: ReactNode
+  children: ReactNode
+  className?: string
+}
+export interface EmptyStateProps {
+  /** 16–20px 线性图标，放在圆形底座里。 */
+  icon: ReactNode
+  title: ReactNode
+  /** 一句话说明为什么是空的、怎么让它不空。 */
+  description?: ReactNode
+  /** 可选的引导操作，通常一个 Button：`default` 尺寸配 `md`，`compact` 配 `sm`。 */
+  action?: ReactNode
+  /** `default` 用于主列与整页，`compact` 用于右栏、弹层等窄面板。 */
+  size?: 'default' | 'compact'
+  className?: string
+}
+export interface TabsProps {
+  value?: string
+  /** 非受控时的初始标签。`value` 与 `defaultValue` 至少给一个，否则没有标签能被 Tab 键聚焦。 */
+  defaultValue?: string
+  onValueChange?(value: string): void
+  className?: string
+  children: ReactNode
+}
+export interface TabsListProps {
+  className?: string
+  children: ReactNode
+  'aria-label'?: string
+  'aria-labelledby'?: string
+}
+export interface TabsTriggerProps {
+  value: string
+  disabled?: boolean
+  /** 标签前的图标。 */
+  icon?: ReactNode
+  className?: string
+  children: ReactNode
+}
+export interface TabsContentProps {
+  value: string
+  className?: string
+  children: ReactNode
+}
+export interface SegmentedOption<T extends string = string> {
+  value: T
+  label: ReactNode
+  icon?: ReactNode
+  disabled?: boolean
+}
+export interface SegmentedControlProps<T extends string = string> {
+  options: readonly SegmentedOption<T>[]
+  value?: T
+  defaultValue?: T
+  onValueChange?(value: T): void
+  /** 高度 28 / 32px，默认 `md`。 */
+  size?: 'sm' | 'md'
+  disabled?: boolean
+  /** 单选框的 name，参与表单提交时传；不传自动生成。 */
+  name?: string
+  className?: string
+  /** 分组的可访问名称，与 `aria-labelledby` 二选一必填。 */
+  'aria-label'?: string
+  'aria-labelledby'?: string
+}
+export interface CheckboxProps extends Omit<ComponentPropsWithoutRef<'input'>, 'type' | 'size' | 'children'> {
+  /** 部分选中：显示横线，读屏读作「部分选中」。点击后浏览器会清掉它，受控用法要在 onChange 里同步。 */
+  indeterminate?: boolean
+  /** 错误态：未选时描边与焦点环变红，例如必须勾选的协议。 */
+  invalid?: boolean
+  /** 标签文字，点击文字同样切换。 */
+  children?: ReactNode
 }
 export interface SettingsPageProps {
   title: string; description?: ReactNode; back?: boolean; onBack?: () => void
@@ -291,8 +410,56 @@ export declare const TooltipTrigger: ForwardRefExoticComponent<ComponentPropsWit
 /** 提示浮层；支持方向与标准 div props。 */
 export declare const TooltipContent: ForwardRefExoticComponent<ComponentPropsWithoutRef<'div'> & { side?: 'top' | 'right' | 'bottom' | 'left' } & RefAttributes<HTMLDivElement>>
 
-/** 按钮；默认 type=button，使用 variant/size 与原生事件，asChild 转交唯一子元素。 */
+/**
+ * 按钮；默认 `type="button"`、`variant="secondary"`、`size="md"`。悬停瞬时变色，按下底色深一档并轻微缩小（减少动态效果时不缩），
+ * `asChild` 把样式与行为交给唯一的子元素。
+ */
 export declare const Button: ForwardRefExoticComponent<ButtonProps & RefAttributes<HTMLButtonElement>>
+
+/** 正圆图标按钮，默认 `variant="ghost"`；尺寸与 Button 同一套，按下缩小的幅度比文字按钮大。 */
+export declare const IconButton: ForwardRefExoticComponent<IconButtonProps & RefAttributes<HTMLButtonElement>>
+
+/** 转圈的等待指示，颜色跟随文字色；0.8s 一圈，减少动态效果时放慢到 1.6s。 */
+export declare const Spinner: ComponentType<SpinnerProps>
+
+/** 只读的状态徽标：不可点、没有悬停效果。 */
+export declare const Badge: ComponentType<BadgeProps>
+
+/** 计数徽标：数字等宽，一位数时是正圆，超过 `max` 显示「99+」；为 0 时照常显示，要不要隐藏由调用方决定。 */
+export declare const CountBadge: ComponentType<CountBadgeProps>
+
+/** 骨架块：带一道从左扫到右的光泽，尺寸由调用方给；减少动态效果时是一块静止的底色。 */
+export declare const Skeleton: ComponentType<ComponentPropsWithoutRef<'div'>>
+
+/** 多行文字骨架，对应正文 14/22 的一段文字。 */
+export declare const SkeletonText: ComponentType<SkeletonTextProps>
+
+/**
+ * 首次加载时的占位节奏，与按钮的 loading 相同：300ms 内数据到达就不显示占位；超过 300ms 显示 `fallback`，
+ * 至少停留 400ms 后换成内容。只用于还没有内容可显示的首次加载，刷新已有内容时保留旧内容。
+ */
+export declare const Pending: ComponentType<PendingProps>
+
+/** 空状态：图标底座、标题、说明与操作，居中排列，出现时淡入。 */
+export declare const EmptyState: ComponentType<EmptyStateProps>
+
+/** 标签页根，用于同一对象的几个并列视图；`value`/`onValueChange` 可受控。互斥的筛选或时间粒度用 SegmentedControl。 */
+export declare const Tabs: ComponentType<TabsProps>
+
+/** 标签列表：Tab 键只停在选中的标签，←/→ 切换并直接选中，Home/End 到首尾，跳过禁用的标签；指示条滑到选中项。 */
+export declare const TabsList: ComponentType<TabsListProps>
+
+/** 一个标签；`value` 与对应的 TabsContent 一致。 */
+export declare const TabsTrigger: ComponentType<TabsTriggerProps>
+
+/** 标签面板：只渲染选中的那个，切换时淡入。 */
+export declare const TabsContent: ComponentType<TabsContentProps>
+
+/** 分段控件：2–5 个互斥选项、切换后当场生效；每段是原生单选框，方向键切换，滑块滑到选中项。 */
+export declare const SegmentedControl: <T extends string = string>(props: SegmentedControlProps<T>) => ReactElement
+
+/** 复选框：原生 checkbox 的语义与键盘操作，勾选时对勾描画出现；`ref` 指向内部的 input，`className` 落在外层 label 上。 */
+export declare const Checkbox: ForwardRefExoticComponent<CheckboxProps & RefAttributes<HTMLInputElement>>
 
 /** 输入框；使用原生 value/onChange 或 defaultValue，转发 input ref。 */
 export declare const Input: ForwardRefExoticComponent<ComponentPropsWithoutRef<'input'> & RefAttributes<HTMLInputElement>>

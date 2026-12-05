@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconArrowUp, IconCopy, IconDots, IconPlus, IconTrash, IconX } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button, IconButton, type ButtonSize, type ButtonVariant } from "./Button"
+import { Button, IconButton, type ButtonSize, type ButtonVariant } from "@ftai/design-system"
 
 const meta = {
   title: "组件/按钮 Button",

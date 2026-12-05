@@ -1,5 +1,5 @@
 import type { HTMLAttributes, SVGAttributes } from "react"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 import "./Progress.css"
 
 export type ProgressTone = "primary" | "success" | "warning" | "danger"

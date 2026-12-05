@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import type { ColResizeHandleProps } from "@ftai/plugin-sdk/app";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./Tooltip";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 
 export function ColResizeHandle({
   tooltip,

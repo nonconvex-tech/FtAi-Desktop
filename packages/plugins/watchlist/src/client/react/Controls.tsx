@@ -136,7 +136,7 @@ export function OptionBar({
       {visible.map((o) => (
         <Button
           key={o.value}
-          size="3xs"
+          size="xs"
           variant={selected.includes(o.value) ? "secondary" : "ghost"}
           className={
             selected.includes(o.value) ? "watchlist-chart-pane-selected" : ""
@@ -154,7 +154,7 @@ export function OptionBar({
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <Button
-                    size="3xs"
+                    size="xs"
                     variant={moreSelected ? "secondary" : "ghost"}
                     className={
                       moreSelected ? "watchlist-chart-pane-selected" : ""
@@ -209,11 +209,11 @@ export function OptionBar({
       >
         <div ref={mirror} className="flex w-max gap-0.5">
           {ordered.map((o) => (
-            <Button key={o.value} size="3xs" tabIndex={-1} className="shrink-0">
+            <Button variant="primary" key={o.value} size="xs" tabIndex={-1} className="shrink-0">
               {o.label}
             </Button>
           ))}
-          <Button size="3xs" tabIndex={-1} className="shrink-0">
+          <Button variant="primary" size="xs" tabIndex={-1} className="shrink-0">
             <IconPlus />
           </Button>
         </div>
@@ -262,7 +262,7 @@ export function IndicatorPanel({
       <PopoverTrigger asChild>
         <Button
           variant="ghost"
-          size="2xs"
+          size="sm"
           className="watchlist-toolbar-indicator-button gap-1.5"
           aria-label={
             summary
@@ -310,9 +310,9 @@ export function IndicatorPanel({
  * 只放在 K 线的周期按钮旁；分时只有 ECharts 一种画法，调用方在分时下不渲染它。
  */
 export function ChartEngineMenu({
-  size = "2xs",
+  size = "sm",
 }: {
-  size?: "3xs" | "2xs" | "xs";
+  size?: "xs" | "sm" | "md";
 }) {
   const { t } = useMessages(),
     { runtime } = useEnvironment(),
@@ -355,9 +355,9 @@ export function ChartEngineMenu({
  * 复权选择暂不开放时整个不渲染，各处调用方不用分别判断。
  */
 export function CandleAdjustMenu({
-  size = "2xs",
+  size = "sm",
 }: {
-  size?: "3xs" | "2xs" | "xs";
+  size?: "xs" | "sm" | "md";
 }) {
   const { t } = useMessages(),
     { runtime } = useEnvironment(),

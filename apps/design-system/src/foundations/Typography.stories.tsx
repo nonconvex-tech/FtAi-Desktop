@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { Page, Rule, Rules, Section, SpecRow } from "../docs/kit"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 const meta = { title: "基础/文字 Typography" } satisfies Meta
 export default meta

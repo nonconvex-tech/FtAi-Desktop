@@ -8,7 +8,7 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { MessageList } from './MessageList'
 import { FeatureChatOverlay } from './FeatureComposer'
 import { Composer } from './Composer'
-import { Button } from '../ui/Button'
+import { Button, IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from '../ui/Dialog'
 
@@ -16,7 +16,7 @@ export function SideChatButton({ sourceId }: { sourceId: string }) {
   const app = useApplication(), { t } = useCoreMessages()
   useStore(app.store, state => state.phase)
   const session = useStore(app.workspace.store, state => state.sessions.get(sourceId))
-  return <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={t('shortcuts.actions.openSideChat')} disabled={!session || !app.sideChats.parentAvailable(sourceId)} onClick={() => { void app.sideChats.open(sourceId) }}><IconMessageCirclePlus /></Button></TooltipTrigger><TooltipContent>{t('shortcuts.actions.openSideChat')}</TooltipContent></Tooltip>
+  return <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" label={t('shortcuts.actions.openSideChat')} disabled={!session || !app.sideChats.parentAvailable(sourceId)} onClick={() => { void app.sideChats.open(sourceId) }} icon={<IconMessageCirclePlus />} /></TooltipTrigger><TooltipContent>{t('shortcuts.actions.openSideChat')}</TooltipContent></Tooltip>
 }
 
 /** 显式会话作用域：标签隐藏只卸载视图，订阅/运行由应用持有，关闭交给 sideChats 收尾。 */
@@ -39,7 +39,7 @@ export function SideChatPanel({ active = true, keyboardSessionId }: { active?: b
   if (!sourceId || !scope?.open || !selected) return null
   return <aside data-side-chat-panel data-chat-pane data-chat-session={session?.id} className="react-mcp-panel flex min-h-0 min-w-0 flex-col overflow-clip" aria-label={t('sidePanel.tabs.sideChat')}>
     <div className="page-toolbar page-toolbar-panel shrink-0"><div className="flex min-w-0 flex-1 overflow-x-auto" role="tablist" aria-label={t('sidePanel.tabs.sideChat')}>
-      {tabs.map((tab, index) => <Button key={tab.id} id={'side-tab-'+tab.id} role="tab" aria-selected={tab.id === selected.id} aria-controls={'side-panel-'+tab.id} tabIndex={tab.id === selected.id ? 0 : -1} variant="ghost" size="xs" className="tab-strip-tab shrink-0" onClick={() => app.sideChats.show(tab.id)} onKeyDown={event => {
+      {tabs.map((tab, index) => <Button key={tab.id} id={'side-tab-'+tab.id} role="tab" aria-selected={tab.id === selected.id} aria-controls={'side-panel-'+tab.id} tabIndex={tab.id === selected.id ? 0 : -1} variant="ghost" size="md" className="tab-strip-tab shrink-0" onClick={() => app.sideChats.show(tab.id)} onKeyDown={event => {
         const next = event.key === 'ArrowRight' ? (index+1)%tabs.length : event.key === 'ArrowLeft' ? (index+tabs.length-1)%tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length-1 : -1
         if (next >= 0) { event.preventDefault(); app.sideChats.show(tabs[next].id); document.getElementById('side-tab-'+tabs[next].id)?.focus() }
       }}> <span className="max-w-48 truncate">{titles[index] || t('sidePanel.tabs.sideChat')}</span></Button>)}
@@ -50,12 +50,12 @@ export function SideChatPanel({ active = true, keyboardSessionId }: { active?: b
     </div>
     <div ref={body} id={'side-panel-'+selected.id} role="tabpanel" aria-labelledby={'side-tab-'+selected.id} className="relative flex min-h-0 flex-1 flex-col overflow-clip" data-side-chat-session={selected.sessionId}>
       {selected.status === 'creating' ? <p role="status" className="p-6 text-sm text-muted-foreground">{t('sidePanel.sideChat.preparing')}</p>
-        : selected.status === 'error' ? <div role="alert" className="p-6 text-sm"><p>{t('sidePanel.sideChat.failedTitle')}</p><p className="text-xs text-muted-foreground">{t('sidePanel.sideChat.failedDescription')}</p><Button variant="outline" size="xs" onClick={() => { void app.sideChats.retry(selected.id) }}>{t('sidePanel.sideChat.retry')}</Button></div>
+        : selected.status === 'error' ? <div role="alert" className="p-6 text-sm"><p>{t('sidePanel.sideChat.failedTitle')}</p><p className="text-xs text-muted-foreground">{t('sidePanel.sideChat.failedDescription')}</p><Button variant="outline" size="md" onClick={() => { void app.sideChats.retry(selected.id) }}>{t('sidePanel.sideChat.retry')}</Button></div>
           : session ? <><FeatureChatOverlay sessionId={session.id} blocked={!active || notice} />{empty && <p className="px-4 pt-4 text-xs text-muted-foreground">{t('sidePanel.sideChat.readyDescription')}</p>}<MessageList key={'messages:'+session.id} sessionId={session.id} /><Composer key={'composer:'+session.id} session={session} globalKeyboardNavigation={active && keyboardSessionId === session.id} /></> : null}
     </div>
-    <Dialog open={!!closeId} onOpenChange={open => { if (!open) setCloseId(null) }}><DialogContent><DialogTitle>{t('sidePanel.sideChat.closeTitle')}</DialogTitle><DialogDescription>{t('sidePanel.sideChat.closeDescription')}</DialogDescription><DialogFooter><Button variant="outline" onClick={() => setCloseId(null)}>{t('common.cancel')}</Button><Button variant="destructive" onClick={() => { if (closeId) void app.sideChats.close(closeId); setCloseId(null) }}>{t('sidePanel.sideChat.closeConfirm')}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={!!closeId} onOpenChange={open => { if (!open) setCloseId(null) }}><DialogContent><DialogTitle>{t('sidePanel.sideChat.closeTitle')}</DialogTitle><DialogDescription>{t('sidePanel.sideChat.closeDescription')}</DialogDescription><DialogFooter><Button size="xl" variant="outline" onClick={() => setCloseId(null)}>{t('common.cancel')}</Button><Button size="xl" variant="destructive" onClick={() => { if (closeId) void app.sideChats.close(closeId); setCloseId(null) }}>{t('sidePanel.sideChat.closeConfirm')}</Button></DialogFooter></DialogContent></Dialog>
   </aside>
 }
 function Action({ label, onClick, children }: { label: string; onClick(): void; children: ReactNode }) {
-  return <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={label} onClick={onClick}>{children}</Button></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>
+  return <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" label={label} onClick={onClick} icon={children} /></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>
 }

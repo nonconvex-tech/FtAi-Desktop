@@ -18,7 +18,7 @@ import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useComboboxHighlight } from "@/composables/react/useComboboxHighlight";
 import { useShell } from "@/composables/react/useShell";
-import { cn } from "@/lib/utils";
+import { cn } from "@ftai/design-system";
 import { worktreeActiveWorkspace } from "@/lib/workspace";
 import {
   worktreeHandoffEntryVisible,
@@ -44,7 +44,7 @@ import type {
   WorktreeDisplacedCheckout,
 } from "@/types";
 import type { WorktreeHandoffWorkspace } from "@/types/host/git";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "@ftai/design-system";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import {
@@ -458,8 +458,8 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
           <TooltipTrigger asChild>
             <span className="window-no-drag inline-flex">
               <DropdownMenuTrigger asChild>
-                <Button
-                  size="icon-xs"
+                <IconButton
+                  size="sm"
                   variant="ghost"
                   className={cn(
                     "rounded-md hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong",
@@ -468,14 +468,12 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
                       : "icon-button-tertiary",
                   )}
                   disabled={disabled}
-                  aria-label={t("worktree.handoff.menu.trigger")}
-                >
-                  {running ? (
+                  label={t("worktree.handoff.menu.trigger")}
+                 icon={running ? (
                     <IconLoader2 className="animate-spin" />
                   ) : (
                     <IconArrowFork />
-                  )}
-                </Button>
+                  )} />
               </DropdownMenuTrigger>
             </span>
           </TooltipTrigger>
@@ -715,7 +713,7 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
               <span className="min-w-0 flex-1 break-words">{error}</span>
               <Button
                 variant="ghost"
-                size="xs"
+                size="md"
                 className="h-6 shrink-0 px-2 text-destructive hover:bg-destructive/8 hover:text-destructive"
                 onClick={() =>
                   loadError ? setReload((v) => v + 1) : setRecheck((v) => v + 1)
@@ -734,7 +732,7 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
           )}
           {/* 底部只有一个全宽主操作，关闭交给右上角与 Esc（UI-STYLE-GUIDE「Button 档位」）。 */}
           <Button
-            className="h-11 w-full rounded-md bg-foreground text-background hover:bg-foreground/90 hover:text-background"
+            size="xl" variant="primary" className="h-11 w-full rounded-md bg-foreground text-background hover:bg-foreground/90 hover:text-background"
             disabled={!canExecute}
             onClick={() => void execute()}
           >
@@ -806,6 +804,7 @@ function TargetPicker({
     <PopoverPrimitive.Root open={open} onOpenChange={toggle}>
       <PopoverPrimitive.Trigger asChild disabled={disabled}>
         <Button
+          size="xl"
           variant="outline"
           className="soft-ring h-10 w-full justify-between rounded-md border-0 bg-muted px-3 text-sm font-normal focus-visible:soft-ring-active"
           aria-label={t("worktree.handoff.selectTarget")}
@@ -965,7 +964,8 @@ export function WorktreeRecovery({ sessionId }: { sessionId: string }) {
           </p>
         </div>
         <Button
-          size="xs"
+          variant="primary"
+          size="md"
           className="h-6 shrink-0 gap-1 rounded-md bg-foreground px-2.5 text-background shadow-none hover:bg-foreground/90 hover:text-background active:bg-foreground/80"
           disabled={retrying}
           onClick={() => void retry()}

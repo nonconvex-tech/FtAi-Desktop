@@ -1,7 +1,7 @@
 import { createContext, forwardRef, useContext, useRef, type ComponentPropsWithoutRef, type HTMLAttributes } from 'react'
 import * as Primitive from '@radix-ui/react-dropdown-menu'
 import { IconCheck, IconChevronRight, IconCircleFilled } from '@tabler/icons-react'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import { EscapeLayer } from './EscapeLayer'
 import { stillWhileClosing } from './menu-item-pointer'
 import { usePortalContainer } from './PortalContainer'

@@ -23,7 +23,7 @@ import {
 } from '@/lib/markdown-links'
 import { chatImageDrag, resolveComposerDrop } from '@/lib/chat-image-drag'
 import { applyEditorTextInsert, applyEditorTextMove, planEditorTextMove } from '@/lib/composer-text-move'
-import { cn } from '@/lib/utils'
+import { cn } from '@ftai/design-system'
 import { EditorLinkTooltip, useEditorLinkTooltip } from './EditorLinkTooltip'
 
 /**

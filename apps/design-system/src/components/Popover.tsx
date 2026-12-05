@@ -1,6 +1,6 @@
 import * as PopoverPrimitive from "@radix-ui/react-popover"
 import { forwardRef, type ComponentPropsWithoutRef, type ComponentRef } from "react"
-import { cn } from "../lib/cn"
+import { cn } from "@ftai/design-system"
 
 /*
  * 弹出层：承载比菜单更自由的内容（筛选条件、简短表单、详情卡）。

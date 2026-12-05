@@ -44,7 +44,7 @@ import {
   DropdownMenuItem,
   DropdownMenuSeparator
 } from '../ui/DropdownMenu'
-import { Button } from '../ui/Button'
+import { IconButton } from '@ftai/design-system'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { ShortcutHint } from '../common/ShortcutHint'
 export const TAB_DRAG_TYPE = 'application/x-ftai-side-panel-tab'
@@ -545,11 +545,11 @@ export const TabsBar = memo(function TabsBar({
             >
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button
+                  <IconButton
                     variant="ghost"
-                    size="icon-xs"
+                    size="sm"
                     className="window-no-drag shrink-0 rounded-none bg-transparent text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground active:bg-transparent group-data-[state=open]/add:text-foreground"
-                    aria-label={t('sidePanel.tabs.addTab')}
+                    label={t('sidePanel.tabs.addTab')}
                     aria-haspopup="menu"
                     onClick={() => add()}
                     onKeyDown={(e) => {
@@ -558,9 +558,8 @@ export const TabsBar = memo(function TabsBar({
                         if (actions.length) setMenu(true)
                       }
                     }}
-                  >
-                    <IconPlus />
-                  </Button>
+                    icon={<IconPlus />}
+                  />
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className="flex items-center gap-2">
                   {t('sidePanel.tabs.addTab')}
