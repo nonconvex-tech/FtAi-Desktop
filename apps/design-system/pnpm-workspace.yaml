@@ -1,0 +1,7 @@
+# 独立 workspace 根：设计系统目前是改造目标的参考实现，不进开源仓与商业仓的 workspace，
+# 避免为 Storybook 改动两份 pnpm-lock 和 CI 选包。并入应用时再移到 packages/ 下。
+packages:
+  - "."
+
+allowBuilds:
+  esbuild: true
