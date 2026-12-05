@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { IconCheck, IconChevronRight, IconCircleCheck, IconFileText, IconLoader2, IconPhotoPlus, IconX } from '@tabler/icons-react'
+import { IconCheck, IconCircleCheck, IconFileText, IconLoader2, IconPhotoPlus, IconX } from '@tabler/icons-react'
 import {
   Button,
   Input,
@@ -8,6 +8,7 @@ import {
   DialogBody,
   DialogContent,
   DialogFooter,
+  Disclosure,
   useMessages,
   useChat,
 } from '@ftai/plugin-sdk/app'
@@ -57,14 +58,12 @@ function previewSummary(preview: FeedbackSessionPreview, messages: Messages) {
   ].join(' · ')
 }
 
-/** 可展开的一行：附加的上下文与工具调用默认收起，展开看原文。 */
-function Disclosure({ summary, children }: { summary: ReactNode; children: ReactNode }) {
-  return <details className="group/details">
-    <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 rounded-sm py-0.5 text-xs text-muted-foreground soft-ring hover:text-foreground focus-visible:soft-ring-active [&::-webkit-details-marker]:hidden">
-      <IconChevronRight className="size-3.5 shrink-0 group-open/details:rotate-90" aria-hidden="true" />{summary}
-    </summary>
-    <div className="mt-1.5 space-y-1.5 pl-5">{children}</div>
-  </details>
+/**
+ * 可展开的一行：附加的上下文与工具调用默认收起，展开看原文。
+ * -ms-2.5 让箭头与上方文字左对齐，ps-7 让原文与标题文字对齐。
+ */
+function Expandable({ summary, children }: { summary: ReactNode; children: ReactNode }) {
+  return <Disclosure size="xs" label={summary} className="-ms-2.5" contentClassName="mt-1.5 space-y-1.5 ps-7">{children}</Disclosure>
 }
 
 function Raw({ label, text }: { label?: string; text: string }) {
@@ -86,13 +85,13 @@ function PreviewItem({ item, messages: { t, n } }: { item: FeedbackPreviewItem; 
         {truncated}
       </div>
     case 'context':
-      return <Disclosure summary={t('preview.context')}><Raw text={item.text} />{truncated}</Disclosure>
+      return <Expandable summary={t('preview.context')}><Raw text={item.text} />{truncated}</Expandable>
     case 'tool':
-      return <Disclosure summary={<><span className="shrink-0 font-mono text-foreground">{item.name}</span><span className="min-w-0 truncate font-mono">{item.input}</span></>}>
+      return <Expandable summary={<><span className="shrink-0 font-mono text-foreground">{item.name}</span><span className="min-w-0 truncate font-mono">{item.input}</span></>}>
         <Raw label={t('preview.toolInput')} text={item.input} />
         {item.output && <Raw label={t('preview.toolOutput')} text={item.output} />}
         {truncated}
-      </Disclosure>
+      </Expandable>
   }
 }
 

@@ -8,7 +8,7 @@ FtAi Desktop 的设计系统，也是 UI 规范的唯一真源：token、Tailwin
 | `src/strict.css` | 清空 Tailwind 默认的调色板、字号、圆角、阴影、缓动与动画，只留透明、currentColor、黑、白 |
 | `src/extend.css` | 把 token 登记成 Tailwind 档位（`@theme inline`），焦点、按压、点击区域补齐（`hit-area`）等工具类，动画，减少动态效果时的处理；`@source` 扫描本包的组件 |
 | `src/theme.css` | 完整预设：tokens.css、strict.css、extend.css，加深色变体与基础样式 |
-| `src/index.ts` | 基础组件与 `cn()`：Button、IconButton、Spinner、Badge、CountBadge、Chip、Skeleton、SkeletonText、Pending、EmptyState、Tabs 系列、SegmentedControl、Checkbox、Switch、Input、Textarea、NumberField、Field、Card 系列、ListRow、Kbd、Progress、ProgressRing、Dialog 系列与 ConfirmDialog、Tooltip、InfoHint、Popover 系列、DropdownMenu 系列、ContextMenu 系列、HoverCard 系列、Select、Slider、ScrollArea、Toaster；弹层的通用设施 PortalContainerProvider（挂载点）、ComponentTextProvider（组件自带的文字）、EscapeLayer（Esc 交还）、openDialogs 与 DialogOpenMark（打开中的对话框计数）（源码在 `src/components/`、`src/lib/`） |
+| `src/index.ts` | 基础组件与 `cn()`：Button、IconButton、ButtonGroup、FieldButton、Disclosure、Spinner、Badge、CountBadge、Chip、Skeleton、SkeletonText、Pending、EmptyState、Tabs 系列、SegmentedControl、Checkbox、Switch、Input、Textarea、NumberField、Field、Card 系列、ListRow、Kbd、Progress、ProgressRing、Dialog 系列与 ConfirmDialog、Tooltip、InfoHint、Popover 系列、DropdownMenu 系列、ContextMenu 系列、HoverCard 系列、Select、Slider、ScrollArea、Toaster；弹层的通用设施 PortalContainerProvider（挂载点）、ComponentTextProvider（组件自带的文字）、EscapeLayer（Esc 交还）、openDialogs 与 DialogOpenMark（打开中的对话框计数）（源码在 `src/components/`、`src/lib/`） |
 
 ## 谁在用
 
@@ -71,6 +71,7 @@ pnpm --dir apps/design-system build:board    # 展板静态文件 → apps/desig
   - 工具栏、标题栏、列表行内、输入框工具栏里的次级操作（平时灰、悬停变正文色）→ `variant="subtle"`，不在调用处写 `text-muted-foreground`；
   - 长得像输入框、点开是弹出层或菜单的选择（带搜索的列表、日期）→ `FieldButton`；选项是一张简单列表时用 `Select`；
   - 连成一体的几个按钮（分裂按钮「主操作 + 下拉箭头」）→ `ButtonGroup`；
+  - 默认收起的次要内容（表单里的「高级」、错误里的「技术详情」、展开看全部的结果列表）→ `Disclosure`，不用原生 `<details>` / `<summary>`；
   - 用途在上面都找不到时，先补组件或档位（写规格、在 Storybook 里给出示例），再改页面。
 - 仍可手写 `<button>` 的只有组件表达不了的交互面：整行点击的折叠触发器、面包屑 tab、截图投放方块。手写的带上 `focus-ring`，底色用 `hover:bg-hover` / `active:bg-pressed`。
 - 外观：`primary`、`secondary`、`outline`、`ghost`、`subtle`、`destructive`、`destructive-ghost`、`link`。一组操作里只放一个 `primary`，其余显式写出；不写时是 `secondary`。
@@ -125,6 +126,7 @@ pnpm --dir apps/design-system build:board    # 展板静态文件 → apps/desig
 - **Button**：默认 `secondary`、`md`（32px）。悬停瞬时变色；按下底色深一档并缩到 0.97（`--press-scale`，`IconButton` 是 0.92 的 `--press-scale-icon`），按下 60ms、松开 160ms 弹簧回弹；打开弹层的按钮（带 `aria-haspopup`：下拉菜单、弹出层、对话框的触发器）按下只深底色、不缩放；禁用时 40% 不透明。`loading` 立即拦截点击并保留焦点，300ms 后显示 spinner，至少停留 400ms，文字淡出但宽度不变。`IconButton` 默认 `ghost`。
 - **subtle**：平时次级文字色，悬停、按下、打开了菜单或弹出层（`aria-haspopup` 且 `aria-expanded`）、切换开着（`aria-pressed`）时变正文色并加底色；侧栏开关这类展开面板的按钮展开时不带底色。
 - **FieldButton**：默认 `md`（32px），占满容器宽度；外观与 `Select` 的触发器同一份，同样有 `borderless`；前置图标随档位；没有值时显示 `placeholder`；不缩放。
+- **Disclosure**：默认收起、`sm` 档（28px）；标题是 `subtle` 按钮，最宽占满外层、超出一行截断，右箭头展开时转 90°（`--duration-base`，减少动态效果时不转）；收起时内容 `hidden` 不卸载，展开时淡入，不做高度动画；标题按钮带 `aria-expanded`、`aria-controls`。
 - **ButtonGroup**：接缝一侧去圆角，后一段压住前一段 1px，接缝是当前文字色 20% 的分隔线；组内按钮按下不缩放。
 - **Spinner**：0.8 秒一圈，减少动态效果时放慢到 1.6 秒；默认 16px。
 - **Skeleton**：光泽 1.6 秒扫过一轮，减少动态效果时是静止的底色；`SkeletonText` 默认 3 行，末行 60% 宽。`Pending` 与按钮同一节奏：300ms 内到达不显示骨架，显示后至少 400ms。
@@ -160,7 +162,7 @@ pnpm --dir apps/design-system build:board    # 展板静态文件 → apps/desig
 
 ## 提交前自检
 
-基础红线由 `tests/ui-style-guard.test.ts` 自动守卫。存量写法（旧字号、手写焦点样式、20 及以上的 z-index 魔数、手写转圈、手写 tablist、裸 `<button>`）按文件计数，基线在 `tests/ui-style-baseline.json`，只减不增：某个文件的计数涨了直接失败并列出这个文件的全部命中；降了也失败，提醒用 `UPDATE_UI_STYLE_BASELINE=1` 重跑一次收紧基线，一起提交。新增的规则先按存量记进基线，清零后成为硬性禁止。裸 `<button>` 不追求清零，但只留「按钮」一节列出的三种交互面；比 24px 小的图标操作、芯片的移除键、步进键与说明键都有组件，不再算合理的手写。直接引入 `@radix-ui` 与在 `Button` / `IconButton` 的 `className` 里改尺寸都已清零、不许出现；在 `className` 里改外观（`button-appearance-override`）按存量记进基线，只减不增；转出的原语只许用在上面列出的特殊层，按文件计数只减不增。文件类型图标的品牌色（`lib/file-icon-metadata.ts`）不计入调色板刻度色。
+基础红线由 `tests/ui-style-guard.test.ts` 自动守卫。存量写法（旧字号、手写焦点样式、20 及以上的 z-index 魔数、手写转圈、手写 tablist、裸 `<button>`）按文件计数，基线在 `tests/ui-style-baseline.json`，只减不增：某个文件的计数涨了直接失败并列出这个文件的全部命中；降了也失败，提醒用 `UPDATE_UI_STYLE_BASELINE=1` 重跑一次收紧基线，一起提交。新增的规则先按存量记进基线，清零后成为硬性禁止。手写的 `<summary>`（`hand-disclosure`）按存量记进基线，换成 `Disclosure` 后清零。裸 `<button>` 不追求清零，但只留「按钮」一节列出的三种交互面；比 24px 小的图标操作、芯片的移除键、步进键与说明键都有组件，不再算合理的手写。直接引入 `@radix-ui` 与在 `Button` / `IconButton` 的 `className` 里改尺寸都已清零、不许出现；在 `className` 里改外观（`button-appearance-override`）按存量记进基线，只减不增；转出的原语只许用在上面列出的特殊层，按文件计数只减不增。文件类型图标的品牌色（`lib/file-icon-metadata.ts`）不计入调色板刻度色。
 
 1. 有没有新增 `text-[Npx]`、调色板刻度色或手写 `font-size`？新增的单词型字号、间距与阴影档位登记进 `extendTailwindMerge` 了吗？
 2. 同一语义角色的字号与已有视图一致吗？
@@ -210,6 +212,8 @@ pnpm --dir apps/design-system build:board    # 展板静态文件 → apps/desig
 - 应用、一方插件与商业插件的调用点换成新 API：对话框标题与说明进 `title`、`description`，宽度按原 `max-w` 取最近的档，纯确认框换成 `ConfirmDialog`；提示换成 `content` 写法，快捷键经 `shortcut`（应用用 `useShortcutLabel` 取生效的组合键）；菜单项的图标、快捷键、危险色改用属性。应用内部的 `DropdownMenuShortcut` 与单选项的 `indicator`、`indicatorPosition` 删掉，单选一律左侧对勾。
 - 补齐内容里的小控件：`IconButton` 加 `inline` 档（20px，点击区域由新工具类 `hit-area` 补到 24px），新增 `Chip`（附加在输入框上的对象，带移除键）、`NumberField`（带步进键、提交时校正的数字输入框）与 `InfoHint`（解释词或指标的「?」）；README「按钮」一节的合理手写只留三种交互面。`ComponentText` 加 `increment`、`decrement`（步进键的读屏名称）。Storybook 改在全局挂 `TooltipProvider`，与应用根部一致。
 - 28px（`sm`）档的文字按钮与字段前后缀图标从 14px 改成 16px（用户定），与同档 IconButton 一致：13px 字配 16px 图标，12px 字配 14px；`sm` 档按钮的转圈随之从 12px 变 14px。
+- `HoverCardTrigger` 放在菜单项上时只认焦点、不认指针进入：菜单里焦点跟着指针走，一次悬停会触发两次打开计时，其中一个撤不掉，划过菜单会叠出一串资料卡（模型菜单）。Storybook 的「菜单项上的资料卡」是复现与验收用例。
+- 新增 `Disclosure`（折叠），替换应用与插件里 4 处手写的 `<details>`；`ui-style-guard` 新增 `hand-disclosure`，按文件计数只减不增。
 - `Tabs` 加 `sm` 档（28px），`Select`、`FieldButton` 加无边框形态 `borderless`；字段前后缀图标的尺寸表（`FIELD_ICON`）与字段触发器样式都在 `lib/field-trigger.ts`，Input、Select、FieldButton 共用。
 - 按钮外观收口：`ui-style-guard` 新增 `button-appearance-override`（`className` 里改颜色、字号字重、圆角、阴影、图标尺寸），存量记进基线只减不增。为此补了 `subtle` 变体、`FieldButton`、`ButtonGroup`（`Select` 的触发器外观与 `FieldButton` 共用 `lib/field-trigger.ts`），并定下：主操作只有 `primary` 一种颜色，按钮只有危险操作带颜色，按钮一律胶囊或正圆，引导卡片用普通弹层底色。
 - 打开弹层的按钮（带 `aria-haspopup` 的下拉菜单、弹出层、对话框触发器）按下不再缩放，只深底色：弹层按触发器在屏幕上的矩形定位，触发器一缩放，刚弹出的菜单会跟着晃约 1.5px。由 `pressable` 统一排除，调用方不用改。

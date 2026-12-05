@@ -319,6 +319,11 @@ const RULES: Rule[] = [
     scan: () => scanLines(CONSUMER_FILES, /\banimate-spin\b/g),
   },
   {
+    id: "hand-disclosure",
+    title: "默认收起的内容用 Disclosure，不手写 <details> / <summary>",
+    scan: () => scanLines(CONSUMER_FILES, /<summary\b/g),
+  },
+  {
     id: "hand-tablist",
     title: "标签页与分段控件用 Tabs / SegmentedControl，不手写 tablist",
     scan: () => scanLines(CONSUMER_FILES, /role=(?:\{)?["']tablist["']/g),

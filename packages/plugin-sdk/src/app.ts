@@ -176,6 +176,23 @@ export interface NumberFieldProps
   /** 步长，默认 1；带小数时允许输入小数。 */
   step?: number
 }
+export type DisclosureSize = 'xs' | 'sm'
+export interface DisclosureProps {
+  /** 标题文字。 */
+  label: ReactNode
+  /** 受控的展开状态；不传时由组件自己管理。 */
+  open?: boolean
+  /** 非受控时的初始状态，默认收起；要随数据重置时配合 `key` 使用。 */
+  defaultOpen?: boolean
+  onOpenChange?(open: boolean): void
+  /** 标题按钮的档位：`sm`（默认）28px、13px 字，给表单里的分组；`xs` 24px、12px 字，给卡片、消息里的附加信息。 */
+  size?: DisclosureSize
+  /** 落在外层容器上，只放布局类（外边距、宽度）。 */
+  className?: string
+  /** 落在内容容器上，只放布局类（与标题的间距、内边距）。 */
+  contentClassName?: string
+  children: ReactNode
+}
 export interface FieldButtonProps extends Omit<ComponentPropsWithoutRef<'button'>, 'children'> {
   /** 高度 24 / 28 / 32 / 36 / 40px，与 Input 同名同高，默认 `md`。 */
   size?: ButtonSize
@@ -703,6 +720,13 @@ export declare const NumberField: ForwardRefExoticComponent<NumberFieldProps & R
  * 左边是当前值（一行截断），右边一个下箭头；没有值时显示 `placeholder`。默认占满容器宽度，要定宽时写 `w-*`。
  */
 export declare const FieldButton: ForwardRefExoticComponent<FieldButtonProps & RefAttributes<HTMLButtonElement>>
+
+/**
+ * 折叠：一行可点的标题，点开显示下面的内容，用于默认收起的次要内容（表单里的「高级」、错误卡片里的「技术详情」、展开看全部的列表）。
+ * 标题是 subtle 按钮，前面的右箭头展开时转到朝下；收起时内容用 hidden 隐藏、不卸载，展开时淡入。
+ * 要和上面的字段标签左对齐时，在 `className` 里写负的外边距（`sm` 档 `-ms-3`，`xs` 档 `-ms-2.5`），`contentClassName` 写对应的 `ps-*`。
+ */
+export declare const Disclosure: ComponentType<DisclosureProps>
 
 /** 多行输入框；外观、错误态与抖动同 Input，`autoGrow` 随内容增高。 */
 export declare const Textarea: ForwardRefExoticComponent<TextareaProps & RefAttributes<HTMLTextAreaElement>>

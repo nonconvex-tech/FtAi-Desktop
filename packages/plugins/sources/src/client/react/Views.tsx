@@ -2,6 +2,7 @@ import { useMemo, type ReactNode } from 'react'
 import {
   ChatSummaryRow,
   ChatSummarySection,
+  Disclosure,
   useFeatureActions,
   useMessages,
   useShellNotice,
@@ -143,10 +144,15 @@ export function createViews(scope: MessageScope) {
           {hint(t('web.opened', { count: n(source.pages.length) }, source.pages.length))}
           <Pages pages={source.pages} open={actions.openUrl} />
         </div>}
-        {source.results.length > 0 && <details className="mt-2">
-          <summary className="soft-ring w-fit cursor-pointer rounded-sm text-xs text-muted-foreground focus-visible:soft-ring-active">{t('web.results', { count: n(source.results.length) }, source.results.length)}</summary>
+        {/* -ms-2.5 让箭头与上面的说明文字左对齐，列表再用 ps-2.5 退回原位 */}
+        {source.results.length > 0 && <Disclosure
+          size="xs"
+          label={t('web.results', { count: n(source.results.length) }, source.results.length)}
+          className="mt-2 -ms-2.5"
+          contentClassName="ps-2.5"
+        >
           <Pages pages={source.results} open={actions.openUrl} />
-        </details>}
+        </Disclosure>}
       </>
       case 'provider': return <>{source.entry.renderDetails?.() ?? null}</>
     }

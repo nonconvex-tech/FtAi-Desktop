@@ -13,6 +13,7 @@ import {
   DialogBody,
   DialogContent,
   DialogFooter,
+  Disclosure,
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -239,9 +240,15 @@ function AutomationEditor() {
 
           </SettingsGroup>
           {timeZoneHint && <p className="text-xs text-muted-foreground">{t("automations.hints.timeZone", { timeZone: d.timeZone })}</p>}
-          {/* 已有任务的模型不可用时默认展开高级选项，方便用户直接更换模型 */}
-          <details key={editor.serial} open={modelUnavailable || undefined} className="space-y-2">
-            <summary className="cursor-pointer text-sm font-medium">{t("automations.editor.advanced")}</summary>
+          {/* 已有任务的模型不可用时默认展开高级选项，方便用户直接更换模型；换一个任务时随 key 重置展开状态。
+              标题按钮自带内边距，-ms-3 让文字与上面的字段对齐，内容再用 ps-3 退回原位 */}
+          <Disclosure
+            key={editor.serial}
+            label={t("automations.editor.advanced")}
+            defaultOpen={modelUnavailable}
+            className="-ms-3"
+            contentClassName="mt-2 space-y-2 ps-3"
+          >
             <SettingsGroup>
               <Row title={t("automations.fields.newChatPerRun")}><Switch aria-label={t("automations.fields.newChatPerRun")} checked={d.newChatPerRun} onChange={event => { const value = event.currentTarget.checked; patch({ newChatPerRun: value, ...(!value ? { archiveSuccessfulRuns: false } : {}) }); }} /></Row>
               {d.newChatPerRun && <Row title={t("automations.fields.archiveSuccessfulRuns")}><Switch aria-label={t("automations.fields.archiveSuccessfulRuns")} checked={d.archiveSuccessfulRuns} onChange={event => patch({ archiveSuccessfulRuns: event.currentTarget.checked })} /></Row>}
@@ -263,7 +270,7 @@ function AutomationEditor() {
               </Row>
             </SettingsGroup>
             {modelUnavailable && <p role="alert" className="text-xs text-destructive">{t("automations.modelUnavailableHint")}</p>}
-          </details>
+          </Disclosure>
         </fieldset>
         {(error || missing) && <p role="alert" className="text-sm text-destructive">{t(error ?? "automations.errors.notFound")}</p>}
         </DialogBody>

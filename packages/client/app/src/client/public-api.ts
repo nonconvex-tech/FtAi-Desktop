@@ -60,6 +60,7 @@ import {
   ContextMenuTrigger as ContextMenuTriggerImpl,
   CountBadge as CountBadgeImpl,
   Dialog as DialogImpl,
+  Disclosure as DisclosureImpl,
   DialogBody as DialogBodyImpl,
   DialogContent as DialogContentImpl,
   DialogFooter as DialogFooterImpl,
@@ -125,7 +126,7 @@ const api: typeof import('@ftai/plugin-sdk/app') = {
   appInfo: { version: __APP_VERSION__ }, Switch: SwitchImpl, Tooltip: TooltipImpl, InfoHint: InfoHintImpl,
   Button: ButtonImpl, IconButton: IconButtonImpl, ButtonGroup: ButtonGroupImpl, Chip: ChipImpl, Spinner: SpinnerImpl, Badge: BadgeImpl, CountBadge: CountBadgeImpl, Skeleton: SkeletonImpl, SkeletonText: SkeletonTextImpl, Pending: PendingImpl, EmptyState: EmptyStateImpl,
   Tabs: TabsImpl, TabsList: TabsListImpl, TabsTrigger: TabsTriggerImpl, TabsContent: TabsContentImpl, SegmentedControl: SegmentedControlImpl, Checkbox: CheckboxImpl,
-  Input: InputImpl, NumberField: NumberFieldImpl, FieldButton: FieldButtonImpl, Textarea: TextareaImpl, Field: FieldImpl, Card: CardImpl, CardHeader: CardHeaderImpl, CardTitle: CardTitleImpl, CardDescription: CardDescriptionImpl, CardContent: CardContentImpl, CardFooter: CardFooterImpl, Kbd: KbdImpl, ListRow: ListRowImpl, Progress: ProgressImpl, ProgressRing: ProgressRingImpl,
+  Input: InputImpl, NumberField: NumberFieldImpl, FieldButton: FieldButtonImpl, Disclosure: DisclosureImpl, Textarea: TextareaImpl, Field: FieldImpl, Card: CardImpl, CardHeader: CardHeaderImpl, CardTitle: CardTitleImpl, CardDescription: CardDescriptionImpl, CardContent: CardContentImpl, CardFooter: CardFooterImpl, Kbd: KbdImpl, ListRow: ListRowImpl, Progress: ProgressImpl, ProgressRing: ProgressRingImpl,
   Dialog: DialogImpl, DialogContent: DialogContentImpl, DialogBody: DialogBodyImpl, DialogFooter: DialogFooterImpl, ConfirmDialog: ConfirmDialogImpl, MarkdownView: MarkdownViewImpl,
   async openExternal(url) {
     const parsed = new URL(url)
@@ -222,6 +223,7 @@ export const {
   Input,
   NumberField,
   FieldButton,
+  Disclosure,
   Textarea,
   Field,
   Card,

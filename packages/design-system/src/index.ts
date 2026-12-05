@@ -15,6 +15,7 @@ export {
   type IconButtonSize,
 } from "./components/Button"
 export { ButtonGroup } from "./components/ButtonGroup"
+export { Disclosure, type DisclosureProps, type DisclosureSize } from "./components/Disclosure"
 export { FieldButton, type FieldButtonProps } from "./components/FieldButton"
 export {
   Card,

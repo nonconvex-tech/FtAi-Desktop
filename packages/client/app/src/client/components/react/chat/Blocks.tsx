@@ -25,7 +25,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useClipboard } from '@/composables/react/useClipboard'
 import { useOptionalShell } from '@/composables/react/useShell'
-import { Button, IconButton, Tooltip } from '@ftai/design-system'
+import { Button, Disclosure, IconButton, Tooltip } from '@ftai/design-system'
 import { FilePathLabel } from '../panels/FilePathLabel'
 import { Markdown, type MarkdownStockCards } from './Markdown'
 import { MessageImage, ToolResultImages, TrajectoryThumbnails } from './Images'
@@ -66,16 +66,13 @@ export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorIn
       {/* 标题已表达错误类型，首屏只留帮助判断下一步的 HTTP 状态。 */}
       {status && <div className="mt-1.5 text-2xs text-muted-foreground">HTTP {status}</div>}
       {quota && <Button variant="outline" size="xs" className="mt-2 gap-1.5 px-2.5" onClick={() => shell.openSettings('account')}><IconWallet className="size-3" aria-hidden="true" />{t('chat.error.card.openQuotaSettings')}</Button>}
-      {details && <details className="group/details mt-1.5 max-w-full">
-        <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm px-1.5 py-0.5 text-2xs text-muted-foreground soft-ring hover:bg-accent/40 hover:text-foreground focus-visible:soft-ring-active [&::-webkit-details-marker]:hidden"><IconChevronDown className="size-3 shrink-0 group-open/details:rotate-180" aria-hidden="true" /><span>{t('chat.error.card.technicalDetails')}</span></summary>
-        <div className="mt-1 max-w-full">
+      {details && <Disclosure size="xs" label={t('chat.error.card.technicalDetails')} className="mt-1.5 max-w-full" contentClassName="mt-1 max-w-full">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-2xs text-muted-foreground">{t('chat.error.card.troubleshootingOnly')}</span>
+            <span className="text-caption text-muted-foreground">{t('chat.error.card.troubleshootingOnly')}</span>
             <Button variant="subtle" size="xs" className="shrink-0 gap-1 px-2.5!" onClick={() => void copy(diagnostic)}><IconCopy className="size-3" aria-hidden="true" />{t(copied ? 'common.copied' : 'chat.error.card.copyDetails')}</Button>
           </div>
-          <pre className="mt-1 max-h-36 max-w-full overflow-auto whitespace-pre-wrap break-words text-2xs leading-4 text-muted-foreground">{details}</pre>
-        </div>
-      </details>}
+          <pre className="mt-1 max-h-36 max-w-full overflow-auto whitespace-pre-wrap break-words text-caption text-muted-foreground">{details}</pre>
+      </Disclosure>}
     </div>
   </section>
 }
