@@ -123,8 +123,8 @@ export const HIDDEN_ENTRY_SIZE = { width: 1280, height: 720 } as const;
 /**
  * 标签在侧栏里的尺寸要保持不变这么久，才记成它的「上次侧栏尺寸」（见 `BrowserEntryPlacementInput.hiddenSize`）。
  * 右栏收起、展开时网页仍按侧栏排版，宽度一帧帧变化（实测收起约 250 毫秒从 365 缩到 0），动画中途的尺寸不能记；
- * 拖宽侧栏、改窗口大小同理，停稳了再记。收放动画是 `--sidebar-layout-motion-duration`（240 毫秒），取 400 毫秒；
- * 多出的 160 毫秒余量**无依据**（Codex 没有这一步：它在侧栏开始收起时就把标签当作不可见，动画中途不记）。
+ * 拖宽侧栏、改窗口大小同理，停稳了再记。收放动画是 `--sidebar-layout-motion-duration`（220 毫秒），取 400 毫秒；
+ * 多出的 180 毫秒余量**无依据**（Codex 没有这一步：它在侧栏开始收起时就把标签当作不可见，动画中途不记）。
  */
 export const VISIBLE_SIZE_SETTLE_MS = 400;
 

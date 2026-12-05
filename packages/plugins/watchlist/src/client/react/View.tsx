@@ -389,7 +389,7 @@ export function createView(
                     aria-selected={active === index}
                     onPointerMove={() => setActive(index)}
                     onClick={() => openDetail(item)}
-                    className={`soft-ring relative flex min-h-10 cursor-default select-none items-center gap-3 rounded-md px-2 py-1.5 text-sm outline-none ${active === index ? "bg-accent text-accent-foreground soft-ring-active" : ""}`}
+                    className={`relative flex min-h-10 cursor-default select-none items-center gap-3 rounded-md px-2 py-1.5 text-sm outline-none ${active === index ? "bg-accent text-accent-foreground" : ""}`}
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-foreground">

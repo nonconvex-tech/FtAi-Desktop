@@ -870,7 +870,7 @@ function TargetPicker({
                           ? ""
                           : undefined
                       }
-                      className="soft-ring relative flex cursor-default select-none items-start gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[highlighted]:soft-ring-active"
+                      className="relative flex cursor-default select-none items-start gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground"
                       onPointerMove={() => combobox.hover(item.workspace.path)}
                       onClick={() => choose(item.workspace.path)}
                     >

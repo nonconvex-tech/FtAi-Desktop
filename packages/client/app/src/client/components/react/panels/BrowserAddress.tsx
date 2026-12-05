@@ -612,7 +612,7 @@ export function BrowserAddress({
                   data-suggestion-index={index}
                   data-suggestion-kind={item.kind}
                   data-highlighted={selected ? "" : undefined}
-                  className="browser-suggestion group soft-ring flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground outline-none data-[highlighted]:soft-ring-active"
+                  className="browser-suggestion group flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground outline-none"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(item)}
                 >

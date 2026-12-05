@@ -182,7 +182,7 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
           data-state={open ? "open" : "closed"}
           data-placeholder={selected ? undefined : ""}
           className={cn(
-            "flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm soft-ring focus:border-ring/70 focus:soft-ring-active placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
+            "flex h-10 w-full items-center justify-between rounded-md border border-input bg-background px-3 py-2 text-sm soft-ring focus:border-ring/70 focus-visible:soft-ring-active placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1",
             className,
           )}
           onPointerDown={(event) => {
