@@ -16,8 +16,7 @@ import { isVisualizeMcpTool } from '@/lib/mcp-app-host'
 import { findMcpAppScrollHost, isMcpAppHostInView } from '@/lib/mcp-app-geometry'
 import { mcpAppKey, type McpAppEntry } from '@/stores/react/mcp-apps'
 import type { ChatItem } from '@/types'
-import { Button, IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { Button, IconButton, Tooltip } from '@ftai/design-system'
 
 const NO_SUBSCRIBE = () => () => {}
 
@@ -230,7 +229,7 @@ function Surface({
 }
 
 function SurfaceButton({ label, onClick, children }: { label: string; onClick(): void; children: ReactNode }) {
-  return <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" className="border border-border/60 bg-background/80 text-muted-foreground backdrop-blur-sm hover:bg-background hover:text-foreground" label={label} onClick={onClick} icon={children} /></TooltipTrigger><TooltipContent side="left">{label}</TooltipContent></Tooltip>
+  return <Tooltip content={label} side="left"><IconButton variant="secondary" size="sm" label={label} onClick={onClick} icon={children} /></Tooltip>
 }
 
 /** 最小 MCP 标签面板只登记挂载点，返回聊天和切标签都经 moveBefore 复用原 iframe。 */
@@ -253,7 +252,7 @@ export function McpAppPanel({ hidden = false }: { hidden?: boolean }) {
         if (next < 0) return
         event.preventDefault(); mcpApps.setMode(tabs[next].key, 'fullscreen'); document.getElementById('mcp-tab-'+tabs[next].instanceId)?.focus()
       }}>{mcpAppTitle(tab.item)}</Button>)}
-    </div><IconButton variant="ghost" size="sm" label={t('chat.mcpApp.exitSidePanel')} title={t('chat.mcpApp.exitSidePanel')} onClick={() => mcpApps.setMode(active.key, 'inline')} icon={<IconMinimize className="size-3.5" aria-hidden="true" />} /></div>
+    </div><IconButton variant="ghost" size="sm" label={t('chat.mcpApp.exitSidePanel')} title={t('chat.mcpApp.exitSidePanel')} onClick={() => mcpApps.setMode(active.key, 'inline')} icon={<IconMinimize aria-hidden="true" />} /></div>
     <div ref={host} id={"mcp-panel-"+active.instanceId} role="tabpanel" aria-labelledby={"mcp-tab-"+active.instanceId} className="relative min-h-0 flex-1" data-mcp-app-panel-host={active.item.id} />
   </aside>
 }

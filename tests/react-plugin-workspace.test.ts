@@ -132,5 +132,5 @@ it("仅显式有效目标可转正，卸载后的旧操作不改会话、提示�
   await h.unmount();
   await expect(ensure("a")).rejects.toThrow("unknown_session");
   notice.showNotice("error", "stale");
-  expect(h.app.foundation.notices.store.getState().notice).toBeNull();
+  expect(h.app.foundation.notices.store.getState().notices).toHaveLength(0);
 });

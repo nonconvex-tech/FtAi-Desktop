@@ -1,5 +1,6 @@
 import { withThemeByClassName } from "@storybook/addon-themes"
 import type { Decorator, Preview, ReactRenderer } from "@storybook/react-vite"
+import { TooltipProvider } from "@ftai/design-system"
 import { applyMotionSpeed } from "../src/docs/motion-speed"
 import "../src/styles/index.css"
 
@@ -14,6 +15,12 @@ const preview: Preview = {
     // 应用用 .dark 类切主题（祖先选择器 .dark *），加在 <html> 上
     withThemeByClassName<ReactRenderer>({ themes: { light: "", dark: "dark" }, defaultTheme: "light" }),
     withMotionSpeed,
+    // 与应用根部一样挂一个 TooltipProvider：带提示的组件（芯片的移除键、说明提示）都依赖它
+    (Story) => (
+      <TooltipProvider>
+        <Story />
+      </TooltipProvider>
+    ),
   ],
   globalTypes: {
     motion: {

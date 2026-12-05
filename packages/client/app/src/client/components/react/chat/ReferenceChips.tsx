@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import { IconFileCode, IconMessage, IconPencil, IconQuote, IconX } from '@tabler/icons-react'
@@ -14,66 +14,33 @@ import { reviewCommentLocation, type ReviewComment } from '@/lib/review-comment'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
-import { IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { Chip, HoverCard, HoverCardContent, HoverCardTrigger, IconButton, Tooltip } from '@ftai/design-system'
 
 /**
  * 输入框草稿里的引用：三种数量芯片（审阅评论、对话批注、文件选区）与逐条引用 pill，分别是
  * ReviewCommentChip / MessageAnnotationChip / FileSelectionReferenceChip / ReferencePill。
  * 不传 onRemove 即只读（已发送消息里用）；删除沿用调用方的逐条删除入口，组件不持有引用数组。
+ * 数量芯片的详情里有删除、编辑按钮，要能移进去操作，用 HoverCard 而不是只作标签的 Tooltip。
  */
 
-// 数量芯片的触发器是自带样式的原生按钮，没有悬停底色。
-const CHIP_TRIGGER =
-  'soft-ring focus-visible:soft-ring-active inline-flex h-7 items-center gap-1.5 rounded-lg border border-border/70 bg-background px-2 text-xs font-medium text-foreground shadow-xs'
 // 浮层每行的操作按钮：平时隐藏且不接指针，行悬停或键盘聚焦时显现。
 const ROW_ACTION =
-  'pointer-events-none shrink-0 text-muted-foreground opacity-0 hover:bg-transparent hover:text-foreground active:bg-transparent group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
+  'pointer-events-none shrink-0 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'
 
-/** 芯片外层：可删除时右侧悬停浮出描边圆形「全部删除」，前面用遮罩让数量文案尾部渐隐；芯片不为它预留宽度。 */
-function ChipShell({
-  children,
-  removeAllLabel,
-  onRemoveAll,
-}: {
-  children: ReactNode
-  removeAllLabel: string
-  onRemoveAll?(): void
-}) {
+/** 数量芯片：芯片本体是详情浮层的触发器（悬停或键盘聚焦打开），可删除时末尾常驻「全部删除」。 */
+function CountChip({ label, removeAllLabel, onRemoveAll }: { label: string; removeAllLabel: string; onRemoveAll?(): void }) {
   return (
-    <div className="group/chip relative inline-flex">
-      {children}
-      {onRemoveAll && (
-        <>
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-y-px right-px z-10 w-12 rounded-r-xl bg-linear-to-r from-transparent via-background/90 to-background opacity-0 group-hover/chip:opacity-100 group-focus-within/chip:opacity-100"
-          />
-          <IconButton
-            size="xs"
-            variant="ghost"
-            className="absolute right-1.5 top-1/2 z-20 size-5 shrink-0 -translate-y-1/2 rounded-full border border-border bg-background text-foreground opacity-0 hover:bg-background group-hover/chip:opacity-100 group-focus-within/chip:opacity-100 [&_svg]:size-3"
-            label={removeAllLabel}
-            onClick={(event) => {
-              event.stopPropagation()
-              onRemoveAll()
-            }}
-            icon={<IconX className="size-3" />}
-          />
-        </>
+    <HoverCardTrigger asChild>
+      {onRemoveAll ? (
+        <Chip tabIndex={0} icon={<IconMessage />} onRemove={onRemoveAll} removeLabel={removeAllLabel}>
+          {label}
+        </Chip>
+      ) : (
+        <Chip tabIndex={0} icon={<IconMessage />}>
+          {label}
+        </Chip>
       )}
-    </div>
-  )
-}
-
-function ChipTrigger({ icon, label }: { icon: ReactNode; label: string }) {
-  return (
-    <TooltipTrigger asChild>
-      <button type="button" className={CHIP_TRIGGER} aria-label={label}>
-        {icon}
-        <span>{label}</span>
-      </button>
-    </TooltipTrigger>
+    </HoverCardTrigger>
   )
 }
 
@@ -109,7 +76,7 @@ export function ReviewCommentChip({
   useEffect(() => cancelFrame, [])
   /**
    * 文件路径提示经 body Portal 渲染，不是详情浮层的 DOM 后代：
-   * 关闭请求延后一帧再消费，指针进入二级提示时详情保持打开。
+   * 关闭请求延后一帧再消费，路径提示开着时详情保持打开。
    */
   function closeWhenSafe() {
     cancelFrame()
@@ -151,20 +118,19 @@ export function ReviewCommentChip({
     setOpen(false)
   }
   return (
-    <ChipShell
-      removeAllLabel={t('chat.quote.removeAllReviewComments')}
-      onRemoveAll={onRemove && (() => onRemove(comments.map((item) => item.id)))}
+    <HoverCard
+      open={open}
+      onOpenChange={(next) => (next ? keepOpen() : requestClose())}
     >
-      <Tooltip
-        open={open}
-        onOpenChange={(next) => (next ? keepOpen() : requestClose())}
-        disableHoverableContent={false}
-      >
-        <ChipTrigger icon={<IconMessage className="size-3.5 shrink-0 text-muted-foreground" />} label={label} />
-        <TooltipContent
+      <CountChip
+        label={label}
+        removeAllLabel={t('chat.quote.removeAllReviewComments')}
+        onRemoveAll={onRemove && (() => onRemove(comments.map((item) => item.id)))}
+      />
+        <HoverCardContent
           side="top"
           align="start"
-          className="w-88 max-w-[calc(100vw-1rem)] p-0 text-left"
+          className="w-88 max-w-[calc(100vw-1rem)] p-0"
           onPointerEnter={keepOpen}
           onPointerLeave={requestClose}
         >
@@ -181,23 +147,19 @@ export function ReviewCommentChip({
                     <Tooltip
                       open={pathOpen === comment.id}
                       onOpenChange={(next) => updatePath(comment.id, next)}
-                      disableHoverableContent={false}
+                      content={displayWorkspaceFilePath(comment.path, { cwd, homeDir })}
+                      side="top"
                     >
-                      <TooltipTrigger asChild>
-                        <button
-                          type="button"
-                          className="soft-ring rounded-sm font-medium text-link hover:underline focus-visible:soft-ring-active"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            openFile(comment)
-                          }}
-                        >
-                          {displayFileName(comment.path)}
-                        </button>
-                      </TooltipTrigger>
-                      <TooltipContent side="top" className="max-w-80 break-all">
-                        {displayWorkspaceFilePath(comment.path, { cwd, homeDir })}
-                      </TooltipContent>
+                      <button
+                        type="button"
+                        className="soft-ring rounded-sm font-medium text-link hover:underline focus-visible:soft-ring-active"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          openFile(comment)
+                        }}
+                      >
+                        {displayFileName(comment.path)}
+                      </button>
                     </Tooltip>
                     <span className="text-foreground">
                       {t(comment.side === 'left' ? 'chat.quote.reviewCommentSideLeft' : 'chat.quote.reviewCommentSideRight')}
@@ -213,7 +175,7 @@ export function ReviewCommentChip({
                 {onRemove && (
                   <IconButton
                     size="xs"
-                    variant="ghost"
+                    variant="subtle"
                     className={ROW_ACTION}
                     label={t('chat.quote.removeReviewComment', { location: reviewCommentLocation(comment) })}
                     onClick={() => onRemove([comment.id])}
@@ -223,9 +185,8 @@ export function ReviewCommentChip({
               </div>
             ))}
           </div>
-        </TooltipContent>
-      </Tooltip>
-    </ChipShell>
+        </HoverCardContent>
+    </HoverCard>
   )
 }
 
@@ -243,14 +204,13 @@ export function MessageAnnotationChip({
     [open, setOpen] = useState(false)
   const label = t('chat.quote.annotationCount', { count: annotations.length })
   return (
-    <ChipShell
-      removeAllLabel={t('chat.quote.removeAllAnnotations')}
-      onRemoveAll={onRemove && (() => onRemove(annotations.map((item) => item.reference.id)))}
-    >
-      {/* 全局 Tooltip 默认禁止鼠标移入内容；这里有删除按钮，必须局部保留 hover bridge。 */}
-      <Tooltip open={open} onOpenChange={setOpen} disableHoverableContent={false}>
-        <ChipTrigger icon={<IconMessage className="size-3.5 shrink-0 text-muted-foreground" />} label={label} />
-        <TooltipContent side="top" align="start" className="w-80 max-w-[calc(100vw-1rem)] p-0 text-left">
+    <HoverCard open={open} onOpenChange={setOpen}>
+      <CountChip
+        label={label}
+        removeAllLabel={t('chat.quote.removeAllAnnotations')}
+        onRemoveAll={onRemove && (() => onRemove(annotations.map((item) => item.reference.id)))}
+      />
+        <HoverCardContent side="top" align="start" className="w-80 max-w-[calc(100vw-1rem)] p-0">
           <div className="max-h-72 overflow-y-auto overscroll-contain" aria-label={label}>
             <div className="divide-y divide-border/60">
               {annotations.map((annotation) => (
@@ -271,7 +231,7 @@ export function MessageAnnotationChip({
                       {onEdit && (
                         <IconButton
                           size="xs"
-                          variant="ghost"
+                          variant="subtle"
                           className={ROW_ACTION}
                           label={t('chat.quote.editAnnotationComment', { number: annotation.number })}
                           onClick={(event) => {
@@ -286,7 +246,7 @@ export function MessageAnnotationChip({
                       {onRemove && (
                         <IconButton
                           size="xs"
-                          variant="ghost"
+                          variant="subtle"
                           className={ROW_ACTION}
                           label={t('chat.quote.removeAnnotation', { number: annotation.number })}
                           onClick={() => onRemove([annotation.reference.id])}
@@ -299,9 +259,8 @@ export function MessageAnnotationChip({
               ))}
             </div>
           </div>
-        </TooltipContent>
-      </Tooltip>
-    </ChipShell>
+        </HoverCardContent>
+    </HoverCard>
   )
 }
 
@@ -317,13 +276,13 @@ export function FileSelectionReferenceChip({
     [open, setOpen] = useState(false)
   const label = t('chat.quote.fileSelectionCount', { count: references.length })
   return (
-    <ChipShell
-      removeAllLabel={t('chat.quote.removeAllFileSelections')}
-      onRemoveAll={onRemove && (() => onRemove(references.map((item) => item.id)))}
-    >
-      <Tooltip open={open} onOpenChange={setOpen} disableHoverableContent={false}>
-        <ChipTrigger icon={<IconMessage className="size-3.5 shrink-0 text-muted-foreground" />} label={label} />
-        <TooltipContent side="top" align="start" className="w-max max-w-[min(24rem,calc(100vw-1rem))] p-1 text-left">
+    <HoverCard open={open} onOpenChange={setOpen}>
+      <CountChip
+        label={label}
+        removeAllLabel={t('chat.quote.removeAllFileSelections')}
+        onRemoveAll={onRemove && (() => onRemove(references.map((item) => item.id)))}
+      />
+        <HoverCardContent side="top" align="start" className="w-max max-w-[min(24rem,calc(100vw-1rem))] p-1">
           <div
             role="list"
             className="max-h-72 overflow-y-auto overscroll-contain"
@@ -335,21 +294,21 @@ export function FileSelectionReferenceChip({
                   {t('chat.quote.fileSelectionPreview', { text: fileSelectionPreview(reference.content ?? '') })}
                 </span>
                 {onRemove && (
+                  // 贴在三行预览的右上角，文字右侧留了 pr-5 给它
                   <IconButton
-                    size="xs"
-                    variant="ghost"
-                    className={'absolute right-2 top-0.5 size-4 ' + ROW_ACTION}
+                    variant="subtle"
+                    size="inline"
+                    className={'absolute right-1.5 top-0 ' + ROW_ACTION}
                     label={t('chat.quote.removeFileSelection', { number: index + 1 })}
                     onClick={() => onRemove([reference.id])}
-                    icon={<IconX className="size-3" />}
+                    icon={<IconX />}
                   />
                 )}
               </div>
             ))}
           </div>
-        </TooltipContent>
-      </Tooltip>
-    </ChipShell>
+        </HoverCardContent>
+    </HoverCard>
   )
 }
 
@@ -362,31 +321,19 @@ export function ReferencePill({ reference, onRemove }: { reference: ChatReferenc
   const label = referencePlaceholder(reference, fallback).replace(/^@/, '')
   // 过长时截断，提示不该变成滚动容器。
   const full = reference.content ? referenceTooltipContent(reference.content) : ''
-  const pill = (
-    <span
-      tabIndex={0}
-      className="soft-ring focus-visible:soft-ring-active group/pill inline-flex max-w-[18rem] items-center gap-1 rounded-md border border-border/60 bg-muted/80 px-1.5 py-0.5 text-2xs text-foreground shadow-xs"
-    >
-      <IconQuote className="size-2.5 shrink-0 text-muted-foreground" />
-      <span className="truncate">{label}</span>
-      {onRemove && (
-        <button
-          type="button"
-          className="soft-ring focus-visible:soft-ring-active shrink-0 rounded-sm text-muted-foreground opacity-0 group-hover/pill:opacity-100 focus-visible:opacity-100 hover:text-foreground"
-          aria-label={t('chat.quote.removeReference', { label })}
-          onClick={() => onRemove(reference.id)}
-        >
-          <IconX className="size-3" />
-        </button>
-      )}
-    </span>
-  )
-  // pointer 形态无内容可展开（整文件引用只有路径），不套 tooltip。
-  if (!full) return pill
+  const removal = onRemove ? { onRemove: () => onRemove(reference.id), removeLabel: t('chat.quote.removeReference', { label }) } : {}
+  // pointer 形态无内容可展开（整文件引用只有路径），不套 tooltip，芯片本体也不进 Tab 顺序。
+  if (!full)
+    return (
+      <Chip icon={<IconQuote />} className="max-w-[18rem]" {...removal}>
+        {label}
+      </Chip>
+    )
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{pill}</TooltipTrigger>
-      <TooltipContent className="max-w-md whitespace-pre-wrap text-left">{full}</TooltipContent>
+    <Tooltip content={<span className="whitespace-pre-wrap">{full}</span>}>
+      <Chip tabIndex={0} icon={<IconQuote />} className="max-w-[18rem]" {...removal}>
+        {label}
+      </Chip>
     </Tooltip>
   )
 }

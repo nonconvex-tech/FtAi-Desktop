@@ -10,20 +10,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   Button,
+  ConfirmDialog,
   IconButton,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   SettingsGroup,
   SettingsPage,
   SettingsRow,
   Switch,
   Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   useMessages,
 } from '@ftai/plugin-sdk/app'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
@@ -187,7 +180,7 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
             aria-label={t('cursor.title')}
             checked={cursorState.showCursor}
             disabled={cursorState.saving}
-            onCheckedChange={(show) => void cursor.setShowCursor(show)}
+            onChange={(event) => void cursor.setShowCursor(event.currentTarget.checked)}
           />}
         />
       </SettingsGroup>
@@ -198,19 +191,15 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
       <SettingsGroup
         title={t('permissions.title')}
         description={t('permissions.description')}
-        titleSuffix={<Tooltip>
-          <TooltipTrigger asChild>
-            <IconButton
-              variant="ghost"
-              size="xs"
-              className="icon-button-tertiary"
-              label={refreshLabel}
-              onClick={() => void refreshNow()}
-             icon={refreshState === 'refreshed'
-                ? <IconCheck className="size-3.5" />
-                : <IconRefresh className={'size-3.5' + (refreshState === 'refreshing' ? ' animate-spin' : '')} />} />
-          </TooltipTrigger>
-          <TooltipContent side="top">{refreshLabel}</TooltipContent>
+        titleSuffix={<Tooltip content={refreshLabel} side="top">
+          <IconButton
+            variant="subtle"
+            size="xs"
+            label={refreshLabel}
+            onClick={() => void refreshNow()}
+            icon={refreshState === 'refreshed'
+              ? <IconCheck className="size-3.5" />
+              : <IconRefresh className={'size-3.5' + (refreshState === 'refreshing' ? ' animate-spin' : '')} />} />
         </Tooltip>}
       >
         {PERMISSION_ROWS.map((row) => {
@@ -225,8 +214,8 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
               {/* 已授权时不放按钮；未知与未授权都给，未知的按钮是「重试」而不是「去授权」。 */}
               {state !== 'granted' && <Button
                 variant="outline"
-                size="lg"
-                className="h-8 shrink-0 gap-2 px-3"
+                size="md"
+                className="shrink-0 gap-2 px-3"
                 disabled={busy !== null}
                 onClick={() => void request(row.kind)}
               >
@@ -248,8 +237,8 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
             description={app.bundleId}
             action={<Button
               variant="outline"
-              size="lg"
-              className="group h-8 shrink-0 gap-2 px-3"
+              size="md"
+              className="group shrink-0 gap-2 px-3"
               disabled={busy !== null}
               onClick={() => setPending(app)}
             >
@@ -262,20 +251,16 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
       {snapshot.error && <SettingsGroup variant="plain">
         <p role="alert" className="text-sm text-destructive">{t(errorKey(snapshot.error))}</p>
       </SettingsGroup>}
-      <Dialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null) }}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('apps.removeConfirmTitle', { name: pending?.name || pending?.bundleId || '' })}</DialogTitle>
-            <DialogDescription>{t('apps.removeConfirmDescription')}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button size="xl" variant="ghost" onClick={() => setPending(null)}>{t('apps.cancel')}</Button>
-            <Button size="xl" variant="destructive" disabled={busy !== null} onClick={() => { if (pending) void remove(pending) }}>
-              {t('apps.confirmRemove')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* onConfirm 不返回 Promise：确认后立即关框，移除的进度由行内按钮表示 */}
+      <ConfirmDialog
+        open={pending !== null}
+        onOpenChange={(open) => { if (!open) setPending(null) }}
+        title={t('apps.removeConfirmTitle', { name: pending?.name || pending?.bundleId || '' })}
+        description={t('apps.removeConfirmDescription')}
+        confirmLabel={t('apps.confirmRemove')}
+        destructive
+        onConfirm={() => { if (pending) void remove(pending) }}
+      />
     </SettingsPage>
   }
   return ComputerUseSettings

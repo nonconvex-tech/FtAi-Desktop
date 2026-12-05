@@ -9,12 +9,6 @@
   overflow-y: auto;
   padding: var(--agent-interaction-overlay-inset);
 }
-.react-agent-interactions .agent-interaction-manual-input:focus,
-.react-agent-interactions .agent-interaction-manual-input:focus-visible {
-  border-color: transparent;
-  outline: none;
-  box-shadow: none;
-}
 /* out-in 过渡：旧卡先淡出下移，结束后新卡再淡入。 */
 .react-agent-interactions .agent-interaction-switch {
   animation: react-interaction-enter var(--agent-interaction-motion-duration) var(--agent-interaction-motion-ease);

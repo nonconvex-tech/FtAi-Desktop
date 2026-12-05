@@ -10,7 +10,7 @@ import { createFeatureHost } from '@/stores/react/feature-host'
 import { createShell } from '@/stores/react/shell'
 import { ApplicationProvider } from '@/composables/react/useApplication'
 import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
-import { TooltipProvider } from '@/components/react/ui/Tooltip'
+import { TooltipProvider } from '../packages/design-system/src/index.ts'
 import { Workspace } from '@/components/react/chat/Workspace'
 import { applicationFixture, hostSession, question } from './helpers/react-application'
 

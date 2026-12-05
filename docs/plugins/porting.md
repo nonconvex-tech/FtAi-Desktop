@@ -279,7 +279,7 @@ pnpm publish --access public
 | `.vue` 单文件组件                                 | `.tsx` 组件，通常由 `apply` 中的工厂函数创建，通过闭包取得状态和文案                                                                                              |
 | `ref`、`computed`                                 | `useState`；插件状态用 `useSyncExternalStore` 订阅                                                                                                                |
 | `onMounted`、`onUnmounted`                        | `useEffect` 和它的清理函数                                                                                                                                        |
-| `v-model`、`:model-value` + `@update:model-value` | 受控属性：`Switch` 用 `checked` 和 `onCheckedChange`，`Input` 用 `value` 和 `onChange`，`Dialog` 用 `open` 和 `onOpenChange`，单选组用 `value` 和 `onValueChange` |
+| `v-model`、`:model-value` + `@update:model-value` | 受控属性：`Switch` 用 `checked` 和 `onChange`，`Input` 用 `value` 和 `onChange`，`Dialog` 用 `open` 和 `onOpenChange`，单选组用 `value` 和 `onValueChange` |
 | `emit`                                            | 显式声明的 `onXxx` 属性                                                                                                                                           |
 | 默认插槽                                          | `children`                                                                                                                                                        |
 | 具名插槽（如 `#action`）                          | `ReactNode` 类型的属性（如 `action`）                                                                                                                             |
@@ -304,7 +304,7 @@ pnpm publish --access public
 | `isAppShortcut(combo)`                                     | `useAppShortcut()` 返回的函数；`keyCombo(event)` 不变 |
 | `useShellNotice()`                                         | 不变，`showNotice` 新增第三个参数 `{ page }`          |
 | `useNotice()` 和 `NoticeToast`                             | `useShellNotice()`，页面或弹窗中传入 `{ page: true }` |
-| `ConfirmDialog`                                            | 用 `Dialog` 系列组件组合                              |
+| `ConfirmDialog`                                            | 同名组件，`open`、`onOpenChange`、`onConfirm` 等属性  |
 | `ScrollArea` 的 `viewportClass`，以及 `ScrollBar`          | `viewportClassName`、`scrollbars`                     |
 | `SettingsRow` 的 `#action` 插槽                            | `action` 属性，补充内容用 `content` 或 `children`     |
 | `PageHeading` 的 `#titleSuffix`、`#actions` 插槽和 `level` | `titleSuffix`、`actions` 属性，没有 `level`           |

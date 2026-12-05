@@ -11,7 +11,6 @@
   --watchlist-toolbar-search-width: 320px;
   --watchlist-toolbar-search-min-width: 120px;
   --watchlist-toolbar-search-icon-width: 28px;
-  --watchlist-toolbar-input-height: 28px;
   --watchlist-group-bar-height: 32px;
   /* 自选列表左内距：并入代码列宽（见 WATCHLIST_BASE_COLUMN_WIDTHS），随 sticky 列固定。 */
   --watchlist-list-inset: 12px;
@@ -153,14 +152,12 @@
 .watchlist-tab-strip-track {
   scrollbar-width: thin;
   /* 常显，颜色同应用全局滚动条的悬停态 */
-  scrollbar-color: var(--border-heavy) transparent;
+  scrollbar-color: var(--border-strong) transparent;
 }
 
 .watchlist-toolbar-search { min-width: 0; flex: 0 1 var(--watchlist-toolbar-search-width); }
 
 .watchlist-toolbar-search.is-collapsed { flex: 0 0 var(--watchlist-toolbar-search-icon-width); }
-
-.watchlist-search-input { height: var(--watchlist-toolbar-input-height); }
 
 /* 首列在 5px 单元格 padding 之外再加列表左内距；外层不留白，保证 sticky 列与静止内容同基准。 */
 .watchlist-list-table :is(th, td):first-child { padding-left: calc(5px + var(--watchlist-list-inset)); }

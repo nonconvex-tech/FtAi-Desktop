@@ -47,7 +47,7 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, features,
   const ready = useStore(workspace.store, s => s.ready)
   const session = useStore(workspace.store, s => sessionId ? s.sessions.get(sessionId) : undefined)
   const streaming = useStore(application.chat.store, state => session ? !!state.sessions.get(session.id)?.running : false)
-  const notice = useStore(application.foundation.notices.store, state => !!state.notice)
+  const notice = useStore(application.foundation.notices.store, state => state.notices.length > 0)
   const shell = useOptionalShell()
   const visible = useSyncExternalStore(shell?.panels.store.subscribe ?? noSubscription, () => !!session && application.isSessionVisible(session.id))
   const settingsOpen = useSyncExternalStore(shell?.store.subscribe ?? noSubscription, () => shell?.store.getState().settingsOpen ?? false)

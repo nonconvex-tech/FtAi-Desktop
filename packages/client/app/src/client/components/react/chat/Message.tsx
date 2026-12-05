@@ -21,7 +21,7 @@ import { Blocks, CopyButton, ErrorCard } from './Blocks'
 import { AnswerCards, Outputs } from './Outputs'
 import { AttachmentList } from './AttachmentList'
 import { FileSelectionReferenceChip, MessageAnnotationChip, ReferencePill, ReviewCommentChip } from './ReferenceChips'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { Tooltip } from '@ftai/design-system'
 import { HandoffMilestone } from '../panels/Worktrees'
 import { MessageAction, MessageEditCard } from './MessageEdit'
 import { TurnUsageButton } from './TurnUsage'
@@ -182,7 +182,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
       {editing ? <MessageEditCard sessionId={message.sessionId} cwd={cwd} /> : displayContent && <div className="user-message-bubble text-chat text-foreground">
         {/* 长消息默认收起：限高与底部渐隐只作用在正文层，展开按钮留在气泡内。 */}
         <div className={'user-message-content text-selectable'+(long && !expanded ? ' user-message-collapsed' : '')}><Markdown source={body} cwd={cwd} messageId={message.id} role="user" trusted stockCards={false} skills={resolvedSkills} /></div>
-        {digest ? <Tooltip><TooltipTrigger asChild><button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}><IconPrompt className="size-3" aria-hidden="true" />{t('chat.message.promptDigest.badge')}<IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="top">{t(expanded ? 'chat.message.promptDigest.hideOriginal' : 'chat.message.promptDigest.showOriginal')}</TooltipContent></Tooltip>
+        {digest ? <Tooltip content={t(expanded ? 'chat.message.promptDigest.hideOriginal' : 'chat.message.promptDigest.showOriginal')} side="top"><button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}><IconPrompt className="size-3" aria-hidden="true" />{t('chat.message.promptDigest.badge')}<IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" /></button></Tooltip>
           : long && <button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}><IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" />{t(expanded ? 'chat.message.collapse' : 'chat.message.expandAll')}</button>}
       </div>}
       {!editing && !embedded && <div className="absolute right-0 top-full mt-1 hidden items-center justify-end gap-1.5 text-xs text-muted-foreground group-hover:flex">

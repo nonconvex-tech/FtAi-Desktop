@@ -12,19 +12,15 @@ import {
   Button,
   IconButton,
   Dialog,
+  DialogBody,
   DialogContent,
-  DialogHeader,
   DialogFooter,
-  DialogTitle,
-  DialogDescription,
   MarkdownView,
   SettingsPage,
   SettingsGroup,
   SettingsRow,
   Switch,
   Tooltip,
-  TooltipTrigger,
-  TooltipContent,
   useMessages,
 } from '@ftai/plugin-sdk/app'
 import { useInternalUser } from '@ftai/plugin-sdk-internal/app'
@@ -56,7 +52,7 @@ function visibleNotes(state: UpdateState, locale: ReturnType<MessageScope['local
 }
 /** 状态行右侧的按钮：等用户动作的状态用主操作，其余用 outline。 */
 function StatusButton({ label, icon: Icon, onClick, primary, pending }: { label: string; icon: FeatureIcon; onClick(): void; primary?: boolean; pending?: boolean }) {
-  return <Button variant={primary ? 'primary' : 'outline'} size="lg" className="h-8 shrink-0 gap-2 px-3" disabled={pending} onClick={onClick}>
+  return <Button variant={primary ? 'primary' : 'outline'} size="md" className="shrink-0 gap-2 px-3" disabled={pending} onClick={onClick}>
     {pending ? <IconLoader2 className="size-4 animate-spin" /> : <Icon className="size-4" />}{label}
   </Button>
 }
@@ -86,11 +82,11 @@ export function createViews(runtime: Updater, messages: MessageScope) {
         </SettingsGroup>
         <SettingsGroup>
           <SettingsRow title={t('settings.autoDownload.title')} description={t('settings.autoDownload.description')} action={
-            <Switch checked={state.autoDownload} aria-label={t('settings.autoDownload.title')} onCheckedChange={value => { void runtime.setAutoDownload(value) }} />
+            <Switch checked={state.autoDownload} aria-label={t('settings.autoDownload.title')} onChange={event => { void runtime.setAutoDownload(event.currentTarget.checked) }} />
           } />
           {/* 关闭 Beta 必须写 stable；unset 会让内部身份再次进入默认灰度池。 */}
           <SettingsRow title={t('settings.betaChannel.title')} description={t('settings.betaChannel.description')} action={
-            <Switch checked={state.channel === 'beta'} aria-label={t('settings.betaChannel.title')} onCheckedChange={value => { void runtime.setChannel(value ? 'beta' : 'stable') }} />
+            <Switch checked={state.channel === 'beta'} aria-label={t('settings.betaChannel.title')} onChange={event => { void runtime.setChannel(event.currentTarget.checked ? 'beta' : 'stable') }} />
           } />
         </SettingsGroup>
         {state.preferenceError && <SettingsGroup variant="plain"><p role="alert" className="text-sm text-destructive">{t(state.preferenceError)}</p></SettingsGroup>}
@@ -104,14 +100,14 @@ export function createViews(runtime: Updater, messages: MessageScope) {
         ? progress === null ? t('sidebar.downloadingVersion', { version: state.update.version }) : t('sidebar.downloadingProgress', { version: state.update.version, percent: n(progress) })
         : installing ? t('sidebar.installingVersion', { version: state.update.version })
           : t(state.status === 'ready-to-install' ? 'sidebar.readyVersion' : 'sidebar.newVersion', { version: state.update.version })
-      return <Tooltip><TooltipTrigger asChild>
+      return <Tooltip content={label} side="right">
         <IconButton variant="ghost" size="xl" className="app-shell-rail-button relative" label={label} onClick={runtime.openDialog} icon={<span className="inline-flex size-6 items-center justify-center rounded-full bg-primary text-primary-foreground">
             {downloading && progress !== null ? <svg className="size-4 -rotate-90" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.3" strokeWidth="2" />
               <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" pathLength="100" strokeDasharray="100" strokeDashoffset={100 - progress} className="transition-[stroke-dashoffset] motion-reduce:transition-none" />
             </svg> : downloading || installing ? <IconLoader2 className="size-4 animate-spin" /> : <IconArrowUp className="size-4" />}
           </span>} />
-      </TooltipTrigger><TooltipContent side="right">{label}</TooltipContent></Tooltip>
+      </Tooltip>
     },
     Overlay() {
       const scope = useMessages(messages), { t, n } = scope, state = useState(), internal = useInternalUser()
@@ -127,39 +123,42 @@ export function createViews(runtime: Updater, messages: MessageScope) {
         const divisor = value >= 1024 ** 2 ? 1024 ** 2 : value >= 1024 ? 1024 : 1, digits = divisor === 1 ? 0 : 1
         return n(value / divisor, { style: 'unit', unit: divisor === 1 ? 'byte' : divisor === 1024 ? 'kilobyte' : 'megabyte', unitDisplay: 'short', minimumFractionDigits: digits, maximumFractionDigits: digits })
       }
+      const progressVisible = state.status === 'downloading' || state.status === 'installing'
       const downloaded = state.totalBytes ? t('progressBytes', { downloaded: bytes(state.downloadedBytes), total: bytes(state.totalBytes) }) : state.downloadedBytes ? bytes(state.downloadedBytes) : t('preparingDownload')
       return <Dialog open={state.dialogOpen} onOpenChange={runtime.setDialogOpen}>
-        <DialogContent className="max-w-xl" hideClose={locked} onOpenAutoFocus={() => {
+        <DialogContent size="lg" showClose={!locked} title={<span className="flex items-center gap-3">
+          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted/70"><Icon className={`size-5 ${iconColor} ${busy ? 'animate-spin' : ''}`} /></span>
+          <span className="min-w-0">{title}</span>
+        </span>} description={description} onOpenAutoFocus={() => {
           const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
           const menuId = active?.closest('[role="menu"]')?.id
           returnFocus.current = menuId ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menuId)}"]`) ?? active : active
         }} onCloseAutoFocus={event => { if (returnFocus.current?.isConnected) { event.preventDefault(); returnFocus.current.focus() } }}>
-          <DialogHeader><div className="flex items-start gap-3 pr-7">
-            <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full bg-muted/70"><Icon className={`size-5 ${iconColor} ${busy ? 'animate-spin' : ''}`} /></div>
-            <div className="min-w-0 text-left"><DialogTitle>{title}</DialogTitle><DialogDescription className="mt-1.5 leading-5">{description}</DialogDescription></div>
-          </div></DialogHeader>
-          {/* 50vh：窗口最矮（500px）时只滚说明本身，弹窗外层不再出第二条滚动条。 */}
-          {notes && <div className="max-h-[min(24rem,50vh)] overflow-y-auto rounded-lg border border-border/70 bg-muted/35 px-3.5 py-3">
-            <div className="mb-1.5 text-xs font-medium text-foreground">{t('releaseNotes')}</div><MarkdownView source={notes} allowRemoteImages />
-          </div>}
-          {(state.status === 'downloading' || state.status === 'installing') && <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs text-muted-foreground"><span>{state.status === 'installing' ? t('installingProgress') : downloaded}</span><span>{progress !== null && n(progress / 100, { style: 'percent', maximumFractionDigits: 0 })}</span></div>
-            <div role="progressbar" aria-label={title} aria-valuenow={progress ?? undefined} aria-valuemin={0} aria-valuemax={100} className={progress === null && state.status !== 'installing' ? 'settings-meter is-indeterminate' : 'settings-meter'} style={{ '--settings-meter-value': `${state.status === 'installing' ? 100 : progress ?? 0}%`, '--settings-meter-color': 'var(--primary)' } as CSSProperties}>
-              <span className="settings-meter-fill" />
-            </div>
-          </div>}
+          {/* 没有说明与进度时不放正文，标题下直接是按钮 */}
+          {(notes || progressVisible) && <DialogBody className="space-y-4">
+            {/* 50vh：窗口最矮（500px）时只滚说明本身，弹窗外层不再出第二条滚动条。 */}
+            {notes && <div className="max-h-[min(24rem,50vh)] overflow-y-auto rounded-lg border border-border/70 bg-muted/35 px-3.5 py-3">
+              <div className="mb-1.5 text-xs font-medium text-foreground">{t('releaseNotes')}</div><MarkdownView source={notes} allowRemoteImages />
+            </div>}
+            {progressVisible && <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-muted-foreground"><span>{state.status === 'installing' ? t('installingProgress') : downloaded}</span><span>{progress !== null && n(progress / 100, { style: 'percent', maximumFractionDigits: 0 })}</span></div>
+              <div role="progressbar" aria-label={title} aria-valuenow={progress ?? undefined} aria-valuemin={0} aria-valuemax={100} className={progress === null && state.status !== 'installing' ? 'settings-meter is-indeterminate' : 'settings-meter'} style={{ '--settings-meter-value': `${state.status === 'installing' ? 100 : progress ?? 0}%`, '--settings-meter-color': 'var(--primary)' } as CSSProperties}>
+                <span className="settings-meter-fill" />
+              </div>
+            </div>}
+          </DialogBody>}
           <DialogFooter>
             {state.status === 'ready-to-install' ? <>
-              {!locked && <Button size="xl" variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('later')}</Button>}
-              <Button size="xl" variant="primary" onClick={() => { void runtime.installAndRestart() }}><IconRefresh className="size-4" />{t('restartNow')}</Button>
+              {!locked && <Button variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('later')}</Button>}
+              <Button variant="primary" onClick={() => { void runtime.installAndRestart() }}><IconRefresh className="size-4" />{t('restartNow')}</Button>
             </> : state.status === 'available' ? <>
-              <Button size="xl" variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('later')}</Button>
-              <Button size="xl" variant="primary" onClick={() => { void runtime.downloadAndInstall() }}><IconDownload className="size-4" />{t('downloadAndInstall')}</Button>
-            </> : state.status === 'latest' ? <Button size="xl" variant="primary" onClick={() => runtime.setDialogOpen(false)}>{t('gotIt')}</Button>
-              : state.status === 'error' ? <><Button size="xl" variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('close')}</Button><Button size="xl" variant="primary" onClick={() => { void runtime.retry() }}>{t('retry')}</Button></>
-                : state.status === 'checking' ? <Button size="xl" variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('close')}</Button>
-                  : busy ? <Button size="xl" variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('continueInBackground')}</Button>
-                    : <Button size="xl" variant="primary" onClick={() => { void runtime.checkForUpdates(true) }}>{t('checkForUpdates')}</Button>}
+              <Button variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('later')}</Button>
+              <Button variant="primary" onClick={() => { void runtime.downloadAndInstall() }}><IconDownload className="size-4" />{t('downloadAndInstall')}</Button>
+            </> : state.status === 'latest' ? <Button variant="primary" onClick={() => runtime.setDialogOpen(false)}>{t('gotIt')}</Button>
+              : state.status === 'error' ? <><Button variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('close')}</Button><Button variant="primary" onClick={() => { void runtime.retry() }}>{t('retry')}</Button></>
+                : state.status === 'checking' ? <Button variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('close')}</Button>
+                  : busy ? <Button variant="ghost" onClick={() => runtime.setDialogOpen(false)}>{t('continueInBackground')}</Button>
+                    : <Button variant="primary" onClick={() => { void runtime.checkForUpdates(true) }}>{t('checkForUpdates')}</Button>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

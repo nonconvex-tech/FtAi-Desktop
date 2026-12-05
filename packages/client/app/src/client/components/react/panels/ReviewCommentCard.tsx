@@ -4,8 +4,7 @@ import type { ReviewComment, ReviewCommentSide } from "@/types";
 import { reviewCommentEditorKeyAction } from "@/components/app/changes/review-comment-editor";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { cn } from "@ftai/design-system";
-import { Button, IconButton } from "@ftai/design-system";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
+import { Button, IconButton, Tooltip } from "@ftai/design-system";
 
 /**
  * 本地审阅评论卡：源码视图与行内 diff 共用。标题行在两种状态下都显示；
@@ -133,34 +132,31 @@ export function ReviewCommentCard({
           />
           <div className="mt-1.5 flex items-center justify-end gap-1.5">
             {comment && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <IconButton
-                    type="button"
-                    variant="ghost"
-                    size="xs"
-                    className="mr-auto text-muted-foreground hover:bg-transparent hover:text-destructive"
-                    label={deleteLabel}
-                    onClick={onDelete}
-                    icon={<IconTrash className="size-3" />}
-                  />
-                </TooltipTrigger>
-                <TooltipContent side="top">{deleteLabel}</TooltipContent>
+              <Tooltip content={deleteLabel} side="top">
+                <IconButton
+                  type="button"
+                  variant="subtle"
+                  size="xs"
+                  className="mr-auto"
+                  label={deleteLabel}
+                  onClick={onDelete}
+                  icon={<IconTrash className="size-3" />}
+                />
               </Tooltip>
             )}
             <Button
               type="button"
               variant="outline"
-              size="md"
-              className="h-6 px-2 text-2xs"
+              size="xs"
+              className="px-2"
               onClick={cancel}
             >
               {t("changes.reviewComment.cancel")}
             </Button>
             <Button
               variant="primary" type="submit"
-              size="md"
-              className="h-6 px-2 text-2xs"
+              size="xs"
+              className="px-2"
               disabled={!canSubmit}
             >
               {t(creating ? "changes.reviewComment.comment" : "changes.reviewComment.save")}
@@ -177,28 +173,25 @@ export function ReviewCommentCard({
           <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
             {comment?.comment}
           </span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                role="button"
-                tabIndex={0}
-                className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground hover:text-destructive"
-                aria-label={deleteLabel}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onDelete?.();
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onDelete?.();
-                }}
-              >
-                <IconTrash className="size-3" />
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="top">{deleteLabel}</TooltipContent>
+          <Tooltip content={deleteLabel} side="top">
+            <span
+              role="button"
+              tabIndex={0}
+              className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground hover:text-destructive"
+              aria-label={deleteLabel}
+              onClick={(event) => {
+                event.stopPropagation();
+                onDelete?.();
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                event.stopPropagation();
+                onDelete?.();
+              }}
+            >
+              <IconTrash className="size-3" />
+            </span>
           </Tooltip>
         </button>
       )}

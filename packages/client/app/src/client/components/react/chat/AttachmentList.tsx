@@ -16,7 +16,7 @@ import { attachmentFileCategory, fileExtension } from '@/lib/chat-attachment'
 import { cn } from '@ftai/design-system'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { Tooltip } from '@ftai/design-system'
 import { MessageImage } from './Images'
 
 function fileIcon(attachment: ChatAttachment) {
@@ -133,54 +133,49 @@ export function AttachmentList({
           format = fileExtension(attachment.name || attachment.path),
           Icon = fileIcon(attachment)
         return (
-          <Tooltip key={attachment.id}>
-            <TooltipTrigger asChild>
-              {attachment.kind === 'image' ? (
-                <span className="relative inline-flex shrink-0">
-                  <MessageImage
-                    path={attachment.hostAttachment ? undefined : attachment.canonicalPath ?? attachment.path}
-                    attachment={attachment.hostAttachment}
-                    name={attachment.name}
-                    thumbnail
-                    compact={!onlyImages}
-                    gallery={gallery}
-                    index={gallery.findIndex((image) => image.id === attachment.id)}
-                    openLabel={t('chat.attachments.previewTitle', { name: attachment.name })}
-                    title={t('chat.attachments.previewTitle', { name: attachment.name })}
-                    draggable={!onRemove}
-                  />
-                  {removeButton(attachment)}
+          <Tooltip key={attachment.id} content={attachment.path || attachment.name} side="top">
+            {attachment.kind === 'image' ? (
+              <span className="relative inline-flex shrink-0">
+                <MessageImage
+                  path={attachment.hostAttachment ? undefined : attachment.canonicalPath ?? attachment.path}
+                  attachment={attachment.hostAttachment}
+                  name={attachment.name}
+                  thumbnail
+                  compact={!onlyImages}
+                  gallery={gallery}
+                  index={gallery.findIndex((image) => image.id === attachment.id)}
+                  openLabel={t('chat.attachments.previewTitle', { name: attachment.name })}
+                  title={t('chat.attachments.previewTitle', { name: attachment.name })}
+                  draggable={!onRemove}
+                />
+                {removeButton(attachment)}
+              </span>
+            ) : (
+              <div
+                role="button"
+                tabIndex={0}
+                className="soft-ring relative flex h-[54px] w-64 max-w-full cursor-pointer items-center gap-2 rounded-xl border border-border/70 bg-background/80 px-2 pr-7 text-foreground shadow-xs hover:bg-accent/80 focus-visible:soft-ring-active"
+                aria-label={t('chat.attachments.reveal', { name: attachment.name })}
+                aria-busy={opening === attachment.id}
+                onClick={() => void reveal(attachment)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault()
+                  void reveal(attachment)
+                }}
+              >
+                <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                  <Icon className="size-6" aria-hidden="true" />
                 </span>
-              ) : (
-                <div
-                  role="button"
-                  tabIndex={0}
-                  className="soft-ring relative flex h-[54px] w-64 max-w-full cursor-pointer items-center gap-2 rounded-xl border border-border/70 bg-background/80 px-2 pr-7 text-foreground shadow-xs hover:bg-accent/80 focus-visible:soft-ring-active"
-                  aria-label={t('chat.attachments.reveal', { name: attachment.name })}
-                  aria-busy={opening === attachment.id}
-                  onClick={() => void reveal(attachment)}
-                  onKeyDown={(event) => {
-                    if (event.key !== 'Enter' && event.key !== ' ') return
-                    event.preventDefault()
-                    void reveal(attachment)
-                  }}
-                >
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-                    <Icon className="size-6" aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <FadeName text={extension ? attachment.name.slice(0, -(extension.length + 1)) : attachment.name} />
+                  <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                    {format ? format.toUpperCase() : t('chat.attachments.genericFormat')}
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <FadeName text={extension ? attachment.name.slice(0, -(extension.length + 1)) : attachment.name} />
-                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                      {format ? format.toUpperCase() : t('chat.attachments.genericFormat')}
-                    </span>
-                  </span>
-                  {removeButton(attachment)}
-                </div>
-              )}
-            </TooltipTrigger>
-            <TooltipContent side="top" className="max-w-96 break-all">
-              {attachment.path || attachment.name}
-            </TooltipContent>
+                </span>
+                {removeButton(attachment)}
+              </div>
+            )}
           </Tooltip>
         )
       })}

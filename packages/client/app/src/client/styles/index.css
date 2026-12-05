@@ -40,7 +40,6 @@
   --color-icon-primary: var(--icon-primary);
   --color-icon-secondary: var(--icon-secondary);
   --color-icon-tertiary: var(--icon-tertiary);
-  --color-border-heavy: var(--border-heavy);
   --color-border-light: var(--border-light);
 
   /* 介于 text-xs(12px) 与 text-[10px] 之间的辅助字号，用于路径/元信息等次级文本 */
@@ -454,7 +453,6 @@
   --market-crosshair-label: #76808f;
   /* 十字线标签的文字：两档底色都够深，深浅模式同为白字。 */
   --market-crosshair-label-foreground: #fff;
-  --border-heavy: color-mix(in oklab, var(--foreground) 12%, transparent);
   --border-light: color-mix(in oklab, var(--foreground) 5%, transparent);
   /* 开关关闭态轨道：比输入框描边收敛，暗色另取，见 .dark 分支。 */
   --switch-track: color-mix(in oklab, var(--foreground) 8%, transparent);
@@ -504,9 +502,9 @@
      内容底（0.185 / #181818）-> 卡片（0.24 / #212121）-> 描边（9% white）。 */
   --settings-card-bg: oklch(0.24 0 0);
   --settings-card-border: oklch(1 0 0 / 9%);
-  /* 画中画卡片：暗色页底（#181818）上黑色投影几乎看不出，浮在对话上的边界靠描边，提到 --border-heavy（16% 白），
+  /* 画中画卡片：暗色页底（#181818）上黑色投影几乎看不出，浮在对话上的边界靠描边，提到 --border-strong（18% 白），
      投影取最重的模态档（验收时深色下看不出投影，11-13）。 */
-  --agent-view-card-border: var(--border-heavy);
+  --agent-view-card-border: var(--border-strong);
   --agent-view-card-shadow: var(--modal-shadow);
   /* 卡片内分隔线必须弱于卡片外描边，否则行缝比卡片边缘还抢眼。 */
   --settings-card-divider: oklch(1 0 0 / 6%);
@@ -570,7 +568,6 @@
   --market-axis-text: #929aa5;
   --market-crosshair: #929aa5;
   --market-crosshair-label: #373a40;
-  --border-heavy: oklch(1 0 0 / 16%);
   --border-light: oklch(1 0 0 / 4%);
   /* 关闭态轨道从 24% 降到 14%：24% 叠在设置卡片上实测 L=0.510，是整张卡片里最亮的
      元素，比标题文字之外的任何东西都抢眼。关闭态应当是收敛的，亮度留给打开态的
@@ -652,11 +649,11 @@ html.platform-non-macos .app-main-inset:not(.app-shell-page-main) {
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
   }
-  /* thumb 颜色参考 Codex：静止态用前景 8% 的描边色，悬停滚动区时换重一档的颜色（即 --border-heavy：
-     浅色前景 12%、深色白 16%）。我们静止时不显示，看得见的时候指针总在区域里，所以只取悬停态这一档。
+  /* thumb 颜色参考 Codex：静止态用前景 8% 的描边色，悬停滚动区时换重一档的颜色（即 --border-strong：
+     浅色前景 18%、深色白 18%）。我们静止时不显示，看得见的时候指针总在区域里，所以只取悬停态这一档。
      自绘的 thumb（聊天区、ScrollArea、.scrollbar-visible）同用这一个 token。 */
   *:hover {
-    scrollbar-color: var(--border-heavy) transparent;
+    scrollbar-color: var(--border-strong) transparent;
   }
   /* 单写一个轴时另一轴会被算成 auto：竖向列表因滚动条占宽横向溢出、横向工具条因亚像素竖向溢出，
      都会冒出第二根滚动条。这里让另一轴不滚动；写在 base 层，同时写两个轴的 utility 仍然优先。 */
@@ -897,20 +894,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   app-region: no-drag;
 }
 
-/*
- * 拖窗区域按元素完整的盒子收集，不看祖先的裁剪：滚出视口的后代照样在标题栏上挖洞。
- * 滚动容器用这个类：只有容器自己可见的矩形退出拖窗，后代清掉继承来的声明，不再产生区域。
- * 只能写 initial：Chromium 把显式的 none 当成 no-drag。
- */
-.window-no-drag-clip {
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-
-.window-no-drag-clip > * {
-  -webkit-app-region: initial;
-  app-region: initial;
-}
+/* .window-no-drag-clip（滚动容器与弹层退出拖窗）在设计系统的 extend.css 里，弹层组件自带它。 */
 
 /* ============================================================
    App Shell 整体视口与顶栏遮罩（对齐 Codex App Shell 架构）
@@ -1238,41 +1222,20 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 .page-toolbar[data-size="window"] .thread-header-identity[data-project="false"] {
   padding-left: var(--page-toolbar-window-padding-inline);
 }
-.page-toolbar-button {
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-}
-.page-toolbar-button:hover {
-  background: var(--sidebar-row-fill);
-}
-.page-toolbar-button[aria-pressed="true"],
-.page-toolbar-button:active {
-  background: var(--sidebar-row-fill-strong);
-}
-
-/* 三级图标按钮（一级图标栏、窗口栏与页面工具栏的纯图标入口）：Tabler 把轮廓拆成多段 path，
-   半透明颜色会在 path 交叠处叠色发深。按钮自身仍用 --icon-tertiary（进度数字等文字不变），
-   直属图标改用不透明前景色、由整枚 svg 的 opacity 表达三级层级（先合成再混合）；
-   hover、展开、按下与当前态恢复前景色。 */
-.app-shell-rail-button,
-.page-toolbar-button,
-.icon-button-tertiary {
+/* 侧边导航栏的入口（导航项，不是按钮）：Tabler 把轮廓拆成多段 path，半透明颜色会在 path 交叠处叠色发深。
+   入口自身仍用 --icon-tertiary（进度数字等文字不变），直属图标改用不透明前景色、由整枚 svg 的 opacity 表达三级层级
+   （先合成再混合）；hover、展开、按下与当前页恢复前景色。工具栏与列表里的次级按钮用设计系统的 subtle。 */
+.app-shell-rail-button {
   color: var(--icon-tertiary);
 }
-.app-shell-rail-button:is(:hover, :active, [data-state="open"], [aria-current="page"]),
-.page-toolbar-button:is(:hover, :active, [aria-pressed="true"]),
-.icon-button-tertiary:is(:hover, :active, [data-state="open"], [aria-pressed="true"]) {
+.app-shell-rail-button:is(:hover, :active, [data-state="open"], [aria-current="page"]) {
   color: var(--foreground);
 }
-.app-shell-rail-button > svg,
-.page-toolbar-button > svg,
-.icon-button-tertiary > svg {
+.app-shell-rail-button > svg {
   color: var(--foreground);
   opacity: var(--icon-tertiary-opacity);
 }
-.app-shell-rail-button:is(:hover, :active, [data-state="open"], [aria-current="page"]) > svg,
-.page-toolbar-button:is(:hover, :active, [aria-pressed="true"]) > svg,
-.icon-button-tertiary:is(:hover, :active, [data-state="open"], [aria-pressed="true"]) > svg {
+.app-shell-rail-button:is(:hover, :active, [data-state="open"], [aria-current="page"]) > svg {
   opacity: 1;
 }
 
@@ -1378,12 +1341,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 
 /* 新功能引导卡片：主色底、白字，要从界面里跳出来，所以不用 popover 的中性底。 */
-.feature-tip-card {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  box-shadow: var(--popover-shadow);
-}
-
 /* 引导指着的入口：图标转主色，垫一层淡主色底，内圈一道主色描边呼吸；减少动态效果时描边不动。
    光圈画在按钮里面：导航栏的入口列横向裁切（overflow-x: hidden），向外扩的光圈左右会被切掉。
    双属性选择器压过导航按钮自己的底色、图标颜色与半透明（.app-shell-rail-button 及其 > svg）。 */
@@ -1517,12 +1474,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 [data-sidebar="sidebar"] .scroll-area-thumb {
   background: rgb(120 120 128 / 28%);
-}
-
-/* 基础 ScrollArea 与 Select 的视口隐藏原生滚动条：前者画覆盖式滚动条，后者不显示滚动条。 */
-[data-scroll-area-viewport],
-[data-select-viewport] {
-  scrollbar-width: none;
 }
 
 /* 侧栏平滑滚动遮罩（参考 Codex App 的侧栏）：
@@ -2015,7 +1966,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 .scrollbar-visible::-webkit-scrollbar-thumb {
   border-radius: 9999px;
-  background: var(--border-heavy);
+  background: var(--border-strong);
 }
 
 /*

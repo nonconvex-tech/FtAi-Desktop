@@ -37,16 +37,16 @@ import { resolveSessionWorkspace } from '@/lib/workspace'
 import { resolveOpenTarget } from '@/lib/open-target'
 import { revealInFileManagerKey } from '@/lib/reveal-label'
 import { BROWSER_BLANK_URL, compactBrowserAddress } from '@shared/browser/browser-navigation'
+import { formatShortcut } from '@/lib/keybinding-utils'
 import {
   DropdownMenu,
-  DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator
-} from '../ui/DropdownMenu'
-import { IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import { ShortcutHint } from '../common/ShortcutHint'
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  IconButton,
+  Tooltip
+} from '@ftai/design-system'
 export const TAB_DRAG_TYPE = 'application/x-ftai-side-panel-tab'
 
 /** 拖着标签悬停多久激活所指标签（与 VS Code 的 DRAG_OVER_OPEN_TAB_THRESHOLD 同值）。 */
@@ -492,37 +492,27 @@ export const TabsBar = memo(function TabsBar({
                     onDragEnd={panels.endDrag}
                   >
                     <TabIcon tab={tab} dimmed={dimmed} />
-                    {tip ? (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <span className={titleClass}>{label}</span>
-                        </TooltipTrigger>
-                        <TooltipContent side="bottom" className="max-w-80 break-all">{tip}</TooltipContent>
-                      </Tooltip>
-                    ) : (
+                    <Tooltip content={tip} side="bottom">
                       <span className={titleClass}>{label}</span>
-                    )}
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            type="button"
-                            tabIndex={-1}
-                            className={
-                              'tab-strip-close soft-ring focus-visible:soft-ring-active ' +
-                              (active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')
-                            }
-                            aria-label={t('sidePanel.tabs.close')}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              closeFromPointer(tab.id)
-                            }}
-                            onDoubleClick={(e) => e.stopPropagation()}
-                          >
-                            <IconX className="size-3" />
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent side="bottom">{t('sidePanel.tabs.close')}</TooltipContent>
+                    </Tooltip>
+                      <Tooltip content={t('sidePanel.tabs.close')} side="bottom">
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          className={
+                            'tab-strip-close soft-ring focus-visible:soft-ring-active ' +
+                            (active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')
+                          }
+                          aria-label={t('sidePanel.tabs.close')}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            closeFromPointer(tab.id)
+                          }}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
+                          <IconX className="size-3" />
+                        </button>
                       </Tooltip>
                   </div>
                 )}
@@ -543,28 +533,23 @@ export const TabsBar = memo(function TabsBar({
                 if (actions.length) setMenu(true)
               }}
             >
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <IconButton
-                    variant="ghost"
-                    size="sm"
-                    className="window-no-drag shrink-0 rounded-none bg-transparent text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground active:bg-transparent group-data-[state=open]/add:text-foreground"
-                    label={t('sidePanel.tabs.addTab')}
-                    aria-haspopup="menu"
-                    onClick={() => add()}
-                    onKeyDown={(e) => {
-                      if (isMenuKey(e)) {
-                        e.preventDefault()
-                        if (actions.length) setMenu(true)
-                      }
-                    }}
-                    icon={<IconPlus />}
-                  />
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="flex items-center gap-2">
-                  {t('sidePanel.tabs.addTab')}
-                  <ShortcutHint keys="mod+t" />
-                </TooltipContent>
+              <Tooltip content={t('sidePanel.tabs.addTab')} shortcut={formatShortcut('mod+t')} side="bottom">
+                <IconButton
+                  variant="subtle"
+                  size="sm"
+                  className="window-no-drag shrink-0"
+                  label={t('sidePanel.tabs.addTab')}
+                  aria-haspopup="menu"
+                  aria-expanded={menu}
+                  onClick={() => add()}
+                  onKeyDown={(e) => {
+                    if (isMenuKey(e)) {
+                      e.preventDefault()
+                      if (actions.length) setMenu(true)
+                    }
+                  }}
+                  icon={<IconPlus />}
+                />
               </Tooltip>
             </div>
           </DropdownMenuTrigger>
@@ -572,15 +557,13 @@ export const TabsBar = memo(function TabsBar({
             align="start"
             side="bottom"
             sideOffset={4}
-            className="w-48 p-1"
+            className="w-48"
             aria-label={t('sidePanel.newTab.tools')}
             onCloseAutoFocus={(e) => e.preventDefault()}
           >
             {actions.map(({ id, icon: Icon, label, shortcut, run }) => (
-              <DropdownMenuItem key={id} className="cursor-pointer [&>svg]:text-muted-foreground" onSelect={() => void run()}>
-                <Icon />
-                <span className="flex-1">{label}</span>
-                <ShortcutHint keys={shortcut} />
+              <DropdownMenuItem key={id} icon={<Icon />} shortcut={shortcut ? formatShortcut(shortcut) : undefined} onSelect={() => void run()}>
+                {label}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -657,7 +640,6 @@ function MainTab({
         side="bottom"
         align="start"
         alignOffset={offset}
-        className="min-w-44"
         aria-label={t('sidePanel.tabMenu.ariaLabel')}
         onCloseAutoFocus={(e) => {
           e.preventDefault()
@@ -802,22 +784,21 @@ function TabMenu({
     )
   groups.push(
     <>
-      <DropdownMenuItem onSelect={close([tab.id])}>
-        <span className="flex-1">{t('sidePanel.tabMenu.common.close')}</span>
-        <ShortcutHint keys="mod+w" />
+      <DropdownMenuItem onSelect={close([tab.id])} shortcut={formatShortcut('mod+w')}>
+        {t('sidePanel.tabMenu.common.close')}
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={tabs.length < 2}
+        shortcut={formatShortcut('mod+alt+w')}
         onSelect={close(tabs.filter((t) => t.id !== tab.id).map((t) => t.id))}
       >
-        <span className="flex-1">{t('sidePanel.tabMenu.common.closeOthers')}</span>
-        <ShortcutHint keys="mod+alt+w" />
+        {t('sidePanel.tabMenu.common.closeOthers')}
       </DropdownMenuItem>
       <DropdownMenuItem
         disabled={tabs[tabs.length - 1]?.id === tab.id}
         onSelect={close(tabs.slice(index + 1).map((t) => t.id))}
       >
-        <span className="flex-1">{t('sidePanel.tabMenu.common.closeRight')}</span>
+        {t('sidePanel.tabMenu.common.closeRight')}
       </DropdownMenuItem>
     </>
   )
@@ -841,7 +822,6 @@ function TabMenu({
         side="bottom"
         align="start"
         alignOffset={offset}
-        className="min-w-44"
         aria-label={t('sidePanel.tabMenu.ariaLabel')}
         onCloseAutoFocus={(e) => {
           e.preventDefault()
@@ -902,9 +882,7 @@ function FileTargetItems({ path, later }: { path: string; later(action: () => un
           )()
         }}
       >
-        <span className="flex-1">
-          {target ? t('workspaceOpen.openWith', { target: target.label }) : t('sidePanel.tabMenu.file.openInDefault')}
-        </span>
+        {target ? t('workspaceOpen.openWith', { target: target.label }) : t('sidePanel.tabMenu.file.openInDefault')}
       </DropdownMenuItem>
       <FileOpen path={path} inMenu />
     </>

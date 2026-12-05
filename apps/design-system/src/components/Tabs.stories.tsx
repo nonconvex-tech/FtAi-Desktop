@@ -47,6 +47,30 @@ export const 规格: Story = {
         </Stage>
       </Section>
 
+      <Section
+        title="紧凑档 sm，放进顶栏"
+        note="28px、12px 字、左右内边距 8px，给小窗顶栏、窄面板这类放不下默认档的地方，键盘与语义和默认档相同。顶栏自己有底边线时，TabsList 传 divider={false}：列表撑满顶栏高度，标签贴底，指示条压在顶栏的底边线上。"
+      >
+        <Stage className="justify-center py-8">
+          <div className="w-[300px] overflow-hidden rounded-lg border border-border bg-card">
+            <Tabs defaultValue="watch" size="sm">
+              <div className="flex h-8 items-stretch gap-2 border-b border-border px-2">
+                <TabsList aria-label="小窗视图" divider={false}>
+                  <TabsTrigger value="watch">自选</TabsTrigger>
+                  <TabsTrigger value="index">指数</TabsTrigger>
+                </TabsList>
+              </div>
+              <TabsContent value="watch">
+                <Placeholder>自选列表</Placeholder>
+              </TabsContent>
+              <TabsContent value="index">
+                <Placeholder>指数列表</Placeholder>
+              </TabsContent>
+            </Tabs>
+          </div>
+        </Stage>
+      </Section>
+
       <Section title="组成">
         <div className="rounded-lg border border-border bg-background px-6">
           <SpecRow name="选中" value="foreground + 2px primary 指示条">

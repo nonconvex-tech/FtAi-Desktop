@@ -7,9 +7,7 @@ import { useShell } from '@/composables/react/useShell'
 import type { FeatureRegistration } from '@/stores/react/features'
 import type { FeatureHost } from '@/stores/react/feature-host'
 import { InternalUserMark } from '../settings/AccountSettings'
-import { IconButton } from '@ftai/design-system'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/DropdownMenu'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Tooltip } from '@ftai/design-system'
 
 type Registration = FeatureRegistration
 
@@ -46,40 +44,32 @@ export function RailMoreMenu({ items, active }: { items: ReturnType<typeof moreV
   const { t } = useCoreMessages(), shell = useShell(), application = useApplication(), availability = useFeatureAvailability()
   const [menuOpen, setMenuOpen] = useState(false), [tooltipOpen, setTooltipOpen] = useState(false)
   const Icon = active ? IconCategoryFilled : IconCategory
-  return <Tooltip open={tooltipOpen && !menuOpen} onOpenChange={setTooltipOpen}>
-    <DropdownMenu open={menuOpen} onOpenChange={open => { setMenuOpen(open); setTooltipOpen(false) }}>
-      <TooltipTrigger asChild>
-        <DropdownMenuTrigger asChild>
-          <IconButton variant="ghost" size="lg" className="app-shell-rail-button icon-button-tertiary" label={t('sidebar.moreFeatures')} aria-current={active ? 'page' : undefined} icon={<Icon aria-hidden="true" />} />
-        </DropdownMenuTrigger>
-      </TooltipTrigger>
-      {/* 还焦点到触发器时不要把悬停提示带出来，同账号菜单。 */}
-      <DropdownMenuContent side="right" align="start" sideOffset={8} className="w-60 rounded-surface p-1" onCloseAutoFocus={() => { queueMicrotask(() => setTooltipOpen(false)) }}>
-        {items.map(({ serial, feature, owner }) => {
-          const entry = feature.view!.more!, label = entry.label()
-          // 行尾的固定按钮与打开项并列：两个菜单项，方向键都能到，不嵌套按钮；不固定时按钮隐形但占位，行宽不跳。
-          // 悬停底色画在行容器上（两个菜单项各自去掉自己的高亮底色），所以图钉落在同一块底色里，不会漂到行外。
-          return <div key={serial} className="group/more-row flex items-center rounded-sm hover:bg-accent/80 has-[[data-highlighted]]:bg-accent/80">
-            <DropdownMenuItem className="min-w-0 flex-1 gap-2 data-[highlighted]:bg-transparent" onSelect={() => shell.openView(feature.id)}>
-              <entry.icon className="size-4" /><span className="min-w-0 truncate">{label}</span>{(feature.view!.internal || availability.internalMark(owner)) && <InternalUserMark />}
-            </DropdownMenuItem>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                {/* 基础件给菜单项留了 px-2 py-1.5，这里用 !p-0 收成 24px 的方钮；图标尺寸也走 [&>svg] 覆盖基础件的 size-4。 */}
-                <DropdownMenuItem className="mr-1 size-6 shrink-0 justify-center rounded-md !p-0 text-muted-foreground opacity-0 group-hover/more-row:opacity-100 group-has-[[data-highlighted]]/more-row:opacity-100 data-[highlighted]:bg-transparent hover:!bg-foreground/10 hover:text-foreground [&>svg]:size-3.5" aria-label={t('sidebar.pinFeature', { name: label })} onSelect={() => shell.railPins.pin(feature.id)}>
-                  <IconPin aria-hidden="true" />
-                </DropdownMenuItem>
-              </TooltipTrigger>
-              <TooltipContent side="right">{t('sidebar.pinToRail')}</TooltipContent>
-            </Tooltip>
-          </div>
-        })}
-        {application.pluginManagement && <>
-          {items.length > 0 && <DropdownMenuSeparator />}
-          <DropdownMenuItem className="gap-2" onSelect={() => shell.openSettings('features')}><IconApps className="size-4" /><span>{t('settings.tabs.features')}</span></DropdownMenuItem>
-        </>}
-      </DropdownMenuContent>
-    </DropdownMenu>
-    <TooltipContent side="right">{t('sidebar.moreFeatures')}</TooltipContent>
-  </Tooltip>
+  return <DropdownMenu open={menuOpen} onOpenChange={open => { setMenuOpen(open); setTooltipOpen(false) }}>
+    <Tooltip content={t('sidebar.moreFeatures')} side="right" open={tooltipOpen && !menuOpen} onOpenChange={setTooltipOpen}>
+      <DropdownMenuTrigger asChild>
+        <IconButton variant="ghost" size="lg" className="app-shell-rail-button" label={t('sidebar.moreFeatures')} aria-current={active ? 'page' : undefined} icon={<Icon aria-hidden="true" />} />
+      </DropdownMenuTrigger>
+    </Tooltip>
+    {/* 还焦点到触发器时不要把悬停提示带出来，同账号菜单。 */}
+    <DropdownMenuContent side="right" align="start" sideOffset={8} className="w-60" onCloseAutoFocus={() => { queueMicrotask(() => setTooltipOpen(false)) }}>
+      {items.map(({ serial, feature, owner }) => {
+        const entry = feature.view!.more!, label = entry.label()
+        // 行尾的固定按钮与打开项并列：两个菜单项，方向键都能到，不嵌套按钮；不固定时按钮隐形但占位，行宽不跳。
+        // 悬停底色画在行容器上（两个菜单项各自去掉自己的高亮底色），所以图钉落在同一块底色里，不会漂到行外。
+        return <div key={serial} className="group/more-row flex items-center rounded-md hover:bg-hover has-[[data-highlighted]]:bg-hover">
+          <DropdownMenuItem className="min-w-0 flex-1 data-[highlighted]:bg-transparent" icon={<entry.icon />} onSelect={() => shell.openView(feature.id)}>
+            <div className="flex items-center gap-2"><span className="min-w-0 truncate">{label}</span>{(feature.view!.internal || availability.internalMark(owner)) && <InternalUserMark />}</div>
+          </DropdownMenuItem>
+          <Tooltip content={t('sidebar.pinToRail')} side="right">
+            {/* 基础件的菜单项是 28px 高、左右 8px 内边距的整行；这里收成 24px 的方钮，左右各留 4px 让 16px 图标居中。 */}
+            <DropdownMenuItem className="mr-1 size-6 min-h-0 shrink-0 gap-0 px-1 py-0 opacity-0 group-hover/more-row:opacity-100 group-has-[[data-highlighted]]/more-row:opacity-100 data-[highlighted]:bg-transparent hover:!bg-foreground/10" icon={<IconPin aria-hidden="true" />} aria-label={t('sidebar.pinFeature', { name: label })} onSelect={() => shell.railPins.pin(feature.id)} />
+          </Tooltip>
+        </div>
+      })}
+      {application.pluginManagement && <>
+        {items.length > 0 && <DropdownMenuSeparator />}
+        <DropdownMenuItem icon={<IconApps />} onSelect={() => shell.openSettings('features')}>{t('settings.tabs.features')}</DropdownMenuItem>
+      </>}
+    </DropdownMenuContent>
+  </DropdownMenu>
 }

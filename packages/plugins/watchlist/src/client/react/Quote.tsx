@@ -1,6 +1,6 @@
 type RetryKey = "info" | "description" | "reports" | "related" | "dividends";
 import { Fragment, useCallback, useEffect, useRef, useState, useId, type ReactNode } from "react";
-import { Button, IconButton, Tooltip, TooltipTrigger, TooltipContent, useOpenInApp } from '@ftai/plugin-sdk/app'
+import { Button, ButtonGroup, IconButton, Tooltip, useOpenInApp } from '@ftai/plugin-sdk/app'
 import { useBlock, useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
 import {
   formatWatchlistName,
@@ -68,11 +68,8 @@ export function Term({
   hint?: string | undefined;
 }) {
   return hint ? (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <span className="watchlist-aside-term">{label}</span>
-      </TooltipTrigger>
-      <TooltipContent side="top">{hint}</TooltipContent>
+    <Tooltip content={hint} side="top">
+      <span className="watchlist-aside-term">{label}</span>
     </Tooltip>
   ) : (
     <>{label}</>
@@ -94,28 +91,23 @@ export function ClampText({ text }: { text: string }) {
         <>
           <span>{text}</span>
           <span aria-hidden="true">&#8288;</span>
-          <IconButton
-            variant="ghost"
-            size="xs"
-            className="ml-0.5 size-4.5 align-middle text-muted-foreground"
+          <IconButton variant="subtle"
+            size="inline"
+            className="ml-0.5 align-middle"
             title={t("detail.aside.collapseIntroduction")}
             label={t("detail.aside.collapseIntroduction")}
             aria-expanded={true}
             onClick={() => setExpandedText(null)}
-           icon={<span
-              aria-hidden="true"
-              className="watchlist-clamp-toggle-shape is-expanded"
-            />} />
+            icon={<span aria-hidden="true" className="watchlist-clamp-toggle-shape is-expanded" />}
+          />
         </>
       ) : (
         <>
           <span className="sr-only">{text}</span>
           <span className="watchlist-clamp-collapsed-tail">
             <span aria-hidden="true">…</span>
-            <IconButton
-              variant="ghost"
-              size="xs"
-              className="size-4.5 text-muted-foreground focus-visible:ring-inset"
+            <IconButton variant="subtle"
+              size="inline"
               title={t("detail.aside.expandIntroduction")}
               label={t("detail.aside.expandIntroduction")}
               aria-expanded={false}
@@ -1161,11 +1153,11 @@ export function DetailAside(props: DetailAsideProps) {
             props.onRetry("info");
           }}
           action={
-            <span className="inline-flex shrink-0">
+            <ButtonGroup aria-label={t("watchButton.actions")} className="shrink-0">
               <WatchButton
                 symbol={props.symbol}
                 name={displayName}
-                className="rounded-r-none"
+                primary
                 onToggle={() =>
                   void toggleRelated({ symbol: props.symbol }, setHeaderMutationMessage)
                 }
@@ -1173,11 +1165,12 @@ export function DetailAside(props: DetailAsideProps) {
               <WatchGroupMenu
                 symbol={props.symbol}
                 name={displayName}
+                primary
                 onAdd={(groupIds) =>
                   void toggleRelated({ symbol: props.symbol }, setHeaderMutationMessage, groupIds)
                 }
               />
-            </span>
+            </ButtonGroup>
           }
         ></QuoteHeader>
         {headerMutationMessage ? (
@@ -1562,42 +1555,41 @@ export function DetailAside(props: DetailAsideProps) {
                                   {formatChangeRate(item.change_rate)}
                                 </td>
                                 <td className="w-px whitespace-nowrap text-right">
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <IconButton
-                                        variant="ghost"
-                                        size="xs"
-                                        label={t("detail.open", {
-                                          name: relatedName(item),
-                                          symbol: formatWatchlistSymbol(
-                                            item.symbol,
-                                          ),
-                                        })}
-                                        onClick={(event) => {
-                                          ui.open(item.symbol, item.name);
-                                        }}
-                                        className="-my-1 text-muted-foreground"
-                                        icon={<IconExternalLink></IconExternalLink>}
-                                      />
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top">
-                                      {t("detail.open", {
+                                  <Tooltip
+                                    content={t("detail.open", {
+                                      name: relatedName(item),
+                                      symbol: formatWatchlistSymbol(
+                                        item.symbol,
+                                      ),
+                                    })}
+                                    side="top"
+                                  >
+                                    <IconButton
+                                      variant="subtle"
+                                      size="xs"
+                                      label={t("detail.open", {
                                         name: relatedName(item),
                                         symbol: formatWatchlistSymbol(
                                           item.symbol,
                                         ),
                                       })}
-                                    </TooltipContent>
+                                      onClick={(event) => {
+                                        ui.open(item.symbol, item.name);
+                                      }}
+                                      className="-my-1"
+                                      icon={<IconExternalLink></IconExternalLink>}
+                                    />
                                   </Tooltip>
                                 </td>
                                 <td className="w-px whitespace-nowrap text-right">
-                                  <span className="inline-flex">
+                                  {/* 两段都是 20px 小档，同样用 -my-1 抵掉行高 */}
+                                  <ButtonGroup aria-label={t("watchButton.actions")}>
                                     <WatchButton
                                       symbol={item.symbol}
                                       name={relatedName(item)}
                                       onToggle={() => void toggleRelated(item)}
                                       iconOnly
-                                      className="-my-1 rounded-r-none"
+                                      className="-my-1"
                                     />
                                     <WatchGroupMenu
                                       symbol={item.symbol}
@@ -1605,10 +1597,10 @@ export function DetailAside(props: DetailAsideProps) {
                                       onAdd={(groupIds) =>
                                         void toggleRelated(item, setRelatedMutationMessage, groupIds)
                                       }
-                                      // 跟「＋」按钮同为 20px 并同样用 -my-1 抵掉行高，否则两半一高一低。
-                                      className="-my-1 h-5"
+                                      iconOnly
+                                      className="-my-1"
                                     />
-                                  </span>
+                                  </ButtonGroup>
                                 </td>
                               </tr>
                             ))}
@@ -1723,7 +1715,7 @@ export function DetailAside(props: DetailAsideProps) {
                                 {dividend.ann_url !== null ? (
                                   <Button
                                     variant="link"
-                                    size="sm"
+                                    size="xs"
                                     aria-label={t(
                                       "detail.aside.openAnnouncement",
                                     )}
@@ -1731,7 +1723,7 @@ export function DetailAside(props: DetailAsideProps) {
                                     onClick={(event) => {
                                       openLink(dividend.ann_url);
                                     }}
-                                    className="h-auto px-0 text-2xs"
+                                    className="px-0"
                                   >
                                     {t("detail.aside.dividend.open")}
                                   </Button>

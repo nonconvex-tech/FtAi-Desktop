@@ -458,7 +458,8 @@ function WeatherSettings() {
             <Switch
               checked={celsius}
               aria-label={t('settings.celsius')}
-              onCheckedChange={(value) => {
+              onChange={(event) => {
+                const value = event.currentTarget.checked
                 setCelsius(value)
                 void prefs.set('celsius', value)
               }}

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconMessagePlus, IconSearch, IconSettings, IconTerminal2 } from "@tabler/icons-react"
 import { useState, type KeyboardEvent, type ReactNode } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Kbd } from "./Kbd"
+import { Kbd } from "@ftai/design-system"
 
 const meta = {
   title: "组件/快捷键 Kbd",
@@ -29,7 +29,7 @@ export const 规格: Story = {
       title="快捷键 Kbd"
       lead="提示快捷键的小方块：20px 高，4px 圆角，surface 底配一圈描边，等宽 11px 字。组合键每个键一块，键之间 2px。"
     >
-      <Section title="单键" note="键名传小写的语义名，按平台换成符号；单个字符转大写，F5 这类原样显示。">
+      <Section title="单键" note="键名传小写的语义名，按平台换成显示文字：macOS 用符号，Windows / Linux 用 Ctrl、Alt、Shift、Enter 这类英文词；单个字符转大写，F5 这类原样显示。">
         <div className="rounded-lg border border-border bg-background px-6">
           <SpecRow name="修饰键" value="mod · ctrl · alt · shift">
             <Kbd keys="mod" />
@@ -58,17 +58,17 @@ export const 规格: Story = {
         </div>
       </Section>
 
-      <Section title="组合键" note="修饰键按 macOS 菜单的固定顺序排列：⌃ ⌥ ⇧ ⌘，传入顺序不影响显示。">
+      <Section title="组合键" note="修饰键按平台的固定顺序排列：macOS 是 ⌃ ⌥ ⇧ ⌘，Windows / Linux 是 Ctrl → Alt → Shift，传入顺序不影响显示。">
         <div className="rounded-lg border border-border bg-background px-6">
           <SpecRow name='["mod", "k"]'>
             <Kbd keys={["mod", "k"]} />
             <span className="text-small text-faint-foreground">命令面板</span>
           </SpecRow>
-          <SpecRow name='["shift", "mod", "p"]' value="自动排成 ⇧⌘P">
+          <SpecRow name='["shift", "mod", "p"]' value="macOS 上排成 ⇧⌘P">
             <Kbd keys={["shift", "mod", "p"]} />
             <span className="text-small text-faint-foreground">切换模型</span>
           </SpecRow>
-          <SpecRow name='["mod", "alt", "i"]' value="自动排成 ⌥⌘I">
+          <SpecRow name='["mod", "alt", "i"]' value="macOS 上排成 ⌥⌘I">
             <Kbd keys={["mod", "alt", "i"]} />
             <span className="text-small text-faint-foreground">开发者工具</span>
           </SpecRow>
@@ -101,7 +101,7 @@ export const 规格: Story = {
 
       <Section title="使用规则">
         <Rules>
-          <Rule>目前只渲染 macOS 符号。mod 是平台主修饰键，接入应用时在 Windows / Linux 上换成 Ctrl，alt 换成 Alt，不用符号。</Rule>
+          <Rule>mod 是平台主修饰键：macOS 显示 ⌘，Windows / Linux 显示 Ctrl。也认键盘事件的 key 小写（arrowup、escape），应用存的组合键按 + 拆开就能传。</Rule>
           <Rule>写语义键名（mod、enter），不要直接写 ⌘、↩：换平台时只改一张表。</Rule>
           <Rule kind="dont">不要在按钮文字里拼快捷键；放进 Tooltip 或菜单右侧。</Rule>
           <Rule kind="dont">不要用 Kbd 表示普通的代码或文件名，那是 code 的活。</Rule>

@@ -15,8 +15,7 @@ import { FeatureChatOverlay } from '../chat/FeatureComposer'
 import { Composer } from '../chat/Composer'
 import { FilePanel } from './Files'
 import { ReviewPanel } from './ReviewPanel'
-import { Button, IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { Button, IconButton, Tooltip } from '@ftai/design-system'
 
 /** 固定树位置的内容宿主：跨面板移动只改外壳几何，不换 portal 容器或 key；memo 隔离避免外壳尺寸变动重渲染内部重内容。 */
 export const TabContent = memo(function TabContent({ tab, visible }: { tab: PanelTab; visible: boolean }) {
@@ -63,7 +62,7 @@ function SideChatContent({ id, visible }: { id: string; visible: boolean }) {
     session = useStore(app.workspace.store, (s) => s.sessions.get(tab?.sessionId ?? '')),
     empty = useStore(app.workspace.messages.store, (s) => !s.messages.get(tab?.sessionId ?? '')?.length)
   const focused = useStore(app.chatNavigation.store, (s) => s.focusedSessionId)
-  const notice = useStore(app.foundation.notices.store, state => !!state.notice)
+  const notice = useStore(app.foundation.notices.store, state => state.notices.length > 0)
   useLayoutEffect(() => {
     if (visible && tab?.status === 'ready')
       body.current
@@ -209,18 +208,15 @@ function SubAgentContent({
             · {t('sidePanel.subAgent.status.' + (status === 'running' || status === 'completed' ? status : 'ended'))}
           </span>
         </div>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <IconButton
-              variant="ghost"
-              size="sm"
-              label={t('sidePanel.subAgent.refresh')}
-              disabled={loading}
-              onClick={() => app.subAgents.retry()}
-              icon={<IconRefresh className={loading ? 'animate-spin' : ''} />}
-            />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">{t('sidePanel.subAgent.refresh')}</TooltipContent>
+        <Tooltip content={t('sidePanel.subAgent.refresh')} side="bottom">
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label={t('sidePanel.subAgent.refresh')}
+            disabled={loading}
+            onClick={() => app.subAgents.retry()}
+            icon={<IconRefresh className={loading ? 'animate-spin' : ''} />}
+          />
         </Tooltip>
       </header>
       {loading && !loaded ? (
@@ -247,7 +243,7 @@ function SubAgentContent({
           {panel?.failed && (
             <div role="alert" className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-2 text-xs text-destructive">
               <span>{t('sidePanel.subAgent.refreshFailed')}</span>
-              <Button size="md" variant="ghost" className="h-6 px-2 text-muted-foreground" onClick={() => app.subAgents.retry()}>
+              <Button size="xs" variant="subtle" className="px-2" onClick={() => app.subAgents.retry()}>
                 {t('common.retry')}
               </Button>
             </div>

@@ -40,7 +40,7 @@ export function SystemNote({ message }: { message: Message }) {
     {open && body && <div className={'surface-card mt-2 rounded-surface px-3 py-2.5 text-xs leading-5 '+(note?.kind === 'worktreeCreateFailed' ? 'text-destructive' : 'text-muted-foreground')}>
       {/* 定时任务的指令是自然语言，worktree 记录是日志。 */}
       <div className={'whitespace-pre-wrap '+(schedule ? '' : 'font-mono')}>{body}</div>
-      {failure && <Button type="button" variant="outline" size="md" className="mt-2 gap-1.5 font-sans" disabled={retrying} aria-label={t('worktree.retryCreation')} onClick={() => { if (!retrying) void app.sending.retryWorktree(message.sessionId) }}>
+      {failure && <Button type="button" variant="outline" size="md" className="mt-2 gap-1.5" disabled={retrying} aria-label={t('worktree.retryCreation')} onClick={() => { if (!retrying) void app.sending.retryWorktree(message.sessionId) }}>
         {retrying ? <IconLoader2 className="size-3.5 animate-spin" aria-hidden="true" /> : <IconRefresh className="size-3.5" aria-hidden="true" />}
         {t(retrying ? 'worktree.retryingCreation' : 'common.retry')}
       </Button>}

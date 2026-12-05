@@ -11,9 +11,7 @@ import type { ReactApplication } from '@/stores/react/application'
 import { NO_REMOTE_DEVICES } from '@/composables/react/useSessionStates'
 import type { ServerSetup, ServerSetupNotice } from '@/stores/react/server-setup'
 import type { ReactShell } from '@/stores/react/shell'
-import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/Dialog'
-import { Button } from '@ftai/design-system'
-import { Switch } from '../ui/Switch'
+import { Button, DialogBody, DialogContent, Switch } from '@ftai/design-system'
 
 /**
  * 「添加新的 Linux 服务器」对话框（流程见 stores/react/server-setup.ts）。三段竖排：在服务器上运行命令 → 在浏览器里确认登录 →
@@ -29,12 +27,12 @@ export function AddServerContent({ app, shell }: { app: ReactApplication; shell:
     return () => created?.dispose()
   }, [app])
   return (
-    <DialogContent className="max-w-lg">
-      <DialogHeader>
-        <DialogTitle>{t('sidebar.remoteDevices.server.title')}</DialogTitle>
-        <DialogDescription>{t('sidebar.remoteDevices.server.description')}</DialogDescription>
-      </DialogHeader>
-      {setup && <ServerSteps app={app} shell={shell} setup={setup} />}
+    <DialogContent title={t('sidebar.remoteDevices.server.title')} description={t('sidebar.remoteDevices.server.description')}>
+      {setup && (
+        <DialogBody className="flex flex-col gap-4">
+          <ServerSteps app={app} shell={shell} setup={setup} />
+        </DialogBody>
+      )}
     </DialogContent>
   )
 }
@@ -155,13 +153,12 @@ function ServerSteps({
           )}
           {ran && <p className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.ran', { device: name })}</p>}
           {shares && remoteShare && !verified && (
-            <label className="flex items-center gap-3 rounded-md border border-border px-3 py-2">
+            <Switch checked={state.shareKey} onChange={(event) => setup.setShareKey(event.currentTarget.checked)} className="flex flex-row-reverse justify-between gap-3 rounded-md border border-border px-3 py-2">
               <span className="min-w-0 flex-1">
                 <span className="block text-sm text-foreground">{remoteShare.label()}</span>
                 <span className="block text-xs text-muted-foreground">{remoteShare.hint()}</span>
               </span>
-              <Switch checked={state.shareKey} onCheckedChange={(value) => setup.setShareKey(value)} aria-label={remoteShare.label()} />
-            </label>
+            </Switch>
           )}
         </Step>
         <Step index={2} state={verified ? 'done' : ran ? 'active' : 'pending'} title={t('sidebar.remoteDevices.server.verifyTitle')}>

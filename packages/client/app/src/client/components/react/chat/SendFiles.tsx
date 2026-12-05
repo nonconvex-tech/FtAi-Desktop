@@ -9,8 +9,7 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { FileTypeIcon } from '../panels/FileTypeIcon'
 import { MessageImage } from './Images'
-import { IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
+import { IconButton, Tooltip } from '@ftai/design-system'
 
 type Display = { file: SendFileDisplayFile; mode: 'missing' } | { file: SendFileDisplayFile; mode: 'image'; url: string; size: number } | { file: SendFileDisplayFile; mode: 'card'; size: number }
 const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path
@@ -100,8 +99,8 @@ function FileCard({ path, size, sessionId }: { path: string; size: number; sessi
       <span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-foreground">{name}</span><span className="mt-0.5 block text-xs text-muted-foreground">{t('chat.sendFile.fileSize', { size: n(amount, { maximumFractionDigits: 1 }), unit })}</span></span>
     </button>
     <div className="flex shrink-0 items-center gap-1">
-      <Tooltip><TooltipTrigger asChild><IconButton data-send-file-action="open-system" size="sm" variant="ghost" className="text-muted-foreground active:bg-accent" label={t('sidePanel.tabMenu.file.openInDefault')} onClick={event => { event.stopPropagation(); void act(() => app.content.openExternalPath(path)) }} icon={<IconExternalLink aria-hidden="true" />} /></TooltipTrigger><TooltipContent side="top">{t('sidePanel.tabMenu.file.openInDefault')}</TooltipContent></Tooltip>
-      <Tooltip><TooltipTrigger asChild><IconButton data-send-file-action="reveal" size="sm" variant="ghost" className="text-muted-foreground active:bg-accent" label={t(revealInFileManagerKey())} onClick={event => { event.stopPropagation(); void act(() => app.content.revealFile(path)) }} icon={<IconFolderOpen aria-hidden="true" />} /></TooltipTrigger><TooltipContent side="top">{t(revealInFileManagerKey())}</TooltipContent></Tooltip>
+      <Tooltip content={t('sidePanel.tabMenu.file.openInDefault')} side="top"><IconButton data-send-file-action="open-system" size="sm" variant="subtle" label={t('sidePanel.tabMenu.file.openInDefault')} onClick={event => { event.stopPropagation(); void act(() => app.content.openExternalPath(path)) }} icon={<IconExternalLink aria-hidden="true" />} /></Tooltip>
+      <Tooltip content={t(revealInFileManagerKey())} side="top"><IconButton data-send-file-action="reveal" size="sm" variant="subtle" label={t(revealInFileManagerKey())} onClick={event => { event.stopPropagation(); void act(() => app.content.revealFile(path)) }} icon={<IconFolderOpen aria-hidden="true" />} /></Tooltip>
     </div>
   </section>
 }

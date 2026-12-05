@@ -5,8 +5,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { BROWSER_BLANK_URL } from '@shared/browser/browser-navigation'
 import { resolveBrowserFailure } from '@/lib/browser/browser-error'
-import { Button, IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { Button, IconButton, Tooltip } from '@ftai/design-system'
 
 /** 层永不放进 hidden/inert 的主内容；StrictMode 只重复几何观察，Guest 由应用销毁。 */
 export function BrowserLayer({ visible }: { visible: boolean }) {
@@ -46,8 +45,8 @@ export function BrowserPanel() {
         if (next < 0) return
         event.preventDefault(); browserRuntime.select(tabs[next].id); document.getElementById('browser-tab-'+tabs[next].id)?.focus()
       }}><span className="truncate">{tab.url === BROWSER_BLANK_URL ? t('sidePanel.browser.newTab') : tab.title}</span></Button>)}
-    </div><Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" label={t('sidePanel.tabs.close')} onClick={() => browserRuntime.closeTab(active.id)} icon={<IconX className="size-3.5" aria-hidden="true" />} /></TooltipTrigger><TooltipContent>{t('sidePanel.tabs.close')}</TooltipContent></Tooltip>
-      <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" label={t('chat.mcpApp.exitSidePanel')} onClick={() => browserRuntime.showPanel(active.sessionId, false)} icon={<IconLayoutSidebarRightCollapse className="size-3.5" aria-hidden="true" />} /></TooltipTrigger><TooltipContent>{t('chat.mcpApp.exitSidePanel')}</TooltipContent></Tooltip>
+    </div><Tooltip content={t('sidePanel.tabs.close')}><IconButton variant="ghost" size="sm" label={t('sidePanel.tabs.close')} onClick={() => browserRuntime.closeTab(active.id)} icon={<IconX aria-hidden="true" />} /></Tooltip>
+      <Tooltip content={t('chat.mcpApp.exitSidePanel')}><IconButton variant="ghost" size="sm" label={t('chat.mcpApp.exitSidePanel')} onClick={() => browserRuntime.showPanel(active.sessionId, false)} icon={<IconLayoutSidebarRightCollapse aria-hidden="true" />} /></Tooltip>
     </div>
     <div ref={host} id={"browser-panel-"+active.id} role="tabpanel" aria-labelledby={"browser-tab-"+active.id} data-react-browser-host className="relative min-h-0 flex-1">
       {failure && <div role="status" className="absolute inset-0 overflow-auto bg-background p-6 text-xs text-muted-foreground"><h3 className="text-sm font-medium text-foreground">{t('sidePanel.browser.error.title.'+failure.title)}</h3><p className="mt-2 break-all">{active.url}</p><p className="mt-2">{failure.errorCode}</p></div>}

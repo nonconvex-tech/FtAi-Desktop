@@ -1,58 +1,48 @@
-import { Fragment, useEffect, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { IconAlertCircle, IconCircleCheck, IconX } from '@tabler/icons-react'
-import { useNotice } from '@/composables/react/useNotice'
-import { useMessages } from '@/composables/react/useMessages'
-import { cn } from '@ftai/design-system'
+import { Fragment, useMemo, useSyncExternalStore } from 'react'
+import { useStore } from 'zustand'
+import { Button, Toaster, type ToastItem } from '@ftai/design-system'
 import type { ReactApplication } from '@/stores/react/application'
-import type { Notice } from '@/types/notice'
-import { IconButton } from '@ftai/design-system'
+import type { NoticeDismissReason } from '@/types/notice'
 import { logger } from '@/lib/logger'
 
-/** 进场 150ms 上滑淡入，离场反向。 */
-const LEAVE_MS = 150
-
 /**
- * 只消费已有提示生命周期；门户避开主内容裁切，操作回调仍由 controller 按提示 id 保护。
- * 两种几何：page 模式在窗口 top-12 居中、按内容撑宽，账号页整体用它，部分设置子页与反馈弹窗由单条提示带 `page`；
- * 其余在窗口 top-4 居中。z-[120] 让提示盖过模态弹窗。
+ * 把提示控制器的列表交给设计系统的 Toaster：叠放、倒数、悬停暂停与退场归 Toaster，到点或用户关闭时回调控制器移出。
+ * 账号页整体、以及带 `page` 的提示（部分设置子页与弹窗）把提示区下移到顶栏下方。
  */
 export function NoticeToast({ application, page = false }: { application: ReactApplication; page?: boolean }) {
   const controller = application.foundation.notices
-  const { notice } = useNotice(controller), messages = application.foundation.messages
-  useMessages(messages)
-  // 离场动画期间保留最后一条提示；新提示到来时直接接替同一节点，不重播进场。
-  const [shown, setShown] = useState<Notice | null>(notice)
-  if (notice && notice !== shown) setShown(notice)
-  const leaving = !notice && !!shown
-  useEffect(() => {
-    if (!leaving) return
-    const timer = setTimeout(() => setShown(null), LEAVE_MS)
-    return () => clearTimeout(timer)
-  }, [leaving])
-  const current = notice ?? shown
-  if (!current) return null
-  const run = (index: number) => {
-    try { controller.runAction(current.id, index) } catch (error) {
-      logger.error('[react:notice] action failed', error)
-      controller.showNotice('error', messages.t('shell.noticeActionFailed'))
+  const notices = useStore(controller.store, state => state.notices)
+  const messages = application.foundation.messages
+  // 切换语言时重算：操作的文字与句子都随语言变
+  const locale = useSyncExternalStore(messages.subscribe, messages.getSnapshot, messages.getSnapshot)
+  const toasts = useMemo<ToastItem[]>(() => {
+    // 操作抛错时不让异常冒到事件处理之外，换成一条失败提示
+    const guarded = (run: () => void) => () => {
+      try { run() } catch (error) {
+        logger.error('[react:notice] action failed', error)
+        controller.showNotice('error', messages.t('shell.noticeActionFailed'))
+      }
     }
-  }
-  const actions = current.actions?.map((action, index) => <button key={index} type="button" className="soft-ring rounded-sm font-medium text-link hover:underline focus-visible:soft-ring-active" onClick={() => run(index)}>{action.label}</button>) ?? []
-  const plain = !actions.length
-  return createPortal(<div role="status" aria-live="polite" aria-atomic="true" className={cn(
-    'react-foundation-notice surface-card z-[120] flex items-center gap-2 px-3 py-2 text-sm',
-    page || current.page ? 'fixed left-1/2 top-12 w-max max-w-[min(48rem,90vw)] -translate-x-1/2' : 'fixed left-1/2 top-4 -translate-x-1/2',
-    // 带操作的提示要能点：门户到 body 后不是拖窗区域的后代，自己退出拖窗；纯提示不接收指针，下面照样能拖。
-    plain ? 'pointer-events-none rounded-lg' : 'window-no-drag pointer-events-auto rounded-full border border-border/70 bg-popover text-foreground',
-    plain && (current.type === 'success' ? 'bg-emerald-50 text-emerald-950 dark:bg-emerald-950/85 dark:text-emerald-50' : 'border border-destructive/30 bg-popover text-destructive'),
-    leaving ? 'animate-out fade-out-0 slide-out-to-top-2 fill-mode-forwards duration-150 ease-in' : 'animate-in fade-in-0 slide-in-from-top-2 duration-150 ease-out',
-  )}>
-    {plain && (current.type === 'success' ? <IconCircleCheck aria-hidden="true" className="size-4 shrink-0" /> : <IconAlertCircle aria-hidden="true" className="size-4 shrink-0" />)}
-    {current.messageKey
-      ? <span className="min-w-0 break-words">{messages.renderParts(current.messageKey, { action1: actions[0] ?? null, action2: actions[1] ?? null }).map((part, index) => <Fragment key={index}>{part}</Fragment>)}</span>
-      : <span>{current.message}</span>}
-    {!current.messageKey && actions}
-    {!plain && <IconButton variant="ghost" size="xs" className="-mr-1 shrink-0 text-muted-foreground hover:text-foreground" label={messages.t('common.close')} onClick={() => current.dismiss('close')} icon={<IconX aria-hidden="true" className="size-3.5" />} />}
-  </div>, document.body)
+    return notices.map((notice) => {
+      const base = { id: notice.id, type: notice.type, duration: notice.durationMs, closeButton: !!notice.actions }
+      if (notice.messageKey) {
+        // 操作是句子里的可点击词（action1 / action2 插槽），点击后由控制器执行并关闭这一条
+        const inline = notice.actions?.map((action, index) => (
+          <Button key={index} variant="link" size="sm" onClick={guarded(() => controller.runAction(notice.id, index))}>{action.label}</Button>
+        )) ?? []
+        const parts = messages.renderParts(notice.messageKey, { action1: inline[0] ?? null, action2: inline[1] ?? null })
+        return { ...base, message: parts.map((part, index) => <Fragment key={index}>{part}</Fragment>) }
+      }
+      const action = notice.actions?.[0]
+      // Toaster 先回调关闭（控制器以 action 移出）再执行这里的 onClick，所以直接调用操作本身
+      return { ...base, message: notice.message, action: action && { label: action.label, onClick: guarded(action.onClick) } }
+    })
+  }, [notices, controller, messages, locale])
+  return (
+    <Toaster
+      toasts={toasts}
+      onDismiss={(id, reason: NoticeDismissReason) => controller.dismissNotice(id as number, reason)}
+      className={page || notices.some(notice => notice.page) ? 'top-12' : undefined}
+    />
+  )
 }

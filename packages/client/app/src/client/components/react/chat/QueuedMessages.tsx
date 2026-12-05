@@ -14,15 +14,16 @@ import { cloneQueuedMessagePayload, type QueuedMessage } from '@/lib/message-que
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { cn } from '@ftai/design-system'
-import { Button, IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from '../ui/DropdownMenu'
+  IconButton,
+  Tooltip,
+} from '@ftai/design-system'
 
 import { STATUS_ICON, STATUS_ROW, STATUS_TITLE } from './composer-status'
 
@@ -239,62 +240,51 @@ function QueuedMessageCard({
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
         {canSteer && (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="gap-1 px-2 font-normal text-muted-foreground hover:text-foreground"
-                aria-label={t('chat.composer.queue.steer')}
-                disabled={busy || stopping}
-                onClick={onSteer}
-              >
-                <IconCornerDownRight className="size-3.5" />
-                {t('chat.composer.queue.steer')}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="top">{t('chat.composer.queue.steerDescription')}</TooltipContent>
+          <Tooltip content={t('chat.composer.queue.steerDescription')} side="top">
+            <Button
+              variant="subtle"
+              size="sm"
+              className="gap-1 px-2"
+              aria-label={t('chat.composer.queue.steer')}
+              disabled={busy || stopping}
+              onClick={onSteer}
+            >
+              <IconCornerDownRight />
+              {t('chat.composer.queue.steer')}
+            </Button>
           </Tooltip>
         )}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <IconButton
-              variant="ghost"
-              size="xs"
-              className="text-muted-foreground hover:text-foreground"
-              label={t('chat.composer.queue.remove')}
-              disabled={busy}
-              onClick={onRemove}
-              icon={<IconTrash className="size-3.5" />}
-            />
-          </TooltipTrigger>
-          <TooltipContent side="top">{t('chat.composer.queue.remove')}</TooltipContent>
+        <Tooltip content={t('chat.composer.queue.remove')} side="top">
+          <IconButton
+            variant="subtle"
+            size="xs"
+            label={t('chat.composer.queue.remove')}
+            disabled={busy}
+            onClick={onRemove}
+            icon={<IconTrash className="size-3.5" />}
+          />
         </Tooltip>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton
-              variant="ghost"
+              variant="subtle"
               size="xs"
-              className="text-muted-foreground hover:text-foreground"
               label={t('chat.composer.queue.moreActions')}
               disabled={busy}
               icon={<IconDots className="size-3.5" />}
             />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" side="bottom" sideOffset={4} className="min-w-44 p-1">
-            <DropdownMenuItem className="py-1 leading-5" onSelect={onEdit}>
-              <IconPencil className="size-4" />
+          <DropdownMenuContent align="end" side="bottom">
+            <DropdownMenuItem icon={<IconPencil />} onSelect={onEdit}>
               {t('chat.composer.queue.edit')}
             </DropdownMenuItem>
             {allowSideChat && (
-              <DropdownMenuItem className="py-1 leading-5" disabled={!canTransfer} onSelect={onSideChat}>
-                <IconMessages className="size-4" />
+              <DropdownMenuItem icon={<IconMessages />} disabled={!canTransfer} onSelect={onSideChat}>
                 {t('chat.composer.queue.openInSideChat')}
               </DropdownMenuItem>
             )}
-            <DropdownMenuSeparator className="my-0.5" />
-            <DropdownMenuItem className="py-1 leading-5" onSelect={onToggleQueueMode}>
-              {queueMode ? <IconPlaylistX className="size-4" /> : <IconPlaylistAdd className="size-4" />}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem icon={queueMode ? <IconPlaylistX /> : <IconPlaylistAdd />} onSelect={onToggleQueueMode}>
               {t(queueMode ? 'chat.composer.queue.disableQueue' : 'chat.composer.queue.enableQueue')}
             </DropdownMenuItem>
           </DropdownMenuContent>

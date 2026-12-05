@@ -11,7 +11,6 @@ const enUS = {
   signIn: 'Sign in',
   dismiss: 'Dismiss',
   retry: 'Retry',
-  cancel: 'Cancel',
   refresh: 'Refresh',
   busy: 'Processing',
   connection: {
@@ -222,7 +221,6 @@ const enUS = {
     confirmTitle: 'Revoke “{device}”?',
     confirmDescription: 'This device will lose remote access immediately and must be verified with a code on this device to reconnect.',
     confirm: 'Revoke',
-    cancel: 'Cancel',
   },
 } satisfies RemoteControlMessages
 

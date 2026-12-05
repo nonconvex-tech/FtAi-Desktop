@@ -2,8 +2,7 @@ import type { ReactNode } from 'react'
 import { IconArrowLeft } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { cn } from '@ftai/design-system'
-import { IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from './Tooltip'
+import { IconButton, Tooltip } from '@ftai/design-system'
 
 /**
  * 沿用页面标题公共几何；动作自然换行，不给插件另起一套标题尺寸。
@@ -55,11 +54,8 @@ export function PageHeading({
 function BackButton({ onBack }: { onBack(): void }) {
   const { t } = useCoreMessages()
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <IconButton variant="ghost" size="sm" className="page-toolbar-button" label={t('common.back')} onClick={onBack} icon={<IconArrowLeft />} />
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{t('common.back')}</TooltipContent>
+    <Tooltip content={t('common.back')} side="bottom">
+      <IconButton variant="subtle" size="sm" label={t('common.back')} onClick={onBack} icon={<IconArrowLeft />} />
     </Tooltip>
   )
 }

@@ -8,15 +8,13 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { MessageList } from './MessageList'
 import { FeatureChatOverlay } from './FeatureComposer'
 import { Composer } from './Composer'
-import { Button, IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
-import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from '../ui/Dialog'
+import { Button, ConfirmDialog, IconButton, Tooltip } from '@ftai/design-system'
 
 export function SideChatButton({ sourceId }: { sourceId: string }) {
   const app = useApplication(), { t } = useCoreMessages()
   useStore(app.store, state => state.phase)
   const session = useStore(app.workspace.store, state => state.sessions.get(sourceId))
-  return <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" label={t('shortcuts.actions.openSideChat')} disabled={!session || !app.sideChats.parentAvailable(sourceId)} onClick={() => { void app.sideChats.open(sourceId) }} icon={<IconMessageCirclePlus />} /></TooltipTrigger><TooltipContent>{t('shortcuts.actions.openSideChat')}</TooltipContent></Tooltip>
+  return <Tooltip content={t('shortcuts.actions.openSideChat')}><IconButton variant="ghost" size="sm" label={t('shortcuts.actions.openSideChat')} disabled={!session || !app.sideChats.parentAvailable(sourceId)} onClick={() => { void app.sideChats.open(sourceId) }} icon={<IconMessageCirclePlus />} /></Tooltip>
 }
 
 /** 显式会话作用域：标签隐藏只卸载视图，订阅/运行由应用持有，关闭交给 sideChats 收尾。 */
@@ -24,7 +22,7 @@ export function SideChatPanel({ active = true, keyboardSessionId }: { active?: b
   const app = useApplication(), { t } = useCoreMessages()
   const closeId = useStore(app.sideChats.store, state => state.closePrompt), setCloseId = app.sideChats.requestClose
   const sourceId = useStore(app.workspace.store, state => state.currentSessionId)
-  const notice = useStore(app.foundation.notices.store, state => !!state.notice)
+  const notice = useStore(app.foundation.notices.store, state => state.notices.length > 0)
   const { tabs: allTabs, scopes } = useStore(app.sideChats.store)
   const tabs = [...allTabs.values()].filter(tab => tab.sourceId === sourceId), scope = sourceId ? scopes.get(sourceId) : undefined
   const selected = tabs.find(tab => tab.id === scope?.activeId)
@@ -53,9 +51,9 @@ export function SideChatPanel({ active = true, keyboardSessionId }: { active?: b
         : selected.status === 'error' ? <div role="alert" className="p-6 text-sm"><p>{t('sidePanel.sideChat.failedTitle')}</p><p className="text-xs text-muted-foreground">{t('sidePanel.sideChat.failedDescription')}</p><Button variant="outline" size="md" onClick={() => { void app.sideChats.retry(selected.id) }}>{t('sidePanel.sideChat.retry')}</Button></div>
           : session ? <><FeatureChatOverlay sessionId={session.id} blocked={!active || notice} />{empty && <p className="px-4 pt-4 text-xs text-muted-foreground">{t('sidePanel.sideChat.readyDescription')}</p>}<MessageList key={'messages:'+session.id} sessionId={session.id} /><Composer key={'composer:'+session.id} session={session} globalKeyboardNavigation={active && keyboardSessionId === session.id} /></> : null}
     </div>
-    <Dialog open={!!closeId} onOpenChange={open => { if (!open) setCloseId(null) }}><DialogContent><DialogTitle>{t('sidePanel.sideChat.closeTitle')}</DialogTitle><DialogDescription>{t('sidePanel.sideChat.closeDescription')}</DialogDescription><DialogFooter><Button size="xl" variant="outline" onClick={() => setCloseId(null)}>{t('common.cancel')}</Button><Button size="xl" variant="destructive" onClick={() => { if (closeId) void app.sideChats.close(closeId); setCloseId(null) }}>{t('sidePanel.sideChat.closeConfirm')}</Button></DialogFooter></DialogContent></Dialog>
+    <ConfirmDialog open={!!closeId} onOpenChange={open => { if (!open) setCloseId(null) }} title={t('sidePanel.sideChat.closeTitle')} description={t('sidePanel.sideChat.closeDescription')} confirmLabel={t('sidePanel.sideChat.closeConfirm')} destructive onConfirm={() => { if (closeId) void app.sideChats.close(closeId) }} />
   </aside>
 }
 function Action({ label, onClick, children }: { label: string; onClick(): void; children: ReactNode }) {
-  return <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" label={label} onClick={onClick} icon={children} /></TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>
+  return <Tooltip content={label}><IconButton variant="ghost" size="sm" label={label} onClick={onClick} icon={children} /></Tooltip>
 }

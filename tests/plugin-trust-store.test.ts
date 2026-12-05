@@ -50,13 +50,13 @@ it("读到之前不显示；撤销授权、改可信 Host 后换上宿主答的�
   expect(await trust.revoke(granted.plugin, granted.capability)).toBe("saved");
   expect(service.revokeGrant).toHaveBeenCalledExactlyOnceWith(granted.plugin, granted.capability, undefined);
   expect(trust.store.getState().trust?.grants).toEqual([]);
-  expect(notices.store.getState().notice?.message).toBe(
+  expect(notices.store.getState().notices[0]?.message).toBe(
     `settings.pluginManager.trust.revoked${JSON.stringify({ plugin: granted.plugin })}`,
   );
 
   expect(await trust.addHost(" Hooks.Example.com ")).toBe("saved");
   expect(trust.store.getState().trust?.trustedHosts).toEqual(["hooks.example.com"]);
-  expect(notices.store.getState().notice?.message).toBe(`settings.pluginManager.trust.added${JSON.stringify({ host: "Hooks.Example.com" })}`);
+  expect(notices.store.getState().notices[0]?.message).toBe(`settings.pluginManager.trust.added${JSON.stringify({ host: "Hooks.Example.com" })}`);
   expect(trust.store.getState().busy).toBe(false);
 });
 
@@ -65,12 +65,12 @@ it("写法不对不弹提示、设置不变；其余失败提示没保存", asyn
   await trust.refresh();
   vi.mocked(service.addTrustedHost).mockRejectedValueOnce(new InvalidTrustedHostError("https://x/a"));
   expect(await trust.addHost("https://x/a")).toBe("invalid");
-  expect(notices.store.getState().notice).toBeFalsy();
+  expect(notices.store.getState().notices[0]).toBeFalsy();
   expect(trust.store.getState().trust).toEqual(initial);
 
   vi.mocked(service.revokeGrant).mockRejectedValueOnce(new Error("disk full"));
   expect(await trust.revoke(granted.plugin, granted.capability)).toBe("failed");
-  expect(notices.store.getState().notice?.message).toBe("settings.pluginManager.trust.saveFailed");
+  expect(notices.store.getState().notices[0]?.message).toBe("settings.pluginManager.trust.saveFailed");
   expect(trust.store.getState().trust?.grants).toEqual([granted]);
   expect(trust.store.getState().busy).toBe(false);
 });
@@ -91,7 +91,7 @@ it("审批卡上的「以后让它代答」只记授权，不弹成功提示", a
   expect(await trust.grant("@acme/answer", "approval.answer")).toBe(true);
   expect(service.grant).toHaveBeenCalledExactlyOnceWith("@acme/answer", "approval.answer");
   expect(trust.store.getState().trust?.grants).toContainEqual({ plugin: "@acme/answer", capability: "approval.answer" });
-  expect(notices.store.getState().notice).toBeFalsy();
+  expect(notices.store.getState().notices[0]).toBeFalsy();
 });
 
 it("按用户记的授权（FTShare 令牌）撤销时带上是哪位用户的", async () => {

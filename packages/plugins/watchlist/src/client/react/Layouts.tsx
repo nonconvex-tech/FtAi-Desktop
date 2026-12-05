@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { type StockChartCandleRange, Button, IconButton, ScrollArea, Tooltip, TooltipTrigger, TooltipContent } from '@ftai/plugin-sdk/app'
+import { type StockChartCandleRange, Button, IconButton, ScrollArea, Tooltip } from '@ftai/plugin-sdk/app'
 import type { StockInterval, SecurityInfo } from "@ftai/market-data";
 import { IconAlertCircle, IconChevronDown, IconChevronUp } from "@tabler/icons-react";
 import type { WatchlistItem } from "../services/watchlist-api.ts";
@@ -618,21 +618,18 @@ export function BottomPanel({
             }}
           />
         )}
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <IconButton
-              variant="ghost"
-              size="xs"
-              className="watchlist-list-bottom-toggle"
-              label={action}
-              onClick={() => {
-                stop();
-                setOpen(!open);
-              }}
-              icon={open ? <IconChevronDown /> : <IconChevronUp />}
-            />
-          </TooltipTrigger>
-          <TooltipContent side="top">{action}</TooltipContent>
+        <Tooltip content={action} side="top">
+          <IconButton
+            variant="ghost"
+            size="xs"
+            className="watchlist-list-bottom-toggle"
+            label={action}
+            onClick={() => {
+              stop();
+              setOpen(!open);
+            }}
+            icon={open ? <IconChevronDown /> : <IconChevronUp />}
+          />
         </Tooltip>
       </div>
       {open && (

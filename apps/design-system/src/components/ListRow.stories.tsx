@@ -14,8 +14,7 @@ import {
 } from "@tabler/icons-react"
 import { useState, type ReactNode } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Badge, CountBadge, IconButton, Spinner } from "@ftai/design-system"
-import { ListRow } from "./ListRow"
+import { Badge, CountBadge, IconButton, Spinner, ListRow } from "@ftai/design-system"
 
 const meta = {
   title: "组件/列表行 ListRow",

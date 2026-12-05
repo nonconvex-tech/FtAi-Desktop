@@ -253,8 +253,8 @@ export function NewsFeed({
                         {item.data.source_urls[0] && (
                           <Button
                             variant="link"
-                            size="sm"
-                            className="mt-1 h-auto px-0 text-2xs text-muted-foreground"
+                            size="xs"
+                            className="mt-1 px-0"
                             onClick={(event) => {
                               event.stopPropagation();
                               open(item.data.source_urls[0]!);

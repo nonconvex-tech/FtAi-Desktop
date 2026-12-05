@@ -13,9 +13,8 @@ import {
 import type { KeybindingId } from '@/lib/keybinding-utils'
 import { useShell } from '@/composables/react/useShell'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
-import { ShortcutHint } from '../common/ShortcutHint'
+import { IconButton, Tooltip } from '@ftai/design-system'
+import { useShortcutLabel } from '@/composables/react/useShortcutLabel'
 
 export function PanelAction({
   label,
@@ -35,24 +34,18 @@ export function PanelAction({
   /** 顶栏按钮的提示朝下；底部面板里的收起键朝上。 */
   side?: 'top' | 'bottom'
 }) {
+  const shortcut = useShortcutLabel(actionId)
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <IconButton
-          variant="ghost"
-          size="sm"
-          className="page-toolbar-button"
-          disabled={disabled}
-          label={label}
-          aria-pressed={pressed}
-          onClick={onClick}
-          icon={children}
-        />
-      </TooltipTrigger>
-      <TooltipContent side={side} className="flex items-center gap-1.5">
-        {label}
-        <ShortcutHint actionId={actionId} />
-      </TooltipContent>
+    <Tooltip content={label} shortcut={shortcut} side={side}>
+      <IconButton
+        variant="subtle"
+        size="sm"
+        disabled={disabled}
+        label={label}
+        aria-pressed={pressed}
+        onClick={onClick}
+        icon={children}
+      />
     </Tooltip>
   )
 }

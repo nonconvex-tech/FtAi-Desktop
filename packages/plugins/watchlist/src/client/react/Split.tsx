@@ -8,8 +8,6 @@ import {
 import {
   IconButton,
   Tooltip,
-  TooltipTrigger,
-  TooltipContent,
   ColResizeHandle,
   useColResize,
   type ColResize,
@@ -113,21 +111,18 @@ export function SplitGutter({
           onPointerCancel={resize.finishResize}
         />
       )}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <IconButton
-            size="xs"
-            variant="ghost"
-            className="watchlist-split-button z-40 cursor-pointer watchlist-split-collapse"
-            label={label}
-            onClick={leftOpen ? onToggleRight : onOpenLeft}
-           icon={!leftOpen || rightOpen ? (
-              <IconChevronRight aria-hidden="true" />
-            ) : (
-              <IconChevronLeft aria-hidden="true" />
-            )} />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{label}</TooltipContent>
+      <Tooltip content={label} side="bottom">
+        <IconButton
+          size="xs"
+          variant="ghost"
+          className="watchlist-split-button z-40 cursor-pointer watchlist-split-collapse"
+          label={label}
+          onClick={leftOpen ? onToggleRight : onOpenLeft}
+          icon={!leftOpen || rightOpen ? (
+            <IconChevronRight aria-hidden="true" />
+          ) : (
+            <IconChevronLeft aria-hidden="true" />
+          )} />
       </Tooltip>
     </div>
   );

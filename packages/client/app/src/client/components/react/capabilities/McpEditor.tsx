@@ -33,13 +33,9 @@ import {
   formatMcpFormToJson,
   parseMcpJsonSnippet,
 } from "../../app/settings/mcp-json-import";
-import { cn } from "@ftai/design-system";
 import { SettingsPage } from "../settings/SettingsPage";
 import { SettingsGroup } from "../settings/SettingsGroup";
-import { Button, IconButton } from "@ftai/design-system";
-import { Input } from "../ui/Input";
-import { Select } from "../ui/Select";
-import { Textarea } from "../ui/Textarea";
+import { Button, IconButton, Input, Select, Textarea, cn } from "@ftai/design-system";
 import { useCapabilities } from "./common";
 
 const LABEL = "text-sm font-medium leading-none";
@@ -462,6 +458,7 @@ export function McpEditor({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t("settings.mcpEditor.name")}>
               <Input
+                size="lg"
                 value={name}
                 disabled={!!originalName}
                 placeholder="context7"
@@ -471,6 +468,7 @@ export function McpEditor({
             </Field>
             <Field label={t("settings.mcpEditor.type")}>
               <Select
+                size="lg"
                 value={transport}
                 options={[
                   { value: "http", label: "HTTP stream" },
@@ -486,6 +484,7 @@ export function McpEditor({
           {transport === "http" ? (
             <Field label="URL">
               <Input
+                size="lg"
                 value={url}
                 placeholder="https://example.com/mcp"
                 autoComplete="off"
@@ -496,6 +495,7 @@ export function McpEditor({
             <>
               <Field label={t("settings.mcpEditor.command")}>
                 <Input
+                  size="lg"
                   value={command}
                   placeholder="npx"
                   autoComplete="off"
@@ -543,6 +543,7 @@ export function McpEditor({
                   <>
                     <Field label={t("settings.mcpEditor.bearerTokenEnv")}>
                       <Input
+                        size="lg"
                         value={bearer}
                         placeholder="GITHUB_TOKEN"
                         autoComplete="off"
@@ -583,6 +584,7 @@ export function McpEditor({
                     />
                     <Field label={t("settings.mcpEditor.workingDirectory")}>
                       <Input
+                        size="lg"
                         value={cwd}
                         placeholder="/Users/name/project"
                         autoComplete="off"
@@ -699,6 +701,7 @@ function Pairs({
       {rows.map((row, i) => (
         <div key={i} className="flex items-center gap-2">
           <Input
+            size="lg"
             className="flex-1"
             aria-label={t("settings.mcpEditor.fieldName", {
               field: title,
@@ -716,6 +719,7 @@ function Pairs({
             }
           />
           <Input
+            size="lg"
             className="flex-1"
             type={secret ? "password" : "text"}
             autoComplete="off"
@@ -756,6 +760,7 @@ function List({
       {rows.map((row, i) => (
         <div key={i} className="flex items-center gap-2">
           <Input
+            size="lg"
             className="flex-1"
             aria-label={t("settings.mcpEditor.fieldName", {
               field: title,

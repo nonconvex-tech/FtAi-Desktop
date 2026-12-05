@@ -38,9 +38,7 @@ import { shouldFocusAddressOnActivation } from "@/lib/browser/browser-address-fo
 import { resolveBrowserFailure } from "@/lib/browser/browser-error";
 import ftaiMark from "@/assets/ftai-mark.svg";
 import { BrowserAddress, type BrowserAddressHandle } from "./BrowserAddress";
-import { Button } from "@ftai/design-system";
-import { Input } from "../ui/Input";
-import { ShortcutHint } from "../common/ShortcutHint";
+import { Button, Input, Kbd } from "@ftai/design-system";
 
 /** 面板只持有地址编辑与查找状态；导航/Guest/工具执行仍由应用持有，换位置不会重新挂载网页。 */
 export function BrowserContent({
@@ -385,12 +383,14 @@ export function BrowserContent({
           >
             <Input
               ref={findInput}
+              size="sm"
+              borderless
               data-browser-find-input
               aria-label={t("sidePanel.browser.find.label")}
               placeholder={t("sidePanel.browser.find.placeholder")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              className="h-7 min-w-0 flex-1 border-0 bg-transparent px-1.5 text-xs shadow-none"
+              className="min-w-0 flex-1 text-xs"
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                   event.preventDefault();
@@ -446,6 +446,11 @@ function BrowserNewTab({
   const expanded = useStore(
     app.browserSettings!.store,
     (state) => state.localExpanded,
+  );
+  // 读生效的组合键而非默认值，用户改绑后跟着变
+  const keybindings = useStore(
+    app.foundation.keybindings.store,
+    (state) => state.effective,
   );
   const registrations = useStore(
       features.registry.store,
@@ -583,7 +588,9 @@ function BrowserNewTab({
         {!!tools.length && (
           <section className="flex w-full flex-col gap-2">
             <div className="react-browser-new-tools">
-              {tools.map(({ id: key, icon: Icon, label, run, shortcut }) => (
+              {tools.map(({ id: key, icon: Icon, label, run, shortcut }) => {
+                const combo = shortcut && keybindings.get(shortcut);
+                return (
                 <button
                   key={key}
                   type="button"
@@ -596,9 +603,10 @@ function BrowserNewTab({
                   <span className="min-w-0 flex-1 truncate text-sm font-medium">
                     {label}
                   </span>
-                  <ShortcutHint actionId={shortcut} />
+                  {combo && <Kbd keys={combo.split("+")} />}
                 </button>
-              ))}
+                );
+              })}
             </div>
           </section>
         )}

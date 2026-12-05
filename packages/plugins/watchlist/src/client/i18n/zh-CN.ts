@@ -527,6 +527,7 @@ const zhCN = {
     add: '加自选',
     added: '已自选',
     remove: '移除',
+    actions: '自选操作',
   },
   search: {
     placeholder: '通过股票代码/名称搜索并添加自选',

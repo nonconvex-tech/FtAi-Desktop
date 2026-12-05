@@ -8,15 +8,7 @@ import { cn } from "@ftai/design-system";
 import type { PublishedPlugin } from "@/services/plugin-manager.service";
 import type { Capability, GrantRequest } from "@/services/plugin-trust.service";
 import type { ReactPluginTrust } from "@/stores/react/plugin-trust";
-import { Button } from "@ftai/design-system";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/Dialog";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter } from "@ftai/design-system";
 
 /**
  * 插件声明的能力（docs/plugins/capabilities.md）在界面上的三处：详情页的「能力」一节、安装确认里的清单，以及按包名
@@ -193,62 +185,66 @@ export function InstallPluginDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>
-            {offMarket
-              ? t("capabilityCenter.tsPlugins.offMarket.title")
-              : t("settings.pluginManager.confirmInstall.title", { name })}
-          </DialogTitle>
-          <DialogDescription asChild>
-            {offMarket ? (
-              <div className="flex items-start gap-2 rounded-lg bg-warning/10 px-3 py-2 text-sm text-warning">
-                <IconAlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-                <span>{t("capabilityCenter.tsPlugins.offMarket.warning")}</span>
-              </div>
-            ) : (
-              <p>{t("settings.pluginManager.confirmInstall.description")}</p>
+      <DialogContent
+        title={
+          offMarket
+            ? t("capabilityCenter.tsPlugins.offMarket.title")
+            : t("settings.pluginManager.confirmInstall.title", { name })
+        }
+        description={
+          offMarket ? (
+            // 说明渲染在 <p> 里，警告框只用行内元素
+            <span className="flex items-start gap-2 rounded-lg bg-warning/10 px-3 py-2 text-sm text-warning">
+              <IconAlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+              <span>{t("capabilityCenter.tsPlugins.offMarket.warning")}</span>
+            </span>
+          ) : (
+            t("settings.pluginManager.confirmInstall.description")
+          )
+        }
+      >
+        {(offMarket || capabilities !== undefined) && (
+          <DialogBody className="grid gap-4">
+            {offMarket && published === undefined && (
+              <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+                <IconLoader2 className="size-3.5 animate-spin" />
+                {t("capabilityCenter.tsPlugins.offMarket.loading")}
+              </p>
             )}
-          </DialogDescription>
-        </DialogHeader>
-        {offMarket && published === undefined && (
-          <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-            <IconLoader2 className="size-3.5 animate-spin" />
-            {t("capabilityCenter.tsPlugins.offMarket.loading")}
-          </p>
-        )}
-        {!!rows.length && (
-          <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-sm">
-            {rows.map(([label, value]) => (
-              <div key={label} className="contents">
-                <dt className="text-muted-foreground">{label}</dt>
-                <dd className="min-w-0 break-words">{value}</dd>
+            {!!rows.length && (
+              <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-sm">
+                {rows.map(([label, value]) => (
+                  <div key={label} className="contents">
+                    <dt className="text-muted-foreground">{label}</dt>
+                    <dd className="min-w-0 break-words">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            {capabilities !== undefined && (
+              <div className="grid gap-2">
+                <p className="text-sm font-medium">{t("capabilityCenter.tsPlugins.capabilities.title")}</p>
+                <CapabilityList capabilities={capabilities} />
               </div>
-            ))}
-          </dl>
-        )}
-        {capabilities !== undefined && (
-          <div className="grid gap-2">
-            <p className="text-sm font-medium">{t("capabilityCenter.tsPlugins.capabilities.title")}</p>
-            <CapabilityList capabilities={capabilities} />
-          </div>
-        )}
-        {offMarket && (
-          <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-            <input
-              type="checkbox"
-              className="soft-ring mt-0.5 size-4 shrink-0 cursor-pointer rounded-sm accent-primary focus-visible:soft-ring-active"
-              checked={understood}
-              onChange={(event) => setUnderstood(event.target.checked)}
-            />
-            <span>{t("capabilityCenter.tsPlugins.offMarket.understood")}</span>
-          </label>
+            )}
+            {offMarket && (
+              <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+                <input
+                  type="checkbox"
+                  className="soft-ring mt-0.5 size-4 shrink-0 cursor-pointer rounded-sm accent-primary focus-visible:soft-ring-active"
+                  checked={understood}
+                  onChange={(event) => setUnderstood(event.target.checked)}
+                />
+                <span>{t("capabilityCenter.tsPlugins.offMarket.understood")}</span>
+              </label>
+            )}
+          </DialogBody>
         )}
         <DialogFooter>
-          <Button size="xl" variant="ghost" onClick={onClose}>
+          <Button variant="ghost" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button size="xl" variant="primary" disabled={offMarket && !understood} onClick={onConfirm}>
+          <Button variant="primary" disabled={offMarket && !understood} onClick={onConfirm}>
             {offMarket
               ? t("capabilityCenter.tsPlugins.offMarket.action")
               : t("settings.pluginManager.confirmInstall.action")}
@@ -302,19 +298,15 @@ function GrantRequestDialog({ access }: { access: ReactPluginTrust }) {
         if (!open && !busy) void access.answer(request.id, "deny");
       }}
     >
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>{text.title}</DialogTitle>
-          <DialogDescription>{text.description}</DialogDescription>
-        </DialogHeader>
+      <DialogContent title={text.title} description={text.description}>
         <DialogFooter>
-          <Button size="xl" variant="ghost" disabled={busy} onClick={() => void access.answer(request.id, "deny")}>
+          <Button variant="ghost" disabled={busy} onClick={() => void access.answer(request.id, "deny")}>
             {t("capabilityCenter.tsPlugins.grantRequest.deny")}
           </Button>
-          <Button size="xl" variant="outline" disabled={busy} onClick={() => void access.answer(request.id, "always")}>
+          <Button variant="outline" disabled={busy} onClick={() => void access.answer(request.id, "always")}>
             {t("capabilityCenter.tsPlugins.grantRequest.always")}
           </Button>
-          <Button size="xl" variant="primary" disabled={busy} onClick={() => void access.answer(request.id, "once")}>
+          <Button variant="primary" disabled={busy} onClick={() => void access.answer(request.id, "once")}>
             {t("capabilityCenter.tsPlugins.grantRequest.once")}
           </Button>
         </DialogFooter>

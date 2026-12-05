@@ -15,8 +15,6 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   Tooltip,
-  TooltipTrigger,
-  TooltipContent,
   useWorkspace,
   useAppShortcut,
   useSidePanel,
@@ -239,7 +237,9 @@ export function createTerminalComponents(
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               data-terminal-search-input
-              className="h-7 min-w-0 flex-1 border-0 bg-transparent px-1.5 text-xs shadow-none"
+              size="sm"
+              borderless
+              className="min-w-0 flex-1 text-xs"
               placeholder={m.t("search.placeholder")}
               aria-label={m.t("search.label")}
               onKeyDown={(event) => {
@@ -257,43 +257,25 @@ export function createTerminalComponents(
             >
               {count}
             </span>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  className={
-                    caseSensitive
-                      ? "!bg-sidebar-row-fill-strong !text-foreground"
-                      : ""
-                  }
-                  aria-pressed={caseSensitive}
-                  label={m.t("search.caseSensitive")}
-                  onClick={() => setCase(!caseSensitive)}
-                  icon={<IconLetterCase />}
-                />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {m.t("search.caseSensitive")}
-              </TooltipContent>
+            <Tooltip content={m.t("search.caseSensitive")} side="bottom">
+              <IconButton
+                variant="subtle"
+                size="xs"
+                aria-pressed={caseSensitive}
+                label={m.t("search.caseSensitive")}
+                onClick={() => setCase(!caseSensitive)}
+                icon={<IconLetterCase />}
+              />
             </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <IconButton
-                  variant="ghost"
-                  size="xs"
-                  className={
-                    regex ? "!bg-sidebar-row-fill-strong !text-foreground" : ""
-                  }
-                  aria-pressed={regex}
-                  label={m.t("search.regex")}
-                  onClick={() => setRegex(!regex)}
-                  icon={<IconRegex />}
-                />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {m.t("search.regex")}
-              </TooltipContent>
+            <Tooltip content={m.t("search.regex")} side="bottom">
+              <IconButton
+                variant="subtle"
+                size="xs"
+                aria-pressed={regex}
+                label={m.t("search.regex")}
+                onClick={() => setRegex(!regex)}
+                icon={<IconRegex />}
+              />
             </Tooltip>
             <IconButton
               variant="ghost"
@@ -339,7 +321,6 @@ export function createTerminalComponents(
             </div>
           </ContextMenuTrigger>
           <ContextMenuContent
-            className="min-w-40"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               // 刚点了「查找」时留在查找框并选中已有查询词，便于直接覆盖输入。
@@ -350,34 +331,33 @@ export function createTerminalComponents(
             }}
           >
             <ContextMenuItem
+              icon={<IconCopy />}
               disabled={!menuSelection}
               onSelect={() => action(sessions.copyTerminalSelection)}
             >
-              <IconCopy />
               {m.t("contextMenu.copy")}
             </ContextMenuItem>
             <ContextMenuItem
+              icon={<IconClipboard />}
               onSelect={() => action(sessions.pasteClipboardIntoTerminal)}
             >
-              <IconClipboard />
               {m.t("contextMenu.paste")}
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
+              icon={<IconSelectAll />}
               onSelect={() => action(sessions.selectAllInTerminal)}
             >
-              <IconSelectAll />
               {m.t("contextMenu.selectAll")}
             </ContextMenuItem>
             <ContextMenuItem
+              icon={<IconEraser />}
               onSelect={() => action(sessions.clearTerminalScreen)}
             >
-              <IconEraser />
               {m.t("contextMenu.clear")}
             </ContextMenuItem>
             <ContextMenuSeparator />
-            <ContextMenuItem onSelect={openSearch}>
-              <IconSearch />
+            <ContextMenuItem icon={<IconSearch />} onSelect={openSearch}>
               {m.t("contextMenu.find")}
             </ContextMenuItem>
           </ContextMenuContent>

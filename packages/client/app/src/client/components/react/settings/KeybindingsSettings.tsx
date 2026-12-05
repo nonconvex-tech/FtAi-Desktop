@@ -15,8 +15,7 @@ import { isMac } from "@/lib/platform-info";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button, IconButton } from "@ftai/design-system";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
+import { Button, IconButton, Tooltip } from "@ftai/design-system";
 
 export function KeybindingsSettings() {
   const app = useApplication(),
@@ -118,8 +117,8 @@ export function KeybindingsSettings() {
       action={
         <Button
           variant="outline"
-          size="lg"
-          className="h-8 shrink-0 gap-2 px-3"
+          size="md"
+          className="shrink-0 gap-2 px-3"
           // 只看当前列出的动作：停用插件遗留的覆盖不算「已改过」。
           disabled={!bindings.some((binding) => state.overrides[binding.id])}
           onClick={() => {
@@ -185,28 +184,23 @@ export function KeybindingsSettings() {
                               binding.defaultKeys,
                           )}
                     </button>
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <IconButton
-                          variant="ghost"
-                          size="xs"
-                          className={
-                            state.overrides[binding.id]
-                              ? "shrink-0 text-muted-foreground hover:text-foreground"
-                              : "invisible"
-                          }
-                          disabled={!state.overrides[binding.id]}
-                          label={t("settings.keybindings.reset")}
-                          onClick={() => {
-                            setRecording(null);
-                            save(keys.resetBinding(binding.id));
-                          }}
-                          icon={<IconArrowBackUp />}
-                        />
-                      </TooltipTrigger>
-                      <TooltipContent side="bottom">
-                        {t("settings.keybindings.reset")}
-                      </TooltipContent>
+                    <Tooltip content={t("settings.keybindings.reset")} side="bottom">
+                      <IconButton
+                        variant="subtle"
+                        size="xs"
+                        className={
+                          state.overrides[binding.id]
+                            ? "shrink-0"
+                            : "invisible"
+                        }
+                        disabled={!state.overrides[binding.id]}
+                        label={t("settings.keybindings.reset")}
+                        onClick={() => {
+                          setRecording(null);
+                          save(keys.resetBinding(binding.id));
+                        }}
+                        icon={<IconArrowBackUp />}
+                      />
                     </Tooltip>
                   </>
                 }

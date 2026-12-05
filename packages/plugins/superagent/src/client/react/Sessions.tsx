@@ -32,7 +32,7 @@ export function createChatHeader(runtime: Runtime, messages: MessageScope) {
     if (!ticket) return null
     // 标题由应用画在插槽后面：这里是「← 主动助理 /」，读起来是工单标题的上一级；点它回到页面并选中这一件
     return <span className="flex min-w-0 items-center gap-1 text-sm">
-      <Button variant="ghost" size="md" className="shrink-0 gap-1 text-muted-foreground" onClick={() => { actions.openView(); runtime.select(ticket.id, true) }}>
+      <Button variant="subtle" size="md" className="shrink-0 gap-1" onClick={() => { actions.openView(); runtime.select(ticket.id, true) }}>
         <IconArrowLeft className="size-3.5" aria-hidden />{t('page.title')}
       </Button>
       <span className="shrink-0 text-muted-foreground" aria-hidden>/</span>

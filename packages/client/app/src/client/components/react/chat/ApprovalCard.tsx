@@ -14,13 +14,14 @@ import {
 import { useApplication } from '@/composables/react/useApplication'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button, IconButton } from '@ftai/design-system'
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from '../ui/DropdownMenu'
+  IconButton,
+} from '@ftai/design-system'
 import { AgentInteractionCard } from './AgentInteractionCard'
 
 /** 「批准，以后让插件代答」的选项 id：不是宿主的审批选项，卡片自己处理。 */
@@ -200,19 +201,15 @@ export function ApprovalCard({
                     />
                   </DropdownMenuTrigger>
                 </div>
-                <DropdownMenuContent
-                  align="end"
-                  side="top"
-                  className="w-80 max-w-[calc(100vw-1.5rem)]"
-                >
+                <DropdownMenuContent align="end" side="top">
+                  {/* 审批选项读不全会批错范围：多行形态，折行不截断 */}
                   {[primary, ...alternatives].map((choice) => (
                     <DropdownMenuItem
                       key={choice.id}
+                      multiline
                       onSelect={() => decide(choice)}
                     >
-                      <span className="min-w-0 flex-1 whitespace-normal break-words">
-                        {choice.label}
-                      </span>
+                      {choice.label}
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>
@@ -251,7 +248,7 @@ export function ApprovalCard({
             <Button
               variant="link"
               size="md"
-              className="h-auto self-start px-0"
+              className="self-start px-0"
               aria-expanded={expanded}
               aria-label={t(
                 expanded

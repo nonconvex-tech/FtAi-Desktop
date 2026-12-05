@@ -58,25 +58,26 @@ import { visibleSlice } from '@/components/app/sidebar/list-paging'
 import { displayWorkspaceFilePath } from '@/lib/path-display'
 import { SHOW_BETA_TAG } from '@shared/app-name'
 import ftaiLogo from '@/assets/ftai-logo.svg'
-import { Button, IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import {
+  Button,
   ContextMenu,
-  ContextMenuTrigger,
   ContextMenuContent,
   ContextMenuItem,
-  ContextMenuSeparator
-} from '../ui/ContextMenu'
-import {
+  ContextMenuSeparator,
+  ContextMenuTrigger,
   DropdownMenu,
-  DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuSeparator
-} from '../ui/DropdownMenu'
-import { HoverCard, HoverCardTrigger, HoverCardContent } from '../ui/HoverCard'
-import { Skeleton } from '@ftai/design-system'
-import { ScrollArea } from '../ui/ScrollArea'
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
+  IconButton,
+  ScrollArea,
+  Skeleton,
+  Tooltip
+} from '@ftai/design-system'
 import { OverflowLabel } from './OverflowLabel'
 import { deviceHealth } from '@/lib/remote-device-status'
 import { DeviceProblem, DeviceStatusDot, deviceHealthKey } from '../remote/DeviceStatus'
@@ -127,12 +128,6 @@ const sectionTriggerClass = `app-shell-context-section-title group/row flex w-fu
 const trailingActions = 'absolute right-1 flex items-center gap-0.5'
 const trailingHidden =
   'pointer-events-none opacity-0 group-hover/menu-item:pointer-events-auto group-hover/menu-item:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100'
-// 右键与下拉菜单统一不透明底，避免毛玻璃把侧栏内容透进菜单。
-const opaqueMenuStyle = {
-  background: 'var(--popover)',
-  WebkitBackdropFilter: 'none',
-  backdropFilter: 'none'
-}
 
 /** 收起时折叠箭头常显；展开态悬停整个分区或键盘焦点（focus-visible）时出现（对齐 Codex），鼠标点击后不残留。 */
 function chevronClass(open: boolean) {
@@ -148,9 +143,8 @@ function Tip({
   children: ReactElement
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side={side}>{label}</TooltipContent>
+    <Tooltip content={label} side={side}>
+      {children}
     </Tooltip>
   )
 }
@@ -912,9 +906,9 @@ export const Sidebar = memo(function Sidebar({
   const newChatAction = (
     <Tip label={t('sidebar.newChat')}>
       <IconButton
-        variant="ghost"
+        variant="subtle"
         size="xs"
-        className="pointer-events-none shrink-0 text-muted-foreground opacity-0 hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+        className="pointer-events-none shrink-0 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
         label={t('sidebar.newChat')}
         onClick={(event) => {
           event.stopPropagation()
@@ -1247,12 +1241,12 @@ export const Sidebar = memo(function Sidebar({
             <AttentionToggle shell={shell} count={attentionCount} />
             <Tip label={t('sidebar.search')} side="bottom">
               <IconButton
-                variant="ghost"
+                variant="subtle"
                 size="sm"
-                className="window-no-drag icon-button-tertiary rounded-md hover:bg-sidebar-row-fill-strong"
+                className="window-no-drag"
                 label={t('sidebar.search')}
                 onClick={sidebar.openSearch}
-                icon={<IconSearch className="size-4" />}
+                icon={<IconSearch />}
               />
             </Tip>
           </div>
@@ -1314,7 +1308,7 @@ export const Sidebar = memo(function Sidebar({
           >
             <IconDevices2 className="size-4 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1 truncate">{t('sidebar.remoteDevices.savedUnreadable')}</span>
-            <Button variant="link" size="xs" className="h-auto shrink-0 px-0 text-xs text-foreground" onClick={() => app.remoteDevices?.reload()}>
+            <Button variant="link" size="xs" className="shrink-0 px-0" onClick={() => app.remoteDevices?.reload()}>
               {t('sidebar.remoteDevices.reload')}
             </Button>
           </div>
@@ -1394,38 +1388,37 @@ function DeviceSection({
           <DropdownMenu open={menu} onOpenChange={setMenu}>
             <DropdownMenuTrigger asChild>
               <IconButton
-                variant="ghost"
+                variant="subtle"
                 size="xs"
-                className={`text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${menu ? 'opacity-100' : reveal}`}
+                className={`${menu ? 'opacity-100' : reveal}`}
                 label={t('sidebar.remoteDevices.more', { device: name })}
                 icon={<IconDots className="size-3.5" />}
               />
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="bottom" align="start" className="min-w-44" style={opaqueMenuStyle}>
-              <DropdownMenuItem disabled={!ready} onSelect={() => shell.sidebar.openRemoteProject(device.serverId)}>
-                <IconFolderPlus className="size-4" />
-                {t('sidebar.remoteDevices.newProject')}
-                {/* 禁用时说明为什么，不只是灰掉 */}
-                {!ready && <span className="ml-auto pl-3 text-xs">{t(deviceHealthKey(deviceHealth(device.status)))}</span>}
+            <DropdownMenuContent side="bottom" align="start">
+              <DropdownMenuItem icon={<IconFolderPlus />} disabled={!ready} onSelect={() => shell.sidebar.openRemoteProject(device.serverId)}>
+                <span className="flex min-w-0 items-center">
+                  <span className="min-w-0 truncate">{t('sidebar.remoteDevices.newProject')}</span>
+                  {/* 禁用时说明为什么，不只是灰掉 */}
+                  {!ready && <span className="ml-auto pl-3 text-xs">{t(deviceHealthKey(deviceHealth(device.status)))}</span>}
+                </span>
               </DropdownMenuItem>
               {!ready && (
-                <DropdownMenuItem onSelect={() => app.remoteDevices?.retry(device.serverId)}>
-                  <IconRefresh className="size-4" />
+                <DropdownMenuItem icon={<IconRefresh />} onSelect={() => app.remoteDevices?.retry(device.serverId)}>
                   {t('sidebar.remoteDevices.reconnect')}
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-destructive" onSelect={() => shell.sidebar.removeDevice(device.serverId)}>
-                <IconTrash className="size-4" />
+              <DropdownMenuItem icon={<IconTrash />} destructive onSelect={() => shell.sidebar.removeDevice(device.serverId)}>
                 {t('sidebar.remoteDevices.remove')}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <Tip label={ready ? t('sidebar.newChat') : t('sidebar.remoteDevices.notConnected', { device: name })}>
             <IconButton
-              variant="ghost"
+              variant="subtle"
               size="xs"
-              className={`shrink-0 text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${reveal}`}
+              className={`shrink-0 ${reveal}`}
               label={t('sidebar.remoteDevices.newChat', { device: name })}
               disabled={!ready}
               onClick={(event) => {
@@ -1464,27 +1457,25 @@ export function CreateProjectMenu({ shell, target }: { shell: ReactShell; target
           <DropdownMenuTrigger asChild>
             {/* 菜单打开时保持触发按钮可见并保留锚点；focus-visible 同时覆盖键盘访问，鼠标关闭后不残留常亮。 */}
             <IconButton
-              variant="ghost"
+              variant="subtle"
               size="xs"
-              className={`text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${open ? 'opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'}`}
+              className={`${open ? 'opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'}`}
               label={t('sidebar.newProject')}
               disabled={!shell.sidebar.available}
               icon={<IconPlus className="size-3.5" />}
             />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="w-44">
-            <DropdownMenuItem className="gap-2" onSelect={() => shell.sidebar.openCreate(target)}>
-              <IconFolderPlus className="size-4 shrink-0 text-muted-foreground" />
-              <span>{t('sidebar.newBlankProject')}</span>
+          <DropdownMenuContent align="start">
+            <DropdownMenuItem icon={<IconFolderPlus />} onSelect={() => shell.sidebar.openCreate(target)}>
+              {t('sidebar.newBlankProject')}
             </DropdownMenuItem>
             <DropdownMenuItem
-              className="gap-2"
+              icon={<IconFolderOpen />}
               onSelect={() => {
                 void shell.sidebar.chooseFolder(target)
               }}
             >
-              <IconFolderOpen className="size-4 shrink-0 text-muted-foreground" />
-              <span>{t('sidebar.useExistingFolder')}</span>
+              {t('sidebar.useExistingFolder')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -1789,7 +1780,7 @@ function InfoCard({
       }}
     >
       <HoverCardTrigger asChild>{children}</HoverCardTrigger>
-      <HoverCardContent side={side} align={align} sideOffset={sideOffset} className="w-60 p-2.5">
+      <HoverCardContent side={side} align={align} sideOffset={sideOffset} className="w-60">
         <div className="mb-1.5 flex items-center justify-between gap-2">
           <EditableTitle
             title={title}
@@ -1895,9 +1886,9 @@ export function ProjectHoverCard({
       accessory={
         <Tip label={t(project.pinned ? 'sidebar.unpinProject' : 'sidebar.pinProject')}>
           <IconButton
-            variant="ghost"
+            variant="subtle"
             size="xs"
-            className="shrink-0 text-muted-foreground hover:text-foreground"
+            className="shrink-0"
             label={t(project.pinned ? 'sidebar.unpinProject' : 'sidebar.pinProject')}
             onClick={() => {
               void shell.sidebar.togglePin(project.id)
@@ -2001,8 +1992,6 @@ const ProjectRow = memo(function ProjectRow({
           <DropdownMenuContent
             side="bottom"
             align="start"
-            className="min-w-44"
-            style={opaqueMenuStyle}
             onCloseAutoFocus={(event) => {
               if (openedByContext.current) {
                 openedByContext.current = false
@@ -2012,44 +2001,43 @@ const ProjectRow = memo(function ProjectRow({
           >
             {!onRemoteDevice(project) && (
               <DropdownMenuItem
+                icon={<IconFolderOpen />}
                 onSelect={() => {
                   void shell.sidebar.reveal(project.id)
                 }}
               >
-                <IconFolderOpen className="size-4" />
                 {t('sidebar.revealProjectInFinder')}
               </DropdownMenuItem>
             )}
             <DropdownMenuItem
+              icon={<IconPinned />}
               onSelect={() => {
                 void shell.sidebar.togglePin(project.id)
               }}
             >
-              <IconPinned className="size-4" />
               {t(project.pinned ? 'sidebar.unpinProject' : 'sidebar.pinProject')}
             </DropdownMenuItem>
-            <DropdownMenuItem disabled={offline} onSelect={() => shell.sidebar.openRename(project.id)}>
-              <IconPencil className="size-4" />
+            <DropdownMenuItem icon={<IconPencil />} disabled={offline} onSelect={() => shell.sidebar.openRename(project.id)}>
               {t('sidebar.renameProject')}
             </DropdownMenuItem>
             <DropdownMenuItem
+              icon={<IconArchive />}
               disabled={offline}
               onSelect={() => {
                 void shell.sidebar.requestArchive(project.id)
               }}
             >
-              <IconArchive className="size-4" />
               {t('sidebar.archiveProjectChats')}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              className="text-destructive"
+              icon={<IconTrash />}
+              destructive
               disabled={offline}
               onSelect={() => {
                 void shell.sidebar.requestArchive(project.id, true)
               }}
             >
-              <IconTrash className="size-4" />
               {t('sidebar.remove')}
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -2296,50 +2284,49 @@ const SessionRow = memo(function SessionRow({
           )}
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent className="min-w-44" style={opaqueMenuStyle}>
+      <ContextMenuContent>
         {batch ? (
           <BatchMenuItems app={app} shell={shell} ids={batch} />
         ) : (
           <>
-            <ContextMenuItem disabled={!canRename} onSelect={() => setRename(true)}>
-              <IconPencil className="size-4" />
+            <ContextMenuItem icon={<IconPencil />} disabled={!canRename} onSelect={() => setRename(true)}>
               {t('sidebar.renameChat')}
             </ContextMenuItem>
             <ContextMenuItem
+              icon={<IconPinned />}
               disabled={!canPin}
               onSelect={() => {
                 void app.sessionOperations.setPinned(id, !session.pinned)
               }}
             >
-              <IconPinned className="size-4" />
               {t(session.pinned ? 'sidebar.unpinChat' : 'sidebar.pinChat')}
             </ContextMenuItem>
             {/* 宿主不记已读的会话（旧版远程设备、还没建出来的新对话）没有这一项可用 */}
             <ContextMenuItem
+              icon={isUnread(session.readState) ? <IconMailOpened /> : <IconMail />}
               disabled={offline || !session.readState}
               onSelect={() => sidebar.markUnread(id, !isUnread(session.readState))}
             >
-              {isUnread(session.readState) ? <IconMailOpened className="size-4" /> : <IconMail className="size-4" />}
               {t(isUnread(session.readState) ? 'sidebar.markRead' : 'sidebar.markUnread')}
             </ContextMenuItem>
             <ContextMenuSeparator />
             <ContextMenuItem
+              icon={<IconArchive />}
               disabled={!canArchive}
               onSelect={() => {
                 void app.sessionOperations.requestArchive(id)
               }}
             >
-              <IconArchive className="size-4" />
               {t('sidebar.archiveChat')}
             </ContextMenuItem>
             <ContextMenuItem
-              className="text-destructive"
+              icon={<IconTrash />}
+              destructive
               disabled={!canDelete}
               onSelect={() => {
                 void app.sessionOperations.requestDelete(id)
               }}
             >
-              <IconTrash className="size-4" />
               {t('sidebar.deleteChat')}
             </ContextMenuItem>
           </>
@@ -2356,21 +2343,17 @@ function BatchMenuItems({ app, shell, ids }: { app: ReactApplication; shell: Rea
   const count = { count: n(ids.length) }
   return (
     <>
-      <ContextMenuItem onSelect={() => void shell.sidebar.batchPin(ids)}>
-        <IconPinned className="size-4" />
+      <ContextMenuItem icon={<IconPinned />} onSelect={() => void shell.sidebar.batchPin(ids)}>
         {t(allPinned ? 'sidebar.batch.menuUnpin' : 'sidebar.batch.menuPin', count)}
       </ContextMenuItem>
-      <ContextMenuItem onSelect={() => shell.sidebar.batchRead(ids)}>
-        <IconMailOpened className="size-4" />
+      <ContextMenuItem icon={<IconMailOpened />} onSelect={() => shell.sidebar.batchRead(ids)}>
         {t('sidebar.batch.menuRead', count)}
       </ContextMenuItem>
       <ContextMenuSeparator />
-      <ContextMenuItem onSelect={() => void shell.sidebar.requestBatchArchive(ids)}>
-        <IconArchive className="size-4" />
+      <ContextMenuItem icon={<IconArchive />} onSelect={() => void shell.sidebar.requestBatchArchive(ids)}>
         {t('sidebar.batch.menuArchive', count)}
       </ContextMenuItem>
-      <ContextMenuItem className="text-destructive" onSelect={() => void shell.sidebar.requestBatchDelete(ids)}>
-        <IconTrash className="size-4" />
+      <ContextMenuItem icon={<IconTrash />} destructive onSelect={() => void shell.sidebar.requestBatchDelete(ids)}>
         {t('sidebar.batch.menuDelete', count)}
       </ContextMenuItem>
     </>

@@ -1,7 +1,7 @@
 /**
  * 产物面板的公共外壳：两种产物用同一套顶栏、侧栏、缩放、状态页、批注计数与导出菜单，
  * 只在各自的内容区与专属控件上不同。规格对齐应用的面板工具栏：
- * 顶栏 40px，图标按钮 28px（`icon-xs` + `page-toolbar-button`），
+ * 顶栏 40px，图标按钮 28px（Button 的 `sm` 档、`subtle`），
  * 提示一律用 Tooltip，分隔线用 `border-subtle`。
  */
 import { useEffect, useRef, useState, type ComponentType, type ReactNode, type Ref } from 'react'
@@ -15,8 +15,6 @@ import {
   Input,
   ScrollArea,
   Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   useMessages,
   useShellNotice,
   type AppLogger,
@@ -40,22 +38,9 @@ import { ZOOM_MAX, ZOOM_MIN } from './zoom.ts'
 
 type Icon = ComponentType<{ className?: string | undefined }>
 
-/** 提示气泡内容：说明文字加可选的快捷键（样式同应用的 ShortcutHint；面板快捷键都是单键，不按平台换算）。 */
-function TooltipLabel(props: { readonly label: string; readonly shortcut?: string | undefined; readonly side: 'top' | 'bottom' }) {
-  return (
-    <TooltipContent side={props.side} className="flex items-center gap-1.5">
-      <span>{props.label}</span>
-      {props.shortcut && (
-        <kbd className="inline-flex min-w-5 items-center justify-center rounded-full bg-muted px-1.5 py-0.5 font-sans text-2xs font-medium leading-none text-muted-foreground">
-          {props.shortcut}
-        </kbd>
-      )}
-    </TooltipContent>
-  )
-}
-
 /**
- * 顶栏图标按钮：带 Tooltip；`count` 跟在图标后；`text` 在宽面板时显示为文字标签；`shortcut` 显示在提示里。
+ * 顶栏图标按钮：带 Tooltip；`count` 跟在图标后；`text` 在宽面板时显示为文字标签；
+ * `shortcut` 显示在提示里（面板快捷键都是单键，不按平台换算）。
  * 没有「按下」状态：在两种状态间切换的按钮（侧栏展开/收起、阅读/源码、浏览/批注）由调用方换图标与文字，
  * 显示点了以后去到的那一边，不靠常亮的底色表达当前状态。`expanded` 只报给读屏，不改外观。
  */
@@ -74,25 +59,22 @@ export function ToolbarButton(props: {
   const hasCount = typeof count === 'number' && count > 0
   const wide = hasCount || Boolean(text)
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        {/* 有文字或计数时变宽，否则是 28px 的方块；同一个元素切换，计数出现时焦点不丢 */}
-        <Button
-          ref={buttonRef}
-          variant="ghost"
-          size={wide ? 'lg' : 'sm'}
-          className={`page-toolbar-button ${wide ? 'gap-1 px-1.5' : 'w-control-sm px-0 [&_svg]:size-4'}`}
-          disabled={disabled}
-          onClick={onClick}
-          aria-label={label}
-          aria-expanded={expanded}
-          icon={<IconComponent aria-hidden="true" />}
-        >
-          {text && <span>{text}</span>}
-          {hasCount && <span className="text-2xs font-medium tabular-nums">{String(count)}</span>}
-        </Button>
-      </TooltipTrigger>
-      <TooltipLabel label={label} shortcut={shortcut} side="bottom" />
+    <Tooltip content={label} shortcut={shortcut} side="bottom">
+      {/* 28px 档：只有图标时内边距 6px + 16px 图标正好是方块，有文字或计数时随内容变宽；同一个元素切换，计数出现时焦点不丢 */}
+      <Button
+        ref={buttonRef}
+        variant="subtle"
+        size="sm"
+        className="gap-1 px-1.5"
+        disabled={disabled}
+        onClick={onClick}
+        aria-label={label}
+        aria-expanded={expanded}
+        icon={<IconComponent aria-hidden="true" />}
+      >
+        {text && <span>{text}</span>}
+        {hasCount && <span className="text-2xs font-medium tabular-nums">{String(count)}</span>}
+      </Button>
     </Tooltip>
   )
 }
@@ -122,7 +104,8 @@ function RenameableTitle(props: {
         value={draft}
         autoFocus
         placeholder={placeholder}
-        className="h-7 min-w-0 max-w-72 flex-1 text-sm"
+        size="sm"
+        className="min-w-0 max-w-72 flex-1"
         onChange={(event) => setDraft(event.target.value)}
         onBlur={commit}
         onKeyDown={(event) => {
@@ -138,20 +121,17 @@ function RenameableTitle(props: {
     )
   }
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <button
-          type="button"
-          onDoubleClick={() => {
-            setDraft(title)
-            setEditing(true)
-          }}
-          className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-left text-sm font-medium text-foreground hover:bg-muted"
-        >
-          {title}
-        </button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{hint}</TooltipContent>
+    <Tooltip content={hint} side="bottom">
+      <button
+        type="button"
+        onDoubleClick={() => {
+          setDraft(title)
+          setEditing(true)
+        }}
+        className="min-w-0 truncate rounded-md px-1.5 py-0.5 text-left text-sm font-medium text-foreground hover:bg-muted"
+      >
+        {title}
+      </button>
     </Tooltip>
   )
 }
@@ -292,19 +272,15 @@ export function ZoomControl(props: {
   const iconButton = (label: string, shortcut: string, icon: Icon, onClick: () => void, disabled: boolean) => {
     const IconComponent = icon
     return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <IconButton
-            variant="ghost"
-            size="xs"
-            className="rounded-full"
-            disabled={disabled}
-            onClick={onClick}
-            label={label}
-            icon={<IconComponent aria-hidden="true" />}
-          />
-        </TooltipTrigger>
-        <TooltipLabel label={label} shortcut={shortcut} side="top" />
+      <Tooltip content={label} shortcut={shortcut} side="top">
+        <IconButton
+          variant="ghost"
+          size="xs"
+          disabled={disabled}
+          onClick={onClick}
+          label={label}
+          icon={<IconComponent aria-hidden="true" />}
+        />
       </Tooltip>
     )
   }
@@ -313,13 +289,10 @@ export function ZoomControl(props: {
       className={`absolute right-3 bottom-3 z-10 flex items-center gap-0.5 rounded-full border border-border-subtle bg-background/90 p-0.5 shadow-sm backdrop-blur ${MOTION.fade}`}
     >
       {iconButton(labels.zoomOut, SHORTCUT_LABELS.zoomOut, IconMinus, onZoomOut, zoom <= ZOOM_MIN)}
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button variant="ghost" size="xs" className="min-w-12 rounded-full tabular-nums" onClick={onReset}>
-            {`${String(Math.round(zoom * 100))}%`}
-          </Button>
-        </TooltipTrigger>
-        <TooltipLabel label={labels.reset} shortcut={SHORTCUT_LABELS.zoomReset} side="top" />
+      <Tooltip content={labels.reset} shortcut={SHORTCUT_LABELS.zoomReset} side="top">
+        <Button variant="ghost" size="xs" className="min-w-12 tabular-nums" onClick={onReset}>
+          {`${String(Math.round(zoom * 100))}%`}
+        </Button>
       </Tooltip>
       {iconButton(labels.zoomIn, SHORTCUT_LABELS.zoomIn, IconPlus, onZoomIn, zoom >= ZOOM_MAX)}
     </div>
@@ -413,10 +386,11 @@ export function ExportMenu(props: {
     <DropdownMenuTrigger asChild>
       <Button
         variant="outline"
-        size={compact ? 'sm' : 'lg'}
+        size="sm"
         disabled={disabled || busy !== null}
         aria-label={label}
-        className={`ml-0.5${compact ? ' w-control-sm px-0 [&_svg]:size-4' : ''}`}
+        // 窄时只留图标：内边距 6px + 16px 图标正好是 28px 的方块
+        className={compact ? 'ml-0.5 px-1.5' : 'ml-0.5'}
         icon={
           busy !== null ? (
             <IconLoader2 className="animate-spin" aria-hidden="true" />
@@ -432,21 +406,21 @@ export function ExportMenu(props: {
 
   return (
     <DropdownMenu>
-      {compact ? (
-        <Tooltip>
-          <TooltipTrigger asChild>{trigger}</TooltipTrigger>
-          <TooltipContent side="bottom">{label}</TooltipContent>
-        </Tooltip>
-      ) : (
-        trigger
-      )}
+      {/* 宽面板的按钮自带文字，不再挂提示 */}
+      <Tooltip content={compact ? label : null} side="bottom">
+        {trigger}
+      </Tooltip>
       <DropdownMenuContent align="end" side="bottom">
         {items.map((item) => {
           const ItemIcon = item.icon
           return (
-            <DropdownMenuItem key={item.key} disabled={busy !== null} onSelect={() => void run(item)}>
-              <ItemIcon className="mr-2 size-4 text-muted-foreground" aria-hidden="true" />
-              <span>{item.label}</span>
+            <DropdownMenuItem
+              key={item.key}
+              icon={<ItemIcon aria-hidden="true" />}
+              disabled={busy !== null}
+              onSelect={() => void run(item)}
+            >
+              {item.label}
             </DropdownMenuItem>
           )
         })}

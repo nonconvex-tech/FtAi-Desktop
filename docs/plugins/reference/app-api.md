@@ -22,13 +22,17 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 
 | 组件                       | props                                                                                                                                                                                         | 说明                                                                                                                                                                     |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Button`                   | `variant?`：`primary`、`secondary`（默认）、`outline`、`ghost`、`destructive`、`destructive-ghost`、`link`<br>`size?`：`xs`、`sm`、`md`（默认）、`lg`、`xl`<br>`loading?`、`icon?`、`asChild?` | 默认 `type="button"`。五档高度依次是 24、28、32、36、40px，同一行的控件用同一档；按钮里的图标尺寸随档位，不用另写。`asChild` 把按钮样式交给唯一的子元素                  |
-| `IconButton`               | `label`、`icon`、`variant?`（默认 `ghost`）、`size?`、`loading?`                                                                                                                              | 正圆的纯图标按钮，`label` 是读屏名称，另配 `Tooltip` 显示同一段文字                                                                                                       |
+| `Button`                   | `variant?`：`primary`、`secondary`（默认）、`outline`、`ghost`、`subtle`、`destructive`、`destructive-ghost`、`link`<br>`size?`：`xs`、`sm`、`md`（默认）、`lg`、`xl`<br>`loading?`、`icon?`、`asChild?` | 默认 `type="button"`。五档高度依次是 24、28、32、36、40px，同一行的控件用同一档；工具栏、列表行内的次级操作（平时灰、悬停变正文色）用 `subtle`；按钮里的图标尺寸随档位，不用另写。尺寸只用 `size` 选，`className` 里写的高度（`h-*`、`size-*`）不保证生效，`IconButton` 的宽度同理。`asChild` 把按钮样式交给唯一的子元素                  |
+| `IconButton`               | `label`、`icon`、`variant?`（默认 `ghost`）、`size?`（五档之外另有 `inline`）、`loading?`                                                                                                                              | 正圆的纯图标按钮，`label` 是读屏名称，另配 `Tooltip` 显示同一段文字。`inline` 档外观 20px、图标 14px，点击区域补到 24px，只给嵌在内容里的图标操作（消息操作行、列表预览里的行内删除、正文行尾的展开键），工具栏与表单里仍从 `xs` 起                                                                                                       |
+| `ButtonGroup`              | `div` 属性，如 `aria-label`、`children` | 把相邻的按钮连成一体，如分裂按钮（主操作加下拉箭头）：接缝去圆角、画分隔线，组内按下不缩放。子元素用同一个 `variant` 与 `size`，用 `aria-label` 说明这一组是什么 |
 | `Checkbox`                 | 原生 `input` 属性，如 `checked`、`onChange`<br>`indeterminate?`、`invalid?`、`children?`                                                                                                       | 复选框，`children` 是可点击的标签文字。`indeterminate` 显示部分选中；`invalid` 是错误态，例如必须勾选的协议。`ref` 指向内部的 `input`                                     |
 | `SegmentedControl`         | `options`、`value?`、`defaultValue?`、`onValueChange?(value)`、`size?`（`sm`、`md`）、`disabled?`、`aria-label` 或 `aria-labelledby`                                                         | 2 到 5 个互斥选项、切换后当场生效，例如筛选与时间粒度；每段是原生单选框，方向键切换                                                                                       |
-| `Switch`                   | `checked`、`onCheckedChange(value)`                                                                                                                                                           | 受控开关                                                                                                                                                                 |
-| `Input`                    | 原生 `input` 属性，如 `value`、`onChange`、`defaultValue`                                                                                                                                     | 单行输入框                                                                                                                                                               |
-| `Textarea`                 | 原生 `textarea` 属性                                                                                                                                                                          | 多行输入框                                                                                                                                                               |
+| `Switch`                   | 原生 `input` 属性，如 `checked`、`onChange`<br>`size?`（`sm`、`md`）、`children?`                                                                                                                 | 即时生效的开关，`children` 是可点击的标签文字。`ref` 指向内部的 `input`，`className` 落在外层 `label` 上。需要「保存」才生效的表单里用 `Checkbox`                      |
+| `Input`                    | 原生 `input` 属性，如 `value`、`onChange`<br>`size?`（`xs`、`sm`、`md`、`lg`、`xl`）、`borderless?`、`prefix?`、`suffix?`、`invalid?`、`shakeKey?`                                                                         | 单行输入框，高度 24、28、32（默认）、36、40px，与同一行的按钮取同一档。`borderless` 去掉描边与底色，只用在外层容器已给出边界的地方（如工具栏里的查找框）。`className` 落在外壳上（用来定宽），`ref` 指向内部的 `input`。`shakeKey` 每变一次抖动一次，用于提交时提醒 |
+| `NumberField`              | `Input` 的属性（不含 `value`、`onChange`、`type`、`suffix`）<br>`value`、`onValueChange(value)`、`min?`、`max?`、`step?`（默认 1） | 带步进键的数字输入框。键入时只改草稿，失焦或回车时提交：空值回到原值，超出 `min` / `max` 收到边界，按 `step` 对齐，`onValueChange` 拿到的总是合法值，值没变时不调用。↑ / ↓ 一个步长、PageUp / PageDown 十个、Home / End 到上下限；不响应滚轮 |
+| `FieldButton`              | 原生 `button` 属性<br>`size?`（`xs`、`sm`、`md`、`lg`、`xl`）、`borderless?`、`icon?`、`placeholder?`、`children`（当前值） | 长得像输入框的按钮，给 `Popover`、`DropdownMenu` 当触发器，用在选项不是一张简单列表的地方（带搜索的列表、日期、多级选项）。左边是当前值、右边下箭头，没有值时显示 `placeholder`；默认占满容器宽度，定宽写 `w-*`；`borderless` 去掉描边和底色，用法同 `Input` |
+| `Textarea`                 | 原生 `textarea` 属性<br>`invalid?`、`shakeKey?`、`autoGrow?`、`maxRows?`（默认 8）                                                                                                            | 多行输入框，默认 3 行；`autoGrow` 随内容增高到 `maxRows` 封顶                                                                                                            |
+| `Field`                    | `label`、`hint?`、`error?`、`id?`、`children`                                                                                                                                                 | 表单字段：标签、控件与提示。里面的 `Input`、`Textarea` 自动连上标签与提示；有 `error` 时替换提示文字并显示错误态                                                         |
 
 按钮的交互由组件自带：悬停瞬时变色，按下底色深一档并轻微缩小，键盘聚焦显示外框；用户开启减少动态效果时不缩放。一组操作里只放一个 `primary`。
 
@@ -37,6 +41,17 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 ```tsx
 <Button variant="primary" loading={saving} onClick={save}>{t('save')}</Button>
 ```
+
+## 卡片、列表行与快捷键
+
+| 组件              | props                                                                                                                       | 说明                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `Card`            | `variant?`（`plain` 默认、`raised`、`interactive`）、`asChild?`                                                            | 卡片。`plain` 靠描边划界，`raised` 用于真正浮起的面，`interactive` 整卡可点（渲染成按钮）                   |
+| `CardHeader`、`CardTitle`、`CardDescription`、`CardContent`、`CardFooter` | 原生 `div` 属性                                                                   | 卡片的各部分                                                                                                 |
+| `ListRow`         | `children`（标题）、`icon?`、`description?`、`trailing?`、`actions?`、`selected?`、`disabled?`、`density?`（`default`、`compact`）、`href?` | 列表行，32px（`compact` 28px）。`actions` 在悬停或键盘聚焦时出现并替换 `trailing`；传 `href` 时渲染成链接 |
+| `Kbd`             | `keys`：单个键或一组同时按下的键，如 `['mod', 'shift', 'p']`                                                                | 快捷键提示，按平台显示：macOS 用符号、修饰键按 ⌃ ⌥ ⇧ ⌘ 排，Windows / Linux 用 Ctrl、Alt、Shift 这类英文词 |
+| `Progress`        | `value?`、`max?`（默认 100）、`tone?`（`primary`、`success`、`warning`、`danger`）                                         | 4px 进度条，不传 `value` 是不确定进度。要给 `aria-label` 说明是什么在进行                                   |
+| `ProgressRing`    | `value`、`max?`、`size?`（`sm`、`md`、`lg`，14 到 20px）、`tone?`                                                          | 小号环形进度，与 `Spinner` 同档，可以在同一位置互换                                                         |
 
 ## 加载、徽标与空状态
 
@@ -48,14 +63,15 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | `Pending`      | `loading`、`fallback`、`children`                                               | 首次加载的占位：300ms 内数据到达就不显示 `fallback`，显示后至少停留 400ms。刷新已有内容时不要用它，保留旧内容                   |
 | `Badge`        | `tone?`（`neutral`、`primary`、`success`、`warning`、`danger`、`info`）、`dot?`（`true` 或 `'pulse'`）、`icon?` | 只读的状态徽标，不可点击。`dot="pulse"` 表示进行中                                                              |
 | `CountBadge`   | `count`、`max?`（默认 99）、`tone?`                                             | 计数徽标，超过 `max` 显示「99+」；为 0 时照常显示，需要时由调用方隐藏                                                          |
+| `Chip`         | `children`（标签）、`icon?`、`onRemove?` 与 `removeLabel?`（要么都传、要么都不传），其余 `span` 属性 | 用户附加上去的对象（引用、选区、目标）：28px 胶囊，标签一行截断；传 `onRemove` 时末尾常驻移除键，芯片获焦时 Backspace / Delete 同样移除。本体不可点，要悬停看详情时把 `Tooltip` 或 `HoverCard` 的触发器套在芯片上并传 `tabIndex={0}`。只读的状态用 `Badge` |
 | `EmptyState`   | `icon`、`title`、`description?`、`action?`、`size?`（`default`、`compact`）     | 空状态。`compact` 用于右侧栏、弹出层等窄处                                                                                    |
 
 ## 标签页
 
 | 组件          | props                                                         | 说明                                                                            |
 | ------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `Tabs`        | `value?`、`defaultValue?`、`onValueChange?(value)`            | 外层容器，`value` 与 `defaultValue` 至少给一个                                  |
-| `TabsList`    | `aria-label` 或 `aria-labelledby`                             | 标签列表。Tab 键只停在选中的标签，←、→ 切换，Home、End 到首尾                   |
+| `Tabs`        | `value?`、`defaultValue?`、`onValueChange?(value)`、`size?`（`md` 默认、`sm`）            | 外层容器，`value` 与 `defaultValue` 至少给一个；`sm` 档 28px、12px 字，给紧凑顶栏                                  |
+| `TabsList`    | `aria-label` 或 `aria-labelledby`、`divider?`（默认 `true`）                             | 标签列表。Tab 键只停在选中的标签，←、→ 切换，Home、End 到首尾；放进已有底边线的顶栏时传 `divider={false}`，选中指示条压在顶栏底边上                   |
 | `TabsTrigger` | `value`、`disabled?`、`icon?`                                 | 一个标签                                                                        |
 | `TabsContent` | `value`                                                       | 标签对应的面板，只渲染选中的那个                                                |
 
@@ -74,73 +90,82 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 
 ## 弹窗
 
-| 组件                | props                                                 | 说明                                                                 |
-| ------------------- | ----------------------------------------------------- | -------------------------------------------------------------------- |
-| `Dialog`            | `open?`、`onOpenChange?(open)`                        | 弹窗的外层容器                                                       |
-| `DialogContent`     | `hideClose?`、`onOpenAutoFocus?`、`onCloseAutoFocus?` | 内容区，管理焦点。`hideClose` 隐藏关闭按钮，例如提交过程中不允许关闭 |
-| `DialogHeader`      | 原生 `div` 属性                                       | 头部，放置标题和说明                                                 |
-| `DialogTitle`       | 原生 `h2` 属性                                        | 标题，用于无障碍关联                                                 |
-| `DialogDescription` | 原生 `p` 属性                                         | 说明，屏幕阅读器也会朗读                                             |
-| `DialogFooter`      | 原生 `div` 属性                                       | 底部按钮区                                                           |
+| 组件            | props                                                                                   | 说明                                                                                                   |
+| --------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `Dialog`        | `open?`、`onOpenChange?(open)`                                                          | 弹窗的外层容器                                                                                         |
+| `DialogContent` | `title`、`description?`、`size?`、`showClose?`、`onOpenAutoFocus?`、`onCloseAutoFocus?` | 内容区，管理焦点。`title` 必填，同时是读屏朗读的名称；`size` 取 `sm` 400px、`md` 480px（默认）、`lg` 640px；`showClose={false}` 隐藏右上角关闭，例如提交过程中不允许关闭 |
+| `DialogBody`    | 原生 `div` 属性                                                                         | 正文，内容超出时只有这一段滚动                                                                         |
+| `DialogFooter`  | 原生 `div` 属性                                                                         | 底部按钮区：右对齐，次要在左、主要在右，按钮用默认的 `md` 档                                           |
+| `ConfirmDialog` | `open`、`onOpenChange(open)`、`title`、`description?`、`confirmLabel?`、`cancelLabel?`、`destructive?`、`onConfirm()` | 确认框：`sm` 宽，没有右上角关闭，点遮罩不关闭，Esc 等同取消。按钮文字默认「确认」「取消」；`destructive` 用危险色并默认聚焦「取消」；`onConfirm` 返回 Promise 时确认按钮转圈、不能关闭，完成后关闭，失败时保持打开 |
 
-用户按 Esc、点击遮罩层或关闭按钮时，`Dialog` 通过 `onOpenChange` 通知关闭。确认框也用这些组件组合：
+用户按 Esc、点击遮罩层或关闭按钮时，`Dialog` 通过 `onOpenChange` 通知关闭：
 
 ```tsx
 <Dialog open={open} onOpenChange={setOpen}>
-  <DialogContent>
-    <DialogHeader>
-      <DialogTitle>{t('dialog.title')}</DialogTitle>
-      <DialogDescription>{t('dialog.description')}</DialogDescription>
-    </DialogHeader>
+  <DialogContent title={t('dialog.title')} description={t('dialog.description')}>
+    <DialogBody>{/* 表单 */}</DialogBody>
     <DialogFooter>
-      <Button variant="outline" onClick={() => setOpen(false)}>{t('cancel')}</Button>
+      <Button variant="secondary" onClick={() => setOpen(false)}>{t('cancel')}</Button>
       <Button variant="primary" onClick={save}>{t('save')}</Button>
     </DialogFooter>
   </DialogContent>
 </Dialog>
 ```
 
-## 弹出层和提示
-
-| 组件             | props                                                                                                                                    | 说明                                          |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `Popover`        | `open?`、`onOpenChange?(open)`                                                                                                           | 弹出层的外层容器                              |
-| `PopoverTrigger` | `asChild?`                                                                                                                               | 打开弹出层的按钮                              |
-| `PopoverAnchor`  | `asChild?`                                                                                                                               | 独立的定位锚点，不必是可点击的按钮            |
-| `PopoverContent` | `side?`、`align?`、`sideOffset?`（默认 8）、`collisionPadding?`（默认 8）、`onOpenAutoFocus?`、`onCloseAutoFocus?`、`onInteractOutside?` | 内容区                                        |
-| `Tooltip`        | 无                                                                                                                                       | 悬停提示的外层容器，应用已提供所需的 Provider |
-| `TooltipTrigger` | `asChild?`                                                                                                                               | 触发区域                                      |
-| `TooltipContent` | `side?`                                                                                                                                  | 提示内容                                      |
+只问「要不要继续」的确认用 `ConfirmDialog`：
 
 ```tsx
-<Tooltip>
-  <TooltipTrigger asChild>
-    <IconButton label={t('refresh')} icon={<IconRefresh />} onClick={refresh} />
-  </TooltipTrigger>
-  <TooltipContent>{t('refresh')}</TooltipContent>
+<ConfirmDialog open={open} onOpenChange={setOpen} title={t('remove.title')} description={t('remove.description')} confirmLabel={t('remove.confirm')} destructive onConfirm={remove} />
+```
+
+## 弹出层和提示
+
+| 组件             | props                                                                                                                                    | 说明                                                                       |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `Popover`        | `open?`、`onOpenChange?(open)`                                                                                                           | 弹出层的外层容器                                                           |
+| `PopoverTrigger` | `asChild?`                                                                                                                               | 打开弹出层的按钮                                                           |
+| `PopoverAnchor`  | `asChild?`                                                                                                                               | 独立的定位锚点，不必是可点击的按钮                                         |
+| `PopoverContent` | `side?`、`align?`、`sideOffset?`（默认 6）、`collisionPadding?`（默认 8）、`onOpenAutoFocus?`、`onCloseAutoFocus?`、`onInteractOutside?` | 内容区，默认宽 320px、内边距 12px；内容需要别的宽度时用 `className` 改     |
+| `Tooltip`        | `content`、`shortcut?`、`side?`、`align?`、`open?`、`onOpenChange?(open)`                                                                | 悬停提示，`children` 是触发元素（单个能转发 ref 的元素）。`content` 为空时只渲染触发元素；`shortcut` 是跟在文字后的快捷键，如 `⌘R` |
+| `InfoHint`       | `label`、`content?`、`side?`、`align?`，其余 `button` 属性 | 解释一个词或指标的「?」，是注脚不是按钮：大小跟随所在文字，点击区域补到 24px。短说明传 `content`，悬停或聚焦即看；几段文字的说明不传 `content`，点击打开 `Popover` 或 `Dialog`（可以套 `PopoverTrigger asChild`，也可以传 `onClick`） |
+
+提示首次悬停 400ms 出现，在相邻目标间移动时直接替换；只有键盘聚焦才因聚焦弹出。提示只是标签，不放可交互的内容：
+
+```tsx
+<Tooltip content={t('refresh')}>
+  <IconButton label={t('refresh')} icon={<IconRefresh />} onClick={refresh} />
 </Tooltip>
 ```
 
 ## 菜单
 
-| 组件                      | props                                                                    | 说明                                                                       |
-| ------------------------- | ------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| `DropdownMenu`            | `open?`、`onOpenChange?(open)`                                           | 下拉菜单的外层容器                                                         |
-| `DropdownMenuTrigger`     | `asChild?`                                                               | 打开菜单的元素                                                             |
-| `DropdownMenuContent`     | `side?`、`align?`、`onCloseAutoFocus?`                                   | 菜单内容                                                                   |
-| `DropdownMenuItem`        | `disabled?`、`onSelect?(event)`                                          | 菜单项，`onSelect` 可以阻止默认的关闭                                      |
-| `DropdownMenuRadioGroup`  | `value?`、`onValueChange?(value)`                                        | 一组单选项                                                                 |
-| `DropdownMenuRadioItem`   | `value`、`disabled?`、`onSelect?(event)`                                 | 单选项                                                                     |
-| `DropdownMenuSeparator`   | `className?`                                                             | 分隔线                                                                     |
-| `ContextMenu`             | `onOpenChange?(open)`、`modal?`                                          | 右键菜单的外层容器。列表可以设置 `modal={false}`，允许直接右键换目标       |
-| `ContextMenuTrigger`      | `asChild?`、`disabled?`                                                  | 响应右键和键盘的区域                                                       |
-| `ContextMenuContent`      | `onCloseAutoFocus?`                                                      | 菜单内容                                                                   |
-| `ContextMenuItem`         | `disabled?`、`onSelect?(event)`                                          | 菜单项，图标放在文字之前                                                   |
-| `ContextMenuCheckboxItem` | `checked?`、`onCheckedChange?(checked)`、`disabled?`、`onSelect?(event)` | 勾选项。在 `onSelect` 中调用 `preventDefault()` 后菜单不关闭，可以连续勾选 |
-| `ContextMenuSeparator`    | 无                                                                       | 分隔线                                                                     |
-| `ContextMenuSub`          | `open?`、`onOpenChange?(open)`                                           | 子菜单的外层容器                                                           |
-| `ContextMenuSubTrigger`   | `disabled?`                                                              | 打开子菜单的一项，右侧自带箭头                                             |
-| `ContextMenuSubContent`   | 原生 `div` 属性                                                          | 子菜单内容                                                                 |
+| 组件                       | props                                                                                         | 说明                                                                       |
+| -------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `DropdownMenu`             | `open?`、`onOpenChange?(open)`                                                                | 下拉菜单的外层容器                                                         |
+| `DropdownMenuTrigger`      | `asChild?`                                                                                    | 打开菜单的元素                                                             |
+| `DropdownMenuContent`      | `side?`、`align?`（默认 `start`）、`sideOffset?`、`collisionPadding?`、`onCloseAutoFocus?`    | 菜单内容，宽 180–320px，超过 288px 高时内部滚动                            |
+| `DropdownMenuItem`         | `icon?`、`shortcut?`、`description?`、`multiline?`、`destructive?`、`inset?`、`disabled?`、`onSelect?(event)` | 菜单项，见下方说明；`onSelect` 可以阻止默认的关闭                          |
+| `DropdownMenuCheckboxItem` | `checked?`（`true`、`false`、`'indeterminate'`）、`onCheckedChange?(checked)`、`box?`、`icon?`、`shortcut?`、`description?`、`multiline?`、`destructive?`、`disabled?`、`onSelect?(event)` | 勾选项，勾选时左侧显示对勾，部分选中显示横线；`box` 画成复选框方框，用于长的多选清单 |
+| `DropdownMenuRadioGroup`   | `value?`、`onValueChange?(value)`                                                             | 一组单选项                                                                 |
+| `DropdownMenuRadioItem`    | `value`、`icon?`、`shortcut?`、`description?`、`multiline?`、`destructive?`、`disabled?`、`onSelect?(event)` | 单选项，选中时左侧显示对勾                                                 |
+| `DropdownMenuLabel`        | `inset?`                                                                                      | 分组标题                                                                   |
+| `DropdownMenuSeparator`    | 原生 `div` 属性                                                                               | 分隔线                                                                     |
+| `ContextMenu`              | `onOpenChange?(open)`、`modal?`                                                               | 右键菜单的外层容器。列表可以设置 `modal={false}`，允许直接右键换目标       |
+| `ContextMenuTrigger`       | `asChild?`、`disabled?`                                                                       | 响应右键和键盘的区域                                                       |
+| `ContextMenuContent`       | `onCloseAutoFocus?`                                                                           | 菜单内容                                                                   |
+| `ContextMenuItem`          | `icon?`、`shortcut?`、`description?`、`multiline?`、`destructive?`、`inset?`、`disabled?`、`onSelect?(event)` | 菜单项，同 `DropdownMenuItem`                                              |
+| `ContextMenuCheckboxItem`  | `checked?`（`true`、`false`、`'indeterminate'`）、`onCheckedChange?(checked)`、`box?`、`icon?`、`shortcut?`、`description?`、`multiline?`、`destructive?`、`disabled?`、`onSelect?(event)` | 勾选项。在 `onSelect` 中调用 `preventDefault()` 后菜单不关闭，可以连续勾选 |
+| `ContextMenuSeparator`     | 原生 `div` 属性                                                                               | 分隔线                                                                     |
+| `ContextMenuSub`           | `open?`、`onOpenChange?(open)`                                                                | 子菜单的外层容器                                                           |
+| `ContextMenuSubTrigger`    | `icon?`、`inset?`、`disabled?`                                                                | 打开子菜单的一项，右侧自带箭头                                             |
+| `ContextMenuSubContent`    | 原生 `div` 属性                                                                               | 子菜单内容                                                                 |
+
+菜单项的图标用 `icon` 传（按 16px 画，不用写尺寸），快捷键用 `shortcut` 传文字；删除、移除这类操作加 `destructive`；同一菜单里有的项有图标、有的没有时，没有图标的项加 `inset` 对齐。菜单项文字一行截断，第二行说明用 `description`；只有读不全会选错的选项（如带说明的模式选择）加 `multiline`，标题与说明折行显示全，所在菜单固定 320px 宽：
+
+```tsx
+<DropdownMenuItem icon={<IconCopy />} shortcut="⌘C" onSelect={copy}>{t('copy')}</DropdownMenuItem>
+<DropdownMenuItem icon={<IconTrash />} destructive onSelect={remove}>{t('remove')}</DropdownMenuItem>
+```
 
 ## 页面结构
 
@@ -339,7 +364,7 @@ interface StockChartCandle {
 
 | API                                                    | 说明                                                                                                                            |
 | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `useShellNotice().showNotice(type, message, options?)` | 显示成功或失败提示，`type` 是 `success` 或 `error`。同一时间只显示一条，新提示替换旧提示。弹窗和设置子页中传入 `{ page: true }` |
+| `useShellNotice().showNotice(type, message, options?)` | 显示成功或失败提示，`type` 是 `success` 或 `error`。同时最多叠放 3 条，第 4 条进来时最旧的一条退场；悬停时展开并暂停计时。弹窗和设置子页中传入 `{ page: true }`，提示区下移到顶栏下方 |
 | `keyCombo(event)`                                      | 把原生键盘事件转换成应用快捷键的格式（如 `mod+shift+k`）。只按下修饰键等无法识别的情况返回 `null`                               |
 | `useAppShortcut()`                                     | 返回一个函数，判断组合键是否绑定了应用快捷键。自行处理键盘输入的组件可以据此把按键让给应用                                      |
 | `useWindowFocus()`                                     | 窗口是否处于焦点状态，第一次读取完成之前按未聚焦处理                                                                            |

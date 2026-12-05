@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { useStore } from 'zustand'
+import { OPEN_ESCAPE_LAYER_SELECTOR } from '@ftai/design-system'
 import type { ReactApplication } from '@/stores/react/application'
 import { useOptionalShell } from './useShell'
 
@@ -20,7 +21,7 @@ export function useEscapeStop(application: ReactApplication, sessionId: string, 
       if (event.key !== 'Escape') return
       // Radix 在 document 捕获阶段就能卸载 Content；先记录本次按键开始时的状态，
       // 冒泡到 window 时即使弹层已消失，也不能把同一次 Esc 当作停止键。退出动画不占键。
-      if (document.querySelector('[data-react-escape-layer][data-state="open"]')) {
+      if (document.querySelector(OPEN_ESCAPE_LAYER_SELECTOR)) {
         claimed.add(event)
         disarm()
       }

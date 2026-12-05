@@ -145,7 +145,7 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
           align="end"
           sideOffset={4}
           collisionPadding={16}
-          className="z-[60] w-72 max-w-[calc(100vw-2rem)] rounded-lg p-3 text-xs"
+          className="z-[60] w-72 text-xs"
           aria-label={t("syncStatus.popoverAria")}
         >
           <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
@@ -203,10 +203,7 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
             >
               <IconRefresh
                 aria-hidden="true"
-                className={cn(
-                  "size-3",
-                  state.refreshing && "animate-spin motion-reduce:animate-none",
-                )}
+                className={state.refreshing ? "animate-spin motion-reduce:animate-none" : undefined}
               />
               {t(state.refreshing ? "syncStatus.refreshing" : "syncStatus.refresh")}
             </Button>

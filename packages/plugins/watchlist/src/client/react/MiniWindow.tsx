@@ -30,9 +30,11 @@ import {
   Button,
   IconButton,
   ScrollArea,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
   Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   useFeatureActions,
 } from "@ftai/plugin-sdk/app";
 import {
@@ -365,59 +367,53 @@ function MiniQuotes({
       <span aria-live="polite" className="sr-only">
         {announcement}
       </span>
-      <div className="window-drag-region flex h-8 shrink-0 items-center gap-0.5 border-b border-border/60 pl-2 pr-1">
-        {/* 标签平铺、不加外框：选中的前景色加粗，其余次级色 */}
-        <div
-          role="tablist"
-          aria-label={t("miniWindow.tabs")}
-          className="window-no-drag flex shrink-0 items-center"
-        >
-          {MINI_TABS.map((id) => (
-            <Button
-              key={id}
-              size="xs"
-              variant="ghost"
-              role="tab"
-              aria-selected={tab === id}
-              tabIndex={-1}
-              className={`px-1.5 text-3xs ${tab === id ? "font-semibold text-foreground" : "font-normal text-muted-foreground"}`}
-              onClick={() => setTab(id)}
-            >
-              {t(`miniWindow.${id}`)}
-            </Button>
-          ))}
-        </div>
-        {tab === "watchlist" && (
-          // 原生 select 而不是 Radix 菜单：小窗由主窗口的 React 树渲染，Radix 的键盘与焦点逻辑读的是主窗口的
-          // document，在小窗里方向键和首项聚焦都不对；原生控件的弹出与键盘由系统处理，也不受顶栏拖动区影响。
-          <span className="window-no-drag relative flex min-w-0 items-center">
-            <select
-              data-mini-stop="group"
-              value={group?.id ?? ALL_GROUPS}
-              aria-label={t("groups.label")}
-              onChange={(event) =>
-                setGroupId(
-                  event.target.value === ALL_GROUPS ? null : event.target.value,
-                )
-              }
-              className="soft-ring focus-visible:soft-ring-active h-6 min-w-0 cursor-default appearance-none truncate rounded-full bg-transparent pl-1.5 pr-4 text-3xs font-normal text-foreground hover:bg-accent hover:text-accent-foreground"
-            >
-              <option value={ALL_GROUPS}>{t("groups.all")}</option>
-              {state.groups.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.name}
-                </option>
-              ))}
-            </select>
-            <IconChevronDown
-              className="pointer-events-none absolute right-1 size-3"
-              aria-hidden="true"
-            />
-          </span>
-        )}
-        <span className="min-w-0 flex-1" />
-        <Tooltip>
-          <TooltipTrigger asChild>
+      {/* 设计系统的 Tabs（紧凑档）：顶栏里是标签，下面两个面板只渲染选中的那个。
+          Tab 键仍由小窗自己的站点循环接管（见 onWindowKey），方向键在标签之间切换 */}
+      <Tabs
+        value={tab}
+        onValueChange={(value) => setTab(value as MiniTab)}
+        size="sm"
+        className="min-h-0 flex-1"
+      >
+        <div className="window-drag-region flex h-8 shrink-0 items-center gap-0.5 border-b border-border/60 pl-2 pr-1">
+          {/* 顶栏形态：列表不画自己的底边、撑满这一行，选中指示条压在顶栏的底边线上 */}
+          <TabsList divider={false} aria-label={t("miniWindow.tabs")} className="window-no-drag shrink-0">
+            {MINI_TABS.map((id) => (
+              <TabsTrigger key={id} value={id}>
+                {t(`miniWindow.${id}`)}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+          {tab === "watchlist" && (
+            // 原生 select 而不是 Radix 菜单：小窗由主窗口的 React 树渲染，Radix 的键盘与焦点逻辑读的是主窗口的
+            // document，在小窗里方向键和首项聚焦都不对；原生控件的弹出与键盘由系统处理，也不受顶栏拖动区影响。
+            <span className="window-no-drag relative flex min-w-0 items-center">
+              <select
+                data-mini-stop="group"
+                value={group?.id ?? ALL_GROUPS}
+                aria-label={t("groups.label")}
+                onChange={(event) =>
+                  setGroupId(
+                    event.target.value === ALL_GROUPS ? null : event.target.value,
+                  )
+                }
+                className="soft-ring focus-visible:soft-ring-active h-6 min-w-0 cursor-default appearance-none truncate rounded-full bg-transparent pl-1.5 pr-4 text-small font-normal text-foreground hover:bg-accent hover:text-accent-foreground"
+              >
+                <option value={ALL_GROUPS}>{t("groups.all")}</option>
+                {state.groups.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.name}
+                  </option>
+                ))}
+              </select>
+              <IconChevronDown
+                className="pointer-events-none absolute right-1 size-3"
+                aria-hidden="true"
+              />
+            </span>
+          )}
+          <span className="min-w-0 flex-1" />
+          <Tooltip content={t(pinned ? "miniWindow.unpin" : "miniWindow.pin")} side="bottom">
             <IconButton
               size="xs"
               variant="ghost"
@@ -426,109 +422,101 @@ function MiniQuotes({
               label={t("miniWindow.pin")}
               aria-pressed={pinned}
               onClick={() => onPinnedChange(!pinned)}
-             icon={pinned ? (
+              icon={pinned ? (
                 <IconPinnedFilled className="size-3.5" aria-hidden="true" />
               ) : (
                 <IconPinned className="size-3.5" aria-hidden="true" />
               )} />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">
-            {t(pinned ? "miniWindow.unpin" : "miniWindow.pin")}
-          </TooltipContent>
-        </Tooltip>
-        <IconButton
-          size="xs"
-          variant="ghost"
-          className="window-no-drag"
-          data-mini-stop="close"
-          label={t("miniWindow.close")}
-          onClick={miniWindow.close}
-          icon={<IconX className="size-3.5" aria-hidden="true" />}
-        />
-      </div>
-      {tab === "watchlist" ? (
-        <div
-          role="tabpanel"
-          aria-label={t("miniWindow.watchlist")}
-          className="flex min-h-0 flex-1 flex-col"
-        >
-          {chartItem && (
-            <MiniChartPanel
-              item={chartItem}
-              open={chartOpen}
-              kind={chartKind}
-              onToggleOpen={() => setChartOpen((value) => !value)}
-              onToggleKind={toggleChartKind}
-            />
-          )}
-          <div className={`${ROW} h-7 shrink-0 text-muted-foreground`}>
-            <span>{t("columns.name")}</span>
-            {/* 现价、涨跌幅可点排序；用小窗自己的 state.miniSort，与主窗口互不影响。 */}
-            <span className="text-right">
-              <SortHeader mini sortKey="close" label={t("columns.close")} />
-            </span>
-            <span className="text-right">
-              <SortHeader mini sortKey="change_rate" label={t("columns.change")} />
-            </span>
-          </div>
-          <ScrollArea className="min-h-0 flex-1" viewportRef={listViewport}>
-            <div
-              data-mini-stop="watchlist"
-              tabIndex={-1}
-              role={showList && items.length ? "listbox" : undefined}
-              aria-label={t("miniWindow.watchlist")}
-              aria-describedby={LIST_HINT_ID}
-              className="outline-none"
-              onKeyDown={onListKey}
-            >
-            {!ready || (state.loading && !state.loaded) ? (
-              <p className="px-3 py-6 text-center text-muted-foreground">
-                {t("loading")}
-              </p>
-            ) : state.error && !state.loaded ? (
-              <p className="px-3 py-6 text-center text-muted-foreground">
-                {t("errorTitle")}
-              </p>
-            ) : !items.length ? (
-              <p className="px-3 py-6 text-center text-muted-foreground">
-                {t("empty")}
-              </p>
-            ) : (
-              <>
-                {items.map((item) => (
-                  <div
-                    key={item.symbol}
-                    role="option"
-                    tabIndex={-1}
-                    aria-selected={item.symbol === current?.symbol}
-                    aria-describedby={LIST_HINT_ID}
-                    data-mini-active={item.symbol === current?.symbol ? "" : undefined}
-                    onClick={() => setSelected(item.symbol)}
-                    onDoubleClick={() => openInMain(item.symbol, item.name)}
-                    className={`${ROW} ${OPENABLE} h-7 tabular-nums ${item.symbol === current?.symbol ? "watchlist-mini-row-selected" : ""}`}
-                  >
-                    <span className="truncate">{item.name ?? item.symbol}</span>
-                    <span
-                      className={`truncate text-right ${getChangeRateClass(item.change_rate)}`}
-                    >
-                      {formatClose(item.close)}
-                    </span>
-                    <span
-                      className={`truncate text-right ${getChangeRateClass(item.change_rate)}`}
-                    >
-                      {formatChangeRate(item.change_rate)}
-                    </span>
-                  </div>
-                ))}
-              </>
-            )}
-            </div>
-          </ScrollArea>
-          <IndexBar />
+          </Tooltip>
+          <IconButton
+            size="xs"
+            variant="ghost"
+            className="window-no-drag"
+            data-mini-stop="close"
+            label={t("miniWindow.close")}
+            onClick={miniWindow.close}
+            icon={<IconX className="size-3.5" aria-hidden="true" />}
+          />
         </div>
-      ) : (
-        <MiniMarket active={marketIndex} onActiveChange={setMarketIndex} />
-      )}
+        <TabsContent value="watchlist" className="flex min-h-0 flex-1 flex-col">
+            {chartItem && (
+              <MiniChartPanel
+                item={chartItem}
+                open={chartOpen}
+                kind={chartKind}
+                onToggleOpen={() => setChartOpen((value) => !value)}
+                onToggleKind={toggleChartKind}
+              />
+            )}
+            <div className={`${ROW} h-7 shrink-0 text-muted-foreground`}>
+              <span>{t("columns.name")}</span>
+              {/* 现价、涨跌幅可点排序；用小窗自己的 state.miniSort，与主窗口互不影响。 */}
+              <span className="text-right">
+                <SortHeader mini sortKey="close" label={t("columns.close")} />
+              </span>
+              <span className="text-right">
+                <SortHeader mini sortKey="change_rate" label={t("columns.change")} />
+              </span>
+            </div>
+            <ScrollArea className="min-h-0 flex-1" viewportRef={listViewport}>
+              <div
+                data-mini-stop="watchlist"
+                tabIndex={-1}
+                role={showList && items.length ? "listbox" : undefined}
+                aria-label={t("miniWindow.watchlist")}
+                aria-describedby={LIST_HINT_ID}
+                className="outline-none"
+                onKeyDown={onListKey}
+              >
+              {!ready || (state.loading && !state.loaded) ? (
+                <p className="px-3 py-6 text-center text-muted-foreground">
+                  {t("loading")}
+                </p>
+              ) : state.error && !state.loaded ? (
+                <p className="px-3 py-6 text-center text-muted-foreground">
+                  {t("errorTitle")}
+                </p>
+              ) : !items.length ? (
+                <p className="px-3 py-6 text-center text-muted-foreground">
+                  {t("empty")}
+                </p>
+              ) : (
+                <>
+                  {items.map((item) => (
+                    <div
+                      key={item.symbol}
+                      role="option"
+                      tabIndex={-1}
+                      aria-selected={item.symbol === current?.symbol}
+                      aria-describedby={LIST_HINT_ID}
+                      data-mini-active={item.symbol === current?.symbol ? "" : undefined}
+                      onClick={() => setSelected(item.symbol)}
+                      onDoubleClick={() => openInMain(item.symbol, item.name)}
+                      className={`${ROW} ${OPENABLE} h-7 tabular-nums ${item.symbol === current?.symbol ? "watchlist-mini-row-selected" : ""}`}
+                    >
+                      <span className="truncate">{item.name ?? item.symbol}</span>
+                      <span
+                        className={`truncate text-right ${getChangeRateClass(item.change_rate)}`}
+                      >
+                        {formatClose(item.close)}
+                      </span>
+                      <span
+                        className={`truncate text-right ${getChangeRateClass(item.change_rate)}`}
+                      >
+                        {formatChangeRate(item.change_rate)}
+                      </span>
+                    </div>
+                  ))}
+                </>
+              )}
+              </div>
+            </ScrollArea>
+            <IndexBar />
+        </TabsContent>
+        <TabsContent value="market" className="flex min-h-0 flex-1 flex-col">
+          <MiniMarket active={marketIndex} onActiveChange={setMarketIndex} />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
@@ -730,9 +718,9 @@ function IndexPicker({
         )}
       </div>
       <Button
-        variant="ghost"
+        variant="subtle"
         size="xs"
-        className="m-1 shrink-0 justify-center text-muted-foreground"
+        className="m-1 shrink-0 justify-center"
         onClick={onReset}
       >
         {t("miniWindow.indexBar.reset")}
@@ -809,8 +797,6 @@ function MiniMarket({
   const [indexStart, industryStart, themeStart] = blocks.map(startOf);
   return (
     <div
-      role="tabpanel"
-      aria-label={t("miniWindow.market")}
       className="flex min-h-0 flex-1 flex-col"
     >
       <ScrollArea className="min-h-0 flex-1">

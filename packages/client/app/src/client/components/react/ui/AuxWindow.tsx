@@ -4,7 +4,7 @@ import { AUX_WINDOW_NAME_PREFIX, type AuxWindowSize } from '@shared/aux-window'
 import { mirrorDocument } from '@/lib/aux-window'
 import { logger } from '@/lib/logger'
 import { auxWindowService } from '@/services/aux-window.service'
-import { PortalContainerContext } from './PortalContainer'
+import { PortalContainerProvider } from '@ftai/design-system'
 
 export interface AuxWindowProps {
   /** 打开它的功能；窗口名带 `feature:` 前缀与功能 id，和核心及其他插件隔开。 */
@@ -50,7 +50,7 @@ export function focusAuxWindow(featureId: string, name: string): boolean {
 /**
  * 独立的系统小窗：可以拖到主窗口外、默认置顶，内容是本组件的 children。
  * 小窗与主窗口同一个渲染进程，children 由主窗口这棵 React 树渲染（状态、订阅与上下文都共用），只是画进小窗的文档；
- * 小窗里的弹层经 PortalContainerContext 挂到小窗自己。主窗口页面导航或刷新时主进程关掉小窗（apps/electron/main/aux-windows.ts）。
+ * 小窗里的弹层经 PortalContainerProvider 挂到小窗自己。主窗口页面导航或刷新时主进程关掉小窗（apps/electron/main/aux-windows.ts）。
  */
 export function AuxWindow({ featureId, name, title, size, alwaysOnTop = true, onClose, children }: AuxWindowProps) {
   const [root, setRoot] = useState<HTMLElement | null>(null)
@@ -114,5 +114,5 @@ export function AuxWindow({ featureId, name, title, size, alwaysOnTop = true, on
       logger.warn('aux window: set always on top failed', { error }))
   }, [root, frameName, alwaysOnTop])
   if (!root) return null
-  return createPortal(<PortalContainerContext.Provider value={root}>{children}</PortalContainerContext.Provider>, root)
+  return createPortal(<PortalContainerProvider container={root}>{children}</PortalContainerProvider>, root)
 }

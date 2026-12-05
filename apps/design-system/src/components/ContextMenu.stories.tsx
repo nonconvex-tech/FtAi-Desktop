@@ -2,31 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconArchive, IconDots, IconFolder, IconFolderSymlink, IconLink, IconMessage, IconPencil, IconPin, IconTrash } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow } from "../docs/kit"
-import { IconButton } from "@ftai/design-system"
-import {
-  ContextMenu,
-  ContextMenuCheckboxItem,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuLabel,
-  ContextMenuRadioGroup,
-  ContextMenuRadioItem,
-  ContextMenuSeparator,
-  ContextMenuSub,
-  ContextMenuSubContent,
-  ContextMenuSubTrigger,
-  ContextMenuTrigger,
-} from "./ContextMenu"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
-  DropdownMenuTrigger,
-} from "./DropdownMenu"
+import { IconButton, ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuLabel, ContextMenuRadioGroup, ContextMenuRadioItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "@ftai/design-system"
 
 const meta = {
   title: "组件/右键菜单 ContextMenu",

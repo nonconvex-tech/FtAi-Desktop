@@ -4,7 +4,7 @@ import { DEFAULT_PERSONALIZATION } from '@/stores/react/personalization'
 import { settingsFixture } from './helpers/react-settings'
 const cleanup: (() => void)[] = []
 afterEach(() => { cleanup.splice(0).forEach(dispose => dispose()) })
-const notice = (f: Awaited<ReturnType<typeof settingsFixture>>) => f.app.foundation.notices.store.getState().notice?.message
+const notice = (f: Awaited<ReturnType<typeof settingsFixture>>) => f.app.foundation.notices.store.getState().notices[0]?.message
 
 test('读出回复风格，改一项时把整份交给宿主，以宿主返回的为准', async () => {
   const f = await settingsFixture(); cleanup.push(f.app.dispose)

@@ -5,9 +5,7 @@ import { modelLabel } from '@/lib/model-selection'
 import { modelsOn } from '@/stores/react/workspace'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { IconButton } from '@ftai/design-system'
-import { Popover, PopoverContent, PopoverTrigger } from '../ui/Popover'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { IconButton, Popover, PopoverContent, PopoverTrigger, Tooltip } from '@ftai/design-system'
 
 /**
  * 回答操作行的「模型与用量」：点开看这一轮用的模型与 token 数，规则
@@ -22,10 +20,10 @@ export function TurnUsageButton({ sessionId, usage }: { sessionId: string; usage
   const count = (value: number | undefined) => value === undefined ? '—' : n(value)
   const title = t('chat.message.usage.title')
   return <Popover>
-    <Tooltip><TooltipTrigger asChild><PopoverTrigger asChild>
-      <IconButton size="xs" variant="ghost" className="invisible size-5 text-muted-foreground/80 group-hover:visible aria-expanded:visible" label={title} icon={<IconInfoCircle className="size-3.5" aria-hidden="true" />} />
-    </PopoverTrigger></TooltipTrigger><TooltipContent side="top">{title}</TooltipContent></Tooltip>
-    <PopoverContent side="top" align="start" className="w-64 p-2.5" data-turn-usage="">
+    <Tooltip content={title} side="top"><PopoverTrigger asChild>
+      <IconButton variant="subtle" size="inline" className="invisible group-hover:visible aria-expanded:visible" label={title} icon={<IconInfoCircle aria-hidden="true" />} />
+    </PopoverTrigger></Tooltip>
+    <PopoverContent side="top" align="start" className="w-64" data-turn-usage="">
       <div className="mb-1.5 text-xs font-medium">{title}</div>
       <dl className="grid grid-cols-[auto_1fr] items-baseline gap-x-3 gap-y-1 text-xs">
         <dt className="text-muted-foreground">{t('chat.message.usage.model')}</dt>

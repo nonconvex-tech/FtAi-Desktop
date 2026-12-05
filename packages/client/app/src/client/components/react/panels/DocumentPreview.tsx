@@ -371,9 +371,9 @@ export function DocumentPreview({
             style={position}
           >
             <IconButton
-              size="sm"
+              size="xs"
               variant="ghost"
-              className="size-6 shrink-0 rounded-full"
+              className="shrink-0"
               label={t("sidePanel.preview.previousPage")}
               disabled={current <= 1}
               onClick={() => go(current - 1)}
@@ -383,9 +383,9 @@ export function DocumentPreview({
               {n(current)} / {n(preview.pages.length)}
             </span>
             <IconButton
-              size="sm"
+              size="xs"
               variant="ghost"
-              className="size-6 shrink-0 rounded-full"
+              className="shrink-0"
               label={t("sidePanel.preview.nextPage")}
               disabled={current >= preview.pages.length}
               onClick={() => go(current + 1)}

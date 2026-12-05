@@ -14,12 +14,11 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { Markdown } from './Markdown'
 import { TurnFileDiff, turnChangeDisplayPath } from './ContentDialog'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { FilePathLabel } from '../panels/FilePathLabel'
 import { FileTypeIcon } from '../panels/FileTypeIcon'
 import { useDeviceName, useRemoteDevice } from '@/composables/react/useRemoteDevice'
 import { ARTIFACT_ICONS, ArtifactOpenMenu } from './ArtifactOpen'
-import { Button, IconButton } from '@ftai/design-system'
+import { Button, HoverCard, HoverCardContent, HoverCardTrigger, IconButton, Tooltip } from '@ftai/design-system'
 import { useChatTurnCardProviders } from '@/lib/chat-turn-cards-registry'
 import type { ChatTurnToolCall } from '@ftai/plugin-sdk-internal/app'
 
@@ -93,7 +92,7 @@ function LocalOutputs({ message, cwd }: { message: ChatMessage; cwd?: string }) 
         <div className="flex size-9 shrink-0 items-center justify-center text-link"><Icon className="size-4" aria-hidden="true" /></div>
         <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{artifact.title}</p><p className="mt-0.5 text-xs text-muted-foreground">{type}</p>{error && <p className="mt-1 text-xs text-destructive" role="alert">{t(error)}</p>}</div>
         {isSidebarPreviewArtifactKind(artifact.kind) ? <div className="flex shrink-0 items-center gap-1">
-          <Tooltip><TooltipTrigger asChild><IconButton variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground" label={revealLabel} onClick={() => void application.content.revealFile(artifact.path).catch(() => application.foundation.notices.showNotice('error', t('sidePanel.tabMenu.file.revealFailed')))} icon={<IconFolderOpen aria-hidden="true" />} /></TooltipTrigger><TooltipContent side="top">{revealLabel}</TooltipContent></Tooltip>
+          <Tooltip content={revealLabel} side="top"><IconButton variant="subtle" size="sm" label={revealLabel} onClick={() => void application.content.revealFile(artifact.path).catch(() => application.foundation.notices.showNotice('error', t('sidePanel.tabMenu.file.revealFailed')))} icon={<IconFolderOpen aria-hidden="true" />} /></Tooltip>
           <Button variant="outline" size="md" onClick={() => void application.content.previewFile(artifact.path, message.sessionId)}>{t('generatedArtifact.open')}</Button>
         </div> : <ArtifactOpen artifact={artifact} ownerId={message.sessionId} onOpened={() => clearError(artifact.path)} onFailed={key => setErrors(value => ({ ...value, [artifact.path]: key }))} />}
       </div></section> })}
@@ -151,18 +150,18 @@ function TurnChanges({ summary }: { summary: TurnChangeSummary }) {
 }
 
 /**
- * 路径悬停浮出本文件的对比：对比内容在预览打开时才读。
- * Radix Tooltip 只能以触发器定位，宽度按所在文件行（多文件时的 data-turn-change-preview-anchor）换算。
+ * 路径悬停浮出本文件的对比：对比内容在预览打开时才读。预览可移入滚动，是 HoverCard 而不是只作标签的 Tooltip。
+ * HoverCard 只能以触发器定位，宽度按所在文件行（多文件时的 data-turn-change-preview-anchor）换算。
  */
 function DiffPreview({ summary, entry, onSelect }: { summary: TurnChangeSummary; entry: { file: TurnChangeFileSummary; index: number; path: string }; onSelect(): void }) {
   const { n } = useCoreMessages(), trigger = useRef<HTMLButtonElement>(null), [rowWidth, setRowWidth] = useState(0)
-  return <Tooltip disableHoverableContent={false} onOpenChange={open => { const button = trigger.current; if (open && button) setRowWidth((button.closest<HTMLElement>('[data-turn-change-preview-anchor]') ?? button).getBoundingClientRect().width) }}>
-    <TooltipTrigger asChild><button ref={trigger} type="button" className="soft-ring inline-flex min-w-0 flex-1 items-baseline rounded-md text-left focus-visible:soft-ring-active" onClick={onSelect}><FilePathLabel path={entry.path} className="min-w-0 flex-1" /></button></TooltipTrigger>
-    <TooltipContent side="bottom" align="center" sideOffset={8} collisionPadding={12} style={{ '--turn-change-preview-row-width': `${rowWidth}px` } as CSSProperties} className="w-[min(48rem,calc(var(--turn-change-preview-row-width)-1.5rem),calc(100vw-1.5rem))] max-w-none rounded-surface bg-popover p-0 backdrop-blur-none">
+  return <HoverCard onOpenChange={open => { const button = trigger.current; if (open && button) setRowWidth((button.closest<HTMLElement>('[data-turn-change-preview-anchor]') ?? button).getBoundingClientRect().width) }}>
+    <HoverCardTrigger asChild><button ref={trigger} type="button" className="soft-ring inline-flex min-w-0 flex-1 items-baseline rounded-md text-left focus-visible:soft-ring-active" onClick={onSelect}><FilePathLabel path={entry.path} className="min-w-0 flex-1" /></button></HoverCardTrigger>
+    <HoverCardContent side="bottom" align="center" sideOffset={8} collisionPadding={12} style={{ '--turn-change-preview-row-width': `${rowWidth}px` } as CSSProperties} className="w-[min(48rem,calc(var(--turn-change-preview-row-width)-1.5rem),calc(100vw-1.5rem))] p-0">
       <div className="flex min-w-0 items-baseline gap-3 px-3 py-2 text-xs"><FilePathLabel path={entry.path} className="min-w-0 flex-1" /><span className="shrink-0 text-success">+{n(entry.file.added)}</span><span className="shrink-0 text-destructive">−{n(entry.file.removed)}</span></div>
       <div className="max-h-[min(28rem,calc(100vh-5rem))] overflow-y-auto overscroll-contain border-t border-border/60"><TurnFileDiff summary={summary} index={entry.index} /></div>
-    </TooltipContent>
-  </Tooltip>
+    </HoverCardContent>
+  </HoverCard>
 }
 
 /**

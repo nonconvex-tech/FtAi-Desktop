@@ -121,9 +121,9 @@ function AccountView() {
           </Button>
           {(state.allowSkipLogin || hasCustomProviders) && (
             <Button
-              variant="ghost"
+              variant="subtle"
               size="lg"
-              className="window-no-drag w-full text-muted-foreground"
+              className="window-no-drag w-full"
               onClick={() => {
                 flow.skipLogin();
               }}

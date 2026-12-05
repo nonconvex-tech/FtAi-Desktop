@@ -5,8 +5,6 @@ import {
   ScrollArea,
   Textarea,
   Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   useMessages,
 } from '@ftai/plugin-sdk/app'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
@@ -239,11 +237,8 @@ export function CommentsPanel(props: CommentsPanelProps) {
           <IconMessageCirclePlus aria-hidden="true" />
           <span>{isDoc ? t('comments.addSectionComment') : t('comments.addSlideComment')}</span>
         </Button>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <IconButton variant="ghost" size="xs" onClick={onClose} label={t('comments.close')} icon={<IconX aria-hidden="true" />} />
-          </TooltipTrigger>
-          <TooltipContent side="bottom">{t('comments.close')}</TooltipContent>
+        <Tooltip content={t('comments.close')} side="bottom">
+          <IconButton variant="ghost" size="xs" onClick={onClose} label={t('comments.close')} icon={<IconX aria-hidden="true" />} />
         </Tooltip>
       </PanelHeader>
 
@@ -389,7 +384,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
                   onClick={() => void handleSubmitNew(true)}
                   className="gap-1"
                 >
-                  <IconSend className="size-3" aria-hidden="true" />
+                  <IconSend aria-hidden="true" />
                   <span>{t('comments.sendNow')}</span>
                 </Button>
               </div>
@@ -599,7 +594,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
                             onClick={() => void handleSubmitReply(thread.id, true)}
                             className="gap-1"
                           >
-                            <IconSend className="size-3" aria-hidden="true" />
+                            <IconSend aria-hidden="true" />
                             <span>{t('comments.replyAndSend')}</span>
                           </Button>
                         </div>
@@ -613,22 +608,22 @@ export function CommentsPanel(props: CommentsPanelProps) {
                           <>
                             <Button
                               variant="ghost"
-                              size="sm"
+                              size="xs"
                               onClick={() => {
                                 setEditingId(thread.id)
                                 setEditingBody(thread.messages[0]?.body ?? '')
                               }}
-                              className="gap-1 text-2xs"
+                              className="gap-1"
                             >
                               <IconEdit className="size-3" aria-hidden="true" />
                               <span>{t('comments.edit')}</span>
                             </Button>
                             <Button
                               variant="outline"
-                              size="sm"
+                              size="xs"
                               disabled={dispatching}
                               onClick={() => void onSendSingleDraft(thread.id)}
-                              className="gap-1 text-2xs"
+                              className="gap-1"
                             >
                               <IconSend className="size-3" aria-hidden="true" />
                               <span>{t('comments.sendNow')}</span>
@@ -647,20 +642,19 @@ export function CommentsPanel(props: CommentsPanelProps) {
                           <>
                             <Button
                               variant="ghost"
-                              size="sm"
+                              size="xs"
                               onClick={() => {
                                 setReplyingId(thread.id)
                                 setReplyBody('')
                               }}
-                              className="text-2xs"
                             >
                               {t('comments.reply')}
                             </Button>
                             <Button
                               variant="ghost"
-                              size="sm"
+                              size="xs"
                               onClick={() => void onSetStatus(thread.id, 'resolved')}
-                              className="gap-1 text-2xs"
+                              className="gap-1"
                             >
                               <IconCheck className="size-3" aria-hidden="true" />
                               <span>{t('comments.resolve')}</span>
@@ -679,20 +673,19 @@ export function CommentsPanel(props: CommentsPanelProps) {
                           <>
                             <Button
                               variant="ghost"
-                              size="sm"
+                              size="xs"
                               onClick={() => {
                                 setReplyingId(thread.id)
                                 setReplyBody('')
                               }}
-                              className="text-2xs"
                             >
                               {t('comments.reply')}
                             </Button>
                             <Button
                               variant="ghost"
-                              size="sm"
+                              size="xs"
                               onClick={() => void onSetStatus(thread.id, 'open')}
-                              className="gap-1 text-2xs"
+                              className="gap-1"
                             >
                               <IconRefresh className="size-3" aria-hidden="true" />
                               <span>{t('comments.reopen')}</span>

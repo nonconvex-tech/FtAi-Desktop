@@ -65,15 +65,12 @@ import {
   PopoverAnchor,
   PopoverContent,
   ScrollArea,
+  ConfirmDialog,
   Dialog,
   DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
   DialogFooter,
   Tooltip,
-  TooltipTrigger,
-  TooltipContent,
+  ButtonGroup,
   useMessages,
   useShellNotice,
 } from '@ftai/plugin-sdk/app'
@@ -244,7 +241,7 @@ export function createView(
     const searchInput = (
       <Input
         ref={input}
-        className="watchlist-search-input py-1 outline-none"
+        size="sm"
         role="combobox"
         autoComplete="off"
         aria-label={t("search.label")}
@@ -297,17 +294,14 @@ export function createView(
             }
           >
             {collapsed ? (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <IconButton
-                    variant="ghost"
-                    size="sm"
-                    label={t("search.label")}
-                    onClick={() => setOpen((value) => !value)}
-                    icon={<IconSearch />}
-                  />
-                </TooltipTrigger>
-                <TooltipContent>{t("search.label")}</TooltipContent>
+              <Tooltip content={t("search.label")}>
+                <IconButton
+                  variant="ghost"
+                  size="sm"
+                  label={t("search.label")}
+                  onClick={() => setOpen((value) => !value)}
+                  icon={<IconSearch />}
+                />
               </Tooltip>
             ) : (
               searchInput
@@ -325,8 +319,8 @@ export function createView(
           // 不抬高层级：结果行里的分组下拉与「新建分组」弹窗都是 z-50，靠后打开的门户按 DOM 顺序盖在上面。
           className={
             collapsed
-              ? "watchlist-search-popover rounded-md !border bg-popover p-2 text-popover-foreground !shadow-md"
-              : "w-[var(--radix-popover-trigger-width)] min-w-[150px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-md p-0"
+              ? "watchlist-search-popover"
+              : "w-[var(--radix-popover-trigger-width)] min-w-[150px] overflow-hidden p-0"
           }
           onOpenAutoFocus={(event) => {
             if (!collapsed) event.preventDefault();
@@ -406,14 +400,14 @@ export function createView(
                       </p>
                     </div>
                     {/* 按钮只增删自选，不冒泡到结果行打开详情；禁用时点到外层也一样。 */}
-                    <span
-                      className="inline-flex shrink-0"
+                    <ButtonGroup
+                      aria-label={t("watchButton.actions")}
+                      className="shrink-0"
                       onClick={(event) => event.stopPropagation()}
                     >
                       <WatchButton
                         symbol={item.symbol}
                         name={item.name}
-                        className="rounded-r-none"
                         onToggle={() => void toggle(item.symbol)}
                       />
                       <WatchGroupMenu
@@ -421,7 +415,7 @@ export function createView(
                         name={item.name}
                         onAdd={(groupIds) => void toggle(item.symbol, groupIds)}
                       />
-                    </span>
+                    </ButtonGroup>
                   </div>
                 );
               })
@@ -1119,48 +1113,38 @@ export function createView(
               className="flex shrink-0 items-center gap-1"
             >
               {PRESETS.map((preset) => (
-                <Tooltip key={preset.id}>
-                  <TooltipTrigger asChild>
-                    <IconButton
-                      size="sm"
-                      variant={
-                        view.preset === preset.id ? "secondary" : "ghost"
-                      }
-                      label={t(preset.labelKey)}
-                      aria-pressed={view.preset === preset.id}
-                      onClick={() => ui.preset(preset.id)}
-                     icon={<svg
-                        viewBox="0 0 28 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        aria-hidden="true"
-                        focusable="false"
-                      >
-                        <rect x="1" y="3" width="26" height="18" />
-                        <path d={preset.iconPath} />
-                      </svg>} />
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    {t(preset.labelKey)}
-                  </TooltipContent>
-                </Tooltip>
-              ))}
-              <Tooltip>
-                <TooltipTrigger asChild>
+                <Tooltip key={preset.id} content={t(preset.labelKey)} side="bottom">
                   <IconButton
                     size="sm"
-                    variant={miniWindowOpen ? "secondary" : "ghost"}
-                    label={t("miniWindow.open")}
-                    aria-pressed={miniWindowOpen}
-                    // 小窗已开时叫到最前，不开第二个（见 createMiniWindowState）
-                    onClick={env.miniWindow.open}
-                    icon={<IconPictureInPicture aria-hidden="true" />}
-                  />
-                </TooltipTrigger>
-                <TooltipContent side="bottom">
-                  {t("miniWindow.open")}
-                </TooltipContent>
+                    variant={
+                      view.preset === preset.id ? "secondary" : "ghost"
+                    }
+                    label={t(preset.labelKey)}
+                    aria-pressed={view.preset === preset.id}
+                    onClick={() => ui.preset(preset.id)}
+                    icon={<svg
+                      viewBox="0 0 28 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      aria-hidden="true"
+                      focusable="false"
+                    >
+                      <rect x="1" y="3" width="26" height="18" />
+                      <path d={preset.iconPath} />
+                    </svg>} />
+                </Tooltip>
+              ))}
+              <Tooltip content={t("miniWindow.open")} side="bottom">
+                <IconButton
+                  size="sm"
+                  variant={miniWindowOpen ? "secondary" : "ghost"}
+                  label={t("miniWindow.open")}
+                  aria-pressed={miniWindowOpen}
+                  // 小窗已开时叫到最前，不开第二个（见 createMiniWindowState）
+                  onClick={env.miniWindow.open}
+                  icon={<IconPictureInPicture aria-hidden="true" />}
+                />
               </Tooltip>
               {view.preset !== "six-grid" && view.preset !== "multi-column" && (
                 <ColumnPicker
@@ -1210,7 +1194,7 @@ export function createView(
                       aria-label={t("grid.intervalLabel")}
                     >
                       {t("grid.intervals." + view.gridInterval)}
-                      <IconChevronDown className="size-3" />
+                      <IconChevronDown />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
@@ -1324,18 +1308,13 @@ export function createView(
                   </Button>
                 ) : (
                   // 禁用的按钮收不到指针事件，提示挂在外层可聚焦的 span 上。
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <span tabIndex={0} className="inline-flex rounded-md soft-ring focus-visible:soft-ring-active">
-                        <Button size="sm" variant="ghost" disabled>
-                          <IconListCheck />
-                          {t("deletion.batch.manage")}
-                        </Button>
-                      </span>
-                    </TooltipTrigger>
-                    <TooltipContent side="bottom">
-                      {t("deletion.batch.unavailable")}
-                    </TooltipContent>
+                  <Tooltip content={t("deletion.batch.unavailable")} side="bottom">
+                    <span tabIndex={0} className="inline-flex rounded-md soft-ring focus-visible:soft-ring-active">
+                      <Button size="sm" variant="ghost" disabled>
+                        <IconListCheck />
+                        {t("deletion.batch.manage")}
+                      </Button>
+                    </span>
                   </Tooltip>
                 )
               }
@@ -1432,78 +1411,66 @@ export function createView(
             }
           />
         )}
-        <Dialog open={batchOpen} onOpenChange={setBatchOpen}>
-          <DialogContent className="max-w-[320px]">
-            <DialogHeader className="text-center sm:text-center">
-              <DialogTitle>
-                {t("deletion.batch.title", { count: messages.n(chosen.length) }, chosen.length)}
-              </DialogTitle>
-              <DialogDescription>{t("deletion.batch.description")}</DialogDescription>
-            </DialogHeader>
-            {/* 每行固定 20px、行距 4px，最多露出 5 行（5×20+4×4=116px），更多在列表内滚动。
-                列表矮，静止时看不出能滚：滚动条常显，未滚到底时底部 16px 渐隐，滚到底去掉。 */}
-            <ul
-              className={`scrollbar-visible max-h-[116px] space-y-1 overflow-y-auto text-sm${
-                chosen.length > 5 && !batchListEnd
-                  ? " [mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]"
-                  : ""
-              }`}
-              onScroll={(event) => {
-                const el = event.currentTarget;
-                // 留 1px 容差：缩放下 scrollTop 可能是小数，差一点到不了 scrollHeight。
-                setBatchListEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
-              }}
-            >
-              {chosen.map((item) => (
-                <li key={item.symbol} className="flex h-5 min-w-0 gap-2">
-                  <span className="truncate font-medium">
-                    {formatWatchlistName(item.name, item.symbol)}
-                  </span>
-                  <span className="shrink-0 font-mono text-muted-foreground">
-                    {formatWatchlistSymbol(item.symbol)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <DialogFooter>
-              <Button size="xl" variant="ghost" onClick={() => setBatchOpen(false)}>
-                {t("cancel")}
-              </Button>
-              <Button size="xl" variant="destructive" onClick={() => void confirmBatch()}>
-                {t("deletion.confirm")}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        {/* onConfirm 不返回 Promise：确认后立即关框，结果由页面提示告知 */}
+        <ConfirmDialog
+          open={batchOpen}
+          onOpenChange={setBatchOpen}
+          title={t("deletion.batch.title", { count: messages.n(chosen.length) }, chosen.length)}
+          description={t("deletion.batch.description")}
+          confirmLabel={t("deletion.confirm")}
+          destructive
+          onConfirm={() => { void confirmBatch() }}
+        >
+          {/* 每行固定 20px、行距 4px，最多露出 5 行（5×20+4×4=116px），更多在列表内滚动。
+              列表矮，静止时看不出能滚：滚动条常显，未滚到底时底部 16px 渐隐，滚到底去掉。 */}
+          <ul
+            className={`scrollbar-visible max-h-[116px] space-y-1 overflow-y-auto text-sm${
+              chosen.length > 5 && !batchListEnd
+                ? " [mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]"
+                : ""
+            }`}
+            onScroll={(event) => {
+              const el = event.currentTarget;
+              // 留 1px 容差：缩放下 scrollTop 可能是小数，差一点到不了 scrollHeight。
+              setBatchListEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
+            }}
+          >
+            {chosen.map((item) => (
+              <li key={item.symbol} className="flex h-5 min-w-0 gap-2">
+                <span className="truncate font-medium">
+                  {formatWatchlistName(item.name, item.symbol)}
+                </span>
+                <span className="shrink-0 font-mono text-muted-foreground">
+                  {formatWatchlistSymbol(item.symbol)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </ConfirmDialog>
         <Dialog
           open={!!target}
           onOpenChange={(open) => {
             if (!open) setTarget(null);
           }}
         >
+          {/* 关闭后焦点要回到发起删除的行或按钮，ConfirmDialog 不开放 onCloseAutoFocus，保留组合写法 */}
           <DialogContent
-            className="max-w-md"
+            title={t("deletion.title")}
+            description={t("deletion.description", {
+              name: target?.name ?? "",
+              symbol: target ? formatWatchlistSymbol(target.symbol) : "",
+            })}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               if (deleteTrigger.current?.isConnected)
                 deleteTrigger.current.focus({ preventScroll: true });
             }}
           >
-            <DialogHeader>
-              <DialogTitle>{t("deletion.title")}</DialogTitle>
-              <DialogDescription>
-                {t("deletion.description", {
-                  name: target?.name ?? "",
-                  symbol: target ? formatWatchlistSymbol(target.symbol) : "",
-                })}
-              </DialogDescription>
-            </DialogHeader>
             <DialogFooter>
-              <Button size="xl" variant="ghost" onClick={() => setTarget(null)}>
+              <Button variant="ghost" onClick={() => setTarget(null)}>
                 {t("cancel")}
               </Button>
               <Button
-                size="xl"
                 variant="destructive"
                 onClick={() => void confirmDelete()}
               >

@@ -89,14 +89,14 @@ export function StorageSettings() {
     // 每行至多一个入口，排在数值之前，数值一列始终在最右才对得齐
     const entry =
       item.kind === "core" && item.id === "browser" && browserPage ? (
-        <Button variant="outline" size="lg" className="h-8 shrink-0 gap-2 px-3" onClick={() => shell.openSettings("browserData")}>
+        <Button variant="outline" size="md" className="shrink-0 gap-2 px-3" onClick={() => shell.openSettings("browserData")}>
           {t("settings.storage.manageBrowser")}
         </Button>
       ) : item.kind === "plugin" && item.uninstalled ? (
         <Button
           variant="outline"
-          size="lg"
-          className="h-8 shrink-0 gap-2 px-3"
+          size="md"
+          className="shrink-0 gap-2 px-3"
           disabled={state.removing !== null}
           aria-label={t("settings.storage.plugins.removeLabel", { name: title })}
           onClick={() => setConfirm({ name: item.name, title, bytes: item.bytes })}
@@ -107,8 +107,8 @@ export function StorageSettings() {
       ) : item.kind === "plugin" ? (
         <Button
           variant="outline"
-          size="lg"
-          className="h-8 shrink-0 gap-2 px-3"
+          size="md"
+          className="shrink-0 gap-2 px-3"
           aria-label={t("settings.storage.plugins.manageLabel", { name: title })}
           onClick={() => shell.openCapabilities({ tab: "plugins", id: item.name })}
         >
@@ -177,7 +177,7 @@ export function StorageSettings() {
             <p role="alert" className="text-sm text-muted-foreground">
               {t("settings.storage.failed")}
             </p>
-            <Button variant="outline" size="lg" className="h-8 gap-2 px-3" onClick={refresh}>
+            <Button variant="outline" size="md" className="gap-2 px-3" onClick={refresh}>
               <IconRefresh className="size-4" />
               {t("settings.storage.retry")}
             </Button>

@@ -211,9 +211,9 @@ it("授权页连接 SSO 成功只更新状态，不弹已连接提示；设置�
   const f = fixture();
   await f.model.ssoAction("connect", { notify: false });
   expect(f.model.store.getState().sso?.connected).toBe(true);
-  expect(f.notices.store.getState().notice).toBeNull();
+  expect(f.notices.store.getState().notices).toHaveLength(0);
   await f.model.ssoAction("disconnect");
-  expect(f.notices.store.getState().notice).toMatchObject({ type: "success" });
+  expect(f.notices.store.getState().notices[0]).toMatchObject({ type: "success" });
   f.dispose();
 });
 it("额度刷新保留已有数据，读取失败才清空", async () => {

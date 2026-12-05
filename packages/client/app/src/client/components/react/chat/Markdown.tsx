@@ -5,8 +5,7 @@ import { createMarkdown, type MarkdownDocument } from '@/composables/react/markd
 import type { ResolvedInlineSkill } from '@/lib/skill-gestures'
 import { FeatureMarkdown } from '../FeatureSlot'
 import { useChatFeatures } from './context'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/DropdownMenu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, HoverCard, HoverCardContent, HoverCardTrigger, Tooltip } from '@ftai/design-system'
 import { readTable, tableHeading, type TableFileFormat } from '@/lib/table-export'
 import { logger } from '@/lib/logger'
 import type { StockCardSnapshot } from '@/types/stock-quote'
@@ -153,8 +152,9 @@ function anchorOf(element: HTMLElement, host: HTMLElement): Anchor {
 }
 
 /**
- * 正文链接与表格按钮悬停或键盘聚焦时在上方浮出提示：链接显示真实地址，按钮显示 data-markdown-tooltip。
- * 它们都在 innerHTML 里，Tooltip 挂不上去：根节点（relative）里放一个与元素同位同尺寸、不接收指针的隐形锚点作为 Trigger；没有锚点时不挂 Tooltip。
+ * 正文链接与表格按钮悬停或键盘聚焦时在上方浮出提示：链接显示真实地址，按钮显示 data-markdown-tooltip；
+ * 技能引用带标题与说明，是一张预览卡（HoverCard）而不是纯文字提示。
+ * 它们都在 innerHTML 里，Tooltip 挂不上去：根节点（relative）里放一个与元素同位同尺寸、不接收指针的隐形锚点作为 Trigger；没有锚点时不挂提示。
  * 取最近的 data-resource-href：图片文字嵌在外层链接里时显示图片自己的网址；批注编号等 ignore 区域主动撤下提示。
  */
 function useMarkdownTooltip(source: string, skills?: readonly ResolvedInlineSkill[]) {
@@ -188,16 +188,18 @@ function useMarkdownTooltip(source: string, skills?: readonly ResolvedInlineSkil
       onFocus: (event: FocusEvent<HTMLDivElement>) => enter(focused, event.target),
       onBlur: (event: FocusEvent<HTMLDivElement>) => leave(focused, event.relatedTarget),
     },
-    tooltip: anchor && <Tooltip open onOpenChange={open => { if (!open) clear() }}>
-      <TooltipTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={{ left: anchor.left, top: anchor.top, width: anchor.width, height: anchor.height }} /></TooltipTrigger>
-      {anchor.title
-        ? <TooltipContent side="top" className="max-w-md text-left">
+    tooltip: anchor && (anchor.title
+      ? <HoverCard open onOpenChange={open => { if (!open) clear() }}>
+        <HoverCardTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={{ left: anchor.left, top: anchor.top, width: anchor.width, height: anchor.height }} /></HoverCardTrigger>
+        <HoverCardContent side="top">
           <div className="font-medium">{anchor.title}</div>
           {anchor.desc && <div className="mt-0.5 text-muted-foreground">{anchor.desc}</div>}
           <div className="mt-0.5 break-all text-muted-foreground">{anchor.text}</div>
-        </TooltipContent>
-        : <TooltipContent side="top" className="max-w-80 break-all">{anchor.text}</TooltipContent>}
-    </Tooltip>,
+        </HoverCardContent>
+      </HoverCard>
+      : <Tooltip open onOpenChange={open => { if (!open) clear() }} content={anchor.text} side="top">
+        <span aria-hidden="true" className="pointer-events-none absolute" style={{ left: anchor.left, top: anchor.top, width: anchor.width, height: anchor.height }} />
+      </Tooltip>),
   }
 }
 

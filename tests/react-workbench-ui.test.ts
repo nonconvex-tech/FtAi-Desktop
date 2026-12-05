@@ -3,7 +3,7 @@ import { act, createElement as h, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { SearchMenu } from "@/components/react/ui/SearchMenu";
-import { TooltipProvider } from "@/components/react/ui/Tooltip";
+import { TooltipProvider } from "../packages/design-system/src/index.ts";
 import { DocumentPreview } from "@/components/react/panels/DocumentPreview";
 import { ApplicationProvider } from "@/composables/react/useApplication";
 import { CoreMessagesProvider } from "@/composables/react/useCoreMessages";

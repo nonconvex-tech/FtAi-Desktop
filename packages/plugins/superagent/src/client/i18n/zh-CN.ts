@@ -25,6 +25,8 @@ export default {
   },
   filters: {
     label: '筛选',
+    groupHeading: '分组',
+    sourceHeading: '来源',
     allGroups: '全部分组',
     allSources: '全部来源',
     git: 'Git',

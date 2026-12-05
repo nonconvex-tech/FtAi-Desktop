@@ -7,16 +7,13 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  ConfirmDialog,
   Dialog,
+  DialogBody,
   DialogContent,
-  DialogDescription,
   DialogFooter,
-  DialogHeader,
-  DialogTitle,
   Input,
   Tooltip,
-  TooltipContent,
-  TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
 import { IconChevronLeft, IconChevronRight, IconFolders, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
 import type { WatchlistGroup } from "../lib/watchlist-groups.ts";
@@ -103,19 +100,16 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
   const pageButton = (direction: 1 | -1) => {
     const label = t(direction < 0 ? "groups.scrollLeft" : "groups.scrollRight");
     return (
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <IconButton
-            size="xs"
-            variant="ghost"
-            // 实底盖住渐隐里残留的半截文字。
-            className={`absolute top-1/2 -translate-y-1/2 bg-background ${direction < 0 ? "left-0" : "right-0"}`}
-            label={label}
-            onClick={() => page(direction)}
-            icon={direction < 0 ? <IconChevronLeft /> : <IconChevronRight />}
-          />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{label}</TooltipContent>
+      <Tooltip content={label} side="bottom">
+        <IconButton
+          size="xs"
+          variant="secondary"
+          // 实底盖住渐隐里残留的半截文字。
+          className={`absolute top-1/2 -translate-y-1/2 ${direction < 0 ? "left-0" : "right-0"}`}
+          label={label}
+          onClick={() => page(direction)}
+          icon={direction < 0 ? <IconChevronLeft /> : <IconChevronRight />}
+        />
       </Tooltip>
     );
   };
@@ -154,29 +148,26 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
             </Button>
           </ContextMenuTrigger>
           <ContextMenuContent
-            className="min-w-36"
             onCloseAutoFocus={(event) => {
               // 菜单与弹窗交接焦点时，不让退场菜单把焦点抢回分组标签。
               if (nameOpen || deleteOpen || manageOpen) event.preventDefault();
             }}
           >
-            <ContextMenuItem onSelect={() => openName(group.id, group.name)}>
-              <IconPencil />
+            <ContextMenuItem icon={<IconPencil />} onSelect={() => openName(group.id, group.name)}>
               {t("groups.rename")}
             </ContextMenuItem>
             <ContextMenuItem
-              className="text-destructive"
+              icon={<IconTrash />}
+              destructive
               onSelect={() => {
                 setDeleteTarget(group);
                 setDeleteOpen(true);
               }}
             >
-              <IconTrash />
               {t("groups.delete")}
             </ContextMenuItem>
             <ContextMenuSeparator />
-            <ContextMenuItem onSelect={() => setManageOpen(true)}>
-              <IconFolders />
+            <ContextMenuItem icon={<IconFolders />} onSelect={() => setManageOpen(true)}>
               {t("groups.manage.open")}
             </ContextMenuItem>
           </ContextMenuContent>
@@ -186,18 +177,15 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
       {overflow.left && pageButton(-1)}
       {overflow.right && pageButton(1)}
       </div>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <IconButton
-            size="sm"
-            variant="ghost"
-            className="shrink-0"
-            label={t("groups.create")}
-            onClick={() => openName(null, "")}
-            icon={<IconPlus />}
-          />
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{t("groups.create")}</TooltipContent>
+      <Tooltip content={t("groups.create")} side="bottom">
+        <IconButton
+          size="sm"
+          variant="ghost"
+          className="shrink-0"
+          label={t("groups.create")}
+          onClick={() => openName(null, "")}
+          icon={<IconPlus />}
+        />
       </Tooltip>
       {actions && <div className="ml-auto flex shrink-0 items-center">{actions}</div>}
 
@@ -212,33 +200,19 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
         }}
       />
       <ManageGroupsDialog open={manageOpen} onOpenChange={setManageOpen} />
-      <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("groups.deleteTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("groups.deleteDescription", {
-                name: deleteTarget?.name ?? "",
-              })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button size="xl" variant="ghost" onClick={() => setDeleteOpen(false)}>
-              {t("groups.cancel")}
-            </Button>
-            <Button
-              size="xl"
-              variant="destructive"
-              onClick={() => {
-                if (deleteTarget) runtime.deleteGroup(deleteTarget.id);
-                setDeleteOpen(false);
-              }}
-            >
-              {t("groups.delete")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={t("groups.deleteTitle")}
+        description={t("groups.deleteDescription", {
+          name: deleteTarget?.name ?? "",
+        })}
+        confirmLabel={t("groups.delete")}
+        destructive
+        onConfirm={() => {
+          if (deleteTarget) runtime.deleteGroup(deleteTarget.id);
+        }}
+      />
     </div>
   );
 }
@@ -276,37 +250,37 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       {confirming ? (
-        <DialogContent className="max-w-[320px]">
-          <DialogHeader className="text-center sm:text-center">
-            <DialogTitle>
-              {t("groups.manage.confirmTitle", { count: n(chosen.length) }, chosen.length)}
-            </DialogTitle>
-            <DialogDescription>{t("groups.manage.confirmDescription")}</DialogDescription>
-          </DialogHeader>
-          {/* 与批量删除自选的确认同一写法：每行 20px、行距 4px，最多露出 5 行，更多在列表内滚动，未到底时底部渐隐。 */}
-          <ul
-            className={`scrollbar-visible max-h-[116px] space-y-1 overflow-y-auto text-sm${
-              chosen.length > 5 && !listEnd
-                ? " [mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]"
-                : ""
-            }`}
-            onScroll={(event) => {
-              const el = event.currentTarget;
-              setListEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
-            }}
-          >
-            {chosen.map((group) => (
-              <li key={group.id} className="h-5 truncate font-medium">
-                {group.name}
-              </li>
-            ))}
-          </ul>
+        // 确认步骤与选择步骤共用一个对话框根，原地换内容；删除按钮要随已选清空而禁用，不用 ConfirmDialog
+        <DialogContent
+          size="sm"
+          title={t("groups.manage.confirmTitle", { count: n(chosen.length) }, chosen.length)}
+          description={t("groups.manage.confirmDescription")}
+        >
+          <DialogBody>
+            {/* 与批量删除自选的确认同一写法：每行 20px、行距 4px，最多露出 5 行，更多在列表内滚动，未到底时底部渐隐。 */}
+            <ul
+              className={`scrollbar-visible max-h-[116px] space-y-1 overflow-y-auto text-sm${
+                chosen.length > 5 && !listEnd
+                  ? " [mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]"
+                  : ""
+              }`}
+              onScroll={(event) => {
+                const el = event.currentTarget;
+                setListEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
+              }}
+            >
+              {chosen.map((group) => (
+                <li key={group.id} className="h-5 truncate font-medium">
+                  {group.name}
+                </li>
+              ))}
+            </ul>
+          </DialogBody>
           <DialogFooter>
-            <Button size="xl" variant="ghost" onClick={() => props.onOpenChange(false)}>
+            <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
               {t("groups.cancel")}
             </Button>
             <Button
-              size="xl"
               variant="destructive"
               disabled={!chosen.length}
               onClick={() => {
@@ -319,49 +293,45 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
           </DialogFooter>
         </DialogContent>
       ) : (
-        <DialogContent className="max-w-sm">
-          <DialogHeader>
-            <DialogTitle>{t("groups.manage.title")}</DialogTitle>
-            <DialogDescription>{t("groups.manage.description")}</DialogDescription>
-          </DialogHeader>
-          <ul className="scrollbar-visible -mx-1 max-h-72 overflow-y-auto">
-            {groups.map((group) => (
-              <li key={group.id}>
-                <label className="flex h-8 cursor-default items-center gap-2 rounded-md px-1 text-sm hover:bg-accent/60">
-                  <SelectBox
-                    checked={picked.includes(group.id)}
-                    label={t("groups.manage.select", { name: group.name })}
-                    onChange={() => toggle(group.id)}
-                  />
-                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {(() => {
-                      // 只数还在自选里的成员，与分组视图显示的行数一致。
-                      const count = group.symbols.filter((symbol) => watchedSymbols.has(symbol)).length;
-                      return t("groups.manage.count", { count: n(count) }, count);
-                    })()}
-                  </span>
-                </label>
-              </li>
-            ))}
-          </ul>
-          <DialogFooter className="sm:justify-between">
+        <DialogContent size="sm" title={t("groups.manage.title")} description={t("groups.manage.description")}>
+          <DialogBody>
+            <ul className="scrollbar-visible -mx-1 max-h-72 overflow-y-auto">
+              {groups.map((group) => (
+                <li key={group.id}>
+                  <label className="flex h-8 cursor-default items-center gap-2 rounded-md px-1 text-sm hover:bg-accent/60">
+                    <SelectBox
+                      checked={picked.includes(group.id)}
+                      label={t("groups.manage.select", { name: group.name })}
+                      onChange={() => toggle(group.id)}
+                    />
+                    <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {(() => {
+                        // 只数还在自选里的成员，与分组视图显示的行数一致。
+                        const count = group.symbols.filter((symbol) => watchedSymbols.has(symbol)).length;
+                        return t("groups.manage.count", { count: n(count) }, count);
+                      })()}
+                    </span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </DialogBody>
+          <DialogFooter>
             <Button
-              size="xl"
               variant="ghost"
+              className="mr-auto"
               disabled={!groups.length}
               onClick={() => setPicked(allPicked ? [] : groups.map((group) => group.id))}
             >
               {t(allPicked ? "groups.manage.clearAll" : "groups.manage.selectAll")}
             </Button>
-            <div className="flex gap-2">
-              <Button size="xl" variant="ghost" onClick={() => props.onOpenChange(false)}>
-                {t("groups.cancel")}
-              </Button>
-              <Button size="xl" variant="destructive" disabled={!chosen.length} onClick={() => setConfirming(true)}>
-                {t("groups.manage.delete", { count: n(chosen.length) })}
-              </Button>
-            </div>
+            <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
+              {t("groups.cancel")}
+            </Button>
+            <Button variant="destructive" disabled={!chosen.length} onClick={() => setConfirming(true)}>
+              {t("groups.manage.delete", { count: n(chosen.length) })}
+            </Button>
           </DialogFooter>
         </DialogContent>
       )}
@@ -395,33 +365,34 @@ export function GroupNameDialog(props: {
   };
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="max-w-sm">
-        <DialogHeader>
-          <DialogTitle>{props.title}</DialogTitle>
-          <DialogDescription className={props.hint ? undefined : "sr-only"}>
-            {props.hint ?? t("groups.nameDescription")}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <Input
-            value={draft}
-            maxLength={GROUP_NAME_MAX_LENGTH}
-            placeholder={t("groups.namePlaceholder")}
-            aria-label={t("groups.namePlaceholder")}
-            autoFocus
-            onChange={(event) => setDraft(event.target.value)}
-          />
-        </form>
+      <DialogContent
+        size="sm"
+        title={props.title}
+        description={props.hint ?? <span className="sr-only">{t("groups.nameDescription")}</span>}
+      >
+        <DialogBody>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              submit();
+            }}
+          >
+            <Input
+              value={draft}
+              size="lg"
+              maxLength={GROUP_NAME_MAX_LENGTH}
+              placeholder={t("groups.namePlaceholder")}
+              aria-label={t("groups.namePlaceholder")}
+              autoFocus
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          </form>
+        </DialogBody>
         <DialogFooter>
-          <Button size="xl" variant="ghost" onClick={() => props.onOpenChange(false)}>
+          <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
             {t("groups.cancel")}
           </Button>
-          <Button size="xl" variant="primary" disabled={!trimmed} onClick={submit}>
+          <Button variant="primary" disabled={!trimmed} onClick={submit}>
             {t("groups.save")}
           </Button>
         </DialogFooter>

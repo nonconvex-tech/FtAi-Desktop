@@ -102,7 +102,7 @@ it('模型失效明确失败，等待期间切换不改变冻结的选择', asyn
   expect(f.threads.beginEdit('new-1', latest.id)).toBe(true)
   expect(await f.threads.submitEditing('new-1')).toBe(false)
   expect(f.services.chat.forkSession).toHaveBeenCalledTimes(1)
-  expect(f.app.foundation.notices.store.getState().notice?.message).toBe(f.app.foundation.messages.t('chat.errors.modelUnavailable'))
+  expect(f.app.foundation.notices.store.getState().notices[0]?.message).toBe(f.app.foundation.messages.t('chat.errors.modelUnavailable'))
 })
 
 it('历史文件取宿主副本路径，附件只能来自权威原消息，附件-only 也可发送', async () => {
@@ -259,7 +259,7 @@ it.each([['目录晚于分叉回包', true], ['目录早于分叉回包', false]
   expect(await f.threads.submitEditing('a')).toBe(true)
   expect(f.services.chat.followSession).not.toHaveBeenCalled()
   expect(failureLog()).toBeUndefined()
-  expect(f.app.foundation.notices.store.getState().notice).toBeNull()
+  expect(f.app.foundation.notices.store.getState().notices).toHaveLength(0)
   expect(f.services.session.archive).toHaveBeenCalledExactlyOnceWith('a')
   expect(f.services.chat.streamMessage.mock.calls[0]![0]).toMatchObject({ sessionId: 'new-1', content: 'edited after stop' })
   expect(f.app.workspace.store.getState().currentSessionId).toBe('new-1')
@@ -295,8 +295,8 @@ it('失败提示的重试遇到旧会话还在跑：换成等它结束的提示�
   catalogAfterForkReply(f, () => f.events.running.emit('a'))
   f.threads.beginEdit('a', stopped.id); f.threads.update('a', { content: 'keep me' })
   expect(await f.threads.submitEditing('a')).toBe(false)
-  f.app.foundation.notices.runAction(f.app.foundation.notices.store.getState().notice!.id, 0)
-  expect(f.app.foundation.notices.store.getState().notice?.message).toBe(f.app.foundation.messages.t('chatWorkspace.replacementSourceBusy'))
+  f.app.foundation.notices.runAction(f.app.foundation.notices.store.getState().notices[0]!.id, 0)
+  expect(f.app.foundation.notices.store.getState().notices[0]?.message).toBe(f.app.foundation.messages.t('chatWorkspace.replacementSourceBusy'))
   expect(f.services.session.archive).not.toHaveBeenCalled()
   hostRun.resolve()
   await vi.waitFor(() => expect(f.app.chat.store.getState().sessions.get('a')?.running).toBe(false))

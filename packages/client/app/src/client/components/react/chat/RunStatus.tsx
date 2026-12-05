@@ -5,10 +5,7 @@ import type { ChatGoal, ChatTodo } from '@/types'
 import { composerVisibleGoal, goalDisplayStatus, goalToggleAction, goalVisibleRounds } from '@/lib/chat-goal'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button, IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipTrigger, TooltipContent } from '../ui/Tooltip'
-import { Input } from '../ui/Input'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '../ui/Dialog'
+import { Button, ConfirmDialog, Dialog, DialogBody, DialogContent, DialogFooter, IconButton, Input, Tooltip } from '@ftai/design-system'
 import type { GoalAction } from '@/stores/react/sending'
 import { cn } from '@ftai/design-system'
 import { STATUS_CHEVRON, STATUS_DETAIL, STATUS_ICON, STATUS_META, STATUS_ROW, STATUS_ROW_BUTTON, STATUS_TITLE } from './composer-status'
@@ -75,10 +72,10 @@ export function GoalStatus({ sessionId }: { sessionId: string }) {
       <div className="flex shrink-0 items-center gap-1" role="group" aria-label={t('chat.goal.actions')}>
         {(['edit', ...(toggle ? [toggle] : []), 'clear'] as GoalAction[]).map(kind => {
           const name = kind === 'clear' ? 'delete' : kind, Glyph = kind === 'edit' ? IconPencil : kind === 'pause' ? IconPlayerPause : kind === 'resume' ? IconPlayerPlay : IconTrash
-          return <Tooltip key={kind}><TooltipTrigger asChild><IconButton variant="ghost" size="xs" className={kind === 'clear' ? 'text-muted-foreground hover:bg-destructive/10 hover:text-destructive' : 'text-muted-foreground hover:text-foreground'} disabled={busy} label={t('chat.goal.'+name)} onClick={() => {
+          return <Tooltip key={kind} content={t('chat.goal.'+name)} side="top"><IconButton variant="subtle" size="xs" disabled={busy} label={t('chat.goal.'+name)} onClick={() => {
             if (kind === 'edit' || kind === 'clear') setDialog({ action: kind, goal: structuredClone(goal) })
             else action(goal, kind)
-          }} icon={sending?.goalAction === kind ? <IconLoader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Glyph className="size-3.5" />} /></TooltipTrigger><TooltipContent side="top">{t('chat.goal.'+name)}</TooltipContent></Tooltip>
+          }} icon={sending?.goalAction === kind ? <IconLoader2 className="size-3.5 animate-spin motion-reduce:animate-none" /> : <Glyph className="size-3.5" />} /></Tooltip>
         })}
       </div>
     </div>
@@ -88,14 +85,13 @@ export function GoalStatus({ sessionId }: { sessionId: string }) {
       {goal.phase === 'blocked' && goal.blockedReason && <p className="text-selectable mt-1.5 whitespace-pre-wrap wrap-anywhere text-muted-foreground">{t('chat.goal.blockedReason', { reason: goal.blockedReason })}</p>}
     </div>}
     <span className="sr-only" aria-live="polite">{sending?.goalAction && t('chat.goal.pending.'+(sending.goalAction === 'clear' ? 'delete' : sending.goalAction))}</span>
-    <Dialog open={!!dialog} onOpenChange={open => { if (!open) setDialog(null) }}>
+    <Dialog open={dialog?.action === 'edit'} onOpenChange={open => { if (!open) setDialog(null) }}>
       {dialog?.action === 'edit' && <GoalEditDialog initial={dialog.goal.objective} onCancel={() => setDialog(null)} onConfirm={value => { action(dialog.goal, 'edit', value); setDialog(null) }} />}
-      {dialog?.action === 'clear' && <DialogContent className="max-w-md">
-        {/* 说明与目标原文同在描述区，原文放进可滚动的灰底块。 */}
-        <DialogHeader><DialogTitle>{t('chat.goal.deleteTitle')}</DialogTitle><DialogDescription asChild><div className="space-y-3"><span className="block">{t('chat.goal.deleteDescription')}</span><span className="text-selectable block max-h-32 overflow-y-auto break-all rounded-md bg-muted px-3 py-2 text-xs leading-relaxed text-foreground">{dialog.goal.objective}</span></div></DialogDescription></DialogHeader>
-        <DialogFooter><Button size="xl" variant="ghost" onClick={() => setDialog(null)}>{t('common.cancel')}</Button><Button size="xl" variant="destructive" onClick={() => { action(dialog.goal, 'clear'); setDialog(null) }}>{t('common.delete')}</Button></DialogFooter>
-      </DialogContent>}
     </Dialog>
+    {/* 删除确认按状态挂载、关闭即卸载（同原先），不会在退场动画里留下原文已清空的空壳；原文放进可滚动的灰底块。 */}
+    {dialog?.action === 'clear' && <ConfirmDialog open onOpenChange={open => { if (!open) setDialog(null) }} title={t('chat.goal.deleteTitle')} description={t('chat.goal.deleteDescription')} confirmLabel={t('common.delete')} destructive onConfirm={() => action(dialog.goal, 'clear')}>
+      <span className="text-selectable block max-h-32 overflow-y-auto break-all rounded-md bg-muted px-3 py-2 text-xs leading-relaxed text-foreground">{dialog.goal.objective}</span>
+    </ConfirmDialog>}
   </section>
 }
 
@@ -106,12 +102,13 @@ function GoalEditDialog({ initial, onConfirm, onCancel }: { initial: string; onC
     if (!value.trim()) { setRequired(true); input.current?.focus(); return }
     onConfirm(value.trim())
   }
-  return <DialogContent className="max-w-md" onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); input.current?.select() }}>
-    <DialogHeader><DialogTitle>{t('chat.goal.editTitle')}</DialogTitle><DialogDescription>{t('chat.goal.editDescription')}</DialogDescription></DialogHeader>
-    <form onSubmit={event => { event.preventDefault(); confirm() }}>
-      <Input ref={input} aria-label={t('chat.goal.editTitle')} aria-invalid={required || undefined} value={value} className={required ? 'border-destructive' : undefined} onChange={event => { setValue(event.target.value); if (event.target.value.trim()) setRequired(false) }} />
-      {required && <p role="alert" className="mt-1.5 text-xs text-destructive">{t('common.required')}</p>}
-    </form>
-    <DialogFooter><Button size="xl" variant="ghost" onClick={onCancel}>{t('common.cancel')}</Button><Button size="xl" variant="primary" type="button" onClick={confirm}>{t('common.save')}</Button></DialogFooter>
+  return <DialogContent title={t('chat.goal.editTitle')} description={t('chat.goal.editDescription')} onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); input.current?.select() }}>
+    <DialogBody>
+      <form onSubmit={event => { event.preventDefault(); confirm() }}>
+        <Input ref={input} size="lg" aria-label={t('chat.goal.editTitle')} invalid={required} value={value} onChange={event => { setValue(event.target.value); if (event.target.value.trim()) setRequired(false) }} />
+        {required && <p role="alert" className="mt-1.5 text-xs text-destructive">{t('common.required')}</p>}
+      </form>
+    </DialogBody>
+    <DialogFooter><Button variant="ghost" onClick={onCancel}>{t('common.cancel')}</Button><Button variant="primary" type="button" onClick={confirm}>{t('common.save')}</Button></DialogFooter>
   </DialogContent>
 }

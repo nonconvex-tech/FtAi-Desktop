@@ -17,7 +17,7 @@ import { createPanels } from './panels'
 import { createFeatureTips, type FeatureTip } from './feature-tips'
 import { createDeprecatedModelTip } from './deprecated-model-tip'
 import { createShellTips } from './shell-tips'
-import { openDialogs } from '@/lib/open-dialogs'
+import { openDialogs } from '@ftai/design-system'
 import { APP_PAGE_GUTTER, resolveWindowResizeLayout, type WindowResizeMemory } from '@/lib/app-layout'
 import type { PersistenceService } from '@/types/persistence'
 import type { PanelPreferencesService } from '@/services/panel-preferences.service'
@@ -96,7 +96,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
   let showingScheduledNotice = false
   function showScheduledNotice() {
     const next = application.automations?.store.getState().notices[0]
-    if (showingScheduledNotice || !next || lifetime.disposed || !windowChrome.store.getState().focused || application.foundation.notices.store.getState().notice) return
+    if (showingScheduledNotice || !next || lifetime.disposed || !windowChrome.store.getState().focused || application.foundation.notices.store.getState().notices.length > 0) return
     showingScheduledNotice = true
     application.automations!.consumeNotice(next.key)
     application.foundation.notices.showNotice(next.status === 'completed' ? 'success' : 'error', application.foundation.messages.t(`automations.notices.${next.status}`, { name: next.names.join(application.foundation.messages.t('automations.notices.nameSeparator')) }))

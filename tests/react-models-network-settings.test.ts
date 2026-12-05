@@ -556,7 +556,7 @@ it("修改测试目标或销毁后旧探测不发布结论，测试地址保留�
 });
 it("编辑页与网络页的提示是 page 模式，列表页的保存与删除结果不是", async () => {
   const models = modelsFixture(),
-    notice = () => models.notices.store.getState().notice;
+    notice = () => models.notices.store.getState().notices[0];
   models.model.edit("__new_custom__");
   models.model.update({ name: "One", apiKey: "test", endpoints: at("https://new.test") });
   await models.model.save();
@@ -573,10 +573,10 @@ it("编辑页与网络页的提示是 page 模式，列表页的保存与删除�
   const network = networkFixture();
   network.services.network.config.mockRejectedValueOnce(new Error("offline"));
   await network.model.load();
-  expect(network.notices.store.getState().notice).toMatchObject({ type: "error", page: true });
+  expect(network.notices.store.getState().notices[0]).toMatchObject({ type: "error", page: true });
   await network.model.load();
   await network.model.save();
-  expect(network.notices.store.getState().notice).toMatchObject({
+  expect(network.notices.store.getState().notices[0]).toMatchObject({
     type: "success",
     message: "settings.network.saved",
     page: true,

@@ -8,13 +8,22 @@ import { INDICATOR_MOTION, useSlidingIndicator } from "../lib/use-sliding-indica
  * - hover：浅色底（上圆角），瞬时；按下再深一档；键盘聚焦显示 2px 强调色外框；
  * - 键盘：Tab 只停在选中的标签；←/→ 切换并直接选中（自动激活），Home/End 到首尾，禁用的标签跳过；
  * - 面板：只渲染选中的那个，切换时 100ms 淡入，不做位移。
+ * - 两档：默认 md（36px、13px 字）；sm（28px、12px 字）给小窗顶栏、窄面板这类放不下默认档的地方。
  * 用于同一对象的几个并列视图（概览 / 持仓 / 成交）。互斥的筛选或时间粒度用分段控件。
  */
+
+export type TabsSize = "sm" | "md"
+
+const TRIGGER_SIZE: Record<TabsSize, string> = {
+  sm: "h-control-sm gap-1 px-2 text-small [&_svg]:size-3.5",
+  md: "h-control-lg gap-1.5 px-3 text-control [&_svg]:size-4",
+}
 
 interface TabsState {
   value: string | undefined
   select: (value: string) => void
   baseId: string
+  size: TabsSize
 }
 
 const TabsContext = createContext<TabsState | null>(null)
@@ -33,11 +42,13 @@ export interface TabsProps {
   /** 非受控时的初始标签。value 与 defaultValue 至少给一个，否则没有标签能被 Tab 键聚焦 */
   defaultValue?: string
   onValueChange?: (value: string) => void
+  /** 标签高度，默认 md（36px） */
+  size?: TabsSize
   className?: string
   children: ReactNode
 }
 
-export function Tabs({ value, defaultValue, onValueChange, className, children }: TabsProps) {
+export function Tabs({ value, defaultValue, onValueChange, size = "md", className, children }: TabsProps) {
   const [inner, setInner] = useState(defaultValue)
   const baseId = useId()
   const select = (next: string) => {
@@ -45,20 +56,25 @@ export function Tabs({ value, defaultValue, onValueChange, className, children }
     onValueChange?.(next)
   }
   return (
-    <TabsContext.Provider value={{ value: value ?? inner, select, baseId }}>
+    <TabsContext.Provider value={{ value: value ?? inner, select, baseId, size }}>
       <div className={cn("flex flex-col", className)}>{children}</div>
     </TabsContext.Provider>
   )
 }
 
 export interface TabsListProps {
+  /**
+   * 列表底部的 1px 分隔线，默认画。放进自带底边线的顶栏时传 false：列表撑满顶栏高度，
+   * 标签贴底，选中指示条压在顶栏的底边线上，不再多出一条短线
+   */
+  divider?: boolean
   className?: string
   children: ReactNode
   "aria-label"?: string
   "aria-labelledby"?: string
 }
 
-export function TabsList({ className, children, ...aria }: TabsListProps) {
+export function TabsList({ divider = true, className, children, ...aria }: TabsListProps) {
   const { value, select } = useTabs()
   const listRef = useRef<HTMLDivElement>(null)
   const indicator = useSlidingIndicator(listRef, value)
@@ -84,7 +100,7 @@ export function TabsList({ className, children, ...aria }: TabsListProps) {
       aria-orientation="horizontal"
       {...aria}
       onKeyDown={onKeyDown}
-      className={cn("relative flex gap-1 border-b border-border", className)}
+      className={cn("relative flex items-end gap-1", divider ? "border-b border-border" : "self-stretch", className)}
     >
       {children}
       {indicator && (
@@ -124,7 +140,8 @@ export function TabsTrigger({ value, disabled, icon, className, children }: Tabs
       data-value={value}
       onClick={() => tabs.select(value)}
       className={cn(
-        "inline-flex h-control-lg items-center gap-1.5 rounded-md rounded-b-none px-3 text-control font-medium whitespace-nowrap focus-ring [&_svg]:size-4",
+        "inline-flex items-center rounded-md rounded-b-none font-medium whitespace-nowrap focus-ring",
+        TRIGGER_SIZE[tabs.size],
         "hover:bg-hover active:bg-pressed disabled:pointer-events-none disabled:opacity-40",
         selected ? "text-foreground" : "text-muted-foreground hover:text-foreground",
         className,

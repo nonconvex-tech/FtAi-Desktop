@@ -529,6 +529,7 @@ const enUS = {
     add: 'Add',
     added: 'Added',
     remove: 'Remove',
+    actions: 'Watchlist actions',
   },
   search: {
     placeholder: 'Search by stock code or name and add to your watchlist',

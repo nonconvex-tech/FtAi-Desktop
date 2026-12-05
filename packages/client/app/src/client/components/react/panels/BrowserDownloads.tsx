@@ -23,19 +23,15 @@ import type {
 } from "@shared/browser/browser-download";
 import { BrowserControl } from "./BrowserControl";
 import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  DialogDescription,
-  DialogHeader,
-} from "../ui/Dialog";
-import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
-} from "../ui/ContextMenu";
+  Dialog,
+  DialogBody,
+  DialogContent,
+} from "@ftai/design-system";
 const isActive = (d: BrowserDownloadSnapshot) =>
   ["awaiting_destination", "downloading", "paused", "interrupted"].includes(
     d.status,
@@ -171,25 +167,26 @@ export function BrowserDownloads({
         )}
       </BrowserControl>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-md gap-0 overflow-hidden p-0">
-          <DialogHeader className="px-4 pt-4 pb-3 text-left">
-            {/* 标题与进行中数量同一基线两端对齐，右侧留出关闭按钮的位置 */}
-            <div className="flex items-baseline justify-between gap-3 pr-6">
-              <DialogTitle>{t("sidePanel.browser.downloads.title")}</DialogTitle>
+        <DialogContent
+          title={
+            // 标题与进行中数量同一基线两端对齐；关闭按钮的位置由对话框留出
+            <span className="flex items-baseline justify-between gap-3">
+              {t("sidePanel.browser.downloads.title")}
               {!!activeCount && (
-                <span className="text-2xs tabular-nums text-muted-foreground">
+                <span className="text-2xs font-normal tabular-nums text-muted-foreground">
                   {t("sidePanel.browser.downloads.activeCount", {
                     count: activeCount,
                   })}
                 </span>
               )}
-            </div>
-            <DialogDescription className="sr-only">
-              {t("sidePanel.browser.downloads.description")}
-            </DialogDescription>
-          </DialogHeader>
+            </span>
+          }
+          description={<span className="sr-only">{t("sidePanel.browser.downloads.description")}</span>}
+        >
+          {/* 列表自己限高滚动，操作结果始终露在列表下面 */}
+          <DialogBody>
           {state.downloads.length ? (
-            <div className="max-h-80 divide-y divide-border/60 overflow-y-auto overscroll-contain border-t border-border/60">
+            <div className="max-h-80 divide-y divide-border/60 overflow-y-auto overscroll-contain">
               {state.downloads.map((d) => (
                 <ContextMenu key={d.downloadId}>
                   <ContextMenuTrigger asChild>
@@ -275,9 +272,8 @@ export function BrowserDownloads({
                     {downloadActions(d).map(({ action: key, separatorBefore }) => (
                       <Fragment key={key}>
                         {separatorBefore && <ContextMenuSeparator />}
-                        <ContextMenuItem onSelect={() => void action(d, key)}>
-                          <DownloadActionIcon action={key} />
-                          <span>{label(key)}</span>
+                        <ContextMenuItem icon={<DownloadActionIcon action={key} />} onSelect={() => void action(d, key)}>
+                          {label(key)}
                         </ContextMenuItem>
                       </Fragment>
                     ))}
@@ -286,7 +282,7 @@ export function BrowserDownloads({
               ))}
             </div>
           ) : (
-            <div className="border-t border-border/60 px-4 py-8 text-center">
+            <div className="py-8 text-center">
               <IconDownload className="mx-auto size-5 text-muted-foreground/60" />
               <p className="mt-3 text-sm font-medium">
                 {t("sidePanel.browser.downloads.emptyTitle")}
@@ -300,7 +296,7 @@ export function BrowserDownloads({
             <p
               role="status"
               className={
-                "border-t border-border/60 px-4 py-2.5 text-xs " +
+                "pt-3 text-xs " +
                 (result === "actionFailed"
                   ? "text-destructive"
                   : "text-success")
@@ -309,6 +305,7 @@ export function BrowserDownloads({
               {t("sidePanel.browser.downloads." + result)}
             </p>
           )}
+          </DialogBody>
         </DialogContent>
       </Dialog>
     </>

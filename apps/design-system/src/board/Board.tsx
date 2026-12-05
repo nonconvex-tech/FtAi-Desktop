@@ -1,7 +1,7 @@
 import { IconArrowUp, IconCopy, IconDeviceFloppy, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react"
 import type { ReactNode } from "react"
-import { Button, IconButton, cn } from "@ftai/design-system"
-import { Toaster } from "../components/Toast"
+import { Button, IconButton, Toaster, cn } from "@ftai/design-system"
+import { useToastDemo } from "../docs/toast-demo"
 import { AsyncButton } from "../patterns/AsyncButton"
 import { AppPreview } from "./AppPreview"
 import { ComponentWall } from "./ComponentWall"
@@ -239,6 +239,7 @@ function MotionPanel() {
 }
 
 export function Board() {
+  const toasts = useToastDemo()
   return (
     <div className="min-h-dvh bg-background text-foreground">
       <header className="px-[max(5vw,16px)] pt-[clamp(28px,5vw,64px)] pb-8">
@@ -299,7 +300,7 @@ export function Board() {
       </Band>
 
       <Band id="components" title="组件" lead="参考实现，全部可以操作。完整的状态、尺寸与动效参数在 Storybook 的组件页。">
-        <ComponentWall />
+        <ComponentWall toast={toasts.show} />
       </Band>
 
       <Band id="roadmap" title="渐进迁移" lead="换值不换名，先让全局观感变化，再让基础组件带上交互，最后清理手写实现。">
@@ -314,7 +315,7 @@ export function Board() {
         </ol>
       </Band>
 
-      <Toaster />
+      <Toaster toasts={toasts.toasts} onDismiss={toasts.dismiss} />
       <footer className="border-t border-border px-[max(5vw,16px)] py-8">
         <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-3 text-small text-faint-foreground">
           <span>源码：upstream/apps/design-system · Storybook：pnpm --dir upstream/apps/design-system storybook</span>

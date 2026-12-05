@@ -9,7 +9,6 @@ const zhCN = {
   signIn: '登录',
   dismiss: '知道了',
   retry: '重试',
-  cancel: '取消',
   refresh: '刷新',
   busy: '处理中',
   connection: {
@@ -220,7 +219,6 @@ const zhCN = {
     confirmTitle: '移除「{device}」的授权？',
     confirmDescription: '移除后该设备将立即断开远程控制，再次连接时需在本机重新输入验证码确认。',
     confirm: '移除授权',
-    cancel: '取消',
   },
 }
 

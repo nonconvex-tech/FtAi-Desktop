@@ -2,8 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconChartLine, IconCheck, IconCopy, IconShare, IconStar } from "@tabler/icons-react"
 import { useEffect, useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button } from "@ftai/design-system"
-import { Popover, PopoverClose, PopoverContent, PopoverTrigger } from "./Popover"
+import { Button, Popover, PopoverClose, PopoverContent, PopoverTrigger } from "@ftai/design-system"
 
 const meta = {
   title: "组件/弹出层 Popover",

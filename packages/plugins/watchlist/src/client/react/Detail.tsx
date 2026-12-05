@@ -532,9 +532,7 @@ export function Detail({
                 )}
           </Button>
         </DropdownMenuTrigger>
-        {/* 宽度交给内容自适应（覆盖默认最小宽度），避免中英文「10 日 / 10 days」被定宽截断；
-            选项行用规范允许的紧凑档 py-1：10 行 × 28px + 内边距 8px = 288px，正好贴合公共高度上限，不出滚动条。 */}
-        <DropdownMenuContent align="start" className="min-w-0">
+        <DropdownMenuContent align="start">
           <DropdownMenuRadioGroup
             value={String(chartState.days)}
             aria-label={t("detail.periods.multiDayLabel")}
@@ -544,11 +542,7 @@ export function Detail({
             }}
           >
             {INTRADAY_DAYS.map((days) => (
-              <DropdownMenuRadioItem
-                key={days}
-                value={String(days)}
-                className="py-1"
-              >
+              <DropdownMenuRadioItem key={days} value={String(days)}>
                 {t("detail.periods.multiDayOption", { days: n(days) }, days)}
               </DropdownMenuRadioItem>
             ))}

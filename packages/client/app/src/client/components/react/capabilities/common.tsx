@@ -10,18 +10,18 @@ import type {
   PackMarketStatus,
   PackMarketVersion,
 } from "@/services/plugin.service";
-import { cn } from "@ftai/design-system";
 import {
+  Button,
   Dialog,
+  DialogBody,
   DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
   DialogFooter,
-} from "../ui/Dialog";
-import { Button, IconButton, type IconButtonProps } from "@ftai/design-system";
-import { Input } from "../ui/Input";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
+  IconButton,
+  Input,
+  Tooltip,
+  cn,
+  type IconButtonProps,
+} from "@ftai/design-system";
 import {
   resolvePluginFallbackIcon,
   resolveSafePluginIcon,
@@ -217,26 +217,27 @@ export function CapabilitySearch({
 }) {
   const { t } = useCoreMessages();
   return (
-    <div className={cn("relative w-full", className)}>
-      <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-      <Input
-        className="h-9.5 rounded-xl border-border/60 bg-muted/40 pl-9.5 pr-8 text-xs focus:bg-background"
-        aria-label={placeholder}
-        placeholder={placeholder}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-      {value && (
-        <button
-          type="button"
-          className="soft-ring absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
-          aria-label={t("common.clear")}
-          onClick={() => onChange("")}
-        >
-          <IconX className="size-3.5" />
-        </button>
-      )}
-    </div>
+    <Input
+      size="lg"
+      className={cn("w-full text-xs", className)}
+      prefix={<IconSearch />}
+      suffix={
+        value ? (
+          <button
+            type="button"
+            className="soft-ring rounded-full p-0.5 text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
+            aria-label={t("common.clear")}
+            onClick={() => onChange("")}
+          >
+            <IconX className="size-3.5" />
+          </button>
+        ) : undefined
+      }
+      aria-label={placeholder}
+      placeholder={placeholder}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+    />
   );
 }
 
@@ -412,17 +413,15 @@ export function SectionTitle({
 /** 只有图标的幽灵按钮，悬停在上方给出与无障碍名称相同的提示。 */
 export function TooltipButton(props: IconButtonProps) {
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <IconButton {...props} />
-      </TooltipTrigger>
-      <TooltipContent side="top">{props.label}</TooltipContent>
+    <Tooltip content={props.label}>
+      <IconButton {...props} />
     </Tooltip>
   );
 }
 /**
- * 确认框：max-w-md、取消为 ghost。
- * 危险操作默认实底，appearance="outline" 为低饱和描边；busy 由需要防重复提交的调用方选择传入。
+ * 确认框：默认宽度、取消为 ghost，危险操作的确认键用 destructive；busy 由需要防重复提交的调用方选择传入。
+ * 不用设计系统的 ConfirmDialog：这里的关闭时机由调用方决定（多步确认点「继续」后不关，进行中状态也由调用方给），
+ * ConfirmDialog 表达不了。
  */
 export function Confirmation({
   title,
@@ -434,7 +433,6 @@ export function Confirmation({
   onConfirm,
   busy = false,
   destructive = false,
-  appearance = "solid",
 }: {
   title: string;
   description: ReactNode;
@@ -443,7 +441,6 @@ export function Confirmation({
   cancelText?: string;
   busy?: boolean;
   destructive?: boolean;
-  appearance?: "solid" | "outline";
   onClose(): void;
   onConfirm(): void;
 }) {
@@ -456,41 +453,25 @@ export function Confirmation({
       }}
     >
       <DialogContent
-        className="max-w-md"
+        title={title}
+        description={description}
         onEscapeKeyDown={(event) => {
           if (busy) event.preventDefault();
         }}
       >
-        <DialogHeader>
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription asChild>
-            <div className={cn("break-words", detail && "space-y-3")}>
-              <div>{description}</div>
-              {detail && (
-                <span className="text-selectable block max-h-32 overflow-y-auto break-all rounded-md bg-muted px-3 py-2 text-xs leading-relaxed text-foreground">
-                  {detail}
-                </span>
-              )}
+        {detail && (
+          <DialogBody>
+            <div className="text-selectable max-h-32 overflow-y-auto break-all rounded-md bg-muted px-3 py-2 text-xs leading-relaxed text-foreground">
+              {detail}
             </div>
-          </DialogDescription>
-        </DialogHeader>
+          </DialogBody>
+        )}
         <DialogFooter>
-          <Button size="xl" variant="ghost" disabled={busy} onClick={onClose}>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
             {cancelText ?? t("common.cancel")}
           </Button>
           <Button
-            size="xl" variant={
-              destructive && appearance === "solid"
-                ? "destructive"
-                : destructive
-                  ? "outline"
-                  : "primary"
-            }
-            className={
-              destructive && appearance === "outline"
-                ? "border-destructive/30 text-destructive shadow-none hover:border-destructive/45 hover:bg-destructive/8 hover:text-destructive active:bg-destructive/12"
-                : undefined
-            }
+            variant={destructive ? "destructive" : "primary"}
             disabled={busy}
             onClick={onConfirm}
           >

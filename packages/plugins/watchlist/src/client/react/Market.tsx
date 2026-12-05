@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   Button,
+  ButtonGroup,
   ScrollArea,
   useColResize,
   type StockChartCandleRange,
@@ -967,22 +968,23 @@ function MarketConstituents({
                     {formatChangeRate(item.change_rate)}
                   </td>
                   <td className="w-px whitespace-nowrap text-right" onClick={(event) => event.stopPropagation()}>
-                    <span className="inline-flex">
+                    {/* 两段都是 20px 小档，同样用 -my-1 抵掉行高 */}
+                    <ButtonGroup aria-label={t("watchButton.actions")}>
                       <WatchButton
                         symbol={item.symbol}
                         name={formatWatchlistName(item.name, item.symbol)}
                         onToggle={() => void toggle(item)}
                         iconOnly
-                        className="-my-1 rounded-r-none"
+                        className="-my-1"
                       />
                       <WatchGroupMenu
                         symbol={item.symbol}
                         name={formatWatchlistName(item.name, item.symbol)}
                         onAdd={(groupIds) => void toggle(item, groupIds)}
-                        // 跟「＋」按钮同为 20px 并同样用 -my-1 抵掉行高，否则两半一高一低。
-                        className="-my-1 h-5"
+                        iconOnly
+                        className="-my-1"
                       />
-                    </span>
+                    </ButtonGroup>
                   </td>
                 </tr>
               ))}

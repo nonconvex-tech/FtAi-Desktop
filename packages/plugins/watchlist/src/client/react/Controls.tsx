@@ -9,12 +9,10 @@ import {
 import {
   Button,
   Tooltip,
-  TooltipTrigger,
-  TooltipContent,
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
-  DropdownMenuItem,
+  DropdownMenuCheckboxItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   Popover,
@@ -148,59 +146,45 @@ export function OptionBar({
         </Button>
       ))}
       {!!more.length && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span className="inline-flex">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    size="xs"
-                    variant={moreSelected ? "secondary" : "ghost"}
-                    className={
-                      moreSelected ? "watchlist-chart-pane-selected" : ""
-                    }
-                    aria-label={t("detail.moreIndicators")}
-                  >
-                    <IconPlus />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent
-                  side="top"
-                  align="end"
-                  className="flex min-w-0 flex-col gap-0.5 border border-border bg-surface-tertiary p-0.5"
+        <Tooltip content={t("detail.moreIndicators")} side="top">
+          <span className="inline-flex">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  size="xs"
+                  variant={moreSelected ? "secondary" : "ghost"}
+                  className={
+                    moreSelected ? "watchlist-chart-pane-selected" : ""
+                  }
+                  aria-label={t("detail.moreIndicators")}
                 >
-                  {more.map((o) => (
-                    <DropdownMenuItem
-                      key={o.value}
-                      aria-pressed={selected.includes(o.value)}
-                      className={
-                        "h-6 justify-center rounded-sm px-2 text-xs " +
-                        (selected.includes(o.value)
-                          ? "watchlist-chart-pane-selected"
-                          : "")
-                      }
-                      onSelect={() => {
-                        onOrder?.(
-                          swapIntoView(
-                            ordered.map((o) => o.value),
-                            count,
-                            o.value,
-                            selected,
-                          ),
-                        );
-                        onSelect(o.value);
-                      }}
-                    >
-                      {o.label}
-                    </DropdownMenuItem>
-                  ))}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </span>
-          </TooltipTrigger>
-          <TooltipContent side="top">
-            {t("detail.moreIndicators")}
-          </TooltipContent>
+                  <IconPlus />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent side="top" align="end">
+                {/* 收进菜单的选项用勾选项表示选中，点了照常选中并换进可见区 */}
+                {more.map((o) => (
+                  <DropdownMenuCheckboxItem
+                    key={o.value}
+                    checked={selected.includes(o.value)}
+                    onSelect={() => {
+                      onOrder?.(
+                        swapIntoView(
+                          ordered.map((o) => o.value),
+                          count,
+                          o.value,
+                          selected,
+                        ),
+                      );
+                      onSelect(o.value);
+                    }}
+                  >
+                    {o.label}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </span>
         </Tooltip>
       )}
       <div
@@ -270,18 +254,18 @@ export function IndicatorPanel({
               : t("chartIndicators.menu")
           }
         >
-          <IconAdjustmentsHorizontal className="size-3.5" />
+          <IconAdjustmentsHorizontal />
           <span className="watchlist-toolbar-indicator-label max-w-40 truncate">
             {summary || t("chartIndicators.menu")}
           </span>
         </Button>
       </PopoverTrigger>
-      {/* 层级高于其他浮层，间距 4、碰撞留白 16，开合不做动画（覆盖公共 PopoverContent 的动画类）。 */}
+      {/* 层级高于其他浮层，间距 4、碰撞留白 16。 */}
       <PopoverContent
         align="end"
         sideOffset={4}
         collisionPadding={16}
-        className="z-[60] flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-md p-3 !animate-none"
+        className="z-[60] flex w-[22rem] flex-col gap-3"
         aria-label={t("chartIndicators.menu")}
       >
         {groups.map((g) => (
@@ -330,7 +314,7 @@ export function ChartEngineMenu({
           {t(`detail.engine.${chartEngine}`)}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-0">
+      <DropdownMenuContent align="start">
         <DropdownMenuRadioGroup
           value={chartEngine}
           aria-label={t("detail.engine.label")}
@@ -340,7 +324,7 @@ export function ChartEngineMenu({
           }}
         >
           {CHART_ENGINES.map((engine) => (
-            <DropdownMenuRadioItem key={engine} value={engine} className="py-1">
+            <DropdownMenuRadioItem key={engine} value={engine}>
               {t(`detail.engine.${engine}`)}
             </DropdownMenuRadioItem>
           ))}
@@ -375,7 +359,7 @@ export function CandleAdjustMenu({
           {t(`detail.adjust.${candleAdjust}`)}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="min-w-0">
+      <DropdownMenuContent align="start">
         <DropdownMenuRadioGroup
           value={candleAdjust}
           aria-label={t("detail.adjust.label")}
@@ -387,7 +371,7 @@ export function CandleAdjustMenu({
           }}
         >
           {CANDLE_ADJUSTS.map((adjust) => (
-            <DropdownMenuRadioItem key={adjust} value={adjust} className="py-1">
+            <DropdownMenuRadioItem key={adjust} value={adjust}>
               {t(`detail.adjust.${adjust}`)}
             </DropdownMenuRadioItem>
           ))}
@@ -605,10 +589,7 @@ export function createTabs(env: Environment) {
                       )}
                     </div>
                   </ContextMenuTrigger>
-                  <ContextMenuContent
-                    className="min-w-44"
-                    aria-label={t("tabs.menu.ariaLabel")}
-                  >
+                  <ContextMenuContent aria-label={t("tabs.menu.ariaLabel")}>
                     {!isPinnedTab(tab.id) && (
                       <>
                         <ContextMenuItem onSelect={() => ui.close(tab.id)}>

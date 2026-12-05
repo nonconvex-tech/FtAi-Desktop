@@ -14,28 +14,24 @@ import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
 import { pluginDisplayName } from "@/lib/plugin-presentation";
 import { skillDisplayName } from "@/lib/skill-presentation";
-import { cn } from "@ftai/design-system";
 import type {
   PackInstallResult,
   PackInstallSource,
 } from "@/services/plugin.service";
 import type { SkillInstallSource } from "@/services/skill.service";
-import { Button } from "@ftai/design-system";
-import { Input } from "../ui/Input";
 import {
+  Button,
   Dialog,
+  DialogBody,
   DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
   DialogFooter,
-} from "../ui/Dialog";
-import {
   DropdownMenu,
-  DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
-} from "../ui/DropdownMenu";
+  DropdownMenuTrigger,
+  Input,
+  cn,
+} from "@ftai/design-system";
 import { Confirmation, useCapabilities } from "./common";
 
 type Conflict = Extract<PackInstallResult, { conflict: unknown }>["conflict"];
@@ -194,8 +190,8 @@ function PackInstall() {
         <DropdownMenuTrigger asChild>
           <Button
             variant="primary"
-            size="lg"
-            className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
+            size="md"
+            className="shrink-0 cursor-pointer gap-1 px-3.5"
             disabled={busy}
           >
             {busy ? (
@@ -207,17 +203,14 @@ function PackInstall() {
             <IconChevronDown className="size-3.5 opacity-70" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-44">
-          <DropdownMenuItem onSelect={() => void local()}>
-            <IconFolderPlus className="mr-1.5 size-4" />
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem icon={<IconFolderPlus />} onSelect={() => void local()}>
             {t("settings.pluginSettings.installLocal")}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openRemote("git")}>
-            <IconGitBranch className="mr-1.5 size-4" />
+          <DropdownMenuItem icon={<IconGitBranch />} onSelect={() => openRemote("git")}>
             {t("settings.pluginSettings.installGit")}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openRemote("url")}>
-            <IconLink className="mr-1.5 size-4" />
+          <DropdownMenuItem icon={<IconLink />} onSelect={() => openRemote("url")}>
             {t("settings.pluginSettings.installUrl")}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -228,86 +221,85 @@ function PackInstall() {
           if (!open) closeRemote();
         }}
       >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {t(
-                remoteType === "git"
-                  ? "settings.pluginSettings.installGit"
-                  : "settings.pluginSettings.installUrl",
-              )}
-            </DialogTitle>
-            <DialogDescription>
-              {t(
-                remoteType === "git"
-                  ? "settings.pluginSettings.gitDescription"
-                  : "settings.pluginSettings.urlDescription",
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          <form className="grid gap-4" onSubmit={submit}>
-            <label className="grid gap-1.5 text-sm" htmlFor={urlId}>
-              <span className="font-medium">
-                {t(
-                  remoteType === "git"
-                    ? "settings.pluginSettings.repositoryAddress"
-                    : "settings.pluginSettings.archiveUrl",
-                )}
-              </span>
-              <Input
-                id={urlId}
-                value={url}
-                type={remoteType === "url" ? "url" : "text"}
-                placeholder={
-                  remoteType === "git"
-                    ? "https://github.com/example/plugin.git"
-                    : "https://example.com/plugin.zip"
-                }
-                disabled={busy}
-                autoComplete="off"
-                onChange={(event) => {
-                  setUrl(event.target.value);
-                  setRemoteError("");
-                }}
-              />
-            </label>
-            {remoteType === "git" && (
-              <label className="grid gap-1.5 text-sm" htmlFor={refId}>
+        <DialogContent
+          title={t(
+            remoteType === "git"
+              ? "settings.pluginSettings.installGit"
+              : "settings.pluginSettings.installUrl",
+          )}
+          description={t(
+            remoteType === "git"
+              ? "settings.pluginSettings.gitDescription"
+              : "settings.pluginSettings.urlDescription",
+          )}
+        >
+          <DialogBody>
+            <form className="grid gap-4" onSubmit={submit}>
+              <label className="grid gap-1.5 text-sm" htmlFor={urlId}>
                 <span className="font-medium">
-                  {t("settings.pluginSettings.gitRef")}{" "}
-                  <span className="font-normal text-muted-foreground">
-                    {t("settings.pluginSettings.optional")}
-                  </span>
+                  {t(
+                    remoteType === "git"
+                      ? "settings.pluginSettings.repositoryAddress"
+                      : "settings.pluginSettings.archiveUrl",
+                  )}
                 </span>
                 <Input
-                  id={refId}
-                  value={ref}
-                  type="text"
-                  placeholder={t("settings.pluginSettings.gitRefPlaceholder")}
+                  size="lg"
+                  id={urlId}
+                  value={url}
+                  type={remoteType === "url" ? "url" : "text"}
+                  placeholder={
+                    remoteType === "git"
+                      ? "https://github.com/example/plugin.git"
+                      : "https://example.com/plugin.zip"
+                  }
                   disabled={busy}
                   autoComplete="off"
                   onChange={(event) => {
-                    setRef(event.target.value);
+                    setUrl(event.target.value);
                     setRemoteError("");
                   }}
                 />
               </label>
-            )}
-            {remoteError && (
-              <div
-                role="alert"
-                className="flex min-w-0 items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
-              >
-                <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-                <span className="min-w-0 break-words">{remoteError}</span>
-              </div>
-            )}
-          </form>
+              {remoteType === "git" && (
+                <label className="grid gap-1.5 text-sm" htmlFor={refId}>
+                  <span className="font-medium">
+                    {t("settings.pluginSettings.gitRef")}{" "}
+                    <span className="font-normal text-muted-foreground">
+                      {t("settings.pluginSettings.optional")}
+                    </span>
+                  </span>
+                  <Input
+                    size="lg"
+                    id={refId}
+                    value={ref}
+                    type="text"
+                    placeholder={t("settings.pluginSettings.gitRefPlaceholder")}
+                    disabled={busy}
+                    autoComplete="off"
+                    onChange={(event) => {
+                      setRef(event.target.value);
+                      setRemoteError("");
+                    }}
+                  />
+                </label>
+              )}
+              {remoteError && (
+                <div
+                  role="alert"
+                  className="flex min-w-0 items-start gap-2 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                >
+                  <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
+                  <span className="min-w-0 break-words">{remoteError}</span>
+                </div>
+              )}
+            </form>
+          </DialogBody>
           <DialogFooter>
-            <Button size="xl" variant="ghost" disabled={busy} onClick={closeRemote}>
+            <Button variant="ghost" disabled={busy} onClick={closeRemote}>
               {t("common.cancel")}
             </Button>
-            <Button size="xl" variant="primary" disabled={busy} onClick={() => submit()}>
+            <Button variant="primary" disabled={busy} onClick={() => submit()}>
               {busy && <IconLoader2 className="size-4 animate-spin" />}
               {t(
                 busy
@@ -326,16 +318,11 @@ function PackInstall() {
           if (!open) closeConflict();
         }}
       >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>
-              {t("settings.pluginSettings.conflictTitle")}
-            </DialogTitle>
-            <DialogDescription>
-              {t("settings.pluginSettings.conflictDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-2">
+        <DialogContent
+          title={t("settings.pluginSettings.conflictTitle")}
+          description={t("settings.pluginSettings.conflictDescription")}
+        >
+          <DialogBody className="grid gap-2">
             {(pending?.conflict.candidates ?? []).map((candidate) => (
               <button
                 key={candidate.id}
@@ -362,13 +349,13 @@ function PackInstall() {
                 )}
               </button>
             ))}
-          </div>
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button size="xl" variant="ghost" disabled={busy} onClick={closeConflict}>
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="ghost" disabled={busy} onClick={closeConflict}>
               {t("settings.pluginSettings.skipInstall")}
             </Button>
             <Button
-              size="xl"
+
               variant="outline"
               disabled={busy}
               onClick={() => void resolve("installCopy")}
@@ -383,7 +370,7 @@ function PackInstall() {
               )}
             </Button>
             <Button
-              size="xl" variant="primary" disabled={busy || !target}
+              variant="primary" disabled={busy || !target}
               onClick={() => void resolve("updateExisting")}
             >
               {resolving === "updateExisting" && (
@@ -500,8 +487,8 @@ function SkillInstall() {
         <DropdownMenuTrigger asChild>
           <Button
             variant="primary"
-            size="lg"
-            className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
+            size="md"
+            className="shrink-0 cursor-pointer gap-1 px-3.5"
             aria-label={t("capabilityCenter.skills.installMenu")}
             disabled={busy}
           >
@@ -514,17 +501,14 @@ function SkillInstall() {
             <IconChevronDown className="size-3.5 opacity-70" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-44">
-          <DropdownMenuItem onSelect={() => void local()}>
-            <IconFolderPlus className="mr-1.5 size-4" />
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem icon={<IconFolderPlus />} onSelect={() => void local()}>
             {t("capabilityCenter.skills.installLocal")}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openRemote("git")}>
-            <IconGitBranch className="mr-1.5 size-4" />
+          <DropdownMenuItem icon={<IconGitBranch />} onSelect={() => openRemote("git")}>
             {t("capabilityCenter.skills.installGit")}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => openRemote("url")}>
-            <IconLink className="mr-1.5 size-4" />
+          <DropdownMenuItem icon={<IconLink />} onSelect={() => openRemote("url")}>
             {t("capabilityCenter.skills.installUrl")}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -535,57 +519,56 @@ function SkillInstall() {
           if (!open) closeRemote();
         }}
       >
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>
-              {t(
-                remoteType === "git"
-                  ? "capabilityCenter.skills.installGit"
-                  : "capabilityCenter.skills.installUrl",
-              )}
-            </DialogTitle>
-            <DialogDescription>
-              {t("capabilityCenter.skills.remoteDescription")}
-            </DialogDescription>
-          </DialogHeader>
-          <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
-            <div className="grid gap-1.5">
-              <label className="text-sm font-medium" htmlFor={urlId}>
-                {t("capabilityCenter.skills.sourceUrl")}
-              </label>
-              <Input
-                id={urlId}
-                value={url}
-                autoComplete="off"
-                placeholder={t("capabilityCenter.skills.sourceUrlPlaceholder")}
-                onChange={(event) => setUrl(event.target.value)}
-              />
-            </div>
-            {remoteType === "git" && (
+        <DialogContent
+          title={t(
+            remoteType === "git"
+              ? "capabilityCenter.skills.installGit"
+              : "capabilityCenter.skills.installUrl",
+          )}
+          description={t("capabilityCenter.skills.remoteDescription")}
+        >
+          <DialogBody>
+            <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
               <div className="grid gap-1.5">
-                <label className="text-sm font-medium" htmlFor={refId}>
-                  {t("capabilityCenter.skills.gitRef")}
+                <label className="text-sm font-medium" htmlFor={urlId}>
+                  {t("capabilityCenter.skills.sourceUrl")}
                 </label>
                 <Input
-                  id={refId}
-                  value={ref}
+                  size="lg"
+                  id={urlId}
+                  value={url}
                   autoComplete="off"
-                  placeholder={t("capabilityCenter.skills.gitRefPlaceholder")}
-                  onChange={(event) => setRef(event.target.value)}
+                  placeholder={t("capabilityCenter.skills.sourceUrlPlaceholder")}
+                  onChange={(event) => setUrl(event.target.value)}
                 />
               </div>
-            )}
-            {remoteError && (
-              <p role="alert" className="text-sm text-destructive">
-                {remoteError}
-              </p>
-            )}
-          </form>
+              {remoteType === "git" && (
+                <div className="grid gap-1.5">
+                  <label className="text-sm font-medium" htmlFor={refId}>
+                    {t("capabilityCenter.skills.gitRef")}
+                  </label>
+                  <Input
+                    size="lg"
+                    id={refId}
+                    value={ref}
+                    autoComplete="off"
+                    placeholder={t("capabilityCenter.skills.gitRefPlaceholder")}
+                    onChange={(event) => setRef(event.target.value)}
+                  />
+                </div>
+              )}
+              {remoteError && (
+                <p role="alert" className="text-sm text-destructive">
+                  {remoteError}
+                </p>
+              )}
+            </form>
+          </DialogBody>
           <DialogFooter>
-            <Button size="xl" variant="ghost" disabled={busy} onClick={closeRemote}>
+            <Button variant="ghost" disabled={busy} onClick={closeRemote}>
               {t("common.cancel")}
             </Button>
-            <Button size="xl" variant="primary" disabled={busy} onClick={() => void submit()}>
+            <Button variant="primary" disabled={busy} onClick={() => void submit()}>
               {busy && <IconLoader2 className="size-4 animate-spin" />}
               {t(
                 busy

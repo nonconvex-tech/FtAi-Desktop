@@ -2,12 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   Button,
   IconButton,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
+  ConfirmDialog,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -19,8 +14,6 @@ import {
   SettingsRow,
   Switch,
   Tooltip,
-  TooltipContent,
-  TooltipTrigger,
   useMessages,
   useShellNotice,
 } from '@ftai/plugin-sdk/app'
@@ -198,7 +191,7 @@ function InlinePairingCard({
           <Input
             value={entered}
             onChange={(event) => setEntered(event.target.value)}
-            className="h-8 w-32 text-center font-mono text-sm font-semibold tabular-nums tracking-widest"
+            className="w-32 font-mono font-semibold tabular-nums tracking-widest text-center"
             inputMode="numeric"
             autoComplete="one-time-code"
             maxLength={CODE_LENGTH + 1}
@@ -209,8 +202,7 @@ function InlinePairingCard({
           <Button
             type="button"
             variant="ghost"
-            size="lg"
-            className="h-8"
+            size="md"
             disabled={submitting}
             onClick={() => void runtime.respondPairing(request, null)}
           >
@@ -218,8 +210,7 @@ function InlinePairingCard({
           </Button>
           <Button
             variant="primary" type="submit"
-            size="lg"
-            className="h-8"
+            size="md"
             disabled={digits.length !== CODE_LENGTH || submitting}
           >
             {submitting && <IconLoader2 className="size-3.5 animate-spin" aria-hidden="true" />}
@@ -297,8 +288,8 @@ function AccountDiscoverSection({
         </div>
         <Button
           variant="outline"
-          size="lg"
-          className="h-8 shrink-0 gap-1.5 px-3"
+          size="md"
+          className="shrink-0 gap-1.5 px-3"
           disabled={addable.adding !== null}
           aria-busy={pending || undefined}
           aria-label={t('connected.addOneLabel', { device: name })}
@@ -319,9 +310,9 @@ function AccountDiscoverSection({
       title={title}
       action={
         <Button
-          variant="ghost"
+          variant="subtle"
           size="md"
-          className="gap-1 text-muted-foreground"
+          className="gap-1"
           disabled={addable.devices === null && !addable.failed}
           onClick={() => addable.reload()}
         >
@@ -449,7 +440,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
           <span className="min-w-0 flex-1">{errorMessage}</span>
           <div className="flex shrink-0 items-center gap-2">
             {(state.error?.kind === 'setting' || state.error?.kind === 'disconnect') && (
-              <Button variant="ghost" size="md" className="text-destructive" onClick={() => runtime.dismissError()}>
+              <Button variant="destructive-ghost" size="md" onClick={() => runtime.dismissError()}>
                 {t('dismiss')}
               </Button>
             )}
@@ -471,15 +462,15 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
           description={t('addServer.description')}
           actions={
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="lg" className="h-8 gap-1.5 px-3" onClick={() => runtime.setPageView('main')}>
+              <Button variant="outline" size="md" className="gap-1.5 px-3" onClick={() => runtime.setPageView('main')}>
                 <IconArrowLeft className="size-4" aria-hidden="true" />
                 {t('center.backToDevices')}
               </Button>
               {serverSetup.active && (
                 <Button
-                  variant="ghost"
-                  size="lg"
-                  className="h-8 px-3 text-muted-foreground hover:text-destructive"
+                  variant="subtle"
+                  size="md"
+                  className="px-3"
                   onClick={() => {
                     serverSetup.cancel()
                     runtime.setPageView('main')
@@ -516,7 +507,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
           title={t('addPage.title')}
           description={t('addPage.description')}
           actions={
-            <Button variant="outline" size="lg" className="h-8 gap-1.5 px-3" onClick={() => runtime.setPageView('main')}>
+            <Button variant="outline" size="md" className="gap-1.5 px-3" onClick={() => runtime.setPageView('main')}>
               <IconArrowLeft className="size-4" aria-hidden="true" />
               {t('center.backToDevices')}
             </Button>
@@ -535,7 +526,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                     title={t('connected.addServer')}
                     description={t('connected.addServerDescription')}
                     action={
-                      <Button variant="primary" size="lg" className="h-8 shrink-0 gap-1.5 px-3" onClick={() => runtime.setPageView('addServer')}>
+                      <Button variant="primary" size="md" className="shrink-0 gap-1.5 px-3" onClick={() => runtime.setPageView('addServer')}>
                         <IconServer className="size-4" aria-hidden="true" />
                         {t('connected.addServerAction')}
                       </Button>
@@ -597,8 +588,8 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
               {serverSetup.active && (
                 <Button
                   variant="outline"
-                  size="lg"
-                  className="h-8 gap-1.5 px-3"
+                  size="md"
+                  className="gap-1.5 px-3"
                   onClick={() => runtime.setPageView('addServer')}
                 >
                   <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
@@ -608,8 +599,8 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
               {identity && connected.supported && (
                 <Button
                   variant="primary"
-                  size="lg"
-                  className="h-8 gap-1.5 px-3"
+                  size="md"
+                  className="gap-1.5 px-3"
                   onClick={() => runtime.setPageView('add')}
                 >
                   <IconPlus className="size-4" aria-hidden="true" />
@@ -664,14 +655,14 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                     aria-label={t('toggle')}
                     checked={Boolean(live)}
                     disabled={!host || state.busy}
-                    onCheckedChange={(checked) => {
-                      if (checked) void turnOn()
+                    onChange={(event) => {
+                      if (event.currentTarget.checked) void turnOn()
                       else setConfirmingOff(true)
                     }}
                   />
                 </div>
               ) : (
-                <Button variant="primary" size="lg" className="h-8 shrink-0 px-3" onClick={() => account.signIn()}>
+                <Button variant="primary" size="md" className="shrink-0 px-3" onClick={() => account.signIn()}>
                   {t('signIn')}
                 </Button>
               )}
@@ -691,7 +682,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                 </ul>
                 {identity && (
                   <div className="pt-1">
-                    <Button variant="primary" size="lg" className="h-8 gap-1.5 px-3" disabled={!host || state.busy} onClick={() => void turnOn()}>
+                    <Button variant="primary" size="md" className="gap-1.5 px-3" disabled={!host || state.busy} onClick={() => void turnOn()}>
                       {state.busy && <IconLoader2 className="size-3.5 animate-spin" aria-hidden="true" />}
                       {t('promo.action')}
                     </Button>
@@ -800,8 +791,8 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                       aria-label={t('settings.pairing')}
                       checked={pairingMode === 'required'}
                       disabled={!host || state.busy}
-                      onCheckedChange={(required) => {
-                        if (required) void runtime.setPairing('required')
+                      onChange={(event) => {
+                        if (event.currentTarget.checked) void runtime.setPairing('required')
                         else setConfirmingPairingOff(true)
                       }}
                     />
@@ -852,20 +843,17 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                                 )}
                               </div>
                             </div>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="outline"
-                                  size="md"
-                                  className="shrink-0 gap-1"
-                                  disabled={state.busy}
-                                  onClick={() => void handleDisconnect(conn)}
-                                >
-                                  <IconPlugConnectedX className="size-3.5" aria-hidden="true" />
-                                  {t('activeConnections.disconnect')}
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent side="left" className="max-w-56">{t('activeConnections.disconnectHint')}</TooltipContent>
+                            <Tooltip content={t('activeConnections.disconnectHint')} side="left">
+                              <Button
+                                variant="outline"
+                                size="md"
+                                className="shrink-0 gap-1"
+                                disabled={state.busy}
+                                onClick={() => void handleDisconnect(conn)}
+                              >
+                                <IconPlugConnectedX className="size-3.5" aria-hidden="true" />
+                                {t('activeConnections.disconnect')}
+                              </Button>
                             </Tooltip>
                           </li>
                         )
@@ -913,22 +901,17 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                                 <span title={paired.full}>{t('devices.pairedAt', { time: paired.text })}</span>
                               </div>
                             </div>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="md"
-                                  className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                                  disabled={state.busy}
-                                  aria-label={t('devices.removeLabel', { device: name })}
-                                  onClick={() => setRemoving({ deviceId: device.deviceId, name })}
-                                >
-                                  {t('devices.remove')}
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent side="left" className="max-w-56">
-                                {t(state.busy ? 'busy' : 'devices.removeHint')}
-                              </TooltipContent>
+                            <Tooltip content={t(state.busy ? 'busy' : 'devices.removeHint')} side="left">
+                              <Button
+                                variant="subtle"
+                                size="md"
+                                className="shrink-0"
+                                disabled={state.busy}
+                                aria-label={t('devices.removeLabel', { device: name })}
+                                onClick={() => setRemoving({ deviceId: device.deviceId, name })}
+                              >
+                                {t('devices.remove')}
+                              </Button>
                             </Tooltip>
                           </li>
                         )
@@ -990,7 +973,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                         title={t('connected.addServer')}
                         description={t('connected.addServerDescription')}
                         action={
-                          <Button variant="outline" size="lg" className="h-8 shrink-0 gap-1.5 px-3" onClick={() => runtime.setPageView('addServer')}>
+                          <Button variant="outline" size="md" className="shrink-0 gap-1.5 px-3" onClick={() => runtime.setPageView('addServer')}>
                             <IconServer className="size-4" aria-hidden="true" />
                             {t('connected.addServerAction')}
                           </Button>
@@ -1005,62 +988,35 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
         </FeaturePage>
 
         {/* 高风险破坏性操作二次确认框 */}
-        <Dialog open={removing !== null} onOpenChange={(open) => { if (!open) setRemoving(null) }}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{t('devices.confirmTitle', { device: removing?.name ?? '' })}</DialogTitle>
-              <DialogDescription>{t('devices.confirmDescription')}</DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button size="xl" variant="outline" onClick={() => setRemoving(null)}>{t('devices.cancel')}</Button>
-              <Button size="xl" variant="destructive" onClick={confirmRemove}>{t('devices.confirm')}</Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <ConfirmDialog
+          open={removing !== null}
+          onOpenChange={(open) => { if (!open) setRemoving(null) }}
+          title={t('devices.confirmTitle', { device: removing?.name ?? '' })}
+          description={t('devices.confirmDescription')}
+          confirmLabel={t('devices.confirm')}
+          destructive
+          onConfirm={confirmRemove}
+        />
 
-        <Dialog open={confirmingOff} onOpenChange={setConfirmingOff}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{t('turnOff.title')}</DialogTitle>
-              <DialogDescription>{t('turnOff.description')}</DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button size="xl" variant="outline" onClick={() => setConfirmingOff(false)}>{t('cancel')}</Button>
-              <Button
-                size="xl"
-                variant="destructive"
-                onClick={() => {
-                  setConfirmingOff(false)
-                  void runtime.turnOff()
-                }}
-              >
-                {t('turnOff.confirm')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <ConfirmDialog
+          open={confirmingOff}
+          onOpenChange={setConfirmingOff}
+          title={t('turnOff.title')}
+          description={t('turnOff.description')}
+          confirmLabel={t('turnOff.confirm')}
+          destructive
+          onConfirm={() => { void runtime.turnOff() }}
+        />
 
-        <Dialog open={confirmingPairingOff} onOpenChange={setConfirmingPairingOff}>
-          <DialogContent>
-            <DialogHeader>
-              <DialogTitle>{t('pairingOff.title')}</DialogTitle>
-              <DialogDescription>{t('pairingOff.description')}</DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button size="xl" variant="outline" onClick={() => setConfirmingPairingOff(false)}>{t('cancel')}</Button>
-              <Button
-                size="xl"
-                variant="destructive"
-                onClick={() => {
-                  setConfirmingPairingOff(false)
-                  void runtime.setPairing('none')
-                }}
-              >
-                {t('pairingOff.confirm')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+        <ConfirmDialog
+          open={confirmingPairingOff}
+          onOpenChange={setConfirmingPairingOff}
+          title={t('pairingOff.title')}
+          description={t('pairingOff.description')}
+          confirmLabel={t('pairingOff.confirm')}
+          destructive
+          onConfirm={() => { void runtime.setPairing('none') }}
+        />
       </>
     )
   }
@@ -1167,24 +1123,20 @@ function RemoteDeviceRow({
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <IconButton variant="ghost" size="sm" label={t('connected.moreActions')} icon={<IconDots className="size-4" aria-hidden="true" />} />
+              <IconButton variant="ghost" size="sm" label={t('connected.moreActions')} icon={<IconDots aria-hidden="true" />} />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem disabled={device.status.kind !== 'ready'} onClick={onNewChat}>
-                <IconMessagePlus className="size-4" aria-hidden="true" />
+              <DropdownMenuItem icon={<IconMessagePlus aria-hidden="true" />} disabled={device.status.kind !== 'ready'} onClick={onNewChat}>
                 {t('connected.newChat')}
               </DropdownMenuItem>
-              <DropdownMenuItem disabled={device.status.kind !== 'ready'} onClick={onAddProject}>
-                <IconFolderPlus className="size-4" aria-hidden="true" />
+              <DropdownMenuItem icon={<IconFolderPlus aria-hidden="true" />} disabled={device.status.kind !== 'ready'} onClick={onAddProject}>
                 {t('connected.addProject')}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={onRetry}>
-                <IconRefresh className="size-4" aria-hidden="true" />
+              <DropdownMenuItem icon={<IconRefresh aria-hidden="true" />} onClick={onRetry}>
                 {t('connected.reconnect')}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={onRemove}>
-                <IconTrash className="size-4" aria-hidden="true" />
+              <DropdownMenuItem icon={<IconTrash aria-hidden="true" />} destructive onClick={onRemove}>
                 {t('connected.remove')}
               </DropdownMenuItem>
             </DropdownMenuContent>

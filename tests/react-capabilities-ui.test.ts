@@ -10,7 +10,7 @@ import { capabilitiesFixture } from "./helpers/react-capabilities";
 import { ApplicationProvider } from "@/composables/react/useApplication";
 import { CoreMessagesProvider } from "@/composables/react/useCoreMessages";
 import { ShellProvider } from "@/composables/react/useShell";
-import { TooltipProvider } from "@/components/react/ui/Tooltip";
+import { TooltipProvider } from "../packages/design-system/src/index.ts";
 import { ChatFeatures } from "@/components/react/chat/context";
 import { CapabilityList } from "@/components/react/capabilities/Center";
 import { McpStatusPanel } from "@/components/react/chat/McpStatusPanel";

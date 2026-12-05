@@ -15,8 +15,7 @@ import { SettingsRow } from "./SettingsRow";
 import { SettingsSegmented } from "./SettingsSegmented";
 import { InternalUserMark } from "./AccountSettings";
 import { useInternalNetworkTestUrl } from "@/lib/internal-sso-registry";
-import { Button } from "@ftai/design-system";
-import { Input } from "../ui/Input";
+import { Button, Input } from "@ftai/design-system";
 
 export function NetworkSettings() {
   const app = useApplication(),
@@ -111,7 +110,7 @@ export function NetworkSettings() {
               title={t(`settings.network.${field}.label`)}
               action={
                 <Input
-                  className="h-8 w-72"
+                  className="w-72"
                   type={field === "password" ? "password" : "text"}
                   autoComplete={field === "password" ? "new-password" : "off"}
                   value={form[field]}
@@ -131,8 +130,8 @@ export function NetworkSettings() {
               action={
                 <Button
                   variant="outline"
-                  size="lg"
-                  className="h-8 shrink-0 gap-2 px-3"
+                  size="md"
+                  className="shrink-0 gap-2 px-3"
                   disabled={state.saving}
                   onClick={() => {
                     void controller.clearPassword();
@@ -148,7 +147,7 @@ export function NetworkSettings() {
             description={t("settings.network.noProxy.hint")}
             action={
               <Input
-                className="h-8 w-72"
+                className="w-72"
                 value={form.noProxy}
                 onChange={(event) =>
                   controller.update({ noProxy: event.target.value })
@@ -164,8 +163,8 @@ export function NetworkSettings() {
             action={
               <Button
                 variant="primary"
-                size="lg"
-                className="h-8 shrink-0 gap-2 px-3"
+                size="md"
+                className="shrink-0 gap-2 px-3"
                 disabled={saveDisabled}
                 onClick={() => {
                   void controller.save();
@@ -183,7 +182,7 @@ export function NetworkSettings() {
           description={t("settings.network.test.urlHint")}
           action={
             <Input
-              className="h-8 w-72"
+              className="w-72"
               value={state.testUrl}
               onChange={(event) => controller.setTestUrl(event.target.value)}
               onKeyDown={(event) => {
@@ -209,9 +208,11 @@ export function NetworkSettings() {
               ].map((url) => (
                 <Button
                   key={url}
-                  variant="outline"
-                  size="md"
-                  className={`h-6 gap-1.5 rounded-full px-2.5 font-mono text-2xs ${state.testUrl === url ? "border-primary/60 bg-primary/10 font-medium text-link" : "text-muted-foreground hover:text-foreground"}`}
+                  variant="subtle"
+                  size="xs"
+                  // 当前填着的那个画成按下态
+                  aria-pressed={state.testUrl === url}
+                  className="gap-1.5 px-2.5"
                   onClick={() => controller.setTestUrl(url)}
                 >
                   <span>{url}</span>
@@ -231,8 +232,8 @@ export function NetworkSettings() {
           action={
             <Button
               variant="outline"
-              size="lg"
-              className="h-8 shrink-0 gap-2 px-3"
+              size="md"
+              className="shrink-0 gap-2 px-3"
               disabled={state.testing || !state.testUrl.trim()}
               onClick={() => {
                 void controller.test();

@@ -16,15 +16,7 @@ import type { ExternalBrowserStatus } from "@shared/browser/external/protocol";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "@ftai/design-system";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/Dialog";
+import { Button, ConfirmDialog } from "@ftai/design-system";
 import { InternalUserMark } from "./AccountSettings";
 
 export type ChromeSettings = ReturnType<typeof createChromeSettings>;
@@ -110,8 +102,8 @@ function OpenButton({
   return (
     <Button
       variant={primary ? "primary" : "outline"}
-      size="lg"
-      className="h-8 shrink-0 gap-2 px-3"
+      size="md"
+      className="shrink-0 gap-2 px-3"
       disabled={opening}
       onClick={() => void model.open(kind)}
     >
@@ -172,8 +164,8 @@ function ExternalInstallRow({
     // 重启会关掉所有 Chrome 窗口，这里点了也先问一次；重启要等 Chrome 退出（最长 20 秒），等待期间按钮保留位置并禁用
     <Button
       variant="primary"
-      size="lg"
-      className="h-8 shrink-0 gap-2 px-3"
+      size="md"
+      className="shrink-0 gap-2 px-3"
       disabled={restarting}
       onClick={() => setAskRestart(true)}
     >
@@ -186,8 +178,8 @@ function ExternalInstallRow({
   ) : (
     <Button
       variant="primary"
-      size="lg"
-      className="h-8 shrink-0 gap-2 px-3"
+      size="md"
+      className="shrink-0 gap-2 px-3"
       disabled={installing}
       onClick={() => setConfirming(true)}
     >
@@ -204,43 +196,26 @@ function ExternalInstallRow({
         action={action}
       />
       {/* 外部安装绕过了应用商店页面上的说明，安装前在这里讲清扩展能做什么、数据怎么用 */}
-      <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t(key("confirmTitle"))}</DialogTitle>
-            <DialogDescription>
-              {t(key("confirmDescription"), {
-                name: t("settings.browserExtension.manifestName"),
-              })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" size="lg" onClick={() => setConfirming(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button variant="primary" size="lg" onClick={() => void install()}>
-              {t(key("confirm"))}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={t(key("confirmTitle"))}
+        description={t(key("confirmDescription"), {
+          name: t("settings.browserExtension.manifestName"),
+        })}
+        confirmLabel={t(key("confirm"))}
+        onConfirm={() => void install()}
+      />
       {/* Chrome 只在启动时读清单：现在重启才会马上提示启用；选「以后」时这一行留着「重启 Chrome」，再点仍先问这一次 */}
-      <Dialog open={askRestart} onOpenChange={setAskRestart}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t(key("restartTitle"))}</DialogTitle>
-            <DialogDescription>{t(key("restartDescription"))}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button variant="ghost" size="lg" onClick={() => setAskRestart(false)}>
-              {t(key("restartLater"))}
-            </Button>
-            <Button variant="primary" size="lg" onClick={restart}>
-              {t(key("restartNow"))}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <ConfirmDialog
+        open={askRestart}
+        onOpenChange={setAskRestart}
+        title={t(key("restartTitle"))}
+        description={t(key("restartDescription"))}
+        cancelLabel={t(key("restartLater"))}
+        confirmLabel={t(key("restartNow"))}
+        onConfirm={restart}
+      />
     </>
   );
 }
@@ -344,8 +319,8 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
             ready && ui.primary ? (
               <Button
                 variant="outline"
-                size="lg"
-                className="h-8 shrink-0 gap-2 px-3"
+                size="md"
+                className="shrink-0 gap-2 px-3"
                 disabled={ui.primary === "preparing"}
                 onClick={() =>
                   ui.primary === "retry"
@@ -477,8 +452,8 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
             action={
               <Button
                 variant="outline"
-                size="lg"
-                className="h-8 shrink-0 gap-2 px-3"
+                size="md"
+                className="shrink-0 gap-2 px-3"
                 onClick={() => void copy("command")}
               >
                 {copied === "command" ? (
@@ -509,8 +484,8 @@ export function ChromeExtensionGroups({ model }: { model: ChromeSettings }) {
             action={
               <Button
                 variant="outline"
-                size="lg"
-                className="h-8 shrink-0 gap-2 px-3"
+                size="md"
+                className="shrink-0 gap-2 px-3"
                 onClick={() => void copy("directory")}
               >
                 {copied === "directory" ? (

@@ -69,9 +69,6 @@ vi.mock("@ftai/plugin-sdk/app", async () => {
       ContextMenuCheckboxItem: div,
       Dialog: ({ open, children }: { open?: boolean; children?: unknown }) => (open ? children : null),
       DialogContent: div,
-      DialogHeader: div,
-      DialogTitle: div,
-      DialogDescription: div,
       DialogFooter: div,
       DropdownMenu: pass,
       DropdownMenuTrigger: pass,
@@ -84,8 +81,6 @@ vi.mock("@ftai/plugin-sdk/app", async () => {
       useWindowFocus: () => true,
       StockChart: () => null,
       Tooltip: pass,
-      TooltipTrigger: pass,
-      TooltipContent: div,
     };
 });
 

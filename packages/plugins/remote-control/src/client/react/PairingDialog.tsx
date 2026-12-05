@@ -2,11 +2,9 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   Button,
   Dialog,
+  DialogBody,
   DialogContent,
-  DialogDescription,
   DialogFooter,
-  DialogHeader,
-  DialogTitle,
   Input,
   useMessages,
   useShellNotice,
@@ -50,34 +48,33 @@ export function createPairingDialog(runtime: RemoteControlRuntime, scope: Messag
     const reject = () => { if (!submitting) void runtime.respondPairing(request, null) }
     return (
       <Dialog open onOpenChange={open => { if (!open && !submitting) runtime.deferPairing(request) }}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t('pairing.title')}</DialogTitle>
-            <DialogDescription>{t('pairing.description', { device })}</DialogDescription>
+        <DialogContent title={t('pairing.title')} description={t('pairing.description', { device })}>
+          <DialogBody className="space-y-2">
             {queued > 0 && <p className="text-xs text-muted-foreground" data-pairing-queued>{t('pairing.queued', { count: n(queued) }, queued)}</p>}
-          </DialogHeader>
-          <form className="space-y-2" aria-busy={submitting} onSubmit={event => { event.preventDefault(); void confirm() }}>
-            <Input
-              value={entered}
-              onChange={event => setEntered(event.target.value)}
-              className="h-12 text-center font-mono text-2xl font-semibold tabular-nums tracking-widest"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              autoFocus
-              maxLength={CODE_LENGTH + 1}
-              placeholder={t('pairing.codePlaceholder')}
-              aria-label={t('pairing.codeLabel')}
-              disabled={submitting}
-            />
-            <p className={`text-xs tabular-nums ${remaining <= 10 ? 'font-medium text-warning' : 'text-muted-foreground'}`}>
-              {t('pairing.secondsRemaining', { count: n(remaining) }, remaining)}
-            </p>
-            <p className="text-xs text-muted-foreground">{t('pairing.warning')}</p>
-            <p className="rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">{t('pairing.trustHint')}</p>
-          </form>
+            <form className="space-y-2" aria-busy={submitting} onSubmit={event => { event.preventDefault(); void confirm() }}>
+              <Input
+                value={entered}
+                onChange={event => setEntered(event.target.value)}
+                size="xl"
+                className="font-mono text-2xl font-semibold tabular-nums tracking-widest text-center"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoFocus
+                maxLength={CODE_LENGTH + 1}
+                placeholder={t('pairing.codePlaceholder')}
+                aria-label={t('pairing.codeLabel')}
+                disabled={submitting}
+              />
+              <p className={`text-xs tabular-nums ${remaining <= 10 ? 'font-medium text-warning' : 'text-muted-foreground'}`}>
+                {t('pairing.secondsRemaining', { count: n(remaining) }, remaining)}
+              </p>
+              <p className="text-xs text-muted-foreground">{t('pairing.warning')}</p>
+              <p className="rounded-md bg-muted/50 p-2 text-xs text-muted-foreground">{t('pairing.trustHint')}</p>
+            </form>
+          </DialogBody>
           <DialogFooter>
-            <Button size="xl" variant="ghost" disabled={submitting} onClick={reject}>{t('pairing.reject')}</Button>
-            <Button size="xl" variant="primary" disabled={digits.length !== CODE_LENGTH || submitting} onClick={() => void confirm()}>
+            <Button variant="ghost" disabled={submitting} onClick={reject}>{t('pairing.reject')}</Button>
+            <Button variant="primary" disabled={digits.length !== CODE_LENGTH || submitting} onClick={() => void confirm()}>
               {submitting && <IconLoader2 className="animate-spin" aria-hidden="true" />}
               {t(submitting ? 'pairing.approving' : 'pairing.approve')}
             </Button>
@@ -100,15 +97,9 @@ export function createPairingDialog(runtime: RemoteControlRuntime, scope: Messag
       const device = result.request.deviceName || t('pairing.unnamedDevice')
       return (
         <Dialog open onOpenChange={open => { if (!open) runtime.dismissPairingResult() }}>
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle>{t(`pairing.${result.kind}Title`)}</DialogTitle>
-              <DialogDescription>
-                {t(`pairing.${result.kind}Description`, { device })}
-              </DialogDescription>
-            </DialogHeader>
+          <DialogContent title={t(`pairing.${result.kind}Title`)} description={t(`pairing.${result.kind}Description`, { device })}>
             <DialogFooter>
-              <Button size="xl" variant="primary" onClick={() => runtime.dismissPairingResult()}>{t('pairing.close')}</Button>
+              <Button variant="primary" onClick={() => runtime.dismissPairingResult()}>{t('pairing.close')}</Button>
             </DialogFooter>
           </DialogContent>
         </Dialog>

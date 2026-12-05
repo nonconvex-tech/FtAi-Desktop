@@ -25,6 +25,8 @@ export default {
   },
   filters: {
     label: 'Filter',
+    groupHeading: 'Group',
+    sourceHeading: 'Source',
     allGroups: 'All groups',
     allSources: 'All sources',
     git: 'Git',

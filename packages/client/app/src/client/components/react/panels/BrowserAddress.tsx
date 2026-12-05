@@ -39,8 +39,7 @@ import {
   removeTrailingSuffix,
 } from "@/lib/browser/input-suffix";
 import { highlightMatches } from "@/lib/text-highlight";
-import { IconButton } from "@ftai/design-system";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
+import { IconButton, Tooltip } from "@ftai/design-system";
 
 export interface BrowserAddressHandle {
   focus(suggestions?: boolean): void;
@@ -645,23 +644,20 @@ export function BrowserAddress({
                   </div>
                   {/* 只有可删除的行有按钮，不占位；行悬停、高亮或按钮键盘聚焦时才显出 */}
                   {item.remove && (
-                    <Tooltip>
-                      <TooltipTrigger asChild>
-                        <IconButton
-                          type="button"
-                          size="xs"
-                          variant="ghost"
-                          label={forget}
-                          className="shrink-0 text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-data-[highlighted]:opacity-100"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void model.remove(item);
-                          }}
-                          onMouseDown={(event) => event.preventDefault()}
-                          icon={<IconX className="size-3.5" />}
-                        />
-                      </TooltipTrigger>
-                      <TooltipContent>{forget}</TooltipContent>
+                    <Tooltip content={forget}>
+                      <IconButton
+                        type="button"
+                        size="xs"
+                        variant="subtle"
+                        label={forget}
+                        className="shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-data-[highlighted]:opacity-100"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void model.remove(item);
+                        }}
+                        onMouseDown={(event) => event.preventDefault()}
+                        icon={<IconX className="size-3.5" />}
+                      />
                     </Tooltip>
                   )}
                 </div>

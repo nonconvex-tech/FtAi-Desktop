@@ -2,8 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconRefresh } from "@tabler/icons-react"
 import { useEffect, useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { cn, Button, Pending, Skeleton, SkeletonText } from "@ftai/design-system"
-import { Card } from "./Card"
+import { cn, Button, Pending, Skeleton, SkeletonText, Card } from "@ftai/design-system"
 
 const meta = {
   title: "组件/骨架屏 Skeleton",

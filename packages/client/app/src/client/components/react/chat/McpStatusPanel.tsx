@@ -7,8 +7,7 @@ import { useOptionalShell } from '@/composables/react/useShell'
 import { capabilityError } from '@/stores/react/capabilities'
 import type { McpServerEntry } from '@/services/mcp.service'
 import { authLabelKey, stateLabelKey } from '../../app/mcp/mcp-presentation'
-import { IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { IconButton, Tooltip } from '@ftai/design-system'
 
 // 只有要引起注意的状态才上色，正常的就绪、停用与认证方式都用次级色，免得一列颜色抢眼。
 const STATE_CLASSES = {
@@ -75,7 +74,6 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
       })
   }
   const centerAvailable = !!shell && !!capabilities
-  const headerButton = 'size-7 rounded-full text-muted-foreground'
   return (
     <div
       className="react-mcp-status-panel glass-panel"
@@ -84,50 +82,38 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
       <div className="react-mcp-status-header">
         <span className="text-sm font-medium text-foreground">MCP</span>
         <div className="flex items-center gap-1">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <IconButton
-                variant="ghost"
-                size="lg"
-                className={headerButton}
-                label={t('settings.reloadMcp')}
-                disabled={busy}
-                onClick={reload}
-                icon={<IconRefresh className={'size-4' + (busy ? ' animate-spin' : '')} />}
-              />
-            </TooltipTrigger>
-            <TooltipContent side="top">{t('settings.mcp.reload')}</TooltipContent>
+          <Tooltip content={t('settings.mcp.reload')} side="top">
+            <IconButton
+              variant="subtle"
+              size="sm"
+              label={t('settings.reloadMcp')}
+              disabled={busy}
+              onClick={reload}
+              icon={<IconRefresh className={busy ? 'animate-spin' : undefined} />}
+            />
           </Tooltip>
           {centerAvailable && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <IconButton
-                  variant="ghost"
-                  size="lg"
-                  className={headerButton}
-                  label={t('capabilityCenter.mcp.manage')}
-                  onClick={() => {
-                    shell.openCapabilities({ tab: 'mcp' })
-                    onClose()
-                  }}
-                  icon={<IconPuzzle className="size-4" />}
-                />
-              </TooltipTrigger>
-              <TooltipContent side="top">{t('capabilityCenter.mcp.manage')}</TooltipContent>
+            <Tooltip content={t('capabilityCenter.mcp.manage')} side="top">
+              <IconButton
+                variant="subtle"
+                size="sm"
+                label={t('capabilityCenter.mcp.manage')}
+                onClick={() => {
+                  shell.openCapabilities({ tab: 'mcp' })
+                  onClose()
+                }}
+                icon={<IconPuzzle />}
+              />
             </Tooltip>
           )}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <IconButton
-                variant="ghost"
-                size="lg"
-                className={headerButton}
-                label={t('settings.mcp.closeStatus')}
-                onClick={onClose}
-                icon={<IconX className="size-4" />}
-              />
-            </TooltipTrigger>
-            <TooltipContent side="top">{t('common.close')}</TooltipContent>
+          <Tooltip content={t('common.close')} side="top">
+            <IconButton
+              variant="subtle"
+              size="sm"
+              label={t('settings.mcp.closeStatus')}
+              onClick={onClose}
+              icon={<IconX />}
+            />
           </Tooltip>
         </div>
       </div>
@@ -156,27 +142,19 @@ export function McpStatusPanel({ onClose }: { onClose(): void }) {
                   </span>
                 </div>
                 {authError(row) ? (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <div className={'w-fit max-w-full truncate text-xs ' + authClass(row)}>
-                        {authLabel(row)}
-                      </div>
-                    </TooltipTrigger>
-                    <TooltipContent side="top">{authError(row)}</TooltipContent>
+                  <Tooltip content={authError(row)} side="top">
+                    <div className={'w-fit max-w-full truncate text-xs ' + authClass(row)}>
+                      {authLabel(row)}
+                    </div>
                   </Tooltip>
                 ) : (
                   <div className={'truncate text-xs ' + authClass(row)}>{authLabel(row)}</div>
                 )}
                 {row.error && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <p className="mt-0.5 line-clamp-2 break-words text-xs text-destructive">
-                        {row.error}
-                      </p>
-                    </TooltipTrigger>
-                    <TooltipContent side="top" className="whitespace-pre-wrap text-xs">
+                  <Tooltip content={<span className="whitespace-pre-wrap">{row.error}</span>} side="top">
+                    <p className="mt-0.5 line-clamp-2 break-words text-xs text-destructive">
                       {row.error}
-                    </TooltipContent>
+                    </p>
                   </Tooltip>
                 )}
               </div>

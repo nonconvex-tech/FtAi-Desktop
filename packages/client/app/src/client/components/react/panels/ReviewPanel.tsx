@@ -59,11 +59,10 @@ import {
   reviewStatusTone,
 } from "@/lib/review-tree";
 import type { GitFileVersions } from "@/services/git.service";
-import { Button, IconButton } from "@ftai/design-system";
-import { Input } from "../ui/Input";
 import {
+  Button,
+  ConfirmDialog,
   DropdownMenu,
-  DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
@@ -71,16 +70,11 @@ import {
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-} from "../ui/DropdownMenu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "../ui/Dialog";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
+  DropdownMenuTrigger,
+  IconButton,
+  Input,
+  Tooltip,
+} from "@ftai/design-system";
 import { DiffContent } from "./SourceText";
 import { FilePathLabel } from "./FilePathLabel";
 import { FileTypeIcon } from "./FileTypeIcon";
@@ -136,7 +130,6 @@ const COMMIT_AGE_UNITS: [string, number][] = [
   ["minutesAgo", 60],
 ];
 // 菜单项与悬停操作区共用的几何；忙碌时按钮只降不透明度、不改布局
-const MENU_ITEM = "cursor-pointer [&>svg]:text-muted-foreground";
 const HOVER_ACTION = "inline-flex rounded p-0.5 text-muted-foreground hover:text-foreground";
 // 粘性头的高度：Git 视图的段头 h-8、上一轮的汇总条 h-7，定位时文件头贴在它们下方
 const GIT_HEADER_OFFSET = 32,
@@ -885,8 +878,8 @@ export const ReviewPanel = memo(function ReviewPanel({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="md"
-                className="h-7 min-w-0 gap-1 px-2 text-2xs font-normal text-foreground"
+                size="xs"
+                className="min-w-0 gap-1 px-2"
                 aria-label={t("changes.git.selectComparisonBranch")}
               >
                 <span className="min-w-0 max-w-44 truncate">
@@ -901,19 +894,21 @@ export const ReviewPanel = memo(function ReviewPanel({
               sideOffset={4}
               className="flex w-72 flex-col overflow-hidden p-0"
             >
-              <div className="flex items-center gap-2 border-b px-2.5 py-1.5">
-                <IconSearch className="size-3.5 shrink-0 text-muted-foreground" />
+              <div className="border-b p-1">
                 <Input
+                  borderless
+                  prefix={<IconSearch />}
                   value={branchSearch}
                   onChange={(event) => setBranchSearch(event.target.value)}
                   aria-label={t("changes.git.searchBranches")}
                   placeholder={t("changes.git.searchBranches")}
-                  className="h-8 border-0 bg-transparent px-0 py-0 text-xs"
+                  className="text-xs"
                   // 输入不交给菜单的键盘导航与首字母跳转
                   onKeyDown={(event) => event.stopPropagation()}
                 />
               </div>
-              <DropdownMenuLabel className="px-3 pb-1 pt-2 text-2xs font-normal text-muted-foreground">
+              {/* 菜单内容不留内边距（搜索框通栏），标签自己对齐到下面列表项的文字 */}
+              <DropdownMenuLabel className="px-3">
                 {t("changes.git.branches")}
               </DropdownMenuLabel>
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-1 pt-0">
@@ -927,17 +922,18 @@ export const ReviewPanel = memo(function ReviewPanel({
                     {branches.map((branch) => (
                       <DropdownMenuItem
                         key={branch}
-                        className="cursor-pointer gap-2 text-xs"
+                        icon={<IconGitBranch />}
                         onSelect={() => {
                           setSelection((s) => ({ ...s, branch }));
                           setBranchMenuOpen(false);
                         }}
                       >
-                        <IconGitBranch className="size-3.5 text-muted-foreground" />
-                        <span className="min-w-0 flex-1 truncate">{branch}</span>
-                        {branch === selectedBranch && (
-                          <IconCheck className="size-3.5" />
-                        )}
+                        <div className="flex items-center gap-2">
+                          <span className="min-w-0 flex-1 truncate">{branch}</span>
+                          {branch === selectedBranch && (
+                            <IconCheck className="size-3.5 shrink-0" />
+                          )}
+                        </div>
                       </DropdownMenuItem>
                     ))}
                     {!branches.length && (
@@ -1105,7 +1101,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                 <Button
                   variant="secondary"
                   size="md"
-                  className="mt-1.5 w-full bg-accent/70 hover:bg-accent disabled:bg-muted/30 disabled:text-muted-foreground"
+                  className="mt-1.5 w-full"
                   disabled={!canCommit || busy}
                   onClick={submitCommit}
                 >
@@ -1162,22 +1158,14 @@ export const ReviewPanel = memo(function ReviewPanel({
                   <IconChevronDown className="size-3.5 text-muted-foreground" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                side="bottom"
-                sideOffset={4}
-                className="w-40 overflow-visible p-1"
-              >
+              <DropdownMenuContent align="start" side="bottom" sideOffset={4}>
                 {CHANGE_SCOPE_OPTIONS.map((item) =>
                   item.id === "commit" ? (
                     <DropdownMenuSub key={item.id}>
-                      <DropdownMenuSubTrigger
-                        className="cursor-pointer text-sm"
-                        disabled={!current.isProjectWorkspace}
-                      >
-                        <span>{t(item.labelKey)}</span>
+                      <DropdownMenuSubTrigger disabled={!current.isProjectWorkspace}>
+                        {t(item.labelKey)}
                       </DropdownMenuSubTrigger>
-                      <DropdownMenuSubContent className="w-96 p-1">
+                      <DropdownMenuSubContent className="w-80">
                         {referenceStatus.loading && !state.references ? (
                           <div className="flex items-center justify-center gap-2 px-3 py-4 text-xs text-muted-foreground">
                             <IconLoader2 className="size-3.5 animate-spin" />
@@ -1190,34 +1178,21 @@ export const ReviewPanel = memo(function ReviewPanel({
                         ) : (
                           <>
                             {commits.map((value) => (
-                              <Tooltip key={value.id}>
-                                <TooltipTrigger asChild>
-                                  <DropdownMenuItem
-                                    className="cursor-pointer gap-3 py-1.5"
-                                    onSelect={() =>
-                                      changeScope("commit", value.id)
-                                    }
-                                  >
-                                    <span className="min-w-0 flex-1 truncate text-xs text-foreground">
+                              <Tooltip key={value.id} content={value.subject} side="left">
+                                <DropdownMenuItem
+                                  onSelect={() =>
+                                    changeScope("commit", value.id)
+                                  }
+                                >
+                                  <div className="flex items-center gap-3">
+                                    <span className="min-w-0 flex-1 truncate">
                                       {value.subject}
                                     </span>
                                     <span className="shrink-0 text-2xs text-muted-foreground">
                                       {formatCommitTime(value.authoredAt)}
                                     </span>
-                                  </DropdownMenuItem>
-                                </TooltipTrigger>
-                                <TooltipContent
-                                  side="left"
-                                  sideOffset={8}
-                                  className="text-xs"
-                                  style={{
-                                    background: "var(--popover)",
-                                    WebkitBackdropFilter: "none",
-                                    backdropFilter: "none",
-                                  }}
-                                >
-                                  {value.subject}
-                                </TooltipContent>
+                                  </div>
+                                </DropdownMenuItem>
                               </Tooltip>
                             ))}
                             {!commits.length && (
@@ -1232,21 +1207,22 @@ export const ReviewPanel = memo(function ReviewPanel({
                   ) : (
                     <DropdownMenuItem
                       key={item.id}
-                      className="cursor-pointer"
                       disabled={
                         item.id !== "lastTurn" && !current.isProjectWorkspace
                       }
                       onSelect={() => changeScope(item.id)}
                     >
-                      <span>{t(item.labelKey)}</span>
-                      {(item.id === "staged" || item.id === "unstaged") && scopeCounts && (
-                        <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs leading-4 text-muted-foreground">
-                          {n(scopeCounts[item.id])}
-                        </span>
-                      )}
-                      {scope === item.id && (
-                        <IconCheck className="ml-auto size-3.5" />
-                      )}
+                      <div className="flex items-center gap-2">
+                        <span>{t(item.labelKey)}</span>
+                        {(item.id === "staged" || item.id === "unstaged") && scopeCounts && (
+                          <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs leading-4 text-muted-foreground">
+                            {n(scopeCounts[item.id])}
+                          </span>
+                        )}
+                        {scope === item.id && (
+                          <IconCheck className="ml-auto size-3.5 shrink-0" />
+                        )}
+                      </div>
                     </DropdownMenuItem>
                   ),
                 )}
@@ -1261,64 +1237,45 @@ export const ReviewPanel = memo(function ReviewPanel({
           </div>
         </div>
         <div className="page-toolbar-actions window-no-drag">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              {/* 成对图标同形反向：折叠向内，展开向外 */}
-              <IconButton
-                variant="ghost"
-                size="sm"
-                className="page-toolbar-button"
-                label={collapseLabel}
-                disabled={!count || !controller}
-                onClick={toggleAll}
-                icon={shouldCollapseAll ? <IconFold /> : <IconArrowsMoveVertical />}
-              />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{collapseLabel}</TooltipContent>
+          <Tooltip content={collapseLabel} side="bottom">
+            {/* 成对图标同形反向：折叠向内，展开向外 */}
+            <IconButton
+              variant="subtle"
+              size="sm"
+              label={collapseLabel}
+              disabled={!count || !controller}
+              onClick={toggleAll}
+              icon={shouldCollapseAll ? <IconFold /> : <IconArrowsMoveVertical />}
+            />
           </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <IconButton
-                variant="ghost"
-                size="sm"
-                className="page-toolbar-button"
-                label={t("changes.header.refresh")}
-                disabled={manualRefresh || busy || !controller}
-                onClick={() => void refresh()}
-               icon={<IconRefresh
-                  className={manualRefresh || busy ? "animate-spin" : ""}
-                />} />
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {t("changes.header.refresh")}
-            </TooltipContent>
+          <Tooltip content={t("changes.header.refresh")} side="bottom">
+            <IconButton
+              variant="subtle"
+              size="sm"
+              label={t("changes.header.refresh")}
+              disabled={manualRefresh || busy || !controller}
+              onClick={() => void refresh()}
+             icon={<IconRefresh
+                className={manualRefresh || busy ? "animate-spin" : ""}
+              />} />
           </Tooltip>
           {current.cwd && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <IconButton
-                  variant="ghost"
-                  size="sm"
-                  className={
-                    treeOpen
-                      ? "bg-accent/60 text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }
-                  label={treeToggleLabel}
-                  aria-pressed={treeOpen}
-                  onClick={() => panels.toggleReviewTree(scopeKey)}
-                  icon={<IconSubtask />}
-                />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{treeToggleLabel}</TooltipContent>
+            <Tooltip content={treeToggleLabel} side="bottom">
+              <IconButton
+                variant="subtle"
+                size="sm"
+                label={treeToggleLabel}
+                aria-pressed={treeOpen}
+                onClick={() => panels.toggleReviewTree(scopeKey)}
+                icon={<IconSubtask />}
+              />
             </Tooltip>
           )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <IconButton
-                variant="ghost"
+                variant="subtle"
                 size="sm"
-                className="text-muted-foreground hover:text-foreground data-[state=open]:bg-accent/60 data-[state=open]:text-foreground"
                 label={t("changes.header.reviewOptions")}
                 icon={<IconDots />}
               />
@@ -1327,7 +1284,7 @@ export const ReviewPanel = memo(function ReviewPanel({
               align="end"
               side="bottom"
               sideOffset={4}
-              className="w-60 p-1"
+              className="w-60"
             >
               {OPTION_ITEMS.map((item) => {
                 const [Glyph, label] = options[item.key]
@@ -1336,21 +1293,19 @@ export const ReviewPanel = memo(function ReviewPanel({
                 return (
                   <DropdownMenuItem
                     key={item.key}
-                    className={MENU_ITEM}
+                    icon={<Glyph />}
                     onSelect={() => option(item.key)}
                   >
-                    <Glyph />
                     {t("changes.options." + label)}
                   </DropdownMenuItem>
                 );
               })}
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                className={MENU_ITEM}
+                icon={<IconClipboardCopy />}
                 disabled={!count || !controller}
                 onSelect={() => void copy()}
               >
-                <IconClipboardCopy />
                 {t("changes.options.copyGitApply")}
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -1387,42 +1342,24 @@ export const ReviewPanel = memo(function ReviewPanel({
           />
         )}
       </div>
-      <Dialog
+      <ConfirmDialog
         open={!!discard}
         onOpenChange={(open) => {
           if (!open) setDiscard(null);
         }}
-      >
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("changes.git.discardTitle")}</DialogTitle>
-            <DialogDescription>
-              <span className="block">
-                {t("changes.git.discardDescription", {
-                  path: discard
-                    ? displayFilePath(discard.path, { cwd: current.cwd })
-                    : "",
-                })}
-              </span>
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button size="xl" variant="ghost" onClick={() => setDiscard(null)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              size="xl"
-              variant="destructive"
-              onClick={() => {
-                if (discard) mutate("discard", discard);
-                setDiscard(null);
-              }}
-            >
-              {t("changes.git.restore")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        title={t("changes.git.discardTitle")}
+        description={t("changes.git.discardDescription", {
+          path: discard
+            ? displayFilePath(discard.path, { cwd: current.cwd })
+            : "",
+        })}
+        confirmLabel={t("changes.git.restore")}
+        destructive
+        onConfirm={() => {
+          // 不等还原完成：确认后立即关闭对话框
+          if (discard) mutate("discard", discard);
+        }}
+      />
     </section>
   );
 });

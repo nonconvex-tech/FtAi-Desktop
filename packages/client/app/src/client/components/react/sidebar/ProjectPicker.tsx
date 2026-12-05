@@ -15,15 +15,15 @@ import { useOptionalShell } from '@/composables/react/useShell'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import {
   DropdownMenu,
-  DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
+  DropdownMenuSubContent,
   DropdownMenuSubTrigger,
-  DropdownMenuSubContent
-} from '../ui/DropdownMenu'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+  DropdownMenuTrigger,
+  Tooltip
+} from '@ftai/design-system'
 import { WorktreeLaunchControls } from './WorktreeLaunchControls'
 import { DeviceTag } from './SidebarParts'
 import { NO_REMOTE_DEVICES } from '@/composables/react/useSessionStates'
@@ -69,45 +69,40 @@ export function ProjectPicker({ sessionId }: { sessionId: string }) {
         >
           {/* group 容器：已选项目时 hover 左侧图标原地换成实心叉号，点它只解绑、不开菜单。 */}
           <div className="group relative flex shrink-0 items-center">
-            <Tooltip open={tipOpen && !menuOpen} onOpenChange={setTipOpen}>
-              <TooltipTrigger asChild>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    type="button"
-                    className="soft-ring flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-full px-2 text-composer text-foreground outline-none hover:bg-foreground/5 focus-visible:soft-ring-active"
-                    aria-label={t('sidebar.selectProject')}
-                  >
-                    <IconFolder
-                      className={`size-4 shrink-0 ${bound ? 'group-hover:opacity-0' : ''}`}
-                    />
-                    <span className="min-w-0 truncate">
-                      {current?.name ?? t('sidebar.selectProject')}
-                    </span>
-                  </button>
-                </DropdownMenuTrigger>
-              </TooltipTrigger>
-              <TooltipContent side="top">{t('sidebar.projectChipTooltip')}</TooltipContent>
+            <Tooltip content={t('sidebar.projectChipTooltip')} open={tipOpen && !menuOpen} onOpenChange={setTipOpen}>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="soft-ring flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-full px-2 text-composer text-foreground outline-none hover:bg-foreground/5 focus-visible:soft-ring-active"
+                  aria-label={t('sidebar.selectProject')}
+                >
+                  <IconFolder
+                    className={`size-4 shrink-0 ${bound ? 'group-hover:opacity-0' : ''}`}
+                  />
+                  <span className="min-w-0 truncate">
+                    {current?.name ?? t('sidebar.selectProject')}
+                  </span>
+                </button>
+              </DropdownMenuTrigger>
             </Tooltip>
+            {/* 实心叉号的圆用 currentColor 填充、叉镂空透出底色，随亮/暗色自动反相。 */}
             {bound && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  {/* 实心叉号的圆用 currentColor 填充、叉镂空透出底色，随亮/暗色自动反相。 */}
-                  <button
-                    type="button"
-                    className="absolute left-2 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center text-foreground/60 opacity-0 hover:text-foreground group-hover:opacity-100"
-                    aria-label={t('sidebar.noProject')}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      unbind()
-                    }}
-                  >
-                    <IconCircleXFilled className="size-4" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top">{t('sidebar.noProject')}</TooltipContent>
+              <Tooltip content={t('sidebar.noProject')}>
+                <button
+                  type="button"
+                  className="absolute left-2 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center text-foreground/60 opacity-0 hover:text-foreground group-hover:opacity-100"
+                  aria-label={t('sidebar.noProject')}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    unbind()
+                  }}
+                >
+                  <IconCircleXFilled className="size-4" />
+                </button>
               </Tooltip>
             )}
           </div>
+          {/* 三段各自留内边距（搜索框的分隔线要通栏），内容本身不留；只有中间列表滚动 */}
           <DropdownMenuContent
             align="start"
             side="top"
@@ -134,24 +129,22 @@ export function ProjectPicker({ sessionId }: { sessionId: string }) {
                 return (
                   <DropdownMenuItem
                     key={project.id}
-                    className="gap-2"
+                    icon={project.device === undefined ? <IconFolderOpen /> : <IconServer />}
                     disabled={offline}
                     onSelect={() => {
                       app.workspace.setPendingProject(sessionId, project.id)
                     }}
                   >
-                    {project.device === undefined ? (
-                      <IconFolderOpen className="size-4 shrink-0 text-muted-foreground" />
-                    ) : (
-                      <IconServer className="size-4 shrink-0 text-muted-foreground" />
-                    )}
-                    <span className="min-w-0 truncate">{project.name}</span>
-                    {project.device !== undefined && (
-                      <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
-                        {offline && <span className="text-xs">{t('sidebar.remoteDevices.health.offline')}</span>}
-                        <DeviceTag device={project.device} />
-                      </span>
-                    )}
+                    {/* 项目名截断，设备标记靠右 */}
+                    <span className="flex min-w-0 items-center">
+                      <span className="min-w-0 truncate">{project.name}</span>
+                      {project.device !== undefined && (
+                        <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
+                          {offline && <span className="text-xs">{t('sidebar.remoteDevices.health.offline')}</span>}
+                          <DeviceTag device={project.device} />
+                        </span>
+                      )}
+                    </span>
                   </DropdownMenuItem>
                 )
               })}
@@ -164,41 +157,30 @@ export function ProjectPicker({ sessionId }: { sessionId: string }) {
             <div className="shrink-0 p-1 pt-0">
               <DropdownMenuSeparator />
               <DropdownMenuSub>
-                <DropdownMenuSubTrigger className="gap-2">
-                  <IconFolderPlus className="size-4 shrink-0 text-muted-foreground" />
-                  <span>{t('sidebar.newProject')}</span>
+                <DropdownMenuSubTrigger icon={<IconFolderPlus />}>
+                  {t('sidebar.newProject')}
                 </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent
-                  className="w-44"
-                  style={{
-                    background: 'var(--popover)',
-                    WebkitBackdropFilter: 'none',
-                    backdropFilter: 'none'
-                  }}
-                >
+                <DropdownMenuSubContent>
                   <DropdownMenuItem
-                    className="gap-2"
+                    icon={<IconFolderPlus />}
                     onSelect={() => shell.sidebar.openCreate(sessionId)}
                   >
-                    <IconFolderPlus className="size-4 shrink-0 text-muted-foreground" />
-                    <span>{t('sidebar.newBlankProject')}</span>
+                    {t('sidebar.newBlankProject')}
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    className="gap-2"
+                    icon={<IconFolderOpen />}
                     onSelect={() => {
                       void shell.sidebar.chooseFolder(sessionId)
                     }}
                   >
-                    <IconFolderOpen className="size-4 shrink-0 text-muted-foreground" />
-                    <span>{t('sidebar.useExistingFolder')}</span>
+                    {t('sidebar.useExistingFolder')}
                   </DropdownMenuItem>
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
               {/* 解除绑定：仅已选项目时显示，与触发行 hover 叉号等效。 */}
               {bound && (
-                <DropdownMenuItem className="gap-2" onSelect={unbind}>
-                  <IconFolderX className="size-4 shrink-0 text-muted-foreground" />
-                  <span>{t('sidebar.noProject')}</span>
+                <DropdownMenuItem icon={<IconFolderX />} onSelect={unbind}>
+                  {t('sidebar.noProject')}
                 </DropdownMenuItem>
               )}
             </div>

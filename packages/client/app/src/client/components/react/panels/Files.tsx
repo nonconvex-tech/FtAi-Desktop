@@ -55,16 +55,21 @@ import {
 import { isDocumentPreviewPath } from "@/lib/document-preview";
 import { revealInFileManagerKey } from "@/lib/reveal-label";
 import { createColumnResize } from "@/lib/column-resize";
-import { Button, IconButton } from "@ftai/design-system";
-import { ColResizeHandle } from "../ui/ColResizeHandle";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import {
+  Button,
+  ButtonGroup,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger, DropdownMenuSub, DropdownMenuSubTrigger, DropdownMenuSubContent,
-} from "../ui/DropdownMenu";
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+  DropdownMenuTrigger,
+  IconButton,
+  Tooltip,
+} from "@ftai/design-system";
+import { ColResizeHandle } from "../ui/ColResizeHandle";
 import { Markdown } from "../chat/Markdown";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { SourceText } from "./SourceText";
@@ -233,48 +238,38 @@ export const FilePanel = memo(function FilePanel({
               <span className="shrink-0 font-medium text-foreground">/</span>
             ) : (
               <>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span data-file-breadcrumb-content className={truncateFromStart}>
-                      <span className={truncateFromStartContent}>
-                        {crumbs.directories.map((segment, index) => (
-                          <span key={index + ":" + segment}>
-                            {index > 0 && (
-                              <span className="mx-1 text-muted-foreground/40">›</span>
-                            )}
-                            <span className="text-muted-foreground">{segment}</span>
-                          </span>
-                        ))}
-                        {crumbs.directories.length > 0 && (
-                          <span className="mx-1 text-muted-foreground/40">›</span>
-                        )}
-                        <span className="font-medium text-foreground">
-                          {crumbs.fileName}
+                <Tooltip content={tab.path} side="bottom">
+                  <span data-file-breadcrumb-content className={truncateFromStart}>
+                    <span className={truncateFromStartContent}>
+                      {crumbs.directories.map((segment, index) => (
+                        <span key={index + ":" + segment}>
+                          {index > 0 && (
+                            <span className="mx-1 text-muted-foreground/40">›</span>
+                          )}
+                          <span className="text-muted-foreground">{segment}</span>
                         </span>
+                      ))}
+                      {crumbs.directories.length > 0 && (
+                        <span className="mx-1 text-muted-foreground/40">›</span>
+                      )}
+                      <span className="font-medium text-foreground">
+                        {crumbs.fileName}
                       </span>
                     </span>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom" className="max-w-96 break-all">
-                    {tab.path}
-                  </TooltipContent>
+                  </span>
                 </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      className="page-toolbar-button shrink-0"
-                      label={t(copiedPath ? "sidePanel.file.pathCopied" : "sidePanel.file.copyPath")}
-                      onClick={() => copyFilePath(tab.path)}
-                     icon={copiedPath ? (
-                        <IconCheck className="size-3.5 text-success" aria-hidden="true" />
-                      ) : (
-                        <IconCopy className="size-3.5" aria-hidden="true" />
-                      )} />
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">
-                    {t(copiedPath ? "sidePanel.file.pathCopied" : "sidePanel.file.copyPath")}
-                  </TooltipContent>
+                <Tooltip content={t(copiedPath ? "sidePanel.file.pathCopied" : "sidePanel.file.copyPath")} side="bottom">
+                  <IconButton
+                    variant="subtle"
+                    size="sm"
+                    className="shrink-0"
+                    label={t(copiedPath ? "sidePanel.file.pathCopied" : "sidePanel.file.copyPath")}
+                    onClick={() => copyFilePath(tab.path)}
+                   icon={copiedPath ? (
+                      <IconCheck className="text-success" aria-hidden="true" />
+                    ) : (
+                      <IconCopy aria-hidden="true" />
+                    )} />
                 </Tooltip>
               </>
             )}
@@ -282,82 +277,62 @@ export const FilePanel = memo(function FilePanel({
         </div>
         <div className="page-toolbar-actions window-no-drag">
           {tab.path && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <IconButton
-                  variant="ghost"
-                  size="sm"
-                  className="page-toolbar-button"
-                  label={t("sidePanel.file.refresh")}
-                  disabled={row.loading}
-                  onClick={() => setRefresh((v) => v + 1)}
-                  icon={<IconRefresh className={row.loading ? "animate-spin" : ""} />}
-                />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {t("sidePanel.file.refresh")}
-              </TooltipContent>
+            <Tooltip content={t("sidePanel.file.refresh")} side="bottom">
+              <IconButton
+                variant="subtle"
+                size="sm"
+                label={t("sidePanel.file.refresh")}
+                disabled={row.loading}
+                onClick={() => setRefresh((v) => v + 1)}
+                icon={<IconRefresh className={row.loading ? "animate-spin" : ""} />}
+              />
             </Tooltip>
           )}
           {openTarget && <FileOpen path={openTarget} visible={visible} />}
           {openTarget && (
             <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      className="page-toolbar-button"
-                      label={t("sidePanel.file.options")}
-                      icon={<IconDots aria-hidden="true" />}
-                    />
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
-                <TooltipContent side="bottom">
-                  {t("sidePanel.file.options")}
-                </TooltipContent>
+              <Tooltip content={t("sidePanel.file.options")} side="bottom">
+                <DropdownMenuTrigger asChild>
+                  <IconButton
+                    variant="subtle"
+                    size="sm"
+                    label={t("sidePanel.file.options")}
+                    icon={<IconDots aria-hidden="true" />}
+                  />
+                </DropdownMenuTrigger>
               </Tooltip>
               <DropdownMenuContent align="end" side="bottom" sideOffset={4} className="w-48">
                 {markdown && (
                   <>
-                    <DropdownMenuItem onSelect={() => setSource((value) => !value)}>
-                      {source ? <IconEye aria-hidden="true" /> : <IconCode aria-hidden="true" />}
+                    <DropdownMenuItem
+                      icon={source ? <IconEye aria-hidden="true" /> : <IconCode aria-hidden="true" />}
+                      onSelect={() => setSource((value) => !value)}
+                    >
                       {t(source ? "sidePanel.file.viewPreview" : "sidePanel.file.viewSource")}
                     </DropdownMenuItem>
                     <DropdownMenuSeparator />
                   </>
                 )}
-                <DropdownMenuItem onSelect={() => revealFilePath(openTarget)}>
-                  <IconFolderOpen aria-hidden="true" />
+                <DropdownMenuItem icon={<IconFolderOpen aria-hidden="true" />} onSelect={() => revealFilePath(openTarget)}>
                   {revealLabel}
                 </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => copyFilePath(openTarget)}>
-                  <IconCopy aria-hidden="true" />
+                <DropdownMenuItem icon={<IconCopy aria-hidden="true" />} onSelect={() => copyFilePath(openTarget)}>
                   {t("sidePanel.file.copyPath")}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
           {cwd && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <IconButton
-                  variant="ghost"
-                  size="sm"
-                  className={
-                    "shrink-0 " +
-                    (treeOpen
-                      ? "bg-accent/60 text-foreground"
-                      : "text-muted-foreground hover:text-foreground")
-                  }
-                  aria-pressed={treeOpen}
-                  label={treeLabel}
-                  onClick={() => panels.toggleTree(panels.find(tab.id)?.key)}
-                  icon={<IconSubtask />}
-                />
-              </TooltipTrigger>
-              <TooltipContent side="bottom">{treeLabel}</TooltipContent>
+            <Tooltip content={treeLabel} side="bottom">
+              <IconButton
+                variant="subtle"
+                size="sm"
+                className="shrink-0"
+                aria-pressed={treeOpen}
+                label={treeLabel}
+                onClick={() => panels.toggleTree(panels.find(tab.id)?.key)}
+                icon={<IconSubtask />}
+              />
             </Tooltip>
           )}
         </div>
@@ -600,47 +575,44 @@ export const FileOpen = memo(function FileOpen({
       )
       .finally(() => setOpening(null));
   }
+  // 标题栏的下拉菜单底部有带图标的「在访达中显示」，没有图标的项要留出图标位；
+  // 标签菜单的子菜单只放应用列表，应用没有自带图标时不画兜底图标，只在别的应用有图标时留位。
   const choices =
     status === "loading" ? (
-      <DropdownMenuItem disabled>
-        {!inMenu && <IconLoader2 className="animate-spin" />}
+      <DropdownMenuItem disabled icon={inMenu ? undefined : <IconLoader2 className="animate-spin" />}>
         {t("workspaceOpen.loading")}
       </DropdownMenuItem>
     ) : status === "failed" ? (
       // 选中即收起菜单；标题栏随即重读，标签菜单下次展开时重读
-      <DropdownMenuItem
-        className="cursor-pointer"
-        onSelect={() => setAttempt((value) => value + 1)}
-      >
+      <DropdownMenuItem inset={!inMenu} onSelect={() => setAttempt((value) => value + 1)}>
         {t("workspaceOpen.loadFailed")}
       </DropdownMenuItem>
     ) : !visibleTargets.length ? (
-      <DropdownMenuItem disabled>{t("workspaceOpen.empty")}</DropdownMenuItem>
+      <DropdownMenuItem disabled inset={!inMenu}>{t("workspaceOpen.empty")}</DropdownMenuItem>
     ) : (
       visibleTargets.map((target) => {
         const Fallback = fallbackOpenIcon(target.kind);
         return (
           <DropdownMenuItem
             key={target.id}
-            className="cursor-pointer"
+            icon={
+              target.icon ? (
+                <img src={target.icon} alt="" aria-hidden="true" className="size-4 object-contain" />
+              ) : inMenu ? undefined : (
+                <Fallback />
+              )
+            }
+            inset={inMenu && !target.icon && visibleTargets.some((item) => item.icon)}
             onSelect={() => {
               // 标签菜单随选择整体收起后再打开；菜单内容随之卸载，延迟动作不依赖组件状态
               if (inMenu) setTimeout(() => openIn(target), MENU_ACTION_DELAY_MS);
               else openIn(target);
             }}
           >
-            {target.icon ? (
-              <img
-                src={target.icon}
-                alt=""
-                aria-hidden="true"
-                className="size-4 shrink-0 object-contain"
-              />
-            ) : (
-              !inMenu && <Fallback />
-            )}
-            <span className="truncate">{target.label}</span>
-            {selected?.id === target.id && <IconCheck className="ml-auto" />}
+            <div className="flex items-center gap-2">
+              <span className="truncate">{target.label}</span>
+              {selected?.id === target.id && <IconCheck className="ml-auto size-4 shrink-0" />}
+            </div>
           </DropdownMenuItem>
         );
       })
@@ -651,7 +623,7 @@ export const FileOpen = memo(function FileOpen({
         <DropdownMenuSubTrigger>
           {t("sidePanel.tabMenu.file.openWith")}
         </DropdownMenuSubTrigger>
-        <DropdownMenuSubContent className="min-w-44">{choices}</DropdownMenuSubContent>
+        <DropdownMenuSubContent>{choices}</DropdownMenuSubContent>
       </DropdownMenuSub>
     );
   const loading = status === "loading",
@@ -660,95 +632,84 @@ export const FileOpen = memo(function FileOpen({
       : t("workspaceOpen.trigger"),
     PrimaryFallback = selected ? fallbackOpenIcon(selected.kind) : IconFolderOpen;
   return (
-    <div
-      role="group"
-      className="inline-flex shrink-0 rounded-md"
-      aria-label={t("workspaceOpen.trigger")}
-    >
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="window-no-drag gap-1.5 rounded-l-md rounded-r-none border border-r-0 border-input px-2 text-foreground hover:text-foreground"
-            aria-label={primaryLabel}
-            disabled={loading || !selected || !!opening}
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={() => selected && openIn(selected)}
-          >
-            {loading || opening ? (
-              <IconLoader2 className="animate-spin" />
-            ) : selected?.icon ? (
-              <img
-                src={selected.icon}
-                alt=""
-                aria-hidden="true"
-                className="size-4 object-contain"
-              />
-            ) : (
-              <PrimaryFallback />
-            )}
-            <span>{t("workspaceOpen.openFile")}</span>
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">{primaryLabel}</TooltipContent>
+    // 分裂按钮：两段同为 outline、28px，接缝的圆角与分隔线由 ButtonGroup 处理。
+    // 两段都要是 ButtonGroup 的直接子元素，所以 Tooltip 直接套在按钮上，不再垫一层 span
+    <ButtonGroup className="shrink-0" aria-label={t("workspaceOpen.trigger")}>
+      <Tooltip content={primaryLabel} side="bottom">
+        <Button
+          variant="outline"
+          size="sm"
+          className="window-no-drag gap-1.5 px-2"
+          aria-label={primaryLabel}
+          disabled={loading || !selected || !!opening}
+          onMouseDown={(event) => event.stopPropagation()}
+          onClick={() => selected && openIn(selected)}
+        >
+          {loading || opening ? (
+            <IconLoader2 className="animate-spin" />
+          ) : selected?.icon ? (
+            <img
+              src={selected.icon}
+              alt=""
+              aria-hidden="true"
+              className="size-4 object-contain"
+            />
+          ) : (
+            <PrimaryFallback />
+          )}
+          <span>{t("workspaceOpen.openFile")}</span>
+        </Button>
       </Tooltip>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="inline-flex shrink-0">
-            <DropdownMenu
-              open={open}
-              onOpenChange={(next) => {
-                setOpen(next);
-                // 展开时补读失败或为空的列表（系统里可能刚装好应用）
-                if (next && (status === "failed" || (status === "ready" && !targets.length)))
-                  setAttempt((value) => value + 1);
-              }}
+      <DropdownMenu
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          // 展开时补读失败或为空的列表（系统里可能刚装好应用）
+          if (next && (status === "failed" || (status === "ready" && !targets.length)))
+            setAttempt((value) => value + 1);
+        }}
+      >
+        <Tooltip content={t("workspaceOpen.chooseApplication")} side="bottom">
+          <DropdownMenuTrigger asChild>
+            {/* 分裂按钮的箭头段：与主操作同为 28px 高、宽 20px */}
+            <Button
+              variant="outline"
+              size="sm"
+              className="window-no-drag w-5 px-0"
+              aria-label={t("workspaceOpen.chooseApplication")}
+              disabled={!!opening}
+              onMouseDown={(event) => event.stopPropagation()}
             >
-              <DropdownMenuTrigger asChild>
-                <IconButton
-                  variant="ghost"
-                  size="sm"
-                  className="window-no-drag w-5 rounded-l-none rounded-r-md border border-input px-0 pr-0.5 icon-button-tertiary data-[state=open]:bg-sidebar-row-fill"
-                  label={t("workspaceOpen.chooseApplication")}
-                  disabled={!!opening}
-                  onMouseDown={(event) => event.stopPropagation()}
-                  icon={<IconChevronDown className="size-3" />}
-                />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="end"
-                side="bottom"
-                sideOffset={4}
-                className="w-52 p-1"
-              >
-                {choices}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  className="cursor-pointer"
-                  onSelect={() =>
-                    void app.content
-                      .revealFile(path)
-                      .catch(() =>
-                        app.foundation.notices.showNotice(
-                          "error",
-                          t("sidePanel.tabMenu.file.revealFailed"),
-                        ),
-                      )
-                  }
-                >
-                  <IconFolderOpen />
-                  {t(revealInFileManagerKey())}
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </span>
-        </TooltipTrigger>
-        <TooltipContent side="bottom">
-          {t("workspaceOpen.chooseApplication")}
-        </TooltipContent>
-      </Tooltip>
-    </div>
+              <IconChevronDown />
+            </Button>
+          </DropdownMenuTrigger>
+        </Tooltip>
+        <DropdownMenuContent
+          align="end"
+          side="bottom"
+          sideOffset={4}
+          className="w-52"
+        >
+          {choices}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            icon={<IconFolderOpen />}
+            onSelect={() =>
+              void app.content
+                .revealFile(path)
+                .catch(() =>
+                  app.foundation.notices.showNotice(
+                    "error",
+                    t("sidePanel.tabMenu.file.revealFailed"),
+                  ),
+                )
+            }
+          >
+            {t(revealInFileManagerKey())}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </ButtonGroup>
   );
 });
 
@@ -862,26 +823,23 @@ function useTreeRowTooltip() {
     },
     tooltip: tip && (
       <Tooltip
+        content={tip.text}
+        side="top"
         open
         onOpenChange={(open) => {
           if (!open) clear();
         }}
       >
-        <TooltipTrigger asChild>
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute"
-            style={{
-              left: tip.left,
-              top: tip.top,
-              width: tip.width,
-              height: tip.height,
-            }}
-          />
-        </TooltipTrigger>
-        <TooltipContent side="top" className="max-w-80 break-all">
-          {tip.text}
-        </TooltipContent>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute"
+          style={{
+            left: tip.left,
+            top: tip.top,
+            width: tip.width,
+            height: tip.height,
+          }}
+        />
       </Tooltip>
     ),
   };

@@ -9,7 +9,7 @@ import { settingsFixture } from "./helpers/react-settings";
 import { ApplicationProvider } from "@/composables/react/useApplication";
 import { CoreMessagesProvider } from "@/composables/react/useCoreMessages";
 import { ShellProvider } from "@/composables/react/useShell";
-import { TooltipProvider } from "@/components/react/ui/Tooltip";
+import { TooltipProvider } from "../packages/design-system/src/index.ts";
 import { createShell } from "@/stores/react/shell";
 import { createFeatureHost } from "@/stores/react/feature-host";
 import { createFeatureRegistry } from "@/stores/react/features";

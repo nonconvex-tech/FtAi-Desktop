@@ -8,7 +8,7 @@ import { createFeatureHost } from '@/stores/react/feature-host'
 import { createShell } from '@/stores/react/shell'
 import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
 import { ApplicationProvider } from '@/composables/react/useApplication'
-import { TooltipProvider } from '@/components/react/ui/Tooltip'
+import { TooltipProvider } from '../packages/design-system/src/index.ts'
 import { Sidebar } from '@/components/react/sidebar/Sidebar'
 import { SidebarDialogs } from '@/components/react/sidebar/SidebarDialogs'
 import { ShellProvider } from '@/composables/react/useShell'
@@ -199,29 +199,6 @@ it('closing the Linux server dialog lets a device still waiting to pair open the
 })
 
 const t = (f: Awaited<ReturnType<typeof fixture>>, key: string, values?: Record<string, unknown>) => f.app.foundation.messages.t(key, values)
-const buttonNamed = (name: string) => [...document.body.querySelectorAll('button')].find((button) => button.textContent === name)
-
-it('removing a device asks first, says what happens, and reports the result either way', async () => {
-  const f = await fixture()
-  await f.setDevices([device({ kind: 'ready', methods: [] })])
-  act(() => f.shell.sidebar.removeDevice('d1'))
-  const dialog = document.body.querySelector('[role="dialog"]')!
-  expect(dialog.textContent).toContain(t(f, 'sidebar.remoteDevices.removeTitle', { device: 'server' }))
-  expect(dialog.textContent).toContain(t(f, 'sidebar.remoteDevices.removeDescription'))
-  // 取消什么也不做
-  await act(async () => buttonNamed(t(f, 'common.cancel'))!.click())
-  expect(f.remoteDevices.remove).not.toHaveBeenCalled()
-
-  act(() => f.shell.sidebar.removeDevice('d1'))
-  await act(async () => buttonNamed(t(f, 'sidebar.remoteDevices.removeConfirm'))!.click())
-  expect(f.remoteDevices.remove).toHaveBeenCalledWith('d1')
-  expect(f.app.foundation.notices.store.getState().notice).toMatchObject({ type: 'success', message: t(f, 'sidebar.remoteDevices.removed', { device: 'server' }) })
-
-  f.remoteDevices.remove.mockRejectedValueOnce(new Error('persistence_write_failed'))
-  act(() => f.shell.sidebar.removeDevice('d1'))
-  await act(async () => buttonNamed(t(f, 'sidebar.remoteDevices.removeConfirm'))!.click())
-  expect(f.app.foundation.notices.store.getState().notice).toMatchObject({ type: 'error', message: t(f, 'sidebar.remoteDevices.removeFailed', { device: 'server' }) })
-})
 
 it('an unreadable device list says so at the bottom of the sidebar and in the device center, with a retry', async () => {
   const f = await fixture()

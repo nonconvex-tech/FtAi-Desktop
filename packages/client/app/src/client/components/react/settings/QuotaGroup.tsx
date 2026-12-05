@@ -98,8 +98,8 @@ export function QuotaGroup() {
       action={
         <Button
           variant="outline"
-          size="lg"
-          className="h-8 shrink-0 gap-2 px-3"
+          size="md"
+          className="shrink-0 gap-2 px-3"
           disabled={state.quotaLoading}
           onClick={() => {
             void personal.loadQuota();
@@ -129,8 +129,8 @@ export function QuotaGroup() {
           </p>
           <Button
             variant="outline"
-            size="lg"
-            className="h-8 gap-2 px-3"
+            size="md"
+            className="gap-2 px-3"
             onClick={() => {
               void personal.loadQuota();
             }}

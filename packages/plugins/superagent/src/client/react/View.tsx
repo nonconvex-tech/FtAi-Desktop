@@ -6,8 +6,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Button, IconButton, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, Dialog, DialogContent, DialogDescription, DialogFooter,
-  DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, FeaturePage, Input, openExternal, Tooltip, TooltipContent, TooltipTrigger, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
+  Button, IconButton, ConfirmDialog, ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, FeaturePage, Input, openExternal, Tooltip, useFeatureActions, useMessages, useOpenInApp, useShellNotice,
 } from '@ftai/plugin-sdk/app'
 import { SessionChat, SessionStatusMark } from '@ftai/plugin-sdk-internal/app'
 import { IconAlertCircle, IconChevronDown, IconFilter, IconFilterFilled, IconRadar, IconSearch, IconSettings } from '@tabler/icons-react'
@@ -15,7 +15,7 @@ import type { Mode, SetupView, TicketAction, TicketView, UnappliedChanges } from
 import { FEATURE_ID } from './Settings.tsx'
 import { describeSetup, feedOn, groupOf, localize, selectedTicket, sourceFilters, sourceLabel, sourceReady, visibleTickets, type HostPort, type Runtime, type TicketFilter, type TicketGroup } from './runtime.ts'
 
-const buttonClass = 'h-8 shrink-0 gap-2 px-3'
+const buttonClass = 'shrink-0 gap-2 px-3'
 const MODES: readonly Mode[] = ['observe', 'auto']
 /** 左栏分组的先后：待我处理、进行中、建议、已结束。 */
 const GROUPS: readonly TicketGroup[] = ['needsMe', 'running', 'suggested', 'ended']
@@ -83,21 +83,19 @@ function useTicketActions(ticket: TicketView, host: HostPort, messages: MessageS
   return { busy, confirm, setConfirm, run, terminate }
 }
 
-function TerminateDialog({ confirm, busy, close, terminate, messages }: { confirm: UnappliedChanges | null; busy: boolean; close: () => void; terminate: () => void; messages: MessageScope }) {
+/** 终止前的确认；onConfirm 不返回 Promise，确认后立即关框，终止在后台进行。 */
+function TerminateDialog({ confirm, close, terminate, messages }: { confirm: UnappliedChanges | null; close: () => void; terminate: () => void; messages: MessageScope }) {
   const { t, n } = useMessages(messages)
   const count = confirm ? confirm.commits + (confirm.uncommitted ? 1 : 0) : 0
-  return <Dialog open={confirm !== null} onOpenChange={value => { if (!value) close() }}>
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>{t('ticket.terminateTitle')}</DialogTitle>
-        {confirm && <DialogDescription>{t('ticket.terminateUnapplied', { branch: confirm.branch, count: n(count) }, count)}</DialogDescription>}
-      </DialogHeader>
-      <DialogFooter>
-        <Button size="xl" variant="ghost" onClick={close}>{t('actions.cancel')}</Button>
-        <Button size="xl" variant="destructive" disabled={busy} onClick={() => { close(); terminate() }}>{t('ticket.terminate')}</Button>
-      </DialogFooter>
-    </DialogContent>
-  </Dialog>
+  return <ConfirmDialog
+    open={confirm !== null}
+    onOpenChange={value => { if (!value) close() }}
+    title={t('ticket.terminateTitle')}
+    description={confirm && t('ticket.terminateUnapplied', { branch: confirm.branch, count: n(count) }, count)}
+    confirmLabel={t('ticket.terminate')}
+    destructive
+    onConfirm={terminate}
+  />
 }
 
 /**
@@ -111,29 +109,25 @@ function TicketRow({ ticket, active, select, host, setup, messages }: { ticket: 
   const origin = ticket.origin
   const line = origin ? t('context.rowLine', { status: t(`status.${ticket.status}`), source: sourceLabel(origin.source, setup, m), author: origin.author }) : t(`status.${ticket.status}`)
   // 单行同首页侧栏：行上只有标题（与会话的运行、未读标记）；被截断的标题与「状态 · 来源 · 发起人」放进悬停提示
-  const button = <TooltipTrigger asChild>
-    <button type="button" data-sidebar="menu-button" data-size="sm" data-active={active} aria-current={active || undefined} className={ROW_CLASS} onClick={select}>
-      <span className="min-w-0 flex-1 truncate">{ticket.title}</span>
-      {ticket.sessionId && <SessionStatusMark sessionId={ticket.sessionId} />}
-    </button>
-  </TooltipTrigger>
-  const tip = <TooltipContent side="right" className="max-w-72">
+  const button = <button type="button" data-sidebar="menu-button" data-size="sm" data-active={active} aria-current={active || undefined} className={ROW_CLASS} onClick={select}>
+    <span className="min-w-0 flex-1 truncate">{ticket.title}</span>
+    {ticket.sessionId && <SessionStatusMark sessionId={ticket.sessionId} />}
+  </button>
+  const tip = <>
     <span className="block break-words">{ticket.title}</span>
     <span className="mt-0.5 block opacity-70">{line}</span>
-  </TooltipContent>
-  if (groupOf(ticket.status) === 'ended') return <Tooltip>{button}{tip}</Tooltip>
+  </>
+  if (groupOf(ticket.status) === 'ended') return <Tooltip content={tip} side="right">{button}</Tooltip>
   return <>
-    <Tooltip>
-      <ContextMenu>
+    <ContextMenu>
+      <Tooltip content={tip} side="right">
         <ContextMenuTrigger asChild>{button}</ContextMenuTrigger>
-        <ContextMenuContent className="min-w-32">
-          {/* 破坏性操作：红字，悬停浅红底（同自选的「删除」） */}
-          <ContextMenuItem className="text-destructive data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive" disabled={busy} onSelect={() => { void terminate() }}>{t('ticket.terminate')}</ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
-      {tip}
-    </Tooltip>
-    <TerminateDialog confirm={confirm} busy={busy} close={() => setConfirm(null)} terminate={() => { void run('terminate') }} messages={messages} />
+      </Tooltip>
+      <ContextMenuContent>
+        <ContextMenuItem destructive disabled={busy} onSelect={() => { void terminate() }}>{t('ticket.terminate')}</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+    <TerminateDialog confirm={confirm} close={() => setConfirm(null)} terminate={() => { void run('terminate') }} messages={messages} />
   </>
 }
 
@@ -143,7 +137,7 @@ function ModeMenu({ mode, host, messages }: { mode: Mode; host: HostPort; messag
   const { showNotice } = useShellNotice()
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button variant="ghost" size="md" className="window-no-drag shrink-0 gap-0.5 text-xs text-muted-foreground" aria-label={t('settings.mode')}>
+      <Button variant="subtle" size="md" className="window-no-drag shrink-0 gap-0.5" aria-label={t('settings.mode')}>
         {t(`settings.modes.${mode}`)}<IconChevronDown className="size-3" aria-hidden />
       </Button>
     </DropdownMenuTrigger>
@@ -207,7 +201,7 @@ function SetupCard({ setup, host, messages, configure }: { setup: SetupView; hos
   return <section className="mt-5 overflow-hidden rounded-md border border-border text-left">
     <header className="flex items-center gap-2 bg-muted/50 px-4 py-2">
       <h3 className="min-w-0 flex-1 text-sm font-medium">{t('setup.title')}</h3>
-      <Button variant="outline" size="lg" className={buttonClass} onClick={configure}>{t('setup.settings')}</Button>
+      <Button variant="outline" size="md" className={buttonClass} onClick={configure}>{t('setup.settings')}</Button>
     </header>
     <dl>
       {row(t('settings.mode'), <div className="-my-1 -ml-2"><ModeMenu mode={setup.mode} host={host} messages={messages} /></div>)}
@@ -225,9 +219,9 @@ function SetupCard({ setup, host, messages, configure }: { setup: SetupView; hos
 
 /** 左栏头部的一个图标按钮：带 tooltip 与可访问名称。 */
 function HeaderButton({ label, children, ...props }: { label: string; children: ReactNode } & ComponentPropsWithoutRef<'button'>) {
-  return <Tooltip><TooltipTrigger asChild>
+  return <Tooltip content={label}>
     <IconButton variant="ghost" size="sm" className="window-no-drag" label={label} {...props} icon={children} />
-  </TooltipTrigger><TooltipContent>{label}</TooltipContent></Tooltip>
+  </Tooltip>
 }
 
 /**
@@ -253,15 +247,17 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
         <div className="app-shell-context-header">
           <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t('page.title')}</h2>
           <DropdownMenu>
-            <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
+            <Tooltip content={t('filters.label')}><DropdownMenuTrigger asChild>
               <IconButton variant="ghost" size="sm" className="window-no-drag" label={t('filters.label')} icon={filtered ? <IconFilterFilled /> : <IconFilter />} />
-            </DropdownMenuTrigger></TooltipTrigger><TooltipContent>{t('filters.label')}</TooltipContent></Tooltip>
+            </DropdownMenuTrigger></Tooltip>
             <DropdownMenuContent align="end">
-              {/* 两组单选：分组与来源，可以叠加；SDK 没有菜单小标题，靠「全部分组」「全部来源」区分 */}
+              {/* 两组单选：分组与来源，可以叠加，各带小标题 */}
+              <DropdownMenuLabel>{t('filters.groupHeading')}</DropdownMenuLabel>
               <DropdownMenuRadioGroup value={filter.group} onValueChange={value => runtime.setFilter({ group: value as TicketFilter['group'] })}>
                 {(['all', ...GROUPS] as const).map(key => <DropdownMenuRadioItem key={key} value={key}>{t(key === 'all' ? 'filters.allGroups' : `list.${key}`)}</DropdownMenuRadioItem>)}
               </DropdownMenuRadioGroup>
               <DropdownMenuSeparator />
+              <DropdownMenuLabel>{t('filters.sourceHeading')}</DropdownMenuLabel>
               <DropdownMenuRadioGroup value={filter.source} onValueChange={value => runtime.setFilter({ source: value as TicketFilter['source'] })}>
                 {sourceFilters(snapshot?.setup).map(key => <DropdownMenuRadioItem key={key} value={key}>{key === 'all' ? t('filters.allSources') : sourceLabel(key, snapshot?.setup, m)}</DropdownMenuRadioItem>)}
               </DropdownMenuRadioGroup>
@@ -274,7 +270,7 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
           }}><IconSearch /></HeaderButton>
           <HeaderButton label={t('setup.settings')} onClick={configure}><IconSettings /></HeaderButton>
         </div>
-        {searchOpen && <Input autoFocus type="search" className="window-no-drag mb-1 h-8" aria-label={t('search.label')} placeholder={t('search.placeholder')} value={search} onChange={event => runtime.setSearch(event.target.value)} />}
+        {searchOpen && <Input autoFocus type="search" className="window-no-drag mb-1" aria-label={t('search.label')} placeholder={t('search.placeholder')} value={search} onChange={event => runtime.setSearch(event.target.value)} />}
         {host && snapshot && <SetupStatus setup={snapshot.setup} host={host} messages={messages} configure={configure} />}
       </div>
       <div className="window-no-drag min-h-0 flex-1 overflow-y-auto px-1">
@@ -312,8 +308,8 @@ function TicketPane({ ticket, host, setup, messages }: { ticket: TicketView; hos
       {ticket.origin && <OriginSource origin={ticket.origin} setup={setup} messages={messages} />}
       {ticket.judgment && <p className="whitespace-pre-wrap text-sm">{ticket.judgment}</p>}
       {suggested && <div className="flex flex-wrap gap-2 pt-1">
-        <Button variant="primary" size="lg" className={buttonClass} disabled={busy} onClick={() => { void run('accept') }}>{t('ticket.accept')}</Button>
-        <Button size="lg" variant="outline" className={buttonClass} disabled={busy} onClick={() => { void run('dismiss') }}>{t('ticket.dismiss')}</Button>
+        <Button variant="primary" size="md" className={buttonClass} disabled={busy} onClick={() => { void run('accept') }}>{t('ticket.accept')}</Button>
+        <Button size="md" variant="outline" className={buttonClass} disabled={busy} onClick={() => { void run('dismiss') }}>{t('ticket.dismiss')}</Button>
       </div>}
     </div>
   </FeaturePage>

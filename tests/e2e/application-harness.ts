@@ -7,7 +7,7 @@ import { createShell } from '@/stores/react/shell'
 import { ApplicationProvider } from '@/composables/react/useApplication'
 import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
 import { ShellProvider } from '@/composables/react/useShell'
-import { TooltipProvider } from '@/components/react/ui/Tooltip'
+import { TooltipProvider } from '../../packages/design-system/src/index.ts'
 import { createElement as h, type ReactNode } from 'react'
 
 /** 局部夹具不连接账号或模型；注入普通函数端口，组件、状态与资源生命周期使用产品实现。 */

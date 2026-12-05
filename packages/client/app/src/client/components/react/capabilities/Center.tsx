@@ -29,7 +29,6 @@ import {
   skillDisplayDescription,
   skillIssueKey,
 } from "@/lib/skill-presentation";
-import { cn } from "@ftai/design-system";
 import { marketplaceErrorCode } from "@/services/plugin-marketplace.service";
 import type { PackEntry, PackMarketEntry } from "@/services/plugin.service";
 import type { SkillEntry } from "@/services/skill.service";
@@ -42,11 +41,8 @@ import {
   configSummary,
   serverTitle,
 } from "../../app/mcp/mcp-presentation";
-import { Button } from "@ftai/design-system";
-import { Switch } from "../ui/Switch";
+import { Badge, Button, Skeleton, Switch, Tooltip, cn } from "@ftai/design-system";
 import { PageHeading } from "../ui/PageHeading";
-import { Skeleton } from "@ftai/design-system";
-import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { Install } from "./Install";
 import {
   CapabilitySearch,
@@ -752,7 +748,7 @@ function PluginCenter({
                               : "settings.enableItem",
                             { name },
                           )}
-                          onCheckedChange={(value) =>
+                          onChange={({ currentTarget: { checked: value } }) =>
                             void run(
                               () => cap.setPackEnabled(pack.id, value),
                               t(
@@ -766,9 +762,8 @@ function PluginCenter({
                         />
                         {updateItem && (
                           <Button
-                            variant="outline"
+                            variant="secondary"
                             size="xs"
-                            className="border-success/30 bg-success/10 text-success hover:bg-success/15 hover:text-success"
                             disabled={installBusy}
                             onClick={() =>
                               void install(updateItem.entry, true)
@@ -835,8 +830,8 @@ function PluginCenter({
               </div>
               <Button
                 variant="outline"
-                size="lg"
-                className="h-7 shrink-0 rounded-full border-destructive/40 text-xs hover:bg-destructive/10"
+                size="sm"
+                className="shrink-0"
                 onClick={() => void refresh(true)}
               >
                 {t("common.retry")}
@@ -876,8 +871,8 @@ function PluginCenter({
               </p>
               <Button
                 variant="ghost"
-                size="lg"
-                className="mt-3 h-7.5 rounded-full text-xs"
+                size="md"
+                className="mt-3"
                 onClick={() => {
                   onQuery("");
                   setCategory("all");
@@ -921,6 +916,10 @@ function MarketRow({
 }) {
   const { t } = useCoreMessages(),
     { entry, status } = item,
+    // 安装、更新进行中仍画发起它的那个按钮（loading 转圈、宽度不变），按条目原本的状态选按钮；
+    // loading 自己拦截点击并保留焦点，所以进行中的这一个不再叠 disabled
+    pending = status === "installing",
+    base = pending ? entry.status : status,
     name = pluginDisplayName(entry, t),
     description = pluginDisplayDescription(entry, t),
     caps = marketDisplayVersion(entry)?.capabilities;
@@ -990,51 +989,29 @@ function MarketRow({
       </div>
       <Stop>
         <div className="shrink-0">
-          {status === "installing" ? (
+          {base === "updateAvailable" ? (
             <Button
               variant="secondary"
-              size="lg"
-              disabled
-              className="h-7.5 shrink-0 rounded-full bg-muted px-3.5 text-xs font-medium text-muted-foreground"
-            >
-              <IconLoader2 className="mr-1 size-3 animate-spin" />
-              {t("settings.pluginSettings.marketplace.installing")}
-            </Button>
-          ) : status === "updateAvailable" ? (
-            <Button
-              variant="primary"
-              size="lg"
-              disabled={disabled}
-              className="h-7.5 shrink-0 cursor-pointer rounded-full bg-success px-3.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-success/90"
+              size="md"
+              loading={pending}
+              disabled={disabled && !pending}
+              icon={<IconCircleArrowUp />}
               onClick={() => onUpdate(entry)}
             >
-              <IconCircleArrowUp className="mr-1 size-3.5" />
               {t("settings.pluginSettings.marketplace.update")}
             </Button>
-          ) : status === "installed" ? (
-            <Button
-              variant="outline"
-              size="lg"
-              className="h-7.5 shrink-0 cursor-pointer rounded-full px-3 text-xs text-muted-foreground hover:text-foreground"
-              onClick={onOpen}
-            >
+          ) : base === "installed" ? (
+            <Button variant="secondary" size="md" onClick={onOpen}>
               {t("capabilityCenter.packs.manage")}
             </Button>
-          ) : status === "incompatible" ? (
-            <Button
-              variant="secondary"
-              size="lg"
-              disabled
-              className="h-7.5 shrink-0 rounded-full bg-muted px-3 text-xs font-medium text-muted-foreground"
-            >
-              {t("capabilityCenter.packs.updateAppRequired")}
-            </Button>
+          ) : base === "incompatible" ? (
+            <Badge>{t("capabilityCenter.packs.updateAppRequired")}</Badge>
           ) : (
             <Button
-              variant="outline"
-              size="lg"
-              disabled={disabled}
-              className="h-7.5 shrink-0 cursor-pointer rounded-full border-border/80 bg-secondary/80 px-3.5 text-xs font-semibold text-foreground shadow-2xs hover:border-foreground/30 hover:bg-secondary active:scale-95"
+              variant="secondary"
+              size="md"
+              loading={pending}
+              disabled={disabled && !pending}
               onClick={() => onInstall(entry)}
             >
               {t("settings.pluginSettings.marketplace.install")}
@@ -1325,24 +1302,21 @@ function SkillCenterRow({
           </span>
           {skill.userInvocable && (
             <Stop>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className="soft-ring inline-flex shrink-0 cursor-pointer items-center rounded-md border border-border/60 bg-background px-1.5 py-0.5 font-mono text-2xs text-muted-foreground hover:border-border-heavy hover:text-foreground focus-visible:soft-ring-active"
-                    aria-label={t("capabilityCenter.skills.copyCommand", {
-                      name: skill.name,
-                    })}
-                    onClick={() => void copyCommand()}
-                  >
-                    /{skill.name}
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent side="top">
-                  {t("capabilityCenter.skills.copyCommand", {
+              <Tooltip
+                content={t("capabilityCenter.skills.copyCommand", {
+                  name: skill.name,
+                })}
+              >
+                <button
+                  type="button"
+                  className="soft-ring inline-flex shrink-0 cursor-pointer items-center rounded-md border border-border/60 bg-background px-1.5 py-0.5 font-mono text-2xs text-muted-foreground hover:border-border-strong hover:text-foreground focus-visible:soft-ring-active"
+                  aria-label={t("capabilityCenter.skills.copyCommand", {
                     name: skill.name,
                   })}
-                </TooltipContent>
+                  onClick={() => void copyCommand()}
+                >
+                  /{skill.name}
+                </button>
               </Tooltip>
             </Stop>
           )}
@@ -1364,19 +1338,16 @@ function SkillCenterRow({
             </StatusBadge>
           )}
           {skill.shadowedBy && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span>
-                  <StatusBadge tone="warning">
-                    {t("capabilityCenter.skills.shadowed")}
-                  </StatusBadge>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="top" className="max-w-sm break-all">
-                {t("capabilityCenter.skills.shadowedBy", {
-                  path: skill.shadowedBy,
-                })}
-              </TooltipContent>
+            <Tooltip
+              content={t("capabilityCenter.skills.shadowedBy", {
+                path: skill.shadowedBy,
+              })}
+            >
+              <span>
+                <StatusBadge tone="warning">
+                  {t("capabilityCenter.skills.shadowed")}
+                </StatusBadge>
+              </span>
             </Tooltip>
           )}
           {parentDisabled && (
@@ -1397,7 +1368,7 @@ function SkillCenterRow({
             skill.enabled ? "settings.disableItem" : "settings.enableItem",
             { name },
           )}
-          onCheckedChange={onToggle}
+          onChange={(event) => onToggle(event.currentTarget.checked)}
         />
       </Stop>
     </div>
@@ -1542,8 +1513,8 @@ function McpCenter({
             />
             <Button
               variant="primary"
-              size="lg"
-              className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
+              size="md"
+              className="shrink-0 cursor-pointer gap-1 px-3.5"
               aria-label={t("capabilityCenter.mcp.add")}
               onClick={() => cap.navigate({ tab: "mcp", editor: "new" })}
             >
@@ -1712,28 +1683,28 @@ function McpCenterRow({
             status.needsLogin ? (
               <Button
                 variant="outline"
-                size="md"
-                className="h-7 gap-1 border-warning/35 bg-warning/10 px-2.5 text-xs text-warning hover:bg-warning/15 hover:text-warning"
+                size="sm"
+                className="gap-1 px-2.5"
                 disabled={oauthPending}
                 onClick={() => void run(() => cap.login(server.name))}
               >
                 {oauthPending ? (
-                  <IconLoader2 className="size-3.5 animate-spin" />
+                  <IconLoader2 className="animate-spin" />
                 ) : (
-                  <IconKey className="size-3.5" />
+                  <IconKey />
                 )}
                 {t("capabilityCenter.mcp.loginAction")}
               </Button>
             ) : (
               <Button
                 variant="outline"
-                size="md"
-                className="h-7 gap-1 px-2.5 text-xs"
+                size="sm"
+                className="gap-1 px-2.5"
                 disabled={retrying}
                 onClick={() => void run(() => cap.reloadMcp())}
               >
                 <IconRefresh
-                  className={cn("size-3.5", retrying && "animate-spin")}
+                  className={retrying ? "animate-spin" : undefined}
                 />
                 {t("capabilityCenter.mcp.retry")}
               </Button>
@@ -1741,9 +1712,9 @@ function McpCenterRow({
           )}
           {!server.pack && (
             <Button
-              variant="ghost"
-              size="md"
-              className="h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              variant="subtle"
+              size="sm"
+              className="px-2.5"
               aria-label={t("common.edit")}
               onClick={() =>
                 cap.navigate({
@@ -1753,7 +1724,7 @@ function McpCenterRow({
                 })
               }
             >
-              <IconPencil className="mr-1 size-3.5" />
+              <IconPencil className="mr-1" />
               {t("capabilityCenter.mcp.editAction")}
             </Button>
           )}
@@ -1764,7 +1735,7 @@ function McpCenterRow({
               enabled ? "settings.disableItem" : "settings.enableItem",
               { name: title },
             )}
-            onCheckedChange={(value) =>
+            onChange={({ currentTarget: { checked: value } }) =>
               void run(
                 () => cap.setMcpEnabled(server.name, value, server.pack),
                 t(

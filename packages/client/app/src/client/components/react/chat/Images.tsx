@@ -5,9 +5,7 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { browserScreenshotAttachment } from '@/lib/chat-browser-activity'
 import { chatImageDrag } from '@/lib/chat-image-drag'
 import type { TrajectoryImage } from '@/lib/tool-image'
-import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '../ui/Dialog'
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/HoverCard'
-import { Button, IconButton } from '@ftai/design-system'
+import { Button, Dialog, DialogClose, DialogOpenMark, DialogPrimitive, DialogTrigger, EscapeLayer, HoverCard, HoverCardContent, HoverCardTrigger, IconButton, usePortalContainer } from '@ftai/design-system'
 
 export interface MessageImageInput {
   id?: string
@@ -28,7 +26,7 @@ const PEEK_OPEN_DELAY = 300
 
 /** 图片只来自本机/宿主附件或 data URL；模型给的网络地址不会作为 img.src 发请求。 */
 export function MessageImage({ source, path, attachment, name, thumbnail = false, compact = false, hideMissing = false, gallery, index = 0, openLabel, title: lightboxTitle, downloadable = true, downloadName, dragPath, onUnavailable, draggable = true, buttonClassName, imageClassName = INLINE_IMAGE_CLASS, badge, peek = false }: MessageImageInput & { thumbnail?: boolean; compact?: boolean; hideMissing?: boolean; gallery?: readonly MessageImageInput[]; index?: number; openLabel?: string; title?: string; downloadable?: boolean; downloadName?: string; dragPath?: string; onUnavailable?(): void; draggable?: boolean; buttonClassName?: string; imageClassName?: string; badge?: string; /** 悬停时在上方浮出放大的预览卡（只给轨迹里的小缩略图用）。 */ peek?: boolean }) {
-  const application = useApplication(), { t, n } = useCoreMessages()
+  const application = useApplication(), { t, n } = useCoreMessages(), container = usePortalContainer()
   const direct = !attachment && !path && source?.startsWith('data:image/') ? source : undefined
   const [url, setUrl] = useState<string | undefined>(direct), [failed, setFailed] = useState(false), [resolved, setResolved] = useState(Boolean(direct)), [downloading, setDownloading] = useState(false), [open, setOpen] = useState(false), [activeIndex, setActiveIndex] = useState(index), [shown, setShown] = useState<{ index: number; url?: string }>()
   const [zoom, setZoom] = useState(1), [natural, setNatural] = useState({ width: 0, height: 0 }), [viewport, setViewport] = useState<HTMLDivElement | null>(null), [viewportSize, setViewportSize] = useState({ width: 0, height: 0 }), [panning, setPanning] = useState(false)
@@ -145,8 +143,12 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
       </HoverCardContent>
     </HoverCard> : trigger}
     {/* 覆盖整个内容区的全屏灯箱（对齐 Claude Code：深色遮罩、圆角图片、底栏说明与页码）：适配显示、缩放、
-        放大后拖拽平移、多图翻页；点击图片与控件以外的空白遮罩关闭。 */}
-    <DialogContent hideClose aria-describedby={undefined} overlayClassName="bg-(--lightbox-backdrop)" className="react-image-lightbox left-0 top-0 h-screen w-screen max-w-none max-h-none! translate-x-0 translate-y-0 gap-0 rounded-none! bg-transparent p-0 shadow-none" onKeyDown={event => {
+        放大后拖拽平移、多图翻页；点击图片与控件以外的空白遮罩关闭。
+        设计系统的对话框是居中卡片，灯箱用 Radix 原语自拼：深色遮罩、无外壳、无右上角关闭键，进出场只淡入淡出；
+        Esc 交还（EscapeLayer）、打开登记（DialogOpenMark）与挂载点照设计系统的对话框接上。 */}
+    <EscapeLayer>{layer => <DialogPrimitive.Portal container={container}>
+    <DialogPrimitive.Overlay className="fixed inset-0 z-(--z-overlay) bg-(--lightbox-backdrop) data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out" />
+    <DialogPrimitive.Content {...layer} aria-describedby={undefined} className="window-no-drag-clip fixed inset-0 z-(--z-overlay) outline-none data-[state=open]:animate-fade-in data-[state=closed]:animate-fade-out" onKeyDown={event => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
       event.preventDefault(); show(activeIndex + (event.key === 'ArrowLeft' ? -1 : 1))
     }} onPointerDown={event => {
@@ -168,6 +170,7 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
       }
       if (isBackdropTarget(event.target, event.currentTarget)) { event.stopPropagation(); closeLightbox() }
     }}>
+      <DialogOpenMark />
       <div className="absolute right-4 top-3 z-20 flex gap-1">
         {canDownload && <IconButton size="lg" variant="ghost" className="lightbox-control" disabled={downloading} label={t('common.lightbox.download')} onClick={download} icon={downloading ? <IconLoader2 className="animate-spin" aria-hidden="true" /> : <IconDownload aria-hidden="true" />} />}
         <DialogClose asChild><IconButton size="lg" variant="ghost" className="lightbox-control" label={t('common.close')} icon={<IconX aria-hidden="true" />} /></DialogClose>
@@ -180,7 +183,7 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
       </div>
       {/* 底栏三列：左说明、中页码（多张时）、右缩放。底栏本身不接指针，空白处的点击落到遮罩上照常关闭。 */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 grid h-14 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 px-4">
-        <DialogTitle className="lightbox-caption truncate">{captionAt(activeIndex)}</DialogTitle>
+        <DialogPrimitive.Title className="lightbox-caption truncate">{captionAt(activeIndex)}</DialogPrimitive.Title>
         {count > 1 ? <div className="pointer-events-auto flex items-center gap-1">
           <IconButton size="sm" variant="ghost" className="lightbox-control" disabled={activeIndex <= 0} label={t('common.lightbox.previousImage')} onClick={() => show(activeIndex - 1)} icon={<IconChevronLeft aria-hidden="true" />} />
           <span className="lightbox-caption px-1 tabular-nums">{t('common.lightbox.position', { index: n(activeIndex + 1), count: n(count) })}</span>
@@ -192,7 +195,8 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
           <IconButton size="sm" variant="ghost" className="lightbox-control" disabled={percent >= 400} label={t('common.lightbox.zoomIn')} onClick={() => setAbsoluteScale(Math.min(400, Math.max(10, percent + 25)) / 100)} icon={<IconPlus aria-hidden="true" />} />
         </div>
       </div>
-    </DialogContent>
+    </DialogPrimitive.Content>
+    </DialogPrimitive.Portal>}</EscapeLayer>
   </Dialog>
 }
 

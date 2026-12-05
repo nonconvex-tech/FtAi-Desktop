@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactElement } from 'react'
 import { useStore } from 'zustand'
 import {
   IconAdjustmentsHorizontal,
@@ -22,9 +22,8 @@ import { deviceHealth } from '@/lib/remote-device-status'
 import { DeviceStatusDot, deviceHealthKey } from '../remote/DeviceStatus'
 import type { ReactShell } from '@/stores/react/shell'
 import type { Aggregate, SessionStatus, SidebarOrganization } from '@/lib/sidebar-sessions'
-import { Button, IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import {
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -32,8 +31,10 @@ import {
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuTrigger
-} from '../ui/DropdownMenu'
+  DropdownMenuTrigger,
+  IconButton,
+  Tooltip
+} from '@ftai/design-system'
 
 /** 侧栏会话列表的小部件：头部「需要处理」开关、分区头组织菜单、行上的状态与设备标、组头聚合、批量栏。 */
 
@@ -43,13 +44,8 @@ const pillTone: Record<'question' | 'approval', string> = {
   approval: `${pillBase} bg-success/12 text-success`
 }
 
-function Tip({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>{children}</TooltipTrigger>
-      <TooltipContent side="top">{label}</TooltipContent>
-    </Tooltip>
-  )
+function Tip({ label, children }: { label: string; children: ReactElement }) {
+  return <Tooltip content={label}>{children}</Tooltip>
 }
 
 /** 一条会话此刻的状态标，规则同侧栏会话行（没连上的设备上的、空闲的不画）；给一方插件自己的会话列表用。 */
@@ -154,7 +150,7 @@ export function DrivenMark({ feature }: { feature: string }) {
   )
 }
 
-const headerButton = 'window-no-drag icon-button-tertiary rounded-md hover:bg-sidebar-row-fill-strong'
+const headerButton = 'window-no-drag'
 
 /** 头部的「需要处理」开关：数字是待处理与未读的会话数（运行中不计）。 */
 export function AttentionToggle({ shell, count }: { shell: ReactShell; count: number }) {
@@ -162,12 +158,12 @@ export function AttentionToggle({ shell, count }: { shell: ReactShell; count: nu
   const on = useStore(shell.sidebar.store, (state) => state.attention)
   const label = count ? t('sidebar.attention.toggleCount', { count: n(count) }) : t('sidebar.attention.toggle')
   return (
+    // 28px 档：只有图标时内边距 6px + 16px 图标正好是与分区头其他图标按钮同尺寸的方块，有计数时随内容变宽；同一个元素切换，计数变化时焦点不丢
     <Tip label={label}>
-      {/* 有计数时按钮变宽，没有时是与分区头其他图标按钮同尺寸的方块；同一个元素切换，计数变化时焦点不丢 */}
       <Button
-        variant="ghost"
+        variant="subtle"
         size="sm"
-        className={`${headerButton} ${count ? 'gap-1 px-1.5' : 'w-control-sm px-0'} [&_svg]:size-4`}
+        className={`${headerButton} gap-1 px-1.5`}
         aria-label={label}
         aria-pressed={on}
         onClick={shell.sidebar.toggleAttention}
@@ -204,14 +200,14 @@ export function OrganizeMenu({
         <DropdownMenu open={open} onOpenChange={setOpen}>
           <DropdownMenuTrigger asChild>
             <IconButton
-              variant="ghost"
+              variant="subtle"
               size="xs"
-              className={`text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${open ? 'opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'}`}
+              className={`${open ? 'opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'}`}
               label={t('sidebar.organize.title')}
               icon={<IconAdjustmentsHorizontal className="size-3.5" />}
             />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="min-w-44">
+          <DropdownMenuContent align="start">
             <DropdownMenuLabel>{t('sidebar.organize.title')}</DropdownMenuLabel>
             <DropdownMenuRadioGroup
               value={shown}
@@ -226,8 +222,7 @@ export function OrganizeMenu({
             {onViewArchived && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={onViewArchived}>
-                  <IconArchive className="size-4" />
+                <DropdownMenuItem icon={<IconArchive />} onSelect={onViewArchived}>
                   {t('sidebar.viewArchived')}
                 </DropdownMenuItem>
               </>
@@ -255,24 +250,24 @@ export function BatchBar({ shell, ids, allPinned }: { shell: ReactShell; ids: re
       </div>
       <div className="flex flex-wrap items-center gap-1">
         <Button variant="ghost" size="sm" className="gap-1 px-1.5" onClick={() => void sidebar.batchPin(ids)}>
-          <IconPinned className="size-3.5" />
+          <IconPinned />
           {t(allPinned ? 'sidebar.batch.unpin' : 'sidebar.batch.pin')}
         </Button>
         <Button variant="ghost" size="sm" className="gap-1 px-1.5" onClick={() => sidebar.batchRead(ids)}>
-          <IconCheck className="size-3.5" />
+          <IconCheck />
           {t('sidebar.batch.read')}
         </Button>
         <Button variant="ghost" size="sm" className="gap-1 px-1.5" onClick={() => void sidebar.requestBatchArchive(ids)}>
-          <IconArchive className="size-3.5" />
+          <IconArchive />
           {t('sidebar.batch.archive')}
         </Button>
         <Button
-          variant="ghost"
+          variant="destructive-ghost"
           size="sm"
-          className="gap-1 px-1.5 text-destructive hover:text-destructive"
+          className="gap-1 px-1.5"
           onClick={() => void sidebar.requestBatchDelete(ids)}
         >
-          <IconTrash className="size-3.5" />
+          <IconTrash />
           {t('sidebar.batch.delete')}
         </Button>
       </div>

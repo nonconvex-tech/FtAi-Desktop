@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement as h } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Select } from '@/components/react/ui/Select'
+import { Select } from '../packages/design-system/src/index.ts'
 import { renderFixture } from './helpers/react-render'
 
 const cleanup: (() => Promise<void>)[] = []

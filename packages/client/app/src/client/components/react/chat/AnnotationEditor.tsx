@@ -14,8 +14,7 @@ import { annotationDockSide } from '@/lib/chat-quote-menu'
 import { normalizeReferenceComment } from '@/lib/chat-reference'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Button, IconButton } from '@ftai/design-system'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { Button, IconButton, Tooltip } from '@ftai/design-system'
 
 interface Placement {
   left: number
@@ -360,37 +359,39 @@ export function AnnotationEditor({
                     save(event.metaKey)
                   }}
                 />
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span className="inline-flex shrink-0">
-                      <IconButton
-                        variant="primary"
-                        size="xl"
-                        className="size-7 shrink-0 bg-foreground text-background shadow-none hover:bg-foreground/90 hover:text-background active:bg-foreground/80"
-                        disabled={!draft.trim()}
-                        label={t(
-                          command
-                            ? 'chat.quote.sendCommentAction'
-                            : 'chat.quote.saveCommentAction',
-                        )}
-                        onClick={(event) => save(command || event.metaKey)}
-                       icon={command ? (
-                          <IconArrowUp className="size-4" />
-                        ) : (
-                          <IconCheck className="size-4" />
-                        )} />
+                {/* 两个动作各带快捷键，超出 Tooltip 单个 shortcut 的表达：两组并排，键位沿用提示里快捷键的淡色。 */}
+                <Tooltip
+                  side="top"
+                  align="end"
+                  content={
+                    <span className="flex gap-3">
+                      <span>
+                        {t('chat.quote.saveCommentAction')} <kbd className="font-sans text-background/60">↵</kbd>
+                      </span>
+                      <span>
+                        {t('chat.quote.sendCommentAction')} <kbd className="font-sans text-background/60">⌘↵</kbd>
+                      </span>
                     </span>
-                  </TooltipTrigger>
-                  <TooltipContent side="top" align="end" className="flex items-center gap-3 text-xs">
-                    <span className="flex items-center gap-2">
-                      <span>{t('chat.quote.saveCommentAction')}</span>
-                      <kbd className="rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">↵</kbd>
-                    </span>
-                    <span className="flex items-center gap-2">
-                      <span>{t('chat.quote.sendCommentAction')}</span>
-                      <kbd className="rounded-full bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">⌘↵</kbd>
-                    </span>
-                  </TooltipContent>
+                  }
+                >
+                  <span className="inline-flex shrink-0">
+                    <IconButton
+                      variant="primary"
+                      size="sm"
+                      className="shrink-0"
+                      disabled={!draft.trim()}
+                      label={t(
+                        command
+                          ? 'chat.quote.sendCommentAction'
+                          : 'chat.quote.saveCommentAction',
+                      )}
+                      onClick={(event) => save(command || event.metaKey)}
+                     icon={command ? (
+                        <IconArrowUp />
+                      ) : (
+                        <IconCheck />
+                      )} />
+                  </span>
                 </Tooltip>
               </div>
             ) : (
@@ -418,8 +419,7 @@ export function AnnotationEditor({
                 <div className="mt-auto flex items-center justify-between gap-2 px-3 pb-3">
                   <IconButton
                     size="xs"
-                    variant="ghost"
-                    className="text-foreground hover:bg-transparent hover:text-foreground active:bg-transparent"
+                    variant="subtle"
                     label={t('chat.quote.deleteAnnotation')}
                     onClick={() => {
                       if (sessionId)
@@ -430,17 +430,17 @@ export function AnnotationEditor({
                   />
                   <div className="flex items-center gap-2">
                     <Button
-                      size="md"
+                      size="sm"
                       variant="outline"
-                      className="h-7 px-3"
+                      className="px-3"
                       onClick={() => composer.closeAnnotation()}
                     >
                       {t('common.cancel')}
                     </Button>
                     <Button
                       variant="primary"
-                      size="md"
-                      className="h-7 bg-foreground px-3 text-background shadow-none hover:bg-foreground/90 hover:text-background active:bg-foreground/80"
+                      size="sm"
+                      className="px-3"
                       disabled={!changed}
                       onClick={() => save()}
                     >

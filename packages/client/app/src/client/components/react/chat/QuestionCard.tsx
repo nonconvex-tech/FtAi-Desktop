@@ -22,8 +22,7 @@ import {
   questionAnswers,
   type QuestionForm,
 } from '@/stores/react/question-form'
-import { Button, IconButton } from '@ftai/design-system'
-import { Input } from '../ui/Input'
+import { Button, IconButton, Input } from '@ftai/design-system'
 import { AgentInteractionCard } from './AgentInteractionCard'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
 import { Markdown } from './Markdown'
@@ -311,8 +310,7 @@ export function QuestionCard({
                     </span>
                     <IconButton
                       size="xs"
-                      variant="ghost"
-                      className="text-muted-foreground hover:text-foreground"
+                      variant="subtle"
                       label={t('chat.questions.removeCustomAnswer', {
                         answer: question.isSecret
                           ? t('chatContent.answerHidden')
@@ -356,10 +354,13 @@ export function QuestionCard({
                       aria-hidden
                     />
                   </span>
+                  {/* 整行就是输入框：选中与聚焦由行的高亮表示，用无边框形态；不留左右内边距、字号同选项文字，与上面各选项对齐 */}
                   <Input
+                    borderless
+                    size="xs"
                     value={answer.draft}
                     type={question.isSecret ? 'password' : 'text'}
-                    className="agent-interaction-manual-input h-5 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 py-0"
+                    className="min-w-0 flex-1 px-0 text-body"
                     placeholder={t('chat.questions.manualInputPlaceholder')}
                     aria-label={t('chat.questions.manualInputPlaceholder')}
                     onFocus={() => {
@@ -395,8 +396,7 @@ export function QuestionCard({
                   {question.isMultiSelect && (
                     <IconButton
                       size="xs"
-                      variant="ghost"
-                      className="text-muted-foreground hover:text-foreground"
+                      variant="subtle"
                       disabled={!answer.draft.trim()}
                       label={t('chat.questions.addCustomAnswer')}
                       onClick={add}

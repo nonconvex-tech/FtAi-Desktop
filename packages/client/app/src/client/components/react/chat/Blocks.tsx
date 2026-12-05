@@ -25,8 +25,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useClipboard } from '@/composables/react/useClipboard'
 import { useOptionalShell } from '@/composables/react/useShell'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
-import { Button, IconButton } from '@ftai/design-system'
+import { Button, IconButton, Tooltip } from '@ftai/design-system'
 import { FilePathLabel } from '../panels/FilePathLabel'
 import { Markdown, type MarkdownStockCards } from './Markdown'
 import { MessageImage, ToolResultImages, TrajectoryThumbnails } from './Images'
@@ -37,8 +36,9 @@ import { dedupeTrajectoryImages, legacyReadImagePath, toolTrajectoryImages } fro
 
 export function CopyButton({ text }: { text: string }) {
   const { copied, copy } = useClipboard(), { t } = useCoreMessages()
-  // 消息操作行的小按钮：20px、muted-foreground/80，复制成功的对勾用 success 色。
-  return <Tooltip><TooltipTrigger asChild><IconButton size="xs" variant="ghost" className="size-5 text-muted-foreground/80" label={t(copied ? 'common.copied' : 'common.copy')} title={t(copied ? 'common.copied' : 'common.copy')} onClick={() => void copy(text)} icon={copied ? <IconCheck className="size-3.5 text-success" aria-hidden="true" /> : <IconCopy className="size-3.5" aria-hidden="true" />} /></TooltipTrigger><TooltipContent>{t(copied ? 'common.copied' : 'common.copy')}</TooltipContent></Tooltip>
+  // 消息操作行的小按钮：inline 档、muted-foreground/80，复制成功的对勾用 success 色。
+  const label = t(copied ? 'common.copied' : 'common.copy')
+  return <Tooltip content={label}><IconButton variant="subtle" size="inline" label={label} title={label} onClick={() => void copy(text)} icon={copied ? <IconCheck className="text-success" aria-hidden="true" /> : <IconCopy aria-hidden="true" />} /></Tooltip>
 }
 export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorInfo; retryCount?: number; sessionId?: string }) {
   const { t } = useCoreMessages(), application = useApplication(), shell = useOptionalShell(), { copied, copy } = useClipboard()
@@ -65,13 +65,13 @@ export function ErrorCard({ error, retryCount, sessionId }: { error: ChatErrorIn
       <p className="mt-0.5 whitespace-pre-wrap text-sm leading-5 text-muted-foreground">{t(text.key, text.params)}</p>
       {/* 标题已表达错误类型，首屏只留帮助判断下一步的 HTTP 状态。 */}
       {status && <div className="mt-1.5 text-2xs text-muted-foreground">HTTP {status}</div>}
-      {quota && <Button variant="outline" size="md" className="mt-2 h-7 gap-1.5 px-2.5 text-2xs" onClick={() => shell.openSettings('account')}><IconWallet className="size-3" aria-hidden="true" />{t('chat.error.card.openQuotaSettings')}</Button>}
+      {quota && <Button variant="outline" size="xs" className="mt-2 gap-1.5 px-2.5" onClick={() => shell.openSettings('account')}><IconWallet className="size-3" aria-hidden="true" />{t('chat.error.card.openQuotaSettings')}</Button>}
       {details && <details className="group/details mt-1.5 max-w-full">
         <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm px-1.5 py-0.5 text-2xs text-muted-foreground soft-ring hover:bg-accent/40 hover:text-foreground focus-visible:soft-ring-active [&::-webkit-details-marker]:hidden"><IconChevronDown className="size-3 shrink-0 group-open/details:rotate-180" aria-hidden="true" /><span>{t('chat.error.card.technicalDetails')}</span></summary>
         <div className="mt-1 max-w-full">
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span className="text-2xs text-muted-foreground">{t('chat.error.card.troubleshootingOnly')}</span>
-            <Button variant="ghost" size="md" className="h-6 shrink-0 gap-1 px-2.5! text-2xs text-muted-foreground hover:bg-transparent! hover:text-foreground! active:bg-transparent!" onClick={() => void copy(diagnostic)}><IconCopy className="size-3" aria-hidden="true" />{t(copied ? 'common.copied' : 'chat.error.card.copyDetails')}</Button>
+            <Button variant="subtle" size="xs" className="shrink-0 gap-1 px-2.5!" onClick={() => void copy(diagnostic)}><IconCopy className="size-3" aria-hidden="true" />{t(copied ? 'common.copied' : 'chat.error.card.copyDetails')}</Button>
           </div>
           <pre className="mt-1 max-h-36 max-w-full overflow-auto whitespace-pre-wrap break-words text-2xs leading-4 text-muted-foreground">{details}</pre>
         </div>
@@ -279,7 +279,7 @@ export const Tool = memo(function Tool(props: ToolProps) {
   if (isHandbackCall(props.item)) return null
   if (props.item.type === 'mcpToolCall' && isVisualizeMcpTool(props.item.server, props.item.tool)) {
     if (!props.sessionId || props.item.status === 'failed') return null
-    return <div className="my-1 min-w-0" data-tool-id={props.item.id}><McpAppAnchor sessionId={props.sessionId} item={props.item} className="" /></div>
+    return <div className="my-1 min-w-0" data-tool-id={props.item.id}><McpAppAnchor sessionId={props.sessionId} item={props.item} /></div>
   }
   return <ToolCall {...props} />
 })

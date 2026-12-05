@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { PresentedChatMessage } from '@/lib/chat-turn-presentation'
 import { conversationTurns, turnPreview, type ConversationTurn } from '@/composables/react/chat-presentation'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@ftai/design-system'
 
 /** 少于这么多轮不显示：一两屏就看得完，导航条只是噪音（同 Codex）。 */
 const MIN_TURNS = 4
@@ -130,15 +130,16 @@ export const TurnRail = memo(function TurnRail({ entries, host, column, bottomIn
           current={!!current && index >= current[0] && index <= current[1]} tabStop={index === tabStop} onHover={setHovered} onFocus={setFocused} onJump={jump} />
       })}
     </div>
-    {/* 单一共享委托 Tooltip：200 轮对话不再挂 200 个独立 Radix Tooltip 状态机，只在悬停或键盘聚焦时按需挂出 1 个。 */}
-    {previewOpen && pointedTurn && anchor && <Tooltip open onOpenChange={open => { if (!open) closePreview() }}>
-      <TooltipTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={{ left: anchor.left, top: anchor.top, width: anchor.width, height: anchor.height }} /></TooltipTrigger>
-      <TooltipContent side="right" className="w-80 max-w-[calc(100vw-1rem)] py-2"><TurnPreview turn={pointedTurn} /></TooltipContent>
-    </Tooltip>}
+    {/* 单一共享的预览卡：200 轮对话不挂 200 个独立的浮层状态机，只在悬停或键盘聚焦时按需挂出 1 个。
+        预览是两行摘录的卡片而不是纯文字标签，用 HoverCard；开合由上面的计时与指向状态受控，锚点是与横线同位的隐形占位。 */}
+    {previewOpen && pointedTurn && anchor && <HoverCard open onOpenChange={open => { if (!open) closePreview() }}>
+      <HoverCardTrigger asChild><span aria-hidden="true" className="pointer-events-none absolute" style={{ left: anchor.left, top: anchor.top, width: anchor.width, height: anchor.height }} /></HoverCardTrigger>
+      <HoverCardContent side="right" className="w-80 max-w-[calc(100vw-1rem)]"><TurnPreview turn={pointedTurn} /></HoverCardContent>
+    </HoverCard>}
   </nav>
 })
 
-/** 单个横线按钮不挂独立 Tooltip 且只接收 turnId，流式增量不重绘已有轮次按钮。 */
+/** 单个横线按钮不挂独立的预览且只接收 turnId，流式增量不重绘已有轮次按钮。 */
 const RailItem = memo(function RailItem({ index, turnId, distance, current, tabStop, onHover, onFocus, onJump }: {
   index: number; turnId: string; distance?: number; current: boolean; tabStop: boolean
   onHover: (index: number) => void; onFocus: (index: number) => void; onJump: (id: string) => void

@@ -1,20 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useStore } from "zustand";
-import {
-  IconChevronDown,
-  IconChevronUp,
-  IconRefresh,
-  IconTrash,
-} from "@tabler/icons-react";
+import { IconRefresh, IconTrash } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { worktreeNeedsAttention } from "@/services/worktree.service";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button, IconButton } from "@ftai/design-system";
-import { Input } from "../ui/Input";
-import { Switch } from "../ui/Switch";
+import { Button, NumberField, Switch } from "@ftai/design-system";
 import { Confirmation } from "../capabilities/common";
 
 export function WorktreeSettings() {
@@ -23,7 +16,6 @@ export function WorktreeSettings() {
     state = useStore(controller.store),
     sessions = useStore(app.workspace.store, (state) => state.sessions),
     { t } = useCoreMessages();
-  const [limit, setLimit] = useState<string | null>(null);
   useEffect(() => {
     void controller.connect().then(() => controller.refresh());
   }, [controller]);
@@ -70,12 +62,6 @@ export function WorktreeSettings() {
     );
   const count = state.managed.filter(needsAttention).length,
     confirm = state.confirm;
-  const commit = () => {
-    if (limit === null) return;
-    const value = Number(limit);
-    setLimit(null);
-    if (Number.isFinite(value)) void controller.preference("keepLimit", value);
-  };
   return (
     <SettingsPage
       title={t("settings.worktrees.title")}
@@ -109,8 +95,8 @@ export function WorktreeSettings() {
             <Switch
               checked={state.autoCleanup}
               aria-label={t("settings.worktrees.autoCleanup")}
-              onCheckedChange={(value) => {
-                void controller.preference("autoCleanup", value);
+              onChange={(event) => {
+                void controller.preference("autoCleanup", event.currentTarget.checked);
               }}
             />
           }
@@ -119,54 +105,17 @@ export function WorktreeSettings() {
           title={t("settings.worktrees.keepLimit")}
           description={t("settings.worktrees.keepLimitDescription")}
           action={
-            <div className="group/limit relative">
-              <Input
-                type="number"
-                min={1}
-                max={500}
-                className="worktree-limit-input w-24 pr-7 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                aria-label={t("settings.worktrees.keepLimit")}
-                disabled={!state.autoCleanup}
-                value={limit ?? String(state.keepLimit)}
-                onFocus={() => setLimit(String(state.keepLimit))}
-                onChange={(event) => setLimit(event.target.value)}
-                onBlur={commit}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter") {
-                    event.preventDefault();
-                    commit();
-                  }
-                }}
-              />
-              {state.autoCleanup && (
-                <div className="absolute right-1.5 top-1/2 flex -translate-y-1/2 flex-col opacity-0 group-focus-within/limit:opacity-100 group-hover/limit:opacity-100">
-                  {[1, -1].map((delta) => (
-                    <IconButton
-                      key={delta}
-                      variant="ghost"
-                      size="xs"
-                      tabIndex={-1}
-                      // 悬停为 accent 底、前景色文字，按下不再加深。
-                      className="h-3.5 w-4 rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground active:bg-accent [&_svg]:size-3"
-                      label={t(
-                        delta === 1
-                          ? "settings.worktrees.increase"
-                          : "settings.worktrees.decrease",
-                      )}
-                      onPointerDown={(event) => event.preventDefault()}
-                      onClick={() => {
-                        setLimit(null);
-                        void controller.preference(
-                          "keepLimit",
-                          state.keepLimit + delta,
-                        );
-                      }}
-                      icon={delta === 1 ? <IconChevronUp /> : <IconChevronDown />}
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
+            // 失焦或回车时提交，空值回到原值、超出范围收到 1–500，步进键在设计系统里
+            <NumberField
+              size="lg"
+              min={1}
+              max={500}
+              className="w-24"
+              aria-label={t("settings.worktrees.keepLimit")}
+              disabled={!state.autoCleanup}
+              value={state.keepLimit}
+              onValueChange={(value) => void controller.preference("keepLimit", value)}
+            />
           }
         />
       </SettingsGroup>
@@ -207,8 +156,8 @@ export function WorktreeSettings() {
                 action={
                   <Button
                     variant="outline"
-                    size="lg"
-                    className="group h-8 gap-2 px-3"
+                    size="md"
+                    className="group gap-2 px-3"
                     disabled={state.busyPath === item.path}
                     onClick={() => {
                       void controller.remove(item);

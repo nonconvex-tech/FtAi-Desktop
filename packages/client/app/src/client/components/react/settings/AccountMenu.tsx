@@ -1,4 +1,3 @@
-import { Tooltip, TooltipTrigger, TooltipContent } from "../ui/Tooltip";
 import { LoginSubjects } from "../auth/LoginSubjects";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
@@ -13,6 +12,7 @@ import {
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { useShortcutLabel } from "@/composables/react/useShortcutLabel";
 import {
   buildLoginSubjects,
   canSwitchLoginSubject,
@@ -23,23 +23,20 @@ import {
   subjectSubscription,
 } from "@/lib/login-subject";
 import { APP_DISPLAY_NAME } from "@shared/app-name";
-import { Button, IconButton } from "@ftai/design-system";
-import { ShortcutHint } from "../common/ShortcutHint";
 import {
+  Button,
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogFooter,
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuTrigger,
   DropdownMenuItem,
   DropdownMenuSeparator,
-} from "../ui/DropdownMenu";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from "../ui/Dialog";
+  DropdownMenuTrigger,
+  IconButton,
+  Tooltip,
+} from "@ftai/design-system";
 import { InternalUserMark } from "./AccountSettings";
 
 export function AccountMenu() {
@@ -54,7 +51,8 @@ export function AccountMenu() {
     (state) => state.commands,
   );
   const [menuOpen, setMenuOpen] = useState(false),
-    [tooltipOpen, setTooltipOpen] = useState(false);
+    [tooltipOpen, setTooltipOpen] = useState(false),
+    settingsShortcut = useShortcutLabel("toggleSettings");
   const [failedAvatar, setFailedAvatar] = useState(false);
   useEffect(() => setFailedAvatar(false), [account?.user?.avatar]);
   const user = account?.user,
@@ -89,42 +87,48 @@ export function AccountMenu() {
     plan = resolveSubjectPlanLabel(activeSubscription, t),
     planVariant = resolveSubjectPlanVariant(activeSubscription);
   return (
-    <Tooltip open={tooltipOpen && !menuOpen} onOpenChange={setTooltipOpen}>
-      <DropdownMenu
-        open={menuOpen}
-        onOpenChange={(open) => {
-          setMenuOpen(open);
-          setTooltipOpen(false);
+    <DropdownMenu
+      open={menuOpen}
+      onOpenChange={(open) => {
+        setMenuOpen(open);
+        setTooltipOpen(false);
+      }}
+    >
+      <Tooltip
+        content={name}
+        side="right"
+        open={tooltipOpen && !menuOpen}
+        onOpenChange={setTooltipOpen}
+      >
+        <DropdownMenuTrigger asChild>
+          <IconButton
+            variant="ghost"
+            size="xl"
+            className="app-shell-rail-button window-no-drag"
+            label={t("sidebar.accountMenu", { name })}
+            icon={avatar("trigger")}
+          />
+        </DropdownMenuTrigger>
+      </Tooltip>
+      <DropdownMenuContent
+        align="end"
+        side="right"
+        sideOffset={8}
+        className="w-64"
+        onCloseAutoFocus={() => {
+          // 保留菜单默认的焦点恢复；恢复完成后关闭旧悬停提示，避免被程序还焦点立即重开。
+          queueMicrotask(() => setTooltipOpen(false));
         }}
       >
-        <TooltipTrigger asChild>
-          <DropdownMenuTrigger asChild>
-            <IconButton
-              variant="ghost"
-              size="xl"
-              className="app-shell-rail-button window-no-drag"
-              label={t("sidebar.accountMenu", { name })}
-              icon={avatar("trigger")}
-            />
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
-        <DropdownMenuContent
-          align="end"
-          side="right"
-          sideOffset={8}
-          className="w-64 rounded-surface p-1"
-          onCloseAutoFocus={() => {
-            // 保留菜单默认的焦点恢复；恢复完成后关闭旧悬停提示，避免被程序还焦点立即重开。
-            queueMicrotask(() => setTooltipOpen(false));
+        <DropdownMenuItem
+          className="group/account-item"
+          onSelect={() => {
+            if (user) shell.openSettings("account");
+            else void personal.startLogin();
           }}
         >
-          <DropdownMenuItem
-            className="group/account-item flex min-w-0 cursor-pointer items-center gap-3 rounded-md px-2 py-2.5"
-            onSelect={() => {
-              if (user) shell.openSettings("account");
-              else void personal.startLogin();
-            }}
-          >
+          {/* 菜单项把内容包在一个截断的 span 里，账号卡片自己排成一行：头像、两行文字、箭头 */}
+          <div className="flex min-w-0 items-center gap-3">
             {avatar("card")}
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-popover-foreground">
@@ -148,65 +152,60 @@ export function AccountMenu() {
               </div>
             </div>
             <IconChevronRight className="size-4 shrink-0 text-muted-foreground group-hover/account-item:translate-x-0.5" />
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          {canSwitchLoginSubject(user ?? null) && (
-            <DropdownMenuItem
-              className="cursor-pointer"
-              onSelect={() => personal.openSwitch()}
-            >
-              <IconArrowsLeftRight className="size-4" />
-              {t("switchSubject.menu")}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuItem
-            className="cursor-pointer"
-            onSelect={() => shell.openSettings()}
-          >
-            <IconSettings className="size-4" />
-            {t("sidebar.account.settings")}
-            <ShortcutHint actionId="toggleSettings" className="ml-auto" />
-          </DropdownMenuItem>
-          {commands
-            .filter(
-              (command) =>
-                command.accountMenu && (command.available?.() ?? true),
-            )
-            .map((command) => {
-              const Icon = command.accountMenu!.icon;
-              return (
-                <DropdownMenuItem
-                  key={command.key}
-                  className="cursor-pointer"
-                  onSelect={() => {
-                    app.foundation.keybindings.run(command.key);
-                  }}
-                >
-                  <Icon className="size-4" />
-                  {command.label()}
-                </DropdownMenuItem>
-              );
-            })}
-          {user && (
-            <DropdownMenuItem
-              className="cursor-pointer"
-              disabled={state.busy}
-              onSelect={() => {
-                void personal.logout();
-              }}
-            >
-              <IconLogout className="size-4" />
-              {t("sidebar.account.signOut")}
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuSeparator />
-          <div className="px-2 py-1 text-xs tabular-nums text-muted-foreground">
-            {t("common.appVersion", { version: __APP_VERSION__ })}
           </div>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <TooltipContent side="right">{name}</TooltipContent>
-    </Tooltip>
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {canSwitchLoginSubject(user ?? null) && (
+          <DropdownMenuItem
+            icon={<IconArrowsLeftRight />}
+            onSelect={() => personal.openSwitch()}
+          >
+            {t("switchSubject.menu")}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem
+          icon={<IconSettings />}
+          shortcut={settingsShortcut}
+          onSelect={() => shell.openSettings()}
+        >
+          {t("sidebar.account.settings")}
+        </DropdownMenuItem>
+        {commands
+          .filter(
+            (command) =>
+              command.accountMenu && (command.available?.() ?? true),
+          )
+          .map((command) => {
+            const Icon = command.accountMenu!.icon;
+            return (
+              <DropdownMenuItem
+                key={command.key}
+                icon={<Icon />}
+                onSelect={() => {
+                  app.foundation.keybindings.run(command.key);
+                }}
+              >
+                {command.label()}
+              </DropdownMenuItem>
+            );
+          })}
+        {user && (
+          <DropdownMenuItem
+            icon={<IconLogout />}
+            disabled={state.busy}
+            onSelect={() => {
+              void personal.logout();
+            }}
+          >
+            {t("sidebar.account.signOut")}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <div className="px-2 py-1 text-xs tabular-nums text-muted-foreground">
+          {t("common.appVersion", { version: __APP_VERSION__ })}
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -242,24 +241,23 @@ export function AccountDialogs() {
         }}
       >
         {/* 切换中保留关闭按钮；关闭请求由 closeSwitch 在切换期间忽略。 */}
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("switchSubject.title")}</DialogTitle>
-            <DialogDescription>
-              {t("switchSubject.description")}
-            </DialogDescription>
-          </DialogHeader>
-          <LoginSubjects
-            subjects={subjects}
-            selected={selected}
-            onSelect={setSelected}
-            busy={state.busy}
-            activeLabel="switchSubject.current"
-            className="max-h-72"
-          />
+        <DialogContent
+          title={t("switchSubject.title")}
+          description={t("switchSubject.description")}
+        >
+          <DialogBody>
+            <LoginSubjects
+              subjects={subjects}
+              selected={selected}
+              onSelect={setSelected}
+              busy={state.busy}
+              activeLabel="switchSubject.current"
+              className="max-h-72"
+            />
+          </DialogBody>
           <DialogFooter>
             <Button
-              size="xl"
+
               variant="ghost"
               disabled={state.busy}
               onClick={() => personal.closeSwitch()}
@@ -267,7 +265,7 @@ export function AccountDialogs() {
               {t("common.cancel")}
             </Button>
             <Button
-              size="xl" variant="primary" disabled={!subject || subject.active || state.busy}
+              variant="primary" disabled={!subject || subject.active || state.busy}
               onClick={() => {
                 if (subject)
                   void personal.switchSubject(subjectCompanyId(subject));
@@ -289,22 +287,17 @@ export function AccountDialogs() {
           if (!open) personal.closeAbout();
         }}
       >
+        {/* 版本号未取到时不渲染描述行：标题已带应用名，不再重复一行。 */}
         <DialogContent
-          className="max-w-sm"
+          size="sm"
+          title={t("aboutDialog.title", { app: APP_DISPLAY_NAME })}
+          description={
+            state.version
+              ? t("aboutDialog.version", { version: state.version })
+              : undefined
+          }
           {...(state.version ? {} : { "aria-describedby": undefined })}
-        >
-          <DialogHeader>
-            <DialogTitle className="text-xl">
-              {t("aboutDialog.title", { app: APP_DISPLAY_NAME })}
-            </DialogTitle>
-            {/* 版本号未取到时不渲染描述行：标题已带应用名，不再重复一行。 */}
-            {state.version && (
-              <DialogDescription>
-                {t("aboutDialog.version", { version: state.version })}
-              </DialogDescription>
-            )}
-          </DialogHeader>
-        </DialogContent>
+        />
       </Dialog>
     </>
   );

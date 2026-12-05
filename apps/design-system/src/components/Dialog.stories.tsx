@@ -2,19 +2,10 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconMessage, IconPencil, IconPuzzle, IconTrash } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button, IconButton } from "@ftai/design-system"
-import { ConfirmDialog, Dialog, DialogBody, DialogClose, DialogContent, DialogFooter, DialogTrigger, type DialogSize } from "./Dialog"
-import { Tooltip, TooltipProvider } from "./Tooltip"
+import { Button, IconButton, ConfirmDialog, Dialog, DialogBody, DialogClose, DialogContent, DialogFooter, DialogTrigger, type DialogSize, Tooltip } from "@ftai/design-system"
 
 const meta = {
   title: "组件/对话框 Dialog",
-  decorators: [
-    (Story) => (
-      <TooltipProvider>
-        <Story />
-      </TooltipProvider>
-    ),
-  ],
 } satisfies Meta
 
 export default meta
