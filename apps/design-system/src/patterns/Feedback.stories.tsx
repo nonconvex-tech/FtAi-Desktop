@@ -6,7 +6,7 @@ import { CopyButton } from "./CopyButton"
 import { Disclosure } from "./Disclosure"
 import { QuoteTicker } from "./QuoteTicker"
 
-const meta = { title: "交互模式/操作反馈" } satisfies Meta
+const meta = { title: "动效与交互/操作反馈" } satisfies Meta
 export default meta
 type Story = StoryObj<typeof meta>
 

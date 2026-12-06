@@ -7,7 +7,7 @@ import { Pending, Skeleton, SkeletonText } from "../components/Skeleton"
 import { Spinner } from "../components/Spinner"
 import { Page, Rule, Rules, Section } from "../docs/kit"
 
-const meta = { title: "交互模式/等待" } satisfies Meta
+const meta = { title: "动效与交互/等待节奏" } satisfies Meta
 export default meta
 type Story = StoryObj<typeof meta>
 

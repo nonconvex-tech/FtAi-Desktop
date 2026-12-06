@@ -1,12 +1,13 @@
-# FtAi 设计系统（目标）
+# FtAi 视觉升级工作台（Storybook 与展板）
 
-渐进式视觉升级的目标设计系统：token、基础组件与交互动效的参考实现，用 Storybook 展示，另附一页展板。
+本目录是**独立于主应用的视觉升级沙盒**，用于做「竖切样板页对比」与「动效 / 交互手感调试」。
 
-这里不是应用代码。应用（`packages/client/app`）按 Storybook「介绍 / 总览」里的四个阶段逐步靠拢：先换 token 的值，再让基础组件带上交互，最后替换手写实现。
+- **不是全仓规范锁**：这里的 token 与基础件都是工作草稿，不接入主应用、不改动插件 SDK、不触发静态守卫清零。
+- **一页一验收**：按页面竖切推进（`01 设置页` → `02 侧栏与主对话` → `03 插件与能力中心` → `04 金融自选`）。每一页先在这里并排对照现状与候选方案，整屏观感确认后再迁移该页面，并在多页验证后自然沉淀设计系统。
 
 ## 运行
 
-本目录是独立的 pnpm workspace 根（自带 `pnpm-workspace.yaml` 与 lockfile），不进开源仓与商业仓的 workspace，不影响它们的锁文件与 CI。
+本目录是独立的 pnpm workspace 根（自带 `pnpm-workspace.yaml` 与 `pnpm-lock.yaml`），不进开源仓与商业仓的 workspace，不影响它们的锁文件与 CI。
 
 ```bash
 pnpm --dir upstream/apps/design-system install
@@ -16,22 +17,16 @@ pnpm --dir upstream/apps/design-system build:board    # 展板静态文件 → d
 pnpm --dir upstream/apps/design-system typecheck
 ```
 
-Storybook 开着时新建的故事文件，Tailwind 不会扫描到里面的新类名，重启一次即可。
+Storybook 运行期间如果新增故事文件，Tailwind 可能未扫描到新类名，重启一次即可。
 
 ## 结构
 
 | 路径 | 内容 |
 |---|---|
-| `src/styles/tokens.css` | 全部 token：原子层、语义层（每个主题作用域上重新声明）、字体、层级、动效 |
-| `src/styles/index.css` | Tailwind v4 映射（清空了默认调色板、字号、圆角、阴影、缓动）、焦点与按压工具类、动画 |
-| `src/components/` | 参考组件与各自的故事 |
-| `src/patterns/` | 跨组件的反馈流程：异步按钮、复制、折叠、行情跳动 |
-| `src/foundations/` | 基础规范页：颜色、文字、尺寸圆角层级、动效、交互状态 |
-| `src/board/` | 展板与主窗口示意，Storybook 的「展板」与 `board/` 独立页面共用 |
-| `src/docs/` | 故事页排版原语与「慢放」工具栏 |
-
-## 约定
-
-- 组件只用语义 token；写出 `red-500`、`text-lg`、`rounded-3xl` 之类的类不会生成样式。
-- hover 与键盘高亮的颜色变化不加过渡；按压、弹层、切换的时长与曲线只取 token。
-- 位移与缩放幅度都是 token（`--press-scale`、`--enter-offset` …），系统「减少动态效果」时归零。
+| `src/slices/` | **样板页对比区**：`SliceCompare` 通用对照容器与各竖切样板页（当前从 `01 · 设置页` 起步） |
+| `src/foundations/Motion.stories.tsx` | 动效时长与缓动曲线实验室 |
+| `src/patterns/` | 交互反馈模式：异步按钮、复制反馈、折叠展开、等待阈值、行情跳动 |
+| `src/board/` | 展板页面，汇总样板页对比区与动效实验室，支持独立打包预览 |
+| `src/components/` | 供样板页与动效演示使用的最小化草稿原语（随样板页演进，不锁定应用） |
+| `src/styles/` | 沙盒草稿 token 与交互工具类（含按压反馈与弹层触发器排除规则） |
+| `src/docs/` | 故事页排版辅助与「慢放 ×5」工具栏 |

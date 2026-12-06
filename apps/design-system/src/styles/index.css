@@ -1,4 +1,8 @@
-/* 设计系统样式入口：Tailwind + 目标 token + 交互原语。扫描范围限定在本包 src/ 与展板入口。 */
+/*
+ * 视觉升级沙盒样式入口：Tailwind v4 + 草稿 token + 交互动效原语。
+ * 扫描范围限定在本目录 src/ 与 board/，不接入主应用、不锁死全仓；
+ * 只有经过真实样板页整屏验收后的取值，才会沉淀进应用。
+ */
 @import "tailwindcss" source(none);
 @source "../";
 @source "../../board";
@@ -66,21 +70,23 @@
   --color-ring: var(--ring);
   --color-overlay: var(--overlay);
 
-  /* 字号：7 档语义角色，行高随档位给定 */
+  /* 字号：沙盒草稿。行高须区分「界面紧凑行高」与「成段阅读行高」，避免设置行/列表行发散 */
   --text-caption: 11px;
-  --text-caption--line-height: 16px;
+  --text-caption--line-height: 15px;
   --text-small: 12px;
-  --text-small--line-height: 18px;
+  --text-small--line-height: 16px;
   --text-control: 13px;
   --text-control--line-height: 18px;
   --text-body: 14px;
-  --text-body--line-height: 22px;
+  --text-body--line-height: 20px;
   --text-subtitle: 16px;
-  --text-subtitle--line-height: 24px;
+  --text-subtitle--line-height: 22px;
   --text-title: 20px;
-  --text-title--line-height: 28px;
+  --text-title--line-height: 26px;
   --text-headline: 24px;
   --text-headline--line-height: 32px;
+  --leading-ui-tight: 1.25;
+  --leading-ui: 1.38;
   --leading-reading: 1.65;
 
   --font-sans: var(--font-sans);
@@ -263,11 +269,12 @@
 /*
  * 按压反馈：按下 60ms 内缩到 --press-scale，松开用弹簧回到原位（160ms）。
  * 背景色的切换不走过渡（hover/active 颜色瞬时），只有 transform 有时长。
- * 图标按钮加 pressable-icon，把幅度换成 --press-scale-icon。
+ * 排除带 aria-haspopup 的弹层触发器：Floating UI 按触发器的实时矩形定位浮层，
+ * 触发器缩放会导致弹出的菜单/弹层跟着逐帧抖动；此类触发器仅做底色反馈。
  */
 @utility pressable {
   transition: transform var(--duration-base) var(--ease-spring);
-  &:active:not(:disabled):not([aria-disabled="true"]) {
+  &:active:not(:disabled):not([aria-disabled="true"]):not([aria-haspopup]) {
     transform: scale(var(--ds-press-scale, var(--press-scale)));
     transition-duration: var(--duration-press);
     transition-timing-function: var(--ease-exit);

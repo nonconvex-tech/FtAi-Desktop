@@ -36,7 +36,7 @@ const preview: Preview = {
     a11y: { test: "todo" },
     options: {
       storySort: {
-        order: ["介绍", "基础", "组件", "交互模式", "展板"],
+        order: ["总览", "样板页", "动效与交互", "展板"],
       },
     },
   },

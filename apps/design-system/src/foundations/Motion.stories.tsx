@@ -5,7 +5,7 @@ import { Button } from "../components/Button"
 import { Page, Rule, Rules, Section, SpecRow } from "../docs/kit"
 import { cn } from "../lib/cn"
 
-const meta = { title: "基础/动效 Motion" } satisfies Meta
+const meta = { title: "动效与交互/时长与曲线" } satisfies Meta
 export default meta
 type Story = StoryObj<typeof meta>
 
