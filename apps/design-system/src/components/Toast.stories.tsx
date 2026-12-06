@@ -2,11 +2,20 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconArchive, IconMessage } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { useToastDemo, type ShowToast } from "../docs/toast-demo"
-import { Button, IconButton, ToastCard, Toaster, Tooltip } from "@ftai/design-system"
+import { Button, IconButton } from "./Button"
+import { ToastCard, Toaster, toast } from "./Toast"
+import { Tooltip, TooltipProvider } from "./Tooltip"
 
 const meta = {
   title: "组件/轻提示 Toast",
+  decorators: [
+    (Story) => (
+      <TooltipProvider>
+        <Story />
+        <Toaster />
+      </TooltipProvider>
+    ),
+  ],
 } satisfies Meta
 
 export default meta
@@ -66,9 +75,7 @@ export const 规格: Story = {
             <span className="text-small text-muted-foreground">沿用现产品。悬停或键盘聚焦时暂停，移开后从剩余时间接着倒数。</span>
           </SpecRow>
           <SpecRow name="数量" value="最多 3 条">
-            <span className="text-small text-muted-foreground">
-              第 4 条进来时最旧的一条直接退场，不排队。列表由提示的所有者持有（应用里是提示控制器），Toaster 只管展示，到点或关闭时回调所有者移出。
-            </span>
+            <span className="text-small text-muted-foreground">第 4 条进来时最旧的一条直接退场，不排队。</span>
           </SpecRow>
           <SpecRow name="堆叠" value="每层下移 8px · 缩小 0.05 · 不透明度降 0.25">
             <span className="text-small text-muted-foreground">悬停时展开成列表，条目间距 8px。</span>
@@ -79,7 +86,6 @@ export const 规格: Story = {
       <Section title="使用规则">
         <Rules>
           <Rule>一句话说结果：「已归档」「已复制链接」，不用句号。</Rule>
-          <Rule>句子里带可点击的词时，用 Intlify 的 renderParts 拼装，不按中文语序手拼字符串。操作失败另发一条错误提示。</Rule>
           <Rule>失败要说原因；能重试的，把「重试」做成操作按钮。</Rule>
           <Rule>能撤销的操作直接执行，再给一条带「撤销」的提示，不弹确认框。</Rule>
           <Rule kind="dont">不要用轻提示让用户做决定，那是对话框。</Rule>
@@ -98,7 +104,7 @@ const BURST: { text: string; type?: "success" | "error" }[] = [
   { text: "已加入自选：招商银行", type: "success" },
 ]
 
-function TriggerPanel({ toast, clear }: { toast: ShowToast; clear: () => void }) {
+function TriggerPanel() {
   return (
     <Section
       title="触发"
@@ -108,12 +114,12 @@ function TriggerPanel({ toast, clear }: { toast: ShowToast; clear: () => void })
         <Button variant="secondary" onClick={() => toast("已复制链接")}>
           普通
         </Button>
-        <Button variant="secondary" onClick={() => toast("已保存工作区设置", { type: "success" })}>
+        <Button variant="secondary" onClick={() => toast.success("已保存工作区设置")}>
           成功
         </Button>
         <Button
           variant="secondary"
-          onClick={() => toast("同步自选股失败：网络已断开", { type: "error", action: { label: "重试", onClick: () => toast("正在重新同步…") } })}
+          onClick={() => toast.error("同步自选股失败：网络已断开", { action: { label: "重试", onClick: () => toast("正在重新同步…") } })}
         >
           失败（可重试）
         </Button>
@@ -127,7 +133,7 @@ function TriggerPanel({ toast, clear }: { toast: ShowToast; clear: () => void })
         >
           连发 5 条
         </Button>
-        <Button variant="ghost" onClick={clear}>
+        <Button variant="ghost" onClick={() => toast.dismiss()}>
           全部关闭
         </Button>
       </Stage>
@@ -137,7 +143,7 @@ function TriggerPanel({ toast, clear }: { toast: ShowToast; clear: () => void })
 
 const SESSIONS = ["贵州茅台 2025 年报要点", "宁德时代产能跟踪", "美联储议息前瞻", "港股通南向资金周报"]
 
-function ArchiveDemo({ toast }: { toast: ShowToast }) {
+function ArchiveDemo() {
   const [sessions, setSessions] = useState(SESSIONS)
 
   function archive(name: string) {
@@ -176,15 +182,14 @@ function ArchiveDemo({ toast }: { toast: ShowToast }) {
   )
 }
 
-function InteractionPage() {
-  const demo = useToastDemo()
-  return (
+export const 交互: Story = {
+  render: () => (
     <Page
       title="轻提示的动效"
       lead="进出场、错开与展开都用 CSS transition：快速连发时每条的目标位置一直在变，transition 能从当前位置中途改向。顶部工具栏「动效 → 慢放 ×5」后连发几条，看它们怎么让位。"
     >
-      <TriggerPanel toast={demo.show} clear={demo.clear} />
-      <ArchiveDemo toast={demo.show} />
+      <TriggerPanel />
+      <ArchiveDemo />
       <Section title="动效参数">
         <div className="rounded-lg border border-border bg-background px-6">
           <SpecRow name="进场" value="220ms · ease-enter">
@@ -204,11 +209,6 @@ function InteractionPage() {
           </SpecRow>
         </div>
       </Section>
-      <Toaster toasts={demo.toasts} onDismiss={demo.dismiss} />
     </Page>
-  )
-}
-
-export const 交互: Story = {
-  render: () => <InteractionPage />,
+  ),
 }

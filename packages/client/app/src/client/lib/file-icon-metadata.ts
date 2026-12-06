@@ -111,10 +111,10 @@ const ICONS_BY_EXTENSION: Record<string, FileIconMetadata> = {
   cpp: { iconName: "IconFileCode", colorClass: "text-blue-400" },
   java: { iconName: "IconFileCode", colorClass: "text-red-400" },
   csv: { iconName: "IconDatabase", colorClass: "text-success" },
-  sql: { iconName: "IconDatabase", colorClass: "text-link" },
+  sql: { iconName: "IconDatabase", colorClass: "text-primary" },
   zip: { iconName: "IconFileZip", colorClass: "text-muted-foreground" },
-  mp3: { iconName: "IconMusic", colorClass: "text-link" },
-  mp4: { iconName: "IconVideo", colorClass: "text-link" },
+  mp3: { iconName: "IconMusic", colorClass: "text-primary" },
+  mp4: { iconName: "IconVideo", colorClass: "text-primary" },
   ttf: { iconName: "IconTypography", colorClass: "text-muted-foreground" },
 };
 

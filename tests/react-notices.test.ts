@@ -8,6 +8,6 @@ it('卸载使用 scopeDisposed，回调不能在已销毁的作用域里重建�
   notices.dispose()
   notices.dispose()
   expect(dismissed).toHaveBeenCalledExactlyOnceWith('scopeDisposed')
-  expect(notices.store.getState().notices).toHaveLength(0)
+  expect(notices.store.getState().notice).toBeNull()
 })
 

@@ -2,7 +2,9 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconCalendar, IconDownload, IconFileZip, IconMessageCircle, IconPlus, IconSearch, IconStar } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, Stage } from "../docs/kit"
-import { Button, EmptyState, ListRow } from "@ftai/design-system"
+import { Button } from "./Button"
+import { EmptyState } from "./EmptyState"
+import { ListRow } from "./ListRow"
 
 const meta = {
   title: "组件/空状态 EmptyState",

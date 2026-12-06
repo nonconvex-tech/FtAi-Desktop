@@ -4,6 +4,7 @@ import { createStore } from "zustand/vanilla";
 import {
   IconAdjustmentsHorizontal,
   IconArchiveOff,
+  IconChevronDown,
   IconFolder,
   IconMessageCircle,
   IconSearch,
@@ -17,19 +18,18 @@ import { formatDateTime } from "@/lib/time";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { Select } from "../ui/Select";
+import { AUTO_ARCHIVE_DAYS, type AutoArchiveDays } from "@/stores/react/auto-archive";
 import {
-  Button,
-  FieldButton,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  Input,
-  Select,
-} from "@ftai/design-system";
-import { AUTO_ARCHIVE_DAYS, type AutoArchiveDays } from "@/stores/react/auto-archive";
+} from "../ui/DropdownMenu";
 
 const SORT_OPTIONS = ["updatedAt", "alphabetical"] as const;
 
@@ -123,31 +123,41 @@ export function ArchivedSettings() {
       description={t("settings.archivedProjects.description")}
       toolbar={
         <>
-          <Input
-            size="lg"
-            prefix={<IconSearch />}
-            className="min-w-0 flex-1"
-            aria-label={t("settings.archivedProjects.searchLabel")}
-            placeholder={t("settings.archivedProjects.searchPlaceholder")}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          {/* 排序与项目筛选用下拉菜单单选，先排序后筛选；选中项左侧打勾。 */}
+          <div className="relative min-w-0 flex-1">
+            <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              className="h-9 pl-9"
+              aria-label={t("settings.archivedProjects.searchLabel")}
+              placeholder={t("settings.archivedProjects.searchPlaceholder")}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </div>
+          {/* 排序与项目筛选用下拉菜单单选，先排序后筛选；选中项右侧打勾。 */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <FieldButton
-                size="lg"
-                className="w-auto min-w-44"
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-w-44 justify-between gap-3 px-3"
                 aria-label={t("settings.archivedProjects.sortLabel")}
-                icon={<IconAdjustmentsHorizontal />}
               >
-                {t(`settings.archivedProjects.sort.${sort}`)}
-              </FieldButton>
+                <span className="flex items-center gap-2">
+                  <IconAdjustmentsHorizontal className="size-4 text-muted-foreground" />
+                  {t(`settings.archivedProjects.sort.${sort}`)}
+                </span>
+                <IconChevronDown className="size-4 text-muted-foreground" />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuRadioGroup value={sort} onValueChange={setSort}>
                 {SORT_OPTIONS.map((value) => (
-                  <DropdownMenuRadioItem key={value} value={value}>
+                  <DropdownMenuRadioItem
+                    key={value}
+                    value={value}
+                    indicator="check"
+                    indicatorPosition="right"
+                  >
                     {t(`settings.archivedProjects.sort.${value}`)}
                   </DropdownMenuRadioItem>
                 ))}
@@ -156,28 +166,49 @@ export function ArchivedSettings() {
           </DropdownMenu>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <FieldButton
-                size="lg"
-                className="w-auto min-w-44"
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-w-44 justify-between gap-3 px-3"
                 aria-label={t("settings.archivedProjects.projectFilterLabel")}
-                icon={filter === "__none__" ? <IconMessageCircle /> : <IconFolder />}
               >
-                {filterLabel}
-              </FieldButton>
+                <span className="flex min-w-0 items-center gap-2">
+                  {filter === "__none__" ? (
+                    <IconMessageCircle className="size-4 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <IconFolder className="size-4 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className="truncate">{filterLabel}</span>
+                </span>
+                <IconChevronDown className="size-4 shrink-0 text-muted-foreground" />
+              </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuRadioGroup value={filter} onValueChange={setFilter}>
-                <DropdownMenuRadioItem value="__all__">
+                <DropdownMenuRadioItem
+                  value="__all__"
+                  indicator="check"
+                  indicatorPosition="right"
+                >
                   {t("settings.archivedProjects.allProjects")}
                 </DropdownMenuRadioItem>
                 {projectOptions.length > 0 && <DropdownMenuSeparator />}
                 {projectOptions.map((option) => (
-                  <DropdownMenuRadioItem key={option.value} value={option.value}>
+                  <DropdownMenuRadioItem
+                    key={option.value}
+                    value={option.value}
+                    indicator="check"
+                    indicatorPosition="right"
+                  >
                     {option.label}
                   </DropdownMenuRadioItem>
                 ))}
                 <DropdownMenuSeparator />
-                <DropdownMenuRadioItem value="__none__">
+                <DropdownMenuRadioItem
+                  value="__none__"
+                  indicator="check"
+                  indicatorPosition="right"
+                >
                   {t("settings.archivedProjects.conversations")}
                 </DropdownMenuRadioItem>
               </DropdownMenuRadioGroup>
@@ -248,8 +279,8 @@ export function ArchivedSettings() {
                     <div className="flex shrink-0 items-center gap-2">
                       <Button
                         variant="outline"
-                        size="md"
-                        className="shrink-0 px-3"
+                        size="sm"
+                        className="h-8 shrink-0 px-3"
                         disabled={
                           offline ||
                           pending.has(session.id) ||
@@ -263,8 +294,8 @@ export function ArchivedSettings() {
                       </Button>
                       <Button
                         variant="outline"
-                        size="md"
-                        className="group shrink-0 gap-1.5 px-3"
+                        size="sm"
+                        className="group h-8 shrink-0 gap-1.5 px-3"
                         disabled={
                           offline ||
                           pending.has(session.id) ||
@@ -307,7 +338,7 @@ function AutoArchiveGroup() {
         description={t("settings.archivedProjects.autoArchive.description")}
         action={
           <Select
-            className="w-36"
+            className="h-8 w-36"
             aria-label={title}
             value={String(days)}
             options={AUTO_ARCHIVE_DAYS.map((value) => ({

@@ -20,6 +20,10 @@ import {
   IconVolumeOff,
 } from "@tabler/icons-react";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { Button } from "../ui/Button";
+import { Slider } from "../ui/Slider";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,15 +33,8 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-  IconButton,
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-  PortalContainerProvider,
-  Slider,
-  Tooltip,
-  usePortalContainer,
-} from "@ftai/design-system";
+} from "../ui/DropdownMenu";
+import { PortalContainerContext, usePortalContainer } from "../ui/PortalContainer";
 import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
 
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const;
@@ -266,7 +263,7 @@ export const VideoPreview = memo(function VideoPreview({
   const portalContainer = fullscreen && stageEl ? stageEl : parentPortal;
 
   return (
-    <PortalContainerProvider container={portalContainer}>
+    <PortalContainerContext.Provider value={portalContainer}>
       <div
         data-media-preview="video"
         className="flex min-h-0 min-w-0 flex-1 flex-col items-center justify-center overflow-hidden p-4"
@@ -341,17 +338,22 @@ export const VideoPreview = memo(function VideoPreview({
             data-video-controls
             className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-1 border-t border-border/60 bg-background px-2 py-1.5 select-none"
           >
-            <Tooltip content={playLabel} side="top">
-              <IconButton
-                variant="ghost"
-                size="sm"
-                label={playLabel}
-                onClick={togglePlay}
-               icon={playing ? (
-                  <IconPlayerPauseFilled aria-hidden="true" />
-                ) : (
-                  <IconPlayerPlayFilled aria-hidden="true" />
-                )} />
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label={playLabel}
+                  onClick={togglePlay}
+                >
+                  {playing ? (
+                    <IconPlayerPauseFilled className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <IconPlayerPlayFilled className="size-3.5" aria-hidden="true" />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="top">{playLabel}</TooltipContent>
             </Tooltip>
 
             <span className="flex min-w-14 flex-1 items-center">
@@ -380,31 +382,38 @@ export const VideoPreview = memo(function VideoPreview({
             <div className="ml-auto flex shrink-0 items-center gap-0.5">
               {/* 音量弹层 */}
               <Popover>
-                <Tooltip content={volumeLabel} side="top">
-                  <PopoverTrigger asChild>
-                    <IconButton variant="ghost" size="sm" label={volumeLabel} icon={muted || volume === 0 ? (
-                        <IconVolumeOff aria-hidden="true" />
-                      ) : (
-                        <IconVolume aria-hidden="true" />
-                      )} />
-                  </PopoverTrigger>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <PopoverTrigger asChild>
+                      <Button variant="ghost" size="icon-xs" aria-label={volumeLabel}>
+                        {muted || volume === 0 ? (
+                          <IconVolumeOff className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <IconVolume className="size-3.5" aria-hidden="true" />
+                        )}
+                      </Button>
+                    </PopoverTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{volumeLabel}</TooltipContent>
                 </Tooltip>
                 <PopoverContent
                   side="top"
                   align="end"
-                  className="flex w-40 items-center gap-2"
+                  className="flex w-40 items-center gap-2 p-2"
                 >
-                  <IconButton
+                  <Button
                     variant="ghost"
-                    size="sm"
-                    label={muteLabel}
+                    size="icon-xs"
+                    aria-label={muteLabel}
                     aria-pressed={muted || volume === 0}
                     onClick={toggleMute}
-                   icon={muted || volume === 0 ? (
-                      <IconVolumeOff aria-hidden="true" />
+                  >
+                    {muted || volume === 0 ? (
+                      <IconVolumeOff className="size-3.5" aria-hidden="true" />
                     ) : (
-                      <IconVolume aria-hidden="true" />
-                    )} />
+                      <IconVolume className="size-3.5" aria-hidden="true" />
+                    )}
+                  </Button>
                   <Slider
                     aria-label={volumeLabel}
                     min={0}
@@ -423,18 +432,22 @@ export const VideoPreview = memo(function VideoPreview({
 
               {/* 播放速度与画中画菜单 */}
               <DropdownMenu>
-                <Tooltip content={t("sidePanel.media.options")} side="top">
-                  <DropdownMenuTrigger asChild>
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      label={t("sidePanel.media.options")}
-                      icon={<IconDots aria-hidden="true" />}
-                    />
-                  </DropdownMenuTrigger>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={t("sidePanel.media.options")}
+                      >
+                        <IconDots className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{t("sidePanel.media.options")}</TooltipContent>
                 </Tooltip>
-                <DropdownMenuContent side="top" align="end">
-                  <DropdownMenuLabel inset>
+                <DropdownMenuContent side="top" align="end" className="w-44">
+                  <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
                     {t("sidePanel.media.speed")}
                   </DropdownMenuLabel>
                   <DropdownMenuRadioGroup
@@ -448,6 +461,8 @@ export const VideoPreview = memo(function VideoPreview({
                       <DropdownMenuRadioItem
                         key={rate}
                         value={String(rate)}
+                        indicator="check"
+                        indicatorPosition="right"
                       >
                         {rate === 1 ? t("sidePanel.media.speedNormal") : `${rate}×`}
                       </DropdownMenuRadioItem>
@@ -456,7 +471,8 @@ export const VideoPreview = memo(function VideoPreview({
                   {canPip && (
                     <>
                       <DropdownMenuSeparator />
-                      <DropdownMenuItem icon={<IconPictureInPicture aria-hidden="true" />} onSelect={togglePictureInPicture}>
+                      <DropdownMenuItem onSelect={togglePictureInPicture}>
+                        <IconPictureInPicture aria-hidden="true" />
                         {t("sidePanel.media.pictureInPicture")}
                       </DropdownMenuItem>
                     </>
@@ -466,17 +482,22 @@ export const VideoPreview = memo(function VideoPreview({
 
               {/* 全屏切换 */}
               {canFullscreen && (
-                <Tooltip content={fullscreenLabel} side="top">
-                  <IconButton
-                    variant="ghost"
-                    size="sm"
-                    label={fullscreenLabel}
-                    onClick={toggleFullscreen}
-                   icon={fullscreen ? (
-                      <IconMinimize aria-hidden="true" />
-                    ) : (
-                      <IconMaximize aria-hidden="true" />
-                    )} />
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={fullscreenLabel}
+                      onClick={toggleFullscreen}
+                    >
+                      {fullscreen ? (
+                        <IconMinimize className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <IconMaximize className="size-3.5" aria-hidden="true" />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">{fullscreenLabel}</TooltipContent>
                 </Tooltip>
               )}
             </div>
@@ -501,7 +522,7 @@ export const VideoPreview = memo(function VideoPreview({
           </p>
         )}
       </div>
-    </PortalContainerProvider>
+    </PortalContainerContext.Provider>
   );
 });
 
@@ -590,7 +611,7 @@ export const AudioPreview = memo(function AudioPreview({
     >
       <div className="w-full max-w-md rounded-surface border border-border/70 bg-card p-4 shadow-xs">
         <div className="mb-4 flex items-center gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-link">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-primary">
             <IconMusic className="size-5" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
@@ -633,11 +654,13 @@ export const AudioPreview = memo(function AudioPreview({
         />
 
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 select-none">
-          <IconButton variant="ghost" size="sm" label={playLabel} onClick={togglePlay} icon={playing ? (
-              <IconPlayerPauseFilled aria-hidden="true" />
+          <Button variant="ghost" size="icon-xs" aria-label={playLabel} onClick={togglePlay}>
+            {playing ? (
+              <IconPlayerPauseFilled className="size-3.5" aria-hidden="true" />
             ) : (
-              <IconPlayerPlayFilled aria-hidden="true" />
-            )} />
+              <IconPlayerPlayFilled className="size-3.5" aria-hidden="true" />
+            )}
+          </Button>
 
           <span className="flex min-w-14 flex-1 items-center">
             <Slider
@@ -682,24 +705,28 @@ export const AudioPreview = memo(function AudioPreview({
 
           <Popover>
             <PopoverTrigger asChild>
-              <IconButton variant="ghost" size="sm" label={volumeLabel} icon={muted || volume === 0 ? (
-                  <IconVolumeOff aria-hidden="true" />
+              <Button variant="ghost" size="icon-xs" aria-label={volumeLabel}>
+                {muted || volume === 0 ? (
+                  <IconVolumeOff className="size-3.5" aria-hidden="true" />
                 ) : (
-                  <IconVolume aria-hidden="true" />
-                )} />
+                  <IconVolume className="size-3.5" aria-hidden="true" />
+                )}
+              </Button>
             </PopoverTrigger>
-            <PopoverContent side="top" align="end" className="flex w-40 items-center gap-2">
-              <IconButton
+            <PopoverContent side="top" align="end" className="flex w-40 items-center gap-2 p-2">
+              <Button
                 variant="ghost"
-                size="sm"
-                label={muteLabel}
+                size="icon-xs"
+                aria-label={muteLabel}
                 aria-pressed={muted || volume === 0}
                 onClick={toggleMute}
-               icon={muted || volume === 0 ? (
-                  <IconVolumeOff aria-hidden="true" />
+              >
+                {muted || volume === 0 ? (
+                  <IconVolumeOff className="size-3.5" aria-hidden="true" />
                 ) : (
-                  <IconVolume aria-hidden="true" />
-                )} />
+                  <IconVolume className="size-3.5" aria-hidden="true" />
+                )}
+              </Button>
               <Slider
                 aria-label={volumeLabel}
                 min={0}
@@ -718,15 +745,16 @@ export const AudioPreview = memo(function AudioPreview({
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <IconButton
+              <Button
                 variant="ghost"
-                size="sm"
-                label={t("sidePanel.media.options")}
-                icon={<IconDots aria-hidden="true" />}
-              />
+                size="icon-xs"
+                aria-label={t("sidePanel.media.options")}
+              >
+                <IconDots className="size-3.5" aria-hidden="true" />
+              </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="top" align="end">
-              <DropdownMenuLabel inset>
+            <DropdownMenuContent side="top" align="end" className="w-40">
+              <DropdownMenuLabel className="text-xs font-medium text-muted-foreground">
                 {t("sidePanel.media.speed")}
               </DropdownMenuLabel>
               <DropdownMenuRadioGroup
@@ -740,6 +768,8 @@ export const AudioPreview = memo(function AudioPreview({
                   <DropdownMenuRadioItem
                     key={rate}
                     value={String(rate)}
+                    indicator="check"
+                    indicatorPosition="right"
                   >
                     {rate === 1 ? t("sidePanel.media.speedNormal") : `${rate}×`}
                   </DropdownMenuRadioItem>

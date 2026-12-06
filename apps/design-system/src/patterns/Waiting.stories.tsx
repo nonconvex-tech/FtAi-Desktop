@@ -1,7 +1,10 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconPlayerPlay } from "@tabler/icons-react"
 import { useEffect, useState } from "react"
-import { Button, Pending, Skeleton, SkeletonText, Spinner, Progress } from "@ftai/design-system"
+import { Button } from "../components/Button"
+import { Progress } from "../components/Progress"
+import { Pending, Skeleton, SkeletonText } from "../components/Skeleton"
+import { Spinner } from "../components/Spinner"
 import { Page, Rule, Rules, Section } from "../docs/kit"
 
 const meta = { title: "交互模式/等待" } satisfies Meta

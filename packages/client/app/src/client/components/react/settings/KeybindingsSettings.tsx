@@ -15,7 +15,8 @@ import { isMac } from "@/lib/platform-info";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button, IconButton, Tooltip } from "@ftai/design-system";
+import { Button } from "../ui/Button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 
 export function KeybindingsSettings() {
   const app = useApplication(),
@@ -117,8 +118,8 @@ export function KeybindingsSettings() {
       action={
         <Button
           variant="outline"
-          size="md"
-          className="shrink-0 gap-2 px-3"
+          size="sm"
+          className="h-8 shrink-0 gap-2 px-3"
           // 只看当前列出的动作：停用插件遗留的覆盖不算「已改过」。
           disabled={!bindings.some((binding) => state.overrides[binding.id])}
           onClick={() => {
@@ -168,7 +169,7 @@ export function KeybindingsSettings() {
                     <button
                       type="button"
                       data-keybinding-recorder={binding.id}
-                      className={`soft-ring inline-flex h-7 min-w-16 items-center justify-center rounded-md border px-2 text-xs font-medium focus-visible:soft-ring-active ${recording === binding.id ? "soft-ring-active border-primary/40 bg-primary/10 text-link" : state.overrides[binding.id] ? "border-primary/30 bg-primary/10 text-link hover:bg-primary/15" : "border-border/60 bg-accent/40 text-foreground hover:bg-accent/70"}`}
+                      className={`soft-ring inline-flex h-7 min-w-16 items-center justify-center rounded-md border px-2 text-xs font-medium focus-visible:soft-ring-active ${recording === binding.id ? "soft-ring-active border-primary/40 bg-primary/10 text-primary" : state.overrides[binding.id] ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/15" : "border-border/60 bg-accent/40 text-foreground hover:bg-accent/70"}`}
                       aria-label={binding.label()}
                       onClick={() => {
                         setConflict(null);
@@ -184,23 +185,29 @@ export function KeybindingsSettings() {
                               binding.defaultKeys,
                           )}
                     </button>
-                    <Tooltip content={t("settings.keybindings.reset")} side="bottom">
-                      <IconButton
-                        variant="subtle"
-                        size="xs"
-                        className={
-                          state.overrides[binding.id]
-                            ? "shrink-0"
-                            : "invisible"
-                        }
-                        disabled={!state.overrides[binding.id]}
-                        label={t("settings.keybindings.reset")}
-                        onClick={() => {
-                          setRecording(null);
-                          save(keys.resetBinding(binding.id));
-                        }}
-                        icon={<IconArrowBackUp />}
-                      />
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon-2xs"
+                          className={
+                            state.overrides[binding.id]
+                              ? "shrink-0 text-muted-foreground hover:text-foreground"
+                              : "invisible"
+                          }
+                          disabled={!state.overrides[binding.id]}
+                          aria-label={t("settings.keybindings.reset")}
+                          onClick={() => {
+                            setRecording(null);
+                            save(keys.resetBinding(binding.id));
+                          }}
+                        >
+                          <IconArrowBackUp />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">
+                        {t("settings.keybindings.reset")}
+                      </TooltipContent>
                     </Tooltip>
                   </>
                 }

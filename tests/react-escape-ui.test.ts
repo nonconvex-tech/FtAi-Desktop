@@ -10,7 +10,9 @@ import { ApplicationProvider } from '@/composables/react/useApplication'
 import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
 import { ShellProvider } from '@/composables/react/useShell'
 import { useEscapeStop } from '@/composables/react/useEscapeStop'
-import { Dialog, DialogTrigger, DialogContent, Popover, PopoverTrigger, PopoverContent, TooltipProvider, Tooltip } from '../packages/design-system/src/index.ts'
+import { Dialog, DialogTrigger, DialogContent, DialogTitle } from '@/components/react/ui/Dialog'
+import { Popover, PopoverTrigger, PopoverContent } from '@/components/react/ui/Popover'
+import { TooltipProvider, Tooltip, TooltipTrigger, TooltipContent } from '@/components/react/ui/Tooltip'
 import { applicationFixture, hostSession } from './helpers/react-application'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
@@ -36,11 +38,6 @@ async function fixture() {
   await render()
   cleanups.push(async () => { await act(async () => root.unmount()); shell.dispose(); features.dispose(); registry.dispose(); application.dispose() })
   return { ...f, application, shell, render, running, stop, element, armed: () => element.querySelector('output')?.textContent === 'true' }
-}
-/** 一开始就开着的提示，关掉后保持关闭（等同旧的 defaultOpen）。 */
-function OpenTooltip({ content, label }: { content: string; label: string }) {
-  const [open, setOpen] = useState(true)
-  return h(Tooltip, { content, open, onOpenChange: setOpen }, h('button', { type: 'button' }, label))
 }
 async function escape(target: EventTarget = document.body, init: KeyboardEventInit = {}) {
   const event = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...init })
@@ -79,7 +76,7 @@ it('局部 preventDefault、设置页、不可见会话和键盘焦点均不能�
 
 it('真实 tooltip 收起不吞停止键，也不覆盖输入框的 preventDefault', async () => {
   const f = await fixture()
-  const hint = () => h(OpenTooltip, { content: 'hint', label: 'trigger' })
+  const hint = () => h(Tooltip, { defaultOpen: true }, h(TooltipTrigger, null, 'trigger'), h(TooltipContent, null, 'hint'))
   await f.render(hint()); expect(document.querySelector('[role=tooltip]')).not.toBeNull()
   await escape(); expect(f.armed()).toBe(true); expect(f.stop).not.toHaveBeenCalled()
   await escape(); expect(f.stop).toHaveBeenCalledTimes(1)
@@ -89,8 +86,8 @@ it('真实 tooltip 收起不吞停止键，也不覆盖输入框的 preventDefau
 
 it('弹窗按钮上的 tooltip 收起时，下层在同次 Esc 就接管关闭', async () => {
   const f = await fixture(), changed = vi.fn()
-  await f.render(h(Dialog, { defaultOpen: true, onOpenChange: changed }, h(DialogTrigger, null, 'trigger'), h(DialogContent, { title: 'dialog', 'aria-describedby': undefined },
-    h(OpenTooltip, { content: 'button hint', label: 'button' }))))
+  await f.render(h(Dialog, { defaultOpen: true, onOpenChange: changed }, h(DialogTrigger, null, 'trigger'), h(DialogContent, { 'aria-describedby': undefined }, h(DialogTitle, null, 'dialog'),
+    h(Tooltip, { defaultOpen: true }, h(TooltipTrigger, null, 'button'), h(TooltipContent, null, 'button hint')))))
   expect(document.querySelector('[role=tooltip]')).not.toBeNull()
   await escape(document.activeElement!); expect(changed).toHaveBeenCalledWith(false); expect(f.armed()).toBe(false); expect(f.stop).not.toHaveBeenCalled()
 })
@@ -99,7 +96,7 @@ it('嵌套弹窗只关闭最上层，还焦点后外层仍占用下一次 Esc', 
   const f = await fixture(), outer = vi.fn(), inner = vi.fn()
   function Nested() {
     const [open, setOpen] = useState(true)
-    return h(Dialog, { defaultOpen: true, onOpenChange: outer }, h(DialogTrigger, null, 'outer trigger'), h(DialogContent, { title: 'outer', 'aria-describedby': undefined },
+    return h(Dialog, { defaultOpen: true, onOpenChange: outer }, h(DialogTrigger, null, 'outer trigger'), h(DialogContent, { 'aria-describedby': undefined }, h(DialogTitle, null, 'outer'),
       h(Popover, { open, onOpenChange: next => { inner(next); setOpen(next) } }, h(PopoverTrigger, null, 'inner trigger'), h(PopoverContent, null, 'inner'))))
   }
   await f.render(h(Nested)); await escape(document.activeElement!)

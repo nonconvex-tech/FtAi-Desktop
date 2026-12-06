@@ -1,24 +1,29 @@
-import type { ReactNode } from "react";
-import { IconButton, Tooltip, type IconButtonProps } from "@ftai/design-system";
+import type { ComponentProps } from "react";
+import { Button } from "../ui/Button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 /** 浏览器的图标按钮；只有下载入口与下载行内按钮开 tooltip 带悬停提示，工具栏与查找条只有 aria-label。 */
 export function BrowserControl({
   label,
   tooltip = false,
   children,
   ...props
-}: Omit<IconButtonProps, "icon"> & { tooltip?: boolean; children: ReactNode }) {
+}: ComponentProps<typeof Button> & { label: string; tooltip?: boolean }) {
   const button = (
-    <IconButton
+    <Button
       type="button"
       variant="ghost"
-      size="xs"
-      label={label}
+      size="icon-2xs"
+      aria-label={label}
       {...props}
-      icon={children}
-    />
+    >
+      {children}
+    </Button>
   );
   if (!tooltip) return button;
   return (
-    <Tooltip content={label} side="bottom">{button}</Tooltip>
+    <Tooltip>
+      <TooltipTrigger asChild>{button}</TooltipTrigger>
+      <TooltipContent side="bottom">{label}</TooltipContent>
+    </Tooltip>
   );
 }

@@ -120,7 +120,7 @@
   padding: 0.0625rem 0.3125rem;
   background: color-mix(in oklch, var(--primary) 9%, transparent);
   box-shadow: 0 0 0 0.5px color-mix(in oklch, var(--primary) 22%, transparent);
-  color: var(--link);
+  color: var(--primary);
   font-size: 0.8125rem;
   font-weight: 500;
   line-height: 1.25;
@@ -148,7 +148,7 @@
 }
 
 .plugin-composer-editor :is(.plugin-mention-chip) {
-  color: var(--link);
+  color: var(--primary);
 }
 
 /* 编辑卡 mention 编辑器的插件联想浮层与候选行，底色由 glass-panel 提供。 */
@@ -276,7 +276,7 @@
 .react-composer-suggestion-kind.is-item {
   border-color: transparent;
   background: color-mix(in oklch, var(--primary) 15%, transparent);
-  color: var(--link);
+  color: var(--primary);
 }
 
 /* `/mcp` 状态面板：毛玻璃卡片只滚列表区，标题栏固定；描边用 0.5px 内阴影。 */
@@ -375,6 +375,17 @@
 
 .react-context-progress-ring[data-empty] {
   background: color-mix(in oklch, var(--muted-foreground) 18%, transparent);
+}
+
+/* 详情卡沿用 HoverCard 的毛玻璃，只换成淡入加 4px 上移（180ms，不缩放）。 */
+.react-context-progress-popover {
+  --tw-enter-scale: 1;
+  --tw-exit-scale: 1;
+  --tw-enter-translate-y: 0.25rem;
+  --tw-exit-translate-y: 0.25rem;
+  --tw-duration: 180ms;
+  color: var(--popover-foreground);
+  box-shadow: var(--popover-shadow), inset 0 0 0 0.5px color-mix(in oklch, var(--border) 70%, transparent);
 }
 
 .react-context-progress-summary {

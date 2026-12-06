@@ -1,7 +1,8 @@
 import { createContext, useContext, type ReactNode } from 'react'
 import { IconArrowLeft } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { IconButton, Tooltip } from '@ftai/design-system'
+import { Button } from '../ui/Button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 export interface SettingsPageProps {
   title: string
@@ -28,9 +29,10 @@ export function SettingsPage({ title, description, back, onBack, titleSuffix, ac
     <div className="settings-column settings-page-header">
       <header className="page-heading">
         <div className="page-heading-leading">
-          {(back || parentBack) && <Tooltip content={t('common.back')} side="bottom">
+          {(back || parentBack) && <Tooltip>
             {/* 页面自己声明返回时以它为准：插件页内部的详情要先回到插件页。 */}
-            <IconButton variant="subtle" size="sm" label={t('common.back')} onClick={back ? onBack : parentBack ?? undefined} icon={<IconArrowLeft />} />
+            <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="page-toolbar-button" aria-label={t('common.back')} onClick={back ? onBack : parentBack ?? undefined}><IconArrowLeft /></Button></TooltipTrigger>
+            <TooltipContent side="bottom">{t('common.back')}</TooltipContent>
           </Tooltip>}
           <div className="page-heading-copy">
             <div className="page-heading-title-row"><h2 className="page-heading-title text-2xl font-semibold tracking-tight">{title}</h2>{titleSuffix}</div>

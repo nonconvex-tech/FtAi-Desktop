@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
-import { IconChevronDown, IconLoader2 } from "@tabler/icons-react";
+import { IconChevronDown, IconHelpCircle, IconLoader2 } from "@tabler/icons-react";
 import type { StockChartProps } from "@ftai/plugin-sdk/app";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
@@ -12,19 +12,16 @@ import {
 import { createKLineChartController } from "@/components/shared/stock-chart/klinecharts/controller";
 import type { StockChartView } from "@/components/shared/stock-chart/model";
 import type { IndicatorInfoKey } from "@/components/shared/stock-chart/types";
+import { Button } from "../ui/Button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/Dialog";
 import {
-  Button,
-  Dialog,
-  DialogBody,
-  DialogContent,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuTrigger,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-  IconButton,
-  InfoHint,
-} from "@ftai/design-system";
+} from "../ui/DropdownMenu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import "@/components/shared/stock-chart/style.css";
 
 /**
@@ -133,17 +130,26 @@ function StockChartBody(props: StockChartProps) {
   function help(key: IndicatorInfoKey) {
     const label = t("stockChart.indicatorInfo.open", { name: infoName(key) });
     return (
-      <span className="pointer-events-auto inline-flex self-center">
-        {/* 说明有几段文字，提示只显示 label，点击打开说明对话框；关闭后焦点回到这个键 */}
-        <InfoHint
-          label={label}
-          onClick={(event) => {
-            event.stopPropagation();
-            infoTrigger.current = event.currentTarget;
-            setInfoKey(key);
-          }}
-        />
-      </span>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="pointer-events-auto inline-flex self-center">
+            <Button
+              variant="ghost"
+              size="icon-2xs"
+              className="!size-3 !rounded-sm shrink-0 text-muted-foreground [&_svg]:!size-2.5"
+              aria-label={label}
+              onClick={(event) => {
+                event.stopPropagation();
+                infoTrigger.current = event.currentTarget;
+                setInfoKey(key);
+              }}
+            >
+              <IconHelpCircle aria-hidden />
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent side="top">{label}</TooltipContent>
+      </Tooltip>
     );
   }
   return (
@@ -236,15 +242,17 @@ function StockChartBody(props: StockChartProps) {
         >
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <IconButton
-                variant="subtle"
-                size="xs"
-                label={t("stockChart.candleRange.label")}
+              <Button
+                variant="ghost"
+                size="icon-2xs"
+                className="text-muted-foreground"
+                aria-label={t("stockChart.candleRange.label")}
                 title={t("stockChart.candleRange.label")}
-                icon={<IconChevronDown className="size-3.5" aria-hidden />}
-              />
+              >
+                <IconChevronDown className="size-3.5" aria-hidden />
+              </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="w-[90px] min-w-0">
               <DropdownMenuRadioGroup
                 value={range}
                 onValueChange={(value) => {
@@ -256,7 +264,11 @@ function StockChartBody(props: StockChartProps) {
                 aria-label={t("stockChart.candleRange.label")}
               >
                 {STOCK_CANDLE_RANGES.map((value) => (
-                  <DropdownMenuRadioItem key={value} value={value}>
+                  <DropdownMenuRadioItem
+                    key={value}
+                    value={value}
+                    className="px-2 [&>span]:hidden"
+                  >
                     {t(`stockChart.candleRange.options.${value}`)}
                   </DropdownMenuRadioItem>
                 ))}
@@ -381,8 +393,8 @@ function StockChartBody(props: StockChartProps) {
                 {mark.link && (
                   <Button
                     variant="link"
-                    size="xs"
-                    className="ml-auto px-0"
+                    size="2xs"
+                    className="ml-auto h-auto px-0 text-xs"
                     onClick={() => controller.current?.openMarkLink(mark)}
                   >
                     {mark.link.label}
@@ -412,9 +424,7 @@ function StockChartBody(props: StockChartProps) {
         }}
       >
         <DialogContent
-          title={infoKey && infoName(infoKey)}
-          size="lg"
-          className="max-h-[min(80vh,42rem)]"
+          className="max-h-[min(80vh,42rem)] max-w-xl overflow-y-auto"
           onCloseAutoFocus={(event) => {
             // 说明弹窗从多个帮助按钮程序化打开；只归还仍然可见的本次触发器。
             event.preventDefault();
@@ -428,8 +438,11 @@ function StockChartBody(props: StockChartProps) {
               trigger.focus({ preventScroll: true });
           }}
         >
+          <DialogHeader>
+            <DialogTitle>{infoKey && infoName(infoKey)}</DialogTitle>
+          </DialogHeader>
           {infoKey && (
-            <DialogBody className="space-y-5 text-sm leading-6">
+            <div className="space-y-5 text-sm leading-6">
               {(["introduction", "calculation", "application"] as const).map(
                 (section) => (
                   <section key={section}>
@@ -444,7 +457,7 @@ function StockChartBody(props: StockChartProps) {
                   </section>
                 ),
               )}
-            </DialogBody>
+            </div>
           )}
         </DialogContent>
       </Dialog>

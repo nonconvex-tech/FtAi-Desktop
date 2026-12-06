@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconChartPie, IconListDetails, IconReceipt } from "@tabler/icons-react"
 import type { ReactNode } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ftai/design-system"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "./Tabs"
 
 const meta = { title: "组件/标签页 Tabs" } satisfies Meta
 export default meta
@@ -47,30 +47,6 @@ export const 规格: Story = {
         </Stage>
       </Section>
 
-      <Section
-        title="紧凑档 sm，放进顶栏"
-        note="28px、12px 字、左右内边距 8px，给小窗顶栏、窄面板这类放不下默认档的地方，键盘与语义和默认档相同。顶栏自己有底边线时，TabsList 传 divider={false}：列表撑满顶栏高度，标签贴底，指示条压在顶栏的底边线上。"
-      >
-        <Stage className="justify-center py-8">
-          <div className="w-[300px] overflow-hidden rounded-lg border border-border bg-card">
-            <Tabs defaultValue="watch" size="sm">
-              <div className="flex h-8 items-stretch gap-2 border-b border-border px-2">
-                <TabsList aria-label="小窗视图" divider={false}>
-                  <TabsTrigger value="watch">自选</TabsTrigger>
-                  <TabsTrigger value="index">指数</TabsTrigger>
-                </TabsList>
-              </div>
-              <TabsContent value="watch">
-                <Placeholder>自选列表</Placeholder>
-              </TabsContent>
-              <TabsContent value="index">
-                <Placeholder>指数列表</Placeholder>
-              </TabsContent>
-            </Tabs>
-          </div>
-        </Stage>
-      </Section>
-
       <Section title="组成">
         <div className="rounded-lg border border-border bg-background px-6">
           <SpecRow name="选中" value="foreground + 2px primary 指示条">
@@ -110,7 +86,6 @@ export const 规格: Story = {
         <Rules>
           <Rule>用于同一对象的并列视图（概览 / 持仓 / 成交），切换不丢失页面上的其他状态。</Rule>
           <Rule>标签文字 2–4 个字，名词，不写动作。</Rule>
-          <Rule>标签正下方紧接着就是它控制的内容才用 Tabs（底边线）；标签与内容之间隔着搜索框、工具条或页头时，用填充样式的分类筛选。</Rule>
           <Rule kind="dont">不要用它做互斥的筛选或时间粒度，那是分段控件。</Rule>
           <Rule kind="dont">不要给面板切换加位移或滑动，最多 100ms 淡入；内容区来回晃会拖慢阅读。</Rule>
         </Rules>

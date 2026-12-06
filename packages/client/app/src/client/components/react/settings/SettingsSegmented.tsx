@@ -1,7 +1,7 @@
 import { useId, type ReactNode } from 'react'
 import type { MessageScope } from '@/i18n/react'
 import { useMessages } from '@/composables/react/useMessages'
-import { cn } from '@ftai/design-system'
+import { cn } from '@/lib/utils'
 
 export interface SegmentedOption { value: string; labelKey: string; icon?: ReactNode; disabled?: boolean }
 export interface SettingsSegmentedProps {

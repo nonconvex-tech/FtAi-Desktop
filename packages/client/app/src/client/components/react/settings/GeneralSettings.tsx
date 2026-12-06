@@ -16,7 +16,8 @@ import {
   IconSunHigh,
 } from "@tabler/icons-react";
 import { useShell } from "@/composables/react/useShell";
-import { Button, Switch } from "@ftai/design-system";
+import { Switch } from "../ui/Switch";
+import { Button } from "../ui/Button";
 import { UPSTREAM_SOURCES } from "@/lib/licenses/upstream-sources";
 
 const appearanceOptions = [
@@ -304,8 +305,8 @@ export function GeneralSettings() {
           action={
             <Switch
               checked={sidebarTranslucent}
-              onChange={(event) =>
-                save(foundation.preferences.setSidebarTranslucent(event.currentTarget.checked))
+              onCheckedChange={(value) =>
+                save(foundation.preferences.setSidebarTranslucent(value))
               }
               aria-label={t("settings.general.sidebarTranslucent.title")}
             />
@@ -350,8 +351,8 @@ export function GeneralSettings() {
           action={
             <Switch
               checked={showContext}
-              onChange={(event) =>
-                save(app.composer.setShowContextUsage(event.currentTarget.checked))
+              onCheckedChange={(value) =>
+                save(app.composer.setShowContextUsage(value))
               }
               aria-label={t("settings.general.contextUsage.title")}
             />
@@ -365,8 +366,8 @@ export function GeneralSettings() {
           action={
             <Button
               variant="outline"
-              size="md"
-              className="shrink-0 px-3"
+              size="sm"
+              className="h-8 shrink-0 px-3"
               onClick={() => shell.setSettingsDetail("licenses")}
             >
               {t("common.view")}

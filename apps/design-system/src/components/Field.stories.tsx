@@ -2,7 +2,9 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconCircleCheck, IconKey } from "@tabler/icons-react"
 import { useRef, useState, type ReactNode } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button, Field, Input, Textarea } from "@ftai/design-system"
+import { Button } from "./Button"
+import { Field } from "./Field"
+import { Input, Textarea } from "./Input"
 
 const meta = { title: "组件/表单字段 Field" } satisfies Meta
 export default meta

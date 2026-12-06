@@ -13,7 +13,8 @@ import { COMPUTER_USE_PLUGIN_NAME } from "@/stores/react/settings-pages";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button, Input } from "@ftai/design-system";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
 import { InternalUserMark } from "./AccountSettings";
 import { FeatureDetail, localizedText, managedDescription } from "./FeatureDetail";
 import { capabilityLabel } from "../capabilities/PluginCapabilities";
@@ -118,8 +119,8 @@ export function PluginManagement() {
             </p>
             <Button
               variant="outline"
-              size="md"
-              className="shrink-0 gap-2 px-3"
+              size="sm"
+              className="h-8 shrink-0 gap-2 px-3"
               onClick={() => void manager.refresh()}
             >
               <IconRefresh className="size-4" />
@@ -241,8 +242,8 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
                 action={
                   <Button
                     variant="outline"
-                    size="md"
-                    className="shrink-0 gap-2 px-3"
+                    size="sm"
+                    className="h-8 shrink-0 gap-2 px-3"
                     disabled={busy}
                     aria-label={t("settings.pluginManager.trust.revokeLabel", params)}
                     onClick={() => void access.revoke(grant.plugin, grant.capability, grant.user)}
@@ -267,8 +268,8 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
             action={
               <Button
                 variant="outline"
-                size="md"
-                className="shrink-0 gap-2 px-3"
+                size="sm"
+                className="h-8 shrink-0 gap-2 px-3"
                 disabled={busy}
                 aria-label={t("settings.pluginManager.trust.removeLabel", { host: entry })}
                 onClick={() => void access.removeHost(entry)}
@@ -295,11 +296,11 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
               >
                 <Input
                   value={host}
-                  className="flex-1"
+                  className="h-8"
                   autoComplete="off"
                   spellCheck={false}
                   aria-label={t("settings.pluginManager.trust.addHost")}
-                  invalid={invalid}
+                  aria-invalid={invalid}
                   placeholder={t("settings.pluginManager.trust.hostPlaceholder")}
                   onChange={(event) => {
                     setHost(event.target.value);
@@ -309,8 +310,8 @@ function PluginTrustGroups({ access }: { access: ReactPluginTrust }) {
                 <Button
                   type="submit"
                   variant="outline"
-                  size="md"
-                  className="shrink-0 gap-2 px-3"
+                  size="sm"
+                  className="h-8 shrink-0 gap-2 px-3"
                   disabled={!host.trim() || busy}
                 >
                   {t("settings.pluginManager.trust.add")}
@@ -363,8 +364,8 @@ function CredentialAccessGroup({ access }: { access: ReactCredentialAccess }) {
             action={
               <Button
                 variant="outline"
-                size="md"
-                className="shrink-0 gap-2 px-3"
+                size="sm"
+                className="h-8 shrink-0 gap-2 px-3"
                 disabled={pending}
                 aria-label={t(
                   granted

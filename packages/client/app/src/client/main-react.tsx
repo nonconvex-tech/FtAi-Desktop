@@ -87,7 +87,7 @@ import { createLifetime } from '@/lib/lifetime'
 import { isMac } from '@/lib/platform'
 import { bindServiceMessages } from '@/i18n'
 import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
-import { DesignSystemProviders } from '@/components/react/DesignSystemProviders'
+import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { ApplicationProvider } from '@/composables/react/useApplication'
 import { createFeatureHost } from '@/stores/react/feature-host'
 import { createShell } from '@/stores/react/shell'
@@ -185,7 +185,7 @@ export function createAppRenderer(platform: FeaturePlatform) {
         content: <ApplicationProvider application={application}>
             <CoreMessagesProvider messages={application.foundation.messages}>
               <ReactErrorBoundary onError={error => application.fail(error)} fallback={<RuntimeFailure />}>
-                <DesignSystemProviders><AccountGate><AppShell application={application} features={features} shell={shell} /></AccountGate></DesignSystemProviders>
+                <TooltipProvider><AccountGate><AppShell application={application} features={features} shell={shell} /></AccountGate></TooltipProvider>
               </ReactErrorBoundary>
             </CoreMessagesProvider>
           </ApplicationProvider>,

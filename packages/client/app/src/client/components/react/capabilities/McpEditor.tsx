@@ -33,9 +33,13 @@ import {
   formatMcpFormToJson,
   parseMcpJsonSnippet,
 } from "../../app/settings/mcp-json-import";
+import { cn } from "@/lib/utils";
 import { SettingsPage } from "../settings/SettingsPage";
 import { SettingsGroup } from "../settings/SettingsGroup";
-import { Button, IconButton, Input, Select, Textarea, cn } from "@ftai/design-system";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { Select } from "../ui/Select";
+import { Textarea } from "../ui/Textarea";
 import { useCapabilities } from "./common";
 
 const LABEL = "text-sm font-medium leading-none";
@@ -433,7 +437,7 @@ export function McpEditor({
           {mode === "json" && (
             <Button
               variant="outline"
-              size="lg"
+              size="sm"
               disabled={busy}
               onClick={applyJsonToForm}
             >
@@ -441,8 +445,7 @@ export function McpEditor({
             </Button>
           )}
           <Button
-            variant="primary"
-            size="lg"
+            size="sm"
             className="gap-2"
             disabled={busy}
             onClick={() => void save()}
@@ -458,7 +461,6 @@ export function McpEditor({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <Field label={t("settings.mcpEditor.name")}>
               <Input
-                size="lg"
                 value={name}
                 disabled={!!originalName}
                 placeholder="context7"
@@ -468,7 +470,6 @@ export function McpEditor({
             </Field>
             <Field label={t("settings.mcpEditor.type")}>
               <Select
-                size="lg"
                 value={transport}
                 options={[
                   { value: "http", label: "HTTP stream" },
@@ -484,7 +485,6 @@ export function McpEditor({
           {transport === "http" ? (
             <Field label="URL">
               <Input
-                size="lg"
                 value={url}
                 placeholder="https://example.com/mcp"
                 autoComplete="off"
@@ -495,7 +495,6 @@ export function McpEditor({
             <>
               <Field label={t("settings.mcpEditor.command")}>
                 <Input
-                  size="lg"
                   value={command}
                   placeholder="npx"
                   autoComplete="off"
@@ -543,7 +542,6 @@ export function McpEditor({
                   <>
                     <Field label={t("settings.mcpEditor.bearerTokenEnv")}>
                       <Input
-                        size="lg"
                         value={bearer}
                         placeholder="GITHUB_TOKEN"
                         autoComplete="off"
@@ -584,7 +582,6 @@ export function McpEditor({
                     />
                     <Field label={t("settings.mcpEditor.workingDirectory")}>
                       <Input
-                        size="lg"
                         value={cwd}
                         placeholder="/Users/name/project"
                         autoComplete="off"
@@ -657,7 +654,7 @@ function Section({
     <div className="space-y-2">
       <div className="flex items-center justify-between">
         <label className={LABEL}>{title}</label>
-        <Button variant="ghost" size="lg" onClick={onAdd}>
+        <Button variant="ghost" size="sm" onClick={onAdd}>
           <IconPlus className="size-3.5" /> {t("settings.mcpEditor.add")}
         </Button>
       </div>
@@ -668,13 +665,14 @@ function Section({
 function RemoveRow({ onClick }: { onClick(): void }) {
   const { t } = useCoreMessages();
   return (
-    <IconButton
+    <Button
       variant="ghost"
-      size="lg"
-      label={t("common.delete")}
+      size="icon-sm"
+      aria-label={t("common.delete")}
       onClick={onClick}
-      icon={<IconTrash className="size-4 text-muted-foreground hover:text-destructive" />}
-    />
+    >
+      <IconTrash className="size-4 text-muted-foreground hover:text-destructive" />
+    </Button>
   );
 }
 function Pairs({
@@ -701,7 +699,6 @@ function Pairs({
       {rows.map((row, i) => (
         <div key={i} className="flex items-center gap-2">
           <Input
-            size="lg"
             className="flex-1"
             aria-label={t("settings.mcpEditor.fieldName", {
               field: title,
@@ -719,7 +716,6 @@ function Pairs({
             }
           />
           <Input
-            size="lg"
             className="flex-1"
             type={secret ? "password" : "text"}
             autoComplete="off"
@@ -760,7 +756,6 @@ function List({
       {rows.map((row, i) => (
         <div key={i} className="flex items-center gap-2">
           <Input
-            size="lg"
             className="flex-1"
             aria-label={t("settings.mcpEditor.fieldName", {
               field: title,

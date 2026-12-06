@@ -48,6 +48,7 @@ import {
   skillDisplayName,
   skillDisplayDescription,
 } from "@/lib/skill-presentation";
+import { cn } from "@/lib/utils";
 import {
   authLabelKey,
   configSummary,
@@ -55,8 +56,10 @@ import {
   serverTitle,
   stateLabelKey,
 } from "../../app/mcp/mcp-presentation";
-import { Badge, Button, Input, Switch, cn, type SwitchProps } from "@ftai/design-system";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
 import { PageHeading } from "../ui/PageHeading";
+import { Switch } from "../ui/Switch";
 import { Markdown } from "../chat/Markdown";
 import {
   Confirmation,
@@ -141,7 +144,7 @@ export function EnabledSwitch({
   label,
   className,
   ...props
-}: SwitchProps & { label: string }) {
+}: Parameters<typeof Switch>[0] & { label: string }) {
   return (
     <div
       className={cn(
@@ -167,18 +170,17 @@ export function RemoveButton({
   return (
     <TooltipButton
       label={label}
-      size="lg"
+      size="icon-sm"
       className="group"
       disabled={busy}
       onClick={onClick}
-      icon={
-        busy ? (
-          <IconLoader2 className="size-4 animate-spin" />
-        ) : (
-          <IconTrash className="size-4 text-muted-foreground group-hover:text-destructive" />
-        )
-      }
-    />
+    >
+      {busy ? (
+        <IconLoader2 className="size-4 animate-spin" />
+      ) : (
+        <IconTrash className="size-4 text-muted-foreground group-hover:text-destructive" />
+      )}
+    </TooltipButton>
   );
 }
 /** 详情页里的空态与失败态：占位高度一致，带底部分隔线。 */
@@ -289,6 +291,7 @@ export function PackDetail({
           <Button
             variant="ghost"
             size="sm"
+            className="h-7 rounded-full text-xs"
             onClick={() => cap.navigate({ tab: "packs" })}
           >
             {t("capabilityCenter.packs.backToList")}
@@ -477,18 +480,26 @@ export function PackDetail({
           <div className="flex max-w-full flex-wrap items-center gap-2.5">
             {!pack && resolvedMarketEntry ? (
               isIncompatible ? (
-                <Badge>{t("capabilityCenter.packs.updateAppRequired")}</Badge>
+                <Button size="sm" variant="secondary" disabled>
+                  {t("capabilityCenter.packs.updateAppRequired")}
+                </Button>
               ) : (
-                // 进行中由这个按钮自己 loading（拦截点击、保留焦点），所以不再叠 disabled；别的条目在装时才禁用
                 <Button
-                  variant="primary"
-                  size="lg"
-                  loading={isInstallingThis}
-                  disabled={installBusy && !isInstallingThis}
-                  icon={<IconDownload />}
+                  size="sm"
+                  className="gap-1.5"
+                  disabled={installBusy || isInstallingThis}
                   onClick={() => void install(resolvedMarketEntry, false)}
                 >
-                  {t("capabilityCenter.packs.installPack")}
+                  {isInstallingThis ? (
+                    <IconLoader2 className="size-4 animate-spin" />
+                  ) : (
+                    <IconDownload className="size-4" />
+                  )}
+                  {t(
+                    isInstallingThis
+                      ? "settings.pluginSettings.marketplace.installing"
+                      : "capabilityCenter.packs.installPack",
+                  )}
                 </Button>
               )
             ) : (
@@ -496,13 +507,16 @@ export function PackDetail({
                 <>
                   {hasUpdate && resolvedMarketEntry?.targetVersion && (
                     <Button
-                      variant="primary"
-                      size="lg"
-                      loading={isInstallingThis}
-                      disabled={installBusy && !isInstallingThis}
-                      icon={<IconCircleArrowUp />}
+                      size="sm"
+                      className="gap-1.5"
+                      disabled={installBusy || isInstallingThis}
                       onClick={() => void install(resolvedMarketEntry, true)}
                     >
+                      {isInstallingThis ? (
+                        <IconLoader2 className="size-4 animate-spin" />
+                      ) : (
+                        <IconCircleArrowUp className="size-4" />
+                      )}
                       {t("capabilityCenter.packs.updateToVersion", {
                         version: resolvedMarketEntry.targetVersion,
                       })}
@@ -522,7 +536,7 @@ export function PackDetail({
                         : "settings.enableItem",
                       { name },
                     )}
-                    onChange={({ currentTarget: { checked: value } }) =>
+                    onCheckedChange={(value) =>
                       void run(
                         () => cap.setPackEnabled(pack.id, value),
                         t(
@@ -588,9 +602,9 @@ export function PackDetail({
         <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning">
           <span>{t("capabilityCenter.packs.disabledBanner")}</span>
           <Button
-            variant="outline"
-            size="md"
-            className="shrink-0"
+            variant="ghost"
+            size="xs"
+            className="shrink-0 text-warning hover:bg-warning/15 hover:text-warning"
             disabled={packBusy}
             onClick={() =>
               void run(
@@ -667,7 +681,7 @@ export function PackDetail({
                             : "settings.enableItem",
                           { name: skill.name },
                         )}
-                        onChange={({ currentTarget: { checked: value } }) =>
+                        onCheckedChange={(value) =>
                           void run(
                             () => cap.setSkillEnabled(skill.id, value),
                             t(
@@ -788,7 +802,7 @@ export function PackDetail({
                                 "settings.pluginSettings.detail.enablePluginToManageMcp",
                               )
                         }
-                        onChange={({ currentTarget: { checked: value } }) =>
+                        onCheckedChange={(value) =>
                           void run(
                             () => cap.setMcpEnabled(server.name, value, pack.id),
                             t(
@@ -860,6 +874,7 @@ export function PackDetail({
       {pack && remove && (
         <Confirmation
           destructive
+          appearance="outline"
           title={t("settings.pluginSettings.uninstallTitle")}
           description={t("settings.pluginSettings.uninstallQuestion", { name })}
           action={t("settings.pluginSettings.uninstall")}
@@ -975,7 +990,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
             {parent ? (
               <button
                 type="button"
-                className="soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-link hover:underline focus-visible:soft-ring-active"
+                className="soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
                 onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
               >
                 {t("capabilityCenter.sourcePlugin", {
@@ -994,8 +1009,8 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
             {skill.userInvocable && (
               <Button
                 variant="outline"
-                size="md"
-                className="gap-1.5"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
                 onClick={() =>
                   void copy(
                     `/${skill.name}`,
@@ -1023,7 +1038,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
                 skill.enabled ? "settings.disableItem" : "settings.enableItem",
                 { name },
               )}
-              onChange={({ currentTarget: { checked: value } }) =>
+              onCheckedChange={(value) =>
                 void run(
                   () => cap.setSkillEnabled(skill.id, value),
                   t(
@@ -1064,9 +1079,9 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
         <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning">
           <span>{t("capabilityCenter.packs.disabledBanner")}</span>
           <Button
-            variant="outline"
-            size="md"
-            className="shrink-0"
+            variant="ghost"
+            size="xs"
+            className="shrink-0 text-warning hover:bg-warning/15 hover:text-warning"
             onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
           >
             {pluginDisplayName(parent, t)}
@@ -1116,9 +1131,9 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
           action={
             canRevealSkillPath(skill) && (
               <Button
-                variant="subtle"
-                size="md"
-                className="gap-1.5"
+                variant="ghost"
+                size="xs"
+                className="gap-1.5 text-xs text-primary hover:text-primary"
                 onClick={() => void app.content.revealFile(skill.path)}
               >
                 <IconFolderOpen className="size-3.5" />
@@ -1151,6 +1166,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
       {remove && (
         <Confirmation
           destructive
+          appearance="outline"
           title={t("capabilityCenter.skills.uninstallTitle")}
           description={t("capabilityCenter.skills.uninstallDescription", {
             name,
@@ -1300,7 +1316,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             {parent && (
               <button
                 type="button"
-                className="soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-link hover:underline focus-visible:soft-ring-active"
+                className="soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
                 onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
               >
                 {t("capabilityCenter.sourcePlugin", {
@@ -1315,8 +1331,8 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             {server.authStatus === "notLoggedIn" && (
               <Button
                 variant="outline"
-                size="md"
-                className="gap-1.5"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
                 disabled={oauthPending}
                 onClick={() => void run(() => cap.login(server.name))}
               >
@@ -1331,8 +1347,8 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             {!server.pack && (
               <Button
                 variant="outline"
-                size="md"
-                className="gap-1.5"
+                size="sm"
+                className="h-8 gap-1.5 text-xs"
                 aria-label={t("common.edit")}
                 onClick={() =>
                   cap.navigate({
@@ -1364,7 +1380,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
                   ? t("settings.pluginSettings.detail.enablePluginToManageMcp")
                   : undefined
               }
-              onChange={({ currentTarget: { checked: value } }) =>
+              onCheckedChange={(value) =>
                 void run(
                   () => cap.setMcpEnabled(server.name, value, server.pack),
                   t(
@@ -1419,9 +1435,8 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             <div className="flex shrink-0 items-center gap-2">
               {status.needsLogin ? (
                 <Button
-                  variant="primary"
-                  size="md"
-                  className="gap-1.5"
+                  size="sm"
+                  className="h-8 gap-1.5 text-xs"
                   disabled={oauthPending}
                   onClick={() => void run(() => cap.login(server.name))}
                 >
@@ -1435,7 +1450,8 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               ) : (
                 <Button
                   variant="outline"
-                  size="md"
+                  size="sm"
+                  className="h-8 border-destructive/30 bg-background/80 text-xs text-foreground hover:bg-background"
                   disabled={retrying}
                   onClick={() => void run(() => cap.reloadMcp())}
                 >
@@ -1543,18 +1559,20 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
         >
           {server.tools.length > 0 ? (
             <>
-              <Input
-                className="mb-3 max-w-sm text-xs"
-                prefix={<IconSearch />}
-                value={toolQuery}
-                aria-label={t("capabilityCenter.mcp.searchTools", {
-                  count: server.tools.length,
-                })}
-                placeholder={t("capabilityCenter.mcp.searchTools", {
-                  count: server.tools.length,
-                })}
-                onChange={(event) => setToolQuery(event.target.value)}
-              />
+              <div className="relative mb-3 max-w-sm">
+                <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  className="h-8.5 rounded-lg border-border/60 bg-muted/40 pl-8.5 text-xs focus:bg-background"
+                  value={toolQuery}
+                  aria-label={t("capabilityCenter.mcp.searchTools", {
+                    count: server.tools.length,
+                  })}
+                  placeholder={t("capabilityCenter.mcp.searchTools", {
+                    count: server.tools.length,
+                  })}
+                  onChange={(event) => setToolQuery(event.target.value)}
+                />
+              </div>
               {filteredTools.length ? (
                 <div className="divide-y divide-border/60 overflow-hidden rounded-surface border border-border/70 bg-card">
                   {filteredTools.map((tool) => {
@@ -1689,7 +1707,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               {parent ? (
                 <button
                   type="button"
-                  className="soft-ring cursor-pointer rounded text-link hover:underline focus-visible:soft-ring-active"
+                  className="soft-ring cursor-pointer rounded text-primary hover:underline focus-visible:soft-ring-active"
                   onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
                 >
                   {t("capabilityCenter.mcp.sourcePackReadonly", {
@@ -1707,6 +1725,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
       {remove && (
         <Confirmation
           destructive
+          appearance="outline"
           title={t("settings.mcp.deleteConfirmTitle")}
           description={t("settings.mcp.deleteConfirmDescription", {
             name: title,

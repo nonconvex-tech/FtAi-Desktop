@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { IconApps, IconGitCompare, IconX } from '@tabler/icons-react'
 import { ChatSummaryRow } from '@/components/react/chat/ChatSummaryParts'
-import { TooltipProvider } from '../packages/design-system/src/index.ts'
+import { TooltipProvider } from '@/components/react/ui/Tooltip'
 
 /**
  * 摘要卡片的行尾操作（SDK `ChatSummaryRowProps.action`，项目规格文档「对话摘要卡片」）：用应用真实的

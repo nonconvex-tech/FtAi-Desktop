@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { type StockChartCandleRange, Button, IconButton, ScrollArea, Tooltip } from '@ftai/plugin-sdk/app'
+import { type StockChartCandleRange, Button, ScrollArea, Tooltip, TooltipTrigger, TooltipContent } from '@ftai/plugin-sdk/app'
 import type { StockInterval, SecurityInfo } from "@ftai/market-data";
 import { IconAlertCircle, IconChevronDown, IconChevronUp } from "@tabler/icons-react";
 import type { WatchlistItem } from "../services/watchlist-api.ts";
@@ -103,7 +103,7 @@ function ListStatus() {
             {t("errorMessage")}
           </p>
         </div>
-        <Button variant="outline" size="md" onClick={() => void runtime.load()}>
+        <Button variant="outline" size="xs" onClick={() => void runtime.load()}>
           {t("retry")}
         </Button>
       </div>
@@ -618,18 +618,22 @@ export function BottomPanel({
             }}
           />
         )}
-        <Tooltip content={action} side="top">
-          <IconButton
-            variant="ghost"
-            size="xs"
-            className="watchlist-list-bottom-toggle"
-            label={action}
-            onClick={() => {
-              stop();
-              setOpen(!open);
-            }}
-            icon={open ? <IconChevronDown /> : <IconChevronUp />}
-          />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-2xs"
+              className="watchlist-list-bottom-toggle"
+              aria-label={action}
+              onClick={() => {
+                stop();
+                setOpen(!open);
+              }}
+            >
+              {open ? <IconChevronDown /> : <IconChevronUp />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="top">{action}</TooltipContent>
         </Tooltip>
       </div>
       {open && (
@@ -644,7 +648,7 @@ export function BottomPanel({
                 {INTERVALS.map((value) => (
                   <Button
                     key={value}
-                    size="sm"
+                    size="2xs"
                     variant={interval === value ? "secondary" : "ghost"}
                     aria-pressed={interval === value}
                     onClick={() => setInterval(value)}

@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconFolder, IconMessageCircle, IconSearch, IconSettings } from "@tabler/icons-react"
 import type { ReactNode } from "react"
 import { Page, Rule, Rules, Section, SpecRow } from "../docs/kit"
-import { cn } from "@ftai/design-system"
+import { cn } from "../lib/cn"
 
 const meta = { title: "基础/尺寸、圆角与层级 Shape" } satisfies Meta
 export default meta
@@ -156,9 +156,6 @@ export const 层级: Story = {
         <Rules>
           <Rule>嵌在消息流、设置页里的卡片只用 border，不加阴影。</Rule>
           <Rule kind="dont">不要在组件里写 z-[60]、z-[120] 这类数值；新档位先加进 token 并写明理由。</Rule>
-          <Rule>实心或选中态用 Tabler 的 *Filled 图标，不给线框图标加 fill 伪造；同名图标选对：置顶 IconPinned、调节 IconAdjustmentsHorizontal、左右切换 IconArrowsLeftRight。</Rule>
-          <Rule>滚动条默认看不见，指针进入滚动区才显出 thumb；单轴滚动只开一个方向，另一轴的内容自己换行或截断。</Rule>
-          <Rule kind="dont">不要手写 ::-webkit-scrollbar：设了 scrollbar-color 后 Chromium 会忽略它。</Rule>
         </Rules>
       </Section>
     </Page>

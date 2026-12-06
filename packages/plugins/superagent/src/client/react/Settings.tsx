@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import {
-  Button, Dialog, DialogBody, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent,
+  Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent,
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Input, MarkdownView, openExternal, SettingsGroup, SettingsPage, SettingsRow, Switch,
   useFeatureActions, useMessages, useShellNotice,
 } from '@ftai/plugin-sdk/app'
@@ -20,14 +20,14 @@ import type { DefaultModels, FeedChoice, FeedOptionView, FeedView, GitHostView, 
 import { localize, RemoteFailure, type HostPort, type Runtime } from './runtime.ts'
 
 export const FEATURE_ID = 'superagent'
-const buttonClass = 'shrink-0 gap-2 px-3'
+const buttonClass = 'h-8 shrink-0 gap-2 px-3'
 
 /** 下拉：值用字符串表示，`options` 为 [值, 文案]。 */
 function Choice({ value, options, onChange, disabled }: { value: string; options: [string, string][]; onChange(value: string): void; disabled?: boolean }) {
   const label = options.find(([key]) => key === value)?.[1] ?? value
   return <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button variant="outline" size="md" className={buttonClass} disabled={disabled}><span className="max-w-48 truncate">{label}</span><IconChevronDown className="size-4" /></Button></DropdownMenuTrigger>
-    <DropdownMenuContent align="end">
+    <DropdownMenuTrigger asChild><Button variant="outline" size="sm" className={buttonClass} disabled={disabled}><span className="max-w-48 truncate">{label}</span><IconChevronDown className="size-4" /></Button></DropdownMenuTrigger>
+    <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
       <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
         {options.map(([key, text]) => <DropdownMenuRadioItem key={key} value={key}>{text}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
@@ -83,32 +83,31 @@ function ConnectDialog({ host, port, onClose, onSaved, messages }: { host: GitHo
       setBusy(false)
     }
   }
-  const input = <Input type="password" size="lg" autoComplete="off" value={token} placeholder={ui?.placeholder ?? ''} aria-label={t('settings.tokenLabel')} onChange={event => setToken(event.target.value)} />
+  const input = <Input type="password" autoComplete="off" value={token} placeholder={ui?.placeholder ?? ''} aria-label={t('settings.tokenLabel')} onChange={event => setToken(event.target.value)} />
   const step = (index: number, title: string, hint: string, body: ReactNode) => <li className="flex gap-3">
     <span className="grid size-6 shrink-0 place-items-center rounded-full border border-border text-xs">{index}</span>
     <div className="min-w-0 flex-1 space-y-2"><div><div className="text-sm">{title}</div><div className="text-xs text-muted-foreground">{hint}</div></div>{body}</div>
   </li>
   return <Dialog open={host !== null} onOpenChange={open => { if (!open) onClose() }}>
-    <DialogContent
-      title={connected ? host?.host : t('settings.connectTitle', { host: host?.host ?? '' })}
-      description={connected
-        ? t(host?.source === 'cli' ? 'settings.manageCli' : 'settings.manageToken', { account: host?.account ?? '', cli: ui?.cli ?? '' })
-        : `${t('settings.connectDescription', { host: host?.host ?? '' })}${platform ? ` ${t(`settings.platforms.${platform}.reads`)}` : ''}`}
-    >
-      <DialogBody className="space-y-4">
-        {connected ? <label className="block space-y-1 text-sm"><span>{t('settings.replaceToken')}</span>{input}</label>
-          : platform && ui ? <ol className="space-y-4">
-            {step(1, t(`settings.platforms.${platform}.step1`), t(`settings.platforms.${platform}.step1Hint`),
-              <Button variant="outline" size="md" className={buttonClass} onClick={() => { if (host) void openExternal(ui.tokenPage(host.host)) }}>
-                <IconExternalLink className="size-4" />{t(`settings.platforms.${platform}.openTokenPage`)}</Button>)}
-            {step(2, t('settings.connectStep2'), t('settings.connectStep2Hint'), input)}
-          </ol> : <label className="block space-y-1 text-sm"><span>{t('settings.tokenLabel')}</span>{input}</label>}
-        {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
-      </DialogBody>
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>{connected ? host?.host : t('settings.connectTitle', { host: host?.host ?? '' })}</DialogTitle>
+        <DialogDescription>{connected
+          ? t(host?.source === 'cli' ? 'settings.manageCli' : 'settings.manageToken', { account: host?.account ?? '', cli: ui?.cli ?? '' })
+          : `${t('settings.connectDescription', { host: host?.host ?? '' })}${platform ? ` ${t(`settings.platforms.${platform}.reads`)}` : ''}`}</DialogDescription>
+      </DialogHeader>
+      {connected ? <label className="block space-y-1 text-sm"><span>{t('settings.replaceToken')}</span>{input}</label>
+        : platform && ui ? <ol className="space-y-4">
+          {step(1, t(`settings.platforms.${platform}.step1`), t(`settings.platforms.${platform}.step1Hint`),
+            <Button variant="outline" size="sm" className={buttonClass} onClick={() => { if (host) void openExternal(ui.tokenPage(host.host)) }}>
+              <IconExternalLink className="size-4" />{t(`settings.platforms.${platform}.openTokenPage`)}</Button>)}
+          {step(2, t('settings.connectStep2'), t('settings.connectStep2Hint'), input)}
+        </ol> : <label className="block space-y-1 text-sm"><span>{t('settings.tokenLabel')}</span>{input}</label>}
+      {error && <p className="text-xs text-destructive" role="alert">{error}</p>}
       <DialogFooter>
         {connected && host?.source === 'token' && <Button variant="outline" className="group mr-auto gap-2" disabled={busy} onClick={() => run(() => port.clearGitToken(host.host))}><IconPlugConnectedX className="size-4 group-hover:text-destructive" />{t('settings.disconnect')}</Button>}
         <Button variant="outline" onClick={onClose}>{t(connected ? 'actions.close' : 'actions.cancel')}</Button>
-        <Button variant="primary" className="gap-2" disabled={busy || !token.trim()} onClick={() => { if (host) void run(() => port.setGitToken(host.host, token)) }}>{busy && <IconLoader2 className="size-4 animate-spin" />}{t(connected ? 'settings.replace' : 'settings.connect')}</Button>
+        <Button className="gap-2" disabled={busy || !token.trim()} onClick={() => { if (host) void run(() => port.setGitToken(host.host, token)) }}>{busy && <IconLoader2 className="size-4 animate-spin" />}{t(connected ? 'settings.replace' : 'settings.connect')}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>
@@ -223,7 +222,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
     }
     const copy = (text: string) => navigator.clipboard.writeText(text).then(() => showNotice('success', t('settings.copied')), () => showNotice('error', t('settings.copyFailed')))
     const page = (children: ReactNode) => <SettingsPage title={t('settings.title')} description={t('settings.description')} titleSuffix={internalMark ? <InternalUserMark /> : undefined}
-      action={<Button variant="outline" size="md" className={buttonClass} onClick={() => { actions.openView() }}>{t('page.title')}</Button>}>{children}</SettingsPage>
+      action={<Button variant="outline" size="sm" className={buttonClass} onClick={() => { actions.openView() }}>{t('page.title')}</Button>}>{children}</SettingsPage>
     if (!host) return page(<SettingsGroup variant="plain"><p className="text-sm leading-6 text-muted-foreground">{t('settings.off')}</p></SettingsGroup>)
     if (!settings || !view) return page(<SettingsGroup variant="plain"><p className="text-sm text-muted-foreground" role="status">{failed ? t('settings.loadFailed') : ''}</p></SettingsGroup>)
     const label = (model: ModelOption) => `${model.name} · ${model.providerName}`
@@ -242,8 +241,8 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
     const isOn = (id: string) => settings.feeds[id] === true
     /** 来源行右侧：开着且有细节可配时先放「设置」，开关始终在最右（规范「设置行右侧控件」）。 */
     const sourceAction = (id: string, name: string, open: (() => void) | null, disabled = false) => <>
-      {open && isOn(id) && <Button variant="outline" size="md" className={buttonClass} onClick={open}>{t('settings.configure')}</Button>}
-      <Switch checked={isOn(id)} disabled={disabled} aria-label={name} onChange={event => save({ ...settings, feeds: { ...settings.feeds, [id]: event.currentTarget.checked } })} />
+      {open && isOn(id) && <Button variant="outline" size="sm" className={buttonClass} onClick={open}>{t('settings.configure')}</Button>}
+      <Switch checked={isOn(id)} disabled={disabled} aria-label={name} onCheckedChange={on => save({ ...settings, feeds: { ...settings.feeds, [id]: on } })} />
     </>
 
     // Git 行的状态：勾选仓库用到的地址里没连上的，一个时写地址与原因，几个时写个数；有问题整行警示
@@ -290,7 +289,7 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
           action={<Choice value={modelKey(settings.execModel)} options={models(defaults?.execute ?? null)} onChange={key => save({ ...settings, execModel: pickModel(key) })} />} />
       </SettingsGroup>
       <SettingsGroup title={t('settings.sourcesGroup')} description={t('settings.sourcesDescription')}
-        action={<Button variant="outline" size="md" className={buttonClass} onClick={() => setOpened('types')}><IconInfoCircle className="size-4" />{t('settings.aboutSources')}</Button>}>
+        action={<Button variant="outline" size="sm" className={buttonClass} onClick={() => setOpened('types')}><IconInfoCircle className="size-4" />{t('settings.aboutSources')}</Button>}>
         <SettingsRow title={t('settings.git')} description={gitSummary}
           {...gitAttention ? { className: 'settings-row-attention' } : {}}
           action={sourceAction('git', t('settings.git'), () => {
@@ -307,131 +306,128 @@ export function createSettings(runtime: Runtime, messages: MessageScope) {
         })}
         {others.length === 0
           ? <SettingsRow title={t('settings.pluginsEmpty')} description={t('settings.pluginsEmptyHint')}
-            action={<Button variant="outline" size="md" className={buttonClass} onClick={() => setOpened('guide')}><IconCode className="size-4" />{t('settings.guideOpen')}</Button>} />
-          : <div className="px-4 py-2"><Button variant="subtle" size="md" className="-ml-2 gap-2 px-2" onClick={() => setOpened('guide')}><IconPlus className="size-4" />{t('settings.guideTitle')}</Button></div>}
+            action={<Button variant="outline" size="sm" className={buttonClass} onClick={() => setOpened('guide')}><IconCode className="size-4" />{t('settings.guideOpen')}</Button>} />
+          : <div className="px-4 py-2"><Button variant="ghost" size="sm" className="-ml-2 h-8 gap-2 px-2 text-muted-foreground" onClick={() => setOpened('guide')}><IconPlus className="size-4" />{t('settings.guideTitle')}</Button></div>}
       </SettingsGroup>
 
       <Dialog open={opened === 'types'} onOpenChange={value => { if (!value) close() }}>
-        <DialogContent size="lg" title={t('settings.sourcesGroup')} description={t('settings.typesDescription')}>
-          <DialogBody>
-            <div className={listClass}>
-              <SettingsRow title={t('settings.git')} description={t('settings.typesGit')} />
-              <SettingsRow title={t('settings.inbox')} description={t('settings.typesInbox')} />
-              <SettingsRow title={t('settings.kinds.plugin')} description={t('settings.typesPlugin')} />
-            </div>
-          </DialogBody>
-          <DialogFooter><Button variant="primary" onClick={close}>{t('actions.close')}</Button></DialogFooter>
+        <DialogContent className="max-w-xl">
+          <DialogHeader><DialogTitle>{t('settings.sourcesGroup')}</DialogTitle><DialogDescription>{t('settings.typesDescription')}</DialogDescription></DialogHeader>
+          <div className={listClass}>
+            <SettingsRow title={t('settings.git')} description={t('settings.typesGit')} />
+            <SettingsRow title={t('settings.inbox')} description={t('settings.typesInbox')} />
+            <SettingsRow title={t('settings.kinds.plugin')} description={t('settings.typesPlugin')} />
+          </div>
+          <DialogFooter><Button onClick={close}>{t('actions.close')}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog open={opened === 'guide'} onOpenChange={value => { if (!value) close() }}>
-        <DialogContent size="lg" title={t('settings.guideTitle')} description={t('settings.guideDescription')}>
-          <DialogBody>
+        <DialogContent className="max-w-xl">
+          <DialogHeader><DialogTitle>{t('settings.guideTitle')}</DialogTitle><DialogDescription>{t('settings.guideDescription')}</DialogDescription></DialogHeader>
+          <div className="max-h-[60vh] overflow-y-auto">
             <ol className="space-y-4">
               {step(1, t('settings.guideStep1'), t('settings.guideStep1Hint'))}
               {step(2, t('settings.guideStep2'), t('settings.guideStep2Hint'))}
               {step(3, t('settings.guideStep3'), t('settings.guideStep3Hint'), <MarkdownView className="min-w-0 text-xs" source={`\`\`\`ts\n${FEED_EXAMPLE}\n\`\`\``} />)}
             </ol>
             <p className="mt-4 text-xs text-muted-foreground">{t('settings.guideMore')}</p>
-          </DialogBody>
+          </div>
           <DialogFooter>
-            <Button variant="primary" onClick={close}>{t('actions.close')}</Button>
+            <Button onClick={close}>{t('actions.close')}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog open={opened === 'git'} onOpenChange={value => { if (!value) close() }}>
-        <DialogContent size="lg" title={t('settings.git')} description={t('settings.gitDescription')}>
-          <DialogBody>
-            {(order.repos ?? []).length === 0 ? <p className="text-sm text-muted-foreground">{t('settings.reposEmpty')}</p>
-              : <div className={listClass}>{(order.repos ?? []).map(path => {
-                const candidate = candidates.get(path)
-                const chosen = settings.repos.some(repo => repo.path === path)
-                // 没有认得的远程仓库、不在 GitLab 或 GitHub 上的不能勾；已勾的照样能取消
-                const unusable = !candidate?.host || candidate.platform === 'unsupported'
-                const hint = candidate?.platform === 'unsupported' ? t('settings.unsupportedRepo') : repoHint(candidate, unusable ? t('settings.noRemote') : path, platformName)
-                // 勾上的仓库才显示连接：托管地址的连接并进每个仓库行，同一地址的几行显示同一个状态，从哪一行连都连上整个地址
-                const gitHost = chosen ? hosts.find(item => item.host === candidate?.host) : undefined
-                const state = chosen && !unusable ? hostState(gitHost) : null
-                const status = state === 'connected'
-                  ? t(gitHost?.source === 'cli' ? 'settings.hostCli' : 'settings.hostToken', { account: gitHost?.account ?? '', cli: gitHost?.platform ? PLATFORM_UI[gitHost.platform].cli : '' })
-                  : state ? t(`settings.hostErrors.${state}`) : null
-                // 不是 GitLab 或 GitHub 的地址连不上，不给连接按钮；刚勾选、宿主还没探到的地址等推来的状态
-                const Connect = state === 'connected' ? IconSettings : state && state !== 'unsupported' ? IconPlug : null
-                const connectLabel = state === 'connected' ? 'settings.manageConnection' : state === 'no-token' ? 'settings.connect' : 'settings.reconnect'
-                return <div key={path} className={state === 'unauthorized' || state === 'unreachable' ? 'settings-row-attention' : undefined}>
-                  <CheckRow checked={chosen} disabled={unusable && !chosen} label={candidate?.title ?? path} hint={hint}
-                    // 托管地址随勾选的仓库变：宿主保存后重校，新的连接状态随推来的状态到
-                    onToggle={() => save({ ...settings, repos: chosen ? settings.repos.filter(repo => repo.path !== path) : [...settings.repos, { path }] })}
-                    action={Connect && gitHost && <Button variant={state === 'no-token' ? 'primary' : 'outline'} size="md" className={buttonClass} onClick={() => setTokenHost(gitHost)}><Connect className="size-4" />{t(connectLabel)}</Button>}>
-                    {status && <span className={`block break-words text-xs ${state === 'no-token' ? 'text-warning' : 'text-muted-foreground'}`}>{status}</span>}
-                  </CheckRow>
-                </div>
-              })}</div>}
-          </DialogBody>
-          <DialogFooter><Button variant="primary" onClick={close}>{t('actions.close')}</Button></DialogFooter>
+        <DialogContent className="max-w-xl">
+          <DialogHeader><DialogTitle>{t('settings.git')}</DialogTitle><DialogDescription>{t('settings.gitDescription')}</DialogDescription></DialogHeader>
+          {(order.repos ?? []).length === 0 ? <p className="text-sm text-muted-foreground">{t('settings.reposEmpty')}</p>
+            : <div className={`${listClass} max-h-[55vh] overflow-y-auto`}>{(order.repos ?? []).map(path => {
+              const candidate = candidates.get(path)
+              const chosen = settings.repos.some(repo => repo.path === path)
+              // 没有认得的远程仓库、不在 GitLab 或 GitHub 上的不能勾；已勾的照样能取消
+              const unusable = !candidate?.host || candidate.platform === 'unsupported'
+              const hint = candidate?.platform === 'unsupported' ? t('settings.unsupportedRepo') : repoHint(candidate, unusable ? t('settings.noRemote') : path, platformName)
+              // 勾上的仓库才显示连接：托管地址的连接并进每个仓库行，同一地址的几行显示同一个状态，从哪一行连都连上整个地址
+              const gitHost = chosen ? hosts.find(item => item.host === candidate?.host) : undefined
+              const state = chosen && !unusable ? hostState(gitHost) : null
+              const status = state === 'connected'
+                ? t(gitHost?.source === 'cli' ? 'settings.hostCli' : 'settings.hostToken', { account: gitHost?.account ?? '', cli: gitHost?.platform ? PLATFORM_UI[gitHost.platform].cli : '' })
+                : state ? t(`settings.hostErrors.${state}`) : null
+              // 不是 GitLab 或 GitHub 的地址连不上，不给连接按钮；刚勾选、宿主还没探到的地址等推来的状态
+              const Connect = state === 'connected' ? IconSettings : state && state !== 'unsupported' ? IconPlug : null
+              const connectLabel = state === 'connected' ? 'settings.manageConnection' : state === 'no-token' ? 'settings.connect' : 'settings.reconnect'
+              return <div key={path} className={state === 'unauthorized' || state === 'unreachable' ? 'settings-row-attention' : undefined}>
+                <CheckRow checked={chosen} disabled={unusable && !chosen} label={candidate?.title ?? path} hint={hint}
+                  // 托管地址随勾选的仓库变：宿主保存后重校，新的连接状态随推来的状态到
+                  onToggle={() => save({ ...settings, repos: chosen ? settings.repos.filter(repo => repo.path !== path) : [...settings.repos, { path }] })}
+                  action={Connect && gitHost && <Button variant={state === 'no-token' ? 'default' : 'outline'} size="sm" className={buttonClass} onClick={() => setTokenHost(gitHost)}><Connect className="size-4" />{t(connectLabel)}</Button>}>
+                  {status && <span className={`block break-words text-xs ${state === 'no-token' ? 'text-warning' : 'text-muted-foreground'}`}>{status}</span>}
+                </CheckRow>
+              </div>
+            })}</div>}
+          <DialogFooter><Button onClick={close}>{t('actions.close')}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog open={opened === 'inbox'} onOpenChange={value => { if (!value) close() }}>
-        <DialogContent size="lg" title={t('settings.inbox')} description={t('settings.inboxDescription')}>
-          <DialogBody className="space-y-4">
-            <div className="space-y-1.5">
-              <div className="text-xs text-muted-foreground">{t('settings.inboxFolder')}</div>
-              <div className="flex items-center gap-2">
-                <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs" title={inbox}>{inbox}</code>
-                <Button variant="outline" size="md" className={buttonClass} disabled={!inbox} onClick={() => { void copy(inbox) }}><IconCopy className="size-4" />{t('settings.inboxCopy')}</Button>
-              </div>
+        <DialogContent className="max-w-xl">
+          <DialogHeader><DialogTitle>{t('settings.inbox')}</DialogTitle><DialogDescription>{t('settings.inboxDescription')}</DialogDescription></DialogHeader>
+          <div className="space-y-1.5">
+            <div className="text-xs text-muted-foreground">{t('settings.inboxFolder')}</div>
+            <div className="flex items-center gap-2">
+              <code className="min-w-0 flex-1 truncate rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs" title={inbox}>{inbox}</code>
+              <Button variant="outline" size="sm" className={buttonClass} disabled={!inbox} onClick={() => { void copy(inbox) }}><IconCopy className="size-4" />{t('settings.inboxCopy')}</Button>
             </div>
-            <div className="space-y-1.5">
-              <div className="text-xs text-muted-foreground">{t('settings.inboxFormat')}</div>
-              <code className="block overflow-x-auto whitespace-pre rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs">{INBOX_EXAMPLE}</code>
-            </div>
-            <div className={listClass}>
-              <SettingsRow title={t('settings.inboxRequired')} description={t('settings.inboxRequiredHint')} />
-              <SettingsRow title={t('settings.inboxOptional')} description={t('settings.inboxOptionalHint')} />
-            </div>
-          </DialogBody>
-          <DialogFooter><Button variant="primary" onClick={close}>{t('actions.close')}</Button></DialogFooter>
+          </div>
+          <div className="space-y-1.5">
+            <div className="text-xs text-muted-foreground">{t('settings.inboxFormat')}</div>
+            <code className="block overflow-x-auto whitespace-pre rounded-md bg-muted px-2.5 py-1.5 font-mono text-xs">{INBOX_EXAMPLE}</code>
+          </div>
+          <div className={listClass}>
+            <SettingsRow title={t('settings.inboxRequired')} description={t('settings.inboxRequiredHint')} />
+            <SettingsRow title={t('settings.inboxOptional')} description={t('settings.inboxOptionalHint')} />
+          </div>
+          <DialogFooter><Button onClick={close}>{t('actions.close')}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog open={openFeed !== null} onOpenChange={value => { if (!value) close() }}>
-        <DialogContent
-          size="lg"
-          title={openFeed && localize(openFeed.name, m.locale())}
-          description={openFeed?.provider && t('settings.feedDialogDescription', { name: localize(openFeed.provider, m.locale()) })}
-        >
+        <DialogContent className="max-w-xl">
           {openFeed && <>
-            <DialogBody className="space-y-4">
-              {openFeed.options.map(option => {
-                const list = choices[option.key]
-                const chosen = picked(openFeed.id, option.key)
-                const labels = new Map(Array.isArray(list) ? list.map(choice => [choice.id, choice.label || choice.id]) : [])
-                const filter = (query[option.key] ?? '').trim().toLowerCase()
-                const ids = (order[option.key] ?? []).filter(id => labels.has(id) && (!filter || labels.get(id)!.toLowerCase().includes(filter)))
-                // 勾一项就整份保存一次，不另设保存按钮
-                const toggle = (id: string) => save({ ...settings, feedOptions: { ...settings.feedOptions, [openFeed.id]: { ...settings.feedOptions[openFeed.id],
-                  [option.key]: chosen.includes(id) ? chosen.filter(item => item !== id) : [...chosen, id] } } })
-                return <div key={option.key} className="space-y-2">
-                  <div>
-                    <div className="text-sm font-medium">{localize(option.title, m.locale())}</div>
-                    {option.description && <div className="text-xs text-muted-foreground">{localize(option.description, m.locale())}</div>}
-                  </div>
-                  {Array.isArray(list) && list.length > 0 && <Input size="lg" prefix={<IconSearch />} value={query[option.key] ?? ''} placeholder={t('settings.searchChoices', { count: n(list.length) })} aria-label={t('settings.searchChoices', { count: n(list.length) })}
-                    onChange={event => setQuery(all => ({ ...all, [option.key]: event.target.value }))} />}
-                  <div className={`${listClass} h-[min(48vh,22rem)] overflow-y-auto`}>
-                    {list === null || list === undefined ? <p className="grid h-full place-items-center text-sm text-muted-foreground" role="status"><IconLoader2 className="size-4 animate-spin" /></p>
-                      : list === 'failed' ? <p className="grid h-full place-items-center text-sm text-muted-foreground">{t('settings.choicesFailed')}</p>
-                      : list.length === 0 ? <p className="grid h-full place-items-center text-sm text-muted-foreground">{t('settings.choicesEmpty')}</p>
-                      : ids.length === 0 ? <p className="grid h-full place-items-center text-sm text-muted-foreground">{t('settings.choicesNoMatch')}</p>
-                      : ids.map(id => <CheckRow key={id} checked={chosen.includes(id)} label={labels.get(id)!} onToggle={() => toggle(id)} />)}
-                  </div>
-                  <div className="text-xs text-muted-foreground">{chosen.length ? t('settings.optionCount', { count: n(chosen.length) }, chosen.length) : t('settings.optionNone')}</div>
+            <DialogHeader><DialogTitle>{localize(openFeed.name, m.locale())}</DialogTitle>
+              {openFeed.provider && <DialogDescription>{t('settings.feedDialogDescription', { name: localize(openFeed.provider, m.locale()) })}</DialogDescription>}</DialogHeader>
+            {openFeed.options.map(option => {
+              const list = choices[option.key]
+              const chosen = picked(openFeed.id, option.key)
+              const labels = new Map(Array.isArray(list) ? list.map(choice => [choice.id, choice.label || choice.id]) : [])
+              const filter = (query[option.key] ?? '').trim().toLowerCase()
+              const ids = (order[option.key] ?? []).filter(id => labels.has(id) && (!filter || labels.get(id)!.toLowerCase().includes(filter)))
+              // 勾一项就整份保存一次，不另设保存按钮
+              const toggle = (id: string) => save({ ...settings, feedOptions: { ...settings.feedOptions, [openFeed.id]: { ...settings.feedOptions[openFeed.id],
+                [option.key]: chosen.includes(id) ? chosen.filter(item => item !== id) : [...chosen, id] } } })
+              return <div key={option.key} className="space-y-2">
+                <div>
+                  <div className="text-sm font-medium">{localize(option.title, m.locale())}</div>
+                  {option.description && <div className="text-xs text-muted-foreground">{localize(option.description, m.locale())}</div>}
                 </div>
-              })}
-            </DialogBody>
-            <DialogFooter><Button variant="primary" onClick={close}>{t('actions.close')}</Button></DialogFooter>
+                {Array.isArray(list) && list.length > 0 && <div className="relative">
+                  <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input className="pl-9" value={query[option.key] ?? ''} placeholder={t('settings.searchChoices', { count: n(list.length) })} aria-label={t('settings.searchChoices', { count: n(list.length) })}
+                    onChange={event => setQuery(all => ({ ...all, [option.key]: event.target.value }))} />
+                </div>}
+                <div className={`${listClass} h-[min(48vh,22rem)] overflow-y-auto`}>
+                  {list === null || list === undefined ? <p className="grid h-full place-items-center text-sm text-muted-foreground" role="status"><IconLoader2 className="size-4 animate-spin" /></p>
+                    : list === 'failed' ? <p className="grid h-full place-items-center text-sm text-muted-foreground">{t('settings.choicesFailed')}</p>
+                    : list.length === 0 ? <p className="grid h-full place-items-center text-sm text-muted-foreground">{t('settings.choicesEmpty')}</p>
+                    : ids.length === 0 ? <p className="grid h-full place-items-center text-sm text-muted-foreground">{t('settings.choicesNoMatch')}</p>
+                    : ids.map(id => <CheckRow key={id} checked={chosen.includes(id)} label={labels.get(id)!} onToggle={() => toggle(id)} />)}
+                </div>
+                <div className="text-xs text-muted-foreground">{chosen.length ? t('settings.optionCount', { count: n(chosen.length) }, chosen.length) : t('settings.optionNone')}</div>
+              </div>
+            })}
+            <DialogFooter><Button onClick={close}>{t('actions.close')}</Button></DialogFooter>
           </>}
         </DialogContent>
       </Dialog>

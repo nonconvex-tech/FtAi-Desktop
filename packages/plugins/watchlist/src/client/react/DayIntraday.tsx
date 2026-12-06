@@ -9,7 +9,6 @@ import {
 import { createPortal } from "react-dom";
 import {
   Button,
-  IconButton,
   StockChart,
   stockChartOptions,
   type StockChartCandle,
@@ -236,14 +235,15 @@ export function DayIntradayDialog({
             weekday: weekdayLabel,
           })}
         </h2>
-        <IconButton
+        <Button
           variant="ghost"
-          size="xs"
+          size="icon-2xs"
           className="absolute right-1.5"
-          label={t("detail.dayIntraday.close")}
+          aria-label={t("detail.dayIntraday.close")}
           onClick={onClose}
-          icon={<IconX className="size-3.5" aria-hidden="true" />}
-        />
+        >
+          <IconX className="size-3.5" aria-hidden="true" />
+        </Button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-1.5 px-2 pb-2 pt-1">
         {block.status === "loading" ? (
@@ -254,7 +254,7 @@ export function DayIntradayDialog({
             className="flex min-h-0 flex-1 flex-col items-center justify-center"
           >
             <p className="text-xs text-destructive">{t("detail.error")}</p>
-            <Button variant="outline" size="md" className="mt-2" onClick={retry}>
+            <Button variant="outline" size="xs" className="mt-2" onClick={retry}>
               {t("detail.retry")}
             </Button>
           </div>

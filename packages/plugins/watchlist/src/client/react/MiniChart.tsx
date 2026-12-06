@@ -21,6 +21,8 @@ import {
 import { IconChevronDown, IconChevronUp } from "@tabler/icons-react";
 import {
   Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
 import { type StockCandlestick, tradingMinuteOf } from "@ftai/market-data";
 import type { Block } from "../components/watchlist-financials.ts";
@@ -296,34 +298,37 @@ export function MiniChartPanel({
             {symbolText}
           </span>
         </div>
-        <Tooltip content={toggleLabel} side="bottom">
-          <button
-            ref={info.spark}
-            type="button"
-            // 大图开合只用鼠标，不进 Tab 循环
-            tabIndex={-1}
-            aria-label={toggleLabel}
-            aria-expanded={open}
-            className="watchlist-mini-spark w-full soft-ring focus-visible:soft-ring-active group relative cursor-default overflow-hidden rounded-md border border-border bg-muted/40 outline-none"
-            onClick={onToggleOpen}
-          >
-            {sparkKline ? (
-              <MiniKline
-                candles={daily.candles}
-                count={Math.floor((info.layout?.spark ?? 0) / MINI_KLINE_WIDTH)}
-              />
-            ) : (
-              <Sparkline plot={plot} rate={rate} />
-            )}
-            {/* 收起时箭头外指（显示大图），展开时内指（关闭大图） */}
-            <span
-              aria-hidden="true"
-              className={`absolute inset-0 flex items-center justify-center text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 ${open ? "flex-col-reverse" : "flex-col"}`}
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              ref={info.spark}
+              type="button"
+              // 大图开合只用鼠标，不进 Tab 循环
+              tabIndex={-1}
+              aria-label={toggleLabel}
+              aria-expanded={open}
+              className="watchlist-mini-spark w-full soft-ring focus-visible:soft-ring-active group relative cursor-default overflow-hidden rounded-md border border-border bg-muted/40 outline-none"
+              onClick={onToggleOpen}
             >
-              <IconChevronUp className="-my-0.5 size-3.5" />
-              <IconChevronDown className="-my-0.5 size-3.5" />
-            </span>
-          </button>
+              {sparkKline ? (
+                <MiniKline
+                  candles={daily.candles}
+                  count={Math.floor((info.layout?.spark ?? 0) / MINI_KLINE_WIDTH)}
+                />
+              ) : (
+                <Sparkline plot={plot} rate={rate} />
+              )}
+              {/* 收起时箭头外指（显示大图），展开时内指（关闭大图） */}
+              <span
+                aria-hidden="true"
+                className={`absolute inset-0 flex items-center justify-center text-muted-foreground opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 ${open ? "flex-col-reverse" : "flex-col"}`}
+              >
+                <IconChevronUp className="-my-0.5 size-3.5" />
+                <IconChevronDown className="-my-0.5 size-3.5" />
+              </span>
+            </button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{toggleLabel}</TooltipContent>
         </Tooltip>
         <div ref={info.right} className={`flex min-w-0 flex-col items-end gap-0.5 ${getChangeRateClass(rate)}`}>
           <span className="w-fit max-w-full truncate text-base font-bold leading-5">{closeText}</span>

@@ -1,7 +1,12 @@
 import { useState } from 'react'
 import {
   Button,
-  ConfirmDialog,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   SettingsGroup,
   SettingsPage,
   SettingsRow,
@@ -32,8 +37,8 @@ export function createSettings(runtime: RemoteControlRuntime, scope: MessageScop
         action={
           <Button
             variant="outline"
-            size="md"
-            className="shrink-0 px-3"
+            size="sm"
+            className="h-8 shrink-0 px-3"
             onClick={() => {
               if (state.pageView !== 'addServer') runtime.setPageView('main')
               actions.openView()
@@ -51,26 +56,37 @@ export function createSettings(runtime: RemoteControlRuntime, scope: MessageScop
               aria-label={t('settings.pairing')}
               checked={pairing === 'required'}
               disabled={!host || state.busy}
-              onChange={event => {
-                if (event.currentTarget.checked) void runtime.setPairing('required')
+              onCheckedChange={required => {
+                if (required) void runtime.setPairing('required')
                 else setConfirming(true)
               }}
             />}
           />
         </SettingsGroup>
-        <ConfirmDialog
-          open={confirming}
-          onOpenChange={setConfirming}
-          title={t('pairingOff.title')}
-          description={t('pairingOff.description')}
-          confirmLabel={t('pairingOff.confirm')}
-          destructive
-          onConfirm={() => { void runtime.setPairing('none') }}
-        />
+        <Dialog open={confirming} onOpenChange={setConfirming}>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>{t('pairingOff.title')}</DialogTitle>
+              <DialogDescription>{t('pairingOff.description')}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setConfirming(false)}>{t('cancel')}</Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  setConfirming(false)
+                  void runtime.setPairing('none')
+                }}
+              >
+                {t('pairingOff.confirm')}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
         {state.error?.kind === 'setting' && <SettingsGroup variant="plain">
           <p role="alert" className="text-xs text-destructive">
             {t('errors.setting')}
-            <Button variant="subtle" size="xs" className="ml-1" onClick={() => runtime.dismissError()}>{t('dismiss')}</Button>
+            <Button variant="link" size="3xs" className="ml-1 text-destructive" onClick={() => runtime.dismissError()}>{t('dismiss')}</Button>
           </p>
         </SettingsGroup>}
       </SettingsPage>

@@ -14,14 +14,13 @@ import {
 import { useApplication } from '@/composables/react/useApplication'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { Button } from '../ui/Button'
 import {
-  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  IconButton,
-} from '@ftai/design-system'
+} from '../ui/DropdownMenu'
 import { AgentInteractionCard } from './AgentInteractionCard'
 
 /** 「批准，以后让插件代答」的选项 id：不是宿主的审批选项，卡片自己处理。 */
@@ -171,7 +170,7 @@ export function ApprovalCard({
         <>
           {decline && (
             <Button
-              size="xs"
+              size="icon-2xs"
               variant="outline"
               className="agent-interaction-button"
               onClick={() => decide(decline)}
@@ -184,40 +183,42 @@ export function ApprovalCard({
               <DropdownMenu open={menu} onOpenChange={setMenu}>
                 <div className="agent-interaction-split-button">
                   <Button
-                    size="xs"
-                    variant="primary"
+                    size="icon-2xs"
                     className="agent-interaction-button agent-interaction-primary-button agent-interaction-split-button-main"
                     onClick={() => decide(primary)}
                   >
                     {primary.label}
                   </Button>
                   <DropdownMenuTrigger asChild>
-                    <IconButton
-                      variant="primary"
-                      size="xs"
+                    <Button
+                      size="icon-2xs"
                       className="agent-interaction-primary-button agent-interaction-split-button-trigger"
-                      label={t('chat.approval.moreAllowOptions')}
-                      icon={<IconChevronDown className="size-3.5" aria-hidden />}
-                    />
+                      aria-label={t('chat.approval.moreAllowOptions')}
+                    >
+                      <IconChevronDown className="size-3.5" aria-hidden />
+                    </Button>
                   </DropdownMenuTrigger>
                 </div>
-                <DropdownMenuContent align="end" side="top">
-                  {/* 审批选项读不全会批错范围：多行形态，折行不截断 */}
+                <DropdownMenuContent
+                  align="end"
+                  side="top"
+                  className="w-80 max-w-[calc(100vw-1.5rem)]"
+                >
                   {[primary, ...alternatives].map((choice) => (
                     <DropdownMenuItem
                       key={choice.id}
-                      multiline
                       onSelect={() => decide(choice)}
                     >
-                      {choice.label}
+                      <span className="min-w-0 flex-1 whitespace-normal break-words">
+                        {choice.label}
+                      </span>
                     </DropdownMenuItem>
                   ))}
                 </DropdownMenuContent>
               </DropdownMenu>
             ) : (
               <Button
-                size="xs"
-                variant="primary"
+                size="icon-2xs"
                 className="agent-interaction-button agent-interaction-primary-button"
                 onClick={() => decide(primary)}
               >
@@ -247,8 +248,8 @@ export function ApprovalCard({
           {permission.url.length > 60 && (
             <Button
               variant="link"
-              size="md"
-              className="self-start px-0"
+              size="xs"
+              className="h-auto self-start px-0"
               aria-expanded={expanded}
               aria-label={t(
                 expanded

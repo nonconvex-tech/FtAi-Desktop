@@ -22,6 +22,7 @@ import { useShell } from "@/composables/react/useShell";
 import { declaredCapabilities } from "@/lib/plugin-capabilities";
 import { isNewerVersion, pluginPackageName, pluginSpecVersion } from "@/lib/plugin-spec";
 import { formatLocalStorageSize } from "@/lib/storage-usage";
+import { cn } from "@/lib/utils";
 import {
   PluginManagerError,
   type ManagedPlugin,
@@ -35,22 +36,24 @@ import { readmeVersion, updatablePlugins } from "@/stores/react/plugin-managemen
 import { localizedText, managedDescription } from "../settings/FeatureDetail";
 import { InternalUserMark } from "../settings/AccountSettings";
 import { ContentDialog } from "../chat/ContentDialog";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { PageHeading } from "../ui/PageHeading";
+import { Switch } from "../ui/Switch";
 import {
-  Badge,
-  Button,
   Dialog,
-  DialogBody,
   DialogContent,
+  DialogDescription,
   DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/Dialog";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  Input,
-  Switch,
-  cn,
-} from "@ftai/design-system";
-import { PageHeading } from "../ui/PageHeading";
+} from "../ui/DropdownMenu";
 import {
   Glyph,
   STICKY_HEADING,
@@ -112,8 +115,8 @@ function PluginPages({ name, title }: { name: string; title: string }) {
         <Button
           key={feature.id}
           variant="outline"
-          size="md"
-          className="shrink-0 px-3"
+          size="sm"
+          className="h-8 shrink-0 px-3"
           aria-label={t("settings.features.openPageLabel", { name: title })}
           onClick={() => shell.openView(feature.id)}
         >
@@ -126,8 +129,8 @@ function PluginPages({ name, title }: { name: string; title: string }) {
       <Button
         key={feature.id}
         variant="outline"
-        size="md"
-        className="shrink-0 px-3"
+        size="sm"
+        className="h-8 shrink-0 px-3"
         aria-label={t("settings.features.openSettingsLabel", {
           name: pages.length > 1 ? label : title,
         })}
@@ -263,48 +266,47 @@ function RemovePluginDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent
-        title={t("settings.pluginManager.confirmRemove.title", { name: title })}
-        description={
-          freed > 0
-            ? t("settings.pluginManager.confirmRemove.freeing", { size: size(freed) })
-            : t("settings.pluginManager.confirmRemove.description")
-        }
-      >
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>
+            {t("settings.pluginManager.confirmRemove.title", { name: title })}
+          </DialogTitle>
+          <DialogDescription>
+            {freed > 0
+              ? t("settings.pluginManager.confirmRemove.freeing", { size: size(freed) })
+              : t("settings.pluginManager.confirmRemove.description")}
+          </DialogDescription>
+        </DialogHeader>
         {storage === undefined ? (
-          <DialogBody>
-            <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-              <IconLoader2 className="size-3.5 animate-spin" />
-              {t("settings.pluginManager.confirmRemove.measuring")}
-            </p>
-          </DialogBody>
+          <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+            <IconLoader2 className="size-3.5 animate-spin" />
+            {t("settings.pluginManager.confirmRemove.measuring")}
+          </p>
         ) : (
           !!storage?.dataBytes && (
-            <DialogBody>
-              <label className="flex cursor-pointer items-start gap-2.5 text-sm">
-                <input
-                  type="checkbox"
-                  className="soft-ring mt-0.5 size-4 shrink-0 cursor-pointer rounded-sm accent-primary focus-visible:soft-ring-active"
-                  checked={removeData}
-                  onChange={(event) => setRemoveData(event.target.checked)}
-                />
-                <span className="min-w-0">
-                  <span className="block">
-                    {t("settings.pluginManager.confirmRemove.removeData", {
-                      data,
-                      size: size(storage.dataBytes),
-                    })}
-                  </span>
-                  <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
-                    {t(
-                      removeData
-                        ? "settings.pluginManager.confirmRemove.removeHint"
-                        : "settings.pluginManager.confirmRemove.keepHint",
-                    )}
-                  </span>
+            <label className="flex cursor-pointer items-start gap-2.5 text-sm">
+              <input
+                type="checkbox"
+                className="soft-ring mt-0.5 size-4 shrink-0 cursor-pointer rounded-sm accent-primary focus-visible:soft-ring-active"
+                checked={removeData}
+                onChange={(event) => setRemoveData(event.target.checked)}
+              />
+              <span className="min-w-0">
+                <span className="block">
+                  {t("settings.pluginManager.confirmRemove.removeData", {
+                    data,
+                    size: size(storage.dataBytes),
+                  })}
                 </span>
-              </label>
-            </DialogBody>
+                <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
+                  {t(
+                    removeData
+                      ? "settings.pluginManager.confirmRemove.removeHint"
+                      : "settings.pluginManager.confirmRemove.keepHint",
+                  )}
+                </span>
+              </span>
+            </label>
           )
         )}
         <DialogFooter>
@@ -405,16 +407,15 @@ function PluginErrorDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent
-        title={
-          <span className="flex items-center gap-2">
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2">
             <IconAlertCircle className="size-4.5 shrink-0 text-destructive" />
             <span>{report.title}</span>
-          </span>
-        }
-        description={report.summary}
-      >
-        <DialogBody className="grid gap-2.5">
+          </DialogTitle>
+          {report.summary && <DialogDescription>{report.summary}</DialogDescription>}
+        </DialogHeader>
+        <div className="grid gap-2.5">
           {report.items.length === 1 ? (
             <div className="grid gap-1 text-sm leading-6 text-foreground">
               {report.items[0]!.name && (
@@ -433,9 +434,9 @@ function PluginErrorDialog({
             </ul>
           )}
           {combinedDetail && <TechnicalDetails detail={combinedDetail} />}
-        </DialogBody>
+        </div>
         <DialogFooter>
-          <Button variant="primary" onClick={onClose}>{t("common.close")}</Button>
+          <Button onClick={onClose}>{t("common.close")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -758,23 +759,21 @@ function TsPluginActions({ onInstallSpec }: { onInstallSpec(): void }) {
     <div className="flex shrink-0 items-center gap-2">
       <TooltipButton
         label={t("capabilityCenter.tsPlugins.refresh")}
-        size="lg"
-        className="shrink-0 text-muted-foreground hover:text-foreground"
+        size="icon"
+        className="size-8.5 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
         disabled={busy}
         onClick={() => {
           void manager.refresh();
           void manager.loadMarket(true);
         }}
-        icon={
-          <IconRefresh className={cn("size-4", state.marketLoading && "animate-spin")} />
-        }
-      />
+      >
+        <IconRefresh className={cn("size-4", state.marketLoading && "animate-spin")} />
+      </TooltipButton>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            variant="primary"
-            size="md"
-            className="shrink-0 cursor-pointer gap-1 px-3.5"
+            size="sm"
+            className="h-8.5 shrink-0 cursor-pointer gap-1 rounded-full bg-foreground px-3.5 text-xs font-medium text-background shadow-xs hover:bg-foreground/90"
             disabled={state.operation !== null}
           >
             {state.operation?.startsWith("install:") && (
@@ -784,8 +783,9 @@ function TsPluginActions({ onInstallSpec }: { onInstallSpec(): void }) {
             <IconChevronDown className="size-3.5 opacity-70" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
-          <DropdownMenuItem icon={<IconPackage />} onSelect={onInstallSpec}>
+        <DropdownMenuContent align="end" className="min-w-44">
+          <DropdownMenuItem onSelect={onInstallSpec}>
+            <IconPackage className="mr-1.5 size-4" />
             {t("capabilityCenter.tsPlugins.installByName")}
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -899,75 +899,74 @@ function InstallSpecDialog({
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent
-        title={t("settings.pluginManager.install.title")}
-        description={t("settings.pluginManager.install.description")}
-      >
-        {/* 提交按钮在表单里：表单包住正文与底部，排成纵列，超高时只有正文滚动 */}
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("settings.pluginManager.install.title")}</DialogTitle>
+          <DialogDescription>
+            {t("settings.pluginManager.install.description")}
+          </DialogDescription>
+        </DialogHeader>
         <form
-          className="flex min-h-0 flex-col"
+          className="grid gap-2.5"
           onSubmit={(event) => {
             event.preventDefault();
             void submit();
           }}
         >
-          <DialogBody className="grid gap-2.5">
-            <Input
-              size="lg"
-              id={id}
-              value={spec}
-              autoFocus
-              autoComplete="off"
-              spellCheck={false}
-              disabled={busy}
-              aria-label={t("settings.pluginManager.install.title")}
-              invalid={invalid || !!error}
-              placeholder={t("settings.pluginManager.install.placeholder")}
-              onChange={(event) => {
-                setSpec(event.target.value);
-                if (error) setError(null);
-              }}
-            />
-            {invalid && (
-              <p role="alert" className="text-xs text-destructive">
-                {t("settings.pluginManager.install.invalidSpec")}
-              </p>
-            )}
-            {error !== null && (
-              <div
-                role="alert"
-                className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs"
-              >
-                <div className="flex items-start gap-2 text-destructive">
-                  <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <p className="leading-5">{pluginManagerErrorText(error, t)}</p>
-                    {suggestedSpec && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="md"
-                        onClick={() => {
-                          setSpec(suggestedSpec);
-                          setError(null);
-                        }}
-                      >
-                        {t("settings.pluginManager.install.useLatestAction", {
-                          spec: suggestedSpec,
-                        })}
-                      </Button>
-                    )}
-                  </div>
+          <Input
+            id={id}
+            value={spec}
+            autoFocus
+            autoComplete="off"
+            spellCheck={false}
+            disabled={busy}
+            aria-label={t("settings.pluginManager.install.title")}
+            aria-invalid={invalid || !!error}
+            placeholder={t("settings.pluginManager.install.placeholder")}
+            onChange={(event) => {
+              setSpec(event.target.value);
+              if (error) setError(null);
+            }}
+          />
+          {invalid && (
+            <p role="alert" className="text-xs text-destructive">
+              {t("settings.pluginManager.install.invalidSpec")}
+            </p>
+          )}
+          {error !== null && (
+            <div
+              role="alert"
+              className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs"
+            >
+              <div className="flex items-start gap-2 text-destructive">
+                <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="leading-5">{pluginManagerErrorText(error, t)}</p>
+                  {suggestedSpec && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        setSpec(suggestedSpec);
+                        setError(null);
+                      }}
+                    >
+                      {t("settings.pluginManager.install.useLatestAction", {
+                        spec: suggestedSpec,
+                      })}
+                    </Button>
+                  )}
                 </div>
-                {technicalDetail && <TechnicalDetails detail={technicalDetail} />}
               </div>
-            )}
-          </DialogBody>
-          <DialogFooter>
+              {technicalDetail && <TechnicalDetails detail={technicalDetail} />}
+            </div>
+          )}
+          <DialogFooter className="mt-1">
             <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
               {t("common.cancel")}
             </Button>
-            <Button variant="primary" type="submit" disabled={!valid || busy}>
+            <Button type="submit" disabled={!valid || busy}>
               {busy && <IconLoader2 className="mr-1.5 size-3.5 animate-spin" />}
               {phase === "checking"
                 ? t("settings.pluginManager.install.checking")
@@ -982,9 +981,24 @@ function InstallSpecDialog({
   );
 }
 
+/** 安装、更新进行中的按钮：不可点，转圈。 */
+function PendingButton({ children }: { children: ReactNode }) {
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      disabled
+      className="h-7.5 shrink-0 rounded-full bg-muted px-3.5 text-xs font-medium text-muted-foreground"
+    >
+      <IconLoader2 className="mr-1 size-3 animate-spin" />
+      {children}
+    </Button>
+  );
+}
+
 /**
- * 市场条目的状态按钮：安装、更新是按钮，已安装、需更新应用是只读徽标；有别的操作进行时安装与更新不可点。`updating` 是它在
- * 「全部更新」的这一批里。
+ * 市场条目的状态按钮：安装、已安装、更新、需更新应用；有操作进行时安装与更新不可点。`updating` 是它在「全部更新」的
+ * 这一批里：整批结束前一直显示更新中。
  */
 function MarketButton({
   plugin,
@@ -1000,36 +1014,39 @@ function MarketButton({
   onInstall(): void;
 }) {
   const { t } = useCoreMessages();
-  // 进行中仍画发起它的那个按钮（loading 转圈、宽度不变）。「全部更新」这一批里的条目整批结束前都画成更新中，
-  // 哪怕它自己已经更新完、状态变成了已安装。loading 自己拦截点击并保留焦点，所以进行中的这一个不再叠 disabled
-  const pending = installing || updating;
-  if (updating || plugin.status === "updateAvailable")
+  if (updating) return <PendingButton>{t("capabilityCenter.tsPlugins.updating")}</PendingButton>;
+  if (installing) return <PendingButton>{t("capabilityCenter.tsPlugins.installing")}</PendingButton>;
+  if (plugin.status === "updateAvailable")
     return (
       <Button
-        variant="secondary"
-        size="md"
-        loading={pending}
-        disabled={busy && !pending}
-        icon={<IconCircleArrowUp />}
+        size="sm"
+        disabled={busy}
+        className="h-7.5 shrink-0 cursor-pointer rounded-full bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
         onClick={onInstall}
       >
+        <IconCircleArrowUp className="mr-1 size-3.5" />
         {t("capabilityCenter.tsPlugins.update")}
       </Button>
     );
   if (plugin.status === "installed")
     return (
-      <Badge tone="success" icon={<IconCheck />}>
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400">
+        <IconCheck className="size-3" />
         {t("capabilityCenter.tsPlugins.installed")}
-      </Badge>
+      </span>
     );
   if (plugin.status === "incompatible")
-    return <Badge>{t("capabilityCenter.tsPlugins.incompatible")}</Badge>;
+    return (
+      <span className="inline-flex items-center rounded-full bg-muted px-2.5 py-1 text-xs text-muted-foreground">
+        {t("capabilityCenter.tsPlugins.incompatible")}
+      </span>
+    );
   return (
     <Button
-      variant="secondary"
-      size="md"
-      loading={pending}
-      disabled={busy && !pending}
+      variant="outline"
+      size="sm"
+      disabled={busy}
+      className="h-7.5 shrink-0 cursor-pointer rounded-full border border-border/80 bg-secondary/80 px-3.5 text-xs font-semibold text-foreground shadow-2xs transition-transform hover:border-foreground/30 hover:bg-secondary active:scale-95"
       onClick={onInstall}
     >
       {t("capabilityCenter.tsPlugins.install")}
@@ -1129,47 +1146,46 @@ export function TsPluginCenter({
         description={t("capabilityCenter.tsPlugins.description")}
         actions={<TsPluginActions onInstallSpec={() => setInstalling(true)} />}
       />
-      <Input
-        size="lg"
-        className="mt-6 w-full text-xs"
-        prefix={<IconSearch />}
-        suffix={
-          query ? (
-            <button
-              type="button"
-              className="text-muted-foreground hover:text-foreground"
-              aria-label={t("common.clear")}
-              onClick={() => onQuery("")}
-            >
-              <IconX className="size-3.5" />
-            </button>
-          ) : undefined
-        }
-        aria-label={t("capabilityCenter.tsPlugins.search")}
-        placeholder={t("capabilityCenter.tsPlugins.search")}
-        value={query}
-        onChange={(event) => onQuery(event.target.value)}
-      />
+      <div className="relative mt-6 w-full">
+        <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          className="h-9.5 rounded-xl border-border/60 bg-muted/40 pl-9.5 pr-8 text-xs focus:bg-background"
+          aria-label={t("capabilityCenter.tsPlugins.search")}
+          placeholder={t("capabilityCenter.tsPlugins.search")}
+          value={query}
+          onChange={(event) => onQuery(event.target.value)}
+        />
+        {query && (
+          <button
+            type="button"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+            aria-label={t("common.clear")}
+            onClick={() => onQuery("")}
+          >
+            <IconX className="size-3.5" />
+          </button>
+        )}
+      </div>
       <section className="mt-7">
         {/* 留出按钮的高度：按钮出现、消失时列表不跳 */}
         <div className="flex min-h-7.5 items-center justify-between gap-3">
           <h2 className="text-sm font-semibold tracking-tight text-foreground">
             {t("capabilityCenter.tsPlugins.installedSection")}
           </h2>
-          {(updatingAll || !!updatable.length) && (
-            <Button
-              variant="secondary"
-              size="md"
-              loading={updatingAll}
-              disabled={busy && !updatingAll}
-              icon={<IconCircleArrowUp />}
-              onClick={() => void actions.updateAll()}
-            >
-              {/* 进行中数这一批：列表在整批结束后才重读，批次与操作状态同时清空，按钮不会先变成 0 再消失 */}
-              {t("capabilityCenter.tsPlugins.updateAll", {
-                count: n(updatingAll ? state.updatingPackages.size : updatable.length),
-              })}
-            </Button>
+          {updatingAll ? (
+            <PendingButton>{t("capabilityCenter.tsPlugins.updatingAll")}</PendingButton>
+          ) : (
+            !!updatable.length && (
+              <Button
+                size="sm"
+                disabled={busy}
+                className="h-7.5 shrink-0 cursor-pointer rounded-full bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+                onClick={() => void actions.updateAll()}
+              >
+                <IconCircleArrowUp className="mr-1 size-3.5" />
+                {t("capabilityCenter.tsPlugins.updateAll", { count: n(updatable.length) })}
+              </Button>
+            )
           )}
         </div>
         {!state.loaded ? (
@@ -1184,7 +1200,7 @@ export function TsPluginCenter({
             <Button
               variant="outline"
               size="sm"
-              className="shrink-0"
+              className="h-7 shrink-0 rounded-full text-xs"
               onClick={() => void manager.refresh()}
             >
               {t("settings.pluginManager.retry")}
@@ -1255,7 +1271,7 @@ export function TsPluginCenter({
                         checked={plugin.enabled}
                         disabled={busy}
                         aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
-                        onChange={({ currentTarget: { checked: enabled } }) =>
+                        onCheckedChange={(enabled) =>
                           actions.setEnabled(plugin.name, title, enabled)
                         }
                       />
@@ -1289,7 +1305,7 @@ export function TsPluginCenter({
             <Button
               variant="outline"
               size="sm"
-              className="shrink-0"
+              className="h-7 shrink-0 rounded-full border-destructive/40 text-xs hover:bg-destructive/10"
               onClick={() => void manager.loadMarket(true)}
             >
               {t("common.retry")}
@@ -1335,7 +1351,7 @@ export function TsPluginCenter({
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
                             <span
-                              className="truncate text-sm font-medium tracking-tight text-foreground group-hover:text-link"
+                              className="truncate text-sm font-medium tracking-tight text-foreground group-hover:text-primary"
                               title={name}
                             >
                               {name}
@@ -1423,7 +1439,7 @@ function OriginMark({ origin }: { origin: MarketOrigin }) {
     <span
       className={cn(
         "inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-2xs font-medium",
-        origin === "official" ? "bg-primary/10 text-link" : "bg-secondary text-muted-foreground",
+        origin === "official" ? "bg-primary/10 text-primary" : "bg-secondary text-muted-foreground",
       )}
     >
       {t(`capabilityCenter.tsPlugins.origin.${origin}`)}
@@ -1437,7 +1453,7 @@ function ExternalAddress({ url }: { url: string }) {
   return (
     <button
       type="button"
-      className="inline-flex items-center gap-1 text-link hover:underline"
+      className="inline-flex items-center gap-1 text-primary hover:underline"
       onClick={() => void cap.services.openExternal(url)}
     >
       {url}
@@ -1493,6 +1509,7 @@ export function TsPluginDetail({ name }: { name: string }) {
           <Button
             variant="ghost"
             size="sm"
+            className="h-7 rounded-full text-xs"
             onClick={() => cap.navigate({ tab: "plugins" })}
           >
             {t("capabilityCenter.tsPlugins.backToList")}
@@ -1532,7 +1549,6 @@ export function TsPluginDetail({ name }: { name: string }) {
   const unlistedHasUpdate = Boolean(
     plugin && !listing && plugin.version && unlistedLatest && isNewerVersion(unlistedLatest, plugin.version),
   );
-  const updatingUnlisted = state.operation === `install:${name}`;
   return (
     <>
       <PageHeading
@@ -1582,16 +1598,19 @@ export function TsPluginDetail({ name }: { name: string }) {
               />
             )}
             {unlistedHasUpdate && unlistedLatest && (
-              <Button
-                variant="secondary"
-                size="md"
-                loading={updatingUnlisted}
-                disabled={busy && !updatingUnlisted}
-                icon={<IconCircleArrowUp />}
-                onClick={() => actions.updateUnlisted(name, title, unlistedLatest)}
-              >
-                {t("capabilityCenter.tsPlugins.updateToVersion", { version: unlistedLatest })}
-              </Button>
+              state.operation === `install:${name}` ? (
+                <PendingButton>{t("capabilityCenter.tsPlugins.updating")}</PendingButton>
+              ) : (
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  className="h-7.5 shrink-0 cursor-pointer rounded-full px-3.5 text-xs font-semibold shadow-xs"
+                  onClick={() => actions.updateUnlisted(name, title, unlistedLatest)}
+                >
+                  <IconCircleArrowUp className="mr-1 size-3.5" />
+                  {t("capabilityCenter.tsPlugins.updateToVersion", { version: unlistedLatest })}
+                </Button>
+              )
             )}
             {plugin && (
               <>
@@ -1604,7 +1623,7 @@ export function TsPluginDetail({ name }: { name: string }) {
                   checked={plugin.enabled}
                   disabled={busy}
                   aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
-                  onChange={({ currentTarget: { checked: enabled } }) => actions.setEnabled(name, title, enabled)}
+                  onCheckedChange={(enabled) => actions.setEnabled(name, title, enabled)}
                 />
                 <RemoveButton
                   label={t("settings.pluginManager.remove")}
@@ -1651,7 +1670,7 @@ export function TsPluginDetail({ name }: { name: string }) {
             {!!listing.versions.length && (
               <button
                 type="button"
-                className="ml-3 text-link hover:underline"
+                className="ml-3 text-primary hover:underline"
                 onClick={() => document.getElementById(versionsId)?.scrollIntoView({ block: "start" })}
               >
                 {t("capabilityCenter.tsPlugins.versionHistory")}
@@ -1733,7 +1752,7 @@ export function TsPluginDetail({ name }: { name: string }) {
               <Button
                 variant="outline"
                 size="sm"
-                className="shrink-0"
+                className="h-7 shrink-0 rounded-full border-destructive/40 text-xs hover:bg-destructive/10"
                 onClick={retryReadme}
               >
                 {t("common.retry")}
@@ -1796,7 +1815,7 @@ export function TsPluginDetail({ name }: { name: string }) {
             {listing.versions.length > VERSION_LIMIT && !allVersions && (
               <button
                 type="button"
-                className="self-start py-3 text-xs text-link hover:underline"
+                className="self-start py-3 text-xs text-primary hover:underline"
                 onClick={() => setExpandedVersions(name)}
               >
                 {t("capabilityCenter.tsPlugins.showAllVersions", { count: listing.versions.length })}

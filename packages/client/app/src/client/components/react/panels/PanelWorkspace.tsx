@@ -35,7 +35,9 @@ import type { WorkspaceView } from '../layout/workspace-view'
 import { TabContent } from './TabContent'
 import { TabsBar, TAB_DRAG_TYPE } from './TabsBar'
 import { PanelControls } from './PanelControls'
-import { ConfirmDialog, Tooltip } from '@ftai/design-system'
+import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogFooter } from '../ui/Dialog'
+import { Button } from '../ui/Button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 export function panelColumns(shell: ReturnType<typeof useShell>) {
   const s = shell.panels.store.getState(),
@@ -814,8 +816,7 @@ export function PanelWorkspace({
             ))}
         </>
       )}
-      {/* 确认后对话框随即回调 onOpenChange(false)：closePrompt 已被 confirmClose 清空，再清一次无副作用 */}
-      <ConfirmDialog
+      <Dialog
         open={state.closePrompt.length > 0}
         onOpenChange={(open) => {
           if (!open) {
@@ -823,17 +824,30 @@ export function PanelWorkspace({
             setSkip(false)
           }
         }}
-        title={t('sidePanel.sideChat.closeTitle')}
-        description={t('sidePanel.sideChat.closeDescription')}
-        confirmLabel={t('sidePanel.sideChat.closeConfirm')}
-        destructive
-        onConfirm={() => panels.confirmClose(skip)}
       >
-        <label className="flex items-center gap-2 text-xs">
-          <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
-          {t('sidePanel.sideChat.skipCloseConfirmation')}
-        </label>
-      </ConfirmDialog>
+        <DialogContent>
+          <DialogTitle>{t('sidePanel.sideChat.closeTitle')}</DialogTitle>
+          <DialogDescription>{t('sidePanel.sideChat.closeDescription')}</DialogDescription>
+          <label className="flex items-center gap-2 text-xs">
+            <input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} />
+            {t('sidePanel.sideChat.skipCloseConfirmation')}
+          </label>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => panels.cancelClose()}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                panels.confirmClose(skip)
+                setSkip(false)
+              }}
+            >
+              {t('sidePanel.sideChat.closeConfirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
@@ -1096,7 +1110,10 @@ const ResizeHandle = memo(function ResizeHandle({
     </div>
   )
   return createPortal(
-    <Tooltip content={label} side={bottom ? 'top' : edge}>{handle}</Tooltip>,
+    <Tooltip>
+      <TooltipTrigger asChild>{handle}</TooltipTrigger>
+      <TooltipContent side={bottom ? 'top' : edge}>{label}</TooltipContent>
+    </Tooltip>,
     document.body
   )
 })

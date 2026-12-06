@@ -1,7 +1,9 @@
 import { useId } from 'react'
 import {
-  IconButton,
+  Button,
   Tooltip,
+  TooltipContent,
+  TooltipTrigger,
   useFeatureActions,
   useMessages,
 } from '@ftai/plugin-sdk/app'
@@ -119,29 +121,29 @@ export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageSco
     }
 
     return (
-      <Tooltip content={entryLabel} side="right">
-        <span className="inline-flex shrink-0">
-          <IconButton
-            variant="ghost"
-            size="xl"
-            className="app-shell-rail-button"
-            data-active={active || undefined}
-            aria-current={active ? 'page' : undefined}
-            label={entryLabel}
-            aria-describedby={entryHintId}
-            onClick={handleClick}
-            icon={
-              <>
-                <IconDevices />
-                <ConnectionBadge kind={indicatorKind} />
-              </>
-            }
-          />
-          <span id={entryHintId} className="sr-only">{t('entryHint')}</span>
-          <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
-            {account.user ? entryStatus : t('connection.off')}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span className="inline-flex shrink-0">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="app-shell-rail-button relative"
+              data-active={active || undefined}
+              aria-current={active ? 'page' : undefined}
+              aria-label={entryLabel}
+              aria-describedby={entryHintId}
+              onClick={handleClick}
+            >
+              <IconDevices />
+              <ConnectionBadge kind={indicatorKind} />
+            </Button>
+            <span id={entryHintId} className="sr-only">{t('entryHint')}</span>
+            <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+              {account.user ? entryStatus : t('connection.off')}
+            </span>
           </span>
-        </span>
+        </TooltipTrigger>
+        <TooltipContent side="right">{entryLabel}</TooltipContent>
       </Tooltip>
     )
   }

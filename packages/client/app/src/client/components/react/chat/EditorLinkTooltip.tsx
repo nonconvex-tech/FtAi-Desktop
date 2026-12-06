@@ -1,5 +1,5 @@
 import { useRef, useState, type FocusEvent, type PointerEvent, type RefObject } from 'react'
-import { Tooltip } from '@ftai/design-system'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 interface LinkBox { href: string; left: number; top: number; width: number; height: number }
 
@@ -66,16 +66,19 @@ export function useEditorLinkTooltip(container: RefObject<HTMLElement | null>) {
   }
 }
 
-/** 网址提示本体：容器内一个与链接等大、不接收指针的占位做触发器；没有链接时提示为空，只留隐藏的占位。 */
+/** 网址提示本体：容器内一个与链接等大、不接收指针的占位做触发器。 */
 export function EditorLinkTooltip({ link, onClose }: { link: LinkBox | null; onClose(): void }) {
   return (
-    <Tooltip open={!!link} onOpenChange={(open) => { if (!open) onClose() }} content={link?.href} side="top">
-      <span
-        aria-hidden="true"
-        tabIndex={-1}
-        className="pointer-events-none absolute"
-        style={link ? { left: link.left, top: link.top, width: link.width, height: link.height } : { display: 'none' }}
-      />
+    <Tooltip open={!!link} onOpenChange={(open) => { if (!open) onClose() }}>
+      <TooltipTrigger asChild>
+        <span
+          aria-hidden="true"
+          tabIndex={-1}
+          className="pointer-events-none absolute"
+          style={link ? { left: link.left, top: link.top, width: link.width, height: link.height } : { display: 'none' }}
+        />
+      </TooltipTrigger>
+      <TooltipContent side="top" className="max-w-80 break-all">{link?.href}</TooltipContent>
     </Tooltip>
   )
 }

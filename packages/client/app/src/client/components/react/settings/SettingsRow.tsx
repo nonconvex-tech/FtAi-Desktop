@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { IconChevronRight } from '@tabler/icons-react'
-import { cn } from '@ftai/design-system'
+import { cn } from '@/lib/utils'
 
 export interface SettingsRowProps {
   title: string

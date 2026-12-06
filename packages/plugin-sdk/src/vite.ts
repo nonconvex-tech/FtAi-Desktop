@@ -30,12 +30,6 @@ const PLATFORM_MODULES: ReadonlySet<string> = new Set(['cordis'])
  */
 const FTAI_INLINE_SAFE = /^@ftai\/market-data$/
 
-/**
- * 只有应用自己打进产物的 FtAi 包：设计系统的组件由应用经公开接口交给插件，
- * 插件从 `@ftai/plugin-sdk/app` 取用同一份实现，不另打一份。
- */
-const APP_INLINE = /^@ftai\/design-system$/
-
 /** 产物末尾的 sourcemap 引用：浏览器只认文件末尾的这一行。 */
 const SOURCE_MAP_TRAILER = /(?:\r?\n)?\/\/# sourceMappingURL=[^\r\n]*(?:\r?\n)?$/
 
@@ -140,10 +134,6 @@ export function externalOf(
   }
   if (PLATFORM_MODULES.has(source) || requested.has(source)) return source
   if (FTAI_INLINE_SAFE.test(source)) return null
-  if (APP_INLINE.test(source)) {
-    if (id === APP_ROW) return null
-    throw new Error(`${id} 引用了 "${source}"：插件请从 @ftai/plugin-sdk/app 使用设计系统的组件`)
-  }
   // 未登记的 React 子路径不能悄悄内联第二份运行时。提供方只允许打包已登记模块及其内部依赖。
   if (source.startsWith('@deepseek-ai/') || source.startsWith('@ftai/') || /^(?:react|react-dom)(?:\/|$)/.test(source)) {
     throw new Error(`${id} 引用了 "${source}"：它不是应用共享的模块，也没有在 ${field}.external 中声明`)

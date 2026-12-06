@@ -19,7 +19,7 @@ import {
 } from "@/lib/login-subject";
 import type { User } from "@/types";
 import { LoginSubjects } from "./LoginSubjects";
-import { Button } from "@ftai/design-system";
+import { Button } from "../ui/Button";
 import { WindowPage } from "../layout/WindowTitlebar";
 import mark from "@/assets/ftai-mark.svg";
 import logo from "@/assets/ftai-logo.svg";
@@ -110,8 +110,7 @@ function AccountView() {
             </p>
           )}
           <Button
-            variant="primary"
-            size="xl"
+            size="lg"
             className="window-no-drag w-full"
             onClick={() => {
               void flow.startLogin();
@@ -121,9 +120,9 @@ function AccountView() {
           </Button>
           {(state.allowSkipLogin || hasCustomProviders) && (
             <Button
-              variant="subtle"
-              size="lg"
-              className="window-no-drag w-full"
+              variant="ghost"
+              size="sm"
+              className="window-no-drag w-full text-muted-foreground"
               onClick={() => {
                 flow.skipLogin();
               }}
@@ -163,8 +162,7 @@ function AccountView() {
           </div>
           <div className="flex shrink-0 flex-col gap-2">
             <Button
-              variant="primary"
-              size="xl"
+              size="lg"
               className="window-no-drag w-full"
               disabled={pending}
               onClick={() => {
@@ -188,7 +186,7 @@ function AccountView() {
             {state.waiting && (
               <Button
                 variant="ghost"
-                size="lg"
+                size="sm"
                 className="window-no-drag"
                 onClick={() => {
                   void flow.cancel(false);
@@ -256,8 +254,7 @@ function SelectSubject() {
           />
         </div>
         <Button
-          variant="primary"
-          size="xl"
+          size="lg"
           className="window-no-drag w-full shrink-0"
           disabled={!subject || switching}
           onClick={async () => {

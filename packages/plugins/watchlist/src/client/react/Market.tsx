@@ -10,7 +10,6 @@ import {
 } from "react";
 import {
   Button,
-  ButtonGroup,
   ScrollArea,
   useColResize,
   type StockChartCandleRange,
@@ -554,7 +553,7 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
             {MARKET_KEY_INDEX_GROUP_IDS.map((id) => (
               <Button
                 key={id}
-                size="sm"
+                size="2xs"
                 variant={group === id ? "secondary" : "ghost"}
                 aria-pressed={group === id}
                 onClick={() => setGroup(id)}
@@ -582,7 +581,7 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
             {MARKET_CHANGE_PERIODS.map((period) => (
               <Button
                 key={period}
-                size="sm"
+                size="2xs"
                 variant={sectorPeriod === period ? "secondary" : "ghost"}
                 aria-pressed={sectorPeriod === period}
                 onClick={() =>
@@ -681,7 +680,7 @@ function MarketIndices({
           {(["all", ...MARKET_INDEX_EXCHANGES] as const).map((id) => (
             <Button
               key={id}
-              size="sm"
+              size="2xs"
               variant={exchange === id ? "secondary" : "ghost"}
               aria-pressed={exchange === id}
               onClick={() => setExchange(id)}
@@ -694,7 +693,7 @@ function MarketIndices({
           {(["list", "grid"] as const).map((id) => (
             <Button
               key={id}
-              size="sm"
+              size="2xs"
               variant={mode === id ? "secondary" : "ghost"}
               aria-pressed={mode === id}
               onClick={() => onMode(id)}
@@ -764,7 +763,7 @@ function MarketSectors({ selected, onSelect, onOpen }: SubPageProps) {
           {MARKET_CHANGE_PERIODS.map((id) => (
             <Button
               key={id}
-              size="sm"
+              size="2xs"
               variant={period === id ? "secondary" : "ghost"}
               aria-pressed={period === id}
               onClick={() => setPeriod(id)}
@@ -909,7 +908,7 @@ function MarketConstituents({
       ) : block.status === "error" ? (
         <div role="alert" className="flex flex-col items-center py-4">
           <p className="text-xs text-destructive">{t("detail.error")}</p>
-          <Button variant="outline" size="md" className="mt-2" onClick={retry}>
+          <Button variant="outline" size="xs" className="mt-2" onClick={retry}>
             <IconRefresh className="size-3" />
             {t("detail.retry")}
           </Button>
@@ -968,23 +967,22 @@ function MarketConstituents({
                     {formatChangeRate(item.change_rate)}
                   </td>
                   <td className="w-px whitespace-nowrap text-right" onClick={(event) => event.stopPropagation()}>
-                    {/* 两段都是 20px 小档，同样用 -my-1 抵掉行高 */}
-                    <ButtonGroup aria-label={t("watchButton.actions")}>
+                    <span className="inline-flex">
                       <WatchButton
                         symbol={item.symbol}
                         name={formatWatchlistName(item.name, item.symbol)}
                         onToggle={() => void toggle(item)}
                         iconOnly
-                        className="-my-1"
+                        className="-my-1 rounded-r-none"
                       />
                       <WatchGroupMenu
                         symbol={item.symbol}
                         name={formatWatchlistName(item.name, item.symbol)}
                         onAdd={(groupIds) => void toggle(item, groupIds)}
-                        iconOnly
-                        className="-my-1"
+                        // 跟「＋」按钮同为 20px 并同样用 -my-1 抵掉行高，否则两半一高一低。
+                        className="-my-1 h-5"
                       />
-                    </ButtonGroup>
+                    </span>
                   </td>
                 </tr>
               ))}
@@ -1121,7 +1119,7 @@ export function MarketView() {
         {MARKET_PAGE_IDS.map((id) => (
           <Button
             key={id}
-            size="sm"
+            size="2xs"
             variant={page === id ? "secondary" : "ghost"}
             aria-pressed={page === id}
             onClick={() => ui.setMarketPage(id)}

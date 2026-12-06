@@ -187,7 +187,7 @@ export function createSlidesCards(deps: {
     return (
       <section className="overflow-hidden rounded-surface border border-border/70 bg-background">
         <div className="flex items-center gap-3 px-3 py-3">
-          <div className="flex size-9 shrink-0 items-center justify-center text-link">
+          <div className="flex size-9 shrink-0 items-center justify-center text-primary">
             <Icon className="size-4" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
@@ -199,7 +199,7 @@ export function createSlidesCards(deps: {
                 : ''}
             </p>
           </div>
-          <Button variant="outline" size="md" className="shrink-0" onClick={handleOpen}>
+          <Button variant="outline" size="xs" className="shrink-0" onClick={handleOpen}>
             {t(isDoc ? 'card.openDocument' : 'card.open')}
           </Button>
         </div>

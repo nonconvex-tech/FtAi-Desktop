@@ -122,7 +122,7 @@ it("确认即关闭确认框、后台安装，失败只提示；旧安装晚到�
   // 确认后请求已消费，安装失败不重新弹出确认。
   expect(f.links.store.getState().pending).toBeNull();
   expect(f.links.store.getState().busy).toBe(false);
-  expect(f.app.foundation.notices.store.getState().notices[0]?.type).toBe("error");
+  expect(f.app.foundation.notices.store.getState().notice?.type).toBe("error");
   const wait = deferred<string>();
   vi.mocked(f.capabilities.skills.install).mockReturnValueOnce(wait.promise);
   f.links.route([url("proof")]);

@@ -1,12 +1,17 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import { IconSearch, IconX, IconZoomCancel } from '@tabler/icons-react'
+import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { comboFromEvent } from '@/lib/keybinding-utils'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import type { ReactApplication } from '@/stores/react/application'
 import type { ReactShell } from '@/stores/react/shell'
 import type { Project } from '@/types'
-import { Dialog, DialogClose, DialogOpenMark, DialogPrimitive, EscapeLayer, IconButton, Kbd, ScrollArea } from '@ftai/design-system'
+import { Dialog, DialogClose, DialogTitle, DialogDescription, DialogOpenMark } from '../ui/Dialog'
+import { EscapeLayer } from '../ui/EscapeLayer'
+import { Button } from '../ui/Button'
+import { ScrollArea } from '../ui/ScrollArea'
+import { ShortcutHint } from '../common/ShortcutHint'
 import { DeviceTag } from './SidebarParts'
 
 const SEARCH_PAGE_SIZE = 50
@@ -22,7 +27,7 @@ function Highlight({ title, query }: { title: string; query: string }) {
     if (index < 0) break
     parts.push(
       title.slice(cursor, index),
-      <mark key={index} className="bg-transparent font-semibold text-link">
+      <mark key={index} className="bg-transparent font-semibold text-primary">
         {title.slice(index, index + needle.length)}
       </mark>
     )
@@ -79,7 +84,7 @@ const SearchResultRow = memo(function SearchResultRow({
       )}
       {/* 远程设备上的会话补上设备名 */}
       {device !== undefined && <DeviceTag device={device} />}
-      {index < 9 && <Kbd keys={['mod', String(index + 1)]} />}
+      {index < 9 && <ShortcutHint className="shrink-0" keys={`mod+${index + 1}`} />}
     </button>
   )
 })
@@ -140,11 +145,12 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
   )
   return (
     <EscapeLayer>
-      {(layer) => (
+      {(revision) => (
         <DialogPrimitive.Portal>
           <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-[var(--dialog-overlay)]" />
           <DialogPrimitive.Content
-            {...layer}
+            data-react-escape-layer=""
+            data-react-escape-revision={revision}
             className="modal-card rounded-surface fixed left-1/2 top-[18vh] z-50 grid w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 gap-0 overflow-hidden bg-popover p-0"
             onOpenAutoFocus={(event) => {
               event.preventDefault()
@@ -175,10 +181,10 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
             }}
           >
             <DialogOpenMark />
-            <DialogPrimitive.Title className="sr-only">{t('sidebar.searchChatsTitle')}</DialogPrimitive.Title>
-            <DialogPrimitive.Description className="sr-only">
+            <DialogTitle className="sr-only">{t('sidebar.searchChatsTitle')}</DialogTitle>
+            <DialogDescription className="sr-only">
               {t('sidebar.searchChatsDescription')}
-            </DialogPrimitive.Description>
+            </DialogDescription>
             <div className="flex h-14 items-center gap-3 border-b border-border/70 px-4">
               <IconSearch className="size-5 shrink-0 text-muted-foreground" />
               <input
@@ -217,17 +223,18 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
                 }}
               />
               {query && (
-                <IconButton
-                  size="xs"
-                  variant="subtle"
-                  className="shrink-0"
-                  label={t('sidebar.clearSearch')}
+                <Button
+                  size="icon-2xs"
+                  variant="ghost"
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                  aria-label={t('sidebar.clearSearch')}
                   onClick={() => {
                     sidebar.setQuery('')
                     input.current?.focus()
                   }}
-                  icon={<IconX />}
-                />
+                >
+                  <IconX />
+                </Button>
               )}
             </div>
             {!!results.length && (
@@ -295,19 +302,19 @@ function SearchDialogBody({ app, shell }: { app: ReactApplication; shell: ReactS
                 <>
                   <span className="flex items-center gap-1.5">
                     <span className="flex items-center gap-1">
-                      <Kbd keys="up" />
-                      <Kbd keys="down" />
+                      <ShortcutHint keys="arrowup" />
+                      <ShortcutHint keys="arrowdown" />
                     </span>
                     {t('sidebar.searchNavigate')}
                   </span>
                   <span className="flex items-center gap-1.5">
-                    <Kbd keys="enter" />
+                    <ShortcutHint keys="enter" />
                     {t('sidebar.searchOpenResult')}
                   </span>
                 </>
               )}
               <span className="ml-auto flex items-center gap-1.5">
-                <Kbd keys="esc" />
+                <ShortcutHint keys="escape" />
                 {t('common.close')}
               </span>
             </div>

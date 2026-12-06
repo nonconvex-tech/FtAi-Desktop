@@ -16,7 +16,7 @@ const README_CSS = `
 html, body { height: auto; overflow: hidden; background: transparent; margin: 0; }
 img { display: inline; margin: 0; border: 0; border-radius: 0; vertical-align: middle; max-width: 100%; height: auto; }
 p > img:only-child, p > a:only-child > img { display: block; }
-a[href] { color: var(--link); text-decoration: none; cursor: pointer; }
+a[href] { color: var(--primary); text-decoration: none; cursor: pointer; }
 a[href]:hover { text-decoration: underline; }
 summary { cursor: pointer; }
 kbd { font-family: var(--inline-code-font-family); font-size: 0.85em; padding: 0.1em 0.4em; border: 1px solid var(--border); border-radius: 0.25rem; }

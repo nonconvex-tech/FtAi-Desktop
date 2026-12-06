@@ -11,7 +11,8 @@ import type { TurnFileContents } from '@/services/turn-changes.service'
 import { collapseUnchangedRows, createFullFileDiff, MAX_DIFF_PARSE_BYTES, parseUnifiedDiff, type ParsedDiffLine } from '@/lib/change-display'
 import type { SyntaxToken } from '@/lib/syntax-highlight'
 import { mergeSegments, wordSegments } from '@/composables/react/diff'
-import { Button, Dialog, DialogBody, DialogContent, DialogFooter } from '@ftai/design-system'
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../ui/Dialog'
+import { Button } from '../ui/Button'
 import { Markdown } from './Markdown'
 import { createFileLinesReference } from '@/lib/chat-reference'
 import { FilePathLabel } from '../panels/FilePathLabel'
@@ -35,22 +36,17 @@ export function ContentDialog() {
   const file = state.preview?.kind === 'file' ? state.preview : null, diff = state.preview?.kind === 'diff' ? state.preview : null
   const texts = diff?.contents ? turnFileTexts(diff.contents) : null, changed = diff?.summary.files[diff.index]
   const notice = changed ? diffNotice(changed, diff?.contents ?? null) : null
-  const description = state.target ? t('chatContent.openLinkDescription', { target: state.target.value }) : file?.path ?? t('chatContent.readOnly')
-  // 代码与对比要横向空间，宽于设计系统最宽的 lg 档（640px），沿用原来的 max-w-4xl。
-  return <Dialog open={open} onOpenChange={value => { if (!value) application.content.close() }}><DialogContent size="lg" className="max-w-4xl"
-    // 单文件对比的标题行：相对路径（目录弱化）加本文件的增删行数；对比时说明只给读屏。
-    title={diff && changed ? <span className="flex min-w-0 items-baseline gap-3"><FilePathLabel path={turnChangeDisplayPath(diff.summary, changed)} className="min-w-0 flex-1" /><span className="shrink-0 text-success">+{n(changed.added)}</span><span className="shrink-0 text-destructive">−{n(changed.removed)}</span></span>
-      : file?.path.split(/[\\/]/).pop() ?? t(state.target ? 'chatContent.openLinkTitle' : 'chatContent.previewTitle')}
-    description={diff ? <span className="sr-only">{description}</span> : description}
-    onEscapeKeyDown={event => fileEscape.current?.(event)} onOpenAutoFocus={() => { origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }} onCloseAutoFocus={event => { event.preventDefault(); if (origin.current?.isConnected) origin.current.focus({ preventScroll: true }) }}>
-    <DialogBody>
+  return <Dialog open={open} onOpenChange={value => { if (!value) application.content.close() }}><DialogContent className="max-w-4xl" onEscapeKeyDown={event => fileEscape.current?.(event)} onOpenAutoFocus={() => { origin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null }} onCloseAutoFocus={event => { event.preventDefault(); if (origin.current?.isConnected) origin.current.focus({ preventScroll: true }) }}>
+    {/* 单文件对比的标题行：相对路径（目录弱化）加本文件的增删行数。 */}
+    {diff && changed ? <DialogTitle className="flex min-w-0 items-baseline gap-3 pr-8 text-xs font-normal leading-normal tracking-normal"><FilePathLabel path={turnChangeDisplayPath(diff.summary, changed)} className="min-w-0 flex-1" /><span className="shrink-0 text-success">+{n(changed.added)}</span><span className="shrink-0 text-destructive">−{n(changed.removed)}</span></DialogTitle>
+      : <DialogTitle>{file?.path.split(/[\\/]/).pop() ?? t(state.target ? 'chatContent.openLinkTitle' : 'chatContent.previewTitle')}</DialogTitle>}
+    <DialogDescription className={diff ? 'sr-only' : undefined}>{state.target ? t('chatContent.openLinkDescription', { target: state.target.value }) : file?.path ?? t('chatContent.readOnly')}</DialogDescription>
     {state.pending === 'diff' ? <div role="status" className="flex items-center gap-2 px-3 py-3 text-xs text-muted-foreground"><IconLoader2 className="size-3.5 animate-spin" aria-hidden="true" />{t('changes.diff.loading')}</div>
       : state.pending === 'file' && <p role="status">{t('chatContent.historyLoading')}</p>}
     {state.error && <p role="alert" className="text-sm text-destructive">{t('externalResource.errors.'+state.error)}</p>}
+    {state.target && <div className="flex justify-end gap-2"><Button variant="ghost" onClick={() => application.content.close()}>{t('common.cancel')}</Button><Button disabled={state.opening} onClick={() => void application.content.confirmLink()}>{t('common.open')}</Button></div>}
     {file && (!file.snapshot.exists || !file.snapshot.isFile || file.snapshot.isDirectory ? <p>{t('chat.sendFile.missing')}</p> : file.snapshot.tooLarge ? <p>{t('changes.diff.diffTooLarge')}</p> : file.snapshot.base64 && file.snapshot.mimeType?.startsWith('image/') ? <img src={`data:${file.snapshot.mimeType};base64,${file.snapshot.base64}`} alt={file.path} className="max-h-[70dvh] max-w-full object-contain" /> : file.snapshot.text !== null ? /\.(?:md|mdx|markdown)$/i.test(file.path) ? <Markdown source={file.snapshot.text} cwd={file.path.replace(/[\\/][^\\/]*$/, '')} stockCards={false} /> : <FileText key={file.path} path={file.path} text={file.snapshot.text} sessionId={file.sessionId} escape={fileEscape} /> : <p>{t('changes.diff.binaryFiles')}</p>)}
     {diff && (notice ? <p className="px-3 py-3 text-xs text-muted-foreground">{t(notice)}</p> : texts?.kind === 'text' && <FileDiff path={changed?.path ?? ''} before={texts.before ?? ''} after={texts.after ?? ''} />)}
-    </DialogBody>
-    {state.target && <DialogFooter><Button variant="ghost" onClick={() => application.content.close()}>{t('common.cancel')}</Button><Button variant="primary" disabled={state.opening} onClick={() => void application.content.confirmLink()}>{t('common.open')}</Button></DialogFooter>}
   </DialogContent></Dialog>
 }
 /** 单列行号：删除行显示旧文件位置，其余显示当前文件位置。 */
@@ -125,7 +121,7 @@ function FileText({ path, text, sessionId, escape }: { path: string; text: strin
     const rect = range.getBoundingClientRect(), bounds = root.getBoundingClientRect()
     setSelection({ content, startLine: text.slice(0, start).split('\n').length, endLine: text.slice(0, start + content.length - (content.endsWith('\n') ? 1 : 0)).split('\n').length, left: Math.max(0, Math.min(rect.left - bounds.left, bounds.width - 100)), top: rect.top - bounds.top - 36 })
   }
-  return <div className="relative"><pre ref={host} onPointerUp={capture} onKeyUp={event => { if (event.key !== 'Escape') capture() }} onScroll={() => setSelection(null)} className="max-h-[70dvh] overflow-auto whitespace-pre text-chat-code">{text}</pre>{selection && sessionId && <div data-file-quote-menu className="absolute z-10 rounded-md border border-border bg-popover p-0.5 shadow-[var(--popover-shadow)]" style={{ left: selection.left, top: selection.top }} onPointerDown={event => event.preventDefault()}><Button size="sm" variant="ghost" onClick={() => {
+  return <div className="relative"><pre ref={host} onPointerUp={capture} onKeyUp={event => { if (event.key !== 'Escape') capture() }} onScroll={() => setSelection(null)} className="max-h-[70dvh] overflow-auto whitespace-pre text-chat-code">{text}</pre>{selection && sessionId && <div data-file-quote-menu className="absolute z-10 rounded-md border border-border bg-popover p-0.5 shadow-[var(--popover-shadow)]" style={{ left: selection.left, top: selection.top }} onPointerDown={event => event.preventDefault()}><Button size="2xs" variant="ghost" onClick={() => {
     application.composer.addReference(sessionId, createFileLinesReference({ path, content: selection.content, startLine: selection.startLine, endLine: selection.endLine }))
     setSelection(null); window.getSelection()?.removeAllRanges(); application.content.close()
   }}>{t('chat.quote.reply')}</Button></div>}</div>

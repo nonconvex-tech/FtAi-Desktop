@@ -23,7 +23,7 @@ import {
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useShell } from "@/composables/react/useShell";
-import { cn } from "@ftai/design-system";
+import { cn } from "@/lib/utils";
 import { useManagedModelExtension } from "@/lib/managed-provider-registry";
 import {
   PROVIDER_PRESETS,
@@ -44,7 +44,11 @@ import type { ProviderEndpoint, ProviderProtocol } from "@/types/provider";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button, IconButton, Input, Select, Switch, Tooltip } from "@ftai/design-system";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { Select } from "../ui/Select";
+import { Switch } from "../ui/Switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 
 /** 协议下拉的选项与列表行上的标记：协议的专有名称，不随界面语言变。 */
 const PROTOCOLS: readonly ProviderProtocol[] = [
@@ -199,8 +203,8 @@ export function ModelsSettings() {
                   <>
                     <Button
                       variant="outline"
-                      size="md"
-                      className="gap-2 px-3"
+                      size="sm"
+                      className="h-8 gap-2 px-3"
                       onClick={() => shell.setSettingsDetail(provider.id)}
                     >
                       <IconPencil className="size-4" />
@@ -208,8 +212,8 @@ export function ModelsSettings() {
                     </Button>
                     <Button
                       variant="outline"
-                      size="md"
-                      className="group gap-2 px-3"
+                      size="sm"
+                      className="group h-8 gap-2 px-3"
                       disabled={state.deleting === provider.id}
                       onClick={() => {
                         void models.remove(provider.id);
@@ -326,9 +330,8 @@ function ProviderEditor() {
       aside={
         preset?.keyUrl && (
           <Button
-            size="xs"
             variant="link"
-            className="gap-1 p-0"
+            className="h-auto gap-1 p-0 text-xs"
             onClick={() => {
               void controller.services
                 .openExternal(preset.keyUrl!)
@@ -346,44 +349,49 @@ function ProviderEditor() {
         )
       }
     >
-      <Input
-        size="lg"
-        type={showKey ? "text" : "password"}
-        value={editor.apiKey}
-        onChange={(event) =>
-          controller.update({ apiKey: event.target.value })
-        }
-        aria-label={t("settings.providers.editor.apiKey")}
-        placeholder={
-          editor.hasKey
-            ? "••••••"
-            : t("settings.providers.editor.apiKeyPlaceholder")
-        }
-        autoComplete="off"
-        // 云端服务商的预设表单只有这一个要填的字段，进来就能直接粘贴
-        autoFocus={!!preset && !preset.local && !editor.hasKey}
-        suffix={
-          <Tooltip
-            content={t(
-              showKey
-                ? "settings.providers.editor.hide"
-                : "settings.providers.editor.show",
-            )}
-          >
-            <IconButton
+      <div className="relative">
+        <Input
+          type={showKey ? "text" : "password"}
+          value={editor.apiKey}
+          onChange={(event) =>
+            controller.update({ apiKey: event.target.value })
+          }
+          aria-label={t("settings.providers.editor.apiKey")}
+          placeholder={
+            editor.hasKey
+              ? "••••••"
+              : t("settings.providers.editor.apiKeyPlaceholder")
+          }
+          className="pr-10"
+          autoComplete="off"
+          // 云端服务商的预设表单只有这一个要填的字段，进来就能直接粘贴
+          autoFocus={!!preset && !preset.local && !editor.hasKey}
+        />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
               variant="ghost"
-              size="sm"
-              label={t(
+              size="icon-xs"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2"
+              aria-label={t(
                 showKey
                   ? "settings.providers.editor.hide"
                   : "settings.providers.editor.show",
               )}
               onClick={() => setShowKey(!showKey)}
-              icon={showKey ? <IconEyeOff /> : <IconEye />}
-            />
-          </Tooltip>
-        }
-      />
+            >
+              {showKey ? <IconEyeOff /> : <IconEye />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {t(
+              showKey
+                ? "settings.providers.editor.hide"
+                : "settings.providers.editor.show",
+            )}
+          </TooltipContent>
+        </Tooltip>
+      </div>
     </Field>
   );
   return (
@@ -426,8 +434,7 @@ function ProviderEditor() {
       }
       footer={
         <Button
-          variant="primary"
-          size="lg"
+          size="sm"
           disabled={state.saving}
           onClick={() => {
             const opened = shell.store.getState().settingsDetail;
@@ -484,7 +491,6 @@ function ProviderEditor() {
               })}
             >
               <Input
-                size="lg"
                 value={editor.endpoints[0]?.baseUrl ?? ""}
                 onChange={(event) =>
                   controller.update({
@@ -508,9 +514,9 @@ function ProviderEditor() {
           {/* 本机服务（Ollama、LM Studio）只露出地址与 Key，名称与协议随预设；自定义服务的名称与请求头留空也能用，收进高级选项 */}
           {!preset && (
             <Button
-              variant="subtle"
-              size="sm"
-              className="-ml-2.5 w-fit"
+              variant="ghost"
+              size="2xs"
+              className="-ml-2.5 w-fit text-muted-foreground"
               aria-expanded={advanced}
               onClick={() => setAdvanced(!advanced)}
             >
@@ -525,7 +531,6 @@ function ProviderEditor() {
                 hint={t("settings.providers.editor.nameHint")}
               >
                 <Input
-                  size="lg"
                   value={editor.name}
                   onChange={(event) =>
                     controller.update({ name: event.target.value })
@@ -562,7 +567,7 @@ function ProviderEditor() {
           <>
             <Button
               variant="ghost"
-              size="lg"
+              size="sm"
               className="gap-2"
                 onClick={() => controller.addModel()}
             >
@@ -571,7 +576,7 @@ function ProviderEditor() {
             </Button>
             <Button
               variant="outline"
-              size="lg"
+              size="sm"
               className="gap-2"
               disabled={state.connection === "checking"}
               onClick={() => {
@@ -613,21 +618,22 @@ function ProviderEditor() {
         )}
         {editor.models.length > 6 && (
           <div className="flex flex-wrap items-center gap-2">
-            <Input
-              size="lg"
-              prefix={<IconSearch />}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              aria-label={t("settings.providers.discovery.search")}
-              placeholder={t("settings.providers.discovery.search")}
-              className="min-w-56 flex-1"
-              autoComplete="off"
-            />
+            <div className="relative min-w-56 flex-1">
+              <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                aria-label={t("settings.providers.discovery.search")}
+                placeholder={t("settings.providers.discovery.search")}
+                className="pl-9"
+                autoComplete="off"
+              />
+            </div>
             {[true, false].map((value) => (
               <Button
                 key={String(value)}
                 variant="ghost"
-                size="lg"
+                size="sm"
                     onClick={() =>
                   controller.update({
                     models: editor.models.map((model) =>
@@ -708,10 +714,10 @@ function ProviderEditor() {
                       </div>
                     )}
                   </div>
-                  <IconButton
+                  <Button
                     variant="ghost"
-                    size="sm"
-                            label={t(
+                    size="icon-xs"
+                            aria-label={t(
                       model.expanded
                         ? "settings.providers.editor.collapseModel"
                         : "settings.providers.editor.expandModel",
@@ -719,12 +725,13 @@ function ProviderEditor() {
                     onClick={() =>
                       updateModel(model.uid, { expanded: !model.expanded })
                     }
-                    icon={<IconAdjustmentsHorizontal className="text-muted-foreground" />}
-                  />
-                  <IconButton
+                  >
+                    <IconAdjustmentsHorizontal className="size-4 text-muted-foreground" />
+                  </Button>
+                  <Button
                     variant="ghost"
-                    size="sm"
-                            label={t("settings.providers.editor.removeModel")}
+                    size="icon-xs"
+                            aria-label={t("settings.providers.editor.removeModel")}
                     onClick={() =>
                       controller.update({
                         models: editor.models.filter(
@@ -732,8 +739,9 @@ function ProviderEditor() {
                         ),
                       })
                     }
-                    icon={<IconTrash className="text-muted-foreground" />}
-                  />
+                  >
+                    <IconTrash className="size-4 text-muted-foreground" />
+                  </Button>
                 </div>
                 {/* 四个字段都带标签：只靠 placeholder 的话，填过之后就看不出这一格是什么了 */}
                 {model.expanded && (
@@ -784,7 +792,6 @@ function ProviderEditor() {
                           {t(`settings.providers.editor.${field.key}`)}
                         </label>
                         <Input
-                          size="lg"
                           id={`model-${field.field}-${model.uid}`}
                           value={model[field.field]}
                                         aria-label={t(
@@ -834,7 +841,6 @@ function ProviderEditor() {
                           {t("settings.providers.editor.modelProtocolLabel")}
                         </label>
                         <Select
-                          size="lg"
                           id={`model-api-${model.uid}`}
                           value={model.api}
                           onValueChange={(value) =>
@@ -876,8 +882,8 @@ function ProviderEditor() {
                           id={`model-${flag}-${model.uid}`}
                           checked={model[flag]}
                           aria-label={t(`settings.providers.editor.${flag}Label`)}
-                          onChange={(event) =>
-                            updateModel(model.uid, { [flag]: event.currentTarget.checked })
+                          onCheckedChange={(value) =>
+                            updateModel(model.uid, { [flag]: value })
                           }
                         />
                       </div>
@@ -949,7 +955,7 @@ function EndpointsField({
         unused.length > 0 && (
           <Button
             variant="ghost"
-            size="lg"
+            size="sm"
             className="gap-2"
             onClick={() =>
               onChange([...endpoints, { api: unused[0], baseUrl: "" }])
@@ -965,7 +971,6 @@ function EndpointsField({
         {endpoints.map((endpoint, index) => (
           <div key={index} className="flex items-center gap-2">
             <Select
-              size="lg"
               className="w-48 shrink-0"
               value={endpoint.api}
               onValueChange={(value) =>
@@ -979,7 +984,6 @@ function EndpointsField({
               ).map((value) => ({ value, label: PROTOCOL_LABELS[value] }))}
             />
             <Input
-              size="lg"
               className="flex-1"
               value={endpoint.baseUrl}
               onChange={(event) =>
@@ -991,17 +995,18 @@ function EndpointsField({
               placeholder={ENDPOINT_PLACEHOLDERS[endpoint.api]}
               autoComplete="off"
             />
-            <IconButton
+            <Button
               variant="ghost"
-              size="lg"
+              size="icon-sm"
               className={cn(endpoints.length === 1 && "invisible")}
               disabled={endpoints.length === 1}
-              label={t("settings.providers.editor.removeEndpoint", {
+              aria-label={t("settings.providers.editor.removeEndpoint", {
                 index: index + 1,
               })}
               onClick={() => onChange(endpoints.filter((_, i) => i !== index))}
-              icon={<IconTrash className="size-4 text-muted-foreground hover:text-destructive" />}
-            />
+            >
+              <IconTrash className="size-4 text-muted-foreground hover:text-destructive" />
+            </Button>
           </div>
         ))}
       </div>
@@ -1027,7 +1032,7 @@ function HeadersField({
       aside={
         <Button
           variant="ghost"
-          size="lg"
+          size="sm"
           className="gap-2"
           onClick={() => onChange([...rows, { key: "", value: "" }])}
         >
@@ -1041,7 +1046,6 @@ function HeadersField({
           {rows.map((row, index) => (
             <div key={index} className="flex items-center gap-2">
               <Input
-                size="lg"
                 className="flex-1"
                 value={row.key}
                 onChange={(event) => change(index, { key: event.target.value })}
@@ -1052,7 +1056,6 @@ function HeadersField({
                 autoComplete="off"
               />
               <Input
-                size="lg"
                 className="flex-1"
                 value={row.value}
                 onChange={(event) =>
@@ -1063,15 +1066,16 @@ function HeadersField({
                 })}
                 autoComplete="off"
               />
-              <IconButton
+              <Button
                 variant="ghost"
-                size="lg"
-                label={t("settings.providers.editor.removeHeader", {
+                size="icon-sm"
+                aria-label={t("settings.providers.editor.removeHeader", {
                   index: index + 1,
                 })}
                 onClick={() => onChange(rows.filter((_, i) => i !== index))}
-                icon={<IconTrash className="size-4 text-muted-foreground hover:text-destructive" />}
-              />
+              >
+                <IconTrash className="size-4 text-muted-foreground hover:text-destructive" />
+              </Button>
             </div>
           ))}
         </div>

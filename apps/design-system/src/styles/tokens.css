@@ -1,0 +1,243 @@
+/*
+ * FtAi 设计系统 · 目标 token
+ *
+ * 三层结构：
+ *   1. 原子层（--gray-*、--blue-* 等）：只在本文件里被语义层引用，组件不直接用。
+ *   2. 语义层（--background、--primary、--state-hover …）：组件与 Tailwind 类只消费这一层。
+ *      名称沿用应用与插件 SDK 已公开的 shadcn 词汇（background / foreground / card / popover /
+ *      primary / muted / destructive / border / ring …），改造时换值不换名，插件不用跟着改。
+ *   3. 组件层：不放进全局，留在组件旁边。
+ *
+ * 明暗主题只切换原子层和少数语义映射；几何、动效 token 两个主题通用。
+ */
+
+:root,
+.light {
+  color-scheme: light;
+
+  /* ── 原子层：中性色（无彩度，石墨灰）。1 最浅，12 最深 ── */
+  --gray-1: oklch(1 0 0);
+  --gray-2: oklch(0.982 0 0);
+  --gray-3: oklch(0.965 0 0);
+  --gray-4: oklch(0.948 0 0);
+  --gray-5: oklch(0.928 0 0);
+  --gray-6: oklch(0.9 0 0);
+  --gray-7: oklch(0.86 0 0);
+  --gray-8: oklch(0.76 0 0);
+  --gray-9: oklch(0.64 0 0);
+  --gray-10: oklch(0.555 0 0);
+  --gray-11: oklch(0.45 0 0);
+  --gray-12: oklch(0.205 0 0);
+
+  /* ── 原子层：强调蓝与状态色 ── */
+  --blue-solid: oklch(0.55 0.2 257);
+  --blue-solid-hover: oklch(0.51 0.2 257);
+  --blue-solid-pressed: oklch(0.47 0.19 257);
+  --blue-ring: oklch(0.6 0.19 257);
+  --red: oklch(0.56 0.21 25);
+  --red-solid: oklch(0.57 0.215 26);
+  --red-solid-hover: oklch(0.53 0.21 26);
+  --green: oklch(0.52 0.14 155);
+  --amber: oklch(0.56 0.14 60);
+  --cyan: oklch(0.52 0.15 240);
+  /* 行情：红涨绿跌，与操作成功/失败语义分开 */
+  --market-red: oklch(0.6 0.22 16);
+  --market-green: oklch(0.6 0.13 162);
+}
+
+.dark {
+  color-scheme: dark;
+
+  --gray-1: oklch(0.18 0 0);
+  --gray-2: oklch(0.205 0 0);
+  --gray-3: oklch(0.235 0 0);
+  --gray-4: oklch(0.255 0 0);
+  --gray-5: oklch(0.28 0 0);
+  --gray-6: oklch(0.32 0 0);
+  --gray-7: oklch(0.38 0 0);
+  --gray-8: oklch(0.47 0 0);
+  --gray-9: oklch(0.56 0 0);
+  --gray-10: oklch(0.66 0 0);
+  --gray-11: oklch(0.76 0 0);
+  --gray-12: oklch(0.93 0 0);
+
+  --blue-solid: oklch(0.56 0.19 257);
+  --blue-solid-hover: oklch(0.6 0.19 257);
+  --blue-solid-pressed: oklch(0.52 0.18 257);
+  --blue-ring: oklch(0.7 0.15 257);
+  --red: oklch(0.72 0.17 22);
+  --red-solid: oklch(0.58 0.2 25);
+  --red-solid-hover: oklch(0.62 0.2 25);
+  --green: oklch(0.77 0.15 160);
+  --amber: oklch(0.82 0.14 80);
+  --cyan: oklch(0.76 0.12 240);
+  --market-red: oklch(0.66 0.21 16);
+  --market-green: oklch(0.72 0.14 162);
+}
+
+/*
+ * 语义层在每个主题作用域上重新声明：自定义属性里的 var() 在声明它的元素上就解析成值再往下继承，
+ * 只在 :root 声明的话，局部套一层 .dark / .light 时语义色还停在外层主题。
+ */
+:root,
+.light,
+.dark {
+  /* ── 语义层：表面（由低到高） ── */
+  --background: var(--gray-1);          /* 窗口与页面底 */
+  --surface: var(--gray-2);             /* 侧栏、次级面板、代码块等嵌在页面里的面 */
+  --card: var(--gray-1);                /* 内容卡片、输入框外壳 */
+  --popover: var(--gray-1);             /* 菜单、弹层、Toast、对话框 */
+  --muted: var(--gray-3);               /* 填充类控件底：次要按钮、分段轨道、中性徽标 */
+  --muted-hover: var(--gray-4);
+  --muted-pressed: var(--gray-5);
+  --thumb: var(--gray-1);               /* 落在填充轨道上的滑块：分段控件、开关 */
+
+  /* ── 语义层：文字 ── */
+  --foreground: var(--gray-12);         /* 正文、标题 */
+  --muted-foreground: var(--gray-11);   /* 次级文字：描述、表单提示 */
+  --faint-foreground: var(--gray-10);   /* 三级文字：时间戳、占位符、元信息（对白底 4.7:1） */
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+
+  /* ── 语义层：描边（前景色叠透明度，落在任何表面上都成立） ── */
+  --border-subtle: color-mix(in oklab, var(--gray-12) 6%, transparent);   /* 卡片内分隔线 */
+  --border: color-mix(in oklab, var(--gray-12) 10%, transparent);         /* 卡片、表格、面板外框 */
+  --border-strong: color-mix(in oklab, var(--gray-12) 18%, transparent);  /* 输入框、悬停描边 */
+  --input: var(--border-strong);
+  --input-hover: color-mix(in oklab, var(--gray-12) 30%, transparent);   /* 输入框、复选框悬停描边 */
+
+  /* ── 语义层：交互状态层。纯黑/纯白叠透明度，铺在毛玻璃与不透明面上表现一致 ── */
+  --state-hover: color-mix(in oklab, var(--gray-12) 4.5%, transparent);
+  --state-selected: color-mix(in oklab, var(--gray-12) 7%, transparent);
+  --state-pressed: color-mix(in oklab, var(--gray-12) 9%, transparent);
+
+  /* ── 语义层：强调与状态 ── */
+  --primary: var(--blue-solid);         /* 主操作底色；压白字 4.9:1 */
+  --primary-hover: var(--blue-solid-hover);
+  --primary-pressed: var(--blue-solid-pressed);
+  --primary-foreground: oklch(1 0 0);
+  --primary-subtle: color-mix(in oklab, var(--blue-solid) 10%, transparent);
+  --link: var(--blue-solid);            /* 链接、内联操作、强调文字：对页面底 ≥ 4.5:1 */
+  --destructive: var(--red);            /* 错误文字与图标 */
+  --destructive-solid: var(--red-solid);
+  --destructive-solid-hover: var(--red-solid-hover);
+  --destructive-foreground: oklch(1 0 0);
+  --success: var(--green);
+  --warning: var(--amber);
+  --info: var(--cyan);
+  --market-up: var(--market-red);
+  --market-down: var(--market-green);
+  --market-flat: var(--faint-foreground);
+
+  /* ── 语义层：焦点、遮罩 ── */
+  --ring: var(--blue-ring);
+  --overlay: rgb(0 0 0 / 28%);
+
+  /* ── 阴影：只给真正浮起的层。内容区卡片靠描边，不用阴影 ── */
+  --shadow-raised:
+    0 0 0 0.5px rgb(0 0 0 / 6%),
+    0 1px 2px rgb(0 0 0 / 5%),
+    0 2px 8px -2px rgb(0 0 0 / 8%);
+  --shadow-overlay:
+    0 0 0 0.5px rgb(0 0 0 / 8%),
+    0 4px 12px -2px rgb(0 0 0 / 10%),
+    0 12px 32px -8px rgb(0 0 0 / 16%);
+  --shadow-modal:
+    0 0 0 0.5px rgb(0 0 0 / 8%),
+    0 8px 24px -4px rgb(0 0 0 / 14%),
+    0 24px 64px -12px rgb(0 0 0 / 26%);
+}
+
+.dark {
+  /* 暗色下浮起的层更亮：页底 0.18 → 卡片 0.235 → 弹层 0.255，步长约 +0.03 */
+  --card: var(--gray-3);
+  --popover: var(--gray-4);
+  --muted: var(--gray-5);
+  --muted-hover: var(--gray-6);
+  --muted-pressed: var(--gray-7);
+  /* 深色下滑块要比轨道亮才看得出浮起 */
+  --thumb: var(--gray-7);
+
+  --border-subtle: rgb(255 255 255 / 6%);
+  --border: rgb(255 255 255 / 10%);
+  --border-strong: rgb(255 255 255 / 18%);
+  --input-hover: rgb(255 255 255 / 30%);
+
+  --state-hover: rgb(255 255 255 / 6%);
+  --state-selected: rgb(255 255 255 / 9%);
+  --state-pressed: rgb(255 255 255 / 12%);
+
+  --primary-subtle: color-mix(in oklab, var(--blue-solid) 22%, transparent);
+  /* 深色下实心蓝要压白字，只能取暗一些；作文字时对深底不够亮，链接色单独提亮 */
+  --link: oklch(0.74 0.13 257);
+  --overlay: rgb(0 0 0 / 50%);
+
+  /* 暗色页底上黑色投影几乎看不出：靠顶部一道白色高光和外圈描边把层托起来 */
+  --shadow-raised:
+    inset 0 0.5px 0 rgb(255 255 255 / 6%),
+    0 0 0 0.5px rgb(255 255 255 / 8%),
+    0 2px 8px -2px rgb(0 0 0 / 40%);
+  --shadow-overlay:
+    inset 0 0.5px 0 rgb(255 255 255 / 8%),
+    0 0 0 0.5px rgb(255 255 255 / 10%),
+    0 12px 32px -8px rgb(0 0 0 / 55%);
+  --shadow-modal:
+    inset 0 0.5px 0 rgb(255 255 255 / 8%),
+    0 0 0 0.5px rgb(255 255 255 / 10%),
+    0 24px 64px -12px rgb(0 0 0 / 65%);
+}
+
+:root {
+  /* ── 字体 ── */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
+    "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", sans-serif;
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, "Cascadia Code", Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* ── 层级：浮层统一一档，同档按挂载先后叠放；Toast 需要盖过模态 ── */
+  --z-sticky: 10;
+  --z-dock: 30;
+  --z-overlay: 50;
+  --z-toast: 100;
+
+  /* ── 动效：时长 ──
+     进场取表中一档，退场比进场短一档。hover 与键盘高亮的颜色变化一律 instant。 */
+  --duration-instant: 0ms;     /* hover 变色、键盘触发、连续悬停的 tooltip */
+  --duration-press: 60ms;      /* 按下的收缩：要快到手指还没抬起就看到 */
+  --duration-fast: 100ms;      /* 按压回弹、退场淡出、小图标切换 */
+  --duration-base: 160ms;      /* 开关、勾选、菜单与 tooltip 进场 */
+  --duration-moderate: 220ms;  /* Toast、折叠展开、Tabs 指示条、侧栏与面板尺寸 */
+  --duration-slow: 300ms;      /* 对话框进场、页面级切换 */
+  --duration-slower: 450ms;    /* 大面积舞台变化，少用 */
+
+  /* ── 动效：缓动 ── */
+  --ease-enter: cubic-bezier(0.22, 1, 0.36, 1);  /* 进场与落位：起步快、收尾柔（沿用应用现有曲线） */
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);       /* 退场：加速离开 */
+  --ease-move: cubic-bezier(0.65, 0, 0.35, 1);   /* 同屏位移与尺寸变化 */
+  /* 轻微过冲（约 4%）的弹簧，只用于开关滑块、勾选、成功对勾等「落定」时刻 */
+  --ease-spring: linear(0, 0.0419 4.2%, 0.1434 8.3%, 0.2749 12.5%, 0.4153 16.7%, 0.5505 20.8%, 0.6717 25%,
+    0.7746 29.2%, 0.8578 33.3%, 0.922 37.5%, 0.9689 41.7%, 1.0013 45.8%, 1.0219 50%, 1.0333 54.2%, 1.0379 58.3%,
+    1.038 62.5%, 1.035 66.7%, 1.0304 70.8%, 1.0251 75%, 1.0197 79.2%, 1.0148 83.3%, 1.0105 87.5%, 1.0069 91.7%,
+    1.0041 95.8%, 1);
+
+  /* ── 动效：位移量。减少动态效果时整体归零，动画退化为纯淡入淡出 ── */
+  --press-scale: 0.97;         /* 文字按钮按下 */
+  --press-scale-icon: 0.92;    /* 图标按钮按下：尺寸小，需要更大的相对变化才看得出 */
+  --enter-scale: 0.96;         /* 弹层进场起始缩放 */
+  --enter-offset: 4px;         /* 弹层朝弹出方向的位移 */
+  --dialog-enter-scale: 0.97;
+  --dialog-enter-offset: 8px;
+  --pop-scale: 0.6;            /* 对勾、复制成功等图标弹出的起始缩放 */
+}
+
+/* 减少动态效果：位移与缩放归零，动画只剩透明度变化（替换而不是取消） */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --press-scale: 1;
+    --press-scale-icon: 1;
+    --enter-scale: 1;
+    --enter-offset: 0px;
+    --dialog-enter-scale: 1;
+    --dialog-enter-offset: 0px;
+    --pop-scale: 1;
+  }
+}

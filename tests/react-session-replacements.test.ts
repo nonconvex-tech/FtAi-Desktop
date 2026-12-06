@@ -121,7 +121,7 @@ it('归档失败保留已迁关联和目标；提示重试同一对会话，用�
   expect(f.app.workspace.store.getState().currentSessionId).toBe('c')
   expect(f.app.workspace.getSession('b')?.worktree).toEqual(tree)
   expect(f.app.workspace.getSession('a')?.archived).toBeUndefined()
-  const notice = f.app.foundation.notices.store.getState().notices[0]!
+  const notice = f.app.foundation.notices.store.getState().notice!
   f.app.foundation.notices.runAction(notice.id, 0)
   await vi.waitFor(() => expect(f.app.replacements.store.getState().sessions.get('a')?.stage).toBe('done'))
   expect(f.tasks).toHaveBeenCalledTimes(2)

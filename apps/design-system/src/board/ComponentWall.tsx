@@ -7,16 +7,36 @@ import {
   IconInbox,
   IconKey,
   IconMessageCircle,
-  IconQuote,
   IconPencil,
   IconPinned,
   IconSearch,
-  IconTarget,
   IconTrash,
 } from "@tabler/icons-react"
 import { useState, type ReactNode } from "react"
-import { Badge, Chip, CountBadge, Button, IconButton, InfoHint, NumberField, Checkbox, EmptyState, SegmentedControl, Skeleton, SkeletonText, Tabs, TabsContent, TabsList, TabsTrigger, cn, Card, Field, Input, Kbd, ListRow, Progress, Switch, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Tooltip, TooltipProvider } from "@ftai/design-system"
-import type { ShowToast } from "../docs/toast-demo"
+import { Badge, CountBadge } from "../components/Badge"
+import { Button, IconButton } from "../components/Button"
+import { Card } from "../components/Card"
+import { Checkbox } from "../components/Checkbox"
+import { ConfirmDialog } from "../components/Dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../components/DropdownMenu"
+import { EmptyState } from "../components/EmptyState"
+import { Field } from "../components/Field"
+import { Input } from "../components/Input"
+import { Kbd } from "../components/Kbd"
+import { ListRow } from "../components/ListRow"
+import { Progress } from "../components/Progress"
+import { SegmentedControl } from "../components/SegmentedControl"
+import { Skeleton, SkeletonText } from "../components/Skeleton"
+import { Switch } from "../components/Switch"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../components/Tabs"
+import { Tooltip, TooltipProvider } from "../components/Tooltip"
+import { cn } from "../lib/cn"
 import { ToastTile } from "./ToastTile"
 
 /** 组件墙的一格：标题 + 可操作的组件。格子本身是内容区卡片，只用描边。 */
@@ -31,7 +51,7 @@ function Tile({ title, children, className }: { title: string; children: ReactNo
 
 const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms))
 
-export function ComponentWall({ toast }: { toast: ShowToast }) {
+export function ComponentWall() {
   const [period, setPeriod] = useState<"day" | "week" | "month">("week")
   const [autoUpdate, setAutoUpdate] = useState(true)
   const [selected, setSelected] = useState("持仓周报")
@@ -39,8 +59,6 @@ export function ComponentWall({ toast }: { toast: ShowToast }) {
   const [name, setName] = useState("")
   const [shakeKey, setShakeKey] = useState(0)
   const [touched, setTouched] = useState(false)
-  const [keepLimit, setKeepLimit] = useState(20)
-  const [chips, setChips] = useState(["goal", "quote"])
 
   return (
     <TooltipProvider>
@@ -80,13 +98,6 @@ export function ComponentWall({ toast }: { toast: ShowToast }) {
             />
           </Field>
           <Input size="sm" prefix={<IconSearch />} placeholder="搜索对话" />
-          <div className="flex items-center justify-between gap-3 text-small text-foreground">
-            <span className="inline-flex items-center gap-1">
-              保留数量
-              <InfoHint label="保留数量说明" content="超过这个数量时，最久没用过的会被自动清理。" />
-            </span>
-            <NumberField size="sm" value={keepLimit} onValueChange={setKeepLimit} min={1} max={500} className="w-24" aria-label="保留数量" />
-          </div>
         </Tile>
 
         <Tile title="选择">
@@ -167,7 +178,7 @@ export function ComponentWall({ toast }: { toast: ShowToast }) {
           <p className="text-small text-muted-foreground">从触发点长出，160ms；右键菜单不做进场动画。</p>
         </Tile>
 
-        <Tile title="徽标、芯片与快捷键">
+        <Tile title="徽标与快捷键">
           <div className="flex flex-wrap gap-1.5">
             <Badge tone="success" dot="pulse">
               运行中
@@ -177,23 +188,6 @@ export function ComponentWall({ toast }: { toast: ShowToast }) {
             <Badge tone="primary">新</Badge>
             <CountBadge count={128} tone="neutral" />
           </div>
-          <div className="flex min-h-control-sm flex-wrap gap-1.5">
-            {chips.includes("goal") && (
-              <Chip icon={<IconTarget />} onRemove={() => setChips((list) => list.filter((id) => id !== "goal"))} removeLabel="移除目标">
-                目标
-              </Chip>
-            )}
-            {chips.includes("quote") && (
-              <Chip icon={<IconQuote />} className="max-w-40" onRemove={() => setChips((list) => list.filter((id) => id !== "quote"))} removeLabel="移除引用">
-                「断线后按指数退避重连」
-              </Chip>
-            )}
-            {!chips.length && (
-              <Button variant="link" size="xs" onClick={() => setChips(["goal", "quote"])}>
-                恢复芯片
-              </Button>
-            )}
-          </div>
           <div className="flex items-center gap-2 text-small text-muted-foreground">
             新建对话 <Kbd keys={["mod", "n"]} />
             搜索 <Kbd keys={["mod", "k"]} />
@@ -201,7 +195,7 @@ export function ComponentWall({ toast }: { toast: ShowToast }) {
         </Tile>
 
         <Tile title="轻提示">
-          <ToastTile toast={toast} />
+          <ToastTile />
         </Tile>
 
         <Tile title="进度与骨架">

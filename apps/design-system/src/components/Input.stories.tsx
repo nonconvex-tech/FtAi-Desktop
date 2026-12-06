@@ -2,14 +2,15 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconEye, IconEyeOff, IconSearch, IconX } from "@tabler/icons-react"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button, IconButton, Input, Textarea, type InputSize } from "@ftai/design-system"
+import { Button, IconButton } from "./Button"
+import { Input, Textarea, type InputSize } from "./Input"
 
 const meta = {
   title: "组件/输入框 Input",
   component: Input,
   args: { placeholder: "工作区名称", size: "md", invalid: false, disabled: false },
   argTypes: {
-    size: { control: "inline-radio", options: ["xs", "sm", "md", "lg", "xl"] },
+    size: { control: "inline-radio", options: ["sm", "md", "lg"] },
   },
 } satisfies Meta<typeof Input>
 
@@ -23,22 +24,10 @@ export const 调参台: Story = {
 }
 
 const SIZES: { size: InputSize; px: number; use: string }[] = [
-  { size: "xs", px: 24, use: "嵌在卡片行里、与 xs 按钮同一行的小输入" },
   { size: "sm", px: 28, use: "标题栏、工具条里的搜索与筛选" },
   { size: "md", px: 32, use: "默认：设置行、对话框、表单" },
   { size: "lg", px: 36, use: "登录、引导等只有一两个字段的页面" },
-  { size: "xl", px: 40, use: "配对码这类单独成块、要一眼看清的字段" },
 ]
-
-/** 无边框形态的示例：查找栏的边界由工具条给出，输入框自己不再画框 */
-function FindBar() {
-  return (
-    <div className="flex w-80 items-center gap-1 rounded-lg border border-border bg-card p-1">
-      <Input borderless size="sm" placeholder="在页面中查找" prefix={<IconSearch />} />
-      <IconButton size="sm" label="关闭查找" icon={<IconX />} />
-    </div>
-  )
-}
 
 function SecretInput() {
   const [visible, setVisible] = useState(false)
@@ -81,7 +70,7 @@ export const 规格: Story = {
       title="输入框 Input"
       lead="8px 圆角、1px 描边、card 底色。指针移上去描边瞬时加深；聚焦时描边换成强调色并加 3px 柔光，鼠标点击也显示；出错时描边与柔光一起变红。"
     >
-      <Section title="尺寸" note="五档与按钮、下拉选择同名同高：24 / 28 / 32 / 36 / 40px。同一行的控件取同一档。默认 md。">
+      <Section title="尺寸" note="三档高度与按钮的 sm / md / lg 对齐，同一行的输入框和按钮取同一档。默认 md。">
         <div className="rounded-lg border border-border bg-background px-6">
           {SIZES.map(({ size, px, use }) => (
             <SpecRow key={size} name={size} value={`${px}px`}>
@@ -135,15 +124,6 @@ export const 规格: Story = {
         </div>
       </Section>
 
-      <Section
-        title="无边框"
-        note="borderless：没有描边、底色、hover 与聚焦柔光，描边位置留透明的 1px，几何与有边框的同档一致；错误态仍显示红色描边。只用在外层容器已经给出边界的地方，如工具条里的查找框、设置行里的数字框。"
-      >
-        <Stage className="items-start">
-          <FindBar />
-        </Stage>
-      </Section>
-
       <Section title="多行 Textarea" note="外观、错误态与抖动同输入框。autoGrow 时随内容增高：rows 是最少行数，超过 maxRows 出现滚动条。">
         <div className="rounded-lg border border-border bg-background px-6">
           <SpecRow name="固定行数" value="rows=3">
@@ -162,9 +142,6 @@ export const 规格: Story = {
         <Rules>
           <Rule>输入框总配可见的标签，用 Field 包起来；占位符只放示例，不代替标签。</Rule>
           <Rule>宽度按内容给：名称、Key 这类长度可预期的内容不要撑满整行。</Rule>
-          <Rule>同一行的输入框、下拉选择与按钮取同一档，高度才对得齐。</Rule>
-          <Rule>无边框只用在外层容器已给出边界的地方；容器自己负责聚焦时的提示（如整条工具栏的描边）。</Rule>
-          <Rule kind="dont">不要单独放无边框输入框：没有边界，用户看不出哪里可以输入。</Rule>
           <Rule kind="dont">不要给 hover、聚焦加过渡，也不要在聚焦时放大输入框。</Rule>
           <Rule kind="dont">不要在用户输入过程中抖动。抖动只跟在提交、确认这类明确动作之后。</Rule>
         </Rules>

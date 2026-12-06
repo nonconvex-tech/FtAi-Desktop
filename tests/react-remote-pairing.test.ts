@@ -10,7 +10,7 @@ import { createSettings } from '../packages/plugins/remote-control/src/client/re
 import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
 import { createApplication } from '@/stores/react/application'
 import { applicationFixture } from './helpers/react-application'
-import { TooltipProvider } from '../packages/design-system/src/index.ts'
+import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { useEscapeStop } from '@/composables/react/useEscapeStop'
 import { ApplicationProvider } from '@/composables/react/useApplication'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
@@ -55,9 +55,14 @@ vi.mock('../packages/plugin-sdk-internal/lib/app.js', () => ({
   ServerSetupPanel: () => h('div', { 'data-server-setup-panel': true }, 'Server setup inline'),
 }))
 
-// SDK 是运行时由加载器提供的公开入口；组件用设计系统的真实实现，不替换弹窗行为。
+// SDK 是运行时由加载器提供的公开入口；组件仍用应用的真实 Radix 封装，不替换弹窗行为。
 vi.mock('../packages/plugin-sdk/lib/app.js', async () => ({
-  ...await import('../packages/design-system/src/index.ts'),
+  ...await import('@/components/react/ui/Dialog'),
+  ...await import('@/components/react/ui/Button'),
+  ...await import('@/components/react/ui/Input'),
+  ...await import('@/components/react/ui/DropdownMenu'),
+  ...await import('@/components/react/ui/Tooltip'),
+  ...await import('@/components/react/ui/Switch'),
   ...await import('@/components/react/ui/FeaturePage'),
   ...await import('@/components/react/settings/SettingsPage'),
   ...await import('@/components/react/settings/SettingsGroup'),

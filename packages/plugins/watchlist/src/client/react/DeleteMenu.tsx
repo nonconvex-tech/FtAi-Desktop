@@ -55,14 +55,14 @@ export function DeleteMenu({ children, onDelete, onBatchSelect, onCloseAutoFocus
       if (typeof runtime.select === "function") runtime.select(symbol)
       setSymbol(symbol)
     }}>{children}</ContextMenuTrigger>
-    <ContextMenuContent onCloseAutoFocus={event => {
+    <ContextMenuContent className="min-w-40" onCloseAutoFocus={event => {
       // 焦点交给命名框，不让退场菜单把焦点还给行。
       if (createOpen) event.preventDefault()
       else onCloseAutoFocus(event)
     }}>
       <ContextMenuSub>
-        <ContextMenuSubTrigger icon={<IconFolderPlus />} disabled={!target}>{t('groups.addTo')}</ContextMenuSubTrigger>
-        <ContextMenuSubContent>
+        <ContextMenuSubTrigger disabled={!target}><IconFolderPlus />{t('groups.addTo')}</ContextMenuSubTrigger>
+        <ContextMenuSubContent className="min-w-36">
           {state.groups.map(group => {
             const member = !!target && runtime.isGroupMember(group.id, target.symbol)
             return <ContextMenuCheckboxItem key={group.id} checked={member} onSelect={() => {
@@ -71,34 +71,34 @@ export function DeleteMenu({ children, onDelete, onBatchSelect, onCloseAutoFocus
           })}
           {/* 没有分组、或想放的分组还没建时，就地新建并加入，不用退出菜单去标签条找「+」。 */}
           {state.groups.length > 0 && <ContextMenuSeparator />}
-          <ContextMenuItem icon={<IconPlus />} onSelect={() => {
+          <ContextMenuItem onSelect={() => {
             if (!target) return
             setCreateFor({ symbol: target.symbol, name: formatWatchlistName(target.name, target.symbol) })
             setCreateOpen(true)
-          }}>{t('groups.createWith')}</ContextMenuItem>
+          }}><IconPlus />{t('groups.createWith')}</ContextMenuItem>
         </ContextMenuSubContent>
       </ContextMenuSub>
       {activeGroup && target && (
-        <ContextMenuItem icon={<IconFolderMinus />} onSelect={() => runtime.setGroupMember(activeGroup.id, target.symbol, false)}>
-          {t('groups.removeFromGroup')}
+        <ContextMenuItem onSelect={() => runtime.setGroupMember(activeGroup.id, target.symbol, false)}>
+          <IconFolderMinus />{t('groups.removeFromGroup')}
         </ContextMenuItem>
       )}
       <ContextMenuSeparator />
       {onBatchSelect && (
-        <ContextMenuItem icon={<IconListCheck />} disabled={!target} onSelect={() => {
+        <ContextMenuItem disabled={!target} onSelect={() => {
           const item = target && findWatchlistItem(runtime.getSnapshot().items, target.symbol)
           if (item) onBatchSelect(item)
         }}>
-          {t('deletion.batch.select')}
+          <IconListCheck />{t('deletion.batch.select')}
         </ContextMenuItem>
       )}
-      <ContextMenuItem icon={<IconTrash />} destructive disabled={!target || state.pending}
+      <ContextMenuItem className="text-destructive" disabled={!target || state.pending}
         onSelect={() => {
           // 删除确认要整行条目：执行时读当前行。
           const item = target && findWatchlistItem(runtime.getSnapshot().items, target.symbol)
           if (item) onDelete(item)
         }}>
-        {t('deletion.action')}
+        <IconTrash />{t('deletion.action')}
       </ContextMenuItem>
     </ContextMenuContent>
     <GroupNameDialog

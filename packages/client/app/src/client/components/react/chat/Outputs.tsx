@@ -14,11 +14,12 @@ import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { Markdown } from './Markdown'
 import { TurnFileDiff, turnChangeDisplayPath } from './ContentDialog'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { FilePathLabel } from '../panels/FilePathLabel'
 import { FileTypeIcon } from '../panels/FileTypeIcon'
 import { useDeviceName, useRemoteDevice } from '@/composables/react/useRemoteDevice'
 import { ARTIFACT_ICONS, ArtifactOpenMenu } from './ArtifactOpen'
-import { Button, HoverCard, HoverCardContent, HoverCardTrigger, IconButton, Tooltip } from '@ftai/design-system'
+import { Button } from '../ui/Button'
 import { useChatTurnCardProviders } from '@/lib/chat-turn-cards-registry'
 import type { ChatTurnToolCall } from '@ftai/plugin-sdk-internal/app'
 
@@ -69,8 +70,8 @@ function ReportCard({ report, cwd }: { report: NonNullable<ChatMessage['report']
   const application = useApplication(), { t } = useCoreMessages()
   const failed = () => application.foundation.notices.showNotice('error', t('shell.noticeActionFailed'))
   return <section className="w-full rounded-surface surface-card bg-card text-card-foreground"><header className="flex flex-row items-center justify-between gap-y-1.5 p-6"><h3 className="text-sm font-semibold leading-none tracking-tight">{report.title}</h3><div className="flex gap-1">
-    <IconButton variant="ghost" size="lg" label={t('common.copy')} onClick={() => void application.content.copy(report.markdown).catch(failed)} icon={<IconCopy aria-hidden="true" />} />
-    <IconButton variant="ghost" size="lg" label={t('chatContent.export')} onClick={() => void application.content.exportReport(report.title, report.markdown).catch(failed)} icon={<IconDownload aria-hidden="true" />} />
+    <Button variant="ghost" size="icon-sm" aria-label={t('common.copy')} onClick={() => void application.content.copy(report.markdown).catch(failed)}><IconCopy aria-hidden="true" /></Button>
+    <Button variant="ghost" size="icon-sm" aria-label={t('chatContent.export')} onClick={() => void application.content.exportReport(report.title, report.markdown).catch(failed)}><IconDownload aria-hidden="true" /></Button>
   </div></header><div className="p-6 pt-0"><Markdown source={report.markdown} cwd={cwd} /></div></section>
 }
 
@@ -89,11 +90,11 @@ function LocalOutputs({ message, cwd }: { message: ChatMessage; cwd?: string }) 
     {message.report && <ReportCard report={message.report} cwd={cwd} />}
     {artifacts.map(artifact => { const Icon = ARTIFACT_ICONS[artifact.kind], type = t('generatedArtifact.kinds.'+artifact.kind), error = errors[artifact.path], revealLabel = t(revealInFileManagerKey())
       return <section key={artifact.path} className="overflow-hidden rounded-surface border border-border/70 bg-background" aria-label={t('generatedArtifact.cardLabel', { type, title: artifact.title })}><div className="flex items-center gap-3 px-3 py-3">
-        <div className="flex size-9 shrink-0 items-center justify-center text-link"><Icon className="size-4" aria-hidden="true" /></div>
+        <div className="flex size-9 shrink-0 items-center justify-center text-primary"><Icon className="size-4" aria-hidden="true" /></div>
         <div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{artifact.title}</p><p className="mt-0.5 text-xs text-muted-foreground">{type}</p>{error && <p className="mt-1 text-xs text-destructive" role="alert">{t(error)}</p>}</div>
         {isSidebarPreviewArtifactKind(artifact.kind) ? <div className="flex shrink-0 items-center gap-1">
-          <Tooltip content={revealLabel} side="top"><IconButton variant="subtle" size="sm" label={revealLabel} onClick={() => void application.content.revealFile(artifact.path).catch(() => application.foundation.notices.showNotice('error', t('sidePanel.tabMenu.file.revealFailed')))} icon={<IconFolderOpen aria-hidden="true" />} /></Tooltip>
-          <Button variant="outline" size="md" onClick={() => void application.content.previewFile(artifact.path, message.sessionId)}>{t('generatedArtifact.open')}</Button>
+          <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="text-muted-foreground hover:text-foreground" aria-label={revealLabel} onClick={() => void application.content.revealFile(artifact.path).catch(() => application.foundation.notices.showNotice('error', t('sidePanel.tabMenu.file.revealFailed')))}><IconFolderOpen aria-hidden="true" /></Button></TooltipTrigger><TooltipContent side="top">{revealLabel}</TooltipContent></Tooltip>
+          <Button variant="outline" size="xs" onClick={() => void application.content.previewFile(artifact.path, message.sessionId)}>{t('generatedArtifact.open')}</Button>
         </div> : <ArtifactOpen artifact={artifact} ownerId={message.sessionId} onOpened={() => clearError(artifact.path)} onFailed={key => setErrors(value => ({ ...value, [artifact.path]: key }))} />}
       </div></section> })}
     {message.turnChanges && message.turnChanges.files.length > 0 && <TurnChanges key={message.turnChanges.sessionId+':'+message.turnChanges.turnId} summary={message.turnChanges} />}
@@ -104,7 +105,7 @@ function LocalOutputs({ message, cwd }: { message: ChatMessage; cwd?: string }) 
 function ArtifactOpen({ artifact, ownerId, onOpened, onFailed }: { artifact: GeneratedArtifactCandidate; ownerId: string; onOpened(): void; onFailed(key: string): void }) {
   const { t } = useCoreMessages()
   return <ArtifactOpenMenu artifact={artifact} ownerId={ownerId} onOpened={onOpened} onFailed={onFailed}>
-    <Button variant="outline" size="md" className="shrink-0 gap-1.5">{t(artifact.kind === 'website' ? 'webOpen.chooseBrowser' : 'documentOpen.chooseApplication')}<IconChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" /></Button>
+    <Button variant="outline" size="xs" className="shrink-0 gap-1.5">{t(artifact.kind === 'website' ? 'webOpen.chooseBrowser' : 'documentOpen.chooseApplication')}<IconChevronDown className="size-3.5 text-muted-foreground" aria-hidden="true" /></Button>
   </ArtifactOpenMenu>
 }
 
@@ -135,7 +136,7 @@ function TurnChanges({ summary }: { summary: TurnChangeSummary }) {
         <p className="mt-0.5 text-xs"><span className="text-success">+{n(totals.added)}</span><span className="ml-2 text-destructive">−{n(totals.removed)}</span></p>
       </div>
       {/* 「审核」打开整轮审阅，不定位文件；没有右栏外壳时退回第一个文件的对比。 */}
-      <Button variant="outline" size="md" onClick={() => { if (!shell?.panels.openReview(summary.sessionId, summary.turnId)) select(0) }}>{t('chat.turnChanges.review')}</Button>
+      <Button variant="outline" size="xs" onClick={() => { if (!shell?.panels.openReview(summary.sessionId, summary.turnId)) select(0) }}>{t('chat.turnChanges.review')}</Button>
     </header>
     {!single && <div>
       <div ref={list} className={expanded ? 'max-h-40 overflow-y-auto' : ''}><div className={'py-1.5 '+(hidden ? '' : 'pb-2')}>
@@ -150,18 +151,18 @@ function TurnChanges({ summary }: { summary: TurnChangeSummary }) {
 }
 
 /**
- * 路径悬停浮出本文件的对比：对比内容在预览打开时才读。预览可移入滚动，是 HoverCard 而不是只作标签的 Tooltip。
- * HoverCard 只能以触发器定位，宽度按所在文件行（多文件时的 data-turn-change-preview-anchor）换算。
+ * 路径悬停浮出本文件的对比：对比内容在预览打开时才读。
+ * Radix Tooltip 只能以触发器定位，宽度按所在文件行（多文件时的 data-turn-change-preview-anchor）换算。
  */
 function DiffPreview({ summary, entry, onSelect }: { summary: TurnChangeSummary; entry: { file: TurnChangeFileSummary; index: number; path: string }; onSelect(): void }) {
   const { n } = useCoreMessages(), trigger = useRef<HTMLButtonElement>(null), [rowWidth, setRowWidth] = useState(0)
-  return <HoverCard onOpenChange={open => { const button = trigger.current; if (open && button) setRowWidth((button.closest<HTMLElement>('[data-turn-change-preview-anchor]') ?? button).getBoundingClientRect().width) }}>
-    <HoverCardTrigger asChild><button ref={trigger} type="button" className="soft-ring inline-flex min-w-0 flex-1 items-baseline rounded-md text-left focus-visible:soft-ring-active" onClick={onSelect}><FilePathLabel path={entry.path} className="min-w-0 flex-1" /></button></HoverCardTrigger>
-    <HoverCardContent side="bottom" align="center" sideOffset={8} collisionPadding={12} style={{ '--turn-change-preview-row-width': `${rowWidth}px` } as CSSProperties} className="w-[min(48rem,calc(var(--turn-change-preview-row-width)-1.5rem),calc(100vw-1.5rem))] p-0">
+  return <Tooltip disableHoverableContent={false} onOpenChange={open => { const button = trigger.current; if (open && button) setRowWidth((button.closest<HTMLElement>('[data-turn-change-preview-anchor]') ?? button).getBoundingClientRect().width) }}>
+    <TooltipTrigger asChild><button ref={trigger} type="button" className="soft-ring inline-flex min-w-0 flex-1 items-baseline rounded-md text-left focus-visible:soft-ring-active" onClick={onSelect}><FilePathLabel path={entry.path} className="min-w-0 flex-1" /></button></TooltipTrigger>
+    <TooltipContent side="bottom" align="center" sideOffset={8} collisionPadding={12} style={{ '--turn-change-preview-row-width': `${rowWidth}px` } as CSSProperties} className="w-[min(48rem,calc(var(--turn-change-preview-row-width)-1.5rem),calc(100vw-1.5rem))] max-w-none rounded-surface bg-popover p-0 backdrop-blur-none">
       <div className="flex min-w-0 items-baseline gap-3 px-3 py-2 text-xs"><FilePathLabel path={entry.path} className="min-w-0 flex-1" /><span className="shrink-0 text-success">+{n(entry.file.added)}</span><span className="shrink-0 text-destructive">−{n(entry.file.removed)}</span></div>
       <div className="max-h-[min(28rem,calc(100vh-5rem))] overflow-y-auto overscroll-contain border-t border-border/60"><TurnFileDiff summary={summary} index={entry.index} /></div>
-    </HoverCardContent>
-  </HoverCard>
+    </TooltipContent>
+  </Tooltip>
 }
 
 /**
@@ -191,9 +192,9 @@ function FtshareLimitCard({ notice, sessionId }: { notice: FtshareLimitNotice; s
       </div>
       <div className="flex shrink-0 gap-1.5">
         {openSettings ? <>
-          <Button variant="ghost" size="md" onClick={openWebsite}>{t(key+'openWebsite')}</Button>
-          <Button variant="outline" size="md" onClick={openSettings}>{t(key+'openSettings')}</Button>
-        </> : <Button variant="outline" size="md" onClick={openWebsite}>{t(key+'openWebsite')}</Button>}
+          <Button variant="ghost" size="xs" onClick={openWebsite}>{t(key+'openWebsite')}</Button>
+          <Button variant="outline" size="xs" onClick={openSettings}>{t(key+'openSettings')}</Button>
+        </> : <Button variant="outline" size="xs" onClick={openWebsite}>{t(key+'openWebsite')}</Button>}
       </div>
     </div>
   </section>
@@ -247,7 +248,7 @@ export function AnswerCards({ messages }: { messages: readonly ChatMessage[] }) 
     } finally { busy.current = false; setOpening(false) }
   }
   return <>{ftshareLimit && <FtshareLimitCard notice={ftshareLimit} sessionId={messages[0]!.sessionId} />}
-    {ids.flatMap(id => { const task = schedules.find(entry => entry.id === id); return task ? [<section key={id} className="overflow-hidden rounded-surface border border-border/70 bg-background" aria-label={t('automations.chatCard.label', { name: task.title })}><div className="flex items-center gap-3 px-3 py-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{task.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{scheduleFrequencyLabel(task, scope.locale(), t, systemTimeZone())}</p></div>{application.automations && <Button variant="outline" size="md" className="shrink-0" aria-label={t('automations.chatCard.openLabel', { name: task.title })} onClick={() => application.automations!.reveal({ mode: 'edit', automationId: task.id })}>{t('common.open')}</Button>}</div></section>] : [] })}
-    {chats.flatMap(id => { const session = sessions.get(id); return session ? [<div key={id} className="flex items-center gap-3 rounded-surface border border-border/70 bg-background px-3 py-3"><p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{session.title}</p><Button variant="outline" size="md" className="shrink-0" disabled={opening} aria-label={t('chat.chatCreateResult.openLabel', { title: session.title })} onClick={() => void openChat(id)}>{t('chat.chatCreateResult.open')}</Button></div>] : [] })}
+    {ids.flatMap(id => { const task = schedules.find(entry => entry.id === id); return task ? [<section key={id} className="overflow-hidden rounded-surface border border-border/70 bg-background" aria-label={t('automations.chatCard.label', { name: task.title })}><div className="flex items-center gap-3 px-3 py-3"><div className="min-w-0 flex-1"><p className="truncate text-sm font-medium text-foreground">{task.title}</p><p className="mt-0.5 truncate text-xs text-muted-foreground">{scheduleFrequencyLabel(task, scope.locale(), t, systemTimeZone())}</p></div>{application.automations && <Button variant="outline" size="xs" className="shrink-0" aria-label={t('automations.chatCard.openLabel', { name: task.title })} onClick={() => application.automations!.reveal({ mode: 'edit', automationId: task.id })}>{t('common.open')}</Button>}</div></section>] : [] })}
+    {chats.flatMap(id => { const session = sessions.get(id); return session ? [<div key={id} className="flex items-center gap-3 rounded-surface border border-border/70 bg-background px-3 py-3"><p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{session.title}</p><Button variant="outline" size="xs" className="shrink-0" disabled={opening} aria-label={t('chat.chatCreateResult.openLabel', { title: session.title })} onClick={() => void openChat(id)}>{t('chat.chatCreateResult.open')}</Button></div>] : [] })}
     {turnTools.length > 0 && turnCardProviders.map(provider => { const Card = provider.component; return <Card key={provider.id} sessionId={sessionId} tools={turnTools} /> })}</>
 }

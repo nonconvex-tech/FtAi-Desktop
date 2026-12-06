@@ -11,7 +11,8 @@ import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { QuotaGroup } from "./QuotaGroup";
-import { Button, Tooltip } from "@ftai/design-system";
+import { Button } from "../ui/Button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import internalMark from "@/assets/company-mark.svg";
 import internalMarkWhite from "@/assets/company-mark-white.svg";
 
@@ -26,13 +27,16 @@ export function InternalUserMark({
 }) {
   const { t } = useCoreMessages();
   return (
-    <Tooltip content={t("internalUser.markTooltip")}>
-      <img
-        src={variant === "onPrimary" ? internalMarkWhite : internalMark}
-        className="h-3.5 w-auto shrink-0 select-none"
-        role="img"
-        aria-label={t("internalUser.markLabel")}
-      />
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <img
+          src={variant === "onPrimary" ? internalMarkWhite : internalMark}
+          className="h-3.5 w-auto shrink-0 select-none"
+          role="img"
+          aria-label={t("internalUser.markLabel")}
+        />
+      </TooltipTrigger>
+      <TooltipContent>{t("internalUser.markTooltip")}</TooltipContent>
     </Tooltip>
   );
 }
@@ -90,8 +94,8 @@ export function AccountSettings() {
               {user && (
                 <Button
                   variant="outline"
-                  size="md"
-                  className="shrink-0 gap-2 px-3"
+                  size="sm"
+                  className="h-8 shrink-0 gap-2 px-3"
                   onClick={() => {
                     void personal.services
                       .openExternal(FTAI_ACCOUNT_MANAGEMENT_URL)
@@ -107,9 +111,9 @@ export function AccountSettings() {
                 </Button>
               )}
               <Button
-                variant={user ? "outline" : "primary"}
-                size="md"
-                className={user ? "shrink-0 gap-2 px-3" : "gap-2 px-3"}
+                variant={user ? "outline" : "default"}
+                size="sm"
+                className={user ? "h-8 shrink-0 gap-2 px-3" : "h-8 gap-2 px-3"}
                 disabled={state.busy}
                 onClick={() => {
                   void (user ? personal.logout() : personal.startLogin());

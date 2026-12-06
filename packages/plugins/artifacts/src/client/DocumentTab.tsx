@@ -652,7 +652,7 @@ export function createDocumentTabComponent(deps: {
                           aria-current={isActive ? 'true' : undefined}
                           onClick={() => handleJumpToHeading(section.id)}
                           className={`flex items-center justify-between gap-1.5 rounded-md px-2 py-1.5 text-left text-xs ${
-                            isActive ? 'bg-primary/10 font-medium text-link' : 'text-foreground hover:bg-muted'
+                            isActive ? 'bg-primary/10 font-medium text-primary' : 'text-foreground hover:bg-muted'
                           }`}
                         >
                           <span className="flex min-w-0 items-center gap-1.5">
@@ -721,7 +721,7 @@ export function createDocumentTabComponent(deps: {
                   <div className="flex shrink-0 items-center gap-1">
                     <Button
                       variant="ghost"
-                      size="xs"
+                      size="3xs"
                       disabled={!sourceDirty || sourceSaving}
                       onClick={() => {
                         if (activeSection) setSourceDraft(activeSection.markdown)
@@ -731,8 +731,8 @@ export function createDocumentTabComponent(deps: {
                       {t('comments.cancel')}
                     </Button>
                     <Button
-                      variant="primary"
-                      size="xs"
+                      variant="default"
+                      size="3xs"
                       disabled={!sourceDirty || sourceSaving}
                       onClick={() => void handleSaveSource()}
                     >

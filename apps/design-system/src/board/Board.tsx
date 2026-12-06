@@ -1,7 +1,8 @@
 import { IconArrowUp, IconCopy, IconDeviceFloppy, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react"
 import type { ReactNode } from "react"
-import { Button, IconButton, Toaster, cn } from "@ftai/design-system"
-import { useToastDemo } from "../docs/toast-demo"
+import { Button, IconButton } from "../components/Button"
+import { Toaster } from "../components/Toast"
+import { cn } from "../lib/cn"
 import { AsyncButton } from "../patterns/AsyncButton"
 import { AppPreview } from "./AppPreview"
 import { ComponentWall } from "./ComponentWall"
@@ -72,7 +73,7 @@ const DURATIONS: [string, number][] = [
   ["slower", 450],
 ]
 const PHASES = [
-  ["token 换值不换名", "应用直接引入设计系统的 tokens.css，旧名保留为别名；SDK 公开的 token 名不变。"],
+  ["token 换值不换名", "改应用 index.css 的取值，补状态层、动效、层级 token；SDK 公开的 27 个名字不变。"],
   ["基础组件内置交互", "Button 按压与 loading，新增 Spinner、Badge、Skeleton、Tabs 等并从 SDK 导出。"],
   ["替换手写与守卫棘轮", "替换 156 处手写 spinner、49 处插件手写按钮；风格守卫按文件计数只减不增。"],
   ["清理与收尾", "组件级 token 回到组件旁，旧尺寸别名下线，自选插件最后分阶段迁移。"],
@@ -239,7 +240,6 @@ function MotionPanel() {
 }
 
 export function Board() {
-  const toasts = useToastDemo()
   return (
     <div className="min-h-dvh bg-background text-foreground">
       <header className="px-[max(5vw,16px)] pt-[clamp(28px,5vw,64px)] pb-8">
@@ -300,7 +300,7 @@ export function Board() {
       </Band>
 
       <Band id="components" title="组件" lead="参考实现，全部可以操作。完整的状态、尺寸与动效参数在 Storybook 的组件页。">
-        <ComponentWall toast={toasts.show} />
+        <ComponentWall />
       </Band>
 
       <Band id="roadmap" title="渐进迁移" lead="换值不换名，先让全局观感变化，再让基础组件带上交互，最后清理手写实现。">
@@ -315,7 +315,7 @@ export function Board() {
         </ol>
       </Band>
 
-      <Toaster toasts={toasts.toasts} onDismiss={toasts.dismiss} />
+      <Toaster />
       <footer className="border-t border-border px-[max(5vw,16px)] py-8">
         <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-3 text-small text-faint-foreground">
           <span>源码：upstream/apps/design-system · Storybook：pnpm --dir upstream/apps/design-system storybook</span>

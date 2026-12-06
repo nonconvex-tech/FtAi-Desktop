@@ -1,8 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useState } from 'react'
+import * as Primitive from '@radix-ui/react-popover'
 import { useStore } from 'zustand'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import type { ShellTip, ShellTips } from '@/stores/react/shell-tips'
-import { Button, EscapeLayer, PopoverPrimitive, usePortalContainer } from '@ftai/design-system'
+import { Button } from '../ui/Button'
+import { EscapeLayer } from '../ui/EscapeLayer'
+import { usePortalContainer } from '../ui/PortalContainer'
 
 /** 排队与时机归 store（stores/react/shell-tips.ts）；这里只把当前那条画在它的锚点旁边。整个应用只挂一处。 */
 export function FeatureTipLayer({ tips }: { tips: ShellTips }) {
@@ -45,10 +48,10 @@ function FeatureTipCard({ tip, anchor, onDismiss, onAction, onEscape }: { tip: S
     return () => anchor.removeAttribute('data-feature-tip-active')
   }, [anchor])
   // 不抢焦点、点外面不关：用户正在打字或点别处时卡片原地等着，只有按钮与 Esc 关闭它。
-  return <PopoverPrimitive.Root open onOpenChange={open => { if (!open) onEscape() }}>
-    <PopoverPrimitive.Anchor virtualRef={virtualRef} />
-    <EscapeLayer>{layer => <PopoverPrimitive.Portal container={container}>
-      <PopoverPrimitive.Content
+  return <Primitive.Root open onOpenChange={open => { if (!open) onEscape() }}>
+    <Primitive.Anchor virtualRef={virtualRef} />
+    <EscapeLayer>{revision => <Primitive.Portal container={container}>
+      <Primitive.Content
         side={tip.side ?? 'right'}
         align="center"
         sideOffset={10}
@@ -58,19 +61,20 @@ function FeatureTipCard({ tip, anchor, onDismiss, onAction, onEscape }: { tip: S
         onOpenAutoFocus={event => event.preventDefault()}
         onCloseAutoFocus={event => event.preventDefault()}
         onInteractOutside={event => event.preventDefault()}
-        {...layer}
-        className="window-no-drag-clip z-50 w-64 rounded-lg bg-popover p-4 text-popover-foreground shadow-overlay outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 motion-reduce:animate-none"
+        data-react-escape-layer=""
+        data-react-escape-revision={revision}
+        className="feature-tip-card window-no-drag-clip z-50 w-64 rounded-surface p-4 outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 motion-reduce:animate-none"
       >
         {tip.title ? <>
           <h2 id={titleId} className="text-sm font-semibold">{t(tip.title)}</h2>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(tip.description, tip.params)}</p>
-        </> : <p className="text-xs leading-5">{t(tip.description, tip.params)}</p>}
+          <p className="mt-1 text-xs leading-5 text-primary-foreground/85">{t(tip.description, tip.params)}</p>
+        </> : <p className="text-xs leading-5 text-primary-foreground">{t(tip.description, tip.params)}</p>}
         <div className="mt-3 flex justify-end gap-1">
-          <Button size="md" variant="ghost" onClick={onDismiss}>{t(tip.dismissLabel)}</Button>
-          <Button variant="primary" size="md" onClick={onAction}>{t(tip.actionLabel)}</Button>
+          <Button size="xs" variant="ghost" className="text-primary-foreground/90 hover:bg-primary-foreground/15 hover:text-primary-foreground active:bg-primary-foreground/20" onClick={onDismiss}>{t(tip.dismissLabel)}</Button>
+          <Button size="xs" className="bg-primary-foreground text-primary shadow-none hover:bg-primary-foreground/90 active:bg-primary-foreground/80" onClick={onAction}>{t(tip.actionLabel)}</Button>
         </div>
-        <PopoverPrimitive.Arrow width={14} height={7} className="fill-popover" />
-      </PopoverPrimitive.Content>
-    </PopoverPrimitive.Portal>}</EscapeLayer>
-  </PopoverPrimitive.Root>
+        <Primitive.Arrow width={14} height={7} className="fill-primary" />
+      </Primitive.Content>
+    </Primitive.Portal>}</EscapeLayer>
+  </Primitive.Root>
 }

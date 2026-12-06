@@ -13,17 +13,18 @@ import type { MemoryContent, MemoryEntry } from "@/types/host/memory";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
+import { Button } from "../ui/Button";
+import { Select } from "../ui/Select";
+import { Switch } from "../ui/Switch";
+import { Textarea } from "../ui/Textarea";
 import {
-  Button,
-  ConfirmDialog,
   Dialog,
-  DialogBody,
   DialogContent,
+  DialogDescription,
   DialogFooter,
-  Select,
-  Switch,
-  Textarea,
-} from "@ftai/design-system";
+  DialogHeader,
+  DialogTitle,
+} from "../ui/Dialog";
 
 const BASE_STYLES: readonly BaseStyle[] = ["default", "professional", "friendly", "candid", "efficient"];
 const LEVELS: readonly TraitLevel[] = ["less", "default", "more"];
@@ -66,7 +67,7 @@ function AgentPresetGroup() {
         description={lost !== undefined ? t("settings.personalization.agentPreset.lost", { preset: names[lost] ?? lost }) : presetDescription(current, t)}
         action={
           <Select
-            className="w-44"
+            className="h-8 w-44"
             aria-label={t("settings.personalization.agentPreset.default")}
             value={current.id}
             disabled={busy}
@@ -99,7 +100,7 @@ function Overview({ model }: { model: ReactPersonalization }) {
         description={t("settings.personalization.style.description")}
         action={
           state.loadFailed && (
-            <Button variant="outline" size="md" className="shrink-0 px-3" disabled={state.loading} onClick={() => void model.load()}>
+            <Button variant="outline" size="sm" className="h-8 shrink-0 px-3" disabled={state.loading} onClick={() => void model.load()}>
               {t("settings.personalization.retry")}
             </Button>
           )
@@ -110,7 +111,7 @@ function Overview({ model }: { model: ReactPersonalization }) {
           description={t(`settings.personalization.style.base.descriptions.${settings?.baseStyle ?? "default"}`)}
           action={
             <Select
-              className="w-36"
+              className="h-8 w-36"
               aria-label={t("settings.personalization.style.base.title")}
               value={settings?.baseStyle ?? "default"}
               disabled={disabled}
@@ -126,7 +127,7 @@ function Overview({ model }: { model: ReactPersonalization }) {
             description={t(`settings.personalization.style.${key}.description`)}
             action={
               <Select
-                className="w-36"
+                className="h-8 w-36"
                 aria-label={t(`settings.personalization.style.${key}.title`)}
                 value={settings?.[key] ?? "default"}
                 disabled={disabled}
@@ -148,8 +149,8 @@ function Overview({ model }: { model: ReactPersonalization }) {
           action={
             <Button
               variant="outline"
-              size="md"
-              className="shrink-0 gap-2 px-3"
+              size="sm"
+              className="h-8 shrink-0 gap-2 px-3"
               onClick={() => shell.setSettingsDetail(PERSONALIZATION_DETAILS.instructions)}
             >
               <IconPencil className="size-4" />
@@ -166,8 +167,8 @@ function Overview({ model }: { model: ReactPersonalization }) {
           action={
             <Button
               variant="outline"
-              size="md"
-              className="shrink-0 px-3"
+              size="sm"
+              className="h-8 shrink-0 px-3"
               onClick={() => shell.setSettingsDetail(PERSONALIZATION_DETAILS.memories)}
             >
               {t("settings.personalization.memory.manage.action")}
@@ -201,8 +202,8 @@ function AutoMemoryRows() {
             checked={state.memoryEnabled}
             // 只在读取中、更新中禁用：读取失败后仍可切换，写入后以宿主读回的值为准
             disabled={state.memoryLoading || state.memoryUpdating}
-            onChange={(event) => {
-              void personal.setMemory(event.currentTarget.checked);
+            onCheckedChange={(value) => {
+              void personal.setMemory(value);
             }}
             aria-label={t("settings.personalization.memory.auto.title")}
           />
@@ -216,8 +217,8 @@ function AutoMemoryRows() {
             <Switch
               checked={state.autoConsolidateEnabled}
               disabled={state.autoConsolidateLoading || state.autoConsolidateUpdating}
-              onChange={(event) => {
-                void personal.setAutoConsolidate(event.currentTarget.checked);
+              onCheckedChange={(value) => {
+                void personal.setAutoConsolidate(value);
               }}
               aria-label={t("settings.personalization.memory.autoConsolidate.title")}
             />
@@ -241,8 +242,8 @@ function WebSearchDefaultRow() {
         <Switch
           checked={enabled}
           disabled={!hydrated}
-          onChange={(event) => {
-            void app.workspace.setDefaultWebSearch(event.currentTarget.checked).catch((error) => {
+          onCheckedChange={(value) => {
+            void app.workspace.setDefaultWebSearch(value).catch((error) => {
               logger.warn("[react:settings] saving web search default failed", error);
               app.foundation.notices.showNotice("error", t("settings.personalization.webSearch.saveFailed"), { page: true });
             });
@@ -280,8 +281,7 @@ function InstructionsEditor({ model, onBack }: { model: ReactPersonalization; on
       description={t("settings.personalization.instructions.description")}
       footer={
         <Button
-          variant="primary"
-          size="lg"
+          size="sm"
           disabled={!changed || tooLong || state.instructionsSaving}
           onClick={() => {
             if (draft !== null) void model.saveInstructions(draft);
@@ -297,9 +297,9 @@ function InstructionsEditor({ model, onBack }: { model: ReactPersonalization; on
         description={saved ? t("settings.personalization.instructions.file", { path: saved.path }) : undefined}
       >
         <Textarea
-          className="min-h-64"
+          className="min-h-64 text-sm"
           aria-label={t("settings.personalization.instructions.title")}
-          invalid={tooLong}
+          aria-invalid={tooLong || undefined}
           value={draft ?? ""}
           disabled={draft === null || state.instructionsSaving}
           placeholder={t("settings.personalization.instructions.placeholder")}
@@ -395,7 +395,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
           description={activeDescription}
           action={
             <Select
-              className="w-44"
+              className="h-8 w-44"
               aria-label={t("settings.personalization.memory.scope")}
               value={activeValue}
               options={scopeOptions}
@@ -421,8 +421,8 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
             <div className="flex items-center gap-2">
               <Button
                 variant="outline"
-                size="md"
-                className="shrink-0 gap-2 px-3"
+                size="sm"
+                className="h-8 shrink-0 gap-2 px-3"
                 disabled={state.memoriesBusy || state.consolidationLoading || state.consolidationApplying}
                 onClick={() => void model.previewConsolidation(currentTarget())}
               >
@@ -439,8 +439,8 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
               </Button>
               <Button
                 variant="outline"
-                size="md"
-                className="group shrink-0 gap-2 px-3"
+                size="sm"
+                className="group h-8 shrink-0 gap-2 px-3"
                 disabled={state.memoriesBusy || state.consolidationLoading || state.consolidationApplying}
                 onClick={() => setConfirmClear(true)}
               >
@@ -456,7 +456,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
               title={entry.title}
               description={entry.description}
               action={
-                <Button variant="outline" size="md" className="shrink-0 px-3" onClick={() => void view(entry)}>
+                <Button variant="outline" size="sm" className="h-8 shrink-0 px-3" onClick={() => void view(entry)}>
                   {t("settings.personalization.memory.view")}
                 </Button>
               }
@@ -465,22 +465,23 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
         </SettingsGroup>
       )}
       <Dialog open={viewing !== null} onOpenChange={(open) => !open && setViewing(null)}>
-        <DialogContent size="lg" title={viewing?.entry.title} description={viewing?.entry.description}>
-          <DialogBody>
-            {viewing?.content ? (
-              <div className="max-h-[50vh] overflow-y-auto">
-                <pre className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{viewing.content.content}</pre>
-                {viewing.content.truncated && (
-                  <p className="mt-2 text-xs text-muted-foreground">{t("settings.personalization.memory.truncated")}</p>
-                )}
-              </div>
-            ) : (
-              <IconLoader2 aria-hidden className="size-4 animate-spin text-muted-foreground" />
-            )}
-          </DialogBody>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{viewing?.entry.title}</DialogTitle>
+            <DialogDescription>{viewing?.entry.description}</DialogDescription>
+          </DialogHeader>
+          {viewing?.content ? (
+            <div className="max-h-[50vh] overflow-y-auto">
+              <pre className="whitespace-pre-wrap text-sm [overflow-wrap:anywhere]">{viewing.content.content}</pre>
+              {viewing.content.truncated && (
+                <p className="mt-2 text-xs text-muted-foreground">{t("settings.personalization.memory.truncated")}</p>
+              )}
+            </div>
+          ) : (
+            <IconLoader2 aria-hidden className="size-4 animate-spin text-muted-foreground" />
+          )}
           <DialogFooter>
             <Button
-
               variant="outline"
               className="group gap-2"
               disabled={!viewing || state.memoriesBusy}
@@ -496,115 +497,127 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {/* 打开入口在记忆操作进行中是禁用的，框开着时也发起不了别的记忆操作，确认后即关闭、删除在后台进行 */}
-      <ConfirmDialog
-        open={confirmClear}
-        onOpenChange={setConfirmClear}
-        title={t("settings.personalization.memory.deleteAllTitle")}
-        description={t("settings.personalization.memory.deleteAllDescription", { project: activeLabel, n: entries?.length ?? 0 })}
-        confirmLabel={t("settings.personalization.memory.deleteAll")}
-        destructive
-        onConfirm={() => void model.removeMemories(currentTarget())}
-      />
+      <Dialog open={confirmClear} onOpenChange={setConfirmClear}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("settings.personalization.memory.deleteAllTitle")}</DialogTitle>
+            <DialogDescription>
+              {t("settings.personalization.memory.deleteAllDescription", { project: activeLabel, n: entries?.length ?? 0 })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="ghost" onClick={() => setConfirmClear(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={state.memoriesBusy}
+              onClick={() => {
+                setConfirmClear(false);
+                void model.removeMemories(currentTarget());
+              }}
+            >
+              {t("settings.personalization.memory.deleteAll")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog
         open={preview !== null}
         onOpenChange={(open) => {
           if (!open && !state.consolidationApplying) model.cancelConsolidation();
         }}
       >
-        <DialogContent
-          size="lg"
-          title={t("settings.personalization.memory.consolidate.dialogTitle")}
-          description={
-            preview?.hasChanges
-              ? preview.summary || t("settings.personalization.memory.consolidate.unchanged", { n: preview.unchangedCount })
-              : t("settings.personalization.memory.consolidate.noChanges")
-          }
-        >
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t("settings.personalization.memory.consolidate.dialogTitle")}</DialogTitle>
+            <DialogDescription>
+              {preview?.hasChanges
+                ? preview.summary || t("settings.personalization.memory.consolidate.unchanged", { n: preview.unchangedCount })
+                : t("settings.personalization.memory.consolidate.noChanges")}
+            </DialogDescription>
+          </DialogHeader>
           {preview?.hasChanges && (
-            <DialogBody>
-              <div className="max-h-[60vh] space-y-3 overflow-y-auto">
-                {preview.upserts.length > 0 && (
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      {t("settings.personalization.memory.consolidate.upsertsHeading", { n: preview.upserts.length })}
-                    </p>
-                    <div className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card">
-                      {preview.upserts.map((item) => (
-                        <div key={item.name} className="space-y-1 px-3 py-2.5">
-                          <div className="flex items-baseline gap-2">
-                            <span
-                              className={`rounded-md px-1.5 py-0.5 text-2xs font-medium ${
-                                item.action === "create"
-                                  ? "bg-success/10 text-success"
-                                  : "bg-info/10 text-info"
-                              }`}
-                            >
-                              {t(
-                                item.action === "create"
-                                  ? "settings.personalization.memory.consolidate.badgeCreate"
-                                  : "settings.personalization.memory.consolidate.badgeUpdate",
-                              )}
-                            </span>
-                            <span className="text-sm font-medium text-foreground">{item.title}</span>
-                            <span className="text-2xs text-muted-foreground">{item.memoryType}</span>
-                          </div>
-                          <p className="text-xs leading-5 text-muted-foreground">{item.description}</p>
-                          <p className="whitespace-pre-wrap text-xs leading-5 text-foreground/90 [overflow-wrap:anywhere]">
-                            {item.content}
-                          </p>
-                          {item.why && (
-                            <p className="text-xs text-muted-foreground">
-                              <span className="font-medium text-foreground">
-                                {t("settings.personalization.memory.consolidate.whyLabel")}
-                              </span>
-                              {item.why}
-                            </p>
-                          )}
-                          {item.howToApply && (
-                            <p className="text-xs text-muted-foreground">
-                              <span className="font-medium text-foreground">
-                                {t("settings.personalization.memory.consolidate.howLabel")}
-                              </span>
-                              {item.howToApply}
-                            </p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {preview.deletes.length > 0 && (
-                  <div className="space-y-1.5">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      {t("settings.personalization.memory.consolidate.deletesHeading", { n: preview.deletes.length })}
-                    </p>
-                    <div className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card">
-                      {preview.deletes.map((item) => (
-                        <div key={item.name} className="space-y-1 px-3 py-2.5">
-                          <div className="flex items-baseline gap-2">
-                            <span className="rounded-md bg-destructive/10 px-1.5 py-0.5 text-2xs font-medium text-destructive">
-                              {t("settings.personalization.memory.consolidate.badgeDelete")}
-                            </span>
-                            <span className="text-sm font-medium text-foreground">{item.title ?? item.name}</span>
-                          </div>
-                          {item.reason && <p className="text-xs leading-5 text-muted-foreground">{item.reason}</p>}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                {preview.unchangedCount > 0 && (
-                  <p className="text-xs text-muted-foreground">
-                    {t("settings.personalization.memory.consolidate.unchanged", { n: preview.unchangedCount })}
+            <div className="max-h-[60vh] space-y-3 overflow-y-auto">
+              {preview.upserts.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t("settings.personalization.memory.consolidate.upsertsHeading", { n: preview.upserts.length })}
                   </p>
-                )}
-              </div>
-            </DialogBody>
+                  <div className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card">
+                    {preview.upserts.map((item) => (
+                      <div key={item.name} className="space-y-1 px-3 py-2.5">
+                        <div className="flex items-baseline gap-2">
+                          <span
+                            className={`rounded-md px-1.5 py-0.5 text-2xs font-medium ${
+                              item.action === "create"
+                                ? "bg-success/10 text-success"
+                                : "bg-info/10 text-info"
+                            }`}
+                          >
+                            {t(
+                              item.action === "create"
+                                ? "settings.personalization.memory.consolidate.badgeCreate"
+                                : "settings.personalization.memory.consolidate.badgeUpdate",
+                            )}
+                          </span>
+                          <span className="text-sm font-medium text-foreground">{item.title}</span>
+                          <span className="text-2xs text-muted-foreground">{item.memoryType}</span>
+                        </div>
+                        <p className="text-xs leading-5 text-muted-foreground">{item.description}</p>
+                        <p className="whitespace-pre-wrap text-xs leading-5 text-foreground/90 [overflow-wrap:anywhere]">
+                          {item.content}
+                        </p>
+                        {item.why && (
+                          <p className="text-xs text-muted-foreground">
+                            <span className="font-medium text-foreground">
+                              {t("settings.personalization.memory.consolidate.whyLabel")}
+                            </span>
+                            {item.why}
+                          </p>
+                        )}
+                        {item.howToApply && (
+                          <p className="text-xs text-muted-foreground">
+                            <span className="font-medium text-foreground">
+                              {t("settings.personalization.memory.consolidate.howLabel")}
+                            </span>
+                            {item.howToApply}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {preview.deletes.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t("settings.personalization.memory.consolidate.deletesHeading", { n: preview.deletes.length })}
+                  </p>
+                  <div className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card">
+                    {preview.deletes.map((item) => (
+                      <div key={item.name} className="space-y-1 px-3 py-2.5">
+                        <div className="flex items-baseline gap-2">
+                          <span className="rounded-md bg-destructive/10 px-1.5 py-0.5 text-2xs font-medium text-destructive">
+                            {t("settings.personalization.memory.consolidate.badgeDelete")}
+                          </span>
+                          <span className="text-sm font-medium text-foreground">{item.title ?? item.name}</span>
+                        </div>
+                        {item.reason && <p className="text-xs leading-5 text-muted-foreground">{item.reason}</p>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {preview.unchangedCount > 0 && (
+                <p className="text-xs text-muted-foreground">
+                  {t("settings.personalization.memory.consolidate.unchanged", { n: preview.unchangedCount })}
+                </p>
+              )}
+            </div>
           )}
           <DialogFooter>
             <Button
-
               variant="ghost"
               disabled={state.consolidationApplying}
               onClick={() => model.cancelConsolidation()}
@@ -613,8 +626,7 @@ function MemoryManager({ model, onBack }: { model: ReactPersonalization; onBack(
             </Button>
             {preview?.hasChanges && (
               <Button
-
-                variant="primary"
+                variant="default"
                 disabled={state.consolidationApplying}
                 onClick={() => void model.applyConsolidation()}
               >

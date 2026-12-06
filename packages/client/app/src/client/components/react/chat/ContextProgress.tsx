@@ -7,7 +7,7 @@ import {
   estimateChatMessagesTokens,
   estimateTextTokens,
 } from '@/lib/chat-token-estimate'
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@ftai/design-system'
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/HoverCard'
 
 const DEFAULT_CONTEXT_WINDOW = 200_000
 // 悬停 280ms 后展开、移开 160ms 后收起；键盘聚焦立即展开。
@@ -99,7 +99,7 @@ export const ContextProgress = memo(function ContextProgress({
           sideOffset={8}
           alignOffset={-4}
           role="tooltip"
-          className="w-52"
+          className="react-context-progress-popover w-52 rounded-md text-xs"
         >
           <div className="react-context-progress-summary" style={style}>
             <div className="react-context-progress-summary-row">

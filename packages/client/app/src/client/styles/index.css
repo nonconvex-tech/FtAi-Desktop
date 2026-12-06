@@ -2,22 +2,32 @@
 @import "tailwindcss" source("..");
 /* 一方插件界面一半的类名也由这份样式生成：构建时按插件运行时的依赖补上它们的 @source，见 packages/client/app/vite.config.ts。 */
 @import "tw-animate-css";
-/* 设计 token 与 Tailwind 档位的唯一真源：语义色、状态层、圆角、层级、动效的取值与映射、交互原语都在 packages/design-system 里改，
-   本文件只给应用自己的旧名做别名、放组件级 token。规则见该包的 README 与 Storybook（apps/design-system）。
-   应用还在用 Tailwind 默认的调色板、字号与圆角档，所以引入叠加的 extend.css，而不是会清空默认档位的完整预设 theme.css。 */
-@import "@ftai/design-system/tokens.css";
-@import "@ftai/design-system/extend.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
   /* 开关关闭态轨道。原先直接复用 --input，但那个 token 同时是 13 处输入框的描边色，
      两者对亮度的要求相反：描边要够显眼，关闭态轨道要够收敛。单列一档才能各自调。 */
   --color-switch-track: var(--switch-track);
+  --color-ring: var(--ring);
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
   --color-chart-3: var(--chart-3);
@@ -40,7 +50,13 @@
   --color-icon-primary: var(--icon-primary);
   --color-icon-secondary: var(--icon-secondary);
   --color-icon-tertiary: var(--icon-tertiary);
+  --color-border-heavy: var(--border-heavy);
   --color-border-light: var(--border-light);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
 
   /* 介于 text-xs(12px) 与 text-[10px] 之间的辅助字号，用于路径/元信息等次级文本 */
   --text-2xs: 11px;
@@ -68,6 +84,11 @@
   --text-chat-code: var(--chat-code-font-size);
   --text-chat-code--line-height: var(--chat-code-line-height);
 
+  /* 状态语义色（与 destructive 同级）：成功/警告/信息，
+     文字直接用 text-success 等，浅色底用 bg-success/10 */
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
   /* 状态指示灯专用色：小圆点与图标角标用明快色阶，与需要保证浅底对比度的文本语义色分离 */
   --color-status-online: var(--status-online);
   --color-status-pending: var(--status-pending);
@@ -89,11 +110,15 @@
   --color-chat-intermediate: var(--chat-intermediate-foreground);
   --color-chat-pulse: var(--chat-pulse-indicator);
   /* 整体框架与表面层级（参考 Codex 最新设计系统） */
+  --color-surface: var(--surface);
   --color-surface-secondary: var(--surface-secondary);
   --color-surface-tertiary: var(--surface-tertiary);
   --color-surface-elevated: var(--surface-elevated);
+  --color-border-subtle: var(--border-subtle);
   --color-border-hairline: var(--border-hairline);
   /* 中国金融行情专用：红涨绿跌，不与操作成功/失败语义混用。 */
+  --color-market-up: var(--market-up);
+  --color-market-down: var(--market-down);
   --color-market-vwap: var(--market-vwap);
   --color-market-event: var(--market-event);
 }
@@ -101,7 +126,7 @@
 :root {
   /* 文档纸面不会跟随主题变暗，沿用 PDF/幻灯片的原白纸背景。 */
   --document-paper-background: #fff;
-  --dialog-overlay: var(--overlay);
+  --dialog-overlay: rgb(0 0 0 / 25%);
   /* 图片灯箱（UI-STYLE-GUIDE「附件缩略图与图片灯箱」）：对齐 Claude Code，两个主题都是深色遮罩，
      控件与说明画成浅色，所以不在 .dark 里另设。 */
   --lightbox-backdrop: rgb(0 0 0 / 80%);
@@ -112,14 +137,13 @@
   /* 轨迹缩略图的悬停预览卡：宽度固定，图按比例缩放、过高时限高居中。 */
   --image-peek-width: 20rem;
   --image-peek-max-height: 15rem;
-  /* 插件 SDK 公开的三个圆角名（@ftai/plugin-sdk/tokens），取设计系统的 lg / xl 档。 */
-  --radius: var(--radius-lg);
-  --surface-radius: var(--radius-xl);
-  --surface-inner-radius: var(--radius-lg);
+  --radius: 0.75rem;
+  --surface-radius: 1rem;
+  --surface-inner-radius: 0.75rem;
   /* 画中画（UI-STYLE-GUIDE「画中画（agentView）」）：几何两个主题通用；颜色消费已有语义 token，只有卡片描边与投影在 .dark 里另设一份（深色页底上黑色投影看不出）。 */
   --agent-view-radius: var(--surface-inner-radius);
-  /* 吸附回角、调大小松手、叠放张数变化时的几何过渡时长：同屏位移与尺寸取 moderate 档。叠放错开的距离由组件按停靠角算（agent-view-geometry.ts 的 AGENT_VIEW_STACK_STEP_*）。 */
-  --agent-view-snap-ms: var(--duration-moderate);
+  /* 吸附回角、调大小松手、叠放张数变化时的几何过渡时长（无依据）。叠放错开的距离由组件按停靠角算（agent-view-geometry.ts 的 AGENT_VIEW_STACK_STEP_*）。 */
+  --agent-view-snap-ms: 180ms;
   --agent-view-capsule-height: 2rem;
   --agent-view-capsule-icon: 1.25rem;
   /* 卡片的描边与投影：浅色沿用浮层档；暗色分支见 .dark。 */
@@ -153,8 +177,8 @@
   --tab-strip-padding-start: 8px;
   --tab-strip-padding-end: 4px;
   --tab-strip-close-size: 18px;
-  --tab-strip-hover: var(--state-hover);
-  --tab-strip-selected: var(--state-selected);
+  --tab-strip-hover: var(--sidebar-row-fill);
+  --tab-strip-selected: var(--sidebar-row-fill-strong);
   /* 图标栏对齐 Codex：36px 按钮、20px 图标；线宽按 1.6/24 折算为 1.33px，与全局 16px 图标同粗，
      避免 20px 图标沿用默认线宽后比周围图标更重。 */
   --app-shell-rail-button-size: 36px;
@@ -167,7 +191,7 @@
   --app-shell-context-header-padding-start: 8px;
   --app-shell-context-header-padding-end: 4px;
   --app-shell-context-row-height: 30px;
-  --app-shell-context-row-radius: var(--radius-md);
+  --app-shell-context-row-radius: 10px;
   /* 分组头：14px 标题配 21px 行高、上下各 2px（对齐 Codex 侧栏分区标题），比导航行矮 5px */
   --app-shell-context-section-title-height: 25px;
   /* 导航行 16px 图标线宽：1.6/24 折算约 1.07px，对齐 Codex 侧栏图标约 1px 的细线，
@@ -176,19 +200,20 @@
   --app-shell-brand-height: 18px;
   --app-shell-context-surface: color-mix(in oklab, var(--background) 65%, transparent);
   --app-shell-page-shadow: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 4px 16px rgb(0 0 0 / 5%);
-  /* 旧动效名保留为别名：新对话舞台与消息列表的互相淡入是页面级切换；侧栏与面板开合是同屏尺寸变化。 */
-  --app-motion-duration: var(--duration-slow);
-  --app-motion-ease: var(--ease-enter);
-  --sidebar-layout-motion-duration: var(--duration-moderate);
-  --sidebar-layout-motion-ease: var(--ease-move);
+  --app-motion-duration: 560ms;
+  --app-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --sidebar-layout-motion-duration: 240ms;
+  --sidebar-layout-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   /* 整体框架与表面层级 Token（参考 Codex 设计系统标定） */
   --height-toolbar: 2.5rem;
   --height-toolbar-sm: 2.25rem;
   --app-shell-main-content-frame-top-offset: var(--height-toolbar);
   --app-content-top-fade-height: 1rem;
+  --surface: var(--background);
   --surface-secondary: oklch(1 0 0);
   --surface-tertiary: oklch(0.96 0 0);
   --surface-elevated: var(--card);
+  --border-subtle: color-mix(in oklab, var(--border) 60%, transparent);
   --border-hairline: color-mix(in oklab, var(--border) 35%, transparent);
   --elevation-sidebar: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 2px 8px -2px rgb(0 0 0 / 6%);
   /* 主窗口标题栏的回退顶部安全区；MainWindowTitlebar 会用红绿灯运行时几何覆盖。 */
@@ -224,8 +249,8 @@
   --chat-font-size: 0.875rem;
   --chat-line-height: 1.625;
   --chat-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  /* 界面默认字重 400，html/body 与消息正文共用。不用 430：macOS 上苹方没有这档、仍按 400 画，西文却会变粗，中西混排粗细不一。 */
-  --font-ui-weight: 400;
+  /* 界面默认字重 430（参考 Codex 桌面端），html/body 与消息正文共用 */
+  --font-ui-weight: 430;
   --chat-font-weight: var(--font-ui-weight);
   --chat-code-font-size: 0.75rem;
   --chat-code-line-height: max(1.5em, 1.25rem);
@@ -259,10 +284,10 @@
   --bottom-dock-chat-min-height: 240px;
   --bottom-dock-max-ratio: 0.6;
   --bottom-dock-keyboard-step: 16px;
-  --bottom-dock-motion-duration: var(--duration-moderate);
-  --bottom-dock-motion-ease: var(--ease-move);
+  --bottom-dock-motion-duration: 240ms;
+  --bottom-dock-motion-ease: var(--sidebar-layout-motion-ease);
   --bottom-dock-resize-handle-size: 1rem;
-  --bottom-dock-z-index: var(--z-dock);
+  --bottom-dock-z-index: 30;
   /* 设置页：页头、章节、卡片与设置行的统一几何。所有设置子页面必须消费这些 token，
      不在组件里散写列宽、圆角、分隔线和控件宽度——设置页的漂移全部来自这些魔法值
      被逐页复制后各自演化。
@@ -301,16 +326,18 @@
   --settings-row-control-min-width: 11rem;
   --settings-segmented-width: 18rem;
   --settings-segmented-item-height: 1.75rem;
-  /* 轨道是填充控件底（--muted），选中段是落在轨道上的滑块（--thumb）：深色下滑块比轨道亮一档才读得出浮起。 */
-  --settings-segmented-track-bg: var(--muted);
-  --settings-segmented-thumb-bg: var(--thumb);
+  /* 轨道与选中段分开成 token：选中段原先直接写 background: var(--card)，与它所在的
+     卡片同色，全靠轨道底色提供对比。浅色下轨道是浅灰、段是白，还能读出来；暗色下
+     --accent(0.34) 与 --card(0.36) 几乎同亮度，轨道和选中段一起消失在卡片里。 */
+  --settings-segmented-track-bg: color-mix(in oklch, var(--accent) 50%, transparent);
+  --settings-segmented-thumb-bg: var(--card);
   /* 分段控件选中段的浮起投影：比 --surface-card-shadow 更轻的一档，
      四级卡片投影体系撑不起 28px 的段落，因此单列一个 token 而非手写 shadow-*。 */
   --settings-segmented-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 4%), 0 1px 2px rgb(0 0 0 / 8%);
   /* 整行警示态底色（worktree 需手动处理的条目），配套 .settings-row-attention。 */
   --settings-row-attention-surface: color-mix(in oklch, var(--warning) 10%, transparent);
-  /* 进入二级页的整行悬停底色，配套 .settings-row-link。 */
-  --settings-row-hover-surface: var(--state-hover);
+  /* 进入二级页的整行悬停底色，配套 .settings-row-link。从前景色叠透明度得到，两个主题下都比卡片底色略深一档，不需要暗色分支。 */
+  --settings-row-hover-surface: color-mix(in oklch, var(--foreground) 4%, transparent);
 
 /* 只读用量指标的进度条（额度页）。轨道从 muted-foreground 叠透明度得到，
      两个主题下都与卡片底色拉开对比，因此不需要暗色分支。 */
@@ -336,8 +363,8 @@
   --agent-interaction-url-max-lines: 3;
   --agent-interaction-card-bg: var(--chat-input-card-bg);
   --agent-interaction-content-surface: color-mix(in oklch, var(--muted) 46%, transparent);
-  --agent-interaction-content-hover-surface: var(--state-hover);
-  --agent-interaction-content-selected-surface: var(--state-selected);
+  --agent-interaction-content-hover-surface: color-mix(in oklch, var(--accent) 58%, transparent);
+  --agent-interaction-content-selected-surface: color-mix(in oklch, var(--accent) 82%, transparent);
   --agent-interaction-border: color-mix(in oklch, var(--border) 72%, transparent);
   --agent-interaction-divider: color-mix(in oklch, var(--border) 60%, transparent);
   --agent-interaction-title-foreground: var(--foreground);
@@ -345,8 +372,8 @@
   --agent-interaction-muted-foreground: var(--muted-foreground);
   --agent-interaction-marker-bg: var(--foreground);
   --agent-interaction-marker-foreground: var(--background);
-  --agent-interaction-motion-duration: var(--duration-base);
-  --agent-interaction-motion-ease: var(--ease-enter);
+  --agent-interaction-motion-duration: 160ms;
+  --agent-interaction-motion-ease: var(--app-motion-ease);
   /* Transcript 采用无前置图标的文本层级：行、缩进、状态与详情轨道统一由 token 管理。 */
   --transcript-row-min-height: 1.375rem;
   --transcript-row-radius: calc(var(--radius) - 0.375rem);
@@ -400,23 +427,35 @@
   --review-diff-remove-line: oklch(0.72 0.16 22 / 0.13);
   --review-diff-remove-word: oklch(0.72 0.16 22 / 0.3);
   /* 中性色（对齐 Codex App / Apple 纯净灰阶系统，纯中性无色偏，浅色采用 #1a1c1f 碳灰基底） */
-  /* 键盘选中项用选中档，鼠标悬停用 hover 档，两者深浅可分。 */
-  --browser-suggestion-active-bg: var(--state-selected);
-  --browser-suggestion-hover-bg: var(--state-hover);
-  /* 插件 SDK 公开的旧名：次级按钮即填充控件。 */
-  --secondary: var(--muted);
-  --secondary-foreground: var(--foreground);
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.205 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.205 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.205 0 0);
+  --browser-suggestion-active-bg: var(--accent);
+  /* 鼠标悬停的浅色底：取选中底色与浮层底色的一半，与键盘选中项区分深浅。 */
+  --browser-suggestion-hover-bg: color-mix(in oklab, var(--browser-suggestion-active-bg) 50%, var(--popover));
+  --primary: oklch(0.585 0.2 257);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.52 0 0);
   --text-secondary: color-mix(in oklab, var(--foreground) 70%, transparent);
   --text-tertiary: color-mix(in oklab, var(--foreground) 50%, transparent);
   --icon-primary: var(--foreground);
   --icon-secondary: color-mix(in oklab, var(--foreground) 70%, transparent);
   --icon-tertiary: color-mix(in oklab, var(--foreground) 50%, transparent);
   --icon-tertiary-opacity: 0.5;
-  /* 悬停与选中的底色（插件 SDK 公开名）。取填充控件的悬停档并保持不透明：有吸顶表头靠它遮住下面滚动的内容，
-     换成半透明的状态层会透出来；改用 bg-hover / bg-selected 的组件不受此限。 */
-  --accent: var(--muted-hover);
-  --accent-foreground: var(--foreground);
-  /* 状态语义色（success / warning / info / destructive）在设计系统里；指示灯圆点另取下方 --status-* 亮色档 */
+  --accent: oklch(0.95 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.637 0.237 26);
+  --destructive-foreground: oklch(1 0 0);
+  /* 状态语义色浅色版：兼顾浅底文字可读性与清晰色相；指示灯圆点另取下方 --status-* 亮色档 */
+  --success: oklch(0.575 0.15 156);
+  --warning: oklch(0.555 0.163 48.998);
+  --info: oklch(0.488 0.243 264.376);
   /* 状态指示灯（6~10px 圆点与图标角标，浅色版） */
   --status-online: oklch(0.723 0.191 149.579);
   --status-pending: oklch(0.769 0.188 70.08);
@@ -430,6 +469,10 @@
   --automation-suggestion-daily: var(--primary);
   --automation-suggestion-weekly: oklch(0.56 0.19 305);
   --automation-suggestion-blocker: var(--success);
+  /* 行情配色对齐 KLineChart：涨跌红绿取它的 #F92855 / #2DC08E（顺序按 A 股红涨绿跌），文字与图形同色。
+     浅色下 #2DC08E 做文字太浅（白底对比 2.3），同色相压暗到 3:1 左右，与主流行情软件浅色绿字同档。 */
+  --market-up: #f92855;
+  --market-down: #27a77c;
   /* 均线与指标线的调色板：前 5 色即 KLineChart 默认调色板，同一指标内第几条线取第几色；
      第 6 色只给 MA250，取橙与跌色绿之间空着的黄绿，饱和度与明度贴着橙、青两色。深浅模式共用。 */
   --market-line-1: #ff9600;
@@ -453,11 +496,15 @@
   --market-crosshair-label: #76808f;
   /* 十字线标签的文字：两档底色都够深，深浅模式同为白字。 */
   --market-crosshair-label-foreground: #fff;
+  --border: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --border-heavy: color-mix(in oklab, var(--foreground) 12%, transparent);
   --border-light: color-mix(in oklab, var(--foreground) 5%, transparent);
-  /* 开关关闭态轨道：比输入框描边收敛，暗色另取，见 .dark 分支。 */
+  --input: color-mix(in oklab, var(--foreground) 8%, transparent);
+  /* 浅色下沿用原 --input 取值，观感不变；暗色单独收敛，见 .dark 分支。 */
   --switch-track: color-mix(in oklab, var(--foreground) 8%, transparent);
   /* 推理强度滑杆的白色滑块：0.5px 描边勾出边界，再加一圈轻投影，压在浅色轨道与 primary 填充上都看得清。 */
   --effort-slider-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 12%), 0 0 2px rgb(0 0 0 / 10%);
+  --ring: oklch(0.585 0.2 257);
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -467,29 +514,35 @@
   /* 侧栏正文与图标对齐 Codex：渲染后实测均为 #333，比主内容正文浅一档；hover 与选中只换底色，
      accent-foreground 取同值，文字不再加深（Codex 的侧栏行态同样只换底色）。 */
   --sidebar-foreground: oklch(0.35 0 0);
-  --sidebar-primary: var(--primary);
+  --sidebar-primary: oklch(0.585 0.2 257);
   --sidebar-primary-foreground: oklch(1 0 0);
   --sidebar-accent: oklch(0.96 0 0);
   --sidebar-accent-foreground: oklch(0.35 0 0);
   /* 侧栏行态填充的两档：`row-fill` 用于 hover，`row-fill-strong` 用于选中、按下和行内
-     次级按钮的 hover，即通用的 hover / 选中状态层。两档都是「前景色（暗色下纯白）+ alpha」的 scrim，不要改回给
+     次级按钮的 hover。两档都是「纯黑（暗色下纯白）+ alpha」的 scrim，不要改回给
      --sidebar-accent 加透明度：窗口开着 macOS vibrancy（见 apps/electron/main/window-manager.ts），
      侧栏底色只是铺在毛玻璃上的半透明 tint，桌面壁纸会参与合成——带色 alpha 填充在浅壁纸上
      比底色深、在深壁纸上反而比底色浅，明暗方向随壁纸翻转；暗色主题下 tint 与
      --sidebar-accent 明度接近，hover 几乎看不见。scrim 是相对底色加深/提亮，方向与幅度都与
-     背后是什么无关，嵌套元素还能自然叠加（行 hover + 行内按钮 hover）。 */
-  --sidebar-row-fill: var(--state-hover);
-  --sidebar-row-fill-strong: var(--state-selected);
+     背后是什么无关，嵌套元素还能自然叠加（行 hover + 行内按钮 hover）。
+     alpha 由不透明参考态反算（--sidebar 与 --sidebar-accent 的 sRGB 明度差），
+     因此「减少透明度」下观感与旧值一致；hover 仍是强档的 ~70%。 */
+  --sidebar-row-fill: color-mix(in oklab, var(--foreground) 4.5%, transparent);
+  --sidebar-row-fill-strong: color-mix(in oklab, var(--foreground) 7.5%, transparent);
   --sidebar-border: color-mix(in oklab, var(--foreground) 8%, transparent);
-  --sidebar-ring: var(--ring);
+  --sidebar-ring: oklch(0.585 0.2 257);
+  --sidebar-ring: oklch(0.585 0.2 257);
 }
 
 .dark {
+  --dialog-overlay: rgb(0 0 0 / 45%);
   --app-shell-page-shadow: 0 0 0 0.5px rgb(255 255 255 / 6%), 0 4px 16px rgb(0 0 0 / 15%);
   /* 暗色整体框架与表面层级 Token（对齐 Codex App 深色石墨黑系统） */
+  --surface: var(--background);
   --surface-secondary: oklch(0.24 0 0);
   --surface-tertiary: oklch(0.27 0 0);
   --surface-elevated: oklch(0.24 0 0);
+  --border-subtle: oklch(1 0 0 / 6%);
   --border-hairline: oklch(1 0 0 / 3.5%);
   --elevation-sidebar: 0 0 0 0.5px rgb(255 255 255 / 7%), 0 2px 8px -2px rgb(0 0 0 / 30%);
   /* 暗色同形状但更深，另加 0.5px 顶部内高光模拟受光边缘 */
@@ -502,12 +555,16 @@
      内容底（0.185 / #181818）-> 卡片（0.24 / #212121）-> 描边（9% white）。 */
   --settings-card-bg: oklch(0.24 0 0);
   --settings-card-border: oklch(1 0 0 / 9%);
-  /* 画中画卡片：暗色页底（#181818）上黑色投影几乎看不出，浮在对话上的边界靠描边，提到 --border-strong（18% 白），
+  /* 画中画卡片：暗色页底（#181818）上黑色投影几乎看不出，浮在对话上的边界靠描边，提到 --border-heavy（16% 白），
      投影取最重的模态档（验收时深色下看不出投影，11-13）。 */
-  --agent-view-card-border: var(--border-strong);
+  --agent-view-card-border: var(--border-heavy);
   --agent-view-card-shadow: var(--modal-shadow);
   /* 卡片内分隔线必须弱于卡片外描边，否则行缝比卡片边缘还抢眼。 */
   --settings-card-divider: oklch(1 0 0 / 6%);
+  /* 轨道与选中段都改成「相对卡片的方向性 scrim / 不透明色」而不是带色 alpha：
+     黑 scrim 压暗读作凹陷，不透明段提亮读作浮起，与卡片底色深浅无关。 */
+  --settings-segmented-track-bg: rgb(0 0 0 / 25%);
+  --settings-segmented-thumb-bg: oklch(0.28 0 0);
   /* 暗色下浅投影不可见，选中段改为靠一圈更深的描边与顶部高光形成浮起感。 */
   --settings-segmented-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 35%), 0 1px 2px rgb(0 0 0 / 40%), inset 0 0.5px 0 rgb(255 255 255 / 6%);
   --chat-input-card-bg: oklch(0.24 0 0);
@@ -537,11 +594,32 @@
   --review-diff-add-word: oklch(0.75 0.15 160 / 0.3);
   --review-diff-remove-line: oklch(0.7 0.17 22 / 0.15);
   --review-diff-remove-word: oklch(0.7 0.17 22 / 0.32);
+  /* 暗色整体背景（对齐 Codex App 的 #181818 深色底与 #dfdfdf 柔和文本） */
+  --background: oklch(0.185 0 0);
+  --foreground: oklch(0.89 0 0);
+  --card: oklch(0.24 0 0);
+  --card-foreground: oklch(0.89 0 0);
+  --popover: oklch(0.24 0 0);
+  --popover-foreground: oklch(0.89 0 0);
+  /* 深色 popover 与 accent 同阶，混入前景色才能辨认当前键盘候选。 */
+  --browser-suggestion-active-bg: color-mix(in oklab, var(--foreground) 8%, var(--popover));
+  /* 自定义属性里的 var() 在声明处求值，深色分支必须重新声明，否则会沿用浅色的选中底色。 */
+  --browser-suggestion-hover-bg: color-mix(in oklab, var(--foreground) 4%, var(--popover));
+  --primary: oklch(0.62 0.2 257);
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.24 0 0);
+  --secondary-foreground: oklch(0.89 0 0);
+  --muted: oklch(0.24 0 0);
+  --muted-foreground: oklch(0.68 0 0);
   --text-secondary: color-mix(in oklab, var(--foreground) 70%, transparent);
   --text-tertiary: color-mix(in oklab, var(--foreground) 50%, transparent);
   --icon-primary: color-mix(in oklab, var(--foreground) 90%, transparent);
   --icon-secondary: color-mix(in oklab, var(--foreground) 70%, transparent);
   --icon-tertiary: color-mix(in oklab, var(--foreground) 50%, transparent);
+  --accent: oklch(0.24 0 0);
+  --accent-foreground: oklch(0.96 0 0);
+  --destructive: oklch(0.66 0.226 26);
+  --destructive-foreground: oklch(1 0 0);
   --transcript-error-foreground: oklch(0.74 0.08 25);
   --transcript-tool-result-error-border: color-mix(in oklch, var(--destructive) 45%, transparent);
   --transcript-detail-border: color-mix(in oklab, rgb(255 255 255) 8%, transparent);
@@ -550,6 +628,10 @@
   --transcript-detail-header-surface: color-mix(in oklab, rgb(255 255 255) 3.5%, var(--background));
   --transcript-thumb-border: color-mix(in oklab, rgb(255 255 255) 14%, transparent);
   --transcript-thumb-hover-border: color-mix(in oklab, rgb(255 255 255) 26%, transparent);
+  /* 状态语义色暗色版：取 300 档，深底上保持同等对比 */
+  --success: oklch(0.845 0.143 164.978);
+  --warning: oklch(0.879 0.169 91.605);
+  --info: oklch(0.809 0.105 251.813);
   /* 状态指示灯（深色版；idle 取不透明中灰，在半透明深灰与纯黑侧栏上均清晰且不透底层线条） */
   --status-online: oklch(0.792 0.185 150.5);
   --status-pending: oklch(0.828 0.169 84.429);
@@ -560,6 +642,8 @@
   --plan-badge-plus-fg: #8ab8ff;
   --plan-badge-dark-border: rgb(255 255 255 / 12%);
   --automation-suggestion-weekly: oklch(0.73 0.16 305);
+  /* 深底上 KLineChart 原色的绿已足够清楚，不再压暗；涨色与调色板沿用浅色的取值。 */
+  --market-down: #2dc08e;
   /* 深色背景上压低明度，避免橙块比 K 线还抢眼；白字对比仍够。 */
   --market-event: oklch(0.62 0.13 52);
   /* 图表中性色取 KLineChart 的 dark 样式（为接近我们深色底的 #151517 设计）。 */
@@ -568,12 +652,16 @@
   --market-axis-text: #929aa5;
   --market-crosshair: #929aa5;
   --market-crosshair-label: #373a40;
+  --border: oklch(1 0 0 / 8%);
+  --border-heavy: oklch(1 0 0 / 16%);
   --border-light: oklch(1 0 0 / 4%);
+  --input: oklch(1 0 0 / 14%);
   /* 关闭态轨道从 24% 降到 14%：24% 叠在设置卡片上实测 L=0.510，是整张卡片里最亮的
      元素，比标题文字之外的任何东西都抢眼。关闭态应当是收敛的，亮度留给打开态的
      primary 蓝。仍用白 scrim 而非固定色，才能同时贴合卡片与页底两种深浅。 */
   --switch-track: oklch(1 0 0 / 14%);
   --effort-slider-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 40%), 0 0 2px rgb(0 0 0 / 30%);
+  --ring: oklch(0.62 0.2 257);
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
@@ -584,10 +672,15 @@
      车道颜色不随主题改变含义。 */
   --sidebar: oklch(0.24 0 0);
   --sidebar-foreground: oklch(0.89 0 0);
+  --sidebar-primary: oklch(0.62 0.2 257);
   --sidebar-primary-foreground: oklch(1 0 0);
   --sidebar-accent: oklch(0.28 0 0);
   --sidebar-accent-foreground: oklch(0.96 0 0);
+  /* 暗色反向：用纯白 scrim 提亮（黑色 scrim 在已经很深的底色上几乎无变化） */
+  --sidebar-row-fill: color-mix(in oklab, rgb(255 255 255) 5%, transparent);
+  --sidebar-row-fill-strong: color-mix(in oklab, rgb(255 255 255) 8%, transparent);
   --sidebar-border: oklch(1 0 0 / 7%);
+  --sidebar-ring: oklch(0.62 0.2 257);
 }
 
 /* Windows/Linux 不启用原生 vibrancy，或用户手动关闭半透明侧栏时，窗口与侧栏按不透明渲染。
@@ -600,6 +693,8 @@ html.sidebar-translucent-disabled {
   --sidebar-foreground: oklch(0.35 0 0);
   --sidebar-accent: oklch(0.94 0 0);
   --sidebar-accent-foreground: oklch(0.35 0 0);
+  --sidebar-row-fill: color-mix(in oklab, var(--foreground) 4.5%, transparent);
+  --sidebar-row-fill-strong: color-mix(in oklab, var(--foreground) 7.5%, transparent);
   --sidebar-border: color-mix(in oklab, var(--foreground) 8%, transparent);
   --window-vibrancy-tint: var(--sidebar);
   --sidebar-vibrancy-tint: var(--sidebar);
@@ -615,7 +710,6 @@ html.dark.sidebar-translucent-disabled {
   --sidebar-foreground: oklch(0.89 0 0);
   --sidebar-accent: oklch(0.18 0 0);
   --sidebar-accent-foreground: oklch(0.96 0 0);
-  /* 纯黑底板上通用状态层（白 6% / 9%）偏弱，侧栏行态在这里单独加重。 */
   --sidebar-row-fill: color-mix(in oklab, rgb(255 255 255) 7%, transparent);
   --sidebar-row-fill-strong: color-mix(in oklab, rgb(255 255 255) 11%, transparent);
   --sidebar-border: oklch(1 0 0 / 7%);
@@ -649,11 +743,11 @@ html.platform-non-macos .app-main-inset:not(.app-shell-page-main) {
     scrollbar-width: thin;
     scrollbar-color: transparent transparent;
   }
-  /* thumb 颜色参考 Codex：静止态用前景 8% 的描边色，悬停滚动区时换重一档的颜色（即 --border-strong：
-     浅色前景 18%、深色白 18%）。我们静止时不显示，看得见的时候指针总在区域里，所以只取悬停态这一档。
+  /* thumb 颜色参考 Codex：静止态用前景 8% 的描边色，悬停滚动区时换重一档的颜色（即 --border-heavy：
+     浅色前景 12%、深色白 16%）。我们静止时不显示，看得见的时候指针总在区域里，所以只取悬停态这一档。
      自绘的 thumb（聊天区、ScrollArea、.scrollbar-visible）同用这一个 token。 */
   *:hover {
-    scrollbar-color: var(--border-strong) transparent;
+    scrollbar-color: var(--border-heavy) transparent;
   }
   /* 单写一个轴时另一轴会被算成 auto：竖向列表因滚动条占宽横向溢出、横向工具条因亚像素竖向溢出，
      都会冒出第二根滚动条。这里让另一轴不滚动；写在 base 层，同时写两个轴的 utility 仍然优先。 */
@@ -760,7 +854,7 @@ input[type="number"] {
 
 /* Markdown 链接在消息正文与富文本输入框中使用同一套可点击样式。 */
 .markdown-resource-link {
-  color: var(--link);
+  color: var(--primary);
   cursor: pointer !important;
   border-radius: 0.25rem;
   font-weight: 500;
@@ -782,22 +876,20 @@ input[type="number"] {
   color: var(--muted-foreground);
 }
 
-/* 统一聚焦环：2px 强调色实线 + 2px 间隙，对页面底色 ≥ 3:1；出现时不加过渡，跟手。
-   用法：基础类加 `soft-ring`（透明起点与间隙），再用变体前缀 `soft-ring-active` 上色，
-   如 `focus-visible:soft-ring-active` / `has-[:focus-visible]:soft-ring-active`。
-   只给键盘焦点上色：菜单项、建议列表这类鼠标悬停也会高亮的行靠底色表达，不挂焦点环。
-   文本输入类控件（文本框、多行输入、下拉选择）不画外框：描边换成强调色并加 3px 柔光，鼠标点进去同样显示。 */
+/* 统一软渐变聚焦环：与 ChatInput 选中时一致的半透明软环 + 聚焦环渐显动画。
+   用法：基础类加 `soft-ring`（提供过渡和透明起点），再用变体前缀 `soft-ring-active` 上色，
+   如 `focus-visible:soft-ring-active` / `focus:soft-ring-active` / `data-[highlighted]:soft-ring-active`。
+   outline 独立于 box-shadow 且原生支持过渡，颜色用 15% ring 模拟 `ring-ring/15`。
+   只过渡聚焦环本身：挂 soft-ring 的行大多同时有 hover 底色，背景/文字色过渡会让 hover 显得拖沓。 */
 @utility soft-ring {
   outline: 2px solid transparent;
-  outline-offset: 2px;
+  outline-offset: 0;
+  transition:
+    outline-color 150ms ease,
+    box-shadow 150ms ease;
 }
 @utility soft-ring-active {
-  outline-color: var(--ring);
-  &:is(textarea, select, input:not([type="checkbox"], [type="radio"])) {
-    outline-color: transparent;
-    border-color: var(--ring);
-    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 22%, transparent);
-  }
+  outline-color: color-mix(in oklch, var(--ring) 15%, transparent);
 }
 
 /* 标题栏各分区消费共享控制行 top 与 bottom padding，分区边框仍可延伸到窗口顶端。 */
@@ -894,7 +986,20 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   app-region: no-drag;
 }
 
-/* .window-no-drag-clip（滚动容器与弹层退出拖窗）在设计系统的 extend.css 里，弹层组件自带它。 */
+/*
+ * 拖窗区域按元素完整的盒子收集，不看祖先的裁剪：滚出视口的后代照样在标题栏上挖洞。
+ * 滚动容器用这个类：只有容器自己可见的矩形退出拖窗，后代清掉继承来的声明，不再产生区域。
+ * 只能写 initial：Chromium 把显式的 none 当成 no-drag。
+ */
+.window-no-drag-clip {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.window-no-drag-clip > * {
+  -webkit-app-region: initial;
+  app-region: initial;
+}
 
 /* ============================================================
    App Shell 整体视口与顶栏遮罩（对齐 Codex App Shell 架构）
@@ -1222,20 +1327,41 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 .page-toolbar[data-size="window"] .thread-header-identity[data-project="false"] {
   padding-left: var(--page-toolbar-window-padding-inline);
 }
-/* 侧边导航栏的入口（导航项，不是按钮）：Tabler 把轮廓拆成多段 path，半透明颜色会在 path 交叠处叠色发深。
-   入口自身仍用 --icon-tertiary（进度数字等文字不变），直属图标改用不透明前景色、由整枚 svg 的 opacity 表达三级层级
-   （先合成再混合）；hover、展开、按下与当前页恢复前景色。工具栏与列表里的次级按钮用设计系统的 subtle。 */
-.app-shell-rail-button {
+.page-toolbar-button {
+  flex-shrink: 0;
+  border-radius: var(--radius-md);
+}
+.page-toolbar-button:hover {
+  background: var(--sidebar-row-fill);
+}
+.page-toolbar-button[aria-pressed="true"],
+.page-toolbar-button:active {
+  background: var(--sidebar-row-fill-strong);
+}
+
+/* 三级图标按钮（一级图标栏、窗口栏与页面工具栏的纯图标入口）：Tabler 把轮廓拆成多段 path，
+   半透明颜色会在 path 交叠处叠色发深。按钮自身仍用 --icon-tertiary（进度数字等文字不变），
+   直属图标改用不透明前景色、由整枚 svg 的 opacity 表达三级层级（先合成再混合）；
+   hover、展开、按下与当前态恢复前景色。 */
+.app-shell-rail-button,
+.page-toolbar-button,
+.icon-button-tertiary {
   color: var(--icon-tertiary);
 }
-.app-shell-rail-button:is(:hover, :active, [data-state="open"], [aria-current="page"]) {
+.app-shell-rail-button:is(:hover, :active, [data-state="open"], [aria-current="page"]),
+.page-toolbar-button:is(:hover, :active, [aria-pressed="true"]),
+.icon-button-tertiary:is(:hover, :active, [data-state="open"], [aria-pressed="true"]) {
   color: var(--foreground);
 }
-.app-shell-rail-button > svg {
+.app-shell-rail-button > svg,
+.page-toolbar-button > svg,
+.icon-button-tertiary > svg {
   color: var(--foreground);
   opacity: var(--icon-tertiary-opacity);
 }
-.app-shell-rail-button:is(:hover, :active, [data-state="open"], [aria-current="page"]) > svg {
+.app-shell-rail-button:is(:hover, :active, [data-state="open"], [aria-current="page"]) > svg,
+.page-toolbar-button:is(:hover, :active, [aria-pressed="true"]) > svg,
+.icon-button-tertiary:is(:hover, :active, [data-state="open"], [aria-pressed="true"]) > svg {
   opacity: 1;
 }
 
@@ -1284,7 +1410,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 .app-shell-main-surface {
   isolation: isolate;
-  background-color: var(--background);
+  background-color: var(--color-surface, var(--background));
   position: relative;
   min-height: 0;
   min-width: 0;
@@ -1309,7 +1435,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   top: 0;
   inset-inline: 0;
   height: var(--app-content-top-fade-height, 1.5rem);
-  background-image: linear-gradient(to bottom, var(--background), transparent);
+  background-image: linear-gradient(to bottom, var(--color-surface, var(--background)), transparent);
   z-index: 20;
 }
 
@@ -1341,6 +1467,12 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 
 /* 新功能引导卡片：主色底、白字，要从界面里跳出来，所以不用 popover 的中性底。 */
+.feature-tip-card {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  box-shadow: var(--popover-shadow);
+}
+
 /* 引导指着的入口：图标转主色，垫一层淡主色底，内圈一道主色描边呼吸；减少动态效果时描边不动。
    光圈画在按钮里面：导航栏的入口列横向裁切（overflow-x: hidden），向外扩的光圈左右会被切掉。
    双属性选择器压过导航按钮自己的底色、图标颜色与半透明（.app-shell-rail-button 及其 > svg）。 */
@@ -1351,7 +1483,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 [data-feature-tip][data-feature-tip-active],
 [data-feature-tip][data-feature-tip-active] > svg {
-  color: var(--link);
+  color: var(--primary);
   opacity: 1;
 }
 
@@ -1474,6 +1606,12 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 [data-sidebar="sidebar"] .scroll-area-thumb {
   background: rgb(120 120 128 / 28%);
+}
+
+/* 基础 ScrollArea 与 Select 的视口隐藏原生滚动条：前者画覆盖式滚动条，后者不显示滚动条。 */
+[data-scroll-area-viewport],
+[data-select-viewport] {
+  scrollbar-width: none;
 }
 
 /* 侧栏平滑滚动遮罩（参考 Codex App 的侧栏）：
@@ -1751,13 +1889,14 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 
 /* 进入二级页的整行（SettingsRow 的 onOpen）：整行是按钮，悬停底色同警示态一样铺满卡片宽度。
-   聚焦环同 soft-ring 的实线，但向内收 2px，免得被卡片的 overflow: hidden 裁掉。 */
+   只过渡聚焦环，同 soft-ring；聚焦环向内收，免得被卡片的 overflow: hidden 裁掉。 */
 .settings-row-link {
   width: 100%;
   cursor: pointer;
   text-align: start;
   outline: 2px solid transparent;
   outline-offset: -2px;
+  transition: outline-color 150ms ease;
 }
 
 .settings-row-link:hover {
@@ -1765,7 +1904,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 
 .settings-row-link:focus-visible {
-  outline-color: var(--ring);
+  outline-color: color-mix(in oklch, var(--ring) 15%, transparent);
 }
 
 .settings-row-description {
@@ -1966,7 +2105,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 .scrollbar-visible::-webkit-scrollbar-thumb {
   border-radius: 9999px;
-  background: var(--border-strong);
+  background: var(--border-heavy);
 }
 
 /*
@@ -2236,10 +2375,9 @@ body.bottom-dock-resizing .bottom-dock {
   background: var(--agent-interaction-content-hover-surface);
 }
 
-/* 选项行贴着卡片边缘，聚焦环向内收 2px。 */
 .agent-interaction-option:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: -2px;
+  outline: 2px solid color-mix(in oklch, var(--ring) 15%, transparent);
+  outline-offset: 0;
 }
 
 .agent-interaction-option.is-selected,
@@ -2305,7 +2443,7 @@ body.bottom-dock-resizing .bottom-dock {
 .agent-interaction-option-action {
   align-self: flex-start;
   flex-shrink: 0;
-  color: var(--link);
+  color: var(--primary);
   @apply text-xs leading-5;
 }
 
@@ -2409,8 +2547,8 @@ body.bottom-dock-resizing .bottom-dock {
 }
 
 .chat-turn-header:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: 2px solid color-mix(in oklch, var(--ring) 35%, transparent);
+  outline-offset: 0;
 }
 
 /* 流式态的整轮计时头（已处理 xx秒）：与折叠头同字号、字重、颜色，但不可点击、无 hover 反馈 */
@@ -2536,8 +2674,8 @@ body.bottom-dock-resizing .bottom-dock {
 }
 
 .transcript-row-button:focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline: 2px solid color-mix(in oklch, var(--ring) 15%, transparent);
+  outline-offset: 0;
 }
 
 .transcript-row-static {

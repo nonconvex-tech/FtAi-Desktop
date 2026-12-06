@@ -232,7 +232,7 @@ export function MarketDetail({
             {INTERVALS.slice(1).map((value) => (
               <Button
                 key={value}
-                size="sm"
+                size="2xs"
                 variant={value === interval ? "secondary" : "ghost"}
                 aria-pressed={value === interval}
                 onClick={() => setInterval(value)}
@@ -508,7 +508,7 @@ export function Detail({
         />
       )}
       <Button
-        size={compact ? "xs" : "sm"}
+        size={compact ? "3xs" : "2xs"}
         variant={!candle ? "secondary" : "ghost"}
         aria-pressed={!candle}
         // 单独点击「分时」始终回到当日窗口，避免保留之前的多日范围。
@@ -519,7 +519,7 @@ export function Detail({
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
-            size={compact ? "xs" : "sm"}
+            size={compact ? "3xs" : "2xs"}
             variant="ghost"
             aria-label={t("detail.periods.multiDayLabel")}
           >
@@ -532,7 +532,9 @@ export function Detail({
                 )}
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start">
+        {/* 宽度交给内容自适应（覆盖默认最小宽度），避免中英文「10 日 / 10 days」被定宽截断；
+            选项行用规范允许的紧凑档 py-1：10 行 × 28px + 内边距 8px = 288px，正好贴合公共高度上限，不出滚动条。 */}
+        <DropdownMenuContent align="start" className="min-w-0">
           <DropdownMenuRadioGroup
             value={String(chartState.days)}
             aria-label={t("detail.periods.multiDayLabel")}
@@ -542,7 +544,11 @@ export function Detail({
             }}
           >
             {INTRADAY_DAYS.map((days) => (
-              <DropdownMenuRadioItem key={days} value={String(days)}>
+              <DropdownMenuRadioItem
+                key={days}
+                value={String(days)}
+                className="py-1"
+              >
                 {t("detail.periods.multiDayOption", { days: n(days) }, days)}
               </DropdownMenuRadioItem>
             ))}
@@ -552,7 +558,7 @@ export function Detail({
       {CANDLE_INTERVALS.map((value) => (
         <Button
           key={value}
-          size={compact ? "xs" : "sm"}
+          size={compact ? "3xs" : "2xs"}
           variant={value === interval ? "secondary" : "ghost"}
           aria-pressed={value === interval}
           onClick={() => change({ interval: value })}
@@ -561,8 +567,8 @@ export function Detail({
         </Button>
       ))}
       {/* 复权全局一份，与自选页其他 K 线的选择器读写同一份；分时不复权，不显示。 */}
-      {candle && <CandleAdjustMenu size={compact ? "xs" : "sm"} />}
-      {candle && <ChartEngineMenu size={compact ? "xs" : "sm"} />}
+      {candle && <CandleAdjustMenu size={compact ? "3xs" : "2xs"} />}
+      {candle && <ChartEngineMenu size={compact ? "3xs" : "2xs"} />}
     </div>
   );
   const market = (
@@ -683,7 +689,7 @@ export function Detail({
               <Button
                 key={tab}
                 role="tab"
-                size="xs"
+                size="3xs"
                 variant={compactTab === tab ? "secondary" : "ghost"}
                 aria-selected={compactTab === tab}
                 onClick={() => setCompactTab(tab)}

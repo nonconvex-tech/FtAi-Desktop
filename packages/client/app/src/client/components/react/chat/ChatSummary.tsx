@@ -8,7 +8,8 @@ import { chatSummaryVisible, chatSummaryWorkspaceTitle } from '@/stores/react/ch
 import { CHAT_SUMMARY_ROWS, mergeSessionArtifacts, orderSubAgents, sessionTurnOutputs, turnOutputsKey } from '@/lib/chat-summary-items'
 import { isSidebarPreviewArtifactKind, type GeneratedArtifactCandidate } from '@/lib/generated-artifacts'
 import type { Session } from '@/types'
-import { IconButton, Tooltip } from '@ftai/design-system'
+import { Button } from '../ui/Button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { ARTIFACT_ICONS, ArtifactOpenMenu } from './ArtifactOpen'
 import { ChatSummaryRow, ChatSummaryRowButton, ChatSummarySection } from './ChatSummaryParts'
 import { useOpenSubAgent, useSessionSubAgents } from './SubAgent'
@@ -19,8 +20,13 @@ export function ChatSummaryToggle() {
   const { chatSummary } = useShell(), { t } = useCoreMessages()
   const visible = useStore(chatSummary.store, chatSummaryVisible)
   const label = t(visible ? 'chat.summary.hide' : 'chat.summary.show')
-  return <Tooltip content={label} side="bottom">
-    <IconButton variant="subtle" size="sm" data-chat-summary-toggle label={label} aria-pressed={visible} onClick={chatSummary.toggle} icon={<IconListDetails />} />
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <Button variant="ghost" size="icon-xs" className="page-toolbar-button" data-chat-summary-toggle aria-label={label} aria-pressed={visible} onClick={chatSummary.toggle}>
+        <IconListDetails className="size-4" />
+      </Button>
+    </TooltipTrigger>
+    <TooltipContent side="bottom">{label}</TooltipContent>
   </Tooltip>
 }
 

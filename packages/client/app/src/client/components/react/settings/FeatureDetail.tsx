@@ -8,7 +8,8 @@ import { useShell } from "@/composables/react/useShell";
 import type { ManagedPlugin } from "@/services/plugin-manager.service";
 import type { FeatureRow } from "@/stores/react/plugin-management";
 import { FeatureSlot } from "../FeatureSlot";
-import { Button, Switch } from "@ftai/design-system";
+import { Button } from "../ui/Button";
+import { Switch } from "../ui/Switch";
 import { InternalUserMark } from "./AccountSettings";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsPage, SettingsPageLead, SettingsParentBack } from "./SettingsPage";
@@ -132,7 +133,7 @@ export function FeatureDetail({ row, featureId, standalone = false }: { row: Fea
                 checked={plugin.enabled}
                 disabled={busy}
                 aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
-                onChange={(event) => void toggle(event.currentTarget.checked)}
+                onCheckedChange={(enabled) => void toggle(enabled)}
               />
             }
           />
@@ -142,8 +143,8 @@ export function FeatureDetail({ row, featureId, standalone = false }: { row: Fea
             action={
               <Button
                 variant="outline"
-                size="md"
-                className="shrink-0 px-3"
+                size="sm"
+                className="h-8 shrink-0 px-3"
                 aria-label={t("settings.features.detail.manageLabel", { name: title })}
                 onClick={() => shell.openCapabilities({ tab: "plugins", id: plugin.name })}
               >
@@ -161,7 +162,7 @@ export function FeatureDetail({ row, featureId, standalone = false }: { row: Fea
               checked={plugin.enabled}
               disabled={busy}
               aria-label={t("settings.features.detail.enableLabel", { name: title })}
-              onChange={(event) => void toggle(event.currentTarget.checked)}
+              onCheckedChange={(enabled) => void toggle(enabled)}
             />
           }
         >
@@ -196,8 +197,8 @@ export function FeatureDetail({ row, featureId, standalone = false }: { row: Fea
         page ? (
           <Button
             variant="outline"
-            size="md"
-            className="shrink-0 px-3"
+            size="sm"
+            className="h-8 shrink-0 px-3"
             aria-label={t("settings.features.openPageLabel", { name: title })}
             onClick={() => shell.openView(page.feature.id)}
           >

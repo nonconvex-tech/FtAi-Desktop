@@ -2,7 +2,7 @@ import { useState } from "react";
 import { IconBuilding, IconCheck, IconUser } from "@tabler/icons-react";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import type { LoginSubject } from "@/lib/login-subject";
-import { cn } from "@ftai/design-system";
+import { cn } from "@/lib/utils";
 
 /**
  * 登录主体单选列表，登录流程的选择页与「切换组织」弹窗共用。
@@ -68,7 +68,7 @@ export function LoginSubjects({
           }}
         >
           <span
-            className={`flex size-8 shrink-0 items-center justify-center overflow-hidden bg-primary/10 text-link ${subject.kind === "company" ? "rounded-md" : "rounded-full"}`}
+            className={`flex size-8 shrink-0 items-center justify-center overflow-hidden bg-primary/10 text-primary ${subject.kind === "company" ? "rounded-md" : "rounded-full"}`}
           >
             {subject.avatar && !failed.has(subject.avatar) ? (
               <img

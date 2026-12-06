@@ -16,7 +16,8 @@ import { isVisualizeMcpTool } from '@/lib/mcp-app-host'
 import { findMcpAppScrollHost, isMcpAppHostInView } from '@/lib/mcp-app-geometry'
 import { mcpAppKey, type McpAppEntry } from '@/stores/react/mcp-apps'
 import type { ChatItem } from '@/types'
-import { Button, IconButton, Tooltip } from '@ftai/design-system'
+import { Button } from '../ui/Button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 const NO_SUBSCRIBE = () => () => {}
 
@@ -81,7 +82,7 @@ export function McpAppAnchor({
     style={{ height: zeroInline ? 0 : entry?.phase === 'failed' ? 'auto' : (entry?.height ?? 240) + borderInset }}>
     {/* 独立的无子元素承载槽，专供 moveBefore 原子迁入/迁出 iframe 壳节点，不与失败提示等 React 子节点混排。 */}
     <div ref={host} className="pointer-events-none absolute inset-0" />
-    {entry?.phase === 'failed' && <div role="status" className="relative flex items-center gap-2 rounded-surface border border-border/70 bg-muted/20 px-4 py-3 text-xs text-muted-foreground"><span className="min-w-0 flex-1">{t(entry.errorKey ?? 'chat.mcpApp.loadFailed')}</span><Button size="md" variant="ghost" onClick={() => mcpApps.reopen(key)}>{t('chat.mcpApp.reopen')}</Button></div>}
+    {entry?.phase === 'failed' && <div role="status" className="relative flex items-center gap-2 rounded-surface border border-border/70 bg-muted/20 px-4 py-3 text-xs text-muted-foreground"><span className="min-w-0 flex-1">{t(entry.errorKey ?? 'chat.mcpApp.loadFailed')}</span><Button size="xs" variant="ghost" onClick={() => mcpApps.reopen(key)}>{t('chat.mcpApp.reopen')}</Button></div>}
   </div>
 }
 
@@ -229,7 +230,7 @@ function Surface({
 }
 
 function SurfaceButton({ label, onClick, children }: { label: string; onClick(): void; children: ReactNode }) {
-  return <Tooltip content={label} side="left"><IconButton variant="secondary" size="sm" label={label} onClick={onClick} icon={children} /></Tooltip>
+  return <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="border border-border/60 bg-background/80 text-muted-foreground backdrop-blur-sm hover:bg-background hover:text-foreground" aria-label={label} onClick={onClick}>{children}</Button></TooltipTrigger><TooltipContent side="left">{label}</TooltipContent></Tooltip>
 }
 
 /** 最小 MCP 标签面板只登记挂载点，返回聊天和切标签都经 moveBefore 复用原 iframe。 */
@@ -247,12 +248,12 @@ export function McpAppPanel({ hidden = false }: { hidden?: boolean }) {
   if (!active) return null
   return <aside className="react-mcp-panel flex min-h-0 min-w-0 flex-col" aria-label={t('sidePanel.tabs.mcpApp')}>
     <div className="page-toolbar page-toolbar-panel shrink-0"><div className="flex min-w-0 flex-1 overflow-x-auto" role="tablist" aria-label={t('sidePanel.tabs.mcpApp')}>
-      {tabs.map(tab => <Button key={tab.key} id={"mcp-tab-"+tab.instanceId} role="tab" aria-selected={tab.key === active.key} aria-controls={"mcp-panel-"+tab.instanceId} tabIndex={tab.key === active.key ? 0 : -1} variant="ghost" size="md" className="tab-strip-tab shrink-0" onClick={() => mcpApps.setMode(tab.key, 'fullscreen')} onKeyDown={event => {
+      {tabs.map(tab => <Button key={tab.key} id={"mcp-tab-"+tab.instanceId} role="tab" aria-selected={tab.key === active.key} aria-controls={"mcp-panel-"+tab.instanceId} tabIndex={tab.key === active.key ? 0 : -1} variant="ghost" size="xs" className="tab-strip-tab shrink-0" onClick={() => mcpApps.setMode(tab.key, 'fullscreen')} onKeyDown={event => {
         const index = tabs.indexOf(tab), next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1
         if (next < 0) return
         event.preventDefault(); mcpApps.setMode(tabs[next].key, 'fullscreen'); document.getElementById('mcp-tab-'+tabs[next].instanceId)?.focus()
       }}>{mcpAppTitle(tab.item)}</Button>)}
-    </div><IconButton variant="ghost" size="sm" label={t('chat.mcpApp.exitSidePanel')} title={t('chat.mcpApp.exitSidePanel')} onClick={() => mcpApps.setMode(active.key, 'inline')} icon={<IconMinimize aria-hidden="true" />} /></div>
+    </div><Button variant="ghost" size="icon-xs" aria-label={t('chat.mcpApp.exitSidePanel')} title={t('chat.mcpApp.exitSidePanel')} onClick={() => mcpApps.setMode(active.key, 'inline')}><IconMinimize className="size-3.5" aria-hidden="true" /></Button></div>
     <div ref={host} id={"mcp-panel-"+active.instanceId} role="tabpanel" aria-labelledby={"mcp-tab-"+active.instanceId} className="relative min-h-0 flex-1" data-mcp-app-panel-host={active.item.id} />
   </aside>
 }

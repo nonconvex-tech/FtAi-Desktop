@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useId, useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Button, Checkbox } from "@ftai/design-system"
+import { Button } from "./Button"
+import { Checkbox } from "./Checkbox"
 
 const meta = {
   title: "组件/复选框 Checkbox",
@@ -25,7 +26,7 @@ export const 规格: Story = {
     >
       <Section title="状态" note="hover 时未选的描边加深、已选的底色加深，瞬时切换。点文字与点方框效果相同。">
         <div className="rounded-lg border border-border bg-background px-6">
-          <SpecRow name="未选" value="border-control · card">
+          <SpecRow name="未选" value="border-input · card">
             <Checkbox>接收价格提醒</Checkbox>
           </SpecRow>
           <SpecRow name="已选" value="primary">

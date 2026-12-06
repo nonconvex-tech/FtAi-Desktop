@@ -1,12 +1,12 @@
-# FtAi 设计系统 · Storybook 与展板
+# FtAi 设计系统（目标）
 
-设计系统的基础规范页、参考组件与交互模式，用 Storybook 展示，另附一页展板。token 与 Tailwind 预设在 `packages/design-system`（UI 规范的唯一真源，跨组件的通用规则也写在它的 README），这里经 `link:` 引用它。
+渐进式视觉升级的目标设计系统：token、基础组件与交互动效的参考实现，用 Storybook 展示，另附一页展板。
 
-这里的组件是参考实现，不是应用代码。应用（`packages/client/app`）已直接引入同一份 token，组件按 Storybook「介绍 / 总览」里的四个阶段逐步靠拢：先换 token，再让基础组件带上交互，最后替换手写实现。
+这里不是应用代码。应用（`packages/client/app`）按 Storybook「介绍 / 总览」里的四个阶段逐步靠拢：先换 token 的值，再让基础组件带上交互，最后替换手写实现。
 
 ## 运行
 
-本目录是独立的 pnpm workspace 根（自带 `pnpm-workspace.yaml` 与 lockfile），不进开源仓与商业仓的 workspace，Storybook 依赖不影响它们的锁文件与 CI。只装本目录就能跑下面的命令。
+本目录是独立的 pnpm workspace 根（自带 `pnpm-workspace.yaml` 与 lockfile），不进开源仓与商业仓的 workspace，不影响它们的锁文件与 CI。
 
 ```bash
 pnpm --dir upstream/apps/design-system install
@@ -22,9 +22,8 @@ Storybook 开着时新建的故事文件，Tailwind 不会扫描到里面的新�
 
 | 路径 | 内容 |
 |---|---|
-| `packages/design-system/src/tokens.css` | 全部 token：原子层、语义层（每个主题作用域上重新声明）、字体、圆角、层级、动效 |
-| `packages/design-system/src/theme.css` | Tailwind v4 预设（清空了默认调色板、字号、圆角、阴影、缓动）、焦点与按压工具类、动画 |
-| `src/styles/index.css` | 本工程的样式入口：Tailwind、扫描范围与上面的预设 |
+| `src/styles/tokens.css` | 全部 token：原子层、语义层（每个主题作用域上重新声明）、字体、层级、动效 |
+| `src/styles/index.css` | Tailwind v4 映射（清空了默认调色板、字号、圆角、阴影、缓动）、焦点与按压工具类、动画 |
 | `src/components/` | 参考组件与各自的故事 |
 | `src/patterns/` | 跨组件的反馈流程：异步按钮、复制、折叠、行情跳动 |
 | `src/foundations/` | 基础规范页：颜色、文字、尺寸圆角层级、动效、交互状态 |

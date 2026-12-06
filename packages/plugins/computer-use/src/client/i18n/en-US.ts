@@ -42,6 +42,7 @@ const enUS = {
     remove: 'Remove',
     removeConfirmTitle: 'Remove “{name}”?',
     removeConfirmDescription: 'After removing it, the model will ask for your consent again the next time it operates this app.',
+    cancel: 'Cancel',
     confirmRemove: 'Remove',
   },
   errors: {

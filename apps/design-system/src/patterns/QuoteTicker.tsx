@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { cn } from "@ftai/design-system"
+import { cn } from "../lib/cn"
 
 type Quote = { code: string; name: string; price: number; prev: number; tick: number; dir: 0 | 1 | -1 }
 

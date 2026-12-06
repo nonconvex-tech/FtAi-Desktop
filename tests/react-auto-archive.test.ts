@@ -56,7 +56,7 @@ it('archives only idle local chats older than the chosen days, oldest first and 
   expect(sessions.get('tasked')?.archived).toBeFalsy()
   // 没弹任务确认，也没出归档提示
   expect(f.app.sessionOperations.store.getState().archivePrompt).toBeNull()
-  expect(f.app.foundation.notices.store.getState().notices).toHaveLength(0)
+  expect(f.app.foundation.notices.store.getState().notice).toBeNull()
 })
 
 it('is off by default; turning it on remembers the days and checks right away once started', async () => {

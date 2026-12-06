@@ -21,7 +21,7 @@ import type { SidebarServices } from '@/stores/react/sidebar'
 import { layoutPreferencesService } from '@/services/layout-preferences.service'
 import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
 import { ApplicationProvider } from '@/composables/react/useApplication'
-import { TooltipProvider } from '../packages/design-system/src/index.ts'
+import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { Sidebar } from '@/components/react/sidebar/Sidebar'
 import type { Project, Session } from '@/types'
 import { applicationFixture, hostSession } from './helpers/react-application'
@@ -324,7 +324,7 @@ describe('侧边栏置顶混排与项目拖拽集成行为', () => {
       expect(ok).toBe(false)
     })
     expect(f.projectDomIds()).toEqual(['p2', 'p0', 'p1'])
-    expect(f.app.foundation.notices.store.getState().notices[0]?.type).toBe('error')
+    expect(f.app.foundation.notices.store.getState().notice?.type).toBe('error')
   })
 
   it('多选态下禁用侧边栏拖拽把手', async () => {

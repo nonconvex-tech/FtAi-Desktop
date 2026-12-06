@@ -13,7 +13,7 @@ import type { ImportItemRef } from "@/stores/import-report";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "@ftai/design-system";
+import { Button } from "../ui/Button";
 import { WorkspaceBanner } from "../ui/WorkspaceBanner";
 
 export function ImportSettings() {
@@ -80,8 +80,8 @@ export function ImportSettings() {
             status !== "unavailable" && (
               <Button
                 variant="outline"
-                size="md"
-                className="shrink-0 gap-2 px-3"
+                size="sm"
+                className="h-8 shrink-0 gap-2 px-3"
                 disabled={running}
                 onClick={() => {
                   // 重复点击由 rerun 自己忽略；失败走主界面提示，报告读取失败不算重试失败。

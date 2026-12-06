@@ -10,7 +10,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import { useMainSessionId } from '@/composables/react/useMainSessionId'
-import { cn } from '@ftai/design-system'
+import { cn } from '@/lib/utils'
 import { STATUS_CHEVRON, STATUS_DETAIL, STATUS_ICON, STATUS_META, STATUS_ROW, STATUS_ROW_BUTTON, STATUS_TITLE } from './composer-status'
 
 export interface SubAgentTarget { sessionId: string; label: string; cwd: string }
@@ -156,7 +156,7 @@ export function SubAgentStatusRow({ batch, status, idle, cwd }: { batch: readonl
       return <li key={agent.sessionId} className="px-1.5">
         <button type="button" className="soft-ring flex h-7 w-full items-center gap-2 rounded-md px-1.5 text-left text-xs hover:bg-accent focus-visible:soft-ring-active" title={t('chat.subAgent.openSession', { name: name(agent) })} onClick={() => open({ sessionId: agent.sessionId, label: name(agent), cwd })}>
           {/* 状态图标与组头的转圈同一列，名字与组头标题左对齐 */}
-          <span className="flex size-3.5 shrink-0 items-center justify-center"><Glyph className={cn('size-3', state === 'running' ? 'animate-spin text-link motion-reduce:animate-none' : state === 'completed' ? 'text-success' : 'text-muted-foreground')} aria-hidden="true" /></span>
+          <span className="flex size-3.5 shrink-0 items-center justify-center"><Glyph className={cn('size-3', state === 'running' ? 'animate-spin text-primary motion-reduce:animate-none' : state === 'completed' ? 'text-success' : 'text-muted-foreground')} aria-hidden="true" /></span>
           <span className="sr-only">{t('chat.subAgent.status.'+state)}</span>
           <span className={cn('min-w-0 flex-1 truncate', state === 'running' ? 'text-muted-foreground' : 'text-muted-foreground/70')}>{name(agent)}</span>
           <IconChevronRight className={STATUS_CHEVRON} aria-hidden="true" />

@@ -76,7 +76,7 @@ it('本地模式即时切分支；被未提交改动阻塞时弹窗列文件，�
   expect(launch.store.getState().blockedOpen).toBe(false)
   git.checkout.mockRejectedValueOnce(new Error('already checked out'))
   await launch.selectBranch('main')
-  expect(app.foundation.notices.store.getState().notices[0]).toMatchObject({ type: 'error', message: 'already checked out' })
+  expect(app.foundation.notices.store.getState().notice).toMatchObject({ type: 'error', message: 'already checked out' })
 })
 
 it('换项目时丢弃旧仓库的迟到结果；非 git 项目不显示，可用性按文件夹缓存', async () => {

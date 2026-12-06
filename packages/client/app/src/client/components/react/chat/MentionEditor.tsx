@@ -1,5 +1,4 @@
 import {
-  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -24,7 +23,7 @@ import {
 } from '@/lib/markdown-links'
 import { chatImageDrag, resolveComposerDrop } from '@/lib/chat-image-drag'
 import { applyEditorTextInsert, applyEditorTextMove, planEditorTextMove } from '@/lib/composer-text-move'
-import { cn } from '@ftai/design-system'
+import { cn } from '@/lib/utils'
 import { EditorLinkTooltip, useEditorLinkTooltip } from './EditorLinkTooltip'
 
 /**
@@ -37,7 +36,6 @@ export function MentionEditor({
   onKeyDown,
   disabled = false,
   autoFocus = false,
-  focusToken = 0,
   cwd,
 }: {
   value: string
@@ -45,8 +43,6 @@ export function MentionEditor({
   onKeyDown?(event: KeyboardEvent<HTMLDivElement>): void
   disabled?: boolean
   autoFocus?: boolean
-  /** 每次变化把光标放回正文末尾（如移除草稿芯片后把焦点交回输入区）；0 表示不聚焦。 */
-  focusToken?: number
   /** 点开正文里相对路径链接时的基准目录。 */
   cwd?: string
 }) {
@@ -75,9 +71,6 @@ export function MentionEditor({
     latest.current = value
     editor.sync(value)
   }, [editor, value])
-  useEffect(() => {
-    if (focusToken) editor.focusTextareaAt(latest.current.length)
-  }, [editor, focusToken])
 
   function close() {
     setMention(null)

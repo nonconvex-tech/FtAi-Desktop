@@ -1,23 +1,25 @@
 import { useState } from "react";
 import {
   Button,
-  IconButton,
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
-import { IconChevronDown, IconFolderPlus, IconPlus } from "@tabler/icons-react";
+import { IconCheck, IconChevronDown, IconFolderPlus, IconPlus } from "@tabler/icons-react";
 import { GroupNameDialog } from "./GroupBar.tsx";
 import { useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
 import { shallowEqual } from "./store-selector.ts";
 import { cn } from "./status.tsx";
-import { watchVariant } from "./WatchButton.tsx";
 
-/** 菜单里的分组勾选项与「新建分组…」。勾选时阻止默认关闭，可以连着勾几个分组。 */
+/**
+ * 菜单里的分组勾选项与「新建分组…」。SDK 没有开放 DropdownMenuCheckboxItem，用普通菜单项自画对勾，
+ * 角色与 aria-checked 换成勾选项；勾选时阻止默认关闭，可以连着勾几个分组。
+ */
 function GroupItems(props: {
   checked(groupId: string): boolean;
   onToggle(groupId: string, checked: boolean): void;
@@ -28,19 +30,28 @@ function GroupItems(props: {
   return (
     <>
       {state.groups.map((group) => {
+        const checked = props.checked(group.id);
         return (
-          <DropdownMenuCheckboxItem
+          <DropdownMenuItem
             key={group.id}
-            checked={props.checked(group.id)}
-            onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(checked) => props.onToggle(group.id, checked)}
+            role="menuitemcheckbox"
+            aria-checked={checked}
+            className="pl-8"
+            onSelect={(event) => {
+              event.preventDefault();
+              props.onToggle(group.id, !checked);
+            }}
           >
-            {group.name}
-          </DropdownMenuCheckboxItem>
+            <span className="absolute left-2 flex size-3.5 items-center justify-center">
+              {checked && <IconCheck className="size-4" aria-hidden="true" />}
+            </span>
+            <span className="truncate">{group.name}</span>
+          </DropdownMenuItem>
         );
       })}
       {state.groups.length > 0 && <DropdownMenuSeparator />}
-      <DropdownMenuItem icon={<IconPlus />} onSelect={props.onCreate}>
+      <DropdownMenuItem onSelect={props.onCreate}>
+        <IconPlus />
         {t("groups.createWith")}
       </DropdownMenuItem>
     </>
@@ -58,11 +69,7 @@ export function WatchGroupMenu(props: {
   /** 读屏与命名弹窗说明用的标的名称。 */
   name: string;
   onAdd(groupIds: string[]): void;
-  /** 与旁边 WatchButton 取同一个：只留图标的 20px 小档（相关股票、市场列表） */
-  iconOnly?: boolean;
-  /** 与旁边 WatchButton 取同一个：未加入时用主色 */
-  primary?: boolean;
-  /** 布局用，如抵掉行高的负外边距 */
+  /** 与旁边 WatchButton 的 className 对齐尺寸，如相关股票行的 20px 小档。 */
   className?: string | undefined;
 }) {
   const state = useRuntimeSelector(
@@ -81,33 +88,31 @@ export function WatchGroupMenu(props: {
   const label = t("groups.pickFor", { name: props.name });
   return (
     <DropdownMenu>
-      <Tooltip content={t("groups.pick")} side="top">
-        <DropdownMenuTrigger asChild>
-          {/* 分裂按钮的箭头段：与 WatchButton 同 variant、同档，接缝的圆角与分隔线由外层 ButtonGroup 处理 */}
-          {props.iconOnly ? (
-            <IconButton
-              variant={watchVariant(watched, props.primary)}
-              size="inline"
-              disabled={!state.loaded || pending}
-              label={label}
-              icon={<IconChevronDown />}
-              className={props.className}
-            />
-          ) : (
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
             <Button
-              variant={watchVariant(watched, props.primary)}
-              size="xs"
+              variant={watched ? "ghost" : "outline"}
+              size="3xs"
               disabled={!state.loaded || pending}
               aria-label={label}
-              className={cn("w-5 shrink-0 px-0", props.className)}
+              className={cn(
+                "-ml-px w-5 shrink-0 rounded-l-none px-0 [&_svg]:size-3",
+                watched
+                  ? "text-muted-foreground hover:text-foreground"
+                  : "border-primary text-primary hover:bg-primary/10 hover:text-primary",
+                props.className,
+              )}
             >
               <IconChevronDown />
             </Button>
-          )}
-        </DropdownMenuTrigger>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="top">{t("groups.pick")}</TooltipContent>
       </Tooltip>
       <DropdownMenuContent
         align="end"
+        className="min-w-40"
         onCloseAutoFocus={(event) => {
           // 焦点交给命名框，不让退场菜单把焦点抢回箭头。
           if (createOpen) event.preventDefault();
@@ -148,7 +153,7 @@ export function BatchGroupMenu(props: { symbols: readonly string[]; disabled?: b
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="sm" variant="ghost" disabled={props.disabled || !props.symbols.length}>
+        <Button size="2xs" variant="ghost" disabled={props.disabled || !props.symbols.length}>
           <IconFolderPlus />
           {t("groups.addTo")}
           <IconChevronDown />
@@ -156,6 +161,7 @@ export function BatchGroupMenu(props: { symbols: readonly string[]; disabled?: b
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
+        className="min-w-40"
         onCloseAutoFocus={(event) => {
           if (createOpen) event.preventDefault();
         }}

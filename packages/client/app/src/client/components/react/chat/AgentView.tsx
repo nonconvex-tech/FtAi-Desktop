@@ -8,8 +8,10 @@ import { AGENT_VIEW_CAPSULE_ICONS, type AgentViewCard } from '@/lib/agent-view/a
 import type { AgentViewEntry, AgentViewGesture, ReactAgentView } from '@/stores/react/agent-view'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
-import { cn } from '@ftai/design-system'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, IconButton, Tooltip } from '@ftai/design-system'
+import { cn } from '@/lib/utils'
+import { Button } from '../ui/Button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/DropdownMenu'
 
 /** 按下后移动超过这么多像素才算拖动或调大小，否则松手算点卡片（无依据，常见的拖动阈值）。 */
 const DRAG_THRESHOLD_PX = 4
@@ -295,8 +297,7 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
   const cancel = () => { pointer.current?.drag?.cancel(); pointer.current?.resize?.cancel(); pointer.current = null; setMotion(null) }
   // 窄卡片上域名胶囊和按钮会挡住画面上沿一大块（复验 11-13）：只留图标，按钮缩小。可访问名称不变。
   const compact = rect.width < COMPACT_CONTROLS_BELOW_PX
-  // 窄卡片上按钮缩到 inline 档（20px），宽卡片 xs 档（24px）
-  const controlSize = compact ? 'inline' : 'xs'
+  const controlButton = cn('rounded-full', compact && 'size-5 [&_svg]:size-3')
   // 后面每一张往对话区里面错开的一步（停右上角：往左、往下），交给样式按层数乘。
   const step = agentViewStackShift(corner, 1)
   // 每张卡片按自己的宽高比、长边与最前那张相同（照 Codex 26.1117 实测）；最前那张就是小窗本身的大小。
@@ -318,13 +319,15 @@ function Stack({ view, sessionId, cards, corner, width, gesture, geometry, measu
     <div className="agent-view-controls" data-agent-view-control {...(menuOpen ? { 'data-open': '' } : {})} {...(compact ? { 'data-compact': '' } : {})}>
       <span className={compact ? 'sr-only' : 'popover-card min-w-0 truncate rounded-full px-2 py-0.5 text-2xs text-popover-foreground'}>{top?.card.label}</span>
       <span className="ms-auto inline-flex shrink-0 items-center gap-0.5 popover-card rounded-full p-0.5">
-        <Tooltip content={t('chat.agentView.collapse')} side="bottom">
-          <IconButton size={controlSize} label={t('chat.agentView.collapse')} onClick={() => view.collapse()} icon={<IconArrowsDiagonalMinimize2 />} />
+        <Tooltip>
+          <TooltipTrigger asChild><Button variant="ghost" size="icon-2xs" className={controlButton} aria-label={t('chat.agentView.collapse')} onClick={() => view.collapse()}><IconArrowsDiagonalMinimize2 /></Button></TooltipTrigger>
+          <TooltipContent side="bottom">{t('chat.agentView.collapse')}</TooltipContent>
         </Tooltip>
         <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
           {/* 菜单开着时不弹 tooltip，免得盖住菜单（同 ProjectPicker）。 */}
-          <Tooltip content={t('chat.agentView.hide')} side="bottom" open={hideTip && !menuOpen} onOpenChange={setHideTip}>
-            <DropdownMenuTrigger asChild><IconButton size={controlSize} label={t('chat.agentView.hide')} icon={<IconEyeOff />} /></DropdownMenuTrigger>
+          <Tooltip open={hideTip && !menuOpen} onOpenChange={setHideTip}>
+            <TooltipTrigger asChild><DropdownMenuTrigger asChild><Button variant="ghost" size="icon-2xs" className={controlButton} aria-label={t('chat.agentView.hide')}><IconEyeOff /></Button></DropdownMenuTrigger></TooltipTrigger>
+            <TooltipContent side="bottom">{t('chat.agentView.hide')}</TooltipContent>
           </Tooltip>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => { void view.hideSession(sessionId) }}>{t('chat.agentView.hideSession')}</DropdownMenuItem>
@@ -432,15 +435,18 @@ function Capsule({ view, cards, corner, width, geometry }: { view: ReactAgentVie
     ...(corner.startsWith('top') ? { top: rect.top } : { bottom: geometry.area.height - rect.top - rect.height }),
   }
   const done = cards.every(entry => entry.card.done)
-  return <Tooltip content={t('chat.agentView.expand')} side={corner.startsWith('top') ? 'bottom' : 'top'}>
-    <button type="button" className="agent-view-capsule popover-card soft-ring inline-flex items-center gap-2 rounded-full px-2 focus-visible:soft-ring-active" style={style}
-      aria-label={t('chat.agentView.expand')} onClick={() => view.expand()}>
-      <span className="flex -space-x-1.5">{cards.slice(0, AGENT_VIEW_CAPSULE_ICONS).map(entry => <SiteIcon key={entry.key} icon={entry.card.icon} className="agent-view-capsule-icon rounded-full bg-muted ring-2 ring-popover" />)}</span>
-      {done
-        ? <IconCheck className="size-3.5 text-success" stroke={3} />
-        : <span className="size-2 rounded-full bg-primary animate-pulse motion-reduce:animate-none" />}
-      <span className="sr-only">{done ? t('chat.agentView.done') : t('chat.agentView.controlling')}</span>
-    </button>
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <button type="button" className="agent-view-capsule popover-card soft-ring inline-flex items-center gap-2 rounded-full px-2 focus-visible:soft-ring-active" style={style}
+        aria-label={t('chat.agentView.expand')} onClick={() => view.expand()}>
+        <span className="flex -space-x-1.5">{cards.slice(0, AGENT_VIEW_CAPSULE_ICONS).map(entry => <SiteIcon key={entry.key} icon={entry.card.icon} className="agent-view-capsule-icon rounded-full bg-muted ring-2 ring-popover" />)}</span>
+        {done
+          ? <IconCheck className="size-3.5 text-success" stroke={3} />
+          : <span className="size-2 rounded-full bg-primary animate-pulse motion-reduce:animate-none" />}
+        <span className="sr-only">{done ? t('chat.agentView.done') : t('chat.agentView.controlling')}</span>
+      </button>
+    </TooltipTrigger>
+    <TooltipContent side={corner.startsWith('top') ? 'bottom' : 'top'}>{t('chat.agentView.expand')}</TooltipContent>
   </Tooltip>
 }
 

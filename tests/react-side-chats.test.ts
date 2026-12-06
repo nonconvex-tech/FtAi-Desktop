@@ -149,7 +149,7 @@ it('accepted 后删来源失败只重试删除，不再发模型输入；发送�
   expect(await f.chats.transferQueue('a', 'q', payload)).toBe(true)
   expect(f.chats.canTransferQueue('a', 'q')).toBe(false)
   expect(await f.chats.transferQueue('a', 'q', payload)).toBe(false)
-  const notice = f.app.foundation.notices.store.getState().notices[0]!
+  const notice = f.app.foundation.notices.store.getState().notice!
   f.app.foundation.notices.runAction(notice.id, 0)
   await vi.waitFor(() => expect(f.services.chat.updateQueuedPrompt).toHaveBeenCalledTimes(2))
   expect(f.services.chat.streamMessage).toHaveBeenCalledTimes(1)
@@ -162,7 +162,7 @@ it('侧聊归档失败保留显式清理重试，标签不复活，也不重发�
   expect(await f.chats.close(tab.id)).toBe(false)
   expect(f.chats.store.getState().tabs.size).toBe(0)
   expect(f.chats.store.getState().cleanupErrors.has(id)).toBe(true)
-  const notice = f.app.foundation.notices.store.getState().notices[0]!
+  const notice = f.app.foundation.notices.store.getState().notice!
   f.app.foundation.notices.runAction(notice.id, 0)
   await vi.waitFor(() => expect(f.chats.store.getState().cleanupErrors.size).toBe(0))
   expect(f.services.chat.streamMessage).not.toHaveBeenCalled()

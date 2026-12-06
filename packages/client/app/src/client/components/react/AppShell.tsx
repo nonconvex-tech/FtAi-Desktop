@@ -25,7 +25,9 @@ import { FeatureSlot } from './FeatureSlot'
 import { NoticeToast } from './NoticeToast'
 import { FeatureTipLayer } from './feature-tips/FeatureTipLayer'
 import { settingsDetailPages, settingsPages } from './settings/settings-pages'
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger, IconButton, Tooltip } from '@ftai/design-system'
+import { Button } from './ui/Button'
+import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip'
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/ContextMenu'
 import { APP_NAVIGATION_RAIL_WIDTH, APP_PAGE_GUTTER } from '@/lib/app-layout'
 import { isMac } from '@/lib/platform-info'
 import { useShellLayout } from '@/composables/react/useShellLayout'
@@ -53,14 +55,13 @@ const IconHomeDoorFilled = createReactComponent('filled', 'home-door-filled', 'H
 function RailButton({ label, active, internal, badge, tipAnchor, onClick, onUnpin, children }: { label: string; active: boolean; internal?: boolean; badge?: string; tipAnchor?: string; onClick(): void; onUnpin?(): void; children: ReactNode }) {
   const { t } = useCoreMessages()
   const ariaLabel = badge ? `${label} (${badge})` : label
-  const icon = <>{children}{badge && <span data-rail-badge="attention" aria-hidden="true" className="pointer-events-none absolute end-1.5 top-1.5 size-1.5 rounded-full bg-destructive" />}</>
-  const button = <IconButton variant="ghost" size="lg" className="app-shell-rail-button" label={ariaLabel} aria-current={active ? 'page' : undefined} data-feature-tip={tipAnchor} onClick={onClick} icon={icon} />
-  const content = <span className="flex flex-col gap-0.5"><span className="flex items-center gap-1.5">{label}{internal && <InternalUserMark />}</span>{badge && <span>{badge}</span>}</span>
-  const tooltip = <Tooltip content={content} side="right">{onUnpin ? <ContextMenuTrigger asChild>{button}</ContextMenuTrigger> : button}</Tooltip>
+  const button = <Button variant="ghost" size="icon-sm" className="app-shell-rail-button icon-button-tertiary relative" aria-label={ariaLabel} aria-current={active ? 'page' : undefined} data-feature-tip={tipAnchor} onClick={onClick}>{children}{badge && <span data-rail-badge="attention" aria-hidden="true" className="pointer-events-none absolute end-1.5 top-1.5 size-1.5 rounded-full bg-destructive" />}</Button>
+  const tooltip = <Tooltip><TooltipTrigger asChild>{onUnpin ? <ContextMenuTrigger asChild>{button}</ContextMenuTrigger> : button}</TooltipTrigger>
+    <TooltipContent side="right" className="flex flex-col gap-0.5"><span className="flex items-center gap-1.5">{label}{internal && <InternalUserMark />}</span>{badge && <span className="text-xs text-destructive">{badge}</span>}</TooltipContent></Tooltip>
   if (!onUnpin) return tooltip
   return <ContextMenu>
     {tooltip}
-    <ContextMenuContent><ContextMenuItem icon={<IconPinnedOff aria-hidden="true" />} onSelect={onUnpin}>{t('sidebar.unpinFromRail')}</ContextMenuItem></ContextMenuContent>
+    <ContextMenuContent className="min-w-40"><ContextMenuItem onSelect={onUnpin}><IconPinnedOff aria-hidden="true" />{t('sidebar.unpinFromRail')}</ContextMenuItem></ContextMenuContent>
   </ContextMenu>
 }
 /**

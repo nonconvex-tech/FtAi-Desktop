@@ -21,7 +21,7 @@ import { Blocks, CopyButton, ErrorCard } from './Blocks'
 import { AnswerCards, Outputs } from './Outputs'
 import { AttachmentList } from './AttachmentList'
 import { FileSelectionReferenceChip, MessageAnnotationChip, ReferencePill, ReviewCommentChip } from './ReferenceChips'
-import { Tooltip } from '@ftai/design-system'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { HandoffMilestone } from '../panels/Worktrees'
 import { MessageAction, MessageEditCard } from './MessageEdit'
 import { TurnUsageButton } from './TurnUsage'
@@ -182,7 +182,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
       {editing ? <MessageEditCard sessionId={message.sessionId} cwd={cwd} /> : displayContent && <div className="user-message-bubble text-chat text-foreground">
         {/* 长消息默认收起：限高与底部渐隐只作用在正文层，展开按钮留在气泡内。 */}
         <div className={'user-message-content text-selectable'+(long && !expanded ? ' user-message-collapsed' : '')}><Markdown source={body} cwd={cwd} messageId={message.id} role="user" trusted stockCards={false} skills={resolvedSkills} /></div>
-        {digest ? <Tooltip content={t(expanded ? 'chat.message.promptDigest.hideOriginal' : 'chat.message.promptDigest.showOriginal')} side="top"><button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}><IconPrompt className="size-3" aria-hidden="true" />{t('chat.message.promptDigest.badge')}<IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" /></button></Tooltip>
+        {digest ? <Tooltip><TooltipTrigger asChild><button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}><IconPrompt className="size-3" aria-hidden="true" />{t('chat.message.promptDigest.badge')}<IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" /></button></TooltipTrigger><TooltipContent side="top">{t(expanded ? 'chat.message.promptDigest.hideOriginal' : 'chat.message.promptDigest.showOriginal')}</TooltipContent></Tooltip>
           : long && <button type="button" className="user-message-expand flex w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setExpanded(!expanded)}><IconChevronDown className={'size-3 '+(expanded ? 'rotate-180' : '')} aria-hidden="true" />{t(expanded ? 'chat.message.collapse' : 'chat.message.expandAll')}</button>}
       </div>}
       {!editing && !embedded && <div className="absolute right-0 top-full mt-1 hidden items-center justify-end gap-1.5 text-xs text-muted-foreground group-hover:flex">
@@ -229,7 +229,7 @@ function ChatRetryStatus({ state }: { state: ChatRetryState }) {
   const { t } = useCoreMessages()
   const attempt = state.attempt ? t(state.maxAttempts ? 'chat.message.retryAttemptOf' : 'chat.message.retryAttempt', { attempt: state.attempt, maxAttempts: state.maxAttempts }) : ''
   return <div className="flex min-h-7 items-start gap-1.5 text-sm text-muted-foreground" role="status" aria-live="polite" aria-atomic="true">
-    <IconLoader2 className="mt-0.5 size-4 shrink-0 animate-spin text-link motion-reduce:animate-none" aria-hidden="true" />
+    <IconLoader2 className="mt-0.5 size-4 shrink-0 animate-spin text-primary motion-reduce:animate-none" aria-hidden="true" />
     <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center gap-1.5"><span className="font-medium text-foreground">{t('chat.message.retrying')}</span>{attempt && <><span aria-hidden="true">·</span><span className="text-xs tabular-nums">{attempt}</span></>}</div>
       <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{t('chat.message.retryReason', { reason: t(chatErrorTitleKey(state.error)) })}</p>

@@ -42,6 +42,7 @@ const zhCN = {
     remove: '移除',
     removeConfirmTitle: '移除「{name}」？',
     removeConfirmDescription: '移除后，模型再操作这个应用时会重新征求你的同意。',
+    cancel: '取消',
     confirmRemove: '移除',
   },
   errors: {

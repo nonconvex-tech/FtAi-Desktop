@@ -1,6 +1,6 @@
 import { IconAlertTriangle, IconCheck } from "@tabler/icons-react"
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { Button, type ButtonProps } from "@ftai/design-system"
+import { Button, type ButtonProps } from "../components/Button"
 
 type Phase = "idle" | "pending" | "success" | "error"
 

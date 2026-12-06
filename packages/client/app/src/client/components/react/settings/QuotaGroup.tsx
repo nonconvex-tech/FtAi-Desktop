@@ -5,7 +5,7 @@ import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
-import { Button } from "@ftai/design-system";
+import { Button } from "../ui/Button";
 
 /** 账户页的本周期额度分组；只在登录后渲染，未登录的引导由账户行负责。 */
 export function QuotaGroup() {
@@ -98,8 +98,8 @@ export function QuotaGroup() {
       action={
         <Button
           variant="outline"
-          size="md"
-          className="shrink-0 gap-2 px-3"
+          size="sm"
+          className="h-8 shrink-0 gap-2 px-3"
           disabled={state.quotaLoading}
           onClick={() => {
             void personal.loadQuota();
@@ -129,8 +129,8 @@ export function QuotaGroup() {
           </p>
           <Button
             variant="outline"
-            size="md"
-            className="gap-2 px-3"
+            size="sm"
+            className="h-8 gap-2 px-3"
             onClick={() => {
               void personal.loadQuota();
             }}

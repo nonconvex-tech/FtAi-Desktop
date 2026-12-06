@@ -9,7 +9,7 @@ import type { FeatureRegistration } from "@/stores/react/features";
 import type { FeaturePlugin } from "@/services/plugin-manager.service";
 import { InternalUserMark } from "./settings/AccountSettings";
 import { localized, localizedText, useFeaturePlugin } from "./settings/FeatureDetail";
-import { Button } from "@ftai/design-system";
+import { Button } from "./ui/Button";
 import { FeatureBadge, FeaturePage } from "./ui/FeaturePage";
 
 /**
@@ -44,7 +44,7 @@ function FeatureOff({ plugin, registration }: { plugin: FeaturePlugin; registrat
       titleSuffix={internal ? <InternalUserMark /> : undefined}
       actions={
         shell.features.canOpenSettings(registration) ? (
-          <Button variant="outline" size="lg" onClick={() => shell.openSettings(registration.feature.id)}>
+          <Button variant="outline" size="sm" onClick={() => shell.openSettings(registration.feature.id)}>
             <IconSettings />
             {t("settings.features.openSettings")}
           </Button>
@@ -64,7 +64,7 @@ function FeatureOff({ plugin, registration }: { plugin: FeaturePlugin; registrat
           ) : null}
           <div className="mt-6">
             <Button
-              size="xl" variant="primary" disabled={busy}
+              disabled={busy}
               aria-label={t("settings.features.offPage.actionLabel", { name: title })}
               onClick={() => void setEnabled(true)}
             >

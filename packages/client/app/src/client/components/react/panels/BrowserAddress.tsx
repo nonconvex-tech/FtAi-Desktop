@@ -39,7 +39,8 @@ import {
   removeTrailingSuffix,
 } from "@/lib/browser/input-suffix";
 import { highlightMatches } from "@/lib/text-highlight";
-import { IconButton, Tooltip } from "@ftai/design-system";
+import { Button } from "../ui/Button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 
 export interface BrowserAddressHandle {
   focus(suggestions?: boolean): void;
@@ -611,7 +612,7 @@ export function BrowserAddress({
                   data-suggestion-index={index}
                   data-suggestion-kind={item.kind}
                   data-highlighted={selected ? "" : undefined}
-                  className="browser-suggestion group flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground outline-none"
+                  className="browser-suggestion group soft-ring flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground outline-none data-[highlighted]:soft-ring-active"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(item)}
                 >
@@ -644,20 +645,24 @@ export function BrowserAddress({
                   </div>
                   {/* 只有可删除的行有按钮，不占位；行悬停、高亮或按钮键盘聚焦时才显出 */}
                   {item.remove && (
-                    <Tooltip content={forget}>
-                      <IconButton
-                        type="button"
-                        size="xs"
-                        variant="subtle"
-                        label={forget}
-                        className="shrink-0 opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-data-[highlighted]:opacity-100"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          void model.remove(item);
-                        }}
-                        onMouseDown={(event) => event.preventDefault()}
-                        icon={<IconX className="size-3.5" />}
-                      />
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          type="button"
+                          size="icon-2xs"
+                          variant="ghost"
+                          aria-label={forget}
+                          className="shrink-0 text-muted-foreground opacity-0 focus-visible:opacity-100 group-hover:opacity-100 group-data-[highlighted]:opacity-100"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void model.remove(item);
+                          }}
+                          onMouseDown={(event) => event.preventDefault()}
+                        >
+                          <IconX className="size-3.5" />
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{forget}</TooltipContent>
                     </Tooltip>
                   )}
                 </div>

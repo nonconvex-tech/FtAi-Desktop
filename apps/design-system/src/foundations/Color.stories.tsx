@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import type { ReactNode } from "react"
 import { Page, Rule, Rules, Section } from "../docs/kit"
-import { cn } from "@ftai/design-system"
+import { cn } from "../lib/cn"
 
 const meta = { title: "基础/颜色 Color" } satisfies Meta
 export default meta
@@ -92,7 +92,6 @@ function Borders() {
         ["border-subtle", "border-border-subtle", "卡片内分隔线（6%）"],
         ["border", "border-border", "卡片、表格、面板外框（10%）"],
         ["border-strong", "border-border-strong", "输入框、悬停描边（18%）"],
-        ["border-control", "border-border-control", "复选框这类小控件的外框，对底色 ≥ 3:1（浅色 50%、深色 40%）"],
       ].map(([name, cls, use]) => (
         <div key={name} className="flex items-center gap-3">
           <div className={cn("h-9 w-16 shrink-0 rounded-md border bg-card", cls)} />
@@ -132,11 +131,11 @@ function StateLayers() {
 }
 
 const STATUS = [
-  { name: "primary", text: "text-link-strong", bg: "bg-primary/8", label: "进行中" },
-  { name: "success", text: "text-success-strong", bg: "bg-success/8", label: "已连接" },
-  { name: "warning", text: "text-warning-strong", bg: "bg-warning/8", label: "即将过期" },
-  { name: "destructive", text: "text-destructive-strong", bg: "bg-destructive/8", label: "同步失败" },
-  { name: "info", text: "text-info-strong", bg: "bg-info/8", label: "有更新" },
+  { name: "primary", text: "text-primary", bg: "bg-primary/10", label: "进行中" },
+  { name: "success", text: "text-success", bg: "bg-success/12", label: "已连接" },
+  { name: "warning", text: "text-warning", bg: "bg-warning/12", label: "即将过期" },
+  { name: "destructive", text: "text-destructive", bg: "bg-destructive/10", label: "同步失败" },
+  { name: "info", text: "text-info", bg: "bg-info/12", label: "有更新" },
 ]
 
 function StatusColors() {
@@ -213,7 +212,7 @@ export const 色板: Story = {
           <StateLayers />
         </BothThemes>
       </Section>
-      <Section title="状态色" note="文字直接用语义色；浅底用 /8 透明度，压在浅底上的小字用加深一档的 -strong（primary 用 link-strong）。">
+      <Section title="状态色" note="文字直接用语义色，浅底用 /10~/12 透明度。">
         <BothThemes>
           <StatusColors />
         </BothThemes>

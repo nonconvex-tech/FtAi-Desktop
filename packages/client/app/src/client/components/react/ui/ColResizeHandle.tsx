@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { ColResizeHandleProps } from "@ftai/plugin-sdk/app";
-import { cn, Tooltip } from "@ftai/design-system";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./Tooltip";
+import { cn } from "@/lib/utils";
 
 export function ColResizeHandle({
   tooltip,
@@ -80,9 +81,12 @@ export function ColResizeHandle({
     </div>
   );
   // 有提示文案就始终挂提示，禁用态悬停也能看到；disabled 切换不换元素树，悬停与拖拽状态不丢。
-  return (
-    <Tooltip content={tooltip} side={edge}>
-      {handle}
+  return tooltip ? (
+    <Tooltip>
+      <TooltipTrigger asChild>{handle}</TooltipTrigger>
+      <TooltipContent side={edge}>{tooltip}</TooltipContent>
     </Tooltip>
+  ) : (
+    handle
   );
 }

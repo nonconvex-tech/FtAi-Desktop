@@ -7,7 +7,7 @@ import { SettingsBreadcrumbs } from '@/components/react/settings/SettingsBreadcr
 import { ApplicationProvider } from '@/composables/react/useApplication'
 import { ShellProvider } from '@/composables/react/useShell'
 import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
-import { TooltipProvider } from '../packages/design-system/src/index.ts'
+import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { createApplication } from '@/stores/react/application'
 import { createFeatureHost } from '@/stores/react/feature-host'
 import { createFeatureRegistry } from '@/stores/react/features'

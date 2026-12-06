@@ -10,7 +10,7 @@ import { useConversationQuote } from '@/composables/react/useConversationQuote'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Message } from './Message'
-import { Button } from '@ftai/design-system'
+import { Button } from '../ui/Button'
 import { AnnotationEditor } from './AnnotationEditor'
 import { MessageEditCard } from './MessageEdit'
 import { TurnRail } from './TurnRail'
@@ -67,7 +67,7 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
     <div ref={host} data-chat-message-list className="react-chat-scroll-host min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto outline-none" aria-label={t('chatContent.messages')} tabIndex={-1}>
       <div ref={column} className="react-chat-content flex min-w-0 flex-col" style={bottomInset > 0 ? { paddingBottom: bottomInset } : undefined}>
         {history === 'loading' && <p role="status" className="py-4 text-xs text-muted-foreground">{t('chatContent.historyLoading')}</p>}
-        {history === 'error' && <div role="alert" className="py-4"><p className="text-sm">{t('chatContent.historyFailed')}</p><Button size="md" variant="ghost" onClick={() => { if (id) void application.chat.ensureHistory(id) }}>{t('common.retry')}</Button></div>}
+        {history === 'error' && <div role="alert" className="py-4"><p className="text-sm">{t('chatContent.historyFailed')}</p><Button size="xs" variant="ghost" onClick={() => { if (id) void application.chat.ensureHistory(id) }}>{t('common.retry')}</Button></div>}
         {entries.map((entry, index) => (
           <Message
             key={entry.message.id}

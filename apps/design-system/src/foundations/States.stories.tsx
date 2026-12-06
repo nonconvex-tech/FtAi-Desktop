@@ -2,7 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite"
 import { IconMessageCircle } from "@tabler/icons-react"
 import type { ReactNode } from "react"
 import { Page, Rule, Rules, Section } from "../docs/kit"
-import { cn } from "@ftai/design-system"
+import { cn } from "../lib/cn"
 
 const meta = { title: "基础/交互状态 States" } satisfies Meta
 export default meta
@@ -145,7 +145,6 @@ export const 状态对照: Story = {
         <Rules>
           <Rule>键盘聚焦的外框 2px、间隙 2px、强调色实线，对底色 ≥ 3:1。现有的 15% 软环在白底上约 1.3:1，键盘用户几乎看不见。</Rule>
           <Rule>选中与悬停可以叠加：选中行再悬停仍是选中底色，不再加深。</Rule>
-          <Rule>实心底（主色、危险）的悬停与按下在浅色、深色里都比静止更暗，一档比一档深，上面的白字对比只升不降。</Rule>
           <Rule>贴着容器边缘的列表行，焦点框向内收 2px，避免被滚动容器裁掉。</Rule>
           <Rule kind="dont">不要用改变字号、边框粗细或位移表达悬停，会让周围内容跳动。</Rule>
           <Rule kind="dont">禁用控件不要隐藏：保留位置，在 Tooltip 里说明为什么不可用。</Rule>

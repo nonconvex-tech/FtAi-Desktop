@@ -17,11 +17,11 @@ test('开关文件读不了时带上原因；其余失败给笼统的说明', as
   f.personal.memory.isEnabled.mockRejectedValueOnce(new AutoMemoryError('stateUnreadable', 'memories.json is not valid JSON'))
   await f.app.personalSettings!.loadMemory()
   expect(f.app.personalSettings!.store.getState().memoryLoaded).toBe(false)
-  expect(f.app.foundation.notices.store.getState().notices[0]?.message).toBe(f.app.foundation.messages.t('settings.personalization.memory.auto.stateUnreadable', { detail: 'memories.json is not valid JSON' }))
+  expect(f.app.foundation.notices.store.getState().notice?.message).toBe(f.app.foundation.messages.t('settings.personalization.memory.auto.stateUnreadable', { detail: 'memories.json is not valid JSON' }))
   await f.app.personalSettings!.loadMemory()
   f.personal.memory.setEnabled.mockRejectedValueOnce(new AutoMemoryError('failed', 'connection closed'))
   await f.app.personalSettings!.setMemory(true)
-  expect(f.app.foundation.notices.store.getState().notices[0]?.message).toBe(f.app.foundation.messages.t('settings.personalization.memory.auto.updateFailed'))
+  expect(f.app.foundation.notices.store.getState().notice?.message).toBe(f.app.foundation.messages.t('settings.personalization.memory.auto.updateFailed'))
 })
 
 test('定期整理记忆开关默认开启，可读取并切换', async () => {

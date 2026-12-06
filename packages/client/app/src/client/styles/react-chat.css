@@ -39,6 +39,7 @@
 .react-chat-quote-menu { position: fixed; z-index: 15; }
 .react-chat-selection ::selection { background: color-mix(in srgb, var(--primary) 40%, transparent); }
 
+.react-image-lightbox { background: transparent; border: 0; box-shadow: none; }
 /* 全局 * { cursor: default !important } 会盖掉 cursor-* 工具类，连子元素（img）一起逐个覆盖：
    能点开灯箱的图用放大镜（对齐 Claude Code），灯箱放大后可拖动时用抓手、拖动中用握拳。 */
 .image-zoom-in, .image-zoom-in * { cursor: zoom-in !important; }
@@ -84,8 +85,8 @@
   z-index: 10;
   width: 6px;
   border-radius: 999px;
-  /* 颜色同全局滚动条（index.css 的 *:hover）：显现时指针总在聊天区里，取悬停态的 --border-strong。 */
-  background: var(--border-strong);
+  /* 颜色同全局滚动条（index.css 的 *:hover）：显现时指针总在聊天区里，取悬停态的 --border-heavy。 */
+  background: var(--border-heavy);
   opacity: 0;
   pointer-events: none;
   /* 规范只保留 thumb 的淡入淡出与几何过渡，悬停变色即时切换。 */

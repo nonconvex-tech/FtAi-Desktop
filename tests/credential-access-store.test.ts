@@ -28,6 +28,6 @@ it("撤销失败时提示，忙碌状态随之清掉", async () => {
   const { service, notices, access } = model();
   vi.mocked(service.revoke).mockRejectedValueOnce(new Error("disk full"));
   expect(await access.revoke(request)).toBe(false);
-  expect(notices.store.getState().notices[0]?.message).toBe("settings.pluginManager.credentials.saveFailed");
+  expect(notices.store.getState().notice?.message).toBe("settings.pluginManager.credentials.saveFailed");
   expect(access.store.getState().busy.size).toBe(0);
 });

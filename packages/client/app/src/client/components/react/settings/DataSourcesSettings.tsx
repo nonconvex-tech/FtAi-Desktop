@@ -28,16 +28,17 @@ import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { InternalUserMark } from "./AccountSettings";
+import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { Switch } from "../ui/Switch";
+import { Tooltip, TooltipTrigger, TooltipContent } from "../ui/Tooltip";
 import {
-  Button,
   Dialog,
-  DialogBody,
   DialogContent,
-  IconButton,
-  Input,
-  Switch,
-  Tooltip,
-} from "@ftai/design-system";
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "../ui/Dialog";
 
 /** 源列表标题后的状态徽标 */
 const BADGE =
@@ -169,8 +170,8 @@ export function DataSourcesSettings() {
               <Switch
                 checked={enabled!.enabled}
                 aria-label={t("settings.dataSources.detail.enableTitle")}
-                onChange={(event) => {
-                  void controller.enabled(source.id, event.currentTarget.checked);
+                onCheckedChange={(value) => {
+                  void controller.enabled(source.id, value);
                 }}
               />
             }
@@ -200,8 +201,8 @@ export function DataSourcesSettings() {
               action={
                 <Button
                   variant="outline"
-                  size="md"
-                  className="shrink-0 gap-2 px-3"
+                  size="sm"
+                  className="h-8 shrink-0 gap-2 px-3"
                   disabled={busy}
                   onClick={() => {
                     void controller.install(update);
@@ -223,8 +224,8 @@ export function DataSourcesSettings() {
             action={
               <Button
                 variant="destructive"
-                size="md"
-                className="shrink-0 gap-2 px-3"
+                size="sm"
+                className="h-8 shrink-0 gap-2 px-3"
                 disabled={busy}
                 onClick={() => {
                   void controller.uninstall(source.id);
@@ -253,8 +254,8 @@ export function DataSourcesSettings() {
               action={
                 <Button
                   variant="outline"
-                  size="md"
-                  className="shrink-0 gap-2 px-3"
+                  size="sm"
+                  className="h-8 shrink-0 gap-2 px-3"
                   onClick={() => shell.openSettings("account")}
                 >
                   <IconShieldCheck className="size-4" />
@@ -281,9 +282,8 @@ export function DataSourcesSettings() {
                 action={
                   canAuthorize && (
                     <Button
-                      variant="primary"
-                      size="md"
-                      className="shrink-0 gap-2 px-3"
+                      size="sm"
+                      className="h-8 shrink-0 gap-2 px-3"
                       disabled={state.busy.has("origin")}
                       onClick={() => {
                         setOriginError(null);
@@ -342,58 +342,64 @@ export function DataSourcesSettings() {
                           ? t("settings.dataSources.credentials.tokenLabel")
                           : field}
                       </label>
-                      <Input
-                        size="lg"
-                        type={show ? "text" : "password"}
-                        autoComplete="off"
-                        aria-label={
-                          field === BEARER_TOKEN_FIELD
-                            ? t("settings.dataSources.credentials.tokenLabel")
-                            : field
-                        }
-                        placeholder={
-                          configured.includes(field)
-                            ? t(
-                                "settings.dataSources.credentials.placeholderConfigured",
-                              )
-                            : ftshareSignedIn &&
-                                field.toUpperCase() === "FTSHARE_API_KEY"
+                      <div className="relative">
+                        <Input
+                          type={show ? "text" : "password"}
+                          autoComplete="off"
+                          className="pr-10"
+                          aria-label={
+                            field === BEARER_TOKEN_FIELD
+                              ? t("settings.dataSources.credentials.tokenLabel")
+                              : field
+                          }
+                          placeholder={
+                            configured.includes(field)
                               ? t(
-                                  "settings.dataSources.credentials.placeholderAccountKey",
+                                  "settings.dataSources.credentials.placeholderConfigured",
                                 )
-                              : t(
-                                  "settings.dataSources.credentials.placeholderEmpty",
-                                )
-                        }
-                        value={draft[field] ?? ""}
-                        onChange={(event) =>
-                          setDraft({ ...draft, [field]: event.target.value })
-                        }
-                        suffix={
-                          <Tooltip
-                            content={t(
-                              show
-                                ? "settings.dataSources.credentials.hide"
-                                : "settings.dataSources.credentials.show",
-                            )}
-                          >
-                            <IconButton
+                              : ftshareSignedIn &&
+                                  field.toUpperCase() === "FTSHARE_API_KEY"
+                                ? t(
+                                    "settings.dataSources.credentials.placeholderAccountKey",
+                                  )
+                                : t(
+                                    "settings.dataSources.credentials.placeholderEmpty",
+                                  )
+                          }
+                          value={draft[field] ?? ""}
+                          onChange={(event) =>
+                            setDraft({ ...draft, [field]: event.target.value })
+                          }
+                        />
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
                               variant="ghost"
-                              size="sm"
-                              label={t(
+                              size="icon-xs"
+                              className="absolute right-1.5 top-1/2 -translate-y-1/2"
+                              aria-label={t(
                                 show
                                   ? "settings.dataSources.credentials.hide"
                                   : "settings.dataSources.credentials.show",
                               )}
                               onClick={() => setShow(!show)}
-                             icon={show ? (
-                                <IconEyeOff />
+                            >
+                              {show ? (
+                                <IconEyeOff className="size-4" />
                               ) : (
-                                <IconEye />
-                              )} />
-                          </Tooltip>
-                        }
-                      />
+                                <IconEye className="size-4" />
+                              )}
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent side="top">
+                            {t(
+                              show
+                                ? "settings.dataSources.credentials.hide"
+                                : "settings.dataSources.credentials.show",
+                            )}
+                          </TooltipContent>
+                        </Tooltip>
+                      </div>
                     </div>
                   ))}
                   <div className="flex items-center justify-between gap-4">
@@ -413,8 +419,8 @@ export function DataSourcesSettings() {
                     <div className="flex shrink-0 gap-2">
                       <Button
                         variant="outline"
-                        size="md"
-                        className="shrink-0 gap-2 px-3"
+                        size="sm"
+                        className="h-8 shrink-0 gap-2 px-3"
                         disabled={credentialBusy || !configured.length}
                         onClick={() => {
                           void controller
@@ -429,9 +435,8 @@ export function DataSourcesSettings() {
                         {t("settings.dataSources.credentials.clear")}
                       </Button>
                       <Button
-                        variant="primary"
-                        size="md"
-                        className="shrink-0 gap-2 px-3"
+                        size="sm"
+                        className="h-8 shrink-0 gap-2 px-3"
                         disabled={
                           credentialBusy ||
                           !Object.values(draft).some((value) => value.trim())
@@ -496,8 +501,8 @@ export function DataSourcesSettings() {
                     }
                     disabled={!enabled!.enabled}
                     aria-label={category.title}
-                    onChange={(event) => {
-                      void controller.enabled(source.id, event.currentTarget.checked, category.id);
+                    onCheckedChange={(value) => {
+                      void controller.enabled(source.id, value, category.id);
                     }}
                   />
                 }
@@ -557,7 +562,7 @@ export function DataSourcesSettings() {
                       )
                     )}
                     {controller.updateFor(source.id) && (
-                      <span className={`${BADGE} bg-primary/10 text-link`}>
+                      <span className={`${BADGE} bg-primary/10 text-primary`}>
                         {t("settings.dataSources.badges.updateAvailable")}
                       </span>
                     )}
@@ -584,8 +589,8 @@ export function DataSourcesSettings() {
                 action={
                   <Button
                     variant="outline"
-                    size="md"
-                    className="shrink-0 gap-2 px-3"
+                    size="sm"
+                    className="h-8 shrink-0 gap-2 px-3"
                     disabled={!source.supported}
                     onClick={() => shell.setSettingsDetail(source.id)}
                   >
@@ -601,9 +606,8 @@ export function DataSourcesSettings() {
       <SettingsGroup variant="plain">
         <div className="settings-list-actions">
           <Button
-            variant="primary"
-            size="md"
-            className="shrink-0 gap-2 px-3"
+            size="sm"
+            className="h-8 shrink-0 gap-2 px-3"
             onClick={() => controller.market(true)}
           >
             <IconBuildingStore className="size-4" />
@@ -611,8 +615,8 @@ export function DataSourcesSettings() {
           </Button>
           <Button
             variant="outline"
-            size="md"
-            className="shrink-0 gap-2 px-3"
+            size="sm"
+            className="h-8 shrink-0 gap-2 px-3"
             disabled={refreshing}
             onClick={() => {
               void controller.refresh(true);
@@ -645,166 +649,166 @@ function DataSourceMarket() {
       open={state.marketOpen}
       onOpenChange={(value) => controller.market(value)}
     >
-      <DialogContent
-        size="lg"
-        title={t("settings.dataSources.market.title")}
-        description={t("settings.dataSources.market.description")}
-      >
-        <DialogBody className="grid gap-4">
-          {/* 刷新时已有条目继续显示，只有还没有条目时才显示加载 */}
-          {loading && !entries.length ? (
-            <div
-              role="status"
-              aria-label={t("settings.dataSources.market.loading")}
-              className="flex items-center justify-center py-6 text-muted-foreground"
-            >
-              <IconLoader2 className="size-5 animate-spin" />
-            </div>
-          ) : failed && !entries.length ? (
-            <div className="flex flex-col items-center gap-3 py-5">
-              <p className="text-sm text-muted-foreground">
-                {t("settings.dataSources.market.loadFailed")}
-              </p>
-              <Button
-                variant="outline"
-                size="md"
-                className="gap-2 px-3"
-                onClick={() => {
-                  void controller.loadMarket(true);
-                }}
-              >
-                <IconRefresh className="size-4" />
-                {t("settings.dataSources.market.retry")}
-              </Button>
-            </div>
-          ) : !entries.length ? (
-            <p className="py-5 text-center text-sm text-muted-foreground">
-              {t("settings.dataSources.market.empty")}
+      <DialogContent className="max-w-xl">
+        <DialogHeader>
+          <DialogTitle>{t("settings.dataSources.market.title")}</DialogTitle>
+          <DialogDescription>
+            {t("settings.dataSources.market.description")}
+          </DialogDescription>
+        </DialogHeader>
+        {/* 刷新时已有条目继续显示，只有还没有条目时才显示加载 */}
+        {loading && !entries.length ? (
+          <div
+            role="status"
+            aria-label={t("settings.dataSources.market.loading")}
+            className="flex items-center justify-center py-6 text-muted-foreground"
+          >
+            <IconLoader2 className="size-5 animate-spin" />
+          </div>
+        ) : failed && !entries.length ? (
+          <div className="flex flex-col items-center gap-3 py-5">
+            <p className="text-sm text-muted-foreground">
+              {t("settings.dataSources.market.loadFailed")}
             </p>
-          ) : (
-            // 两侧 4px 留白让行内按钮的聚焦环不被滚动区裁掉。
-            <div className="-mx-1 max-h-[60vh] overflow-y-auto px-1">
-              <div
-                role="list"
-                className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card"
-              >
-                {entries.map((entry) => {
-                  // 展示要装的版本；没有能装的版本时展示最新的（它的 minAppVersion 就是「需升级」的原因）
-                  const shown =
-                      entry.versions.find(
-                        (version) => version.version === entry.targetVersion,
-                      ) ?? entry.versions[0],
-                    name = resolveDataSourceDisplay(
-                      shown.locales,
-                      entry.id,
-                      messages.locale(),
-                    ),
-                    busy = state.busy.has(`source:${entry.id}`),
-                    // 安装即授权：只有可安装的行才提示将授权的地址，已在名单里的地址不再提示。
-                    origin =
-                      entry.status === "notInstalled" &&
-                      shown.ssoOrigin &&
-                      !sso.origins?.includes(shown.ssoOrigin)
-                        ? shown.ssoOrigin
-                        : null,
-                    description = [
-                      name.description,
-                      shown.itemCount === undefined
-                        ? ""
-                        : t("settings.dataSources.itemCount", {
-                            count: shown.itemCount,
-                          }),
-                    ]
-                      .filter(Boolean)
-                      .join(" · ");
-                  return (
-                    <div
-                      key={entry.id}
-                      role="listitem"
-                      className="flex items-center gap-3 px-3 py-2.5"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <span className="min-w-0 truncate text-sm font-medium">
-                            {name.name}
-                          </span>
-                          <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                            v{shown.version}
-                          </span>
-                          {shown.visibility === "internal" && <InternalUserMark />}
-                        </div>
-                        {description && (
-                          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                            {description}
-                          </p>
-                        )}
-                        {origin && (
-                          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-                            {t("settings.dataSources.market.ssoOriginHint", {
-                              origin,
-                            })}
-                          </p>
-                        )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-2 px-3"
+              onClick={() => {
+                void controller.loadMarket(true);
+              }}
+            >
+              <IconRefresh className="size-4" />
+              {t("settings.dataSources.market.retry")}
+            </Button>
+          </div>
+        ) : !entries.length ? (
+          <p className="py-5 text-center text-sm text-muted-foreground">
+            {t("settings.dataSources.market.empty")}
+          </p>
+        ) : (
+          // 两侧 4px 留白让行内按钮的聚焦环不被滚动区裁掉。
+          <div className="-mx-1 max-h-[60vh] overflow-y-auto px-1">
+            <div
+              role="list"
+              className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card"
+            >
+              {entries.map((entry) => {
+                // 展示要装的版本；没有能装的版本时展示最新的（它的 minAppVersion 就是「需升级」的原因）
+                const shown =
+                    entry.versions.find(
+                      (version) => version.version === entry.targetVersion,
+                    ) ?? entry.versions[0],
+                  name = resolveDataSourceDisplay(
+                    shown.locales,
+                    entry.id,
+                    messages.locale(),
+                  ),
+                  busy = state.busy.has(`source:${entry.id}`),
+                  // 安装即授权：只有可安装的行才提示将授权的地址，已在名单里的地址不再提示。
+                  origin =
+                    entry.status === "notInstalled" &&
+                    shown.ssoOrigin &&
+                    !sso.origins?.includes(shown.ssoOrigin)
+                      ? shown.ssoOrigin
+                      : null,
+                  description = [
+                    name.description,
+                    shown.itemCount === undefined
+                      ? ""
+                      : t("settings.dataSources.itemCount", {
+                          count: shown.itemCount,
+                        }),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
+                return (
+                  <div
+                    key={entry.id}
+                    role="listitem"
+                    className="flex items-center gap-3 px-3 py-2.5"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 truncate text-sm font-medium">
+                          {name.name}
+                        </span>
+                        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                          v{shown.version}
+                        </span>
+                        {shown.visibility === "internal" && <InternalUserMark />}
                       </div>
-                      {/* 客户端装不上 / 已安装且无更新：只读状态文本，与按钮同高保持行高一致 */}
-                      {entry.status === "incompatible" ? (
-                        <span
-                          title={
-                            shown.minAppVersion
-                              ? t("settings.dataSources.market.requiresVersion", {
-                                  version: shown.minAppVersion,
-                                  current: __APP_VERSION__,
-                                })
-                              : undefined
-                          }
-                          className="inline-flex h-8 shrink-0 items-center gap-1.5 px-3 text-xs text-muted-foreground"
-                        >
-                          <IconCircleArrowUp className="size-3.5" />
-                          {t("settings.dataSources.market.requiresUpdate")}
-                        </span>
-                      ) : entry.status === "installed" ? (
-                        <span className="inline-flex h-8 shrink-0 items-center gap-1.5 px-3 text-xs text-muted-foreground">
-                          <IconCheck className="size-3.5" />
-                          {t("settings.dataSources.market.installed")}
-                        </span>
-                      ) : (
-                        <Button
-                          variant={
-                            entry.status === "updateAvailable" ? "outline" : "primary"
-                          }
-                          size="md"
-                          className="shrink-0 gap-2 px-3"
-                          disabled={busy}
-                          onClick={() => {
-                            void controller.install(entry, origin ? [origin] : []);
-                          }}
-                        >
-                          {busy ? (
-                            <IconLoader2 className="size-4 animate-spin" />
-                          ) : (
-                            <IconDownload className="size-4" />
-                          )}
-                          {t(
-                            entry.status === "updateAvailable"
-                              ? "settings.dataSources.market.update"
-                              : origin
-                                ? "settings.dataSources.market.installAndAuthorize"
-                                : "settings.dataSources.market.install",
-                          )}
-                        </Button>
+                      {description && (
+                        <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                          {description}
+                        </p>
+                      )}
+                      {origin && (
+                        <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                          {t("settings.dataSources.market.ssoOriginHint", {
+                            origin,
+                          })}
+                        </p>
                       )}
                     </div>
-                  );
-                })}
-              </div>
+                    {/* 客户端装不上 / 已安装且无更新：只读状态文本，与按钮同高保持行高一致 */}
+                    {entry.status === "incompatible" ? (
+                      <span
+                        title={
+                          shown.minAppVersion
+                            ? t("settings.dataSources.market.requiresVersion", {
+                                version: shown.minAppVersion,
+                                current: __APP_VERSION__,
+                              })
+                            : undefined
+                        }
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 px-3 text-xs text-muted-foreground"
+                      >
+                        <IconCircleArrowUp className="size-3.5" />
+                        {t("settings.dataSources.market.requiresUpdate")}
+                      </span>
+                    ) : entry.status === "installed" ? (
+                      <span className="inline-flex h-8 shrink-0 items-center gap-1.5 px-3 text-xs text-muted-foreground">
+                        <IconCheck className="size-3.5" />
+                        {t("settings.dataSources.market.installed")}
+                      </span>
+                    ) : (
+                      <Button
+                        variant={
+                          entry.status === "updateAvailable" ? "outline" : "default"
+                        }
+                        size="sm"
+                        className="h-8 shrink-0 gap-2 px-3"
+                        disabled={busy}
+                        onClick={() => {
+                          void controller.install(entry, origin ? [origin] : []);
+                        }}
+                      >
+                        {busy ? (
+                          <IconLoader2 className="size-4 animate-spin" />
+                        ) : (
+                          <IconDownload className="size-4" />
+                        )}
+                        {t(
+                          entry.status === "updateAvailable"
+                            ? "settings.dataSources.market.update"
+                            : origin
+                              ? "settings.dataSources.market.installAndAuthorize"
+                              : "settings.dataSources.market.install",
+                        )}
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
-          )}
-          {state.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {state.error}
-            </p>
-          )}
-        </DialogBody>
+          </div>
+        )}
+        {state.error && (
+          <p role="alert" className="text-sm text-destructive">
+            {state.error}
+          </p>
+        )}
       </DialogContent>
     </Dialog>
   );

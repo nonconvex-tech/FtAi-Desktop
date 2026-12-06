@@ -11,8 +11,10 @@ import { useOptionalShell } from '@/composables/react/useShell'
 import { logger } from '@/lib/logger'
 import { isMac } from '@/lib/platform'
 import { formatShortcut, type KeybindingId } from '@/lib/keybinding-utils'
-import { useShortcutLabel } from '@/composables/react/useShortcutLabel'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, IconButton, Tooltip } from '@ftai/design-system'
+import { Button } from '../ui/Button'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '../ui/DropdownMenu'
+import { ShortcutHint } from '../common/ShortcutHint'
 
 export const NON_MACOS_MENU_HEIGHT = 36
 const TRAFFIC_LIGHT_TRAILING_GAP = 22
@@ -27,15 +29,16 @@ export function windowTitlebarGeometry(shell: ReactShell) {
   }
 }
 function WindowButton({ label, shortcut, onClick, expanded, disabled, children }: { label: string; shortcut: KeybindingId; onClick(): void; expanded?: boolean; disabled?: boolean; children: ReactNode }) {
-  const shortcutLabel = useShortcutLabel(shortcut)
-  return <Tooltip content={label} shortcut={shortcutLabel} side="bottom"><IconButton variant="subtle" size="md" className="window-navigation-control window-no-drag disabled:opacity-25" disabled={disabled} label={label} aria-expanded={expanded} onClick={onClick} icon={children} /></Tooltip>
+  return <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="window-navigation-control window-no-drag icon-button-tertiary rounded-md hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong disabled:opacity-25 [&_svg]:size-4" disabled={disabled} aria-label={label} aria-expanded={expanded} onClick={onClick}>{children}</Button></TooltipTrigger>
+    <TooltipContent side="bottom" className="flex items-center gap-1.5">{label}<ShortcutHint actionId={shortcut} /></TooltipContent></Tooltip>
 }
 /** window：macOS 窗口栏导航组里的 32px 控件；page：非 macOS 页面顶栏标题前的 28px 控件（窗口栏是菜单行，放不下它）。 */
 export function NewChatButton({ application, placement }: { application: ReactApplication; placement: 'window' | 'page' }) {
-  const { t } = useCoreMessages(), shell = useOptionalShell(), newChatShortcut = useShortcutLabel('newChat')
+  const { t } = useCoreMessages(), shell = useOptionalShell()
   const start = () => { if (shell) shell.sidebar.newChat(); else application.chatNavigation.newChat() }
   return placement === 'window' ? <WindowButton label={t('sidebar.newChat')} shortcut="newChat" onClick={start}><IconEdit /></WindowButton>
-    : <Tooltip content={t('sidebar.newChat')} shortcut={newChatShortcut} side="bottom"><IconButton variant="subtle" size="sm" className="window-no-drag me-(--page-toolbar-action-gap)" label={t('sidebar.newChat')} onClick={start} icon={<IconEdit />} /></Tooltip>
+    : <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="page-toolbar-button window-no-drag me-(--page-toolbar-action-gap) [&_svg]:size-4" aria-label={t('sidebar.newChat')} onClick={start}><IconEdit /></Button></TooltipTrigger>
+      <TooltipContent side="bottom" className="flex items-center gap-1.5">{t('sidebar.newChat')}<ShortcutHint actionId="newChat" /></TooltipContent></Tooltip>
 }
 export function WindowNavigation({ application, shell, mac, showNewChat }: { application: ReactApplication; shell: ReactShell; mac: boolean; showNewChat: boolean }) {
   const history = useStore(shell.history.store)
@@ -78,7 +81,7 @@ export function WindowPage({ back, children, ...props }: ComponentPropsWithoutRe
   const { t } = useCoreMessages()
   return <main {...props} className="window-drag-region flex h-screen flex-col bg-background text-foreground">
     <header className="relative z-20 shrink-0" style={{ height: WINDOW_TITLEBAR_HEIGHT }}>
-      {back && <Tooltip content={t('common.back')} side="bottom"><IconButton variant="subtle" size="sm" className="window-no-drag absolute" style={{ left: WINDOW_TITLEBAR_BUTTON_LEFT, top: WINDOW_TITLEBAR_BUTTON_TOP }} label={t('common.back')} onClick={back} icon={<IconArrowLeft />} /></Tooltip>}
+      {back && <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="window-no-drag absolute text-muted-foreground hover:text-foreground" style={{ left: WINDOW_TITLEBAR_BUTTON_LEFT, top: WINDOW_TITLEBAR_BUTTON_TOP }} aria-label={t('common.back')} onClick={back}><IconArrowLeft /></Button></TooltipTrigger><TooltipContent side="bottom">{t('common.back')}</TooltipContent></Tooltip>}
       {/* 非 macOS 的窗口控制是门户到 body 的浮层，同 WindowMenuBar 在拖窗区域内为它让位。 */}
       {!isMac && <div className="window-no-drag absolute inset-y-0 right-0 w-(--window-controls-width)" />}
     </header>
@@ -128,8 +131,8 @@ export function WindowMenuBar({ application, shell, features, children }: { appl
   ] })
   return <div className="react-shell-window-menu window-drag-region fixed inset-x-0 top-0 z-40 flex select-none items-center overflow-hidden bg-(--sidebar)">
     {children}<div className="window-no-drag flex min-w-0 items-center">{groups.map(group => <DropdownMenu key={group.key}><DropdownMenuTrigger asChild><button type="button" className="window-no-drag rounded-md px-2.5 py-1 text-nav leading-5 text-foreground/85 hover:bg-sidebar-row-fill hover:text-foreground data-[state=open]:bg-sidebar-row-fill data-[state=open]:text-foreground">{t(`appMenu.${group.key}`)}</button></DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="bottom" sideOffset={4}>{group.items.map((item, index) => item === 'separator' ? <DropdownMenuSeparator key={index} />
-        : <DropdownMenuItem key={item.key} shortcut={item.shortcut ? formatShortcut(item.shortcut) : undefined} onSelect={item.run}>{item.label ?? t(`appMenu.${item.key}`)}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>)}</div>
+      <DropdownMenuContent align="start" side="bottom" sideOffset={4} className="min-w-44 p-1">{group.items.map((item, index) => item === 'separator' ? <DropdownMenuSeparator key={index} />
+        : <DropdownMenuItem key={item.key} className="cursor-pointer" onSelect={item.run}>{item.label ?? t(`appMenu.${item.key}`)}{item.shortcut && <DropdownMenuShortcut>{formatShortcut(item.shortcut)}</DropdownMenuShortcut>}</DropdownMenuItem>)}</DropdownMenuContent></DropdownMenu>)}</div>
     {/* 为窗口控制让位：no-drag 只能在拖窗区域的后代里挖洞，兄弟浮层穿不透命中测试。 */}
     <div className="window-no-drag absolute inset-y-0 right-0 w-(--window-controls-width)" />
   </div>
@@ -142,5 +145,5 @@ export function WindowControls({ shell }: { shell: ReactShell }) {
     { key: 'minimize', icon: <IconMinus className="size-4" />, run: () => shell.windowChrome.minimize() },
     { key: maximized ? 'restore' : 'maximize', icon: maximized ? <IconSquares className="size-3.5" /> : <IconSquare className="size-3.5" />, run: () => shell.windowChrome.toggleMaximize() },
     { key: 'close', icon: <IconX className="size-4" />, run: () => shell.windowChrome.close() },
-  ].map(item => <Tooltip key={item.key} content={t(`windowControls.${item.key}`)} side="bottom"><button type="button" className={`window-no-drag inline-flex w-(--window-controls-button-width) items-center justify-center text-muted-foreground ${item.key === 'close' ? 'hover:bg-destructive-solid hover:text-destructive-foreground' : 'hover:bg-accent/60 hover:text-foreground'}`} aria-label={t(`windowControls.${item.key}`)} onClick={item.run}>{item.icon}</button></Tooltip>)}</div>
+  ].map(item => <Tooltip key={item.key}><TooltipTrigger asChild><button type="button" className={`window-no-drag inline-flex w-(--window-controls-button-width) items-center justify-center text-muted-foreground ${item.key === 'close' ? 'hover:bg-destructive hover:text-white' : 'hover:bg-accent/60 hover:text-foreground'}`} aria-label={t(`windowControls.${item.key}`)} onClick={item.run}>{item.icon}</button></TooltipTrigger><TooltipContent side="bottom">{t(`windowControls.${item.key}`)}</TooltipContent></Tooltip>)}</div>
 }

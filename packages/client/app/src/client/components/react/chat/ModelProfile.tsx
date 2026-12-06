@@ -1,9 +1,9 @@
 import type { ReactElement } from 'react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { cn } from '@ftai/design-system'
+import { cn } from '@/lib/utils'
 import type { ModelTag } from '@/types/host/models'
 import type { ProviderModel } from '@/types/provider'
-import { HoverCard, HoverCardContent, HoverCardTrigger } from '@ftai/design-system'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 const TAG_LABELS: Record<ModelTag, string> = {
   recommended: 'chat.composer.modelProfile.tagRecommended',
@@ -72,18 +72,18 @@ export function ModelProfileDetails({ model }: { model: ProviderModel }) {
 }
 
 /**
- * 给模型菜单的一行包上资料卡，悬停或聚焦到这一行时展开。资料是带名称、说明与能力表的卡片，
- * 设计系统的 Tooltip 只作单行标签（反色、最宽 240px），所以用 HoverCard：卡片开着时按 Esc 先关卡片，再按一次才关菜单。
+ * 给模型菜单的一行包上资料卡，悬停或键盘聚焦到这一行时展开。用 Tooltip 而不是 HoverCard：卡片开着时按 Esc，
+ * HoverCard 只关卡片、菜单要再按一次才关；Tooltip 在同一次 Esc 里撤下自己并把按键交给菜单，读屏也能读到内容。
  * 没有资料的模型（第三方提供方的都没有）原样返回这一行。
  */
 export function ModelProfileCard({ model, children }: { model: ProviderModel; children: ReactElement }) {
   if (!model.profile) return children
   return (
-    <HoverCard>
-      <HoverCardTrigger asChild>{children}</HoverCardTrigger>
-      <HoverCardContent side="left" align="start" sideOffset={8}>
+    <Tooltip>
+      <TooltipTrigger asChild>{children}</TooltipTrigger>
+      <TooltipContent side="left" align="start" sideOffset={8} className="w-64 p-3 text-xs">
         <ModelProfileDetails model={model} />
-      </HoverCardContent>
-    </HoverCard>
+      </TooltipContent>
+    </Tooltip>
   )
 }

@@ -3,7 +3,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useOptionalShell } from '@/composables/react/useShell'
 import type { Session, SessionApp } from '@/types'
-import { Button } from '@ftai/design-system'
+import { Button } from '../ui/Button'
 import { useChatFeatures } from './context'
 import { InteractionOverlay } from './InteractionOverlay'
 
@@ -27,7 +27,7 @@ export function AppSessionNotice({ session, app, globalKeyboardNavigation }: { s
         ? <InteractionOverlay sessionId={session.id} globalKeyboardNavigation={globalKeyboardNavigation} />
         : <div role="status" className="react-composer-card flex items-center gap-3 px-4 py-3">
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t('chat.appSession.notice', { name })}</p>
-          {view && shell && <Button variant="outline" size="md" className="shrink-0" onClick={() => shell.openView(view)}>{t('chat.appSession.open', { name })}</Button>}
+          {view && shell && <Button variant="outline" size="xs" className="shrink-0" onClick={() => shell.openView(view)}>{t('chat.appSession.open', { name })}</Button>}
         </div>}
     </div>
   </div>

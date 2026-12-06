@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { IconX } from "@tabler/icons-react";
-import { cn } from "@ftai/design-system";
-import { Button, IconButton, Tooltip } from "@ftai/design-system";
+import { cn } from "@/lib/utils";
+import { Button } from "./Button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./Tooltip";
 
 export interface WorkspaceBannerAction {
   label: string;
@@ -69,8 +70,8 @@ export function WorkspaceBanner({
         {action && (
           <Button
             variant="link"
-            size="lg"
-            className="ms-2 px-0 align-baseline"
+            size="xs"
+            className="ms-2 h-auto px-0 align-baseline text-sm leading-5"
             onClick={action.onClick}
           >
             {action.label}
@@ -78,15 +79,19 @@ export function WorkspaceBanner({
         )}
       </p>
       {dismiss && (
-        <Tooltip content={dismiss.label} side="bottom">
-          <IconButton
-            size="xs"
-            variant="subtle"
-            className="-my-0.5 shrink-0"
-            label={dismiss.label}
-            onClick={dismiss.onClick}
-            icon={<IconX />}
-          />
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon-2xs"
+              variant="ghost"
+              className="icon-button-tertiary -my-0.5 shrink-0"
+              aria-label={dismiss.label}
+              onClick={dismiss.onClick}
+            >
+              <IconX />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{dismiss.label}</TooltipContent>
         </Tooltip>
       )}
     </div>

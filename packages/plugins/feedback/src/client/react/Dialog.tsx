@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { IconCheck, IconCircleCheck, IconFileText, IconLoader2, IconPhotoPlus, IconX } from '@tabler/icons-react'
+import { IconCheck, IconChevronRight, IconCircleCheck, IconFileText, IconLoader2, IconPhotoPlus, IconX } from '@tabler/icons-react'
 import {
   Button,
   Input,
   Textarea,
   Dialog,
-  DialogBody,
   DialogContent,
+  DialogHeader,
   DialogFooter,
-  Disclosure,
+  DialogTitle,
+  DialogDescription,
   useMessages,
   useChat,
 } from '@ftai/plugin-sdk/app'
@@ -58,12 +59,14 @@ function previewSummary(preview: FeedbackSessionPreview, messages: Messages) {
   ].join(' · ')
 }
 
-/**
- * 可展开的一行：附加的上下文与工具调用默认收起，展开看原文。
- * -ms-2.5 让箭头与上方文字左对齐，ps-7 让原文与标题文字对齐。
- */
-function Expandable({ summary, children }: { summary: ReactNode; children: ReactNode }) {
-  return <Disclosure size="xs" label={summary} className="-ms-2.5" contentClassName="mt-1.5 space-y-1.5 ps-7">{children}</Disclosure>
+/** 可展开的一行：附加的上下文与工具调用默认收起，展开看原文。 */
+function Disclosure({ summary, children }: { summary: ReactNode; children: ReactNode }) {
+  return <details className="group/details">
+    <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 rounded-sm py-0.5 text-xs text-muted-foreground soft-ring hover:text-foreground focus-visible:soft-ring-active [&::-webkit-details-marker]:hidden">
+      <IconChevronRight className="size-3.5 shrink-0 group-open/details:rotate-90" aria-hidden="true" />{summary}
+    </summary>
+    <div className="mt-1.5 space-y-1.5 pl-5">{children}</div>
+  </details>
 }
 
 function Raw({ label, text }: { label?: string; text: string }) {
@@ -85,35 +88,32 @@ function PreviewItem({ item, messages: { t, n } }: { item: FeedbackPreviewItem; 
         {truncated}
       </div>
     case 'context':
-      return <Expandable summary={t('preview.context')}><Raw text={item.text} />{truncated}</Expandable>
+      return <Disclosure summary={t('preview.context')}><Raw text={item.text} />{truncated}</Disclosure>
     case 'tool':
-      return <Expandable summary={<><span className="shrink-0 font-mono text-foreground">{item.name}</span><span className="min-w-0 truncate font-mono">{item.input}</span></>}>
+      return <Disclosure summary={<><span className="shrink-0 font-mono text-foreground">{item.name}</span><span className="min-w-0 truncate font-mono">{item.input}</span></>}>
         <Raw label={t('preview.toolInput')} text={item.input} />
         {item.output && <Raw label={t('preview.toolOutput')} text={item.output} />}
         {truncated}
-      </Expandable>
+      </Disclosure>
   }
 }
 
-/** 预览页的说明：会话标题、摘要与提示；还没读到时是通用说明。 */
-function previewDescription(state: Snapshot, messages: Messages) {
-  const { t } = messages, preview = state.preview
-  if (!preview) return t('preview.description')
-  const title = preview.title ? t('preview.sessionTitle', { title: preview.title }) : t('preview.untitled')
-  return <>{title} · {previewSummary(preview, messages)}<br />{t('preview.note')}</>
-}
-
-/** 预览页正文：按会话顺序列出会发送的内容。重读期间保留上一次的结果。 */
+/** 预览页：顶部摘要与说明，下面按会话顺序列出会发送的内容。重读期间保留上一次的结果。 */
 function PreviewView({ runtime, state, messages }: { runtime: Feedback; state: Snapshot; messages: Messages }) {
   const { t } = messages, preview = state.preview
+  const title = preview?.title ? t('preview.sessionTitle', { title: preview.title }) : t('preview.untitled')
   return <>
-    {preview ? <DialogBody className="space-y-3">
+    <DialogHeader>
+      <DialogTitle>{t('preview.title')}</DialogTitle>
+      <DialogDescription className="leading-5">{preview ? <>{title} · {previewSummary(preview, messages)}<br />{t('preview.note')}</> : t('preview.description')}</DialogDescription>
+    </DialogHeader>
+    {preview ? <div className="space-y-3 overflow-y-auto border-t border-border/60 pr-1 pt-3">
       {preview.items.length === 0 ? <p className="py-6 text-center text-xs text-muted-foreground">{t('preview.empty')}</p> : preview.items.map((item, index) => <PreviewItem key={index} item={item} messages={messages} />)}
-    </DialogBody> : <DialogBody className="flex flex-col items-center justify-center gap-3 py-10 text-center text-xs text-muted-foreground">
+    </div> : <div className="flex flex-col items-center justify-center gap-3 py-10 text-center text-xs text-muted-foreground">
       {state.previewStatus === 'failed'
-        ? <><p>{t('errors.sessionUnavailable')}</p><Button variant="outline" size="lg" onClick={() => runtime.setView('preview')}>{t('preview.retry')}</Button></>
+        ? <><p>{t('errors.sessionUnavailable')}</p><Button variant="outline" size="sm" onClick={() => runtime.setView('preview')}>{t('preview.retry')}</Button></>
         : <><IconLoader2 className="size-4 animate-spin" aria-hidden="true" /><p>{t('preview.loading')}</p></>}
-    </DialogBody>}
+    </div>}
     <DialogFooter><Button variant="outline" onClick={() => runtime.setView('form')}>{t('preview.back')}</Button></DialogFooter>
   </>
 }
@@ -144,23 +144,19 @@ export function createDialog(runtime: Feedback, messages: MessageScope) {
     const sessionTitle = state.preview?.title
     const canSubmit = state.content.trim().length > 0 && !state.submitting
 
-    // 三个视图各给标题、说明与正文；正文由 DialogBody 滚动，底部按钮固定
-    let title: ReactNode = t('title'), description: ReactNode, body: ReactNode
+    let body: ReactNode
     if (state.submitted) {
-      // 说明只给读屏，界面上由正文的成功提示显示同一句
-      description = <span className="sr-only">{t('submittedHint')}</span>
       body = <>
-        <DialogBody className="flex flex-col items-center gap-2 py-6 text-center"><IconCircleCheck className="size-8 text-success" aria-hidden="true" /><p className="text-sm font-medium">{t('submitted')}</p><p className="text-xs text-muted-foreground">{t('submittedHint')}</p></DialogBody>
-        <DialogFooter><Button variant="primary" onClick={() => runtime.setOpen(false)}>{t('done')}</Button></DialogFooter>
+        <DialogHeader><DialogTitle>{t('title')}</DialogTitle><DialogDescription className="sr-only">{t('submittedHint')}</DialogDescription></DialogHeader>
+        <div className="flex flex-col items-center gap-2 py-6 text-center"><IconCircleCheck className="size-8 text-success" aria-hidden="true" /><p className="text-sm font-medium">{t('submitted')}</p><p className="text-xs text-muted-foreground">{t('submittedHint')}</p></div>
+        <DialogFooter><Button onClick={() => runtime.setOpen(false)}>{t('done')}</Button></DialogFooter>
       </>
     } else if (state.view === 'preview') {
-      title = t('preview.title')
-      description = previewDescription(state, scope)
       body = <PreviewView runtime={runtime} state={state} messages={scope} />
     } else {
-      description = t('description')
       body = <>
-        <DialogBody className="space-y-5">
+        <DialogHeader><DialogTitle>{t('title')}</DialogTitle><DialogDescription className="leading-5">{t('description')}</DialogDescription></DialogHeader>
+        <div className="space-y-5 overflow-y-auto pr-1">
           <Textarea className="min-h-32 resize-y" value={state.content} onChange={event => runtime.edit({ content: event.target.value })} placeholder={t('contentPlaceholder')} aria-label={t('contentLabel')} maxLength={FEEDBACK_DETAILS_MAX} disabled={state.submitting} />
           <div className="space-y-1.5">
             <div className="flex flex-wrap gap-2" onDragOver={event => { event.preventDefault(); setDragActive(true) }} onDragLeave={() => setDragActive(false)} onDrop={event => { event.preventDefault(); setDragActive(false); runtime.addImages(Array.from(event.dataTransfer.files)) }}>
@@ -176,26 +172,26 @@ export function createDialog(runtime: Feedback, messages: MessageScope) {
               <Check checked={state.includeSession} disabled={state.submitting} onChange={includeSession => runtime.edit({ includeSession })}>
                 <span className="line-clamp-2 break-words">{sessionTitle ? t('sessionIncludeTitled', { title: sessionTitle }) : t('sessionInclude')}</span>
               </Check>
-              <Button variant="link" size="sm" className="shrink-0 px-0" disabled={state.submitting} onClick={() => runtime.setView('preview')}>{t('sessionPreview')}</Button>
+              <Button variant="link" size="2xs" className="h-5 shrink-0 px-0" disabled={state.submitting} onClick={() => runtime.setView('preview')}>{t('sessionPreview')}</Button>
             </div>}
           </Section>
           <Section title={t('contactLabel')}>
             <Check checked={state.emailEnabled} disabled={state.submitting} onChange={emailEnabled => runtime.edit({ emailEnabled })}>{t('contactEmail')}</Check>
             {state.emailEnabled && <div className="space-y-1.5 pl-6.5">
-              <Input type="email" size="lg" invalid={!!state.emailError} value={state.email} onChange={event => runtime.edit({ email: event.target.value })} placeholder={t('contactEmailPlaceholder')} aria-label={t('contactEmailLabel')} aria-describedby={state.emailError ? 'feedback-email-error' : undefined} disabled={state.submitting} />
+              <Input type="email" className={`h-9 ${state.emailError ? 'border-destructive' : ''}`} value={state.email} onChange={event => runtime.edit({ email: event.target.value })} placeholder={t('contactEmailPlaceholder')} aria-label={t('contactEmailLabel')} aria-invalid={!!state.emailError} aria-describedby={state.emailError ? 'feedback-email-error' : undefined} disabled={state.submitting} />
               <FieldError id="feedback-email-error" message={state.emailError && t(state.emailError)} />
             </div>}
           </Section>
-        </DialogBody>
-        <DialogFooter>
+        </div>
+        <DialogFooter className="sm:items-center">
           {state.submitError && <p role="alert" className="mr-auto text-xs text-destructive">{t(state.submitError, params)}</p>}
           <Button variant="ghost" disabled={state.submitting} onClick={() => runtime.setOpen(false)}>{t('cancel')}</Button>
-          <Button variant="primary" disabled={!canSubmit} onClick={() => { void runtime.submit() }}>{state.submitting && <IconLoader2 className="animate-spin" />}{t(state.submitting ? 'submitting' : 'submit')}</Button>
+          <Button disabled={!canSubmit} onClick={() => { void runtime.submit() }}>{state.submitting && <IconLoader2 className="animate-spin" />}{t(state.submitting ? 'submitting' : 'submit')}</Button>
         </DialogFooter>
       </>
     }
     return <Dialog open={state.open} onOpenChange={runtime.setOpen}>
-      <DialogContent title={title} description={description} showClose={!state.submitting} onCloseAutoFocus={runtime.restoreFocus}>{body}</DialogContent>
+      <DialogContent className="max-w-lg max-h-[calc(100dvh-4rem)] grid-rows-[auto_minmax(0,1fr)_auto]" hideClose={state.submitting} onCloseAutoFocus={runtime.restoreFocus}>{body}</DialogContent>
     </Dialog>
   }
 }

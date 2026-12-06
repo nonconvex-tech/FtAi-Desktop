@@ -1,12 +1,14 @@
 import {
-  IconButton,
+  Button,
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
   Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
-import { IconAdjustmentsHorizontal } from "@tabler/icons-react";
+import { IconAdjustmentsHorizontal, IconCheck } from "@tabler/icons-react";
 import {
   REQUIRED_LIST_COLUMN_IDS,
   type ListColumn,
@@ -21,34 +23,45 @@ export function ColumnPicker(props: {
 }) {
   const { t } = useMessages();
   return (
-    <DropdownMenu>
-      <Tooltip content={t("columns.manage")} side="bottom">
-        <DropdownMenuTrigger asChild>
-          <IconButton
-            size="sm"
-            variant="ghost"
-            label={t("columns.manage")}
-            icon={<IconAdjustmentsHorizontal aria-hidden="true" />}
-          />
-        </DropdownMenuTrigger>
-      </Tooltip>
-      <DropdownMenuContent align="end">
-        {props.columns.map((column) => {
-          const required = (REQUIRED_LIST_COLUMN_IDS as readonly string[]).includes(column.id);
-          return (
-            <DropdownMenuCheckboxItem
-              key={column.id}
-              checked={!props.hidden.has(column.id)}
-              disabled={required}
-              // 可以连续勾选几列，选完菜单不关
-              onSelect={(event) => event.preventDefault()}
-              onCheckedChange={(visible) => props.onToggle(column.id, visible)}
+    <Tooltip>
+      <DropdownMenu>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={t("columns.manage")}
             >
-              {t(column.labelKey)}
-            </DropdownMenuCheckboxItem>
-          );
-        })}
-      </DropdownMenuContent>
-    </DropdownMenu>
+              <IconAdjustmentsHorizontal aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <DropdownMenuContent align="end" className="min-w-44">
+          {props.columns.map((column) => {
+            const required = (REQUIRED_LIST_COLUMN_IDS as readonly string[]).includes(column.id);
+            const visible = !props.hidden.has(column.id);
+            return (
+              <DropdownMenuItem
+                key={column.id}
+                role="menuitemcheckbox"
+                aria-checked={visible}
+                disabled={required}
+                className="pl-8"
+                onSelect={(event) => {
+                  event.preventDefault();
+                  if (!required) props.onToggle(column.id, !visible);
+                }}
+              >
+                <span className="absolute left-2 flex size-3.5 items-center justify-center">
+                  {visible && <IconCheck className="size-4" aria-hidden="true" />}
+                </span>
+                <span className="truncate">{t(column.labelKey)}</span>
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <TooltipContent side="bottom">{t("columns.manage")}</TooltipContent>
+    </Tooltip>
   );
 }

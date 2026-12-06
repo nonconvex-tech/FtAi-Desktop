@@ -8,7 +8,8 @@ import {
   IconSearch,
   IconSparkles,
 } from "@tabler/icons-react"
-import { Badge, Button, IconButton, cn } from "@ftai/design-system"
+import { Button, IconButton } from "../components/Button"
+import { cn } from "../lib/cn"
 import { CopyButton } from "../patterns/CopyButton"
 import { Disclosure } from "../patterns/Disclosure"
 import { QuoteTicker } from "../patterns/QuoteTicker"
@@ -68,9 +69,10 @@ export function AppPreview({ className, compact = false }: { className?: string;
       <main className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border-subtle px-4">
           <span className="min-w-0 flex-1 truncate text-control font-medium">上周持仓变化整理</span>
-          <Badge tone="success" dot>
+          <span className="inline-flex h-5 items-center gap-1 rounded-full bg-success/12 px-2 text-caption font-medium text-success">
+            <span className="size-1.5 rounded-full bg-current" aria-hidden />
             行情已连接
-          </Badge>
+          </span>
         </header>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden px-4 py-4">
           <div className="ml-auto max-w-[78%] rounded-xl bg-muted px-3.5 py-2 text-body">帮我把上周的持仓变化整理成一张表，标出涨跌最大的两只。</div>

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useState } from "react"
 import { Page, Rule, Rules, Section, SpecRow, Stage } from "../docs/kit"
-import { Switch, type SwitchProps, type SwitchSize } from "@ftai/design-system"
+import { Switch, type SwitchProps, type SwitchSize } from "./Switch"
 
 const meta = {
   title: "组件/开关 Switch",
@@ -41,7 +41,7 @@ export const 规格: Story = {
   render: () => (
     <Page
       title="开关 Switch"
-      lead="关闭时轨道是控件描边色（--border-control，两种主题下对底色都 ≥ 3:1），开启时是 primary。切换即时生效：滑块用弹簧曲线滑过去，轨道色同步渐变；按住时滑块横向拉宽，松开弹回。"
+      lead="关闭时轨道是中性灰，开启时是 primary。切换即时生效：滑块用弹簧曲线滑过去，轨道色同步渐变；按住时滑块横向拉宽，松开弹回。"
     >
       <Section title="尺寸" note="滑块与轨道之间留 2px。sm 只用在行高不够 32px 的地方。">
         <div className="rounded-lg border border-border bg-background px-6">
