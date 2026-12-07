@@ -252,7 +252,7 @@ export function CapabilityCenter() {
           <McpEditor
             key={JSON.stringify(location)}
             name={location.editor === "edit" ? location.id : undefined}
-            onBack={() => cap.navigate({ tab: "mcp" })}
+            onBack={() => shell.backFromCapabilityDetail({ tab: "mcp" })}
             onSaved={(name) => {
               app.foundation.notices.showNotice(
                 "success",

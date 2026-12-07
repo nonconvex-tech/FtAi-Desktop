@@ -372,6 +372,55 @@ function AccountDiscoverSection({
 }
 
 /**
+ * 设备二级子页外壳：把「← 返回设备」置于主标题上方左对齐（与设置二级页 .settings-page-back 同源），
+ * 避免返回按钮挂在右上角抢占操作位，同时保持 Plugin SDK 的 FeaturePageProps 契约不变。
+ */
+function DeviceSubView({
+  backLabel,
+  onBack,
+  title,
+  description,
+  actions,
+  children,
+}: {
+  backLabel: string
+  onBack: () => void
+  title: string
+  description?: ReactNode
+  actions?: ReactNode
+  children?: ReactNode
+}) {
+  return (
+    <div className="feature-page text-selectable">
+      <div className="settings-column feature-page-content">
+        <div>
+          <div className="settings-page-back">
+            <Button variant="ghost" size="2xs" className="settings-page-back-button" onClick={onBack}>
+              <IconArrowLeft className="size-3.5" aria-hidden="true" />
+              <span>{backLabel}</span>
+            </Button>
+          </div>
+          <header className="page-heading">
+            <div className="page-heading-leading">
+              <div className="page-heading-copy">
+                <div className="page-heading-title-row">
+                  <h1 className="page-heading-title text-2xl font-semibold tracking-tight">{title}</h1>
+                </div>
+                {description && (
+                  <p className="page-heading-description text-sm leading-5 text-muted-foreground">{description}</p>
+                )}
+              </div>
+            </div>
+            {actions && <div className="page-heading-actions">{actions}</div>}
+          </header>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+/**
  * 「设备」专属页：取代原先超载的 320px Popover 与多层弹窗，统一承载：
  * 1. 本机（被控端）：完整身份信息（名称/OS/架构/版本/局域网 IP）、连接状态与总开关、内联待确认配对、
  *    自适应展开/收起的微信小程序码（未配对过手机默认展开常显，已配对过默认收起）、内联配对安全开关、
@@ -470,61 +519,52 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
     // ── 页内子视图 1：接入 Linux 服务器（保活向导） ─────────────────────────────
     if (state.pageView === 'addServer') {
       return (
-        <FeaturePage
+        <DeviceSubView
+          backLabel={t('center.backToDevices')}
+          onBack={() => runtime.setPageView('main')}
           title={t('addServer.title')}
           description={t('addServer.description')}
           actions={
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" className="h-8 gap-1.5 px-3" onClick={() => runtime.setPageView('main')}>
-                <IconArrowLeft className="size-4" aria-hidden="true" />
-                {t('center.backToDevices')}
+            serverSetup.active ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="h-8 px-3 text-muted-foreground hover:text-destructive"
+                onClick={() => {
+                  serverSetup.cancel()
+                  runtime.setPageView('main')
+                }}
+              >
+                {t('addServer.abandon')}
               </Button>
-              {serverSetup.active && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-8 px-3 text-muted-foreground hover:text-destructive"
-                  onClick={() => {
-                    serverSetup.cancel()
-                    runtime.setPageView('main')
-                  }}
-                >
-                  {t('addServer.abandon')}
-                </Button>
-              )}
-            </div>
+            ) : undefined
           }
         >
           <section className="settings-card">
-            <div className="space-y-4 p-5">
-              <p className="rounded-lg bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-                {t('addServer.keepAliveHint')}
-              </p>
-              <ServerSetupPanel
-                onSwitchToAccountDevices={() => runtime.setPageView('add')}
-                onDoneReveal={(serverId) => {
-                  runtime.setPageView('main')
-                  connected.reveal(serverId)
-                }}
-              />
+            <div className="server-setup-keepalive">
+              <span className="size-1.5 shrink-0 rounded-full bg-status-online" aria-hidden="true" />
+              <span>{t('addServer.keepAliveHint')}</span>
             </div>
+            <ServerSetupPanel
+              onSwitchToAccountDevices={() => runtime.setPageView('add')}
+              onDoneReveal={(serverId) => {
+                runtime.setPageView('main')
+                connected.reveal(serverId)
+              }}
+            />
           </section>
-        </FeaturePage>
+        </DeviceSubView>
       )
     }
 
     // ── 页内子视图 2：添加设备（同账号电脑 + 接入 Linux 服务器入口） ──────────────
     if (state.pageView === 'add') {
       return (
-        <FeaturePage
+        <DeviceSubView
+          backLabel={t('center.backToDevices')}
+          onBack={() => runtime.setPageView('main')}
           title={t('addPage.title')}
           description={t('addPage.description')}
-          actions={
-            <Button variant="outline" size="sm" className="h-8 gap-1.5 px-3" onClick={() => runtime.setPageView('main')}>
-              <IconArrowLeft className="size-4" aria-hidden="true" />
-              {t('center.backToDevices')}
-            </Button>
-          }
         >
           {identity && connected.supported ? (
             <>
@@ -556,7 +596,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
               </div>
             </section>
           )}
-        </FeaturePage>
+        </DeviceSubView>
       )
     }
 

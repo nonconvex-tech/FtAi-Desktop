@@ -54,7 +54,6 @@ const LEGACY_PALETTE_SCALE = new Set([
   // 规范明示特例
   "packages/client/app/src/client/components/react/NoticeToast.tsx",
   // 历史存量（清理完后移除）
-  "packages/client/app/src/client/components/react/capabilities/TsPlugins.tsx",
   "packages/client/app/src/client/components/react/sidebar/WorktreeLaunchControls.tsx",
   ...assemblyLegacy(ASSEMBLY_LEGACY?.paletteScale),
 ]);

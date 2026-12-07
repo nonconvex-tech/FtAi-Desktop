@@ -24,6 +24,7 @@ import {
   IconPencil,
   IconPlug,
   IconRefresh,
+  IconRosetteDiscountCheckFilled,
   IconSearch,
   IconSparkles,
   IconTool,
@@ -32,6 +33,7 @@ import {
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { useShell } from "@/composables/react/useShell";
 import type { PackEntry } from "@/services/plugin.service";
 import type { SkillEntry } from "@/services/skill.service";
 import type {
@@ -58,13 +60,12 @@ import {
 } from "../../app/mcp/mcp-presentation";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
-import { PageHeading } from "../ui/PageHeading";
 import { Switch } from "../ui/Switch";
 import { Markdown } from "../chat/Markdown";
 import {
+  CapabilityDetailHeader,
   Confirmation,
   Glyph,
-  STICKY_HEADING,
   SectionTitle,
   StatusBadge,
   TooltipButton,
@@ -139,7 +140,7 @@ export function mcpStatusDisplay(
   };
 }
 
-/** 开关与其前面的「已启用 / 已停用」文字。 */
+/** 开关与其前面的「已启用 / 已停用」文字，字号收至 12px 匹配 36×20 紧凑开关。 */
 export function EnabledSwitch({
   label,
   className,
@@ -148,7 +149,7 @@ export function EnabledSwitch({
   return (
     <div
       className={cn(
-        "flex items-center gap-2 text-sm text-muted-foreground",
+        "flex items-center gap-2 text-xs text-muted-foreground",
         className,
       )}
     >
@@ -183,7 +184,7 @@ export function RemoveButton({
     </TooltipButton>
   );
 }
-/** 详情页里的空态与失败态：占位高度一致，带底部分隔线。 */
+/** 详情页里的空态与失败态：统一柔和虚线容器，与列表页空态同源。 */
 export function Placeholder({
   icon: PlaceholderIcon,
   tone = "muted",
@@ -198,12 +199,12 @@ export function Placeholder({
   return (
     <div
       className={cn(
-        "flex items-center gap-3 border-b border-border/50 text-sm",
+        "cap-empty-box mt-3 flex items-center gap-3 px-4.5 py-4 text-xs",
         height,
         tone === "destructive" ? "text-destructive" : "text-muted-foreground",
       )}
     >
-      {PlaceholderIcon && <PlaceholderIcon className="size-5 shrink-0" />}
+      {PlaceholderIcon && <PlaceholderIcon className="size-4.5 shrink-0" />}
       {children}
     </div>
   );
@@ -244,6 +245,7 @@ export function PackDetail({
   pack?: PackEntry;
 }) {
   const cap = useCapabilities(),
+    shell = useShell(),
     app = useApplication(),
     { t } = useCoreMessages(),
     state = useStore(cap.store),
@@ -421,8 +423,9 @@ export function PackDetail({
 
   return (
     <>
-      <PageHeading
-        className={STICKY_HEADING}
+      <CapabilityDetailHeader
+        backLabel={t("capabilityCenter.backToPacks")}
+        onBack={() => shell.backFromCapabilityDetail({ tab: "packs" })}
         title={name}
         description={
           description || t("settings.pluginSettings.detail.noDescription")
@@ -447,31 +450,31 @@ export function PackDetail({
               <StatusBadge tone="neutral">
                 {t("settings.pluginSettings.sourceBuiltin")}
               </StatusBadge>
+            ) : !pack ||
+              pack.namespace === "market" ||
+              pack.installedFrom?.sourceType === "market" ? (
+              <span className="cap-origin-official">
+                <IconRosetteDiscountCheckFilled
+                  className="size-3 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>{sourceLabel}</span>
+              </span>
             ) : (
-              <StatusBadge tone="primary">{sourceLabel}</StatusBadge>
+              <StatusBadge tone="neutral">{sourceLabel}</StatusBadge>
             )}
             {isWithdrawn && (
               <StatusBadge tone="warning">
                 {t("capabilityCenter.packs.withdrawn")}
               </StatusBadge>
             )}
-            {hasUpdate && resolvedMarketEntry?.targetVersion && (
-              <StatusBadge tone="success">
-                v{resolvedMarketEntry.targetVersion}
-              </StatusBadge>
-            )}
           </div>
         }
         metadata={
           !!tags.length && (
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               {tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center rounded-md bg-secondary px-2 py-0.5 text-xs text-muted-foreground"
-                >
-                  #{tag}
-                </span>
+                <span key={tag}>#{tag}</span>
               ))}
             </div>
           )
@@ -506,21 +509,26 @@ export function PackDetail({
               pack && (
                 <>
                   {hasUpdate && resolvedMarketEntry?.targetVersion && (
-                    <Button
-                      size="sm"
-                      className="gap-1.5"
+                    <button
+                      type="button"
+                      className="cap-update-btn soft-ring focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50"
                       disabled={installBusy || isInstallingThis}
                       onClick={() => void install(resolvedMarketEntry, true)}
                     >
                       {isInstallingThis ? (
-                        <IconLoader2 className="size-4 animate-spin" />
+                        <IconLoader2 className="size-3.5 shrink-0 animate-spin" />
                       ) : (
-                        <IconCircleArrowUp className="size-4" />
+                        <IconCircleArrowUp
+                          className="size-3.5 shrink-0"
+                          stroke={1.9}
+                        />
                       )}
-                      {t("capabilityCenter.packs.updateToVersion", {
-                        version: resolvedMarketEntry.targetVersion,
-                      })}
-                    </Button>
+                      <span>
+                        {t("capabilityCenter.packs.updateToVersion", {
+                          version: resolvedMarketEntry.targetVersion,
+                        })}
+                      </span>
+                    </button>
                   )}
                   <EnabledSwitch
                     label={t(
@@ -565,7 +573,7 @@ export function PackDetail({
       {problem && (
         <div
           role="alert"
-          className="mt-5 flex items-start gap-2 rounded-xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-sm text-destructive"
+          className="cap-banner is-destructive mt-5 flex items-start gap-2"
         >
           <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
           <span>{problem}</span>
@@ -573,7 +581,7 @@ export function PackDetail({
       )}
 
       {isIncompatible && (
-        <div className="mt-5 flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning">
+        <div className="cap-banner is-warning mt-5 flex items-start gap-2">
           <IconAlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>
             {displayVersion?.minAppVersion
@@ -586,20 +594,20 @@ export function PackDetail({
       )}
 
       {isWithdrawn && (
-        <div className="mt-5 flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning">
+        <div className="cap-banner is-warning mt-5 flex items-start gap-2">
           <IconAlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span>{t("capabilityCenter.packs.withdrawnBanner")}</span>
         </div>
       )}
 
       {isManualConflictWithMarket && !problem && (
-        <div className="mt-5 rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground">
+        <div className="cap-banner mt-5 text-muted-foreground">
           {t("capabilityCenter.packs.manualInstalledBanner")}
         </div>
       )}
 
       {pack && !pack.enabled && !problem && (
-        <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning">
+        <div className="cap-banner is-warning mt-5 flex items-center justify-between gap-3">
           <span>{t("capabilityCenter.packs.disabledBanner")}</span>
           <Button
             variant="ghost"
@@ -619,14 +627,14 @@ export function PackDetail({
       )}
 
       {/* 技能分区 */}
-      <section className="mt-8">
+      <section className="mt-7">
         <SectionTitle
           title={t("settings.pluginSettings.detail.skills")}
           count={skillsCount}
         />
         {pack ? (
           skills.length ? (
-            <div className="mt-3 divide-y divide-border/60 overflow-hidden rounded-surface border border-border/70 bg-card">
+            <div className="settings-card mt-3">
               {skills.map((skill) => {
                 const open = () =>
                   cap.navigate({
@@ -643,21 +651,19 @@ export function PackDetail({
                       open,
                     )}
                     className={cn(
-                      "soft-ring flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-accent/35 focus-visible:soft-ring-active",
+                      "cap-row soft-ring focus-visible:soft-ring-active",
                       !pack.enabled && "opacity-65",
                     )}
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-2">
-                        <span className="truncate text-sm font-medium">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="cap-row-title truncate">
                           {skillDisplayName(
                             { ...skill, pluginId: pack.id },
                             t,
                           )}
                         </span>
-                        <span className="rounded-md border border-border/60 bg-background px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                          /{skill.name}
-                        </span>
+                        <span className="cap-code-chip">/{skill.name}</span>
                       </div>
                       <div className="mt-0.5 truncate text-xs leading-5 text-muted-foreground">
                         {skill.shortDescription ||
@@ -703,10 +709,9 @@ export function PackDetail({
               {t("settings.pluginSettings.detail.loadingSkills")}
             </Placeholder>
           ) : state.error ? (
-            <div className="flex min-h-20 items-center gap-2 border-b border-border/50 text-sm text-destructive">
-              <IconAlertCircle className="size-4 shrink-0" />
+            <Placeholder icon={IconAlertCircle} tone="destructive" height="min-h-20">
               {capabilityError(state.error, t)}
-            </div>
+            </Placeholder>
           ) : (
             <Placeholder icon={IconSparkles} height="min-h-20">
               {t("settings.pluginSettings.detail.noSkills")}
@@ -727,14 +732,13 @@ export function PackDetail({
 
       {/* MCP 分区：仅在包含 MCP 或市场声明 MCP 时显示，避免无意义的空区 */}
       {(mcpCount > 0 || (pack && servers.length > 0)) && (
-        <section className="mt-8">
+        <section className="mt-7">
           <SectionTitle title="MCP" count={mcpCount} />
           {pack ? (
-            <div className="mt-3 divide-y divide-border/60 overflow-hidden rounded-surface border border-border/70 bg-card">
+            <div className="settings-card mt-3">
               {servers.map((server) => {
                 const enabled = server.config.enabled !== false,
-                  status = mcpStatusDisplay(server, t),
-                  transport = server.config.url !== undefined ? "HTTP" : "STDIO";
+                  status = mcpStatusDisplay(server, t);
                 return (
                   <div
                     key={server.name}
@@ -749,7 +753,7 @@ export function PackDetail({
                         }),
                     )}
                     className={cn(
-                      "soft-ring flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-accent/35 focus-visible:soft-ring-active",
+                      "cap-row soft-ring focus-visible:soft-ring-active",
                       !pack.enabled && "opacity-65",
                     )}
                   >
@@ -759,15 +763,15 @@ export function PackDetail({
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="truncate text-sm font-medium">
+                        <span className="cap-row-title truncate">
                           {server.name}
                         </span>
-                        <span className="rounded-md border border-border/60 bg-background px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-                          {transport}
-                        </span>
-                        <StatusBadge tone={status.tone}>
-                          {status.label}
-                        </StatusBadge>
+                        {/* 健康就绪行只留绿点与工具数，异常/启动中状态再显式标出徽章，减少视觉噪点。 */}
+                        {server.state !== "ready" && (
+                          <StatusBadge tone={status.tone}>
+                            {status.label}
+                          </StatusBadge>
+                        )}
                         {server.state === "ready" && (
                           <span className="text-xs tabular-nums text-muted-foreground">
                             {t("capabilityCenter.mcp.toolCount", {
@@ -829,10 +833,7 @@ export function PackDetail({
               {!!marketCaps?.mcpServerNames?.length && (
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {marketCaps.mcpServerNames.map((serverName) => (
-                    <span
-                      key={serverName}
-                      className="rounded-md border border-border/60 bg-card px-2 py-0.5 font-mono text-xs text-foreground/85"
-                    >
+                    <span key={serverName} className="cap-code-chip">
                       {serverName}
                     </span>
                   ))}
@@ -844,26 +845,36 @@ export function PackDetail({
       )}
 
       {unsupportedParts.length > 0 && (
-        <div className="mt-6 rounded-xl border border-border/60 bg-card/60 px-4 py-3 text-xs text-muted-foreground">
+        <div className="cap-banner mt-6 text-muted-foreground">
           {t("capabilityCenter.packs.unsupportedNotice", {
             items: unsupportedParts.join(" · "),
           })}
         </div>
       )}
 
-      <section className="mt-8">
+      <section className="mt-7">
         <SectionTitle title={t("settings.pluginSettings.detail.information")} />
-        <dl className="mt-3 grid grid-cols-1 gap-x-8 gap-y-3 rounded-surface border border-border/70 bg-card p-4 text-xs sm:grid-cols-2">
+        <dl className="cap-meta-grid mt-3">
           {information.map((row) => (
-            <div className="flex items-baseline justify-between gap-4" key={row.id}>
-              <dt className="flex shrink-0 items-center gap-1.5 text-muted-foreground">
+            <div className="cap-meta-cell" key={row.id}>
+              <dt className="cap-meta-label">
                 {row.id === "source" && <IconPackage className="size-3.5" />}
                 {row.id === "installLocation" && (
                   <IconFolder className="size-3.5" />
                 )}
                 <span>{row.label}</span>
               </dt>
-              <dd className="min-w-0 truncate font-mono text-foreground/85" title={row.value}>
+              <dd
+                className={cn(
+                  "cap-meta-value",
+                  (row.id === "version" ||
+                    row.id === "pluginId" ||
+                    row.id === "installSource" ||
+                    row.id === "installLocation") &&
+                    "font-mono text-xs",
+                )}
+                title={row.value}
+              >
                 {row.value}
               </dd>
             </div>
@@ -930,6 +941,7 @@ function canRevealSkillPath(skill: SkillEntry): boolean {
 
 export function SkillDetail({ skill }: { skill: SkillEntry }) {
   const cap = useCapabilities(),
+    shell = useShell(),
     app = useApplication(),
     { t } = useCoreMessages(),
     state = useStore(cap.store),
@@ -978,19 +990,30 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
 
   return (
     <>
-      <PageHeading
-        className={STICKY_HEADING}
+      <CapabilityDetailHeader
+        backLabel={
+          parent && state.location.fromPack !== false
+            ? t("capabilityCenter.backToTarget", {
+                name: pluginDisplayName(parent, t),
+              })
+            : t("capabilityCenter.backToSkills")
+        }
+        onBack={() =>
+          shell.backFromCapabilityDetail(
+            parent && state.location.fromPack !== false
+              ? { tab: "packs", id: parent.id }
+              : { tab: "skills" },
+          )
+        }
         title={name}
         description={description || t("capabilityCenter.skills.noDescription")}
         titleSuffix={
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded-md border border-border/60 bg-card px-2 py-0.5 font-mono text-xs text-muted-foreground">
-              /{skill.name}
-            </span>
+            <span className="cap-code-chip">/{skill.name}</span>
             {parent ? (
               <button
                 type="button"
-                className="soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
+                className="cap-inline-link soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
                 onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
               >
                 {t("capabilityCenter.sourcePlugin", {
@@ -1064,7 +1087,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
       {skill.shadowedBy && (
         <div
           role="alert"
-          className="mt-5 flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning"
+          className="cap-banner is-warning mt-5 flex items-start gap-2"
         >
           <IconAlertTriangle className="mt-0.5 size-4 shrink-0" />
           <span className="break-all">
@@ -1076,7 +1099,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
       )}
 
       {parentDisabled && parent && (
-        <div className="mt-5 flex items-center justify-between gap-3 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning">
+        <div className="cap-banner is-warning mt-5 flex items-center justify-between gap-3">
           <span>{t("capabilityCenter.packs.disabledBanner")}</span>
           <Button
             variant="ghost"
@@ -1089,38 +1112,39 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
         </div>
       )}
 
-      {/* 顶部紧凑单行元数据条：把黄金首屏留给 SKILL.md 说明正文 */}
-      <section className="mt-6 grid grid-cols-1 gap-3 rounded-surface border border-border/70 bg-card px-4 py-3 text-xs sm:grid-cols-3">
-        <div className="min-w-0">
-          <div className="text-muted-foreground">
+      {/* 3 等分纯白元数据条：与设置页额度卡片和 FeatureStats 同源，把黄金首屏留给 SKILL.md 正文。 */}
+      <section className="cap-stat-strip mt-5">
+        <div className="cap-stat-cell">
+          <div className="text-2xs text-muted-foreground">
             {t("capabilityCenter.skills.source")}
           </div>
-          <div className="mt-0.5 truncate font-medium text-foreground">
+          <div className="mt-1 truncate text-xs font-medium text-foreground">
             {source}
             {origin?.source && ` · ${origin.source}`}
           </div>
         </div>
-        <div className="min-w-0">
-          <div className="text-muted-foreground">
+        <div className="cap-stat-cell">
+          <div className="text-2xs text-muted-foreground">
             {t("capabilityCenter.skills.invocation")}
           </div>
-          <div className="mt-0.5 truncate font-medium text-foreground">
+          <div className="mt-1 truncate text-xs font-medium text-foreground">
             {skillInvocationLabel(skill, t)}
           </div>
         </div>
-        <div className="min-w-0">
-          <div className="text-muted-foreground">
+        <div className="cap-stat-cell">
+          <div className="text-2xs text-muted-foreground">
             {t("capabilityCenter.skills.location")}
           </div>
           <button
             type="button"
-            className="soft-ring mt-0.5 block max-w-full cursor-pointer truncate text-left font-mono text-foreground/85 hover:underline focus-visible:soft-ring-active"
+            className="cap-stat-copy soft-ring mt-1 focus-visible:soft-ring-active"
             title={skill.path}
             onClick={() =>
               void copy(skill.path, t("capabilityCenter.skills.pathCopied"))
             }
           >
-            {skill.path}
+            <span className="truncate">{skill.path}</span>
+            <IconCopy className="size-3 shrink-0 opacity-65" aria-hidden="true" />
           </button>
         </div>
       </section>
@@ -1152,7 +1176,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
             {capabilityError(text.error, t)}
           </div>
         ) : (
-          <div className="mt-4 rounded-surface border border-border/70 bg-card/60 p-5">
+          <div className="cap-doc-card mt-3">
             <Markdown
               trusted
               source={(text.data ?? "").replace(
@@ -1208,6 +1232,7 @@ type McpDetailTab = "tools" | "resources" | "config";
 
 export function McpDetail({ server }: { server: McpServerEntry }) {
   const cap = useCapabilities(),
+    shell = useShell(),
     app = useApplication(),
     { t } = useCoreMessages(),
     state = useStore(cap.store),
@@ -1297,15 +1322,26 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
 
   return (
     <>
-      <PageHeading
-        className={STICKY_HEADING}
+      <CapabilityDetailHeader
+        backLabel={
+          parent && state.location.fromPack !== false
+            ? t("capabilityCenter.backToTarget", {
+                name: pluginDisplayName(parent, t),
+              })
+            : t("capabilityCenter.backToMcp")
+        }
+        onBack={() =>
+          shell.backFromCapabilityDetail(
+            parent && state.location.fromPack !== false
+              ? { tab: "packs", id: parent.id }
+              : { tab: "mcp" },
+          )
+        }
         title={title}
         description={description}
         titleSuffix={
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded-md border border-border/60 bg-card px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-              {transport}
-            </span>
+            <span className="cap-code-chip">{transport}</span>
             <StatusBadge tone={status.tone}>
               <span
                 aria-hidden="true"
@@ -1316,7 +1352,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             {parent && (
               <button
                 type="button"
-                className="soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
+                className="cap-inline-link soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
                 onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
               >
                 {t("capabilityCenter.sourcePlugin", {
@@ -1406,17 +1442,15 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
       {failed && (
         <div
           className={cn(
-            "mt-6 rounded-surface border p-4",
-            status.needsLogin
-              ? "border-warning/30 bg-warning/10 text-warning"
-              : "border-destructive/30 bg-destructive/10 text-destructive",
+            "cap-banner mt-5",
+            status.needsLogin ? "is-warning" : "is-destructive",
           )}
         >
           <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <IconAlertTriangle className="mt-0.5 size-5 shrink-0" />
-              <div className="space-y-1">
-                <h3 className="text-sm font-semibold">
+            <div className="flex items-start gap-2.5">
+              <IconAlertTriangle className="mt-0.5 size-4.5 shrink-0" />
+              <div className="space-y-0.5">
+                <h3 className="text-xs font-semibold">
                   {t(
                     status.needsLogin
                       ? "capabilityCenter.mcp.needsLogin"
@@ -1474,7 +1508,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               <div className="flex items-center justify-between border-t border-current/15 pt-2 text-xs">
                 <button
                   type="button"
-                  className="soft-ring flex cursor-pointer items-center gap-1 rounded font-medium hover:underline focus-visible:soft-ring-active"
+                  className="cap-inline-link soft-ring flex cursor-pointer items-center gap-1 rounded font-medium hover:underline focus-visible:soft-ring-active"
                   aria-expanded={details}
                   onClick={() => setDetails(!details)}
                 >
@@ -1485,7 +1519,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
                 </button>
                 <button
                   type="button"
-                  className="soft-ring flex cursor-pointer items-center gap-1 rounded text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
+                  className="cap-inline-link soft-ring flex cursor-pointer items-center gap-1 rounded text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
                   onClick={() => void copyError()}
                 >
                   {copied ? (
@@ -1503,7 +1537,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
                 </button>
               </div>
               {details && (
-                <div className="mt-2 max-h-64 overflow-y-auto rounded-lg bg-background/90 p-3 font-mono text-xs text-foreground shadow-inner">
+                <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-border/70 bg-background p-3 font-mono text-xs text-foreground">
                   <pre className="whitespace-pre-wrap break-all leading-relaxed">
                     {server.error}
                   </pre>
@@ -1514,39 +1548,36 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
         </div>
       )}
 
-      {/* 内容区标签页（遵循 UI 风格规范「内容区标签页」：底边线 + 2px primary 底条） */}
-      <div
-        role="tablist"
-        aria-label={title}
-        className="mt-7 flex items-center gap-1 border-b border-border"
-      >
-        {tabs.map((tab) => {
-          const selected = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              id={`mcp-tab-${tab.id}`}
-              aria-selected={selected}
-              aria-controls={`mcp-panel-${tab.id}`}
-              className={cn(
-                "soft-ring relative inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md rounded-b-none px-3 text-xs font-medium focus-visible:soft-ring-active",
-                selected
-                  ? "text-foreground after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-primary"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground",
-              )}
-              onClick={() => setActiveTab(tab.id)}
-            >
-              <span>{tab.label}</span>
-              {tab.count !== undefined && (
-                <span className="tabular-nums text-muted-foreground">
-                  {tab.count}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {/* 内容区全胶囊分段切换（与设置页和 MCP 编辑页统一语言，告别底部蓝线 Tab）。 */}
+      <div className="mt-5">
+        <div
+          role="tablist"
+          aria-label={title}
+          className="cap-segmented"
+        >
+          {tabs.map((tab) => {
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                id={`mcp-tab-${tab.id}`}
+                aria-selected={selected}
+                aria-controls={`mcp-panel-${tab.id}`}
+                className="cap-segmented-item soft-ring focus-visible:soft-ring-active"
+                onClick={() => setActiveTab(tab.id)}
+              >
+                <span>{tab.label}</span>
+                {tab.count !== undefined && (
+                  <span className="text-2xs tabular-nums opacity-70">
+                    {tab.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* 工具面板 */}
@@ -1555,14 +1586,14 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
           role="tabpanel"
           id="mcp-panel-tools"
           aria-labelledby="mcp-tab-tools"
-          className="mt-5"
+          className="mt-4"
         >
           {server.tools.length > 0 ? (
             <>
               <div className="relative mb-3 max-w-sm">
-                <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
                 <Input
-                  className="h-8.5 rounded-lg border-border/60 bg-muted/40 pl-8.5 text-xs focus:bg-background"
+                  className="cap-search-input pl-8.5 text-xs"
                   value={toolQuery}
                   aria-label={t("capabilityCenter.mcp.searchTools", {
                     count: server.tools.length,
@@ -1574,17 +1605,17 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
                 />
               </div>
               {filteredTools.length ? (
-                <div className="divide-y divide-border/60 overflow-hidden rounded-surface border border-border/70 bg-card">
+                <div className="settings-card">
                   {filteredTools.map((tool) => {
                     const approval = approvalBadgeMeta(tool.approvalMode, t);
                     return (
                       <div
                         key={tool.name}
-                        className="flex items-start justify-between gap-4 px-4 py-3"
+                        className="flex items-start justify-between gap-4 px-4.5 py-3"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-baseline gap-2">
-                            <span className="text-sm font-medium text-foreground">
+                            <span className="cap-row-title">
                               {tool.title || tool.name}
                             </span>
                             <span className="truncate font-mono text-2xs text-muted-foreground">
@@ -1605,7 +1636,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
                   })}
                 </div>
               ) : (
-                <div className="rounded-surface border border-dashed border-border/60 py-10 text-center text-xs text-muted-foreground">
+                <div className="cap-empty-box py-10 text-center text-xs text-muted-foreground">
                   {t("capabilityCenter.mcp.noToolMatches")}
                 </div>
               )}
@@ -1628,10 +1659,10 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
           role="tabpanel"
           id="mcp-panel-resources"
           aria-labelledby="mcp-tab-resources"
-          className="mt-5"
+          className="mt-4"
         >
           {items.length || templates.length ? (
-            <div className="divide-y divide-border/60 overflow-hidden rounded-surface border border-border/70 bg-card">
+            <div className="settings-card">
               {[
                 ...items.map((item) => ({ name: item.name, address: item.uri })),
                 ...templates.map((item) => ({
@@ -1641,11 +1672,11 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               ].map((item) => (
                 <div
                   key={item.address}
-                  className="flex items-center gap-3 px-4 py-3"
+                  className="flex items-center gap-3 px-4.5 py-3"
                 >
                   <IconPlug className="size-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-medium">
+                    <div className="cap-row-title truncate">
                       {item.name || item.address}
                     </div>
                     <div className="truncate font-mono text-xs text-muted-foreground">
@@ -1667,57 +1698,71 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
         </section>
       )}
 
-      {/* 连接与配置面板 */}
+      {/* 连接与配置面板：统一使用 2 列纯白发丝线网格卡，与插件/能力包详情同源。 */}
       {activeTab === "config" && (
         <section
           role="tabpanel"
           id="mcp-panel-config"
           aria-labelledby="mcp-tab-config"
-          className="mt-5"
+          className="mt-4"
         >
-          <dl className="grid gap-x-6 gap-y-3 rounded-surface border border-border/70 bg-card p-5 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]">
-            <dt className="text-muted-foreground">
-              {t("capabilityCenter.mcp.transport")}
-            </dt>
-            <dd>
-              {t(
-                server.config.url !== undefined
-                  ? "capabilityCenter.mcp.transportHttp"
-                  : "capabilityCenter.mcp.transportStdio",
-              )}
-            </dd>
-            <dt className="text-muted-foreground">
-              {t("capabilityCenter.mcp.endpoint")}
-            </dt>
-            <dd className="break-all font-mono text-xs">{endpoint || "—"}</dd>
-            <dt className="text-muted-foreground">
-              {t("capabilityCenter.mcp.version")}
-            </dt>
-            <dd className="font-mono text-xs">
-              {server.serverInfo?.version || "—"}
-            </dd>
-            <dt className="text-muted-foreground">
-              {t("capabilityCenter.mcp.authentication")}
-            </dt>
-            <dd>{t(authLabelKey(server.authStatus))}</dd>
-            <dt className="text-muted-foreground">
-              {t("capabilityCenter.mcp.source")}
-            </dt>
-            <dd>
-              {parent ? (
-                <button
-                  type="button"
-                  className="soft-ring cursor-pointer rounded text-primary hover:underline focus-visible:soft-ring-active"
-                  onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
-                >
-                  {t("capabilityCenter.mcp.sourcePackReadonly", {
-                    name: pluginDisplayName(parent, t),
-                  })}
-                </button>
-              ) : (
-                t("capabilityCenter.mcp.sourceCustom")
-              )}
-            </dd>
+          <dl className="cap-meta-grid">
+            <div className="cap-meta-cell">
+              <dt className="cap-meta-label">
+                {t("capabilityCenter.mcp.transport")}
+              </dt>
+              <dd className="cap-meta-value">
+                {t(
+                  server.config.url !== undefined
+                    ? "capabilityCenter.mcp.transportHttp"
+                    : "capabilityCenter.mcp.transportStdio",
+                )}
+              </dd>
+            </div>
+            <div className="cap-meta-cell">
+              <dt className="cap-meta-label">
+                {t("capabilityCenter.mcp.endpoint")}
+              </dt>
+              <dd className="cap-meta-value font-mono text-xs" title={endpoint || undefined}>
+                {endpoint || "—"}
+              </dd>
+            </div>
+            <div className="cap-meta-cell">
+              <dt className="cap-meta-label">
+                {t("capabilityCenter.mcp.version")}
+              </dt>
+              <dd className="cap-meta-value font-mono text-xs">
+                {server.serverInfo?.version || "—"}
+              </dd>
+            </div>
+            <div className="cap-meta-cell">
+              <dt className="cap-meta-label">
+                {t("capabilityCenter.mcp.authentication")}
+              </dt>
+              <dd className="cap-meta-value">
+                {t(authLabelKey(server.authStatus))}
+              </dd>
+            </div>
+            <div className="cap-meta-cell">
+              <dt className="cap-meta-label">
+                {t("capabilityCenter.mcp.source")}
+              </dt>
+              <dd className="cap-meta-value">
+                {parent ? (
+                  <button
+                    type="button"
+                    className="cap-inline-link soft-ring cursor-pointer rounded text-primary hover:underline focus-visible:soft-ring-active"
+                    onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
+                  >
+                    {t("capabilityCenter.mcp.sourcePackReadonly", {
+                      name: pluginDisplayName(parent, t),
+                    })}
+                  </button>
+                ) : (
+                  t("capabilityCenter.mcp.sourceCustom")
+                )}
+              </dd>
+            </div>
           </dl>
         </section>
       )}

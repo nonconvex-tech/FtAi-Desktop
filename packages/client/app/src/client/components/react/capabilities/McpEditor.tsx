@@ -398,18 +398,13 @@ export function McpEditor({
         <div
           role="tablist"
           aria-label={t("settings.mcpEditor.type")}
-          className="inline-flex items-center gap-0.5 rounded-lg border border-border/70 bg-muted/40 p-0.5"
+          className="cap-segmented"
         >
           <button
             type="button"
             role="tab"
             aria-selected={mode === "form"}
-            className={cn(
-              "soft-ring inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium focus-visible:soft-ring-active",
-              mode === "form"
-                ? "bg-card text-foreground shadow-2xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
+            className="cap-segmented-item soft-ring focus-visible:soft-ring-active"
             onClick={() => switchMode("form")}
           >
             <IconForms className="size-3.5" />
@@ -419,12 +414,7 @@ export function McpEditor({
             type="button"
             role="tab"
             aria-selected={mode === "json"}
-            className={cn(
-              "soft-ring inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-medium focus-visible:soft-ring-active",
-              mode === "json"
-                ? "bg-card text-foreground shadow-2xs"
-                : "text-muted-foreground hover:text-foreground",
-            )}
+            className="cap-segmented-item soft-ring focus-visible:soft-ring-active"
             onClick={() => switchMode("json")}
           >
             <IconCode className="size-3.5" />
@@ -457,87 +447,89 @@ export function McpEditor({
       }
     >
       {mode === "form" ? (
-        <SettingsGroup variant="form">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <Field label={t("settings.mcpEditor.name")}>
-              <Input
-                value={name}
-                disabled={!!originalName}
-                placeholder="context7"
-                autoComplete="off"
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Field>
-            <Field label={t("settings.mcpEditor.type")}>
-              <Select
-                value={transport}
-                options={[
-                  { value: "http", label: "HTTP stream" },
-                  { value: "stdio", label: "stdio" },
-                ]}
-                onValueChange={(value) =>
-                  setTransport(value === "stdio" ? "stdio" : "http")
-                }
-              />
-            </Field>
+        <section className="settings-card">
+          <div className="space-y-4 p-5">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Field label={t("settings.mcpEditor.name")}>
+                <Input
+                  value={name}
+                  disabled={!!originalName}
+                  placeholder="context7"
+                  autoComplete="off"
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </Field>
+              <Field label={t("settings.mcpEditor.type")}>
+                <Select
+                  value={transport}
+                  options={[
+                    { value: "http", label: "HTTP stream" },
+                    { value: "stdio", label: "stdio" },
+                  ]}
+                  onValueChange={(value) =>
+                    setTransport(value === "stdio" ? "stdio" : "http")
+                  }
+                />
+              </Field>
+            </div>
+
+            {transport === "http" ? (
+              <Field label="URL">
+                <Input
+                  value={url}
+                  placeholder="https://example.com/mcp"
+                  autoComplete="off"
+                  onChange={(e) => setUrl(e.target.value)}
+                />
+              </Field>
+            ) : (
+              <>
+                <Field label={t("settings.mcpEditor.command")}>
+                  <Input
+                    value={command}
+                    placeholder="npx"
+                    autoComplete="off"
+                    onChange={(e) => setCommand(e.target.value)}
+                  />
+                </Field>
+                <Field label={t("settings.mcpEditor.arguments")}>
+                  <Textarea
+                    className="min-h-24 font-mono text-xs"
+                    value={args}
+                    placeholder={"-y\n@modelcontextprotocol/server-github"}
+                    autoComplete="off"
+                    onChange={(e) => setArgs(e.target.value)}
+                  />
+                </Field>
+              </>
+            )}
           </div>
 
-          {transport === "http" ? (
-            <Field label="URL">
-              <Input
-                value={url}
-                placeholder="https://example.com/mcp"
-                autoComplete="off"
-                onChange={(e) => setUrl(e.target.value)}
-              />
-            </Field>
-          ) : (
-            <>
-              <Field label={t("settings.mcpEditor.command")}>
-                <Input
-                  value={command}
-                  placeholder="npx"
-                  autoComplete="off"
-                  onChange={(e) => setCommand(e.target.value)}
-                />
-              </Field>
-              <Field label={t("settings.mcpEditor.arguments")}>
-                <Textarea
-                  className="min-h-24 font-mono text-xs"
-                  value={args}
-                  placeholder={"-y\n@modelcontextprotocol/server-github"}
-                  autoComplete="off"
-                  onChange={(e) => setArgs(e.target.value)}
-                />
-              </Field>
-            </>
-          )}
-
-          {/* 低频高级配置（环境变量、请求头、工作目录等）默认折叠，保持主表单清爽 */}
-          <div className="rounded-xl border border-border/60 bg-muted/20">
+          {/* 低频高级配置以同卡平层 6% 发丝线直接承接，消除白卡内嵌灰盒子。 */}
+          <div>
             <button
               type="button"
               aria-expanded={advancedOpen}
-              className="soft-ring flex w-full cursor-pointer items-center justify-between gap-2 px-3.5 py-2.5 text-left focus-visible:soft-ring-active"
+              className="soft-ring flex w-full cursor-pointer items-center justify-between gap-2 px-5 py-3.5 text-left transition-colors hover:bg-accent/35 focus-visible:soft-ring-active"
               onClick={() => setAdvancedOpen((open) => !open)}
             >
               <div>
-                <div className="text-sm font-medium text-foreground">
+                <div className="settings-row-title font-medium text-foreground">
                   {t("settings.mcpEditor.advancedSection")}
                 </div>
-                <div className="text-xs text-muted-foreground">
+                <div className="mt-0.5 text-xs text-muted-foreground">
                   {t("settings.mcpEditor.advancedSummary")}
                 </div>
               </div>
               <IconChevronDown
                 className={cn(
-                  "size-4 shrink-0 text-muted-foreground",
+                  "size-4 shrink-0 text-muted-foreground transition-transform",
                   advancedOpen && "rotate-180",
                 )}
               />
             </button>
             {advancedOpen && (
-              <div className="space-y-4 border-t border-border/60 p-3.5">
+              <div className="space-y-4 px-5 pb-5 pt-1">
                 {transport === "http" ? (
                   <>
                     <Field label={t("settings.mcpEditor.bearerTokenEnv")}>
@@ -593,7 +585,7 @@ export function McpEditor({
               </div>
             )}
           </div>
-        </SettingsGroup>
+        </section>
       ) : (
         <SettingsGroup variant="form">
           <div className="space-y-1.5">

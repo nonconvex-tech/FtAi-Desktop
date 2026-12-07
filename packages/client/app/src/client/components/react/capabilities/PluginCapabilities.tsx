@@ -101,18 +101,18 @@ function Capabilities({
       ) : capabilities.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("capabilityCenter.tsPlugins.capabilities.none")}</p>
       ) : (
-        // 同列表型弹窗的内嵌卡片
-        <ul className="divide-y divide-border/60 rounded-surface-inner border border-border/70 bg-card">
+        // 统一使用 16px 纯白现代卡片承载能力清单，与详情页其他分区和弹窗内嵌列表保持一致。
+        <ul className="settings-card">
           {sortedCapabilities(capabilities).map((capability) => {
             const key = capabilityMessageKey(capability);
             const dangerous = DANGEROUS_CAPABILITIES.has(capability);
             const allowed = dangerous && !!granted?.(capability);
             return (
-              <li key={capability} className="flex items-center gap-3 px-3 py-2.5">
+              <li key={capability} className="flex items-center gap-3 px-4.5 py-3">
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">{capabilityLabel(capability, t)}</p>
+                  <p className="cap-row-title">{capabilityLabel(capability, t)}</p>
                   {key && (
-                    <p className="text-xs leading-5 text-muted-foreground">
+                    <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
                       {t(`capabilityCenter.tsPlugins.capabilities.descriptions.${key}`)}
                     </p>
                   )}
@@ -120,7 +120,7 @@ function Capabilities({
                 {dangerous && (
                   <span
                     className={cn(
-                      "shrink-0 rounded-md px-1.5 py-0.5 text-2xs font-medium",
+                      "shrink-0 rounded-full px-2 py-0.5 text-2xs font-medium",
                       allowed ? "bg-success/10 text-success" : "bg-warning/10 text-warning",
                     )}
                   >

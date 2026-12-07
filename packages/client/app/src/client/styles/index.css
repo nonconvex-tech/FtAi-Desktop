@@ -2115,7 +2115,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   .settings-editor-footer,
   .settings-card,
   .cap-grid
-) button:not([role="switch"]):not([role="combobox"]):not([data-keybinding-recorder]):not(.settings-quick-fill-pill):not(.feature-conv-trigger):not(.feature-stat-btn):not(.cap-update-btn):not(.cap-code-chip):not(.cap-inline-link) {
+) button:not([role="switch"]):not([role="combobox"]):not([data-keybinding-recorder]):not(.settings-quick-fill-pill):not(.feature-conv-trigger):not(.feature-stat-btn):not(.cap-update-btn):not(.cap-code-chip):not(.cap-inline-link):not(.cap-segmented-item):not(.cap-version-more):not(.cap-stat-copy) {
   font-size: 0.78125rem;
 }
 
@@ -2177,8 +2177,11 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   translate: 1rem 0;
 }
 
-/* 三类页面内输入框统一柔和 10px 圆角与清晰边框。 */
-:is(.settings-page, .feature-page, [data-capability-center]) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+/* 三类页面内输入框与多行文本域统一柔和 10px 圆角与清晰边框。 */
+:is(.settings-page, .feature-page, [data-capability-center]) :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  textarea
+) {
   border-radius: 0.625rem;
   border-color: var(--settings-control-border);
   font-size: 0.8125rem;
@@ -2851,10 +2854,10 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
-  border-radius: 0.375rem;
+  border-radius: 9999px;
   border: 1px solid var(--settings-card-border);
   background-color: var(--background);
-  padding: 0.125rem 0.375rem;
+  padding: 0.125rem 0.5rem;
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   line-height: 1rem;
@@ -2931,6 +2934,230 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   font-size: var(--text-2xs);
   line-height: 1rem;
   color: var(--muted-foreground);
+}
+
+/* ── 能力中心内页原语（详情吸顶头、2 列基本信息网格、3 等分元信息条、阅读卡、全胶囊分段） ── */
+
+/* 精炼吸顶详情卡头：内置左对齐返回行与标题区，以 6% 发丝底线和磨砂画布自然承接正文滚动。 */
+.cap-detail-head {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  margin-inline: -1.5rem;
+  padding: 0.875rem 1.5rem 1.125rem;
+  border-bottom: 1px solid var(--settings-card-divider);
+  background: color-mix(in oklch, var(--background) 94%, transparent);
+}
+
+@supports (backdrop-filter: blur(1px)) {
+  .cap-detail-head {
+    background: color-mix(in oklch, var(--background) 88%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
+}
+
+@media (min-width: 1024px) {
+  .cap-detail-head {
+    margin-inline: -2rem;
+    padding-inline: 2rem;
+  }
+}
+
+/* 统一 2 列纯白发丝线基本信息网格（插件详情、能力包详情、MCP 配置共用，替代裸键值对与松散卡片）。 */
+.cap-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  border-radius: var(--settings-card-radius);
+  border: 1px solid var(--settings-card-border);
+  background-color: var(--settings-card-bg);
+}
+
+.cap-meta-cell {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.875rem;
+  padding: 0.75rem 1.125rem;
+  border-bottom: 1px solid var(--settings-card-divider);
+  border-right: 1px solid var(--settings-card-divider);
+  font-size: 0.78125rem;
+  line-height: 1.25rem;
+}
+
+.cap-meta-cell:nth-child(2n) {
+  border-right: 0;
+}
+
+.cap-meta-cell:nth-last-child(-n + 2):nth-child(odd),
+.cap-meta-cell:last-child {
+  border-bottom: 0;
+}
+
+.cap-meta-label {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--muted-foreground);
+}
+
+.cap-meta-value {
+  min-width: 0;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--foreground);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 720px) {
+  .cap-meta-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cap-meta-cell {
+    border-right: 0;
+    border-bottom: 1px solid var(--settings-card-divider);
+  }
+
+  .cap-meta-cell:last-child {
+    border-bottom: 0;
+  }
+}
+
+/* 技能详情 3 等分纯白元数据条：与设置页额度卡片、FeatureStats 同源的竖向 6% 发丝线三等分。 */
+.cap-stat-strip {
+  display: grid;
+  grid-template-columns: 1fr;
+  overflow: hidden;
+  border-radius: var(--settings-card-radius);
+  border: 1px solid var(--settings-card-border);
+  background-color: var(--settings-card-bg);
+}
+
+.cap-stat-cell {
+  min-width: 0;
+  padding: 0.8125rem 1.125rem;
+}
+
+.cap-stat-cell + .cap-stat-cell {
+  border-top: 1px solid var(--settings-card-divider);
+}
+
+@media (min-width: 640px) {
+  .cap-stat-strip {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .cap-stat-cell + .cap-stat-cell {
+    border-top: 0;
+    border-left: 1px solid var(--settings-card-divider);
+  }
+}
+
+.cap-stat-copy {
+  display: inline-flex;
+  max-width: 100%;
+  cursor: pointer;
+  align-items: center;
+  gap: 0.3125rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  color: var(--foreground);
+  transition: color 120ms ease;
+}
+
+.cap-stat-copy:hover {
+  color: var(--settings-active-accent-fg);
+}
+
+/* README 与 SKILL.md 纯白阅读卡：去除旧版半透明灰底，深色下为哑光 #1f1f1f。 */
+.cap-doc-card {
+  border-radius: var(--settings-card-radius);
+  border: 1px solid var(--settings-card-border);
+  background-color: var(--settings-card-bg);
+  padding: 1.25rem 1.5rem;
+}
+
+/* 内页全胶囊分段切换（MCP 详情的工具/资源/配置、MCP 编辑的表单/JSON），复用设置页分段色阶。 */
+.cap-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  border-radius: 9999px;
+  border: 1px solid var(--settings-card-divider);
+  background-color: var(--settings-segmented-bg);
+  padding: 0.1875rem;
+}
+
+.cap-segmented-item {
+  display: inline-flex;
+  height: 1.75rem;
+  cursor: pointer;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 9999px;
+  padding-inline: 0.75rem;
+  font-size: 0.78125rem;
+  line-height: 1;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.cap-segmented-item:hover {
+  color: var(--foreground);
+}
+
+.cap-segmented-item[aria-selected="true"] {
+  background-color: var(--settings-segmented-thumb-bg);
+  color: var(--foreground);
+  box-shadow: var(--settings-segmented-thumb-shadow);
+}
+
+/* 内页克制语义横幅（故障排查、已停用、社区免责、不兼容提示等统一语言）。 */
+.cap-banner {
+  border-radius: 0.875rem;
+  border: 1px solid var(--settings-card-border);
+  background-color: var(--settings-card-bg);
+  padding: 0.75rem 1rem;
+  font-size: 0.78125rem;
+  line-height: 1.1875rem;
+}
+
+.cap-banner.is-warning {
+  border-color: color-mix(in oklch, var(--warning) 26%, transparent);
+  background-color: color-mix(in oklch, var(--warning) 8%, transparent);
+  color: var(--warning);
+}
+
+.cap-banner.is-destructive {
+  border-color: color-mix(in oklch, var(--destructive) 26%, transparent);
+  background-color: color-mix(in oklch, var(--destructive) 8%, transparent);
+  color: var(--destructive);
+}
+
+/* 版本历史卡片底部的展开全部操作行。 */
+.cap-version-more {
+  display: flex;
+  width: 100%;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  padding: 0.6875rem 1rem;
+  font-size: 0.78125rem;
+  font-weight: 500;
+  color: var(--settings-active-accent-fg);
+  transition: background-color 120ms ease;
+}
+
+.cap-version-more:hover {
+  background-color: var(--settings-row-hover-surface);
 }
 
 /* ── 功能页共享视觉原语（设备、企微助手、微信助手、站点等 FeaturePage 统一升级） ─────── */
@@ -3072,6 +3299,124 @@ button.feature-tile:hover {
 
 .feature-conv-trigger:hover {
   background-color: var(--settings-row-hover-surface);
+}
+
+/* ── 设备内页（Linux 服务器接入向导）与功能页弹层原语 ──────────────────────────────── */
+
+.server-setup-keepalive {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6875rem 1.125rem;
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  color: var(--muted-foreground);
+}
+
+.server-setup-cmd {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  border-radius: 0.625rem;
+  border: 1px solid var(--settings-card-border);
+  background-color: #f7f8fa;
+  padding: 0.5rem 0.5rem 0.5rem 0.8125rem;
+}
+
+.dark .server-setup-cmd {
+  background-color: #151515;
+}
+
+.server-setup-pair {
+  display: flex;
+  min-height: 3.5rem;
+  align-items: center;
+  gap: 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--settings-card-border);
+  background-color: #f7f8fa;
+  padding: 0.75rem 1rem;
+}
+
+.dark .server-setup-pair {
+  background-color: #151515;
+}
+
+.server-setup-step-dot {
+  display: flex;
+  width: 1.375rem;
+  height: 1.375rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  font-size: 0.71875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.server-setup-step-dot.is-active {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.server-setup-step-dot.is-done {
+  border: 1px solid color-mix(in oklch, var(--success) 28%, transparent);
+  background-color: color-mix(in oklch, var(--success) 11%, transparent);
+  color: var(--success);
+}
+
+.server-setup-step-dot.is-pending {
+  border: 1px solid var(--settings-control-border);
+  background-color: var(--background);
+  color: var(--muted-foreground);
+}
+
+/* 功能页过滤群聊等列表弹窗：纯白/深石墨内嵌 12px 列表卡、纯白搜索框与柔和圆角复选框。 */
+.feature-modal-list {
+  overflow-y: auto;
+  border-radius: 0.75rem;
+  border: 1px solid var(--settings-card-border);
+  background-color: var(--settings-card-bg);
+}
+
+.feature-modal-list [role="group"] > * + * {
+  border-top: 1px solid var(--settings-card-divider);
+}
+
+.feature-modal-checkbox {
+  display: flex;
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.3125rem;
+  border: 1.5px solid var(--settings-control-border-hover);
+  background-color: var(--settings-card-bg);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.group[data-state="checked"] .feature-modal-checkbox {
+  border-color: var(--primary);
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.group:disabled .feature-modal-checkbox {
+  opacity: 0.45;
+}
+
+.feature-modal-search {
+  border-radius: 0.625rem;
+  border-color: var(--settings-control-border);
+  background-color: var(--settings-card-bg);
+  font-size: 0.8125rem;
+  box-shadow: none;
+}
+
+.dark .feature-modal-search {
+  background-color: var(--background);
 }
 
 /* 登录主体订阅等级徽标：按 plan_key 划分五档，与 Web 端 PlanLabel 视觉对齐。

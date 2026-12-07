@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IconAlertCircle, IconSearch, IconX } from "@tabler/icons-react";
+import { IconAlertCircle, IconArrowLeft, IconSearch, IconX } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
@@ -22,6 +22,7 @@ import {
 import { Button, type ButtonProps } from "../ui/Button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
 import { Input } from "../ui/Input";
+import { PageHeading } from "../ui/PageHeading";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import {
   resolvePluginFallbackIcon,
@@ -378,9 +379,38 @@ export function Glyph({
     </div>
   );
 }
-/** 详情页的吸顶标题条（磨砂背景、底边线），经 className 交给 ui/PageHeading。 */
-export const STICKY_HEADING =
-  "sticky top-0 z-20 -mx-6 border-b border-border/40 bg-background/95 px-6 py-8 backdrop-blur supports-[backdrop-filter]:bg-background/85 lg:-mx-8 lg:px-8 lg:py-10";
+/** 详情页的精炼吸顶标题条（磨砂纯白/深石墨背景与 6% 发丝底线）。 */
+export const STICKY_HEADING = "cap-detail-head";
+
+/**
+ * 能力中心详情页统一吸顶卡头：将左对齐「← 返回…」按钮置于标题上方（与设置二级页、设备子页保持一致），
+ * 并随吸顶卡头常驻，浏览长 README 或工具列表时也能随时一键回到列表/市场。
+ */
+export function CapabilityDetailHeader({
+  backLabel,
+  onBack,
+  ...headingProps
+}: Parameters<typeof PageHeading>[0] & {
+  backLabel: string;
+  onBack(): void;
+}) {
+  return (
+    <div className={STICKY_HEADING}>
+      <div className="settings-page-back">
+        <Button
+          variant="ghost"
+          size="2xs"
+          className="settings-page-back-button"
+          onClick={onBack}
+        >
+          <IconArrowLeft className="size-3.5" aria-hidden="true" />
+          <span className="truncate">{backLabel}</span>
+        </Button>
+      </div>
+      <PageHeading {...headingProps} />
+    </div>
+  );
+}
 /** 分区标题：与设置页分组标题同阶（13px 半粗），去掉冗余底部横线。 */
 export function SectionTitle({
   title,

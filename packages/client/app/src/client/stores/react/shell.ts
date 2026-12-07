@@ -315,6 +315,24 @@ export function createShell(application: ReactApplication, features: FeatureHost
       if (fromFeature || fromList) history.back()
       else history.replace(() => openSettings('features'))
     },
+    /**
+     * 能力中心详情页与 MCP 编辑页的页内层级返回（方案 A：层级向上 + 历史防乒乓）：
+     * 上一步正好就是目标父页（如从插件/能力包列表进入详情，或从能力包详情下钻到技能/MCP）时沿历史后退一步；
+     * 跨区直达（如从「设置 · 存储空间」「功能与插件」详情或外部深链跳转）时以 replace 切到目标父页，
+     * 不把详情页留在后退路径上，保证页内返回与窗口栏后退交替点击时不来回乒乓。
+     */
+    backFromCapabilityDetail(target: CapabilityLocation) {
+      if (!active() || !application.capabilities) return
+      const previous = history.previous()
+      const matchesTarget =
+        previous?.kind === 'capability' &&
+        previous.location.tab === target.tab &&
+        previous.location.id === target.id &&
+        previous.location.pack === target.pack &&
+        previous.location.editor === target.editor
+      if (matchesTarget) history.back()
+      else history.replace(() => openCapabilities(target))
+    },
     dispose,
   }
   return shell

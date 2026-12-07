@@ -128,9 +128,8 @@ function ServerSteps({
   const name = state.device?.name ?? ''
   const remoteShare = useManagedModelExtension()?.remoteShare
   const shares = setup.canShareKey() && !!remoteShare
-  return (
-    <>
-      <ol className="flex flex-col">
+  const stepsContent = (
+    <ol className="flex flex-col">
         <Step index={1} state={ran ? 'done' : 'active'} title={t('sidebar.remoteDevices.server.run')}>
           {phase === 'starting' && !failed && (
             <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -140,9 +139,9 @@ function ServerSteps({
           )}
           {phase === 'command' && !failed && (
             <>
-              <div className="flex items-center gap-2 rounded-md bg-muted py-1.5 pr-1.5 pl-3">
+              <div className="server-setup-cmd">
                 <code className="min-w-0 flex-1 font-mono text-xs break-all text-foreground">{state.command}</code>
-                <Button variant="ghost" size="xs" className="shrink-0 gap-1.5" onClick={() => void copy()}>
+                <Button variant="outline" size="xs" className="h-7 shrink-0 gap-1.5 px-2.5" onClick={() => void copy()}>
                   {copied === 'copied' ? <IconCheck className="size-3.5" /> : <IconCopy className="size-3.5" />}
                   {t(copied === 'copied' ? 'common.copied' : 'common.copy')}
                 </Button>
@@ -154,10 +153,10 @@ function ServerSteps({
             </>
           )}
           {ran && <p className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.ran', { device: name })}</p>}
-          {shares && remoteShare && !verified && (
-            <label className="flex items-center gap-3 rounded-md border border-border px-3 py-2">
+          {!inline && shares && remoteShare && !verified && (
+            <label className="flex items-center gap-3 rounded-xl border border-border/70 px-3.5 py-2.5">
               <span className="min-w-0 flex-1">
-                <span className="block text-sm text-foreground">{remoteShare.label()}</span>
+                <span className="block text-sm font-medium text-foreground">{remoteShare.label()}</span>
                 <span className="block text-xs text-muted-foreground">{remoteShare.hint()}</span>
               </span>
               <Switch checked={state.shareKey} onCheckedChange={(value) => setup.setShareKey(value)} aria-label={remoteShare.label()} />
@@ -167,21 +166,19 @@ function ServerSteps({
         <Step index={2} state={verified ? 'done' : ran ? 'active' : 'pending'} title={t('sidebar.remoteDevices.server.verifyTitle')}>
           {!ran && <p className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.verifyPending')}</p>}
           {phase === 'verify' && !failed && (
-            <div className="flex flex-col gap-3 rounded-md border border-border p-3">
-              <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/25 px-3.5 py-3">
+              <div className="flex min-w-0 items-center gap-3">
                 <IconServer className="size-5 shrink-0 text-muted-foreground" aria-hidden />
                 <div className="min-w-0">
                   <div className="truncate text-sm font-medium text-foreground">{name}</div>
                   {state.device?.ip && <div className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.from', { ip: state.device.ip })}</div>}
+                  <p role="status" className="mt-0.5 text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.verifyOpened')}</p>
+                  {state.expiresAt !== null && <ExpiresIn at={state.expiresAt} />}
                 </div>
               </div>
-              <p role="status" className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.verifyOpened')}</p>
-              {state.expiresAt !== null && <ExpiresIn at={state.expiresAt} />}
-              <div>
-                <Button variant="outline" size="sm" onClick={() => setup.reopenVerification()}>
-                  {t('sidebar.remoteDevices.server.reopen')}
-                </Button>
-              </div>
+              <Button variant="outline" size="sm" className="h-8 shrink-0 px-3" onClick={() => setup.reopenVerification()}>
+                {t('sidebar.remoteDevices.server.reopen')}
+              </Button>
             </div>
           )}
           {verified && <p className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.verified', { device: name })}</p>}
@@ -195,7 +192,7 @@ function ServerSteps({
             </p>
           )}
           {phase === 'connecting' && !failed && (
-            <div role="status" className="flex min-h-14 items-center gap-4 rounded-md bg-muted px-4 py-3">
+            <div role="status" className="server-setup-pair">
               {device?.status.kind === 'pairing' ? (
                 <>
                   <span className="shrink-0 font-mono text-2xl font-semibold whitespace-nowrap tabular-nums tracking-widest text-foreground">
@@ -216,7 +213,7 @@ function ServerSteps({
             </div>
           )}
           {phase === 'done' && state.serverId && (
-            <div role="status" className="flex items-center gap-3 rounded-md bg-success/10 px-3 py-2.5">
+            <div role="status" className="flex items-center gap-3 rounded-xl border border-success/25 bg-success/10 px-3.5 py-2.5">
               <IconCheck className="size-5 shrink-0 text-success" aria-hidden />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-medium text-foreground">
@@ -252,6 +249,38 @@ function ServerSteps({
           )}
         </Step>
       </ol>
+  )
+  // 页内保活向导：步骤主体独立占一节，托管密钥开关顺滑沉底为同卡平层行（由 .settings-card 自动补 6% 发丝线），消除白卡内嵌方框。
+  if (inline) {
+    return (
+      <>
+        <div className="space-y-4 p-5">
+          {stepsContent}
+          {state.stalled && !failed && (
+            <p role="status" className="flex items-center gap-1.5 text-xs text-warning" data-server-setup-stalled>
+              <IconLoader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+              {t('sidebar.remoteDevices.server.stalled')}
+            </p>
+          )}
+          {failed && (
+            <FailedNotice app={app} shell={shell} setup={setup} notice={state.notice ?? 'failed'} onAddListed={onAddListed} />
+          )}
+        </div>
+        {shares && remoteShare && !verified && (
+          <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-3.5">
+            <span className="min-w-0 flex-1">
+              <span className="settings-row-title block font-medium text-foreground">{remoteShare.label()}</span>
+              <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{remoteShare.hint()}</span>
+            </span>
+            <Switch checked={state.shareKey} onCheckedChange={(value) => setup.setShareKey(value)} aria-label={remoteShare.label()} />
+          </label>
+        )}
+      </>
+    )
+  }
+  return (
+    <>
+      {stepsContent}
       {/* 宿主一时连不上账号服务：服务器那边的进展这里暂时看不到，说一声，不当成失败 */}
       {state.stalled && !failed && (
         <p role="status" className="flex items-center gap-1.5 text-xs text-warning" data-server-setup-stalled>
@@ -263,7 +292,7 @@ function ServerSteps({
         <FailedNotice app={app} shell={shell} setup={setup} notice={state.notice ?? 'failed'} onAddListed={onAddListed} />
       ) : (
         // 弹窗模式在命令运行后关掉会丢下这一轮，才需要提示；页内保活模式切走不会丢进度，不显示该警告
-        !inline && ran && phase !== 'done' && <p className="border-t border-border/60 pt-3 text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.closeHint')}</p>
+        ran && phase !== 'done' && <p className="border-t border-border/60 pt-3 text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.closeHint')}</p>
       )}
     </>
   )
@@ -337,16 +366,16 @@ function Step({
     <li className="flex gap-3">
       <div className="flex flex-col items-center" aria-hidden>
         <span
-          className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
-            state === 'done' ? 'bg-success text-primary-foreground' : state === 'active' ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground'
+          className={`server-setup-step-dot ${
+            state === 'done' ? 'is-done' : state === 'active' ? 'is-active' : 'is-pending'
           }`}
         >
-          {state === 'done' ? <IconCheck className="size-3.5" stroke={2.4} /> : index}
+          {state === 'done' ? <IconCheck className="size-3" stroke={2.4} /> : index}
         </span>
-        {!last && <span className="my-1 w-px flex-1 bg-border" />}
+        {!last && <span className="my-1.5 w-px flex-1 bg-border/70" />}
       </div>
       <div className={`flex min-w-0 flex-1 flex-col gap-2 ${last ? '' : 'pb-5'}`}>
-        <div className={`text-sm font-medium ${state === 'pending' ? 'text-muted-foreground' : 'text-foreground'}`}>{title}</div>
+        <div className={`settings-row-title font-medium ${state === 'pending' ? 'text-muted-foreground' : 'text-foreground'}`}>{title}</div>
         {children}
       </div>
     </li>

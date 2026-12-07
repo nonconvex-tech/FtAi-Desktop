@@ -54,10 +54,10 @@ import {
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
 import {
+  CapabilityDetailHeader,
   CapabilityHoverCard,
   CapabilitySearch,
   Glyph,
-  STICKY_HEADING,
   SectionTitle,
   TooltipButton,
   useCapabilities,
@@ -1492,28 +1492,42 @@ function ExternalAddress({ url }: { url: string }) {
   return (
     <button
       type="button"
-      className="inline-flex items-center gap-1 text-primary hover:underline"
+      className="cap-inline-link inline-flex max-w-full cursor-pointer items-center gap-1 text-primary hover:underline"
+      title={url}
       onClick={() => void cap.services.openExternal(url)}
     >
-      {url}
+      <span className="truncate">{url}</span>
       <IconExternalLink className="size-3.5 shrink-0" />
     </button>
   );
 }
 
-/** 详情页里的一项信息：标签在左、值在右。 */
-function Info({ label, children }: { label: string; children: ReactNode }) {
+/** 详情页里的一项信息：纳入统一 2 列纯白发丝线网格卡，标签在左、值在右。 */
+function Info({
+  label,
+  mono = false,
+  title,
+  children,
+}: {
+  label: string;
+  mono?: boolean;
+  title?: string;
+  children: ReactNode;
+}) {
   return (
-    <>
-      <div className="text-muted-foreground">{label}</div>
-      <div className="min-w-0 break-all">{children}</div>
-    </>
+    <div className="cap-meta-cell">
+      <dt className="cap-meta-label">{label}</dt>
+      <dd className={cn("cap-meta-value", mono && "font-mono text-xs")} title={title}>
+        {children}
+      </dd>
+    </div>
   );
 }
 
 /** 一个插件的详情：装着的、市场上的，或两者都是。 */
 export function TsPluginDetail({ name }: { name: string }) {
   const cap = useCapabilities(),
+    shell = useShell(),
     manager = usePluginManagement(),
     state = useStore(manager.store),
     { t, locale } = useCoreMessages(),
@@ -1590,42 +1604,45 @@ export function TsPluginDetail({ name }: { name: string }) {
   );
   return (
     <>
-      <PageHeading
-        className={STICKY_HEADING}
+      <CapabilityDetailHeader
+        backLabel={t("capabilityCenter.backToPlugins")}
+        onBack={() => shell.backFromCapabilityDetail({ tab: "plugins" })}
         title={title}
         description={summary || description || t("capabilityCenter.tsPlugins.noDescription")}
         leading={
           <Glyph
             plugin={{ name, icon: listing?.icon ?? undefined }}
-            className="size-12"
+            className="size-12 rounded-2xl"
           />
         }
-        metadata={
-          (!!listing?.tags.length || !!halves.length || listing?.internalOnly || listing?.origin) && (
+        titleSuffix={
+          (plugin?.version || listing?.targetVersion || listing?.origin || listing?.internalOnly) && (
             <div className="flex flex-wrap items-center gap-1.5">
-              {listing?.internalOnly && <InternalUserMark />}
+              {(plugin?.version || listing?.targetVersion) && (
+                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                  v{plugin?.version ?? listing?.targetVersion}
+                </span>
+              )}
               {listing?.origin && <OriginMark origin={listing.origin} />}
-              {halves.map((label) => (
-                <span
-                  key={label as string}
-                  className="inline-flex items-center rounded-md bg-accent px-2 py-0.5 text-xs text-foreground/80"
-                >
-                  {label}
-                </span>
-              ))}
+              {listing?.internalOnly && <InternalUserMark />}
+            </div>
+          )
+        }
+        metadata={
+          (!!halves.length || !!listing?.tags.length) && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+              {halves.length > 0 && <span>{halves.join(" · ")}</span>}
+              {halves.length > 0 && !!listing?.tags.length && (
+                <span aria-hidden="true">·</span>
+              )}
               {listing?.tags.map((tag) => (
-                <span
-                  key={tag}
-                  className="inline-flex items-center rounded-md bg-secondary px-2 py-0.5 text-xs text-muted-foreground"
-                >
-                  #{tag}
-                </span>
+                <span key={tag}>#{tag}</span>
               ))}
             </div>
           )
         }
         actions={
-          <div className="flex max-w-full flex-wrap items-center gap-3">
+          <div className="flex max-w-full flex-wrap items-center gap-2.5">
             {plugin && <PluginPages name={name} title={title} />}
             {listing && (!plugin || listing.status === "updateAvailable") && (
               <MarketButton
@@ -1640,15 +1657,15 @@ export function TsPluginDetail({ name }: { name: string }) {
               state.operation === `install:${name}` ? (
                 <PendingButton>{t("capabilityCenter.tsPlugins.updating")}</PendingButton>
               ) : (
-                <Button
-                  size="sm"
+                <button
+                  type="button"
                   disabled={busy}
-                  className="h-7.5 shrink-0 cursor-pointer rounded-full px-3.5 text-xs font-semibold shadow-xs"
+                  className="cap-update-btn soft-ring focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50"
                   onClick={() => actions.updateUnlisted(name, title, unlistedLatest)}
                 >
-                  <IconCircleArrowUp className="mr-1 size-3.5" />
-                  {t("capabilityCenter.tsPlugins.updateToVersion", { version: unlistedLatest })}
-                </Button>
+                  <IconCircleArrowUp className="size-3.5 shrink-0" stroke={1.9} />
+                  <span>{t("capabilityCenter.tsPlugins.updateToVersion", { version: unlistedLatest })}</span>
+                </button>
               )
             )}
             {plugin && (
@@ -1675,19 +1692,19 @@ export function TsPluginDetail({ name }: { name: string }) {
         }
       />
       {plugin && (plugin.problem || plugin.contractIssue) && description && (
-        <div className="mt-5 flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+        <div className="cap-banner is-destructive mt-5 flex items-start gap-2">
           <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
           <span className="min-w-0 break-words">{description}</span>
         </div>
       )}
       {community && (
-        <div className="mt-5 flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
+        <div className="cap-banner is-warning mt-5 flex items-start gap-2">
           <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
           <span>{t("capabilityCenter.tsPlugins.origin.disclaimer")}</span>
         </div>
       )}
       {listing?.installedWithdrawn && (
-        <div className="mt-5 flex items-start gap-2 rounded-lg bg-amber-500/10 px-3 py-2 text-sm text-amber-700 dark:text-amber-400">
+        <div className="cap-banner is-warning mt-5 flex items-start gap-2">
           <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
           <span>
             {t("capabilityCenter.tsPlugins.installedWithdrawn", {
@@ -1696,70 +1713,76 @@ export function TsPluginDetail({ name }: { name: string }) {
           </span>
         </div>
       )}
-      <section className="mt-8 grid grid-cols-[auto_1fr] gap-x-8 gap-y-3 text-sm">
-        <Info label={t("capabilityCenter.tsPlugins.package")}>{name}</Info>
-        {plugin?.version && (
-          <Info label={t("capabilityCenter.tsPlugins.installedVersion")}>
-            {plugin.version}
+      <section className="mt-7">
+        <dl className="cap-meta-grid">
+          <Info label={t("capabilityCenter.tsPlugins.package")} mono title={name}>
+            {name}
           </Info>
-        )}
-        {listing && (
-          <Info label={t("capabilityCenter.tsPlugins.latestVersion")}>
-            {listing.targetVersion ?? t("capabilityCenter.tsPlugins.incompatible")}
-            {!!listing.versions.length && (
-              <button
-                type="button"
-                className="ml-3 text-primary hover:underline"
-                onClick={() => document.getElementById(versionsId)?.scrollIntoView({ block: "start" })}
-              >
-                {t("capabilityCenter.tsPlugins.versionHistory")}
-              </button>
-            )}
-          </Info>
-        )}
-        {listing?.author && (
-          <Info label={t("capabilityCenter.tsPlugins.developer")}>{listing.author}</Info>
-        )}
-        {listing?.homepage && (
-          <Info label={t("capabilityCenter.tsPlugins.homepage")}>
-            <ExternalAddress url={listing.homepage} />
-          </Info>
-        )}
-        {repository && (
-          <Info label={t("capabilityCenter.tsPlugins.repository")}>
-            <ExternalAddress url={repository} />
-          </Info>
-        )}
-        {community && listing.upstreamRepository && (
-          <Info label={t("capabilityCenter.tsPlugins.origin.upstreamRepository")}>
-            <ExternalAddress url={listing.upstreamRepository} />
-          </Info>
-        )}
-        {community && listing.forkRepository && (
-          <Info label={t("capabilityCenter.tsPlugins.origin.forkRepository")}>
-            <ExternalAddress url={listing.forkRepository} />
-          </Info>
-        )}
-        {plugin && !listing && state.market && (
-          <Info label={t("capabilityCenter.tsPlugins.market")}>
-            {t("capabilityCenter.tsPlugins.notListed")}
-          </Info>
-        )}
-        {plugin && !listing && unlistedLatest && (
-          <Info label={t("capabilityCenter.tsPlugins.registryLatestVersion")}>
-            <span className="tabular-nums">{unlistedLatest}</span>
-          </Info>
-        )}
-        {plugin && storage !== null && (
-          <Info label={t("capabilityCenter.tsPlugins.storage")}>
-            <StorageSummary storage={storage} dataLabel={plugin.dataLabel} />
-          </Info>
-        )}
+          {plugin?.version && (
+            <Info label={t("capabilityCenter.tsPlugins.installedVersion")} mono>
+              {plugin.version}
+            </Info>
+          )}
+          {listing && (
+            <Info label={t("capabilityCenter.tsPlugins.latestVersion")} mono>
+              {listing.targetVersion ?? t("capabilityCenter.tsPlugins.incompatible")}
+              {!!listing.versions.length && (
+                <button
+                  type="button"
+                  className="cap-inline-link ml-2.5 cursor-pointer font-sans text-primary hover:underline"
+                  onClick={() => document.getElementById(versionsId)?.scrollIntoView({ block: "start" })}
+                >
+                  {t("capabilityCenter.tsPlugins.versionHistory")}
+                </button>
+              )}
+            </Info>
+          )}
+          {listing?.author && (
+            <Info label={t("capabilityCenter.tsPlugins.developer")} title={listing.author}>
+              {listing.author}
+            </Info>
+          )}
+          {listing?.homepage && (
+            <Info label={t("capabilityCenter.tsPlugins.homepage")}>
+              <ExternalAddress url={listing.homepage} />
+            </Info>
+          )}
+          {repository && (
+            <Info label={t("capabilityCenter.tsPlugins.repository")}>
+              <ExternalAddress url={repository} />
+            </Info>
+          )}
+          {community && listing.upstreamRepository && (
+            <Info label={t("capabilityCenter.tsPlugins.origin.upstreamRepository")}>
+              <ExternalAddress url={listing.upstreamRepository} />
+            </Info>
+          )}
+          {community && listing.forkRepository && (
+            <Info label={t("capabilityCenter.tsPlugins.origin.forkRepository")}>
+              <ExternalAddress url={listing.forkRepository} />
+            </Info>
+          )}
+          {plugin && !listing && state.market && (
+            <Info label={t("capabilityCenter.tsPlugins.market")}>
+              {t("capabilityCenter.tsPlugins.notListed")}
+            </Info>
+          )}
+          {plugin && !listing && unlistedLatest && (
+            <Info label={t("capabilityCenter.tsPlugins.registryLatestVersion")} mono>
+              <span className="tabular-nums">{unlistedLatest}</span>
+            </Info>
+          )}
+          {plugin && storage !== null && (
+            <Info label={t("capabilityCenter.tsPlugins.storage")}>
+              <StorageSummary storage={storage} dataLabel={plugin.dataLabel} />
+            </Info>
+          )}
+        </dl>
       </section>
       {(plugin || current) && (
-        <section className="mt-9">
+        <section className="mt-7">
           <SectionTitle title={t("capabilityCenter.tsPlugins.capabilities.title")} />
-          <div className="mt-4">
+          <div className="mt-3">
             {/* 装着的看装着的版本（宿主给出），没装的看要装的版本（市场的快照） */}
             <CapabilityList
               capabilities={
@@ -1770,20 +1793,20 @@ export function TsPluginDetail({ name }: { name: string }) {
           </div>
         </section>
       )}
-      <section className="mt-9">
+      <section className="mt-7">
         <SectionTitle title={t("capabilityCenter.tsPlugins.details")} />
-        <div className="mt-4">
+        <div className="mt-3">
           {readme === undefined ? (
             <p role="status" className="text-xs text-muted-foreground">
               {t("capabilityCenter.tsPlugins.readmeLoading")}
             </p>
           ) : "error" in readme ? (
-            <div className="flex items-start justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive">
+            <div className="cap-banner is-destructive flex items-start justify-between gap-3">
               <div className="flex items-start gap-2">
                 <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
                 <div>
                   <div className="font-medium">{t("capabilityCenter.tsPlugins.readmeError")}</div>
-                  <div className="mt-0.5 text-destructive/80">
+                  <div className="mt-0.5 opacity-85">
                     {pluginManagerErrorText(readme.error, t)}
                   </div>
                 </div>
@@ -1798,46 +1821,46 @@ export function TsPluginDetail({ name }: { name: string }) {
               </Button>
             </div>
           ) : readme.source === null ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="text-xs text-muted-foreground">
               {t("capabilityCenter.tsPlugins.noReadme")}
             </p>
           ) : (
-            <div className="rounded-xl border border-border/60 bg-card/50 p-4">
+            <div className="cap-doc-card">
               <ReadmeView source={readme.source} onOpenLink={openReadmeLink} />
             </div>
           )}
         </div>
       </section>
       {listing && (
-        <section id={versionsId} className="mt-9 scroll-mt-28">
+        <section id={versionsId} className="mt-7 scroll-mt-24">
           <SectionTitle
             title={t("capabilityCenter.tsPlugins.versions")}
             count={listing.versions.length}
           />
-          <div className="flex flex-col">
+          <div className="settings-card mt-3">
             {versions.map((version) => {
               const notes = version.releaseNotes ? localized(version.releaseNotes) : "";
               return (
-                <div key={version.version} className="border-b border-border/50 py-3">
-                  <div className="flex flex-wrap items-center gap-2 text-sm">
-                    <span className="font-medium tabular-nums">{version.version}</span>
+                <div key={version.version} className="px-4.5 py-3.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="cap-row-title tabular-nums">{version.version}</span>
                     {version.publishedAt && (
-                      <span className="text-xs text-muted-foreground">
+                      <span className="text-xs tabular-nums text-muted-foreground">
                         {new Date(version.publishedAt).toLocaleDateString(locale())}
                       </span>
                     )}
                     {version.version === listing.installedVersion && (
-                      <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-2xs text-emerald-600 dark:text-emerald-400">
+                      <span className="rounded-full bg-success/10 px-2 py-0.5 text-2xs font-medium text-success">
                         {t("capabilityCenter.tsPlugins.current")}
                       </span>
                     )}
                     {version.withdrawn ? (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-2xs text-amber-700 dark:text-amber-400">
+                      <span className="rounded-full bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning">
                         {t("capabilityCenter.tsPlugins.withdrawn")}
                       </span>
                     ) : (
                       !version.compatible && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+                        <span className="rounded-full bg-muted px-2 py-0.5 text-2xs font-medium text-muted-foreground">
                           {t("capabilityCenter.tsPlugins.incompatible")}
                         </span>
                       )
@@ -1854,7 +1877,7 @@ export function TsPluginDetail({ name }: { name: string }) {
             {listing.versions.length > VERSION_LIMIT && !allVersions && (
               <button
                 type="button"
-                className="self-start py-3 text-xs text-primary hover:underline"
+                className="cap-version-more soft-ring focus-visible:soft-ring-active"
                 onClick={() => setExpandedVersions(name)}
               >
                 {t("capabilityCenter.tsPlugins.showAllVersions", { count: listing.versions.length })}
