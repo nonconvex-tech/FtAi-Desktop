@@ -1,5 +1,5 @@
 import { IconArrowUp, IconChevronDown, IconCopy, IconDeviceFloppy, IconPlus, IconRefresh, IconTrash } from "@tabler/icons-react"
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { Button, IconButton } from "../components/Button"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/DropdownMenu"
 import { cn } from "../lib/cn"
@@ -7,6 +7,7 @@ import { AsyncButton } from "../patterns/AsyncButton"
 import { CopyButton } from "../patterns/CopyButton"
 import { QuoteTicker } from "../patterns/QuoteTicker"
 import { SettingsSliceBench } from "../slices/SettingsSlice.stories"
+import { PluginsSliceBench } from "../slices/PluginsSlice.stories"
 
 /*
  * 视觉升级工作台展板：
@@ -39,11 +40,11 @@ const PRINCIPLES = [
   ["不搞清零运动", "不破坏插件 SDK，不把静态守卫清零当进度；验证通过后再沉淀规范。"],
 ]
 
-const SLICE_STEPS = [
-  ["01", "设置页", "当前第一刀"],
-  ["02", "侧栏与主对话", "下一步"],
-  ["03", "插件与能力中心", "后续"],
-  ["04", "金融自选视图", "后续"],
+const SLICE_STEPS: { id: "plugins" | "settings" | "chat" | "market"; num: string; name: string; tag: string; ready?: boolean }[] = [
+  { id: "settings", num: "01", name: "设置页", tag: "已定稿", ready: true },
+  { id: "plugins", num: "02", name: "插件、设备与助手", tag: "当前评审", ready: true },
+  { id: "chat", num: "03", name: "侧栏与主对话", tag: "后续" },
+  { id: "market", num: "04", name: "金融自选视图", tag: "后续" },
 ]
 
 const DURATIONS: [string, number][] = [
@@ -133,6 +134,8 @@ function MotionPanel() {
 }
 
 export function Board() {
+  const [activeSlice, setActiveSlice] = useState<"plugins" | "settings">("plugins")
+
   return (
     <div className="min-h-dvh bg-background text-foreground">
       <header className="px-[max(5vw,16px)] pt-[clamp(28px,5vw,56px)] pb-8">
@@ -147,19 +150,33 @@ export function Board() {
               </p>
             </div>
             <ol className="flex flex-wrap gap-2">
-              {SLICE_STEPS.map(([n, name, tag], i) => (
-                <li
-                  key={n}
-                  className={cn(
-                    "flex items-center gap-2 rounded-lg border px-3 py-1.5 text-caption",
-                    i === 0 ? "border-primary bg-primary-subtle text-link" : "border-border bg-surface text-muted-foreground",
-                  )}
-                >
-                  <span className="num font-semibold">{n}</span>
-                  <span className="font-medium text-foreground">{name}</span>
-                  <span className="text-faint-foreground">· {tag}</span>
-                </li>
-              ))}
+              {SLICE_STEPS.map((step) => {
+                const isCurrent = step.id === activeSlice
+                const clickable = step.id === "plugins" || step.id === "settings"
+                return (
+                  <li key={step.num}>
+                    <button
+                      type="button"
+                      disabled={!clickable}
+                      onClick={() => {
+                        if (step.id === "plugins" || step.id === "settings") setActiveSlice(step.id)
+                      }}
+                      className={cn(
+                        "flex items-center gap-2 rounded-lg border px-3 py-1.5 text-caption transition-colors",
+                        isCurrent
+                          ? "border-primary bg-primary-subtle text-link"
+                          : clickable
+                            ? "cursor-pointer border-border bg-surface text-muted-foreground hover:bg-hover hover:text-foreground"
+                            : "cursor-default border-border bg-surface text-muted-foreground opacity-70",
+                      )}
+                    >
+                      <span className="num font-semibold">{step.num}</span>
+                      <span className="font-medium text-foreground">{step.name}</span>
+                      <span className="text-faint-foreground">· {step.tag}</span>
+                    </button>
+                  </li>
+                )
+              })}
             </ol>
           </div>
 
@@ -178,9 +195,9 @@ export function Board() {
       <Band
         id="slices"
         title="样板页对比区"
-        lead="每个阶段只盯一个真实页面：并排对比现状与候选方案，确认整屏密度、排版层级与深浅色效果后再动手迁移。"
+        lead="每个阶段只盯一个真实页面域：原地瞬切或并排对比「现状基准」与「纯白现代版」，确认浅/深色整屏观感后再落到主应用。"
       >
-        <SettingsSliceBench />
+        {activeSlice === "plugins" ? <PluginsSliceBench /> : <SettingsSliceBench />}
       </Band>
 
       <Band id="motion" title="动效与交互手感实验室" lead="保留已验证有价值的点击反馈、等待节奏与行情跳动机制，供各样板页按需取用。">

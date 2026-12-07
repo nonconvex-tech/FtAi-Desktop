@@ -1,0 +1,1431 @@
+/*
+ * 样板页 02 · 插件（能力包、技能、MCP）、设备与功能页（企微/微信助手）对照样式
+ *
+ * 严格遵循 01 · 设置页确立的全站纯白现代基因：
+ * - 浅色主画布与卡片严格纯白（#ffffff），外框 9.5% 黑、内发丝线 6% 黑（外清内轻）；
+ * - 深色采用哑光石墨阶梯（Rail #141414 -> 页底 #181818 -> 卡片 #1f1f1f -> 10% 白描边）；
+ * - 完整保留全胶囊按钮（9999px）、全胶囊筛选与柔和 16px 圆角卡片；
+ * - 消除框套框（灰块嵌白卡）、徽章堆叠（chip soup）与多余水平横线。
+ *
+ * 通过 data-variant="baseline" | "pure-modern" 在同一整窗结构下做 1:1 原地瞬切对比。
+ */
+
+.vps-shell {
+  /* ── 浅色基础色阶（纯白现代版默认） ── */
+  --vps-chrome-bg: #fafafa;
+  --vps-stage-bg: #ffffff;
+  --vps-card-bg: #ffffff;
+  --vps-chrome-border: rgb(0 0 0 / 7%);
+  --vps-card-border: rgb(0 0 0 / 9.5%);
+  --vps-divider: rgb(0 0 0 / 6%);
+
+  --vps-fg: #111111;
+  --vps-muted-fg: #666666;
+  --vps-subtle-fg: #737373;
+  --vps-faint-fg: #999999;
+
+  --vps-hover-bg: rgb(0 0 0 / 2.8%);
+  --vps-active-bg: rgb(0 0 0 / 6%);
+  --vps-control-bg: #ffffff;
+  --vps-control-hover-bg: #f6f6f6;
+  --vps-control-border: rgb(0 0 0 / 11%);
+  --vps-control-border-hover: rgb(0 0 0 / 18%);
+  --vps-input-bg: #ffffff;
+  --vps-icon-tile-bg: #f6f6f6;
+  --vps-icon-tile-border: rgb(0 0 0 / 6%);
+  --vps-switch-off: rgb(0 0 0 / 14%);
+
+  --vps-primary-bg: #171717;
+  --vps-primary-hover-bg: #2e2e2e;
+  --vps-primary-fg: #ffffff;
+  --vps-brand: #2563eb;
+  --vps-brand-bg: rgb(37 99 235 / 9%);
+  --vps-brand-fg: #1d4ed8;
+  --vps-success: #16a34a;
+  --vps-success-bg: rgb(22 163 74 / 10%);
+  --vps-success-border: rgb(22 163 74 / 24%);
+  --vps-warn: #b45309;
+  --vps-warn-bg: rgb(217 119 6 / 10%);
+  --vps-warn-border: rgb(217 119 6 / 26%);
+  --vps-danger: #dc2626;
+  --vps-danger-bg: rgb(220 38 38 / 9%);
+  --vps-danger-border: rgb(220 38 38 / 24%);
+  --vps-idle-dot: #a3a3a3;
+
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 760px;
+  background: var(--vps-stage-bg);
+  color: var(--vps-fg);
+  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  box-sizing: border-box;
+}
+
+.vps-shell *,
+.vps-shell *::before,
+.vps-shell *::after {
+  box-sizing: border-box;
+}
+
+/* ── 现状基准色阶覆写（还原当前 f1240a1 偏淡边框、偏大控件与灰底填充） ── */
+
+.vps-shell[data-variant="baseline"] {
+  --vps-card-border: rgb(0 0 0 / 6%);
+  --vps-divider: rgb(0 0 0 / 5%);
+  --vps-control-border: rgb(0 0 0 / 8%);
+  --vps-control-border-hover: rgb(0 0 0 / 12%);
+  --vps-input-bg: rgb(0 0 0 / 3.5%);
+  --vps-switch-off: rgb(0 0 0 / 10%);
+}
+
+/* ── 深色模式：纯白现代版哑光石墨阶梯 ── */
+
+.dark .vps-shell {
+  --vps-chrome-bg: #141414;
+  --vps-stage-bg: #181818;
+  --vps-card-bg: #1f1f1f;
+  --vps-chrome-border: rgb(255 255 255 / 7.5%);
+  --vps-card-border: rgb(255 255 255 / 10%);
+  --vps-divider: rgb(255 255 255 / 6%);
+
+  --vps-fg: #f3f3f3;
+  --vps-muted-fg: #a3a3a3;
+  --vps-subtle-fg: #8c8c8c;
+  --vps-faint-fg: #666666;
+
+  --vps-hover-bg: rgb(255 255 255 / 3.8%);
+  --vps-active-bg: rgb(255 255 255 / 9%);
+  --vps-control-bg: #252525;
+  --vps-control-hover-bg: #2e2e2e;
+  --vps-control-border: rgb(255 255 255 / 15%);
+  --vps-control-border-hover: rgb(255 255 255 / 24%);
+  --vps-input-bg: #181818;
+  --vps-icon-tile-bg: #292929;
+  --vps-icon-tile-border: rgb(255 255 255 / 8%);
+  --vps-switch-off: rgb(255 255 255 / 18%);
+
+  --vps-primary-bg: #f3f3f3;
+  --vps-primary-hover-bg: #e0e0e0;
+  --vps-primary-fg: #111111;
+  --vps-brand: #3b82f6;
+  --vps-brand-bg: rgb(59 130 246 / 18%);
+  --vps-brand-fg: #93c5fd;
+  --vps-success: #4ade80;
+  --vps-success-bg: rgb(74 222 128 / 14%);
+  --vps-success-border: rgb(74 222 128 / 28%);
+  --vps-warn: #fbbf24;
+  --vps-warn-bg: rgb(251 191 36 / 14%);
+  --vps-warn-border: rgb(251 191 36 / 30%);
+  --vps-danger: #f87171;
+  --vps-danger-bg: rgb(248 113 113 / 14%);
+  --vps-danger-border: rgb(248 113 113 / 30%);
+  --vps-idle-dot: #737373;
+}
+
+.dark .vps-shell[data-variant="baseline"] {
+  --vps-card-bg: #262626;
+  --vps-card-border: rgb(255 255 255 / 6%);
+  --vps-divider: rgb(255 255 255 / 5%);
+  --vps-control-bg: #222222;
+  --vps-control-border: rgb(255 255 255 / 10%);
+  --vps-input-bg: rgb(255 255 255 / 5%);
+  --vps-brand-fg: #60a5fa;
+}
+
+.vps-mono {
+  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace);
+}
+
+.vps-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 窗口顶栏：对齐 46px 图标 Rail + 页面工具栏 ── */
+
+.vps-titlebar {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  flex-shrink: 0;
+  background: var(--vps-chrome-bg);
+  border-bottom: 1px solid var(--vps-chrome-border);
+  user-select: none;
+}
+
+.vps-titlebar-chrome {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-inline: 14px 16px;
+  height: 100%;
+  flex-shrink: 0;
+}
+
+.vps-traffic-lights {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.vps-traffic-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+}
+
+.vps-nav-icons {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--vps-subtle-fg);
+}
+
+.vps-nav-icon-dim {
+  opacity: 0.4;
+}
+
+.vps-toolbar-divider {
+  width: 1px;
+  height: 18px;
+  background: var(--vps-chrome-border);
+  margin-right: 12px;
+  flex-shrink: 0;
+}
+
+.vps-toolbar-tabs {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.vps-toolbar-tab {
+  border: 0;
+  background: transparent;
+  color: var(--vps-muted-fg);
+  font-size: 12.5px;
+  font-weight: 450;
+  padding: 5px 12px;
+  border-radius: 9999px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.vps-toolbar-tab:hover {
+  background: var(--vps-hover-bg);
+  color: var(--vps-fg);
+}
+
+.vps-toolbar-tab.is-active {
+  background: var(--vps-active-bg);
+  color: var(--vps-fg);
+  font-weight: 550;
+}
+
+/* 现状基准顶栏 tab 为 6px 方角 */
+.vps-shell[data-variant="baseline"] .vps-toolbar-tab {
+  border-radius: 6px;
+  font-size: 13px;
+  padding: 4px 8px;
+}
+
+.vps-toolbar-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--vps-fg);
+}
+
+/* ── 主体两栏：46px Rail + 纯白主内容区（无二级侧栏） ── */
+
+.vps-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.vps-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 46px;
+  flex: 0 0 46px;
+  padding: 10px 0 12px;
+  background: var(--vps-chrome-bg);
+  border-right: 1px solid var(--vps-chrome-border);
+}
+
+.vps-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.vps-rail-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  border-radius: 8px;
+  color: var(--vps-subtle-fg);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.vps-rail-btn:hover {
+  background: var(--vps-hover-bg);
+  color: var(--vps-fg);
+}
+
+.vps-rail-btn.is-active {
+  background: var(--vps-active-bg);
+  color: var(--vps-fg);
+}
+
+.vps-rail-avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, #f59e0b, #ef4444);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 4px;
+}
+
+/* ── 主舞台滚动区与内容列 ── */
+
+.vps-stage {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--vps-stage-bg);
+  padding: 32px 32px 52px;
+}
+
+.vps-col {
+  margin-inline: auto;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* 功能页与设置页严格同宽 740px；能力中心 800px（现状 896px） */
+.vps-col.is-feature {
+  max-width: 740px;
+}
+
+.vps-col.is-center {
+  max-width: 800px;
+}
+
+.vps-shell[data-variant="baseline"] .vps-col.is-center {
+  max-width: 896px;
+}
+
+.vps-shell[data-variant="baseline"] .vps-col.is-feature {
+  max-width: 740px;
+}
+
+/* ── 页头：22px 现代字阶（现状 24px + 14px 说明） ── */
+
+.vps-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.vps-heading-copy {
+  min-width: 0;
+  flex: 1 1 280px;
+}
+
+.vps-heading-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.vps-heading-title {
+  margin: 0;
+  font-size: 22px;
+  line-height: 30px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--vps-fg);
+}
+
+.vps-shell[data-variant="baseline"] .vps-heading-title {
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: -0.025em;
+}
+
+.vps-heading-suffix {
+  font-size: 12px;
+  color: var(--vps-muted-fg);
+}
+
+.vps-heading-desc {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vps-muted-fg);
+}
+
+.vps-shell[data-variant="baseline"] .vps-heading-desc {
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.vps-heading-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 二级视图返回入口置于标题上方，与下方卡片严格左对齐 */
+.vps-subpage-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: -8px;
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--vps-muted-fg);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.vps-subpage-back:hover {
+  background: var(--vps-hover-bg);
+  color: var(--vps-fg);
+}
+
+/* ── 分组标题 ── */
+
+.vps-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vps-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vps-section-title {
+  margin: 0;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--vps-fg);
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.vps-section-count {
+  font-weight: 450;
+  color: var(--vps-faint-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.vps-section-desc {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--vps-muted-fg);
+}
+
+/* 现状基准 SectionTitle 带一条水平底线 + 14px 字号 */
+.vps-shell[data-variant="baseline"] .vps-section-head.is-baseline-ruled {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--vps-card-border);
+}
+
+.vps-shell[data-variant="baseline"] .vps-section-title {
+  font-size: 14px;
+}
+
+/* ── 核心纯白卡片（16px 圆角，外清内轻） ── */
+
+.vps-card {
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--vps-card-border);
+  background: var(--vps-card-bg);
+}
+
+.vps-card > * + * {
+  border-top: 1px solid var(--vps-divider);
+}
+
+/* 2 列纯白网格卡（复用设置页模型页 2×5 纯白网格语法） */
+.vps-card-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--vps-card-border);
+  background: var(--vps-card-bg);
+}
+
+.vps-card-grid-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--vps-divider);
+  border-right: 1px solid var(--vps-divider);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.vps-card-grid-cell:hover {
+  background: var(--vps-hover-bg);
+}
+
+.vps-card-grid-cell:nth-child(2n) {
+  border-right: 0;
+}
+
+.vps-card-grid-cell:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+.vps-card-grid-cell:last-child:nth-child(odd) {
+  border-right: 1px solid var(--vps-divider);
+  border-bottom: 0;
+}
+
+/* 能力包已安装网格单元：主内容顶部与右侧开关对齐，底部元信息行右端承接紧凑更新胶囊，不挤压描述宽度 */
+.vps-pack-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--vps-divider);
+  border-right: 1px solid var(--vps-divider);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.vps-pack-cell:hover {
+  background: var(--vps-hover-bg);
+}
+
+.vps-pack-cell:nth-child(2n) {
+  border-right: 0;
+}
+
+.vps-pack-cell:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+.vps-pack-cell:last-child:nth-child(odd) {
+  border-right: 1px solid var(--vps-divider);
+  border-bottom: 0;
+}
+
+.vps-pack-cell-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vps-pack-cell-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-left: 48px;
+  min-height: 24px;
+}
+
+@media (max-width: 720px) {
+  .vps-pack-cell {
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--vps-divider) !important;
+  }
+
+  .vps-pack-cell:last-child {
+    border-bottom: 0 !important;
+  }
+}
+.vps-baseline-bare-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.vps-baseline-bare-row {
+  display: flex;
+  min-height: 64px;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--vps-card-border);
+}
+
+.vps-baseline-market-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 24px;
+  row-gap: 10px;
+}
+
+.vps-baseline-market-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px;
+  border-radius: 12px;
+}
+
+.vps-baseline-market-item:hover {
+  background: var(--vps-hover-bg);
+}
+
+.vps-baseline-pack-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.vps-baseline-pack-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid var(--vps-card-border);
+  background: var(--vps-card-bg);
+}
+
+/* ── 按钮（全胶囊 9999px，12.5px 克制对比） ── */
+
+.vps-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 32px;
+  padding-inline: 13px;
+  border-radius: 9999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.vps-btn.is-sm {
+  height: 28px;
+  padding-inline: 11px;
+  font-size: 12px;
+}
+
+.vps-btn.is-icon {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+}
+
+.vps-btn.is-icon-sm {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.vps-btn.is-primary {
+  background: var(--vps-primary-bg);
+  color: var(--vps-primary-fg);
+}
+
+.vps-btn.is-primary:hover {
+  background: var(--vps-primary-hover-bg);
+}
+
+.vps-btn.is-brand {
+  background: var(--vps-brand);
+  color: #ffffff;
+}
+
+.vps-btn.is-brand:hover {
+  filter: brightness(0.95);
+}
+
+.vps-btn.is-outline {
+  background: var(--vps-control-bg);
+  border-color: var(--vps-control-border);
+  color: var(--vps-fg);
+}
+
+.vps-btn.is-outline:hover {
+  background: var(--vps-control-hover-bg);
+  border-color: var(--vps-control-border-hover);
+}
+
+.vps-btn.is-ghost {
+  background: transparent;
+  color: var(--vps-muted-fg);
+}
+
+.vps-btn.is-ghost:hover {
+  background: var(--vps-hover-bg);
+  color: var(--vps-fg);
+}
+
+.vps-btn.is-ghost-danger {
+  background: transparent;
+  color: var(--vps-muted-fg);
+}
+
+.vps-btn.is-ghost-danger:hover {
+  background: var(--vps-danger-bg);
+  color: var(--vps-danger);
+}
+
+.vps-btn.is-xs {
+  height: 24px;
+  padding-inline: 8px 10px;
+  font-size: 11.5px;
+  gap: 4px;
+}
+
+.vps-btn.is-update {
+  gap: 4px;
+  background: rgb(37 99 235 / 8%);
+  border-color: rgb(37 99 235 / 18%);
+  color: var(--vps-brand-fg);
+  font-weight: 550;
+}
+
+.vps-btn.is-update.is-sm {
+  padding-inline: 9px 11px;
+}
+
+.vps-btn.is-update:hover {
+  background: rgb(37 99 235 / 13%);
+  border-color: rgb(37 99 235 / 28%);
+}
+
+.dark .vps-btn.is-update {
+  background: rgb(59 130 246 / 16%);
+  border-color: rgb(96 165 250 / 28%);
+}
+
+.dark .vps-btn.is-update:hover {
+  background: rgb(59 130 246 / 24%);
+  border-color: rgb(96 165 250 / 42%);
+}
+
+.vps-btn.is-warn-outline {
+  background: var(--vps-warn-bg);
+  border-color: var(--vps-warn-border);
+  color: var(--vps-warn);
+}
+
+/* 现状基准里硬编码的实心亮绿更新按钮 */
+.vps-shell[data-variant="baseline"] .vps-btn.is-update {
+  background: #059669;
+  border-color: transparent;
+  color: #ffffff;
+}
+
+.vps-shell[data-variant="baseline"] .vps-btn.is-baseline-install {
+  background: rgb(0 0 0 / 5%);
+  border-color: rgb(0 0 0 / 8%);
+  color: var(--vps-fg);
+}
+
+.dark .vps-shell[data-variant="baseline"] .vps-btn.is-baseline-install {
+  background: rgb(255 255 255 / 8%);
+  border-color: rgb(255 255 255 / 12%);
+}
+
+/* ── 开关：纯白现代版 36×20 vs 现状 44×24 ── */
+
+.vps-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--vps-switch-off);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 150ms ease;
+}
+
+.vps-switch[aria-checked="true"] {
+  background: var(--vps-brand);
+}
+
+.vps-switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+  translate: 0 0;
+  transition: translate 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vps-switch[aria-checked="true"] .vps-switch-thumb {
+  translate: 16px 0;
+}
+
+.vps-shell[data-variant="baseline"] .vps-switch {
+  width: 44px;
+  height: 24px;
+}
+
+.vps-shell[data-variant="baseline"] .vps-switch-thumb {
+  width: 20px;
+  height: 20px;
+}
+
+.vps-shell[data-variant="baseline"] .vps-switch[aria-checked="true"] .vps-switch-thumb {
+  translate: 20px 0;
+}
+
+/* ── 搜索栏与全胶囊筛选条 ── */
+
+.vps-controls-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.vps-search {
+  position: relative;
+  width: 100%;
+}
+
+.vps-controls-bar .vps-search {
+  flex: 1 1 240px;
+  min-width: 0;
+  width: auto;
+}
+
+.vps-search-icon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--vps-faint-fg);
+  pointer-events: none;
+}
+
+.vps-search-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 32px 0 36px;
+  border-radius: 10px;
+  border: 1px solid var(--vps-control-border);
+  background: var(--vps-input-bg);
+  color: var(--vps-fg);
+  font-size: 13px;
+  outline: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.vps-search-input::placeholder {
+  color: var(--vps-faint-fg);
+}
+
+.vps-search-input:focus {
+  border-color: var(--vps-control-border-hover);
+  background: var(--vps-card-bg);
+}
+
+.vps-shell[data-variant="baseline"] .vps-search-input {
+  height: 38px;
+  border-radius: 12px;
+  font-size: 12px;
+}
+
+.vps-search-clear {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  border: 0;
+  background: transparent;
+  color: var(--vps-subtle-fg);
+  padding: 4px;
+  border-radius: 9999px;
+  cursor: pointer;
+  display: flex;
+}
+
+.vps-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.vps-filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding-inline: 12px;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--vps-muted-fg);
+  font-size: 12.5px;
+  font-weight: 450;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.vps-filter-pill:hover {
+  background: var(--vps-hover-bg);
+  color: var(--vps-fg);
+}
+
+.vps-filter-pill.is-selected {
+  background: var(--vps-active-bg);
+  border-color: var(--vps-card-border);
+  color: var(--vps-fg);
+  font-weight: 550;
+}
+
+.vps-filter-count {
+  font-size: 11.5px;
+  color: var(--vps-faint-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 现状基准 FilterPills 为 8px 方块无描边 */
+.vps-shell[data-variant="baseline"] .vps-filter-pill {
+  height: 32px;
+  border-radius: 8px;
+  font-size: 14px;
+  border-color: transparent;
+}
+
+/* ── 列表行与图标底座 ── */
+
+.vps-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 13px 18px;
+  transition: background-color 120ms ease;
+}
+
+.vps-row.is-interactive {
+  cursor: pointer;
+}
+
+.vps-row.is-interactive:hover {
+  background: var(--vps-hover-bg);
+}
+
+.vps-row-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vps-row-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.vps-row-title-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.vps-row-title {
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--vps-fg);
+}
+
+.vps-shell[data-variant="baseline"] .vps-row-title {
+  font-size: 14px;
+}
+
+.vps-row-desc {
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--vps-muted-fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vps-row-meta {
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--vps-faint-fg);
+}
+
+.vps-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 图标瓷片 */
+.vps-glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.vps-glyph.is-muted {
+  background: var(--vps-icon-tile-bg);
+  border: 1px solid var(--vps-icon-tile-border);
+  color: var(--vps-muted-fg);
+}
+
+.vps-glyph.is-dim {
+  opacity: 0.45;
+}
+
+/* 克制语义标签与命令胶囊 */
+.vps-code-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  border: 1px solid var(--vps-card-border);
+  background: var(--vps-stage-bg);
+  font-size: 11px;
+  color: var(--vps-muted-fg);
+}
+
+.vps-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding-inline: 7px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.vps-tag.is-neutral {
+  background: var(--vps-hover-bg);
+  color: var(--vps-muted-fg);
+}
+
+.vps-tag.is-brand {
+  background: var(--vps-brand-bg);
+  color: var(--vps-brand-fg);
+}
+
+.vps-tag.is-success {
+  background: var(--vps-success-bg);
+  color: var(--vps-success);
+}
+
+.vps-tag.is-warn {
+  background: var(--vps-warn-bg);
+  color: var(--vps-warn);
+}
+
+.vps-tag.is-danger {
+  background: var(--vps-danger-bg);
+  color: var(--vps-danger);
+}
+
+/* 现状基准设备页里的灰色小方块 MetaChip 堆叠 */
+.vps-baseline-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding-inline: 6px;
+  border-radius: 6px;
+  background: var(--vps-active-bg);
+  color: var(--vps-muted-fg);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.vps-baseline-chip.is-online {
+  background: var(--vps-success-bg);
+  color: var(--vps-success);
+}
+
+.vps-baseline-chip.is-brand {
+  background: var(--vps-brand-bg);
+  color: var(--vps-brand-fg);
+}
+
+.vps-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  flex-shrink: 0;
+}
+
+.vps-dot.is-online {
+  background: var(--vps-success);
+}
+
+.vps-dot.is-warn {
+  background: var(--vps-warn);
+}
+
+.vps-dot.is-danger {
+  background: var(--vps-danger);
+}
+
+.vps-dot.is-idle {
+  background: var(--vps-idle-dot);
+}
+
+/* ── 设备页专属：消除嵌套灰块（纯白平层子节 vs 现状嵌套灰块） ── */
+
+.vps-subhead {
+  padding: 10px 18px 6px;
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--vps-faint-fg);
+}
+
+.vps-qr-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 18px;
+  background: var(--vps-hover-bg);
+}
+
+.vps-shell[data-variant="pure-modern"] .vps-qr-panel {
+  background: transparent;
+  padding: 4px 18px 16px;
+  border-top: 0;
+}
+
+.vps-qr-box {
+  width: 112px;
+  height: 112px;
+  border-radius: 12px;
+  border: 1px solid var(--vps-card-border);
+  background: #ffffff;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.vps-qr-cell {
+  border-radius: 2px;
+  background: #171717;
+}
+
+.vps-qr-cell.is-off {
+  background: transparent;
+}
+
+/* 现状基准设备页里的嵌套灰块（box-in-box） */
+.vps-baseline-nested-section {
+  padding: 14px 16px;
+}
+
+.vps-baseline-nested-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.vps-baseline-nested-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--vps-input-bg);
+}
+
+/* ── 功能页原语（FeatureStatus + FeatureStats + FeatureTiles + FeatureSteps） ── */
+
+.vps-feature-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.vps-feature-stat {
+  padding: 14px 18px;
+  min-width: 0;
+}
+
+.vps-feature-stat + .vps-feature-stat {
+  border-left: 1px solid var(--vps-divider);
+}
+
+.vps-feature-stat-val {
+  display: block;
+  font-size: 20px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--vps-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.vps-feature-stat-label {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--vps-muted-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vps-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.vps-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 15px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--vps-card-border);
+  background: var(--vps-card-bg);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.vps-tile:hover {
+  background: var(--vps-hover-bg);
+  border-color: var(--vps-control-border-hover);
+}
+
+.vps-tile-icon {
+  color: var(--vps-brand);
+}
+
+.vps-tile-title {
+  font-size: 13.5px;
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--vps-fg);
+}
+
+.vps-shell[data-variant="baseline"] .vps-tile-title {
+  font-size: 14px;
+}
+
+/* 会话消息列表（企微/微信助手） */
+.vps-conv-trigger {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 18px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.vps-conv-trigger:hover {
+  background: var(--vps-hover-bg);
+}
+
+.vps-monogram {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9999px;
+  background: var(--vps-icon-tile-bg);
+  border: 1px solid var(--vps-icon-tile-border);
+  color: var(--vps-muted-fg);
+  font-size: 13px;
+  font-weight: 550;
+  flex-shrink: 0;
+}
+
+.vps-shell[data-variant="baseline"] .vps-monogram {
+  width: 36px;
+  height: 36px;
+  border-radius: 14px;
+  border: 0;
+}
+
+.vps-conv-expanded {
+  padding: 2px 18px 16px 64px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vps-conv-msg-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.vps-conv-msg-text {
+  margin: 3px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--vps-fg);
+}
+
+.vps-conv-attachment {
+  margin-top: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--vps-muted-fg);
+}
+
+/* 授权分步引导（FeatureSteps） */
+.vps-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 18px;
+  padding: 0;
+  list-style: none;
+}
+
+.vps-step {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.vps-step-num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 9999px;
+  background: var(--vps-icon-tile-bg);
+  border: 1px solid var(--vps-icon-tile-border);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--vps-muted-fg);
+  flex-shrink: 0;
+}
+
+/* 微信助手页内小状态切换胶囊（便于评审运行态与引导态） */
+.vps-demo-state-bar {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 9999px;
+  background: var(--vps-hover-bg);
+  border: 1px solid var(--vps-divider);
+}
+
+.vps-demo-state-btn {
+  border: 0;
+  background: transparent;
+  color: var(--vps-muted-fg);
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  cursor: pointer;
+}
+
+.vps-demo-state-btn.is-active {
+  background: var(--vps-card-bg);
+  color: var(--vps-fg);
+  font-weight: 550;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+
+@media (max-width: 720px) {
+  .vps-card-grid,
+  .vps-baseline-market-grid,
+  .vps-baseline-pack-grid,
+  .vps-tiles,
+  .vps-feature-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .vps-card-grid-cell {
+    border-right: 0 !important;
+    border-bottom: 1px solid var(--vps-divider) !important;
+  }
+
+  .vps-card-grid-cell:last-child {
+    border-bottom: 0 !important;
+  }
+
+  .vps-feature-stat + .vps-feature-stat {
+    border-left: 0;
+    border-top: 1px solid var(--vps-divider);
+  }
+}
