@@ -11,9 +11,10 @@ import { createElement, useEffect, useLayoutEffect, useRef, useSyncExternalStore
 import { createPortal } from 'react-dom'
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
-import { IconArrowLeft, IconHome, IconPinnedOff, IconSettings, IconSettingsFilled, createReactComponent } from '@tabler/icons-react'
+import { IconArrowLeft, IconPinnedOff, IconSettings, IconSettingsFilled } from '@tabler/icons-react'
 import type { FeatureIcon } from '@ftai/plugin-sdk/features'
 import { sidebarMenuButtonVariants } from '@/components/ui/sidebar/variants'
+import { SIDEBAR_ROW_PADDING_X } from '@/components/app/sidebar/indent'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { featureKey } from '@/lib/feature-ids'
 import type { ReactApplication } from '@/stores/react/application'
@@ -45,30 +46,70 @@ import { BrowserLayer } from './chat/Browser'
 import { OrphanWorktrees } from './panels/Worktrees'
 import { PanelWorkspace, SplitToolbar } from './panels/PanelWorkspace'
 
-// 用 Tabler 3.46.0 的 IconHomeDoorFilled 几何：门洞直通底边，避免小尺寸门框发虚。
-const IconHomeDoorFilled = createReactComponent('filled', 'home-door-filled', 'HomeDoorFilled', [['path', { d: 'M12.707 2.293l9 9c.63 .63 .184 1.707 -.707 1.707h-1v6a3 3 0 0 1 -3 3h-2v-7a2 2 0 0 0 -2 -2h-2a2 2 0 0 0 -2 2v7h-2a3 3 0 0 1 -3 -3v-6h-1c-.89 0 -1.337 -1.077 -.707 -1.707l9 -9a1 1 0 0 1 1.414 0z', key: 'svg-0' }]])
-
 /**
- * 图标栏的一个入口。给了 `onUnpin` 的是用户从「更多」固定过来的功能页：右键给「从侧边栏移除」，
- * 左键仍是普通打开，悬停提示照常。ContextMenu 的触发器与 Tooltip 的触发器叠在同一个按钮上。
+ * 统一侧栏顶部的一级导航行（与「新对话」同构竖排）。
+ * 给了 `onUnpin` 的是用户从「更多」固定过来的功能页：右键给「从侧边栏移除」；
+ * 有 `badge` 时在行尾显示克制红点并在悬停提示里说明原因。
  */
-function RailButton({ label, active, internal, badge, tipAnchor, onClick, onUnpin, children }: { label: string; active: boolean; internal?: boolean; badge?: string; tipAnchor?: string; onClick(): void; onUnpin?(): void; children: ReactNode }) {
+function SidebarNavRow({ label, active, internal, badge, tipAnchor, onClick, onUnpin, children }: { label: string; active: boolean; internal?: boolean; badge?: string; tipAnchor?: string; onClick(): void; onUnpin?(): void; children: ReactNode }) {
   const { t } = useCoreMessages()
-  const ariaLabel = badge ? `${label} (${badge})` : label
-  const button = <Button variant="ghost" size="icon-sm" className="app-shell-rail-button icon-button-tertiary relative" aria-label={ariaLabel} aria-current={active ? 'page' : undefined} data-feature-tip={tipAnchor} onClick={onClick}>{children}{badge && <span data-rail-badge="attention" aria-hidden="true" className="pointer-events-none absolute end-1.5 top-1.5 size-1.5 rounded-full bg-destructive" />}</Button>
-  const tooltip = <Tooltip><TooltipTrigger asChild>{onUnpin ? <ContextMenuTrigger asChild>{button}</ContextMenuTrigger> : button}</TooltipTrigger>
-    <TooltipContent side="right" className="flex flex-col gap-0.5"><span className="flex items-center gap-1.5">{label}{internal && <InternalUserMark />}</span>{badge && <span className="text-xs text-destructive">{badge}</span>}</TooltipContent></Tooltip>
-  if (!onUnpin) return tooltip
+  const ariaLabel = badge ? `${label} (${badge})` : undefined
+  const button = (
+    <button
+      type="button"
+      data-sidebar="menu-button"
+      data-size="sm"
+      data-active={active}
+      aria-label={ariaLabel}
+      aria-current={active ? 'page' : undefined}
+      data-feature-tip={tipAnchor}
+      className={`window-no-drag ${sidebarMenuButtonVariants({ size: 'sm' })} ${SIDEBAR_ROW_PADDING_X}`}
+      onClick={onClick}
+    >
+      {children}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {internal && <InternalUserMark />}
+      {badge && <span data-rail-badge="attention" aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-destructive" />}
+    </button>
+  )
+  const trigger = onUnpin ? <ContextMenuTrigger asChild>{button}</ContextMenuTrigger> : button
+  const wrapped = badge ? (
+    <Tooltip>
+      <TooltipTrigger asChild>{trigger}</TooltipTrigger>
+      <TooltipContent side="right"><span className="text-xs text-destructive">{badge}</span></TooltipContent>
+    </Tooltip>
+  ) : trigger
+  if (!onUnpin) return wrapped
   return <ContextMenu>
-    {tooltip}
+    {wrapped}
     <ContextMenuContent className="min-w-40"><ContextMenuItem onSelect={onUnpin}><IconPinnedOff aria-hidden="true" />{t('sidebar.unpinFromRail')}</ContextMenuItem></ContextMenuContent>
   </ContextMenu>
 }
+
+/** 侧栏底部右侧的纯图标动作按钮（如设置齿轮），与插件 `railFooter` 按钮共享同一套尺寸与轻遮罩态。 */
+function SidebarFooterButton({ label, active, onClick, children }: { label: string; active: boolean; onClick(): void; children: ReactNode }) {
+  return <Tooltip>
+    <TooltipTrigger asChild>
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        className="app-shell-rail-button icon-button-tertiary relative"
+        aria-label={label}
+        aria-current={active ? 'page' : undefined}
+        onClick={onClick}
+      >
+        {children}
+      </Button>
+    </TooltipTrigger>
+    <TooltipContent side="top">{label}</TooltipContent>
+  </Tooltip>
+}
+
 /**
- * 一级入口：核心入口与功能入口一起按 order 升序排列（首页 10、插件 20、自动化 30，功能取 `view.rail.order`）。
+ * 一级入口：插件 20、自动化 30，功能取 `view.rail.order`（「新对话」固定在最前，不参与 order 排序）。
  * tipAnchor 是新功能引导指向它时用的名字（`rail:<入口>`，功能入口是 `rail:feature:<功能 id>`），见 feature-tips/tips.ts。
  */
-interface RailItem { key: string; tipAnchor: string; order: number; label: string; icon: FeatureIcon; activeIcon: FeatureIcon; active: boolean; internal?: boolean; badge?: string; open(): void; unpin?(): void }
+interface NavItem { key: string; tipAnchor: string; order: number; label: string; icon: FeatureIcon; activeIcon: FeatureIcon; active: boolean; internal?: boolean; badge?: string; open(): void; unpin?(): void }
 
 export function RuntimeFailure() {
   const { t } = useCoreMessages()
@@ -116,7 +157,8 @@ export function AppShell({ application, features, shell }: { application: ReactA
     geometry: state.geometry,
   })))
   const ContextPane = workspaceView.context === 'chat' ? null : workspaceView.context
-  const hasContext = settingsOpen || workspaceView.context !== null
+  // 方案 C+ 统一单侧栏：切到插件、自选、设备等顶层视图时侧栏常驻不消失，随时可收起/展开。
+  const hasContext = true
   const failed = phase === 'failed' || phase === 'disposed'
   const root = useShellLayout(shell, hasContext, !failed && authMain)
   useLayoutEffect(() => { if (!failed && authMain && root.current) features.start() }, [features, failed, authMain, root])
@@ -133,7 +175,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
     return shell.layout.store.subscribe(apply)
   }, [shell, root, expanded, failed])
   const pending = useStore(application.workspace.store, state => state.currentSessionId ? state.sessions.get(state.currentSessionId)?.pending : undefined)
-  // 切换账号后若有处于开启状态的定时任务绑定了不可用模型，在「已安排」图标上显示克制红点提示手动更换模型。
+  // 切换账号后若有处于开启状态的定时任务绑定了不可用模型，在「已安排」入口上显示克制红点提示手动更换模型。
   const automationTasks = useSyncExternalStore(
     application.automations?.store.subscribe ?? (() => () => {}),
     () => application.automations?.store.getState().tasks ?? EMPTY_AUTOMATION_TASKS,
@@ -153,12 +195,10 @@ export function AppShell({ application, features, shell }: { application: ReactA
   const selectedPage = pages.find(page => page.id === selectedId) ?? pages.find(page => page.id === 'general')!
   // 二级页不占侧栏，高亮它的父页。
   const parentPage = pages.find(page => page.id === selectedPage.parent), activePageId = parentPage?.id ?? selectedPage.id
-  // 收起上下文侧栏的首页补一个新对话入口；新对话页本身就是新建结果，不再重复提供。
-  const showNewChat = !settingsOpen && workspaceView.context === 'chat' && !expanded && !pending
   const homeActive = !settingsOpen && !view && coreView === 'chat'
-  const rail: RailItem[] = [
-    // 首页已是当前入口时再点，重新展开被收起的会话侧栏；已安排页已是当前入口时再点，取消选中回到工作建议。
-    { key: 'core:chat', tipAnchor: 'rail:home', order: 10, label: t('sidebar.home'), icon: IconHome, activeIcon: IconHomeDoorFilled, active: homeActive, open: () => { shell.openHome(); if (homeActive) shell.layout.setOpen(true) } },
+  // 收起侧栏时在顶栏左上补一个新对话入口；当前已在新对话空页时不再重复提供。
+  const showNewChat = !settingsOpen && !expanded && !(homeActive && pending)
+  const navItems: NavItem[] = [
     ...(application.capabilities ? [{ key: 'core:plugins', tipAnchor: 'rail:plugins', order: 20, label: t('sidebar.plugins'), icon: IconPuzzle, activeIcon: IconPuzzleFilled, active: !settingsOpen && capabilitiesOpen, open: () => shell.openCapabilities() }] : []),
     ...(application.automations ? [{ key: 'core:automations', tipAnchor: 'rail:automations', order: 30, label: t('sidebar.automations'), icon: IconClock, activeIcon: IconClockFilled, active: !settingsOpen && coreView === 'automations' && !view, badge: automationsModelUnavailable ? t('automations.railModelUnavailable') : undefined, open: () => { if (!settingsOpen && coreView === 'automations' && !view) application.automations!.showSuggestions(); shell.openAutomations() } }] : []),
     ...views.map(({ serial, feature, owner }) => {
@@ -167,10 +207,28 @@ export function AppShell({ application, features, shell }: { application: ReactA
     }),
   ].sort((a, b) => a.order - b.order)
   // 用户固定的功能页排在原有入口之后、「更多」之前，按固定的先后排列，不参与上面的 order 排序。
-  rail.push(...pinnedViews(features, pinned).map(({ serial, feature, owner }) => {
+  navItems.push(...pinnedViews(features, pinned).map(({ serial, feature, owner }) => {
     const entry = feature.view!.more!
     return { key: `pinned:${serial}`, tipAnchor: `rail:${featureKey(feature.id)}`, order: 0, label: entry.label(), icon: entry.icon, activeIcon: entry.activeIcon ?? entry.icon, active: !settingsOpen && view === featureKey(feature.id), internal: feature.view!.internal || availability.internalMark(owner), open: () => shell.openView(feature.id), unpin: () => shell.railPins.unpin(feature.id) }
   }))
+  const primaryNav = <>
+    {navItems.map(item => {
+      const Icon = item.active ? item.activeIcon : item.icon
+      return <SidebarNavRow key={item.key} label={item.label} active={item.active} internal={item.internal} badge={item.badge} tipAnchor={item.tipAnchor} onClick={item.open} onUnpin={item.unpin}><Icon aria-hidden="true" /></SidebarNavRow>
+    })}
+    {hasMoreViews(features) && <RailMoreMenu items={more} active={moreActive} />}
+  </>
+  const sidebarFooter = (
+    <div className="app-shell-sidebar-footer window-no-drag flex shrink-0 items-center gap-1 px-1 pt-1">
+      {application.personalSettings ? <AccountMenu /> : <div className="flex-1" />}
+      <div className="app-shell-sidebar-footer-actions flex shrink-0 items-center gap-0.5">
+        <FeatureSlot host={features} kind="railFooter" />
+        <SidebarFooterButton label={t('sidebar.account.settings')} active={settingsOpen} onClick={() => settingsOpen ? shell.layout.setOpen(true) : shell.openSettings()}>
+          {settingsOpen ? <IconSettingsFilled aria-hidden="true" /> : <IconSettings aria-hidden="true" />}
+        </SidebarFooterButton>
+      </div>
+    </div>
+  )
   const geometry = windowTitlebarGeometry(shell)
   const controlCount = 2 + (hasContext ? 1 : 0) + (showNewChat ? 1 : 0)
   const style = {
@@ -184,70 +242,62 @@ export function AppShell({ application, features, shell }: { application: ReactA
   return <ShellProvider shell={shell}><WorkspaceViewHost features={features} active={!settingsOpen && authMain}><div ref={root} data-sidebar="window-shell" data-ftai-renderer="react" data-runtime-phase={phase} data-runtime-locale={messages.locale()} data-window-focused={chrome.focused} className="app-shell react-shell flex text-foreground" style={style}>
     {isMac ? <><MainWindowTitlebar shell={shell}><div className="app-shell-workspace-titlebar">{toolbar}</div></MainWindowTitlebar><WindowNavigation application={application} shell={shell} mac showNewChat={showNewChat} /></>
       : <WindowMenuBar application={application} shell={shell} features={features}><WindowNavigation application={application} shell={shell} mac={false} showNewChat={false} /></WindowMenuBar>}
-    <div className="app-shell-body">
-      <nav className="app-shell-navigation-rail" aria-label={t('sidebar.appNavigation')}>
-        <div className="app-shell-rail-destinations">
-          {rail.map(item => { const Icon = item.active ? item.activeIcon : item.icon; return <RailButton key={item.key} label={item.label} active={item.active} internal={item.internal} badge={item.badge} tipAnchor={item.tipAnchor} onClick={item.open} onUnpin={item.unpin}><Icon aria-hidden="true" /></RailButton> })}
-          {hasMoreViews(features) && <RailMoreMenu items={more} active={moreActive} />}
-        </div>
-        {/* 设置齿轮与账号头像常驻；设置已打开时再点齿轮只展开分类，不把正在编辑的子页重置。 */}
-        <div className="app-shell-rail-footer"><FeatureSlot host={features} kind="railFooter" />
-          <RailButton label={t('sidebar.account.settings')} active={settingsOpen} onClick={() => settingsOpen ? shell.layout.setOpen(true) : shell.openSettings()}>{settingsOpen ? <IconSettingsFilled aria-hidden="true" /> : <IconSettings aria-hidden="true" />}</RailButton>
-          {application.personalSettings && <AccountMenu/>}
-        </div>
-      </nav>
-      <div className="app-shell-page-surface">
-        <div className="react-shell-context" data-state={expanded ? 'expanded' : 'collapsed'} data-peeking={hasContext && layout.peeking} data-available={hasContext}>
-          <div data-sidebar="shell" className="react-shell-context-content" {...(!expanded && !layout.peeking ? { inert: '', 'aria-hidden': true as const } : {})}>
-            {/* 设置侧栏用 inset 结构：外壳顶部不留白，标题与返回行固定，只有分组区滚动。 */}
-            {settingsOpen && <aside data-sidebar="sidebar" className="react-shell-settings flex h-full min-h-0 w-full flex-col px-1 pb-1 text-sidebar-foreground" aria-label={t('settings.title')}>
-              <div className="text-selectable flex flex-col gap-0 px-1 pt-0 pb-1">
-                <div className="app-shell-context-header"><span className="text-lg font-semibold leading-6">{t('settings.title')}</span></div>
-                <div className="flex flex-col gap-1 pb-1"><button type="button" data-sidebar="menu-button" data-size="sm" className={`${sidebarMenuButtonVariants({ size: 'sm' })} px-2`} onClick={() => shell.closeSettings()}><IconArrowLeft aria-hidden="true" /><span>{t('settings.back')}</span></button></div>
-              </div>
-              <div className="text-selectable flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pt-1">
-                {groups.map(group => <div key={group.id} className="relative flex w-full min-w-0 flex-col gap-1 px-1 py-0">
-                  <div className="app-shell-context-section-title flex shrink-0 items-center rounded-md px-2 text-nav font-medium leading-5 text-text-tertiary/75">{group.label}</div>
-                  <div className="flex w-full flex-col gap-1 text-nav leading-5">{group.items.map(page => {
-                    const active = activePageId === page.id
-                    // 核心一级页（含常驻侧栏的电脑操控 `feature:computer-use`）用完整 id；插件设置页去掉前缀交给注册表打开。
-                    const target = coreSettingsAvailable(application, page.id) ? page.id : page.id.startsWith('feature:') ? page.id.slice('feature:'.length) : page.id
-                    return <button key={page.id} type="button" data-sidebar="menu-button" data-size="sm" data-active={active} aria-current={active ? 'page' : undefined} className={`${sidebarMenuButtonVariants({ size: 'sm' })} px-2`} onClick={() => shell.openSettings(target)}><page.icon aria-hidden="true" /><span>{page.label}</span>{page.internal && <InternalUserMark />}</button>
-                  })}</div>
-                </div>)}
-              </div>
-            </aside>}
-            {/* 会话侧栏常驻挂载：切到无侧栏一级视图时由外层 react-shell-context 隐藏并置 inert，
-                打开设置或其他上下文侧栏时以 visibility: hidden 保活，避免 display: none 引发重排与溢出回弹（不用 content-visibility 的原因见 index.css）。 */}
-            <div className="react-shell-sidebar-keepalive flex h-full min-h-0 w-full flex-col" hidden={settingsOpen || !!ContextPane} {...(settingsOpen || ContextPane ? { inert: '', 'aria-hidden': true as const } : {})}>
-              <Sidebar application={application} shell={shell} />
+    <div className="app-shell-body" data-sidebar-expanded={expanded}>
+      <div className="react-shell-context" data-state={expanded ? 'expanded' : 'collapsed'} data-peeking={hasContext && layout.peeking} data-available={hasContext}>
+        <div data-sidebar="shell" className="react-shell-context-content" {...(!expanded && !layout.peeking ? { inert: '', 'aria-hidden': true as const } : {})}>
+          {/* 设置侧栏覆盖统一侧栏：标题与「返回应用」固定，只有分组区滚动。 */}
+          {settingsOpen && <aside data-sidebar="sidebar" className="react-shell-settings flex h-full min-h-0 w-full flex-col px-1 pb-1 text-sidebar-foreground" aria-label={t('settings.title')}>
+            <div className="text-selectable flex flex-col gap-0 px-1 pt-0 pb-1">
+              <div className="app-shell-context-header"><span className="text-lg font-semibold leading-6">{t('settings.title')}</span></div>
+              <div className="flex flex-col gap-1 pb-1"><button type="button" data-sidebar="menu-button" data-size="sm" className={`${sidebarMenuButtonVariants({ size: 'sm' })} px-2`} onClick={() => shell.closeSettings()}><IconArrowLeft aria-hidden="true" /><span>{t('settings.back')}</span></button></div>
             </div>
-            {!settingsOpen && ContextPane && <ContextPane />}
+            <div className="text-selectable flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pt-1">
+              {groups.map(group => <div key={group.id} className="relative flex w-full min-w-0 flex-col gap-1 px-1 py-0">
+                <div className="app-shell-context-section-title flex shrink-0 items-center rounded-md px-2 text-nav font-medium leading-5 text-text-tertiary/75">{group.label}</div>
+                <div className="flex w-full flex-col gap-1 text-nav leading-5">{group.items.map(page => {
+                  const active = activePageId === page.id
+                  // 核心一级页（含常驻侧栏的电脑操控 `feature:computer-use`）用完整 id；插件设置页去掉前缀交给注册表打开。
+                  const target = coreSettingsAvailable(application, page.id) ? page.id : page.id.startsWith('feature:') ? page.id.slice('feature:'.length) : page.id
+                  return <button key={page.id} type="button" data-sidebar="menu-button" data-size="sm" data-active={active} aria-current={active ? 'page' : undefined} className={`${sidebarMenuButtonVariants({ size: 'sm' })} px-2`} onClick={() => shell.openSettings(target)}><page.icon aria-hidden="true" /><span>{page.label}</span>{page.internal && <InternalUserMark />}</button>
+                })}</div>
+              </div>)}
+            </div>
+          </aside>}
+          {/* 统一导航侧栏常驻挂载：打开设置时以 visibility: hidden 保活，避免 display: none 引发重排与滚动回弹（不用 content-visibility 的原因见 index.css）。 */}
+          <div className="react-shell-sidebar-keepalive flex h-full min-h-0 w-full flex-col" hidden={settingsOpen} {...(settingsOpen ? { inert: '', 'aria-hidden': true as const } : {})}>
+            <Sidebar
+              application={application}
+              shell={shell}
+              primaryNav={primaryNav}
+              contextPane={!settingsOpen && ContextPane ? <ContextPane /> : null}
+              footer={sidebarFooter}
+            />
           </div>
-          <SidebarResizer layout={shell.layout} />
         </div>
-        {/* 主区不建 container：container-type 自带 layout containment，会让 MCP 表面与面板拖拽柄这些 fixed 后代改以主区为包含块，视口坐标随之错位。 */}
-        <main className="app-shell-main-surface app-shell-page-main min-w-0 flex-1 overflow-hidden" data-context-expanded={expanded}>
-          {!isMac && toolbar}
-          {settingsOpen && <div className="settings-content text-selectable flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none" key={selectedPage.id + ":" + settingsRevision}>{selectedPage.content}</div>}
-          {/* 设置只接管展示：工作区移出可视区而不是 display:none，布局与滚动位置保留，返回时不重排；隐藏内容同时退出键盘导航。 */}
-          <div {...(settingsOpen ? { inert: '' } : {})} className={`react-shell-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${settingsOpen ? 'pointer-events-none absolute top-0 -left-[200vw] h-full w-full' : ''}`}>
-            <ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />
-            <PanelWorkspace view={workspaceView} hidden={settingsOpen}>{phase === 'starting' ? <p role="status" className="p-6 text-sm text-muted-foreground">{t('shell.starting')}</p> : <>
-              {/* 主对话常驻挂载：切到定时任务、插件等一级视图时隐藏并跳过渲染，返回首页直接复用现有 DOM 与滚动状态。 */}
-              <div
-                className={workspaceView.key === 'chat' ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : 'pointer-events-none invisible absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden'}
-                style={workspaceView.key === 'chat' ? undefined : HIDDEN_CHAT_STYLE}
-                {...(workspaceView.key === 'chat' ? {} : { inert: '', 'aria-hidden': true as const })}
-              >
-                <ChatWorkspace active={workspaceView.key === 'chat'} />
-              </div>
-              {workspaceView.key !== 'chat' && createElement(workspaceView.component, { key: workspaceView.key })}
-            </>}</PanelWorkspace>
-          </div>
-          <McpAppLayer visible={!settingsOpen && authMain} />
-        </main>
+        <SidebarResizer layout={shell.layout} />
       </div>
+      {/* 右侧独立四角圆角主画布（同时作为 .app-shell-page-surface 供内置浏览器裁剪圆角）。
+          不建 container：container-type 自带 layout containment，会让 MCP 表面与面板拖拽柄这些 fixed 后代改以主区为包含块，视口坐标随之错位。 */}
+      <main className="app-shell-page-surface app-shell-main-surface app-shell-page-main min-w-0 flex-1 overflow-hidden" data-context-expanded={expanded}>
+        {!isMac && toolbar}
+        {settingsOpen && <div className="settings-content text-selectable flex min-h-0 flex-1 flex-col overflow-hidden overscroll-none" key={selectedPage.id + ":" + settingsRevision}>{selectedPage.content}</div>}
+        {/* 设置只接管展示：工作区移出可视区而不是 display:none，布局与滚动位置保留，返回时不重排；隐藏内容同时退出键盘导航。 */}
+        <div {...(settingsOpen ? { inert: '' } : {})} className={`react-shell-workspace flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${settingsOpen ? 'pointer-events-none absolute top-0 -left-[200vw] h-full w-full' : ''}`}>
+          <ImportBanner/><FtshareMigrationBanner/><FeatureSlot host={features} kind="banner" />
+          <PanelWorkspace view={workspaceView} hidden={settingsOpen}>{phase === 'starting' ? <p role="status" className="p-6 text-sm text-muted-foreground">{t('shell.starting')}</p> : <>
+            {/* 主对话常驻挂载：切到定时任务、插件等一级视图时隐藏并跳过渲染，返回首页直接复用现有 DOM 与滚动状态。 */}
+            <div
+              className={workspaceView.key === 'chat' ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : 'pointer-events-none invisible absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden'}
+              style={workspaceView.key === 'chat' ? undefined : HIDDEN_CHAT_STYLE}
+              {...(workspaceView.key === 'chat' ? {} : { inert: '', 'aria-hidden': true as const })}
+            >
+              <ChatWorkspace active={workspaceView.key === 'chat'} />
+            </div>
+            {workspaceView.key !== 'chat' && createElement(workspaceView.component, { key: workspaceView.key })}
+          </>}</PanelWorkspace>
+        </div>
+        <McpAppLayer visible={!settingsOpen && authMain} />
+      </main>
     </div>
     <BrowserLayer visible={!settingsOpen && authMain} />
     <FeatureSlot host={features} kind="overlay" />

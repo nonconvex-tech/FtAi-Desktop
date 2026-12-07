@@ -55,9 +55,41 @@
 .image-peek-image { display: block; width: 100%; max-height: var(--image-peek-max-height); object-fit: contain; background: var(--transcript-thumb-surface); }
 .image-peek-caption { overflow: hidden; padding: 0.5rem 0.75rem; font-size: var(--text-sm); line-height: var(--text-sm--line-height); text-overflow: ellipsis; white-space: nowrap; }
 
-/* 新对话舞台常驻挂载，与消息列表互相淡入淡出。 */
+/* 新对话舞台常驻挂载，与消息列表互相淡入淡出；空态下品牌标题与输入框在视口中居中成组，发出首条消息后输入框平滑落底。 */
 .react-chat-message-stage { transition: opacity var(--app-motion-duration) var(--app-motion-ease); }
 .react-chat-message-stage.is-intro { opacity: 0; pointer-events: none; }
+.react-chat-composer-slot {
+  transition: bottom var(--app-motion-duration) var(--app-motion-ease);
+}
+/* 居中抬升量取「视口中心微上移」与「为上方品牌标题保留 11.5rem 净空」中的较小值，窗口较矮或草稿变高时自动向底收敛不裁切。 */
+.react-chat-stage.is-intro-centered .react-chat-composer-slot {
+  bottom: calc(
+    0.25rem +
+    max(
+      0px,
+      min(
+        calc(50% - var(--chat-composer-height, 140px) * 0.5 - 3rem),
+        calc(100% - var(--chat-composer-height, 140px) - 11.5rem)
+      )
+    )
+  );
+}
+.react-chat-stage.is-intro-centered .react-composer-occlusion::before {
+  background: transparent;
+}
+.react-chat-intro-spacer {
+  height: calc(
+    0.25rem +
+    var(--chat-composer-height, 140px) +
+    max(
+      0px,
+      min(
+        calc(50% - var(--chat-composer-height, 140px) * 0.5 - 3rem),
+        calc(100% - var(--chat-composer-height, 140px) - 11.5rem)
+      )
+    )
+  );
+}
 .react-chat-intro {
   opacity: 0;
   visibility: hidden;
@@ -71,6 +103,7 @@
 .react-chat-intro.is-visible { opacity: 1; visibility: visible; pointer-events: auto; transform: translateY(0); }
 @media (prefers-reduced-motion: reduce) {
   .react-chat-message-stage,
+  .react-chat-composer-slot,
   .react-chat-intro { transition: none; }
 }
 

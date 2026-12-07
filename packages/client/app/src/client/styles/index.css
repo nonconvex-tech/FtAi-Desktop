@@ -179,15 +179,14 @@
   --tab-strip-close-size: 18px;
   --tab-strip-hover: var(--sidebar-row-fill);
   --tab-strip-selected: var(--sidebar-row-fill-strong);
-  /* 图标栏对齐 Codex：36px 按钮、20px 图标；线宽按 1.6/24 折算为 1.33px，与全局 16px 图标同粗，
-     避免 20px 图标沿用默认线宽后比周围图标更重。 */
-  --app-shell-rail-button-size: 36px;
-  --app-shell-rail-icon-size: 20px;
+  /* 侧栏底部常驻纯图标按钮（设备、更新、设置）：32px 方形轻遮罩，18px 细线图标。 */
+  --app-shell-rail-button-size: 32px;
+  --app-shell-rail-icon-size: 18px;
   --app-shell-rail-icon-stroke: 1.6;
   --app-shell-rail-padding: 8px;
   --app-shell-rail-padding-bottom: 4px;
   --app-shell-rail-gap: 8px;
-  --app-shell-context-header-height: 52px;
+  --app-shell-context-header-height: 44px;
   --app-shell-context-header-padding-start: 8px;
   --app-shell-context-header-padding-end: 4px;
   --app-shell-context-row-height: 30px;
@@ -198,8 +197,7 @@
      比全局 16px 图标（1.33px）轻一档，避免图标比 14px 正文更重。 */
   --app-shell-context-icon-stroke: 1.6;
   --app-shell-brand-height: 18px;
-  --app-shell-context-surface: color-mix(in oklab, var(--background) 65%, transparent);
-  --app-shell-page-shadow: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 4px 16px rgb(0 0 0 / 5%);
+  --app-shell-page-shadow: 0 0 0 0.5px rgb(0 0 0 / 7%), 0 2px 12px rgb(0 0 0 / 3.5%);
   --app-motion-duration: 560ms;
   --app-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --sidebar-layout-motion-duration: 240ms;
@@ -232,7 +230,7 @@
   --window-chrome-top: 0px;
   /* 侧栏顶部窗口 chrome 高度：macOS 需容纳原生标题栏与红绿灯，非 macOS 与内容标题栏对齐。 */
   --sidebar-window-chrome-top: 3rem;
-  --sidebar-vibrancy-tint: color-mix(in oklch, oklch(1 0 0) 75%, transparent);
+  --sidebar-vibrancy-tint: color-mix(in oklch, oklch(0.982 0 0) 80%, transparent);
   --window-vibrancy-tint: var(--sidebar-vibrancy-tint);
   /* 全局光影体系（低位偏移 + 对称柔化，阴影贴合轮廓不甩尾）：
      surface-card（普通卡片）< inset 内容卡片 < 菜单/浮层 < 模态框。 */
@@ -514,7 +512,7 @@
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
-  --sidebar: oklch(1 0 0);
+  --sidebar: #f9f9f9;
   /* 侧栏正文与图标对齐 Codex：渲染后实测均为 #333，比主内容正文浅一档；hover 与选中只换底色，
      accent-foreground 取同值，文字不再加深（Codex 的侧栏行态同样只换底色）。 */
   --sidebar-foreground: oklch(0.35 0 0);
@@ -540,7 +538,7 @@
 
 .dark {
   --dialog-overlay: rgb(0 0 0 / 45%);
-  --app-shell-page-shadow: 0 0 0 0.5px rgb(255 255 255 / 6%), 0 4px 16px rgb(0 0 0 / 15%);
+  --app-shell-page-shadow: 0 0 0 0.5px rgb(255 255 255 / 8%), 0 4px 16px rgb(0 0 0 / 32%);
   /* 暗色整体框架与表面层级 Token（对齐 Codex App 深色石墨黑系统） */
   --surface: var(--background);
   --surface-secondary: oklch(0.24 0 0);
@@ -598,8 +596,8 @@
   --chat-pulse-indicator: color-mix(in oklch, var(--primary) 75%, transparent);
   --chat-disclosure-color: color-mix(in oklch, var(--muted-foreground) 65%, transparent);
   --chat-disclosure-hover-color: var(--foreground);
-  /* 侧栏毛玻璃 tint 基色：深色下为 soft dark charcoal 材质 tint（比 0.185 内容底略高 0.04） */
-  --sidebar-vibrancy-tint: color-mix(in oklch, oklch(0.26 0 0) 80%, transparent);
+  /* 侧栏毛玻璃 tint 基色：深色下压沉到 oklch(0.08 0 0) 86%，确保高亮度桌面壁纸下外壳依然稳稳暗于 #121212 主画布 */
+  --sidebar-vibrancy-tint: color-mix(in oklch, oklch(0.08 0 0) 86%, transparent);
   --window-vibrancy-tint: var(--sidebar-vibrancy-tint);
   /* 深色主题同样是明亮色相 + 低 alpha：内容底 0.185，实色行底会把代码压成色块，
      透明后由底色透上来更透气。深色下同样 alpha 看着更灰，因此彩度比浅色主题略高一点。 */
@@ -683,15 +681,16 @@
   /* 提交图车道配色的暗色分支。popover 暗色底是 L 0.36，浅色那组（0.55~0.62）在它上面
      对比不足；这里整体提到 0.72~0.78 并略降彩度，六个色相与浅色一一对应，
      车道颜色不随主题改变含义。 */
-  --sidebar: oklch(0.24 0 0);
+  /* 深色外壳与侧栏采用纯中性深黑 #0a0a0a，稳稳托起 #121212 主画布与 #1f1f1f 浮层卡片 */
+  --sidebar: #0a0a0a;
   --sidebar-foreground: oklch(0.89 0 0);
   --sidebar-primary: oklch(0.62 0.2 257);
   --sidebar-primary-foreground: oklch(1 0 0);
-  --sidebar-accent: oklch(0.28 0 0);
+  --sidebar-accent: oklch(0.24 0 0);
   --sidebar-accent-foreground: oklch(0.96 0 0);
   /* 暗色反向：用纯白 scrim 提亮（黑色 scrim 在已经很深的底色上几乎无变化） */
-  --sidebar-row-fill: color-mix(in oklab, rgb(255 255 255) 5%, transparent);
-  --sidebar-row-fill-strong: color-mix(in oklab, rgb(255 255 255) 8%, transparent);
+  --sidebar-row-fill: color-mix(in oklab, rgb(255 255 255) 6%, transparent);
+  --sidebar-row-fill-strong: color-mix(in oklab, rgb(255 255 255) 10%, transparent);
   --sidebar-border: oklch(1 0 0 / 7%);
   --sidebar-ring: oklch(0.62 0.2 257);
 }
@@ -719,12 +718,12 @@ html.sidebar-translucent-disabled {
 .dark html.sidebar-translucent-disabled,
 html.dark.platform-non-macos,
 html.dark.sidebar-translucent-disabled {
-  --sidebar: #000000;
+  --sidebar: #0a0a0a;
   --sidebar-foreground: oklch(0.89 0 0);
   --sidebar-accent: oklch(0.18 0 0);
   --sidebar-accent-foreground: oklch(0.96 0 0);
-  --sidebar-row-fill: color-mix(in oklab, rgb(255 255 255) 7%, transparent);
-  --sidebar-row-fill-strong: color-mix(in oklab, rgb(255 255 255) 11%, transparent);
+  --sidebar-row-fill: color-mix(in oklab, rgb(255 255 255) 6%, transparent);
+  --sidebar-row-fill-strong: color-mix(in oklab, rgb(255 255 255) 10%, transparent);
   --sidebar-border: oklch(1 0 0 / 7%);
   --window-vibrancy-tint: var(--sidebar);
   --sidebar-vibrancy-tint: var(--sidebar);
@@ -779,7 +778,6 @@ html.platform-non-macos .app-main-inset:not(.app-shell-page-main) {
     [data-scroll-area-viewport],
     .settings-page-scroll,
     .feature-page,
-    .app-shell-rail-destinations,
     .chat-summary-card,
     .chat-turn-rail-list,
     .agent-interaction-code,
@@ -953,10 +951,12 @@ body.sidebar-auto-peek [data-sidebar="shell"] {
   left: 0 !important;
   z-index: 45;
   isolation: isolate;
+  border-top-right-radius: var(--app-shell-page-radius);
+  border-bottom-right-radius: var(--app-shell-page-radius);
   background: var(--sidebar);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  box-shadow: 12px 0 28px -20px rgb(0 0 0 / 35%);
+  box-shadow: 12px 0 28px -18px rgb(0 0 0 / 35%), 0 0 0 0.5px var(--sidebar-border);
 }
 
 body.sidebar-auto-peek [data-sidebar="shell"] [data-sidebar="sidebar"] {
@@ -1084,26 +1084,31 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   padding-bottom: var(--app-shell-page-gutter);
 }
 
+/* 侧栏收起时左侧补齐 4px 留白，使主画布四边四角圆角对称悬浮在壳层内。 */
+.app-shell-body[data-sidebar-expanded="false"] {
+  padding-left: var(--app-shell-page-gutter);
+}
+
 /* React 只适配状态与 DOM 结构，窗口/侧栏几何由共享布局计算注入，视觉沿用 app-shell token。 */
 .react-shell [hidden] { display: none; }
-/* 会话侧栏保活隐藏：不用 display: none，保留排版与滚动状态、避免切页回弹。
+/* 会话侧栏与会话列表保活隐藏：不用 display: none，保留排版与滚动状态、避免切页回弹。
    也不能用 content-visibility: hidden：它让子树停止样式更新，下面清掉拖窗的规则与继承的 visibility 都落不到侧栏上，
    隐藏前的拖窗区留在原处，盖住设置侧栏、吞掉点击（Electron 实测）；visibility: hidden 照常传给后代，拖窗区随之失效。
    Tailwind Preflight 在 @layer base 里对 [hidden] 写了 display: none !important，须在同层内覆写 display。
    节点仍携带 hidden / inert / aria-hidden，不参与交互、无障碍树与拖窗命中。 */
 @layer base {
-  .react-shell .react-shell-context-content > .react-shell-sidebar-keepalive[hidden] {
+  .react-shell .react-shell-sidebar-keepalive[hidden] {
     display: flex !important;
   }
 }
-.react-shell .react-shell-context-content > .react-shell-sidebar-keepalive[hidden] {
+.react-shell .react-shell-sidebar-keepalive[hidden] {
   position: absolute;
   inset: 0;
   visibility: hidden;
   pointer-events: none;
   z-index: -1;
 }
-.react-shell .react-shell-context-content > .react-shell-sidebar-keepalive[hidden] [data-sidebar="sidebar"] {
+.react-shell .react-shell-sidebar-keepalive[hidden] [data-sidebar="sidebar"] {
   -webkit-app-region: initial;
   app-region: initial;
 }
@@ -1113,6 +1118,12 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   width: var(--app-shell-context-width);
   min-height: 0;
   transition: width var(--sidebar-layout-motion-duration) var(--sidebar-layout-motion-ease);
+}
+.react-shell-context[data-state="collapsed"]:not([data-peeking="true"]) {
+  overflow: hidden;
+}
+.react-shell-context[data-peeking="true"] {
+  z-index: 45;
 }
 .react-shell-context-content {
   position: absolute;
@@ -1128,14 +1139,12 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 .react-shell-context[data-state="collapsed"] .react-shell-context-content { left: calc(-1 * var(--sidebar-width)); }
 /* 浮出态的阴影由上面 body.sidebar-auto-peek [data-sidebar="shell"] 提供。 */
 .react-shell-context[data-peeking="true"] .react-shell-context-content { left: 0; background: var(--sidebar); }
-/* 收起后侧栏移到左边界外、被页面表面裁掉，盒子仍压在图标栏上；继续声明拖窗会盖住图标栏底部的按钮。 */
+/* 收起后侧栏移出左边界，清掉拖窗声明避免干扰左侧边缘点击。 */
 .react-shell-context[data-state="collapsed"]:not([data-peeking="true"]) [data-sidebar="sidebar"] {
   -webkit-app-region: initial;
   app-region: initial;
 }
 .react-shell-context[data-available="false"] { visibility: hidden; }
-.react-shell .app-shell-page-main { border-left: 0.5px solid var(--sidebar-border); }
-.react-shell .app-shell-page-main[data-context-expanded="false"] { border-left: 0; }
 .react-shell[data-window-focused="false"] .window-navigation-control { color: var(--muted-foreground); }
 .react-shell-window-menu {
   height: var(--window-controls-height);
@@ -1145,33 +1154,16 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 .react-shell { --window-controls-height: var(--app-shell-titlebar-height); }
 
-.app-shell-navigation-rail {
-  display: flex;
-  flex: 0 0 var(--app-shell-rail-width);
-  width: var(--app-shell-rail-width);
-  min-height: 0;
-  flex-direction: column;
-  align-items: center;
-  padding: var(--app-shell-rail-padding);
-  padding-bottom: var(--app-shell-rail-padding-bottom);
-  gap: var(--app-shell-rail-gap);
+/* 已安排、主动助理等自带上下文列表的视图嵌入统一侧栏中部时，顶部保留与会话分组一致的 8px 留白，收紧二级标题高度并去掉重复外边距。 */
+.react-shell-context-pane {
+  padding-top: 0.5rem;
 }
-
-.app-shell-rail-destinations,
-.app-shell-rail-footer {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--app-shell-rail-gap);
-  flex-shrink: 0;
+.react-shell-context-pane > aside {
+  padding-inline: 0;
+  padding-bottom: 0;
 }
-
-.app-shell-rail-destinations {
-  flex: 1;
-  min-height: 0;
-  overflow-x: hidden;
-  overflow-y: auto;
-  scrollbar-width: none;
+.react-shell-context-pane .app-shell-context-header {
+  height: 32px;
 }
 
 .app-shell-rail-button {
@@ -1197,6 +1189,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   background: var(--sidebar-row-fill-strong);
 }
 
+/* 方案 C+ 右侧独立四角圆角主画布（内置浏览器同步读取本节点的几何与圆角作为裁剪路径）。 */
 .app-shell-page-surface {
   position: relative;
   isolation: isolate;
@@ -1207,11 +1200,11 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   overflow: hidden;
   border-radius: var(--app-shell-page-radius);
   border-bottom-right-radius: var(--app-shell-page-window-corner-radius);
-  background: var(--app-shell-context-surface);
+  background: var(--color-surface, var(--background));
   box-shadow: var(--app-shell-page-shadow);
 }
 
-.app-shell-page-surface [data-sidebar="shell"] {
+.react-shell-context [data-sidebar="shell"] {
   padding-top: 0;
 }
 
@@ -1225,19 +1218,19 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
     var(--app-shell-context-header-padding-end);
 }
 
-/* 只校准主窗口的上下文导航，不改变复用 SidebarMenuButton 的其他列表密度。多行条目（需要处理视图）按内容自适应高度。 */
-.app-shell-page-surface [data-sidebar="shell"] [data-sidebar="menu-button"][data-size="sm"]:not([data-multiline="true"]) {
+/* 只校准主窗口的统一侧栏导航，不改变复用 SidebarMenuButton 的其他列表密度。多行条目（需要处理视图）按内容自适应高度。 */
+.react-shell-context [data-sidebar="shell"] [data-sidebar="menu-button"][data-size="sm"]:not([data-multiline="true"]) {
   height: var(--app-shell-context-row-height);
   border-radius: var(--app-shell-context-row-radius);
 }
 
-.app-shell-page-surface [data-sidebar="shell"] [data-sidebar="menu-button"][data-size="sm"][data-multiline="true"] {
+.react-shell-context [data-sidebar="shell"] [data-sidebar="menu-button"][data-size="sm"][data-multiline="true"] {
   height: auto;
   min-height: var(--app-shell-context-row-height);
   border-radius: var(--app-shell-context-row-radius);
 }
 
-.app-shell-page-surface [data-sidebar="shell"] [data-sidebar="menu-button"] > svg {
+.react-shell-context [data-sidebar="shell"] [data-sidebar="menu-button"] > svg {
   stroke-width: var(--app-shell-context-icon-stroke);
 }
 

@@ -8,18 +8,19 @@ export const CHANGE_PANEL_MIN_WIDTH = 320;
 /** 右栏开着时拖到最宽也至少留给对话区的宽度（照 Codex 右侧面板常规模式的 352）。 */
 export const CHANGE_PANEL_CHAT_RESERVE = 352;
 
-export const APP_NAVIGATION_RAIL_WIDTH = 52;
+/** 方案 C+ 单栏架构下已移除最左图标条，保留 0 值常量兼容历史引用与计算公式。 */
+export const APP_NAVIGATION_RAIL_WIDTH = 0;
 export const APP_PAGE_GUTTER = 4;
 export const APP_SHELL_RESERVED_WIDTH = APP_NAVIGATION_RAIL_WIDTH + APP_PAGE_GUTTER;
 /**
- * 上下文侧栏宽度（不含图标栏）。对齐 Codex：其左栏连同图标栏最窄 290、默认 340、最宽 520，
- * 扣掉 52px 图标栏即 238 / 288 / 468。
+ * 统一导航侧栏宽度：默认 256px（较旧双栏 52+288=340px 释放约 84px 画布横向空间），
+ * 最小 220px 保证底部「账号 + 设备 + 设置」不拥挤，最大 468px。
  */
-export const NAVIGATION_SIDEBAR_MIN_WIDTH = 238;
-export const NAVIGATION_SIDEBAR_DEFAULT_WIDTH = 288;
+export const NAVIGATION_SIDEBAR_MIN_WIDTH = 220;
+export const NAVIGATION_SIDEBAR_DEFAULT_WIDTH = 256;
 export const NAVIGATION_SIDEBAR_MAX_WIDTH = 468;
 export const NAVIGATION_SIDEBAR_COLLAPSE_THRESHOLD = 150;
-/** 左栏连同图标栏最宽也给窗口其余部分留的宽度（照 Codex 左栏的 240）。 */
+/** 左栏最宽也给窗口其余部分留的宽度（照 Codex 左栏的 240）。 */
 export const NAVIGATION_CONTENT_RESERVE = 240;
 
 /** 拖动右栏手柄时收起与进完整视图的吸附距离：最窄宽度的一半（照 Codex）。 */

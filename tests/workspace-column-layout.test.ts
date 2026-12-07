@@ -83,9 +83,9 @@ test("工作区比 320 还窄时右栏不超出工作区", () => {
   expect(layout.chatWidth).toBe(0);
 });
 
-test("上下文侧栏上限扣除常驻导航轨道（照 Codex：连同图标栏不超过窗口宽度减 240）", () => {
+test("统一侧栏上限给窗口其余部分保留 240（夹在 220～468）", () => {
   expect(navigationSidebarWidthLimitFor(1000)).toBe(468);
   expect(navigationSidebarWidthLimitFor(700)).toBe(700 - 240 - APP_NAVIGATION_RAIL_WIDTH);
-  expect(navigationSidebarWidthLimitFor(400)).toBe(238);
+  expect(navigationSidebarWidthLimitFor(400)).toBe(220);
   // 偏好不被窗口测量改写，另由 react-shell-layout.test.ts 的真实控制器覆盖。
 });

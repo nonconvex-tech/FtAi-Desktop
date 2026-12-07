@@ -25,8 +25,8 @@ export const ChatIntro = memo(function ChatIntro({ visible = true }: { visible?:
       aria-hidden={!visible || undefined}
       {...(visible ? {} : { inert: "" })}
     >
-      <div className="flex min-h-fit flex-1 basis-0 items-end justify-center px-4 pb-24">
-        <div className="flex min-h-28 w-full flex-col items-center justify-end gap-6">
+      <div className="react-chat-intro-hero flex min-h-fit flex-1 basis-0 items-end justify-center px-4 pb-6">
+        <div className="flex min-h-28 w-full flex-col items-center justify-end gap-5">
           <button
             type="button"
             className={
@@ -97,7 +97,7 @@ export const ChatIntro = memo(function ChatIntro({ visible = true }: { visible?:
       </div>
       <div
         aria-hidden="true"
-        className="min-h-(--chat-composer-height) flex-1 basis-0"
+        className="react-chat-intro-spacer shrink-0"
       />
     </div>
   );

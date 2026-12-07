@@ -157,7 +157,16 @@ export function DrivenMark({ feature }: { feature: string }) {
 const headerButton = 'window-no-drag icon-button-tertiary rounded-md hover:bg-sidebar-row-fill-strong'
 
 /** 头部的「需要处理」开关：数字是待处理与未读的会话数（运行中不计）。 */
-export function AttentionToggle({ shell, count }: { shell: ReactShell; count: number }) {
+export function AttentionToggle({
+  shell,
+  count,
+  onActivate
+}: {
+  shell: ReactShell
+  count: number
+  /** 当侧栏中间被自定义上下文面板占用时，开启「需要处理」同时切回首页会话列表。 */
+  onActivate?: () => void
+}) {
   const { t, n } = useCoreMessages()
   const on = useStore(shell.sidebar.store, (state) => state.attention)
   const label = count ? t('sidebar.attention.toggleCount', { count: n(count) }) : t('sidebar.attention.toggle')
@@ -169,7 +178,11 @@ export function AttentionToggle({ shell, count }: { shell: ReactShell; count: nu
         className={`${headerButton} ${count ? 'w-auto gap-1 px-1.5' : ''}`}
         aria-label={label}
         aria-pressed={on}
-        onClick={shell.sidebar.toggleAttention}
+        onClick={() => {
+          const turningOn = !shell.sidebar.store.getState().attention
+          shell.sidebar.toggleAttention()
+          if (turningOn) onActivate?.()
+        }}
       >
         <IconBell className="size-4" />
         {count > 0 && <span className="text-xs font-medium tabular-nums">{n(count)}</span>}

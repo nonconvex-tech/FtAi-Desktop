@@ -103,11 +103,12 @@ describe('窗口越过阈值时的收放（纯函数）', () => {
   })
 })
 
-describe('左栏宽度上限（照 Codex：连同图标栏不超过 520，也不超过窗口宽度减 240）', () => {
+describe('左栏宽度上限（统一单栏：不超过 468，也不超过窗口宽度减 240）', () => {
   it.each([
     [1600, 468],
-    [700, 408],
-    [500, 238],
+    [700, 460],
+    [500, 260],
+    [400, 220],
     [0, 468],
   ])('窗口 %d → 左栏最宽 %d', (width, expected) => {
     expect(navigationSidebarWidthLimitFor(width)).toBe(expected)
@@ -123,7 +124,7 @@ describe('左栏布局状态', () => {
     const { layout } = layoutFixture()
     layout.measure(1600); layout.measure(600)
     expect(layout.store.getState().open).toBe(true)
-    expect(layout.width()).toBe(308)
+    expect(layout.width()).toBe(360)
     layout.dispose()
   })
   it('窄窗口里显式展开左栏：直接展开，写开合偏好', () => {
@@ -138,7 +139,7 @@ describe('左栏布局状态', () => {
     layout.measure(1200)
     layout.setAutoOpen(false)
     expect(layout.store.getState()).toMatchObject({ open: false, autoCollapsed: true })
-    layout.peek(54)
+    layout.peek(4)
     expect(layout.store.getState().peeking).toBe(true)
     layout.setAutoOpen(true)
     expect(layout.store.getState()).toMatchObject({ open: true, autoCollapsed: false, peeking: false })

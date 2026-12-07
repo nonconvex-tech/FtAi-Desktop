@@ -401,10 +401,19 @@ function sameSidebarSession(a: Session | undefined, b: Session | undefined): boo
  */
 export const Sidebar = memo(function Sidebar({
   application: app,
-  shell
+  shell,
+  primaryNav,
+  contextPane,
+  footer
 }: {
   application: ReactApplication
   shell: ReactShell
+  /** 紧跟在「新对话」下方的应用一级入口（插件、已安排、自选、更多等），与「新对话」同构竖排。 */
+  primaryNav?: ReactNode
+  /** 当已安排、主动助理等视图自带专属列表时，原地替换中间会话列表，顶部一级入口与底部常驻栏保持不动。 */
+  contextPane?: ReactNode
+  /** 固定在侧栏底部的常驻栏（账号 + 远程设备/更新 + 设置）。 */
+  footer?: ReactNode
 }) {
   const { t, n, d } = useCoreMessages(),
     sidebar = shell.sidebar
@@ -413,8 +422,13 @@ export const Sidebar = memo(function Sidebar({
   // 会话目录首次到齐前显示骨架，不先闪出空分组文案。
   const ready = useStore(app.workspace.store, (state) => state.ready)
   const currentId = useStore(app.workspace.store, (state) => state.currentSessionId)
+  const pendingNewChat = useStore(app.workspace.store, (state) =>
+    state.currentSessionId ? !!state.sessions.get(state.currentSessionId)?.pending : false
+  )
   const settingsOpen = useStore(shell.store, (state) => state.settingsOpen),
+    coreView = useStore(shell.store, (state) => state.coreView),
     activeView = useStore(shell.features.store, (state) => state.view)
+  const newChatActive = !settingsOpen && coreView === 'chat' && !activeView && pendingNewChat
   const selectVisibleSessions = useMemo(() => {
     let prevSessions: ReadonlyMap<string, Session> | null = null
     let prevSessionIds: readonly string[] | null = null
@@ -1245,7 +1259,11 @@ export const Sidebar = memo(function Sidebar({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            <AttentionToggle shell={shell} count={attentionCount} />
+            <AttentionToggle
+              shell={shell}
+              count={attentionCount}
+              onActivate={contextPane ? () => shell.openHome() : undefined}
+            />
             <Tip label={t('sidebar.search')} side="bottom">
               <Button
                 variant="ghost"
@@ -1259,55 +1277,73 @@ export const Sidebar = memo(function Sidebar({
             </Tip>
           </div>
         </div>
-        <button
-          type="button"
-          data-sidebar="menu-button"
-          data-size="sm"
-          className={`window-no-drag ${sidebarMenuButtonVariants({ size: 'sm' })} ${SIDEBAR_ROW_PADDING_X}`}
-          onClick={() => sidebar.newChat()}
-        >
-          <IconEdit />
-          <span>{t('sidebar.newChat')}</span>
-        </button>
+        <nav aria-label={t('sidebar.appNavigation')} className="window-no-drag flex flex-col gap-0.5">
+          <button
+            type="button"
+            data-sidebar="menu-button"
+            data-size="sm"
+            data-active={newChatActive}
+            data-feature-tip="rail:home"
+            aria-current={newChatActive ? 'page' : undefined}
+            className={`window-no-drag ${sidebarMenuButtonVariants({ size: 'sm' })} ${SIDEBAR_ROW_PADDING_X}`}
+            onClick={() => sidebar.newChat()}
+          >
+            <IconEdit aria-hidden="true" />
+            <span>{t('sidebar.newChat')}</span>
+          </button>
+          {primaryNav}
+        </nav>
       </div>
       {/* 列表保留滚动与行交互，只占实际内容高度；列表外剩余空白沿用侧栏的原生拖窗区域。
           滚动条用覆盖式（ScrollArea）。外层是纵向 flex：滚动区按内容高度收缩、以剩余高度为上限，
           收缩后的高度是确定值，视口的 h-full 才能取到它并滚动（只写 max-h 时视口会撑到内容高度而滚不动）。
-          滚出去的行仍压在标题栏上，所以只让滚动区自己退出拖窗，行本身不声明（window-no-drag-clip）。 */}
-      <div className="flex min-h-0 flex-1 flex-col">
-        <ScrollArea
-          className="window-no-drag-clip sidebar-scroll-mask mr-0.5 min-h-0"
-          viewportRef={listViewport}
-          data-scrolled={scrolled}
-          data-sticky-sections={attentionOn ? 'true' : undefined}
-          onScroll={(event) => {
-            if (shell.store.getState().settingsOpen) return
-            const top = event.currentTarget.scrollTop
-            sidebar.setScrollTop(top)
-            setScrolled(top > 0)
-          }}
+          滚出去的行仍压在标题栏上，所以只让滚动区自己退出拖窗，行本身不声明（window-no-drag-clip）。
+          当 contextPane（已安排、主动助理）激活时，会话列表以 visibility: hidden 保活，切回首页无滚动回弹。 */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          className="react-shell-sidebar-keepalive flex min-h-0 flex-1 flex-col"
+          hidden={!!contextPane}
+          {...(contextPane ? { inert: '', 'aria-hidden': true as const } : {})}
         >
-          {/* 顶部 8px 加上方头部的 4px，使「新对话」与首个分组头相隔 12px；分组间距 16px、分组头到首行 4px、行间 1px。 */}
-          <div className="px-1 pt-2 pb-2 text-nav leading-5">
-            {ready ? (
-              <div className="flex flex-col gap-4">{body}</div>
-            ) : (
-              <div aria-busy="true" className="space-y-2 p-1">
-                {[0, 1, 2].map((index) => (
-                  <Skeleton key={index} aria-hidden className="h-8 w-full" />
-                ))}
-              </div>
-            )}
+          <ScrollArea
+            className="window-no-drag-clip sidebar-scroll-mask mr-0.5 min-h-0"
+            viewportRef={listViewport}
+            data-scrolled={scrolled}
+            data-sticky-sections={attentionOn ? 'true' : undefined}
+            onScroll={(event) => {
+              if (shell.store.getState().settingsOpen || contextPane) return
+              const top = event.currentTarget.scrollTop
+              sidebar.setScrollTop(top)
+              setScrolled(top > 0)
+            }}
+          >
+            {/* 顶部 8px 加上方头部的 4px，使一级导航区与首个分组头相隔 12px；分组间距 16px、分组头到首行 4px、行间 1px。 */}
+            <div className="px-1 pt-2 pb-2 text-nav leading-5">
+              {ready ? (
+                <div className="flex flex-col gap-4">{body}</div>
+              ) : (
+                <div aria-busy="true" className="space-y-2 p-1">
+                  {[0, 1, 2].map((index) => (
+                    <Skeleton key={index} aria-hidden className="h-8 w-full" />
+                  ))}
+                </div>
+              )}
+            </div>
+          </ScrollArea>
+        </div>
+        {contextPane && (
+          <div className="react-shell-context-pane flex min-h-0 flex-1 flex-col overflow-hidden">
+            {contextPane}
           </div>
-        </ScrollArea>
+        )}
       </div>
-      {selected.length >= 2 && (
+      {!contextPane && selected.length >= 2 && (
         <BatchBar shell={shell} ids={selected.map((s) => s.id)} allPinned={selected.every((s) => s.pinned)} />
       )}
-      {/* 远程设备的入口在设备中心（图标栏底部的远程控制弹层）。只在有设备等配对时，侧栏底部、滚动区之外固定一行
+      {/* 远程设备的入口在底部常驻栏的设备入口。只在有设备等配对时，侧栏底部、滚动区之外固定一行
           「N 台设备等待配对」，关掉配对对话框后从这里找回验证码；上方列表底部常驻的淡出遮罩已把它与列表分开，不另画分隔线。
           读不出加过的设备时也在这里说一声并给重试：这时侧栏没有设备组，不说的话像是设备都没了。 */}
-      {devicesSupported && devicesUnreadable && (
+      {!contextPane && devicesSupported && devicesUnreadable && (
         <div data-sidebar-footer className="flex flex-col gap-px px-1 pt-1">
           <div
             role="status"
@@ -1322,7 +1358,7 @@ export const Sidebar = memo(function Sidebar({
           </div>
         </div>
       )}
-      {devicesSupported && waiting.length > 0 && (
+      {!contextPane && devicesSupported && waiting.length > 0 && (
         <div data-sidebar-footer className="flex flex-col gap-px px-1 pt-1">
           <button
             type="button"
@@ -1339,6 +1375,7 @@ export const Sidebar = memo(function Sidebar({
           </button>
         </div>
       )}
+      {footer}
     </aside>
   )
 })
@@ -2140,11 +2177,12 @@ const SessionRow = memo(function SessionRow({
   useStore(app.workspace.store, (state) => state.operatingSessionIds.has(id))
   // 置顶、归档能否操作还看应用是否就绪；冷启动时列表先于就绪渲染，不订阅它按钮会一直停在禁用。
   useStore(app.store, (state) => state.phase)
-  // 仅当前选中的行才关注设置页与功能视图状态，非选中行在开/关设置或切功能页时 isActive 恒为 false、不重渲染。
-  const settingsOpen = useStore(shell.store, (state) => isSelected && state.settingsOpen),
+  // 仅当前选中的行才关注设置页、核心视图与功能视图状态，非选中行切换页面时 isActive 恒为 false、不重渲染。
+  // 切到「插件」「自选」等顶层页面时侧栏保持常驻，必须同时确认 coreView === 'chat' 才高亮当前会话行。
+  const inChat = useStore(shell.store, (state) => isSelected && !state.settingsOpen && state.coreView === 'chat'),
     hasView = useStore(shell.features.store, (state) => isSelected && !!state.view)
   if (!session) return null
-  const isActive = isSelected && !hasView && !settingsOpen
+  const isActive = inChat && !hasView
   // 没连上的设备上的会话不显示状态；当前激活行隐藏「待输入」药丸并回落到次优状态（对齐 Codex）。
   const shownStatus: SessionStatus = offline
     ? 'idle'

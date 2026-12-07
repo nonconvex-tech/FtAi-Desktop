@@ -1,4 +1,3 @@
-import { Tooltip, TooltipTrigger, TooltipContent } from "../ui/Tooltip";
 import { LoginSubjects } from "../auth/LoginSubjects";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
@@ -53,16 +52,15 @@ export function AccountMenu() {
     shell.features.registry.store,
     (state) => state.commands,
   );
-  const [menuOpen, setMenuOpen] = useState(false),
-    [tooltipOpen, setTooltipOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [failedAvatar, setFailedAvatar] = useState(false);
   useEffect(() => setFailedAvatar(false), [account?.user?.avatar]);
   const user = account?.user,
     name = user?.name || user?.email || t("sidebar.account.userFallback");
-  // 触发按钮与菜单账号卡片共用头像内容，尺寸分两档：按钮 28px、卡片 36px。
+  // 触发按钮与菜单账号卡片共用头像内容，尺寸分两档：侧栏底栏 24px、菜单卡片 36px。
   const avatar = (size: "trigger" | "card") => (
     <span
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-primary ${size === "card" ? "size-9" : "size-7"}`}
+      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-primary/10 text-primary ${size === "card" ? "size-9" : "size-6"}`}
     >
       {user?.avatar && !failedAvatar ? (
         <img
@@ -73,12 +71,12 @@ export function AccountMenu() {
         />
       ) : user ? (
         <span
-          className={`${size === "card" ? "text-sm" : "text-xs"} font-medium`}
+          className={`${size === "card" ? "text-sm" : "text-2xs"} font-medium`}
         >
           {name[0]?.toUpperCase()}
         </span>
       ) : (
-        <IconLogin2 className="size-4" />
+        <IconLogin2 className="size-3.5" />
       )}
     </span>
   );
@@ -89,36 +87,25 @@ export function AccountMenu() {
     plan = resolveSubjectPlanLabel(activeSubscription, t),
     planVariant = resolveSubjectPlanVariant(activeSubscription);
   return (
-    <Tooltip open={tooltipOpen && !menuOpen} onOpenChange={setTooltipOpen}>
-      <DropdownMenu
-        open={menuOpen}
-        onOpenChange={(open) => {
-          setMenuOpen(open);
-          setTooltipOpen(false);
-        }}
-      >
-        <TooltipTrigger asChild>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="app-shell-rail-button window-no-drag"
-              aria-label={t("sidebar.accountMenu", { name })}
-            >
-              {avatar("trigger")}
-            </Button>
-          </DropdownMenuTrigger>
-        </TooltipTrigger>
-        <DropdownMenuContent
-          align="end"
-          side="right"
-          sideOffset={8}
-          className="w-64 rounded-surface p-1"
-          onCloseAutoFocus={() => {
-            // 保留菜单默认的焦点恢复；恢复完成后关闭旧悬停提示，避免被程序还焦点立即重开。
-            queueMicrotask(() => setTooltipOpen(false));
-          }}
+    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          className="app-shell-account-trigger soft-ring window-no-drag flex h-8 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left text-nav leading-5 text-sidebar-foreground outline-none hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong data-[state=open]:bg-sidebar-row-fill focus-visible:soft-ring-active"
+          aria-label={t("sidebar.accountMenu", { name })}
         >
+          {avatar("trigger")}
+          <span className="min-w-0 flex-1 truncate">
+            {user ? name : t("sidebar.account.signIn")}
+          </span>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        side="top"
+        sideOffset={8}
+        className="w-64 rounded-surface p-1"
+      >
           <DropdownMenuItem
             className="group/account-item flex min-w-0 cursor-pointer items-center gap-3 rounded-md px-2 py-2.5"
             onSelect={() => {
@@ -206,8 +193,6 @@ export function AccountMenu() {
           </div>
         </DropdownMenuContent>
       </DropdownMenu>
-      <TooltipContent side="right">{name}</TooltipContent>
-    </Tooltip>
   );
 }
 

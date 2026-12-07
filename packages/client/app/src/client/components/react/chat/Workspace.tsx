@@ -128,8 +128,8 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, features,
       {showToolbar && <div className="react-chat-content flex shrink-0 items-center justify-between gap-2 py-3"><div className="page-toolbar-path min-w-0 flex-1"><div className="flex max-w-full min-w-0 shrink-0 items-center gap-1 overflow-hidden">{!remote && <FeatureSlot host={features} kind="chatHeader" />}</div><h1 className="min-w-0 truncate text-sm font-medium">{session?.pending ? t('session.newChat') : session?.title}</h1></div>{session && !remote && !appSession && <SideChatButton sourceId={session.id} />}</div>}
       {session && !remote && <FeatureChatOverlay sessionId={session.id} blocked={notice || settingsOpen || !active || !visible || dragging} />}
       {session?.archived && <p role="status" className="react-chat-content py-2 text-xs text-muted-foreground">{t('chat.archivedPreview')}</p>}
-      {/* composer 悬浮在消息视口底部，消息末尾按实测高度避让。无会话时显示占位文字。 */}
-      {session ? <div className={'relative flex min-h-0 flex-1 flex-col' + (summaryShown && summaryWide ? ' chat-summary-docked' : '')} style={{ '--chat-composer-height': `${session.archived ? 0 : composerHeight}px` } as CSSProperties}>
+      {/* composer 在新对话空态与品牌标题居中成组，首条消息发出后平滑回落到底部（不卸载重挂，保留焦点与输入法上下文）。 */}
+      {session ? <div className={'react-chat-stage relative flex min-h-0 flex-1 flex-col' + (summaryShown && summaryWide ? ' chat-summary-docked' : '') + (intro && !appSession && lostPreset === undefined ? ' is-intro-centered' : '')} style={{ '--chat-composer-height': `${session.archived ? 0 : composerHeight}px` } as CSSProperties}>
         {dropTarget && dragging && <div className={'pointer-events-none absolute inset-0 z-50 flex items-center justify-center border bg-background/85 px-4 text-center text-sm font-medium backdrop-blur-sm ' + (canDropFiles ? 'border-primary/40 text-foreground' : 'border-border text-muted-foreground')} role="status" aria-live="polite" data-drop-overlay>{unsupported('attachments') ?? t('chat.attachments.dropOverlay')}</div>}
         {/* 新对话舞台常驻挂载，与消息列表互相淡入淡出；隐藏的一方退出焦点序列与无障碍树。 */}
         <div className={'react-chat-message-stage flex min-h-0 flex-1 flex-col pb-2'+(intro ? ' is-intro' : '')} aria-hidden={intro || undefined} {...(intro ? { inert: '' } : {})}>
@@ -137,7 +137,7 @@ const WorkspaceContent = memo(function WorkspaceContent({ application, features,
         </div>
         <ChatIntro visible={intro} />
         {summaryShown && <ChatSummaryCard key={session.id} session={session} />}
-        {ready && !session.archived && <div ref={composer} className="absolute start-0 end-(--chat-summary-inset) bottom-1 z-20">{appSession ? <AppSessionNotice key={session.id} session={session} app={appSession} globalKeyboardNavigation={keyboard} /> : lostPreset !== undefined ? <PresetNotice key={session.id} session={session} preset={lostPreset} globalKeyboardNavigation={keyboard} /> : <Composer key={session.id} session={session} globalKeyboardNavigation={keyboard} />}</div>}
+        {ready && !session.archived && <div ref={composer} className="react-chat-composer-slot absolute start-0 end-(--chat-summary-inset) bottom-1 z-20">{appSession ? <AppSessionNotice key={session.id} session={session} app={appSession} globalKeyboardNavigation={keyboard} /> : lostPreset !== undefined ? <PresetNotice key={session.id} session={session} preset={lostPreset} globalKeyboardNavigation={keyboard} /> : <Composer key={session.id} session={session} globalKeyboardNavigation={keyboard} />}</div>}
       </div> : ready && <div className="flex flex-1 items-center justify-center text-muted-foreground">{t('chat.view.selectOrCreateChat')}</div>}
       {/* 画中画贴在对话区里、避开输入框；显示谁由核心决定（只看主对话），远程设备上的会话没有本机浏览器。 */}
       {session && !remote && <AgentViewOverlay view={application.agentView} area={main} sessionId={session.id} hidden={!active} />}
