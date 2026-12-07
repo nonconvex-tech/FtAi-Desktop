@@ -2060,7 +2060,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   box-shadow: var(--settings-segmented-thumb-shadow);
 }
 
-/* ── 设置页现代字阶与控件精修（严格限定在 .settings-page 域内，不影响弹窗与非设置页） ── */
+/* ── 设置页、功能页与能力中心共用现代字阶与控件精修（严格限定三类内容域，不影响弹窗与聊天区） ── */
 
 /* 二级设置页返回行置于主标题上方，避免把标题与说明整体向右推缩进 36px，保持与下方卡片严格左对齐。 */
 .settings-page-back {
@@ -2080,30 +2080,30 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   color: var(--foreground);
 }
 
-.settings-page .page-heading-title {
+:is(.settings-page, .feature-page, [data-capability-center]) .page-heading-title {
   font-size: 1.375rem;
   line-height: 1.875rem;
   letter-spacing: -0.02em;
 }
 
-.settings-page .page-heading-description {
+:is(.settings-page, .feature-page, [data-capability-center]) .page-heading-description {
   font-size: 0.8125rem;
   line-height: 1.25rem;
 }
 
-.settings-page .settings-group-header h3 {
+:is(.settings-page, .feature-page, [data-capability-center]) .settings-group-header h3 {
   font-size: 0.8125rem;
   line-height: 1.25rem;
   font-weight: 600;
 }
 
-.settings-page .settings-row-title {
+:is(.settings-page, .feature-page, [data-capability-center]) .settings-row-title {
   font-size: 0.84375rem;
   line-height: 1.25rem;
 }
 
-/* 设置页内按钮保持全胶囊圆角，字号退半档至 12.5px，轮廓边框对比度更利落。 */
-.settings-page :is(
+/* 设置页、功能页与能力中心内按钮保持全胶囊圆角，字号退半档至 12.5px，轮廓边框对比度更利落。 */
+:is(.settings-page, .feature-page, [data-capability-center]) :is(
   .settings-row-control,
   .settings-group-header,
   .page-heading-actions,
@@ -2112,12 +2112,14 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   .settings-quota-top,
   .settings-network-test-bar,
   .settings-network-form-footer,
-  .settings-editor-footer
-) button:not([role="switch"]):not([role="combobox"]):not([data-keybinding-recorder]):not(.settings-quick-fill-pill) {
+  .settings-editor-footer,
+  .settings-card,
+  .cap-grid
+) button:not([role="switch"]):not([role="combobox"]):not([data-keybinding-recorder]):not(.settings-quick-fill-pill):not(.feature-conv-trigger):not(.feature-stat-btn):not(.cap-update-btn):not(.cap-code-chip):not(.cap-inline-link) {
   font-size: 0.78125rem;
 }
 
-.settings-page :is(
+:is(.settings-page, .feature-page, [data-capability-center]) :is(
   .settings-row-control,
   .settings-group-header,
   .page-heading-actions,
@@ -2125,13 +2127,15 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   .settings-page-footer,
   .settings-quota-top,
   .settings-network-test-bar,
-  .settings-network-form-footer
+  .settings-network-form-footer,
+  .settings-card,
+  .cap-grid
 ) button.border-input {
   border-color: var(--settings-control-border);
   box-shadow: none;
 }
 
-.settings-page :is(
+:is(.settings-page, .feature-page, [data-capability-center]) :is(
   .settings-row-control,
   .settings-group-header,
   .page-heading-actions,
@@ -2139,26 +2143,28 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   .settings-page-footer,
   .settings-quota-top,
   .settings-network-test-bar,
-  .settings-network-form-footer
+  .settings-network-form-footer,
+  .settings-card,
+  .cap-grid
 ) button.border-input:hover:not(:disabled) {
   border-color: var(--settings-control-border-hover);
   background-color: var(--settings-control-hover-bg);
 }
 
-/* 设置页内开关收精为 36×20：Tailwind v4 的 translate-x-5 生成独立 translate 属性而非 transform，
+/* 三类页面内开关统一收精为 36×20：Tailwind v4 的 translate-x-5 生成独立 translate 属性而非 transform，
    此处必须显式覆写 translate 并置 transform: none，防止开启态滑块叠加位移溢出轨道。 */
-.settings-page button[role="switch"] {
+:is(.settings-page, .feature-page, [data-capability-center]) button[role="switch"] {
   width: 2.25rem;
   height: 1.25rem;
   padding: 2px;
   border: 0;
 }
 
-.settings-page button[role="switch"][aria-checked="false"] {
+:is(.settings-page, .feature-page, [data-capability-center]) button[role="switch"][aria-checked="false"] {
   background-color: var(--settings-switch-off-bg);
 }
 
-.settings-page button[role="switch"] > span {
+:is(.settings-page, .feature-page, [data-capability-center]) button[role="switch"] > span {
   width: 1rem;
   height: 1rem;
   transform: none;
@@ -2167,12 +2173,12 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   transition: translate 150ms var(--app-motion-ease);
 }
 
-.settings-page button[role="switch"][aria-checked="true"] > span {
+:is(.settings-page, .feature-page, [data-capability-center]) button[role="switch"][aria-checked="true"] > span {
   translate: 1rem 0;
 }
 
-/* 设置页内输入框统一柔和 10px 圆角与清晰边框。 */
-.settings-page input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+/* 三类页面内输入框统一柔和 10px 圆角与清晰边框。 */
+:is(.settings-page, .feature-page, [data-capability-center]) input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
   border-radius: 0.625rem;
   border-color: var(--settings-control-border);
   font-size: 0.8125rem;
@@ -2597,6 +2603,475 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   border-color: var(--settings-active-accent-border);
   background-color: var(--settings-active-accent-bg);
   color: var(--settings-active-accent-fg);
+}
+
+/* ── 能力中心（插件 / 能力包 / 技能 / MCP）纯白现代体系 ────────────────────────────── */
+
+/* 能力中心列宽收束至 800px：既给 2 列插件/能力包网格留足呼吸空间，又避免单列技能与 MCP 列表过宽发散。 */
+.cap-column {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 50rem;
+}
+
+.cap-section-title {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+/* 顶栏四分区切换采用全胶囊语言，与全站胶囊按钮及筛选条统一。 */
+.cap-toolbar-tab {
+  border-radius: 9999px;
+  padding: 0.3125rem 0.75rem;
+  font-size: 0.78125rem;
+  line-height: 1.125rem;
+  font-weight: 450;
+  color: var(--muted-foreground);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.cap-toolbar-tab:hover {
+  background-color: var(--settings-row-hover-surface);
+  color: var(--foreground);
+}
+
+.cap-toolbar-tab.is-active {
+  background-color: var(--sidebar-row-fill-strong);
+  color: var(--foreground);
+  font-weight: 550;
+}
+
+/* 搜索框回归纯白画布与清晰 10px 描边，告别灰蒙蒙 bg-muted/40 填充。 */
+.cap-search-input {
+  height: 2.25rem;
+  background-color: var(--settings-card-bg);
+  box-shadow: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.dark .cap-search-input {
+  background-color: var(--background);
+}
+
+.cap-search-input:focus {
+  border-color: var(--settings-control-border-hover);
+  background-color: var(--settings-card-bg);
+}
+
+/* 分类/来源筛选标签全胶囊化，选中态用轻柔中性底 + 清晰细边，不抢主操作按钮视觉焦点。 */
+.cap-filter-pill {
+  display: inline-flex;
+  height: 1.875rem;
+  cursor: pointer;
+  align-items: center;
+  gap: 0.3125rem;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  padding-inline: 0.75rem;
+  font-size: 0.78125rem;
+  line-height: 1;
+  font-weight: 450;
+  color: var(--muted-foreground);
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cap-filter-pill:hover {
+  background-color: var(--settings-row-hover-surface);
+  color: var(--foreground);
+}
+
+.cap-filter-pill.is-selected {
+  border-color: var(--settings-card-border);
+  background-color: var(--sidebar-row-fill-strong);
+  color: var(--foreground);
+  font-weight: 550;
+}
+
+/* 2 列纯白 16px 网格卡（复用设置页模型页 2×5 纯白网格语法：外框 9.5%/10%，内十字发丝线 6%）。 */
+.cap-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  border-radius: var(--settings-card-radius);
+  border: 1px solid var(--settings-card-border);
+  background-color: var(--settings-card-bg);
+}
+
+.cap-grid-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.8125rem 1rem;
+  border-bottom: 1px solid var(--settings-card-divider);
+  border-right: 1px solid var(--settings-card-divider);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.cap-grid-cell:hover {
+  background-color: var(--settings-row-hover-surface);
+}
+
+.cap-grid-cell:nth-child(2n) {
+  border-right: 0;
+}
+
+/* 偶数项隐藏底排两格底线；奇数项时最后一格独占左列也去底线，避免多出悬空边。 */
+.cap-grid-cell:nth-last-child(-n + 2):nth-child(odd),
+.cap-grid-cell:last-child {
+  border-bottom: 0;
+}
+
+/* 已安装能力包网格单元：顶部标题与右侧开关对齐，底部元信息行右端承接紧凑更新胶囊，不挤压描述宽度。 */
+.cap-pack-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.875rem 1rem;
+  border-bottom: 1px solid var(--settings-card-divider);
+  border-right: 1px solid var(--settings-card-divider);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.cap-pack-cell:hover {
+  background-color: var(--settings-row-hover-surface);
+}
+
+.cap-pack-cell:nth-child(2n) {
+  border-right: 0;
+}
+
+.cap-pack-cell:nth-last-child(-n + 2):nth-child(odd),
+.cap-pack-cell:last-child {
+  border-bottom: 0;
+}
+
+.cap-pack-cell-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.cap-pack-cell-foot {
+  display: flex;
+  min-height: 1.5rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding-left: 3.25rem;
+}
+
+@media (max-width: 720px) {
+  .cap-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .cap-grid-cell,
+  .cap-pack-cell {
+    border-right: 0;
+    border-bottom: 1px solid var(--settings-card-divider);
+  }
+
+  .cap-grid-cell:last-child,
+  .cap-pack-cell:last-child {
+    border-bottom: 0;
+  }
+}
+
+/* 能力中心单列卡片行（已安装插件、技能、MCP）：与设置页卡片行同源的轻柔悬停与留白节奏。 */
+.cap-row {
+  display: flex;
+  cursor: pointer;
+  align-items: center;
+  gap: 0.875rem;
+  padding: 0.8125rem 1.125rem;
+  transition: background-color 120ms ease;
+}
+
+.cap-row:hover {
+  background-color: var(--settings-row-hover-surface);
+}
+
+.cap-row-title {
+  font-size: 0.84375rem;
+  line-height: 1.25rem;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+/* 更新胶囊按钮：轻品牌蓝底 + 柔蓝描边 + 圆环向上箭头紧排，有实体分量且与蓝色开关色彩和谐。 */
+.cap-update-btn {
+  display: inline-flex;
+  height: 1.75rem;
+  flex-shrink: 0;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklch, var(--primary) 20%, transparent);
+  background-color: color-mix(in oklch, var(--primary) 8%, transparent);
+  padding-inline: 0.5625rem 0.6875rem;
+  font-size: 0.75rem;
+  line-height: 1;
+  font-weight: 550;
+  color: var(--settings-active-accent-fg);
+  box-shadow: none;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.cap-update-btn:hover:not(:disabled) {
+  background-color: color-mix(in oklch, var(--primary) 13%, transparent);
+  border-color: color-mix(in oklch, var(--primary) 32%, transparent);
+  color: var(--settings-active-accent-fg);
+}
+
+.cap-update-btn.is-compact {
+  height: 1.5rem;
+  padding-inline: 0.5rem 0.625rem;
+  font-size: 0.71875rem;
+}
+
+.dark .cap-update-btn {
+  background-color: color-mix(in oklch, var(--primary) 18%, transparent);
+  border-color: color-mix(in oklch, var(--primary) 36%, transparent);
+}
+
+.dark .cap-update-btn:hover:not(:disabled) {
+  background-color: color-mix(in oklch, var(--primary) 26%, transparent);
+  border-color: color-mix(in oklch, var(--primary) 50%, transparent);
+}
+
+.cap-code-chip {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  border-radius: 0.375rem;
+  border: 1px solid var(--settings-card-border);
+  background-color: var(--background);
+  padding: 0.125rem 0.375rem;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1rem;
+  color: var(--muted-foreground);
+  transition: border-color 120ms ease, color 120ms ease;
+}
+
+.cap-code-chip:hover {
+  border-color: var(--settings-control-border-hover);
+  color: var(--foreground);
+}
+
+.cap-accent-text {
+  color: var(--settings-active-accent-fg);
+}
+
+/* 插件市场「官方」认证徽章：品牌蓝轻底 + 细描边 + 徽章图标，与安静灰字「社区」拉开一目了然的层级。 */
+.cap-origin-official {
+  display: inline-flex;
+  height: 1.1875rem;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.1875rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in oklch, var(--primary) 22%, transparent);
+  background-color: color-mix(in oklch, var(--primary) 10%, transparent);
+  padding-inline: 0.375rem 0.4375rem;
+  font-size: var(--text-2xs);
+  line-height: 1;
+  font-weight: 550;
+  color: var(--settings-active-accent-fg);
+}
+
+.dark .cap-origin-official {
+  border-color: color-mix(in oklch, var(--primary) 38%, transparent);
+  background-color: color-mix(in oklch, var(--primary) 22%, transparent);
+}
+
+.cap-empty-box {
+  border-radius: var(--settings-card-radius);
+  border: 1px dashed var(--settings-card-border);
+  background-color: transparent;
+}
+
+/* 能力中心悬停详情浮卡：采用实心表面避免底层文字透出，沿用纯白/深石墨卡片语言与 popover 投影。 */
+.cap-hover-card {
+  width: 21rem;
+  max-width: min(24rem, calc(100vw - 2rem));
+  border-radius: 0.875rem;
+  border: 1px solid var(--settings-card-border);
+  background: var(--settings-card-bg);
+  color: var(--foreground);
+  padding: 0.875rem 1rem;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--popover-shadow);
+}
+
+.dark .cap-hover-card {
+  /* 显式压过 .dark .glass-panel 的半透玻璃底，并较 #1f1f1f 卡片微抬一档，保证深色浮卡边界清晰不透字。 */
+  background: #262626;
+  border-color: rgb(255 255 255 / 14%);
+  color: var(--foreground);
+}
+
+.cap-hover-card-meta {
+  margin-top: 0.625rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--settings-card-divider);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem 0.625rem;
+  font-size: var(--text-2xs);
+  line-height: 1rem;
+  color: var(--muted-foreground);
+}
+
+/* ── 功能页共享视觉原语（设备、企微助手、微信助手、站点等 FeaturePage 统一升级） ─────── */
+
+.feature-badge {
+  display: flex;
+  width: 2.5rem;
+  height: 2.5rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.75rem;
+  background-color: var(--settings-active-accent-bg);
+  color: var(--settings-active-accent-fg);
+}
+
+.feature-monogram {
+  display: flex;
+  width: 2.125rem;
+  height: 2.125rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1px solid var(--settings-card-divider);
+  background-color: var(--settings-row-icon-bg);
+  font-size: 0.8125rem;
+  font-weight: 550;
+  color: var(--muted-foreground);
+}
+
+.feature-device-glyph {
+  display: flex;
+  width: 2.25rem;
+  height: 2.25rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.625rem;
+  border: 1px solid var(--settings-card-divider);
+  background-color: var(--settings-row-icon-bg);
+  color: var(--muted-foreground);
+}
+
+.feature-stats {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+
+.feature-stat {
+  min-width: 0;
+  padding: 0.875rem 1.125rem;
+  text-align: left;
+}
+
+.feature-stat + .feature-stat {
+  border-left: 1px solid var(--settings-card-divider);
+}
+
+.feature-stat-btn {
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.feature-stat-btn:hover {
+  background-color: var(--settings-row-hover-surface);
+}
+
+.feature-step-num {
+  display: flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1px solid var(--settings-card-divider);
+  background-color: var(--settings-row-icon-bg);
+  font-size: 0.75rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+
+.feature-tiles {
+  display: grid;
+  gap: 0.625rem;
+}
+
+@media (min-width: 640px) {
+  .feature-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.feature-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.625rem;
+  border-radius: var(--settings-card-radius);
+  border: 1px solid var(--settings-card-border);
+  background-color: var(--settings-card-bg);
+  padding: 0.9375rem 1rem;
+  text-align: left;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+button.feature-tile {
+  cursor: pointer;
+}
+
+button.feature-tile:hover {
+  background-color: var(--settings-row-hover-surface);
+  border-color: var(--settings-control-border-hover);
+}
+
+/* 设备页纯白卡片内平层子节标题（替代旧版白卡套灰盒子） */
+.feature-subhead {
+  padding: 0.625rem 1.125rem 0.25rem;
+  font-size: 0.71875rem;
+  line-height: 1rem;
+  font-weight: 550;
+  color: var(--muted-foreground);
+}
+
+/* 企微/微信助手近期消息行：与设置页列表行一致的极轻悬停底色。 */
+.feature-conv-trigger {
+  display: flex;
+  width: 100%;
+  cursor: pointer;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.8125rem 1.125rem;
+  text-align: left;
+  transition: background-color 120ms ease;
+}
+
+.feature-conv-trigger:hover {
+  background-color: var(--settings-row-hover-surface);
 }
 
 /* 登录主体订阅等级徽标：按 plan_key 划分五档，与 Web 端 PlanLabel 视觉对齐。

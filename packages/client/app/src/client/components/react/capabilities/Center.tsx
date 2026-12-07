@@ -12,8 +12,6 @@ import {
   IconPencil,
   IconPlus,
   IconRefresh,
-  IconServer,
-  IconSparkles,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
@@ -49,6 +47,7 @@ import { Skeleton } from "../ui/Skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { Install } from "./Install";
 import {
+  CapabilityHoverCard,
   CapabilitySearch,
   ErrorText,
   FilterPills,
@@ -142,7 +141,7 @@ export function CapabilityToolbar() {
   return (
     <div className="page-toolbar-path window-no-drag">
       <nav
-        className="flex shrink-0 items-center gap-0.5"
+        className="flex shrink-0 items-center gap-1"
         aria-label={t("capabilityCenter.navigationLabel")}
       >
         {CAPABILITY_TABS.map((tab) => (
@@ -150,8 +149,8 @@ export function CapabilityToolbar() {
             key={tab}
             type="button"
             className={cn(
-              "window-no-drag rounded-md px-2 py-1 hover:bg-accent/60 hover:text-foreground",
-              active === tab && "bg-accent/70 text-foreground",
+              "cap-toolbar-tab window-no-drag cursor-pointer",
+              active === tab && "is-active",
             )}
             onClick={() => cap.navigate({ tab })}
           >
@@ -249,7 +248,7 @@ export function CapabilityCenter() {
         className="relative min-h-0 flex-1 overflow-hidden"
         data-capability-center=""
       >
-        <div className="mx-auto flex h-full w-full max-w-4xl flex-col px-6 pb-10 pt-8 lg:px-8 lg:pt-10">
+        <div className="cap-column flex h-full flex-col px-6 pb-10 pt-8 lg:px-8 lg:pt-10">
           <McpEditor
             key={JSON.stringify(location)}
             name={location.editor === "edit" ? location.id : undefined}
@@ -286,11 +285,11 @@ export function CapabilityCenter() {
       <div className="h-full overflow-y-auto">
         {detail ? (
           // 详情没有顶部留白：吸顶标题从滚动区顶边开始。
-          <div className="mx-auto flex w-full max-w-4xl flex-col px-6 pb-14 lg:px-8">
+          <div className="cap-column flex flex-col px-6 pb-14 lg:px-8">
             {detail}
           </div>
         ) : (
-          <div className="mx-auto flex w-full max-w-4xl flex-col px-6 pb-16 pt-8 lg:px-8 lg:pt-10">
+          <div className="cap-column flex flex-col px-6 pb-16 pt-8 lg:px-8 lg:pt-10">
             <CapabilityList tab={location.tab} />
           </div>
         )}
@@ -601,7 +600,7 @@ function PluginCenter({
               {updateCount > 0 && (
                 <>
                   {" · "}
-                  <span className="font-medium text-success">
+                  <span className="cap-accent-text font-medium">
                     {t("settings.pluginSettings.availableUpdates", {
                       count: updateCount,
                     })}
@@ -625,8 +624,8 @@ function PluginCenter({
         onChange={onQuery}
       />
 
-      {/* 已安装能力包：2 列紧凑卡片，直接露出名称、状态、能力构成、更新按钮与开关 */}
-      <section className="mt-7">
+      {/* 已安装能力包：2 列纯白网格卡，顶部标题对齐右侧开关，底部元信息行右端承接紧凑更新胶囊 */}
+      <section className="mt-6">
         <SectionTitle
           title={t("settings.pluginSettings.installed")}
           count={visiblePacks.length}
@@ -634,7 +633,7 @@ function PluginCenter({
         <ErrorText error={data.catalogErrors.packs} className="mt-3" />
         {packs.length > 0 ? (
           visiblePacks.length > 0 ? (
-            <div className="mt-3.5 grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="cap-grid mt-2.5">
               {visiblePacks.map((pack) => {
                 const name = pluginDisplayName(pack, t),
                   description = pluginDisplayDescription(
@@ -652,155 +651,177 @@ function PluginCenter({
                   marketItem = marketByPackId.get(pack.id),
                   updateItem = updateByPackId.get(pack.id),
                   packBusy = state.busy.has(`pack:${pack.id}`);
+                const metaParts = [
+                  packSkillCount > 0
+                    ? t("settings.pluginSettings.marketplace.skillsBadge", {
+                        count: packSkillCount,
+                      })
+                    : "",
+                  packMcpCount > 0
+                    ? t("settings.pluginSettings.marketplace.mcpBadge", {
+                        count: packMcpCount,
+                      })
+                    : "",
+                  pack.builtin ? t("settings.pluginSettings.sourceBuiltin") : "",
+                  duplicate,
+                ].filter(Boolean);
                 return (
-                  <div
+                  <CapabilityHoverCard
                     key={pack.id}
-                    {...linkProps(
-                      t("capabilityCenter.packs.viewDetails", { name }),
-                      () => cap.navigate({ tab: "packs", id: pack.id }),
-                    )}
-                    className={cn(
-                      "soft-ring group flex cursor-pointer items-start gap-3 rounded-surface border border-border/70 bg-card p-3.5 hover:bg-accent/35 focus-visible:soft-ring-active",
-                      problem && "border-destructive/40",
-                    )}
+                    title={name}
+                    badge={
+                      <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+                        v{pack.version}
+                      </span>
+                    }
+                    description={
+                      problem ||
+                      description ||
+                      t("settings.pluginSettings.detail.noDescription")
+                    }
+                    descriptionTone={problem ? "destructive" : "muted"}
+                    meta={[
+                      ...metaParts,
+                      pack.developerName,
+                      updateItem?.entry.targetVersion
+                        ? t("capabilityCenter.packs.updateToVersion", {
+                            version: updateItem.entry.targetVersion,
+                          })
+                        : undefined,
+                    ]}
                   >
-                    <div className="relative shrink-0">
-                      <Glyph
-                        plugin={resolvePackGlyphSource(
-                          pack,
-                          marketItem?.entry ?? marketByPackName.get(pack.name),
-                        )}
-                        className={cn(
-                          "size-10 rounded-xl",
-                          !pack.enabled && "opacity-50",
-                        )}
-                      />
-                      {problem && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-destructive ring-2 ring-card"
-                        />
+                    <div
+                      {...linkProps(
+                        t("capabilityCenter.packs.viewDetails", { name }),
+                        () => cap.navigate({ tab: "packs", id: pack.id }),
                       )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-1.5">
-                        <span className="truncate text-sm font-medium text-foreground">
-                          {name}
-                        </span>
-                        <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
-                          v{pack.version}
-                        </span>
-                        {pack.builtin && (
-                          <StatusBadge tone="neutral">
-                            {t("settings.pluginSettings.sourceBuiltin")}
-                          </StatusBadge>
-                        )}
-                        {marketItem?.entry.installedWithdrawn && (
-                          <StatusBadge tone="warning">
-                            {t("capabilityCenter.packs.withdrawn")}
-                          </StatusBadge>
-                        )}
-                        {duplicate && (
-                          <StatusBadge tone="neutral">{duplicate}</StatusBadge>
-                        )}
-                      </div>
-                      {problem ? (
-                        <p className="mt-1 line-clamp-1 text-xs text-destructive">
-                          {problem}
-                        </p>
-                      ) : (
-                        <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">
-                          {description ||
-                            t("settings.pluginSettings.detail.noDescription")}
-                        </p>
-                      )}
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-2xs text-muted-foreground">
-                        {packSkillCount > 0 && (
-                          <span className="inline-flex items-center gap-1">
-                            <IconSparkles className="size-3" />
-                            {t("settings.pluginSettings.marketplace.skillsBadge", {
-                              count: packSkillCount,
-                            })}
-                          </span>
-                        )}
-                        {packMcpCount > 0 && (
-                          <span className="inline-flex items-center gap-1">
-                            <IconServer className="size-3" />
-                            {t("settings.pluginSettings.marketplace.mcpBadge", {
-                              count: packMcpCount,
-                            })}
-                          </span>
-                        )}
-                        {updateItem?.entry.targetVersion && (
-                          <span className="font-medium text-success">
-                            {t("capabilityCenter.packs.updateToVersion", {
-                              version: updateItem.entry.targetVersion,
-                            })}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <Stop>
-                      <div className="flex shrink-0 flex-col items-end gap-2">
-                        <Switch
-                          checked={pack.enabled}
-                          disabled={!!problem || packBusy}
-                          aria-label={t(
-                            pack.enabled
-                              ? "settings.disableItem"
-                              : "settings.enableItem",
-                            { name },
-                          )}
-                          onCheckedChange={(value) =>
-                            void run(
-                              () => cap.setPackEnabled(pack.id, value),
-                              t(
-                                value
-                                  ? "settings.pluginSettings.enabledNotice"
-                                  : "settings.pluginSettings.disabledNotice",
-                                { name },
-                              ),
-                            )
-                          }
-                        />
-                        {updateItem && (
-                          <Button
-                            variant="outline"
-                            size="3xs"
-                            className="border-success/30 bg-success/10 text-success hover:bg-success/15 hover:text-success"
-                            disabled={installBusy}
-                            onClick={() =>
-                              void install(updateItem.entry, true)
+                      className="cap-pack-cell soft-ring group focus-visible:soft-ring-active"
+                    >
+                      <div className="cap-pack-cell-top">
+                        <div className="flex min-w-0 flex-1 items-start gap-3">
+                          <div className="relative shrink-0">
+                            <Glyph
+                              plugin={resolvePackGlyphSource(
+                                pack,
+                                marketItem?.entry ?? marketByPackName.get(pack.name),
+                              )}
+                              className={cn(
+                                "size-10 rounded-xl",
+                                !pack.enabled && "opacity-50",
+                              )}
+                            />
+                            {problem && (
+                              <span
+                                aria-hidden="true"
+                                className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-destructive ring-2 ring-card"
+                              />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-baseline gap-1.5">
+                              <span className="cap-row-title truncate">{name}</span>
+                              <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
+                                v{pack.version}
+                              </span>
+                              {marketItem?.entry.installedWithdrawn && (
+                                <StatusBadge tone="warning">
+                                  {t("capabilityCenter.packs.withdrawn")}
+                                </StatusBadge>
+                              )}
+                            </div>
+                            {problem ? (
+                              <p className="mt-0.5 line-clamp-1 text-xs text-destructive">
+                                {problem}
+                              </p>
+                            ) : (
+                              <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">
+                                {description ||
+                                  t("settings.pluginSettings.detail.noDescription")}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <Stop>
+                          <Switch
+                            checked={pack.enabled}
+                            disabled={!!problem || packBusy}
+                            aria-label={t(
+                              pack.enabled
+                                ? "settings.disableItem"
+                                : "settings.enableItem",
+                              { name },
+                            )}
+                            onCheckedChange={(value) =>
+                              void run(
+                                () => cap.setPackEnabled(pack.id, value),
+                                t(
+                                  value
+                                    ? "settings.pluginSettings.enabledNotice"
+                                    : "settings.pluginSettings.disabledNotice",
+                                  { name },
+                                ),
+                              )
                             }
-                          >
-                            {t("settings.pluginSettings.marketplace.update")}
-                          </Button>
-                        )}
+                          />
+                        </Stop>
                       </div>
-                    </Stop>
-                  </div>
+                      {(metaParts.length > 0 || updateItem) && (
+                        <div className="cap-pack-cell-foot">
+                          <span className="min-w-0 truncate text-2xs tabular-nums text-muted-foreground">
+                            {metaParts.join(" · ")}
+                          </span>
+                          {updateItem && (
+                            <Stop>
+                              <button
+                                type="button"
+                                className="cap-update-btn is-compact soft-ring tabular-nums focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50"
+                                disabled={installBusy}
+                                onClick={() =>
+                                  void install(updateItem.entry, true)
+                                }
+                              >
+                                <IconCircleArrowUp
+                                  className="size-3.5 shrink-0"
+                                  stroke={1.9}
+                                />
+                                <span>
+                                  {updateItem.entry.targetVersion
+                                    ? t("capabilityCenter.packs.updateToVersion", {
+                                        version: updateItem.entry.targetVersion,
+                                      })
+                                    : t(
+                                        "settings.pluginSettings.marketplace.update",
+                                      )}
+                                </span>
+                              </button>
+                            </Stop>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </CapabilityHoverCard>
                 );
               })}
             </div>
           ) : (
-            <div className="mt-3 rounded-surface border border-dashed border-border/60 p-6 text-center text-xs text-muted-foreground">
+            <div className="cap-empty-box mt-2.5 p-6 text-center text-xs text-muted-foreground">
               {t("capabilityCenter.packs.searchNoMatches")}
             </div>
           )
         ) : (
           !data.loading &&
           !data.catalogErrors.packs && (
-            <div className="mt-3 rounded-surface border border-dashed border-border/60 p-6 text-center text-xs text-muted-foreground">
+            <div className="cap-empty-box mt-2.5 p-6 text-center text-xs text-muted-foreground">
               {t("settings.pluginSettings.empty")}
             </div>
           )
         )}
       </section>
 
-      {/* 探索能力包市场：分类筛选条独占一行避免宽分类孤立折行，点击卡片直接整页下钻 */}
-      <section className="mt-9 border-t border-border/50 pt-7">
-        <div className="space-y-3">
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">
+      {/* 探索能力包市场：去掉多余水平分割线，全胶囊分类筛选条 + 2 列纯白网格卡 */}
+      <section className="mt-7">
+        <div className="space-y-2.5">
+          <h2 className="cap-section-title">
             {t("capabilityCenter.packs.marketTitle")}
           </h2>
           {categoryOptions.length > 1 && (
@@ -813,7 +834,7 @@ function PluginCenter({
           )}
         </div>
 
-        <div className="mt-4">
+        <div className="mt-3">
           {market.error ? (
             <div className="flex items-start justify-between gap-3 rounded-surface border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive">
               <div className="flex items-start gap-2">
@@ -842,9 +863,9 @@ function PluginCenter({
               </Button>
             </div>
           ) : market.loading ? (
-            <div className="grid grid-cols-1 gap-x-6 gap-y-3 md:grid-cols-2">
+            <div className="cap-grid">
               {[0, 1, 2, 3].map((row) => (
-                <div key={row} className="flex items-center gap-3 p-2">
+                <div key={row} className="cap-grid-cell">
                   <Skeleton className="size-10 shrink-0 rounded-xl" />
                   <div className="flex-1 space-y-1.5">
                     <Skeleton className="h-3.5 w-1/2" />
@@ -855,7 +876,7 @@ function PluginCenter({
               ))}
             </div>
           ) : !catalog?.packs.length ? (
-            <div className="rounded-surface border border-dashed border-border/60 p-10 text-center text-xs text-muted-foreground">
+            <div className="cap-empty-box p-10 text-center text-xs text-muted-foreground">
               <IconBox className="mx-auto size-7 text-muted-foreground" />
               <div className="mt-2 font-medium">
                 {t("settings.pluginSettings.marketplace.emptyTitle")}
@@ -865,7 +886,7 @@ function PluginCenter({
               </p>
             </div>
           ) : filteredMarket.length === 0 ? (
-            <div className="rounded-surface border border-dashed border-border/60 p-10 text-center text-xs text-muted-foreground">
+            <div className="cap-empty-box p-10 text-center text-xs text-muted-foreground">
               <IconBox className="mx-auto size-7 text-muted-foreground" />
               <div className="mt-2 font-medium">
                 {t("settings.pluginSettings.marketplace.noMatches")}
@@ -886,7 +907,7 @@ function PluginCenter({
               </Button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-x-5 gap-y-2 md:grid-cols-2">
+            <div className="cap-grid">
               {filteredMarket.map((item) => (
                 <MarketRow
                   key={item.entry.name}
@@ -937,110 +958,122 @@ function MarketRow({
     entry.author || "",
   ].filter(Boolean);
 
+  const displayVersion = marketDisplayVersion(entry)?.version;
+
   return (
-    <div
-      {...linkProps(t("capabilityCenter.packs.viewDetails", { name }), onOpen)}
-      className="soft-ring group flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-transparent p-2.5 hover:border-border/60 hover:bg-muted/45 focus-visible:soft-ring-active"
+    <CapabilityHoverCard
+      title={name}
+      badge={
+        displayVersion ? (
+          <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+            v{displayVersion}
+          </span>
+        ) : undefined
+      }
+      description={
+        description || t("settings.pluginSettings.marketplace.noDescription")
+      }
+      meta={[
+        ...metaParts,
+        entry.featured ? t("capabilityCenter.packs.filterFeatured") : undefined,
+      ]}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-3">
-        <Glyph plugin={entry} className="size-10 shrink-0 rounded-xl" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className="truncate text-sm font-medium tracking-tight text-foreground group-hover:text-primary"
-              title={name}
-            >
-              {name}
-            </span>
-            {entry.featured && (
-              <StatusBadge tone="primary">
-                {t("capabilityCenter.packs.filterFeatured")}
-              </StatusBadge>
-            )}
-            {entry.installedWithdrawn && (
-              <StatusBadge tone="warning">
-                {t("capabilityCenter.packs.withdrawn")}
-              </StatusBadge>
-            )}
-            {entry.installedScope === "manual" && (
-              <StatusBadge tone="neutral">
-                {t("capabilityCenter.packs.installedManual")}
-              </StatusBadge>
-            )}
-            {entry.installedScope === "builtin" && (
-              <StatusBadge tone="neutral">
-                {t("settings.pluginSettings.sourceBuiltin")}
-              </StatusBadge>
+      <div
+        {...linkProps(t("capabilityCenter.packs.viewDetails", { name }), onOpen)}
+        className="cap-grid-cell soft-ring group focus-visible:soft-ring-active"
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <Glyph plugin={entry} className="size-10 shrink-0 rounded-xl" />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-baseline gap-1.5">
+              <span className="cap-row-title truncate">{name}</span>
+              {entry.featured && (
+                <span className="cap-accent-text shrink-0 text-2xs font-medium">
+                  {t("capabilityCenter.packs.filterFeatured")}
+                </span>
+              )}
+              {entry.installedWithdrawn && (
+                <StatusBadge tone="warning">
+                  {t("capabilityCenter.packs.withdrawn")}
+                </StatusBadge>
+              )}
+              {entry.installedScope === "manual" && (
+                <span className="shrink-0 text-2xs text-muted-foreground">
+                  {t("capabilityCenter.packs.installedManual")}
+                </span>
+              )}
+              {entry.installedScope === "builtin" && (
+                <span className="shrink-0 text-2xs text-muted-foreground">
+                  {t("settings.pluginSettings.sourceBuiltin")}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+              {description ||
+                t("settings.pluginSettings.marketplace.noDescription")}
+            </p>
+            {metaParts.length > 0 && (
+              <p className="mt-0.5 truncate text-2xs tabular-nums text-muted-foreground/80">
+                {metaParts.join(" · ")}
+              </p>
             )}
           </div>
-          <p
-            className="mt-0.5 truncate text-xs text-muted-foreground"
-            title={description}
-          >
-            {description ||
-              t("settings.pluginSettings.marketplace.noDescription")}
-          </p>
-          {metaParts.length > 0 && (
-            <p className="mt-0.5 truncate text-2xs text-muted-foreground/80">
-              {metaParts.join(" · ")}
-            </p>
-          )}
         </div>
+        <Stop>
+          <div className="shrink-0">
+            {status === "installing" ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled
+                className="h-7 shrink-0 rounded-full bg-muted px-3 text-xs font-medium text-muted-foreground"
+              >
+                <IconLoader2 className="mr-1 size-3 animate-spin" />
+                {t("settings.pluginSettings.marketplace.installing")}
+              </Button>
+            ) : status === "updateAvailable" ? (
+              <button
+                type="button"
+                disabled={disabled}
+                className="cap-update-btn soft-ring focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50"
+                onClick={() => onUpdate(entry)}
+              >
+                <IconCircleArrowUp className="size-3.5 shrink-0" stroke={1.9} />
+                <span>{t("settings.pluginSettings.marketplace.update")}</span>
+              </button>
+            ) : status === "installed" ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 cursor-pointer rounded-full px-3 text-xs text-muted-foreground hover:text-foreground"
+                onClick={onOpen}
+              >
+                {t("capabilityCenter.packs.manage")}
+              </Button>
+            ) : status === "incompatible" ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled
+                className="h-7 shrink-0 rounded-full bg-muted px-3 text-xs font-medium text-muted-foreground"
+              >
+                {t("capabilityCenter.packs.updateAppRequired")}
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={disabled}
+                className="h-7 shrink-0 cursor-pointer rounded-full px-3 text-xs font-medium text-foreground"
+                onClick={() => onInstall(entry)}
+              >
+                {t("settings.pluginSettings.marketplace.install")}
+              </Button>
+            )}
+          </div>
+        </Stop>
       </div>
-      <Stop>
-        <div className="shrink-0">
-          {status === "installing" ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled
-              className="h-7.5 shrink-0 rounded-full bg-muted px-3.5 text-xs font-medium text-muted-foreground"
-            >
-              <IconLoader2 className="mr-1 size-3 animate-spin" />
-              {t("settings.pluginSettings.marketplace.installing")}
-            </Button>
-          ) : status === "updateAvailable" ? (
-            <Button
-              size="sm"
-              disabled={disabled}
-              className="h-7.5 shrink-0 cursor-pointer rounded-full bg-success px-3.5 text-xs font-semibold text-primary-foreground shadow-xs hover:bg-success/90"
-              onClick={() => onUpdate(entry)}
-            >
-              <IconCircleArrowUp className="mr-1 size-3.5" />
-              {t("settings.pluginSettings.marketplace.update")}
-            </Button>
-          ) : status === "installed" ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7.5 shrink-0 cursor-pointer rounded-full px-3 text-xs text-muted-foreground hover:text-foreground"
-              onClick={onOpen}
-            >
-              {t("capabilityCenter.packs.manage")}
-            </Button>
-          ) : status === "incompatible" ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled
-              className="h-7.5 shrink-0 rounded-full bg-muted px-3 text-xs font-medium text-muted-foreground"
-            >
-              {t("capabilityCenter.packs.updateAppRequired")}
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={disabled}
-              className="h-7.5 shrink-0 cursor-pointer rounded-full border-border/80 bg-secondary/80 px-3.5 text-xs font-semibold text-foreground shadow-2xs hover:border-foreground/30 hover:bg-secondary active:scale-95"
-              onClick={() => onInstall(entry)}
-            >
-              {t("settings.pluginSettings.marketplace.install")}
-            </Button>
-          )}
-        </div>
-      </Stop>
-    </div>
+    </CapabilityHoverCard>
   );
 }
 
@@ -1241,9 +1274,9 @@ function SkillCenter({
           description={t("capabilityCenter.skills.emptyDescription")}
         />
       ) : (
-        <section className="mt-6">
+        <section className="mt-5">
           {filteredSkills.length ? (
-            <div className="divide-y divide-border/60 overflow-hidden rounded-surface border border-border/70 bg-card">
+            <div className="settings-card">
               {filteredSkills.map((skill) => (
                 <SkillCenterRow
                   key={skill.id}
@@ -1257,7 +1290,7 @@ function SkillCenter({
               ))}
             </div>
           ) : (
-            <div className="rounded-surface border border-dashed border-border/60 py-14 text-center text-xs text-muted-foreground">
+            <div className="cap-empty-box py-14 text-center text-xs text-muted-foreground">
               {t("capabilityCenter.skills.filterEmpty")}
             </div>
           )}
@@ -1301,103 +1334,121 @@ function SkillCenterRow({
   }
 
   return (
-    <div
-      {...linkProps(t("capabilityCenter.skills.viewDetails", { name }), () =>
-        cap.navigate({
-          tab: "skills",
-          id: skill.id,
-          pack: skill.pack,
-          fromPack: false,
-        }),
-      )}
-      className={cn(
-        "soft-ring group flex cursor-pointer items-center gap-3.5 px-4 py-3.5 hover:bg-accent/35 focus-visible:soft-ring-active",
-        parentDisabled && "opacity-65",
-      )}
+    <CapabilityHoverCard
+      title={name}
+      badge={
+        skill.userInvocable ? (
+          <span className="cap-code-chip">/{skill.name}</span>
+        ) : undefined
+      }
+      description={description || t("capabilityCenter.skills.noDescription")}
+      meta={[
+        parentPack
+          ? t("capabilityCenter.sourcePlugin", {
+              name: pluginDisplayName(parentPack, t),
+            })
+          : skillScopeLabel(skill.scope, t),
+        parentDisabled
+          ? t("capabilityCenter.skills.parentPackDisabled")
+          : undefined,
+      ]}
     >
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate text-sm font-medium text-foreground">
-            {name}
-          </span>
-          {skill.userInvocable && (
-            <Stop>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    className="soft-ring inline-flex shrink-0 cursor-pointer items-center rounded-md border border-border/60 bg-background px-1.5 py-0.5 font-mono text-2xs text-muted-foreground hover:border-border-heavy hover:text-foreground focus-visible:soft-ring-active"
-                    aria-label={t("capabilityCenter.skills.copyCommand", {
+      <div
+        {...linkProps(t("capabilityCenter.skills.viewDetails", { name }), () =>
+          cap.navigate({
+            tab: "skills",
+            id: skill.id,
+            pack: skill.pack,
+            fromPack: false,
+          }),
+        )}
+        className={cn(
+          "cap-row soft-ring group focus-visible:soft-ring-active",
+          parentDisabled && "opacity-65",
+        )}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="cap-row-title truncate">{name}</span>
+            {skill.userInvocable && (
+              <Stop>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      className="cap-code-chip soft-ring cursor-pointer focus-visible:soft-ring-active"
+                      aria-label={t("capabilityCenter.skills.copyCommand", {
+                        name: skill.name,
+                      })}
+                      onClick={() => void copyCommand()}
+                    >
+                      /{skill.name}
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top">
+                    {t("capabilityCenter.skills.copyCommand", {
                       name: skill.name,
                     })}
-                    onClick={() => void copyCommand()}
-                  >
-                    /{skill.name}
-                  </button>
+                  </TooltipContent>
+                </Tooltip>
+              </Stop>
+            )}
+            {parentPack ? (
+              <Stop>
+                <button
+                  type="button"
+                  className="cap-inline-link soft-ring shrink-0 cursor-pointer rounded text-2xs text-muted-foreground hover:text-foreground hover:underline focus-visible:soft-ring-active"
+                  onClick={() => cap.navigate({ tab: "packs", id: parentPack.id })}
+                >
+                  {t("capabilityCenter.sourcePlugin", {
+                    name: pluginDisplayName(parentPack, t),
+                  })}
+                </button>
+              </Stop>
+            ) : (
+              <span className="shrink-0 text-2xs text-muted-foreground">
+                {skillScopeLabel(skill.scope, t)}
+              </span>
+            )}
+            {skill.shadowedBy && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span>
+                    <StatusBadge tone="warning">
+                      {t("capabilityCenter.skills.shadowed")}
+                    </StatusBadge>
+                  </span>
                 </TooltipTrigger>
-                <TooltipContent side="top">
-                  {t("capabilityCenter.skills.copyCommand", {
-                    name: skill.name,
+                <TooltipContent side="top" className="max-w-sm break-all">
+                  {t("capabilityCenter.skills.shadowedBy", {
+                    path: skill.shadowedBy,
                   })}
                 </TooltipContent>
               </Tooltip>
-            </Stop>
-          )}
-          {parentPack ? (
-            <Stop>
-              <button
-                type="button"
-                className="soft-ring inline-flex shrink-0 cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
-                onClick={() => cap.navigate({ tab: "packs", id: parentPack.id })}
-              >
-                {t("capabilityCenter.sourcePlugin", {
-                  name: pluginDisplayName(parentPack, t),
-                })}
-              </button>
-            </Stop>
-          ) : (
-            <StatusBadge tone={skill.scope === "repo" ? "primary" : "neutral"}>
-              {skillScopeLabel(skill.scope, t)}
-            </StatusBadge>
-          )}
-          {skill.shadowedBy && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span>
-                  <StatusBadge tone="warning">
-                    {t("capabilityCenter.skills.shadowed")}
-                  </StatusBadge>
-                </span>
-              </TooltipTrigger>
-              <TooltipContent side="top" className="max-w-sm break-all">
-                {t("capabilityCenter.skills.shadowedBy", {
-                  path: skill.shadowedBy,
-                })}
-              </TooltipContent>
-            </Tooltip>
-          )}
-          {parentDisabled && (
-            <StatusBadge tone="neutral">
-              {t("capabilityCenter.skills.parentPackDisabled")}
-            </StatusBadge>
-          )}
+            )}
+            {parentDisabled && (
+              <StatusBadge tone="neutral">
+                {t("capabilityCenter.skills.parentPackDisabled")}
+              </StatusBadge>
+            )}
+          </div>
+          <p className="mt-0.5 truncate text-xs leading-5 text-muted-foreground">
+            {description || t("capabilityCenter.skills.noDescription")}
+          </p>
         </div>
-        <p className="mt-1 truncate text-xs leading-5 text-muted-foreground">
-          {description || t("capabilityCenter.skills.noDescription")}
-        </p>
+        <Stop>
+          <Switch
+            checked={skill.enabled && !parentDisabled}
+            disabled={parentDisabled || busy}
+            aria-label={t(
+              skill.enabled ? "settings.disableItem" : "settings.enableItem",
+              { name },
+            )}
+            onCheckedChange={onToggle}
+          />
+        </Stop>
       </div>
-      <Stop>
-        <Switch
-          checked={skill.enabled && !parentDisabled}
-          disabled={parentDisabled || busy}
-          aria-label={t(
-            skill.enabled ? "settings.disableItem" : "settings.enableItem",
-            { name },
-          )}
-          onCheckedChange={onToggle}
-        />
-      </Stop>
-    </div>
+    </CapabilityHoverCard>
   );
 }
 
@@ -1580,9 +1631,9 @@ function McpCenter({
           description={t("capabilityCenter.mcp.emptyDescription")}
         />
       ) : (
-        <section className="mt-6">
+        <section className="mt-5">
           {servers.length ? (
-            <div className="divide-y divide-border/60 overflow-hidden rounded-surface border border-border/70 bg-card">
+            <div className="settings-card">
               {servers.map((server) => (
                 <McpCenterRow
                   key={JSON.stringify([server.pack ?? null, server.name])}
@@ -1597,7 +1648,7 @@ function McpCenter({
               ))}
             </div>
           ) : (
-            <div className="rounded-surface border border-dashed border-border/60 py-14 text-center text-xs text-muted-foreground">
+            <div className="cap-empty-box py-14 text-center text-xs text-muted-foreground">
               {t("capabilityCenter.mcp.filterEmpty")}
             </div>
           )}
@@ -1631,148 +1682,176 @@ function McpCenterRow({
     firstErrorLine = server.error?.split(/\r?\n/, 1)[0] ?? "";
 
   return (
-    <div
-      {...linkProps(t("settings.mcp.viewDetails", { name: title }), () =>
-        cap.navigate({
-          tab: "mcp",
-          id: server.name,
-          pack: server.pack,
-          fromPack: false,
-        }),
-      )}
-      className={cn(
-        "soft-ring group flex cursor-pointer items-center gap-3.5 px-4 py-3.5 hover:bg-accent/35 focus-visible:soft-ring-active",
-        parentDisabled && "opacity-65",
-      )}
+    <CapabilityHoverCard
+      title={title}
+      badge={<StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
+      description={
+        server.state === "failed" && server.error
+          ? server.error
+          : server.serverInfo?.description ||
+            configSummary(server.config) ||
+            server.name
+      }
+      descriptionTone={
+        server.state === "failed" && server.error
+          ? status.needsLogin
+            ? "warning"
+            : "destructive"
+          : "muted"
+      }
+      meta={[
+        transport,
+        server.state === "ready"
+          ? t("capabilityCenter.mcp.toolCount", { count: server.tools.length })
+          : undefined,
+        parentPack
+          ? t("capabilityCenter.sourcePlugin", {
+              name: pluginDisplayName(parentPack, t),
+            })
+          : undefined,
+        configSummary(server.config),
+      ]}
     >
-      <span
-        aria-hidden="true"
-        className={cn("size-2 shrink-0 rounded-full", status.dotClass)}
-      />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="truncate text-sm font-medium text-foreground">
-            {title}
-          </span>
-          <span className="shrink-0 rounded-md border border-border/60 bg-background px-1.5 py-0.5 font-mono text-2xs text-muted-foreground">
-            {transport}
-          </span>
-          <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
-          {server.state === "ready" && (
-            <span className="text-xs tabular-nums text-muted-foreground">
-              {t("capabilityCenter.mcp.toolCount", {
-                count: server.tools.length,
-              })}
-            </span>
-          )}
-          {parentPack && (
-            <Stop>
-              <button
-                type="button"
-                className="soft-ring inline-flex shrink-0 cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
-                onClick={() => cap.navigate({ tab: "packs", id: parentPack.id })}
-              >
-                {t("capabilityCenter.sourcePlugin", {
-                  name: pluginDisplayName(parentPack, t),
-                })}
-              </button>
-            </Stop>
-          )}
-          {parentDisabled && (
-            <StatusBadge tone="neutral">
-              {t("capabilityCenter.skills.parentPackDisabled")}
-            </StatusBadge>
-          )}
-        </div>
-        <p
-          className={cn(
-            "mt-1 truncate text-xs leading-5",
-            server.state === "failed" && firstErrorLine
-              ? status.needsLogin
-                ? "text-warning"
-                : "text-destructive"
-              : "text-muted-foreground",
-          )}
-        >
-          {server.state === "failed" && firstErrorLine
-            ? firstErrorLine
-            : server.serverInfo?.description ||
-              configSummary(server.config) ||
-              server.name}
-        </p>
-      </div>
-      <Stop>
-        <div className="flex shrink-0 items-center gap-2">
-          {enabled && !parentDisabled && server.state === "failed" && (
-            status.needsLogin ? (
-              <Button
-                variant="outline"
-                size="xs"
-                className="h-7 gap-1 border-warning/35 bg-warning/10 px-2.5 text-xs text-warning hover:bg-warning/15 hover:text-warning"
-                disabled={oauthPending}
-                onClick={() => void run(() => cap.login(server.name))}
-              >
-                {oauthPending ? (
-                  <IconLoader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <IconKey className="size-3.5" />
-                )}
-                {t("capabilityCenter.mcp.loginAction")}
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                size="xs"
-                className="h-7 gap-1 px-2.5 text-xs"
-                disabled={retrying}
-                onClick={() => void run(() => cap.reloadMcp())}
-              >
-                <IconRefresh
-                  className={cn("size-3.5", retrying && "animate-spin")}
-                />
-                {t("capabilityCenter.mcp.retry")}
-              </Button>
-            )
-          )}
-          {!server.pack && (
-            <Button
-              variant="ghost"
-              size="xs"
-              className="h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground"
-              aria-label={t("common.edit")}
-              onClick={() =>
-                cap.navigate({
-                  tab: "mcp",
-                  id: server.name,
-                  editor: "edit",
-                })
-              }
-            >
-              <IconPencil className="mr-1 size-3.5" />
-              {t("capabilityCenter.mcp.editAction")}
-            </Button>
-          )}
-          <Switch
-            checked={enabled && !parentDisabled}
-            disabled={parentDisabled || busy}
-            aria-label={t(
-              enabled ? "settings.disableItem" : "settings.enableItem",
-              { name: title },
+      <div
+        {...linkProps(t("settings.mcp.viewDetails", { name: title }), () =>
+          cap.navigate({
+            tab: "mcp",
+            id: server.name,
+            pack: server.pack,
+            fromPack: false,
+          }),
+        )}
+        className={cn(
+          "cap-row soft-ring group focus-visible:soft-ring-active",
+          parentDisabled && "opacity-65",
+        )}
+      >
+        <span
+          aria-hidden="true"
+          className={cn("size-2 shrink-0 rounded-full", status.dotClass)}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="cap-row-title truncate">{title}</span>
+            {/* 常规就绪态用左侧状态点与安静元信息表达，仅异常或待处理状态保留克制语义徽章，消除行内标签堆叠。 */}
+            {server.state !== "ready" && enabled && !parentDisabled && (
+              <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
             )}
-            onCheckedChange={(value) =>
-              void run(
-                () => cap.setMcpEnabled(server.name, value, server.pack),
-                t(
-                  value
-                    ? "capabilityCenter.mcp.enabledNotice"
-                    : "capabilityCenter.mcp.disabledNotice",
-                  { name: server.pack ? server.name : title },
-                ),
-              )
-            }
-          />
+            <span className="text-2xs tabular-nums text-muted-foreground">
+              {transport}
+              {server.state === "ready"
+                ? ` · ${t("capabilityCenter.mcp.toolCount", { count: server.tools.length })}`
+                : ""}
+            </span>
+            {parentPack && (
+              <Stop>
+                <button
+                  type="button"
+                  className="cap-inline-link soft-ring shrink-0 cursor-pointer rounded text-2xs text-muted-foreground hover:text-foreground hover:underline focus-visible:soft-ring-active"
+                  onClick={() => cap.navigate({ tab: "packs", id: parentPack.id })}
+                >
+                  {t("capabilityCenter.sourcePlugin", {
+                    name: pluginDisplayName(parentPack, t),
+                  })}
+                </button>
+              </Stop>
+            )}
+            {parentDisabled && (
+              <StatusBadge tone="neutral">
+                {t("capabilityCenter.skills.parentPackDisabled")}
+              </StatusBadge>
+            )}
+          </div>
+          <p
+            className={cn(
+              "mt-0.5 truncate text-xs leading-5",
+              server.state === "failed" && firstErrorLine
+                ? status.needsLogin
+                  ? "text-warning"
+                  : "text-destructive"
+                : "text-muted-foreground",
+            )}
+          >
+            {server.state === "failed" && firstErrorLine
+              ? firstErrorLine
+              : server.serverInfo?.description ||
+                configSummary(server.config) ||
+                server.name}
+          </p>
         </div>
-      </Stop>
-    </div>
+        <Stop>
+          <div className="flex shrink-0 items-center gap-2">
+            {enabled && !parentDisabled && server.state === "failed" && (
+              status.needsLogin ? (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="h-7 gap-1 border-warning/35 bg-warning/10 px-2.5 text-xs text-warning hover:bg-warning/15 hover:text-warning"
+                  disabled={oauthPending}
+                  onClick={() => void run(() => cap.login(server.name))}
+                >
+                  {oauthPending ? (
+                    <IconLoader2 className="size-3.5 animate-spin" />
+                  ) : (
+                    <IconKey className="size-3.5" />
+                  )}
+                  {t("capabilityCenter.mcp.loginAction")}
+                </Button>
+              ) : (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className="h-7 gap-1 px-2.5 text-xs"
+                  disabled={retrying}
+                  onClick={() => void run(() => cap.reloadMcp())}
+                >
+                  <IconRefresh
+                    className={cn("size-3.5", retrying && "animate-spin")}
+                  />
+                  {t("capabilityCenter.mcp.retry")}
+                </Button>
+              )
+            )}
+            {!server.pack && (
+              <Button
+                variant="ghost"
+                size="xs"
+                className="h-7 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+                aria-label={t("common.edit")}
+                onClick={() =>
+                  cap.navigate({
+                    tab: "mcp",
+                    id: server.name,
+                    editor: "edit",
+                  })
+                }
+              >
+                <IconPencil className="mr-1 size-3.5" />
+                {t("capabilityCenter.mcp.editAction")}
+              </Button>
+            )}
+            <Switch
+              checked={enabled && !parentDisabled}
+              disabled={parentDisabled || busy}
+              aria-label={t(
+                enabled ? "settings.disableItem" : "settings.enableItem",
+                { name: title },
+              )}
+              onCheckedChange={(value) =>
+                void run(
+                  () => cap.setMcpEnabled(server.name, value, server.pack),
+                  t(
+                    value
+                      ? "capabilityCenter.mcp.enabledNotice"
+                      : "capabilityCenter.mcp.disabledNotice",
+                    { name: server.pack ? server.name : title },
+                  ),
+                )
+              }
+            />
+          </div>
+        </Stop>
+      </div>
+    </CapabilityHoverCard>
   );
 }

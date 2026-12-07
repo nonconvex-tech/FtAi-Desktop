@@ -91,7 +91,7 @@ function isDesktopClient(conn: RemoteActiveConnection) {
 function DeviceGlyph({ os, unattended, mobile }: { os?: string | undefined; unattended?: boolean | undefined; mobile?: boolean | undefined }) {
   const Icon = mobile ? IconDeviceMobile : os === 'linux' || unattended ? IconServer : IconDeviceLaptop
   return (
-    <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted text-muted-foreground" aria-hidden="true">
+    <span className="feature-device-glyph" aria-hidden="true">
       <Icon className="size-4.5" />
     </span>
   )
@@ -106,7 +106,7 @@ function MetaChip({ children, mono = false, tone = 'muted' }: { children: ReactN
         ? 'bg-primary/10 text-primary'
         : 'bg-muted text-muted-foreground'
   return (
-    <span className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-md px-1.5 text-2xs font-medium ${mono ? 'font-mono tabular-nums' : ''} ${toneClass}`}>
+    <span className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-2xs font-medium ${mono ? 'font-mono tabular-nums' : ''} ${toneClass}`}>
       {children}
     </span>
   )
@@ -265,14 +265,19 @@ function AccountDiscoverSection({
     const osText = osLabel(t, device.os)
     const archText = archLabel(t, device.arch)
     const lastSeen = device.lastOnlineAt ? sinceLabel(messages, device.lastOnlineAt) : null
+    const specs = [
+      osText ? (archText ? `${osText} · ${archText}` : osText) : '',
+      device.appVersion ? t('center.version', { version: device.appVersion }) : '',
+    ].filter(Boolean)
     return (
-      <div key={device.id} className="flex items-center gap-3 px-4 py-3" data-addable-device={device.id}>
+      <div key={device.id} className="flex items-center gap-3 px-4.5 py-3" data-addable-device={device.id}>
         <DeviceGlyph os={device.os} />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="truncate text-sm font-medium text-foreground" title={name}>{name}</span>
-            {osText && <MetaChip>{archText ? `${osText} · ${archText}` : osText}</MetaChip>}
-            {device.appVersion && <MetaChip mono>{t('center.version', { version: device.appVersion })}</MetaChip>}
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="settings-row-title truncate font-medium text-foreground" title={name}>{name}</span>
+            {specs.length > 0 && (
+              <span className="truncate text-2xs tabular-nums text-muted-foreground">{specs.join(' · ')}</span>
+            )}
           </div>
           <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
             {device.online ? (
@@ -622,14 +627,24 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
           {/* ── 区块一：本机（被远程控制） ── */}
           <SettingsGroup title={t('center.localGroupTitle')}>
             {/* 卡头：本机身份元信息 + 实时连接状态 + 总开关 */}
-            <div className="flex flex-wrap items-center gap-3 px-4 py-3.5" data-local-device>
+            <div className="flex flex-wrap items-center gap-3 px-4.5 py-3.5" data-local-device>
               <DeviceGlyph os={local?.os} unattended={local?.unattended} />
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="truncate text-sm font-semibold text-foreground" title={localName}>{localName}</span>
-                  {localOs && <MetaChip>{localArch ? `${localOs} · ${localArch}` : localOs}</MetaChip>}
-                  {local?.appVersion && <MetaChip mono>{t('center.version', { version: local.appVersion })}</MetaChip>}
-                  {local?.localIp && <MetaChip mono>{t('center.localIp', { ip: local.localIp })}</MetaChip>}
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="settings-row-title truncate font-semibold text-foreground" title={localName}>{localName}</span>
+                  {[
+                    localOs ? (localArch ? `${localOs} · ${localArch}` : localOs) : '',
+                    local?.appVersion ? t('center.version', { version: local.appVersion }) : '',
+                    local?.localIp ? t('center.localIp', { ip: local.localIp }) : '',
+                  ].filter(Boolean).length > 0 && (
+                    <span className="truncate text-2xs tabular-nums text-muted-foreground">
+                      {[
+                        localOs ? (localArch ? `${localOs} · ${localArch}` : localOs) : '',
+                        local?.appVersion ? t('center.version', { version: local.appVersion }) : '',
+                        local?.localIp ? t('center.localIp', { ip: local.localIp }) : '',
+                      ].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground" data-panel-status>
                   <span className={`size-1.5 shrink-0 rounded-full ${localStatusDot}`} aria-hidden="true" />
@@ -675,25 +690,25 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
               )}
             </div>
 
-            {/* 未开启时：简洁价值说明与开启引导（不影响下方远程设备） */}
+            {/* 未开启时：左文右操作并排，与上方开关右对齐，避免按钮孤立换行 */}
             {!live && (
-              <div className="flex flex-col gap-3 px-4 py-4">
-                <p className="text-sm font-medium text-foreground">{t('promo.title')}</p>
-                <ul className="space-y-1.5 text-xs text-muted-foreground">
-                  {(['promo.pointAway', 'promo.pointLocal'] as const).map((key) => (
-                    <li key={key} className="flex items-start gap-2">
-                      <IconCheck className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
-                      <span>{t(key)}</span>
-                    </li>
-                  ))}
-                </ul>
+              <div className="flex flex-col gap-4 px-4.5 py-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 flex-1 space-y-2">
+                  <p className="settings-row-title font-medium text-foreground">{t('promo.title')}</p>
+                  <ul className="space-y-1.5 text-xs text-muted-foreground">
+                    {(['promo.pointAway', 'promo.pointLocal'] as const).map((key) => (
+                      <li key={key} className="flex items-start gap-2">
+                        <IconCheck className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                        <span>{t(key)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
                 {identity && (
-                  <div className="pt-1">
-                    <Button size="sm" className="h-8 gap-1.5 px-3" disabled={!host || state.busy} onClick={() => void turnOn()}>
-                      {state.busy && <IconLoader2 className="size-3.5 animate-spin" aria-hidden="true" />}
-                      {t('promo.action')}
-                    </Button>
-                  </div>
+                  <Button size="sm" className="h-8 shrink-0 gap-1.5 px-3.5" disabled={!host || state.busy} onClick={() => void turnOn()}>
+                    {state.busy && <IconLoader2 className="size-3.5 animate-spin" aria-hidden="true" />}
+                    {t('promo.action')}
+                  </Button>
                 )}
               </div>
             )}
@@ -722,12 +737,12 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                 ) : null}
 
                 {/* 手机扫码连接区：未连接过手机默认展开常显，已连接过手机默认收起可原地展开 */}
-                <div className="px-4 py-3.5" data-qr-section data-expanded={qrExpanded}>
+                <div className="px-4.5 py-3.5" data-qr-section data-expanded={qrExpanded}>
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-2.5">
                       <IconQrcode className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                       <div className="min-w-0">
-                        <p className="text-sm font-medium text-foreground">{t('connect.entry')}</p>
+                        <p className="settings-row-title font-medium text-foreground">{t('connect.entry')}</p>
                         {!qrExpanded && (
                           <p className="text-xs text-muted-foreground">{t('connect.entryDescription')}</p>
                         )}
@@ -745,12 +760,12 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                   </div>
 
                   {qrExpanded && (
-                    <div className="mt-4 flex flex-col gap-4 rounded-xl bg-muted/40 p-4 sm:flex-row sm:items-center">
+                    <div className="mt-4 flex flex-col gap-4 pt-1 sm:flex-row sm:items-center">
                       <div className="shrink-0">
                         {state.qr ? (
-                          <img src={state.qr} alt={t('qrAlt')} className="size-36 rounded-lg bg-white p-1.5 shadow-xs" />
+                          <img src={state.qr} alt={t('qrAlt')} className="size-36 rounded-xl border border-border bg-white p-2" />
                         ) : (
-                          <div className="flex size-36 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-card px-3 text-center text-xs text-muted-foreground">
+                          <div className="flex size-36 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-background px-3 text-center text-xs text-muted-foreground">
                             <span>
                               {t(
                                 live.connection === 'replaced'
@@ -806,13 +821,13 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                   }
                 />
 
-                {/* 当前活跃连接列表（含临时连接与已授权连接，支持断开本次连接） */}
+                {/* 当前活跃连接列表：平层行展示（消除白卡套灰块），支持断开本次连接 */}
                 {live.activeConnections.length > 0 && (
-                  <div className="px-4 py-3.5" data-active-connections>
-                    <p className="mb-2.5 text-xs font-medium text-muted-foreground">
+                  <div className="pb-1.5" data-active-connections>
+                    <p className="feature-subhead">
                       {t('activeConnections.title', { count: n(live.activeConnections.length) })}
                     </p>
-                    <ul className="space-y-2">
+                    <ul>
                       {live.activeConnections.map((conn) => {
                         const name = friendlyName(conn.deviceName, t('pairing.unnamedDevice'))
                         const desktop = isDesktopClient(conn)
@@ -826,17 +841,20 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                         return (
                           <li
                             key={conn.connectionId}
-                            className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/40 px-3 py-2.5"
+                            className="flex flex-wrap items-center gap-3 px-4.5 py-2.5"
                             data-active-connection={conn.connectionId}
                           >
                             <DeviceGlyph mobile={!desktop} />
                             <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="truncate text-sm font-medium text-foreground" title={name}>{name}</span>
-                                <MetaChip>{clientLabel}</MetaChip>
-                                <MetaChip tone={conn.trusted ? 'online' : 'warning'}>
-                                  {t(conn.trusted ? 'activeConnections.trusted' : 'activeConnections.temporary')}
-                                </MetaChip>
+                              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                <span className="settings-row-title truncate font-medium text-foreground" title={name}>{name}</span>
+                                <span className="text-2xs text-muted-foreground">
+                                  {clientLabel}
+                                  {' · '}
+                                  <span className={conn.trusted ? undefined : 'text-warning'}>
+                                    {t(conn.trusted ? 'activeConnections.trusted' : 'activeConnections.temporary')}
+                                  </span>
+                                </span>
                               </div>
                               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs tabular-nums text-muted-foreground">
                                 <span title={connectedSince.full}>{t('activeConnections.connectedAt', { time: connectedSince.text })}</span>
@@ -872,17 +890,17 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                   </div>
                 )}
 
-                {/* 已授权设备列表（完整展示最近连接时间 + 配对时间 + 当前在线标识） */}
-                <div className="px-4 py-3.5" data-trusted-devices>
-                  <p className="mb-2.5 text-xs font-medium text-muted-foreground">
+                {/* 已授权设备列表：平层行展示（消除白卡套灰块），完整展示最近连接时间 + 配对时间 + 当前在线标识 */}
+                <div className="pb-1.5" data-trusted-devices>
+                  <p className="feature-subhead">
                     {live.trustedDevices.length > 0
                       ? t('devices.titleWithCount', { count: n(live.trustedDevices.length) })
                       : t('devices.title')}
                   </p>
                   {live.trustedDevices.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">{t('devices.empty')}</p>
+                    <p className="px-4.5 pb-2.5 pt-1 text-xs text-muted-foreground">{t('devices.empty')}</p>
                   ) : (
-                    <ul className="space-y-2" aria-label={t('devices.title')}>
+                    <ul aria-label={t('devices.title')}>
                       {live.trustedDevices.map((device) => {
                         const name = friendlyName(device.deviceName, t('pairing.unnamedDevice'))
                         const lastSeen = sinceLabel(messages, device.lastSeenAt)
@@ -891,18 +909,18 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                         return (
                           <li
                             key={device.deviceId}
-                            className="flex flex-wrap items-center gap-3 rounded-lg bg-muted/35 px-3 py-2.5"
+                            className="flex flex-wrap items-center gap-3 px-4.5 py-2.5"
                             data-trusted-device={device.deviceId}
                           >
                             <IconShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
                             <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="truncate text-sm font-medium text-foreground" title={name}>{name}</span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="settings-row-title truncate font-medium text-foreground" title={name}>{name}</span>
                                 {onlineNow && (
-                                  <MetaChip tone="online">
+                                  <span className="inline-flex items-center gap-1 text-2xs font-medium text-success">
                                     <span className="size-1.5 rounded-full bg-status-online" aria-hidden="true" />
                                     {t('devices.onlineNow')}
-                                  </MetaChip>
+                                  </span>
                                 )}
                               </div>
                               <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs tabular-nums text-muted-foreground">
@@ -1087,17 +1105,23 @@ function RemoteDeviceRow({
   const failed = device.status.kind === 'failed'
   const connectedSince = device.connectedAt ? sinceLabel(messages, device.connectedAt) : null
 
+  const specs = [
+    osText ? (archText ? `${osText} · ${archText}` : osText) : '',
+    device.unattended ? t('center.unattendedTag') : '',
+    device.appVersion ? t('center.version', { version: device.appVersion }) : '',
+    device.localIp ? t('center.localIp', { ip: device.localIp }) : '',
+  ].filter(Boolean)
+
   return (
-    <div className="px-4 py-3.5" data-connected-device={device.id}>
+    <div className="px-4.5 py-3.5" data-connected-device={device.id}>
       <div className="flex flex-wrap items-center gap-3">
         <DeviceGlyph os={device.os} unattended={device.unattended} />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="truncate text-sm font-medium text-foreground" title={name}>{name}</span>
-            {osText && <MetaChip>{archText ? `${osText} · ${archText}` : osText}</MetaChip>}
-            {device.unattended && <MetaChip tone="primary">{t('center.unattendedTag')}</MetaChip>}
-            {device.appVersion && <MetaChip mono>{t('center.version', { version: device.appVersion })}</MetaChip>}
-            {device.localIp && <MetaChip mono>{t('center.localIp', { ip: device.localIp })}</MetaChip>}
+          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="settings-row-title truncate font-medium text-foreground" title={name}>{name}</span>
+            {specs.length > 0 && (
+              <span className="truncate text-2xs tabular-nums text-muted-foreground">{specs.join(' · ')}</span>
+            )}
           </div>
 
           <div className={`mt-1 flex flex-wrap items-center gap-1.5 text-xs ${failed && !device.status.retrying ? 'text-warning' : 'text-muted-foreground'}`}>

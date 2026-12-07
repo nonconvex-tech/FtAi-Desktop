@@ -12,8 +12,7 @@ import {
   IconLoader2,
   IconPackage,
   IconRefresh,
-  IconSearch,
-  IconX,
+  IconRosetteDiscountCheckFilled,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
@@ -55,6 +54,8 @@ import {
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
 import {
+  CapabilityHoverCard,
+  CapabilitySearch,
   Glyph,
   STICKY_HEADING,
   SectionTitle,
@@ -1018,20 +1019,20 @@ function MarketButton({
   if (installing) return <PendingButton>{t("capabilityCenter.tsPlugins.installing")}</PendingButton>;
   if (plugin.status === "updateAvailable")
     return (
-      <Button
-        size="sm"
+      <button
+        type="button"
         disabled={busy}
-        className="h-7.5 shrink-0 cursor-pointer rounded-full bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+        className="cap-update-btn soft-ring focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50"
         onClick={onInstall}
       >
-        <IconCircleArrowUp className="mr-1 size-3.5" />
-        {t("capabilityCenter.tsPlugins.update")}
-      </Button>
+        <IconCircleArrowUp className="size-3.5 shrink-0" stroke={1.9} />
+        <span>{t("capabilityCenter.tsPlugins.update")}</span>
+      </button>
     );
   if (plugin.status === "installed")
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400">
-        <IconCheck className="size-3" />
+      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
+        <IconCheck className="size-3.5 text-success" />
         {t("capabilityCenter.tsPlugins.installed")}
       </span>
     );
@@ -1046,7 +1047,7 @@ function MarketButton({
       variant="outline"
       size="sm"
       disabled={busy}
-      className="h-7.5 shrink-0 cursor-pointer rounded-full border border-border/80 bg-secondary/80 px-3.5 text-xs font-semibold text-foreground shadow-2xs transition-transform hover:border-foreground/30 hover:bg-secondary active:scale-95"
+      className="h-7 shrink-0 cursor-pointer rounded-full px-3 text-xs font-medium text-foreground"
       onClick={onInstall}
     >
       {t("capabilityCenter.tsPlugins.install")}
@@ -1146,45 +1147,36 @@ export function TsPluginCenter({
         description={t("capabilityCenter.tsPlugins.description")}
         actions={<TsPluginActions onInstallSpec={() => setInstalling(true)} />}
       />
-      <div className="relative mt-6 w-full">
-        <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        <Input
-          className="h-9.5 rounded-xl border-border/60 bg-muted/40 pl-9.5 pr-8 text-xs focus:bg-background"
-          aria-label={t("capabilityCenter.tsPlugins.search")}
-          placeholder={t("capabilityCenter.tsPlugins.search")}
-          value={query}
-          onChange={(event) => onQuery(event.target.value)}
-        />
-        {query && (
-          <button
-            type="button"
-            className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-            aria-label={t("common.clear")}
-            onClick={() => onQuery("")}
-          >
-            <IconX className="size-3.5" />
-          </button>
-        )}
-      </div>
-      <section className="mt-7">
+      <CapabilitySearch
+        className="mt-6"
+        value={query}
+        placeholder={t("capabilityCenter.tsPlugins.search")}
+        onChange={onQuery}
+      />
+      <section className="mt-6">
         {/* 留出按钮的高度：按钮出现、消失时列表不跳 */}
-        <div className="flex min-h-7.5 items-center justify-between gap-3">
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">
+        <div className="flex min-h-7 items-center justify-between gap-3">
+          <h2 className="cap-section-title">
             {t("capabilityCenter.tsPlugins.installedSection")}
+            <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">
+              {installed.length}
+            </span>
           </h2>
           {updatingAll ? (
             <PendingButton>{t("capabilityCenter.tsPlugins.updatingAll")}</PendingButton>
           ) : (
             !!updatable.length && (
-              <Button
-                size="sm"
+              <button
+                type="button"
                 disabled={busy}
-                className="h-7.5 shrink-0 cursor-pointer rounded-full bg-emerald-600 px-3.5 text-xs font-semibold text-white shadow-xs hover:bg-emerald-700"
+                className="cap-update-btn soft-ring focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50"
                 onClick={() => void actions.updateAll()}
               >
-                <IconCircleArrowUp className="mr-1 size-3.5" />
-                {t("capabilityCenter.tsPlugins.updateAll", { count: n(updatable.length) })}
-              </Button>
+                <IconCircleArrowUp className="size-3.5 shrink-0" stroke={1.9} />
+                <span>
+                  {t("capabilityCenter.tsPlugins.updateAll", { count: n(updatable.length) })}
+                </span>
+              </button>
             )
           )}
         </div>
@@ -1207,92 +1199,111 @@ export function TsPluginCenter({
             </Button>
           </div>
         ) : installed.length ? (
-          <div className="mt-2 flex flex-col">
+          <div className="settings-card mt-2.5">
             {installed.map((plugin) => {
               const listing = entry(plugin.name),
                 title = pluginTitle(plugin.name, plugin, listing),
                 description = managedDescription(plugin, t, locale()),
                 attention = !!(plugin.problem || plugin.contractIssue);
               return (
-                <div
+                <CapabilityHoverCard
                   key={plugin.name}
-                  {...linkProps(
-                    t("capabilityCenter.tsPlugins.viewDetails", { name: title }),
-                    () => open(plugin.name),
-                  )}
-                  className="soft-ring flex min-h-[64px] cursor-pointer items-center gap-3 border-b border-border/50 py-3 hover:bg-accent/20 focus-visible:soft-ring-active"
+                  title={title}
+                  badge={
+                    plugin.version ? (
+                      <span className="font-mono text-2xs tabular-nums text-muted-foreground">
+                        {t("settings.pluginManager.version", { version: plugin.version })}
+                      </span>
+                    ) : undefined
+                  }
+                  description={description}
+                  descriptionTone={attention ? "destructive" : "muted"}
+                  meta={[
+                    plugin.name,
+                    listing?.author,
+                    listing?.origin
+                      ? t(`capabilityCenter.tsPlugins.origin.${listing.origin}`)
+                      : undefined,
+                  ]}
                 >
-                  <Glyph
-                    plugin={{ name: plugin.name, icon: listing?.icon ?? undefined }}
-                    className={cn("size-9 rounded-lg", !plugin.enabled && "opacity-50")}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className="truncate text-sm font-medium">{title}</span>
-                      {plugin.version && (
-                        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
-                          {t("settings.pluginManager.version", { version: plugin.version })}
-                        </span>
-                      )}
-                      {listing?.installedWithdrawn && (
-                        <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-2xs text-amber-700 dark:text-amber-400">
-                          {t("capabilityCenter.tsPlugins.withdrawn")}
-                        </span>
-                      )}
-                      {!listing && market && (
-                        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
-                          {t("capabilityCenter.tsPlugins.notListed")}
-                        </span>
-                      )}
-                    </div>
-                    {description && (
-                      <div
-                        className={cn(
-                          "mt-0.5 line-clamp-2 text-xs leading-5",
-                          attention ? "text-destructive" : "text-muted-foreground",
-                        )}
-                      >
-                        {description}
-                      </div>
+                  <div
+                    {...linkProps(
+                      t("capabilityCenter.tsPlugins.viewDetails", { name: title }),
+                      () => open(plugin.name),
                     )}
-                  </div>
-                  <Stop>
-                    <div className="flex shrink-0 items-center gap-3">
-                      {listing?.status === "updateAvailable" && (
-                        <MarketButton
-                          plugin={listing}
-                          busy={busy}
-                          installing={state.operation === `install:${plugin.name}`}
-                          updating={state.updatingPackages.has(plugin.name)}
-                          onInstall={() => actions.installFromMarket(listing, title)}
-                        />
+                    className="cap-row soft-ring focus-visible:soft-ring-active"
+                  >
+                    <Glyph
+                      plugin={{ name: plugin.name, icon: listing?.icon ?? undefined }}
+                      className={cn("size-9 rounded-lg", !plugin.enabled && "opacity-50")}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                        <span className="cap-row-title truncate">{title}</span>
+                        {plugin.version && (
+                          <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
+                            {t("settings.pluginManager.version", { version: plugin.version })}
+                          </span>
+                        )}
+                        {listing?.installedWithdrawn && (
+                          <span className="shrink-0 rounded-full bg-warning/10 px-2 py-0.5 text-2xs font-medium text-warning">
+                            {t("capabilityCenter.tsPlugins.withdrawn")}
+                          </span>
+                        )}
+                        {!listing && market && (
+                          <span className="shrink-0 text-2xs text-muted-foreground">
+                            {t("capabilityCenter.tsPlugins.notListed")}
+                          </span>
+                        )}
+                      </div>
+                      {description && (
+                        <div
+                          className={cn(
+                            "mt-0.5 line-clamp-2 text-xs leading-5",
+                            attention ? "text-destructive" : "text-muted-foreground",
+                          )}
+                        >
+                          {description}
+                        </div>
                       )}
-                      <Switch
-                        checked={plugin.enabled}
-                        disabled={busy}
-                        aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
-                        onCheckedChange={(enabled) =>
-                          actions.setEnabled(plugin.name, title, enabled)
-                        }
-                      />
                     </div>
-                  </Stop>
-                </div>
+                    <Stop>
+                      <div className="flex shrink-0 items-center gap-2.5">
+                        {listing?.status === "updateAvailable" && (
+                          <MarketButton
+                            plugin={listing}
+                            busy={busy}
+                            installing={state.operation === `install:${plugin.name}`}
+                            updating={state.updatingPackages.has(plugin.name)}
+                            onInstall={() => actions.installFromMarket(listing, title)}
+                          />
+                        )}
+                        <Switch
+                          checked={plugin.enabled}
+                          disabled={busy}
+                          aria-label={t("settings.pluginManager.toggleLabel", { name: title })}
+                          onCheckedChange={(enabled) =>
+                            actions.setEnabled(plugin.name, title, enabled)
+                          }
+                        />
+                      </div>
+                    </Stop>
+                  </div>
+                </CapabilityHoverCard>
               );
             })}
           </div>
         ) : (
-          <div className="mt-3 rounded-xl border border-dashed border-border/60 p-6 text-center text-xs text-muted-foreground">
+          <div className="cap-empty-box mt-2.5 p-6 text-center text-xs text-muted-foreground">
             {keyword
               ? t("capabilityCenter.tsPlugins.noInstalledMatches")
               : t("settings.pluginManager.empty")}
           </div>
         )}
       </section>
-      <div className="mt-8 border-t border-border/40" />
-      <section className="mt-6 space-y-8">
+      <section className="mt-7 space-y-6">
         {!!state.marketError && (
-          <div className="flex items-start justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive">
+          <div className="flex items-start justify-between gap-3 rounded-surface border border-destructive/30 bg-destructive/10 p-3.5 text-xs text-destructive">
             <div className="flex items-start gap-2">
               <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
               <div>
@@ -1317,66 +1328,78 @@ export function TsPluginCenter({
             {t("capabilityCenter.tsPlugins.marketLoading")}
           </p>
         ) : market && !market.plugins.length ? (
-          <div className="rounded-xl border border-dashed border-border/60 p-10 text-center text-xs text-muted-foreground">
+          <div className="cap-empty-box p-10 text-center text-xs text-muted-foreground">
             <IconBox className="mx-auto size-7 text-muted-foreground" />
             <div className="mt-2 font-medium">{t("capabilityCenter.tsPlugins.marketEmpty")}</div>
           </div>
         ) : keyword && market && !listings.length ? (
-          <div className="rounded-xl border border-dashed border-border/60 p-10 text-center text-xs text-muted-foreground">
+          <div className="cap-empty-box p-10 text-center text-xs text-muted-foreground">
             <div className="font-medium">{t("capabilityCenter.tsPlugins.noMatches")}</div>
           </div>
         ) : (
           groups.map((group) => (
             <div key={group.id}>
-              <h3 className="mb-3 text-sm font-semibold tracking-tight text-foreground">
+              <h3 className="cap-section-title mb-2.5">
                 {group.name}
+                <span className="ml-1.5 font-normal tabular-nums text-muted-foreground">
+                  {group.items.length}
+                </span>
               </h3>
-              <div className="grid grid-cols-1 gap-x-6 gap-y-2.5 md:grid-cols-2">
+              <div className="cap-grid">
                 {group.items.map((plugin) => {
                   const name = localized(plugin.name);
                   return (
-                    <div
+                    <CapabilityHoverCard
                       key={`${group.id}:${plugin.package}`}
-                      {...linkProps(
-                        t("capabilityCenter.tsPlugins.viewDetails", { name }),
-                        () => open(plugin.package),
-                      )}
-                      className="group flex cursor-pointer items-center justify-between gap-3 rounded-xl p-2 hover:bg-muted/50"
+                      title={name}
+                      badge={
+                        plugin.origin ? (
+                          <OriginMark origin={plugin.origin} inlineCommunity />
+                        ) : undefined
+                      }
+                      description={localized(plugin.summary)}
+                      meta={[
+                        plugin.author,
+                        plugin.package,
+                        plugin.targetVersion ? `v${plugin.targetVersion}` : undefined,
+                      ]}
                     >
-                      <div className="flex min-w-0 flex-1 items-center gap-3">
-                        <Glyph
-                          plugin={{ name: plugin.package, icon: plugin.icon ?? undefined }}
-                          className="size-10 shrink-0 rounded-xl"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span
-                              className="truncate text-sm font-medium tracking-tight text-foreground group-hover:text-primary"
-                              title={name}
-                            >
-                              {name}
-                            </span>
-                            {plugin.internalOnly && <InternalUserMark />}
-                            {plugin.origin && <OriginMark origin={plugin.origin} />}
+                      <div
+                        {...linkProps(
+                          t("capabilityCenter.tsPlugins.viewDetails", { name }),
+                          () => open(plugin.package),
+                        )}
+                        className="cap-grid-cell soft-ring group focus-visible:soft-ring-active"
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                          <Glyph
+                            plugin={{ name: plugin.package, icon: plugin.icon ?? undefined }}
+                            className="size-10 shrink-0 rounded-xl"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="cap-row-title truncate">{name}</span>
+                              {plugin.internalOnly && <InternalUserMark />}
+                              {plugin.origin && (
+                                <OriginMark origin={plugin.origin} inlineCommunity />
+                              )}
+                            </div>
+                            <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                              {localized(plugin.summary)}
+                            </p>
                           </div>
-                          <p
-                            className="mt-0.5 truncate text-xs text-muted-foreground"
-                            title={localized(plugin.summary)}
-                          >
-                            {localized(plugin.summary)}
-                          </p>
                         </div>
+                        <Stop>
+                          <MarketButton
+                            plugin={plugin}
+                            busy={busy}
+                            installing={state.operation === `install:${plugin.package}`}
+                            updating={state.updatingPackages.has(plugin.package)}
+                            onInstall={() => actions.installFromMarket(plugin, name)}
+                          />
+                        </Stop>
                       </div>
-                      <Stop>
-                        <MarketButton
-                          plugin={plugin}
-                          busy={busy}
-                          installing={state.operation === `install:${plugin.package}`}
-                          updating={state.updatingPackages.has(plugin.package)}
-                          onInstall={() => actions.installFromMarket(plugin, name)}
-                        />
-                      </Stop>
-                    </div>
+                    </CapabilityHoverCard>
                   );
                 })}
               </div>
@@ -1431,17 +1454,33 @@ function StorageSummary({
 
 /**
  * 市场管理员标注的来源：卡片上名称旁与详情页头部各一处，和管理员写的普通标签分开。
- * 只是展示，不影响安装与权限。
+ * 「官方」用带认证图标的品牌蓝胶囊醒目标识；卡片上的「社区」保持克制灰字，避免喧宾夺主。
  */
-function OriginMark({ origin }: { origin: MarketOrigin }) {
+function OriginMark({
+  origin,
+  inlineCommunity = false,
+}: {
+  origin: MarketOrigin;
+  inlineCommunity?: boolean;
+}) {
   const { t } = useCoreMessages();
+  if (origin === "official") {
+    return (
+      <span className="cap-origin-official">
+        <IconRosetteDiscountCheckFilled className="size-3 shrink-0" aria-hidden="true" />
+        <span>{t("capabilityCenter.tsPlugins.origin.official")}</span>
+      </span>
+    );
+  }
+  if (inlineCommunity) {
+    return (
+      <span className="shrink-0 text-2xs text-muted-foreground">
+        {t(`capabilityCenter.tsPlugins.origin.${origin}`)}
+      </span>
+    );
+  }
   return (
-    <span
-      className={cn(
-        "inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-2xs font-medium",
-        origin === "official" ? "bg-primary/10 text-primary" : "bg-secondary text-muted-foreground",
-      )}
-    >
+    <span className="inline-flex shrink-0 items-center rounded-full bg-secondary px-2 py-0.5 text-2xs font-medium text-muted-foreground">
       {t(`capabilityCenter.tsPlugins.origin.${origin}`)}
     </span>
   );

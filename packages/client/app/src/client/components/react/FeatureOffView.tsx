@@ -52,26 +52,32 @@ function FeatureOff({ plugin, registration }: { plugin: FeaturePlugin; registrat
       }
     >
       <section className="settings-card">
-        <div className="p-6">
-          {Icon ? <FeatureBadge icon={Icon} /> : null}
-          <p className="mt-4 text-sm leading-6 text-muted-foreground">{localizedText(plugin.description, locale())}</p>
-          {notice.length ? (
-            <ul className="mt-5 list-disc space-y-2 pl-5 text-sm leading-6 text-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4.5">
+          <div className="flex min-w-0 flex-1 basis-60 items-center gap-3.5">
+            {Icon ? <FeatureBadge icon={Icon} /> : null}
+            <p className="settings-row-title min-w-0 flex-1 font-medium text-foreground">
+              {localizedText(plugin.description, locale())}
+            </p>
+          </div>
+          <Button
+            size="sm"
+            className="h-8 shrink-0 px-4"
+            disabled={busy}
+            aria-label={t("settings.features.offPage.actionLabel", { name: title })}
+            onClick={() => void setEnabled(true)}
+          >
+            {t("settings.features.offPage.action")}
+          </Button>
+        </div>
+        {notice.length ? (
+          <div className="px-5 py-4">
+            <ul className="list-disc space-y-2 pl-4.5 text-xs leading-5.5 text-muted-foreground">
               {notice.map((point) => (
                 <li key={point}>{point}</li>
               ))}
             </ul>
-          ) : null}
-          <div className="mt-6">
-            <Button
-              disabled={busy}
-              aria-label={t("settings.features.offPage.actionLabel", { name: title })}
-              onClick={() => void setEnabled(true)}
-            >
-              {t("settings.features.offPage.action")}
-            </Button>
           </div>
-        </div>
+        ) : null}
       </section>
     </FeaturePage>
   );

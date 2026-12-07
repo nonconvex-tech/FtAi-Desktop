@@ -20,6 +20,7 @@ import {
   DialogFooter,
 } from "../ui/Dialog";
 import { Button, type ButtonProps } from "../ui/Button";
+import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
 import { Input } from "../ui/Input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import {
@@ -218,9 +219,9 @@ export function CapabilitySearch({
   const { t } = useCoreMessages();
   return (
     <div className={cn("relative w-full", className)}>
-      <IconSearch className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+      <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/70" />
       <Input
-        className="h-9.5 rounded-xl border-border/60 bg-muted/40 pl-9.5 pr-8 text-xs focus:bg-background"
+        className="cap-search-input pl-9 pr-8"
         aria-label={placeholder}
         placeholder={placeholder}
         value={value}
@@ -240,7 +241,7 @@ export function CapabilitySearch({
   );
 }
 
-/** 分类/来源/状态筛选标签条（遵循 UI 风格规范「分类筛选标签」：h-8 rounded-lg px-3 text-sm）。 */
+/** 分类/来源/状态筛选标签条：全胶囊形态，与全站纯白现代控件语言一致。 */
 export function FilterPills<T extends string>({
   items,
   value,
@@ -269,16 +270,14 @@ export function FilterPills<T extends string>({
             role="tab"
             aria-selected={selected}
             className={cn(
-              "soft-ring inline-flex h-8 cursor-pointer items-center rounded-lg px-3 text-sm focus-visible:soft-ring-active",
-              selected
-                ? "bg-accent font-medium text-foreground"
-                : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+              "cap-filter-pill soft-ring focus-visible:soft-ring-active",
+              selected && "is-selected",
             )}
             onClick={() => onChange(item.id)}
           >
             <span>{item.label}</span>
             {item.count !== undefined && (
-              <span className="ml-1 text-xs tabular-nums text-muted-foreground">
+              <span className="text-xs tabular-nums text-muted-foreground">
                 {item.count}
               </span>
             )}
@@ -382,7 +381,7 @@ export function Glyph({
 /** 详情页的吸顶标题条（磨砂背景、底边线），经 className 交给 ui/PageHeading。 */
 export const STICKY_HEADING =
   "sticky top-0 z-20 -mx-6 border-b border-border/40 bg-background/95 px-6 py-8 backdrop-blur supports-[backdrop-filter]:bg-background/85 lg:-mx-8 lg:px-8 lg:py-10";
-/** 分区标题：底边线加灰色计数。 */
+/** 分区标题：与设置页分组标题同阶（13px 半粗），去掉冗余底部横线。 */
 export function SectionTitle({
   title,
   count,
@@ -393,8 +392,8 @@ export function SectionTitle({
   action?: ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 border-b border-border/60 pb-3">
-      <h2 className="text-sm font-semibold">
+    <div className="flex items-center justify-between gap-3">
+      <h2 className="cap-section-title">
         {title}
         {count !== undefined && (
           <>
@@ -409,6 +408,71 @@ export function SectionTitle({
     </div>
   );
 }
+/**
+ * 能力中心条目的完整信息悬浮窗：当列表/网格里的描述被单行截断时，悬停 320ms 后展示完整名称、说明与元信息，
+ * 不必逐个点进详情页。包裹整格卡片/整行，保证悬停高亮区域与浮卡触发热区 1:1 一致，无内边距死区。
+ */
+export function CapabilityHoverCard({
+  title,
+  badge,
+  description,
+  descriptionTone = "muted",
+  meta,
+  children,
+}: {
+  title: string;
+  badge?: ReactNode;
+  description?: string | null;
+  descriptionTone?: "muted" | "warning" | "destructive";
+  meta?: readonly (string | undefined | false | null)[];
+  children: ReactNode;
+}) {
+  const cleanMeta = (meta ?? []).filter((item): item is string => Boolean(item));
+  const cleanDesc = description?.trim();
+  if (!cleanDesc && cleanMeta.length === 0) return <>{children}</>;
+  return (
+    <HoverCard openDelay={320} closeDelay={100}>
+      <HoverCardTrigger asChild>{children}</HoverCardTrigger>
+      <HoverCardContent
+        side="top"
+        align="start"
+        sideOffset={8}
+        className="cap-hover-card"
+      >
+        <div className="flex flex-wrap items-baseline gap-1.5">
+          <span className="text-xs font-semibold leading-5 text-foreground">
+            {title}
+          </span>
+          {badge}
+        </div>
+        {cleanDesc && (
+          <p
+            className={cn(
+              "mt-1.5 whitespace-pre-wrap break-words text-xs leading-5",
+              descriptionTone === "destructive"
+                ? "text-destructive"
+                : descriptionTone === "warning"
+                  ? "text-warning"
+                  : "text-muted-foreground",
+            )}
+          >
+            {cleanDesc}
+          </p>
+        )}
+        {cleanMeta.length > 0 && (
+          <div className="cap-hover-card-meta tabular-nums">
+            {cleanMeta.map((item, idx) => (
+              <span key={`${item}:${idx}`} className="break-all">
+                {item}
+              </span>
+            ))}
+          </div>
+        )}
+      </HoverCardContent>
+    </HoverCard>
+  );
+}
+
 /** 只有图标的幽灵按钮，悬停在上方给出与无障碍名称相同的提示。 */
 export function TooltipButton({
   label,
