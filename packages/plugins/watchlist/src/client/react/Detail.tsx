@@ -349,7 +349,8 @@ export function Detail({
     related = useBlock(
       "related:" + symbol,
       (signal) => data.loadRelatedSecurities(symbol, signal),
-      { empty: (v) => !v.length },
+      // 相关股票与指数成分股带现价、涨跌幅：交易时段随轮询后台重拉。
+      { empty: (v) => !v.length, poll: true },
     );
   // 52 周区间是加载时的日 K 快照：跨交易日后缺前一日收盘前的高低、窗口也未滚动，必须重拉。
   // 轮询只在交易时段触发，开盘后首轮即后台刷新，同日不重复请求。

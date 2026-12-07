@@ -1,5 +1,5 @@
 type RetryKey = "info" | "description" | "reports" | "related" | "dividends";
-import { Fragment, useCallback, useEffect, useRef, useState, useId, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode } from "react";
 import { Button, Tooltip, TooltipTrigger, TooltipContent, useOpenInApp } from '@ftai/plugin-sdk/app'
 import { useBlock, useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
 import {
@@ -14,6 +14,11 @@ import {
   type WatchlistValueFormat,
 } from "../lib/watchlist-format.ts";
 import { watchlistDetailColumns } from "../components/watchlist-columns.ts";
+import {
+  sortRelatedSecurities,
+  type RelatedSort,
+} from "../lib/watchlist-sort.ts";
+import { RelatedSortHeaderCells } from "./SortHeader.tsx";
 import {
   quoteDataTimeMillis,
   type SecurityInfo,
@@ -833,7 +838,13 @@ export function DetailAside(props: DetailAsideProps) {
   );
   const infoData = props.info.status === "ready" ? props.info.data : undefined;
   const reportData = props.reports.data ?? [];
-  const relatedData = props.related.data ?? [];
+  // 相关股票（指数为成分股）表的排序只在本表内，换标的时回到上游顺序。
+  const [relatedSort, setRelatedSort] = useState<RelatedSort | null>(null);
+  useLayoutEffect(() => setRelatedSort(null), [symbol]);
+  const relatedData = useMemo(
+    () => sortRelatedSecurities(props.related.data ?? [], relatedSort),
+    [props.related.data, relatedSort],
+  );
   const isIndex = infoData?.type === "index";
   // 指数没有分红：不给「分红」Tab；从个股切到指数时若停在分红，回到「基本」。
   // 选中值本身也改成「基本」（渲染期调整状态），之后再切回个股停在用户最后看到的「基本」，不跳回分红。
@@ -1520,12 +1531,7 @@ export function DetailAside(props: DetailAsideProps) {
                               <th scope="col" className="text-left">
                                 {t("columns.name")}
                               </th>
-                              <th className="text-right">
-                                {t("columns.close")}
-                              </th>
-                              <th className="text-right">
-                                {t("columns.change")}
-                              </th>
+                              <RelatedSortHeaderCells sort={relatedSort} onSort={setRelatedSort} />
                               <th scope="col" className="w-px">
                                 <span className="sr-only">
                                   {t("detail.aside.relatedActions.view")}

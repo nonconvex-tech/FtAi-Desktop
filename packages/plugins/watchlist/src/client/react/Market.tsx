@@ -69,8 +69,13 @@ import {
   formatWatchlistName,
   formatWatchlistSymbol,
 } from "../lib/watchlist-symbol.ts";
+import {
+  sortRelatedSecurities,
+  type RelatedSort,
+} from "../lib/watchlist-sort.ts";
 import { WatchlistError } from "../services/watchlist-api.ts";
 import { WatchGroupMenu } from "./GroupPicker.tsx";
+import { RelatedSortHeaderCells } from "./SortHeader.tsx";
 import { WatchButton } from "./WatchButton.tsx";
 import {
   useBlock,
@@ -887,11 +892,16 @@ function MarketConstituents({
       );
     }
   };
+  // 交易时段随轮询后台重拉，现价与涨跌幅才会跟着变；失败时保留已显示的数据。
   const { block, retry } = useBlock(
     `constituents:${symbol}`,
     (signal) => data.loadRelatedSecurities(symbol, signal),
-    { empty: (items) => !items.length },
+    { empty: (items) => !items.length, poll: true },
   );
+  // 排序只在本表内、换指数时回到上游顺序。
+  const [sort, setSort] = useState<RelatedSort | null>(null);
+  useLayoutEffect(() => setSort(null), [symbol]);
+  const rows = useMemo(() => sortRelatedSecurities(block.data ?? [], sort), [block.data, sort]);
   return (
     <section
       className={cn("flex min-h-0 flex-col", className)}
@@ -923,15 +933,14 @@ function MarketConstituents({
             <thead>
               <tr>
                 <th scope="col" className="text-left">{t("columns.name")}</th>
-                <th scope="col" className="text-right">{t("columns.close")}</th>
-                <th scope="col" className="text-right">{t("columns.change")}</th>
+                <RelatedSortHeaderCells sort={sort} onSort={setSort} />
                 <th scope="col" className="w-px">
                   <span className="sr-only">{t("detail.aside.relatedActions.toggle")}</span>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {block.data?.map((item) => (
+              {rows.map((item) => (
                 <tr
                   key={item.symbol}
                   className="cursor-pointer"
