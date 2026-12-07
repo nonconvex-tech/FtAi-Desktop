@@ -30,3 +30,16 @@ export function normalizeWatchlistGroups(value: unknown): WatchlistGroup[] {
 export function resolveWatchlistGroup(groups: readonly WatchlistGroup[], groupId: string | null): WatchlistGroup | null {
   return groups.find((group) => group.id === groupId) ?? null
 }
+
+/**
+ * 把分组移动一格（offset -1 往前、1 往后），返回新数组；已在两端或找不到时原样返回同一数组，调用方据此不存偏好。
+ * 分组顺序只存在本机偏好里，标签条与「管理分组」都按这个顺序显示。
+ */
+export function moveWatchlistGroup(groups: readonly WatchlistGroup[], id: string, offset: -1 | 1): readonly WatchlistGroup[] {
+  const from = groups.findIndex((group) => group.id === id)
+  const to = from + offset
+  if (from < 0 || to < 0 || to >= groups.length) return groups
+  const next = [...groups]
+  ;[next[from], next[to]] = [next[to]!, next[from]!]
+  return next
+}

@@ -17,6 +17,7 @@ import {
   type RealtimeQuote,
 } from "../lib/realtime-quote.ts";
 import {
+  moveWatchlistGroup,
   normalizeWatchlistGroups,
   watchlistGroupItems,
   type WatchlistGroup,
@@ -1234,6 +1235,11 @@ export function createWatchlist(ports: WatchlistPorts) {
           group.id === id ? { ...group, name } : group,
         ),
       );
+    },
+    /** 分组前移或后移一格；已在两端时不写偏好。 */
+    moveGroup(id: string, offset: -1 | 1) {
+      const groups = moveWatchlistGroup(state.groups, id, offset);
+      if (groups !== state.groups) saveGroups([...groups]);
     },
     /** 只删分组，不动自选；删的是当前分组时回到「全部」。 */
     deleteGroup: (id: string) => deleteGroups([id]),

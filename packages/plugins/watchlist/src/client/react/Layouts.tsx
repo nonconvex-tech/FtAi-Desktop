@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { type StockChartCandleRange, Button, ScrollArea, Tooltip, TooltipTrigger, TooltipContent } from '@ftai/plugin-sdk/app'
 import type { StockInterval, SecurityInfo } from "@ftai/market-data";
-import { IconAlertCircle, IconChevronDown, IconChevronUp } from "@tabler/icons-react";
+import { IconAlertCircle, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp } from "@tabler/icons-react";
 import type { WatchlistItem } from "../services/watchlist-api.ts";
 import {
   accumulateWheel,
@@ -266,16 +266,37 @@ export function Grid({
               </section>
             ))}
           </div>
-          <p
-            className="shrink-0 py-2 text-center text-xs text-muted-foreground tabular-nums"
-            role="status"
-            aria-live="polite"
-          >
-            {t("grid.page", {
-              current: n(page + 1),
-              total: n(gridPageCount(visible.length)),
-            })}
-          </p>
+          {/* 翻页除了滚轮与方向键，页码两侧再给上一页、下一页按钮；翻页后焦点停在新页第一格。 */}
+          <div className="flex shrink-0 items-center justify-center gap-1 py-1">
+            <Button
+              size="2xs"
+              variant="ghost"
+              aria-label={t("grid.previousPage")}
+              disabled={page === 0}
+              onClick={() => setIndex(gridPageBounds(visible.length, page - 1).start)}
+            >
+              <IconChevronLeft />
+            </Button>
+            <p
+              className="text-center text-xs text-muted-foreground tabular-nums"
+              role="status"
+              aria-live="polite"
+            >
+              {t("grid.page", {
+                current: n(page + 1),
+                total: n(gridPageCount(visible.length)),
+              })}
+            </p>
+            <Button
+              size="2xs"
+              variant="ghost"
+              aria-label={t("grid.nextPage")}
+              disabled={page >= gridPageCount(visible.length) - 1}
+              onClick={() => setIndex(gridPageBounds(visible.length, page + 1).start)}
+            >
+              <IconChevronRight />
+            </Button>
+          </div>
         </>
       )}
     </>
