@@ -1302,7 +1302,8 @@ export function createView(
                   disabled={batchDeleting}
                   onClick={exitSelecting}
                 >
-                  {t("cancel")}
+                  {/* 加入分组即时生效、不需要撤销，退出批量管理叫「完成」而不是「取消」。 */}
+                  {t("deletion.batch.finish")}
                 </Button>
                 <Button
                   size="2xs"

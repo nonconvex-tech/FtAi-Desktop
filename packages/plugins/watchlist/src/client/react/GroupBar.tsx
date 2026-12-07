@@ -17,7 +17,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
-import { IconChevronLeft, IconChevronRight, IconFolders, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconChevronLeft, IconChevronRight, IconFolders, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
 import type { WatchlistGroup } from "../lib/watchlist-groups.ts";
 import { SelectBox } from "./SelectBox.tsx";
 import { useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
@@ -140,7 +140,7 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
       >
         {t("groups.all")}
       </Button>
-      {state.groups.map((group) => (
+      {state.groups.map((group, index) => (
         <ContextMenu key={group.id}>
           <ContextMenuTrigger asChild>
             <Button
@@ -163,6 +163,17 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
             <ContextMenuItem onSelect={() => openName(group.id, group.name)}>
               <IconPencil />
               {t("groups.rename")}
+            </ContextMenuItem>
+            <ContextMenuItem disabled={index === 0} onSelect={() => runtime.moveGroup(group.id, -1)}>
+              <IconArrowLeft />
+              {t("groups.moveLeft")}
+            </ContextMenuItem>
+            <ContextMenuItem
+              disabled={index === state.groups.length - 1}
+              onSelect={() => runtime.moveGroup(group.id, 1)}
+            >
+              <IconArrowRight />
+              {t("groups.moveRight")}
             </ContextMenuItem>
             <ContextMenuItem
               className="text-destructive"
@@ -324,9 +335,9 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
             <DialogDescription>{t("groups.manage.description")}</DialogDescription>
           </DialogHeader>
           <ul className="scrollbar-visible -mx-1 max-h-72 overflow-y-auto">
-            {groups.map((group) => (
-              <li key={group.id}>
-                <label className="flex h-8 cursor-default items-center gap-2 rounded-md px-1 text-sm hover:bg-accent/60">
+            {groups.map((group, index) => (
+              <li key={group.id} className="flex items-center gap-1">
+                <label className="flex h-8 min-w-0 flex-1 cursor-default items-center gap-2 rounded-md px-1 text-sm hover:bg-accent/60">
                   <SelectBox
                     checked={picked.includes(group.id)}
                     label={t("groups.manage.select", { name: group.name })}
@@ -341,6 +352,25 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
                     })()}
                   </span>
                 </label>
+                {/* 调整顺序：标签条与这里同一顺序，即时保存在本机。 */}
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={t("groups.manage.moveUp", { name: group.name })}
+                  disabled={index === 0}
+                  onClick={() => runtime.moveGroup(group.id, -1)}
+                >
+                  <IconArrowUp />
+                </Button>
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={t("groups.manage.moveDown", { name: group.name })}
+                  disabled={index === groups.length - 1}
+                  onClick={() => runtime.moveGroup(group.id, 1)}
+                >
+                  <IconArrowDown />
+                </Button>
               </li>
             ))}
           </ul>
