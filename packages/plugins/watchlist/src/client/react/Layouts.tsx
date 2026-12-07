@@ -46,7 +46,7 @@ import {
 } from "./context.tsx";
 import { shallowEqual } from "./store-selector.ts";
 import { DeleteMenu } from "./DeleteMenu.tsx";
-import { SortHeader } from "./SortHeader.tsx";
+import { SortHeader, sortCellClick } from "./SortHeader.tsx";
 import { Chart } from "./Charts.tsx";
 import { QuoteHeader, QuotePanel } from "./Quote.tsx";
 import { Spinner } from "./status.tsx";
@@ -432,6 +432,7 @@ export function MultiColumn({
                           }
                           {...(key === "change" ? { "data-heat-column": "" } : {})}
                           aria-sort={watchlistAriaSort(state.sort, sortKey ?? null)}
+                          onClick={sortKey ? sortCellClick(() => runtime.toggleSort(sortKey)) : undefined}
                         >
                           {sortKey ? (
                             <SortHeader sortKey={sortKey} label={t("columns." + key)} />

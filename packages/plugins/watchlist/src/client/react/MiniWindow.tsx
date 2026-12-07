@@ -74,7 +74,7 @@ import {
   resolveWatchlistGroup,
   watchlistGroupItems,
 } from "../lib/watchlist-groups.ts";
-import { SortHeader } from "./SortHeader.tsx";
+import { SortHeader, sortCellClick } from "./SortHeader.tsx";
 import { sortWatchlistItems } from "../lib/watchlist-sort.ts";
 import {
   MINI_INDEX_DEFAULT,
@@ -466,10 +466,10 @@ function MiniQuotes({
           <div className={`${ROW} h-7 shrink-0 text-muted-foreground`}>
             <span>{t("columns.name")}</span>
             {/* 现价、涨跌幅可点排序；用小窗自己的 state.miniSort，与主窗口互不影响。 */}
-            <span className="text-right">
+            <span className="text-right" onClick={sortCellClick(() => runtime.toggleMiniSort("close"))}>
               <SortHeader mini sortKey="close" label={t("columns.close")} />
             </span>
-            <span className="text-right">
+            <span className="text-right" onClick={sortCellClick(() => runtime.toggleMiniSort("change_rate"))}>
               <SortHeader mini sortKey="change_rate" label={t("columns.change")} />
             </span>
           </div>

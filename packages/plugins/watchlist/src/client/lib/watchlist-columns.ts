@@ -8,6 +8,14 @@ import {
   type ColumnGeometry,
 } from "../components/watchlist-columns.ts";
 
+// 拖动或拉宽列之后要拦下的那次尾随点击。放在模块级而不是实例里：换序提交后列定义变了，
+// 页面会在这次 click 到达前（可晚于 pointerup 约 45ms）重建列布局实例，实例里的标记会随之丢失。
+// 同一时刻只有一个指针手势，所有实例共用一个标记即可。
+let suppressClick = false;
+const clearSuppress = () => {
+  suppressClick = false;
+};
+
 /** 列布局限于页面实例；手势与自动滚动离页时取消并释放捕获。 */
 export function createWatchlistColumns<T extends ColumnGeometry>(
   definitions: readonly T[],
@@ -56,8 +64,6 @@ export function createWatchlistColumns<T extends ColumnGeometry>(
     | undefined;
   let frame = 0;
   let lastTime = 0;
-  let suppressClick = false;
-  let clickTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
   let measureScheduled = false;
   const pendingMeasures = new Map<string, number>();
@@ -243,11 +249,13 @@ export function createWatchlistColumns<T extends ColumnGeometry>(
       "watchlist-column-reordering",
     );
     if (commit) onChange?.({ order: [...order], widths: { ...widths } });
-    // 浏览器在 pointerup 后同步派发 click，只拦截当前手势的尾随点击。
-    clearTimeout(clickTimer);
-    clickTimer = setTimeout(() => {
-      suppressClick = false;
-    }, 0);
+    // 只拦截当前手势的尾随点击。这次 click 不一定与 pointerup 同一任务（实测可晚约 45ms），
+    // 所以不能用 setTimeout(0) 清标记：拦下它时清，或者手势后再没有 click（抬起在表格外）时由下一次按下清。
+    if (suppressClick)
+      window.addEventListener("pointerdown", clearSuppress, {
+        capture: true,
+        once: true,
+      });
     notify();
   }
   function up(event: PointerEvent) {
@@ -269,6 +277,7 @@ export function createWatchlistColumns<T extends ColumnGeometry>(
     if (suppressClick) {
       event.preventDefault();
       event.stopPropagation();
+      suppressClick = false;
     }
   }
   function resizeKey(event: KeyboardEvent, column: T) {
@@ -314,8 +323,6 @@ export function createWatchlistColumns<T extends ColumnGeometry>(
       pendingMeasures.clear();
       measureScheduled = false;
       cancel();
-      clearTimeout(clickTimer);
-      suppressClick = false;
       listeners.clear();
     },
   };
