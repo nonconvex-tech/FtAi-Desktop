@@ -16,7 +16,6 @@ import { SettingsRow } from "./SettingsRow";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
-import { Textarea } from "../ui/Textarea";
 import {
   Dialog,
   DialogContent,
@@ -273,31 +272,18 @@ function InstructionsEditor({ model, onBack }: { model: ReactPersonalization; on
     count = draft === null ? 0 : [...draft].length,
     tooLong = !!saved && count > max,
     changed = !!saved && draft !== null && draft !== saved.content;
+  const fileHint = saved ? t("settings.personalization.instructions.file", { path: saved.path }) : undefined;
   return (
     <SettingsPage
       back
       onBack={onBack}
       title={t("settings.personalization.instructions.title")}
       description={t("settings.personalization.instructions.description")}
-      footer={
-        <Button
-          size="sm"
-          disabled={!changed || tooLong || state.instructionsSaving}
-          onClick={() => {
-            if (draft !== null) void model.saveInstructions(draft);
-          }}
-        >
-          {state.instructionsSaving && <IconLoader2 className="size-4 animate-spin" />}
-          {t(state.instructionsSaving ? "settings.personalization.instructions.saving" : "settings.personalization.instructions.save")}
-        </Button>
-      }
     >
-      <SettingsGroup
-        variant="form"
-        description={saved ? t("settings.personalization.instructions.file", { path: saved.path }) : undefined}
-      >
-        <Textarea
-          className="min-h-64 text-sm"
+      {/* 单层一体化编辑器卡片：外层 .settings-card 承载边框与焦点环，内部无框文本域配合底栏路径/计数/保存。 */}
+      <SettingsGroup cardClassName={tooLong ? "settings-editor-card is-invalid" : "settings-editor-card"}>
+        <textarea
+          className="settings-editor-textarea"
           aria-label={t("settings.personalization.instructions.title")}
           aria-invalid={tooLong || undefined}
           value={draft ?? ""}
@@ -305,17 +291,35 @@ function InstructionsEditor({ model, onBack }: { model: ReactPersonalization; on
           placeholder={t("settings.personalization.instructions.placeholder")}
           onChange={(event) => setDraft(event.target.value)}
         />
-        {saved && (
-          <p className={`mt-2 text-right text-xs tabular-nums ${tooLong ? "text-destructive" : "text-muted-foreground"}`}>
-            {t("settings.personalization.instructions.count", { count: n(count), max: n(max) })}
-          </p>
-        )}
-        {saved?.sharedPath && (
-          <p className="mt-2 break-all text-xs text-muted-foreground">
-            {t("settings.personalization.instructions.shared", { path: saved.sharedPath })}
-          </p>
-        )}
+        <div className="settings-editor-footer">
+          <span className="settings-editor-path" title={fileHint}>
+            {fileHint ?? ""}
+          </span>
+          <div className="settings-editor-actions">
+            {saved && (
+              <span className={`text-xs tabular-nums ${tooLong ? "text-destructive" : "text-muted-foreground"}`}>
+                {t("settings.personalization.instructions.count", { count: n(count), max: n(max) })}
+              </span>
+            )}
+            <Button
+              size="sm"
+              className="h-8 shrink-0 gap-1.5 px-4"
+              disabled={!changed || tooLong || state.instructionsSaving}
+              onClick={() => {
+                if (draft !== null) void model.saveInstructions(draft);
+              }}
+            >
+              {state.instructionsSaving && <IconLoader2 className="size-3.5 animate-spin" />}
+              {t(state.instructionsSaving ? "settings.personalization.instructions.saving" : "settings.personalization.instructions.save")}
+            </Button>
+          </div>
+        </div>
       </SettingsGroup>
+      {saved?.sharedPath && (
+        <p className="break-all px-1 text-xs text-muted-foreground">
+          {t("settings.personalization.instructions.shared", { path: saved.sharedPath })}
+        </p>
+      )}
     </SettingsPage>
   );
 }

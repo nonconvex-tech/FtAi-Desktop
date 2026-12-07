@@ -2111,7 +2111,8 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   .settings-page-footer,
   .settings-quota-top,
   .settings-network-test-bar,
-  .settings-network-form-footer
+  .settings-network-form-footer,
+  .settings-editor-footer
 ) button:not([role="switch"]):not([role="combobox"]):not([data-keybinding-recorder]):not(.settings-quick-fill-pill) {
   font-size: 0.78125rem;
 }
@@ -2499,6 +2500,72 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   .settings-network-grid {
     grid-template-columns: 1fr;
   }
+}
+
+/* ── 设置页单层一体化文本编辑器卡片（个人指令等长文本编辑，消除框套框） ──────── */
+
+.settings-editor-card {
+  display: flex;
+  flex-direction: column;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+/* 大尺寸编辑器卡片聚焦时不用整圈蓝色光环，仅轻微加深中性边框一档，保持纯白克制手感。 */
+.settings-editor-card:focus-within {
+  border-color: var(--settings-control-border-hover);
+}
+
+.settings-editor-card.is-invalid {
+  border-color: color-mix(in oklch, var(--destructive) 65%, transparent);
+}
+
+.settings-editor-textarea {
+  display: block;
+  width: 100%;
+  min-height: 20rem;
+  resize: none;
+  border: 0;
+  background: transparent;
+  padding: 1rem 1.125rem;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: var(--foreground);
+  outline: none;
+}
+
+.settings-editor-textarea::placeholder {
+  color: var(--muted-foreground);
+}
+
+.settings-editor-textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.settings-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.625rem 1rem 0.625rem 1.125rem;
+}
+
+.settings-editor-path {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  color: var(--muted-foreground);
+}
+
+.settings-editor-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.75rem;
 }
 
 /* ── 快捷键录制键帽（深浅双主题高对比） ──────────────────────────────────────────── */
