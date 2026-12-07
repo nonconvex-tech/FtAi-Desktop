@@ -8,6 +8,7 @@ import { CopyButton } from "../patterns/CopyButton"
 import { QuoteTicker } from "../patterns/QuoteTicker"
 import { SettingsSliceBench } from "../slices/SettingsSlice.stories"
 import { PluginsSliceBench } from "../slices/PluginsSlice.stories"
+import { SubpagesSliceBench } from "../slices/SubpagesSlice.stories"
 
 /*
  * 视觉升级工作台展板：
@@ -40,9 +41,10 @@ const PRINCIPLES = [
   ["不搞清零运动", "不破坏插件 SDK，不把静态守卫清零当进度；验证通过后再沉淀规范。"],
 ]
 
-const SLICE_STEPS: { id: "plugins" | "settings" | "chat" | "market"; num: string; name: string; tag: string; ready?: boolean }[] = [
+const SLICE_STEPS: { id: "plugins" | "subpages" | "settings" | "chat" | "market"; num: string; name: string; tag: string; ready?: boolean }[] = [
   { id: "settings", num: "01", name: "设置页", tag: "已定稿", ready: true },
-  { id: "plugins", num: "02", name: "插件、设备与助手", tag: "当前评审", ready: true },
+  { id: "plugins", num: "02", name: "插件、设备与助手", tag: "已定稿", ready: true },
+  { id: "subpages", num: "02b", name: "内页与子视图", tag: "当前评审", ready: true },
   { id: "chat", num: "03", name: "侧栏与主对话", tag: "后续" },
   { id: "market", num: "04", name: "金融自选视图", tag: "后续" },
 ]
@@ -134,7 +136,7 @@ function MotionPanel() {
 }
 
 export function Board() {
-  const [activeSlice, setActiveSlice] = useState<"plugins" | "settings">("plugins")
+  const [activeSlice, setActiveSlice] = useState<"plugins" | "subpages" | "settings">("subpages")
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
@@ -152,14 +154,14 @@ export function Board() {
             <ol className="flex flex-wrap gap-2">
               {SLICE_STEPS.map((step) => {
                 const isCurrent = step.id === activeSlice
-                const clickable = step.id === "plugins" || step.id === "settings"
+                const clickable = step.id === "plugins" || step.id === "subpages" || step.id === "settings"
                 return (
                   <li key={step.num}>
                     <button
                       type="button"
                       disabled={!clickable}
                       onClick={() => {
-                        if (step.id === "plugins" || step.id === "settings") setActiveSlice(step.id)
+                        if (step.id === "plugins" || step.id === "subpages" || step.id === "settings") setActiveSlice(step.id)
                       }}
                       className={cn(
                         "flex items-center gap-2 rounded-lg border px-3 py-1.5 text-caption transition-colors",
@@ -197,7 +199,13 @@ export function Board() {
         title="样板页对比区"
         lead="每个阶段只盯一个真实页面域：原地瞬切或并排对比「现状基准」与「纯白现代版」，确认浅/深色整屏观感后再落到主应用。"
       >
-        {activeSlice === "plugins" ? <PluginsSliceBench /> : <SettingsSliceBench />}
+        {activeSlice === "subpages" ? (
+          <SubpagesSliceBench />
+        ) : activeSlice === "plugins" ? (
+          <PluginsSliceBench />
+        ) : (
+          <SettingsSliceBench />
+        )}
       </Band>
 
       <Band id="motion" title="动效与交互手感实验室" lead="保留已验证有价值的点击反馈、等待节奏与行情跳动机制，供各样板页按需取用。">
