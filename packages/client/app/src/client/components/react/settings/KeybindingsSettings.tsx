@@ -169,7 +169,7 @@ export function KeybindingsSettings() {
                     <button
                       type="button"
                       data-keybinding-recorder={binding.id}
-                      className={`soft-ring inline-flex h-7 min-w-16 items-center justify-center rounded-md border px-2 text-xs font-medium focus-visible:soft-ring-active ${recording === binding.id ? "soft-ring-active border-primary/40 bg-primary/10 text-primary" : state.overrides[binding.id] ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/15" : "border-border/60 bg-accent/40 text-foreground hover:bg-accent/70"}`}
+                      className={`settings-kbd-recorder soft-ring focus-visible:soft-ring-active ${recording === binding.id ? "soft-ring-active is-recording" : state.overrides[binding.id] ? "is-custom" : ""}`}
                       aria-label={binding.label()}
                       onClick={() => {
                         setConflict(null);

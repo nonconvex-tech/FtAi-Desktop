@@ -288,61 +288,65 @@
   --bottom-dock-motion-ease: var(--sidebar-layout-motion-ease);
   --bottom-dock-resize-handle-size: 1rem;
   --bottom-dock-z-index: 30;
-  /* 设置页：页头、章节、卡片与设置行的统一几何。所有设置子页面必须消费这些 token，
+  /* 设置页：页头、章节、卡片与设置行的统一几何（纯白现代版）。所有设置子页面必须消费这些 token，
      不在组件里散写列宽、圆角、分隔线和控件宽度——设置页的漂移全部来自这些魔法值
      被逐页复制后各自演化。
-     颜色：几何在两个主题下通用，但表面亮度必须分支。浅色下卡片(1.0)与页底(0.985)
-     几乎同色、靠描边和投影分层；暗色下若照搬 --card 会得到 +0.12 的亮度跳变，
-     卡片读成一块浮在近黑底上的灰板。暗色取值见 .dark 分支。 */
-  --settings-content-width: 56rem;
+     颜色：浅色主内容区与卡片严格纯白（#ffffff），靠清晰克制的外框（9.5%）与更轻的内分隔线（6%）建立秩序；
+     暗色采用哑光石墨阶梯（页底 #181818 -> 卡片 #1f1f1f -> 描边 10% 白），取值见 .dark 分支。 */
+  --settings-content-width: 46.25rem;
   --settings-content-padding-inline: clamp(1rem, 4vw, 2.5rem);
   --settings-content-padding-top: 1.75rem;
   --settings-content-padding-bottom: 2rem;
-  --settings-page-header-gap: 1.5rem;
+  --settings-page-header-gap: 1.375rem;
   /* 章节之间的间距明显大于章节内部，卡片外的功能名才能读成分组标题而非行标题。 */
-  --settings-group-gap: 2rem;
-  --settings-group-header-gap: 0.75rem;
+  --settings-group-gap: 1.75rem;
+  --settings-group-header-gap: 0.625rem;
   --settings-group-title-gap: 0.25rem;
-  --settings-group-description-max-width: 48rem;
+  --settings-group-description-max-width: 44rem;
   --settings-card-radius: var(--surface-radius);
-  --settings-card-bg: var(--card);
-  --settings-card-border: color-mix(in oklch, var(--border) 70%, transparent);
-  --settings-card-divider: color-mix(in oklch, var(--border) 60%, transparent);
+  --settings-card-bg: #ffffff;
+  --settings-card-border: rgb(0 0 0 / 9.5%);
+  --settings-card-divider: rgb(0 0 0 / 6%);
   --settings-form-padding: 1rem;
   --settings-form-gap: 1rem;
-  --settings-row-min-height: 3.5rem;
-  --settings-row-padding-block: 0.75rem;
+  --settings-row-min-height: 3.375rem;
+  --settings-row-single-min-height: 2.625rem;
+  --settings-row-padding-block: 0.6875rem;
+  --settings-row-single-padding-block: 0.5rem;
   --settings-row-padding-inline: 1rem;
   --settings-row-gap: 1.5rem;
-  --settings-row-title-gap: 0.25rem;
+  --settings-row-title-gap: 0.1875rem;
   --settings-row-control-gap: 0.5rem;
-  /* 行首图标底座（SettingsRow 的 icon）：边长、与文字的间距和底色。底色从前景色叠透明度得到：
-     --accent 在暗色下与 --card 几乎同亮度，底座会消失在卡片里；这样两个主题下都比卡片深一档，不需要暗色分支。 */
-  --settings-row-icon-size: 2rem;
+  /* 行首图标底座（SettingsRow 的 icon）：边长、与文字的间距和底色。 */
+  --settings-row-icon-size: 1.875rem;
   --settings-row-icon-gap: 0.75rem;
-  --settings-row-icon-bg: color-mix(in oklch, var(--foreground) 6%, transparent);
+  --settings-row-icon-bg: rgb(0 0 0 / 5%);
   /* 右侧控件区基准宽度：同一页里控件类型各不相同（开关、下拉、分段、按钮），
-     给出下限才不会出现宽窄不一的锯齿边。分段控件另有固定轨道宽度。 */
-  --settings-row-control-min-width: 11rem;
-  --settings-segmented-width: 18rem;
-  --settings-segmented-item-height: 1.75rem;
-  /* 轨道与选中段分开成 token：选中段原先直接写 background: var(--card)，与它所在的
-     卡片同色，全靠轨道底色提供对比。浅色下轨道是浅灰、段是白，还能读出来；暗色下
-     --accent(0.34) 与 --card(0.36) 几乎同亮度，轨道和选中段一起消失在卡片里。 */
-  --settings-segmented-track-bg: color-mix(in oklch, var(--accent) 50%, transparent);
-  --settings-segmented-thumb-bg: var(--card);
-  /* 分段控件选中段的浮起投影：比 --surface-card-shadow 更轻的一档，
-     四级卡片投影体系撑不起 28px 的段落，因此单列一个 token 而非手写 shadow-*。 */
-  --settings-segmented-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 4%), 0 1px 2px rgb(0 0 0 / 8%);
+     给出下限才不会出现宽窄不一的锯齿边。分段控件按内容自然等宽排布。 */
+  --settings-row-control-min-width: 10rem;
+  --settings-segmented-width: auto;
+  --settings-segmented-item-height: 1.625rem;
+  /* 轨道与选中段分开成 token：浅色轨道略深半档以托起纯白胶囊滑块；暗色轨道压暗、滑块提亮。 */
+  --settings-segmented-track-bg: rgb(0 0 0 / 5.5%);
+  --settings-segmented-thumb-bg: #ffffff;
+  /* 分段控件选中段的浮起投影：轻轮廓影，兼顾清晰度与纯白极简克制感。 */
+  --settings-segmented-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 6%), 0 1px 2px rgb(0 0 0 / 8%);
   /* 整行警示态底色（worktree 需手动处理的条目），配套 .settings-row-attention。 */
   --settings-row-attention-surface: color-mix(in oklch, var(--warning) 10%, transparent);
-  /* 进入二级页的整行悬停底色，配套 .settings-row-link。从前景色叠透明度得到，两个主题下都比卡片底色略深一档，不需要暗色分支。 */
-  --settings-row-hover-surface: color-mix(in oklch, var(--foreground) 4%, transparent);
+  /* 进入二级页的整行悬停底色，配套 .settings-row-link。 */
+  --settings-row-hover-surface: rgb(0 0 0 / 3%);
 
-/* 只读用量指标的进度条（额度页）。轨道从 muted-foreground 叠透明度得到，
-     两个主题下都与卡片底色拉开对比，因此不需要暗色分支。 */
-  --settings-meter-height: 0.375rem;
-  --settings-meter-track-bg: color-mix(in oklch, var(--muted-foreground) 16%, transparent);
+  /* 只读用量指标的进度条（额度页）：4px 纤细现代进度条。 */
+  --settings-meter-height: 0.25rem;
+  --settings-meter-track-bg: rgb(0 0 0 / 8%);
+  /* 设置页内按钮/输入/键帽/快速填写胶囊边界与激活对比度 token，确保深浅双主题统一清晰。 */
+  --settings-control-border: rgb(0 0 0 / 12%);
+  --settings-control-border-hover: rgb(0 0 0 / 20%);
+  --settings-control-hover-bg: rgb(0 0 0 / 3.5%);
+  --settings-switch-off-bg: rgb(0 0 0 / 14%);
+  --settings-active-accent-fg: var(--primary);
+  --settings-active-accent-bg: color-mix(in oklch, var(--primary) 9%, transparent);
+  --settings-active-accent-border: color-mix(in oklch, var(--primary) 50%, transparent);
   /* 开源许可全文：只读等宽文本块，配套 .settings-license-text。
      底色与描边直接复用代码块 token 而不是另写一套等值表面色——两者是同一个视觉语义
      （等宽只读文本），并存两套必然漂移；又因为被引用的 token 自身已带暗色分支，
@@ -551,22 +555,31 @@
   --inset-card-shadow: 0 0 0 0.5px rgb(0 0 0 / 40%), 0 2px 10px rgb(0 0 0 / 35%), inset 0 0.5px 0 rgb(255 255 255 / 5%);
   --popover-shadow: 0 0 0 0.5px rgb(0 0 0 / 45%), 0 2px 6px rgb(0 0 0 / 40%), 0 8px 24px -6px rgb(0 0 0 / 50%), inset 0 0.5px 0 rgb(255 255 255 / 7%);
   --modal-shadow: 0 0 0 0.5px rgb(0 0 0 / 50%), 0 4px 12px rgb(0 0 0 / 45%), 0 16px 40px -8px rgb(0 0 0 / 55%), inset 0 0.5px 0 rgb(255 255 255 / 7%);
-  /* 设置页暗色表面分支。对齐 Codex App 深色面板阶梯：
-     内容底（0.185 / #181818）-> 卡片（0.24 / #212121）-> 描边（9% white）。 */
-  --settings-card-bg: oklch(0.24 0 0);
-  --settings-card-border: oklch(1 0 0 / 9%);
+  /* 设置页暗色表面分支：哑光石墨阶梯（页底 #181818 -> 卡片 #1f1f1f -> 描边 10% 白）。 */
+  --settings-card-bg: #1f1f1f;
+  --settings-card-border: rgb(255 255 255 / 10%);
   /* 画中画卡片：暗色页底（#181818）上黑色投影几乎看不出，浮在对话上的边界靠描边，提到 --border-heavy（16% 白），
      投影取最重的模态档（验收时深色下看不出投影，11-13）。 */
   --agent-view-card-border: var(--border-heavy);
   --agent-view-card-shadow: var(--modal-shadow);
   /* 卡片内分隔线必须弱于卡片外描边，否则行缝比卡片边缘还抢眼。 */
-  --settings-card-divider: oklch(1 0 0 / 6%);
-  /* 轨道与选中段都改成「相对卡片的方向性 scrim / 不透明色」而不是带色 alpha：
-     黑 scrim 压暗读作凹陷，不透明段提亮读作浮起，与卡片底色深浅无关。 */
-  --settings-segmented-track-bg: rgb(0 0 0 / 25%);
-  --settings-segmented-thumb-bg: oklch(0.28 0 0);
-  /* 暗色下浅投影不可见，选中段改为靠一圈更深的描边与顶部高光形成浮起感。 */
-  --settings-segmented-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 35%), 0 1px 2px rgb(0 0 0 / 40%), inset 0 0.5px 0 rgb(255 255 255 / 6%);
+  --settings-card-divider: rgb(255 255 255 / 6%);
+  --settings-row-icon-bg: rgb(255 255 255 / 7%);
+  --settings-row-hover-surface: rgb(255 255 255 / 4%);
+  /* 轨道与选中段都采用暗色哑光对比：半透微亮轨道 + 提亮滑块，保证分明且克制。 */
+  --settings-segmented-track-bg: rgb(255 255 255 / 7%);
+  --settings-segmented-thumb-bg: #2d2d2d;
+  /* 暗色下浅投影不可见，选中段改为靠极细浅边与深阴影形成浮起感。 */
+  --settings-segmented-thumb-shadow: 0 0 0 0.5px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 45%);
+  --settings-meter-track-bg: rgb(255 255 255 / 10%);
+  --settings-control-border: rgb(255 255 255 / 15%);
+  --settings-control-border-hover: rgb(255 255 255 / 24%);
+  --settings-control-hover-bg: rgb(255 255 255 / 6%);
+  --settings-switch-off-bg: rgb(255 255 255 / 18%);
+  /* 深色下激活态蓝字提亮，解决标准 primary 贴深灰卡片发闷看不清的问题。 */
+  --settings-active-accent-fg: oklch(0.79 0.12 257);
+  --settings-active-accent-bg: color-mix(in oklch, var(--primary) 22%, transparent);
+  --settings-active-accent-border: color-mix(in oklch, var(--primary) 60%, transparent);
   --chat-input-card-bg: oklch(0.24 0 0);
   --composer-project-bar-bg: oklch(0.21 0 0);
   --elevation-composer: inset 0 0 1px 0 rgb(255 255 255 / 15%);
@@ -1852,7 +1865,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 /* 卡片内相邻行自动补发丝分隔线。用兄弟选择器而不是让调用方逐行写 border-t：
    逐行写的写法在 v-if 切换首行时会留下一条悬空分隔线，而且漏写只在视觉上
    暴露，没有任何机制能拦住。注释节点不是元素，v-if 关掉的行不会占位。 */
-.settings-card:not(.is-form) > * + * {
+.settings-card:not(.is-form):not(.settings-model-grid) > * + * {
   border-top: 1px solid var(--settings-card-divider);
 }
 
@@ -1864,6 +1877,12 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   gap: var(--settings-row-gap);
   padding-block: var(--settings-row-padding-block);
   padding-inline: var(--settings-row-padding-inline);
+}
+
+/* 无副标题、无附加内容块的纯单行设置项（如快捷键、代理当前生效）收紧高度，避免列表纵向臃肿。 */
+.settings-row.is-single {
+  min-height: var(--settings-row-single-min-height);
+  padding-block: var(--settings-row-single-padding-block);
 }
 
 /* 整行宽内容（列表编辑器等）改为纵向排布：挤在左栏里会被 min-w-0 压成窄柱。 */
@@ -2000,18 +2019,17 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   }
 }
 
-/* macOS 风格分段控件：胶囊轨道 + 选中段浮起。轨道宽度走 token，
-   不再在各页写死 w-72 / w-44；各段等宽由 grid-auto-columns 保证，
-   不需要按选项数量拼 grid-cols-N。 */
+/* macOS 风格分段控件：全胶囊轨道 + 纯白浮起滑块。
+   改用 inline-grid + minmax(max-content, 1fr)：各段仍严格等宽，同时三段「跟随系统+图标」
+   不再截断，二选一（如跟进行为、下载源）自然收窄而不空拉三项宽轨道。 */
 .settings-segmented {
-  display: grid;
+  display: inline-grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-columns: minmax(max-content, 1fr);
   flex-shrink: 0;
-  width: var(--settings-segmented-width);
   border-radius: 9999px;
   background: var(--settings-segmented-track-bg);
-  padding: 0.25rem;
+  padding: 0.1875rem;
 }
 
 .settings-segmented-item {
@@ -2020,11 +2038,15 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   min-width: 0;
   align-items: center;
   justify-content: center;
-  gap: 0.375rem;
+  gap: 0.3125rem;
   border-radius: 9999px;
-  padding-inline: 0.5rem;
-  font-size: 0.875rem;
+  padding-inline: 0.6875rem;
+  font-size: 0.78125rem;
+  line-height: 1;
+  font-weight: 450;
+  white-space: nowrap;
   color: var(--muted-foreground);
+  transition: color 120ms ease, background-color 140ms ease, box-shadow 140ms ease;
 }
 
 .settings-segmented-item:hover {
@@ -2034,7 +2056,460 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 .settings-segmented-item.is-selected {
   background: var(--settings-segmented-thumb-bg);
   color: var(--foreground);
+  font-weight: 500;
   box-shadow: var(--settings-segmented-thumb-shadow);
+}
+
+/* ── 设置页现代字阶与控件精修（严格限定在 .settings-page 域内，不影响弹窗与非设置页） ── */
+
+.settings-page .page-heading-title {
+  font-size: 1.375rem;
+  line-height: 1.875rem;
+  letter-spacing: -0.02em;
+}
+
+.settings-page .page-heading-description {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
+.settings-page .settings-group-header h3 {
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+  font-weight: 600;
+}
+
+.settings-page .settings-row-title {
+  font-size: 0.84375rem;
+  line-height: 1.25rem;
+}
+
+/* 设置页内按钮保持全胶囊圆角，字号退半档至 12.5px，轮廓边框对比度更利落。 */
+.settings-page :is(
+  .settings-row-control,
+  .settings-group-header,
+  .page-heading-actions,
+  .settings-list-actions,
+  .settings-page-footer,
+  .settings-quota-top,
+  .settings-network-test-bar,
+  .settings-network-form-footer
+) button:not([role="switch"]):not([role="combobox"]):not([data-keybinding-recorder]):not(.settings-quick-fill-pill) {
+  font-size: 0.78125rem;
+}
+
+.settings-page :is(
+  .settings-row-control,
+  .settings-group-header,
+  .page-heading-actions,
+  .settings-list-actions,
+  .settings-page-footer,
+  .settings-quota-top,
+  .settings-network-test-bar,
+  .settings-network-form-footer
+) button.border-input {
+  border-color: var(--settings-control-border);
+  box-shadow: none;
+}
+
+.settings-page :is(
+  .settings-row-control,
+  .settings-group-header,
+  .page-heading-actions,
+  .settings-list-actions,
+  .settings-page-footer,
+  .settings-quota-top,
+  .settings-network-test-bar,
+  .settings-network-form-footer
+) button.border-input:hover:not(:disabled) {
+  border-color: var(--settings-control-border-hover);
+  background-color: var(--settings-control-hover-bg);
+}
+
+/* 设置页内开关收精为 36×20：Tailwind v4 的 translate-x-5 生成独立 translate 属性而非 transform，
+   此处必须显式覆写 translate 并置 transform: none，防止开启态滑块叠加位移溢出轨道。 */
+.settings-page button[role="switch"] {
+  width: 2.25rem;
+  height: 1.25rem;
+  padding: 2px;
+  border: 0;
+}
+
+.settings-page button[role="switch"][aria-checked="false"] {
+  background-color: var(--settings-switch-off-bg);
+}
+
+.settings-page button[role="switch"] > span {
+  width: 1rem;
+  height: 1rem;
+  transform: none;
+  translate: 0 0;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
+  transition: translate 150ms var(--app-motion-ease);
+}
+
+.settings-page button[role="switch"][aria-checked="true"] > span {
+  translate: 1rem 0;
+}
+
+/* 设置页内输入框统一柔和 10px 圆角与清晰边框。 */
+.settings-page input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  border-radius: 0.625rem;
+  border-color: var(--settings-control-border);
+  font-size: 0.8125rem;
+}
+
+.settings-page .settings-network-test-bar input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── 账户页 · 现代极简额度概览卡片（零嵌套子卡、零多余徽标） ──────────────────────── */
+
+.settings-quota-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 1.125rem 1.25rem 1rem;
+}
+
+.settings-quota-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.settings-quota-label {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--muted-foreground);
+}
+
+.settings-quota-figures {
+  margin-top: 0.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.375rem;
+}
+
+.settings-quota-number {
+  font-size: 1.625rem;
+  line-height: 2rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+}
+
+.settings-quota-total {
+  font-size: 0.78125rem;
+  line-height: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+}
+
+.settings-quota-caption {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--muted-foreground);
+}
+
+.settings-quota-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--settings-card-divider);
+}
+
+.settings-quota-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.75rem 1.25rem;
+  min-width: 0;
+}
+
+.settings-quota-stat + .settings-quota-stat {
+  border-left: 1px solid var(--settings-card-divider);
+}
+
+.settings-quota-stat-label {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--muted-foreground);
+}
+
+.settings-quota-stat-value {
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+  word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .settings-quota-stats {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-quota-stat + .settings-quota-stat {
+    border-left: 0;
+    border-top: 1px solid var(--settings-card-divider);
+  }
+}
+
+/* ── 模型页 · 纯白 16px 卡片内 2 列服务商网格（消除长单列堆叠横线） ───────────────── */
+
+.settings-model-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.settings-model-tile {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6875rem;
+  width: 100%;
+  padding: 0.75rem 0.9375rem;
+  border: 0;
+  border-bottom: 1px solid var(--settings-card-divider);
+  border-right: 1px solid var(--settings-card-divider);
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  transition: background-color 120ms ease, outline-color 150ms ease;
+}
+
+.settings-model-tile:nth-child(2n) {
+  border-right: 0;
+}
+
+/* 偶数项隐藏最后两格底线；奇数项时最后一格独占左列，也去掉底线避免多出悬空边。 */
+.settings-model-tile:nth-last-child(-n + 2):nth-child(odd),
+.settings-model-tile:last-child {
+  border-bottom: 0;
+}
+
+.settings-model-tile:hover {
+  background-color: var(--settings-row-hover-surface);
+}
+
+.settings-model-tile:focus-visible {
+  outline-color: color-mix(in oklch, var(--ring) 15%, transparent);
+}
+
+.settings-model-tile-icon {
+  margin-top: 0.125rem;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-md);
+}
+
+.settings-model-tile-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.settings-model-tile-desc {
+  margin-top: 0.125rem;
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  color: var(--muted-foreground);
+  text-wrap: pretty;
+}
+
+.settings-model-tile-chevron {
+  margin-top: 0.25rem;
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+  opacity: 0.65;
+  transition: transform 140ms var(--app-motion-ease), opacity 140ms ease;
+}
+
+.settings-model-tile:hover .settings-model-tile-chevron {
+  transform: translateX(1.5px);
+  opacity: 1;
+}
+
+@media (max-width: 640px) {
+  .settings-model-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-model-tile {
+    border-right: 0;
+    border-bottom: 1px solid var(--settings-card-divider);
+  }
+
+  .settings-model-tile:last-child {
+    border-bottom: 0;
+  }
+}
+
+/* ── 网络页 · 重整表单（紧凑状态行 + 内嵌两列手动表单 + 单行连接测试） ────────────── */
+
+.settings-network-resolved {
+  font-size: 0.78125rem;
+  line-height: 1.125rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted-foreground);
+  text-align: right;
+}
+
+.settings-network-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  padding: 0.9375rem 1rem 1rem;
+}
+
+.settings-network-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 0.875rem;
+}
+
+.settings-network-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3125rem;
+  min-width: 0;
+}
+
+.settings-network-field.is-full {
+  grid-column: 1 / -1;
+}
+
+.settings-network-field-label {
+  font-size: 0.78125rem;
+  line-height: 1.125rem;
+  font-weight: 500;
+  color: var(--foreground);
+}
+
+.settings-network-field-hint {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  color: var(--muted-foreground);
+}
+
+.settings-network-stored-pass {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.25rem;
+}
+
+.settings-network-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.625rem;
+  border-top: 1px solid var(--settings-card-divider);
+}
+
+.settings-network-test {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.9375rem 1rem;
+}
+
+.settings-network-test-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.settings-network-quick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.settings-quick-fill-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3125rem;
+  height: 1.5rem;
+  padding-inline: 0.5625rem;
+  border-radius: 9999px;
+  border: 1px solid var(--settings-control-border);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.settings-quick-fill-pill:hover {
+  color: var(--foreground);
+  border-color: var(--settings-control-border-hover);
+}
+
+.settings-quick-fill-pill.is-active {
+  border-color: var(--settings-active-accent-border);
+  background-color: var(--settings-active-accent-bg);
+  color: var(--settings-active-accent-fg);
+  font-weight: 500;
+}
+
+.settings-network-result {
+  padding-top: 0.625rem;
+  border-top: 1px solid var(--settings-card-divider);
+  font-size: 0.78125rem;
+  line-height: 1.125rem;
+  color: var(--muted-foreground);
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+@media (max-width: 600px) {
+  .settings-network-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ── 快捷键录制键帽（深浅双主题高对比） ──────────────────────────────────────────── */
+
+.settings-kbd-recorder {
+  display: inline-flex;
+  height: 1.625rem;
+  min-width: 3.75rem;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  border: 1px solid var(--settings-control-border);
+  background-color: var(--settings-row-icon-bg);
+  padding-inline: 0.625rem;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--foreground);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.settings-kbd-recorder:hover {
+  border-color: var(--settings-control-border-hover);
+  background-color: var(--settings-control-hover-bg);
+}
+
+.settings-kbd-recorder.is-recording,
+.settings-kbd-recorder.is-custom {
+  border-color: var(--settings-active-accent-border);
+  background-color: var(--settings-active-accent-bg);
+  color: var(--settings-active-accent-fg);
 }
 
 /* 登录主体订阅等级徽标：按 plan_key 划分五档，与 Web 端 PlanLabel 视觉对齐。

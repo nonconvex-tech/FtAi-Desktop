@@ -4,7 +4,6 @@ import { IconAlertCircle, IconLoader2, IconRefresh } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { SettingsGroup } from "./SettingsGroup";
-import { SettingsRow } from "./SettingsRow";
 import { Button } from "../ui/Button";
 
 /** 账户页的本周期额度分组；只在登录后渲染，未登录的引导由账户行负责。 */
@@ -92,25 +91,27 @@ export function QuotaGroup() {
       : usage?.accountKind === "team_free"
         ? "teamFree"
         : "individual";
+  const refreshButton = (
+    <Button
+      variant="outline"
+      size="sm"
+      className="h-8 shrink-0 gap-1.5 px-3"
+      disabled={state.quotaLoading}
+      onClick={() => {
+        void personal.loadQuota();
+      }}
+    >
+      <IconRefresh
+        className={`size-3.5 ${state.quotaLoading ? "animate-spin" : ""}`}
+      />
+      {t("settings.quota.refresh")}
+    </Button>
+  );
   return (
     <SettingsGroup
       title={t("settings.quota.current.title")}
-      action={
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 shrink-0 gap-2 px-3"
-          disabled={state.quotaLoading}
-          onClick={() => {
-            void personal.loadQuota();
-          }}
-        >
-          <IconRefresh
-            className={`size-4 ${state.quotaLoading ? "animate-spin" : ""}`}
-          />
-          {t("settings.quota.refresh")}
-        </Button>
-      }
+      // 有额度数据时把「刷新」收入卡片右上角与主指标同行，加载或错误态保留在分组头部。
+      action={!usage ? refreshButton : undefined}
     >
       {/* 分支顺序：没有数据时的加载态优先，其次错误，最后数据；刷新时有数据就原地保留。 */}
       {state.quotaLoading && !usage ? (
@@ -135,56 +136,61 @@ export function QuotaGroup() {
               void personal.loadQuota();
             }}
           >
-            <IconRefresh className="size-4" />
+            <IconRefresh className="size-3.5" />
             {t("settings.quota.retry")}
           </Button>
         </div>
       ) : !usage ? null : (
         <>
-          <SettingsRow
-            title={t("settings.quota.balance.title")}
-            description={balance}
-            className={usage.exhausted ? "settings-row-attention" : undefined}
-            action={
-              <div className="text-right">
-                <div className="text-sm font-semibold tabular-nums">
-                  {credits.format(usage.availableCredits.toNumber())}
+          <div
+            className={`settings-quota-hero${usage.exhausted ? " settings-row-attention" : ""}`}
+          >
+            <div className="settings-quota-top">
+              <div className="min-w-0">
+                <div className="settings-quota-label">
+                  {t("settings.quota.balance.title")}
                 </div>
-                <div className="text-xs tabular-nums text-muted-foreground">
-                  {t("settings.quota.balance.ofGranted", {
-                    credits: credits.format(usage.grantedCredits.toNumber()),
-                  })}
+                <div className="settings-quota-figures">
+                  <span className="settings-quota-number">
+                    {credits.format(usage.availableCredits.toNumber())}
+                  </span>
+                  <span className="settings-quota-total">
+                    {t("settings.quota.balance.ofGranted", {
+                      credits: credits.format(usage.grantedCredits.toNumber()),
+                    })}
+                  </span>
                 </div>
               </div>
-            }
-            content={
-              <div
-                className="settings-meter"
-                style={
-                  {
-                    "--settings-meter-value": `${ratio * 100}%`,
-                    "--settings-meter-color": usage.exhausted
-                      ? "var(--destructive)"
-                      : ratio <= 0.15
-                        ? "var(--warning)"
-                        : "var(--primary)",
-                  } as CSSProperties
-                }
-                role="meter"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(ratio * 100)}
-                aria-label={t("settings.quota.balance.title")}
-              >
-                <span className="settings-meter-fill" />
-              </div>
-            }
-          />
-          <SettingsRow
-            title={t("settings.quota.requests.title")}
-            description={t("settings.quota.requests.description")}
-            action={
-              <span className="text-sm font-medium tabular-nums">
+              {refreshButton}
+            </div>
+            <div
+              className="settings-meter"
+              style={
+                {
+                  "--settings-meter-value": `${ratio * 100}%`,
+                  "--settings-meter-color": usage.exhausted
+                    ? "var(--destructive)"
+                    : ratio <= 0.15
+                      ? "var(--warning)"
+                      : "var(--primary)",
+                } as CSSProperties
+              }
+              role="meter"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(ratio * 100)}
+              aria-label={t("settings.quota.balance.title")}
+            >
+              <span className="settings-meter-fill" />
+            </div>
+            {balance && <p className="settings-quota-caption">{balance}</p>}
+          </div>
+          <div className="settings-quota-stats">
+            <div className="settings-quota-stat">
+              <span className="settings-quota-stat-label">
+                {t("settings.quota.requests.title")}
+              </span>
+              <span className="settings-quota-stat-value">
                 {t(
                   "settings.quota.requests.value",
                   {
@@ -195,24 +201,22 @@ export function QuotaGroup() {
                   usage.requestCount,
                 )}
               </span>
-            }
-          />
-          <SettingsRow
-            title={t("settings.quota.period.title")}
-            description={t("settings.quota.period.description")}
-            action={
-              <span className="text-right text-sm tabular-nums">{period}</span>
-            }
-          />
-          <SettingsRow
-            title={t("settings.quota.source.title")}
-            description={t(`settings.quota.source.${source}.description`)}
-            action={
-              <span className="text-sm font-medium">
+            </div>
+            <div className="settings-quota-stat">
+              <span className="settings-quota-stat-label">
+                {t("settings.quota.period.title")}
+              </span>
+              <span className="settings-quota-stat-value">{period}</span>
+            </div>
+            <div className="settings-quota-stat">
+              <span className="settings-quota-stat-label">
+                {t("settings.quota.source.title")}
+              </span>
+              <span className="settings-quota-stat-value">
                 {t(`settings.quota.source.${source}.label`)}
               </span>
-            }
-          />
+            </div>
+          </div>
         </>
       )}
     </SettingsGroup>

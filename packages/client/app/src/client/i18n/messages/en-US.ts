@@ -2026,6 +2026,7 @@ const enUS = {
       title: "Network",
       description:
         "Configure the proxy the app uses to reach the network: model chats, web search, web fetch, and internal service access all connect through it. Terminals and commands keep using your own proxy environment variables.",
+      proxyGroup: "Proxy",
       pluginRegistry: {
         group: "Download source",
         label: "Download plugins, data sources, and packs from",
@@ -2067,6 +2068,7 @@ const enUS = {
         hint: "Takes effect immediately; no restart needed.",
       },
       test: {
+        group: "Connection test",
         label: "Test connection",
         running: "Testing…",
         direct: "Direct connection",

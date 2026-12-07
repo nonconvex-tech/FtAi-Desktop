@@ -2021,6 +2021,7 @@ const zhCN = {
       title: "网络",
       // 写明作用范围：应用自己发出的请求都按它，终端与命令不受影响，免得用户以为命令也走了代理。
       description: "配置应用访问网络时使用的代理：模型对话、联网搜索、网页抓取与内部服务访问都按它连接。终端与命令仍使用你自己的代理环境变量。",
+      proxyGroup: "代理",
       pluginRegistry: {
         group: "下载源",
         label: "从这里下载插件、数据源与能力包",
@@ -2058,6 +2059,7 @@ const zhCN = {
       saved: "已保存",
       saveManual: { label: "保存手动配置", hint: "保存后立即生效，无需重启。" },
       test: {
+        group: "连接测试",
         label: "测试连接",
         running: "正在测试…",
         direct: "直连",

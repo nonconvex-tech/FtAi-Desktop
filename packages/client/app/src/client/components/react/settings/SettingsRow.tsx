@@ -20,18 +20,20 @@ export interface SettingsRowProps {
 /** 整行宽内容单独放 content，避免编辑器被挤进左侧窄列；分隔线只由 settings-card 生成。 */
 export function SettingsRow({ title, description, truncateTitle, titleSuffix, icon, action, content, children, className, onOpen }: SettingsRowProps) {
   const stacked = content !== undefined && content !== null
+  // 无副标题、无展开内容与自定义子块时判定为纯单行，自动收紧垂直高度。
+  const singleLine = !description && !stacked && (children === undefined || children === null)
   const text = <div className="min-w-0">
-    {titleSuffix ? <div className="flex min-w-0 items-center gap-2"><span className="truncate text-sm font-medium">{title}</span>{titleSuffix}</div>
-      : <div className={cn('text-sm font-medium', truncateTitle && 'truncate')}>{title}</div>}
+    {titleSuffix ? <div className="flex min-w-0 items-center gap-2"><span className="settings-row-title truncate text-sm font-medium">{title}</span>{titleSuffix}</div>
+      : <div className={cn('settings-row-title text-sm font-medium', truncateTitle && 'truncate')}>{title}</div>}
     {description && <div className="settings-row-description break-words text-xs text-muted-foreground">{description}</div>}
     {children}
   </div>
   const heading = icon ? <div className="settings-row-leading"><span className="settings-row-icon" aria-hidden="true">{icon}</span>{text}</div> : text
-  if (onOpen) return <button type="button" className={cn('settings-row settings-row-link', className)} onClick={onOpen}>
+  if (onOpen) return <button type="button" className={cn('settings-row settings-row-link', singleLine && 'is-single', className)} onClick={onOpen}>
     {heading}
     <div className="settings-row-control">{action}<IconChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" /></div>
   </button>
-  return <div className={cn('settings-row', stacked && 'is-stacked', className)}>
+  return <div className={cn('settings-row', singleLine && 'is-single', stacked && 'is-stacked', className)}>
     <div className={stacked ? 'settings-row-main' : 'contents'}>
       {heading}
       {action && <div className="settings-row-control">{action}</div>}

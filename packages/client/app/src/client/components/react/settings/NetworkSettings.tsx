@@ -65,7 +65,8 @@ export function NetworkSettings() {
       title={t("settings.network.title")}
       description={t("settings.network.description")}
     >
-      <SettingsGroup>
+      {/* 代理模式、当前生效状态与手动配置表单收拢在同一张「代理」卡片内，避免孤岛卡片割裂。 */}
+      <SettingsGroup title={t("settings.network.proxyGroup")}>
         <SettingsRow
           title={t("settings.network.mode.label")}
           description={t(`settings.network.mode.${form.mode}Hint`)}
@@ -87,7 +88,11 @@ export function NetworkSettings() {
         {form.mode === "system" && applied?.mode === "system" && (
           <SettingsRow
             title={t("settings.network.resolved.label")}
-            description={formatResolvedProxies(applied.resolved, t)}
+            action={
+              <span className="settings-network-resolved">
+                {formatResolvedProxies(applied.resolved, t)}
+              </span>
+            }
           />
         )}
         {form.mode === "system" && applied?.systemUsesPac && (
@@ -102,69 +107,123 @@ export function NetworkSettings() {
             className="settings-row-attention"
           />
         )}
-      </SettingsGroup>
-      {form.mode === "manual" && (
-        <SettingsGroup>
-          {(["url", "username", "password"] as const).map((field) => (
-            <SettingsRow
-              key={field}
-              title={t(`settings.network.${field}.label`)}
-              action={
-                <Input
-                  className="h-8 w-72"
-                  type={field === "password" ? "password" : "text"}
-                  autoComplete={field === "password" ? "new-password" : "off"}
-                  value={form[field]}
-                  onChange={(event) =>
-                    controller.update({ [field]: event.target.value })
-                  }
-                  aria-label={t(`settings.network.${field}.label`)}
-                  placeholder={t(`settings.network.${field}.placeholder`)}
-                />
-              }
-            />
-          ))}
-          {applied?.hasPassword && (
-            <SettingsRow
-              title={t("settings.network.password.stored")}
-              description={t("settings.network.password.clearHint")}
-              action={
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-8 shrink-0 gap-2 px-3"
-                  disabled={state.saving}
-                  onClick={() => {
-                    void controller.clearPassword();
-                  }}
+        {form.mode === "manual" && (
+          <div className="settings-network-form">
+            <div className="settings-network-grid">
+              <div className="settings-network-field is-full">
+                <label
+                  htmlFor="network-proxy-url"
+                  className="settings-network-field-label"
                 >
-                  {t("settings.network.password.clear")}
-                </Button>
-              }
-            />
-          )}
-          <SettingsRow
-            title={t("settings.network.noProxy.label")}
-            description={t("settings.network.noProxy.hint")}
-            action={
-              <Input
-                className="h-8 w-72"
-                value={form.noProxy}
-                onChange={(event) =>
-                  controller.update({ noProxy: event.target.value })
-                }
-                aria-label={t("settings.network.noProxy.label")}
-                placeholder={t("settings.network.noProxy.placeholder")}
-              />
-            }
-          />
-          <SettingsRow
-            title={t("settings.network.saveManual.label")}
-            description={t("settings.network.saveManual.hint")}
-            action={
+                  {t("settings.network.url.label")}
+                </label>
+                <Input
+                  id="network-proxy-url"
+                  className="h-8"
+                  type="text"
+                  autoComplete="off"
+                  value={form.url}
+                  onChange={(event) =>
+                    controller.update({ url: event.target.value })
+                  }
+                  aria-label={t("settings.network.url.label")}
+                  placeholder={t("settings.network.url.placeholder")}
+                />
+              </div>
+              <div className="settings-network-field">
+                <label
+                  htmlFor="network-proxy-username"
+                  className="settings-network-field-label"
+                >
+                  {t("settings.network.username.label")}
+                </label>
+                <Input
+                  id="network-proxy-username"
+                  className="h-8"
+                  type="text"
+                  autoComplete="off"
+                  value={form.username}
+                  onChange={(event) =>
+                    controller.update({ username: event.target.value })
+                  }
+                  aria-label={t("settings.network.username.label")}
+                  placeholder={t("settings.network.username.placeholder")}
+                />
+              </div>
+              <div className="settings-network-field">
+                <label
+                  htmlFor="network-proxy-password"
+                  className="settings-network-field-label"
+                >
+                  {t("settings.network.password.label")}
+                </label>
+                <Input
+                  id="network-proxy-password"
+                  className="h-8"
+                  type="password"
+                  autoComplete="new-password"
+                  value={form.password}
+                  onChange={(event) =>
+                    controller.update({ password: event.target.value })
+                  }
+                  aria-label={t("settings.network.password.label")}
+                  placeholder={t("settings.network.password.placeholder")}
+                />
+              </div>
+              {applied?.hasPassword && (
+                <div className="settings-network-field is-full">
+                  <div className="settings-network-stored-pass">
+                    <div className="min-w-0">
+                      <div className="settings-network-field-label">
+                        {t("settings.network.password.stored")}
+                      </div>
+                      <div className="settings-network-field-hint">
+                        {t("settings.network.password.clearHint")}
+                      </div>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 shrink-0 gap-2 px-3"
+                      disabled={state.saving}
+                      onClick={() => {
+                        void controller.clearPassword();
+                      }}
+                    >
+                      {t("settings.network.password.clear")}
+                    </Button>
+                  </div>
+                </div>
+              )}
+              <div className="settings-network-field is-full">
+                <label
+                  htmlFor="network-proxy-no-proxy"
+                  className="settings-network-field-label"
+                >
+                  {t("settings.network.noProxy.label")}
+                </label>
+                <Input
+                  id="network-proxy-no-proxy"
+                  className="h-8"
+                  value={form.noProxy}
+                  onChange={(event) =>
+                    controller.update({ noProxy: event.target.value })
+                  }
+                  aria-label={t("settings.network.noProxy.label")}
+                  placeholder={t("settings.network.noProxy.placeholder")}
+                />
+                <span className="settings-network-field-hint">
+                  {t("settings.network.noProxy.hint")}
+                </span>
+              </div>
+            </div>
+            <div className="settings-network-form-footer">
+              <span className="settings-network-field-hint">
+                {t("settings.network.saveManual.hint")}
+              </span>
               <Button
                 size="sm"
-                className="h-8 shrink-0 gap-2 px-3"
+                className="h-8 shrink-0 gap-2 px-4"
                 disabled={saveDisabled}
                 onClick={() => {
                   void controller.save();
@@ -172,17 +231,19 @@ export function NetworkSettings() {
               >
                 {t("settings.network.save")}
               </Button>
-            }
-          />
-        </SettingsGroup>
-      )}
-      <SettingsGroup>
-        <SettingsRow
-          title={t("settings.network.test.urlLabel")}
-          description={t("settings.network.test.urlHint")}
-          action={
+            </div>
+          </div>
+        )}
+      </SettingsGroup>
+      {/* 连接测试合并为单行「地址输入 + 测试按钮」与快速填写胶囊，测试状态仅在运行或返回后展开。 */}
+      <SettingsGroup
+        title={t("settings.network.test.group")}
+        description={t("settings.network.test.urlHint")}
+      >
+        <div className="settings-network-test">
+          <div className="settings-network-test-bar">
             <Input
-              className="h-8 w-72"
+              className="h-8 font-mono"
               value={state.testUrl}
               onChange={(event) => controller.setTestUrl(event.target.value)}
               onKeyDown={(event) => {
@@ -194,54 +255,53 @@ export function NetworkSettings() {
               aria-label={t("settings.network.test.urlLabel")}
               placeholder={t("settings.network.test.urlPlaceholder")}
             />
-          }
-          content={
-            <div className="flex flex-wrap items-center gap-1.5 pt-1">
-              <span className="text-2xs text-muted-foreground">
-                {t("settings.network.test.quickFill")}
-              </span>
-              {[
-                ...(internal && internalTestUrl ? [internalTestUrl] : []),
-                "https://api.github.com",
-                "https://huggingface.co",
-                "https://query1.finance.yahoo.com",
-              ].map((url) => (
-                <Button
-                  key={url}
-                  variant="outline"
-                  size="xs"
-                  className={`h-6 gap-1.5 rounded-full px-2.5 font-mono text-2xs ${state.testUrl === url ? "border-primary/60 bg-primary/10 font-medium text-primary" : "text-muted-foreground hover:text-foreground"}`}
-                  onClick={() => controller.setTestUrl(url)}
-                >
-                  <span>{url}</span>
-                  {internalTestUrl !== null && url === internalTestUrl && (
-                    <InternalUserMark />
-                  )}
-                </Button>
-              ))}
-            </div>
-          }
-        />
-        <SettingsRow
-          title={t("settings.network.test.label")}
-          description={
-            state.testing ? t("settings.network.test.running") : summary
-          }
-          action={
             <Button
               variant="outline"
               size="sm"
-              className="h-8 shrink-0 gap-2 px-3"
+              className="h-8 shrink-0 gap-1.5 px-3"
               disabled={state.testing || !state.testUrl.trim()}
               onClick={() => {
                 void controller.test();
               }}
             >
-              {state.testing && <IconLoader2 className="size-4 animate-spin" />}
+              {state.testing && <IconLoader2 className="size-3.5 animate-spin" />}
               {t("settings.network.test.label")}
             </Button>
-          }
-        />
+          </div>
+          <div className="settings-network-quick">
+            <span className="text-2xs text-muted-foreground">
+              {t("settings.network.test.quickFill")}
+            </span>
+            {[
+              ...(internal && internalTestUrl ? [internalTestUrl] : []),
+              "https://api.github.com",
+              "https://huggingface.co",
+              "https://query1.finance.yahoo.com",
+            ].map((url) => (
+              <button
+                key={url}
+                type="button"
+                className={`settings-quick-fill-pill soft-ring focus-visible:soft-ring-active${state.testUrl === url ? " is-active" : ""}`}
+                onClick={() => controller.setTestUrl(url)}
+              >
+                <span>{url}</span>
+                {internalTestUrl !== null && url === internalTestUrl && (
+                  <InternalUserMark />
+                )}
+              </button>
+            ))}
+          </div>
+          {(state.testing || summary) && (
+            <div className="settings-network-result" role="status">
+              {state.testing && (
+                <IconLoader2 className="size-3.5 shrink-0 animate-spin" />
+              )}
+              <span>
+                {state.testing ? t("settings.network.test.running") : summary}
+              </span>
+            </div>
+          )}
+        </div>
       </SettingsGroup>
       {app.pluginManagement && <PluginRegistryGroup />}
     </SettingsPage>

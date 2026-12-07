@@ -229,29 +229,65 @@ export function ModelsSettings() {
           })}
         </SettingsGroup>
       )}
+      {/* 服务商目录采用纯白 16px 卡片内双列网格，避免长单列堆叠与纵向过度占高。 */}
       <SettingsGroup
         title={t("settings.providers.catalog.title")}
         description={t("settings.providers.catalog.description")}
+        cardClassName="settings-model-grid"
       >
         {PROVIDER_PRESETS.filter((preset) => !connected.has(preset.id)).map(
           (preset) => (
-            <SettingsRow
+            <button
               key={preset.id}
-              icon={<ProviderIcon preset={preset} />}
-              title={t(`settings.providers.presets.${preset.id}.name`)}
-              description={t(
-                `settings.providers.presets.${preset.id}.description`,
-              )}
-              onOpen={() => shell.setSettingsDetail(newProviderDetail(preset))}
-            />
+              type="button"
+              className="settings-model-tile"
+              onClick={() => shell.setSettingsDetail(newProviderDetail(preset))}
+            >
+              <span
+                className="settings-row-icon settings-model-tile-icon"
+                aria-hidden="true"
+              >
+                <ProviderIcon preset={preset} />
+              </span>
+              <span className="settings-model-tile-copy">
+                <span className="settings-row-title block text-sm font-medium">
+                  {t(`settings.providers.presets.${preset.id}.name`)}
+                </span>
+                <span className="settings-model-tile-desc block">
+                  {t(`settings.providers.presets.${preset.id}.description`)}
+                </span>
+              </span>
+              <IconChevronRight
+                aria-hidden="true"
+                className="settings-model-tile-chevron size-4"
+              />
+            </button>
           ),
         )}
-        <SettingsRow
-          icon={<ProviderIcon preset={null} />}
-          title={t("settings.providers.catalog.customTitle")}
-          description={t("settings.providers.catalog.customDescription")}
-          onOpen={() => shell.setSettingsDetail(newProviderDetail(null))}
-        />
+        <button
+          type="button"
+          className="settings-model-tile"
+          onClick={() => shell.setSettingsDetail(newProviderDetail(null))}
+        >
+          <span
+            className="settings-row-icon settings-model-tile-icon"
+            aria-hidden="true"
+          >
+            <ProviderIcon preset={null} />
+          </span>
+          <span className="settings-model-tile-copy">
+            <span className="settings-row-title block text-sm font-medium">
+              {t("settings.providers.catalog.customTitle")}
+            </span>
+            <span className="settings-model-tile-desc block">
+              {t("settings.providers.catalog.customDescription")}
+            </span>
+          </span>
+          <IconChevronRight
+            aria-hidden="true"
+            className="settings-model-tile-chevron size-4"
+          />
+        </button>
       </SettingsGroup>
     </SettingsPage>
   );
