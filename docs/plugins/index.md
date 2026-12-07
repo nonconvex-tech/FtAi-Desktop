@@ -100,19 +100,15 @@ FtAi 的插件接口有意沿用 DeepSeek Harness（dsh）的写法。如果你�
 Agent 和会话由 FtAi 的核心部分管理，文档中称之为**宿主**。插件后端通过宿主提供的服务注册工具、监听事件。
 
 ```mermaid
-flowchart LR
-  subgraph window [应用窗口]
-    front[插件前端]
-  end
-  subgraph process [插件进程]
-    back[插件后端]
-  end
-  host[宿主：Agent 与会话]
-  back -- 注册工具、监听事件 --> host
-  host -- 调用工具 --> back
+flowchart TD
+  front["插件前端<br/>（应用窗口）"]
+  host["宿主：Agent 与会话"]
+  back["插件后端<br/>（插件进程）"]
+
   front -- Remote 调用 --> host
-  host -- 转发 --> back
   host -- 模型回复 --> front
+  host -- 调用工具 / 转发 Remote --> back
+  back -- 注册工具、监听事件 --> host
 ```
 
 前端和后端位于不同的进程，不能相互引用运行时代码，只能共用类型。它们之间有两种通信方式：

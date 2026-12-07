@@ -7,20 +7,13 @@ description: 了解 FtAi Desktop 的命令沙箱原理、macOS/Linux/Windows 平
 FtAi Desktop 可以读写文件、运行命令、调用 MCP 工具以及操作浏览器。为了让 Agent 高效完成任务的同时不误伤你的系统与数据，FtAi 通过**权限模式**、**沙箱与文件围栏**、**命令规则**和**风险审批**四层机制来控制每一次操作。
 
 ```mermaid
-flowchart LR
-  call[模型发起工具或命令调用] --> fence{文件围栏与命令规则}
-  fence -- 命中 forbidden / 越界拒绝 --> deny[直接拦截并告知模型]
-  fence -- 沙箱内常规操作 --> run[在沙箱内执行]
-  fence -- 需提权 / 危险命令 / prompt 规则 / 需审批工具 --> mode{当前权限模式}
-  mode -- 请求批准 --> user[弹窗请用户人工确认]
-  mode -- 替我审批 --> auto_review[后台 AI 审查]
-  mode -- 完全访问权限 --> full{是否命中 prompt 规则}
-  full -- 否 --> exec[直接执行]
-  full -- 是 --> deny
-  user -- 允许一次 --> exec
-  auto_review -- 通过 --> exec
-  user -- 拒绝 --> deny
-  auto_review -- 拒绝 / 超时 / 失败 --> deny
+flowchart TD
+  call["发起工具 / 命令调用"] --> check{"规则与围栏检查"}
+  check -- "常规操作" --> sandbox["沙箱内执行"]
+  check -- "提权 / 风险" --> review["按权限模式审批<br/>人工 / AI / 完全访问"]
+  check -- "禁止 / 越界" --> deny["拦截并告知模型"]
+  review -- "通过" --> allow["放行执行"]
+  review -- "拒绝 / 拦截" --> deny
 ```
 
 ## 三种权限模式
