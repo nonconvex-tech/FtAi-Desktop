@@ -26,7 +26,7 @@ import { WatchButton } from "./WatchButton.tsx";
 import { BatchGroupMenu, WatchGroupMenu } from "./GroupPicker.tsx";
 import { GroupBar } from "./GroupBar.tsx";
 import { SelectBox } from "./SelectBox.tsx";
-import { SortHeader } from "./SortHeader.tsx";
+import { SortHeader, sortCellClick } from "./SortHeader.tsx";
 import {
   CandleAdjustMenu,
   ChartEngineMenu,
@@ -967,6 +967,11 @@ export function createView(
                     onPointerDown={(event) => {
                       if (!selecting) start(event, column, "reorder");
                     }}
+                    onClick={
+                      columnSortKey(column)
+                        ? sortCellClick(() => runtime.toggleSort(columnSortKey(column)!))
+                        : undefined
+                    }
                   >
                     {/* 拖动换序后的尾随点击由表格上的 layout.click 捕获拦下，不会误触排序。 */}
                     {columnSortKey(column) ? (

@@ -1,4 +1,5 @@
 import { IconArrowDown, IconArrowUp } from "@tabler/icons-react";
+import type { MouseEvent } from "react";
 import {
   nextWatchlistSort,
   watchlistAriaSort,
@@ -59,6 +60,18 @@ export function SortHeader({
 }
 
 /**
+ * 表头单元格的点击：点在单元格空白处（文字按钮以外）也切换排序。
+ * 只认单元格自身为目标：按钮自己会处理，列宽手柄等子元素的点击不算。
+ * 拖动换序后浏览器把尾随的 click 派给捕获指针的 th；表格在捕获阶段对它 preventDefault，
+ * 但 React 仍会把这次点击派到 th 的 onClick，所以这里看原生事件的 defaultPrevented 跳过它。
+ */
+export function sortCellClick(toggle: () => void) {
+  return (event: MouseEvent<HTMLElement>) => {
+    if (event.target === event.currentTarget && !event.nativeEvent.defaultPrevented) toggle();
+  };
+}
+
+/**
  * 右栏相关股票与成分股两张表共用的现价、涨跌幅表头格：点文字按钮或单元格空白处都切换排序。
  * 排序受控，状态由调用方保存（换标的时由调用方清空）。
  */
@@ -78,9 +91,7 @@ export function RelatedSortHeaderCells({
         scope="col"
         className="cursor-pointer text-right"
         aria-sort={watchlistAriaSort(sort, key)}
-        onClick={(event) => {
-          if (event.target === event.currentTarget) toggle();
-        }}
+        onClick={sortCellClick(toggle)}
       >
         <SortHeader
           sortKey={key}
