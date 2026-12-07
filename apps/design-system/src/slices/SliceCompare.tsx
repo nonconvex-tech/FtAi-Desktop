@@ -20,17 +20,32 @@ export interface SliceCompareProps {
   candidates: SliceCandidate[]
   /** 整屏验收关注点：看整体密度、层级与手感，不再盯孤立数字 */
   checkpoints: string[]
+  /** 可选：挂载在方案栏右侧的联动切换器（例如设置页的多页签同步切换） */
+  toolbarExtra?: ReactNode
+  /** 画布容器是否自带默认内边距；整页自带页面底色与内边距时可设为 false */
+  framePadding?: boolean
+  /** 默认视图模式：整窗双栏样板适合默认「单屏瞬切」，窄卡片样板适合「并排对比」 */
+  defaultViewMode?: ViewMode
 }
 
 type ViewMode = "split" | "single"
 type ThemeMode = "light" | "dark"
 
 /**
- * 样板页对比工作台：支持「并排对照（现状 vs 候选）」与「单屏切换」，
+ * 样板页对比工作台：支持「单屏瞬切（原地对比）」与「并排对照（现状 vs 候选）」，
  * 并可在展板内独立切换浅色 / 深色主题，确保视觉评审基于整屏真实语境。
  */
-export function SliceCompare({ title, goal, baseline, candidates, checkpoints }: SliceCompareProps) {
-  const [viewMode, setViewMode] = useState<ViewMode>("split")
+export function SliceCompare({
+  title,
+  goal,
+  baseline,
+  candidates,
+  checkpoints,
+  toolbarExtra,
+  framePadding = true,
+  defaultViewMode = "split",
+}: SliceCompareProps) {
+  const [viewMode, setViewMode] = useState<ViewMode>(defaultViewMode)
   const [theme, setTheme] = useState<ThemeMode>("light")
   const [activeId, setActiveId] = useState<string>(candidates[0]?.id ?? baseline.id)
 
@@ -50,8 +65,8 @@ export function SliceCompare({ title, goal, baseline, candidates, checkpoints }:
           <div className="inline-flex rounded-md border border-border bg-background p-0.5 text-caption" role="group" aria-label="对比视图">
             {(
               [
+                ["single", "整窗原地瞬切"],
                 ["split", "并排对比"],
-                ["single", "单屏切换"],
               ] as const
             ).map(([mode, label]) => (
               <button
@@ -96,36 +111,45 @@ export function SliceCompare({ title, goal, baseline, candidates, checkpoints }:
         </div>
       </div>
 
-      {/* 方案切换条 */}
-      <div className="flex flex-wrap items-center gap-2">
-        {(viewMode === "single" ? allTabs : candidates).map((item) => {
-          const active = item.id === (viewMode === "single" ? singlePanel.id : selectedCandidate?.id)
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveId(item.id)}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-caption font-medium focus-ring",
-                active
-                  ? "border-primary bg-primary-subtle text-link"
-                  : "border-border bg-background text-muted-foreground hover:bg-hover hover:text-foreground",
-              )}
-            >
-              <span>{item.label}</span>
-            </button>
-          )
-        })}
+      {/* 方案切换条 + 可选的联动页签栏 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {(viewMode === "single" ? allTabs : candidates).map((item) => {
+            const active = item.id === (viewMode === "single" ? singlePanel.id : selectedCandidate?.id)
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveId(item.id)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-caption font-medium focus-ring",
+                  active
+                    ? "border-primary bg-primary-subtle text-link"
+                    : "border-border bg-background text-muted-foreground hover:bg-hover hover:text-foreground",
+                )}
+              >
+                <span>{item.label}</span>
+              </button>
+            )
+          })}
+        </div>
+        {toolbarExtra}
       </div>
 
       {/* 画布区：按模式展示并排或单屏 */}
       {viewMode === "split" && selectedCandidate ? (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <SliceFrame item={baseline} theme={theme} tag="现状基准" />
-          <SliceFrame item={selectedCandidate} theme={theme} tag="竖切候选" highlight />
+          <SliceFrame item={baseline} theme={theme} tag="现状基准" padded={framePadding} />
+          <SliceFrame item={selectedCandidate} theme={theme} tag="竖切候选" highlight padded={framePadding} />
         </div>
       ) : (
-        <SliceFrame item={singlePanel} theme={theme} tag={singlePanel.id === baseline.id ? "现状基准" : "竖切候选"} highlight={singlePanel.id !== baseline.id} />
+        <SliceFrame
+          item={singlePanel}
+          theme={theme}
+          tag={singlePanel.id === baseline.id ? "现状基准" : "竖切候选"}
+          highlight={singlePanel.id !== baseline.id}
+          padded={framePadding}
+        />
       )}
 
       {/* 整屏验收关注点 */}
@@ -146,7 +170,19 @@ export function SliceCompare({ title, goal, baseline, candidates, checkpoints }:
   )
 }
 
-function SliceFrame({ item, theme, tag, highlight }: { item: SliceCandidate; theme: ThemeMode; tag: string; highlight?: boolean }) {
+function SliceFrame({
+  item,
+  theme,
+  tag,
+  highlight,
+  padded,
+}: {
+  item: SliceCandidate
+  theme: ThemeMode
+  tag: string
+  highlight?: boolean
+  padded: boolean
+}) {
   return (
     <div className="flex flex-col overflow-hidden rounded-lg border border-border bg-background">
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle bg-surface px-3.5 py-2">
@@ -163,7 +199,9 @@ function SliceFrame({ item, theme, tag, highlight }: { item: SliceCandidate; the
         </div>
         <span className="truncate text-caption text-faint-foreground">{item.note}</span>
       </div>
-      <div className={cn(theme === "dark" && "dark", "min-h-[360px] bg-background p-4 text-foreground")}>{item.render(theme)}</div>
+      <div className={cn(theme === "dark" && "dark", "min-h-[420px] flex-1 bg-background text-foreground", padded && "p-4")}>
+        {item.render(theme)}
+      </div>
     </div>
   )
 }

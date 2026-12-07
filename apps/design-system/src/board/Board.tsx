@@ -6,8 +6,7 @@ import { cn } from "../lib/cn"
 import { AsyncButton } from "../patterns/AsyncButton"
 import { CopyButton } from "../patterns/CopyButton"
 import { QuoteTicker } from "../patterns/QuoteTicker"
-import { SETTINGS_SLICE_DATA } from "../slices/SettingsSlice.stories"
-import { SliceCompare } from "../slices/SliceCompare"
+import { SettingsSliceBench } from "../slices/SettingsSlice.stories"
 
 /*
  * 视觉升级工作台展板：
@@ -21,8 +20,8 @@ const wait = (ms: number, fail = false) =>
 
 function Band({ id, title, lead, children, className }: { id: string; title: string; lead?: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <section id={id} className={cn("border-t border-border px-[max(5vw,16px)] py-[clamp(28px,4vw,52px)]", className)}>
-      <div className="mx-auto flex max-w-[1240px] flex-col gap-6">
+    <section id={id} className={cn("border-t border-border px-[max(3vw,16px)] py-[clamp(24px,3.5vw,44px)]", className)}>
+      <div className="mx-auto flex max-w-[1380px] flex-col gap-5">
         <div className="flex flex-col gap-1.5">
           <h2 className="text-title font-semibold tracking-tight text-foreground">{title}</h2>
           {lead && <p className="max-w-[720px] text-body text-muted-foreground">{lead}</p>}
@@ -181,7 +180,7 @@ export function Board() {
         title="样板页对比区"
         lead="每个阶段只盯一个真实页面：并排对比现状与候选方案，确认整屏密度、排版层级与深浅色效果后再动手迁移。"
       >
-        <SliceCompare {...SETTINGS_SLICE_DATA} />
+        <SettingsSliceBench />
       </Band>
 
       <Band id="motion" title="动效与交互手感实验室" lead="保留已验证有价值的点击反馈、等待节奏与行情跳动机制，供各样板页按需取用。">

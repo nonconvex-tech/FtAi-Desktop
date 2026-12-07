@@ -1,0 +1,1227 @@
+/*
+ * 方案 1 · 纯白轻卡（Pure White Minimal Cards）
+ *
+ * 设计要点：
+ * - 浅色模式严格纯白画布（#ffffff 主内容区、卡片与侧边栏），顶栏与最左侧 46px 图标 Rail 使用极净 #fafafa，
+ *   仅以 1px 极细中性分隔线区分结构，不做灰底套白块、不加厚重阴影、不堆砌多余彩色徽标。
+ * - 深色模式（.dark .vpc-shell）采用纯净哑光石墨色阶（侧栏 #141414 / 主区 #181818 / 卡片 #1f1f1f）。
+ * - 严格作用域于 .vpc-shell 与 .vpc-* 前缀，不污染全局样式。
+ */
+
+.vpc-shell {
+  /* ── 浅色表面与描边色阶 ── */
+  --vpc-chrome-bg: #fafafa;
+  --vpc-sidebar-bg: #ffffff;
+  --vpc-stage-bg: #ffffff;
+  --vpc-card-bg: #ffffff;
+  --vpc-chrome-border: rgb(0 0 0 / 7%);
+  --vpc-card-border: rgb(0 0 0 / 9.5%);
+  --vpc-divider: rgb(0 0 0 / 6%);
+
+  /* ── 文字色阶 ── */
+  --vpc-fg: #111111;
+  --vpc-fg-strong: #171717;
+  --vpc-muted-fg: #666666;
+  --vpc-subtle-fg: #737373;
+  --vpc-faint-fg: #999999;
+
+  /* ── 交互与控件色阶 ── */
+  --vpc-hover-bg: rgb(0 0 0 / 3%);
+  --vpc-nav-hover-bg: rgb(0 0 0 / 3.5%);
+  --vpc-nav-active-bg: rgb(0 0 0 / 6%);
+  --vpc-control-bg: #ffffff;
+  --vpc-control-hover-bg: #f6f6f6;
+  --vpc-control-border: rgb(0 0 0 / 11%);
+  --vpc-control-border-hover: rgb(0 0 0 / 18%);
+  --vpc-input-bg: #ffffff;
+  --vpc-seg-track: rgb(0 0 0 / 4.5%);
+  --vpc-seg-active-bg: #ffffff;
+  --vpc-seg-active-border: rgb(0 0 0 / 7.5%);
+  --vpc-icon-tile-bg: #f6f6f6;
+  --vpc-icon-tile-border: rgb(0 0 0 / 6%);
+  --vpc-kbd-bg: #fafafa;
+  --vpc-kbd-border: rgb(0 0 0 / 11%);
+  --vpc-switch-off: rgb(0 0 0 / 14%);
+
+  /* ── 主按钮（深墨配白字）与克制品牌蓝（仅额度条/开关/聚焦） ── */
+  --vpc-primary-bg: #171717;
+  --vpc-primary-hover-bg: #2e2e2e;
+  --vpc-primary-fg: #ffffff;
+  --vpc-accent: #2563eb;
+  --vpc-accent-ring: rgb(37 99 235 / 16%);
+  --vpc-meter-track: rgb(0 0 0 / 7%);
+
+  /* ── 必要语义色（仅用于未配置 Key 提示与测试成功图标） ── */
+  --vpc-warn-fg: #b45309;
+  --vpc-warn-bg: rgb(217 119 6 / 8%);
+  --vpc-ok-fg: #16a34a;
+
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 700px;
+  background: var(--vpc-stage-bg);
+  color: var(--vpc-fg);
+  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif);
+  font-size: 13.5px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  box-sizing: border-box;
+}
+
+.vpc-shell *,
+.vpc-shell *::before,
+.vpc-shell *::after {
+  box-sizing: border-box;
+}
+
+/* ── 深色模式：纯净现代哑光石墨 ──────────────────────────────────────── */
+
+.dark .vpc-shell {
+  --vpc-chrome-bg: #141414;
+  --vpc-sidebar-bg: #141414;
+  --vpc-stage-bg: #181818;
+  --vpc-card-bg: #1f1f1f;
+  --vpc-chrome-border: rgb(255 255 255 / 7.5%);
+  --vpc-card-border: rgb(255 255 255 / 10%);
+  --vpc-divider: rgb(255 255 255 / 6%);
+
+  --vpc-fg: #f5f5f5;
+  --vpc-fg-strong: #f0f0f0;
+  --vpc-muted-fg: #a3a3a3;
+  --vpc-subtle-fg: #8c8c8c;
+  --vpc-faint-fg: #666666;
+
+  --vpc-hover-bg: rgb(255 255 255 / 3.5%);
+  --vpc-nav-hover-bg: rgb(255 255 255 / 4.5%);
+  --vpc-nav-active-bg: rgb(255 255 255 / 9%);
+  --vpc-control-bg: #252525;
+  --vpc-control-hover-bg: #2e2e2e;
+  --vpc-control-border: rgb(255 255 255 / 11%);
+  --vpc-control-border-hover: rgb(255 255 255 / 19%);
+  --vpc-input-bg: #181818;
+  --vpc-seg-track: rgb(255 255 255 / 6.5%);
+  --vpc-seg-active-bg: #2e2e2e;
+  --vpc-seg-active-border: rgb(255 255 255 / 10%);
+  --vpc-icon-tile-bg: #292929;
+  --vpc-icon-tile-border: rgb(255 255 255 / 7.5%);
+  --vpc-kbd-bg: #262626;
+  --vpc-kbd-border: rgb(255 255 255 / 12%);
+  --vpc-switch-off: rgb(255 255 255 / 18%);
+
+  --vpc-primary-bg: #f5f5f5;
+  --vpc-primary-hover-bg: #e2e2e2;
+  --vpc-primary-fg: #111111;
+  --vpc-accent: #3b82f6;
+  --vpc-accent-ring: rgb(59 130 246 / 24%);
+  --vpc-meter-track: rgb(255 255 255 / 9%);
+
+  --vpc-warn-fg: #fbbf24;
+  --vpc-warn-bg: rgb(251 191 36 / 12%);
+  --vpc-ok-fg: #4ade80;
+}
+
+@keyframes vpc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.vpc-spin {
+  animation: vpc-spin 0.85s linear infinite;
+}
+
+.vpc-mono {
+  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace);
+}
+
+.vpc-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 窗口顶栏：左区严格 256px 对齐 Rail(46) + 侧栏(210) ──────────────── */
+
+.vpc-titlebar {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  flex-shrink: 0;
+  background: var(--vpc-chrome-bg);
+  border-bottom: 1px solid var(--vpc-chrome-border);
+  user-select: none;
+}
+
+.vpc-titlebar-left {
+  display: flex;
+  align-items: center;
+  width: 256px;
+  flex: 0 0 256px;
+  height: 100%;
+  padding-inline: 14px 12px;
+  gap: 14px;
+  border-right: 1px solid var(--vpc-chrome-border);
+}
+
+.vpc-traffic-lights {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.vpc-traffic-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 9999px;
+}
+
+.vpc-nav-icons {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--vpc-subtle-fg);
+}
+
+.vpc-nav-icon-dim {
+  opacity: 0.4;
+}
+
+.vpc-nav-icon-sep {
+  margin-left: 4px;
+}
+
+/* 右侧面包屑精准对齐侧栏竖线右侧 16px */
+.vpc-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 16px;
+  font-size: 12.5px;
+  color: var(--vpc-subtle-fg);
+}
+
+.vpc-breadcrumb-sep {
+  color: var(--vpc-faint-fg);
+}
+
+.vpc-breadcrumb-current {
+  color: var(--vpc-fg);
+  font-weight: 500;
+}
+
+/* ── 主体三栏：46px Rail + 210px 侧栏 + 纯白主内容区 ──────────────────── */
+
+.vpc-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.vpc-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 46px;
+  flex: 0 0 46px;
+  padding: 10px 0 12px;
+  background: var(--vpc-chrome-bg);
+  border-right: 1px solid var(--vpc-chrome-border);
+}
+
+.vpc-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.vpc-rail-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--vpc-subtle-fg);
+}
+
+.vpc-rail-btn.is-active {
+  background: var(--vpc-nav-active-bg);
+  color: var(--vpc-fg);
+}
+
+.vpc-rail-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 2px;
+  border-radius: 9999px;
+  background: var(--vpc-nav-active-bg);
+  color: var(--vpc-fg);
+  font-size: 11px;
+  font-weight: 550;
+}
+
+/* ── 设置侧边栏（纯白底 + 中性圆润选中态，零左竖条） ─────────────────── */
+
+.vpc-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 210px;
+  flex: 0 0 210px;
+  background: var(--vpc-sidebar-bg);
+  border-right: 1px solid var(--vpc-chrome-border);
+  padding: 14px 10px 16px;
+  overflow-y: auto;
+  user-select: none;
+}
+
+.vpc-sidebar-top {
+  padding: 0 6px 10px;
+}
+
+.vpc-sidebar-heading {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vpc-fg);
+  letter-spacing: -0.01em;
+  margin-bottom: 6px;
+}
+
+.vpc-sidebar-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vpc-muted-fg);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.vpc-sidebar-back:hover {
+  background: var(--vpc-nav-hover-bg);
+  color: var(--vpc-fg);
+}
+
+.vpc-sidebar-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.vpc-sidebar-group-label {
+  padding: 0 8px 4px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--vpc-faint-fg);
+  letter-spacing: 0.01em;
+}
+
+.vpc-sidebar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.vpc-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--vpc-muted-fg);
+  font-size: 13px;
+  font-weight: 450;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.vpc-nav-item:hover:not(.is-active):not(.is-static) {
+  background: var(--vpc-nav-hover-bg);
+  color: var(--vpc-fg);
+}
+
+.vpc-nav-item.is-active {
+  background: var(--vpc-nav-active-bg);
+  color: var(--vpc-fg);
+  font-weight: 550;
+}
+
+.vpc-nav-item.is-static {
+  cursor: default;
+  opacity: 0.68;
+}
+
+.vpc-nav-item-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: currentColor;
+  opacity: 0.78;
+}
+
+.vpc-nav-item.is-active .vpc-nav-item-icon {
+  opacity: 1;
+}
+
+.vpc-truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── 主内容区：纯白底 + 740px 居中黄金列宽 ────────────────────────────── */
+
+.vpc-stage {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--vpc-stage-bg);
+}
+
+.vpc-column {
+  max-width: 740px;
+  margin-inline: auto;
+  padding: 28px 28px 52px;
+}
+
+.vpc-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.vpc-page-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  color: var(--vpc-fg);
+}
+
+.vpc-page-desc {
+  margin: 5px 0 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--vpc-muted-fg);
+}
+
+.vpc-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+/* ── 分组与纯白轻卡 ────────────────────────────────────────────────────── */
+
+.vpc-group-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.vpc-group-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+  letter-spacing: -0.005em;
+  color: var(--vpc-fg-strong);
+}
+
+.vpc-group-desc {
+  margin: 3px 0 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--vpc-subtle-fg);
+}
+
+.vpc-card {
+  background: var(--vpc-card-bg);
+  border: 1px solid var(--vpc-card-border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+/* ── 卡片内部行 ────────────────────────────────────────────────────────── */
+
+.vpc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 16px;
+  min-height: 54px;
+  background: transparent;
+}
+
+.vpc-row + .vpc-row,
+.vpc-row + .vpc-expand-panel,
+.vpc-expand-panel + .vpc-row {
+  border-top: 1px solid var(--vpc-divider);
+}
+
+.vpc-row.is-single {
+  min-height: 40px;
+  padding: 7px 16px;
+}
+
+.vpc-row.is-compact {
+  min-height: 43px;
+  padding: 6px 16px;
+}
+
+.vpc-row-link {
+  width: 100%;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.vpc-row-link:hover {
+  background: var(--vpc-hover-bg);
+}
+
+.vpc-row-leading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+
+.vpc-row-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.vpc-row-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vpc-row-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--vpc-fg-strong);
+}
+
+.vpc-row-desc {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.42;
+  color: var(--vpc-subtle-fg);
+}
+
+.vpc-row.is-compact .vpc-row-title {
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.vpc-row.is-compact .vpc-row-desc {
+  margin-top: 1px;
+  font-size: 11.5px;
+  line-height: 1.32;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vpc-row-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.vpc-chevron {
+  color: var(--vpc-faint-fg);
+  flex-shrink: 0;
+  transition: transform 140ms ease, color 140ms ease;
+}
+
+.vpc-row-link:hover .vpc-chevron {
+  color: var(--vpc-muted-fg);
+}
+
+.vpc-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+/* ── 模型服务商 2×5 卡内极简网格与单色图标底座 ─────────────────────────── */
+
+.vpc-model-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.vpc-model-tile {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  width: 100%;
+  min-height: 64px;
+  padding: 12px 15px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.vpc-model-tile:nth-child(n + 3) {
+  border-top: 1px solid var(--vpc-divider);
+}
+
+.vpc-model-tile:nth-child(even) {
+  border-left: 1px solid var(--vpc-divider);
+}
+
+.vpc-model-tile:hover,
+.vpc-model-tile.is-selected {
+  background: var(--vpc-hover-bg);
+}
+
+.vpc-model-tile:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--vpc-accent);
+}
+
+.vpc-model-tile-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.vpc-model-tile-name {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.35;
+  color: var(--vpc-fg-strong);
+}
+
+.vpc-model-tile-desc {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.42;
+  color: var(--vpc-subtle-fg);
+  text-wrap: pretty;
+}
+
+.vpc-model-tile .vpc-chevron {
+  margin-top: 4px;
+}
+
+.vpc-model-tile:hover .vpc-chevron,
+.vpc-model-tile.is-selected .vpc-chevron {
+  color: var(--vpc-muted-fg);
+}
+
+.vpc-model-grid + .vpc-expand-panel {
+  border-top: 1px solid var(--vpc-divider);
+}
+
+.vpc-model-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.vpc-model-drawer-title {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--vpc-fg-strong);
+}
+
+.vpc-provider-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--vpc-icon-tile-bg);
+  border: 1px solid var(--vpc-icon-tile-border);
+  color: var(--vpc-fg-strong);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+}
+
+.vpc-warn-hint {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  background: var(--vpc-warn-bg);
+  color: var(--vpc-warn-fg);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+/* ── 现代克制控件：全胶囊按钮 / 开关 / 全胶囊分段 / 柔和输入框 ─────────── */
+
+.vpc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 31px;
+  padding: 0 13px;
+  border-radius: 9999px;
+  border: 1px solid var(--vpc-control-border);
+  background: var(--vpc-control-bg);
+  color: var(--vpc-fg-strong);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.vpc-btn:hover:not(:disabled) {
+  background: var(--vpc-control-hover-bg);
+  border-color: var(--vpc-control-border-hover);
+}
+
+.vpc-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.vpc-btn.is-primary {
+  background: var(--vpc-primary-bg);
+  border-color: var(--vpc-primary-bg);
+  color: var(--vpc-primary-fg);
+}
+
+.vpc-btn.is-primary:hover:not(:disabled) {
+  background: var(--vpc-primary-hover-bg);
+  border-color: var(--vpc-primary-hover-bg);
+}
+
+.vpc-btn.is-icon {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+
+.vpc-btn.is-invisible {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.vpc-btn:focus-visible,
+.vpc-switch:focus-visible,
+.vpc-seg-item:focus-visible,
+.vpc-kbd:focus-visible,
+.vpc-pill:focus-visible,
+.vpc-nav-item:focus-visible,
+.vpc-row-link:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--vpc-stage-bg), 0 0 0 4px var(--vpc-accent);
+}
+
+/* 精准紧凑开关 36x20 */
+.vpc-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--vpc-switch-off);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 160ms ease;
+}
+
+.vpc-switch[aria-checked="true"] {
+  background: var(--vpc-accent);
+}
+
+.vpc-switch-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 16%);
+  transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.vpc-switch[aria-checked="true"] .vpc-switch-thumb {
+  transform: translateX(16px);
+}
+
+/* 全胶囊分段控件：minmax(max-content, 1fr) 保证「跟随系统」+图标不截断且二选一自然收窄 */
+.vpc-segmented {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
+  align-items: center;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 9999px;
+  background: var(--vpc-seg-track);
+}
+
+.vpc-seg-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--vpc-muted-fg);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 450;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.vpc-seg-item:hover:not(.is-selected) {
+  color: var(--vpc-fg);
+}
+
+.vpc-seg-item.is-selected {
+  background: var(--vpc-seg-active-bg);
+  border-color: var(--vpc-seg-active-border);
+  color: var(--vpc-fg);
+  font-weight: 500;
+}
+
+/* 统一输入框：柔和 10px 圆角 + 固定 32px 高度，防止在纵向表单列中被压缩 */
+.vpc-input {
+  height: 32px;
+  width: 100%;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid var(--vpc-control-border);
+  background: var(--vpc-input-bg);
+  color: var(--vpc-fg);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.vpc-input::placeholder {
+  color: var(--vpc-faint-fg);
+}
+
+.vpc-input:hover {
+  border-color: var(--vpc-control-border-hover);
+}
+
+.vpc-input:focus {
+  outline: none;
+  border-color: var(--vpc-accent);
+  box-shadow: 0 0 0 3px var(--vpc-accent-ring);
+}
+
+/* ── 账户页专属：极简头像圆点 + 额度单卡流 ────────────────────────────── */
+
+.vpc-avatar-circle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--vpc-nav-active-bg);
+  color: var(--vpc-fg-strong);
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.vpc-quota-top {
+  padding: 16px 16px 15px;
+}
+
+.vpc-quota-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vpc-quota-label {
+  font-size: 12px;
+  color: var(--vpc-subtle-fg);
+  margin-bottom: 4px;
+}
+
+.vpc-quota-figures {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.vpc-quota-remaining {
+  font-size: 25px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  color: var(--vpc-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.vpc-quota-total {
+  font-size: 12.5px;
+  color: var(--vpc-subtle-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.vpc-meter {
+  width: 100%;
+  height: 4px;
+  margin-top: 13px;
+  border-radius: 9999px;
+  background: var(--vpc-meter-track);
+  overflow: hidden;
+}
+
+.vpc-meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--vpc-accent);
+  transition: width 260ms ease;
+}
+
+.vpc-quota-caption {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--vpc-subtle-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 额度卡片底部发丝线隔出的极简三列纯文字指标（零嵌套子卡） */
+.vpc-quota-metrics {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1fr);
+  border-top: 1px solid var(--vpc-divider);
+}
+
+.vpc-quota-metric {
+  padding: 12px 16px;
+  min-width: 0;
+}
+
+.vpc-quota-metric + .vpc-quota-metric {
+  border-left: 1px solid var(--vpc-divider);
+}
+
+.vpc-quota-metric-label {
+  font-size: 11.5px;
+  color: var(--vpc-subtle-fg);
+  margin-bottom: 3px;
+}
+
+.vpc-quota-metric-value {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--vpc-fg-strong);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ── 网络页专属：当前生效单行键值 / 卡内两列表单 / 单行连接测试 ──────── */
+
+.vpc-kv-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--vpc-muted-fg);
+}
+
+.vpc-kv-host {
+  color: var(--vpc-fg-strong);
+  font-weight: 500;
+  font-size: 12px;
+}
+
+.vpc-kv-sep {
+  color: var(--vpc-faint-fg);
+}
+
+.vpc-expand-panel {
+  padding: 14px 16px;
+  background: transparent;
+}
+
+.vpc-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.vpc-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.vpc-field.is-span2 {
+  grid-column: span 2;
+}
+
+.vpc-field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vpc-fg-strong);
+}
+
+.vpc-field-hint {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--vpc-subtle-fg);
+}
+
+.vpc-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--vpc-divider);
+}
+
+.vpc-test-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.vpc-test-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 仅连接测试横排输入框允许横向弹性拉伸 */
+.vpc-test-bar .vpc-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.vpc-quick-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.vpc-quick-label {
+  font-size: 11.5px;
+  color: var(--vpc-subtle-fg);
+  margin-right: 2px;
+  white-space: nowrap;
+}
+
+.vpc-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  border: 1px solid var(--vpc-control-border);
+  background: transparent;
+  color: var(--vpc-muted-fg);
+  font-family: var(--font-mono, ui-monospace, "SF Mono", Menlo, monospace);
+  font-size: 10.5px;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.vpc-pill:hover {
+  border-color: var(--vpc-control-border-hover);
+  color: var(--vpc-fg);
+}
+
+.vpc-pill.is-active {
+  background: var(--vpc-nav-active-bg);
+  border-color: var(--vpc-control-border-hover);
+  color: var(--vpc-fg);
+  font-weight: 500;
+}
+
+.vpc-test-result {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--vpc-divider);
+  font-size: 12px;
+  color: var(--vpc-muted-fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.vpc-result-ok {
+  color: var(--vpc-ok-fg);
+  flex-shrink: 0;
+}
+
+/* ── 展开清单（常规页开源许可 / 账户可访问服务 / 模型配置） ───────────── */
+
+.vpc-license-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vpc-license-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+}
+
+.vpc-license-name {
+  color: var(--vpc-fg-strong);
+  font-weight: 500;
+}
+
+.vpc-license-meta {
+  color: var(--vpc-subtle-fg);
+  font-size: 11.5px;
+}
+
+.vpc-service-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.vpc-service-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--vpc-divider);
+  font-size: 11.5px;
+  color: var(--vpc-muted-fg);
+}
+
+.vpc-service-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--vpc-faint-fg);
+  cursor: pointer;
+}
+
+.vpc-service-remove:hover {
+  color: var(--vpc-fg);
+}
+
+.vpc-inline-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.vpc-inline-bar .vpc-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── 快捷键页：40px 单行 + 全胶囊现代键帽 ─────────────────────────────── */
+
+.vpc-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 60px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 9999px;
+  border: 1px solid var(--vpc-kbd-border);
+  background: var(--vpc-kbd-bg);
+  color: var(--vpc-fg-strong);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.vpc-kbd:hover {
+  border-color: var(--vpc-control-border-hover);
+  background: var(--vpc-control-hover-bg);
+}
+
+.vpc-kbd.is-custom {
+  border-color: var(--vpc-fg-strong);
+}
+
+.vpc-kbd.is-recording {
+  min-width: 108px;
+  border-color: var(--vpc-accent);
+  box-shadow: 0 0 0 3px var(--vpc-accent-ring);
+  color: var(--vpc-accent);
+  letter-spacing: 0;
+}
+
+.vpc-saved-hint {
+  font-size: 12px;
+  color: var(--vpc-ok-fg);
+}

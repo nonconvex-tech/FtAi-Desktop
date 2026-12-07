@@ -1,128 +1,154 @@
 import type { Meta, StoryObj } from "@storybook/react-vite"
 import { useState } from "react"
-import { Button } from "../components/Button"
-import { SegmentedControl } from "../components/SegmentedControl"
-import { Switch } from "../components/Switch"
 import { Page, Section } from "../docs/kit"
+import { cn } from "../lib/cn"
+import generalDark from "./baselines/settings/general-dark.png"
+import generalLight from "./baselines/settings/general-light.png"
+import keybindingsDark from "./baselines/settings/keybindings-dark.png"
+import keybindingsLight from "./baselines/settings/keybindings-light.png"
+import modelsDark from "./baselines/settings/models-dark.png"
+import modelsLight from "./baselines/settings/models-light.png"
+import networkDark from "./baselines/settings/network-dark.png"
+import networkLight from "./baselines/settings/network-light.png"
 import { SliceCompare, type SliceCandidate } from "./SliceCompare"
+import { SettingsMockPage } from "./settings/SettingsMockPage"
+import { PureCardSettingsWindow } from "./settings/variants/pure-card"
+import { SETTINGS_TABS, type SettingsTabId } from "./settings/variants/types"
 
 const meta = { title: "样板页/01 · 设置页" } satisfies Meta
 export default meta
 type Story = StoryObj<typeof meta>
 
-/** 现状基准占位：展示待竖切前的核心结构与已知痛点，后续替换为真实开发版基线截图或现状组件还原 */
-function SettingsBaselineSlot() {
-  const [mode, setMode] = useState("system")
-  const [autoUpdate, setAutoUpdate] = useState(true)
-
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="rounded-md border border-dashed border-border-strong bg-surface px-3.5 py-2.5 text-small text-muted-foreground">
-        待接入真实开发版基线截图（浅色 / 深色）。下方列出本页最典型的「设置行」结构，用于对照排版密度与层级问题：
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <div className="text-subtitle font-semibold text-foreground">常规</div>
-        <p className="text-small text-muted-foreground">外观、语言与应用基础行为</p>
-      </div>
-
-      <div className="divide-y divide-border-subtle rounded-lg border border-border bg-card">
-        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-          <div className="flex flex-col gap-1">
-            <span className="text-body font-medium text-foreground">明暗模式</span>
-            <span className="text-small text-muted-foreground">选择浅色、深色或跟随系统外观</span>
-          </div>
-          <SegmentedControl
-            size="sm"
-            value={mode}
-            onValueChange={setMode}
-            options={[
-              { value: "system", label: "跟随系统" },
-              { value: "light", label: "浅色" },
-              { value: "dark", label: "深色" },
-            ]}
-          />
-        </div>
-
-        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-          <div className="flex flex-col gap-1">
-            <span className="text-body font-medium text-foreground">自动检查更新</span>
-            <span className="text-small text-muted-foreground">发现新版本时在后台静默下载并在下次启动时生效</span>
-          </div>
-          <Switch checked={autoUpdate} onChange={(e) => setAutoUpdate(e.target.checked)} aria-label="自动检查更新" />
-        </div>
-
-        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-          <div className="flex flex-col gap-1">
-            <span className="text-body font-medium text-foreground">本地数据目录</span>
-            <span className="text-small text-muted-foreground">存放会话历史、缓存与扩展配置</span>
-          </div>
-          <Button variant="secondary" size="sm">
-            打开目录
-          </Button>
-        </div>
-      </div>
-    </div>
-  )
+const BASELINE_SHOTS: Partial<Record<SettingsTabId, { light: string; dark: string }>> = {
+  general: { light: generalLight, dark: generalDark },
+  models: { light: modelsLight, dark: modelsDark },
+  network: { light: networkLight, dark: networkDark },
+  keybindings: { light: keybindingsLight, dark: keybindingsDark },
 }
 
-/** 竖切候选槽位：下一步进入「01 · 设置页」设计阶段后，在这里放入 2 套不同密度的成套候选稿供整屏比选 */
-function SettingsCandidatePlaceholder() {
-  return (
-    <div className="flex h-full min-h-[300px] flex-col items-start justify-center gap-3 rounded-lg border border-dashed border-primary/40 bg-primary-subtle/40 p-6">
-      <span className="rounded-xs bg-primary-subtle px-2 py-0.5 text-caption font-medium text-link">下一步工作</span>
-      <h4 className="text-subtitle font-semibold text-foreground">等待「01 · 设置页」竖切候选稿</h4>
-      <p className="max-w-[460px] text-small text-muted-foreground">
-        这里将放入成套调优的设置页候选方案（同时联动页头、分组、标题/说明紧凑行高、右侧控件字号与交互反馈），并排对照左侧真实基线，确认整屏观感后再仅迁移设置页，不触碰其他页面。
-      </p>
-      <ul className="flex flex-col gap-1 text-caption text-muted-foreground">
-        <li>· 候选 A：紧凑桌面密度（偏 macOS 原生设置感）</li>
-        <li>· 候选 B：舒展卡片密度（偏现代 SaaS 呼吸感）</li>
-      </ul>
-    </div>
-  )
-}
+const CHECKPOINTS = [
+  "主内容区与卡片严格纯白（#FFFFFF），100% 保留柔和 16px 圆角卡片、全胶囊按钮与全胶囊分段控件",
+  "简洁现代做减法：无多余装饰徽标、无满屏水平横线、无灰蒙蒙色块，清晰外框与轻柔内缝层次分明",
+  "现代字阶与黄金列宽（740px）：打破满屏 14px，控件退半档，深墨黑白对比利落、深色哑光石墨清晰易读",
+  "表单与列表系统理顺：账户额度三列纯文字聚焦、模型 2×5 双列一屏全览、网络三组统一且快速填写单行齐整",
+]
 
-export const SETTINGS_SLICE_DATA: {
-  title: string
-  goal: string
-  baseline: SliceCandidate
-  candidates: SliceCandidate[]
-  checkpoints: string[]
-} = {
-  title: "01 · 设置页（常规 / 模型 / 网络 / 快捷键）",
-  goal: "作为视觉升级第一刀：用结构最规整的设置页把中文桌面排版密度、界面紧凑行高、设置行组合层级（标题 > 控件 > 说明）和控件反馈手感一次跑通。",
-  baseline: {
+/**
+ * 样板页 01 · 纯白现代设置窗口对照工作台：
+ * - 严格保留「纯白主内容区 #FFFFFF + 柔和 16px 白卡 + 全胶囊按钮与分段」核心基因；
+ * - 聚焦对比度、现代字阶、740px 列宽、账户额度锚点、模型 2×5 网格与网络统一表单的系统级提升。
+ */
+export function SettingsSliceBench() {
+  const [tab, setTab] = useState<SettingsTabId>("account")
+
+  const baseline: SliceCandidate = {
     id: "baseline",
-    label: "现状基准（基线 f1240a1）",
-    note: "待补入真实开发版截图",
-    render: () => <SettingsBaselineSlot />,
-  },
-  candidates: [
+    label: "现状基准（f1240a1）",
+    note: "纯白底但描边偏淡 + 满屏 14px + 896px 宽列 + 臃肿列表与拆散网络表单",
+    render: () => <SettingsMockPage variant="baseline" tab={tab} onSelectTab={setTab} />,
+  }
+
+  const candidates: SliceCandidate[] = [
     {
-      id: "candidate-draft",
-      label: "候选稿槽位（待出稿）",
-      note: "整行联动调优，不孤立换类名",
-      render: () => <SettingsCandidatePlaceholder />,
+      id: "pure-modern",
+      label: "纯白现代版",
+      note: "严格纯白画布 + 保留 16px 白卡与全胶囊按钮/分段 + 现代字阶与表单/网格重构",
+      render: () => <PureCardSettingsWindow tab={tab} onSelectTab={setTab} />,
     },
-  ],
-  checkpoints: [
-    "标题、右侧控件、辅助说明三者字号与字重层级清晰，绝不出现控件字比行标题大",
-    "单行标题与短说明采用紧凑界面行高，整行上下留白克制不松散",
-    "分组标题、卡片边界与行分隔线在浅色、深色下层次分明",
-    "按钮、开关、分段控件具备干脆的按压与切换反馈，弹层触发器不抖动",
-  ],
+  ]
+
+  const tabSwitcher = (
+    <div className="inline-flex items-center gap-1 rounded-md border border-border bg-background p-0.5 text-caption" role="tablist" aria-label="设置页签">
+      {SETTINGS_TABS.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="tab"
+          aria-selected={tab === item.id}
+          onClick={() => setTab(item.id)}
+          className={cn(
+            "rounded-xs px-2.5 py-1 font-medium focus-ring",
+            tab === item.id ? "bg-selected text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground",
+          )}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  )
+
+  return (
+    <SliceCompare
+      title="01 · 设置页纯白现代升级对照（保留全胶囊按钮与纯白卡片）"
+      goal="严守「主内容区纯白 #FFFFFF」「保留全胶囊按钮与分段圆角」「简洁现代零多余横线与装饰」，按 1:1 真实窗口比例在「现状基准」与「纯白现代版」间原地瞬切对比。"
+      baseline={baseline}
+      candidates={candidates}
+      checkpoints={CHECKPOINTS}
+      toolbarExtra={tabSwitcher}
+      framePadding={false}
+      defaultViewMode="single"
+    />
+  )
 }
 
-export const 设置页对照: Story = {
+export const 设置页整屏对照: Story = {
   render: () => (
     <Page
-      title="样板页 01 · 设置页"
-      lead="先在真实语境里把这一页调到一眼觉得简洁、现代，再只把改动落进设置页；沉淀出的页头、分组、设置行组合规格将直接复用到后续页面。"
+      title="样板页 01 · 纯白现代设置窗口"
+      lead="保留纯白画布、柔和圆角卡片与全胶囊按钮基因，从对比度、字阶、比例与表单结构做系统级现代精修。"
     >
-      <Section title="现状 vs 候选对照">
-        <SliceCompare {...SETTINGS_SLICE_DATA} />
+      <Section title="现状基准 vs 纯白现代版">
+        <SettingsSliceBench />
       </Section>
     </Page>
   ),
+}
+
+export const 实机基线截图总览: Story = {
+  render: () => {
+    const [theme, setTheme] = useState<"light" | "dark">("light")
+    const shotTabs = SETTINGS_TABS.filter((item) => Boolean(BASELINE_SHOTS[item.id]))
+    return (
+      <Page
+        title="01 · 设置页实机基线（f1240a1）"
+        lead="由隔离开发版 Electron（1280×800，未登录态）采集的真实页面截图，留档作为视觉升级的客观对照基准。"
+      >
+        <div className="flex items-center gap-2">
+          {(
+            [
+              ["light", "浅色实机"],
+              ["dark", "深色实机"],
+            ] as const
+          ).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setTheme(mode)}
+              className={cn(
+                "rounded-full border px-3 py-1 text-caption font-medium focus-ring",
+                theme === mode ? "border-primary bg-primary-subtle text-link" : "border-border bg-surface text-muted-foreground",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {shotTabs.map((item) => (
+            <figure key={item.id} className="flex flex-col gap-2 rounded-lg border border-border bg-surface p-3">
+              <figcaption className="flex items-center justify-between text-control font-medium text-foreground">
+                <span>{item.label}</span>
+                <span className="text-caption text-faint-foreground">{theme === "light" ? "浅色" : "深色"} · f1240a1</span>
+              </figcaption>
+              <img
+                src={BASELINE_SHOTS[item.id]![theme]}
+                alt={`${item.label}（${theme}）`}
+                className="w-full rounded-md border border-border-subtle"
+              />
+            </figure>
+          ))}
+        </div>
+      </Page>
+    )
+  },
 }
