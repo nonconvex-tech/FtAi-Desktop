@@ -207,6 +207,52 @@ function sameBar(left: KLineData | undefined, right: KLineData | undefined) {
 }
 
 /**
+ * 副图图例（指标名与各条线的数值）的几何，与 styles() 里 indicator.tooltip 的字号及 KLineChart 的默认边距一致：
+ * 左右各 8px、上下各 4px，字号 10px，整体距窗格左上角 4px、6px。
+ */
+const LEGEND_FONT_PX = 10;
+const LEGEND_ITEM_MARGIN_X = 16;
+const LEGEND_ROW_HEIGHT = LEGEND_FONT_PX + 8;
+const LEGEND_OFFSET_LEFT = 4;
+const LEGEND_OFFSET_TOP = 6;
+/** 估宽用的样例数值：比常见的「3.26万」「-12.34」都宽，图例换行估得偏多不偏少。 */
+const LEGEND_SAMPLE_VALUE = "-9999.99万";
+
+/**
+ * 副图图例占的高度（像素）：KLineChart 把图例画在窗格里、逐项排布放不下就换行。
+ * itemWidths 为各项文字宽度；窗格宽度未知（≤ 0）时按一行算。
+ */
+export function legendHeight(itemWidths: readonly number[], paneWidth: number): number {
+  let rows = 1,
+    x = LEGEND_OFFSET_LEFT;
+  for (const width of itemWidths) {
+    const item = width + LEGEND_ITEM_MARGIN_X;
+    if (paneWidth > 0 && x > LEGEND_OFFSET_LEFT && x + item > paneWidth) {
+      rows += 1;
+      x = LEGEND_OFFSET_LEFT;
+    }
+    x += item;
+  }
+  return LEGEND_OFFSET_TOP + rows * LEGEND_ROW_HEIGHT;
+}
+
+/** KLineChart y 轴缺省的底部留白比例。 */
+const AXIS_GAP_BOTTOM = 0.1;
+/** 窗格太矮时图例最多占去的高度比例，给柱线留出至少这么多。 */
+const MAX_LEGEND_SHARE = 0.6;
+
+/**
+ * 要让窗格顶部空出 reserve 像素时传给 y 轴的 gap.top（像素，≥ 1）。
+ * KLineChart 把 gap.top 换成比例 t 后加在数据跨度上（realTo += 跨度 × t），顶部空白只占高度的 t / (1 + t + bottom)，
+ * 所以要反解 t = r(1 + bottom) / (1 − r)，r 为 reserve 占窗格高度的比例。高度未知时按 reserve 原样给。
+ */
+export function axisTopGap(reserve: number, paneHeight: number): number {
+  if (paneHeight <= 0) return Math.max(1, reserve);
+  const share = Math.min(reserve / paneHeight, MAX_LEGEND_SHARE);
+  return Math.max(1, ((share * (1 + AXIS_GAP_BOTTOM)) / (1 - share)) * paneHeight);
+}
+
+/**
  * 新旧两份 K 线之间能否只靠末尾增量推送：旧序列除最后一根外都原样保留在原位，
  * 新序列只是改写了旧的最后一根、或在后面追加。返回需要推送的起始下标，不能增量时返回 null。
  */
@@ -461,6 +507,34 @@ export function createKLineChartController(
     if (!zoomable()) {
       chart.overrideXAxis({ scrollZoomEnabled: false });
       chart.overrideYAxis({ scrollZoomEnabled: false });
+    }
+    reserveLegendSpace();
+  }
+
+  let legendCanvas: CanvasRenderingContext2D | null = null;
+  /**
+   * 按副图当前宽度给图例留顶部空白（y 轴 gap.top，≥ 1 时 KLineChart 按像素算）。
+   * 指标重建与图表尺寸变化时重算；数值按样例宽度估，十字线移动时不必重算。
+   */
+  function reserveLegendSpace() {
+    if (!chart) return;
+    legendCanvas ??= document.createElement("canvas").getContext("2d");
+    if (!legendCanvas) return;
+    legendCanvas.font = `${LEGEND_FONT_PX}px ${getComputedStyle(document.documentElement).fontFamily}`;
+    const measure = (value: string) => legendCanvas!.measureText(value).width;
+    for (const pane of indicators().panes) {
+      const paneId = `${PANE_ID_PREFIX}${pane.indicator}`;
+      const widths = [
+        measure(text.t(`stockChart.indicatorInfo.items.${pane.indicator}.name`)),
+        ...pane.lines.map((line) =>
+          measure(`${stockIndicatorLineLabel(text.t, line)}: ${LEGEND_SAMPLE_VALUE}`),
+        ),
+      ];
+      const size = chart.getSize(paneId, "main");
+      chart.overrideYAxis({
+        paneId,
+        gap: { top: axisTopGap(legendHeight(widths, size?.width ?? 0), size?.height ?? 0) },
+      });
     }
   }
 
@@ -914,6 +988,7 @@ export function createKLineChartController(
     element.addEventListener("mouseleave", mouseleave);
     resizeObserver = new ResizeObserver(() => {
       chart?.resize();
+      reserveLegendSpace();
       // 只读时宽度一变就重新铺满。
       if (!zoomable()) applyInitialWindow();
     });
