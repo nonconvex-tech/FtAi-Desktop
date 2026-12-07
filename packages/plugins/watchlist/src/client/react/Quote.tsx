@@ -379,9 +379,9 @@ export function MarketQuoteList({
       aria-label={t("detail.aside.sections.trade")}
     >
       {rows.map((row) => (
-        <div key={row.key} className="flex min-w-0 justify-between gap-2">
-          <dt className="truncate text-muted-foreground">{row.label}</dt>
-          <dd className={cn("shrink-0", row.className)}>{row.value}</dd>
+        <div key={row.key} className="flex min-w-0 flex-wrap justify-between gap-x-2">
+          <dt className="whitespace-nowrap text-muted-foreground">{row.label}</dt>
+          <dd className={cn("ml-auto shrink-0", row.className)}>{row.value}</dd>
         </div>
       ))}
     </dl>
@@ -616,8 +616,8 @@ export function QuotePanel(props: QuotePanelProps) {
                 : "border-b @min-[18rem]:sticky @min-[18rem]:self-start @min-[18rem]:-mr-px @min-[18rem]:border-r @min-[18rem]:border-b-0",
             )}
           >
-            {/* 数值不换行：行高固定为 h-5，换行的第二行会叠到下一档上。 */}
-            <div className="grid grid-cols-[max-content_minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2 whitespace-nowrap text-2xs leading-4 tabular-nums">
+            {/* 数值不换行：行高固定为 h-5，换行的第二行会叠到下一档上。右列按内容定宽（「跌停 1,361.70」），窄栏里先压缩左列的留白，不截断右列标签。 */}
+            <div className="grid grid-cols-[max-content_minmax(0,1fr)_auto] items-center gap-x-2 whitespace-nowrap text-2xs leading-4 tabular-nums">
               {depthSummaryRows.map((row) => (
                 <Fragment key={row.left.key}>
                   <span className="flex h-5 items-center text-muted-foreground">
@@ -737,14 +737,15 @@ export function QuotePanel(props: QuotePanelProps) {
                       }))
                     : []),
                 ].map((row) => (
+                  // 标签不截断：栏太窄放不下「标签 数值」时，数值折到下一行靠右，而不是把标签截成「52...」。
                   <div
                     key={row.key}
-                    className="flex min-w-0 justify-between gap-2"
+                    className="flex min-w-0 flex-wrap justify-between gap-x-2"
                   >
-                    <dt className="truncate text-muted-foreground">
+                    <dt className="whitespace-nowrap text-muted-foreground">
                       <Term label={row.label} hint={row.hint}></Term>
                     </dt>
-                    <dd className={cn("shrink-0", row.class)}>{row.value}</dd>
+                    <dd className={cn("ml-auto shrink-0", row.class)}>{row.value}</dd>
                   </div>
                 ))}
               </dl>
@@ -765,12 +766,12 @@ export function QuotePanel(props: QuotePanelProps) {
                 {fieldRows(VALUATION_FIELDS).map((row) => (
                   <div
                     key={row.key}
-                    className="flex min-w-0 justify-between gap-2"
+                    className="flex min-w-0 flex-wrap justify-between gap-x-2"
                   >
-                    <dt className="truncate text-muted-foreground">
+                    <dt className="whitespace-nowrap text-muted-foreground">
                       <Term label={row.label} hint={row.hint}></Term>
                     </dt>
-                    <dd className={cn("shrink-0", row.class)}>{row.value}</dd>
+                    <dd className={cn("ml-auto shrink-0", row.class)}>{row.value}</dd>
                   </div>
                 ))}
               </dl>
@@ -1237,7 +1238,7 @@ export function DetailAside(props: DetailAsideProps) {
                 }
                 className={cn(
                   "flex min-h-0 flex-1 flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain",
-                  columnIndex === 1 && "scrollbar-none pr-2",
+                  columnIndex === 1 && "pr-2",
                 )}
                 style={Object.assign(
                   {},
@@ -1328,15 +1329,15 @@ export function DetailAside(props: DetailAsideProps) {
                             {fieldRows(sectionFields(section)).map((row) => (
                               <div
                                 key={row.key}
-                                className="flex min-w-0 justify-between gap-2"
+                                className="flex min-w-0 flex-wrap justify-between gap-x-2"
                               >
-                                <dt className="truncate text-muted-foreground">
+                                <dt className="whitespace-nowrap text-muted-foreground">
                                   <Term
                                     label={row.label}
                                     hint={row.hint}
                                   ></Term>
                                 </dt>
-                                <dd className={cn("shrink-0", row.class)}>
+                                <dd className={cn("ml-auto shrink-0", row.class)}>
                                   {row.value}
                                 </dd>
                               </div>
@@ -1355,12 +1356,12 @@ export function DetailAside(props: DetailAsideProps) {
                             {rangeRows().map((row) => (
                               <div
                                 key={row.key}
-                                className="flex min-w-0 justify-between gap-2"
+                                className="flex min-w-0 flex-wrap justify-between gap-x-2"
                               >
-                                <dt className="truncate text-muted-foreground">
+                                <dt className="whitespace-nowrap text-muted-foreground">
                                   {row.label}
                                 </dt>
-                                <dd className={cn("shrink-0", row.class)}>
+                                <dd className={cn("ml-auto shrink-0", row.class)}>
                                   {row.value}
                                 </dd>
                               </div>
@@ -1459,12 +1460,12 @@ export function DetailAside(props: DetailAsideProps) {
                             {disclosureRows().map((row) => (
                               <div
                                 key={row.label}
-                                className="flex min-w-0 justify-between gap-2"
+                                className="flex min-w-0 flex-wrap justify-between gap-x-2"
                               >
-                                <dt className="truncate text-muted-foreground">
+                                <dt className="whitespace-nowrap text-muted-foreground">
                                   {row.label}
                                 </dt>
-                                <dd className="shrink-0">{row.value}</dd>
+                                <dd className="ml-auto shrink-0">{row.value}</dd>
                               </div>
                             ))}
                           </dl>
@@ -1681,7 +1682,7 @@ export function DetailAside(props: DetailAsideProps) {
                     id={asidePanelId("dividends")}
                     role="tabpanel"
                     aria-labelledby={asideTabId("dividends")}
-                    className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain px-2"
+                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2"
                     style={Object.assign(
                       {},
                       currentTab === "dividends" ? {} : { display: "none" },

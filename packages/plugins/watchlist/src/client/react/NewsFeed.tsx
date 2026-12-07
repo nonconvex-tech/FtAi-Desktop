@@ -158,7 +158,7 @@ export function NewsFeed({
     >
       <div
         ref={root}
-        className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain pr-2"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-2"
       >
         {/* 空态、未登录与出错的提示补 pl-2，与分红面板（px-2）同宽居中，切换 Tab 时位置不跳。 */}
         {status === "loading" ? (
