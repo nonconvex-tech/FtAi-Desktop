@@ -370,6 +370,7 @@ const enUS = {
       related: 'Related stocks',
       constituents: 'Constituents',
       constituentsLimit: 'First {count}',
+      depthMeasure: { label: 'Order size', volume: 'Vol', amount: 'Amt', volumeHint: 'Order volume (lots)', amountHint: 'Order amount (CNY)' },
       tabs: {
         label: 'Profile sections',
         basic: 'Basic',

@@ -368,6 +368,7 @@ const zhCN = {
       related: '相关股票',
       constituents: '成分股',
       constituentsLimit: '前 {count} 只',
+      depthMeasure: { label: '挂单显示', volume: '量', amount: '额', volumeHint: '挂单量（手）', amountHint: '挂单金额（元）' },
       tabs: {
         label: '资料栏目',
         basic: '基本',
