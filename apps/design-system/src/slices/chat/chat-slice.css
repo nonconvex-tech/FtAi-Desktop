@@ -1,0 +1,1598 @@
+/*
+ * 03 · 大框架、侧栏与主对话壳层高保真样板页样式
+ * - baseline（现状基准）：按真实 Electron 开发版浅/深色实测像素 1:1 还原。
+ * - plan-c-plus（方案 C+ · 极简纯中性版）：
+ *   100% 沿用原版零色偏纯中性色板（浅色 #f9f9f9 底板 + #ffffff 纯白画布；深色 #090909 纯黑底板 + #121212 主画布 + #1f1f1f 输入卡）
+ *   与原版透明 scrim 按钮态、14px 疏朗字阶、24px 大圆角空气感输入框；
+ *   只做结构减法：去 52px Icon Rail、一级入口同构竖排、保留全宽顶栏、主画布独立浮起、去掉多余竖线/横线/白底浮块。
+ */
+
+.vch-root {
+  /* ── 浅色现状基准（真机实测） ── */
+  --vch-shell-bg: #f9f9f9;
+  --vch-sidebar-bg: #fdfdfd;
+  --vch-page-bg: #ffffff;
+  --vch-card-bg: #ffffff;
+  --vch-status-bg: #ffffff;
+  --vch-cap-bg: #f8f8f8;
+  --vch-recess-bg: #f6f6f6;
+  --vch-elevated-bg: #ffffff;
+  --vch-fg: oklch(0.205 0 0);
+  --vch-sidebar-fg: oklch(0.35 0 0);
+  --vch-muted: oklch(0.52 0 0);
+  --vch-faint: color-mix(in oklab, oklch(0.205 0 0) 37.5%, transparent);
+  --vch-placeholder: color-mix(in oklab, oklch(0.52 0 0) 35%, transparent);
+  --vch-border: color-mix(in oklab, oklch(0.205 0 0) 8%, transparent);
+  --vch-border-card: color-mix(in oklab, oklch(0.205 0 0) 8.5%, transparent);
+  --vch-border-strong: color-mix(in oklab, oklch(0.205 0 0) 12%, transparent);
+  --vch-divider: color-mix(in oklab, oklch(0.205 0 0) 6%, transparent);
+  --vch-row-hover: color-mix(in oklab, oklch(0.205 0 0) 4.5%, transparent);
+  --vch-row-active: color-mix(in oklab, oklch(0.205 0 0) 7.5%, transparent);
+  --vch-brand: oklch(0.585 0.2 257);
+  --vch-brand-fg: oklch(0.585 0.2 257);
+  --vch-brand-soft: color-mix(in oklch, oklch(0.585 0.2 257) 12%, transparent);
+  --vch-success: oklch(0.575 0.15 156);
+  --vch-success-soft: color-mix(in oklch, oklch(0.575 0.15 156) 12%, transparent);
+  --vch-danger: oklch(0.637 0.237 26);
+  --vch-user-bubble: color-mix(in oklab, oklch(0.205 0 0) 5%, transparent);
+  --vch-composer-shadow: 0 0 0 1px rgb(0 0 0 / 4%), 0 2px 8px 0 rgb(0 0 0 / 4%), 0 4px 40px 4px rgb(0 0 0 / 2.5%);
+  --vch-composer-focus-shadow: 0 0 0 1px rgb(0 0 0 / 7.5%), 0 4px 16px 0 rgb(0 0 0 / 5.5%), 0 4px 40px 4px rgb(0 0 0 / 3%);
+  --vch-composer-radius: 24px;
+  --vch-summary-shadow: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 2px 10px rgb(0 0 0 / 7%);
+  --vch-page-shadow: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 4px 16px rgb(0 0 0 / 5%);
+  --vch-nav-size: 14px;
+  --vch-sec-size: 13px;
+  --vch-row-radius: 10px;
+  --vch-traj-size: 13.5px;
+  --vch-toolbar-fg: color-mix(in oklab, oklch(0.52 0 0) 72%, transparent);
+
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-weight: 430;
+  color: var(--vch-fg);
+  -webkit-font-smoothing: antialiased;
+}
+
+.dark .vch-root {
+  /* ── 深色现状基准（真实 macOS 默认态） ── */
+  --vch-shell-bg: #242424;
+  --vch-sidebar-bg: #181818;
+  --vch-page-bg: #121212;
+  --vch-card-bg: #1f1f1f;
+  --vch-status-bg: #1f1f1f;
+  --vch-cap-bg: #181818;
+  --vch-recess-bg: #171717;
+  --vch-elevated-bg: #262626;
+  --vch-fg: oklch(0.89 0 0);
+  --vch-sidebar-fg: oklch(0.89 0 0);
+  --vch-muted: oklch(0.68 0 0);
+  --vch-faint: color-mix(in oklab, oklch(0.89 0 0) 37.5%, transparent);
+  --vch-placeholder: color-mix(in oklab, oklch(0.68 0 0) 35%, transparent);
+  --vch-border: oklch(1 0 0 / 8%);
+  --vch-border-card: oklch(1 0 0 / 8.5%);
+  --vch-border-strong: oklch(1 0 0 / 15%);
+  --vch-divider: oklch(1 0 0 / 6%);
+  --vch-row-hover: rgb(255 255 255 / 5%);
+  --vch-row-active: rgb(255 255 255 / 8%);
+  --vch-brand: oklch(0.62 0.2 257);
+  --vch-brand-fg: oklch(0.62 0.2 257);
+  --vch-brand-soft: color-mix(in oklch, oklch(0.62 0.2 257) 18%, transparent);
+  --vch-success: oklch(0.845 0.143 164.978);
+  --vch-success-soft: color-mix(in oklch, oklch(0.845 0.143 164.978) 14%, transparent);
+  --vch-danger: oklch(0.66 0.226 26);
+  --vch-user-bubble: color-mix(in oklab, oklch(0.89 0 0) 6%, transparent);
+  --vch-composer-shadow: inset 0 0 1px 0 rgb(255 255 255 / 15%);
+  --vch-composer-focus-shadow: inset 0 0 1px 0 rgb(255 255 255 / 24%);
+  --vch-summary-shadow: 0 0 0 0.5px rgb(0 0 0 / 40%), 0 2px 10px rgb(0 0 0 / 35%), inset 0 0.5px 0 rgb(255 255 255 / 5%);
+  --vch-page-shadow: 0 0 0 0.5px rgb(255 255 255 / 6%), 0 4px 16px rgb(0 0 0 / 15%);
+  --vch-toolbar-fg: color-mix(in oklab, oklch(0.68 0 0) 72%, transparent);
+}
+
+/* ── 方案 C+（原版零色偏纯中性色 + 极简 scrim 按钮态，只做结构减法） ──────────── */
+
+.vch-root[data-variant="plan-c-plus"] {
+  /* 100% 沿用原版极净中性 #f9f9f9 底板 + 纯白 #ffffff 独立大画布，绝不掺冷灰蓝灰 */
+  --vch-shell-bg: #f9f9f9;
+  --vch-sidebar-bg: transparent;
+  --vch-page-bg: #ffffff;
+  --vch-row-hover: rgb(0 0 0 / 4.5%);
+  --vch-row-active: rgb(0 0 0 / 7.5%);
+  --vch-page-shadow: 0 0 0 0.5px rgb(0 0 0 / 6%), 0 2px 12px rgb(0 0 0 / 3%);
+  --vch-nav-size: 14px;
+  --vch-sec-size: 12.5px;
+  --vch-row-radius: 10px;
+}
+
+.dark .vch-root[data-variant="plan-c-plus"] {
+  /* 沿用原版最好看的深色纯中性炭黑：底板 #0a0a0a → 主画布 #121212 (oklch 0.185) → 输入卡 #1f1f1f (oklch 0.24) */
+  --vch-shell-bg: #0a0a0a;
+  --vch-sidebar-bg: transparent;
+  --vch-page-bg: #121212;
+  --vch-card-bg: #1f1f1f;
+  --vch-cap-bg: #181818;
+  --vch-row-hover: rgb(255 255 255 / 6%);
+  --vch-row-active: rgb(255 255 255 / 10%);
+  --vch-brand-fg: oklch(0.79 0.12 257);
+  --vch-brand-soft: color-mix(in oklch, oklch(0.62 0.2 257) 20%, transparent);
+  --vch-page-shadow: 0 0 0 0.5px rgb(255 255 255 / 7%), 0 4px 16px rgb(0 0 0 / 28%);
+}
+
+/* ── 窗口外框与全宽顶栏（44px） ───────────────────────────────────────────────── */
+
+.vch-window {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 760px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--vch-border-card);
+  background: var(--vch-shell-bg);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 8%);
+}
+
+.dark .vch-window {
+  box-shadow: 0 16px 42px rgb(0 0 0 / 48%);
+}
+
+.vch-titlebar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 44px;
+  flex-shrink: 0;
+  padding: 0 10px 0 16px;
+  user-select: none;
+}
+
+.vch-traffic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 18px;
+  flex-shrink: 0;
+}
+
+.vch-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 9999px;
+}
+.vch-dot.is-red { background: #ff5f57; }
+.vch-dot.is-yellow { background: #febc2e; }
+.vch-dot.is-green { background: #28c840; }
+
+.vch-win-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.vch-win-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: color-mix(in oklab, var(--vch-fg) 50%, transparent);
+  cursor: pointer;
+}
+
+.vch-win-btn:hover:not(:disabled) {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+.vch-win-btn[aria-pressed="true"] {
+  background: var(--vch-row-active);
+  color: var(--vch-fg);
+}
+
+.vch-win-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+/* 顶栏工作区槽位：侧栏展开时左缘精准对齐下方主画布左缘 */
+.vch-toolbar-slot {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  height: 32px;
+  margin-left: 12px;
+  padding-left: 12px;
+  border-left: 0.5px solid var(--vch-border);
+  gap: 8px;
+}
+
+.vch-root[data-variant="plan-c-plus"] .vch-titlebar.is-sidebar-open .vch-toolbar-slot {
+  margin-left: 74px;
+  padding-left: 10px;
+}
+
+.vch-root[data-variant="baseline"] .vch-titlebar.is-sidebar-open .vch-toolbar-slot {
+  margin-left: 146px;
+  padding-left: 10px;
+}
+
+.vch-toolbar-slot.is-empty {
+  border-left: 0;
+  padding-left: 0;
+  margin-left: 0 !important;
+  justify-content: flex-end;
+}
+
+.vch-toolbar-slot.is-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  padding-left: 0;
+  border-left: 0;
+  gap: 0;
+}
+
+.vch-toolbar-main {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 12px 8px;
+  border-left: 0.5px solid var(--vch-border);
+}
+
+.vch-toolbar-tabs {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  padding-inline: 8px 2px;
+  border-left: 0.5px solid var(--vch-border);
+}
+
+.vch-thread-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--vch-fg);
+}
+
+.vch-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.vch-toolbar-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  font-size: 12.5px;
+  color: var(--vch-muted);
+  cursor: pointer;
+}
+
+.vch-toolbar-pill:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+/* 顶栏能力中心分页：纯透明柔底选中态（零白方块投影） */
+.vch-cap-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.vch-cap-tab {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--vch-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vch-cap-tab:hover {
+  color: var(--vch-fg);
+  background: var(--vch-row-hover);
+}
+
+.vch-cap-tab[aria-selected="true"] {
+  background: var(--vch-row-active);
+  color: var(--vch-fg);
+}
+
+/* ── 主体布局 ─────────────────────────────────────────────────────────────────── */
+
+.vch-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 0 6px 6px 0;
+}
+
+.vch-root[data-variant="plan-c-plus"] .vch-body {
+  padding: 0 8px 8px 10px;
+  gap: 8px;
+}
+
+/* 现状 52px Icon Rail */
+.vch-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  width: 52px;
+  flex-shrink: 0;
+  padding: 8px 8px 4px;
+}
+
+.vch-rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.vch-rail-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: color-mix(in oklab, var(--vch-fg) 50%, transparent);
+  cursor: pointer;
+}
+
+.vch-rail-btn:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+.vch-rail-btn[aria-current="page"] {
+  background: var(--vch-row-active);
+  color: var(--vch-fg);
+}
+
+.vch-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  background: var(--vch-brand-soft);
+  color: var(--vch-brand-fg);
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.vch-baseline-surface {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--vch-sidebar-bg);
+  box-shadow: var(--vch-page-shadow);
+}
+
+/* 方案 C+：右侧独立四圆角纯白/深黑画布 */
+.vch-canvas {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--vch-page-bg);
+  box-shadow: var(--vch-page-shadow);
+}
+
+/* ── 侧栏（保留原版 14px 疏朗大气感、无硬横线切割） ──────────────────────────── */
+
+.vch-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 280px;
+  flex-shrink: 0;
+  min-height: 0;
+  padding: 0 4px 4px;
+  background: transparent;
+  color: var(--vch-sidebar-fg);
+}
+
+.vch-root[data-variant="plan-c-plus"] .vch-sidebar {
+  width: 252px;
+  padding: 0 2px 2px 0;
+}
+
+.vch-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 52px;
+  padding: 0 4px 0 8px;
+  flex-shrink: 0;
+}
+
+.vch-root[data-variant="plan-c-plus"] .vch-sidebar-head {
+  height: 44px;
+  padding: 0 2px 0 8px;
+  margin-bottom: 4px;
+}
+
+.vch-brand-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--vch-fg);
+}
+
+.vch-brand-mark {
+  width: 18px;
+  height: 18px;
+  color: var(--vch-brand);
+}
+
+.dark .vch-brand-mark {
+  color: var(--vch-fg);
+}
+
+.vch-beta-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 16px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: var(--vch-row-hover);
+  color: var(--vch-sidebar-fg);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.vch-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.vch-attn-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: color-mix(in oklab, var(--vch-fg) 50%, transparent);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.vch-attn-btn:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+.vch-attn-btn[aria-pressed="true"] {
+  background: var(--vch-row-active);
+  color: var(--vch-fg);
+}
+
+/* 方案 C+ 一级竖排入口组：与原版「新对话」完全一致的极简行，下面靠自然留白呼吸而非黑横线 */
+.vch-primary-nav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 2px 14px;
+  flex-shrink: 0;
+}
+
+.vch-more-popover {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: calc(100% - 10px);
+  z-index: 30;
+  border-radius: 12px;
+  padding: 5px;
+  background: var(--vch-elevated-bg);
+  box-shadow: 0 0 0 0.5px var(--vch-border-card), 0 8px 24px rgb(0 0 0 / 12%);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.dark .vch-more-popover {
+  box-shadow: 0 0 0 0.5px var(--vch-border-strong), 0 12px 28px rgb(0 0 0 / 48%);
+}
+
+.vch-sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 2px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.vch-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: var(--vch-sec-size);
+  font-weight: 500;
+  color: var(--vch-faint);
+}
+
+.vch-sec-head-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  opacity: 0.65;
+}
+
+.vch-sec-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 3px;
+}
+
+.vch-tree-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 1px;
+}
+
+.vch-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 31px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--vch-row-radius);
+  background: transparent;
+  color: var(--vch-sidebar-fg);
+  font-size: var(--vch-nav-size);
+  font-weight: 430;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vch-row:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+.vch-row[data-active="true"] {
+  background: var(--vch-row-active);
+  color: var(--vch-fg);
+}
+
+.vch-row.is-nested {
+  padding-left: 33px;
+}
+
+.vch-row.is-multiline {
+  align-items: flex-start;
+  padding-block: 6px;
+}
+
+.vch-row-title-wrap {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.vch-row-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vch-row-sub {
+  font-size: 11.5px;
+  color: var(--vch-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vch-row-hover-actions {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.vch-row:hover .vch-row-hover-actions {
+  display: inline-flex;
+}
+
+.vch-row:hover .vch-row-status-hide {
+  display: none;
+}
+
+.vch-row-mini-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--vch-muted);
+}
+
+.vch-row-mini-icon:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+.vch-status-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.vch-status-pill.is-question {
+  background: var(--vch-brand-soft);
+  color: var(--vch-brand-fg);
+}
+
+.vch-status-pill.is-approval {
+  background: var(--vch-success-soft);
+  color: var(--vch-success);
+}
+
+.vch-unread-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--vch-brand);
+  flex-shrink: 0;
+}
+
+.vch-device-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: #22c55e;
+  flex-shrink: 0;
+}
+
+.vch-device-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 9999px;
+  background: var(--vch-row-hover);
+  color: var(--vch-muted);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.vch-root[data-variant="baseline"] .vch-device-tag {
+  border-radius: 4px;
+}
+
+/* 方案 C+ 底部脚栏：零硬横线，靠干净留白与透明按钮收口 */
+.vch-sidebar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 40px;
+  padding: 4px 2px 0;
+  flex-shrink: 0;
+}
+
+.vch-account-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+  height: 34px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--vch-sidebar-fg);
+  font-size: 13.5px;
+  font-weight: 460;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vch-account-trigger:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+.vch-footer-icons {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.vch-footer-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: color-mix(in oklab, var(--vch-fg) 50%, transparent);
+  cursor: pointer;
+}
+
+.vch-footer-icon-btn:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+.vch-footer-icon-btn[aria-current="page"] {
+  background: var(--vch-row-active);
+  color: var(--vch-fg);
+}
+
+.vch-footer-online-dot {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: #22c55e;
+  box-shadow: 0 0 0 1.5px var(--vch-shell-bg);
+}
+
+.vch-subsidebar-title {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 8px;
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--vch-fg);
+}
+
+/* ── 主对话区、空态居中、消息流与输入框 ──────────────────────────────────────── */
+
+.vch-main-split {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--vch-page-bg);
+}
+
+.vch-baseline-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  background: var(--vch-page-bg);
+  border-left: 0.5px solid var(--vch-border);
+}
+
+.vch-baseline-main.is-full {
+  border-left: 0;
+}
+
+.vch-chat-col {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--vch-page-bg);
+}
+
+/* 方案 C+ 空态：标题 + 原版空气感大圆角输入框居中聚合 */
+.vch-intro-centered {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 28px 68px;
+  gap: 26px;
+}
+
+.vch-intro-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+
+.vch-intro-stage-baseline {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  padding: 24px 24px 48px;
+}
+
+.vch-intro-mark {
+  width: 48px;
+  height: 48px;
+  border: 0;
+  background: transparent;
+  color: var(--vch-fg);
+  opacity: 0.3;
+  cursor: pointer;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms ease;
+}
+
+.vch-intro-mark:hover {
+  opacity: 0.45;
+}
+
+.vch-intro-mark.is-bouncing {
+  transform: translateY(-6px) scale(1.06);
+}
+
+.vch-intro-title {
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1.2;
+  color: var(--vch-fg);
+  margin: 0;
+}
+
+.vch-chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 22px 28px 16px;
+}
+
+.vch-chat-col.has-summary .vch-chat-scroll {
+  padding-right: 256px;
+}
+
+.vch-chat-inner {
+  width: 100%;
+  max-width: 736px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.vch-user-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.vch-user-bubble {
+  max-width: 70%;
+  padding: 10px 16px;
+  border-radius: 22px;
+  background: var(--vch-user-bubble);
+  color: var(--vch-fg);
+  font-size: 14px;
+  line-height: 1.625;
+}
+
+.vch-assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vch-turn-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: fit-content;
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  margin-left: -4px;
+  border-radius: 6px;
+  font-size: var(--vch-traj-size);
+  font-weight: 500;
+  color: var(--vch-muted);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.vch-turn-toggle:hover {
+  color: var(--vch-fg);
+}
+
+.vch-traj-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--vch-divider);
+}
+
+.vch-traj-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--vch-traj-size);
+  color: var(--vch-muted);
+}
+
+.vch-cmd-card {
+  border-radius: 12px;
+  border: 1px solid var(--vch-border);
+  background: var(--vch-recess-bg);
+  overflow: hidden;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.vch-cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--vch-divider);
+  font-size: 11px;
+  color: var(--vch-muted);
+}
+
+.vch-cmd-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--vch-muted);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.vch-cmd-copy:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+.vch-cmd-body {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--vch-fg);
+  white-space: pre-wrap;
+}
+
+.vch-turn-divider {
+  border: 0;
+  border-top: 1px solid var(--vch-divider);
+  margin: 2px 0;
+}
+
+.vch-prose {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--vch-fg);
+}
+
+.vch-prose p + p {
+  margin-top: 10px;
+}
+
+.vch-prose ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  list-style: disc;
+}
+
+.vch-prose li + li {
+  margin-top: 4px;
+}
+
+.vch-inline-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--vch-row-hover);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12.5px;
+}
+
+.vch-msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: 2px;
+  color: var(--vch-faint);
+  font-size: 11.5px;
+}
+
+.vch-msg-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vch-muted);
+  cursor: pointer;
+}
+
+.vch-msg-action-btn:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+/* 右上角摘要停靠浮卡 */
+.vch-summary-card {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  width: 224px;
+  border-radius: 16px;
+  background: var(--vch-card-bg);
+  box-shadow: var(--vch-summary-shadow);
+  overflow: hidden;
+  z-index: 10;
+}
+
+.vch-summary-sec {
+  padding: 10px 10px 8px;
+}
+
+.vch-summary-sec + .vch-summary-sec {
+  border-top: 1px solid var(--vch-divider);
+}
+
+.vch-summary-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 6px 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--vch-muted);
+}
+
+.vch-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vch-fg);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.vch-summary-row:hover {
+  background: var(--vch-row-hover);
+}
+
+.vch-summary-meta {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--vch-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 原版大圆角空气感输入框体系 ──────────────────────────────────────────────── */
+
+.vch-composer-dock {
+  flex-shrink: 0;
+  padding: 0 28px 16px;
+}
+
+.vch-chat-col.has-summary .vch-composer-dock {
+  padding-right: 256px;
+}
+
+.vch-composer-shell {
+  width: 100%;
+  max-width: 736px;
+  margin: 0 auto;
+  position: relative;
+}
+
+.vch-status-cap {
+  position: relative;
+  z-index: 0;
+  margin: 0 16px -16px;
+  padding: 8px 12px 22px;
+  border-radius: 16px 16px 0 0;
+  background: var(--vch-status-bg);
+  border: 1px solid var(--vch-border);
+  border-bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--vch-muted);
+}
+
+.vch-composer-cap {
+  position: relative;
+  z-index: 0;
+  margin: 0 13px -16px;
+  padding: 5px 6px 21px;
+  border-radius: 16px 16px 0 0;
+  background: var(--vch-cap-bg);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vch-cap-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--vch-fg);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.vch-cap-chip:hover {
+  background: var(--vch-row-hover);
+}
+
+.vch-cap-chip.is-muted {
+  color: var(--vch-muted);
+}
+
+.vch-composer-card {
+  position: relative;
+  z-index: 1;
+  border-radius: var(--vch-composer-radius);
+  border: 0;
+  background: var(--vch-card-bg);
+  box-shadow: var(--vch-composer-shadow);
+  transition: box-shadow 150ms ease;
+}
+
+.vch-composer-card:focus-within {
+  box-shadow: var(--vch-composer-focus-shadow);
+}
+
+.vch-composer-input {
+  display: block;
+  width: 100%;
+  min-height: 58px;
+  max-height: 112px;
+  resize: none;
+  border: 0;
+  background: transparent;
+  padding: 13px 15px 4px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 430;
+  line-height: 1.5;
+  color: var(--vch-fg);
+  outline: none;
+}
+
+.vch-composer-input::placeholder {
+  color: var(--vch-placeholder);
+}
+
+.vch-composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 9px 9px;
+}
+
+.vch-tool-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.vch-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--vch-toolbar-fg);
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.vch-tool-btn.is-icon {
+  width: 28px;
+  padding: 0;
+  justify-content: center;
+  color: var(--vch-fg);
+}
+
+.vch-tool-btn:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+.vch-tool-btn.is-active {
+  color: var(--vch-fg);
+}
+
+.vch-data-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 9999px;
+  background: var(--vch-brand-soft);
+  color: var(--vch-brand-fg);
+  font-size: 10px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.vch-context-ring {
+  width: 15px;
+  height: 15px;
+  border-radius: 9999px;
+  background: conic-gradient(var(--vch-brand) 38%, var(--vch-border-strong) 0);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 4px;
+}
+
+.vch-context-ring::after {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: var(--vch-card-bg);
+}
+
+.vch-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--vch-fg);
+  color: var(--vch-page-bg);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.vch-send-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+/* 审批交互卡 */
+.vch-approval-card {
+  border-radius: 18px;
+  background: var(--vch-card-bg);
+  box-shadow: var(--vch-composer-shadow);
+  overflow: hidden;
+}
+
+.vch-approval-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 15px 8px;
+}
+
+.vch-approval-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--vch-fg);
+}
+
+.vch-approval-body {
+  padding: 0 15px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vch-approval-code {
+  border-radius: 10px;
+  border: 1px solid var(--vch-border);
+  background: var(--vch-recess-bg);
+  padding: 9px 11px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vch-fg);
+}
+
+.vch-approval-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 15px;
+  border-top: 1px solid var(--vch-divider);
+}
+
+.vch-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 13px;
+  border-radius: 9999px;
+  border: 1px solid var(--vch-border-strong);
+  background: var(--vch-card-bg);
+  color: var(--vch-fg);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vch-pill-btn:hover {
+  background: var(--vch-row-hover);
+}
+
+.vch-pill-btn.is-primary {
+  border-color: transparent;
+  background: var(--vch-fg);
+  color: var(--vch-page-bg);
+}
+
+.vch-pill-btn.is-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--vch-muted);
+}
+
+/* ── 插件页 & 设置页内嵌纯白预览 ──────────────────────────────────────────────── */
+
+.vch-embedded-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 36px 32px;
+}
+
+.vch-embedded-col {
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.vch-embedded-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.vch-embedded-h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--vch-fg);
+}
+
+.vch-embedded-desc {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--vch-muted);
+}
+
+.vch-embedded-card {
+  border-radius: 16px;
+  border: 1px solid var(--vch-border-card);
+  background: var(--vch-card-bg);
+  overflow: hidden;
+}
+
+.vch-embedded-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 13px 16px;
+}
+
+.vch-embedded-row + .vch-embedded-row {
+  border-top: 1px solid var(--vch-divider);
+}
+
+.vch-embedded-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-radius: 16px;
+  border: 1px solid var(--vch-border-card);
+  background: var(--vch-card-bg);
+  overflow: hidden;
+}
+
+.vch-embedded-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--vch-divider);
+}
+
+.vch-embedded-cell:nth-child(odd) {
+  border-right: 1px solid var(--vch-divider);
+}
+
+.vch-embedded-cell:nth-last-child(-n + 2) {
+  border-bottom: 0;
+}
+
+/* ── 右侧分屏面板 ─────────────────────────────────────────────────────────────── */
+
+.vch-side-panel {
+  width: 340px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 0.5px solid var(--vch-border);
+  background: var(--vch-page-bg);
+}
+
+.vch-tab-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vch-muted);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.vch-tab-pill:hover {
+  background: var(--vch-row-hover);
+  color: var(--vch-fg);
+}
+
+.vch-tab-pill[aria-selected="true"] {
+  background: var(--vch-row-active);
+  color: var(--vch-fg);
+  font-weight: 500;
+}
+
+.vch-diff-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vch-diff-file {
+  border-radius: 12px;
+  border: 1px solid var(--vch-border-card);
+  background: var(--vch-card-bg);
+  overflow: hidden;
+}
+
+.vch-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--vch-divider);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.vch-diff-lines {
+  padding: 6px 0;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.vch-diff-line {
+  padding: 1px 11px;
+  white-space: pre;
+}
+
+.vch-diff-line.is-add {
+  background: rgb(34 197 94 / 11%);
+  color: var(--vch-success);
+}
+
+.vch-diff-line.is-del {
+  background: rgb(239 68 68 / 10%);
+  color: var(--vch-danger);
+}

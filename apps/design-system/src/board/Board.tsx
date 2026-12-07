@@ -9,6 +9,7 @@ import { QuoteTicker } from "../patterns/QuoteTicker"
 import { SettingsSliceBench } from "../slices/SettingsSlice.stories"
 import { PluginsSliceBench } from "../slices/PluginsSlice.stories"
 import { SubpagesSliceBench } from "../slices/SubpagesSlice.stories"
+import { ChatSliceBench } from "../slices/ChatSlice.stories"
 
 /*
  * 视觉升级工作台展板：
@@ -44,8 +45,8 @@ const PRINCIPLES = [
 const SLICE_STEPS: { id: "plugins" | "subpages" | "settings" | "chat" | "market"; num: string; name: string; tag: string; ready?: boolean }[] = [
   { id: "settings", num: "01", name: "设置页", tag: "已定稿", ready: true },
   { id: "plugins", num: "02", name: "插件、设备与助手", tag: "已定稿", ready: true },
-  { id: "subpages", num: "02b", name: "内页与子视图", tag: "当前评审", ready: true },
-  { id: "chat", num: "03", name: "侧栏与主对话", tag: "后续" },
+  { id: "subpages", num: "02b", name: "内页与子视图", tag: "已定稿", ready: true },
+  { id: "chat", num: "03", name: "侧栏与主对话", tag: "已定稿", ready: true },
   { id: "market", num: "04", name: "金融自选视图", tag: "后续" },
 ]
 
@@ -136,7 +137,7 @@ function MotionPanel() {
 }
 
 export function Board() {
-  const [activeSlice, setActiveSlice] = useState<"plugins" | "subpages" | "settings">("subpages")
+  const [activeSlice, setActiveSlice] = useState<"plugins" | "subpages" | "settings" | "chat">("chat")
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
@@ -154,14 +155,14 @@ export function Board() {
             <ol className="flex flex-wrap gap-2">
               {SLICE_STEPS.map((step) => {
                 const isCurrent = step.id === activeSlice
-                const clickable = step.id === "plugins" || step.id === "subpages" || step.id === "settings"
+                const clickable = step.id === "plugins" || step.id === "subpages" || step.id === "settings" || step.id === "chat"
                 return (
                   <li key={step.num}>
                     <button
                       type="button"
                       disabled={!clickable}
                       onClick={() => {
-                        if (step.id === "plugins" || step.id === "subpages" || step.id === "settings") setActiveSlice(step.id)
+                        if (step.id === "plugins" || step.id === "subpages" || step.id === "settings" || step.id === "chat") setActiveSlice(step.id)
                       }}
                       className={cn(
                         "flex items-center gap-2 rounded-lg border px-3 py-1.5 text-caption transition-colors",
@@ -199,7 +200,9 @@ export function Board() {
         title="样板页对比区"
         lead="每个阶段只盯一个真实页面域：原地瞬切或并排对比「现状基准」与「纯白现代版」，确认浅/深色整屏观感后再落到主应用。"
       >
-        {activeSlice === "subpages" ? (
+        {activeSlice === "chat" ? (
+          <ChatSliceBench />
+        ) : activeSlice === "subpages" ? (
           <SubpagesSliceBench />
         ) : activeSlice === "plugins" ? (
           <PluginsSliceBench />
