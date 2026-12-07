@@ -2,7 +2,6 @@ import { createContext, useContext, type ReactNode } from 'react'
 import { IconArrowLeft } from '@tabler/icons-react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Button } from '../ui/Button'
-import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 export interface SettingsPageProps {
   title: string
@@ -27,13 +26,16 @@ export function SettingsPage({ title, description, back, onBack, titleSuffix, ac
   const { t } = useCoreMessages(), parentBack = useContext(SettingsParentBack), lead = useContext(SettingsPageLead)
   return <section className="settings-page text-selectable">
     <div className="settings-column settings-page-header">
+      {(back || parentBack) && <div className="settings-page-back">
+        {/* 返回入口置于标题上方，保证二级页标题与说明跟下方内容卡片左缘严格对齐。 */}
+        {/* 页面自己声明返回时以它为准：插件页内部的详情要先回到插件页。 */}
+        <Button variant="ghost" size="2xs" className="settings-page-back-button" aria-label={t('common.back')} onClick={back ? onBack : parentBack ?? undefined}>
+          <IconArrowLeft />
+          <span>{t('common.back')}</span>
+        </Button>
+      </div>}
       <header className="page-heading">
         <div className="page-heading-leading">
-          {(back || parentBack) && <Tooltip>
-            {/* 页面自己声明返回时以它为准：插件页内部的详情要先回到插件页。 */}
-            <TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="page-toolbar-button" aria-label={t('common.back')} onClick={back ? onBack : parentBack ?? undefined}><IconArrowLeft /></Button></TooltipTrigger>
-            <TooltipContent side="bottom">{t('common.back')}</TooltipContent>
-          </Tooltip>}
           <div className="page-heading-copy">
             <div className="page-heading-title-row"><h2 className="page-heading-title text-2xl font-semibold tracking-tight">{title}</h2>{titleSuffix}</div>
             {description && <p className="page-heading-description text-sm leading-5 text-muted-foreground">{description}</p>}
