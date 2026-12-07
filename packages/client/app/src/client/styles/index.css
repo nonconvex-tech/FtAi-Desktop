@@ -2246,7 +2246,9 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   color: var(--foreground);
-  word-break: break-word;
+  /* 保持 YYYY/MM/DD 日期段完整不被拆断，窄屏时仅在空白处自然换行。 */
+  word-break: keep-all;
+  overflow-wrap: break-word;
 }
 
 @media (max-width: 640px) {

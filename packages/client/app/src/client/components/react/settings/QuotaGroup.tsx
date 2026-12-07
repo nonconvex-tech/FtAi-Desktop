@@ -71,18 +71,22 @@ export function QuotaGroup() {
             countdown,
           },
         );
-    // 周期沿用服务账本的北京时间，不能随设备时区移动重置日。
-    const dates = new Intl.DateTimeFormat(messages.locale(), {
+    // 周期沿用服务账本的北京时间，不能随设备时区移动重置日；统一按 YYYY/MM/DD 紧凑呈现以适配三等分统计栏。
+    const dateParts = new Intl.DateTimeFormat("en-US", {
       timeZone: "Asia/Shanghai",
       year: "numeric",
-      month: "short",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
+      month: "2-digit",
+      day: "2-digit",
     });
+    const formatQuotaDate = (value: Date) => {
+      const parts = Object.fromEntries(
+        dateParts.formatToParts(value).map((part) => [part.type, part.value]),
+      );
+      return `${parts.year}/${parts.month}/${parts.day}`;
+    };
     period = t("settings.quota.period.range", {
-      start: dates.format(usage.periodStart),
-      end: dates.format(usage.periodEnd),
+      start: formatQuotaDate(usage.periodStart),
+      end: formatQuotaDate(usage.periodEnd),
     });
   }
   const source =
