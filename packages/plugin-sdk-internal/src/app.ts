@@ -76,8 +76,19 @@ export declare const useInternalFeatureMark: (featureId: string) => boolean
 /** 打开这个功能在「功能与插件」里的详情页（启用开关在那里），用于「不需要时可在设置里关闭」这类提示的入口。 */
 export declare const useOpenFeatureDetail: () => (featureId: string) => void
 
-/** 新建对话并发出这段话，页面切到聊天，不等回复。发不出去时内容留在输入框。应用未就绪或组件已卸载时返回 false。 */
-export declare const useStartChat: () => (content: string) => boolean
+export interface StartChatOptions {
+  /**
+   * 是否跳过用户确认直接发出这段话，默认 `false`。
+   * 原则上插件不得在用户未明确知情时自动触发会产生模型费用的调用；仅当交互已明确告知即将发送时才传 `true`。
+   */
+  readonly autoSend?: boolean
+}
+
+/**
+ * 新建对话并切到聊天页。默认（`autoSend: false`）只把内容填入输入框并聚焦，等待用户补充或按下发送；
+ * 传入 `{ autoSend: true }` 时立即发出，发不出去时内容留在输入框。应用未就绪或组件已卸载时返回 false。
+ */
+export declare const useStartChat: () => (content: string, options?: StartChatOptions) => boolean
 
 /** 新建一个还没发消息的对话并切过去，返回它的 id，内容由用户自己输入。应用未就绪或组件已卸载时返回 null。 */
 export declare const useNewChat: () => () => string | null

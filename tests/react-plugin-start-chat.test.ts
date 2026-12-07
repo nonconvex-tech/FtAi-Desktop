@@ -24,7 +24,7 @@ async function fixture() {
   f.events.sessions.emit({ ready: true, sessions: [hostSession('a')], sideChats: [] })
   application.workspace.selectSession('a')
   const shell = createShell(application, createFeatureHost(createFeatureRegistry(), application), async () => {})
-  let start!: (content: string) => boolean
+  let start!: (content: string, options?: { readonly autoSend?: boolean }) => boolean
   const Probe = () => { start = usePluginStartChat(); return null }
   const element = document.createElement('div')
   document.body.append(element)
@@ -34,11 +34,23 @@ async function fixture() {
   return { application, start: () => start }
 }
 
-it('发不出去时内容留在输入框，这次点击不落空', async () => {
+it('默认只填入输入框并聚焦，不自动发送以避免静默产生费用', async () => {
   const { application, start } = await fixture()
-  vi.spyOn(application.composer, 'requestSubmit').mockResolvedValue(false)
-  await act(async () => { start()('今天有谁找我') })
+  const submit = vi.spyOn(application.composer, 'requestSubmit')
+  await act(async () => { expect(start()('帮我做一个站点')).toBe(true) })
   const id = application.workspace.store.getState().currentSessionId!
+  expect(id).not.toBe('a')
+  expect(submit).not.toHaveBeenCalled()
+  expect(application.workspace.drafts.get(id).draft).toBe('帮我做一个站点')
+  expect(application.threads.store.getState().focusRequest?.sessionId).toBe(id)
+})
+
+it('显式 autoSend 为真时直接发送；发不出去时内容留在输入框，这次点击不落空', async () => {
+  const { application, start } = await fixture()
+  const submit = vi.spyOn(application.composer, 'requestSubmit').mockResolvedValue(false)
+  await act(async () => { expect(start()('今天有谁找我', { autoSend: true })).toBe(true) })
+  const id = application.workspace.store.getState().currentSessionId!
+  expect(submit).toHaveBeenCalledWith(id, { content: '今天有谁找我' })
   expect(application.workspace.drafts.get(id).draft).toBe('今天有谁找我')
 })
 

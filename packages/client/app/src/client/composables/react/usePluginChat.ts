@@ -40,13 +40,23 @@ export function usePluginNewChat() {
   }, [app, shell])
 }
 
-/** 从功能页发起一个新对话。普通发送要等流结束才返回，这里不等；发送中的失败由聊天页的气泡说明。 */
+/**
+ * 从功能页发起一个新对话。
+ * 默认只把内容填入输入框并请求聚焦（`autoSend: false`），让用户审阅、补充后再按下发送，
+ * 遵守「除非用户已明确知情，否则插件不得静默触发产生费用的模型调用」原则；
+ * 仅当显式传入 `{ autoSend: true }` 时直接提交发送（发不出去时退回草稿，避免点击落空）。
+ */
 export function usePluginStartChat() {
   const app = useApplication(), newChat = usePluginNewChat()
-  return useCallback((content: string) => {
+  return useCallback((content: string, options?: { readonly autoSend?: boolean }) => {
     if (!content.trim()) return false
     const id = newChat()
     if (!id) return false
+    if (options?.autoSend !== true) {
+      app.composer.applyContent(id, content, [])
+      app.threads.requestFocus(id)
+      return true
+    }
     const keepDraft = () => {
       // 还没开始发就被拒（比如没选模型）时没有气泡，内容留在输入框，这次点击不落空。
       if (!app.workspace.messages.get(id).length) app.composer.applyContent(id, content, [])
