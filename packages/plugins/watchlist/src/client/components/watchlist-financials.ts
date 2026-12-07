@@ -179,6 +179,7 @@ export const TRADE_FIELDS = [
 export const VALUATION_FIELDS = [
   'eps_ttm', 'pe_ttm', { extra: 'peStatic', format: 'number' }, { extra: 'peDynamic', format: 'number' },
   'pb', 'ps_ttm', 'roe_ttm', { extra: 'dividendYieldTtm', format: 'percent' }, 'market_cap', 'float_a_market_cap',
+  'shares', 'float_a_shares',
 ] as const satisfies readonly AsideField[]
 
 // 52 周高低由未复权日 K 在视图中补入。
