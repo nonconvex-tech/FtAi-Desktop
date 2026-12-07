@@ -12,7 +12,10 @@ function compareCode(left: string, right: string): number {
 }
 
 /** 点同一列表头循环：降序 → 升序 → 恢复原顺序；点别的列从降序开始。 */
-export function nextWatchlistSort(current: WatchlistSort | null, key: WatchlistSortKey): WatchlistSort | null {
+export function nextWatchlistSort<K extends string = WatchlistSortKey>(
+  current: { key: K; direction: 'desc' | 'asc' } | null,
+  key: K,
+): { key: K; direction: 'desc' | 'asc' } | null {
   if (current?.key !== key) return { key, direction: 'desc' }
   return current.direction === 'desc' ? { key, direction: 'asc' } : null
 }
@@ -34,13 +37,27 @@ export function sortWatchlistItems<T extends WatchlistItem>(items: readonly T[],
       return (sort.key === 'symbol' ? compareCode(x, y) : textCollator.compare(x, y)) * sign
     })
   }
-  const values = new Map(items.map((item) => [item, parseWatchlistNumber(item[sort.key])]))
+  return sortByNumber(items, (item) => item[sort.key], sign)
+}
+
+/** 缺值无论升降都排在末尾，相同值保持原顺序。 */
+function sortByNumber<T>(items: readonly T[], value: (item: T) => unknown, sign: number): T[] {
+  const values = new Map(items.map((item) => [item, parseWatchlistNumber(value(item))]))
   return [...items].sort((a, b) => {
     const x = values.get(a)!
     const y = values.get(b)!
     if (x === null || y === null) return x === null ? (y === null ? 0 : 1) : -1
     return (x - y) * sign
   })
+}
+
+/** 相关股票、成分股表可排序的列：只排已取到的这一批（上游最多 20 只），不改变取哪些。 */
+export type RelatedSortKey = 'close' | 'change_rate'
+export type RelatedSort = { key: RelatedSortKey; direction: 'desc' | 'asc' }
+
+export function sortRelatedSecurities<T extends Record<RelatedSortKey, unknown>>(items: readonly T[], sort: RelatedSort | null): T[] {
+  if (!sort) return [...items]
+  return sortByNumber(items, (item) => item[sort.key], sort.direction === 'desc' ? -1 : 1)
 }
 
 /** 偏好里的值可能来自旧版本或被手改；形状不对就当没有排序。未知列名排出来与原顺序相同，不额外校验。 */
@@ -52,7 +69,10 @@ export function normalizeWatchlistSort(value: unknown): WatchlistSort | null {
 }
 
 /** 表头 `aria-sort`：只标当前排序列，其余列不写该属性。 */
-export function watchlistAriaSort(sort: WatchlistSort | null, key: WatchlistSortKey | null): 'ascending' | 'descending' | undefined {
+export function watchlistAriaSort<K extends string = WatchlistSortKey>(
+  sort: { key: K; direction: 'desc' | 'asc' } | null,
+  key: K | null,
+): 'ascending' | 'descending' | undefined {
   if (!key || sort?.key !== key) return undefined
   return sort.direction === 'asc' ? 'ascending' : 'descending'
 }
