@@ -49,6 +49,9 @@ pub enum InteractionItem {
         /// （docs/plugins/capabilities.md）。
         #[serde(skip_serializing_if = "Option::is_none")]
         suggested_by: Option<String>,
+        /// 需要用户本人明确确认的敏感授权：界面在「完全访问」模式下也不得自动放行。
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        explicit_user_consent: bool,
     },
     #[serde(rename_all = "camelCase")]
     Question {
@@ -223,6 +226,7 @@ impl Interactions {
             reason: request.reason.clone(),
             display_reason: request.display_reason.clone(),
             suggested_by,
+            explicit_user_consent: request.explicit_user_consent,
         };
         match self.request("approval", request, Reply::Approval).await {
             None => Outcome::Unavailable,

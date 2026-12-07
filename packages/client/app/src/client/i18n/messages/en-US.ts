@@ -2957,7 +2957,7 @@ const enUS = {
     },
     approval: {
       pluginSuggests: "The plugin {plugin} suggests approving", letPluginAnswer: "Approve, and let {plugin} approve from now on",
-      allowOnce: "Allow once", alwaysAllowPrefix: "Always allow commands starting with “{prefix}”", moreAllowOptions: "More allow options",
+      allowOnce: "Allow once", alwaysAllowPrefix: "Always allow commands starting with “{prefix}”", moreAllowOptions: "More allow options", moreDeclineOptions: "More decline options",
       decline: "Decline", commandExecution: "Command execution",
       executeCommand: "Run command", writeFiles: "Write files", useTool: "Use tool “{name}”", useMcpTool: "Use tool “{name}” from {server}",
       allowMcpToolForSession: "Allow for this conversation", alwaysAllowMcpTool: "Always allow this tool",

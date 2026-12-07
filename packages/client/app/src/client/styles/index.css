@@ -4032,6 +4032,11 @@ body.bottom-dock-resizing .bottom-dock {
   padding-inline: 0;
 }
 
+.agent-interaction-split-button-trigger-outline {
+  margin-left: -1px;
+  border-left-color: var(--border);
+}
+
 .agent-interaction-page {
   animation: agent-interaction-page-in var(--agent-interaction-motion-duration) var(--agent-interaction-motion-ease);
 }

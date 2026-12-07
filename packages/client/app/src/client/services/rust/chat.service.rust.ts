@@ -9,6 +9,7 @@ import type { InvocableSkill } from "@/types/host/skills";
 import { turnOfTurnId, type ChatApprovalRequest, type ChatInteractionRequest, type ChatMessageRequest, type ChatService, type ChatStreamEvent, type ChatStreamOptions } from "@/services/chat.service";
 import type { ChatAttachment, Session } from "@/types";
 import { getEffectiveLocale, translate } from "@/i18n";
+import { getApprovalCardProvider } from "@/lib/approval-cards-registry";
 import { ChatError, chatErrorOf, failureError, knownError } from "@/lib/chat-error";
 import { logger } from "@/lib/logger";
 import { browserToolBridge } from "../browser-tool-bridge.service";
@@ -43,7 +44,7 @@ const interactionHandlers = new Set<(request: ChatInteractionRequest) => void>()
 const interactionResolvedHandlers = new Set<(id: string) => void>();
 const sessionRunningHandlers = new Set<(sessionId: string) => void>();
 /** 宿主请求、还没答复也没撤回的审批：出卡片前与答复时据此知道是哪个会话、哪个工具、哪次调用（记住放行要用）。 */
-const pendingApprovals = new Map<string, { sessionId: string; toolName: string; callId?: string; bundleId?: string }>();
+const pendingApprovals = new Map<string, { sessionId: string; toolName: string; callId?: string; arguments?: string; reason?: string; bundleId?: string }>();
 /** 等着回答的提问：回答时把卡片的回答换回宿主的形状要用到问题的选项。 */
 const pendingQuestions = new Map<string, Extract<InteractionItem, { type: "question" }>>();
 /** 各会话被停止的次数：关掉提问时据此认出是不是同一次停止（见 answerQuestion）。 */
@@ -155,30 +156,35 @@ function computerUseBundleId(toolName: string, args: string | undefined): string
  */
 async function showApproval(item: Extract<InteractionItem, { type: "approval" }>, device?: string): Promise<void> {
   const bundleId = computerUseBundleId(item.toolName, item.arguments);
+  // 申请方带了当前界面语言的说明时用它（提权的申请带中英两份），否则用原文，同 0.12；浏览器卡显示的是请求本身，不重复
+  const local = device === undefined;
+  const browserPermission = !local || item.callId === undefined ? undefined : browserToolBridge.permissionAskOf(item.callId);
+  const reason = browserPermission === undefined ? item.displayReason?.[getEffectiveLocale() === "zh-CN" ? "zh" : "en"] ?? item.reason : undefined;
   pendingApprovals.set(item.id, {
     sessionId: item.sessionId,
     toolName: item.toolName,
     ...(item.callId === undefined ? {} : { callId: item.callId }),
+    ...(item.arguments === undefined ? {} : { arguments: item.arguments }),
+    ...(reason === undefined ? {} : { reason }),
     ...(bundleId === undefined ? {} : { bundleId }),
   });
   // 远程设备上的审批不对照本机的浏览器、命令规则与 MCP 配置：它们是那台设备上的事，这里只出基本的卡片
-  const local = device === undefined;
-  const browserPermission = !local || item.callId === undefined ? undefined : browserToolBridge.permissionAskOf(item.callId);
   const kind = browserPermission === undefined ? approvalKind(item.toolName) : "browserPermission";
   const command = browserPermission === undefined ? approvalDetail(item.toolName, item.arguments) : undefined;
   const commandPrefix = local && kind === "commandExecution" && command !== undefined ? await commandPrefixProposal(item.toolName, command) : undefined;
   const mcpTool = local && kind === "toolCall" ? await mcpApprovalTool(item.toolName) : undefined;
   if (!pendingApprovals.has(item.id)) return;
-  // 申请方带了当前界面语言的说明时用它（提权的申请带中英两份），否则用原文，同 0.12；浏览器卡显示的是请求本身，不重复
-  const reason = browserPermission === undefined ? item.displayReason?.[getEffectiveLocale() === "zh-CN" ? "zh" : "en"] ?? item.reason : undefined;
   const approval: ChatApprovalRequest & { type: "approval" } = {
     type: "approval",
     id: item.id,
     sessionId: item.sessionId,
     kind,
     toolName: item.toolName,
+    ...(item.callId === undefined ? {} : { callId: item.callId }),
+    ...(item.arguments === undefined ? {} : { arguments: item.arguments }),
     ...(command === undefined ? {} : { command }),
     ...(reason === undefined ? {} : { reason }),
+    ...(item.explicitUserConsent === true ? { explicitUserConsent: true } : {}),
     ...(commandPrefix === undefined ? {} : { commandPrefix }),
     ...(mcpTool === undefined ? {} : { mcpTool }),
     ...(browserPermission === undefined ? {} : { browserPermission }),
@@ -445,6 +451,33 @@ export const chatServiceRust: ChatService = {
       await rustRequest("approval.respond", { id: target.id, outcome: APPROVAL_OUTCOMES[decision] }, undefined, target.device);
       pendingApprovals.delete(id);
       return;
+    }
+    if (pending !== undefined && grant?.customChoice !== undefined && decision !== "cancel") {
+      // 自定义审批卡的选项（含同意或拒绝作用域）在发回核心审批结论前先交给插件落盘/登记；
+      // 回调失败时记日志但不阻断审批答复，宿主插件按默认作用域兜底，避免卡片卡死。
+      const provider = getApprovalCardProvider(grant.customChoice.providerId);
+      if (provider?.beforeRespond !== undefined) {
+        try {
+          await provider.beforeRespond(
+            {
+              id,
+              sessionId: pending.sessionId,
+              toolName: pending.toolName,
+              ...(pending.callId === undefined ? {} : { callId: pending.callId }),
+              ...(pending.arguments === undefined ? {} : { arguments: pending.arguments }),
+              ...(pending.reason === undefined ? {} : { reason: pending.reason }),
+            },
+            grant.customChoice.choiceId,
+          );
+        } catch (error) {
+          logger.warn("[approval-card] delivering custom choice failed", {
+            providerId: grant.customChoice.providerId,
+            choiceId: grant.customChoice.choiceId,
+            callId: pending.callId,
+            error,
+          });
+        }
+      }
     }
     if (pending !== undefined && decision === "accept") {
       // MCP 工具的放行先记下再应答：模型同一轮里紧接着再调这个工具时就不会再问

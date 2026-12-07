@@ -632,6 +632,61 @@ export interface ChatTurnCardProvider {
 /** 注册每轮回复下方产物卡提供方，返回撤销函数（随插件代际释放）。 */
 export declare const registerChatTurnCardProvider: (provider: ChatTurnCardProvider) => () => void
 
+// ── 可选审批卡扩展（一方插件自定义工具审批卡的标题、说明、选项与回传）────────────
+
+/** 审批卡上的单个选项；主按钮与下拉菜单均由此推导。 */
+export interface ApprovalCardChoice {
+  readonly id: string
+  /** 传给核心审批协议的结论；`accept` 归入右侧同意组，`decline` 归入左侧拒绝组。 */
+  readonly decision: 'accept' | 'decline'
+  readonly label: string
+  /** 同组内的主按钮选项（默认展示在主按钮，同意组同时绑定 Enter 快捷键）；未标记时取同组第一项。 */
+  readonly recommended?: boolean
+}
+
+/** 审批卡扩展收到的待审批请求上下文（只读，来自宿主 `interactions.watch`）。 */
+export interface ApprovalCardContext {
+  readonly id: string
+  readonly sessionId: string
+  readonly toolName: string
+  readonly callId?: string
+  /** 工具调用参数原文（JSON 字符串）。 */
+  readonly arguments?: string
+  readonly reason?: string
+}
+
+/** 审批卡上展示的一行元信息。 */
+export interface ApprovalCardMetaItem {
+  readonly text: string
+  readonly selectable?: boolean
+  readonly clamp?: boolean
+}
+
+/** 插件为某次本机工具审批提供的展示与交互描述。 */
+export interface ApprovalCardPresentation {
+  readonly title: string
+  /** 可选的多行元信息（如请求地址、权限说明）。 */
+  readonly meta?: readonly ApprovalCardMetaItem[]
+  /** 可选的详情代码块（等宽展示）。 */
+  readonly detail?: string
+  /** 分组动作按钮（按 decision 分为同意组与拒绝组；每组超过一项时自动渲染分体下拉按钮）。 */
+  readonly choices: readonly ApprovalCardChoice[]
+}
+
+/** 一方插件注册的自定义审批卡提供方：按工具名或参数接管指定本机审批请求的展示与选择回传。 */
+export interface ApprovalCardProvider {
+  readonly id: string
+  /** 判断是否接管这次本机审批请求（远程设备上的审批不交由本机插件扩展处理）。 */
+  match(context: ApprovalCardContext): boolean
+  /** 按当前界面语言生成卡片标题、元信息与选项。 */
+  present(context: ApprovalCardContext, locale: string): ApprovalCardPresentation
+  /** 用户点选某个选项后、在向核心发送 `approval.respond` 之前调用（用于先向宿主插件落盘授权或拒绝范围）。 */
+  beforeRespond?(context: ApprovalCardContext, choiceId: string): Promise<void>
+}
+
+/** 注册自定义审批卡提供方，返回撤销函数（随插件代际释放）。 */
+export declare const registerApprovalCardProvider: (provider: ApprovalCardProvider) => () => void
+
 // ── 文档产物导出（Electron 主进程能力）──────────────────────────────────────
 
 export interface ArtifactPdfExportOptions {

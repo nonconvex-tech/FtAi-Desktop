@@ -172,9 +172,15 @@ export type ChatApprovalRequest = {
   sessionId: string
   kind: ApprovalKind
   toolName: string
+  /** 本次工具调用 id（自定义审批卡扩展回传授权范围时使用）。 */
+  callId?: string
+  /** 本次工具调用的原始参数 JSON 文本（供自定义审批卡扩展解析展示）。 */
+  arguments?: string
   command?: string
   /** 申请方给的理由（如越出沙箱的说明）。 */
   reason?: string
+  /** 需要用户本人明确确认的敏感授权：即便在「完全访问」模式下也不得由界面自动放行。 */
+  explicitUserConsent?: boolean
   /** 命令审批可选的「始终允许以"…"开头的命令」的前缀；没有时卡片不显示这一项。 */
   commandPrefix?: string[]
   /**
@@ -200,6 +206,8 @@ export type ApprovalGrant = {
   mcpApproval?: "session" | "always"
   browserGrant?: BrowserPermissionGrant
   computerUseGrant?: "session" | "always"
+  /** 自定义审批卡扩展选中的选项（在向核心发送 approval.respond 前先回调提供方）。 */
+  customChoice?: { providerId: string; choiceId: string }
 }
 
 /** 模型或插件在会话里向用户提的问题，等用户回答或关掉。 */

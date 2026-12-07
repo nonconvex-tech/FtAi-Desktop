@@ -1809,12 +1809,14 @@ impl ToolExecutor for AskingTool {
                 Some(reason) => reason.as_str().map(str::to_owned),
             };
             let call_id = (args["bare"] != true).then(|| exec.call_id.clone());
+            let explicit_user_consent = args["explicit"] == true;
             let asked = engine
                 .request_approval(ApprovalRequest {
                     session_id: exec.agent.id.clone(),
                     tool_name: exec.name.clone(),
                     call_id,
                     reason,
+                    explicit_user_consent,
                     ..Default::default()
                 })
                 .await;
@@ -1947,6 +1949,124 @@ async fn guardian_sessions_are_reviewed_never_prompted() {
     assert_eq!(reviewer.0.lock().unwrap().len(), 2);
     assert!(events.iter().all(|event| event["type"] != "approval/asked"));
     assert!(interactions.try_recv().is_err(), "no card was shown");
+    session_shapes::check(home.path());
+}
+
+#[tokio::test]
+async fn explicit_user_consent_prompts_in_guardian_but_still_rejects_under_never_policy() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (url, gateway) = start_gateway().await;
+    let (app, engine) = engine(
+        home.path(),
+        workspace.path(),
+        &url,
+        ModelApi::OpenaiCompletions,
+    )
+    .await;
+    register_tool(
+        &app,
+        &engine,
+        "visit",
+        Arc::new(AskingTool {
+            engine: Arc::downgrade(&engine),
+        }),
+        false,
+    );
+    let mut interactions = engine.interactions().watch();
+    let answerer = engine.clone();
+
+    // 替我审批预设下，explicit_user_consent 依然向用户弹卡并带出 explicit_user_consent 标记。
+    gateway.then(Scripted::Sse(tool_calls(&[(
+        "c1",
+        "visit",
+        r#"{"explicit":true}"#,
+    )])));
+    gateway.then(Scripted::Sse(text_reply("ok", "stop")));
+    let responder = tokio::spawn(async move {
+        let Some(InteractionItem::Approval {
+            id,
+            explicit_user_consent,
+            ..
+        }) = interactions.recv().await
+        else {
+            panic!("expected explicit user consent approval card");
+        };
+        assert!(explicit_user_consent);
+        assert!(answerer.interactions().respond(&id, Outcome::AllowedOnce));
+        interactions
+    });
+    let events = preset_turn(&engine, "session-explicit-guardian", "guardian").await;
+    let mut interactions = responder.await.unwrap();
+    assert_eq!(tool_results(&events)[0].0, "\"allowed-once\"");
+
+    // 「完全访问（danger-full-access）」预设虽然默认策略为 never，但普通用户会话中的 explicit_user_consent 仍须弹卡确认。
+    gateway.then(Scripted::Sse(tool_calls(&[(
+        "c1b",
+        "visit",
+        r#"{"explicit":true}"#,
+    )])));
+    gateway.then(Scripted::Sse(text_reply("ok", "stop")));
+    let answerer_full = engine.clone();
+    let responder_full = tokio::spawn(async move {
+        loop {
+            match interactions.recv().await {
+                Some(InteractionItem::Resolved { .. }) => continue,
+                Some(InteractionItem::Approval {
+                    id,
+                    explicit_user_consent,
+                    ..
+                }) => {
+                    assert!(explicit_user_consent);
+                    assert!(
+                        answerer_full
+                            .interactions()
+                            .respond(&id, Outcome::AllowedOnce)
+                    );
+                    return interactions;
+                }
+                other => panic!("expected explicit approval in danger-full-access, got {other:?}"),
+            }
+        }
+    });
+    let events = preset_turn(&engine, "session-explicit-full", "danger-full-access").await;
+    let mut interactions = responder_full.await.unwrap();
+    assert_eq!(tool_results(&events)[0].0, "\"allowed-once\"");
+
+    // ApprovalPolicy::Never（如委派子 agent）仍直接拒绝，不弹用户卡。
+    let header = ftai_session::Header::new(
+        "session-explicit-never",
+        ftai_session::now_millis(),
+        Some(workspace.path().to_str().unwrap()),
+    );
+    let mut writer = SessionStore::new(home.path())
+        .create_writer(header)
+        .unwrap();
+    writer
+        .append(vec![
+            ftai_session::Event::new("permission/preset", json!({ "preset": "guardian" })),
+            ftai_session::Event::new("approval/policy", json!({ "policy": "never" })),
+        ])
+        .unwrap();
+    drop(writer);
+    gateway.then(Scripted::Sse(tool_calls(&[(
+        "c2",
+        "visit",
+        r#"{"explicit":true}"#,
+    )])));
+    gateway.then(Scripted::Sse(text_reply("ok", "stop")));
+    let session = engine.create("session-explicit-never", None).await.unwrap();
+    engine.select_model(&session, "ftai", MODEL, None).unwrap();
+    let mut follow = session.follow(session.events_json().len() as i64 - 1);
+    let mut never_prompt = prompt("session-explicit-never");
+    never_prompt.setup = None;
+    turn::prompt(&engine, never_prompt).await.unwrap();
+    let events = events_of(&follow_until_idle(&mut follow).await);
+    assert_eq!(tool_results(&events)[0].0, "\"rejected\"");
+    // 消费上一轮的 Resolved 后不应再有新卡片。
+    while let Ok(item) = interactions.try_recv() {
+        assert!(matches!(item, InteractionItem::Resolved { .. }));
+    }
     session_shapes::check(home.path());
 }
 

@@ -242,7 +242,7 @@ export function createInteractions(
           : state.forms,
     }))
     if (request.type === 'approval') {
-      if (host?.permissionMode(request.sessionId) === 'full') {
+      if (host?.permissionMode(request.sessionId) === 'full' && !request.explicitUserConsent) {
         void approve(request, 'accept')
         return
       }
@@ -310,10 +310,10 @@ export function createInteractions(
           else void answer(request, null, true)
         }
     },
-    /** full 由显式设置操作触发；慢目录回显不能替用户放行尚待审查的请求。 */
+    /** full 由显式设置操作触发；慢目录回显不能替用户放行尚待审查的请求，需要明确用户确认的审批也不得自动放行。 */
     acceptSessionApprovals(sessionId: string) {
       for (const request of [...store.getState().requests])
-        if (request.sessionId === sessionId && request.type === 'approval')
+        if (request.sessionId === sessionId && request.type === 'approval' && !request.explicitUserConsent)
           void approve(request, 'accept')
     },
     connect() {

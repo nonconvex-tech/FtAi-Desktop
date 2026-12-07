@@ -2551,6 +2551,7 @@ impl Turn<'_> {
                 display_reason,
                 approved_by,
                 suggested_by,
+                explicit_user_consent: false,
             })
             .await?;
         let denied = match decision.outcome {
