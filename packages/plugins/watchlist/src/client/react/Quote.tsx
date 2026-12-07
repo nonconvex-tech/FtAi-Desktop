@@ -463,6 +463,9 @@ export function QuotePanel(props: QuotePanelProps) {
     { t, n } = messages;
   const { info, stacked } = props;
   const stickyDepth = useStickyDepth();
+  // 挂单列的口径（量或额）全局一份：本组件在详情、底部面板与行情分栏三处共用，切换一处其余跟着变。
+  const depthMeasure = useRuntimeSelector((state) => state.depthMeasure),
+    { runtime } = useEnvironment();
 
   // 基础行情与 FTShare 的股票实时详情分两段到达：面板随基础行情显示，盘口、委差、量比、静态与动态 PE、股息率
   // 在实时详情到达前显示占位符；它失败或标的不是股票时也只留占位符，下一轮轮询照常重取。
@@ -545,11 +548,13 @@ export function QuotePanel(props: QuotePanelProps) {
       // bids/asks 都从一档起（[0] 为买一/卖一）；卖盘自上而下的倒序已由 SELL_LEVELS 表达，这里不能再倒一次。
       const entry = extrasData?.[side]?.[level - 1];
       const price = entry?.price?.toNumber() ?? null;
-      // 挂单列显示挂单金额（价格 × 股数，单位元）而非挂单量，紧凑记数取整，如「296万」。
+      // 挂单列按偏好显示挂单金额（价格 × 股数，单位元）或挂单量（手），紧凑记数取整，如「296万」。
       const amount =
-        entry?.price && entry.volume
-          ? entry.price.mul(entry.volume).toNumber()
-          : null;
+        depthMeasure === "volume"
+          ? toLots(entry?.volume)
+          : entry?.price && entry.volume
+            ? entry.price.mul(entry.volume).toNumber()
+            : null;
       return {
         key: `${side}${level}`,
         label: t(
@@ -637,6 +642,27 @@ export function QuotePanel(props: QuotePanelProps) {
                 </Fragment>
               ))}
               <div className="col-span-3 border-t border-border-subtle"></div>
+              <div
+                role="group"
+                aria-label={t("detail.aside.depthMeasure.label")}
+                className="col-span-3 flex h-5 items-center justify-end gap-0.5"
+              >
+                {(["volume", "amount"] as const).map((measure) => (
+                  <Tooltip key={measure}>
+                    <TooltipTrigger asChild>
+                      <Button
+                        size="2xs"
+                        variant={depthMeasure === measure ? "secondary" : "ghost"}
+                        aria-pressed={depthMeasure === measure}
+                        onClick={() => runtime.setDepthMeasure(measure)}
+                      >
+                        {t(`detail.aside.depthMeasure.${measure}`)}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{t(`detail.aside.depthMeasure.${measure}Hint`)}</TooltipContent>
+                  </Tooltip>
+                ))}
+              </div>
               {depthRows("asks", SELL_LEVELS).map((row) => (
                 <Fragment key={row.key}>
                   <span className="flex h-5 items-center text-muted-foreground">

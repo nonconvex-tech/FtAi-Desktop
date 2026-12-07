@@ -103,6 +103,8 @@ export interface WatchlistState {
   priceScaleMode: StockChartPriceScaleMode;
   drawingMagnet: import("@ftai/plugin-sdk/app").StockChartDrawingMagnet;
   drawingsHidden: boolean;
+  /** 五档盘口挂单列显示挂单量（手）还是挂单金额（元），全局一份（偏好）：详情、底部面板、行情分栏同一口径。 */
+  depthMeasure: DepthMeasure;
   /** 当前分组的条目（组内按加入顺序）：六宫格按它翻页。 */
   visibleItems: readonly WatchlistItem[];
   /** 再按表头排序后的显示顺序：列表、多栏与键盘选择按它走。 */
@@ -145,6 +147,8 @@ const CHART_STYLE_PREFERENCE = "chartStyle";
 const PRICE_SCALE_MODE_PREFERENCE = "priceScaleMode";
 const MINI_INDICES_PREFERENCE = "miniIndices";
 const MINI_SORT_PREFERENCE = "miniSort";
+const DEPTH_MEASURE_PREFERENCE = "depthMeasure";
+export type DepthMeasure = "amount" | "volume";
 const COLUMN_CONFIG_PREFERENCE = "columns";
 /** 小窗表头里能排序的列。 */
 export const MINI_SORT_KEYS: readonly WatchlistSortKey[] = ["close", "change_rate"];
@@ -238,6 +242,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     priceScaleMode: "normal",
     drawingMagnet: "weak",
     drawingsHidden: false,
+    // 默认金额（改为可切换前的行为），切换后按偏好记住。
+    depthMeasure: "amount",
     visibleItems: [],
     sortedItems: [],
     activeSymbol: null,
@@ -311,7 +317,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     priceScaleModeTouched = false,
     drawingMagnetTouched = false,
     miniIndicesTouched = false,
-    miniSortTouched = false;
+    miniSortTouched = false,
+    depthMeasureTouched = false;
   const publish = (patch: Partial<WatchlistState>) => {
     if (disposed) return;
     const next = { ...state, ...patch };
@@ -952,6 +959,9 @@ export function createWatchlist(ports: WatchlistPorts) {
     const miniIndices = normalizeMiniIndices(value);
     if (miniIndices && !miniIndicesTouched) publish({ miniIndices });
   });
+  void ports.preferences.get(DEPTH_MEASURE_PREFERENCE, null).then((value) => {
+    if ((value === "amount" || value === "volume") && !depthMeasureTouched) publish({ depthMeasure: value });
+  });
   void ports.preferences.get(CHART_ENGINE_PREFERENCE, null).then((value) => {
     if (isChartEngine(value) && !chartEngineTouched) publish({ chartEngine: value });
   });
@@ -1155,6 +1165,11 @@ export function createWatchlist(ports: WatchlistPorts) {
       priceScaleModeTouched = true;
       publish({ priceScaleMode });
       ports.preferences.set(PRICE_SCALE_MODE_PREFERENCE, priceScaleMode);
+    },
+    setDepthMeasure(depthMeasure: DepthMeasure) {
+      depthMeasureTouched = true;
+      publish({ depthMeasure });
+      ports.preferences.set(DEPTH_MEASURE_PREFERENCE, depthMeasure);
     },
     setCandleAdjust(candleAdjust: StockCandleAdjust) {
       candleAdjustTouched = true;
