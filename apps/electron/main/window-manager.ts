@@ -1,4 +1,4 @@
-import { BrowserWindow, shell, type BrowserWindowConstructorOptions } from "electron";
+import { BrowserWindow, screen, shell, type BrowserWindowConstructorOptions } from "electron";
 import { APP_DISPLAY_NAME } from "@shared/app-name";
 import { windowIpc } from "@shared/ipc/window";
 import { emit } from "./ipc/handle";
@@ -6,6 +6,11 @@ import { resolveAppIconPath } from "./icon-utils";
 import { getBrowserGuestManager } from "./browser/browser-runtime.js";
 import { APP_ORIGIN, APP_URL } from "./host/web-app";
 import { AuxWindows } from "./aux-windows";
+import type {
+  StartupWindowPlan,
+  StealthWindowSnapshot,
+  WindowBoundsSnapshot,
+} from "./updater/stealth-relaunch";
 
 export interface WindowManagerOptions {
   preloadPath: string;
@@ -13,6 +18,23 @@ export interface WindowManagerOptions {
   onQuerySessionEnd?: () => void;
   /** Windows 关机/注销确认（WM_ENDSESSION）：Electron 不会发 before-quit，在此补跑退出收尾。 */
   onSessionEnd?: () => void;
+  /** 主窗口焦点变化通知（供空闲静默更新调度器启停倒计时）。 */
+  onFocusChange?: (focused: boolean) => void;
+  /** 主窗口全屏状态变化通知（全屏期间禁止静默重启）。 */
+  onFullScreenChange?: () => void;
+}
+
+/** 校验保存的窗口坐标是否与当前可用显示器有足够交集，防止拔掉外接屏后窗口落到屏外。 */
+function isBoundsVisibleOnAnyDisplay(bounds: WindowBoundsSnapshot): boolean {
+  try {
+    const display = screen.getDisplayMatching(bounds);
+    const area = display.workArea;
+    const overlapW = Math.min(bounds.x + bounds.width, area.x + area.width) - Math.max(bounds.x, area.x);
+    const overlapH = Math.min(bounds.y + bounds.height, area.y + area.height) - Math.max(bounds.y, area.y);
+    return overlapW >= 120 && overlapH >= 120;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -27,9 +49,66 @@ export class WindowManager {
   private pendingHideAfterFullScreen = false;
   /** 窗口当前的页面：网页应用或故障页。重建窗口时据此加载。 */
   private pageUrl = APP_URL;
+  /** 本次启动由 stealth-relaunch 指定的窗口恢复计划；仅在首次创建主窗口时消费一次。 */
+  private startupPlan: StartupWindowPlan = { kind: "normal" };
+  /** 静默恢复留在托盘时暂存的最大化标记，等用户首次点开窗口时补做最大化。 */
+  private pendingMaximizeOnShow = false;
+  /** macOS 后台可见恢复时通过 setAlwaysOnTop(true, "normal", -1) 保持在其他窗口之后，首次获焦或唤起时解除。 */
+  private keptBehindOtherApps = false;
 
   constructor(options: WindowManagerOptions) {
     this.options = options;
+  }
+
+  /** 设置由 `stealth-relaunch` 解析出的首窗恢复计划（须在 `createMainWindow` 之前调用）。 */
+  setStartupPlan(plan: StartupWindowPlan): void {
+    this.startupPlan = plan;
+    if (plan.kind !== "normal" && plan.pageUrl && plan.pageUrl.startsWith(`${APP_ORIGIN}/`)) {
+      this.pageUrl = plan.pageUrl;
+    }
+  }
+
+  /** 采集当前主窗口的几何与可见状态，写入 `stealth-relaunch.json` 供新进程还原。 */
+  captureStealthSnapshot(): StealthWindowSnapshot {
+    const win = this.getMainWindow();
+    if (!win) {
+      return {
+        visible: false,
+        minimized: false,
+        maximized: false,
+        bounds: null,
+        otherAppFullScreen: false,
+      };
+    }
+    const maximized = win.isMaximized();
+    const minimized = win.isMinimized();
+    // 最大化/最小化时用 getNormalBounds 保存还原尺寸，避免解除最大化后窗口占满整屏
+    const rawBounds = maximized || minimized ? win.getNormalBounds() : win.getBounds();
+    return {
+      visible: win.isVisible(),
+      minimized,
+      maximized,
+      bounds: {
+        x: rawBounds.x,
+        y: rawBounds.y,
+        width: rawBounds.width,
+        height: rawBounds.height,
+      },
+      otherAppFullScreen: false,
+    };
+  }
+
+  /** 当前主窗口停留在网页应用内的 URL（故障页不保存）。 */
+  getCurrentPageUrl(): string | undefined {
+    return this.pageUrl.startsWith(`${APP_ORIGIN}/`) ? this.pageUrl : undefined;
+  }
+
+  /** 静默安装退出前立即收起主窗口，避免退出瞬间闪烁或阻挡安装器。 */
+  hideForStealthUpdate(): void {
+    const win = this.getMainWindow();
+    if (win && win.isVisible()) {
+      win.hide();
+    }
   }
 
   /**
@@ -57,15 +136,24 @@ export class WindowManager {
     const isWin = process.platform === "win32";
     const appIcon = resolveAppIconPath();
 
+    const plan = this.startupPlan;
+    this.startupPlan = { kind: "normal" };
+    this.pendingMaximizeOnShow = false;
+    this.keptBehindOtherApps = false;
+
+    const restoredBounds = plan.kind !== "normal" ? plan.bounds : null;
     const windowOptions: BrowserWindowConstructorOptions = {
       title: APP_DISPLAY_NAME,
       icon: appIcon || undefined,
-      width: 1280,
-      height: 800,
+      width: restoredBounds ? Math.max(480, restoredBounds.width) : 1280,
+      height: restoredBounds ? Math.max(600, restoredBounds.height) : 800,
+      ...(restoredBounds && isBoundsVisibleOnAnyDisplay(restoredBounds)
+        ? { x: restoredBounds.x, y: restoredBounds.y }
+        : {}),
       // 照 Codex 主窗口的最小尺寸；进入主界面后渲染进程还会按同一组值再设一次。
       minWidth: 480,
       minHeight: 600,
-      show: false, // 避免白屏闪烁，待 ready-to-show 后再呈现
+      show: false, // 避免白屏闪烁，待 ready-to-show 后按启动计划决定是否呈现
       webPreferences: {
         preload: this.options.preloadPath,
         contextIsolation: true, // 启用上下文隔离
@@ -106,15 +194,55 @@ export class WindowManager {
     // 绑定窗口原生生命周期事件，通过 WebContents 广播至渲染层。
     // 全屏切换不单独推送：渲染层在 resized 里按需重读全屏状态。
     // 已销毁的窗口访问 webContents 会抛错，先判窗口再交给 emit 判 webContents。
+    const releaseBehindOtherApps = () => {
+      if (!this.keptBehindOtherApps || win.isDestroyed()) return;
+      this.keptBehindOtherApps = false;
+      win.setAlwaysOnTop(false);
+    };
+
     const contents = () => (win.isDestroyed() ? null : win.webContents);
-    win.on("focus", () => emit(contents(), windowIpc.focusChanged, true));
-    win.on("blur", () => emit(contents(), windowIpc.focusChanged, false));
+    win.on("focus", () => {
+      releaseBehindOtherApps();
+      emit(contents(), windowIpc.focusChanged, true);
+      this.options.onFocusChange?.(true);
+    });
+    win.on("blur", () => {
+      emit(contents(), windowIpc.focusChanged, false);
+      this.options.onFocusChange?.(false);
+    });
+    // 窗口收进托盘时主动触发一次失焦重评，避免部分平台上 hide() 不稳定派发 blur 导致空闲倒计时未启动
+    win.on("hide", () => {
+      this.options.onFocusChange?.(false);
+    });
     win.on("resize", () => emit(contents(), windowIpc.resized));
     win.on("maximize", () => emit(contents(), windowIpc.maximizedChanged, true));
     win.on("unmaximize", () => emit(contents(), windowIpc.maximizedChanged, false));
+    win.on("enter-full-screen", () => this.options.onFullScreenChange?.());
 
-    // 监听窗口就绪事件，平滑展示
+    // 监听窗口就绪事件：按 stealth-relaunch 启动计划决定是否展示、如何避免抢焦点。
+    // Windows 下 stealth 计划统一走 `hidden`（静默留在托盘），绝不调用 show()/showInactive()/setAlwaysOnTop()。
     win.once("ready-to-show", () => {
+      if (win.isDestroyed()) return;
+      if (plan.kind === "hidden") {
+        this.pendingMaximizeOnShow = plan.maximized;
+        return;
+      }
+      if (plan.kind === "minimized") {
+        this.pendingMaximizeOnShow = plan.maximized;
+        win.minimize();
+        return;
+      }
+      if (plan.kind === "background_behind" && isMac) {
+        if (plan.maximized) win.maximize();
+        // relativeLevel = -1 仅在 macOS 上生效：把窗口稳稳放在常规层级之下，不盖住用户前景窗口
+        win.setAlwaysOnTop(true, "normal", -1);
+        this.keptBehindOtherApps = true;
+        win.showInactive();
+        return;
+      }
+      if (plan.kind === "foreground" && plan.maximized) {
+        win.maximize();
+      }
       win.show();
     });
 
@@ -159,6 +287,7 @@ export class WindowManager {
 
     // macOS 全屏关窗收尾：等系统退出独立全屏 Space 回到桌面后再隐藏，避免遗留黑屏空间
     win.on("leave-full-screen", () => {
+      this.options.onFullScreenChange?.();
       if (!this.pendingHideAfterFullScreen) return;
       this.pendingHideAfterFullScreen = false;
       if (!this.isQuitting && !win.isDestroyed()) {
@@ -185,6 +314,8 @@ export class WindowManager {
 
     win.on("closed", () => {
       this.pendingHideAfterFullScreen = false;
+      this.pendingMaximizeOnShow = false;
+      this.keptBehindOtherApps = false;
       this.mainWindow = null;
     });
 
@@ -218,8 +349,25 @@ export class WindowManager {
    */
   showMainWindow(): BrowserWindow {
     this.pendingHideAfterFullScreen = false;
+    // 若用户趁窗口还没 ready-to-show 就主动点开托盘/Dock，立刻把本次隐藏计划切回前景展示
+    if (this.startupPlan.kind === "hidden" || this.startupPlan.kind === "minimized" || this.startupPlan.kind === "background_behind") {
+      this.startupPlan = {
+        kind: "foreground",
+        bounds: this.startupPlan.bounds,
+        maximized: this.startupPlan.maximized,
+        pageUrl: this.startupPlan.pageUrl,
+      };
+    }
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
+      if (this.keptBehindOtherApps) {
+        this.keptBehindOtherApps = false;
+        this.mainWindow.setAlwaysOnTop(false);
+      }
       if (this.mainWindow.isMinimized()) this.mainWindow.restore();
+      if (this.pendingMaximizeOnShow) {
+        this.pendingMaximizeOnShow = false;
+        this.mainWindow.maximize();
+      }
       if (!this.mainWindow.isVisible()) this.mainWindow.show();
       this.mainWindow.focus();
       return this.mainWindow;

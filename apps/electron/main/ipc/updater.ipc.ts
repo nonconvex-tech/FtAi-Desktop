@@ -13,12 +13,13 @@ export function registerUpdaterIpc(updaterManager: UpdaterManager): void {
   // 让渲染进程传参等于让它可以指定更新源。
   handle(updaterIpc.check, () => updaterManager.checkForUpdates());
 
-  // 登录后推送身份，供下一次检查使用；只取认得的字段。
+  // 登录后推送身份与自动更新偏好，供下一次更新检查选择通道及空闲静默安装判定；只取认得的字段。
   handle(updaterIpc.setIdentity, (identity) => {
     const preference = identity?.channelPreference;
     updaterManager.setIdentity({
       isInternal: identity?.isInternal === true,
       channelPreference: preference === "stable" || preference === "beta" ? preference : "unset",
+      autoDownload: typeof identity?.autoDownload === "boolean" ? identity.autoDownload : undefined,
     });
     return true;
   });

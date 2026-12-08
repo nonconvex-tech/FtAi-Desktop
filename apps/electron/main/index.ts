@@ -1,4 +1,4 @@
-import { app } from "electron";
+import { app, BrowserWindow, powerMonitor } from "electron";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { ExternalBrowserFeature } from "./browser/external/feature";
@@ -12,6 +12,20 @@ import { HostManager } from "./host/host-manager";
 import { TrayManager } from "./tray-manager";
 import { MenuManager } from "./menu-manager";
 import { UpdaterManager } from "./updater/updater-manager";
+import {
+  canSilentInstallWithoutElevation,
+  consumeStealthMarker,
+  isStealthVersionBlocked,
+  promoteStealthMarkerToForeground,
+  reconcileStealthOutcome,
+  recordStealthAttempt,
+  resolveStartupWindowPlan,
+  writeStealthMarker,
+} from "./updater/stealth-relaunch";
+import {
+  resolveStealthIdleDelayMs,
+  StealthUpdateScheduler,
+} from "./updater/stealth-scheduler";
 import { registerAllIpc } from "./ipc";
 import { registerHostIpc } from "./ipc/host.ipc";
 import { getPreferencesStore } from "./ipc/preferences.ipc";
@@ -65,7 +79,25 @@ if (!gotTheLock) {
   let trayManager: TrayManager;
   let menuManager: MenuManager;
   let updaterManager: UpdaterManager;
+  let stealthScheduler: StealthUpdateScheduler;
   let isQuitting = false;
+  let stealthInstallInFlight = false;
+  let cachedCanInstallSilently: boolean | undefined;
+  const userDataDir = app.getPath("userData");
+  // 在 app.whenReady() 之前同步消费 stealth-relaunch.json：
+  // macOS 上 Squirrel.Mac (ShipIt) 通过 NSWorkspace 拉起新版时会默认激活进程抢占顶部菜单栏与焦点，
+  // 必须在事件循环进入 ready 前先切到 accessory 策略阻止 LaunchServices 激活，再于 ready 中退让前台。
+  const initialStealthMarker = consumeStealthMarker(userDataDir);
+  const initialStartupPlan = resolveStartupWindowPlan(initialStealthMarker);
+  const macStealthHiddenLaunch =
+    process.platform === "darwin" && initialStartupPlan.kind === "hidden";
+  if (macStealthHiddenLaunch) {
+    try {
+      app.setActivationPolicy("accessory");
+    } catch {
+      // 忽略低版本或受限环境下的策略设置异常，后续 ready 中仍有 app.hide() 兜底
+    }
+  }
   const browserChannel = __FTAI_BROWSER_CHANNEL__;
   // 开发 runner 直接启动 dist-electron/main/index.js，getAppPath() 指向该目录而非仓库。
   // 以打包入口定位仓库，避免安装依赖终端当前目录；正式包仍从 resources 取随包宿主。
@@ -95,15 +127,29 @@ if (!gotTheLock) {
   const finishQuit = () => {
     if (isQuitting) return;
     isQuitting = true;
+    stealthScheduler?.dispose();
     windowManager.setQuitting(true);
     trayManager.destroy();
     hostManager.disconnect();
+  };
+
+  /** 退出途中收到用户主动唤起事件时，将已落盘的静默 marker 升级为前景恢复，避免重启后仍藏在托盘。 */
+  const handleUserWakeDuringStealthQuit = () => {
+    if (!stealthInstallInFlight) return;
+    if (promoteStealthMarkerToForeground(userDataDir)) {
+      appendMainProcessLog("info", "[stealth-relaunch] 退出安装途中检测到用户主动唤起，重启后将切回前台");
+    }
   };
 
   windowManager = new WindowManager({
     preloadPath,
     onQuerySessionEnd: () => { hostManager.suspendForSessionEnd(); },
     onSessionEnd: finishQuit,
+    onFocusChange: (focused) => {
+      if (focused) stealthScheduler?.reportWindowFocus();
+      else stealthScheduler?.reportWindowBlur();
+    },
+    onFullScreenChange: () => { stealthScheduler?.reportWindowFullScreenChange(); },
   });
 
   // 页面的界面插件由 Rust 宿主组合（现有渲染进程是其中固定的一行），宿主就绪或故障时切换窗口内容。
@@ -131,11 +177,68 @@ if (!gotTheLock) {
     // 窗口永远关不掉，安装序列就卡死在「正在重新启动」。安装失败复位后恢复托盘行为。
     onQuittingForUpdateChange: (quitting) => {
       windowManager.setQuitting(quitting);
-      // 安装失败、应用接着运行：装之前停掉的宿主要接回来
-      if (!quitting) hostManager.resume();
+      // 安装失败、应用接着运行：装之前停掉的宿主与托盘要接回来
+      if (!quitting) {
+        const wasStealth = stealthInstallInFlight;
+        stealthInstallInFlight = false;
+        hostManager.resume();
+        if (wasStealth && app.isReady()) {
+          trayManager.createTray();
+        }
+      }
     },
-    // 先停后装：宿主等在跑的轮次跑完、退出完，再交给安装序列
-    beforeInstall: () => hostManager.stopForUpdate(),
+    // 先停后装：先释放外部浏览器原生宿主句柄（Windows 覆盖安装防 EBUSY），再等 Rust 宿主跑完在跑轮次并退出
+    beforeInstall: async () => {
+      await externalBrowser.stop().catch(() => undefined);
+      await hostManager.stopForUpdate();
+    },
+    onStateChange: () => { stealthScheduler?.reportUpdaterStateChange(); },
+    onAutoDownloadChange: (enabled) => { stealthScheduler?.setAutoUpdateEnabled(enabled); },
+  });
+
+  stealthScheduler = new StealthUpdateScheduler({
+    isEnabled: () =>
+      app.isPackaged &&
+      process.env.FTAI_DISABLE_STEALTH_UPDATE !== "1" &&
+      (process.platform === "darwin" || process.platform === "win32"),
+    getDownloadedVersion: () => updaterManager.getDownloadedVersion(),
+    getUpdateAction: () => updaterManager.getCurrentAction(),
+    isVersionBlocked: (version) => isStealthVersionBlocked(userDataDir, version),
+    canInstallSilently: () => {
+      cachedCanInstallSilently ??= canSilentInstallWithoutElevation(app.getPath("exe"));
+      return cachedCanInstallSilently;
+    },
+    isAnyWindowFocused: () => BrowserWindow.getFocusedWindow() !== null,
+    isAnyWindowFullScreen: () =>
+      BrowserWindow.getAllWindows().some((win) => !win.isDestroyed() && win.isFullScreen()),
+    checkHostIdle: () => hostManager.checkHostIdle(),
+    performStealthInstall: async (targetVersion) => {
+      if (stealthInstallInFlight || isQuitting) return;
+      stealthInstallInFlight = true;
+      try {
+        const fromVersion = app.getVersion();
+        recordStealthAttempt(userDataDir, fromVersion, targetVersion);
+        writeStealthMarker(userDataDir, {
+          schemaVersion: 1,
+          ts: Date.now(),
+          fromVersion,
+          toVersion: targetVersion,
+          mode: "stealth",
+          window: windowManager.captureStealthSnapshot(),
+          pageUrl: windowManager.getCurrentPageUrl(),
+        });
+        // 退出前先收起主窗与托盘：Windows NSIS 静默覆盖期间不闪残影，也不留下重复托盘图标
+        windowManager.hideForStealthUpdate();
+        trayManager.destroy();
+        await updaterManager.installSilently();
+      } catch (error) {
+        stealthInstallInFlight = false;
+        if (app.isReady()) trayManager.createTray();
+        throw error;
+      }
+    },
+    idleDelayMs: resolveStealthIdleDelayMs(),
+    log: (level, message) => appendMainProcessLog(level, message),
   });
 
   // 托盘与系统信号的退出同菜单的「退出」一样交给 before-quit，由那里收起托盘、断开宿主；不先设 isQuitting，否则那里直接放行
@@ -146,7 +249,10 @@ if (!gotTheLock) {
 
   // 监听第二个实例启动事件（Windows / Linux 下常用于唤醒主窗口与接收 Deep Link）
   app.on("second-instance", (_event, argv) => {
-    windowManager.showMainWindow();
+    handleUserWakeDuringStealthQuit();
+    if (!stealthInstallInFlight) {
+      windowManager.showMainWindow();
+    }
 
     // 查找 argv 中的 ftai:// 协议链接
     const deepLinkUrl = argv.find((arg) => arg.startsWith("ftai://"));
@@ -158,15 +264,54 @@ if (!gotTheLock) {
   // macOS 处理打开协议 URL 事件
   app.on("open-url", (event, url) => {
     event.preventDefault();
+    handleUserWakeDuringStealthQuit();
     // 冷启动时本事件会早于 whenReady 触发，此刻创建窗口会崩溃；
     // 链接由 ProtocolManager 积压，窗口就绪后前端会主动拉取。
-    if (app.isReady()) {
+    if (app.isReady() && !stealthInstallInFlight) {
       windowManager.showMainWindow();
     }
     protocolManager.handleDeepLink(url);
   });
 
   app.whenReady().then(() => {
+    // 核对上一次静默更新是否真正升到目标版本（未生效则累计失败次数，满 2 次自动熔断）
+    const stealthOutcome = reconcileStealthOutcome(userDataDir, app.getVersion());
+    if (stealthOutcome.kind === "succeeded") {
+      appendMainProcessLog(
+        "info",
+        `[stealth-relaunch] 静默更新已生效: ${stealthOutcome.fromVersion} -> ${stealthOutcome.toVersion}`,
+      );
+    } else if (stealthOutcome.kind === "failed") {
+      appendMainProcessLog(
+        "warn",
+        `[stealth-relaunch] 静默更新未生效 ${JSON.stringify(stealthOutcome)}`,
+      );
+    }
+
+    // 读取并应用启动前已消费的 stealth-relaunch 恢复计划
+    if (initialStealthMarker) {
+      appendMainProcessLog(
+        "info",
+        `[stealth-relaunch] 命中重启恢复标记 mode=${initialStealthMarker.mode} plan=${initialStartupPlan.kind}`,
+      );
+    }
+    windowManager.setStartupPlan(initialStartupPlan);
+
+    // macOS 静默启动收尾：主动 hide 把菜单栏和前台激活态交还给用户原先的应用，再恢复 Dock 图标（不抢焦点）
+    if (macStealthHiddenLaunch) {
+      try {
+        app.hide();
+        app.setActivationPolicy("regular");
+      } catch {
+        // 忽略策略切换异常
+      }
+    }
+
+    // 监听系统休眠/唤醒与锁屏/解锁：即将挂起时取消静默安装，锁屏时允许利用空闲窗口静默安装
+    powerMonitor.on("suspend", () => { stealthScheduler.reportSystemSuspend(); });
+    powerMonitor.on("resume", () => { stealthScheduler.reportSystemResume(); });
+    powerMonitor.on("lock-screen", () => { stealthScheduler.reportScreenLock(); });
+    powerMonitor.on("unlock-screen", () => { stealthScheduler.reportScreenUnlock(); });
     // macOS 环境动态设置 Dock 图标（提升 dev:electron 开发模式视觉体验，与 Tauri 及打包产物对齐）
     if (process.platform === "darwin" && app.dock) {
       const appIcon = resolveAppIconPath();
@@ -217,7 +362,10 @@ if (!gotTheLock) {
 
     // macOS 点击 Dock 图标或重新激活时唤起主窗口
     app.on("activate", () => {
-      windowManager.showMainWindow();
+      handleUserWakeDuringStealthQuit();
+      if (!stealthInstallInFlight) {
+        windowManager.showMainWindow();
+      }
     });
 
     try {

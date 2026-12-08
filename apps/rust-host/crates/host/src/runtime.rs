@@ -350,12 +350,45 @@ async fn run(
         executable: Some(executable),
     };
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    // 供主进程空闲自动更新查询：直接读根上下文内存态，不写盘不阻塞。
+    let idle_ctx = app.context().clone();
+    let idle_probe: server::IdleProbe = Arc::new(move || {
+        let (active_sessions, pending_interactions) = idle_ctx
+            .get(ftai_agent::remote::ENGINE)
+            .map(|engine| {
+                let sessions = engine
+                    .live_sessions()
+                    .iter()
+                    .filter(|session| session.active())
+                    .count();
+                (sessions, engine.interactions().pending_count())
+            })
+            .unwrap_or((0, 0));
+        let active_terminals = idle_ctx
+            .get(ftai_plugin_terminal_controller::TERMINAL_CONTROLLER)
+            .map(|controller| controller.running_count())
+            .unwrap_or(0);
+        let remote_control_connected = idle_ctx
+            .get(ftai_plugin_remote_control::FTAI_REMOTE_CONTROL)
+            .map(|rc| {
+                let state = rc.state();
+                !state.active_connections.is_empty() || !state.driven_session_ids.is_empty()
+            })
+            .unwrap_or(false);
+        server::IdleSnapshot::from_counts(
+            active_sessions,
+            active_terminals,
+            pending_interactions,
+            remote_control_connected,
+        )
+    });
     let server = tokio::spawn(server::serve(
         listener,
         remote,
         client,
         Some(web),
         lifecycle.clone(),
+        idle_probe,
         registry.token.clone(),
         async {
             let _ = stopped.await;

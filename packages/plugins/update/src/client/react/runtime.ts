@@ -61,7 +61,7 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
   function synchronizeIdentity(checkAfter = true) {
     if (!started || !state.loaded || !updater || disposed) return Promise.resolve()
     const revision = ++identityRevision
-    const identity = { isInternal: state.internal, channelPreference: state.channel }
+    const identity = { isInternal: state.internal, channelPreference: state.channel, autoDownload: state.autoDownload }
     identityWrites = identityWrites.then(async () => {
       if (disposed || revision !== identityRevision) return
       await updater.setIdentity(identity)
@@ -247,14 +247,14 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
       await loadPreferences(); if (disposed) return
       // 写入串行化；失败只回滚仍属本次选择的值，回到最后确认落盘的值而非旧乐观状态。
       const revision = ++autoRevision
-      patch({ autoDownload: value, preferenceError: '' })
+      patch({ autoDownload: value, preferenceError: '' }); void synchronizeIdentity(false)
       preferenceWrites = preferenceWrites.then(async () => {
         if (disposed) return
         await saved.set('auto-download', value); durableAuto = value
       }).catch(error => {
         if (disposed) return
         logger.warn('failed to save update preference', error)
-        if (revision === autoRevision) patch({ autoDownload: durableAuto, preferenceError: 'error.preferencesFailed' })
+        if (revision === autoRevision) { patch({ autoDownload: durableAuto, preferenceError: 'error.preferencesFailed' }); void synchronizeIdentity(false) }
       })
       await preferenceWrites
     },

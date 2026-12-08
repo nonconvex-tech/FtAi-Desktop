@@ -9,10 +9,12 @@ export type UpdateChannelPreference = "unset" | "stable" | "beta";
  */
 export type UpdateAction = "none" | "optional" | "forced";
 
-/** 渲染层登录后推给主进程的身份信息，供下一次更新检查选择通道。 */
+/** 渲染层登录后推给主进程的身份与自动更新偏好，供更新检查选择通道与空闲静默安装判定。 */
 export interface UpdateIdentity {
   isInternal: boolean;
   channelPreference: UpdateChannelPreference;
+  /** 是否开启自动下载与空闲静默更新；未传时按默认开启（true）处理，保持向后兼容。 */
+  autoDownload?: boolean;
 }
 
 export interface UpdaterDownloadProgress {

@@ -43,6 +43,41 @@ use tokio_util::sync::CancellationToken;
 
 use crate::lifecycle::Lifecycle;
 
+/// 宿主当前活跃工作摘要：供桌面端空闲自动更新（stealth-relaunch）判断能否安全重启，避免打断在跑的轮次、终端或远程控制。
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdleSnapshot {
+    pub idle: bool,
+    pub active_sessions: usize,
+    pub active_terminals: usize,
+    pub pending_interactions: usize,
+    pub remote_control_connected: bool,
+}
+
+impl IdleSnapshot {
+    /// 按四类活跃工作项计算整机是否空闲。
+    pub fn from_counts(
+        active_sessions: usize,
+        active_terminals: usize,
+        pending_interactions: usize,
+        remote_control_connected: bool,
+    ) -> Self {
+        Self {
+            idle: active_sessions == 0
+                && active_terminals == 0
+                && pending_interactions == 0
+                && !remote_control_connected,
+            active_sessions,
+            active_terminals,
+            pending_interactions,
+            remote_control_connected,
+        }
+    }
+}
+
+/// 读取宿主空闲状态的只读探针（注入自运行时根上下文，测试可替换）。
+pub type IdleProbe = Arc<dyn Fn() -> IdleSnapshot + Send + Sync>;
+
 #[derive(Clone)]
 struct Shared {
     remote: Arc<Remote>,
@@ -51,6 +86,7 @@ struct Shared {
     /// 插件 HTTP 的去处；不带 TS 插件进程时为 None，插件路由一律 404。
     web: Option<Arc<PluginWeb>>,
     lifecycle: Arc<Lifecycle>,
+    idle_probe: IdleProbe,
     /// 服务开始停止：不会自己结束的响应（`/client/events`、转发中的插件响应）据此收尾。
     closing: CancellationToken,
     /// 插件的路由拦下过的 Host：每个只记一次日志（最多记 [`REFUSED_LOGGED`] 个，伪造的 Host 撑不大它）。
@@ -78,12 +114,14 @@ fn same_token(given: &str, expected: &str) -> bool {
 }
 
 /// 在 `listener` 上提供宿主协议、界面插件的启动图与插件的 HTTP 路由，直到 `shutdown` 完成。
+#[allow(clippy::too_many_arguments)]
 pub async fn serve(
     listener: TcpListener,
     remote: Arc<Remote>,
     client: Arc<ClientPlugins>,
     web: Option<Arc<PluginWeb>>,
     lifecycle: Arc<Lifecycle>,
+    idle_probe: IdleProbe,
     token: String,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<()> {
@@ -94,6 +132,7 @@ pub async fn serve(
         token: token.into(),
         web,
         lifecycle,
+        idle_probe,
         closing: closing.clone(),
         refused: Arc::default(),
     };
@@ -101,6 +140,7 @@ pub async fn serve(
         .route("/ws", get(upgrade))
         .route("/lifecycle", get(lifecycle_upgrade))
         .route("/health", get(health))
+        .route("/health/idle", get(health_idle))
         .route("/stop", post(request_stop))
         .route("/shutdown", post(request_shutdown))
         .route("/client/events", get(client_events))
@@ -262,6 +302,15 @@ async fn health(State(shared): State<Shared>, headers: HeaderMap) -> Response {
         return StatusCode::FORBIDDEN.into_response();
     }
     axum::Json(serde_json::json!({ "pid": std::process::id() })).into_response()
+}
+
+/// 宿主空闲态检查：带令牌时答当前活跃会话、运行中终端、待答交互与远程控制连接数，供桌面端空闲自动更新决策。
+async fn health_idle(State(shared): State<Shared>, headers: HeaderMap) -> Response {
+    if !bearer_matches(&headers, &shared.token) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let snapshot = (shared.idle_probe)();
+    axum::Json(snapshot).into_response()
 }
 
 /// 明确要宿主停：`--stop`，或客户端确认改用另一份安装（`--takeover`）。
@@ -587,6 +636,7 @@ mod tests {
             client.clone(),
             None,
             Arc::new(Lifecycle::new(true)),
+            Arc::new(|| IdleSnapshot::from_counts(0, 0, 0, false)),
             TOKEN.into(),
             std::future::pending(),
         ));
@@ -610,12 +660,51 @@ mod tests {
     async fn client_routes_need_the_token() {
         let (base, client, _dir, plugins) = start().await;
         client.publish_plugins(&plugins);
-        for path in ["/client/events", "/client/@x/p/client.js", "/health"] {
+        for path in [
+            "/client/events",
+            "/client/@x/p/client.js",
+            "/health",
+            "/health/idle",
+        ] {
             for token in [None, Some("wrong")] {
                 let response = get(&format!("{base}{path}"), token).send().await.unwrap();
                 assert_eq!(response.status(), 403, "{path} {token:?}");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn health_idle_reports_snapshot_with_valid_token() {
+        let client = Arc::new(ClientPlugins::default());
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(serve(
+            listener,
+            Arc::new(Remote::default()),
+            client,
+            None,
+            Arc::new(Lifecycle::new(true)),
+            Arc::new(|| IdleSnapshot::from_counts(1, 2, 0, true)),
+            TOKEN.into(),
+            std::future::pending(),
+        ));
+        let body: serde_json::Value = get(&format!("{base}/health/idle"), Some(TOKEN))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({
+                "idle": false,
+                "activeSessions": 1,
+                "activeTerminals": 2,
+                "pendingInteractions": 0,
+                "remoteControlConnected": true,
+            })
+        );
     }
 
     #[tokio::test]
@@ -667,6 +756,7 @@ mod tests {
             client,
             None,
             Arc::new(Lifecycle::new(true)),
+            Arc::new(|| IdleSnapshot::from_counts(0, 0, 0, false)),
             TOKEN.into(),
             async {
                 let _ = stopped.await;
@@ -736,6 +826,7 @@ mod tests {
             client,
             Some(web.clone()),
             Arc::new(Lifecycle::new(true)),
+            Arc::new(|| IdleSnapshot::from_counts(0, 0, 0, false)),
             TOKEN.into(),
             std::future::pending(),
         ));

@@ -21,7 +21,7 @@ use std::sync::Arc;
 
 use ftai_agent::engine::Engine;
 use ftai_agent::remote::ENGINE;
-use ftai_framework::{Context, PluginSpec};
+use ftai_framework::{Context, PluginSpec, ServiceKey};
 use ftai_plugin_workspace::types::{SessionActivityRequest, WorkspaceSessionStop};
 use ftai_remote::{REMOTE, RemoteError};
 use futures::FutureExt;
@@ -161,6 +161,10 @@ fn failed_stream<T: Send + 'static>(
     futures::StreamExt::boxed(futures::stream::once(async move { Err(error) }))
 }
 
+/// 用户终端控制器服务（供宿主查询当前存活 PTY 数量等只读诊断信息）。
+pub const TERMINAL_CONTROLLER: ServiceKey<TerminalController> =
+    ServiceKey::new("terminalController");
+
 pub fn plugin() -> PluginSpec {
     PluginSpec::new(
         "terminal-controller",
@@ -183,6 +187,7 @@ pub fn plugin() -> PluginSpec {
                 directories,
                 WindowsDirs::from_env(),
             );
+            ctx.provide(TERMINAL_CONTROLLER, controller.clone())?;
 
             let disposing = controller.clone();
             ctx.effect(move || {

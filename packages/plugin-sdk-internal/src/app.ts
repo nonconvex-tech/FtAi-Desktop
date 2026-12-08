@@ -37,7 +37,7 @@ export interface AppUpdater {
   /** 检查更新；已是最新（含开发版跳过检查）时为 null。 */
   check(): Promise<AppUpdateCheck | null>
   /** 告诉主进程「是不是内部用户」与通道偏好，下一次检查按它选通道。 */
-  setIdentity(identity: { isInternal: boolean; channelPreference: UpdateChannelPreference }): Promise<void>
+  setIdentity(identity: { isInternal: boolean; channelPreference: UpdateChannelPreference; autoDownload?: boolean }): Promise<void>
   /** 下载最近一次检查到的版本；进度经 `onDownloadProgress` 推来。 */
   download(): Promise<void>
   /** 开始安装：安装器在退出应用时完成安装并拉起新版本，返回只表示安装序列已启动。 */
