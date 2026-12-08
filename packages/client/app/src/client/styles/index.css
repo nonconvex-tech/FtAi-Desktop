@@ -512,13 +512,15 @@
   --market-up: #f92855;
   --market-down: #27a77c;
   /* 均线与指标线的调色板：前 5 色即 KLineChart 默认调色板，同一指标内第几条线取第几色；
-     第 6 色只给 MA250，取橙与跌色绿之间空着的黄绿，饱和度与明度贴着橙、青两色。深浅模式共用。 */
+     第 6、7 色只给长周期均线（MA120、MA250）：第 6 色取橙与跌色绿之间空着的黄绿，第 7 色取调色板里没有的赭石，
+     饱和度与明度贴着前几色，深浅底上都看得清。深浅模式共用。 */
   --market-line-1: #ff9600;
   --market-line-2: #935ebd;
   --market-line-3: #1677ff;
   --market-line-4: #e11d74;
   --market-line-5: #01c5c4;
   --market-line-6: #94c20a;
+  --market-line-7: #c27a3a;
   /* 分时均价线取调色板第 1 色（分时图上没有均线，不撞色）。 */
   --market-vwap: var(--market-line-1);
   /* KLineChart 画线图形与文字输入框的边框色。 */

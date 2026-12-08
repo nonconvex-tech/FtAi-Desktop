@@ -50,6 +50,7 @@ import {
   CandleAdjustMenu,
   ChartEngineMenu,
   IndicatorPanel,
+  MaSettingsItems,
   OptionBar,
 } from "./Controls.tsx";
 import { Split } from "./Split.tsx";
@@ -429,6 +430,11 @@ export function Detail({
             label: t("detail.candleOverlays.label"),
             options: overlays,
             selected: chartState.overlay ? [chartState.overlay] : [],
+            settings: {
+              value: "MA",
+              label: t("detail.candleOverlays.maSettings"),
+              content: <MaSettingsItems />,
+            },
             order: chartState.orders.overlay,
             onOrder: (order: string[]) =>
               change({ orders: { ...chartState.orders, overlay: order } }),

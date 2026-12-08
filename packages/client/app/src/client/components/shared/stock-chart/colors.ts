@@ -13,21 +13,22 @@ export const MARKET_BAR_OPACITY = 0.7;
 // 十字线虚线段长，同 KLineChart 的 dashedValue [4, 2]。
 export const CROSSHAIR_DASH = [4, 2];
 
-// 指标线按 KLineChart 的规则取调色板（--market-line-1…6）：同一指标内第几条线取第几色，
-// 与当前开着几条线无关，开关别的指标时颜色不跳。均线按周期排位，MA250 用第 6 色；
+// 指标线按 KLineChart 的规则取调色板（--market-line-1…7）：同一指标内第几条线取第几色，
+// 与当前开着几条线无关，开关别的指标时颜色不跳。均线按周期排位（5/10/20/30/60/120/250 依次取第 1–7 色）；
 // 只有一条线的指标取第 1 色。成交量均线同样按周期取色。
 const MOVING_AVERAGE_LINE_SLOTS: Partial<Record<StockIndicator, number>> = {
   MA5: 1,
   MA10: 2,
   MA20: 3,
-  MA60: 4,
-  MA120: 5,
-  MA250: 6,
+  MA30: 4,
+  MA60: 5,
+  MA120: 6,
+  MA250: 7,
   EMA5: 1,
   EMA10: 2,
   EMA20: 3,
-  EMA60: 4,
-  EMA250: 6,
+  EMA60: 5,
+  EMA250: 7,
 };
 const INDICATOR_LINE_SLOTS: Partial<Record<StockIndicatorLine["line"], number>> =
   {

@@ -28,6 +28,7 @@ import {
   useRuntimeSelector,
   useSeries,
   selectionKlineIndicators,
+  useMaIndicators,
 } from "./context.tsx";
 import { DrawingToolbar, drawingHistoryKey } from "./Drawings.tsx";
 import { chartDrawingChange } from "../lib/drawing-store.ts";
@@ -160,7 +161,8 @@ export function Chart(props: ChartProps) {
       }),
       shallowEqual,
     ),
-    { t } = useMessages();
+    { t } = useMessages(),
+    maIndicators = useMaIndicators();
   const drawingEnabled = chartEngine === "klinecharts" && interval !== "intraday";
   const editable = drawingEnabled && !!props.editDrawings;
   const drawing = useSyncExternalStore(drawings.subscribe, () => drawings.snapshot(symbol));
@@ -198,6 +200,7 @@ export function Chart(props: ChartProps) {
               ...selectionKlineIndicators(
                 { ...selection, candlePane: null },
                 !!(props.grid || props.compactIndicators),
+                maIndicators,
               ),
               ...candlePanes,
             ],
@@ -208,6 +211,7 @@ export function Chart(props: ChartProps) {
         props.panes?.join(","),
         props.grid,
         props.compactIndicators,
+        maIndicators,
       ],
     );
   const panes = useMemo(

@@ -8,6 +8,7 @@ import type {
   StockChartEngine,
   StockChartPriceScaleMode,
   StockChartStyle,
+  StockChartIndicator,
 } from "@ftai/plugin-sdk/app";
 import { track } from "@ftai/plugin-sdk-internal/app";
 import {
@@ -22,6 +23,7 @@ import {
   watchlistGroupItems,
   type WatchlistGroup,
 } from "../lib/watchlist-groups.ts";
+import { DEFAULT_MA_INDICATORS } from "../lib/chart-selection.ts";
 import {
   MINI_INDEX_DEFAULT,
   normalizeMiniIndices,
@@ -105,6 +107,11 @@ export interface WatchlistState {
   drawingsHidden: boolean;
   /** 五档盘口挂单列显示挂单量（手）还是挂单金额（元），全局一份（偏好）：详情、底部面板、行情分栏同一口径。 */
   depthMeasure: DepthMeasure;
+  /**
+   * 均线设置里勾选的 MA 周期，全局一份（偏好）：详情与主分栏的 MA 叠加画这几条，精简布局不跟随。
+   * 这里只存读回的原值，按可选周期过滤、排序在 useMaIndicators 里做（可选周期由应用给出，运行时不加载界面）。
+   */
+  maIndicators: readonly StockChartIndicator[];
   /** 当前分组的条目（组内按加入顺序）：六宫格按它翻页。 */
   visibleItems: readonly WatchlistItem[];
   /** 再按表头排序后的显示顺序：列表、多栏与键盘选择按它走。 */
@@ -148,6 +155,7 @@ const PRICE_SCALE_MODE_PREFERENCE = "priceScaleMode";
 const MINI_INDICES_PREFERENCE = "miniIndices";
 const MINI_SORT_PREFERENCE = "miniSort";
 const DEPTH_MEASURE_PREFERENCE = "depthMeasure";
+const MA_INDICATORS_PREFERENCE = "maIndicators";
 export type DepthMeasure = "amount" | "volume";
 const COLUMN_CONFIG_PREFERENCE = "columns";
 /** 小窗表头里能排序的列。 */
@@ -244,6 +252,7 @@ export function createWatchlist(ports: WatchlistPorts) {
     drawingsHidden: false,
     // 默认金额（改为可切换前的行为），切换后按偏好记住。
     depthMeasure: "amount",
+    maIndicators: DEFAULT_MA_INDICATORS,
     visibleItems: [],
     sortedItems: [],
     activeSymbol: null,
@@ -318,7 +327,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     drawingMagnetTouched = false,
     miniIndicesTouched = false,
     miniSortTouched = false,
-    depthMeasureTouched = false;
+    depthMeasureTouched = false,
+    maIndicatorsTouched = false;
   const publish = (patch: Partial<WatchlistState>) => {
     if (disposed) return;
     const next = { ...state, ...patch };
@@ -962,6 +972,15 @@ export function createWatchlist(ports: WatchlistPorts) {
   void ports.preferences.get(DEPTH_MEASURE_PREFERENCE, null).then((value) => {
     if ((value === "amount" || value === "volume") && !depthMeasureTouched) publish({ depthMeasure: value });
   });
+  void ports.preferences.get(MA_INDICATORS_PREFERENCE, null).then((value) => {
+    if (
+      Array.isArray(value) &&
+      value.length &&
+      value.every((item) => typeof item === "string") &&
+      !maIndicatorsTouched
+    )
+      publish({ maIndicators: value as StockChartIndicator[] });
+  });
   void ports.preferences.get(CHART_ENGINE_PREFERENCE, null).then((value) => {
     if (isChartEngine(value) && !chartEngineTouched) publish({ chartEngine: value });
   });
@@ -1165,6 +1184,11 @@ export function createWatchlist(ports: WatchlistPorts) {
       priceScaleModeTouched = true;
       publish({ priceScaleMode });
       ports.preferences.set(PRICE_SCALE_MODE_PREFERENCE, priceScaleMode);
+    },
+    setMaIndicators(maIndicators: readonly StockChartIndicator[]) {
+      maIndicatorsTouched = true;
+      publish({ maIndicators });
+      ports.preferences.set(MA_INDICATORS_PREFERENCE, maIndicators);
     },
     setDepthMeasure(depthMeasure: DepthMeasure) {
       depthMeasureTouched = true;

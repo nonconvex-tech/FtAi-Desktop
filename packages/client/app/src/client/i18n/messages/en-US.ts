@@ -4135,7 +4135,7 @@ const enUS = {
         MA: {
           name: "Simple Moving Average (MA)",
           introduction: "Averages closing prices over a fixed period to smooth price movement and help observe trend direction and dynamic support or resistance.",
-          calculation: "MA=sum of the last N closing prices÷N. The main chart supports MA5, MA10, MA20, MA60, and MA250; a value is valid only after a complete period is available.",
+          calculation: "MA=sum of the last N closing prices÷N. The main chart offers MA5, MA10, MA20, MA30, MA60, and MA250, shown as checked in the moving average settings; a value is valid only after a complete period is available.",
           application: "Shorter moving averages respond faster, while longer ones are smoother. Price position, slope, and crossovers between averages can help assess trend, but ranging markets can produce repeated false signals.",
         },
         EMA: {
@@ -4240,6 +4240,7 @@ const enUS = {
         MA5: "MA5",
         MA10: "MA10",
         MA20: "MA20",
+        MA30: "MA30",
         MA60: "MA60",
         MA120: "MA120",
         MA250: "MA250",
