@@ -398,6 +398,11 @@ const enUS = {
         delisted: 'Delisted',
         suspended: 'Suspended',
       },
+      board: {
+        sh_star: 'STAR Market',
+        sz_chi_next: 'ChiNext',
+        bj: 'BSE',
+      },
       sections: {
         depth: 'Order book',
         trade: 'Trading overview',

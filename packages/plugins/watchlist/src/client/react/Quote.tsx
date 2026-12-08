@@ -149,6 +149,8 @@ type QuoteHeaderProps = {
   /** 名称左侧的操作按钮（详情右栏放加自选按钮），其他用处不传。 */
   action?: ReactNode;
 } & { onRetry(): void };
+const SPECIAL_BOARDS: ReadonlySet<string> = new Set(["sh_star", "sz_chi_next", "bj"]);
+
 export function QuoteHeader(props: QuoteHeaderProps) {
   const messages = useMessages(),
     { t, d } = messages;
@@ -160,6 +162,11 @@ export function QuoteHeader(props: QuoteHeaderProps) {
   // 名称下的代码保留交易所后缀（601318.SH），与列表、图表里去掉后缀的代码区分开；symbol 是请求用的完整代码。
   const displaySymbol = symbol;
   const changeRate = infoData?.change_rate?.toNumber() ?? null;
+  // 只标出与主板交易规则不同的板块；上游 board 取 sh/sz（主板）、sh_star、sz_chi_next、bj，指数与 ETF 为 null，未知取值不显示。
+  const boardLabel =
+    infoData?.board && SPECIAL_BOARDS.has(infoData.board)
+      ? t(`detail.aside.board.${infoData.board}`)
+      : null;
   const marketStatus = useRuntimeSelector((state) => state.marketStatus);
   const statusLabel = props.securityStatus
     ? t(`detail.aside.securityStatus.${props.securityStatus}`)
@@ -266,6 +273,7 @@ export function QuoteHeader(props: QuoteHeaderProps) {
               {displayName}
             </h3>
             <p className="truncate text-2xs leading-4 text-muted-foreground">
+              {boardLabel ? `${boardLabel} · ` : null}
               {displaySymbol}
             </p>
           </div>
