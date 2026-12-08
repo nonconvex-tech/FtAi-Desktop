@@ -177,6 +177,33 @@ function requiredNanosAsMillis(record: Record<string, unknown>, key: string): nu
   return millis
 }
 
+/**
+ * 从按时间排好的 1 分钟 K 里取出日期满足 `inRange` 的那几天作分时点；其前最后一个交易日整天作昨收与指标预热。
+ * 没有落在范围内的 K 线时返回空。
+ */
+function intradayOfDays(candles: readonly StockCandlestick[], inRange: (dateKey: string) => boolean): DayIntraday {
+  const days = candles.filter((candle) => inRange(shanghaiClock(candle.closeTimeMillis).dateKey))
+  const before = days[0] ? candles.filter((candle) => candle.closeTimeMillis < days[0]!.closeTimeMillis) : []
+  const previous = before[before.length - 1]
+  const warmupDateKey = previous ? shanghaiClock(previous.closeTimeMillis).dateKey : null
+  return {
+    points: days.map((candle) => ({
+      timeMillis: candle.closeTimeMillis,
+      price: candle.close,
+      turnover: candle.turnover,
+      volume: candle.volume,
+    })),
+    previousClose: previous?.close ?? null,
+    indicatorCandles: days.length === 0 ? [] : [
+      ...before.filter((candle) => shanghaiClock(candle.closeTimeMillis).dateKey === warmupDateKey),
+      ...days,
+    ],
+  }
+}
+
+/** 一周至多几个交易日：周 K 的多日分时与它的量比基准都按这个数取。 */
+export const WEEK_TRADING_DAYS = 5
+
 function shanghaiClock(timestampMillis: number) {
   const parts = Object.fromEntries(
     SHANGHAI_CLOCK_FORMATTER
@@ -773,27 +800,30 @@ export function createMarketData(source: MarketDataSource) {
         'None',
         { untilTsMillis: Date.parse(`${dateKey}T15:01:00+08:00`) },
       ) ?? []
-      const day = candles.filter((candle) => shanghaiClock(candle.closeTimeMillis).dateKey === dateKey)
-      const before = day[0] ? candles.filter((candle) => candle.closeTimeMillis < day[0]!.closeTimeMillis) : []
-      const previous = before[before.length - 1]
-      const warmupDateKey = previous ? shanghaiClock(previous.closeTimeMillis).dateKey : null
-      return {
-        points: day.map((candle) => ({
-          timeMillis: candle.closeTimeMillis,
-          price: candle.close,
-          turnover: candle.turnover,
-          volume: candle.volume,
-        })),
-        previousClose: previous?.close ?? null,
-        indicatorCandles: day.length === 0 ? [] : [
-          ...before.filter((candle) => shanghaiClock(candle.closeTimeMillis).dateKey === warmupDateKey),
-          ...day,
-        ],
-      }
+      return intradayOfDays(candles, (key) => key === dateKey)
     } catch (error) {
       if (isNotFound(error)) return { points: [], previousClose: null, indicatorCandles: [] }
       throw error
     }
+  }
+
+  /**
+   * 某一周的分时（周 K 上双击）：那一周周一到 `timeMillis` 所在上海日期之间的各交易日，节假日少几天就几天。
+   * 以那天 15:01 为游标收齐一周交易日数再多一日的 1 分钟 K（多的一日给昨收与指标预热），只留本周的；
+   * 其余与 loadDayIntraday 相同：不复权，本周之前最后一个交易日给昨收与指标预热，取不到时为空。
+   * @param timeMillis - 那一周最后一天里的任意时刻（如周 K 的收盘时刻）。
+   */
+  async function loadWeekIntraday(symbol: string, timeMillis: number, signal?: AbortSignal): Promise<DayIntraday> {
+    const { dateKey } = shanghaiClock(timeMillis)
+    const [year, month, day] = dateKey.split('-').map(Number) as [number, number, number]
+    // 上海日期按 UTC 日历推算周一（ISO 周，周日算上一周），只用到年月日，不涉及时区换算。
+    const date = new Date(Date.UTC(year, month - 1, day))
+    date.setUTCDate(date.getUTCDate() - ((date.getUTCDay() + 6) % 7))
+    const monday = date.toISOString().slice(0, 10)
+    const candles = await loadTradingDayCandles(
+      symbol, 'Minute', WEEK_TRADING_DAYS + 1, 'None', signal, Date.parse(`${dateKey}T15:01:00+08:00`),
+    )
+    return intradayOfDays(candles ?? [], (key) => key >= monday && key <= dateKey)
   }
 
   /**
@@ -882,6 +912,7 @@ export function createMarketData(source: MarketDataSource) {
     loadCandlestickPage,
     loadMultiDayIntradaySeries,
     loadDayIntraday,
+    loadWeekIntraday,
     loadIntradayVolumeBase,
     loadIntradayIndicatorCandles,
     loadMarketStatus,

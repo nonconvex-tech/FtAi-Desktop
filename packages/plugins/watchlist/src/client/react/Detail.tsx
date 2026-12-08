@@ -392,8 +392,11 @@ export function Detail({
       return { ...value, zooms };
     });
   }, [candleAdjust]);
-  // 日 K 上双击的那一根，非 null 时弹出那一天的分时；同时只有一个。
-  const [dayIntraday, setDayIntraday] = useState<StockChartCandle | null>(null);
+  // 日 K（周 K）上双击的那一根，非 null 时弹出那一天（那一周）的分时；同时只有一个。
+  const [dayIntraday, setDayIntraday] = useState<{
+    candle: StockChartCandle;
+    week: boolean;
+  } | null>(null);
   // 切标的、切周期、紧凑态切到资料时关掉浮层（浮层随之取消在途请求）；关 tab、切到别的自选标签或离开自选页时随本组件卸载。
   useLayoutEffect(() => {
     setDayIntraday(null);
@@ -619,9 +622,10 @@ export function Detail({
         candleRangeMenu={!isMinuteInterval(interval)}
         candleInitialCount={minuteInitialCandles(interval)}
         candleMarks={candleMarks}
-        // 周 K、月 K 与分钟周期不弹：一根不是一天，或本身已是日内。
+        // 月 K 一根太长不弹；日 K 弹当日分时、周 K 弹那一周的多日分时；分钟周期本身已是日内，不弹。
         onCandleDblclick={(candle) => {
-          if (interval === "1d") setDayIntraday(candle);
+          if (interval === "1d" || interval === "1w")
+            setDayIntraday({ candle, week: interval === "1w" });
         }}
         zoom={chartState.zooms[interval] ?? null}
         onRange={(range) =>
@@ -731,7 +735,8 @@ export function Detail({
       <DayIntradayDialog
         symbol={symbol}
         name={name}
-        day={dayIntraday}
+        day={dayIntraday?.candle ?? null}
+        week={!!dayIntraday?.week}
         showVwap={
           security.info.status === "ready" &&
           showsIntradayVwap(security.info.data)

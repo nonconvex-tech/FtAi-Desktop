@@ -34,6 +34,7 @@ const logger = { warn: vi.fn(), debug: vi.fn() }
 const {
   loadCandlestickPage,
   loadDayIntraday,
+  loadWeekIntraday,
   loadDividends,
   loadFinancialReports,
   loadIntradayIndicatorCandles,
@@ -634,6 +635,23 @@ test('按日取分时以当天 15:01 为游标取一整页不复权的 1 分钟 
   expect(await loadDayIntraday('600519.SH', Date.UTC(2021, 5, 1, 7))).toStrictEqual(empty)
   respond(() => rejected(404))
   expect(await loadDayIntraday('600519.SH', at(6, 15, 0))).toStrictEqual(empty)
+})
+
+test('按周取分时只留那一周周一到当天的交易日，上一周最后一天给昨收与指标预热', async () => {
+  const at = (day: number, hour: number, minute: number) => Date.UTC(2024, 4, day, hour - 8, minute)
+  const minute = (day: number, hour: number, minuteOfHour: number, close = 10) => ({
+    ...rawCandle(at(day, hour, minuteOfHour) - 60_000, close),
+    ts_millis: at(day, hour, minuteOfHour),
+  })
+  // 2024-05-06 是周一；上一周最后交易日 04-30（05-01 起五一休市），周日 05-05 归上一周
+  respondWith([minute(0, 15, 0, 9), minute(6, 9, 31, 10), minute(7, 15, 0, 12)])
+  const week = await loadWeekIntraday('600519.SH', at(10, 15, 0))
+  expect(lastCall().args[1]).toEqual({ interval: 'Minute', limit: CANDLE_PAGE_LIMIT, adjust: 'None', untilTsMillis: at(10, 15, 1) })
+  expect(week.points.map((point) => point.timeMillis)).toStrictEqual([at(6, 9, 31), at(7, 15, 0)])
+  expect(week.previousClose?.toNumber()).toBe(9)
+  expect(week.indicatorCandles).toHaveLength(3)
+  // 周日的周 K 时间戳同样落在 05-06 那一周之前：取的是上一周
+  expect((await loadWeekIntraday('600519.SH', at(5, 15, 0))).points.map((point) => point.timeMillis)).toStrictEqual([at(0, 15, 0)])
 })
 
 test('量比基准可以截至历史某一天', async () => {
