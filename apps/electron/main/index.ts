@@ -177,13 +177,16 @@ if (!gotTheLock) {
     // 窗口永远关不掉，安装序列就卡死在「正在重新启动」。安装失败复位后恢复托盘行为。
     onQuittingForUpdateChange: (quitting) => {
       windowManager.setQuitting(quitting);
-      // 安装失败、应用接着运行：装之前停掉的宿主与托盘要接回来
+      // 安装失败、应用接着运行：装之前停掉的宿主、托盘与残留静默重启标记要一并清理复位，避免后续手动重启误读旧 marker
       if (!quitting) {
         const wasStealth = stealthInstallInFlight;
         stealthInstallInFlight = false;
         hostManager.resume();
-        if (wasStealth && app.isReady()) {
-          trayManager.createTray();
+        if (wasStealth) {
+          consumeStealthMarker(userDataDir);
+          if (app.isReady()) {
+            trayManager.createTray();
+          }
         }
       }
     },
@@ -233,6 +236,7 @@ if (!gotTheLock) {
         await updaterManager.installSilently();
       } catch (error) {
         stealthInstallInFlight = false;
+        consumeStealthMarker(userDataDir);
         if (app.isReady()) trayManager.createTray();
         throw error;
       }
