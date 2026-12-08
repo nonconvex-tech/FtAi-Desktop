@@ -143,7 +143,8 @@ export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageSco
             </span>
           </span>
         </TooltipTrigger>
-        <TooltipContent side="right">{entryLabel}</TooltipContent>
+        {/* 位于单栏侧栏底栏右侧，与设置按钮统一向上弹出，避免向右遮挡相邻按钮与主画布 */}
+        <TooltipContent side="top">{entryLabel}</TooltipContent>
       </Tooltip>
     )
   }

@@ -112,7 +112,7 @@ export function createViews(runtime: Updater, messages: MessageScope) {
             </svg> : downloading || installing ? <IconLoader2 className="size-4 animate-spin" /> : <IconArrowUp className="size-4" />}
           </span>
         </Button>
-      </TooltipTrigger><TooltipContent side="right">{label}</TooltipContent></Tooltip>
+      </TooltipTrigger><TooltipContent side="top">{label}</TooltipContent></Tooltip>
     },
     Overlay() {
       const scope = useMessages(messages), { t, n } = scope, state = useState(), internal = useInternalUser()
