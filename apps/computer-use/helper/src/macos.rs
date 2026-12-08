@@ -2129,11 +2129,20 @@ impl System for MacSystem {
         for_each_unicode_chunk(text, |units| post_unicode_chunk(pid, units))
     }
 
-    /// 投递一次按键到**指定进程**。
+    /// 投递一次按键到**指定进程**（`CGEventPostToPid`），不要求它在前台。
     ///
-    /// 这条通道只把事件塞进目标进程的队列，应用只按「一段字符」解释它：实机实测，字符键
-    /// 只有 unicode 串起作用，键位码与修饰键标志位一概不读。所以：
-    /// - 大写靠 unicode 串里的字符，不靠 SHIFT 标志；
+    /// 事件内容由 `directed_key_event` 算：键位码、标志位，外加挂在事件上的一个字符。字符键
+    /// 挂字符本身；命名键（回车、Tab、空格、退格、Esc、方向键）也挂字符，取真实键盘按这个键时
+    /// 应用收到的那个。
+    ///
+    /// 为什么命名键也要挂字符：实测不挂时，别的应用开着菜单、或前台有输入框且当前是中文输入法时，
+    /// 文本编辑里方向键、退格、回车全部不生效，这里却照样投递成功；推断是目标应用要在自己的
+    /// 文本输入（输入法）那一层按键位翻译成字符，这一层把键丢了。挂上与真实键盘
+    /// 相同的字符后，这些状态下都能生效；对菜单的拥有者（定向 Esc 关菜单、方向键移高亮）
+    /// 也照样生效。
+    ///
+    /// 这条通道上修饰键标志位不起作用（实机实测，快捷键匹配不上），所以：
+    /// - 大写靠挂上的字符本身，不靠 SHIFT 标志；
     /// - `shift` 修饰键在服务层已被折算进字符本身（见 `post_key` 的调用方），
     ///   这里收到的 modifiers 不该再含 `shift` 之外的键。
     ///
@@ -2144,23 +2153,7 @@ impl System for MacSystem {
         key: KeyName,
         modifiers: &[KeyModifier],
     ) -> Result<(), SystemError> {
-        let mut flags = 0u64;
-        for modifier in modifiers {
-            flags |= cg_flag(*modifier);
-        }
-        let (virtual_key, character) = match key {
-            KeyName::Char(character) => {
-                let (virtual_key, shifted) = us_key_code(character).unwrap_or((0, false));
-                if shifted {
-                    // 大写字符在美式键盘上是 shift + 同一个键位。标志位对这条通道不起作用，
-                    // 保留只是让事件本身自洽；真正生效的是下面的 unicode 串。
-                    flags |= CG_FLAG_SHIFT;
-                }
-                (virtual_key, Some(character))
-            }
-            other => (named_key_code(other), None),
-        };
-        post_key_event(pid, virtual_key, flags, character)
+        post_key_event(pid, directed_key_event(key, modifiers))
     }
 
     /// 把一次按键投进系统输入流，效果与真人按键一致。
@@ -3431,23 +3424,81 @@ fn post_unicode_chunk(pid: i32, units: &[u16]) -> Result<(), SystemError> {
     Ok(())
 }
 
-/// 投递一次按键：设置修饰键位，字符键再挂一个字符的 unicode 串，然后按下与抬起各投一次。
-fn post_key_event(
-    pid: i32,
-    virtual_key: u16,
-    flags: u64,
-    character: Option<char>,
-) -> Result<(), SystemError> {
-    let mut units = [0u16; 2];
-    let units = character.map(|character| character.encode_utf16(&mut units).to_vec());
-    for key_down in [true, false] {
-        let event = keyboard_event(virtual_key, flags, key_down)?;
-        if let Some(units) = &units {
-            // SAFETY: 事件有效；`units` 在本次调用期间一直有效。
-            unsafe {
-                CGEventKeyboardSetUnicodeString(event.as_CFTypeRef(), units.len(), units.as_ptr())
-            };
+/// 定向投递一次按键要建的事件。
+///
+/// 键位码与字符照真实键盘按同一个键时目标应用收到的事件来填；标志位只放修饰键（字符键大写
+/// 补 shift），不照真实键盘（例如不含真实方向键带的数字小键盘位与 Fn 位）。字符尤其要对：
+/// 命名键不挂字符时，别的应用开着菜单、或前台有输入框且是中文输入法时实测会被丢掉
+/// （详见 `MacSystem::post_key`）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DirectedKeyEvent {
+    /// 键位码（`kVK_*`）。字符键按美式键盘查，查不到的（如中文）用 0；命名键用它的标准键位。
+    pub virtual_key: u16,
+    /// 事件的标志位（`CGEventFlags`）：修饰键各自的位；字符键在美式键盘上要按住 shift 时
+    /// 再补上 shift 位。
+    pub flags: u64,
+    /// 挂在事件上的字符（`CGEventKeyboardSetUnicodeString`）。字符键是字符本身（含中文等
+    /// 非 ASCII）；命名键是真实键盘按下时应用收到的字符，见 `named_key_text`。
+    pub text: char,
+}
+
+/// 按键名与修饰键算出定向投递要建的事件（纯计算，可单测）。
+pub fn directed_key_event(key: KeyName, modifiers: &[KeyModifier]) -> DirectedKeyEvent {
+    let mut flags = 0u64;
+    for modifier in modifiers {
+        flags |= cg_flag(*modifier);
+    }
+    let (virtual_key, text) = match key {
+        KeyName::Char(character) => {
+            let (virtual_key, shifted) = us_key_code(character).unwrap_or((0, false));
+            if shifted {
+                // 大写字符在美式键盘上是 shift + 同一个键位。标志位对定向投递不起作用，
+                // 补上只是让 shift 位与真实键盘一致；大写真正靠的是挂上的字符本身。
+                flags |= CG_FLAG_SHIFT;
+            }
+            (virtual_key, character)
         }
+        named => (named_key_code(named), named_key_text(named)),
+    };
+    DirectedKeyEvent {
+        virtual_key,
+        flags,
+        text,
+    }
+}
+
+/// 命名键在真实键盘上按下时，应用收到的事件里带的字符（`NSEvent.characters`）。
+///
+/// 这些值不是自定的：回车、Tab、空格、退格、Esc 是对应的控制字符（退格键是 DEL，U+007F）；
+/// 方向键是 AppKit 的功能键码位 `NSUpArrowFunctionKey`、`NSDownArrowFunctionKey`、
+/// `NSLeftArrowFunctionKey`、`NSRightArrowFunctionKey`（U+F700～U+F703）。
+fn named_key_text(key: KeyName) -> char {
+    match key {
+        // `KeyName::Char` 不会走到这里；真到了就挂字符本身。
+        KeyName::Char(character) => character,
+        KeyName::Return => '\u{000D}',
+        KeyName::Tab => '\u{0009}',
+        KeyName::Space => '\u{0020}',
+        KeyName::Delete => '\u{007F}',
+        KeyName::Escape => '\u{001B}',
+        KeyName::Up => '\u{F700}',
+        KeyName::Down => '\u{F701}',
+        KeyName::Left => '\u{F702}',
+        KeyName::Right => '\u{F703}',
+    }
+}
+
+/// 定向投递一次按键：按下与抬起各建一个事件，都带 `key` 的键位码、标志位与字符
+/// （每个键都挂字符，原因见 `DirectedKeyEvent`），用 `CGEventPostToPid` 投给 `pid`。
+fn post_key_event(pid: i32, key: DirectedKeyEvent) -> Result<(), SystemError> {
+    let mut buffer = [0u16; 2];
+    let units = key.text.encode_utf16(&mut buffer);
+    for key_down in [true, false] {
+        let event = keyboard_event(key.virtual_key, key.flags, key_down)?;
+        // SAFETY: 事件有效；`units` 在本次调用期间一直有效。
+        unsafe {
+            CGEventKeyboardSetUnicodeString(event.as_CFTypeRef(), units.len(), units.as_ptr())
+        };
         // SAFETY: 两个参数都有效，投递语义同上。
         unsafe { CGEventPostToPid(pid, event.as_CFTypeRef()) };
     }

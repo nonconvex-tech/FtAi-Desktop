@@ -15,11 +15,15 @@
 //! （比如天气 App 把预警网页交给浏览器），同样还给动作前的前台，回报里标明是别的应用。
 //! 启动盯守不记动作前的前台，不管第三个应用：启动要好几秒，用户这期间切去别的应用是常事。
 //!
+//! FtAi 自己（`is_own_app`）永远不算第三个应用：用户从菜单栏托盘切到 FtAi 不带上面那两种信号，算成第三个应用就会被
+//! 切回去。FtAi 到了前台不还、不回报、不结束、不占还的次数，当作用户此刻的前台；之后目标跳上来、或第三个应用跳上来，
+//! 前台都还给 FtAi。开发版小程序（`dev-peer`）另认开发版 FtAi 的 Electron 包名。
+//!
 //! 几个对话的善后会同时在盯（`observe_among`）。第三个应用归不归这一路管由调用方说：不归它管的那一眼只跳过
 //! 「还、记回报」这一步，目标离开前台、用户自己切走这些照常看得出来。
 
 use crate::system::USER_ACTIVE_SECONDS;
-use cu_protocol::FocusStolen;
+use cu_protocol::{FocusStolen, is_self_app};
 use std::time::{Duration, Instant};
 
 /// 鼠标左键按下时光标下面是谁。由平台的输入监视在按下那一刻判定。
@@ -102,6 +106,32 @@ impl FrontApp {
             .as_deref()
             .is_some_and(|own| own.eq_ignore_ascii_case(bundle_id))
     }
+}
+
+/// 开发版 FtAi（`pnpm dev:electron` 起的）没有自己的包，用的是 Electron 的默认包名。
+const DEV_FTAI_BUNDLE: &str = "com.github.Electron";
+
+/// 包名是不是 FtAi 自己。
+///
+/// - `cu_protocol::is_self_app` 认的（FtAi 正式版、小程序自己的正式版与开发版，以及以这些包名加 `.` 开头的子包名，
+///   不区分大小写）：不论 `dev` 都是；
+/// - 开发版 FtAi 用的 Electron 默认包名 `com.github.Electron`（整串，不区分大小写）：只在 `dev`（开发版小程序）为真时是；
+/// - 别的应用一律不是。
+///
+/// Electron 的包名不进 `cu_protocol::SELF_APPS`：那份清单也是固定拒绝名单，加进去之后，正式版里凡是直接用 Electron
+/// 可执行文件跑起来的程序（比如别的项目 `electron .` 起的开发版）都会被拒掉；打过包、有自己包名的 Electron 应用不受影响。
+/// 正式版小程序只接受团队签名的调用方（正式版 FtAi），所以只有开发版才认它。
+pub fn is_own_app(bundle_id: &str, dev: bool) -> bool {
+    is_self_app(bundle_id) || (dev && bundle_id.eq_ignore_ascii_case(DEV_FTAI_BUNDLE))
+}
+
+/// 小程序这一版认不认得 `front` 是 FtAi：开发版小程序（`dev-peer`）另认开发版 FtAi 的 Electron 包名。
+/// 没有包名的一律不是。
+fn is_own_front(front: &FrontApp) -> bool {
+    front
+        .bundle_id
+        .as_deref()
+        .is_some_and(|bundle_id| is_own_app(bundle_id, cfg!(feature = "dev-peer")))
 }
 
 /// 一次观察到的东西。
@@ -229,6 +259,9 @@ impl FocusGuard {
         self.last_front = Some(front.pid);
         if !self.is_target(front) {
             self.target_in_front = false;
+            if is_own_front(front) {
+                return self.own_app_in_front(front);
+            }
             if self.is_foreign(front) {
                 return self.foreign_in_front(front);
             }
@@ -365,9 +398,29 @@ impl FocusGuard {
         FocusVerdict::default()
     }
 
-    /// 第三个应用：既不是目标，也不是动作前用户的前台。没记过动作前的前台（启动盯守）就一律不算。
+    /// 第三个应用：既不是目标，也不是动作前用户的前台，也不是 FtAi。没记过动作前的前台（启动盯守）就一律不算。
+    ///
+    /// FtAi 一律不算：小程序不操作 FtAi，它到前台多半是用户自己切过去的（比如从菜单栏托盘），而托盘那一下
+    /// 不是 `user_switched` 认的信号（不点窗口、不点程序坞、不松 Cmd）。算成第三个应用就会被切走（见 `own_app_in_front`）。
     fn is_foreign(&self, front: &FrontApp) -> bool {
-        self.user_front.is_some_and(|user| user != front.pid)
+        self.user_front.is_some_and(|user| user != front.pid) && !is_own_front(front)
+    }
+
+    /// FtAi 在前台：不还、不回报、不结束、不占还的次数，把它当作用户此刻的前台。
+    ///
+    /// - 善后（记过动作前的前台）：动作前的前台换成 FtAi。之后目标跳上来、或第三个应用跳上来，都还给 FtAi，
+    ///   不还给动作前的前台：用户已经切到 FtAi 了，还给原来的应用等于又把用户切走；
+    /// - 启动盯守（没记过动作前的前台）：只记成最近一个不是目标的前台，目标跳上来还给它；仍然不管第三个应用
+    ///   （见模块说明），不因为 FtAi 到过前台就开始管。
+    ///
+    /// 不论用户是不是按 `user_switched` 认的信号切过来的（点 FtAi 的窗口、Cmd-Tab）都这样处理、不结束盯守：
+    /// 结束了的话，用户在 FtAi 里看着时目标再跳上来就没人还了。
+    fn own_app_in_front(&mut self, front: &FrontApp) -> FocusVerdict {
+        if self.user_front.is_some() {
+            self.user_front = Some(front.pid);
+        }
+        self.last_other = Some(front.pid);
+        FocusVerdict::default()
     }
 
     /// 第三个应用在前台：还给动作前的前台，与目标跳上来共用还的次数。没还成的话它下一轮还在前台，

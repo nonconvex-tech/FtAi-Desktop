@@ -498,6 +498,15 @@ impl LiveSession {
         self.state.lock().unwrap().running
     }
 
+    /// 当前这一轮已经被请求取消（用户停止、父 agent 打断、插件熔断、宿主退出），驱动还没退出；不在运行时为假。
+    ///
+    /// `turn::send` 也用它判断「取消之后、驱动退出之前」来的发送。取消信号每一轮换新的（`renew_cancel`），
+    /// 驱动退出时撤掉，所以这里只反映当前这一轮。
+    pub fn cancel_requested(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.running && state.cancel.as_ref().is_some_and(|cancel| *cancel.borrow())
+    }
+
     /// 有驱动在跑，或刚退出、接着要跑（同 [`LiveSession::when_idle`] 的判断）：宿主的分级据此等进行中的对话跑完。
     pub fn active(&self) -> bool {
         let state = self.state.lock().unwrap();

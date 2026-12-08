@@ -183,7 +183,7 @@ pub struct AttachmentStore {
     /// 它而还没落盘父目录。
     home_durable: AtomicBool,
     /// 同时做的图片变换（解码、缩放、编码）最多两个（0.12 的 imageCompressionConcurrency 默认值），一批大图不会占满 CPU 与内存。
-    compression: tokio::sync::Semaphore,
+    compression: Arc<tokio::sync::Semaphore>,
 }
 
 impl AttachmentStore {
@@ -192,7 +192,7 @@ impl AttachmentStore {
             home: home.to_path_buf(),
             root: home.join("attachments").join("v1"),
             home_durable: AtomicBool::new(false),
-            compression: tokio::sync::Semaphore::new(2),
+            compression: Arc::new(tokio::sync::Semaphore::new(2)),
         })
     }
 

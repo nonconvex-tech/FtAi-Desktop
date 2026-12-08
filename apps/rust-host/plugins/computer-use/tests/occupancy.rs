@@ -1,7 +1,9 @@
 //! 占用：一个窗口同一时刻只给一个会话，不同窗口（含同一应用的不同窗口）可以同时用；
 //! 托盘「停止」既释放这个会话的占用，也让进行中的调用被取消。托盘按会话列出在用的应用。
 
-use ftai_plugin_computer_use::occupancy::{Busy, CallRefusal, InUse, Occupancy, UsedApp};
+use ftai_plugin_computer_use::occupancy::{
+    Busy, CallRefusal, InUse, Occupancy, OwnerTurn, UsedApp,
+};
 
 const APP: &str = "com.apple.TextEdit";
 const NAME: &str = "文本编辑";
@@ -183,11 +185,15 @@ fn others_只列同一应用里别的会话占着的窗口() {
 fn 取锁时占用方那一轮已经结束_放掉再取_没结束照常报忙() {
     let occupancy = Occupancy::new();
     let _old = occupancy.acquire("s1", 1, W1, APP, NAME).unwrap();
-    let refused = occupancy.acquire_reclaiming("s2", 1, W1, APP, NAME, |_, _| false);
+    let refused = occupancy.acquire_reclaiming("s2", 1, W1, APP, NAME, |_, _| OwnerTurn::Running);
     assert_eq!(refused.err(), Some(busy("s1", APP, NAME, W1)));
 
     let lease = occupancy.acquire_reclaiming("s2", 1, W1, APP, NAME, |owner, turn| {
-        (owner, turn) == ("s1", 1)
+        if (owner, turn) == ("s1", 1) {
+            OwnerTurn::Ended
+        } else {
+            OwnerTurn::Running
+        }
     });
     assert!(lease.is_ok());
     assert_eq!(
@@ -203,7 +209,7 @@ fn 取锁核对期间占用方换入新一轮_按核对的那一轮放_不放掉
     let _old = occupancy.acquire("s1", 1, W1, APP, NAME).unwrap();
     let refused = occupancy.acquire_reclaiming("s2", 1, W1, APP, NAME, |_, _| {
         let _new = occupancy.acquire("s1", 2, W1, APP, NAME).unwrap();
-        true
+        OwnerTurn::Ended
     });
     assert_eq!(refused.err(), Some(busy("s1", APP, NAME, W1)));
     assert_eq!(occupancy.owner_turn("s1"), Some(2));
@@ -212,14 +218,20 @@ fn 取锁核对期间占用方换入新一轮_按核对的那一轮放_不放掉
 #[test]
 fn reclaim_占用方那一轮已经结束_放掉并返回真_没结束或没人占返回假() {
     let occupancy = Occupancy::new();
-    assert!(!occupancy.reclaim(W1, |_, _| true), "没人占");
+    assert!(!occupancy.reclaim(W1, |_, _| OwnerTurn::Ended), "没人占");
 
     let _s1 = occupancy.acquire("s1", 3, W1, APP, NAME).unwrap();
     let _s3 = occupancy.acquire("s3", 5, W2, APP, NAME).unwrap();
-    assert!(!occupancy.reclaim(W1, |_, _| false));
+    assert!(!occupancy.reclaim(W1, |_, _| OwnerTurn::Running));
     assert_eq!(occupancy.others("s2", APP).len(), 2);
 
-    assert!(occupancy.reclaim(W1, |owner, turn| (owner, turn) == ("s1", 3)));
+    assert!(occupancy.reclaim(W1, |owner, turn| {
+        if (owner, turn) == ("s1", 3) {
+            OwnerTurn::Ended
+        } else {
+            OwnerTurn::Running
+        }
+    }));
     assert_eq!(occupancy.others("s2", APP), [W2], "只放已结束的那个占用方");
     assert_eq!(apps_of(&occupancy, "s1"), None);
 }
@@ -230,7 +242,7 @@ fn reclaim_核对期间占用方换入新一轮_不放掉新一轮() {
     let _old = occupancy.acquire("s1", 1, W1, APP, NAME).unwrap();
     occupancy.reclaim(W1, |_, _| {
         let _new = occupancy.acquire("s1", 2, W1, APP, NAME).unwrap();
-        true
+        OwnerTurn::Ended
     });
     assert_eq!(occupancy.others("s2", APP), [W1]);
     assert_eq!(occupancy.owner_turn("s1"), Some(2));
@@ -386,7 +398,7 @@ fn 停止之后同一轮的调用拿到停止的租约_什么都不记_下一轮
         occupancy.acquire("s1", 3, W1, APP, NAME).unwrap(),
         occupancy.acquire("s1", 3, W2, APP, NAME).unwrap(),
         occupancy
-            .acquire_reclaiming("s1", 3, W1, APP, NAME, |_, _| false)
+            .acquire_reclaiming("s1", 3, W1, APP, NAME, |_, _| OwnerTurn::Running)
             .unwrap(),
         occupancy.begin("s1", 3, NOTES, NOTES_NAME),
     ];

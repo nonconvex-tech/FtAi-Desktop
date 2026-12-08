@@ -38,8 +38,8 @@
 //!
 //! - 每次带落点的动作之后发带本会话 `caller` 的 `cursor.show`（开关关着就不发），成功后记下；同一窗口上被替掉的
 //!   会话只去掉记录，不再发隐藏；
-//! - 本轮结束、托盘停止时，光标属于不晚于这一轮的才给这个会话发带 `caller` 的 `cursor.hide`；它所在的窗口关掉时给停在
-//!   上面的会话发；
+//! - 本轮结束、托盘停止（或别的对话回收没写下 `turn/end` 的一轮、已停止的一轮，见 `ComputerUse::owner_turn_state_of`）
+//!   时，光标属于不晚于这一轮的才给这个会话发带 `caller` 的 `cursor.hide`；它所在的窗口关掉时给停在上面的会话发；
 //! - 关掉开关、插件停用时清空记录，发一次带 `all` 的 `cursor.hide`，小程序收掉全部光标。
 //!
 //! 无人值守的轮次照常显示（画中画显不显示由核心判断）。每次带落点的动作都重新发，不按「已经显示着」省掉：小程序
@@ -103,7 +103,8 @@ pub(crate) enum ViewJob {
         turn: u64,
         reason: Option<String>,
     },
-    /// 这个会话这一轮的电脑操控被「停止使用」停掉了（这一轮本身继续）。
+    /// 这个会话这一轮的电脑操控被停掉了：托盘或横幅的「停止使用」（这一轮本身继续），或者别的对话回收了已停止的一轮、
+    /// 没写下 `turn/end` 就结束的一轮（后者之后不会再有 `turn/end`）。
     TurnStopped { session_id: String, turn: u64 },
     /// 盯窗口（`view.watch`）推来结束行：这个窗口关掉了。
     WindowClosed { window_id: u32 },
@@ -390,7 +391,7 @@ impl ComputerUse {
     /// 只查这次落到的应用，板上别的卡片关没关交给盯窗口（见模块文档）。这一次省不掉：这一步可能把它自己落到的窗口
     /// 关掉了（点了「关闭」「取消」），不能再给它出卡片、挪光标；光标比例也要按窗口此刻的尺寸（单位点）算。
     async fn view_after_call(&self, call: AfterCall) {
-        // 「停止使用」之后才排到的调用（停止前已做完，结果入队晚于停止）：卡片由 `touch` 挡住，屏幕光标也不能再显示，
+        // 「停止使用」（或被别的对话回收）之后才排到的调用（停止前已做完，结果入队晚于停止）：卡片由 `touch` 挡住，屏幕光标也不能再显示，
         // 否则会一直留到轮末。要在 `touch` 之前读：新一轮的操作会清掉停止记录。
         let stopped = self
             .views
@@ -456,7 +457,9 @@ impl ComputerUse {
         self.views.notify([session_id.to_string()]);
     }
 
-    /// 「停止使用」：这一轮的卡片立刻退场、不经过完成态（之后这一轮多半以完成结束，不该打对勾），这个会话的光标
+    /// 「停止使用」或回收（见 [`ViewJob::TurnStopped`]）：这一轮的卡片立刻退场、不经过完成态（托盘停止后这一轮多半
+    /// 以完成结束，不该打对勾；回收的已停止一轮以中止结束，本就不打对勾；没写下 `turn/end` 的一轮之后不会再有
+    /// `turn/end` 来收尾），这个会话的光标
     /// 若属于这一轮就只收它的。排在这一轮已入队的动作之后处理，所以停止前已经完成的动作不会在它之后再把卡片带回来；
     /// 停止之后才回来的在途调用由 [`ViewBoard::turn_stopped`] 记下的轮次挡住。
     async fn view_turn_stopped(&self, session_id: &str, turn: u64) {
@@ -676,7 +679,9 @@ fn view_unavailable(message: impl Into<String>) -> RemoteError {
 /// 日志里的失败说明（不含界面文字）。
 fn failure_label(error: &CallFailure) -> String {
     match error {
-        CallFailure::Helper(error) => match error.code {
+        // 最小化只改了给模型的提示，日志里仍按小程序原来的错误码记。
+        CallFailure::Helper(error) | CallFailure::WindowMinimized { error, .. } => match error.code
+        {
             Some(code) => code.as_str().to_string(),
             None => error.message.clone(),
         },

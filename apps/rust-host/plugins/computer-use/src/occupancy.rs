@@ -7,6 +7,10 @@
 //! 释放时机：占用会话的轮次结束（正常结束、用户中止、出错都算，按会话事件里的 `turn/end`）、用户点托盘「停止」、
 //! 会话归档，都作用于这个会话的全部窗口与 `begin` 记的应用；占用方自己发现窗口关掉时只放那一个窗口。
 //!
+//! 别的会话来取被占的窗口时，还要当场核对占用方那一轮（[`owner_turn_state`]）：轮次没写下 `turn/end` 就结束、
+//! 或者卡住不动时，占用不能一直挂着把别的对话挡在外面。那一轮已经不在跑的，按那一轮放掉；用户已经停止、驱动还没退出的，
+//! 照托盘「停止」处理——驱动可能还在执行这一轮的调用，只放占用会让两个对话同时操作同一个窗口。
+//!
 //! 「停止」除了释放，还要取消**进行中**的调用：调用方拿着 [`Lease`]，执行每一步之前
 //! `check()`，或 `cancelled()` 等停止信号。停止或归档之后，同一轮再来的调用照样拿到租约，但租约一上来就是停止的，
 //! 占用表里什么都不记：已经排在队里、停止前就发出的调用不能把刚放掉的窗口又占回去、让托盘里又冒出来。
@@ -57,6 +61,84 @@ pub enum CallRefusal {
     Stopped,
 }
 
+/// 取锁报忙时，占用方占用的那一轮此刻的状况。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerTurn {
+    /// 还在跑：照常报忙。
+    Running,
+    /// 已经结束：按那一轮放掉。
+    Ended,
+    /// 用户已停止这一轮、驱动还没退出：照托盘「停止」处理，放掉并取消那一轮的调用。
+    Stopping,
+}
+
+/// 占用方会话的驱动此刻的状况（从引擎读出）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnerRun {
+    pub running: bool,
+    pub cancel_requested: bool,
+}
+
+/// 判定占用方那一轮的状况。`events` 是占用方会话在内存里的事件（JSON 形状）；`run` 为 None 表示会话不在宿主内存里。
+///
+/// 按下面的顺序判定，先命中的为准：
+/// 1. 那一轮或更晚的一轮已经有 `turn/end`：已经结束。
+/// 2. 会话不在宿主内存里，或者在内存里但没有驱动在跑：已经结束。驱动只跑在内存里的会话上，没有驱动就没有哪一轮
+///    还在跑；那一轮没写下 `turn/end` 就结束了（落盘出错、驱动出错退出等），占用不能因此一直挂着。
+/// 3. 驱动在跑的已经是更晚的一轮（事件里最后一个 `turn/start` 比占用的那一轮晚）：同一会话一轮接一轮跑，
+///    占用的那一轮早已结束。更晚那一轮是不是被取消了与它无关，所以排在看取消之前。
+/// 4. 驱动在跑的就是占用的那一轮、已经请求取消（用户停止等），驱动还没退出：已经停止。
+/// 5. 其余：还在跑。
+pub fn owner_turn_state(
+    events: &[serde_json::Value],
+    owner_turn: u64,
+    run: Option<OwnerRun>,
+) -> OwnerTurn {
+    if turn_ended(events, owner_turn) {
+        return OwnerTurn::Ended;
+    }
+    let Some(run) = run.filter(|run| run.running) else {
+        return OwnerTurn::Ended;
+    };
+    let latest_start = events
+        .iter()
+        .rev()
+        .find(|event| event["type"] == "turn/start")
+        .and_then(|event| event["data"]["turn"].as_u64());
+    if latest_start.is_some_and(|latest| latest > owner_turn) {
+        return OwnerTurn::Ended;
+    }
+    if run.cancel_requested {
+        OwnerTurn::Stopping
+    } else {
+        OwnerTurn::Running
+    }
+}
+
+/// 回收占用方那一轮时要不要一并收起它在画中画里的卡片与操控光标。
+///
+/// 没写下 `turn/end` 就结束的那一轮要收：它不会再有 `turn/end` 送来的收尾，回收之后它在托盘里也随之消失，用户点不到
+/// 「停止使用」，卡片与光标就会一直留着。已经停止的那一轮也收，同托盘「停止」：驱动可能卡着，`turn/end` 不知道什么时候
+/// 才来，托盘入口又随回收消失；停止的一轮本来就不打对勾，提前收起不丢什么。有 `turn/end` 的不收：卡片随 `turn/end`
+/// 按结束原因收尾（完成的打对勾），抢先收掉反而丢了对勾。还在跑的什么都不动。
+pub fn retires_views(events: &[serde_json::Value], owner_turn: u64, state: OwnerTurn) -> bool {
+    match state {
+        OwnerTurn::Running => false,
+        OwnerTurn::Stopping => true,
+        OwnerTurn::Ended => !turn_ended(events, owner_turn),
+    }
+}
+
+/// 事件里占用的那一轮或更晚的一轮已经有 `turn/end`。
+fn turn_ended(events: &[serde_json::Value], owner_turn: u64) -> bool {
+    events.iter().any(|event| {
+        event["type"] == "turn/end"
+            && event["data"]["turn"]
+                .as_u64()
+                .is_some_and(|ended| ended >= owner_turn)
+    })
+}
+
 /// 一个窗口的占用方。
 struct Holder {
     session_id: String,
@@ -96,7 +178,7 @@ struct State {
     /// 给 [`Used::seq`] 发号。
     clock: u64,
     /// 停掉的轮次：会话 → 轮次。用户点停止、或会话归档时记下；这一轮剩下的调用一律取消，也不再记占用。
-    /// 只记最近一次，下一轮重新取占用时自然不再命中。
+    /// 只记最近停掉的一轮（停止时只升不降，见 [`Occupancy::stop`]），下一轮重新取占用时自然不再命中。
     stopped: HashMap<String, u64>,
     /// 停止信号：`cancelled()` 靠它立刻醒来，不用轮询。
     notify: Arc<Notify>,
@@ -339,12 +421,13 @@ impl Occupancy {
         Ok(self.lease(session_id, turn))
     }
 
-    /// 取得占用；别的会话占着时，问 `owner_ended`（占用方会话、它占用的轮次）那一轮是不是其实已经结束，
-    /// 结束了就放掉再取一次。
+    /// 取得占用；别的会话占着时，问 `check_owner`（占用方会话、它占用的轮次）那一轮此刻的状况（见
+    /// [`owner_turn_state`]）：已经结束的按那一轮放掉，用户已经停止的照托盘「停止」处理（放掉，并让那一轮进行中与
+    /// 之后的调用取消），然后再取一次；还在跑照常报忙。
     ///
-    /// 占用方的轮次只读一次，和报忙在同一把锁里读出；`owner_ended` 问的、释放时用的都是这一个轮次。
-    /// `owner_ended` 要读会话事件，在锁外调用：这期间占用方可能已经开始新一轮、重新取得占用，按核对过的
-    /// 旧轮次释放放不掉它（`release_turn` 只放不晚于给定轮次的），照常报忙。不能在释放前再读一次轮次，
+    /// 占用方的轮次只读一次，和报忙在同一把锁里读出；`check_owner` 问的、处置时用的都是这一个轮次。
+    /// `check_owner` 要读会话事件与驱动状况，在锁外调用：这期间占用方可能已经开始新一轮、重新取得占用，按核对过的
+    /// 旧轮次处置放不掉它（`release_turn` 与 `stop` 只放不晚于给定轮次的），照常报忙。不能在处置前再读一次轮次，
     /// 那样会读到新一轮，把正在运行的新一轮放掉（评审时发现）。
     pub fn acquire_reclaiming(
         &self,
@@ -353,24 +436,41 @@ impl Occupancy {
         window_id: u32,
         bundle_id: &str,
         app_name: &str,
-        owner_ended: impl FnOnce(&str, u64) -> bool,
+        check_owner: impl FnOnce(&str, u64) -> OwnerTurn,
     ) -> Result<Lease, Busy> {
-        let (busy, owner_turn) =
+        let (busy, held_turn) =
             match self.try_acquire(session_id, turn, window_id, bundle_id, app_name) {
                 Ok(lease) => return Ok(lease),
                 Err(refused) => refused,
             };
-        if !owner_ended(&busy.session_id, owner_turn) {
+        let state = check_owner(&busy.session_id, held_turn);
+        if !self.settle_owner(&busy.session_id, held_turn, state) {
             return Err(busy);
         }
-        self.release_turn(&busy.session_id, owner_turn);
         self.acquire(session_id, turn, window_id, bundle_id, app_name)
+    }
+
+    /// 按核对结果处置占用方 `owner` 的第 `turn` 轮：已经结束按那一轮放掉，用户已经停止照托盘「停止」处理；
+    /// 处置了返回真。还在跑什么都不动，返回假。
+    fn settle_owner(&self, owner: &str, turn: u64, state: OwnerTurn) -> bool {
+        match state {
+            OwnerTurn::Running => false,
+            OwnerTurn::Ended => {
+                self.release_turn(owner, turn);
+                true
+            }
+            OwnerTurn::Stopping => {
+                self.stop(owner, turn);
+                true
+            }
+        }
     }
 
     /// 此刻同一应用里被别的会话占着的窗口（交给小程序），不定顺序。包名不分大小写。
     ///
-    /// 只读占用表，不核对占用方那一轮是不是其实已经结束：核对要读会话事件，每次调用都做太重。占用方 `turn/end`
-    /// 的通知还在排队时，这里会多交出它的窗口；小程序因此回 `window_busy` 时再按 [`Self::reclaim`] 核对。
+    /// 只读占用表，不核对占用方那一轮此刻的状况：核对要读会话事件，每次调用都做太重。占用方那一轮其实已经结束
+    /// （`turn/end` 的通知还在排队、没写下 `turn/end` 就结束）或用户已经停止时，这里会多交出它的窗口；小程序因此回
+    /// `window_busy` 时再按 [`Self::reclaim`] 核对。
     pub fn others(&self, session_id: &str, bundle_id: &str) -> Vec<u32> {
         self.state
             .lock()
@@ -384,11 +484,16 @@ impl Occupancy {
             .collect()
     }
 
-    /// 窗口的占用方那一轮其实已经结束（`turn/end` 的通知还在排队）：按那一轮放掉，返回真；没人占或还没结束返回假。
+    /// 按窗口的占用方那一轮此刻的状况（见 [`owner_turn_state`]）回收这个窗口：已经结束的按那一轮放掉，用户已经停止的
+    /// 照托盘「停止」处理，都返回真；没人占（不核对）或还在跑返回假。
     ///
-    /// 与 `acquire_reclaiming` 一样：占用方的轮次在锁里读一次，`owner_ended` 要读会话事件、在锁外问，放的时候用
-    /// `release_turn` 按读到的那一轮放。核对期间占用方开始了新一轮、重新占上这个窗口的，按旧轮次放不掉。
-    pub fn reclaim(&self, window_id: u32, owner_ended: impl FnOnce(&str, u64) -> bool) -> bool {
+    /// 与 `acquire_reclaiming` 一样：占用方的轮次在锁里读一次，`check_owner` 要读会话事件与驱动状况、在锁外问，
+    /// 处置时按读到的那一轮。核对期间占用方开始了新一轮、重新占上这个窗口的，按旧轮次放不掉。
+    pub fn reclaim(
+        &self,
+        window_id: u32,
+        check_owner: impl FnOnce(&str, u64) -> OwnerTurn,
+    ) -> bool {
         let holder = self
             .state
             .lock()
@@ -396,14 +501,11 @@ impl Occupancy {
             .windows
             .get(&window_id)
             .map(|holder| (holder.session_id.clone(), holder.turn));
-        let Some((owner, turn)) = holder else {
+        let Some((owner, held_turn)) = holder else {
             return false;
         };
-        if !owner_ended(&owner, turn) {
-            return false;
-        }
-        self.release_turn(&owner, turn);
-        true
+        let state = check_owner(&owner, held_turn);
+        self.settle_owner(&owner, held_turn, state)
     }
 
     /// 窗口关掉：放掉这一个窗口的锁。只放 `session_id` 自己占着的；窗口归别的会话或没人占时什么都不做：
@@ -479,9 +581,14 @@ impl Occupancy {
     ///
     /// 更早轮次的占用只会是 `turn/end` 没送到或落盘出错留下的，那几轮早已结束，用户点停止就是要它们都放掉；
     /// 更晚的轮次不动。取消与「不再占用」只对这一轮：下一轮照常。
+    ///
+    /// 停止记录只升不降：别的会话回收时按核对时读到的旧轮次停止，核对在锁外做，这期间占用方可能已经开始更晚的一轮、
+    /// 又被托盘停掉；把记录改回旧轮次会让更晚那一轮之后的调用又拿到正常租约。同一会话的轮次严格递增，较小的轮次
+    /// 一定是早已结束的一轮，不用再记。
     pub fn stop(&self, session_id: &str, turn: u64) {
         let mut state = self.state.lock().unwrap();
-        state.stopped.insert(session_id.to_string(), turn);
+        let recorded = state.stopped.entry(session_id.to_string()).or_insert(turn);
+        *recorded = (*recorded).max(turn);
         state.release_where(session_id, |held| held <= turn);
         state.notify.notify_waiters();
     }

@@ -11,7 +11,8 @@
 //! - 请求最外层的 `caller` 写明是哪个对话（不带的算同一个匿名对话）。一个窗口最近一次是另一个对话用的，查找与
 //!   写动作回 `conversation_changed`，先重读；「用户改过」、前台被抢与冷启动的回报按对话分开（见 `Tables`、
 //!   `foreground::Aftercare`、`launch_watch::Launch`）。对话 id 不进日志；
-//! - 轮到一个请求（拿到串行锁）时它的客户端已经断开，就不执行、不回复（`handle_line_while`）。
+//! - 轮到一个请求（拿到串行锁）时它的客户端已经断开，就不执行、不回复；写动作在动手前的等待里、以及动手前最后一刻
+//!   发现客户端已经断开、还没向目标投递过东西的，同样不做、不回复；已经投递过的照旧做完（`handle_line_while`）。
 //!
 //! 超时的做法是「协作式」的：请求开始时定下截止时刻，耗时的步骤（主要是遍历 AX 树）
 //! 自己看着截止时刻停下，而不是另起线程、到点丢下不管。这样超时之后不会有一个还在跑的旧请求
@@ -22,7 +23,7 @@
 use crate::config::{Limits, background_raw_available};
 use crate::conversation::Conversation;
 use crate::cursor::{CursorSlot, Cursors};
-use crate::focus_guard::FrontApp;
+use crate::focus_guard::{FrontApp, is_own_app};
 use crate::foreground::{Acted, Aftercare, Hold};
 use crate::launch_watch::{self, Launch};
 use crate::refusal::{self, Refusal};
@@ -186,19 +187,26 @@ pub struct Peer {
     pub uid: u32,
 }
 
-/// 一个请求是谁发来的。
-struct Origin {
+/// 一个请求是谁发来的，发来的那一方还在不在。
+struct Origin<'a> {
     /// 连接对端的进程：判 `self_app` 用。
     peer: Peer,
     /// 哪个对话。认的是它，不是连接：同一个对话的请求可能来自不同的连接。
     conversation: Conversation,
     /// 同一应用里正被别的对话占着的窗口号。
     others: Vec<u32>,
+    /// 调用方（连接对端）还连着吗：`handle_line_while` 收到的那个判断，原样带下去。拿到串行锁时问一次；写动作在
+    /// 动手前的等待里每一轮、以及动手前最后一刻再问（见 `WriteCall::caller_left_undelivered`）。服务端给的是零超时、
+    /// 不消费数据的查询，问几次都不改变连接。
+    connected: &'a dyn Fn() -> bool,
+    /// 这个请求在动手前发现调用方已经离开，放弃了（见 `WriteCall::abandon`）。`handle_line_while` 据此不回复，
+    /// `managed_write`、`finish_write` 据此不记账。只在请求线程里置、读，用 `Cell`。
+    abandoned: Cell<bool>,
 }
 
 /// 一次写动作：由 `managed_write` 建，借给各方法。
 struct WriteCall<'a> {
-    origin: &'a Origin,
+    origin: &'a Origin<'a>,
     /// 真正开始向目标投递的时刻：动作返回后善后的第一眼从它起认用户自己切应用的信号（`Acted::started`）。
     /// 起先是通过让路、开始执行的时刻（`managed_write` 记「写过」用的也是那一刻，那一处不跟着变）；动作前要等用户
     /// 停下的路径（`in_foreground`）等完、重判通过之后改成那一刻。
@@ -209,6 +217,29 @@ struct WriteCall<'a> {
     delivery_started: Cell<Instant>,
     /// 这次调用已经向目标投递过东西（见 `Act::mark_delivered`）。只在同一个线程里置、读，用 `Cell`。
     delivered: Cell<bool>,
+}
+
+impl WriteCall<'_> {
+    /// 调用方已经离开，而这次调用还没向目标投递过任何东西：这一步可以放弃（见 `WriteCall::abandon`）。
+    ///
+    /// 已经投递过的（后台带 Cmd 点过、定向发过键，之后才改走短抢）不放弃，照旧做完：做到一半停下来比做完更难收拾。
+    /// 先看投递标记再问连接：投递过的不必再问。
+    fn caller_left_undelivered(&self) -> bool {
+        !self.delivered.get() && !(self.origin.connected)()
+    }
+
+    /// 放弃这一步：记下「已放弃」，返回一个错误让方法照失败的路退出（不再投递，走各自的失败收尾，如粘贴放回剪贴板）。
+    ///
+    /// 这个错误只在小程序内部流转，不会回给调用方：`handle_line_while` 看到「已放弃」就不回复（调用方已经不收了），
+    /// 与拿锁时就断开一样，所以不新增协议错误码。记账当作没做：`managed_write` 不记写过、用过这个窗口，`finish_write`
+    /// 不作废编号表、不起善后。准备阶段已经提起的窗口不回滚。
+    ///
+    /// `when` 只进日志，说明是在哪一步发现的。
+    fn abandon(&self, when: &str) -> RpcError {
+        log::info!("the client left {when}; abandoning this step before delivering anything");
+        self.origin.abandoned.set(true);
+        RpcError::internal_error("the client left before anything was delivered")
+    }
 }
 
 /// 一次 `raise_window` 的结果。用三态而不是 `bool`，是因为「没 raise 成」有两种来路，
@@ -323,10 +354,12 @@ impl<S: System> Service<S> {
         self.handle_line_while(line, peer, &|| true)
     }
 
-    /// 同 [`Service::handle_line`]，多给一个「客户端还在不在」：轮到这个请求（拿到串行锁）时客户端已经
-    /// 断开，就不执行，返回 `None`。调用方已经不等结果了，照做只会在没人看着时改界面。
-    ///
-    /// 只在轮到它的那一刻问一次，执行中途断开不管：做到一半停下来比做完更难收拾。
+    /// 同 [`Service::handle_line`]，多给一个「客户端还在不在」。调用方已经不等结果了，照做只会在没人看着时改界面，所以：
+    /// - 轮到这个请求（拿到串行锁）时客户端已经断开：不执行，返回 `None`；
+    /// - 写动作在动手前的等待里（短抢前台前、目标在前台时动真实光标前等用户停手）每一轮再问一次，等完之后、动手前的
+    ///   最后一刻（准备工作之后、暂扣输入或直接投递之前）不论等没等过也再问一次：发现已经断开、这一步还没向目标投递过
+    ///   任何东西，就不做了，同样返回 `None`，记账当作没做（见 `WriteCall::abandon`）；
+    /// - 已经投递过一部分的照旧做完、照常回复，别的时候中途断开也不管：做到一半停下来比做完更难收拾。
     pub fn handle_line_while(
         &self,
         line: &str,
@@ -357,7 +390,7 @@ impl<S: System> Service<S> {
         };
 
         // 形状不对就不执行，不论哪个方法：照看得出的那部分做，可能替错了对话、碰了被别的对话占着的窗口。
-        let origin = match origin_of(request.caller, peer) {
+        let origin = match origin_of(request.caller, peer, connected) {
             Ok(origin) => origin,
             Err(error) => {
                 log::info!("{} error={} (caller)", method.as_str(), error.code);
@@ -389,6 +422,11 @@ impl<S: System> Service<S> {
         let bundle = bundle_id
             .map(|b| format!(" bundle={}", loggable_bundle(&b)))
             .unwrap_or_default();
+        // 动手前发现调用方已经离开、放弃了：不回复，与拿锁时就断开一样。手里的错误只是让方法退出用的，不上线。
+        if origin.abandoned.get() {
+            log::info!("{} {elapsed}ms abandoned{bundle}", method.as_str());
+            return None;
+        }
         match &outcome {
             Ok(result) => log::info!(
                 "{} {elapsed}ms ok{bundle}{}",
@@ -660,7 +698,7 @@ impl<S: System> Service<S> {
         &self,
         method: Method,
         params: Option<Value>,
-        origin: &Origin,
+        origin: &Origin<'_>,
         tables: &mut Tables<S::Node>,
         deadline: Instant,
     ) -> Result<Value, RpcError> {
@@ -891,7 +929,7 @@ impl<S: System> Service<S> {
         bundle_id: &str,
         window_id: Option<u32>,
         managed: Managed,
-        origin: &Origin,
+        origin: &Origin<'_>,
         tables: &Tables<S::Node>,
     ) -> Result<Instant, RpcError> {
         let now = Instant::now();
@@ -983,11 +1021,13 @@ impl<S: System> Service<S> {
     ///
     /// 「这次调用已经向目标投递过东西」的标记（`WriteCall::delivered`）由这里建、借给 `run`，执行完连同结果
     /// 一起交给 `note_write`。执行期间别的对话的善后要知道正在动手的是哪个对话（`Aftercare::begin`）。
+    ///
+    /// 动手前因调用方离开而放弃的（`WriteCall::abandon`）不记：当作没做。
     fn managed_write<T>(
         &self,
         bundle_id: &str,
         window_id: u32,
-        origin: &Origin,
+        origin: &Origin<'_>,
         tables: &mut Tables<S::Node>,
         run: impl FnOnce(&mut Tables<S::Node>, &WriteCall<'_>) -> Result<T, RpcError>,
     ) -> Result<T, RpcError> {
@@ -1001,6 +1041,10 @@ impl<S: System> Service<S> {
         let acting = self.aftercare.begin(&origin.conversation, bundle_id);
         let outcome = run(tables, &call);
         drop(acting);
+        // 动手前因调用方离开而放弃的一步当作没做：不记写过、用过这个窗口（见 `WriteCall::abandon`）。
+        if origin.abandoned.get() {
+            return outcome;
+        }
         tables.note_write(
             &origin.conversation,
             bundle_id,
@@ -1336,7 +1380,7 @@ impl<S: System> Service<S> {
     fn app_state(
         &self,
         params: AppStateParams,
-        origin: &Origin,
+        origin: &Origin<'_>,
         tables: &mut Tables<S::Node>,
         deadline: Instant,
     ) -> Result<AppStateResult, RpcError> {
@@ -1977,12 +2021,18 @@ impl<S: System> Service<S> {
     }
 
     /// 写动作的收尾：编号表按成败作废（见 `Tables::after_action`），成功时做 `after_write`。
+    ///
+    /// 动手前因调用方离开而放弃的一步当作没做：编号表不动、不起善后（见 `WriteCall::abandon`）。显式挡在这里，
+    /// 不靠 `after_action` 恰好不作废这种错误：同一对话之后还要拿原来读到的编号接着操作。
     fn finish_write(
         &self,
         act: &Act<'_>,
         tables: &mut Tables<S::Node>,
         outcome: Result<ActionReport, RpcError>,
     ) -> Result<ActionReport, RpcError> {
+        if act.call.origin.abandoned.get() {
+            return outcome;
+        }
         tables.after_action(act.window_id, &outcome);
         let mut report = outcome?;
         self.after_write(act, &mut report);
@@ -2022,7 +2072,7 @@ impl<S: System> Service<S> {
     }
 
     /// 动作前等用户停下：最近 `USER_ACTIVE_SECONDS` 秒内没有外部键鼠输入（含鼠标移动）；`front_busy`
-    /// 为真时还要前台应用关掉了菜单、弹出框、结束了组字。看的是全局，不只是被操作的应用。
+    /// 为真时还要前台应用关掉了菜单、弹出框、结束了组字，FtAi 也没开着菜单（见下）。看的是全局，不只是被操作的应用。
     ///
     /// 只有两处还在这里等，别的动作不再等全局安静，由调用开始前的
     /// `yield_to_user` 按被操作的应用判：
@@ -2031,23 +2081,51 @@ impl<S: System> Service<S> {
     ///   用户的手在鼠标上时动它，光标会在用户手下跳。这条不看前台的菜单、弹出框、组字，保持这条路径
     ///   原来的样子（只看键鼠）。
     ///
-    /// 最多等 `Limits::user_wait`，到了报 `user_active`；本次请求先到截止就报 `timeout`。
+    /// 短抢前台之前还要等 FtAi 的菜单关上：FtAi 不在前台时，用户也可能开着它的菜单栏托盘菜单（几个对话都在操作时
+    /// 去托盘里看、点「停止使用」）。这时一切前台，系统就把托盘菜单关了，用户手上的菜单凭空消失。前台应用的菜单
+    /// 已由 `front_app_busy` 看着，这里补上不在前台的 FtAi。只认 FtAi 自己的菜单：别的不在前台的应用开着菜单，
+    /// 不是用户手上正在用的，不等它。
+    ///
+    /// 最多等 `Limits::user_wait`，到了报 `user_active`；本次请求先到截止就报 `timeout`。等的时候调用方离开了、这一步
+    /// 还没投递过东西，就不再等，放弃这一步（见 `wait_while_busy`）。
     /// 返回等了多久：一上来就没人在操作为 `None`，回报里就不写 `waited_ms`。返回 `Some` 时调用方
     /// 等完要再按被操作的应用判一次让路（`yield_after_wait`）。
-    fn wait_for_user(&self, front_busy: bool, deadline: Instant) -> Result<Option<u64>, RpcError> {
-        // 先看键鼠：用户在操作时不必再去读前台应用的 AX（那是决定 9 的例外，能少读就少读）。
-        self.wait_while_busy(deadline, || {
-            self.system.user_input_recent() || (front_busy && self.system.front_app_busy())
+    fn wait_for_user(&self, act: &Act<'_>, front_busy: bool) -> Result<Option<u64>, RpcError> {
+        // FtAi 的进程号在等之前取一次：列运行中的应用要遍历系统的整张表，不该每次轮询都列一遍。
+        // 等待最长几秒，这期间 FtAi 换了进程的话，只是这一次没等它的菜单。不短抢（`front_busy` 为假）用不上，不取。
+        let own_pids: Vec<i32> = if front_busy {
+            self.system
+                .running_apps()
+                .into_iter()
+                .filter(|app| is_own_app(&app.bundle_id, cfg!(feature = "dev-peer")))
+                .map(|app| app.pid)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        // 先看键鼠：用户在操作时不必再去读前台应用的 AX、查 FtAi 的菜单（读 AX 是决定 9 的例外，能少读就少读）。
+        self.wait_while_busy(act, || {
+            self.system.user_input_recent()
+                || (front_busy
+                    && (self.system.front_app_busy()
+                        || own_pids
+                            .iter()
+                            .any(|&pid| self.system.menu_window_open(pid))))
         })
     }
 
     /// `busy` 为真就每 `USER_WAIT_POLL` 再看一次，直到它为假。最多等 `Limits::user_wait`，到了报
-    /// `user_active`；本次请求先到截止报 `timeout`。一上来就不忙返回 `None`，真的等过返回等了多少毫秒。
+    /// `user_active`；本次请求（`act.deadline`）先到截止报 `timeout`。一上来就不忙返回 `None`，真的等过返回等了多少毫秒。
+    ///
+    /// 每一轮还忙时都看一眼调用方：已经离开、这一步还没投递过东西，就不再等，放弃这一步（`WriteCall::abandon`）。
+    /// 排在截止与上限之前：调用方已经不收了，再回 `timeout`、`user_active` 也没人看。已经投递过的照旧等完、做完。
+    /// 不忙的那一轮不在这里看：等完之后动手前还有一次（`Act::give_up_if_caller_left`）。
     fn wait_while_busy(
         &self,
-        deadline: Instant,
+        act: &Act<'_>,
         busy: impl Fn() -> bool,
     ) -> Result<Option<u64>, RpcError> {
+        let deadline = act.deadline;
         let started = Instant::now();
         let give_up = started + self.limits.user_wait;
         let mut waited = false;
@@ -2056,6 +2134,9 @@ impl<S: System> Service<S> {
                 return Ok(waited.then(|| started.elapsed().as_millis() as u64));
             }
             waited = true;
+            if act.call.caller_left_undelivered() {
+                return Err(act.call.abandon("while waiting for the user"));
+            }
             let now = Instant::now();
             if now >= deadline {
                 return Err(business(ErrorCode::Timeout));
@@ -2160,6 +2241,9 @@ impl<S: System> Service<S> {
     ///
     /// 两条路径上真的等过用户时，等完、`prepare` 之前再按被操作的应用判一次让路（`yield_after_wait`）。
     ///
+    /// 调用方离开了、这一步还没投递过东西就放弃（`WriteCall::abandon`）：等用户的每一轮看一次（`wait_while_busy`），
+    /// `prepare` 之后、暂扣或直接投递之前不论等没等过再看一次（`Act::give_up_if_caller_left`）。
+    ///
     /// `prepare` 在暂扣之前做（短抢时在等到用户之后；如把目标窗口设成主窗口：要趁应用还在后台时做，
     /// 激活之后系统才不会把别的窗口带上来）。
     ///
@@ -2180,7 +2264,7 @@ impl<S: System> Service<S> {
             // 光标与用户共用：用户刚动过键鼠（含只晃鼠标，`yield_to_user` 不把移动算作操作）时先等他停下，
             // 免得光标在用户手下跳。只看键鼠，不看前台的菜单、弹出框、组字（`false`）。
             let waited_ms = if real_cursor {
-                self.wait_for_user(false, deadline)?
+                self.wait_for_user(act, false)?
             } else {
                 None
             };
@@ -2188,6 +2272,7 @@ impl<S: System> Service<S> {
             self.yield_after_wait(act, pid, waited_ms)?;
             self.note_delivery_start(act, waited_ms);
             prepare()?;
+            act.give_up_if_caller_left()?;
             check_deadline(deadline)?;
             // 目标在前台也要核对落点：真实光标的动作按坐标落下，落点被别的应用的浮动窗口盖住时
             // 事件会投给那个窗口，回报却是做成了。这里报 `element_not_actionable`
@@ -2237,11 +2322,12 @@ impl<S: System> Service<S> {
             return Err(permission_missing(PermissionKind::InputMonitoring));
         }
         // 短抢前台：全局安静之外还要前台没开菜单、弹出框、没在组字（`true`）。
-        let waited_ms = self.wait_for_user(true, deadline)?;
+        let waited_ms = self.wait_for_user(act, true)?;
         // 等的时候用户可能操作了目标或开了它的菜单：等过就再按应用判一次，在 `prepare`、暂扣、激活之前。
         self.yield_after_wait(act, pid, waited_ms)?;
         self.note_delivery_start(act, waited_ms);
         prepare()?;
+        act.give_up_if_caller_left()?;
         check_deadline(deadline)?;
         let user_front = self.system.frontmost_app();
         let cursor = real_cursor.then(|| self.system.cursor_position()).flatten();
@@ -4596,6 +4682,10 @@ impl<S: System> Service<S> {
             deadline,
         );
         let outcome = self.hover(&params, &act, call.origin.peer, tables);
+        // 与 `finish_write` 同一个口径：放弃的一步当作没做，编号表不动、不起善后。
+        if act.call.origin.abandoned.get() {
+            return outcome;
+        }
         tables.after_action(act.window_id, &outcome);
         let mut result = outcome?;
         self.after_write(&act, &mut result.report);
@@ -5425,17 +5515,23 @@ fn parse_request(line: &str) -> Result<ParsedRequest, (Value, RpcError)> {
     })
 }
 
-/// 请求是谁发来的。`caller` 没给、为 null 都是匿名对话；形状不对是 -32602。
+/// 请求是谁发来的。`caller` 没给、为 null 都是匿名对话；形状不对是 -32602。`connected` 是调用方还连着吗，原样带下去。
 ///
 /// 先要求它是对象：反序列化结构体时，按字段顺序排成的数组也会被收下。说明写死，不带 serde 的说明：那里面可能有
 /// 对话 id。
-fn origin_of(caller: Option<Value>, peer: Peer) -> Result<Origin, RpcError> {
+fn origin_of<'a>(
+    caller: Option<Value>,
+    peer: Peer,
+    connected: &'a dyn Fn() -> bool,
+) -> Result<Origin<'a>, RpcError> {
     let caller = match caller {
         None | Some(Value::Null) => {
             return Ok(Origin {
                 peer,
                 conversation: Conversation::anonymous(),
                 others: Vec::new(),
+                connected,
+                abandoned: Cell::new(false),
             });
         }
         Some(caller @ Value::Object(_)) => serde_json::from_value::<Caller>(caller).ok(),
@@ -5450,6 +5546,8 @@ fn origin_of(caller: Option<Value>, peer: Peer) -> Result<Origin, RpcError> {
         peer,
         conversation: Conversation::named(&caller.conversation),
         others: caller.others,
+        connected,
+        abandoned: Cell::new(false),
     })
 }
 
@@ -5648,6 +5746,19 @@ impl Act<'_> {
     /// 无障碍写选区（幂等，重发不会多一次）、投递本身报错什么都没投出去的不算。
     fn mark_delivered(&self) {
         self.call.delivered.set(true);
+    }
+
+    /// 动手前最后一刻（`in_foreground` 的 `prepare` 之后、暂扣输入或直接投递之前）看一眼调用方：已经离开、这一步
+    /// 还没投递过东西，就放弃（`WriteCall::abandon`）。
+    ///
+    /// 不论等没等过都看：等待循环只在还忙的那几轮看，最后一轮回「不忙」的同时调用方离开它看不到；没等过时，准备工作
+    /// （提起目标窗口这类 AX 调用，单次最长 1 秒）同样要花时间。排在截止检查之前：调用方已经不收了，回 `timeout`
+    /// 也没人看，还会作废编号表。
+    fn give_up_if_caller_left(&self) -> Result<(), RpcError> {
+        if self.call.caller_left_undelivered() {
+            return Err(self.call.abandon("before delivering"));
+        }
+        Ok(())
     }
 }
 
