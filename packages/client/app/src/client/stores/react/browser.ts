@@ -20,13 +20,16 @@ import { logger } from '@/lib/logger'
 import { createBrowserCreateQueue, BROWSER_CREATE_CONCURRENCY, BROWSER_CREATE_TIMEOUT_MS } from '@/lib/browser/browser-create-queue'
 import type { BrowserToolExecutor } from './browser-tools'
 import type { AgentViewCard, AgentViewSource } from '@/lib/agent-view/agent-view-source'
+import { createChromePreviewQueue } from '@/lib/agent-view/chrome-preview-queue'
 import { planTurnEnd, type BrowserTabKeep, type BrowserTabKeepPurpose } from '@/lib/browser/agent/browser-tab-lease'
+import { isRecord, type ExternalGroupTab, type ExternalPreviewFrame } from '@shared/browser/external/protocol'
 
 export interface BrowserServices {
   execution: BrowserToolService
   guest: Pick<typeof browserGuestService, 'getGuestConfig' | 'setContextMenuLabels' | 'setDialogLabels' | 'onGuestEvent' | 'clearNavigationHistory'> & Partial<Pick<typeof browserGuestService, 'saveNavigationHistory' | 'hasNavigationHistory' | 'recordVisit' | 'annotateVisit' | 'openStream'>>
   agent: typeof browserAgentService
-  chrome: Pick<BrowserExternalService, 'status' | 'groupList' | 'openTab' | 'readTab' | 'closeTab' | 'act' | 'turnEnd' | 'onControlCancelled'> & Partial<Pick<BrowserExternalService, 'resumeControl' | 'setEnabled'>>
+  /** `preview`、`focusChrome` 给画中画的 Chrome 卡片用；没有时 Chrome 标签不出卡片、点卡片不调起 Chrome。 */
+  chrome: Pick<BrowserExternalService, 'status' | 'groupList' | 'openTab' | 'readTab' | 'closeTab' | 'act' | 'turnEnd' | 'onControlCancelled'> & Partial<Pick<BrowserExternalService, 'resumeControl' | 'setEnabled' | 'preview' | 'focusChrome'>>
   permission: BrowserToolBridge['requestPermission']
   /** Chrome 扩展此刻开不开放（能力键的远程可用性）：应用组装时换成读可用性的 getter，每次工具调用读当前值。 */
   readonly chromeEnabled: boolean
@@ -146,6 +149,100 @@ export interface BrowserAgentViewSource extends AgentViewSource {
   onShownChange(listener: () => void): () => void
 }
 
+/**
+ * 画中画 Chrome 这一路的一条记录：本轮经调试器做过会改页面的动作的一个 Chrome 标签（键是 Chrome 标签编号）。
+ * 只在内存里，不进快照。画面不是连续的：每做完一个会改页面的动作，给这个标签补截一张（见 createChromePreviewQueue）。
+ */
+export interface ChromeViewRecord {
+  sessionId: string
+  /** 最近一次动作所在的那一轮。 */
+  turnId: string
+  /** 卡片的标签名：网址的域名，取不到时用标题，再取不到用网址（见 chromeViewLabel）。 */
+  label: string
+  /** 最近一次会改页面的动作的时刻（毫秒）。 */
+  activeAt: number
+  /** 最近一帧补截；还没有时为 null，这时不出卡片（拿到第一帧才出，免得空卡片顶出顶栏的「操控中」）。 */
+  frame: ExternalPreviewFrame | null
+  /** 会话被接替后为 true：卡片跟到新会话、显示完成（照内置浏览器）。 */
+  done: boolean
+  /** 这条记录的编号，新建记录时换一个：补截开始时记下，结果回来时对不上就丢掉（轮末、关页、取消、重连之后迟到的结果）。 */
+  serial: number
+}
+/** 画中画 Chrome 这一路的全部记录，Chrome 标签编号 → 记录。下面的纯函数每次交回新表，没变时交回原表。 */
+export type ChromeViewState = ReadonlyMap<string, ChromeViewRecord>
+
+/** Chrome 卡片的标签名：网址的域名；取不到时用标题，再取不到用网址。 */
+export function chromeViewLabel(url: string, title: string): string {
+  try { const hostname = new URL(url).hostname; if (hostname) return hostname } catch {}
+  return title || url
+}
+/**
+ * 会改页面的动作成功了：同一会话同一轮里已有的记录只更新活动时间与标签名，保留上一帧（卡片接着显示旧帧，等新的补截）；
+ * 新的一轮、换了会话、接替后完成的或还没有记录的，建一条没有帧的新记录，拿到第一帧才出卡片。
+ */
+export function chromeViewActed(state: ChromeViewState, input: { tabId: string; sessionId: string; turnId: string; label: string; now: number; serial: number }): ChromeViewState {
+  const { tabId, sessionId, turnId, label, now, serial } = input
+  const previous = state.get(tabId)
+  const next = new Map(state)
+  if (previous && previous.sessionId === sessionId && previous.turnId === turnId && !previous.done) {
+    next.set(tabId, { ...previous, label: label || previous.label, activeAt: now })
+  } else {
+    next.set(tabId, { sessionId, turnId, label, activeAt: now, frame: null, done: false, serial })
+  }
+  return next
+}
+/** 补截回来了：记录还是发出补截时的那一条（编号对得上）才换上这一帧，否则丢掉。 */
+export function chromeViewFramed(state: ChromeViewState, tabId: string, serial: number, frame: ExternalPreviewFrame): ChromeViewState {
+  const record = state.get(tabId)
+  if (!record || record.serial !== serial) return state
+  return new Map(state).set(tabId, { ...record, frame })
+}
+/** 去掉 `drop` 选中的记录（标签不在、轮末、用户取消、重连），卡片随之消失。 */
+export function chromeViewWithout(state: ChromeViewState, drop: (record: ChromeViewRecord, tabId: string) => boolean): ChromeViewState {
+  let next: Map<string, ChromeViewRecord> | undefined
+  for (const [tabId, record] of state) if (drop(record, tabId)) (next ??= new Map(state)).delete(tabId)
+  return next ?? state
+}
+/**
+ * 这个会话的这一轮结束时要去掉的记录：这一轮以及更早的轮次（更早的本该在它们的轮末去掉，这里一并兜住）。
+ * 轮次序号认不出（不是 chatTurnId 的格式）时只认同一轮。不去掉别的会话的。
+ */
+export function chromeViewEndedBy(record: ChromeViewRecord, sessionId: string, turnId: string): boolean {
+  if (record.sessionId !== sessionId) return false
+  const ended = turnOfTurnId(turnId), turn = turnOfTurnId(record.turnId)
+  return ended !== undefined && turn !== undefined ? turn <= ended : record.turnId === turnId
+}
+/** 会话被接替：旧会话的记录跟到新会话，显示完成（照内置浏览器：接替后卡片算完成，退场计时归画中画核心）。 */
+export function chromeViewMoved(state: ChromeViewState, oldId: string, newId: string): ChromeViewState {
+  let next: Map<string, ChromeViewRecord> | undefined
+  for (const [tabId, record] of state) if (record.sessionId === oldId) (next ??= new Map(state)).set(tabId, { ...record, sessionId: newId, done: true })
+  return next ?? state
+}
+
+/**
+ * 会改页面的动作：成功后给这个标签补截一张。除点击、悬停、拖动、输入、按键、滚动、跳转、后退前进、刷新外，
+ * 选下拉、上传文件、处理网页对话框也会改页面；取结构、等待、模型自己的截图、查历史记录不算，关页另行处理。
+ */
+const CHROME_PAGE_ACTIONS = new Set(['click', 'hover', 'drag', 'fill', 'type', 'press', 'scroll', 'navigate', 'back', 'forward', 'reload', 'select', 'upload', 'dialog'])
+/** 导航类动作的结果带到达页面的地址与标题，卡片标签名据此更新。 */
+const CHROME_NAVIGATIONS = new Set(['navigate', 'back', 'forward', 'reload'])
+/** 预览报这两个码说明标签已经不在（被关、移出分组），这张卡片消失。 */
+const CHROME_TAB_GONE = new Set(['tab_not_found', 'tab_not_in_group'])
+
+/** 画中画 Chrome 这一路的一个画面：一路 mount 对应一块画布，帧来了重画同一块。 */
+interface ChromeViewMount {
+  tabId: string
+  canvas: HTMLCanvasElement
+  onPicture: (picture: HTMLCanvasElement | null) => void
+  stopped: boolean
+  /** 已经把画布交给画中画（画好了第一帧）。 */
+  painted: boolean
+  /** 画布上此刻画的是哪一帧；同一帧不重画。 */
+  drawn?: ExternalPreviewFrame
+  /** 正在解码的那一次的标记：又来了新帧或这一路停了就换掉，旧的解码结果认不出自己就丢弃。 */
+  drawing?: object
+}
+
 /** 标签、Guest 与执行上下文归应用；面板只提供几何，隐藏/切会话不得 reparent webview。 */
 export function createBrowser(services: BrowserServices, host: {
   available(id: string): boolean
@@ -182,6 +279,19 @@ export function createBrowser(services: BrowserServices, host: {
   const viewTabs = new Map<string, { turnId: string; activeAt: number; cursor: { x: number; y: number } | null; pulse: number }>()
   /** 画中画正在为这个标签取流的各路（每次 mount 一路）；有一路就让 webview 按截图的 armed 办法留在视口内。 */
   const viewMounts = new Map<string, Set<ViewMount>>()
+  /** 画中画 Chrome 这一路的记录（见 ChromeViewRecord），每次变化整份换掉，经 setChromeView 推给订阅者。 */
+  let chromeView: ChromeViewState = new Map()
+  let chromeSerial = 0
+  /**
+   * 各对话最近一次列分组时 Chrome 标签的网址与标题，卡片标签名用（动作结果不带网址，导航类除外）。
+   * 每次列分组整份换掉这个对话的；Chrome 工具每次操作标签前都会先列分组，所以动作时总有当下的。
+   */
+  const chromeTabInfo = new Map<string, Map<string, { url: string; title: string }>>()
+  const chromeWatchers = new Map<string, Set<(cards: readonly AgentViewCard[]) => void>>()
+  const chromeSignatures = new Map<string, string>()
+  const chromeMounts = new Map<string, Set<ChromeViewMount>>()
+  /** 补截排队：同一标签上补截与模型动作不并发（见 createChromePreviewQueue）。 */
+  const previewQueue = createChromePreviewQueue(job => captureChrome(job))
   /**
    * 每个标签上次在侧栏里显示时的尺寸（CSS 像素，取整）。不在侧栏显示时网页按它排版，没有才按 1280×720（照 Codex 的
    * `lastVisibleBounds`），这样点画中画展开、收起侧栏不会每次都重排。只在这个标签真的显示在侧栏里、且不在整页截图撑大时更新；
@@ -665,13 +775,16 @@ export function createBrowser(services: BrowserServices, host: {
   /**
    * 一轮结束（不论原因，宿主只在用过浏览器的一轮推轮末；`completed` 是这一轮正常做完）：
    * - 照 Codex，这个对话在这一轮的画中画卡片立刻退场，不标完成、不显示对勾；下一轮再操作时以进行中重新出现。
-   *   先撤卡片再改标签，紧跟着的那次推送里就没有它们，不会先推出一张完成态。
+   *   先撤卡片再改标签，紧跟着的那次推送里就没有它们，不会先推出一张完成态。Chrome 这一路的卡片同样立刻退场。
    * - 这一轮正常做完时，用过、agent 自己开、没显示给用户、又没标「留下」的标签关掉，其余被用过的只释放；没做完时只释放
    *   （规则见 planTurnEnd）。正显示在右栏的标签已记为显示过，不会在这里被关。
    */
   function finishTurn(sessionId: string, turnId: string, completed: boolean) {
     const tabs = [...store.getState().tabs.values()].filter(tab => tab.sessionId === sessionId)
     for (const tab of tabs) if (viewTabs.get(tab.id)?.turnId === turnId) viewTabs.delete(tab.id)
+    // Chrome 卡片同样立刻退场、不打对勾（不论这一轮是不是正常做完）。记录去掉后，还在路上的补截回来时对不上编号，直接丢掉；
+    // 排着的补截开始时找不到记录也不再补，所以轮末之后不会再发预览把分组变回进行中
+    setChromeView(chromeViewWithout(chromeView, record => chromeViewEndedBy(record, sessionId, turnId)))
     const plan = planTurnEnd(tabs.map(tab => ({ tabId: tab.id, openedBy: tab.openedBy, turnId: tab.turnId, keep: tab.keep, displayed: tab.displayed })), turnId, completed)
     for (const id of plan.release) { const tab = store.getState().tabs.get(id); if (tab) releaseTab(tab) }
     for (const id of plan.close) closeTab(id)
@@ -683,6 +796,9 @@ export function createBrowser(services: BrowserServices, host: {
    */
   function reset() {
     viewTabs.clear()
+    // Chrome 卡片同样全部清掉；还在路上的补截回来时找不到记录，直接丢掉
+    chromeTabInfo.clear()
+    setChromeView(chromeViewWithout(chromeView, () => true))
     // 等着显示的记录属于已作废的调用，留着会让这些标签以后再也不出画中画卡片
     awaitingShow.clear()
     for (const tab of store.getState().tabs.values()) if (tab.turnId) releaseTab(tab)
@@ -801,10 +917,26 @@ export function createBrowser(services: BrowserServices, host: {
     const chrome: ChromeToolContext | null = !services.chromeEnabled ? null : {
       conversationId: sessionId, title: host.title(sessionId), isControlCancelled: () => cancelled.has(sessionId), isTurnEnded: () => !active(),
       requestPermission: ask => active() ? services.permission(frame.callId, { ...ask, browser: 'chrome' }) : Promise.resolve({ result: 'declined', decision: 'cancel' }),
+      // 列分组、关页、动作原样交回服务的结果（模型拿到的不变），只在旁边记下画中画要用的：标签的网址与标题、
+      // 标签不在了、动作之后补截一张（见 actOnChrome）
       browser: {
-        status: () => services.chrome.status(), groupList: params => { using(); return services.chrome.groupList(params) },
+        status: () => services.chrome.status(),
+        groupList: async params => {
+          using()
+          const result = await services.chrome.groupList(params)
+          if (result.ok && Array.isArray(result.data?.tabs) && !lifetime.disposed) rememberChromeTabs(sessionId, result.data.tabs)
+          return result
+        },
         openTab: params => { using(); return services.chrome.openTab(params) }, readTab: params => { using(); return services.chrome.readTab(params) },
-        closeTab: params => { using(); return services.chrome.closeTab(params) }, act: params => { using(); return services.chrome.act(params) }, turnEnd: params => services.chrome.turnEnd(params),
+        closeTab: async params => {
+          using()
+          const result = await services.chrome.closeTab(params)
+          // 关掉或移出分组（用户拖进来的页只移出、不关）：标签都不在这个对话里了，卡片消失
+          if (result.ok && !lifetime.disposed) dropChromeTab(params.tabId)
+          return result
+        },
+        act: params => { using(); return actOnChrome(params, sessionId, turnId, active) },
+        turnEnd: params => services.chrome.turnEnd(params),
       },
     }
     return { builtin, chrome }
@@ -1115,11 +1247,198 @@ export function createBrowser(services: BrowserServices, host: {
       return () => { shownListeners.delete(listener) }
     },
   }
+  /**
+   * Chrome 的一个动作：放进这个标签的补截队列里跑（与补截互斥，免得光晕进模型的截图），成功后更新画中画记录、请求补截。
+   * 交回的就是动作层的原结果，模型拿到的不因补截改变；补截排在结果交回之后，不拖慢模型。
+   *
+   * 轮次在队列放行之后再核对一次：工具入口查过「本轮已结束」之后，动作可能还在这里等同一标签的补截做完，
+   * 放行时这一轮可能已经结束。这时再发出去，主进程与扩展会按新的一轮执行（分组变回进行中、重挂调试器），
+   * 而这一轮不会再有收尾来撤；所以不发，按与入口相同的口径以 `turn_stopped` 失败。
+   */
+  async function actOnChrome(params: Record<string, unknown>, sessionId: string, turnId: string, active: () => boolean) {
+    const tabId = typeof params.tabId === 'string' ? params.tabId : undefined
+    if (!tabId) return await services.chrome.act(params)
+    const result = await previewQueue.run(tabId, (): ReturnType<typeof services.chrome.act> => active()
+      ? services.chrome.act(params)
+      : Promise.resolve({ ok: false, error: { code: 'turn_stopped', message: 'turn_stopped' } }))
+    if (result.ok && !lifetime.disposed) {
+      // 画中画是旁路：这里出了意外只记日志，不影响模型拿到的结果
+      try { noteChromeAction(sessionId, turnId, tabId, params.kind, result.data, active()) } catch (error) { logger.warn('[react:browser-runtime] chrome view update failed', { tabId, error }) }
+    }
+    return result
+  }
+  /**
+   * 动作成功之后：关页成功的卡片消失（被「离开此网站？」拦下、没关掉时保留）；会改页面的动作更新或新建记录，再请求补截。
+   * 只在动过的标签上补截：只开网页、读正文、列标签不经过这里，不为补截新挂调试器，只读过的标签也就不出卡片。
+   */
+  function noteChromeAction(sessionId: string, turnId: string, tabId: string, kind: unknown, data: unknown, stillActive: boolean) {
+    const record = isRecord(data) ? data : {}
+    if (kind === 'close') { if (record.closed === true) dropChromeTab(tabId); return }
+    if (typeof kind !== 'string' || !CHROME_PAGE_ACTIONS.has(kind)) return
+    // 调用已作废（轮末、停止之后才回来）、用户点过横幅上的「取消」、无人值守的一轮（定时任务发起）：不出卡片、不补截
+    if (!stillActive || cancelled.has(sessionId) || host.unattended?.(sessionId, turnId)) return
+    const tabs = chromeTabInfo.get(sessionId)
+    if (CHROME_NAVIGATIONS.has(kind) && typeof record.url === 'string') {
+      const info = { url: record.url, title: typeof record.title === 'string' ? record.title : '' }
+      if (tabs) tabs.set(tabId, info); else chromeTabInfo.set(sessionId, new Map([[tabId, info]]))
+    }
+    const info = chromeTabInfo.get(sessionId)?.get(tabId)
+    setChromeView(chromeViewActed(chromeView, { tabId, sessionId, turnId, label: info ? chromeViewLabel(info.url, info.title) : '', now: Date.now(), serial: ++chromeSerial }))
+    if (services.chrome.preview) previewQueue.request(sessionId, tabId)
+  }
+  function rememberChromeTabs(sessionId: string, tabs: readonly ExternalGroupTab[]) {
+    chromeTabInfo.set(sessionId, new Map(tabs.map(tab => [tab.id, { url: String(tab.url ?? ''), title: String(tab.title ?? '') }])))
+  }
+  function dropChromeTab(tabId: string) {
+    for (const tabs of chromeTabInfo.values()) tabs.delete(tabId)
+    setChromeView(chromeViewWithout(chromeView, (_record, id) => id === tabId))
+  }
+  /**
+   * 补截一张，由补截队列在这个标签上没有模型动作时调用。记录已经没了（轮末、关页、取消、重连）就不补；
+   * 结果回来时记录换过了（编号对不上）就丢掉。标签不在 → 卡片消失；其他失败 → 保留上一帧，还没有帧就仍不出卡片。
+   * 预览按发出请求的那个对话取：主进程按对话记着本轮动过哪些标签。
+   */
+  async function captureChrome(job: { sessionId: string; tabId: string }) {
+    const preview = services.chrome.preview, record = chromeView.get(job.tabId)
+    if (!preview || !record || lifetime.disposed) return
+    const result = await preview({ conversationId: job.sessionId, tabId: job.tabId })
+    if (lifetime.disposed) return
+    if (result.ok) {
+      if (!isPreviewFrame(result.data)) { logger.warn('[react:browser-runtime] chrome preview invalid', { tabId: job.tabId }); return }
+      const next = chromeViewFramed(chromeView, job.tabId, record.serial, result.data)
+      if (next === chromeView) return
+      setChromeView(next)
+      for (const mount of chromeMounts.get(job.tabId) ?? []) paintChrome(mount)
+      return
+    }
+    const { code } = result.error
+    if (CHROME_TAB_GONE.has(code)) {
+      for (const tabs of chromeTabInfo.values()) tabs.delete(job.tabId)
+      setChromeView(chromeViewWithout(chromeView, (current, id) => id === job.tabId && current.serial === record.serial))
+      return
+    }
+    // 轮次已结束是预期内的（轮末之后才轮到的补截），不记；其余失败（超时、通道出错）只记一条，保留上一帧
+    if (code !== 'preview_unavailable') logger.warn('[react:browser-runtime] chrome preview failed', { tabId: job.tabId, code })
+  }
+  function isPreviewFrame(value: unknown): value is ExternalPreviewFrame {
+    return isRecord(value) && typeof value.dataUrl === 'string' && value.dataUrl.startsWith('data:image/')
+      && typeof value.width === 'number' && value.width > 0 && typeof value.height === 'number' && value.height > 0
+  }
+  function setChromeView(next: ChromeViewState) {
+    if (next === chromeView) return
+    chromeView = next
+    pushChromeCards()
+  }
+  /** 一个会话的 Chrome 卡片：只给有帧的记录（能显示才给卡片）。 */
+  function chromeCards(sessionId: string): AgentViewCard[] {
+    const cards: AgentViewCard[] = []
+    for (const [id, record] of chromeView) {
+      const frame = record.frame
+      if (record.sessionId !== sessionId || !frame) continue
+      cards.push({
+        // 扩展不回传站点图标（也不为此联网取），不给 icon；截图前扩展会藏光标、落点也不回传，不画虚拟光标
+        id, label: record.label, aspect: frame.width > 0 && frame.height > 0 ? frame.width / frame.height : null,
+        activeAt: record.activeAt, done: record.done, cursor: null,
+        mount: (container, onPicture) => mountChromeView(id, container, onPicture),
+        focus: () => focusChrome(),
+      })
+    }
+    return cards
+  }
+  const chromeSignatureOf = (cards: readonly AgentViewCard[]) => cards.map(card => [card.id, card.label, card.aspect, card.activeAt, card.done].join('|')).join('\n')
+  function pushChromeCards() {
+    for (const [sessionId, listeners] of [...chromeWatchers]) {
+      const cards = chromeCards(sessionId), signature = chromeSignatureOf(cards)
+      if (chromeSignatures.get(sessionId) === signature) continue
+      chromeSignatures.set(sessionId, signature)
+      for (const listener of [...listeners]) listener(cards)
+    }
+  }
+  /**
+   * 点 Chrome 卡片（或顶栏「操控中」）：把 Chrome 整个调到前台。扩展没有切换标签的命令，切不到被操作的那个标签。
+   * 失败只记日志：画中画没有地方显示这个错误。
+   */
+  function focusChrome() {
+    const focus = services.chrome.focusChrome
+    if (!focus || lifetime.disposed) return
+    void focus().then(
+      result => { if (!result.ok) logger.warn('[react:browser-runtime] chrome focus failed', { code: result.error.code }) },
+      error => logger.warn('[react:browser-runtime] chrome focus failed', { error }),
+    )
+  }
+  /** 把这个标签的画面挂进画中画给的容器：建一块画布，有帧就画上；返回停止函数。 */
+  function mountChromeView(tabId: string, container: HTMLElement, onPicture: ChromeViewMount['onPicture']): () => void {
+    if (lifetime.disposed || !chromeView.has(tabId)) return () => {}
+    const canvas = document.createElement('canvas')
+    canvas.setAttribute('aria-hidden', 'true')
+    // 与内置浏览器的视频一样铺满容器、按 cover 裁；卡片的宽高比就是帧的宽高比，正好铺满
+    canvas.style.cssText = 'display:block;width:100%;height:100%;object-fit:cover;pointer-events:none'
+    container.append(canvas)
+    const mount: ChromeViewMount = { tabId, canvas, onPicture, stopped: false, painted: false }
+    let mounts = chromeMounts.get(tabId)
+    if (!mounts) chromeMounts.set(tabId, mounts = new Set())
+    mounts.add(mount)
+    paintChrome(mount)
+    return () => stopChromeMount(mount)
+  }
+  function stopChromeMount(mount: ChromeViewMount) {
+    if (mount.stopped) return
+    mount.stopped = true; mount.drawing = undefined; mount.canvas.remove()
+    const mounts = chromeMounts.get(mount.tabId)
+    if (mounts?.delete(mount) && mounts.size === 0) chromeMounts.delete(mount.tabId)
+  }
+  /**
+   * 把这个标签最新的一帧画到这一路的画布上：JPEG 先解码再画，第一次画好把画布交给画中画，之后新帧重画同一块画布。
+   * 解码是异步的：解码期间又来了新帧、或这一路停了，旧的解码结果丢掉。解不出只记日志，画布保持上一帧。
+   */
+  function paintChrome(mount: ChromeViewMount) {
+    const frame = chromeView.get(mount.tabId)?.frame
+    if (mount.stopped || !frame || frame === mount.drawn) return
+    const drawing = {}
+    mount.drawing = drawing
+    const image = new Image()
+    image.onload = () => {
+      if (mount.stopped || mount.drawing !== drawing) return
+      mount.drawing = undefined
+      const width = image.naturalWidth || frame.width, height = image.naturalHeight || frame.height
+      mount.canvas.width = width; mount.canvas.height = height
+      const context = mount.canvas.getContext('2d')
+      if (!context) return
+      context.drawImage(image, 0, 0, width, height)
+      mount.drawn = frame
+      if (!mount.painted) { mount.painted = true; mount.onPicture(mount.canvas) }
+    }
+    image.onerror = () => {
+      if (mount.stopped || mount.drawing !== drawing) return
+      mount.drawing = undefined
+      logger.warn('[react:browser-runtime] chrome preview decode failed', { tabId: mount.tabId })
+    }
+    image.src = frame.dataUrl
+  }
+  /**
+   * 画中画的 Chrome 画面源：本轮经调试器做过会改页面的动作、拿到过帧的 Chrome 标签，每个一张卡片。
+   * 订阅时同步推一次当前整组，之后有变化整组推；卡片不受内置浏览器面板的压掉规则影响（不实现 suppressedTabs）。
+   */
+  const chromeViewSource: AgentViewSource = {
+    watch(sessionId, listener) {
+      let listeners = chromeWatchers.get(sessionId)
+      if (!listeners) chromeWatchers.set(sessionId, listeners = new Set())
+      listeners.add(listener)
+      const cards = chromeCards(sessionId)
+      if (!chromeSignatures.has(sessionId)) chromeSignatures.set(sessionId, chromeSignatureOf(cards))
+      listener(cards)
+      return () => {
+        const current = chromeWatchers.get(sessionId)
+        if (!current?.delete(listener) || current.size) return
+        chromeWatchers.delete(sessionId); chromeSignatures.delete(sessionId)
+      }
+    },
+  }
   lifetime.add(store.subscribe(() => scheduleRefresh()))
   lifetime.add(() => cancelRefresh())
   lifetime.add(() => cancelSyncGeometry())
   return {
-    store, closeTab, showPanel, syncGeometry, syncGeometryNow, scheduleSyncGeometry, followLayout, viewSource,
+    store, closeTab, showPanel, syncGeometry, syncGeometryNow, scheduleSyncGeometry, followLayout, viewSource, chromeViewSource,
     attachUI(id: string, handler: (action: string) => void) { ui.set(id, handler); return () => { if (ui.get(id) === handler) ui.delete(id) } },
     blockTab(id: string, blocked: boolean) { if (blocked) modalTabs.add(id); else modalTabs.delete(id); syncGeometry() },
     flushNavigation() { for (const guest of guests.values()) guest.flushNavigation() },
@@ -1167,6 +1486,10 @@ export function createBrowser(services: BrowserServices, host: {
       if (active.has(oldId)) { active.set(newId, active.get(oldId)!); active.delete(oldId) }
       if (panels.delete(oldId)) panels.add(newId)
       if (cancelled.has(oldId)) cancelled.add(newId)
+      // Chrome 卡片跟到新会话（照内置浏览器）
+      const chromeTabs = chromeTabInfo.get(oldId)
+      if (chromeTabs) { chromeTabInfo.delete(oldId); chromeTabInfo.set(newId, chromeTabs) }
+      setChromeView(chromeViewMoved(chromeView, oldId, newId))
       const pending = pendingShows.get(oldId)
       if (pending !== undefined) { pendingShows.delete(oldId); pendingShows.set(newId, pending) }
       store.setState({ tabs, active, panels }); wake(); syncGeometry()
@@ -1193,7 +1516,12 @@ export function createBrowser(services: BrowserServices, host: {
     connect(attach: (executor: BrowserToolExecutor) => () => void) {
       if (connected || lifetime.disposed) return
       connected = true; onReady = attach
-      lifetime.add(services.chrome.onControlCancelled(({ conversationId }) => { if (!lifetime.disposed) cancelled.add(conversationId) }))
+      lifetime.add(services.chrome.onControlCancelled(({ conversationId }) => {
+        if (lifetime.disposed) return
+        cancelled.add(conversationId)
+        // 用户在 Chrome 调试横幅上点了「取消」：这个对话的 Chrome 卡片立刻消失
+        setChromeView(chromeViewWithout(chromeView, record => record.sessionId === conversationId))
+      }))
       lifetime.add(services.guest.onGuestEvent(raw => {
         const event = parseBrowserGuestEvent(raw)
         if (!event || lifetime.disposed) return
@@ -1227,6 +1555,8 @@ export function createBrowser(services: BrowserServices, host: {
       if (lifetime.disposed) return
       attached?.(); attached = undefined; reset(); lifetime.dispose()
       for (const id of [...viewMounts.keys()]) releaseViewMounts(id)
+      for (const mounts of [...chromeMounts.values()]) for (const mount of [...mounts]) stopChromeMount(mount)
+      chromeWatchers.clear(); chromeSignatures.clear()
       viewTabs.clear(); viewWatchers.clear(); viewSignatures.clear(); shownListeners.clear(); lastVisible.clear(); pendingShows.clear(); awaitingShow.clear(); hideListeners.clear()
       for (const pending of pendingVisible.values()) clearTimeout(pending.timer); pendingVisible.clear()
       if (followFrame !== undefined) cancelAnimationFrame(followFrame)

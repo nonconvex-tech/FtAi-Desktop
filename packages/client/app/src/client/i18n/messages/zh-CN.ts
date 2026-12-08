@@ -2405,9 +2405,9 @@ const zhCN = {
         dismiss: "关闭",
       },
     },
-    // 画中画设置页：两路（内置浏览器、电脑操控）共用一个全局开关
+    // 画中画设置页：三路（内置浏览器、Chrome、电脑操控）共用一个全局开关
     agentView: {
-      description: "Agent 操控时，在对话区的小窗里实时显示被控的画面。",
+      description: "Agent 操控时，在对话区的小窗里显示被控的画面。",
       alwaysHide: {
         title: "总是隐藏画中画",
         description: "所有对话都不弹出画中画。正在操控的对话顶栏会出现图标，点它可以重新显示。",

@@ -49,7 +49,11 @@ function ready() {
     frame.dispatchEvent(new Event('dom-ready'))
   }
 }
-export function connectBrowserFixture() {
+/**
+ * `options` 替换运行时的部分宿主回调（不传时用缺省的宿主回调）：
+ * `unattended` 判定这一轮是不是无人值守（应用里按这一轮的消息有没有定时任务提示行判，见 application.ts）。
+ */
+export function connectBrowserFixture(options: { unattended?: (sessionId: string, turnId: string) => boolean } = {}) {
   if (runtime) return
   layer = document.createElement('div'); document.body.append(layer)
   tools = createBrowserTools(bridgeModule.browserToolBridge as never)
@@ -57,6 +61,7 @@ export function connectBrowserFixture() {
     permission: bridgeModule.browserToolBridge.requestPermission as never }, {
     available: id => !!sessions.get(id) && !sessions.get(id)?.archived, retained: id => sessions.has(id),
     currentSession: () => selected, title: id => sessions.get(id)?.title || translate('session.newSession'), t: translate,
+    ...(options.unattended ? { unattended: options.unattended } : {}),
   })
   tools.connect(); runtime.connect(value => tools!.attach(value)); runtime.setLayer(layer)
   observer = new MutationObserver(ready); observer.observe(layer, { childList: true, subtree: true }); ready()

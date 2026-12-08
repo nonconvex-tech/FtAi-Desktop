@@ -6,7 +6,7 @@ import { SettingsGroup } from './SettingsGroup'
 import { SettingsRow } from './SettingsRow'
 import { Switch } from '../ui/Switch'
 
-/** 「集成」组的「画中画」页：只有全局开关「总是隐藏画中画」，内置浏览器与电脑操控两路共用。 */
+/** 「集成」组的「画中画」页：只有全局开关「总是隐藏画中画」，内置浏览器、Chrome 与电脑操控三路共用。 */
 export function AgentViewSettings() {
   const { agentView } = useApplication(), { t } = useCoreMessages()
   const alwaysHide = useStore(agentView.store, state => state.alwaysHide)

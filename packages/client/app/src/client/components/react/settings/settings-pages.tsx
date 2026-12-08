@@ -64,7 +64,7 @@ export function settingsPages(host: FeatureHost, messages: MessageScope, app?: R
     label: messages.t('settings.tabs.computerUse'), icon: IconHandClick,
     content: <ComputerUseSettings />,
   })
-  // 画中画是核心页：两路（内置浏览器、电脑操控）共用一个全局开关，排在电脑操控之后。
+  // 画中画是核心页：三路（内置浏览器、Chrome、电脑操控）共用一个全局开关，排在电脑操控之后。
   if (app?.agentView) pages.push({ id: 'agentView', group: 'integrations', order: 62, label: messages.t('settings.tabs.agentView'), icon: IconPictureInPicture, content: <AgentViewSettings /> })
   // 不能关的功能在「功能与插件」页没有行，设置页没有父页可挂，留在「通用」；声明的分组不再生效。
   for (const { feature } of featureSettings(host)) if (feature.alwaysOn) pages.push({

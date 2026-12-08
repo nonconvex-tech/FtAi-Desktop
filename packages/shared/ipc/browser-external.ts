@@ -9,6 +9,8 @@ import type {
   ExternalInstallResult,
   ExternalNavigationResult,
   ExternalOpenParams,
+  ExternalPreviewFrame,
+  ExternalPreviewParams,
   ExternalReadParams,
   ExternalReadResult,
   ExternalRestartResult,
@@ -49,6 +51,13 @@ export const browserExternalIpc = {
    * 同一轮里接下来的 Chrome 操作才能真正执行。
    */
   resumeControl: defineInvoke<{ conversationId: string }, null>("browser_external_resume_control"),
+  /**
+   * 画中画：给本对话一个 Chrome 标签补截一张预览图（JPEG，与模型的视口截图同参数：质量 80、最长边 1568 设备像素）。不改这个标签的坐标参照；
+   * 本轮没在这个标签上发过调试命令、或这一轮已经结束时报 `preview_unavailable`，标签不在报 `tab_not_found` / `tab_not_in_group`。
+   */
+  preview: defineInvoke<ExternalPreviewParams, ExternalPreviewFrame>("browser_external_preview"),
+  /** 画中画：用户点 Chrome 卡片，把 Chrome 整个调到前台（不带参数）；调起失败报 `chrome_open_failed`。 */
+  focusChrome: defineInvoke<void, { ok: true }>("browser_external_focus_chrome"),
   /**
    * 设置页「重试」——确保本档位宿主就绪（缺了装、坏了修、正常不动），交回最终的宿主状态。
    * 安装失败也正常交回（{ state: "failed", code }），不作为 IPC 失败；宿主状态同时随 statusChanged 推送。

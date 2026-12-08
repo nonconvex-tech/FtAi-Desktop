@@ -68,7 +68,9 @@ export type ExternalBrowserErrorCode =
   // 需要和上面这些「通道出了问题」的错误区分开，否则 FtAi 侧分不清「元素没了」和「命令被禁止 / 超时 / 被取消」。
   | "debugger_cancelled" | "debugger_attach_failed" | "dialog_pending" | "command_not_allowed" | "command_timeout" | "command_failed"
   // 用户点停止 / 这一轮已经结束，扩展因轮次过期拒绝的命令；与用户在横幅上点「取消」（debugger_cancelled）分开
-  | "turn_stopped";
+  | "turn_stopped"
+  // 画中画的预览截图：本轮没在这个标签上发过调试命令、或这一轮已经结束，主进程拒绝预览
+  | "preview_unavailable";
 export class ExternalBrowserError extends Error {
   constructor(public readonly code: ExternalBrowserErrorCode, public readonly params: Record<string, unknown> = {}) {
     super(code);
@@ -104,6 +106,10 @@ export interface ExternalTabParams extends ExternalGroupParams { tabId: string }
 export interface ExternalNavigationResult { tabId: string; url: string; title: string }
 export interface ExternalCloseResult { tabId: string; result: "closed" | "released" }
 export interface ExternalGroupCloseResult { closed: number; released: number }
+/** 画中画给 Chrome 标签补截一张预览图：只带对话 ID 与 Chrome 标签编号。 */
+export interface ExternalPreviewParams { conversationId: string; tabId: string }
+/** 预览图的一帧：JPEG 的 dataUrl 与像素宽高；与模型的视口截图同参数（JPEG 质量 80、最长边 1568 设备像素）。 */
+export interface ExternalPreviewFrame { dataUrl: string; width: number; height: number }
 
 const invalid = () => new ExternalBrowserError("invalid_params");
 /** 规范的 http(s) 站点（origin）；其余一律 null。 */
