@@ -2,7 +2,7 @@ import {
   normalizeChangeViewOptions,
   type ChangeViewOptions,
 } from "@/lib/change-view-options";
-import { CHANGE_SCOPE_OPTIONS, type ChangeScope } from "@/lib/change-scope";
+import { normalizeChangeScope, type ChangeScope } from "@/lib/change-scope";
 
 /** 延续旧版写下的本机显示偏好；不改变宿主存储、键名和快照格式。 */
 export interface WorkbenchPreferencesService {
@@ -32,11 +32,10 @@ export const workbenchPreferencesService: WorkbenchPreferencesService = {
           Number(localStorage.getItem("ftai.file-tree-width")) || 240,
         ),
       ),
-      scope: CHANGE_SCOPE_OPTIONS.some((item) => item.id === scope)
-        ? (scope as ChangeScope)
-        : localStorage.getItem("ftai.change-sidebar-mode") === "git"
-          ? "unstaged"
-          : "lastTurn",
+      scope: normalizeChangeScope(
+        scope,
+        localStorage.getItem("ftai.change-sidebar-mode") === "git",
+      ),
       options: normalizeChangeViewOptions(options),
       workspaceOpenTarget: localStorage.getItem("ftai.workspace-open-target") ?? "",
       fileOpenTarget: localStorage.getItem("ftai.file-open-target") ?? "",

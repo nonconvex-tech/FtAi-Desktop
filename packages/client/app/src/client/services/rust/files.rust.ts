@@ -4,6 +4,8 @@
  * 读出的字节经宿主协议是 base64（JSON 帧里没有二进制），这里解回 `Uint8Array`，调用方拿到的形状同 0.12。
  */
 import type {
+  CheckedTextRead,
+  ContentSearchResult,
   DirectoryEntry,
   FileContent,
   FileMetadata,
@@ -11,6 +13,7 @@ import type {
   SearchHit,
   WatchFrame,
   WatchTarget,
+  WriteTextCheckedResult,
 } from "@/types/host/files";
 import { base64ToBytes } from "@/lib/base64";
 import { rustRequest, rustStream } from "./rust-client";
@@ -23,6 +26,45 @@ export const ftaiFiles = {
     return { data: base64ToBytes(data) };
   },
   writeText: (path: string, text: string): Promise<void> => rustRequest("ftaiFiles.writeText", { path, text }),
+  /** 读取带 SHA-256 哈希与受保护标记的文本快照，供轻量编辑器自动保存并发检测。 */
+  readTextChecked: (path: string): Promise<CheckedTextRead> =>
+    rustRequest("ftaiFiles.readTextChecked", { path }),
+  /** 带 `expectedHash` 冲突锁的文本写入：冲突/缺失/无权限返回结构化状态而非抛错。 */
+  writeTextChecked: (
+    path: string,
+    text: string,
+    expectedHash?: string | null,
+  ): Promise<WriteTextCheckedResult> =>
+    rustRequest("ftaiFiles.writeTextChecked", {
+      path,
+      text,
+      expectedHash: expectedHash ?? null,
+    }),
+  createFile: (path: string, text = ""): Promise<void> =>
+    rustRequest("ftaiFiles.createFile", { path, text }),
+  createDir: (path: string): Promise<void> =>
+    rustRequest("ftaiFiles.createDir", { path }),
+  rename: (from: string, to: string): Promise<void> =>
+    rustRequest("ftaiFiles.rename", { from, to }),
+  trash: (path: string): Promise<void> =>
+    rustRequest("ftaiFiles.trash", { path }),
+  /** 工作区全文内容搜索，遵循仓库 .gitignore / .ignore / .rgignore 规则。 */
+  searchContent: (
+    roots: string[],
+    query: string,
+    options?: { caseSensitive?: boolean; maxMatches?: number },
+    signal?: AbortSignal,
+  ): Promise<ContentSearchResult> =>
+    rustRequest(
+      "ftaiFiles.searchContent",
+      {
+        roots,
+        query,
+        caseSensitive: options?.caseSensitive ?? false,
+        maxMatches: options?.maxMatches,
+      },
+      signal,
+    ),
   /** 写二进制；宿主协议是 JSON 文本帧，字节以 base64 传，与 `read` 对称。 */
   writeBytes: (path: string, data: string): Promise<void> => rustRequest("ftaiFiles.writeBytes", { path, data }),
   createProjectDirectory: (name: string): Promise<ProjectDirectory> => rustRequest("ftaiFiles.createProjectDirectory", { name }),

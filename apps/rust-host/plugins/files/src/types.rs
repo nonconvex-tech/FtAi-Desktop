@@ -69,3 +69,75 @@ pub struct SearchHit {
     /// `path` 里命中的字符位置（JavaScript 字符串下标，升序），用于高亮。
     pub indices: Vec<u32>,
 }
+
+/// 带内容哈希与安全策略标记的文本读取结果：供文件面板轻量编辑器实现自动保存乐观并发锁。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckedTextRead {
+    pub exists: bool,
+    pub is_directory: bool,
+    pub too_large: bool,
+    pub binary: bool,
+    pub text: Option<String>,
+    /// 原始字节的 SHA-256 十六进制摘要；不存在、超限或二进制时为 None。
+    pub hash: Option<String>,
+    pub size_bytes: u64,
+    /// 解码时出现 U+FFFD 替换字符（源字节不是合法 UTF-8），避免静默覆盖原字节。
+    pub has_replacement_chars: bool,
+    /// 受保护配置文件或含替换字符的文件禁用自动保存，必须由用户显式点击「保存」。
+    pub saves_only_on_press: bool,
+}
+
+/// 带 `expectedHash` 冲突检测的文本写入结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum WriteTextCheckedResult {
+    Ok {
+        hash: String,
+        #[serde(rename = "sizeBytes")]
+        size_bytes: u64,
+    },
+    Conflict {
+        #[serde(rename = "currentHash")]
+        current_hash: String,
+    },
+    Missing,
+    Denied {
+        reason: String,
+    },
+}
+
+/// 工作区全文搜索的单条行命中。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentSearchMatch {
+    /// 1-based 行号。
+    pub line: u32,
+    /// 1-based 列号（按 UTF-16 代码单元计数，供编辑器定位）。
+    pub column: u32,
+    /// 命中在 `preview` 里的 UTF-16 起始下标。
+    pub match_start: u32,
+    /// 命中在 `preview` 里的 UTF-16 长度。
+    pub match_length: u32,
+    /// 裁剪后的单行上下文预览。
+    pub preview: String,
+}
+
+/// 工作区全文搜索按文件分组的命中列表。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentSearchFile {
+    pub root: String,
+    /// 相对搜索根的路径，`/` 分隔。
+    pub path: String,
+    pub matches: Vec<ContentSearchMatch>,
+}
+
+/// 工作区全文搜索返回结果。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentSearchResult {
+    pub files: Vec<ContentSearchFile>,
+    pub total_matches: u32,
+    pub truncated: bool,
+}

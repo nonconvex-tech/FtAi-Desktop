@@ -47,3 +47,64 @@ path: string, fileName: string, isDirectory: boolean, score: number,
  * `path` 里命中的字符位置（JavaScript 字符串下标，升序），用于高亮。
  */
 indices: Array<number>, };
+
+/**
+ * 带内容哈希与安全策略标记的文本读取结果：供文件面板轻量编辑器实现自动保存乐观并发锁。
+ */
+export type CheckedTextRead = { exists: boolean, isDirectory: boolean, tooLarge: boolean, binary: boolean, text: string | null, 
+/**
+ * 原始字节的 SHA-256 十六进制摘要；不存在、超限或二进制时为 None。
+ */
+hash: string | null, sizeBytes: number, 
+/**
+ * 解码时出现 U+FFFD 替换字符（源字节不是合法 UTF-8），避免静默覆盖原字节。
+ */
+hasReplacementChars: boolean, 
+/**
+ * 受保护配置文件或含替换字符的文件禁用自动保存，必须由用户显式点击「保存」。
+ */
+savesOnlyOnPress: boolean, };
+
+/**
+ * 带 `expectedHash` 冲突检测的文本写入结果。
+ */
+export type WriteTextCheckedResult = { "status": "ok", hash: string, sizeBytes: number, } | { "status": "conflict", currentHash: string, } | { "status": "missing" } | { "status": "denied", reason: string, };
+
+/**
+ * 工作区全文搜索的单条行命中。
+ */
+export type ContentSearchMatch = { 
+/**
+ * 1-based 行号。
+ */
+line: number, 
+/**
+ * 1-based 列号（按 UTF-16 代码单元计数，供编辑器定位）。
+ */
+column: number, 
+/**
+ * 命中在 `preview` 里的 UTF-16 起始下标。
+ */
+matchStart: number, 
+/**
+ * 命中在 `preview` 里的 UTF-16 长度。
+ */
+matchLength: number, 
+/**
+ * 裁剪后的单行上下文预览。
+ */
+preview: string, };
+
+/**
+ * 工作区全文搜索按文件分组的命中列表。
+ */
+export type ContentSearchFile = { root: string, 
+/**
+ * 相对搜索根的路径，`/` 分隔。
+ */
+path: string, matches: Array<ContentSearchMatch>, };
+
+/**
+ * 工作区全文搜索返回结果。
+ */
+export type ContentSearchResult = { files: Array<ContentSearchFile>, totalMatches: number, truncated: boolean, };

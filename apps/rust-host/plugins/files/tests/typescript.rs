@@ -2,7 +2,9 @@
 
 use ftai_ext::{TypeModule, check_typescript};
 use ftai_plugin_files::types::{
-    DirectoryEntry, FileContent, FileMetadata, ProjectDirectory, SearchHit, WatchFrame, WatchTarget,
+    CheckedTextRead, ContentSearchFile, ContentSearchMatch, ContentSearchResult, DirectoryEntry,
+    FileContent, FileMetadata, ProjectDirectory, SearchHit, WatchFrame, WatchTarget,
+    WriteTextCheckedResult,
 };
 
 #[test]
@@ -17,6 +19,11 @@ fn generated_typescript_is_current() {
             .add::<ProjectDirectory>()
             .add::<WatchTarget>()
             .add::<WatchFrame>()
-            .add::<SearchHit>(),
+            .add::<SearchHit>()
+            .add::<CheckedTextRead>()
+            .add::<WriteTextCheckedResult>()
+            .add::<ContentSearchMatch>()
+            .add::<ContentSearchFile>()
+            .add::<ContentSearchResult>(),
     );
 }

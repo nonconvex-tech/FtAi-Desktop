@@ -18,6 +18,12 @@ export function registerShellIpc(): void {
     return await shell.openPath(path.trim());
   });
 
+  handle(shellIpc.trashItem, async ({ path }) => {
+    if (typeof path !== "string" || path.trim().length === 0) return false;
+    await shell.trashItem(path.trim());
+    return true;
+  });
+
   handle(shellIpc.openExternal, async ({ url, options }) => {
     if (typeof url !== "string" || url.trim().length === 0) throw new IpcError("invalid_url");
     await shell.openExternal(url.trim(), options);

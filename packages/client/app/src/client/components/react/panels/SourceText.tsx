@@ -18,7 +18,12 @@ import { useStore } from "zustand";
 import {
   IconChevronsDown,
   IconChevronsUp,
+  IconClipboardCopy,
+  IconCopy,
+  IconMessageCircle,
+  IconMessagePlus,
   IconPlus,
+  IconQuote,
   IconSelector,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
@@ -51,6 +56,13 @@ import type { SyntaxNode, SyntaxToken } from "@/lib/syntax-highlight";
 import type { ReviewComment } from "@/types";
 import { wordSegments, mergeSegments } from "@/composables/react/diff";
 import { Markdown } from "../chat/Markdown";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "../ui/ContextMenu";
 import { ReviewCommentCard } from "./ReviewCommentCard";
 
 type RangeTarget = {
@@ -231,6 +243,7 @@ export const SourceText = memo(function SourceText({
   revealSeq?: number;
 }) {
   const messages = useCoreMessages(),
+    { t } = messages,
     locale = messages.locale(),
     app = useApplication(),
     host = useRef<HTMLDivElement>(null),
@@ -432,12 +445,11 @@ export const SourceText = memo(function SourceText({
     setQuote(null);
     window.getSelection()?.removeAllRanges();
   }
-  function capture() {
+  function readSourceSelection() {
     const selection = window.getSelection(),
       root = host.current;
     if (!visible || !selection?.rangeCount || selection.isCollapsed || !root) {
-      setQuote(null);
-      return;
+      return null;
     }
     const range = selection.getRangeAt(0),
       a = elementOf(range.startContainer)?.closest<HTMLElement>(
@@ -466,28 +478,27 @@ export const SourceText = memo(function SourceText({
       startLine = Number(a.dataset.sourceLine);
       endLine = Number(b.dataset.sourceLine);
     } else {
-      setQuote(null);
-      return;
+      return null;
     }
-    if (!selection.toString().trim()) {
-      setQuote(null);
-      return;
+    const selectedText = selection.toString();
+    if (!selectedText.trim()) {
+      return null;
     }
     const bounds = root.getBoundingClientRect();
-    setQuote({
+    return {
       target: {
-        side: "right",
+        side: "right" as const,
         startLine,
         endLine,
         path,
         snapshot: lines.slice(startLine - 1, endLine).join("\n"),
-        quote: selection.toString(),
+        quote: selectedText,
         sourceIdentity: identity,
         scopeId: "file:" + path,
-        origin: "file",
+        origin: "file" as const,
         contextIdentity: `${identity}:${startLine}:${endLine}`,
       },
-      // 锚点取选区首个实际字符（不是整段外接矩形），浮标落在选区起点上方
+      // 锚点取选区首个实际字符（不是整段外接矩形），提示条落在选区起点上方
       anchor: quoteRangeAnchorRect(
         typeof range.getClientRects === "function"
           ? Array.from(range.getClientRects())
@@ -495,7 +506,10 @@ export const SourceText = memo(function SourceText({
         range.getBoundingClientRect(),
       ),
       bounds: { left: bounds.left, right: bounds.right },
-    });
+    };
+  }
+  function capture() {
+    setQuote(readSourceSelection());
   }
   function startComment(target: RangeTarget) {
     // 同一范围已有评论时只收起浮标，不重复新建
@@ -532,17 +546,44 @@ export const SourceText = memo(function SourceText({
   const renderedEndLine = Math.min(lines.length, endChunk * SOURCE_CHUNK_SIZE);
   const bottomSpacerHeight =
     Math.max(0, lines.length - renderedEndLine) * SOURCE_ESTIMATED_LINE_HEIGHT;
+  const [sourceContext, setSourceContext] = useState<{
+    text: string;
+    target: RangeTarget | null;
+  }>({ text: "", target: null });
+  const skipSourceContextAutoFocusRef = useRef(false);
+  const captureSourceContext = () => {
+    const selection = window.getSelection();
+    const container = host.current;
+    const selectedText =
+      selection &&
+      !selection.isCollapsed &&
+      container &&
+      (container.contains(selection.anchorNode) || container.contains(selection.focusNode))
+        ? selection.toString()
+        : "";
+    const resolved = selectedText ? readSourceSelection() : null;
+    setSourceContext({
+      text: selectedText,
+      target: resolved?.target ?? null,
+    });
+    setQuote(null);
+  };
   return (
-    <div
-      ref={host}
-      onPointerUp={capture}
-      onKeyUp={(event) => { if (event.key !== 'Escape') capture() }}
-      onScroll={() => {
-        setQuote(null);
-        syncVirtualWindow();
-      }}
-      className="min-h-0 min-w-0 flex-1 overflow-auto"
-    >
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          ref={host}
+          onPointerUp={(event) => {
+            if (event.button === 0) capture();
+          }}
+          onKeyUp={(event) => { if (event.key !== 'Escape') capture() }}
+          onContextMenu={captureSourceContext}
+          onScroll={() => {
+            setQuote(null);
+            syncVirtualWindow();
+          }}
+          className="code-selection min-h-0 min-w-0 flex-1 overflow-auto"
+        >
       {rowMode ? (
         // 逐行渲染：长行自动换行，评论卡作为块级元素插在评论末行之后
         <div className="py-3 font-mono text-xs leading-relaxed">
@@ -608,29 +649,82 @@ export const SourceText = memo(function SourceText({
         </>
       )}
       {quote && visible && available && (
-        <FileQuoteMenu
+        <SelectionRightClickHint
           key={quote.target.contextIdentity}
           anchor={quote.anchor}
           bounds={quote.bounds}
-          sideChat={app.sideChats.parentAvailable(ownerId)}
-          onClose={closeQuote}
-          onQuote={() => {
-            app.composer.addReference(ownerId, fileReference(quote.target));
-            closeQuote();
-          }}
-          onSideChat={() => {
-            const reference = fileReference(quote.target);
-            // 先收起浮标与原生选区，再异步 fork，避免等待期间旧操作条悬在文件上
-            closeQuote();
-            void app.sideChats.open(ownerId, {
-              kind: "references",
-              references: [reference],
-            });
-          }}
-          onComment={() => startComment(quote.target)}
+          text={t("changes.diff.selectionRightClickHint")}
+          onDismiss={() => setQuote(null)}
         />
       )}
-    </div>
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        className="w-48"
+        onCloseAutoFocus={(event) => {
+          if (skipSourceContextAutoFocusRef.current) {
+            event.preventDefault();
+            skipSourceContextAutoFocusRef.current = false;
+          }
+        }}
+      >
+        <ContextMenuItem
+          disabled={!sourceContext.text}
+          onSelect={() => {
+            if (sourceContext.text) void app.content.copy(sourceContext.text);
+          }}
+        >
+          <IconCopy />
+          {t("sidePanel.browser.contextMenu.copy")}
+        </ContextMenuItem>
+        {sourceContext.target && available && (
+          <>
+            <ContextMenuItem
+              onSelect={() => {
+                if (!sourceContext.target) return;
+                app.composer.addReference(ownerId, fileReference(sourceContext.target));
+              }}
+            >
+              <IconQuote />
+              {t("sidePanel.file.quoteSelection")}
+            </ContextMenuItem>
+            {app.sideChats.parentAvailable(ownerId) && (
+              <ContextMenuItem
+                onSelect={() => {
+                  if (!sourceContext.target) return;
+                  void app.sideChats.open(ownerId, {
+                    kind: "references",
+                    references: [fileReference(sourceContext.target)],
+                  });
+                }}
+              >
+                <IconMessageCircle />
+                {t("chat.quote.askInSideChat")}
+              </ContextMenuItem>
+            )}
+            <ContextMenuItem
+              onSelect={() => {
+                if (!sourceContext.target) return;
+                skipSourceContextAutoFocusRef.current = true;
+                startComment(sourceContext.target);
+              }}
+            >
+              <IconMessagePlus />
+              {t("sidePanel.file.commentSelection")}
+            </ContextMenuItem>
+          </>
+        )}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() => {
+            void app.content.copy(path);
+          }}
+        >
+          <IconClipboardCopy />
+          {t("sidePanel.file.copyPath")}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 });
 function fileReference(target: RangeTarget) {
@@ -741,7 +835,7 @@ function useSyntax(path: string, lines: readonly string[], enabled: boolean) {
  * 文件选区浮标：传送到 body 后按实测尺寸定位在选区上方，放不下翻到下方，
  * 横向夹在正文视口内；测量前隐藏。侧边对话不可用时连同分隔线不渲染。
  */
-function FileQuoteMenu({
+export function FileQuoteMenu({
   anchor,
   bounds,
   sideChat,
@@ -829,6 +923,78 @@ function FileQuoteMenu({
       >
         {t("sidePanel.file.commentSelection")}
       </button>
+    </div>,
+    document.body,
+  );
+}
+
+const SELECTION_HINT_VISIBLE_MS = 2400;
+const SELECTION_HINT_FADE_OUT_MS = 200;
+
+/**
+ * 代码与 Diff 选区弱悬浮提示：选中代码后在选区上方轻轻提示「点击右键可引用、提问或评论」，
+ * 约 2.4 秒后自动淡出消失；全程 pointer-events-none 不挡编辑与右键，右键、滚动或取消选中时立即消失。
+ */
+export function SelectionRightClickHint({
+  anchor,
+  bounds,
+  text,
+  onDismiss,
+}: {
+  anchor: ViewportRect;
+  bounds: HorizontalBounds;
+  text: string;
+  onDismiss(): void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  const [leaving, setLeaving] = useState(false);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
+  useLayoutEffect(() => {
+    const rect = ref.current?.getBoundingClientRect();
+    if (rect) setSize({ width: rect.width, height: rect.height });
+  }, [text]);
+  useEffect(() => {
+    const fadeTimer = setTimeout(() => setLeaving(true), SELECTION_HINT_VISIBLE_MS);
+    const removeTimer = setTimeout(
+      () => onDismissRef.current(),
+      SELECTION_HINT_VISIBLE_MS + SELECTION_HINT_FADE_OUT_MS,
+    );
+    return () => {
+      clearTimeout(fadeTimer);
+      clearTimeout(removeTimer);
+    };
+  }, []);
+  const position = size
+    ? quoteMenuPosition({
+        anchor,
+        menu: size,
+        viewportWidth: window.innerWidth,
+        horizontalBounds: bounds,
+      })
+    : null;
+  return createPortal(
+    <div
+      ref={ref}
+      role="status"
+      aria-live="polite"
+      data-selection-right-click-hint
+      className={
+        "pointer-events-none fixed z-40 select-none rounded-md border border-border/70 bg-popover/95 px-2 py-1 text-2xs text-muted-foreground backdrop-blur-xs transition-none [box-shadow:var(--popover-shadow)]" +
+        (leaving
+          ? " animate-out fade-out-0 fill-mode-forwards"
+          : position
+            ? " animate-in fade-in-0"
+            : "")
+      }
+      style={
+        position
+          ? { top: position.top, left: position.left }
+          : { visibility: "hidden", top: anchor.top, left: anchor.left }
+      }
+    >
+      {text}
     </div>,
     document.body,
   );
@@ -945,6 +1111,7 @@ const DiffRowItem = memo(function DiffRowItem({
   rowComments,
   creatingSelected,
   ownerId,
+  searchQuery,
   onStartDrag,
   onKeyboardPick,
   onCreateComment,
@@ -961,6 +1128,7 @@ const DiffRowItem = memo(function DiffRowItem({
   rowComments: readonly ReviewComment[] | undefined;
   creatingSelected: RangeTarget | null;
   ownerId: string;
+  searchQuery: string;
   onStartDrag(event: ReactPointerEvent<HTMLElement>, index: number): void;
   onKeyboardPick(index: number): void;
   onCreateComment(target: RangeTarget, value: string): void;
@@ -1006,25 +1174,27 @@ const DiffRowItem = memo(function DiffRowItem({
               : "shrink-0 whitespace-pre")
           }
         >
-          {segments.map((segment, i) =>
-            !segment.className && !segment.changed ? (
-              segment.text
-            ) : (
-              <span
-                key={i}
-                className={
-                  segment.className +
-                  (segment.changed
-                    ? row.kind === "add"
-                      ? " review-diff-word-add"
-                      : " review-diff-word-remove"
-                    : "")
-                }
-              >
-                {segment.text}
-              </span>
-            ),
-          )}
+          {searchQuery
+            ? renderDiffLineText(row.text, segments, row.kind, searchQuery)
+            : segments.map((segment, i) =>
+                !segment.className && !segment.changed ? (
+                  segment.text
+                ) : (
+                  <span
+                    key={i}
+                    className={
+                      segment.className +
+                      (segment.changed
+                        ? row.kind === "add"
+                          ? " review-diff-word-add"
+                          : " review-diff-word-remove"
+                        : "")
+                    }
+                  >
+                    {segment.text}
+                  </span>
+                ),
+              )}
         </code>
       </div>
       {rowComments?.map((comment) => (
@@ -1065,6 +1235,7 @@ const DiffRows = memo(function DiffRows({
   endpoint,
   hasDragRange,
   activeSelected,
+  searchQuery,
   onExpandFold,
   onStartDrag,
   onKeyboardPick,
@@ -1086,6 +1257,7 @@ const DiffRows = memo(function DiffRows({
   endpoint: number | undefined;
   hasDragRange: boolean;
   activeSelected: RangeTarget | null;
+  searchQuery: string;
   onExpandFold(foldId: string): void;
   onStartDrag(event: ReactPointerEvent<HTMLElement>, index: number): void;
   onKeyboardPick(index: number): void;
@@ -1216,6 +1388,7 @@ const DiffRows = memo(function DiffRows({
             : null
         }
         ownerId={ownerId}
+        searchQuery={searchQuery}
         onStartDrag={onStartDrag}
         onKeyboardPick={onKeyboardPick}
         onCreateComment={onCreateComment}
@@ -1263,6 +1436,7 @@ export const DiffContent = memo(function DiffContent({
   visible,
   options,
   versions,
+  searchQuery,
 }: {
   path: string;
   leftPath?: string;
@@ -1274,6 +1448,7 @@ export const DiffContent = memo(function DiffContent({
   visible: boolean;
   options: import("@/lib/change-view-options").ChangeViewOptions;
   versions?: import("@/services/git.service").GitFileVersions;
+  searchQuery?: string;
 }) {
   const app = useApplication(),
     messages = useCoreMessages(),
@@ -1520,6 +1695,147 @@ export const DiffContent = memo(function DiffContent({
       observer?.disconnect();
     };
   }, [canVirtualizeRows, rows.length, visible, showingDiffRows]);
+  const [diffContext, setDiffContext] = useState<{
+    text: string;
+    startLine: number | null;
+    endLine: number | null;
+    commentRange: { start: number; end: number } | null;
+  }>({ text: "", startLine: null, endLine: null, commentRange: null });
+  const [diffHint, setDiffHint] = useState<{
+    key: string;
+    anchor: ViewportRect;
+    bounds: HorizontalBounds;
+    canComment: boolean;
+  } | null>(null);
+  const skipDiffContextAutoFocusRef = useRef(false);
+  // 解析当前 Diff 选区的文本、起止行号、可评论范围与视口定位，供右键菜单与弱悬浮提示共用。
+  const readDiffSelection = useCallback(() => {
+    const container = root.current;
+    const selection = window.getSelection();
+    if (
+      !container ||
+      !selection ||
+      selection.isCollapsed ||
+      !selection.rangeCount ||
+      (!container.contains(selection.anchorNode) && !container.contains(selection.focusNode))
+    ) {
+      return null;
+    }
+    const text = selection.toString();
+    if (!text) return null;
+    const rowIndexOf = (node: Node | null): number | null => {
+      if (!node) return null;
+      const el = node instanceof Element ? node : node.parentElement;
+      const rowEl = el?.closest<HTMLElement>("[data-review-row]");
+      if (!rowEl || !container.contains(rowEl)) return null;
+      const parsedIndex = Number(rowEl.dataset.reviewRow);
+      return Number.isInteger(parsedIndex) && parsedIndex >= 0 && parsedIndex < rows.length
+        ? parsedIndex
+        : null;
+    };
+    const anchorIdx = rowIndexOf(selection.anchorNode);
+    const focusIdx = rowIndexOf(selection.focusNode);
+    let startLine: number | null = null;
+    let endLine: number | null = null;
+    let commentRange: { start: number; end: number } | null = null;
+    if (anchorIdx !== null || focusIdx !== null) {
+      const fromIdx = Math.min(anchorIdx ?? focusIdx!, focusIdx ?? anchorIdx!);
+      const toIdx = Math.max(anchorIdx ?? focusIdx!, focusIdx ?? anchorIdx!);
+      for (let i = fromIdx; i <= toIdx; i += 1) {
+        const line = rows[i]?.newLine ?? rows[i]?.oldLine;
+        if (line && line > 0) {
+          startLine = startLine === null ? line : Math.min(startLine, line);
+          endLine = endLine === null ? line : Math.max(endLine, line);
+        }
+      }
+      if (
+        !options.sideBySide &&
+        anchorIdx !== null &&
+        focusIdx !== null &&
+        normalizeReviewDiffSelection(rows, anchorIdx, focusIdx) !== null
+      ) {
+        commentRange = { start: anchorIdx, end: focusIdx };
+      }
+    }
+    const range = selection.getRangeAt(0);
+    const containerRect = container.getBoundingClientRect();
+    const anchor = quoteRangeAnchorRect(
+      typeof range.getClientRects === "function" ? Array.from(range.getClientRects()) : [],
+      range.getBoundingClientRect(),
+    );
+    return {
+      text,
+      startLine,
+      endLine,
+      commentRange,
+      anchor,
+      bounds: { left: containerRect.left, right: containerRect.right },
+    };
+  }, [rows, options.sideBySide]);
+  // 在 contextmenu 同步捕获当前选区并收起弱悬浮提示，避免右键菜单弹出时重叠。
+  const captureDiffContext = useCallback(() => {
+    setDiffHint(null);
+    const info = readDiffSelection();
+    if (!info) {
+      setDiffContext({ text: "", startLine: null, endLine: null, commentRange: null });
+      return;
+    }
+    setDiffContext({
+      text: info.text,
+      startLine: info.startLine,
+      endLine: info.endLine,
+      commentRange: info.commentRange,
+    });
+  }, [readDiffSelection]);
+  const captureDiffHint = useCallback(() => {
+    if (!visible || !available || selected || drag.range) {
+      setDiffHint(null);
+      return;
+    }
+    const info = readDiffSelection();
+    if (!info || info.startLine === null || info.endLine === null) {
+      setDiffHint(null);
+      return;
+    }
+    setDiffHint({
+      key: `${path}:${info.startLine}-${info.endLine}:${info.text.length}`,
+      anchor: info.anchor,
+      bounds: info.bounds,
+      canComment: info.commentRange !== null,
+    });
+  }, [visible, available, selected, drag.range, readDiffSelection, path]);
+  useEffect(() => {
+    if (!visible || !available || selected || drag.range) setDiffHint(null);
+  }, [visible, available, selected, drag.range]);
+  // 选区清空、滚动外层容器或按 Esc 时立即收起弱悬浮提示，不残留旧位置。
+  useEffect(() => {
+    if (!diffHint) return;
+    const hideIfCleared = () => {
+      const container = root.current;
+      const selection = window.getSelection();
+      if (
+        !container ||
+        !selection ||
+        selection.isCollapsed ||
+        (!container.contains(selection.anchorNode) && !container.contains(selection.focusNode))
+      ) {
+        setDiffHint(null);
+      }
+    };
+    const hideOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDiffHint(null);
+    };
+    const hideOnScroll = () => setDiffHint(null);
+    const scrollContainer = root.current ? findVerticalScrollContainer(root.current) : null;
+    document.addEventListener("selectionchange", hideIfCleared);
+    document.addEventListener("keydown", hideOnEscape);
+    scrollContainer?.addEventListener("scroll", hideOnScroll, { passive: true });
+    return () => {
+      document.removeEventListener("selectionchange", hideIfCleared);
+      document.removeEventListener("keydown", hideOnEscape);
+      scrollContainer?.removeEventListener("scroll", hideOnScroll);
+    };
+  }, [diffHint]);
   if (showRichImage && image)
     return (
       <div className="flex justify-center px-3 py-2">
@@ -1563,33 +1879,371 @@ export const DiffContent = memo(function DiffContent({
     ? Math.max(drag.range.start, drag.range.end)
     : activeSelected?.afterIndex ?? -1;
   const endpoint = drag.range ? drag.range.end : activeSelected?.endpointIndex;
+  const normalizedQuery = searchQuery?.trim() ?? "";
   return (
-    <div
-      ref={root}
-      className="overflow-x-auto py-1 font-mono text-xs leading-[1.125rem]"
+    <ContextMenu>
+      <ContextMenuTrigger asChild>
+        <div
+          ref={root}
+          onContextMenu={captureDiffContext}
+          onPointerUp={(event) => {
+            if (event.button === 0) captureDiffHint();
+          }}
+          onKeyUp={(event) => {
+            if (event.key !== "Escape") captureDiffHint();
+          }}
+          onScroll={() => setDiffHint(null)}
+          className="code-selection overflow-x-auto py-1 font-mono text-xs leading-[1.125rem]"
+        >
+          {options.sideBySide ? (
+            <SplitDiffRows
+              rows={rows}
+              mergedRows={mergedRows}
+              formattedLines={formattedLines}
+              commentsByIndex={commentsByIndex}
+              wordWrap={options.wordWrap}
+              loadFullFiles={options.loadFullFiles}
+              ownerId={ownerId}
+              searchQuery={normalizedQuery}
+              onExpandFold={onExpandFold}
+            />
+          ) : (
+            <DiffRows
+              rows={rows}
+              mergedRows={mergedRows}
+              formattedLines={formattedLines}
+              commentsByIndex={commentsByIndex}
+              startIndex={startIndex}
+              endIndex={endIndex}
+              wordWrap={options.wordWrap}
+              loadFullFiles={options.loadFullFiles}
+              digits={digits}
+              ownerId={ownerId}
+              activeStart={activeStart}
+              activeEnd={activeEnd}
+              endpoint={endpoint}
+              hasDragRange={!!drag.range}
+              activeSelected={activeSelected}
+              searchQuery={normalizedQuery}
+              onExpandFold={onExpandFold}
+              onStartDrag={onStartDrag}
+              onKeyboardPick={onKeyboardPick}
+              onCreateComment={onCreateComment}
+              onCancelComment={onCancelComment}
+            />
+          )}
+        </div>
+      </ContextMenuTrigger>
+      <ContextMenuContent
+        className="w-48"
+        onCloseAutoFocus={(event) => {
+          if (skipDiffContextAutoFocusRef.current) {
+            event.preventDefault();
+            skipDiffContextAutoFocusRef.current = false;
+          }
+        }}
+      >
+        <ContextMenuItem
+          disabled={!diffContext.text}
+          onSelect={() => {
+            if (diffContext.text) void app.content.copy(diffContext.text);
+          }}
+        >
+          <IconCopy />
+          {t("sidePanel.browser.contextMenu.copy")}
+        </ContextMenuItem>
+        {diffContext.text &&
+          available &&
+          diffContext.startLine !== null &&
+          diffContext.endLine !== null && (
+            <>
+              <ContextMenuItem
+                onSelect={() => {
+                  app.composer.addReference(
+                    ownerId,
+                    createFileLinesReference({
+                      path,
+                      content: diffContext.text,
+                      startLine: diffContext.startLine!,
+                      endLine: diffContext.endLine!,
+                    }),
+                  );
+                }}
+              >
+                <IconQuote />
+                {t("sidePanel.file.quoteSelection")}
+              </ContextMenuItem>
+              {app.sideChats.parentAvailable(ownerId) && (
+                <ContextMenuItem
+                  onSelect={() => {
+                    const reference = createFileLinesReference({
+                      path,
+                      content: diffContext.text,
+                      startLine: diffContext.startLine!,
+                      endLine: diffContext.endLine!,
+                    });
+                    void app.sideChats.open(ownerId, {
+                      kind: "references",
+                      references: [reference],
+                    });
+                  }}
+                >
+                  <IconMessageCircle />
+                  {t("chat.quote.askInSideChat")}
+                </ContextMenuItem>
+              )}
+              {diffContext.commentRange && (
+                <ContextMenuItem
+                  onSelect={() => {
+                    if (!diffContext.commentRange) return;
+                    skipDiffContextAutoFocusRef.current = true;
+                    latestPick.current(
+                      diffContext.commentRange.start,
+                      diffContext.commentRange.end,
+                    );
+                  }}
+                >
+                  <IconMessagePlus />
+                  {t("sidePanel.file.commentSelection")}
+                </ContextMenuItem>
+              )}
+            </>
+          )}
+        <ContextMenuSeparator />
+        <ContextMenuItem
+          onSelect={() => {
+            void app.content.copy(path);
+          }}
+        >
+          <IconClipboardCopy />
+          {t("sidePanel.file.copyPath")}
+        </ContextMenuItem>
+      </ContextMenuContent>
+      {diffHint && visible && available && (
+        <SelectionRightClickHint
+          key={diffHint.key}
+          anchor={diffHint.anchor}
+          bounds={diffHint.bounds}
+          text={t(
+            diffHint.canComment
+              ? "changes.diff.selectionRightClickHint"
+              : "changes.diff.selectionRightClickHintNoComment",
+          )}
+          onDismiss={() => setDiffHint(null)}
+        />
+      )}
+    </ContextMenu>
+  );
+});
+
+interface SplitDiffEntry {
+  kind: "pair" | "full";
+  left?: { row: ParsedDiffLine; index: number };
+  right?: { row: ParsedDiffLine; index: number };
+  full?: { row: ParsedDiffLine; index: number };
+}
+
+/** 将统一 diff 行配对为双栏（左旧右新）：连续删/增块逐行对齐，上下文两侧对称，折叠/块头跨两栏。 */
+function buildSideBySidePairs(rows: readonly ParsedDiffLine[]): SplitDiffEntry[] {
+  const result: SplitDiffEntry[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const row = rows[i]!;
+    if (row.kind === "remove" || row.kind === "add") {
+      const removed: { row: ParsedDiffLine; index: number }[] = [];
+      const added: { row: ParsedDiffLine; index: number }[] = [];
+      while (i < rows.length && (rows[i]!.kind === "remove" || rows[i]!.kind === "add")) {
+        if (rows[i]!.kind === "remove") removed.push({ row: rows[i]!, index: i });
+        else added.push({ row: rows[i]!, index: i });
+        i += 1;
+      }
+      const maxLen = Math.max(removed.length, added.length);
+      for (let k = 0; k < maxLen; k += 1) {
+        result.push({ kind: "pair", left: removed[k], right: added[k] });
+      }
+      continue;
+    }
+    if (row.kind === "context") {
+      result.push({ kind: "pair", left: { row, index: i }, right: { row, index: i } });
+    } else {
+      result.push({ kind: "full", full: { row, index: i } });
+    }
+    i += 1;
+  }
+  return result;
+}
+
+function renderDiffLineText(
+  text: string,
+  segments: readonly { text: string; className?: string; changed?: boolean }[] | undefined,
+  kind: ParsedDiffLine["kind"],
+  searchQuery: string,
+) {
+  if (searchQuery) {
+    const lower = text.toLocaleLowerCase();
+    const needle = searchQuery.toLocaleLowerCase();
+    if (lower.includes(needle)) {
+      const parts: ReactNode[] = [];
+      let cursor = 0;
+      let hit = lower.indexOf(needle, cursor);
+      while (hit !== -1) {
+        if (hit > cursor) parts.push(text.slice(cursor, hit));
+        parts.push(
+          <mark key={hit} className="rounded-xs bg-warning/35 text-foreground">
+            {text.slice(hit, hit + needle.length)}
+          </mark>,
+        );
+        cursor = hit + needle.length;
+        hit = lower.indexOf(needle, cursor);
+      }
+      if (cursor < text.length) parts.push(text.slice(cursor));
+      return parts;
+    }
+  }
+  if (!segments) return text || "\u00a0";
+  const wordBg =
+    kind === "add"
+      ? "review-diff-word-add"
+      : kind === "remove"
+        ? "review-diff-word-remove"
+        : "";
+  return segments.map((seg, i) => (
+    <span
+      key={i}
+      className={
+        (seg.className ?? "") + (seg.changed && wordBg ? " " + wordBg : "")
+      }
     >
-      <DiffRows
-        rows={rows}
-        mergedRows={mergedRows}
-        formattedLines={formattedLines}
-        commentsByIndex={commentsByIndex}
-        startIndex={startIndex}
-        endIndex={endIndex}
-        wordWrap={options.wordWrap}
-        loadFullFiles={options.loadFullFiles}
-        digits={digits}
-        ownerId={ownerId}
-        activeStart={activeStart}
-        activeEnd={activeEnd}
-        endpoint={endpoint}
-        hasDragRange={!!drag.range}
-        activeSelected={activeSelected}
-        onExpandFold={onExpandFold}
-        onStartDrag={onStartDrag}
-        onKeyboardPick={onKeyboardPick}
-        onCreateComment={onCreateComment}
-        onCancelComment={onCancelComment}
-      />
+      {seg.text}
+    </span>
+  ));
+}
+
+const SplitDiffRows = memo(function SplitDiffRows({
+  rows,
+  mergedRows,
+  formattedLines,
+  commentsByIndex,
+  wordWrap,
+  loadFullFiles,
+  ownerId,
+  searchQuery,
+  onExpandFold,
+}: {
+  rows: readonly ParsedDiffLine[];
+  mergedRows: readonly (readonly { text: string; className: string; changed: boolean }[])[];
+  formattedLines: readonly string[];
+  commentsByIndex: ReadonlyMap<number, readonly ReviewComment[]>;
+  wordWrap: boolean;
+  loadFullFiles: boolean;
+  ownerId: string;
+  searchQuery: string;
+  onExpandFold(id: string): void;
+}) {
+  const { t, n } = useCoreMessages();
+  const pairs = useMemo(() => buildSideBySidePairs(rows), [rows]);
+  const codeClass = wordWrap
+    ? "text-selectable min-w-0 flex-1 whitespace-pre-wrap break-words pr-2"
+    : "text-selectable min-w-0 flex-1 whitespace-pre pr-2";
+  return (
+    <div data-diff-layout="split" className="min-w-[34rem]">
+      {pairs.map((entry, idx) => {
+        if (entry.kind === "full" && entry.full) {
+          const { row, index } = entry.full;
+          if (row.kind === "fold") {
+            const count = row.foldedLineCount ?? 0;
+            const label = t("changes.diff.unmodifiedLines", { count: n(count) });
+            return loadFullFiles && row.foldedRows?.length && row.foldId ? (
+              <button
+                key={`fold-${index}`}
+                type="button"
+                className="flex w-full items-center gap-2 border-y border-border/40 bg-muted/35 px-3 py-1 text-left font-sans text-2xs text-muted-foreground hover:bg-accent/60 hover:text-foreground"
+                onClick={() => onExpandFold(row.foldId!)}
+              >
+                <IconSelector className="size-3 shrink-0" />
+                <span>{label}</span>
+              </button>
+            ) : (
+              <div
+                key={`fold-${index}`}
+                className="border-y border-border/40 bg-muted/35 px-3 py-1 font-sans text-2xs text-muted-foreground"
+              >
+                {label}
+              </div>
+            );
+          }
+          return (
+            <div key={`full-${index}`} className="bg-muted/30 px-3 py-0.5 text-2xs italic text-muted-foreground/75">
+              {row.metaKind ? t("changes.diff." + row.metaKind) : row.text || " "}
+            </div>
+          );
+        }
+        const left = entry.left;
+        const right = entry.right;
+        const rowComments = [
+          ...(left ? (commentsByIndex.get(left.index) ?? []) : []),
+          ...(right && right.index !== left?.index ? (commentsByIndex.get(right.index) ?? []) : []),
+        ];
+        return (
+          <Fragment key={idx}>
+            <div className="grid grid-cols-2 border-b border-border/15">
+              <div
+                data-review-row={left?.index}
+                className={
+                  "flex min-w-0 border-r border-border/40 " +
+                  (left?.row.kind === "remove"
+                    ? "review-diff-line-remove"
+                    : !left
+                      ? "bg-muted/20"
+                      : "")
+                }
+              >
+                <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/55">
+                  {left ? formattedLines[left.index] : ""}
+                </span>
+                <code className={codeClass}>
+                  {left
+                    ? renderDiffLineText(
+                        left.row.text,
+                        mergedRows[left.index],
+                        left.row.kind,
+                        searchQuery,
+                      )
+                    : "\u00a0"}
+                </code>
+              </div>
+              <div
+                data-review-row={right?.index}
+                className={
+                  "flex min-w-0 " +
+                  (right?.row.kind === "add"
+                    ? "review-diff-line-add"
+                    : !right
+                      ? "bg-muted/20"
+                      : "")
+                }
+              >
+                <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/55">
+                  {right ? formattedLines[right.index] : ""}
+                </span>
+                <code className={codeClass}>
+                  {right
+                    ? renderDiffLineText(
+                        right.row.text,
+                        mergedRows[right.index],
+                        right.row.kind,
+                        searchQuery,
+                      )
+                    : "\u00a0"}
+                </code>
+              </div>
+            </div>
+            {rowComments.map((comment) => (
+              <SavedComment key={comment.id} comment={comment} ownerId={ownerId} />
+            ))}
+          </Fragment>
+        );
+      })}
     </div>
   );
 });

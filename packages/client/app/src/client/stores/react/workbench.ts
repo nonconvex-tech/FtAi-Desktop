@@ -5,9 +5,11 @@ import type {
 } from "@/services/file-viewer.service";
 import type {
   workspaceFilesService,
+  WorkspaceContentSearchResult,
   WorkspaceDirEntry,
   WorkspaceSearchHit,
 } from "@/services/workspace-files.service";
+import type { CheckedTextRead } from "@/types/host/files";
 import type {
   gitService,
   GitChangeEntry,
@@ -252,6 +254,8 @@ function createFileReader(services: WorkbenchServices) {
   const store = createStore(() => ({
     path: "",
     snapshot: null as FileViewSnapshot | null,
+    /** 供轻量代码编辑器使用的带哈希快照；二进制/媒体/超限或只读 mock 环境为 null。 */
+    checked: null as CheckedTextRead | null,
     loading: false,
     error: false,
   }));
@@ -265,14 +269,26 @@ function createFileReader(services: WorkbenchServices) {
       store.setState((s) => ({
         path,
         snapshot: s.path === path ? s.snapshot : null,
+        checked: s.path === path ? s.checked : null,
         loading: !!path && !isDocumentPreviewPath(path),
         error: false,
       }));
       if (!path || disposed || isDocumentPreviewPath(path)) return;
       try {
         const snapshot = await services.files.read(path);
-        if (!disposed && token === generation)
-          store.setState({ snapshot, loading: false });
+        if (disposed || token !== generation) return;
+        let checked: CheckedTextRead | null = null;
+        if (
+          snapshot.exists &&
+          snapshot.isFile &&
+          !snapshot.tooLarge &&
+          snapshot.text !== null &&
+          typeof services.files.readChecked === "function"
+        ) {
+          checked = await services.files.readChecked(path).catch(() => null);
+          if (disposed || token !== generation) return;
+        }
+        store.setState({ snapshot, checked, loading: false });
       } catch (error) {
         if (!disposed && token === generation) {
           logger.warn("[react:workbench] file read failed", { path, error });
@@ -280,10 +296,26 @@ function createFileReader(services: WorkbenchServices) {
         }
       }
     },
+    /** 编辑器保存成功后原地同步最新文本、哈希与大小，避免触发整页重载闪烁。 */
+    syncSaved(path: string, text: string, hash: string, sizeBytes: number) {
+      if (disposed) return;
+      store.setState((s) => {
+        if (s.path !== path || !s.snapshot) return s;
+        return {
+          snapshot: { ...s.snapshot, text, sizeBytes },
+          checked: s.checked
+            ? { ...s.checked, text, hash, sizeBytes }
+            : s.checked,
+        };
+      });
+    },
+    writeChecked(path: string, text: string, expectedHash?: string | null) {
+      return services.files.writeChecked(path, text, expectedHash);
+    },
     dispose() {
       disposed = true;
       generation++;
-      store.setState({ snapshot: null, loading: false });
+      store.setState({ snapshot: null, checked: null, loading: false });
     },
   };
 }
@@ -299,11 +331,60 @@ function createFileTree(service: WorkbenchServices["tree"], cwd: string) {
     hits: [] as WorkspaceSearchHit[],
     searching: false,
     searchFailed: false,
+    contentQuery: "",
+    contentResult: null as WorkspaceContentSearchResult | null,
+    contentSearching: false,
+    contentSearchFailed: false,
   }));
   const pending = new Map<string, Promise<void>>(),
-    token = "react-tree:" + crypto.randomUUID();
+    token = "react-tree:" + crypto.randomUUID(),
+    contentToken = "react-tree-content:" + crypto.randomUUID();
   let disposed = false,
-    queryVersion = 0;
+    visible = false,
+    queryVersion = 0,
+    contentVersion = 0,
+    watchSeq = 0,
+    watchedKey = "",
+    stopWatch: StopFileWatch | undefined;
+
+  function parentDirOf(path: string): string {
+    const normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+    const idx = normalized.lastIndexOf("/");
+    return idx > 0 ? normalized.slice(0, idx) : cwd;
+  }
+
+  async function syncWatch() {
+    if (disposed || !visible || !cwd || typeof service.watchDirs !== "function") {
+      watchedKey = "";
+      void stopWatch?.();
+      stopWatch = undefined;
+      return;
+    }
+    const dirs = [cwd, ...store.getState().expanded].sort();
+    const key = dirs.join("\0");
+    if (key === watchedKey && stopWatch) return;
+    watchedKey = key;
+    const ticket = ++watchSeq;
+    void stopWatch?.();
+    stopWatch = undefined;
+    try {
+      const release = await service.watchDirs(dirs, (changedDirs) => {
+        if (disposed || !visible || ticket !== watchSeq) return;
+        for (const dir of changedDirs) void load(dir);
+      });
+      if (disposed || !visible || ticket !== watchSeq) {
+        void release();
+      } else {
+        stopWatch = release;
+      }
+    } catch (error) {
+      if (!disposed && ticket === watchSeq) {
+        watchedKey = "";
+        logger.warn("[react:tree] watch unavailable", { cwd, error });
+      }
+    }
+  }
+
   async function load(dir = cwd) {
     if (disposed || !cwd) return;
     const existing = pending.get(dir);
@@ -333,15 +414,22 @@ function createFileTree(service: WorkbenchServices["tree"], cwd: string) {
   return {
     store,
     load,
+    setVisible(next: boolean) {
+      if (disposed || visible === next) return;
+      visible = next;
+      void syncWatch();
+    },
     async toggle(dir: string) {
       if (disposed) return;
       const expanded = new Set(store.getState().expanded);
       if (expanded.delete(dir)) {
         store.setState({ expanded });
+        void syncWatch();
         return;
       }
       expanded.add(dir);
       store.setState({ expanded });
+      void syncWatch();
       if (!store.getState().dirs.has(dir) || store.getState().failed.has(dir))
         await load(dir);
     },
@@ -355,6 +443,7 @@ function createFileTree(service: WorkbenchServices["tree"], cwd: string) {
       };
       await ensureLoaded(cwd);
       let dir = cwd.replace(/\/$/, "");
+      let changedExpanded = false;
       for (const part of path
         .slice(dir.length + 1)
         .split("/")
@@ -362,10 +451,12 @@ function createFileTree(service: WorkbenchServices["tree"], cwd: string) {
         if (disposed) return;
         dir += "/" + part;
         if (!store.getState().expanded.has(dir)) {
+          changedExpanded = true;
           store.setState((s) => ({ expanded: new Set(s.expanded).add(dir) }));
         }
         await ensureLoaded(dir);
       }
+      if (changedExpanded) void syncWatch();
     },
     async search(query: string) {
       const version = ++queryVersion;
@@ -389,11 +480,88 @@ function createFileTree(service: WorkbenchServices["tree"], cwd: string) {
           store.setState({ searching: false, searchFailed: true });
       }
     },
+    async searchContent(query: string, caseSensitive = false) {
+      const version = ++contentVersion;
+      void service.cancelSearch(contentToken).catch(() => {});
+      store.setState({
+        contentQuery: query,
+        contentResult: null,
+        contentSearching: !!query.trim(),
+        contentSearchFailed: false,
+      });
+      if (!query.trim() || disposed || typeof service.searchContent !== "function")
+        return;
+      try {
+        const result = await service.searchContent(cwd, query, {
+          caseSensitive,
+          cancellationToken: contentToken,
+        });
+        if (!disposed && version === contentVersion) {
+          store.setState({
+            contentResult: result,
+            contentSearching: false,
+          });
+        }
+      } catch {
+        if (!disposed && version === contentVersion) {
+          store.setState({
+            contentSearching: false,
+            contentSearchFailed: true,
+          });
+        }
+      }
+    },
+    async createFile(path: string) {
+      const created = await service.createFile(cwd, path);
+      await load(parentDirOf(created));
+      return created;
+    },
+    async createDir(path: string) {
+      const created = await service.createDir(cwd, path);
+      const parent = parentDirOf(created);
+      store.setState((s) => ({ expanded: new Set(s.expanded).add(created) }));
+      await load(parent);
+      await load(created);
+      void syncWatch();
+      return created;
+    },
+    async rename(from: string, to: string) {
+      const moved = await service.rename(cwd, from, to);
+      const fromParent = parentDirOf(from);
+      const toParent = parentDirOf(moved);
+      await load(fromParent);
+      if (toParent !== fromParent) await load(toParent);
+      return moved;
+    },
+    async trash(path: string) {
+      await service.trash(cwd, path);
+      const parent = parentDirOf(path);
+      store.setState((s) => {
+        const expanded = new Set([...s.expanded].filter((d) => d !== path && !d.startsWith(path + "/")));
+        const dirs = new Map(s.dirs);
+        for (const key of [...dirs.keys()]) {
+          if (key === path || key.startsWith(path + "/")) dirs.delete(key);
+        }
+        return { expanded, dirs };
+      });
+      await load(parent);
+      void syncWatch();
+    },
+    async refreshAll() {
+      const targets = [cwd, ...store.getState().expanded];
+      await Promise.all(targets.map((dir) => load(dir)));
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
+      visible = false;
       queryVersion++;
+      contentVersion++;
+      watchSeq++;
+      void stopWatch?.();
+      stopWatch = undefined;
       void service.cancelSearch(token).catch(() => {});
+      void service.cancelSearch(contentToken).catch(() => {});
       pending.clear();
     },
   };
@@ -486,6 +654,8 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
     contentErrors: new Map<string, string>(),
     busy: false,
     branch: "",
+    /** 宿主实际解析出的对比基准（分支名、HEAD 或提交短标签），供顶栏胶囊展示。 */
+    resolvedReference: "",
   }));
   let disposed = false,
     generation = 0,
@@ -498,7 +668,6 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
   // 刷新时保留已有 diff 内容做 stale-while-revalidate，只标记待后台核验的路径，
   // 避免切回首页时清空 contents 导致全部文件 DiffContent 卸载重建与 O(N^2) 重渲染。
   const stalePaths = new Set<string>();
-  const comparison = context.scope === "branch" || context.scope === "commit";
   const current = () => !disposed;
   async function load(entry: ReviewEntry) {
     if (disposed) return;
@@ -552,27 +721,20 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
                 )
               : "";
         } else {
+          const gitScope = context.scope as "branch" | "uncommitted" | "commit";
           const values = await Promise.all([
-            comparison
-              ? services.git.comparisonDiff(
-                  context.cwd,
-                  entry.path,
-                  context.scope as "branch" | "commit",
-                  context.reference,
-                  entry.oldPath,
-                  !context.showWhitespace,
-                )
-              : services.git.diff(
-                  context.cwd,
-                  entry.path,
-                  context.scope === "staged",
-                  entry.oldPath,
-                  !context.showWhitespace,
-                ),
+            services.git.comparisonDiff(
+              context.cwd,
+              entry.path,
+              gitScope,
+              context.reference,
+              entry.oldPath,
+              !context.showWhitespace,
+            ),
             services.git.fileVersions(
               context.cwd,
               entry.path,
-              context.scope,
+              gitScope,
               context.reference,
               entry.oldPath,
             ),
@@ -667,31 +829,17 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
         }));
         next = offset + 50 < all.length ? offset + 50 : null;
       } else if (context.project && store.getState().availability?.available) {
-        const page = comparison
-          ? await services.git.comparisonStatusPage(
-              context.cwd,
-              context.scope as "commit" | "branch",
-              context.reference,
-              offset,
-              50,
-            )
-          : await services.git.statusPage(
-              context.cwd,
-              context.scope as "staged" | "unstaged",
-              offset,
-              50,
-            );
+        const page = await services.git.comparisonStatusPage(
+          context.cwd,
+          context.scope as "branch" | "uncommitted" | "commit",
+          context.reference,
+          offset,
+          50,
+        );
         entries = page.changes.map((entry) => ({
           path: entry.path,
           oldPath: entry.oldPath,
-          code:
-            "status" in entry
-              ? entry.status
-              : context.scope === "staged"
-                ? entry.indexStatus
-                : entry.untracked
-                  ? "?"
-                  : entry.worktreeStatus,
+          code: entry.status,
         }));
         next = page.nextOffset;
       } else {
@@ -794,35 +942,21 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
         }
         const offset = more ? store.getState().nextOffset : 0;
         if (offset === null) return;
-        const page = comparison
-          ? await services.git.comparisonStatusPage(
-              context.cwd,
-              context.scope as "commit" | "branch",
-              context.reference,
-              offset,
-              20,
-            )
-          : await services.git.statusPage(
-              context.cwd,
-              context.scope as "staged" | "unstaged",
-              offset,
-              20,
-            );
+        const page = await services.git.comparisonStatusPage(
+          context.cwd,
+          context.scope as "branch" | "uncommitted" | "commit",
+          context.reference,
+          offset,
+          20,
+        );
         if (!current() || token !== generation) return;
         const entries = page.changes.map((entry) => ({
           path: entry.path,
           oldPath: entry.oldPath,
-          code:
-            "status" in entry
-              ? entry.status
-              : context.scope === "staged"
-                ? entry.indexStatus
-                : entry.untracked
-                  ? "?"
-                  : entry.worktreeStatus,
-          ...("indexStatus" in entry ? { raw: entry } : {}),
+          code: entry.status,
         }));
-        const nextEmptyReason = "message" in page ? (page.message ?? "") : "";
+        const nextEmptyReason = page.message ?? "";
+        const nextResolvedReference = page.reference ?? "";
         store.setState((s) => {
           const nextEntries = more
             ? [
@@ -860,7 +994,8 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
             s.emptyReason === nextEmptyReason &&
             s.total === page.total &&
             s.nextOffset === page.nextOffset &&
-            s.branch === page.branch
+            s.branch === page.branch &&
+            s.resolvedReference === nextResolvedReference
           )
             return s;
           return {
@@ -872,6 +1007,7 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
             total: page.total,
             nextOffset: page.nextOffset,
             branch: page.branch,
+            resolvedReference: nextResolvedReference,
           };
         });
       } else {
@@ -956,43 +1092,28 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
     }
   }
   async function mutate(
-    action:
-      | "stage"
-      | "unstage"
-      | "discard"
-      | "stageAll"
-      | "unstageAll"
-      | "commit"
-      | "initialize",
+    action: "discard" | "initialize",
     entry?: ReviewEntry,
-    message?: string,
   ) {
+    // 变更面板不再内置 Git 暂存与提交，只保留初始化仓库与工作树单文件还原。
+    const canDiscard =
+      context.scope === "branch" || context.scope === "uncommitted";
     if (
       !current() ||
       !visible ||
       !context.project ||
       store.getState().busy ||
       store.getState().loading ||
-      ((comparison || context.scope === "lastTurn") && action !== "initialize")
+      (action === "discard" &&
+        (!canDiscard || !entry || entry.raw?.untracked || entry.code === "?"))
     )
       return false;
     store.setState({ busy: true, error: "", notice: "" });
     try {
-      let result: { message: string };
-      if (action === "stage" || action === "unstage") {
-        if (!entry?.raw) return false;
-        result = await services.git[action](context.cwd, entry.path, entry.oldPath);
-      } else if (action === "discard") {
-        if (!entry?.raw || entry.raw.untracked) return false;
-        result = await services.git.discard(
-          context.cwd,
-          entry.path,
-          context.scope === "staged",
-        );
-      } else if (action === "commit") {
-        if (!message?.trim() || context.scope !== "staged") return false;
-        result = await services.git.commit(context.cwd, message);
-      } else result = await services.git[action](context.cwd);
+      const result =
+        action === "discard"
+          ? await services.git.discard(context.cwd, entry!.path, true)
+          : await services.git.initialize(context.cwd);
       if (current()) store.setState({ notice: result.message });
       return current();
     } catch (error) {
@@ -1016,7 +1137,7 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
     load,
     setVisible,
     mutate,
-    /** 读取提交与分支；失败只让 references 保持为空，由提交子菜单显示失败态，不占 Git 视图的错误卡片。 */
+    /** 读取提交与分支；失败只让 references 保持为空，由子菜单显示失败态，不占 Git 视图的错误卡片。 */
     async references() {
       try {
         const references = await services.git.comparisonOptions(context.cwd);
@@ -1026,19 +1147,6 @@ function createReview(services: WorkbenchServices, context: ReviewContext) {
           cwd: context.cwd,
           error,
         });
-      }
-    },
-    /** 范围菜单里「已暂存 / 未暂存」的文件数；非项目工作区或读取失败（如不是 git 仓库）返回 null，不显示胶囊。 */
-    async scopeCounts() {
-      if (!context.project || !context.cwd) return null;
-      try {
-        const [staged, unstaged] = await Promise.all([
-          services.git.statusPage(context.cwd, "staged", 0, 1),
-          services.git.statusPage(context.cwd, "unstaged", 0, 1),
-        ]);
-        return current() ? { staged: staged.total, unstaged: unstaged.total } : null;
-      } catch {
-        return null;
       }
     },
     async patch() {

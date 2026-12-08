@@ -9,6 +9,7 @@
 //! - 监听（[`watch`]）：流式方法，丢掉流即取消。
 //! - 模糊搜索（[`search`]）：遍历、索引与匹配来自 0.12 的原生模块（[`walk`]、`index`、`live`），直接编进宿主。
 
+pub mod content_search;
 pub mod entries;
 mod index;
 mod live;
@@ -44,6 +45,38 @@ struct PathParams {
 struct WriteTextParams {
     path: String,
     text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WriteTextCheckedParams {
+    path: String,
+    text: String,
+    expected_hash: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CreateFileParams {
+    path: String,
+    #[serde(default)]
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct RenameParams {
+    from: String,
+    to: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchContentParams {
+    roots: Vec<String>,
+    query: String,
+    #[serde(default)]
+    case_sensitive: bool,
+    #[serde(default)]
+    max_matches: Option<usize>,
 }
 
 /// 宿主协议只有 JSON 文本帧，字节以 base64 放在 `data` 里，与 `ftaiFiles.read` 的返回对称。
@@ -120,6 +153,48 @@ pub fn plugin() -> PluginSpec {
         remote.call(&ctx, "ftaiFiles.writeText", |params: WriteTextParams| {
             blocking(move || entries::write_text_file(&params.path, &params.text))
         })?;
+        remote.call(&ctx, "ftaiFiles.readTextChecked", |params: PathParams| {
+            blocking(move || entries::read_text_checked(&params.path))
+        })?;
+        remote.call(
+            &ctx,
+            "ftaiFiles.writeTextChecked",
+            |params: WriteTextCheckedParams| {
+                blocking(move || {
+                    entries::write_text_checked(
+                        &params.path,
+                        &params.text,
+                        params.expected_hash.as_deref(),
+                    )
+                })
+            },
+        )?;
+        remote.call(&ctx, "ftaiFiles.createFile", |params: CreateFileParams| {
+            blocking(move || entries::create_file(&params.path, &params.text))
+        })?;
+        remote.call(&ctx, "ftaiFiles.createDir", |params: PathParams| {
+            blocking(move || entries::create_dir(&params.path))
+        })?;
+        remote.call(&ctx, "ftaiFiles.rename", |params: RenameParams| {
+            blocking(move || entries::rename_entry(&params.from, &params.to))
+        })?;
+        remote.call(&ctx, "ftaiFiles.trash", |params: PathParams| {
+            blocking(move || entries::trash_entry(&params.path))
+        })?;
+        remote.call(
+            &ctx,
+            "ftaiFiles.searchContent",
+            |params: SearchContentParams| {
+                blocking(move || {
+                    content_search::search_content(
+                        &params.roots,
+                        &params.query,
+                        params.case_sensitive,
+                        params.max_matches,
+                    )
+                })
+            },
+        )?;
         remote.call(&ctx, "ftaiFiles.writeBytes", |params: WriteBytesParams| {
             blocking(move || {
                 let bytes = base64::engine::general_purpose::STANDARD

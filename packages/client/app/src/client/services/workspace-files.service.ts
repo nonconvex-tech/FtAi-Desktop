@@ -1,4 +1,6 @@
-import type { ProjectDirectory } from "@/types/host/files";
+import type { ContentSearchMatch, ProjectDirectory } from "@/types/host/files";
+import { call, hasDesktopBridge } from "@/lib/ipc";
+import { shellIpc } from "@shared/ipc/shell";
 import { fileWatchService, type StopFileWatch } from "./file-watch.service";
 import { ftaiFiles } from "./rust/files.rust";
 
@@ -21,6 +23,20 @@ export interface WorkspaceSearchHit {
   score: number;
   /** 模糊匹配命中的位置（`path` 的字符串下标，升序），用于高亮 */
   indices: number[];
+}
+
+export interface WorkspaceContentSearchFile {
+  /** 相对工作区根的路径，'/' 分隔 */
+  path: string;
+  fullPath: string;
+  fileName: string;
+  matches: ContentSearchMatch[];
+}
+
+export interface WorkspaceContentSearchResult {
+  files: WorkspaceContentSearchFile[];
+  totalMatches: number;
+  truncated: boolean;
 }
 
 /** 进行中的搜索按调用方给的 token 记下，新的同 token 搜索与 `cancelSearch` 都中止它。 */
@@ -140,5 +156,84 @@ export const workspaceFilesService = {
   async cancelSearch(cancellationToken: string): Promise<void> {
     searches.get(cancellationToken)?.abort();
     searches.delete(cancellationToken);
+  },
+  /** 工作区全文内容搜索：同 token 的新搜索自动中止前一次请求。 */
+  async searchContent(
+    root: string,
+    query: string,
+    options?: { caseSensitive?: boolean; maxMatches?: number; cancellationToken?: string },
+  ): Promise<WorkspaceContentSearchResult> {
+    if (!root || !query.trim()) {
+      return { files: [], totalMatches: 0, truncated: false };
+    }
+    const token = options?.cancellationToken;
+    const controller = new AbortController();
+    if (token) {
+      searches.get(token)?.abort();
+      searches.set(token, controller);
+    }
+    try {
+      const result = await ftaiFiles.searchContent(
+        [root],
+        query,
+        {
+          caseSensitive: options?.caseSensitive,
+          maxMatches: options?.maxMatches,
+        },
+        controller.signal,
+      );
+      const base = root.replace(/\\/g, "/").replace(/\/$/, "");
+      return {
+        files: result.files.map((file) => {
+          const slash = file.path.lastIndexOf("/");
+          return {
+            path: file.path,
+            fullPath: `${base}/${file.path}`,
+            fileName: slash >= 0 ? file.path.slice(slash + 1) : file.path,
+            matches: file.matches,
+          };
+        }),
+        totalMatches: result.totalMatches,
+        truncated: result.truncated,
+      };
+    } finally {
+      if (token && searches.get(token) === controller) searches.delete(token);
+    }
+  },
+  /** 在工作区内新建文件（校验路径不得越出工作区根）。 */
+  async createFile(root: string, relativeOrAbsolutePath: string, text = ""): Promise<string> {
+    const target = resolveWorkspaceDirectory(root, relativeOrAbsolutePath);
+    await ftaiFiles.createFile(target, text);
+    return target;
+  },
+  /** 在工作区内新建目录（校验路径不得越出工作区根）。 */
+  async createDir(root: string, relativeOrAbsolutePath: string): Promise<string> {
+    const target = resolveWorkspaceDirectory(root, relativeOrAbsolutePath);
+    await ftaiFiles.createDir(target);
+    return target;
+  },
+  /** 重命名工作区内的文件或目录（源和目标路径均须落在工作区根内）。 */
+  async rename(root: string, fromPath: string, toPath: string): Promise<string> {
+    const from = resolveWorkspaceDirectory(root, fromPath);
+    const to = resolveWorkspaceDirectory(root, toPath);
+    await ftaiFiles.rename(from, to);
+    return to;
+  },
+  /**
+   * 将工作区内的文件或目录移入系统回收站（严禁越出根或删除根本身）。
+   * 桌面端优先调用 Electron 原生 `shell.trashItem`（保留 Finder 放回 / Windows 回收站），
+   * 无桌面桥接时回退到 Rust 宿主 `ftaiFiles.trash`。
+   */
+  async trash(root: string, targetPath: string): Promise<void> {
+    const normalizedRoot = normalizeAbsolutePath(root);
+    const target = resolveWorkspaceDirectory(root, targetPath);
+    if (!normalizedRoot || target === normalizedRoot) {
+      throw new Error("workspace_path_invalid");
+    }
+    if (hasDesktopBridge()) {
+      const ok = await call(shellIpc.trashItem, { path: target }).catch(() => false);
+      if (ok) return;
+    }
+    await ftaiFiles.trash(target);
   },
 };

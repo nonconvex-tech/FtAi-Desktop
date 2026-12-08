@@ -11,5 +11,7 @@ export const shellIpc = {
   showItemInFolder: defineInvoke<{ path: string }, boolean>("shell:show-item-in-folder"),
   /** 返回空串表示成功，否则是系统给出的失败描述（Electron shell.openPath 的约定）。 */
   openPath: defineInvoke<{ path: string }, string>("shell:open-path"),
+  /** 将本机文件或目录移入系统回收站（Electron shell.trashItem）。 */
+  trashItem: defineInvoke<{ path: string }, boolean>("shell:trash-item"),
   openExternal: defineInvoke<{ url: string; options?: OpenExternalOptions }>("shell:open-external"),
 } as const satisfies IpcContractGroup;

@@ -194,8 +194,6 @@
   --browser-address-hover-bg: rgb(0 0 0 / 6.5%);
   --browser-tile-bg: #ffffff;
   --browser-tile-border: rgb(0 0 0 / 9%);
-  --review-sticky-bg: oklch(0.985 0 0);
-  --review-commit-bg: oklch(0.975 0 0);
   /* 侧栏底部常驻纯图标按钮（设备、更新、设置）：32px 方形轻遮罩，18px 细线图标。 */
   --app-shell-rail-button-size: 32px;
   --app-shell-rail-icon-size: 18px;
@@ -671,8 +669,6 @@
   --browser-address-hover-bg: rgb(255 255 255 / 9%);
   --browser-tile-bg: oklch(0.24 0 0);
   --browser-tile-border: rgb(255 255 255 / 10%);
-  --review-sticky-bg: oklch(0.21 0 0);
-  --review-commit-bg: oklch(0.215 0 0);
   --chat-divider: color-mix(in oklab, var(--border) 35%, transparent);
   --chat-header-foreground: color-mix(in oklch, var(--muted-foreground) 90%, transparent);
   --chat-header-hover-foreground: var(--foreground);
@@ -4637,6 +4633,13 @@ body.bottom-dock-resizing .bottom-dock {
 
 .review-diff-word-remove {
   background: var(--review-diff-remove-word);
+}
+
+/* 代码与 Diff 视图选区高亮：与 CodeMirror 编辑器（CodeEditor）保持一致的柔和浅蓝，
+   避免全局 40% 主色叠加在语法高亮和 diff 增删底色上过于刺眼。 */
+.code-selection::selection,
+.code-selection *::selection {
+  background: color-mix(in oklab, var(--primary) 22%, transparent);
 }
 
 @keyframes transcript-row-pulse {

@@ -159,10 +159,10 @@ export const DropdownMenuSubTrigger = forwardRef<HTMLDivElement, ComponentPropsW
     <Primitive.SubTrigger
       ref={ref}
       {...stillWhileClosing(props)}
-      className={cn('flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent/80 hover:text-accent-foreground data-[highlighted]:bg-accent/80 data-[highlighted]:text-accent-foreground data-[state=open]:bg-accent/80 data-[state=open]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50', className)}
+      className={cn('flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 text-sm outline-none hover:bg-accent/80 hover:text-accent-foreground data-[highlighted]:bg-accent/80 data-[highlighted]:text-accent-foreground data-[highlighted]:[&_*]:text-accent-foreground data-[state=open]:bg-accent/80 data-[state=open]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0', className)}
     >
       {children}
-      <IconChevronRight className="ml-auto size-4" />
+      <IconChevronRight className="ml-auto size-4 text-muted-foreground" />
     </Primitive.SubTrigger>
   )
 })

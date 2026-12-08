@@ -181,3 +181,115 @@ fn files_in_the_way_or_invalid_names_are_errors() {
         );
     }
 }
+
+#[test]
+fn checked_text_read_and_write_detect_conflicts_missing_and_protected_files() {
+    use ftai_plugin_files::entries::{
+        create_dir, create_file, is_protected_config_path, read_text_checked, rename_entry,
+        write_text_checked,
+    };
+    use ftai_plugin_files::types::WriteTextCheckedResult;
+
+    let (_guard, dir) = temp_dir();
+    let note = dir.join("note.ts");
+    let note_path = text(&note);
+    create_file(&note_path, "const a = 1;\n").unwrap();
+    // 再次创建同名文件必须报错，防止覆盖
+    assert_eq!(
+        create_file(&note_path, "other").unwrap_err().code,
+        "ftai-files/already-exists"
+    );
+
+    let snap = read_text_checked(&note_path).unwrap();
+    assert!(snap.exists && !snap.binary && !snap.too_large && !snap.saves_only_on_press);
+    assert_eq!(snap.text.as_deref(), Some("const a = 1;\n"));
+    let h1 = snap.hash.clone().unwrap();
+
+    // 匹配 expectedHash 时写入成功并返回新哈希
+    let ok = write_text_checked(&note_path, "const a = 2;\n", Some(&h1)).unwrap();
+    let h2 = match ok {
+        WriteTextCheckedResult::Ok { hash, .. } => hash,
+        other => panic!("expected Ok, got {other:?}"),
+    };
+    assert_ne!(h1, h2);
+
+    // 拿着旧哈希写入必须触发 Conflict 而不是覆盖磁盘新内容
+    let conflict = write_text_checked(&note_path, "const a = 3;\n", Some(&h1)).unwrap();
+    assert_eq!(
+        conflict,
+        WriteTextCheckedResult::Conflict {
+            current_hash: h2.clone()
+        }
+    );
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "const a = 2;\n");
+
+    // 外部删除后带 expectedHash 保存返回 Missing
+    std::fs::remove_file(&note).unwrap();
+    let missing = write_text_checked(&note_path, "const a = 4;\n", Some(&h2)).unwrap();
+    assert_eq!(missing, WriteTextCheckedResult::Missing);
+
+    // 不带 expectedHash 可显式覆盖/重建
+    assert!(matches!(
+        write_text_checked(&note_path, "const a = 4;\n", None).unwrap(),
+        WriteTextCheckedResult::Ok { .. }
+    ));
+
+    // 二进制与非 UTF-8 检测
+    let bin = dir.join("blob.bin");
+    std::fs::write(&bin, [0u8, 1, 2, 3]).unwrap();
+    assert!(read_text_checked(&text(&bin)).unwrap().binary);
+
+    let lossy = dir.join("latin1.txt");
+    std::fs::write(&lossy, [b'a', 0xff, b'b']).unwrap();
+    let lossy_snap = read_text_checked(&text(&lossy)).unwrap();
+    assert!(lossy_snap.has_replacement_chars);
+    assert!(lossy_snap.saves_only_on_press);
+
+    // 受保护配置文件判定
+    assert!(is_protected_config_path(Path::new(
+        "/repo/.claude/settings.json"
+    )));
+    assert!(is_protected_config_path(Path::new("/repo/.mcp.json")));
+    assert!(is_protected_config_path(Path::new(
+        "/repo/.git/hooks/pre-commit"
+    )));
+    assert!(is_protected_config_path(Path::new(
+        "/repo/.ftai/settings.json"
+    )));
+    assert!(!is_protected_config_path(Path::new("/repo/src/app.ts")));
+
+    // 创建目录与重命名
+    let sub = dir.join("sub");
+    create_dir(&text(&sub)).unwrap();
+    let moved = sub.join("renamed.ts");
+    rename_entry(&note_path, &text(&moved)).unwrap();
+    assert!(!note.exists() && moved.exists());
+}
+
+#[test]
+fn content_search_matches_lines_respects_gitignore_and_skips_binary() {
+    use ftai_plugin_files::content_search::search_content;
+
+    let (_guard, dir) = temp_dir();
+    std::fs::create_dir(dir.join(".git")).unwrap();
+    std::fs::write(dir.join(".gitignore"), "ignored.txt\n").unwrap();
+    std::fs::write(dir.join("ignored.txt"), "needle inside ignored\n").unwrap();
+    std::fs::write(dir.join("binary.dat"), b"needle\x00binary").unwrap();
+    std::fs::write(
+        dir.join("hello.ts"),
+        "const title = '你好';\nexport const NeedleValue = 42;\n",
+    )
+    .unwrap();
+
+    let res = search_content(&[text(&dir)], "needlevalue", false, None).unwrap();
+    assert_eq!(res.total_matches, 1);
+    assert_eq!(res.files.len(), 1);
+    assert_eq!(res.files[0].path, "hello.ts");
+    assert_eq!(res.files[0].matches[0].line, 2);
+    assert_eq!(res.files[0].matches[0].column, 14);
+    assert!(!res.truncated);
+
+    // 区分大小写时不命中
+    let sensitive = search_content(&[text(&dir)], "needlevalue", true, None).unwrap();
+    assert_eq!(sensitive.total_matches, 0);
+}

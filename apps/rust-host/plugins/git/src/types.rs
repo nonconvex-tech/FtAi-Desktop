@@ -21,6 +21,8 @@ pub enum GitStatusScope {
 pub enum GitComparisonScope {
     Commit,
     Branch,
+    /// 未提交更改（HEAD → 工作树，合并已暂存、未暂存与未跟踪文件）。
+    Uncommitted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -28,6 +30,8 @@ pub enum GitComparisonScope {
 pub enum GitDiffScope {
     Staged,
     Unstaged,
+    /// 未提交更改（HEAD → 工作树）。
+    Uncommitted,
     Commit,
     Branch,
 }

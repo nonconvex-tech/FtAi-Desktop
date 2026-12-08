@@ -14,7 +14,7 @@ export type GitCommitParams = { cwd: string, message: string, };
 
 export type GitComparisonDiffParams = { cwd: string, path: string, oldPath?: string | null, scope: GitComparisonScope, reference?: string | null, hideWhitespace?: boolean | null, };
 
-export type GitComparisonScope = "commit" | "branch";
+export type GitComparisonScope = "commit" | "branch" | "uncommitted";
 
 /**
  * 没有可比对象：仓库还没有提交，或分支比对找不到默认分支。
@@ -75,7 +75,7 @@ export type GitDiffParams = { cwd: string, path: string,
  */
 oldPath?: string | null, staged?: boolean | null, hideWhitespace?: boolean | null, };
 
-export type GitDiffScope = "staged" | "unstaged" | "commit" | "branch";
+export type GitDiffScope = "staged" | "unstaged" | "uncommitted" | "commit" | "branch";
 
 export type GitDiscardParams = { cwd: string, path: string, staged?: boolean | null, };
 

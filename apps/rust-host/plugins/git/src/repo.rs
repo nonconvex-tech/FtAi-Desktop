@@ -21,6 +21,8 @@ pub const MAX_FILE_VERSION_BYTES: usize = 2 * 1024 * 1024;
 /// diff 一律显式给出路径前缀：用户配置 `diff.noprefix=true` 时输出不带 `a/`、`b/`，导出的补丁 `git apply` 会按错位的路径应用失败，
 /// 界面也解析不出文件名；`diff.mnemonicPrefix` 的 `c/`、`w/` 同样统一回去。
 pub const DIFF_PREFIXES: [&str; 2] = ["--src-prefix=a/", "--dst-prefix=b/"];
+/// Git 空树对象的固定哈希，用于尚未产生首个提交时对比未提交工作树。
+pub const EMPTY_TREE_SHA: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 pub fn git(dir: &Path, args: &[&str]) -> GitOutput {
     run_git(dir, args, &RunOptions::default())
@@ -150,6 +152,13 @@ pub fn first_parent_of(repo: &Path, commit: &str) -> Option<String> {
     let output = git(repo, &["rev-parse", "--verify", &format!("{commit}^1")]);
     let parent = output.stdout_text().trim().to_owned();
     (output.succeeded() && !parent.is_empty()).then_some(parent)
+}
+
+/// 计算已解析提交与 HEAD 的共同祖先（merge-base）；无共同祖先时返回 None。
+pub fn merge_base_with_head(repo: &Path, commit_sha: &str) -> Option<String> {
+    let output = git(repo, &["merge-base", commit_sha, "HEAD"]);
+    let base = output.stdout_text().trim().to_owned();
+    (output.succeeded() && !base.is_empty()).then_some(base)
 }
 
 /// 仓库的默认分支，是「基线分支」的唯一判定。

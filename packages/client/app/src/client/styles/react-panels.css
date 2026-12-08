@@ -62,29 +62,3 @@ body.panel-tab-dragging .react-mcp-surface { pointer-events: none !important; }
   background: var(--settings-control-hover-bg);
 }
 
-/* 审阅面板吸顶段头与暂存提交输入框 */
-.review-sticky-header {
-  border-bottom: 0.5px solid var(--page-toolbar-panel-divider);
-  background: var(--review-sticky-bg);
-}
-.review-commit-input {
-  border: 1px solid var(--page-toolbar-panel-divider);
-  border-radius: 0.75rem;
-  background: var(--review-commit-bg);
-}
-.review-commit-input:focus {
-  border-color: var(--settings-control-border-hover);
-}
-.review-commit-btn {
-  background: var(--foreground);
-  color: var(--background);
-  box-shadow: none;
-}
-.review-commit-btn:hover:not(:disabled) {
-  background: color-mix(in oklch, var(--foreground) 90%, transparent);
-}
-.review-commit-btn:disabled {
-  background: var(--sidebar-row-fill);
-  color: var(--muted-foreground);
-  opacity: 0.6;
-}

@@ -121,7 +121,7 @@ it("审阅监听只在可见时建立，迟到的watch句柄立即释放", async
       sessionId: "a",
       cwd: "/repo",
       project: true,
-      scope: "unstaged",
+      scope: "uncommitted",
     }),
     p = review.setVisible(true);
   await vi.waitFor(() => expect(f.mocks.watch.watch).toHaveBeenCalledOnce());
@@ -133,16 +133,16 @@ it("审阅监听只在可见时建立，迟到的watch句柄立即释放", async
 });
 it("关闭审阅丢弃分页与差异响应，其他审阅标签保持独立", async () => {
   const f = await fixture(),
-    wait = deferred<Awaited<ReturnType<typeof f.workbench.git.statusPage>>>();
-  f.mocks.git.statusPage.mockReturnValue(wait.promise);
+    wait = deferred<Awaited<ReturnType<typeof f.workbench.git.comparisonStatusPage>>>();
+  f.mocks.git.comparisonStatusPage.mockReturnValue(wait.promise);
   const review = f.w.review({
       sessionId: "a",
       cwd: "/repo",
       project: true,
-      scope: "unstaged",
+      scope: "uncommitted",
     }),
     p = review.refresh();
-  await vi.waitFor(() => expect(f.mocks.git.statusPage).toHaveBeenCalled());
+  await vi.waitFor(() => expect(f.mocks.git.comparisonStatusPage).toHaveBeenCalled());
   review.dispose();
   wait.resolve({
     repoRoot: "/repo",
@@ -150,26 +150,41 @@ it("关闭审阅丢弃分页与差异响应，其他审阅标签保持独立", a
     changes: [],
     total: 100,
     nextOffset: 20,
+    reference: "HEAD",
   });
   await p;
   expect(review.store.getState().total).toBe(0);
 });
-it("未跟踪文件不还原、只读比对不暂存，同一标签变更操作同步去重", async () => {
+it("未跟踪文件不还原、只读提交不还原，同一标签还原操作同步去重", async () => {
   const f = await fixture(),
     wait = deferred<{ message: string }>();
-  f.mocks.git.stageAll.mockReturnValue(wait.promise);
+  f.mocks.git.discard.mockReturnValue(wait.promise);
   const review = f.w.review({
     sessionId: "a",
     cwd: "/repo",
     project: true,
-    scope: "unstaged",
+    scope: "uncommitted",
   });
   await review.setVisible(true);
-  const p = review.mutate("stageAll");
-  expect(await review.mutate("stageAll")).toBe(false);
+  const trackedEntry = {
+    path: "src/a.ts",
+    code: "M",
+    raw: {
+      path: "src/a.ts",
+      oldPath: null,
+      indexStatus: " ",
+      worktreeStatus: "M",
+      staged: false,
+      unstaged: true,
+      untracked: false,
+      conflicted: false,
+    },
+  };
+  const p = review.mutate("discard", trackedEntry);
+  expect(await review.mutate("discard", trackedEntry)).toBe(false);
   wait.resolve({ message: "ok" });
   expect(await p).toBe(true);
-  expect(f.mocks.git.stageAll).toHaveBeenCalledOnce();
+  expect(f.mocks.git.discard).toHaveBeenCalledOnce();
   expect(
     await review.mutate("discard", {
       path: "new",
@@ -186,15 +201,15 @@ it("未跟踪文件不还原、只读比对不暂存，同一标签变更操作�
       },
     }),
   ).toBe(false);
-  expect(f.mocks.git.discard).not.toHaveBeenCalled();
+  expect(f.mocks.git.discard).toHaveBeenCalledOnce();
   const comparison = f.w.review({
     sessionId: "b",
     cwd: "/repo",
     project: true,
-    scope: "branch",
+    scope: "commit",
   });
   await comparison.setVisible(true);
-  expect(await comparison.mutate("stageAll")).toBe(false);
+  expect(await comparison.mutate("discard", trackedEntry)).toBe(false);
 });
 it("默认公共目录不能启用Git；固定快照保留原会话和轮次身份", async () => {
   const f = await fixture(),
@@ -202,7 +217,7 @@ it("默认公共目录不能启用Git；固定快照保留原会话和轮次身�
       sessionId: "a",
       cwd: "/default",
       project: false,
-      scope: "unstaged",
+      scope: "uncommitted",
     });
   await review.refresh();
   expect(f.mocks.git.probe).not.toHaveBeenCalled();
@@ -244,30 +259,28 @@ it('应用销毁关闭当前文档，打开期间销毁的迟到文档也立即�
 })
 it("操作成功留提示、比对空态带原因、diff 失败按路径保留原因，提交与分支读取失败不占错误卡片", async () => {
   const f = await fixture();
-  f.mocks.git.statusPage.mockImplementation(async (_cwd, scope) => ({
+  f.mocks.git.comparisonStatusPage.mockResolvedValue({
     repoRoot: "/repo",
     branch: "main",
-    changes: scope === "unstaged" ? [{ path: "src/a.ts", oldPath: null, indexStatus: " ", worktreeStatus: "M", staged: false, unstaged: true, untracked: false, conflicted: false }] : [],
-    total: scope === "staged" ? 2 : 1,
+    changes: [{ path: "src/a.ts", oldPath: null, indexStatus: " ", worktreeStatus: "M", staged: false, unstaged: true, untracked: false, conflicted: false }],
+    total: 1,
     nextOffset: null,
-  }));
-  const review = f.w.review({ sessionId: "a", cwd: "/repo/sub", project: true, scope: "unstaged" });
+    reference: "HEAD",
+  });
+  const review = f.w.review({ sessionId: "a", cwd: "/repo/sub", project: true, scope: "uncommitted" });
   await review.setVisible(true);
   // Git 路径相对仓库根，cwd 是子目录时按 repoRoot 解析
   expect(review.absolute("src/a.ts")).toBe("/repo/src/a.ts");
-  expect(await review.scopeCounts()).toEqual({ staged: 2, unstaged: 1 });
-  f.mocks.git.stageAll.mockResolvedValueOnce({ message: "已全部暂存" });
-  expect(await review.mutate("stageAll")).toBe(true);
-  expect(review.store.getState().notice).toBe("已全部暂存");
-  f.mocks.git.diff.mockRejectedValueOnce(new Error("diff 读取失败"));
+  f.mocks.git.discard.mockResolvedValueOnce({ message: "已还原改动" });
+  expect(await review.mutate("discard", review.store.getState().entries[0]!)).toBe(true);
+  expect(review.store.getState().notice).toBe("已还原改动");
+  f.mocks.git.comparisonDiff.mockRejectedValueOnce(new Error("diff 读取失败"));
   await review.load(review.store.getState().entries[0]!);
   expect(review.store.getState().contentErrors.get("src/a.ts")).toBe("diff 读取失败");
   f.mocks.git.comparisonOptions.mockRejectedValueOnce(new Error("boom"));
   await review.references();
   expect(review.store.getState().error).toBe("");
   expect(review.store.getState().references).toBeNull();
-  f.mocks.git.statusPage.mockRejectedValue(new Error("not a repo"));
-  expect(await review.scopeCounts()).toBeNull();
   const comparison = f.w.review({ sessionId: "b", cwd: "/repo", project: true, scope: "commit" });
   f.mocks.git.comparisonStatusPage.mockResolvedValueOnce({ repoRoot: "/repo", branch: "main", changes: [], total: 0, nextOffset: null, reference: "", message: "还没有提交" });
   await comparison.refresh();

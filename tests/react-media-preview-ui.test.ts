@@ -47,12 +47,16 @@ async function mountFilePanel(path: string, snapshotOverrides: Record<string, un
   return { f, tab };
 }
 
-it("主动打开空文件浏览标签时自动展开文件树；审阅面板树开关与文件树解耦", async () => {
+it("主动打开空文件浏览标签时自动展开文件树；更改面板文件列表默认收起并与文件树解耦", async () => {
   const { f } = await mountFilePanel("");
   expect(f.shell.panels.current().treeOpen).toBe(true);
-  expect(f.shell.panels.current().reviewTreeOpen).toBe(true);
+  expect(f.shell.panels.current().reviewTreeOpen).toBe(false);
 
   act(() => f.shell.panels.toggleTree());
+  expect(f.shell.panels.current().treeOpen).toBe(false);
+  expect(f.shell.panels.current().reviewTreeOpen).toBe(false);
+
+  act(() => f.shell.panels.toggleReviewTree());
   expect(f.shell.panels.current().treeOpen).toBe(false);
   expect(f.shell.panels.current().reviewTreeOpen).toBe(true);
 });

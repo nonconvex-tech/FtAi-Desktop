@@ -8,11 +8,11 @@ use serde_json::json;
 
 use crate::parse::{parse_checkout_blocked_files, parse_name_status, truncate_diff};
 use crate::repo::{
-    DIFF_PREFIXES, MAX_DIFF_BYTES, blocked_file_stats, commit_label, comparison_branches,
-    current_branch, cwd_missing, default_branch, first_parent_of, git, has_head, is_protected_path,
-    is_untracked, local_branches_sorted, missing_file, read_git_file, read_worktree_file,
-    repository_root, resolve_commit, run_checked, untracked_binary_diff, untracked_file_diff,
-    worktree_changes,
+    DIFF_PREFIXES, EMPTY_TREE_SHA, MAX_DIFF_BYTES, blocked_file_stats, commit_label,
+    comparison_branches, current_branch, cwd_missing, default_branch, first_parent_of, git,
+    has_head, is_protected_path, is_untracked, local_branches_sorted, merge_base_with_head,
+    missing_file, read_git_file, read_worktree_file, repository_root, resolve_commit, run_checked,
+    untracked_binary_diff, untracked_file_diff, worktree_changes,
 };
 use crate::runner::diff_failed;
 use crate::types::{
@@ -31,7 +31,7 @@ const MAX_STATUS_PAGE_SIZE: i64 = 200;
 /// 比对下拉里列出的最近提交数。
 const RECENT_COMMIT_OPTIONS: &str = "50";
 
-/// 比对的另一端：提交模式比较该提交与它的第一个父提交，分支模式比较工作区与分支。
+/// 比对的另一端：提交模式比较该提交与首个父提交，分支模式按 merge-base 比较工作树，未提交模式比较 HEAD 与工作树。
 enum ComparisonRange {
     Commit {
         target: String,
@@ -41,6 +41,9 @@ enum ComparisonRange {
     Branch {
         target: String,
         reference: String,
+    },
+    Uncommitted {
+        target: String,
     },
 }
 
@@ -257,6 +260,14 @@ impl GitWorkspace {
                 old: read_git_file(&root, "", source),
                 new: read_worktree_file(&root, path)?,
             },
+            GitDiffScope::Uncommitted => GitFileVersions {
+                old: if has_head(&root) {
+                    read_git_file(&root, "HEAD", source)
+                } else {
+                    missing_file(source)
+                },
+                new: read_worktree_file(&root, path)?,
+            },
             GitDiffScope::Commit => {
                 match comparison_range(
                     &root,
@@ -324,7 +335,9 @@ impl GitWorkspace {
                 branch,
                 reference: non_empty(params.reference.as_deref()).map(str::to_owned),
                 empty_reason: Some(match params.scope {
-                    GitComparisonScope::Commit => GitComparisonEmptyReason::NoCommits,
+                    GitComparisonScope::Commit | GitComparisonScope::Uncommitted => {
+                        GitComparisonEmptyReason::NoCommits
+                    }
                     GitComparisonScope::Branch => GitComparisonEmptyReason::NoBaseBranch,
                 }),
                 changes: Vec::new(),
@@ -360,22 +373,12 @@ impl GitWorkspace {
                 (label, parse_name_status(&output.stdout))
             }
             ComparisonRange::Branch { target, reference } => {
-                let output = git(&root, &["diff", "--name-status", "-z", "-M", &target]);
-                let mut changes = parse_name_status(&output.stdout);
-                // 未跟踪文件同样属于「相对基线的改动」，补成新增项
-                let mut seen: std::collections::HashSet<String> =
-                    changes.iter().map(|change| change.path.clone()).collect();
-                for entry in worktree_changes(&root) {
-                    if !entry.untracked || !seen.insert(entry.path.clone()) {
-                        continue;
-                    }
-                    changes.push(GitComparisonEntry {
-                        path: entry.path,
-                        old_path: None,
-                        status: "A".to_owned(),
-                    });
-                }
+                let changes = worktree_diff_entries(&root, &target);
                 (reference, changes)
+            }
+            ComparisonRange::Uncommitted { target } => {
+                let changes = worktree_diff_entries(&root, &target);
+                ("HEAD".to_owned(), changes)
             }
         };
         let page = paginate(changes, params.offset, params.limit);
@@ -426,7 +429,7 @@ impl GitWorkspace {
                 args.extend([parent.as_str(), target.as_str(), "--"]);
                 git(&root, &with_paths(args, path, old_path))
             }
-            ComparisonRange::Branch { target, .. } => {
+            ComparisonRange::Branch { target, .. } | ComparisonRange::Uncommitted { target } => {
                 let mut args = diff_args(hide_whitespace);
                 args.extend([target.as_str(), "--"]);
                 git(&root, &with_paths(args, path, old_path))
@@ -436,8 +439,10 @@ impl GitWorkspace {
             return Err(diff_failed(&output));
         }
         let text = output.stdout_text();
-        if params.scope == GitComparisonScope::Branch
-            && text.is_empty()
+        if matches!(
+            params.scope,
+            GitComparisonScope::Branch | GitComparisonScope::Uncommitted
+        ) && text.is_empty()
             && is_untracked(&root, path)
         {
             return untracked_file_diff(&root, path);
@@ -463,6 +468,14 @@ impl GitWorkspace {
                 checked_patch(&root, &diff)
             }
             GitDiffScope::Unstaged => Ok(checked_patch(&root, &diff)? + &untracked_patches(&root)?),
+            GitDiffScope::Uncommitted => {
+                diff.push(if has_head(&root) {
+                    "HEAD"
+                } else {
+                    EMPTY_TREE_SHA
+                });
+                Ok(checked_patch(&root, &diff)? + &untracked_patches(&root)?)
+            }
             GitDiffScope::Commit => {
                 match comparison_range(
                     &root,
@@ -620,13 +633,21 @@ impl GitWorkspace {
     }
 }
 
-/// 解析比对的另一端。提交模式缺省为 HEAD；分支模式缺省为默认分支。
-/// 仓库还没有提交、或分支模式找不到默认分支时返回 None，由调用方给出空结果。
+/// 解析比对的另一端：提交模式缺省为 HEAD；未提交模式为 HEAD（无提交时退回空树）；
+/// 分支模式优先取 `merge-base(branch, HEAD)`，避免基准分支前进后把他人提交误算进当前分支差异。
 fn comparison_range(
     root: &Path,
     scope: GitComparisonScope,
     reference: Option<&str>,
 ) -> Result<Option<ComparisonRange>, RemoteError> {
+    if scope == GitComparisonScope::Uncommitted {
+        let target = if has_head(root) {
+            resolve_commit(root, "HEAD")?
+        } else {
+            EMPTY_TREE_SHA.to_owned()
+        };
+        return Ok(Some(ComparisonRange::Uncommitted { target }));
+    }
     if scope == GitComparisonScope::Commit {
         let explicit = non_empty(reference);
         if explicit.is_none() && !has_head(root) {
@@ -648,10 +669,32 @@ fn comparison_range(
     else {
         return Ok(None);
     };
+    let branch_commit = resolve_commit(root, &branch)?;
+    // 优先使用 merge-base：与分支分叉点比较工作树，无共同祖先时退回直接比较目标分支
+    let target = merge_base_with_head(root, &branch_commit).unwrap_or(branch_commit);
     Ok(Some(ComparisonRange::Branch {
-        target: resolve_commit(root, &branch)?,
+        target,
         reference: branch,
     }))
+}
+
+/// 列出目标树/提交到当前工作树的全部变更，并把未跟踪文件补为新增项。
+fn worktree_diff_entries(root: &Path, target: &str) -> Vec<GitComparisonEntry> {
+    let output = git(root, &["diff", "--name-status", "-z", "-M", target]);
+    let mut changes = parse_name_status(&output.stdout);
+    let mut seen: std::collections::HashSet<String> =
+        changes.iter().map(|change| change.path.clone()).collect();
+    for entry in worktree_changes(root) {
+        if !entry.untracked || !seen.insert(entry.path.clone()) {
+            continue;
+        }
+        changes.push(GitComparisonEntry {
+            path: entry.path,
+            old_path: None,
+            status: "A".to_owned(),
+        });
+    }
+    changes
 }
 
 fn recent_commit_options(root: &Path) -> Vec<GitCommitOption> {

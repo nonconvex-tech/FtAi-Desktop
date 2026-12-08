@@ -1,3 +1,4 @@
+import type { CheckedTextRead, WriteTextCheckedResult } from "@/types/host/files";
 import { bytesToBase64 } from "@/lib/base64";
 import { ftaiFiles } from "./rust/files.rust";
 import { IMAGE_MIME_BY_EXTENSION } from "@/lib/local-file-reference";
@@ -186,5 +187,17 @@ export const fileViewerService = {
     } catch {
       return { exists: false, isDirectory: false, isFile: false, sizeBytes: 0 };
     }
+  },
+  /** 读取带 SHA-256 哈希与受保护标记的文本快照，供轻量编辑器启用在线编辑与冲突锁。 */
+  readChecked(path: string): Promise<CheckedTextRead> {
+    return ftaiFiles.readTextChecked(path);
+  },
+  /** 带 `expectedHash` 冲突检测的文本写入（无 expectedHash 时表示用户显式确认覆盖/重建）。 */
+  writeChecked(
+    path: string,
+    text: string,
+    expectedHash?: string | null,
+  ): Promise<WriteTextCheckedResult> {
+    return ftaiFiles.writeTextChecked(path, text, expectedHash);
   },
 };
