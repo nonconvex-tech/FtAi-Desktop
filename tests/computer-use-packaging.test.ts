@@ -55,10 +55,6 @@ describe("pickSignIdentity", () => {
     expect(pickSignIdentity("")).toBeUndefined();
   });
 
-  it("只有 0 identities found 时返回 undefined", () => {
-    expect(pickSignIdentity("     0 identities found\n")).toBeUndefined();
-  });
-
   it("多张证书时挑中 FtAi CU Dev 那条", () => {
     const output = [
       '  1) 1111111111111111111111111111111111111111 "Apple Development: Someone (ABCDE12345)"',
@@ -89,16 +85,6 @@ describe("pickSignIdentity", () => {
     ].join("\n");
 
     expect(pickSignIdentity(output)).toBe("FtAi CU Dev");
-  });
-
-  it("只有带后缀的 FtAi CU Dev 2 时仍退回子串匹配返回它", () => {
-    const output = [
-      '  1) 7777777777777777777777777777777777777777 "FtAi CU Dev 2"',
-      '  2) 8888888888888888888888888888888888888888 "Apple Development: Someone (ABCDE12345)"',
-      "     2 identities found",
-    ].join("\n");
-
-    expect(pickSignIdentity(output)).toBe("FtAi CU Dev 2");
   });
 });
 

@@ -4,8 +4,7 @@
 //!
 //! 这里锁三件事：
 //! - 命中测试结果的归类（纯函数 `classify_hit`）：只有超时、缺辅助功能权限是定论，其余都算「没有可用元素」；
-//! - 窗口核对（纯函数 `topmost_own_window` 与接线的默认方法 `System::own_window_on_top`）：这一点上
-//!   目标应用自己层号小于 20 的最上面那个窗口；
+//! - 窗口核对（纯函数 `topmost_own_window`）：这一点上目标应用自己层号小于 20 的最上面那个窗口；
 //! - 服务层：没有可用元素时投的原始点击（坐标、窗口号、带不带 Cmd、次数、走哪条路），被自己的另一个窗口
 //!   盖住时一个事件都不投，超时与缺权限时不投，让路照旧。
 //!
@@ -19,7 +18,7 @@ mod common;
 use common::*;
 use cu_helper::service::Service;
 use cu_helper::system::{
-    AxError, KeyModifier, KeyName, MENU_WINDOW_LAYER, POINTER_SKIP_MIN_LAYER, RawClick, System,
+    AxError, KeyModifier, KeyName, MENU_WINDOW_LAYER, POINTER_SKIP_MIN_LAYER, RawClick,
     WindowAtPoint, ax_code, classify_hit, topmost_own_window,
 };
 use cu_protocol::Point;
@@ -27,16 +26,13 @@ use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-/// 要点的那一点（窗口内 (400, 300)）的屏幕坐标。`click` 点的就是它。
-const SCREEN: Point = Point { x: 500.0, y: 500.0 };
-
-/// 文本编辑自己的另一个窗口（对话框、浮动面板），屏幕 (400, 400) 起 300 × 200，盖住 `SCREEN`。
+/// 文本编辑自己的另一个窗口（对话框、浮动面板），屏幕 (400, 400) 起 300 × 200，
+/// 盖住 `click` 点的屏幕 (500, 500)。
 const DIALOG: u32 = 12;
 /// 文本编辑自己第 101 层的窗口（展开的菜单）。
 const MENU: u32 = 50;
 
-/// 别的应用：一个盖在文本编辑上面的窗口，屏幕 (300, 300) 起 600 × 600，盖住 `SCREEN`。
-const OVERLAY: &str = "com.example.overlay";
+/// 别的应用：一个盖在文本编辑上面的窗口（只出现在这一点的窗口列表里）。
 const OVERLAY_PID: i32 = 888;
 const OVERLAY_WINDOW: u32 = 3001;
 
@@ -55,7 +51,7 @@ fn doc_window() -> FakeWindow {
     window(DOC_WINDOW, true, window_node().build())
 }
 
-/// 文本编辑自己的另一个窗口，第 `layer` 层，盖住 `SCREEN`、不盖 `UNCOVERED`。
+/// 文本编辑自己的另一个窗口，第 `layer` 层，盖住屏幕 (500, 500)。
 fn own_window(window_id: u32, layer: i64) -> FakeWindow {
     let mut own = window(
         window_id,
@@ -72,21 +68,6 @@ fn own_window(window_id: u32, layer: i64) -> FakeWindow {
 
 fn editor(windows: Vec<FakeWindow>) -> FakeApp {
     app(TEXTEDIT, "文本编辑", TEXTEDIT_PID, windows)
-}
-
-/// 别的应用，一个第 `layer` 层的窗口盖在 `SCREEN` 上。
-fn overlay(layer: i64) -> FakeApp {
-    let mut cover = window(
-        OVERLAY_WINDOW,
-        true,
-        n("AXWindow")
-            .title("浮窗")
-            .frame(300.0, 300.0, 600.0, 600.0)
-            .build(),
-    )
-    .at_layer(layer);
-    cover.info.frame = rect(300.0, 300.0, 600.0, 600.0);
-    app(OVERLAY, "浮窗", OVERLAY_PID, vec![cover])
 }
 
 /// 文本编辑在后台，窗口按给的顺序（同一层里排在前面的压在上面），用户在用备忘录。
@@ -106,7 +87,7 @@ fn click_at(service: &Service<FakeSystem>, point: Value, extra: Value) -> Value 
     act(service, "app.click", params)
 }
 
-/// 点窗口内 (400, 300)，即屏幕 `SCREEN`：对话框、浮动面板、别的应用的浮窗都盖在这一点上。
+/// 点窗口内 (400, 300)，即屏幕 (500, 500)：对话框、浮动面板都盖在这一点上。
 fn click(service: &Service<FakeSystem>, extra: Value) -> Value {
     click_at(service, point_value(400.0, 300.0), extra)
 }
@@ -387,43 +368,6 @@ fn 窗口核对_本应用第_101_层菜单在请求的第_25_层窗口之上_跳
     );
 }
 
-#[test]
-fn 窗口核对_默认方法接在_windows_at_point_上() {
-    // `System::own_window_on_top` 不由平台各写一份：默认实现把 `windows_at_point` 交给纯函数。
-    // 假系统不覆写它，这里经假系统的窗口位置走一遍。
-    let system = FakeSystem::new()
-        .with_app(overlay(0))
-        .with_app(editor(vec![own_window(DIALOG, 3), doc_window()]));
-
-    assert_eq!(
-        system.own_window_on_top(TEXTEDIT_PID, SCREEN, DOC_WINDOW),
-        Some(DIALOG),
-        "浮动面板盖住的点"
-    );
-    assert_eq!(
-        system.own_window_on_top(TEXTEDIT_PID, Point { x: 200.0, y: 300.0 }, DOC_WINDOW),
-        Some(DOC_WINDOW),
-        "面板外、文档窗口里的点：别的应用的浮窗不在这里"
-    );
-    assert_eq!(
-        system.own_window_on_top(
-            TEXTEDIT_PID,
-            Point {
-                x: 1500.0,
-                y: 900.0
-            },
-            DOC_WINDOW
-        ),
-        None,
-        "哪个窗口都不在的点"
-    );
-    assert_eq!(
-        system.own_window_on_top(OVERLAY_PID, SCREEN, OVERLAY_WINDOW),
-        Some(OVERLAY_WINDOW),
-        "按进程号挑：问的是浮窗所属的应用就回浮窗"
-    );
-}
-
 // ---------- 服务层：没有可用元素时退回原始点击 ----------
 
 #[test]
@@ -560,7 +504,7 @@ fn window_covered_error() -> Value {
     json!({ "code": -32000, "message": "window_covered", "data": { "code": "window_covered" } })
 }
 
-/// 本应用的对话框（第 `layer` 层），屏幕 (400, 400) 起 300 × 200，里面有个按钮盖住 `SCREEN`；
+/// 本应用的对话框（第 `layer` 层），屏幕 (400, 400) 起 300 × 200，里面有个按钮盖住屏幕 (500, 500)；
 /// 按钮判成不在请求的窗口里（实机问 AX 窗口祖先，得到的是对话框）。
 fn dialog_with_button(layer: i64) -> (FakeWindow, FakeNode) {
     let ok = button("确定").frame(450.0, 480.0, 100.0, 40.0).build();

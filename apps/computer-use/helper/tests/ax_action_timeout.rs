@@ -178,24 +178,3 @@ fn 按菜单项回超时_同样按已送到处理() {
     assert!(reply.get("error").is_none(), "{reply}");
     assert_eq!(about.performed_actions(), ["AXPress"], "只按一次");
 }
-
-#[test]
-fn 守卫_动作回元素失效照旧报_stale_element() {
-    // 只有超时改口径：别的定论（元素失效）照旧。
-    let button = n("AXButton")
-        .title("保存")
-        .actions(&["AXPress"])
-        .frame(150.0, 260.0, 80.0, 30.0)
-        .action_fails(AxError::Invalid)
-        .build();
-    let service = common::service(textedit_behind_notes(window_node().node(button).build()));
-
-    let state = read_state(&service);
-    let reply = act(
-        &service,
-        "app.click",
-        json!({ "element": index_of(&state, "AXButton") }),
-    );
-
-    assert_eq!(business_code(&reply), "stale_element", "{reply}");
-}

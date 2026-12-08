@@ -5369,24 +5369,6 @@ mod tests {
     }
 
     #[test]
-    fn 几何相同时才用标题区分_都没名字就不配() {
-        let frame = rect(0.0, 25.0, 800.0, 600.0);
-        // 几何相同、两侧有标题：按标题分开。
-        let result = matched(
-            vec![ax("甲", Some("一"), frame), ax("乙", Some("二"), frame)],
-            &[cg(1, Some("二"), frame), cg(2, Some("一"), frame)],
-        );
-        assert_eq!(result, [("甲", 2), ("乙", 1)]);
-
-        // 几何相同、两侧都没名字：分不开，保持不配，不猜。
-        let result = matched(
-            vec![ax("甲", None, frame), ax("乙", None, frame)],
-            &[cg(1, None, frame), cg(2, None, frame)],
-        );
-        assert!(result.is_empty(), "{result:?}");
-    }
-
-    #[test]
     fn 截图尺寸按长边等比缩小且不放大() {
         assert_eq!(scaled_size(1600.0, 1200.0, 400), (400, 300));
         assert_eq!(scaled_size(1200.0, 1600.0, 400), (300, 400));

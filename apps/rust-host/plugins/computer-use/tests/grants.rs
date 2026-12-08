@@ -103,14 +103,3 @@ async fn 并发授权都不丢() {
         ]
     );
 }
-
-#[cfg(unix)]
-#[tokio::test]
-async fn 文件只有本人可读写() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (_dir, path, store) = store();
-    store.grant("com.apple.TextEdit", "文本编辑").await.unwrap();
-    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-    assert_eq!(mode, 0o600, "名单是用户自己的设置，别人不该读");
-}

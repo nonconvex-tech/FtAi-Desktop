@@ -34,7 +34,4 @@ ts-rs.workspace = true
 libc = "0.2"
 
 [dev-dependencies]
-# 胶水层测试要起真的 Agent 核心：`authorize` 从 ENGINE 的会话读权限档位与事件
-ftai-llm = { path = "../../crates/llm" }
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tempfile = "3"
