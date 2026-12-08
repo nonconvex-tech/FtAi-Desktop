@@ -12,6 +12,9 @@ import type {
 export const MARKET_BAR_OPACITY = 0.7;
 // 十字线虚线段长，同 KLineChart 的 dashedValue [4, 2]。
 export const CROSSHAIR_DASH = [4, 2];
+// MACD 金叉、死叉三角的边长与离 DIF 线的距离（px），两个基座一致。
+export const MACD_CROSS_SIZE = 7;
+export const MACD_CROSS_OFFSET = 7;
 
 // 指标线按 KLineChart 的规则取调色板（--market-line-1…7）：同一指标内第几条线取第几色，
 // 与当前开着几条线无关，开关别的指标时颜色不跳。均线按周期排位（5/10/20/30/60/120/250 依次取第 1–7 色）；

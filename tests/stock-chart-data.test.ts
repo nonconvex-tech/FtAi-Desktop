@@ -49,6 +49,7 @@ import {
   CANDLE_PANES,
   compressIntradayTimestamp,
   expandIntradayTimestamp,
+  calculateMacdCrosses,
 } from "@/lib/stock-chart-data";
 
 function indicatorCandle(
@@ -937,4 +938,14 @@ test("初始窗口按根数取最近 N 根，不足时取全部", () => {
   const candles = [1, 2, 3, 4, 5].map((day) => ({ closeTimeMillis: day } as never));
   expect(recentCandleIndices(candles, 2)).toEqual([3, 4]);
   expect(recentCandleIndices(candles, 240)).toEqual([0, 1, 2, 3, 4]);
+});
+
+test("MACD 金叉死叉记在 DIF−DEA 变号的那一根，贴着 0 和缺值不算交叉", () => {
+  const dif = [null, -1, 0.5, 0.5, 0, 1, -1, null, 2];
+  const dea = [0, 0, 0, 0.5, 0, 0, 0, 0, 0];
+  expect(calculateMacdCrosses(dif, dea)).toEqual([
+    { index: 2, kind: "golden" },
+    { index: 6, kind: "death" },
+    { index: 8, kind: "golden" },
+  ]);
 });

@@ -19,6 +19,7 @@ import type {
 } from "@ftai/plugin-sdk/app";
 import { isMinuteInterval, type StockCandlestick } from "@ftai/market-data";
 import {
+  calculateMacdCrosses,
   candleRangeIndices,
   calculateStockIndicators,
   type StockCandleRange,
@@ -201,6 +202,8 @@ export function createLightweightChartController(
     ) => LineData | HistogramData | WhitespaceData;
   }[] = [];
   let auxiliaryKey = "";
+  /** MACD 金叉、死叉标记挂在 DIF 线上；随指标系列一起重建，数据随 fillIndicators 刷新。 */
+  let macdCrossMarkers: ISeriesMarkersPluginApi<Time> | null = null;
   /** 副图指标 → 它在图表里的窗格下标（成交量叠在主图，不占窗格）。 */
   let paneIndexOf = new Map<string, number>();
   let container: HTMLElement | undefined;
@@ -498,6 +501,8 @@ export function createLightweightChartController(
    */
   function createIndicators() {
     if (!chart || !lib) return;
+    macdCrossMarkers?.detach();
+    macdCrossMarkers = null;
     for (const item of auxiliary) chart.removeSeries(item.series);
     auxiliary = [];
     paneIndexOf = new Map();
@@ -540,6 +545,7 @@ export function createLightweightChartController(
           return value === null ? { time } : { time, value };
         },
       });
+      return series;
     };
     result.overlays.forEach((line, overlayIndex) =>
       addLine(line, 0, (current) => current.overlays[overlayIndex]),
@@ -587,7 +593,11 @@ export function createLightweightChartController(
               };
             },
           });
-        } else addLine(line, paneIndex, resolve, { volumeStyle, ...(priceScaleId ? { priceScaleId } : {}) });
+        } else {
+          const series = addLine(line, paneIndex, resolve, { volumeStyle, ...(priceScaleId ? { priceScaleId } : {}) });
+          if (pane.indicator === "MACD" && line.line === "dif")
+            macdCrossMarkers = library.createSeriesMarkers(series, []);
+        }
       });
     }
     if (result.panes.some((pane) => pane.indicator === "VOL"))
@@ -611,6 +621,33 @@ export function createLightweightChartController(
     }
     for (const item of auxiliary)
       item.series.setData(bars.map((_bar, index) => item.pick(result, index)));
+    drawMacdCrosses(result);
+  }
+
+  /**
+   * MACD 金叉、死叉：与另外两个基座同一判定（calculateMacdCrosses），金叉在 DIF 下方画涨色上箭头，
+   * 死叉在上方画跌色下箭头。交叉按完整序列算，只标图表上那一段（offset 之后）的。
+   */
+  function drawMacdCrosses(result: StockIndicatorResult) {
+    if (!macdCrossMarkers) return;
+    const lines = result.panes.find((pane) => pane.indicator === "MACD")?.lines;
+    const dif = lines?.find((line) => line.line === "dif")?.values;
+    const dea = lines?.find((line) => line.line === "dea")?.values;
+    const items: SeriesMarker<Time>[] = !dif || !dea
+      ? []
+      : calculateMacdCrosses(dif, dea).flatMap(({ index, kind }) => {
+          const bar = bars[index - offset];
+          if (!bar) return [];
+          const golden = kind === "golden";
+          return [{
+            time: chartTime(bar.time),
+            position: golden ? "belowBar" : "aboveBar",
+            shape: golden ? "arrowUp" : "arrowDown",
+            color: themeColor(golden ? "--tv-up" : "--tv-down"),
+            size: 0.5,
+          }];
+        });
+    macdCrossMarkers.setMarkers(items);
   }
 
   function options() {
@@ -1112,6 +1149,7 @@ export function createLightweightChartController(
       chart = null;
       main = null;
       markers = null;
+      macdCrossMarkers = null;
       auxiliary = [];
       auxiliaryKey = "";
       container = undefined;
