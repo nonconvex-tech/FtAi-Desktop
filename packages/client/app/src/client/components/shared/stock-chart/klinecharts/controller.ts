@@ -12,6 +12,7 @@ import type {
 import { isMinuteInterval, type StockCandlestick, type StockInterval } from "@ftai/market-data";
 import {
   candleRangeIndices,
+  calculateMacdCrosses,
   calculateStockIndicators,
   type StockCandleRange,
   type StockCandleZoomRange,
@@ -27,6 +28,8 @@ import {
 import {
   CROSSHAIR_DASH,
   MARKET_BAR_OPACITY,
+  MACD_CROSS_OFFSET,
+  MACD_CROSS_SIZE,
   cssColor,
   lineColorVariable,
 } from "../colors";
@@ -442,6 +445,41 @@ export function createKLineChartController(
   // 量柱的 styles 回调只拿到指标行，按行找回对应的 K 线；每次计算重建。
   const barByRow = new WeakMap<IndicatorRow, KLineData>();
 
+  /**
+   * MACD 金叉、死叉的三角标注，与 ECharts 基座同形同色：金叉在 DIF 下方画涨色上三角，死叉在上方画跌色下三角。
+   * 只画可见范围内的；返回 false 让 KLineChart 照常画柱和线。
+   */
+  function drawMacdCrosses(
+    lines: () => readonly StockIndicatorLine[],
+  ): NonNullable<IndicatorCreate<IndicatorRow>["draw"]> {
+    return ({ ctx, chart: instance, xAxis, yAxis }) => {
+      const current = lines();
+      const dif = current.find((line) => line.line === "dif")?.values;
+      const dea = current.find((line) => line.line === "dea")?.values;
+      if (!dif || !dea) return false;
+      const { from, to } = instance.getVisibleRange();
+      const half = MACD_CROSS_SIZE / 2;
+      calculateMacdCrosses(dif, dea).forEach(({ index, kind }) => {
+        const dataIndex = index - offset;
+        if (dataIndex < from || dataIndex >= to) return;
+        const x = xAxis.convertToPixel(dataIndex);
+        const golden = kind === "golden";
+        // 三角的中心离线 MACD_CROSS_OFFSET，尖朝线：金叉朝上、死叉朝下。
+        const center = yAxis.convertToPixel(dif[index]!) + (golden ? MACD_CROSS_OFFSET : -MACD_CROSS_OFFSET);
+        const tip = golden ? center - half : center + half;
+        const base = golden ? center + half : center - half;
+        ctx.fillStyle = themeColor(golden ? "--market-up" : "--market-down");
+        ctx.beginPath();
+        ctx.moveTo(x, tip);
+        ctx.lineTo(x - half, base);
+        ctx.lineTo(x + half, base);
+        ctx.closePath();
+        ctx.fill();
+      });
+      return false;
+    };
+  }
+
   // createIndicator 的类型不带泛型，指标行的类型在这里收窄后交出去。
   function addIndicator(value: IndicatorCreate<IndicatorRow>, isStack = false) {
     chart?.createIndicator(value as unknown as IndicatorCreate, isStack);
@@ -501,6 +539,7 @@ export function createKLineChartController(
             }
           : calc,
         zLevel: paneIndex,
+        ...(pane.indicator === "MACD" ? { draw: drawMacdCrosses(paneLines) } : {}),
       });
     });
     // 只读时坐标轴上的滚轮、拖动也不许缩放；窗格随指标重建，每次重建后重设。

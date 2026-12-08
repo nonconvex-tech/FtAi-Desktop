@@ -1148,6 +1148,27 @@ function calculateRsiLines(values: readonly number[]): StockIndicatorLine[] {
   });
 }
 
+/**
+ * MACD 的金叉、死叉：DIF − DEA 由负转正为金叉、由正转负为死叉，记在转正（转负）的那一根上。
+ * 差恰好为 0 的那根不算交叉，等它离开 0 再与上一个非零的方向比较；缺值的根跳过。
+ */
+export function calculateMacdCrosses(
+  dif: readonly (number | null)[],
+  dea: readonly (number | null)[],
+): Array<{ index: number; kind: "golden" | "death" }> {
+  const crosses: Array<{ index: number; kind: "golden" | "death" }> = [];
+  let previous = 0;
+  dif.forEach((value, index) => {
+    const signal = dea[index];
+    if (value === null || value === undefined || signal === null || signal === undefined) return;
+    const sign = Math.sign(value - signal);
+    if (sign === 0) return;
+    if (previous !== 0 && sign !== previous) crosses.push({ index, kind: sign > 0 ? "golden" : "death" });
+    previous = sign;
+  });
+  return crosses;
+}
+
 /** MACD(12,26,9)：DIF = EMA12 − EMA26，DEA = DIF 的 EMA9；副图头部的参数标注与计算共用这组值。 */
 export const MACD_PERIODS = { fast: 12, slow: 26, signal: 9 } as const;
 

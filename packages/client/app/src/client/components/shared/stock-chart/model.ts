@@ -62,6 +62,7 @@ import {
   isDedicatedCandlestickDetail,
   calculateTurnoverRate,
   calculateIntradayMacd,
+  calculateMacdCrosses,
   calculateIntradayIndicatorLines,
   alignIntradayIndicatorLines,
   calculateIntradayVolumeRatios,
@@ -142,6 +143,8 @@ export type StockChartOption = ComposeOption<
 import {
   CROSSHAIR_DASH,
   MARKET_BAR_OPACITY,
+  MACD_CROSS_OFFSET,
+  MACD_CROSS_SIZE,
   cssColor,
   lineColorVariable,
 } from "./colors";
@@ -2762,6 +2765,42 @@ export function createStockChartModel(
         } satisfies LineSeriesOption;
       }),
     );
+    // MACD 金叉、死叉：金叉在 DIF 下方画涨色上三角，死叉在上方画跌色下三角；只是标注，不参与悬停。
+    const macdCrossSeries: ScatterSeriesOption[] = indicators.panes.flatMap(
+      (pane, paneIndex) => {
+        if (pane.indicator !== "MACD") return [];
+        const dif = pane.lines.find((line) => line.line === "dif")?.values;
+        const dea = pane.lines.find((line) => line.line === "dea")?.values;
+        if (!dif || !dea) return [];
+        const visible = new Map(
+          candleIndices.map((index, position) => [index, position]),
+        );
+        const crosses = calculateMacdCrosses(dif, dea).flatMap((cross) => {
+          const position = visible.get(cross.index);
+          return position === undefined ? [] : [{ ...cross, position }];
+        });
+        if (crosses.length === 0) return [];
+        return [
+          {
+            type: "scatter" as const,
+            silent: true,
+            xAxisIndex: paneIndex + paneOffset,
+            yAxisIndex: paneIndex + paneOffset,
+            symbol: "triangle",
+            symbolSize: MACD_CROSS_SIZE,
+            data: crosses.map(({ position, index, kind }) => ({
+              value: [position, dif[index]!],
+              symbolRotate: kind === "golden" ? 0 : 180,
+              symbolOffset: [
+                0,
+                kind === "golden" ? MACD_CROSS_OFFSET : -MACD_CROSS_OFFSET,
+              ],
+              itemStyle: { color: kind === "golden" ? marketUp : marketDown },
+            })),
+          } satisfies ScatterSeriesOption,
+        ];
+      },
+    );
     // 标记是锚在最高价、向上偏移的事件色小方块，标签字写在方块里；悬停浮层由控制器与 StockChart.tsx 负责。
     const markSeries: ScatterSeriesOption[] =
       renderedMarks().length === 0
@@ -2798,7 +2837,13 @@ export function createStockChartModel(
     option.series = props.compact
       ? [priceSeries, ...markSeries]
       : volumeAsPane()
-        ? [priceSeries, ...overlaySeries, ...markSeries, ...paneSeries]
+        ? [
+            priceSeries,
+            ...overlaySeries,
+            ...markSeries,
+            ...paneSeries,
+            ...macdCrossSeries,
+          ]
         : [
             priceSeries,
             ...overlaySeries,
@@ -2806,6 +2851,7 @@ export function createStockChartModel(
             volumeSeries,
             ...volumeOverlaySeries,
             ...paneSeries,
+            ...macdCrossSeries,
           ];
     return option;
   }
