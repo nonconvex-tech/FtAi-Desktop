@@ -1152,7 +1152,7 @@ export function DetailAside(props: DetailAsideProps) {
     ];
   }
 
-  /** 公司概况：行业与上市日期；基础信息没到或标的不是股票时数值为占位符。 */
+  /** 公司概况：行业、上市日期与是否融资融券标的；基础信息没到或标的不是股票（接口只覆盖 A 股股票）时数值为占位符。 */
   function profileRows() {
     return [
       { key: "industry", label: t("detail.aside.field.industry"), value: descriptionData?.industry },
@@ -1160,6 +1160,13 @@ export function DetailAside(props: DetailAsideProps) {
         key: "listingDate",
         label: t("detail.aside.field.listingDate"),
         value: descriptionData?.listingDate ? formatPeriod(descriptionData.listingDate) : undefined,
+      },
+      {
+        key: "marginable",
+        label: t("detail.aside.field.marginable"),
+        value: descriptionData?.marginable == null
+          ? undefined
+          : t(descriptionData.marginable ? "detail.aside.field.marginableYes" : "detail.aside.field.marginableNo"),
       },
     ];
   }

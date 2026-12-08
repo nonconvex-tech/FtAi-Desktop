@@ -60,7 +60,7 @@ function stockDetail(): StockDetail {
 }
 
 function stockDescription(industry: string): StockDescription {
-  return { status: null, industry, listingDate: null }
+  return { status: null, industry, marginable: null, listingDate: null }
 }
 
 function quote(symbol: string, timeMillis: number): RealtimeQuote {

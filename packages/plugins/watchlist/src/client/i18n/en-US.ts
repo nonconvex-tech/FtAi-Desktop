@@ -442,6 +442,9 @@ const enUS = {
         netProfitPe: 'Net profit PE',
         industry: 'Industry',
         listingDate: 'Listing date',
+        marginable: 'Margin trading',
+        marginableYes: 'Yes',
+        marginableNo: 'No',
       },
       reportType: {
         q1: 'Q1 report',
