@@ -328,6 +328,7 @@ const zhCN = {
     },
     moreIndicators: '更多指标',
     candleOverlays: {
+      maSettings: '均线设置',
       label: '主图叠加指标',
       options: {
         MA: 'MA',

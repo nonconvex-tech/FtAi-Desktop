@@ -36,7 +36,11 @@ import {
   quoteOrderBook,
 } from "../lib/realtime-quote.ts";
 import type { Block } from "../components/watchlist-financials.ts";
-import { createChartSelection } from "../lib/chart-selection.ts";
+import {
+  createChartSelection,
+  DEFAULT_MA_INDICATORS,
+  normalizeMaIndicators,
+} from "../lib/chart-selection.ts";
 import { createCandlePager, deepRangeYears, loadEarlierUntil } from "../lib/candle-pager.ts";
 import type { createDrawingStore } from "../lib/drawing-store.ts";
 import type { WatchlistRuntime, WatchlistState } from "./runtime.ts";
@@ -137,6 +141,16 @@ export function useUI() {
 export const { selectionKlineIndicators } = createChartSelection(
   stockChartOptions,
 );
+/** 均线设置里勾选的周期：读回的偏好按应用给的可选周期过滤、排序，坏值回到默认。 */
+export function useMaIndicators(): readonly StockChartIndicator[] {
+  const stored = useRuntimeSelector((state) => state.maIndicators);
+  return useMemo(
+    () =>
+      normalizeMaIndicators(stored, stockChartOptions.maIndicators) ??
+      DEFAULT_MA_INDICATORS,
+    [stored],
+  );
+}
 export const seriesEmpty = (data: StockSeries) =>
   data.kind === "intraday" ? !data.points.length : !data.candles.length;
 

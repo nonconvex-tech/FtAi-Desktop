@@ -31,9 +31,9 @@ export type StockTwoDayChartData = {
 };
 
 /** 全部可选均线；菜单顺序与计算顺序都以此为准。 */
-export const STOCK_MA_INDICATORS = ["MA5", "MA10", "MA20", "MA60", "MA120", "MA250"] as const;
-/** 详情页主图均线：不包含首页工具栏已有的 MA120 选项。 */
-export const DETAIL_STOCK_MA_INDICATORS = ["MA5", "MA10", "MA20", "MA60", "MA250"] as const;
+export const STOCK_MA_INDICATORS = ["MA5", "MA10", "MA20", "MA30", "MA60", "MA120", "MA250"] as const;
+/** 详情页主图可选的均线（用户在均线设置里勾选其中几条）：不含 MA120。 */
+export const DETAIL_STOCK_MA_INDICATORS = ["MA5", "MA10", "MA20", "MA30", "MA60", "MA250"] as const;
 export const DETAIL_STOCK_EMA_INDICATORS = ["EMA5", "EMA10", "EMA20", "EMA60", "EMA250"] as const;
 export const DETAIL_STOCK_OVERLAY_INDICATORS = [
   ...DETAIL_STOCK_MA_INDICATORS,

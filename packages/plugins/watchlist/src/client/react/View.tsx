@@ -1260,6 +1260,7 @@ export function createView(
                           : "kline"
                         : "all"
                     }
+                    maSettings={false}
                     onSelect={selectOption}
                   />
                 </div>

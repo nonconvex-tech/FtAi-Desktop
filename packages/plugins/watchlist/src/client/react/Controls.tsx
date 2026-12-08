@@ -1,10 +1,12 @@
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type DragEvent,
+  type ReactNode,
 } from "react";
 import {
   Button,
@@ -31,11 +33,14 @@ import {
 } from '@ftai/plugin-sdk/app'
 import {
   IconAdjustmentsHorizontal,
+  IconCheck,
+  IconChevronDown,
   IconPlus,
   IconX,
 } from "@tabler/icons-react";
 import {
   fitOptionCount,
+  OPTION_BAR_BUTTON_GAP,
   optionBarNaturalWidth,
   swapIntoView,
 } from "../lib/watchlist-option-bar.ts";
@@ -48,6 +53,7 @@ import { formatWatchlistName } from "../lib/watchlist-symbol.ts";
 import {
   findWatchlistItem,
   useEnvironment,
+  useMaIndicators,
   useMessages,
   useRuntimeSelector,
 } from "./context.tsx";
@@ -74,6 +80,7 @@ export function OptionBar({
   order,
   onOrder,
   onNatural,
+  settings,
 }: {
   label: string;
   options: readonly { value: string; label: string }[];
@@ -84,6 +91,8 @@ export function OptionBar({
   order?: readonly string[] | undefined;
   onOrder?(order: string[]): void;
   onNatural?(width: number): void;
+  /** 某个选项选中时紧跟在它后面的下拉箭头（如 MA 的均线设置），菜单内容由调用方给。 */
+  settings?: { value: string; label: string; content: ReactNode } | undefined;
 }) {
   const { t } = useMessages(),
     mirror = useRef<HTMLDivElement>(null),
@@ -98,23 +107,29 @@ export function OptionBar({
     ordered = (valid ? order! : ids).flatMap(
       (id) => options.find((o) => o.value === id) ?? [],
     );
-  const key = ordered.map((o) => o.value + o.label).join("|");
+  // 设置箭头只在它跟着的选项选中时出现，量宽时一并算进去。
+  const showSettings = !!settings && selected.includes(settings.value);
+  const key =
+    ordered.map((o) => o.value + o.label).join("|") + (showSettings ? "|settings" : "");
   useLayoutEffect(() => {
     const measure = () => {
       const children = Array.from(
           mirror.current?.children ?? [],
         ) as HTMLElement[],
         plus = children.pop()?.offsetWidth ?? 0,
+        reserve = showSettings
+          ? (children.pop()?.offsetWidth ?? 0) + OPTION_BAR_BUTTON_GAP
+          : 0,
         widths = children.map((el) => el.offsetWidth);
       if (!widths.length || widths.some((width) => !width)) {
         setCount(options.length);
         return;
       }
-      latest.current?.(optionBarNaturalWidth(widths));
+      latest.current?.(optionBarNaturalWidth(widths) + reserve);
       setCount(
         wrap || maxWidth == null
           ? widths.length
-          : fitOptionCount(widths, plus, maxWidth),
+          : fitOptionCount(widths, plus, maxWidth - reserve),
       );
     };
     const observer = new ResizeObserver(measure);
@@ -136,18 +151,42 @@ export function OptionBar({
       style={maxWidth == null ? undefined : { maxWidth }}
     >
       {visible.map((o) => (
-        <Button
-          key={o.value}
-          size="3xs"
-          variant={selected.includes(o.value) ? "secondary" : "ghost"}
-          className={
-            selected.includes(o.value) ? "watchlist-chart-pane-selected" : ""
-          }
-          aria-pressed={selected.includes(o.value)}
-          onClick={() => onSelect(o.value)}
-        >
-          {o.label}
-        </Button>
+        <Fragment key={o.value}>
+          <Button
+            size="3xs"
+            variant={selected.includes(o.value) ? "secondary" : "ghost"}
+            className={
+              selected.includes(o.value) ? "watchlist-chart-pane-selected" : ""
+            }
+            aria-pressed={selected.includes(o.value)}
+            onClick={() => onSelect(o.value)}
+          >
+            {o.label}
+          </Button>
+          {showSettings && settings.value === o.value && (
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      size="3xs"
+                      variant="ghost"
+                      className="-ml-0.5 px-0.5"
+                      aria-label={settings.label}
+                    >
+                      <IconChevronDown />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </TooltipTrigger>
+                <TooltipContent side="top" className="z-[70]">{settings.label}</TooltipContent>
+              </Tooltip>
+              {/* 指标面板（z-[60]）里也会出现这个箭头：菜单与提示要压在面板之上，否则被面板挡住。 */}
+              <DropdownMenuContent side="top" align="start" className="z-[70] min-w-0">
+                {settings.content}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </Fragment>
       ))}
       {!!more.length && (
         <Tooltip>
@@ -215,6 +254,11 @@ export function OptionBar({
               {o.label}
             </Button>
           ))}
+          {showSettings && (
+            <Button size="3xs" tabIndex={-1} className="-ml-0.5 shrink-0 px-0.5">
+              <IconChevronDown />
+            </Button>
+          )}
           <Button size="3xs" tabIndex={-1} className="shrink-0">
             <IconPlus />
           </Button>
@@ -223,13 +267,54 @@ export function OptionBar({
     </div>
   );
 }
+/**
+ * MA 旁下拉箭头里的均线勾选：可选周期由应用给出，勾选结果是全局偏好。SDK 没有开放勾选菜单项，
+ * 同 GroupPicker 用普通菜单项自画对勾；勾选时不关菜单，可以连着勾几条；只剩一条时不能取消。
+ */
+export function MaSettingsItems() {
+  const { runtime } = useEnvironment(),
+    selected = useMaIndicators();
+  return stockChartOptions.maIndicators.map((indicator) => {
+    const checked = selected.includes(indicator),
+      last = checked && selected.length === 1;
+    return (
+      <DropdownMenuItem
+        key={indicator}
+        role="menuitemcheckbox"
+        aria-checked={checked}
+        disabled={last}
+        className="pl-8"
+        onSelect={(event) => {
+          event.preventDefault();
+          runtime.setMaIndicators(
+            checked
+              ? selected.filter((value) => value !== indicator)
+              : stockChartOptions.maIndicators.filter(
+                  (value) => value === indicator || selected.includes(value),
+                ),
+          );
+        }}
+      >
+        <span className="absolute left-2 flex size-3.5 items-center justify-center">
+          {checked && <IconCheck className="size-4" aria-hidden="true" />}
+        </span>
+        {indicator}
+      </DropdownMenuItem>
+    );
+  });
+}
+/**
+ * maSettings：主图叠加选中 MA 时在 MA 后面给出均线设置。六宫格与主分栏的四图是精简布局，固定画 MA5/10/20、不跟随勾选，它们共用的顶栏面板传 false。
+ */
 export function IndicatorPanel({
   selection,
   scope = "all",
+  maSettings = true,
   onSelect,
 }: {
   selection: WatchlistChartSelection;
   scope?: "all" | "intraday" | "kline";
+  maSettings?: boolean;
   onSelect(group: WatchlistChartSelectionGroup, value: string): void;
 }) {
   const { t } = useMessages();
@@ -299,6 +384,15 @@ export function IndicatorPanel({
                 label: t(g.key + ".options." + value),
               }))}
               selected={selection[g.group] ? [selection[g.group]!] : []}
+              settings={
+                maSettings && g.group === "overlay"
+                  ? {
+                      value: "MA",
+                      label: t("detail.candleOverlays.maSettings"),
+                      content: <MaSettingsItems />,
+                    }
+                  : undefined
+              }
               onSelect={(value) => onSelect(g.group, value)}
             />
           </section>

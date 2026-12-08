@@ -330,6 +330,7 @@ const enUS = {
     },
     moreIndicators: 'More indicators',
     candleOverlays: {
+      maSettings: 'Moving average settings',
       label: 'Main chart overlays',
       options: {
         MA: 'MA',

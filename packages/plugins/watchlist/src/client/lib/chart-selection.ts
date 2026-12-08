@@ -18,6 +18,19 @@ export type WatchlistDetailCandleOverlay =
   (typeof CANDLE_OVERLAY_OPTIONS)[number];
 
 const COMPACT_STOCK_MA_INDICATORS = ["MA5", "MA10", "MA20"] as const;
+/** 均线设置的默认勾选（产品约束，见需求文档）：与精简布局的三条一致。 */
+export const DEFAULT_MA_INDICATORS: readonly StockChartIndicator[] =
+  COMPACT_STOCK_MA_INDICATORS;
+
+/** 读回的均线勾选：只认可选周期，按可选顺序排；不是数组或一条都不剩时视为坏值，返回 null。 */
+export function normalizeMaIndicators(
+  value: unknown,
+  options: readonly StockChartIndicator[],
+): StockChartIndicator[] | null {
+  if (!Array.isArray(value)) return null;
+  const picked = options.filter((option) => value.includes(option));
+  return picked.length ? picked : null;
+}
 const COMPACT_STOCK_EMA_INDICATORS = ["EMA5", "EMA10", "EMA20"] as const;
 
 /** 主分栏与六宫格共用的图表指标选择：三组都是单选，null 表示不画。与详情标签页的按标的状态互相独立。 */
@@ -47,16 +60,20 @@ export function createChartSelection(stockChartOptions: StockChartOptions) {
     BOLL: ["BOLL"],
   };
 
-  /** 转成 StockChart 的 K 线指标列表：主图叠加展开成各条线，再接副图。 */
+  /**
+   * 转成 StockChart 的 K 线指标列表：主图叠加展开成各条线，再接副图。
+   * MA 在非精简布局下画用户在均线设置里勾的几条（全局偏好），精简布局固定 MA5/10/20。
+   */
   function selectionKlineIndicators(
     selection: WatchlistChartSelection,
     compact = false,
+    maIndicators: readonly StockChartIndicator[] = DEFAULT_MA_INDICATORS,
   ): StockChartIndicator[] {
     const overlayIndicators =
       selection.overlay === "MA"
         ? compact
           ? COMPACT_STOCK_MA_INDICATORS
-          : stockChartOptions.maIndicators
+          : maIndicators
         : selection.overlay === "EMA"
           ? compact
             ? COMPACT_STOCK_EMA_INDICATORS

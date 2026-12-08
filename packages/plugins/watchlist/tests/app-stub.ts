@@ -15,7 +15,7 @@ export function createLogger(scope: string) {
 export const stockChartOptions = {
   candlePanes: ['VOL', 'AMOUNT', 'MACD', 'RSI', 'KDJ', 'WR', 'CCI', 'OBV', 'DMI', 'DMA'],
   intradayPanes: ['volumeRatio', 'MACD', 'RSI', 'KDJ'],
-  maIndicators: ['MA5', 'MA10', 'MA20', 'MA60', 'MA250'],
+  maIndicators: ['MA5', 'MA10', 'MA20', 'MA30', 'MA60', 'MA250'],
   emaIndicators: ['EMA5', 'EMA10', 'EMA20', 'EMA60', 'EMA250'],
   volumeRatioBaseDays: 5,
 }

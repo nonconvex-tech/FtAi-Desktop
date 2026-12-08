@@ -57,6 +57,7 @@ export type StockChartIndicator =
   | "MA5"
   | "MA10"
   | "MA20"
+  | "MA30"
   | "MA60"
   | "MA120"
   | "MA250"
@@ -135,7 +136,7 @@ export interface StockChartZoomRange {
 export interface StockChartOptions {
   readonly candlePanes: readonly StockChartPane[];
   readonly intradayPanes: readonly StockChartIntradayPane[];
-  /** 详情主图的均线（MA）与指数均线（EMA）。 */
+  /** 详情主图的均线（MA，可选周期的全集，画哪几条由插件决定）与指数均线（EMA）。 */
   readonly maIndicators: readonly StockChartIndicator[];
   readonly emaIndicators: readonly StockChartIndicator[];
   /** 分时副图的量比取前几个交易日为基准：`intradayVolumeBasePoints` 要这么多天的 5 分钟 K。 */
