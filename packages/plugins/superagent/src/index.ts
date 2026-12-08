@@ -16,14 +16,14 @@ import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
 import { GitFeed } from './sources/git-feed.ts'
-import { inboxFeed, watchInbox } from './sources/inbox.ts'
+import { inboxFeed, INBOX_PREFIX, readSourceConfig, subFolders, sourceFingerprint, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { repoRemote } from './repos.ts'
 import { validateSettings } from './settings.ts'
 import { DOMAIN, patchState, state, type Store } from './store.ts'
 import { snapshot } from './snapshot.ts'
-import { UI_LOCALES, type DefaultModels, type FeedChoice, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale, type UnappliedChanges } from './types.ts'
+import { UI_LOCALES, type DefaultModels, type FeedChoice, type FeedView, type Mode, type GitHostView, type ModelChoice, type ModelOption, type RepoCandidate, type Settings, type SettingsView, type Snapshot, type TicketAction, type Trigger, type UiLocale, type UnappliedChanges } from './types.ts'
 
 export type * from './types.ts'
 
@@ -52,6 +52,10 @@ export class Superagent extends TypertRemoteService {
   private readonly listeners = new Set<() => void>()
   /** GitLab 地址的连接状态：设置、令牌变了与每轮检查后重算，变了才推给页面。 */
   private hosts: GitHostView[] = []
+  /** 收件箱的子来源（id → 文件夹、读到的配置与撤销函数），随子文件夹增删，见 {@link syncInbox}。 */
+  private readonly subSources = new Map<string, { folder: string; config: SubSourceConfig; dispose: () => void }>()
+  /** 同步子来源串行执行：监听事件来得密，并发的两轮会把同一个来源加两次。 */
+  private inboxSync: Promise<void> = Promise.resolve()
 
   constructor(ctx: Context) {
     super(ctx, 'ftaiSuperagent')
@@ -113,10 +117,89 @@ export class Superagent extends TypertRemoteService {
     // 收件箱：目录有变化时读一轮，另随每分钟一轮兜底
     const inbox = this.inboxDir
     ctx.effect(() => this.feeds.add(inboxFeed(inbox, line => ctx.logger.warn(line)), true), 'superagent: inbox feed')
+    // 子文件夹各是一个来源：启动时与目录（含子文件夹）有变化时同步，然后读一轮收件箱的全部来源
+    void this.syncInbox()
     ctx.effect(() => {
-      const stop = watchInbox(inbox, () => { void this.feeds.poll('inbox') })
+      const stop = watchInbox(inbox, () => {
+        void this.syncInbox().then(() => {
+          for (const id of ['inbox', ...this.subSources.keys()]) void this.feeds.poll(id)
+        })
+      })
       return () => { void stop.then(close => close()) }
     }, 'superagent: inbox watch')
+  }
+
+  /**
+   * 按收件箱下的子文件夹增删子来源；名字改了时撤掉重加（来源的名字在加入时定下），命令与间隔改了只更新显示用的配置。
+   * 读不出目录时什么也不改。
+   */
+  private syncInbox(): Promise<void> {
+    const warn = (line: string) => this.home.logger.warn(line)
+    this.inboxSync = this.inboxSync.then(async () => {
+      const seen = new Set<string>()
+      let changed = false
+      for (const name of await subFolders(this.inboxDir)) {
+        const id = `${INBOX_PREFIX}${name}`
+        const folder = join(this.inboxDir, name)
+        const config = await readSourceConfig(folder, name)
+        seen.add(id)
+        const current = this.subSources.get(id)
+        if (current && current.config.name === config.name) {
+          if (JSON.stringify(current.config) !== JSON.stringify(config)) { current.config = config; changed = true }
+          continue
+        }
+        current?.dispose()
+        const dispose = this.feeds.add(subSourceFeed(folder, id, config.name, { warn, approved: async source => state(await this.store).approvedCommands[source] ?? null }), true)
+        this.subSources.set(id, { folder, config, dispose })
+      }
+      for (const [id, sub] of this.subSources) {
+        if (seen.has(id)) continue
+        sub.dispose()
+        this.subSources.delete(id)
+        changed = true
+      }
+      // 文件夹删掉就是删掉这个来源：开关、确认过的命令与游标一起清掉，不像插件来源那样留着等它回来
+      // （留着会占设置里来源开关的上限；同名文件夹再建时从关着开始，命令要重新确认）。按存储里的找，应用关着时删掉的也清。
+      // 读目录出错时 subFolders 抛错、走不到这里，不会把开关全清掉
+      const store = await this.store
+      const stale = (record: Record<string, unknown>) => Object.keys(record).some(id => id.startsWith(INBOX_PREFIX) && !seen.has(id))
+      const current = state(store)
+      if (stale(current.settings.feeds) || stale(current.approvedCommands) || stale(current.cursors)) {
+        await patchState(store, latest => {
+          const keep = <T>(record: Record<string, T>) => Object.fromEntries(Object.entries(record).filter(([id]) => !id.startsWith(INBOX_PREFIX) || seen.has(id)))
+          return { settings: { ...latest.settings, feeds: keep(latest.settings.feeds) }, approvedCommands: keep(latest.approvedCommands), cursors: keep(latest.cursors) }
+        })
+        changed = true
+      }
+      if (changed) this.changed()
+    }).catch((error: unknown) => warn(`superagent: inbox sync failed: ${String(error)}`))
+    return this.inboxSync
+  }
+
+  /** 各子来源此刻的指纹（命令加脚本，见 `sourceFingerprint`），在改开关之前算好交给 {@link approvals}。 */
+  private async fingerprints(): Promise<Map<string, string>> {
+    return new Map(await Promise.all([...this.subSources].map(async ([id, sub]) => [id, await sourceFingerprint(sub.folder)] as const)))
+  }
+
+  /**
+   * 开关变了时更新确认过的指纹：子来源从关到开时记下此刻的指纹，关掉时删掉。
+   * 之后命令或脚本改了就与这里不一致，不再运行，直到用户关掉再打开（见 `subSourceFeed`）。
+   */
+  private approvals(prints: Map<string, string>, current: Record<string, string>, before: Settings, after: Settings): Record<string, string> {
+    const next = { ...current }
+    for (const id of this.subSources.keys()) {
+      if (after.feeds[id] !== true) delete next[id]
+      else if (before.feeds[id] !== true) next[id] = prints.get(id) ?? ''
+    }
+    return next
+  }
+
+  /** 来源列表：收件箱的子来源带上文件夹与命令。 */
+  private feedList(store: Store): FeedView[] {
+    return this.feeds.list(store).map(feed => {
+      const sub = this.subSources.get(feed.id)
+      return sub ? { ...feed, inbox: { folder: sub.folder, command: sub.config.command, intervalMinutes: sub.config.intervalMinutes } } : feed
+    })
   }
 
   /** 新事件写进存储之后：交给评估。 */
@@ -158,7 +241,7 @@ export class Superagent extends TypertRemoteService {
       while (!signal.aborted) {
         if (dirty) {
           dirty = false
-          yield snapshot(store, this.hosts, this.feeds.list(store), this.inboxDir)
+          yield snapshot(store, this.hosts, this.feedList(store), this.inboxDir)
           continue
         }
         await new Promise<void>((resolve) => { wake = resolve })
@@ -227,7 +310,8 @@ export class Superagent extends TypertRemoteService {
   @Remote
   async saveSettings(input: Settings): Promise<Settings> {
     const settings = validateSettings(input)
-    await patchState(await this.store, { settings })
+    const prints = await this.fingerprints()
+    await patchState(await this.store, current => ({ settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }))
     this.changed()
     // 刚打开的来源立刻读一轮（关着的跳过）
     this.feeds.tick()

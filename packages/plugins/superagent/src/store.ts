@@ -19,6 +19,8 @@ export interface State {
   locale: UiLocale | null
   /** 托管地址 → 平台（探测过的；认不出的记 `unsupported`）。连不上的不记，下次再探。 */
   platforms: Record<string, Platform | 'unsupported'>
+  /** 收件箱子来源 id → 用户打开开关时命令加脚本的指纹（`sourceFingerprint`，没有命令记空串）。与这里不一致时不跑，见 `subSourceFeed`。 */
+  approvedCommands: Record<string, string>
 }
 
 // ponytail: 记录只校验是对象，不逐字段校验；字段变了再加版本与迁移
@@ -27,7 +29,7 @@ const record = <T>(): RecordSchema<T> => ({
   safeParse: value => ({ success: typeof value === 'object' && value !== null }),
 })
 
-const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {} }
+const INITIAL: State = { settings: DEFAULT_SETTINGS, cursors: {}, knownFeeds: {}, mainSessionId: null, locale: null, platforms: {}, approvedCommands: {} }
 
 export const DOMAIN = defineDomain({
   name: 'superagent',

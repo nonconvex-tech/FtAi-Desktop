@@ -14,8 +14,9 @@
 import { Service, type Context } from 'cordis'
 import type { FeedEvent, FeedOption, LocalizedText, MessageFeed, MessageFeedsService } from '@ftai/plugin-sdk/host'
 import { isFeedOn, MAX_FEED_OPTIONS } from './settings.ts'
+import { CommandNotApproved, INBOX_PREFIX } from './sources/inbox.ts'
 import { patchState, state, type Store } from './store.ts'
-import type { FeedChoice, FeedView, Localized, Settings, Trigger } from './types.ts'
+import type { FeedChoice, FeedError, FeedView, Localized, Settings, Trigger } from './types.ts'
 
 export const FEED_POLL_MS = 60_000
 /** 睡眠后补跑最多往回读多久：内置来源的游标早于这之前时只从这里读起。 */
@@ -32,6 +33,8 @@ const TOOLS_MAX = 16
 export const CHOICES_MAX = 500
 /** 注册过的来源最多记多少个（同设置里来源开关的上限）。 */
 const KNOWN_MAX = 64
+/** 连续失败几轮后设置页提示出错（产品约束）。 */
+export const FAILING_ROUNDS = 3
 
 /** 加入时整理过的来源：字段都合规，`poll` 仍是原来的。 */
 interface Normalized {
@@ -49,6 +52,10 @@ interface Entry {
   /** 在跑的这一轮；没在跑时为 null。 */
   running: Promise<void> | null
   abort: AbortController
+  /** 连续失败的轮数，成功一轮清零。 */
+  failures: number
+  /** 设置页显示的问题：连续失败 {@link FAILING_ROUNDS} 轮，或取消息的命令改过、等用户重新确认。 */
+  error: FeedError | null
 }
 
 const clip = (text: string, max: number) => text.trim().slice(0, max)
@@ -123,7 +130,7 @@ export class Feeds {
     if (typeof feed?.id !== 'string' || !FEED_ID.test(feed.id)) throw new Error(`invalid feed id: ${String(feed?.id)}`)
     if (typeof feed.poll !== 'function') throw new Error(`feed ${feed.id} has no poll`)
     if (this.entries.has(feed.id)) throw new Error(`feed id already registered: ${feed.id}`)
-    const entry: Entry = { feed, info: normalize(feed), builtin, running: null, abort: new AbortController() }
+    const entry: Entry = { feed, info: normalize(feed), builtin, running: null, abort: new AbortController(), failures: 0, error: null }
     this.entries.set(feed.id, entry)
     if (!builtin) void this.remember(feed.id, entry.info)
     this.onChange()
@@ -155,15 +162,22 @@ export class Feeds {
   /** 设置页的来源列表：此刻在的，加上注册过、现在不在的。 */
   list(store: Store): FeedView[] {
     const { settings, knownFeeds } = state(store)
-    const present: FeedView[] = [...this.entries.entries()].map(([id, { info, builtin }]) => ({
-      id, name: info.name, builtin, enabled: isFeedOn(settings, id), available: true, provider: info.provider,
-      options: info.options.map(option => ({
-        key: option.key, title: localized(option.title, NAME_MAX)!, description: localized(option.description, DESCRIPTION_MAX),
-        chosen: settings.feedOptions[id]?.[option.key]?.length ?? 0,
-      })),
-    }))
+    const present: FeedView[] = [...this.entries.entries()].map(([id, { info, builtin, error }]) => {
+      const enabled = isFeedOn(settings, id)
+      return {
+        id, name: info.name, builtin, enabled, available: true, provider: info.provider,
+        error: enabled ? error : null, inbox: null,
+        options: info.options.map(option => ({
+          key: option.key, title: localized(option.title, NAME_MAX)!, description: localized(option.description, DESCRIPTION_MAX),
+          chosen: settings.feedOptions[id]?.[option.key]?.length ?? 0,
+        })),
+      }
+    })
     const absent: FeedView[] = Object.entries(knownFeeds).filter(([id]) => !this.entries.has(id) && !BUILTIN_FEEDS.includes(id))
-      .map(([id, known]) => ({ id, name: known.name, builtin: false, enabled: isFeedOn(settings, id), available: false, provider: known.provider, options: [] }))
+      .map(([id, known]) => ({
+        id, name: known.name, builtin: false, enabled: isFeedOn(settings, id),
+        available: false, provider: known.provider, options: [], error: null, inbox: null,
+      }))
     return [...present, ...absent]
   }
 
@@ -237,9 +251,21 @@ export class Feeds {
       if (JSON.stringify(cursor) !== JSON.stringify(previous)) {
         await patchState(store, current => ({ cursors: { ...current.cursors, [id]: cursor } }))
       }
+      this.settle(entry, null)
     } catch (error) {
-      if (!entry.abort.signal.aborted) this.home.logger.warn(`superagent: feed ${id} poll failed: ${String(error)}`)
+      if (entry.abort.signal.aborted) return
+      this.home.logger.warn(`superagent: feed ${id} poll failed: ${String(error)}`)
+      this.settle(entry, error)
     }
+  }
+
+  /** 记下这一轮的结果：命令没确认当场提示，其余失败连续 {@link FAILING_ROUNDS} 轮才提示；问题变了时通知设置页。 */
+  private settle(entry: Entry, error: unknown): void {
+    entry.failures = error === null ? 0 : entry.failures + 1
+    const next: FeedError | null = error instanceof CommandNotApproved ? 'command-changed' : entry.failures >= FAILING_ROUNDS ? 'failing' : null
+    if (next === entry.error) return
+    entry.error = next
+    this.onChange()
   }
 
   /** 写进存储里还没有的事件，交给 `onNew`。同一批里的重复（GitLab 两路读到同一条评论）也只算一次。 */
@@ -269,7 +295,7 @@ export class MessageFeeds extends Service implements MessageFeedsService {
   }
 
   register(feed: MessageFeed): () => void {
-    if (BUILTIN_FEEDS.includes(feed?.id)) throw new Error(`feed id is reserved: ${feed.id}`)
+    if (BUILTIN_FEEDS.includes(feed?.id) || feed?.id?.startsWith(INBOX_PREFIX)) throw new Error(`feed id is reserved: ${feed.id}`)
     return this.registry.add(feed)
   }
 }

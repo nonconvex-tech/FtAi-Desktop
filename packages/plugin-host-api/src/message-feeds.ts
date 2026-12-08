@@ -57,7 +57,7 @@ export interface FeedOption {
 
 /** 一个消息来源。 */
 export interface MessageFeed<Cursor = unknown> {
-  /** 小写字母、数字、`-`、`_`，最长 64；同一个 id 同时只能注册一个。 */
+  /** 小写字母、数字、`-`、`_`，最长 64；同一个 id 同时只能注册一个。`git`、`inbox` 与 `inbox-` 开头的留给主动助理的内置来源。 */
   id: string
   /** 设置页显示的名字。 */
   name: string | LocalizedText

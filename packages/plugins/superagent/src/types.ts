@@ -172,7 +172,7 @@ export interface SetupView {
   repos: string[]
   /** 勾选仓库用到的 GitLab 地址与连接状态。 */
   hosts: GitHostView[]
-  /** 来源与开关：内置的、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
+  /** 来源与开关：内置的、收件箱的子来源、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
   feeds: FeedView[]
   /** 收件箱目录的绝对路径（设置页显示，用户往这里放文件）。 */
   inbox: string
@@ -200,7 +200,17 @@ export interface FeedChoice {
   label: string
 }
 
-/** 一个来源：`builtin` 的名字由界面按 id 翻译，注册的显示 `name`。 */
+/** 来源的问题：连续几轮读取失败，或取消息的命令改过、要用户关掉再打开确认。 */
+export type FeedError = 'failing' | 'command-changed'
+
+/** 收件箱子来源的文件夹与取消息的命令（没有命令时为 null）。 */
+export interface InboxSourceView {
+  folder: string
+  command: string | null
+  intervalMinutes: number
+}
+
+/** 一个来源：Git 与收件箱根目录（`builtin` 且 id 为 `git`、`inbox`）的名字由界面按 id 翻译，其余显示 `name`。 */
 export interface FeedView {
   id: string
   name: string | Localized
@@ -211,6 +221,10 @@ export interface FeedView {
   /** 提供它的插件的名字；没给时为 null。 */
   provider: Localized | null
   options: FeedOptionView[]
+  /** 开着时的问题；关着的不提示。 */
+  error: FeedError | null
+  /** 收件箱的子来源才有。 */
+  inbox: InboxSourceView | null
 }
 
 declare module '@ftai/plugin-sdk/host'
