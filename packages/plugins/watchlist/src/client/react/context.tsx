@@ -467,12 +467,13 @@ export function usePagedCandles(
     [pager, symbol, interval, adjust, enabled, state.account, state.generation],
   );
   const block = useQuotedSeries(result.block, symbol, interval, adjust);
-  const loadEarlier = () => {
+  /** 往前翻一页；返回是否并入了更早的 K 线（在途、到头、失败或没启用时为 false）。 */
+  const loadEarlier = async (): Promise<boolean> => {
     if (!enabled || interval === "intraday" || result.block.status !== "ready")
-      return;
-    void pager.loadEarlier(symbol, interval, zoomed).then((series) => {
-      if (series) result.update(series);
-    });
+      return false;
+    const series = await pager.loadEarlier(symbol, interval, zoomed);
+    if (series) result.update(series);
+    return !!series;
   };
   const drawingPages = useRef(0);
   // 补页失败进入退避后没有别的依赖会变（轮询只刷新尾部），到期时靠它把下面的 effect 再触发一次。

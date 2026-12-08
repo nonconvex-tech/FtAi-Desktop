@@ -12,7 +12,11 @@ import {
   stockChartOptions,
   useOpenInApp,
 } from '@ftai/plugin-sdk/app'
-import { isMinuteInterval, type StockInterval } from "@ftai/market-data";
+import {
+  isMinuteInterval,
+  shanghaiMonthRange,
+  type StockInterval,
+} from "@ftai/market-data";
 import {
   CANDLE_OVERLAY_OPTIONS,
   createDefaultChartSelection,
@@ -393,6 +397,17 @@ export function Detail({
     });
   }, [candleAdjust]);
   // 日 K（周 K）上双击的那一根，非 null 时弹出那一天（那一周）的分时；同时只有一个。
+  // 月 K 上双击的那个月 [start, end)：切到日 K 后由图表翻页、缩放到这个月，完成即清空；离开日 K 或换标的也清空，
+  // 否则翻页没完成就换标的时，旧月份会缩放新标的的图。
+  const [monthFocus, setMonthFocus] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
+  const focusSymbol = useRef(symbol);
+  useEffect(() => {
+    if (interval !== "1d" || focusSymbol.current !== symbol) setMonthFocus(null);
+    focusSymbol.current = symbol;
+  }, [symbol, interval]);
   const [dayIntraday, setDayIntraday] = useState<{
     candle: StockChartCandle;
     week: boolean;
@@ -622,11 +637,21 @@ export function Detail({
         candleRangeMenu={!isMinuteInterval(interval)}
         candleInitialCount={minuteInitialCandles(interval)}
         candleMarks={candleMarks}
-        // 月 K 一根太长不弹；日 K 弹当日分时、周 K 弹那一周的多日分时；分钟周期本身已是日内，不弹。
+        // 日 K 弹当日分时、周 K 弹那一周的多日分时，月 K 切到日 K 并缩放到那个月；分钟周期本身已是日内，不弹。
         onCandleDblclick={(candle) => {
           if (interval === "1d" || interval === "1w")
             setDayIntraday({ candle, week: interval === "1w" });
+          if (interval === "1mo") {
+            setMonthFocus(shanghaiMonthRange(candle.closeTimeMillis));
+            ui.updateDetail(symbol, (value) => {
+              const zooms = { ...value.zooms };
+              delete zooms["1d"];
+              return { ...value, interval: "1d", zooms };
+            });
+          }
         }}
+        focus={interval === "1d" ? monthFocus : null}
+        onFocused={() => setMonthFocus(null)}
         zoom={chartState.zooms[interval] ?? null}
         onRange={(range) =>
           ui.updateDetail(symbol, (value) => {
