@@ -3,6 +3,7 @@ import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { ExternalBrowserFeature } from "./browser/external/feature";
 import { resolveExtensionDirectory } from "./browser/external/extension-directory";
+import { browserHostSocketPath } from "./browser/external/socket-path";
 import { getLocalServiceMonitor } from "./browser/browser-local-service-monitor";
 import { APP_INTERNAL_NAME } from "@shared/app-name";
 import { WindowManager } from "./window-manager";
@@ -68,15 +69,17 @@ if (!gotTheLock) {
   const browserChannel = __FTAI_BROWSER_CHANNEL__;
   // 开发 runner 直接启动 dist-electron/main/index.js，getAppPath() 指向该目录而非仓库。
   // 以打包入口定位仓库，避免安装依赖终端当前目录；正式包仍从 resources 取随包宿主。
+  const browserHostName = process.platform === "win32" ? "ftai-browser-host.exe" : "ftai-browser-host";
   const browserHostBinary = app.isPackaged
-    ? join(process.resourcesPath, "binaries", "ftai-browser-host")
-    : resolve(__dirname, "../../binaries/ftai-browser-host");
+    ? join(process.resourcesPath, "binaries", browserHostName)
+    : resolve(__dirname, `../../binaries/${browserHostName}`);
 
   // 外部 Chrome 的连接归主进程所有；Renderer 刷新不会影响宿主端口。开不开跟随管理端开关（能力键 `@ftai/browser-extension`）：
   // 渲染进程拿到可用性后经 setEnabled 告诉功能对象，开时才建 socket 服务、本机组件安装器与其余外部浏览器 IPC，关着时什么都不建、
   // 不装也不删已有清单。启动时一律关着，所以本机组件的准备总在窗口加载之后，不拖慢启动。
+  const ftaiHome = process.env.FTAI_HOME || join(homedir(), ".ftai");
   const externalBrowser = new ExternalBrowserFeature({
-    socketPath: join(process.env.FTAI_HOME || join(homedir(), ".ftai"), "browser-host.sock"),
+    socketPath: browserHostSocketPath(ftaiHome, process.platform),
     appVersion: app.getVersion(),
     platform: process.platform,
     channel: browserChannel,

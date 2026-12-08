@@ -64,8 +64,12 @@ export async function scanChromeExtension(options: { channel: BrowserChannel; ch
   return { installed, source };
 }
 
-/** macOS 上 Google Chrome 的用户数据目录（各配置目录与 External Extensions 都在它下面）。 */
-export function defaultChromeDirectory(): string {
+/** Google Chrome 的用户数据目录：macOS 在 Library/Application Support 下，Windows 在 %LOCALAPPDATA%\Google\Chrome\User Data。 */
+export function defaultChromeDirectory(platform: NodeJS.Platform = process.platform): string {
+  if (platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+    return join(localAppData, "Google", "Chrome", "User Data");
+  }
   return join(homedir(), "Library", "Application Support", "Google", "Chrome");
 }
 

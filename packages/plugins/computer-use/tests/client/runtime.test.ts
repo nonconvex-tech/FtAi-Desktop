@@ -241,4 +241,19 @@ describe('电脑操控设置页的状态与动作', () => {
     expect(snapshot.apps).toEqual([safari, notes])
     expect(snapshot.error).toBe('internal')
   })
+
+  it('skipSystemPermissions（Windows）跳过系统权限查询与切窗刷新，只读写始终允许的应用名单', async () => {
+    const fake = fakeRemote({ apps: [safari], system: () => failed() })
+    const runtime = createComputerUseRuntime(fake.remote, () => {}, () => {}, {
+      skipSystemPermissions: true,
+    })
+
+    await runtime.load()
+    await runtime.refreshPermissions()
+
+    expect(fake.calls.system).toBe(0)
+    expect(fake.calls.list).toBe(1)
+    expect(runtime.getSnapshot().apps).toEqual([safari])
+    expect(runtime.getSnapshot().error).toBeNull()
+  })
 })

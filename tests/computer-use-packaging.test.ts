@@ -99,14 +99,20 @@ describe("安装说明里的小程序路径", () => {
     expect(install.paths.computerUse).toBe("FtAi Computer Use.app");
   });
 
-  it("打包版非 macOS 不给小程序路径（小程序只存在于 macOS）", () => {
-    const install = packagedInstall({
+  it("打包版 Windows 给相对 binaries 的可执行文件名，Linux 不给", () => {
+    const winInstall = packagedInstall({
       platform: "win32",
       executable: "FtAi Desktop",
       version: "0.0.0",
     });
+    expect(winInstall.paths.computerUse).toBe("ftai-computer-use.exe");
 
-    expect(install.paths.computerUse).toBeUndefined();
+    const linuxInstall = packagedInstall({
+      platform: "linux",
+      executable: "FtAi Desktop",
+      version: "0.0.0",
+    });
+    expect(linuxInstall.paths.computerUse).toBeUndefined();
   });
 
   it("开发版装了 Dev.app 时给出绝对路径", () => {

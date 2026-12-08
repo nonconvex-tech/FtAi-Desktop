@@ -28,6 +28,12 @@ const zhCN = {
       description: '判断你是否正在使用键鼠、从而让路给你，需要它。',
     },
   },
+  // Windows 桌面会话没有 macOS 的三项系统隐私开关，用一行简洁说明替代权限卡片
+  windowsNote: {
+    title: '系统权限',
+    description: 'Windows 桌面会话内可直接使用，无需额外开启隐私权限；受系统安全限制，以管理员身份运行的应用窗口暂不支持操控。',
+    status: '就绪',
+  },
   // 画中画：真实屏幕上的光标开关
   cursor: {
     title: '在屏幕上显示操控光标',
@@ -47,6 +53,7 @@ const zhCN = {
   },
   errors: {
     internal: '读取权限状态失败，请重试。',
+    loadApps: '读取始终允许的应用失败，请重试。',
     permissionDenied: '没有完成授权，请在系统设置里手动开启。',
   },
   // 对话「来源」卡片里的区块：本对话已允许的应用

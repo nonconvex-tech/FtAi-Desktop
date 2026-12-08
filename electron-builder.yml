@@ -39,6 +39,9 @@ extraResources:
       # 不写进 mac.binaries——@electron/osx-sign 会自己发现嵌套的 .app 并签名。
       # filter 只匹配文件，写目录名匹配不到任何东西，必须用通配把包里的文件逐个收进来。
       - "FtAi Computer Use.app/**/*"
+      - "ftai-computer-use.exe"
+      # Windows Chrome 原生消息宿主（macOS 无扩展名版本仍在 mac.extraResources 单独声明）
+      - "ftai-browser-host.exe"
       - "ftai-keyring.node"
   # 应用自带的 Skill 与能力包，随 Rust 宿主分发（位置记在宿主的安装说明里）
   - from: apps/rust-host/builtin

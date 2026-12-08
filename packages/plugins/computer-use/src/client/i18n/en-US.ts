@@ -2,7 +2,7 @@ import type { ComputerUseMessages } from './zh-CN.ts'
 
 const enUS = {
   title: 'Computer use',
-  description: 'Let the model read and operate apps on this Mac. Whether it asks first depends on the permission settings of the conversation; it asks by default, and never asks for apps in Always allowed apps.',
+  description: 'Let the model read and operate apps on this computer. Whether it asks first depends on the permission settings of the conversation; it asks by default, and never asks for apps in Always allowed apps.',
   loading: 'Reading permission status…',
   permissions: {
     title: 'System permissions',
@@ -29,6 +29,11 @@ const enUS = {
       description: 'Needed to tell when you are using the keyboard or mouse and step aside.',
     },
   },
+  windowsNote: {
+    title: 'System permissions',
+    description: 'Ready to use in your Windows desktop session without extra privacy switches. Windows running as administrator cannot be controlled due to system security restrictions.',
+    status: 'Ready',
+  },
   cursor: {
     title: 'Show the control cursor on screen',
     description: 'While controlling an app, show a dot on the controlled window where it is acting. The cursor in Picture in Picture is not affected.',
@@ -47,6 +52,7 @@ const enUS = {
   },
   errors: {
     internal: 'Could not read the permission status. Please try again.',
+    loadApps: 'Could not read always-allowed apps. Please try again.',
     permissionDenied: 'The permission was not granted. Turn it on manually in System Settings.',
   },
   sessionGrants: {

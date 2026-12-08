@@ -49,3 +49,23 @@ pub const DEFAULT_MAX_EDGE: u32 = 1568;
 /// 一行请求最多多少字节（不含结尾的换行）。超过的回 -32600（`id` 为 null）并断开这个连接，
 /// 防止对端发一行永不结束的数据把小程序的内存撑满。1 MiB，无依据。
 pub const MAX_LINE_BYTES: usize = 1 << 20;
+
+/// 把 socket 路径确定性地映射成 Windows Named Pipe 名称（`\\.\pipe\ftai-cu-<hash>`）。
+///
+/// 小程序服务端、宿主插件与 `cu-cli` 共用同一份规则：
+/// - 已经以 `\\.\pipe\` 开头的路径原样返回；
+/// - 其余路径按规范化小写 UTF-8 做 FNV-1a 64 位哈希，既支持默认路径（正式/开发版自动分开），
+///   也支持测试经 `--socket <临时文件路径>` 指定独立实例，同时保留磁盘路径供锁文件与截图目录派生。
+pub fn windows_pipe_name(socket_path: &std::path::Path) -> String {
+    let raw = socket_path.to_string_lossy();
+    if raw.starts_with(r"\\.\pipe\") || raw.starts_with("//./pipe/") {
+        return raw.replace('/', "\\");
+    }
+    let normalized = raw.replace('/', "\\").to_lowercase();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in normalized.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!(r"\\.\pipe\ftai-cu-{hash:016x}")
+}

@@ -370,6 +370,93 @@ fn 合成滚轮投递失败_报_action_unsupported() {
     assert_eq!(business_code(&reply), "action_unsupported", "{reply}");
 }
 
+#[test]
+fn 坐标滚动不依赖_app_state_与无障碍滚动动作_直接按窗口坐标投递滚轮() {
+    // 自绘应用（DirectUI / GPUI / Canvas）往往没有可滚的无障碍元素：
+    // 传入窗口内 point 时应跳过编号表与 AXScroll 校验，直接换算为屏幕坐标投递滚轮并回传落点。
+    let system = textedit(window_with_controls(), TEXTEDIT).with_raw_wheel_failure();
+    let wheeled = system.wheeled.clone();
+    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
+
+    let reply = call(
+        &service,
+        "app.scroll",
+        Some(json!({
+            "bundle_id": TEXTEDIT,
+            "window_id": DOC_WINDOW,
+            "point": { "x": 120.0, "y": 160.0 },
+            "direction": "down",
+            "amount": 2
+        })),
+    );
+
+    assert!(reply.get("error").is_none(), "坐标滚动应成功：{reply}");
+    assert_eq!(reply["result"]["method"], "mouse");
+    assert_eq!(reply["result"]["landing"]["x"], 120.0);
+    assert_eq!(reply["result"]["landing"]["y"], 160.0);
+    let recorded = wheeled.lock().unwrap();
+    assert_eq!(recorded.len(), 1, "应投递一次滚轮：{recorded:?}");
+    // window_node 默认窗口原点为 (100, 200)，局部 (120, 160) 应换算成屏幕 (220, 360)。
+    assert_eq!(recorded[0].0.x, 220.0);
+    assert_eq!(recorded[0].0.y, 360.0);
+    assert_eq!(recorded[0].1, 0);
+    assert!(recorded[0].2 > 0, "down 方向 dy 应为正：{recorded:?}");
+}
+
+#[test]
+fn 滚动参数_element_与_point_必须二选一且坐标不能越界() {
+    let system = textedit(window_with_controls(), TEXTEDIT);
+    let wheeled = system.wheeled.clone();
+    let service = Service::new(system, test_limits(), PeerCheck::SameUser);
+
+    // 都不给 → -32602
+    let neither = call(
+        &service,
+        "app.scroll",
+        Some(json!({
+            "bundle_id": TEXTEDIT,
+            "window_id": DOC_WINDOW,
+            "direction": "down"
+        })),
+    );
+    assert_eq!(neither["error"]["code"], -32602, "{neither}");
+
+    // 两个都给 → -32602
+    let both = call(
+        &service,
+        "app.scroll",
+        Some(json!({
+            "bundle_id": TEXTEDIT,
+            "window_id": DOC_WINDOW,
+            "element": 1,
+            "point": { "x": 10.0, "y": 10.0 },
+            "direction": "down"
+        })),
+    );
+    assert_eq!(both["error"]["code"], -32602, "{both}");
+
+    // 坐标在窗口外 → element_not_actionable
+    let outside = call(
+        &service,
+        "app.scroll",
+        Some(json!({
+            "bundle_id": TEXTEDIT,
+            "window_id": DOC_WINDOW,
+            "point": { "x": 9999.0, "y": 9999.0 },
+            "direction": "down"
+        })),
+    );
+    assert_eq!(
+        business_code(&outside),
+        "element_not_actionable",
+        "{outside}"
+    );
+    assert!(
+        wheeled.lock().unwrap().is_empty(),
+        "非法参数与越界坐标均不许投滚轮"
+    );
+}
+
 // ---------- 边界 ----------
 
 #[test]

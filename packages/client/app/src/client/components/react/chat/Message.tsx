@@ -77,7 +77,11 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
     const session = state.sessions.get(message.sessionId)
     return session ? resolveSessionWorkspace(session, [...state.projects]).cwd || undefined : undefined
   })
-  const reasoning = useStore(application.workspace.store, state => state.showReasoning), [open, setOpen] = useState(false), [expanded, setExpanded] = useState(false)
+  const reasoning = useStore(application.workspace.store, state => state.showReasoning)
+  const debugMode = useStore(application.foundation.preferences.store, state => state.debugMode)
+  const [open, setOpen] = useState(debugMode), [expanded, setExpanded] = useState(false)
+  // 切换调试模式时同步折叠态：开启默认展开轨迹方便排查，关闭收回保持清爽。
+  useEffect(() => { setOpen(debugMode) }, [debugMode])
   const working = message.status === 'streaming' || entry.turnProgressAnchor
   const turnStart = entry.turnStartedAt ?? message.createdAt
   const turnEnd = message.endedAt ?? message.lastActivityAt ?? turnStart

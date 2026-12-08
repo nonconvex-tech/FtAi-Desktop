@@ -853,6 +853,11 @@ pub trait System: Send + Sync + 'static {
     /// 所以组合键必须走这条，并且由服务层先确认目标应用就在前台。
     fn post_key_global(&self, key: KeyName, modifiers: &[KeyModifier]) -> Result<(), SystemError>;
 
+    /// `app.paste` 粘贴时使用的修饰键：macOS 与假系统默认 `Cmd`（Cmd+V），Windows 覆写为 `Ctrl`（Ctrl+V）。
+    fn paste_modifier(&self) -> KeyModifier {
+        KeyModifier::Cmd
+    }
+
     /// 最近有没有「不是本进程投的」键鼠输入。
     ///
     /// 判据是系统事件流里事件的来源进程号，不用空闲计时器：本进程投递的事件同样会刷新
@@ -917,6 +922,22 @@ pub trait System: Send + Sync + 'static {
     /// 投一次原始点击（按下、抬起各一个事件，按 `count` 连点），定向给 `click.pid`。这一步不动光标，
     /// 光标由服务层瞬移（`warp_cursor`）。
     fn post_raw_click(&self, click: RawClick) -> Result<(), SystemError>;
+
+    /// 原始点击（`post_raw_click`）是否经全局真实光标投递（Windows `SendInput` 为真；macOS 定向事件为假）。
+    ///
+    /// 为真时，`raw_click` 必须把落点传给 `in_foreground`：激活后将指定 `window_id` 抬到最上层并校验
+    /// 落点处最上层确实是它（防止点到遮挡窗口），同时在点击前后保存并恢复用户的鼠标光标位置。
+    fn raw_click_uses_real_cursor(&self) -> bool {
+        false
+    }
+
+    /// 系统是否支持将键盘事件定向投递给指定后台进程（不要求目标应用在前台）。
+    ///
+    /// macOS 通过 `CGEventPostToPid` 支持定向投递（默认 `true`）；Windows 仅有全局 `SendInput`
+    /// 通道、没有可靠的跨进程后台键盘投递，覆写为 `false`，使打字与按键始终经 `in_foreground` 短抢前台。
+    fn supports_directed_input(&self) -> bool {
+        true
+    }
 
     /// 投一次后台滚轮，定向给 `wheel.pid`，光标不动。
     fn post_raw_wheel(&self, wheel: RawWheel) -> Result<(), SystemError>;

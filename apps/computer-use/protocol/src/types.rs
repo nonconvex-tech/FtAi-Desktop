@@ -652,13 +652,18 @@ pub struct AppTypeTextParams {
 
 // ---------- app.scroll ----------
 
+/// 给 `element` 就在这个元素上优先写滚动条、不行再投滚轮；给 `point` 就在窗口内该坐标直接投滚轮
+/// （适用于自绘/Canvas 等未暴露可滚无障碍元素的区域）；两者只能给一个（由服务层校验）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppScrollParams {
     pub bundle_id: String,
     pub window_id: u32,
-    /// 滚哪个元素。必填：服务层不替调用方猜滚哪个区域——一个窗口里可能有多个
-    /// 可滚区域（如访达的侧边栏与文件列表），猜错了会连同「成功」一起报错。
-    pub element: u32,
+    /// 滚哪个元素；与 `point` 二选一。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub element: Option<u32>,
+    /// 滚轮落点（窗口内坐标，由插件按截图比例换算）；与 `element` 二选一。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<Point>,
     pub direction: ScrollDirection,
     /// 滚几步，每步为可滚范围的 1/10；不给时滚 1 步。
     #[serde(default, skip_serializing_if = "Option::is_none")]

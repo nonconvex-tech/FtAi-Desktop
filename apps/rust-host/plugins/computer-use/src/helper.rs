@@ -15,31 +15,30 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde_json::Value;
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use cu_protocol::{Request, Response, RpcError};
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use serde_json::json;
-/// 传输与超时只对 Unix socket 有意义：小程序只有 macOS 版，别的平台的实现见文件末尾。
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::sync::atomic::Ordering;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use std::time::Duration;
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 #[cfg(unix)]
 use tokio::net::UnixStream;
 #[cfg(unix)]
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 
-/// 拉起小程序之后等它把 socket 建出来：与开发工具 `cu-cli` 一样等 5 秒（无依据，照它的做法）。
-#[cfg(unix)]
+/// 拉起小程序之后等它把 socket / Named Pipe 建出来：与开发工具 `cu-cli` 一样等 5 秒（无依据，照它的做法）。
+#[cfg(any(unix, windows))]
 const LAUNCH_WAIT: Duration = Duration::from_secs(5);
-/// 拉起之后轮询 socket 的间隔：同样照 `cu-cli`（100 毫秒）。
-#[cfg(unix)]
+/// 拉起之后轮询连接的间隔：同样照 `cu-cli`（100 毫秒）。
+#[cfg(any(unix, windows))]
 const LAUNCH_POLL: Duration = Duration::from_millis(100);
 /// 等一次调用的回复最多多久。小程序自己的请求时限是 10 秒，再留着启动应用与截图的时间，
 /// 取 `cu-cli` 的 30 秒（无依据，照它的做法）。
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 正式版小程序的 socket 路径：本用户临时目录下的 `ftai-cu.sock`。
@@ -62,11 +61,20 @@ pub fn default_socket() -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(directory).join(cu_protocol::SOCKET_FILE_NAME))
 }
 
-/// 非 unix 上没有小程序，也就没有 socket。运行时的 `platform_supported` 只在 macOS 14 以上
-/// 注册工具，正常走不到这里；留着同名函数是为了让插件的其余代码照常编译。
-#[cfg(not(unix))]
+/// Windows 正式版小程序的磁盘锚点路径（用于派生 Named Pipe 名称）：`%LOCALAPPDATA%\Temp\ftai-cu.sock`。
+#[cfg(windows)]
 pub fn default_socket() -> anyhow::Result<PathBuf> {
-    anyhow::bail!("FtAi Computer Use is only available on macOS")
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(|base| PathBuf::from(base).join("Temp"))
+        .unwrap_or_else(std::env::temp_dir);
+    Ok(dir.join(cu_protocol::SOCKET_FILE_NAME))
+}
+
+/// 其他平台没有小程序。
+#[cfg(not(any(unix, windows)))]
+pub fn default_socket() -> anyhow::Result<PathBuf> {
+    anyhow::bail!("FtAi Computer Use is only available on macOS and Windows")
 }
 
 /// 失败的那次调用，请求走到了哪一步。
@@ -94,10 +102,9 @@ pub struct HelperError {
 }
 
 pub struct HelperClient {
-    // 非 unix 上这个结构体只作为类型存在（`connect` 直接返回错误），字段不会被读到。
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
     socket: PathBuf,
-    #[cfg_attr(not(unix), allow(dead_code))]
+    #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
     next_id: Arc<AtomicU64>,
 }
 
@@ -224,7 +231,7 @@ impl HelperClient {
     }
 }
 
-/// 一次「一次请求、多次回复」的调用（画中画的 `view.stream`）：一条独占的连接，按行读回复。
+/// 一次「一次请求、多次回复」的调用（画中画的 `view.stream` / `view.watch`）：一条独占的连接，按行读回复。
 ///
 /// 丢弃它就关掉连接，小程序随之停止取流、释放资源（宿主协议的取消订阅就是丢弃它）。
 pub struct HelperStream {
@@ -233,6 +240,13 @@ pub struct HelperStream {
     /// 写端要留着：只关读端不会让小程序看到断开。
     #[cfg(unix)]
     _writer: OwnedWriteHalf,
+    #[cfg(windows)]
+    lines: tokio::io::Lines<
+        BufReader<tokio::io::ReadHalf<tokio::net::windows::named_pipe::NamedPipeClient>>,
+    >,
+    /// Windows Named Pipe 写端同样要保留到整条流丢弃时才一并释放，确保小程序能通过 `PeekNamedPipe` 感知断开。
+    #[cfg(windows)]
+    _writer: tokio::io::WriteHalf<tokio::net::windows::named_pipe::NamedPipeClient>,
 }
 
 #[cfg(unix)]
@@ -299,14 +313,80 @@ impl HelperClient {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+impl HelperStream {
+    /// 读取 Named Pipe 推送的下一行 JSON-RPC 响应（协议语义与 Unix 版本完全一致）。
+    pub async fn next(&mut self) -> Result<Option<Value>, HelperError> {
+        let line = self.lines.next_line().await.map_err(|error| {
+            transport(
+                Delivery::Lost,
+                format!("could not read the stream: {error}"),
+            )
+        })?;
+        let Some(line) = line else {
+            return Ok(None);
+        };
+        let response: Response = serde_json::from_str(line.trim_end()).map_err(|error| {
+            transport(
+                Delivery::Lost,
+                format!("the stream line is not valid JSON: {error}"),
+            )
+        })?;
+        if let Some(error) = response.error {
+            return Err(answered(error));
+        }
+        Ok(Some(response.result.unwrap_or(Value::Null)))
+    }
+}
+
+#[cfg(windows)]
+impl HelperClient {
+    /// Windows 经独占 Named Pipe 连接开启 `view.stream` / `view.watch` 持续推送。
+    pub fn stream(
+        &self,
+        method: Method,
+        params: Value,
+    ) -> BoxFuture<'static, Result<HelperStream, HelperError>> {
+        let socket = self.socket.clone();
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        async move {
+            let pipe_name = cu_protocol::windows_pipe_name(&socket);
+            let request = Request::new(json!(id), method, Some(params));
+            let mut line = serde_json::to_string(&request)
+                .map_err(|error| not_sent(format!("could not encode the request: {error}")))?;
+            line.push('\n');
+
+            let client = open_named_pipe(&pipe_name).await.map_err(|error| {
+                not_sent(format!(
+                    "could not connect to the computer-use helper ({pipe_name}): {error}"
+                ))
+            })?;
+            let (reader, mut writer) = tokio::io::split(client);
+            writer
+                .write_all(line.as_bytes())
+                .await
+                .map_err(|error| not_sent(format!("could not send the request: {error}")))?;
+            writer
+                .flush()
+                .await
+                .map_err(|error| not_sent(format!("could not flush the request: {error}")))?;
+            Ok(HelperStream {
+                lines: BufReader::new(reader).lines(),
+                _writer: writer,
+            })
+        }
+        .boxed()
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 impl HelperStream {
     pub async fn next(&mut self) -> Result<Option<Value>, HelperError> {
         Ok(None)
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 impl HelperClient {
     pub fn stream(
         &self,
@@ -315,7 +395,7 @@ impl HelperClient {
     ) -> BoxFuture<'static, Result<HelperStream, HelperError>> {
         async move {
             Err(not_sent(
-                "the computer-use helper is only available on macOS".to_string(),
+                "the computer-use helper is only available on macOS and Windows".to_string(),
             ))
         }
         .boxed()
@@ -339,7 +419,7 @@ pub(crate) fn not_sent(message: String) -> HelperError {
 }
 
 /// 小程序回的一行错误。
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 fn answered(error: RpcError) -> HelperError {
     HelperError {
         code: error.business_code(),
@@ -350,15 +430,150 @@ fn answered(error: RpcError) -> HelperError {
     }
 }
 
-/// 非 unix 平台没有小程序（它只有 macOS 版）。这里给同名的方法只为让插件在 Windows 上照常编译：
-/// 运行时的 `platform_supported` 只在 macOS 14 以上注册工具，工具走不到这几个方法。
-#[cfg(not(unix))]
+/// Windows：经 Named Pipe 连上并调用 `ftai-computer-use.exe`。
+#[cfg(windows)]
+impl HelperClient {
+    pub fn connect(
+        socket: PathBuf,
+        app: Option<PathBuf>,
+    ) -> BoxFuture<'static, anyhow::Result<HelperClient>> {
+        async move {
+            let pipe_name = cu_protocol::windows_pipe_name(&socket);
+            if open_named_pipe(&pipe_name).await.is_ok() {
+                return Ok(HelperClient {
+                    socket,
+                    next_id: Arc::new(AtomicU64::new(1)),
+                });
+            }
+            let Some(app) = app else {
+                anyhow::bail!("FtAi Computer Use is not running ({pipe_name})");
+            };
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            std::process::Command::new(&app)
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(|error| anyhow::anyhow!("could not start {}: {error}", app.display()))?;
+
+            let deadline = tokio::time::Instant::now() + LAUNCH_WAIT;
+            loop {
+                if open_named_pipe(&pipe_name).await.is_ok() {
+                    return Ok(HelperClient {
+                        socket,
+                        next_id: Arc::new(AtomicU64::new(1)),
+                    });
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    anyhow::bail!("FtAi Computer Use did not come up in time ({pipe_name})");
+                }
+                tokio::time::sleep(LAUNCH_POLL).await;
+            }
+        }
+        .boxed()
+    }
+
+    pub fn call(
+        &self,
+        method: Method,
+        params: Value,
+    ) -> BoxFuture<'static, Result<Value, HelperError>> {
+        self.call_from(method, params, None)
+    }
+
+    /// 同 [`HelperClient::call`]，请求最外层带上是哪个对话（`caller`）；不给就不带。
+    pub fn call_from(
+        &self,
+        method: Method,
+        params: Value,
+        caller: Option<Caller>,
+    ) -> BoxFuture<'static, Result<Value, HelperError>> {
+        let socket = self.socket.clone();
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        async move {
+            let pipe_name = cu_protocol::windows_pipe_name(&socket);
+            let request = Request {
+                caller,
+                ..Request::new(json!(id), method, Some(params))
+            };
+            let mut line = serde_json::to_string(&request)
+                .map_err(|error| not_sent(format!("could not encode the request: {error}")))?;
+            line.push('\n');
+
+            let client = open_named_pipe(&pipe_name).await.map_err(|error| {
+                not_sent(format!(
+                    "could not connect to FtAi Computer Use ({pipe_name}): {error}"
+                ))
+            })?;
+            // 写端保留到读完回复：提前释放会让服务端通过 PeekNamedPipe 判定客户端断开而放弃执行。
+            let (reader, mut writer) = tokio::io::split(client);
+            writer
+                .write_all(line.as_bytes())
+                .await
+                .map_err(|error| not_sent(format!("could not send the request: {error}")))?;
+            writer
+                .flush()
+                .await
+                .map_err(|error| not_sent(format!("could not flush the request: {error}")))?;
+            // 从这里起请求已完整写出：之后的断连与超时都不能归为未送达。
+            let lost = |message| transport(Delivery::Lost, message);
+            let mut reply = String::new();
+            let mut reader = BufReader::new(reader);
+            let read = reader.read_line(&mut reply);
+            tokio::time::timeout(REPLY_TIMEOUT, read)
+                .await
+                .map_err(|_| {
+                    transport(
+                        Delivery::TimedOut,
+                        "FtAi Computer Use did not reply in time".to_string(),
+                    )
+                })?
+                .map_err(|error| lost(format!("could not read the reply: {error}")))?;
+            if reply.trim_end().is_empty() {
+                return Err(lost("FtAi Computer Use closed the connection".to_string()));
+            }
+            let response: Response = serde_json::from_str(reply.trim_end())
+                .map_err(|error| lost(format!("the reply is not valid JSON: {error}")))?;
+            if let Some(error) = response.error {
+                return Err(answered(error));
+            }
+            Ok(response.result.unwrap_or(Value::Null))
+        }
+        .boxed()
+    }
+}
+
+#[cfg(windows)]
+async fn open_named_pipe(
+    pipe_name: &str,
+) -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    const ERROR_PIPE_BUSY: i32 = 231;
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(500);
+    loop {
+        match tokio::net::windows::named_pipe::ClientOptions::new().open(pipe_name) {
+            Ok(client) => return Ok(client),
+            Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(err);
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+/// 其他不支持的平台。
+#[cfg(not(any(unix, windows)))]
 impl HelperClient {
     pub fn connect(
         _socket: PathBuf,
         _app: Option<PathBuf>,
     ) -> BoxFuture<'static, anyhow::Result<HelperClient>> {
-        async move { anyhow::bail!("FtAi Computer Use is only available on macOS") }.boxed()
+        async move { anyhow::bail!("FtAi Computer Use is only available on macOS and Windows") }
+            .boxed()
     }
 
     pub fn call(
@@ -377,7 +592,7 @@ impl HelperClient {
     ) -> BoxFuture<'static, Result<Value, HelperError>> {
         async move {
             Err(not_sent(
-                "FtAi Computer Use is only available on macOS".to_string(),
+                "FtAi Computer Use is only available on macOS and Windows".to_string(),
             ))
         }
         .boxed()

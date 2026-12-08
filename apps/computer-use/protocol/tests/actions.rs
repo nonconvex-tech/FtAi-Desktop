@@ -100,22 +100,20 @@ fn 动作参数省略可选项时取默认() {
     assert_eq!(click.button, None);
     assert_eq!(click.element, Some(2));
 
-    // scroll 不给 amount 就滚 1 步（每步为可滚范围的 1/10）；element 是必填项。
+    // scroll 不给 amount 就滚 1 步（每步为可滚范围的 1/10）；支持按 element 或按 point 滚动（二选一由服务层校验）。
     let scroll: AppScrollParams = from_json(json!({
         "bundle_id": "com.apple.TextEdit", "window_id": 11, "element": 4, "direction": "down"
     }));
     assert_eq!(scroll.amount, None);
-    assert_eq!(scroll.element, 4, "element 是必填项，不是可选项");
+    assert_eq!(scroll.element, Some(4));
+    assert_eq!(scroll.point, None);
 
-    // 不给 element 直接解析失败：服务层不再替调用方猜滚哪个元素。
-    // 线上症状是窗口里有两个可滚区域时猜中侧边栏，文件列表一动不动却每次都报成功。
-    assert!(
-        serde_json::from_value::<AppScrollParams>(json!({
-            "bundle_id": "com.apple.TextEdit", "window_id": 11, "direction": "down"
-        }))
-        .is_err(),
-        "滚动必须指定 element，缺字段不能解析成功"
-    );
+    let scroll_point: AppScrollParams = from_json(json!({
+        "bundle_id": "com.apple.TextEdit", "window_id": 11,
+        "point": { "x": 120.5, "y": 240.0 }, "direction": "down"
+    }));
+    assert_eq!(scroll_point.element, None);
+    assert_eq!(scroll_point.point, Some(Point { x: 120.5, y: 240.0 }));
 
     // pressKey 不给 modifiers 就没有修饰键。
     let press: AppPressKeyParams = from_json(json!({

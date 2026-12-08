@@ -11,15 +11,19 @@
 
 use crate::BlockReason;
 
-/// FtAi 正式版与小程序自己（正式、开发版）。
-pub const SELF_APPS: [&str; 3] = [
+/// FtAi 正式版与小程序自己（正式、开发版；含 macOS 包名与 Windows 可执行文件名）。
+pub const SELF_APPS: [&str; 6] = [
     "tech.ft.ftai-desktop",
     "tech.ft.ftai-desktop.computer-use",
     "tech.ft.ftai-desktop.computer-use.dev",
+    "ftai desktop.exe",
+    "ftai-computer-use.exe",
+    "ftai-rust-host.exe",
 ];
 
-/// 固定拒绝清单：包名与原因。读取也拒，`apps.list` 照常列出并带上原因。
-pub const BLOCKED_APPS: [(&str, BlockReason); 14] = [
+/// 固定拒绝清单：包名（macOS）或可执行文件名（Windows）与原因。读取也拒，`apps.list` 照常列出并带上原因。
+pub const BLOCKED_APPS: [(&str, BlockReason); 30] = [
+    // ---------- macOS ----------
     // 钥匙串访问
     ("com.apple.keychainaccess", BlockReason::Credentials),
     // 系统的「密码」（macOS 15）
@@ -44,6 +48,26 @@ pub const BLOCKED_APPS: [(&str, BlockReason); 14] = [
         "com.apple.LocalAuthentication.UIAgent",
         BlockReason::SystemAuth,
     ),
+    // ---------- Windows ----------
+    // 密码管理器与凭据管理器
+    ("1password.exe", BlockReason::Credentials),
+    ("bitwarden.exe", BlockReason::Credentials),
+    ("keepassxc.exe", BlockReason::Credentials),
+    ("keepass.exe", BlockReason::Credentials),
+    ("lastpass.exe", BlockReason::Credentials),
+    ("dashlane.exe", BlockReason::Credentials),
+    ("enpass.exe", BlockReason::Credentials),
+    ("credentialuibroker.exe", BlockReason::Credentials),
+    // 系统设置与系统管理控制台
+    ("systemsettings.exe", BlockReason::SystemSettings),
+    ("control.exe", BlockReason::SystemSettings),
+    ("mmc.exe", BlockReason::SystemSettings),
+    ("regedit.exe", BlockReason::SystemSettings),
+    // UAC 提权弹框与登录/锁屏界面
+    ("consent.exe", BlockReason::SystemAuth),
+    ("logonui.exe", BlockReason::SystemAuth),
+    ("lockapp.exe", BlockReason::SystemAuth),
+    ("winlogon.exe", BlockReason::SystemAuth),
 ];
 
 /// 清单项 `entry` 管不管得到 `bundle_id`：两者相等，或 `bundle_id` 以「`entry`.」开头（见模块文档）。

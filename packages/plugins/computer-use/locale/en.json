@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Computer use",
-    "description": "Let the model read and operate apps on this Mac. Off by default; turn it on to review system permissions and always-allowed apps."
+    "description": "Let the model read and operate apps on this computer. Off by default; turn it on to manage permissions and always-allowed apps."
   }
 }

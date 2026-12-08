@@ -17,6 +17,8 @@ import { ModelsSettings } from "@/components/react/settings/ModelsSettings";
 import { DataSourcesSettings } from "@/components/react/settings/DataSourcesSettings";
 import { AccountSettings } from "@/components/react/settings/AccountSettings";
 import { ImportSettings } from "@/components/react/settings/ImportSettings";
+import { GeneralSettings } from "@/components/react/settings/GeneralSettings";
+import { Blocks } from "@/components/react/chat/Blocks";
 import { FeatureSlot } from "@/components/react/FeatureSlot";
 vi.mock("@/lib/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -346,4 +348,106 @@ it("托管模型扩展补充授权门禁：扩展可调用 SSO 并在授权完�
   } finally {
     unregister();
   }
+});
+
+it("通用设置中的调试模式开关控制执行轨迹的精简合并与原始详情展开", async () => {
+  const f = await fixture();
+  const { t } = f.app.foundation.messages;
+
+  await f.render(h(GeneralSettings));
+  const debugSwitch = button(t("settings.general.debugMode.title"));
+  expect(debugSwitch).toBeTruthy();
+  expect(debugSwitch.getAttribute("aria-checked")).toBe("false");
+  expect(f.app.foundation.preferences.store.getState().debugMode).toBe(false);
+
+  const blocks = [
+    {
+      type: "tool" as const,
+      item: {
+        type: "toolCall" as const,
+        id: "ts-1",
+        tool: "tool_search",
+        arguments: { query: "select:computer_hover" },
+        status: "completed" as const,
+        output: null,
+        error: null,
+        durationMs: null,
+      },
+    },
+    {
+      type: "tool" as const,
+      item: {
+        type: "toolCall" as const,
+        id: "cu-1",
+        tool: "computer_get_app_state",
+        displayTitle: "读取当前窗口",
+        arguments: {},
+        status: "completed" as const,
+        output: null,
+        error: null,
+        durationMs: null,
+      },
+    },
+    {
+      type: "tool" as const,
+      item: {
+        type: "toolCall" as const,
+        id: "img-1",
+        tool: "read_image",
+        arguments: { file_path: "../../AppData/Local/Temp/ftai-cu-dev-screenshots/window-1-0.jpg" },
+        status: "completed" as const,
+        output: null,
+        error: null,
+        durationMs: null,
+      },
+    },
+    {
+      type: "tool" as const,
+      item: {
+        type: "toolCall" as const,
+        id: "cu-2",
+        tool: "computer_hover",
+        displayTitle: "悬停 Files 按钮",
+        arguments: {},
+        status: "completed" as const,
+        output: null,
+        error: null,
+        durationMs: null,
+      },
+    },
+    {
+      type: "tool" as const,
+      item: {
+        type: "toolCall" as const,
+        id: "cu-3",
+        tool: "computer_hover",
+        displayTitle: "悬停 Terminal",
+        arguments: {},
+        status: "completed" as const,
+        output: null,
+        error: null,
+        durationMs: null,
+      },
+    },
+  ];
+
+  // 普通模式：合并为单条「已操控电脑 · 3 步」，隐藏 tool_search 与临时截图路径
+  await f.render(h("div", null, h(GeneralSettings), h(Blocks, { blocks })));
+  expect(f.el.textContent).toContain(t("chat.tool.computer.used"));
+  expect(f.el.textContent).not.toContain("tool_search");
+  expect(f.el.textContent).not.toContain("ftai-cu-dev-screenshots");
+
+  // 展开电脑操控子组后，连续 2 次悬停合并为一条
+  const cuTrigger = f.el.querySelector<HTMLButtonElement>("[data-computer-group] > button")!;
+  await act(async () => cuTrigger.click());
+  expect(f.el.textContent).toContain("读取当前窗口");
+  expect(f.el.querySelector("[data-merged-tools]")).toBeTruthy();
+
+  // 打开调试模式：立即默认展开并展示全部原始工具细节（含 tool_search 与临时截图路径）
+  await click(t("settings.general.debugMode.title"));
+  expect(f.app.foundation.preferences.store.getState().debugMode).toBe(true);
+  expect(f.el.textContent).toContain("tool_search");
+  expect(f.el.textContent).toContain("ftai-cu-dev-screenshots");
+  expect(f.el.querySelector("[data-computer-group]")).toBeNull();
+  expect(f.el.querySelector("[data-merged-tools]")).toBeNull();
 });

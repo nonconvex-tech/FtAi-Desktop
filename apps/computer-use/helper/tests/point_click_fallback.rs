@@ -644,3 +644,236 @@ fn 命中元素不在请求窗口里_本应用没有别的窗口压着_照旧报
     probe.assert_nothing_delivered("对照");
     assert!(save.performed_actions().is_empty(), "对照：不按");
 }
+
+#[test]
+fn 真实光标原始点击_短抢先抬窗验落点并在结束后恢复光标() {
+    use cu_helper::config::Limits;
+    use std::time::Duration;
+
+    // 1. 正常置前：目标窗口在后台且无遮挡，短抢激活并 raise 后投递点击，结束后放回光标。
+    let mut system = behind(vec![doc_window()]);
+    system.raw_click_real_cursor = true;
+    let moved_mouse = system.moved_mouse.clone();
+    let probe = Probe::of(&system);
+    let service = service_with_limits(
+        system,
+        Limits {
+            background_raw: false,
+            ..test_limits()
+        },
+    );
+    let _ = read_state(&service);
+    let reply = click(&service, json!({ "foreground": "auto" }));
+    assert_eq!(wire(&reply)["method"], "raw_event", "{reply}");
+    assert_eq!(
+        *probe.clicks.lock().unwrap(),
+        vec![(
+            RawClick {
+                pid: TEXTEDIT_PID,
+                window_id: DOC_WINDOW,
+                point: Point { x: 500.0, y: 500.0 },
+                count: 1,
+                command: false,
+            },
+            Some(TEXTEDIT.to_string())
+        )]
+    );
+    assert_eq!(
+        moved_mouse.lock().unwrap().last().copied(),
+        Some(common::CURSOR_HOME),
+        "真实光标原始点击结束后应把光标放回原位"
+    );
+
+    // 2. 落点始终被其他置顶窗口盖住：不盲点，报 activation_denied。
+    let mut blocked = behind(vec![doc_window()]);
+    blocked.raw_click_real_cursor = true;
+    *blocked.covering_window.lock().unwrap() = Some(common::USER_TOP_WINDOW);
+    let probe = Probe::of(&blocked);
+    let service = service_with_limits(
+        blocked,
+        Limits {
+            background_raw: false,
+            foreground_hold: Duration::from_millis(200),
+            ..test_limits()
+        },
+    );
+    let _ = read_state(&service);
+    let reply = click(&service, json!({ "foreground": "auto" }));
+    assert_eq!(business_code(&reply), "activation_denied", "{reply}");
+    assert!(
+        probe.clicks.lock().unwrap().is_empty(),
+        "被遮挡时不能向错窗口投递点击"
+    );
+}
+
+#[test]
+fn 不支持定向输入且真实光标平台_即使开启background_raw也绝不绕过短抢前台() {
+    use cu_helper::config::Limits;
+
+    let make_windows_like = |root: FakeNode| {
+        let mut system = behind(vec![window(DOC_WINDOW, true, root)]);
+        system.raw_click_real_cursor = true;
+        system.supports_directed_input = false;
+        system
+    };
+
+    // 1. 原始点击（即使 Limits.background_raw = true）：foreground=never 必须拒绝且零投递；auto 走短抢前台。
+    {
+        let system = make_windows_like(window_node().build());
+        let clicks = system.raw_clicks.clone();
+        let service = service_with_limits(
+            system,
+            Limits {
+                background_raw: true,
+                ..test_limits()
+            },
+        );
+        let _ = read_state(&service);
+        let denied = click(&service, json!({ "foreground": "never" }));
+        assert_eq!(business_code(&denied), "foreground_not_allowed", "{denied}");
+        assert!(
+            clicks.lock().unwrap().is_empty(),
+            "不许抢前台时不得投递原始点击"
+        );
+
+        let ok = click(&service, json!({ "foreground": "auto" }));
+        assert_eq!(wire(&ok)["method"], "raw_event", "{ok}");
+        let recorded = clicks.lock().unwrap();
+        assert_eq!(recorded.len(), 1);
+        assert!(!recorded[0].0.command, "不得走带 Cmd 的后台原始点击");
+        assert_eq!(recorded[0].1.as_deref(), Some(TEXTEDIT));
+    }
+
+    // 2. 滚轮（按坐标）：绝不调用后台 post_raw_wheel，foreground=never 拒绝，auto 经短抢走 scroll_wheel。
+    {
+        let system = make_windows_like(window_node().build());
+        let raw_wheels = system.raw_wheels.clone();
+        let wheeled = system.wheeled.clone();
+        let service = service_with_limits(
+            system,
+            Limits {
+                background_raw: true,
+                ..test_limits()
+            },
+        );
+        let denied = act(
+            &service,
+            "app.scroll",
+            json!({
+                "point": point_value(400.0, 300.0),
+                "direction": "down",
+                "amount": 2,
+                "foreground": "never",
+            }),
+        );
+        assert_eq!(business_code(&denied), "foreground_not_allowed", "{denied}");
+        assert!(raw_wheels.lock().unwrap().is_empty());
+        assert!(wheeled.lock().unwrap().is_empty());
+
+        let ok = act(
+            &service,
+            "app.scroll",
+            json!({
+                "point": point_value(400.0, 300.0),
+                "direction": "down",
+                "amount": 2,
+                "foreground": "auto",
+            }),
+        );
+        assert_eq!(wire(&ok)["method"], "mouse", "{ok}");
+        assert!(
+            raw_wheels.lock().unwrap().is_empty(),
+            "不得走后台 post_raw_wheel"
+        );
+        assert_eq!(
+            wheeled.lock().unwrap().len(),
+            1,
+            "应经短抢前台走 scroll_wheel"
+        );
+    }
+
+    // 3. 按键（无修饰普通字符）：绝不走定向 post_key，foreground=never 拒绝，auto 经短抢走 post_key_global。
+    {
+        let system = make_windows_like(window_node().build());
+        let posted_keys = system.posted_keys.clone();
+        let global_keys = system.posted_global_keys.clone();
+        let service = service_with_limits(
+            system,
+            Limits {
+                background_raw: true,
+                ..test_limits()
+            },
+        );
+        let denied = act(
+            &service,
+            "app.pressKey",
+            json!({ "key": "a", "foreground": "never" }),
+        );
+        assert_eq!(business_code(&denied), "foreground_not_allowed", "{denied}");
+        assert!(posted_keys.lock().unwrap().is_empty());
+        assert!(global_keys.lock().unwrap().is_empty());
+
+        let ok = act(
+            &service,
+            "app.pressKey",
+            json!({ "key": "a", "foreground": "auto" }),
+        );
+        assert_eq!(wire(&ok)["method"], "keyboard", "{ok}");
+        assert!(
+            posted_keys.lock().unwrap().is_empty(),
+            "不得走定向 post_key"
+        );
+        assert_eq!(
+            *global_keys.lock().unwrap(),
+            vec![(KeyName::Char('a'), Vec::new())]
+        );
+    }
+
+    // 4. 打字（AX 不可写时）：跳过定向 post_text，foreground=never 拒绝，auto 经短抢走 post_text_global。
+    {
+        let field = n("AXTextField")
+            .title("输入框")
+            .value("")
+            .focused()
+            .selected_text_fails(AxError::Other(ax_code::ATTRIBUTE_UNSUPPORTED))
+            .set_value_fails(AxError::Other(ax_code::ATTRIBUTE_UNSUPPORTED))
+            .frame(150.0, 250.0, 300.0, 30.0)
+            .build();
+        let root = window_node().node(field.clone()).build();
+        let system = make_windows_like(root);
+        *system.focus.lock().unwrap() = Some(field);
+        let text_attempts = system.text_attempts.clone();
+        let posted_texts = system.posted_texts.clone();
+        let global_texts = system.global_texts.clone();
+        let service = service_with_limits(
+            system,
+            Limits {
+                background_raw: true,
+                ..test_limits()
+            },
+        );
+        let _ = read_state(&service);
+        let denied = act(
+            &service,
+            "app.typeText",
+            json!({ "element": 1, "text": "hello", "foreground": "never" }),
+        );
+        assert_eq!(business_code(&denied), "foreground_not_allowed", "{denied}");
+        assert!(text_attempts.lock().unwrap().is_empty());
+        assert!(posted_texts.lock().unwrap().is_empty());
+        assert!(global_texts.lock().unwrap().is_empty());
+
+        let ok = act(
+            &service,
+            "app.typeText",
+            json!({ "element": 1, "text": "hello", "foreground": "auto" }),
+        );
+        assert_eq!(wire(&ok)["method"], "keyboard", "{ok}");
+        assert!(
+            text_attempts.lock().unwrap().is_empty(),
+            "不得尝试定向 post_text"
+        );
+        assert!(posted_texts.lock().unwrap().is_empty());
+        assert_eq!(*global_texts.lock().unwrap(), vec!["hello".to_string()]);
+    }
+}

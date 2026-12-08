@@ -1830,6 +1830,10 @@ pub struct FakeSystem {
     pub top_at_delivery: Arc<Mutex<Vec<Option<u32>>>>,
     /// 程序坞图标在屏幕上的范围：对程序坞做 AX 命中测试时，落在里面的点算「点在图标上」。
     pub dock_icons: Vec<Rect>,
+    /// 模拟 Windows `SendInput` 原始点击（动真实光标、依赖落点窗口在最上层）。默认关，保持 macOS 既有测试语义。
+    pub raw_click_real_cursor: bool,
+    /// 模拟平台是否支持后台定向键盘输入（Windows 为 false，macOS 默认 true）。
+    pub supports_directed_input: bool,
     /// 用户还要忙几轮：设了就不看 `idle`，每被问一次「最近有没有键鼠输入」减一，减到 0 起一律回「没有」。
     /// 「忙 N 次之后不忙」：不用真实时间就能造出「等了几轮、用户停手」。默认 `None`（照 `idle`）。
     pub busy_rounds: Arc<Mutex<Option<usize>>>,
@@ -2276,6 +2280,8 @@ impl FakeSystem {
             activation_times: Arc::new(Mutex::new(Vec::new())),
             top_at_delivery: Arc::new(Mutex::new(Vec::new())),
             dock_icons: Vec::new(),
+            raw_click_real_cursor: false,
+            supports_directed_input: true,
             busy_rounds: Arc::new(Mutex::new(None)),
             on_input_query: Arc::new(Mutex::new(None)),
             view: FakeView::default(),
@@ -3473,6 +3479,14 @@ impl System for FakeSystem {
         }
         std::thread::sleep(self.raw_click_delay);
         Ok(())
+    }
+
+    fn raw_click_uses_real_cursor(&self) -> bool {
+        self.raw_click_real_cursor
+    }
+
+    fn supports_directed_input(&self) -> bool {
+        self.supports_directed_input
     }
 
     fn post_raw_wheel(&self, wheel: RawWheel) -> Result<(), SystemError> {

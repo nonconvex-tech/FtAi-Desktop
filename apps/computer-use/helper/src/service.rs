@@ -2066,9 +2066,10 @@ impl<S: System> Service<S> {
         );
     }
 
-    /// 后台原始投递（带 Cmd 的原始点击、后台滚轮）能不能用：系统 15 以上且开关开着。
+    /// 后台原始投递（带 Cmd 的原始点击、后台滚轮）能不能用：平台支持定向原始投递、系统 15 以上且开关开着。
     fn background_raw(&self) -> bool {
-        background_raw_available(&self.system.os_version(), self.limits.background_raw)
+        !self.system.raw_click_uses_real_cursor()
+            && background_raw_available(&self.system.os_version(), self.limits.background_raw)
     }
 
     /// 动作前等用户停下：最近 `USER_ACTIVE_SECONDS` 秒内没有外部键鼠输入（含鼠标移动）；`front_busy`
@@ -3245,12 +3246,17 @@ impl<S: System> Service<S> {
             RawRoute::Layered { check_caret } => {
                 let usable = !self.is_frontmost(act.bundle_id)
                     && self.background_raw()
+                    && !self.system.raw_click_uses_real_cursor()
                     && self.window_became_main(view);
                 usable.then_some(check_caret && count == 1)
             }
         };
         // 投出去、还没收过尾的点击：之后的步骤失败时，它弹的菜单也要关。
         let unsettled = Cell::new(false);
+        // Windows 的 `post_raw_click` 走全局 `SendInput`（动真实光标且只打到落点最上层窗口），
+        // 需要像拖拽/悬停一样带落点进 `in_foreground`，确保指定 `window_id` 抬到最前并校验未被遮挡，
+        // 结束后恢复光标位置；macOS 为定向投递，`landing` 仍保持 `None`。
+        let landing = self.system.raw_click_uses_real_cursor().then_some(point);
         let post = |command: bool| -> Result<(), RpcError> {
             self.post_raw_click_at_cursor(raw(command))
                 .map_err(post_error)?;
@@ -3283,14 +3289,14 @@ impl<S: System> Service<S> {
                             unsettled.set(false);
                             self.close_open_menu(pid, &mut report, act.deadline)?;
                             let ((), shown) =
-                                self.in_foreground(act, pid, None, || Ok(()), || post(false))?;
+                                self.in_foreground(act, pid, landing, || Ok(()), || post(false))?;
                             shown.apply(&mut report);
                         }
                     }
                 }
                 None => {
                     let ((), shown) =
-                        self.in_foreground(act, pid, None, || Ok(()), || post(false))?;
+                        self.in_foreground(act, pid, landing, || Ok(()), || post(false))?;
                     shown.apply(&mut report);
                 }
             }
@@ -3391,7 +3397,22 @@ impl<S: System> Service<S> {
             return Ok(());
         }
         log::info!("a popup menu opened after the click; sending Escape");
-        if let Err(error) = self.system.post_key(pid, KeyName::Escape, &[]) {
+        let sent = if self.system.supports_directed_input() {
+            self.system.post_key(pid, KeyName::Escape, &[])
+        } else if self
+            .system
+            .frontmost_app()
+            .is_some_and(|front| front.pid == pid)
+        {
+            // 不支持定向输入的平台（Windows）仅在目标进程确为当前前台时才发全局 Esc，绝不误打到用户前台窗口。
+            self.system.post_key_global(KeyName::Escape, &[])
+        } else {
+            log::info!(
+                "target pid={pid} is not frontmost and directed input is unavailable; skipping Escape"
+            );
+            return Err(business(ErrorCode::MenuPresenting));
+        };
+        if let Err(error) = sent {
             log::warn!("cannot send Escape to close the popup menu: {error:?}");
             return Err(business(ErrorCode::MenuPresenting));
         }
@@ -3637,27 +3658,34 @@ impl<S: System> Service<S> {
             Landing::Nothing => {}
         }
 
-        // 第 2 条路：定向发键。核对的基准换成刚读到的状态。
-        let before = latest;
-        if let Some(report) = self.type_text_by_post(&view, &target, &before, params, deadline)? {
-            // 返回 `Some` 就是定向发键已经交给系统：回读没对上也可能迟到落地，第 3 条路短抢前的
-            // 等完重判不通过时要回 `user_changed`。
-            act.mark_delivered();
-            if report.confirmed || self.value_moved(target.node, &before) {
-                return Ok(report);
+        // 第 2 条路：定向发键（仅支持后台定向键盘投递的平台走这条；Windows 直接进入短抢前台全局发键）。
+        let latest = if self.system.supports_directed_input() {
+            let before = latest;
+            if let Some(report) =
+                self.type_text_by_post(&view, &target, &before, params, deadline)?
+            {
+                // 返回 `Some` 就是定向发键已经交给系统：回读没对上也可能迟到落地，第 3 条路短抢前的
+                // 等完重判不通过时要回 `user_changed`。
+                act.mark_delivered();
+                if report.confirmed || self.value_moved(target.node, &before) {
+                    return Ok(report);
+                }
             }
-        }
-        let switching = Instant::now();
-        let latest = self.reread_before_switch(target.node, switching, deadline)?;
-        match Self::landing(&before, &latest, &params.text) {
-            Landing::Took => {
-                return Ok(action_report(ActionMethod::Keyboard, true, latest.value));
+            let switching = Instant::now();
+            let latest = self.reread_before_switch(target.node, switching, deadline)?;
+            match Self::landing(&before, &latest, &params.text) {
+                Landing::Took => {
+                    return Ok(action_report(ActionMethod::Keyboard, true, latest.value));
+                }
+                Landing::Moved => {
+                    return Ok(action_report(ActionMethod::Keyboard, false, latest.value));
+                }
+                Landing::Nothing => {}
             }
-            Landing::Moved => {
-                return Ok(action_report(ActionMethod::Keyboard, false, latest.value));
-            }
-            Landing::Nothing => {}
-        }
+            latest
+        } else {
+            latest
+        };
 
         // 第 3 条路：短抢前台全局发键（短抢前的全局等待照旧，等过的时长由它写进回报）。
         self.type_text_in_foreground(&view, &target, params, act, Some(&latest))
@@ -4006,50 +4034,72 @@ impl<S: System> Service<S> {
         tables: &Tables<S::Node>,
     ) -> Result<ActionReport, RpcError> {
         let deadline = act.deadline;
+        // 与 click / hover 同一校验顺序：先验互斥的 element / point 与步数，再碰系统与窗口。
+        let which = match (params.element, params.point) {
+            (Some(element), None) => Which::Element(element),
+            (None, Some(point)) => Which::Point(point),
+            _ => {
+                return Err(RpcError::invalid_params(
+                    "give exactly one of element and point",
+                ));
+            }
+        };
         let steps = scroll_steps(params.amount)?;
-        let view = self.view(&params.bundle_id, params.window_id, peer, tables)?;
-        // 只认调用方指定的元素：窗口里可能有好几个可滚区域（访达的侧边栏与文件列表），
-        // 服务层拿不到「用户想滚哪一个」的信息，猜错就会滚到别处还回报成功。
-        let target = target_of(&view, params.element)?;
-        check_deadline(deadline)?;
-        if !target.info.enabled {
-            return Err(business(ErrorCode::ActionUnsupported));
-        }
-        // 先写滚动条，条走不通才退滚轮。
-        //
-        // AX 滚动动作（AXScrollDownByPage 一类）在真机上会「假失败」：返回 -25205
-        // （属性不支持），内容却可能动了一点，而且副作用是把这个方向的滚动条值重置成 0。
-        // 之后再写条只能从 0 起算，每次都滚到同一个位置：第二次开始内容一动不动，回报
-        // 却是核对通过。一条自己都读不准的路不能留在主路径上，也不能当退路。
-        if let BarScroll::Written(confirmed, value_after) =
-            scroll_by_bar(target.node, params.direction, steps, deadline)?
-        {
-            // 滚动条也是 AXValue：实际走的路就是写值，不是执行 AX 动作。
-            let mut report = action_report(ActionMethod::AxValue, confirmed, value_after);
-            // 画中画的落点：滚动区域露在窗口里那部分的中点（与滚轮的落点同一算法）；元素没有位置时没有落点。
-            report.landing = target
-                .info
-                .frame
-                .and_then(|frame| scroll_point(&view.window.frame, &frame).ok())
-                .map(|center| window_local(&view.window.frame, center));
-            return Ok(report);
-        }
-        // 条走不通（网页这类没有原生滚动条的区域）：滚轮按坐标命中窗口，所以先过窗口检查——
-        // 不在当前桌面上的窗口要在这里挡下，后台滚轮也一样。
-        let (pid, window) = self.mouse_window(&params.bundle_id, params.window_id, peer)?;
-        // 元素自己不带滚动动作（按钮、标签这类），说明它本来就不是滚动区域：
-        // 滚轮按坐标投过去照样会「成功」，改的却是它下面或旁边的别的东西。
-        // 这不是「等会儿能行」，按「这个元素现在操作不了」报。
-        if !element_can_scroll(&target.info) {
-            return Err(business(ErrorCode::ElementNotActionable));
-        }
-        // 拿不到元素位置就没有落点，滚轮这条路走不了（同上）。
-        let frame = target
-            .info
-            .frame
-            .ok_or_else(|| business(ErrorCode::ElementNotActionable))?;
-        // 落点见 `scroll_point`：不能用元素自己的几何中心，长内容元素会把点算到屏幕外。
-        let center = scroll_point(&window.frame, &frame)?;
+        let (pid, window, center) = match which {
+            Which::Element(element) => {
+                let view = self.view(&params.bundle_id, params.window_id, peer, tables)?;
+                // 只认调用方指定的元素：窗口里可能有好几个可滚区域（访达的侧边栏与文件列表），
+                // 服务层拿不到「用户想滚哪一个」的信息，猜错就会滚到别处还回报成功。
+                let target = target_of(&view, element)?;
+                check_deadline(deadline)?;
+                if !target.info.enabled {
+                    return Err(business(ErrorCode::ActionUnsupported));
+                }
+                // 先写滚动条，条走不通才退滚轮。
+                //
+                // AX 滚动动作（AXScrollDownByPage 一类）在真机上会「假失败」：返回 -25205
+                // （属性不支持），内容却可能动了一点，而且副作用是把这个方向的滚动条值重置成 0。
+                // 之后再写条只能从 0 起算，每次都滚到同一个位置：第二次开始内容一动不动，回报
+                // 却是核对通过。一条自己都读不准的路不能留在主路径上，也不能当退路。
+                if let BarScroll::Written(confirmed, value_after) =
+                    scroll_by_bar(target.node, params.direction, steps, deadline)?
+                {
+                    // 滚动条也是 AXValue：实际走的路就是写值，不是执行 AX 动作。
+                    let mut report = action_report(ActionMethod::AxValue, confirmed, value_after);
+                    // 画中画的落点：滚动区域露在窗口里那部分的中点（与滚轮的落点同一算法）；元素没有位置时没有落点。
+                    report.landing = target
+                        .info
+                        .frame
+                        .and_then(|frame| scroll_point(&view.window.frame, &frame).ok())
+                        .map(|center| window_local(&view.window.frame, center));
+                    return Ok(report);
+                }
+                // 条走不通（网页这类没有原生滚动条的区域）：滚轮按坐标命中窗口，所以先过窗口检查——
+                // 不在当前桌面上的窗口要在这里挡下，后台滚轮也一样。
+                let (pid, window) = self.mouse_window(&params.bundle_id, params.window_id, peer)?;
+                // 元素自己不带滚动动作（按钮、标签这类），说明它本来就不是滚动区域：
+                // 滚轮按坐标投过去照样会「成功」，改的却是它下面或旁边的别的东西。
+                // 这不是「等会儿能行」，按「这个元素现在操作不了」报。
+                if !element_can_scroll(&target.info) {
+                    return Err(business(ErrorCode::ElementNotActionable));
+                }
+                // 拿不到元素位置就没有落点，滚轮这条路走不了（同上）。
+                let frame = target
+                    .info
+                    .frame
+                    .ok_or_else(|| business(ErrorCode::ElementNotActionable))?;
+                // 落点见 `scroll_point`：不能用元素自己的几何中心，长内容元素会把点算到屏幕外。
+                let center = scroll_point(&window.frame, &frame)?;
+                (pid, window, center)
+            }
+            Which::Point(point) => {
+                // 坐标滚动：适用于自绘/Canvas/DirectUI 等未在无障碍树暴露可滚元素或 AXScroll 动作的区域。
+                // 直接校验窗口与窗口内坐标范围，再把滚轮投到指定点。
+                let (pid, window) = self.mouse_window(&params.bundle_id, params.window_id, peer)?;
+                let center = screen_point(&window.frame, point)?;
+                (pid, window, center)
+            }
+        };
         // 窗口有一部分在屏幕外时，露在窗口里的部分也可能整个在屏幕外：滚轮投过去什么都没滚，
         // 回报却是做成了。这时两种滚轮都不投。
         if !self.on_some_display(center) {
@@ -4067,7 +4117,8 @@ impl<S: System> Service<S> {
             ScrollDirection::Left => (-lines, 0),
         };
         // 后台滚轮不管目标在不在前台都先试，不等全局安静（让路在调用开始前判）。
-        if self.background_raw() {
+        // 仅在平台支持后台原始投递且无需动真实光标时走这条路，Windows 一律走下方 `in_foreground`。
+        if self.background_raw() && !self.system.raw_click_uses_real_cursor() {
             let wheel = RawWheel {
                 pid,
                 window_id: window.window_id,
@@ -4195,7 +4246,8 @@ impl<S: System> Service<S> {
         // Chromium 内核的应用在后台不把定向投进来的键当输入（只派发 keydown、不插字，11-04 实测），
         // 投了只会回报一个假的「已确认」：这时连无修饰键的按键也短抢前台全局投递。
         let chromium_behind = self.system.is_chromium(pid) && !act.front_before;
-        let directed = !chromium_behind
+        let directed = self.system.supports_directed_input()
+            && !chromium_behind
             && matches!(
                 (key, modifiers.as_slice()),
                 (_, []) | (KeyName::Char(_), [KeyModifier::Shift])
@@ -4617,8 +4669,9 @@ impl<S: System> Service<S> {
                 )
             },
             || {
+                let modifier = self.system.paste_modifier();
                 self.system
-                    .post_key_global(KeyName::Char('v'), &[KeyModifier::Cmd])
+                    .post_key_global(KeyName::Char('v'), &[modifier])
                     .map_err(post_error)
             },
         );

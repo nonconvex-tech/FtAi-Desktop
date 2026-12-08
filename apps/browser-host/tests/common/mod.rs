@@ -1,8 +1,7 @@
 //! 宿主测试的共用夹具：两档扩展 ID、调用方参数、Native Messaging 帧、假的签名查询。
 #![allow(dead_code)]
 
-use ftai_browser_host::identity::{Signature, SignatureQuery};
-use std::os::unix::net::UnixStream;
+use ftai_browser_host::identity::{PeerConnection, Signature, SignatureQuery};
 
 /// 从仓库里的 apps/browser-extension/channels.json 现读某一档的扩展 ID：
 /// 宿主必须取自同一份文件（编译时嵌入），测试也不许另抄一份。
@@ -53,7 +52,7 @@ impl SignatureQuery for FakeQuery {
         self.launcher.clone()
     }
 
-    fn peer_signature(&self, _socket: &UnixStream) -> Signature {
+    fn peer_signature(&self, _socket: &PeerConnection) -> Signature {
         self.peer.clone()
     }
 }

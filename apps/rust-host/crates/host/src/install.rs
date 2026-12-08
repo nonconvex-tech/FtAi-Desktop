@@ -176,15 +176,30 @@ impl Install {
         if !self.dev() || self.computer_use.is_none() {
             return None;
         }
-        let output = std::process::Command::new("/usr/bin/getconf")
-            .arg("DARWIN_USER_TEMP_DIR")
-            .output()
-            .ok()?;
-        let directory = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !output.status.success() || directory.is_empty() {
-            return None;
+        #[cfg(target_os = "macos")]
+        {
+            let output = std::process::Command::new("/usr/bin/getconf")
+                .arg("DARWIN_USER_TEMP_DIR")
+                .output()
+                .ok()?;
+            let directory = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !output.status.success() || directory.is_empty() {
+                return None;
+            }
+            Some(PathBuf::from(directory).join("ftai-cu-dev.sock"))
         }
-        Some(PathBuf::from(directory).join("ftai-cu-dev.sock"))
+        #[cfg(target_os = "windows")]
+        {
+            let dir = std::env::var_os("LOCALAPPDATA")
+                .filter(|v| !v.is_empty())
+                .map(|base| PathBuf::from(base).join("Temp"))
+                .unwrap_or_else(std::env::temp_dir);
+            Some(dir.join("ftai-cu-dev.sock"))
+        }
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            None
+        }
     }
 
     /// 仓库里的开发版：出网代理、插件的设置文件与钥匙串条目用旧版开发构建的那一份，界面插件的启动图定时重算。

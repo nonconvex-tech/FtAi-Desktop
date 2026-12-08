@@ -79,18 +79,18 @@ export class ExternalBrowserFeature {
   private async open(): Promise<void> {
     if (this.running) return;
     const { options } = this;
-    const supported = options.platform === "darwin";
+    const supported = options.platform === "darwin" || options.platform === "win32";
     const server = new ExternalBrowserServer({
       socketPath: options.socketPath,
       appVersion: options.appVersion,
       supported,
       channel: options.channel,
     });
-    // 本机组件安装器只在 macOS：其余平台设置页按连接状态的 unsupported 显示「当前系统暂不支持」，不算安装失败
+    // 本机组件安装器仅在已支持平台（macOS / Windows）创建：其余平台设置页按 unsupported 显示「当前系统暂不支持」，不算安装失败
     const hostManager = supported ? this.ensureHostManager() : undefined;
     // 设置页「重试」也经这里，好让关的时候一并等它写完
     const tracked = hostManager && { ensure: () => this.track(hostManager.ensure()) };
-    // 外部安装只在 macOS 正式档：它装的是应用商店上架的扩展，开发档照旧从源码加载。写清单同样记成在途写入，关的时候等它写完
+    // 外部安装仅在已支持平台的正式档开启（macOS 写 External Extensions 清单，Windows 写 HKCU 注册表）；写操作同样记成在途写入
     const externalInstall = supported && options.channel === "production"
       ? { track: <T>(write: Promise<T>) => this.track(write) }
       : undefined;

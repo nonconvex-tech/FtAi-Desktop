@@ -50,10 +50,11 @@ export function apply(ctx: Context) {
     logger = createLogger('computer-use')
   // 设置页与「来源」卡片的区块都与 remote 一起挂：没有 `remote.ftaiComputerUse` 时不注册，避免出现永远读不到状态的空页。
   ctx.inject(['remote.ftaiComputerUse'], (scope) => {
+    const isWindows = typeof navigator !== 'undefined' && /Win/.test(navigator.platform || navigator.userAgent)
     const port = scope.get('remote.ftaiComputerUse') as unknown as ComputerUseHostRemote,
       streams = scope.get('remote') as unknown as ClientRemote,
       report = (event: string, properties?: Parameters<typeof track>[2]) => track('computer-use', event, properties),
-      runtime = createComputerUseRuntime(port, logger.warn, report),
+      runtime = createComputerUseRuntime(port, logger.warn, report, { skipSystemPermissions: isWindows }),
       cursor = createCursorSettingRuntime(port, logger.warn),
       sessionGrants = createSessionGrants(port, streams, messages, logger.warn, report),
       viewSource = createComputerUseViewSource({ remote: port, createDecoder: createVideoDecoder, warn: logger.warn }),
@@ -73,7 +74,7 @@ export function apply(ctx: Context) {
             icon: IconHandClick,
             group: 'integrations',
             order: 50,
-            component: createSettings(runtime, messages, cursor),
+            component: createSettings(runtime, messages, cursor, { isWindows }),
           },
           // 对话「来源」卡片里的「电脑操控」区块：本对话已允许的应用，逐个撤销
           chatSummary: sessionGrants.Section,

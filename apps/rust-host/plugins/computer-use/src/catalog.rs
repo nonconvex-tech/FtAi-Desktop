@@ -28,30 +28,65 @@ pub enum ReadOnlyKind {
 }
 
 /// 浏览器：网页内容走 `browser_*` 工具更可靠，这里只放行读。
-const BROWSERS: [&str; 6] = [
+const BROWSERS: [&str; 13] = [
+    // macOS
     "com.apple.Safari",
     "com.google.Chrome",
     "com.microsoft.edgemac",
     "org.mozilla.firefox",
     "com.brave.Browser",
     "company.thebrowser.Browser",
+    // Windows
+    "chrome.exe",
+    "msedge.exe",
+    "firefox.exe",
+    "brave.exe",
+    "arc.exe",
+    "opera.exe",
+    "vivaldi.exe",
 ];
 
 /// 终端：命令的执行效果不该由电脑操控代劳。
-const TERMINALS: [&str; 4] = [
+const TERMINALS: [&str; 12] = [
+    // macOS
     "com.apple.Terminal",
     "com.googlecode.iterm2",
     "dev.warp.Warp-Stable",
     "com.mitchellh.ghostty",
+    // Windows
+    "windowsterminal.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "wezterm-gui.exe",
+    "alacritty.exe",
+    "mintty.exe",
+    "warp.exe",
 ];
 
 /// IDE：改动代码有更合适的工具（文件工具与 git），这里只放行读。
-const IDES: [&str; 5] = [
+const IDES: [&str; 19] = [
+    // macOS
     "com.microsoft.VSCode",
     "com.microsoft.VSCodeInsiders",
     "com.apple.dt.Xcode",
     "com.sublimetext.4",
     "dev.zed.Zed",
+    // Windows
+    "code.exe",
+    "code - insiders.exe",
+    "devenv.exe",
+    "cursor.exe",
+    "windsurf.exe",
+    "zed.exe",
+    "sublime_text.exe",
+    "idea64.exe",
+    "pycharm64.exe",
+    "webstorm64.exe",
+    "clion64.exe",
+    "goland64.exe",
+    "rider64.exe",
+    "rustrover64.exe",
 ];
 
 /// JetBrains 全家桶（IntelliJ IDEA、PyCharm、WebStorm 等）用同一个前缀。

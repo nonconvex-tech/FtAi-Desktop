@@ -78,12 +78,19 @@ function sameSnapshot(left: ComputerUseSnapshot, right: ComputerUseSnapshot): bo
   )
 }
 
+export interface ComputerUseRuntimeOptions {
+  /** Windows 桌面会话没有 macOS 的三项系统隐私开关，跳过系统权限查询与刷新，仅读写应用授权名单。 */
+  skipSystemPermissions?: boolean
+}
+
 export function createComputerUseRuntime(
   remote: ComputerUseHostRemote,
   warn: (message: string, error: unknown) => void,
   /** 埋点：申请系统权限的结果与移除始终允许的应用。 */
   track: (name: string, properties?: Record<string, TrackingValue>) => void = () => {},
+  options: ComputerUseRuntimeOptions = {},
 ): ComputerUseRuntime {
+  const skipSystemPermissions = options.skipSystemPermissions === true
   let snapshot: ComputerUseSnapshot = {
     permissions: unknownPermissions(),
     apps: [],
@@ -100,6 +107,17 @@ export function createComputerUseRuntime(
   }
 
   async function load(): Promise<void> {
+    if (skipSystemPermissions) {
+      const apps = await remote.listAppPermissions()
+      if (disposed) return
+      if (apps.ok) {
+        commit({ permissions: snapshot.permissions, apps: apps.value, error: null })
+      } else {
+        warn('computer-use: reading app permissions failed', apps.error)
+        commit({ permissions: snapshot.permissions, apps: snapshot.apps, error: apps.error.code })
+      }
+      return
+    }
     // 两项同时查：一项读不到不能拖住另一项，没有依赖关系。
     const [system, apps] = await Promise.all([
       remote.systemPermissions(),
@@ -130,6 +148,7 @@ export function createComputerUseRuntime(
   }
 
   async function refreshPermissions(): Promise<void> {
+    if (skipSystemPermissions) return
     const system = await remote.systemPermissions()
     if (disposed) return
     if (system.ok) {

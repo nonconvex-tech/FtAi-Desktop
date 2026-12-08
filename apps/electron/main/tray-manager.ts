@@ -13,7 +13,7 @@ import { trayIpc, type TrayMenuItem, type TrayMenuLabels, type TrayMenuSection, 
 import { pickTraySectionIcons } from "@shared/tray-menu";
 import { emit } from "./ipc/handle";
 import { resolveTrayIconPath } from "./icon-utils";
-import { rowOfSquares, withIndicatorDot } from "./tray-bitmap";
+import { rowOfSquares, withCornerBadgeDot, withIndicatorDot } from "./tray-bitmap";
 
 export { resolveTrayIconPath };
 
@@ -70,8 +70,25 @@ function composeSectionIcon(icons: readonly string[]): NativeImage | undefined {
 const TRAY_DOT_POINTS = 6;
 const TRAY_DOT_GAP_POINTS = 3;
 
-/** 合成带圆点的菜单栏图标；读不出位图时返回 undefined，调用方保留原图标。 */
-function composeTrayIconWithDot(base: NativeImage): NativeImage | undefined {
+/** Windows 托盘角标合成的目标边长（像素）：覆盖 100%~200% DPI 常见托盘尺寸，同时避免对 256px .ico 逐像素循环。 */
+const WINDOWS_TRAY_BADGE_SIZE = 32;
+
+/** 合成带圆点的托盘图标；读不出位图时返回 undefined，调用方保留原图标。 */
+function composeTrayIconWithDot(base: NativeImage, platform: NodeJS.Platform = process.platform): NativeImage | undefined {
+  if (platform === "win32") {
+    const size = base.getSize();
+    const target = size.width > WINDOWS_TRAY_BADGE_SIZE || size.height > WINDOWS_TRAY_BADGE_SIZE
+      ? base.resize({ width: WINDOWS_TRAY_BADGE_SIZE, height: WINDOWS_TRAY_BADGE_SIZE, quality: "best" })
+      : base;
+    const dotted = withCornerBadgeDot(target.toBitmap(), target.getSize());
+    if (!dotted) return undefined;
+    const composed = nativeImage.createFromBitmap(dotted.data, {
+      width: dotted.width,
+      height: dotted.height,
+      scaleFactor: dotted.scale,
+    });
+    return composed.isEmpty() ? undefined : composed;
+  }
   const dotted = withIndicatorDot(base.toBitmap({ scaleFactor: 2 }), base.getSize(), { gap: TRAY_DOT_GAP_POINTS, diameter: TRAY_DOT_POINTS });
   if (!dotted) return undefined;
   const composed = nativeImage.createFromBitmap(dotted.data, { width: dotted.width, height: dotted.height, scaleFactor: dotted.scale });
@@ -260,11 +277,12 @@ export class TrayManager {
   }
 
   /**
-   * 有插件块在进行中时菜单栏图标带圆点，否则换回原图标；状态没变不重复换。只在 macOS 上画
-   * （圆点照 Codex 的菜单栏图标；电脑操控也只有 macOS）。
+   * 有插件块在进行中时托盘图标带圆点，否则换回原图标；状态没变不重复换。
+   * macOS 在模板图标右侧加圆点，Windows 在正方形图标右下角叠加状态角标。
    */
   private updateIndicator(): void {
-    const on = process.platform === "darwin" && this.currentSections.some((section) => section.active === true);
+    const supported = process.platform === "darwin" || process.platform === "win32";
+    const on = supported && this.currentSections.some((section) => section.active === true);
     if (on === this.indicatorOn || !this.tray) return;
     this.indicatorOn = on;
     if (!this.baseIcon || this.baseIcon.isEmpty()) return;

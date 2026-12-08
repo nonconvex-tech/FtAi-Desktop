@@ -47,13 +47,13 @@
 //! 只支持 macOS：在别的平台上编出来的程序只打印「不支持的平台」并以非零退出，
 //! 让整个 Cargo 工作区在任何平台上都能编译、跑与平台无关的测试。
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 mod client;
 
 fn main() {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     std::process::exit(client::run());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         eprintln!("cu-cli: unsupported platform");
         std::process::exit(1);

@@ -252,7 +252,9 @@ export function GeneralSettings() {
     messages = useCoreMessages(),
     { t } = messages,
     shell = useShell();
-  const { theme, sidebarTranslucent } = useStore(foundation.preferences.store);
+  const { theme, sidebarTranslucent, debugMode } = useStore(
+    foundation.preferences.store,
+  );
   const detail = useStore(shell.store, (state) => state.settingsDetail);
   const queueMode = useStore(
     app.workspace.store,
@@ -355,6 +357,19 @@ export function GeneralSettings() {
                 save(app.composer.setShowContextUsage(value))
               }
               aria-label={t("settings.general.contextUsage.title")}
+            />
+          }
+        />
+        <SettingsRow
+          title={t("settings.general.debugMode.title")}
+          description={t("settings.general.debugMode.description")}
+          action={
+            <Switch
+              checked={debugMode}
+              onCheckedChange={(value) =>
+                save(foundation.preferences.setDebugMode(value))
+              }
+              aria-label={t("settings.general.debugMode.title")}
             />
           }
         />

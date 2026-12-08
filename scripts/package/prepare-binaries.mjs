@@ -17,10 +17,10 @@ const targetBinDir = resolve(rootDir, "binaries");
 
 /**
  * 组装与准备打入 Electron extraResources 的所有原生二进制工具：
- * 1. 编译 macOS 的 Chrome 原生消息宿主（ftai-browser-host）
+ * 1. 编译 macOS / Windows 的 Chrome 原生消息宿主（ftai-browser-host / ftai-browser-host.exe）
  * 2. 拷贝匹配当前系统的 officecli
  * 3. 编译 Rust 宿主（ftai-rust-host，见 docs/architecture.md）
- * 4. 编译并组装 macOS 的电脑操控小程序（FtAi Computer Use.app，见 scripts/package/prepare-computer-use.mjs）
+ * 4. 编译并组装 macOS / Windows 的电脑操控小程序（FtAi Computer Use.app / ftai-computer-use.exe）
  * 并设置 Unix 可执行权限 (chmod 755)。ripgrep 由宿主运行时里的 `@vscode/ripgrep` 提供，不在这里。
  */
 export async function prepareBinaries(options = {}) {
@@ -31,7 +31,7 @@ export async function prepareBinaries(options = {}) {
     mkdirSync(targetBinDir, { recursive: true });
   }
 
-  // 1. 仅随 macOS 分发原生浏览器宿主。
+  // 1. 随 macOS 与 Windows 分发 Chrome 原生消息宿主。
   prepareBrowserHost({ debug: isDebug });
 
   // 2. 准备 officecli（宿主插件 @ftai/plugin-documents 的 Office 工具与 pptx 预览都调它）
