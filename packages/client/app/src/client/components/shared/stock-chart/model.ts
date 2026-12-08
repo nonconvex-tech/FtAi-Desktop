@@ -208,6 +208,29 @@ export function isCandleZoomEnabled(props: ResolvedStockChartInput): boolean {
     !props.gridNavigation
   );
 }
+/**
+ * 十字线吸附到最近的 K 线（分时点）中心，否则竖线落在柱间隙，与头部/浮层取到的那根对不上。
+ * ECharts 的分类轴默认不吸附；浮层开着时它还会把全局与 tooltip.axisPointer 上的 snap 强制改回 false，
+ * 只有写在每根横轴自己的 axisPointer 上才生效，所以在出口处统一给分类横轴补上。
+ */
+export function snapCategoryCrosshair(option: StockChartOption): StockChartOption {
+  const axes = option.xAxis;
+  if (!axes) return option;
+  const snap = (axis: object) =>
+    "type" in axis && axis.type === "category"
+      ? {
+          ...axis,
+          axisPointer: {
+            ...("axisPointer" in axis ? (axis.axisPointer as object) : {}),
+            snap: true,
+          },
+        }
+      : axis;
+  return {
+    ...option,
+    xAxis: (Array.isArray(axes) ? axes.map(snap) : snap(axes)) as StockChartOption["xAxis"],
+  };
+}
 export function createStockChartModel(
   props: ResolvedStockChartInput,
   { t, locale }: StockChartText,
@@ -2911,11 +2934,13 @@ export function createStockChartModel(
 
   return {
     option: () =>
-      props.twoDay && props.compact
-        ? twoDayOption()
-        : props.series.kind === "intraday"
-          ? intradayOption()
-          : candlestickOption(),
+      snapCategoryCrosshair(
+        props.twoDay && props.compact
+          ? twoDayOption()
+          : props.series.kind === "intraday"
+            ? intradayOption()
+            : candlestickOption(),
+      ),
     axisPointerDataIndex,
     candleZoomEnabled,
     keyboardEnabled,
