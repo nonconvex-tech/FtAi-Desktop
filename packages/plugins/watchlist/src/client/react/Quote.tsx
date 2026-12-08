@@ -1680,6 +1680,7 @@ export function DetailAside(props: DetailAsideProps) {
                     aria-labelledby={asideTabId("news")}
                     symbol={symbol}
                     name={name}
+                    visible={currentTab === "news"}
                     className="min-h-0 flex-1"
                     style={Object.assign(
                       {},
