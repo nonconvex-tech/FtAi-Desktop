@@ -354,6 +354,8 @@ const enUS = {
       month: 'Monthly K-line',
     },
     dayIntraday: {
+      weekTitle: 'Intraday history - {range}',
+      weekRange: '{start} to {end}',
       title: 'Intraday history - {weekday}, {date}',
       description: 'Intraday chart for {name} on {date}',
       empty: 'No intraday data',

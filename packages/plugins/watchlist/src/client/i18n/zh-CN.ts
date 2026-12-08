@@ -352,6 +352,8 @@ const zhCN = {
       month: '月线',
     },
     dayIntraday: {
+      weekTitle: '历史分时 - {range}',
+      weekRange: '{start} 至 {end}',
       title: '历史分时 - {date} {weekday}',
       description: '{name} {date} 的分时图',
       empty: '无分时数据',

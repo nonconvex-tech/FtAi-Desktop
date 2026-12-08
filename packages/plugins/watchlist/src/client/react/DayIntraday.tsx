@@ -14,7 +14,7 @@ import {
   type StockChartCandle,
   type StockChartIntradayPane,
 } from "@ftai/plugin-sdk/app";
-import type { DayIntraday } from "@ftai/market-data";
+import { WEEK_TRADING_DAYS, type DayIntraday } from "@ftai/market-data";
 import { IconX } from "@tabler/icons-react";
 import { shanghaiDay } from "../components/watchlist-financials.ts";
 import {
@@ -48,8 +48,8 @@ const viewportSize = () => ({
 });
 
 /**
- * 日 K 上双击某一根后浮出的「历史分时」：与详情的分时图同一个 StockChart、同一组分时副图（选择与详情共用，由父级读写），
- * 数据换成那一天的（见 loadDayIntraday，分时按惯例是实际成交价、不复权）。
+ * 日 K（周 K）上双击某一根后浮出的「历史分时」：与详情的分时图同一个 StockChart、同一组分时副图（选择与详情共用，由父级读写），
+ * 数据换成那一天的（见 loadDayIntraday，分时按惯例是实际成交价、不复权）；`week` 时换成那一周各交易日的多日分时（见 loadWeekIntraday）。
  * 不是模态：可以拖着标题栏移开、继续看身后的 K 线，再双击别的日子就地换内容，同时只有一个。
  * `day` 为 null 时关闭；换一天会取消上一天的在途请求，关闭与卸载同样取消。按 Esc、点关闭时请求关闭，应用窗口失焦不关（切到别的应用对照着看时浮层还在）；
  * 切标的、切周期、切行情/资料由父级置空，关详情 tab 与离开自选页时随父级卸载。
@@ -59,6 +59,7 @@ export function DayIntradayDialog({
   symbol,
   name,
   day,
+  week,
   showVwap,
   panes,
   paneOrder,
@@ -69,6 +70,8 @@ export function DayIntradayDialog({
   symbol: string;
   name: string;
   day: StockChartCandle | null;
+  /** 周 K 上双击：`day` 是那一根周 K，显示那一周的多日分时。 */
+  week: boolean;
   showVwap: boolean;
   panes: readonly StockChartIntradayPane[];
   paneOrder: readonly string[] | undefined;
@@ -81,7 +84,7 @@ export function DayIntradayDialog({
     titleId = useId(),
     open = day !== null;
   const { block, retry } = useBlock(
-    `day-intraday:${symbol}:${day?.closeTimeMillis}`,
+    `day-intraday:${symbol}:${week ? "week" : "day"}:${day?.closeTimeMillis}`,
     async (signal) => {
       if (!day) return null;
       // 量比的基准与详情一致（当天加前 N 个交易日的 5 分钟 K），截至那天收盘；失败只让量比缺值，不挡主图。
@@ -89,21 +92,42 @@ export function DayIntradayDialog({
       const until = Date.parse(
         `${shanghaiDay(day.closeTimeMillis)}T15:01:00+08:00`,
       );
+      // 周按一周至多的交易日数取量比基准，节假日少几天的周多出来的几天只是用不上。
       const [intraday, volumeBasePoints] = await Promise.all([
-        data.loadDayIntraday(symbol, day.closeTimeMillis, signal),
+        week
+          ? data.loadWeekIntraday(symbol, day.closeTimeMillis, signal)
+          : data.loadDayIntraday(symbol, day.closeTimeMillis, signal),
         data
           .loadIntradayVolumeBase(
             symbol,
-            1 + stockChartOptions.volumeRatioBaseDays,
+            (week ? WEEK_TRADING_DAYS : 1) + stockChartOptions.volumeRatioBaseDays,
             signal,
             until,
           )
           .catch(() => []),
       ]);
-      return { ...intraday, volumeBasePoints };
+      const days = new Set(
+        intraday.points.map((point) => shanghaiDay(point.timeMillis)),
+      ).size;
+      return { ...intraday, volumeBasePoints, days };
     },
     { enabled: open, empty: (value: DayIntraday) => !value.points.length },
   );
+  const formatDate = (millis: number) =>
+    d(millis, {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+  // 周的标题是首尾两个交易日，取到数据前先只写周 K 那一天。
+  const weekPoints = week && block.data ? block.data.points : [],
+    weekRange = weekPoints.length
+      ? t("detail.dayIntraday.weekRange", {
+          start: formatDate(weekPoints[0]!.timeMillis),
+          end: formatDate(weekPoints[weekPoints.length - 1]!.timeMillis),
+        })
+      : null;
   // 日期与星期分开格式化：合在一个 Intl 选项里中文会变成「2026年03月16日星期一」，标题要的是数字日期加星期。
   const dateLabel = day
       ? d(day.closeTimeMillis, {
@@ -230,10 +254,14 @@ export function DayIntradayDialog({
         {...gestureHandlers("move")}
       >
         <h2 id={titleId} className="truncate text-xs font-medium">
-          {t("detail.dayIntraday.title", {
-            date: dateLabel,
-            weekday: weekdayLabel,
-          })}
+          {week
+            ? t("detail.dayIntraday.weekTitle", {
+                range: weekRange ?? dateLabel,
+              })
+            : t("detail.dayIntraday.title", {
+                date: dateLabel,
+                weekday: weekdayLabel,
+              })}
         </h2>
         <Button
           variant="ghost"
@@ -272,6 +300,7 @@ export function DayIntradayDialog({
                 intradayVolumeBasePoints={block.data.volumeBasePoints}
                 intradayIndicatorCandles={block.data.indicatorCandles}
                 intradayPanes={panes}
+                intradayDays={block.data.days}
                 detail
                 volumePane
                 detailName={name}
@@ -279,7 +308,7 @@ export function DayIntradayDialog({
                 fill
                 description={t("detail.dayIntraday.description", {
                   name,
-                  date: dateLabel,
+                  date: weekRange ?? dateLabel,
                 })}
               />
             </div>
