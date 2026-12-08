@@ -191,8 +191,10 @@ struct PtyControl {
 }
 
 struct PtyState {
-    master: Mutex<Box<dyn MasterPty + Send>>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    // 进程退出后需显式释放主端与写入端：Windows ConPTY 在 drop MasterPty 时才调用
+    // ClosePseudoConsole，否则 conhost 不会关闭输出管道，读线程与 drained 会永久阻塞。
+    master: Mutex<Option<Box<dyn MasterPty + Send>>>,
+    writer: Mutex<Option<Box<dyn Write + Send>>>,
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     pid: Option<u32>,
     exited: AtomicBool,
@@ -228,8 +230,8 @@ fn spawn_pty(spec: SpawnSpec) -> Result<ProcessHandle, String> {
     let state = Arc::new(PtyState {
         killer: Mutex::new(child.clone_killer()),
         pid: child.process_id(),
-        master: Mutex::new(pty.master),
-        writer: Mutex::new(writer),
+        master: Mutex::new(Some(pty.master)),
+        writer: Mutex::new(Some(writer)),
         exited: AtomicBool::new(false),
         revision: AtomicU64::new(0),
         grace: spec.grace,
@@ -267,6 +269,10 @@ fn spawn_pty(spec: SpawnSpec) -> Result<ProcessHandle, String> {
             .map_err(|error| error.to_string());
         waiting.exited.store(true, Ordering::SeqCst);
         let _ = finished.send(outcome);
+        // 子进程退出后释放伪终端主端：Windows ConPTY 必须调用 ClosePseudoConsole 才会向读线程
+        // 发送 EOF（此时读线程仍在持续读取输出管道，不会因缓冲区满而死锁）；Unix 上 reader 持有
+        // 独立 dup 出的句柄，不影响把内核缓冲区里的尾包读完。
+        waiting.close_pty();
     });
 
     Ok(ProcessHandle {
@@ -281,6 +287,20 @@ fn spawn_pty(spec: SpawnSpec) -> Result<ProcessHandle, String> {
 }
 
 impl PtyState {
+    /// 幂等地释放伪终端写入端与主端；锁外 drop，避免 Windows `ClosePseudoConsole` 阻塞持锁。
+    fn close_pty(&self) {
+        let writer = self.writer.lock().unwrap().take();
+        let master = self.master.lock().unwrap().take();
+        drop(writer);
+        drop(master);
+    }
+
+    /// 异步环境下放到阻塞线程池里释放伪终端主端，避免 `ClosePseudoConsole` 占用 tokio 工作线程。
+    async fn close_pty_async(self: &Arc<Self>) {
+        let closing = self.clone();
+        let _ = tokio::task::spawn_blocking(move || closing.close_pty()).await;
+    }
+
     /// 等进程退出，最多 `grace`。
     async fn wait_exit(&self) -> bool {
         let deadline = tokio::time::Instant::now() + self.grace;
@@ -318,9 +338,14 @@ impl PtyState {
 
     #[cfg(unix)]
     fn foreground_state(&self) -> ActivityState {
-        let (Some(pid), Some(foreground)) =
-            (self.pid, self.master.lock().unwrap().process_group_leader())
-        else {
+        let (Some(pid), Some(foreground)) = (
+            self.pid,
+            self.master
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|master| master.process_group_leader()),
+        ) else {
             return ActivityState::Unknown;
         };
         if foreground != pid as libc::pid_t {
@@ -349,27 +374,32 @@ impl ProcessControl for PtyControl {
         self.state.revision.fetch_add(1, Ordering::SeqCst);
         let result = {
             let mut writer = self.state.writer.lock().unwrap();
-            writer
-                .write_all(data.as_bytes())
-                .and_then(|()| writer.flush())
-                .map_err(|error| error.to_string())
+            match writer.as_mut() {
+                Some(writer) => writer
+                    .write_all(data.as_bytes())
+                    .and_then(|()| writer.flush())
+                    .map_err(|error| error.to_string()),
+                None => Err("terminal input is closed".to_owned()),
+            }
         };
         futures::future::ready(result).boxed()
     }
 
     fn resize(&self, cols: u16, rows: u16) -> BoxFuture<'static, Result<(), String>> {
-        let result = self
-            .state
-            .master
-            .lock()
-            .unwrap()
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|error| format!("{error:#}"));
+        let result = {
+            let master = self.state.master.lock().unwrap();
+            match master.as_ref() {
+                Some(master) => master
+                    .resize(PtySize {
+                        rows,
+                        cols,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    })
+                    .map_err(|error| format!("{error:#}")),
+                None => Err("terminal pty is closed".to_owned()),
+            }
+        };
         futures::future::ready(result).boxed()
     }
 
@@ -377,12 +407,14 @@ impl ProcessControl for PtyControl {
         let state = self.state.clone();
         async move {
             if state.exited.load(Ordering::SeqCst) {
+                state.close_pty_async().await;
                 return Ok(());
             }
             #[cfg(unix)]
             {
                 state.signal_session(false);
                 if state.wait_exit().await {
+                    state.close_pty_async().await;
                     return Ok(());
                 }
                 state.signal_session(true);
@@ -400,6 +432,7 @@ impl ProcessControl for PtyControl {
             }
             let _ = state.killer.lock().unwrap().kill();
             if state.wait_exit().await {
+                state.close_pty_async().await;
                 Ok(())
             } else {
                 Err("terminal process range remains alive".to_owned())

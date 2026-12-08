@@ -489,7 +489,8 @@ export function createTerminalSessions(ports: TerminalPorts) {
     const signal = session.opening.signal;
     let view: TerminalView;
     try {
-      view = await openTerminalView(session.tab, signal);
+      // 已经重启过一次的终端再报 unknown_session，多半是会话归档/删除（见下面的结束态处理），不再重试
+      view = await openTerminalViewWhenReady(session.tab, signal, !session.restarted);
     } catch (error) {
       if (signal.aborted) return;
       const code = error instanceof Error ? error.message : "";
@@ -524,6 +525,56 @@ export function createTerminalSessions(ports: TerminalPorts) {
     };
     applyViewState(session, view);
     syncRetention();
+  }
+
+  /**
+   * 打开终端视图，启动早期或组件重挂载期间遇到短暂未就绪时有限次重试。
+   *
+   * `ensureHostSession` 已等待 `app.ready`，但标签可能在宿主会话同步或重挂载瞬间短暂报
+   * `unknown_session` / `session_unavailable`。这里在短窗口内重试，真正不存在的会话仍会尽快失败。
+   */
+  async function openTerminalViewWhenReady(
+    tab: TerminalTabIdentity,
+    signal: AbortSignal,
+    retryUnknown: boolean,
+  ): Promise<TerminalView> {
+    const attempts = 6;
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await openTerminalView(tab, signal);
+      } catch (error) {
+        if (
+          signal.aborted ||
+          attempt >= attempts ||
+          !sessionNotReady(error, retryUnknown)
+        )
+          throw error;
+        await waitForRetry(300, signal);
+      }
+    }
+  }
+
+  function sessionNotReady(error: unknown, retryUnknown: boolean): boolean {
+    if (!(error instanceof Error)) return false;
+    if (error.message === "session_unavailable") return true;
+    return retryUnknown && error.message === "unknown_session";
+  }
+
+  /** 可被 abort 打断的延时，避免撤销后还挂着重试。 */
+  function waitForRetry(ms: number, signal: AbortSignal): Promise<void> {
+    return new Promise((resolve) => {
+      if (signal.aborted) {
+        resolve();
+        return;
+      }
+      const done = (): void => {
+        clearTimeout(timer);
+        signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      signal.addEventListener("abort", done, { once: true });
+    });
   }
 
   /** 把视图状态落到 xterm 上：待写的屏幕帧、输入开关、shell 家族与结束提示。 */

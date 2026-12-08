@@ -129,6 +129,39 @@ async fn closing_all_terminates_every_session_and_keeps_creating() {
     assert_eq!(h.controller.list(SESSION).len(), 1);
 }
 
+/// 会话终端清理卡住（进程迟迟不结束）时，同一会话仍要能建新终端：
+/// 已 dispose 的 owner 不能一直占着会话，否则 create 永远被拒（线上「终端坏了」）。
+#[tokio::test]
+async fn a_stuck_session_cleanup_does_not_block_new_terminals() {
+    let h = fixture(|_| {});
+    h.create(ID).await.unwrap();
+    let stuck = h.launcher.process(0);
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *stuck.terminate_gate.lock().unwrap() = Some(gate);
+    let controller = h.controller.clone();
+    let disposing = tokio::spawn(async move { controller.dispose_session(SESSION).await });
+    common::eventually(|| stuck.terminated() == 1).await;
+    // owner 已 abort、清理还卡在 terminate：新终端照常建，而不是一直 cancelled
+    h.create("again").await.unwrap();
+    assert_eq!(h.controller.list(SESSION).len(), 1);
+    release.send(()).unwrap();
+    disposing.await.unwrap().unwrap();
+}
+
+/// 进程结束后输出流一直不关（个别平台上读取端不再推进）：清理要兜底收尾，
+/// 不能把会话 owner 永远留在「已 dispose」状态。
+#[tokio::test(start_paused = true)]
+async fn a_drain_that_never_finishes_still_disposes_the_session() {
+    let h = fixture(|_| {});
+    h.create(ID).await.unwrap();
+    let process = h.launcher.process(0);
+    // 结束时不关输出流，模拟读取端卡住
+    *process.on_terminate.lock().unwrap() = Some(Box::new(|_| {}));
+    h.controller.dispose_session(SESSION).await.unwrap();
+    assert!(h.controller.list(SESSION).is_empty());
+    h.create("again").await.unwrap();
+}
+
 #[tokio::test]
 async fn a_failed_session_cleanup_is_kept_for_an_explicit_retry() {
     let h = fixture(|_| {});
@@ -144,6 +177,56 @@ async fn a_failed_session_cleanup_is_kept_for_an_explicit_retry() {
     );
     assert_eq!(h.controller.list(SESSION).len(), 1);
     h.controller.dispose_session(SESSION).await.unwrap();
+    assert!(h.controller.list(SESSION).is_empty());
+}
+
+/// 分配进程期间并发触发会话 dispose：仍清理刚起的进程，且返回 `terminal/unavailable`
+/// （而不是 `cancelled`），让客户端按缺失终端自动重启；而请求自身取消仍返回 `cancelled`。
+#[tokio::test]
+async fn disposing_during_allocation_reports_unavailable_for_client_recovery() {
+    let h = fixture(|_| {});
+    let (entered, release) = h.launcher.gate_spawn();
+    let creating = h.spawn_create(ID, Abort::new());
+    entered.await.unwrap();
+    let mut disposing = Box::pin(h.controller.dispose_session(SESSION));
+    // 首次 poll 即同步执行 dispose_owner 并 abort owner.lifetime，随后等待 pending 结束
+    assert!(futures::poll!(&mut disposing).is_pending());
+    release.send(()).unwrap();
+    let error = creating.await.unwrap().unwrap_err();
+    assert_eq!(error.code, "terminal/unavailable");
+    disposing.await.unwrap();
+    assert_eq!(h.launcher.process(0).terminated(), 1);
+    h.create("again").await.unwrap();
+
+    // 对照：请求自身取消仍返回 cancelled
+    let cancel = Abort::new();
+    let (entered, release) = h.launcher.gate_spawn();
+    let cancelled_create = h.spawn_create("cancel-me", cancel.clone());
+    entered.await.unwrap();
+    cancel.abort("request cancelled");
+    release.send(()).unwrap();
+    assert_eq!(
+        cancelled_create.await.unwrap().unwrap_err().code,
+        "cancelled"
+    );
+}
+
+/// 会话 dispose 失败留下旧终端时，显式 `close` 仍要作用于旧 owner 并真正结束进程。
+#[tokio::test]
+async fn closing_a_terminal_after_failed_session_dispose_still_terminates_it() {
+    let h = fixture(|_| {});
+    h.create(ID).await.unwrap();
+    let process = h.launcher.process(0);
+    process
+        .terminate_failures
+        .lock()
+        .unwrap()
+        .push_back("still alive".into());
+    assert!(
+        message(h.controller.dispose_session(SESSION).await.unwrap_err()).contains("still alive")
+    );
+    h.controller.close(SESSION, ID).await.unwrap();
+    assert_eq!(process.terminated(), 2);
     assert!(h.controller.list(SESSION).is_empty());
 }
 
