@@ -232,7 +232,13 @@ export declare const keyCombo: (event: KeyboardEvent) => string | null
 export declare const droppedFilePaths: (files: FileList | null | undefined) => string[]
 
 /** 在当前应用外壳显示成功或失败提示，`page` 为页面模式（顶栏下方、按内容撑宽，弹窗与设置子页用）；组件内调用 hook。 */
-export declare const useShellNotice: () => { showNotice(type: 'success' | 'error', message: string, options?: { page?: boolean }): void }
+export declare const useShellNotice: () => {
+  showNotice(
+    type: 'success' | 'error',
+    message: string,
+    options?: { page?: boolean; durationMs?: number; actions?: { label: string; onClick(): void }[] },
+  ): void
+}
 
 /** 页面标题与可选说明、后缀和操作区域，均用 React 节点传递。 */
 export declare const PageHeading: ComponentType<{ title: string; description?: ReactNode; titleSuffix?: ReactNode; actions?: ReactNode }>

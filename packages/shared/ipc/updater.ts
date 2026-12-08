@@ -58,6 +58,23 @@ export interface NetworkCostStatus {
   details?: Record<string, unknown>;
 }
 
+/** 宿主当前是否存在活跃任务，用于点击重启更新前的任务保护与「等待完成后重启」。 */
+export interface UpdaterHostWorkStatus {
+  idle: boolean;
+  activeSessions: number;
+  activeTerminals: number;
+  pendingInteractions: number;
+  remoteControlConnected: boolean;
+}
+
+/** 静默更新相关的持久化状态摘要，用于渲染层在安装失败后绕过延迟并展示重试卡片。 */
+export interface UpdaterStealthStatus {
+  /** 上一次静默更新未生效的目标版本（若本轮启动检测到失败） */
+  lastInstallFailedVersion: string | null;
+  /** 各目标版本累计静默安装失败次数 */
+  failedVersions: Record<string, number>;
+}
+
 /** 应用自动更新。更新源只由主进程按后端决策决定，渲染进程不能指定。 */
 export const updaterIpc = {
   /** 已是最新（含开发环境跳过检查）时 available 为 false。 */
@@ -68,5 +85,9 @@ export const updaterIpc = {
   /** 触发安装并退出重启；返回 true 只表示安装序列已启动。 */
   install: defineInvoke<void, boolean>("app_updater_install"),
   getNetworkCostStatus: defineInvoke<void, NetworkCostStatus>("app_network_cost_status"),
+  /** 查询 Rust 宿主当前是否有活跃会话、后台终端、待确认交互或远程控制。 */
+  getHostWorkStatus: defineInvoke<void, UpdaterHostWorkStatus>("app_updater_host_work_status"),
+  /** 读取主进程记录的静默更新失败与熔断状态。 */
+  getStealthStatus: defineInvoke<void, UpdaterStealthStatus>("app_updater_stealth_status"),
   event: defineEvent<UpdaterEvent>("app-updater:event"),
 } as const satisfies IpcContractGroup;

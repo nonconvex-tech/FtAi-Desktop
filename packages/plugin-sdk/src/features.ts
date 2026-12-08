@@ -274,6 +274,10 @@ export interface FeatureDefinition {
   overlay?: ComponentType
   /** 应用横幅；随功能撤销卸载。 */
   banner?: ComponentType
+  /** 侧栏底槽（账号与设置行正上方）的紧凑通知条；无内容时返回 null 不占位，随功能撤销卸载。 */
+  sidebarNotice?: ComponentType
+  /** 侧栏收起时挂在「展开侧栏」按钮上的克制提示圆点与悬停说明；变化时显式 invalidate。 */
+  sidebarAttention?: () => { label: string; tone?: 'accent' | 'warning' } | null
   /** 导航栏底部组件；随功能撤销卸载。 */
   railFooter?: ComponentType
   /** 由应用运行时启动一次并持有返回的清理函数，不随组件 StrictMode 重挂重复启动。 */

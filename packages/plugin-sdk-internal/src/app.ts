@@ -32,6 +32,21 @@ export interface AppUpdateProgress {
   transferred: number
 }
 
+/** 宿主当前活跃任务摘要，用于重启前的任务保护与「等待完成后重启」。 */
+export interface AppUpdateHostWorkStatus {
+  idle: boolean
+  activeSessions: number
+  activeTerminals: number
+  pendingInteractions: number
+  remoteControlConnected: boolean
+}
+
+/** 静默更新失败记录摘要，供界面判断是否应立即提示重试。 */
+export interface AppUpdateStealthStatus {
+  lastInstallFailedVersion: string | null
+  failedVersions: Record<string, number>
+}
+
 /** 主进程里的应用更新器。更新源只由主进程按后端决策决定，这里不能指定。失败时拒绝。 */
 export interface AppUpdater {
   /** 检查更新；已是最新（含开发版跳过检查）时为 null。 */
@@ -44,6 +59,10 @@ export interface AppUpdater {
   install(): Promise<void>
   /** 当前网络是否按量计费或是热点；是的话不该静默下载。 */
   isMeteredNetwork(): Promise<boolean>
+  /** 查询宿主活跃任务状态（缺省视为已空闲，保持测试与旧宿主兼容）。 */
+  getHostWorkStatus?(): Promise<AppUpdateHostWorkStatus>
+  /** 查询静默更新失败状态摘要（缺省视为无失败记录）。 */
+  getStealthStatus?(): Promise<AppUpdateStealthStatus>
   /** @returns 取消订阅。 */
   onDownloadProgress(handler: (progress: AppUpdateProgress) => void): () => void
 }

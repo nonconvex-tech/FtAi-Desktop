@@ -61,11 +61,17 @@ export function usePluginNotice() {
       showNotice(
         type: "success" | "error",
         message: string,
-        options?: { page?: boolean },
+        options?: {
+          page?: boolean;
+          durationMs?: number;
+          actions?: { label: string; onClick(): void }[];
+        },
       ) {
         if (live.current)
           app.foundation.notices.showNotice(type, message, {
             page: options?.page,
+            durationMs: options?.durationMs,
+            actions: options?.actions,
           });
       },
     }),

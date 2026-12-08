@@ -21,7 +21,7 @@ import { registerBrowserGuestIpc } from "./browser-guest.ipc";
 import { registerBrowserAgentIpc } from "./browser-agent.ipc";
 import { registerBrowserLocalServicesIpc } from "./browser-local-services.ipc";
 import { registerPreferencesIpc } from "./preferences.ipc";
-import { registerUpdaterIpc } from "./updater.ipc";
+import { registerUpdaterIpc, type UpdaterIpcHooks } from "./updater.ipc";
 import { registerMcpAppIpc } from "./mcp-app.ipc";
 import { registerAuxWindowIpc } from "./aux-window.ipc";
 import { registerArtifactIpc } from "./artifact.ipc";
@@ -39,6 +39,7 @@ export function registerAllIpc(
   menuManager?: MenuManager,
   updaterManager?: UpdaterManager,
   protocolManager?: ProtocolManager,
+  updaterHooks?: UpdaterIpcHooks,
 ): void {
   registerWindowIpc(getMainWindow);
   registerAppIpc();
@@ -65,7 +66,7 @@ export function registerAllIpc(
     registerMenuIpc(menuManager);
   }
   if (updaterManager) {
-    registerUpdaterIpc(updaterManager);
+    registerUpdaterIpc(updaterManager, updaterHooks);
   }
   if (protocolManager) {
     registerDeepLinkIpc(protocolManager);

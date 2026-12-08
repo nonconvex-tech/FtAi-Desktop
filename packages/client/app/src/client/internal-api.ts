@@ -108,6 +108,8 @@ const api: typeof import('@ftai/plugin-sdk-internal/app') = {
     async download() { await updaterService.download() },
     async install() { await updaterService.install() },
     async isMeteredNetwork() { return (await updaterService.getNetworkCostStatus()).isMetered },
+    getHostWorkStatus: () => updaterService.getHostWorkStatus(),
+    getStealthStatus: () => updaterService.getStealthStatus(),
     onDownloadProgress: handler => updaterService.onDownloadProgress(({ total, transferred }) => handler({ total, transferred })),
   } : null,
   useAccount: usePluginAccount,
