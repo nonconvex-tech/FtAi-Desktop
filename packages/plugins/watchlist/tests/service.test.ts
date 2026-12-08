@@ -1,12 +1,19 @@
 /** 服务层（编译产物，含 @Remote 装饰器），账号服务用替身：路径、方法、查询参数与请求体，带登录身份，参数校验，失败的归类。 */
 import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Context, Service } from 'cordis'
 import FtaiWatchlist from '../lib/index.js'
+import { storageServices } from '../../../plugin-runtime/src/storage.ts'
 
 let current: Context | undefined
+const homes = new Set<string>()
 afterEach(async () => {
   await current?.fiber.dispose()
   current = undefined
+  for (const home of homes) rmSync(home, { recursive: true, force: true })
+  homes.clear()
 })
 
 /** 账号服务的替身：记下经它发的请求，按 `answer` 作答（转成宿主答复的 `{ status, body }`）；`userId` 为 null 时是未登录。 */
@@ -17,8 +24,15 @@ interface FakeAccount {
 }
 
 /** @param answer - 账号服务的作答；为 null 时不提供账号服务。 */
-async function harness(answer: FakeAccount['answer'] | null) {
+async function harness(answer: FakeAccount['answer'] | null, home = mkdtempSync(join(tmpdir(), 'ftai-watchlist-'))) {
   const ctx = current = new Context()
+  homes.add(home)
+  const { storageDomain } = storageServices({
+    pluginOf: (ctx) => ctx.fiber.runtime === null ? undefined : 'watchlist',
+    dataDirOf: () => home,
+    emit: () => {},
+  })
+  await ctx.plugin(storageDomain)
   const account: FakeAccount = { userId: 'u1', requests: [], answer: answer ?? (() => Response.json(null)) }
   if (answer !== null) {
     await ctx.plugin(class extends Service {
@@ -38,7 +52,7 @@ async function harness(answer: FakeAccount['answer'] | null) {
     })
   }
   await ctx.plugin(FtaiWatchlist)
-  return { service: ctx.ftaiWatchlist, account }
+  return { service: ctx.ftaiWatchlist, account, home }
 }
 
 const signal = new AbortController().signal
@@ -112,4 +126,22 @@ describe('自选', () => {
       await current?.fiber.dispose()
     }
   })
+})
+
+it('画线无需账号，覆盖写按顺序生效，重开宿主后按标的恢复', async () => {
+  const line = (price: number) => [{
+    id: 'line', tool: 'horizontalLine' as const, locked: false,
+    points: [{ timeMillis: 1, price }],
+  }]
+  const { service, home } = await harness(null)
+  await Promise.all([
+    service.saveDrawings('600519.SH', line(20)),
+    service.saveDrawings('600519.SH', line(21)),
+  ])
+  await expect(service.saveDrawings('600519.SH', line(Infinity)))
+    .rejects.toMatchObject({ code: 'ftai-watchlist/invalid-argument' })
+  await current?.fiber.dispose()
+  const reopened = await harness(null, home)
+  expect(await reopened.service.drawings('600519.SH')).toEqual(line(21))
+  expect(await reopened.service.drawings('600000.SH')).toEqual([])
 })

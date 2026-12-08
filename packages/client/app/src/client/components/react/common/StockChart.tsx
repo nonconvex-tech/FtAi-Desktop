@@ -1,6 +1,6 @@
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
-import { IconChevronDown, IconHelpCircle, IconLoader2 } from "@tabler/icons-react";
-import type { StockChartProps } from "@ftai/plugin-sdk/app";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { IconCamera, IconCheck, IconChevronDown, IconHelpCircle, IconLoader2 } from "@tabler/icons-react";
+import type { StockChartPriceScaleMode, StockChartProps } from "@ftai/plugin-sdk/app";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
 import { ReactErrorBoundary } from "@/lib/react-error-boundary";
@@ -10,6 +10,10 @@ import {
   type StockChartMarkPopover,
 } from "@/components/shared/stock-chart/controller";
 import { createKLineChartController } from "@/components/shared/stock-chart/klinecharts/controller";
+import {
+  createLightweightChartController,
+  type TvChartState,
+} from "@/components/shared/stock-chart/lightweight-charts/controller";
 import type { StockChartView } from "@/components/shared/stock-chart/model";
 import type { IndicatorInfoKey } from "@/components/shared/stock-chart/types";
 import { Button } from "../ui/Button";
@@ -30,15 +34,15 @@ import "@/components/shared/stock-chart/style.css";
  */
 export function StockChart(props: StockChartProps) {
   const { t } = useCoreMessages();
-  // KLineChart 只接管详情 K 线（含六宫格，那里是只读模式，见 klinecharts/controller.ts）；
-  // 分时、列表小图、紧凑图等其余形态即使选了它也仍用 ECharts。
+  // KLineChart 与 Lightweight Charts 只接管详情 K 线（含六宫格，那里是只读模式，见各自的 controller.ts）；
+  // 分时、列表小图、紧凑图等其余形态即使选了它们也仍用 ECharts。
   const engine =
-    props.engine === "klinecharts" &&
+    (props.engine === "klinecharts" || props.engine === "lightweightCharts") &&
     props.series.kind === "candlesticks" &&
     props.detail &&
     props.fill &&
     !props.compact
-      ? "klinecharts"
+      ? props.engine
       : "echarts";
   return (
     <ReactErrorBoundary
@@ -71,6 +75,7 @@ function StockChartBody(props: StockChartProps) {
   const controller = useRef<
     | ReturnType<typeof createStockChartController>
     | ReturnType<typeof createKLineChartController>
+    | ReturnType<typeof createLightweightChartController>
   >();
   const callbacks = useRef(props);
   const infoTrigger = useRef<HTMLButtonElement | null>(null);
@@ -80,6 +85,21 @@ function StockChartBody(props: StockChartProps) {
     null,
   );
   const [range, setRange] = useState(props.candleRange ?? "recent60");
+  // TradingView 基座的外壳状态：图例、价格轴模式（% / log，调用方不保存时也能在本图切换）与截图后的「已复制」。
+  const tv = props.engine === "lightweightCharts";
+  const [tvState, setTvState] = useState<TvChartState | null>(null);
+  const [scaleMode, setScaleMode] = useState<StockChartPriceScaleMode>(
+    props.priceScaleMode ?? "normal",
+  );
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (props.priceScaleMode) setScaleMode(props.priceScaleMode);
+  }, [props.priceScaleMode]);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1500);
+    return () => clearTimeout(timer);
+  }, [copied]);
   // 回调只在提交后换代；中断的 render 不能把未提交 props 交给正在运行的图表。
   useLayoutEffect(() => {
     callbacks.current = props;
@@ -88,9 +108,17 @@ function StockChartBody(props: StockChartProps) {
     const createController =
       props.engine === "klinecharts"
         ? createKLineChartController
-        : createStockChartController;
+        : props.engine === "lightweightCharts"
+          ? createLightweightChartController
+          : createStockChartController;
     const current = createController(
-      props,
+      {
+        ...props,
+        priceScaleMode: scaleMode,
+        onDrawingsChange: (next, reason) => callbacks.current.onDrawingsChange?.(next, reason),
+        onDrawingToolChange: (tool) => callbacks.current.onDrawingToolChange?.(tool),
+        onSelectedDrawingChange: (id) => callbacks.current.onSelectedDrawingChange?.(id),
+      },
       { t, locale: locale() },
       {
         onView: setView,
@@ -103,6 +131,7 @@ function StockChartBody(props: StockChartProps) {
         onCandleDblclick: (candle) =>
           callbacks.current.onCandleDblclick?.(candle),
         onMarkPopover: setMarkPopover,
+        onTvState: setTvState,
       },
     );
     controller.current = current;
@@ -116,7 +145,13 @@ function StockChartBody(props: StockChartProps) {
   }, []);
   useLayoutEffect(() => {
     const current = controller.current;
-    current?.update(props, { t, locale: locale() });
+    current?.update({
+      ...props,
+      priceScaleMode: scaleMode,
+      onDrawingsChange: (next, reason) => callbacks.current.onDrawingsChange?.(next, reason),
+      onDrawingToolChange: (tool) => callbacks.current.onDrawingToolChange?.(tool),
+      onSelectedDrawingChange: (id) => callbacks.current.onSelectedDrawingChange?.(id),
+    }, { t, locale: locale() });
     if (current) setRange(current.range());
     current?.syncHeaders();
   });
@@ -124,7 +159,30 @@ function StockChartBody(props: StockChartProps) {
     view?.showCandleRange ??
     (props.detail && !props.compact && props.series.kind === "candlesticks");
   const showRangeMenu = showRange && props.candleRangeMenu !== false;
-  const keyboardEnabled = view?.keyboardEnabled ?? false;
+  // TradingView 基座的截图按钮与底部栏只在可缩放的详情图里有；六宫格只留精简图例。
+  const tvBars = tv && !!view?.candleZoomEnabled && !view.showDetailEmpty;
+  function toggleScale(mode: StockChartPriceScaleMode) {
+    const next = scaleMode === mode ? "normal" : mode;
+    setScaleMode(next);
+    callbacks.current.onPriceScaleModeChange?.(next);
+  }
+  /** 截整张图复制到剪贴板；按钮短暂换成对勾。 */
+  function copyScreenshot() {
+    const current = controller.current;
+    const canvas =
+      current && "screenshot" in current ? current.screenshot() : null;
+    canvas?.toBlob((blob) => {
+      if (!blob) return;
+      void navigator.clipboard
+        .write([new ClipboardItem({ "image/png": blob })])
+        .then(() => setCopied(true))
+        .catch((error: unknown) =>
+          logger.warn("[stock-chart] copy screenshot failed", { error }),
+        );
+    }, "image/png");
+  }
+  const drawingKeyboard = props.engine === "klinecharts" && props.drawingsEditable;
+  const keyboardEnabled = drawingKeyboard || view?.keyboardEnabled || false;
   const infoName = (key: IndicatorInfoKey) =>
     t(`stockChart.indicatorInfo.items.${key}.name`);
   function help(key: IndicatorInfoKey) {
@@ -152,11 +210,26 @@ function StockChartBody(props: StockChartProps) {
       </Tooltip>
     );
   }
+  function tvLegendRow(row: TvChartState["rows"][number]) {
+    return (
+      <div key={row.key} className="flex items-baseline gap-x-2 overflow-hidden whitespace-nowrap">
+        {help(row.infoKey)}
+        {row.items.map((item, index) => (
+          <span key={index} className="shrink-0">
+            <span className="stock-chart-tv-legend__label">{item.label}</span>
+            <span style={{ color: item.color }}>{item.value}</span>
+          </span>
+        ))}
+      </div>
+    );
+  }
   return (
+    // soft-ring 常挂：切换基座时 keyboardEnabled 会短暂为 false，若随它摘挂，重新挂上时描边色
+    // 从浏览器默认的蓝色过渡到透明，整块图闪一下蓝框。不可聚焦时 focus-visible 不会命中，常挂无副作用。
     <div
       ref={shell}
-      className={`stock-chart-shell w-full ${view?.chartHeightClass ?? (props.fill ? "h-full min-h-0 flex-1" : props.compact ? "h-6" : "h-50")} ${props.fill ? "flex min-h-0 flex-col" : ""} ${keyboardEnabled ? "soft-ring focus-visible:soft-ring-active" : ""}`}
-      role={showRange ? "group" : "img"}
+      className={`stock-chart-shell ${tv ? "stock-chart-shell--tv" : ""} w-full ${view?.chartHeightClass ?? (props.fill ? "h-full min-h-0 flex-1" : props.compact ? "h-6" : "h-50")} ${props.fill ? "flex min-h-0 flex-col" : ""} soft-ring focus-visible:soft-ring-active`}
+      role={showRange || tvBars ? "group" : "img"}
       aria-label={
         keyboardEnabled
           ? t("stockChart.keyboardLabel", { description: props.description })
@@ -165,10 +238,19 @@ function StockChartBody(props: StockChartProps) {
       tabIndex={keyboardEnabled ? 0 : undefined}
       aria-keyshortcuts={
         keyboardEnabled
-          ? "ArrowUp ArrowDown ArrowLeft ArrowRight Escape"
+          ? (drawingKeyboard ? "ArrowUp ArrowDown ArrowLeft ArrowRight Escape Delete Backspace" : "ArrowUp ArrowDown ArrowLeft ArrowRight Escape")
           : undefined
       }
+      onMouseDown={(event) => {
+        if (!drawingKeyboard || !(event.target instanceof Element) ||
+            !container.current?.contains(event.target) || event.target.closest("input"))
+          return;
+        // KLineChart 内层可聚焦，默认鼠标行为会把焦点从处理快捷键的外壳抢走。
+        event.preventDefault();
+        event.currentTarget.focus({ preventScroll: true });
+      }}
       onKeyDown={(event) => {
+        if (drawingKeyboard && event.target !== event.currentTarget) return;
         // React 事件穿过 Portal 冒泡：说明弹窗里的按键不能驱动背后的图表。
         if (event.currentTarget.contains(event.target as Node))
           controller.current?.keydown(event.nativeEvent);
@@ -364,6 +446,72 @@ function StockChartBody(props: StockChartProps) {
             </span>
           </div>
         )}
+      {/* TradingView 式图例。前两行占与另外两个基座标题区同高（h-8）的一条，画布从同一高度开始，
+          切换基座时主图不上下跳；第一行是标题与开高低收，第二行是第一组指标（通常是成交量），
+          其余各组叠在画布左上角，只在可缩放的图里画。 */}
+      {tv && tvState && view && !view.showDetailEmpty && (
+        <>
+          <div
+            className="stock-chart-tv-legend flex h-8 shrink-0 flex-col overflow-hidden text-2xs leading-4 tabular-nums"
+            style={{ paddingLeft: view.plotLeft, paddingRight: view.plotRight + (tvBars ? 32 : 8) }}
+          >
+            <div className="flex items-baseline gap-x-2 overflow-hidden whitespace-nowrap">
+              <span className="stock-chart-tv-legend__title shrink-0">
+                {tvState.title.join(" · ")}
+              </span>
+              {tvState.ohlc && (
+                <>
+                  {(["open", "high", "low", "close"] as const).map((key) => (
+                    <span key={key} className="shrink-0">
+                      <span className="stock-chart-tv-legend__label">
+                        {t(`stockChart.tv.ohlc.${key}`)}
+                      </span>
+                      <span className={`stock-chart-tv-legend__${tvState.ohlc!.direction}`}>
+                        {tvState.ohlc![key]}
+                      </span>
+                    </span>
+                  ))}
+                  <span className={`stock-chart-tv-legend__${tvState.ohlc.direction} shrink-0`}>
+                    {tvState.ohlc.change}
+                  </span>
+                </>
+              )}
+            </div>
+            {tvState.rows[0] && tvLegendRow(tvState.rows[0])}
+          </div>
+          {view.candleZoomEnabled && tvState.rows.length > 1 && (
+            <div
+              className="stock-chart-tv-legend pointer-events-none absolute left-2 top-8 z-[1] flex flex-col overflow-hidden text-2xs leading-4 tabular-nums"
+              style={{ maxWidth: `calc(100% - ${view.plotRight + 16}px)` }}
+            >
+              {tvState.rows.slice(1).map(tvLegendRow)}
+            </div>
+          )}
+        </>
+      )}
+      {tvBars && view && (
+        <div className="absolute top-1 z-[2]" style={{ right: view.plotRight + 4 }}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-2xs"
+                className="stock-chart-tv-icon"
+                aria-label={t(copied ? "stockChart.tv.copied" : "stockChart.tv.screenshot")}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  copyScreenshot();
+                }}
+              >
+                {copied ? <IconCheck aria-hidden /> : <IconCamera aria-hidden />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom">
+              {t(copied ? "stockChart.tv.copied" : "stockChart.tv.screenshot")}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      )}
       {/* 标记浮层：标题是那根 K 线的日期，每个事件一节（事件色方块 + 标题，链接靠右），下面是名称/值行。
           尺寸见 .stock-chart-mark-popover。 */}
       {markPopover && (
@@ -415,8 +563,45 @@ function StockChartBody(props: StockChartProps) {
       )}
       <div
         ref={container}
-        className={`stock-chart min-h-0 w-full ${props.fill ? "min-h-0 flex-1" : "h-full"} ${view?.showDetailEmpty ? "invisible" : ""}`}
+        className={`stock-chart relative isolate min-h-0 w-full ${props.fill ? "min-h-0 flex-1" : "h-full"} ${view?.showDetailEmpty ? "invisible" : ""}`}
       />
+      {/* TradingView 式底部栏：交易所时钟与价格轴的 % / log / 自动。时间范围与另外两个基座一样在右上角下拉菜单里，切换基座时位置不变。 */}
+      {tvBars && (
+        <div
+          className="stock-chart-tv-bar flex h-7 shrink-0 items-center gap-0.5 px-1 text-2xs tabular-nums"
+          role="toolbar"
+          aria-label={t("stockChart.tv.toolbar")}
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
+          <span className="flex-1" />
+          <TvClock locale={locale()} format={(time) => t("stockChart.tv.clock", { time })} />
+          <span className="stock-chart-tv-separator" aria-hidden />
+          {(["percentage", "logarithmic"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className="stock-chart-tv-button soft-ring focus-visible:soft-ring-active"
+              aria-pressed={scaleMode === mode}
+              title={t(`stockChart.tv.scale.${mode}.label`)}
+              onClick={() => toggleScale(mode)}
+            >
+              {t(`stockChart.tv.scale.${mode}.short`)}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="stock-chart-tv-button soft-ring focus-visible:soft-ring-active"
+            aria-pressed={tvState?.autoScale ?? true}
+            title={t("stockChart.tv.scale.auto.label")}
+            onClick={() => {
+              const current = controller.current;
+              if (current && "resetAutoScale" in current) current.resetAutoScale();
+            }}
+          >
+            {t("stockChart.tv.scale.auto.short")}
+          </button>
+        </div>
+      )}
       <Dialog
         open={infoKey !== null}
         onOpenChange={(open) => {
@@ -463,4 +648,27 @@ function StockChartBody(props: StockChartProps) {
       </Dialog>
     </div>
   );
+}
+
+/** 底部栏的交易所时钟：A 股固定 UTC+8，每秒走一次。 */
+function TvClock({
+  locale,
+  format,
+}: {
+  locale: string;
+  format: (time: string) => string;
+}) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  const time = new Intl.DateTimeFormat(locale, {
+    timeZone: "Asia/Shanghai",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).format(now);
+  return <span className="stock-chart-tv-clock px-1">{format(time)}</span>;
 }

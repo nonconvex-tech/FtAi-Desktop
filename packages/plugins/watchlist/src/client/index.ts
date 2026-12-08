@@ -19,6 +19,7 @@ import { createLocalWatchlist } from "./services/local-watchlist.ts";
 import { createQuoteSubscription } from "./services/quote-subscription.ts";
 import { createRemoteBinding } from "./lib/remote-binding.ts";
 import { isSignedInAccount } from "./react/context.tsx";
+import { createDrawingStore } from "./lib/drawing-store.ts";
 import { createWatchlist } from "./react/runtime.ts";
 import { createView } from "./react/View.tsx";
 import enUS from "./i18n/en-US.ts";
@@ -140,7 +141,12 @@ export function apply(ctx: Context) {
   const ui = createWatchlistUI(watchlistPreferences, () =>
     ctx.ftaiFeatures.invalidate(),
   );
+  const drawings = createDrawingStore({
+    load: symbol => api.loadDrawings(symbol, lifetime.signal),
+    save: (symbol, list) => api.saveDrawings(symbol, list, lifetime.signal),
+  });
   const environment = {
+    drawings,
     runtime,
     ui,
     messages,
@@ -182,6 +188,7 @@ export function apply(ctx: Context) {
   });
   ctx.effect(
     () => () => {
+      drawings.dispose();
       runtime.dispose();
       ui.dispose();
       lifetime.abort();

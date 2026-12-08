@@ -32,6 +32,10 @@
       "types": "./lib/remote-types.d.ts",
       "default": "./lib/remote-types.js"
     },
+    "./stock-chart": {
+      "types": "./lib/stock-chart.d.ts",
+      "default": "./lib/stock-chart.js"
+    },
     "./tokens": {
       "types": "./lib/tokens.d.ts",
       "default": "./lib/tokens.js"

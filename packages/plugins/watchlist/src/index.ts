@@ -7,9 +7,11 @@
  * @module @ftai/plugin-watchlist
  */
 
+import { Buffer } from 'node:buffer'
 import type { Context } from 'cordis'
-import { Remote, RemoteError, TypertRemoteService } from '@ftai/plugin-sdk/host'
+import { Remote, RemoteError, TypertRemoteService, type Domain } from '@ftai/plugin-sdk/host'
 import type { FtaiResponse } from '@ftai/plugin-sdk-internal/host'
+import { DRAWINGS_DOMAIN, isDrawings, type StockChartDrawing } from './drawings.ts'
 import type { JsonValue } from './types.ts'
 
 export type * from './types.ts'
@@ -54,9 +56,15 @@ function signedOut(): RemoteError<'ftai-watchlist/signed-out'> {
  * 形状不再细究，不认识的代码由服务端回错。
  */
 function checkSymbol(symbol: string): void {
-  if (symbol.length === 0 || symbol.length > MAX_SYMBOL_LENGTH || symbol === '.' || symbol === '..') {
+  if (typeof symbol !== 'string' || symbol.length === 0 || symbol.length > MAX_SYMBOL_LENGTH || symbol === '.' || symbol === '..') {
     throw invalidArgument('invalid symbol')
   }
+}
+
+function drawingKey(symbol: string): string {
+  checkSymbol(symbol)
+  // per-record 的键直接用于文件名。可逆编码保留标的代码里的点，也避免不同代码撞名。
+  return Buffer.from(symbol, 'utf16le').toString('base64url')
 }
 
 function invalidArgument(message: string): RemoteError<'ftai-watchlist/invalid-argument'> {
@@ -64,10 +72,40 @@ function invalidArgument(message: string): RemoteError<'ftai-watchlist/invalid-a
 }
 
 export class FtaiWatchlist extends TypertRemoteService {
+  static inject = ['storageDomain']
+  /** remote 调用的 this.ctx 指向调用方；本机数据域必须从插件自己的作用域打开。 */
+  private readonly home: Context
+  private drawingStore?: Promise<Domain<typeof DRAWINGS_DOMAIN>>
+
   /** 每个标的最近一份有效的自选行（原始 JSON），按代码存；只在内存里，宿主重启后从头攒。 */
   private readonly lastValid = new Map<string, JsonRecord>()
   constructor(ctx: Context) {
     super(ctx, 'ftaiWatchlist')
+    this.home = ctx
+
+  }
+
+  private drawingDomain() {
+    // 画线第一次用到时才打开域；其失败不影响自选列表，下次读取可以重试。
+    return this.drawingStore ??= this.home.storageDomain.open(DRAWINGS_DOMAIN).catch(error => {
+      delete this.drawingStore
+      throw error
+    })
+  }
+
+  @Remote
+  async drawings(symbol: string): Promise<StockChartDrawing[]> {
+    const key = drawingKey(symbol)
+    return (await this.drawingDomain()).table('symbols').get(key)?.drawings ?? []
+  }
+
+  @Remote
+  async saveDrawings(symbol: string, drawings: StockChartDrawing[]): Promise<null> {
+    const key = drawingKey(symbol)
+    if (!isDrawings(drawings)) throw invalidArgument('invalid drawings')
+    // 域的写队列按 put 的调用顺序落盘，同一标的后写的整份覆盖先写的。
+    await (await this.drawingDomain()).table('symbols').put(key, { drawings })
+    return null
   }
 
   /**

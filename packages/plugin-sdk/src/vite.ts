@@ -28,7 +28,7 @@ const PLATFORM_MODULES: ReadonlySet<string> = new Set(['cordis'])
  * 可以打进产物的 FtAi 包：不是插件、没有运行时身份的纯库（不靠单例、Symbol 或 instanceof），
  * 应用与插件各自打进一份。它们不是启动图里的包行，声明成 external 反而在运行时取不到。
  */
-const FTAI_INLINE_SAFE = /^@ftai\/market-data$/
+const FTAI_INLINE_SAFE = /^@ftai\/(?:market-data|plugin-sdk\/stock-chart)$/
 
 /** 产物末尾的 sourcemap 引用：浏览器只认文件末尾的这一行。 */
 const SOURCE_MAP_TRAILER = /(?:\r?\n)?\/\/# sourceMappingURL=[^\r\n]*(?:\r?\n)?$/

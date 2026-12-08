@@ -4,7 +4,11 @@ import {
   type StockSeries,
   type StockTradingStatus,
 } from "@ftai/market-data";
-import type { StockChartEngine } from "@ftai/plugin-sdk/app";
+import type {
+  StockChartEngine,
+  StockChartPriceScaleMode,
+  StockChartStyle,
+} from "@ftai/plugin-sdk/app";
 import { track } from "@ftai/plugin-sdk-internal/app";
 import {
   applyQuoteToSeries,
@@ -93,6 +97,11 @@ export interface WatchlistState {
   miniIndices: readonly string[];
   /** 详情 K 线用哪个图表库画，全局一份（偏好）；分时与其他图不受影响。 */
   chartEngine: StockChartEngine;
+  /** TradingView 基座的主图画法与价格轴模式，全局一份（偏好）。 */
+  chartStyle: StockChartStyle;
+  priceScaleMode: StockChartPriceScaleMode;
+  drawingMagnet: import("@ftai/plugin-sdk/app").StockChartDrawingMagnet;
+  drawingsHidden: boolean;
   /** 当前分组的条目（组内按加入顺序）：六宫格按它翻页。 */
   visibleItems: readonly WatchlistItem[];
   /** 再按表头排序后的显示顺序：列表、多栏与键盘选择按它走。 */
@@ -131,6 +140,8 @@ const SORT_PREFERENCE = "sort";
 const GROUPS_PREFERENCE = "groups";
 const CANDLE_ADJUST_PREFERENCE = "candleAdjust";
 const CHART_ENGINE_PREFERENCE = "chartEngine";
+const CHART_STYLE_PREFERENCE = "chartStyle";
+const PRICE_SCALE_MODE_PREFERENCE = "priceScaleMode";
 const MINI_INDICES_PREFERENCE = "miniIndices";
 const MINI_SORT_PREFERENCE = "miniSort";
 const COLUMN_CONFIG_PREFERENCE = "columns";
@@ -150,9 +161,25 @@ export const CANDLE_ADJUST_SELECTABLE: boolean = false;
 export const CHART_ENGINES: readonly StockChartEngine[] = [
   "echarts",
   "klinecharts",
+  "lightweightCharts",
 ];
 export function isChartEngine(value: unknown): value is StockChartEngine {
   return CHART_ENGINES.some((engine) => engine === value);
+}
+/** TradingView 基座可选的主图画法，顺序即菜单顺序；缺省实心 K 线（产品约束，见需求文档）。 */
+export const CHART_STYLES: readonly StockChartStyle[] = [
+  "candles",
+  "hollowCandles",
+  "bars",
+  "line",
+  "area",
+  "baseline",
+];
+export function isChartStyle(value: unknown): value is StockChartStyle {
+  return CHART_STYLES.some((style) => style === value);
+}
+function isPriceScaleMode(value: unknown): value is StockChartPriceScaleMode {
+  return value === "normal" || value === "percentage" || value === "logarithmic";
 }
 
 /**
@@ -206,6 +233,10 @@ export function createWatchlist(ports: WatchlistPorts) {
     candleAdjust: "Forward",
     miniIndices: MINI_INDEX_DEFAULT,
     chartEngine: "echarts",
+    chartStyle: "candles",
+    priceScaleMode: "normal",
+    drawingMagnet: "weak",
+    drawingsHidden: false,
     visibleItems: [],
     sortedItems: [],
     activeSymbol: null,
@@ -275,6 +306,9 @@ export function createWatchlist(ports: WatchlistPorts) {
     groupsTouched = false,
     candleAdjustTouched = false,
     chartEngineTouched = false,
+    chartStyleTouched = false,
+    priceScaleModeTouched = false,
+    drawingMagnetTouched = false,
     miniIndicesTouched = false,
     miniSortTouched = false;
   const publish = (patch: Partial<WatchlistState>) => {
@@ -920,7 +954,17 @@ export function createWatchlist(ports: WatchlistPorts) {
   void ports.preferences.get(CHART_ENGINE_PREFERENCE, null).then((value) => {
     if (isChartEngine(value) && !chartEngineTouched) publish({ chartEngine: value });
   });
+  void ports.preferences.get(CHART_STYLE_PREFERENCE, null).then((value) => {
+    if (isChartStyle(value) && !chartStyleTouched) publish({ chartStyle: value });
+  });
+  void ports.preferences.get(PRICE_SCALE_MODE_PREFERENCE, null).then((value) => {
+    if (isPriceScaleMode(value) && !priceScaleModeTouched) publish({ priceScaleMode: value });
+  });
   // 选择暂不开放时不读回，固定前复权；开放后同样异步读回，读回前已选过时以用户的为准，坏值忽略。
+  void ports.preferences.get("drawingMagnet", null).then(value => {
+    if (!drawingMagnetTouched && (value === "off" || value === "weak" || value === "strong"))
+      publish({ drawingMagnet: value });
+  });
   if (CANDLE_ADJUST_SELECTABLE)
     void ports.preferences.get(CANDLE_ADJUST_PREFERENCE, null).then((value) => {
       const candleAdjust = CANDLE_ADJUSTS.find((option) => option === value);
@@ -1088,10 +1132,28 @@ export function createWatchlist(ports: WatchlistPorts) {
       publish({ miniIndices });
       ports.preferences.set(MINI_INDICES_PREFERENCE, miniIndices);
     },
+    setDrawingMagnet(drawingMagnet: WatchlistState["drawingMagnet"]) {
+      drawingMagnetTouched = true;
+      publish({ drawingMagnet });
+      ports.preferences.set("drawingMagnet", drawingMagnet);
+    },
+    setDrawingsHidden(drawingsHidden: boolean) {
+      publish({ drawingsHidden });
+    },
     setChartEngine(chartEngine: StockChartEngine) {
       chartEngineTouched = true;
       publish({ chartEngine });
       ports.preferences.set(CHART_ENGINE_PREFERENCE, chartEngine);
+    },
+    setChartStyle(chartStyle: StockChartStyle) {
+      chartStyleTouched = true;
+      publish({ chartStyle });
+      ports.preferences.set(CHART_STYLE_PREFERENCE, chartStyle);
+    },
+    setPriceScaleMode(priceScaleMode: StockChartPriceScaleMode) {
+      priceScaleModeTouched = true;
+      publish({ priceScaleMode });
+      ports.preferences.set(PRICE_SCALE_MODE_PREFERENCE, priceScaleMode);
     },
     setCandleAdjust(candleAdjust: StockCandleAdjust) {
       candleAdjustTouched = true;

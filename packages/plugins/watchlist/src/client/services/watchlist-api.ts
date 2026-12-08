@@ -10,7 +10,7 @@ import type { Context } from "cordis";
 import type {} from '@ftai/plugin-sdk/remote'
 import type {} from "@ftai/plugin-watchlist/remote";
 import type {} from "@ftai/plugin-market/remote";
-import type { AppLogger } from "@ftai/plugin-sdk/app";
+import type { AppLogger, StockChartDrawing } from "@ftai/plugin-sdk/app";
 
 const SEARCH_LIMIT = 50;
 
@@ -189,13 +189,13 @@ export function createWatchlistService(ports: WatchlistServicePorts) {
    * 并记日志（不含响应体）；主动取消原样抛出、不记。
    * @param request - 写进日志的请求说明。
    */
-  async function call<T>(
+  async function call<W, T>(
     request: string,
-    invoke: () => Promise<RemoteResult<unknown>>,
+    invoke: () => Promise<RemoteResult<W>>,
     signal: AbortSignal | undefined,
-    parse: (value: unknown) => T,
+    parse: (value: W) => T,
   ): Promise<T> {
-    let result: RemoteResult<unknown>;
+    let result: RemoteResult<W>;
     try {
       result = await invoke();
     } catch (error) {
@@ -330,7 +330,21 @@ export function createWatchlistService(ports: WatchlistServicePorts) {
     );
   }
 
+  async function loadDrawings(symbol: string, signal: AbortSignal): Promise<StockChartDrawing[]> {
+    const ctx = await ports.watchlist(signal);
+    return call("load drawings", () => ctx.remote.ftaiWatchlist.drawings(symbol, signal), signal,
+      value => value);
+  }
+
+  async function saveDrawings(symbol: string, drawings: StockChartDrawing[], signal: AbortSignal): Promise<void> {
+    const ctx = await ports.watchlist(signal);
+    await call("save drawings", () => ctx.remote.ftaiWatchlist.saveDrawings(symbol, drawings, signal), signal,
+      () => undefined);
+  }
+
   return {
+    loadDrawings,
+    saveDrawings,
     fetchWatchlist,
     fetchStockNewsFeed,
     searchSecurities,
