@@ -396,6 +396,11 @@ const zhCN = {
         delisted: '已退市',
         suspended: '停牌中',
       },
+      board: {
+        sh_star: '科创板',
+        sz_chi_next: '创业板',
+        bj: '北交所',
+      },
       sections: {
         depth: '盘口',
         trade: '成交概览',
