@@ -152,11 +152,11 @@ export const ReviewTree = memo(function ReviewTree({
                     data-path={row.path}
                     aria-expanded={row.directory ? expanded : undefined}
                     className={
-                      // 行左右各内缩 4px 并圆角，选中描边与 hover 背景不贴容器边缘
-                      "mx-1 flex h-6.5 w-[calc(100%-0.5rem)] min-w-0 items-center gap-1.5 rounded-md pr-2 text-xs soft-ring focus-visible:soft-ring-active " +
+                      // 行左右各内缩 6px，与 03 单侧栏统一采用 8px 圆角透明轻遮罩，去掉旧版硬蓝内框
+                      "mx-1.5 flex h-7 w-[calc(100%-0.75rem)] min-w-0 items-center gap-1.5 rounded-lg pr-2 text-xs soft-ring focus-visible:soft-ring-active " +
                       (row.path === highlight
-                        ? "bg-accent/60 text-foreground ring-1 ring-inset ring-info"
-                        : "text-muted-foreground hover:bg-accent/40 hover:text-foreground")
+                        ? "bg-sidebar-row-fill-strong font-medium text-foreground"
+                        : "text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground")
                     }
                     style={{ paddingLeft: 4 + row.depth * 12 }}
                     onClick={() => {

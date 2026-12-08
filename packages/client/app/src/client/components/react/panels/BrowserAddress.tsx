@@ -529,7 +529,7 @@ export function BrowserAddress({
         inputMode="url"
         placeholder={focused ? t("sidePanel.browser.addressPlaceholder") : ""}
         className={
-          "soft-ring flex h-7 w-full rounded-md border border-input bg-background px-2 text-xs outline-none placeholder:text-muted-foreground focus-visible:border-ring/70 focus-visible:soft-ring-active " +
+          "browser-address-input soft-ring flex h-7 w-full px-3 text-xs outline-none placeholder:text-muted-foreground focus-visible:soft-ring-active " +
           (focused ? "text-left" : "text-center")
         }
         onFocus={() => focus()}
@@ -576,7 +576,7 @@ export function BrowserAddress({
             id={"browser-suggestions-" + id}
             role="listbox"
             aria-label={t("sidePanel.browser.addressLabel")}
-            className="popover-card fixed z-50 overflow-y-auto overscroll-contain rounded-md border border-border bg-popover p-1 text-popover-foreground"
+            className="popover-card fixed z-50 overflow-y-auto overscroll-contain rounded-xl bg-popover p-1.5 text-popover-foreground"
             style={bounds}
             onBlur={(event) => {
               if (
@@ -612,7 +612,7 @@ export function BrowserAddress({
                   data-suggestion-index={index}
                   data-suggestion-kind={item.kind}
                   data-highlighted={selected ? "" : undefined}
-                  className="browser-suggestion group soft-ring flex cursor-default select-none items-center gap-2 rounded-md px-2 py-1.5 text-xs text-foreground outline-none data-[highlighted]:soft-ring-active"
+                  className="browser-suggestion group soft-ring flex cursor-default select-none items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-foreground outline-none data-[highlighted]:soft-ring-active"
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => choose(item)}
                 >

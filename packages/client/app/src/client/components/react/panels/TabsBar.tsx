@@ -548,7 +548,7 @@ export const TabsBar = memo(function TabsBar({
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    className="window-no-drag shrink-0 rounded-none bg-transparent text-muted-foreground shadow-none hover:bg-transparent hover:text-foreground active:bg-transparent group-data-[state=open]/add:text-foreground"
+                    className="window-no-drag shrink-0 rounded-lg bg-transparent text-muted-foreground shadow-none hover:bg-sidebar-row-fill hover:text-foreground active:bg-sidebar-row-fill-strong group-data-[state=open]/add:bg-sidebar-row-fill group-data-[state=open]/add:text-foreground"
                     aria-label={t('sidePanel.tabs.addTab')}
                     aria-haspopup="menu"
                     onClick={() => add()}

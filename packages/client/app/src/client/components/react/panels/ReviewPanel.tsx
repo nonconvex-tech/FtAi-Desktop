@@ -825,7 +825,7 @@ export const ReviewPanel = memo(function ReviewPanel({
       {/* 有记录就有文件（记录只取有改动的一轮），列表随控制器分批补齐 */}
       {summary ? (
         <section className="pb-2">
-          <div className="sticky top-0 z-20 flex h-7 min-w-0 items-center gap-2 border-b border-border/50 bg-background px-3">
+          <div className="review-sticky-header sticky top-0 z-20 flex h-7 min-w-0 items-center gap-2 px-3">
             <IconHistory className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
               {t("changes.local.filesModified", { count: n(count) })}
@@ -1022,7 +1022,7 @@ export const ReviewPanel = memo(function ReviewPanel({
             >
               {entries.length ? (
                 <section>
-                  <div className="sticky top-0 z-20 flex h-8 items-center border-b border-border/50 bg-background px-3 text-xs font-medium text-muted-foreground">
+                  <div className="review-sticky-header sticky top-0 z-20 flex h-8 items-center px-3 text-xs font-medium text-muted-foreground">
                     <span>
                       {t(
                         scope === "staged"
@@ -1087,14 +1087,14 @@ export const ReviewPanel = memo(function ReviewPanel({
               )}
             </div>
             {scope === "staged" && (
-              <footer className="shrink-0 p-2">
+              <footer className="shrink-0 border-t border-border/50 p-2.5">
                 <textarea
                   value={commit}
                   onChange={(event) => setCommit(event.target.value)}
                   aria-label={t("changes.git.commitPlaceholder")}
                   placeholder={t("changes.git.commitPlaceholder")}
                   disabled={busy || !state.total}
-                  className="min-h-16 w-full resize-none rounded-md bg-muted/40 px-2.5 py-2 text-xs text-foreground outline-none soft-ring placeholder:text-muted-foreground/65 focus:soft-ring-active"
+                  className="review-commit-input min-h-16 w-full resize-none px-2.5 py-2 text-xs text-foreground outline-none soft-ring placeholder:text-muted-foreground/65 focus:soft-ring-active"
                   onKeyDown={(event) => {
                     if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey))
                       return;
@@ -1105,7 +1105,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                 <Button
                   variant="secondary"
                   size="xs"
-                  className="mt-1.5 w-full bg-accent/70 hover:bg-accent disabled:bg-muted/30 disabled:text-muted-foreground"
+                  className="review-commit-btn mt-2 w-full"
                   disabled={!canCommit || busy}
                   onClick={submitCommit}
                 >
@@ -1153,7 +1153,7 @@ export const ReviewPanel = memo(function ReviewPanel({
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
-                  className="flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-foreground hover:bg-accent/60 data-[state=open]:bg-accent/60 soft-ring focus-visible:soft-ring-active"
+                  className="flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-foreground hover:bg-sidebar-row-fill data-[state=open]:bg-sidebar-row-fill soft-ring focus-visible:soft-ring-active"
                 >
                   <span>{t("changes.scope." + scope)}</span>
                   <span className="rounded-full bg-muted px-1.5 py-0.5 text-3xs font-normal leading-4 text-muted-foreground">

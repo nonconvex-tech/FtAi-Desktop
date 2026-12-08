@@ -41,5 +41,50 @@ body.panel-tab-dragging .react-mcp-surface { pointer-events: none !important; }
 /* 内容保持在同一父节点，底部内容仍须高于 dock 的背景与空落点。 */
 .react-panel-body[data-panel-surface="bottom"] { z-index: calc(var(--bottom-dock-z-index) + 1); }
 
-/* 白纸表面固定使用既有文档页语义。 */
-.document-preview-page { background: var(--document-paper-background); }
+/* 文档阅读台托底与白纸页：浅色铺极轻中性托底、深色压沉，让纯白 PDF/Office 纸页自然浮起。 */
+.document-preview-stage { background: var(--document-stage-bg); }
+.document-preview-page {
+  background: var(--document-paper-background);
+  border-radius: 0.375rem;
+  border: 1px solid var(--document-paper-border);
+  box-shadow: var(--document-paper-shadow);
+}
+
+/* 文件面板打开方式拆分按钮：全胶囊左右拼接 + 克制轮廓，不压硬投影。 */
+.file-open-split-main,
+.file-open-split-trigger {
+  border-color: var(--settings-control-border);
+  box-shadow: none;
+}
+.file-open-split-main:hover:not(:disabled),
+.file-open-split-trigger:hover:not(:disabled) {
+  border-color: var(--settings-control-border-hover);
+  background: var(--settings-control-hover-bg);
+}
+
+/* 审阅面板吸顶段头与暂存提交输入框 */
+.review-sticky-header {
+  border-bottom: 0.5px solid var(--page-toolbar-panel-divider);
+  background: var(--review-sticky-bg);
+}
+.review-commit-input {
+  border: 1px solid var(--page-toolbar-panel-divider);
+  border-radius: 0.75rem;
+  background: var(--review-commit-bg);
+}
+.review-commit-input:focus {
+  border-color: var(--settings-control-border-hover);
+}
+.review-commit-btn {
+  background: var(--foreground);
+  color: var(--background);
+  box-shadow: none;
+}
+.review-commit-btn:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--foreground) 90%, transparent);
+}
+.review-commit-btn:disabled {
+  background: var(--sidebar-row-fill);
+  color: var(--muted-foreground);
+  opacity: 0.6;
+}

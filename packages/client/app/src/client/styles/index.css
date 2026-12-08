@@ -157,7 +157,8 @@
   --app-shell-window-control-size: 32px;
   --app-shell-window-control-gap: 6px;
   --page-toolbar-height: var(--app-shell-page-toolbar-height);
-  --page-toolbar-panel-height: 40px;
+  --page-toolbar-panel-height: 38px;
+  --page-toolbar-panel-divider: rgb(0 0 0 / 5.5%);
   --page-toolbar-window-padding-inline: 8px;
   --thread-header-identity-gap: 2px;
   --page-toolbar-padding-inline: 16px;
@@ -176,9 +177,25 @@
   --tab-strip-content-gap: 6px;
   --tab-strip-padding-start: 8px;
   --tab-strip-padding-end: 4px;
+  --tab-strip-radius: 0.5rem;
   --tab-strip-close-size: 18px;
   --tab-strip-hover: var(--sidebar-row-fill);
   --tab-strip-selected: var(--sidebar-row-fill-strong);
+  /* 窗口顶栏底色浅色为 #f9f9f9、深色为 #0a0a0a：选中标签在壳层上采用浮起卡片态；
+     页面内工具栏与底栏底色为纯白/主画布，保持 --tab-strip-selected 轻遮罩避免白底叠白块。 */
+  --tab-strip-window-selected: #ffffff;
+  --tab-strip-window-selected-shadow: 0 0 0 0.5px rgb(0 0 0 / 7%), 0 1px 2px rgb(0 0 0 / 5%);
+  --tab-strip-sep: rgb(0 0 0 / 6%);
+  /* 右侧工作区：文档阅读台托底、内置浏览器胶囊地址栏/工具卡与 Review 吸顶头 token */
+  --document-stage-bg: oklch(0.967 0 0);
+  --document-paper-border: rgb(0 0 0 / 7%);
+  --document-paper-shadow: 0 1px 4px rgb(0 0 0 / 6%), 0 4px 16px rgb(0 0 0 / 4%);
+  --browser-address-bg: rgb(0 0 0 / 4%);
+  --browser-address-hover-bg: rgb(0 0 0 / 6.5%);
+  --browser-tile-bg: #ffffff;
+  --browser-tile-border: rgb(0 0 0 / 9%);
+  --review-sticky-bg: oklch(0.985 0 0);
+  --review-commit-bg: oklch(0.975 0 0);
   /* 侧栏底部常驻纯图标按钮（设备、更新、设置）：32px 方形轻遮罩，18px 细线图标。 */
   --app-shell-rail-button-size: 32px;
   --app-shell-rail-icon-size: 18px;
@@ -643,6 +660,19 @@
   --agent-interaction-border: rgb(255 255 255 / 7.5%);
   --agent-interaction-highlight-border: rgb(255 255 255 / 22%);
   --agent-interaction-divider: rgb(255 255 255 / 6.5%);
+  --page-toolbar-panel-divider: rgb(255 255 255 / 6%);
+  --tab-strip-window-selected: oklch(0.24 0 0);
+  --tab-strip-window-selected-shadow: 0 0 0 0.5px rgb(255 255 255 / 9%), 0 1px 2px rgb(0 0 0 / 28%);
+  --tab-strip-sep: rgb(255 255 255 / 6%);
+  --document-stage-bg: oklch(0.155 0 0);
+  --document-paper-border: rgb(255 255 255 / 8%);
+  --document-paper-shadow: 0 2px 10px rgb(0 0 0 / 45%);
+  --browser-address-bg: rgb(255 255 255 / 6%);
+  --browser-address-hover-bg: rgb(255 255 255 / 9%);
+  --browser-tile-bg: oklch(0.24 0 0);
+  --browser-tile-border: rgb(255 255 255 / 10%);
+  --review-sticky-bg: oklch(0.21 0 0);
+  --review-commit-bg: oklch(0.215 0 0);
   --chat-divider: color-mix(in oklab, var(--border) 35%, transparent);
   --chat-header-foreground: color-mix(in oklch, var(--muted-foreground) 90%, transparent);
   --chat-header-hover-foreground: var(--foreground);
@@ -1325,6 +1355,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 
 .page-toolbar[data-size="panel"] {
   height: var(--page-toolbar-panel-height);
+  border-bottom-color: var(--page-toolbar-panel-divider);
 }
 .page-toolbar[data-tabs="true"] {
   padding-inline: var(--page-toolbar-tabs-padding-inline);
@@ -1591,44 +1622,33 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   background: color-mix(in oklch, oklch(0.46 0.006 255) 68%, transparent);
 }
 
-/* 文档预览翻页条的毛玻璃材质。
-   与 .glass-panel 分开定义，因为它压的不是应用表面而是 PDF 页位图——渲染时强制填白，
-   两个主题下背后都是白底。于是明暗分支的取值方向与常规浮层相反：
-   浅色下要更淡（深色 scrim 压在白页上会显得过重），暗色下要更实
-   （否则白字落在"黑 scrim + 白页"混出的浅灰上，对比度塌掉）。 */
+/* 文档预览页码浮显指示器（仅在滚动瞬间浮现纯页码，不带按钮、不拦截指针，停滚 1s 后淡出）。
+   与 .glass-panel 分开定义，因为它压的是强制填白的 PDF 页位图，浅/深分支需分别保证在白纸上的清晰对比度。 */
 .preview-pager {
-  /* 不能用 --popover（浅色下近白）：白胶囊压在白页上没有明度差，
-     模糊也无从体现——磨砂效果要靠与背后的色调差才看得出来。
-     这里取一档中性浅灰，混到白页上约 L 0.88，是"明显是一层玻璃"又不压重的位置。 */
-  background: color-mix(in oklch, oklch(0.88 0.004 255) 30%, transparent);
+  background: rgb(245 245 245 / 82%);
   border-color: rgb(0 0 0 / 10%);
-  color: var(--foreground);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
-  backdrop-filter: blur(10px) saturate(140%);
+  color: oklch(0.205 0 0);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  backdrop-filter: blur(12px) saturate(140%);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease;
 }
 
-.preview-pager button {
-  color: color-mix(in oklch, var(--foreground) 65%, transparent);
-}
-
-.preview-pager button:hover:not(:disabled) {
-  background: rgb(0 0 0 / 8%);
-  color: var(--foreground);
+.preview-pager.is-visible {
+  opacity: 1;
 }
 
 .dark .preview-pager {
-  background: color-mix(in oklch, oklch(0.22 0.01 255) 58%, transparent);
+  background: rgb(32 32 32 / 84%);
   border-color: rgb(255 255 255 / 16%);
   color: oklch(0.97 0 0);
 }
 
-.dark .preview-pager button {
-  color: color-mix(in oklch, oklch(0.97 0 0) 72%, transparent);
-}
-
-.dark .preview-pager button:hover:not(:disabled) {
-  background: rgb(255 255 255 / 16%);
-  color: oklch(0.97 0 0);
+@media (prefers-reduced-motion: reduce) {
+  .preview-pager {
+    transition: none;
+  }
 }
 
 /* 模态框专用投影：比菜单更深更柔（surface-card 的浅投影不足以撑起模态层级） */
@@ -4817,7 +4837,7 @@ body.bottom-dock-resizing .bottom-dock {
   max-width: var(--tab-strip-max-width);
   gap: var(--tab-strip-content-gap);
   padding-inline: var(--tab-strip-padding-start) var(--tab-strip-padding-end);
-  border-radius: var(--radius-md);
+  border-radius: var(--tab-strip-radius);
   color: var(--muted-foreground);
   cursor: pointer;
   user-select: none;
@@ -4828,7 +4848,12 @@ body.bottom-dock-resizing .bottom-dock {
 }
 .tab-strip-tab[aria-selected="true"] {
   color: var(--foreground);
+  font-weight: 500;
   background: var(--tab-strip-selected);
+}
+.page-toolbar[data-size="window"] .tab-strip-tab[aria-selected="true"] {
+  background: var(--tab-strip-window-selected);
+  box-shadow: var(--tab-strip-window-selected-shadow);
 }
 .tab-strip-close {
   display: flex;
@@ -4868,10 +4893,10 @@ body.bottom-dock-resizing .bottom-dock {
   position: absolute;
   left: calc((var(--tab-strip-gap) + var(--page-toolbar-divider-width)) / -2);
   top: 50%;
-  height: 14px;
+  height: 13px;
   width: var(--page-toolbar-divider-width);
   transform: translateY(-50%);
-  background: var(--border);
+  background: var(--tab-strip-sep);
 }
 
 /* 浏览器风格：首个标签无线；激活/hover 标签有背景色块，其两侧的线一并隐藏 */

@@ -587,7 +587,7 @@ function BrowserNewTab({
                 <button
                   key={key}
                   type="button"
-                  className="soft-ring flex h-11 min-w-0 items-center gap-2.5 rounded-surface-inner border border-border/70 bg-background px-3 text-left hover:bg-accent/60 focus-visible:soft-ring-active"
+                  className="browser-new-tool-card soft-ring flex h-11 min-w-0 items-center gap-2.5 px-3 text-left focus-visible:soft-ring-active"
                   onClick={() => {
                     panels.replaceBlank(id, run);
                   }}
@@ -623,7 +623,7 @@ function BrowserNewTab({
               {!!snapshot.services.length && (
                 <>
                   {/* hover 底铺满整宽，文字与工具卡片的图标同样内缩 px-3 */}
-                  <ul className="flex flex-col">
+                  <ul className="browser-services-card flex flex-col">
                     {(expanded
                       ? snapshot.services
                       : snapshot.services.slice(0, 5)
@@ -631,7 +631,7 @@ function BrowserNewTab({
                       <li key={service.pid + ":" + service.port}>
                         <button
                           type="button"
-                          className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs outline-none hover:bg-accent focus-visible:bg-accent"
+                          className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-xs outline-none hover:bg-accent/70 focus-visible:bg-accent/70"
                           onClick={() => navigate(localServiceUrl(service))}
                         >
                           <span className="min-w-0 flex-1 truncate font-mono tabular-nums">

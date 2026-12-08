@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  IconChevronLeft,
-  IconChevronRight,
   IconFileUnknown,
   IconLoader2,
 } from "@tabler/icons-react";
@@ -11,8 +9,10 @@ import { DocumentPreviewError } from "@/services/document-preview.service";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
-import { Button } from "../ui/Button";
 import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
+
+/** 滚动文档时短暂浮现纯页码指示器的停留时长（毫秒），避免常驻遮挡纸页右上角文字。 */
+const PAGE_HUD_HIDE_MS = 1000;
 
 /** 文档始终留在原标签；隐藏只暂停排队，换文件/关标签才取消打开、绘制并关 Worker。 */
 export function DocumentPreview({
@@ -32,10 +32,12 @@ export function DocumentPreview({
     [pages, setPages] = useState(new Map<number, string>()),
     [pending, setPending] = useState<ReadonlySet<number>>(new Set()),
     [current, setCurrent] = useState(1),
+    [hudVisible, setHudVisible] = useState(false),
     [position, setPosition] = useState<{ top: number; right: number } | null>(
       null,
     );
-  const elements = useRef(new Map<number, HTMLDivElement>()),
+  const hudTimer = useRef<number | null>(null),
+    elements = useRef(new Map<number, HTMLDivElement>()),
     cache = useRef(new Map<number, string>()),
     near = useRef(new Set<number>()),
     inViewport = useRef(new Set<number>()),
@@ -62,6 +64,11 @@ export function DocumentPreview({
     cache.current.clear();
     setPages(new Map());
     setCurrent(1);
+    setHudVisible(false);
+    if (hudTimer.current !== null) {
+      window.clearTimeout(hudTimer.current);
+      hudTimer.current = null;
+    }
     void app
       .workbench!.document(path, controller.signal)
       .then((value) => {
@@ -114,16 +121,28 @@ export function DocumentPreview({
     };
   }, []);
   useEffect(() => {
-    if (!visible) setPosition(null);
-    else {
+    if (!visible) {
+      setPosition(null);
+      setHudVisible(false);
+      if (hudTimer.current !== null) {
+        window.clearTimeout(hudTimer.current);
+        hudTimer.current = null;
+      }
+    } else {
       const rect = host.current?.getBoundingClientRect();
       if (rect?.width && rect.height)
         setPosition({
-          top: rect.top + 6,
-          right: Math.max(0, window.innerWidth - rect.right + 6),
+          top: rect.top + 8,
+          right: Math.max(0, window.innerWidth - rect.right + 10),
         });
     }
   }, [visible, width]);
+  useEffect(
+    () => () => {
+      if (hudTimer.current !== null) window.clearTimeout(hudTimer.current);
+    },
+    [],
+  );
   useEffect(() => {
     if (!preview?.renderable || !width) return;
     const next =
@@ -256,22 +275,25 @@ export function DocumentPreview({
     failed.current.clear();
     load.current();
   }, [visible]);
-  function go(number: number) {
-    elements.current
-      .get(number)
-      ?.scrollIntoView({
-        block: "start",
-        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-          ? "auto"
-          : "smooth",
-      });
+  function showPageHud() {
+    if (!preview?.renderable || preview.pages.length <= 1) return;
+    setHudVisible(true);
+    if (hudTimer.current !== null) window.clearTimeout(hudTimer.current);
+    hudTimer.current = window.setTimeout(() => {
+      hudTimer.current = null;
+      setHudVisible(false);
+    }, PAGE_HUD_HIDE_MS);
   }
   return (
     <>
       <div
         ref={host}
         data-document-preview
-        className="relative min-h-0 min-w-0 flex-1 overflow-auto"
+        className={
+          "relative min-h-0 min-w-0 flex-1 overflow-auto" +
+          (preview?.renderable ? " document-preview-stage" : "")
+        }
+        onScroll={showPageHud}
       >
         {error ? (
           <FileEmptyState>
@@ -315,7 +337,7 @@ export function DocumentPreview({
                 className="w-full"
               >
                 <div
-                  className="relative w-full overflow-hidden rounded-sm border border-border/60 document-preview-page"
+                  className="relative w-full overflow-hidden document-preview-page"
                   style={{
                     height: Math.max(
                       1,
@@ -364,35 +386,18 @@ export function DocumentPreview({
       </div>
       {visible &&
         preview?.renderable &&
+        preview.pages.length > 1 &&
         position &&
         createPortal(
           <div
-            className="preview-pager fixed z-40 flex items-center gap-0.5 rounded-full border p-0.5 shadow-sm"
+            className={
+              "preview-pager fixed z-40 flex items-center rounded-full border px-2.5 py-1 text-2xs font-medium tabular-nums shadow-sm" +
+              (hudVisible ? " is-visible" : "")
+            }
             style={position}
+            aria-hidden={!hudVisible}
           >
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              className="size-6 shrink-0 rounded-full"
-              aria-label={t("sidePanel.preview.previousPage")}
-              disabled={current <= 1}
-              onClick={() => go(current - 1)}
-            >
-              <IconChevronLeft />
-            </Button>
-            <span className="px-1 text-2xs tabular-nums">
-              {n(current)} / {n(preview.pages.length)}
-            </span>
-            <Button
-              size="icon-xs"
-              variant="ghost"
-              className="size-6 shrink-0 rounded-full"
-              aria-label={t("sidePanel.preview.nextPage")}
-              disabled={current >= preview.pages.length}
-              onClick={() => go(current + 1)}
-            >
-              <IconChevronRight />
-            </Button>
+            {n(current)} / {n(preview.pages.length)}
           </div>,
           document.body,
         )}

@@ -36,6 +36,39 @@
 .react-browser-new-tab { container-type: inline-size; }
 .react-browser-new-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
 @container (min-width: 22rem) { .react-browser-new-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* 内置浏览器全胶囊软凹槽地址栏：常态无硬外框，悬停微深，聚焦切换清晰输入面。 */
+.browser-address-input {
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: var(--browser-address-bg);
+}
+.browser-address-input:hover:not(:focus) {
+  background: var(--browser-address-hover-bg);
+}
+.browser-address-input:focus {
+  background: var(--background);
+  border-color: var(--settings-control-border-hover);
+}
+
+/* 内置浏览器新标签页工具卡片与本机服务分组卡：对齐纯白/深石墨现代卡片语法。 */
+.browser-new-tool-card {
+  border-radius: 0.75rem;
+  border: 1px solid var(--browser-tile-border);
+  background: var(--browser-tile-bg);
+}
+.browser-new-tool-card:hover {
+  background: var(--sidebar-row-fill);
+}
+.browser-services-card {
+  overflow: hidden;
+  border-radius: 0.75rem;
+  border: 1px solid var(--browser-tile-border);
+  background: var(--browser-tile-bg);
+}
+.browser-services-card > li + li {
+  border-top: 1px solid var(--page-toolbar-panel-divider);
+}
 @keyframes react-browser-glow { 0%,100% { opacity: var(--agent-glow-min-opacity); } 50% { opacity: 1; } }
 @keyframes react-browser-progress { from { transform: translateX(-100%); } to { transform: translateX(400%); } }
 @keyframes react-browser-cursor-burst { from { transform: scale(1); opacity: 1; } to { transform: scale(var(--agent-cursor-burst-scale)); opacity: 0; } }
