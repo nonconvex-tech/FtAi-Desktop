@@ -76,7 +76,7 @@ export default {
     hostErrors: {
       'no-token': '未连接',
       unauthorized: '令牌已失效，暂停读取',
-      'unsupported': '不是 GitLab',
+      'unsupported': '不是 GitLab 或 GitHub',
       unreachable: '连不上，下次检查时重试',
     },
   },

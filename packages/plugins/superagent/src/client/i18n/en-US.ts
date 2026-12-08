@@ -76,7 +76,7 @@ export default {
     hostErrors: {
       'no-token': 'is not connected',
       unauthorized: 'token expired, reading paused',
-      'unsupported': 'is not GitLab',
+      'unsupported': 'is not GitLab or GitHub',
       unreachable: 'is unreachable, retrying at the next check',
     },
   },
