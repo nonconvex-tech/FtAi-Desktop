@@ -27,6 +27,23 @@ export async function openChromeExtensionsPage(channel: BrowserChannel, detail =
   }
 }
 
+/**
+ * 把 Chrome 调到前台（画中画里点 Chrome 卡片）：只 `open -a` 激活应用、不带地址，不新开窗口与标签；Chrome 没开时会打开它。
+ * 扩展没有切换标签的命令，所以切不到被操作的那个标签。找不到或打不开 Chrome 统一报 `chrome_open_failed`。
+ */
+export async function focusChrome(): Promise<{ ok: true }> {
+  try {
+    const appPath = findChromeApp();
+    if (!appPath) throw new Error("chrome_missing");
+    await new Promise<void>((resolve, reject) => {
+      execFile("/usr/bin/open", ["-a", appPath], error => error ? reject(error) : resolve());
+    });
+    return { ok: true };
+  } catch {
+    throw new ExternalBrowserError("chrome_open_failed");
+  }
+}
+
 /** 正式档扩展的 Chrome 应用商店详情页地址（唯一来源：`channels.json` 的正式档 ID）。 */
 export function chromeWebStoreUrl(): string {
   return `https://chromewebstore.google.com/detail/${channels.production.extensionId}`;

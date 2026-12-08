@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import { err, ok, type Result } from "@shared/ipc/result";
 import type { ExternalBrowserServer } from "./server.js";
 import {
-  ExternalBrowserError, canonicalOrigin, isRecord, parseExternalTabId, type ExternalDebuggerNotification,
+  ExternalBrowserError, canonicalOrigin, isRecord, parseExternalTabId, type ExternalBrowserErrorCode,
+  type ExternalDebuggerNotification, type ExternalPreviewFrame,
 } from "@shared/browser/external/protocol";
 import { buildSnapshot } from "@shared/browser/agent/browser-ax-snapshot";
 import {
@@ -53,8 +54,14 @@ interface TabState {
   /**
    * 这个标签最近一次成功的视口截图，坐标动作与区域截图按它换算。
    * 只在 FtAi 本次运行的内存里；整页、区域截图与截图失败都不更新它。页面跳转、滚动后参照不失效。
+   * 画中画的预览不更新它（见 preview）。
    */
   reference: ScreenshotReference | null;
+  /**
+   * 最近一次经调试器向这个标签发命令的对话、那一轮的代数与对话标题。画中画的预览只给本轮发过调试命令的标签补截：
+   * 只读过、没操作过的标签不为预览新挂调试器（不出「正在调试」横幅）；标题沿用这一次的，扩展据它命名分组。
+   */
+  debugged?: { conversationId: string; epoch: number; title: string };
 }
 
 /** 点击等动作发出后，留给「引起跳转」的事件到达的时间。没有实测依据。 */
@@ -106,6 +113,14 @@ class ActionFailure extends Error {
 }
 /** 动作进行中弹出了对话框：不再继续发命令，把对话框如实交回。 */
 class DialogInterrupt extends Error {}
+
+/** 布局指标里用到的部分：CSS 视口、页面滚动偏移与整页尺寸（取不到整页尺寸时为 null）。 */
+interface LayoutMetrics {
+  viewport: { width: number; height: number };
+  pageX: number;
+  pageY: number;
+  content: { width: number; height: number } | null;
+}
 
 /** 指针类动作的落点，元素编号与坐标（参照截图上的像素）二选一。 */
 type Pointer = { ref: string } | { x: number; y: number };
@@ -323,6 +338,39 @@ export class ChromeAgentController {
   }
 
   /**
+   * 画中画的预览：给本对话的一个标签截一张视口图（JPEG），取视口、设备像素比与参数都与模型的视口截图相同。
+   * - 不写这个标签的坐标参照：模型的坐标按它自己看过的那张截图换算，补截若顶替了参照，
+   *   模型按旧图给的坐标会被悄悄换算到另一张图上（或该报「要先重截」时不报）。
+   * - 本轮没对这个标签发过调试命令、或 endTurn 之后（含预览途中这一轮结束），报 `preview_unavailable`：
+   *   不为预览新挂调试器，轮末之后也不再发命令，免得分组变回进行中、调试器被重新挂上。
+   *   预览途中这一轮结束时，已发出的命令会被扩展以 `turn_stopped` 中止，或者照样回来；只要代数变了，
+   *   不论它怎么回来都按 `preview_unavailable` 报，这一轮的帧也不再交回（轮末之后的补截一律作废）。
+   * - 标签不在、通道出错照原错误码报；动作层自己判定的失败（取不到视口等）报 `command_failed`。
+   */
+  async preview(conversationId: string, tabId: string): Promise<ExternalPreviewFrame> {
+    if (typeof conversationId !== "string" || !conversationId || !parseExternalTabId(tabId)) {
+      throw new ExternalBrowserError("invalid_params");
+    }
+    const epoch = this.epochOf(conversationId);
+    const debugged = this.tabs.get(tabId)?.debugged;
+    if (!debugged || debugged.conversationId !== conversationId || debugged.epoch !== epoch) {
+      throw new ExternalBrowserError("preview_unavailable");
+    }
+    const context = this.contextFor({ conversationId, title: debugged.title, tabId }, epoch, "preview_unavailable");
+    const turnEnded = () => this.epochOf(conversationId) !== epoch;
+    let shot: ExternalPreviewFrame;
+    try {
+      shot = (await this.viewportShot(context)).shot;
+    } catch (error) {
+      if (turnEnded()) throw new ExternalBrowserError("preview_unavailable");
+      if (error instanceof ExternalBrowserError) throw error;
+      throw new ExternalBrowserError("command_failed");
+    }
+    if (turnEnded()) throw new ExternalBrowserError("preview_unavailable");
+    return shot;
+  }
+
+  /**
    * 一轮结束 / 停止：作废本对话所有标签页的编号表，未完成的动作以 turn_stopped 中止。
    * 还按着左键的拖拽先补发松开（同步发出，排在随后的 turn.end 之前，见 heldButtons）。
    */
@@ -442,11 +490,16 @@ export class ChromeAgentController {
     }
   }
 
-  private contextFor(target: ChromeActionTarget, epoch: number): CdpContext {
+  /**
+   * 发调试命令的上下文。`stopped` 是这一轮已经结束时报的错误码：动作报 turn_stopped，画中画的预览报 preview_unavailable。
+   */
+  private contextFor(target: ChromeActionTarget, epoch: number, stopped: ExternalBrowserErrorCode = "turn_stopped"): CdpContext {
     return {
       send: async (method, params) => {
         // 动作已被停止：后续命令一律不再发，免得停止之后页面上还在被点（报 turn_stopped，不是用户点了「取消」）
-        if (this.epochOf(target.conversationId) !== epoch) throw new ExternalBrowserError("turn_stopped");
+        if (this.epochOf(target.conversationId) !== epoch) throw new ExternalBrowserError(stopped);
+        // 记下本轮对这个标签发过调试命令（发出即算：命令失败时调试器多半也已挂上），画中画的预览据此判断能不能补截
+        this.tab(target.tabId).debugged = { conversationId: target.conversationId, epoch, title: target.title };
         return await this.channel.debuggerSend({
           conversationId: target.conversationId, title: target.title, tabId: target.tabId,
           method, ...(params ? { params } : {}),
@@ -506,13 +559,27 @@ export class ChromeAgentController {
       const shot = await this.capture(context, clip, ratio, false);
       return { ...shot, kind: "region", scale: Number((shot.width / region.width).toFixed(3)) };
     }
-    const { width: cssWidth, height: cssHeight } = metrics.viewport;
-    const scale = Math.min(1, SCREENSHOT_MAX_EDGE / (Math.max(cssWidth, cssHeight) * ratio));
-    const shot = await this.capture(context, { x: metrics.pageX, y: metrics.pageY, width: cssWidth, height: cssHeight, scale }, ratio, false);
+    const { shot, cssWidth, cssHeight } = await this.viewportShot(context, { metrics, ratio });
     // 截图成功才更新参照（失败、整页、区域都不动它）
     tab.reference = { imageWidth: shot.width, imageHeight: shot.height, cssWidth, cssHeight };
     // 截图像素 / CSS 像素，模型据此知道图上的距离与页面尺度的换算关系
     return { ...shot, kind: "viewport", scale: Number((shot.width / cssWidth).toFixed(3)) };
+  }
+
+  /**
+   * 视口截图：clip 从页面滚动偏移开始、取 CSS 视口大小，最长边按设备像素不超过 1568。只截图，不动坐标参照，
+   * 由调用方决定要不要把它记成参照（模型的视口截图记，画中画的预览不记）。布局指标与设备像素比没给时现取。
+   */
+  private async viewportShot(
+    context: CdpContext,
+    known?: { metrics: LayoutMetrics; ratio: number },
+  ): Promise<{ shot: { dataUrl: string; width: number; height: number }; cssWidth: number; cssHeight: number }> {
+    const metrics = known?.metrics ?? await this.layout(context);
+    const ratio = known?.ratio ?? await this.devicePixelRatio(context);
+    const { width: cssWidth, height: cssHeight } = metrics.viewport;
+    const scale = Math.min(1, SCREENSHOT_MAX_EDGE / (Math.max(cssWidth, cssHeight) * ratio));
+    const shot = await this.capture(context, { x: metrics.pageX, y: metrics.pageY, width: cssWidth, height: cssHeight, scale }, ratio, false);
+    return { shot, cssWidth, cssHeight };
   }
 
   /** 发截图命令；图片像素 = clip 宽高 × scale × 设备像素比。 */
@@ -535,7 +602,7 @@ export class ChromeAgentController {
   }
 
   /** 布局指标里的 CSS 视口、页面滚动偏移与整页尺寸；视口缺失说明页面状态不对，按命令失败报。 */
-  private async layout(context: CdpContext) {
+  private async layout(context: CdpContext): Promise<LayoutMetrics> {
     const metrics = await context.send("Page.getLayoutMetrics") as Record<string, Record<string, unknown> | undefined>;
     const viewport = metrics?.cssVisualViewport ?? metrics?.cssLayoutViewport ?? metrics?.layoutViewport;
     const cssWidth = viewport?.clientWidth;

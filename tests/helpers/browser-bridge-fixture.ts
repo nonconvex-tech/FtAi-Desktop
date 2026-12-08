@@ -120,6 +120,12 @@ export function completeTurn(sessionId: string, turn: number): void {
   for (const handler of handlers.turnEnd) handler(sessionId, turn, true);
 }
 
+/** 宿主推轮末：`completed` 为 false 是这一轮没做完（用户停止、出错、宿主退出）。 */
+export function endTurn(sessionId: string, turn: number, completed: boolean): void {
+  expect(handlers.turnEnd.size, "没有订阅轮末").toBeGreaterThan(0);
+  for (const handler of handlers.turnEnd) handler(sessionId, turn, completed);
+}
+
 /** 宿主重启或连接断开后重新连上（新一代流的 ready）。 */
 export async function resetHost(): Promise<void> {
   await waitForBrowserFixture();

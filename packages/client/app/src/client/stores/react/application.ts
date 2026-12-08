@@ -282,10 +282,13 @@ export function createApplication(services: ApplicationServices) {
     // agent 要求显示浏览器时，用户是不是正停在这个对话（主列显示着它）；不是就等切回再展开。
     isCurrent: id => mainSession() === id,
   })
-  // 画中画核心：只写一份，各路画面源登记进来；目前只有内置浏览器这一路。
+  // 画中画核心：只写一份，各路画面源登记进来：内置浏览器、Chrome（经扩展操作的标签，每次动作后一张截图）两路在这里，
+  // 插件给的（如电脑操控）由功能注册登记。两路浏览器共用运行时的无人值守判据（见上面的 unattended）。
   const agentView = createAgentView(services.foundation.persistence)
   lifetime.add(() => agentView.dispose())
   lifetime.add(agentView.addSource(browserRuntime.viewSource))
+  // Chrome 卡片不参与下面的压掉：右栏显示的是内置浏览器，与 Chrome 里的标签无关
+  lifetime.add(agentView.addSource(browserRuntime.chromeViewSource))
   // 右栏显示着某个对话的内置浏览器时，压掉这个对话的全部内置浏览器卡片（落点同步之后由运行时通知）。
   // 电脑操控的卡片不在这一路里，照常显示。
   const syncSuppressed = () => agentView.setSuppressed(browserRuntime.viewSource, browserRuntime.viewSource.suppressedTabs())

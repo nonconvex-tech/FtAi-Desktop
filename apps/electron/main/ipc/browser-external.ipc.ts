@@ -3,7 +3,7 @@ import { BrowserWindow } from "electron";
 import { browserExternalIpc } from "@shared/ipc/browser-external";
 import { IpcError, unwrapResult } from "@shared/ipc/result";
 import {
-  ExternalBrowserError, parseTurnEndParams, type ExternalBrowserConnectionStatus, type ExternalBrowserStatus,
+  ExternalBrowserError, isRecord, parseTurnEndParams, type ExternalBrowserConnectionStatus, type ExternalBrowserStatus,
   type ExternalInstallSource, type WebStoreProbeResult,
 } from "@shared/browser/external/protocol";
 import type { InvokeContract } from "@shared/ipc/contract";
@@ -12,7 +12,7 @@ import { ChromeAgentController } from "../browser/external/chrome-agent-controll
 import type { NativeHostManager } from "../browser/external/host-install";
 import { detectChromeExtension, scanChromeExtension } from "../browser/external/extension-status";
 import {
-  findChromeApp, openChromeExtensionsPage, openChromeWebStore, openExtensionDownload,
+  findChromeApp, focusChrome, openChromeExtensionsPage, openChromeWebStore, openExtensionDownload,
 } from "../browser/external/chrome-pages";
 import {
   externalManifestExists, installToChrome, removedFromChrome, restartChrome,
@@ -248,6 +248,14 @@ export function registerBrowserExternalIpc(
     await server.turnEnd(parsed);
     return null;
   }));
+  // 画中画：给本轮动过的 Chrome 标签补截一张预览。载荷来自渲染进程，形状由控制器复核；不改坐标参照、轮末之后拒绝，
+  // 见 ChromeAgentController.preview
+  handle(browserExternalIpc.preview, (params) => expected(() => {
+    const record: Record<string, unknown> = isRecord(params) ? params : {};
+    return chromeAgent().preview(record.conversationId as string, record.tabId as string);
+  }));
+  // 画中画：用户点 Chrome 卡片，把 Chrome 调到前台。不接收参数，渲染进程传什么都不参与
+  handle(browserExternalIpc.focusChrome, () => expected(() => focusChrome()));
   // 用户亲手发了消息、FtAi 解除了「已取消」，让扩展清掉这个对话本轮的取消标记
   handle(browserExternalIpc.resumeControl, (params) => expected(async () => {
     await server.resumeControl(params);

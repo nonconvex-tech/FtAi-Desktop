@@ -6,6 +6,7 @@ import type {
   ExternalBrowserStatus, ExternalReadParams, ExternalReadResult,
   ExternalGroupParams, ExternalGroupTab, ExternalOpenParams, ExternalTabParams,
   ExternalNavigationResult, ExternalCloseResult, ExternalGroupCloseResult,
+  ExternalPreviewParams, ExternalPreviewFrame,
 } from "@shared/browser/external/protocol";
 
 type Response<C> = Promise<IpcResult<InvokeResponse<C>>>;
@@ -46,6 +47,13 @@ export interface BrowserExternalService {
   turnEnd(params: { conversationId: string; title: string }): Promise<IpcResult<null>>;
   /** 让扩展清掉这个对话本轮的取消标记（用户亲手发了消息、FtAi 已解除「已取消」）。 */
   resumeControl(params: { conversationId: string }): Promise<IpcResult<null>>;
+  /**
+   * 画中画：给本对话的 Chrome 标签补截一张预览图（JPEG 的 dataUrl 与像素宽高，与模型的视口截图同参数：质量 80、最长边 1568 设备像素）。
+   * 本轮没在这个标签上发过调试命令、或这一轮已经结束时报 `preview_unavailable`；标签不在报 `tab_not_found` / `tab_not_in_group`。
+   */
+  preview(params: ExternalPreviewParams): Promise<IpcResult<ExternalPreviewFrame>>;
+  /** 画中画：用户点 Chrome 卡片，把 Chrome 调到前台（不带参数）；调起失败报 `chrome_open_failed`。 */
+  focusChrome(): Response<typeof browserExternalIpc.focusChrome>;
   /** 用户在 Chrome 调试横幅上点了「取消」（主进程收到 canceled_by_user 的 debugger.detached 后推送）。 */
   onControlCancelled(handler: (payload: { conversationId: string }) => void): UnlistenFn;
 }
@@ -59,6 +67,9 @@ export const browserExternalService: BrowserExternalService = {
   act: (params) => callResult(browserExternalIpc.act, { ...params }),
   turnEnd: (params) => callResult(browserExternalIpc.turnEnd, { ...params }),
   resumeControl: (params) => callResult(browserExternalIpc.resumeControl, { ...params }),
+  // 只带对话 ID 与标签编号，其余字段不下发
+  preview: (params) => callResult(browserExternalIpc.preview, { conversationId: params.conversationId, tabId: params.tabId }),
+  focusChrome: () => callResult(browserExternalIpc.focusChrome),
   groupList: (params) => callResult(browserExternalIpc.groupList, { ...params }),
   openTab: (params) => callResult(browserExternalIpc.openTab, { ...params }),
   closeTab: (params) => callResult(browserExternalIpc.closeTab, { ...params }),

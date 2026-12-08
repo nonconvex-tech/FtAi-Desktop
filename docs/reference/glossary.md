@@ -135,7 +135,7 @@ Agent 在对话回答中直接生成并流式渲染的数据图表、矢量示�
 
 ### 画中画
 
-当 Agent 正在操作内置浏览器或执行电脑操控时，在对话区角落悬浮展示被控页面或桌面窗口实时画面的小窗，方便随时观察执行进度并一键切到对应窗口或标签页。详见 [内置浏览器与浏览器扩展](../capabilities/browser.md) 与 [电脑操控（Computer Use）](../capabilities/computer-use.md)。
+当 Agent 正在操作内置浏览器、经 Chrome 扩展操作标签页或执行电脑操控时，在对话区角落悬浮展示被控画面的小窗，方便随时观察执行进度并一键切到对应窗口或标签页。内置浏览器与电脑操控显示实时画面；Chrome 扩展这一路在每次改动页面的操作后换上一张截图，点击它只能把 Google Chrome 调到前台，切不到被操作的那个标签页。详见 [内置浏览器与浏览器扩展](../capabilities/browser.md) 与 [电脑操控（Computer Use）](../capabilities/computer-use.md)。
 
 ### 电脑操控（Computer Use）
 

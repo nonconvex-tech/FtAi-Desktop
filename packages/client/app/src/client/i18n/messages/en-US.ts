@@ -2416,9 +2416,9 @@ const enUS = {
         dismiss: "Dismiss",
       },
     },
-    // 画中画设置页：两路（内置浏览器、电脑操控）共用一个全局开关
+    // 画中画设置页：三路（内置浏览器、Chrome、电脑操控）共用一个全局开关
     agentView: {
-      description: "While the agent is in control, shows what it is controlling live in a small window in the conversation.",
+      description: "While the agent is in control, shows what it is controlling in a small window in the conversation.",
       alwaysHide: {
         title: "Always hide Picture in Picture",
         description: "Picture in Picture won't appear in any conversation. Conversations being controlled show an icon in the toolbar; click it to show Picture in Picture again.",
