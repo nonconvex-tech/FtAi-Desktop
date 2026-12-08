@@ -45,25 +45,32 @@ function exe(name, platform) {
 }
 
 /**
- * 开发版的电脑操控小程序：`pnpm dev:computer-use` 把它装在用户目录，按应用包签名拿系统权限，
- * 不随 binaries 分发，所以给的是绝对路径（`Install::resolve` 的 join 遇到绝对路径会原样保留）。
- *
- * 给出的是 `.app` 包而不是包里的二进制：宿主经 `open` 拉起它，系统权限按应用包授予。
- * 判「装了没有」看包内可执行文件；没装就不写这一项，宿主只连已经在运行的小程序。
+ * 开发版的电脑操控小程序：`pnpm dev:computer-use` 把它装在用户目录。
+ * - macOS：按应用包签名拿系统权限，给出 `.app` 路径；
+ * - Windows：装在 `%LOCALAPPDATA%\FtAi Computer Use Dev\ftai-computer-use.exe`。
+ * 没装就不写这一项，宿主只连已经在运行的小程序。
  */
-function computerUseDev(exists) {
-  const app = join(homedir(), "Library", "Application Support", "FtAi Computer Use Dev", "FtAi Computer Use Dev.app");
-  return exists(join(app, "Contents", "MacOS", "ftai-computer-use")) ? app : undefined;
+function computerUseDev(platform, exists) {
+  if (platform === "darwin") {
+    const app = join(homedir(), "Library", "Application Support", "FtAi Computer Use Dev", "FtAi Computer Use Dev.app");
+    return exists(join(app, "Contents", "MacOS", "ftai-computer-use")) ? app : undefined;
+  }
+  if (platform === "win32") {
+    const base = process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local");
+    const app = join(base, "FtAi Computer Use Dev", "ftai-computer-use.exe");
+    return exists(app) ? app : undefined;
+  }
+  return undefined;
 }
 
 /**
- * 应用包的位置。小程序只存在于 macOS，其他平台不写这一项；`app` 为 undefined 时也不写
- * （开发版没装），宿主只连已经在运行的小程序。
+ * 电脑操控小程序的位置：支持 macOS（`.app`）与 Windows（`.exe`），其他平台不写；
+ * `app` 为 undefined 时也不写（开发版没装），宿主只连已经在运行的小程序。
  * @param {string} platform - `process.platform`。
- * @param {string | undefined} app - .app 的位置：打包版是相对 binaries 的目录名，开发版是绝对路径。
+ * @param {string | undefined} app - 打包版是相对 binaries 的名字，开发版是绝对路径。
  */
 function computerUse(platform, app) {
-  if (platform !== "darwin" || app === undefined) return {};
+  if ((platform !== "darwin" && platform !== "win32") || app === undefined) return {};
   return { computerUse: app };
 }
 
@@ -91,7 +98,7 @@ export function devInstall(root, electron, platform = process.platform, exists =
       officecli: exe("officecli", platform),
       keyringModule: "ftai-keyring.node",
       keyringHelper: "ftai-keyring-helper.cjs",
-      ...computerUse(platform, computerUseDev(exists)),
+      ...computerUse(platform, computerUseDev(platform, exists)),
     },
   };
 }
@@ -118,7 +125,7 @@ export function packagedInstall({ platform, executable, version }) {
       keyringModule: "ftai-keyring.node",
       keyringHelper: "ftai-keyring-helper.cjs",
       // 打包时一定打进了同一个 binaries 目录（electron-builder.yml 的 extraResources）。
-      ...computerUse(platform, "FtAi Computer Use.app"),
+      ...computerUse(platform, platform === "win32" ? "ftai-computer-use.exe" : "FtAi Computer Use.app"),
     },
   };
 }

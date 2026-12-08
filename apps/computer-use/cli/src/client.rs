@@ -1,5 +1,4 @@
-//! `cu-cli` 的全部实现：解析命令、经 Unix socket 收发、打印结果。只在 macOS 编译：
-//! 小程序只有 macOS 版，这里还用到 Unix socket 与系统自带的 `getconf`、`open`。
+//! `cu-cli` 的全部实现：解析命令、经 Unix socket（macOS）或 Named Pipe（Windows）收发、打印结果。
 
 use cu_protocol::{
     ActionReport, AppClickParams, AppDragParams, AppFindParams, AppHoverParams, AppMenuParams,
@@ -11,6 +10,7 @@ use cu_protocol::{
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Write};
+#[cfg(target_os = "macos")]
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -62,11 +62,16 @@ press-key 的 --key 收单个可打印 ASCII 字符或 return/tab/escape/delete/
 menu 的 --path 按出现顺序组成菜单路径，如 `--path 文件 --path 导出`。";
 
 /// 开发版小程序的安装位置，与 `scripts/dev/dev-computer-use.mjs` 一致。
+#[cfg(target_os = "macos")]
 const DEV_APP: &str = "Library/Application Support/FtAi Computer Use Dev/FtAi Computer Use Dev.app";
+/// Windows 开发版小程序的安装位置（相对于 `%LOCALAPPDATA%`），与 `scripts/dev/dev-computer-use.mjs` 一致。
+#[cfg(target_os = "windows")]
+const DEV_APP_WIN: &str = r"FtAi Computer Use Dev\ftai-computer-use.exe";
 /// 拉起开发版之后，最多等多久 socket 能连上。无依据。
 const LAUNCH_WAIT: Duration = Duration::from_secs(5);
 /// 等一个回复最多多久：小程序处理一个请求最长约 15 秒（启动等待 5 秒 + 其余步骤 10 秒），
 /// 这里多留余量，只为不无限挂住。无依据。
+#[cfg_attr(all(target_os = "windows", not(test)), allow(dead_code))]
 const REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// 一次调用要发的请求，以及拿到结果之后怎么打印。
@@ -479,6 +484,8 @@ fn parse_scroll(args: &[String]) -> Result<Call, String> {
     let (bundle_id, mut flags) = split_positional(args)?;
     let mut window_id: Option<u32> = None;
     let mut element: Option<u32> = None;
+    let mut x: Option<f64> = None;
+    let mut y: Option<f64> = None;
     let mut direction = None;
     let mut amount: Option<f64> = None;
     let mut foreground = None;
@@ -486,6 +493,8 @@ fn parse_scroll(args: &[String]) -> Result<Call, String> {
         match flag.as_str() {
             "--window" => window_id = Some(number(&mut flags, flag)?),
             "--element" => element = Some(number(&mut flags, flag)?),
+            "--x" => x = Some(number(&mut flags, flag)?),
+            "--y" => y = Some(number(&mut flags, flag)?),
             "--direction" => {
                 let text = value(&mut flags, flag)?;
                 direction = Some(
@@ -498,10 +507,16 @@ fn parse_scroll(args: &[String]) -> Result<Call, String> {
             other => return Err(format!("scroll 不认识的选项：{other}")),
         }
     }
+    let point = match (x, y) {
+        (Some(x), Some(y)) => Some(Point { x, y }),
+        (None, None) => None,
+        _ => return Err("--x 与 --y 要一起给".to_string()),
+    };
     let params = AppScrollParams {
         bundle_id,
         window_id: window_id.ok_or("scroll 要 --window")?,
-        element: element.ok_or("scroll 要 --element")?,
+        element,
+        point,
         direction: direction.ok_or("scroll 要 --direction")?,
         amount,
         foreground,
@@ -694,6 +709,7 @@ fn number<T: std::str::FromStr>(
 
 // ---------- 连接与收发 ----------
 
+#[cfg(target_os = "macos")]
 fn call(socket: Option<&Path>, method: &str, params: Option<Value>) -> Result<Value, String> {
     let stream = connect(socket)?;
     stream
@@ -723,7 +739,34 @@ fn call(socket: Option<&Path>, method: &str, params: Option<Value>) -> Result<Va
     serde_json::from_str(&reply).map_err(|e| format!("回复不是 JSON：{e}"))
 }
 
+#[cfg(target_os = "windows")]
+fn call(socket: Option<&Path>, method: &str, params: Option<Value>) -> Result<Value, String> {
+    let mut stream = connect(socket)?;
+    let request = Request {
+        jsonrpc: JSONRPC_VERSION.to_string(),
+        id: Some(json!(1)),
+        method: method.to_string(),
+        params,
+        caller: None,
+    };
+    let mut line = serde_json::to_string(&request).map_err(|e| e.to_string())?;
+    line.push('\n');
+    stream
+        .write_all(line.as_bytes())
+        .map_err(|e| format!("发送失败：{e}"))?;
+    stream.flush().map_err(|e| format!("发送失败：{e}"))?;
+    let mut reply = String::new();
+    BufReader::new(&stream)
+        .read_line(&mut reply)
+        .map_err(|e| format!("读回复失败：{e}"))?;
+    if reply.is_empty() {
+        return Err("连接被小程序断开（可能没通过调用方核对）".to_string());
+    }
+    serde_json::from_str(&reply).map_err(|e| format!("回复不是 JSON：{e}"))
+}
+
 /// 给了 `--socket` 就只连它；没给就连开发版，连不上先拉起开发版再重试。
+#[cfg(target_os = "macos")]
 fn connect(socket: Option<&Path>) -> Result<UnixStream, String> {
     if let Some(path) = socket {
         return UnixStream::connect(path).map_err(|e| format!("连不上 {}：{e}", path.display()));
@@ -745,8 +788,39 @@ fn connect(socket: Option<&Path>) -> Result<UnixStream, String> {
     }
 }
 
+#[cfg(target_os = "windows")]
+fn connect(socket: Option<&Path>) -> Result<std::fs::File, String> {
+    let open_pipe = |path: &Path| {
+        let pipe = cu_protocol::windows_pipe_name(path);
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&pipe)
+            .map_err(|e| format!("连不上 {pipe}：{e}"))
+    };
+    if let Some(path) = socket {
+        return open_pipe(path);
+    }
+    let path = dev_socket_path()?;
+    if let Ok(stream) = open_pipe(&path) {
+        return Ok(stream);
+    }
+    launch_dev_app()?;
+    let deadline = Instant::now() + LAUNCH_WAIT;
+    loop {
+        match open_pipe(&path) {
+            Ok(stream) => return Ok(stream),
+            Err(e) if Instant::now() >= deadline => {
+                return Err(format!("拉起开发版之后仍{e}"));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
 /// 开发版 socket：本用户临时目录下的 `ftai-cu-dev.sock`，与小程序算法一致（不看 TMPDIR）。
 /// 用系统自带的 `getconf` 取目录，免得为一次 `confstr` 引入 libc。
+#[cfg(target_os = "macos")]
 fn dev_socket_path() -> Result<PathBuf, String> {
     let output = Command::new("/usr/bin/getconf")
         .arg("DARWIN_USER_TEMP_DIR")
@@ -759,7 +833,17 @@ fn dev_socket_path() -> Result<PathBuf, String> {
     Ok(PathBuf::from(directory).join(DEV_SOCKET_FILE_NAME))
 }
 
+#[cfg(target_os = "windows")]
+fn dev_socket_path() -> Result<PathBuf, String> {
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(|base| PathBuf::from(base).join("Temp"))
+        .unwrap_or_else(std::env::temp_dir);
+    Ok(dir.join(DEV_SOCKET_FILE_NAME))
+}
+
 /// `open -g -n` 在后台拉起已安装的开发版（`-n`：即便系统以为它在跑也新起一个，单实例由小程序自己保证）。
+#[cfg(target_os = "macos")]
 fn launch_dev_app() -> Result<(), String> {
     let home = std::env::var_os("HOME").ok_or("没有 HOME")?;
     let app = PathBuf::from(home).join(DEV_APP);
@@ -779,6 +863,29 @@ fn launch_dev_app() -> Result<(), String> {
     } else {
         Err(format!("open 退出码 {status}"))
     }
+}
+
+#[cfg(target_os = "windows")]
+fn launch_dev_app() -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let local = std::env::var_os("LOCALAPPDATA").ok_or("没有 LOCALAPPDATA")?;
+    let app = PathBuf::from(local).join(DEV_APP_WIN);
+    if !app.exists() {
+        return Err(format!(
+            "开发版小程序没装（{}），先运行 pnpm dev:computer-use",
+            app.display()
+        ));
+    }
+    Command::new(&app)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|e| format!("启动 {} 失败：{e}", app.display()))?;
+    Ok(())
 }
 
 // ---------- 输出 ----------

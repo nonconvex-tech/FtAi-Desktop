@@ -56,14 +56,33 @@ const PERMISSION_ROWS = [
 }[]
 
 /** 错误码 → 文案键。宿主只给稳定错误码，翻译在界面这一侧；不认识的码按内部错误显示。 */
-function errorKey(code: string): string {
-  return code === 'permissionDenied' ? 'errors.permissionDenied' : 'errors.internal'
+function errorKey(code: string, isWindows: boolean): string {
+  if (code === 'permissionDenied') return 'errors.permissionDenied'
+  return isWindows ? 'errors.loadApps' : 'errors.internal'
+}
+
+export interface ComputerUseSettingsOptions {
+  /** Windows 端无 macOS TCC 系统权限开关，设置页以本机就绪说明替代系统权限卡，保留屏幕光标开关与始终允许的应用。 */
+  isWindows?: boolean
+}
+
+function detectWindows(): boolean {
+  if (typeof navigator === 'undefined') return false
+  return /Win/.test(navigator.platform || navigator.userAgent)
 }
 
 /**
- * 设置页组件。`cursor` 是「在屏幕上显示操控光标」的状态，必传：这一行总在。
+ * 设置页组件。macOS 与 Windows 均展示「在屏幕上显示操控光标」与「始终允许的应用」；
+ * macOS 展示「系统权限」三项开关，Windows 替换为开箱可用及管理员窗口限制说明。
  */
-export function createSettings(runtime: ComputerUseRuntime, messages: MessageScope, cursor: CursorSettingRuntime) {
+export function createSettings(
+  runtime: ComputerUseRuntime,
+  messages: MessageScope,
+  cursor: CursorSettingRuntime,
+  options: ComputerUseSettingsOptions = {},
+) {
+  const isWindows = options.isWindows ?? detectWindows()
+
   function ComputerUseSettings() {
     const { t } = useMessages(messages)
     const snapshot = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot)
@@ -80,7 +99,7 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
     const alive = useRef(true)
     const refreshTimers = useRef<ReturnType<typeof setTimeout>[]>([])
 
-    // 进入页面时读一次：系统权限与应用名单一起查；「在屏幕上显示操控光标」存在宿主一侧，同时读。
+    // 进入页面时读一次：macOS 查系统权限、应用名单与屏幕光标开关；Windows 查应用名单与屏幕光标开关。
     useEffect(() => {
       void runtime.load()
       void cursor.load()
@@ -96,8 +115,9 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
       }
     }, [])
 
-    // 用户去系统设置授权后切回来要自动更新；失焦不查，避免来回切换时反复请求。
+    // macOS 用户去系统设置授权后切回来要自动更新；Windows 无需系统授权，不挂载切窗刷新。
     useEffect(() => {
+      if (isWindows) return
       const refresh = () => {
         if (document.visibilityState !== 'visible' || refreshing.current) return
         refreshing.current = true
@@ -178,7 +198,7 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
     }
 
     return <SettingsPage title={t('title')} description={t('description')}>
-      {/* 画中画：只管真实屏幕上的光标，画中画画面里的光标不受它影响。 */}
+      {/* 画中画：只管真实屏幕上的光标，画中画画面里的光标不受它影响（macOS 与 Windows 均支持）。 */}
       <SettingsGroup>
         <SettingsRow
           title={t('cursor.title')}
@@ -195,52 +215,62 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
       {cursorState.failedOn && <SettingsGroup variant="plain">
         <p role="alert" className="text-sm text-destructive">{t(cursorState.failedOn === 'save' ? 'cursor.saveFailed' : 'cursor.loadFailed')}</p>
       </SettingsGroup>}
-      <SettingsGroup
-        title={t('permissions.title')}
-        description={t('permissions.description')}
-        titleSuffix={<Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-2xs"
-              className="icon-button-tertiary"
-              aria-label={refreshLabel}
-              onClick={() => void refreshNow()}
-            >
-              {refreshState === 'refreshed'
-                ? <IconCheck className="size-3.5" />
-                : <IconRefresh className={'size-3.5' + (refreshState === 'refreshing' ? ' animate-spin' : '')} />}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent side="top">{refreshLabel}</TooltipContent>
-        </Tooltip>}
-      >
-        {PERMISSION_ROWS.map((row) => {
-          const state = snapshot.permissions[row.kind],
-            working = busy === row.kind
-          return <SettingsRow
-            key={row.kind}
-            title={t(row.name)}
-            description={t(row.description)}
-            action={<div className="flex items-center gap-3">
-              <span className="text-sm text-muted-foreground">{statusText[state]}</span>
-              {/* 已授权时不放按钮；未知与未授权都给，未知的按钮是「重试」而不是「去授权」。 */}
-              {state !== 'granted' && <Button
-                variant="outline"
-                size="sm"
-                className="h-8 shrink-0 gap-2 px-3"
-                disabled={busy !== null}
-                onClick={() => void request(row.kind)}
-              >
-                {working ? <IconLoader2 className="size-4 animate-spin" />
-                  : state === 'unknown' ? <IconRefresh className="size-4" />
-                    : <IconKey className="size-4" />}
-                {state === 'unknown' ? t('permissions.retry') : t('permissions.request')}
-              </Button>}
-            </div>}
+      {isWindows ? (
+        <SettingsGroup>
+          <SettingsRow
+            title={t('windowsNote.title')}
+            description={t('windowsNote.description')}
+            action={<span className="text-sm text-muted-foreground">{t('windowsNote.status')}</span>}
           />
-        })}
-      </SettingsGroup>
+        </SettingsGroup>
+      ) : (
+        <SettingsGroup
+          title={t('permissions.title')}
+          description={t('permissions.description')}
+          titleSuffix={<Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-2xs"
+                className="icon-button-tertiary"
+                aria-label={refreshLabel}
+                onClick={() => void refreshNow()}
+              >
+                {refreshState === 'refreshed'
+                  ? <IconCheck className="size-3.5" />
+                  : <IconRefresh className={'size-3.5' + (refreshState === 'refreshing' ? ' animate-spin' : '')} />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="top">{refreshLabel}</TooltipContent>
+          </Tooltip>}
+        >
+          {PERMISSION_ROWS.map((row) => {
+            const state = snapshot.permissions[row.kind],
+              working = busy === row.kind
+            return <SettingsRow
+              key={row.kind}
+              title={t(row.name)}
+              description={t(row.description)}
+              action={<div className="flex items-center gap-3">
+                <span className="text-sm text-muted-foreground">{statusText[state]}</span>
+                {/* 已授权时不放按钮；未知与未授权都给，未知的按钮是「重试」而不是「去授权」。 */}
+                {state !== 'granted' && <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8 shrink-0 gap-2 px-3"
+                  disabled={busy !== null}
+                  onClick={() => void request(row.kind)}
+                >
+                  {working ? <IconLoader2 className="size-4 animate-spin" />
+                    : state === 'unknown' ? <IconRefresh className="size-4" />
+                      : <IconKey className="size-4" />}
+                  {state === 'unknown' ? t('permissions.retry') : t('permissions.request')}
+                </Button>}
+              </div>}
+            />
+          })}
+        </SettingsGroup>
+      )}
       <SettingsGroup title={t('apps.title')} description={t('apps.description')}>
         {snapshot.apps.length === 0
           ? <SettingsRow title={t('apps.empty')} />
@@ -262,7 +292,7 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
           />)}
       </SettingsGroup>
       {snapshot.error && <SettingsGroup variant="plain">
-        <p role="alert" className="text-sm text-destructive">{t(errorKey(snapshot.error))}</p>
+        <p role="alert" className="text-sm text-destructive">{t(errorKey(snapshot.error, isWindows))}</p>
       </SettingsGroup>}
       {/* 网页任务交给 Chrome 扩展（浏览器工具），这里只是入口：状态、安装与「管理」详情都由核心画；没开放 Chrome 扩展时不画 */}
       <ChromeExtensionGroup />

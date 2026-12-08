@@ -9,14 +9,16 @@ import { logger } from '@/lib/logger'
 
 const LOCALE_KEY = 'settings:locale'
 const TRANSLUCENT_KEY = 'settings:sidebar-translucent'
+const DEBUG_MODE_KEY = 'settings:debug-mode'
 
 /** 偏好属于应用实例；组件只发操作，不负责读取、安装系统监听或同步原生窗口。 */
 export function createPreferences(persistence: PersistenceService, appearance: AppearanceService, messages: ApplicationMessages) {
   const lifetime = createLifetime(error => logger.error('[react:preferences] cleanup failed', error))
-  const store = createStore(() => ({ theme: 'auto' as ThemePreference, dark: false, sidebarTranslucent: false, zoomFactor: 1 }))
+  const store = createStore(() => ({ theme: 'auto' as ThemePreference, dark: false, sidebarTranslucent: false, debugMode: false, zoomFactor: 1 }))
   let ready: Promise<void> | undefined
   let localeRevision = 0
   let translucentRevision = 0
+  let debugModeRevision = 0
   let transitionFrame: number | undefined
   let writes = Promise.resolve()
   let nativeWrites = Promise.resolve()
@@ -39,6 +41,9 @@ export function createPreferences(persistence: PersistenceService, appearance: A
     store.setState({ sidebarTranslucent: enabled })
     if (typeof document !== 'undefined') document.documentElement.classList.toggle('sidebar-translucent-disabled', !enabled)
   }
+  function applyDebugMode(enabled: boolean) {
+    store.setState({ debugMode: enabled })
+  }
   function syncLocale() {
     if (typeof document !== 'undefined') document.documentElement.lang = messages.locale()
   }
@@ -57,6 +62,7 @@ export function createPreferences(persistence: PersistenceService, appearance: A
         try { theme = appearance.readTheme() } catch (error) { logger.warn('[react:preferences] theme unavailable', error) }
         applyTheme(normalizeTheme(theme))
         applyTranslucent(false)
+        applyDebugMode(false)
         syncLocale()
         lifetime.add(messages.subscribe(syncLocale))
         lifetime.add(appearance.onThemeChanged(value => { if (!lifetime.disposed) applyTheme(normalizeTheme(value)) }))
@@ -69,7 +75,7 @@ export function createPreferences(persistence: PersistenceService, appearance: A
           window.addEventListener('languagechange', onLanguage)
           lifetime.add(() => { window.removeEventListener('languagechange', onLanguage) })
         }
-        const revision = { locale: localeRevision, translucent: translucentRevision }
+        const revision = { locale: localeRevision, translucent: translucentRevision, debugMode: debugModeRevision }
         ready = Promise.all([
           persistence.get<unknown>(LOCALE_KEY, 'system').then(value => {
             if (!lifetime.disposed && revision.locale === localeRevision) messages.apply(isLocalePreference(value) ? value : 'system')
@@ -77,6 +83,9 @@ export function createPreferences(persistence: PersistenceService, appearance: A
           persistence.get<unknown>(TRANSLUCENT_KEY, false).then(value => {
             if (!lifetime.disposed && revision.translucent === translucentRevision) applyTranslucent(value === true)
           }).catch(error => { if (!lifetime.disposed) logger.warn('[react:preferences] translucency unavailable', error) }),
+          persistence.get<unknown>(DEBUG_MODE_KEY, false).then(value => {
+            if (!lifetime.disposed && revision.debugMode === debugModeRevision) applyDebugMode(value === true)
+          }).catch(error => { if (!lifetime.disposed) logger.warn('[react:preferences] debug mode unavailable', error) }),
         ]).then(() => undefined)
         return ready
       } catch (error) {
@@ -105,6 +114,12 @@ export function createPreferences(persistence: PersistenceService, appearance: A
       translucentRevision++
       applyTranslucent(enabled)
       return persist(TRANSLUCENT_KEY, enabled)
+    },
+    setDebugMode(enabled: boolean): Promise<void> {
+      if (lifetime.disposed) return Promise.resolve()
+      debugModeRevision++
+      applyDebugMode(enabled)
+      return persist(DEBUG_MODE_KEY, enabled)
     },
     setZoom(factor: number) {
       if (lifetime.disposed || !Number.isFinite(factor)) return

@@ -1,14 +1,40 @@
 use std::io::{self, BufRead, Read, Write};
+use std::path::Path;
 
 pub mod identity;
 
-// 宿主主流程依赖 unix socket（macOS 上宿主只以 stdio 方式被 Chrome 拉起）。
-#[cfg(unix)]
+// 宿主主流程：macOS 走 Unix socket，Windows 走 Named Pipe。
+#[cfg(any(unix, windows))]
 pub mod host_run;
 
-// 真实签名查询走 macOS Security 框架；其他平台没有主流程，也不需要这一层。
+// Windows Named Pipe 全双工流封装。
+#[cfg(windows)]
+pub mod pipe_win;
+
+// 真实签名查询：macOS 走 Security 框架，Windows 走 WinVerifyTrust / CryptQueryObject。
 #[cfg(target_os = "macos")]
 pub mod system_signature;
+
+#[cfg(target_os = "windows")]
+pub mod system_signature_win;
+
+/// 把 `browser-host.sock` 路径确定性地映射成 Windows Named Pipe 名称（`\\.\pipe\ftai-browser-host-<hash>`）。
+///
+/// 与 Electron 主进程 `apps/electron/main/browser/external/socket-path.ts` 使用完全相同的规范化与
+/// 64 位 FNV-1a 哈希规则，确保不同 `FTAI_HOME`（正式版、开发版、走查目录）互不冲突且双端一致。
+pub fn windows_pipe_name(socket_path: &Path) -> String {
+    let raw = socket_path.to_string_lossy();
+    if raw.starts_with(r"\\.\pipe\") || raw.starts_with("//./pipe/") {
+        return raw.replace('/', "\\");
+    }
+    let normalized = raw.replace('/', "\\").to_lowercase();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in normalized.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!(r"\\.\pipe\ftai-browser-host-{hash:016x}")
+}
 
 // 单帧上限：暂定值，没有实测性能依据。
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024 * 1024;

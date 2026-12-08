@@ -71,3 +71,41 @@ objc2-screen-capture-kit = { version = "0.3", default-features = false, features
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGImage"] }
 # ScreenCaptureKit 的完成回调是 Objective-C block。
 block2 = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# 截图 JPEG 编码（轻量纯 Rust 实现，与 rust-host 锁定的版本对齐）。
+jpeg-encoder = "0.7"
+# Windows 原生能力：UI Automation COM、PrintWindow/GDI/DWM 窗口截图、SendInput 与低级键鼠钩子、
+# Named Pipe 服务端、ACL/SID 与 Authenticode 签名校验。按需只开用到的特性。
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Media_MediaFoundation",
+  "Win32_Security",
+  "Win32_Security_Authorization",
+  "Win32_Security_Cryptography",
+  "Win32_Security_WinTrust",
+  "Win32_Storage_FileSystem",
+  "Win32_Storage_Xps",
+  "Win32_System_Com",
+  "Win32_System_Console",
+  "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Pipes",
+  "Win32_System_ProcessStatus",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
+  "Win32_UI_Accessibility",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_Ime",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }

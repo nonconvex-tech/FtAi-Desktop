@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChatBlock, ChatItem } from "@/types";
 import { browserScreenshotAttachmentUrl } from "@/lib/chat-browser-activity";
-import { activityEntriesImages, activitySummary, currentActivityStep, groupActivityBlocks, toolActivityKind, toolFilePath, type ActivityGroup } from "@/lib/chat-activity";
+import { activityEntriesImages, activitySummary, currentActivityStep, groupActivityBlocks, mergeConsecutiveActivityEntries, mergeConsecutiveToolItems, toolActivityKind, toolFilePath, type ActivityGroup, type ComputerActivityGroup } from "@/lib/chat-activity";
 
 type Status = "inProgress" | "completed" | "failed";
 const command = (id: string, status: Status = "completed"): ChatItem => ({ type: "commandExecution", id, command: "ls", cwd: "/w", status, aggregatedOutput: "", durationMs: null });
@@ -132,6 +132,75 @@ describe("工具种类", () => {
     expect(activityEntriesImages(group.entries, "/w")).toEqual([
       { key: "attachment:sess-1:sha256:same", source: browserScreenshotAttachmentUrl("sess-1", "sha256:same"), attachment: { sessionId: "sess-1", attachmentId: "sha256:same" }, kind: "screenshot" },
       { key: "attachment:sess-1:sha256:other", attachment: { sessionId: "sess-1", attachmentId: "sha256:other" }, kind: "toolImage", label: "12-run-end.png" },
+    ]);
+  });
+});
+
+describe("普通模式折叠与调试模式还原", () => {
+  it("普通模式隐藏 tool_search、合并连续电脑操控并吸收临时截图缩略图；调试模式保留全部原始步骤", () => {
+    const searchTools = call("ts1", "tool_search", { query: "select:computer_hover" });
+    const getState = call("cu1", "computer_get_app_state", { app: "Antigravity" });
+    const shot1: ChatItem = {
+      ...call("img1", "read_image", { file_path: "../../AppData/Local/Temp/ftai-cu-dev-screenshots/window-1-0.jpg" }),
+      resultImages: [{ sessionId: "sess-1", attachmentId: "sha256:shot1" }],
+    };
+    const hover1 = call("cu2", "computer_hover", { element: 1 });
+    const hover2 = call("cu3", "computer_hover", { element: 2 });
+    const hover3 = call("cu4", "computer_hover", { element: 3 });
+    const shot2: ChatItem = {
+      ...call("img2", "read_image", { file_path: "../../AppData/Local/Temp/ftai-cu-dev-screenshots/window-1-3.jpg" }),
+      resultImages: [{ sessionId: "sess-1", attachmentId: "sha256:shot2" }],
+    };
+    const blocks: ChatBlock[] = [
+      tool(searchTools),
+      tool(getState),
+      tool(shot1),
+      tool(hover1),
+      tool(hover2),
+      tool(hover3),
+      tool(shot2),
+    ];
+
+    // 普通模式：整段折叠为单个 computerActivity（4 步有效电脑操控），缩略图完整保留
+    const compact = groupActivityBlocks(blocks);
+    expect(compact).toHaveLength(1);
+    const cuGroup = compact[0] as ComputerActivityGroup;
+    expect(cuGroup.type).toBe("computerActivity");
+    expect(cuGroup.items.map((item) => item.id)).toEqual(["cu1", "cu2", "cu3", "cu4"]);
+    expect(activityEntriesImages([cuGroup], "/w").map((img) => img.key)).toEqual([
+      "attachment:sess-1:sha256:shot1",
+      "attachment:sess-1:sha256:shot2",
+    ]);
+    // 展开后连续 3 次 computer_hover 合并为一条 mergedTools
+    const mergedRows = mergeConsecutiveToolItems(cuGroup.items);
+    expect(mergedRows.map((row) => ("type" in row && row.type === "mergedTools" ? `merged(${row.tool}:${row.items.length})` : row.id))).toEqual([
+      "cu1",
+      "merged(computer_hover:3)",
+    ]);
+
+    // 调试模式：不隐藏 tool_search / 临时截图，也不折叠电脑操控子组
+    const debug = groupActivityBlocks(blocks, { debugMode: true });
+    expect(debug).toHaveLength(1);
+    const debugGroup = debug[0] as ActivityGroup;
+    expect(debugGroup.type).toBe("activityGroup");
+    expect(debugGroup.entries).toHaveLength(7);
+    expect(activitySummary(debugGroup.entries)).toEqual([
+      { kind: "read", count: 2 },
+      { kind: "computer", count: 4 },
+      { kind: "tool", count: 1 },
+    ]);
+  });
+
+  it("失败的 tool_search 即使在普通模式也保留；活动组内连续同类读文件合并为一条", () => {
+    const failedSearch = call("ts-fail", "tool_search", { query: "x" }, "failed");
+    const r1 = call("r1", "read", { file_path: "/w/a.ts" });
+    const r2 = call("r2", "read", { file_path: "/w/b.ts" });
+    const [group] = groupActivityBlocks([tool(failedSearch), tool(r1), tool(r2)]) as ActivityGroup[];
+    expect(group.entries).toHaveLength(3);
+    const displayRows = mergeConsecutiveActivityEntries(group.entries);
+    expect(displayRows.map((row) => row.type === "mergedTools" ? `merged(${row.tool}:${row.items.length})` : row.type)).toEqual([
+      "tool",
+      "merged(read:2)",
     ]);
   });
 });

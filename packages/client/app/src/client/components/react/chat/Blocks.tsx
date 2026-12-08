@@ -3,7 +3,7 @@ import { useStore } from 'zustand'
 import { mcpAppKey } from '@/stores/react/mcp-apps'
 import { TodoChecklist } from './RunStatus'
 import { McpAppAnchor } from './McpApps'
-import { IconAlertCircle, IconBrowser, IconBulb, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconDatabase, IconFileSearch, IconFileText, IconFold, IconListCheck, IconLoader2, IconPencil, IconPlayerStop, IconPlug, IconRobotFace, IconTerminal, IconTerminal2, IconTool, IconWallet, IconWorld, IconWorldSearch, type Icon } from '@tabler/icons-react'
+import { IconAlertCircle, IconBrowser, IconBulb, IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconDatabase, IconFileSearch, IconFileText, IconFold, IconHandClick, IconListCheck, IconLoader2, IconPencil, IconPlayerStop, IconPlug, IconRobotFace, IconTerminal, IconTerminal2, IconTool, IconWallet, IconWorld, IconWorldSearch, type Icon } from '@tabler/icons-react'
 import type { ChatBlock, ChatItem, ChatErrorInfo, ToolInputStreamState } from '@/types'
 import type { DataSourceCatalogNode } from '@/types/host/data-sources'
 import { formatMcpToolName, toolDisplayTitle, toolDisplayScript } from '@/lib/tool-display-title'
@@ -16,7 +16,7 @@ import { chatImageDrag } from '@/lib/chat-image-drag'
 import { resolveDataSourceDisplay } from '@/services/data-sources.service'
 import { unwrapUntrustedPageContent } from '@/lib/browser/agent/browser-content-boundary'
 import { browserActivityBrowser, browserActivityRunning, isBrowserScreenshotItem, isBrowserScreenshotSource, type BrowserActivityGroup } from '@/lib/chat-browser-activity'
-import { activityEntriesImages, activitySummary, currentActivityStep, groupActivityBlocks, toolActivityKind, toolFilePath, type ActivityEntry, type ActivityGroup, type ActivitySummaryPart, type ToolActivityKind } from '@/lib/chat-activity'
+import { activityEntriesImages, activitySummary, computerActivityRunning, currentActivityStep, groupActivityBlocks, mergeConsecutiveActivityEntries, mergeConsecutiveToolItems, toolActivityKind, toolFilePath, type ActivityEntry, type ActivityGroup, type ActivitySummaryPart, type ComputerActivityGroup, type DisplayActivityRow, type MergedToolRun, type ToolActivityKind } from '@/lib/chat-activity'
 import { isSendFileItem, sendFileDisplayPayload } from '@/lib/send-file-display'
 import { isVisualizeMcpTool, READ_GUIDE_TOOL_NAME } from '@/lib/mcp-app-host'
 import { chatErrorCopy, chatErrorMessage, chatErrorTitleKey } from '@/lib/chat-error'
@@ -33,6 +33,8 @@ import { MessageImage, ToolResultImages, TrajectoryThumbnails } from './Images'
 import { SendFiles } from './SendFiles'
 import { SubAgentCall, SubAgentNote } from './SubAgent'
 import { HandoverRow } from './HandoverRow'
+import { ToolOutputView, ToolResultView } from './ToolResultView'
+import { parseStructuredToolResult, truncateBrowserDocument, type StructuredToolResult } from '@/lib/tool-result-format'
 import { dedupeTrajectoryImages, legacyReadImagePath, toolTrajectoryImages } from '@/lib/tool-image'
 
 export function CopyButton({ text }: { text: string }) {
@@ -86,16 +88,19 @@ const HIDE_LEADING_HR = '[&>.markdown-html:first-child>hr:first-child]:hidden'
  * live 表示这串块的末尾就是正在生成的地方：末尾的步骤组改显示正在执行的那一步（见 ActivityGroupRow）。
  */
 export function Blocks({ blocks, streaming = false, live = false, cwd, messageId, sessionId, stockCard, stockCardScope }: { blocks: readonly ChatBlock[]; streaming?: boolean; live?: boolean; cwd?: string; messageId?: string; sessionId?: string; stockCard?: MarkdownStockCards; stockCardScope?(block: Extract<ChatBlock, { type: 'text' }>): string }) {
+  const application = useApplication()
+  const debugMode = useStore(application.foundation.preferences.store, state => state.debugMode)
   // 子 agent 记录只供摘要卡片取名，委派由轨迹里的委派调用表示；未决策的提问由交互浮层承担。
-  const visible = groupActivityBlocks(blocks.filter(block => block.type !== 'subagent' && !(block.type === 'userInput' && !block.decided)))
+  const visible = groupActivityBlocks(blocks.filter(block => block.type !== 'subagent' && !(block.type === 'userInput' && !block.decided)), { debugMode })
   return <div className="space-y-3">{visible.map((block, index) => {
-    if (block.type === 'activityGroup') return <ActivityGroupRow key={block.key} group={block} streaming={streaming} live={live && index === visible.length - 1} cwd={cwd} sessionId={sessionId} />
+    if (block.type === 'activityGroup') return <ActivityGroupRow key={block.key} group={block} streaming={streaming} live={live && index === visible.length - 1} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />
     if (block.type === 'text') return <Markdown key={'text:'+(block.itemId ?? index)} source={block.text} cwd={cwd} messageId={messageId} role="assistant" segment={'text:'+(block.itemId ?? index)} className={index === 0 ? HIDE_LEADING_HR : undefined} stockCard={stockCard} stockCardScope={stockCardScope?.(block) ?? block.itemId ?? `text-${index}`} streaming={streaming} />
     if (block.type === 'reasoning') return <Reasoning key={'reasoning:'+(block.itemId ?? index)} block={block} streaming={streaming} cwd={cwd} />
     if (block.type === 'tool') return <Tool key={block.item.id} item={block.item} streaming={streaming} cwd={cwd} sessionId={sessionId} />
     if (block.type === 'error') return <ErrorCard key={'error:'+index} error={block.error} retryCount={block.retryCount} sessionId={sessionId} />
     if (block.type === 'userInput') return <UserInputSummary key={block.blockId} block={block} />
-    if (block.type === 'browserActivity') return <BrowserGroup key={block.key} group={block} streaming={streaming} cwd={cwd} sessionId={sessionId} />
+    if (block.type === 'browserActivity') return <BrowserGroup key={block.key} group={block} streaming={streaming} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />
+    if (block.type === 'computerActivity') return <ComputerGroup key={block.key} group={block} streaming={streaming} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />
     if (block.type === 'handback') return <HandoverRow key={'handback:'+block.itemId} id={block.itemId} kind={block.requested ? 'toPlanningRequested' : 'toPlanning'} body={block.text} cwd={cwd} />
     if (block.type === 'subagentNote') return <SubAgentNote key={'subagent-note:'+block.itemId} note={block} sessionId={sessionId} />
     return null
@@ -133,7 +138,7 @@ const Reasoning = memo(function Reasoning({ block, streaming, cwd }: { block: Ex
 /** 行首图标按种类统一映射（UI-STYLE-GUIDE「Transcript 活动记录」），各行不另选。 */
 const ACTIVITY_ICONS: Record<ToolActivityKind | 'reasoning', Icon> = {
   edit: IconPencil, read: IconFileText, search: IconFileSearch, command: IconTerminal2, webSearch: IconWorldSearch, webFetch: IconWorld,
-  data: IconDatabase, browser: IconBrowser, mcp: IconPlug, agent: IconRobotFace, tool: IconTool, todo: IconListCheck, compaction: IconFold, reasoning: IconBulb,
+  data: IconDatabase, browser: IconBrowser, computer: IconHandClick, mcp: IconPlug, agent: IconRobotFace, tool: IconTool, todo: IconListCheck, compaction: IconFold, reasoning: IconBulb,
 }
 /** 行首的种类图标：运行中换成转圈，被中止的命令换成停止图标；失败标红由行上的 is-error 负责。 */
 function ActivityIcon({ kind, running = false, aborted = false }: { kind: ToolActivityKind | 'reasoning'; running?: boolean; aborted?: boolean }) {
@@ -142,32 +147,47 @@ function ActivityIcon({ kind, running = false, aborted = false }: { kind: ToolAc
 }
 
 /**
- * 收起的一组步骤（分组规则见 lib/chat-activity）。组头平时是图标加分类摘要，右侧展示组内读取的图片与浏览器截图缩略图；
+ * 收起的一组步骤（分组规则见 lib/chat-activity）。组头平时是图标加分类摘要，右侧展示组内读取的图片与浏览器/电脑截图缩略图；
  * 回复生成中、这一组位于末尾时，组头改显示正在执行的那一步（沿用那一步自己的行内容），点开后缩略图下移到各自步骤行。
+ * 调试模式下默认展开且不合并连续同类步骤，便于完整排查。
  */
-const ActivityGroupRow = memo(function ActivityGroupRow({ group, streaming, live, cwd, sessionId }: { group: ActivityGroup; streaming: boolean; live: boolean; cwd?: string; sessionId?: string }) {
-  const { t } = useCoreMessages(), [open, setOpen] = useState(false)
+const ActivityGroupRow = memo(function ActivityGroupRow({ group, streaming, live, debugMode, cwd, sessionId }: { group: ActivityGroup; streaming: boolean; live: boolean; debugMode: boolean; cwd?: string; sessionId?: string }) {
+  const { t } = useCoreMessages(), [open, setOpen] = useState(debugMode)
+  useEffect(() => { setOpen(debugMode) }, [debugMode])
   const current = live ? currentActivityStep(group.entries) : undefined
   const parts = activitySummary(group.entries)
   const thumbs = useMemo(() => open ? [] : activityEntriesImages(group.entries, cwd), [open, group.entries, cwd])
+  const rows: readonly DisplayActivityRow[] = useMemo(() => debugMode ? group.entries : mergeConsecutiveActivityEntries(group.entries), [debugMode, group.entries])
   return <div className="transcript-row-host" data-activity-group={group.key}>
     <button type="button" className={'transcript-row transcript-row-button transcript-group-row'+(live ? ' is-running' : '')} aria-expanded={open} onClick={() => setOpen(!open)}>
-      {current ? current.type === 'browserActivity' ? <BrowserRowLabel group={current} running={streaming && browserActivityRunning(current)} /> : <ToolRowLabel item={current.item} cwd={cwd} />
+      {current ? current.type === 'browserActivity' ? <BrowserRowLabel group={current} running={streaming && browserActivityRunning(current)} />
+        : current.type === 'computerActivity' ? <ComputerRowLabel group={current} running={streaming && computerActivityRunning(current)} />
+        : <ToolRowLabel item={current.item} cwd={cwd} />
         : <><ActivityIcon kind={parts[0]?.kind ?? 'tool'} /><span className="transcript-row-title is-sentence">{parts.map(part => activitySummaryText(part, t)).join(t('chat.tool.activity.separator'))}</span></>}
       <IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
     </button>
     {!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
-    {open && <div className="transcript-detail-list">{group.entries.map(entry => <ActivityEntryRow key={entry.type === 'reasoning' ? 'reasoning:'+entry.itemId : entry.type === 'subagentNote' ? 'subagent-note:'+entry.itemId : entry.type === 'browserActivity' ? entry.key : entry.item.id} entry={entry} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}
+    {open && <div className="transcript-detail-list">{rows.map(entry => <ActivityEntryRow key={displayRowKey(entry)} entry={entry} streaming={streaming} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />)}</div>}
   </div>
-}, (prev, next) => prev.streaming === next.streaming && prev.live === next.live && prev.cwd === next.cwd && prev.sessionId === next.sessionId
+}, (prev, next) => prev.streaming === next.streaming && prev.live === next.live && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId
   && prev.group.key === next.group.key && sameList(prev.group.entries, next.group.entries, sameEntry))
-function activitySummaryText(part: ActivitySummaryPart, t: (key: string, named?: Record<string, unknown>) => string): string {
-  return part.kind === 'browser' ? t(`chat.tool.activity.browser.${part.browser}`) : t(`chat.tool.activity.${part.kind}`, { count: part.count })
+function displayRowKey(entry: DisplayActivityRow): string {
+  if (entry.type === 'reasoning') return 'reasoning:'+entry.itemId
+  if (entry.type === 'subagentNote') return 'subagent-note:'+entry.itemId
+  if (entry.type === 'browserActivity' || entry.type === 'computerActivity' || entry.type === 'mergedTools') return entry.key
+  return entry.item.id
 }
-function ActivityEntryRow({ entry, streaming, cwd, sessionId }: { entry: ActivityEntry; streaming: boolean; cwd?: string; sessionId?: string }) {
+function activitySummaryText(part: ActivitySummaryPart, t: (key: string, named?: Record<string, unknown>, plural?: number) => string): string {
+  if (part.kind === 'browser') return t(`chat.tool.activity.browser.${part.browser}`)
+  if (part.kind === 'computer') return t('chat.tool.activity.computer')
+  return t(`chat.tool.activity.${part.kind}`, { count: part.count }, part.count)
+}
+function ActivityEntryRow({ entry, streaming, debugMode, cwd, sessionId }: { entry: DisplayActivityRow; streaming: boolean; debugMode: boolean; cwd?: string; sessionId?: string }) {
   if (entry.type === 'reasoning') return <Reasoning block={entry} streaming={streaming} cwd={cwd} />
   if (entry.type === 'subagentNote') return <SubAgentNote note={entry} sessionId={sessionId} />
-  if (entry.type === 'browserActivity') return <BrowserGroup group={entry} streaming={streaming} cwd={cwd} sessionId={sessionId} />
+  if (entry.type === 'browserActivity') return <BrowserGroup group={entry} streaming={streaming} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />
+  if (entry.type === 'computerActivity') return <ComputerGroup group={entry} streaming={streaming} debugMode={debugMode} cwd={cwd} sessionId={sessionId} />
+  if (entry.type === 'mergedTools') return <MergedToolsRow run={entry} streaming={streaming} cwd={cwd} sessionId={sessionId} />
   return <Tool item={entry.item} streaming={streaming} cwd={cwd} sessionId={sessionId} />
 }
 function BrowserRowLabel({ group, running }: { group: BrowserActivityGroup; running: boolean }) {
@@ -175,21 +195,68 @@ function BrowserRowLabel({ group, running }: { group: BrowserActivityGroup; runn
   return <>
     <ActivityIcon kind="browser" running={running} />
     <span className="transcript-row-title">{t(`chat.tool.browser.${running ? 'using' : 'used'}.${browserActivityBrowser(group)}`)}</span>
-    <span className="transcript-row-meta">· {t('chat.tool.browser.steps', { count: group.items.length })}</span>
+    <span className="transcript-row-meta">· {t('chat.tool.browser.steps', { count: group.items.length }, group.items.length)}</span>
   </>
 }
-const BrowserGroup = memo(function BrowserGroup({ group, streaming, cwd, sessionId }: { group: BrowserActivityGroup; streaming: boolean; cwd?: string; sessionId?: string }) {
-  const [open, setOpen] = useState(false), running = streaming && browserActivityRunning(group)
+const BrowserGroup = memo(function BrowserGroup({ group, streaming, debugMode = false, cwd, sessionId }: { group: BrowserActivityGroup; streaming: boolean; debugMode?: boolean; cwd?: string; sessionId?: string }) {
+  const [open, setOpen] = useState(debugMode), running = streaming && browserActivityRunning(group)
+  useEffect(() => { setOpen(debugMode) }, [debugMode])
   const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(group.items.flatMap(item => toolTrajectoryImages(item, cwd))), [open, group.items, cwd])
   return <div className="transcript-row-host"><button type="button" className={'transcript-row transcript-row-button transcript-group-row '+(running ? 'is-running' : '')} aria-expanded={open} onClick={() => setOpen(!open)}>
     <BrowserRowLabel group={group} running={running} />
     <IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
   </button>{!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <div className="transcript-detail-list">{group.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}</div>
-}, (prev, next) => prev.streaming === next.streaming && prev.cwd === next.cwd && prev.sessionId === next.sessionId && sameBrowserGroup(prev.group, next.group))
+}, (prev, next) => prev.streaming === next.streaming && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId && sameBrowserGroup(prev.group, next.group))
+
+function ComputerRowLabel({ group, running }: { group: ComputerActivityGroup; running: boolean }) {
+  const { t } = useCoreMessages()
+  return <>
+    <ActivityIcon kind="computer" running={running} />
+    <span className="transcript-row-title">{t(running ? 'chat.tool.computer.using' : 'chat.tool.computer.used')}</span>
+    <span className="transcript-row-meta">· {t('chat.tool.computer.steps', { count: group.items.length }, group.items.length)}</span>
+  </>
+}
+/** 电脑操控步骤子组（与 BrowserGroup 对称）：默认收起并在右侧常驻挂出吸收的临时截图缩略图，展开后合并连续同类微操。 */
+const ComputerGroup = memo(function ComputerGroup({ group, streaming, debugMode = false, cwd, sessionId }: { group: ComputerActivityGroup; streaming: boolean; debugMode?: boolean; cwd?: string; sessionId?: string }) {
+  const [open, setOpen] = useState(debugMode), running = streaming && computerActivityRunning(group)
+  useEffect(() => { setOpen(debugMode) }, [debugMode])
+  const thumbs = useMemo(() => dedupeTrajectoryImages(group.allItems.flatMap(item => toolTrajectoryImages(item, cwd))), [group.allItems, cwd])
+  const rows = useMemo(() => debugMode ? group.items : mergeConsecutiveToolItems(group.items), [debugMode, group.items])
+  return <div className="transcript-row-host" data-computer-group={group.key}><button type="button" className={'transcript-row transcript-row-button transcript-group-row '+(running ? 'is-running' : '')} aria-expanded={open} onClick={() => setOpen(!open)}>
+    <ComputerRowLabel group={group} running={running} />
+    <IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
+  </button>{thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}{open && <div className="transcript-detail-list">{rows.map(row => row.type === 'mergedTools' ? <MergedToolsRow key={row.key} run={row} streaming={streaming} cwd={cwd} sessionId={sessionId} /> : <Tool key={row.id} item={row} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}</div>
+}, (prev, next) => prev.streaming === next.streaming && prev.debugMode === next.debugMode && prev.cwd === next.cwd && prev.sessionId === next.sessionId && sameComputerGroup(prev.group, next.group))
+
+/** 连续多次同类型已完成工具调用（如连续多次悬停、读文件）的合并行，点击后再展开逐条详情。 */
+const MergedToolsRow = memo(function MergedToolsRow({ run, streaming, cwd, sessionId }: { run: MergedToolRun; streaming: boolean; cwd?: string; sessionId?: string }) {
+  const { t } = useCoreMessages(), [open, setOpen] = useState(false)
+  const first = run.items[0]!
+  const firstLabel = mergedToolFirstLabel(first, cwd, t)
+  const thumbs = useMemo(() => open ? [] : dedupeTrajectoryImages(run.items.flatMap(item => toolTrajectoryImages(item, cwd))), [open, run.items, cwd])
+  return <div className="transcript-row-host" data-merged-tools={run.key}>
+    <button type="button" className="transcript-row transcript-row-button transcript-item-row" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <ActivityIcon kind={run.kind} />
+      <span className="transcript-row-title">{t('chat.tool.merged.summary', { first: firstLabel, count: run.items.length })}</span>
+      <IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
+    </button>
+    {!open && thumbs.length > 0 && <TrajectoryThumbnails items={thumbs} />}
+    {open && <div className="transcript-detail-list">{run.items.map(item => <Tool key={item.id} item={item} streaming={streaming} cwd={cwd} sessionId={sessionId} />)}</div>}
+  </div>
+}, (prev, next) => prev.streaming === next.streaming && prev.cwd === next.cwd && prev.sessionId === next.sessionId && prev.run.key === next.run.key && sameList(prev.run.items, next.run.items))
+
+function mergedToolFirstLabel(item: ChatItem, cwd: string | undefined, t: (key: string) => string): string {
+  const title = toolDisplayTitle(item)
+  if (title) return title
+  const path = toolFilePath(item)
+  if (path) return displayFilePath(path, { cwd })
+  if (item.type === 'toolCall') return formatMcpToolName(item.tool)
+  return t('chat.tool.file')
+}
 
 /**
  * 分组每次渲染都会重算出新的组对象，但消息写时复制后没改动的 block 与工具条目保持引用（editMessage）：
- * 组里逐项引用相同就视为没变，流式时只有末尾正在增长的那一组重渲染。浏览器分组同样每次新建，按 key 与条目比较。
+ * 组里逐项引用相同就视为没变，流式时只有末尾正在增长的那一组重渲染。浏览器与电脑操控分组同样每次新建，按 key 与条目比较。
  */
 function sameList<T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boolean = Object.is) {
   return a === b || (a.length === b.length && a.every((value, index) => same(value, b[index]!)))
@@ -197,15 +264,20 @@ function sameList<T>(a: readonly T[], b: readonly T[], same: (x: T, y: T) => boo
 function sameBrowserGroup(a: BrowserActivityGroup, b: BrowserActivityGroup) {
   return a === b || (a.key === b.key && sameList(a.items, b.items))
 }
+function sameComputerGroup(a: ComputerActivityGroup, b: ComputerActivityGroup) {
+  return a === b || (a.key === b.key && sameList(a.items, b.items) && sameList(a.allItems, b.allItems))
+}
 function sameEntry(a: ActivityEntry, b: ActivityEntry) {
-  return a === b || (a.type === 'browserActivity' && b.type === 'browserActivity' && sameBrowserGroup(a, b))
+  return a === b
+    || (a.type === 'browserActivity' && b.type === 'browserActivity' && sameBrowserGroup(a, b))
+    || (a.type === 'computerActivity' && b.type === 'computerActivity' && sameComputerGroup(a, b))
 }
 
 /** 动态工具的文字结果超过 2 万字只显示前 2 万字并注明，免得超长结果拖慢渲染。 */
 const TOOL_RESULT_MAX_CHARS = 20_000
 /** 数据源返回内容默认只露前 30 行或 4 千字，点击再看全部。 */
 const RESULT_PREVIEW_LINES = 30, RESULT_PREVIEW_CHARS = 4000
-type DynamicResult = { kind: 'text'; text: string; truncated: boolean } | { kind: 'screenshot'; url: string } | { kind: 'image'; url: string } | { kind: 'link'; text: string; href: string }
+type DynamicResult = { kind: 'text'; text: string; rawText: string; truncated: boolean; parsed: StructuredToolResult | null } | { kind: 'screenshot'; url: string } | { kind: 'image'; url: string } | { kind: 'link'; text: string; href: string }
 
 const VISUALIZE_GUIDE_MODULES = new Set(['diagram', 'mockup', 'interactive', 'chart'])
 function visualizeGuideModulesSummary(args: Record<string, unknown>, t: (key: string) => string): string {
@@ -376,7 +448,7 @@ function ToolCall({ item, streaming = false, cwd, sessionId }: ToolProps) {
   const resultJson = item.type === 'mcpToolCall' ? toJson(item.result) : ''
   const webSearchDetail = item.type === 'webSearch' ? item.query.trim() : ''
   // 浏览器截图只接受 data: 与宿主截图附件，远程地址直接忽略以免外发请求；其他动态工具只内联 data: 图片，远程地址改成待确认链接。
-  const dynamicResults: DynamicResult[] = item.type === 'dynamicToolCall' ? (item.contentItems ?? []).flatMap((content): DynamicResult[] => content.type === 'inputText' ? [{ kind: 'text', ...truncateResultText(unwrapUntrustedPageContent(content.text)) }]
+  const dynamicResults: DynamicResult[] = item.type === 'dynamicToolCall' ? (item.contentItems ?? []).flatMap((content): DynamicResult[] => content.type === 'inputText' ? [buildDynamicTextResult(content.text)]
     : screenshot ? (isBrowserScreenshotSource(content.imageUrl) ? [{ kind: 'screenshot', url: content.imageUrl }] : [])
     : content.imageUrl.startsWith('data:image/') ? [{ kind: 'image', url: content.imageUrl }] : [{ kind: 'link', text: t('chat.image.link', { alt: t('chat.tool.resultImageAlt') }), href: content.imageUrl }]) : []
   // 新结果已有宿主附件时直接显示附件；按路径预览只兼容未保存图片结果的旧会话。
@@ -420,7 +492,7 @@ function ToolCall({ item, streaming = false, cwd, sessionId }: ToolProps) {
           : item.type === 'toolCall' && ((title && (read || webFetch)) || readImageFailed || visualizeGuide) && (failed || item.error) ? <p className="transcript-detail-error">{errorText || verb}</p>
           : item.type === 'toolCall' && !webFetch && !visualizeGuide && (!read || canPreviewImageRead) ? imageRead ? <ReadImagePreview path={legacyReadImagePath(item, cwd)} name={summary} />
             : <>
-              {item.output && <pre className="transcript-detail-text text-selectable">{item.output}</pre>}
+              {item.output && <ToolOutputView output={item.output} failed={failed} />}
               {errorText && <p className="transcript-detail-error">{errorText}</p>}
               {!item.output && !errorText && argumentsJson && <div className="transcript-detail-card text-selectable"><section className="transcript-detail-section"><span className="transcript-detail-label">{t('chat.tool.argumentsLabel')}</span><pre className="transcript-detail-pre">{argumentsJson}</pre></section></div>}
             </>
@@ -464,7 +536,8 @@ function DynamicResults({ results, failed }: { results: readonly DynamicResult[]
   const screenshots = results.flatMap(result => result.kind === 'screenshot' ? [{ source: result.url, name: screenshotName }] : [])
   let screenshotIndex = 0
   return <div className="transcript-tool-results">{results.map((result, index) => result.kind === 'text' ? <Fragment key={index}>
-    <pre data-tool-result="" data-tool-result-error={failed ? '' : undefined} className={'transcript-tool-result'+(failed ? ' is-error' : '')}>{result.text}</pre>
+    {!failed && result.parsed ? <ToolResultView parsed={result.parsed} rawText={result.rawText} dataToolResult onOpenLink={openLink} />
+      : <pre data-tool-result="" data-tool-result-error={failed ? '' : undefined} className={'transcript-tool-result'+(failed ? ' is-error' : '')}>{result.text}</pre>}
     {result.truncated && <p data-tool-result-truncated="" className="transcript-detail-empty">{t('chat.tool.resultTruncated', { count: n(TOOL_RESULT_MAX_CHARS) })}</p>}
   </Fragment> : result.kind === 'screenshot' ? <MessageImage key={`${index}:${result.url}`} source={result.url} name={screenshotName} title={screenshotName} openLabel={t('chat.browserScreenshot.open')} downloadName="screenshot" gallery={screenshots} index={screenshotIndex++} />
     : result.kind === 'image' ? <img key={index} data-tool-result-image="" src={result.url} alt={t('chat.tool.resultImageAlt')} className="transcript-tool-result-image" onDragStart={event => { drag.current = chatImageDrag.start(event.nativeEvent, { kind: 'dataUrl', dataUrl: result.url }) }} onDragEnd={() => { chatImageDrag.end(drag.current); drag.current = null }} />
@@ -544,6 +617,17 @@ function truncateResultText(text: string): { text: string; truncated: boolean } 
     count++; end += char.length
   }
   return { text, truncated: false }
+}
+/** 剥离不可信外层边界后先尝试解析结构化文档，再按上限截断，避免长网页被截断在闭合标签前导致结构化失效。 */
+function buildDynamicTextResult(rawText: string): Extract<DynamicResult, { kind: 'text' }> {
+  const unwrapped = unwrapUntrustedPageContent(rawText)
+  const parsed = parseStructuredToolResult(unwrapped)
+  if (parsed?.kind === 'browserDocument') {
+    const { doc, truncated } = truncateBrowserDocument(parsed, TOOL_RESULT_MAX_CHARS)
+    return { kind: 'text', text: truncateResultText(unwrapped).text, rawText: unwrapped, truncated, parsed: doc }
+  }
+  const truncated = truncateResultText(unwrapped)
+  return { kind: 'text', ...truncated, rawText: unwrapped, parsed: truncated.truncated ? null : parsed }
 }
 /**
  * 完成态优先用实际返回的行范围（文件末尾可能截短），否则用请求参数。宿主的 read 只在没读完时注明

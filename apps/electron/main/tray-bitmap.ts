@@ -62,3 +62,85 @@ export function withIndicatorDot(
   }
   return { data, width, height, scale };
 }
+
+export interface CornerBadgeOptions {
+  /** 外圆直径占图标短边的比例，默认 0.44（16px 图标约 7px，32px 图标约 14px，清晰可辨）。 */
+  diameterRatio?: number;
+  /** 外圈对比描边宽度占短边的比例，确保在浅色与深色 Windows 任务栏上都能看清。 */
+  borderRatio?: number;
+  /** 实心圆点颜色（BGRA，非预乘，alpha=255）；默认翠绿 #22C55E。 */
+  fillBgra?: readonly [number, number, number, number];
+  /** 对比描边颜色（BGRA，非预乘）；默认深炭灰 #18181B。 */
+  ringBgra?: readonly [number, number, number, number];
+}
+
+const DEFAULT_BADGE_FILL_BGRA: readonly [number, number, number, number] = [0x5e, 0xc5, 0x22, 0xff];
+const DEFAULT_BADGE_RING_BGRA: readonly [number, number, number, number] = [0x18, 0x18, 0x1b, 0xff];
+
+/** 把非预乘 BGRA 像素按覆盖率做标准 Porter-Duff src-over 叠到预乘 BGRA 目标缓冲上。 */
+function blendSrcOver(
+  data: Buffer,
+  offset: number,
+  bgra: readonly [number, number, number, number],
+  coverage: number,
+): void {
+  if (coverage <= 0) return;
+  const srcA = (bgra[3] / 255) * coverage;
+  const invA = 1 - srcA;
+  // 源颜色先转为预乘再与预乘目标叠加
+  data[offset] = Math.min(255, Math.round(bgra[0] * srcA + data[offset]! * invA));
+  data[offset + 1] = Math.min(255, Math.round(bgra[1] * srcA + data[offset + 1]! * invA));
+  data[offset + 2] = Math.min(255, Math.round(bgra[2] * srcA + data[offset + 2]! * invA));
+  data[offset + 3] = Math.min(255, Math.round(255 * srcA + data[offset + 3]! * invA));
+}
+
+/**
+ * Windows 托盘图标右下角叠加「进行中」状态圆点：
+ * Windows 通知区域固定按正方形槽位渲染图标，不能像 macOS 菜单栏那样横向加宽（会被压扁），
+ * 因此保持原图标宽高与倍数不变，在右下角叠一颗带深色对比描边的抗锯齿彩色圆点。
+ */
+export function withCornerBadgeDot(
+  icon: Buffer,
+  size: { width: number; height: number },
+  options: CornerBadgeOptions = {},
+): (Bitmap & { scale: number }) | null {
+  if (size.width <= 0 || size.height <= 0 || icon.length === 0) return null;
+  const scale = Math.round(Math.sqrt(icon.length / 4 / (size.width * size.height)));
+  const width = size.width * scale;
+  const height = size.height * scale;
+  if (scale < 1 || width * height * 4 !== icon.length) return null;
+
+  const diameterRatio = options.diameterRatio ?? 0.44;
+  const borderRatio = options.borderRatio ?? 0.08;
+  const fillBgra = options.fillBgra ?? DEFAULT_BADGE_FILL_BGRA;
+  const ringBgra = options.ringBgra ?? DEFAULT_BADGE_RING_BGRA;
+
+  const minDim = Math.min(width, height);
+  const outerRadius = Math.max(2, (minDim * diameterRatio) / 2);
+  const ringWidth = Math.max(1, Math.round(minDim * borderRatio));
+  const innerRadius = Math.max(1, outerRadius - ringWidth);
+  // 圆心贴近右下角但保留 0.5px 抗锯齿余量，避免边缘被画布裁平
+  const centerX = Math.max(outerRadius, width - outerRadius - 0.5);
+  const centerY = Math.max(outerRadius, height - outerRadius - 0.5);
+
+  const data = Buffer.from(icon);
+  const minCol = Math.max(0, Math.floor(centerX - outerRadius - 1));
+  const maxCol = Math.min(width - 1, Math.ceil(centerX + outerRadius + 1));
+  const minRow = Math.max(0, Math.floor(centerY - outerRadius - 1));
+  const maxRow = Math.min(height - 1, Math.ceil(centerY + outerRadius + 1));
+
+  for (let row = minRow; row <= maxRow; row++) {
+    for (let col = minCol; col <= maxCol; col++) {
+      const distance = Math.hypot(col + 0.5 - centerX, row + 0.5 - centerY);
+      const outerCov = Math.max(0, Math.min(1, outerRadius - distance + 0.5));
+      if (outerCov <= 0) continue;
+      const offset = (row * width + col) * 4;
+      blendSrcOver(data, offset, ringBgra, outerCov);
+      const innerCov = Math.max(0, Math.min(1, innerRadius - distance + 0.5));
+      if (innerCov > 0) {
+        blendSrcOver(data, offset, fillBgra, innerCov);
+      }
+    }
+  }
+  return { data, width, height, scale };
+}

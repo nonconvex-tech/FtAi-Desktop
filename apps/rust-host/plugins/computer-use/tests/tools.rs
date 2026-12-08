@@ -22,14 +22,19 @@ fn 授权与占用的分类() {
 }
 
 #[test]
-fn 只有_macos14及以上才支持() {
+fn 只有_macos14及以上或windows10及以上才支持() {
     assert!(platform_supported("macos", "14.0"));
     assert!(platform_supported("macos", "14.6.1"));
     assert!(platform_supported("macos", "15.3.1"));
     assert!(!platform_supported("macos", "13.6.9"));
     assert!(!platform_supported("linux", "6.8"));
-    assert!(!platform_supported("windows", "11.0"));
+    assert!(platform_supported("windows", "10.0.19045"));
+    assert!(platform_supported("windows", "10.0.22631"));
+    assert!(platform_supported("windows", "11.0"));
+    assert!(!platform_supported("windows", "6.3.9600"));
     // 版本号写坏时按不支持处理，不能猜成「最新」。
     assert!(!platform_supported("macos", ""));
     assert!(!platform_supported("macos", "fourteen"));
+    assert!(!platform_supported("windows", ""));
+    assert!(!platform_supported("windows", "ten"));
 }

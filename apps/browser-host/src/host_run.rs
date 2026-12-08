@@ -6,11 +6,11 @@
 //! ②核对必须把 `connector` 返回的**那一条** socket 交给 `peer_signature`（审计令牌只在这条
 //! 连接上），再连一条拿到的就不是同一个对端了。
 
-use crate::identity::{self, SignatureQuery};
+use crate::identity::{self, PeerConnection, SignatureQuery};
 use crate::{lines_to_native, native_to_lines};
 use std::io::{self, BufReader, Read, Write};
+#[cfg(unix)]
 use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -56,7 +56,7 @@ pub fn run_host(
     input: impl Read + Send + 'static,
     output: impl Write,
     caller: Option<&str>,
-    connector: impl FnOnce() -> io::Result<UnixStream>,
+    connector: impl FnOnce() -> io::Result<PeerConnection>,
     query: &dyn SignatureQuery,
 ) -> Result<(), HostFailure> {
     run_host_for_team(
@@ -74,7 +74,7 @@ pub fn run_host_for_team(
     input: impl Read + Send + 'static,
     output: impl Write,
     caller: Option<&str>,
-    connector: impl FnOnce() -> io::Result<UnixStream>,
+    connector: impl FnOnce() -> io::Result<PeerConnection>,
     query: &dyn SignatureQuery,
     expected_team_id: Option<&str>,
 ) -> Result<(), HostFailure> {
@@ -116,7 +116,7 @@ pub fn run_host_for_team(
 fn forward(
     input: impl Read + Send + 'static,
     output: impl Write,
-    socket: UnixStream,
+    socket: PeerConnection,
 ) -> io::Result<()> {
     let writer = socket.try_clone()?;
     let reader = socket.try_clone()?;
@@ -130,7 +130,10 @@ fn forward(
         if let Ok(mut slot) = slot.lock() {
             *slot = Some(result);
         }
+        #[cfg(unix)]
         let _ = waker.shutdown(Shutdown::Both);
+        #[cfg(windows)]
+        waker.shutdown();
     });
     let outbound = lines_to_native(BufReader::new(reader), output);
     let inbound_result = match inbound.lock() {

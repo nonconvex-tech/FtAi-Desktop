@@ -99,7 +99,8 @@ impl Default for Limits {
             user_wait: Duration::from_secs(8),
             user_quiet: Duration::from_secs(5),
             foreground_hold: Duration::from_secs(2),
-            background_raw: true,
+            // Windows 无后台定向原始投递（SendInput 始终作用于全局真实光标/前台），默认关闭。
+            background_raw: !cfg!(target_os = "windows"),
             ax_call_timeout: Duration::from_secs(1),
             max_nodes: 3_000,
             max_traversal: Duration::from_secs(3),
@@ -148,6 +149,23 @@ pub fn default_socket_path() -> std::io::Result<std::path::PathBuf> {
         cu_protocol::SOCKET_FILE_NAME
     };
     Ok(user_temp_dir()?.join(file_name))
+}
+
+/// Windows 默认 socket 路径（磁盘锚点，用于派生 Named Pipe 名称、单实例锁文件与截图目录）：
+/// 优先使用 `%LOCALAPPDATA%\Temp`（避免被外部临时修改的 `TEMP`/`TMP` 导致两边算错路径），
+/// 退回 `std::env::temp_dir()`。
+#[cfg(target_os = "windows")]
+pub fn default_socket_path() -> std::io::Result<std::path::PathBuf> {
+    let file_name = if cfg!(feature = "dev-peer") {
+        cu_protocol::DEV_SOCKET_FILE_NAME
+    } else {
+        cu_protocol::SOCKET_FILE_NAME
+    };
+    let dir = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(|base| std::path::PathBuf::from(base).join("Temp"))
+        .unwrap_or_else(std::env::temp_dir);
+    Ok(dir.join(file_name))
 }
 
 /// 截图目录：socket 旁边的子目录，名字由 socket 文件名派生（`ftai-cu.sock` → `ftai-cu-screenshots`）。

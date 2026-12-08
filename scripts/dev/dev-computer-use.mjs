@@ -43,8 +43,67 @@ const legacyExecutable = join(legacyApp, "Contents/MacOS", executableName);
 /** 旧实例收到 SIGTERM 后最多等多久（它会删 socket、把改过的 AX 开关关回去）。 */
 const STOP_WAIT_MS = 3000;
 
+if (process.platform === "win32") {
+  console.log("编译 Windows 电脑操控小程序（dev-peer）与 cu-cli …");
+  execFileSync(
+    "cargo",
+    [
+      "build",
+      "-p",
+      "cu-helper",
+      "-p",
+      "cu-cli",
+      "--features",
+      "cu-helper/dev-peer",
+      "--bin",
+      executableName,
+      "--bin",
+      "cu-cli",
+    ],
+    { cwd: workspaceDir, stdio: "inherit" },
+  );
+  const targetDir = process.env.CARGO_TARGET_DIR
+    ? resolve(workspaceDir, process.env.CARGO_TARGET_DIR)
+    : join(workspaceDir, "target");
+  const builtExe = join(targetDir, "debug", `${executableName}.exe`);
+  const cliPath = join(targetDir, "debug", "cu-cli.exe");
+  if (!existsSync(builtExe)) {
+    throw new Error(`没找到编译产物：${builtExe}`);
+  }
+  const winInstallDir = join(
+    process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"),
+    "FtAi Computer Use Dev",
+  );
+  const installedExe = join(winInstallDir, `${executableName}.exe`);
+  // 停掉已在运行的旧开发版实例，免得 Windows 文件占用导致无法替换可执行文件。
+  spawnSync(
+    "powershell",
+    [
+      "-NoProfile",
+      "-Command",
+      `Get-Process -Name '${executableName}' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq '${installedExe.replace(/'/g, "''")}' } | Stop-Process -Force`,
+    ],
+    { stdio: "ignore" },
+  );
+  mkdirSync(winInstallDir, { recursive: true });
+  copyFileSync(builtExe, installedExe);
+  const version = workspaceVersion();
+  console.log(`已安装：${installedExe}（版本 ${version}）`);
+  console.log(
+    [
+      "",
+      "自测：",
+      `  "${cliPath}" hello`,
+      `  "${cliPath}" permissions`,
+      `  "${cliPath}" apps`,
+      "日志：%APPDATA%\\FtAi Desktop\\logs\\<日期>-computer-use.log",
+    ].join("\n"),
+  );
+  process.exit(0);
+}
+
 if (process.platform !== "darwin") {
-  console.error("dev:computer-use 只支持 macOS。");
+  console.error("dev:computer-use 只支持 macOS 与 Windows。");
   process.exit(1);
 }
 

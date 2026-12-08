@@ -6,15 +6,24 @@
 //! 两条核对：①拉起宿主的一方必须是正版 Google Chrome；②socket 另一端必须是正版 FtAi。
 //! 开发档不做这两条核对；正式档没有配置团队 ID 时一律拒绝（fail-closed）。
 
-// ②核对要带着「已经连上的那条连接」去取对端审计令牌（LOCAL_PEERTOKEN），
-// 所以身份模块与 unix socket 绑定；该 crate 只在 unix 上有真实主流程。
-#![cfg(unix)]
+// ②核对要带着「已经连上的那条连接」去取对端身份（macOS 走 Unix socket LOCAL_PEERTOKEN，
+// Windows 走 Named Pipe GetNamedPipeServerProcessId + 同用户 SID + Authenticode）。
+#![cfg(any(unix, windows))]
 
 use serde::Deserialize;
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 
-/// FtAi 的开发者团队 ID：由编译期环境变量 `FTAI_APPLE_TEAM_ID` 或 `APPLE_TEAM_ID` 注入；
-/// 未配置时正式档的对端核对一律拒绝（fail-closed）。
+/// 与 FtAi 主进程建立的本机连接类型：macOS 为 Unix domain socket，Windows 为重叠 Named Pipe。
+#[cfg(unix)]
+pub type PeerConnection = UnixStream;
+#[cfg(windows)]
+pub type PeerConnection = crate::pipe_win::PipeStream;
+
+/// FtAi 的开发者团队 ID（macOS）或 Authenticode 签名主体（Windows）。
+/// macOS 由编译期 `FTAI_APPLE_TEAM_ID` / `APPLE_TEAM_ID` 注入（未配置时 fail-closed）；
+/// Windows 由编译期 `FTAI_WINDOWS_SIGNING_SUBJECT` 注入（未配置时 fail-closed）。
+#[cfg(unix)]
 pub const FTAI_TEAM_ID: Option<&str> = match option_env!("FTAI_APPLE_TEAM_ID") {
     Some(id) if !id.is_empty() => Some(id),
     _ => match option_env!("APPLE_TEAM_ID") {
@@ -23,19 +32,38 @@ pub const FTAI_TEAM_ID: Option<&str> = match option_env!("FTAI_APPLE_TEAM_ID") {
     },
 };
 
-/// FtAi 桌面应用的应用标识；必须与 `electron-builder.yml` 的 `appId` 一致（有测试同时读两边）。
+#[cfg(windows)]
+pub const FTAI_TEAM_ID: Option<&str> = match option_env!("FTAI_WINDOWS_SIGNING_SUBJECT") {
+    Some(subject) if !subject.is_empty() => Some(subject),
+    _ => None,
+};
+
+/// FtAi 桌面应用的应用标识；macOS 必须与 `electron-builder.yml` 的 `appId` 一致，Windows 为主程序名（小写）。
+#[cfg(unix)]
 pub const FTAI_BUNDLE_ID: &str = "tech.ft.ftai-desktop";
+#[cfg(windows)]
+pub const FTAI_BUNDLE_ID: &str = "ftai desktop.exe";
 
-/// Google 的开发者团队 ID。
+/// Google 的开发者团队 ID（macOS）或 Authenticode 签名主体（Windows）。
+#[cfg(unix)]
 pub const CHROME_TEAM_ID: &str = "EQHXZ8M8AV";
+#[cfg(windows)]
+pub const CHROME_TEAM_ID: &str = "Google LLC";
 
-/// 算正版 Chrome 的应用标识（Chromium 官方文档「Flavors of Google Chrome for the Mac」）。
+/// Windows 上 Google Chrome 正式签名的允许主体列表。
+#[cfg(windows)]
+pub const CHROME_TEAM_IDS: [&str; 2] = ["Google LLC", "Google Inc"];
+
+/// 算正版 Chrome 的应用标识：macOS 为四档 Bundle ID，Windows 为 `chrome.exe`。
+#[cfg(unix)]
 pub const CHROME_BUNDLE_IDS: [&str; 4] = [
     "com.google.Chrome",
     "com.google.Chrome.beta",
     "com.google.Chrome.dev",
     "com.google.Chrome.canary",
 ];
+#[cfg(windows)]
+pub const CHROME_BUNDLE_IDS: [&str; 1] = ["chrome.exe"];
 
 /// 仓库里的 `apps/browser-extension/channels.json`，编译时整个嵌进二进制。
 ///
@@ -141,7 +169,7 @@ pub enum Counterpart {
 /// **已经连上的这条连接**上取审计令牌（`LOCAL_PEERTOKEN`），拿不到连接就没法核对。
 pub trait SignatureQuery {
     fn launcher_signature(&self) -> Signature;
-    fn peer_signature(&self, socket: &UnixStream) -> Signature;
+    fn peer_signature(&self, socket: &PeerConnection) -> Signature;
 }
 
 /// 核对没通过的原因；`reason()` 里的稳定标识会写到 stderr，便于实机定位是哪一条没通过。
@@ -179,23 +207,48 @@ pub fn verifies(counterpart: Counterpart, channel: Channel) -> bool {
 /// 连 socket 之前，那时还没有连接，传 `None`。
 pub fn verify_counterpart(
     counterpart: Counterpart,
-    socket: Option<&UnixStream>,
+    socket: Option<&PeerConnection>,
     query: &dyn SignatureQuery,
 ) -> Result<(), VerifyFailure> {
     verify_counterpart_for_team(counterpart, socket, query, FTAI_TEAM_ID)
 }
 
+fn is_chrome_team(team_id: &str) -> bool {
+    #[cfg(unix)]
+    {
+        team_id == CHROME_TEAM_ID
+    }
+    #[cfg(windows)]
+    {
+        CHROME_TEAM_IDS.contains(&team_id)
+    }
+}
+
+fn matches_bundle(actual: &str, expected: &str) -> bool {
+    #[cfg(unix)]
+    {
+        actual == expected
+    }
+    #[cfg(windows)]
+    {
+        actual.eq_ignore_ascii_case(expected)
+    }
+}
+
 /// 按指定的期望团队 ID 核对签名要求；`expected_team_id` 为 `None` 时对端核对一律拒绝（fail-closed）。
 pub fn verify_counterpart_for_team(
     counterpart: Counterpart,
-    socket: Option<&UnixStream>,
+    socket: Option<&PeerConnection>,
     query: &dyn SignatureQuery,
     expected_team_id: Option<&str>,
 ) -> Result<(), VerifyFailure> {
     match counterpart {
         Counterpart::Launcher => match query.launcher_signature() {
             Signature::Signed { team_id, bundle_id }
-                if team_id == CHROME_TEAM_ID && CHROME_BUNDLE_IDS.contains(&bundle_id.as_str()) =>
+                if is_chrome_team(&team_id)
+                    && CHROME_BUNDLE_IDS
+                        .iter()
+                        .any(|expected| matches_bundle(&bundle_id, expected)) =>
             {
                 Ok(())
             }
@@ -206,7 +259,7 @@ pub fn verify_counterpart_for_team(
             Some(socket) => match query.peer_signature(socket) {
                 Signature::Signed { team_id, bundle_id }
                     if expected_team_id.is_some_and(|expected| team_id == expected)
-                        && bundle_id == FTAI_BUNDLE_ID =>
+                        && matches_bundle(&bundle_id, FTAI_BUNDLE_ID) =>
                 {
                     Ok(())
                 }

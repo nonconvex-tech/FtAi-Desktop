@@ -1,4 +1,4 @@
-# macOS 的 Chrome 原生消息宿主，随 macOS 包分发（electron-builder.yml 的 mac.extraResources）。
+# Chrome 原生消息宿主，随 macOS 与 Windows 包分发（electron-builder.yml）。
 # 自成一个 Cargo 工作区：只有这一个 crate，依赖锁在同目录的 Cargo.lock 里。
 [package]
 name = "ftai-browser-host"
@@ -17,6 +17,21 @@ core-foundation = "0.10"
 security-framework-sys = "2.17"
 # getppid / getsockopt（LOCAL_PEERTOKEN、LOCAL_PEERPID）。
 libc = "0.2.182"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# Named Pipe 异步全双工 I/O、父进程/对端 PID 与同用户 SID、Authenticode 签名与证书主题校验。
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_Security_WinTrust",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+] }
 
 [profile.release]
 strip = true

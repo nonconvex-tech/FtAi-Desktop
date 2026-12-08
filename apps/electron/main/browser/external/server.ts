@@ -14,6 +14,7 @@ import {
 import { ExternalBrowserRpc } from "@shared/browser/external/rpc";
 import { createAppMethods } from "./methods";
 import type { BrowserChannel } from "./channel";
+import { isWindowsPipePath } from "./socket-path";
 
 interface Connection {
   socket: Socket;
@@ -79,13 +80,16 @@ export class ExternalBrowserServer {
   }
 
   private async open(): Promise<void> {
-    const directory = dirname(this.options.socketPath);
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    const metadata = await lstat(directory);
-    if (!metadata.isDirectory() || metadata.uid !== process.getuid?.()) throw new Error("browser_socket_directory_invalid");
-    // macOS 的 UDS 隔离依赖父目录不可遍历；只给 socket 本身设 0600 不够。
-    await chmod(directory, 0o700);
-    await this.removeStaleSocket();
+    const namedPipe = isWindowsPipePath(this.options.socketPath);
+    if (!namedPipe) {
+      const directory = dirname(this.options.socketPath);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      const metadata = await lstat(directory);
+      if (!metadata.isDirectory() || metadata.uid !== process.getuid?.()) throw new Error("browser_socket_directory_invalid");
+      // macOS 的 UDS 隔离依赖父目录不可遍历；只给 socket 本身设 0600 不够。
+      await chmod(directory, 0o700);
+      await this.removeStaleSocket();
+    }
     if (this.stopping) return;
     const listener = createServer((socket) => this.accept(socket));
     this.listener = listener;
@@ -96,7 +100,9 @@ export class ExternalBrowserServer {
       listener.listen(this.options.socketPath);
     });
     listener.on("error", () => { void this.stop(); });
-    await chmod(this.options.socketPath, 0o600);
+    if (!namedPipe) {
+      await chmod(this.options.socketPath, 0o600);
+    }
   }
 
   private async removeStaleSocket(): Promise<void> {

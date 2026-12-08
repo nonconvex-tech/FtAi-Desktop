@@ -3,7 +3,7 @@
  * 位图每像素 4 字节、按行紧排、预乘 alpha；第 4 个字节是 alpha。
  */
 import { describe, expect, it } from "vitest";
-import { rowOfSquares, withIndicatorDot } from "../apps/electron/main/tray-bitmap";
+import { rowOfSquares, withCornerBadgeDot, withIndicatorDot } from "../apps/electron/main/tray-bitmap";
 import { pickTraySectionIcons, TRAY_SECTION_ICON_LIMIT, TRAY_SECTION_ICON_MAX_CHARS } from "@shared/tray-menu";
 
 /** 每个字节取不同的值，搬错一个像素都看得出来。 */
@@ -75,6 +75,40 @@ describe("withIndicatorDot：菜单栏图标右边加进行中的圆点", () => 
     expect(withIndicatorDot(distinct(3 * 8 * 4, 1), size, dot), "宽 3 像素不是 2 点的整数倍").toBeNull();
     expect(withIndicatorDot(Buffer.alloc(0), size, dot)).toBeNull();
     expect(withIndicatorDot(icon, { width: 0, height: 8 }, dot)).toBeNull();
+  });
+});
+
+describe("withCornerBadgeDot：Windows 托盘图标右下角叠加状态圆点", () => {
+  it("保持正方形尺寸与倍数不变，左上角原像素不受影响，右下角圆心为不透明状态色", () => {
+    const size = { width: 32, height: 32 };
+    const icon = Buffer.alloc(32 * 32 * 4);
+    // 填一个固定的蓝色底，便于验证左上角原像素没被改写
+    for (let i = 0; i < 32 * 32; i++) {
+      icon[i * 4] = 200;
+      icon[i * 4 + 1] = 100;
+      icon[i * 4 + 2] = 50;
+      icon[i * 4 + 3] = 255;
+    }
+    const badge = withCornerBadgeDot(icon, size, {
+      fillBgra: [0x10, 0x20, 0x30, 0xff],
+      ringBgra: [0x00, 0x00, 0x00, 0xff],
+    })!;
+    expect({ width: badge.width, height: badge.height, scale: badge.scale }).toEqual({ width: 32, height: 32, scale: 1 });
+    // 原缓冲不能被原地改写
+    expect(pixel(icon, 32, 24, 24)).toEqual([200, 100, 50, 255]);
+    // 左上角保持原样
+    expect(pixel(badge.data, 32, 0, 0)).toEqual([200, 100, 50, 255]);
+    expect(pixel(badge.data, 32, 8, 8)).toEqual([200, 100, 50, 255]);
+    // 右下角圆心附近应为不透明状态色
+    expect(pixel(badge.data, 32, 24, 24)).toEqual([0x10, 0x20, 0x30, 0xff]);
+  });
+
+  it("支持 2 倍高分位图并拒绝非法尺寸或不匹配字节数", () => {
+    const double = withCornerBadgeDot(Buffer.alloc(32 * 32 * 4), { width: 16, height: 16 })!;
+    expect({ width: double.width, height: double.height, scale: double.scale }).toEqual({ width: 32, height: 32, scale: 2 });
+    expect(withCornerBadgeDot(Buffer.alloc(0), { width: 16, height: 16 })).toBeNull();
+    expect(withCornerBadgeDot(Buffer.alloc(16 * 16 * 4), { width: 0, height: 16 })).toBeNull();
+    expect(withCornerBadgeDot(Buffer.alloc(10), { width: 16, height: 16 })).toBeNull();
   });
 });
 

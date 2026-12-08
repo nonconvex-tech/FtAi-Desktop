@@ -20,6 +20,7 @@ const bundleResources = join(workspaceDir, "helper/bundle/release");
 const appName = "FtAi Computer Use.app";
 const executableName = "ftai-computer-use";
 const targetApp = join(rootDir, "binaries", appName);
+const targetWinExe = join(rootDir, "binaries", `${executableName}.exe`);
 /**
  * 小程序的图标，相对仓库根目录。不复用 FtAi Desktop 的：两个程序在系统设置的授权列表里挨着出现，图标一样分不出谁是谁。
  */
@@ -27,15 +28,59 @@ const iconSource = "apps/computer-use/helper/bundle/release/icon.icns";
 /** 图标在应用包 Contents/Resources 下的文件名，与 Info.plist 的 CFBundleIconFile 一致。 */
 const iconFile = "icon.icns";
 
-/** 只在 macOS 上产出；编不出来时抛错，由调用方按打包模式决定降级还是中断。 */
+/** 在 macOS 上产出 `.app`，在 Windows 上产出 `.exe`；编不出来时抛错，由调用方按打包模式决定降级还是中断。 */
 export function prepareComputerUse() {
-  if (process.platform !== "darwin") {
-    // 不产出，但要把遗留包清掉：electron-builder.yml 的 extraResources filter 对所有平台生效，
-    // binaries/ 里若残留着从别处拷来的 FtAi Computer Use.app（比如在 macOS 上打过一次包再切到 Windows），
-    // 它会被原样打进 Windows 安装包。清掉比留着一个跑不起来的小程序安全。
+  if (process.platform !== "darwin" && process.platform !== "win32") {
     rmSync(targetApp, { recursive: true, force: true });
+    rmSync(targetWinExe, { force: true });
     return;
   }
+
+  if (process.platform === "win32") {
+    // 清理可能从 macOS 残留的 .app 目录，避免被打进 Windows 安装包。
+    rmSync(targetApp, { recursive: true, force: true });
+    try {
+      const output = execFileSync(
+        "cargo",
+        [
+          "build",
+          "--manifest-path",
+          "Cargo.toml",
+          "-p",
+          "cu-helper",
+          "--bin",
+          executableName,
+          "--release",
+          "--locked",
+          "--message-format=json-render-diagnostics",
+        ],
+        { cwd: workspaceDir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], maxBuffer: 32 * 1024 * 1024 },
+      );
+      const artifact = output
+        .trim()
+        .split("\n")
+        .filter((line) => line.trim() !== "")
+        .map((line) => JSON.parse(line))
+        .find(
+          (message) =>
+            message.reason === "compiler-artifact" &&
+            message.target?.name === executableName &&
+            message.executable,
+        );
+      if (!artifact) throw new Error("computer_use_artifact_missing");
+      mkdirSync(dirname(targetWinExe), { recursive: true });
+      rmSync(targetWinExe, { force: true });
+      copyFileSync(artifact.executable, targetWinExe);
+      const version = workspaceVersion();
+      console.log(`电脑操控小程序已就绪：${targetWinExe}（版本 ${version}）`);
+    } catch (error) {
+      rmSync(targetWinExe, { force: true });
+      throw error;
+    }
+    return;
+  }
+
+  rmSync(targetWinExe, { force: true });
 
   try {
     // cwd 给工作区目录：--manifest-path 只是相对它解析，工具链按 cwd 下的 rust-toolchain.toml 选。

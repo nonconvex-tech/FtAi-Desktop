@@ -28,7 +28,7 @@ pub mod service;
 pub mod snapshot;
 pub mod system;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 pub mod logfile;
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -38,3 +38,10 @@ mod macos_view;
 pub mod peer;
 #[cfg(target_os = "macos")]
 pub mod server;
+
+#[cfg(target_os = "windows")]
+pub mod peer_win;
+#[cfg(target_os = "windows")]
+pub mod server_win;
+#[cfg(target_os = "windows")]
+pub mod windows;

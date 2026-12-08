@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { chmod, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { ensureNativeHost } from "../apps/electron/main/browser/external/host-install";
 
 const directories: string[] = [];
@@ -16,7 +16,7 @@ describe("扩展产物与原生宿主清单契约", () => {
     const options = { channel: "dev" as const, sourceBinary: source, homeDirectory: directory, chromeDirectory: join(directory, "manifests"), platform: "darwin" as const };
     const installed = await ensureNativeHost(options);
     // Chrome 启动的进程不能依赖终端的 Desktop 权限；安装产物必须独立于仓库。
-    expect(installed.hostPath.startsWith(join(directory, "Library/Application Support") + "/")).toBe(true);
+    expect(installed.hostPath.startsWith(join(directory, "Library", "Application Support") + sep)).toBe(true);
     expect(installed.hostPath).not.toBe(source);
     await rm(source);
     expect(await readFile(installed.hostPath, "utf8")).toBe("host-v1");
@@ -27,8 +27,9 @@ describe("扩展产物与原生宿主清单契约", () => {
   it("不允许未实现平台或不存在的二进制生成可安装清单", async () => {
     // 入口是「确保就绪」；临时目录作 home，失败时不会写到真实的 Chrome 宿主目录
     const directory = await mkdtemp(join(tmpdir(), "ftai-host-refuse-")); directories.push(directory);
-    await expect(ensureNativeHost({ channel: "dev", platform: "win32", homeDirectory: directory })).rejects.toThrow("unsupported_platform");
+    await expect(ensureNativeHost({ channel: "dev", platform: "linux", homeDirectory: directory })).rejects.toThrow("unsupported_platform");
     await expect(ensureNativeHost({ channel: "dev", platform: "darwin", sourceBinary: "/nonexistent/ftai-host", homeDirectory: directory })).rejects.toThrow("host_binary_missing");
+    await expect(ensureNativeHost({ channel: "dev", platform: "win32", sourceBinary: "/nonexistent/ftai-host.exe", homeDirectory: directory })).rejects.toThrow("host_binary_missing");
   });
 });
 

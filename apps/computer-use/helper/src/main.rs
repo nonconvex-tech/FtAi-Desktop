@@ -19,12 +19,12 @@
 //! 环境变量推出（测试据此把日志引到临时目录）。日志的初始化只放在这里：`Server` / `Service`
 //! 也会在测试进程里直接构造，在那里初始化会往开发者自己的日志目录写文件。
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 fn main() {
     std::process::exit(app::run());
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn main() {
     eprintln!("ftai-computer-use: unsupported platform");
     std::process::exit(1);
@@ -178,6 +178,128 @@ mod app {
                 _ => {}
             }
             // 其余参数一律不认：调用方只经 socket 指挥它，参数只会是误用。
+            return Err(format!("unknown argument: {text}"));
+        }
+        Ok(args)
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod app {
+    use cu_helper::config::{Limits, default_socket_path, screenshot_dir_for};
+    use cu_helper::logfile;
+    use cu_helper::server_win::{self, BindError, Server};
+    use cu_helper::service::Service;
+    use cu_helper::windows::{self, WinSystem};
+    use cu_protocol::PeerCheck;
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Args {
+        socket: Option<PathBuf>,
+        idle_secs: Option<u64>,
+        background_raw_off: bool,
+    }
+
+    pub fn run() -> i32 {
+        windows::enable_dpi_awareness();
+        let raw: Vec<OsString> = std::env::args_os().skip(1).collect();
+        let args = match parse_args(raw.into_iter()) {
+            Ok(args) => args,
+            Err(message) => {
+                eprintln!("ftai-computer-use: {message}");
+                return 2;
+            }
+        };
+        logfile::init();
+        server_win::handle_termination_signals();
+
+        let mut limits = Limits::default();
+        if let Some(seconds) = args.idle_secs {
+            limits.idle_timeout = Duration::from_secs(seconds);
+        }
+        if args.background_raw_off {
+            limits.background_raw = false;
+        }
+        let peer_check = if cfg!(feature = "dev-peer") {
+            PeerCheck::SameUser
+        } else {
+            PeerCheck::Team
+        };
+        let socket_path = match args.socket {
+            Some(path) => path,
+            None => match default_socket_path() {
+                Ok(path) => path,
+                Err(e) => {
+                    log::error!("cannot resolve socket path: {e}");
+                    return 1;
+                }
+            },
+        };
+
+        let system = WinSystem::new(&limits, screenshot_dir_for(&socket_path));
+        let service = Service::new(system, limits, peer_check);
+        let server = match Server::bind(&socket_path, service) {
+            Ok(server) => server,
+            Err(BindError::AlreadyRunning) => {
+                log::info!("another instance is already serving; exiting");
+                return 0;
+            }
+            Err(BindError::Io(e)) => {
+                log::error!("failed to bind named pipe: {e}");
+                eprintln!("ftai-computer-use: failed to bind named pipe: {e}");
+                return 1;
+            }
+        };
+        log::info!(
+            "started (windows) version={} peer_check={peer_check:?}",
+            env!("CARGO_PKG_VERSION")
+        );
+        match server.run() {
+            Ok(()) => {
+                log::info!("exited normally");
+                0
+            }
+            Err(e) => {
+                log::error!("server failed: {e}");
+                1
+            }
+        }
+    }
+
+    fn parse_args(raw: impl Iterator<Item = OsString>) -> Result<Args, String> {
+        let mut args = Args::default();
+        let mut raw = raw;
+        while let Some(arg) = raw.next() {
+            let text = arg.to_string_lossy().into_owned();
+            if let Some(value) = text.strip_prefix("--background-raw=") {
+                args.background_raw_off = match value {
+                    "off" => true,
+                    "on" => false,
+                    _ => return Err(format!("--background-raw needs on or off: {value}")),
+                };
+                continue;
+            }
+            #[cfg(feature = "dev-peer")]
+            match text.as_str() {
+                "--socket" => {
+                    let path = raw.next().ok_or("--socket needs a path")?;
+                    args.socket = Some(PathBuf::from(path));
+                    continue;
+                }
+                "--idle-secs" => {
+                    let seconds = raw.next().ok_or("--idle-secs needs a number")?;
+                    let seconds = seconds
+                        .to_string_lossy()
+                        .parse::<u64>()
+                        .map_err(|_| "--idle-secs needs a non-negative integer")?;
+                    args.idle_secs = Some(seconds);
+                    continue;
+                }
+                _ => {}
+            }
             return Err(format!("unknown argument: {text}"));
         }
         Ok(args)
