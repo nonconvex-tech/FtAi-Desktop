@@ -1,0 +1,1389 @@
+/*
+ * 03b · 对话流内容区高保真对比样式
+ * 两者共用已定稿的 03 单侧栏纯中性外壳（浅色 #f9f9f9 / #ffffff，深色 #0a0a0a / #121212 / #1f1f1f），
+ * 仅在对话流内部组件上对照「现状基准（baseline）」与「03b 纯中性现代精修版（refined）」。
+ */
+
+.vcs-root {
+  /* ── 共用 03 定稿外壳色板（浅色） ── */
+  --vcs-shell-bg: #f9f9f9;
+  --vcs-page-bg: #ffffff;
+  --vcs-fg: oklch(0.205 0 0);
+  --vcs-sidebar-fg: oklch(0.35 0 0);
+  --vcs-muted: oklch(0.52 0 0);
+  --vcs-faint: color-mix(in oklab, oklch(0.205 0 0) 38%, transparent);
+  --vcs-border: color-mix(in oklab, oklch(0.205 0 0) 8%, transparent);
+  --vcs-row-hover: rgb(0 0 0 / 4.5%);
+  --vcs-row-active: rgb(0 0 0 / 7.5%);
+  --vcs-page-shadow: 0 0 0 0.5px rgb(0 0 0 / 6%), 0 2px 12px rgb(0 0 0 / 3%);
+  --vcs-composer-bg: #ffffff;
+  --vcs-composer-shadow: 0 0 0 1px rgb(0 0 0 / 4%), 0 2px 8px 0 rgb(0 0 0 / 4%), 0 4px 40px 4px rgb(0 0 0 / 2.5%);
+  --vcs-user-bubble: color-mix(in oklab, oklch(0.205 0 0) 5%, transparent);
+  --vcs-brand: oklch(0.585 0.2 257);
+  --vcs-brand-soft: color-mix(in oklch, oklch(0.585 0.2 257) 10%, transparent);
+  --vcs-success: oklch(0.575 0.15 156);
+  --vcs-destructive: oklch(0.637 0.237 26);
+  --vcs-market-up: #f92855;
+  --vcs-market-down: #27a77c;
+
+  /* ── 对话流组件 token：baseline（现状真实还原） ── */
+  --vcs-block-radius: 8px;
+  --vcs-block-border: rgb(0 0 0 / 10%);
+  --vcs-block-bg: #f6f6f6;
+  --vcs-block-header-bg: #efefef;
+  --vcs-block-header-border: rgb(0 0 0 / 9%);
+  --vcs-table-bg: #ffffff;
+  --vcs-table-th-bg: #efefef;
+  --vcs-table-zebra: rgb(0 0 0 / 2.5%);
+  --vcs-table-cell-border: rgb(0 0 0 / 10%);
+
+  --vcs-traj-radius: 6px;
+  --vcs-traj-bg: #ffffff;
+  --vcs-traj-header-bg: #ffffff;
+  --vcs-traj-border: rgb(0 0 0 / 8%);
+  --vcs-traj-divider: rgb(0 0 0 / 5.5%);
+
+  --vcs-output-radius: 16px;
+  --vcs-output-bg: #ffffff;
+  --vcs-output-border: rgb(0 0 0 / 11%);
+  --vcs-output-divider: rgb(0 0 0 / 8%);
+  --vcs-output-icon-bg: transparent;
+  --vcs-report-shadow: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 4px 16px rgb(0 0 0 / 5%);
+
+  --vcs-inter-radius: 16px;
+  --vcs-inter-bg: #ffffff;
+  --vcs-inter-shadow: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 4px 16px rgb(0 0 0 / 5%);
+  --vcs-inter-panel-bg: rgb(0 0 0 / 4.5%);
+  --vcs-inter-panel-border: rgb(0 0 0 / 10%);
+  --vcs-inter-panel-radius: 10px;
+  --vcs-inter-opt-hover: rgb(0 0 0 / 4.5%);
+  --vcs-inter-opt-selected: rgb(0 0 0 / 7%);
+  --vcs-inter-opt-highlight-border: oklch(0.205 0 0);
+
+  --vcs-summary-radius: 16px;
+  --vcs-summary-bg: #ffffff;
+  --vcs-summary-shadow: 0 0 0 0.5px rgb(0 0 0 / 5%), 0 2px 10px rgb(0 0 0 / 7%);
+  --vcs-summary-divider: rgb(0 0 0 / 8%);
+
+  --vcs-ctrl-border: rgb(0 0 0 / 14%);
+  --vcs-ctrl-hover-bg: rgb(0 0 0 / 4%);
+
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font-weight: 430;
+  color: var(--vcs-fg);
+  -webkit-font-smoothing: antialiased;
+}
+
+.dark .vcs-root {
+  --vcs-shell-bg: #0a0a0a;
+  --vcs-page-bg: #121212;
+  --vcs-fg: oklch(0.89 0 0);
+  --vcs-sidebar-fg: oklch(0.89 0 0);
+  --vcs-muted: oklch(0.68 0 0);
+  --vcs-faint: color-mix(in oklab, oklch(0.89 0 0) 38%, transparent);
+  --vcs-border: rgb(255 255 255 / 8%);
+  --vcs-row-hover: rgb(255 255 255 / 6%);
+  --vcs-row-active: rgb(255 255 255 / 10%);
+  --vcs-page-shadow: 0 0 0 0.5px rgb(255 255 255 / 7%), 0 4px 16px rgb(0 0 0 / 28%);
+  --vcs-composer-bg: #1f1f1f;
+  --vcs-composer-shadow: inset 0 0 1px 0 rgb(255 255 255 / 15%);
+  --vcs-user-bubble: color-mix(in oklab, oklch(0.89 0 0) 6%, transparent);
+  --vcs-brand: oklch(0.79 0.12 257);
+  --vcs-brand-soft: color-mix(in oklch, oklch(0.62 0.2 257) 20%, transparent);
+  --vcs-success: oklch(0.845 0.143 164.978);
+  --vcs-destructive: oklch(0.66 0.226 26);
+  --vcs-market-up: #ff4d6d;
+  --vcs-market-down: #2dc08e;
+
+  /* ── baseline 深色现状还原 ── */
+  --vcs-block-border: rgb(255 255 255 / 9%);
+  --vcs-block-bg: rgb(255 255 255 / 3.5%);
+  --vcs-block-header-bg: rgb(255 255 255 / 6.5%);
+  --vcs-block-header-border: rgb(255 255 255 / 8%);
+  --vcs-table-bg: #121212;
+  --vcs-table-th-bg: rgb(255 255 255 / 6.5%);
+  --vcs-table-zebra: rgb(255 255 255 / 2.5%);
+  --vcs-table-cell-border: rgb(255 255 255 / 10%);
+
+  --vcs-traj-bg: #171717;
+  --vcs-traj-header-bg: #171717;
+  --vcs-traj-border: rgb(255 255 255 / 8%);
+  --vcs-traj-divider: rgb(255 255 255 / 5%);
+
+  /* 现状痛点：深色下 Outputs 卡片用 bg-background，与 #121212 画布几乎融为一体 */
+  --vcs-output-bg: #121212;
+  --vcs-output-border: rgb(255 255 255 / 9%);
+  --vcs-output-divider: rgb(255 255 255 / 7%);
+  --vcs-report-shadow: 0 0 0 0.5px rgb(255 255 255 / 6%), 0 4px 16px rgb(0 0 0 / 28%);
+
+  --vcs-inter-bg: #1f1f1f;
+  --vcs-inter-shadow: 0 0 0 0.5px rgb(255 255 255 / 7%), 0 4px 16px rgb(0 0 0 / 32%);
+  --vcs-inter-panel-bg: rgb(255 255 255 / 4.5%);
+  --vcs-inter-panel-border: rgb(255 255 255 / 10%);
+  --vcs-inter-opt-hover: rgb(255 255 255 / 5.5%);
+  --vcs-inter-opt-selected: rgb(255 255 255 / 9%);
+  --vcs-inter-opt-highlight-border: oklch(0.89 0 0);
+
+  --vcs-summary-bg: #1f1f1f;
+  --vcs-summary-shadow: 0 0 0 0.5px rgb(0 0 0 / 45%), 0 2px 10px rgb(0 0 0 / 36%), inset 0 0.5px 0 rgb(255 255 255 / 5%);
+  --vcs-summary-divider: rgb(255 255 255 / 7%);
+
+  --vcs-ctrl-border: rgb(255 255 255 / 15%);
+  --vcs-ctrl-hover-bg: rgb(255 255 255 / 7%);
+}
+
+/* ── 03b 纯中性现代精修版（refined） ────────────────────────────────────────── */
+
+.vcs-root[data-variant="refined"] {
+  --vcs-block-radius: 12px;
+  --vcs-block-border: rgb(0 0 0 / 8.5%);
+  --vcs-block-bg: #fafafa;
+  --vcs-block-header-bg: transparent;
+  --vcs-block-header-border: rgb(0 0 0 / 5.5%);
+  --vcs-table-bg: #ffffff;
+  --vcs-table-th-bg: #fafafa;
+  --vcs-table-zebra: transparent;
+  --vcs-table-cell-border: rgb(0 0 0 / 6%);
+
+  --vcs-traj-radius: 10px;
+  --vcs-traj-bg: #fafafa;
+  --vcs-traj-header-bg: transparent;
+  --vcs-traj-border: rgb(0 0 0 / 7.5%);
+  --vcs-traj-divider: rgb(0 0 0 / 5.5%);
+
+  --vcs-output-radius: 14px;
+  --vcs-output-bg: #ffffff;
+  --vcs-output-border: rgb(0 0 0 / 9.5%);
+  --vcs-output-divider: rgb(0 0 0 / 6%);
+  --vcs-output-icon-bg: rgb(0 0 0 / 4.5%);
+  --vcs-report-shadow: none;
+
+  --vcs-inter-radius: 20px;
+  --vcs-inter-bg: #ffffff;
+  --vcs-inter-shadow: 0 0 0 1px rgb(0 0 0 / 6%), 0 6px 24px rgb(0 0 0 / 5.5%);
+  --vcs-inter-panel-bg: #f8f8f8;
+  --vcs-inter-panel-border: rgb(0 0 0 / 6.5%);
+  --vcs-inter-panel-radius: 12px;
+  --vcs-inter-opt-hover: rgb(0 0 0 / 3.5%);
+  --vcs-inter-opt-selected: rgb(0 0 0 / 5.5%);
+  --vcs-inter-opt-highlight-border: rgb(0 0 0 / 16%);
+
+  --vcs-summary-radius: 14px;
+  --vcs-summary-bg: #ffffff;
+  --vcs-summary-shadow: 0 0 0 1px rgb(0 0 0 / 7%), 0 4px 16px rgb(0 0 0 / 5%);
+  --vcs-summary-divider: rgb(0 0 0 / 6%);
+
+  --vcs-ctrl-border: rgb(0 0 0 / 12%);
+  --vcs-ctrl-hover-bg: rgb(0 0 0 / 3.5%);
+}
+
+.dark .vcs-root[data-variant="refined"] {
+  --vcs-block-border: rgb(255 255 255 / 9%);
+  --vcs-block-bg: #191919;
+  --vcs-block-header-bg: transparent;
+  --vcs-block-header-border: rgb(255 255 255 / 6.5%);
+  --vcs-table-bg: #171717;
+  --vcs-table-th-bg: rgb(255 255 255 / 3%);
+  --vcs-table-zebra: transparent;
+  --vcs-table-cell-border: rgb(255 255 255 / 6.5%);
+
+  --vcs-traj-bg: #181818;
+  --vcs-traj-header-bg: transparent;
+  --vcs-traj-border: rgb(255 255 255 / 8.5%);
+  --vcs-traj-divider: rgb(255 255 255 / 6%);
+
+  --vcs-output-bg: #1f1f1f;
+  --vcs-output-border: rgb(255 255 255 / 10%);
+  --vcs-output-divider: rgb(255 255 255 / 6.5%);
+  --vcs-output-icon-bg: rgb(255 255 255 / 6.5%);
+  --vcs-report-shadow: none;
+
+  --vcs-inter-bg: #1f1f1f;
+  --vcs-inter-shadow: 0 0 0 1px rgb(255 255 255 / 10%), 0 10px 28px rgb(0 0 0 / 38%);
+  --vcs-inter-panel-bg: #161616;
+  --vcs-inter-panel-border: rgb(255 255 255 / 7.5%);
+  --vcs-inter-opt-hover: rgb(255 255 255 / 4.5%);
+  --vcs-inter-opt-selected: rgb(255 255 255 / 7.5%);
+  --vcs-inter-opt-highlight-border: rgb(255 255 255 / 22%);
+
+  --vcs-summary-bg: #1c1c1c;
+  --vcs-summary-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 8px 24px rgb(0 0 0 / 36%);
+  --vcs-summary-divider: rgb(255 255 255 / 6.5%);
+
+  --vcs-ctrl-border: rgb(255 255 255 / 15%);
+  --vcs-ctrl-hover-bg: rgb(255 255 255 / 6%);
+}
+
+/* ── 窗口壳层（完全复用 03 已定稿几何） ──────────────────────────────────────── */
+
+.vcs-window {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 820px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--vcs-border);
+  background: var(--vcs-shell-bg);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 8%);
+}
+
+.dark .vcs-window {
+  box-shadow: 0 16px 42px rgb(0 0 0 / 48%);
+}
+
+.vcs-titlebar {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  flex-shrink: 0;
+  padding: 0 10px 0 16px;
+  user-select: none;
+}
+
+.vcs-traffic {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 18px;
+  flex-shrink: 0;
+}
+
+.vcs-dot { width: 12px; height: 12px; border-radius: 9999px; }
+.vcs-dot.is-red { background: #ff5f57; }
+.vcs-dot.is-yellow { background: #febc2e; }
+.vcs-dot.is-green { background: #28c840; }
+
+.vcs-win-nav { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+.vcs-win-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: color-mix(in oklab, var(--vcs-fg) 50%, transparent);
+  cursor: pointer;
+}
+.vcs-win-btn:hover { background: var(--vcs-row-hover); color: var(--vcs-fg); }
+.vcs-win-btn[aria-pressed="true"] { background: var(--vcs-row-active); color: var(--vcs-fg); }
+
+.vcs-toolbar-slot {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  height: 32px;
+  margin-left: 74px;
+  padding-left: 12px;
+  border-left: 0.5px solid var(--vcs-border);
+  gap: 8px;
+}
+
+.vcs-thread-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--vcs-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-thread-project {
+  font-size: 12px;
+  color: var(--vcs-muted);
+  white-space: nowrap;
+}
+
+.vcs-toolbar-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vcs-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  padding: 0 4px 4px 0;
+}
+
+/* ── 左侧单栏（精简 03 静态上下文，让视线聚焦右侧主画布） ──────────────────── */
+
+.vcs-sidebar {
+  display: flex;
+  flex-direction: column;
+  width: 244px;
+  flex-shrink: 0;
+  padding: 4px 10px 8px 10px;
+  user-select: none;
+}
+
+.vcs-nav-list { display: flex; flex-direction: column; gap: 2px; }
+
+.vcs-nav-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--vcs-sidebar-fg);
+  font-size: 14px;
+  text-align: left;
+  cursor: default;
+}
+
+.vcs-nav-row.is-active {
+  background: var(--vcs-row-active);
+  color: var(--vcs-fg);
+}
+
+.vcs-sec-head {
+  margin-top: 16px;
+  padding: 4px 8px;
+  font-size: 12.5px;
+  color: var(--vcs-muted);
+}
+
+.vcs-session-list { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+
+.vcs-session-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 14px;
+  color: var(--vcs-sidebar-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-session-row.is-active {
+  background: var(--vcs-row-active);
+  color: var(--vcs-fg);
+  font-weight: 500;
+}
+
+.vcs-sidebar-footer {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+}
+
+.vcs-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 13.5px;
+  color: var(--vcs-fg);
+}
+
+.vcs-avatar {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: color-mix(in oklab, var(--vcs-fg) 10%, transparent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ── 主画布（独立四角圆角） ─────────────────────────────────────────────────── */
+
+.vcs-canvas {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 12px;
+  background: var(--vcs-page-bg);
+  box-shadow: var(--vcs-page-shadow);
+  overflow: hidden;
+}
+
+.vcs-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 24px 16px;
+}
+
+.vcs-scroll.has-summary {
+  padding-right: 268px;
+}
+
+.vcs-column {
+  max-width: 720px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+/* ── 用户消息气泡与行内芯片 ─────────────────────────────────────────────────── */
+
+.vcs-user-row {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.vcs-user-bubble {
+  max-width: 78%;
+  padding: 10px 16px;
+  border-radius: 22px;
+  background: var(--vcs-user-bubble);
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--vcs-fg);
+}
+
+.vcs-mention-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--vcs-brand-soft);
+  box-shadow: 0 0 0 0.5px color-mix(in oklch, var(--vcs-brand) 24%, transparent);
+  color: var(--vcs-brand);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  vertical-align: baseline;
+  margin-inline: 2px;
+}
+
+/* ── 助手轮次与执行轨迹 ─────────────────────────────────────────────────────── */
+
+.vcs-assistant {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.vcs-turn-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vcs-muted);
+  font-size: 13.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.vcs-turn-head:hover { color: var(--vcs-fg); }
+
+.vcs-turn-divider {
+  border: 0;
+  border-top: 1px solid color-mix(in oklab, var(--vcs-border) 75%, transparent);
+  margin: 0;
+}
+
+.vcs-traj-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vcs-traj-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 2px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--vcs-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+.vcs-traj-row:hover { color: var(--vcs-fg); background: var(--vcs-row-hover); }
+
+.vcs-traj-detail {
+  margin-left: 10px;
+  padding-left: 12px;
+  border-left: 1px solid var(--vcs-traj-divider);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ── 轨迹命令卡与数据结果卡 ─────────────────────────────────────────────────── */
+
+.vcs-cmd-card {
+  overflow: hidden;
+  border-radius: var(--vcs-traj-radius);
+  border: 1px solid var(--vcs-traj-border);
+  background: var(--vcs-traj-bg);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+}
+
+.vcs-cmd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  background: var(--vcs-traj-header-bg);
+  border-bottom: 1px solid var(--vcs-traj-divider);
+  font-size: 11px;
+  color: var(--vcs-muted);
+}
+
+.vcs-root[data-variant="refined"] .vcs-cmd-head {
+  padding: 6px 12px;
+}
+
+.vcs-cmd-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-mini-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--vcs-muted);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  font-size: 11px;
+  cursor: pointer;
+}
+.vcs-mini-copy:hover {
+  color: var(--vcs-fg);
+  background: var(--vcs-row-hover);
+}
+.vcs-root[data-variant="refined"] .vcs-mini-copy {
+  border-radius: 9999px;
+  padding: 2px 8px;
+}
+
+.vcs-cmd-body {
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.vcs-root[data-variant="refined"] .vcs-cmd-body {
+  padding: 9px 12px;
+}
+
+.vcs-cmd-prompt {
+  display: flex;
+  gap: 6px;
+  color: var(--vcs-fg);
+  font-weight: 500;
+}
+
+.vcs-cmd-dollar {
+  color: var(--vcs-faint);
+  user-select: none;
+}
+
+.vcs-cmd-out {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--vcs-traj-divider);
+  color: var(--vcs-muted);
+  white-space: pre-wrap;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* ── Markdown 正文 ──────────────────────────────────────────────────────────── */
+
+.vcs-prose {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--vcs-fg);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vcs-prose h3 {
+  font-size: 15.5px;
+  font-weight: 600;
+  line-height: 1.4;
+  margin: 4px 0 0;
+  letter-spacing: -0.01em;
+}
+
+.vcs-prose p { margin: 0; }
+
+.vcs-inline-code {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, color-mix(in oklab, var(--vcs-fg) 5%, transparent) 60%, var(--vcs-fg) 6%);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.88em;
+}
+
+/* ── Markdown 表格卡片（baseline vs refined 核心对照点 1） ───────────────────── */
+
+.vcs-table-card {
+  overflow: hidden;
+  border-radius: var(--vcs-block-radius);
+  border: 1px solid var(--vcs-block-border);
+  background: var(--vcs-table-bg);
+}
+
+.vcs-table-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 4px 12px;
+  background: var(--vcs-block-header-bg);
+  border-bottom: 1px solid var(--vcs-block-header-border);
+}
+
+.vcs-root[data-variant="refined"] .vcs-table-head {
+  padding: 6px 8px 6px 14px;
+  background: var(--vcs-table-th-bg);
+}
+
+.vcs-block-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--vcs-muted);
+}
+
+.vcs-table-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.vcs-table-wrap {
+  overflow-x: auto;
+}
+
+.vcs-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+/* baseline：全封闭 1px 网格线 + 灰底表头 + 斑马纹 */
+.vcs-root[data-variant="baseline"] .vcs-table th,
+.vcs-root[data-variant="baseline"] .vcs-table td {
+  border: 1px solid var(--vcs-table-cell-border);
+  padding: 6px 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+.vcs-root[data-variant="baseline"] .vcs-table tr:first-child th { border-top: 0; }
+.vcs-root[data-variant="baseline"] .vcs-table th:first-child,
+.vcs-root[data-variant="baseline"] .vcs-table td:first-child { border-left: 0; }
+.vcs-root[data-variant="baseline"] .vcs-table th:last-child,
+.vcs-root[data-variant="baseline"] .vcs-table td:last-child { border-right: 0; }
+.vcs-root[data-variant="baseline"] .vcs-table tbody tr:last-child td { border-bottom: 0; }
+
+.vcs-root[data-variant="baseline"] .vcs-table th {
+  background: var(--vcs-table-th-bg);
+  font-weight: 600;
+  color: var(--vcs-fg);
+}
+
+.vcs-root[data-variant="baseline"] .vcs-table tbody tr:nth-child(even) td {
+  background: var(--vcs-table-zebra);
+}
+
+/* refined：去竖线 + 横向 6% 发丝线 + 等宽数字 + 柔和研报密度 */
+.vcs-root[data-variant="refined"] .vcs-table th,
+.vcs-root[data-variant="refined"] .vcs-table td {
+  border: 0;
+  border-bottom: 1px solid var(--vcs-table-cell-border);
+  padding: 9px 14px;
+  text-align: left;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-root[data-variant="refined"] .vcs-table th {
+  padding-block: 7px;
+  background: transparent;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--vcs-muted);
+}
+
+.vcs-root[data-variant="refined"] .vcs-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.vcs-root[data-variant="refined"] .vcs-table tbody tr:hover td {
+  background: rgb(0 0 0 / 2%);
+}
+.dark .vcs-root[data-variant="refined"] .vcs-table tbody tr:hover td {
+  background: rgb(255 255 255 / 2.5%);
+}
+
+.vcs-root[data-variant="refined"] .vcs-table .is-num {
+  text-align: right;
+}
+
+.vcs-up { color: var(--vcs-market-up); font-weight: 500; }
+.vcs-down { color: var(--vcs-market-down); font-weight: 500; }
+
+/* ── Markdown 代码块卡片（baseline vs refined 核心对照点 2） ─────────────────── */
+
+.vcs-code-card {
+  overflow: hidden;
+  border-radius: var(--vcs-block-radius);
+  border: 1px solid var(--vcs-block-border);
+  background: var(--vcs-block-bg);
+}
+
+.vcs-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  background: var(--vcs-block-header-bg);
+  border-bottom: 1px solid var(--vcs-block-header-border);
+}
+
+.vcs-root[data-variant="refined"] .vcs-code-head {
+  padding: 6px 10px 6px 14px;
+}
+
+.vcs-code-lang {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--vcs-muted);
+}
+
+.vcs-code-pre {
+  margin: 0;
+  padding: 12px 14px;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-x: auto;
+  color: var(--vcs-fg);
+}
+
+.vcs-kw { color: #cf222e; }
+.vcs-fn { color: #6639ba; }
+.vcs-str { color: #0a3069; }
+.vcs-cm { color: #6e7781; }
+.dark .vcs-kw { color: #ff7b72; }
+.dark .vcs-fn { color: #d2a8ff; }
+.dark .vcs-str { color: #a5d6ff; }
+.dark .vcs-cm { color: #8b949e; }
+
+/* ── 产出卡 / 改动卡 / 报告卡（baseline vs refined 核心对照点 3） ────────────── */
+
+.vcs-output-card {
+  overflow: hidden;
+  border-radius: var(--vcs-output-radius);
+  border: 1px solid var(--vcs-output-border);
+  background: var(--vcs-output-bg);
+}
+
+.vcs-output-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 12px;
+}
+
+.vcs-root[data-variant="refined"] .vcs-output-row {
+  padding: 11px 14px;
+}
+
+.vcs-output-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: 12px;
+}
+
+/* baseline：产物卡无底蓝标，改动卡圆角灰块（风格不统一） */
+.vcs-root[data-variant="baseline"] .vcs-output-icon.is-artifact {
+  background: transparent;
+  color: var(--vcs-brand);
+}
+.vcs-root[data-variant="baseline"] .vcs-output-icon.is-diff {
+  background: color-mix(in oklab, var(--vcs-fg) 6%, transparent);
+  border-radius: 14px;
+  color: var(--vcs-muted);
+}
+
+/* refined：统一 34×34 / 10px 轻中性图标底座 */
+.vcs-root[data-variant="refined"] .vcs-output-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: var(--vcs-output-icon-bg);
+  color: var(--vcs-fg);
+}
+.vcs-root[data-variant="refined"] .vcs-output-icon.is-artifact {
+  color: var(--vcs-brand);
+  background: var(--vcs-brand-soft);
+}
+
+.vcs-output-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.vcs-output-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--vcs-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vcs-output-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--vcs-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vcs-diff-list {
+  border-top: 1px solid var(--vcs-output-divider);
+  padding: 5px 0;
+}
+
+.vcs-diff-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 14px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.vcs-diff-item:hover {
+  background: var(--vcs-row-hover);
+}
+
+.vcs-diff-path {
+  color: var(--vcs-fg);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vcs-diff-stat {
+  display: inline-flex;
+  gap: 7px;
+  flex-shrink: 0;
+  font-size: 11.5px;
+}
+
+.vcs-add { color: var(--vcs-success); }
+.vcs-del { color: var(--vcs-destructive); }
+
+/* 报告卡：baseline 无边框阴影 + 超大 p-6；refined 统一 14px 清晰边框卡 + 紧凑分节 */
+.vcs-report-card {
+  overflow: hidden;
+  border-radius: var(--vcs-output-radius);
+  background: var(--vcs-output-bg);
+}
+
+.vcs-root[data-variant="baseline"] .vcs-report-card {
+  border: 0;
+  box-shadow: var(--vcs-report-shadow);
+}
+.dark .vcs-root[data-variant="baseline"] .vcs-report-card {
+  background: #1f1f1f;
+}
+
+.vcs-root[data-variant="refined"] .vcs-report-card {
+  border: 1px solid var(--vcs-output-border);
+}
+
+.vcs-report-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20px 24px 12px;
+}
+
+.vcs-root[data-variant="refined"] .vcs-report-head {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--vcs-output-divider);
+}
+
+.vcs-report-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vcs-fg);
+}
+
+.vcs-report-body {
+  padding: 0 24px 20px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--vcs-fg);
+}
+
+.vcs-root[data-variant="refined"] .vcs-report-body {
+  padding: 14px 16px;
+}
+
+/* ── 卡片内按钮 ─────────────────────────────────────────────────────────────── */
+
+.vcs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 1px solid var(--vcs-ctrl-border);
+  background: transparent;
+  color: var(--vcs-fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.vcs-btn:hover { background: var(--vcs-ctrl-hover-bg); }
+
+.vcs-root[data-variant="refined"] .vcs-btn {
+  border-radius: 9999px;
+  padding: 0 13px;
+  font-size: 12.5px;
+}
+
+.vcs-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vcs-muted);
+  cursor: pointer;
+}
+.vcs-icon-btn:hover { background: var(--vcs-row-hover); color: var(--vcs-fg); }
+
+.vcs-root[data-variant="refined"] .vcs-icon-btn {
+  border-radius: 9999px;
+}
+
+/* ── 右上摘要浮卡（baseline vs refined 核心对照点 4） ────────────────────────── */
+
+.vcs-summary {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  z-index: 15;
+  width: 244px;
+  border-radius: var(--vcs-summary-radius);
+  background: var(--vcs-summary-bg);
+  box-shadow: var(--vcs-summary-shadow);
+  overflow: hidden;
+}
+
+.vcs-summary-sec {
+  padding: 8px 6px;
+}
+.vcs-summary-sec + .vcs-summary-sec {
+  border-top: 1px solid var(--vcs-summary-divider);
+}
+
+.vcs-root[data-variant="refined"] .vcs-summary-sec {
+  padding: 8px 8px;
+}
+
+.vcs-summary-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--vcs-muted);
+}
+
+.vcs-root[data-variant="refined"] .vcs-summary-sec-head {
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.vcs-summary-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  width: 100%;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--vcs-fg);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.vcs-summary-row:hover { background: var(--vcs-row-hover); }
+
+.vcs-root[data-variant="refined"] .vcs-summary-row {
+  height: 30px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.vcs-summary-meta {
+  margin-left: auto;
+  font-size: 11.5px;
+  color: var(--vcs-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 底部悬浮交互卡（审批卡 / 提问卡：baseline vs refined 核心对照点 5） ──────── */
+
+.vcs-bottom-dock {
+  flex-shrink: 0;
+  padding: 4px 24px 12px;
+  background: var(--vcs-page-bg);
+}
+
+.vcs-bottom-inner {
+  max-width: 720px;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.vcs-inter-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--vcs-inter-radius);
+  background: var(--vcs-inter-bg);
+  box-shadow: var(--vcs-inter-shadow);
+}
+
+.vcs-root[data-variant="refined"] .vcs-inter-card {
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.vcs-inter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vcs-inter-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--vcs-fg);
+}
+
+.vcs-inter-meta {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vcs-muted);
+}
+
+.vcs-inter-panel {
+  overflow: hidden;
+  border-radius: var(--vcs-inter-panel-radius);
+  border: 1px solid var(--vcs-inter-panel-border);
+  background: var(--vcs-inter-panel-bg);
+  padding: 9px 11px;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--vcs-fg);
+  white-space: pre-wrap;
+}
+
+.vcs-inter-question {
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--vcs-fg);
+}
+
+.vcs-opt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.vcs-opt {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.vcs-opt:hover { background: var(--vcs-inter-opt-hover); }
+.vcs-opt.is-selected { background: var(--vcs-inter-opt-selected); }
+.vcs-opt.is-highlighted {
+  background: var(--vcs-inter-opt-selected);
+  border-color: var(--vcs-inter-opt-highlight-border);
+}
+
+.vcs-root[data-variant="refined"] .vcs-opt {
+  padding: 8px 10px;
+  border-radius: 11px;
+}
+
+.vcs-opt-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--vcs-ctrl-border);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--vcs-muted);
+  margin-top: 1px;
+}
+
+.vcs-opt-marker.is-selected {
+  border-color: transparent;
+  background: var(--vcs-fg);
+  color: var(--vcs-page-bg);
+}
+
+.vcs-opt-title {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--vcs-fg);
+}
+
+.vcs-opt-desc {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--vcs-muted);
+}
+
+.vcs-manual-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--vcs-fg);
+  font-size: 13.5px;
+  line-height: 1.4;
+}
+.vcs-manual-input::placeholder { color: var(--vcs-faint); }
+
+.vcs-inter-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.vcs-inter-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--vcs-ctrl-border);
+  background: transparent;
+  color: var(--vcs-fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.vcs-inter-btn:hover { background: var(--vcs-ctrl-hover-bg); }
+
+.vcs-inter-btn.is-primary {
+  border-color: transparent;
+  background: var(--vcs-fg);
+  color: var(--vcs-page-bg);
+}
+.vcs-inter-btn.is-primary:hover { opacity: 0.9; }
+
+.vcs-root[data-variant="refined"] .vcs-inter-btn {
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 9999px;
+  font-size: 12.5px;
+}
+
+.vcs-split-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.vcs-split-main {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+}
+
+.vcs-split-trigger {
+  width: 24px;
+  padding: 0 !important;
+  border-top-left-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
+  border-left: 1px solid color-mix(in oklab, var(--vcs-page-bg) 22%, transparent) !important;
+}
+
+.vcs-root[data-variant="refined"] .vcs-split-trigger {
+  width: 28px;
+}
+
+.vcs-split-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  width: 240px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--vcs-summary-bg);
+  box-shadow: var(--vcs-summary-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.vcs-split-menu-item {
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--vcs-fg);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.vcs-split-menu-item:hover { background: var(--vcs-row-hover); }
+
+/* ── 底部 24px 悬浮输入框（03 定稿样式，作为视觉参照锚点） ──────────────────── */
+
+.vcs-composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 10px;
+  border-radius: 24px;
+  background: var(--vcs-composer-bg);
+  box-shadow: var(--vcs-composer-shadow);
+}
+
+.vcs-composer-placeholder {
+  font-size: 14px;
+  color: var(--vcs-faint);
+  padding: 2px 4px;
+}
+
+.vcs-composer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.vcs-composer-left,
+.vcs-composer-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.vcs-tool-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--vcs-muted);
+  font-size: 12.5px;
+}
+
+.vcs-send-circle {
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  border: 0;
+  background: var(--vcs-fg);
+  color: var(--vcs-page-bg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.25;
+}
+
+/* ── 消息操作底栏 ────────────────────────────────────────────────────────────── */
+
+.vcs-msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--vcs-muted);
+  font-size: 11.5px;
+}
