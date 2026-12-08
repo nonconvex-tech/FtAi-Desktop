@@ -1,7 +1,25 @@
 /* React 消息列复用原聊天几何；不在组件中另造气泡、代码块或轨迹色阶。 */
 .react-chat-workspace { --chat-column-width: max(0px, calc(min(100%, var(--thread-content-max-width)) - 2rem)); --chat-summary-width: 17rem; --chat-summary-inset: 0px; }
-/* 摘要卡片浮在聊天区右上角。z-index 高于 composer 的 20：窄屏点开时要盖住输入框。 */
-.chat-summary-card { position: absolute; top: 0.5rem; right: 0.75rem; z-index: 25; width: var(--chat-summary-width); max-width: calc(100% - 1.5rem); max-height: calc(100% - 1rem); overflow-y: auto; background: var(--card); box-shadow: var(--inset-card-shadow); }
+/* 摘要卡片浮在聊天区右上角。z-index 高于 composer 的 20：窄屏点开时要盖住输入框。
+   保持 17rem 宽与距顶 8px / 距右 12px 几何不变，仅升级纯白/深石墨浮层材质与 6% 分区发丝线。 */
+.chat-summary-card { position: absolute; top: 0.5rem; right: 0.75rem; z-index: 25; width: var(--chat-summary-width); max-width: calc(100% - 1.5rem); max-height: calc(100% - 1rem); overflow-y: auto; border-radius: var(--chat-summary-radius); background: var(--chat-summary-bg); box-shadow: var(--chat-summary-shadow); }
+.chat-summary-card > * + * { border-top: 1px solid var(--chat-summary-divider); }
+.chat-summary-section { padding: 0.5rem; }
+.chat-summary-section-head { display: flex; height: 1.5rem; align-items: center; gap: 0.375rem; padding-inline: 0.5rem; font-size: 0.71875rem; font-weight: 500; color: var(--muted-foreground); }
+.chat-summary-row { display: flex; height: 1.875rem; align-items: center; gap: 0.5rem; border-radius: 0.5rem; padding-inline: 0.5rem; font-size: 0.8125rem; }
+.chat-summary-row-label { min-width: 0; flex: 1 1 0%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 聊天区回复底部功能卡（产物卡、本轮改动卡、报告卡、限额/定时任务/会话卡）：
+   浅色纯白配 9.5% 发丝框，深色抬升至 #1f1f1f 配 10% 描边，避免深色下沉入 #121212 主画布。 */
+.chat-output-card { overflow: hidden; border-radius: var(--chat-output-radius); border: 1px solid var(--chat-output-border); background: var(--chat-output-bg); color: var(--foreground); }
+.chat-output-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.6875rem 0.875rem; }
+.chat-output-icon { display: flex; width: 2.125rem; height: 2.125rem; flex-shrink: 0; align-items: center; justify-content: center; border-radius: 0.625rem; background: var(--chat-output-icon-bg); color: var(--foreground); }
+.chat-output-icon.is-artifact { background: var(--chat-output-artifact-icon-bg); color: var(--settings-active-accent-fg); }
+.chat-output-divider-top { border-top: 1px solid var(--chat-output-divider); }
+.chat-output-divider-bottom { border-bottom: 1px solid var(--chat-output-divider); }
+.chat-output-report-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.75rem 1rem; border-bottom: 1px solid var(--chat-output-divider); }
+.chat-output-report-body { padding: 0.875rem 1rem; }
+.chat-output-card button.border-input { border-color: var(--settings-control-border); background: transparent; box-shadow: none; }
+.chat-output-card button.border-input:hover:not(:disabled) { border-color: var(--settings-control-border-hover); background: var(--settings-control-hover-bg); }
 /* 所有区块都没有内容时（如项目外的对话关掉了来源插件）不画空卡片，也不占聊天列的宽度。 */
 .chat-summary-card:empty { display: none; }
 .chat-summary-docked:not(:has(> .chat-summary-card:empty)) { --chat-summary-inset: calc(var(--chat-summary-width) + 1.5rem); }

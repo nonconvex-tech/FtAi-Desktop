@@ -132,7 +132,7 @@ export function ChatSummaryCard({ session }: { session: Session }) {
     document.addEventListener('keydown', key)
     return () => { document.removeEventListener('pointerdown', pointer, true); document.removeEventListener('keydown', key) }
   }, [chatSummary, peek])
-  return <aside ref={card} className="chat-summary-card rounded-surface divide-y divide-border/60" aria-label={t('chat.summary.label')}>
+  return <aside ref={card} className="chat-summary-card" aria-label={t('chat.summary.label')}>
     <WorkspaceSection session={session} />
     <SubAgentsSection session={session} />
     <OutputsSection session={session} />

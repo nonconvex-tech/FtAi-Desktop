@@ -265,10 +265,26 @@
   --user-message-padding-y: 0.625rem;
   --user-message-bg: color-mix(in oklab, var(--foreground) 5%, transparent);
   --user-message-border: color-mix(in oklab, var(--border) 45%, transparent);
-  --code-block-bg: color-mix(in oklab, var(--muted) 38%, transparent);
-  --code-block-border: color-mix(in oklab, var(--border) 55%, transparent);
-  --code-block-header-bg: color-mix(in oklab, var(--muted) 60%, transparent);
-  --code-block-header-border: color-mix(in oklab, var(--border) 45%, transparent);
+  --code-block-bg: oklch(0.985 0 0);
+  --code-block-border: rgb(0 0 0 / 8.5%);
+  --code-block-header-bg: transparent;
+  --code-block-header-border: rgb(0 0 0 / 5.5%);
+  --table-block-bg: #ffffff;
+  --table-block-header-bg: oklch(0.985 0 0);
+  --table-cell-divider: rgb(0 0 0 / 6%);
+  --table-row-hover-bg: rgb(0 0 0 / 2%);
+  /* 聊天区回复底部功能卡（产物卡、本轮改动卡、报告卡等）统一浅/深色表面与轮廓 token */
+  --chat-output-radius: 0.875rem;
+  --chat-output-bg: #ffffff;
+  --chat-output-border: rgb(0 0 0 / 9.5%);
+  --chat-output-divider: rgb(0 0 0 / 6%);
+  --chat-output-icon-bg: rgb(0 0 0 / 4.5%);
+  --chat-output-artifact-icon-bg: color-mix(in oklch, var(--primary) 10%, transparent);
+  /* 对话右上角摘要浮卡：纯白/深石墨浮层配合 1px 微轮廓与 6% 分区发丝线 */
+  --chat-summary-radius: 0.875rem;
+  --chat-summary-bg: #ffffff;
+  --chat-summary-shadow: 0 0 0 1px rgb(0 0 0 / 7%), 0 4px 16px rgb(0 0 0 / 5%);
+  --chat-summary-divider: rgb(0 0 0 / 6%);
   --chat-divider: color-mix(in oklab, var(--border) 45%, transparent);
   --chat-header-foreground: color-mix(in oklch, var(--muted-foreground) 92%, transparent);
   --chat-header-hover-foreground: var(--foreground);
@@ -351,24 +367,28 @@
      这里不再重复给暗色取值。 */
   --settings-license-text-bg: var(--code-block-bg);
   --settings-license-text-border: var(--code-block-border);
-  /* Agent 运行交互卡片：审批与模型提问共享结构、层级和交互状态。 */
+  /* Agent 运行交互卡片：与下方 24px 输入框同族的 20px 柔和悬浮卡，审批与模型提问共用同一套语义 token。 */
   --agent-interaction-overlay-max-height: 60vh;
   --agent-interaction-overlay-inset: 0.5rem;
-  --agent-interaction-card-padding-block: 0.625rem;
-  --agent-interaction-card-padding-inline: 0.75rem;
-  --agent-interaction-section-gap: 0.5rem;
-  --agent-interaction-content-gap: 0.375rem;
+  --agent-interaction-card-radius: 1.25rem;
+  --agent-interaction-card-padding-block: 0.875rem;
+  --agent-interaction-card-padding-inline: 1rem;
+  --agent-interaction-section-gap: 0.625rem;
+  --agent-interaction-content-gap: 0.5rem;
   --agent-interaction-row-gap: 0.5rem;
-  --agent-interaction-row-min-height: 2rem;
+  --agent-interaction-row-min-height: 2.25rem;
   --agent-interaction-content-max-height: 11rem;
   /* 元信息行里长网址默认显示的行数（浏览器站点卡 / 上传卡） */
   --agent-interaction-url-max-lines: 3;
   --agent-interaction-card-bg: var(--chat-input-card-bg);
-  --agent-interaction-content-surface: color-mix(in oklch, var(--muted) 46%, transparent);
-  --agent-interaction-content-hover-surface: color-mix(in oklch, var(--accent) 58%, transparent);
-  --agent-interaction-content-selected-surface: color-mix(in oklch, var(--accent) 82%, transparent);
-  --agent-interaction-border: color-mix(in oklch, var(--border) 72%, transparent);
-  --agent-interaction-divider: color-mix(in oklch, var(--border) 60%, transparent);
+  --agent-interaction-card-shadow: 0 0 0 1px rgb(0 0 0 / 6%), 0 6px 24px rgb(0 0 0 / 5.5%);
+  --agent-interaction-panel-radius: 0.75rem;
+  --agent-interaction-content-surface: oklch(0.978 0 0);
+  --agent-interaction-content-hover-surface: rgb(0 0 0 / 3.5%);
+  --agent-interaction-content-selected-surface: rgb(0 0 0 / 5.5%);
+  --agent-interaction-border: rgb(0 0 0 / 6.5%);
+  --agent-interaction-highlight-border: rgb(0 0 0 / 16%);
+  --agent-interaction-divider: rgb(0 0 0 / 6%);
   --agent-interaction-title-foreground: var(--foreground);
   --agent-interaction-body-foreground: var(--foreground);
   --agent-interaction-muted-foreground: var(--muted-foreground);
@@ -379,6 +399,7 @@
   /* Transcript 采用无前置图标的文本层级：行、缩进、状态与详情轨道统一由 token 管理。 */
   --transcript-row-min-height: 1.375rem;
   --transcript-row-radius: calc(var(--radius) - 0.375rem);
+  --transcript-detail-radius: 0.625rem;
   --transcript-row-padding-inline: 0.25rem;
   --transcript-row-gap: 0.25rem;
   --transcript-list-gap: 0;
@@ -408,10 +429,10 @@
   --transcript-summary-hover-foreground: var(--transcript-row-hover-foreground);
   --transcript-detail-foreground: color-mix(in oklch, var(--muted-foreground) 96%, transparent);
   --transcript-detail-subtle-foreground: color-mix(in oklch, var(--muted-foreground) 72%, transparent);
-  --transcript-detail-border: color-mix(in oklab, var(--foreground) 7%, transparent);
-  --transcript-detail-divider: color-mix(in oklab, var(--foreground) 4.5%, transparent);
-  --transcript-detail-surface: var(--background);
-  --transcript-detail-header-surface: var(--background);
+  --transcript-detail-border: rgb(0 0 0 / 7.5%);
+  --transcript-detail-divider: rgb(0 0 0 / 5.5%);
+  --transcript-detail-surface: oklch(0.985 0 0);
+  --transcript-detail-header-surface: transparent;
   --transcript-thumb-border: color-mix(in oklab, var(--foreground) 12%, transparent);
   --transcript-thumb-hover-border: color-mix(in oklab, var(--foreground) 24%, transparent);
   --transcript-thumb-surface: var(--transcript-detail-surface);
@@ -599,10 +620,29 @@
   --user-message-bg: color-mix(in oklab, var(--foreground) 6%, transparent);
   --inline-code-bg: color-mix(in srgb, rgb(255 255 255 / 8%) 60%, var(--foreground) 6%);
   --user-message-border: color-mix(in oklab, var(--border) 35%, transparent);
-  --code-block-bg: color-mix(in oklab, var(--muted) 28%, transparent);
-  --code-block-border: color-mix(in oklab, var(--border) 40%, transparent);
-  --code-block-header-bg: color-mix(in oklab, var(--muted) 45%, transparent);
-  --code-block-header-border: color-mix(in oklab, var(--border) 30%, transparent);
+  --code-block-bg: oklch(0.215 0 0);
+  --code-block-border: rgb(255 255 255 / 9%);
+  --code-block-header-bg: transparent;
+  --code-block-header-border: rgb(255 255 255 / 6.5%);
+  --table-block-bg: oklch(0.205 0 0);
+  --table-block-header-bg: rgb(255 255 255 / 3%);
+  --table-cell-divider: rgb(255 255 255 / 6.5%);
+  --table-row-hover-bg: rgb(255 255 255 / 2.5%);
+  --chat-output-bg: oklch(0.24 0 0);
+  --chat-output-border: rgb(255 255 255 / 10%);
+  --chat-output-divider: rgb(255 255 255 / 6.5%);
+  --chat-output-icon-bg: rgb(255 255 255 / 6.5%);
+  --chat-output-artifact-icon-bg: color-mix(in oklch, var(--primary) 20%, transparent);
+  --chat-summary-bg: oklch(0.228 0 0);
+  --chat-summary-shadow: 0 0 0 1px rgb(255 255 255 / 9%), 0 8px 24px rgb(0 0 0 / 36%);
+  --chat-summary-divider: rgb(255 255 255 / 6.5%);
+  --agent-interaction-card-shadow: 0 0 0 1px rgb(255 255 255 / 10%), 0 10px 28px rgb(0 0 0 / 38%);
+  --agent-interaction-content-surface: oklch(0.20 0 0);
+  --agent-interaction-content-hover-surface: rgb(255 255 255 / 4.5%);
+  --agent-interaction-content-selected-surface: rgb(255 255 255 / 7.5%);
+  --agent-interaction-border: rgb(255 255 255 / 7.5%);
+  --agent-interaction-highlight-border: rgb(255 255 255 / 22%);
+  --agent-interaction-divider: rgb(255 255 255 / 6.5%);
   --chat-divider: color-mix(in oklab, var(--border) 35%, transparent);
   --chat-header-foreground: color-mix(in oklch, var(--muted-foreground) 90%, transparent);
   --chat-header-hover-foreground: var(--foreground);
@@ -647,10 +687,10 @@
   --destructive-foreground: oklch(1 0 0);
   --transcript-error-foreground: oklch(0.74 0.08 25);
   --transcript-tool-result-error-border: color-mix(in oklch, var(--destructive) 45%, transparent);
-  --transcript-detail-border: color-mix(in oklab, rgb(255 255 255) 8%, transparent);
-  --transcript-detail-divider: color-mix(in oklab, rgb(255 255 255) 5%, transparent);
-  --transcript-detail-surface: color-mix(in oklab, rgb(255 255 255) 3.5%, var(--background));
-  --transcript-detail-header-surface: color-mix(in oklab, rgb(255 255 255) 3.5%, var(--background));
+  --transcript-detail-border: rgb(255 255 255 / 8.5%);
+  --transcript-detail-divider: rgb(255 255 255 / 6%);
+  --transcript-detail-surface: oklch(0.21 0 0);
+  --transcript-detail-header-surface: transparent;
   --transcript-thumb-border: color-mix(in oklab, rgb(255 255 255) 14%, transparent);
   --transcript-thumb-hover-border: color-mix(in oklab, rgb(255 255 255) 26%, transparent);
   /* 状态语义色暗色版：取 300 档，深底上保持同等对比 */
@@ -3627,12 +3667,12 @@ body.bottom-dock-resizing .bottom-dock {
   flex-direction: column;
   gap: var(--agent-interaction-section-gap);
   overflow: hidden;
-  border-radius: var(--surface-radius);
+  border-radius: var(--agent-interaction-card-radius);
   padding-block: var(--agent-interaction-card-padding-block);
   padding-inline: var(--agent-interaction-card-padding-inline);
   background: var(--agent-interaction-card-bg);
   color: var(--agent-interaction-body-foreground);
-  box-shadow: var(--surface-card-shadow);
+  box-shadow: var(--agent-interaction-card-shadow);
   transition: box-shadow var(--agent-interaction-motion-duration) var(--agent-interaction-motion-ease);
 }
 
@@ -3714,7 +3754,7 @@ body.bottom-dock-resizing .bottom-dock {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--agent-interaction-border);
-  border-radius: var(--surface-inner-radius);
+  border-radius: var(--agent-interaction-panel-radius);
   background: var(--agent-interaction-content-surface);
 }
 
@@ -3764,9 +3804,9 @@ body.bottom-dock-resizing .bottom-dock {
   align-items: center;
   gap: var(--agent-interaction-row-gap);
   border: 1px solid transparent;
-  border-radius: var(--surface-inner-radius);
-  padding-block: 0.375rem;
-  padding-inline: 0.5rem;
+  border-radius: 0.6875rem;
+  padding-block: 0.5rem;
+  padding-inline: 0.625rem;
   text-align: left;
 }
 
@@ -3784,8 +3824,9 @@ body.bottom-dock-resizing .bottom-dock {
   background: var(--agent-interaction-content-selected-surface);
 }
 
+/* 聚焦或手写态采用柔和边框提亮，避免 1px 纯黑实框显得生硬。 */
 .agent-interaction-option.is-highlighted {
-  border-color: var(--agent-interaction-title-foreground);
+  border-color: var(--agent-interaction-highlight-border);
 }
 
 /* 行内常有标题 + 说明两行：编号与行尾操作对齐首行标题，不按整行垂直居中，
@@ -3860,18 +3901,34 @@ body.bottom-dock-resizing .bottom-dock {
   align-items: center;
   justify-content: flex-end;
   gap: var(--agent-interaction-row-gap);
-  padding-top: 0.5rem;
+  padding-top: 0.25rem;
 }
 
+/* 审批与提问交互卡底栏操作统一为 30px 全胶囊按钮，与全站按钮语言一致。 */
 .agent-interaction-button {
   width: auto;
-  padding-inline: 0.5rem;
-  @apply text-xs;
+  height: 1.875rem;
+  border-radius: 9999px;
+  padding-inline: 0.875rem;
+  font-size: 0.78125rem;
+  line-height: 1;
+}
+
+.agent-interaction-button.border-input {
+  border-color: var(--settings-control-border);
+  background: transparent;
+  box-shadow: none;
+}
+
+.agent-interaction-button.border-input:hover:not(:disabled) {
+  border-color: var(--settings-control-border-hover);
+  background: var(--settings-control-hover-bg);
 }
 
 .agent-interaction-primary-button {
   background: var(--foreground);
   color: var(--background);
+  box-shadow: none;
 }
 
 .agent-interaction-primary-button:hover,
@@ -3880,7 +3937,7 @@ body.bottom-dock-resizing .bottom-dock {
 }
 
 .agent-interaction-split-button {
-  display: flex;
+  display: inline-flex;
   align-items: center;
 }
 
@@ -3890,10 +3947,13 @@ body.bottom-dock-resizing .bottom-dock {
 }
 
 .agent-interaction-split-button-trigger {
-  width: 1.25rem;
-  border-left: 1px solid color-mix(in oklch, var(--background) 20%, transparent);
+  width: 1.75rem;
+  height: 1.875rem;
+  border-left: 1px solid color-mix(in oklch, var(--background) 22%, transparent);
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
+  border-top-right-radius: 9999px;
+  border-bottom-right-radius: 9999px;
   padding-inline: 0;
 }
 
@@ -4245,7 +4305,7 @@ body.bottom-dock-resizing .bottom-dock {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--transcript-detail-border);
-  border-radius: var(--transcript-row-radius);
+  border-radius: var(--transcript-detail-radius);
   background: var(--transcript-detail-surface);
   -webkit-user-select: text !important;
   user-select: text !important;
@@ -4301,7 +4361,7 @@ body.bottom-dock-resizing .bottom-dock {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   border: 1px solid var(--transcript-detail-border);
-  border-radius: var(--transcript-row-radius);
+  border-radius: var(--transcript-detail-radius);
   background: var(--transcript-detail-surface);
   padding-block: var(--transcript-detail-card-padding-block);
   padding-inline: var(--transcript-detail-card-padding-inline);
@@ -4350,12 +4410,12 @@ body.bottom-dock-resizing .bottom-dock {
   @apply text-xs leading-5;
 }
 
-/* 终端命令卡片：专属结构，轻量、扁平、无重阴影，融入背景 */
+/* 终端命令卡片：专属结构，轻量、扁平、无重阴影，退后正文半层 */
 .transcript-command-card {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--transcript-detail-border);
-  border-radius: var(--surface-inner-radius);
+  border-radius: var(--transcript-detail-radius);
   background: var(--transcript-detail-surface);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   -webkit-user-select: text !important;
@@ -4367,8 +4427,8 @@ body.bottom-dock-resizing .bottom-dock {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  padding-block: 0.25rem;
-  padding-inline: var(--transcript-detail-card-padding-inline);
+  padding-block: 0.375rem;
+  padding-inline: 0.75rem;
   background: var(--transcript-detail-header-surface);
   border-bottom: 1px solid var(--transcript-detail-divider);
   font-size: 0.6875rem;
@@ -4423,12 +4483,11 @@ body.bottom-dock-resizing .bottom-dock {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  padding: 0.125rem 0.375rem;
-  border-radius: 0.25rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 9999px;
   color: var(--transcript-detail-subtle-foreground);
-  font-size: 0.625rem;
+  font-size: 0.6875rem;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  transition: all 120ms ease;
   cursor: pointer !important;
   -webkit-user-select: none !important;
   user-select: none !important;

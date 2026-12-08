@@ -7,10 +7,10 @@ import { cn } from '@/lib/utils'
 
 /** 摘要卡片的一个区块：卡片按区块画分隔线，区块自己不带外边框。 */
 export function ChatSummarySection({ title, count, action, children }: ChatSummarySectionProps) {
-  return <section className="px-1.5 py-2">
-    <header className="flex h-7 items-center gap-1.5 px-2 text-xs text-muted-foreground">
-      <h3 className="min-w-0 truncate font-normal">{title}</h3>
-      {count !== undefined && <span className="shrink-0 tabular-nums text-muted-foreground/70">{count}</span>}
+  return <section className="chat-summary-section">
+    <header className="chat-summary-section-head">
+      <h3 className="min-w-0 truncate font-medium">{title}</h3>
+      {count !== undefined && <span className="shrink-0 tabular-nums text-muted-foreground/75">{count}</span>}
       {action && <span className="ms-auto flex shrink-0 items-center">{action}</span>}
     </header>
     {children}
@@ -25,15 +25,15 @@ export function ChatSummarySection({ title, count, action, children }: ChatSumma
 export function ChatSummaryRow({ icon, label, meta, title, onClick, action }: ChatSummaryRowProps) {
   const body = <ChatSummaryRowBody icon={icon} label={label} meta={meta} />
   if (!action) {
-    if (!onClick) return <div className="flex h-8 items-center gap-2 px-2" title={title}>{body}</div>
+    if (!onClick) return <div className="chat-summary-row" title={title}>{body}</div>
     return <ChatSummaryRowButton icon={icon} label={label} meta={meta} title={title} onClick={onClick} />
   }
   // 悬停底色画在整行外壳上：指针移到行尾操作上时，这一行仍是高亮的。`title` 只挂在行主体上，免得悬停操作时
   // 原生提示与操作的 tooltip 叠在一起。
   const main = onClick
-    ? <button type="button" className="soft-ring flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left focus-visible:soft-ring-active" title={title} onClick={onClick}>{body}</button>
-    : <div className="flex h-8 min-w-0 flex-1 items-center gap-2 px-2" title={title}>{body}</div>
-  return <div className={cn('group/summary-row flex h-8 items-center rounded-md', onClick && 'hover:bg-accent')}>
+    ? <button type="button" className="chat-summary-row soft-ring min-w-0 flex-1 text-left focus-visible:soft-ring-active" title={title} onClick={onClick}>{body}</button>
+    : <div className="chat-summary-row min-w-0 flex-1" title={title}>{body}</div>
+  return <div className={cn('group/summary-row flex items-center rounded-lg', onClick && 'hover:bg-accent')}>
     {main}
     <ChatSummaryRowAction {...action} />
   </div>
@@ -42,7 +42,7 @@ export function ChatSummaryRow({ icon, label, meta, title, onClick, action }: Ch
 function ChatSummaryRowBody({ icon: Icon, label, meta }: Pick<ChatSummaryRowProps, 'icon' | 'label' | 'meta'>) {
   return <>
     <Icon className="size-4 shrink-0 text-muted-foreground" />
-    <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
+    <span className="chat-summary-row-label">{label}</span>
     {meta !== undefined && <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{meta}</span>}
   </>
 }
@@ -53,7 +53,7 @@ function ChatSummaryRowBody({ icon: Icon, label, meta }: Pick<ChatSummaryRowProp
  */
 export const ChatSummaryRowButton = forwardRef<HTMLButtonElement, Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & Pick<ChatSummaryRowProps, 'icon' | 'label' | 'meta'>>(
   function ChatSummaryRowButton({ icon, label, meta, className, ...rest }, ref) {
-    return <button ref={ref} type="button" className={cn('soft-ring flex h-8 w-full items-center gap-2 rounded-md px-2 text-left hover:bg-accent focus-visible:soft-ring-active', className)} {...rest}>
+    return <button ref={ref} type="button" className={cn('chat-summary-row soft-ring w-full text-left hover:bg-accent focus-visible:soft-ring-active', className)} {...rest}>
       <ChatSummaryRowBody icon={icon} label={label} meta={meta} />
     </button>
   },
