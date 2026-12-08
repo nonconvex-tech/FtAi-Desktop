@@ -1,6 +1,6 @@
 /**
  * 主动助理（服务 `ctx.ftaiSuperagent`，remote 命名空间 `ftaiSuperagent`；另提供 `ctx.messageFeeds`）：盯着 Git、收件箱与别的插件注册的消息来源，发现需要用户处理的事，
- * 先在本地做完能做的，再在桌面端汇报。产品约束
+ * 先在本地做完能做的，再在桌面端汇报。另注册配置来源的工具与 Skill（`source-tools.ts`），用户在对话里接入、开关来源。产品约束
  *
  * - 常驻的一方功能（宿主清单里 `resident`）：功能开关就是这个宿主一半加不加载，关着时不读来源、不调模型、不跑会话，
  *   界面一半的页面与设置照常（设置要开着才能改，关着时设置页只给开关与说明）。
@@ -16,9 +16,11 @@ import { defaultModel } from './models.ts'
 import { FEED_POLL_MS, Feeds, MessageFeeds } from './feeds.ts'
 import { HostError } from './sources/hosting.ts'
 import { GitFeed } from './sources/git-feed.ts'
-import { inboxFeed, INBOX_PREFIX, readSourceConfig, subFolders, sourceFingerprint, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
+import { INBOX_FILE, INBOX_MAX_BYTES, inboxFeed, INBOX_PREFIX, readSourceConfig, SOURCE_FILE, SUB_FOLDER, subFolders, sourceFingerprint, subSourceFeed, watchInbox, type SubSourceConfig } from './sources/inbox.ts'
+import { SOURCES_SKILL, sourceTools, type InboxSourceInput, type InboxSourceResult, type SourceInfo, type SourceOptionInfo } from './source-tools.ts'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { repoRemote } from './repos.ts'
 import { validateSettings } from './settings.ts'
 import { DOMAIN, patchState, state, type Store } from './store.ts'
@@ -32,6 +34,9 @@ declare module 'cordis' {
     ftaiSuperagent: Superagent
   }
 }
+
+/** 来源选项给模型的候选上限：企微的群可能上千个，按名字过滤后再取。 */
+const OPTION_CHOICES_MAX = 200
 
 export class Superagent extends TypertRemoteService {
   static inject = ['storageDomain', 'workspaceRegistry', 'llm', 'credentials', 'agents', 'workingDirectory', 'permissionPresets', 'ftaiWorktrees', 'ftaiConfiguredModels', 'localInstall']
@@ -127,6 +132,18 @@ export class Superagent extends TypertRemoteService {
       })
       return () => { void stop.then(close => close()) }
     }, 'superagent: inbox watch')
+    // 配置来源的工具与 Skill：用户在对话里接入、开关来源
+    ctx.inject(['tools'], scope => {
+      const disposers = sourceTools({
+        list: () => this.sourceInfos(),
+        set: (id, on) => this.setFeed(id, on),
+        saveInbox: input => this.saveInbox(input),
+        options: (id, query) => this.sourceOptions(id, query),
+        setOption: (id, key, values) => this.setSourceOption(id, key, values),
+      }).map(tool => scope.tools.register(tool))
+      scope.effect(() => () => { for (const dispose of disposers) dispose() }, 'superagent: source tools')
+    })
+    ctx.inject(['skills'], scope => { scope.skills.register(SOURCES_SKILL) })
   }
 
   /**
@@ -200,6 +217,133 @@ export class Superagent extends TypertRemoteService {
       const sub = this.subSources.get(feed.id)
       return sub ? { ...feed, inbox: { folder: sub.folder, command: sub.config.command, intervalMinutes: sub.config.intervalMinutes } } : feed
     })
+  }
+
+  /** 给模型看的来源列表，名字按应用界面的语言（与设置页一致）。收件箱根目录（旧版的放法）只在开着时列出，同设置页。 */
+  private async sourceInfos(): Promise<SourceInfo[]> {
+    const store = await this.store
+    const { locale } = state(store)
+    return this.feedList(store).filter(feed => feed.id !== 'inbox' || feed.enabled).map(feed => ({
+      id: feed.id,
+      name: typeof feed.name === 'string' ? feed.name : locale ? feed.name[locale] : `${feed.name['en-US']} (${feed.name['zh-CN']})`,
+      kind: feed.id === 'git' ? 'git' : feed.id === 'inbox' || feed.inbox ? 'inbox' : 'plugin',
+      enabled: feed.enabled,
+      available: feed.available,
+      error: feed.error,
+      ...feed.inbox ? { folder: feed.inbox.folder, command: feed.inbox.command, interval_minutes: feed.inbox.intervalMinutes } : {},
+      ...feed.id === 'inbox' ? { folder: this.inboxDir } : {},
+    }))
+  }
+
+  /** 工具开关一个来源，与设置页走同一份校验；来源不在或提供它的插件关着时报错（文字给模型看）。 */
+  private async setFeed(id: string, on: boolean): Promise<void> {
+    const store = await this.store
+    const feed = this.feeds.list(store).find(item => item.id === id)
+    if (!feed) throw new Error(`no source with id ${id}; list them with superagent_sources`)
+    if (on && !feed.available) throw new Error(`source ${id} comes from a plugin that is turned off; ask the user to turn that plugin on first`)
+    const prints = await this.fingerprints()
+    await patchState(store, current => {
+      const settings = validateSettings({ ...current.settings, feeds: { ...current.settings.feeds, [id]: on } })
+      return { settings, approvedCommands: this.approvals(prints, current.approvedCommands, current.settings, settings) }
+    })
+    this.changed()
+    this.feeds.tick()
+  }
+
+  /**
+   * 新建或修改收件箱子来源：写 `source.json` 与模型给的脚本文件，立刻同步进来源列表（新建的开关关着）。
+   * 由工具来写，模型就不用申请写工作区外的插件数据目录。改了开着的来源的命令或脚本时，返回里提示要用户重新确认。
+   */
+  private async saveInbox(input: InboxSourceInput): Promise<InboxSourceResult> {
+    const { folder } = input
+    if (!SUB_FOLDER.test(folder) || folder === 'done') throw new Error('folder must be 1 to 58 lowercase letters, digits, - or _, start with a letter or digit, and not be "done"')
+    const files: [string, string][] = []
+    for (const [name, content] of Object.entries(input.files ?? {})) {
+      if (typeof content !== 'string') throw new Error(`content of ${name} must be a string`)
+      files.push([name, content])
+      if (!INBOX_FILE.test(name) || name === SOURCE_FILE || name.includes('.jsonl') || name.split('/')[0] === 'done') {
+        throw new Error(`bad file name ${name}: use a path inside the folder made of letters, digits, ., - and _, not ${SOURCE_FILE}, done/ or *.jsonl`)
+      }
+    }
+    if (files.reduce((sum, [, content]) => sum + Buffer.byteLength(content), 0) > INBOX_MAX_BYTES) throw new Error('files must total at most 1 MB')
+    const path = join(this.inboxDir, folder)
+    const created = !existsSync(path)
+    if (created && !input.name?.trim()) throw new Error('name is required for a new source')
+    await mkdir(path, { recursive: true })
+    const config = await readSourceConfig(path, folder)
+    const command = input.command === undefined ? config.command : input.command.trim() || null
+    const interval = input.interval_minutes ?? config.intervalMinutes
+    const name = input.name?.trim().slice(0, 64) || config.name
+    for (const [file, content] of files) {
+      await mkdir(dirname(join(path, file)), { recursive: true })
+      await writeFile(join(path, file), content)
+    }
+    await writeFile(join(path, SOURCE_FILE), `${JSON.stringify({ name, ...command ? { command, intervalMinutes: interval } : {} }, null, 2)}\n`)
+    await this.syncInbox()
+    const id = `${INBOX_PREFIX}${folder}`
+    const current = state(await this.store)
+    const enabled = current.settings.feeds[id] === true
+    const stale = enabled && current.approvedCommands[id] !== await sourceFingerprint(path)
+    return { id, folder: path, created, enabled, ...stale ? { needs_reapproval: true } : {} }
+  }
+
+  /** 能勾的仓库：有认得的远程、在 GitLab 或 GitHub 上（同设置页，没认出平台的地址也能勾，连上时再认）。 */
+  private async usableRepos(): Promise<RepoCandidate[]> {
+    return (await this.repoCandidates()).filter(repo => repo.host && repo.platform !== 'unsupported')
+  }
+
+  /** 给模型看的来源选项：Git 是要盯的仓库（键 `repos`），插件来源是它声明的多选项；候选按 `query` 过滤，最多 {@link OPTION_CHOICES_MAX} 项。 */
+  private async sourceOptions(id: string, query: string | undefined): Promise<SourceOptionInfo[]> {
+    const store = await this.store
+    const { settings, locale } = state(store)
+    const filter = query?.trim().toLowerCase() ?? ''
+    const option = (key: string, title: string, all: { id: string; label: string }[], chosenIds: string[]): SourceOptionInfo => {
+      const labels = new Map(all.map(choice => [choice.id, choice.label]))
+      const matched = all.filter(choice => !filter || choice.label.toLowerCase().includes(filter))
+      return {
+        key, title,
+        chosen: chosenIds.map(choice => ({ id: choice, label: labels.get(choice) ?? choice })),
+        choices: matched.slice(0, OPTION_CHOICES_MAX),
+        ...matched.length > OPTION_CHOICES_MAX ? { truncated: true as const } : {},
+      }
+    }
+    if (id === 'git') {
+      const repos = (await this.usableRepos()).map(repo => ({ id: repo.path, label: `${repo.title} (${repo.project} · ${repo.host})` }))
+      return [option('repos', 'Repositories', repos, settings.repos.map(repo => repo.path))]
+    }
+    const feed = this.feeds.list(store).find(item => item.id === id)
+    if (!feed) throw new Error(`no source with id ${id}; list them with superagent_sources`)
+    if (!feed.available) throw new Error(`source ${id} comes from a plugin that is turned off; ask the user to turn that plugin on first`)
+    if (!feed.options.length) throw new Error(`source ${id} has no options`)
+    return Promise.all(feed.options.map(async item => {
+      const choices = await this.feeds.choices(id, item.key, AbortSignal.timeout(30_000))
+      if (!choices) throw new Error(`could not read the choices of ${id}.${item.key}; try again later`)
+      return option(item.key, locale ? item.title[locale] : item.title['en-US'], choices.map(choice => ({ id: choice.id, label: choice.label || choice.id })), settings.feedOptions[id]?.[item.key] ?? [])
+    }))
+  }
+
+  /** 工具整份换掉一个选项的已选值，与设置页走同一份保存；新加的值要在候选里（已选的照样能留着）。 */
+  private async setSourceOption(id: string, key: string, values: string[]): Promise<void> {
+    const { settings } = state(await this.store)
+    const unique = [...new Set(values)]
+    if (id === 'git') {
+      if (key !== 'repos') throw new Error('git has one option: repos')
+      const usable = new Set((await this.usableRepos()).map(repo => repo.path))
+      const kept = new Set(settings.repos.map(repo => repo.path))
+      const bad = unique.filter(path => !usable.has(path) && !kept.has(path))
+      if (bad.length) throw new Error(`not a repository that can be watched: ${bad.join(', ')}; pick ids from superagent_source_options`)
+      await this.saveSettings({ ...settings, repos: unique.map(path => ({ path })) })
+      return
+    }
+    const feed = this.feeds.list(await this.store).find(item => item.id === id)
+    if (!feed?.available) throw new Error(`no available source with id ${id}; list them with superagent_sources`)
+    if (!feed.options.some(item => item.key === key)) throw new Error(`source ${id} has no option ${key}`)
+    const choices = await this.feeds.choices(id, key, AbortSignal.timeout(30_000))
+    if (!choices) throw new Error(`could not read the choices of ${id}.${key}; try again later`)
+    const allowed = new Set([...choices.map(choice => choice.id), ...settings.feedOptions[id]?.[key] ?? []])
+    const bad = unique.filter(value => !allowed.has(value))
+    if (bad.length) throw new Error(`not a choice of ${id}.${key}: ${bad.join(', ')}; pick ids from superagent_source_options`)
+    await this.saveSettings({ ...settings, feedOptions: { ...settings.feedOptions, [id]: { ...settings.feedOptions[id], [key]: unique } } })
   }
 
   /** 新事件写进存储之后：交给评估。 */

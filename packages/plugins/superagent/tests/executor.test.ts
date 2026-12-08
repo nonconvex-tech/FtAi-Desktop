@@ -38,6 +38,9 @@ describe('对外写入的关口', () => {
     expect(outboundGuard({ path: 'README.md', content: 'Never run git push or gh pr create' }, 'write')).toBeUndefined()
     expect(outboundGuard({ path: 'tools.ts', old_string: 'git push', new_string: 'git fetch' }, 'edit')).toBeUndefined()
     expect(outboundGuard({ pattern: 'glab mr create' }, 'grep')).toBeUndefined()
+    // 工单会话不能开关、新建来源；工单自己的工具照常
+    for (const tool of ['superagent_sources', 'superagent_source_enable', 'superagent_source_disable', 'superagent_inbox_source', 'superagent_source_options', 'superagent_source_set_option']) expect(outboundGuard({ id: 'git' }, tool), tool).toBeTruthy()
+    expect(outboundGuard({ state: 'done' }, 'superagent_report')).toBeUndefined()
   })
 })
 

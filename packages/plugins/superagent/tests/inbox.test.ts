@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { CommandNotApproved, inboxEvent, readSourceConfig, sourceFingerprint, subFolders, subSourceFeed } from '../src/sources/inbox.ts'
+import { CommandNotApproved, INBOX_FILE, inboxEvent, readSourceConfig, sourceFingerprint, subFolders, subSourceFeed } from '../src/sources/inbox.ts'
 
 describe('收件箱', () => {
   it('必填 id 与 text，可选字段不合规时当没给，正文截到 2000 字', () => {
@@ -74,5 +74,10 @@ describe('收件箱子来源', () => {
     expect(await sourceFingerprint(dir)).toBe(pinned)
     writeFileSync(join(dir, 'lib', 'util.py'), 'x = 2')
     expect(await sourceFingerprint(dir)).not.toBe(pinned)
+  })
+
+  it('工具写的文件路径不能跳出文件夹或写隐藏文件', () => {
+    for (const ok of ['fetch.py', 'lib/util.py', 'state/seen.json']) expect(INBOX_FILE.test(ok)).toBe(true)
+    for (const bad of ['../x', 'a/../b', '.env', 'a/.hidden', '/abs', 'a//b', '']) expect(INBOX_FILE.test(bad)).toBe(false)
   })
 })

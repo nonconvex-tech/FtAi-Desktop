@@ -3,6 +3,7 @@ import { defineTool, type ToolDefinition } from '@ftai/plugin-sdk/host'
 import { parseThread, type HostClient } from './sources/hosting.ts'
 import type { RouteDecision, RouteResult } from './routing.ts'
 import type { ReportState } from './types.ts'
+import { SOURCE_TOOLS } from './source-tools.ts'
 
 const json = (value: unknown) => [{ type: 'text' as const, text: JSON.stringify(value) }]
 
@@ -125,6 +126,8 @@ export const sourceOffGuard = (blocked: ReadonlySet<string>, toolName: string): 
   : undefined
 
 export function outboundGuard(args: unknown, toolName?: string): string | undefined {
+  // 配置来源的工具是全局的，工单会话读的是不可信消息，不能让它们开关来源或新建来源（在下面对 superagent_ 的放行之前拒绝）
+  if (toolName && SOURCE_TOOLS.has(toolName)) return 'Message sources cannot be changed from a ticket. Tell the user what to change in your answer instead.'
   if (toolName && (NON_OUTBOUND_TOOLS.has(toolName) || toolName.startsWith('superagent_'))) return undefined
   const lines = extractStrings(args).flatMap(text => text.split(/\r?\n/))
   return lines.some(line => OUTBOUND.some(pattern => pattern.test(line)))

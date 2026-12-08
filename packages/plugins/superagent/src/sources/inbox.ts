@@ -95,6 +95,8 @@ export const INBOX_PREFIX = 'inbox-'
 /** 子文件夹名：同来源 id 的写法，加上前缀不超过 64 字。不合规的文件夹不当来源。 */
 export const SUB_FOLDER = /^[a-z0-9][a-z0-9_-]{0,57}$/
 export const SOURCE_FILE = 'source.json'
+/** 工具往子文件夹里写的文件路径：可带子目录，每段不以 `.` 开头（挡掉 `..` 与隐藏文件）。 */
+export const INBOX_FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}(\/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}){0,3}$/
 /** 取消息命令的产品约束：一次最多跑多久、输出最多多大，间隔的取值范围（分钟，不给时 5）。 */
 export const SCRIPT_TIMEOUT_MS = 60_000
 export const SCRIPT_MAX_BYTES = INBOX_MAX_BYTES
