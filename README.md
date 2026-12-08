@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./resources/icons/icon.png" width="112" alt="FtAi Desktop 图标">
+  <img src="./resources/icons/icon.png" width="112" alt="FtAi-开源金融终端（FtAi Desktop）图标">
 </p>
 
-<h1 align="center">FtAi Desktop</h1>
+<h1 align="center">FtAi-开源金融终端（FtAi Desktop）</h1>
 
 <p align="center">
   从投资研究到开发运维，一个桌面 Agent 就够了<br>
@@ -11,9 +11,9 @@
 
 <p align="center">简体中文 | <a href="./README.en.md">English</a></p>
 
-![FtAi Desktop：从投资研究到开发运维，一个桌面 Agent 就够了](./resources/readme/poster-light.webp)
+![FtAi-开源金融终端（FtAi Desktop）：从投资研究到开发运维，一个桌面 Agent 就够了](./resources/readme/poster-light.webp)
 
-FtAi Desktop 是一个装在你电脑上的全功能 AI Agent：会读写文件、执行命令、编写代码，接入专业金融数据，在对话里画出图表和可交互工具。投研分析、代码开发、服务器运维，都可以交给它。
+**FtAi-开源金融终端**（FtAi Desktop）是一个装在你电脑上的全功能 AI Agent：会读写文件、执行命令、编写代码，接入专业金融数据，在对话里画出图表和可交互工具。投研分析、代码开发、服务器运维，都可以交给它。
 
 ## 核心能力
 
@@ -55,4 +55,4 @@ FtAi Desktop 是一个装在你电脑上的全功能 AI Agent：会读写文件�
 
 ## 开源协议
 
-本项目采用 [Apache License 2.0](./LICENSE) 开源（插件 SDK `@ftai/plugin-sdk` 与 `@ftai/plugin-host-api` 采用 MIT 协议）；第三方许可声明见 [NOTICE](./NOTICE)。
+**FtAi-开源金融终端**（FtAi Desktop）采用 [Apache License 2.0](./LICENSE) 开源（插件 SDK `@ftai/plugin-sdk` 与 `@ftai/plugin-host-api` 采用 MIT 协议）；第三方许可声明见 [NOTICE](./NOTICE)。

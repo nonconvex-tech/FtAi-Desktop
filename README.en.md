@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="./resources/icons/icon.png" width="112" alt="FtAi Desktop icon">
+  <img src="./resources/icons/icon.png" width="112" alt="FtAi Desktop (FtAi-开源金融终端) icon">
 </p>
 
-<h1 align="center">FtAi Desktop</h1>
+<h1 align="center">FtAi Desktop (FtAi-开源金融终端)</h1>
 
 <p align="center">
   From investment research to development and operations, one desktop agent is all you need<br>
@@ -11,9 +11,9 @@
 
 <p align="center"><a href="./README.md">简体中文</a> | English</p>
 
-![FtAi Desktop: from investment research to development and operations, one desktop agent is all you need](./resources/readme/poster-light.webp)
+![FtAi Desktop (FtAi-开源金融终端): from investment research to development and operations, one desktop agent is all you need](./resources/readme/poster-light.webp)
 
-FtAi Desktop is a full-featured AI agent that runs on your own computer. It reads and writes files, runs commands, and writes code; it connects to professional financial data and draws charts and interactive tools right in the conversation. Investment research, software development, and server operations can all be handed to it.
+**FtAi Desktop** (**FtAi-开源金融终端**, FtAi Open-Source Financial Terminal) is a full-featured AI agent that runs on your own computer. It reads and writes files, runs commands, and writes code; it connects to professional financial data and draws charts and interactive tools right in the conversation. Investment research, software development, and server operations can all be handed to it.
 
 > The website and docs are currently available in Chinese only.
 
@@ -57,4 +57,4 @@ For the local development environment, common commands, repository layout, and b
 
 ## License
 
-FtAi Desktop is licensed under the [Apache License 2.0](./LICENSE) (the plugin SDK packages `@ftai/plugin-sdk` and `@ftai/plugin-host-api` are licensed under MIT). See [NOTICE](./NOTICE) for attribution and third-party license notices.
+FtAi Desktop (FtAi-开源金融终端) is licensed under the [Apache License 2.0](./LICENSE) (the plugin SDK packages `@ftai/plugin-sdk` and `@ftai/plugin-host-api` are licensed under MIT). See [NOTICE](./NOTICE) for attribution and third-party license notices.

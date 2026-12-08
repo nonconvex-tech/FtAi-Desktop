@@ -1,8 +1,8 @@
-# Contributing to FtAi Desktop
+# Contributing to FtAi Desktop (FtAi-开源金融终端)
 
 [简体中文](./CONTRIBUTING.md) | English
 
-This guide covers the local development environment, common commands, repository layout, building your own packages, and the contribution sign-off. For the product overview, see the [README](./README.en.md).
+This guide covers the local development environment, common commands, repository layout, building your own packages, and the contribution sign-off for **FtAi Desktop** (**FtAi-开源金融终端**). For the product overview, see the [README](./README.en.md).
 
 ## Local development
 

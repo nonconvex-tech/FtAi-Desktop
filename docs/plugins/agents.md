@@ -25,7 +25,7 @@ Claude Code、Codex、Cursor 等 AI 编程助手可以直接读取这份文档�
 ```markdown
 # FtAi 插件开发规范
 
-这个仓库是一个 FtAi Desktop 插件，遵循插件契约 2.5。开始工作前，请先阅读 https://ftai.chat/desktop/llms-full.txt。文档与 `node_modules/@ftai/plugin-sdk/lib/*.d.ts` 不一致时，以类型声明为准。
+这个仓库是一个 FtAi-开源金融终端（FtAi Desktop）插件，遵循插件契约 2.5。开始工作前，请先阅读 https://ftai.chat/desktop/llms-full.txt。文档与 `node_modules/@ftai/plugin-sdk/lib/*.d.ts` 不一致时，以类型声明为准。
 
 ## 项目结构
 

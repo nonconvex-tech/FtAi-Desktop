@@ -2,7 +2,7 @@
 
 ## Supported Versions
 
-Security fixes are released for the latest minor version of FtAi Desktop. Please make sure you are running the latest release before reporting an issue.
+Security fixes are released for the latest minor version of FtAi Desktop (FtAi-开源金融终端). Please make sure you are running the latest release before reporting an issue.
 
 | Version | Supported |
 | --- | --- |
@@ -42,7 +42,7 @@ Please include as much of the following information as possible so we can reprod
 
 ## 支持的版本
 
-我们仅为 FtAi Desktop 的最新次版本提供安全修复。提交报告前请确认你运行的是最新版本。
+我们仅为 **FtAi-开源金融终端**（FtAi Desktop）的最新次版本提供安全修复。提交报告前请确认你运行的是最新版本。
 
 ## 报告安全漏洞
 

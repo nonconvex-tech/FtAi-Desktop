@@ -1,6 +1,6 @@
 # FtAi Chrome 扩展
 
-让模型操作 Chrome 里本对话自己的标签页。扩展经 Chrome 原生消息连到本机宿主 `ftai-browser-host`（`apps/browser-host`），宿主再连到 FtAi。目前只支持 macOS + Google Chrome。
+**FtAi-开源金融终端**（FtAi Desktop）的 Chrome 扩展，让模型操作 Chrome 里本对话自己的标签页。扩展经 Chrome 原生消息连到本机宿主 `ftai-browser-host`（`apps/browser-host`），宿主再连到 FtAi。目前只支持 macOS + Google Chrome。
 
 Chrome 扩展开不开放跟随管理端的远程开关（能力键 `@ftai/browser-extension`，见下文「开放开关」），开发版与正式版同一规则，运行中当场生效；关着时没有「设置 → 浏览器」里的 Chrome 分组、模型工具里没有 Chrome、主进程不建 socket 也不装本机组件。正式档以 **Chrome 应用商店上架**为基础：设置页的主按钮是「安装到 Chrome」（外部安装，Chrome 重启后自己从应用商店下载，见「外部安装」），应用商店页作为备用入口，同时保留**离线直装包**作为兜底（覆盖无法访问应用商店的环境，见「上架与离线直装」）；几条路共用商店分配的同一个扩展 ID 与公钥，无需维护双 ID；开发档仍是从源码构建后用「加载已解压的扩展程序」安装。
 

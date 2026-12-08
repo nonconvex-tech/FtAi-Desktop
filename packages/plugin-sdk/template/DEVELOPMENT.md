@@ -2,7 +2,7 @@
 
 这份是给开发者看的，不随插件发布（不在 package.json 的 `files` 里）。插件市场的详情页显示的是 `README.md`，发布前把它换成你的插件说明。
 
-FtAi Desktop 插件：后端注册问候工具 `hello_plugin_greet` 和 `helloPlugin.greet` remote；React 前端提供设置页、Markdown 问候卡片和本机计数。
+FtAi-开源金融终端（FtAi Desktop）插件：后端注册问候工具 `hello_plugin_greet` 和 `helloPlugin.greet` remote；React 前端提供设置页、Markdown 问候卡片和本机计数。
 
 ```bash
 pnpm install

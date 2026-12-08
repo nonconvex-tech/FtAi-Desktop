@@ -1,6 +1,6 @@
 # 共享 React 运行时
 
-本包是启动图中的 `@ftai/client-react` 行，提供匹配的 React/ReactDOM 18.3.1、client、JSX 和开发 JSX 五个模块。应用和插件经 SDK 的 external 声明使用这份运行时；default 导出是持有本代资源的 Cordis 插件。
+本包是 **FtAi-开源金融终端**（FtAi Desktop）启动图中的 `@ftai/client-react` 行，提供匹配的 React/ReactDOM 18.3.1、client、JSX 和开发 JSX 五个模块。应用和插件经 SDK 的 external 声明使用这份运行时；default 导出是持有本代资源的 Cordis 插件。
 
 ReactDOM 18 的 `root.unmount()` 清理组件树，根容器和 document 上的原生事件委托仍供同代下一次挂载使用。提供方换代会产生另一套委托，因此本包在提供方撤销时额外释放它拥有的原生监听。应用和消费者先卸载，再撤销提供方，顺序由启动壳的依赖闭包保证。
 

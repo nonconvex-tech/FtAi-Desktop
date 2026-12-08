@@ -1,6 +1,6 @@
 # 旧版数据导入器（`ftai-plugin-importer`）
 
-宿主协议 `ftaiImport.*` 的核心插件（仅在 `FTAI_IMPORTER=1` 或打包版默认启用，见 `crates/host/src/lib.rs`）。用于将 0.11 旧版 `~/.ftai` 与 Electron `userData` 中的凭据、配置、项目、会话与定时任务幂等导入到 `FTAI_HOST_HOME`。
+**FtAi-开源金融终端**（FtAi Desktop）宿主协议 `ftaiImport.*` 的核心插件（仅在 `FTAI_IMPORTER=1` 或打包版默认启用，见 `crates/host/src/lib.rs`）。用于将 0.11 旧版 `~/.ftai` 与 Electron `userData` 中的凭据、配置、项目、会话与定时任务幂等导入到 `FTAI_HOST_HOME`。
 
 ## 核心原则
 

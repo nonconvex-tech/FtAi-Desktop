@@ -21,7 +21,7 @@
 └─────────────────────────────────────┘
 ```
 
-主进程与渲染进程的边界位于 `apps/electron/` 与 `packages/shared/` 的 IPC 契约；桌面端后端由 Rust 宿主（`apps/rust-host`）承担，按需拉起 TS 插件进程运行非核心一方插件与第三方插件。
+本文档介绍 **FtAi-开源金融终端**（FtAi Desktop）的整体架构。主进程与渲染进程的边界位于 `apps/electron/` 与 `packages/shared/` 的 IPC 契约；桌面端后端由 Rust 宿主（`apps/rust-host`）承担，按需拉起 TS 插件进程运行非核心一方插件与第三方插件。
 
 ## 进程模型
 

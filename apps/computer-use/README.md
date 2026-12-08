@@ -1,6 +1,6 @@
 # FtAi Computer Use（macOS 电脑操控小程序）
 
-本工作区包含 macOS 电脑操控小程序 `FtAi Computer Use.app`（`helper`）、JSON-RPC 协议定义（`protocol`）与自测客户端（`cli`），由宿主核心插件 `apps/rust-host/plugins/computer-use/` 经本用户临时目录下的 Unix socket 调用，前端设置与会话授权区块位于 `packages/plugins/computer-use/`。
+本工作区包含 **FtAi-开源金融终端**（FtAi Desktop）的 macOS 电脑操控小程序 `FtAi Computer Use.app`（`helper`）、JSON-RPC 协议定义（`protocol`）与自测客户端（`cli`），由宿主核心插件 `apps/rust-host/plugins/computer-use/` 经本用户临时目录下的 Unix socket 调用，前端设置与会话授权区块位于 `packages/plugins/computer-use/`。
 
 > 开发与验证命令见根目录 `AGENTS.md`（改动后需在本目录分别带与不带 `--all-features` 各跑一遍 `cargo test --workspace`）。
 

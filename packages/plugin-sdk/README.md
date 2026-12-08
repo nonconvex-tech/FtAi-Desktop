@@ -1,6 +1,6 @@
 # @ftai/plugin-sdk
 
-FtAi Desktop 插件 SDK：提供插件模板与生成命令、插槽与应用接口的类型、编译选项、前端构建预设和 remote 产物生成。SDK 的版本号就是插件契约的版本号。它只在开发和构建时使用，请写进插件的 `devDependencies`。
+**FtAi-开源金融终端**（FtAi Desktop）插件 SDK：提供插件模板与生成命令、插槽与应用接口的类型、编译选项、前端构建预设和 remote 产物生成。SDK 的版本号就是插件契约的版本号。它只在开发和构建时使用，请写进插件的 `devDependencies`。
 
 插件前端用 React，需要 FtAi Desktop 0.14 及以上。
 

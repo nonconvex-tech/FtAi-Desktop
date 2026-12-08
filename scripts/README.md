@@ -1,6 +1,6 @@
 # scripts
 
-根目录 `package.json` 与 electron-builder 调用的脚本，按用途分目录。日常经 `pnpm <命令>` 使用，一般不必直接运行这里的文件。
+**FtAi-开源金融终端**（FtAi Desktop）开源内核仓根目录 `package.json` 与 electron-builder 调用的脚本，按用途分目录。日常经 `pnpm <命令>` 使用，一般不必直接运行这里的文件。
 
 | 目录 | 用途 | 入口 |
 |---|---|---|

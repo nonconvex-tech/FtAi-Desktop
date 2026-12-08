@@ -1,6 +1,6 @@
 # URL Scheme 语法规范
 
-本文档是 FtAi Desktop **对外 `ftai://` Deep Link** 语法的唯一来源。以后新增、修改或废弃任何对外 URL Scheme 时，必须同步更新本文档中的「路由一览」和对应章节。
+本文档是 **FtAi-开源金融终端**（FtAi Desktop）**对外 `ftai://` Deep Link** 语法的唯一来源。以后新增、修改或废弃任何对外 URL Scheme 时，必须同步更新本文档中的「路由一览」和对应章节。
 
 > **范围边界**：本文仅覆盖外部应用/网页唤起桌面端的 `ftai://` Deep Link。不包含应用内部保留协议（`ftai://local-file/<path>`、`ftai-app://app`、`ftai-mcp-app://<uuid>/sandbox-proxy.html`）以及登录/SSO 回调使用的本地 HTTP 地址（`http://127.0.0.1:<port>...`）。
 

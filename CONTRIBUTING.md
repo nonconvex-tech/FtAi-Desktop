@@ -1,8 +1,8 @@
-# 参与开发 FtAi Desktop
+# 参与开发 FtAi-开源金融终端（FtAi Desktop）
 
 简体中文 | [English](./CONTRIBUTING.en.md)
 
-本文介绍本地开发环境、常用命令、仓库结构、自己打包的方法与贡献许可。产品介绍见 [README](./README.md)。
+本文介绍 **FtAi-开源金融终端**（FtAi Desktop）的本地开发环境、常用命令、仓库结构、自己打包的方法与贡献许可。产品介绍见 [README](./README.md)。
 
 ## 本地开发
 
