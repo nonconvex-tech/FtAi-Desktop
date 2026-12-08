@@ -145,10 +145,12 @@ import {
   cssColor,
   lineColorVariable,
 } from "./colors";
-import type {
-  ResolvedStockChartInput,
-  StockChartGeometry,
-  StockChartText,
+import {
+  MAX_BAR_SPACE_PX,
+  PRICE_AXIS_RANGE_PAD,
+  type ResolvedStockChartInput,
+  type StockChartGeometry,
+  type StockChartText,
 } from "./types";
 
 /** 每份输入快照单独缓存；悬浮仅取头部，不重算 Decimal 指标和序列。不是响应式依赖图。 */
@@ -165,6 +167,10 @@ function memo<T>(calculate: () => T): () => T {
 }
 type MainIndicatorInfoKey = "MA" | "EMA" | "BBI" | "SAR" | "ENE" | "BOLL";
 /** 指标线的名称（图例与头部共用）；两个图表基座取同一份文案。 */
+
+// 量柱（成交量、成交额）与 K 线实体同宽：ECharts 的 K 线实体取每根所占宽度的一半（最少 1px），
+// 量柱按同一比例算，放大缩小时跟着 K 线变宽变窄，与 KLineChart、TradingView 基座一致。
+const VOLUME_BAR_WIDTH = { barWidth: "50%", barMinWidth: 1 } as const;
 export function stockIndicatorLineLabel(
   t: StockChartText["t"],
   line: StockIndicatorLine,
@@ -949,7 +955,13 @@ export function createStockChartModel(
   const FULL_CHART_PRICE_TO_PANES_RATIO = 0.8;
   const FULL_CHART_PANE_MIN_HEIGHT = 48;
   const FULL_CHART_PRICE_MIN_HEIGHT = 80;
-  const DETAIL_ZOOM_MIN_CANDLES = 10;
+  /**
+   * 放大时窗口至少保留的根数：由 K 线宽度上限 MAX_BAR_SPACE_PX 按当前绘图区宽度换算（category 轴每根占绘图区宽度 / 根数）。
+   * 图宽变化会重新 render，跟着重算。
+   */
+  function minZoomCandles(): number {
+    return Math.max(Math.ceil(fullChartGridWidth() / MAX_BAR_SPACE_PX), 2);
+  }
 
   type FullChartLayout = {
     grids: GridComponentOption[];
@@ -2064,7 +2076,6 @@ export function createStockChartModel(
         itemStyle: { color: volumeColors[volumeDirections[index]!] },
       })),
       barMaxWidth: 8,
-      itemStyle: { opacity: MARKET_BAR_OPACITY },
     };
     const vwapSeries: LineSeriesOption = {
       type: "line",
@@ -2296,9 +2307,9 @@ export function createStockChartModel(
         xAxisIndex: "all",
         filterMode: "filter",
         ...zoomWindow,
-        // category 窗口跨度为首尾下标之差，9 对应包含首尾的 10 根 candle。
+        // category 窗口跨度为首尾下标之差，比根数少 1。
         minValueSpan: Math.min(
-          DETAIL_ZOOM_MIN_CANDLES - 1,
+          minZoomCandles() - 1,
           Math.max(visible.length - 1, 0),
         ),
         zoomOnMouseWheel: true,
@@ -2408,14 +2419,20 @@ export function createStockChartModel(
           })),
         ];
 
+    // 上下按 PRICE_AXIS_MARGIN 留白，与另外两个基座一致；边界不是整刻度，首尾标签不画。
     const priceAxis = {
       type: "value" as const,
       scale: true,
-      min: nonNegativeAxisMin,
+      min: ({ min, max }: { min: number; max: number }) =>
+        Math.max(0, min - (max - min) * PRICE_AXIS_RANGE_PAD),
+      max: ({ min, max }: { min: number; max: number }) =>
+        max + (max - min) * PRICE_AXIS_RANGE_PAD,
       position: "right" as const,
       axisLine: { show: false },
       axisTick: { show: false },
       axisLabel: {
+        showMinLabel: false,
+        showMaxLabel: false,
         show: !props.compact,
         color: muted,
         fontSize: 10,
@@ -2592,11 +2609,10 @@ export function createStockChartModel(
           value,
           itemStyle: {
             color: candle?.close.gte(candle.open) ? marketUp : marketDown,
-            opacity: MARKET_BAR_OPACITY,
           },
         };
       }),
-      barMaxWidth: 4,
+      ...VOLUME_BAR_WIDTH,
     };
     const overlaySeries: Array<LineSeriesOption | ScatterSeriesOption> = [];
     for (const line of indicators.overlays) {
@@ -2690,11 +2706,10 @@ export function createStockChartModel(
                       color: candle?.close.gte(candle.open)
                         ? marketUp
                         : marketDown,
-                      opacity: MARKET_BAR_OPACITY,
                     },
                   };
             }),
-            barMaxWidth: 4,
+            ...VOLUME_BAR_WIDTH,
           } satisfies BarSeriesOption;
         }
         if (line.line === "histogram") {
@@ -2860,7 +2875,7 @@ export function createStockChartModel(
     keyboardEnabled,
     visibleCandles,
     currentCandleWindow,
-    minZoomCandles: DETAIL_ZOOM_MIN_CANDLES,
+    minZoomCandles,
     candleWindowOf(range: StockCandleZoomRange) {
       return candleZoomPercentToIndices(range, visibleCandles().length);
     },

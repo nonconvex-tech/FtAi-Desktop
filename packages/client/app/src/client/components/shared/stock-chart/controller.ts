@@ -53,6 +53,8 @@ export interface StockChartPorts {
   onReachStart?(): void;
   onCandleDblclick?(candle: StockCandlestick): void;
   onMarkPopover?(popover: StockChartMarkPopover | null): void;
+  /** 只有 Lightweight Charts 基座发：TradingView 风格的图例与价格轴状态。 */
+  onTvState?(state: import("./lightweight-charts/controller").TvChartState): void;
 }
 
 /** 网格、坐标轴与各系列的种类：两次重绘的形状相同时，按下标合并就能完整替换数据。 */
@@ -538,7 +540,7 @@ export function createStockChartController(
         window,
         keyboardCursorIndex() ?? activeIndex,
         candles.length,
-        model.minZoomCandles,
+        model.minZoomCandles(),
       );
       if (
         next.window.start !== window.start ||

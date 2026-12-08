@@ -38,6 +38,7 @@ import {
 import type { Block } from "../components/watchlist-financials.ts";
 import { createChartSelection } from "../lib/chart-selection.ts";
 import { createCandlePager, deepRangeYears, loadEarlierUntil } from "../lib/candle-pager.ts";
+import type { createDrawingStore } from "../lib/drawing-store.ts";
 import type { WatchlistRuntime, WatchlistState } from "./runtime.ts";
 import type { WatchlistItem } from "../services/watchlist-api.ts";
 import type { WatchlistUI } from "./ui-state.ts";
@@ -45,6 +46,7 @@ import { createBlock } from "./resources.ts";
 import { spliceLatestIntradayDay } from "../lib/multi-day-intraday.ts";
 import type { MiniWindowState } from "./MiniWindow.tsx";
 export interface Environment {
+  drawings: ReturnType<typeof createDrawingStore>;
   runtime: WatchlistRuntime;
   ui: WatchlistUI;
   messages: MessageScope;
@@ -402,6 +404,7 @@ export function usePagedCandles(
   interval: StockInterval,
   enabled: boolean,
   zoomed: boolean,
+  drawingStart?: number,
 ) {
   const { data, ui } = useEnvironment(),
     state = useOwnership(),
@@ -457,6 +460,32 @@ export function usePagedCandles(
       if (series) result.update(series);
     });
   };
+  const drawingPages = useRef(0);
+  // 补页失败进入退避后没有别的依赖会变（轮询只刷新尾部），到期时靠它把下面的 effect 再触发一次。
+  const [drawingRetry, setDrawingRetry] = useState(0);
+  useEffect(() => { drawingPages.current = 0; }, [symbol, interval, adjust, enabled, state.generation]);
+  const oldest = result.block.data?.kind === "candlesticks"
+    ? result.block.data.candles[0]?.openTimeMillis : undefined;
+  useEffect(() => {
+    if (!enabled || drawingStart === undefined || oldest === undefined ||
+        drawingStart >= oldest || loadingEarlier || drawingPages.current >= 10 ||
+        interval === "intraday" || result.block.status !== "ready") return;
+    // 复用分页器的到头、退避和取消逻辑；只对详情页尚未覆盖的长周期锚点自动补页。
+    let timer: ReturnType<typeof setTimeout> | undefined, cancelled = false;
+    void pager.loadEarlier(symbol, interval, zoomed).then(series => {
+      if (series) {
+        drawingPages.current++;
+        result.update(series);
+        return;
+      }
+      const wait = pager.retryIn();
+      if (!cancelled && wait > 0) timer = setTimeout(() => setDrawingRetry(value => value + 1), wait);
+    });
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [enabled, symbol, interval, adjust, oldest, drawingStart, loadingEarlier, result.block.status, drawingRetry]);
   return { block, retry: result.retry, loadEarlier, loadingEarlier };
 }
 /** 当前挂载节点的尺寸，不全局保存观察器；StrictMode 重放与离页都成对 disconnect。 */

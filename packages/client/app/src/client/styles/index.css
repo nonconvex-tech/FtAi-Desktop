@@ -485,6 +485,8 @@
   --market-line-6: #94c20a;
   /* 分时均价线取调色板第 1 色（分时图上没有均线，不撞色）。 */
   --market-vwap: var(--market-line-1);
+  /* KLineChart 画线图形与文字输入框的边框色。 */
+  --market-drawing: #315ac9;
   /* K 线顶部的事件标记（除权除息等）：橙色小方块配白字。 */
   --market-event: oklch(0.66 0.16 52);
   --market-event-foreground: #fff;
@@ -498,6 +500,18 @@
   --market-crosshair-label: #76808f;
   /* 十字线标签的文字：两档底色都够深，深浅模式同为白字。 */
   --market-crosshair-label-foreground: #fff;
+  /* TradingView 基座（Lightweight Charts）的整套配色取 TradingView 的 light 主题，只在这个基座的图内生效；
+     涨跌仍按 A 股红涨绿跌，取它的红 #F23645、绿 #089981。 */
+  --tv-background: #ffffff;
+  --tv-foreground: #131722;
+  --tv-muted: #787b86;
+  --tv-up: #f23645;
+  --tv-down: #089981;
+  --tv-grid: #f0f3fa;
+  --tv-border: #e0e3eb;
+  --tv-crosshair: #9598a1;
+  --tv-line: #2962ff;
+  --tv-hover: #f0f3fa;
   --border: color-mix(in oklab, var(--foreground) 8%, transparent);
   --border-heavy: color-mix(in oklab, var(--foreground) 12%, transparent);
   --border-light: color-mix(in oklab, var(--foreground) 5%, transparent);
@@ -655,6 +669,8 @@
   --automation-suggestion-weekly: oklch(0.73 0.16 305);
   /* 深底上 KLineChart 原色的绿已足够清楚，不再压暗；涨色与调色板沿用浅色的取值。 */
   --market-down: #2dc08e;
+  /* 画线色在深底上提亮。 */
+  --market-drawing: #9eb5ff;
   /* 深色背景上压低明度，避免橙块比 K 线还抢眼；白字对比仍够。 */
   --market-event: oklch(0.62 0.13 52);
   /* 图表中性色取 KLineChart 的 dark 样式（为接近我们深色底的 #151517 设计）。 */
@@ -663,6 +679,14 @@
   --market-axis-text: #929aa5;
   --market-crosshair: #929aa5;
   --market-crosshair-label: #373a40;
+  /* TradingView 的 dark 主题。 */
+  --tv-background: #131722;
+  --tv-foreground: #d1d4dc;
+  --tv-muted: #787b86;
+  --tv-grid: #1e222d;
+  --tv-border: #2a2e39;
+  --tv-crosshair: #9598a1;
+  --tv-hover: #2a2e39;
   --border: oklch(1 0 0 / 8%);
   --border-heavy: oklch(1 0 0 / 16%);
   --border-light: oklch(1 0 0 / 4%);

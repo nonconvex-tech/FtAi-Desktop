@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   type StockChartCandleRange,
   type StockChartZoomRange,
@@ -7,16 +7,21 @@ import {
   type StockChartPane,
   type StockChartCandle,
   type StockChartMark,
+  type StockChartDrawingTool,
+  type StockChartDrawingChange,
+  type StockChartDrawing,
+  useShellNotice,
   Button,
   StockChart,
   stockChartOptions,
 } from '@ftai/plugin-sdk/app'
-import type { SecurityInfo, StockInterval } from "@ftai/market-data";
+import { isMinuteInterval, type SecurityInfo, type StockInterval } from "@ftai/market-data";
 import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 import { latestIntradayDay } from "../lib/multi-day-intraday.ts";
 import type { WatchlistIntradayDays } from "./ui-state.ts";
 import { intradayReferenceClose, isBeforeOpen, showsIntradayVwap, type IntradayQuote } from '../lib/intraday-quote.ts';
 import {
+  useEnvironment,
   useIntradaySources,
   useMessages,
   usePagedCandles,
@@ -24,6 +29,8 @@ import {
   useSeries,
   selectionKlineIndicators,
 } from "./context.tsx";
+import { DrawingToolbar, drawingHistoryKey } from "./Drawings.tsx";
+import { chartDrawingChange } from "../lib/drawing-store.ts";
 import { shallowEqual } from "./store-selector.ts";
 import type { WatchlistChartSelection } from "../lib/chart-selection.ts";
 import { IconRefresh } from "@tabler/icons-react";
@@ -96,6 +103,7 @@ export function BlockContent<T>({
   );
 }
 export interface ChartProps {
+  editDrawings?: boolean;
   symbol: string;
   name: string;
   period?: string;
@@ -138,21 +146,48 @@ export interface ChartProps {
 /** 只管当前标的/周期的数据与图表，布局和范围所有权由父级持有；指标由图表按已加载的 K 线在本地计算。 */
 export function Chart(props: ChartProps) {
   const { symbol, name, interval, selection, days = 1 } = props,
-    { candleAdjust: adjust, marketStatus, chartEngine } = useRuntimeSelector(
+    { runtime, drawings } = useEnvironment(),
+    { showNotice } = useShellNotice(),
+    { candleAdjust: adjust, marketStatus, chartEngine, chartStyle, priceScaleMode, drawingMagnet, drawingsHidden } = useRuntimeSelector(
       (state) => ({
         candleAdjust: state.candleAdjust,
         marketStatus: state.marketStatus,
         chartEngine: state.chartEngine,
+        chartStyle: state.chartStyle,
+        priceScaleMode: state.priceScaleMode,
+        drawingMagnet: state.drawingMagnet,
+        drawingsHidden: state.drawingsHidden,
       }),
       shallowEqual,
     ),
     { t } = useMessages();
+  const drawingEnabled = chartEngine === "klinecharts" && interval !== "intraday";
+  const editable = drawingEnabled && !!props.editDrawings;
+  const drawing = useSyncExternalStore(drawings.subscribe, () => drawings.snapshot(symbol));
+  const [tool, setTool] = useState<StockChartDrawingTool | null>(null);
+  useEffect(() => { if (drawingEnabled) void drawings.load(symbol); }, [drawings, symbol, drawingEnabled]);
+  useEffect(() => { setTool(null); }, [symbol, interval, editable, drawingsHidden]);
+  const earliestDrawing = useMemo(() => {
+    if (!editable || drawingsHidden || isMinuteInterval(interval)) return undefined;
+    const dates = drawing.current.flatMap(item => item.tool === "horizontalLine" ? [] : item.points.map(point => point.timeMillis));
+    return dates.length ? Math.min(...dates) : undefined;
+  }, [drawing.current, editable, interval, drawingsHidden]);
+  const selected = drawing.current.find(item => item.id === drawing.selectedDrawingId);
+  function apply(change: Parameters<typeof drawings.apply>[1]) {
+    void drawings.apply(symbol, change).then(saved => {
+      if (saved === false) showNotice("error", t("drawings.saveError"), { page: true });
+    });
+  }
+  function changeFromChart(next: StockChartDrawing[], reason: StockChartDrawingChange) {
+    const change = chartDrawingChange(drawing.current, drawing.selectedDrawingId, next, reason);
+    if (change) apply(change);
+  }
   // 详情与列表分别提供 Decimal 和原始报价，但基准及指数均价线规则必须一致。
   const quote = props.security ?? props.quote;
   const intraday = interval === "intraday",
     paged = !!props.paged && !intraday,
     plain = useSeries(symbol, interval, days, props.fallback, !paged, props.range),
-    pages = usePagedCandles(symbol, interval, paged, !!props.zoom),
+    pages = usePagedCandles(symbol, interval, paged, !!props.zoom, earliestDrawing),
     { block, retry } = paged ? pages : plain,
     candlePanes = intraday ? EMPTY : props.panes ?? (selection.candlePane ? [selection.candlePane] : EMPTY),
     indicators = useMemo<readonly StockChartIndicator[]>(
@@ -237,6 +272,20 @@ export function Chart(props: ChartProps) {
             volumePane
             candleInterval={interval}
             engine={chartEngine}
+            chartStyle={chartStyle}
+            priceScaleMode={priceScaleMode}
+            onPriceScaleModeChange={(mode) => runtime.setPriceScaleMode(mode)}
+            drawings={drawingEnabled ? drawing.current : undefined}
+            drawingsEditable={editable && drawing.status === "ready"}
+            drawingsHidden={drawingEnabled ? drawingsHidden : undefined}
+            drawingMagnet={editable ? drawingMagnet : undefined}
+            drawingTool={editable ? tool : undefined}
+            selectedDrawingId={editable ? drawing.selectedDrawingId : undefined}
+            {...(editable ? {
+              onDrawingsChange: changeFromChart,
+              onDrawingToolChange: setTool,
+              onSelectedDrawingChange: (id: string | null) => drawings.select(symbol, id),
+            } : {})}
             candleRange={props.range ?? (props.detail ? "recent180" : "recent60")}
             onCandleRangeChange={(range) => props.onRange?.(range)}
             candleZoomRange={props.zoom}
@@ -283,7 +332,32 @@ export function Chart(props: ChartProps) {
               className={props.chartClassName ?? "contents"}
               onDoubleClick={props.onOpen}
             >
-              {chart}
+              {editable && <DrawingToolbar
+                tool={tool} pick={setTool}
+                magnet={drawingMagnet} setMagnet={runtime.setDrawingMagnet}
+                locked={drawingsHidden ? undefined : selected?.locked}
+                toggleLock={() => {
+                  if (selected) apply(current => current.map(item => item.id === selected.id ? { ...item, locked: !item.locked } : item));
+                }}
+                remove={() => apply(current => current.filter(item => item.id !== selected?.id))}
+                hidden={drawingsHidden}
+                toggleHidden={() => { setTool(null); runtime.setDrawingsHidden(!drawingsHidden); }}
+                count={drawing.current.length} ready={drawing.status === "ready"}
+                failed={drawing.status === "error"} retry={() => { void drawings.load(symbol); }}
+                clear={() => apply(() => [])}
+                canUndo={!!drawing.past.length} canRedo={!!drawing.future.length}
+                history={apply}
+              />}
+              {editable ? <div className="flex min-h-0 min-w-0 flex-1"
+                onKeyDown={event => {
+                  // 图表壳本身聚焦时才让组合键影响历史，输入框和工具栏保持自己的键盘行为。
+                  if (!(event.target instanceof HTMLElement) || !event.target.classList.contains("stock-chart-shell")) return;
+                  const action = drawingHistoryKey(event);
+                  if (!action) return;
+                  event.preventDefault();
+                  event.stopPropagation();
+                  apply(action);
+                }}>{chart}</div> : chart}
             </div>
           ) : (
             chart

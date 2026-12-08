@@ -241,7 +241,23 @@ interface StockChartCandle {
 | `candleMarks?`                                 | K 线顶部的外部事件标记，例如除权除息                      |
 | `onReachStart?`                                | 可缩放 K 线的窗口左侧剩不到一屏时触发，可以加载更早的数据 |
 | `onCandleDblclick?`                            | 双击详情 K 线的某一根时触发                               |
-| `engine?`                                      | 绘制详情 K 线（`detail`、`fill` 且不 `compact`，含 `gridNavigation` 的只读格子）的图表库：`echarts`（缺省）或 `klinecharts`，其余图都用 `echarts` |
+| `engine?`                                      | 绘制详情 K 线（`detail`、`fill` 且不 `compact`，含 `gridNavigation` 的只读格子）的图表库：`echarts`（缺省）、`klinecharts` 或 `lightweightCharts`（TradingView Lightweight Charts），其余图都用 `echarts` |
+| `chartStyle?`                                  | `lightweightCharts` 主图的画法：`candles`（缺省）、`hollowCandles`、`bars`、`line`、`area` 或 `baseline` |
+| `priceScaleMode?`、`onPriceScaleModeChange?`   | `lightweightCharts` 主图价格轴：`normal`（缺省）、`percentage` 或 `logarithmic`；图下方的开关经回调回报，由调用方保存 |
+
+画线属性只用于 KLineChart 的 K 线。调用方拥有保存、工具栏和撤销历史。
+
+| prop | 说明 |
+| ---- | ---- |
+| `drawings` | 受控图形列表。每个图形有稳定的 ID，锚点用收盘毫秒时间和价格记录 |
+| `onDrawingsChange(next, reason)` | 在画完、拖完、编辑文字或删除时回传列表。原因是 `create`、`move` 或 `remove` |
+| `drawingTool`、`onDrawingToolChange` | 当前绘制工具。完成或按 Escape 取消时回传 `null` |
+| `selectedDrawingId`、`onSelectedDrawingChange` | 受控的选中图形 ID |
+| `drawingsEditable` | 默认为只读。启用后可以选中、绘制和编辑 |
+| `drawingsHidden` | 隐藏覆盖物，保留传入的列表 |
+| `drawingMagnet` | 吸附模式为 `off`、`weak`（默认）或 `strong` |
+
+前端保存或校验图形时用得到的常量从 `@ftai/plugin-sdk/stock-chart` 取：`stockChartDrawingPointCounts` 是每种工具的锚点数，`stockChartDrawingLimits` 是每只标的的图形数上限与文字图形的字数上限（图表输入框按后者截断，图形数由调用方自己限制）。这个入口只有类型与常量，前端经 Vite 构建时会直接打进插件产物；**插件宿主侧产物不经 Vite 打包，运行时也不携带 `@ftai/plugin-sdk`，宿主侧代码只能从中做 `import type`，不要在运行时导入常量值**。画线的类型同时也从 `@ftai/plugin-sdk/app` 导出。
 
 完整的 props 和指标类型（如 `StockChartIndicator`、`StockChartPane`、`StockChartMark`）见 SDK 的 `lib/stock-chart.d.ts` 和 `lib/app.d.ts`。
 

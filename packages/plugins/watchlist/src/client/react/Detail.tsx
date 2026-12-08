@@ -597,6 +597,7 @@ export function Detail({
         security={security.info.data}
         detail
         expanded
+        editDrawings
         fallback
         description={description}
         chartClassName="watchlist-detail-market-chart flex min-h-0 flex-1"

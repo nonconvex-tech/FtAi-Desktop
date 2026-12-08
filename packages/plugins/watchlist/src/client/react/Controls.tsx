@@ -58,6 +58,8 @@ import {
   CANDLE_ADJUSTS,
   CHART_ENGINES,
   isChartEngine,
+  CHART_STYLES,
+  isChartStyle,
 } from "./runtime.ts";
 import { MarketSyncStatus } from "./MarketSyncStatus.tsx";
 import { isPinnedTab } from "./ui-state.ts";
@@ -318,6 +320,7 @@ export function ChartEngineMenu({
     { runtime } = useEnvironment(),
     chartEngine = useRuntimeSelector((state) => state.chartEngine);
   return (
+    <>
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
@@ -342,6 +345,45 @@ export function ChartEngineMenu({
           {CHART_ENGINES.map((engine) => (
             <DropdownMenuRadioItem key={engine} value={engine} className="py-1">
               {t(`detail.engine.${engine}`)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+    {chartEngine === "lightweightCharts" && <ChartStyleMenu size={size} />}
+    </>
+  );
+}
+/** TradingView 基座的主图画法（K 线、空心、美国线、折线、面积、基线），全局一份；只跟在基座选择器后面出现。 */
+function ChartStyleMenu({ size }: { size: "3xs" | "2xs" | "xs" }) {
+  const { t } = useMessages(),
+    { runtime } = useEnvironment(),
+    chartStyle = useRuntimeSelector((state) => state.chartStyle);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="ghost"
+          size={size}
+          className="shrink-0"
+          aria-label={t("detail.chartStyle.label")}
+          title={t("detail.chartStyle.label")}
+        >
+          {t(`detail.chartStyle.${chartStyle}`)}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-0">
+        <DropdownMenuRadioGroup
+          value={chartStyle}
+          aria-label={t("detail.chartStyle.label")}
+          onValueChange={(value) => {
+            if (isChartStyle(value) && value !== chartStyle)
+              runtime.setChartStyle(value);
+          }}
+        >
+          {CHART_STYLES.map((style) => (
+            <DropdownMenuRadioItem key={style} value={style} className="py-1">
+              {t(`detail.chartStyle.${style}`)}
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>

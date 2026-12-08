@@ -93,3 +93,74 @@
   text-align: right;
   white-space: nowrap;
 }
+
+.stock-chart-drawing-input {
+  position: absolute;
+  z-index: 5;
+  width: 10rem;
+  padding: 2px 6px;
+  border: 1px solid var(--market-drawing);
+  border-radius: var(--radius-sm);
+  color: var(--foreground);
+  background: var(--background);
+}
+
+/* TradingView 基座的外壳：底色、图例、截图按钮与底部栏都取 --tv-* 配色（见 index.css），只在这个基座的图里生效。 */
+.stock-chart-shell--tv {
+  background: var(--tv-background);
+  color: var(--tv-foreground);
+}
+.stock-chart-shell--tv .stock-chart-detail-pane-header {
+  color: var(--tv-foreground);
+}
+.stock-chart-tv-legend__title {
+  color: var(--tv-foreground);
+  font-weight: 500;
+}
+.stock-chart-tv-legend__label {
+  color: var(--tv-muted);
+  margin-right: 0.125rem;
+}
+.stock-chart-tv-legend__up {
+  color: var(--tv-up);
+}
+.stock-chart-tv-legend__down {
+  color: var(--tv-down);
+}
+.stock-chart-tv-icon {
+  color: var(--tv-muted);
+  background: color-mix(in oklab, var(--tv-background) 80%, transparent);
+}
+.stock-chart-tv-bar {
+  container-type: inline-size;
+  border-top: 1px solid var(--tv-border);
+  color: var(--tv-foreground);
+}
+.stock-chart-tv-button {
+  border-radius: 0.25rem;
+  padding: 0.125rem 0.375rem;
+  color: var(--tv-foreground);
+  white-space: nowrap;
+}
+.stock-chart-tv-button:hover {
+  background: var(--tv-hover);
+}
+.stock-chart-tv-button[aria-pressed="true"] {
+  color: var(--tv-line);
+}
+.stock-chart-tv-separator {
+  width: 1px;
+  height: 0.875rem;
+  margin: 0 0.25rem;
+  background: var(--tv-border);
+}
+.stock-chart-tv-clock {
+  color: var(--tv-muted);
+  white-space: nowrap;
+}
+@container (width < 520px) {
+  .stock-chart-tv-clock,
+  .stock-chart-tv-separator {
+    display: none;
+  }
+}

@@ -8,7 +8,7 @@ import type {
  * 各基座按这里的规则取色后再转成自己的样式配置，切换基座时涨跌、均线与指标线的颜色含义不变。
  */
 
-// 成交量、成交额与 MACD 柱的不透明度，对齐 KLineChart 的指标柱（0.7）。
+// MACD 柱的不透明度，对齐 KLineChart 的指标柱（0.7）。成交量、成交额柱不透明，与 K 线同色。
 export const MARKET_BAR_OPACITY = 0.7;
 // 十字线虚线段长，同 KLineChart 的 dashedValue [4, 2]。
 export const CROSSHAIR_DASH = [4, 2];

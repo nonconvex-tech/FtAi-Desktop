@@ -1,4 +1,9 @@
 import type {
+  StockChartDrawingProps,
+  StockChartPriceScaleMode,
+  StockChartStyle,
+} from "@ftai/plugin-sdk/app";
+import type {
   StockCandlestick,
   StockInterval,
   StockIntradayPoint,
@@ -13,7 +18,7 @@ import type {
   StockIndicatorResult,
   IntradayPane,
 } from "@/lib/stock-chart-data";
-export interface StockChartInput {
+export interface StockChartInput extends StockChartDrawingProps {
   series: StockSeries;
   previousClose?: Decimal | null;
   floatShares?: Decimal | null;
@@ -63,6 +68,9 @@ export interface StockChartInput {
   candleInitialCount?: number;
   /** K 线顶部的外部事件标记（如除权除息），按当前周期落到包含该时间的那根上；分钟周期不画。 */
   candleMarks?: readonly StockChartMark[];
+  /** 只对 Lightweight Charts 基座生效：主图画法与价格轴模式。 */
+  chartStyle?: StockChartStyle;
+  priceScaleMode?: StockChartPriceScaleMode;
 }
 const defaults = {
   previousClose: null,
@@ -90,23 +98,40 @@ const defaults = {
   candleRange: "recent60" as StockCandleRange,
   candleZoomRange: null as StockCandleZoomRange | null,
   candleMarks: [] as readonly StockChartMark[],
+  chartStyle: "candles" as StockChartStyle,
+  priceScaleMode: "normal" as StockChartPriceScaleMode,
 };
 export type ResolvedStockChartInput = Required<
   Omit<
     StockChartInput,
-    "indicatorData" | "candleInterval" | "candleInitialCount" | "detailAdjust"
+    "indicatorData" | "candleInterval" | "candleInitialCount" | "detailAdjust" | keyof StockChartDrawingProps
   >
 > &
   Pick<
     StockChartInput,
     "indicatorData" | "candleInterval" | "candleInitialCount" | "detailAdjust"
-  >;
+  > & StockChartDrawingProps;
+/**
+ * K 线主图价格轴上下各留绘图区高度的这一比例，三个基座一致：切换基座时同一段行情落在差不多的高度上。
+ * 换算成「按数据区间外扩」时是 margin / (1 - 2 * margin)（ECharts 的 min/max、KLineChart 的 gap 用这种口径）。
+ */
+export const PRICE_AXIS_MARGIN = 0.1;
+export const PRICE_AXIS_RANGE_PAD = PRICE_AXIS_MARGIN / (1 - 2 * PRICE_AXIS_MARGIN);
+/** 每根 K 线所占宽度（含间隙）的上限，三个基座一致：放大到这个宽度为止，不按屏上剩几根限制。 */
+export const MAX_BAR_SPACE_PX = 30;
+
 export const stockChartInputKeys = [
   "series",
   "description",
   "candleInterval",
   "candleInitialCount",
   "detailAdjust",
+  "drawings",
+  "drawingTool",
+  "selectedDrawingId",
+  "drawingsEditable",
+  "drawingsHidden",
+  "drawingMagnet",
   ...Object.keys(defaults),
 ] as (keyof StockChartInput)[];
 export function resolveStockChartInput(

@@ -141,10 +141,58 @@ export interface StockChartOptions {
   /** 分时副图的量比取前几个交易日为基准：`intradayVolumeBasePoints` 要这么多天的 5 分钟 K。 */
   readonly volumeRatioBaseDays: number;
 }
-/** 绘制 K 线的图表库：`echarts` 是缺省；`klinecharts` 只用于可缩放的详情 K 线，其余图仍按 `echarts` 画。 */
-export type StockChartEngine = "echarts" | "klinecharts";
+/** 绘制 K 线的图表库：`echarts` 是缺省；`klinecharts` 与 `lightweightCharts`（TradingView Lightweight Charts）只用于详情 K 线，其余图仍按 `echarts` 画。 */
+export type StockChartEngine = "echarts" | "klinecharts" | "lightweightCharts";
+/** `lightweightCharts` 主图的画法：实心 K 线、空心 K 线（涨空心）、美国线、收盘折线、面积、基线（以视窗前一根的收盘为基准）。 */
+export type StockChartStyle = "candles" | "hollowCandles" | "bars" | "line" | "area" | "baseline";
+/** `lightweightCharts` 主图价格轴：普通、百分比（相对视窗第一根）、对数。 */
+export type StockChartPriceScaleMode = "normal" | "percentage" | "logarithmic";
+/** 画线锚点数与 KLineChart 的 totalStep − 1 一致。 */
+export const stockChartDrawingPointCounts = {
+  horizontalLine: 1,
+  ray: 2,
+  segment: 2,
+  straightLine: 2,
+  parallelChannel: 3,
+  priceChannel: 3,
+  fibonacci: 2,
+  rect: 2,
+  text: 1,
+} as const;
+export type StockChartDrawingTool = keyof typeof stockChartDrawingPointCounts;
+/** 画线的上限：每只标的最多的图形数，文字图形最长的字数（按 Unicode 字符计）。图表、存储与校验共用这一份。 */
+export const stockChartDrawingLimits = { perSymbol: 200, textLength: 200 } as const;
+export type StockChartDrawingMagnet = "off" | "weak" | "strong";
+export type StockChartDrawingChange = "create" | "move" | "remove";
+
+export interface StockChartDrawingPoint {
+  /** 落在 K 线上时存那根 K 线的收盘时间。 */
+  timeMillis: number;
+  price: number;
+}
+export interface StockChartDrawing {
+  id: string;
+  tool: StockChartDrawingTool;
+  points: StockChartDrawingPoint[];
+  locked: boolean;
+  text?: string;
+  style?: { color?: string };
+}
+
+export interface StockChartDrawingProps {
+  drawings?: readonly StockChartDrawing[] | undefined;
+  onDrawingsChange?(next: StockChartDrawing[], reason: StockChartDrawingChange): void;
+  drawingTool?: StockChartDrawingTool | null | undefined;
+  onDrawingToolChange?(tool: StockChartDrawingTool | null): void;
+  selectedDrawingId?: string | null | undefined;
+  onSelectedDrawingChange?(id: string | null): void;
+  drawingsEditable?: boolean | undefined;
+  drawingsHidden?: boolean | undefined;
+  drawingMagnet?: StockChartDrawingMagnet | undefined;
+}
+
 /** 可选 prop 都接受 undefined（按缺省处理），插件在 `exactOptionalPropertyTypes` 下也能直接传计算出的值。 */
-export interface StockChartProps {
+export interface StockChartProps extends StockChartDrawingProps {
   series: StockChartSeries;
   /** 读屏用的图表说明。 */
   description: string;
@@ -204,6 +252,11 @@ export interface StockChartProps {
   candleMarks?: readonly StockChartMark[] | undefined;
   /** 绘制详情 K 线的图表库，缺省 `echarts`；换库时图表重新挂载。 */
   engine?: StockChartEngine | undefined;
+  /** 主图画法，只对 `lightweightCharts` 生效，缺省 `candles`。 */
+  chartStyle?: StockChartStyle | undefined;
+  /** 主图价格轴模式，只对 `lightweightCharts` 生效，缺省 `normal`；图下方的 % / log 开关经 `onPriceScaleModeChange` 回报，由调用方保存。 */
+  priceScaleMode?: StockChartPriceScaleMode | undefined;
+  onPriceScaleModeChange?(mode: StockChartPriceScaleMode): void;
 }
 
 /** K 线顶部的外部事件标记（如除权除息）。 */

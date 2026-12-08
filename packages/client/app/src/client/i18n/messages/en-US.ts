@@ -3935,9 +3935,22 @@ const enUS = {
   stockChart: {
     empty: "No data",
     failed: "Chart unavailable",
+    drawingText: "Drawing text",
     keyboardLabel: "{description}. When focused, press ↑ to zoom in, ↓ to zoom out, ← → to move the crosshair, and Esc to clear it",
     loadingEarlierCandles: "Loading earlier candlesticks…",
     paneLoading: "Loading {name}…",
+    tv: {
+      toolbar: "Price scale",
+      screenshot: "Copy chart image",
+      copied: "Chart image copied",
+      clock: "{time} (UTC+8)",
+      ohlc: { open: "O", high: "H", low: "L", close: "C" },
+      scale: {
+        percentage: { short: "%", label: "Percentage scale" },
+        logarithmic: { short: "log", label: "Logarithmic scale" },
+        auto: { short: "auto", label: "Auto-scale prices" },
+      },
+    },
     candleRange: {
       label: "K-line time range",
       options: {

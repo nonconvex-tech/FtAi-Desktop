@@ -9,7 +9,7 @@ import type {
   Period,
   Styles,
 } from "klinecharts";
-import type { StockCandlestick, StockInterval } from "@ftai/market-data";
+import { isMinuteInterval, type StockCandlestick, type StockInterval } from "@ftai/market-data";
 import {
   candleRangeIndices,
   calculateStockIndicators,
@@ -32,6 +32,8 @@ import {
 } from "../colors";
 import { createMarkPopover } from "../mark-popover";
 import {
+  MAX_BAR_SPACE_PX,
+  PRICE_AXIS_RANGE_PAD,
   resolveStockChartInput,
   stockChartInputKeys,
   type ResolvedStockChartInput,
@@ -39,6 +41,8 @@ import {
   type StockChartInput,
   type StockChartText,
 } from "../types";
+
+import { createDrawingLayer, registerDrawingOverlays } from "./drawings";
 
 type KLineChartsModule = typeof import("klinecharts");
 
@@ -83,6 +87,7 @@ let modulePromise: Promise<KLineChartsModule> | undefined;
 /** 按需加载：只有用户切到 KLineChart 时才下载这份代码；注册全局模板只做一次。 */
 function loadKLineCharts(): Promise<KLineChartsModule> {
   modulePromise ??= import("klinecharts").then((lib) => {
+    registerDrawingOverlays(lib);
     lib.registerIndicator({
       name: INDICATOR_TEMPLATE,
       // 真正的 figures 与 calc 在 createIndicator 时按实例覆盖。
@@ -234,6 +239,15 @@ export function createKLineChartController(
   let bars = candles.map(toKLineData);
   let lib: KLineChartsModule | undefined;
   let chart: Chart | null = null;
+  let drawings: ReturnType<typeof createDrawingLayer> | undefined;
+  const drawOverlays = () =>
+    drawings?.sync(
+      props,
+      allCandles,
+      isMinuteInterval(props.candleInterval ?? "1d"),
+      offset,
+      `${props.description}\0${props.detailName}\0${props.candleInterval ?? ""}\0${props.detailAdjust ?? ""}`,
+    );
   let container: HTMLElement | undefined;
   let disposed = false;
   let activeIndex: number | null = null;
@@ -371,9 +385,9 @@ export function createKLineChartController(
       baseValue: 0,
       styles: ({ data }) => {
         const bar = data.current ? barByRow.get(data.current) : undefined;
+        // 不透明，与 K 线同色。
         const color = themeColor(
           bar && bar.close < bar.open ? "--market-down" : "--market-up",
-          MARKET_BAR_OPACITY,
         );
         return { color, borderColor: color };
       },
@@ -623,6 +637,11 @@ export function createKLineChartController(
    * 按调用方的状态定初始视窗：缩放过的用保存的百分比窗口；没缩放过时 `candleInitialCount` 优先，
    * 其次按时间范围（如 recent180、今年）取最近若干根铺满绘图区，右缘贴最新一根。
    */
+  /** 超出 barSpaceLimit 的 setBarSpace 会被库静默忽略（视窗原地不动），先夹到上下限内。 */
+  function setBarSpace(space: number) {
+    chart!.setBarSpace(Math.min(Math.max(space, MIN_BAR_SPACE_PX), MAX_BAR_SPACE_PX));
+  }
+
   function applyInitialWindow() {
     if (!chart || bars.length === 0) return;
     const width = plotWidth();
@@ -630,7 +649,7 @@ export function createKLineChartController(
     withSilence(() => {
       // 只读：截好的那段全部铺满，右缘留与可缩放时相同的一点空白。
       if (!zoomable()) {
-        chart!.setBarSpace(
+        setBarSpace(
           Math.max(width - RIGHT_OFFSET_PX, 1) / Math.max(bars.length, 1),
         );
         chart!.scrollToRealTime();
@@ -642,7 +661,7 @@ export function createKLineChartController(
       if (zoom) {
         const start = Math.round((zoom.start / 100) * axisEnd);
         const end = Math.round((zoom.end / 100) * axisEnd);
-        chart!.setBarSpace(width / Math.max(end - start + 1, 1));
+        setBarSpace(width / Math.max(end - start + 1, 1));
         chart!.scrollToDataIndex(end);
         lastReportedZoom = zoom;
         return;
@@ -650,7 +669,8 @@ export function createKLineChartController(
       const count =
         props.candleInitialCount ??
         candleRangeIndices(candles, 0, props.candleRange).length;
-      chart!.setBarSpace(width / Math.max(count, 1));
+      // 扣掉右侧留白再铺：与另外两个基座一样恰好露出 count 根，切换基座时左缘对得上。
+      setBarSpace(Math.max(width - RIGHT_OFFSET_PX, 1) / Math.max(count, 1));
       chart!.scrollToRealTime();
       lastReportedZoom = null;
     });
@@ -793,7 +813,7 @@ export function createKLineChartController(
   }
   /** 双击发出十字线所在的那根 K 线；刚拖动过（快速拖两下浏览器也会派发 dblclick）不算。 */
   function dblclick() {
-    if (disposed || !props.interactive) return;
+    if (disposed || !props.interactive || drawings?.suppressDoubleClick()) return;
     if (performance.now() - lastDragAt < DRAG_DBLCLICK_GUARD_MS) return;
     const candle = activeIndex === null ? undefined : candles[activeIndex];
     if (candle) ports.onCandleDblclick?.(candle);
@@ -808,6 +828,8 @@ export function createKLineChartController(
   function setup(element: HTMLElement, klinecharts: KLineChartsModule) {
     lib = klinecharts;
     chart = lib.init(element, {
+      // 库的快捷键监听 document，会同时操作所有图表；保留应用自己的容器键盘操作。
+      hotkey: { enabled: false },
       locale: text.locale === "zh-CN" ? "zh-CN" : "en-US",
       timezone: "Asia/Shanghai",
       styles: styles(),
@@ -818,9 +840,13 @@ export function createKLineChartController(
       },
     });
     if (!chart) return;
+    drawings = createDrawingLayer(chart, element, () => themeColor("--market-drawing"), () => text.t("stockChart.drawingText"));
     // 它缺省要求每根 K 线至少 1px，更小的 setBarSpace 被静默忽略：六宫格窄格子铺不满 500 根、
     // 详情页也缩不到全貌。放到 MIN_BAR_SPACE_PX，与 ECharts 基座一样任由 K 线重叠。
-    chart.setLayoutOptions({ barSpaceLimit: { min: MIN_BAR_SPACE_PX } });
+    // 上限（缺省 50px）收到三个基座共用的 MAX_BAR_SPACE_PX。
+    chart.setLayoutOptions({
+      barSpaceLimit: { min: MIN_BAR_SPACE_PX, max: MAX_BAR_SPACE_PX },
+    });
     // 时间刻度的字以刻度为中心画，贴近两端的会被绘图区裁掉半截（如「2026-11」只剩「2026-1」）；
     // 放不下整段字的刻度直接不画，与 ECharts 基座一样宁缺不截。
     chart.overrideXAxis({
@@ -840,6 +866,11 @@ export function createKLineChartController(
     chart.setMaxOffsetRightDistance(RIGHT_OFFSET_PX);
     // 最新一根贴近右缘；它缺省留出约 80px。
     chart.setOffsetRightDistance(RIGHT_OFFSET_PX);
+    // 主图价格轴上下留白与另外两个基座一致（它缺省上 20%、下 10%，按数据区间外扩）。
+    chart.overrideYAxis({
+      paneId: MAIN_PANE_ID,
+      gap: { top: PRICE_AXIS_RANGE_PAD, bottom: PRICE_AXIS_RANGE_PAD },
+    });
     if (!zoomable()) {
       chart.setZoomEnabled(false);
       chart.setScrollEnabled(false);
@@ -876,6 +907,7 @@ export function createKLineChartController(
     );
     applyInitialWindow();
     drawMarks();
+    drawOverlays();
     element.addEventListener("mousedown", mousedown);
     window.addEventListener("mouseup", mouseup);
     element.addEventListener("dblclick", dblclick);
@@ -890,6 +922,7 @@ export function createKLineChartController(
       colorCache.clear();
       chart?.setStyles(styles());
       drawMarks();
+      drawOverlays();
     });
     themeObserver.observe(document.documentElement, {
       attributes: true,
@@ -967,6 +1000,7 @@ export function createKLineChartController(
         next.candleMarks !== previous.candleMarks
       )
         drawMarks();
+      drawOverlays();
       publish();
     },
     selectRange(range: StockCandleRange) {
@@ -977,12 +1011,14 @@ export function createKLineChartController(
       if (zoomable()) applyInitialWindow();
       else applyCandles(allCandles);
       drawMarks();
+      drawOverlays();
       publish();
       if (changed) ports.onRange?.(range);
       ports.onZoom?.(null);
     },
     /** ↑/↓ 以右缘为锚缩放，←/→ 平移一根；带修饰键的按键留给应用快捷键。 */
     keydown(event: KeyboardEvent) {
+      if (drawings?.keydown(event)) return;
       if (
         disposed ||
         !chart ||
@@ -1023,6 +1059,7 @@ export function createKLineChartController(
         container.removeEventListener("mouseleave", mouseleave);
       }
       window.removeEventListener("mouseup", mouseup);
+      drawings?.dispose();
       if (chart && lib) lib.dispose(chart);
       chart = null;
       pushBar = undefined;

@@ -154,6 +154,10 @@ export function createCandlePager(host: {
         return null;
       }
     },
+    /** 失败退避还剩多久（毫秒）；没在退避或已到头时为 0。 */
+    retryIn() {
+      return ended ? 0 : Math.max(0, retryAt - Date.now());
+    },
     reset() {
       earlier?.abort();
       finishEarlier();

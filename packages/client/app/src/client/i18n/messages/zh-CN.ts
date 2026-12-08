@@ -3922,9 +3922,22 @@ const zhCN = {
   stockChart: {
     empty: "暂无数据",
     failed: "图表暂时无法显示",
+    drawingText: "图形文字",
     keyboardLabel: "{description}。获得焦点后按 ↑ 放大、↓ 缩小，← → 移动十字光标，Esc 取消十字光标",
     loadingEarlierCandles: "正在加载更早的 K 线…",
     paneLoading: "正在加载 {name}…",
+    tv: {
+      toolbar: "价格坐标",
+      screenshot: "截图并复制到剪贴板",
+      copied: "已复制图表截图",
+      clock: "{time} (UTC+8)",
+      ohlc: { open: "开", high: "高", low: "低", close: "收" },
+      scale: {
+        percentage: { short: "%", label: "百分比坐标" },
+        logarithmic: { short: "log", label: "对数坐标" },
+        auto: { short: "自动", label: "自动缩放价格坐标" },
+      },
+    },
     candleRange: {
       label: "K 线时间范围",
       options: {
