@@ -302,6 +302,29 @@ impl TerminalController {
             .collect()
     }
 
+    /// 所有会话当前处于运行中（含正在分配启动中）的终端数量（供桌面端空闲自动更新判定，避免打断活跃 shell）。
+    pub fn running_count(&self) -> usize {
+        // 先克隆 owner 句柄再逐个加锁，避免同时持有 owners 锁与 owner.state 锁
+        let owners: Vec<Arc<Owner>> = self.owners.lock().unwrap().values().cloned().collect();
+        owners
+            .into_iter()
+            .map(|owner| {
+                let state = owner.state.lock().unwrap();
+                let live_terminals = state
+                    .terminals
+                    .iter()
+                    .filter(|(_, terminal)| terminal.info().state == TerminalState::Running)
+                    .count();
+                let live_allocations = state
+                    .allocations
+                    .iter()
+                    .filter(|(_, allocation)| allocation.info.state == TerminalState::Running)
+                    .count();
+                live_terminals + live_allocations
+            })
+            .sum()
+    }
+
     /// 按调用方生成的 id 起一个用户 shell（只起一次）。`cancel` 是这次请求的取消：分配完成前取消就清理这次的进程；
     /// 已提交的终端不随请求断开结束。
     pub async fn create(

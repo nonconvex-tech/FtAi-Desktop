@@ -82,7 +82,7 @@ it('并发检查只发一次，关闭弹窗不因迟到检查重新弹出', asyn
 it('身份/通道推送串行，旧身份检查不能下载；新通道随后补查', async () => {
   const old = deferred<AppUpdateCheck | null>(), check = vi.fn().mockResolvedValueOnce(null).mockImplementationOnce(() => old.promise).mockResolvedValue(null), { runtime, begin, port } = setup({ updater: { check } }); await begin(); const pending = runtime.checkForUpdates(); await vi.advanceTimersByTimeAsync(0)
   runtime.setInternal(true); await runtime.setChannel('beta'); await vi.advanceTimersByTimeAsync(0); old.resolve(dto()); await pending; await vi.advanceTimersByTimeAsync(0)
-  expect(port.download).not.toHaveBeenCalled(); expect(check).toHaveBeenCalledTimes(3); expect(port.setIdentity).toHaveBeenLastCalledWith({ isInternal: true, channelPreference: 'beta' })
+  expect(port.download).not.toHaveBeenCalled(); expect(check).toHaveBeenCalledTimes(3); expect(port.setIdentity).toHaveBeenLastCalledWith({ isInternal: true, channelPreference: 'beta', autoDownload: true })
 })
 it('计费网络探测期间关掉自动下载，不启动旧任务', async () => {
   const cost = deferred<boolean>(), { runtime, port } = setup({ updater: { check: vi.fn(async () => dto()), isMeteredNetwork: () => cost.promise } }); runtime.start(); await vi.advanceTimersByTimeAsync(0); await runtime.setAutoDownload(false); cost.resolve(false); await runtime.ready(); expect(port.download).not.toHaveBeenCalled()

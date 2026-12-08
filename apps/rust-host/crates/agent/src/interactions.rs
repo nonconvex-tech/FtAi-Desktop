@@ -139,6 +139,11 @@ impl Interactions {
             .collect()
     }
 
+    /// 此刻所有会话正在等待用户答复的审批与提问总数（供桌面端空闲自动更新判定）。
+    pub fn pending_count(&self) -> usize {
+        self.pending.lock().unwrap().len()
+    }
+
     fn broadcast(&self, item: InteractionItem) -> bool {
         let mut watchers = self.watchers.lock().unwrap();
         watchers.retain(|watcher| !watcher.is_closed());

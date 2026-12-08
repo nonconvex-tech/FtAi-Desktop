@@ -15,6 +15,7 @@ import { bootFailurePageUrl, failurePageUrl, occupiedDialogCopy, spawnBlockedFai
 import { readLegacyUserToken } from "./legacy-user-token";
 import { formatHostExitCode, RustHostConnection, type HostFailure } from "./rust-host-connection";
 import { APP_SCHEME, forwardWebRequest, isRustClientPath, isWebDocumentPath, rustPluginWebHost, rustWebHost, serveWebDocument } from "./web-app";
+import type { HostIdleResult } from "../updater/stealth-scheduler";
 
 /** 重连退避：1、2、4…秒，最长 30 秒；连上之后稳定一分钟归零。 */
 const RECONNECT_BASE_MS = 1_000;
@@ -167,6 +168,40 @@ export class HostManager {
   rustHostEndpoint(): Promise<string> {
     if (this.endpoint !== undefined) return Promise.resolve(this.endpoint);
     return new Promise((resolve) => { this.waiters.push(resolve); });
+  }
+
+  /**
+   * 查询 Rust 宿主是否处于完全空闲态（无活跃对话轮次、无存活终端、无待答审批/提问、无远程控制活跃连接）。
+   * 坚持 fail-closed：宿主未连上、超时或解析异常一律视作忙碌，绝不在不确定时冒险静默重启。
+   */
+  async checkHostIdle(timeoutMs = 2_000): Promise<HostIdleResult> {
+    const busyFallback: HostIdleResult = {
+      idle: false,
+      activeSessions: 0,
+      activeTerminals: 0,
+      pendingInteractions: 0,
+      remoteControlConnected: false,
+    };
+    if (this.endpoint === undefined || this.stopping) return busyFallback;
+    const host = rustWebHost(this.endpoint);
+    try {
+      const response = await fetch(`${host.origin}/health/idle`, {
+        headers: host.credentials,
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!response.ok) return busyFallback;
+      const body = (await response.json()) as Record<string, unknown>;
+      if (typeof body?.idle !== "boolean") return busyFallback;
+      return {
+        idle: body.idle,
+        activeSessions: typeof body.activeSessions === "number" ? body.activeSessions : 0,
+        activeTerminals: typeof body.activeTerminals === "number" ? body.activeTerminals : 0,
+        pendingInteractions: typeof body.pendingInteractions === "number" ? body.pendingInteractions : 0,
+        remoteControlConnected: body.remoteControlConnected === true,
+      };
+    } catch {
+      return busyFallback;
+    }
   }
 
   /** 接管网页应用的来源；须在 app ready 之后调用。 */

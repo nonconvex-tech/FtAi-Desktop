@@ -44,6 +44,10 @@ export interface UpdaterManagerOptions {
   onQuittingForUpdateChange?: (quitting: boolean) => void;
   /** 交给安装序列之前要做完的事（先停 Rust 宿主再装）。失败也照常安装。 */
   beforeInstall?: () => Promise<void>;
+  /** 更新器状态或策略变化通知（供空闲静默更新调度器重评门禁）。 */
+  onStateChange?: () => void;
+  /** 渲染层推送「自动下载更新」偏好变化时的通知。 */
+  onAutoDownloadChange?: (enabled: boolean) => void;
 }
 
 /** 发布产物根地址：由构建期 FTAI_UPDATE_FEED_URL 注入，留空时不启用自动更新源。 */
@@ -106,6 +110,8 @@ export class UpdaterManager {
   private quittingForUpdate = false;
   private onQuittingForUpdateChange?: (quitting: boolean) => void;
   private beforeInstall?: () => Promise<void>;
+  private onStateChange?: () => void;
+  private onAutoDownloadChange?: (enabled: boolean) => void;
   private log: UpdaterLogFn;
   /** 懒计算并缓存：Intel 判定要起 sysctl 子进程，一次检查会问两遍。 */
   private canInstallArm64?: boolean;
@@ -117,6 +123,8 @@ export class UpdaterManager {
     this.feedUrl = this.defaultFeedUrl;
     this.onQuittingForUpdateChange = options.onQuittingForUpdateChange;
     this.beforeInstall = options.beforeInstall;
+    this.onStateChange = options.onStateChange;
+    this.onAutoDownloadChange = options.onAutoDownloadChange;
     this.log = options.log ?? ((level, message) => appendMainProcessLog(level, message));
 
     this.configureUpdater();
@@ -236,6 +244,7 @@ export class UpdaterManager {
         type: "downloaded",
         version: info.version,
       });
+      this.onStateChange?.();
     });
 
     this.autoUpdater.on("error", (error: Error) => {
@@ -259,6 +268,7 @@ export class UpdaterManager {
         type: "error",
         message,
       });
+      this.onStateChange?.();
     });
   }
 
@@ -266,6 +276,7 @@ export class UpdaterManager {
     this.currentStatus = "not-available";
     this.latestUpdateInfo = null;
     this.broadcast({ type: "not-available", version });
+    this.onStateChange?.();
   }
 
   /**
@@ -316,14 +327,27 @@ export class UpdaterManager {
     };
   }
 
+  /** 已下载就绪、等待安装的版本号；尚未下载完成时返回 null。 */
+  public getDownloadedVersion(): string | null {
+    return this.currentStatus === "downloaded" ? (this.latestUpdateInfo?.version ?? null) : null;
+  }
+
+  /** 当前生效的更新策略动作（供空闲静默更新调度器判断是否属于 optional 更新）。 */
+  public getCurrentAction(): UpdateAction {
+    return this.currentAction();
+  }
+
   /**
-   * 缓存渲染层推来的身份，供下一次检查使用。
+   * 缓存渲染层推来的身份与自动下载偏好，供下一次检查及空闲静默安装判定使用。
    *
    * 检查更新发生在登录之前，会话的第一次检查必然是匿名的——那是正确行为，
    * 不要为了等身份而推迟首查，身份从下一次检查起生效。
    */
   public setIdentity(identity: UpdateIdentity): void {
     this.identity = identity;
+    if (typeof identity.autoDownload === "boolean") {
+      this.onAutoDownloadChange?.(identity.autoDownload);
+    }
   }
 
   /**
@@ -341,8 +365,9 @@ export class UpdaterManager {
     } else {
       this.feedUrl = "";
     }
-    // forced 期间用户自己退出应用也顺带装上；其余情况维持由用户明确点击安装。
+    // forced 期间用户自己退出应用也顺带装上；其余情况维持由用户明确点击或空闲调度安装。
     this.autoUpdater.autoInstallOnAppQuit = decision?.action === "forced";
+    this.onStateChange?.();
     this.log(
       "info",
       `[updater:main] 更新决策 ${JSON.stringify({
@@ -442,6 +467,21 @@ export class UpdaterManager {
       this.log("warn", `[updater:main] 安装前的准备失败，照常安装 ${error instanceof Error ? error.message : String(error)}`);
     }
     this.quitAndInstall();
+  }
+
+  /**
+   * 无人值守静默安装并重启（stealth-relaunch）：
+   * - Windows 上 `isSilent = true` 向 NSIS 传入 `/S`，即便 `oneClick: false` 也会完全跳过向导静默覆盖，
+   *   `isForceRunAfter = true` 确保覆盖完成后自动拉起新进程；
+   * - macOS 上 Squirrel.Mac (ShipIt) 原生无安装向导，`isSilent = false, isForceRunAfter = true` 即可后台替换并拉起。
+   */
+  public async installSilently(): Promise<void> {
+    try {
+      await this.beforeInstall?.();
+    } catch (error) {
+      this.log("warn", `[updater:main] 静默安装前的准备失败，照常安装 ${error instanceof Error ? error.message : String(error)}`);
+    }
+    this.quitAndInstall(process.platform === "win32", true);
   }
 
   /**
