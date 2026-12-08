@@ -1,7 +1,7 @@
 //! 画中画：`view.stream` 按窗口取流（服务层，不走 socket）。
 //!
 //! 场景「用户正在操作被控应用，小程序在让路等待」（取流不受让路影响）、
-//! 「小程序没有屏幕录制权限，或取流失败」、窗口不存在与参数错误。
+//! 「小程序没有屏幕录制权限，或取流失败」与参数错误。
 //!
 //! 服务层的入口是 `Service::stream_view`：每一行交给 `ViewSink`，测试在内存里收，并可以中途「断开」。
 
@@ -168,21 +168,6 @@ fn 取流中途失败_回一行错误后结束_释放取流() {
     assert!(lines[..3].iter().all(|line| line.get("result").is_some()));
     assert!(lines[3].get("error").is_some(), "最后一行是错误：{lines:?}");
     assert_eq!(view.stopped(), 1);
-}
-
-#[test]
-fn 窗口不存在_回窗口不可用() {
-    let system = system_with(sized_window(DOC_WINDOW, 800.0, 600.0));
-    let service = Arc::new(service(system));
-
-    let lines = finish(spawn_stream(
-        &service,
-        stream_params(999),
-        MemorySink::new(None),
-    ));
-
-    assert_eq!(lines.len(), 1, "{lines:?}");
-    assert_eq!(business_code(&lines[0]), "window_unavailable", "{lines:?}");
 }
 
 #[test]

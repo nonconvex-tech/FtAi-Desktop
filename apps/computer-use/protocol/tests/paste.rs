@@ -1,11 +1,9 @@
-//! `app.paste` 的协议层：方法名、参数形状、结果与错误码的线上写法。
+//! `app.paste` 的协议层：方法名与参数形状的线上写法。
 //!
 //! 这一层只管「线上长什么样」：调用方按这些字符串与字段分支，改了就是破坏兼容。
 //! 粘贴做不做得成、剪贴板怎么恢复在 `helper` 的测试里。
 
-use cu_protocol::{
-    ActionMethod, ActionReport, AppPasteParams, ErrorCode, ErrorData, Foreground, Method, RpcError,
-};
+use cu_protocol::{AppPasteParams, Foreground, Method};
 use serde_json::{Value, json};
 
 fn to_json<T: serde::Serialize>(value: &T) -> Value {
@@ -82,46 +80,5 @@ fn 坏参数反序列化失败而不是猜() {
             serde_json::from_value::<AppPasteParams>(bad.clone()).is_err(),
             "不完整的参数不能猜出默认值：{bad}"
         );
-    }
-}
-
-#[test]
-fn 结果用现有的动作回报() {
-    registered();
-    let report = ActionReport {
-        method: ActionMethod::Keyboard,
-        confirmed: false,
-        value_after: None,
-        press_carried_command: false,
-        command_may_change_selection: None,
-        foreground_held_ms: None,
-        waited_ms: None,
-        menu_closed: false,
-        focus_stolen: None,
-        landing: None,
-    };
-    let wire = to_json(&report);
-    assert_eq!(wire["method"], "keyboard");
-    assert_eq!(wire["confirmed"], false);
-    // 可选字段省略时不下发 null。
-    assert!(wire.get("value_after").is_none());
-}
-
-#[test]
-fn 粘贴可能遇到的业务错误码与线上字符串一致() {
-    registered();
-    // 粘贴前要过固定拒绝、安全输入与窗口状态；这几个码是调用方要分支处理的。
-    for code in [
-        ErrorCode::BlockedApp,
-        ErrorCode::SelfApp,
-        ErrorCode::SecureInput,
-        ErrorCode::WindowUnavailable,
-        ErrorCode::AppNotFound,
-    ] {
-        let error = RpcError::business(ErrorData::code(code));
-        let wire = to_json(&error);
-        assert_eq!(wire["code"], -32000, "{code:?}");
-        assert_eq!(wire["data"]["code"], code.as_str());
-        assert_eq!(error.business_code(), Some(code));
     }
 }

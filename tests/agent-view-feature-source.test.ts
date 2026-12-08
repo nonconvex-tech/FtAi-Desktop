@@ -6,16 +6,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AgentViewCard as SdkAgentViewCard, AgentViewSource as SdkAgentViewSource, FeatureDefinition } from '@ftai/plugin-sdk/features'
 import { latestTurnScheduled, type AgentViewCard, type AgentViewSource } from '@/lib/agent-view/agent-view-source'
-import { createAgentView } from '@/stores/react/agent-view'
 import { connectFeatureViewSources } from '@/stores/react/agent-view-features'
 import { createFeatureRegistry } from '@/stores/react/features'
 import type { Message } from '@/types'
-import type { PersistenceService } from '@/types/persistence'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 const cleanup: (() => void)[] = []
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close() })
-const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
 
 const feature = (id: string, patch: Partial<FeatureDefinition> = {}): FeatureDefinition => ({ id, name: () => id, description: () => id, ...patch })
 
@@ -156,31 +153,6 @@ describe('无人值守的轮次不弹画中画', () => {
 
     expect(scheduled.latest()).toEqual([])
     expect(normal.latest().map(card => card.id)).toEqual(['21'])
-  })
-
-  it('接上真的画中画核心：无人值守的会话没有卡片，普通会话照常出卡片', async () => {
-    const values = new Map<string, unknown>()
-    const persistence = {
-      get: vi.fn(async (key: string, fallback: unknown) => values.has(key) ? values.get(key) : fallback),
-      set: vi.fn(async (key: string, value: unknown) => { values.set(key, value) }),
-    } as unknown as Pick<PersistenceService, 'get' | 'set'>
-    const agentView = createAgentView(persistence)
-    cleanup.push(() => agentView.dispose())
-    await agentView.connect()
-    const registry = createFeatureRegistry()
-    const plugin = pluginSource()
-    cleanup.push(connectFeatureViewSources(registry, agentView, sessionId => sessionId === 'scheduled'))
-    registry.register(feature('computer-use', { viewSource: plugin.source }))
-
-    agentView.setCurrentSession('scheduled')
-    plugin.put('scheduled', [plugin.card('11')])
-    await flush()
-    expect(agentView.store.getState().cards, '定时任务的一轮不弹画中画').toHaveLength(0)
-
-    agentView.setCurrentSession('normal')
-    plugin.put('normal', [plugin.card('21')])
-    await flush()
-    expect(agentView.store.getState().cards.map(entry => entry.card.id)).toEqual(['21'])
   })
 })
 

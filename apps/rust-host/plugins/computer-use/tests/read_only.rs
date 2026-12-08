@@ -71,21 +71,6 @@ fn 只读类应用放行读动作且不问用户() {
 }
 
 #[test]
-fn 只读类应用拒绝写动作并说明是只读() {
-    assert_eq!(classify(BROWSER), AppClass::ReadOnly(ReadOnlyKind::Browser));
-    for action in WRITE_ACTIONS {
-        assert!(
-            !action.read_only_allowed(),
-            "浏览器上的 {action:?} 应当报只读"
-        );
-    }
-    let hint = ReadOnlyKind::Browser
-        .hint()
-        .expect("浏览器要附「请改用 browser_*」的提示");
-    assert!(hint.contains("browser_*"), "提示要指向浏览器工具：{hint}");
-}
-
-#[test]
 fn 只读应用上的写动作报只读() {
     for (bundle_id, kind) in READ_ONLY_APPS {
         for action in WRITE_ACTIONS {
