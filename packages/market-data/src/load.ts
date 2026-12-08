@@ -204,6 +204,16 @@ function intradayOfDays(candles: readonly StockCandlestick[], inRange: (dateKey:
 /** 一周至多几个交易日：周 K 的多日分时与它的量比基准都按这个数取。 */
 export const WEEK_TRADING_DAYS = 5
 
+/**
+ * `timeMillis` 所在上海自然月的起止：本月 1 日上海零点到下月 1 日上海零点（左闭右开）。
+ * 上海零点 = UTC 前一天 16:00；Date.UTC 的月份溢出自动进位到下一年。
+ */
+export function shanghaiMonthRange(timeMillis: number): { start: number; end: number } {
+  const [year, month] = shanghaiClock(timeMillis).dateKey.split('-').map(Number) as [number, number]
+  const monthStart = (offset: number) => Date.UTC(year, month - 1 + offset, 1) - 8 * 60 * 60 * 1000
+  return { start: monthStart(0), end: monthStart(1) }
+}
+
 function shanghaiClock(timestampMillis: number) {
   const parts = Object.fromEntries(
     SHANGHAI_CLOCK_FORMATTER

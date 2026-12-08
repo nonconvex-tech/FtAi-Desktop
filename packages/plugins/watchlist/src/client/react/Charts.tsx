@@ -114,6 +114,12 @@ export interface ChartProps {
   onRange?(value: StockChartCandleRange): void;
   zoom?: StockChartZoomRange | null | undefined;
   onZoom?(value: StockChartZoomRange | null): void;
+  /**
+   * 要缩放到的时间段 [start, end)（毫秒），如月 K 双击跳到日 K 的那个月：已加载的 K 线不够早时往前翻页，
+   * 覆盖到或翻到头后经 onZoom 缩放到落在这段里的 K 线，再 onFocused 让调用方清掉；这段里没有 K 线时只清不缩放。
+   */
+  focus?: { start: number; end: number } | null | undefined;
+  onFocused?(): void;
   days?: WatchlistIntradayDays;
   security?: SecurityInfo | undefined;
   quote?: IntradayQuote | undefined;
@@ -214,6 +220,37 @@ export function Chart(props: ChartProps) {
         maIndicators,
       ],
     );
+  useEffect(() => {
+    const focus = props.focus;
+    if (!focus || !paged || block.status !== "ready") return;
+    if (block.data?.kind !== "candlesticks") return;
+    const candles = block.data.candles;
+    const zoomTo = () => {
+      const first = candles.findIndex((c) => c.closeTimeMillis >= focus.start);
+      const last = candles.findLastIndex((c) => c.closeTimeMillis < focus.end);
+      // dataZoom 的百分比按 (根数 − 1) 取比例，与图表控制器一致。
+      const axisEnd = Math.max(candles.length - 1, 1);
+      if (first >= 0 && last >= first)
+        props.onZoom?.({
+          start: (first / axisEnd) * 100,
+          end: (last / axisEnd) * 100,
+        });
+      props.onFocused?.();
+    };
+    if (candles[0] && candles[0].closeTimeMillis > focus.start) {
+      // 别的翻页在途时先等它：落地后 block.data 与 loadingEarlier 都会变、重跑这里，否则会只缩放到这个月的一部分。
+      if (pages.loadingEarlier) return;
+      // 翻到更早的页会换掉 block.data、重跑这里；没翻出来（到头、失败）就按已有的缩放。
+      let live = true;
+      void pages.loadEarlier().then((more) => {
+        if (live && !more) zoomTo();
+      });
+      return () => {
+        live = false;
+      };
+    }
+    zoomTo();
+  }, [props.focus, block.status, block.data, pages.loadingEarlier]);
   const panes = useMemo(
     () =>
       intraday

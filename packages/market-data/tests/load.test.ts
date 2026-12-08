@@ -15,6 +15,7 @@ import {
   STOCK_TRADING_STATUSES,
   quoteDataTimeMillis,
   resolveChinaMarketStatus,
+  shanghaiMonthRange,
   StockMarketError,
   type FtaiMarketRemote,
 } from '../src/index.ts'
@@ -658,4 +659,14 @@ test('量比基准可以截至历史某一天', async () => {
   respondWith([])
   await loadIntradayVolumeBase('600519.SH', 6, undefined, 1234)
   expect(lastCall().args[1]).toEqual({ interval: 'Minute5', limit: 500, adjust: 'None', untilTsMillis: 1234 })
+})
+
+test('shanghaiMonthRange spans Shanghai midnights and rolls December into the next year', () => {
+  // 2026-12-31 23:30 上海 = 2026-12-31 15:30 UTC
+  expect(shanghaiMonthRange(Date.UTC(2026, 11, 31, 15, 30))).toEqual({
+    start: Date.parse('2026-12-01T00:00:00+08:00'),
+    end: Date.parse('2027-01-01T00:00:00+08:00'),
+  })
+  // 2026-03-01 00:30 上海仍是 UTC 的 2 月 28 日，应归 3 月
+  expect(shanghaiMonthRange(Date.UTC(2026, 1, 28, 16, 30)).start).toBe(Date.parse('2026-03-01T00:00:00+08:00'))
 })
