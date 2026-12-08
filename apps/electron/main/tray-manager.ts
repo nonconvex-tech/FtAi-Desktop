@@ -1,4 +1,5 @@
 import {
+  app,
   Menu,
   MenuItemConstructorOptions,
   nativeImage,
@@ -217,6 +218,10 @@ export class TrayManager {
 
     if (win.isMinimized()) win.restore();
     if (!win.isVisible()) win.show();
+    // macOS 上从菜单栏托盘点菜单项时 FtAi 不是活跃应用，`win.focus()` 只把窗口排到本应用的最前面，
+    // 不一定把应用激活到别的应用之上，窗口仍被盖住。所以先抢一次激活，再聚焦窗口。
+    // 只在 macOS 上这样做：Windows 与 Linux 的 `app.focus` 语义不同，那里照旧只聚焦窗口。
+    if (process.platform === "darwin") app.focus({ steal: true });
     win.focus();
   }
 

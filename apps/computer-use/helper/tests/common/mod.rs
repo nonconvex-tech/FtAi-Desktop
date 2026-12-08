@@ -127,6 +127,9 @@ struct NodeData {
     ignores_keyboard: bool,
     /// 按选区编辑文字的文本框：写 AXSelectedText 时替换选区、插入点停在新文字后面。
     text_model: bool,
+    /// 收到 AX 动作时（执行之前）调一次，参数是动作名。测试据此在「准备动作（如 `AXRaise`）发生的那一刻」
+    /// 翻转自己的状态（如调用方断开），按假系统收到了什么驱动。只由 `FakeNode::on_action` 设，默认没有。
+    action_hook: Option<Arc<dyn Fn(&str) + Send + Sync>>,
 }
 
 /// 假节点换算字符位置的方式。
@@ -370,6 +373,11 @@ impl AxNode for FakeNode {
 
     fn perform_action(&self, action: &str) -> Result<(), AxError> {
         std::thread::sleep(self.delay());
+        // 钩子先取出来、放开节点的锁再调：钩子里可能还要读这个节点。没设钩子时什么都不变。
+        let hook = self.0.lock().unwrap().action_hook.clone();
+        if let Some(hook) = hook {
+            hook(action);
+        }
         let mut data = self.0.lock().unwrap();
         data.performed.push(action.to_string());
         if let Some((front, bundle)) = data.brings_front.clone() {
@@ -689,6 +697,11 @@ impl FakeNode {
     /// 命中测试拿到它时判成「不在请求的窗口里」（`belongs_to_window` 回 `false`）。
     pub fn set_outside_window(&self) {
         self.0.lock().unwrap().outside_window = true;
+    }
+
+    /// 这个节点收到 AX 动作时（执行之前）调 `hook`，参数是动作名（见 `NodeData::action_hook`）。
+    pub fn on_action(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
+        self.0.lock().unwrap().action_hook = Some(Arc::new(hook));
     }
 
     /// 在这个节点上执行过的 AX 动作。
@@ -1278,6 +1291,7 @@ impl NodeBuilder {
             layout,
             brings_front: self.brings_front,
             chromium_page: self.chromium_page,
+            action_hook: None,
         })))
     }
 }
@@ -1702,8 +1716,8 @@ pub struct FakeSystem {
     pub posted_texts: Arc<Mutex<Vec<(i32, String)>>>,
     /// `post_key` 真的投出去的流水。
     pub posted_keys: Arc<Mutex<Vec<(i32, KeyName, Vec<KeyModifier>)>>>,
-    /// 定向投的回车、Tab、空格、退格（不带修饰键）落进焦点元素。默认不落：
-    /// 实机上新建的文档窗口就是这样，键投进进程却被丢掉。
+    /// 定向投的回车、Tab、空格、退格（不带修饰键）落进焦点元素。默认不落：修复前实机上新建的
+    /// 文档窗口就是这样（键投进进程却被丢掉），现在代表投了键回读没变的情形。
     named_keys_land: bool,
     /// `post_key_global` 真的投出去的流水。与 `posted_keys` 分开记：这是两条不同性质的
     /// 通道，混在一起就验不出「组合键到底走了哪条」。
@@ -1816,6 +1830,12 @@ pub struct FakeSystem {
     pub top_at_delivery: Arc<Mutex<Vec<Option<u32>>>>,
     /// 程序坞图标在屏幕上的范围：对程序坞做 AX 命中测试时，落在里面的点算「点在图标上」。
     pub dock_icons: Vec<Rect>,
+    /// 用户还要忙几轮：设了就不看 `idle`，每被问一次「最近有没有键鼠输入」减一，减到 0 起一律回「没有」。
+    /// 「忙 N 次之后不忙」：不用真实时间就能造出「等了几轮、用户停手」。默认 `None`（照 `idle`）。
+    pub busy_rounds: Arc<Mutex<Option<usize>>>,
+    /// 每次被问「最近有没有键鼠输入」之后调一次，参数是这次的回答。测试据此在「开始等」「等完那一刻」
+    /// 翻转自己的状态（如调用方断开、托盘菜单关上），按假系统被问到了什么驱动。默认没有。
+    pub on_input_query: Arc<Mutex<Option<Box<dyn FnMut(bool) + Send>>>>,
 
     // ---------- 画中画：按窗口取流、真实屏幕上的光标 ----------
     /// 取流与光标的共享状态。服务拿走假系统之后，测试经 `view_handles()` 克隆出来的句柄改窗口状态、看记录。
@@ -2256,8 +2276,22 @@ impl FakeSystem {
             activation_times: Arc::new(Mutex::new(Vec::new())),
             top_at_delivery: Arc::new(Mutex::new(Vec::new())),
             dock_icons: Vec::new(),
+            busy_rounds: Arc::new(Mutex::new(None)),
+            on_input_query: Arc::new(Mutex::new(None)),
             view: FakeView::default(),
         }
+    }
+
+    /// 用户再忙 `rounds` 轮就停手（见 `busy_rounds`）。
+    pub fn busy_for_rounds(self, rounds: usize) -> Self {
+        *self.busy_rounds.lock().unwrap() = Some(rounds);
+        self
+    }
+
+    /// 每次被问「最近有没有键鼠输入」之后调 `hook`，参数是这次的回答（见 `on_input_query`）。
+    pub fn when_input_queried(self, hook: impl FnMut(bool) + Send + 'static) -> Self {
+        *self.on_input_query.lock().unwrap() = Some(Box::new(hook));
+        self
     }
 
     /// 取流与光标的共享句柄：服务拿走假系统之前克隆出来。
@@ -3350,7 +3384,19 @@ impl System for FakeSystem {
     /// 判据换成「最近有没有外部输入」之后，假系统的开关仍然是 `idle`：
     /// 小于窗口就表示用户刚动过，`f64::INFINITY` 表示一直没动。
     fn user_input_recent(&self) -> bool {
-        *self.idle.lock().unwrap() < cu_helper::system::USER_ACTIVE_SECONDS
+        // 设了「还忙几轮」就按它答，否则照旧看 `idle`。两样都没设时与原来完全一样。
+        let recent = match self.busy_rounds.lock().unwrap().as_mut() {
+            Some(left) => {
+                let busy = *left > 0;
+                *left = left.saturating_sub(1);
+                busy
+            }
+            None => *self.idle.lock().unwrap() < cu_helper::system::USER_ACTIVE_SECONDS,
+        };
+        if let Some(hook) = self.on_input_query.lock().unwrap().as_mut() {
+            hook(recent);
+        }
+        recent
     }
 
     fn user_mouse_recent(&self) -> bool {

@@ -136,12 +136,16 @@ impl AttachmentStore {
             .join("request-images")
             .join(&variant[..2])
             .join(&variant);
-        let _permit = self
+        let permit = self
             .compression
-            .acquire()
+            .clone()
+            .acquire_owned()
             .await
             .expect("the semaphore is never closed");
         tokio::task::spawn_blocking(move || {
+            // 许可随阻塞任务持有，到变换真正做完才放：组装上下文能被停止打断，打断时外层 future 被丢掉，阻塞线程上的变换却
+            // 照样跑完；许可挂在外层的话会提前放掉，停止后马上重发就会有超过上限的变换同时在跑
+            let _permit = permit;
             let source = raster::inspect(&data).ok_or_else(|| {
                 AttachmentError::new(
                     AttachmentErrorCode::InvalidImage,

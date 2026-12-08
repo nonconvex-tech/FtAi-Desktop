@@ -2461,6 +2461,116 @@ async fn cancelling_an_attempt_ends_its_frames_after_the_event() {
     session_shapes::check(home.path());
 }
 
+/// 取消请求的查询：驱动在跑、没取消时为假；点停止之后、驱动退出之前为真；驱动退出后为假。
+#[tokio::test(flavor = "current_thread")]
+async fn cancel_requested_lasts_from_stop_until_the_driver_exits() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (url, _gateway) = start_gateway().await;
+    let (app, engine) = engine(
+        home.path(),
+        workspace.path(),
+        &url,
+        ModelApi::OpenaiCompletions,
+    )
+    .await;
+    let (reached, _holding) = hold_pre_step(&app, 1);
+    let id = "session-cancel-requested";
+    let session = engine.create(id, None).await.unwrap();
+    let mut follow = session.follow(session.last_seq());
+    turn::prompt(&engine, prompt(id)).await.unwrap();
+    // 超时只防挂死：等不到第一步的准备即失败
+    tokio::time::timeout(Duration::from_secs(10), reached.notified())
+        .await
+        .expect("the first pre-step was not reached");
+    assert!(session.running());
+    assert!(!session.cancel_requested());
+    turn::cancel(&engine, id).unwrap();
+    // 单线程的测试运行时里，到下一个 await 之前驱动不会被调度：它还没退出
+    assert!(session.running());
+    assert!(session.cancel_requested());
+    follow_until_idle(&mut follow).await;
+    assert!(!session.running());
+    assert!(!session.cancel_requested());
+    session_shapes::check(home.path());
+}
+
+/// 测试替它登记消息投影的第三方插件记录类型。
+const HELD_RECORD: &str = "plugin:test/held";
+
+/// 一步发请求前，插件的消息投影迟迟给不出结论时停止：这次请求不发，这一步记一条 `assistant/attempt`，这一轮以用户停止
+/// 收尾、写下 `turn/end`，会话回到空闲。
+#[tokio::test]
+async fn stop_while_the_message_projection_is_pending_ends_the_turn_unsent() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (url, gateway) = start_gateway().await;
+    let (app, engine) = engine(
+        home.path(),
+        workspace.path(),
+        &url,
+        ModelApi::OpenaiCompletions,
+    )
+    .await;
+    // 插件的消息投影：一被要结论就通知测试，之后一直不答复
+    let reached = Arc::new(tokio::sync::Notify::new());
+    let notify = reached.clone();
+    let project: ftai_ext::Callback = Arc::new(move |_: Value| {
+        let notify = notify.clone();
+        async move {
+            notify.notify_one();
+            futures::future::pending::<anyhow::Result<Value>>().await
+        }
+        .boxed()
+    });
+    engine
+        .message_projections()
+        .register(&app.context().child("projection"), HELD_RECORD, project)
+        .unwrap();
+    // 这种记录到第一步的 `agent/pre-step` 里才记下：每步前的压缩先投影过、那时还没有它，所以投影第一次被要结论
+    // 落在发请求前的那一段里
+    let listener = app.context().child("listener");
+    let shared = engine.clone();
+    listener.on_waterfall::<PreStepPoint, _, _>(move |input: PreStep, next| {
+        let engine = shared.clone();
+        async move {
+            if input.step == 1 {
+                engine
+                    .append_plugin_record(&input.agent.id, HELD_RECORD, json!({}))
+                    .unwrap();
+            }
+            next.run(input).await
+        }
+    });
+    let id = "session-stop-projection";
+    let session = engine.create(id, None).await.unwrap();
+    let mut follow = session.follow(-1);
+    turn::prompt(&engine, prompt(id)).await.unwrap();
+    // 超时只防挂死：等不到投影被要结论即失败
+    tokio::time::timeout(Duration::from_secs(10), reached.notified())
+        .await
+        .expect("the message projection was not asked");
+    turn::cancel(&engine, id).unwrap();
+    let events = events_of(&follow_until_idle(&mut follow).await);
+    assert_eq!(
+        find(&events, "turn/end")["data"]["reason"],
+        json!({ "kind": "aborted", "reason": { "kind": "user" } })
+    );
+    // 这一步记的是 assistant/attempt、没有回复，模型网关没收到请求
+    assert_eq!(
+        find(&events, "assistant/attempt")["data"]["step"],
+        find(&events, "step/start")["data"]["step"]
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["type"] == "assistant/message")
+    );
+    assert!(gateway.requests.lock().unwrap().is_empty());
+    assert!(!session.running());
+    session_shapes::check(home.path());
+}
+
 #[tokio::test]
 async fn a_failed_turn_reports_agent_error_before_turn_end() {
     let home = tempfile::tempdir().unwrap();

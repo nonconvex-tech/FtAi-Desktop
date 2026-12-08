@@ -19,8 +19,9 @@
 //! turn/end（completed / max-tokens / aborted / error；agent/pre-step 否决时 blocked；宿主退出时 interrupted）
 //! ```
 //!
-//! 取消在等模型、等重试、等审批、执行工具几处生效：流到一半的回复留下已输出的正文与推理（`interrupted`），没有结果的
-//! 工具调用补上取消的结果，再以 aborted 结束这一轮，日志保持闭合。用户的输入不丢：开轮之前就取消的，这一轮不开，输入留在队列；
+//! 取消在发请求前的准备（插件的消息投影、组装上下文）、等模型、等重试、等审批、执行工具几处生效：
+//! 流到一半的回复留下已输出的正文与推理（`interrupted`），没有结果的工具调用补上取消的结果，再以 aborted 结束这一轮，
+//! 日志保持闭合。用户的输入不丢：开轮之前就取消的，这一轮不开，输入留在队列；
 //! 认领之后、写进对话之前取消的，放回队列最前面；写进对话之后取消的，留在对话里。
 //! 每步开始前与请求超出上下文窗口时的压缩见 crate::compaction。工具调用按并发方式分组执行（`run_group`）。会话标题见 crate::title。
 //!
@@ -1817,12 +1818,40 @@ impl Turn<'_> {
     /// 正文与推理记成 `interrupted` 的回复，什么都没流出来记 `assistant/attempt`（同 0.12 的 AssistantStreamAttempt 收尾）。
     async fn attempt(&mut self, step: u64, selected: &Selected) -> anyhow::Result<Attempt> {
         let mut live = LiveAttempt::new(self.engine, self.session, self.turn, step);
+        // 通知界面开始不放进下面可取消的一段：对插件公开的帧顺序要求 start 先于 end，放进去的话一进来就已取消时 start
+        // 会被跳过、只剩收尾发的 end。现有的监听者（TS 插件的桥接、远程控制）都立即返回，这里不会久等；监听者若卡住，
+        // 这里与收尾发 end 一样会等它，打断 start 也救不了这一轮
         live.start().await;
         let mut chunks = Chunks::new(selected.route.model.api);
-        // 插件的消息投影先追上日志：等不到它的结论时这次请求不发，不按原文发给模型
-        let Some(projected) =
-            or_cancelled(&mut self.cancel, self.engine.project_messages(self.session)).await
-        else {
+        let engine = self.engine;
+        let session = self.session;
+        let attachments = engine.ctx.get(ATTACHMENTS);
+        let images = selected.route.model.images;
+        let adapter = selected.route.extras.adapter.is_some();
+        // 插件的消息投影与组装上下文（读附件、压缩图片，要排队等阻塞线程）都可能久等，放在同一段里都能被停止打断，
+        // 卡在其中任何一处时停止照样生效，这一轮不会一直结束不了。被打断时这次请求不发，与等模型时取消、什么都没流出来
+        // 一样记 assistant/attempt
+        let prepared = or_cancelled(&mut self.cancel, async {
+            // 插件的消息投影先追上日志：等不到它的结论时这次请求不发，不按原文发给模型
+            let projected = engine.project_messages(session).await;
+            let events = session.model_events();
+            // 附件读不出来、图片超过预算时不发请求，同 0.12 适配器在转换时失败：记 assistant/attempt，交给请求失败的处理。
+            // 自带流式实现的路由不用协议层的上下文，图片由它自己读
+            let built = match projected {
+                Err(failure) => Err(failure.into()),
+                Ok(()) if adapter => Ok(Default::default()),
+                Ok(()) => {
+                    let projection = Projection {
+                        attachments: attachments.as_deref(),
+                        images,
+                    };
+                    context::build(&events, projection).await
+                }
+            };
+            (events, built)
+        })
+        .await;
+        let Some((events, built)) = prepared else {
             live.settle(
                 "assistant/attempt",
                 json!({ "turn": self.turn, "step": step }),
@@ -1830,21 +1859,7 @@ impl Turn<'_> {
             .await?;
             return Ok(Attempt::Cancelled);
         };
-        let events = self.session.model_events();
-        let attachments = self.engine.ctx.get(ATTACHMENTS);
-        let projection = Projection {
-            attachments: attachments.as_deref(),
-            images: selected.route.model.images,
-        };
         let generator = self.engine.generator();
-        let adapter = selected.route.extras.adapter.is_some();
-        // 附件读不出来、图片超过预算时不发请求，同 0.12 适配器在转换时失败：记 assistant/attempt，交给请求失败的处理。自带流式实现的路由
-        // 不用协议层的上下文，图片由它自己读
-        let built = match projected {
-            Err(failure) => Err(failure.into()),
-            Ok(()) if adapter => Ok(Default::default()),
-            Ok(()) => context::build(&events, projection).await,
-        };
         let mut built = match built {
             Ok(built) => built,
             Err(error) => {
@@ -2822,10 +2837,7 @@ pub(crate) fn send(
     target: Target,
 ) -> anyhow::Result<()> {
     engine.presets.ensure_available(session)?;
-    let after_abort = {
-        let state = session.state.lock().unwrap();
-        state.running && state.cancel.as_ref().is_some_and(|cancel| *cancel.borrow())
-    };
+    let after_abort = session.cancel_requested();
     let target = if after_abort {
         Target::NextTurn
     } else {

@@ -45,6 +45,7 @@ pub mod session_grants;
 pub mod tools;
 mod view_runtime;
 pub mod views;
+pub mod window_fate;
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -83,13 +84,17 @@ use crate::catalog::AppClass;
 use crate::gate::{DenyReason, Gate, GateFacts, GrantBook, GrantStore, decide};
 use crate::grants::AppPermissionStore;
 use crate::helper::{Delivery, HelperClient, HelperError, not_sent};
-use crate::occupancy::{Busy, CallRefusal, InUse, Lease, Occupancy};
+use crate::occupancy::{
+    Busy, CallRefusal, InUse, Lease, Occupancy, OwnerRun, OwnerTurn, owner_turn_state,
+    retires_views,
+};
 use crate::permissions::{Action, GrantScope, PermissionOutcome, read_only_outcome};
 use crate::relocate::{Launcher, SystemBundles};
 use crate::resend::{may_have_happened, resendable};
 use crate::result::{ModelResult, Part, ax_text, content_nonce, failure, failure_text};
 use crate::session_grants::{allows, is_grant_record, session_grants};
 use crate::view_runtime::{AfterCall, Observed, ViewJob, Views, frames_stream, views_stream};
+use crate::window_fate::{WindowFate, WindowNextStep, window_fate};
 
 /// 给界面的 remote 命名空间：`ftaiComputerUse.listAppPermissions` 等。
 pub const NAMESPACE: &str = "ftaiComputerUse";
@@ -641,7 +646,8 @@ pub fn plugin() -> PluginSpec {
         //
         // 看 `session/event` 里的 `turn/end`，不用 `agent/turn-stopping`：核心只在正常的停止点发后者，被用户停掉
         // 或出错结束的轮次不经过它，占用就一直留着，别的对话一直报 `computer_busy`。`turn/end` 每一轮都会落盘，
-        // 而且在这一轮真正结束之后才记；停止点之后有插话、同一轮再走一步时，占用也不会被提前放掉。
+        // 而且在这一轮真正结束之后才记；停止点之后有插话、同一轮再走一步时，占用也不会被提前放掉。没写下 `turn/end`
+        // 就结束或卡住的轮次，由别的对话取锁时核对回收（见 `ComputerUse::acquire_reclaiming`）。
         let ending = Arc::downgrade(&service);
         ctx.on::<SessionEventPoint, _, _>(move |notice: SessionEventNotice| {
             if notice.event["type"] == "turn/end"
@@ -1173,7 +1179,7 @@ impl ComputerUse {
                         }
                     }
                     // 别的对话占着的窗口标出来，模型好换一个窗口做；自己占的不标。按占用表的快照标：占用方那一轮
-                    // 刚结束、`turn/end` 的通知还在排队时会多标一会儿，模型真去用它时取锁会核对放掉。
+                    // 其实已经结束或用户已经停止时会多标一会儿，模型真去用它时取锁会核对回收。
                     let taken = self.occupancy.others(&exec.agent.id, &args.args.bundle_id);
                     render_windows(&args.args.bundle_id, &list, &taken)
                 }
@@ -1632,14 +1638,15 @@ impl ComputerUse {
                 Some(ErrorCode::WindowBusy) => {
                     let window_id = error.data.as_ref().and_then(|data| data.window_id);
                     // 交给小程序的 `others` 不核对占用方的轮次（见 `Occupancy::others`）：挡住的窗口的占用方那一轮
-                    // 其实已经结束、`turn/end` 的通知还在排队时，放掉它，按新的占用表再发一次。小程序回 `window_busy`
+                    // 其实已经结束（`turn/end` 的通知还在排队，或没写下 `turn/end` 就结束）、或用户已经停止时，
+                    // 按核对结果回收它（见 `Self::owner_turn_state_of`），按新的占用表再发一次。小程序回 `window_busy`
                     // 时一项都没按，重发不会把动作做两遍。只重发一次。
                     if !reclaimed
                         && let Some(window_id) = window_id
                         && let Some(current) = caller.as_mut()
-                        && self
-                            .occupancy
-                            .reclaim(window_id, |owner, turn| self.turn_ended(owner, turn))
+                        && self.occupancy.reclaim(window_id, |owner, turn| {
+                            self.owner_turn_state_of(owner, turn)
+                        })
                     {
                         reclaimed = true;
                         current.others = self
@@ -1652,22 +1659,34 @@ impl ComputerUse {
                         window_id,
                     ));
                 }
-                // 占用方自己的调用回「窗口不可用」：可能是窗口关掉了，也可能只是最小化了、辅助功能一时读不到。
-                // 再问一次小程序这个应用现有的窗口，确实不在了才放掉自己的锁；还在或问不到都不放。窗口关掉没有
-                // 通知，不放的话别的对话要等到这一轮结束才用得上同一个窗口号。给模型的错误照旧。
+                // 回「窗口不可用」：可能是窗口关掉了，也可能只是最小化了、不在当前桌面、辅助功能一时读不到。
+                // 知道窗口号与调用方就再问一次小程序这个应用现有的窗口，判出窗口怎么了（`window_fate`）：
+                // - 放锁只在窗口确实关了、且这次调用持有租约（占用方自己的调用）时：窗口关掉没有通知，不放的话
+                //   别的对话要等到这一轮结束才用得上同一个窗口号。最小化、不在当前桌面的窗口还是这个对话在用的，
+                //   问不到的宁可多占一会儿，都不放；
+                // - 最小化单独指路：原来的提示说「窗口已关或窗口号错了」，模型会去列窗口、换窗口，而恢复之后
+                //   同一个窗口号就能接着用。其余情况照旧。错误码不变。
                 Some(ErrorCode::WindowUnavailable) => {
+                    let (Some(window_id), Some(current)) =
+                        (window_argument(&params), caller.as_ref())
+                    else {
+                        return Err(CallFailure::Helper(error));
+                    };
+                    let bundle_id = bundle_argument(&params);
+                    let fate = self.query_window_fate(current, bundle_id, window_id).await;
                     // 带租约的调用都带着 `caller`：放的是本会话自己的锁。
-                    if lease.is_some()
-                        && let Some(window_id) = window_argument(&params)
-                        && let Some(caller) = &caller
-                        && self
-                            .window_gone(caller, bundle_argument(&params), window_id)
-                            .await
-                    {
+                    if fate.releases_lock() && lease.is_some() {
                         self.occupancy
-                            .release_window(&caller.conversation, window_id);
+                            .release_window(&current.conversation, window_id);
                     }
-                    return Err(CallFailure::Helper(error));
+                    return Err(match fate.next_step() {
+                        WindowNextStep::RestoreWindow => CallFailure::WindowMinimized {
+                            error,
+                            bundle_id: bundle_id.to_string(),
+                            window_id,
+                        },
+                        WindowNextStep::ListWindows => CallFailure::Helper(error),
+                    });
                 }
                 _ => return Err(CallFailure::Helper(error)),
             }
@@ -1752,6 +1771,9 @@ impl ComputerUse {
         match lease {
             Some(lease) => {
                 let cancel = lease.cancelled();
+                // 每次调用独占一条连接（`call_from` 里新建，不复用）。停止时走 `cancel` 这一支、丢掉 `call`，连接随之
+                // 关闭；小程序据此放弃还没投递的那一步（如短抢前台前还在等用户停手的按键），不会在停止之后补做。
+                // 「丢掉调用即关闭连接」由契约测试 `tests/hangup_contract.rs` 锁住，别改成复用连接或把调用挪到别处继续跑。
                 tokio::select! {
                     reply = &mut call => reply.map_err(CallFailure::Helper),
                     () = cancel => Err(CallFailure::Stopped),
@@ -1923,7 +1945,10 @@ impl ComputerUse {
             .call_helper(Method::PermissionsStatus, json!({}), None, None)
             .await
             .map_err(|error| match error {
-                CallFailure::Helper(error) => RemoteError::internal(error.message),
+                // 权限查询不带窗口号，不会判出最小化；真回了也只是这次没查成。
+                CallFailure::Helper(error) | CallFailure::WindowMinimized { error, .. } => {
+                    RemoteError::internal(error.message)
+                }
                 CallFailure::Unanswered(_, message) => RemoteError::internal(message),
                 CallFailure::Stopped => {
                     RemoteError::new("stopped", "the user stopped computer use")
@@ -2069,7 +2094,7 @@ impl ComputerUse {
         }
     }
 
-    /// 调用前取一个窗口的锁。别的会话占着时，先核对它那一轮是不是其实已经结束（见 [`Self::acquire_reclaiming`]）；
+    /// 调用前取一个窗口的锁。别的会话占着时，先核对它那一轮此刻的状况（见 [`Self::acquire_reclaiming`]）；
     /// 还占着就问小程序这个应用现有的窗口，窗口已经关掉了就放掉它的锁再取一次。
     ///
     /// 窗口关掉没有通知：占用方自己再用它时小程序会回 `window_unavailable`（`call_helper` 里放锁），没人再用它时
@@ -2087,8 +2112,9 @@ impl ComputerUse {
             Err(busy) => busy,
         };
         if !self
-            .window_gone(&self.caller_of(exec), &busy.bundle_id, busy.window_id)
+            .query_window_fate(&self.caller_of(exec), &busy.bundle_id, busy.window_id)
             .await
+            .releases_lock()
         {
             return Err(busy);
         }
@@ -2096,11 +2122,15 @@ impl ComputerUse {
         self.acquire_reclaiming(session_id, turn, window_id, bundle_id)
     }
 
-    /// 取一个窗口的锁。别的会话占着时，先同步核对它那一轮是不是其实已经结束，结束了就当场放掉再取一次。
+    /// 取一个窗口的锁。别的会话占着时，先同步核对它那一轮此刻的状况（见 [`Self::owner_turn_state_of`]）：已经结束的当场放掉、
+    /// 用户已经停止的照托盘「停止」处理，再取一次；还在跑照常报忙。
     ///
     /// 占用平时在 `turn/end` 的会话事件里释放，那条通知经会话的分发队列异步送达：界面已经显示那个对话停了，
     /// 通知可能还在排队，这时别的对话来用这个窗口会被白白挡住（评审实测）。`turn/end` 一记下就在会话的
     /// 内存事件里，比通知早，这里读得到。轮次之外调用留下的、按已结束的轮次记的占用，也在这里放掉。
+    ///
+    /// 只看 `turn/end` 还不够：那一轮没写下 `turn/end` 就结束了（驱动已经退出，或者在跑的已是更晚的一轮），
+    /// 或者用户点了停止、驱动却卡在某处迟迟不退出，占用都会一直挂着，别的对话一直被挡回。所以还要看驱动的状况。
     fn acquire_reclaiming(
         &self,
         session_id: &str,
@@ -2116,39 +2146,62 @@ impl ComputerUse {
             window_id,
             bundle_id,
             &app_name,
-            |owner, owner_turn| self.turn_ended(owner, owner_turn),
+            |owner, owner_turn| self.owner_turn_state_of(owner, owner_turn),
         )
     }
 
-    /// 这个窗口已经不在了：小程序列出的这个应用现有窗口里没有它（应用退出了也算）。
-    /// 问不到时按还在处理：宁可多报一次忙、多占一会儿，也不把还在用的窗口放掉。
+    /// 再问一次小程序这个应用现有的窗口，判断这个窗口怎么了（见 [`window_fate()`]）：列表里没有它就是不在了
+    /// （应用退出了也算）。列窗口失败、回复解析不了都按没问到（`Unknown`）：不放锁，宁可多报一次忙、多占一会儿，
+    /// 也不把还在用的窗口放掉。
     ///
     /// 直接走 `call_reconnecting`、不经 `call_helper`：列窗口不过让路，不会回 `user_interacting`；`call_helper` 回
     /// `window_unavailable` 时要来问这里，经它会绕回自己。
-    async fn window_gone(&self, caller: &Caller, bundle_id: &str, window_id: u32) -> bool {
+    async fn query_window_fate(
+        &self,
+        caller: &Caller,
+        bundle_id: &str,
+        window_id: u32,
+    ) -> WindowFate {
         let params = json!({ "bundle_id": bundle_id });
-        match self
+        let list = match self
             .call_reconnecting(Method::AppWindows, params, None, Some(caller))
             .await
         {
-            Ok(value) => serde_json::from_value::<AppWindowsResult>(value).is_ok_and(|list| {
-                !list
-                    .windows
-                    .iter()
-                    .any(|window| window.window_id == window_id)
-            }),
-            Err(_) => false,
-        }
+            Ok(value) => serde_json::from_value::<AppWindowsResult>(value).ok(),
+            Err(_) => None,
+        };
+        window_fate(list.as_ref().map(|list| list.windows.as_slice()), window_id)
     }
 
-    /// 会话 `owner` 的第 `owner_turn` 轮（或更晚的一轮）在会话事件里已经有 `turn/end` 了。
-    fn turn_ended(&self, owner: &str, owner_turn: u64) -> bool {
-        session_events(&self.engine, owner).iter().any(|event| {
-            event["type"] == "turn/end"
-                && event["data"]["turn"]
-                    .as_u64()
-                    .is_some_and(|ended| ended >= owner_turn)
-        })
+    /// 会话 `owner` 的第 `owner_turn` 轮此刻的状况（见 [`occupancy::owner_turn_state`]）。只在别的对话取锁报忙时问，
+    /// 问完占用模块按结果处置；要回收的是没写下 `turn/end` 的一轮或已停止的一轮时，这里一并收起它在画中画里的卡片与
+    /// 操控光标（见 [`occupancy::retires_views`]，同托盘「停止」）。
+    ///
+    /// 只看宿主内存里的会话（`live`），不用 `session` 从磁盘读进来：不在内存里的会话不可能有驱动在跑，
+    /// 白白读一遍还会把它留在内存里。
+    fn owner_turn_state_of(&self, owner: &str, owner_turn: u64) -> OwnerTurn {
+        let (events, run) = match self.engine.live(owner) {
+            None => (Vec::new(), None),
+            Some(session) => {
+                // 先读驱动状况、后读事件：几次读不在同一把锁里，事件只会往后加。这样读到的取消若属于更晚开出的一轮，
+                // 它的 `turn/start` 一定在随后读的事件里，不会把更晚一轮的取消当成占用那一轮的停止。剩下的偏差都无害：
+                // 驱动出错退出、又为排队的输入重新拉起，新一轮写下 `turn/start` 之前就被取消，会判成已停止，效果同已结束；
+                // 读完驱动状况驱动才退出，会判成还在跑，这次照常报忙，下次取锁再回收。
+                let run = OwnerRun {
+                    running: session.running(),
+                    cancel_requested: session.cancel_requested(),
+                };
+                (session.events_json(), Some(run))
+            }
+        };
+        let state = owner_turn_state(&events, owner_turn, run);
+        if retires_views(&events, owner_turn, state) {
+            self.views.enqueue(ViewJob::TurnStopped {
+                session_id: owner.to_string(),
+                turn: owner_turn,
+            });
+        }
+        state
     }
 
     /// 会话归档：丢掉这个会话所有还在等答复的审批与备好的拒绝结果，免得 `call_id` 一直被记着。
@@ -2365,6 +2418,13 @@ enum CallFailure {
     ConversationChanged(String),
     /// 窗口正被别的对话占着（小程序回 `window_busy`），带应用的显示名与小程序给的窗口号（可能没有）。
     WindowBusy(String, Option<u32>),
+    /// 小程序回 `window_unavailable`，再问一次窗口列表发现这个窗口只是最小化了（见 [`window_fate()`]）。
+    /// 带小程序原来的错误与请求里的包名、窗口号：给模型的提示要写出恢复窗口用的参数。
+    WindowMinimized {
+        error: HelperError,
+        bundle_id: String,
+        window_id: u32,
+    },
 }
 
 /// 参数里的窗口号：没有、不是数或超出窗口号的范围时为 `None`。
@@ -2420,6 +2480,23 @@ fn call_failure(tool_name: &str, error: CallFailure) -> ModelResult {
             failure(ErrorCode::ConversationChanged.as_str(), Some(&hint), None)
         }
         CallFailure::WindowBusy(app, window_id) => window_busy_failure(&app, window_id),
+        // 错误码仍是 `window_unavailable`，只换提示：直接写出工具名与参数，措辞与读状态那条路的最小化提示一致
+        // （`cu_protocol::render_state`）。模型看不到窗口状态，照原句会以为窗口关了、去列窗口换窗口。
+        CallFailure::WindowMinimized {
+            error,
+            bundle_id,
+            window_id,
+        } => {
+            let hint = format!(
+                "The window is minimized: call computer_restore_window (bundle_id={bundle_id:?}, \
+                 window_id={window_id}) to restore it. Then retry this step."
+            );
+            failure(
+                ErrorCode::WindowUnavailable.as_str(),
+                Some(&hint),
+                Some(&error.message),
+            )
+        }
         // 错误码都是 `timeout`：动作可能已经生效，先重读。等满时限的与小程序自己报的超时同一个说法；
         // 连接断了的说清是断了，不说「应用没及时响应」。
         CallFailure::Unanswered(delivery, message) => {
