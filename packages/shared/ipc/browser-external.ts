@@ -13,6 +13,7 @@ import type {
   ExternalReadResult,
   ExternalRestartResult,
   ExternalTabParams,
+  WebStoreProbeResult,
 } from "../browser/external/protocol";
 
 /**
@@ -84,6 +85,12 @@ export const browserExternalIpc = {
    * 不强制结束，由用户手动重启。打不开 Chrome 报 `chrome_open_failed`。
    */
   restartChrome: defineInvoke<void, { result: ExternalRestartResult }>("browser_external_restart_chrome"),
+  /**
+   * 探测能否访问 Chrome 应用商店：主进程请求一次应用商店的更新服务，按回应判定能访问 / 访问不了 / 条目未发布。
+   * 渲染进程**不带任何参数**：扩展 ID 与请求地址都由主进程决定。探测失败也以结果交回（`unreachable`），不作为 IPC 失败。
+   * 只在正式档、管理端开关开着时注册，随开关撤销；最多等 5 秒。
+   */
+  checkWebStore: defineInvoke<void, { result: WebStoreProbeResult }>("browser_external_check_web_store"),
   /** 推给所有窗口；带上扩展是否已装、扩展目录与宿主状态，界面无需再查一次。 */
   statusChanged: defineEvent<ExternalBrowserStatus>("browser_external_status_changed"),
   /**

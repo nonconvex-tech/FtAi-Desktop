@@ -4,11 +4,13 @@ import { browserExternalIpc } from "@shared/ipc/browser-external";
 import { IpcError, unwrapResult } from "@shared/ipc/result";
 import {
   ExternalBrowserError, parseTurnEndParams, type ExternalBrowserConnectionStatus, type ExternalBrowserStatus,
+  type ExternalInstallSource, type WebStoreProbeResult,
 } from "@shared/browser/external/protocol";
 import type { InvokeContract } from "@shared/ipc/contract";
+import type { BrowserChannel } from "../browser/external/channel";
 import { ChromeAgentController } from "../browser/external/chrome-agent-controller";
 import type { NativeHostManager } from "../browser/external/host-install";
-import { detectChromeExtension } from "../browser/external/extension-status";
+import { detectChromeExtension, scanChromeExtension } from "../browser/external/extension-status";
 import {
   findChromeApp, openChromeExtensionsPage, openChromeWebStore, openExtensionDownload,
 } from "../browser/external/chrome-pages";
@@ -32,6 +34,24 @@ async function expected<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * 状态的连接身份：已连接时是这一次连接（握手报上来的浏览器与扩展信息），其余为状态名。
+ * 扩展的实例 ID 跨 service worker 回收保留，单靠它分不出前后两次连接；断开时身份先变成 disconnected，前后两次连接因此分得开，
+ * 没有断开、直接被新连接接替时则按握手信息认出换没换扩展。
+ */
+function connectionIdentity(status: ExternalBrowserConnectionStatus): string {
+  if (status.state !== "connected") return status.state;
+  const { name, version, extensionVersion, instanceId } = status.browser;
+  return JSON.stringify([name, version, extensionVersion, instanceId]);
+}
+
+/** 正在读的一次安装方式：按哪个连接身份读、读完的 Promise，以及读完后是否已经挂上补推（见 push）。 */
+interface SourceReading {
+  identity: string;
+  done: Promise<void>;
+  repush: boolean;
+}
+
 export interface BrowserExternalIpcOptions {
   /** 开发版定位到的扩展目录；定位不到仓库时缺省，界面退回相对路径。 */
   extensionDirectory?: string;
@@ -44,6 +64,11 @@ export interface BrowserExternalIpcOptions {
    * 不给时两个通道不注册、状态里不带清单。`track` 把写清单记成在途写入：管理端关掉开关时等它写完再撤，关好之后不再写。
    */
   externalInstall?: { track: <T>(write: Promise<T>) => Promise<T> };
+  /**
+   * 探测能否访问 Chrome 应用商店（`checkWebStore` 通道）：只在正式档给，不给时通道不注册。
+   * 探测本身由调用方决定（请求商店更新服务并判定），这里只负责注册通道、合并同时到来的探测。
+   */
+  checkWebStore?: () => Promise<WebStoreProbeResult>;
 }
 
 /**
@@ -65,17 +90,33 @@ export function registerBrowserExternalIpc(
   let externalManifest = false;
   // Chrome 是否记着移除过：只在清单在、扩展没装时查（这时才会卡在「等 Chrome 安装」），其余情况为 false
   let externalRemoved = false;
+  // 已装扩展的安装方式；扩展没装或读不出来时没有
+  let installSource: ExternalInstallSource | undefined;
+  /**
+   * 在哪个连接身份下已经读过安装方式（{@link connectionIdentity}）；还没读过时为 undefined。推送时身份变了就作废。
+   * 未连接时每次查状态都要扫描磁盘算装没装，安装方式随那次扫描更新；
+   * 已连接时按连接缓存：Chrome 工具每次调用前都会查状态，每次都全量扫描 Chrome 配置太重，
+   * 而同一次连接里安装方式不会变（换安装方式要先移除扩展，连接随之断开），所以连上后第一次查状态时读一次，之后沿用。
+   * 推送换了身份时也在后台按新身份读一次（已连接；协议不符或断开而扩展仍算装着，见 push）。
+   * 未连接的身份（协议不符、断开）读过一次就记下，读没读到都算，见 readSource。
+   */
+  let sourceIdentity: string | undefined;
+  // 正在读的那一次：推送与已连接时的查询（设置页与 Chrome 工具挤在一起）共用，不重复扫描；身份变了时作废。
+  // 未连接时的查询要算装没装，自己全量扫描，不复用它
+  let sourceReading: SourceReading | undefined;
   let revision = 0;
   const externalInstall = options.externalInstall;
   // 扩展目录启动时算一次，查询和推送都带上；定位不到仓库时不带这个字段，界面退回相对路径
   const directory = options.extensionDirectory ? { extensionDirectory: options.extensionDirectory } : {};
-  // 下载信息是构建时定下的：两项查询和推送都必带，界面据此决定给下载按钮还是「这个版本没有提供扩展下载」
+  // 下载信息是构建时定下的：两项查询和推送都必带，界面据此决定有没有离线包这条安装途径
   const downloadUrl = options.downloadUrl ?? "";
   const pairedExtensionVersion = options.extensionVersion ?? "";
   const withExtension = (status: ExternalBrowserConnectionStatus): ExternalBrowserStatus => {
     if (status.state === "connected") extensionInstalled = true;
     return {
       ...status, extensionInstalled, ...(externalInstall ? { externalManifest, externalRemoved } : {}), ...directory,
+      // 安装方式只跟着「装着」走：扩展没装时不带，免得界面拿上一次扫描的旧方式给出更新提示
+      ...(extensionInstalled && installSource ? { installSource } : {}),
       download: downloadUrl !== "", pairedExtensionVersion,
     };
   };
@@ -85,27 +126,89 @@ export function registerBrowserExternalIpc(
   const push = (status: ExternalBrowserConnectionStatus) => {
     if (unregistered) return;
     revision++;
+    // 身份变了（断开、连上、换了连接、协议不符）：手里的安装方式属于之前的状态，不再可信，在读的那一次也一样，一起作废。
+    // 不沿用旧值：那是上一个身份下读到的，推出去可能是已经换掉的安装方式；要的话在下面按新身份重读。
+    // 本机组件状态变化这类身份没变的推送不清，在读的也照常写回
+    const identity = connectionIdentity(status);
+    if (identity !== sourceIdentity) {
+      installSource = undefined;
+      sourceIdentity = undefined;
+    }
+    if (sourceReading && sourceReading.identity !== identity) sourceReading = undefined;
     const next = withExtension(status);
     for (const window of BrowserWindow.getAllWindows()) emit(window.webContents, browserExternalIpc.statusChanged, next);
+    // 这个身份下还没读过安装方式（已连接时是还没读到，见 readSource）时在后台读一次，读到后补推：渲染进程收到推送不会主动重查，
+    // 不补推的话设置页要等下一次查状态（窗口重新获得焦点）才有安装方式。
+    // 不只已连接要读：协议不符或断开而扩展仍算装着时，详情页的「安装方式」一行与「建议换成应用商店版」看它，缺着这两处就不显示；
+    // 协议不符且要更新的是扩展时，更新途径也按它给，缺着会把离线包装的扩展说成走商店更新。
+    // 扩展不算装着时推送本来就不带安装方式（见 withExtension），读了也推不出去，不读
+    const connected = status.state === "connected";
+    const wantsSource = connected
+      || ((status.state === "version_mismatch" || status.state === "disconnected") && extensionInstalled);
+    if (wantsSource && sourceIdentity !== identity) {
+      const reading = readSource(status.channel ?? "dev", identity, !connected);
+      // 同一次读取只挂一个补推：读完之前又来同一身份的推送（本机组件状态变化等）共用这次读取，不再各挂一个，
+      // 否则读完后同样的状态连推几次
+      if (reading && !reading.repush) {
+        reading.repush = true;
+        void reading.done.then(() => {
+          // 只在身份没变、读到了时补推，补推时已缓存，不会再触发读取。
+          // 推送里只有扩展算装着时才带安装方式（见 withExtension），不带时补推与刚才那次一样，不推
+          if (installSource && extensionInstalled && sourceIdentity === identity) push(server.getStatus());
+        }, () => { /* 读失败时不补推，下一次查状态再读 */ });
+      }
+    }
+  };
+  // 按连接身份读安装方式：读过就沿用（返回 undefined），正在读就交回同一次（见 sourceIdentity）。
+  // emptyCounts 为真时没读到也算这个身份读过（未连接的身份用，见下）
+  const readSource = (channel: BrowserChannel, identity: string, emptyCounts: boolean): SourceReading | undefined => {
+    if (sourceIdentity === identity) return undefined;
+    if (sourceReading?.identity === identity) return sourceReading;
+    const reading: SourceReading = {
+      identity,
+      repush: false,
+      done: scanChromeExtension({ channel }).then((scan) => {
+        // 读的过程中身份变了（断开、换了连接等）时，推送已作废这一次（sourceReading 换掉了）：结果属于之前的身份，不写
+        if (sourceReading !== reading) return;
+        installSource = scan.source ?? undefined;
+        // 已连接时只有读到了才算这个身份读过：刚装好、刚连上时 Chrome 可能还没把配置写回磁盘，
+        // 没读到就不缓存，下一次查状态（或下一次推送）再读，免得整次连接都缺着安装方式。
+        // 未连接的身份读没读到都记下：同一身份的推送会反复到来（协议不符而要升级 FtAi 时扩展每隔几秒重试握手、本机组件状态变化等），读不到（扩展装在非标准的 Chrome 数据目录等）
+        // 又不记下的话，每次推送都要全量扫描一遍 Chrome 配置；未连接时查状态每次都重新扫描磁盘，不靠这个缓存，后来装上的照样读得到
+        if (installSource || emptyCounts) sourceIdentity = identity;
+      }).finally(() => {
+        if (sourceReading === reading) sourceReading = undefined;
+      }),
+    };
+    sourceReading = reading;
+    return reading;
   };
   handle(browserExternalIpc.status, async () => {
     const current = server.getStatus();
+    if (current.state === "unsupported") return withExtension(current);
+    const channel = current.channel ?? "dev";
+    // 已连接时握手已证明扩展在，不再按磁盘改写装没装与清单；安装方式只有磁盘上有（详情页显示它），按连接只读一次
+    if (current.state === "connected") {
+      await readSource(channel, connectionIdentity(current), false)?.done;
+      return withExtension(server.getStatus());
+    }
     const started = ++revision;
-    if (current.state !== "connected" && current.state !== "unsupported") {
-      const channel = current.channel ?? "dev";
-      const [detected, manifest] = await Promise.all([
-        detectChromeExtension({ channel }),
-        externalInstall ? externalManifestExists(channel) : Promise.resolve(false),
-      ]);
-      // 清单在而扩展没装：可能是装上后用户又在 Chrome 里移除了（或在启用提示里点了移除），Chrome 不会再按清单安装，
-      // 只读地查一次移除记录，界面据此改为引导去商店，不一直停在等待状态。不清除这条记录
-      const removed = manifest && !detected ? await removedFromChrome({ channel }) : false;
-      // 扫描期间的新握手或更新的扫描优先，旧磁盘快照不能覆盖已经证实的安装状态。
-      if (started === revision) {
-        extensionInstalled = detected;
-        externalManifest = manifest;
-        externalRemoved = removed;
-      }
+    const [scan, manifest] = await Promise.all([
+      scanChromeExtension({ channel }),
+      externalInstall ? externalManifestExists(channel) : Promise.resolve(false),
+    ]);
+    // 清单在而扩展没装：可能是装上后用户又在 Chrome 里移除了（或在启用提示里点了移除），Chrome 不会再按清单安装，
+    // 只读地查一次移除记录，界面据此改为引导去商店，不一直停在等待状态。不清除这条记录
+    const removed = manifest && !scan.installed ? await removedFromChrome({ channel }) : false;
+    // 扫描期间的新握手或更新的扫描优先，旧磁盘快照不能覆盖已经证实的安装状态。
+    // 修订号没变说明扫描期间没有推送，状态的连接身份仍是开始扫描时的那个
+    if (started === revision) {
+      extensionInstalled = scan.installed;
+      externalManifest = manifest;
+      externalRemoved = removed;
+      // 检测为没装时扫描给出的方式是 null，安装方式随之清掉
+      installSource = scan.source ?? undefined;
+      sourceIdentity = connectionIdentity(current);
     }
     return withExtension(server.getStatus());
   });
@@ -164,6 +267,19 @@ export function registerBrowserExternalIpc(
   // 与启动时的检查共用 statusChanged 推送这一条显示路径；这里把最终状态（含失败与错误码）正常交回，
   // IPC 只在通道本身出错时失败。安装器只在扩展功能开放且是 macOS 时才有。
   if (hostManager) handle(browserExternalIpc.ensureHost, () => hostManager.ensure());
+  const checkWebStore = options.checkWebStore;
+  if (checkWebStore) {
+    // 同时到来的探测（多个窗口、焦点与「重新检查」挤在一起）合并成一次请求，都拿这一次的结果。
+    // 探测最多 5 秒、只读，不记成在途写入：开关撤下时让它照常做完，迟到的结果交回后渲染进程那边的设置页已撤，会丢弃它
+    let probing: Promise<WebStoreProbeResult> | undefined;
+    handle(browserExternalIpc.checkWebStore, async () => {
+      // 每次真正发出的请求记一行结果（合并进来的调用不重复记），走查时据此数探测了几次
+      probing ??= checkWebStore()
+        .then((result) => { console.info("[ExternalBrowser] web_store_probe", { result }); return result; })
+        .finally(() => { probing = undefined; });
+      return { result: await probing };
+    });
+  }
   if (externalInstall) {
     // 渲染进程不带参数：扩展 ID 固定是正式档（商店上架的那个），更新地址由主进程写死，界面传什么都不参与。
     // 移除过、没装 Chrome 不算失败，以结果交回；只有写文件失败报 external_install_failed

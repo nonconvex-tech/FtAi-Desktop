@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
@@ -78,8 +78,21 @@ export function managedDescription(plugin: ManagedPlugin, t: Translate, locale: 
  * 包里写的开启说明（`enableNotice`），按下即开启，不另弹确认。电脑操控不常驻：关着时它的设置页不在，只剩开关。
  * 第三方插件的开关停用两半，关着时界面一半不在，设置页随之没有；更新、卸载与说明在「插件」Tab，开关下面给一个去那里的入口。
  * 两种行都一样：从这里打开、有功能页的接着打开功能页，用户马上看到它在做什么或要处理的事。
+ *
+ * `trailing` 是核心要接在开关卡后面的内容，只在应用自己画整页（插件没有设置页或已停用）时画；插件有设置页时由插件自己摆
+ * （电脑操控页的 Chrome 扩展分组：开着时插件经内部 SDK 画在页面最下面，关着时由这里补上）。
  */
-export function FeatureDetail({ row, featureId, standalone = false }: { row: FeatureRow; featureId?: string; standalone?: boolean }) {
+export function FeatureDetail({
+  row,
+  featureId,
+  standalone = false,
+  trailing,
+}: {
+  row: FeatureRow;
+  featureId?: string;
+  standalone?: boolean;
+  trailing?: ReactNode;
+}) {
   const { plugin } = row,
     shell = useShell(),
     { t, locale } = useCoreMessages(),
@@ -208,6 +221,7 @@ export function FeatureDetail({ row, featureId, standalone = false }: { row: Fea
       }
     >
       {lead}
+      {trailing}
     </SettingsPage>
   );
 }

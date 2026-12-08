@@ -7,6 +7,7 @@ import { usePluginHostSession } from '@/composables/react/usePluginWorkspace'
 import { useShell } from '@/composables/react/useShell'
 import { InternalUserMark as InternalUserMarkImpl } from '@/components/react/settings/AccountSettings'
 import { ServerSetupPanel as ServerSetupPanelImpl } from '@/components/react/sidebar/AddServerDialog'
+import { ChromeExtensionSection } from '@/components/react/settings/BrowserExtensionSettings'
 import { featureKey } from '@/lib/feature-ids'
 import { usePluginAccount, usePluginPermission } from '@/composables/react/usePluginAccount'
 import { usePluginNewChat, usePluginStartChat } from '@/composables/react/usePluginChat'
@@ -81,6 +82,7 @@ const api: typeof import('@ftai/plugin-sdk-internal/app') = {
       [active, manager],
     )
   },
+  ChromeExtensionGroup: ChromeExtensionSection,
   useFeatureViewActive(featureId) {
     const shell = useShell()
     const settingsOpen = useStore(shell.store, (state) => state.settingsOpen)
@@ -144,6 +146,7 @@ export const {
   useAddableDevices,
   ServerSetupPanel,
   useServerSetupSession,
+  ChromeExtensionGroup,
   useFeatureViewActive,
   useOpenHome,
   useSessionActivity,

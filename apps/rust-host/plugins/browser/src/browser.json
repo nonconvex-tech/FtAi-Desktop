@@ -1371,7 +1371,7 @@
       "page_too_large": "The body, URL, and title cannot fit in one message. Narrow the page content or read a more specific page.",
       "debugger_cancelled": "The user cancelled FtAi's control of Chrome (the Cancel button on Chrome's debugging bar). Chrome actions in this conversation are refused until the user sends a new message. Do not work around it, including switching to the built-in browser, the command line, or any other route; stop and ask the user.",
       "command_not_allowed": "This debugging command is outside the allowed set. That is a program error, not a page problem. Stop and tell the user.",
-      "chrome_disconnected": "Chrome is disconnected. Ask the user to open Settings → Browser → Chrome extension, install the component, and enable the extension for this channel.",
+      "chrome_disconnected": "Chrome is disconnected. Ask the user to install and enable the Chrome extension in FtAi settings.",
       "chrome_version_mismatch": "The extension and FtAi use different protocol versions. Upgrade the side named by upgrade and reload the extension in Chrome.",
       "chrome_channel_mismatch": "The extension and FtAi channels differ. Ask the user to check settings and enable the matching extension.",
       "chrome_unsupported_platform": "The Chrome channel currently supports only macOS and Google Chrome.",

@@ -30,6 +30,11 @@ import type {
   ExternalRestartResult,
 } from "@shared/browser/external/protocol";
 import { logger } from "@/lib/logger";
+import {
+  shouldProbeWebStore,
+  type WebStoreProbeState,
+  type WebStoreProbeTrigger,
+} from "@/lib/browser/external/settings-ui";
 
 /**
  * Chrome 扩展的能力键：就是扩展自己的包名，宿主登记的也是它。
@@ -227,7 +232,21 @@ export function createBrowserSettings(services: BrowserSettingsServices) {
 }
 export type ReactBrowserSettings = ReturnType<typeof createBrowserSettings>;
 
-/** Chrome 设置的订阅只在页面存活期间建立，推送优先于任何先前发出的扫描。 */
+/**
+ * 要不要知道能不能访问 Chrome 应用商店：只有正式档、平台支持时，扩展没装（决定唯一安装途径）或装的是离线包
+ * （决定要不要建议换商店版）才用得上；其余情况不发探测请求。
+ */
+function needsWebStore(status: ExternalBrowserStatus): boolean {
+  if (status.channel !== "production" || status.state === "unsupported") return false;
+  const installed = status.state === "connected" || !!status.extensionInstalled;
+  return !installed || status.installSource === "unpacked";
+}
+
+/**
+ * Chrome 设置的订阅只在页面存活期间建立，推送优先于任何先前发出的扫描。
+ * 应用商店的探测结果也只活在这一页：进入页面（第一次拿到用得上它的状态）探一次，重新获得焦点时按
+ * {@link shouldProbeWebStore} 决定要不要重探，「重新检查」随时重探。
+ */
 export function createChromeSettings(
   services: Pick<BrowserSettingsServices, "chrome" | "window">,
 ) {
@@ -245,10 +264,15 @@ export function createChromeSettings(
     /** 上一次「重启 Chrome」的结果：没能退出时界面提示手动重启。 */
     lastRestart: null as ExternalRestartResult | null,
     error: null as ChromeSettingsError | null,
+    /** 能否访问 Chrome 应用商店：还没探 / 正在探 / 结果。探测中不保留旧结果，界面这时只显示「正在检查…」。 */
+    webStore: "idle" as WebStoreProbeState,
+    /** 上一次探测拿到结果的时间（毫秒时间戳）；没探过为 null。 */
+    webStoreProbedAt: null as number | null,
   }));
   let disposed = false,
     revision = 0,
     query = 0,
+    probe = 0,
     off: (() => void) | undefined,
     focus: (() => void) | undefined;
   const code = (value: string): ChromeSettingsError =>
@@ -277,6 +301,30 @@ export function createChromeSettings(
       ready: true,
       error: sameConnection ? previous.error : null,
     });
+    // 进入页面时探一次：等第一次拿到用得上它的状态才探（开发档、平台不支持、已装商店版都不探），
+    // 之后状态变了（比如在 Chrome 里移除了扩展）而从没探过时同样补探一次
+    if (store.getState().webStore === "idle") void probeWebStore("enter");
+  }
+  /**
+   * 探测一次能否访问应用商店。迟到的结果按代号丢弃：「重新检查」或焦点触发了新的一次之后，旧的一次再回来也不写；
+   * 页面撤下后回来的结果同样不写。IPC 失败（通道已随开关撤下、主进程出错）按访问不了处理，与探测失败同一说法。
+   */
+  async function probeWebStore(trigger: WebStoreProbeTrigger | "recheck") {
+    if (disposed || !needsWebStore(store.getState().status)) return;
+    if (trigger !== "recheck" && !shouldProbeWebStore(trigger, store.getState().webStoreProbedAt, Date.now())) return;
+    // 同一次进行中的探测不重复发（焦点与推送挤在一起时）；「重新检查」总是重新发
+    if (trigger !== "recheck" && store.getState().webStore === "checking") return;
+    const token = ++probe;
+    store.setState({ webStore: "checking" });
+    let result: WebStoreProbeState;
+    try {
+      const response = await services.chrome.checkWebStore();
+      result = response.ok ? response.data.result : "unreachable";
+    } catch {
+      result = "unreachable";
+    }
+    if (disposed || token !== probe) return;
+    store.setState({ webStore: result, webStoreProbedAt: Date.now() });
   }
   async function reload() {
     const token = ++query,
@@ -303,7 +351,9 @@ export function createChromeSettings(
         }
         off = release;
         focus = services.window.onFocusChanged((focused) => {
-          if (focused) void reload();
+          if (!focused) return;
+          // 按重新读到的状态决定要不要重探：用户可能刚在 Chrome 里装上或移除了扩展
+          void reload().then(() => probeWebStore("focus"));
         });
         await reload();
       } catch {
@@ -367,6 +417,10 @@ export function createChromeSettings(
         if (!disposed) store.setState({ restarting: false });
       }
     },
+    /** 「重新检查」：不看上次探测的时间，马上再探一次能否访问应用商店。 */
+    recheckWebStore() {
+      return probeWebStore("recheck");
+    },
     async retry() {
       if (
         disposed ||
@@ -389,6 +443,7 @@ export function createChromeSettings(
     dispose() {
       disposed = true;
       query++;
+      probe++;
       off?.();
       focus?.();
     },

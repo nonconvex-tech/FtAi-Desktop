@@ -5,6 +5,7 @@ import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useManagedModelExtension } from "@/lib/managed-provider-registry";
 import { parseNewProviderDetail } from "@/lib/provider-presets";
 import { resolveDataSourceDisplay } from "@/services/data-sources.service";
+import { COMPUTER_USE_SETTINGS_ID } from "@/stores/react/settings-pages";
 import { localizedText } from "./FeatureDetail";
 import { PERSONALIZATION_DETAILS } from "./PersonalizationSettings";
 
@@ -39,6 +40,9 @@ export function SettingsBreadcrumbs({ label, parent }: { label: string; parent?:
             : detail === "chrome"
               ? t("settings.browserExtension.chrome")
               : null;
+      // 有电脑操控页时 Chrome 扩展在那一页最下面，「管理」进的详情同样记 `chrome`
+      case COMPUTER_USE_SETTINGS_ID:
+        return detail === "chrome" ? t("settings.browserExtension.chrome") : null;
       case "features": {
         const plugin = app.pluginManagement?.store
           .getState()
