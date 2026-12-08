@@ -21,13 +21,17 @@ import {
 import { shallowEqual } from "./store-selector.ts";
 import { Skeleton, Spinner } from "./status.tsx";
 
+/** 页签切回时，首页加载已超过这么久就重新取：面板常驻挂载（隐藏而不卸载），不刷新的话会一直停在打开详情时的内容。 */
+const NEWS_FEED_STALE_MS = 5 * 60_000;
+
 /** 分页和首屏共用本次标的的控制器；换股/账号/连接与离页同时作废，已加载条目不会被续载错误清空。 */
 export function NewsFeed({
   symbol,
   name,
+  visible,
   className = "",
   ...html
-}: { symbol: string; name: string } & ComponentPropsWithoutRef<"section">) {
+}: { symbol: string; name: string; visible: boolean } & ComponentPropsWithoutRef<"section">) {
   const { api, logger } = useEnvironment(),
     { t, d } = useMessages(),
     // 只看主体与连接：资讯流自己翻页，不跟报价批次与轮询节拍重渲染。
@@ -52,17 +56,22 @@ export function NewsFeed({
     [retry, setRetry] = useState(0);
   const root = useRef<HTMLDivElement>(null),
     sentinel = useRef<HTMLDivElement>(null),
-    loadNext = useRef<() => void>(() => {});
+    loadNext = useRef<() => void>(() => {}),
+    loadedAt = useRef(0),
+    // 过期重取时记下当时的列表：同一 owner 的重取不清空列表，失败时旧条目照常可看、可续载；换股等仍按首屏加载。
+    refreshFrom = useRef<{ owner: string; items: StockNewsFeedItem[]; hasMore: boolean } | null>(null);
   const signedIn = isSignedInAccount(state.account);
   const owner = [symbol, state.account, state.generation].join("|"),
     active = state.connected && signedIn;
   useEffect(() => {
     const controller = new AbortController();
+    const refresh = refreshFrom.current?.owner === owner ? refreshFrom.current : null;
+    refreshFrom.current = null;
     let alive = true,
       loading = false,
-      items: StockNewsFeedItem[] = [],
-      hasMore = false;
-    setExpanded(null);
+      items: StockNewsFeedItem[] = refresh?.items ?? [],
+      hasMore = refresh?.hasMore ?? false;
+    if (!refresh) setExpanded(null);
     // 个股 AI 资讯解读由服务端校验账号权益：未登录时不发请求，直接展示登录提示而非无限骨架屏。
     if (!signedIn) {
       setFeed({ owner, items, status: "unauthorized", more: "idle", hasMore });
@@ -72,7 +81,8 @@ export function NewsFeed({
         loadNext.current = () => {};
       };
     }
-    setFeed({ owner, items, status: "loading", more: "idle", hasMore });
+    if (!refresh)
+      setFeed({ owner, items, status: "loading", more: "idle", hasMore });
     const load = async (more: boolean) => {
       if (!active || !alive || loading || (more && !hasMore)) return;
       loading = true;
@@ -85,6 +95,7 @@ export function NewsFeed({
         );
         if (!alive || controller.signal.aborted) return;
         items = more ? items.concat(page) : page;
+        if (!more) loadedAt.current = Date.now();
         hasMore = page.length === STOCK_NEWS_FEED_PAGE_SIZE;
         setFeed({
           owner,
@@ -95,6 +106,12 @@ export function NewsFeed({
         });
       } catch (error) {
         if (!alive || controller.signal.aborted) return;
+        // 过期重取失败：旧条目还能看，只记日志，下次切回页签再试。
+        if (refresh && !more) {
+          loadedAt.current = Date.now();
+          logger.warn("news feed refresh failed", { error });
+          return;
+        }
         setFeed((value) => ({
           ...value,
           ...(more
@@ -121,6 +138,14 @@ export function NewsFeed({
       loadNext.current = () => {};
     };
   }, [owner, retry, active, signedIn]);
+  // 只在切回页签时判断是否过期；一直停在资讯页签上不会自动刷新。
+  useEffect(() => {
+    if (visible && loadedAt.current && Date.now() - loadedAt.current >= NEWS_FEED_STALE_MS) {
+      loadedAt.current = 0;
+      refreshFrom.current = { owner, items: feed.items, hasMore: feed.hasMore };
+      setRetry((n) => n + 1);
+    }
+  }, [visible]);
   useEffect(() => {
     if (
       !sentinel.current ||
