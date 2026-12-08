@@ -1,8 +1,8 @@
 /**
- * 电脑操控的设置页：「在屏幕上显示操控光标」开关，「系统权限」与「始终允许的应用」两张卡片。
+ * 电脑操控的设置页：「在屏幕上显示操控光标」开关，「系统权限」与「始终允许的应用」两张卡片，最下面是核心给的 Chrome 扩展分组。
  *
- * 这一页挂在「功能与插件」页电脑操控那一行的详情里，第一张卡是核心给的启用开关，
- * 这里的内容跟在后面。
+ * 这一页是设置侧栏「集成」组里电脑操控那一格（核心侧栏表写死，不在「功能与插件」页列出），第一张卡是核心给的启用开关，
+ * 这里的内容跟在后面。插件关着时这一页不在，由核心画开关卡与 Chrome 扩展分组。
  *
  * 几何与配色全部由 `SettingsPage` / `SettingsGroup` / `SettingsRow` 提供，不手写卡片外壳、
  * 列宽、行内 padding 与分隔线。
@@ -26,6 +26,7 @@ import {
   useMessages,
 } from '@ftai/plugin-sdk/app'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
+import { ChromeExtensionGroup } from '@ftai/plugin-sdk-internal/app'
 import { IconCheck, IconKey, IconLoader2, IconRefresh, IconTrash } from '@tabler/icons-react'
 import type { AppPermission, PermissionKind } from '../host-remote.ts'
 import type { ComputerUseRuntime, PermissionState } from './runtime.ts'
@@ -263,6 +264,8 @@ export function createSettings(runtime: ComputerUseRuntime, messages: MessageSco
       {snapshot.error && <SettingsGroup variant="plain">
         <p role="alert" className="text-sm text-destructive">{t(errorKey(snapshot.error))}</p>
       </SettingsGroup>}
+      {/* 网页任务交给 Chrome 扩展（浏览器工具），这里只是入口：状态、安装与「管理」详情都由核心画；没开放 Chrome 扩展时不画 */}
+      <ChromeExtensionGroup />
       <Dialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null) }}>
         <DialogContent className="max-w-md">
           <DialogHeader>

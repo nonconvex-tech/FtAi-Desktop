@@ -1,3 +1,4 @@
+import channels from "../../../../browser-extension/channels.json";
 import { browserExternalIpc } from "@shared/ipc/browser-external";
 import { IpcError } from "@shared/ipc/result";
 import { isRecord } from "@shared/browser/external/protocol";
@@ -6,12 +7,13 @@ import { registerBrowserExternalIpc } from "../../ipc/browser-external.ipc";
 import type { BrowserChannel } from "./channel";
 import { NativeHostManager } from "./host-install";
 import { ExternalBrowserServer } from "./server";
+import { probeWebStore } from "./web-store-probe";
 
 /**
  * Chrome 扩展功能在主进程的开关（管理端开关的能力键 `@ftai/browser-extension`，由渲染进程经 setEnabled 告诉主进程）。
  *
  * - 建好对象就注册 `browserExternalIpc.setEnabled` 这一条，之后一直在：渲染进程拿到可用性的第一份快照、以及之后每次变化时调它；
- * - 开：新建 socket 服务、注册其余外部浏览器 IPC（外部安装的两个通道只在 macOS 正式档）、在后台确保本机组件就绪（只在 macOS）；
+ * - 开：新建 socket 服务、注册其余外部浏览器 IPC（外部安装的两个通道只在 macOS 正式档，探测应用商店只在正式档）、在后台确保本机组件就绪（只在 macOS）；
  * - 关：撤销其余 IPC，等在途的本机组件准备与外部安装清单写完，再停 socket 服务；不删已装的本机组件（清单与副本留着，再开时接着用；
  *   扩展照旧低频重试，每次由 Chrome 拉起本机组件，连不上 socket 就退出），也不删外部安装清单，关好之后也不再写它们。不删是有意的：
  *   换账号时可用性会先置为不可用再拉取，删了又装会让清单随之来回写；
@@ -97,6 +99,8 @@ export class ExternalBrowserFeature {
       downloadUrl: options.downloadUrl,
       extensionVersion: options.extensionVersion,
       externalInstall,
+      // 探测的是正式档扩展的商店条目（外部安装与商店页都装它），开发档从源码加载，用不到；扩展 ID 只取 channels.json，渲染进程不传
+      checkWebStore: options.channel === "production" ? () => probeWebStore(channels.production.extensionId) : undefined,
     });
     this.running = { server, unregister };
     // socket 起不来（目录权限不对等）不影响 IPC：设置页照常显示未连接，下次再开时重来

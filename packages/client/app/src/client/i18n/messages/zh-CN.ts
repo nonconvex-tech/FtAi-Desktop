@@ -1626,8 +1626,11 @@ const zhCN = {
       },
     },
     browserExtension: {
-      description: "让 FtAi 在你 macOS 上的 Google Chrome 里打开并读取网页；它只操作自己的标签页分组。",
       chrome: "Google Chrome",
+      // 主页那一行的默认说明（参考 ChatGPT「Computer use」页的写法）；各状态下换成对应的说明
+      rowDescription: "用浏览器扩展让 FtAi 操作 Chrome 里的网页",
+      notConnected: "已安装，未连接：确认 Chrome 已打开、扩展已启用",
+      checking: "正在检查…",
       extension: "Chrome 扩展",
       manage: "管理",
       hostPreparing: "正在准备本机组件…",
@@ -1640,12 +1643,8 @@ const zhCN = {
       openWebStoreUpdate: "前往商店更新",
       downloadExtension: "下载扩展",
       downloadUpdate: "下载新版扩展",
-      offlineInstall: "离线安装",
-      offlineUpdate: "离线更新",
-      offlineUpdateHint: "无法访问 Chrome 应用商店时，下载新版安装包并拖进 Chrome 扩展管理页。",
       enableHint: "在 Chrome 的扩展页打开 FtAi 扩展的开关（离线安装的还要保持开发者模式开着）。",
       developerInstallHint: "在 Chrome 扩展管理页开启开发者模式，点击“加载已解压的扩展程序”，选择 {directory}。",
-      downloadInstallHint: "无法访问 Chrome 应用商店时，下载离线安装包，在 Chrome 扩展管理页打开开发者模式后拖进去。",
       guide: {
         title: "安装步骤",
         // 开发档专用说明：正式档用「安装到 Chrome」（见 externalInstall），没有从源码构建这一步。
@@ -1657,13 +1656,12 @@ const zhCN = {
         loadUnpacked: "3. 加载扩展",
         loadUnpackedHint: "点击“加载已解压的扩展程序”，选择 {directory}。在选择窗口里按 ⌘⇧G 可以直接粘贴路径。",
         verify: "4. 确认连接",
-        verifyHint: "装好后，上方会显示“已安装扩展”，这组步骤随之隐藏。",
-        // 正式档「安装到 Chrome」之后的第 2 步；无法访问商店时可展开下方离线直装兜底。
+        // 与主页那一行一致：装好后这组步骤收起，连上后那一行的状态是 connected 的文案
+        verifyHint: "装好后这组步骤随之隐藏，连上后上方这一行会显示“已连接”。",
+        // 正式档「安装到 Chrome」「从应用商店安装」之后的第 2 步
         storeConfirm: "2. 确认连接",
         storeConfirmHint: "装好后，上方会显示“已安装扩展”，这组步骤随之隐藏。",
-        offlineToggle: "无法访问 Chrome 应用商店？使用离线安装包手动安装",
-        // 正式档离线兜底四行引导：用 Chrome 下载安装包，在开发者模式下拖进扩展管理页。
-        downloadDescription: "无法访问 Chrome 应用商店时，可下载离线安装包并在 Chrome 开发者模式下手动安装。如果开发者模式开关是灰的（由管理员管理），就装不了，请联系管理员。",
+        // 正式档离线包四步：用 Chrome 下载安装包，在开发者模式下拖进扩展管理页（只在访问不了应用商店、构建有下载地址时出现）
         download: "1. 下载扩展",
         downloadHint: "点击右侧按钮，用 Chrome 下载扩展安装包（.zip 文件）。",
         enableDeveloperMode: "2. 打开开发者模式",
@@ -1673,32 +1671,67 @@ const zhCN = {
         confirm: "4. 确认连接",
         confirmHint: "装好后，上方会显示“已安装扩展”，这组步骤随之隐藏。",
       },
-      // 正式档的「安装到 Chrome」（外部安装）：FtAi 写一份清单，Chrome 重启后从应用商店下载并提示启用；应用商店降为备用一行。
-      // 重启询问不承诺标签页会恢复（取决于用户的 Chrome 启动设置）。
+      // 正式档的「安装到 Chrome」（外部安装）：FtAi 写一份清单，Chrome 重启后从应用商店下载并提示启用。
+      // 启用说法按 Chrome 的实际表现写（实测不弹框，提示收在右上角的菜单按钮里）。重启询问不承诺标签页会恢复（取决于用户的 Chrome 启动设置）。
       externalInstall: {
-        guideDescription: "一键安装到 Chrome，无需开发者模式，并可自动更新。",
+        guideDescription: "不需要开发者模式，装好后 Chrome 会自动更新扩展。",
         step: "1. 安装到 Chrome",
-        title: "安装到 Chrome",
-        hint: "FtAi 会让 Chrome 添加扩展；重启 Chrome 后，在弹出的提示里点“启用”。",
+        hint: "FtAi 会让 Chrome 添加扩展；重启 Chrome 后，按 Chrome 的提示启用扩展（提示可能在右上角的“请采取行动”里）。",
         install: "安装到 Chrome",
-        storeBackup: "也可以在应用商店安装",
         pendingTitle: "已添加到 Chrome",
-        pendingHint: "重启 Chrome 后，在弹出的提示里点“启用”。",
+        pendingHint: "重启 Chrome 后，按 Chrome 的提示启用扩展（提示可能在右上角的“请采取行动”里）。",
         restart: "重启 Chrome",
         restarting: "正在重启 Chrome…",
-        noPromptTitle: "重启后还是没看到提示？",
-        noPromptHint: "可能连不上 Chrome 应用商店，可以改用下方的离线安装包。",
         removed: "之前在 Chrome 里移除过 FtAi 扩展，需要从应用商店重新安装。",
         chromeMissing: "没有找到 Google Chrome，请先安装 Google Chrome。",
-        quitTimeout: "没能自动重启 Chrome。请手动退出并重新打开 Chrome，然后在弹出的提示里点“启用”。",
+        quitTimeout: "没能自动重启 Chrome。请手动退出并重新打开 Chrome，然后按 Chrome 的提示启用扩展（提示可能在右上角的“请采取行动”里）。",
         confirmTitle: "把 FtAi 扩展安装到 Chrome？",
         confirmDescription: "Google Chrome 会添加“{name}”扩展。扩展能读取和操作 Chrome 里打开的网页；这些内容只在你让 FtAi 操作 Chrome 时读取，并发给你选择的模型。",
         confirm: "安装扩展",
         restartTitle: "已添加到 Chrome",
-        restartDescription: "重启 Chrome 后，在弹出的提示里点“启用”即可完成安装。现在重启会关闭所有 Chrome 窗口。",
+        restartDescription: "重启 Chrome 后，按 Chrome 的提示启用扩展（提示可能在右上角的“请采取行动”里）。现在重启会关闭所有 Chrome 窗口。",
         restartNow: "现在重启 Chrome",
         restartLater: "以后",
         openExtensionPage: "打开扩展页",
+      },
+      // 正式档同一时刻只给一条安装途径，由能否访问 Chrome 应用商店的探测决定
+      path: {
+        checkingTitle: "正在检查能否访问 Chrome 应用商店",
+        recheck: "重新检查",
+        storeStep: "1. 从应用商店安装",
+        storeHint: "在应用商店页点“添加至 Chrome”。",
+        storeDescription: "之前在 Chrome 里移除过 FtAi 扩展，Chrome 不会再自动安装，需要从应用商店重新安装。",
+        offline: "当前网络访问不了 Chrome 应用商店，可以用离线安装包手动安装。",
+        offlineInstall: "用离线包安装",
+        offlineDescription: "当前网络访问不了 Chrome 应用商店，可以下载离线安装包，在 Chrome 开发者模式下手动安装。如果开发者模式开关是灰的（由管理员管理），就装不了，请联系管理员。",
+        unavailableTitle: "暂时无法安装",
+        unavailable: "当前网络访问不了 Chrome 应用商店，这个版本也没有提供离线安装包。",
+      },
+      // 详情页：已装扩展是从哪装的（读 Chrome 配置得出）
+      installSource: {
+        title: "安装方式",
+        webstore: "应用商店",
+        external: "外部安装",
+        unpacked: "离线包",
+        other: "其他",
+      },
+      // 需要更新或有新版时怎么更新，跟着安装方式走
+      update: {
+        store: "重启 Chrome 后，扩展会自动从应用商店更新；也可以前往应用商店手动更新。",
+        offline: "离线安装包装的扩展不会自动更新：下载新版离线安装包，拖进 Chrome 扩展页即可原地升级。",
+        offlineUnavailable: "离线安装包装的扩展不会自动更新，这个版本没有提供新版离线安装包。",
+      },
+      // 装的是离线包而应用商店能访问：建议换成商店版。
+      // 第 2 步不点名按钮：移除后出现的是「安装到 Chrome」，之前点过、清单还在时是「重启 Chrome」，装好后安装方式显示为「外部安装」；
+      // Chrome 记着移除过时是「前往应用商店」，装好后显示「应用商店」，装的都是商店版（分别对应 installSource.external、installSource.webstore）。
+      // 先说明，免得对着分组标题以为没换成
+      switchToStore: {
+        title: "建议换成应用商店版",
+        description: "离线安装包装的扩展要一直开着开发者模式，也不会自动更新。现在能访问 Chrome 应用商店，可以按下面两步换成商店版，换好后会自动连上。",
+        remove: "1. 在 Chrome 移除离线版",
+        removeHint: "在扩展详情页点“移除”。",
+        install: "2. 安装商店版",
+        installHint: "移除后，按这里给出的按钮装上商店版；装好后安装方式显示为“外部安装”或“应用商店”，都由 Chrome 自动更新。",
       },
       connection: "连接状态",
       connected: "已连接",
@@ -1706,10 +1739,10 @@ const zhCN = {
       mismatch: "协议版本不兼容",
       unsupported: "当前仅支持 macOS 上的 Google Chrome。",
       upgradeApp: "请升级 FtAi。扩展使用的协议版本比当前应用更新。",
-      // 扩展比应用旧时按档位给不同的升级办法：正式档优先去 Chrome 商店更新（并支持离线包兜底），开发档要自己重建并重新加载。
-      updateRequired: "扩展需要更新：请前往 Chrome 应用商店更新，或使用离线安装包手动更新。",
+      // 扩展比应用旧：正式档怎么更新见 update（跟着安装方式走），开发档要自己重建并重新加载（upgradeExtensionDev）。
+      updateRequired: "扩展版本过旧，更新后才能使用。",
       // 协议没变、只是扩展版本落后：只在详情页轻提示，模型照常可用
-      updateAvailable: "有新版扩展可用，可在 Chrome 应用商店更新或下载离线安装包升级。",
+      updateAvailable: "有新版扩展可用。",
       upgradeExtensionDev: "请重新构建开发档扩展，并在扩展管理页点“重新加载”。",
       versions: "{browser} {browserVersion} · 扩展 {extensionVersion}",
       errors: {

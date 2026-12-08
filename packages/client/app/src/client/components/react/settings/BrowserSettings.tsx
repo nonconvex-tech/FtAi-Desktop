@@ -38,7 +38,8 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import {
   ChromeExtensionDetail,
-  ChromeExtensionGroups,
+  ChromeExtensionGroupView,
+  useChromeOnBrowserPage,
   useChromeSettings,
   type ChromeSettings,
 } from "./BrowserExtensionSettings";
@@ -168,9 +169,11 @@ export function BrowserSettings() {
   const { browserSettings, foundation } = useApplication(),
     shell = useShell(),
     detail = useStore(shell.store, (state) => state.settingsDetail),
-    chrome = useChromeSettings(),
+    // 有电脑操控页时 Chrome 扩展放在那一页最下面，浏览器页不再有 Chrome 部分，也不建读取器（不订阅、不探测应用商店）
+    chromeHere = useChromeOnBrowserPage(),
+    chrome = useChromeSettings(chromeHere),
     // Chrome 扩展开不开放跟随能力键的远程可用性：运行中关掉时详情页当场退回浏览器页
-    chromeEnabled = useFeatureAvailability().available(BROWSER_EXTENSION_PACKAGE),
+    chromeEnabled = useFeatureAvailability().available(BROWSER_EXTENSION_PACKAGE) && chromeHere,
     chromeDetail = detail === "chrome" && chromeEnabled,
     [model, setModel] = useState<DataModel | null>(null);
   useEffect(() => {
@@ -191,6 +194,7 @@ export function BrowserSettings() {
       settings={browserSettings!}
       model={model}
       chrome={chrome}
+      chromeHere={chromeHere}
       detail={detail}
     />
   );
@@ -199,18 +203,21 @@ function BrowserSettingsBody({
   settings,
   model,
   chrome,
+  chromeHere,
   detail,
 }: {
   settings: ReactBrowserSettings;
   model: DataModel;
   chrome: ChromeSettings | null;
+  /** Chrome 扩展放不放在这一页（没有电脑操控页时才放）。 */
+  chromeHere: boolean;
   detail: string | null;
 }) {
   const app = useApplication(),
     notices = app.foundation.notices,
     shell = useShell(),
     { t } = useCoreMessages(),
-    chromeEnabled = useFeatureAvailability().available(BROWSER_EXTENSION_PACKAGE),
+    chromeEnabled = useFeatureAvailability().available(BROWSER_EXTENSION_PACKAGE) && chromeHere,
     state = useStore(model.store),
     prefs = useStore(settings.store),
     [clear, setClear] = useState(false),
@@ -424,7 +431,7 @@ function BrowserSettingsBody({
           }
         />
       </SettingsGroup>
-      {chrome && <ChromeExtensionGroups model={chrome} />}
+      {chrome && <ChromeExtensionGroupView model={chrome} />}
       <Dialog open={clear} onOpenChange={setClear}>
         <DialogContent className="max-w-md">
           <DialogHeader>

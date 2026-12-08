@@ -4,8 +4,9 @@ import { getExternalBrowserSettingsUi } from "@/lib/browser/external/settings-ui
 
 /**
  * 设置页 Chrome 部分的显示规则：
- * - `storeGuide`：正式档、本机组件就绪、扩展没装 → Chrome 应用商店主引导（无论构建是否有离线下载地址）；
- * - `downloadFallback`：同上且构建有离线下载地址 → 商店引导下方折叠提供离线直装兜底；
+ * - `storeGuide`：正式档、本机组件就绪、扩展没装 → 正式档引导（无论构建是否有离线下载地址）；
+ *   引导里同一时刻只展示一个安装途径，离线包不再折叠在商店引导下方，途径见 browser-external-install-path-settings-ui.test.ts；
+ * - `downloadFallback`：构建没有离线下载地址时为 false；
  * - `updateRequired`：正式档、协议不符且要更新的是扩展 → 「需要更新」；
  * - `updateAvailable`：正式档、已连接、协议没变、扩展版本低于配套版本 → 详情页「有新版扩展」；开发档一律不出；
  * - 开发档照旧是构建 + 加载 `dist/dev` 的四步（`installGuide`），不显示商店引导与离线兜底；
@@ -28,8 +29,8 @@ const ui = (status: ExternalBrowserStatus) => getExternalBrowserSettingsUi(statu
 const uiAfter = (status: ExternalBrowserStatus, lastInstall: ExternalInstallResult | null) => getExternalBrowserSettingsUi(status, null, lastInstall);
 
 describe("商店主引导与离线直装兜底", () => {
-  it("正式档、就绪、没装、有下载地址 → 商店主引导 + 离线兜底；不出开发档引导", () => {
-    expect(ui(disconnected())).toMatchObject({ storeGuide: true, downloadFallback: true, installGuide: false });
+  it("正式档、就绪、没装、有下载地址 → 正式档引导；不出开发档引导", () => {
+    expect(ui(disconnected())).toMatchObject({ storeGuide: true, installGuide: false });
   });
 
   it("正式档、就绪、没装、没有下载地址 → 照常显示商店主引导，不显示离线兜底", () => {
@@ -126,10 +127,10 @@ describe("有新版扩展（协议没变、版本落后）", () => {
 });
 
 describe("安装到 Chrome（外部安装）", () => {
-  it("正式档、就绪、没装、没写过清单 → 「安装到 Chrome」；商店引导与离线兜底照旧", () => {
+  it("正式档、就绪、没装、没写过清单 → 「安装到 Chrome」", () => {
     for (const externalManifest of [undefined, false]) {
       expect(ui(disconnected({ externalManifest })), `externalManifest=${externalManifest}`).toMatchObject({
-        externalInstall: "available", externalInstallBlocked: null, storeGuide: true, downloadFallback: true,
+        externalInstall: "available", externalInstallBlocked: null, storeGuide: true,
       });
     }
   });

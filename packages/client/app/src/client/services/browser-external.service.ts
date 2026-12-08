@@ -32,6 +32,8 @@ export interface BrowserExternalService {
   installToChrome(): Response<typeof browserExternalIpc.installToChrome>;
   /** 写好清单后重启 Chrome；没能让它退出（含超时、macOS 没放行、查不了进程）交回 `quit_timeout`，打不开 Chrome 报 `chrome_open_failed`。 */
   restartChrome(): Response<typeof browserExternalIpc.restartChrome>;
+  /** 探测能否访问 Chrome 应用商店（不带参数，最多 5 秒）；访问不了也以结果交回，只在正式档、开关开着时有处理器。 */
+  checkWebStore(): Response<typeof browserExternalIpc.checkWebStore>;
   subscribe(listener: (status: ExternalBrowserStatus) => void): Promise<() => void>;
   // 以对话分组为边界的方法；没有列出用户全部标签页、切换标签页
   groupList(params: ExternalGroupParams): Promise<IpcResult<{ tabs: ExternalGroupTab[] }>>;
@@ -75,6 +77,7 @@ export const browserExternalService: BrowserExternalService = {
   openDownload: () => callResult(browserExternalIpc.openDownload),
   installToChrome: () => callResult(browserExternalIpc.installToChrome),
   restartChrome: () => callResult(browserExternalIpc.restartChrome),
+  checkWebStore: () => callResult(browserExternalIpc.checkWebStore),
   subscribe: async (listener) => subscribe(browserExternalIpc.statusChanged, listener),
   // 事件来自主进程，同样按不可信数据处理：没有对话 ID 或不是字符串的丢弃，不记任何对话
   onControlCancelled: (handler) => subscribe(browserExternalIpc.controlCancelled, (payload) => {

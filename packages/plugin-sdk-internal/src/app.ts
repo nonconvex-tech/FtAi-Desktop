@@ -211,6 +211,12 @@ export declare const ServerSetupPanel: ComponentType<ServerSetupPanelProps>
 /** 订阅页内「添加 Linux 服务器」向导是否正处于进行中，以及取消该轮向导的方法。 */
 export declare const useServerSetupSession: () => { readonly active: boolean; cancel(): void }
 
+/**
+ * Chrome 扩展分组：一行「Google Chrome」，右侧是状态与当前唯一的安装途径，装好后是「管理」（详情页由核心画）。
+ * 只给电脑操控的设置页画在页面最下面；扩展的状态由核心的页面准备好交下来，在别的页面里什么也不画，管理端没开放 Chrome 扩展时也不画。
+ */
+export declare const ChromeExtensionGroup: ComponentType
+
 /** 订阅某个功能专属视图当前是否正处于主工作区前台展示（未打开设置覆盖层）。 */
 export declare const useFeatureViewActive: (featureId: string) => boolean
 

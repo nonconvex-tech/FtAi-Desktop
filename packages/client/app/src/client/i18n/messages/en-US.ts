@@ -1631,8 +1631,11 @@ const enUS = {
       },
     },
     browserExtension: {
-      description: "Let FtAi open and read web pages in Google Chrome on macOS. It only works with its own tab group.",
       chrome: "Google Chrome",
+      // 主页那一行的默认说明（参考 ChatGPT「Computer use」页的写法）；各状态下换成对应的说明
+      rowDescription: "Use the browser extension to let FtAi work with web pages in Chrome",
+      notConnected: "Installed, not connected: make sure Chrome is open and the extension is enabled",
+      checking: "Checking…",
       extension: "Chrome extension",
       manage: "Manage",
       hostPreparing: "Preparing local component…",
@@ -1645,12 +1648,8 @@ const enUS = {
       openWebStoreUpdate: "Update from Web Store",
       downloadExtension: "Download extension",
       downloadUpdate: "Download new version",
-      offlineInstall: "Offline installation",
-      offlineUpdate: "Offline update",
-      offlineUpdateHint: "If you can't reach the Chrome Web Store, download the new package and drag it onto Chrome's extensions page.",
       enableHint: "Turn on the FtAi extension's switch on Chrome's extensions page (if you installed it offline, also keep Developer mode on).",
       developerInstallHint: "In Chrome extensions, turn on Developer mode, click “Load unpacked”, and select {directory}.",
-      downloadInstallHint: "If you can't reach the Chrome Web Store, download the offline package, turn on Developer mode on Chrome's extensions page, and drag the package onto it.",
       guide: {
         title: "Installation steps",
         // 开发档专用说明：正式档用「安装到 Chrome」（见 externalInstall），没有从源码构建这一步。
@@ -1662,13 +1661,12 @@ const enUS = {
         loadUnpacked: "3. Load the extension",
         loadUnpackedHint: "Click “Load unpacked” and select {directory}. In the file picker, press ⌘⇧G to paste the path.",
         verify: "4. Check the connection",
-        verifyHint: "Once the extension is installed, “Extension installed” appears above and these steps hide.",
-        // 正式档「安装到 Chrome」之后的第 2 步；无法访问商店时可展开下方离线直装兜底。
+        // 与主页那一行一致：装好后这组步骤收起，连上后那一行的状态是 connected 的文案
+        verifyHint: "Once the extension is installed, these steps hide; once it connects, the row above shows “Connected”.",
+        // 正式档「安装到 Chrome」「从应用商店安装」之后的第 2 步
         storeConfirm: "2. Check the connection",
         storeConfirmHint: "Once the extension is installed, “Extension installed” appears above and these steps hide.",
-        offlineToggle: "Can't reach the Chrome Web Store? Install manually with the offline package",
-        // 正式档离线兜底四行引导：用 Chrome 下载安装包，在开发者模式下拖进扩展管理页。
-        downloadDescription: "If you can't reach the Chrome Web Store, download the offline package and install it in Chrome's developer mode. If the developer mode switch is greyed out (managed by your administrator), it can't be installed; contact your administrator.",
+        // 正式档离线包四步：用 Chrome 下载安装包，在开发者模式下拖进扩展管理页（只在访问不了应用商店、构建有下载地址时出现）
         download: "1. Download the extension",
         downloadHint: "Click the button to download the extension package (a .zip file) with Chrome.",
         enableDeveloperMode: "2. Turn on developer mode",
@@ -1678,32 +1676,67 @@ const enUS = {
         confirm: "4. Check the connection",
         confirmHint: "Once the extension is installed, “Extension installed” appears above and these steps hide.",
       },
-      // 正式档的「安装到 Chrome」（外部安装）：FtAi 写一份清单，Chrome 重启后从应用商店下载并提示启用；应用商店降为备用一行。
-      // 重启询问不承诺标签页会恢复（取决于用户的 Chrome 启动设置）。
+      // 正式档的「安装到 Chrome」（外部安装）：FtAi 写一份清单，Chrome 重启后从应用商店下载并提示启用。
+      // 启用说法按 Chrome 的实际表现写（实测不弹框，提示收在右上角的菜单按钮里）。重启询问不承诺标签页会恢复（取决于用户的 Chrome 启动设置）。
       externalInstall: {
-        guideDescription: "Install the extension in Chrome in one step. No developer mode needed, and it updates automatically.",
+        guideDescription: "No developer mode needed. Once installed, Chrome keeps the extension up to date.",
         step: "1. Install to Chrome",
-        title: "Install to Chrome",
-        hint: "FtAi asks Chrome to add the extension. After you restart Chrome, click “Enable” in the prompt that appears.",
+        hint: "FtAi asks Chrome to add the extension. After you restart Chrome, follow Chrome's prompt to enable the extension (the prompt may be under the menu button in the top-right corner).",
         install: "Install to Chrome",
-        storeBackup: "You can also install it from the Chrome Web Store",
         pendingTitle: "Added to Chrome",
-        pendingHint: "After you restart Chrome, click “Enable” in the prompt that appears.",
+        pendingHint: "After you restart Chrome, follow Chrome's prompt to enable the extension (the prompt may be under the menu button in the top-right corner).",
         restart: "Restart Chrome",
         restarting: "Restarting Chrome…",
-        noPromptTitle: "No prompt after restarting?",
-        noPromptHint: "Chrome may not be able to reach the Chrome Web Store. You can use the offline package below instead.",
         removed: "The FtAi extension was removed in Chrome before, so it needs to be reinstalled from the Chrome Web Store.",
         chromeMissing: "Google Chrome wasn't found. Install Google Chrome first.",
-        quitTimeout: "Chrome couldn't be restarted automatically. Quit and reopen Chrome yourself, then click “Enable” in the prompt that appears.",
+        quitTimeout: "Chrome couldn't be restarted automatically. Quit and reopen Chrome yourself, then follow Chrome's prompt to enable the extension (the prompt may be under the menu button in the top-right corner).",
         confirmTitle: "Install the FtAi extension in Chrome?",
         confirmDescription: "Google Chrome will add the “{name}” extension. The extension can read and act on web pages open in Chrome. This content is read only when you ask FtAi to work in Chrome, and is sent to the model you chose.",
         confirm: "Install extension",
         restartTitle: "Added to Chrome",
-        restartDescription: "After Chrome restarts, click “Enable” in the prompt that appears to finish installing. Restarting now closes all Chrome windows.",
+        restartDescription: "After Chrome restarts, follow Chrome's prompt to enable the extension (the prompt may be under the menu button in the top-right corner). Restarting now closes all Chrome windows.",
         restartNow: "Restart Chrome now",
         restartLater: "Later",
         openExtensionPage: "Open extension page",
+      },
+      // 正式档同一时刻只给一条安装途径，由能否访问 Chrome 应用商店的探测决定
+      path: {
+        checkingTitle: "Checking whether the Chrome Web Store is reachable",
+        recheck: "Check again",
+        storeStep: "1. Install from the Chrome Web Store",
+        storeHint: "On the Chrome Web Store page, click “Add to Chrome”.",
+        storeDescription: "The FtAi extension was removed in Chrome before. Chrome won't install it automatically again, so reinstall it from the Chrome Web Store.",
+        offline: "The Chrome Web Store can't be reached on this network. You can install the offline package manually.",
+        offlineInstall: "Install offline package",
+        offlineDescription: "The Chrome Web Store can't be reached on this network. Download the offline package and install it in Chrome's developer mode. If the developer mode switch is greyed out (managed by your administrator), it can't be installed; contact your administrator.",
+        unavailableTitle: "Can't install right now",
+        unavailable: "The Chrome Web Store can't be reached on this network, and this version doesn't provide an offline package.",
+      },
+      // 详情页：已装扩展是从哪装的（读 Chrome 配置得出）
+      installSource: {
+        title: "Installed from",
+        webstore: "Chrome Web Store",
+        external: "External install",
+        unpacked: "Offline package",
+        other: "Other",
+      },
+      // 需要更新或有新版时怎么更新，跟着安装方式走
+      update: {
+        store: "After you restart Chrome, the extension updates from the Chrome Web Store automatically. You can also update it on the Chrome Web Store.",
+        offline: "Extensions installed from the offline package don't update automatically. Download the new offline package and drag it onto Chrome's extensions page to upgrade in place.",
+        offlineUnavailable: "Extensions installed from the offline package don't update automatically, and this version doesn't provide a new offline package.",
+      },
+      // 装的是离线包而应用商店能访问：建议换成商店版。
+      // 第 2 步不点名按钮：移除后出现的是「安装到 Chrome」，之前点过、清单还在时是「重启 Chrome」，装好后安装方式显示为「外部安装」；
+      // Chrome 记着移除过时是「前往应用商店」，装好后显示「应用商店」，装的都是商店版（分别对应 installSource.external、installSource.webstore）。
+      // 先说明，免得对着分组标题以为没换成
+      switchToStore: {
+        title: "Switch to the Chrome Web Store version",
+        description: "The offline package needs Developer mode kept on and doesn't update automatically. The Chrome Web Store is reachable now, so you can switch in two steps; it reconnects automatically afterwards.",
+        remove: "1. Remove the offline version in Chrome",
+        removeHint: "On the extension details page, click “Remove”.",
+        install: "2. Install the Chrome Web Store version",
+        installHint: "After you remove it, use the button shown here to install the Chrome Web Store version. Once installed, “Installed from” shows “External install” or “Chrome Web Store”, and Chrome updates it automatically.",
       },
       connection: "Connection status",
       connected: "Connected",
@@ -1711,10 +1744,10 @@ const enUS = {
       mismatch: "Incompatible protocol versions",
       unsupported: "Currently available only for Google Chrome on macOS.",
       upgradeApp: "Update FtAi. The extension uses a newer protocol version than this app.",
-      // 扩展比应用旧时按档位给不同的升级办法：正式档优先去 Chrome 商店更新（并支持离线包兜底），开发档要自己重建并重新加载。
-      updateRequired: "The extension needs an update: update it from the Chrome Web Store, or install the offline package manually.",
+      // 扩展比应用旧：正式档怎么更新见 update（跟着安装方式走），开发档要自己重建并重新加载（upgradeExtensionDev）。
+      updateRequired: "The extension is out of date and must be updated before it can be used.",
       // 协议没变、只是扩展版本落后：只在详情页轻提示，模型照常可用
-      updateAvailable: "A new version of the extension is available. Update it from the Chrome Web Store or install the offline package.",
+      updateAvailable: "A new version of the extension is available.",
       upgradeExtensionDev: "Rebuild the development extension and click “Reload” on the extensions page.",
       versions: "{browser} {browserVersion} · Extension {extensionVersion}",
       errors: {

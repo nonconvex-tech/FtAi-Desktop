@@ -255,6 +255,20 @@ export type ExternalInstallResult = "written" | "already_installed" | "removed" 
  */
 export type ExternalRestartResult = "restarted" | "launched" | "quit_timeout";
 
+/**
+ * 「能否访问 Chrome 应用商店」的探测结果：主进程请求一次应用商店的更新服务，按回应判定。
+ * - `reachable`：能访问，本扩展的商店条目可以安装、更新；
+ * - `unreachable`：访问不了（超时、连不上、非 200、正文读不懂等）；
+ * - `unpublished`：能访问，但应用商店里没有这个扩展（条目未发布）。
+ */
+export type WebStoreProbeResult = "reachable" | "unreachable" | "unpublished";
+
+/**
+ * 已装扩展的安装方式，按 Chrome 配置里该扩展记着的来源编号换算：
+ * 应用商店 / 外部安装（「安装到 Chrome」写的清单）/ 离线包（解压版）/ 其他。
+ */
+export type ExternalInstallSource = "webstore" | "external" | "unpacked" | "other";
+
 type ExternalBrowserStatusCommon = {
   channel?: "dev" | "production";
   nativeHost?: ExternalNativeHostStatus;
@@ -269,6 +283,11 @@ type ExternalBrowserStatusCommon = {
    * 正式档、清单在、扩展没装时由状态检测顺带查一次。记着时 Chrome 不会再按清单安装，界面改为引导去应用商店。缺省按没有。
    */
   externalRemoved?: boolean;
+  /**
+   * 已装扩展的安装方式（读 Chrome 配置得出），用来决定更新提示与是否建议换成商店版。
+   * 扩展没装或读不出来时缺省。
+   */
+  installSource?: ExternalInstallSource;
   /**
    * 当前档位扩展产物的绝对路径，给设置页安装引导显示和复制。
    * 只有主进程能从开发版入口定位到仓库时才有；正式安装包里没有仓库，这个字段缺省，界面退回相对路径。
@@ -286,7 +305,10 @@ export type ExternalBrowserConnectionStatus = ExternalBrowserStatusCommon & (
 
 /** 交给渲染进程的状态（查询与推送都是它）：连接状态加上这个构建的扩展下载信息，两项都必有。 */
 export type ExternalBrowserStatus = ExternalBrowserConnectionStatus & {
-  /** 这个构建有没有扩展下载地址（构建时注入 `FTAI_BROWSER_EXTENSION_DOWNLOAD_URL`）；没有时设置页只说「这个版本没有提供扩展下载」。 */
+  /**
+   * 这个构建有没有扩展下载地址（构建时注入 `FTAI_BROWSER_EXTENSION_DOWNLOAD_URL`）：有时访问不了应用商店的用户走离线包，
+   * 没有时设置页不给离线包这条途径（应用商店也访问不了时只说明，没有安装按钮）。
+   */
   download: boolean;
   /** 配套的扩展版本（构建时的扩展 package.json 版本）：只下载这一版，已连接的扩展比它旧时详情页提示有新版。 */
   pairedExtensionVersion: string;

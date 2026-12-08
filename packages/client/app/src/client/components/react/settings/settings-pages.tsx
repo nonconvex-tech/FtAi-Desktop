@@ -28,8 +28,11 @@ import { StorageSettings } from './StorageSettings'
 import { IconChartDonut } from '@tabler/icons-react'
 import { SettingsParentBack } from './SettingsPage'
 import { coreSettingsAvailable, COMPUTER_USE_PLUGIN_NAME, COMPUTER_USE_SETTINGS_ID, computerUseListed } from '@/stores/react/settings-pages'
+import { BROWSER_EXTENSION_PACKAGE } from '@/stores/react/browser-settings'
+import { useFeatureAvailability } from '@/composables/react/useFeatureAvailability'
 import { useStore } from 'zustand'
 import { FeatureDetail, useFeatureRow, useFeaturePlugin } from './FeatureDetail'
+import { ChromeExtensionDetail, ChromeExtensionGroupView, ChromeSettingsProvider, useChromeSettings } from './BrowserExtensionSettings'
 import { PersonalizationSettings } from './PersonalizationSettings'
 import { IconSparkles } from '@tabler/icons-react'
 
@@ -83,11 +86,25 @@ export function settingsDetailPages(host: FeatureHost): SettingsDetailPage[] {
   }))
 }
 
-/** 电脑操控的侧栏页：与「功能与插件」里那一行的详情是同一个组件，只是挂在侧栏、不显示返回。 */
+/**
+ * 电脑操控的侧栏页：与「功能与插件」里那一行的详情是同一个组件，只是挂在侧栏、不显示返回。
+ * 页面最下面是 Chrome 扩展分组（有这一页时 Chrome 只放这里，浏览器页不再有）：读取器在这一页建，经上下文交给分组——
+ * 插件开着时分组由插件经内部 SDK 画，关着时由开关卡下面补画；「管理」进的 Chrome 详情（`settingsDetail` 记 `chrome`）由这里画。
+ */
 function ComputerUseSettings() {
   const plugin = useFeaturePlugin(COMPUTER_USE_PLUGIN_NAME)
+  const shell = useShell()
+  const detail = useStore(shell.store, state => state.settingsDetail)
+  const chrome = useChromeSettings()
+  // Chrome 扩展开不开放跟随能力键的远程可用性：运行中关掉时详情页当场退回电脑操控页
+  const chromeEnabled = useFeatureAvailability().available(BROWSER_EXTENSION_PACKAGE)
+  const chromeDetail = detail === 'chrome' && chromeEnabled
   if (!plugin) return null
-  return <FeatureDetail row={{ kind: 'feature', plugin }} featureId="computer-use" standalone />
+  return <ChromeSettingsProvider value={chrome}>
+    {chromeDetail
+      ? chrome && <ChromeExtensionDetail model={chrome} />
+      : <FeatureDetail row={{ kind: 'feature', plugin }} featureId="computer-use" standalone trailing={chrome && <ChromeExtensionGroupView model={chrome} />} />}
+  </ChromeSettingsProvider>
 }
 
 function FeatureSettingsDetail({ host, featureId }: { host: FeatureHost; featureId: string }) {
