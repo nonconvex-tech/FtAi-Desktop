@@ -103,6 +103,8 @@ export declare const useInternalFeatureMark: (featureId: string) => boolean
 export declare const useOpenFeatureDetail: () => (featureId: string) => void
 
 export interface StartChatOptions {
+  /** 省略时沿用当前对话的项目，传 `null` 在本机「对话」下新建。 */
+  readonly projectId?: string | null
   /**
    * 是否跳过用户确认直接发出这段话，默认 `false`。
    * 原则上插件不得在用户未明确知情时自动触发会产生模型费用的调用；仅当交互已明确告知即将发送时才传 `true`。

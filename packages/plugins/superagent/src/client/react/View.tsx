@@ -13,7 +13,7 @@ import { SessionChat, SessionStatusMark } from '@ftai/plugin-sdk-internal/app'
 import { IconAlertCircle, IconChevronDown, IconFilter, IconFilterFilled, IconRadar, IconSearch, IconSettings } from '@tabler/icons-react'
 import type { Mode, SetupView, TicketAction, TicketView, UnappliedChanges } from '../../types.ts'
 import { FEATURE_ID } from './Settings.tsx'
-import { describeGit, feedOn, groupOf, localize, selectedTicket, sourceFilters, sourceLabel, sourceReady, visibleTickets, type HostPort, type Runtime, type TicketGroup } from './runtime.ts'
+import { describeGit, feedOn, groupOf, listedFeeds, localize, selectedTicket, sourceFilters, sourceLabel, sourceReady, visibleTickets, type HostPort, type Runtime, type TicketFilter, type TicketGroup } from './runtime.ts'
 
 const MODES: readonly Mode[] = ['observe', 'auto']
 /** 左栏分组的先后：待我处理、进行中、建议、已结束。 */
@@ -181,16 +181,16 @@ function NameList({ names, messages }: { names: string[]; messages: MessageScope
 }
 
 /**
- * 默认页的配置卡片：先是模式（可直接切换），再按设置页的顺序列来源：Git 选了哪些仓库、收件箱开没开、插件来源（合成一行，
- * 开着的各写一行与选项勾了几项）。没有插件注册过来源时不占「插件」一行。
+ * 默认页的配置卡片：先是模式（可直接切换），再按设置页的顺序列来源：Git 选了哪些仓库，其他来源（收件箱的子来源与插件来源合成一行，
+ * 开着的各写一行与选项勾了几项）。没有其他来源时不占这一行。
  */
 function SetupCard({ setup, host, messages, configure }: { setup: SetupView; host: HostPort; messages: MessageScope; configure: () => void }) {
   const m = useMessages(messages)
   const { t, n } = m
   const git = describeGit(setup, t, n)
-  // 插件来源：注册过的（含插件关着、现在不在的）决定这一行出不出现，行里只写开着的
-  const plugins = setup.feeds.filter(feed => !feed.builtin)
-  const pluginsOn = plugins.filter(feed => feedOn(setup, feed.id))
+  // 其他来源：列给用户的（含插件关着、现在不在的）决定这一行出不出现，行里只写开着的
+  const others = listedFeeds(setup)
+  const othersOn = others.filter(feed => feedOn(setup, feed.id))
   const row = (label: string, body: ReactNode) => <div className="flex items-start gap-3 border-t border-border px-4 py-2.5">
     <dt className="w-16 shrink-0 text-sm text-muted-foreground">{label}</dt>
     <dd className="min-w-0 flex-1 space-y-0.5 text-sm">{body}</dd>
@@ -206,8 +206,7 @@ function SetupCard({ setup, host, messages, configure }: { setup: SetupView; hos
         <NameList names={setup.repos} messages={messages} />
         {git.tone === 'warn' && <p className="break-words text-xs text-warning">{git.text}</p>}
       </> : <p className="text-muted-foreground">{t('setup.noRepos')}</p>)}
-      {row(t('filters.inbox'), <p className={feedOn(setup, 'inbox') ? undefined : 'text-muted-foreground'}>{t(feedOn(setup, 'inbox') ? 'setup.feedOn' : 'setup.feedOff')}</p>)}
-      {plugins.length > 0 && row(t('setup.plugins'), pluginsOn.length ? pluginsOn.map(feed => <p key={feed.id} className="truncate">
+      {others.length > 0 && row(t('setup.others'), othersOn.length ? othersOn.map(feed => <p key={feed.id} className="truncate">
         {[sourceLabel(feed.id, setup, m), ...feed.options.map(option => t('setup.optionLine', { title: localize(option.title, m.locale()), count: n(option.chosen) }, option.chosen))].join(' · ')}
       </p>) : <p className="text-muted-foreground">{t('setup.feedOff')}</p>)}
     </dl>

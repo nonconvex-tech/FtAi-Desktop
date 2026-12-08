@@ -8,7 +8,7 @@ import type { FeedView, GitHostView, Snapshot, TicketView } from './types.ts'
 /** 已结束的工单在页面上最多带几个。 */
 const ENDED_SHOWN = 50
 
-export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], inbox: string): Snapshot {
+export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[]): Snapshot {
   const triggers = store.table('triggers')
   const all = [...store.table('tickets').entries()].map(([, ticket]) => ticket).sort((a, b) => b.updatedAt - a.updatedAt)
   const shown = [...all.filter(isLive), ...all.filter(ticket => !isLive(ticket)).slice(0, ENDED_SHOWN)]
@@ -27,6 +27,6 @@ export function snapshot(store: Store, hosts: GitHostView[], feeds: FeedView[], 
   })
   const { settings } = state(store)
   return { tickets,
-    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, inbox, feeds },
+    setup: { repos: settings.repos.map(repo => basename(repo.path)), hosts, mode: settings.mode, feeds },
   }
 }

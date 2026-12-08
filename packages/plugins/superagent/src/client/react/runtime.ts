@@ -53,9 +53,16 @@ export const BUILTIN_SOURCES: readonly SourceKind[] = ['git', 'inbox']
 export const localize = (text: string | Localized, locale: string): string =>
   typeof text === 'string' ? text : locale === 'zh-CN' ? text['zh-CN'] : text['en-US']
 
-/** 来源筛选的选项：全部、内置来源与注册过的来源（不在了的也列，旧工单还在）。 */
+/**
+ * Git 之外列给用户的来源：收件箱的子来源、注册的来源（不在了的也列，旧工单还在）。收件箱根目录是旧版的放法，只在开着时列出，
+ * 新的接入都是子来源。
+ */
+export const listedFeeds = (setup: SetupView | undefined): FeedView[] =>
+  (setup?.feeds ?? []).filter(feed => feed.id !== 'git' && (feed.id !== 'inbox' || feed.enabled))
+
+/** 来源筛选的选项：全部、Git 与 {@link listedFeeds}。 */
 export const sourceFilters = (setup: SetupView | undefined): TicketFilter['source'][] =>
-  ['all', ...new Set([...BUILTIN_SOURCES, ...(setup?.feeds ?? []).filter(feed => !feed.builtin).map(feed => feed.id)])]
+  ['all', 'git', ...listedFeeds(setup).map(feed => feed.id)]
 
 /** 翻译用的一半：`t` 与当前语言（`useMessages` 的结果就是）。 */
 export interface Messages { t(key: string, named?: Record<string, unknown>, plural?: number): string; locale(): string }

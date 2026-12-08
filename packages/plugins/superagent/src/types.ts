@@ -174,8 +174,6 @@ export interface SetupView {
   hosts: GitHostView[]
   /** 来源与开关：内置的、收件箱的子来源、此刻注册着的，与注册过、现在不在的（`available` 为否，提示先打开提供它的插件）。 */
   feeds: FeedView[]
-  /** 收件箱目录的绝对路径（设置页显示，用户往这里放文件）。 */
-  inbox: string
   mode: Mode
 }
 

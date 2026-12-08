@@ -385,7 +385,7 @@ export class Superagent extends TypertRemoteService {
       while (!signal.aborted) {
         if (dirty) {
           dirty = false
-          yield snapshot(store, this.hosts, this.feedList(store), this.inboxDir)
+          yield snapshot(store, this.hosts, this.feedList(store))
           continue
         }
         await new Promise<void>((resolve) => { wake = resolve })
