@@ -1,23 +1,167 @@
 import type { AppPreferences, AppLogger } from '@ftai/plugin-sdk/app'
-import type { AppUpdater, AppUpdateCheck, TrackingValue, UpdateChannelPreference } from '@ftai/plugin-sdk-internal/app'
+import type {
+  AppUpdater,
+  AppUpdateCheck,
+  AppUpdateHostWorkStatus,
+  TrackingValue,
+  UpdateChannelPreference,
+} from '@ftai/plugin-sdk-internal/app'
 
 export type UpdateStatus = 'idle' | 'checking' | 'available' | 'latest' | 'downloading' | 'ready-to-install' | 'installing' | 'restarting' | 'error'
 export type ErrorStage = 'check' | 'download' | 'install'
+export type SidebarStripKind =
+  | 'waiting-idle'
+  | 'installing'
+  | 'checking'
+  | 'downloading'
+  | 'failed'
+  | 'ready'
+  | 'metered'
+  | 'available'
+  | 'updated'
+  | null
+
+export interface PostUpdateNotice {
+  version: string
+  fromVersion: string
+  shownAt: number
+  releaseNotes?: string | null
+  rawJson?: unknown
+}
+
+export interface UpdaterOptions {
+  /** 仅用于持久化非设置类 UI 元数据（延迟露面时间戳、升级后日志提示），写入失败静默降级不影响设置页。 */
+  uiStorage?: AppPreferences | null
+  /** 后台静默下载就绪后的延迟露面时长，默认 3 小时（优先留给空闲静默重启无感完成）。 */
+  revealDelayMs?: number
+  /** 「已更新到 vX.Y.Z」卡片的自动过期时长，默认 7 天。 */
+  postUpdateTtlMs?: number
+  /** 「等待完成后重启」轮询宿主空闲态的间隔，默认 3 秒。 */
+  idlePollMs?: number
+}
+
 const AUTO_CHECK_INTERVAL = 4 * 60 * 60 * 1000
 const INSTALL_QUIT_TIMEOUT = 90_000
+export const DEFAULT_BANNER_REVEAL_DELAY_MS = 3 * 60 * 60 * 1000
+export const DEFAULT_POST_UPDATE_TTL_MS = 7 * 24 * 60 * 60 * 1000
+export const DEFAULT_IDLE_POLL_MS = 3_000
+
+const KEY_STAGED_BANNER = 'staged-banner'
+const KEY_LAST_SEEN_VERSION = 'last-seen-version'
+const KEY_PENDING_NOTES = 'pending-release-notes'
+const KEY_POST_UPDATE_NOTICE = 'post-update-notice'
+
 const busy = (status: UpdateStatus) => ['checking', 'downloading', 'installing', 'restarting'].includes(status)
+
+interface StagedBannerRecord {
+  version: string
+  stagedAt: number
+}
+
+interface PendingReleaseNotesRecord {
+  version: string
+  releaseNotes?: string | null
+  rawJson?: unknown
+}
+
+/**
+ * 比较两个语义化版本号，判断 `next` 是否严格高于 `prev`。
+ * 仅用于「升级后展示已更新卡片」：首次安装、同版本重启或回退均不触发。
+ */
+export function isNewerVersion(next: string, prev: string): boolean {
+  const clean = (raw: string) => raw.trim().replace(/^v/i, '')
+  const a = clean(next), b = clean(prev)
+  if (!a || !b || a === b) return false
+  const parse = (value: string) => {
+    const [corePart = '', prePart = ''] = value.split('-', 2)
+    const nums = corePart.split('.').map(part => Number.parseInt(part, 10))
+    return { nums, pre: prePart }
+  }
+  const pa = parse(a), pb = parse(b)
+  if (pa.nums.some(Number.isNaN) || pb.nums.some(Number.isNaN)) return false
+  const len = Math.max(pa.nums.length, pb.nums.length)
+  for (let i = 0; i < len; i++) {
+    const na = pa.nums[i] ?? 0, nb = pb.nums[i] ?? 0
+    if (na !== nb) return na > nb
+  }
+  // 同主次修订号时：正式版 > 预发布版；同为预发布版按字典序升序（如 beta.2 > beta.1）。
+  if (!pa.pre && pb.pre) return true
+  if (pa.pre && !pb.pre) return false
+  return pa.pre.localeCompare(pb.pre, undefined, { numeric: true }) > 0
+}
+
+function parseStagedBanner(raw: unknown): StagedBannerRecord | null {
+  if (!raw || typeof raw !== 'object') return null
+  const record = raw as Record<string, unknown>
+  if (typeof record.version !== 'string' || typeof record.stagedAt !== 'number' || !Number.isFinite(record.stagedAt)) return null
+  return { version: record.version, stagedAt: record.stagedAt }
+}
+
+function parsePendingNotes(raw: unknown): PendingReleaseNotesRecord | null {
+  if (!raw || typeof raw !== 'object') return null
+  const record = raw as Record<string, unknown>
+  if (typeof record.version !== 'string') return null
+  return {
+    version: record.version,
+    releaseNotes: typeof record.releaseNotes === 'string' ? record.releaseNotes : null,
+    rawJson: record.rawJson,
+  }
+}
+
+function parsePostUpdateNotice(raw: unknown): PostUpdateNotice | null {
+  if (!raw || typeof raw !== 'object') return null
+  const record = raw as Record<string, unknown>
+  if (
+    typeof record.version !== 'string' ||
+    typeof record.fromVersion !== 'string' ||
+    typeof record.shownAt !== 'number' ||
+    !Number.isFinite(record.shownAt)
+  ) {
+    return null
+  }
+  return {
+    version: record.version,
+    fromVersion: record.fromVersion,
+    shownAt: record.shownAt,
+    releaseNotes: typeof record.releaseNotes === 'string' ? record.releaseNotes : null,
+    rawJson: record.rawJson,
+  }
+}
 
 /**
  * 本代插件拥有状态、轮询与订阅；主进程拥有安装包及系统安装序列，撤销不取消已发出的系统操作。
  * 埋点（`track`）只报下载与安装的结果；检查每 4 小时一次、离线也会失败，不报。装好以后新版本的 app_version 就是结果。
  */
-export function createUpdater(updater: AppUpdater | null, saved: AppPreferences, version: string, logger: AppLogger, track: (name: string, properties?: Record<string, TrackingValue>) => void = () => {}) {
+export function createUpdater(
+  updater: AppUpdater | null,
+  saved: AppPreferences,
+  version: string,
+  logger: AppLogger,
+  track: (name: string, properties?: Record<string, TrackingValue>) => void = () => {},
+  options: UpdaterOptions = {},
+) {
+  const uiStorage = options.uiStorage ?? null
+  const revealDelayMs = options.revealDelayMs ?? DEFAULT_BANNER_REVEAL_DELAY_MS
+  const postUpdateTtlMs = options.postUpdateTtlMs ?? DEFAULT_POST_UPDATE_TTL_MS
+  const idlePollMs = options.idlePollMs ?? DEFAULT_IDLE_POLL_MS
+
   let state = {
     status: 'idle' as UpdateStatus, dialogOpen: false, currentVersion: version,
     // 上次确认已是最新的时间，只在 latest 时显示；每次启动都会检查，不落盘。
     checkedAt: 0,
     update: null as AppUpdateCheck | null, downloadedVersion: null as string | null,
+    checkMode: 'silent' as 'silent' | 'interactive',
     downloadMode: 'silent' as 'silent' | 'interactive', downloadedBytes: 0, totalBytes: null as number | null,
+    meteredPaused: false,
+    stagedAt: null as number | null,
+    bannerRevealed: false,
+    installFailedVersion: null as string | null,
+    busyDialogOpen: false,
+    busyWork: null as AppUpdateHostWorkStatus | null,
+    waitingForIdle: false,
+    meteredDialogOpen: false,
+    postUpdateNotice: null as PostUpdateNotice | null,
+    postUpdateDialogOpen: false,
     errorKey: '', errorDetail: '', errorStage: 'check' as ErrorStage,
     loaded: false, autoDownload: true, channel: 'unset' as UpdateChannelPreference,
     preferenceError: '', internal: false,
@@ -28,18 +172,136 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
   let identityRevision = 0, identityReady = -1, identityWrites = Promise.resolve()
   let preferenceWrites = Promise.resolve(), autoRevision = 0, channelRevision = 0
   let durableAuto = true, durableChannel: UpdateChannelPreference = 'unset'
-  let lastCheckAt = 0, autoTimer: ReturnType<typeof setInterval> | undefined, quitTimer: ReturnType<typeof setTimeout> | undefined
+  let lastCheckAt = 0
+  let autoTimer: ReturnType<typeof setInterval> | undefined
+  let quitTimer: ReturnType<typeof setTimeout> | undefined
+  let revealTimer: ReturnType<typeof setTimeout> | undefined
+  let idlePollTimer: ReturnType<typeof setInterval> | undefined
+  let idlePollInFlight = false
   let unlistenProgress: (() => void) | undefined
+  let cachedStagedBanner: StagedBannerRecord | null = null
+  let cachedFailedVersions: Record<string, number> = {}
   const listeners = new Set<() => void>()
+
   const patch = (next: Partial<typeof state>) => {
     if (disposed) return
     state = { ...state, ...next }
     for (const listener of listeners) listener()
   }
+  function saveUiKey(key: string, value: unknown) {
+    if (!uiStorage) return
+    void uiStorage.set(key, value).catch(error => {
+      if (!disposed) logger.warn(`failed to persist update ui state (${key})`, error)
+    })
+  }
   function fail(stage: ErrorStage, key: string, error?: unknown) {
     const detail = error instanceof Error ? error.message : typeof error === 'string' ? error : ''
     // 更新器的报错可能带多行响应头，界面只显示第一行，完整内容在日志里。
     patch({ status: 'error', errorStage: stage, errorKey: key, errorDetail: detail.split('\n', 1)[0]! })
+  }
+  function clearRevealTimer() {
+    if (revealTimer !== undefined) { clearTimeout(revealTimer); revealTimer = undefined }
+  }
+  function clearIdlePoll() {
+    if (idlePollTimer !== undefined) { clearInterval(idlePollTimer); idlePollTimer = undefined }
+    idlePollInFlight = false
+  }
+  function hasInstallFailed(targetVersion: string): boolean {
+    if (state.installFailedVersion === targetVersion) return true
+    return (cachedFailedVersions[targetVersion] ?? 0) > 0
+  }
+  /**
+   * 维护下载就绪后的延迟露面计时：
+   * - 手动检查/下载、强制更新、或该版本此前静默安装失败过 → 立刻露面（stagedAt = 0）；
+   * - 后台静默下载 → 持久化首个就绪时间，满 revealDelayMs（默认 3 小时）后自动露面，优先把升级机会留给空闲静默重启。
+   */
+  function armBannerReveal(targetVersion: string, immediate: boolean) {
+    clearRevealTimer()
+    const forceReveal = immediate || hasInstallFailed(targetVersion) || revealDelayMs <= 0
+    let stagedAt: number
+    if (forceReveal) {
+      stagedAt = 0
+      cachedStagedBanner = { version: targetVersion, stagedAt: 0 }
+      saveUiKey(KEY_STAGED_BANNER, cachedStagedBanner)
+    } else if (cachedStagedBanner?.version === targetVersion && cachedStagedBanner.stagedAt <= Date.now()) {
+      stagedAt = cachedStagedBanner.stagedAt
+    } else {
+      stagedAt = Date.now()
+      cachedStagedBanner = { version: targetVersion, stagedAt }
+      saveUiKey(KEY_STAGED_BANNER, cachedStagedBanner)
+    }
+    const remaining = stagedAt === 0 ? 0 : Math.max(0, stagedAt + revealDelayMs - Date.now())
+    if (remaining <= 0) {
+      patch({ stagedAt, bannerRevealed: true })
+      return
+    }
+    patch({ stagedAt, bannerRevealed: false })
+    revealTimer = setTimeout(() => {
+      revealTimer = undefined
+      if (!disposed && state.downloadedVersion === targetVersion) {
+        patch({ bannerRevealed: true })
+      }
+    }, remaining)
+  }
+  /** 启动时读取 UI 元数据与静默安装失败记录，判断当前启动是否刚完成一次版本升级。 */
+  async function loadUiMetadata() {
+    const [stealthStatus, stagedRaw, lastSeenRaw, pendingNotesRaw, existingNoticeRaw] = await Promise.all([
+      updater?.getStealthStatus?.().catch(() => null) ?? Promise.resolve(null),
+      uiStorage ? uiStorage.get(KEY_STAGED_BANNER, null).catch(() => null) : Promise.resolve(null),
+      uiStorage ? uiStorage.get(KEY_LAST_SEEN_VERSION, '').catch(() => '') : Promise.resolve(''),
+      uiStorage ? uiStorage.get(KEY_PENDING_NOTES, null).catch(() => null) : Promise.resolve(null),
+      uiStorage ? uiStorage.get(KEY_POST_UPDATE_NOTICE, null).catch(() => null) : Promise.resolve(null),
+    ])
+    if (disposed) return
+
+    cachedStagedBanner = parseStagedBanner(stagedRaw)
+    cachedFailedVersions = stealthStatus?.failedVersions ?? {}
+    let installFailedVersion = stealthStatus?.lastInstallFailedVersion ?? null
+    if (!installFailedVersion) {
+      const firstFailed = Object.entries(cachedFailedVersions).find(([, count]) => count > 0)
+      if (firstFailed) installFailedVersion = firstFailed[0]
+    }
+
+    let postUpdateNotice: PostUpdateNotice | null = null
+    if (uiStorage && version) {
+      const now = Date.now()
+      const lastSeen = typeof lastSeenRaw === 'string' ? lastSeenRaw : ''
+      const pendingNotes = parsePendingNotes(pendingNotesRaw)
+      const existingNotice = parsePostUpdateNotice(existingNoticeRaw)
+
+      if (lastSeen && isNewerVersion(version, lastSeen)) {
+        // 版本号真实升高：生成新的「已更新到 vX.Y.Z」卡片，优先复用重启前落盘的离线更新说明。
+        const matchedNotes = pendingNotes && pendingNotes.version === version ? pendingNotes : null
+        postUpdateNotice = {
+          version,
+          fromVersion: lastSeen,
+          shownAt: now,
+          releaseNotes: matchedNotes?.releaseNotes ?? null,
+          rawJson: matchedNotes?.rawJson,
+        }
+        saveUiKey(KEY_POST_UPDATE_NOTICE, postUpdateNotice)
+        saveUiKey(KEY_PENDING_NOTES, null)
+        saveUiKey(KEY_STAGED_BANNER, null)
+        cachedStagedBanner = null
+      } else if (
+        existingNotice &&
+        existingNotice.version === version &&
+        now - existingNotice.shownAt >= 0 &&
+        now - existingNotice.shownAt < postUpdateTtlMs
+      ) {
+        postUpdateNotice = existingNotice
+      } else if (existingNotice) {
+        saveUiKey(KEY_POST_UPDATE_NOTICE, null)
+      }
+
+      if (lastSeen !== version) {
+        saveUiKey(KEY_LAST_SEEN_VERSION, version)
+      }
+    }
+
+    if (installFailedVersion !== state.installFailedVersion || postUpdateNotice !== state.postUpdateNotice) {
+      patch({ installFailedVersion, postUpdateNotice })
+    }
   }
   function loadPreferences() {
     load ??= Promise.all([saved.get('auto-download', true), saved.get('channel', 'unset')]).then(([auto, channel]) => {
@@ -88,25 +350,28 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
     // 先登记 Promise 再调用端口，同步抛错与组件同时点击也不会重复检查。
     const task = Promise.resolve().then(async () => {
       if (disposed) return
-      patch({ status: 'checking', errorKey: '', errorDetail: '', errorStage: 'check' })
+      patch({ status: 'checking', checkMode: interactive ? 'interactive' : 'silent', errorKey: '', errorDetail: '', errorStage: 'check' })
       logger.info('check started', { interactive })
       try {
         const update = await updater.check()
         if (disposed || revision !== identityRevision) return
         if (!update) {
-          patch({ update: null, downloadedVersion: null, status: 'latest', checkedAt: Date.now() })
+          clearRevealTimer()
+          patch({ update: null, downloadedVersion: null, meteredPaused: false, stagedAt: null, bannerRevealed: false, status: 'latest', checkedAt: Date.now() })
         } else if (state.downloadedVersion === update.version) {
-          // 包由主进程保管，复查同一版本时保留已下载状态，但接收最新的强制更新决策。
-          patch({ update, currentVersion: update.currentVersion, status: 'ready-to-install', ...(update.action === 'forced' ? { dialogOpen: true } : {}) })
+          // 包由主进程保管，复查同一版本时保留已下载状态，但接收最新的强制更新决策；手动复查立即揭开延迟提示。
+          patch({ update, currentVersion: update.currentVersion, meteredPaused: false, status: 'ready-to-install', ...(update.action === 'forced' ? { dialogOpen: true } : {}) })
+          if (interactive || update.action === 'forced') armBannerReveal(update.version, true)
         } else {
-          patch({ update, currentVersion: update.currentVersion, downloadedVersion: null, status: 'available' })
+          patch({ update, currentVersion: update.currentVersion, downloadedVersion: null, meteredPaused: false, stagedAt: null, bannerRevealed: false, status: 'available' })
           if (!interactive && update.action === 'forced') void startDownload(false)
           else if (!interactive && state.autoDownload) {
             let metered = false
             try { metered = await updater.isMeteredNetwork() }
             catch (error) { if (!disposed) logger.warn('network cost check failed, proceeding with download', error) }
             if (disposed || revision !== identityRevision || state.update !== update || !state.autoDownload) return
-            if (!metered) void startDownload(false)
+            if (metered) patch({ meteredPaused: true })
+            else void startDownload(false)
           }
         }
         logger.info('check completed', { updateAvailable: update !== null })
@@ -143,7 +408,16 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
     const update = state.update
     const task = Promise.resolve().then(async () => {
       if (disposed) return
-      patch({ status: 'downloading', downloadMode: interactive ? 'interactive' : 'silent', errorKey: '', errorDetail: '', downloadedBytes: 0, totalBytes: null, errorStage: 'download' })
+      patch({
+        status: 'downloading',
+        downloadMode: interactive ? 'interactive' : 'silent',
+        meteredPaused: false,
+        errorKey: '',
+        errorDetail: '',
+        downloadedBytes: 0,
+        totalBytes: null,
+        errorStage: 'download',
+      })
       logger.info('download started', { version: update.version, interactive })
       let stop: (() => void) | undefined
       try {
@@ -159,9 +433,19 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
         unlistenProgress = stop
         await updater.download()
         if (disposed) return
-        patch({ status: 'ready-to-install', downloadedVersion: update.version,
+        // 下载完成即落盘离线更新说明：无论是手动重启还是主进程空闲静默重启，新版本启动都能直接读到。
+        saveUiKey(KEY_PENDING_NOTES, {
+          version: update.version,
+          releaseNotes: update.releaseNotes ?? null,
+          rawJson: update.rawJson,
+        })
+        patch({
+          status: 'ready-to-install',
+          downloadedVersion: update.version,
           downloadedBytes: state.totalBytes ?? state.downloadedBytes,
-          ...(update.action === 'forced' ? { dialogOpen: true } : {}) })
+          ...(update.action === 'forced' ? { dialogOpen: true } : {}),
+        })
+        armBannerReveal(update.version, interactive || update.action === 'forced')
         logger.info('download completed, ready to install', { version: update.version })
         track('download.success', { to_version: update.version, action: update.action, mode: interactive ? 'interactive' : 'silent' })
       } catch (error) {
@@ -181,10 +465,11 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
     if (installInFlight) return installInFlight
     if (state.status === 'restarting') return Promise.resolve()
     const update = state.update
+    clearIdlePoll()
     const task = Promise.resolve().then(async () => {
       if (disposed) return
       clearTimeout(quitTimer)
-      patch({ status: 'installing', errorKey: '', errorDetail: '', errorStage: 'install' })
+      patch({ status: 'installing', busyDialogOpen: false, waitingForIdle: false, errorKey: '', errorDetail: '', errorStage: 'install' })
       try {
         // install 自己启动系统安装序列；不能额外退出/重启应用，否则会打断安装。
         await updater.install()
@@ -209,6 +494,91 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
     installInFlight = promise
     return promise
   }
+  /**
+   * 点击「重启以更新」时的任务保护入口（对齐 Claude）：
+   * 先问 Rust 宿主当前是否有活跃会话/后台终端/待确认交互/远程控制；
+   * 空闲则直接重启安装，有活跃任务则弹出小确认框供用户选择「等待完成后重启」或「仍然重启」。
+   */
+  async function requestInstallOrConfirm(): Promise<'restarting' | 'busy' | 'noop'> {
+    if (disposed || !updater || !state.update || state.downloadedVersion !== state.update.version) return 'noop'
+    if (state.status !== 'ready-to-install') return 'noop'
+    if (updater.getHostWorkStatus) {
+      let work: AppUpdateHostWorkStatus | null = null
+      try {
+        work = await updater.getHostWorkStatus()
+      } catch (error) {
+        // 用户显式点击了重启：若宿主探测异常（例如宿主已退出），不阻断用户手动更新。
+        logger.warn('host work status check failed on manual restart, proceeding', error)
+      }
+      if (disposed || state.status !== 'ready-to-install') return 'noop'
+      if (work && !work.idle) {
+        patch({ busyDialogOpen: true, busyWork: work })
+        return 'busy'
+      }
+    }
+    await installAndRestart()
+    return 'restarting'
+  }
+  function startWaitForIdle() {
+    if (disposed || state.status !== 'ready-to-install' || !state.update) return
+    clearIdlePoll()
+    patch({ busyDialogOpen: false, waitingForIdle: true })
+    const poll = async () => {
+      if (disposed || !state.waitingForIdle || state.status !== 'ready-to-install' || idlePollInFlight) return
+      idlePollInFlight = true
+      try {
+        const work = updater?.getHostWorkStatus ? await updater.getHostWorkStatus() : { idle: true, activeSessions: 0, activeTerminals: 0, pendingInteractions: 0, remoteControlConnected: false }
+        if (disposed || !state.waitingForIdle || state.status !== 'ready-to-install') return
+        if (work.idle) {
+          clearIdlePoll()
+          await installAndRestart()
+        } else {
+          patch({ busyWork: work })
+        }
+      } catch (error) {
+        if (!disposed) logger.warn('idle poll failed while waiting to restart', error)
+      } finally {
+        idlePollInFlight = false
+      }
+    }
+    idlePollTimer = setInterval(() => { void poll() }, idlePollMs)
+    void poll()
+  }
+  function cancelWaitForIdle() {
+    if (disposed) return
+    clearIdlePoll()
+    if (state.waitingForIdle) patch({ waitingForIdle: false })
+  }
+  function setBusyDialogOpen(open: boolean) {
+    if (!disposed) patch({ busyDialogOpen: open })
+  }
+  function setMeteredDialogOpen(open: boolean) {
+    if (!disposed) patch({ meteredDialogOpen: open })
+  }
+  async function confirmMeteredDownload() {
+    if (disposed) return
+    patch({ meteredDialogOpen: false, meteredPaused: false })
+    await startDownload(true)
+  }
+  function openPostUpdateNotes() {
+    if (!disposed && state.postUpdateNotice) patch({ postUpdateDialogOpen: true })
+  }
+  function dismissPostUpdateNotice() {
+    if (disposed) return
+    if (state.postUpdateNotice || state.postUpdateDialogOpen) {
+      patch({ postUpdateNotice: null, postUpdateDialogOpen: false })
+      saveUiKey(KEY_POST_UPDATE_NOTICE, null)
+    }
+  }
+  function setPostUpdateDialogOpen(open: boolean) {
+    if (disposed) return
+    if (open) {
+      if (state.postUpdateNotice) patch({ postUpdateDialogOpen: true })
+    } else {
+      // 用户看完本版更新说明并关掉弹窗后，自动收起「已更新到 vX.Y.Z」卡片，不再占侧栏空间。
+      dismissPostUpdateNotice()
+    }
+  }
   async function downloadAndInstall() {
     if (disposed || busy(state.status)) return
     if (state.downloadedVersion !== state.update?.version) await startDownload(true)
@@ -225,7 +595,7 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
   function dispose() {
     if (disposed) return
     disposed = true
-    clearInterval(autoTimer); clearTimeout(quitTimer)
+    clearInterval(autoTimer); clearTimeout(quitTimer); clearRevealTimer(); clearIdlePoll()
     window.removeEventListener('focus', focus)
     unlistenProgress?.(); unlistenProgress = undefined
     listeners.clear()
@@ -233,7 +603,10 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
   return {
     subscribe(listener: () => void) { if (disposed) return () => {}; listeners.add(listener); return () => { listeners.delete(listener) } },
     getSnapshot: () => state,
-    isLocked, checkForUpdates, checkInPage, startDownload, installAndRestart, downloadAndInstall, retry, setDialogOpen,
+    isLocked, checkForUpdates, checkInPage, startDownload, installAndRestart, requestInstallOrConfirm,
+    startWaitForIdle, cancelWaitForIdle, setBusyDialogOpen, setMeteredDialogOpen, confirmMeteredDownload,
+    openPostUpdateNotes, dismissPostUpdateNotice, setPostUpdateDialogOpen,
+    downloadAndInstall, retry, setDialogOpen,
     openDialog() {
       if (disposed || !state.update) return
       if (state.status === 'error') patch({ status: state.errorStage === 'install' && state.downloadedVersion === state.update.version ? 'ready-to-install' : 'available', errorKey: '', errorDetail: '' })
@@ -247,7 +620,7 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
       await loadPreferences(); if (disposed) return
       // 写入串行化；失败只回滚仍属本次选择的值，回到最后确认落盘的值而非旧乐观状态。
       const revision = ++autoRevision
-      patch({ autoDownload: value, preferenceError: '' }); void synchronizeIdentity(false)
+      patch({ autoDownload: value, meteredPaused: value ? state.meteredPaused : false, preferenceError: '' }); void synchronizeIdentity(false)
       preferenceWrites = preferenceWrites.then(async () => {
         if (disposed) return
         await saved.set('auto-download', value); durableAuto = value
@@ -276,7 +649,7 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
     start() {
       if (disposed || started) return () => {}
       started = true
-      initialize = loadPreferences().then(async () => {
+      initialize = Promise.all([loadPreferences(), loadUiMetadata()]).then(async () => {
         if (disposed || !updater) return
         await synchronizeIdentity()
         if (disposed) return
@@ -290,6 +663,42 @@ export function createUpdater(updater: AppUpdater | null, saved: AppPreferences,
   }
 }
 export type Updater = ReturnType<typeof createUpdater>
-export function updateProgress(state: ReturnType<Updater['getSnapshot']>): number | null {
+export type UpdateSnapshot = ReturnType<Updater['getSnapshot']>
+
+export function updateProgress(state: UpdateSnapshot): number | null {
   return state.totalBytes ? Math.min(100, Math.round(state.downloadedBytes / state.totalBytes * 100)) : null
+}
+
+/**
+ * 推导侧栏底槽当前应该展示哪一种一行卡片（返回 null 表示保持完全安静不占位）：
+ * 1. 后台静默检查与后台静默下载完全隐身，只在用户主动触发检查/下载时展示进度；
+ * 2. 下载就绪后默认延迟 3 小时露面（优先留给空闲静默重启），强制更新、手动检查或上次安装失败立即露面；
+ * 3. 无更高优先级的待更新/进行中状态时，才展示升级后的「已更新到 vX.Y.Z」卡片。
+ */
+export function resolveSidebarStrip(state: UpdateSnapshot): SidebarStripKind {
+  if (state.status === 'installing' || state.status === 'restarting') return 'installing'
+  if (state.waitingForIdle && state.status === 'ready-to-install' && state.update) return 'waiting-idle'
+  if (state.status === 'checking') return state.checkMode === 'interactive' ? 'checking' : null
+  if (state.status === 'downloading') return state.downloadMode === 'interactive' ? 'downloading' : null
+  if (state.status === 'ready-to-install' && state.update) {
+    if (state.installFailedVersion === state.update.version) return 'failed'
+    if (state.update.action === 'forced' || state.bannerRevealed) return 'ready'
+  } else if (state.status === 'available' && state.update) {
+    if (state.meteredPaused) return 'metered'
+    if (!state.autoDownload) return 'available'
+  }
+  if (state.postUpdateNotice) return 'updated'
+  return null
+}
+
+/**
+ * 侧栏收起时，「展开侧栏」按钮是否应挂起克制提示圆点：
+ * 仅在需要用户重启或正在等待空闲重启时提示；「已更新到 vX.Y.Z」和计费暂停均不挂圆点，避免制造焦虑。
+ */
+export function resolveCollapsedSidebarAttention(state: UpdateSnapshot): { kind: 'ready' | 'failed' | 'waiting-idle'; tone: 'accent' | 'warning' } | null {
+  const strip = resolveSidebarStrip(state)
+  if (strip === 'ready') return { kind: 'ready', tone: 'accent' }
+  if (strip === 'failed') return { kind: 'failed', tone: 'warning' }
+  if (strip === 'waiting-idle') return { kind: 'waiting-idle', tone: 'accent' }
+  return null
 }

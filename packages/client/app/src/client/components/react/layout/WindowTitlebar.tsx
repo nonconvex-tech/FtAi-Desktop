@@ -29,7 +29,7 @@ export function windowTitlebarGeometry(shell: ReactShell) {
   }
 }
 function WindowButton({ label, shortcut, onClick, expanded, disabled, children }: { label: string; shortcut: KeybindingId; onClick(): void; expanded?: boolean; disabled?: boolean; children: ReactNode }) {
-  return <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="window-navigation-control window-no-drag icon-button-tertiary rounded-md hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong disabled:opacity-25 [&_svg]:size-4" disabled={disabled} aria-label={label} aria-expanded={expanded} onClick={onClick}>{children}</Button></TooltipTrigger>
+  return <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon" className="window-navigation-control window-no-drag icon-button-tertiary relative rounded-md hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong disabled:opacity-25 [&_svg]:size-4" disabled={disabled} aria-label={label} aria-expanded={expanded} onClick={onClick}>{children}</Button></TooltipTrigger>
     <TooltipContent side="bottom" className="flex items-center gap-1.5">{label}<ShortcutHint actionId={shortcut} /></TooltipContent></Tooltip>
 }
 /** window：macOS 窗口栏导航组里的 32px 控件；page：非 macOS 页面顶栏标题前的 28px 控件（窗口栏是菜单行，放不下它）。 */
@@ -44,14 +44,23 @@ export function WindowNavigation({ application, shell, mac, showNewChat }: { app
   const history = useStore(shell.history.store)
   // 只用到开合状态；整份布局在拖拽左栏、缩放窗口时逐帧变化。
   const state = useStore(shell.layout.store, useShallow(value => ({ open: value.open, available: value.available }))), { t } = useCoreMessages()
+  const registrations = useStore(shell.features.registry.store, value => value.registrations)
+  useStore(shell.features.store, value => value.revision)
   useStore(shell.windowChrome.store)
+  // 侧栏收起时，汇总插件声明的克制提醒（如待重启更新），避免用户收起侧栏后错过重要状态。
+  const collapsedAttention = !state.open
+    ? registrations.map(registration => registration.feature.sidebarAttention?.() ?? null).find(item => item !== null) ?? null
+    : null
   const geometry = windowTitlebarGeometry(shell)
   return <div className="app-shell-window-navigation window-no-drag" data-placement={mac ? 'window' : 'menu'} style={mac ? { left: geometry.left, top: geometry.center } : undefined}>
     <nav className="app-shell-navigation-history flex items-center" aria-label={t('navigationHistory.label')}>
       <WindowButton label={t('navigationHistory.back')} shortcut="goBack" disabled={!history.canGoBack} onClick={shell.history.back}><IconArrowLeft /></WindowButton>
       <WindowButton label={t('navigationHistory.forward')} shortcut="goForward" disabled={!history.canGoForward} onClick={shell.history.forward}><IconArrowRight /></WindowButton>
     </nav>
-    {state.available && <WindowButton label={t(state.open ? 'sidebar.collapse' : 'sidebar.expand')} shortcut="toggleSidebar" expanded={state.open} onClick={() => shell.layout.toggle()}>{state.open ? <IconLayoutSidebarLeftCollapse /> : <IconLayoutSidebarLeftExpand />}</WindowButton>}
+    {state.available && <WindowButton label={collapsedAttention?.label ?? t(state.open ? 'sidebar.collapse' : 'sidebar.expand')} shortcut="toggleSidebar" expanded={state.open} onClick={() => shell.layout.toggle()}>
+      {state.open ? <IconLayoutSidebarLeftCollapse /> : <IconLayoutSidebarLeftExpand />}
+      {collapsedAttention && <span aria-hidden="true" data-sidebar-attention={collapsedAttention.tone ?? 'accent'} className={`pointer-events-none absolute top-1 right-1 size-1.5 rounded-full ${collapsedAttention.tone === 'warning' ? 'bg-warning' : 'bg-primary'}`} />}
+    </WindowButton>}
     {mac && showNewChat && <NewChatButton application={application} placement="window" />}
   </div>
 }

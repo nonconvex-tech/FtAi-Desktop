@@ -1,20 +1,30 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AppUpdater, AppUpdateCheck } from '@ftai/plugin-sdk-internal/app'
-import { createUpdater, updateProgress } from '../src/client/react/runtime.ts'
+import {
+  createUpdater,
+  DEFAULT_BANNER_REVEAL_DELAY_MS,
+  DEFAULT_IDLE_POLL_MS,
+  DEFAULT_POST_UPDATE_TTL_MS,
+  isNewerVersion,
+  resolveCollapsedSidebarAttention,
+  resolveSidebarStrip,
+  updateProgress,
+  type UpdaterOptions,
+} from '../src/client/react/runtime.ts'
 
 const deferred = <T>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 const dto = (action: 'optional' | 'forced' = 'optional', version = '1.1.0'): AppUpdateCheck => ({ version, currentVersion: '1.0.0', action, releaseNotes: 'release' })
 let cleanups: (() => void)[] = []
 beforeEach(() => { vi.useFakeTimers(); vi.stubGlobal('window', new EventTarget()) })
 afterEach(() => { for (const cleanup of cleanups) cleanup(); cleanups = []; vi.useRealTimers(); vi.unstubAllGlobals() })
-function setup(options: { updater?: Partial<AppUpdater>; auto?: unknown; channel?: unknown; get?: (key: string, fallback: unknown) => Promise<unknown>; set?: (key: string, value: unknown) => Promise<void> } = {}) {
+function setup(options: { updater?: Partial<AppUpdater>; version?: string; auto?: unknown; channel?: unknown; get?: (key: string, fallback: unknown) => Promise<unknown>; set?: (key: string, value: unknown) => Promise<void>; updaterOptions?: UpdaterOptions } = {}) {
   const handlers = new Set<(value: { total: number; transferred: number }) => void>(), unlisten = vi.fn()
   const port = {
     check: vi.fn(async (): Promise<AppUpdateCheck | null> => null), setIdentity: vi.fn(async () => {}), download: vi.fn(async () => {}), install: vi.fn(async () => {}), isMeteredNetwork: vi.fn(async () => false),
     onDownloadProgress: vi.fn((handler: (value: { total: number; transferred: number }) => void) => { handlers.add(handler); return () => { handlers.delete(handler); unlisten() } }), ...options.updater,
   }
   const storage = { get: vi.fn(options.get ?? (async (key: string, fallback: unknown) => key === 'auto-download' ? options.auto ?? fallback : options.channel ?? fallback)), set: vi.fn(options.set ?? (async () => {})) }
-  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }, track = vi.fn(), runtime = createUpdater(port, storage, '1.0.0', logger, track)
+  const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }, track = vi.fn(), runtime = createUpdater(port, storage, options.version ?? '1.0.0', logger, track, options.updaterOptions)
   cleanups.push(runtime.dispose)
   const begin = async () => { runtime.start(); await runtime.ready(); await vi.advanceTimersByTimeAsync(0) }
   return { runtime, port, storage, handlers, unlisten, logger, track, begin }
@@ -137,4 +147,177 @@ it('撤销后检查返回的新版本不发布、不下载，也不重开弹窗'
 })
 it('撤销后安装返回不进入重启态、不建立退出看门狗', async () => {
   const gate = deferred<void>(), { runtime, begin } = setup({ updater: { check: vi.fn(async () => dto()), install: () => gate.promise } }); await begin(); const pending = runtime.installAndRestart(); await vi.advanceTimersByTimeAsync(0); runtime.dispose(); gate.resolve(); await pending; expect(runtime.getSnapshot().status).toBe('installing'); expect(vi.getTimerCount()).toBe(0)
+})
+
+function memoryPrefs(initial: Record<string, unknown> = {}) {
+  const data = new Map<string, unknown>(Object.entries(initial))
+  return {
+    data,
+    get: vi.fn(async (key: string, fallback: unknown) => (data.has(key) ? data.get(key) : fallback)),
+    set: vi.fn(async (key: string, value: unknown) => { data.set(key, value) }),
+  }
+}
+
+it('后台静默下载隐藏，就绪后延迟 3 小时露面；手动检查立即露面', async () => {
+  vi.setSystemTime(10_000)
+  const gate = deferred<void>()
+  const uiStorage = memoryPrefs()
+  const { runtime, begin } = setup({
+    updater: { check: vi.fn(async () => dto()), download: vi.fn(() => gate.promise) },
+    updaterOptions: { uiStorage },
+  })
+  await begin()
+  // 后台静默下载期间侧栏完全安静
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBeNull()
+  expect(resolveCollapsedSidebarAttention(runtime.getSnapshot())).toBeNull()
+
+  // 下载完成后进入 3 小时延迟缓冲期，仍不露面
+  gate.resolve()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(runtime.getSnapshot().status).toBe('ready-to-install')
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBeNull()
+  expect(resolveCollapsedSidebarAttention(runtime.getSnapshot())).toBeNull()
+  expect(uiStorage.data.get('pending-release-notes')).toMatchObject({ version: '1.1.0', releaseNotes: 'release' })
+
+  // 满 3 小时后自动露面并挂收起圆点
+  await vi.advanceTimersByTimeAsync(DEFAULT_BANNER_REVEAL_DELAY_MS)
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBe('ready')
+  expect(resolveCollapsedSidebarAttention(runtime.getSnapshot())).toEqual({ kind: 'ready', tone: 'accent' })
+
+  // 另一个实例：在缓冲期内手动触发检查应立刻露面
+  const second = setup({ updater: { check: vi.fn(async () => dto()) }, updaterOptions: { uiStorage: memoryPrefs() } })
+  await second.begin()
+  expect(resolveSidebarStrip(second.runtime.getSnapshot())).toBeNull()
+  await second.runtime.checkForUpdates(true)
+  expect(resolveSidebarStrip(second.runtime.getSnapshot())).toBe('ready')
+})
+
+it('上次静默安装失败绕过延迟直接展示重试卡片，并挂警示圆点', async () => {
+  const { runtime, begin } = setup({
+    updater: {
+      check: vi.fn(async () => dto('optional', '1.1.0')),
+      getStealthStatus: vi.fn(async () => ({ lastInstallFailedVersion: '1.1.0', failedVersions: { '1.1.0': 1 } })),
+    },
+    updaterOptions: { uiStorage: memoryPrefs() },
+  })
+  await begin()
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBe('failed')
+  expect(resolveCollapsedSidebarAttention(runtime.getSnapshot())).toEqual({ kind: 'failed', tone: 'warning' })
+})
+
+it('计费网络跳过自动下载后显示「更新已暂停」，确认后切为手动下载进度', async () => {
+  const gate = deferred<void>()
+  const { runtime, port, begin } = setup({
+    updater: {
+      check: vi.fn(async () => dto()),
+      isMeteredNetwork: vi.fn(async () => true),
+      download: vi.fn(() => gate.promise),
+    },
+  })
+  await begin()
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBe('metered')
+  expect(resolveCollapsedSidebarAttention(runtime.getSnapshot())).toBeNull()
+
+  const dl = runtime.confirmMeteredDownload()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBe('downloading')
+  gate.resolve()
+  await dl
+  expect(port.download).toHaveBeenCalledOnce()
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBe('ready')
+})
+
+it('点击重启时执行活跃任务保护：空闲直接重启，忙碌弹确认并支持等待完成后重启与取消', async () => {
+  // 空闲直接重启
+  const idleCase = setup({
+    updater: {
+      check: vi.fn(async () => dto()),
+      getHostWorkStatus: vi.fn(async () => ({ idle: true, activeSessions: 0, activeTerminals: 0, pendingInteractions: 0, remoteControlConnected: false })),
+    },
+  })
+  await idleCase.begin()
+  expect(await idleCase.runtime.requestInstallOrConfirm()).toBe('restarting')
+  expect(idleCase.port.install).toHaveBeenCalledOnce()
+
+  // 忙碌弹确认 → 等待完成 → 空闲后自动重启
+  const getHostWorkStatus = vi.fn()
+    .mockResolvedValueOnce({ idle: false, activeSessions: 1, activeTerminals: 1, pendingInteractions: 0, remoteControlConnected: false })
+    .mockResolvedValueOnce({ idle: false, activeSessions: 1, activeTerminals: 0, pendingInteractions: 0, remoteControlConnected: false })
+    .mockResolvedValueOnce({ idle: true, activeSessions: 0, activeTerminals: 0, pendingInteractions: 0, remoteControlConnected: false })
+  const busyCase = setup({ updater: { check: vi.fn(async () => dto()), getHostWorkStatus } })
+  await busyCase.begin()
+  expect(await busyCase.runtime.requestInstallOrConfirm()).toBe('busy')
+  expect(busyCase.runtime.getSnapshot().busyDialogOpen).toBe(true)
+  expect(busyCase.port.install).not.toHaveBeenCalled()
+
+  busyCase.runtime.startWaitForIdle()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(resolveSidebarStrip(busyCase.runtime.getSnapshot())).toBe('waiting-idle')
+  expect(resolveCollapsedSidebarAttention(busyCase.runtime.getSnapshot())).toEqual({ kind: 'waiting-idle', tone: 'accent' })
+
+  await vi.advanceTimersByTimeAsync(DEFAULT_IDLE_POLL_MS)
+  expect(busyCase.port.install).toHaveBeenCalledOnce()
+
+  // 取消等待后停止轮询并回到就绪态
+  const cancelCase = setup({
+    updater: {
+      check: vi.fn(async () => dto()),
+      getHostWorkStatus: vi.fn(async () => ({ idle: false, activeSessions: 1, activeTerminals: 0, pendingInteractions: 0, remoteControlConnected: false })),
+    },
+  })
+  await cancelCase.begin()
+  await cancelCase.runtime.checkForUpdates(true)
+  cancelCase.runtime.startWaitForIdle()
+  await vi.advanceTimersByTimeAsync(0)
+  cancelCase.runtime.cancelWaitForIdle()
+  expect(resolveSidebarStrip(cancelCase.runtime.getSnapshot())).toBe('ready')
+})
+
+it('版本升级后展示「已更新到 vX.Y.Z」卡片并附带离线说明；首次安装、关闭弹窗与超过 7 天不展示', async () => {
+  vi.setSystemTime(100_000)
+  // 首次安装（无 last-seen-version）：不弹更新后卡片
+  const freshStorage = memoryPrefs()
+  const fresh = setup({ version: '0.15.12', updaterOptions: { uiStorage: freshStorage } })
+  await fresh.begin()
+  expect(resolveSidebarStrip(fresh.runtime.getSnapshot())).toBeNull()
+  expect(freshStorage.data.get('last-seen-version')).toBe('0.15.12')
+
+  // 升级启动（0.15.11 -> 0.15.12）：读取离线说明并展示卡片，收起不挂圆点
+  const upgradedStorage = memoryPrefs({
+    'last-seen-version': '0.15.11',
+    'pending-release-notes': { version: '0.15.12', releaseNotes: '### 新功能' },
+  })
+  const upgraded = setup({ version: '0.15.12', updaterOptions: { uiStorage: upgradedStorage } })
+  await upgraded.begin()
+  expect(resolveSidebarStrip(upgraded.runtime.getSnapshot())).toBe('updated')
+  expect(resolveCollapsedSidebarAttention(upgraded.runtime.getSnapshot())).toBeNull()
+  expect(upgraded.runtime.getSnapshot().postUpdateNotice).toMatchObject({
+    version: '0.15.12',
+    fromVersion: '0.15.11',
+    releaseNotes: '### 新功能',
+  })
+
+  // 打开更新说明弹窗并关闭后自动收起卡片
+  upgraded.runtime.openPostUpdateNotes()
+  expect(upgraded.runtime.getSnapshot().postUpdateDialogOpen).toBe(true)
+  upgraded.runtime.setPostUpdateDialogOpen(false)
+  expect(resolveSidebarStrip(upgraded.runtime.getSnapshot())).toBeNull()
+  expect(upgradedStorage.data.get('post-update-notice')).toBeNull()
+
+  // 超过 7 天自动过期
+  const expiredStorage = memoryPrefs({
+    'last-seen-version': '0.15.12',
+    'post-update-notice': { version: '0.15.12', fromVersion: '0.15.11', shownAt: 100_000 - DEFAULT_POST_UPDATE_TTL_MS - 1 },
+  })
+  const expired = setup({ version: '0.15.12', updaterOptions: { uiStorage: expiredStorage } })
+  await expired.begin()
+  expect(resolveSidebarStrip(expired.runtime.getSnapshot())).toBeNull()
+})
+
+it('版本号比较正确识别正式版与预发布版升级', () => {
+  expect(isNewerVersion('0.15.12', '0.15.11')).toBe(true)
+  expect(isNewerVersion('0.15.12', '0.15.12-beta.1')).toBe(true)
+  expect(isNewerVersion('0.15.12-beta.2', '0.15.12-beta.1')).toBe(true)
+  expect(isNewerVersion('0.15.11', '0.15.12')).toBe(false)
+  expect(isNewerVersion('0.15.12', '0.15.12')).toBe(false)
 })

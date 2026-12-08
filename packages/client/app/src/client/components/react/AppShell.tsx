@@ -219,15 +219,18 @@ export function AppShell({ application, features, shell }: { application: ReactA
     {hasMoreViews(features) && <RailMoreMenu items={more} active={moreActive} />}
   </>
   const sidebarFooter = (
-    <div className="app-shell-sidebar-footer window-no-drag flex shrink-0 items-center gap-1 px-1 pt-1">
-      {application.personalSettings ? <AccountMenu /> : <div className="flex-1" />}
-      <div className="app-shell-sidebar-footer-actions flex shrink-0 items-center gap-0.5">
-        <FeatureSlot host={features} kind="railFooter" />
-        <SidebarFooterButton label={t('sidebar.account.settings')} active={settingsOpen} onClick={() => settingsOpen ? shell.layout.setOpen(true) : shell.openSettings()}>
-          {settingsOpen ? <IconSettingsFilled aria-hidden="true" /> : <IconSettings aria-hidden="true" />}
-        </SidebarFooterButton>
+    <>
+      <FeatureSlot host={features} kind="sidebarNotice" />
+      <div className="app-shell-sidebar-footer window-no-drag flex shrink-0 items-center gap-1 px-1 pt-1">
+        {application.personalSettings ? <AccountMenu /> : <div className="flex-1" />}
+        <div className="app-shell-sidebar-footer-actions flex shrink-0 items-center gap-0.5">
+          <FeatureSlot host={features} kind="railFooter" />
+          <SidebarFooterButton label={t('sidebar.account.settings')} active={settingsOpen} onClick={() => settingsOpen ? shell.layout.setOpen(true) : shell.openSettings()}>
+            {settingsOpen ? <IconSettingsFilled aria-hidden="true" /> : <IconSettings aria-hidden="true" />}
+          </SidebarFooterButton>
+        </div>
       </div>
-    </div>
+    </>
   )
   const geometry = windowTitlebarGeometry(shell)
   const controlCount = 2 + (hasContext ? 1 : 0) + (showNewChat ? 1 : 0)

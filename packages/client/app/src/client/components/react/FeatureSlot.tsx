@@ -3,7 +3,7 @@ import { useStore } from 'zustand'
 import type { FeatureHost } from '@/stores/react/feature-host'
 import { logger } from '@/lib/logger'
 
-export type FeatureSlotKind = 'view' | 'settings' | 'overlay' | 'banner' | 'railFooter' | 'chatHeader'
+export type FeatureSlotKind = 'view' | 'settings' | 'overlay' | 'banner' | 'sidebarNotice' | 'railFooter' | 'chatHeader'
 
 /** 通用插槽只读注册表，不认识任何插件；serial 让同 id 的新一代定义必定重新挂载。 */
 export function FeatureSlot({ host, kind, featureId }: { host: FeatureHost; kind: FeatureSlotKind; featureId?: string }) {

@@ -17,6 +17,7 @@ import {
   consumeStealthMarker,
   isStealthVersionBlocked,
   promoteStealthMarkerToForeground,
+  readStealthUpdateState,
   reconcileStealthOutcome,
   recordStealthAttempt,
   resolveStartupWindowPlan,
@@ -280,6 +281,8 @@ if (!gotTheLock) {
   app.whenReady().then(() => {
     // 核对上一次静默更新是否真正升到目标版本（未生效则累计失败次数，满 2 次自动熔断）
     const stealthOutcome = reconcileStealthOutcome(userDataDir, app.getVersion());
+    const lastInstallFailedVersion =
+      stealthOutcome.kind === "failed" ? stealthOutcome.toVersion : null;
     if (stealthOutcome.kind === "succeeded") {
       appendMainProcessLog(
         "info",
@@ -338,6 +341,13 @@ if (!gotTheLock) {
       menuManager,
       updaterManager,
       protocolManager,
+      {
+        getHostWorkStatus: () => hostManager.checkHostIdle(),
+        getStealthStatus: () => ({
+          lastInstallFailedVersion,
+          failedVersions: readStealthUpdateState(userDataDir).failedVersions,
+        }),
+      },
     );
     registerHostIpc(hostManager, () => windowManager.getMainWindow());
 

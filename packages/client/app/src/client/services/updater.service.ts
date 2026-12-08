@@ -4,6 +4,8 @@ import {
   type UpdateIdentity,
   type UpdaterCheckResult,
   type UpdaterDownloadProgress,
+  type UpdaterHostWorkStatus,
+  type UpdaterStealthStatus,
 } from "@shared/ipc/updater";
 import { call, subscribe, type UnlistenFn } from "@/lib/ipc";
 
@@ -27,6 +29,14 @@ export const updaterService = {
   },
   getNetworkCostStatus(): Promise<NetworkCostStatus> {
     return call(updaterIpc.getNetworkCostStatus);
+  },
+  /** 查询宿主活跃任务状态，用于点击重启前的任务保护与等待空闲自动重启。 */
+  getHostWorkStatus(): Promise<UpdaterHostWorkStatus> {
+    return call(updaterIpc.getHostWorkStatus);
+  },
+  /** 读取静默更新失败状态，用于跳过延迟直接露出重试入口。 */
+  getStealthStatus(): Promise<UpdaterStealthStatus> {
+    return call(updaterIpc.getStealthStatus);
   },
   /** 更新事件流里只取下载进度，其余事件（检查中、可用、已下载等）由各自请求的返回值表达。 */
   onDownloadProgress(handler: (progress: UpdaterDownloadProgress) => void): UnlistenFn {
