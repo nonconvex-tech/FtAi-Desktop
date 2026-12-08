@@ -281,7 +281,14 @@ impl BrowserTerminal {
                 inner.state.lock().unwrap().closing = None;
                 return Err(RemoteError::internal(error));
             }
-            inner.drained.clone().await;
+            // 进程已经结束，PTY 的输出流正常会随之关闭；个别平台/环境下读取端可能不再推进。
+            // 兜底等一小会儿就走，否则会话的 owner 永远收不了尾，这个会话的终端也一直建不出来。
+            if tokio::time::timeout(std::time::Duration::from_secs(5), inner.drained.clone())
+                .await
+                .is_err()
+            {
+                tracing::warn!("terminal output did not drain after the process exited");
+            }
             let mut state = inner.state.lock().unwrap();
             for (_, follower) in state.followers.drain(..) {
                 follower.finish();

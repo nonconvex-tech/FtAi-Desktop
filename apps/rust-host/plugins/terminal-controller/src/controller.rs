@@ -18,7 +18,7 @@ use futures::future::{BoxFuture, Shared};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::abort::{Abort, first_reason};
+use crate::abort::Abort;
 use crate::process::{Launcher, ResolveError, SpawnSpec};
 use crate::retention::{Failed, RetentionPolicy, TerminalRetention};
 use crate::shells::{WindowsDirs, discover_shells, resolve_shell};
@@ -178,6 +178,22 @@ fn cancelled(reason: String) -> RemoteError {
     RemoteError::new("cancelled", reason).with_details(json!({}))
 }
 
+/// 区分「请求取消/宿主插件撤销」与「会话 owner 被并发 dispose」：
+/// 前者返回 `cancelled`，后者返回 `terminal/unavailable`，让客户端按缺失终端自动重启。
+fn allocation_abort_error(
+    cancel: &Abort,
+    controller: &Abort,
+    owner: &Abort,
+) -> Option<RemoteError> {
+    if let Some(reason) = cancel.reason() {
+        return Some(cancelled(reason));
+    }
+    if let Some(reason) = controller.reason() {
+        return Some(cancelled(reason));
+    }
+    owner.reason().map(|reason| unavailable(&reason))
+}
+
 /// 线上 id 只能是字母数字、`_`、`-`，最长 128（同 0.12）。
 fn valid_identity(id: &str) -> bool {
     (1..=128).contains(&id.len())
@@ -207,17 +223,21 @@ impl TerminalController {
     }
 
     fn owner(&self, session_id: &str) -> Arc<Owner> {
-        self.owners
-            .lock()
-            .unwrap()
-            .entry(session_id.to_owned())
-            .or_insert_with(|| {
-                Arc::new(Owner {
-                    lifetime: Abort::new(),
-                    state: Mutex::new(OwnerState::default()),
-                })
-            })
-            .clone()
+        let mut owners = self.owners.lock().unwrap();
+        // 已 dispose 的 owner 只剩清理在跑。继续复用它会让这个会话的终端永远建不出来
+        // （create 看到 lifetime 已 abort 就拒绝），所以换一个干净的；旧清理收尾时按
+        // Arc::ptr_eq 判断，不会误删这里换上的新 owner。
+        if let Some(existing) = owners.get(session_id)
+            && !existing.lifetime.aborted()
+        {
+            return existing.clone();
+        }
+        let owner = Arc::new(Owner {
+            lifetime: Abort::new(),
+            state: Mutex::new(OwnerState::default()),
+        });
+        owners.insert(session_id.to_owned(), owner.clone());
+        owner
     }
 
     fn existing_owner(&self, session_id: &str) -> Option<Arc<Owner>> {
@@ -299,7 +319,9 @@ impl TerminalController {
         let (cols, rows) = self.dimensions(request.cols, request.rows)?;
         let owner = self.owner(session_id);
         if let Some(reason) = owner.lifetime.reason() {
-            return Err(cancelled(reason));
+            // owner() 刚换上来的不会 abort；这里只会在取到 owner 之后、检查之前被并发 dispose 时命中。
+            // 按「终端已不在」回，客户端会重启一个新的，而不是卡在连接断开。
+            return Err(unavailable(&reason));
         }
         let id = request.id.clone();
         let pending = {
@@ -340,17 +362,9 @@ impl TerminalController {
                     let controller = self.clone();
                     let owner = owner.clone();
                     let session_id = session_id.to_owned();
-                    let signals = vec![cancel, self.lifetime.clone(), owner.lifetime.clone()];
                     tokio::spawn(async move {
                         let result = controller
-                            .allocate_and_commit(
-                                &session_id,
-                                &owner,
-                                &request,
-                                cols,
-                                rows,
-                                &signals,
-                            )
+                            .allocate_and_commit(&session_id, &owner, &request, cols, rows, &cancel)
                             .await;
                         let _ = settle.send(result);
                     });
@@ -372,10 +386,10 @@ impl TerminalController {
         request: &TerminalCreateRequest,
         cols: u16,
         rows: u16,
-        signals: &[Abort],
+        cancel: &Abort,
     ) -> Result<BrowserTerminal, RemoteError> {
         let result = self
-            .allocate(session_id, owner, request, cols, rows, signals)
+            .allocate(session_id, owner, request, cols, rows, cancel)
             .await;
         let id = request.id.clone();
         {
@@ -419,10 +433,10 @@ impl TerminalController {
         request: &TerminalCreateRequest,
         cols: u16,
         rows: u16,
-        signals: &[Abort],
+        cancel: &Abort,
     ) -> Result<BrowserTerminal, RemoteError> {
-        if let Some(reason) = first_reason(signals) {
-            return Err(cancelled(reason));
+        if let Some(error) = allocation_abort_error(cancel, &self.lifetime, &owner.lifetime) {
+            return Err(error);
         }
         let cwd = self.directories.ensure(session_id).await?;
         let shell = match &request.shell_path {
@@ -482,7 +496,8 @@ impl TerminalController {
             error: None,
             controller_id: None,
         };
-        let Some(reason) = first_reason(signals) else {
+        let Some(abort_error) = allocation_abort_error(cancel, &self.lifetime, &owner.lifetime)
+        else {
             return Ok(BrowserTerminal::new(
                 handle,
                 info,
@@ -490,6 +505,7 @@ impl TerminalController {
                 self.config.max_buffered_bytes,
             ));
         };
+        let reason = abort_error.message.clone();
         // 分配完成前请求已取消（或会话、宿主正在结束）：清理这次起的进程。清理失败时留下失败的分配记录占着名额，
         // id 保持关闭，按重试间隔再清，之后显式关闭或会话结束时也会清
         let control = handle.control.clone();
@@ -534,7 +550,7 @@ impl TerminalController {
             },
         ));
         match cleanup.close().await {
-            Ok(()) => Err(cancelled(reason)),
+            Ok(()) => Err(abort_error),
             Err(error) => Err(RemoteError::internal(format!(
                 "Terminal allocation cleanup failed: {reason}; {}",
                 error.message
@@ -622,7 +638,24 @@ impl TerminalController {
 
     /// 关掉一个 id（之后不能再建）并结束它的进程；重复关闭也成功。清理失败时终端留着，可以再关。
     pub async fn close(&self, session_id: &str, id: &str) -> Result<(), RemoteError> {
-        let owner = self.owner(session_id);
+        // 如果已 dispose 的旧 owner 里仍留着该 id（如上次清理失败等待重试），先在旧 owner 上关，
+        // 不要经 owner() 替换成空的新 owner 而把旧进程漏掉。
+        let owner = match self.existing_owner(session_id) {
+            Some(existing) if existing.lifetime.aborted() => {
+                let holds_id = {
+                    let state = existing.state.lock().unwrap();
+                    state.terminals.iter().any(|(key, _)| key == id)
+                        || state.pending.contains_key(id)
+                        || state.allocations.iter().any(|(key, _)| key == id)
+                };
+                if holds_id {
+                    existing
+                } else {
+                    self.owner(session_id)
+                }
+            }
+            _ => self.owner(session_id),
+        };
         let pending = {
             let mut state = owner.state.lock().unwrap();
             state.closed.insert(id.to_owned());
@@ -764,9 +797,14 @@ impl TerminalController {
             .iter()
             .map(|(id, owner)| (id.clone(), owner.clone()))
             .collect();
+        // 先并发启动全部会话的清理，再逐一等待，避免多会话下清理耗时线性叠加。
+        let cleanups: Vec<Cleanup> = owners
+            .iter()
+            .map(|(id, owner)| self.dispose_owner(id, owner))
+            .collect();
         let mut errors = Vec::new();
-        for (id, owner) in owners {
-            if let Err(error) = self.dispose_owner(&id, &owner).await {
+        for cleanup in cleanups {
+            if let Err(error) = cleanup.await {
                 errors.push(error.message);
             }
         }
