@@ -440,6 +440,9 @@ const zhCN = {
         netProfitPe: '净利润对应PE',
         industry: '行业',
         listingDate: '上市日期',
+        marginable: '融资融券',
+        marginableYes: '是',
+        marginableNo: '否',
       },
       reportType: {
         q1: '一季报',

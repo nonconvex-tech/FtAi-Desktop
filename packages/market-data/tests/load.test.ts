@@ -218,18 +218,20 @@ test('FTShare 股票实时详情：解析盘口、委差、量比、估值与股
   await expect(loadStockDetail('000001.SH')).rejects.toBeInstanceOf(StockMarketError)
 })
 
-test('FTShare 股票基础信息：解析交易状态、行业与上市日期', async () => {
+test('FTShare 股票基础信息：解析交易状态、行业、融资融券与上市日期', async () => {
   const description = {
-    symbol: '600519.SH', name: '贵州茅台', status: 'normal', listing_date: 20010827, roe_ttm: 0.3029,
+    symbol: '600519.SH', name: '贵州茅台', status: 'normal', listing_date: 20010827, roe_ttm: 0.3029, marginable: true,
     sectors: { concept: [], industry: { name_en: '白酒', name_zh: '白酒' }, region: { name_en: '', name_zh: '' } },
   }
   respondWith(description)
   const parsed = await loadStockDescription('600519.SH')
   expect(lastCall().method).toBe('stockDescription')
-  expect(parsed).toEqual({ status: null, industry: '白酒', listingDate: '2001-08-27' })
+  expect(parsed).toEqual({ status: null, industry: '白酒', marginable: true, listingDate: '2001-08-27' })
 
-  respondWith({ ...description, status: 'suspended', listing_date: null, sectors: { concept: [], industry: null } })
-  expect(await loadStockDescription('600519.SH')).toEqual({ status: 'suspended', industry: null, listingDate: null })
+  respondWith({ ...description, status: 'suspended', listing_date: null, marginable: null, sectors: { concept: [], industry: null } })
+  expect(await loadStockDescription('600519.SH')).toEqual({ status: 'suspended', industry: null, marginable: null, listingDate: null })
+  respondWith({ ...description, marginable: false })
+  expect((await loadStockDescription('600519.SH'))?.marginable).toBe(false)
   respondWith({ ...description, status: 'delisted' })
   expect((await loadStockDescription('600519.SH'))?.status).toBe('delisted')
   // 不认识的状态是协议变了，不当成正常交易

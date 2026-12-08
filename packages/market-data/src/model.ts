@@ -206,6 +206,8 @@ export interface StockDescription {
   /** 已终止上市或停牌；正常交易时为 null。 */
   status: SecurityStatus | null
   industry: string | null
+  /** 是否为融资融券标的；字段缺失或不是布尔值时为 null。 */
+  marginable: boolean | null
   /** 上市日期 `YYYY-MM-DD`。 */
   listingDate: string | null
 }

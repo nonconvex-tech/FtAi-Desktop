@@ -366,6 +366,7 @@ export function parseStockDescription(value: unknown): StockDescription {
   return {
     status,
     industry: sectorName(sectors.industry),
+    marginable: typeof value.marginable === 'boolean' ? value.marginable : null,
     listingDate: isoDate(value.listing_date),
   }
 }
