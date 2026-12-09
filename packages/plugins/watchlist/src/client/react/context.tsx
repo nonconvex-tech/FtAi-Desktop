@@ -161,6 +161,8 @@ export function useBlock<T>(
   options: {
     /** 交易时段轮询时后台重拉；传判定函数时只在它返回 true 的那一轮重拉。 */
     poll?: boolean | (() => boolean);
+    /** 后台轮询是否在出错态继续尝试（适用于不展示独立错误卡片的补充区块）。 */
+    pollOnError?: boolean;
     empty?: (data: T) => boolean;
     enabled?: boolean;
   } = {},
@@ -175,7 +177,12 @@ export function useBlock<T>(
   });
   const owner = `${state.account}|${state.generation}|${key}`,
     active = state.connected && !!state.account && options.enabled !== false;
-  const [resource] = useState(() => createBlock<T>(options.empty));
+  const [resource] = useState(() =>
+    createBlock<T>(
+      options.empty,
+      options.pollOnError ? { pollOnError: true } : {},
+    ),
+  );
   const value = useSyncExternalStore(resource.subscribe, resource.getSnapshot),
     [committed, setCommitted] = useState("");
   const retry = () => {
@@ -219,7 +226,7 @@ export function useSecurity(symbol: string) {
   const detail = useBlock(
     `stock-detail:${symbol}`,
     (signal) => data.loadStockDetail(symbol, signal),
-    { poll: true, enabled: !!symbol },
+    { poll: true, pollOnError: true, enabled: !!symbol },
   );
   const description = useBlock(
     `stock-description:${symbol}`,
@@ -237,10 +244,26 @@ export function useSecurity(symbol: string) {
     [info.block, quote],
   );
   // 报价带盘口时五档与委差跟着报价走，与标的信息里的委比同源；比标的信息旧的报价（断线前缓存的最后一笔）不用。
+  // FTShare 详情未到达或失败时也允许仅用实时盘口兜底展示五档与委差，扩展估值与量比继续留空等待详情恢复。
   const detailBlock: Block<StockDetail> = useMemo(() => {
     const value = detail.block.data, fetchedAt = info.block.data?.updatedAtMillis;
-    const book = value && quote && fetchedAt !== undefined && quote.timeMillis >= fetchedAt ? quoteOrderBook(quote) : null;
-    if (!value || !book) return { status: detail.block.status, ...(value ? { data: value } : {}) };
+    const freshQuote = quote && (fetchedAt === undefined || quote.timeMillis >= fetchedAt) ? quote : null;
+    const book = freshQuote ? quoteOrderBook(freshQuote) : null;
+    if (!book) return { status: detail.block.status, ...(value ? { data: value } : {}) };
+    if (!value) {
+      return {
+        status: "ready",
+        data: {
+          bids: book.bids,
+          asks: book.asks,
+          orderDiff: book.orderDiff,
+          volumeRatio: null,
+          dividendYieldTtm: null,
+          peStatic: null,
+          peDynamic: null,
+        },
+      };
+    }
     return { status: detail.block.status, data: { ...value, bids: book.bids, asks: book.asks, orderDiff: book.orderDiff } };
   }, [detail.block, info.block, quote]);
   const descriptionBlock: Block<StockDescription> = useMemo(() => ({
@@ -251,7 +274,11 @@ export function useSecurity(symbol: string) {
     info: infoBlock,
     detail: detailBlock,
     description: descriptionBlock,
-    retryInfo: info.retry,
+    // 界面上只有基础行情出错时才呈现重试按钮，若实时详情也处于失败态则一并重拉。
+    retryInfo: () => {
+      info.retry();
+      if (detail.block.status === "error") detail.retry();
+    },
     retryDetail: detail.retry,
     retryDescription: description.retry,
   };

@@ -1,7 +1,13 @@
 import type { Block } from "../components/watchlist-financials.ts";
 
 /** 每块独立的可替换请求。即使远端不理会 abort，控制器身份仍会阻止旧结果提交。 */
-export function createBlock<T>(empty: (data: T) => boolean = () => false) {
+export function createBlock<T>(
+  empty: (data: T) => boolean = () => false,
+  options: {
+    /** 后台轮询是否在出错态继续尝试（适用于不展示独立错误卡片、靠占位符静默降级的补充区块）。 */
+    pollOnError?: boolean;
+  } = {},
+) {
   let snapshot: Block<T> = { status: "empty" },
     controller: AbortController | undefined;
   const listeners = new Set<() => void>();
@@ -33,7 +39,10 @@ export function createBlock<T>(empty: (data: T) => boolean = () => false) {
       request: (signal: AbortSignal, background: boolean) => Promise<T | null>,
       background = false,
     ) {
-      if (background && !["ready", "empty"].includes(snapshot.status)) return;
+      const pollable = options.pollOnError
+        ? ["ready", "empty", "error"]
+        : ["ready", "empty"];
+      if (background && !pollable.includes(snapshot.status)) return;
       controller?.abort();
       const own = new AbortController();
       controller = own;
