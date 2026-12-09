@@ -38,6 +38,7 @@ import { SettingsPage } from "../settings/SettingsPage";
 import { SettingsGroup } from "../settings/SettingsGroup";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { Textarea } from "../ui/Textarea";
 import { useCapabilities } from "./common";
@@ -395,32 +396,25 @@ export function McpEditor({
           : "settings.mcpEditor.newTitle",
       )}
       action={
-        <div
+        <SegmentedControl
           role="tablist"
-          aria-label={t("settings.mcpEditor.type")}
-          className="cap-segmented"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "form"}
-            className="cap-segmented-item soft-ring focus-visible:soft-ring-active"
-            onClick={() => switchMode("form")}
-          >
-            <IconForms className="size-3.5" />
-            {t("settings.mcpEditor.modeForm")}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "json"}
-            className="cap-segmented-item soft-ring focus-visible:soft-ring-active"
-            onClick={() => switchMode("json")}
-          >
-            <IconCode className="size-3.5" />
-            {t("settings.mcpEditor.modeJson")}
-          </button>
-        </div>
+          size="md"
+          label={t("settings.mcpEditor.type")}
+          value={mode}
+          onValueChange={switchMode}
+          options={[
+            {
+              value: "form",
+              label: t("settings.mcpEditor.modeForm"),
+              icon: <IconForms />,
+            },
+            {
+              value: "json",
+              label: t("settings.mcpEditor.modeJson"),
+              icon: <IconCode />,
+            },
+          ]}
+        />
       }
       footer={
         <div className="flex items-center gap-2">

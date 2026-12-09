@@ -79,6 +79,10 @@ import { logger } from '@/lib/logger'
 import { openExternalResource } from '@/services/external-link.service'
 
 import { Button as ButtonImpl } from '@/components/react/ui/Button'
+import { SegmentedControl as SegmentedControlImpl } from '@/components/react/ui/SegmentedControl'
+import { SearchInput as SearchInputImpl } from '@/components/react/ui/SearchInput'
+import { SplitButton as SplitButtonImpl } from '@/components/react/ui/SplitButton'
+import { SurfaceCard as SurfaceCardImpl } from '@/components/react/ui/SurfaceCard'
 import { Input as InputImpl } from '@/components/react/ui/Input'
 import { SettingsPage as SettingsPageImpl } from '@/components/react/settings/SettingsPage'
 import { SettingsGroup as SettingsGroupImpl } from '@/components/react/settings/SettingsGroup'
@@ -102,7 +106,7 @@ const api: typeof import('@ftai/plugin-sdk/app') = {
   droppedFilePaths: files => extractDroppedFilePaths(files, getPathForFile),
   Popover: PopoverImpl, PopoverAnchor: PopoverAnchorImpl, PopoverContent: PopoverContentImpl, PopoverTrigger: PopoverTriggerImpl, PageHeading: PageHeadingImpl, FeaturePage: FeaturePageImpl, FeatureBadge: FeatureBadgeImpl, FeatureMonogram: FeatureMonogramImpl, FeatureIntro: FeatureIntroImpl, FeatureStatus: FeatureStatusImpl, FeatureStats: FeatureStatsImpl, FeatureSteps: FeatureStepsImpl, FeatureTiles: FeatureTilesImpl, ScrollArea: ScrollAreaImpl,
   appInfo: { version: __APP_VERSION__ }, Switch: SwitchImpl, Tooltip: TooltipImpl, TooltipTrigger: TooltipTriggerImpl, TooltipContent: TooltipContentImpl,
-  Button: ButtonImpl, Input: InputImpl, Textarea: TextareaImpl, Dialog: DialogImpl, DialogContent: DialogContentImpl, DialogHeader: DialogHeaderImpl, DialogFooter: DialogFooterImpl, DialogTitle: DialogTitleImpl, DialogDescription: DialogDescriptionImpl, MarkdownView: MarkdownViewImpl,
+  Button: ButtonImpl, SegmentedControl: SegmentedControlImpl, SearchInput: SearchInputImpl, SplitButton: SplitButtonImpl, SurfaceCard: SurfaceCardImpl, Input: InputImpl, Textarea: TextareaImpl, Dialog: DialogImpl, DialogContent: DialogContentImpl, DialogHeader: DialogHeaderImpl, DialogFooter: DialogFooterImpl, DialogTitle: DialogTitleImpl, DialogDescription: DialogDescriptionImpl, MarkdownView: MarkdownViewImpl,
   async openExternal(url) {
     const parsed = new URL(url)
     if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('unsupported_protocol')
@@ -178,6 +182,10 @@ export const {
   TooltipTrigger,
   TooltipContent,
   Button,
+  SegmentedControl,
+  SearchInput,
+  SplitButton,
+  SurfaceCard,
   Input,
   Textarea,
   Dialog,

@@ -7,7 +7,9 @@ import type { ReactStockCards } from '@/stores/react/stock-cards'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Button } from '../ui/Button'
+import { SegmentedControl } from '../ui/SegmentedControl'
 import { Skeleton } from '../ui/Skeleton'
+import { SurfaceCard } from '../ui/SurfaceCard'
 import { StockChart } from '../common/StockChart'
 
 type InfoStatus = 'loading' | 'ready' | 'missing' | 'error'
@@ -187,7 +189,7 @@ export function StockCard(props: StockCardProps) {
     : view.info === 'error' || !quote ? t('chat.stockCard.errorAria', { symbol: params.symbol })
     : t('chat.stockCard.quoteAria', { instrumentType, name: quote.name, symbol: quote.symbol, price: quote.price ? price(quote.price) : t('chat.stockCard.priceUnavailable'), change: signed(quote.change), percent: signed(quote.changePercent, PERCENT), dataTime })
 
-  return <section className="chat-output-card my-2 px-4 py-3.5 text-sm" aria-label={label}>
+  return <SurfaceCard variant="output" className="my-2 px-4 py-3.5 text-sm" aria-label={label}>
     {view.info === 'loading' ? <div className="space-y-2" aria-live="polite"><Skeleton className="h-4 w-32" /><Skeleton className="h-6 w-48" /><span className="sr-only">{t('chat.stockCard.loading')}</span></div>
       : view.info === 'missing' ? <div className="text-muted-foreground">{t('chat.stockCard.noData', { symbol: params.symbol })}</div>
       : view.info === 'error' ? <div className="flex flex-wrap items-center justify-between gap-2" role="alert"><span className="text-muted-foreground">{t('chat.stockCard.loadFailed')}</span><Button size="xs" variant="outline" onClick={() => runtime.current?.retryInfo()}>{t('common.retry')}</Button></div>
@@ -205,9 +207,17 @@ export function StockCard(props: StockCardProps) {
               <span className={'text-sm font-medium '+movement}>{signed(quote.changePercent, PERCENT)}%</span>
             </div>
           </div>
-          <div className="chat-stock-segmented" role="group" aria-label={t('chat.stockCard.intervalSelector')}>
-            {INTERVALS.map(option => <button key={option.value} type="button" className={'chat-stock-segmented-item soft-ring focus-visible:soft-ring-active '+(view.interval === option.value ? 'is-selected' : '')} aria-pressed={view.interval === option.value} aria-controls={chartPanelId} onClick={() => runtime.current?.select(option.value)}>{t(option.labelKey)}</button>)}
-          </div>
+          <SegmentedControl
+            size="sm"
+            label={t('chat.stockCard.intervalSelector')}
+            value={view.interval}
+            onValueChange={interval => runtime.current?.select(interval)}
+            options={INTERVALS.map(option => ({
+              value: option.value,
+              label: t(option.labelKey),
+              controls: chartPanelId,
+            }))}
+          />
         </div>
         <div id={chartPanelId} className="chat-output-divider-top chat-output-divider-bottom mt-3 py-2" role="region" aria-label={intervalLabel} aria-live="polite">
           {view.series === 'loading' || view.series === 'idle' ? <Skeleton className="h-50 w-full" />
@@ -222,5 +232,5 @@ export function StockCard(props: StockCardProps) {
           <span><span className="text-muted-foreground">{t('chat.stockCard.volume')}</span> {n(quote.volume.toNumber(), { notation: 'compact', maximumFractionDigits: 2 })}</span>
         </div>
       </>}
-  </section>
+  </SurfaceCard>
 }

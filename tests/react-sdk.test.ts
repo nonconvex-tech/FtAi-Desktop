@@ -12,6 +12,7 @@ it('SDK 偏好沿用功能前缀，两份功能互相独立，拒绝可混淆的
  expect(persistence.set).toHaveBeenCalledWith('feature:second:count',1)
  expect(()=>preferences('first:count')).toThrow('invalid_feature_id')
  expect('identity' in app).toBe(false);expect('service' in app).toBe(false)
+ for (const name of ['SegmentedControl', 'SearchInput', 'SplitButton', 'SurfaceCard'] as const) expect(app[name]).toBeDefined()
 })
 it('React SDK 外链只交给已有服务处理 http(s)，拒绝本机和执行协议', async () => {
  for (const url of ['file:///tmp/proof', 'javascript:alert(1)', 'ftai://proof', 'bad url']) await expect(openExternal(url)).rejects.toThrow()

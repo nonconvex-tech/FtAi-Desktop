@@ -2233,7 +2233,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   .settings-editor-footer,
   .settings-card,
   .cap-grid
-) button:not([role="switch"]):not([role="combobox"]):not([data-keybinding-recorder]):not(.settings-quick-fill-pill):not(.feature-conv-trigger):not(.feature-stat-btn):not(.cap-update-btn):not(.cap-code-chip):not(.cap-inline-link):not(.cap-segmented-item):not(.cap-version-more):not(.cap-stat-copy) {
+) button:not([role="switch"]):not([role="combobox"]):not([data-keybinding-recorder]):not(.settings-quick-fill-pill):not(.feature-conv-trigger):not(.feature-stat-btn):not(.cap-update-btn):not(.cap-code-chip):not(.cap-inline-link):not(.cap-segmented-item):not(.cap-version-more):not(.cap-stat-copy):not(.ui-segmented-item):not(.ui-search-clear) {
   font-size: 0.78125rem;
 }
 
@@ -3209,7 +3209,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   gap: 0.125rem;
   border-radius: 9999px;
   border: 1px solid var(--settings-card-divider);
-  background-color: var(--settings-segmented-bg);
+  background-color: var(--settings-segmented-track-bg);
   padding: 0.1875rem;
 }
 
@@ -5090,4 +5090,236 @@ body.change-sidebar-resizing *::after {
 }
 .col-resize-accent.is-visible {
   opacity: 0.3;
+}
+
+/* ── 公共高频组合原语（SegmentedControl / SearchInput / SplitButton） ── */
+
+.ui-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.125rem;
+  border-radius: 9999px;
+  background: var(--settings-segmented-track-bg);
+  padding: 0.125rem;
+}
+
+.ui-segmented[data-size="md"] {
+  padding: 0.1875rem;
+}
+
+.ui-segmented[data-equal-width="true"] {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(max-content, 1fr);
+}
+
+.ui-segmented-item {
+  display: inline-flex;
+  min-width: 0;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3125rem;
+  border-radius: 9999px;
+  white-space: nowrap;
+  font-weight: 450;
+  line-height: 1;
+  color: var(--muted-foreground);
+  transition: color 120ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.ui-segmented[data-size="xs"] .ui-segmented-item {
+  height: 1.375rem;
+  padding-inline: 0.5rem;
+  font-size: var(--text-2xs);
+}
+
+.ui-segmented[data-size="xs"] .ui-segmented-item > svg {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+}
+
+.ui-segmented[data-size="sm"] .ui-segmented-item {
+  height: 1.625rem;
+  padding-inline: 0.625rem;
+  font-size: var(--text-xs);
+}
+
+.ui-segmented[data-size="sm"] .ui-segmented-item > svg,
+.ui-segmented[data-size="md"] .ui-segmented-item > svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+}
+
+.ui-segmented[data-size="md"] .ui-segmented-item {
+  height: 1.75rem;
+  padding-inline: 0.75rem;
+  font-size: 0.78125rem;
+}
+
+.ui-segmented-item:hover:not(:disabled) {
+  color: var(--foreground);
+}
+
+.ui-segmented-item:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.ui-segmented-item[data-selected="true"] {
+  background: var(--settings-segmented-thumb-bg);
+  color: var(--foreground);
+  font-weight: 500;
+  box-shadow: var(--settings-segmented-thumb-shadow);
+}
+
+.ui-search-field {
+  position: relative;
+  display: flex;
+  width: 100%;
+  align-items: center;
+}
+
+.ui-search-icon {
+  pointer-events: none;
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  color: color-mix(in oklab, var(--muted-foreground) 75%, transparent);
+}
+
+.ui-search-field[data-size="sm"] .ui-search-icon {
+  left: 0.625rem;
+  width: 0.875rem;
+  height: 0.875rem;
+}
+
+.ui-search-field[data-size="md"] .ui-search-icon {
+  left: 0.75rem;
+  width: 1rem;
+  height: 1rem;
+}
+
+.ui-search-input {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  color: var(--foreground);
+  outline: none;
+  box-shadow: none;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ui-search-input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.ui-search-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.ui-search-field[data-size="sm"] .ui-search-input {
+  height: 1.75rem;
+  padding-left: 1.75rem;
+  padding-right: 0.75rem;
+  font-size: var(--text-xs);
+}
+
+.ui-search-field[data-size="sm"] .ui-search-input.has-clear {
+  padding-right: 1.75rem;
+}
+
+.ui-search-field[data-size="md"] .ui-search-input {
+  height: 2.25rem;
+  padding-left: 2.25rem;
+  padding-right: 0.75rem;
+  font-size: var(--text-sm);
+}
+
+.ui-search-field[data-size="md"] .ui-search-input.has-clear {
+  padding-right: 2rem;
+}
+
+.ui-search-field[data-variant="pill"] .ui-search-input {
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background: var(--browser-address-bg);
+}
+
+.ui-search-field[data-variant="pill"] .ui-search-input:hover:not(:focus):not(:disabled) {
+  background: var(--browser-address-hover-bg);
+}
+
+.ui-search-field[data-variant="pill"] .ui-search-input:focus {
+  border-color: var(--settings-control-border-hover);
+  background: var(--background);
+}
+
+.ui-search-field[data-variant="surface"] .ui-search-input {
+  border-radius: 0.625rem;
+  border: 1px solid var(--settings-control-border);
+  background: var(--settings-card-bg);
+}
+
+.dark .ui-search-field[data-variant="surface"] .ui-search-input {
+  background: var(--background);
+}
+
+.ui-search-field[data-variant="surface"] .ui-search-input:focus {
+  border-color: var(--settings-control-border-hover);
+  background: var(--settings-card-bg);
+}
+
+.ui-search-clear {
+  position: absolute;
+  top: 50%;
+  right: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transform: translateY(-50%);
+  border-radius: 9999px;
+  padding: 0.125rem;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+
+.ui-search-clear:hover {
+  color: var(--foreground);
+}
+
+.ui-split-button {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: stretch;
+  border-radius: 9999px;
+}
+
+/* 支持直接 button 子项与被 Tooltip/Dropdown 外包 span 的触发器；仅剩单项时自动保持完整胶囊圆角。 */
+.ui-split-button > :first-child:not(:last-child):is(button),
+.ui-split-button > :first-child:not(:last-child):not(button) button {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.ui-split-button > :last-child:not(:first-child):is(button),
+.ui-split-button > :last-child:not(:first-child):not(button) button {
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+
+.ui-split-button > :not(:first-child):not(:last-child):is(button),
+.ui-split-button > :not(:first-child):not(:last-child):not(button) button {
+  margin-left: -1px;
+  border-radius: 0;
+}
+
+.ui-split-button button:is(:hover, :focus-visible, [data-state="open"]) {
+  position: relative;
+  z-index: 1;
 }

@@ -70,6 +70,7 @@ import {
 } from "@/lib/change-view-options";
 import { Button } from "../ui/Button";
 import { ColResizeHandle } from "../ui/ColResizeHandle";
+import { SplitButton } from "../ui/SplitButton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
 import {
@@ -1075,17 +1076,13 @@ export const FileOpen = memo(function FileOpen({
       : t("workspaceOpen.trigger"),
     PrimaryFallback = selected ? fallbackOpenIcon(selected.kind) : IconFolderOpen;
   return (
-    <div
-      role="group"
-      className="inline-flex shrink-0 rounded-full"
-      aria-label={t("workspaceOpen.trigger")}
-    >
+    <SplitButton label={t("workspaceOpen.trigger")}>
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
             variant="ghost"
             size="icon-xs"
-            className="file-open-split-main window-no-drag w-auto gap-1.5 rounded-l-full rounded-r-none border border-r-0 border-input px-2.5 text-xs text-foreground hover:text-foreground"
+            className="file-open-split-main window-no-drag w-auto gap-1.5 border border-input px-2.5 text-xs text-foreground hover:text-foreground"
             aria-label={primaryLabel}
             disabled={loading || !selected || !!opening}
             onMouseDown={(event) => event.stopPropagation()}
@@ -1123,7 +1120,7 @@ export const FileOpen = memo(function FileOpen({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  className="file-open-split-trigger window-no-drag w-6 rounded-l-none rounded-r-full border border-input px-0 pr-0.5 icon-button-tertiary data-[state=open]:bg-sidebar-row-fill"
+                  className="file-open-split-trigger window-no-drag w-6 border border-input px-0 pr-0.5 icon-button-tertiary data-[state=open]:bg-sidebar-row-fill"
                   aria-label={t("workspaceOpen.chooseApplication")}
                   disabled={!!opening}
                   onMouseDown={(event) => event.stopPropagation()}
@@ -1163,7 +1160,7 @@ export const FileOpen = memo(function FileOpen({
           {t("workspaceOpen.chooseApplication")}
         </TooltipContent>
       </Tooltip>
-    </div>
+    </SplitButton>
   );
 });
 

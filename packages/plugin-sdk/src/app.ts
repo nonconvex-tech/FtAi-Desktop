@@ -1,12 +1,46 @@
 /** 插件公开的 React 组件与窄操作；运行时由应用行以同名具名导出提供。 */
 /// <reference lib="dom" />
-import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, PointerEventHandler, PointerEvent, ReactNode, Ref, RefAttributes, UIEventHandler } from 'react'
+import type { ComponentPropsWithoutRef, ComponentType, ForwardRefExoticComponent, PointerEventHandler, PointerEvent, ReactElement, ReactNode, Ref, RefAttributes, UIEventHandler } from 'react'
 import type { FeatureIcon, MessageScope, TabSurface } from './features.js'
 
 export interface ButtonProps extends ComponentPropsWithoutRef<'button'> {
   variant?: 'default' | 'destructive' | 'outline' | 'secondary' | 'ghost' | 'link' | null
   size?: 'default' | 'sm' | 'xs' | '2xs' | '3xs' | 'lg' | 'icon' | 'icon-sm' | 'icon-lg' | 'icon-xs' | 'icon-2xs' | null
   asChild?: boolean
+}
+export interface SegmentedControlOption<T extends string = string> {
+  value: T
+  label: ReactNode
+  icon?: ReactNode
+  disabled?: boolean
+  controls?: string
+  id?: string
+}
+export interface SegmentedControlProps<T extends string = string> {
+  value: T
+  onValueChange(value: NoInfer<T>): void
+  options: readonly SegmentedControlOption<T>[]
+  label: string
+  size?: 'xs' | 'sm' | 'md'
+  role?: 'group' | 'tablist'
+  equalWidth?: boolean
+  disabled?: boolean
+  className?: string
+}
+export interface SearchInputProps extends Omit<ComponentPropsWithoutRef<'input'>, 'size'> {
+  variant?: 'pill' | 'surface'
+  size?: 'sm' | 'md'
+  onValueChange?(value: string): void
+  clearLabel?: string
+  onClear?(): void
+  containerClassName?: string
+}
+export interface SplitButtonProps extends ComponentPropsWithoutRef<'div'> {
+  label?: string
+}
+export interface SurfaceCardProps extends ComponentPropsWithoutRef<'div'> {
+  variant?: 'section' | 'output'
+  as?: 'section' | 'div'
 }
 export interface SettingsPageProps {
   title: string; description?: ReactNode; back?: boolean; onBack?: () => void
@@ -299,6 +333,18 @@ export declare const TooltipContent: ForwardRefExoticComponent<ComponentPropsWit
 
 /** 按钮；默认 type=button，使用 variant/size 与原生事件，asChild 转交唯一子元素。 */
 export declare const Button: ForwardRefExoticComponent<ButtonProps & RefAttributes<HTMLButtonElement>>
+
+/** 全胶囊分段切换控件；支持 `xs`/`sm`/`md` 尺寸、`group`/`tablist` 语义与等宽模式。 */
+export declare const SegmentedControl: <T extends string>(props: SegmentedControlProps<T>) => ReactElement
+
+/** 统一搜索框；默认 `pill` 全胶囊软凹槽（域 C 工具栏），`surface` 为柔和圆角实体面（域 B 页面/弹窗），转发 input ref。 */
+export declare const SearchInput: ForwardRefExoticComponent<SearchInputProps & RefAttributes<HTMLInputElement>>
+
+/** 全胶囊一体化拆分按钮容器；自动拼合左右相邻 Button（含 Tooltip/Dropdown 包装触发器）并折叠共享描边缝。 */
+export declare const SplitButton: ForwardRefExoticComponent<SplitButtonProps & RefAttributes<HTMLDivElement>>
+
+/** 域 B 表面卡片（浅纯白/深 `#1f1f1f`）：`section` 为 16px 分组卡（自动补 6% 发丝线），`output` 为 14px 对话产出卡。 */
+export declare const SurfaceCard: ForwardRefExoticComponent<SurfaceCardProps & RefAttributes<HTMLDivElement>>
 
 /** 输入框；使用原生 value/onChange 或 defaultValue，转发 input ref。 */
 export declare const Input: ForwardRefExoticComponent<ComponentPropsWithoutRef<'input'> & RefAttributes<HTMLInputElement>>

@@ -37,12 +37,13 @@
 
 | 需求场景 | 必须使用 | 禁止写法 |
 |---|---|---|
+| 通用全胶囊分段切换（筛选/周期/Tab） | `SegmentedControl`（应用 `components/react/ui/SegmentedControl` 与 `@ftai/plugin-sdk/app` 均有导出；`size="xs" \| "sm" \| "md"`、`role="group" \| "tablist"`、`equalWidth`） | 手写 `rounded-md bg-muted/60 p-0.5` 方角分段或重复拼接轨道/滑块样式 |
 | 设置页整页 / 分组 / 设置行 / 分段 | `SettingsPage` + `SettingsGroup` + `SettingsRow` + `SettingsSegmented` | 手写 `h2.text-2xl`、`max-w-4xl`、`rounded-surface border bg-card`、`border-t border-border/60` |
 | 插件功能页（说明、统计、步骤、亮点） | `@ftai/plugin-sdk/app` 的 `FeaturePage`、`FeatureIntro`、`FeatureStats`、`FeatureTiles`、`FeatureSteps`、`FeatureStatus` | 自造页面头部、白卡内套灰框、把主按钮孤立换行落左下角 |
-| 能力中心主列表与二级详情页 | `.cap-grid`、`.cap-detail-head`、`CapabilityDetailHeader`、`.cap-meta-grid`、`.cap-stat-strip`、`.cap-doc-card`、`.cap-segmented`、`.cap-update-btn` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |
-| 对话正文下方功能卡 / 行情卡 | `.chat-output-card`（`14px` 浅纯白/深 `#1f1f1f`）、`.chat-output-row`、`.chat-output-icon`、`.chat-stock-segmented` | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、`rounded-md bg-muted/60` 周期框 |
-| 工具栏搜索框 / 地址栏 | 全胶囊软凹槽（复用 `--browser-address-bg` / `-hover-bg`，聚焦转 `var(--background)` + 柔和边框），下拉浮层 `rounded-xl` | 方角线框 `rounded-md` 输入框配 `rounded-md` 浮层 |
-| 一体化拆分按钮（审批 / 文件打开 / 加自选） | 两个 `Button` 全胶囊左右拼接（`rounded-r-none` + `-ml-px rounded-l-none`）配统一克制轮廓 | 方角 `rounded-md` 拼接或两半高度不一致 |
+| 域 B 表面卡片与对话底部产出卡 | `SurfaceCard`（`variant="section"` 16px 分组卡 + 6% 自动发丝线 / `variant="output"` 14px 对话产出卡；应用与 `@ftai/plugin-sdk/app` 均有导出） | 旧版 `surface-card rounded-surface bg-card` 或 `bg-background`（深色融底）、手写零散卡片边框 |
+| 能力中心主列表与二级详情页 | `.cap-grid`、`.cap-detail-head`、`CapabilityDetailHeader`、`.cap-meta-grid`、`.cap-stat-strip`、`.cap-doc-card`、`.cap-update-btn` + `SegmentedControl` + `SearchInput` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |
+| 搜索框 / 工具栏检索框 | `SearchInput`（应用与 `@ftai/plugin-sdk/app` 均有导出：`variant="pill"` 域 C 全胶囊软凹槽 / `variant="surface"` 域 B 柔和圆角实体面，内置图标与清空按钮、转发 ref） | 手写 `relative` + 绝对定位 `IconSearch` + 方角线框 `rounded-md` 输入框 |
+| 一体化拆分按钮（文件打开 / 加自选 / 审批） | `SplitButton`（应用与 `@ftai/plugin-sdk/app` 均有导出）包裹两个 `Button`（支持 Tooltip/Dropdown 包装触发器，自动去内圆角与 `-1px` 折叠共享缝） | 手写 `rounded-r-none` / `-ml-px rounded-l-none` 或方角拼接、两半高度不一致 |
 | 通用按钮与图标 | `Button` 五档尺寸 + `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`） | 手写 `<button>` 替代普通按钮、引入 `lucide-react` / `reka-ui` |
 | 聚焦环、字号与语义色 | `soft-ring focus-visible:soft-ring-active`、标准 Tailwind 档位与语义 token | `text-[Npx]`、`red-500`/`emerald-700` 等调色板色阶、`focus-visible:ring-2`、`ring-offset-*` |
 

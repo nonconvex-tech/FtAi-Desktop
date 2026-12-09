@@ -25,7 +25,6 @@ import {
   IconPlug,
   IconRefresh,
   IconRosetteDiscountCheckFilled,
-  IconSearch,
   IconSparkles,
   IconTool,
   IconTrash,
@@ -59,7 +58,8 @@ import {
   stateLabelKey,
 } from "../../app/mcp/mcp-presentation";
 import { Button } from "../ui/Button";
-import { Input } from "../ui/Input";
+import { SearchInput } from "../ui/SearchInput";
+import { SegmentedControl } from "../ui/SegmentedControl";
 import { Switch } from "../ui/Switch";
 import { Markdown } from "../chat/Markdown";
 import {
@@ -1548,36 +1548,30 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
         </div>
       )}
 
-      {/* 内容区全胶囊分段切换（与设置页和 MCP 编辑页统一语言，告别底部蓝线 Tab）。 */}
+      {/* 内容区全胶囊分段切换（复用 SegmentedControl 公共原语，告别底部蓝线 Tab）。 */}
       <div className="mt-5">
-        <div
+        <SegmentedControl
           role="tablist"
-          aria-label={title}
-          className="cap-segmented"
-        >
-          {tabs.map((tab) => {
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                id={`mcp-tab-${tab.id}`}
-                aria-selected={selected}
-                aria-controls={`mcp-panel-${tab.id}`}
-                className="cap-segmented-item soft-ring focus-visible:soft-ring-active"
-                onClick={() => setActiveTab(tab.id)}
-              >
+          size="md"
+          label={title}
+          value={activeTab}
+          onValueChange={setActiveTab}
+          options={tabs.map((tab) => ({
+            value: tab.id,
+            id: `mcp-tab-${tab.id}`,
+            controls: `mcp-panel-${tab.id}`,
+            label: (
+              <>
                 <span>{tab.label}</span>
                 {tab.count !== undefined && (
                   <span className="text-2xs tabular-nums opacity-70">
                     {tab.count}
                   </span>
                 )}
-              </button>
-            );
-          })}
-        </div>
+              </>
+            ),
+          }))}
+        />
       </div>
 
       {/* 工具面板 */}
@@ -1590,20 +1584,20 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
         >
           {server.tools.length > 0 ? (
             <>
-              <div className="relative mb-3 max-w-sm">
-                <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground/70" />
-                <Input
-                  className="cap-search-input pl-8.5 text-xs"
-                  value={toolQuery}
-                  aria-label={t("capabilityCenter.mcp.searchTools", {
-                    count: server.tools.length,
-                  })}
-                  placeholder={t("capabilityCenter.mcp.searchTools", {
-                    count: server.tools.length,
-                  })}
-                  onChange={(event) => setToolQuery(event.target.value)}
-                />
-              </div>
+              <SearchInput
+                variant="surface"
+                size="sm"
+                containerClassName="mb-3 max-w-sm"
+                value={toolQuery}
+                aria-label={t("capabilityCenter.mcp.searchTools", {
+                  count: server.tools.length,
+                })}
+                placeholder={t("capabilityCenter.mcp.searchTools", {
+                  count: server.tools.length,
+                })}
+                onValueChange={setToolQuery}
+                clearLabel={t("common.clear")}
+              />
               {filteredTools.length ? (
                 <div className="settings-card">
                   {filteredTools.map((tool) => {

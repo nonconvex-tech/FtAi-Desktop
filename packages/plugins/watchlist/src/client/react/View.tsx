@@ -59,11 +59,12 @@ import {
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
-  Input,
   Popover,
   PopoverAnchor,
   PopoverContent,
   ScrollArea,
+  SearchInput,
+  SplitButton,
   Dialog,
   DialogContent,
   DialogHeader,
@@ -241,57 +242,54 @@ export function createView(
         ?.scrollIntoView({ block: "nearest" });
     }, [active]);
     const searchInput = (
-      <div className="watchlist-search-field">
-        <IconSearch
-          aria-hidden="true"
-          className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
-        />
-        <Input
-          ref={input}
-          className="watchlist-search-input py-1 outline-none"
-          role="combobox"
-          autoComplete="off"
-          aria-label={t("search.label")}
-          placeholder={t("search.placeholder")}
-          aria-expanded={popup}
-          aria-controls={id}
-          aria-activedescendant={
-            popup && state.results[active] ? `${id}-${active}` : undefined
+      <SearchInput
+        ref={input}
+        variant="pill"
+        size="sm"
+        containerClassName="watchlist-search-field"
+        className="watchlist-search-input py-1"
+        role="combobox"
+        autoComplete="off"
+        aria-label={t("search.label")}
+        placeholder={t("search.placeholder")}
+        aria-expanded={popup}
+        aria-controls={id}
+        aria-activedescendant={
+          popup && state.results[active] ? `${id}-${active}` : undefined
+        }
+        value={state.query}
+        onFocus={() => setOpen(true)}
+        onClick={() => setOpen(true)}
+        onChange={(event) => {
+          runtime.search(event.target.value);
+          setActive(0);
+          setOpen(true);
+          setMutationMessage(null);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            setOpen(false);
+            return;
           }
-          value={state.query}
-          onFocus={() => setOpen(true)}
-          onClick={() => setOpen(true)}
-          onChange={(event) => {
-            runtime.search(event.target.value);
-            setActive(0);
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
             setOpen(true);
-            setMutationMessage(null);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              setOpen(false);
-              return;
-            }
-            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              setOpen(true);
-              setActive((value) =>
-                Math.max(
-                  0,
-                  Math.min(
-                    state.results.length - 1,
-                    value + (event.key === "ArrowDown" ? 1 : -1),
-                  ),
+            setActive((value) =>
+              Math.max(
+                0,
+                Math.min(
+                  state.results.length - 1,
+                  value + (event.key === "ArrowDown" ? 1 : -1),
                 ),
-              );
-            }
-            if (event.key === "Enter" && popup && state.results[active]) {
-              event.preventDefault();
-              openDetail(state.results[active]!);
-            }
-          }}
-        />
-      </div>
+              ),
+            );
+          }
+          if (event.key === "Enter" && popup && state.results[active]) {
+            event.preventDefault();
+            openDetail(state.results[active]!);
+          }
+        }}
+      />
     );
     return (
       <Popover open={popup} onOpenChange={setOpen}>
@@ -412,14 +410,10 @@ export function createView(
                       </p>
                     </div>
                     {/* 按钮只增删自选，不冒泡到结果行打开详情；禁用时点到外层也一样。 */}
-                    <span
-                      className="inline-flex shrink-0"
-                      onClick={(event) => event.stopPropagation()}
-                    >
+                    <SplitButton onClick={(event) => event.stopPropagation()}>
                       <WatchButton
                         symbol={item.symbol}
                         name={item.name}
-                        className="rounded-r-none"
                         onToggle={() => void toggle(item.symbol)}
                       />
                       <WatchGroupMenu
@@ -427,7 +421,7 @@ export function createView(
                         name={item.name}
                         onAdd={(groupIds) => void toggle(item.symbol, groupIds)}
                       />
-                    </span>
+                    </SplitButton>
                   </div>
                 );
               })

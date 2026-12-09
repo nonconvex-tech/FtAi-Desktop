@@ -38,6 +38,29 @@ vi.mock("@ftai/plugin-sdk/app", async () => {
       Input: forwardRef<HTMLInputElement>((props, ref) =>
         createElement("input", { ...props, ref }),
       ),
+      SearchInput: forwardRef<HTMLInputElement>((props, ref) => {
+        const {
+          variant: _v,
+          size: _s,
+          onValueChange,
+          clearLabel: _cl,
+          onClear: _oc,
+          containerClassName: _cc,
+          onChange,
+          ...rest
+        } = props as Record<string, unknown>;
+        return createElement("input", {
+          ...rest,
+          ref,
+          onChange: (event: { target: { value: string } }) => {
+            (onChange as ((e: unknown) => void) | undefined)?.(event);
+            (onValueChange as ((v: string) => void) | undefined)?.(
+              event.target.value,
+            );
+          },
+        });
+      }),
+      SplitButton: div,
       useColResize: () => ({
         startResize() {},
         resize() {},

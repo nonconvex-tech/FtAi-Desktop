@@ -63,10 +63,8 @@ const LEGACY_PALETTE_SCALE = new Set([
   ...assemblyLegacy(ASSEMBLY_LEGACY?.paletteScale),
 ]);
 
-/** 旧版方角分段条历史存量（只许缩减，不许新增） */
-const LEGACY_SQUARE_SEGMENTED = new Set([
-  "packages/plugins/artifacts/src/client/CommentsPanel.tsx",
-]);
+/** 旧版方角分段条历史存量（已清零；新增一律走 SegmentedControl 原语） */
+const LEGACY_SQUARE_SEGMENTED = new Set<string>([]);
 
 /** 核心视觉域要求明暗成对定义的 CSS token 前缀（只校验 :root 内写了字面量色值的条目） */
 const PAIRED_THEME_TOKEN_PREFIXES = [
@@ -215,7 +213,7 @@ describe("UI 风格规范静态守卫", () => {
     for (const [file, items] of hits) {
       if (!LEGACY_SQUARE_SEGMENTED.has(file)) unexpected.push(...items);
     }
-    expect(unexpected, "请复用 SettingsSegmented / .cap-segmented / .chat-stock-segmented 等全胶囊分段原语").toEqual([]);
+    expect(unexpected, "请复用 SegmentedControl / SettingsSegmented 等全胶囊分段原语").toEqual([]);
 
     const stale = [...LEGACY_SQUARE_SEGMENTED].filter(
       (file) => existsSync(join(ROOT, file)) && !hits.has(file),

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { IconAlertCircle, IconArrowLeft, IconSearch, IconX } from "@tabler/icons-react";
+import { IconAlertCircle, IconArrowLeft } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { capabilityError } from "@/stores/react/capabilities";
@@ -21,8 +21,8 @@ import {
 } from "../ui/Dialog";
 import { Button, type ButtonProps } from "../ui/Button";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
-import { Input } from "../ui/Input";
 import { PageHeading } from "../ui/PageHeading";
+import { SearchInput } from "../ui/SearchInput";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import {
   resolvePluginFallbackIcon,
@@ -205,7 +205,7 @@ export function ErrorText({
   ) : null;
 }
 
-/** 能力中心统一搜索框（带清空按钮），取代旧版两套不一致的搜索实现。 */
+/** 能力中心统一搜索框（带清空按钮），底层直接复用 SearchInput 原语。 */
 export function CapabilitySearch({
   value,
   placeholder,
@@ -219,26 +219,16 @@ export function CapabilitySearch({
 }) {
   const { t } = useCoreMessages();
   return (
-    <div className={cn("relative w-full", className)}>
-      <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/70" />
-      <Input
-        className="cap-search-input pl-9 pr-8"
-        aria-label={placeholder}
-        placeholder={placeholder}
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-      {value && (
-        <button
-          type="button"
-          className="soft-ring absolute right-2.5 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
-          aria-label={t("common.clear")}
-          onClick={() => onChange("")}
-        >
-          <IconX className="size-3.5" />
-        </button>
-      )}
-    </div>
+    <SearchInput
+      variant="surface"
+      size="md"
+      containerClassName={className}
+      aria-label={placeholder}
+      placeholder={placeholder}
+      value={value}
+      onValueChange={onChange}
+      clearLabel={t("common.clear")}
+    />
   );
 }
 

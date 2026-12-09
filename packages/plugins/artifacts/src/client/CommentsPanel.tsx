@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Button,
   ScrollArea,
+  SegmentedControl,
   Textarea,
   Tooltip,
   TooltipContent,
@@ -270,50 +271,40 @@ export function CommentsPanel(props: CommentsPanelProps) {
 
       {/* 双维筛选条 */}
       <div className="flex shrink-0 items-center justify-between gap-1 border-b border-border-subtle px-2.5 py-1.5">
-        <div className="flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5">
-          {(
-            [
-              ['unresolved', `${t('comments.filterUnresolved')} ${String(unresolvedCount)}`],
-              ['resolved', `${t('comments.filterResolved')} ${String(resolvedCount)}`],
-              ['all', t('comments.filterAll')],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setStatusFilter(key)}
-              className={`rounded px-1.5 py-0.5 text-2xs ${
-                statusFilter === key
-                  ? 'bg-background font-medium text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          size="xs"
+          label={t('comments.title')}
+          value={statusFilter}
+          onValueChange={setStatusFilter}
+          options={[
+            {
+              value: 'unresolved',
+              label: `${t('comments.filterUnresolved')} ${String(unresolvedCount)}`,
+            },
+            {
+              value: 'resolved',
+              label: `${t('comments.filterResolved')} ${String(resolvedCount)}`,
+            },
+            { value: 'all', label: t('comments.filterAll') },
+          ]}
+        />
 
-        <div className="flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5">
-          {(
-            [
-              ['current', isDoc ? t('comments.scopeCurrentSection') : t('comments.scopeCurrent')],
-              ['all', isDoc ? t('comments.scopeAllSections') : t('comments.scopeAll')],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setScopeFilter(key)}
-              className={`rounded px-1.5 py-0.5 text-2xs ${
-                scopeFilter === key
-                  ? 'bg-background font-medium text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          size="xs"
+          label={isDoc ? t('comments.scopeAllSections') : t('comments.scopeAll')}
+          value={scopeFilter}
+          onValueChange={setScopeFilter}
+          options={[
+            {
+              value: 'current',
+              label: isDoc ? t('comments.scopeCurrentSection') : t('comments.scopeCurrent'),
+            },
+            {
+              value: 'all',
+              label: isDoc ? t('comments.scopeAllSections') : t('comments.scopeAll'),
+            },
+          ]}
+        />
       </div>
 
       {/* 列表与新建表单 */}

@@ -19,10 +19,13 @@ description: FtAi Desktop 前端 UI 视觉体系与开发约束技能。当新�
 
 ## Step 2：优先复用组合原语（不重复发明）
 
+- **通用高频原语（应用 `components/react/ui/*` 与 `@ftai/plugin-sdk/app` 双端导出）**：
+  - `SegmentedControl`：全胶囊分段切换（`size="xs" | "sm" | "md"`、`role="group" | "tablist"`、`equalWidth`），覆盖面板筛选、行情卡周期与内页 Tab；
+  - `SearchInput`：统一搜索框（`variant="pill"` 域 C 全胶囊软凹槽 / `variant="surface"` 域 B 柔和圆角实体面，内置图标与清空按钮、转发 ref）；
+  - `SplitButton`：全胶囊一体化拆分按钮容器，自动拼合相邻 `Button` 并折叠共享 1px 缝；
+  - `SurfaceCard`：域 B 纯白/深石墨卡片（`variant="section"` 16px 分组卡 / `variant="output"` 14px 对话产出卡）。
 - **设置页**：必须由 `SettingsPage` + `SettingsGroup` + `SettingsRow` + `SettingsSegmented` 组合，禁止手写页头、列宽、卡片与逐行横线。
 - **插件功能页**：通过 `@ftai/plugin-sdk/app` 复用 `FeaturePage` / `FeatureIntro` / `FeatureStats` / `FeatureTiles` / `FeatureSteps`，说明与未开启卡片采用「左文右操作 + 底部发丝线分节」。
-- **对话流卡片**：统一复用 `.chat-output-card`（`14px`）与 `.chat-stock-segmented`（全胶囊分段）。
-- **工具栏输入与拆分按钮**：搜索/地址栏走全胶囊软凹槽（`--browser-address-bg`）+ `rounded-xl` 下拉；拆分按钮走全胶囊左右拼接（`rounded-r-none` + `-ml-px rounded-l-none`）。
 - **按钮与图标**：统一 `Button` 档位与 `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`）。
 
 ## Step 3：逐条核对硬红线
