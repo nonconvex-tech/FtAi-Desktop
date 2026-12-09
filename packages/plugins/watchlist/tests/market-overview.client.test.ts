@@ -20,5 +20,22 @@ describe('market overview', () => {
     expect(sortMarketSymbols(['a', 'b', 'c', 'd'], asc, (symbol) => infos[symbol])).toEqual(['c', 'a', 'b', 'd'])
     expect(nextMarketSort(asc, 'day5')).toBeNull()
     expect(sortMarketSymbols(['d', 'a'], null, (symbol) => infos[symbol])).toEqual(['d', 'a'])
+    // 代码、名称列先升序，再降序，再恢复原顺序。
+    expect(nextMarketSort(null, 'name')).toEqual({ column: 'name', direction: 'asc' })
+    expect(nextMarketSort({ column: 'name', direction: 'asc' }, 'name')).toEqual({ column: 'name', direction: 'desc' })
+    expect(nextMarketSort({ column: 'name', direction: 'desc' }, 'name')).toBeNull()
   })
+  it('sorts index codes and localized names without moving missing or equal names out of order', () => {
+    const symbols = ['000002.SH', '000010.SH', '000001.SH', '000011.SH']
+    const names: Record<string, string> = { '000002.SH': 'Beta', '000010.SH': 'Alpha', '000011.SH': 'alpha' }
+    const infoOf = (symbol: string) => names[symbol] ? { symbol_name: names[symbol] } as SecurityInfo : null
+    expect(sortMarketSymbols(symbols, { column: 'symbol', direction: 'asc' }, infoOf)).toEqual(
+      ['000001.SH', '000002.SH', '000010.SH', '000011.SH'],
+    )
+    expect(sortMarketSymbols(symbols, { column: 'name', direction: 'asc' }, infoOf, 'en-US')).toEqual(
+      ['000010.SH', '000011.SH', '000002.SH', '000001.SH'],
+    )
+    expect(sortMarketSymbols(symbols, { column: 'name', direction: 'desc' }, infoOf, 'en-US')).toEqual(symbols.filter((symbol) => symbol !== '000001.SH').concat('000001.SH'))
+  })
+
 })

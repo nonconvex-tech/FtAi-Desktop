@@ -314,8 +314,8 @@ function MarketTable({
     () =>
       presorted
         ? symbols
-        : sortMarketSymbols(symbols, sort, (symbol) => infos[symbol]),
-    [presorted, symbols, sort, infos],
+        : sortMarketSymbols(symbols, sort, (symbol) => infos[symbol], locale),
+    [presorted, symbols, sort, infos, locale],
   );
   const tableWidth = `${defs.reduce((sum, column) => sum + column.width, 0)}rem`;
   const tableRef = useRef<HTMLTableElement>(null);
@@ -454,7 +454,7 @@ function MarketTable({
                     : undefined
                 }
               >
-                {"key" in column ? (
+                {"key" in column || column.id === "symbol" || column.id === "name" ? (
                   <button
                     type="button"
                     className={cn(
@@ -637,7 +637,9 @@ function MarketIndices({
   mode: "list" | "grid";
   onMode(mode: "list" | "grid"): void;
 }) {
-  const { t } = useMessages();
+  const messages = useMessages();
+  const { t } = messages;
+  const locale = messages.locale();
   const [exchange, setExchange] = useState<MarketIndexExchange | "all">("all"),
     [sort, setSort] = useState<MarketSort | null>(null),
     [chartSelection] = useState(createDefaultChartSelection);
@@ -658,8 +660,8 @@ function MarketIndices({
     [exchange, missing],
   );
   const ordered = useMemo(
-    () => sortMarketSymbols(symbols, sort, (symbol) => infos[symbol]),
-    [symbols, sort, infos],
+    () => sortMarketSymbols(symbols, sort, (symbol) => infos[symbol], locale),
+    [symbols, sort, infos, locale],
   );
   useLayoutEffect(() => {
     front.current = ordered.slice(0, FRONT_ROWS);

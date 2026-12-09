@@ -11,13 +11,17 @@ function compareCode(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
 }
 
-/** 点同一列表头循环：降序 → 升序 → 恢复原顺序；点别的列从降序开始。 */
+/**
+ * 点同一列表头循环：首个方向 → 反方向 → 恢复原顺序。
+ * 数值列先降序（先看涨得多的），代码、名称这类文字列先升序（按字母或代码从小到大）。
+ */
 export function nextWatchlistSort<K extends string = WatchlistSortKey>(
   current: { key: K; direction: 'desc' | 'asc' } | null,
   key: K,
 ): { key: K; direction: 'desc' | 'asc' } | null {
-  if (current?.key !== key) return { key, direction: 'desc' }
-  return current.direction === 'desc' ? { key, direction: 'asc' } : null
+  const first = key === 'symbol' || key === 'name' ? 'asc' : 'desc'
+  if (current?.key !== key) return { key, direction: first }
+  return current.direction === first ? { key, direction: first === 'asc' ? 'desc' : 'asc' } : null
 }
 
 /**
@@ -28,16 +32,27 @@ export function sortWatchlistItems<T extends WatchlistItem>(items: readonly T[],
   if (!sort) return [...items]
   const sign = sort.direction === 'desc' ? -1 : 1
   if (sort.key === 'symbol' || sort.key === 'name') {
-    const textCollator = new Intl.Collator(locale, { numeric: false, sensitivity: 'base' })
-    const values = new Map(items.map((item) => [item, sort.key === 'symbol' ? item.symbol : item.name?.trim() ?? '']))
-    return [...items].sort((a, b) => {
-      const x = values.get(a)!
-      const y = values.get(b)!
-      if (!x || !y) return !x && !y ? 0 : !x ? 1 : -1
-      return (sort.key === 'symbol' ? compareCode(x, y) : textCollator.compare(x, y)) * sign
-    })
+    return sortWatchlistText(items, sort.key, (item) => sort.key === 'symbol' ? item.symbol : item.name, sign, locale)
   }
   return sortByNumber(items, (item) => item[sort.key], sign)
+}
+
+/** 自选和指数表统一用完整代码或当前语言排序，缺失名称始终排在末尾。 */
+export function sortWatchlistText<T>(
+  items: readonly T[],
+  key: 'symbol' | 'name',
+  value: (item: T) => string | null | undefined,
+  sign: number,
+  locale: WatchlistLocale = 'zh-CN',
+): T[] {
+  const compare = key === 'symbol' ? compareCode : new Intl.Collator(locale, { sensitivity: 'base' }).compare
+  const values = new Map(items.map((item) => [item, value(item)?.trim() ?? '']))
+  return [...items].sort((a, b) => {
+    const x = values.get(a)!
+    const y = values.get(b)!
+    if (!x || !y) return !x && !y ? 0 : !x ? 1 : -1
+    return sign * compare(x, y)
+  })
 }
 
 /** 缺值无论升降都排在末尾，相同值保持原顺序。 */
