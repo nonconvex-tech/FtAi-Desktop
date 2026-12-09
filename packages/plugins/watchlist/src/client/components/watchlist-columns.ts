@@ -79,12 +79,22 @@ export function columnOffsets(ids: readonly string[], width: (id: string) => num
 
 /** 按其余列的中点插入，固定前缀不参与换序。坐标使用包含 scrollLeft 的表格内容坐标。 */
 export function reorderColumns(columns: readonly ColumnGeometry[], id: string, center: number): string[] {
-  const target = columns.find((column) => column.id === id)
-  if (!target || target.fixed) return columns.map((column) => column.id)
-  const offsets = columnOffsets(columns.map((column) => column.id), (key) => columns.find((column) => column.id === key)!.width)
-  const rest = columns.filter((column) => column.id !== id)
-  const index = rest.findIndex((column) => !column.fixed && center < offsets[column.id]! + column.width / 2)
-  const ids = rest.map((column) => column.id)
+  let left = 0
+  const items = columns.map(({ id, width, fixed }) => {
+    const item = { id, center: left + width / 2, fixed }
+    left += width
+    return item
+  })
+  return reorderAtMidpoint(items, id, center)
+}
+
+/** 表头与分组标签共用中点插入；中点和拖动坐标由各自的滚动区提供。 */
+export function reorderAtMidpoint(items: readonly { id: string; center: number; fixed?: boolean }[], id: string, center: number): string[] {
+  const target = items.find((item) => item.id === id)
+  if (!target || target.fixed) return items.map((item) => item.id)
+  const rest = items.filter((item) => item.id !== id)
+  const index = rest.findIndex((item) => !item.fixed && center < item.center)
+  const ids = rest.map((item) => item.id)
   ids.splice(index < 0 ? ids.length : index, 0, id)
   return ids
 }
