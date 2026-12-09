@@ -174,7 +174,7 @@ fn gemini_3_request_replays_thought_signatures_and_multimodal_tool_results() {
                         "thoughtSignature": "Y2FsbA=="
                     },
                     {
-                        "functionCall": { "name": "screenshot", "args": {}, "id": "call_2" }
+                        "functionCall": { "name": "screenshot", "args": { "_malformed_json": "not json" }, "id": "call_2" }
                     }
                 ]
             },

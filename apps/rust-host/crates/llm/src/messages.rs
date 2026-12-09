@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::Request;
-use crate::context::{Block, Content, Message, Part, Target, transform};
+use crate::context::{Block, Content, Message, Part, Target, replay_arguments_object, transform};
 use crate::error::{ErrorCode, LlmError};
 use crate::stream::{
     BlockKind, Decoder, FinishReason, Flow, Pending, StreamEvent, Usage, parse_json,
@@ -177,13 +177,6 @@ fn tool_result_content(content: &Content, images: bool) -> Value {
 }
 
 /// 工具调用参数：服务端要 JSON 对象，解析不了或不是对象的当作空对象（同 pi-ai）。
-fn tool_input(arguments: &str) -> Value {
-    serde_json::from_str::<Value>(arguments)
-        .ok()
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}))
-}
-
 /// 一段助手回复的内容块（pi-ai 的 convertMessages 里 assistant 那一支）。只有同模型带签名的推理与加密推理留到这里
 /// （见 [`transform`]）；没有签名的推理（如中断的流）当作正文。
 fn assistant_blocks(blocks: Vec<Block>) -> Vec<Value> {
@@ -212,7 +205,7 @@ fn assistant_blocks(blocks: Vec<Block>) -> Vec<Value> {
                 name,
                 arguments,
                 ..
-            } => out.push(json!({ "type": "tool_use", "id": id, "name": name, "input": tool_input(&arguments) })),
+            } => out.push(json!({ "type": "tool_use", "id": id, "name": name, "input": replay_arguments_object(&arguments) })),
         }
     }
     out
@@ -430,6 +423,8 @@ pub(crate) struct MessagesDecoder {
     /// `message_delta` 给出的结束原因；None 表示还没收到。
     finish: Option<Result<FinishReason, LlmError>>,
     any_content: bool,
+    /// 至少收到过一段非空白可见正文或工具调用（纯思考/加密思考块不算）。
+    has_output: bool,
 }
 
 impl MessagesDecoder {
@@ -445,6 +440,7 @@ impl MessagesDecoder {
             stopped: false,
             finish: None,
             any_content: false,
+            has_output: false,
         }
     }
 
@@ -485,6 +481,9 @@ impl MessagesDecoder {
                 let text = block["text"].as_str().unwrap_or_default().to_owned();
                 if !text.is_empty() {
                     self.any_content = true;
+                    if !text.trim().is_empty() {
+                        self.has_output = true;
+                    }
                     out.push_back(Ok(StreamEvent::TextDelta {
                         index,
                         text: text.clone(),
@@ -533,6 +532,9 @@ impl MessagesDecoder {
                 let piece = piece("text");
                 text.push_str(&piece);
                 self.any_content = true;
+                if !piece.trim().is_empty() {
+                    self.has_output = true;
+                }
                 out.push_back(Ok(StreamEvent::TextDelta {
                     index: *index,
                     text: piece,
@@ -605,6 +607,7 @@ impl MessagesDecoder {
                 partial,
             } => {
                 self.any_content = true;
+                self.has_output = true;
                 out.push_back(Ok(StreamEvent::ToolCall {
                     index,
                     id,
@@ -719,6 +722,14 @@ impl Decoder for MessagesDecoder {
             Some(Err(error)) => Err(error),
             Some(Ok(_)) if !self.any_content => {
                 Err(LlmError::new(ErrorCode::EmptyResponse, "empty response"))
+            }
+            // 非 max_tokens 结束却只有思考块或空白正文、没有任何可见输出或工具调用：
+            // 归为可重试的 EmptyResponse，避免整轮静默结束。
+            Some(Ok(reason)) if reason != FinishReason::MaxTokens && !self.has_output => {
+                Err(LlmError::new(
+                    ErrorCode::EmptyResponse,
+                    "empty response (no visible output or tool calls)",
+                ))
             }
             Some(Ok(reason)) => Ok(StreamEvent::Finish(reason)),
         });

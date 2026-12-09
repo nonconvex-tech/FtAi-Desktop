@@ -336,6 +336,8 @@ pub(crate) struct ResponsesDecoder {
     tool_calls: usize,
     unfinished_calls: usize,
     any_content: bool,
+    /// 至少收到过一段非空白可见正文或工具调用（纯思考块不算）。
+    has_output: bool,
 }
 
 impl ResponsesDecoder {
@@ -435,6 +437,9 @@ impl ResponsesDecoder {
                     .collect();
                 if !text.is_empty() {
                     self.any_content = true;
+                    if !text.trim().is_empty() {
+                        self.has_output = true;
+                    }
                 }
                 let signature = text_signature(
                     item["id"].as_str().unwrap_or_default(),
@@ -454,6 +459,7 @@ impl ResponsesDecoder {
             } => {
                 self.unfinished_calls -= 1;
                 self.any_content = true;
+                self.has_output = true;
                 let arguments = item["arguments"]
                     .as_str()
                     .filter(|arguments| !arguments.is_empty())
@@ -559,6 +565,9 @@ impl Decoder for ResponsesDecoder {
             "response.output_text.delta" | "response.refusal.delta" => {
                 if let Some(Slot::Text { index }) = self.slots.get(&output_index) {
                     self.any_content = true;
+                    if !delta.trim().is_empty() {
+                        self.has_output = true;
+                    }
                     out.push_back(Ok(StreamEvent::TextDelta {
                         index: *index,
                         text: delta.to_owned(),
@@ -655,6 +664,14 @@ impl Decoder for ResponsesDecoder {
             )),
             Some(Ok(_)) if !self.any_content => {
                 Err(LlmError::new(ErrorCode::EmptyResponse, "empty response"))
+            }
+            // 非 max_tokens 结束却只有思考块或空白正文、没有任何可见输出或工具调用：
+            // 归为可重试的 EmptyResponse，避免整轮静默结束。
+            Some(Ok(reason)) if reason != FinishReason::MaxTokens && !self.has_output => {
+                Err(LlmError::new(
+                    ErrorCode::EmptyResponse,
+                    "empty response (no visible output or tool calls)",
+                ))
             }
             // 有工具调用时按工具调用结束（同 pi-ai 把 stop 改成 toolUse）
             Some(Ok(FinishReason::Stop)) if self.tool_calls > 0 => {

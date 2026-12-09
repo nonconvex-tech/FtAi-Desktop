@@ -146,7 +146,7 @@ fn body_follows_pi_ai_for_claude() {
                     { "type": "redacted_thinking", "data": "secret" },
                     { "type": "text", "text": "先看看" },
                     { "type": "tool_use", "id": "toolu_1", "name": "bash", "input": { "command": "ls" } },
-                    { "type": "tool_use", "id": "toolu_2", "name": "read", "input": {} },
+                    { "type": "tool_use", "id": "toolu_2", "name": "read", "input": { "_malformed_json": "not json" } },
                 ] },
                 // 连续的工具结果合成一条；只有图片的结果前面补一句说明
                 { "role": "user", "content": [

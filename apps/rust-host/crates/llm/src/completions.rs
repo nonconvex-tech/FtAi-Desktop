@@ -430,6 +430,8 @@ pub(crate) struct CompletionsDecoder {
     usage: Option<Usage>,
     finish: Option<Result<FinishReason, String>>,
     any_content: bool,
+    /// 至少收到过一段非空白可见正文或工具调用（纯思考块不算）。
+    has_output: bool,
 }
 
 impl CompletionsDecoder {
@@ -445,6 +447,7 @@ impl CompletionsDecoder {
             usage: None,
             finish: None,
             any_content: false,
+            has_output: false,
         }
     }
 
@@ -514,6 +517,9 @@ impl CompletionsDecoder {
                 .text
                 .get_or_insert_with(|| Self::allocate(next_index, BlockKind::Text, out));
             self.any_content = true;
+            if !text.trim().is_empty() {
+                self.has_output = true;
+            }
             out.push_back(Ok(StreamEvent::TextDelta {
                 index,
                 text: text.to_owned(),
@@ -554,6 +560,7 @@ impl CompletionsDecoder {
                 .unwrap_or_default();
             entry.3.push_str(arguments);
             self.any_content = true;
+            self.has_output = true;
             // 每段都给出，只带名字没有参数的那段也给（同 pi-ai 的 toolcall_delta）
             out.push_back(Ok(StreamEvent::ToolCallDelta {
                 index: entry.0,
@@ -630,6 +637,14 @@ impl Decoder for CompletionsDecoder {
             Some(Err(message)) => Err(LlmError::new(ErrorCode::Other, message)),
             Some(Ok(_)) if !self.any_content => {
                 Err(LlmError::new(ErrorCode::EmptyResponse, "empty response"))
+            }
+            // 非 max_tokens 结束却只有思考块或空白正文、没有任何可见输出或工具调用：
+            // 归为可重试的 EmptyResponse，避免模型推理异常停止后整轮静默结束。
+            Some(Ok(reason)) if reason != FinishReason::MaxTokens && !self.has_output => {
+                Err(LlmError::new(
+                    ErrorCode::EmptyResponse,
+                    "empty response (no visible output or tool calls)",
+                ))
             }
             Some(Ok(reason)) => Ok(StreamEvent::Finish(reason)),
         });

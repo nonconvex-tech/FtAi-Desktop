@@ -2670,3 +2670,90 @@ async fn responses_streams_truncate_at_stop_sequences() {
         &json!({ "type": "function_call_output", "call_id": "call_1", "output": "hi" })
     );
 }
+
+#[tokio::test]
+async fn malformed_tool_arguments_fail_before_dispatch_and_replay_explicitly() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (url, gateway) = start_gateway().await;
+    let truncated = r#"{"todos":[{"content":"check""#;
+    gateway.then(Scripted::Sse(sse(&[
+        json!({ "choices": [{ "delta": { "tool_calls": [{ "index": 0, "id": "call_bad", "function": { "name": "todo_write", "arguments": truncated } }] } }] }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }),
+    ])));
+    gateway.then(Scripted::Sse(text_reply("Recovered.", "stop")));
+    let (_app, engine) = engine(
+        home.path(),
+        workspace.path(),
+        &url,
+        ModelApi::OpenaiCompletions,
+    )
+    .await;
+
+    let events = text_turn(&engine, "session-malformed-tool-args", MODEL).await;
+    let tool_result = find(&events, "tool/result");
+    assert_eq!(tool_result["data"]["message"]["isError"], true);
+    assert_eq!(
+        tool_result["data"]["error"],
+        json!({ "name": "ToolArgsError", "code": "INVALID_ARGS" })
+    );
+    assert_eq!(
+        events.last().unwrap()["data"]["reason"]["kind"],
+        "completed"
+    );
+
+    // 第二步重放历史时，损坏的参数被包装成合法 JSON 对象而非静默改写为 `{}`
+    let requests = gateway.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    let assistant_msg = requests[1]["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "assistant")
+        .unwrap();
+    let replayed_args: Value = serde_json::from_str(
+        assistant_msg["tool_calls"][0]["function"]["arguments"]
+            .as_str()
+            .unwrap(),
+    )
+    .expect("replayed arguments must be valid JSON");
+    assert_eq!(replayed_args, json!({ "_malformed_json": truncated }));
+    session_shapes::check(home.path());
+}
+
+#[tokio::test]
+async fn reasoning_only_stop_is_retried_as_empty_response() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (url, gateway) = start_gateway().await;
+    gateway.then(Scripted::Sse(sse(&[
+        json!({ "choices": [{ "delta": { "reasoning_content": "Thinking...<|close|>" } }] }),
+        json!({ "choices": [{ "delta": {}, "finish_reason": "stop" }] }),
+    ])));
+    gateway.then(Scripted::Sse(text_reply("Done.", "stop")));
+    let (_app, engine) = engine(
+        home.path(),
+        workspace.path(),
+        &url,
+        ModelApi::OpenaiCompletions,
+    )
+    .await;
+
+    let events = text_turn(&engine, "session-reasoning-only-retry", MODEL).await;
+    let retry = find(&events, "llm/retry");
+    assert_eq!(retry["data"]["failure"]["code"], "EMPTY_RESPONSE");
+    let assistant_messages: Vec<&Value> = events
+        .iter()
+        .filter(|event| event["type"] == "assistant/message")
+        .collect();
+    assert_eq!(assistant_messages.len(), 1);
+    assert_eq!(
+        assistant_messages[0]["data"]["message"]["content"][0]["text"],
+        "Done."
+    );
+    assert_eq!(
+        events.last().unwrap()["data"]["reason"]["kind"],
+        "completed"
+    );
+    session_shapes::check(home.path());
+}

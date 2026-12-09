@@ -127,10 +127,43 @@ impl Assistant {
     }
 }
 
-/// 工具调用参数：pi-ai 先解析再 JSON.stringify，空或解析不了的当作空对象。
+/// 历史重放时对损坏工具参数原文的截断上限（字符数），既保留排障线索又避免超大截断 JSON 撑爆上下文窗口。
+const MAX_MALFORMED_ARGUMENTS_CHARS: usize = 512;
+
+fn truncated_preview(raw: &str) -> String {
+    let mut chars = raw.chars();
+    let head: String = chars.by_ref().take(MAX_MALFORMED_ARGUMENTS_CHARS).collect();
+    if chars.next().is_some() {
+        format!("{head}...(truncated)")
+    } else {
+        head
+    }
+}
+
+/// 工具调用参数重放：合法 JSON 原样重新序列化，空串按 `{}`；
+/// 非空但语法损坏的 JSON（如上游流截断缺少 `}`）包装成合法对象 `{"_malformed_json": ...}`，
+/// 既保证上游网关/模板解析不报 HTTP 400，又避免把失败调用静默改写成 `{}` 误导模型以为自己发了空参数。
 pub(crate) fn reserialize_arguments(raw: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(raw)
-        .map_or_else(|_| "{}".to_owned(), |value| value.to_string())
+    if raw.trim().is_empty() {
+        return "{}".to_owned();
+    }
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(value) => value.to_string(),
+        Err(_) => serde_json::json!({ "_malformed_json": truncated_preview(raw) }).to_string(),
+    }
+}
+
+/// 要求工具参数必须为 JSON 对象的协议（Anthropic `input`、Gemini `args`）用的重放值：
+/// 合法对象原样返回，空串返回 `{}`，非对象或损坏 JSON 包装成合法对象保留原始线索。
+pub(crate) fn replay_arguments_object(raw: &str) -> serde_json::Value {
+    if raw.trim().is_empty() {
+        return serde_json::json!({});
+    }
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(value) if value.is_object() => value,
+        Ok(_) => serde_json::json!({ "_invalid_arguments": truncated_preview(raw) }),
+        Err(_) => serde_json::json!({ "_malformed_json": truncated_preview(raw) }),
+    }
 }
 
 /// JS 字符串长度（UTF-16 码元数）。
@@ -487,5 +520,41 @@ mod tests {
         );
         // 模型的上限比下限还小：以模型的为准
         assert_eq!(clamp_max_tokens(&context(700_000), 100_000, 100), 100);
+    }
+
+    #[test]
+    fn malformed_tool_arguments_are_replayed_as_valid_json_objects() {
+        assert_eq!(reserialize_arguments(""), "{}");
+        assert_eq!(reserialize_arguments("   "), "{}");
+        assert_eq!(
+            reserialize_arguments(r#"{"query": "积分架构", "limit": 30}"#),
+            r#"{"query":"积分架构","limit":30}"#
+        );
+
+        let truncated = r#"{"query": "积分架构", "limit": 30"#;
+        let replayed: serde_json::Value =
+            serde_json::from_str(&reserialize_arguments(truncated)).expect("must be valid JSON");
+        assert_eq!(
+            replayed,
+            serde_json::json!({ "_malformed_json": truncated })
+        );
+        assert_eq!(
+            replay_arguments_object(truncated),
+            serde_json::json!({ "_malformed_json": truncated })
+        );
+        assert_eq!(
+            replay_arguments_object("[1,2]"),
+            serde_json::json!({ "_invalid_arguments": "[1,2]" })
+        );
+
+        // 超长多字节截断文本按字符数安全截断，不会在 UTF-8 字符中间切开
+        let long_cjk = format!("{{\"query\":\"{}\"", "积".repeat(600));
+        let wrapped = replay_arguments_object(&long_cjk);
+        let preview = wrapped["_malformed_json"].as_str().unwrap();
+        assert!(preview.ends_with("...(truncated)"));
+        assert_eq!(
+            preview.chars().count(),
+            MAX_MALFORMED_ARGUMENTS_CHARS + "...(truncated)".chars().count()
+        );
     }
 }

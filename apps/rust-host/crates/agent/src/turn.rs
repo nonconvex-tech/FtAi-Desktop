@@ -320,6 +320,17 @@ impl Reply {
             .collect()
     }
 
+    /// 这次回复是否包含非空白可见正文或工具调用；仅含推理或纯空白正文返回 false。
+    fn has_visible_output(&self) -> bool {
+        self.kept_blocks()
+            .into_iter()
+            .any(|(_, kind, text, _)| match kind {
+                BlockKind::ToolCall => true,
+                BlockKind::Text => !text.trim().is_empty(),
+                BlockKind::Reasoning => false,
+            })
+    }
+
     fn tool_calls(&self) -> Vec<(String, String, String)> {
         let blocks = self.kept_blocks();
         blocks
@@ -1957,6 +1968,23 @@ impl Turn<'_> {
         .await;
         match streamed {
             Some(Ok(())) => {
+                // 非 max_tokens 结束却没有任何可见正文或工具调用（例如仅输出推理块后异常停止，
+                // 且来自自定义适配器或 `llm/stream` 拦截路径）：按可重试的空回复落盘 attempt 并触发重试。
+                if reply.finish != Some(FinishReason::MaxTokens) && !reply.has_visible_output() {
+                    let error = LlmError::new(
+                        ErrorCode::EmptyResponse,
+                        "empty response (no visible output or tool calls)",
+                    );
+                    if !failure_published {
+                        publish_failure(&mut live, &mut chunks, &error).await;
+                    }
+                    live.settle(
+                        "assistant/attempt",
+                        json!({ "turn": self.turn, "step": step }),
+                    )
+                    .await?;
+                    return Ok(Attempt::Failed(error));
+                }
                 let mut source = json!({ "kind": "model", "provider": selected.route.provider, "model": selected.route.model.id });
                 if let Some(state) = reply.logged_replay_state(
                     selected.route.model.api.as_str(),
@@ -2339,6 +2367,17 @@ impl Turn<'_> {
         // 拦截点所在的插件进程不在：不能趁它重启的空档放行（见 ToolRegistry::hold_hooks）
         if self.engine.registry.held_hooks().dispatch {
             return Ok(Dispatch::Done(ToolResult::dispatch_held()));
+        }
+        // 上游模型或网关偶发截断工具参数 JSON：在围栏、审批与工具派发之前直接返回明确的 JSON 语法错误，
+        // 避免把截断参数误报为 `"arguments" must be an object` 或为残缺调用弹出审批。
+        if let Err(error) = crate::args::parse_json(arguments) {
+            return Ok(Dispatch::Done(ToolResult::failed(
+                &format!(
+                    "invalid arguments: malformed JSON ({error}). Retry the tool call with complete, valid JSON arguments."
+                ),
+                "ToolArgsError",
+                "INVALID_ARGS",
+            )));
         }
         // 前面的调用可能换了目录（working_directory），每次派发现取；围栏与执行用同一个
         let cwd = self.engine.working_directory(self.session);

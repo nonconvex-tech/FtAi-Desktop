@@ -133,6 +133,52 @@ async fn stop_without_content_is_empty_response() {
 }
 
 #[tokio::test]
+async fn reasoning_only_stop_is_empty_response_but_max_tokens_is_preserved() {
+    let stop_events = parse(
+        concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking...\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n",
+        ),
+        64,
+    )
+    .await;
+    assert_eq!(
+        stop_events.last().unwrap().as_ref().unwrap_err().code,
+        ErrorCode::EmptyResponse
+    );
+
+    let whitespace_events = parse(
+        concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"  \\n  \"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+            "data: [DONE]\n",
+        ),
+        64,
+    )
+    .await;
+    assert_eq!(
+        whitespace_events.last().unwrap().as_ref().unwrap_err().code,
+        ErrorCode::EmptyResponse
+    );
+
+    // 思考耗尽输出上限时保留 MaxTokens，不误判为空回复
+    let length_events = parse(
+        concat!(
+            "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"thinking...\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n",
+            "data: [DONE]\n",
+        ),
+        64,
+    )
+    .await;
+    assert_eq!(
+        length_events.last().unwrap().as_ref().unwrap(),
+        &StreamEvent::Finish(FinishReason::MaxTokens)
+    );
+}
+
+#[tokio::test]
 async fn error_chunk_is_classified() {
     let events = parse(
         "data: {\"error\":{\"code\":429,\"message\":\"Too Many Requests\"}}\n\n",

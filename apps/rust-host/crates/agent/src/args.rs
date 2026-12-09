@@ -16,6 +16,14 @@ pub(crate) fn js_trim(text: &str) -> &str {
     text.trim_matches(is_js_whitespace)
 }
 
+/// 按 JSON 解析模型给出的参数原文：空串或纯空白视为 `{}`，语法不合法时返回原始解析错误。
+pub fn parse_json(raw: &str) -> Result<Value, serde_json::Error> {
+    if raw.trim().is_empty() {
+        return Ok(Value::Object(Default::default()));
+    }
+    serde_json::from_str(raw)
+}
+
 /// 模型给的参数原文。
 pub fn parse(raw: &str) -> Value {
     if raw.is_empty() {
@@ -155,5 +163,21 @@ fn check(node: &Value, value: &Value, path: &str, out: &mut Vec<String>) {
         "boolean" if !value.is_boolean() => out.push(mistyped("a boolean")),
         "null" if !value.is_null() => out.push(mistyped("null")),
         _ => check_scalar(node, value, path, out),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_json_accepts_empty_and_rejects_truncated_json() {
+        assert_eq!(parse_json("").unwrap(), serde_json::json!({}));
+        assert_eq!(parse_json("  \n ").unwrap(), serde_json::json!({}));
+        assert_eq!(
+            parse_json(r#"{"query":"积分架构","limit":30}"#).unwrap(),
+            serde_json::json!({ "query": "积分架构", "limit": 30 })
+        );
+        assert!(parse_json(r#"{"query": "积分架构", "limit": 30"#).is_err());
     }
 }

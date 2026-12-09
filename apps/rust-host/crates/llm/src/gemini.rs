@@ -17,7 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde_json::{Map, Value, json};
 
 use crate::Request;
-use crate::context::{Block, Content, Message, Part, Target, transform};
+use crate::context::{Block, Content, Message, Part, Target, replay_arguments_object, transform};
 use crate::error::{ErrorCode, LlmError};
 use crate::stream::{
     BlockKind, Decoder, FinishReason, Flow, Pending, StreamEvent, Usage, parse_json,
@@ -209,13 +209,6 @@ fn resolve_thought_signature<'a>(same_model: bool, signature: Option<&'a str>) -
 }
 
 /// 工具调用参数：Gemini 要 JSON 对象，解析不了或不是对象时当作空对象（同 pi-ai）。
-fn tool_args(arguments: &str) -> Value {
-    serde_json::from_str::<Value>(arguments)
-        .ok()
-        .filter(Value::is_object)
-        .unwrap_or_else(|| json!({}))
-}
-
 fn inline_image(mime_type: &str, data: &str) -> Value {
     json!({ "inlineData": { "mimeType": mime_type, "data": data } })
 }
@@ -410,7 +403,7 @@ fn convert_messages(request: &Request) -> (String, Vec<Value>) {
                             let sig = resolve_thought_signature(same, signature.as_deref());
                             let mut fc = json!({
                                 "name": name,
-                                "args": tool_args(&arguments),
+                                "args": replay_arguments_object(&arguments),
                             });
                             if include_id {
                                 fc["id"] = id.into();
@@ -557,6 +550,8 @@ pub(crate) struct GeminiDecoder {
     seen_tool_ids: HashSet<String>,
     has_tool_call: bool,
     any_content: bool,
+    /// 至少收到过一段非空白可见正文或工具调用（纯思考块不算）。
+    has_output: bool,
     received_chunks: usize,
     response_id: Option<String>,
     response_model: Option<String>,
@@ -577,6 +572,7 @@ impl GeminiDecoder {
             seen_tool_ids: HashSet::new(),
             has_tool_call: false,
             any_content: false,
+            has_output: false,
             received_chunks: 0,
             response_id: None,
             response_model: None,
@@ -759,6 +755,9 @@ impl GeminiDecoder {
                     *signature = Some(sig.to_owned());
                 }
                 if !text.is_empty() {
+                    if !text.trim().is_empty() {
+                        self.has_output = true;
+                    }
                     out.push_back(Ok(StreamEvent::TextDelta {
                         index: *index,
                         text: text.to_owned(),
@@ -815,6 +814,7 @@ impl GeminiDecoder {
         }));
         self.has_tool_call = true;
         self.any_content = true;
+        self.has_output = true;
     }
 }
 
@@ -927,6 +927,14 @@ impl Decoder for GeminiDecoder {
             Some(Err(error)) => Err(error),
             Some(Ok(_)) if !self.any_content => {
                 Err(LlmError::new(ErrorCode::EmptyResponse, "empty response"))
+            }
+            // 非 max_tokens 结束却只有思考块或空白正文、没有任何可见输出或工具调用：
+            // 归为可重试的 EmptyResponse，避免整轮静默结束。
+            Some(Ok(reason)) if reason != FinishReason::MaxTokens && !self.has_output => {
+                Err(LlmError::new(
+                    ErrorCode::EmptyResponse,
+                    "empty response (no visible output or tool calls)",
+                ))
             }
             Some(Ok(FinishReason::Stop)) if self.has_tool_call => {
                 Ok(StreamEvent::Finish(FinishReason::ToolCalls))
