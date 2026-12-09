@@ -12,6 +12,7 @@ import { SubpagesSliceBench } from "../slices/SubpagesSlice.stories"
 import { ChatSliceBench } from "../slices/ChatSlice.stories"
 import { ChatStreamSliceBench } from "../slices/ChatStreamSlice.stories"
 import { RightWorkspaceSliceBench } from "../slices/RightWorkspaceSlice.stories"
+import { WatchlistSliceBench } from "../slices/WatchlistSlice.stories"
 
 /*
  * 视觉升级工作台展板：
@@ -51,7 +52,7 @@ const SLICE_STEPS: { id: "plugins" | "subpages" | "settings" | "chat" | "chat-st
   { id: "chat", num: "03", name: "侧栏与主对话", tag: "已定稿", ready: true },
   { id: "chat-stream", num: "03b", name: "对话流内容区", tag: "已定稿", ready: true },
   { id: "right-workspace", num: "03c", name: "右侧工作区", tag: "已定稿", ready: true },
-  { id: "market", num: "04", name: "金融自选视图", tag: "后续" },
+  { id: "market", num: "04", name: "金融自选视图", tag: "已定稿", ready: true },
 ]
 
 const DURATIONS: [string, number][] = [
@@ -141,7 +142,7 @@ function MotionPanel() {
 }
 
 export function Board() {
-  const [activeSlice, setActiveSlice] = useState<"plugins" | "subpages" | "settings" | "chat" | "chat-stream" | "right-workspace">("right-workspace")
+  const [activeSlice, setActiveSlice] = useState<"plugins" | "subpages" | "settings" | "chat" | "chat-stream" | "right-workspace" | "market">("market")
 
   return (
     <div className="min-h-dvh bg-background text-foreground">
@@ -159,15 +160,13 @@ export function Board() {
             <ol className="flex flex-wrap gap-2">
               {SLICE_STEPS.map((step) => {
                 const isCurrent = step.id === activeSlice
-                const clickable = step.id !== "market"
+                const clickable = true
                 return (
                   <li key={step.num}>
                     <button
                       type="button"
                       disabled={!clickable}
-                      onClick={() => {
-                        if (step.id !== "market") setActiveSlice(step.id)
-                      }}
+                      onClick={() => setActiveSlice(step.id)}
                       className={cn(
                         "flex items-center gap-2 rounded-lg border px-3 py-1.5 text-caption transition-colors",
                         isCurrent
@@ -204,7 +203,9 @@ export function Board() {
         title="样板页对比区"
         lead="每个阶段只盯一个真实页面域：原地瞬切或并排对比「现状基准」与「纯白现代版」，确认浅/深色整屏观感后再落到主应用。"
       >
-        {activeSlice === "right-workspace" ? (
+        {activeSlice === "market" ? (
+          <WatchlistSliceBench />
+        ) : activeSlice === "right-workspace" ? (
           <RightWorkspaceSliceBench />
         ) : activeSlice === "chat-stream" ? (
           <ChatStreamSliceBench />
