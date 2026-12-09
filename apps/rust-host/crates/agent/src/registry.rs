@@ -612,7 +612,7 @@ impl ToolRegistry {
         agent: Option<&str>,
         tool: Tool,
     ) -> anyhow::Result<Arc<dyn ToolExecutor>> {
-        self.add(ctx, agent, tool, Deferral::Resident)
+        self.add(ctx, ctx, agent, tool, Deferral::Resident)
     }
 
     /// 注册可延迟的工具（MCP 服务器的工具，`group` 是服务器名）：组太大时延迟加载（见 crate::deferred），其余同
@@ -624,9 +624,24 @@ impl ToolRegistry {
         group: &str,
         tool: Tool,
     ) -> anyhow::Result<Arc<dyn ToolExecutor>> {
+        self.register_deferrable_with_execution(ctx, ctx, agent, group, tool)
+    }
+
+    /// 同 [`ToolRegistry::register_deferrable`]，但把“注册表条目移除”与“在途调用中止”的生命周期拆开：
+    /// `ctx` 撤销时摘掉注册表里的工具定义（例如 MCP 服务器收到 `tools/list_changed` 换代重同步），
+    /// 已开始执行的在途调用仅随 `execution`（例如 MCP 服务器连接作用域）撤销而中止，避免动态刷新工具列表时打断正在执行的调用。
+    pub fn register_deferrable_with_execution(
+        self: &Arc<Self>,
+        ctx: &Context,
+        execution: &Context,
+        agent: Option<&str>,
+        group: &str,
+        tool: Tool,
+    ) -> anyhow::Result<Arc<dyn ToolExecutor>> {
         let size = crate::deferred::definition_chars(&tool.schema);
         self.add(
             ctx,
+            execution,
             agent,
             tool,
             Deferral::ByQuota {
@@ -644,12 +659,13 @@ impl ToolRegistry {
         agent: Option<&str>,
         tool: Tool,
     ) -> anyhow::Result<Arc<dyn ToolExecutor>> {
-        self.add(ctx, agent, tool, Deferral::Always)
+        self.add(ctx, ctx, agent, tool, Deferral::Always)
     }
 
     fn add(
         self: &Arc<Self>,
         ctx: &Context,
+        execution: &Context,
         agent: Option<&str>,
         tool: Tool,
         deferral: Deferral,
@@ -670,7 +686,7 @@ impl ToolRegistry {
         );
         let executor: Arc<dyn ToolExecutor> = Arc::new(Scoped {
             inner: tool.executor,
-            disposal: ctx.disposal(),
+            disposal: execution.disposal(),
         });
         let tool = Tool {
             executor: executor.clone(),
@@ -2128,5 +2144,117 @@ mod tests {
         let refreshed =
             registry.refresh_contexts(&accepted, &input("a1", &[], &[]), &Fetched::default());
         assert_eq!(names_of(&refreshed), ["cwd", "approval:policy"]);
+    }
+
+    #[tokio::test]
+    async fn register_deferrable_with_execution_survives_registration_resync_and_stops_with_owner()
+    {
+        struct Gate {
+            started: Arc<tokio::sync::Notify>,
+            release: Arc<tokio::sync::Notify>,
+        }
+        impl ToolExecutor for Gate {
+            fn execute(
+                &self,
+                _exec: ToolExecution,
+                _cwd: std::path::PathBuf,
+            ) -> BoxFuture<'static, ToolResult> {
+                let started = self.started.clone();
+                let release = self.release.clone();
+                async move {
+                    started.notify_one();
+                    release.notified().await;
+                    ToolResult::ok("done")
+                }
+                .boxed()
+            }
+        }
+
+        let app = App::new();
+        let registry = Arc::new(ToolRegistry::default());
+        let owner = app.context().child("mcp-server");
+        let tools_gen1 = owner.child("tools-gen1");
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let executor = registry
+            .register_deferrable_with_execution(
+                &tools_gen1,
+                &owner,
+                None,
+                "server",
+                Tool {
+                    schema: ToolSchema {
+                        name: "mcp__server__nav".into(),
+                        description: String::new(),
+                        parameters: json!({}),
+                    },
+                    executor: Arc::new(Gate {
+                        started: started.clone(),
+                        release: release.clone(),
+                    }),
+                    needs_approval: false,
+                },
+            )
+            .unwrap();
+
+        let exec = || ToolExecution {
+            token: "tok-1".into(),
+            call_id: "c1".into(),
+            root_call_id: None,
+            name: "mcp__server__nav".into(),
+            arguments: "{}".into(),
+            agent: agent_ref("s1"),
+            model: None,
+        };
+
+        // 模拟 tools/list_changed 换代：撤销注册子作用域会摘掉注册表条目，但正在执行的调用继续完成
+        let inflight = tokio::spawn({
+            let executor = executor.clone();
+            async move {
+                executor
+                    .execute(exec(), std::path::PathBuf::from("/w"))
+                    .await
+            }
+        });
+        started.notified().await;
+        tools_gen1.dispose();
+        assert!(registry.view("s1").is_empty());
+        release.notify_one();
+        let result = inflight.await.unwrap();
+        assert!(!result.is_error);
+
+        // 服务器作用域本身撤销时，在途调用必须立即以错误中止
+        let tools_gen2 = owner.child("tools-gen2");
+        let started2 = Arc::new(tokio::sync::Notify::new());
+        let release2 = Arc::new(tokio::sync::Notify::new());
+        let executor2 = registry
+            .register_deferrable_with_execution(
+                &tools_gen2,
+                &owner,
+                None,
+                "server",
+                Tool {
+                    schema: ToolSchema {
+                        name: "mcp__server__nav".into(),
+                        description: String::new(),
+                        parameters: json!({}),
+                    },
+                    executor: Arc::new(Gate {
+                        started: started2.clone(),
+                        release: release2.clone(),
+                    }),
+                    needs_approval: false,
+                },
+            )
+            .unwrap();
+        let inflight2 = tokio::spawn(async move {
+            executor2
+                .execute(exec(), std::path::PathBuf::from("/w"))
+                .await
+        });
+        started2.notified().await;
+        owner.dispose();
+        let result2 = inflight2.await.unwrap();
+        assert!(result2.is_error);
     }
 }

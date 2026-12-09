@@ -762,18 +762,21 @@ impl Supervisor {
                 app: visible(Visibility::App).then(|| caller.clone()),
             });
         }
-        // 换代：先撤掉上一代，再注册这一代
+        // 换代：先撤掉上一代注册条目，再注册这一代；在途调用绑在服务器作用域 `self.scope` 上，
+        // 避免存活连接在 `tools/list_changed` 刷新工具列表时被误当作“插件已停止”打断。
         if let Some(previous) = self.tools_scope.take() {
             previous.dispose();
         }
         let scope = self.scope.child(&format!("{}: tools", self.label));
         for definition in definitions {
             // 按服务器登记为可延迟：服务器太大时只有名字进系统提示词，模型经 tool_search 加载后才拿到定义（见 prompt.rs）
-            if let Err(error) =
-                self.spec
-                    .registry
-                    .register_deferrable(&scope, None, &server.name, definition)
-            {
+            if let Err(error) = self.spec.registry.register_deferrable_with_execution(
+                &scope,
+                &self.scope,
+                None,
+                &server.name,
+                definition,
+            ) {
                 scope.dispose();
                 tracing::error!(
                     "{}: tool registration failed, no tools registered: {error:#}",

@@ -64,7 +64,7 @@ pub fn deferred_groups<'a>(sizes: &BTreeMap<&'a str, usize>) -> HashSet<&'a str>
 pub fn step_tools(toolset: &Toolset, events: &[Event]) -> Vec<Tool> {
     let mut tools = toolset.resident.clone();
     if !toolset.deferred.is_empty() {
-        tools.push(search_tool(&toolset.deferred));
+        tools.push(search_tool(&toolset.resident, &toolset.deferred));
         tools.sort_by(|a, b| a.schema.name.cmp(&b.schema.name));
     }
     tools.extend(loaded(events, &toolset.deferred).into_iter().cloned());
@@ -125,8 +125,16 @@ fn parameters() -> Value {
     })
 }
 
-/// 这一步的 `tool_search`：带着此刻 agent 看得到的延迟工具。
-fn search_tool(deferred: &[Tool]) -> Tool {
+/// 这一步的 `tool_search`：带着此刻 agent 看得到的延迟工具，以及已常驻在工具列表里的工具（避免模型误搜常驻工具时被报 `Not found`）。
+fn search_tool(resident: &[Tool], deferred: &[Tool]) -> Tool {
+    let collect = |items: &[Tool]| {
+        let mut entries: Vec<(String, String)> = items
+            .iter()
+            .map(|tool| (tool.schema.name.clone(), tool.schema.description.clone()))
+            .collect();
+        entries.sort_by(|a, b| a.0.cmp(&b.0));
+        entries
+    };
     Tool {
         schema: ToolSchema {
             name: TOOL_SEARCH.into(),
@@ -134,18 +142,18 @@ fn search_tool(deferred: &[Tool]) -> Tool {
             parameters: parameters(),
         },
         executor: Arc::new(ToolSearch {
-            tools: deferred
-                .iter()
-                .map(|tool| (tool.schema.name.clone(), tool.schema.description.clone()))
-                .collect(),
+            tools: collect(deferred),
+            resident: collect(resident),
         }),
         needs_approval: false,
     }
 }
 
 struct ToolSearch {
-    /// (名字, 描述)，按名字排好。
+    /// 延迟工具 (名字, 描述)，按名字排好。
     tools: Vec<(String, String)>,
+    /// 已常驻在工具列表中的工具 (名字, 描述)，按名字排好；仅用于准确提示模型“已可用”，不进入 `loadedTools`。
+    resident: Vec<(String, String)>,
 }
 
 impl ToolExecutor for ToolSearch {
@@ -172,8 +180,18 @@ impl ToolSearch {
         }
         let query = args::js_trim(value["query"].as_str().unwrap_or_default());
         if let Some(names) = query.strip_prefix("select:") {
-            let (found, missing) = self.select(names);
+            let (found, already_loaded, missing) = self.select(names);
             if found.is_empty() {
+                if !already_loaded.is_empty() {
+                    let mut text = format!(
+                        "Already in your tool list (call directly): {}.",
+                        already_loaded.join(", ")
+                    );
+                    if !missing.is_empty() {
+                        text.push_str(&format!("\nNot found: {}.", missing.join(", ")));
+                    }
+                    return ToolResult::ok(text);
+                }
                 // `select:` 后没有给出任何名字时给出格式提示，避免返回空名字报错。
                 if missing.is_empty() {
                     return ToolResult::ok(
@@ -185,73 +203,102 @@ impl ToolSearch {
                     missing.join(", ")
                 ));
             }
-            return loaded_result(&found, &missing);
+            return loaded_result(&found, &already_loaded, &missing);
         }
         let limit = value["max_results"]
             .as_f64()
             .map_or(DEFAULT_RESULTS, |limit| {
                 limit.clamp(1.0, MAX_RESULTS as f64) as usize
             });
-        let found = self.search(query, limit);
+        let found = search_in(&self.tools, query, limit, false);
         if found.is_empty() {
+            let already_loaded = search_in(&self.resident, query, limit, false);
+            if !already_loaded.is_empty() {
+                return ToolResult::ok(format!(
+                    "No deferred tools match \"{query}\". Already in your tool list (call directly): {}.",
+                    already_loaded.join(", ")
+                ));
+            }
             return ToolResult::ok(format!(
                 "No deferred tools match \"{query}\". Try other keywords, or select: with names listed in the system prompt."
             ));
         }
-        loaded_result(&found, &[])
+        // 延迟工具已有命中时，仅补充“名字命中检索词”的常驻工具，避免通用描述词把无关常驻工具带进结果。
+        let already_loaded = search_in(&self.resident, query, limit, true);
+        loaded_result(&found, &already_loaded, &[])
     }
 
-    /// 按完整名字取；逗号或空白分隔，重复的只算一次。
-    fn select<'a>(&self, names: &'a str) -> (Vec<&str>, Vec<&'a str>) {
-        let (mut found, mut missing) = (Vec::new(), Vec::new());
+    /// 按完整名字取；逗号或空白分隔，重复的只算一次。分别归入延迟命中、已常驻、未知三类。
+    fn select<'a>(&self, names: &'a str) -> (Vec<&str>, Vec<&str>, Vec<&'a str>) {
+        let (mut found, mut already_loaded, mut missing) = (Vec::new(), Vec::new(), Vec::new());
         for name in names
             .split(|c: char| c == ',' || args::is_js_whitespace(c))
             .filter(|name| !name.is_empty())
         {
-            match self.tools.iter().find(|(tool, _)| tool == name) {
-                Some((tool, _)) if !found.contains(&tool.as_str()) => found.push(tool.as_str()),
-                Some(_) => {}
-                None if !missing.contains(&name) => missing.push(name),
-                None => {}
+            if let Some((tool, _)) = self.tools.iter().find(|(tool, _)| tool == name) {
+                if !found.contains(&tool.as_str()) {
+                    found.push(tool.as_str());
+                }
+            } else if let Some((tool, _)) = self.resident.iter().find(|(tool, _)| tool == name) {
+                if !already_loaded.contains(&tool.as_str()) {
+                    already_loaded.push(tool.as_str());
+                }
+            } else if !missing.contains(&name) {
+                missing.push(name);
             }
         }
-        (found, missing)
-    }
-
-    /// 关键词检索：每个词在名字里出现记 2 分、在描述里出现记 1 分（不分大小写），按分数、再按名字排，取前 `limit` 个。
-    fn search(&self, query: &str, limit: usize) -> Vec<&str> {
-        let terms = terms(query);
-        let mut scored: Vec<(u32, &str)> = self
-            .tools
-            .iter()
-            .filter_map(|(name, description)| {
-                let (name_lower, description) = (name.to_lowercase(), description.to_lowercase());
-                let score: u32 = terms
-                    .iter()
-                    .map(|term| {
-                        2 * u32::from(name_lower.contains(term.as_str()))
-                            + u32::from(description.contains(term.as_str()))
-                    })
-                    .sum();
-                (score > 0).then_some((score, name.as_str()))
-            })
-            .collect();
-        // 名字已经排好，稳定排序后同分的仍按名字
-        scored.sort_by(|a, b| b.0.cmp(&a.0));
-        scored
-            .into_iter()
-            .take(limit)
-            .map(|(_, name)| name)
-            .collect()
+        (found, already_loaded, missing)
     }
 }
 
-/// 加载了这些工具的结果；`missing` 是 `select:` 里没有的名字。
-fn loaded_result(names: &[&str], missing: &[&str]) -> ToolResult {
+/// 关键词检索：每个词在名字里出现记 2 分、在描述里出现记 1 分（不分大小写），按分数、再按名字排，取前 `limit` 个。
+/// `name_only` 为 true 时只计名字命中，用于在不干扰延迟检索的前提下提醒模型同名常驻工具已可用。
+fn search_in<'a>(
+    candidates: &'a [(String, String)],
+    query: &str,
+    limit: usize,
+    name_only: bool,
+) -> Vec<&'a str> {
+    let terms = terms(query);
+    let mut scored: Vec<(u32, &str)> = candidates
+        .iter()
+        .filter_map(|(name, description)| {
+            let name_lower = name.to_lowercase();
+            let description = (!name_only).then(|| description.to_lowercase());
+            let score: u32 = terms
+                .iter()
+                .map(|term| {
+                    let in_name = 2 * u32::from(name_lower.contains(term.as_str()));
+                    let in_desc = description
+                        .as_deref()
+                        .map_or(0, |text| u32::from(text.contains(term.as_str())));
+                    in_name + in_desc
+                })
+                .sum();
+            (score > 0).then_some((score, name.as_str()))
+        })
+        .collect();
+    // 名字已经排好，稳定排序后同分的仍按名字
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored
+        .into_iter()
+        .take(limit)
+        .map(|(_, name)| name)
+        .collect()
+}
+
+/// 加载了这些工具的结果；`already_loaded` 是已常驻在工具列表里的工具，`missing` 是 `select:` 里不存在的名字。
+fn loaded_result(names: &[&str], already_loaded: &[&str], missing: &[&str]) -> ToolResult {
     let mut text = format!(
         "Loaded: {}. Their definitions are in your tool list now; call the one you need.",
         names.join(", ")
     );
+    if !already_loaded.is_empty() {
+        text.push_str(&format!(
+            "\nAlready in your tool list (call directly): {}.",
+            already_loaded.join(", ")
+        ));
+    }
     if !missing.is_empty() {
         text.push_str(&format!("\nNot found: {}.", missing.join(", ")));
     }
@@ -424,5 +471,106 @@ mod tests {
             deferred: Vec::new(),
         };
         assert_eq!(names(&step_tools(&resident, &events)), ["read"]);
+    }
+
+    #[test]
+    fn select_separates_deferred_resident_and_missing_tools() {
+        let search = ToolSearch {
+            tools: vec![
+                ("browser_screenshot".into(), "Take a screenshot.".into()),
+                ("browser_snapshot".into(), "Inspect page structure.".into()),
+            ],
+            resident: vec![
+                ("bash".into(), "Run shell commands.".into()),
+                ("browser_open".into(), "Open a URL in the browser.".into()),
+            ],
+        };
+        // 混合查询：延迟工具进 found（写入 loadedTools），常驻工具归 already_loaded，未知的才归 missing
+        assert_eq!(
+            search.select("browser_open,browser_screenshot,ghost_tool,browser_open"),
+            (
+                vec!["browser_screenshot"],
+                vec!["browser_open"],
+                vec!["ghost_tool"],
+            )
+        );
+        let mixed = search.run(r#"{"query":"select:browser_open,browser_screenshot,ghost_tool"}"#);
+        assert!(!mixed.is_error);
+        assert_eq!(
+            mixed.meta,
+            Some(json!({ LOADED_KEY: ["browser_screenshot"] }))
+        );
+        let text = match &mixed.content[0] {
+            ftai_ext::ToolContent::Text { text } => text.as_str(),
+            _ => panic!("expected text content"),
+        };
+        assert!(text.contains("browser_open"));
+        assert!(!text.contains("Not found: browser_open"));
+        assert!(text.contains("Not found: ghost_tool"));
+
+        // 只查常驻工具时：不写入 loadedTools，也不把常驻工具误报为缺失
+        let resident_only = search.run(r#"{"query":"select:browser_open"}"#);
+        assert!(!resident_only.is_error);
+        assert_eq!(resident_only.meta, None);
+        let text = match &resident_only.content[0] {
+            ftai_ext::ToolContent::Text { text } => text.as_str(),
+            _ => panic!("expected text content"),
+        };
+        assert!(text.contains("browser_open"));
+        assert!(!text.contains("No deferred tools"));
+        assert!(!text.contains("Not found"));
+    }
+
+    #[test]
+    fn keyword_search_surfaces_resident_tools_without_description_noise() {
+        let search = ToolSearch {
+            tools: vec![
+                ("browser_type".into(), "Type text or command input.".into()),
+                ("mcp__fin__stock_quote".into(), "Latest stock quote.".into()),
+            ],
+            resident: vec![
+                ("bash".into(), "Run shell commands.".into()),
+                (
+                    "read_file".into(),
+                    "Read a file from disk (mentions quote and command).".into(),
+                ),
+            ],
+        };
+        // 延迟工具无命中时，常驻工具按名字/描述命中并提示可直接调用
+        let no_deferred = search.run(r#"{"query":"shell"}"#);
+        assert_eq!(no_deferred.meta, None);
+        let text = match &no_deferred.content[0] {
+            ftai_ext::ToolContent::Text { text } => text.as_str(),
+            _ => panic!("expected text content"),
+        };
+        assert!(text.contains("bash"));
+
+        // 延迟工具已有命中时，只补充名字命中的常驻工具，不带出仅描述碰词的常驻工具
+        assert_eq!(
+            search_in(&search.resident, "bash command", DEFAULT_RESULTS, true),
+            vec!["bash"]
+        );
+        let mixed = search.run(r#"{"query":"bash command"}"#);
+        assert_eq!(mixed.meta, Some(json!({ LOADED_KEY: ["browser_type"] })));
+        let text = match &mixed.content[0] {
+            ftai_ext::ToolContent::Text { text } => text.as_str(),
+            _ => panic!("expected text content"),
+        };
+        assert!(text.contains("bash"));
+        assert!(!text.contains("read_file"));
+
+        // 仅命中延迟工具且无常驻工具名字命中时，不额外附带常驻提示
+        assert!(search_in(&search.resident, "stock quote", DEFAULT_RESULTS, true).is_empty());
+        let deferred_only = search.run(r#"{"query":"stock quote"}"#);
+        assert_eq!(
+            deferred_only.meta,
+            Some(json!({ LOADED_KEY: ["mcp__fin__stock_quote"] }))
+        );
+        let text = match &deferred_only.content[0] {
+            ftai_ext::ToolContent::Text { text } => text.as_str(),
+            _ => panic!("expected text content"),
+        };
+        assert!(!text.contains("read_file"));
+        assert!(!text.contains("bash"));
     }
 }
