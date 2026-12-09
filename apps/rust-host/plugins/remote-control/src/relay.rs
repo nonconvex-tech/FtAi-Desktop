@@ -26,6 +26,7 @@ use tokio::time::Instant;
 use tokio_rustls::TlsConnector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{self, Message};
 use ts_rs::TS;
 use url::{Host, Url};
@@ -365,7 +366,7 @@ impl Relay {
         }
         let handshake = async {
             let tunnel = host.tunnel(&url).await.map_err(|error| other(&error))?;
-            dial(tunnel, &url, &headers).await
+            dial(tunnel, &url, &headers, None).await
         };
         tokio::time::timeout(self.timing.connect_timeout, handshake)
             .await
@@ -425,11 +426,12 @@ impl Relay {
 }
 
 /// 连上 `url`（`ws` 或 `wss`）的 WebSocket 并带上请求头：经代理隧道（`tunnel`，该走代理时出网插件给的），否则直连 TCP；
-/// `wss` 时在上面自己做 TLS。长连接与控制端（[`crate::controller`]）共用。
+/// `wss` 时在上面自己做 TLS。长连接与控制端（[`crate::controller`]）共用；`config` 允许调用方按协议上限覆写默认帧长。
 pub(crate) async fn dial(
     tunnel: Option<Box<dyn Io>>,
     url: &Url,
     headers: &[(String, String)],
+    config: Option<WebSocketConfig>,
 ) -> Result<tokio_tungstenite::WebSocketStream<Box<dyn Io>>, Failure> {
     let other = |error: &dyn std::fmt::Display| Failure::Other(error.to_string());
     let mut request = url
@@ -473,11 +475,81 @@ pub(crate) async fn dial(
         }
         false => stream,
     };
-    match tokio_tungstenite::client_async(request, stream).await {
+    match tokio_tungstenite::client_async_with_config(request, stream, config).await {
         Ok((socket, _)) => Ok(socket),
         Err(tungstenite::Error::Http(response)) => {
             Err(Failure::Rejected(response.status().as_u16()))
         }
         Err(error) => Err(other(&error)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::Message;
+    use tokio_tungstenite::tungstenite::error::CapacityError;
+    use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+    use url::Url;
+
+    use super::dial;
+    use crate::controller::controller_ws_config;
+
+    /// 通过内存双向流验证 `dial` 的单帧上限行为：不依赖端口与真实网络。
+    async fn roundtrip_frame(
+        payload_bytes: usize,
+        config: Option<WebSocketConfig>,
+    ) -> Result<usize, tokio_tungstenite::tungstenite::Error> {
+        let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+        let server_config = WebSocketConfig::default()
+            .max_message_size(Some(payload_bytes + 1024))
+            .max_frame_size(Some(payload_bytes + 1024));
+        let server = tokio::spawn(async move {
+            let mut ws =
+                tokio_tungstenite::accept_async_with_config(server_io, Some(server_config))
+                    .await
+                    .expect("accept ws");
+            let text = "x".repeat(payload_bytes);
+            ws.send(Message::Text(text.into()))
+                .await
+                .expect("send large frame");
+            let _ = ws.close(None).await;
+        });
+
+        let url = Url::parse("ws://127.0.0.1/api/v1/desktop/remote/servers/test/ws").unwrap();
+        let mut client = dial(Some(Box::new(client_io)), &url, &[], config)
+            .await
+            .map_err(|_| panic!("dial failed"))
+            .unwrap();
+        let result = match client.next().await.expect("frame") {
+            Ok(Message::Text(text)) => Ok(text.len()),
+            Ok(other) => panic!("unexpected frame: {other:?}"),
+            Err(error) => Err(error),
+        };
+        drop(client);
+        let _ = server.await;
+        result
+    }
+
+    #[tokio::test]
+    async fn controller_ws_config_receives_frames_larger_than_default_16_mib() {
+        // 超过 tungstenite 默认 16 MiB 单帧上限，模拟中转重组后的长会话历史消息。
+        let payload_bytes = 17 * 1024 * 1024;
+        let received = roundtrip_frame(payload_bytes, Some(controller_ws_config()))
+            .await
+            .expect("controller config should accept >16 MiB frame");
+        assert_eq!(received, payload_bytes);
+    }
+
+    #[tokio::test]
+    async fn default_dial_keeps_16_mib_frame_limit_for_chunked_relay_link() {
+        let payload_bytes = 17 * 1024 * 1024;
+        let err = roundtrip_frame(payload_bytes, None)
+            .await
+            .expect_err("default config should reject >16 MiB frame");
+        assert!(matches!(
+            err,
+            tokio_tungstenite::tungstenite::Error::Capacity(CapacityError::MessageTooLong { .. })
+        ));
     }
 }

@@ -32,6 +32,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use ts_rs::TS;
 use url::Url;
 
@@ -42,6 +43,7 @@ use crate::e2e::{
     decode_key, derive_client_session, encode_key, public_key_of, random_secret, same_bytes,
     sanitize_device_field,
 };
+use crate::envelope::REASSEMBLED_MAX_BYTES;
 use crate::hub::HOST_KEEPALIVE;
 use crate::join::{JOIN_TTL, JoinCode, JoinKey, Side, proof};
 use crate::relay::{Failure, Io, dial};
@@ -56,6 +58,10 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
 /// 空闲时向被控端发加密保活通知的间隔（须远小于被控端 10 分钟的 `CLIENT_IDLE_MS`）。
 const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(240);
+/// 控制端直连中转的单条 WebSocket 帧与消息上限：被控端按信封协议切片发出、中转重组后直接整条下发，
+/// 上限需覆盖 [`REASSEMBLED_MAX_BYTES`]（100 MiB）并预留 1 MiB 封装余量，
+/// 避免沿用 tungstenite 默认 16 MiB 单帧上限导致长会话重放断连。
+pub const CONTROLLER_WS_MAX_MESSAGE_BYTES: usize = REASSEMBLED_MAX_BYTES + 1024 * 1024;
 /// 虚拟连接上自己发的几个请求的 id。
 const INITIALIZE_ID: u64 = 1;
 const HOST_OPEN_ID: u64 = 2;
@@ -201,6 +207,13 @@ pub struct Joining {
 
 fn error(code: &str, message: impl Into<String>) -> RemoteError {
     RemoteError::new(format!("ftai-remote-control/{code}"), message.into()).with_details(json!({}))
+}
+
+/// 构造控制端直连中转的 WebSocket 配置，同时放宽单帧与整条消息接收上限。
+pub(crate) fn controller_ws_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_message_size(Some(CONTROLLER_WS_MAX_MESSAGE_BYTES))
+        .max_frame_size(Some(CONTROLLER_WS_MAX_MESSAGE_BYTES))
 }
 
 /// 被控端的 `e2e/error` 码对应的错误码。
@@ -615,23 +628,24 @@ impl Controller {
             let tunnel = network_tunnel(&self.ctx, &url)
                 .await
                 .map_err(|failure| error("connect-failed", failure.to_string()))?;
-            dial(tunnel, &url, &connection.headers)
-                .await
-                .map_err(|failure| match failure {
-                    Failure::Rejected(401) => {
-                        error("signed-out", "the server rejected the sign-in")
-                    }
-                    Failure::Rejected(404) => {
-                        error("device-not-found", "the device is not registered")
-                    }
-                    Failure::Rejected(400) => error("device-offline", "the device is offline"),
-                    // 服务端自己出了问题：与网络不通分开说，用户知道不是自己这边的事
-                    Failure::Rejected(status @ 500..) => {
-                        error("relay-unavailable", format!("HTTP {status}"))
-                    }
-                    Failure::Rejected(status) => error("connect-failed", format!("HTTP {status}")),
-                    Failure::Other(message) => error("connect-failed", message),
-                })
+            dial(
+                tunnel,
+                &url,
+                &connection.headers,
+                Some(controller_ws_config()),
+            )
+            .await
+            .map_err(|failure| match failure {
+                Failure::Rejected(401) => error("signed-out", "the server rejected the sign-in"),
+                Failure::Rejected(404) => error("device-not-found", "the device is not registered"),
+                Failure::Rejected(400) => error("device-offline", "the device is offline"),
+                // 服务端自己出了问题：与网络不通分开说，用户知道不是自己这边的事
+                Failure::Rejected(status @ 500..) => {
+                    error("relay-unavailable", format!("HTTP {status}"))
+                }
+                Failure::Rejected(status) => error("connect-failed", format!("HTTP {status}")),
+                Failure::Other(message) => error("connect-failed", message),
+            })
         };
         tokio::time::timeout(CONNECT_TIMEOUT, opening)
             .await
