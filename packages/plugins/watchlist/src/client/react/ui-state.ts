@@ -200,6 +200,11 @@ export function createWatchlistUI(
       // 与其他埋点同一口径：只在详情真正成为活动标签时上报，重复打开当前标签不计。
       if (!alreadyActive) track("watchlist", "detail.open", { symbol });
     },
+    fillDetailName(symbol: string, name: string) {
+      const tab = state.tabs.find((entry) => entry.id === `detail:${symbol}`);
+      if (tab?.kind !== "detail" || tab.name || !name.trim()) return;
+      publish({ tabs: state.tabs.map((entry) => entry === tab ? { ...tab, name } : entry) });
+    },
     /** 打开（或切到）标的详情并把周期设为 interval，其余图表设置保留。列表各图双击按所在周期进详情用它。 */
     openInterval(symbol: string, name: string | null, interval: StockInterval) {
       if (!symbol.trim()) return;

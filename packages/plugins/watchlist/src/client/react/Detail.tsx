@@ -411,6 +411,11 @@ export function Detail({
     state = useUI(),
     chartState = state.details[symbol] ?? ui.detail(symbol),
     security = useSecurity(symbol);
+  const securityName = security.info.data?.symbol_name;
+  useEffect(() => {
+    // 先打开详情、后拿到行情时补齐标签名，避免回到其他标签时丢失名称。
+    if (securityName) ui.fillDetailName(symbol, securityName);
+  }, [ui, symbol, securityName]);
   const reports = useBlock(
       "reports:" + symbol,
       (signal) => data.loadFinancialReports(symbol, signal),

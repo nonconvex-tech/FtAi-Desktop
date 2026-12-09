@@ -49,7 +49,7 @@ import {
   type WatchlistChartSelection,
   type WatchlistChartSelectionGroup,
 } from "../lib/chart-selection.ts";
-import { formatWatchlistName } from "../lib/watchlist-symbol.ts";
+import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 import {
   findWatchlistItem,
   useEnvironment,
@@ -569,10 +569,7 @@ export function createTabs(env: Environment) {
     const label = (tab: (typeof state.tabs)[number]) =>
       tab.kind !== "detail"
         ? ""
-        : formatWatchlistName(
-            names[docs.indexOf(tab)] ?? tab.name,
-            tab.symbol,
-          );
+        : names[docs.indexOf(tab)] || tab.name || formatWatchlistSymbol(tab.symbol);
     function over(event: DragEvent) {
       if (!dragged || !event.dataTransfer.types.includes(DRAG_TYPE)) return;
       event.preventDefault();
