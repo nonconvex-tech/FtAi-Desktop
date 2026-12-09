@@ -152,8 +152,10 @@ export function Grid({
     (ownList && (state.loading || !!state.error)) || !visible.length;
   const safe = clampGridIndex(index, visible.length),
     page = gridPageOf(safe),
+    totalPages = gridPageCount(visible.length),
     bounds = gridPageBounds(visible.length, page),
     items = visible.slice(bounds.start, bounds.end);
+  const pageNumbers = { current: n(page + 1), total: n(totalPages) };
   useEffect(() => {
     setIndex((value) => clampGridIndex(value, visible.length));
   }, [visible.length]);
@@ -269,32 +271,30 @@ export function Grid({
           {/* 翻页除了滚轮与方向键，页码两侧再给上一页、下一页按钮；翻页后焦点停在新页第一格。 */}
           <div className="flex shrink-0 items-center justify-center gap-1 py-1">
             <Button
-              size="2xs"
+              size="icon-2xs"
               variant="ghost"
               aria-label={t("grid.previousPage")}
               disabled={page === 0}
               onClick={() => setIndex(gridPageBounds(visible.length, page - 1).start)}
             >
-              <IconChevronLeft />
+              <IconChevronLeft aria-hidden="true" />
             </Button>
             <p
               className="text-center text-xs text-muted-foreground tabular-nums"
               role="status"
               aria-live="polite"
             >
-              {t("grid.page", {
-                current: n(page + 1),
-                total: n(gridPageCount(visible.length)),
-              })}
+              <span aria-hidden="true">{pageNumbers.current} / {pageNumbers.total}</span>
+              <span className="sr-only">{t("grid.page", pageNumbers)}</span>
             </p>
             <Button
-              size="2xs"
+              size="icon-2xs"
               variant="ghost"
               aria-label={t("grid.nextPage")}
-              disabled={page >= gridPageCount(visible.length) - 1}
+              disabled={page >= totalPages - 1}
               onClick={() => setIndex(gridPageBounds(visible.length, page + 1).start)}
             >
-              <IconChevronRight />
+              <IconChevronRight aria-hidden="true" />
             </Button>
           </div>
         </>
