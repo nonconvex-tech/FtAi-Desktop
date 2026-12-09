@@ -384,3 +384,76 @@ describe('发送后马上停止：输入还在宿主队列里', () => {
     f.dispose()
   })
 })
+
+it('流以 error 事件收尾时不自动补跟，避免远端断线后微任务自旋并反复追加错误气泡', async () => {
+  const f = await fixture()
+  await f.chat.ensureHistory('a')
+  f.chat.setFollowingEnabled(true)
+  const disconnectError = { kind: 'connection' as const, title: 'disconnected', message: 'device is not connected', recoverable: true }
+  f.unseen.add('a')
+  f.service.followSession.mockImplementation(async function* () {
+    yield { type: 'error', error: disconnectError }
+  })
+  try {
+    // 先有进展后以 error 收尾（如跟到一半远端断线），不触发 followUnseen 补跟
+    await f.chat.consume('a', async function* () {
+      yield start('a'); yield text('partial'); yield { type: 'error', error: disconnectError }
+    })
+    expect(f.service.followSession).not.toHaveBeenCalled()
+    expect(f.messages()).toHaveLength(1)
+
+    // 直接通过 followUnseen 启动且流立即返回 error，只尝试一次即停止，不自旋循环
+    const stopped = deferred<void>()
+    const unsubscribe = f.chat.store.subscribe((next, before) => {
+      if (before.sessions.get('a')?.running && !next.sessions.get('a')?.running) stopped.resolve()
+    })
+    f.chat.followUnseen('a')
+    await stopped.promise
+    unsubscribe()
+    expect(f.service.followSession).toHaveBeenCalledTimes(1)
+    expect(f.messages()).toHaveLength(2)
+  } finally { f.dispose() }
+})
+
+it('同一流中前轮出错但后续轮次正常完成时，仍可继续补跟后续运行', async () => {
+  const f = await fixture()
+  await f.chat.ensureHistory('a')
+  f.chat.setFollowingEnabled(true)
+  const err = { kind: 'provider' as const, title: 'test', message: 'failed', recoverable: true }
+  const followed = deferred<void>()
+  f.unseen.add('a')
+  f.service.followSession.mockImplementation(async function* () {
+    f.unseen.delete('a')
+    yield start('a', 3); yield text('next'); yield done
+    followed.resolve()
+  })
+  try {
+    await f.chat.consume('a', async function* () {
+      yield start('a', 1); yield text('bad'); yield { type: 'error', error: err }
+      yield start('a', 2); yield text('ok'); yield done
+    })
+    await followed.promise
+    expect(f.service.followSession).toHaveBeenCalledTimes(1)
+  } finally { f.dispose() }
+})
+
+it('轮次产出已落到目标消息且无旧段残留时，重放产出保持消息数组引用稳定', async () => {
+  const f = await fixture()
+  await f.chat.ensureHistory('a')
+  try {
+    await f.chat.consume('a', async function* () {
+      yield start('a', 1); yield text('answer'); yield done
+      yield { type: 'turn-output', turnId: chatTurnId('a', 1), output: { kind: 'presented', seq: 7, files: [{ seq: 7, path: '/report.md' }] } }
+    })
+    const before = f.messages()
+    const notify = vi.fn()
+    const unsubscribe = f.workspace.messages.store.subscribe(notify)
+    // turn-started 不改动消息且 beforeTarget 为空会触发 replayOutputs；无变化时不应生成新数组或唤醒订阅者
+    await f.chat.consume('a', async function* () {
+      yield start('a', 2)
+    })
+    unsubscribe()
+    expect(f.messages()).toBe(before)
+    expect(notify).not.toHaveBeenCalled()
+  } finally { f.dispose() }
+})

@@ -97,19 +97,33 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
     if (parked.size) workspace.updateMessages(id, current => current.filter(message => message.turnId || !parked.has(message.role === 'user' ? message.clientUserMessageId : message.responseToClientUserMessageId)))
   }
   function replayOutputs(id: string) {
+    const cached = outputs.get(id)
+    if (!cached?.size) return
     workspace.updateMessages(id, messages => {
       let next = messages as Message[]
-      for (const { turnId, output } of outputs.get(id)?.values() ?? []) {
+      for (const { turnId, output } of cached.values()) {
         const message = assistantForTurn(next, turnId)
         if (!message) continue
         // 插话/提示把同轮切成新段后，已到达的轮次产出也移到最后一段，不能出现两份卡片。
-        next = next.map(previous => {
-          if (previous === message || previous.role !== 'assistant' || previous.turnId !== turnId) return previous
-          if (output.kind === 'changes' && previous.turnChanges && previous.turnChanges.seq <= output.changes.seq) return { ...previous, turnChanges: undefined }
-          if (output.kind === 'presented' && previous.presentedFiles?.some(file => file.seq === output.seq)) return { ...previous, presentedFiles: previous.presentedFiles.filter(file => file.seq !== output.seq) }
-          if (output.kind === 'stockCard' && previous.stockCardSnapshots?.some(card => card.cardId === output.snapshot.cardId)) return { ...previous, stockCardSnapshots: previous.stockCardSnapshots.filter(card => card.cardId !== output.snapshot.cardId) }
-          return previous
-        })
+        // 仅在实际清理旧段产出时才复制数组，避免无变化时破坏引用稳定并触发多余的同步渲染。
+        let stripped: Message[] | undefined
+        for (let index = 0; index < next.length; index += 1) {
+          const previous = next[index]!
+          if (previous === message || previous.role !== 'assistant' || previous.turnId !== turnId) continue
+          let replacement: Message | undefined
+          if (output.kind === 'changes' && previous.turnChanges && previous.turnChanges.seq <= output.changes.seq) {
+            replacement = { ...previous, turnChanges: undefined }
+          } else if (output.kind === 'presented' && previous.presentedFiles?.some(file => file.seq === output.seq)) {
+            replacement = { ...previous, presentedFiles: previous.presentedFiles.filter(file => file.seq !== output.seq) }
+          } else if (output.kind === 'stockCard' && previous.stockCardSnapshots?.some(card => card.cardId === output.snapshot.cardId)) {
+            replacement = { ...previous, stockCardSnapshots: previous.stockCardSnapshots.filter(card => card.cardId !== output.snapshot.cardId) }
+          }
+          if (replacement) {
+            stripped ??= [...next]
+            stripped[index] = replacement
+          }
+        }
+        if (stripped) next = stripped
         const updated = structuredClone(message)
         applyTurnOutput(updated, output)
         if (JSON.stringify(updated) !== JSON.stringify(message)) next = next.map(item => item === message ? updated : item)
@@ -261,7 +275,7 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
     runs.set(id, run)
     patch(id, { running: true, stopping: false, runError: null, operation: run.cursor.operation })
     return (async () => {
-      let progressed = false, failed = false, completed = false, lastDone = false
+      let progressed = false, failed = false, completed = false, lastDone = false, lastError = false
       try {
         watch(id)
         // 跟随先等宿主历史读完：历史读完才记下交付位置，跟随只从还没结束的那一轮补放。先开流会从会话开头重放，
@@ -274,10 +288,11 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
           const result = await Promise.race([run.iterator.next(), run.detached.then(() => null)])
           if (run.cancelled || lifetime.disposed || runs.get(id) !== run || !workspace.getSession(id)) break
           if (result === null || result.done) { completed = true; break }
-          progressed = true
           const event = result.value
-          if (event.type === 'turn-started' || event.type === 'error' || event.type === 'interrupted') lastDone = false
-          if (event.type === 'done') lastDone = true
+          if (event.type !== 'error') progressed = true
+          if (event.type === 'turn-started' || event.type === 'interrupted') { lastDone = false; lastError = false }
+          if (event.type === 'error') { lastDone = false; lastError = true }
+          if (event.type === 'done') { lastDone = true; lastError = false }
           // 跟随只补放还没结束的那一轮，这里的完成都是刚发生的，不会把历史轮次再报一遍
           if (event.type === 'done' && run.cursor.operation === 'turn') onTurnDone(id, event)
           if (event.type === 'turn-started') patch(id, { orchestratorPhase: 'planning' })
@@ -317,8 +332,10 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
           }
         }
       }
-      // done 只结束一轮；迭代器结束以后再补跟紧接着开始的运行。失败/无进展不自旋重试。
-      if (!failed && !run.cancelled && !run.controller.signal.aborted && progressed) followUnseen(id)
+      // done 只结束一轮；迭代器结束以后再补跟紧接着开始的运行。失败（含流内以 error 事件收尾）或无进展不自旋重试：
+      // 远端设备断线时 followRun 会把 disconnected 转为 error 事件正常结束，此时宿主目录仍可能残留 running=true，
+      // 立即补跟会在断线态同步微任务 reject 形成永不退出微任务队列的死循环。
+      if (!failed && !lastError && !run.cancelled && !run.controller.signal.aborted && progressed) followUnseen(id)
       // 同栈关闭再启用时，sync 仍会看到旧流占用；等它退出后补接，普通 cancelLocal 不自行恢复。
       if (run.resumeFollowing) followUnseen(id)
       pruneWatched()
