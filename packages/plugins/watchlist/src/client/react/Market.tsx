@@ -548,11 +548,12 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
     onSelect: (symbol: string) => onSelect(symbol, nameOf(symbol)),
     onOpen: (symbol: string) => onOpen(symbol, nameOf(symbol)),
   };
-  // 表格定宽，比区域宽时横向滚动：视口只有挂了横向滚动条才放开 overflow-x。
+  // 表格定宽，比区域宽时横向滚动：视口只有挂了横向滚动条才放开 overflow-x；
+  // 外层建立 inline-size 容器上下文，让区块标题与按钮组按可视视口宽钉在左侧、不随表格横向滚动。
   return (
-    <ScrollArea className="h-full min-h-0" scrollbars="both">
+    <ScrollArea className="watchlist-market-overview h-full w-full min-h-0" scrollbars="both">
       <section className="py-2" aria-label={t("market.keyIndices.title")}>
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] pb-1">
+        <div className="watchlist-market-section-header flex min-w-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] pb-1">
           <h2 className="text-sm font-semibold">{t("market.keyIndices.title")}</h2>
           <div className="flex items-center gap-1" role="group" aria-label={t("market.keyIndices.groupLabel")}>
             {MARKET_KEY_INDEX_GROUP_IDS.map((id) => (
@@ -580,7 +581,7 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
         />
       </section>
       <section className="py-2" aria-label={t("market.sectors.title")}>
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] pb-1">
+        <div className="watchlist-market-section-header flex min-w-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] pb-1">
           <h2 className="text-sm font-semibold">{t("market.sectors.title")}</h2>
           <div className="flex items-center gap-1" role="group" aria-label={t("market.periods.label")}>
             {MARKET_CHANGE_PERIODS.map((period) => (

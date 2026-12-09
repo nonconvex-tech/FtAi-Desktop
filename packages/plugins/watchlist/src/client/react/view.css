@@ -249,3 +249,15 @@ body.watchlist-list-panel-resizing * {
   cursor: row-resize !important;
   user-select: none !important;
 }
+
+/* 市场综合页外层建立横向容器查询上下文，使区块标题栏按可视视口宽（100cqi）钉在左侧，
+   避免被下方宽表的 fit-content 容器撑出可视区或随表格一起左右滚动。 */
+.watchlist-market-overview {
+  container-type: inline-size;
+}
+
+.watchlist-market-section-header {
+  position: sticky;
+  left: 0;
+  width: 100cqi;
+}

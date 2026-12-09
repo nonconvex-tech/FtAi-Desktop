@@ -86,7 +86,8 @@ export const ScrollArea = forwardRef<HTMLDivElement, ScrollAreaProps>(function S
     <div
       {...props}
       ref={ref}
-      className={cn('relative overflow-hidden', className)}
+      // isolate 把内部滚动条的 z-index 限制在本组件内，不与外部弹层竞争层叠顺序。
+      className={cn('relative isolate overflow-hidden', className)}
       onPointerEnter={(event) => {
         onPointerEnter?.(event)
         clearTimeout(hideTimer.current)
@@ -103,7 +104,8 @@ export const ScrollArea = forwardRef<HTMLDivElement, ScrollAreaProps>(function S
         data-scroll-area-viewport=""
         // reka 的视口可聚焦，键盘用户能直接滚动区域；容器本身不画浏览器默认焦点外框。
         tabIndex={0}
-        className={cn('h-full w-full rounded-[inherit] outline-none', viewportClassName)}
+        // isolate 收敛视口内 sticky 表头/固定列等高 z-index 元素，避免它们盖住覆盖式滚动条。
+        className={cn('isolate h-full w-full rounded-[inherit] outline-none', viewportClassName)}
         style={{ overflowX: x ? 'scroll' : 'hidden', overflowY: y ? 'scroll' : 'hidden' }}
         onScroll={onScroll}
       >
@@ -183,7 +185,7 @@ function ScrollBar({ orientation, viewport, corner = false }: { orientation: 've
       data-orientation={orientation}
       data-state="visible"
       className={cn(
-        'absolute flex touch-none select-none transition-colors',
+        'absolute z-[1] flex touch-none select-none transition-colors',
         vertical ? 'right-0 top-0 h-full w-2.5 border-l border-l-transparent p-px' : 'bottom-0 left-0 h-2.5 flex-col border-t border-t-transparent p-px',
       )}
       style={vertical ? undefined : { right: corner ? '0.625rem' : 0 }}
