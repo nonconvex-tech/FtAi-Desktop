@@ -231,8 +231,25 @@ export function createThreadOps(workspace: ReactWorkspace, services: ThreadServi
           return false
         }
         if (!active()) return false
-        if (workspace.store.getState().currentSessionId === id) { workspace.selectSession(current.targetId); store.setState({ focusRequest: { sessionId: current.targetId, token: ++token } }) }
+        const targetId = current.targetId
+        const switched = workspace.store.getState().currentSessionId === id
+        if (switched) { workspace.selectSession(targetId); store.setState({ focusRequest: { sessionId: targetId, token: ++token } }) }
         current.complete = true
+        // 明确告知用户已创建分支对话，避免误触分叉按钮或在等待期间切走会话后不知副本来源。
+        const targetTitle = workspace.getSession(targetId)?.title?.trim()
+        const noticeMessage = targetTitle
+          ? host.t('chat.message.forkCreatedWithTitle', { title: targetTitle })
+          : host.t('chat.message.forkCreated')
+        notices.showNotice('success', noticeMessage, switched ? {} : {
+          actions: [{
+            get label() { return host.t('chat.message.forkOpen') },
+            onClick: () => {
+              if (!active() || !workspace.getSession(targetId)) return
+              workspace.selectSession(targetId)
+              store.setState({ focusRequest: { sessionId: targetId, token: ++token } })
+            },
+          }],
+        })
         return true
       } catch (error) { failure(id, error); return false }
       finally { release(); leases.delete(release); if (!lifetime.disposed) store.setState(state => ({ forks: new Map(state.forks).set(id, { ...current, busy: false }) })) }

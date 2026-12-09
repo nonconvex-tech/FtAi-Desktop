@@ -23,6 +23,7 @@ import { CoreMessagesProvider } from '@/composables/react/useCoreMessages'
 import { ApplicationProvider } from '@/composables/react/useApplication'
 import { TooltipProvider } from '@/components/react/ui/Tooltip'
 import { Sidebar } from '@/components/react/sidebar/Sidebar'
+import { shouldCancelSidebarPointerMove } from '@/components/react/sidebar/SidebarSortable'
 import type { Project, Session } from '@/types'
 import { applicationFixture, hostSession } from './helpers/react-application'
 
@@ -160,7 +161,7 @@ describe('侧边栏置顶混排与项目拖拽集成行为', () => {
     reorderMock?: ReturnType<typeof vi.fn>
   } = {}) {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
 
     const f = applicationFixture()
@@ -336,5 +337,101 @@ describe('侧边栏置顶混排与项目拖拽集成行为', () => {
       f.shell.sidebar.select('s1', 'toggle')
     })
     expect(f.element.querySelectorAll('[data-sortable-handle]').length).toBe(0)
+  })
+
+  it('鼠标主键已松开的 pointermove 判定为需取消，触摸/手写笔与按住左键不受影响', () => {
+    expect(shouldCancelSidebarPointerMove({ pointerType: 'mouse', buttons: 0 })).toBe(true)
+    expect(shouldCancelSidebarPointerMove({ pointerType: 'mouse', buttons: 2 })).toBe(true)
+    expect(shouldCancelSidebarPointerMove({ pointerType: 'mouse', buttons: 1 })).toBe(false)
+    expect(shouldCancelSidebarPointerMove({ pointerType: 'mouse', buttons: 3 })).toBe(false)
+    expect(shouldCancelSidebarPointerMove({ pointerType: 'touch', buttons: 0 })).toBe(false)
+    expect(shouldCancelSidebarPointerMove({ pointerType: 'pen', buttons: 0 })).toBe(false)
+  })
+
+  it('置顶区拖拽中被窗口失焦、丢 pointerup 或切换多选打断后，置顶项目与置顶对话点击不卡死', async () => {
+    const makePointerEvent = (
+      type: 'pointerdown' | 'pointermove' | 'pointerup',
+      init: { clientX: number; clientY: number; button?: number; buttons?: number; pointerType?: string }
+    ) => {
+      const event = new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        button: init.button ?? 0,
+        buttons: init.buttons ?? 1,
+        clientX: init.clientX,
+        clientY: init.clientY
+      })
+      Object.defineProperty(event, 'isPrimary', { value: true })
+      Object.defineProperty(event, 'pointerType', { value: init.pointerType ?? 'mouse' })
+      return event
+    }
+
+    const f = await mountSidebar({
+      saved: { 'project:pinned-ids': ['p0'] }
+    })
+
+    const pinnedProjectButton = () =>
+      f.element.querySelector<HTMLButtonElement>('[data-sidebar-section="pinned"] [data-project-row="p0"] [data-sidebar="menu-button"]')!
+    const pinnedSessionButton = (id: string) =>
+      f.element.querySelector<HTMLButtonElement>(`[data-sidebar-section="pinned"] [data-session-row="${id}"] [data-sidebar="menu-button"]`)!
+
+    // 场景 1：拖动置顶项激活后触发 window.blur（模拟截图遮罩接管焦点并吃掉 pointerup）
+    await act(async () => {
+      pinnedProjectButton().dispatchEvent(makePointerEvent('pointerdown', { clientX: 20, clientY: 20, buttons: 1 }))
+      document.dispatchEvent(makePointerEvent('pointermove', { clientX: 20, clientY: 40, buttons: 1 }))
+    })
+    expect(f.element.querySelector('[data-sidebar-section="pinned"] [data-dragging-active="true"]')).not.toBeNull()
+
+    await act(async () => {
+      window.dispatchEvent(new Event('blur'))
+    })
+    expect(f.element.querySelector('[data-sidebar-section="pinned"] [data-dragging-active="true"]')).toBeNull()
+
+    // 失焦恢复后：置顶项目可正常折叠/展开，置顶对话可正常点击切换
+    await act(async () => {
+      pinnedProjectButton().click()
+    })
+    expect(f.shell.sidebar.isOpen('project:p0')).toBe(false)
+    await act(async () => {
+      pinnedProjectButton().click()
+    })
+    expect(f.shell.sidebar.isOpen('project:p0')).toBe(true)
+    await act(async () => {
+      pinnedSessionButton('s2').click()
+    })
+    expect(f.app.workspace.store.getState().currentSessionId).toBe('s2')
+
+    // 场景 2：按下后 pointerup 被外部吞掉，回窗移动时 buttons === 0 应取消而非激活幽灵拖拽
+    await act(async () => {
+      pinnedSessionButton('s1').dispatchEvent(makePointerEvent('pointerdown', { clientX: 20, clientY: 20, buttons: 1 }))
+      document.dispatchEvent(makePointerEvent('pointermove', { clientX: 20, clientY: 45, buttons: 0 }))
+    })
+    expect(f.element.querySelector('[data-sidebar-section="pinned"] [data-dragging-active="true"]')).toBeNull()
+    await act(async () => {
+      pinnedSessionButton('s1').click()
+    })
+    expect(f.app.workspace.store.getState().currentSessionId).toBe('s1')
+
+    // 场景 3：拖拽激活中途进入多选导致 DndContext 卸载，退出多选重挂后置顶区点击不受残留状态阻塞
+    await act(async () => {
+      pinnedProjectButton().dispatchEvent(makePointerEvent('pointerdown', { clientX: 20, clientY: 20, buttons: 1 }))
+      document.dispatchEvent(makePointerEvent('pointermove', { clientX: 20, clientY: 45, buttons: 1 }))
+    })
+    expect(f.element.querySelector('[data-sidebar-section="pinned"] [data-dragging-active="true"]')).not.toBeNull()
+    await act(async () => {
+      f.shell.sidebar.select('s1', 'toggle')
+    })
+    await act(async () => {
+      f.shell.sidebar.clearSelection()
+    })
+    expect(f.element.querySelector('[data-sidebar-section="pinned"] [data-dragging-active="true"]')).toBeNull()
+    await act(async () => {
+      pinnedProjectButton().click()
+    })
+    expect(f.shell.sidebar.isOpen('project:p0')).toBe(false)
+    await act(async () => {
+      pinnedSessionButton('s2').click()
+    })
+    expect(f.app.workspace.store.getState().currentSessionId).toBe('s2')
   })
 })

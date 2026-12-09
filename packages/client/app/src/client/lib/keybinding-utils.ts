@@ -87,7 +87,8 @@ export const CORE_KEYBINDINGS: readonly KeybindingDefinition[] = [
   core("nextAttentionSession", "mod+alt+a", "session"),
   ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => core(`openSession${n}`, `mod+${n}`, "session")),
   core("togglePinSession", "mod+alt+p", "session"),
-  core("archiveSession", "mod+shift+a", "session"),
+  // 避开 ⌘⇧A / Ctrl+Shift+A（微信/企微/QQ 常用全局截图快捷键），归档改用 E（Archive 常见惯例）
+  core("archiveSession", "mod+shift+e", "session"),
   core("markSessionUnread", "mod+shift+u", "session"),
   core("openFileTab", "mod+p", "general"),
   // 对标 Codex 的 ^⇧G；非 mac 上 ctrlKey 即 mod，同一物理组合序列化为 mod+shift+g

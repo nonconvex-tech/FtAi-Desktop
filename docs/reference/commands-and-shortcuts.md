@@ -43,7 +43,7 @@ FtAi Desktop 的核心操作与部分功能命令支持自定义键位：前往 
 | 跳转到下一条需要处理的对话 | `⌘⌥A` | `Ctrl+Alt+A` | 是 |
 | 打开侧边栏第 1–9 条可见对话 | `⌘1`–`⌘9` | `Ctrl+1`–`Ctrl+9` | 是 |
 | 置顶或取消置顶当前对话 | `⌘⌥P` | `Ctrl+Alt+P` | 是 |
-| 归档当前对话 | `⌘⇧A` | `Ctrl+Shift+A` | 是 |
+| 归档当前对话 | `⌘⇧E` | `Ctrl+Shift+E` | 是 |
 | 将当前对话标为未读 | `⌘⇧U` | `Ctrl+Shift+U` | 是 |
 | 发送消息 | `Enter` | `Enter` | 否 |
 | 输入框换行 | `Shift+Enter` | `Shift+Enter` | 否 |

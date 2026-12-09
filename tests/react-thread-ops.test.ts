@@ -158,9 +158,18 @@ it('从任意完成回答之后分叉，标题递增、空输入、原会话与�
   expect(f.services.session.archive).not.toHaveBeenCalled()
   expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
   expect(f.threads.store.getState().focusRequest?.sessionId).toBe('new-1')
+  expect(f.app.foundation.notices.store.getState().notice).toMatchObject({
+    type: 'success',
+    message: f.app.foundation.messages.t('chat.message.forkCreatedWithTitle', { title: 'Thread（1）' }),
+    actions: undefined,
+  })
   f.app.workspace.selectSession('a')
   expect(await f.threads.forkFromMessage('a', 'a1')).toBe(true)
   expect(f.services.chat.forkSession.mock.calls[1]![0].title).toBe('Thread（2）')
+  expect(f.app.foundation.notices.store.getState().notice).toMatchObject({
+    type: 'success',
+    message: f.app.foundation.messages.t('chat.message.forkCreatedWithTitle', { title: 'Thread（2）' }),
+  })
 })
 
 it('编辑期间到达新的用户消息会结束旧编辑，主草稿保留，其他会话草稿仍隔离', async () => {
@@ -193,6 +202,16 @@ it('回答分叉期间切到 C 不抢回，历史读取失败重试不再分叉'
   expect(await f.threads.forkFromMessage('a', 'a2')).toBe(true)
   expect(f.services.chat.forkSession).toHaveBeenCalledTimes(1)
   expect(f.app.workspace.store.getState().currentSessionId).toBe('c')
+  // 分叉期间用户已切走，不自动抢回焦点，但提示带跳转操作供随时打开新分支。
+  const notice = f.app.foundation.notices.store.getState().notice
+  expect(notice).toMatchObject({
+    type: 'success',
+    message: f.app.foundation.messages.t('chat.message.forkCreatedWithTitle', { title: 'Thread（1）' }),
+  })
+  expect(notice?.actions).toHaveLength(1)
+  f.app.foundation.notices.runAction(notice!.id, 0)
+  expect(f.app.workspace.store.getState().currentSessionId).toBe('new-1')
+  expect(f.threads.store.getState().focusRequest?.sessionId).toBe('new-1')
 })
 
 it('销毁拒绝迟到分叉回包，不接替、发送、改选择或保留编辑监听', async () => {

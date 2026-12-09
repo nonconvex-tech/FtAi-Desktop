@@ -21,3 +21,19 @@ it('功能命令的快捷键排在核心之后，无默认键且无覆盖的菜�
 describe('反引号组合的解析与展示',()=>{
   it('展示与原生 accelerator 支持反引号',()=>{ expect(formatShortcut('mod+j')).toMatch(/(⌘J|Ctrl\+J)/); expect(formatShortcut('ctrl+`')).toMatch(/(⌃`|Ctrl\+`)/); expect(toNativeAccelerator('mod+`')).toContain('Backquote') })
 })
+describe('核心默认快捷键契约',()=>{
+  it('归档当前对话避开截图热键 mod+shift+a，且核心默认键与别名互不冲突',()=>{
+    const archive = CORE_KEYBINDINGS.find(binding => binding.id === 'archiveSession')
+    expect(archive?.defaultKeys).toBe('mod+shift+e')
+    const seen = new Set<string>()
+    for (const binding of CORE_KEYBINDINGS) {
+      expect(binding.defaultKeys).not.toBe('mod+shift+a')
+      expect(seen.has(binding.defaultKeys)).toBe(false)
+      seen.add(binding.defaultKeys)
+      for (const alias of binding.aliasKeys ?? []) {
+        expect(seen.has(alias)).toBe(false)
+        seen.add(alias)
+      }
+    }
+  })
+})
