@@ -316,8 +316,8 @@ td.watchlist-column-cell.is-heat-column > * { transition: color var(--watchlist-
 
 .watchlist-sticky-head > tr > th.is-fixed { z-index: 50; }
 
-/* .watchlist-column-cell.is-dragging 的层级（30）会压过上面的表头层级；拖动中的表头仍要高过正文固定列，这里补回。 */
-.watchlist-sticky-head > tr > th.is-dragging { z-index: 45; }
+/* 拖动表头高于普通表头，避免往右拖时被 DOM 中靠后的表头盖住；固定列表头仍在最上层。 */
+.watchlist-sticky-head > tr > th.is-dragging { z-index: 46; }
 
 
 .watchlist-column-resizer { position: absolute; inset: 0 0 0 auto; width: var(--watchlist-column-resize-hit); cursor: col-resize; touch-action: none; }

@@ -659,7 +659,8 @@ export function QuotePanel(props: QuotePanelProps) {
                   <Tooltip key={measure}>
                     <TooltipTrigger asChild>
                       <Button
-                        size="2xs"
+                        size="3xs"
+                        className="h-4"
                         variant={depthMeasure === measure ? "secondary" : "ghost"}
                         aria-pressed={depthMeasure === measure}
                         onClick={() => runtime.setDepthMeasure(measure)}
