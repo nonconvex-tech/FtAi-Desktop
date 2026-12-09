@@ -1,4 +1,5 @@
 import type { WatchlistItem } from '../services/watchlist-api.ts'
+import { reorderAtMidpoint } from '../components/watchlist-columns.ts'
 
 /** 本机自选分组：服务端自选只有扁平列表，分组名、成员与加入顺序只存插件偏好。 */
 export type WatchlistGroup = { id: string; name: string; symbols: string[] }
@@ -31,15 +32,26 @@ export function resolveWatchlistGroup(groups: readonly WatchlistGroup[], groupId
   return groups.find((group) => group.id === groupId) ?? null
 }
 
-/**
- * 把分组移动一格（offset -1 往前、1 往后），返回新数组；已在两端或找不到时原样返回同一数组，调用方据此不存偏好。
- * 分组顺序只存在本机偏好里，标签条与「管理分组」都按这个顺序显示。
- */
-export function moveWatchlistGroup(groups: readonly WatchlistGroup[], id: string, offset: -1 | 1): readonly WatchlistGroup[] {
+/** 拖到目标分组的位置，中间的分组依次补位。源或目标已被删除时保持原顺序。 */
+export function reorderWatchlistGroup(groups: readonly WatchlistGroup[], id: string, targetId: string): readonly WatchlistGroup[] {
   const from = groups.findIndex((group) => group.id === id)
-  const to = from + offset
-  if (from < 0 || to < 0 || to >= groups.length) return groups
+  const to = groups.findIndex((group) => group.id === targetId)
+  const group = groups[from]
+  if (!group || to < 0 || from === to) return groups
   const next = [...groups]
-  ;[next[from], next[to]] = [next[to]!, next[from]!]
+  next.splice(from, 1)
+  next.splice(to, 0, group)
   return next
+}
+
+/** 滚到真实边缘时保留首尾插槽，即使被拖标签比边缘标签更宽。 */
+export function groupDragTarget(
+  items: readonly { id: string; center: number }[],
+  id: string,
+  center: number,
+  edge: 'left' | 'right' | null,
+): string | undefined {
+  const insertAt = edge === 'left' ? -Infinity : edge === 'right' ? Infinity : center
+  const ids = reorderAtMidpoint(items, id, insertAt)
+  return items[ids.indexOf(id)]?.id
 }

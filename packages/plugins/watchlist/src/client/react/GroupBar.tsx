@@ -1,4 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { DndContext, DragOverlay, MouseSensor, useSensor, useSensors, type CollisionDetection, type Modifier } from "@dnd-kit/core";
+import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
+import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import {
   Button,
   ContextMenu,
@@ -17,8 +20,9 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
-import { IconArrowDown, IconArrowLeft, IconArrowRight, IconArrowUp, IconChevronLeft, IconChevronRight, IconFolders, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
-import type { WatchlistGroup } from "../lib/watchlist-groups.ts";
+import { IconChevronLeft, IconChevronRight, IconFolders, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
+import { dragColumnLeft } from "../components/watchlist-columns.ts";
+import { groupDragTarget, type WatchlistGroup } from "../lib/watchlist-groups.ts";
 import { SelectBox } from "./SelectBox.tsx";
 import { useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
 import { arrayEqual, shallowEqual } from "./store-selector.ts";
@@ -26,6 +30,37 @@ import { arrayEqual, shallowEqual } from "./store-selector.ts";
 const GROUP_NAME_MAX_LENGTH = 20;
 /** 两端渐隐的宽度，与 .watchlist-group-tabs 的遮罩同值：翻页按钮叠在渐隐上，滚到选中分组时也让出这一段。 */
 const GROUP_TABS_FADE = 40;
+
+function SortableGroupTab({ group, selected, disabled, onSelect }: {
+  group: WatchlistGroup;
+  selected: boolean;
+  disabled: boolean;
+  onSelect(): void;
+}) {
+  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({ id: group.id, disabled });
+  return (
+    <ContextMenuTrigger asChild>
+      <Button
+        ref={setNodeRef}
+        size="2xs"
+        className={isDragging ? "shrink-0 opacity-0" : disabled ? "shrink-0" : "shrink-0 cursor-grab active:cursor-grabbing"}
+        style={{
+          // 被拖动的标签原地占位，避免位移撑大 scrollWidth，让边缘滚动不断找到新的终点。
+          transform: !isDragging && transform ? `translateX(${transform.x}px)` : undefined,
+          transition,
+        }}
+        variant={selected ? "secondary" : "ghost"}
+        aria-pressed={selected}
+        onClick={onSelect}
+        onMouseDown={(event) => {
+          if (event.button === 0 && !event.ctrlKey) listeners?.onMouseDown?.(event);
+        }}
+      >
+        {group.name}
+      </Button>
+    </ContextMenuTrigger>
+  );
+}
 
 /** 工具行下方的分组标签条：「全部」、各分组（右键重命名、删除）与新建；actions 靠右放（批量管理入口）。 */
 export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
@@ -52,6 +87,38 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
   // 只有分组标签区横向滚动，「+」与 actions 固定在右侧。两端是否还有未露出的分组决定渐隐与翻页按钮。
   const tabs = useRef<HTMLDivElement>(null),
     [overflow, setOverflow] = useState({ left: false, right: false });
+  const [draggedGroupId, setDraggedGroupId] = useState<string | null>(null);
+  const draggedGroup = state.groups.find(({ id }) => id === draggedGroupId);
+  const groupIds = useMemo(() => state.groups.map((group) => group.id), [state.groups]);
+  // 左键移动超过阈值才开始拖拽，普通点击和右键菜单继续按原方式工作。
+  const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 5 } }));
+  const groupCollision: CollisionDetection = ({ active, collisionRect, pointerCoordinates, droppableRects }) => {
+    const node = tabs.current;
+    if (!node || !pointerCoordinates) return [];
+    const track = node.getBoundingClientRect();
+    // 鼠标横向越界仍保留首尾放置意图；上下离开标签栏才取消放置。
+    if (pointerCoordinates.y < track.top || pointerCoordinates.y > track.bottom) return [];
+    const items = groupIds.flatMap((id) => {
+      const rect = droppableRects.get(id);
+      return rect ? [{ id, center: rect.left + rect.width / 2 }] : [];
+    });
+    if (items.length !== groupIds.length) return [];
+    const right = track.left + node.clientWidth;
+    const atRightEnd = collisionRect.right >= right && node.scrollLeft + node.clientWidth >= node.scrollWidth - 1;
+    const atLeftEnd = collisionRect.left <= track.left && node.scrollLeft <= 1;
+    const edge = atRightEnd ? "right" : atLeftEnd ? "left" : null;
+    const left = dragColumnLeft(collisionRect.left, 0, track.left, node.clientWidth, 0, collisionRect.width, 0);
+    const center = track.left + left + collisionRect.width / 2;
+    const target = groupDragTarget(items, String(active.id), center, edge);
+    return target === undefined ? [] : [{ id: target }];
+  };
+  const constrainGroupOverlay: Modifier = ({ transform, draggingNodeRect }) => {
+    const node = tabs.current;
+    if (!node || !draggingNodeRect) return transform;
+    const trackLeft = node.getBoundingClientRect().left;
+    const left = dragColumnLeft(draggingNodeRect.left + transform.x, 0, trackLeft, node.clientWidth, 0, draggingNodeRect.width, 0);
+    return { ...transform, x: trackLeft + left - draggingNodeRect.left };
+  };
   const measure = () => {
     const node = tabs.current;
     if (!node) return;
@@ -126,6 +193,34 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
       aria-label={t("groups.label")}
     >
       <div className="relative flex min-w-0 flex-[0_1_auto]">
+      <DndContext
+        sensors={sensors}
+        modifiers={[restrictToHorizontalAxis]}
+        collisionDetection={groupCollision}
+        autoScroll={{ canScroll: (element) => element === tabs.current, threshold: { x: 0.2, y: 0 } }}
+        accessibility={{
+          screenReaderInstructions: { draggable: "" },
+          announcements: {
+            onDragStart: () => undefined,
+            onDragOver: () => undefined,
+            onDragCancel: () => undefined,
+            onDragEnd: ({ active, over }) => {
+              const group = state.groups.find(({ id }) => id === active.id);
+              const targetIndex = state.groups.findIndex(({ id }) => id === over?.id);
+              if (group && over?.id !== active.id && targetIndex >= 0) {
+                return t("groups.dragMoved", { name: group.name, position: messages.n(targetIndex + 1) });
+              }
+            },
+          },
+        }}
+        onDragStart={({ active }) => setDraggedGroupId(String(active.id))}
+        onDragCancel={() => setDraggedGroupId(null)}
+        onDragEnd={({ active, over }) => {
+          setDraggedGroupId(null);
+          if (over && active.id !== over.id) runtime.reorderGroup(String(active.id), String(over.id));
+        }}
+      >
+      <SortableContext items={groupIds} strategy={horizontalListSortingStrategy}>
       <div
         ref={tabs}
         onScroll={measure}
@@ -140,19 +235,14 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
       >
         {t("groups.all")}
       </Button>
-      {state.groups.map((group, index) => (
+      {state.groups.map((group) => (
         <ContextMenu key={group.id}>
-          <ContextMenuTrigger asChild>
-            <Button
-              size="2xs"
-              className="shrink-0"
-              variant={state.activeGroupId === group.id ? "secondary" : "ghost"}
-              aria-pressed={state.activeGroupId === group.id}
-              onClick={() => runtime.selectGroup(group.id)}
-            >
-              {group.name}
-            </Button>
-          </ContextMenuTrigger>
+          <SortableGroupTab
+            group={group}
+            selected={state.activeGroupId === group.id}
+            disabled={state.groups.length < 2}
+            onSelect={() => runtime.selectGroup(group.id)}
+          />
           <ContextMenuContent
             className="min-w-36"
             onCloseAutoFocus={(event) => {
@@ -163,17 +253,6 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
             <ContextMenuItem onSelect={() => openName(group.id, group.name)}>
               <IconPencil />
               {t("groups.rename")}
-            </ContextMenuItem>
-            <ContextMenuItem disabled={index === 0} onSelect={() => runtime.moveGroup(group.id, -1)}>
-              <IconArrowLeft />
-              {t("groups.moveLeft")}
-            </ContextMenuItem>
-            <ContextMenuItem
-              disabled={index === state.groups.length - 1}
-              onSelect={() => runtime.moveGroup(group.id, 1)}
-            >
-              <IconArrowRight />
-              {t("groups.moveRight")}
             </ContextMenuItem>
             <ContextMenuItem
               className="text-destructive"
@@ -194,6 +273,20 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
         </ContextMenu>
       ))}
       </div>
+      </SortableContext>
+      {/* 浮层在滚动区外渲染，视觉位置限制在可见的标签栏内。 */}
+      <DragOverlay
+        dropAnimation={null}
+        modifiers={[constrainGroupOverlay]}
+        style={{ pointerEvents: "none" }}
+      >
+        {draggedGroup && (
+          <Button asChild size="2xs" variant="secondary" className="w-full">
+            <span aria-hidden="true">{draggedGroup.name}</span>
+          </Button>
+        )}
+      </DragOverlay>
+      </DndContext>
       {overflow.left && pageButton(-1)}
       {overflow.right && pageButton(1)}
       </div>
@@ -335,9 +428,9 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
             <DialogDescription>{t("groups.manage.description")}</DialogDescription>
           </DialogHeader>
           <ul className="scrollbar-visible -mx-1 max-h-72 overflow-y-auto">
-            {groups.map((group, index) => (
-              <li key={group.id} className="flex items-center gap-1">
-                <label className="flex h-8 min-w-0 flex-1 cursor-default items-center gap-2 rounded-md px-1 text-sm hover:bg-accent/60">
+            {groups.map((group) => (
+              <li key={group.id}>
+                <label className="flex h-8 min-w-0 cursor-default items-center gap-2 rounded-md px-1 text-sm hover:bg-accent/60">
                   <SelectBox
                     checked={picked.includes(group.id)}
                     label={t("groups.manage.select", { name: group.name })}
@@ -352,25 +445,6 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
                     })()}
                   </span>
                 </label>
-                {/* 调整顺序：标签条与这里同一顺序，即时保存在本机。 */}
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={t("groups.manage.moveUp", { name: group.name })}
-                  disabled={index === 0}
-                  onClick={() => runtime.moveGroup(group.id, -1)}
-                >
-                  <IconArrowUp />
-                </Button>
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={t("groups.manage.moveDown", { name: group.name })}
-                  disabled={index === groups.length - 1}
-                  onClick={() => runtime.moveGroup(group.id, 1)}
-                >
-                  <IconArrowDown />
-                </Button>
               </li>
             ))}
           </ul>
