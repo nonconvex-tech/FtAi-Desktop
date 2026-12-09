@@ -52,7 +52,7 @@
   min-width: 0;
   min-height: 0;
   flex: 1 1 0;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--watchlist-hairline);
 }
 
 .watchlist-market-split-intraday,
@@ -66,7 +66,7 @@
   display: flex;
   flex: 3 1 0;
   flex-direction: column;
-  border-right: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--watchlist-hairline);
 }
 
 .watchlist-market-split-quote {
@@ -95,7 +95,7 @@
   gap: 0.5rem;
   overflow-x: auto;
   overflow-y: hidden;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--watchlist-hairline);
   padding: 0 0.5rem;
 }
 
@@ -142,6 +142,7 @@
 .watchlist-chart-pane-selected:active,
 .watchlist-chart-pane-selected[data-highlighted] {
   background: var(--watchlist-chart-pane-selected-bg);
+  box-shadow: var(--watchlist-chart-pane-selected-shadow);
 }
 
 .watchlist-list-bottom-panel {
@@ -153,7 +154,7 @@
   min-height: var(--watchlist-list-panel-min-height);
   max-height: var(--watchlist-list-panel-max-height);
   overflow: hidden;
-  border-top: 1px solid var(--border-subtle);
+  border-top: 1px solid var(--watchlist-hairline);
   background: var(--background);
 }
 
@@ -184,11 +185,17 @@
   outline: none;
 }
 
+/* 底部面板收起/展开手柄改为精巧横向胶囊微柄，与左右分栏槽微柄一致。 */
 .watchlist-list-bottom-toggle {
   z-index: 1;
-  height: var(--watchlist-list-panel-gutter-height);
-  width: var(--watchlist-list-panel-toggle-width);
-  border-radius: 0;
+  height: 6px;
+  width: 2.25rem;
+  border-radius: 9999px;
+  background: var(--watchlist-option-bar-bg);
+}
+
+.watchlist-list-bottom-toggle:hover {
+  background: var(--accent);
 }
 
 .watchlist-list-bottom-content {
@@ -208,7 +215,7 @@
   display: flex;
   flex-direction: column;
   flex: 3 1 0;
-  border-right: 1px solid var(--border-subtle);
+  border-right: 1px solid var(--watchlist-hairline);
 }
 
 .watchlist-list-bottom-market {
@@ -226,7 +233,7 @@
      Windows 上出现竖向滚动条，看着像按钮旁的上下箭头，点了只把内容滚动 1px。 */
   overflow-x: auto;
   overflow-y: hidden;
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--watchlist-hairline);
   padding: 0 0.5rem;
 }
 

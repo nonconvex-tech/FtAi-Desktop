@@ -419,7 +419,7 @@ export function MultiColumn({
                 className={
                   "w-full min-w-0 flex-1 table-fixed border-collapse text-sm " +
                   (i
-                    ? "border-l-2 border-[var(--watchlist-column-divider)]"
+                    ? "border-l border-[var(--watchlist-column-divider)]"
                     : "")
                 }
                 aria-label={t("multiColumn.column", { index: i + 1 })}
@@ -471,7 +471,7 @@ export function MultiColumn({
                       key={item.symbol}
                       data-symbol={item.symbol}
                       className={
-                        "cursor-pointer border-b border-border/40 last:border-0 " +
+                        "cursor-pointer border-b border-border/30 last:border-0 " +
                         (item.symbol === state.activeSymbol ? "is-active" : "")
                       }
                       onClick={(event) => {
@@ -489,7 +489,7 @@ export function MultiColumn({
                       </td>
                       <td className="watchlist-column-cell px-2.5 py-1 tabular-nums">
                         <button type="button"
-                          className="soft-ring block w-full truncate rounded-md text-left font-mono focus-visible:soft-ring-active"
+                          className="soft-ring block w-full truncate rounded-md text-left font-mono text-muted-foreground focus-visible:soft-ring-active"
                           aria-label={t("detail.open", { name: formatWatchlistName(item.name, item.symbol), symbol: formatWatchlistSymbol(item.symbol) })}>
                           {formatWatchlistSymbol(item.symbol)}
                         </button>

@@ -123,7 +123,7 @@ export const ListRow = memo(function ListRow({
       ref={rowRef}
       data-symbol={item.symbol}
       aria-selected={active}
-      className={`cursor-pointer border-b border-border/40 last:border-0 ${active ? "is-active" : ""}`}
+      className={`cursor-pointer border-b border-border/30 last:border-0 ${active ? "is-active" : ""}`}
       onDoubleClick={() => {
         if (!selecting) ui.open(item.symbol, item.name);
       }}
@@ -171,7 +171,7 @@ export const ListRow = memo(function ListRow({
             (column.key === "symbol" || column.key === "name") ? (
               <button
                 type="button"
-                className={`soft-ring block w-full min-w-0 truncate rounded-md text-left focus-visible:soft-ring-active ${column.key === "symbol" ? "font-mono" : "font-medium"}`}
+                className={`soft-ring block w-full min-w-0 truncate rounded-md text-left focus-visible:soft-ring-active ${column.key === "symbol" ? "font-mono text-muted-foreground" : "font-medium"}`}
               >
                 {column.key === "symbol"
                   ? formatWatchlistSymbol(item.symbol)

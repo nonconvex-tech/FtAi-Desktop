@@ -145,8 +145,8 @@ export function OptionBar({
       role="group"
       aria-label={label}
       className={
-        "relative flex w-fit items-center gap-0.5 rounded-md border border-border bg-surface-tertiary p-0.5 " +
-        (wrap ? "max-w-full flex-wrap" : "")
+        "watchlist-option-bar relative flex w-fit items-center gap-0.5 p-0.5 " +
+        (wrap ? "max-w-full flex-wrap rounded-xl" : "")
       }
       style={maxWidth == null ? undefined : { maxWidth }}
     >
@@ -208,14 +208,14 @@ export function OptionBar({
                 <DropdownMenuContent
                   side="top"
                   align="end"
-                  className="flex min-w-0 flex-col gap-0.5 border border-border bg-surface-tertiary p-0.5"
+                  className="flex min-w-0 flex-col gap-0.5 rounded-xl p-1"
                 >
                   {more.map((o) => (
                     <DropdownMenuItem
                       key={o.value}
                       aria-pressed={selected.includes(o.value)}
                       className={
-                        "h-6 justify-center rounded-sm px-2 text-xs " +
+                        "h-6 justify-center rounded-full px-2.5 text-xs " +
                         (selected.includes(o.value)
                           ? "watchlist-chart-pane-selected"
                           : "")
@@ -368,7 +368,7 @@ export function IndicatorPanel({
         align="end"
         sideOffset={4}
         collisionPadding={16}
-        className="z-[60] flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-md p-3 !animate-none"
+        className="z-[60] flex w-[22rem] max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl p-3 !animate-none"
         aria-label={t("chartIndicators.menu")}
       >
         {groups.map((g) => (

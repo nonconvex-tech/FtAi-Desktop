@@ -92,15 +92,13 @@ export function WatchGroupMenu(props: {
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <Button
-              variant={watched ? "ghost" : "outline"}
+              variant="outline"
               size="3xs"
               disabled={!state.loaded || pending}
               aria-label={label}
               className={cn(
                 "-ml-px w-5 shrink-0 rounded-l-none px-0 [&_svg]:size-3",
-                watched
-                  ? "text-muted-foreground hover:text-foreground"
-                  : "border-primary text-primary hover:bg-primary/10 hover:text-primary",
+                watched ? "watchlist-watch-btn-added" : "watchlist-watch-btn-add",
                 props.className,
               )}
             >

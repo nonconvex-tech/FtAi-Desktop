@@ -364,7 +364,7 @@ function MiniQuotes({
       <span aria-live="polite" className="sr-only">
         {announcement}
       </span>
-      <div className="window-drag-region flex h-8 shrink-0 items-center gap-0.5 border-b border-border/60 pl-2 pr-1">
+      <div className="window-drag-region flex h-8 shrink-0 items-center gap-0.5 border-b border-border-subtle pl-2 pr-1">
         {/* 标签平铺、不加外框：选中的前景色加粗，其余次级色 */}
         <div
           role="tablist"
@@ -581,7 +581,7 @@ function IndexBar() {
           onClose={finish}
         />
       )}
-      <div ref={bar} className="grid grid-cols-3 gap-1 border-t border-border/60 px-2 py-1.5 tabular-nums">
+      <div ref={bar} className="grid grid-cols-3 gap-1 border-t border-border-subtle px-2 py-1.5 tabular-nums">
         {symbols.map((symbol, slot) => {
           const info = infos[symbol];
           const rate = info?.change_rate?.toNumber() ?? null;
@@ -679,7 +679,7 @@ function IndexPicker({
   return (
     <div
       ref={panel}
-      className="absolute inset-x-1 bottom-full z-50 mb-1 flex max-h-[60vh] flex-col overflow-hidden rounded-md border border-border bg-popover text-popover-foreground shadow-[var(--popover-shadow)]"
+      className="absolute inset-x-1 bottom-full z-50 mb-1 flex max-h-[60vh] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--popover-shadow)]"
     >
       <input
         ref={input}

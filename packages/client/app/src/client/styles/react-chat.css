@@ -20,6 +20,11 @@
 .chat-output-report-body { padding: 0.875rem 1rem; }
 .chat-output-card button.border-input { border-color: var(--settings-control-border); background: transparent; box-shadow: none; }
 .chat-output-card button.border-input:hover:not(:disabled) { border-color: var(--settings-control-border-hover); background: var(--settings-control-hover-bg); }
+/* 对话内行情卡片周期分段条：复用设置页胶囊轨道与浮起选中段 token，与 03b 纯白/深石墨卡片语言保持一致。 */
+.chat-stock-segmented { display: inline-flex; align-items: center; gap: 0.125rem; border-radius: 9999px; background: var(--settings-segmented-track-bg); padding: 0.125rem; }
+.chat-stock-segmented-item { height: 1.625rem; border-radius: 9999px; padding-inline: 0.625rem; font-size: var(--text-xs); font-weight: 500; color: var(--muted-foreground); }
+.chat-stock-segmented-item:hover { color: var(--foreground); }
+.chat-stock-segmented-item.is-selected { background: var(--settings-segmented-thumb-bg); color: var(--foreground); box-shadow: var(--settings-segmented-thumb-shadow); }
 /* 所有区块都没有内容时（如项目外的对话关掉了来源插件）不画空卡片，也不占聊天列的宽度。 */
 .chat-summary-card:empty { display: none; }
 .chat-summary-docked:not(:has(> .chat-summary-card:empty)) { --chat-summary-inset: calc(var(--chat-summary-width) + 1.5rem); }

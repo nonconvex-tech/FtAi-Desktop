@@ -116,7 +116,7 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
           <button
             type="button"
             className={cn(
-              "soft-ring focus-visible:soft-ring-active inline-flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs tabular-nums transition-colors hover:bg-secondary/80",
+              "soft-ring focus-visible:soft-ring-active inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs tabular-nums transition-colors hover:bg-accent/80",
               spec.isError
                 ? "font-medium text-destructive"
                 : "text-muted-foreground hover:text-foreground",
@@ -145,7 +145,7 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
           align="end"
           sideOffset={4}
           collisionPadding={16}
-          className="z-[60] w-72 max-w-[calc(100vw-2rem)] rounded-lg p-3 text-xs"
+          className="z-[60] w-72 max-w-[calc(100vw-2rem)] rounded-xl p-3 text-xs"
           aria-label={t("syncStatus.popoverAria")}
         >
           <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2">
@@ -156,7 +156,7 @@ export function MarketSyncStatus({ env }: { env: Environment }) {
               />
               <span className="truncate">{statusTitle}</span>
             </div>
-            <span className="shrink-0 rounded bg-secondary px-1.5 py-0.5 text-2xs text-muted-foreground">
+            <span className="shrink-0 rounded-full bg-secondary px-2 py-0.5 text-2xs text-muted-foreground">
               {t(spec.badgeKey)}
             </span>
           </div>

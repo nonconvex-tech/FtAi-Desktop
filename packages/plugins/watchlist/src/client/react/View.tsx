@@ -241,51 +241,57 @@ export function createView(
         ?.scrollIntoView({ block: "nearest" });
     }, [active]);
     const searchInput = (
-      <Input
-        ref={input}
-        className="watchlist-search-input py-1 outline-none"
-        role="combobox"
-        autoComplete="off"
-        aria-label={t("search.label")}
-        placeholder={t("search.placeholder")}
-        aria-expanded={popup}
-        aria-controls={id}
-        aria-activedescendant={
-          popup && state.results[active] ? `${id}-${active}` : undefined
-        }
-        value={state.query}
-        onFocus={() => setOpen(true)}
-        onClick={() => setOpen(true)}
-        onChange={(event) => {
-          runtime.search(event.target.value);
-          setActive(0);
-          setOpen(true);
-          setMutationMessage(null);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            setOpen(false);
-            return;
+      <div className="watchlist-search-field">
+        <IconSearch
+          aria-hidden="true"
+          className="pointer-events-none absolute left-2.5 size-3.5 text-muted-foreground"
+        />
+        <Input
+          ref={input}
+          className="watchlist-search-input py-1 outline-none"
+          role="combobox"
+          autoComplete="off"
+          aria-label={t("search.label")}
+          placeholder={t("search.placeholder")}
+          aria-expanded={popup}
+          aria-controls={id}
+          aria-activedescendant={
+            popup && state.results[active] ? `${id}-${active}` : undefined
           }
-          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-            event.preventDefault();
+          value={state.query}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onChange={(event) => {
+            runtime.search(event.target.value);
+            setActive(0);
             setOpen(true);
-            setActive((value) =>
-              Math.max(
-                0,
-                Math.min(
-                  state.results.length - 1,
-                  value + (event.key === "ArrowDown" ? 1 : -1),
+            setMutationMessage(null);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              setOpen(false);
+              return;
+            }
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              setOpen(true);
+              setActive((value) =>
+                Math.max(
+                  0,
+                  Math.min(
+                    state.results.length - 1,
+                    value + (event.key === "ArrowDown" ? 1 : -1),
+                  ),
                 ),
-              ),
-            );
-          }
-          if (event.key === "Enter" && popup && state.results[active]) {
-            event.preventDefault();
-            openDetail(state.results[active]!);
-          }
-        }}
-      />
+              );
+            }
+            if (event.key === "Enter" && popup && state.results[active]) {
+              event.preventDefault();
+              openDetail(state.results[active]!);
+            }
+          }}
+        />
+      </div>
     );
     return (
       <Popover open={popup} onOpenChange={setOpen}>
@@ -325,8 +331,8 @@ export function createView(
           // 不抬高层级：结果行里的分组下拉与「新建分组」弹窗都是 z-50，靠后打开的门户按 DOM 顺序盖在上面。
           className={
             collapsed
-              ? "watchlist-search-popover rounded-md !border bg-popover p-2 text-popover-foreground !shadow-md"
-              : "w-[var(--radix-popover-trigger-width)] min-w-[150px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-md p-0"
+              ? "watchlist-search-popover rounded-xl !border bg-popover p-2 text-popover-foreground !shadow-md"
+              : "w-[var(--radix-popover-trigger-width)] min-w-[150px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl p-0"
           }
           onOpenAutoFocus={(event) => {
             if (!collapsed) event.preventDefault();
@@ -389,7 +395,7 @@ export function createView(
                     aria-selected={active === index}
                     onPointerMove={() => setActive(index)}
                     onClick={() => openDetail(item)}
-                    className={`soft-ring relative flex min-h-10 cursor-default select-none items-center gap-3 rounded-md px-2 py-1.5 text-sm outline-none ${active === index ? "bg-accent text-accent-foreground soft-ring-active" : ""}`}
+                    className={`soft-ring relative flex min-h-10 cursor-default select-none items-center gap-3 rounded-lg px-2 py-1.5 text-sm outline-none ${active === index ? "bg-accent text-accent-foreground soft-ring-active" : ""}`}
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-foreground">
@@ -1121,13 +1127,14 @@ export function createView(
               role="group"
               ref={presetsRef}
               aria-label={t("presets.menu")}
-              className="flex shrink-0 items-center gap-1"
+              className="flex shrink-0 items-center gap-1.5"
             >
+              <div className="watchlist-preset-group">
               {PRESETS.map((preset) => (
                 <Tooltip key={preset.id}>
                   <TooltipTrigger asChild>
                     <Button
-                      size="icon-xs"
+                      size="icon-2xs"
                       variant={
                         view.preset === preset.id ? "secondary" : "ghost"
                       }
@@ -1153,6 +1160,7 @@ export function createView(
                   </TooltipContent>
                 </Tooltip>
               ))}
+              </div>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button

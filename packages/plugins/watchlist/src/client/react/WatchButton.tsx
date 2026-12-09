@@ -38,7 +38,7 @@ export function WatchButton(props: {
     : t(watched ? "search.remove" : "search.add", { name: props.name });
   const button = (
     <Button
-      variant={watched ? "ghost" : "outline"}
+      variant="outline"
       size={props.iconOnly ? "icon-2xs" : "3xs"}
       disabled={!state.loaded || pending}
       aria-label={label}
@@ -49,9 +49,7 @@ export function WatchButton(props: {
         "group/watch shrink-0",
         // 相关股票的行很密，图标档比 icon-2xs（24px）再小一档。
         props.iconOnly ? "size-5 [&_svg]:size-3" : "min-w-[4.5rem]",
-        watched
-          ? "text-muted-foreground hover:text-foreground"
-          : "border-primary text-primary hover:bg-primary/10 hover:text-primary",
+        watched ? "watchlist-watch-btn-added" : "watchlist-watch-btn-add",
         props.className,
       )}
     >

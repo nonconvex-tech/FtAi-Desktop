@@ -186,7 +186,7 @@ export function QuoteHeader(props: QuoteHeaderProps) {
 
   return (
     <Fragment>
-      <header className="shrink-0 border-b border-border-subtle px-2 py-1.5">
+      <header className={cn("shrink-0 border-b border-border-subtle", props.compact ? "px-2.5 py-2" : "px-3 py-2.5")}>
         <div className="flex min-w-0 items-start justify-between gap-4">
           {/* 名称先按自身宽度排，左块（basis-0）分剩下的宽度，最窄缩到现价本身（min-content）；再窄由名称截断让位，现价不会压到名称上。 */}
           <div className="min-w-min flex-1 basis-0 tabular-nums">
@@ -575,6 +575,7 @@ export function QuotePanel(props: QuotePanelProps) {
           previousClose,
           changeRate,
         ),
+        rawAmount: amount,
         amount:
           amount === null
             ? t("detail.placeholder")
@@ -582,6 +583,19 @@ export function QuotePanel(props: QuotePanelProps) {
       };
     });
   }
+
+  // 十档挂单统一按最大挂单金额归一化，右侧铺极轻红/绿量能微条，不增行高也不影响列对齐。
+  const askRows = depthRows("asks", SELL_LEVELS);
+  const bidRows = depthRows("bids", BUY_LEVELS);
+  const maxDepthAmount = Math.max(
+    0,
+    ...askRows.map((row) => row.rawAmount ?? 0),
+    ...bidRows.map((row) => row.rawAmount ?? 0),
+  );
+  const depthBarPercent = (rawAmount: number | null) =>
+    maxDepthAmount > 0 && rawAmount !== null && rawAmount > 0
+      ? Math.max(8, Math.round((rawAmount / maxDepthAmount) * 56))
+      : 0;
 
   return (
     <Fragment>
@@ -672,43 +686,63 @@ export function QuotePanel(props: QuotePanelProps) {
                   </Tooltip>
                 ))}
               </div>
-              {depthRows("asks", SELL_LEVELS).map((row) => (
-                <Fragment key={row.key}>
-                  <span className="flex h-5 items-center text-muted-foreground">
-                    {row.label}
-                  </span>
-                  <span
-                    className={cn(
-                      "flex h-5 items-center justify-end",
-                      row.priceClass,
+              {askRows.map((row) => {
+                const barPct = depthBarPercent(row.rawAmount);
+                return (
+                  <div key={row.key} className="watchlist-depth-row col-span-3">
+                    {barPct > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className="watchlist-depth-bar is-ask"
+                        style={{ width: `${barPct}%` }}
+                      />
                     )}
-                  >
-                    {row.price}
-                  </span>
-                  <span className="flex h-5 items-center justify-end">
-                    {row.amount}
-                  </span>
-                </Fragment>
-              ))}
+                    <span className="flex h-5 items-center text-muted-foreground">
+                      {row.label}
+                    </span>
+                    <span
+                      className={cn(
+                        "flex h-5 items-center justify-end",
+                        row.priceClass,
+                      )}
+                    >
+                      {row.price}
+                    </span>
+                    <span className="flex h-5 items-center justify-end">
+                      {row.amount}
+                    </span>
+                  </div>
+                );
+              })}
               <div className="col-span-3 border-t border-border-subtle"></div>
-              {depthRows("bids", BUY_LEVELS).map((row) => (
-                <Fragment key={row.key}>
-                  <span className="flex h-5 items-center text-muted-foreground">
-                    {row.label}
-                  </span>
-                  <span
-                    className={cn(
-                      "flex h-5 items-center justify-end",
-                      row.priceClass,
+              {bidRows.map((row) => {
+                const barPct = depthBarPercent(row.rawAmount);
+                return (
+                  <div key={row.key} className="watchlist-depth-row col-span-3">
+                    {barPct > 0 && (
+                      <span
+                        aria-hidden="true"
+                        className="watchlist-depth-bar is-bid"
+                        style={{ width: `${barPct}%` }}
+                      />
                     )}
-                  >
-                    {row.price}
-                  </span>
-                  <span className="flex h-5 items-center justify-end">
-                    {row.amount}
-                  </span>
-                </Fragment>
-              ))}
+                    <span className="flex h-5 items-center text-muted-foreground">
+                      {row.label}
+                    </span>
+                    <span
+                      className={cn(
+                        "flex h-5 items-center justify-end",
+                        row.priceClass,
+                      )}
+                    >
+                      {row.price}
+                    </span>
+                    <span className="flex h-5 items-center justify-end">
+                      {row.amount}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </section>
           )}
@@ -1426,7 +1460,7 @@ export function DetailAside(props: DetailAsideProps) {
                                   <div
                                     title={barTitle(bar)}
                                     className={cn(
-                                      "w-full max-w-8",
+                                      "watchlist-profit-bar w-full max-w-8",
                                       barClass(bar),
                                     )}
                                     style={Object.assign(

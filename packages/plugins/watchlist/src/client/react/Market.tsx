@@ -211,7 +211,7 @@ const MarketRow = memo(function MarketRow({
     <tr
       data-symbol={symbol}
       className={cn(
-        "cursor-pointer border-b border-border/40 last:border-0",
+        "cursor-pointer border-b border-border/30 last:border-0",
         selected && "is-active",
       )}
       onClick={() => onSelect(symbol)}
@@ -257,7 +257,7 @@ const MarketRow = memo(function MarketRow({
               className="ml-auto block h-4 w-12 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
             />
           ) : (
-            <span className={column.id === "symbol" ? "font-mono" : undefined}>
+            <span className={column.id === "symbol" ? "font-mono text-muted-foreground" : undefined}>
               {cellText(column)}
             </span>
           )}
@@ -427,7 +427,7 @@ function MarketTable({
           <col key={column.id} style={{ width: `${column.width}rem` }} />
         ))}
       </colgroup>
-      <thead className="sticky top-0 z-[1] border-b border-border/60 bg-background text-xs text-muted-foreground">
+      <thead className="watchlist-sticky-head text-xs text-muted-foreground">
         <tr>
           {defs.map((column) => {
             const active = sort?.column === column.id;
@@ -793,7 +793,7 @@ function MarketSectors({ selected, onSelect, onOpen }: SubPageProps) {
                 key={symbol}
                 type="button"
                 className={cn(
-                  "watchlist-market-block soft-ring flex min-w-0 flex-col gap-0.5 rounded-md bg-muted px-2.5 py-2 text-left tabular-nums focus-visible:soft-ring-active",
+                  "watchlist-market-block soft-ring flex min-w-0 flex-col gap-0.5 bg-muted px-3 py-2.5 text-left tabular-nums focus-visible:soft-ring-active",
                   getWatchlistHeatClass(
                     valueOf(symbol),
                     MARKET_PERIOD_HEAT_TIERS[period],
@@ -822,7 +822,7 @@ function MarketSectors({ selected, onSelect, onOpen }: SubPageProps) {
                     className="h-4 w-12 animate-pulse rounded-sm bg-background/60 motion-reduce:animate-none"
                   />
                 ) : (
-                  <span className="text-xs">
+                  <span className="text-xs font-semibold">
                     {formatWatchlistValue(valueOf(symbol), "percent", true)}
                   </span>
                 )}

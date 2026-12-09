@@ -187,29 +187,29 @@ export function StockCard(props: StockCardProps) {
     : view.info === 'error' || !quote ? t('chat.stockCard.errorAria', { symbol: params.symbol })
     : t('chat.stockCard.quoteAria', { instrumentType, name: quote.name, symbol: quote.symbol, price: quote.price ? price(quote.price) : t('chat.stockCard.priceUnavailable'), change: signed(quote.change), percent: signed(quote.changePercent, PERCENT), dataTime })
 
-  return <section className="surface-card my-2 rounded-surface border border-border bg-card px-4 py-3 text-sm" aria-label={label}>
+  return <section className="chat-output-card my-2 px-4 py-3.5 text-sm" aria-label={label}>
     {view.info === 'loading' ? <div className="space-y-2" aria-live="polite"><Skeleton className="h-4 w-32" /><Skeleton className="h-6 w-48" /><span className="sr-only">{t('chat.stockCard.loading')}</span></div>
       : view.info === 'missing' ? <div className="text-muted-foreground">{t('chat.stockCard.noData', { symbol: params.symbol })}</div>
       : view.info === 'error' ? <div className="flex flex-wrap items-center justify-between gap-2" role="alert"><span className="text-muted-foreground">{t('chat.stockCard.loadFailed')}</span><Button size="xs" variant="outline" onClick={() => runtime.current?.retryInfo()}>{t('common.retry')}</Button></div>
       : quote && <>
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold">{quote.name}</div>
               <div className="text-xs text-muted-foreground">{quote.symbol} · {instrumentType}</div>
               <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">{t('chat.stockCard.dataTime', { time: dataTime })}</div>
             </div>
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 tabular-nums">
-              <span className={'text-lg font-semibold '+movement}>{price(quote.price)}</span>
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 tabular-nums">
+              <span className={'text-xl font-semibold tracking-tight '+movement}>{price(quote.price)}</span>
               <span className={'text-sm font-medium '+movement}>{signed(quote.change)}</span>
               <span className={'text-sm font-medium '+movement}>{signed(quote.changePercent, PERCENT)}%</span>
             </div>
           </div>
-          <div className="flex items-center gap-0.5 rounded-md bg-muted/60 p-0.5" role="group" aria-label={t('chat.stockCard.intervalSelector')}>
-            {INTERVALS.map(option => <button key={option.value} type="button" className={'soft-ring h-7 rounded-md px-2 text-xs focus-visible:soft-ring-active '+(view.interval === option.value ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground')} aria-pressed={view.interval === option.value} aria-controls={chartPanelId} onClick={() => runtime.current?.select(option.value)}>{t(option.labelKey)}</button>)}
+          <div className="chat-stock-segmented" role="group" aria-label={t('chat.stockCard.intervalSelector')}>
+            {INTERVALS.map(option => <button key={option.value} type="button" className={'chat-stock-segmented-item soft-ring focus-visible:soft-ring-active '+(view.interval === option.value ? 'is-selected' : '')} aria-pressed={view.interval === option.value} aria-controls={chartPanelId} onClick={() => runtime.current?.select(option.value)}>{t(option.labelKey)}</button>)}
           </div>
         </div>
-        <div id={chartPanelId} className="mt-3 border-y border-border/70 py-2" role="region" aria-label={intervalLabel} aria-live="polite">
+        <div id={chartPanelId} className="chat-output-divider-top chat-output-divider-bottom mt-3 py-2" role="region" aria-label={intervalLabel} aria-live="polite">
           {view.series === 'loading' || view.series === 'idle' ? <Skeleton className="h-50 w-full" />
             : view.series === 'ready' && view.data ? <StockChart series={view.data} previousClose={quote.previousClose} description={t('chat.stockCard.chartAria', { name: quote.name, interval: intervalLabel, count: pointCount })} />
             : view.series === 'empty' ? <div className="py-8 text-center text-xs text-muted-foreground">{t('chat.stockCard.chartNoData')}</div>

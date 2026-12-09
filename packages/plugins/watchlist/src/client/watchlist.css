@@ -4,10 +4,15 @@
  * 这里没有 Tailwind 处理，只用普通 CSS 与应用的设计 token。
  */
 :root {
-  --watchlist-chart-pane-selected-bg: oklch(0.93 0.06 245);
+  /* 04 · 金融自选现代纯中性 token：统一表头/工具条发丝线、纯中性选中/悬停行与指标胶囊微轨，严格保留 A 股红涨绿跌语义。 */
+  --watchlist-hairline: rgb(0 0 0 / 5.5%);
+  --watchlist-table-head-bg: #fbfbfb;
+  --watchlist-chart-pane-selected-bg: var(--settings-segmented-thumb-bg, #ffffff);
+  --watchlist-chart-pane-selected-shadow: var(--settings-segmented-thumb-shadow, 0 0 0 0.5px rgb(0 0 0 / 6%), 0 1px 2px rgb(0 0 0 / 8%));
+  --watchlist-option-bar-bg: rgb(0 0 0 / 4%);
   /* 自选工具行几何：位于顶栏与列表之间，控件沿用 28px 控制行高度，上下各留 4px。 */
-  --watchlist-toolbar-height: 36px;
-  --watchlist-toolbar-gap: 12px;
+  --watchlist-toolbar-height: 38px;
+  --watchlist-toolbar-gap: 10px;
   --watchlist-toolbar-search-width: 320px;
   --watchlist-toolbar-search-min-width: 120px;
   --watchlist-toolbar-search-icon-width: 28px;
@@ -16,9 +21,16 @@
   /* 自选列表左内距：并入代码列宽（见 WATCHLIST_BASE_COLUMN_WIDTHS），随 sticky 列固定。 */
   --watchlist-list-inset: 12px;
   --watchlist-column-resize-hit: 8px;
-  --watchlist-column-divider: var(--border);
-  --watchlist-column-drag-bg: color-mix(in oklab, var(--primary) 14%, var(--background));
-  --watchlist-row-active-bg: color-mix(in oklab, var(--primary) 9%, var(--background));
+  --watchlist-column-divider: rgb(0 0 0 / 6.5%);
+  --watchlist-column-drag-bg: color-mix(in oklab, var(--primary) 12%, var(--background));
+  /* 选中行与悬停行均使用不透明纯中性色，保证 sticky 固定列无缝遮住横向滚动内容，且不引入冷蓝偏色。 */
+  --watchlist-row-hover-bg: #f8f8f8;
+  --watchlist-row-active-bg: #f1f1f1;
+  /* 五档盘口挂单金额微条底色：极轻透明铺在挂单列背后，不增加行高也不抢价格视线。 */
+  --watchlist-depth-ask-bar: color-mix(in oklab, var(--market-down) 12%, transparent);
+  --watchlist-depth-bid-bar: color-mix(in oklab, var(--market-up) 12%, transparent);
+  /* 行业热力色块选中双环投影：内环用画布底色隔离铺色，外环用前景色清晰框选。 */
+  --watchlist-sector-selected-shadow: 0 0 0 2px var(--background), 0 0 0 3.5px var(--foreground), 0 3px 10px rgb(0 0 0 / 10%);
   /* 小窗盯盘的大图与信息行小图（方案 A）：大图自上而下是 2px 留白、13px 最高刻度、75px 价格区、13px 最低刻度、
      36px 成交量、13px 时间轴、2px 留白与 1px 底边线，整块 155px，由各段相加，不随小窗高度变；左右留白 8px。
      小图高 38、最窄 108，随小窗拉宽。刻度色浅色取正文色，深色取亮白。 */
@@ -38,7 +50,7 @@
   --watchlist-heat-transition: 150ms ease-out;
   /* 左右区之间独立的分栏槽宽（同 watchlist-layout.ts 的 WATCHLIST_SPLIT_GUTTER_WIDTH），切换按钮与拖拽热区都住在槽内。 */
   --watchlist-split-gutter-width: 0.5rem;
-  --watchlist-split-track-width: 2px;
+  --watchlist-split-track-width: 1px;
   --watchlist-list-panel-default-height: 20rem;
   --watchlist-list-panel-min-height: 16rem;
   --watchlist-list-panel-max-height: 60vh;
@@ -63,8 +75,18 @@
 }
 
 .dark {
+  --watchlist-hairline: rgb(255 255 255 / 6%);
+  --watchlist-table-head-bg: #161616;
   --watchlist-mini-axis: oklch(1 0 0);
-  --watchlist-chart-pane-selected-bg: oklch(0.38 0.06 245);
+  --watchlist-chart-pane-selected-bg: var(--settings-segmented-thumb-bg, #2d2d2d);
+  --watchlist-chart-pane-selected-shadow: var(--settings-segmented-thumb-shadow, 0 0 0 0.5px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 45%));
+  --watchlist-option-bar-bg: rgb(255 255 255 / 5.5%);
+  --watchlist-column-divider: rgb(255 255 255 / 7%);
+  --watchlist-row-hover-bg: #191919;
+  --watchlist-row-active-bg: #222222;
+  --watchlist-depth-ask-bar: color-mix(in oklab, var(--market-down) 14%, transparent);
+  --watchlist-depth-bid-bar: color-mix(in oklab, var(--market-up) 14%, transparent);
+  --watchlist-sector-selected-shadow: 0 0 0 2px var(--background), 0 0 0 3.5px var(--foreground), 0 4px 12px rgb(0 0 0 / 40%);
   /* 深色热力：实色向黑压暗分档、白字。跌色本色是亮薄荷绿压不住白字，跌档另起深绿基色。 */
   --watchlist-heat-fg: #fff;
   --watchlist-heat-flat: var(--muted-foreground);
@@ -83,16 +105,17 @@
 
 /* 收起一侧后没有拖拽轨道，槽在贴着仍展开那一区的边补一条同规格的线，与展开态轨道贴内容的位置一致。 */
 .watchlist-split-gutter.is-edge-left {
-  border-right: var(--watchlist-split-track-width) solid color-mix(in oklab, var(--border) 70%, transparent);
+  border-right: var(--watchlist-split-track-width) solid var(--watchlist-column-divider);
 }
 
 .watchlist-split-gutter.is-edge-right {
-  border-left: var(--watchlist-split-track-width) solid color-mix(in oklab, var(--border) 70%, transparent);
+  border-left: var(--watchlist-split-track-width) solid var(--watchlist-column-divider);
 }
 
-/* 视觉线贴热区左缘，单独收窄到 2px，不改变 8px 的拖拽命中范围。 */
+/* 视觉线贴热区左缘，收精至 1px 发丝线，不改变 8px 的拖拽命中范围。 */
 .watchlist-resize-handle > .col-resize-track {
   width: var(--watchlist-split-track-width);
+  background: var(--watchlist-column-divider);
 }
 
 /* 覆盖全局默认光标，且包含轨道子元素，避免指针落在视觉层时恢复箭头。 */
@@ -106,13 +129,18 @@
   cursor: pointer !important;
 }
 
-/* 关闭与恢复入口复用列表底部行情面板的短条按钮样式。 */
+/* 关闭与恢复入口升级为精巧胶囊微柄，告别 0px 生硬方角块。 */
 .watchlist-split-button.watchlist-split-collapse {
-  width: var(--watchlist-list-panel-gutter-height);
-  height: var(--watchlist-list-panel-toggle-width);
+  width: 6px;
+  height: 2rem;
   flex-shrink: 0;
   padding: 0;
-  border-radius: 0;
+  border-radius: 9999px;
+  background: var(--watchlist-option-bar-bg);
+}
+
+.watchlist-split-button.watchlist-split-collapse:hover {
+  background: var(--accent);
 }
 
 /* 自选工具行：横向内距与列表左内距对齐，控件折叠到底仍不够宽时只在行内横向滚动。 */
@@ -122,8 +150,23 @@
   display: flex; align-items: center; min-width: 0;
   gap: var(--watchlist-toolbar-gap);
   padding-inline: var(--watchlist-list-inset);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--watchlist-hairline);
   overflow-x: auto; overflow-y: hidden;
+}
+
+/* 布局预设微轨：将五种布局切换收拢在轻量中性胶囊槽内，与旁侧小窗/列管理拉开层级。 */
+.watchlist-preset-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9999px;
+  background: var(--watchlist-option-bar-bg);
+}
+
+.watchlist-preset-group > button[aria-pressed="true"] {
+  background: var(--watchlist-chart-pane-selected-bg);
+  box-shadow: var(--watchlist-chart-pane-selected-shadow);
 }
 
 /* 分组条：工具行下方一行，左缘与列表首列对齐；分组多时只这一行横向滚动。 */
@@ -131,7 +174,7 @@
   flex: none; height: var(--watchlist-group-bar-height);
   display: flex; align-items: center; gap: 4px; min-width: 0;
   padding-inline: var(--watchlist-list-inset);
-  border-bottom: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--watchlist-hairline);
   overflow-x: auto; overflow-y: hidden;
 }
 
@@ -160,7 +203,102 @@
 
 .watchlist-toolbar-search.is-collapsed { flex: 0 0 var(--watchlist-toolbar-search-icon-width); }
 
-.watchlist-search-input { height: var(--watchlist-toolbar-input-height); }
+/* 全胶囊软凹槽搜索框（对齐 03c 浏览器地址栏）：常态无硬边框，聚焦转清晰输入面。 */
+.watchlist-search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.watchlist-search-input {
+  height: var(--watchlist-toolbar-input-height);
+  border-radius: 9999px;
+  border-color: transparent;
+  background: var(--browser-address-bg, rgb(0 0 0 / 4%));
+  padding-left: 1.75rem;
+  font-size: 0.75rem;
+  box-shadow: none;
+}
+
+.watchlist-search-input:hover:not(:focus) {
+  background: var(--browser-address-hover-bg, rgb(0 0 0 / 6.5%));
+}
+
+.watchlist-search-input:focus {
+  border-color: var(--settings-control-border-hover, var(--border));
+  background: var(--background);
+}
+
+/* 底部指标选择条：去掉旧方框与冷蓝选中态，改用纯中性胶囊微轨 + 浮起选中项。 */
+.watchlist-option-bar {
+  border-radius: 9999px;
+  border: 0;
+  background: var(--watchlist-option-bar-bg);
+}
+
+/* 加/删自选胶囊拆分按钮：未自选态用克制软蓝轻底描边，已自选态用极轻中性胶囊底。 */
+.watchlist-watch-btn-add {
+  border-color: color-mix(in oklab, var(--primary) 30%, transparent);
+  background: color-mix(in oklab, var(--primary) 8%, transparent);
+  color: var(--settings-active-accent-fg, var(--primary));
+  box-shadow: none;
+}
+
+.watchlist-watch-btn-add:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--primary) 42%, transparent);
+  background: color-mix(in oklab, var(--primary) 13%, transparent);
+  color: var(--settings-active-accent-fg, var(--primary));
+}
+
+.watchlist-watch-btn-added {
+  border-color: var(--watchlist-column-divider);
+  background: var(--watchlist-option-bar-bg);
+  color: var(--muted-foreground);
+  box-shadow: none;
+}
+
+.watchlist-watch-btn-added:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+/* 五档盘口单行挂单微条：使用 subgrid 继承外层三列轨道对齐涨跌停与挂单列，按当前口径最大档位归一化。 */
+.watchlist-depth-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  grid-template-columns: subgrid;
+  align-items: center;
+  column-gap: 0.5rem;
+}
+
+.watchlist-depth-row > span:not(.watchlist-depth-bar) {
+  position: relative;
+  z-index: 1;
+}
+
+.watchlist-depth-bar {
+  position: absolute;
+  right: 0;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.watchlist-depth-bar.is-ask {
+  background: var(--watchlist-depth-ask-bar);
+}
+
+.watchlist-depth-bar.is-bid {
+  background: var(--watchlist-depth-bid-bar);
+}
+
+/* 净利润/营收柱图微圆角顶帽 */
+.watchlist-profit-bar {
+  border-radius: 3px 3px 0 0;
+}
 
 /* 首列在 5px 单元格 padding 之外再加列表左内距；外层不留白，保证 sticky 列与静止内容同基准。 */
 .watchlist-list-table :is(th, td):first-child { padding-left: calc(5px + var(--watchlist-list-inset)); }
@@ -176,7 +314,7 @@
 }
 
 /* 自选详情矩阵与六宫格共用行情终端式分格表：1px 网格缝隙透出容器底色即格线，格子本身无边框、无圆角、无外距。 */
-.watchlist-grid { gap: 1px; background: var(--border-subtle); border-bottom: 1px solid var(--border-subtle); }
+.watchlist-grid { gap: 1px; background: var(--watchlist-hairline); border-bottom: 1px solid var(--watchlist-hairline); }
 
 .watchlist-grid-cell { background: var(--background); }
 
@@ -219,8 +357,11 @@
 
 .watchlist-column-cell.is-dragging { z-index: 30; background: var(--watchlist-column-drag-bg); }
 
-/* 选中行整行着色：底色与 --background 预混成不透明色，sticky 固定列才能继续盖住横向滚动内容；写在 .is-fixed 之后并带行选择器以覆盖其底色。 */
-tr.is-active > .watchlist-column-cell { background: var(--watchlist-row-active-bg); }
+/* 悬停行与选中行整行着色：底色均为不透明纯中性色，sticky 固定列才能继续盖住横向滚动内容；
+   is-active 写在 :hover 之后，确保选中行悬停时保持选中底色稳定，不与涨跌幅热力内阴影冲突。 */
+tbody > tr[data-symbol]:hover > .watchlist-column-cell { background: var(--watchlist-row-hover-bg); }
+tr.is-active > .watchlist-column-cell,
+tbody > tr[data-symbol].is-active:hover > .watchlist-column-cell { background: var(--watchlist-row-active-bg); }
 
 /* 涨跌幅类列悬停热力：整列按幅度分档铺实色底、白字；容器仅改 DOM dataset，不触发 React 重渲染。
    色底用内阴影画在背景之上、内容之下，盖过行底色；不占 background，选中行换底色时这一格与整行同帧切换，
@@ -243,10 +384,13 @@ tr > .watchlist-column-cell.watchlist-heat,
   color: var(--watchlist-heat-fg);
 }
 
-/* 市场页行业色块常驻铺色，与列表热力同一套档位色。 */
+/* 市场页行业色块常驻铺色，与列表热力同一套档位色；10px 柔和圆角配双环选中态。 */
+.watchlist-market-block {
+  border-radius: 10px;
+}
 .watchlist-market-block.watchlist-heat { background: var(--watchlist-heat-bg); }
-/* 选中的色块描一圈前景色外框，与铺色互不覆盖。 */
-.watchlist-market-block.is-selected { outline: 2px solid var(--foreground); outline-offset: 1px; }
+/* 选中的色块用双环高亮（画布底色隔离缝 + 前景色环），与铺色互不粘连。 */
+.watchlist-market-block.is-selected { box-shadow: var(--watchlist-sector-selected-shadow); }
 
 .watchlist-heat > *,
 :is(
@@ -295,9 +439,9 @@ td.watchlist-column-cell.is-heat-column > * { transition: color var(--watchlist-
 
 .watchlist-heat.is-down-3, [data-heat-tier="down-3"] { --watchlist-heat-bg: var(--watchlist-heat-down-3); }
 
-/* 合并边框属于表格绘制层，会随滚动从 sticky 接缝透出；分隔线完全画在单元格内部。 */
+/* 合并边框属于表格绘制层，会随滚动从 sticky 接缝透出；分隔线完全画在单元格内部，收精至 1px 轻发丝线。 */
 .watchlist-column-header {
-  box-shadow: inset -2px 0 0 var(--watchlist-column-divider);
+  box-shadow: inset -1px 0 0 var(--watchlist-column-divider);
 }
 
 .watchlist-column-header.is-movable { cursor: grab; }
@@ -306,12 +450,12 @@ td.watchlist-column-cell.is-heat-column > * { transition: color var(--watchlist-
    层级高过正文固定列（40），左上角的固定列表头再高一档，横纵滚动时都在最上。合并边框会留在原位随内容滚走，
    所以表头下边线也画在单元格内部，与右侧分隔线合写一个 box-shadow。 */
 .watchlist-sticky-head > tr > th {
-  position: sticky; top: 0; z-index: 45; background: var(--background);
-  box-shadow: inset 0 -1px 0 var(--border-subtle);
+  position: sticky; top: 0; z-index: 45; background: var(--watchlist-table-head-bg);
+  box-shadow: inset 0 -1px 0 var(--watchlist-hairline);
 }
 
 .watchlist-sticky-head > tr > th.watchlist-column-header {
-  box-shadow: inset -2px 0 0 var(--watchlist-column-divider), inset 0 -1px 0 var(--border-subtle);
+  box-shadow: inset -1px 0 0 var(--watchlist-column-divider), inset 0 -1px 0 var(--watchlist-hairline);
 }
 
 .watchlist-sticky-head > tr > th.is-fixed { z-index: 50; }
