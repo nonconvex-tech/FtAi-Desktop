@@ -1563,6 +1563,49 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   box-shadow: var(--popover-shadow);
 }
 
+/* 下拉与右键菜单进退场动画：仅做 opacity 与 transform，不带 tw-animate-css 默认的 filter: blur(0)，
+   避免在 <webview>（OOPIF）上方弹出时触发 filter 合成层切换与 macOS CoreAnimation 错层风险。 */
+@keyframes popover-menu-in {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--popover-slide-x, 0), var(--popover-slide-y, 0), 0) scale(0.95);
+  }
+}
+
+@keyframes popover-menu-out {
+  to {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+@layer components {
+  .popover-menu-motion[data-side="bottom"] {
+    --popover-slide-y: -0.5rem;
+  }
+  .popover-menu-motion[data-side="top"] {
+    --popover-slide-y: 0.5rem;
+  }
+  .popover-menu-motion[data-side="left"] {
+    --popover-slide-x: 0.5rem;
+  }
+  .popover-menu-motion[data-side="right"] {
+    --popover-slide-x: -0.5rem;
+  }
+  .popover-menu-motion[data-state="open"] {
+    animation: popover-menu-in var(--tw-duration, 150ms) var(--tw-ease, ease-out);
+  }
+  .popover-menu-motion[data-state="closed"] {
+    animation: popover-menu-out var(--tw-duration, 150ms) var(--tw-ease, ease-in);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .popover-menu-motion[data-state="open"],
+    .popover-menu-motion[data-state="closed"] {
+      animation: none;
+    }
+  }
+}
+
 /* 新功能引导卡片：主色底、白字，要从界面里跳出来，所以不用 popover 的中性底。 */
 .feature-tip-card {
   background: var(--primary);
