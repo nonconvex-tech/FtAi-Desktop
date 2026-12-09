@@ -42,4 +42,8 @@ description: FtAi Desktop 前端 UI 视觉体系与开发约束技能。当新�
    - `pnpm vitest run tests/ui-style-guard.test.ts tests/i18n-messages.test.ts` 及改到的模块单测
 2. **必须做浅/深双色视觉自查**（让改动“眼见为实”再交付）：
    - 对大改动或新页面，优先在 `apps/design-system` 建立前后对照切片并经 Chrome 截浅/深双色图确认，再改真实代码；
-   - 对局部 UI 改动，构建后用真实编译出的 CSS（或独立走查目录启动开发版，注意先检查当前工作树是否已有 `ftai-rust-host` 运行避免冲突）在 Chrome 中渲染浅色与深色画面并逐张肉眼检查：对比度、对齐、截断、分隔线粗细与暗黑浮层层次无瑕疵后再交付。
+   - 对局部 UI 改动，构建后用内置脚本直接提取真实编译 CSS 渲染浅/深双色图并逐张肉眼核验：
+     ```bash
+     node scripts/dev/preview-ui-css.mjs --html /tmp/ui-check.html --out /tmp/ui-preview [--css packages/plugins/<id>/src/client/<file>.css]
+     ```
+     （如需实机启动开发版走查，启动前先用 `ps` 确认当前工作树无运行中的 `ftai-rust-host`）；核验对比度、对齐、截断、分隔线粗细与暗黑浮层层次无瑕疵后再交付。

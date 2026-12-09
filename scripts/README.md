@@ -10,8 +10,9 @@
 | `lib/` | 以上脚本共用的模块，不直接运行 | — |
 | `licenses/` | 随包分发的第三方组件的许可文本，生成许可声明时读取 | — |
 
-要手动运行的生成脚本：
+要手动运行的生成与自检脚本：
 
 - 改了 visualize 组件页的源文件：`node scripts/build/build-visualize-widget.mjs`，重新生成 `widget.html`。
+- 改了前端样式后快速输出真实编译 CSS 的浅/深色自检图：`node scripts/dev/preview-ui-css.mjs --html <片段.html> --out <输出目录> [--css <插件.css>]`。
 
 脚本按自己所在的位置求仓库根（`../..`），新增脚本放进对应的目录。

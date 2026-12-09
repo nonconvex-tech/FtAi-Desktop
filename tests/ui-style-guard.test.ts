@@ -21,9 +21,14 @@ declare module "vitest" {
  * 3. 禁止新增硬聚焦环（`focus-visible:ring-2`、`ring-offset-*`）；
  * 4. 禁止在设置页手写页头、列宽、卡片外壳或逐行 `border-t border-border/60`；
  * 5. 禁止重新引入已移除的图标/组件库（`lucide-react`、`reka-ui`）；
- * 6. `@theme inline` 中新增的单词型 `--text-*` 字号 token 必须同步登记到 `lib/utils.ts` 的 `extendTailwindMerge`。
+ * 6. `@theme inline` 中新增的单词型 `--text-*` 字号 token 必须同步登记到 `lib/utils.ts` 的 `extendTailwindMerge`；
+ * 7. 禁止按压几何缩放（`active:scale-*` / `active:translate-*`），防止 Radix 浮层抖动；
+ * 8. 禁止新增 2px 粗竖线分隔（`border-l-2` / `border-r-2`）；
+ * 9. 禁止新增旧版方角分段容器（`rounded-md bg-muted/60 p-0.5`）；
+ * 10. 侧栏底栏（`railFooter`）图标按钮提示方向必须向上，禁止 `TooltipContent side="right"`；
+ * 11. 核心视觉域 `:root` 字面量颜色 token 必须成对提供 `.dark` 覆盖，防止暗黑融底。
  *
- * 历史存量登记在 `LEGACY_ALLOWLIST`，只许缩减、不许新增；清零后应从清单中移除。
+ * 历史存量登记在 `LEGACY_*` 白名单，只许缩减、不许新增；清零后应从清单中移除。
  */
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const APP_CLIENT_DIR = join(ROOT, "packages/client/app/src/client");
@@ -57,6 +62,25 @@ const LEGACY_PALETTE_SCALE = new Set([
   "packages/client/app/src/client/components/react/sidebar/WorktreeLaunchControls.tsx",
   ...assemblyLegacy(ASSEMBLY_LEGACY?.paletteScale),
 ]);
+
+/** 旧版方角分段条历史存量（只许缩减，不许新增） */
+const LEGACY_SQUARE_SEGMENTED = new Set([
+  "packages/plugins/artifacts/src/client/CommentsPanel.tsx",
+]);
+
+/** 核心视觉域要求明暗成对定义的 CSS token 前缀（只校验 :root 内写了字面量色值的条目） */
+const PAIRED_THEME_TOKEN_PREFIXES = [
+  "--settings-card-",
+  "--settings-segmented-",
+  "--settings-control-",
+  "--chat-output-",
+  "--chat-summary-",
+  "--tab-strip-window-",
+  "--browser-address-",
+  "--document-preview-",
+  "--watchlist-",
+];
+const LITERAL_COLOR_VALUE = /#[0-9a-fA-F]{3,8}\b|\b(?:rgb|rgba|oklch|oklab|hsl|hsla)\s*\(/;
 
 function walkTsFiles(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -173,5 +197,76 @@ describe("UI 风格规范静态守卫", () => {
 
     const missing = [...declaredWordSizes].filter((token) => !registered.has(token));
     expect(missing, "请在 packages/client/app/src/client/lib/utils.ts 的 extendTailwindMerge 补充字号 token").toEqual([]);
+  });
+
+  it("禁止在组件中使用按压几何缩放（active:scale-* / active:translate-*）", () => {
+    const hits = scanPattern(uiFiles, /\bactive:(?:scale|translate)-/g);
+    expect([...hits.values()].flat(), "弹层触发器与通用按钮不做按压几何缩放，防止 Radix 浮层抖动").toEqual([]);
+  });
+
+  it("禁止新增 2px 粗竖线分隔（border-l-2 / border-r-2）", () => {
+    const hits = scanPattern(uiFiles, /\bborder-[lr]-2\b/g);
+    expect([...hits.values()].flat(), "表格与分栏分隔线统一使用 1px 发丝线").toEqual([]);
+  });
+
+  it("禁止新增旧版方角分段容器（rounded-md bg-muted/60 p-0.5）", () => {
+    const hits = scanPattern(uiFiles, /\brounded-md\s+bg-muted\/60\s+p-0\.5\b/g);
+    const unexpected: string[] = [];
+    for (const [file, items] of hits) {
+      if (!LEGACY_SQUARE_SEGMENTED.has(file)) unexpected.push(...items);
+    }
+    expect(unexpected, "请复用 SettingsSegmented / .cap-segmented / .chat-stock-segmented 等全胶囊分段原语").toEqual([]);
+
+    const stale = [...LEGACY_SQUARE_SEGMENTED].filter(
+      (file) => existsSync(join(ROOT, file)) && !hits.has(file),
+    );
+    expect(stale, "已清理的存量文件请从 LEGACY_SQUARE_SEGMENTED 移除").toEqual([]);
+  });
+
+  it("侧栏底栏（railFooter）入口提示禁止向右弹出（side=\"right\"）", () => {
+    // 识别声明了 railFooter 槽位的插件，扫描其 RailEntry 组件，确保底栏图标按钮提示统一向上弹出不遮挡邻近按钮。
+    const railFooterEntries: string[] = [];
+    for (const dir of PLUGIN_CLIENT_DIRS) {
+      const indexFile = join(dir, "index.ts");
+      if (!existsSync(indexFile)) continue;
+      if (!/\brailFooter\s*:/.test(readFileSync(indexFile, "utf8"))) continue;
+      for (const file of walkTsFiles(dir)) {
+        if (/RailEntry\.tsx$/.test(file)) railFooterEntries.push(file);
+      }
+    }
+    expect(railFooterEntries.length).toBeGreaterThan(0);
+    const hits = scanPattern(railFooterEntries, /<TooltipContent\b[^>]*\bside=["']right["']/g);
+    expect([...hits.values()].flat(), "侧栏底栏按钮的 Tooltip 必须向上弹出（side=\"top\"）").toEqual([]);
+  });
+
+  it("核心视觉域 :root 字面量颜色 token 必须成对提供 .dark 覆盖", () => {
+    const cssFiles = [
+      join(APP_CLIENT_DIR, "styles/index.css"),
+      join(ROOT, "packages/plugins/watchlist/src/client/watchlist.css"),
+    ].filter((file) => existsSync(file));
+
+    const missing: string[] = [];
+    let checkedCount = 0;
+
+    for (const file of cssFiles) {
+      const rel = relative(ROOT, file).replaceAll("\\", "/");
+      const css = readFileSync(file, "utf8");
+      const rootBlocks = [...css.matchAll(/^:root\s*\{([\s\S]*?)^\}/gm)].map((m) => m[1]!).join("\n");
+      const darkBlocks = [...css.matchAll(/^\.dark\s*\{([\s\S]*?)^\}/gm)].map((m) => m[1]!).join("\n");
+      const darkTokens = new Set([...darkBlocks.matchAll(/^\s*(--[a-z0-9-]+)\s*:/gm)].map((m) => m[1]!));
+
+      for (const match of rootBlocks.matchAll(/^\s*(--[a-z0-9-]+)\s*:\s*([^;]+);/gm)) {
+        const [, token, value] = match;
+        if (!token || !value) continue;
+        if (!PAIRED_THEME_TOKEN_PREFIXES.some((prefix) => token.startsWith(prefix))) continue;
+        // 仅校验写死字面量色值的 token；引用 var(--...) 派生的 token 会自动随主题切换。
+        if (!LITERAL_COLOR_VALUE.test(value)) continue;
+        checkedCount += 1;
+        if (!darkTokens.has(token)) missing.push(`${rel}: ${token}`);
+      }
+    }
+
+    expect(checkedCount).toBeGreaterThan(0);
+    expect(missing, "请在对应 CSS 文件的 .dark 块中补充同名暗色 token，防止深色模式融底或对比度失效").toEqual([]);
   });
 });
