@@ -404,7 +404,7 @@ export function MarketQuoteList({
   });
   return (
     <dl
-      className="grid min-w-0 grid-cols-1 px-2 py-2 text-xs leading-6 tabular-nums"
+      className="grid w-fit min-w-0 max-w-full grid-cols-1 px-2 py-2 text-xs leading-6 tabular-nums"
       aria-label={t("detail.aside.sections.trade")}
     >
       {rows.map((row) => (
