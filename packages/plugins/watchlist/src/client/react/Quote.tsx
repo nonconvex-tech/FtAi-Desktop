@@ -1024,11 +1024,6 @@ export function DetailAside(props: DetailAsideProps) {
     // 只在点击时读当前状态，不为这一个回调订阅整份运行时。
     const owner = runtime.getSnapshot();
     if (!owner.loaded || owner.pending.has(item.symbol)) return;
-    const detailId = `detail:${item.symbol}`,
-      detailInstance =
-        typeof ui.detailInstance === "function"
-          ? ui.detailInstance(detailId)
-          : null;
     const adding = groupIds !== undefined || !owner.watched.has(item.symbol);
     setMessage(null);
     try {
@@ -1037,7 +1032,6 @@ export function DetailAside(props: DetailAsideProps) {
         adding,
         groupIds,
       );
-      if (adding) ui.closeActiveDetail(detailId, detailInstance);
     } catch (error) {
       const current = runtime.getSnapshot();
       // 写入的确认属于 runtime；失败提示还要限定发起它的账号、代际和详情标签。

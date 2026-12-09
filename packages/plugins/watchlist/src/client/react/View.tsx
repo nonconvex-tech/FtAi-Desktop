@@ -200,11 +200,6 @@ export function createView(
     // groupIds 只由分组下拉给出：总是加自选并放进勾选的分组；主按钮不给，在分组视图里加自选时放进当前分组。
     const toggle = async (symbol: string, groupIds?: string[]) => {
       const owner = runtime.getSnapshot();
-      const detailId = `detail:${symbol}`,
-        detailInstance =
-          typeof env.ui.detailInstance === "function"
-            ? env.ui.detailInstance(detailId)
-            : null;
       const adding = groupIds !== undefined || !state.watched.has(symbol);
       setMutationMessage(null);
       // 点下就记「这一轮加过」，不等写入返回：写入期间收起浮层也要清空，
@@ -216,7 +211,6 @@ export function createView(
           adding,
           groupIds ?? (state.activeGroupId ? [state.activeGroupId] : []),
         );
-        if (adding) env.ui.closeActiveDetail(detailId, detailInstance);
       } catch (error) {
         // 账号、连接或页面已换代时，旧操作的失败提示也不能落到新界面。
         const current = runtime.getSnapshot();
