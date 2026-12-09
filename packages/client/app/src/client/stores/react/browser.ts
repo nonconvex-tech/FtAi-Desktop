@@ -13,6 +13,7 @@ import { BROWSER_BLANK_URL, buildBrowserGuestWebPreferences, isAllowedBrowserUrl
 import { parseBrowserGuestEvent } from '@shared/browser/browser-guest-events'
 import { browserContextMenuLabels, browserDialogLabels } from '@/lib/browser/browser-labels'
 import { browserEntryPlacement, intersectsViewport, VISIBLE_SIZE_SETTLE_MS, type BrowserEntryPlacement } from '@/lib/browser/browser-entry-placement'
+import { resolveBrowserSurfaceMask, type CornerRadii } from '@/lib/browser/browser-surface-clip'
 import { siteOriginOf } from '@shared/browser/browser-site-origin'
 import { createLifetime } from '@/lib/lifetime'
 import { genId } from '@/lib/utils'
@@ -75,6 +76,7 @@ interface GuestGeometry {
   width: string
   height: string
   opacity: string
+  borderRadius: string
   clipPath: string
   transform: string
   pointerEvents: string
@@ -448,11 +450,11 @@ export function createBrowser(services: BrowserServices, host: {
     const currentSessionId = layoutManaged ? null : host.currentSession()
 
     // 读阶段：跳过 parked / 不可见宿主，集中读取全部 visible 宿主的 rect 与单次 .app-shell-page-surface 几何/圆角。
-    const plan: { id: string; tab: BrowserTab; guest: Guest; place: BrowserEntryPlacement; clipPath: string }[] = []
+    const plan: { id: string; tab: BrowserTab; guest: Guest; place: BrowserEntryPlacement; borderRadius: string; clipPath: string }[] = []
     const seen: string[] = []
     let pageSurface: HTMLElement | null | undefined
     let pageRect: DOMRect | undefined
-    let pageBorderRadius = ''
+    let pageRadii: CornerRadii | undefined
     for (const [id, guest] of guests) {
       const tab = state.tabs.get(id)
       if (!tab) continue
@@ -463,24 +465,33 @@ export function createBrowser(services: BrowserServices, host: {
       // 记下这个标签在侧栏里显示时的尺寸，停稳了才算（整页截图撑大期间不记，那是临时撑大的尺寸）；不在侧栏里就作废等着的那次。
       if (place.mode === 'visible' && !tab.captureSurface) noteVisibleSize(id, { width: Math.round(place.rect.width), height: Math.round(place.rect.height) })
       else dropPendingVisible(id)
+      let borderRadius = ''
       let clipPath = ''
       if (place.mode === 'visible' && target) {
         if (pageSurface === undefined) {
           pageSurface = target.closest<HTMLElement>('.app-shell-page-surface')
           if (pageSurface) {
             pageRect = pageSurface.getBoundingClientRect()
-            pageBorderRadius = getComputedStyle(pageSurface).borderRadius
+            const computed = getComputedStyle(pageSurface)
+            pageRadii = {
+              topLeft: computed.borderTopLeftRadius,
+              topRight: computed.borderTopRightRadius,
+              bottomRight: computed.borderBottomRightRadius,
+              bottomLeft: computed.borderBottomLeftRadius,
+            }
           }
         }
-        if (pageSurface && pageRect) {
-          clipPath = `inset(${pageRect.top - place.rect.top}px ${place.rect.left + place.rect.width - pageRect.right}px ${place.rect.top + place.rect.height - pageRect.bottom}px ${pageRect.left - place.rect.left}px round ${pageBorderRadius})`
+        if (pageSurface && pageRect && pageRadii) {
+          const mask = resolveBrowserSurfaceMask(place.rect, pageRect, pageRadii)
+          borderRadius = mask.borderRadius
+          clipPath = mask.clipPath
         }
       }
-      plan.push({ id, tab, guest, place, clipPath })
+      plan.push({ id, tab, guest, place, borderRadius, clipPath })
     }
 
     // 写阶段：按脏值比较批量写入样式与属性，无变化跳过写操作，避免读写交替强制回流。
-    for (const { id, tab, guest, place, clipPath } of plan) {
+    for (const { id, tab, guest, place, borderRadius, clipPath } of plan) {
       const hidden = place.mode !== 'visible' || !!tab.failure || tab.url === BROWSER_BLANK_URL
       const next: GuestGeometry = {
         left: `${place.rect.left}px`,
@@ -488,6 +499,7 @@ export function createBrowser(services: BrowserServices, host: {
         width: `${place.rect.width}px`,
         height: `${place.rect.height}px`,
         opacity: place.mode === 'armed' || tab.failure || (tab.url === BROWSER_BLANK_URL && place.mode === 'visible') ? '0' : '1',
+        borderRadius,
         clipPath,
         transform: (tab.failure || tab.url === BROWSER_BLANK_URL) ? 'translateX(-200vw)' : '',
         pointerEvents: hidden || interactionBlocked || modalTabs.has(id) ? 'none' : 'auto',
@@ -502,6 +514,7 @@ export function createBrowser(services: BrowserServices, host: {
       if (prev?.width !== next.width) containerStyle.width = next.width
       if (prev?.height !== next.height) containerStyle.height = next.height
       if (prev?.opacity !== next.opacity) containerStyle.opacity = next.opacity
+      if (prev?.borderRadius !== next.borderRadius) containerStyle.borderRadius = next.borderRadius
       // Guest 是独立合成层：只靠移出视口隐藏，display/visibility 会销毁或漏出页面。
       if (prev?.clipPath !== next.clipPath) containerStyle.clipPath = next.clipPath
       if (prev?.transform !== next.transform) guest.frame.style.transform = next.transform

@@ -36,7 +36,7 @@ export function ContextMenu({
 export const ContextMenuTrigger = Primitive.Trigger;
 // 外壳与菜单项的材质、动画与高亮同下拉菜单；键盘循环与碰撞边距保持库默认。
 const CONTENT =
-  "popover-card outline-none z-50 max-h-[min(18rem,var(--radix-context-menu-content-available-height))] min-w-32 overflow-x-hidden overflow-y-auto overscroll-contain rounded-md p-1 text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2";
+  "popover-card popover-menu-motion outline-none z-50 max-h-[min(24rem,var(--radix-context-menu-content-available-height))] min-w-32 overflow-x-hidden overflow-y-auto overscroll-contain rounded-md p-1 text-popover-foreground";
 export const ContextMenuContent = forwardRef<
   HTMLDivElement,
   ComponentPropsWithoutRef<typeof Primitive.Content>

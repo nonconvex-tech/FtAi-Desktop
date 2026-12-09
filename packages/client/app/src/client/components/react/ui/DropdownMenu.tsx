@@ -43,11 +43,13 @@ export const DropdownMenuTrigger = forwardRef<
 export const DropdownMenuGroup = Primitive.Group
 export const DropdownMenuRadioGroup = Primitive.RadioGroup
 
-// 外壳几何与材质：popover-card 只用投影勾边，开合按方位淡入缩放；
+// 外壳几何与材质：popover-card 只用投影勾边，开合走纯 opacity+transform（不经 filter），
 // 键盘循环与碰撞边距沿用库默认（不循环、贴边 0），需要时由调用方显式传入。
-// 菜单常压在侧栏、标题栏这些拖窗区域上，不退出拖窗时点击在系统层就被当成拖窗吞掉（同 Dialog）
+// 菜单常压在侧栏、标题栏这些拖窗区域上，不退出拖窗时点击在系统层就被当成拖窗吞掉（同 Dialog）。
+// 默认最大高度取 24rem（384px），让 8~10 项菜单（如浏览器标签菜单约 291px）免于轻微溢出并促发多余的滚动合成层，
+// 窗口较矮时仍由 --radix-dropdown-menu-content-available-height 兜底裁剪。
 const contentClass =
-  'window-no-drag-clip popover-card outline-none z-50 max-h-[min(18rem,var(--radix-dropdown-menu-content-available-height))] min-w-32 overflow-x-hidden overflow-y-auto overscroll-contain rounded-md p-1 text-popover-foreground data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2'
+  'window-no-drag-clip popover-card popover-menu-motion outline-none z-50 max-h-[min(24rem,var(--radix-dropdown-menu-content-available-height))] min-w-32 overflow-x-hidden overflow-y-auto overscroll-contain rounded-md p-1 text-popover-foreground'
 const itemStateClass =
   'relative flex cursor-default select-none items-center rounded-sm text-sm data-[highlighted]:bg-accent/80 data-[highlighted]:text-accent-foreground data-[highlighted]:outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
 

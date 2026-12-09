@@ -1,4 +1,9 @@
 .react-browser-surface { z-index: 40; overflow: hidden; background: var(--background); }
+/* Radix 模态弹层（下拉菜单、右键菜单、弹窗）打开时会锁住 body 滚动与指针；
+   .react-browser-surface 及其 <webview> 带有内联 pointer-events: auto，这里一并压住，
+   避免菜单展开期间鼠标穿透命中网页、触发网页内悬停重绘或吞掉外部点击关闭。 */
+body[data-scroll-locked] .react-browser-surface,
+body[data-scroll-locked] .react-browser-surface webview { pointer-events: none !important; }
 .react-browser-panel { flex: 0 1 45%; width: 28rem; border-left: var(--page-toolbar-divider-width) solid var(--page-toolbar-divider); }
 
 /*
