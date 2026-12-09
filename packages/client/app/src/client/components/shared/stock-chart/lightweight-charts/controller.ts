@@ -1,4 +1,5 @@
 import type {
+  AutoscaleInfoProvider,
   BarData,
   CandlestickData,
   HistogramData,
@@ -104,6 +105,21 @@ const DRAG_THRESHOLD_PX = 4;
 const DRAG_DBLCLICK_GUARD_MS = 500;
 /** 主图与每个副图的高度比。 */
 const MAIN_PANE_STRETCH = 3;
+/** 副图头部（图例）离窗格顶边的距离与行高：外壳用 leading-4、不换行的单行画它（StockChart.tsx）。 */
+const PANE_HEADER_TOP_PX = 2;
+const PANE_HEADER_HEIGHT_PX = 16;
+// 价格轴在窗格顶部按像素让出整条图例，窄副图也不会把曲线画到图例上；改图例行高或位置时两处一起改。
+const reservePaneLegend: AutoscaleInfoProvider = (baseImplementation) => {
+  const info = baseImplementation();
+  if (!info) return null;
+  return {
+    ...info,
+    margins: {
+      above: Math.max(info.margins?.above ?? 0, PANE_HEADER_TOP_PX + PANE_HEADER_HEIGHT_PX),
+      below: info.margins?.below ?? 0,
+    },
+  };
+};
 /** 指针落在有标记的那根 K 线、最高价上方这么多像素内算悬停在标记上。 */
 const MARK_HOVER_PX = 28;
 const MARK_ID_PREFIX = "mark:";
@@ -364,7 +380,7 @@ export function createLightweightChartController(
       if (!element || !base || !container) return [];
       const rect = element.getBoundingClientRect();
       const top = container.offsetTop + rect.top - base.top;
-      return [{ ...header, top: top + 2, bodyTop: top, bodyHeight: rect.height }];
+      return [{ ...header, top: top + PANE_HEADER_TOP_PX, bodyTop: top, bodyHeight: rect.height }];
     });
     ports.onView({
       ...view,
@@ -524,7 +540,7 @@ export function createLightweightChartController(
       line: StockIndicatorLine,
       paneIndex: number,
       resolve: (current: StockIndicatorResult) => StockIndicatorLine | undefined,
-      extra: { volumeStyle?: boolean; priceScaleId?: string } = {},
+      extra: { volumeStyle?: boolean; priceScaleId?: string; autoscaleInfoProvider?: AutoscaleInfoProvider } = {},
     ) => {
       const series = chart!.addSeries(
         library.LineSeries,
@@ -534,6 +550,7 @@ export function createLightweightChartController(
           lineWidth: 1,
           ...(extra.volumeStyle ? { priceFormat: volumeFormat } : {}),
           ...(extra.priceScaleId ? { priceScaleId: extra.priceScaleId } : {}),
+          ...(extra.autoscaleInfoProvider ? { autoscaleInfoProvider: extra.autoscaleInfoProvider } : {}),
         },
         paneIndex,
       );
@@ -556,7 +573,9 @@ export function createLightweightChartController(
       const paneIndex = overlay ? 0 : nextPane++;
       if (!overlay) paneIndexOf.set(pane.indicator, paneIndex);
       const volumeStyle = overlay || pane.indicator === "AMOUNT";
-      const priceScaleId = overlay ? VOLUME_SCALE_ID : undefined;
+      const paneOptions = overlay
+        ? { priceScaleId: VOLUME_SCALE_ID }
+        : { autoscaleInfoProvider: reservePaneLegend };
       pane.lines.forEach((line, lineIndex) => {
         const resolve = (current: StockIndicatorResult) =>
           current.panes.find((item) => item.indicator === pane.indicator)
@@ -570,7 +589,7 @@ export function createLightweightChartController(
               priceFormat: volumeStyle
                 ? volumeFormat
                 : { type: "price", precision: 2, minMove: 0.01 },
-              ...(priceScaleId ? { priceScaleId } : {}),
+              ...paneOptions,
             },
             paneIndex,
           );
@@ -594,7 +613,7 @@ export function createLightweightChartController(
             },
           });
         } else {
-          const series = addLine(line, paneIndex, resolve, { volumeStyle, ...(priceScaleId ? { priceScaleId } : {}) });
+          const series = addLine(line, paneIndex, resolve, { volumeStyle, ...paneOptions });
           if (pane.indicator === "MACD" && line.line === "dif")
             macdCrossMarkers = library.createSeriesMarkers(series, []);
         }
