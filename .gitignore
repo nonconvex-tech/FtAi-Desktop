@@ -51,6 +51,7 @@ docs/*
 !docs/linux.md
 !docs/url-schemes.md
 !docs/architecture.md
+!docs/ui-system.md
 !docs/guide/
 !docs/concepts/
 !docs/capabilities/

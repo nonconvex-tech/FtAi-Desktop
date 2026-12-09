@@ -119,7 +119,8 @@
 
 ## UI 风格规范
 
-- 改动 `packages/client/app/src/client/components` 或一方插件界面前，遵守项目统一的字号档位、语义颜色 token、圆角/阴影、聚焦环与通用控件规范（所有 token 定义在 `packages/client/app/src/client/styles/index.css`）。静态红线由 `tests/ui-style-guard.test.ts` 守卫。
+- 新增或改动 `packages/client/app/src/client/` 或一方插件 `packages/plugins/*/src/client/` 的任何界面与 CSS 前，**必须先读取 `docs/ui-system.md` 与 `.agent/skills/ui-craft/SKILL.md`**，明确所属视觉域（壳层导航域 / 配置内容域 / 密集工作区终端域），优先复用既有组合原语与 Golden Examples，禁止跨域串用样式。
+- 所有全局 token 定义在 `packages/client/app/src/client/styles/index.css`（浅色与 `.dark` 成对维护，组件不散落 `dark:` 类）；静态红线由 `tests/ui-style-guard.test.ts` 守卫；高保真整窗样板在 `apps/design-system`。UI 改动交付前必须完成真实浅/深双色自检。
 
 ## 设置页约束
 

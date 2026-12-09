@@ -46,6 +46,7 @@
 |---|---|
 | [URL Scheme 规范](url-schemes.md) | 对外 `ftai://` Deep Link 语法与路由规范 |
 | [架构总览](architecture.md) | Electron 容器、Rust 宿主、TS 插件进程、Agent 核心与渲染进程分层架构 |
+| [UI 视觉体系与开发指南](ui-system.md) | 三大视觉域决策表、明暗表面阶梯、组合原语选型、样板源码索引与跨平台约束 |
 
 ## 插件开发文档
 
