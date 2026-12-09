@@ -64,6 +64,20 @@ describe("F4.8 块级异步所有权", () => {
     await block.load(async () => 5);
     expect(block.getSnapshot().data).toBe(5);
   });
+  it("pollOnError 开启时后台轮询可从错误态自愈，默认跳过错误态", async () => {
+    const regular = createBlock<number>(),
+      recoverable = createBlock<number>(undefined, { pollOnError: true });
+    await regular.load(async () => {
+      throw Error();
+    });
+    await recoverable.load(async () => {
+      throw Error();
+    });
+    await regular.load(async () => 1, true);
+    await recoverable.load(async () => 2, true);
+    expect(regular.getSnapshot()).toEqual({ status: "error" });
+    expect(recoverable.getSnapshot()).toEqual({ status: "ready", data: 2 });
+  });
   it("后台轮询不取消首次加载或手动重试", async () => {
     const block = createBlock<number>(),
       pending = deferred<number>(),

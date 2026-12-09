@@ -19,7 +19,9 @@ async function renderSecurity(symbol: () => string) {
   function Consumer({symbol}: {symbol: string}) { latest = useSecurity(symbol); return null }
   const view = {
     get info() { return latest.info }, get detail() { return latest.detail }, get description() { return latest.description },
+    async retryInfo() { await act(async () => latest.retryInfo()) },
     async retryDescription() { await act(async () => latest.retryDescription()) },
+    async poll() { await act(async () => { runtime = {...runtime, pollTick: runtime.pollTick + 1}; for (const listener of listeners) listener() }) },
     quote(quote: RealtimeQuote) { runtime = {...runtime, quotes:{[quote.symbol]:quote}}; for (const listener of listeners) listener() },
     async render() { if (!disposed) await act(async () => root.render(h(EnvironmentContext.Provider,{value:environment},h(Consumer,{symbol:symbol()})))) },
     async dispose() { if (disposed) return; disposed = true; await act(async () => root.unmount()); el.remove() },
@@ -195,5 +197,63 @@ test('实时报价叠加到基础行情与盘口，比拉到的标的信息旧�
   expect(state.detail.data?.orderDiff?.toNumber()).toBe(200)
   // 报价不带的字段沿用拉取值
   expect(state.detail.data?.volumeRatio?.toString()).toBe('0.8')
+  await state.dispose()
+})
+
+test('股票实时详情失败时，实时报价仍可兜底显示五档与委差，后续轮询可自愈补齐扩展字段', async () => {
+  market.loadSecurityInfo.mockResolvedValue(securityInfo('600000.SH', '12.00', 1_780_000_000_500))
+  market.loadStockDetail
+    .mockRejectedValueOnce(new Error('502'))
+    .mockResolvedValueOnce(stockDetail())
+  market.loadStockDescription.mockResolvedValue(stockDescription('银行'))
+  const state = await renderSecurity(() => '600000.SH')
+  await flush()
+  expect(state.detail).toEqual({ status: 'error' })
+
+  // 比基础行情旧的报价不兜底盘口
+  state.quote(quote('600000.SH', 1_780_000_000_200))
+  await flush()
+  expect(state.detail).toEqual({ status: 'error' })
+
+  // 新的实时报价直接兜底展示五档与委差，扩展字段保持 null
+  state.quote(quote('600000.SH', 1_780_000_000_900))
+  await flush()
+  expect(state.detail.status).toBe('ready')
+  expect(state.detail.data?.bids[0]?.volume?.toNumber()).toBe(300)
+  expect(state.detail.data?.orderDiff?.toNumber()).toBe(200)
+  expect(state.detail.data?.volumeRatio).toBeNull()
+
+  // 下一轮轮询自动重拉股票详情，恢复后补齐量比并继续保留实时五档
+  await state.poll()
+  await flush()
+  expect(state.detail.status).toBe('ready')
+  expect(state.detail.data?.volumeRatio?.toString()).toBe('0.8')
+  expect(state.detail.data?.bids[0]?.volume?.toNumber()).toBe(300)
+  await state.dispose()
+})
+
+test('重试基础行情时一并重拉失败的股票详情，但不重复请求已就绪的详情', async () => {
+  market.loadSecurityInfo
+    .mockRejectedValueOnce(new Error('502'))
+    .mockResolvedValueOnce(securityInfo('600000.SH', '12.00'))
+  market.loadStockDetail
+    .mockRejectedValueOnce(new Error('502'))
+    .mockResolvedValueOnce(stockDetail())
+  market.loadStockDescription.mockResolvedValue(stockDescription('银行'))
+  const state = await renderSecurity(() => '600000.SH')
+  await flush()
+  expect(state.info.status).toBe('error')
+  expect(state.detail.status).toBe('error')
+
+  await state.retryInfo()
+  await flush()
+  expect(state.info.status).toBe('ready')
+  expect(state.detail.status).toBe('ready')
+  expect(state.detail.data?.volumeRatio?.toString()).toBe('0.8')
+
+  // 详情已就绪后再触发 retryInfo，不重复拉取详情
+  await state.retryInfo()
+  await flush()
+  expect(market.loadStockDetail).toHaveBeenCalledTimes(2)
   await state.dispose()
 })
