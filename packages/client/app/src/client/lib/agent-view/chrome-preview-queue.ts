@@ -1,3 +1,6 @@
+/** 会改页面的动作之后，隔这么久（毫秒）再给这个标签补截一张，接住页面异步加载完的样子。 */
+export const CHROME_PREVIEW_SETTLE_MS = 1500;
+
 /**
  * 画中画 Chrome 这一路的补截排队（按标签串行）：
  * 同一标签上补截与模型动作不并发；动作在途时不补截；补截在途时动作等它做完；
@@ -13,6 +16,8 @@ export function createChromePreviewQueue(capture: (job: { sessionId: string; tab
   run<T>(tabId: string, action: () => Promise<T>): Promise<T>;
   /** 动作之后请求给这个标签补截一张；低优先级，按标签只留最新一个请求。 */
   request(sessionId: string, tabId: string): void;
+  /** 作废这个标签排着的补截，以及还在计时的那一张。 */
+  cancel(tabId: string): void;
 } {
   /** 一个标签的排队状态；空闲（没有动作、补截与请求）时删掉，不留在表里。 */
   interface Lane {
@@ -75,6 +80,9 @@ export function createChromePreviewQueue(capture: (job: { sessionId: string; tab
       const lane = laneOf(tabId);
       lane.pending = sessionId;
       pump(tabId, lane);
+    },
+    cancel(_tabId: string): void {
+      throw new Error('not implemented');
     },
   };
 }
