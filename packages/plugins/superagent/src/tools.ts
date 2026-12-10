@@ -119,6 +119,11 @@ function extractStrings(value: unknown, out: string[] = []): string[] {
   return out
 }
 
+/** 两个会话共用的关口：关着的来源声明的工具（`Feeds.blockedTools`）一律拒绝。拒绝说明是模型可见文本。 */
+export const sourceOffGuard = (blocked: ReadonlySet<string>, toolName: string): string | undefined => blocked.has(toolName)
+  ? 'This message source is turned off in the proactive assistant settings. Do not read it; work with what you have.'
+  : undefined
+
 export function outboundGuard(args: unknown, toolName?: string): string | undefined {
   if (toolName && (NON_OUTBOUND_TOOLS.has(toolName) || toolName.startsWith('superagent_'))) return undefined
   const lines = extractStrings(args).flatMap(text => text.split(/\r?\n/))

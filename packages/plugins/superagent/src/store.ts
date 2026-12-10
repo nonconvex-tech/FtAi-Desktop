@@ -12,7 +12,7 @@ export interface State {
   /** 来源 id → 游标（`MessageFeed.poll` 返回的，原样交回）；从没读过的来源没有这一项。Git 是按地址的毫秒，见各自的来源。 */
   cursors: Record<string, unknown>
   /** 注册过的来源：提供它的插件关掉、来源不在时，设置页凭这里照样列出它，提示先打开那个插件。 */
-  knownFeeds: Record<string, { name: string | Localized; provider: Localized | null }>
+  knownFeeds: Record<string, { name: string | Localized; provider: Localized | null; tools?: string[] }>
   /** 主会话（评估）的会话 id；重启后续上同一个会话。 */
   mainSessionId: string | null
   /** 应用界面最近一次的语言（界面一半打开时告诉宿主一半）；应用没开过时为 null。应用关着时评估照常跑，按记下的写。 */

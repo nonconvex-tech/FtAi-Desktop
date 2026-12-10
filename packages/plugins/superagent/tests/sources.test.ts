@@ -208,6 +208,20 @@ describe('来源开关', () => {
   })
 })
 
+describe('关着的来源的工具', () => {
+  it('提供来源的插件撤了、工具还在时，按记下的工具名照样拦；开着的来源也声明的不拦', async () => {
+    const store = feedStore()
+    const feeds = new Feeds(ctx(), Promise.resolve(store), () => {})
+    const poll = async () => ({ events: [], cursor: null })
+    const off = feeds.add({ id: 'chat', name: 'Chat', threadIsTask: false, tools: ['chat_read', 'shared_read'], poll })
+    feeds.add({ id: 'mail', name: 'Mail', threadIsTask: false, tools: ['shared_read'], poll })
+    await feeds.poll('chat')
+    await patchState(store, current => ({ settings: { ...current.settings, feeds: { mail: true } } }))
+    off()
+    expect([...feeds.blockedTools(store)]).toEqual(['chat_read'])
+  })
+})
+
 describe('注册服务', () => {
   it('注册的来源进调度，内置来源的 id 不给用', async () => {
     const { Context } = await import('cordis')
@@ -239,12 +253,12 @@ describe('注册服务', () => {
     expect(poll).toHaveBeenLastCalledWith(null, expect.any(AbortSignal), { groups: ['g1'] })
     const { settings } = state(store)
     expect(feeds.tools(settings)).toEqual(['chat_read', 'chat_search'])
-    expect([...feeds.blockedTools(settings)]).toEqual(['off_read'])
+    expect([...feeds.blockedTools(store)]).toEqual(['off_read'])
     expect(feeds.hints(settings)).toEqual([{ id: 'chat', hint: 'Use chat_read.' }])
     expect(feeds.list(store).find(feed => feed.id === 'chat')).toMatchObject({ provider: { 'en-US': 'Chat app' }, options: [{ key: 'groups', title, chosen: 1 }] })
     expect(await feeds.choices('chat', 'groups', new AbortController().signal)).toEqual([{ id: 'g1', label: '项目群' }, { id: 'g2', label: '闲聊群' }])
     expect(await feeds.choices('chat', 'nope', new AbortController().signal)).toBeNull()
-    expect(state(store).knownFeeds.chat).toEqual({ name: 'Chat', provider: { 'zh-CN': '聊天', 'en-US': 'Chat app' } })
+    expect(state(store).knownFeeds.chat).toEqual({ name: 'Chat', provider: { 'zh-CN': '聊天', 'en-US': 'Chat app' }, tools: ['chat_read', 'chat_search'] })
   })
 
   it('声明里不合格的工具与选项丢掉，读法截断', () => {

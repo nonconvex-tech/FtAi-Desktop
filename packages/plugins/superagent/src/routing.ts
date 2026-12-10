@@ -3,6 +3,7 @@
  * 外部动作（开会话）不在这里：只改记录，由执行一侧按记录去做。
  */
 import { repoOfThread } from './repos.ts'
+import { isFeedOn } from './settings.ts'
 import { state, type Store } from './store.ts'
 import type { Settings, Ticket, TicketStatus, Trigger } from './types.ts'
 
@@ -34,11 +35,11 @@ export async function attach(store: Store, trigger: Trigger, ticketId: string, n
  */
 export async function admit(store: Store, now: number, limit = Infinity): Promise<Trigger[]> {
   const triggers = store.table('triggers')
-  const { feeds } = state(store).settings
+  const { settings } = state(store)
   const pending: Trigger[] = []
   for (const [, trigger] of triggers.entries()) {
     if (trigger.status !== 'pending') continue
-    if (feeds[trigger.source] === true) pending.push(trigger)
+    if (isFeedOn(settings, trigger.source)) pending.push(trigger)
     else await triggers.put(trigger.id, { ...trigger, status: 'ignored' })
   }
   pending.sort((a, b) => a.at - b.at)
@@ -114,6 +115,13 @@ export async function applyRoute(store: Store, settings: Settings, batch: Readon
     const head = { trigger_id: decision.trigger_id, kind: decision.kind }
     const trigger = open(decision.trigger_id)
     if (!trigger) { results.push({ ...head, refused: 'not a candidate of this batch, or already decided' }); continue }
+    // 评估这一批时用户关掉了它的来源：不再开工单、不再转进工单，直接记为忽略
+    if (!isFeedOn(settings, trigger.source)) {
+      await triggers.put(trigger.id, { ...trigger, status: 'ignored' })
+      decided.add(trigger.id)
+      results.push({ ...head, refused: 'its source was turned off; it is ignored' })
+      continue
+    }
     const reason = decision.reason?.trim() || ''
     if (decision.kind === 'ignore') {
       await triggers.put(trigger.id, { ...trigger, status: 'ignored' })
