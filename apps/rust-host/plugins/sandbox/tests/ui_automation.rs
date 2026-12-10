@@ -413,6 +413,31 @@ fn d1_script_text_naming_system_events() {
 }
 
 #[test]
+fn d6_script_text_running_shell_commands() {
+    for (source, expected) in [
+        (
+            &b"do shell script \"screencapture -x /tmp/a.png\"\n"[..],
+            UiAutomation::ScreenCapture,
+        ),
+        (
+            b"var app = Application.currentApplication();\napp.includeStandardAdditions = true;\napp.doShellScript(\"screencapture -x /tmp/a.png\");\n",
+            UiAutomation::ScreenCapture,
+        ),
+        (
+            b"do shell script \"cliclick c:100,200\"\n",
+            UiAutomation::InputTool,
+        ),
+    ] {
+        assert_eq!(
+            ui_automation_in_script(source),
+            Some(expected),
+            "{}",
+            String::from_utf8_lossy(source)
+        );
+    }
+}
+
+#[test]
 fn d2_compiled_or_non_text_scripts_are_uncheckable() {
     for source in [
         COMPILED_SCRIPT,
