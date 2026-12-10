@@ -60,8 +60,9 @@ pub fn osascript_external_scripts(command: &str, dialect: ShellDialect) -> Vec<E
     Findings::of(command, dialect).external
 }
 
-/// 脚本文件内容的判定：点名 System Events 为 Some(SystemEvents)；不是文本（如编译过的脚本）为 Some(UncheckableScript)；
-/// 其余 None。
+/// 脚本文件内容的判定：点名 System Events 为 Some(SystemEvents)；按词出现 screencapture 为 Some(ScreenCapture)、出现
+/// cliclick 为 Some(InputTool)（脚本经 `do shell script` / `doShellScript` 跑 shell 命令，同命令文本的判法）；几种都有时
+/// 依次取前面的。不是文本（如编译过的脚本）为 Some(UncheckableScript)；其余 None。
 pub fn ui_automation_in_script(source: &[u8]) -> Option<UiAutomation> {
     // 编译过的脚本带 NUL，UTF-16 存的文本也带；读不懂内容的一律当作看不出（失败关闭）
     if source.contains(&0) {
@@ -70,7 +71,13 @@ pub fn ui_automation_in_script(source: &[u8]) -> Option<UiAutomation> {
     let Ok(text) = std::str::from_utf8(source) else {
         return Some(UiAutomation::UncheckableScript);
     };
-    names_system_events(text).then_some(UiAutomation::SystemEvents)
+    if names_system_events(text) {
+        return Some(UiAutomation::SystemEvents);
+    }
+    if mentions_word(text, "screencapture") {
+        return Some(UiAutomation::ScreenCapture);
+    }
+    mentions_word(text, "cliclick").then_some(UiAutomation::InputTool)
 }
 
 /// 文本是否点名 System Events：名字（大小写不敏感）或包标识 `com.apple.systemevents`。另认拼接写法
