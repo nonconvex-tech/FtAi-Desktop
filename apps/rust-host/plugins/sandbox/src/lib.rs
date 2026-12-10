@@ -31,6 +31,7 @@ pub mod dangerous;
 pub mod rule_store;
 pub mod rules;
 pub mod shell_words;
+pub mod ui_automation;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};

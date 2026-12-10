@@ -17,6 +17,7 @@ use crate::dangerous::{
 };
 use crate::rules::{Decision, RuleSet};
 use crate::shell_words::{ShellDialect, plain_commands};
+use crate::ui_automation::UiAutomation;
 
 /// 拒绝与「问不了」时的错误名（同 0.12）。
 const ERROR_NAME: &str = "ftai-command-rules";
@@ -32,6 +33,8 @@ pub struct CommandAssessment {
     pub allowed: bool,
     /// 有没有命中规则的段被启发式判为危险。
     pub dangerous: bool,
+    /// 命令里经 shell 操作或查看界面的成分，有值时一律拒绝。
+    pub ui_automation: Option<UiAutomation>,
 }
 
 /// 判断一条命令。`windows` 时按 Windows 的规则额外检查危险命令（宿主在 Windows 上，或 pwsh 的命令）。
