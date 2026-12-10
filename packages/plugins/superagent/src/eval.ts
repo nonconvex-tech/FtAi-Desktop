@@ -5,7 +5,8 @@
  *   其余线程与跑着的时候新来的排进下一批（同一线程因此一次只评估一批）。
  * - 每批 120 秒：超时取消这一轮、候选重新排队；同一个事件连续 3 批没有去向记为未完成，只记日志，页面不提示。
  * - 主会话只有白名单里的工具（`tools.restrict`）：Git 的只读读取、记录去向，与开着的来源声明的工具；权限预设设为只读。
- *   白名单防的是事件正文里的注入：只读权限拦不住「读本机文件 + 联网」把东西带出去。来源的工具变了时放手旧会话、续上同一个会话重设白名单。
+ *   白名单防的是事件正文里的注入：只读权限拦不住「读本机文件 + 联网」把东西带出去。来源的工具变了时放手旧会话、续上同一个会话重设白名单；
+ *   白名单在会话打开时定，这一批里用户关掉的来源由关口按调用时的开关拒绝，它的事件在记录去向时直接记为忽略。
  *   会话 id 记在存储里，重启后续上。
  *   会话变长时由 Agent 核心在每步开始前按上下文压力自动压缩，这里不另外压缩。
  */
@@ -16,7 +17,7 @@ import { assessorPrompt, batchInput, type SourceHint } from './prompts.ts'
 import { admit, applyRoute, liveTickets } from './routing.ts'
 import type { HostClient } from './sources/hosting.ts'
 import { patchState, state, type Store } from './store.ts'
-import { gitReadTool, routeTool } from './tools.ts'
+import { gitReadTool, routeTool, sourceOffGuard } from './tools.ts'
 import { agentOptions, modelOf } from './models.ts'
 import type { ModelChoice } from './types.ts'
 
@@ -32,6 +33,8 @@ export interface EvaluatorDeps {
   git(host: string): Promise<HostClient | null>
   /** 开着的来源声明的工具（排好序）。 */
   feedTools(): string[]
+  /** 关着的来源声明的工具：调用时拒绝（白名单在会话打开时定，这一批里用户关掉的来源靠它拦）。 */
+  blockedTools(): Set<string>
   /** 开着的来源怎么读上下文。 */
   hints(): SourceHint[]
   /**
@@ -159,6 +162,7 @@ export class Evaluator {
       }))
       agentCtx.tools.register(gitReadTool(this.deps.git))
       agentCtx.tools.restrict({ allow: [...ASSESSOR_TOOLS, ...feedTools] })
+      agentCtx.tools.guard(execution => sourceOffGuard(this.deps.blockedTools(), execution.name), { failClosed: true })
       agentCtx.systemPrompt.section({ name: 'superagent-assessor', order: 900, text: () => assessorPrompt(this.deps.hints(), state(this.store).locale) })
     }
     const id = state(this.store).mainSessionId

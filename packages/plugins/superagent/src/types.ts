@@ -70,7 +70,7 @@ export interface DefaultModels { assess: ModelOption | null; execute: ModelOptio
 export type SourceKind = string
 
 /**
- * 事件（Trigger）的状态：`pending` 等评估；`evaluating` 在主会话里；`ignored` 评估为忽略；`routed` 开了工单或转给了工单；
+ * 事件（Trigger）的状态：`pending` 等评估；`evaluating` 在主会话里；`ignored` 评估为忽略，或来源在设置里关掉了（关之前读进来、还没评估的）；`routed` 开了工单或转给了工单；
  * `unfinished` 连续 3 批没给去向，不再评估（只记日志，页面不提示）。
  */
 export type TriggerStatus = 'pending' | 'evaluating' | 'ignored' | 'routed' | 'unfinished'

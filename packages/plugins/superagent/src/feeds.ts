@@ -5,14 +5,15 @@
  *   加入时与用户打开开关时立刻跑一轮；关着的来源不调用，游标留着，打开后接着读（内置来源最多补 24 小时）。
  * - 游标按来源 id 存在全局槽的 `cursors` 里，原样交回下一轮；先写事件、再推游标，抛错时游标不动。来源撤销后游标留着，再注册时接着读。
  * - 别的插件经 `ctx.messageFeeds.register` 注册（{@link MessageFeeds}），与内置的同等对待，只是不能用内置来源的 id。
- *   注册过的记在 `knownFeeds`：提供它的插件关掉后设置页照样列出，提示先打开那个插件。
+ *   注册过的记在 `knownFeeds`（含声明的工具）：提供它的插件关掉后设置页照样列出，提示先打开那个插件。
  * - 来源声明的选项（设置页画、值存在 `feedOptions`）每轮随 `poll` 交回；声明的工具进评估会话的白名单，`hint` 进两个会话的提示词，
- *   都只算开着的来源。注册的来源由别的插件写，字段按不可信处理：形状不对的丢掉，过长的截断。
+ *   都只算开着的来源；关着的来源（含注册过、此刻不在的）声明的工具在工单会话里调用时拒绝（{@link Feeds.blockedTools}），
+ *   因为这些工具多由别的插件全局注册，来源撤了工具可能还在。注册的来源由别的插件写，字段按不可信处理：形状不对的丢掉，过长的截断。
  * - 事件归成 `Trigger`：id 与线程键加上 `<来源 id>:` 前缀（已带的不重复加），不同来源的不会撞；按 id 去重后写进存储，交给 `onNew`。
  */
 import { Service, type Context } from 'cordis'
 import type { FeedEvent, FeedOption, LocalizedText, MessageFeed, MessageFeedsService } from '@ftai/plugin-sdk/host'
-import { MAX_FEED_OPTIONS } from './settings.ts'
+import { isFeedOn, MAX_FEED_OPTIONS } from './settings.ts'
 import { patchState, state, type Store } from './store.ts'
 import type { FeedChoice, FeedView, Localized, Settings, Trigger } from './types.ts'
 
@@ -138,7 +139,7 @@ export class Feeds {
   /** 记下注册过的来源（名字与提供它的插件），变了才写；记满了不再记新的。 */
   private async remember(id: string, info: Normalized): Promise<void> {
     const store = await this.store
-    const known = { name: info.name, provider: info.provider }
+    const known = { name: info.name, provider: info.provider, tools: info.tools }
     await patchState(store, current => {
       const previous = current.knownFeeds[id]
       if (previous ? JSON.stringify(previous) === JSON.stringify(known) : Object.keys(current.knownFeeds).length >= KNOWN_MAX) return {}
@@ -155,14 +156,14 @@ export class Feeds {
   list(store: Store): FeedView[] {
     const { settings, knownFeeds } = state(store)
     const present: FeedView[] = [...this.entries.entries()].map(([id, { info, builtin }]) => ({
-      id, name: info.name, builtin, enabled: settings.feeds[id] === true, available: true, provider: info.provider,
+      id, name: info.name, builtin, enabled: isFeedOn(settings, id), available: true, provider: info.provider,
       options: info.options.map(option => ({
         key: option.key, title: localized(option.title, NAME_MAX)!, description: localized(option.description, DESCRIPTION_MAX),
         chosen: settings.feedOptions[id]?.[option.key]?.length ?? 0,
       })),
     }))
     const absent: FeedView[] = Object.entries(knownFeeds).filter(([id]) => !this.entries.has(id) && !BUILTIN_FEEDS.includes(id))
-      .map(([id, known]) => ({ id, name: known.name, builtin: false, enabled: settings.feeds[id] === true, available: false, provider: known.provider, options: [] }))
+      .map(([id, known]) => ({ id, name: known.name, builtin: false, enabled: isFeedOn(settings, id), available: false, provider: known.provider, options: [] }))
     return [...present, ...absent]
   }
 
@@ -172,12 +173,16 @@ export class Feeds {
   }
 
   /**
-   * 关着的来源声明的工具：工单会话按调用时的开关拒绝它们（评估会话已只给白名单）。这些工具多由别的插件全局注册（如企微的 wecom_*），
-   * 不拦的话没勾选的来源照样被读。开着的来源也声明了的不算。
+   * 关着的来源声明的工具：两个会话都按调用时的开关拒绝它们。这些工具多由别的插件全局注册（如企微的 wecom_*），
+   * 不拦的话没勾选的来源照样被读。注册过、此刻不在的来源（提供它的插件关了，工具可能还在）按 `knownFeeds` 记下的工具算；
+   * 开着的来源也声明了的不算。
    */
-  blockedTools(settings: Settings): Set<string> {
+  blockedTools(store: Store): Set<string> {
+    const { settings, knownFeeds } = state(store)
     const open = new Set(this.tools(settings))
-    return new Set([...this.entries.values()].filter(entry => settings.feeds[entry.feed.id] !== true).flatMap(entry => entry.info.tools).filter(tool => !open.has(tool)))
+    const present = [...this.entries.values()].filter(entry => !isFeedOn(settings, entry.feed.id)).flatMap(entry => entry.info.tools)
+    const absent = Object.entries(knownFeeds).filter(([id]) => !this.entries.has(id) && !isFeedOn(settings, id)).flatMap(([, known]) => known.tools ?? [])
+    return new Set([...present, ...absent].filter(tool => !open.has(tool)))
   }
 
   /** 开着的来源怎么读上下文（两个会话的提示词）。 */
@@ -186,7 +191,7 @@ export class Feeds {
   }
 
   private enabled(settings: Settings): Entry[] {
-    return [...this.entries.values()].filter(entry => settings.feeds[entry.feed.id] === true)
+    return [...this.entries.values()].filter(entry => isFeedOn(settings, entry.feed.id))
   }
 
   /** 一个选项的候选；来源或选项不在时为 null。只留合规的前 500 个。 */
@@ -217,7 +222,7 @@ export class Feeds {
     try {
       const store = await this.store
       const { settings, cursors } = state(store)
-      if (settings.feeds[id] !== true) return
+      if (!isFeedOn(settings, id)) return
       const previous = cursors[id] ?? null
       // 只交回这个来源声明了的选项：撤掉的选项留在设置里的旧值不给
       const chosen = settings.feedOptions[id] ?? {}

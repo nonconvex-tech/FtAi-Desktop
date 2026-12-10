@@ -89,6 +89,8 @@ describe('本地准入', () => {
 
 describe('记录去向', () => {
   const batch = (...ids: string[]) => new Set(ids)
+  /** 用例里事件的来源（默认 chat）都开着。 */
+  const ON = { ...DEFAULT_SETTINGS, feeds: { chat: true } }
   it('开工单没给仓库时按 Git 事件的远程补上；给了的以它为准，聊天消息不补', async () => {
     const repo = mkdtempSync(join(tmpdir(), 'superagent-route-'))
     mkdirSync(join(repo, '.git'))
@@ -96,20 +98,32 @@ describe('记录去向', () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating', thread: 'git:github.com:ft/app!7' }), trigger('b', { status: 'evaluating', thread: 'git:github.com:ft/app:ci:n3' }),
       trigger('c', { status: 'evaluating', thread: 'git:github.com:ft/other#1' }), trigger('d', { status: 'evaluating' })])
-    const results = await applyRoute(store, { ...DEFAULT_SETTINGS, repos: [{ path: '/r' }, { path: repo }] }, batch('a', 'b', 'c', 'd'), ['a', 'b', 'c', 'd'].map(id => ({ trigger_id: id, kind: 'accept' as const, reason: '', title: id })), 5)
+    const results = await applyRoute(store, { ...ON, repos: [{ path: '/r' }, { path: repo }] }, batch('a', 'b', 'c', 'd'), ['a', 'b', 'c', 'd'].map(id => ({ trigger_id: id, kind: 'accept' as const, reason: '', title: id })), 5)
     expect(results.map(result => store.table('tickets').get(result.ticket_id!)!.repo)).toEqual([repo, repo, null, null])
   })
   it('列给模型的本地仓库不必勾选也能落工单', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating', thread: 'wecom:c1' })])
-    const results = await applyRoute(store, { ...DEFAULT_SETTINGS, repos: [{ path: '/r' }] }, batch('a'), [{ trigger_id: 'a', kind: 'accept', reason: '', title: 'A', repo: '/unchecked' }], 5, [{ path: '/r' }, { path: '/unchecked' }])
+    const results = await applyRoute(store, { ...ON, repos: [{ path: '/r' }] }, batch('a'), [{ trigger_id: 'a', kind: 'accept', reason: '', title: 'A', repo: '/unchecked' }], 5, [{ path: '/r' }, { path: '/unchecked' }])
     expect(store.table('tickets').get(results[0]!.ticket_id!)).toMatchObject({ repo: '/unchecked' })
   })
 
   it('自动模式开新工单即排队', async () => {
     const store = memoryStore()
     await seed(store, [trigger('a', { status: 'evaluating' })])
-    const results = await applyRoute(store, { ...DEFAULT_SETTINGS, mode: 'auto' }, batch('a'), [{ trigger_id: 'a', kind: 'accept', reason: '', title: 'A' }], 5)
+    const results = await applyRoute(store, { ...ON, mode: 'auto' }, batch('a'), [{ trigger_id: 'a', kind: 'accept', reason: '', title: 'A' }], 5)
     expect(store.table('tickets').get(results[0]!.ticket_id!)).toMatchObject({ status: 'queued' })
+  })
+
+  it('评估这一批时来源被关掉：不开工单、不转进工单，记为忽略', async () => {
+    const store = memoryStore()
+    await seed(store, [trigger('a', { status: 'evaluating' }), trigger('b', { status: 'evaluating', thread: 'chat:c2' })], [ticket('t1')])
+    const results = await applyRoute(store, DEFAULT_SETTINGS, batch('a', 'b'), [
+      { trigger_id: 'a', kind: 'accept', reason: '', title: 'A' },
+      { trigger_id: 'b', kind: 'attach', reason: '', ticket_id: 't1' },
+    ], 5)
+    expect(results.every(result => result.refused && !result.ticket_id)).toBe(true)
+    expect(['a', 'b'].map(id => store.table('triggers').get(id)!.status)).toEqual(['ignored', 'ignored'])
+    expect(store.table('tickets').get('t1')!.inbox).toEqual([])
   })
 })

@@ -72,6 +72,7 @@ export class Superagent extends TypertRemoteService {
     this.evaluator = this.store.then(store => new Evaluator(ctx, store, {
       git: host => this.git.client(host),
       feedTools: () => this.feeds.tools(state(store).settings),
+      blockedTools: () => this.feeds.blockedTools(store),
       hints: () => this.feeds.hints(state(store).settings),
       repos: () => this.localRepos(store),
       changed: () => this.changed(),
@@ -79,7 +80,7 @@ export class Superagent extends TypertRemoteService {
     this.executor = this.store.then(store => new Executor(ctx, store, {
       git: host => this.git.client(host),
       hints: () => this.feeds.hints(state(store).settings),
-      blockedTools: () => this.feeds.blockedTools(state(store).settings),
+      blockedTools: () => this.feeds.blockedTools(store),
       reassess: () => { void this.evaluator.then(evaluator => evaluator.kick(), () => {}) },
       changed: () => this.changed(),
     }))
@@ -230,6 +231,8 @@ export class Superagent extends TypertRemoteService {
     this.changed()
     // 刚打开的来源立刻读一轮（关着的跳过）
     this.feeds.tick()
+    // 刚关掉的来源：积压的待评估事件立刻记为忽略，不等下一条新事件
+    void this.evaluator.then(evaluator => evaluator.kick(), () => {})
     // 勾选的仓库变了，用到的地址随之变
     void this.refreshHosts().catch(() => {})
     return settings

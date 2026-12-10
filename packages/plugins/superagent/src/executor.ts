@@ -1,5 +1,5 @@
 /**
- * 执行：每个工单一个普通会话（侧栏里照常排、行上带主动助理的图标，工单结束后归档），在本地 worktree 里干活，「替我审批」预设，对外写入由关口直接拒绝。
+ * 执行：每个工单一个普通会话（侧栏里照常排、行上带主动助理的图标，工单结束后归档），在本地 worktree 里干活，「替我审批」预设，对外写入与读关着的来源（来源声明的工具）由关口直接拒绝。
  *
  * - 位置：同时跑的轮次最多 N 个（默认 3，不给用户设置），另留 1 个只给转进已有工单的后续事件；后续事件排在新工单前面。
  *   用户自己进会话对话不经这里，不占位置。
@@ -20,7 +20,7 @@ import type { HostClient } from './sources/hosting.ts'
 import { state, type Store } from './store.ts'
 import { commitAll, currentBranch, isDirty, pruneWorktrees, removeWorktreeKeepBranch, switchBase, unmergedCommits } from './git.ts'
 import { RETRY_MS } from './eval.ts'
-import { gitReadTool, handbackTool, outboundGuard, reportTool, switchBaseTool, type ReportInput } from './tools.ts'
+import { gitReadTool, handbackTool, outboundGuard, reportTool, sourceOffGuard, switchBaseTool, type ReportInput } from './tools.ts'
 import type { Ticket, TicketStatus, Trigger, UnappliedChanges } from './types.ts'
 
 /** 工单会话的权限预设：「替我审批」，审批请求交给审查者，后台运行时不停下来等人。 */
@@ -213,9 +213,8 @@ export class Executor {
       agentCtx.tools.register(gitReadTool(this.deps.git))
       // 没有仓库的工单没有 worktree，也就没有起点可换
       if (ticket.worktree) agentCtx.tools.register(switchBaseTool(base => this.switchBase(id, base)))
-      agentCtx.tools.guard(execution => this.deps.blockedTools().has(execution.name)
-        ? 'This message source is turned off in the proactive assistant settings. Do not read it; work with what you have.'
-        : outboundGuard(execution.arguments, execution.name), { failClosed: true })
+      // 先拦关着的来源的工具：它们多由别的插件全局注册、不受工单会话限制，按调用时的开关判断，用户中途关掉也立刻生效
+      agentCtx.tools.guard(execution => sourceOffGuard(this.deps.blockedTools(), execution.name) ?? outboundGuard(execution.arguments, execution.name), { failClosed: true })
       agentCtx.systemPrompt.section({ name: 'superagent-ticket', order: 900, text: () => workerPrompt(this.deps.hints()) })
     }
     if (ticket.sessionId) {

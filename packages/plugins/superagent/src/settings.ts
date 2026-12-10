@@ -70,3 +70,6 @@ export function validateSettings(input: unknown): Settings {
     execModel: model(value.execModel ?? null, 'execModel'),
   }
 }
+
+/** 来源在设置里开着：只有显式打开的才算，没设过的当关着。 */
+export const isFeedOn = (settings: Settings, id: string) => settings.feeds[id] === true
