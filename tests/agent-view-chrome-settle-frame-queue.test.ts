@@ -156,7 +156,8 @@ describe('场景 4：到点的那张照常受同一标签串行的约束', () =>
     expect(q.captures('t1'), '上一张还在途，到点的那张先排着').toEqual(['s1'])
 
     q.settleCapture('t1')
-    await q.barrier()
+    // 「补上了」是正向事件，等它出现；屏障只用来判断「没发生」（上一张收尾后要多走几步微任务才开始下一张）
+    await q.until(() => q.captures('t1').length >= 2)
     expect(q.captures('t1'), '上一张做完后补上到点的那一张').toEqual(['s1', 's1'])
   })
 })
