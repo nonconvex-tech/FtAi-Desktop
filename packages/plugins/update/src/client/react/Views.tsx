@@ -30,7 +30,7 @@ import {
 } from '@ftai/plugin-sdk/app'
 import { useInternalUser, type AppUpdateHostWorkStatus } from '@ftai/plugin-sdk-internal/app'
 import type { FeatureIcon, MessageScope } from '@ftai/plugin-sdk/features'
-import { pickReleaseNotes } from '../release-notes.ts'
+import { pickReleaseNotes, resolvePostUpdateReleaseNotes } from '../release-notes.ts'
 import { resolveSidebarStrip, updateProgress, type Updater, type UpdateSnapshot } from './runtime.ts'
 
 const formatVersion = (version: string) => !version || version.startsWith('v') ? version : `v${version}`
@@ -251,7 +251,13 @@ export function createViews(runtime: Updater, messages: MessageScope) {
       }
       const downloaded = state.totalBytes ? t('progressBytes', { downloaded: bytes(state.downloadedBytes), total: bytes(state.totalBytes) }) : state.downloadedBytes ? bytes(state.downloadedBytes) : t('preparingDownload')
       const postNotice = state.postUpdateNotice
-      const postNotes = postNotice ? pickReleaseNotes(postNotice.rawJson, postNotice.releaseNotes ?? undefined, scope.locale(), state.internal) : ''
+      const postNotes = resolvePostUpdateReleaseNotes(
+        postNotice,
+        state.currentVersion,
+        runtime.getBundledReleaseNotes(),
+        scope.locale(),
+        state.internal,
+      )
 
       const handleWaitForIdle = () => {
         runtime.startWaitForIdle()

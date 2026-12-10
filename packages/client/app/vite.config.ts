@@ -11,6 +11,7 @@ import tailwindcss from '@tailwindcss/vite'
 import { defineClientConfig } from '@ftai/plugin-sdk/vite'
 import { mergeConfig, normalizePath, type ConfigEnv, type Plugin, type UserConfig } from 'vite'
 import { firstPartyPluginDirs } from '../../../scripts/lib/plugin-runtime.mjs'
+import { loadBundledReleaseNotes } from '../../../scripts/lib/changelog.mjs'
 
 const repoRoot = join(import.meta.dirname, '..', '..', '..')
 const require = createRequire(import.meta.url)
@@ -20,6 +21,12 @@ const require = createRequire(import.meta.url)
  */
 const version = process.env.FTAI_APP_VERSION?.trim()
   || (require(join(repoRoot, 'package.json')) as { version: string }).version
+/**
+ * 当前版本固化的更新说明：构建期从 CHANGELOG.md 抽取当前版本的双语与内部说明并打进渲染包，
+ * 让「更新后查看本版更新说明」不依赖旧版本缓存或联网。下游发行版经 FTAI_APP_CHANGELOG_PATH 指定自己的 CHANGELOG.md。
+ */
+const changelogPath = process.env.FTAI_APP_CHANGELOG_PATH?.trim() || join(repoRoot, 'CHANGELOG.md')
+const bundledReleaseNotes = loadBundledReleaseNotes(changelogPath, version)
 const preset = defineClientConfig(import.meta.dirname)
 
 const PDFJS_ASSETS = 'virtual:pdfjs-assets'
@@ -120,6 +127,7 @@ export default (env: ConfigEnv): UserConfig => {
     },
     define: {
       __APP_VERSION__: JSON.stringify(version),
+      __APP_RELEASE_NOTES__: JSON.stringify(bundledReleaseNotes),
     },
     build: {
       // 依赖里的 "use client" 只对 RSC 有意义，CJS factory 产物不需要保留；Rolldown 逐条告警，每次构建多出两百行噪音

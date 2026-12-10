@@ -8,6 +8,12 @@ interface ImportMetaEnv {
 /** 由 packages/client/app/vite.config.ts 的 define 注入，与主进程共用同一 release。 */
 declare const __APP_VERSION__: string;
 
+/** 当前版本构建期固化的双语更新说明（源自 CHANGELOG.md 对应版本小节）；对应小节缺失时为 null。 */
+declare const __APP_RELEASE_NOTES__: {
+  readonly notesLocalized: Readonly<Record<string, string>>;
+  readonly notesLocalizedInternal?: Readonly<Record<string, string>>;
+} | null;
+
 interface ImportMeta {
   readonly env: ImportMetaEnv;
 }

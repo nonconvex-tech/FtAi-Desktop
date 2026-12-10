@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+
 // CHANGELOG.md 是更新说明的唯一内容源：发布流水线抽取版本小节后写入更新清单
 // （electron-updater 的 latest-mac.yml / latest.yml 与 Tauri 桥接用的 latest.json）
 // 与 GitLab Release。解析器故意保持严格，宁可让标签流水线失败，也不要发出一条
@@ -102,6 +104,23 @@ export function extractUpdateNotes(content, version) {
     notesLocalized: extractReleaseNotes(content, version),
     notesLocalizedInternal: extractReleaseNotes(content, version, { includeInternal: true }),
   };
+}
+
+/**
+ * 从指定 CHANGELOG.md 抽取当前版本的双语更新说明，供构建期固化进客户端包。
+ * 开发期或开源仓库尚未写入对应版本小节时返回 null，不阻断本地构建；正式发版由 release 流水线的校验严格拦截。
+ *
+ * @param {string} changelogPath CHANGELOG.md 路径
+ * @param {string} version 目标版本号
+ * @returns {{ notesLocalized: Record<string, string>, notesLocalizedInternal: Record<string, string> } | null}
+ */
+export function loadBundledReleaseNotes(changelogPath, version) {
+  if (!changelogPath || !version || !existsSync(changelogPath)) return null;
+  try {
+    return extractUpdateNotes(readFileSync(changelogPath, "utf8"), version);
+  } catch {
+    return null;
+  }
 }
 
 /**
