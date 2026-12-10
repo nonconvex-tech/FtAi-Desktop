@@ -9,17 +9,22 @@
 //! - 找出处在「命令位置」的词：按 `;`、`&&`、`||`、`|`、`&`、换行、子 shell、`$( )`、反引号切段，去掉每段开头的变量赋值、
 //!   shell 关键字（含 `function 名`、`coproc`）与包装命令（`env`、`sudo`、`xargs`、`timeout`、`taskpolicy`、
 //!   `launchctl asuser` 等），取第一个词的 basename；`sh -c` / `bash -lc` 等的脚本、`eval` 的参数、喂给 shell 的
-//!   heredoc、`tmux` / `screen` 的参数递归再判。只在参数里出现（`grep`、`echo` 的参数）的不算。
+//!   heredoc、`tmux` / `screen` 的参数递归再判。只在参数里出现（`grep`、`echo` 的参数）的不算；case 的模式与 `(( … ))`
+//!   里的算术也不是命令。
 //! - osascript / osacompile 的正文（`-e`、heredoc、here-string、管道前 echo / printf 的参数）与脚本文件内容，以及
-//!   python、perl、ruby、node、php 的内联代码，按同一套判法看（[`ui_automation_in_code`]）。命令位置上有 osascript 时，
-//!   整条文本（含先写进文件再执行的脚本）也这样看。
-//! - 看不出的从严：程序名要到执行时才知道（变量、命令替换、通配）或嵌套超过上限时，整条文本里出现被拦的命令就拦；
-//!   osascript 的脚本来源看不出（下载、读入、继承来的标准输入、换过目录之后的相对路径）时交给调用方按看不出处理。
-//! - 解析不求与 bash 完全一致：看不懂的地方宁可多切出命令位置、宁可多拦，但只提到这些名字的命令不拦。
+//!   python、perl、ruby、node、php 的内联代码（按本条命令里的赋值展开变量），按同一套判法看（[`ui_automation_in_code`]）。
+//!   命令位置上有 osascript 时，整条文本（含先写进文件再执行的脚本）也这样看。
+//! - 看不出的从严：程序名要到执行时才知道（变量、命令替换、通配，含 `sh -c`、`eval` 的脚本里带展开）或嵌套、步数超过
+//!   上限时，整条文本里出现被拦的命令就拦；osascript 的脚本来源看不出（下载、读入、继承来的标准输入、换过目录之后的
+//!   相对路径）时交给调用方按看不出处理。
+//! - 解析不求与 bash 完全一致：看不懂的地方宁可多切出命令位置、宁可多拦，但只提到这些名字的命令不拦。跟着管道找来源
+//!   按段记忆、总步数有上限，刻意构造的长命令也很快判完。
 
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-use crate::shell_words::{ShellDialect, is_assignment};
+use crate::shell_words::ShellDialect;
 
 /// 命令里经 shell 操作或查看界面的成分（归电脑操控，命令行不许做）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,91 +69,183 @@ pub fn ui_automation_in_script(source: &[u8]) -> Option<UiAutomation> {
     let Ok(text) = std::str::from_utf8(source) else {
         return Some(UiAutomation::UncheckableScript);
     };
-    ui_automation_in_code(text, true)
+    ui_automation_in_code(text, CodeKind::Script)
 }
 
 // ── 正文的判法 ─────────────────────────────────────────────────────────────────
 
 /// 发键鼠事件的 CoreGraphics 接口（小写，按词比）。
-const INPUT_APIS: [&str; 8] = [
+const INPUT_APIS: &[&str] = &[
     "cgeventpost",
     "cgeventposttopid",
+    "cgeventposttopsn",
     "cgeventcreatekeyboardevent",
     "cgeventcreatemouseevent",
     "cgeventcreatescrollwheelevent",
     "cgeventcreatescrollwheelevent2",
     "cgpostkeyboardevent",
     "cgpostmouseevent",
+    "cgwarpmousecursorposition",
 ];
 
-/// 截屏的接口（小写，按词比）。
-const SCREEN_APIS: [&str; 4] = [
-    "cgdisplaycreateimage",
-    "cgwindowlistcreateimage",
-    "cgwindowlistcreateimagefromarray",
-    "scscreenshotmanager",
-];
+/// 模拟键鼠的 Python 库（小写，按词比）。
+const INPUT_LIBRARIES: &[&str] = &["pyautogui", "pynput"];
+
+/// 截屏、录屏的接口（小写，按词比）。
+const SCREEN_APIS: &[&str] = &["scscreenshotmanager", "avcapturescreeninput"];
+
+/// 截屏接口的名字前缀（小写）：`CGDisplayCreateImageForRect`、`CGWindowListCreateImageFromArray` 这类变体都算。
+const SCREEN_API_PREFIXES: &[&str] = &["cgdisplaycreateimage", "cgwindowlistcreateimage"];
+
+/// 截屏的 Python 库（小写，按词比；PIL 的 `ImageGrab` 是模块名）。
+const SCREEN_LIBRARIES: &[&str] = &["imagegrab", "pyscreeze"];
+
+/// 一段代码是谁要执行的：决定怎样算点名 System Events，以及再加载别的脚本算不算看不出。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CodeKind {
+    /// osascript / osacompile 的正文与脚本文件内容
+    Script,
+    /// 命令位置上有 osascript 时整条命令的其余文字（可能先写进文件再执行）：点名的认法同 Script，不看再加载
+    Around,
+    /// 解释器的内联代码与喂给解释器的代码：标识符、数据键里拼出的 system events 不算点名
+    Program,
+}
 
 /// 一段要执行的代码（osascript 的正文与脚本文件内容、解释器的内联代码）里的成分，几种都有时依次取靠前的：
 /// - 点名 System Events → SystemEvents；
-/// - 按词出现 screencapture、截屏接口，或让 QuickTime Player 开始录屏 → ScreenCapture；
-/// - 按词出现 cliclick、发键鼠事件的接口 → InputTool（代码能经 `do shell script`、`subprocess` 等跑 shell 命令）；
-/// - `osascript` 时另把再加载别的脚本（`run script`、`load script`，或经 shell 再调 osascript / osacompile）当作看不出：
-///   真正执行的内容不在这段里。
-fn ui_automation_in_code(text: &str, osascript: bool) -> Option<UiAutomation> {
+/// - 按词出现 screencapture、截屏接口与库，或让 QuickTime Player 开始录屏 → ScreenCapture；
+/// - 按词出现 cliclick、发键鼠事件的接口与库 → InputTool（代码能经 `do shell script`、`subprocess` 等跑 shell 命令）；
+/// - osascript 的正文与脚本文件另把再加载别的脚本（`run script`、`load script`、脚本库 `use script` / `tell script`、
+///   JXA 的 `Library(…)`，或经 shell 再调 osascript / osacompile）当作看不出：真正执行的内容不在这段里。
+fn ui_automation_in_code(text: &str, kind: CodeKind) -> Option<UiAutomation> {
     let lower = text.to_lowercase();
-    let words = words_of(&lower);
-    let has = |word: &str| words.iter().any(|candidate| *candidate == word);
+    let words = word_spans(&lower);
+    let has = |word: &str| words.iter().any(|span| span.text == word);
+    let has_any = |names: &[&str]| names.iter().any(|&name| has(name));
     let has_sequence = |sequence: &[&str]| {
         words.windows(sequence.len()).any(|window| {
             window
                 .iter()
                 .zip(sequence)
-                .all(|(candidate, expected)| candidate == expected)
+                .all(|(span, expected)| span.text == *expected)
         })
     };
-    if names_system_events(&lower, &words) {
+    let names = match kind {
+        CodeKind::Script | CodeKind::Around => names_system_events(&lower, &words),
+        CodeKind::Program => names_system_events_plainly(&lower, &words),
+    };
+    if names {
         return Some(UiAutomation::SystemEvents);
     }
     let quicktime =
         has_sequence(&["quicktime", "player"]) || lower.contains("com.apple.quicktimeplayerx");
     let records_screen =
         quicktime && (has_sequence(&["new", "screen", "recording"]) || has("newscreenrecording"));
-    if has("screencapture") || SCREEN_APIS.iter().any(|api| has(api)) || records_screen {
+    let screen_api = words.iter().any(|span| {
+        SCREEN_API_PREFIXES
+            .iter()
+            .any(|prefix| span.text.starts_with(prefix))
+    });
+    if has("screencapture")
+        || has_any(SCREEN_APIS)
+        || screen_api
+        || has_any(SCREEN_LIBRARIES)
+        || records_screen
+    {
         return Some(UiAutomation::ScreenCapture);
     }
-    if has("cliclick") || INPUT_APIS.iter().any(|api| has(api)) {
+    if has("cliclick") || has_any(INPUT_APIS) || has_any(INPUT_LIBRARIES) {
         return Some(UiAutomation::InputTool);
     }
+    if kind != CodeKind::Script {
+        return None;
+    }
+    // JXA 的 `Library("名")` 加载脚本库
+    let library = words
+        .iter()
+        .any(|span| span.text == "library" && lower[span.end..].trim_start().starts_with('('));
     let loads_other_scripts = has("osascript")
         || has("osacompile")
         || has_sequence(&["run", "script"])
-        || has_sequence(&["load", "script"]);
-    (osascript && loads_other_scripts).then_some(UiAutomation::UncheckableScript)
+        || has_sequence(&["load", "script"])
+        || has_sequence(&["use", "script"])
+        || has_sequence(&["tell", "script"])
+        || library;
+    loads_other_scripts.then_some(UiAutomation::UncheckableScript)
+}
+
+/// 文本里的一个词与它的字节位置。
+struct Span<'t> {
+    text: &'t str,
+    start: usize,
+    end: usize,
 }
 
 /// 小写文本里按非字母数字切开的词：`/usr/sbin/screencapture` 里有 screencapture，`ScreenCaptureKit` 里没有。
-fn words_of(lower: &str) -> Vec<&str> {
-    lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|word| !word.is_empty())
-        .collect()
+fn word_spans(lower: &str) -> Vec<Span<'_>> {
+    let mut spans = Vec::new();
+    let mut start = None;
+    // 只按 ASCII 字母数字切：切点都落在 ASCII 字符上，是合法的字符边界
+    for (at, byte) in lower.bytes().enumerate() {
+        match (byte.is_ascii_alphanumeric(), start) {
+            (true, None) => start = Some(at),
+            (false, Some(from)) => {
+                spans.push(Span {
+                    text: &lower[from..at],
+                    start: from,
+                    end: at,
+                });
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(from) = start {
+        spans.push(Span {
+            text: &lower[from..],
+            start: from,
+            end: lower.len(),
+        });
+    }
+    spans
 }
 
-/// 小写文本是否点名 System Events：名字（含拼接写法 `"System " & "Events"`：相邻两个词恰好是 system 与 events）、包标识
-/// `com.apple.systemevents`，或四字符签名（`application id "sevs"`）。
-fn names_system_events(lower: &str, words: &[&str]) -> bool {
+/// osascript 的正文是否点名 System Events：名字（含拼接写法 `"System " & "Events"`：相邻两个词恰好是 system 与 events）、
+/// 包标识 `com.apple.systemevents`，或四字符签名（`application id "sevs"`）。
+fn names_system_events(lower: &str, words: &[Span]) -> bool {
     lower.contains("systemevents")
-        || words
-            .windows(2)
-            .any(|pair| matches!((pair[0], pair[1]), ("system", "events") | ("id", "sevs")))
+        || words.windows(2).any(|pair| {
+            matches!(
+                (pair[0].text, pair[1].text),
+                ("system", "events") | ("id", "sevs")
+            )
+        })
+}
+
+/// 解释器代码是否点名 System Events：只认用空白隔开的名字、包标识 `com.apple.systemevents` 与 `id "sevs"`（中间只有空白、
+/// 引号与转义）。`system_events`、`systemEvents`、`["system"]["events"]` 这类标识符与数据键是代码自己的名字，不是在点名应用。
+fn names_system_events_plainly(lower: &str, words: &[Span]) -> bool {
+    lower.contains("com.apple.systemevents")
+        || words.windows(2).any(|pair| {
+            let gap = &lower[pair[0].end..pair[1].start];
+            match (pair[0].text, pair[1].text) {
+                ("system", "events") => gap.chars().all(char::is_whitespace),
+                ("id", "sevs") => {
+                    gap.contains(['"', '\''])
+                        && gap
+                            .chars()
+                            .all(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '\\'))
+                }
+                _ => false,
+            }
+        })
 }
 
 /// 文本里按词出现 `word`（小写）。
 fn mentions_word(text: &str, word: &str) -> bool {
-    words_of(&text.to_lowercase())
+    word_spans(&text.to_lowercase())
         .iter()
-        .any(|candidate| *candidate == word)
+        .any(|span| span.text == word)
 }
 
 /// 几种成分同时出现时的先后：点名 System Events 最先，看不出最后。
@@ -164,8 +261,16 @@ fn rank(found: UiAutomation) -> u8 {
 // ── 判定 ───────────────────────────────────────────────────────────────────────
 
 /// 递归再判内层脚本（`sh -c`、`eval`、`env -S`、喂给 shell 的 heredoc）的层数上限，以及跟着管道、命令替换找脚本来源的
-/// 步数上限：正常命令不超过两三层，上限只为防止故意构造的深层嵌套耗尽栈。超过时按看不出处理。
+/// 层数上限：正常命令不超过两三层，上限只为防止故意构造的深层嵌套耗尽栈。超过时按看不出处理。
 const MAX_DEPTH: usize = 16;
+
+/// 一次判定里再判内层脚本、跟着管道与命令替换找来源的总步数上限（整条命令连同内层脚本一起算）：正常命令只用几十步，上限
+/// 只为让刻意构造的写法也很快判完。用完后来源按看不出处理，程序名按看不出兜底。
+const MAX_STEPS: usize = 10_000;
+
+/// 与被拦程序无关的普通程序名：程序名的通配模式连它们也能匹配时（如 `*`、`[a-z]*`）模式太宽，不当作点名了哪个被拦程序，
+/// 只按看不出的程序名兜底。
+const UNRELATED_PROGRAMS: [&str; 6] = ["a", "ls", "cat", "make", "true", "python3"];
 
 /// 会把 `-c` 后的字符串或标准输入当脚本执行的 shell。
 const SHELLS: [&str; 8] = ["sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish"];
@@ -224,24 +329,28 @@ impl Sources {
 }
 
 /// 一条命令文本里找到的东西（含它递归展开的内层脚本）。
-#[derive(Default)]
 struct Findings {
+    dialect: ShellDialect,
+    /// 整条判定剩下的步数（见 [`MAX_STEPS`]），各层文本的 [`Trace`] 共用
+    budget: Rc<Cell<usize>>,
     /// 命令位置上出现过 osascript 或 osacompile
     osascript: bool,
     screencapture: bool,
     cliclick: bool,
     automator: bool,
-    /// 有程序名要到执行时才知道（变量、命令替换、通配、zsh 的 `=命令`），或扫描、嵌套超过上限
+    /// 有程序名要到执行时才知道（变量、命令替换、通配、zsh 的 `=命令`、脚本里带展开），或扫描、嵌套、步数超过上限
     hidden: bool,
     /// 命令全文、内层脚本、heredoc 正文与去掉引号和转义后的词
     texts: Vec<String>,
     /// osascript / osacompile 写在命令里的正文
     scripts: Vec<String>,
-    /// 解释器的内联代码
+    /// 解释器的内联代码与喂给解释器的代码
     code: Vec<String>,
     /// osascript / osacompile 正文之外的来源，变量在 [`Findings::settle`] 里展开
     origins: Vec<Origin>,
-    /// 本条命令里赋过值的变量：赋的字面值与值里的来源（`read`、循环变量的值看不出）
+    /// 解释器代码里引用的变量等来源，在 [`Findings::settle`] 里展开（只取字面值，不读文件）
+    code_origins: Vec<Origin>,
+    /// 本条命令里赋过值的变量：赋的字面值与值里的来源（`read`、循环变量、数组的值看不出）
     variables: HashMap<String, Sources>,
     /// osascript / osacompile 在命令文本之外要读的脚本
     external: Vec<ExternalScript>,
@@ -251,31 +360,79 @@ struct Findings {
 #[derive(Clone, Copy)]
 struct Context<'p, 'a> {
     parsed: &'p Parser<'a>,
+    trace: &'p Trace,
     /// 是内层脚本（`sh -c` 的脚本、`eval` 的参数等）：位置参数来自外层，看不出
     inner: bool,
 }
 
+/// 一段命令文本里找来源时的记忆与步数。
+struct Trace {
+    /// 每段命令（按换没换过目录分开）从标准输入读到的东西：管道里同一段只往前找一次
+    stdin: RefCell<HashMap<(usize, bool), Sources>>,
+    budget: Rc<Cell<usize>>,
+}
+
+impl Trace {
+    /// 走一步；步数用完时为 false。
+    fn step(&self) -> bool {
+        step(&self.budget)
+    }
+}
+
+/// 从剩下的步数里扣一步；已经用完时为 false。
+fn step(budget: &Cell<usize>) -> bool {
+    let left = budget.get();
+    if left == 0 {
+        return false;
+    }
+    budget.set(left - 1);
+    true
+}
+
 impl Findings {
     fn of(command: &str, dialect: ShellDialect) -> Findings {
-        let mut findings = Findings::default();
-        findings.scan(command, dialect, false, 0);
+        let mut findings = Findings {
+            dialect,
+            budget: Rc::new(Cell::new(MAX_STEPS)),
+            osascript: false,
+            screencapture: false,
+            cliclick: false,
+            automator: false,
+            hidden: false,
+            texts: Vec::new(),
+            scripts: Vec::new(),
+            code: Vec::new(),
+            origins: Vec::new(),
+            code_origins: Vec::new(),
+            variables: HashMap::new(),
+            external: Vec::new(),
+        };
+        findings.scan(command, false, 0);
         findings.settle();
+        // 步数用完时有的地方没有跟进去：程序名一并按看不出兜底
+        findings.hidden |= findings.budget.get() == 0;
         findings
     }
 
-    /// 判一段命令文本：整条命令，或 `sh -c` 的脚本这类内层文本（`changed` 是它开始前有没有换过目录）。
-    fn scan(&mut self, text: &str, dialect: ShellDialect, changed: bool, depth: usize) {
+    /// 判一段命令文本：整条命令，或 `sh -c` 的脚本这类内层文本（`changed` 是它开始前有没有换过目录）。返回这段文本里有没有
+    /// 换目录（`eval` 的参数换了目录，外层之后的命令也受影响）；没有判完时按换过算。
+    fn scan(&mut self, text: &str, changed: bool, depth: usize) -> bool {
         self.texts.push(text.to_owned());
-        if depth > MAX_DEPTH {
+        if depth > MAX_DEPTH || !step(&self.budget) {
             self.hidden = true;
-            return;
+            return true;
         }
         let chars: Vec<char> = text.chars().collect();
-        let parsed = Parser::parse(&chars, dialect);
+        let parsed = Parser::parse(&chars, self.dialect);
         self.hidden |= parsed.overflow;
         self.texts.extend(parsed.texts.iter().cloned());
+        let trace = Trace {
+            stdin: RefCell::new(HashMap::new()),
+            budget: Rc::clone(&self.budget),
+        };
         let cx = Context {
             parsed: &parsed,
+            trace: &trace,
             inner: depth > 0,
         };
         // 按在文本里出现的先后处理：`cd` 影响同一层与内层里它之后的命令
@@ -290,11 +447,13 @@ impl Findings {
             }
             let resolved = resolved(&simple.words);
             self.hidden |= resolved.hidden;
-            for script in &resolved.scripts {
-                self.scan(script, dialect, here, depth + 1);
+            for (script, chdir) in &resolved.scripts {
+                self.scan(script, here || *chdir, depth + 1);
             }
             for invocation in &resolved.invocations {
                 let args = invocation.args;
+                // `env -C`、`sudo -D` 只让它包着的这条命令换目录
+                let here = here || invocation.chdir;
                 match invocation.name.as_str() {
                     "osascript" | "osacompile" => {
                         self.osascript = true;
@@ -304,9 +463,16 @@ impl Findings {
                     "cliclick" => self.cliclick = true,
                     "automator" => self.automator = true,
                     "cd" | "pushd" | "popd" => changed_in[simple.scope] = true,
-                    "eval" => self.scan(&joined(args), dialect, here, depth + 1),
+                    "eval" => {
+                        // 参数里有展开时，要执行的程序到执行时才知道
+                        self.hidden |= args.iter().any(|word| word.opaque);
+                        // eval 在当前 shell 里执行：里面的 cd 对之后的命令同样生效
+                        if self.scan(&joined(args), here, depth + 1) {
+                            changed_in[simple.scope] = true;
+                        }
+                    }
                     "export" | "local" | "declare" | "typeset" | "readonly" => {
-                        for word in args.iter().filter(|word| is_assignment(&word.text)) {
+                        for word in args.iter().filter(|word| assignment(&word.text).is_some()) {
                             self.assign(cx, word, here);
                         }
                     }
@@ -331,15 +497,19 @@ impl Findings {
                             self.read_into(variable);
                         }
                     }
-                    name if SHELLS.contains(&name) => match shell_script(args) {
-                        ShellScript::Inline(script) => self.scan(script, dialect, here, depth + 1),
-                        ShellScript::Stdin => {
+                    name if SHELLS.contains(&name) => {
+                        let script = shell_script(name, args);
+                        for (text, word) in script.inline {
+                            // 脚本里有展开时，要执行的程序到执行时才知道
+                            self.hidden |= word.opaque;
+                            self.scan(text, here, depth + 1);
+                        }
+                        if script.stdin {
                             for body in stdin_text(cx, index, here, 0).bodies {
-                                self.scan(&body, dialect, here, depth + 1);
+                                self.scan(&body, here, depth + 1);
                             }
                         }
-                        ShellScript::File => {}
-                    },
+                    }
                     name => {
                         if let Some(options) = interpreter(name) {
                             self.interpreter_code(cx, index, invocation, options, here);
@@ -348,17 +518,24 @@ impl Findings {
                 }
             }
         }
+        changed_in.contains(&true)
     }
 
-    /// 记下一个变量赋值（`名=值`）：值的字面部分当作正文，值里的命令替换与变量另看来源。
+    /// 记下一个变量赋值（`名=值`、`名+=值`）：值的字面部分当作正文，值里的命令替换与变量另看来源。数组元素 `名[下标]=值`
+    /// 的值看不出；数组赋值 `名=(…)` 在解析时已标成看不出。
     fn assign(&mut self, cx: Context, word: &Word, changed: bool) {
-        let Some((name, value)) = word.text.split_once('=') else {
+        let Some(assignment) = assignment(&word.text) else {
             return;
         };
-        let mut sources = expansion_sources(cx, &word.expansions, changed, 0);
-        sources.bodies.push(value.to_owned());
+        let sources = if assignment.element {
+            Sources::unknown()
+        } else {
+            let mut sources = expansion_sources(cx, &word.expansions, changed, 0);
+            sources.bodies.push(assignment.value.to_owned());
+            sources
+        };
         self.variables
-            .entry(name.to_owned())
+            .entry(assignment.name.to_owned())
             .or_default()
             .extend(sources);
     }
@@ -409,7 +586,8 @@ impl Findings {
         }
     }
 
-    /// 解释器的内联代码：`-c`、`-e` 这类选项的值，或从 heredoc、here-string、echo / printf 管道读进来的代码。
+    /// 解释器的内联代码：`-c`、`-e` 这类选项的值，或从 heredoc、here-string、echo / printf 管道读进来的代码；其中引用的
+    /// 变量留到 [`Findings::settle`] 按本条命令里的赋值展开。
     fn interpreter_code(
         &mut self,
         cx: Context,
@@ -418,38 +596,66 @@ impl Findings {
         options: &InterpreterOptions,
         changed: bool,
     ) {
-        match inline_code(invocation.args, options) {
-            InlineCode::Code(code) => self.code.extend(code),
-            // 经 xargs 时标准输入给了 xargs
-            InlineCode::Stdin if !invocation.via_xargs => {
-                self.code.extend(stdin_text(cx, index, changed, 0).bodies);
+        let sources = match inline_code(invocation.args, options) {
+            InlineCode::Code(code) => {
+                let mut sources = Sources::default();
+                for (text, word) in code {
+                    sources.bodies.push(text.to_owned());
+                    sources.extend(expansion_sources(cx, &word.expansions, changed, 0));
+                }
+                sources
             }
-            _ => {}
-        }
+            // 经 xargs 时标准输入给了 xargs
+            InlineCode::Stdin if !invocation.via_xargs => stdin_text(cx, index, changed, 0),
+            _ => return,
+        };
+        self.code.extend(sources.bodies);
+        self.code_origins.extend(sources.origins);
     }
 
     /// 扫完整条命令后展开正文里引用的变量：本条命令里赋过值的按赋值处理（字面值当正文，值里的来源照算），没赋过值的是
-    /// 宿主环境里的值（每次 bash 调用都是新 shell），当普通文本。每个变量只展开一次，自引用（`S="$S …"`）不会打转。
+    /// 宿主环境里的值（每次 bash 调用都是新 shell），当普通文本。解释器代码只取展开出的字面值。
     fn settle(&mut self) {
-        let mut pending = std::mem::take(&mut self.origins);
-        let mut expanded: Vec<String> = Vec::new();
+        let origins = std::mem::take(&mut self.origins);
+        let (scripts, external) = self.expand(origins);
+        self.scripts.extend(scripts);
+        // 本条命令给 HOME 赋过值时，`~` 展开成什么要看执行时
+        let home_assigned = self.variables.contains_key("HOME");
+        self.external
+            .extend(external.into_iter().map(|script| match script {
+                ExternalScript::File(path) if home_assigned && path.starts_with('~') => {
+                    ExternalScript::Unknown
+                }
+                script => script,
+            }));
+        let origins = std::mem::take(&mut self.code_origins);
+        let (code, _) = self.expand(origins);
+        self.code.extend(code);
+    }
+
+    /// 展开一组来源里的变量，返回展开出的字面值与正文之外的脚本来源。每个变量只展开一次，自引用（`S="$S …"`）不会打转。
+    fn expand(&self, origins: Vec<Origin>) -> (Vec<String>, Vec<ExternalScript>) {
+        let mut pending = origins;
+        let mut bodies = Vec::new();
+        let mut scripts = Vec::new();
+        let mut expanded: HashSet<String> = HashSet::new();
         let mut next = 0;
         while let Some(origin) = pending.get(next).cloned() {
             next += 1;
             match origin {
-                Origin::Script(script) => self.external.push(script),
+                Origin::Script(script) => scripts.push(script),
                 Origin::Variable(name) => {
-                    if expanded.contains(&name) {
+                    if !expanded.insert(name.clone()) {
                         continue;
                     }
                     if let Some(sources) = self.variables.get(&name) {
-                        self.scripts.extend(sources.bodies.iter().cloned());
+                        bodies.extend(sources.bodies.iter().cloned());
                         pending.extend(sources.origins.iter().cloned());
                     }
-                    expanded.push(name);
                 }
             }
         }
+        (bodies, scripts)
     }
 
     fn verdict(&self) -> Option<UiAutomation> {
@@ -469,18 +675,18 @@ impl Findings {
             found.extend(
                 self.texts
                     .iter()
-                    .filter_map(|text| ui_automation_in_code(text, false)),
+                    .filter_map(|text| ui_automation_in_code(text, CodeKind::Around)),
             );
         }
         found.extend(
             self.scripts
                 .iter()
-                .filter_map(|script| ui_automation_in_code(script, true)),
+                .filter_map(|script| ui_automation_in_code(script, CodeKind::Script)),
         );
         found.extend(
             self.code
                 .iter()
-                .filter_map(|code| ui_automation_in_code(code, false)),
+                .filter_map(|code| ui_automation_in_code(code, CodeKind::Program)),
         );
         if self.hidden {
             found.extend(self.hidden_program());
@@ -493,7 +699,7 @@ impl Findings {
         let mentions = |word: &str| self.texts.iter().any(|text| mentions_word(text, word));
         let names_system_events = self.texts.iter().any(|text| {
             let lower = text.to_lowercase();
-            names_system_events(&lower, &words_of(&lower))
+            names_system_events(&lower, &word_spans(&lower))
         });
         if (mentions("osascript") || mentions("osacompile")) && names_system_events {
             return Some(UiAutomation::SystemEvents);
@@ -522,6 +728,20 @@ fn changed_directory(
     outer
 }
 
+/// 一段命令是否刚读到 `case 词 in`（前面可以有 `if`、`do` 这类关键字）。只在最后一个词是 `in` 时才往前看，整段仍是线性的。
+fn opens_case(words: &[Word]) -> bool {
+    let unquoted = |word: &Word, text: &str| !word.quoted && word.text == text;
+    let [.., case, _, keyword] = words else {
+        return false;
+    };
+    if !unquoted(keyword, "in") || !unquoted(case, "case") {
+        return false;
+    }
+    words[..words.len() - 3]
+        .iter()
+        .all(|word| !word.quoted && KEYWORDS.contains(&word.text.as_str()))
+}
+
 /// 变量名：字母或下划线开头，其后是字母、数字、下划线。
 fn is_name(text: &str) -> bool {
     let mut chars = text.chars();
@@ -529,6 +749,32 @@ fn is_name(text: &str) -> bool {
         .next()
         .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// 一个变量赋值。
+struct Assignment<'t> {
+    name: &'t str,
+    value: &'t str,
+    /// 数组元素 `名[下标]=值`
+    element: bool,
+}
+
+/// 变量赋值：`名=值`、追加 `名+=值`、数组元素 `名[下标]=值`（`名=(…)` 的数组在这里只看到 `名=`）。
+fn assignment(text: &str) -> Option<Assignment<'_>> {
+    let (left, value) = text.split_once('=')?;
+    let left = left.strip_suffix('+').unwrap_or(left);
+    let (name, element) = match left.split_once('[') {
+        Some((name, subscript)) => (name, subscript.ends_with(']')),
+        None => (left, false),
+    };
+    if left.contains('[') && !element {
+        return None;
+    }
+    is_name(name).then_some(Assignment {
+        name,
+        value,
+        element,
+    })
 }
 
 /// `printf -v 名 …` 写入的变量。
@@ -556,14 +802,24 @@ struct Invocation<'w> {
     args: &'w [Word],
     /// 经 `xargs` 执行：参数还要从标准输入补上
     via_xargs: bool,
+    /// 包装命令让它换到别的目录执行（`env -C`、`sudo -D`）
+    chdir: bool,
+}
+
+/// 包着一条命令的那些包装命令带来的影响。
+#[derive(Clone, Copy, Default)]
+struct Wrapping {
+    xargs: bool,
+    chdir: bool,
 }
 
 /// 一段命令实际执行的东西。
 #[derive(Default)]
 struct Resolved<'w> {
     invocations: Vec<Invocation<'w>>,
-    /// 包装命令把命令写成字符串的（`env -S`、`su -c`、`watch`、`tmux`、`screen`）：当作脚本再判
-    scripts: Vec<String>,
+    /// 包装命令把命令写成字符串的（`env -S`、`su -c`、`watch`、`tmux`、`screen`、`launchctl submit -p`）：当作脚本再判；
+    /// 另记执行前有没有换目录
+    scripts: Vec<(String, bool)>,
     /// 程序名要到执行时才知道，或包装层数超过上限
     hidden: bool,
 }
@@ -571,19 +827,19 @@ struct Resolved<'w> {
 /// 一段命令实际执行的程序（见 [`resolve`]）。
 fn resolved(words: &[Word]) -> Resolved<'_> {
     let mut resolved = Resolved::default();
-    resolve(words, false, &mut resolved, 0);
+    resolve(words, Wrapping::default(), &mut resolved, 0);
     resolved
 }
 
 /// 一段命令实际执行的程序：去掉变量赋值、shell 关键字与包装命令后的第一个词；`find -exec` 里的命令另算一个。程序名看不出时
-/// 记为 hidden；它是通配模式时按模式匹配被拦的程序名，匹配上就按那个程序算。
-fn resolve<'w>(words: &'w [Word], via_xargs: bool, resolved: &mut Resolved<'w>, depth: usize) {
+/// 记为 hidden；它是通配模式时按模式匹配被拦的程序名，匹配上（且模式没有宽到连无关的程序名也匹配）就按那个程序算。
+fn resolve<'w>(words: &'w [Word], wrapping: Wrapping, resolved: &mut Resolved<'w>, depth: usize) {
     if depth > MAX_DEPTH {
         resolved.hidden = true;
         return;
     }
     let mut rest = skip_assignments(words);
-    let mut via_xargs = via_xargs;
+    let mut wrapping = wrapping;
     loop {
         let Some((first, args)) = rest.split_first() else {
             return;
@@ -592,14 +848,18 @@ fn resolve<'w>(words: &'w [Word], via_xargs: bool, resolved: &mut Resolved<'w>, 
             resolved.hidden = true;
             if first.pattern {
                 let pattern = program_name(&first.text);
-                if let Some(blocked) = BLOCKED_PROGRAMS
+                let loose = UNRELATED_PROGRAMS
                     .iter()
-                    .find(|blocked| glob_matches(&pattern, blocked))
-                {
+                    .any(|name| glob_matches(&pattern, name));
+                let blocked = BLOCKED_PROGRAMS
+                    .iter()
+                    .find(|blocked| glob_matches(&pattern, blocked));
+                if let Some(blocked) = blocked.filter(|_| !loose) {
                     resolved.invocations.push(Invocation {
                         name: (*blocked).to_owned(),
                         args,
-                        via_xargs,
+                        via_xargs: wrapping.xargs,
+                        chdir: wrapping.chdir,
                     });
                 }
             }
@@ -628,11 +888,18 @@ fn resolve<'w>(words: &'w [Word], via_xargs: bool, resolved: &mut Resolved<'w>, 
         }
         match unwrap(&name, args) {
             Unwrapped::Command(inner) => {
-                via_xargs |= name == "xargs";
+                wrapping.xargs |= name == "xargs";
+                // 包着的命令是参数的尾部，前面的是包装命令自己的选项
+                wrapping.chdir |= changes_directory(&name, &args[..args.len() - inner.len()]);
                 rest = skip_assignments(inner);
             }
             Unwrapped::Scripts(scripts) => {
-                resolved.scripts.extend(scripts);
+                // 写成字符串的命令里有展开时，要执行的程序到执行时才知道
+                resolved.hidden |= args.iter().any(|word| word.opaque);
+                let chdir = wrapping.chdir || changes_directory(&name, args);
+                resolved
+                    .scripts
+                    .extend(scripts.into_iter().map(|script| (script, chdir)));
                 return;
             }
             Unwrapped::Nothing => return,
@@ -641,17 +908,33 @@ fn resolve<'w>(words: &'w [Word], via_xargs: bool, resolved: &mut Resolved<'w>, 
                 resolved.invocations.push(Invocation {
                     name,
                     args,
-                    via_xargs,
+                    via_xargs: wrapping.xargs,
+                    chdir: wrapping.chdir,
                 });
                 if find {
                     for inner in find_exec_commands(args) {
-                        resolve(inner, via_xargs, resolved, depth + 1);
+                        resolve(inner, wrapping, resolved, depth + 1);
                     }
                 }
                 return;
             }
         }
     }
+}
+
+/// 包装命令的选项是否让它包着的命令换到别的目录执行：`env -C 目录` / `--chdir`、`sudo -D 目录` / `--chdir`。短选项成簇时
+/// 只要簇里有这个字母就算（宁可多算）。
+fn changes_directory(name: &str, options: &[Word]) -> bool {
+    let letter = match name {
+        "env" => 'C',
+        "sudo" => 'D',
+        _ => return false,
+    };
+    options.iter().any(|word| {
+        let text = word.text.as_str();
+        let short = text.len() > 1 && text.starts_with('-') && !text.starts_with("--");
+        text == "--chdir" || text.starts_with("--chdir=") || (short && text.contains(letter))
+    })
 }
 
 /// 程序名要到执行时才知道：含变量或命令替换、不加引号的通配或花括号展开（`[`、`[[` 是 test 命令，除外），或 zsh 的
@@ -666,7 +949,7 @@ fn is_hidden(word: &Word) -> bool {
 fn assignments(words: &[Word]) -> &[Word] {
     let count = words
         .iter()
-        .take_while(|word| is_assignment(&word.text))
+        .take_while(|word| assignment(&word.text).is_some())
         .count();
     &words[..count]
 }
@@ -920,14 +1203,27 @@ fn after_options<'w>(args: &'w [Word], short_values: &str, long_values: &[&str])
 }
 
 /// `launchctl asuser UID 命令…`、`launchctl bsexec PID 命令…`、`launchctl submit … -- 命令…`；其他子命令不执行命令行
-/// 给的程序。
+/// 给的程序。`submit -p 程序` 时执行的是 `-p` 给的程序，`--` 之后从 argv[0] 起，第一个只是进程名：拼成一条命令再判。
 fn launchctl_command(args: &[Word]) -> Unwrapped<'_> {
     match args.first().map(|word| word.text.as_str()) {
         Some("asuser" | "bsexec") => command(args.get(2..).unwrap_or_default()),
-        Some("submit") => match args.iter().position(|word| word.text == "--") {
-            Some(at) => command(&args[at + 1..]),
-            None => Unwrapped::Nothing,
-        },
+        Some("submit") => {
+            let end = args.iter().position(|word| word.text == "--");
+            let options = &args[..end.unwrap_or(args.len())];
+            let program = options
+                .iter()
+                .position(|word| word.text == "-p")
+                .and_then(|at| options.get(at + 1));
+            match (program, end) {
+                (Some(program), Some(at)) => {
+                    let argv = args.get(at + 2..).unwrap_or_default();
+                    Unwrapped::Scripts(vec![format!("{} {}", program.text, joined(argv))])
+                }
+                (Some(program), None) => Unwrapped::Scripts(vec![program.text.clone()]),
+                (None, Some(at)) => command(&args[at + 1..]),
+                (None, None) => Unwrapped::Nothing,
+            }
+        }
         _ => Unwrapped::Program,
     }
 }
@@ -960,7 +1256,7 @@ fn env_command(args: &[Word]) -> Unwrapped<'_> {
             continue;
         }
         // 单独的 `-` 同 `-i`
-        if text == "-" || is_assignment(text) {
+        if text == "-" || assignment(text).is_some() {
             i += 1;
             continue;
         }
@@ -1053,20 +1349,21 @@ fn joined(words: &[Word]) -> String {
         .join(" ")
 }
 
-/// shell 这次执行的脚本从哪来。
-enum ShellScript<'w> {
-    /// `-c` 后的字符串
-    Inline(&'w str),
-    /// 标准输入（没有脚本参数，或 `-s`、`-`）
-    Stdin,
-    /// 脚本文件（不在本模块的范围里）
-    File,
+/// shell 这次执行的脚本从哪来；都不是时执行的是脚本文件（不在本模块的范围里）。
+struct ShellScript<'w> {
+    /// `-c` 后的字符串与 fish 的 `-C` 启动命令（连写在选项里的是词的一部分），与它所在的词
+    inline: Vec<(&'w str, &'w Word)>,
+    /// 从标准输入读脚本（没有脚本参数，或 `-s`、`-`）
+    stdin: bool,
 }
 
 /// `sh` / `bash` 等的参数：`-c`（可与别的字母成簇，如 `-lc`）之后的第一个参数是脚本；没有 `-c` 时第一个参数是脚本文件，
-/// 没有参数或带 `-s` 时从标准输入读。选项簇里每个 `o` / `O` 各带一个值（`-o pipefail`、`-euo pipefail`）。
-fn shell_script(args: &[Word]) -> ShellScript<'_> {
-    let (mut inline, mut stdin) = (false, false);
+/// 没有参数或带 `-s` 时从标准输入读。选项簇里每个 `o` / `O` 各带一个值（`-o pipefail`、`-euo pipefail`）。fish 的
+/// `-C` / `--init-command` 是启动时先执行的命令。
+fn shell_script<'w>(name: &str, args: &'w [Word]) -> ShellScript<'w> {
+    let fish = name == "fish";
+    let mut inline = Vec::new();
+    let (mut command, mut stdin) = (false, false);
     let mut i = 0;
     while let Some(word) = args.get(i) {
         let text = word.text.as_str();
@@ -1081,12 +1378,28 @@ fn shell_script(args: &[Word]) -> ShellScript<'_> {
         }
         // fish 的长写法
         if let Some(script) = text.strip_prefix("--command=") {
-            return ShellScript::Inline(script);
+            inline.push((script, word));
+            return ShellScript {
+                inline,
+                stdin: false,
+            };
         }
         if text == "--command" {
-            inline = true;
+            command = true;
             i += 1;
             break;
+        }
+        if fish && let Some(script) = text.strip_prefix("--init-command=") {
+            inline.push((script, word));
+            i += 1;
+            continue;
+        }
+        if fish && text == "--init-command" {
+            if let Some(next) = args.get(i + 1) {
+                inline.push((next.text.as_str(), next));
+            }
+            i += 2;
+            continue;
         }
         if matches!(text, "--rcfile" | "--init-file") {
             i += 2;
@@ -1097,22 +1410,38 @@ fn shell_script(args: &[Word]) -> ShellScript<'_> {
             continue;
         }
         if text.len() > 1 && (text.starts_with('-') || text.starts_with('+')) {
-            if text.starts_with('-') {
-                inline |= text.contains('c');
-                stdin |= text.contains('s');
+            i += 1;
+            if let Some(cluster) = text.strip_prefix('-') {
+                command |= cluster.contains('c');
+                stdin |= cluster.contains('s');
+                if fish && let Some(at) = cluster.find('C') {
+                    let attached = &cluster[at + 1..];
+                    if !attached.is_empty() {
+                        inline.push((attached, word));
+                    } else if let Some(next) = args.get(i) {
+                        inline.push((next.text.as_str(), next));
+                        i += 1;
+                    }
+                    continue;
+                }
             }
-            let values = text.chars().filter(|c| matches!(c, 'o' | 'O')).count();
-            i += 1 + values;
+            i += text.chars().filter(|c| matches!(c, 'o' | 'O')).count();
             continue;
         }
         break;
     }
-    match args.get(i) {
-        Some(script) if inline => ShellScript::Inline(&script.text),
-        _ if inline => ShellScript::File,
-        _ if stdin => ShellScript::Stdin,
-        Some(_) => ShellScript::File,
-        None => ShellScript::Stdin,
+    if command {
+        if let Some(script) = args.get(i) {
+            inline.push((script.text.as_str(), script));
+        }
+        return ShellScript {
+            inline,
+            stdin: false,
+        };
+    }
+    ShellScript {
+        inline,
+        stdin: stdin || args.get(i).is_none(),
     }
 }
 
@@ -1122,6 +1451,8 @@ fn shell_script(args: &[Word]) -> ShellScript<'_> {
 struct InterpreterOptions {
     /// 后面跟内联代码的短选项：代码连写在后面，或是下一个词
     code: &'static str,
+    /// 代码选项不连写代码：簇里有它们时代码是下一个词（node 的 `-pe`、`-ep` 是 `-p` 与 `-e` 连写）
+    code_next: bool,
     /// 带值的短选项：值连写在后面，或是下一个词
     value: &'static str,
     /// 簇里它之后的字符都是它的值（可以没有）
@@ -1138,6 +1469,7 @@ struct InterpreterOptions {
 
 static PYTHON: InterpreterOptions = InterpreterOptions {
     code: "c",
+    code_next: false,
     value: "WX",
     attached: "",
     digits: "",
@@ -1148,6 +1480,7 @@ static PYTHON: InterpreterOptions = InterpreterOptions {
 
 static PERL: InterpreterOptions = InterpreterOptions {
     code: "eE",
+    code_next: false,
     value: "I",
     attached: "CDdFiMmVx",
     digits: "0l",
@@ -1159,6 +1492,7 @@ static PERL: InterpreterOptions = InterpreterOptions {
 static RUBY: InterpreterOptions = InterpreterOptions {
     // ruby 的 `-E` 是编码，当作代码看也只会多看一段文字
     code: "eE",
+    code_next: false,
     value: "CIr",
     attached: "FiKTWx",
     digits: "0",
@@ -1169,6 +1503,7 @@ static RUBY: InterpreterOptions = InterpreterOptions {
 
 static NODE: InterpreterOptions = InterpreterOptions {
     code: "ep",
+    code_next: true,
     value: "Cr",
     attached: "",
     digits: "",
@@ -1188,6 +1523,7 @@ static NODE: InterpreterOptions = InterpreterOptions {
 static PHP: InterpreterOptions = InterpreterOptions {
     // `-B`、`-R`、`-E` 也是逐行处理时执行的代码
     code: "BERr",
+    code_next: false,
     value: "cdtz",
     attached: "",
     digits: "",
@@ -1218,16 +1554,16 @@ fn interpreter(name: &str) -> Option<&'static InterpreterOptions> {
 }
 
 /// 解释器这次执行的代码从哪来。
-enum InlineCode {
-    /// 写在选项里的代码
-    Code(Vec<String>),
+enum InlineCode<'w> {
+    /// 写在选项里的代码（连写在选项后的是词的一部分）与它所在的词
+    Code(Vec<(&'w str, &'w Word)>),
     /// 标准输入（没有脚本参数，或脚本参数是 `-`）
     Stdin,
     /// 脚本文件、模块等（不读）
     Elsewhere,
 }
 
-fn inline_code(args: &[Word], options: &InterpreterOptions) -> InlineCode {
+fn inline_code<'w>(args: &'w [Word], options: &InterpreterOptions) -> InlineCode<'w> {
     let mut code = Vec::new();
     let mut elsewhere = false;
     let mut i = 0;
@@ -1245,10 +1581,10 @@ fn inline_code(args: &[Word], options: &InterpreterOptions) -> InlineCode {
             };
             if options.long_code.contains(&name) {
                 match value {
-                    Some(value) => code.push(value.to_owned()),
+                    Some(value) => code.push((value, word)),
                     None => {
                         if let Some(next) = args.get(i) {
-                            code.push(next.text.clone());
+                            code.push((next.text.as_str(), next));
                             i += 1;
                         }
                     }
@@ -1264,16 +1600,22 @@ fn inline_code(args: &[Word], options: &InterpreterOptions) -> InlineCode {
         i += 1;
         // 跳到这里之前的字符是上一个选项的数字值
         let mut skip_to = 0;
+        // 簇里有不连写代码的代码选项：簇读完后下一个词是代码
+        let mut code_next = false;
         for (at, letter) in cluster.char_indices() {
             if at < skip_to {
                 continue;
             }
             let rest = &cluster[at + letter.len_utf8()..];
+            if options.code.contains(letter) && options.code_next {
+                code_next = true;
+                continue;
+            }
             if options.code.contains(letter) {
                 if !rest.is_empty() {
-                    code.push(rest.to_owned());
+                    code.push((rest, word));
                 } else if let Some(next) = args.get(i) {
-                    code.push(next.text.clone());
+                    code.push((next.text.as_str(), next));
                     i += 1;
                 }
                 break;
@@ -1295,6 +1637,10 @@ fn inline_code(args: &[Word], options: &InterpreterOptions) -> InlineCode {
                 let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
                 skip_to = at + letter.len_utf8() + digits;
             }
+        }
+        if code_next && let Some(next) = args.get(i) {
+            code.push((next.text.as_str(), next));
+            i += 1;
         }
     }
     if !code.is_empty() {
@@ -1371,22 +1717,29 @@ fn script_source(args: &[Word], compile: bool) -> ScriptSource<'_> {
 }
 
 /// 一段命令从标准输入读到的代码：heredoc 与 `<<<` 的正文、`< 文件`、管道前一段的输出。段首直接读、没有任何来源时，标准
-/// 输入是从外面继承来的（子 shell、命令组、内层脚本、工具给的输入），看不出。
+/// 输入是从外面继承来的（子 shell、命令组、内层脚本、工具给的输入），看不出。每段只往前找一次（记在 [`Trace`] 里）。
 fn stdin_text(cx: Context, index: usize, changed: bool, depth: usize) -> Sources {
-    if depth > MAX_DEPTH {
-        return Sources::unknown();
+    let key = (index, changed);
+    if let Some(sources) = cx.trace.stdin.borrow().get(&key) {
+        return sources.clone();
     }
-    let simple = &cx.parsed.simples[index];
-    match (&simple.input, simple.piped_from) {
-        (Some(Input::File(word)), _) => Sources::script(locate(word, changed)),
-        (Some(Input::Inline { text, expansions }), _) => {
-            let mut sources = expansion_sources(cx, expansions, changed, depth);
-            sources.bodies.push(text.clone());
-            sources
+    let sources = if depth > MAX_DEPTH || !cx.trace.step() {
+        Sources::unknown()
+    } else {
+        let simple = &cx.parsed.simples[index];
+        match (&simple.input, simple.piped_from) {
+            (Some(Input::File(word)), _) => Sources::script(locate(word, changed)),
+            (Some(Input::Inline { text, expansions }), _) => {
+                let mut sources = expansion_sources(cx, expansions, changed, depth);
+                sources.bodies.push(text.clone());
+                sources
+            }
+            (Some(Input::Unknown), _) | (None, None) => Sources::unknown(),
+            (None, Some(previous)) => producer_text(cx, previous, changed, depth + 1),
         }
-        (Some(Input::Unknown), _) | (None, None) => Sources::unknown(),
-        (None, Some(previous)) => producer_text(cx, previous, changed, depth + 1),
-    }
+    };
+    cx.trace.stdin.borrow_mut().insert(key, sources.clone());
+    sources
 }
 
 /// 管道里前一段输出的代码：`echo` / `printf` 的参数写在命令里（参数里的展开另看来源）；`cat 文件…` 是那些文件；其他程序
@@ -1429,7 +1782,8 @@ fn producer_text(cx: Context, index: usize, changed: bool, depth: usize) -> Sour
     }
 }
 
-/// `cat` 输出的文件；cat 的选项都不带值，没有文件参数或是 `-` 时读它自己的标准输入。
+/// `cat` 输出的文件；cat 的选项都不带值，没有文件参数或是 `-` 时读它自己的标准输入。有好几个 `-` 时只有第一个读到标准
+/// 输入的内容，之后的读到的已是结尾。
 fn cat_sources(cx: Context, index: usize, args: &[Word], changed: bool, depth: usize) -> Sources {
     let files: Vec<&Word> = args
         .iter()
@@ -1439,11 +1793,13 @@ fn cat_sources(cx: Context, index: usize, args: &[Word], changed: bool, depth: u
         return stdin_text(cx, index, changed, depth);
     }
     let mut sources = Sources::default();
+    let mut stdin_read = false;
     for word in files {
-        if word.text == "-" {
-            sources.extend(stdin_text(cx, index, changed, depth));
-        } else {
+        if word.text != "-" {
             sources.origins.push(Origin::Script(locate(word, changed)));
+        } else if !stdin_read {
+            stdin_read = true;
+            sources.extend(stdin_text(cx, index, changed, depth));
         }
     }
     sources
@@ -1459,10 +1815,10 @@ fn words_sources(cx: Context, words: &[Word], changed: bool, depth: usize) -> So
 }
 
 /// 一段文字里执行时才展开的部分从哪来：命令替换见 [`substitution_sources`]；变量留到 [`Findings::settle`] 按赋值展开；
-/// 位置参数在最外层的命令里是空的，在内层脚本里来自外层的参数，看不出。
+/// 位置参数在最外层的命令里是空的，在内层脚本里来自外层的参数，看不出；跟不进去的（间接引用、数组赋值、嵌套太深）看不出。
 fn expansion_sources(cx: Context, expansions: &Expansions, changed: bool, depth: usize) -> Sources {
     let mut sources = Sources::default();
-    if expansions.unparsed {
+    if expansions.unknown {
         sources.extend(Sources::unknown());
     }
     for &scope in &expansions.substitutions {
@@ -1483,15 +1839,14 @@ fn expansion_sources(cx: Context, expansions: &Expansions, changed: bool, depth:
 /// 一个命令替换输出的东西从哪来：内层只有一条命令时，`cat 文件…` 是那些文件，echo / printf 与只输出短文本的命令看参数里
 /// 的展开（echo / printf 的参数也算正文）；其他程序（下载、读入、管道、多条命令等）看不出。
 fn substitution_sources(cx: Context, scope: usize, changed: bool, depth: usize) -> Sources {
-    if depth > MAX_DEPTH {
+    if depth > MAX_DEPTH || !cx.trace.step() {
         return Sources::unknown();
     }
-    let mut simples = cx
-        .parsed
-        .simples
+    let parsed = cx.parsed;
+    let mut simples = parsed.scopes[scope]
         .iter()
-        .enumerate()
-        .filter(|(_, simple)| simple.scope == scope && !simple.is_empty());
+        .map(|&index| (index, &parsed.simples[index]))
+        .filter(|(_, simple)| !simple.is_empty());
     let (Some((index, simple)), None) = (simples.next(), simples.next()) else {
         return Sources::unknown();
     };
@@ -1513,11 +1868,11 @@ fn substitution_sources(cx: Context, scope: usize, changed: bool, depth: usize) 
     }
 }
 
-/// 命令里写的脚本路径。看不出的情形：含变量等展开；带引号的 `~`（不展开）与 `~用户`；`/dev/` 下的文件描述符与设备（读到的不是
-/// 按路径找得到的那个文件）；同一作用域里换过目录之后的相对路径（跟着 `cd` 推算容易与真正执行时对不上：管道里的 cd 不生效，
-/// 前一条失败时 cd 不执行）。
+/// 命令里写的脚本路径。看不出的情形：含变量等展开（含 `$HOME`）或通配；带引号的 `~`（不展开）与 `~用户`；`/dev/` 下的文件
+/// 描述符与设备（读到的不是按路径找得到的那个文件）；同一作用域里换过目录之后的相对路径（跟着 `cd` 推算容易与真正执行时
+/// 对不上：管道里的 cd 不生效，前一条失败时 cd 不执行）。本条命令给 HOME 赋过值时的 `~` 在 [`Findings::settle`] 里改判。
 fn locate(word: &Word, changed: bool) -> ExternalScript {
-    if word.opaque {
+    if word.opaque || word.pattern {
         return ExternalScript::Unknown;
     }
     let path = &word.text;
@@ -1560,15 +1915,15 @@ struct Expansions {
     substitutions: Vec<usize>,
     /// 引用的变量名（位置参数是数字、`@`、`*`）
     variables: Vec<String>,
-    /// 嵌套太深、没有解析的命令替换
-    unparsed: bool,
+    /// 有跟不进去的展开：间接引用 `${!名}`、数组赋值 `名=(…)` 的元素、嵌套太深没有解析的命令替换
+    unknown: bool,
 }
 
 impl Expansions {
     fn absorb(&mut self, other: Expansions) {
         self.substitutions.extend(other.substitutions);
         self.variables.extend(other.variables);
-        self.unparsed |= other.unparsed;
+        self.unknown |= other.unknown;
     }
 }
 
@@ -1585,6 +1940,8 @@ struct Word {
     pattern: bool,
     /// 以不加引号的 `~` 开头，到第一个 `/` 之前都没有引号：执行时按主目录展开
     tilde: bool,
+    /// 还在开头的 `~` 之后、第一个不加引号的 `/` 之前
+    tilde_open: bool,
     expansions: Expansions,
 }
 
@@ -1592,9 +1949,10 @@ impl Word {
     /// 接下来的一段带引号或转义。
     fn quote(&mut self) {
         self.quoted = true;
-        // `~` 之后、第一个 `/` 之前出现引号时不按主目录展开
-        if !self.text.contains('/') {
+        // `~` 之后、第一个 `/` 之前出现引号时不按主目录展开。只看标记，不在每段引号处重新扫一遍词
+        if self.tilde_open {
             self.tilde = false;
+            self.tilde_open = false;
         }
     }
 
@@ -1677,8 +2035,13 @@ struct Parser<'a> {
     simples: Vec<Simple>,
     /// 每个作用域的上一层
     parents: Vec<Option<usize>>,
+    /// 每个作用域里的命令段（解析完后按 `simples` 建）
+    scopes: Vec<Vec<usize>>,
     /// 去掉引号与转义后的词与 heredoc 正文
     texts: Vec<String>,
+    /// 往前看 `((` 是不是算术时还能看的字符数：用完后一律不当算术（按子 shell、命令替换解析，只会多切出命令），整段解析
+    /// 仍是线性的
+    lookahead: usize,
 }
 
 impl<'a> Parser<'a> {
@@ -1695,9 +2058,16 @@ impl<'a> Parser<'a> {
             overflow: false,
             simples: Vec::new(),
             parents: vec![None],
+            scopes: Vec::new(),
             texts: Vec::new(),
+            lookahead: chars.len().saturating_mul(2).saturating_add(1024),
         };
         parser.list(0, End::Text);
+        let mut scopes = vec![Vec::new(); parser.parents.len()];
+        for (index, simple) in parser.simples.iter().enumerate() {
+            scopes[simple.scope].push(index);
+        }
+        parser.scopes = scopes;
         parser
     }
 
@@ -1751,7 +2121,7 @@ impl<'a> Parser<'a> {
     fn substitution(&mut self, expansions: &mut Expansions, scope: usize, end: End) {
         match self.nested(scope, end) {
             Some(inner) => expansions.substitutions.push(inner),
-            None => expansions.unparsed = true,
+            None => expansions.unknown = true,
         }
     }
 
@@ -1759,6 +2129,8 @@ impl<'a> Parser<'a> {
     fn list(&mut self, scope: usize, end: End) {
         let mut current = self.begin(scope, None);
         let mut heredocs: Vec<Heredoc> = Vec::new();
+        // 这一串里读过 `case … in`、还没读到 `esac` 的 case 个数
+        let mut cases = 0usize;
         while let Some(c) = self.peek(0) {
             match c {
                 // 续行：行末的转义字符连同换行一起去掉，等于空白
@@ -1769,13 +2141,17 @@ impl<'a> Parser<'a> {
                     self.read_heredocs(&mut heredocs);
                     current = self.next(current, scope, false);
                 }
-                // 含 `;;`、`;&` 等 case 分支的结尾
+                // `;;`、`;&`、`;;&` 是 case 分支的结尾，之后又是模式
                 ';' => {
                     self.pos += 1;
+                    let branch_end = matches!(self.peek(0), Some(';' | '&'));
                     while matches!(self.peek(0), Some(';' | '&')) {
                         self.pos += 1;
                     }
                     current = self.next(current, scope, false);
+                    if branch_end && cases > 0 && self.case_patterns(scope, end, &mut heredocs) {
+                        cases -= 1;
+                    }
                 }
                 '&' if self.peek(1) == Some('>') => {
                     self.redirect(current, scope, end, true, &mut heredocs);
@@ -1796,6 +2172,17 @@ impl<'a> Parser<'a> {
                 }
                 // 子 shell：自成一段（`f() { … }` 里 `()` 之后的 `{` 也从新的一段开始）
                 '(' => {
+                    // `((…))` 是算术命令（`if ((n > 1))`、`for ((i = 0; …))`），不是两层子 shell
+                    if self.peek(1) == Some('(') {
+                        let start = self.pos + 2;
+                        if let Some(close) = self.arithmetic_end(start) {
+                            if !self.simples[current].is_empty() {
+                                current = self.next(current, scope, false);
+                            }
+                            self.arithmetic(start, close, scope);
+                            continue;
+                        }
+                    }
                     if !self.simples[current].is_empty() {
                         current = self.next(current, scope, false);
                     }
@@ -1833,13 +2220,138 @@ impl<'a> Parser<'a> {
                         self.redirect(current, scope, end, stdin, &mut heredocs);
                         continue;
                     }
-                    let word = self.word(scope, end);
-                    if !word.is_blank() {
-                        self.simples[current].words.push(word);
+                    let mut word = self.word(scope, end);
+                    if word.is_blank() {
+                        continue;
+                    }
+                    // 数组赋值 `名=(…)`：括号里是元素，不是子 shell
+                    if self.peek(0) == Some('(')
+                        && word.text.ends_with('=')
+                        && assignment(&word.text).is_some()
+                    {
+                        self.array(&mut word, scope);
+                    }
+                    let words = &mut self.simples[current].words;
+                    // 命令位置上的 `esac` 结束最近的 case
+                    if cases > 0 && words.is_empty() && !word.quoted && word.text == "esac" {
+                        cases -= 1;
+                    }
+                    words.push(word);
+                    // `case 词 in` 之后到 `)` 是模式，不是命令
+                    if opens_case(&self.simples[current].words) {
+                        current = self.next(current, scope, false);
+                        if !self.case_patterns(scope, end, &mut heredocs) {
+                            cases += 1;
+                        }
                     }
                 }
             }
         }
+    }
+
+    /// case 的模式（`pos` 在 `in` 或分支结尾 `;;` 之后）：读掉开头可有的 `(`、各个模式与 `|`，到 `)` 为止。模式不是命令，
+    /// 里面的命令替换照常解析。遇到 `esac` 时读掉它并返回 true；遇到不是模式的字符（`;`、`&`、`<` 等）时停下，交回外层。
+    fn case_patterns(&mut self, scope: usize, end: End, heredocs: &mut Vec<Heredoc>) -> bool {
+        let mut first = true;
+        while let Some(c) = self.peek(0) {
+            match c {
+                c if c == self.escape && self.peek(1) == Some('\n') => self.advance(2),
+                ' ' | '\t' | '\r' => self.pos += 1,
+                '\n' => {
+                    self.pos += 1;
+                    self.read_heredocs(heredocs);
+                }
+                '#' => {
+                    while self.peek(0).is_some_and(|c| c != '\n') {
+                        self.pos += 1;
+                    }
+                }
+                '(' if first => {
+                    self.pos += 1;
+                    first = false;
+                }
+                '|' => {
+                    self.pos += 1;
+                    first = false;
+                }
+                ')' => {
+                    self.pos += 1;
+                    return false;
+                }
+                _ => {
+                    let start = self.pos;
+                    let word = self.word(scope, end);
+                    if self.pos == start {
+                        return false;
+                    }
+                    if first && !word.quoted && word.text == "esac" {
+                        return true;
+                    }
+                    first = false;
+                }
+            }
+        }
+        false
+    }
+
+    /// `((` 之后（`start`）的算术是否在 `))` 处结束：返回结尾第一个 `)` 的位置。括号配不上（`((a) b)` 是两层子 shell）或往前
+    /// 看的预算用完时为 None。
+    fn arithmetic_end(&mut self, start: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        let mut at = start;
+        while at < self.limit {
+            if self.lookahead == 0 {
+                return None;
+            }
+            self.lookahead -= 1;
+            match self.chars[at] {
+                c if c == self.escape => at += 1,
+                '(' => depth += 1,
+                ')' if depth > 0 => depth -= 1,
+                ')' => return (at + 1 < self.limit && self.chars[at + 1] == ')').then_some(at),
+                _ => {}
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// 算术 `(( … ))` 的内容（`start..close`）：不是命令，只解析里面的命令替换（照常判；算术的结果只是数字，不当正文）。`pos`
+    /// 移到结尾的 `))` 之后。
+    fn arithmetic(&mut self, start: usize, close: usize, scope: usize) {
+        if self.nesting >= MAX_NESTING {
+            self.overflow = true;
+        } else {
+            self.nesting += 1;
+            self.expansions(start, close, scope);
+            self.nesting -= 1;
+        }
+        self.pos = (close + 2).min(self.limit);
+    }
+
+    /// 数组赋值 `名=(…)` 的元素（`pos` 在 `(` 上）：读成词，里面的命令替换照常解析；元素的值执行时才定，记为跟不进去。
+    fn array(&mut self, word: &mut Word, scope: usize) {
+        self.pos += 1;
+        while let Some(c) = self.peek(0) {
+            match c {
+                ')' => {
+                    self.pos += 1;
+                    break;
+                }
+                c if c == self.escape && self.peek(1) == Some('\n') => self.advance(2),
+                ' ' | '\t' | '\r' | '\n' => self.pos += 1,
+                _ => {
+                    let start = self.pos;
+                    let element = self.word(scope, End::Paren);
+                    word.expansions.absorb(element.expansions);
+                    // `;`、`|` 这类不成词的字符：跳过，免得原地打转
+                    if self.pos == start {
+                        self.pos += 1;
+                    }
+                }
+            }
+        }
+        word.expansions.unknown = true;
     }
 
     /// 读一个重定向（`pos` 在 `<`、`>` 或 `&>` 上）。目标里的命令替换照常解析。
@@ -2049,8 +2561,10 @@ impl<'a> Parser<'a> {
                 _ => {
                     if c == '~' && word.is_blank() {
                         word.tilde = true;
+                        word.tilde_open = true;
                     }
                     match c {
+                        '/' => word.tilde_open = false,
                         '*' | '?' | '[' => word.pattern = true,
                         '{' => open_brace = true,
                         '}' if open_brace => word.pattern = true,
@@ -2109,10 +2623,16 @@ impl<'a> Parser<'a> {
     /// 按 ANSI-C 转义解码。
     fn dollar(&mut self, word: &mut Word, scope: usize, in_double: bool) {
         match self.peek(1) {
-            // `$((…))` 是算术展开：结果是数字，里面的命令照常解析
+            // `$((…))` 是算术展开：结果是数字，只解析里面的命令替换；括号配不上时（`$((a) b)`）是命令替换里套子 shell
             Some('(') if self.peek(2) == Some('(') => {
-                self.pos += 2;
-                self.nested(scope, End::Paren);
+                let start = self.pos + 3;
+                match self.arithmetic_end(start) {
+                    Some(close) => self.arithmetic(start, close, scope),
+                    None => {
+                        self.pos += 2;
+                        self.substitution(&mut word.expansions, scope, End::Paren);
+                    }
+                }
                 word.opaque = true;
             }
             Some('(') => {
@@ -2123,7 +2643,11 @@ impl<'a> Parser<'a> {
             Some('{') => {
                 self.pos += 2;
                 word.opaque = true;
-                // 变量名在开头（`${!名}`、`${#名}` 也按这个名字算）
+                // 间接引用 `${!名}` 取的是另一个变量，执行时才知道是哪个
+                if self.peek(0) == Some('!') {
+                    word.expansions.unknown = true;
+                }
+                // 变量名在开头（`${#名}` 也按这个名字算）
                 let mut offset = usize::from(matches!(self.peek(0), Some('!' | '#')));
                 let mut name = String::new();
                 while let Some(c) = self

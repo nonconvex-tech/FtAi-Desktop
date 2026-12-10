@@ -254,7 +254,7 @@ fn ui_automation_reason(found: UiAutomation) -> &'static str {
             "This command captures or records the screen (screencapture, a screen recording, or capture calls through an interpreter or CoreGraphics). Screen capture is never allowed from the shell, in any permission mode. Do not retry it or use another command or script to capture the screen. If you have a tool made for screenshots, use it; otherwise tell the user this step cannot be done."
         }
         UiAutomation::UncheckableScript => {
-            "This command runs a script whose content cannot be checked: an osascript script that is compiled, missing, unreadable, piped in, built at run time or loads another script, or an Automator workflow. Such scripts are never allowed from the shell, in any permission mode. Do not retry it or use another command or script to run it. If you have a tool made for this task, use it; otherwise tell the user this step cannot be done."
+            "This command runs a script whose content cannot be checked: an osascript script that is compiled, missing, unreadable, piped in, built at run time or loads another script, or an Automator workflow. Such scripts are never allowed from the shell, in any permission mode. To make a script checkable, pass its text with osascript -e, or give a text file by absolute path and set workdir instead of using cd. If you have a tool made for this task, use it; otherwise tell the user this step cannot be done."
         }
     }
 }
