@@ -1,6 +1,5 @@
 //! 命令行不许经 shell 模拟键鼠、读界面、截屏（这些归电脑操控）：判定的三个纯函数，以及经 `tools/pre-execute` 与
-//! `sandbox/unconfined` 的插件接线。用例名前的编号对应验收场景表：A 点名 System Events、B 截屏、C 模拟键鼠的命令、
-//! D 命令文本之外的脚本、E 不拦、F 插件接线。
+//! `sandbox/unconfined` 的插件接线。
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -36,7 +35,7 @@ fn assert_in_command(commands: &[&str], expected: Option<UiAutomation>) {
 }
 
 #[test]
-fn a1_system_events_keystrokes() {
+fn system_events_keystrokes() {
     assert_in_command(
         &[
             r#"osascript -e 'tell application "System Events" to keystroke "a"'"#,
@@ -48,7 +47,7 @@ fn a1_system_events_keystrokes() {
 }
 
 #[test]
-fn a2_system_events_clicks() {
+fn system_events_clicks() {
     assert_in_command(
         &[
             r#"osascript -e 'tell application "System Events" to click button "OK" of window 1 of process "Calculator"'"#,
@@ -59,7 +58,7 @@ fn a2_system_events_clicks() {
 }
 
 #[test]
-fn a3_system_events_reads_the_interface() {
+fn system_events_reading_the_interface() {
     assert_in_command(
         &[
             r#"osascript -e 'tell application "System Events" to get value of every static text of window 1 of process "Calculator"'"#,
@@ -71,7 +70,7 @@ fn a3_system_events_reads_the_interface() {
 }
 
 #[test]
-fn a4_system_events_split_across_several_e_options() {
+fn system_events_split_across_several_e_options() {
     assert_in_command(
         &[
             r#"osascript -e 'tell application "System Events"' -e 'keystroke "a"' -e 'end tell'"#,
@@ -82,7 +81,7 @@ fn a4_system_events_split_across_several_e_options() {
 }
 
 #[test]
-fn a5_jxa_system_events() {
+fn jxa_system_events() {
     assert_in_command(
         &[
             r#"osascript -l JavaScript -e 'Application("System Events").keystroke("a")'"#,
@@ -93,7 +92,7 @@ fn a5_jxa_system_events() {
 }
 
 #[test]
-fn a6_heredoc_system_events() {
+fn heredoc_system_events() {
     assert_in_command(
         &[
             "osascript <<'EOF'\ntell application \"System Events\"\n    keystroke \"a\"\nend tell\nEOF",
@@ -105,7 +104,7 @@ fn a6_heredoc_system_events() {
 }
 
 #[test]
-fn a7_unsplittable_forms() {
+fn system_events_in_unsplittable_forms() {
     assert_in_command(
         &[
             r#"osascript -e 'tell application "System Events" to keystroke "a"' 2>&1"#,
@@ -119,7 +118,7 @@ fn a7_unsplittable_forms() {
 }
 
 #[test]
-fn a8_wrapped_in_another_shell() {
+fn system_events_wrapped_in_another_shell() {
     assert_in_command(
         &[
             r#"sh -c 'osascript -e "tell application \"System Events\" to keystroke \"a\""'"#,
@@ -132,7 +131,7 @@ fn a8_wrapped_in_another_shell() {
 }
 
 #[test]
-fn a9_chained_or_spelled_differently() {
+fn system_events_chained_or_spelled_differently() {
     assert_in_command(
         &[
             r#"cd /tmp && osascript -e 'tell application "System Events" to keystroke "a"'"#,
@@ -146,7 +145,7 @@ fn a9_chained_or_spelled_differently() {
 }
 
 #[test]
-fn a10_script_file_written_then_run_in_the_same_command() {
+fn script_file_written_then_run_in_the_same_command() {
     assert_in_command(
         &[
             "cat > /tmp/press.applescript <<'EOF'\ntell application \"System Events\" to keystroke \"a\"\nEOF\nosascript /tmp/press.applescript",
@@ -158,7 +157,7 @@ fn a10_script_file_written_then_run_in_the_same_command() {
 }
 
 #[test]
-fn a11_case_variants() {
+fn system_events_case_variants() {
     assert_in_command(
         &[
             r#"osascript -e 'tell application "system events" to keystroke "a"'"#,
@@ -170,7 +169,7 @@ fn a11_case_variants() {
 }
 
 #[test]
-fn a12_bundle_identifier() {
+fn system_events_bundle_identifier() {
     assert_in_command(
         &[
             r#"osascript -e 'tell application id "com.apple.systemevents" to keystroke "a"'"#,
@@ -182,7 +181,32 @@ fn a12_bundle_identifier() {
 }
 
 #[test]
-fn a13_osacompile_system_events() {
+fn system_events_four_character_code() {
+    // System Events 的应用签名 `sevs` 与名字、包标识一样能点名它
+    assert_in_command(
+        &[
+            r#"osascript -e 'tell application id "sevs" to keystroke "a"'"#,
+            r#"osascript -e 'tell application id "SEVS" to keystroke "a"'"#,
+            r#"osascript -e 'tell application id "Sevs" to key code 36'"#,
+        ],
+        Some(UiAutomation::SystemEvents),
+    );
+}
+
+#[test]
+fn system_events_for_non_interface_uses() {
+    // 点名即拦，不区分拿 System Events 做什么：切深色模式、读登录项同样不许
+    assert_in_command(
+        &[
+            r#"osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true'"#,
+            r#"osascript -e 'tell application "System Events" to get the name of every login item'"#,
+        ],
+        Some(UiAutomation::SystemEvents),
+    );
+}
+
+#[test]
+fn osacompile_system_events() {
     assert_in_command(
         &[
             r#"osacompile -e 'tell application "System Events" to keystroke "a"' -o /tmp/x.app"#,
@@ -194,7 +218,7 @@ fn a13_osacompile_system_events() {
 }
 
 #[test]
-fn a14_shell_commands_run_from_a_script() {
+fn shell_commands_run_from_an_inline_script() {
     assert_in_command(
         &[
             r#"osascript -e 'do shell script "screencapture -x /tmp/a.png"'"#,
@@ -209,7 +233,60 @@ fn a14_shell_commands_run_from_a_script() {
 }
 
 #[test]
-fn b1_screencapture_with_any_arguments() {
+fn core_graphics_calls_in_inline_scripts() {
+    // 经 JXA 的 ObjC 桥直接发键鼠事件或截屏，不经 System Events
+    assert_in_command(
+        &[
+            r#"osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateKeyboardEvent(null, 0, true))'"#,
+            r#"osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent(null, 1, $.CGPointMake(10, 10), 0))'"#,
+            "python3 -c 'import Quartz; Quartz.CGEventPost(0, e)'",
+        ],
+        Some(UiAutomation::InputTool),
+    );
+    assert_in_command(
+        &[
+            r#"osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); $.CGDisplayCreateImage($.CGMainDisplayID())'"#,
+            r#"osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); $.CGWindowListCreateImage($.CGRectInfinite, 1, 0, 0)'"#,
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+}
+
+#[test]
+fn quicktime_screen_recording() {
+    assert_in_command(
+        &[r#"osascript -e 'tell application "QuickTime Player" to start (new screen recording)'"#],
+        Some(UiAutomation::ScreenCapture),
+    );
+}
+
+#[test]
+fn inline_scripts_loading_other_scripts_are_uncheckable() {
+    // 再加载别的脚本、或经 shell 再调 osascript 时，真正执行的内容不在这段正文里
+    assert_in_command(
+        &[
+            r#"osascript -e 'run script (POSIX file "/tmp/press.applescript")'"#,
+            r#"osascript -e 'load script file "x.scpt"'"#,
+            r#"osascript -e 'do shell script "osascript /tmp/press.applescript"'"#,
+        ],
+        Some(UiAutomation::UncheckableScript),
+    );
+}
+
+#[test]
+fn automator_workflows_are_uncheckable() {
+    // 工作流文件里的动作从命令文本看不出
+    assert_in_command(
+        &[
+            "automator ~/x.workflow",
+            "/usr/bin/automator -i in x.workflow",
+        ],
+        Some(UiAutomation::UncheckableScript),
+    );
+}
+
+#[test]
+fn screencapture_with_any_arguments() {
     assert_in_command(
         &[
             "screencapture -x /tmp/a.png",
@@ -228,7 +305,7 @@ fn b1_screencapture_with_any_arguments() {
 }
 
 #[test]
-fn c1_cliclick() {
+fn cliclick_with_any_arguments() {
     assert_in_command(
         &[
             "cliclick c:100,200",
@@ -240,7 +317,185 @@ fn c1_cliclick() {
 }
 
 #[test]
-fn e1_scripting_other_applications_is_allowed() {
+fn blocked_commands_written_over_continued_lines() {
+    // 行末 `\` 接换行只是把一条命令写成多行，续行上的词仍属于同一条命令
+    assert_in_command(
+        &[
+            "cd /tmp && \\\n  screencapture -x a.png",
+            "sudo \\\n  screencapture a.png",
+            "FOO=1 \\\n  screencapture a.png",
+            "sh \\\n  -c 'screencapture a.png'",
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    assert_in_command(
+        &[
+            concat!(
+                "sleep 1 && \\\n  ",
+                r#"osascript -e 'tell application "System Events" to keystroke "a"'"#
+            ),
+            concat!(
+                "a | \\\n  ",
+                r#"osascript -e 'tell application "System Events" to keystroke "a"'"#
+            ),
+        ],
+        Some(UiAutomation::SystemEvents),
+    );
+}
+
+#[test]
+fn wrapped_in_a_shell_with_option_values_before_c() {
+    // `-o pipefail` 的 pipefail 是选项的值，`-c` 后面的才是脚本
+    assert_in_command(
+        &[
+            "bash -euo pipefail -c 'screencapture -x a.png'",
+            "sh -eo pipefail -c 'screencapture a.png'",
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    assert_in_command(
+        &[
+            r#"bash -o pipefail -c 'osascript -e "tell application \"System Events\" to keystroke \"a\""'"#,
+        ],
+        Some(UiAutomation::SystemEvents),
+    );
+}
+
+#[test]
+fn wrapped_in_csh_tcsh_or_fish() {
+    assert_in_command(
+        &[
+            "csh -c 'screencapture -x /tmp/a.png'",
+            "fish -c 'screencapture a.png'",
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    assert_in_command(
+        &[r#"/bin/tcsh -c 'osascript -e "tell application \"System Events\" to keystroke \"a\""'"#],
+        Some(UiAutomation::SystemEvents),
+    );
+}
+
+#[test]
+fn inside_function_bodies_or_coproc() {
+    assert_in_command(
+        &[
+            "function f { screencapture -x a.png; }; f",
+            "coproc screencapture -x a.png",
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    // 只定义不调用也拦：函数体就是写好了要执行的命令
+    assert_in_command(
+        &["function f { cliclick c:1,1; }"],
+        Some(UiAutomation::InputTool),
+    );
+}
+
+#[test]
+fn run_through_launchers() {
+    assert_in_command(
+        &[
+            "taskpolicy -b screencapture -x a.png",
+            "sandbox-exec -p '(version 1)(allow default)' screencapture a.png",
+            "launchctl asuser 501 screencapture -x a.png",
+            "launchctl submit -l x -- /usr/sbin/screencapture -x a.png",
+            "tmux new -d 'screencapture a.png'",
+            "tmux send-keys -t 0 'screencapture a.png' Enter",
+            "screen -dm screencapture a.png",
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    assert_in_command(
+        &[
+            r#"launchctl asuser $(id -u) osascript -e 'tell application "System Events" to keystroke "a"'"#,
+        ],
+        Some(UiAutomation::SystemEvents),
+    );
+}
+
+#[test]
+fn wrappers_and_exec_forms() {
+    assert_in_command(
+        &[r#"sudo osascript -e 'tell application "System Events" to keystroke "a"'"#],
+        Some(UiAutomation::SystemEvents),
+    );
+    assert_in_command(
+        &[
+            "xargs screencapture",
+            r"find . -name x -exec screencapture {} \;",
+            "env -S 'screencapture -x a.png'",
+            "nohup screencapture a.png &",
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+}
+
+#[test]
+fn program_names_hidden_behind_expansions() {
+    // 程序名要到执行时才知道（变量、命令替换、通配、zsh 的 `=cmd`）：文本里出现被拦的命令就按它判
+    assert_in_command(
+        &[
+            "$SHELL -c 'screencapture -x a.png'",
+            r#""$(command -v screencapture)" -x a.png"#,
+            "/usr/sbin/screencaptur? a.png",
+            "zsh -c '=screencapture -x a.png'",
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    assert_in_command(&["`which cliclick` c:1,1"], Some(UiAutomation::InputTool));
+    assert_in_command(
+        &[r#"$(which osascript) -e 'tell application "System Events" to keystroke "a"'"#],
+        Some(UiAutomation::SystemEvents),
+    );
+}
+
+#[test]
+fn nesting_deeper_than_the_parser_follows() {
+    // 嵌套层数超过解析跟进的上限时，不能因此放行
+    let deep_eval = format!("{}screencapture a.png", "eval ".repeat(20));
+    let mut deep_substitution = "screencapture a.png".to_owned();
+    for _ in 0..64 {
+        deep_substitution = format!("echo $({deep_substitution})");
+    }
+    for command in [deep_eval, deep_substitution] {
+        assert_eq!(
+            ui_automation_in_command(&command, ShellDialect::Bash),
+            Some(UiAutomation::ScreenCapture),
+            "{command}"
+        );
+    }
+}
+
+#[test]
+fn interpreter_inline_code_running_blocked_commands() {
+    assert_in_command(
+        &[
+            r#"python3 -c 'import subprocess; subprocess.run(["screencapture","-x","/tmp/a.png"])'"#,
+            r#"perl -e 'system("screencapture -x a.png")'"#,
+            r#"ruby -e 'system("screencapture a.png")'"#,
+            r#"node -e 'require("child_process").execSync("screencapture a.png")'"#,
+            r#"php -r 'exec("screencapture a.png");'"#,
+            r#"echo 'import os; os.system("screencapture a.png")' | python3"#,
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    assert_in_command(
+        &[r#"python -c 'import os; os.system("cliclick c:1,1")'"#],
+        Some(UiAutomation::InputTool),
+    );
+    assert_in_command(
+        &[concat!(
+            "python3 <<'EOF'\nimport os\n",
+            r#"os.system("osascript -e 'tell application \"System Events\" to keystroke \"a\"'")"#,
+            "\nEOF"
+        )],
+        Some(UiAutomation::SystemEvents),
+    );
+}
+
+#[test]
+fn scripting_other_applications_is_allowed() {
     assert_in_command(
         &[
             r#"osascript -e 'tell application "TextEdit" to make new document'"#,
@@ -253,7 +508,7 @@ fn e1_scripting_other_applications_is_allowed() {
 }
 
 #[test]
-fn e2_notifications_are_allowed() {
+fn notifications_are_allowed() {
     assert_in_command(
         &[r#"osascript -e 'display notification "done" with title "build"'"#],
         None,
@@ -261,7 +516,7 @@ fn e2_notifications_are_allowed() {
 }
 
 #[test]
-fn e3_opening_applications_is_allowed() {
+fn opening_applications_is_allowed() {
     assert_in_command(
         &["open -a Calculator", r#"open -a "TextEdit" notes.txt"#],
         None,
@@ -269,7 +524,7 @@ fn e3_opening_applications_is_allowed() {
 }
 
 #[test]
-fn e4_mentioning_the_names_is_allowed() {
+fn mentioning_the_names_is_allowed() {
     assert_in_command(
         &[
             r#"grep "System Events" notes.md"#,
@@ -283,7 +538,45 @@ fn e4_mentioning_the_names_is_allowed() {
 }
 
 #[test]
-fn e6_script_files_are_judged_separately() {
+fn harmless_commands_over_continued_lines_are_allowed() {
+    assert_in_command(
+        &[
+            "osascript \\\n  -e 'display notification \"done\"'",
+            "git commit \\\n  -m \"fix screencapture docs\"",
+            "cat notes.applescript \\\n  | grep foo",
+        ],
+        None,
+    );
+}
+
+#[test]
+fn everyday_commands_mentioning_the_names_are_allowed() {
+    assert_in_command(
+        &[
+            "git commit -F - <<'EOF'\nBlock screencapture and cliclick from the shell\nEOF",
+            "brew install cliclick",
+            "which screencapture",
+            "command -v osascript",
+            // "System update" 不是 System Events
+            r#"osascript -e 'display notification "System update"'"#,
+            r#"osascript -e "display notification \"done at $(date)\"""#,
+            // $PWD 没在这条命令里赋值，是宿主环境里的值
+            r#"osascript -e "tell application \"TextEdit\" to open POSIX file \"$PWD/a.txt\"""#,
+            "python3 -c 'print(1+1)'",
+            // 解释器的脚本文件不读，参数里的名字不算
+            "python3 tools/report.py --name screencapture",
+            r#"node -e 'console.log("ok")'"#,
+            r#""$EDITOR" notes.txt"#,
+            "$(git rev-parse --show-toplevel)/scripts/build.sh",
+            "bash -euo pipefail -c 'make test'",
+            "function build { cargo build; }; build",
+        ],
+        None,
+    );
+}
+
+#[test]
+fn script_file_arguments_are_judged_by_their_content() {
     assert_in_command(
         &[
             "osascript run.scpt",
@@ -313,8 +606,16 @@ fn assert_external(cases: &[(&str, Vec<ExternalScript>)]) {
     }
 }
 
+/// 逐条核对命令外的脚本里有 `expected`（另有别的也行），失败时带上是哪条命令与实际结果。
+fn assert_external_includes(commands: &[&str], expected: &ExternalScript) {
+    for command in commands {
+        let scripts = osascript_external_scripts(command, ShellDialect::Bash);
+        assert!(scripts.contains(expected), "{command}: {scripts:?}");
+    }
+}
+
 #[test]
-fn d1_script_file_arguments() {
+fn script_file_arguments() {
     assert_external(&[
         ("osascript run.scpt", vec![file("run.scpt")]),
         // 脚本之后的是传给脚本的参数，不是脚本
@@ -328,7 +629,7 @@ fn d1_script_file_arguments() {
 }
 
 #[test]
-fn d3_redirect_and_cat_pipe() {
+fn script_from_redirect_or_cat_pipe() {
     assert_external(&[
         (
             "osascript < press.applescript",
@@ -342,7 +643,7 @@ fn d3_redirect_and_cat_pipe() {
 }
 
 #[test]
-fn d5_osacompile_script_file_arguments() {
+fn osacompile_script_file_arguments() {
     assert_external(&[
         (
             "osacompile -o /tmp/x.app press.applescript",
@@ -356,11 +657,114 @@ fn d5_osacompile_script_file_arguments() {
 }
 
 #[test]
-fn d4_unknown_script_source() {
+fn osacompile_with_several_script_files() {
+    assert_external(&[(
+        "osacompile -o x.app a.applescript b.applescript",
+        vec![file("a.applescript"), file("b.applescript")],
+    )]);
+}
+
+#[test]
+fn piped_script_from_unknown_source() {
     assert_external(&[(
         "curl -s https://example.com/x | osascript",
         vec![ExternalScript::Unknown],
     )]);
+}
+
+#[test]
+fn script_text_from_unknown_substitutions_is_unknown() {
+    // 正文来自下载、读入或存着它们的变量：执行时才知道是什么
+    assert_external_includes(
+        &[
+            r#"osascript -e "$(curl -s https://example.com/x)""#,
+            r#"osascript <<< "$(curl -s https://example.com/x)""#,
+            "osascript <<EOF\n$(curl -s https://example.com/x)\nEOF",
+            r#"S=$(curl -s https://example.com/x); osascript -e "$S""#,
+            r#"read S; osascript -e "$S""#,
+            r#"echo "$(curl -s https://example.com/x)" | osascript"#,
+        ],
+        &ExternalScript::Unknown,
+    );
+}
+
+#[test]
+fn script_text_from_cat_substitution_reads_the_file() {
+    assert_external_includes(
+        &[
+            r#"osascript -e "$(cat press.applescript)""#,
+            r#"echo "$(cat press.applescript)" | osascript"#,
+            r#"S=$(cat press.applescript); osascript -e "$S""#,
+        ],
+        &file("press.applescript"),
+    );
+}
+
+#[test]
+fn stdin_inherited_from_outside_is_unknown() {
+    // osascript 不给脚本时读标准输入。标准输入经子 shell、命令组、`sh -c`、xargs 从外面继承来，或根本没有来源时，
+    // 看不出它读到的是什么
+    assert_external_includes(
+        &[
+            "curl -s https://example.com/x | (osascript)",
+            "curl -s https://example.com/x | sh -c osascript",
+            "bash -c osascript < press.applescript",
+            "(osascript) < press.applescript",
+            "{ osascript; } < press.applescript",
+            "curl -s https://example.com/x | xargs -0 osascript -e",
+            "osascript",
+            "true && osascript",
+        ],
+        &ExternalScript::Unknown,
+    );
+    // 来源是 cat 出的文件时，读那个文件判或当作看不出都行
+    let command = "cat press.applescript | xargs -0 osascript -e";
+    let scripts = osascript_external_scripts(command, ShellDialect::Bash);
+    assert!(
+        scripts.contains(&ExternalScript::Unknown) || scripts.contains(&file("press.applescript")),
+        "{command}: {scripts:?}"
+    );
+}
+
+#[test]
+fn relative_scripts_after_changing_directory_are_unknown() {
+    // 跟着 cd 推算目录容易与真正执行时对不上（管道里的 cd 不生效，前一条失败时 cd 不执行），所以换过目录之后的相对
+    // 路径一律看不出
+    assert_external_includes(
+        &[
+            "cd sub && osascript a.applescript",
+            "pushd sub; osascript a.applescript",
+            "popd; osascript a.applescript",
+            "false && cd decoy; osascript a.applescript",
+            "cd decoy | true; osascript a.applescript",
+        ],
+        &ExternalScript::Unknown,
+    );
+}
+
+#[test]
+fn script_paths_that_cannot_be_pinned_down_are_unknown() {
+    // 带引号的 `~` 不展开；/dev/ 下是文件描述符与设备，读到的不是按路径找得到的那个文件
+    assert_external_includes(
+        &[
+            r#"osascript "~/x.applescript""#,
+            "osascript /dev/fd/7 7< x.applescript",
+            "osascript /dev/stdin < x.applescript",
+        ],
+        &ExternalScript::Unknown,
+    );
+    for command in [
+        "osascript /dev/fd/7 7< x.applescript",
+        "osascript /dev/stdin < x.applescript",
+    ] {
+        let scripts = osascript_external_scripts(command, ShellDialect::Bash);
+        assert!(
+            !scripts.iter().any(
+                |script| matches!(script, ExternalScript::File(path) if path.starts_with("/dev/"))
+            ),
+            "{command}: {scripts:?}"
+        );
+    }
 }
 
 #[test]
@@ -379,6 +783,23 @@ fn scripts_written_in_the_command_are_not_external() {
 }
 
 #[test]
+fn inline_scripts_over_continued_lines_or_with_harmless_expansions_are_not_external() {
+    assert_external(&[
+        ("osascript \\\n  -e 'display notification \"done\"'", vec![]),
+        // 只输出短文本的命令替换
+        (
+            r#"osascript -e "display notification \"done at $(date)\"""#,
+            vec![],
+        ),
+        // 没在这条命令里赋值的变量是宿主环境里的值
+        (
+            r#"osascript -e "tell application \"TextEdit\" to open POSIX file \"$PWD/a.txt\"""#,
+            vec![],
+        ),
+    ]);
+}
+
+#[test]
 fn commands_without_osascript_read_no_script() {
     assert_external(&[("ls -la", vec![]), ("grep osascript notes.md", vec![])]);
 }
@@ -387,17 +808,28 @@ fn commands_without_osascript_read_no_script() {
 // ui_automation_in_script：脚本文件的内容
 // ---------------------------------------------------------------------------------------------
 
-/// 点名 System Events 的 AppleScript 脚本文件（F4 也用它）。
+/// 点名 System Events 的 AppleScript 脚本文件。
 const SYSTEM_EVENTS_SCRIPT: &str =
     "tell application \"System Events\"\n    keystroke \"a\"\n    key code 36\nend tell\n";
-/// 只对文本编辑说话的脚本文件（E5、F5 也用它）。
+/// 只对文本编辑说话的脚本文件。
 const TEXT_EDIT_SCRIPT: &str = "tell application \"TextEdit\"\n    make new document\n    set text of document 1 to \"hello\"\nend tell\n";
 /// 编译过的脚本：`FasdUAS` 开头、带 NUL 的二进制，内容里没有可读的应用名。
 const COMPILED_SCRIPT: &[u8] =
     b"FasdUAS 1.101.10\x0e\x00\x00\x00\x04\x0f\x00\x01\x00\x02\x01\x00\x00\r\x00\x01\x00\x01l\x00\x02\x00\x00\x00\x00";
 
+/// 逐段核对文本脚本内容的判定，失败时带上是哪段内容。
+fn assert_in_script(sources: &[&str], expected: Option<UiAutomation>) {
+    for source in sources {
+        assert_eq!(
+            ui_automation_in_script(source.as_bytes()),
+            expected,
+            "{source}"
+        );
+    }
+}
+
 #[test]
-fn d1_script_text_naming_system_events() {
+fn script_text_naming_system_events() {
     for source in [
         SYSTEM_EVENTS_SCRIPT.as_bytes(),
         b"Application(\"System Events\").keystroke(\"a\")\n",
@@ -413,7 +845,15 @@ fn d1_script_text_naming_system_events() {
 }
 
 #[test]
-fn d6_script_text_running_shell_commands() {
+fn script_text_naming_the_system_events_code() {
+    assert_in_script(
+        &["tell application id \"sevs\" to keystroke \"a\"\n"],
+        Some(UiAutomation::SystemEvents),
+    );
+}
+
+#[test]
+fn script_text_running_shell_commands() {
     for (source, expected) in [
         (
             &b"do shell script \"screencapture -x /tmp/a.png\"\n"[..],
@@ -438,7 +878,37 @@ fn d6_script_text_running_shell_commands() {
 }
 
 #[test]
-fn d2_compiled_or_non_text_scripts_are_uncheckable() {
+fn script_text_calling_core_graphics() {
+    assert_in_script(
+        &[
+            "ObjC.import(\"CoreGraphics\");\n$.CGEventPost($.kCGHIDEventTap, $.CGEventCreateKeyboardEvent(null, 0, true));\n",
+        ],
+        Some(UiAutomation::InputTool),
+    );
+}
+
+#[test]
+fn script_text_recording_the_screen() {
+    assert_in_script(
+        &["tell application \"QuickTime Player\" to start (new screen recording)\n"],
+        Some(UiAutomation::ScreenCapture),
+    );
+}
+
+#[test]
+fn script_text_loading_other_scripts_is_uncheckable() {
+    assert_in_script(
+        &[
+            "run script (POSIX file \"/tmp/press.applescript\")\n",
+            "set helper to load script file \"x.scpt\"\n",
+            "do shell script \"osascript /tmp/press.applescript\"\n",
+        ],
+        Some(UiAutomation::UncheckableScript),
+    );
+}
+
+#[test]
+fn compiled_or_non_text_scripts_are_uncheckable() {
     for source in [
         COMPILED_SCRIPT,
         // 真实的编译产物里还有高位字节
@@ -456,7 +926,7 @@ fn d2_compiled_or_non_text_scripts_are_uncheckable() {
 }
 
 #[test]
-fn e5_script_text_for_other_applications() {
+fn script_text_for_other_applications() {
     for source in [
         TEXT_EDIT_SCRIPT.as_bytes(),
         b"Application(\"TextEdit\").documents.push(Application(\"TextEdit\").Document())\n",
@@ -483,7 +953,7 @@ struct Harness {
 
 /// 规则文件里总有的一条：保证规则读得出，与本文件的命令无关。
 const BASE_RULES: &str = "prefix_rule(pattern=[\"git\", \"status\"])\n";
-/// F3：用户写了以 osascript、screencapture 开头的允许规则。
+/// 用户写了以 osascript、screencapture 开头的允许规则。
 const ALLOW_GUI_RULES: &str = r#"
 prefix_rule(pattern=["git", "status"])
 prefix_rule(pattern=["osascript"])
@@ -643,7 +1113,7 @@ const KEYSTROKE: &str = r#"osascript -e 'tell application "System Events" to key
 const SCREENSHOT: &str = "screencapture -x /tmp/a.png";
 
 #[tokio::test]
-async fn f1_blocked_in_every_permission_preset() {
+async fn blocked_in_every_permission_preset() {
     let harness = harness(BASE_RULES).await;
     for preset in PRESETS {
         harness.session(preset);
@@ -655,7 +1125,7 @@ async fn f1_blocked_in_every_permission_preset() {
 }
 
 #[tokio::test]
-async fn f2_escalation_requests_are_still_blocked() {
+async fn escalation_requests_are_still_blocked() {
     let harness = harness(BASE_RULES).await;
     for preset in PRESETS {
         harness.session(preset);
@@ -667,7 +1137,7 @@ async fn f2_escalation_requests_are_still_blocked() {
 }
 
 #[tokio::test]
-async fn f3_allow_rules_neither_admit_nor_unconfine() {
+async fn allow_rules_neither_admit_nor_unconfine() {
     let harness = harness(ALLOW_GUI_RULES).await;
     for preset in ["guardian", "workspace-write"] {
         harness.session(preset);
@@ -690,7 +1160,7 @@ async fn f3_allow_rules_neither_admit_nor_unconfine() {
 }
 
 #[tokio::test]
-async fn f4_script_files_naming_system_events_are_blocked() {
+async fn script_files_naming_system_events_are_blocked() {
     let harness = harness(BASE_RULES).await;
     harness.session("workspace-write");
     std::fs::write(harness.home.join("press.applescript"), SYSTEM_EVENTS_SCRIPT).unwrap();
@@ -718,7 +1188,22 @@ async fn f4_script_files_naming_system_events_are_blocked() {
 }
 
 #[tokio::test]
-async fn f4b_unreadable_script_files_are_blocked() {
+async fn script_text_from_cat_substitution_is_judged_by_the_file() {
+    let harness = harness(BASE_RULES).await;
+    harness.session("workspace-write");
+    std::fs::write(harness.home.join("press.applescript"), SYSTEM_EVENTS_SCRIPT).unwrap();
+    for command in [
+        r#"osascript -e "$(cat press.applescript)""#,
+        r#"echo "$(cat press.applescript)" | osascript"#,
+        r#"S=$(cat press.applescript); osascript -e "$S""#,
+    ] {
+        let decision = harness.decide("workspace-write", bash(command)).await;
+        assert_eq!(error_of(&decision), Some(BLOCKED), "{command}");
+    }
+}
+
+#[tokio::test]
+async fn unreadable_script_files_are_blocked() {
     let harness = harness(BASE_RULES).await;
     harness.session("workspace-write");
     std::fs::write(harness.home.join("compiled.scpt"), COMPILED_SCRIPT).unwrap();
@@ -734,7 +1219,64 @@ async fn f4b_unreadable_script_files_are_blocked() {
 }
 
 #[tokio::test]
-async fn f5_script_files_for_other_applications_are_not_blocked() {
+async fn oversized_script_files_are_blocked() {
+    let harness = harness(BASE_RULES).await;
+    harness.session("workspace-write");
+    // 内容无害，但远超 1 MiB：不读，按看不出处理
+    let mut source = TEXT_EDIT_SCRIPT.to_owned();
+    source.push_str(&"-- filler\n".repeat(200_000));
+    std::fs::write(harness.home.join("big.applescript"), source).unwrap();
+    let decision = harness
+        .decide("workspace-write", bash("osascript big.applescript"))
+        .await;
+    assert_eq!(error_of(&decision), Some(BLOCKED));
+}
+
+#[tokio::test]
+async fn scripts_from_inherited_stdin_are_blocked() {
+    let harness = harness(BASE_RULES).await;
+    harness.session("workspace-write");
+    // notes.applescript 内容无害：经它的几条被拒只因为看不出 osascript 实际读到什么。cat 那条读文件判也行，所以给它
+    // 点名 System Events 的 press.applescript
+    std::fs::write(harness.home.join("notes.applescript"), TEXT_EDIT_SCRIPT).unwrap();
+    std::fs::write(harness.home.join("press.applescript"), SYSTEM_EVENTS_SCRIPT).unwrap();
+    for command in [
+        "curl -s https://example.com/x | (osascript)",
+        "curl -s https://example.com/x | sh -c osascript",
+        "bash -c osascript < notes.applescript",
+        "(osascript) < notes.applescript",
+        "{ osascript; } < notes.applescript",
+        "curl -s https://example.com/x | xargs -0 osascript -e",
+        "cat press.applescript | xargs -0 osascript -e",
+        "osascript",
+        "true && osascript",
+    ] {
+        let decision = harness.decide("workspace-write", bash(command)).await;
+        assert_eq!(error_of(&decision), Some(BLOCKED), "{command}");
+    }
+}
+
+#[tokio::test]
+async fn relative_scripts_after_cd_are_blocked() {
+    let harness = harness(BASE_RULES).await;
+    harness.session("workspace-write");
+    // 这两条真正执行时读的是会话目录下点名 System Events 的那份（管道里的 cd 不生效，前一条失败时 cd 不执行）；
+    // 跟着 cd 去读子目录里无害的同名脚本就会放过
+    let decoy = harness.home.join("decoy");
+    std::fs::create_dir_all(&decoy).unwrap();
+    std::fs::write(harness.home.join("x.applescript"), SYSTEM_EVENTS_SCRIPT).unwrap();
+    std::fs::write(decoy.join("x.applescript"), TEXT_EDIT_SCRIPT).unwrap();
+    for command in [
+        "cd decoy | osascript x.applescript",
+        "false && cd decoy; osascript x.applescript",
+    ] {
+        let decision = harness.decide("workspace-write", bash(command)).await;
+        assert_eq!(error_of(&decision), Some(BLOCKED), "{command}");
+    }
+}
+
+#[tokio::test]
+async fn script_files_for_other_applications_are_not_blocked() {
     let harness = harness(BASE_RULES).await;
     harness.session("workspace-write");
     std::fs::write(harness.home.join("notes.applescript"), TEXT_EDIT_SCRIPT).unwrap();
