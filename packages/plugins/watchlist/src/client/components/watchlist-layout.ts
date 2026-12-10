@@ -1,10 +1,20 @@
 // 列表左内距落在代码列内（70px 内容 + 12px 内距），sticky 列随之整体固定；其余固定列保持 5px 单元格 padding。
 export const WATCHLIST_BASE_COLUMN_WIDTHS = [82, 90, 80, 70] as const
 export const WATCHLIST_RIGHT_MIN_WIDTH = 450
+// 主分栏右区采用三段阶梯响应：≥800px（单格 ≥400px，四格舒展不压窄）展示 2×2 四周期图；
+// 420–799px 自动降级为单列上下双图（上分时 + 下可切日/周/月 K），避免把图表压窄；
+// 低于 420px 时由 SplitPanes 自动收起右区，不再强行挤出窄图。
+export const WATCHLIST_QUAD_MIN_WIDTH = 420
+export const WATCHLIST_QUAD_GRID_MIN_WIDTH = 800
+// 主分栏左区最小宽度：保证默认首屏四列（代码 82 + 名称 90 + 两日图 80 + 现价 80 = 332px）完整显示、不裁切现价。
+export const WATCHLIST_PRIMARY_SPLIT_LEFT_MIN_WIDTH = 340
+// 主分栏未手动拖拽时的默认左区目标宽度：完整露出前六列（代码 82 + 名称 90 + 两日图 80 + 现价 80 + 涨跌 70 + 涨跌幅 70 = 472px），
+// 窗口继续拉宽时把新增空间优先给右侧图表区，拉宽到 ~1540px（或收起侧栏）即可自然进入 2×2 四宫格。
+export const WATCHLIST_PRIMARY_SPLIT_DEFAULT_LEFT_WIDTH = 472
 export const WATCHLIST_DETAIL_LEFT_MIN_WIDTH = 450
 export const WATCHLIST_DETAIL_RIGHT_MIN_WIDTH = 300
 // 左右区之间的独立分栏槽（拖拽热区与切换按钮都住在里面），须与 CSS 的 --watchlist-split-gutter-width 一致。
-export const WATCHLIST_SPLIT_GUTTER_WIDTH = 8
+export const WATCHLIST_SPLIT_GUTTER_WIDTH = 10
 // 左区最小宽度 = 四个固定列，最窄时固定列仍完整落在视口内。
 export const WATCHLIST_LEFT_MIN_WIDTH = WATCHLIST_BASE_COLUMN_WIDTHS.reduce((sum, width) => sum + width, 0)
 

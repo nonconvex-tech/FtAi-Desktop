@@ -289,6 +289,8 @@ const enUS = {
       multiDay: 'Multi-day',
       multiDayLabel: 'Multi-day intraday days',
       multiDayOption: '{days} day | {days} days',
+      minute: 'Min',
+      minuteLabel: 'Minute K-line intervals',
     },
     noSelection: 'Select a watchlist item to view details',
     sections: {
@@ -478,6 +480,8 @@ const enUS = {
       openAnnouncement: 'Open announcement in browser',
       exDividendMark: 'D',
       exDividendTitle: 'Dividend',
+      range52wLabel: '52W range',
+      range52wPosition: 'At {percent}',
     },
     news: {
       label: 'News for {name} ({symbol})',

@@ -285,12 +285,13 @@ export function Chart(props: ChartProps) {
   const title = props.grid ? (
     <h3 className="text-sm font-semibold text-foreground">{name}</h3>
   ) : props.pendingHeader ? (
-    <h3 className="flex shrink-0 items-baseline gap-x-1 overflow-hidden whitespace-nowrap text-2xs leading-4 tabular-nums">
-      <span className="font-semibold text-foreground">{name}</span>
-      {!intraday && (
+    <h3 className="flex shrink-0 items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap text-2xs leading-4.5 tabular-nums">
+      {intraday ? (
+        <span className="font-semibold text-foreground">{name}</span>
+      ) : (
         <>
-          <span className="text-market-up">{period}</span>
-          <span className="text-market-up">{t(`detail.adjust.${adjust}`)}</span>
+          <span className="font-medium text-foreground">{period}</span>
+          <span className="text-muted-foreground">{t(`detail.adjust.${adjust}`)}</span>
         </>
       )}
     </h3>

@@ -530,10 +530,10 @@
   --market-event-foreground: #fff;
   /* 分时价格线与它下方的渐变填充：KLineChart 的蓝，深浅模式同色。 */
   --market-intraday-line: #1677ff;
-  /* 图表中性色取 KLineChart 的 light 样式：网格、坐标轴线、坐标文字、十字线与十字线标签底色。 */
-  --market-grid: #ededed;
-  --market-axis: #dddddd;
-  --market-axis-text: #76808f;
+  /* 图表中性色：柔化网格与坐标轴色阶，让 K 线与价格线成为视觉主角。 */
+  --market-grid: #f1f1f1;
+  --market-axis: #e5e5e5;
+  --market-axis-text: #868e99;
   --market-crosshair: #76808f;
   --market-crosshair-label: #76808f;
   /* 十字线标签的文字：两档底色都够深，深浅模式同为白字。 */
@@ -741,10 +741,10 @@
   --market-drawing: #9eb5ff;
   /* 深色背景上压低明度，避免橙块比 K 线还抢眼；白字对比仍够。 */
   --market-event: oklch(0.62 0.13 52);
-  /* 图表中性色取 KLineChart 的 dark 样式（为接近我们深色底的 #151517 设计）。 */
-  --market-grid: #292929;
-  --market-axis: #333333;
-  --market-axis-text: #929aa5;
+  /* 深色背景图表中性色：压轻网格线、保持刻度可读而不抢视线。 */
+  --market-grid: #222222;
+  --market-axis: #2d2d2d;
+  --market-axis-text: #858d99;
   --market-crosshair: #929aa5;
   --market-crosshair-label: #373a40;
   /* TradingView 的 dark 主题。 */

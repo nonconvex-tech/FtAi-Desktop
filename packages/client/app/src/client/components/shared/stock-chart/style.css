@@ -6,7 +6,7 @@
 .stock-chart-detail-header {
   min-width: 0;
   max-width: 100%;
-  line-height: 1rem;
+  line-height: 1.125rem;
   /* 仅摘要行保持单行裁切；指标行单独换行，并由 ResizeObserver 同步实际高度。 */
 }
 
@@ -14,7 +14,7 @@
 .stock-chart-detail-header__row {
   min-width: 0;
   max-width: 100%;
-  min-height: 1rem;
+  min-height: 1.125rem;
   overflow: hidden;
   white-space: nowrap;
 }
@@ -29,7 +29,7 @@
 .stock-chart-detail-header__item {
   display: inline-flex;
   align-items: baseline;
-  line-height: 1rem;
+  line-height: 1.125rem;
 }
 
 .stock-chart-indicator-header > .stock-chart-detail-header__item {

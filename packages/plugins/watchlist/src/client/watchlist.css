@@ -27,8 +27,12 @@
   --watchlist-row-hover-bg: #f8f8f8;
   --watchlist-row-active-bg: #f1f1f1;
   /* 五档盘口挂单金额微条底色：极轻透明铺在挂单列背后，不增加行高也不抢价格视线。 */
-  --watchlist-depth-ask-bar: color-mix(in oklab, var(--market-down) 12%, transparent);
-  --watchlist-depth-bid-bar: color-mix(in oklab, var(--market-up) 12%, transparent);
+  --watchlist-depth-ask-bar: color-mix(in oklab, var(--market-down) 11%, transparent);
+  --watchlist-depth-bid-bar: color-mix(in oklab, var(--market-up) 10%, transparent);
+  /* 辅助表面阶梯与滑轨底色（明暗成对维护）。 */
+  --watchlist-surface-subtle: #fafafa;
+  --watchlist-range-track: rgb(0 0 0 / 8%);
+  --watchlist-split-btn-bg: #f2f2f2;
   /* 行业热力色块选中双环投影：内环用画布底色隔离铺色，外环用前景色清晰框选。 */
   --watchlist-sector-selected-shadow: 0 0 0 2px var(--background), 0 0 0 3.5px var(--foreground), 0 3px 10px rgb(0 0 0 / 10%);
   /* 小窗盯盘的大图与信息行小图（方案 A）：大图自上而下是 2px 留白、13px 最高刻度、75px 价格区、13px 最低刻度、
@@ -49,7 +53,7 @@
   /* 涨跌幅热力整列同时铺色/褪色，短过渡让整列像一层叠上去而不是逐格闪现；只用于热力，不放宽给普通 hover。 */
   --watchlist-heat-transition: 150ms ease-out;
   /* 左右区之间独立的分栏槽宽（同 watchlist-layout.ts 的 WATCHLIST_SPLIT_GUTTER_WIDTH），切换按钮与拖拽热区都住在槽内。 */
-  --watchlist-split-gutter-width: 0.5rem;
+  --watchlist-split-gutter-width: 10px;
   --watchlist-split-track-width: 1px;
   --watchlist-list-panel-default-height: 20rem;
   --watchlist-list-panel-min-height: 16rem;
@@ -61,7 +65,7 @@
   --watchlist-aside-quote-min-cell: 6.5rem;
   --watchlist-detail-right-min-width: 18.75rem;
   --watchlist-detail-chart-min-height: 15rem;
-  --watchlist-detail-period-row-height: 1.75rem;
+  --watchlist-detail-period-row-height: 2rem;
   /* 涨跌幅热力三档底色，按档跳变不做连续渐变。浅色：涨跌色向白冲淡、配深色前景字，
      实色深底在白纸底的表格里太重；深色分支改为向黑压暗配白字。平盘用中性灰淡底。 */
   --watchlist-heat-fg: var(--foreground);
@@ -84,8 +88,11 @@
   --watchlist-column-divider: rgb(255 255 255 / 7%);
   --watchlist-row-hover-bg: #191919;
   --watchlist-row-active-bg: #222222;
-  --watchlist-depth-ask-bar: color-mix(in oklab, var(--market-down) 14%, transparent);
-  --watchlist-depth-bid-bar: color-mix(in oklab, var(--market-up) 14%, transparent);
+  --watchlist-depth-ask-bar: color-mix(in oklab, var(--market-down) 15%, transparent);
+  --watchlist-depth-bid-bar: color-mix(in oklab, var(--market-up) 15%, transparent);
+  --watchlist-surface-subtle: #171717;
+  --watchlist-range-track: rgb(255 255 255 / 10%);
+  --watchlist-split-btn-bg: #1f1f1f;
   --watchlist-sector-selected-shadow: 0 0 0 2px var(--background), 0 0 0 3.5px var(--foreground), 0 4px 12px rgb(0 0 0 / 40%);
   /* 深色热力：实色向黑压暗分档、白字。跌色本色是亮薄荷绿压不住白字，跌档另起深绿基色。 */
   --watchlist-heat-fg: #fff;
@@ -112,8 +119,10 @@
   border-left: var(--watchlist-split-track-width) solid var(--watchlist-column-divider);
 }
 
-/* 视觉线贴热区左缘，收精至 1px 发丝线，不改变 8px 的拖拽命中范围。 */
+/* 视觉线严格居中于 10px 分栏槽中轴，不改变拖拽命中范围。 */
 .watchlist-resize-handle > .col-resize-track {
+  left: 50%;
+  transform: translateX(-50%);
   width: var(--watchlist-split-track-width);
   background: var(--watchlist-column-divider);
 }
@@ -129,18 +138,28 @@
   cursor: pointer !important;
 }
 
-/* 关闭与恢复入口升级为精巧胶囊微柄，告别 0px 生硬方角块。 */
+/* 关闭与恢复入口严格居中于 10px 分栏槽内（8px 宽），杜绝按钮与箭头溢出压到左侧表格数字。 */
 .watchlist-split-button.watchlist-split-collapse {
-  width: 6px;
+  width: 8px;
+  min-width: 8px;
   height: 2rem;
   flex-shrink: 0;
   padding: 0;
   border-radius: 9999px;
-  background: var(--watchlist-option-bar-bg);
+  border: 0.5px solid var(--watchlist-hairline);
+  background: var(--watchlist-split-btn-bg);
 }
 
 .watchlist-split-button.watchlist-split-collapse:hover {
   background: var(--accent);
+}
+
+/* 工具栏功能分组轻竖线 */
+.watchlist-toolbar-divider {
+  width: 1px;
+  height: 0.875rem;
+  flex-shrink: 0;
+  background: var(--watchlist-hairline);
 }
 
 /* 自选工具行：横向内距与列表左内距对齐，控件折叠到底仍不够宽时只在行内横向滚动。 */
@@ -297,7 +316,110 @@
 
 /* 净利润/营收柱图微圆角顶帽 */
 .watchlist-profit-bar {
-  border-radius: 3px 3px 0 0;
+  border-radius: 4px 4px 0 0;
+}
+
+/* 个股详情底部指标 Dock */
+.watchlist-detail-option-dock {
+  margin-top: 0.25rem;
+  padding: 0.375rem 0.625rem;
+  border-top: 1px solid var(--watchlist-hairline);
+}
+
+/* 个股详情抬头交易状态点 */
+.watchlist-status-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  background: var(--muted-foreground);
+  opacity: 0.55;
+}
+
+.watchlist-status-dot.is-live {
+  background: var(--market-down);
+  opacity: 1;
+}
+
+/* 右侧资料区统一小节抬头 */
+.watchlist-aside-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.375rem;
+}
+
+.watchlist-aside-section-title {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1rem;
+  color: var(--muted-foreground);
+  letter-spacing: 0.01em;
+}
+
+/* 五档盘口委比双色力量条与中轴涨跌停分隔条 */
+.watchlist-ratio-bar {
+  display: flex;
+  height: 3.5px;
+  margin: 0.375rem 0 0.25rem;
+  gap: 1.5px;
+  border-radius: 9999px;
+  overflow: hidden;
+}
+
+.watchlist-ratio-bid {
+  background: var(--market-up);
+  border-radius: 9999px 0 0 9999px;
+}
+
+.watchlist-ratio-ask {
+  background: var(--market-down);
+  border-radius: 0 9999px 9999px 0;
+}
+
+.watchlist-depth-mid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0.25rem 0;
+  padding: 0.25rem 0.4375rem;
+  border-radius: 0.375rem;
+  background: var(--watchlist-surface-subtle);
+}
+
+/* 52 周区间分位进度条 */
+.watchlist-range52 {
+  margin-top: 0.625rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--watchlist-hairline);
+}
+
+.watchlist-range52-track {
+  position: relative;
+  height: 4px;
+  margin: 0.3125rem 0;
+  border-radius: 9999px;
+  background: var(--watchlist-range-track);
+}
+
+.watchlist-range52-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 9999px;
+  background: var(--foreground);
+  opacity: 0.3;
+}
+
+.watchlist-range52-thumb {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--foreground);
+  border: 1.5px solid var(--background);
+  transform: translate(-50%, -50%);
 }
 
 /* 首列在 5px 单元格 padding 之外再加列表左内距；外层不留白，保证 sticky 列与静止内容同基准。 */

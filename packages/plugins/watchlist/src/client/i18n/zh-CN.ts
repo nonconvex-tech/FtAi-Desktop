@@ -287,6 +287,8 @@ const zhCN = {
       multiDay: '多日',
       multiDayLabel: '多日分时天数',
       multiDayOption: '{days} 日',
+      minute: '分钟',
+      minuteLabel: '分钟 K 线周期',
     },
     noSelection: '请选择一个自选标的查看详情',
     sections: {
@@ -476,6 +478,8 @@ const zhCN = {
       openAnnouncement: '在浏览器中打开公告',
       exDividendMark: 'D',
       exDividendTitle: '分红派息',
+      range52wLabel: '52周区间',
+      range52wPosition: '现价位于 {percent}',
     },
     news: {
       label: '{name}（{symbol}）资讯',

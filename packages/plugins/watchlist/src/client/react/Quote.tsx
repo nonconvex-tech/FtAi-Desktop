@@ -1,6 +1,14 @@
 type RetryKey = "info" | "description" | "reports" | "related" | "dividends";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useId, type ReactNode } from "react";
-import { Button, Tooltip, TooltipTrigger, TooltipContent, useOpenInApp } from '@ftai/plugin-sdk/app'
+import {
+  Button,
+  SegmentedControl,
+  SplitButton,
+  Tooltip,
+  TooltipTrigger,
+  TooltipContent,
+  useOpenInApp,
+} from '@ftai/plugin-sdk/app'
 import { useBlock, useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
 import {
   formatWatchlistName,
@@ -184,100 +192,113 @@ export function QuoteHeader(props: QuoteHeaderProps) {
     });
   }
 
+  const isLiveMarket =
+    !props.securityStatus &&
+    (marketStatus === "open" || marketStatus === "open_call_auction");
+
   return (
     <Fragment>
-      <header className={cn("shrink-0 border-b border-border-subtle", props.compact ? "px-2.5 py-2" : "px-3 py-2.5")}>
-        <div className="flex min-w-0 items-start justify-between gap-4">
-          {/* 名称先按自身宽度排，左块（basis-0）分剩下的宽度，最窄缩到现价本身（min-content）；再窄由名称截断让位，现价不会压到名称上。 */}
-          <div className="min-w-min flex-1 basis-0 tabular-nums">
-            {info.status === "loading" ? (
-              <div role="status">
-                <span className="sr-only">{t("detail.loading")}</span>
-                <div aria-hidden="true" className="flex h-7 items-center">
-                  <div className="h-5 w-28 animate-pulse rounded-sm bg-muted motion-reduce:animate-none"></div>
-                </div>
-                <div aria-hidden="true" className="flex h-4 items-center">
-                  <div className="h-2.5 w-40 animate-pulse rounded-sm bg-muted motion-reduce:animate-none"></div>
-                </div>
-              </div>
-            ) : info.status === "error" ? (
-              <div role="alert" className="py-2">
-                <p className="text-xs text-destructive">{t("detail.error")}</p>
-                <Button
-                  variant="outline"
-                  size="xs"
-                  onClick={() => {
-                    props.onRetry();
-                  }}
-                  className="mt-2"
-                >
-                  {t("detail.retry")}
-                </Button>
-              </div>
-            ) : info.status === "empty" || !infoData ? (
-              <div className="py-2 text-xs text-muted-foreground">
-                {t("detail.empty")}
-              </div>
-            ) : (
-              <Fragment>
-                {/* 窄宽度下涨跌放不下就换到现价下面一行，不再溢出压到右侧名称上。 */}
-                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                  <strong
-                    className={cn(
-                      "font-semibold leading-7 tracking-tight",
-                      props.compact ? "text-xl" : "text-2xl",
-                      getChangeRateClass(changeRate),
-                    )}
-                  >
-                    {formatWatchlistValue(infoData.close?.toNumber(), "number")}
-                  </strong>
-                  <span
-                    className={cn(
-                      "whitespace-nowrap text-xs font-medium",
-                      getChangeRateClass(changeRate),
-                    )}
-                  >
-                    {formatWatchlistValue(
-                      infoData.change?.toNumber(),
-                      "number",
-                      true,
-                    )}{" "}
-                    {formatWatchlistValue(changeRate, "percent", true)}
-                  </span>
-                </div>
-                <p className="text-left text-2xs leading-4 text-muted-foreground">
-                  {formatUpdatedAt(quoteDataTimeMillis(infoData.updatedAtMillis))}
-                  {statusLabel ? (
-                    <span>
-                      {" · "}
-                      {statusLabel}
-                    </span>
-                  ) : null}
-                </p>
-              </Fragment>
-            )}
-          </div>
-          {/* 名称至多占一半宽度，过长截断，悬停看全名；操作按钮在名称左侧，与名称首行对齐，名称截断时按钮不被挤走。 */}
-          <div className="flex min-w-0 max-w-[50%] items-start gap-2">
-          {props.action ? (
-            <div className="flex h-7 shrink-0 items-center">{props.action}</div>
-          ) : null}
-          <div className="min-w-0 text-right">
+      <header
+        className={cn(
+          "shrink-0 border-b border-border-subtle",
+          props.compact ? "px-2.5 py-1.5" : "px-3 py-2",
+        )}
+      >
+        {/* 两段式专业抬头：首行展示完整标的名称、交易所代码与加自选按钮，避免窄栏截断标的名。 */}
+        <div className="flex min-w-0 items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
             <h3
               className={cn(
-                "truncate font-semibold leading-7",
-                props.compact ? "text-base" : "text-lg",
+                "truncate font-semibold tracking-tight text-foreground",
+                props.compact ? "text-sm leading-5" : "text-base leading-6",
               )}
               title={displayName}
             >
               {displayName}
             </h3>
-            <p className="truncate text-2xs leading-4 text-muted-foreground">
+            <span className="shrink-0 text-2xs leading-4 text-muted-foreground tabular-nums">
               {boardLabel ? `${boardLabel} · ` : null}
               {displaySymbol}
-            </p>
+            </span>
           </div>
-          </div>
+          {props.action ? (
+            <div className="flex shrink-0 items-center">{props.action}</div>
+          ) : null}
+        </div>
+        {/* 次行展示大号等宽现价、语义涨跌额/涨跌幅与单行不折行的交易状态时间。 */}
+        <div className="mt-1 min-w-0 tabular-nums">
+          {info.status === "loading" ? (
+            <div role="status">
+              <span className="sr-only">{t("detail.loading")}</span>
+              <div aria-hidden="true" className="flex h-7 items-center">
+                <div className="h-5 w-28 animate-pulse rounded-sm bg-muted motion-reduce:animate-none"></div>
+              </div>
+              <div aria-hidden="true" className="flex h-4 items-center">
+                <div className="h-2.5 w-40 animate-pulse rounded-sm bg-muted motion-reduce:animate-none"></div>
+              </div>
+            </div>
+          ) : info.status === "error" ? (
+            <div role="alert" className="py-1.5">
+              <p className="text-xs text-destructive">{t("detail.error")}</p>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  props.onRetry();
+                }}
+                className="mt-2"
+              >
+                {t("detail.retry")}
+              </Button>
+            </div>
+          ) : info.status === "empty" || !infoData ? (
+            <div className="py-1.5 text-xs text-muted-foreground">
+              {t("detail.empty")}
+            </div>
+          ) : (
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                <strong
+                  className={cn(
+                    "font-semibold leading-7 tracking-tight",
+                    props.compact ? "text-xl" : "text-2xl",
+                    getChangeRateClass(changeRate),
+                  )}
+                >
+                  {formatWatchlistValue(infoData.close?.toNumber(), "number")}
+                </strong>
+                <span
+                  className={cn(
+                    "inline-flex items-baseline gap-1.5 whitespace-nowrap text-xs font-medium",
+                    getChangeRateClass(changeRate),
+                  )}
+                >
+                  <span>
+                    {formatWatchlistValue(
+                      infoData.change?.toNumber(),
+                      "number",
+                      true,
+                    )}
+                  </span>
+                  <span>
+                    {formatWatchlistValue(changeRate, "percent", true)}
+                  </span>
+                </span>
+              </div>
+              <p className="inline-flex min-w-0 items-center gap-1.5 whitespace-nowrap text-2xs leading-4 text-muted-foreground">
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "watchlist-status-dot",
+                    isLiveMarket && "is-live",
+                  )}
+                />
+                {statusLabel ? <span>{statusLabel}</span> : null}
+                {statusLabel ? <span aria-hidden="true">·</span> : null}
+                <span className="truncate">{formatUpdatedAt(quoteDataTimeMillis(infoData.updatedAtMillis))}</span>
+              </p>
+            </div>
+          )}
         </div>
       </header>
     </Fragment>
@@ -550,6 +571,15 @@ export function QuotePanel(props: QuotePanelProps) {
     const [left, right] = fieldRows(pair);
     return { left: left!, right: right! };
   });
+  // 第一行为「委比 / 委差」，第二行为「涨停 / 跌停」（移到买卖五档中轴条，视觉节奏更清晰）。
+  const ratioSummaryRow = depthSummaryRows[0]!;
+  const limitSummaryRow = depthSummaryRows[1]!;
+  const bidAskRatio = infoData?.bid_ask_ratio?.toNumber() ?? null;
+  // 委比 = (委买 - 委卖) / (委买 + 委卖) ∈ [-1, 1]，换算买盘占比 = (ratio + 1) / 2。
+  const bidPowerPercent =
+    bidAskRatio !== null && Number.isFinite(bidAskRatio)
+      ? Math.min(100, Math.max(0, Math.round(((Math.max(-1, Math.min(1, bidAskRatio)) + 1) / 2) * 100)))
+      : null;
 
   function depthRows(side: "asks" | "bids", levels: readonly number[]) {
     return levels.map((level) => {
@@ -631,61 +661,50 @@ export function QuotePanel(props: QuotePanelProps) {
             ref={stacked ? undefined : stickyDepth}
             aria-label={t("detail.aside.sections.depth")}
             className={cn(
-              "min-w-0 border-border-subtle px-2 py-2",
-              // 并排时两栏共用外层滚动容器，右栏常比盘口高：盘口 sticky，滚到底时只有右栏在动，左侧不留空白。top 见 useStickyDepth。
+              "min-w-0 border-border-subtle",
               stacked
-                ? "border-b"
-                : "border-b @min-[18rem]:sticky @min-[18rem]:self-start @min-[18rem]:-mr-px @min-[18rem]:border-r @min-[18rem]:border-b-0",
+                ? "border-b px-2.5 py-2"
+                : "border-b px-2.5 py-2 @min-[18rem]:sticky @min-[18rem]:self-start @min-[18rem]:-mr-px @min-[18rem]:border-r @min-[18rem]:border-b-0",
             )}
           >
-            {/* 数值不换行：行高固定为 h-5，换行的第二行会叠到下一档上。右列按内容定宽（「跌停 1,361.70」），窄栏里先压缩左列的留白，不截断右列标签。 */}
-            <div className="grid grid-cols-[max-content_minmax(0,1fr)_auto] items-center gap-x-2 whitespace-nowrap text-2xs leading-4 tabular-nums">
-              {depthSummaryRows.map((row) => (
-                <Fragment key={row.left.key}>
-                  <span className="flex h-5 items-center text-muted-foreground">
-                    {row.left.label}
-                  </span>
-                  <span
-                    className={cn(
-                      "flex h-5 items-center justify-end",
-                      row.left.class,
-                    )}
-                  >
-                    {row.left.value}
-                  </span>
-                  <span className="flex h-5 min-w-0 items-center justify-between gap-2">
-                    <span className="truncate text-muted-foreground">
-                      {row.right.label}
-                    </span>
-                    <span className={cn(row.right.class)}>
-                      {row.right.value}
-                    </span>
-                  </span>
-                </Fragment>
-              ))}
-              <div className="col-span-3 border-t border-border-subtle"></div>
-              <div
-                role="group"
-                aria-label={t("detail.aside.depthMeasure.label")}
-                className="col-span-3 flex h-5 items-center justify-end gap-0.5"
-              >
-                {(["volume", "amount"] as const).map((measure) => (
-                  <Tooltip key={measure}>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="3xs"
-                        className="h-4"
-                        variant={depthMeasure === measure ? "secondary" : "ghost"}
-                        aria-pressed={depthMeasure === measure}
-                        onClick={() => runtime.setDepthMeasure(measure)}
-                      >
-                        {t(`detail.aside.depthMeasure.${measure}`)}
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t(`detail.aside.depthMeasure.${measure}Hint`)}</TooltipContent>
-                  </Tooltip>
-                ))}
+            <div className="watchlist-aside-section-head">
+              <h4 className="watchlist-aside-section-title">
+                {t("detail.aside.sections.depth")}
+              </h4>
+              <SegmentedControl
+                size="xs"
+                label={t("detail.aside.depthMeasure.label")}
+                value={depthMeasure}
+                onValueChange={(measure) => runtime.setDepthMeasure(measure)}
+                options={(["volume", "amount"] as const).map((measure) => ({
+                  value: measure,
+                  label: t(`detail.aside.depthMeasure.${measure}`),
+                }))}
+              />
+            </div>
+            {/* 委比 / 委差与双色买卖力量对比条 */}
+            <div className="flex items-center justify-between gap-2 whitespace-nowrap text-2xs leading-4 tabular-nums">
+              <span className="inline-flex items-baseline gap-1">
+                <span className="text-muted-foreground">{ratioSummaryRow.left.label}</span>
+                <span className={cn("font-medium", ratioSummaryRow.left.class)}>
+                  {ratioSummaryRow.left.value}
+                </span>
+              </span>
+              <span className="inline-flex items-baseline gap-1">
+                <span className="text-muted-foreground">{ratioSummaryRow.right.label}</span>
+                <span className={cn("font-medium", ratioSummaryRow.right.class)}>
+                  {ratioSummaryRow.right.value}
+                </span>
+              </span>
+            </div>
+            {bidPowerPercent !== null && (
+              <div className="watchlist-ratio-bar" aria-hidden="true">
+                <div className="watchlist-ratio-bid" style={{ width: `${bidPowerPercent}%` }} />
+                <div className="watchlist-ratio-ask" style={{ width: `${100 - bidPowerPercent}%` }} />
               </div>
+            )}
+            {/* 数值不换行：行高固定，卖五~卖一与买一~买五之间嵌涨跌停中轴条。 */}
+            <div className="mt-1.5 grid grid-cols-[max-content_minmax(0,1fr)_auto] items-center gap-x-2 whitespace-nowrap text-2xs leading-4 tabular-nums">
               {askRows.map((row) => {
                 const barPct = depthBarPercent(row.rawAmount);
                 return (
@@ -702,7 +721,7 @@ export function QuotePanel(props: QuotePanelProps) {
                     </span>
                     <span
                       className={cn(
-                        "flex h-5 items-center justify-end",
+                        "flex h-5 items-center justify-end font-medium",
                         row.priceClass,
                       )}
                     >
@@ -714,7 +733,20 @@ export function QuotePanel(props: QuotePanelProps) {
                   </div>
                 );
               })}
-              <div className="col-span-3 border-t border-border-subtle"></div>
+              <div className="watchlist-depth-mid col-span-3">
+                <span className="inline-flex items-baseline gap-1">
+                  <span className="text-muted-foreground">{limitSummaryRow.left.label}</span>
+                  <span className={cn("font-medium", limitSummaryRow.left.class)}>
+                    {limitSummaryRow.left.value}
+                  </span>
+                </span>
+                <span className="inline-flex items-baseline gap-1">
+                  <span className="text-muted-foreground">{limitSummaryRow.right.label}</span>
+                  <span className={cn("font-medium", limitSummaryRow.right.class)}>
+                    {limitSummaryRow.right.value}
+                  </span>
+                </span>
+              </div>
               {bidRows.map((row) => {
                 const barPct = depthBarPercent(row.rawAmount);
                 return (
@@ -731,7 +763,7 @@ export function QuotePanel(props: QuotePanelProps) {
                     </span>
                     <span
                       className={cn(
-                        "flex h-5 items-center justify-end",
+                        "flex h-5 items-center justify-end font-medium",
                         row.priceClass,
                       )}
                     >
@@ -755,16 +787,26 @@ export function QuotePanel(props: QuotePanelProps) {
           >
             <section
               aria-label={t("detail.aside.sections.trade")}
-              className={cn("min-w-0 border-border-subtle px-2 py-2", !isIndex && "border-b")}
+              className={cn(
+                "min-w-0 border-border-subtle px-2.5 py-2",
+                !isIndex && "border-b",
+              )}
             >
+              {stacked && (
+                <div className="watchlist-aside-section-head">
+                  <h4 className="watchlist-aside-section-title">
+                    {t("detail.aside.sections.trade")}
+                  </h4>
+                </div>
+              )}
               <dl
                 className={cn(
-                  "watchlist-aside-quote grid text-2xs leading-4 tabular-nums",
+                  "watchlist-aside-quote grid text-2xs leading-4.5 tabular-nums",
                   // 个股详情里指数只剩这一段，按产品要求排成一列。
                   stacked && isIndex
                     ? "grid-cols-1"
                     : stacked || isIndex
-                    ? "grid-cols-2 gap-x-4"
+                    ? "grid-cols-2 gap-x-5"
                     : "grid-cols-[repeat(auto-fit,minmax(var(--watchlist-aside-quote-min-cell),1fr))] gap-x-4 @min-[18rem]:grid-cols-1",
                 )}
               >
@@ -788,7 +830,7 @@ export function QuotePanel(props: QuotePanelProps) {
                     <dt className="whitespace-nowrap text-muted-foreground">
                       <Term label={row.label} hint={row.hint}></Term>
                     </dt>
-                    <dd className={cn("ml-auto shrink-0", row.class)}>{row.value}</dd>
+                    <dd className={cn("ml-auto shrink-0 font-medium", row.class)}>{row.value}</dd>
                   </div>
                 ))}
               </dl>
@@ -796,13 +838,20 @@ export function QuotePanel(props: QuotePanelProps) {
             {!isIndex && (
             <section
               aria-label={t("detail.aside.sections.valuation")}
-              className="min-w-0 px-2 py-2"
+              className="min-w-0 px-2.5 py-2"
             >
+              {stacked && (
+                <div className="watchlist-aside-section-head">
+                  <h4 className="watchlist-aside-section-title">
+                    {t("detail.aside.sections.valuation")}
+                  </h4>
+                </div>
+              )}
               <dl
                 className={cn(
-                  "watchlist-aside-quote grid text-2xs leading-4 tabular-nums",
+                  "watchlist-aside-quote grid text-2xs leading-4.5 tabular-nums",
                   stacked
-                    ? "grid-cols-[repeat(auto-fit,minmax(var(--watchlist-aside-quote-min-cell),1fr))] gap-x-4"
+                    ? "watchlist-aside-valuation-grid grid-cols-2 gap-x-5"
                     : "grid-cols-[repeat(auto-fit,minmax(var(--watchlist-aside-quote-min-cell),1fr))] gap-x-4 @min-[18rem]:grid-cols-1",
                 )}
               >
@@ -814,7 +863,7 @@ export function QuotePanel(props: QuotePanelProps) {
                     <dt className="whitespace-nowrap text-muted-foreground">
                       <Term label={row.label} hint={row.hint}></Term>
                     </dt>
-                    <dd className={cn("ml-auto shrink-0", row.class)}>{row.value}</dd>
+                    <dd className={cn("ml-auto shrink-0 font-medium", row.class)}>{row.value}</dd>
                   </div>
                 ))}
               </dl>
@@ -864,7 +913,6 @@ export function DetailAside(props: DetailAsideProps) {
   const { formatChangeRate, formatClose, formatWatchlistValue } =
     createWatchlistFormat(messages);
 
-  const LEFT_SECTIONS: readonly SectionKey[] = ["depth", "trade", "valuation"];
   const RIGHT_SECTIONS: readonly SectionKey[] = [
     "range",
     "indicators",
@@ -1030,13 +1078,6 @@ export function DetailAside(props: DetailAsideProps) {
     props.onRetry(sectionSource(section));
   }
 
-  function sectionFields(section: SectionKey): readonly AsideField[] {
-    if (section === "trade") return TRADE_FIELDS;
-    if (section === "valuation") return VALUATION_FIELDS;
-    if (section === "range") return RANGE_FIELDS;
-    return [];
-  }
-
   function fieldRows(fields: readonly AsideField[]) {
     const info = infoData;
     return fields.map((field) => {
@@ -1082,31 +1123,49 @@ export function DetailAside(props: DetailAsideProps) {
     return hintKey ? t(hintKey) : undefined;
   }
 
-  function rangeRows() {
+  const mergedRange52w = (() => {
     // 历史区间叠加当日实时高低；日 K 缺失时不拿单日高低冒充 52 周高低，保持占位。
     const history =
       props.range52w.status === "ready" ? props.range52w.data : undefined;
-    const range =
-      history &&
-      mergeIntraday(
-        history,
-        infoData?.high?.toNumber() ?? null,
-        infoData?.low?.toNumber() ?? null,
-      );
+    return history
+      ? mergeIntraday(
+          history,
+          infoData?.high?.toNumber() ?? null,
+          infoData?.low?.toNumber() ?? null,
+        )
+      : undefined;
+  })();
+  const range52wPosition = (() => {
+    const close = infoData?.close?.toNumber();
+    if (
+      !mergedRange52w ||
+      close === undefined ||
+      !Number.isFinite(close) ||
+      mergedRange52w.high <= mergedRange52w.low
+    )
+      return null;
+    const raw =
+      ((close - mergedRange52w.low) /
+        (mergedRange52w.high - mergedRange52w.low)) *
+      100;
+    return Math.min(100, Math.max(0, Math.round(raw * 10) / 10));
+  })();
+
+  function rangeRows() {
     return [
       ...fieldRows(RANGE_FIELDS),
       {
         key: "high52w",
         label: t("detail.aside.field.high52w"),
         hint: undefined,
-        value: formatWatchlistValue(range?.high, "number"),
+        value: formatWatchlistValue(mergedRange52w?.high, "number"),
         class: "",
       },
       {
         key: "low52w",
         label: t("detail.aside.field.low52w"),
         hint: undefined,
-        value: formatWatchlistValue(range?.low, "number"),
+        value: formatWatchlistValue(mergedRange52w?.low, "number"),
         class: "",
       },
     ];
@@ -1232,6 +1291,8 @@ export function DetailAside(props: DetailAsideProps) {
     });
   }
 
+  const rightSections = isIndex ? INDEX_RIGHT_SECTIONS : RIGHT_SECTIONS;
+
   return (
     <Fragment>
       <div
@@ -1240,8 +1301,7 @@ export function DetailAside(props: DetailAsideProps) {
           name: displayName,
           symbol: displaySymbol,
         })}
-        // flex-1 撑满父级高度：资讯、分红为空时内容很矮，不撑满的话底部 Tab 栏会跟着上移。
-        className="text-selectable flex min-h-0 min-w-0 flex-1 flex-col"
+        className="watchlist-aside-responsive-wrap text-selectable flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <QuoteHeader
           name={name}
@@ -1252,11 +1312,10 @@ export function DetailAside(props: DetailAsideProps) {
             props.onRetry("info");
           }}
           action={
-            <span className="inline-flex shrink-0">
+            <SplitButton>
               <WatchButton
                 symbol={props.symbol}
                 name={displayName}
-                className="rounded-r-none"
                 onToggle={() =>
                   void toggleRelated({ symbol: props.symbol }, setHeaderMutationMessage)
                 }
@@ -1268,596 +1327,552 @@ export function DetailAside(props: DetailAsideProps) {
                   void toggleRelated({ symbol: props.symbol }, setHeaderMutationMessage, groupIds)
                 }
               />
-            </span>
+            </SplitButton>
           }
         ></QuoteHeader>
         {headerMutationMessage ? (
-          <p role="alert" className="px-2 py-1 text-2xs text-destructive">
+          <p role="alert" className="px-3.5 py-1.5 text-2xs text-destructive">
             {headerMutationMessage}
           </p>
         ) : null}
-        <div className="grid min-h-0 flex-1 grid-cols-2 divide-x divide-border-subtle">
-          {/* 指数没有公司财务与公司资料：右栏只留区间涨幅与成分股，财务指标、净利润与营收、财报披露、行业与公司简介不画。 */}
-          {[LEFT_SECTIONS, isIndex ? INDEX_RIGHT_SECTIONS : RIGHT_SECTIONS].map((sections, columnIndex) => (
-            <div key={sections[0]} className="flex min-h-0 min-w-0 flex-col">
-              <div
-                id={columnIndex === 1 ? asidePanelId("basic") : undefined}
-                role={columnIndex === 1 ? "tabpanel" : undefined}
-                aria-labelledby={
-                  columnIndex === 1 ? asideTabId("basic") : undefined
-                }
-                className={cn(
-                  "flex min-h-0 flex-1 flex-col divide-y divide-border-subtle overflow-y-auto overscroll-contain",
-                  columnIndex === 1 && "pr-2",
-                )}
-                style={Object.assign(
-                  {},
-                  columnIndex === 0 || currentTab === "basic"
-                    ? {}
-                    : { display: "none" },
-                )}
-              >
-                {columnIndex === 0 ? (
-                  <QuotePanel
-                    stacked
-                    info={info}
-                    detail={detail}
-                    onRetry={() => {
-                      props.onRetry("info");
-                    }}
-                  ></QuotePanel>
-                ) : (
-                  <Fragment>
-                    {sections.map((section) => (
-                      <section
-                        key={section}
-                        aria-label={t(`detail.aside.sections.${section}`)}
-                        className="px-2 py-2"
-                      >
-                        {section === "profitChart" ? (
-                          <div
-                            role="group"
-                            aria-label={t("detail.aside.sections.profitChart")}
-                            className="mb-1 flex items-center gap-1"
-                          >
-                            {(["net_profit", "revenue"] as const).map(
-                              (metric) => (
-                                <Button
-                                  key={metric}
-                                  variant={
-                                    chartMetric === metric
-                                      ? "secondary"
-                                      : "ghost"
-                                  }
-                                  size="2xs"
-                                  aria-pressed={chartMetric === metric}
-                                  onClick={(event) => {
-                                    setChartMetric(metric);
-                                  }}
-                                >
-                                  {t(
-                                    `detail.aside.report.${metric === "net_profit" ? "netProfit" : "revenue"}`,
-                                  )}
-                                </Button>
-                              ),
-                            )}
-                          </div>
-                        ) : null}
-                        {sectionStatus(section) === "loading" ? (
-                          <Skeleton
-                            rows={SKELETON_ROWS[section] ?? 3}
-                          ></Skeleton>
-                        ) : sectionStatus(section) === "error" ? (
-                          <div
-                            role="alert"
-                            className="flex flex-col items-center py-4"
-                          >
-                            <p className="text-xs text-destructive">
-                              {t("detail.error")}
-                            </p>
-                            <Button
-                              variant="outline"
-                              size="xs"
-                              onClick={(event) => {
-                                retrySection(section);
-                              }}
-                              className="mt-2"
-                            >
-                              {t("detail.retry")}
-                            </Button>
-                          </div>
-                        ) : /* 没有数据时不整块显示「暂无数据」：表格与键值类板块照常画出标签，数值为占位符；只有柱图整块显示暂无数据。 */
-                        ["trade", "valuation"].includes(section) ? (
-                          <dl
-                            className={cn(
-                              "watchlist-aside-quote grid gap-x-4 text-2xs leading-4 tabular-nums",
-                              section === "valuation"
-                                ? "grid-cols-[repeat(auto-fit,minmax(var(--watchlist-aside-quote-min-cell),1fr))]"
-                                : "grid-cols-2",
-                            )}
-                          >
-                            {fieldRows(sectionFields(section)).map((row) => (
-                              <div
-                                key={row.key}
-                                className="flex min-w-0 flex-wrap justify-between gap-x-2"
-                              >
-                                <dt className="whitespace-nowrap text-muted-foreground">
-                                  <Term
-                                    label={row.label}
-                                    hint={row.hint}
-                                  ></Term>
-                                </dt>
-                                <dd className={cn("ml-auto shrink-0", row.class)}>
-                                  {row.value}
-                                </dd>
-                              </div>
-                            ))}
-                          </dl>
-                        ) : section === "range" ? (
-                          <dl
-                            className="watchlist-aside-quote grid grid-flow-col grid-cols-2 gap-x-4 text-2xs leading-4 tabular-nums"
-                            style={Object.assign(
-                              {},
-                              {
-                                gridTemplateRows: `repeat(${rangeGridRows}, auto)`,
-                              },
-                            )}
-                          >
-                            {rangeRows().map((row) => (
-                              <div
-                                key={row.key}
-                                className="flex min-w-0 flex-wrap justify-between gap-x-2"
-                              >
-                                <dt className="whitespace-nowrap text-muted-foreground">
-                                  {row.label}
-                                </dt>
-                                <dd className={cn("ml-auto shrink-0", row.class)}>
-                                  {row.value}
-                                </dd>
-                              </div>
-                            ))}
-                          </dl>
-                        ) : section === "indicators" ? (
-                          <table className="watchlist-aside-table text-2xs tabular-nums">
-                            <thead>
-                              <tr>
-                                <th></th>
-                                {indicatorColumns.map((column) => (
-                                  <th key={column.key} className="text-right">
-                                    {column.label}
-                                  </th>
-                                ))}
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {INDICATOR_ROWS.map((row) => (
-                                <tr key={row.key}>
-                                  <td className="whitespace-nowrap text-muted-foreground">
-                                    <Term
-                                      label={t(row.label)}
-                                      hint={row.hint && t(row.hint)}
-                                    ></Term>
-                                  </td>
-                                  {indicatorColumns.map((column) => (
-                                    <td key={column.key} className="text-right">
-                                      {column.report
-                                        ? formatWatchlistValue(column.report[row.field], row.format)
-                                        : t("detail.placeholder")}
-                                    </td>
-                                  ))}
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        ) : section === "profitChart" && bars.length ? (
-                          <div className="text-2xs tabular-nums">
-                            <div className="flex h-20 items-end gap-1">
-                              {bars.map((bar) => (
-                                <div
-                                  key={bar.reporting_period}
-                                  className="flex h-full min-w-0 flex-1 items-end justify-center"
-                                >
-                                  <div
-                                    title={barTitle(bar)}
-                                    className={cn(
-                                      "watchlist-profit-bar w-full max-w-8",
-                                      barClass(bar),
-                                    )}
-                                    style={Object.assign(
-                                      {},
-                                      bar.kind === "forecast"
-                                        ? undefined
-                                        : { height: barHeight(bar) },
-                                    )}
-                                  ></div>
-                                </div>
-                              ))}
-                            </div>
-                            {(["label", "suffix"] as const).map((part) => (
-                              <div
-                                key={part}
-                                className="mt-0.5 flex gap-1 text-3xs text-muted-foreground"
-                              >
-                                {bars.map((bar) => (
-                                  <span
-                                    key={bar.reporting_period}
-                                    className="min-w-0 flex-1 truncate text-center"
-                                  >
-                                    {bar[part]}
-                                  </span>
-                                ))}
-                              </div>
-                            ))}
-                          </div>
-                        ) : section === "profitChart" ? (
-                          <div className="py-4 text-center text-xs text-muted-foreground">
-                            {t("detail.empty")}
-                          </div>
-                        ) : section === "industry" ? (
-                          <dl className="watchlist-aside-quote grid grid-cols-[max-content_minmax(0,1fr)] gap-x-2 text-2xs leading-4">
-                            {profileRows().map((row) => (
-                              <Fragment key={row.key}>
-                                <dt className="text-muted-foreground">{row.label}</dt>
-                                {/* 行业名与日期都很短，单行截断即可；ClampText 折叠时总带展开控件，只给简介这类长文本用。 */}
-                                <dd className={cn("truncate", { "text-muted-foreground": !row.value })}>
-                                  {row.value ?? t("detail.placeholder")}
-                                </dd>
-                              </Fragment>
-                            ))}
-                          </dl>
-                        ) : section === "disclosure" ? (
-                          <dl className="watchlist-aside-quote grid grid-cols-1 text-2xs leading-4 tabular-nums">
-                            {disclosureRows().map((row) => (
-                              <div
-                                key={row.label}
-                                className="flex min-w-0 flex-wrap justify-between gap-x-2"
-                              >
-                                <dt className="whitespace-nowrap text-muted-foreground">
-                                  {row.label}
-                                </dt>
-                                <dd className="ml-auto shrink-0">{row.value}</dd>
-                              </div>
-                            ))}
-                          </dl>
-                        ) : null}
-                      </section>
-                    ))}
-                  </Fragment>
-                )}
-                {columnIndex === 1 ? (
-                  <Fragment>
-                    {!isIndex && (
-                    <section className="px-2 pb-3">
-                      <h3 className="flex h-7 items-center text-xs font-medium">
-                        {t("detail.aside.introduction")}
-                      </h3>
-                      {info.status === "loading" ? (
-                        <Skeleton rows={2}></Skeleton>
-                      ) : info.status === "error" ? (
-                        <div
-                          role="alert"
-                          className="flex flex-col items-center py-4"
-                        >
-                          <p className="text-xs text-destructive">
-                            {t("detail.error")}
-                          </p>
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            onClick={(event) => {
-                              props.onRetry("info");
-                            }}
-                            className="mt-2"
-                          >
-                            {t("detail.retry")}
-                          </Button>
-                        </div>
-                      ) : !infoData?.introduction ? (
-                        <div className="py-4 text-center text-xs text-muted-foreground">
-                          {t("detail.empty")}
-                        </div>
-                      ) : (
-                        <ClampText text={infoData.introduction}></ClampText>
-                      )}
-                    </section>
-                    )}
-                    <section className="px-2 pb-3">
-                      {isIndex ? (
-                        <h3 className="flex h-7 items-center gap-1 text-xs font-medium">
-                          {t("detail.aside.constituents")}
-                          <span className="text-2xs font-normal text-muted-foreground">
-                            {t("detail.aside.constituentsLimit", {
-                              count: RELATED_LIMIT,
-                            })}
-                          </span>
-                        </h3>
-                      ) : (
-                        <h3 className="flex h-7 items-center text-xs font-medium">
-                          {t("detail.aside.related")}
-                        </h3>
-                      )}
-                      {related.status === "loading" ? (
-                        <Skeleton rows={4}></Skeleton>
-                      ) : related.status === "error" ? (
-                        <div
-                          role="alert"
-                          className="flex flex-col items-center py-4"
-                        >
-                          <p className="text-xs text-destructive">
-                            {t("detail.error")}
-                          </p>
-                          <Button
-                            variant="outline"
-                            size="xs"
-                            onClick={(event) => {
-                              props.onRetry("related");
-                            }}
-                            className="mt-2"
-                          >
-                            {t("detail.retry")}
-                          </Button>
-                        </div>
-                      ) : related.status === "empty" ? (
-                        <div className="py-4 text-center text-xs text-muted-foreground">
-                          {t("detail.empty")}
-                        </div>
-                      ) : (
-                        <table className="watchlist-aside-table text-2xs tabular-nums">
-                          <thead>
-                            <tr>
-                              <th scope="col" className="text-left">
-                                {t("columns.name")}
-                              </th>
-                              <RelatedSortHeaderCells sort={relatedSort} onSort={setRelatedSort} />
-                              <th scope="col" className="w-px">
-                                <span className="sr-only">
-                                  {t("detail.aside.relatedActions.view")}
-                                </span>
-                              </th>
-                              <th scope="col" className="w-px">
-                                <span className="sr-only">
-                                  {t("detail.aside.relatedActions.toggle")}
-                                </span>
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {relatedData.map((item) => (
-                              <tr key={item.symbol}>
-                                {/* 行尾有「查看」与「加自选」两个按钮，右栏放不下名称与代码并排：代码排到名称下面 */}
-                                <td className="watchlist-aside-fill">
-                                  <div className="truncate">
-                                    {formatWatchlistName(
-                                      item.name,
-                                      item.symbol,
-                                    )}
-                                  </div>
-                                  <div className="truncate text-3xs text-muted-foreground">
-                                    {item.symbol_id}
-                                  </div>
-                                </td>
-                                <td className="whitespace-nowrap text-right">
-                                  {formatClose(item.close)}
-                                </td>
-                                <td
-                                  className={cn(
-                                    "whitespace-nowrap text-right",
-                                    getChangeRateClass(item.change_rate),
-                                  )}
-                                >
-                                  {formatChangeRate(item.change_rate)}
-                                </td>
-                                <td className="w-px whitespace-nowrap text-right">
-                                  <Tooltip>
-                                    <TooltipTrigger asChild>
-                                      <Button
-                                        variant="ghost"
-                                        size="icon-2xs"
-                                        aria-label={t("detail.open", {
-                                          name: relatedName(item),
-                                          symbol: formatWatchlistSymbol(
-                                            item.symbol,
-                                          ),
-                                        })}
-                                        onClick={(event) => {
-                                          ui.open(item.symbol, item.name);
-                                        }}
-                                        className="-my-1 text-muted-foreground"
-                                      >
-                                        <IconExternalLink></IconExternalLink>
-                                      </Button>
-                                    </TooltipTrigger>
-                                    <TooltipContent side="top">
-                                      {t("detail.open", {
-                                        name: relatedName(item),
-                                        symbol: formatWatchlistSymbol(
-                                          item.symbol,
-                                        ),
-                                      })}
-                                    </TooltipContent>
-                                  </Tooltip>
-                                </td>
-                                <td className="w-px whitespace-nowrap text-right">
-                                  <span className="inline-flex">
-                                    <WatchButton
-                                      symbol={item.symbol}
-                                      name={relatedName(item)}
-                                      onToggle={() => void toggleRelated(item)}
-                                      iconOnly
-                                      className="-my-1 rounded-r-none"
-                                    />
-                                    <WatchGroupMenu
-                                      symbol={item.symbol}
-                                      name={relatedName(item)}
-                                      onAdd={(groupIds) =>
-                                        void toggleRelated(item, setRelatedMutationMessage, groupIds)
-                                      }
-                                      // 跟「＋」按钮同为 20px 并同样用 -my-1 抵掉行高，否则两半一高一低。
-                                      className="-my-1 h-5"
-                                    />
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-                      {relatedMutationMessage ? (
-                        <p
-                          role="alert"
-                          className="mt-2 text-2xs text-destructive"
-                        >
-                          {relatedMutationMessage}
-                        </p>
-                      ) : null}
-                    </section>
-                  </Fragment>
-                ) : null}
-              </div>
-              {columnIndex === 1 ? (
-                <Fragment>
-                  <NewsFeed
-                    id={asidePanelId("news")}
-                    role="tabpanel"
-                    aria-labelledby={asideTabId("news")}
-                    symbol={symbol}
-                    name={name}
-                    visible={currentTab === "news"}
-                    className="min-h-0 flex-1"
-                    style={Object.assign(
-                      {},
-                      currentTab === "news" ? {} : { display: "none" },
-                    )}
-                  ></NewsFeed>
-                  <div
-                    id={asidePanelId("dividends")}
-                    role="tabpanel"
-                    aria-labelledby={asideTabId("dividends")}
-                    className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2"
-                    style={Object.assign(
-                      {},
-                      currentTab === "dividends" ? {} : { display: "none" },
-                    )}
-                  >
-                    {dividends.status === "loading" ? (
-                      <Skeleton rows={6} className="py-1"></Skeleton>
-                    ) : dividends.status === "error" ? (
-                      <div
-                        role="alert"
-                        className="flex flex-col items-center py-4"
-                      >
-                        <p className="text-xs text-destructive">
-                          {t("detail.error")}
-                        </p>
-                        <Button
-                          variant="outline"
-                          size="xs"
-                          onClick={(event) => {
-                            props.onRetry("dividends");
-                          }}
-                          className="mt-2"
-                        >
-                          {t("detail.retry")}
-                        </Button>
-                      </div>
-                    ) : dividends.status === "empty" ? (
-                      <div className="py-4 text-center text-xs text-muted-foreground">
-                        {t("detail.empty")}
-                      </div>
-                    ) : (
-                      <table className="watchlist-aside-table is-loose text-2xs tabular-nums">
-                        <thead>
-                          <tr>
-                            <th className="text-left">
-                              {t("detail.aside.dividend.period")}
-                            </th>
-                            <th className="text-left">
-                              {t("detail.aside.dividend.plan")}
-                            </th>
-                            <th className="text-right">
-                              {t("detail.aside.dividend.exDate")}
-                            </th>
-                            <th className="w-px text-right">
-                              <span className="sr-only">
-                                {t("detail.aside.dividend.announcement")}
-                              </span>
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {(dividends.data ?? []).map((dividend, index) => (
-                            <tr
-                              // 上游会给同一报告期、同一方案的多条记录（如大唐发电 2010 年报），只拼这两项会撞 key；
-                              // 表格按标的整份加载、不增删单行，带上下标即可唯一。是否去重要先核对上游数据，这里不做。
-                              key={`${dividend.reporting_period}:${dividend.description}:${index}`}
-                            >
-                              <td className="whitespace-nowrap text-muted-foreground">
-                                {formatPeriod(dividend.reporting_period)}
-                              </td>
-                              <td className="min-w-0">
-                                {dividend.description}
-                              </td>
-                              <td
-                                className={cn("whitespace-nowrap text-right", {
-                                  "text-muted-foreground":
-                                    dividend.ex_dividend_date === null,
-                                })}
-                              >
-                                {dividend.ex_dividend_date === null
-                                  ? t("detail.placeholder")
-                                  : formatPeriod(dividend.ex_dividend_date)}
-                              </td>
-                              <td className="w-px whitespace-nowrap text-right">
-                                {dividend.ann_url !== null ? (
-                                  <Button
-                                    variant="link"
-                                    size="2xs"
-                                    aria-label={t(
-                                      "detail.aside.openAnnouncement",
-                                    )}
-                                    title={t("detail.aside.openAnnouncement")}
-                                    onClick={(event) => {
-                                      openLink(dividend.ann_url);
-                                    }}
-                                    className="h-auto px-0 text-2xs"
-                                  >
-                                    {t("detail.aside.dividend.open")}
-                                  </Button>
-                                ) : null}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    )}
+        {/* 紧凑左对齐 Tab 栏：保持克制尺寸，不横向拉伸占满整栏。 */}
+        <div
+          role="tablist"
+          aria-label={t("detail.aside.tabs.label")}
+          className="flex shrink-0 items-center gap-1 border-b border-border-subtle px-2.5 py-1"
+        >
+          {asideTabs.map((tab) => (
+            <Button
+              id={asideTabId(tab)}
+              key={tab}
+              type="button"
+              role="tab"
+              size="2xs"
+              variant={currentTab === tab ? "secondary" : "ghost"}
+              aria-selected={currentTab === tab}
+              aria-controls={asidePanelId(tab)}
+              onClick={() => {
+                setAsideTab(tab);
+              }}
+            >
+              {t(`detail.aside.tabs.${tab}`)}
+            </Button>
+          ))}
+        </div>
+        {/* 三个面板保持挂载仅切 display，切换 Tab 保留资讯已加载条目与滚动位置；基本面采用容器查询响应式单/双栏。 */}
+        <div
+          id={asidePanelId("basic")}
+          role="tabpanel"
+          aria-labelledby={asideTabId("basic")}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          style={currentTab === "basic" ? undefined : { display: "none" }}
+        >
+          <div className="watchlist-aside-responsive-grid">
+            <div className="flex min-w-0 flex-col border-b border-border-subtle watchlist-aside-col-left">
+              <QuotePanel
+                stacked
+                info={info}
+                detail={detail}
+                onRetry={() => {
+                  props.onRetry("info");
+                }}
+              ></QuotePanel>
+            </div>
+            <div className="flex min-w-0 flex-col divide-y divide-border-subtle watchlist-aside-col-right">
+              {rightSections.map((section) => (
+                <section
+                  key={section}
+                  aria-label={t(`detail.aside.sections.${section}`)}
+                  className="px-2.5 py-2"
+                >
+                  <div className="watchlist-aside-section-head">
+                    <h4 className="watchlist-aside-section-title">
+                      {t(`detail.aside.sections.${section}`)}
+                    </h4>
+                    {section === "profitChart" ? (
+                      <SegmentedControl
+                        size="xs"
+                        label={t("detail.aside.sections.profitChart")}
+                        value={chartMetric}
+                        onValueChange={setChartMetric}
+                        options={(["net_profit", "revenue"] as const).map((metric) => ({
+                          value: metric,
+                          label: t(
+                            `detail.aside.report.${metric === "net_profit" ? "netProfit" : "revenue"}`,
+                          ),
+                        }))}
+                      />
+                    ) : null}
                   </div>
-                  <div
-                    role="tablist"
-                    aria-label={t("detail.aside.tabs.label")}
-                    className="flex shrink-0 items-center gap-1 border-t border-border-subtle px-2 pt-1"
-                  >
-                    {asideTabs.map((tab) => (
+                  {sectionStatus(section) === "loading" ? (
+                    <Skeleton rows={SKELETON_ROWS[section] ?? 3}></Skeleton>
+                  ) : sectionStatus(section) === "error" ? (
+                    <div
+                      role="alert"
+                      className="flex flex-col items-center py-4"
+                    >
+                      <p className="text-xs text-destructive">
+                        {t("detail.error")}
+                      </p>
                       <Button
-                        id={asideTabId(tab)}
-                        key={tab}
-                        type="button"
-                        role="tab"
-                        size="2xs"
-                        variant={currentTab === tab ? "secondary" : "ghost"}
-                        aria-selected={currentTab === tab}
-                        aria-controls={asidePanelId(tab)}
-                        onClick={(event) => {
-                          setAsideTab(tab);
+                        variant="outline"
+                        size="xs"
+                        onClick={() => {
+                          retrySection(section);
+                        }}
+                        className="mt-2"
+                      >
+                        {t("detail.retry")}
+                      </Button>
+                    </div>
+                  ) : section === "range" ? (
+                    <Fragment>
+                      <dl
+                        className="watchlist-aside-quote grid grid-flow-col grid-cols-2 gap-x-5 text-2xs leading-4.5 tabular-nums"
+                        style={{
+                          gridTemplateRows: `repeat(${rangeGridRows}, auto)`,
                         }}
                       >
-                        {t(`detail.aside.tabs.${tab}`)}
-                      </Button>
-                    ))}
+                        {rangeRows().map((row) => (
+                          <div
+                            key={row.key}
+                            className="flex min-w-0 flex-wrap justify-between gap-x-2"
+                          >
+                            <dt className="whitespace-nowrap text-muted-foreground">
+                              {row.label}
+                            </dt>
+                            <dd className={cn("ml-auto shrink-0 font-medium", row.class)}>
+                              {row.value}
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                      {range52wPosition !== null && mergedRange52w && (
+                        <div className="watchlist-range52">
+                          <div className="flex items-center justify-between text-3xs text-muted-foreground tabular-nums">
+                            <span>{t("detail.aside.range52wLabel")}</span>
+                            <span className="font-medium text-foreground">
+                              {t("detail.aside.range52wPosition", {
+                                percent: formatWatchlistValue(range52wPosition / 100, "percent"),
+                              })}
+                            </span>
+                          </div>
+                          <div className="watchlist-range52-track" aria-hidden="true">
+                            <div
+                              className="watchlist-range52-fill"
+                              style={{ width: `${range52wPosition}%` }}
+                            />
+                            <span
+                              className="watchlist-range52-thumb"
+                              style={{ left: `${range52wPosition}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-3xs text-muted-foreground tabular-nums">
+                            <span>{formatWatchlistValue(mergedRange52w.low, "number")}</span>
+                            <span>{formatWatchlistValue(mergedRange52w.high, "number")}</span>
+                          </div>
+                        </div>
+                      )}
+                    </Fragment>
+                  ) : section === "indicators" ? (
+                    <table className="watchlist-aside-table text-2xs tabular-nums">
+                      <thead>
+                        <tr>
+                          <th></th>
+                          {indicatorColumns.map((column) => (
+                            <th key={column.key} className="text-right text-muted-foreground">
+                              {column.label}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {INDICATOR_ROWS.map((row) => (
+                          <tr key={row.key}>
+                            <td className="whitespace-nowrap text-muted-foreground">
+                              <Term
+                                label={t(row.label)}
+                                hint={row.hint && t(row.hint)}
+                              ></Term>
+                            </td>
+                            {indicatorColumns.map((column) => (
+                              <td key={column.key} className="text-right font-medium">
+                                {column.report
+                                  ? formatWatchlistValue(column.report[row.field], row.format)
+                                  : t("detail.placeholder")}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : section === "profitChart" && bars.length ? (
+                    <div className="text-2xs tabular-nums">
+                      <div className="flex h-22 items-end gap-1.5 border-b border-border-subtle pb-0.5">
+                        {bars.map((bar) => (
+                          <div
+                            key={bar.reporting_period}
+                            className="flex h-full min-w-0 flex-1 items-end justify-center"
+                          >
+                            <div
+                              title={barTitle(bar)}
+                              className={cn(
+                                "watchlist-profit-bar w-full max-w-7",
+                                barClass(bar),
+                              )}
+                              style={
+                                bar.kind === "forecast"
+                                  ? undefined
+                                  : { height: barHeight(bar) }
+                              }
+                            ></div>
+                          </div>
+                        ))}
+                      </div>
+                      {/* 单行年份坐标（如 21 / 22 / 26Q3 / 27E），避免在窄列中拆成上下两行碎字。 */}
+                      <div className="mt-1.5 flex gap-1.5 text-3xs text-muted-foreground">
+                        {bars.map((bar) => (
+                          <span
+                            key={bar.reporting_period}
+                            className="min-w-0 flex-1 truncate text-center"
+                          >
+                            {`${bar.label}${bar.suffix}`}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  ) : section === "profitChart" ? (
+                    <div className="py-4 text-center text-xs text-muted-foreground">
+                      {t("detail.empty")}
+                    </div>
+                  ) : section === "industry" ? (
+                    <dl className="watchlist-aside-quote grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 text-2xs leading-4.5">
+                      {profileRows().map((row) => (
+                        <Fragment key={row.key}>
+                          <dt className="text-muted-foreground">{row.label}</dt>
+                          {/* 行业名与日期都很短，单行截断即可；ClampText 折叠时总带展开控件，只给简介这类长文本用。 */}
+                          <dd className={cn("truncate text-right font-medium", { "font-normal text-muted-foreground": !row.value })}>
+                            {row.value ?? t("detail.placeholder")}
+                          </dd>
+                        </Fragment>
+                      ))}
+                    </dl>
+                  ) : section === "disclosure" ? (
+                    <dl className="watchlist-aside-quote grid grid-cols-1 text-2xs leading-4.5 tabular-nums">
+                      {disclosureRows().map((row) => (
+                        <div
+                          key={row.label}
+                          className="flex min-w-0 flex-wrap justify-between gap-x-2"
+                        >
+                          <dt className="whitespace-nowrap text-muted-foreground">
+                            {row.label}
+                          </dt>
+                          <dd className="ml-auto shrink-0 font-medium">{row.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  ) : null}
+                </section>
+              ))}
+              {!isIndex && (
+                <section className="px-2.5 py-2">
+                  <div className="watchlist-aside-section-head">
+                    <h4 className="watchlist-aside-section-title">
+                      {t("detail.aside.introduction")}
+                    </h4>
                   </div>
-                </Fragment>
-              ) : null}
+                  {info.status === "loading" ? (
+                    <Skeleton rows={2}></Skeleton>
+                  ) : info.status === "error" ? (
+                    <div
+                      role="alert"
+                      className="flex flex-col items-center py-4"
+                    >
+                      <p className="text-xs text-destructive">
+                        {t("detail.error")}
+                      </p>
+                      <Button
+                        variant="outline"
+                        size="xs"
+                        onClick={() => {
+                          props.onRetry("info");
+                        }}
+                        className="mt-2"
+                      >
+                        {t("detail.retry")}
+                      </Button>
+                    </div>
+                  ) : !infoData?.introduction ? (
+                    <div className="py-4 text-center text-xs text-muted-foreground">
+                      {t("detail.empty")}
+                    </div>
+                  ) : (
+                    <ClampText text={infoData.introduction}></ClampText>
+                  )}
+                </section>
+              )}
+              <section className="px-2.5 py-2">
+                <div className="watchlist-aside-section-head">
+                  {isIndex ? (
+                    <h4 className="watchlist-aside-section-title flex items-center gap-1">
+                      {t("detail.aside.constituents")}
+                      <span className="font-normal">
+                        {t("detail.aside.constituentsLimit", {
+                          count: RELATED_LIMIT,
+                        })}
+                      </span>
+                    </h4>
+                  ) : (
+                    <h4 className="watchlist-aside-section-title">
+                      {t("detail.aside.related")}
+                    </h4>
+                  )}
+                </div>
+                {related.status === "loading" ? (
+                  <Skeleton rows={4}></Skeleton>
+                ) : related.status === "error" ? (
+                  <div
+                    role="alert"
+                    className="flex flex-col items-center py-4"
+                  >
+                    <p className="text-xs text-destructive">
+                      {t("detail.error")}
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        props.onRetry("related");
+                      }}
+                      className="mt-2"
+                    >
+                      {t("detail.retry")}
+                    </Button>
+                  </div>
+                ) : related.status === "empty" ? (
+                  <div className="py-4 text-center text-xs text-muted-foreground">
+                    {t("detail.empty")}
+                  </div>
+                ) : (
+                  <table className="watchlist-aside-table text-2xs tabular-nums">
+                    <thead>
+                      <tr>
+                        <th scope="col" className="text-left text-muted-foreground">
+                          {t("columns.name")}
+                        </th>
+                        <RelatedSortHeaderCells sort={relatedSort} onSort={setRelatedSort} />
+                        <th scope="col" className="w-px">
+                          <span className="sr-only">
+                            {t("detail.aside.relatedActions.view")}
+                          </span>
+                        </th>
+                        <th scope="col" className="w-px">
+                          <span className="sr-only">
+                            {t("detail.aside.relatedActions.toggle")}
+                          </span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {relatedData.map((item) => (
+                        <tr key={item.symbol}>
+                          {/* 行尾有「查看」与「加自选」两个按钮，代码排到名称下面 */}
+                          <td className="watchlist-aside-fill">
+                            <div className="truncate font-medium">
+                              {formatWatchlistName(
+                                item.name,
+                                item.symbol,
+                              )}
+                            </div>
+                            <div className="truncate text-3xs text-muted-foreground tabular-nums">
+                              {item.symbol_id}
+                            </div>
+                          </td>
+                          <td className="whitespace-nowrap text-right font-medium">
+                            {formatClose(item.close)}
+                          </td>
+                          <td
+                            className={cn(
+                              "whitespace-nowrap text-right font-medium",
+                              getChangeRateClass(item.change_rate),
+                            )}
+                          >
+                            {formatChangeRate(item.change_rate)}
+                          </td>
+                          <td className="w-px whitespace-nowrap text-right">
+                            <Tooltip>
+                              <TooltipTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon-2xs"
+                                  aria-label={t("detail.open", {
+                                    name: relatedName(item),
+                                    symbol: formatWatchlistSymbol(
+                                      item.symbol,
+                                    ),
+                                  })}
+                                  onClick={() => {
+                                    ui.open(item.symbol, item.name);
+                                  }}
+                                  className="-my-1 text-muted-foreground"
+                                >
+                                  <IconExternalLink></IconExternalLink>
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent side="top">
+                                {t("detail.open", {
+                                  name: relatedName(item),
+                                  symbol: formatWatchlistSymbol(
+                                    item.symbol,
+                                  ),
+                                })}
+                              </TooltipContent>
+                            </Tooltip>
+                          </td>
+                          <td className="w-px whitespace-nowrap text-right">
+                            <SplitButton>
+                              <WatchButton
+                                symbol={item.symbol}
+                                name={relatedName(item)}
+                                onToggle={() => void toggleRelated(item)}
+                                iconOnly
+                                className="-my-1"
+                              />
+                              <WatchGroupMenu
+                                symbol={item.symbol}
+                                name={relatedName(item)}
+                                onAdd={(groupIds) =>
+                                  void toggleRelated(item, setRelatedMutationMessage, groupIds)
+                                }
+                                className="-my-1 h-5"
+                              />
+                            </SplitButton>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                {relatedMutationMessage ? (
+                  <p
+                    role="alert"
+                    className="mt-2 text-2xs text-destructive"
+                  >
+                    {relatedMutationMessage}
+                  </p>
+                ) : null}
+              </section>
             </div>
-          ))}
+          </div>
+        </div>
+        <NewsFeed
+          id={asidePanelId("news")}
+          role="tabpanel"
+          aria-labelledby={asideTabId("news")}
+          symbol={symbol}
+          name={name}
+          visible={currentTab === "news"}
+          className="min-h-0 flex-1"
+          style={currentTab === "news" ? undefined : { display: "none" }}
+        ></NewsFeed>
+        <div
+          id={asidePanelId("dividends")}
+          role="tabpanel"
+          aria-labelledby={asideTabId("dividends")}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2.5 py-2"
+          style={currentTab === "dividends" ? undefined : { display: "none" }}
+        >
+          {dividends.status === "loading" ? (
+            <Skeleton rows={6} className="py-1"></Skeleton>
+          ) : dividends.status === "error" ? (
+            <div
+              role="alert"
+              className="flex flex-col items-center py-4"
+            >
+              <p className="text-xs text-destructive">
+                {t("detail.error")}
+              </p>
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => {
+                  props.onRetry("dividends");
+                }}
+                className="mt-2"
+              >
+                {t("detail.retry")}
+              </Button>
+            </div>
+          ) : dividends.status === "empty" ? (
+            <div className="py-4 text-center text-xs text-muted-foreground">
+              {t("detail.empty")}
+            </div>
+          ) : (
+            <table className="watchlist-aside-table is-loose text-2xs tabular-nums">
+              <thead>
+                <tr>
+                  <th className="text-left text-muted-foreground">
+                    {t("detail.aside.dividend.period")}
+                  </th>
+                  <th className="text-left text-muted-foreground">
+                    {t("detail.aside.dividend.plan")}
+                  </th>
+                  <th className="text-right text-muted-foreground">
+                    {t("detail.aside.dividend.exDate")}
+                  </th>
+                  <th className="w-px text-right">
+                    <span className="sr-only">
+                      {t("detail.aside.dividend.announcement")}
+                    </span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {(dividends.data ?? []).map((dividend, index) => (
+                  <tr
+                    // 上游会给同一报告期、同一方案的多条记录（如大唐发电 2010 年报），只拼这两项会撞 key；
+                    // 表格按标的整份加载、不增删单行，带上下标即可唯一。是否去重要先核对上游数据，这里不做。
+                    key={`${dividend.reporting_period}:${dividend.description}:${index}`}
+                  >
+                    <td className="whitespace-nowrap text-muted-foreground">
+                      {formatPeriod(dividend.reporting_period)}
+                    </td>
+                    <td className="min-w-0">
+                      {dividend.description}
+                    </td>
+                    <td
+                      className={cn("whitespace-nowrap text-right", {
+                        "text-muted-foreground":
+                          dividend.ex_dividend_date === null,
+                      })}
+                    >
+                      {dividend.ex_dividend_date === null
+                        ? t("detail.placeholder")
+                        : formatPeriod(dividend.ex_dividend_date)}
+                    </td>
+                    <td className="w-px whitespace-nowrap text-right">
+                      {dividend.ann_url !== null ? (
+                        <Button
+                          variant="link"
+                          size="2xs"
+                          aria-label={t(
+                            "detail.aside.openAnnouncement",
+                          )}
+                          title={t("detail.aside.openAnnouncement")}
+                          onClick={() => {
+                            openLink(dividend.ann_url);
+                          }}
+                          className="h-auto px-0 text-2xs"
+                        >
+                          {t("detail.aside.dividend.open")}
+                        </Button>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
     </Fragment>

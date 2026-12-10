@@ -266,10 +266,10 @@ function StockChartBody(props: StockChartProps) {
               {props.detailName || props.description}
             </span>
             {props.detailPeriod && (
-              <span className="text-market-up">{props.detailPeriod}</span>
+              <span className="font-medium text-foreground">{props.detailPeriod}</span>
             )}
             {props.detailAdjust && (
-              <span className="text-market-up">
+              <span className="text-muted-foreground">
                 {t(`stockChart.header.adjust.${props.detailAdjust}`)}
               </span>
             )}
@@ -291,7 +291,7 @@ function StockChartBody(props: StockChartProps) {
           {view.detailHeader.rows.map((row, rowIndex) => (
             <div
               key={rowIndex}
-              className={`flex items-baseline gap-x-1 text-2xs leading-4 tabular-nums ${row.wrap ? "stock-chart-indicator-header" : "stock-chart-detail-header__row"}`}
+              className={`flex items-baseline gap-x-2 text-2xs leading-4.5 tabular-nums ${row.wrap ? "stock-chart-indicator-header" : "stock-chart-detail-header__row"}`}
             >
               {row.items.map((item, index) => (
                 <span
@@ -362,8 +362,8 @@ function StockChartBody(props: StockChartProps) {
       {view?.detailVolumeHeader && (
         <div
           data-chart-header="volume"
-          className="stock-chart-detail-pane-header stock-chart-detail-header__row pointer-events-none absolute right-14 z-[1] flex items-baseline gap-x-1 text-2xs leading-4 tabular-nums"
-          style={{ top: view.detailVolumeHeader.top, left: view.plotLeft }}
+          className="stock-chart-detail-pane-header stock-chart-detail-header__row pointer-events-none absolute z-[1] flex items-baseline gap-x-1.5 text-2xs leading-4 tabular-nums"
+          style={{ top: view.detailVolumeHeader.top, left: view.plotLeft, right: view.plotRight }}
         >
           {help(view.detailVolumeHeader.infoKey)}
           {view.detailVolumeHeader.items.map((item, index) => (
@@ -384,8 +384,8 @@ function StockChartBody(props: StockChartProps) {
         <div
           key={pane.key}
           data-chart-header={pane.key}
-          className="stock-chart-detail-pane-header stock-chart-indicator-header pointer-events-none absolute right-14 z-[1] flex items-baseline gap-x-1 text-2xs leading-4 tabular-nums"
-          style={{ top: pane.top, left: view.plotLeft }}
+          className="stock-chart-detail-pane-header stock-chart-indicator-header pointer-events-none absolute z-[1] flex items-baseline gap-x-1 text-2xs leading-4 tabular-nums"
+          style={{ top: pane.top, left: view.plotLeft, right: view.plotRight }}
         >
           {help(pane.infoKey)}
           {pane.items.map((item, index) => (
