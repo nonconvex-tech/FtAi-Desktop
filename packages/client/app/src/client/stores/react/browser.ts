@@ -935,7 +935,7 @@ export function createBrowser(services: BrowserServices, host: {
       conversationId: sessionId, title: host.title(sessionId), isControlCancelled: () => cancelled.has(sessionId), isTurnEnded: () => !active(),
       requestPermission: ask => active() ? services.permission(frame.callId, { ...ask, browser: 'chrome' }) : Promise.resolve({ result: 'declined', decision: 'cancel' }),
       // 列分组、关页、动作原样交回服务的结果（模型拿到的不变），只在旁边记下画中画要用的：标签的网址与标题、
-      // 标签不在了、动作之后补截一张（见 actOnChrome）
+      // 标签不在了、动作之后补截（立刻一张、稍后再补一张，见 actOnChrome）
       browser: {
         status: () => services.chrome.status(),
         groupList: async params => {
@@ -1313,8 +1313,10 @@ export function createBrowser(services: BrowserServices, host: {
     setChromeView(chromeViewWithout(chromeView, (_record, id) => id === tabId))
   }
   /**
-   * 补截一张，由补截队列在这个标签上没有模型动作时调用（立刻的那张与稍后的那张都走这里）。记录已经没了（轮末、关页、
-   * 取消、重连）就不补：去掉记录时排着的与计时中的已经作废（见 setChromeView），这里兜住已经出队、还没开始的那一张。结果回来时记录换过了（编号对不上）就丢掉。标签不在 → 卡片消失；其他失败 → 保留上一帧，还没有帧就仍不出卡片。
+   * 补截一张，由补截队列在这个标签上没有模型动作时调用（立刻的那张与稍后的那张都走这里）。
+   * 记录已经没了（轮末、关页、取消、重连）就不补：去掉记录时排着的与计时中的已经作废（见 setChromeView），
+   * 这里兜住已经出队、还没开始的那一张。结果回来时记录换过了（编号对不上）就丢掉。
+   * 标签不在 → 卡片消失；其他失败 → 保留上一帧，还没有帧就仍不出卡片。
    * 预览按发出请求的那个对话取：主进程按对话记着本轮动过哪些标签。
    */
   async function captureChrome(job: { sessionId: string; tabId: string }) {
