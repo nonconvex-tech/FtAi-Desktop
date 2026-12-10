@@ -9,7 +9,8 @@
 //!   shell 关键字与包装命令（`env`、`sudo`、`xargs`、`timeout` 等），取第一个词的 basename；`sh -c` / `bash -lc` 等的
 //!   脚本、`eval` 的参数、喂给 shell 的 heredoc 递归再判。只在参数里出现（`grep`、`echo` 的参数）的不算。
 //! - 点名 System Events 看整条文本（含 heredoc 正文、去掉引号与转义后的词），覆盖 heredoc、先写文件再执行、多个 `-e`
-//!   拼起来等写法；只要命令位置上有 osascript / osacompile 且文本点名就拦。
+//!   拼起来等写法；只要命令位置上有 osascript / osacompile 且文本点名就拦。脚本里还能跑 shell 命令（`do shell script`），
+//!   所以这时文本里按词出现 screencapture、cliclick 也拦。
 //! - 解析不求与 bash 完全一致：看不懂的地方宁可多切出命令位置、宁可多拦，但只提到这些名字的命令不拦。
 
 use crate::shell_words::{ShellDialect, is_assignment};
@@ -30,16 +31,21 @@ pub enum UiAutomation {
 /// 只看命令文本（含拆不开的写法）。
 pub fn ui_automation_in_command(command: &str, dialect: ShellDialect) -> Option<UiAutomation> {
     let findings = Findings::of(command, dialect);
+    // 脚本里也能跑 shell 命令（AppleScript 的 `do shell script`、JXA 的 `doShellScript`）：命令位置上有 osascript /
+    // osacompile 时，文本里按词出现 screencapture、cliclick 同样算
+    let in_script = |name: &str| {
+        findings.osascript && findings.texts.iter().any(|text| mentions_word(text, name))
+    };
     if findings.osascript && findings.texts.iter().any(|text| names_system_events(text)) {
         return Some(UiAutomation::SystemEvents);
     }
-    if findings.screencapture {
+    if findings.screencapture || in_script("screencapture") {
         return Some(UiAutomation::ScreenCapture);
     }
-    findings.cliclick.then_some(UiAutomation::InputTool)
+    (findings.cliclick || in_script("cliclick")).then_some(UiAutomation::InputTool)
 }
 
-/// osascript 在命令文本之外读取的脚本。
+/// osascript / osacompile 在命令文本之外读取的脚本。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExternalScript {
     /// 从文件读：路径照命令里的写法，相对路径由调用方按工作目录解析
@@ -48,7 +54,8 @@ pub enum ExternalScript {
     Unknown,
 }
 
-/// osascript 在命令文本之外要读的脚本（脚本文件参数、`<` 重定向、`cat 文件 |` 管道）；脚本写在命令里的不算。
+/// osascript 在命令文本之外要读的脚本（脚本文件参数、`<` 重定向、`cat 文件 |` 管道），以及 osacompile 要编译的脚本文件；
+/// 脚本写在命令里的不算。
 pub fn osascript_external_scripts(command: &str, dialect: ShellDialect) -> Vec<ExternalScript> {
     Findings::of(command, dialect).external
 }
@@ -86,6 +93,13 @@ fn names_system_events(text: &str) -> bool {
     false
 }
 
+/// 文本里按词出现 `word`（小写）：前后都不是字母数字，`/usr/sbin/screencapture` 算，`ScreenCaptureKit` 不算。
+fn mentions_word(text: &str, word: &str) -> bool {
+    text.to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|run| run == word)
+}
+
 // ── 判定 ───────────────────────────────────────────────────────────────────────
 
 /// 递归再判内层脚本（`sh -c`、`eval`、`env -S`、喂给 shell 的 heredoc）的层数上限，以及跟着管道往前找脚本来源的步数上限：
@@ -109,7 +123,7 @@ struct Findings {
     cliclick: bool,
     /// 找 System Events 的文本：命令全文、内层脚本、heredoc 正文与去掉引号和转义后的词
     texts: Vec<String>,
-    /// osascript 在命令文本之外要读的脚本
+    /// osascript / osacompile 在命令文本之外要读的脚本
     external: Vec<ExternalScript>,
 }
 
@@ -144,12 +158,11 @@ impl Findings {
             }
             for invocation in invocations {
                 match invocation.name.as_str() {
-                    "osascript" => {
+                    "osascript" | "osacompile" => {
                         self.osascript = true;
-                        let scripts = osascript_scripts(&parsed, index, &invocation, &here);
+                        let scripts = script_files(&parsed, index, &invocation, &here);
                         self.external.extend(scripts);
                     }
-                    "osacompile" => self.osascript = true,
                     "screencapture" => self.screencapture = true,
                     "cliclick" => self.cliclick = true,
                     "cd" | "pushd" | "popd" => {
@@ -595,62 +608,83 @@ fn stdin_scripts(parsed: &Parser, index: usize) -> Vec<String> {
     }
 }
 
-/// osascript 这次执行的脚本从哪来。
+/// osascript / osacompile 这次执行或编译的脚本从哪来。
 enum Source<'w> {
     /// `-e` 写在命令里
     Inline,
-    /// 脚本文件参数
-    File(&'w Word),
-    /// 标准输入（`-` 或没有脚本参数）
+    /// 脚本文件参数（`-` 表示标准输入）
+    Files(&'w [Word]),
+    /// 没有脚本参数：读标准输入
     Stdin,
 }
 
-/// `osascript [-l 语言] [-i] [-s 标志] [-e 语句 … | 脚本文件 | -] [参数 …]`：有 `-e` 时脚本在命令里，否则第一个非选项
-/// 参数是脚本文件，后面的是传给脚本的参数。
-fn osascript_source(args: &[Word]) -> Source<'_> {
+/// 脚本从哪来，两者有 `-e` 时脚本都在命令里：
+/// - `osascript [-l 语言] [-i] [-s 标志] [-e 语句 … | 脚本文件 | -] [参数 …]`：第一个非选项参数是脚本文件，其后的是传给
+///   脚本的参数；
+/// - `osacompile [-l 语言] [-e 语句 …] [-o 输出] [-r 类型:id] [-t 类型] [-c 创建者] [-a 架构] [-i] [-d] [-x] [-s] [-u]
+///   [文件 …]`：其余参数都是要编译的脚本文件。
+fn script_source(args: &[Word], compile: bool) -> Source<'_> {
+    // 带一个值的选项字母（值连写在后面，或是下一个词）
+    let with_value = if compile { "aclort" } else { "ls" };
     let mut i = 0;
     while let Some(word) = args.get(i) {
         let text = word.text.as_str();
-        if text == "-" {
-            return Source::Stdin;
-        }
         if text == "--" {
-            return args.get(i + 1).map_or(Source::Stdin, Source::File);
+            i += 1;
+            break;
         }
         let Some(cluster) = text.strip_prefix('-').filter(|cluster| !cluster.is_empty()) else {
-            return Source::File(word);
+            break;
         };
         i += 1;
         for (at, letter) in cluster.char_indices() {
-            match letter {
-                'e' => return Source::Inline,
-                // 带一个值：连写在后面，或是下一个词
-                'l' | 's' => {
-                    if at + letter.len_utf8() == cluster.len() {
-                        i += 1;
-                    }
-                    break;
+            if letter == 'e' {
+                return Source::Inline;
+            }
+            if with_value.contains(letter) {
+                if at + letter.len_utf8() == cluster.len() {
+                    i += 1;
                 }
-                _ => {}
+                break;
             }
         }
     }
-    Source::Stdin
+    let files = args.get(i..).unwrap_or_default();
+    match files {
+        [] => Source::Stdin,
+        _ if compile => Source::Files(files),
+        _ => Source::Files(&files[..1]),
+    }
 }
 
-/// 一次 osascript 在命令文本之外读的脚本。
-fn osascript_scripts(
+/// 一次 osascript / osacompile 在命令文本之外读的脚本。
+fn script_files(
     parsed: &Parser,
     index: usize,
     invocation: &Invocation,
     base: &Base,
 ) -> Vec<ExternalScript> {
-    match osascript_source(invocation.args) {
+    // 读标准输入：经 xargs 时脚本文件名从标准输入补上，看不出
+    let from_stdin = || {
+        if invocation.via_xargs {
+            vec![ExternalScript::Unknown]
+        } else {
+            stdin_files(parsed, index, base, 0)
+        }
+    };
+    match script_source(invocation.args, invocation.name == "osacompile") {
         Source::Inline => Vec::new(),
-        Source::File(word) => vec![locate(word, base)],
-        // 经 xargs 时脚本文件名从标准输入补上，看不出
-        Source::Stdin if invocation.via_xargs => vec![ExternalScript::Unknown],
-        Source::Stdin => stdin_files(parsed, index, base, 0),
+        Source::Files(files) => files
+            .iter()
+            .flat_map(|word| {
+                if word.text == "-" {
+                    from_stdin()
+                } else {
+                    vec![locate(word, base)]
+                }
+            })
+            .collect(),
+        Source::Stdin => from_stdin(),
     }
 }
 

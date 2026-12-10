@@ -100,12 +100,13 @@ prefix_rule(pattern=["curl"], decision="forbidden", justification="禁止直接�
 
 - `osascript`（含 JXA `-l JavaScript`）或 `osacompile` 的脚本里点名 System Events（名字大小写不敏感，也包括包标识 `com.apple.systemevents`），例如用它按键、点击按钮、读取窗口里的文字；
 - `screencapture`，带任何参数；
-- `cliclick`。
+- `cliclick`；
+- `osascript` / `osacompile` 的脚本里经 `do shell script`（JXA 为 `doShellScript`）调起 `screencapture` 或 `cliclick`。
 
 这些写法同样会被识别：带重定向或 `2>&1`、写在 `$( )` 里、用 `sh -c` / `bash -lc` / `eval` 包着、经 `sudo`、`env`、`xargs` 等执行、用 heredoc 传入脚本，或在同一条命令里先写好脚本文件再执行。只提到这些名字的命令（如 `grep "System Events" notes.md`、`man screencapture`）不受影响；用应用自己的脚本接口（如让文本编辑新建文档）、显示通知和 `open -a` 打开应用也照常可用。
 
 - **在任何情况下都拒绝**：不论权限模式（包括「完全访问权限」）、审批方式，也不论模型是否申请了提权。审批卡片上不会出现这类命令，「始终允许」和自定义的 `allow` 规则（如 `prefix_rule(pattern=["osascript"])`）都不能放开它们。
-- **外部脚本**：`osascript` 执行的脚本不写在命令里时（脚本文件参数、`< 文件`、`cat 文件 |`），会先读出文件内容再判断；文件不存在、读不出、不是文本（如编译过的 `.scpt`），或看不出脚本从哪来（如 `curl … | osascript`）时，同样拒绝。
+- **外部脚本**：`osascript` 执行、`osacompile` 编译的脚本不写在命令里时（脚本文件参数、`< 文件`、`cat 文件 |`），会先读出文件内容再判断；文件不存在、读不出、不是文本（如编译过的 `.scpt`），或看不出脚本从哪来（如 `curl … | osascript`）时，同样拒绝。
 - **不覆盖的情况**：识别只看命令文本和 `osascript` 要读的脚本文件，不覆盖自行编写的程序（如用 Python、Swift 调用系统接口发送键鼠事件）。这类做法由模型的工具说明与后台 AI 审查约束。
 
 需要操作应用界面或截图时，请开启并使用电脑操控。

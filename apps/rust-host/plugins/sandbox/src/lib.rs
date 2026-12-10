@@ -21,8 +21,8 @@
 //! - 读不了规则文件（权限、I/O 错误）时拒绝这次调用，不在规则缺失的情况下执行（同 0.12 监听抛错）。
 //!
 //! 经 shell 模拟键鼠、读界面或截屏的 bash / pwsh 命令（ui_automation.rs）在所有模式下拒绝，排在上表与提权之前，allow 规则
-//! 也不放宽。osascript 要执行的脚本不在命令里时（脚本文件、`<` 重定向、`cat 文件 |`），按调用的 `workdir`（没有时按会话
-//! 目录）读出文件内容再判；读不出、不是文本或来源看不出的同样拒绝。
+//! 也不放宽。osascript 要执行、osacompile 要编译的脚本不在命令里时（脚本文件、`<` 重定向、`cat 文件 |`），按调用的
+//! `workdir`（没有时按会话目录）读出文件内容再判；读不出、不是文本或来源看不出的同样拒绝。
 //!
 //! 插件经 `ctx.shell` 跑的命令（`sandbox/shell-command`）只判 forbidden，读不了规则时同样拒绝：它们总在沙箱里，没有询问，也不放宽。
 //!
@@ -110,7 +110,7 @@ fn script_path(path: &str, base: Option<&Path>) -> Option<PathBuf> {
     base.map(|base| base.join(path))
 }
 
-/// osascript 在命令文本之外要执行的脚本：逐个读出内容判断。定不下路径、读不到、不存在、不是普通文件、太大或来源看不出的
+/// osascript / osacompile 在命令文本之外要执行或编译的脚本：逐个读出内容判断。定不下路径、读不到、不存在、不是普通文件、太大或来源看不出的
 /// 一律按看不出处理（失败关闭：判定时读不到的，可能是同一条命令里先下载、再执行的脚本）。
 async fn external_scripts_automation(
     scripts: Vec<ExternalScript>,
