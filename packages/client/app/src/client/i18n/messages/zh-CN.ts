@@ -3187,6 +3187,7 @@ const zhCN = {
         tagRecommended: "推荐",
         tagExpensive: "昂贵",
         tagNotRecommended: "不推荐",
+        tagBeta: "Beta",
         multimodal: "多模态",
         imagesSupported: "支持图片",
         imagesUnsupported: "不支持图片",

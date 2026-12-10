@@ -61,7 +61,7 @@ contextWindow?: number, };
 /**
  * 模型选择器上的标识，文案由界面按语言翻译。只作提示，不影响选择与排序。
  */
-export type ModelTag = "recommended" | "expensive" | "not_recommended";
+export type ModelTag = "recommended" | "expensive" | "not_recommended" | "beta";
 
 /**
  * 模型的一句话说明。两种语言一起给：界面切换语言时不用重新拉取。

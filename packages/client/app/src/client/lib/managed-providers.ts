@@ -5,11 +5,13 @@ import { getManagedModelExtension } from "./managed-provider-registry";
  * FTAI_ROUTE）；其余可选托管模型路由由已注册的扩展声明。路由 id 会写进会话的模型选择，改名要同步。
  */
 export const FTAI_PROVIDER = "ftai";
+export const FTAI_FINANCE_PROVIDER = "ftai-finance-assistant";
 
 /** 由账号或已注册托管模型扩展决定、不能在设置里编辑的模型路由。 */
 export function isManagedProvider(name: string): boolean {
   return (
     name === FTAI_PROVIDER ||
+    name === FTAI_FINANCE_PROVIDER ||
     name === getManagedModelExtension()?.providerId
   );
 }

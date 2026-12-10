@@ -113,10 +113,15 @@ pub(crate) fn detect_compat(base_url: &str, model_id: &str) -> Detected {
     Detected { compat, thinking }
 }
 
-/// 会话亲和的请求头：pi-ai 只对 OpenRouter 发（`x-session-id`）。
+/// 会话亲和的请求头：OpenRouter 与 Finance AI Assistant 路由携带 `x-session-id`，便于上游多轮模型粘性与缓存命中。
 pub(crate) fn session_headers(request: &Request, base_url: &str) -> Vec<(&'static str, String)> {
     match &request.session_id {
-        Some(id) if base_url.contains("openrouter.ai") => vec![("x-session-id", id.clone())],
+        Some(id)
+            if base_url.contains("openrouter.ai")
+                || request.provider == "ftai-finance-assistant" =>
+        {
+            vec![("x-session-id", id.clone())]
+        }
         _ => Vec::new(),
     }
 }

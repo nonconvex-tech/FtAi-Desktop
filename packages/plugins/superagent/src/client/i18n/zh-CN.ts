@@ -7,6 +7,7 @@ export default {
     running: '进行中',
     suggested: '建议',
     ended: '已结束',
+    empty: '暂无工单',
   },
   status: {
     suggested: '建议',

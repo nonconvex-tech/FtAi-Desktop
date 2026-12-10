@@ -470,6 +470,7 @@ fn model_lists_accept_nesting_and_drop_duplicates_and_entries_without_an_id() {
         tags: Vec::new(),
         description: None,
         images: None,
+        reasoning_efforts: None,
     };
     assert_eq!(
         parse_model_list(&json!({
@@ -497,7 +498,7 @@ fn model_lists_carry_the_picker_metadata_and_drop_what_this_version_cannot_show(
         "data": [
             {
                 "id": "full",
-                "tags": ["recommended", "brand_new", "expensive", 1],
+                "tags": ["recommended", "brand_new", "expensive", "beta", 1],
                 "description_zh": " 价格昂贵 ",
                 "description_en": " Expensive ",
                 "supports_image_input": false,
@@ -507,7 +508,10 @@ fn model_lists_carry_the_picker_metadata_and_drop_what_this_version_cannot_show(
             { "id": "plain" },
         ],
     }));
-    assert_eq!(models[0].tags, [ModelTag::Recommended, ModelTag::Expensive]);
+    assert_eq!(
+        models[0].tags,
+        [ModelTag::Recommended, ModelTag::Expensive, ModelTag::Beta]
+    );
     assert_eq!(
         models[0].description,
         Some(ModelDescription {
@@ -522,4 +526,21 @@ fn model_lists_carry_the_picker_metadata_and_drop_what_this_version_cannot_show(
     assert_eq!(models[2].description, None);
     assert!(models[3].tags.is_empty());
     assert_eq!(models[3].images, None);
+}
+
+#[test]
+fn model_lists_preserve_reasoning_efforts_distinction() {
+    let models = parse_model_list(&json!({
+        "data": [
+            { "id": "omitted" },
+            { "id": "disabled", "reasoning_efforts": [] },
+            { "id": "subset", "reasoning_efforts": ["low", "high", "low", " "] },
+        ],
+    }));
+    assert_eq!(models[0].reasoning_efforts, None);
+    assert_eq!(models[1].reasoning_efforts, Some(Vec::new()));
+    assert_eq!(
+        models[2].reasoning_efforts,
+        Some(vec!["low".to_owned(), "high".to_owned()])
+    );
 }
