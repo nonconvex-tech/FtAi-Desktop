@@ -48,7 +48,7 @@ enum Token {
 }
 
 /// 变量赋值前缀（`FOO=bar cmd`）：以标识符加 `=` 开头。
-fn is_assignment(text: &str) -> bool {
+pub(crate) fn is_assignment(text: &str) -> bool {
     let Some((name, _)) = text.split_once('=') else {
         return false;
     };
