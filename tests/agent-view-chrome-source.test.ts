@@ -209,7 +209,7 @@ describe('模型对 Chrome 标签做了会改页面的动作 → 出这个标签
 
 describe('模型自己截图不更新卡片，也不补截', () => {
   // 动作之后还有一张按计时补的截图。先把时钟推过去、让它补完（仍是 FRAME_A），之后再没有计时，
-  // 截图本身换不换图才看得清，也不依赖用例跑多快（恢复真实定时器由文件末尾的 afterEach 负责）
+  // 截图本身换不换图才看得清，也不依赖用例跑多快（恢复真实定时器由文件顶层的 afterEach 负责）
   beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
   it.each([
     ['视口截图', {}],
@@ -226,6 +226,8 @@ describe('模型自己截图不更新卡片，也不补截', () => {
     preview.reply(CHROME_TAB, { frame: FRAME_B })
 
     await callTool({ sessionId: 's1', tool: 'browser_screenshot', args: { tabId: CHROME_TAB, ...args } })
+    // 截图之后也不会稍后再补：时钟再推过一次补帧的等待
+    await vi.advanceTimersByTimeAsync(CHROME_PREVIEW_SETTLE_MS)
     await settle()
 
     expect(s1.latest().map(card => [card.id, card.aspect])).toEqual([[CHROME_TAB, aspectOf(FRAME_A)]])
