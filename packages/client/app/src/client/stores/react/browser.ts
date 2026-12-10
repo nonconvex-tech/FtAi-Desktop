@@ -153,7 +153,8 @@ export interface BrowserAgentViewSource extends AgentViewSource {
 
 /**
  * 画中画 Chrome 这一路的一条记录：本轮经调试器做过会改页面的动作的一个 Chrome 标签（键是 Chrome 标签编号）。
- * 只在内存里，不进快照。画面不是连续的：每做完一个会改页面的动作，给这个标签补截一张（见 createChromePreviewQueue）。
+ * 只在内存里，不进快照。画面不是连续的：每做完一个会改页面的动作，给这个标签立刻补截一张，过 CHROME_PREVIEW_SETTLE_MS
+ * 再补一张（接住 load 之后才渲染完的页面），之后到下一个动作前不再补（见 createChromePreviewQueue）。
  */
 export interface ChromeViewRecord {
   sessionId: string
@@ -222,7 +223,7 @@ export function chromeViewMoved(state: ChromeViewState, oldId: string, newId: st
 }
 
 /**
- * 会改页面的动作：成功后给这个标签补截一张。除点击、悬停、拖动、输入、按键、滚动、跳转、后退前进、刷新外，
+ * 会改页面的动作：成功后给这个标签补截（立刻一张、稍后再一张，见 createChromePreviewQueue）。除点击、悬停、拖动、输入、按键、滚动、跳转、后退前进、刷新外，
  * 选下拉、上传文件、处理网页对话框也会改页面；取结构、等待、模型自己的截图、查历史记录不算，关页另行处理。
  */
 const CHROME_PAGE_ACTIONS = new Set(['click', 'hover', 'drag', 'fill', 'type', 'press', 'scroll', 'navigate', 'back', 'forward', 'reload', 'select', 'upload', 'dialog'])
@@ -292,7 +293,10 @@ export function createBrowser(services: BrowserServices, host: {
   const chromeWatchers = new Map<string, Set<(cards: readonly AgentViewCard[]) => void>>()
   const chromeSignatures = new Map<string, string>()
   const chromeMounts = new Map<string, Set<ChromeViewMount>>()
-  /** 补截排队：同一标签上补截与模型动作不并发（见 createChromePreviewQueue）。 */
+  /**
+   * 补截排队：同一标签上补截与模型动作不并发，稍后补帧的计时也在这里（见 createChromePreviewQueue）。
+   * 卡片被去掉时由 setChromeView 作废这个标签排着的与计时中的补截。
+   */
   const previewQueue = createChromePreviewQueue(job => captureChrome(job))
   /**
    * 每个标签上次在侧栏里显示时的尺寸（CSS 像素，取整）。不在侧栏显示时网页按它排版，没有才按 1280×720（照 Codex 的
@@ -795,8 +799,8 @@ export function createBrowser(services: BrowserServices, host: {
   function finishTurn(sessionId: string, turnId: string, completed: boolean) {
     const tabs = [...store.getState().tabs.values()].filter(tab => tab.sessionId === sessionId)
     for (const tab of tabs) if (viewTabs.get(tab.id)?.turnId === turnId) viewTabs.delete(tab.id)
-    // Chrome 卡片同样立刻退场、不打对勾（不论这一轮是不是正常做完）。记录去掉后，还在路上的补截回来时对不上编号，直接丢掉；
-    // 排着的补截开始时找不到记录也不再补，所以轮末之后不会再发预览把分组变回进行中
+    // Chrome 卡片同样立刻退场、不打对勾（不论这一轮是不是正常做完）。记录去掉时 setChromeView 作废排着的补截与稍后补帧的计时，
+    // 还在路上的补截回来时对不上编号，直接丢掉，所以轮末之后不会再发预览把分组变回进行中
     setChromeView(chromeViewWithout(chromeView, record => chromeViewEndedBy(record, sessionId, turnId)))
     const plan = planTurnEnd(tabs.map(tab => ({ tabId: tab.id, openedBy: tab.openedBy, turnId: tab.turnId, keep: tab.keep, displayed: tab.displayed })), turnId, completed)
     for (const id of plan.release) { const tab = store.getState().tabs.get(id); if (tab) releaseTab(tab) }
@@ -809,7 +813,7 @@ export function createBrowser(services: BrowserServices, host: {
    */
   function reset() {
     viewTabs.clear()
-    // Chrome 卡片同样全部清掉；还在路上的补截回来时找不到记录，直接丢掉
+    // Chrome 卡片同样全部清掉（setChromeView 随之作废排着的补截与稍后补帧的计时）；还在路上的补截回来时找不到记录，直接丢掉
     chromeTabInfo.clear()
     setChromeView(chromeViewWithout(chromeView, () => true))
     // 等着显示的记录属于已作废的调用，留着会让这些标签以后再也不出画中画卡片
@@ -1281,7 +1285,8 @@ export function createBrowser(services: BrowserServices, host: {
     return result
   }
   /**
-   * 动作成功之后：关页成功的卡片消失（被「离开此网站？」拦下、没关掉时保留）；会改页面的动作更新或新建记录，再请求补截。
+   * 动作成功之后：关页成功的卡片消失（被「离开此网站？」拦下、没关掉时保留）；会改页面的动作更新或新建记录，再请求补截
+   * （立刻一张，过 CHROME_PREVIEW_SETTLE_MS 再补一张，见 createChromePreviewQueue）。
    * 只在动过的标签上补截：只开网页、读正文、列标签不经过这里，不为补截新挂调试器，只读过的标签也就不出卡片。
    */
   function noteChromeAction(sessionId: string, turnId: string, tabId: string, kind: unknown, data: unknown, stillActive: boolean) {
@@ -1297,6 +1302,7 @@ export function createBrowser(services: BrowserServices, host: {
     }
     const info = chromeTabInfo.get(sessionId)?.get(tabId)
     setChromeView(chromeViewActed(chromeView, { tabId, sessionId, turnId, label: info ? chromeViewLabel(info.url, info.title) : '', now: Date.now(), serial: ++chromeSerial }))
+    // 立刻补一张，并重新计时、稍后再补一张：页面常在 load 之后才渲染完，紧跟动作的那张可能只截到骨架
     if (services.chrome.preview) previewQueue.request(sessionId, tabId)
   }
   function rememberChromeTabs(sessionId: string, tabs: readonly ExternalGroupTab[]) {
@@ -1307,8 +1313,8 @@ export function createBrowser(services: BrowserServices, host: {
     setChromeView(chromeViewWithout(chromeView, (_record, id) => id === tabId))
   }
   /**
-   * 补截一张，由补截队列在这个标签上没有模型动作时调用。记录已经没了（轮末、关页、取消、重连）就不补；
-   * 结果回来时记录换过了（编号对不上）就丢掉。标签不在 → 卡片消失；其他失败 → 保留上一帧，还没有帧就仍不出卡片。
+   * 补截一张，由补截队列在这个标签上没有模型动作时调用（立刻的那张与稍后的那张都走这里）。记录已经没了（轮末、关页、
+   * 取消、重连）就不补：去掉记录时排着的与计时中的已经作废（见 setChromeView），这里兜住已经出队、还没开始的那一张。结果回来时记录换过了（编号对不上）就丢掉。标签不在 → 卡片消失；其他失败 → 保留上一帧，还没有帧就仍不出卡片。
    * 预览按发出请求的那个对话取：主进程按对话记着本轮动过哪些标签。
    */
   async function captureChrome(job: { sessionId: string; tabId: string }) {
@@ -1339,7 +1345,12 @@ export function createBrowser(services: BrowserServices, host: {
   }
   function setChromeView(next: ChromeViewState) {
     if (next === chromeView) return
+    const previous = chromeView
     chromeView = next
+    // 卡片被去掉（轮末、宿主重连、关页或移出分组、预览报标签不在、横幅上点「取消」）时，作废这个标签排着的补截与
+    // 稍后补帧的计时，保证卡片没了之后不再补截。统一在这里比对新旧两份，以后新增去掉卡片的地方也不会漏。
+    // 只看标签还在不在：新的一轮在同一标签上换了记录、会话接替把记录跟到新会话，标签都还在，不算去掉
+    for (const tabId of previous.keys()) if (!next.has(tabId)) previewQueue.cancel(tabId)
     pushChromeCards()
   }
   /** 一个会话的 Chrome 卡片：只给有帧的记录（能显示才给卡片）。 */
