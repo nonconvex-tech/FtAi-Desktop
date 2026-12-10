@@ -3,7 +3,7 @@
  * 外部动作（开会话）不在这里：只改记录，由执行一侧按记录去做。
  */
 import { repoOfThread } from './repos.ts'
-import { type Store } from './store.ts'
+import { state, type Store } from './store.ts'
 import type { Settings, Ticket, TicketStatus, Trigger } from './types.ts'
 
 /** 已结束：都归档会话，不能恢复。 */
@@ -30,10 +30,18 @@ export async function attach(store: Store, trigger: Trigger, ticketId: string, n
  * 有高优先级事件的线程先评估，按其中最早一条高优先级事件的时间排；其余线程按最早一条事件的时间排。
  * 这样私聊、@我不会被群聊的积压挡住；主会话只有一个，一批一个线程，它看到的上下文也更清楚。
  * 不设每日上限：主会话一次只跑一批、积压的并进下一批，调用次数随时间而不随消息条数增长。
+ * 来源已在设置里关掉的待评估事件（关之前读进来的）先记为无需处理：关掉的来源不再评估、不再转进工单，重新打开也不补评这些旧事件。
  */
 export async function admit(store: Store, now: number, limit = Infinity): Promise<Trigger[]> {
   const triggers = store.table('triggers')
-  const pending = [...triggers.entries()].map(([, trigger]) => trigger).filter(trigger => trigger.status === 'pending').sort((a, b) => a.at - b.at)
+  const { feeds } = state(store).settings
+  const pending: Trigger[] = []
+  for (const [, trigger] of triggers.entries()) {
+    if (trigger.status !== 'pending') continue
+    if (feeds[trigger.source] === true) pending.push(trigger)
+    else await triggers.put(trigger.id, { ...trigger, status: 'ignored' })
+  }
+  pending.sort((a, b) => a.at - b.at)
   const tickets = liveTickets(store)
   // 线程 → 候选（按时间先后，pending 已排序）
   const threads = new Map<string, Trigger[]>()
