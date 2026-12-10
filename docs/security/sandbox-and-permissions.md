@@ -96,18 +96,40 @@ prefix_rule(pattern=["curl"], decision="forbidden", justification="禁止直接�
 
 ### 命令行不能模拟键鼠、读界面与截屏
 
-在 macOS 上模拟键盘鼠标、读取其他应用的界面和截取屏幕，只能经[电脑操控](../capabilities/computer-use.md)完成。模型的命令工具里出现下面这些命令时，会在执行前直接拒绝：
+在 macOS 上模拟键盘鼠标、读取其他应用的界面和截取屏幕，只能经[电脑操控](../capabilities/computer-use.md)完成。模型的命令工具里出现下面这些成分时，会在执行前直接拒绝：
 
-- `osascript`（含 JXA `-l JavaScript`）或 `osacompile` 的脚本里点名 System Events（名字大小写不敏感，也包括包标识 `com.apple.systemevents`），例如用它按键、点击按钮、读取窗口里的文字；
+- `osascript`（含 JXA `-l JavaScript`）或 `osacompile` 的脚本里点名 System Events：名字（大小写不敏感）、包标识 `com.apple.systemevents` 或四字符签名 `sevs`。例如用它按键、点击按钮、读取窗口里的文字。只要点名就拒绝，System Events 的非界面用途（如切换深色模式、管理登录项、读 plist）同样会被拒绝；
 - `screencapture`，带任何参数；
 - `cliclick`；
-- `osascript` / `osacompile` 的脚本里经 `do shell script`（JXA 为 `doShellScript`）调起 `screencapture` 或 `cliclick`。
+- `osascript` / `osacompile` 的脚本里：经 `do shell script`（JXA 为 `doShellScript`）调起 `screencapture` 或 `cliclick`；调用发送键鼠事件的接口（`CGEventPost`、`CGEventCreateKeyboardEvent`、`CGEventCreateMouseEvent` 等）或截屏接口（`CGDisplayCreateImage`、`CGWindowListCreateImage`、`SCScreenshotManager` 等）；让 QuickTime Player 开始录屏（`new screen recording`）；
+- `python`、`perl`、`ruby`、`node`、`php` 的内联代码（如 `python3 -c`、`perl -e`、`node -e`、`php -r`，以及经 heredoc、`<<<`、`echo` / `printf` 管道交给它们的代码）里调起上面这些命令、点名 System Events，或调用上面这些接口；
+- `automator` 运行工作流：工作流里的动作从命令里看不出。
 
-这些写法同样会被识别：带重定向或 `2>&1`、写在 `$( )` 里、用 `sh -c` / `bash -lc` / `eval` 包着、经 `sudo`、`env`、`xargs` 等执行、用 heredoc 传入脚本，或在同一条命令里先写好脚本文件再执行。只提到这些名字的命令（如 `grep "System Events" notes.md`、`man screencapture`）不受影响；用应用自己的脚本接口（如让文本编辑新建文档）、显示通知和 `open -a` 打开应用也照常可用。
+这些写法同样会被识别：
+
+- 带重定向或 `2>&1`、写在 `$( )` 或反引号里、用续行（行末的 `\`）写成多行；
+- 用 `sh -c`、`bash -lc`、`bash -euo pipefail -c`、`zsh`、`csh`、`tcsh`、`fish -c`、`eval` 包着，或写在函数体、`coproc` 里；
+- 经 `sudo`、`env`、`xargs`、`nohup`、`timeout`、`taskpolicy`、`sandbox-exec`、`launchctl asuser` / `submit`、`tmux`、`screen` 等执行；
+- 用 heredoc 传入脚本，或在同一条命令里先写好脚本文件再执行；
+- 程序名要到执行时才知道（如 `$SHELL -c …`、`$(which osascript) …`、通配写法 `/usr/sbin/screencaptur?`），或嵌套层数过深：命令里出现被拦的命令名就拒绝。
+
+只提到这些名字的命令不受影响，如 `grep "System Events" notes.md`、`man screencapture`、`brew install cliclick`、`which screencapture`，以及提交说明里写到它们的 `git commit`。用应用自己的脚本接口（如让文本编辑新建文档）、显示通知和 `open -a` 打开应用也照常可用。
 
 - **在任何情况下都拒绝**：不论权限模式（包括「完全访问权限」）、审批方式，也不论模型是否申请了提权。审批卡片上不会出现这类命令，「始终允许」和自定义的 `allow` 规则（如 `prefix_rule(pattern=["osascript"])`）都不能放开它们。
-- **外部脚本**：`osascript` 执行、`osacompile` 编译的脚本不写在命令里时（脚本文件参数、`< 文件`、`cat 文件 |`），会先读出文件内容，按与命令相同的标准判断（点名 System Events，或经 `do shell script` 调起 `screencapture`、`cliclick`）；文件不存在、读不出、不是文本（如编译过的 `.scpt`），或看不出脚本从哪来（如 `curl … | osascript`）时，同样拒绝。
-- **不覆盖的情况**：识别只看命令文本和 `osascript` 要读的脚本文件，不覆盖自行编写的程序（如用 Python、Swift 调用系统接口发送键鼠事件）。这类做法由模型的工具说明与后台 AI 审查约束。
+- **外部脚本**：只对 `osascript` 执行、`osacompile` 编译的脚本成立。脚本不写在命令里时（脚本文件参数、`< 文件`、`cat 文件 |`、正文里的 `$(cat 文件)`），会先读出文件内容，按与命令里的正文相同的标准判断；文件不存在、读不出、不是文本（如编译过的 `.scpt`）或超过 1 MiB 时，同样拒绝。看不出脚本从哪来时也拒绝，包括：
+  - 正文来自命令替换或变量，而它们的内容来自下载、读入或别的程序的输出（如 `-e "$(curl …)"`、`curl … | osascript`、`read S; osascript -e "$S"`）；
+  - `osascript` 不带脚本、标准输入是从外面继承来的（写在子 shell、命令组、`sh -c` 里，经 `xargs` 调起，或什么脚本都不给）；
+  - 同一条命令里 `cd`、`pushd`、`popd` 之后用相对路径给出的脚本；带引号的 `~`；`/dev/` 下的路径；
+  - 脚本里再加载别的脚本（`run script`、`load script`，或经 `do shell script` 再调 `osascript`）。
+- **不覆盖的情况**：识别只看命令文本、内联代码和 `osascript` 要读的脚本文件，下面这些不在范围里，由模型的工具说明与后台 AI 审查约束：
+  - shell 脚本文件与可执行文件里的内容（`bash x.sh`、`./x.sh`、`source`、`make` 等）；
+  - 解释器的脚本文件（如 `python3 x.py`）；
+  - 编译好的程序，以及读不到内容的、发送 CGEvent 的程序；
+  - 改名、复制或链接后的程序；
+  - `shortcuts run` 运行的快捷指令；
+  - `ffmpeg` 等其他抓屏工具；
+  - 在脚本或内联代码里用字符串拆分、转义拼出的名字；
+  - 判定时读到的脚本文件在真正执行前被替换。
 
 需要操作应用界面或截图时，请开启并使用电脑操控。
 

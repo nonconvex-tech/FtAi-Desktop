@@ -112,6 +112,6 @@ description: 在 macOS 14 及以上系统开启并安全使用 FtAi Desktop 的�
 | 运行构建/测试脚本、Git 操作、交互式命令行 | Agent 命令工具 / [内置终端](terminal.md) | 精确执行命令、具备沙箱隔离与完整文本输出，不依赖界面像素 |
 | 操作无 API 的原生桌面应用、跨桌面软件协作 | **电脑操控（Computer Use）** | 直接读取并操作原生应用界面，补齐非网页与非命令行场景 |
 
-模拟键鼠、读取界面与截屏只能经电脑操控完成：命令行里的这类命令（如 `osascript` 配 System Events、`cliclick`、`screencapture`）在任何权限模式下都会被拦截，详见[命令行不能模拟键鼠、读界面与截屏](../security/sandbox-and-permissions.md#命令行不能模拟键鼠读界面与截屏)。
+模拟键鼠、读取界面与截屏只能经电脑操控完成：命令行里的这类命令（如 `osascript` 配 System Events、`cliclick`、`screencapture`，以及解释器内联代码里的同类调用）在任何权限模式下都会被拦截，详见[命令行不能模拟键鼠、读界面与截屏](../security/sandbox-and-permissions.md#命令行不能模拟键鼠读界面与截屏)。
 
 如遇到系统权限状态异常或应用连接问题，可参考 [常见问题与故障排查](../reference/troubleshooting.md) 查看日志目录与反馈方式。

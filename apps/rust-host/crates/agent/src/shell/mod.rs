@@ -174,9 +174,9 @@ fn shell_parameters(
     parameters
 }
 
-/// macOS 上 bash 说明末尾的一句：经 shell 模拟键鼠与截屏的命令在执行前就会被命令规则拒绝（不论权限模式），任务需要时如实
-/// 告诉用户。不提电脑操控的工具名：电脑操控关着时模型看不到它们。
-const UI_AUTOMATION_NOTE: &str = "Never simulate keyboard or mouse input or capture the screen from the shell (e.g. osascript with System Events, cliclick, programs posting CGEvents, screencapture): it is rejected. Tell the user if the task needs it.";
+/// macOS 上 bash 说明末尾的一句：经 shell 模拟键鼠与截屏的命令在执行前就会被命令规则拒绝（不论权限模式），没有别的工具能
+/// 做时如实告诉用户。不提电脑操控的工具名：电脑操控关着时模型看不到它们，所以按条件说。
+const UI_AUTOMATION_NOTE: &str = "Never simulate keyboard or mouse input or capture the screen from the shell (e.g. osascript with System Events, cliclick, programs posting CGEvents, screencapture): it is rejected. If no other tool can do it, tell the user.";
 
 /// bash 交给模型的定义。`sandboxed` 时讲沙箱拒绝标记与按条件提权；命令不进沙箱时说明末尾换成逐条批准，参数表没有提权的两项（同 pwsh）。
 /// 两种说明在 macOS 上都另加 [`UI_AUTOMATION_NOTE`]。
