@@ -349,7 +349,7 @@ async fn finance_ai_route_uses_dedicated_provider_and_honors_reasoning_efforts()
         .into_iter()
         .find(|item| item.provider == FTAI_FINANCE_ROUTE)
         .expect("应注册 ftai-finance-assistant 路由");
-    assert_eq!(route.display_name, "ftai-finance-assistant");
+    assert_eq!(route.display_name, "FtAi 金融助手");
 
     let resolved_fast = routes
         .resolve(FTAI_FINANCE_ROUTE, "ftai/ftai-fast")
