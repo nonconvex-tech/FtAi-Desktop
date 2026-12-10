@@ -2,7 +2,7 @@
 import type { Context } from 'cordis'
 import type {} from '@ftai/plugin-sdk/features'
 import { preferences, appInfo, createLogger } from '@ftai/plugin-sdk/app'
-import { appUpdater, track } from '@ftai/plugin-sdk-internal/app'
+import { appReleaseNotes, appUpdater, track } from '@ftai/plugin-sdk-internal/app'
 import { IconRefreshDot } from '@tabler/icons-react'
 import { createUpdater, resolveCollapsedSidebarAttention } from './react/runtime.ts'
 import { createViews } from './react/Views.tsx'
@@ -21,7 +21,7 @@ export function apply(ctx: Context) {
     appInfo.version,
     createLogger('update'),
     (event, properties) => track('update', event, properties),
-    { uiStorage: preferences('update-ui') },
+    { uiStorage: preferences('update-ui'), bundledReleaseNotes: appReleaseNotes },
   )
   const { Settings, SidebarNotice, Overlay } = createViews(runtime, messages)
   let lastAttentionKey = ''

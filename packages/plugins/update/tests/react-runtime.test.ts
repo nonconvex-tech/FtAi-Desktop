@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { AppUpdater, AppUpdateCheck } from '@ftai/plugin-sdk-internal/app'
+import { resolvePostUpdateReleaseNotes } from '../src/client/release-notes.ts'
 import {
   createUpdater,
   DEFAULT_BANNER_REVEAL_DELAY_MS,
@@ -312,6 +313,34 @@ it('版本升级后展示「已更新到 vX.Y.Z」卡片并附带离线说明；
   const expired = setup({ version: '0.15.12', updaterOptions: { uiStorage: expiredStorage } })
   await expired.begin()
   expect(resolveSidebarStrip(expired.runtime.getSnapshot())).toBeNull()
+})
+
+it('构建期固化的 CHANGELOG 说明不依赖旧版 pending-release-notes，并按语言与内部身份实时选取', async () => {
+  vi.setSystemTime(200_000)
+  const bundled = {
+    notesLocalized: { 'zh-CN': '- 对外更新', 'en-US': '- Public update' },
+    notesLocalizedInternal: { 'zh-CN': '- 对外更新\n- 内部更新', 'en-US': '- Public update\n- Internal update' },
+  }
+  // 没有任何 pending-release-notes（模拟手动装包、开发版、跨版本或静默更新未写缓存）
+  const storage = memoryPrefs({ 'last-seen-version': '0.16.0' })
+  const { runtime, begin } = setup({
+    version: '0.16.1',
+    updaterOptions: { uiStorage: storage, bundledReleaseNotes: bundled },
+  })
+  await begin()
+
+  const notice = runtime.getSnapshot().postUpdateNotice
+  expect(notice).toMatchObject({ version: '0.16.1', fromVersion: '0.16.0' })
+  expect(resolvePostUpdateReleaseNotes(notice, '0.16.1', runtime.getBundledReleaseNotes(), 'zh-CN', false)).toBe('- 对外更新')
+  expect(resolvePostUpdateReleaseNotes(notice, '0.16.1', runtime.getBundledReleaseNotes(), 'zh-CN', true)).toBe('- 对外更新\n- 内部更新')
+  expect(resolvePostUpdateReleaseNotes(notice, '0.16.1', runtime.getBundledReleaseNotes(), 'en-US', false)).toBe('- Public update')
+  expect(resolvePostUpdateReleaseNotes(notice, '0.16.1', runtime.getBundledReleaseNotes(), 'en-US', true)).toBe('- Public update\n- Internal update')
+
+  // 即使历史 preferences.json 里已存了一条说明为空的 post-update-notice，也会优先展示随当前包固化的说明
+  const emptyNotice = { version: '0.16.1', fromVersion: '0.16.0', shownAt: 199_000, releaseNotes: null }
+  expect(resolvePostUpdateReleaseNotes(emptyNotice, '0.16.1', bundled, 'zh-CN', false)).toBe('- 对外更新')
+  // 若构建期未固化说明（开源构建），回退到离线缓存
+  expect(resolvePostUpdateReleaseNotes({ version: '0.16.1', releaseNotes: '- 缓存说明' }, '0.16.1', null, 'zh-CN', false)).toBe('- 缓存说明')
 })
 
 it('版本号比较正确识别正式版与预发布版升级', () => {

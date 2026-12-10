@@ -44,3 +44,24 @@ export function pickReleaseNotes(
 
   return body?.trim() || ''
 }
+
+/**
+ * 选出「已更新到 vX.Y.Z」弹窗的更新说明：
+ * 1. 优先使用构建期固化在当前版本包里的 CHANGELOG 说明（前提是卡片版本与当前运行版本一致），
+ *    确保手动装包、开发版、跨版本升级或静默重启都能 100% 展示真实双语/内部说明；
+ * 2. 若当前构建未随包固化说明（如开源自编译构建），再回退到重启前缓存的离线说明。
+ */
+export function resolvePostUpdateReleaseNotes(
+  notice: { readonly version: string; readonly releaseNotes?: string | null; readonly rawJson?: unknown } | null,
+  currentVersion: string,
+  bundledReleaseNotes: unknown,
+  locale: MessageLocale,
+  includeInternal = false,
+): string {
+  if (!notice) return ''
+  if (notice.version === currentVersion && bundledReleaseNotes) {
+    const bundled = pickReleaseNotes(bundledReleaseNotes, undefined, locale, includeInternal)
+    if (bundled) return bundled
+  }
+  return pickReleaseNotes(notice.rawJson, notice.releaseNotes ?? undefined, locale, includeInternal)
+}

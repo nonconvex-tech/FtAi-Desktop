@@ -47,6 +47,12 @@ export interface AppUpdateStealthStatus {
   failedVersions: Record<string, number>
 }
 
+/** 构建期随客户端包固化的本版本更新说明（按语言与内部身份区分）。 */
+export interface AppBundledReleaseNotes {
+  readonly notesLocalized: Readonly<Record<string, string>>
+  readonly notesLocalizedInternal?: Readonly<Record<string, string>>
+}
+
 /** 主进程里的应用更新器。更新源只由主进程按后端决策决定，这里不能指定。失败时拒绝。 */
 export interface AppUpdater {
   /** 检查更新；已是最新（含开发版跳过检查）时为 null。 */
@@ -307,6 +313,9 @@ export declare const usePermissionPreference: () => AppPermissionPreference
 
 /** 与应用共用同一主进程更新器；不提供更新源、主进程或通用 IPC。 */
 export declare const appUpdater: AppUpdater | null
+
+/** 构建期固化在当前版本包内的双语更新说明；对应版本在 CHANGELOG 中无条目时为 null。 */
+export declare const appReleaseNotes: AppBundledReleaseNotes | null
 
 /** 只读订阅当前主体的内部身份；不暴露账号 store 或修改账号的操作。 */
 export declare const useInternalUser: () => boolean

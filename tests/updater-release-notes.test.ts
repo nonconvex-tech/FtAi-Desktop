@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test, expect } from "vitest";
-import { extractReleaseNotes } from "../scripts/lib/changelog.mjs";
+import { extractReleaseNotes, loadBundledReleaseNotes } from "../scripts/lib/changelog.mjs";
 
 const changelog = `# 更新日志 / Changelog
 
@@ -118,4 +121,37 @@ test("includeInternal 时保留内部条目并去掉标记", () => {
     "zh-CN": "- 对外功能。\n- 内部功能。",
     "en-US": "- Public feature.\n- Internal feature.",
   });
+});
+
+test("loadBundledReleaseNotes 抽取指定版本的对外与内部说明，缺文件或缺版本时返回 null", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ftai-changelog-test-"));
+  try {
+    const file = join(dir, "CHANGELOG.md");
+    writeFileSync(
+      file,
+      `## 0.16.1 - 2026-12-10
+
+### zh-CN
+
+- 对外改动。
+- 内部改动。 <!-- internal -->
+
+### en-US
+
+- Public change.
+- Internal change. <!-- internal -->
+`,
+    );
+    expect(loadBundledReleaseNotes(file, "0.16.1")).toStrictEqual({
+      notesLocalized: { "zh-CN": "- 对外改动。", "en-US": "- Public change." },
+      notesLocalizedInternal: {
+        "zh-CN": "- 对外改动。\n- 内部改动。",
+        "en-US": "- Public change.\n- Internal change.",
+      },
+    });
+    expect(loadBundledReleaseNotes(file, "0.99.0")).toBeNull();
+    expect(loadBundledReleaseNotes(join(dir, "missing.md"), "0.16.1")).toBeNull();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

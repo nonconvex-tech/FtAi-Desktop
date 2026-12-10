@@ -1,5 +1,6 @@
 import type { AppPreferences, AppLogger } from '@ftai/plugin-sdk/app'
 import type {
+  AppBundledReleaseNotes,
   AppUpdater,
   AppUpdateCheck,
   AppUpdateHostWorkStatus,
@@ -32,6 +33,8 @@ export interface PostUpdateNotice {
 export interface UpdaterOptions {
   /** 仅用于持久化非设置类 UI 元数据（延迟露面时间戳、升级后日志提示），写入失败静默降级不影响设置页。 */
   uiStorage?: AppPreferences | null
+  /** 当前版本构建期固化的双语更新说明（源自 CHANGELOG.md）；作为升级后弹窗的首选离线真源。 */
+  bundledReleaseNotes?: AppBundledReleaseNotes | null
   /** 后台静默下载就绪后的延迟露面时长，默认 3 小时（优先留给空闲静默重启无感完成）。 */
   revealDelayMs?: number
   /** 「已更新到 vX.Y.Z」卡片的自动过期时长，默认 7 天。 */
@@ -141,6 +144,7 @@ export function createUpdater(
   options: UpdaterOptions = {},
 ) {
   const uiStorage = options.uiStorage ?? null
+  const bundledReleaseNotes = options.bundledReleaseNotes ?? null
   const revealDelayMs = options.revealDelayMs ?? DEFAULT_BANNER_REVEAL_DELAY_MS
   const postUpdateTtlMs = options.postUpdateTtlMs ?? DEFAULT_POST_UPDATE_TTL_MS
   const idlePollMs = options.idlePollMs ?? DEFAULT_IDLE_POLL_MS
@@ -270,8 +274,10 @@ export function createUpdater(
       const existingNotice = parsePostUpdateNotice(existingNoticeRaw)
 
       if (lastSeen && isNewerVersion(version, lastSeen)) {
-        // 版本号真实升高：生成新的「已更新到 vX.Y.Z」卡片，优先复用重启前落盘的离线更新说明。
-        const matchedNotes = pendingNotes && pendingNotes.version === version ? pendingNotes : null
+        // 版本号真实升高：生成新的「已更新到 vX.Y.Z」卡片。
+        // 优先使用随当前版本包固化的 CHANGELOG（渲染时按语言与内部身份动态挑选，无需把大段说明重复写入偏好）；
+        // 仅当当前构建未固化说明时，回退复用重启前落盘的 pending-release-notes。
+        const matchedNotes = !bundledReleaseNotes && pendingNotes && pendingNotes.version === version ? pendingNotes : null
         postUpdateNotice = {
           version,
           fromVersion: lastSeen,
@@ -603,6 +609,7 @@ export function createUpdater(
   return {
     subscribe(listener: () => void) { if (disposed) return () => {}; listeners.add(listener); return () => { listeners.delete(listener) } },
     getSnapshot: () => state,
+    getBundledReleaseNotes: () => bundledReleaseNotes,
     isLocked, checkForUpdates, checkInPage, startDownload, installAndRestart, requestInstallOrConfirm,
     startWaitForIdle, cancelWaitForIdle, setBusyDialogOpen, setMeteredDialogOpen, confirmMeteredDownload,
     openPostUpdateNotes, dismissPostUpdateNotice, setPostUpdateDialogOpen,
