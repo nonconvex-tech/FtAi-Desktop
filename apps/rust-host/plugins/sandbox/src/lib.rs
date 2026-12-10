@@ -20,6 +20,10 @@
 //! - 「替我审批」下的询问由核心交给审查者（guardian 插件），这里照常给出 ask。
 //! - 读不了规则文件（权限、I/O 错误）时拒绝这次调用，不在规则缺失的情况下执行（同 0.12 监听抛错）。
 //!
+//! 经 shell 模拟键鼠、读界面或截屏的 bash / pwsh 命令（ui_automation.rs）在所有模式下拒绝，排在上表与提权之前，allow 规则
+//! 也不放宽。osascript 要执行的脚本不在命令里时（脚本文件、`<` 重定向、`cat 文件 |`），按调用的 `workdir`（没有时按会话
+//! 目录）读出文件内容再判；读不出、不是文本或来源看不出的同样拒绝。
+//!
 //! 插件经 `ctx.shell` 跑的命令（`sandbox/shell-command`）只判 forbidden，读不了规则时同样拒绝：它们总在沙箱里，没有询问，也不放宽。
 //!
 //! 界面在命令的审批卡片上经 `allowPrefixProposal` 取「始终允许」的候选前缀，用户选它时经 `allowPrefix` 写入规则文件。
@@ -33,7 +37,7 @@ pub mod rules;
 pub mod shell_words;
 pub mod ui_automation;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 
 use ftai_agent::engine::Engine;
@@ -47,7 +51,7 @@ use ftai_ext::{
 use ftai_framework::{Context, PluginSpec};
 use ftai_remote::{REMOTE, RemoteError};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::commands::{
     CommandCall, allow_prefix_proposal, assess_command, command_decision, forbidden_reason,
@@ -55,6 +59,13 @@ use crate::commands::{
 };
 use crate::rule_store::RuleStore;
 use crate::shell_words::ShellDialect;
+use crate::ui_automation::{
+    ExternalScript, UiAutomation, osascript_external_scripts, ui_automation_in_script,
+};
+
+/// osascript 要执行的脚本文件超过这个大小时不读、按看不出处理：手写的 AppleScript / JXA 源码远小于它，而这一步在每次
+/// 工具调用执行前同步等着，不该把大文件整个读进内存。
+const MAX_SCRIPT_BYTES: u64 = 1024 * 1024;
 
 /// 执行 shell 命令的工具：命令语法，以及命令是否在沙箱里执行。
 fn shell_tool(name: &str) -> Option<(ShellDialect, bool)> {
@@ -67,6 +78,71 @@ fn shell_tool(name: &str) -> Option<(ShellDialect, bool)> {
         // 只在 Windows 上注册（核心的 `tool-pwsh`）：命令不进沙箱，一律以完全访问执行
         "pwsh" => Some((ShellDialect::Pwsh, false)),
         _ => None,
+    }
+}
+
+/// 会话此刻的工作目录（bash 工具起命令时用的那个，含 `working_directory` 换过的）；会话读不出时退回调用里带的会话目录。
+fn session_directory(engine: &Engine, exec: &ToolExecution) -> Option<PathBuf> {
+    match engine.session(&exec.agent.id) {
+        Ok(Some(session)) => Some(engine.working_directory(&session)),
+        _ => exec.agent.cwd.as_ref().map(PathBuf::from),
+    }
+}
+
+/// 命令里相对路径的基准：调用参数的 `workdir`（相对路径时拼在会话目录后，同 bash 工具），没有时是会话目录。
+fn script_base(args: &Value, session: Option<PathBuf>) -> Option<PathBuf> {
+    match args["workdir"].as_str() {
+        Some(dir) if Path::new(dir).is_absolute() => Some(PathBuf::from(dir)),
+        Some(dir) => session.map(|cwd| cwd.join(dir)),
+        None => session,
+    }
+}
+
+/// 命令里写的脚本路径：`~` 开头的按主目录展开，相对路径拼在基准后；定不下来时为 None。
+fn script_path(path: &str, base: Option<&Path>) -> Option<PathBuf> {
+    if path == "~" || path.starts_with("~/") {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        return Some(home.join(path.trim_start_matches('~').trim_start_matches('/')));
+    }
+    if Path::new(path).is_absolute() {
+        return Some(PathBuf::from(path));
+    }
+    base.map(|base| base.join(path))
+}
+
+/// osascript 在命令文本之外要执行的脚本：逐个读出内容判断。定不下路径、读不到、不存在、不是普通文件、太大或来源看不出的
+/// 一律按看不出处理（失败关闭：判定时读不到的，可能是同一条命令里先下载、再执行的脚本）。
+async fn external_scripts_automation(
+    scripts: Vec<ExternalScript>,
+    base: Option<&Path>,
+) -> Option<UiAutomation> {
+    for script in scripts {
+        let found = match script {
+            ExternalScript::Unknown => Some(UiAutomation::UncheckableScript),
+            ExternalScript::File(path) => match script_path(&path, base) {
+                Some(path) => script_file_automation(&path).await,
+                None => Some(UiAutomation::UncheckableScript),
+            },
+        };
+        if found.is_some() {
+            return found;
+        }
+    }
+    None
+}
+
+/// 一个脚本文件的判定。只读普通文件：命名管道与设备（如 `/dev/stdin`）读起来可能一直等着。
+async fn script_file_automation(path: &Path) -> Option<UiAutomation> {
+    let readable = tokio::fs::metadata(path)
+        .await
+        .is_ok_and(|metadata| metadata.is_file() && metadata.len() <= MAX_SCRIPT_BYTES);
+    if !readable {
+        return Some(UiAutomation::UncheckableScript);
+    }
+    match tokio::fs::read(path).await {
+        // 读的时候文件又变大了，同样不判
+        Ok(source) if source.len() as u64 <= MAX_SCRIPT_BYTES => ui_automation_in_script(&source),
+        _ => Some(UiAutomation::UncheckableScript),
     }
 }
 
@@ -121,7 +197,17 @@ impl CommandRules {
                     let requested = SandboxMode::parse(requested);
                     is_wider(requested, permissions.mode)
                 });
-        let assessment = assess_command(command, dialect, &rules, cfg!(windows));
+        let mut assessment = assess_command(command, dialect, &rules, cfg!(windows));
+        // 命令文本里看不出时，再看 osascript 在命令之外要执行的脚本
+        if assessment.ui_automation.is_none() {
+            let scripts = osascript_external_scripts(command, dialect);
+            if !scripts.is_empty() {
+                let base = script_base(&args, session_directory(&engine, exec));
+                assessment.ui_automation =
+                    external_scripts_automation(scripts, base.as_deref()).await;
+                assessment.allowed &= assessment.ui_automation.is_none();
+            }
+        }
         let decision = command_decision(
             &assessment,
             CommandCall {

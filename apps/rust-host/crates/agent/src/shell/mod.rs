@@ -174,12 +174,22 @@ fn shell_parameters(
     parameters
 }
 
+/// macOS 上 bash 说明末尾的一句：经 shell 模拟键鼠与截屏的命令在执行前就会被命令规则拒绝（不论权限模式），任务需要时如实
+/// 告诉用户。不提电脑操控的工具名：电脑操控关着时模型看不到它们。
+const UI_AUTOMATION_NOTE: &str = "Never simulate keyboard or mouse input or capture the screen from the shell (e.g. osascript with System Events, cliclick, programs posting CGEvents, screencapture): it is rejected. Tell the user if the task needs it.";
+
 /// bash 交给模型的定义。`sandboxed` 时讲沙箱拒绝标记与按条件提权；命令不进沙箱时说明末尾换成逐条批准，参数表没有提权的两项（同 pwsh）。
+/// 两种说明在 macOS 上都另加 [`UI_AUTOMATION_NOTE`]。
 fn schema(sandboxed: bool) -> ToolSchema {
     let note = if sandboxed {
         "Sandboxed calls report policy denials as `[sandbox: operation denied under <mode> mode]`; do not work around them, and follow any escalation note."
     } else {
         UNSANDBOXED_NOTE
+    };
+    let platform_note = if cfg!(target_os = "macos") {
+        format!(" {UI_AUTOMATION_NOTE}")
+    } else {
+        String::new()
     };
     let parameters = shell_parameters(
         "bash",
@@ -190,7 +200,7 @@ fn schema(sandboxed: bool) -> ToolSchema {
     ToolSchema {
         name: "bash".into(),
         description: format!(
-            "Run a bash command (`bash -c`) and return stdout/stderr. Each call starts a fresh shell; pass `workdir` instead of `cd`. `$FTAI_*` env vars describe this app/session (e.g. `$FTAI_HOST_HOME` for app data, `$FTAI_SESSION_ID`). Long output keeps the tail and saves full output to a reported file path. Pass `description` before `command`. Before deleting or moving, verify the resolved absolute target path; never run it on an unchecked computed path, and guard variables with `${{VAR:?}}` (unset vars expand to empty). {note}"
+            "Run a bash command (`bash -c`) and return stdout/stderr. Each call starts a fresh shell; pass `workdir` instead of `cd`. `$FTAI_*` env vars describe this app/session (e.g. `$FTAI_HOST_HOME` for app data, `$FTAI_SESSION_ID`). Long output keeps the tail and saves full output to a reported file path. Pass `description` before `command`. Before deleting or moving, verify the resolved absolute target path; never run it on an unchecked computed path, and guard variables with `${{VAR:?}}` (unset vars expand to empty). {note}{platform_note}"
         ),
         parameters,
     }

@@ -8,6 +8,9 @@
 //! - 工具不把命令放进沙箱时（Windows 的 pwsh），除完全访问外，每条没有全部命中 allow 的命令都要批准。
 //!
 //! 拆不开的命令（见 shell_words.rs）不套规则、不判危险。
+//!
+//! 经 shell 模拟键鼠、读界面或截屏的命令（见 ui_automation.rs）不论拆不拆得开都判，判出来的一律拒绝：不看权限模式、
+//! 审批策略与提权申请，用户的 allow 规则也不能让它在沙箱外执行。
 
 use ftai_agent::permissions::SandboxMode;
 use ftai_ext::{PreToolDecision, ToolErrorInfo};
@@ -17,7 +20,7 @@ use crate::dangerous::{
 };
 use crate::rules::{Decision, RuleSet};
 use crate::shell_words::{ShellDialect, plain_commands};
-use crate::ui_automation::UiAutomation;
+use crate::ui_automation::{UiAutomation, ui_automation_in_command};
 
 /// 拒绝与「问不了」时的错误名（同 0.12）。
 const ERROR_NAME: &str = "ftai-command-rules";
@@ -45,15 +48,19 @@ pub fn assess_command(
     windows: bool,
 ) -> CommandAssessment {
     let pwsh = dialect == ShellDialect::Pwsh;
+    // 模拟键鼠、读界面与截屏要在「拆不开就返回」之前判：这类命令常带重定向、命令替换或 heredoc
+    let ui_automation = ui_automation_in_command(command, dialect);
     // 拆不开的 bash 命令不判危险（同旧版）；PowerShell 脚本旧版本来就是整条按 shlex 粗拆后检查的，照旧
     let Some(commands) = plain_commands(command, dialect) else {
         return CommandAssessment {
             dangerous: pwsh && is_dangerous_powershell_script(command),
+            ui_automation,
             ..CommandAssessment::default()
         };
     };
     let mut assessment = CommandAssessment {
         allowed: true,
+        ui_automation,
         ..CommandAssessment::default()
     };
     for argv in &commands {
@@ -74,7 +81,8 @@ pub fn assess_command(
             }
         }
     }
-    assessment.allowed &= assessment.decision == Some(Decision::Allow);
+    // 用户的 allow 规则不能让模拟键鼠、截屏的命令在沙箱外执行
+    assessment.allowed &= assessment.decision == Some(Decision::Allow) && ui_automation.is_none();
     assessment
 }
 
@@ -231,11 +239,37 @@ pub fn forbidden_reason(assessment: &CommandAssessment) -> Option<String> {
     })
 }
 
+/// 经 shell 模拟键鼠、读界面或截屏被拒时给模型的说明（口吻同 [`forbidden_reason`]）。不提电脑操控的工具名：电脑操控关着时
+/// 也会给出这条结果，模型那时看不到那些工具。
+fn ui_automation_reason(found: UiAutomation) -> &'static str {
+    match found {
+        UiAutomation::SystemEvents | UiAutomation::InputTool => {
+            "This command simulates keyboard or mouse input or reads other apps' interfaces (for example osascript with System Events, or cliclick). This is never allowed from the shell, in any permission mode. Do not retry it or use another command or script to do the same; if the task needs it, tell the user this step cannot be done."
+        }
+        UiAutomation::ScreenCapture => {
+            "This command captures the screen (screencapture). Screen capture is never allowed from the shell, in any permission mode. Do not retry it or use another command or script to capture the screen; if the task needs a screenshot, tell the user this step cannot be done."
+        }
+        UiAutomation::UncheckableScript => {
+            "This command runs an osascript script whose source cannot be checked (a compiled, missing, unreadable or piped-in script). Scripts that may simulate input or read other apps' interfaces are never allowed from the shell, in any permission mode. Do not retry it or use another command or script to run it; if the task needs it, tell the user this step cannot be done."
+        }
+    }
+}
+
 /// 按规则与危险命令的结论改判一次 shell 工具调用：拒绝或询问；不需要改判时为 None，交给下游。
 pub fn command_decision(
     assessment: &CommandAssessment,
     call: CommandCall,
 ) -> Option<PreToolDecision> {
+    // 模拟键鼠、读界面与截屏只归电脑操控：在提权直通、询问与沙箱判断之前拒绝，不看模式、审批策略与提权申请
+    if let Some(found) = assessment.ui_automation {
+        return Some(PreToolDecision::Deny {
+            reason: ui_automation_reason(found).to_owned(),
+            info: Some(ToolErrorInfo::new(
+                ERROR_NAME,
+                "COMMAND_UI_AUTOMATION_BLOCKED",
+            )),
+        });
+    }
     let justification = assessment.justification.as_deref();
     if let Some(reason) = forbidden_reason(assessment) {
         return Some(PreToolDecision::Deny {

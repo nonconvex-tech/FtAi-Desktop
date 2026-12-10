@@ -11,9 +11,10 @@ Both files have been modified by Shanghai Non-Convex Intelligent Technology Co.,
 Ltd.: the reviewer is a single model call without tools, so the investigation and
 execution-environment sections were rewritten to judge from the transcript alone
 and the environment is filled in by the host; tool and parameter names were
-changed to those of the FtAi agent; product-specific wording was replaced; and
+changed to those of the FtAi agent; product-specific wording was replaced;
 rules on disguised commands, inline scripts and the meaning of each outcome were
-added.
+added; and a risk category for simulated input and screen capture through the
+shell was added.
 
 The prompt files are embedded verbatim into the model context
 (`include_str!` in `../src/prompt.rs`), so they carry no attribution comments.
