@@ -59,6 +59,7 @@ pub enum ModelTag {
     Recommended,
     Expensive,
     NotRecommended,
+    Beta,
 }
 
 /// 模型的一句话说明。两种语言一起给：界面切换语言时不用重新拉取。

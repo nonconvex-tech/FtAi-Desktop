@@ -24,6 +24,8 @@ use crate::ftai_api::ServerModel;
 use crate::http::login_headers;
 
 pub const FTAI_ROUTE: &str = "ftai";
+/// Finance AI Assistant 独立内置路由标识。
+pub const FTAI_FINANCE_ROUTE: &str = "ftai-finance-assistant";
 
 /// 服务端配置中心里新会话的默认模型，与服务端约定的键一致。
 pub const DEFAULT_MODEL_CONFIG_KEY: &str = "desktop:agent:default-model";
@@ -128,9 +130,12 @@ pub const GATEWAY_COMPAT: CompletionsCompat = CompletionsCompat {
     supports_reasoning_effort: true,
 };
 
-/// 模型选择器里的名字，与旧版本一致。
-pub fn display_name(_route: &str) -> &'static str {
-    "FtAi"
+/// 模型选择器里的名字。
+pub fn display_name(route: &str) -> &'static str {
+    match route {
+        FTAI_FINANCE_ROUTE => "ftai-finance-assistant",
+        _ => "FtAi",
+    }
 }
 
 /// 服务端清单里的一个模型换成路由上的模型描述。
@@ -140,14 +145,29 @@ pub fn spec(model: &ServerModel) -> ModelSpec {
     } else {
         ModelApi::OpenaiCompletions
     };
+    let (reasoning_efforts, default_reasoning_effort) = match &model.reasoning_efforts {
+        None => (
+            EFFORTS.map(str::to_owned).to_vec(),
+            Some(DEFAULT_EFFORT.into()),
+        ),
+        Some(efforts) if efforts.is_empty() => (Vec::new(), None),
+        Some(efforts) => {
+            let default = efforts
+                .iter()
+                .find(|effort| effort.as_str() == DEFAULT_EFFORT)
+                .or_else(|| efforts.first())
+                .cloned();
+            (efforts.clone(), default)
+        }
+    };
     ModelSpec {
         id: model.id.clone(),
         name: model.name.clone(),
         api,
         context_window: model.context_window.unwrap_or(DEFAULT_CONTEXT_WINDOW),
         max_output_tokens: model.max_tokens.unwrap_or(DEFAULT_MAX_OUTPUT_TOKENS),
-        reasoning_efforts: EFFORTS.map(str::to_owned).to_vec(),
-        default_reasoning_effort: Some(DEFAULT_EFFORT.into()),
+        reasoning_efforts,
+        default_reasoning_effort,
         // 服务端没有配置时按能收图处理（同旧版），新增字段不会让既有模型开始拒绝图片。
         // 明确说不支持时：带图的消息照常发送，发给模型的图片换成文字占位
         images: model.images.unwrap_or(true),

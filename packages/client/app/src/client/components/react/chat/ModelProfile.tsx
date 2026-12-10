@@ -9,6 +9,7 @@ const TAG_LABELS: Record<ModelTag, string> = {
   recommended: 'chat.composer.modelProfile.tagRecommended',
   expensive: 'chat.composer.modelProfile.tagExpensive',
   not_recommended: 'chat.composer.modelProfile.tagNotRecommended',
+  beta: 'chat.composer.modelProfile.tagBeta',
 }
 
 const TAG_TONES: Record<ModelTag, string> = {
@@ -16,6 +17,7 @@ const TAG_TONES: Record<ModelTag, string> = {
   expensive: 'bg-warning/10 text-warning',
   // 只是提示，不是错误，不用 destructive
   not_recommended: 'bg-muted text-muted-foreground',
+  beta: 'bg-primary/10 text-primary',
 }
 
 /** 模型行上的标识。标识只作提示，不影响选择与排序。 */

@@ -3199,6 +3199,7 @@ const enUS = {
         tagRecommended: "Recommended",
         tagExpensive: "Expensive",
         tagNotRecommended: "Not recommended",
+        tagBeta: "Beta",
         multimodal: "Multimodal",
         imagesSupported: "Accepts images",
         imagesUnsupported: "No images",

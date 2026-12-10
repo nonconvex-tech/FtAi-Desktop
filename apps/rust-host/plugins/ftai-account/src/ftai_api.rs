@@ -16,6 +16,7 @@ use crate::types::TrackingProperties;
 /// 模型网关的 OpenAI 兼容端点。
 pub const LLM_GATEWAY_PATH: &str = "/api/v1/llm";
 const FTAI_MODELS_PATH: &str = "/api/v1/llm/models";
+const FINANCE_AI_MODELS_PATH: &str = "/api/v1/llm/models/finance-ai";
 const SYSTEM_CONFIGS_PATH: &str = "/api/v1/system/configs/";
 const DESKTOP_FEATURES_PATH: &str = "/api/v1/desktop/features";
 /// TS 插件市场的目录（服务端按账号、版本与平台过滤）。
@@ -120,6 +121,8 @@ pub struct ServerModel {
     pub description: Option<ModelDescription>,
     /// 是否接受图片输入；服务端没有配置时为 None。
     pub images: Option<bool>,
+    /// 支持的思考强度子集；服务端未配置时为 None（客户端按默认四档），空数组表示不支持思考强度。
+    pub reasoning_efforts: Option<Vec<String>>,
 }
 
 fn positive_integer(value: Option<&Value>) -> Option<u32> {
@@ -191,6 +194,20 @@ pub fn parse_model_list(payload: &Value) -> Vec<ServerModel> {
         let description = text("description_zh")
             .zip(text("description_en"))
             .map(|(zh_cn, en_us)| ModelDescription { zh_cn, en_us });
+        let reasoning_efforts = first(&["reasoningEfforts", "reasoning_efforts"])
+            .and_then(Value::as_array)
+            .map(|items| {
+                let mut seen_efforts = std::collections::HashSet::new();
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|effort| {
+                        !effort.is_empty() && seen_efforts.insert((*effort).to_owned())
+                    })
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            });
         models.push(ServerModel {
             name,
             max_tokens: positive_integer(first(&["maxOutputTokens", "max_output_tokens"])),
@@ -209,6 +226,7 @@ pub fn parse_model_list(payload: &Value) -> Vec<ServerModel> {
                 .collect(),
             description,
             images: fields.get("supports_image_input").and_then(Value::as_bool),
+            reasoning_efforts,
             id,
         });
     }
@@ -313,6 +331,19 @@ impl FtaiApi {
         let mut models = parse_model_list(&read_authorized(response).await?);
         models.reverse();
         Ok(models)
+    }
+
+    /// 当前主体可用的 Finance AI Assistant 模型，按服务端排序返回。
+    pub async fn list_finance_ai_models(
+        &self,
+        token: &str,
+    ) -> Result<Vec<ServerModel>, RemoteError> {
+        let request = Self::with_login(
+            (self.clients.follow)().get(self.url(FINANCE_AI_MODELS_PATH)),
+            token,
+        );
+        let response = send(request, &self.base_url, REQUEST_TIMEOUT).await?;
+        Ok(parse_model_list(&read_authorized(response).await?))
     }
 
     /// 服务端配置中心的一项配置。响应是配置值本身（不包信封），配置不存在时 404 → None。接口不要求登录；登录时带上令牌。

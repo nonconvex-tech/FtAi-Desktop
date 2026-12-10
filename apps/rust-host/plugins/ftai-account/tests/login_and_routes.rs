@@ -56,6 +56,7 @@ fn server_model(id: &str, name: &str, context_window: Option<u32>, responses: bo
         tags: Vec::new(),
         description: None,
         images: None,
+        reasoning_efforts: None,
     }
 }
 
@@ -323,4 +324,50 @@ async fn server_max_output_tokens_is_used_without_32k_cap_and_falls_back_when_mi
     assert_eq!(max_out("large"), 943_718);
     assert_eq!(max_out("small"), 8_192);
     assert_eq!(max_out("omitted"), 32_768);
+}
+
+#[tokio::test]
+async fn finance_ai_route_uses_dedicated_provider_and_honors_reasoning_efforts() {
+    use ftai_plugin_ftai_account::models::FTAI_FINANCE_ROUTE;
+
+    let (_app, routes, models) = setup();
+    let fast = ServerModel {
+        max_tokens: Some(32_768),
+        reasoning_efforts: Some(Vec::new()),
+        ..server_model("ftai/ftai-fast", "FtAi Fast", Some(200_000), false)
+    };
+    let subset = ServerModel {
+        reasoning_efforts: Some(vec!["low".into(), "high".into()]),
+        ..server_model("ftai/ftai-deep", "FtAi Deep", Some(200_000), false)
+    };
+    models
+        .publish(FTAI_FINANCE_ROUTE, vec![fast, subset], None)
+        .unwrap();
+
+    let route = routes
+        .routes()
+        .into_iter()
+        .find(|item| item.provider == FTAI_FINANCE_ROUTE)
+        .expect("应注册 ftai-finance-assistant 路由");
+    assert_eq!(route.display_name, "ftai-finance-assistant");
+
+    let resolved_fast = routes
+        .resolve(FTAI_FINANCE_ROUTE, "ftai/ftai-fast")
+        .unwrap()
+        .model;
+    assert!(resolved_fast.reasoning_efforts.is_empty());
+    assert_eq!(resolved_fast.default_reasoning_effort, None);
+
+    let resolved_deep = routes
+        .resolve(FTAI_FINANCE_ROUTE, "ftai/ftai-deep")
+        .unwrap()
+        .model;
+    assert_eq!(
+        resolved_deep.reasoning_efforts,
+        vec!["low".to_owned(), "high".to_owned()]
+    );
+    assert_eq!(
+        resolved_deep.default_reasoning_effort.as_deref(),
+        Some("low")
+    );
 }

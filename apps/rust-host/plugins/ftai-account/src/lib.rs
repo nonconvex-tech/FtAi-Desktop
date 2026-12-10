@@ -42,8 +42,8 @@ use crate::ftai_api::{FtaiApi, FtaiRequestInit, ServerModel, WebSearchHit};
 use crate::http::{Clients, login_headers};
 use crate::login::{Locale, LoginAttempt, SignInOutcome, TokenVerdict};
 use crate::models::{
-    DEFAULT_MODEL_CONFIG_KEY, FTAI_ROUTE, FtaiModelRoutes, GatewayAuth, ORCHESTRATOR_CONFIG_KEY,
-    configured_default_model, configured_orchestrators, route_models,
+    DEFAULT_MODEL_CONFIG_KEY, FTAI_FINANCE_ROUTE, FTAI_ROUTE, FtaiModelRoutes, GatewayAuth,
+    ORCHESTRATOR_CONFIG_KEY, configured_default_model, configured_orchestrators, route_models,
 };
 use crate::types::{
     AccountState, DeviceEnrollment, DeviceEnrollmentStatus, DeviceSignInStart, FtaiConnection,
@@ -942,7 +942,22 @@ impl FtaiAccount {
                 _ => Ok(()),
             }
         };
-        // 两项配置只拉一次，FTAI 清单、扩展的清单与配置三者并行：扩展拿到的是同一份配置的共享句柄
+        let mut finance_ai: Vec<ServerModel> = Vec::new();
+        let finance_ai_fetch = async {
+            let Some(session) = &session else {
+                return;
+            };
+            match self.ftai_api.list_finance_ai_models(&session.token).await {
+                Ok(models) => finance_ai = models,
+                Err(error) => {
+                    tracing::info!(
+                        "ftai-account: could not load {FTAI_FINANCE_ROUTE} models ({})",
+                        error.message
+                    );
+                }
+            }
+        };
+        // 两项配置只拉一次，FTAI 清单、Finance AI 清单、扩展的清单与配置并行
         let configs = async {
             let (default_model, orchestrators) = futures::join!(
                 config(DEFAULT_MODEL_CONFIG_KEY),
@@ -964,7 +979,8 @@ impl FtaiAccount {
                 None => Ok(()),
             }
         };
-        let (ftai_result, ext_result, configs) = futures::join!(ftai_fetch, ext_sync, configs);
+        let (ftai_result, (), ext_result, configs) =
+            futures::join!(ftai_fetch, finance_ai_fetch, ext_sync, configs);
         let ModelConfigs {
             default_model: default_config,
             orchestrators: orchestrator_config,
@@ -988,6 +1004,11 @@ impl FtaiAccount {
         let default_model = configured_default_model(default_config.as_ref(), FTAI_ROUTE);
         if let Err(error) = self.routes.publish(FTAI_ROUTE, ftai, default_model) {
             tracing::warn!("ftai-account: could not publish the {FTAI_ROUTE} route: {error:#}");
+        }
+        if let Err(error) = self.routes.publish(FTAI_FINANCE_ROUTE, finance_ai, None) {
+            tracing::warn!(
+                "ftai-account: could not publish the {FTAI_FINANCE_ROUTE} route: {error:#}"
+            );
         }
         self.routes.set_orchestrators(
             FTAI_ROUTE,
