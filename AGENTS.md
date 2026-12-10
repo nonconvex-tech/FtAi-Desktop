@@ -33,7 +33,7 @@
   - `pnpm build`：类型检查之后，构建插件运行时的依赖闭包（随应用分发的一方 TS 插件与应用的两行）、启动壳与插件模板，宿主一半的类型在各包的 `tsc` 里检查。
   - `pnpm test`：先跑根目录 `tests/` 的单测，再对 `pnpm build` 构建的那些包跑各自的 `test` 脚本（如一方插件的 `tests/`）。两者经 `scripts/build/run-app-packages.mjs` 选同一组包，不加载、不构建的包不测。
   - Rust 测试与格式（`pnpm fmt:rust`）：**禁止在本地执行全仓 `pnpm test:rust`**（会串行跑完所有 Cargo 工作区与重型集成测试，耗时极长，全量测试交给 CI）；本地改动后只运行 `pnpm fmt:rust` 与受影响 crate/工作区的精准测试（如 `cargo test --manifest-path apps/rust-host/Cargo.toml -p <crate>`、`cargo test --manifest-path apps/browser-host/Cargo.toml`，或 `apps/computer-use` 下带与不带 `--all-features` 的 `cargo test --workspace`）。要 Rust 工具链（rustup，版本由各工作区的 `rust-toolchain.toml` 固定；Windows 上另需 Visual Studio 生成工具的 C++ 工作负载；Linux 上要装 lld，`.cargo/config.toml` 让 Linux 目标用它链接）。
-  - CI（`.github/workflows/ci.yml`）在 Linux（`ubuntu-latest`）上运行 `pnpm build`（含类型检查）、`pnpm check:deps` 与 `pnpm test`，以及 Rust 宿主的格式检查与全量测试；`apps/browser-host` 与 `apps/computer-use` 的格式检查与测试由 `.github/workflows/macos-helpers.yml` 仅在改动涉及这两者时在 macOS 上触发；e2e 不在 CI 里。
+  - CI（`.github/workflows/ci.yml`）在 Linux（`ubuntu-latest`）上运行 `pnpm build`（含类型检查）、`pnpm check:deps` 与 `pnpm test`，以及 Rust 宿主的格式检查与全量测试；`apps/browser-host` 与 `apps/computer-use` 的 macOS 检查通过工作流内路径检测按需执行（未命中时标记为 skipped）；e2e 不在 CI 里。
   - 单测怎么写、哪些不写，见「单元测试」。
 - 渲染进程用的宿主边界类型由 Rust 用 ts-rs 生成，在 `packages/client/app/src/client/types/host/`，不手改：改了 Rust 一侧的类型后运行 `UPDATE_GENERATED=1 cargo test --manifest-path apps/rust-host/Cargo.toml -p <crate> --test typescript`（文件头写明是哪个 crate）。
 - 开发用 `pnpm dev:electron`：
