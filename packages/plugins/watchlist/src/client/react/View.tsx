@@ -85,6 +85,12 @@ import {
   IconListCheck,
   IconPictureInPicture,
 } from "@tabler/icons-react";
+import {
+  WATCHLIST_PRIMARY_SPLIT_DEFAULT_LEFT_WIDTH,
+  WATCHLIST_PRIMARY_SPLIT_LEFT_MIN_WIDTH,
+  WATCHLIST_QUAD_MIN_WIDTH,
+  WATCHLIST_RIGHT_MIN_WIDTH,
+} from "../components/watchlist-layout.ts";
 import { createWatchlistColumns } from "../lib/watchlist-columns.ts";
 import {
   defaultListColumnConfig,
@@ -108,7 +114,6 @@ import {
   type WatchlistItem,
 } from "../services/watchlist-api.ts";
 
-/** 主分栏与行情分栏右区的缺省宽度占比：左右各半，右侧图表不再常年卡在最小宽度。 */
 const DEFAULT_SPLIT_RATIO = 0.5;
 const DEFAULT_DETAIL_SPLIT_RATIO = 0.4;
 const HEAT_COLUMN_IDS: ReadonlySet<string> = new Set([
@@ -1155,6 +1160,7 @@ export function createView(
                 </Tooltip>
               ))}
               </div>
+              <span aria-hidden="true" className="watchlist-toolbar-divider" />
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -1252,20 +1258,25 @@ export function createView(
               )}
               {(view.preset === "six-grid" ||
                 (view.preset === "primary-split" && mainPanes.right)) && (
-                <div ref={indicatorsRef} className="flex shrink-0">
-                  <IndicatorPanel
-                    selection={selection}
-                    scope={
-                      view.preset === "six-grid"
-                        ? view.gridInterval === "intraday"
-                          ? "intraday"
-                          : "kline"
-                        : "all"
-                    }
-                    maSettings={false}
-                    onSelect={selectOption}
-                  />
-                </div>
+                <>
+                  {(showAdjust || showEngine) && (
+                    <span aria-hidden="true" className="watchlist-toolbar-divider" />
+                  )}
+                  <div ref={indicatorsRef} className="flex shrink-0">
+                    <IndicatorPanel
+                      selection={selection}
+                      scope={
+                        view.preset === "six-grid"
+                          ? view.gridInterval === "intraday"
+                            ? "intraday"
+                            : "kline"
+                          : "all"
+                      }
+                      maSettings={false}
+                      onSelect={selectOption}
+                    />
+                  </div>
+                </>
               )}
             </div>
             {state.loading && (
@@ -1407,8 +1418,26 @@ export function createView(
         ) : (
           <Split
             left={listTable}
-            minimum={layout.fixedWidth()}
-            ratio={splitRatios[view.preset] ?? DEFAULT_SPLIT_RATIO}
+            minimum={
+              view.preset === "primary-split"
+                ? Math.max(layout.fixedWidth(), WATCHLIST_PRIMARY_SPLIT_LEFT_MIN_WIDTH)
+                : layout.fixedWidth()
+            }
+            rightMinimum={
+              view.preset === "primary-split"
+                ? WATCHLIST_QUAD_MIN_WIDTH
+                : WATCHLIST_RIGHT_MIN_WIDTH
+            }
+            ratio={
+              view.preset === "primary-split"
+                ? splitRatios[view.preset]
+                : (splitRatios[view.preset] ?? DEFAULT_SPLIT_RATIO)
+            }
+            defaultLeftWidth={
+              view.preset === "primary-split"
+                ? WATCHLIST_PRIMARY_SPLIT_DEFAULT_LEFT_WIDTH
+                : undefined
+            }
             onRatio={(ratio) =>
               setSplitRatios((previous) => ({
                 ...previous,

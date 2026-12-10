@@ -261,3 +261,38 @@ body.watchlist-list-panel-resizing * {
   left: 0;
   width: 100cqi;
 }
+
+/* 中窄态单列 K 线首行右侧内嵌「日K 周K 月K」切换器，为首行摘要预留右侧留白不与切换器重叠。 */
+.watchlist-quad-stacked-kline .stock-chart-detail-header {
+  padding-right: 7.75rem;
+}
+
+/* 个股详情右栏容器查询：常规窄栏（<560px）走清晰单栏纵向分节消除财务表与键值截断；拉宽至 ≥560px 自动展开双栏。 */
+.watchlist-aside-responsive-wrap {
+  container: watchlist-aside / inline-size;
+}
+
+.watchlist-aside-responsive-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container watchlist-aside (min-width: 560px) {
+  .watchlist-aside-responsive-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+
+  .watchlist-aside-col-left {
+    border-bottom: 0;
+  }
+
+  .watchlist-aside-col-right {
+    border-left: 1px solid var(--watchlist-hairline);
+  }
+
+  /* 双栏态下左栏约 266px+，估值指标切回单列行，既彻底消除 ROE(TTM)/股息率(TTM) 折行，又与右栏高度更均衡。 */
+  .watchlist-aside-valuation-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -171,7 +171,7 @@ export const ListRow = memo(function ListRow({
             (column.key === "symbol" || column.key === "name") ? (
               <button
                 type="button"
-                className={`soft-ring block w-full min-w-0 truncate rounded-md text-left focus-visible:soft-ring-active ${column.key === "symbol" ? "font-mono text-muted-foreground" : "font-medium"}`}
+                className={`soft-ring block w-full min-w-0 truncate rounded-md text-left text-foreground focus-visible:soft-ring-active ${column.key === "name" ? "font-medium" : ""}`}
               >
                 {column.key === "symbol"
                   ? formatWatchlistSymbol(item.symbol)

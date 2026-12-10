@@ -420,11 +420,12 @@ export function ChartEngineMenu({
         <Button
           variant="ghost"
           size={size}
-          className="shrink-0"
+          className="shrink-0 text-muted-foreground hover:text-foreground"
           aria-label={t("detail.engine.label")}
           title={t("detail.engine.label")}
         >
           {t(`detail.engine.${chartEngine}`)}
+          <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-0">
@@ -459,11 +460,12 @@ function ChartStyleMenu({ size }: { size: "3xs" | "2xs" | "xs" }) {
         <Button
           variant="ghost"
           size={size}
-          className="shrink-0"
+          className="shrink-0 text-muted-foreground hover:text-foreground"
           aria-label={t("detail.chartStyle.label")}
           title={t("detail.chartStyle.label")}
         >
           {t(`detail.chartStyle.${chartStyle}`)}
+          <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-0">
@@ -505,10 +507,11 @@ export function CandleAdjustMenu({
         <Button
           variant="ghost"
           size={size}
-          className="shrink-0"
+          className="shrink-0 text-muted-foreground hover:text-foreground"
           aria-label={t("detail.adjust.label")}
         >
           {t(`detail.adjust.${candleAdjust}`)}
+          <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-0">

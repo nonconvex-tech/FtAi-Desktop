@@ -698,7 +698,7 @@ export function createStockChartModel(
       return {
         rows: [
           {
-            wrap: false,
+            wrap: true,
             items: [
               headerItem(
                 undefined,
@@ -837,47 +837,91 @@ export function createStockChartModel(
             formatHeaderDecimal(candle.turnover, true),
           ),
         ];
-    // 摘要行在前；详情 K 线按收/幅/开/高/低/均/量/换/振/额展示，其他入口保持旧顺序。
-    // 第二行「名称 周期 前复权 + 均线」按项换行。
-    return {
-      mainIndicatorInfoKey:
-        indicators.length > 0
-          ? mainIndicatorInfoKey(indicatorData().overlays[0]!) ?? undefined
-          : undefined,
-      rows: [
-        {
-          wrap: false,
-          items: [
-            headerItem(
-              undefined,
-              candleTimeFormatter().format(candle.closeTimeMillis),
-            ),
-            ...summaryItems,
+      // 详情 K 线头部按收/幅/开/高/低/均/量/换/振/额可换行排布，避免窄屏在数字中间硬切；
+      // 紧凑多图（四周期格/六宫格/行情分栏）采用单行「周期 + 复权 + 收 + 幅 + 日期」，保持克制清晰、不加底色胶囊。
+      const periodItems: DetailHeaderItem[] = [
+        ...(props.detailPeriod
+          ? [headerItem(undefined, props.detailPeriod, "font-medium text-foreground")]
+          : []),
+        ...(props.detailAdjust
+          ? [
+              headerItem(
+                undefined,
+                t(`stockChart.header.adjust.${props.detailAdjust}`),
+                "text-muted-foreground",
+              ),
+            ]
+          : []),
+      ];
+      if (dedicatedCandlestickDetail()) {
+        return {
+          mainIndicatorInfoKey:
+            indicators.length > 0
+              ? mainIndicatorInfoKey(indicatorData().overlays[0]!) ?? undefined
+              : undefined,
+          rows: [
+            {
+              wrap: true,
+              items: [
+                headerItem(
+                  undefined,
+                  candleTimeFormatter().format(candle.closeTimeMillis),
+                  "text-muted-foreground",
+                ),
+                ...summaryItems,
+              ],
+            },
+            {
+              wrap: true,
+              items: [...periodItems, ...indicators],
+            },
           ],
-        },
-        {
-          wrap: true,
-          items: [
-            headerItem(
-              undefined,
-              props.detailName || props.description,
-              "font-semibold text-foreground",
-            ),
-            headerItem(undefined, props.detailPeriod, "text-market-up"),
-            ...(props.detailAdjust
-              ? [
-                  headerItem(
-                    undefined,
-                    t(`stockChart.header.adjust.${props.detailAdjust}`),
-                    "text-market-up",
-                  ),
-                ]
-              : []),
-            ...indicators,
-          ],
-        },
-      ],
-    };
+        };
+      }
+      const compactSecondRow: DetailHeaderItem[] = [
+        ...(props.gridNavigation
+          ? [
+              headerItem(
+                undefined,
+                props.detailName || props.description,
+                "font-semibold text-foreground",
+              ),
+            ]
+          : []),
+        ...indicators,
+      ];
+      return {
+        mainIndicatorInfoKey:
+          indicators.length > 0
+            ? mainIndicatorInfoKey(indicatorData().overlays[0]!) ?? undefined
+            : undefined,
+        rows: [
+          {
+            wrap: false,
+            items: [
+              ...periodItems,
+              headerItem(
+                undefined,
+                formatHeaderDecimal(candle.close),
+                `font-semibold ${movement}`,
+              ),
+              headerItem(
+                undefined,
+                formatHeaderPercent(changePercent),
+                movement,
+              ),
+              headerItem(
+                undefined,
+                candleTimeFormatter().format(candle.closeTimeMillis),
+                "text-muted-foreground",
+              ),
+            ],
+          },
+          ...(compactSecondRow.length > 0
+            ? [{ wrap: true, items: compactSecondRow }]
+            : []),
+        ],
+      };
   };
 
   const oscillatorCount = memo(
@@ -1599,10 +1643,10 @@ export function createStockChartModel(
       frame && multiDayData
         ? multiDayFrameSlotTicks(multiDayData.sessionStartIndices)
         : null;
-    // 刻度按偏离昨收的方向着色；刻度值经过等分运算，与昨收比较留一点浮点余量。
+    // 刻度按偏离昨收的方向着色，适当降低饱和压迫感，让分时曲线与均价线成为视觉主角。
     const frameRich = {
-      up: { color: marketUp },
-      down: { color: marketDown },
+      up: { color: cssColor("--market-up", 0.78) },
+      down: { color: cssColor("--market-down", 0.78) },
       flat: { color: muted },
     };
     const frameLabel = (text: string, offset: number) =>
@@ -2209,21 +2253,19 @@ export function createStockChartModel(
   function twoDayOption(): StockChartOption {
     if (props.series.kind !== "intraday") return {};
     const primary = cssColor("--primary");
-    const marketUp = cssColor("--market-up");
-    const marketDown = cssColor("--market-down");
-    const neutral = cssColor("--foreground");
     const data = buildTwoDayChartData(sortedIntradayPoints(), true);
     // 第二日整条线一个颜色，由最新价相对基准（第一日收盘）的涨跌决定；没有基准时沿用 primary。
     const latest =
       [...data.current].reverse().find((value) => value !== null) ?? null;
-    const currentColor =
+    const currentColorVar =
       data.baseline === null || latest === null
-        ? primary
+        ? "--primary"
         : latest > data.baseline
-          ? marketUp
+          ? "--market-up"
           : latest < data.baseline
-            ? marketDown
-            : neutral;
+            ? "--market-down"
+            : "--foreground";
+    const currentColor = cssColor(currentColorVar);
     const option = commonOption();
 
     option.xAxis = {
@@ -2266,23 +2308,60 @@ export function createStockChartModel(
       },
     };
 
+    // 两日火花图使用稍清晰的 1.25px 圆角描边与极轻面积渐变，并画淡虚线基准，提升列表行内视觉质感。
     const line = (
       values: Array<number | null>,
-      color: string,
-    ): LineSeriesOption => ({
-      type: "line",
-      data: values,
-      showSymbol: false,
-      symbol: "none",
-      smooth: false,
-      connectNulls: false,
-      lineStyle: { color, width: 1 },
-      itemStyle: { color },
-    });
+      colorVar: string,
+      areaTopOpacity: number,
+      showBaseline: boolean,
+    ): LineSeriesOption => {
+      const color = cssColor(colorVar);
+      return {
+        type: "line",
+        data: values,
+        showSymbol: false,
+        symbol: "none",
+        smooth: false,
+        connectNulls: false,
+        lineStyle: { color, width: 1.25, cap: "round", join: "round" },
+        itemStyle: { color },
+        areaStyle: {
+          color: {
+            type: "linear" as const,
+            x: 0,
+            y: 0,
+            x2: 0,
+            y2: 1,
+            colorStops: [
+              { offset: 0, color: cssColor(colorVar, areaTopOpacity) },
+              { offset: 1, color: cssColor(colorVar, 0) },
+            ],
+          },
+        },
+        ...(showBaseline && data.baseline !== null
+          ? {
+              markLine: {
+                silent: true,
+                symbol: ["none", "none"],
+                label: { show: false },
+                lineStyle: {
+                  color: cssColor("--market-axis-text", 0.3),
+                  type: "dashed" as const,
+                  width: 1,
+                },
+                data: [{ yAxis: data.baseline }],
+              },
+            }
+          : {}),
+      };
+    };
     option.series =
       data.currentStartIndex === 0
-        ? [line(data.current, currentColor)]
-        : [line(data.previous, primary), line(data.current, currentColor)];
+        ? [line(data.current, currentColorVar, 0.14, true)]
+        : [
+            line(data.previous, "--primary", 0.06, true),
+            line(data.current, currentColorVar, 0.14, false),
+          ];
     return option;
   }
 
@@ -2842,18 +2921,22 @@ export function createStockChartModel(
               })),
               xAxisIndex: 0,
               yAxisIndex: 0,
-              symbol: "roundRect",
-              symbolSize: 14,
+              symbol: "circle",
+              symbolSize: 15,
               symbolOffset: [0, -12],
-              itemStyle: { color: cssColor("--market-event"), borderRadius: 2 },
+              itemStyle: {
+                color: cssColor("--market-event", 0.16),
+                borderColor: cssColor("--market-event", 0.65),
+                borderWidth: 1,
+              },
               emphasis: { disabled: true },
               cursor: "pointer",
               label: {
                 show: true,
                 position: "inside",
-                fontSize: 10,
+                fontSize: 9,
                 fontWeight: "bold",
-                color: cssColor("--market-event-foreground"),
+                color: cssColor("--market-event"),
               },
             },
           ];

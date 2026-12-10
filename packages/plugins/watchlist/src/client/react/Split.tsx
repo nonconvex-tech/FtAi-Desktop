@@ -123,9 +123,9 @@ export function SplitGutter({
             onClick={leftOpen ? onToggleRight : onOpenLeft}
           >
             {!leftOpen || rightOpen ? (
-              <IconChevronRight aria-hidden="true" />
+              <IconChevronRight className="size-2.5" aria-hidden="true" />
             ) : (
-              <IconChevronLeft aria-hidden="true" />
+              <IconChevronLeft className="size-2.5" aria-hidden="true" />
             )}
           </Button>
         </TooltipTrigger>
@@ -142,6 +142,7 @@ export function Split({
   minimum = 172,
   rightMinimum = WATCHLIST_RIGHT_MIN_WIDTH,
   ratio,
+  defaultLeftWidth,
   onRatio,
   panes: controlledPanes,
   onPanesChange,
@@ -155,7 +156,9 @@ export function Split({
   right: ReactNode;
   minimum?: number;
   rightMinimum?: number;
-  ratio: number;
+  ratio?: number | undefined;
+  /** 未手动拖拽（ratio 未设置）时，按左区固定目标宽度分配，窗口拉宽后的新增宽度优先给右区。 */
+  defaultLeftWidth?: number | undefined;
   onRatio(ratio: number): void;
   panes?: SplitPanes;
   onPanesChange?: Dispatch<SetStateAction<SplitPanes>>;
@@ -176,9 +179,15 @@ export function Split({
     ...(controlledPanes ? { value: controlledPanes } : {}),
     ...(onPanesChange ? { onChange: onPanesChange } : {}),
   });
+  const effectiveRatio =
+    ratio !== undefined
+      ? ratio
+      : defaultLeftWidth !== undefined && available > 0
+        ? Math.max(0, (available - defaultLeftWidth) / available)
+        : 0.5;
   const layout = resolveWatchlistSplitLayout(
     available,
-    ratio,
+    effectiveRatio,
     panes.left,
     panes.right,
     minimum,
