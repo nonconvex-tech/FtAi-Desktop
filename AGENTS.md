@@ -2,6 +2,12 @@
 
 本文件是 **FtAi-开源金融终端**（FtAi Desktop）开源内核仓的开发约定，适用于整个仓库。
 
+
+## 远端与提 PR 规范
+
+- 本仓库的官方主仓为 GitHub `nonconvex-tech/FtAi-Desktop`（远端名常为 `github` 或 `origin`）。执行任何 `git push` 或创建 PR 前，必须先运行 `git remote -v` 核对目标远端：
+  - 仅在确认改动已整理干净、不含敏感信息并**经用户明确确认**后，才可推送分支至 GitHub 远端并用 `gh pr` 创建 PR；严禁未经确认直接向 GitHub 推送草稿或未检查分支；
+  - 若本机同时配置了其他非 GitHub 远端（例如同步镜像或内部备份远端），不得向其 `main` 分支推送或在其上创建 MR，仅可在用户明确要求时推送开发分支。
 ## 仓库布局与验证
 
 - 宿主是自研的 Rust 宿主（`apps/rust-host`，0.13 起取代 0.12 的 dsh 宿主），渲染进程是 React（0.14 起）。公开文档入口是 `docs/README.md`；改宿主或插件之前先读 `docs/architecture.md` 与 `docs/plugins/`。
