@@ -1,7 +1,7 @@
 //! Agent 浏览器工具（remote 命名空间 `ftaiBrowser`），照 0.12 的 `@ftai/plugin-browser`（翻译旧版渲染进程的 `ftai_browser`
 //! 动态工具）。
 //!
-//! - **工具与说明在宿主**：注册 `browser_*`，其中 `browser_open`、`browser_tabs` 与 `browser_keep` 常驻，其余 17 个（开扩展时 18 个）
+//! - **工具与说明在宿主**：注册 `browser_*`，其中 `browser_open`、`browser_navigate`、`browser_tabs` 与 `browser_keep` 常驻，其余 16 个（开扩展时 17 个）
 //!   页面交互工具通过 `register_deferred` 始终延迟注册，按需经 `tool_search` 加载；系统提示词段 `tool:browser`
 //!   （`namespace`、`namespaceWithChrome`）放宽了 0.12 动态工具的 1024 字符上限，统一承载完整用法、换路规则与
 //!   延迟工具索引；给模型的结果在这里整理（result.rs）。工具定义与提示词在 `browser.json`（改自 0.12 的
@@ -646,12 +646,15 @@ impl FtaiBrowser {
                 schema: schema.clone(),
                 needs_approval: false,
             };
-            // 入口工具 browser_tabs、browser_open 与 browser_keep 常驻；其余页面交互工具始终延迟，按需经 tool_search 加载。
+            // 入口工具 browser_tabs、browser_open、browser_navigate 与 browser_keep 常驻；其余页面交互工具始终延迟，按需经 tool_search 加载。
             // browser_keep 常驻：每一轮用过浏览器都要决定标签留不留，实测模型不会为它先去加载工具。
+            // browser_navigate 常驻：同一任务连看几页应在当前标签里跳转，实测它要先加载时，flash 级模型会改用 browser_open，
+            // 每一页都新开一个后台标签，用户看着的标签一动不动。
             if matches!(
                 name,
                 BrowserToolName::BrowserTabs
                     | BrowserToolName::BrowserOpen
+                    | BrowserToolName::BrowserNavigate
                     | BrowserToolName::BrowserKeep
             ) {
                 self.registry.register(scope, None, tool)?;
