@@ -105,6 +105,8 @@ export class UpdaterManager {
   private lastDecision: UpdateDecision | null = null;
   private currentStatus: UpdaterStatusDto["status"] = "idle";
   private latestUpdateInfo: UpdateInfo | null = null;
+  /** 已经完整下载到本地的安装包版本号；同版本复查时用于避免状态被覆写回 available。 */
+  private downloadedVersion: string | null = null;
   private currentProgress?: UpdaterDownloadProgress;
   private lastErrorMessage?: string;
   private quittingForUpdate = false;
@@ -205,8 +207,16 @@ export class UpdaterManager {
         this.markNotAvailable(this.getCurrentVersion());
         return;
       }
-      this.currentStatus = "available";
       this.latestUpdateInfo = info;
+      if (this.downloadedVersion === info.version) {
+        // 同一版本已下载就绪：定时/焦点复查不得把状态覆盖回 available，
+        // 否则 getDownloadedVersion() 会变回 null 并让空闲静默重启调度失效。
+        this.currentStatus = "downloaded";
+        this.onStateChange?.();
+        return;
+      }
+      this.downloadedVersion = null;
+      this.currentStatus = "available";
       const notes = normalizeReleaseNotes(info.releaseNotes);
       this.broadcast({
         type: "available",
@@ -238,6 +248,7 @@ export class UpdaterManager {
     });
 
     this.autoUpdater.on("update-downloaded", (info: UpdateInfo) => {
+      this.downloadedVersion = info.version;
       this.currentStatus = "downloaded";
       this.latestUpdateInfo = info;
       this.broadcast({
@@ -252,7 +263,8 @@ export class UpdaterManager {
       const failedWhileQuittingForUpdate = this.quittingForUpdate;
       // 安装序列失败时必须复位，否则窗口会一直停留在「关窗即销毁」状态，收不回托盘
       this.setQuittingForUpdate(false);
-      this.currentStatus = "error";
+      // 若已有下载完成的包且只是后续周期复查出错（非安装阶段出错），保留 downloaded 状态以免破坏待安装态。
+      this.currentStatus = !failedWhileQuittingForUpdate && this.downloadedVersion ? "downloaded" : "error";
       const message = error?.message || String(error);
       this.lastErrorMessage = message;
       console.error("[UpdaterManager] 更新流程异常:", message);
@@ -273,6 +285,7 @@ export class UpdaterManager {
   }
 
   private markNotAvailable(version: string): void {
+    this.downloadedVersion = null;
     this.currentStatus = "not-available";
     this.latestUpdateInfo = null;
     this.broadcast({ type: "not-available", version });
@@ -329,7 +342,7 @@ export class UpdaterManager {
 
   /** 已下载就绪、等待安装的版本号；尚未下载完成时返回 null。 */
   public getDownloadedVersion(): string | null {
-    return this.currentStatus === "downloaded" ? (this.latestUpdateInfo?.version ?? null) : null;
+    return this.currentStatus === "downloaded" ? (this.downloadedVersion ?? this.latestUpdateInfo?.version ?? null) : null;
   }
 
   /** 当前生效的更新策略动作（供空闲静默更新调度器判断是否属于 optional 更新）。 */
