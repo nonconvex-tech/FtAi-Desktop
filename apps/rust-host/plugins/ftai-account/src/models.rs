@@ -133,7 +133,7 @@ pub const GATEWAY_COMPAT: CompletionsCompat = CompletionsCompat {
 /// 模型选择器里的名字。
 pub fn display_name(route: &str) -> &'static str {
     match route {
-        FTAI_FINANCE_ROUTE => "ftai-finance-assistant",
+        FTAI_FINANCE_ROUTE => "FtAi 金融助手",
         _ => "FtAi",
     }
 }
