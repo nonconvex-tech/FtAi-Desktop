@@ -4,7 +4,8 @@
  * 由真实的浏览器运行时执行，Chrome 通道与预览、调起 Chrome 都是预加载桥上的路由（browser-bridge-fixture）。
  * 断言看画面源推出来的卡片（id、标签名、宽高比、活动先后、有无），以及模型拿到的工具结果。
  *
- * 会改页面的动作之后给那个标签补截一张；补截在途时同一标签的下一个动作等它做完；模型自己截图不换图、不补截；
+ * 会改页面的动作之后给那个标签补截一张（稍后再补的那一张见 agent-view-chrome-settle-frame-*）；补截在途时同一标签的下一个动作等它做完；
+ * 模型自己截图不换图、不补截；
  * 本轮一结束（不论原因）这个对话的卡片立刻消失；模型关掉这个标签、预览报标签不在，这张卡片消失。
  *
  * 预览帧与模型截图的宽高比各不相同（FRAME_A、FRAME_B、SHOT），从卡片的 aspect 能看出卡片用的是哪一张。
@@ -18,6 +19,7 @@ import {
   type BridgeRoute,
 } from './helpers/browser-bridge-fixture'
 import { isScheduledTurn, type AgentViewCard } from '@/lib/agent-view/agent-view-source'
+import { CHROME_PREVIEW_SETTLE_MS } from '@/lib/agent-view/chrome-preview-queue'
 import type { Message } from '@/types'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
@@ -206,6 +208,9 @@ describe('模型对 Chrome 标签做了会改页面的动作 → 出这个标签
 })
 
 describe('模型自己截图不更新卡片，也不补截', () => {
+  // 动作之后还有一张按计时补的截图。先把时钟推过去、让它补完（仍是 FRAME_A），之后再没有计时，
+  // 截图本身换不换图才看得清，也不依赖用例跑多快（恢复真实定时器由文件末尾的 afterEach 负责）
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }) })
   it.each([
     ['视口截图', {}],
     ['整页截图', { fullPage: true }],
@@ -215,6 +220,8 @@ describe('模型自己截图不更新卡片，也不补截', () => {
     const s1 = watchCards('s1')
     await click('s1', CHROME_TAB)
     await s1.until(has(CHROME_TAB))
+    await vi.advanceTimersByTimeAsync(CHROME_PREVIEW_SETTLE_MS)
+    await preview.requested(CHROME_TAB, 2)
     // 之后若再补截，卡片会换成宽高比不同的 FRAME_B
     preview.reply(CHROME_TAB, { frame: FRAME_B })
 
