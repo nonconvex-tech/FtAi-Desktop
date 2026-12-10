@@ -7,6 +7,7 @@ export default {
     running: 'In progress',
     suggested: 'Suggestions',
     ended: 'Ended',
+    empty: 'No tickets yet',
   },
   status: {
     suggested: 'Suggested',

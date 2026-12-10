@@ -1246,13 +1246,27 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 .react-shell { --window-controls-height: var(--app-shell-titlebar-height); }
 
-/* 已安排、主动助理等自带上下文列表的视图嵌入统一侧栏中部时，顶部保留与会话分组一致的 8px 留白，收紧二级标题高度并去掉重复外边距。 */
+/* 已安排、主动助理等自带上下文列表的视图嵌入统一侧栏中部时：
+   置顶按实际内容自适应收缩，软上限 45%，超出后在自身内部滚动，下方顺延保留「项目 / 对话」。 */
 .react-shell-context-pane {
+  flex: 0 1 auto;
+  max-height: 45%;
   padding-top: 0.5rem;
 }
 .react-shell-context-pane > aside {
+  height: auto;
+  max-height: 100%;
+  min-height: 0;
+  flex: 0 1 auto;
   padding-inline: 0;
   padding-bottom: 0;
+}
+/* 内部滚动区按 auto 基准参与收缩并留 10px 底部淡出缓冲：条目少时清晰不遮字，超出滚动时底边柔和过渡。 */
+.react-shell-context-pane > aside > .overflow-y-auto {
+  flex: 1 1 auto;
+  padding-bottom: 10px;
+  -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(to bottom, black calc(100% - 10px), transparent 100%);
 }
 .react-shell-context-pane .app-shell-context-header {
   height: 32px;
