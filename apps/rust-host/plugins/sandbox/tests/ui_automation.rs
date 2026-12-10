@@ -194,6 +194,21 @@ fn a13_osacompile_system_events() {
 }
 
 #[test]
+fn a14_shell_commands_run_from_a_script() {
+    assert_in_command(
+        &[
+            r#"osascript -e 'do shell script "screencapture -x /tmp/a.png"'"#,
+            r#"osascript -l JavaScript -e 'var app = Application.currentApplication(); app.includeStandardAdditions = true; app.doShellScript("screencapture -x /tmp/a.png")'"#,
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    assert_in_command(
+        &[r#"osascript -e 'do shell script "cliclick c:100,200"'"#],
+        Some(UiAutomation::InputTool),
+    );
+}
+
+#[test]
 fn b1_screencapture_with_any_arguments() {
     assert_in_command(
         &[
@@ -321,6 +336,20 @@ fn d3_redirect_and_cat_pipe() {
         ),
         (
             "cat press.applescript | osascript",
+            vec![file("press.applescript")],
+        ),
+    ]);
+}
+
+#[test]
+fn d5_osacompile_script_file_arguments() {
+    assert_external(&[
+        (
+            "osacompile -o /tmp/x.app press.applescript",
+            vec![file("press.applescript")],
+        ),
+        (
+            "osacompile press.applescript",
             vec![file("press.applescript")],
         ),
     ]);
