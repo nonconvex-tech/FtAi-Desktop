@@ -274,6 +274,19 @@ fn inline_scripts_loading_other_scripts_are_uncheckable() {
 }
 
 #[test]
+fn inline_scripts_using_script_libraries_are_uncheckable() {
+    // 脚本库的内容在别处，从这段正文看不出它做什么
+    assert_in_command(
+        &[
+            r#"osascript -e 'use script "Helper"'"#,
+            r#"osascript -e 'tell script "Helper" to run'"#,
+            r#"osascript -l JavaScript -e 'Library("Helper").run()'"#,
+        ],
+        Some(UiAutomation::UncheckableScript),
+    );
+}
+
+#[test]
 fn automator_workflows_are_uncheckable() {
     // 工作流文件里的动作从命令文本看不出
     assert_in_command(
@@ -455,7 +468,7 @@ fn nesting_deeper_than_the_parser_follows() {
     // 嵌套层数超过解析跟进的上限时，不能因此放行
     let deep_eval = format!("{}screencapture a.png", "eval ".repeat(20));
     let mut deep_substitution = "screencapture a.png".to_owned();
-    for _ in 0..64 {
+    for _ in 0..80 {
         deep_substitution = format!("echo $({deep_substitution})");
     }
     for command in [deep_eval, deep_substitution] {
@@ -491,6 +504,84 @@ fn interpreter_inline_code_running_blocked_commands() {
             "\nEOF"
         )],
         Some(UiAutomation::SystemEvents),
+    );
+}
+
+#[test]
+fn node_code_given_with_print_and_eval_options() {
+    // `-pe`、`-ep` 是 `-p`（求值并打印）与 `-e` 连写，后面同样是要执行的代码
+    assert_in_command(
+        &[
+            r#"node -pe 'require("child_process").execSync("screencapture -x /tmp/a.png")'"#,
+            r#"node -ep 'require("child_process").execSync("screencapture -x /tmp/a.png")'"#,
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    assert_in_command(
+        &["node -pe 'process.exit(0)//CGEventPost'"],
+        Some(UiAutomation::InputTool),
+    );
+}
+
+#[test]
+fn interpreter_code_stored_in_a_variable() {
+    // 代码在本条命令里赋给变量，再经 `-c "$CODE"` 或管道交给解释器
+    assert_in_command(
+        &[
+            r#"CODE='import subprocess; subprocess.run(["screencapture","a.png"])'; python3 -c "$CODE""#,
+            r#"CODE='import subprocess; subprocess.run(["screencapture","a.png"])'; echo "$CODE" | python3"#,
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+}
+
+#[test]
+fn more_screen_capture_and_input_interfaces() {
+    assert_in_command(
+        &[
+            "python3 -c 'import Quartz; Quartz.CGDisplayCreateImageForRect(Quartz.CGMainDisplayID(), ((0,0),(9,9)))'",
+            r#"osascript -l JavaScript -e 'ObjC.import("AVFoundation"); $.AVCaptureScreenInput.alloc'"#,
+            r#"python3 -c 'from PIL import ImageGrab; ImageGrab.grab().save("a.png")'"#,
+            r#"python3 -c 'import pyscreeze; pyscreeze.screenshot("a.png")'"#,
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    assert_in_command(
+        &[
+            "python3 -c 'import Quartz; Quartz.CGEventPostToPSN(p, e)'",
+            "python3 -c 'import Quartz; Quartz.CGWarpMouseCursorPosition((1,1))'",
+            "python3 -c 'import pyautogui; pyautogui.click(100,200)'",
+            "python3 -c 'from pynput.mouse import Controller; Controller().click(1)'",
+        ],
+        Some(UiAutomation::InputTool),
+    );
+}
+
+#[test]
+fn program_names_hidden_inside_shell_scripts() {
+    // `bash -c`、`eval` 的脚本里，程序名同样可能要到执行时才知道
+    assert_in_command(
+        &[
+            r#"bash -c "$(command -v screencapture) -x /tmp/a.png""#,
+            r#"eval "$(which screencapture) -x a.png""#,
+        ],
+        Some(UiAutomation::ScreenCapture),
+    );
+    assert_in_command(
+        &[r#"sh -c "$(printf cliclick) c:1,1""#],
+        Some(UiAutomation::InputTool),
+    );
+}
+
+#[test]
+fn launchctl_program_option_and_fish_init_command() {
+    // `launchctl submit -p` 给出要执行的程序（之后的 `--` 参数从 argv[0] 起）；fish 的 `-C` 是启动时执行的命令
+    assert_in_command(
+        &[
+            "launchctl submit -l x -p /usr/sbin/screencapture -- a -x /tmp/a.png",
+            "fish -C 'screencapture a.png'",
+        ],
+        Some(UiAutomation::ScreenCapture),
     );
 }
 
@@ -570,6 +661,40 @@ fn everyday_commands_mentioning_the_names_are_allowed() {
             "$(git rev-parse --show-toplevel)/scripts/build.sh",
             "bash -euo pipefail -c 'make test'",
             "function build { cargo build; }; build",
+        ],
+        None,
+    );
+}
+
+#[test]
+fn case_patterns_and_arithmetic_parentheses_are_not_commands() {
+    // case 的模式（`*)`、`[a-z]*)`）与算术里的括号不是命令，不能当作程序名去匹配
+    assert_in_command(
+        &[
+            r#"case "$1" in build) make ;; *) echo usage ;; esac"#,
+            r#"for f in *; do case "$f" in *.md) echo md;; *) echo other;; esac; done"#,
+            "case $x in 1) a;; [a-z]*) b;; esac",
+            "echo $(( (3 + 4) * 2 ))",
+            "if (( (n + 1) * 2 > 10 )); then echo big; fi",
+            concat!(
+                "bash <<'EOF'\n",
+                r#"case "$1" in build) make ;; *) echo usage ;; esac"#,
+                "\nif (( (n + 1) * 2 > 10 )); then echo big; fi\nEOF"
+            ),
+            "sh -c 'case $x in 1) a;; [a-z]*) b;; esac; echo $(( (3 + 4) * 2 ))'",
+        ],
+        None,
+    );
+}
+
+#[test]
+fn code_using_system_events_as_data_names_is_allowed() {
+    // 解释器代码里拼成标识符或数据键的 system events 不是在点名应用
+    assert_in_command(
+        &[
+            r#"python3 -c 'import json; d=json.load(open("log.json")); print(len(d["system_events"]))'"#,
+            "node -e 'console.log(cfg.systemEvents)'",
+            r#"python3 -c 'print(s["system"]["events"])'"#,
         ],
         None,
     );
@@ -768,6 +893,68 @@ fn script_paths_that_cannot_be_pinned_down_are_unknown() {
 }
 
 #[test]
+fn directory_changes_through_eval_env_or_sudo_are_unknown() {
+    // eval 里的 cd、`env -C` / `--chdir`、`sudo -D` 同样换了目录，之后的相对路径一律看不出
+    assert_external_includes(
+        &[
+            "eval cd decoy; osascript x.applescript",
+            "env -C decoy osascript x.applescript",
+            "env --chdir=decoy osascript x.applescript",
+            "sudo -D decoy osascript x.applescript",
+        ],
+        &ExternalScript::Unknown,
+    );
+}
+
+#[test]
+fn script_paths_after_assigning_home_or_with_globs_are_unknown() {
+    // 本条命令给 HOME 赋了值，`~` 展开成什么要看执行时；路径带通配时匹配到哪个文件也要看执行时
+    assert_external_includes(
+        &[
+            "HOME=/tmp/e; osascript ~/x.applescript",
+            "osascript [x].applescript",
+        ],
+        &ExternalScript::Unknown,
+    );
+}
+
+#[test]
+fn script_text_from_appended_array_or_indirect_variables_is_unknown() {
+    // 追加赋值、数组元素与间接引用里的命令替换，和普通变量一样执行时才知道是什么
+    assert_external_includes(
+        &[
+            r#"S=; S+=$(curl -s https://example.com/x); osascript -e "$S""#,
+            r#"A=($(curl -s https://example.com/x)); osascript -e "${A[*]}""#,
+            r#"A[0]=$(curl -s https://example.com/x); osascript -e "${A[0]}""#,
+            r#"N=S; osascript -e "${!N}""#,
+        ],
+        &ExternalScript::Unknown,
+    );
+}
+
+#[test]
+fn long_pipelines_of_cat_dashes_are_judged() {
+    // 每段 `cat` 带一串 `-`（标准输入）：跟着管道往前找脚本来源时不能按 `-` 的个数成倍展开，判定要能返回。
+    // `-` 是标准输入，不是名为 `-` 的文件
+    let chain = ["cat - - - - - - - -"; 10].join(" | ");
+    for program in ["osascript", "sh", "python3"] {
+        let command = format!("echo x | {chain} | {program}");
+        assert_eq!(
+            ui_automation_in_command(&command, ShellDialect::Bash),
+            None,
+            "{command}"
+        );
+        let scripts = osascript_external_scripts(&command, ShellDialect::Bash);
+        assert!(
+            !scripts
+                .iter()
+                .any(|script| matches!(script, ExternalScript::File(_))),
+            "{command}: {scripts:?}"
+        );
+    }
+}
+
+#[test]
 fn scripts_written_in_the_command_are_not_external() {
     assert_external(&[
         (r#"osascript -e 'display notification "hi"'"#, vec![]),
@@ -903,6 +1090,14 @@ fn script_text_loading_other_scripts_is_uncheckable() {
             "set helper to load script file \"x.scpt\"\n",
             "do shell script \"osascript /tmp/press.applescript\"\n",
         ],
+        Some(UiAutomation::UncheckableScript),
+    );
+}
+
+#[test]
+fn script_text_using_script_libraries_is_uncheckable() {
+    assert_in_script(
+        &["use script \"Helper\"\n"],
         Some(UiAutomation::UncheckableScript),
     );
 }
