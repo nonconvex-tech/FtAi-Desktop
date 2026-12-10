@@ -203,3 +203,27 @@ it('会话目录未就绪时只显示骨架；「对话」组只收无项目会�
   expect(f.el.querySelector('[aria-busy="true"]')).not.toBeNull()
   expect(f.el.querySelector('[data-sidebar-section]')).toBeNull()
 })
+
+it('上下文子列表置顶展示时保留下方项目与对话可见可交互，撤掉后恢复常规布局', async () => {
+  const f = await renderFixture()
+  cleanups.push(f.dispose)
+  f.events.sessions.emit({
+    ready: true,
+    sessions: [hostSession('free', { title: 'Free chat' })],
+    sideChats: []
+  })
+  const pane = h('aside', { 'data-test-context': 'automations' }, 'Scheduled tasks')
+  await f.render(h(Sidebar, { application: f.app, shell: f.shell, contextPane: pane }))
+
+  expect(f.el.querySelector('.react-shell-context-pane [data-test-context="automations"]')).not.toBeNull()
+  expect(f.el.querySelector('[data-sidebar-context-divider]')).not.toBeNull()
+  const keepalive = f.el.querySelector<HTMLElement>('.react-shell-sidebar-keepalive')!
+  expect(keepalive.hidden).toBe(false)
+  expect(keepalive.hasAttribute('inert')).toBe(false)
+  expect(f.el.querySelector('[data-session-row="free"]')).not.toBeNull()
+
+  await f.render(h(Sidebar, { application: f.app, shell: f.shell, contextPane: null }))
+  expect(f.el.querySelector('.react-shell-context-pane')).toBeNull()
+  expect(f.el.querySelector('[data-sidebar-context-divider]')).toBeNull()
+  expect(f.el.querySelector('[data-session-row="free"]')).not.toBeNull()
+})
