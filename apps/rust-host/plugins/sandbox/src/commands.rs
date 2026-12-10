@@ -239,18 +239,22 @@ pub fn forbidden_reason(assessment: &CommandAssessment) -> Option<String> {
     })
 }
 
-/// 经 shell 模拟键鼠、读界面或截屏被拒时给模型的说明（口吻同 [`forbidden_reason`]）。不提电脑操控的工具名：电脑操控关着时
-/// 也会给出这条结果，模型那时看不到那些工具。
+/// 经 shell 模拟键鼠、读界面或截屏被拒时给模型的说明（口吻同 [`forbidden_reason`]）。不提工具名：电脑操控关着时也会给出
+/// 这条结果，模型那时看不到那些工具，所以按条件说「有专门的工具就用它，否则告诉用户做不到」。System Events 那条只陈述命令
+/// 点名了它：点名即拒，不论这条命令是不是在模拟输入。
 fn ui_automation_reason(found: UiAutomation) -> &'static str {
     match found {
-        UiAutomation::SystemEvents | UiAutomation::InputTool => {
-            "This command simulates keyboard or mouse input or reads other apps' interfaces (for example osascript with System Events, or cliclick). This is never allowed from the shell, in any permission mode. Do not retry it or use another command or script to do the same; if the task needs it, tell the user this step cannot be done."
+        UiAutomation::SystemEvents => {
+            "This command addresses System Events (by name, bundle id or its four-character code). Commands that address System Events are never allowed from the shell, in any permission mode, because it scripts other apps' interfaces and input. Do not retry it or use another command or script to do the same. If you have a tool made for operating apps, use it; otherwise tell the user this step cannot be done."
+        }
+        UiAutomation::InputTool => {
+            "This command simulates keyboard or mouse input (for example cliclick, or CoreGraphics event calls from a script or interpreter). Simulating input is never allowed from the shell, in any permission mode. Do not retry it or use another command or script to do the same. If you have a tool made for operating apps, use it; otherwise tell the user this step cannot be done."
         }
         UiAutomation::ScreenCapture => {
-            "This command captures the screen (screencapture). Screen capture is never allowed from the shell, in any permission mode. Do not retry it or use another command or script to capture the screen; if the task needs a screenshot, tell the user this step cannot be done."
+            "This command captures or records the screen (screencapture, a screen recording, or capture calls through an interpreter or CoreGraphics). Screen capture is never allowed from the shell, in any permission mode. Do not retry it or use another command or script to capture the screen. If you have a tool made for screenshots, use it; otherwise tell the user this step cannot be done."
         }
         UiAutomation::UncheckableScript => {
-            "This command runs an osascript script whose source cannot be checked (a compiled, missing, unreadable or piped-in script). Scripts that may simulate input or read other apps' interfaces are never allowed from the shell, in any permission mode. Do not retry it or use another command or script to run it; if the task needs it, tell the user this step cannot be done."
+            "This command runs a script whose content cannot be checked: an osascript script that is compiled, missing, unreadable, piped in, built at run time or loads another script, or an Automator workflow. Such scripts are never allowed from the shell, in any permission mode. Do not retry it or use another command or script to run it. If you have a tool made for this task, use it; otherwise tell the user this step cannot be done."
         }
     }
 }
