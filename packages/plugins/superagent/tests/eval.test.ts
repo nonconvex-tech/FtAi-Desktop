@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { admit, applyRoute } from '../src/routing.ts'
 import { DEFAULT_SETTINGS } from '../src/settings.ts'
-import { type Store } from '../src/store.ts'
+import { patchState, type Store } from '../src/store.ts'
 import type { Ticket, Trigger } from '../src/types.ts'
 import { memoryStore } from './memory-store.ts'
 
@@ -17,6 +17,8 @@ const ticket = (id: string, extra: Partial<Ticket> = {}): Ticket => ({
   repo: null, sessionId: null, worktree: null, reportedAt: null, inbox: [], ...extra,
 })
 async function seed(store: Store, triggers: Trigger[], tickets: Ticket[] = []) {
+  // 事件的来源都打开：关掉的来源的事件准入时记为无需处理
+  await patchState(store, current => ({ settings: { ...current.settings, feeds: Object.fromEntries(triggers.map(item => [item.source, true])) } }))
   for (const item of triggers) await store.table('triggers').put(item.id, item)
   for (const item of tickets) await store.table('tickets').put(item.id, item)
 }
@@ -73,6 +75,15 @@ describe('本地准入', () => {
     expect((await admit(store, 0)).map(item => item.id)).toEqual(['m1'])
     await store.table('triggers').put('m1', { ...store.table('triggers').get('m1')!, status: 'ignored' })
     expect((await admit(store, 0)).map(item => item.id)).toEqual(['g1', 'g2'])
+  })
+
+  it('来源关掉后，之前读进来的待评估事件记为无需处理，不交评估也不转进工单', async () => {
+    const store = memoryStore()
+    await seed(store, [trigger('w1', { at: 1 }), trigger('g1', { source: 'git', threadIsTask: true, thread: 'git:h:p#1', at: 2 })], [ticket('t1', { threads: ['git:h:p#1'] })])
+    await patchState(store, current => ({ settings: { ...current.settings, feeds: { chat: false, git: true } } }))
+    expect((await admit(store, 0)).map(item => item.id)).toEqual([])
+    expect(store.table('triggers').get('w1')!.status).toBe('ignored')
+    expect(store.table('triggers').get('g1')).toMatchObject({ status: 'routed', ticketId: 't1' })
   })
 })
 

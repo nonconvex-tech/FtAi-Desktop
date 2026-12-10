@@ -79,6 +79,7 @@ export class Superagent extends TypertRemoteService {
     this.executor = this.store.then(store => new Executor(ctx, store, {
       git: host => this.git.client(host),
       hints: () => this.feeds.hints(state(store).settings),
+      blockedTools: () => this.feeds.blockedTools(state(store).settings),
       reassess: () => { void this.evaluator.then(evaluator => evaluator.kick(), () => {}) },
       changed: () => this.changed(),
     }))

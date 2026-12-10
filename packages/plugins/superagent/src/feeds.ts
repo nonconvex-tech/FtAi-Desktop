@@ -171,6 +171,15 @@ export class Feeds {
     return [...new Set(this.enabled(settings).flatMap(entry => entry.info.tools))].sort()
   }
 
+  /**
+   * 关着的来源声明的工具：工单会话按调用时的开关拒绝它们（评估会话已只给白名单）。这些工具多由别的插件全局注册（如企微的 wecom_*），
+   * 不拦的话没勾选的来源照样被读。开着的来源也声明了的不算。
+   */
+  blockedTools(settings: Settings): Set<string> {
+    const open = new Set(this.tools(settings))
+    return new Set([...this.entries.values()].filter(entry => settings.feeds[entry.feed.id] !== true).flatMap(entry => entry.info.tools).filter(tool => !open.has(tool)))
+  }
+
   /** 开着的来源怎么读上下文（两个会话的提示词）。 */
   hints(settings: Settings): { id: string; hint: string }[] {
     return this.enabled(settings).filter(entry => entry.info.hint).map(entry => ({ id: entry.feed.id, hint: entry.info.hint }))

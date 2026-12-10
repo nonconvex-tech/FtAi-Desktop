@@ -30,6 +30,8 @@ export interface ExecutorDeps {
   git(host: string): Promise<HostClient | null>
   /** 开着的来源怎么读上下文。 */
   hints(): SourceHint[]
+  /** 关着的来源声明的工具：调用时拒绝。 */
+  blockedTools(): Set<string>
   /** 退回的事件要重新评估。 */
   reassess(): void
   changed(): void
@@ -211,7 +213,9 @@ export class Executor {
       agentCtx.tools.register(gitReadTool(this.deps.git))
       // 没有仓库的工单没有 worktree，也就没有起点可换
       if (ticket.worktree) agentCtx.tools.register(switchBaseTool(base => this.switchBase(id, base)))
-      agentCtx.tools.guard(execution => outboundGuard(execution.arguments, execution.name), { failClosed: true })
+      agentCtx.tools.guard(execution => this.deps.blockedTools().has(execution.name)
+        ? 'This message source is turned off in the proactive assistant settings. Do not read it; work with what you have.'
+        : outboundGuard(execution.arguments, execution.name), { failClosed: true })
       agentCtx.systemPrompt.section({ name: 'superagent-ticket', order: 900, text: () => workerPrompt(this.deps.hints()) })
     }
     if (ticket.sessionId) {
