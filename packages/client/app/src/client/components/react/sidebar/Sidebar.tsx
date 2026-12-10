@@ -410,7 +410,7 @@ export const Sidebar = memo(function Sidebar({
   shell: ReactShell
   /** 紧跟在「新对话」下方的应用一级入口（插件、已安排、自选、更多等），与「新对话」同构竖排。 */
   primaryNav?: ReactNode
-  /** 当已安排、主动助理等视图自带专属列表时，原地替换中间会话列表，顶部一级入口与底部常驻栏保持不动。 */
+  /** 当已安排、主动助理等视图自带专属列表时，置顶自适应展示（超出 45% 上限内部滚动），下方顺延保留「项目 / 对话」。 */
   contextPane?: ReactNode
   /** 固定在侧栏底部的常驻栏（账号 + 远程设备/更新 + 设置）。 */
   footer?: ReactNode
@@ -1259,11 +1259,7 @@ export const Sidebar = memo(function Sidebar({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
-            <AttentionToggle
-              shell={shell}
-              count={attentionCount}
-              onActivate={contextPane ? () => shell.openHome() : undefined}
-            />
+            <AttentionToggle shell={shell} count={attentionCount} />
             <Tip label={t('sidebar.search')} side="bottom">
               <Button
                 variant="ghost"
@@ -1298,27 +1294,32 @@ export const Sidebar = memo(function Sidebar({
           滚动条用覆盖式（ScrollArea）。外层是纵向 flex：滚动区按内容高度收缩、以剩余高度为上限，
           收缩后的高度是确定值，视口的 h-full 才能取到它并滚动（只写 max-h 时视口会撑到内容高度而滚不动）。
           滚出去的行仍压在标题栏上，所以只让滚动区自己退出拖窗，行本身不声明（window-no-drag-clip）。
-          当 contextPane（已安排、主动助理）激活时，会话列表以 visibility: hidden 保活，切回首页无滚动回弹。 */}
+          当 contextPane（已安排、主动助理）激活时，置顶按内容自适应展示（超出 45% 上限内部滚动），
+          中间以 1px 纯静发丝线分隔，原项目与对话列表顺延保持可见与可交互。 */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <div
-          className="react-shell-sidebar-keepalive flex min-h-0 flex-1 flex-col"
-          hidden={!!contextPane}
-          {...(contextPane ? { inert: '', 'aria-hidden': true as const } : {})}
-        >
+        {contextPane && (
+          <>
+            <div className="react-shell-context-pane flex min-h-0 flex-col overflow-hidden">
+              {contextPane}
+            </div>
+            <div aria-hidden="true" data-sidebar-context-divider className="mx-2 my-1 h-px shrink-0 bg-border/60" />
+          </>
+        )}
+        <div className="react-shell-sidebar-keepalive flex min-h-0 flex-1 flex-col">
           <ScrollArea
             className="window-no-drag-clip sidebar-scroll-mask mr-0.5 min-h-0"
             viewportRef={listViewport}
             data-scrolled={scrolled}
             data-sticky-sections={attentionOn ? 'true' : undefined}
             onScroll={(event) => {
-              if (shell.store.getState().settingsOpen || contextPane) return
+              if (shell.store.getState().settingsOpen) return
               const top = event.currentTarget.scrollTop
               sidebar.setScrollTop(top)
               setScrolled(top > 0)
             }}
           >
-            {/* 顶部 8px 加上方头部的 4px，使一级导航区与首个分组头相隔 12px；分组间距 16px、分组头到首行 4px、行间 1px。 */}
-            <div className="px-1 pt-2 pb-2 text-nav leading-5">
+            {/* 无上下文区时顶部 8px 加上方头部 4px，使一级导航区与首个分组头相隔 12px；有分隔线时收紧为 4px，紧凑自然。 */}
+            <div className={`px-1 ${contextPane ? 'pt-1' : 'pt-2'} pb-2 text-nav leading-5`}>
               {ready ? (
                 <div className="flex flex-col gap-4">{body}</div>
               ) : (
@@ -1331,19 +1332,14 @@ export const Sidebar = memo(function Sidebar({
             </div>
           </ScrollArea>
         </div>
-        {contextPane && (
-          <div className="react-shell-context-pane flex min-h-0 flex-1 flex-col overflow-hidden">
-            {contextPane}
-          </div>
-        )}
       </div>
-      {!contextPane && selected.length >= 2 && (
+      {selected.length >= 2 && (
         <BatchBar shell={shell} ids={selected.map((s) => s.id)} allPinned={selected.every((s) => s.pinned)} />
       )}
       {/* 远程设备的入口在底部常驻栏的设备入口。只在有设备等配对时，侧栏底部、滚动区之外固定一行
           「N 台设备等待配对」，关掉配对对话框后从这里找回验证码；上方列表底部常驻的淡出遮罩已把它与列表分开，不另画分隔线。
           读不出加过的设备时也在这里说一声并给重试：这时侧栏没有设备组，不说的话像是设备都没了。 */}
-      {!contextPane && devicesSupported && devicesUnreadable && (
+      {devicesSupported && devicesUnreadable && (
         <div data-sidebar-footer className="flex flex-col gap-px px-1 pt-1">
           <div
             role="status"
@@ -1358,7 +1354,7 @@ export const Sidebar = memo(function Sidebar({
           </div>
         </div>
       )}
-      {!contextPane && devicesSupported && waiting.length > 0 && (
+      {devicesSupported && waiting.length > 0 && (
         <div data-sidebar-footer className="flex flex-col gap-px px-1 pt-1">
           <button
             type="button"

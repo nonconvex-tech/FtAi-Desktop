@@ -166,7 +166,7 @@ function SetupStatus({ setup, host, messages, configure }: { setup: SetupView; h
   const problem = !sourceReady(setup) ? t('context.noSource') : git.tone === 'warn' ? git.text : null
   const others = setup.feeds.filter(feed => feed.id !== 'git' && feedOn(setup, feed.id)).map(feed => sourceLabel(feed.id, setup, m))
   const sources = [git.tone === 'ok' ? t('filters.git') : null, ...others].filter(Boolean).join(' · ')
-  return <div className="window-no-drag mb-2 flex min-w-0 items-center gap-1">
+  return <div className="window-no-drag mb-0.5 flex min-w-0 items-center gap-1">
     <button type="button" className={`soft-ring flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs hover:bg-sidebar-row-fill focus-visible:soft-ring-active ${problem ? 'text-warning' : 'text-muted-foreground'}`} onClick={configure}>
       {problem && <IconAlertCircle className="size-3.5 shrink-0" aria-hidden />}
       <span className="truncate">{problem ?? sources}</span>
@@ -231,8 +231,8 @@ function HeaderButton({ label, children, ...props }: { label: string; children: 
 }
 
 /**
- * 页面的左栏（`view.context`），头部与分组的做法同已安排页：右上角是筛选（分组与来源）、搜索与设置；不筛分组时四个分组始终列出，
- * 整行点击展开或收起，空的分组只有标题。搜索时分组强制展开，免得匹配项藏在收起的分组里。
+ * 页面的左栏（`view.context`），头部与分组的做法同已安排页：右上角是筛选（分组与来源）、搜索与设置；空分组自动隐藏，
+ * 避免无工单时撑占过多垂直空间把下方项目与对话推走；整行点击展开或收起，搜索时分组强制展开，免得匹配项藏在收起的分组里。
  */
 export function createContextPane(runtime: Runtime, messages: MessageScope) {
   return function SuperagentContext() {
@@ -278,11 +278,14 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
         {host && snapshot && <SetupStatus setup={snapshot.setup} host={host} messages={messages} configure={configure} />}
       </div>
       <div className="window-no-drag min-h-0 flex-1 overflow-y-auto px-1">
-        {narrowed && all.length > 0 && !shown.length && <p className="px-2 py-3 text-xs text-muted-foreground">{t(search.trim() ? 'search.empty' : 'filters.empty')}</p>}
+        {narrowed && all.length > 0 && !shown.length && <p className="px-2 py-2 text-xs text-muted-foreground">{t(search.trim() ? 'search.empty' : 'filters.empty')}</p>}
+        {/* 已接上来源但尚无工单时仅出一行轻提示，不铺四个空分组标题占用高度。 */}
+        {host && snapshot && !all.length && sourceReady(snapshot.setup) && <p className="px-2 py-1.5 text-xs text-muted-foreground">{t('list.empty')}</p>}
         {/* 筛了某个分组时只列这一组的工单，不画分组标题（同已安排页按状态筛选） */}
         {host && snapshot && filter.group !== 'all' && <div className="flex flex-col gap-px">{shown.map(ticket => <TicketRow key={ticket.id} ticket={ticket} active={selected?.id === ticket.id} select={() => runtime.select(ticket.id)} host={host} setup={snapshot.setup} messages={messages} />)}</div>}
-        {host && snapshot && filter.group === 'all' && <div className="flex flex-col gap-4">{GROUPS.map(group => {
+        {host && snapshot && filter.group === 'all' && <div className="flex flex-col gap-3">{GROUPS.map(group => {
           const tickets = shown.filter(ticket => groupOf(ticket.status) === group)
+          if (!tickets.length) return null
           const open = !!search.trim() || !collapsed.has(group)
           return <section key={group}>
             {/* 整行是折叠按钮；展开时箭头悬浮才出现，折叠时常显并转向右（同已安排页与主侧栏的分组标题）。搜索时强制展开，点了不切换 */}
@@ -290,7 +293,7 @@ export function createContextPane(runtime: Runtime, messages: MessageScope) {
               <span className="min-w-0 truncate">{t(`list.${group}`)}</span>
               <IconChevronDown className={`size-3.5 shrink-0 ${open ? 'opacity-0 group-hover/row:opacity-100 group-focus-visible/row:opacity-100' : '-rotate-90'}`} aria-hidden />
             </button>
-            {open && tickets.length > 0 && <div className="flex flex-col gap-px pt-1">{tickets.map(ticket => <TicketRow key={ticket.id} ticket={ticket} active={selected?.id === ticket.id} select={() => runtime.select(ticket.id)} host={host} setup={snapshot.setup} messages={messages} />)}</div>}
+            {open && <div className="flex flex-col gap-px pt-1">{tickets.map(ticket => <TicketRow key={ticket.id} ticket={ticket} active={selected?.id === ticket.id} select={() => runtime.select(ticket.id)} host={host} setup={snapshot.setup} messages={messages} />)}</div>}
           </section>
         })}</div>}
       </div>
