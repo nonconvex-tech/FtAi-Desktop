@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -13,11 +14,54 @@ concurrency:
   cancel-in-progress: true
 
 # TypeScript 与 Rust 宿主均在 Linux 运行（避免与 GitHub macOS arm64 runner 抢配额）；
-# macOS 专属辅助程序（apps/browser-host 与 apps/computer-use）由独立工作流
-# .github/workflows/macos-helpers.yml 按变更路径触发。
+# macOS 专属辅助程序（apps/browser-host 与 apps/computer-use）保留在同一工作流内，
+# 通过轻量 Linux `changes` job 的 job 级 `if` 控制是否执行：未命中路径时标记为 skipped
+# （不占 macOS runner，同时满足 protect-main Ruleset 的必选状态检查）。
 # Rust 工具链按各工作区 rust-toolchain.toml 固定的版本安装：从仓库根目录用
 # --manifest-path 调 cargo 时那些文件不生效，所以这里显式指定。
 jobs:
+  changes:
+    name: Detect changed paths
+    runs-on: ubuntu-latest
+    outputs:
+      macos_helpers: ${{ steps.filter.outputs.macos_helpers }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "macos_helpers=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            CHANGED="$(git diff --name-only "${PR_BASE}...${PR_HEAD}")"
+          elif [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            echo "macos_helpers=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          else
+            CHANGED="$(git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER")"
+          fi
+
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          if printf '%s\n' "$CHANGED" | grep -Eq '^(apps/browser-host/|apps/browser-extension/channels\.json$|apps/computer-use/|\.github/workflows/ci\.yml$)'; then
+            echo "macos_helpers=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "macos_helpers=false" >> "$GITHUB_OUTPUT"
+          fi
+
   ts-check-and-test:
     name: TypeScript build, deps & tests
     runs-on: ubuntu-latest
@@ -93,3 +137,46 @@ jobs:
         run: |
           ulimit -n 10240
           cargo nextest run --manifest-path apps/rust-host/Cargo.toml --workspace --locked
+
+  rust-macos-helpers:
+    name: macOS Rust helpers (browser-host & computer-use)
+    needs: changes
+    if: needs.changes.outputs.macos_helpers == 'true'
+    runs-on: macos-latest
+    env:
+      # CI 测试只需行号级调试信息（test profile 继承 dev），可明显降低 macOS 下的编译/链接耗时与缓存体积
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      # 开启 cache-workspace-crates 时须恢复文件真实提交 mtime，避免 checkout 重置时间戳导致内部 crate 全量重编
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: chetan/git-restore-mtime-action@v2
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.95.0"
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            apps/browser-host -> target
+            apps/computer-use -> target
+          cache-workspace-crates: "true"
+          cache-bin: "false"
+          env-vars: CARGO_PROFILE_DEV_DEBUG
+          # 仅在 main 写入缓存，防止频繁 PR 写入撑爆 10GB 配额挤掉主干热缓存
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - name: Check rustfmt
+        run: |
+          cargo fmt --manifest-path apps/browser-host/Cargo.toml --check
+          (cd apps/computer-use && cargo fmt --all --check)
+      - name: Test browser-host
+        run: cargo nextest run --manifest-path apps/browser-host/Cargo.toml --locked
+      - name: Test computer-use (default & --all-features)
+        run: |
+          cd apps/computer-use
+          cargo nextest run --workspace --locked
+          cargo nextest run --workspace --locked --all-features
