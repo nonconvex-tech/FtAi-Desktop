@@ -20,6 +20,7 @@ import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 import { latestIntradayDay } from "../lib/multi-day-intraday.ts";
 import type { WatchlistIntradayDays } from "./ui-state.ts";
 import { intradayReferenceClose, isBeforeOpen, showsIntradayVwap, type IntradayQuote } from '../lib/intraday-quote.ts';
+import { watchlistPriceDigits } from '../lib/watchlist-format.ts';
 import {
   useEnvironment,
   useIntradaySources,
@@ -346,6 +347,7 @@ export function Chart(props: ChartProps) {
             // 列表/多栏面板在选中副图后才请求这两份数据：加载中先占位，避免版面先只有主图再插入副图。详情页随图预载，保持原样。
             intradayVolumeBaseLoading={!props.detail && base.block.status === "loading"}
             intradayIndicatorCandlesLoading={!props.detail && candles.block.status === "loading"}
+            pricePrecision={watchlistPriceDigits(quote?.type)}
             previousClose={
               intraday && quote ? intradayReferenceClose(quote.close, quote.change, quote.prev_close) : null
             }

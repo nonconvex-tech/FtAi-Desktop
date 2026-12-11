@@ -20,6 +20,7 @@ import {
   getDetailValueClass,
   parseWatchlistNumber,
   type WatchlistValueFormat,
+  watchlistPriceDigits,
 } from "../lib/watchlist-format.ts";
 import { watchlistDetailColumns } from "../components/watchlist-columns.ts";
 import {
@@ -164,8 +165,8 @@ export function QuoteHeader(props: QuoteHeaderProps) {
     { t, d } = messages;
   const { name, symbol, info } = props;
 
-  const { formatWatchlistValue } = createWatchlistFormat(messages);
   const infoData = props.info.status === "ready" ? props.info.data : undefined;
+  const { formatWatchlistValue } = createWatchlistFormat(messages, watchlistPriceDigits(infoData?.type));
   const displayName = infoData?.symbol_name ?? props.name;
   // 名称下的代码保留交易所后缀（601318.SH），与列表、图表里去掉后缀的代码区分开；symbol 是请求用的完整代码。
   const displaySymbol = symbol;
@@ -265,7 +266,7 @@ export function QuoteHeader(props: QuoteHeaderProps) {
                     getChangeRateClass(changeRate),
                   )}
                 >
-                  {formatWatchlistValue(infoData.close?.toNumber(), "number")}
+                  {formatWatchlistValue(infoData.close?.toNumber(), "price")}
                 </strong>
                 <span
                   className={cn(
@@ -276,7 +277,7 @@ export function QuoteHeader(props: QuoteHeaderProps) {
                   <span>
                     {formatWatchlistValue(
                       infoData.change?.toNumber(),
-                      "number",
+                      "price",
                       true,
                     )}
                   </span>
@@ -336,8 +337,8 @@ export function MarketQuoteList({
 }) {
   const messages = useMessages(),
     { t } = messages,
-    { formatWatchlistValue } = createWatchlistFormat(messages);
-  const infoData = info.status === "ready" ? info.data : undefined;
+    infoData = info.status === "ready" ? info.data : undefined,
+    { formatWatchlistValue } = createWatchlistFormat(messages, watchlistPriceDigits(infoData?.type));
   const changeRate = infoData?.change_rate?.toNumber() ?? null;
   const previousClose = infoData
     ? intradayReferenceClose(
@@ -367,7 +368,7 @@ export function MarketQuoteList({
         label: t(`detail.aside.field.${key}`),
         value: formatWatchlistValue(
           key === "high52w" ? range?.high : range?.low,
-          "number",
+          "price",
         ),
         className: "",
       };
@@ -375,7 +376,7 @@ export function MarketQuoteList({
       return {
         key,
         label: t("columns.close"),
-        value: formatWatchlistValue(infoData?.close?.toNumber(), "number"),
+        value: formatWatchlistValue(infoData?.close?.toNumber(), "price"),
         className: getChangeRateClass(changeRate),
       };
     if (key === "change_rate")
@@ -383,7 +384,7 @@ export function MarketQuoteList({
       return {
         key,
         label: t("columns.change"),
-        value: `${formatWatchlistValue(changeRate, "percent", true)} (${formatWatchlistValue(infoData?.change?.toNumber(), "number", true)})`,
+        value: `${formatWatchlistValue(changeRate, "percent", true)} (${formatWatchlistValue(infoData?.change?.toNumber(), "price", true)})`,
         className: getChangeRateClass(changeRate),
       };
     const column = watchlistDetailColumns.find(
@@ -404,7 +405,7 @@ export function MarketQuoteList({
   });
   return (
     <dl
-      className="grid min-w-0 grid-cols-1 px-2 py-2 text-xs leading-6 tabular-nums"
+      className="grid w-fit min-w-0 max-w-full grid-cols-1 px-2 py-2 text-xs leading-6 tabular-nums"
       aria-label={t("detail.aside.sections.trade")}
     >
       {rows.map((row) => (
@@ -499,8 +500,9 @@ export function QuotePanel(props: QuotePanelProps) {
   // 基础行情与 FTShare 的股票实时详情分两段到达：面板随基础行情显示，盘口、委差、量比、静态与动态 PE、股息率
   // 在实时详情到达前显示占位符；它失败或标的不是股票时也只留占位符，下一轮轮询照常重取。
 
-  const { formatWatchlistValue } = createWatchlistFormat(messages);
   const infoData = props.info.status === "ready" ? props.info.data : undefined;
+  // 挂单档位价、开高低、涨跌停与 52 周区间都按品种定位数（ETF 三位）。
+  const { formatWatchlistValue } = createWatchlistFormat(messages, watchlistPriceDigits(infoData?.type));
   const extrasData =
     props.detail.status === "ready" ? props.detail.data : undefined;
   const changeRate = infoData?.change_rate?.toNumber() ?? null;
@@ -598,7 +600,7 @@ export function QuotePanel(props: QuotePanelProps) {
         label: t(
           `detail.aside.field.${side === "asks" ? "ask" : "bid"}${level}`,
         ),
-        price: formatWatchlistValue(price, "number"),
+        price: formatWatchlistValue(price, "price"),
         priceClass: getDetailValueClass(
           "prev-close",
           price,
@@ -817,7 +819,7 @@ export function QuotePanel(props: QuotePanelProps) {
                         key,
                         label: t(`detail.aside.field.${key}`),
                         hint: undefined,
-                        value: formatWatchlistValue(key === "high52w" ? range?.high : range?.low, "number"),
+                        value: formatWatchlistValue(key === "high52w" ? range?.high : range?.low, "price"),
                         class: "",
                       }))
                     : []),
@@ -911,7 +913,7 @@ export function DetailAside(props: DetailAsideProps) {
 
   const { runtime, ui, logger } = useEnvironment();
   const { formatChangeRate, formatClose, formatWatchlistValue } =
-    createWatchlistFormat(messages);
+    createWatchlistFormat(messages, watchlistPriceDigits(props.info.data?.type));
 
   const RIGHT_SECTIONS: readonly SectionKey[] = [
     "range",
@@ -1024,11 +1026,6 @@ export function DetailAside(props: DetailAsideProps) {
     // 只在点击时读当前状态，不为这一个回调订阅整份运行时。
     const owner = runtime.getSnapshot();
     if (!owner.loaded || owner.pending.has(item.symbol)) return;
-    const detailId = `detail:${item.symbol}`,
-      detailInstance =
-        typeof ui.detailInstance === "function"
-          ? ui.detailInstance(detailId)
-          : null;
     const adding = groupIds !== undefined || !owner.watched.has(item.symbol);
     setMessage(null);
     try {
@@ -1037,7 +1034,6 @@ export function DetailAside(props: DetailAsideProps) {
         adding,
         groupIds,
       );
-      if (adding) ui.closeActiveDetail(detailId, detailInstance);
     } catch (error) {
       const current = runtime.getSnapshot();
       // 写入的确认属于 runtime；失败提示还要限定发起它的账号、代际和详情标签。
@@ -1158,14 +1154,14 @@ export function DetailAside(props: DetailAsideProps) {
         key: "high52w",
         label: t("detail.aside.field.high52w"),
         hint: undefined,
-        value: formatWatchlistValue(mergedRange52w?.high, "number"),
+        value: formatWatchlistValue(mergedRange52w?.high, "price"),
         class: "",
       },
       {
         key: "low52w",
         label: t("detail.aside.field.low52w"),
         hint: undefined,
-        value: formatWatchlistValue(mergedRange52w?.low, "number"),
+        value: formatWatchlistValue(mergedRange52w?.low, "price"),
         class: "",
       },
     ];
@@ -1468,8 +1464,8 @@ export function DetailAside(props: DetailAsideProps) {
                             />
                           </div>
                           <div className="flex items-center justify-between text-3xs text-muted-foreground tabular-nums">
-                            <span>{formatWatchlistValue(mergedRange52w.low, "number")}</span>
-                            <span>{formatWatchlistValue(mergedRange52w.high, "number")}</span>
+                            <span>{formatWatchlistValue(mergedRange52w.low, "price")}</span>
+                            <span>{formatWatchlistValue(mergedRange52w.high, "price")}</span>
                           </div>
                         </div>
                       )}
@@ -1689,7 +1685,8 @@ export function DetailAside(props: DetailAsideProps) {
                             </div>
                           </td>
                           <td className="whitespace-nowrap text-right font-medium">
-                            {formatClose(item.close)}
+                            {/* 相关股票、成分股都是个股，接口不带品种：固定两位，不跟 ETF 详情的三位。 */}
+                            {formatClose(item.close, 2)}
                           </td>
                           <td
                             className={cn(

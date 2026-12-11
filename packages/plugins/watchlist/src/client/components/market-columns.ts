@@ -1,4 +1,5 @@
 import type { SecurityInfo } from '@ftai/market-data'
+import { nextWatchlistSort, sortWatchlistText, type WatchlistLocale } from '../lib/watchlist-sort.ts'
 import type { MarketChangePeriod } from '../lib/market-overview.ts'
 import type { WatchlistDetailColorRule, WatchlistValueFormat } from '../lib/watchlist-format.ts'
 
@@ -15,13 +16,13 @@ export const MARKET_COLUMNS = {
   symbol: { id: 'symbol', labelKey: 'columns.symbol' },
   name: { id: 'name', labelKey: 'columns.name' },
   series: { id: 'series', labelKey: 'market.columns.series' },
-  close: { id: 'close', labelKey: 'columns.close', key: 'close', format: 'number', colorRule: 'row-change' },
-  change: { id: 'change', labelKey: 'columns.changeAmount', key: 'change', format: 'number', colorRule: 'value-change', signed: true },
+  close: { id: 'close', labelKey: 'columns.close', key: 'close', format: 'price', colorRule: 'row-change' },
+  change: { id: 'change', labelKey: 'columns.changeAmount', key: 'change', format: 'price', colorRule: 'value-change', signed: true },
   changeRate: { id: 'changeRate', labelKey: 'columns.change', key: 'change_rate', format: 'percent', colorRule: 'value-change', signed: true },
-  open: { id: 'open', labelKey: 'columns.open', key: 'open', format: 'number', colorRule: 'prev-close' },
-  high: { id: 'high', labelKey: 'columns.high', key: 'high', format: 'number', colorRule: 'prev-close' },
-  low: { id: 'low', labelKey: 'columns.low', key: 'low', format: 'number', colorRule: 'prev-close' },
-  prevClose: { id: 'prevClose', labelKey: 'columns.previousClose', key: 'prev_close', format: 'number' },
+  open: { id: 'open', labelKey: 'columns.open', key: 'open', format: 'price', colorRule: 'prev-close' },
+  high: { id: 'high', labelKey: 'columns.high', key: 'high', format: 'price', colorRule: 'prev-close' },
+  low: { id: 'low', labelKey: 'columns.low', key: 'low', format: 'price', colorRule: 'prev-close' },
+  prevClose: { id: 'prevClose', labelKey: 'columns.previousClose', key: 'prev_close', format: 'price' },
   turnover: { id: 'turnover', labelKey: 'columns.turnover', key: 'turnover', format: 'compact' },
   amplitude: { id: 'amplitude', labelKey: 'columns.amplitude', key: 'amplitude', format: 'percent' },
   day5: { id: 'day5', labelKey: 'columns.day5', key: 'change_rate_day5', format: 'percent', colorRule: 'value-change', signed: true },
@@ -35,10 +36,10 @@ export const MARKET_PERIOD_COLUMN = { day: 'changeRate', day5: 'day5', day20: 'd
 
 export type MarketSort = { column: MarketColumnId; direction: 'desc' | 'asc' }
 
-/** 表头排序循环：降序 → 升序 → 原顺序，与自选列表一致。 */
+/** 表头排序循环与自选列表一致（见 nextWatchlistSort）。 */
 export function nextMarketSort(sort: MarketSort | null, column: MarketColumnId): MarketSort | null {
-  if (sort?.column !== column) return { column, direction: 'desc' }
-  return sort.direction === 'desc' ? { column, direction: 'asc' } : null
+  const next = nextWatchlistSort(sort && { key: sort.column, direction: sort.direction }, column)
+  return next && { column: next.key, direction: next.direction }
 }
 
 export function marketColumnValue(column: MarketColumn, info: SecurityInfo | null | undefined): number | null {
@@ -51,10 +52,14 @@ export function sortMarketSymbols(
   symbols: readonly string[],
   sort: MarketSort | null,
   infoOf: (symbol: string) => SecurityInfo | null | undefined,
+  locale?: WatchlistLocale,
 ): string[] {
   if (!sort) return [...symbols]
   const column = MARKET_COLUMNS[sort.column]
   const sign = sort.direction === 'desc' ? -1 : 1
+  if (sort.column === 'symbol' || sort.column === 'name') {
+    return sortWatchlistText(symbols, sort.column, (symbol) => sort.column === 'symbol' ? symbol : infoOf(symbol)?.symbol_name, sign, locale)
+  }
   return [...symbols].sort((a, b) => {
     const left = marketColumnValue(column, infoOf(a))
     const right = marketColumnValue(column, infoOf(b))

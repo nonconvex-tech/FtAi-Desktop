@@ -503,7 +503,7 @@ export function createKLineChartController(
           paneId: MAIN_PANE_ID,
           shortName: "",
           series: "price",
-          precision: 2,
+          precision: props.pricePrecision,
           figures: result.overlays.map(lineFigure),
           calc: rowsOf(overlayLines),
           // 主图叠加线的数值已在 DOM 头部显示，不再画图例。
@@ -988,7 +988,8 @@ export function createKLineChartController(
       chart.setZoomEnabled(false);
       chart.setScrollEnabled(false);
     }
-    chart.setSymbol({ ticker: "ftai", pricePrecision: 2, volumePrecision: 0 });
+    // 价格轴、十字线与最新价标签按品种位数（A 股两位、ETF 三位）。
+    chart.setSymbol({ ticker: "ftai", pricePrecision: props.pricePrecision, volumePrecision: 0 });
     chart.setPeriod(PERIODS[props.candleInterval ?? "1d"]);
     createIndicators();
     chart.subscribeAction("onCrosshairChange", crosshairChange);
@@ -1078,6 +1079,8 @@ export function createKLineChartController(
           : props.candleZoomRange,
       };
       if (textChanged) compactFormat = undefined;
+      if (next.pricePrecision !== previous.pricePrecision && chart)
+        chart.setSymbol({ ticker: "ftai", pricePrecision: props.pricePrecision, volumePrecision: 0 });
       if (textChanged && chart)
         chart.setLocale(text.locale === "zh-CN" ? "zh-CN" : "en-US");
       const intervalChanged = next.candleInterval !== previous.candleInterval;

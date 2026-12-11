@@ -41,6 +41,7 @@ import {
 import { minuteInitialCandles } from "../lib/candle-pager.ts";
 import { exDividendMarks } from "../lib/ex-dividend-marks.ts";
 import { showsIntradayVwap } from "../lib/intraday-quote.ts";
+import { watchlistPriceDigits } from "../lib/watchlist-format.ts";
 import {
   useEnvironment,
   useMessages,
@@ -81,6 +82,7 @@ export function QuadDetail({
     { t } = useMessages(),
     { ref, width } = useSize<HTMLDivElement>(),
     [stackedKline, setStackedKline] = useState<"1d" | "1w" | "1mo">("1d"),
+    chartEngine = useRuntimeSelector((value) => value.chartEngine),
     info = useBlock("quad-info:" + symbol, (signal) =>
       data.loadSecurityInfo(symbol, signal),
     );
@@ -121,7 +123,9 @@ export function QuadDetail({
             <div
               role="group"
               aria-label={t("grid.intervalLabel")}
-              className="absolute right-8 top-2 z-10 flex items-center gap-0.5"
+              // TradingView 基座在首行右侧、价格轴左边放了截图按钮（离右缘约 88–110px，随价格轴宽度变）：
+              // 切换器整体让到它左边；其余基座首行右侧只有折叠箭头。
+              className={`absolute ${chartEngine === "lightweightCharts" ? "right-28" : "right-8"} top-2 z-10 flex items-center gap-0.5`}
               onClick={(event) => event.stopPropagation()}
             >
               {(["1d", "1w", "1mo"] as const).map((value) => {
@@ -411,6 +415,11 @@ export function Detail({
     state = useUI(),
     chartState = state.details[symbol] ?? ui.detail(symbol),
     security = useSecurity(symbol);
+  const securityName = security.info.data?.symbol_name;
+  useEffect(() => {
+    // 先打开详情、后拿到行情时补齐标签名，避免回到其他标签时丢失名称。
+    if (securityName) ui.fillDetailName(symbol, securityName);
+  }, [ui, symbol, securityName]);
   const reports = useBlock(
       "reports:" + symbol,
       (signal) => data.loadFinancialReports(symbol, signal),
@@ -877,6 +886,7 @@ export function Detail({
         name={name}
         day={dayIntraday?.candle ?? null}
         week={!!dayIntraday?.week}
+        pricePrecision={watchlistPriceDigits(security.info.data?.type)}
         showVwap={
           security.info.status === "ready" &&
           showsIntradayVwap(security.info.data)

@@ -1,4 +1,5 @@
 import type {
+  AutoscaleInfoProvider,
   BarData,
   CandlestickData,
   HistogramData,
@@ -104,6 +105,21 @@ const DRAG_THRESHOLD_PX = 4;
 const DRAG_DBLCLICK_GUARD_MS = 500;
 /** 主图与每个副图的高度比。 */
 const MAIN_PANE_STRETCH = 3;
+/** 副图头部（图例）离窗格顶边的距离与行高：外壳用 leading-4、不换行的单行画它（StockChart.tsx）。 */
+const PANE_HEADER_TOP_PX = 2;
+const PANE_HEADER_HEIGHT_PX = 16;
+// 价格轴在窗格顶部按像素让出整条图例，窄副图也不会把曲线画到图例上；改图例行高或位置时两处一起改。
+const reservePaneLegend: AutoscaleInfoProvider = (baseImplementation) => {
+  const info = baseImplementation();
+  if (!info) return null;
+  return {
+    ...info,
+    margins: {
+      above: Math.max(info.margins?.above ?? 0, PANE_HEADER_TOP_PX + PANE_HEADER_HEIGHT_PX),
+      below: info.margins?.below ?? 0,
+    },
+  };
+};
 /** 指针落在有标记的那根 K 线、最高价上方这么多像素内算悬停在标记上。 */
 const MARK_HOVER_PX = 28;
 const MARK_ID_PREFIX = "mark:";
@@ -141,10 +157,10 @@ function toChartBar(candle: StockCandlestick): ChartBar {
 }
 
 const chartTime = (time: number) => time as UTCTimestamp;
-const formatPrice = (value: number | null | undefined) =>
+const formatPrice = (value: number | null | undefined, digits: number) =>
   value === null || value === undefined || !Number.isFinite(value)
     ? "—"
-    : value.toFixed(2);
+    : value.toFixed(digits);
 /** 主图叠加指标按组成一行：各条均线同一行，其余指标各自一行。 */
 function overlayGroup(line: StockIndicatorLine): IndicatorInfoKey {
   if (line.indicator.startsWith("EMA")) return "EMA";
@@ -296,11 +312,11 @@ export function createLightweightChartController(
       const change = close - base;
       const sign = change > 0 ? "+" : "";
       ohlc = {
-        open: formatPrice(candle.open.toNumber()),
-        high: formatPrice(candle.high.toNumber()),
-        low: formatPrice(candle.low.toNumber()),
-        close: formatPrice(close),
-        change: `${sign}${change.toFixed(2)} (${sign}${base === 0 ? "0.00" : ((change / base) * 100).toFixed(2)}%)`,
+        open: formatPrice(candle.open.toNumber(), props.pricePrecision),
+        high: formatPrice(candle.high.toNumber(), props.pricePrecision),
+        low: formatPrice(candle.low.toNumber(), props.pricePrecision),
+        close: formatPrice(close, props.pricePrecision),
+        change: `${sign}${change.toFixed(props.pricePrecision)} (${sign}${base === 0 ? "0.00" : ((change / base) * 100).toFixed(2)}%)`,
         direction: change < 0 ? "down" : "up",
       };
     }
@@ -311,7 +327,7 @@ export function createLightweightChartController(
         const items = groups.get(group) ?? [];
         items.push({
           label: stockIndicatorLineLabel(text.t, line),
-          value: formatPrice(lineValue(line, index)),
+          value: formatPrice(lineValue(line, index), props.pricePrecision),
           color: themeColor(lineColorVariable(line.indicator, line.line)),
         });
         groups.set(group, items);
@@ -364,7 +380,7 @@ export function createLightweightChartController(
       if (!element || !base || !container) return [];
       const rect = element.getBoundingClientRect();
       const top = container.offsetTop + rect.top - base.top;
-      return [{ ...header, top: top + 2, bodyTop: top, bodyHeight: rect.height }];
+      return [{ ...header, top: top + PANE_HEADER_TOP_PX, bodyTop: top, bodyHeight: rect.height }];
     });
     ports.onView({
       ...view,
@@ -429,7 +445,8 @@ export function createLightweightChartController(
       priceLineVisible: true,
       lastValueVisible: true,
       priceLineStyle: library.LineStyle.Dotted,
-      priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 },
+      // 价格轴刻度与最新价标签按品种位数（ETF 三位）。
+      priceFormat: { type: "price" as const, precision: props.pricePrecision, minMove: 10 ** -props.pricePrecision },
     };
     const up = themeColor("--tv-up");
     const down = themeColor("--tv-down");
@@ -493,6 +510,10 @@ export function createLightweightChartController(
       mode: modes[props.priceScaleMode],
       scaleMargins: hasVolume ? MAIN_MARGINS_WITH_VOLUME : MAIN_MARGINS,
     });
+    // 新建窗格的价格轴沿用主图当时的边距：从成交量（主图底部留 25% 给量柱）切到副图指标时，
+    // 副图会带着这 25% 底部留白。副图边距每次单独设，不随主图是否叠加成交量变化。
+    for (let index = 1; index < chart.panes().length; index++)
+      chart.priceScale("right", index).applyOptions({ scaleMargins: MAIN_MARGINS });
   }
 
   /**
@@ -524,7 +545,7 @@ export function createLightweightChartController(
       line: StockIndicatorLine,
       paneIndex: number,
       resolve: (current: StockIndicatorResult) => StockIndicatorLine | undefined,
-      extra: { volumeStyle?: boolean; priceScaleId?: string } = {},
+      extra: { volumeStyle?: boolean; priceScaleId?: string; autoscaleInfoProvider?: AutoscaleInfoProvider } = {},
     ) => {
       const series = chart!.addSeries(
         library.LineSeries,
@@ -534,6 +555,7 @@ export function createLightweightChartController(
           lineWidth: 1,
           ...(extra.volumeStyle ? { priceFormat: volumeFormat } : {}),
           ...(extra.priceScaleId ? { priceScaleId: extra.priceScaleId } : {}),
+          ...(extra.autoscaleInfoProvider ? { autoscaleInfoProvider: extra.autoscaleInfoProvider } : {}),
         },
         paneIndex,
       );
@@ -556,7 +578,9 @@ export function createLightweightChartController(
       const paneIndex = overlay ? 0 : nextPane++;
       if (!overlay) paneIndexOf.set(pane.indicator, paneIndex);
       const volumeStyle = overlay || pane.indicator === "AMOUNT";
-      const priceScaleId = overlay ? VOLUME_SCALE_ID : undefined;
+      const paneOptions = overlay
+        ? { priceScaleId: VOLUME_SCALE_ID }
+        : { autoscaleInfoProvider: reservePaneLegend };
       pane.lines.forEach((line, lineIndex) => {
         const resolve = (current: StockIndicatorResult) =>
           current.panes.find((item) => item.indicator === pane.indicator)
@@ -570,7 +594,7 @@ export function createLightweightChartController(
               priceFormat: volumeStyle
                 ? volumeFormat
                 : { type: "price", precision: 2, minMove: 0.01 },
-              ...(priceScaleId ? { priceScaleId } : {}),
+              ...paneOptions,
             },
             paneIndex,
           );
@@ -594,7 +618,7 @@ export function createLightweightChartController(
             },
           });
         } else {
-          const series = addLine(line, paneIndex, resolve, { volumeStyle, ...(priceScaleId ? { priceScaleId } : {}) });
+          const series = addLine(line, paneIndex, resolve, { volumeStyle, ...paneOptions });
           if (pane.indicator === "MACD" && line.line === "dif")
             macdCrossMarkers = library.createSeriesMarkers(series, []);
         }
@@ -1065,7 +1089,8 @@ export function createLightweightChartController(
       if (indicatorsChanged) createIndicators();
       if ((zoomChanged || rangeChanged) && chart) applyInitialWindow();
       model = createStockChartModel(props, text, geometry);
-      if (chart && props.chartStyle !== mainStyle) createMain();
+      // 价格位数随品种变化时重建主图系列，价格轴与最新价标签才换精度。
+      if (chart && (props.chartStyle !== mainStyle || next.pricePrecision !== previous.pricePrecision)) createMain();
       else if (
         next.series !== previous.series ||
         intervalChanged ||

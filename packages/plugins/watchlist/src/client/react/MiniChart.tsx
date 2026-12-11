@@ -75,6 +75,7 @@ import {
   createWatchlistFormat,
   getChangeRateClass,
   parseWatchlistNumber,
+  watchlistPriceDigits,
 } from "../lib/watchlist-format.ts";
 import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 
@@ -218,7 +219,10 @@ export function MiniChartPanel({
   }, [intraday.data, item.close, item.change, item.prev_close, item.type]);
   const rate = item.change_rate;
   const symbolText = formatWatchlistSymbol(symbol);
-  const closeText = formatClose(item.close);
+  // 小窗的现价、分时与日 K 的十字线读数都按品种定位数。
+  const digits = watchlistPriceDigits(item.type);
+  const formatPrice = (value: string | null) => formatClose(value, digits);
+  const closeText = formatPrice(item.close);
   const rateText = formatChangeRate(rate);
   // 小图：收起时是分时；展开时与大图相反
   const sparkKline = open && kind === "intraday";
@@ -254,7 +258,7 @@ export function MiniChartPanel({
             <IntradayChart
               plot={plot}
               status={intraday.status}
-              format={formatClose}
+              format={formatPrice}
               formatRate={formatRate}
               hover={hover}
               open={parseWatchlistNumber(item.open)}
@@ -264,7 +268,7 @@ export function MiniChartPanel({
               candles={daily.candles}
               averages={daily.averages}
               status={daily.status}
-              format={formatClose}
+              format={formatPrice}
               formatRate={formatRate}
               hover={hover}
             />

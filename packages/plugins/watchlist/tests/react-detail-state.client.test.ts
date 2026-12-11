@@ -195,46 +195,16 @@ describe("F4.8 标签与运行期详情状态", () => {
     expect(ui.getSnapshot().tabs.map((t) => t.id)).toEqual(["home", "market"]);
     expect(ui.getSnapshot().active).toBe("home");
   });
-  it("加自选成功后关闭当前详情并回到最近所在模块", () => {
+  it("行情可以补齐缺失的详情标签名且不改变当前标签", () => {
     const { ui } = setup();
-    ui.open("A");
-    expect(ui.getSnapshot().active).toBe("detail:A");
-    ui.closeActiveDetail("detail:A", ui.detailInstance("detail:A"));
-    expect(ui.getSnapshot().active).toBe("home");
-    expect(ui.getSnapshot().tabs.map((tab) => tab.id)).toEqual(["home", "market"]);
-
+    ui.open("000032.SH");
     ui.activate("market");
-    ui.open("B");
-    ui.closeActiveDetail("detail:B", ui.detailInstance("detail:B"));
+    ui.fillDetailName("000032.SH", "上证能源");
+    ui.fillDetailName("000032.SH", "旧名称");
+    expect(ui.getSnapshot().tabs).toContainEqual(
+      expect.objectContaining({ id: "detail:000032.SH", name: "上证能源" }),
+    );
     expect(ui.getSnapshot().active).toBe("market");
-  });
-  it("迟到的加自选结果不会关闭后来切换到的详情", () => {
-    const { ui } = setup();
-    ui.open("A");
-    ui.open("B");
-    ui.closeActiveDetail("detail:A", ui.detailInstance("detail:A"));
-    expect(ui.getSnapshot().active).toBe("detail:B");
-    expect(ui.getSnapshot().tabs.map((tab) => tab.id)).toEqual([
-      "home",
-      "market",
-      "detail:A",
-      "detail:B",
-    ]);
-  });
-  it("迟到的加自选结果不会关闭同一标的后来重开的详情", () => {
-    const { ui } = setup();
-    ui.open("A");
-    const oldInstance = ui.detailInstance("detail:A");
-    ui.close("detail:A");
-    ui.open("A");
-    const newInstance = ui.detailInstance("detail:A");
-
-    expect(newInstance).not.toBe(oldInstance);
-    ui.closeActiveDetail("detail:A", oldInstance);
-    expect(ui.getSnapshot().active).toBe("detail:A");
-
-    ui.closeActiveDetail("detail:A", newInstance);
-    expect(ui.getSnapshot().active).toBe("home");
   });
   it("详情周期、范围、缩放和按钮顺序按标的隔离，关闭重开与离页不清空", () => {
     const { ui } = setup();

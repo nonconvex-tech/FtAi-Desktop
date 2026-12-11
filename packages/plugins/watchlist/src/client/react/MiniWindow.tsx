@@ -69,6 +69,7 @@ import {
 import {
   createWatchlistFormat,
   getChangeRateClass,
+  watchlistPriceDigits,
 } from "../lib/watchlist-format.ts";
 import {
   resolveWatchlistGroup,
@@ -513,7 +514,7 @@ function MiniQuotes({
                     <span
                       className={`truncate text-right ${getChangeRateClass(item.change_rate)}`}
                     >
-                      {formatClose(item.close)}
+                      {formatClose(item.close, watchlistPriceDigits(item.type))}
                     </span>
                     <span
                       className={`truncate text-right ${getChangeRateClass(item.change_rate)}`}
@@ -600,7 +601,7 @@ function IndexBar() {
               <div className="truncate text-muted-foreground">{name}</div>
               <div className={`truncate ${getChangeRateClass(rate)}`}>
                 {info?.close
-                  ? formatClose(info.close.toString())
+                  ? formatClose(info.close.toString(), watchlistPriceDigits(info.type))
                   : t("detail.placeholder")}
               </div>
               <div className={`truncate ${getChangeRateClass(rate)}`}>
@@ -899,7 +900,7 @@ function IndexCell({ symbol, infos, cell }: { symbol: string; infos: MarketQuote
     >
       <span className="w-full truncate">{info?.symbol_name ?? symbol}</span>
       <span className={`w-full truncate ${getChangeRateClass(rate)}`}>
-        {formatClose(info?.close?.toString() ?? null)}
+        {formatClose(info?.close?.toString() ?? null, watchlistPriceDigits(info?.type))}
       </span>
       <span
         className={`flex w-full justify-center gap-1.5 truncate text-2xs ${getChangeRateClass(rate)}`}
@@ -907,8 +908,9 @@ function IndexCell({ symbol, infos, cell }: { symbol: string; infos: MarketQuote
         <span>
           {formatWatchlistValue(
             info?.change?.toString() ?? null,
-            "number",
+            "price",
             true,
+            watchlistPriceDigits(info?.type),
           )}
         </span>
         <span>{formatWatchlistValue(rate, "percent", true)}</span>

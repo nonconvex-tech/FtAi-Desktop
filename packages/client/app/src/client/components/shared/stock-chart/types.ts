@@ -71,9 +71,12 @@ export interface StockChartInput extends StockChartDrawingProps {
   /** 只对 Lightweight Charts 基座生效：主图画法与价格轴模式。 */
   chartStyle?: StockChartStyle;
   priceScaleMode?: StockChartPriceScaleMode;
+  /** 价格小数位数，缺省 2；ETF 传 3。 */
+  pricePrecision?: number;
 }
 const defaults = {
   previousClose: null,
+  pricePrecision: 2,
   floatShares: null,
   compact: false,
   twoDay: false,

@@ -3,10 +3,20 @@ import { STOCK_SHARES_PER_LOT } from "@ftai/market-data";
 
 export type WatchlistValueFormat =
   | "number"
+  | "price"
   | "percent"
   | "compact"
   | "integer"
   | "lots";
+
+/**
+ * 报价位数按品种取交易所的最小报价单位：ETF 0.001 元显示三位，其余（A 股、指数点位等）两位。
+ * 接口给的是去掉末尾 0 的十进制串（如 ETF 的 2.32），位数不足时由这里补零；复权价、均价等算出来的值在这里舍入。
+ * 只认 `type === "etf"`：LOF、转债等品种暂按两位，需要时在这里加。
+ */
+export function watchlistPriceDigits(type: unknown): 2 | 3 {
+  return type === "etf" ? 3 : 2;
+}
 
 export function parseWatchlistNumber(value: unknown): number | null {
   if (typeof value === "number") return Number.isFinite(value) ? value : null;
@@ -93,8 +103,14 @@ export function getWatchlistHeatClass(
   return tier ? `watchlist-heat is-${tier}` : "";
 }
 
-/** 自选各列表预设共用的行情数值格式化；缺失值统一显示占位符，不阻塞整张列表。 */
-export function createWatchlistFormat({ t, n }: Pick<MessageScope, "t" | "n">) {
+/**
+ * 自选各列表预设共用的行情数值格式化；缺失值统一显示占位符，不阻塞整张列表。
+ * priceDigits 是价格的缺省位数：单个标的的详情传 watchlistPriceDigits(info.type)，列表逐行按品种在调用时传。
+ */
+export function createWatchlistFormat(
+  { t, n }: Pick<MessageScope, "t" | "n">,
+  defaultPriceDigits: number = 2,
+) {
   function formatChangeRate(rate: number | null): string {
     if (rate === null) return t("detail.placeholder");
     return n(rate, {
@@ -104,22 +120,25 @@ export function createWatchlistFormat({ t, n }: Pick<MessageScope, "t" | "n">) {
     });
   }
 
-  function formatClose(close: string | null): string {
+  /** 现价；digits 由 watchlistPriceDigits 按品种给出。 */
+  function formatClose(close: string | null, digits = defaultPriceDigits): string {
     if (close === null) return t("detail.placeholder");
     const value = Number(close);
     return Number.isFinite(value)
-      ? n(value, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      ? n(value, { minimumFractionDigits: digits, maximumFractionDigits: digits })
       : close;
   }
 
   /**
    * detail=true 的字段按服务端编码统一转为本地化数字。
-   * signed 只作用于 number 与 percent：正数加「+」，平盘 0 不带符号。
+   * signed 只作用于 number、price 与 percent：正数加「+」，平盘 0 不带符号。
+   * price 是价格类字段（现价、开高低、昨收、均价、涨跌额、涨跌停、档位价），按 priceDigits 定位数，其余格式忽略它。
    */
   function formatWatchlistValue(
     value: unknown,
     format: WatchlistValueFormat,
     signed = false,
+    priceDigits = defaultPriceDigits,
   ): string {
     const parsed = parseWatchlistNumber(value);
     if (parsed === null) return t("detail.placeholder");
@@ -147,9 +166,10 @@ export function createWatchlistFormat({ t, n }: Pick<MessageScope, "t" | "n">) {
       });
     }
     if (format === "integer") return n(parsed, { maximumFractionDigits: 0 });
+    const digits = format === "price" ? priceDigits : 2;
     return n(parsed, {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
       signDisplay,
     });
   }

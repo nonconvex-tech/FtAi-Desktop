@@ -100,8 +100,6 @@ export function createWatchlistUI(
     gridInterval: "intraday" as StockInterval,
     details: {} as Record<string, DetailChartState>,
   };
-  let nextDetailInstance = 0;
-  const detailInstances = new Map<string, number>();
   const listeners = new Set<() => void>();
   let disposed = false;
   function normalize(id: string | null): Preset {
@@ -125,8 +123,6 @@ export function createWatchlistUI(
   function closeExcept(anchor: string, keep: string[]) {
     const ids = new Set([...PINNED_TAB_IDS, ...keep]);
     const tabs = state.tabs.filter((tab) => ids.has(tab.id));
-    for (const id of detailInstances.keys())
-      if (!tabs.some((tab) => tab.id === id)) detailInstances.delete(id);
     publish({
       tabs,
       active: ids.has(state.active) ? state.active : anchor,
@@ -141,7 +137,6 @@ export function createWatchlistUI(
       };
     },
     resetAccount() {
-      detailInstances.clear();
       publish({
         tabs: [...PINNED_TABS],
         active: "home",
@@ -196,9 +191,13 @@ export function createWatchlistUI(
           : [...state.tabs, { id, kind: "detail", symbol, name }],
         active: id,
       });
-      if (!existing) detailInstances.set(id, ++nextDetailInstance);
       // 与其他埋点同一口径：只在详情真正成为活动标签时上报，重复打开当前标签不计。
       if (!alreadyActive) track("watchlist", "detail.open", { symbol });
+    },
+    fillDetailName(symbol: string, name: string) {
+      const tab = state.tabs.find((entry) => entry.id === `detail:${symbol}`);
+      if (tab?.kind !== "detail" || tab.name || !name.trim()) return;
+      publish({ tabs: state.tabs.map((entry) => entry === tab ? { ...tab, name } : entry) });
     },
     /** 打开（或切到）标的详情并把周期设为 interval，其余图表设置保留。列表各图双击按所在周期进详情用它。 */
     openInterval(symbol: string, name: string | null, interval: StockInterval) {
@@ -227,26 +226,6 @@ export function createWatchlistUI(
               ? state.module
               : left,
       });
-      detailInstances.delete(id);
-    },
-    detailInstance(id: string) {
-      return detailInstances.get(id) ?? null;
-    },
-    /** 只有请求发起时的标签实例仍是活动项才关闭，避免同标的重开后被迟到结果误关。 */
-    closeActiveDetail(id: string, instance: number | null) {
-      if (detailInstances.get(id) !== instance) return;
-      const tab = state.tabs.find((entry) => entry.id === id);
-      if (tab?.kind === "detail" && state.active === id) {
-        const index = state.tabs.findIndex((entry) => entry.id === id);
-        const left = state.tabs[index - 1]?.id;
-        if (index >= 0 && left) {
-          publish({
-            tabs: state.tabs.filter((entry) => entry.id !== tab.id),
-            active: isPinnedTab(left) ? state.module : left,
-          });
-          detailInstances.delete(id);
-        }
-      }
     },
     closeOthers(id: string) {
       if (state.tabs.some((tab) => tab.id === id)) closeExcept(id, [id]);

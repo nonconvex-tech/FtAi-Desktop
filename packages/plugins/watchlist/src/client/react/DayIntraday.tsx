@@ -61,6 +61,7 @@ export function DayIntradayDialog({
   day,
   week,
   showVwap,
+  pricePrecision,
   panes,
   paneOrder,
   onPaneOrder,
@@ -73,6 +74,8 @@ export function DayIntradayDialog({
   /** 周 K 上双击：`day` 是那一根周 K，显示那一周的多日分时。 */
   week: boolean;
   showVwap: boolean;
+  /** 价格位数，按品种由调用方给出（见 watchlistPriceDigits）。 */
+  pricePrecision: number;
   panes: readonly StockChartIntradayPane[];
   paneOrder: readonly string[] | undefined;
   onPaneOrder(order: string[]): void;
@@ -296,6 +299,7 @@ export function DayIntradayDialog({
               <StockChart
                 series={{ kind: "intraday", points: block.data.points }}
                 previousClose={block.data.previousClose}
+                pricePrecision={pricePrecision}
                 showIntradayVwap={showVwap}
                 intradayVolumeBasePoints={block.data.volumeBasePoints}
                 intradayIndicatorCandles={block.data.indicatorCandles}

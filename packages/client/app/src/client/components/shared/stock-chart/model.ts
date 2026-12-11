@@ -257,14 +257,23 @@ export function createStockChartModel(
     () =>
       props.detail && !props.compact && props.series.kind === "candlesticks",
   );
+  // tooltip、价格轴与指标读数：至少按品种位数（ETF 三位），复权价等算出来的值最多到四位。
   const priceFormatter = memo(
     () =>
       new Intl.NumberFormat(locale, {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 4,
+        minimumFractionDigits: props.pricePrecision,
+        maximumFractionDigits: Math.max(4, props.pricePrecision),
       }),
   );
-  // Header 与分时参考系的价格刻度固定两位小数，独立于 tooltip 的价格精度。
+  // Header 的价格与分时参考系的价格刻度固定按品种位数，独立于 tooltip 的价格精度。
+  const headerPriceFormatter = memo(
+    () =>
+      new Intl.NumberFormat(locale, {
+        minimumFractionDigits: props.pricePrecision,
+        maximumFractionDigits: props.pricePrecision,
+      }),
+  );
+  // Header 里的非价格读数（指标值、量比）固定两位。
   const headerNumberFormatter = memo(
     () =>
       new Intl.NumberFormat(locale, {
@@ -598,7 +607,7 @@ export function createStockChartModel(
   ): string {
     if (!value || !value.isFinite()) return t("stockChart.header.placeholder");
     return (
-      compact ? headerCompactFormatter() : headerNumberFormatter()
+      compact ? headerCompactFormatter() : headerPriceFormatter()
     ).format(value.toNumber());
   }
 
@@ -1831,10 +1840,10 @@ export function createStockChartModel(
             showMaxLabel: true,
             customValues: frame.priceTicks,
             rich: frameRich,
-            // 刻度由偏离量四等分得到，会出现 293.585 这类三位以上小数，固定两位与右轴涨跌幅、Wind 一致。
+            // 刻度由偏离量四等分得到，会出现 293.585 这类多余小数，固定按品种位数（A 股两位、ETF 三位）。
             formatter: (value: number) =>
               frameLabel(
-                headerNumberFormatter().format(value),
+                headerPriceFormatter().format(value),
                 value - previousClose!,
               ),
           },
