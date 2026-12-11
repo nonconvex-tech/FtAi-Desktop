@@ -509,6 +509,10 @@ export function createLightweightChartController(
       mode: modes[props.priceScaleMode],
       scaleMargins: hasVolume ? MAIN_MARGINS_WITH_VOLUME : MAIN_MARGINS,
     });
+    // 新建窗格的价格轴沿用主图当时的边距：从成交量（主图底部留 25% 给量柱）切到副图指标时，
+    // 副图会带着这 25% 底部留白。副图边距每次单独设，不随主图是否叠加成交量变化。
+    for (let index = 1; index < chart.panes().length; index++)
+      chart.priceScale("right", index).applyOptions({ scaleMargins: MAIN_MARGINS });
   }
 
   /**
