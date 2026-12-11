@@ -30,6 +30,7 @@ import {
   useChatSourceProviders as useChatSourceProvidersImpl,
 } from '@/lib/chat-sources-registry'
 import { registerChatTurnCardProvider as registerChatTurnCardProviderImpl } from '@/lib/chat-turn-cards-registry'
+import { registerApprovalCardProvider as registerApprovalCardProviderImpl } from '@/lib/approval-cards-registry'
 import { authorizeInWindow as authorizeInWindowImpl, cancelAuthWindow as cancelAuthWindowImpl } from '@/services/auth-window.service'
 import { invokeHostCore as invokeHostCoreImpl, streamHostCore as streamHostCoreImpl } from '@/services/host-core.service'
 import { artifactExportService } from '@/services/artifact-export.service'
@@ -125,6 +126,7 @@ const api: typeof import('@ftai/plugin-sdk-internal/app') = {
   registerChatSourceProvider: registerChatSourceProviderImpl,
   useChatSourceProviders: useChatSourceProvidersImpl,
   registerChatTurnCardProvider: registerChatTurnCardProviderImpl,
+  registerApprovalCardProvider: registerApprovalCardProviderImpl,
   authorizeInWindow: authorizeInWindowImpl,
   cancelAuthWindow: cancelAuthWindowImpl,
   invokeHostCore: invokeHostCoreImpl,
@@ -172,6 +174,7 @@ export const {
   registerChatSourceProvider,
   useChatSourceProviders,
   registerChatTurnCardProvider,
+  registerApprovalCardProvider,
   authorizeInWindow,
   cancelAuthWindow,
   invokeHostCore,

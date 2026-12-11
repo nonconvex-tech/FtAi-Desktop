@@ -2944,7 +2944,7 @@ const zhCN = {
     },
     approval: {
       pluginSuggests: "插件 {plugin} 建议批准", letPluginAnswer: "批准，并允许 {plugin} 今后代为批准",
-      allowOnce: "允许一次", alwaysAllowPrefix: "始终允许以“{prefix}”开头的命令", moreAllowOptions: "更多允许选项",
+      allowOnce: "允许一次", alwaysAllowPrefix: "始终允许以“{prefix}”开头的命令", moreAllowOptions: "更多允许选项", moreDeclineOptions: "更多拒绝选项",
       decline: "拒绝", commandExecution: "命令执行",
       executeCommand: "执行命令", writeFiles: "写入文件", useTool: "使用工具“{name}”", useMcpTool: "使用 {server} 的工具“{name}”",
       allowMcpToolForSession: "本次对话内允许", alwaysAllowMcpTool: "始终允许这个工具",

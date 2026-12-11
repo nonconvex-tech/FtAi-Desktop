@@ -71,7 +71,7 @@ export type FollowItem =
 
 /** `interactions.watch` 的推送：宿主请用户审批一次工具调用、回答模型的提问，或撤回（轮次取消、已在别处答复）。 */
 export type InteractionItem =
-  | { type: "approval"; id: string; sessionId: string; toolName: string; callId?: string; arguments?: string; reason?: string; displayReason?: Record<string, string>; suggestedBy?: string }
+  | { type: "approval"; id: string; sessionId: string; toolName: string; callId?: string; arguments?: string; reason?: string; displayReason?: Record<string, string>; suggestedBy?: string; explicitUserConsent?: boolean }
   | { type: "question"; id: string; sessionId: string; callId: string; questions: AskUserQuestionItem[]; standalone?: boolean }
   | { type: "resolved"; id: string };
 

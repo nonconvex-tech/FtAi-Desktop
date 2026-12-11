@@ -53,6 +53,9 @@ pub struct ApprovalRequest {
     /// 想代答、但没有「代答审批」授权的插件（docs/plugins/capabilities.md）：照常弹卡，卡上写明它建议批准。经
     /// `tools/pre-execute` 的在这里；经 `approval/request` 的由插件宿主记在 [`crate::interactions::Interactions::suggest`]。
     pub suggested_by: Option<String>,
+    /// 需要用户本人明确确认的敏感授权（如外发凭据的信任边界）：不受「替我审批」自动拒绝，也不受插件代答或界面「完全访问」
+    /// 自动放行；仍受 `ApprovalPolicy::Never`（如委派子 agent）与无界面（`Unavailable`）约束。
+    pub explicit_user_consent: bool,
 }
 
 /// 一次申请的结论与来源。
@@ -191,8 +194,31 @@ impl Engine {
             outcome: None,
             plugin: None,
         };
-        // 先按预设判：委派给子 agent 的「替我审批」审批策略是 never，仍由审查者审查
-        let decision = if permissions.preset == GUARDIAN_PRESET {
+        // 需要用户本人明确确认的敏感授权：
+        // - 委派子 agent（owned）或非「完全访问」下的显式 never 策略（如无交互策略）仍直接拒绝、不弹卡；
+        // - 普通用户会话即使处于「替我审批」或「完全访问（danger-full-access）」预设，也必须经用户本人明确确认。
+        let decision = if request.explicit_user_consent {
+            let delegated = self.subagents.lock().unwrap().owned(&request.session_id);
+            let blocked_by_policy = delegated
+                || (permissions.policy == ApprovalPolicy::Never
+                    && permissions.preset != crate::permissions::FULL_ACCESS_PRESET);
+            if blocked_by_policy {
+                Decision::of_core(Outcome::Rejected)
+            } else {
+                let mut cancel = session.cancel_receiver();
+                let asking = self.interactions.approve(&request);
+                let outcome = match cancel.as_mut() {
+                    Some(cancel) => crate::turn::or_cancelled(cancel, asking)
+                        .await
+                        .unwrap_or(Outcome::Cancelled),
+                    None => asking.await,
+                };
+                Decision {
+                    outcome,
+                    by_user: outcome != Outcome::Unavailable,
+                }
+            }
+        } else if permissions.preset == GUARDIAN_PRESET {
             // 「替我审批」不弹用户卡：只批准执行前审查放行过提权的那次调用
             let reviewed = request
                 .call_id
@@ -408,6 +434,7 @@ impl ftai_ext::ApprovalApi for Service {
                     display_reason: display_reason.filter(ftai_ext::valid_display_reason),
                     approved_by: None,
                     suggested_by: None,
+                    explicit_user_consent: false,
                 })
                 .await?;
             Ok(decision.outcome)

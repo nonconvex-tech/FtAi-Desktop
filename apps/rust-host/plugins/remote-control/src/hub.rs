@@ -1050,8 +1050,9 @@ fn interaction_entry<'a>(
             arguments,
             reason,
             display_reason,
-            // 手机上的审批卡不变：插件的建议与授权只在桌面端（docs/plugins/capabilities.md）
+            // 手机上的审批卡不变：插件的建议与授权只在桌面端（docs/plugins/capabilities.md）；显式确认始终由用户本人作答
             suggested_by: _,
+            explicit_user_consent: _,
         } => {
             let call_id = call_id.as_deref()?;
             let call = ToolCall {

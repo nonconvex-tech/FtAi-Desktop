@@ -681,6 +681,8 @@ export interface ApprovalChoice {
   browserGrant?: BrowserPermissionGrant
   /** 仅电脑操控的审批卡使用：本会话记住或始终允许这个应用。 */
   computerUseGrant?: "session" | "always"
+  /** 仅自定义审批卡扩展使用：向注册的提供方回传用户选中的选项 id。 */
+  customChoice?: { providerId: string; choiceId: string }
 }
 
 /**

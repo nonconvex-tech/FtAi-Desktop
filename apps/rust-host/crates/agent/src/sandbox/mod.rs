@@ -212,6 +212,7 @@ pub(crate) async fn approve(
             })),
             approved_by: None,
             suggested_by: None,
+            explicit_user_consent: false,
         })
         .await
         .map_err(|error| format!("{error:#}"))?;

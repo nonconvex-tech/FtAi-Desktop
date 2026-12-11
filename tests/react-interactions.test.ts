@@ -87,3 +87,26 @@ it('答复没送到：卡片放回队首并标上失败，提问的草稿留着�
   expect(interactions.store.getState().requests).toEqual([])
   interactions.dispose()
 })
+
+it('需要用户明确确认的审批在完全访问模式下也不自动放行', async () => {
+  const f = applicationFixture()
+  const interactions = createInteractions(f.services.chat, {
+    permissionMode: () => 'full',
+    attachQuestion: () => true,
+    resolveQuestion: vi.fn(),
+    notifyApproval: async () => {},
+  })
+  interactions.connect()
+  f.events.interaction.emit({ ...approval('explicit', 's1'), explicitUserConsent: true })
+  f.events.interaction.emit(approval('regular', 's1'))
+  await Promise.resolve()
+  expect(f.services.chat.respondApproval).toHaveBeenCalledTimes(1)
+  expect(f.services.chat.respondApproval).toHaveBeenCalledWith('regular', 'accept', undefined)
+  expect(interactions.store.getState().requests.map(item => item.id)).toEqual(['explicit'])
+  // 切换至完全访问触发批量放行时，同样跳过 explicitUserConsent
+  interactions.acceptSessionApprovals('s1')
+  await Promise.resolve()
+  expect(f.services.chat.respondApproval).toHaveBeenCalledTimes(1)
+  expect(interactions.store.getState().requests.map(item => item.id)).toEqual(['explicit'])
+  interactions.dispose()
+})

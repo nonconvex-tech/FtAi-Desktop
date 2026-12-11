@@ -11,6 +11,7 @@ import {
   computerUseOptions,
   remoteApprovalOptions,
 } from '@/lib/chat-approval-options'
+import { useApprovalCardProviders } from '@/lib/approval-cards-registry'
 import { useApplication } from '@/composables/react/useApplication'
 import { useInteractionStatus } from '@/composables/react/useInteractionStatus'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
@@ -34,22 +35,55 @@ export function ApprovalCard({
   globalKeyboardNavigation?: boolean
 }) {
   const { interactions, pluginTrust } = useApplication(),
-    { t } = useCoreMessages()
-  const [menu, setMenu] = useState(false),
+    { t, locale } = useCoreMessages(),
+    customProviders = useApprovalCardProviders()
+  const [openMenu, setOpenMenu] = useState<'accept' | 'decline' | null>(null),
     [expanded, setExpanded] = useState(false)
   const card = useRef<HTMLElement>(null)
   const status = useInteractionStatus(request)
   const permission = request.browserPermission
   // 电脑操控的工具名都以 `computer_` 开头（核心不引用插件代码，标题与选项靠这个名字认）。
   const computerUse = !permission && request.toolName.startsWith('computer_')
+  // 本机审批支持一方插件注册的自定义审批卡（远程设备上的审批保持精简的「允许一次 / 拒绝」）。
+  const customContext =
+    status.location === null && !permission && !computerUse
+      ? {
+          id: request.id,
+          sessionId: request.sessionId,
+          toolName: request.toolName,
+          ...(request.callId !== undefined ? { callId: request.callId } : {}),
+          ...(request.arguments !== undefined
+            ? { arguments: request.arguments }
+            : {}),
+          ...(request.reason !== undefined ? { reason: request.reason } : {}),
+        }
+      : undefined
+  const customProvider = customContext
+    ? customProviders.find((provider) => provider.match(customContext))
+    : undefined
+  const customPresentation =
+    customProvider && customContext
+      ? customProvider.present(customContext, locale())
+      : undefined
   // 远程会话：被控端的审批协议只认「允许这一次」与「拒绝」，授权范围（本对话、始终、命令前缀）记在本机兑现不了，不给
-  const choices = status.location !== null
+  const choices: ApprovalChoice[] = status.location !== null
     ? remoteApprovalOptions(t)
     : permission
-    ? browserPermissionOptions(t, permission.kind)
-    : computerUse
-      ? computerUseOptions(t)
-      : approvalOptions(t, request.commandPrefix, request.mcpTool?.remember)
+      ? browserPermissionOptions(t, permission.kind)
+      : computerUse
+        ? computerUseOptions(t)
+        : customPresentation && customProvider
+          ? customPresentation.choices.map((choice) => ({
+              id: choice.id,
+              decision: choice.decision,
+              label: choice.label,
+              ...(choice.recommended ? { recommended: true } : {}),
+              customChoice: {
+                providerId: customProvider.id,
+                choiceId: choice.id,
+              },
+            }))
+          : approvalOptions(t, request.commandPrefix, request.mcpTool?.remember)
   const primary =
     choices.find((choice) => choice.id === 'once') ??
     choices.find(
@@ -72,26 +106,35 @@ export function ApprovalCard({
     ),
     ...(pluginAnswer ? [pluginAnswer] : []),
   ]
-  const decline = choices.find((choice) => choice.decision === 'decline')
-  const title = permission
-    ? t(
-        permission.kind === 'access'
-          ? 'chat.browserPermission.siteTitle'
-          : 'chat.browserPermission.uploadTitle',
-        { origin: permission.origin },
-      )
-    : computerUse
-      ? t('chat.computerUse.title')
-      : request.kind === 'commandExecution'
-        ? t('chat.approval.executeCommand')
-        : request.kind === 'fileChange'
-          ? t('chat.approval.writeFiles')
-          : request.mcpTool
-            ? t('chat.approval.useMcpTool', {
-                name: request.mcpTool.title,
-                server: request.mcpTool.server,
-              })
-            : t('chat.approval.useTool', { name: request.toolName })
+  const declineChoices = choices.filter(
+    (choice) => choice.decision === 'decline',
+  )
+  const decline =
+    declineChoices.find((choice) => choice.recommended) ?? declineChoices[0]
+  const declineAlternatives = declineChoices.filter(
+    (choice) => choice !== decline,
+  )
+  const title = customPresentation
+    ? customPresentation.title
+    : permission
+      ? t(
+          permission.kind === 'access'
+            ? 'chat.browserPermission.siteTitle'
+            : 'chat.browserPermission.uploadTitle',
+          { origin: permission.origin },
+        )
+      : computerUse
+        ? t('chat.computerUse.title')
+        : request.kind === 'commandExecution'
+          ? t('chat.approval.executeCommand')
+          : request.kind === 'fileChange'
+            ? t('chat.approval.writeFiles')
+            : request.mcpTool
+              ? t('chat.approval.useMcpTool', {
+                  name: request.mcpTool.title,
+                  server: request.mcpTool.server,
+                })
+              : t('chat.approval.useTool', { name: request.toolName })
   function decide(choice: ApprovalChoice) {
     if (choice.id === PLUGIN_ANSWER && suggested && pluginTrust && primary) {
       void pluginTrust.grant(suggested, 'approval.answer')
@@ -108,6 +151,7 @@ export function ApprovalCard({
       ...(choice.computerUseGrant
         ? { computerUseGrant: choice.computerUseGrant }
         : {}),
+      ...(choice.customChoice ? { customChoice: choice.customChoice } : {}),
     }
     void interactions.approve(
       request,
@@ -117,10 +161,10 @@ export function ApprovalCard({
   }
   useEffect(() => {
     setExpanded(false)
-    setMenu(false)
+    setOpenMenu(null)
   }, [request])
   useEffect(() => {
-    if (!globalKeyboardNavigation || menu || !primary || status.blocked) return
+    if (!globalKeyboardNavigation || openMenu !== null || !primary || status.blocked) return
     const keydown = (event: KeyboardEvent) => {
       // 设置页只隐藏工作区以保活资源；隐藏/inert 卡片不能继续监听全局批准键。
       if (
@@ -168,19 +212,65 @@ export function ApprovalCard({
       }
       footer={
         <>
-          {decline && (
-            <Button
-              size="icon-2xs"
-              variant="outline"
-              className="agent-interaction-button"
-              onClick={() => decide(decline)}
-            >
-              {decline.label}
-            </Button>
-          )}
+          {decline &&
+            (declineAlternatives.length ? (
+              <DropdownMenu
+                open={openMenu === 'decline'}
+                onOpenChange={(open) => setOpenMenu(open ? 'decline' : null)}
+              >
+                <div className="agent-interaction-split-button">
+                  <Button
+                    size="icon-2xs"
+                    variant="outline"
+                    className="agent-interaction-button agent-interaction-split-button-main"
+                    onClick={() => decide(decline)}
+                  >
+                    {decline.label}
+                  </Button>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      size="icon-2xs"
+                      variant="outline"
+                      className="agent-interaction-split-button-trigger agent-interaction-split-button-trigger-outline"
+                      aria-label={t('chat.approval.moreDeclineOptions')}
+                    >
+                      <IconChevronDown className="size-3.5" aria-hidden />
+                    </Button>
+                  </DropdownMenuTrigger>
+                </div>
+                <DropdownMenuContent
+                  align="end"
+                  side="top"
+                  className="w-64 max-w-[calc(100vw-1.5rem)]"
+                >
+                  {[decline, ...declineAlternatives].map((choice) => (
+                    <DropdownMenuItem
+                      key={choice.id}
+                      onSelect={() => decide(choice)}
+                    >
+                      <span className="min-w-0 flex-1 whitespace-normal break-words">
+                        {choice.label}
+                      </span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : (
+              <Button
+                size="icon-2xs"
+                variant="outline"
+                className="agent-interaction-button"
+                onClick={() => decide(decline)}
+              >
+                {decline.label}
+              </Button>
+            ))}
           {primary &&
             (alternatives.length ? (
-              <DropdownMenu open={menu} onOpenChange={setMenu}>
+              <DropdownMenu
+                open={openMenu === 'accept'}
+                onOpenChange={(open) => setOpenMenu(open ? 'accept' : null)}
+              >
                 <div className="agent-interaction-split-button">
                   <Button
                     size="icon-2xs"
@@ -285,12 +375,35 @@ export function ApprovalCard({
           )}
         </>
       )}
+      {customPresentation && (
+        <>
+          {customPresentation.meta?.map((item, index) => (
+            <p
+              key={index}
+              className={
+                'agent-interaction-meta' +
+                (item.selectable ? ' text-selectable' : '') +
+                (item.clamp ? ' agent-interaction-meta-clamp' : '')
+              }
+            >
+              {item.text}
+            </p>
+          ))}
+          {customPresentation.detail && (
+            <div className="agent-interaction-panel">
+              <pre className="agent-interaction-code text-selectable">
+                {customPresentation.detail}
+              </pre>
+            </div>
+          )}
+        </>
+      )}
       {suggested && (
         <p className="agent-interaction-meta">
           {t('chat.approval.pluginSuggests', { plugin: suggested })}
         </p>
       )}
-      {request.reason && (
+      {!customPresentation && request.reason && (
         <p className="agent-interaction-meta whitespace-pre-line text-selectable">
           {/* 电脑操控的 reason 本身就是完整句子（允许 FtAi 操控某应用？），
               不再套「原因：」前缀——那是给其他审批卡的。 */}
@@ -300,7 +413,7 @@ export function ApprovalCard({
         </p>
       )}
       {/* 电脑操控的 command 是工具参数原文（bundle_id 等），标题里已写了应用名，对用户没有信息量，不渲染。 */}
-      {!computerUse && request.command && (
+      {!customPresentation && !computerUse && request.command && (
         <div className="agent-interaction-panel">
           <pre className="agent-interaction-code text-selectable">
             {request.command}
