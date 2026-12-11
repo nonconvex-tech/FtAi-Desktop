@@ -183,18 +183,27 @@ export function createViews(runtime: Updater, messages: MessageScope) {
             ? t('sidebar.downloadingTooltip', { version: nextVersion, percent: n(progress) })
             : t('sidebar.downloadingVersionTooltip', { version: nextVersion })
           : label
+        const inner = <>
+          <IconLoader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate">{label}</span>
+          {kind === 'downloading' && progress !== null && (
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+              {n(progress / 100, { style: 'percent', maximumFractionDigits: 0 })}
+            </span>
+          )}
+        </>
         return <div className="window-no-drag px-1 pt-1">
           <Tooltip>
             <TooltipTrigger asChild>
-              <div role="status" className={STRIP_STATIC}>
-                <IconLoader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                <span className="min-w-0 flex-1 truncate">{label}</span>
-                {kind === 'downloading' && progress !== null && (
-                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {n(progress / 100, { style: 'percent', maximumFractionDigits: 0 })}
-                  </span>
-                )}
-              </div>
+              {kind === 'downloading' ? (
+                <button type="button" className={STRIP_CLICKABLE} onClick={runtime.openDialog}>
+                  {inner}
+                </button>
+              ) : (
+                <div role="status" className={STRIP_STATIC}>
+                  {inner}
+                </div>
+              )}
             </TooltipTrigger>
             <TooltipContent side="right">{tip}</TooltipContent>
           </Tooltip>
