@@ -343,6 +343,51 @@ it('构建期固化的 CHANGELOG 说明不依赖旧版 pending-release-notes，�
   expect(resolvePostUpdateReleaseNotes({ version: '0.16.1', releaseNotes: '- 缓存说明' }, '0.16.1', null, 'zh-CN', false)).toBe('- 缓存说明')
 })
 
+it('后台静默下载被用户手动查看并点「后台继续」接管后：保持后台文案、左下角展示进度且完成后立即露面', async () => {
+  vi.setSystemTime(10_000)
+  const gate = deferred<void>()
+  const storage = memoryPrefs()
+  const { runtime, begin } = setup({
+    updater: { check: vi.fn(async () => dto()), download: vi.fn(() => gate.promise) },
+    updaterOptions: { uiStorage: storage, revealDelayMs: DEFAULT_BANNER_REVEAL_DELAY_MS },
+  })
+  await begin()
+  // 1. 纯静默后台下载期间保持隐身
+  expect(runtime.getSnapshot()).toMatchObject({ status: 'downloading', downloadMode: 'silent', downloadTracked: false })
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBeNull()
+
+  // 2. 用户手动点击「检查更新」打开弹窗，随后点击「后台继续」关闭弹窗
+  await runtime.checkForUpdates(true)
+  expect(runtime.getSnapshot()).toMatchObject({ status: 'downloading', dialogOpen: true, downloadMode: 'silent', downloadTracked: true })
+  runtime.setDialogOpen(false)
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBe('downloading')
+
+  // 3. 下载完成后直接露面，不再延迟 3 小时
+  gate.resolve()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(runtime.getSnapshot()).toMatchObject({ status: 'ready-to-install', bannerRevealed: true })
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBe('ready')
+})
+
+it('设置页手动点击「检查更新」触发自动下载后，侧栏展示进度并在完成后立即露面', async () => {
+  vi.setSystemTime(20_000)
+  const gate = deferred<void>()
+  const check = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(dto())
+  const { runtime, begin } = setup({
+    updater: { check, download: vi.fn(() => gate.promise) },
+    updaterOptions: { uiStorage: memoryPrefs(), revealDelayMs: DEFAULT_BANNER_REVEAL_DELAY_MS },
+  })
+  await begin()
+  await runtime.checkInPage()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(runtime.getSnapshot()).toMatchObject({ status: 'downloading', dialogOpen: false, downloadMode: 'silent', downloadTracked: true })
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBe('downloading')
+
+  gate.resolve()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(resolveSidebarStrip(runtime.getSnapshot())).toBe('ready')
+})
+
 it('版本号比较正确识别正式版与预发布版升级', () => {
   expect(isNewerVersion('0.15.12', '0.15.11')).toBe(true)
   expect(isNewerVersion('0.15.12', '0.15.12-beta.1')).toBe(true)

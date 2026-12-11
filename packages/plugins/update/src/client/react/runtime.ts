@@ -155,7 +155,10 @@ export function createUpdater(
     checkedAt: 0,
     update: null as AppUpdateCheck | null, downloadedVersion: null as string | null,
     checkMode: 'silent' as 'silent' | 'interactive',
-    downloadMode: 'silent' as 'silent' | 'interactive', downloadedBytes: 0, totalBytes: null as number | null,
+    downloadMode: 'silent' as 'silent' | 'interactive',
+    /** 本次下载是否已被用户显式查看或触发（如手动检查、点开弹窗后「后台继续」）；为 true 时在侧栏展示进度并在完成后立即露面。 */
+    downloadTracked: false,
+    downloadedBytes: 0, totalBytes: null as number | null,
     meteredPaused: false,
     stagedAt: null as number | null,
     bannerRevealed: false,
@@ -171,7 +174,7 @@ export function createUpdater(
     preferenceError: '', internal: false,
   }
   let disposed = false, started = false, load: Promise<void> | undefined, initialize: Promise<void> | undefined
-  let checkInFlight: { revision: number; promise: Promise<void> } | undefined
+  let checkInFlight: { revision: number; promise: Promise<void>; userInitiated: boolean } | undefined
   let downloadInFlight: Promise<void> | undefined, installInFlight: Promise<void> | undefined
   let identityRevision = 0, identityReady = -1, identityWrites = Promise.resolve()
   let preferenceWrites = Promise.resolve(), autoRevision = 0, channelRevision = 0
@@ -343,16 +346,26 @@ export function createUpdater(
       if (!disposed && checkAfter && revision === identityRevision && identityReady === revision) await executeCheck(false)
     })
   }
-  function executeCheck(interactive: boolean): Promise<void> {
+  function executeCheck(interactive: boolean, trackAutoDownload = false): Promise<void> {
     if (disposed || !updater || identityReady !== identityRevision) return Promise.resolve()
-    if (['downloading', 'installing', 'restarting'].includes(state.status)) return Promise.resolve()
+    if (['downloading', 'installing', 'restarting'].includes(state.status)) {
+      if ((interactive || trackAutoDownload) && state.status === 'downloading' && !state.downloadTracked) {
+        patch({ downloadTracked: true })
+      }
+      return Promise.resolve()
+    }
     if (checkInFlight) {
       const previous = checkInFlight
+      if (interactive || trackAutoDownload) {
+        previous.userInitiated = true
+        if (interactive && state.checkMode !== 'interactive') patch({ checkMode: 'interactive' })
+      }
       return previous.promise.then(() => {
-        if (!disposed && previous.revision !== identityRevision) return executeCheck(interactive)
+        if (!disposed && previous.revision !== identityRevision) return executeCheck(interactive, trackAutoDownload)
       })
     }
     const revision = identityRevision
+    const entry = { revision, promise: Promise.resolve(), userInitiated: interactive || trackAutoDownload }
     // 先登记 Promise 再调用端口，同步抛错与组件同时点击也不会重复检查。
     const task = Promise.resolve().then(async () => {
       if (disposed) return
@@ -361,23 +374,25 @@ export function createUpdater(
       try {
         const update = await updater.check()
         if (disposed || revision !== identityRevision) return
+        const userInitiated = entry.userInitiated
+        const isInteractiveCheck = interactive || state.checkMode === 'interactive'
         if (!update) {
           clearRevealTimer()
-          patch({ update: null, downloadedVersion: null, meteredPaused: false, stagedAt: null, bannerRevealed: false, status: 'latest', checkedAt: Date.now() })
+          patch({ update: null, downloadedVersion: null, downloadTracked: false, meteredPaused: false, stagedAt: null, bannerRevealed: false, status: 'latest', checkedAt: Date.now() })
         } else if (state.downloadedVersion === update.version) {
           // 包由主进程保管，复查同一版本时保留已下载状态，但接收最新的强制更新决策；手动复查立即揭开延迟提示。
           patch({ update, currentVersion: update.currentVersion, meteredPaused: false, status: 'ready-to-install', ...(update.action === 'forced' ? { dialogOpen: true } : {}) })
-          if (interactive || update.action === 'forced') armBannerReveal(update.version, true)
+          if (userInitiated || update.action === 'forced') armBannerReveal(update.version, true)
         } else {
-          patch({ update, currentVersion: update.currentVersion, downloadedVersion: null, meteredPaused: false, stagedAt: null, bannerRevealed: false, status: 'available' })
-          if (!interactive && update.action === 'forced') void startDownload(false)
-          else if (!interactive && state.autoDownload) {
+          patch({ update, currentVersion: update.currentVersion, downloadedVersion: null, downloadTracked: false, meteredPaused: false, stagedAt: null, bannerRevealed: false, status: 'available' })
+          if (!isInteractiveCheck && update.action === 'forced') void startDownload(false, userInitiated)
+          else if (!isInteractiveCheck && state.autoDownload) {
             let metered = false
             try { metered = await updater.isMeteredNetwork() }
             catch (error) { if (!disposed) logger.warn('network cost check failed, proceeding with download', error) }
             if (disposed || revision !== identityRevision || state.update !== update || !state.autoDownload) return
             if (metered) patch({ meteredPaused: true })
-            else void startDownload(false)
+            else void startDownload(false, userInitiated)
           }
         }
         logger.info('check completed', { updateAvailable: update !== null })
@@ -389,27 +404,45 @@ export function createUpdater(
       } finally { if (!disposed) lastCheckAt = Date.now() }
     })
     const promise = task.finally(() => { if (checkInFlight?.promise === promise) checkInFlight = undefined })
-    checkInFlight = { revision, promise }
+    entry.promise = promise
+    checkInFlight = entry
     return promise
   }
-  async function checkForUpdates(interactive = false) {
+  async function checkForUpdates(interactive = false, trackAutoDownload = false) {
     if (disposed) return
-    if (interactive) patch({ dialogOpen: true })
+    if (interactive) {
+      patch({
+        dialogOpen: true,
+        ...(state.status === 'downloading' ? { downloadTracked: true } : {}),
+        ...(state.status === 'checking' ? { checkMode: 'interactive' } : {}),
+      })
+      if (state.status === 'ready-to-install' && state.update && !state.bannerRevealed) {
+        armBannerReveal(state.update.version, true)
+      }
+    } else if (trackAutoDownload) {
+      if (state.status === 'downloading' && !state.downloadTracked) patch({ downloadTracked: true })
+      if (state.status === 'ready-to-install' && state.update && !state.bannerRevealed) {
+        armBannerReveal(state.update.version, true)
+      }
+    }
     if (!updater) { if (interactive) fail('check', 'error.desktopOnly'); return }
     await loadPreferences()
     await identityWrites
     if (!disposed && identityReady !== identityRevision) await synchronizeIdentity(false)
-    if (!disposed) await executeCheck(interactive)
+    if (!disposed) await executeCheck(interactive, trackAutoDownload)
   }
-  /** 设置页里的检查：结果只留在页内，不弹窗；有新版本时和后台检查一样按「自动下载更新」处理。 */
+  /** 设置页里的检查：结果只留在页内，不弹窗；有新版本时和后台检查一样按「自动下载更新」处理，并显式接管侧栏进度与就绪露面。 */
   async function checkInPage() {
     if (disposed) return
     if (!updater) { fail('check', 'error.desktopOnly'); return }
-    await checkForUpdates()
+    await checkForUpdates(false, true)
   }
-  function startDownload(interactive = false): Promise<void> {
+  function startDownload(interactive = false, tracked = interactive): Promise<void> {
     if (disposed || !updater || !state.update) return Promise.resolve()
-    if (downloadInFlight) return downloadInFlight
+    if (downloadInFlight) {
+      if ((interactive || tracked) && !state.downloadTracked) patch({ downloadTracked: true })
+      return downloadInFlight
+    }
     if (['ready-to-install', 'installing', 'restarting'].includes(state.status)) return Promise.resolve()
     const update = state.update
     const task = Promise.resolve().then(async () => {
@@ -417,6 +450,7 @@ export function createUpdater(
       patch({
         status: 'downloading',
         downloadMode: interactive ? 'interactive' : 'silent',
+        downloadTracked: interactive || tracked,
         meteredPaused: false,
         errorKey: '',
         errorDetail: '',
@@ -445,21 +479,23 @@ export function createUpdater(
           releaseNotes: update.releaseNotes ?? null,
           rawJson: update.rawJson,
         })
+        const revealImmediately = interactive || state.downloadTracked || update.action === 'forced'
         patch({
           status: 'ready-to-install',
           downloadedVersion: update.version,
+          downloadTracked: false,
           downloadedBytes: state.totalBytes ?? state.downloadedBytes,
           ...(update.action === 'forced' ? { dialogOpen: true } : {}),
         })
-        armBannerReveal(update.version, interactive || update.action === 'forced')
+        armBannerReveal(update.version, revealImmediately)
         logger.info('download completed, ready to install', { version: update.version })
         track('download.success', { to_version: update.version, action: update.action, mode: interactive ? 'interactive' : 'silent' })
       } catch (error) {
         if (disposed) return
         logger.warn('download failed', error)
         track('download.fail', { to_version: update.version, action: update.action, mode: interactive ? 'interactive' : 'silent' })
-        if (interactive) fail('download', 'error.installFailed', error)
-        else patch({ status: 'available' })
+        if (interactive || state.dialogOpen) fail('download', 'error.installFailed', error)
+        else patch({ status: 'available', downloadTracked: false })
       } finally { stop?.(); if (unlistenProgress === stop) unlistenProgress = undefined }
     })
     const promise = task.finally(() => { if (downloadInFlight === promise) downloadInFlight = undefined })
@@ -616,6 +652,7 @@ export function createUpdater(
     downloadAndInstall, retry, setDialogOpen,
     openDialog() {
       if (disposed || !state.update) return
+      if (state.status === 'downloading' && !state.downloadTracked) patch({ downloadTracked: true })
       if (state.status === 'error') patch({ status: state.errorStage === 'install' && state.downloadedVersion === state.update.version ? 'ready-to-install' : 'available', errorKey: '', errorDetail: '' })
       setDialogOpen(true)
     },
@@ -686,7 +723,7 @@ export function resolveSidebarStrip(state: UpdateSnapshot): SidebarStripKind {
   if (state.status === 'installing' || state.status === 'restarting') return 'installing'
   if (state.waitingForIdle && state.status === 'ready-to-install' && state.update) return 'waiting-idle'
   if (state.status === 'checking') return state.checkMode === 'interactive' ? 'checking' : null
-  if (state.status === 'downloading') return state.downloadMode === 'interactive' ? 'downloading' : null
+  if (state.status === 'downloading') return state.downloadMode === 'interactive' || state.downloadTracked ? 'downloading' : null
   if (state.status === 'ready-to-install' && state.update) {
     if (state.installFailedVersion === state.update.version) return 'failed'
     if (state.update.action === 'forced' || state.bannerRevealed) return 'ready'
