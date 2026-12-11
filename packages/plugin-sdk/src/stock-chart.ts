@@ -198,6 +198,8 @@ export interface StockChartProps extends StockChartDrawingProps {
   /** 读屏用的图表说明。 */
   description: string;
   previousClose?: Decimal | null | undefined;
+  /** 价格的小数位数：头部、十字线、价格轴与最新价标签，缺省 2；ETF 等最小报价单位 0.001 元的品种传 3。 */
+  pricePrecision?: number | undefined;
   /** 流通股本，算换手率用。 */
   floatShares?: Decimal | null | undefined;
   /** 列表里的小图：不画坐标轴与十字线。 */

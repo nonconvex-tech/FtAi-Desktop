@@ -157,10 +157,10 @@ function toChartBar(candle: StockCandlestick): ChartBar {
 }
 
 const chartTime = (time: number) => time as UTCTimestamp;
-const formatPrice = (value: number | null | undefined) =>
+const formatPrice = (value: number | null | undefined, digits: number) =>
   value === null || value === undefined || !Number.isFinite(value)
     ? "—"
-    : value.toFixed(2);
+    : value.toFixed(digits);
 /** 主图叠加指标按组成一行：各条均线同一行，其余指标各自一行。 */
 function overlayGroup(line: StockIndicatorLine): IndicatorInfoKey {
   if (line.indicator.startsWith("EMA")) return "EMA";
@@ -312,11 +312,11 @@ export function createLightweightChartController(
       const change = close - base;
       const sign = change > 0 ? "+" : "";
       ohlc = {
-        open: formatPrice(candle.open.toNumber()),
-        high: formatPrice(candle.high.toNumber()),
-        low: formatPrice(candle.low.toNumber()),
-        close: formatPrice(close),
-        change: `${sign}${change.toFixed(2)} (${sign}${base === 0 ? "0.00" : ((change / base) * 100).toFixed(2)}%)`,
+        open: formatPrice(candle.open.toNumber(), props.pricePrecision),
+        high: formatPrice(candle.high.toNumber(), props.pricePrecision),
+        low: formatPrice(candle.low.toNumber(), props.pricePrecision),
+        close: formatPrice(close, props.pricePrecision),
+        change: `${sign}${change.toFixed(props.pricePrecision)} (${sign}${base === 0 ? "0.00" : ((change / base) * 100).toFixed(2)}%)`,
         direction: change < 0 ? "down" : "up",
       };
     }
@@ -327,7 +327,7 @@ export function createLightweightChartController(
         const items = groups.get(group) ?? [];
         items.push({
           label: stockIndicatorLineLabel(text.t, line),
-          value: formatPrice(lineValue(line, index)),
+          value: formatPrice(lineValue(line, index), props.pricePrecision),
           color: themeColor(lineColorVariable(line.indicator, line.line)),
         });
         groups.set(group, items);
@@ -445,7 +445,8 @@ export function createLightweightChartController(
       priceLineVisible: true,
       lastValueVisible: true,
       priceLineStyle: library.LineStyle.Dotted,
-      priceFormat: { type: "price" as const, precision: 2, minMove: 0.01 },
+      // 价格轴刻度与最新价标签按品种位数（ETF 三位）。
+      priceFormat: { type: "price" as const, precision: props.pricePrecision, minMove: 10 ** -props.pricePrecision },
     };
     const up = themeColor("--tv-up");
     const down = themeColor("--tv-down");
@@ -1088,7 +1089,8 @@ export function createLightweightChartController(
       if (indicatorsChanged) createIndicators();
       if ((zoomChanged || rangeChanged) && chart) applyInitialWindow();
       model = createStockChartModel(props, text, geometry);
-      if (chart && props.chartStyle !== mainStyle) createMain();
+      // 价格位数随品种变化时重建主图系列，价格轴与最新价标签才换精度。
+      if (chart && (props.chartStyle !== mainStyle || next.pricePrecision !== previous.pricePrecision)) createMain();
       else if (
         next.series !== previous.series ||
         intervalChanged ||

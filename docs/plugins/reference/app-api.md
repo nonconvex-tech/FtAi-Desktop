@@ -230,6 +230,7 @@ interface StockChartCandle {
 | `series`                                       | 必填，分时点或 K 线数据                                   |
 | `description`                                  | 必填，屏幕阅读器朗读的图表说明                            |
 | `previousClose?`                               | 昨收价                                                    |
+| `pricePrecision?`                              | 价格的小数位数：头部、十字线、价格轴与最新价标签，缺省 2；ETF 等最小报价单位 0.001 元的品种传 3 |
 | `compact?`                                     | 列表中的小图，不绘制坐标轴和十字线                        |
 | `fill?`                                        | 高度随容器伸缩，默认是固定高度                            |
 | `detail?`、`detailName?`、`detailPeriod?`      | 详情样式，在图表上方显示名称、周期和当前数据点的数值      |
