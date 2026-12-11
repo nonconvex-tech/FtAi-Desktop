@@ -64,6 +64,7 @@ import {
   getWatchlistHeatClass,
   getWatchlistHeatTier,
   MARKET_PERIOD_HEAT_TIERS,
+  watchlistPriceDigits,
 } from "../lib/watchlist-format.ts";
 import {
   formatWatchlistName,
@@ -204,6 +205,7 @@ const MarketRow = memo(function MarketRow({
           marketColumnValue(column, info),
           column.format,
           "signed" in column,
+          watchlistPriceDigits(info?.type),
         )
       : "";
   }
@@ -973,6 +975,7 @@ function MarketConstituents({
                     </button>
                   </td>
                   <td className={cn("text-right", getChangeRateClass(item.change_rate))}>
+                    {/* 相关股票、成分股接口不带品种，这些都是个股，按默认两位。 */}
                     {formatClose(item.close)}
                   </td>
                   <td className={cn("text-right", getChangeRateClass(item.change_rate))}>

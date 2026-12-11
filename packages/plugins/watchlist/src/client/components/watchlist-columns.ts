@@ -27,16 +27,16 @@ export type WatchlistDetailColumn = {
 
 /** 列表 detail 列与详情标签页「行情数据」板块共用同一份字段标签、格式与着色规则，避免两处漂移。 */
 export const watchlistDetailColumns: readonly WatchlistDetailColumn[] = [
-  { key: 'change', labelKey: 'columns.changeAmount', format: 'number', colorRule: 'value-change', width: 70 },
-  { key: 'prev_close', labelKey: 'columns.previousClose', format: 'number', width: 70 },
-  { key: 'open', labelKey: 'columns.open', format: 'number', colorRule: 'prev-close', width: 70 },
-  { key: 'high', labelKey: 'columns.high', format: 'number', colorRule: 'prev-close', width: 70 },
-  { key: 'low', labelKey: 'columns.low', format: 'number', colorRule: 'prev-close', width: 70 },
-  { key: 'avg', labelKey: 'columns.average', format: 'number', colorRule: 'prev-close', width: 70 },
+  { key: 'change', labelKey: 'columns.changeAmount', format: 'price', colorRule: 'value-change', width: 70 },
+  { key: 'prev_close', labelKey: 'columns.previousClose', format: 'price', width: 70 },
+  { key: 'open', labelKey: 'columns.open', format: 'price', colorRule: 'prev-close', width: 70 },
+  { key: 'high', labelKey: 'columns.high', format: 'price', colorRule: 'prev-close', width: 70 },
+  { key: 'low', labelKey: 'columns.low', format: 'price', colorRule: 'prev-close', width: 70 },
+  { key: 'avg', labelKey: 'columns.average', format: 'price', colorRule: 'prev-close', width: 70 },
   { key: 'amplitude', labelKey: 'columns.amplitude', format: 'percent', width: 70 },
   // 涨跌停价相对昨收着色，与最高 / 最低一致：涨停恒红、跌停恒绿，不随当日涨跌翻转。
-  { key: 'limit_up', labelKey: 'columns.limitUp', format: 'number', colorRule: 'prev-close', width: 70 },
-  { key: 'limit_down', labelKey: 'columns.limitDown', format: 'number', colorRule: 'prev-close', width: 70 },
+  { key: 'limit_up', labelKey: 'columns.limitUp', format: 'price', colorRule: 'prev-close', width: 70 },
+  { key: 'limit_down', labelKey: 'columns.limitDown', format: 'price', colorRule: 'prev-close', width: 70 },
   // 列表接口返回股数；与图表领域模型一致，展示统一换算为手。
   { key: 'volume', labelKey: 'columns.volume', format: 'lots', width: 70 },
   { key: 'turnover', labelKey: 'columns.turnover', format: 'compact', width: 70 },

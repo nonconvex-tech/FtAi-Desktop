@@ -27,6 +27,7 @@ import {
   getChangeRateClass,
   getWatchlistHeatTier,
   parseWatchlistNumber,
+  watchlistPriceDigits,
 } from "../lib/watchlist-format.ts";
 import {
   watchlistAriaSort,
@@ -505,7 +506,7 @@ export function MultiColumn({
                           getChangeRateClass(item.change_rate)
                         }
                       >
-                        {formatClose(item.close)}
+                        {formatClose(item.close, watchlistPriceDigits(item.type))}
                       </td>
                       <td
                         className={
@@ -513,7 +514,7 @@ export function MultiColumn({
                           getChangeRateClass(parseWatchlistNumber(item.change))
                         }
                       >
-                        {formatWatchlistValue(item.change, "number")}
+                        {formatWatchlistValue(item.change, "price", false, watchlistPriceDigits(item.type))}
                       </td>
                       <td
                         data-heat-column=""

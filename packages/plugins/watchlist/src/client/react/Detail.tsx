@@ -41,6 +41,7 @@ import {
 import { minuteInitialCandles } from "../lib/candle-pager.ts";
 import { exDividendMarks } from "../lib/ex-dividend-marks.ts";
 import { showsIntradayVwap } from "../lib/intraday-quote.ts";
+import { watchlistPriceDigits } from "../lib/watchlist-format.ts";
 import {
   useEnvironment,
   useMessages,
@@ -882,6 +883,7 @@ export function Detail({
         name={name}
         day={dayIntraday?.candle ?? null}
         week={!!dayIntraday?.week}
+        pricePrecision={watchlistPriceDigits(security.info.data?.type)}
         showVwap={
           security.info.status === "ready" &&
           showsIntradayVwap(security.info.data)
