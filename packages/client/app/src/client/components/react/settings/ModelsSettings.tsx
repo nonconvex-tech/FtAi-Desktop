@@ -34,6 +34,7 @@ import {
   findProviderPreset,
   newProviderDetail,
   parseNewProviderDetail,
+  previewEndpointUrl,
   resolveBrandPreset,
   type ProviderPreset,
   type ProviderRegion,
@@ -384,6 +385,10 @@ function ProviderEditor() {
   } catch {
     // 地址还没填完，名称占位退回示例
   }
+  const localEndpoint = preset?.local ? editor.endpoints[0] : undefined;
+  const localPreview = localEndpoint
+    ? previewEndpointUrl(localEndpoint.api, localEndpoint.baseUrl)
+    : null;
   // 服务有几个协议时每个模型要选走哪个；只有一个时不露出。行上只标不走第一个协议的，几百个模型时不满屏都是标记
   const protocols = editor.endpoints.length > 1 ? editor.endpoints.map((endpoint) => endpoint.api) : [],
     primary = editor.endpoints[0]?.api;
@@ -545,15 +550,11 @@ function ProviderEditor() {
         </Button>
       }
     >
-      {/* 云端服务商预设的地址与协议是定的，只要用户填 Key；多方案/多区域品牌在顶部切换变体，地址实时写在说明里 */}
+      {/* 云端服务商预设的地址与协议是定的，只要用户填 Key；多方案/多区域品牌在顶部切换变体，下方实时预览实际请求地址 */}
       {preset && !preset.local ? (
         <SettingsGroup
           variant="form"
           title={t("settings.providers.editor.connectionTitle")}
-          // 预设可能有几个地址（OpenRouter 每种协议一个），说明只写域名
-          description={t("settings.providers.editor.presetEndpoint", {
-            url: host,
-          })}
         >
           {planOptions.length > 0 && preset.plan && (
             <Field label={t("settings.providers.editor.plan")}>
@@ -599,6 +600,32 @@ function ProviderEditor() {
               />
             </Field>
           )}
+          <Field label={t("settings.providers.editor.requestUrl")}>
+            <div className="grid gap-1">
+              {editor.endpoints.map((endpoint) => {
+                const preview = previewEndpointUrl(
+                  endpoint.api,
+                  endpoint.baseUrl,
+                );
+                if (!preview) return null;
+                return (
+                  <div
+                    key={endpoint.api}
+                    className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs"
+                  >
+                    {editor.endpoints.length > 1 && (
+                      <span className="shrink-0 text-muted-foreground">
+                        {PROTOCOL_LABELS[endpoint.api]}
+                      </span>
+                    )}
+                    <code className="break-all font-mono text-foreground select-all">
+                      {preview}
+                    </code>
+                  </div>
+                );
+              })}
+            </div>
+          </Field>
           {apiKeyField}
         </SettingsGroup>
       ) : (
@@ -627,6 +654,13 @@ function ProviderEditor() {
                 placeholder={preset.endpoints[0].baseUrl}
                 autoComplete="off"
               />
+              {localPreview && (
+                <p className="break-all font-mono text-xs text-muted-foreground select-all">
+                  {t("settings.providers.editor.requestUrlInline", {
+                    url: localPreview,
+                  })}
+                </p>
+              )}
             </Field>
           ) : (
             <EndpointsField
@@ -1092,47 +1126,61 @@ function EndpointsField({
       }
     >
       <div className="grid gap-2">
-        {endpoints.map((endpoint, index) => (
-          <div key={index} className="flex items-center gap-2">
-            <Select
-              className="w-48 shrink-0"
-              value={endpoint.api}
-              onValueChange={(value) =>
-                change(index, { api: value as ProviderProtocol })
-              }
-              aria-label={t("settings.providers.editor.endpointProtocol", {
-                index: index + 1,
-              })}
-              options={PROTOCOLS.filter(
-                (api) => api === endpoint.api || unused.includes(api),
-              ).map((value) => ({ value, label: PROTOCOL_LABELS[value] }))}
-            />
-            <Input
-              className="flex-1"
-              value={endpoint.baseUrl}
-              onChange={(event) =>
-                change(index, { baseUrl: event.target.value })
-              }
-              aria-label={t("settings.providers.editor.endpointUrl", {
-                index: index + 1,
-              })}
-              placeholder={ENDPOINT_PLACEHOLDERS[endpoint.api]}
-              autoComplete="off"
-            />
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className={cn(endpoints.length === 1 && "invisible")}
-              disabled={endpoints.length === 1}
-              aria-label={t("settings.providers.editor.removeEndpoint", {
-                index: index + 1,
-              })}
-              onClick={() => onChange(endpoints.filter((_, i) => i !== index))}
-            >
-              <IconTrash className="size-4 text-muted-foreground hover:text-destructive" />
-            </Button>
-          </div>
-        ))}
+        {endpoints.map((endpoint, index) => {
+          const preview = previewEndpointUrl(endpoint.api, endpoint.baseUrl);
+          return (
+            <div key={index} className="grid gap-1">
+              <div className="flex items-center gap-2">
+                <Select
+                  className="w-48 shrink-0"
+                  value={endpoint.api}
+                  onValueChange={(value) =>
+                    change(index, { api: value as ProviderProtocol })
+                  }
+                  aria-label={t("settings.providers.editor.endpointProtocol", {
+                    index: index + 1,
+                  })}
+                  options={PROTOCOLS.filter(
+                    (api) => api === endpoint.api || unused.includes(api),
+                  ).map((value) => ({ value, label: PROTOCOL_LABELS[value] }))}
+                />
+                <Input
+                  className="flex-1"
+                  value={endpoint.baseUrl}
+                  onChange={(event) =>
+                    change(index, { baseUrl: event.target.value })
+                  }
+                  aria-label={t("settings.providers.editor.endpointUrl", {
+                    index: index + 1,
+                  })}
+                  placeholder={ENDPOINT_PLACEHOLDERS[endpoint.api]}
+                  autoComplete="off"
+                />
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  className={cn(endpoints.length === 1 && "invisible")}
+                  disabled={endpoints.length === 1}
+                  aria-label={t("settings.providers.editor.removeEndpoint", {
+                    index: index + 1,
+                  })}
+                  onClick={() =>
+                    onChange(endpoints.filter((_, i) => i !== index))
+                  }
+                >
+                  <IconTrash className="size-4 text-muted-foreground hover:text-destructive" />
+                </Button>
+              </div>
+              {preview && (
+                <p className="break-all font-mono text-xs text-muted-foreground select-all">
+                  {t("settings.providers.editor.requestUrlInline", {
+                    url: preview,
+                  })}
+                </p>
+              )}
+            </div>
+          );
+        })}
       </div>
     </Field>
   );

@@ -1,4 +1,8 @@
-import type { CustomProviderModel, ProviderEndpoint } from "@/types/provider";
+import type {
+  CustomProviderModel,
+  ProviderEndpoint,
+  ProviderProtocol,
+} from "@/types/provider";
 
 /** 目录卡片分组：云端服务商与本机推理服务（末尾固定附带「其他兼容服务」）。 */
 export type ProviderCatalogGroup = "cloud" | "local";
@@ -609,6 +613,42 @@ export function findProviderPreset(
         normalizeBaseUrl(preset.endpoints[0].baseUrl) === key,
     ) ?? null
   );
+}
+
+/**
+ * 预览按宿主真实规则拼接出的模型请求地址（与 Rust 宿主 `ftai_llm::endpoint` 保持一致）：
+ * - 仅对合法 `http://` / `https://` 地址生成预览，忽略首尾空白与末尾斜杠；
+ * - OpenAI Chat Completions：`{base}/chat/completions`；
+ * - OpenAI Responses：`{base}/responses`；
+ * - Anthropic Messages：末尾已有 `/v1` 时 `{base}/messages`，否则 `{base}/v1/messages`；
+ * - Google Gemini API：`{base}/models/{model}:streamGenerateContent?alt=sse`。
+ */
+export function previewEndpointUrl(
+  api: ProviderProtocol,
+  baseUrl: string,
+): string | null {
+  const trimmed = baseUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:")
+      return null;
+  } catch {
+    return null;
+  }
+  const base = trimmed.replace(/\/+$/, "");
+  switch (api) {
+    case "openai-completions":
+      return `${base}/chat/completions`;
+    case "openai-responses":
+      return `${base}/responses`;
+    case "anthropic-messages":
+      return base.endsWith("/v1")
+        ? `${base}/messages`
+        : `${base}/v1/messages`;
+    case "google-generative-ai":
+      return `${base}/models/{model}:streamGenerateContent?alt=sse`;
+  }
 }
 
 const NEW_PROVIDER_DETAIL = "__new__:";

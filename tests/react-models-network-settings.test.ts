@@ -15,6 +15,7 @@ import {
   brandRegionOptions,
   defaultBrandPreset,
   findProviderPreset,
+  previewEndpointUrl,
   resolveBrandPreset,
   type ProviderPreset,
 } from "@/lib/provider-presets";
@@ -295,6 +296,30 @@ it("按品牌聚合选默认变体与切换方案/区域：按语言优先区域
   expect(f.model.store.getState().connection).toBe("unknown");
   f.dispose();
 });
+it("按宿主协议规则预览拼接后的请求地址，非法或空地址返回 null", () => {
+  expect(
+    previewEndpointUrl("openai-completions", "https://api.z.ai/api/coding/paas/v4/"),
+  ).toBe("https://api.z.ai/api/coding/paas/v4/chat/completions");
+  expect(previewEndpointUrl("openai-responses", "https://api.openai.com/v1")).toBe(
+    "https://api.openai.com/v1/responses",
+  );
+  expect(previewEndpointUrl("anthropic-messages", "https://api.anthropic.com/")).toBe(
+    "https://api.anthropic.com/v1/messages",
+  );
+  expect(previewEndpointUrl("anthropic-messages", "https://gw.test/v1/")).toBe(
+    "https://gw.test/v1/messages",
+  );
+  expect(
+    previewEndpointUrl(
+      "google-generative-ai",
+      "https://generativelanguage.googleapis.com/v1beta/",
+    ),
+  ).toBe(
+    "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse",
+  );
+  expect(previewEndpointUrl("openai-completions", "")).toBeNull();
+  expect(previewEndpointUrl("openai-completions", "file:///tmp")).toBeNull();
+});
 it("认回预设要第一个地址的协议与地址都对上：第一个是 OpenRouter 的 Anthropic 接口的按自定义服务", async () => {
   const f = modelsFixture();
   vi.mocked(f.services.provider.listCustomProviders).mockResolvedValueOnce([
@@ -395,6 +420,30 @@ it("已接入的预设服务打开时换上预设现在的地址；删掉一个�
   // 改了地址，上次的连接结论作废
   expect(f.model.store.getState().connection).toBe("unknown");
   f.dispose();
+});
+it("按宿主协议规则预览拼接后的请求地址，非法或空地址返回 null", () => {
+  expect(
+    previewEndpointUrl("openai-completions", "https://api.z.ai/api/coding/paas/v4/"),
+  ).toBe("https://api.z.ai/api/coding/paas/v4/chat/completions");
+  expect(previewEndpointUrl("openai-responses", "https://api.openai.com/v1")).toBe(
+    "https://api.openai.com/v1/responses",
+  );
+  expect(previewEndpointUrl("anthropic-messages", "https://api.anthropic.com/")).toBe(
+    "https://api.anthropic.com/v1/messages",
+  );
+  expect(previewEndpointUrl("anthropic-messages", "https://gw.test/v1/")).toBe(
+    "https://gw.test/v1/messages",
+  );
+  expect(
+    previewEndpointUrl(
+      "google-generative-ai",
+      "https://generativelanguage.googleapis.com/v1beta/",
+    ),
+  ).toBe(
+    "https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse",
+  );
+  expect(previewEndpointUrl("openai-completions", "")).toBeNull();
+  expect(previewEndpointUrl("openai-completions", "file:///tmp")).toBeNull();
 });
 it("自定义请求头：照保存的列出，获取模型与保存都带上，空名字的行不算", async () => {
   const f = modelsFixture();
