@@ -13,9 +13,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   FeaturePage,
+  HoverCard,
+  HoverCardContent,
+  HoverCardTrigger,
   Input,
   SettingsGroup,
-  SettingsRow,
   Switch,
   Tooltip,
   TooltipContent,
@@ -43,6 +45,7 @@ import {
   IconDeviceMobile,
   IconDots,
   IconFolderPlus,
+  IconInfoCircle,
   IconLoader2,
   IconMessagePlus,
   IconPlugConnectedX,
@@ -108,6 +111,109 @@ function MetaChip({ children, mono = false, tone = 'muted' }: { children: ReactN
   return (
     <span className={`inline-flex h-5 shrink-0 items-center gap-1 rounded-full px-2 text-2xs font-medium ${mono ? 'font-mono tabular-nums' : ''} ${toneClass}`}>
       {children}
+    </span>
+  )
+}
+
+interface DetailRow {
+  label: string
+  value: ReactNode
+  mono?: boolean
+}
+
+/**
+ * 轻量说明图标悬停卡：将分组说明、设置项解释与配对指引收入 HoverCard，降低常驻文字噪音。
+ */
+function InfoHoverHint({
+  label,
+  children,
+  align = 'start',
+}: {
+  label: string
+  children: ReactNode
+  align?: 'start' | 'center' | 'end'
+}) {
+  return (
+    <HoverCard openDelay={180} closeDelay={120}>
+      <HoverCardTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          className="soft-ring inline-flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground/70 hover:bg-accent hover:text-foreground focus-visible:soft-ring-active"
+        >
+          <IconInfoCircle className="size-3.5" aria-hidden="true" />
+        </button>
+      </HoverCardTrigger>
+      <HoverCardContent
+        side="bottom"
+        align={align}
+        sideOffset={6}
+        className="feature-hover-card text-selectable text-xs leading-5 text-muted-foreground"
+      >
+        {children}
+      </HoverCardContent>
+    </HoverCard>
+  )
+}
+
+/**
+ * 设备详情悬停卡：页面主行仅保留设备名与核心状态，系统/架构/版本/IP/连接时间/工作区统计等必要信息
+ * 统一在悬停或键盘聚焦设备区域时以结构化键值对呈现，不与右侧操作按钮和下拉菜单冲突。
+ */
+function DeviceDetailHoverCard({
+  title,
+  badge,
+  rows,
+  footer,
+  children,
+}: {
+  title: string
+  badge?: ReactNode
+  rows: readonly DetailRow[]
+  footer?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <HoverCard openDelay={220} closeDelay={120}>
+      <HoverCardTrigger asChild>{children}</HoverCardTrigger>
+      <HoverCardContent
+        side="bottom"
+        align="start"
+        sideOffset={8}
+        className="feature-hover-card text-selectable"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <span className="min-w-0 break-all text-xs font-semibold leading-5 text-foreground">{title}</span>
+          {badge}
+        </div>
+        {rows.length > 0 && (
+          <dl className="mt-2.5 grid grid-cols-[auto_1fr] items-baseline gap-x-3.5 gap-y-1.5 border-t border-border/60 pt-2.5 text-xs">
+            {rows.map((row) => (
+              <div key={row.label} className="contents">
+                <dt className="shrink-0 text-2xs text-muted-foreground">{row.label}</dt>
+                <dd className={`min-w-0 break-all text-right text-xs text-foreground ${row.mono ? 'font-mono tabular-nums' : 'tabular-nums'}`}>
+                  {row.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        {footer && (
+          <div className="mt-2.5 border-t border-border/60 pt-2 text-2xs leading-4 text-muted-foreground">
+            {footer}
+          </div>
+        )}
+      </HoverCardContent>
+    </HoverCard>
+  )
+}
+
+/** 格式化相对时间与完整时间戳，供 HoverCard 展示完整时间上下文。 */
+function TimeDetail({ time }: { time: { text: string; full: string } }) {
+  return (
+    <span className="inline-flex flex-col items-end">
+      <span>{time.text}</span>
+      <span className="text-2xs text-muted-foreground">{time.full}</span>
     </span>
   )
 }
@@ -233,7 +339,7 @@ function InlinePairingCard({
 
 /**
  * 同账号下可添加设备列表（在「设备」主页底部与「添加设备」子视图共用）：
- * 在线设备直接展示一键添加，离线设备默认折叠并展示上次在线时间。
+ * 主行仅保留设备名、在线状态与添加动作；系统/架构/版本与上次在线时间退入 HoverCard。
  */
 function AccountDiscoverSection({
   scope,
@@ -265,55 +371,59 @@ function AccountDiscoverSection({
     const osText = osLabel(t, device.os)
     const archText = archLabel(t, device.arch)
     const lastSeen = device.lastOnlineAt ? sinceLabel(messages, device.lastOnlineAt) : null
-    const specs = [
-      osText ? (archText ? `${osText} · ${archText}` : osText) : '',
-      device.appVersion ? t('center.version', { version: device.appVersion }) : '',
-    ].filter(Boolean)
+    const systemText = osText ? (archText ? `${osText} · ${archText}` : osText) : archText
+
+    const detailRows: DetailRow[] = []
+    if (systemText) detailRows.push({ label: t('detail.system'), value: systemText })
+    if (device.appVersion) detailRows.push({ label: t('detail.version'), value: t('center.version', { version: device.appVersion }), mono: true })
+    if (!device.online && lastSeen) {
+      detailRows.push({ label: t('detail.lastOnline'), value: <TimeDetail time={lastSeen} /> })
+    }
+
     return (
-      <div key={device.id} className="flex items-center gap-3 px-4.5 py-3" data-addable-device={device.id}>
-        <DeviceGlyph os={device.os} />
+      <div key={device.id} className="flex items-center gap-3 px-4.5 py-2.5" data-addable-device={device.id}>
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="settings-row-title truncate font-medium text-foreground" title={name}>{name}</span>
-            {specs.length > 0 && (
-              <span className="truncate text-2xs tabular-nums text-muted-foreground">{specs.join(' · ')}</span>
-            )}
-          </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-            {device.online ? (
-              <>
-                <span className="size-1.5 shrink-0 rounded-full bg-status-online" aria-hidden="true" />
-                <span>{t('connected.online')}</span>
-              </>
-            ) : (
-              <>
-                <span className="size-1.5 shrink-0 rounded-full bg-status-idle" aria-hidden="true" />
-                <span>{t('connected.offline')}</span>
-                {lastSeen && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums" title={lastSeen.full}>{t('connected.lastOnline', { time: lastSeen.text })}</span>
-                  </>
-                )}
-              </>
-            )}
-          </div>
+          <DeviceDetailHoverCard
+            title={name}
+            badge={
+              <MetaChip tone={device.online ? 'online' : 'muted'}>
+                {t(device.online ? 'connected.online' : 'connected.offline')}
+              </MetaChip>
+            }
+            rows={detailRows}
+          >
+            <div
+              tabIndex={0}
+              aria-label={name}
+              className="group/device feature-hover-trigger soft-ring -mx-2 -my-1 inline-flex max-w-full cursor-default items-center gap-3 px-2 py-1 focus-visible:soft-ring-active"
+            >
+              <DeviceGlyph os={device.os} />
+              <span className="settings-row-title truncate font-medium text-foreground">{name}</span>
+              <IconInfoCircle className="size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover/device:opacity-100 group-focus-visible/device:opacity-100" aria-hidden="true" />
+            </div>
+          </DeviceDetailHoverCard>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 shrink-0 gap-1.5 px-3"
-          disabled={addable.adding !== null}
-          aria-busy={pending || undefined}
-          aria-label={t('connected.addOneLabel', { device: name })}
-          onClick={() => {
-            addable.add(device.id)
-            onAdded?.()
-          }}
-        >
-          {pending && <IconLoader2 className="size-3.5 animate-spin" aria-hidden="true" />}
-          {t(pending ? 'connected.adding' : 'connected.addOne')}
-        </Button>
+        <div className="flex shrink-0 items-center gap-3">
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className={`size-1.5 shrink-0 rounded-full ${device.online ? 'bg-status-online' : 'bg-status-idle'}`} aria-hidden="true" />
+            <span>{t(device.online ? 'connected.online' : 'connected.offline')}</span>
+          </span>
+          <Button
+            variant="outline"
+            size="xs"
+            className="shrink-0 gap-1.5"
+            disabled={addable.adding !== null}
+            aria-busy={pending || undefined}
+            aria-label={t('connected.addOneLabel', { device: name })}
+            onClick={() => {
+              addable.add(device.id)
+              onAdded?.()
+            }}
+          >
+            {pending && <IconLoader2 className="size-3.5 animate-spin" aria-hidden="true" />}
+            {t(pending ? 'connected.adding' : 'connected.addOne')}
+          </Button>
+        </div>
       </div>
     )
   }
@@ -355,7 +465,7 @@ function AccountDiscoverSection({
                 <button
                   type="button"
                   aria-expanded={showOffline}
-                  className="soft-ring flex w-full items-center justify-between px-4 py-2.5 text-left text-xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground focus-visible:soft-ring-active"
+                  className="soft-ring flex w-full items-center justify-between px-4.5 py-2.5 text-left text-xs font-medium text-muted-foreground hover:bg-accent/60 hover:text-foreground focus-visible:soft-ring-active"
                   onClick={() => setOfflineOpen((prev) => !prev)}
                 >
                   <span>{t('connected.offlineGroup', { count: n(offline.length) })}</span>
@@ -421,11 +531,10 @@ function DeviceSubView({
 }
 
 /**
- * 「设备」专属页：取代原先超载的 320px Popover 与多层弹窗，统一承载：
- * 1. 本机（被控端）：完整身份信息（名称/OS/架构/版本/局域网 IP）、连接状态与总开关、内联待确认配对、
- *    自适应展开/收起的微信小程序码（未配对过手机默认展开常显，已配对过默认收起）、内联配对安全开关、
- *    当前活跃连接列表（支持断开本次连接）与已授权设备清单；
- * 2. 远程设备（控制端）：完整设备信息、项目/会话数与待处理数、内联 6 位配对码、失败原因与倒计时、主动作 + `···` 菜单；
+ * 「设备」专属页：采用低信息密度单行对齐布局，常驻界面仅保留设备名、核心状态与操作入口，
+ * 系统/架构/版本/局域网 IP/在线时长/项目对话数/配对说明等必要信息统一通过 HoverCard 按需呈现：
+ * 1. 本机（被控端）：总开关、按需展开的微信小程序码、单行配对策略开关、活跃连接与已授权设备；
+ * 2. 远程设备（控制端）：单行状态与主操作 + `···` 菜单，失败原因/待处理数/6 位配对码即时显露；
  * 3. 同账号可发现设备与页内保活的「添加设备 / 接入 Linux 服务器」子视图。
  */
 export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageScope) {
@@ -438,26 +547,24 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
     const serverSetup = useServerSetupSession()
     const { state, identity, host } = useRemoteControl(runtime)
 
-    // 用户手动切换二维码展开/收起时记住覆盖态；未手动切换时：未连接过手机默认展开，已连接过手机默认收起
-    const [qrOverride, setQrOverride] = useState<boolean | null>(null)
+    // 二维码默认收起以降低页面垂直密度；仅在用户主动展开或首次开启且尚无已授权手机时展开
+    const [qrOpen, setQrOpen] = useState(false)
     const [removing, setRemoving] = useState<{ deviceId: string; name: string } | null>(null)
     const [confirmingOff, setConfirmingOff] = useState(false)
     const [confirmingPairingOff, setConfirmingPairingOff] = useState(false)
 
     const live = host?.enabled ? host : null
-    const hasPairedDevices = (live?.trustedDevices.length ?? 0) > 0
-    const qrExpanded = qrOverride ?? !hasPairedDevices
 
     // 仅在主页且本机已开启且二维码处于展开态时拉取小程序码；离开页面或收起时立即取消请求
     useEffect(() => {
-      const shouldFetchQr = Boolean(live && state.pageView === 'main' && qrExpanded)
+      const shouldFetchQr = Boolean(live && state.pageView === 'main' && qrOpen)
       runtime.setOpen(shouldFetchQr)
       return () => runtime.setOpen(false)
-    }, [Boolean(live), state.pageView, qrExpanded])
+    }, [Boolean(live), state.pageView, qrOpen])
 
-    // 账号变化时复位局部覆盖状态
+    // 账号变化时复位二维码展开态
     useEffect(() => {
-      setQrOverride(null)
+      setQrOpen(false)
     }, [identity])
 
     const activeByDeviceId = useMemo(() => {
@@ -575,16 +682,18 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
               />
               {connected.canAddServer && (
                 <SettingsGroup title={t('addPage.serverCardTitle')}>
-                  <SettingsRow
-                    title={t('connected.addServer')}
-                    description={t('connected.addServerDescription')}
-                    action={
-                      <Button size="sm" className="h-8 shrink-0 gap-1.5 px-3" onClick={() => runtime.setPageView('addServer')}>
-                        <IconServer className="size-4" aria-hidden="true" />
-                        {t('connected.addServerAction')}
-                      </Button>
-                    }
-                  />
+                  <div className="flex min-h-12 items-center justify-between gap-3 px-4.5 py-2.5">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="settings-row-title truncate text-sm font-medium text-foreground">{t('connected.addServer')}</span>
+                      <InfoHoverHint label={t('connected.addServer')}>
+                        {t('connected.addServerDescription')}
+                      </InfoHoverHint>
+                    </div>
+                    <Button size="sm" className="h-8 shrink-0 gap-1.5 px-3" onClick={() => runtime.setPageView('addServer')}>
+                      <IconServer className="size-4" aria-hidden="true" />
+                      {t('connected.addServerAction')}
+                    </Button>
+                  </div>
                 </SettingsGroup>
               )}
             </>
@@ -605,6 +714,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
     const localName = local ? friendlyName(local.name, t('thisComputer')) : t('thisComputer')
     const localOs = local ? osLabel(t, local.os) : ''
     const localArch = local ? archLabel(t, local.arch) : ''
+    const localSystem = localOs ? (localArch ? `${localOs} · ${localArch}` : localOs) : localArch
     const lastError = state.connectionErrorAt !== null
       ? t('connectionLastError', { time: d(state.connectionErrorAt, { hour: 'numeric', minute: '2-digit' }) })
       : null
@@ -625,17 +735,75 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
             ? 'bg-status-error'
             : 'bg-status-idle'
 
+    const localShortStatus = !identity
+      ? t('connection.off')
+      : live
+        ? t(`connection.${live.connection}`)
+        : t('connection.off')
+
+    const localFullStatus = !identity
+      ? t('signInFirst')
+      : live
+        ? t(`status.${live.connection}`)
+        : t('promo.off')
+
+    const localStatusTone: 'online' | 'warning' | 'muted' = live?.connection === 'connected'
+      ? 'online'
+      : live && (live.connection === 'errored' || live.connection === 'replaced')
+        ? 'warning'
+        : 'muted'
+
+    const localDetailRows: DetailRow[] = [
+      { label: t('detail.status'), value: localFullStatus },
+    ]
+    if (live?.connection === 'connected' && onlineSince) {
+      localDetailRows.push({ label: t('detail.onlineSince'), value: <TimeDetail time={onlineSince} /> })
+    }
+    if (live?.connection === 'errored' && lastError) {
+      localDetailRows.push({ label: t('detail.lastError'), value: lastError })
+    }
+    if (localSystem) localDetailRows.push({ label: t('detail.system'), value: localSystem })
+    if (local?.unattended) localDetailRows.push({ label: t('detail.mode'), value: t('center.unattendedTag') })
+    if (local?.appVersion) {
+      localDetailRows.push({ label: t('detail.version'), value: t('center.version', { version: local.appVersion }), mono: true })
+    }
+    if (local?.localIp) {
+      localDetailRows.push({ label: t('detail.localIp'), value: local.localIp, mono: true })
+    }
+
+    const pairingGuideContent = (
+      <div className="space-y-2">
+        <p className="font-medium text-foreground">{t('qrHint')}</p>
+        {live?.pairing === 'required' ? (
+          <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground marker:text-muted-foreground">
+            <li>{t('onboarding.scan')}</li>
+            <li>{t('onboarding.enter')}</li>
+            <li>{t('onboarding.allow')}</li>
+          </ol>
+        ) : (
+          <p className="text-xs leading-5 text-muted-foreground">{t('onboarding.direct')}</p>
+        )}
+        <p className="border-t border-border/60 pt-2 text-2xs leading-4 text-muted-foreground">
+          {t('onboarding.trustHint')}
+        </p>
+      </div>
+    )
+
     const turnOn = async () => {
       if (!host) return
       const ok = await runtime.turnOn(host.pairing)
-      if (ok && host.trustedDevices.length === 0) setQrOverride(true)
+      if (ok && host.trustedDevices.length === 0) setQrOpen(true)
     }
 
     return (
       <>
         <FeaturePage
           title={t('center.title')}
-          description={t('center.description')}
+          titleSuffix={
+            <InfoHoverHint label={t('detail.moreInfo')}>
+              {t('center.description')}
+            </InfoHoverHint>
+          }
           actions={
             <div className="flex flex-wrap items-center gap-2">
               {serverSetup.active && (
@@ -664,49 +832,50 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
         >
           {errorBanner}
 
-          {/* ── 区块一：本机（被远程控制） ── */}
-          <SettingsGroup title={t('center.localGroupTitle')}>
-            {/* 卡头：本机身份元信息 + 实时连接状态 + 总开关 */}
-            <div className="flex flex-wrap items-center gap-3 px-4.5 py-3.5" data-local-device>
-              <DeviceGlyph os={local?.os} unattended={local?.unattended} />
+          {/* ── 区块一：允许远程访问本机（被控功能） ── */}
+          <SettingsGroup
+            title={t('center.localGroupTitle')}
+            titleSuffix={
+              <InfoHoverHint label={t('center.localGroupTitle')}>
+                {t('center.localGroupDescription')}
+              </InfoHoverHint>
+            }
+          >
+            {/* 卡头：主行仅展示本机名称、精简状态与总开关，OS/版本/IP/在线时长退入 HoverCard */}
+            <div className="flex items-center gap-3 px-4.5 py-3" data-local-device>
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="settings-row-title truncate font-semibold text-foreground" title={localName}>{localName}</span>
-                  {[
-                    localOs ? (localArch ? `${localOs} · ${localArch}` : localOs) : '',
-                    local?.appVersion ? t('center.version', { version: local.appVersion }) : '',
-                    local?.localIp ? t('center.localIp', { ip: local.localIp }) : '',
-                  ].filter(Boolean).length > 0 && (
-                    <span className="truncate text-2xs tabular-nums text-muted-foreground">
-                      {[
-                        localOs ? (localArch ? `${localOs} · ${localArch}` : localOs) : '',
-                        local?.appVersion ? t('center.version', { version: local.appVersion }) : '',
-                        local?.localIp ? t('center.localIp', { ip: local.localIp }) : '',
-                      ].filter(Boolean).join(' · ')}
-                    </span>
-                  )}
-                </div>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground" data-panel-status>
-                  <span className={`size-1.5 shrink-0 rounded-full ${localStatusDot}`} aria-hidden="true" />
-                  <span>{t(!identity ? 'signInFirst' : live ? `status.${live.connection}` : 'promo.off')}</span>
-                  {live?.connection === 'connected' && onlineSince && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums" title={onlineSince.full}>
-                        {t('onlineSince', { time: onlineSince.text })}
-                      </span>
-                    </>
-                  )}
-                  {live?.connection === 'errored' && lastError && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <span>{lastError}</span>
-                    </>
-                  )}
-                </div>
+                <DeviceDetailHoverCard
+                  title={localName}
+                  badge={<MetaChip tone={localStatusTone}>{localShortStatus}</MetaChip>}
+                  rows={localDetailRows}
+                >
+                  <div
+                    tabIndex={0}
+                    aria-label={localName}
+                    className="group/device feature-hover-trigger soft-ring -mx-2 -my-1 inline-flex max-w-full cursor-default items-center gap-3 px-2 py-1 focus-visible:soft-ring-active"
+                  >
+                    <DeviceGlyph os={local?.os} unattended={local?.unattended} />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="settings-row-title truncate font-semibold text-foreground">{localName}</span>
+                        <IconInfoCircle className="size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover/device:opacity-100 group-focus-visible/device:opacity-100" aria-hidden="true" />
+                      </div>
+                      {!identity && (
+                        <p className="mt-0.5 truncate text-xs text-muted-foreground">{t('signInFirst')}</p>
+                      )}
+                    </div>
+                  </div>
+                </DeviceDetailHoverCard>
               </div>
               {identity ? (
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex shrink-0 items-center gap-3">
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-xs ${live?.connection === 'errored' || live?.connection === 'replaced' ? 'text-warning' : 'text-muted-foreground'}`}
+                    data-panel-status
+                  >
+                    <span className={`size-1.5 shrink-0 rounded-full ${localStatusDot}`} aria-hidden="true" />
+                    <span>{localShortStatus}</span>
+                  </span>
                   {state.busy && (
                     <span role="status" className="inline-flex">
                       <IconLoader2 className="size-4 animate-spin text-muted-foreground" aria-hidden="true" />
@@ -753,7 +922,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
               </div>
             )}
 
-            {/* 开启态：待确认配对内联处理 + 自适应二维码 + 配对安全策略 + 活跃连接 + 已授权设备 */}
+            {/* 开启态：待确认配对内联处理 + 按需展开二维码 + 单行配对策略 + 活跃连接 + 已授权设备 */}
             {live && (
               <>
                 {currentPairing ? (
@@ -776,36 +945,34 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                   </div>
                 ) : null}
 
-                {/* 手机扫码连接区：未连接过手机默认展开常显，已连接过手机默认收起可原地展开 */}
-                <div className="px-4.5 py-3.5" data-qr-section data-expanded={qrExpanded}>
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <IconQrcode className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <div className="min-w-0">
-                        <p className="settings-row-title font-medium text-foreground">{t('connect.entry')}</p>
-                        {!qrExpanded && (
-                          <p className="text-xs text-muted-foreground">{t('connect.entryDescription')}</p>
-                        )}
-                      </div>
+                {/* 手机扫码连接区：默认收起为单行，左右留白与上下条目严格对齐，配对步骤退入 HoverCard */}
+                <div className="px-4.5 py-2.5" data-qr-section data-expanded={qrOpen}>
+                  <div className="flex min-h-7 items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="settings-row-title truncate text-sm font-medium text-foreground">{t('connect.entry')}</span>
+                      <InfoHoverHint label={t('detail.pairingSteps')}>
+                        {pairingGuideContent}
+                      </InfoHoverHint>
                     </div>
                     <Button
                       variant="outline"
                       size="xs"
                       className="shrink-0 gap-1"
-                      onClick={() => setQrOverride(!qrExpanded)}
+                      onClick={() => setQrOpen((prev) => !prev)}
                     >
-                      {qrExpanded ? t('connect.hideQr') : t('connect.showQr')}
-                      {qrExpanded ? <IconChevronUp className="size-3.5" aria-hidden="true" /> : <IconChevronDown className="size-3.5" aria-hidden="true" />}
+                      <IconQrcode className="size-3.5" aria-hidden="true" />
+                      {qrOpen ? t('connect.hideQr') : t('connect.showQr')}
+                      {qrOpen ? <IconChevronUp className="size-3.5" aria-hidden="true" /> : <IconChevronDown className="size-3.5" aria-hidden="true" />}
                     </Button>
                   </div>
 
-                  {qrExpanded && (
-                    <div className="mt-4 flex flex-col gap-4 pt-1 sm:flex-row sm:items-center">
+                  {qrOpen && (
+                    <div className="mt-3.5 flex flex-col gap-4 pb-1 pt-1 sm:flex-row sm:items-center">
                       <div className="shrink-0">
                         {state.qr ? (
-                          <img src={state.qr} alt={t('qrAlt')} className="size-36 rounded-xl border border-border bg-white p-2" />
+                          <img src={state.qr} alt={t('qrAlt')} className="size-32 rounded-xl border border-border bg-white p-2" />
                         ) : (
-                          <div className="flex size-36 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-background px-3 text-center text-xs text-muted-foreground">
+                          <div className="flex size-32 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-background px-3 text-center text-xs text-muted-foreground">
                             <span>
                               {t(
                                 live.connection === 'replaced'
@@ -827,43 +994,38 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                           </div>
                         )}
                       </div>
-                      <div className="min-w-0 flex-1 space-y-2">
+                      <div className="min-w-0 flex-1 space-y-1.5">
                         <p className="text-sm font-medium text-foreground">{t('qrHint')}</p>
-                        {live.pairing === 'required' ? (
-                          <ol className="list-decimal space-y-1 pl-4 text-xs text-muted-foreground marker:text-muted-foreground">
-                            <li>{t('onboarding.scan')}</li>
-                            <li>{t('onboarding.enter')}</li>
-                            <li>{t('onboarding.allow')}</li>
-                          </ol>
-                        ) : (
-                          <p className="text-xs leading-5 text-muted-foreground">{t('onboarding.direct')}</p>
-                        )}
-                        <p className="text-2xs text-muted-foreground">{t('onboarding.trustHint')}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {t(live.pairing === 'required' ? 'connect.pairingRequired' : 'connect.pairingNone')}
+                        </p>
                       </div>
                     </div>
                   )}
                 </div>
 
-                {/* 配对安全策略：就地切换，不再跳去设置页 */}
-                <SettingsRow
-                  title={t('settings.pairing')}
-                  description={t(pairingMode === 'required' ? 'settings.pairingRequired' : 'settings.pairingNone')}
-                  action={
-                    <Switch
-                      aria-label={t('settings.pairing')}
-                      checked={pairingMode === 'required'}
-                      disabled={!host || state.busy}
-                      onCheckedChange={(required) => {
-                        if (required) void runtime.setPairing('required')
-                        else setConfirmingPairingOff(true)
-                      }}
-                    />
-                  }
-                />
+                {/* 配对安全策略：与上下条目共用 px-4.5 / min-h-12 栅格，保证左右边缘与行高完全对齐 */}
+                <div className="flex min-h-12 items-center justify-between gap-3 px-4.5 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="settings-row-title truncate text-sm font-medium text-foreground">{t('settings.pairing')}</span>
+                    <InfoHoverHint label={t('settings.pairing')}>
+                      {t(pairingMode === 'required' ? 'settings.pairingRequired' : 'settings.pairingNone')}
+                    </InfoHoverHint>
+                  </div>
+                  <Switch
+                    aria-label={t('settings.pairing')}
+                    checked={pairingMode === 'required'}
+                    disabled={!host || state.busy}
+                    onCheckedChange={(required) => {
+                      if (required) void runtime.setPairing('required')
+                      else setConfirmingPairingOff(true)
+                    }}
+                  />
+                </div>
 
-                {/* 当前活跃连接列表：平层行展示（消除白卡套灰块），支持断开本次连接 */}
+                {/* 当前活跃连接列表：单行展示设备名与核心标识，客户端/连接时间/最近活跃退入 HoverCard */}
                 {live.activeConnections.length > 0 && (
-                  <div className="pb-1.5" data-active-connections>
+                  <div className="pb-1" data-active-connections>
                     <p className="feature-subhead">
                       {t('activeConnections.title', { count: n(live.activeConnections.length) })}
                     </p>
@@ -878,51 +1040,70 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                             ? `${conn.clientName} ${conn.clientVersion}`
                             : conn.clientName
                           : t(desktop ? 'activeConnections.desktopClient' : 'activeConnections.miniProgram')
+                        const connRows: DetailRow[] = [
+                          { label: t('detail.client'), value: clientLabel },
+                          { label: t('detail.trust'), value: t(conn.trusted ? 'activeConnections.trusted' : 'activeConnections.temporary') },
+                          { label: t('detail.connectedAt'), value: <TimeDetail time={connectedSince} /> },
+                          { label: t('detail.lastActive'), value: <TimeDetail time={lastActive} /> },
+                        ]
+                        if (conn.activeSessionCount > 0) {
+                          connRows.push({
+                            label: t('detail.sessions'),
+                            value: t('activeConnections.sessions', { count: n(conn.activeSessionCount) }, conn.activeSessionCount),
+                          })
+                        }
                         return (
                           <li
                             key={conn.connectionId}
-                            className="flex flex-wrap items-center gap-3 px-4.5 py-2.5"
+                            className="flex items-center gap-3 px-4.5 py-2"
                             data-active-connection={conn.connectionId}
                           >
-                            <DeviceGlyph mobile={!desktop} />
                             <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                                <span className="settings-row-title truncate font-medium text-foreground" title={name}>{name}</span>
-                                <span className="text-2xs text-muted-foreground">
-                                  {clientLabel}
-                                  {' · '}
-                                  <span className={conn.trusted ? undefined : 'text-warning'}>
+                              <DeviceDetailHoverCard
+                                title={name}
+                                badge={
+                                  <MetaChip tone={conn.trusted ? 'online' : 'warning'}>
                                     {t(conn.trusted ? 'activeConnections.trusted' : 'activeConnections.temporary')}
-                                  </span>
-                                </span>
-                              </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs tabular-nums text-muted-foreground">
-                                <span title={connectedSince.full}>{t('activeConnections.connectedAt', { time: connectedSince.text })}</span>
-                                <span aria-hidden="true">·</span>
-                                <span title={lastActive.full}>{t('activeConnections.lastActive', { time: lastActive.text })}</span>
-                                {conn.activeSessionCount > 0 && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span>{t('activeConnections.sessions', { count: n(conn.activeSessionCount) }, conn.activeSessionCount)}</span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="outline"
-                                  size="xs"
-                                  className="shrink-0 gap-1"
-                                  disabled={state.busy}
-                                  onClick={() => void handleDisconnect(conn)}
+                                  </MetaChip>
+                                }
+                                rows={connRows}
+                              >
+                                <div
+                                  tabIndex={0}
+                                  aria-label={name}
+                                  className="group/device feature-hover-trigger soft-ring -mx-2 -my-1 inline-flex max-w-full cursor-default items-center gap-3 px-2 py-1 focus-visible:soft-ring-active"
                                 >
-                                  <IconPlugConnectedX className="size-3.5" aria-hidden="true" />
-                                  {t('activeConnections.disconnect')}
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent side="left" className="max-w-56">{t('activeConnections.disconnectHint')}</TooltipContent>
-                            </Tooltip>
+                                  <DeviceGlyph mobile={!desktop} />
+                                  <span className="settings-row-title truncate font-medium text-foreground">{name}</span>
+                                  <IconInfoCircle className="size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover/device:opacity-100 group-focus-visible/device:opacity-100" aria-hidden="true" />
+                                </div>
+                              </DeviceDetailHoverCard>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2.5">
+                              {!conn.trusted && (
+                                <MetaChip tone="warning">{t('activeConnections.temporary')}</MetaChip>
+                              )}
+                              {conn.activeSessionCount > 0 && (
+                                <span className="text-xs tabular-nums text-muted-foreground">
+                                  {t('activeConnections.sessions', { count: n(conn.activeSessionCount) }, conn.activeSessionCount)}
+                                </span>
+                              )}
+                              <Tooltip>
+                                <TooltipTrigger asChild>
+                                  <Button
+                                    variant="outline"
+                                    size="xs"
+                                    className="shrink-0 gap-1"
+                                    disabled={state.busy}
+                                    onClick={() => void handleDisconnect(conn)}
+                                  >
+                                    <IconPlugConnectedX className="size-3.5" aria-hidden="true" />
+                                    {t('activeConnections.disconnect')}
+                                  </Button>
+                                </TooltipTrigger>
+                                <TooltipContent side="left" className="max-w-56">{t('activeConnections.disconnectHint')}</TooltipContent>
+                              </Tooltip>
+                            </div>
                           </li>
                         )
                       })}
@@ -930,66 +1111,86 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                   </div>
                 )}
 
-                {/* 已授权设备列表：平层行展示（消除白卡套灰块），完整展示最近连接时间 + 配对时间 + 当前在线标识 */}
-                <div className="pb-1.5" data-trusted-devices>
-                  <p className="feature-subhead">
-                    {live.trustedDevices.length > 0
-                      ? t('devices.titleWithCount', { count: n(live.trustedDevices.length) })
-                      : t('devices.title')}
-                  </p>
+                {/* 已授权设备列表：空态收束为单行摘要 + Hover 说明；非空态单行展示设备名，时间明细退入 HoverCard */}
+                <div className={live.trustedDevices.length > 0 ? 'pb-1' : undefined} data-trusted-devices>
                   {live.trustedDevices.length === 0 ? (
-                    <p className="px-4.5 pb-2.5 pt-1 text-xs text-muted-foreground">{t('devices.empty')}</p>
+                    <div className="flex min-h-12 items-center justify-between gap-3 px-4.5 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="settings-row-title truncate text-sm font-medium text-foreground">{t('devices.title')}</span>
+                        <InfoHoverHint label={t('devices.title')}>
+                          {t('devices.empty')}
+                        </InfoHoverHint>
+                      </div>
+                      <span className="shrink-0 text-xs text-muted-foreground">{t('detail.emptyTrusted')}</span>
+                    </div>
                   ) : (
-                    <ul aria-label={t('devices.title')}>
-                      {live.trustedDevices.map((device) => {
-                        const name = friendlyName(device.deviceName, t('pairing.unnamedDevice'))
-                        const lastSeen = sinceLabel(messages, device.lastSeenAt)
-                        const paired = sinceLabel(messages, device.pairedAt)
-                        const onlineNow = activeByDeviceId.has(device.deviceId)
-                        return (
-                          <li
-                            key={device.deviceId}
-                            className="flex flex-wrap items-center gap-3 px-4.5 py-2.5"
-                            data-trusted-device={device.deviceId}
-                          >
-                            <IconShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="settings-row-title truncate font-medium text-foreground" title={name}>{name}</span>
+                    <>
+                      <p className="feature-subhead">
+                        {t('devices.titleWithCount', { count: n(live.trustedDevices.length) })}
+                      </p>
+                      <ul aria-label={t('devices.title')}>
+                        {live.trustedDevices.map((device) => {
+                          const name = friendlyName(device.deviceName, t('pairing.unnamedDevice'))
+                          const lastSeen = sinceLabel(messages, device.lastSeenAt)
+                          const paired = sinceLabel(messages, device.pairedAt)
+                          const onlineNow = activeByDeviceId.has(device.deviceId)
+                          const trustedRows: DetailRow[] = [
+                            { label: t('detail.lastSeen'), value: <TimeDetail time={lastSeen} /> },
+                            { label: t('detail.pairedAt'), value: <TimeDetail time={paired} /> },
+                          ]
+                          return (
+                            <li
+                              key={device.deviceId}
+                              className="flex items-center gap-3 px-4.5 py-2"
+                              data-trusted-device={device.deviceId}
+                            >
+                              <div className="min-w-0 flex-1">
+                                <DeviceDetailHoverCard
+                                  title={name}
+                                  badge={onlineNow ? <MetaChip tone="online">{t('devices.onlineNow')}</MetaChip> : undefined}
+                                  rows={trustedRows}
+                                >
+                                  <div
+                                    tabIndex={0}
+                                    aria-label={name}
+                                    className="group/device feature-hover-trigger soft-ring -mx-2 -my-1 inline-flex max-w-full cursor-default items-center gap-2.5 px-2 py-1 focus-visible:soft-ring-active"
+                                  >
+                                    <IconShieldCheck className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                                    <span className="settings-row-title truncate font-medium text-foreground">{name}</span>
+                                    <IconInfoCircle className="size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover/device:opacity-100 group-focus-visible/device:opacity-100" aria-hidden="true" />
+                                  </div>
+                                </DeviceDetailHoverCard>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2.5">
                                 {onlineNow && (
-                                  <span className="inline-flex items-center gap-1 text-2xs font-medium text-success">
+                                  <span className="inline-flex items-center gap-1.5 text-xs text-success">
                                     <span className="size-1.5 rounded-full bg-status-online" aria-hidden="true" />
                                     {t('devices.onlineNow')}
                                   </span>
                                 )}
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <Button
+                                      variant="ghost"
+                                      size="xs"
+                                      className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                      disabled={state.busy}
+                                      aria-label={t('devices.removeLabel', { device: name })}
+                                      onClick={() => setRemoving({ deviceId: device.deviceId, name })}
+                                    >
+                                      {t('devices.remove')}
+                                    </Button>
+                                  </TooltipTrigger>
+                                  <TooltipContent side="left" className="max-w-56">
+                                    {t(state.busy ? 'busy' : 'devices.removeHint')}
+                                  </TooltipContent>
+                                </Tooltip>
                               </div>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-2xs tabular-nums text-muted-foreground">
-                                <span title={lastSeen.full}>{t('devices.lastSeen', { time: lastSeen.text })}</span>
-                                <span aria-hidden="true">·</span>
-                                <span title={paired.full}>{t('devices.pairedAt', { time: paired.text })}</span>
-                              </div>
-                            </div>
-                            <Tooltip>
-                              <TooltipTrigger asChild>
-                                <Button
-                                  variant="ghost"
-                                  size="xs"
-                                  className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                                  disabled={state.busy}
-                                  aria-label={t('devices.removeLabel', { device: name })}
-                                  onClick={() => setRemoving({ deviceId: device.deviceId, name })}
-                                >
-                                  {t('devices.remove')}
-                                </Button>
-                              </TooltipTrigger>
-                              <TooltipContent side="left" className="max-w-56">
-                                {t(state.busy ? 'busy' : 'devices.removeHint')}
-                              </TooltipContent>
-                            </Tooltip>
-                          </li>
-                        )
-                      })}
-                    </ul>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </>
                   )}
                 </div>
               </>
@@ -1005,7 +1206,11 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                     ? t('connected.titleWithCount', { count: n(connected.devices.length) })
                     : t('connected.title')
                 }
-                description={t('connected.sectionDescription')}
+                titleSuffix={
+                  <InfoHoverHint label={t('connected.title')}>
+                    {t('connected.sectionDescription')}
+                  </InfoHoverHint>
+                }
               >
                 {connected.loadFailed ? (
                   <div role="status" className="flex items-center justify-between gap-3 px-4 py-3 text-sm text-muted-foreground">
@@ -1013,7 +1218,7 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                     <Button variant="outline" size="xs" onClick={() => connected.reload()}>{t('retry')}</Button>
                   </div>
                 ) : connected.devices.length === 0 ? (
-                  <p className="px-4 py-3.5 text-sm text-muted-foreground">{t('connected.empty')}</p>
+                  <p className="px-4.5 py-3 text-xs text-muted-foreground">{t('connected.empty')}</p>
                 ) : (
                   <div data-connected-devices>
                     {connected.devices.map((device) => (
@@ -1042,16 +1247,18 @@ export function createDevicesPage(runtime: RemoteControlRuntime, scope: MessageS
                   />
                   {connected.canAddServer && (
                     <SettingsGroup>
-                      <SettingsRow
-                        title={t('connected.addServer')}
-                        description={t('connected.addServerDescription')}
-                        action={
-                          <Button variant="outline" size="sm" className="h-8 shrink-0 gap-1.5 px-3" onClick={() => runtime.setPageView('addServer')}>
-                            <IconServer className="size-4" aria-hidden="true" />
-                            {t('connected.addServerAction')}
-                          </Button>
-                        }
-                      />
+                      <div className="flex min-h-12 items-center justify-between gap-3 px-4.5 py-2.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="settings-row-title truncate text-sm font-medium text-foreground">{t('connected.addServer')}</span>
+                          <InfoHoverHint label={t('connected.addServer')}>
+                            {t('connected.addServerDescription')}
+                          </InfoHoverHint>
+                        </div>
+                        <Button variant="outline" size="xs" className="shrink-0 gap-1.5" onClick={() => runtime.setPageView('addServer')}>
+                          <IconServer className="size-3.5" aria-hidden="true" />
+                          {t('connected.addServerAction')}
+                        </Button>
+                      </div>
                     </SettingsGroup>
                   )}
                 </>
@@ -1142,115 +1349,145 @@ function RemoteDeviceRow({
   const name = friendlyName(device.name, t('pairing.unnamedDevice'))
   const osText = osLabel(t, device.os)
   const archText = archLabel(t, device.arch)
+  const systemText = osText ? (archText ? `${osText} · ${archText}` : osText) : archText
   const failed = device.status.kind === 'failed'
   const connectedSince = device.connectedAt ? sinceLabel(messages, device.connectedAt) : null
 
-  const specs = [
-    osText ? (archText ? `${osText} · ${archText}` : osText) : '',
-    device.unattended ? t('center.unattendedTag') : '',
-    device.appVersion ? t('center.version', { version: device.appVersion }) : '',
-    device.localIp ? t('center.localIp', { ip: device.localIp }) : '',
-  ].filter(Boolean)
+  const statusBadge = device.status.kind === 'ready'
+    ? <MetaChip tone="online">{t('connected.online')}</MetaChip>
+    : device.status.kind === 'connecting'
+      ? <MetaChip>{t('connected.connecting')}</MetaChip>
+      : device.status.kind === 'pairing'
+        ? <MetaChip tone="warning">{t('connected.pairing')}</MetaChip>
+        : <MetaChip tone="warning">{t('connection.errored')}</MetaChip>
+
+  const detailRows: DetailRow[] = []
+  if (systemText) detailRows.push({ label: t('detail.system'), value: systemText })
+  if (device.unattended) detailRows.push({ label: t('detail.mode'), value: t('center.unattendedTag') })
+  if (device.appVersion) {
+    detailRows.push({ label: t('detail.version'), value: t('center.version', { version: device.appVersion }), mono: true })
+  }
+  if (device.localIp) {
+    detailRows.push({ label: t('detail.localIp'), value: device.localIp, mono: true })
+  }
+  if (device.status.kind === 'ready' && connectedSince) {
+    detailRows.push({ label: t('detail.connectedAt'), value: <TimeDetail time={connectedSince} /> })
+  }
+  if (device.status.kind === 'ready') {
+    detailRows.push({
+      label: t('detail.workspace'),
+      value: t('detail.workspaceSummary', {
+        projects: t('connected.projectCount', { count: n(device.projectCount) }, device.projectCount),
+        sessions: t('connected.sessionCount', { count: n(device.sessionCount) }, device.sessionCount),
+      }),
+    })
+  }
+  if (device.pending > 0) {
+    detailRows.push({
+      label: t('detail.pending'),
+      value: t('connected.pending', { count: n(device.pending) }, device.pending),
+    })
+  }
+  if (device.status.kind === 'failed') {
+    detailRows.push({ label: t('detail.status'), value: device.status.reason })
+  }
 
   return (
-    <div className="px-4.5 py-3.5" data-connected-device={device.id}>
-      <div className="flex flex-wrap items-center gap-3">
-        <DeviceGlyph os={device.os} unattended={device.unattended} />
+    <div className="px-4.5 py-2.5" data-connected-device={device.id}>
+      <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="settings-row-title truncate font-medium text-foreground" title={name}>{name}</span>
-            {specs.length > 0 && (
-              <span className="truncate text-2xs tabular-nums text-muted-foreground">{specs.join(' · ')}</span>
-            )}
-          </div>
-
-          <div className={`mt-1 flex flex-wrap items-center gap-1.5 text-xs ${failed && !device.status.retrying ? 'text-warning' : 'text-muted-foreground'}`}>
-            {device.status.kind === 'ready' && (
-              <>
-                <span className="size-1.5 shrink-0 rounded-full bg-status-online" aria-hidden="true" />
-                <span>{t('connected.online')}</span>
-                {connectedSince && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span className="tabular-nums" title={connectedSince.full}>
-                      {t('connected.connectedSince', { time: connectedSince.text })}
+          <DeviceDetailHoverCard title={name} badge={statusBadge} rows={detailRows}>
+            <div
+              tabIndex={0}
+              aria-label={name}
+              className="group/device feature-hover-trigger soft-ring -mx-2 -my-1 inline-flex max-w-full cursor-default items-center gap-3 px-2 py-1 focus-visible:soft-ring-active"
+            >
+              <DeviceGlyph os={device.os} unattended={device.unattended} />
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="settings-row-title truncate font-medium text-foreground">{name}</span>
+                  <IconInfoCircle className="size-3.5 shrink-0 text-muted-foreground opacity-0 group-hover/device:opacity-100 group-focus-visible/device:opacity-100" aria-hidden="true" />
+                </div>
+                {/* 失败原因与自动重连倒计时直接露出，便于排障，不隐藏进 HoverCard */}
+                {device.status.kind === 'failed' && (
+                  <div className={`mt-0.5 flex items-center gap-1.5 text-xs ${!device.status.retrying ? 'text-warning' : 'text-muted-foreground'}`}>
+                    <IconAlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 truncate">
+                      {device.status.retrying && device.status.retryAt ? (
+                        <RetryCountdown at={device.status.retryAt} reason={device.status.reason} scope={scope} />
+                      ) : (
+                        device.status.retrying ? t('connected.retrying', { reason: device.status.reason }) : device.status.reason
+                      )}
                     </span>
-                  </>
+                  </div>
                 )}
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums">
-                  {t('connected.projectCount', { count: n(device.projectCount) }, device.projectCount)}
-                  {' · '}
-                  {t('connected.sessionCount', { count: n(device.sessionCount) }, device.sessionCount)}
-                </span>
-              </>
-            )}
-            {device.status.kind === 'connecting' && (
-              <>
-                <IconLoader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                <span>{t('connected.connecting')}</span>
-              </>
-            )}
-            {device.status.kind === 'pairing' && (
-              <>
-                <span className="size-1.5 shrink-0 rounded-full bg-status-pending" aria-hidden="true" />
-                <span>{t('connected.pairing')}</span>
-              </>
-            )}
-            {device.status.kind === 'failed' && (
-              <>
-                <IconAlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                {device.status.retrying && device.status.retryAt ? (
-                  <RetryCountdown at={device.status.retryAt} reason={device.status.reason} scope={scope} />
-                ) : (
-                  <span>{device.status.retrying ? t('connected.retrying', { reason: device.status.reason }) : device.status.reason}</span>
-                )}
-              </>
-            )}
-            {device.pending > 0 && (
-              <MetaChip tone="warning">
-                {t('connected.pending', { count: n(device.pending) }, device.pending)}
-              </MetaChip>
-            )}
-          </div>
+              </div>
+            </div>
+          </DeviceDetailHoverCard>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {device.status.kind === 'failed' ? (
-            <Button variant="outline" size="xs" onClick={onRetry}>
-              {t('connected.retryNow')}
-            </Button>
-          ) : (
-            <Button variant="outline" size="xs" onClick={onReveal}>
-              {t('connected.viewChats')}
-            </Button>
+        <div className="flex shrink-0 items-center gap-3">
+          {device.pending > 0 && (
+            <MetaChip tone="warning">
+              {t('connected.pending', { count: n(device.pending) }, device.pending)}
+            </MetaChip>
           )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-xs" aria-label={t('connected.moreActions')}>
-                <IconDots className="size-4" aria-hidden="true" />
+          {device.status.kind === 'ready' && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="size-1.5 shrink-0 rounded-full bg-status-online" aria-hidden="true" />
+              <span>{t('connected.online')}</span>
+            </span>
+          )}
+          {device.status.kind === 'connecting' && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <IconLoader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+              <span>{t('connected.connecting')}</span>
+            </span>
+          )}
+          {device.status.kind === 'pairing' && (
+            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span className="size-1.5 shrink-0 rounded-full bg-status-pending" aria-hidden="true" />
+              <span>{t('connected.pairing')}</span>
+            </span>
+          )}
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {failed ? (
+              <Button variant="outline" size="xs" onClick={onRetry}>
+                {t('connected.retryNow')}
               </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem disabled={device.status.kind !== 'ready'} onClick={onNewChat}>
-                <IconMessagePlus className="size-4" aria-hidden="true" />
-                {t('connected.newChat')}
-              </DropdownMenuItem>
-              <DropdownMenuItem disabled={device.status.kind !== 'ready'} onClick={onAddProject}>
-                <IconFolderPlus className="size-4" aria-hidden="true" />
-                {t('connected.addProject')}
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={onRetry}>
-                <IconRefresh className="size-4" aria-hidden="true" />
-                {t('connected.reconnect')}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={onRemove}>
-                <IconTrash className="size-4" aria-hidden="true" />
-                {t('connected.remove')}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            ) : (
+              <Button variant="outline" size="xs" onClick={onReveal}>
+                {t('connected.viewChats')}
+              </Button>
+            )}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon-xs" aria-label={t('connected.moreActions')}>
+                  <IconDots className="size-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem disabled={device.status.kind !== 'ready'} onClick={onNewChat}>
+                  <IconMessagePlus className="size-4" aria-hidden="true" />
+                  {t('connected.newChat')}
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={device.status.kind !== 'ready'} onClick={onAddProject}>
+                  <IconFolderPlus className="size-4" aria-hidden="true" />
+                  {t('connected.addProject')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={onRetry}>
+                  <IconRefresh className="size-4" aria-hidden="true" />
+                  {t('connected.reconnect')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem className="text-destructive focus:text-destructive" onClick={onRemove}>
+                  <IconTrash className="size-4" aria-hidden="true" />
+                  {t('connected.remove')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       </div>
 

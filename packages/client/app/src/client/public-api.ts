@@ -45,6 +45,11 @@ import {
   PopoverContent as PopoverContentImpl,
   PopoverTrigger as PopoverTriggerImpl,
 } from '@/components/react/ui/Popover'
+import {
+  HoverCard as HoverCardImpl,
+  HoverCardContent as HoverCardContentImpl,
+  HoverCardTrigger as HoverCardTriggerImpl,
+} from '@/components/react/ui/HoverCard'
 import { PageHeading as PageHeadingImpl } from '@/components/react/ui/PageHeading'
 import {
   FeatureBadge as FeatureBadgeImpl,
@@ -104,7 +109,7 @@ const api: typeof import('@ftai/plugin-sdk/app') = {
   useWorkspace: usePluginWorkspace, useAppShortcut: usePluginShortcuts, useShellNotice: usePluginNotice,
   keyCombo: comboFromEvent,
   droppedFilePaths: files => extractDroppedFilePaths(files, getPathForFile),
-  Popover: PopoverImpl, PopoverAnchor: PopoverAnchorImpl, PopoverContent: PopoverContentImpl, PopoverTrigger: PopoverTriggerImpl, PageHeading: PageHeadingImpl, FeaturePage: FeaturePageImpl, FeatureBadge: FeatureBadgeImpl, FeatureMonogram: FeatureMonogramImpl, FeatureIntro: FeatureIntroImpl, FeatureStatus: FeatureStatusImpl, FeatureStats: FeatureStatsImpl, FeatureSteps: FeatureStepsImpl, FeatureTiles: FeatureTilesImpl, ScrollArea: ScrollAreaImpl,
+  Popover: PopoverImpl, PopoverAnchor: PopoverAnchorImpl, PopoverContent: PopoverContentImpl, PopoverTrigger: PopoverTriggerImpl, HoverCard: HoverCardImpl, HoverCardTrigger: HoverCardTriggerImpl, HoverCardContent: HoverCardContentImpl, PageHeading: PageHeadingImpl, FeaturePage: FeaturePageImpl, FeatureBadge: FeatureBadgeImpl, FeatureMonogram: FeatureMonogramImpl, FeatureIntro: FeatureIntroImpl, FeatureStatus: FeatureStatusImpl, FeatureStats: FeatureStatsImpl, FeatureSteps: FeatureStepsImpl, FeatureTiles: FeatureTilesImpl, ScrollArea: ScrollAreaImpl,
   appInfo: { version: __APP_VERSION__ }, Switch: SwitchImpl, Tooltip: TooltipImpl, TooltipTrigger: TooltipTriggerImpl, TooltipContent: TooltipContentImpl,
   Button: ButtonImpl, SegmentedControl: SegmentedControlImpl, SearchInput: SearchInputImpl, SplitButton: SplitButtonImpl, SurfaceCard: SurfaceCardImpl, Input: InputImpl, Textarea: TextareaImpl, Dialog: DialogImpl, DialogContent: DialogContentImpl, DialogHeader: DialogHeaderImpl, DialogFooter: DialogFooterImpl, DialogTitle: DialogTitleImpl, DialogDescription: DialogDescriptionImpl, MarkdownView: MarkdownViewImpl,
   async openExternal(url) {
@@ -175,6 +180,9 @@ export const {
   PopoverAnchor,
   PopoverTrigger,
   PopoverContent,
+  HoverCard,
+  HoverCardTrigger,
+  HoverCardContent,
   ScrollArea,
   appInfo,
   Switch,
