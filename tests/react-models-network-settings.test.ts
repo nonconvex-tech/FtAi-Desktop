@@ -9,7 +9,15 @@ import {
 import { createNetworkSettings } from "@/stores/react/network-settings";
 import type { ProviderService } from "@/services/provider.service";
 import type { CustomProvider, ProviderEndpoint } from "@/types/provider";
-import { PROVIDER_PRESETS, type ProviderPreset } from "@/lib/provider-presets";
+import {
+  PROVIDER_BRANDS,
+  PROVIDER_PRESETS,
+  brandRegionOptions,
+  defaultBrandPreset,
+  findProviderPreset,
+  resolveBrandPreset,
+  type ProviderPreset,
+} from "@/lib/provider-presets";
 import type { ProxyConfigView } from "@/services/network-proxy.service";
 import { createNotices } from "@/stores/react/notices";
 import { deferred } from "./helpers/react-application";
@@ -248,6 +256,43 @@ it("编辑已有服务时按地址认回预设，认不出的按自定义服务"
   expect(f.model.store.getState().editor?.preset?.id).toBe("deepseek");
   f.model.edit("one");
   expect(f.model.store.getState().editor?.preset).toBeNull();
+  f.dispose();
+});
+it("全部内置预设的首地址互不冲突且都能唯一认回自身", () => {
+  const covered = new Set<ProviderPreset["id"]>();
+  for (const brand of PROVIDER_BRANDS) {
+    for (const id of brand.presets) covered.add(id);
+  }
+  for (const item of PROVIDER_PRESETS) {
+    expect(findProviderPreset(item.endpoints)?.id).toBe(item.id);
+    expect(covered.has(item.id)).toBe(true);
+  }
+});
+it("按品牌聚合选默认变体与切换方案/区域：按语言优先区域，切换保留已填 API Key 并刷新端点与预填模型", () => {
+  const bailian = PROVIDER_BRANDS.find((item) => item.id === "bailian")!;
+  expect(defaultBrandPreset(bailian, "cn", new Set()).id).toBe("bailianCn");
+  expect(defaultBrandPreset(bailian, "global", new Set()).id).toBe("bailianGlobal");
+  expect(defaultBrandPreset(bailian, "cn", new Set(["bailianCn"])).id).toBe("bailianTokenPlanCn");
+  // 腾讯云 Coding Plan 仅单地域，切换后区域选项为空且能准确落到该变体
+  expect(brandRegionOptions("tencent", "codingPlan", "cn")).toEqual([]);
+  expect(brandRegionOptions("tencent", "tokenPlan", "global")).toEqual(["global", "cn"]);
+  expect(resolveBrandPreset("tencent", "codingPlan", "global", "global")?.id).toBe(
+    "tencentCodingPlan",
+  );
+  // 在新建页切换同品牌变体时保留已输入的 API Key，不重挂载表单，更新端点与预填模型
+  const f = modelsFixture();
+  f.model.create(preset("kimiCn"));
+  const serial = f.model.store.getState().editor!.serial;
+  f.model.update({ apiKey: "not-a-real-key" });
+  f.model.switchPreset(preset("kimiCodeCn"));
+  expect(f.model.store.getState().editor).toMatchObject({
+    serial,
+    preset: { id: "kimiCodeCn" },
+    apiKey: "not-a-real-key",
+    endpoints: preset("kimiCodeCn").endpoints,
+    models: [{ id: "kimi-for-coding" }],
+  });
+  expect(f.model.store.getState().connection).toBe("unknown");
   f.dispose();
 });
 it("认回预设要第一个地址的协议与地址都对上：第一个是 OpenRouter 的 Anthropic 接口的按自定义服务", async () => {

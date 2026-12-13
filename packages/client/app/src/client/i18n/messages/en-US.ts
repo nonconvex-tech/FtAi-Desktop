@@ -1164,16 +1164,103 @@ const enUS = {
       customSummary: "{models} · {url}",
       apiKeyMissing: "API key missing",
       catalog: {
-        title: "Bring your own key",
-        description: "Choose a provider and enter an API key created on its platform, or connect Ollama or LM Studio on this device, to use their models in chats.",
+        groups: {
+          cloud: {
+            title: "Cloud providers",
+            description: "Choose a provider and enter your API key. Providers with multiple plans or regions let you switch them on the next screen.",
+          },
+          local: {
+            title: "Local & custom",
+            description: "Connect a local inference server, or configure any custom OpenAI-, Anthropic-, or Gemini-compatible endpoint.",
+          },
+        },
         customTitle: "Other compatible service",
         customDescription: "A self-hosted gateway, a relay, or any other provider with an OpenAI-, Anthropic-, or Gemini-compatible API.",
       },
-      /** 内置服务商（lib/provider-presets.ts），名称会作为新建服务的默认名称存下来。 */
+      /** 一级目录展示的品牌入口（lib/provider-presets.ts 的 PROVIDER_BRANDS）。 */
+      brands: {
+        openrouter: {
+          name: "OpenRouter",
+          description: "Access hundreds of models, including Claude, Gemini, and DeepSeek, with a single API key.",
+        },
+        openai: {
+          name: "OpenAI",
+          description: "The official OpenAI API, with Chat Completions and Responses support.",
+        },
+        anthropic: {
+          name: "Anthropic",
+          description: "The official Anthropic API, for Claude models.",
+        },
+        gemini: {
+          name: "Google Gemini",
+          description: "The official Google AI Studio API, for Gemini models.",
+        },
+        deepseek: {
+          name: "DeepSeek",
+          description: "The official API from the DeepSeek Platform.",
+        },
+        bailian: {
+          name: "Alibaba Model Studio",
+          description: "Qwen and hosted models via pay-as-you-go API, Token Plan, or Coding Plan.",
+        },
+        tencent: {
+          name: "Tencent Cloud",
+          description: "Tencent Cloud Token Plan, Coding Plan, and TokenHub APIs.",
+        },
+        glm: {
+          name: "Z.AI / Zhipu GLM",
+          description: "Official Z.AI and Zhipu Open Platform APIs, including Coding Plan.",
+        },
+        kimi: {
+          name: "Kimi",
+          description: "Official Moonshot AI API and Kimi Code subscription endpoint.",
+        },
+        minimax: {
+          name: "MiniMax",
+          description: "Official MiniMax API, with OpenAI- and Anthropic-compatible endpoints.",
+        },
+        ollama: {
+          name: "Ollama",
+          description: "Use models from Ollama on this device. Set Ollama's context length to 64K or more.",
+        },
+        lmStudio: {
+          name: "LM Studio",
+          description: "Use models from LM Studio's local server. Start the server and set the model's context length to 64K or more.",
+        },
+      },
+      plans: {
+        bailian: {
+          api: "Pay-as-you-go",
+          tokenPlan: "Token Plan",
+          codingPlan: "Coding Plan",
+        },
+        tencent: {
+          tokenPlan: "Token Plan",
+          codingPlan: "Coding Plan",
+          api: "TokenHub",
+        },
+        glm: {
+          api: "Standard API",
+          codingPlan: "Coding Plan",
+        },
+        kimi: {
+          api: "Standard API",
+          codingPlan: "Kimi Code",
+        },
+      },
+      regions: {
+        cn: "China",
+        global: "International",
+      },
+      /** 内置服务商变体（lib/provider-presets.ts），名称会作为新建服务的默认名称存下来。英文不标国际，只标 China。 */
       presets: {
         openrouter: {
           name: "OpenRouter",
           description: "Access hundreds of models, including Claude, Gemini, and DeepSeek, with a single API key.",
+        },
+        openai: {
+          name: "OpenAI",
+          description: "The official OpenAI API, with Chat Completions and Responses support.",
         },
         anthropic: {
           name: "Anthropic",
@@ -1188,16 +1275,88 @@ const enUS = {
           description: "The official API from the DeepSeek Platform.",
         },
         glm: {
-          name: "Zhipu GLM",
+          name: "Zhipu GLM (China)",
           description: "The official API from the Zhipu Open Platform (bigmodel.cn).",
+        },
+        glmGlobal: {
+          name: "Z.AI / GLM",
+          description: "The official API from Z.AI (z.ai).",
+        },
+        kimiCn: {
+          name: "Kimi (China)",
+          description: "The official Moonshot API (moonshot.cn), for use in mainland China.",
+        },
+        kimiGlobal: {
+          name: "Kimi",
+          description: "The official Moonshot API (moonshot.ai).",
+        },
+        minimaxCn: {
+          name: "MiniMax (China)",
+          description: "The official MiniMax API (minimaxi.com), for use in mainland China.",
+        },
+        minimaxGlobal: {
+          name: "MiniMax",
+          description: "The official MiniMax API (minimax.io).",
+        },
+        bailianCn: {
+          name: "Alibaba Bailian (China)",
+          description: "Alibaba Cloud Model Studio (DashScope China) pay-as-you-go API for Qwen and hosted models.",
+        },
+        bailianGlobal: {
+          name: "Alibaba Model Studio",
+          description: "Alibaba Cloud Model Studio pay-as-you-go API.",
+        },
+        tencentTokenHubCn: {
+          name: "Tencent Cloud TokenHub (China)",
+          description: "Tencent Cloud TokenHub / LKEAP pay-as-you-go API (Guangzhou).",
+        },
+        tencentTokenHubGlobal: {
+          name: "Tencent Cloud TokenHub",
+          description: "Tencent Cloud International TokenHub pay-as-you-go API (Singapore).",
+        },
+        bailianTokenPlanCn: {
+          name: "Alibaba Bailian Token Plan (China)",
+          description: "Dedicated endpoint for Alibaba Cloud Model Studio Token Plan (Beijing, personal & team).",
+        },
+        bailianTokenPlanGlobal: {
+          name: "Alibaba Model Studio Token Plan",
+          description: "Dedicated endpoint for Alibaba Cloud Model Studio Token Plan (Singapore).",
+        },
+        bailianCodingPlanCn: {
+          name: "Alibaba Bailian Coding Plan (China)",
+          description: "Dedicated endpoint for Alibaba Cloud Model Studio Coding Plan (China).",
+        },
+        bailianCodingPlanGlobal: {
+          name: "Alibaba Model Studio Coding Plan",
+          description: "Dedicated endpoint for Alibaba Cloud Model Studio Coding Plan.",
+        },
+        tencentTokenPlanCn: {
+          name: "Tencent Cloud Token Plan (China)",
+          description: "Dedicated endpoint for Tencent Cloud Token Plan personal and enterprise tiers (Guangzhou).",
+        },
+        tencentTokenPlanGlobal: {
+          name: "Tencent Cloud Token Plan",
+          description: "Dedicated endpoint for Tencent Cloud International Token Plan tiers (Singapore).",
+        },
+        tencentCodingPlan: {
+          name: "Tencent Cloud Coding Plan",
+          description: "Dedicated endpoint for Tencent Cloud Coding Plan subscriptions.",
+        },
+        glmCodingPlanCn: {
+          name: "GLM Coding Plan (China)",
+          description: "Dedicated endpoint for Zhipu GLM Coding Plan subscriptions (bigmodel.cn).",
+        },
+        glmCodingPlanGlobal: {
+          name: "Z.AI Coding Plan",
+          description: "Dedicated endpoint for Z.AI GLM Coding Plan subscriptions (z.ai).",
         },
         kimiCodeCn: {
           name: "Kimi Code (China)",
           description: "Coding API for Kimi Code members, for use in mainland China.",
         },
         kimiCodeGlobal: {
-          name: "Kimi Code (International)",
-          description: "Coding API for Kimi Code members, for use outside mainland China.",
+          name: "Kimi Code",
+          description: "Coding API for Kimi Code members.",
         },
         ollama: {
           name: "Ollama",
@@ -1243,6 +1402,8 @@ const enUS = {
         addPresetTitle: "Add {name}",
         addCustomTitle: "Add a compatible service",
         connectionTitle: "Connection",
+        plan: "Plan",
+        region: "Region",
         presetEndpoint: "Requests go straight to {url}.",
         getApiKey: "Get an API key",
         expandModel: "Show model parameters",

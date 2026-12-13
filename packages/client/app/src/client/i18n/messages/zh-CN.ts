@@ -1159,16 +1159,103 @@ const zhCN = {
       customSummary: "{models} · {url}",
       apiKeyMissing: "缺少 API Key",
       catalog: {
-        title: "使用自己的 API Key",
-        description: "选择服务商并填入在其平台创建的 API Key，或连接本机的 Ollama、LM Studio，即可在对话中使用它们的模型。",
+        groups: {
+          cloud: {
+            title: "云端模型服务",
+            description: "选择服务商并填入在其平台创建的 API Key；支持多套餐或国际站的服务商可在详情页切换接入方式与区域。",
+          },
+          local: {
+            title: "本地部署与自定义",
+            description: "连接本机推理服务，或手动配置任意兼容 OpenAI、Anthropic、Gemini 协议的网关与中转。",
+          },
+        },
         customTitle: "其他兼容服务",
         customDescription: "自建网关、中转服务，或其他兼容 OpenAI、Anthropic 或 Gemini 接口的服务商。",
       },
-      /** 内置服务商（lib/provider-presets.ts），名称会作为新建服务的默认名称存下来。 */
+      /** 一级目录展示的品牌入口（lib/provider-presets.ts 的 PROVIDER_BRANDS）。 */
+      brands: {
+        openrouter: {
+          name: "OpenRouter",
+          description: "聚合 Claude、Gemini、DeepSeek 等数百个模型，一个 API Key 调用。",
+        },
+        openai: {
+          name: "OpenAI",
+          description: "OpenAI 官方 API，支持 Chat Completions 与 Responses 协议。",
+        },
+        anthropic: {
+          name: "Anthropic",
+          description: "Anthropic 官方 API，使用 Claude 模型。",
+        },
+        gemini: {
+          name: "Google Gemini",
+          description: "Google AI Studio 官方 API，使用 Gemini 模型。",
+        },
+        deepseek: {
+          name: "DeepSeek",
+          description: "DeepSeek 开放平台官方 API。",
+        },
+        bailian: {
+          name: "阿里云百炼",
+          description: "通义千问及百炼托管模型，支持按量 API、Token Plan 与 Coding Plan。",
+        },
+        tencent: {
+          name: "腾讯云",
+          description: "支持腾讯云 Token Plan、Coding Plan 与 TokenHub 模型服务。",
+        },
+        glm: {
+          name: "智谱 GLM",
+          description: "智谱开放平台与 Z.AI 国际站，支持通用 API 与 Coding Plan。",
+        },
+        kimi: {
+          name: "Kimi",
+          description: "月之暗面开放平台，支持通用 API 与 Kimi Code 会员编程接口。",
+        },
+        minimax: {
+          name: "MiniMax",
+          description: "MiniMax 开放平台官方 API，兼容 OpenAI 与 Anthropic 协议。",
+        },
+        ollama: {
+          name: "Ollama",
+          description: "使用本机 Ollama 里的模型。需把 Ollama 的上下文长度设为 64K 以上。",
+        },
+        lmStudio: {
+          name: "LM Studio",
+          description: "使用 LM Studio 本地服务里的模型。需开启本地服务，并把上下文长度设为 64K 以上。",
+        },
+      },
+      plans: {
+        bailian: {
+          api: "按量 API",
+          tokenPlan: "Token Plan",
+          codingPlan: "Coding Plan",
+        },
+        tencent: {
+          tokenPlan: "Token Plan",
+          codingPlan: "Coding Plan",
+          api: "TokenHub",
+        },
+        glm: {
+          api: "开放平台 API",
+          codingPlan: "Coding Plan",
+        },
+        kimi: {
+          api: "开放平台 API",
+          codingPlan: "Kimi Code",
+        },
+      },
+      regions: {
+        cn: "中国大陆",
+        global: "国际",
+      },
+      /** 内置服务商变体（lib/provider-presets.ts），名称会作为新建服务的默认名称存下来。中文不标国内，只标国际。 */
       presets: {
         openrouter: {
           name: "OpenRouter",
           description: "聚合 Claude、Gemini、DeepSeek 等数百个模型，使用同一个 API Key 调用。",
+        },
+        openai: {
+          name: "OpenAI",
+          description: "OpenAI 官方 API，支持 Chat Completions 与 Responses 协议。",
         },
         anthropic: {
           name: "Anthropic",
@@ -1186,13 +1273,85 @@ const zhCN = {
           name: "智谱 GLM",
           description: "智谱开放平台（bigmodel.cn）官方 API。",
         },
+        glmGlobal: {
+          name: "Z.AI / 智谱（国际）",
+          description: "智谱国际开放平台（z.ai）官方 API。",
+        },
+        kimiCn: {
+          name: "Kimi",
+          description: "月之暗面开放平台（moonshot.cn）官方 API。",
+        },
+        kimiGlobal: {
+          name: "Kimi（国际）",
+          description: "Moonshot 国际开放平台（moonshot.ai）官方 API。",
+        },
+        minimaxCn: {
+          name: "MiniMax",
+          description: "MiniMax 开放平台（minimaxi.com）官方 API。",
+        },
+        minimaxGlobal: {
+          name: "MiniMax（国际）",
+          description: "MiniMax 国际开放平台（minimax.io）官方 API。",
+        },
+        bailianCn: {
+          name: "阿里云百炼",
+          description: "阿里云百炼（DashScope）按量 API，支持通义千问及平台托管模型。",
+        },
+        bailianGlobal: {
+          name: "阿里云百炼（国际）",
+          description: "Alibaba Cloud Model Studio 国际站按量 API。",
+        },
+        tencentTokenHubCn: {
+          name: "腾讯云 TokenHub",
+          description: "腾讯云大模型服务平台（广州节点）按量 API。",
+        },
+        tencentTokenHubGlobal: {
+          name: "腾讯云 TokenHub（国际）",
+          description: "腾讯云国际站 TokenHub（新加坡节点）按量 API。",
+        },
+        bailianTokenPlanCn: {
+          name: "阿里云百炼 Token Plan",
+          description: "阿里云百炼 Token Plan（北京节点）专属接口，需使用套餐内生成的专用 API Key。",
+        },
+        bailianTokenPlanGlobal: {
+          name: "阿里云百炼 Token Plan（国际）",
+          description: "Alibaba Cloud Model Studio Token Plan（新加坡节点）专属接口，需使用套餐专用 API Key。",
+        },
+        bailianCodingPlanCn: {
+          name: "阿里云百炼 Coding Plan",
+          description: "阿里云百炼 Coding Plan 编程订阅套餐专属接口，需使用套餐专用 API Key。",
+        },
+        bailianCodingPlanGlobal: {
+          name: "阿里云百炼 Coding Plan（国际）",
+          description: "Alibaba Cloud Model Studio Coding Plan 国际站专属接口，需使用套餐专用 API Key。",
+        },
+        tencentTokenPlanCn: {
+          name: "腾讯云 Token Plan",
+          description: "腾讯云 Token Plan 个人版与企业版套餐专属接口（广州节点）。",
+        },
+        tencentTokenPlanGlobal: {
+          name: "腾讯云 Token Plan（国际）",
+          description: "腾讯云国际站 Token Plan 套餐专属接口（新加坡节点）。",
+        },
+        tencentCodingPlan: {
+          name: "腾讯云 Coding Plan",
+          description: "腾讯云 AI 编程专属订阅套餐接口，需使用套餐专用 API Key。",
+        },
+        glmCodingPlanCn: {
+          name: "智谱 Coding Plan",
+          description: "智谱开放平台（bigmodel.cn）GLM Coding Plan 编程套餐专属接口。",
+        },
+        glmCodingPlanGlobal: {
+          name: "Z.AI Coding Plan（国际）",
+          description: "Z.AI（z.ai）GLM Coding Plan 国际版编程套餐专属接口。",
+        },
         kimiCodeCn: {
-          name: "Kimi Code（国内）",
-          description: "Kimi Code 会员编程 API，适用于中国大陆地区。",
+          name: "Kimi Code",
+          description: "Kimi Code 会员编程 API。",
         },
         kimiCodeGlobal: {
           name: "Kimi Code（国际）",
-          description: "Kimi Code 会员编程 API，适用于中国大陆以外地区。",
+          description: "Kimi Code 国际版会员编程 API。",
         },
         ollama: {
           name: "Ollama",
@@ -1238,6 +1397,8 @@ const zhCN = {
         addPresetTitle: "添加 {name}",
         addCustomTitle: "添加兼容服务",
         connectionTitle: "连接信息",
+        plan: "接入方式",
+        region: "服务区域",
         presetEndpoint: "请求直接发往 {url}。",
         getApiKey: "获取 API Key",
         expandModel: "展开模型参数",

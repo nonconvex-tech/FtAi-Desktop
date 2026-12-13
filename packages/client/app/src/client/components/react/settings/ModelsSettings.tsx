@@ -26,11 +26,17 @@ import { useShell } from "@/composables/react/useShell";
 import { cn } from "@/lib/utils";
 import { useManagedModelExtension } from "@/lib/managed-provider-registry";
 import {
-  PROVIDER_PRESETS,
+  PROVIDER_BRANDS,
+  PROVIDER_CATALOG_GROUPS,
+  brandPlanOptions,
+  brandRegionOptions,
+  defaultBrandPreset,
   findProviderPreset,
   newProviderDetail,
   parseNewProviderDetail,
+  resolveBrandPreset,
   type ProviderPreset,
+  type ProviderRegion,
 } from "@/lib/provider-presets";
 import { brandIcon } from "@/services/model-icon.service";
 import {
@@ -46,6 +52,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
@@ -77,7 +84,8 @@ export function ModelsSettings() {
     shell = useShell(),
     state = useStore(models.store),
     identity = useStore(app.identity),
-    { t } = useCoreMessages(),
+    messages = useCoreMessages(),
+    { t } = messages,
     detail = useStore(shell.store, (state) => state.settingsDetail),
     managedExt = useManagedModelExtension(),
     managedSettings = managedExt?.settings;
@@ -142,12 +150,14 @@ export function ModelsSettings() {
   const showManagedRow =
     !!managedSettings && managedSettings.shouldShowRow(accountCtx);
   const ManagedSummaryRow = managedSettings?.SummaryRow;
-  // 已接入的服务商不再列在可添加的清单里；同一服务商要第二个 Key 时走自定义服务
+  // 已接入的预设不再计入待接入清单；多变体品牌只要还有未接入的方案或区域就继续保留在目录中
   const connected = new Set(
-    identity.customProviders.map(
-      (provider) => findProviderPreset(provider.endpoints)?.id,
-    ),
+    identity.customProviders
+      .map((provider) => findProviderPreset(provider.endpoints)?.id)
+      .filter((id): id is ProviderPreset["id"] => id !== undefined),
   );
+  const preferredRegion: ProviderRegion =
+    messages.locale() === "zh-CN" ? "cn" : "global";
   return (
     <SettingsPage
       title={t("settings.providers.title")}
@@ -229,66 +239,86 @@ export function ModelsSettings() {
           })}
         </SettingsGroup>
       )}
-      {/* 服务商目录采用纯白 16px 卡片内双列网格，避免长单列堆叠与纵向过度占高。 */}
-      <SettingsGroup
-        title={t("settings.providers.catalog.title")}
-        description={t("settings.providers.catalog.description")}
-        cardClassName="settings-model-grid"
-      >
-        {PROVIDER_PRESETS.filter((preset) => !connected.has(preset.id)).map(
-          (preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              className="settings-model-tile"
-              onClick={() => shell.setSettingsDetail(newProviderDetail(preset))}
-            >
-              <span
-                className="settings-row-icon settings-model-tile-icon"
-                aria-hidden="true"
-              >
-                <ProviderIcon preset={preset} />
-              </span>
-              <span className="settings-model-tile-copy">
-                <span className="settings-row-title block text-sm font-medium">
-                  {t(`settings.providers.presets.${preset.id}.name`)}
-                </span>
-                <span className="settings-model-tile-desc block">
-                  {t(`settings.providers.presets.${preset.id}.description`)}
-                </span>
-              </span>
-              <IconChevronRight
-                aria-hidden="true"
-                className="settings-model-tile-chevron size-4"
-              />
-            </button>
-          ),
-        )}
-        <button
-          type="button"
-          className="settings-model-tile"
-          onClick={() => shell.setSettingsDetail(newProviderDetail(null))}
-        >
-          <span
-            className="settings-row-icon settings-model-tile-icon"
-            aria-hidden="true"
+      {/* 服务商目录按品牌收口为「云端模型服务 / 本地部署与自定义」两张 16px 双列网格卡；方案与区域切换下沉至二级页。 */}
+      {PROVIDER_CATALOG_GROUPS.map((group) => {
+        const items = PROVIDER_BRANDS.filter(
+          (brand) =>
+            brand.group === group &&
+            brand.presets.some((presetId) => !connected.has(presetId)),
+        );
+        const includeCustom = group === "local";
+        if (!items.length && !includeCustom) return null;
+        return (
+          <SettingsGroup
+            key={group}
+            title={t(`settings.providers.catalog.groups.${group}.title`)}
+            description={t(
+              `settings.providers.catalog.groups.${group}.description`,
+            )}
+            cardClassName="settings-model-grid"
           >
-            <ProviderIcon preset={null} />
-          </span>
-          <span className="settings-model-tile-copy">
-            <span className="settings-row-title block text-sm font-medium">
-              {t("settings.providers.catalog.customTitle")}
-            </span>
-            <span className="settings-model-tile-desc block">
-              {t("settings.providers.catalog.customDescription")}
-            </span>
-          </span>
-          <IconChevronRight
-            aria-hidden="true"
-            className="settings-model-tile-chevron size-4"
-          />
-        </button>
-      </SettingsGroup>
+            {items.map((brand) => (
+              <button
+                key={brand.id}
+                type="button"
+                className="settings-model-tile"
+                onClick={() =>
+                  shell.setSettingsDetail(
+                    newProviderDetail(
+                      defaultBrandPreset(brand, preferredRegion, connected),
+                    ),
+                  )
+                }
+              >
+                <span
+                  className="settings-row-icon settings-model-tile-icon"
+                  aria-hidden="true"
+                >
+                  <ProviderIcon preset={brand} />
+                </span>
+                <span className="settings-model-tile-copy">
+                  <span className="settings-row-title block text-sm font-medium">
+                    {t(`settings.providers.brands.${brand.id}.name`)}
+                  </span>
+                  <span className="settings-model-tile-desc block">
+                    {t(`settings.providers.brands.${brand.id}.description`)}
+                  </span>
+                </span>
+                <IconChevronRight
+                  aria-hidden="true"
+                  className="settings-model-tile-chevron size-4"
+                />
+              </button>
+            ))}
+            {includeCustom && (
+              <button
+                type="button"
+                className="settings-model-tile"
+                onClick={() => shell.setSettingsDetail(newProviderDetail(null))}
+              >
+                <span
+                  className="settings-row-icon settings-model-tile-icon"
+                  aria-hidden="true"
+                >
+                  <ProviderIcon preset={null} />
+                </span>
+                <span className="settings-model-tile-copy">
+                  <span className="settings-row-title block text-sm font-medium">
+                    {t("settings.providers.catalog.customTitle")}
+                  </span>
+                  <span className="settings-model-tile-desc block">
+                    {t("settings.providers.catalog.customDescription")}
+                  </span>
+                </span>
+                <IconChevronRight
+                  aria-hidden="true"
+                  className="settings-model-tile-chevron size-4"
+                />
+              </button>
+            )}
+          </SettingsGroup>
+        );
+      })}
     </SettingsPage>
   );
 }
@@ -297,7 +327,11 @@ export function ModelsSettings() {
  * 服务商的行首图标：有品牌图标的预设用品牌图标，本机服务（Ollama、LM Studio）用电脑图标，其余预设（OpenRouter）用
  * 路由图标，自定义服务用服务器图标。
  */
-function ProviderIcon({ preset }: { preset: ProviderPreset | null }) {
+function ProviderIcon({
+  preset,
+}: {
+  preset: { icon?: string; local?: boolean } | null;
+}) {
   const icon = preset?.icon ? brandIcon(preset.icon) : undefined;
   if (icon)
     return (
@@ -322,7 +356,10 @@ function ProviderEditor() {
     editor = state.editor!,
     identity = useStore(app.identity),
     shell = useShell(),
-    { t } = useCoreMessages();
+    messages = useCoreMessages(),
+    { t } = messages;
+  const preferredRegion: ProviderRegion =
+    messages.locale() === "zh-CN" ? "cn" : "global";
   const [showKey, setShowKey] = useState(false),
     [query, setQuery] = useState(""),
     // 高级选项默认收起；存了请求头的服务打开时就展开，免得配置藏着看不到。编辑器换一个就重新挂载，初值跟着换
@@ -334,6 +371,13 @@ function ProviderEditor() {
   );
   const preset = editor.preset,
     presetName = preset ? t(`settings.providers.presets.${preset.id}.name`) : "";
+  // 新建多方案或多区域品牌时，在连接表单顶部露出分段切换；编辑已保存路由时不切换端点身份
+  const planOptions =
+    !editor.id && preset ? brandPlanOptions(preset.brand) : [];
+  const regionOptions =
+    !editor.id && preset
+      ? brandRegionOptions(preset.brand, preset.plan, preferredRegion)
+      : [];
   let host = "";
   try {
     host = new URL(editor.endpoints[0]?.baseUrl.trim() ?? "").host;
@@ -501,7 +545,7 @@ function ProviderEditor() {
         </Button>
       }
     >
-      {/* 云端服务商预设的地址与协议是定的，只要用户填 Key；地址写在说明里，让人知道 Key 交给了谁 */}
+      {/* 云端服务商预设的地址与协议是定的，只要用户填 Key；多方案/多区域品牌在顶部切换变体，地址实时写在说明里 */}
       {preset && !preset.local ? (
         <SettingsGroup
           variant="form"
@@ -511,6 +555,50 @@ function ProviderEditor() {
             url: host,
           })}
         >
+          {planOptions.length > 0 && preset.plan && (
+            <Field label={t("settings.providers.editor.plan")}>
+              <SegmentedControl
+                value={preset.plan}
+                onValueChange={(plan) => {
+                  const next = resolveBrandPreset(
+                    preset.brand,
+                    plan,
+                    preset.region,
+                    preferredRegion,
+                  );
+                  if (next) controller.switchPreset(next);
+                }}
+                options={planOptions.map((plan) => ({
+                  value: plan,
+                  label: t(`settings.providers.plans.${preset.brand}.${plan}`),
+                }))}
+                label={t("settings.providers.editor.plan")}
+                className="w-fit"
+              />
+            </Field>
+          )}
+          {regionOptions.length > 0 && preset.region && (
+            <Field label={t("settings.providers.editor.region")}>
+              <SegmentedControl
+                value={preset.region}
+                onValueChange={(region) => {
+                  const next = resolveBrandPreset(
+                    preset.brand,
+                    preset.plan,
+                    region,
+                    preferredRegion,
+                  );
+                  if (next) controller.switchPreset(next);
+                }}
+                options={regionOptions.map((region) => ({
+                  value: region,
+                  label: t(`settings.providers.regions.${region}`),
+                }))}
+                label={t("settings.providers.editor.region")}
+                className="w-fit"
+              />
+            </Field>
+          )}
           {apiKeyField}
         </SettingsGroup>
       ) : (

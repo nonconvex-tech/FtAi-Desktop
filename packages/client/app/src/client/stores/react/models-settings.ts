@@ -281,6 +281,35 @@ export function createModelsSettings(
   function create(preset: ProviderPreset | null) {
     if (!disposed) open(undefined, preset);
   }
+  /**
+   * 在新建页内切换同一品牌的接入方式或服务区域：保留已输入的 API Key 草稿与当前编辑器代次（不重挂载表单），
+   * 仅把预设身份、默认名称、地址与预填模型切到新变体，并使旧的连接检测结果失效。
+   */
+  function switchPreset(next: ProviderPreset) {
+    const editor = store.getState().editor;
+    if (disposed || !editor || editor.id || editor.preset?.id === next.id)
+      return;
+    discovery++;
+    const endpoints = next.endpoints.map((endpoint) => ({ ...endpoint }));
+    store.setState({
+      editor: {
+        ...editor,
+        preset: next,
+        keyless: !!next.local,
+        name: presetName(next),
+        endpoints,
+        models: fitModelProtocols(
+          (next.models ?? []).map((item) =>
+            model(item, endpoints, { fresh: true }),
+          ),
+          endpoints,
+        ),
+      },
+      connection: "unknown",
+      added: 0,
+      removed: 0,
+    });
+  }
   function update(
     patch: Partial<NonNullable<ReturnType<typeof store.getState>["editor"]>>,
   ) {
@@ -511,6 +540,7 @@ export function createModelsSettings(
     refresh,
     edit,
     create,
+    switchPreset,
     update,
     discover,
     save,
