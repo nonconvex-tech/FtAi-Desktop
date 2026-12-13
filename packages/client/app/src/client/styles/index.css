@@ -3417,6 +3417,36 @@ button.feature-tile:hover {
   color: var(--muted-foreground);
 }
 
+/* 功能页悬停详情卡：采用实心表面避免底层文字透出，沿用域 B 纯白/深石墨卡片语言与 popover 投影。 */
+.feature-hover-card {
+  width: 18.5rem;
+  max-width: min(22rem, calc(100vw - 2rem));
+  border-radius: 0.875rem;
+  border: 1px solid var(--settings-card-border);
+  background: var(--settings-card-bg);
+  color: var(--foreground);
+  padding: 0.8125rem 0.9375rem;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: var(--popover-shadow);
+}
+
+.dark .feature-hover-card {
+  /* 显式压过 .dark .glass-panel 的半透玻璃底，并较 #1f1f1f 卡片微抬一档，保证深色浮卡边界清晰不透字。 */
+  background: #262626;
+  border-color: rgb(255 255 255 / 14%);
+  color: var(--foreground);
+}
+
+/* 设备信息悬停热区：复用域 B 轻悬停底色，不做 transition-colors 动画。 */
+.feature-hover-trigger {
+  border-radius: 0.625rem;
+}
+
+.feature-hover-trigger:hover {
+  background-color: var(--settings-row-hover-surface);
+}
+
 /* 企微/微信助手近期消息行：与设置页列表行一致的极轻悬停底色。 */
 .feature-conv-trigger {
   display: flex;

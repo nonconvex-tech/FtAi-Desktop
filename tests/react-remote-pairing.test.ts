@@ -61,6 +61,7 @@ vi.mock('../packages/plugin-sdk/lib/app.js', async () => ({
   ...await import('@/components/react/ui/Button'),
   ...await import('@/components/react/ui/Input'),
   ...await import('@/components/react/ui/DropdownMenu'),
+  ...await import('@/components/react/ui/HoverCard'),
   ...await import('@/components/react/ui/Tooltip'),
   ...await import('@/components/react/ui/Switch'),
   ...await import('@/components/react/ui/FeaturePage'),
@@ -210,10 +211,14 @@ async function click(button: Element) {
 }
 const button = (text: string) => [...document.querySelectorAll('button')].find(el => el.textContent?.trim() === text)!
 
-it('设备专属页：被接管时隐藏二维码并失去驱动权；二维码失败可原地重试', async () => {
+it('设备专属页：二维码默认收起，展开后失败可原地重试且被接管时隐藏并失去驱动权', async () => {
   const f = await fixture({ page: true })
   vi.mocked(f.port.entryCode).mockRejectedValueOnce(new Error('network'))
   await f.push({ drivenSessionIds: ['s'] })
+  expect(document.querySelector('[data-qr-section]')?.getAttribute('data-expanded')).toBe('false')
+  expect(f.port.entryCode).toHaveBeenCalledTimes(0)
+
+  await click(button(zh.connect.showQr))
   expect(document.body.textContent).toContain(zh.qrFailed)
   await click(button(zh.retry))
   expect(f.port.entryCode).toHaveBeenCalledTimes(2)
@@ -224,4 +229,63 @@ it('设备专属页：被接管时隐藏二维码并失去驱动权；二维码�
   expect(document.querySelector(`img[alt="${zh.qrAlt}"]`)).toBeNull()
   expect(f.runtime.drives('s')).toBe(false)
   expect(document.body.textContent).toContain(zh.qrReplaced)
+})
+
+it('设备专属页：默认行精简展示，系统/版本/IP 与项目统计通过 HoverCard 呈现', async () => {
+  vi.useFakeTimers()
+  noDevices.supported = true
+  noDevices.devices = [
+    {
+      id: 'remote-1',
+      name: 'ZY_BUILD_WIN',
+      os: 'windows',
+      arch: 'x86_64',
+      appVersion: '0.16.2',
+      localIp: '10.0.0.8',
+      unattended: false,
+      connectedAt: 1_700_000_000_000,
+      projectCount: 3,
+      sessionCount: 9,
+      status: { kind: 'ready' },
+      pending: 0,
+    },
+  ]
+  try {
+    const f = await fixture({ page: true })
+    await f.push()
+
+    // 主行不常驻堆叠 IP、版本与项目统计，保持低密度扫描
+    const localRow = document.querySelector('[data-local-device]')!
+    expect(localRow.textContent).toContain('ZhangYao-MacBook')
+    expect(localRow.textContent).not.toContain('192.168.1.42')
+    expect(localRow.textContent).not.toContain('v0.15.0')
+
+    const remoteRow = document.querySelector('[data-connected-device="remote-1"]')!
+    expect(remoteRow.textContent).toContain('ZY_BUILD_WIN')
+    expect(remoteRow.textContent).not.toContain('10.0.0.8')
+    expect(remoteRow.textContent).not.toContain('3 个项目')
+
+    // 聚焦本机设备区后 HoverCard 展开完整元信息
+    const localTrigger = localRow.querySelector<HTMLElement>('[tabindex="0"]')!
+    await act(async () => {
+      localTrigger.focus()
+      vi.advanceTimersByTime(300)
+    })
+    expect(document.body.textContent).toContain('192.168.1.42')
+    expect(document.body.textContent).toContain('v0.15.0')
+
+    // 切到远程设备区后 HoverCard 展开系统、IP 与项目/对话数
+    const remoteTrigger = remoteRow.querySelector<HTMLElement>('[tabindex="0"]')!
+    await act(async () => {
+      localTrigger.blur()
+      remoteTrigger.focus()
+      vi.advanceTimersByTime(300)
+    })
+    expect(document.body.textContent).toContain('10.0.0.8')
+    expect(document.body.textContent).toContain('3 个项目')
+    expect(document.body.textContent).toContain('9 条对话')
+  } finally {
+    noDevices.supported = false
+    noDevices.devices = []
+  }
 })

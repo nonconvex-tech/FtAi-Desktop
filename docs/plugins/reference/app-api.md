@@ -62,7 +62,10 @@ import { Button, SettingsPage, useWorkspace } from '@ftai/plugin-sdk/app'
 | `Popover`        | `open?`、`onOpenChange?(open)`                                                                                                           | 弹出层的外层容器                              |
 | `PopoverTrigger` | `asChild?`                                                                                                                               | 打开弹出层的按钮                              |
 | `PopoverAnchor`  | `asChild?`                                                                                                                               | 独立的定位锚点，不必是可点击的按钮            |
-| `PopoverContent` | `side?`、`align?`、`sideOffset?`（默认 8）、`collisionPadding?`（默认 8）、`onOpenAutoFocus?`、`onCloseAutoFocus?`、`onInteractOutside?` | 内容区                                        |
+| `PopoverContent`   | `side?`、`align?`、`sideOffset?`（默认 8）、`collisionPadding?`（默认 8）、`onOpenAutoFocus?`、`onCloseAutoFocus?`、`onInteractOutside?` | 内容区                                        |
+| `HoverCard`        | `open?`、`defaultOpen?`、`onOpenChange?(open)`、`openDelay?`、`closeDelay?`                                                              | 悬停详情浮卡的外层容器                        |
+| `HoverCardTrigger` | `asChild?`                                                                                                                               | 悬停或聚焦触发区域                            |
+| `HoverCardContent` | `side?`、`align?`、`sideOffset?`（默认 6）、`alignOffset?`、`collisionPadding?`（默认 8）                                                | 悬停详情浮卡内容区                            |
 | `Tooltip`        | 无                                                                                                                                       | 悬停提示的外层容器，应用已提供所需的 Provider |
 | `TooltipTrigger` | `asChild?`                                                                                                                               | 触发区域                                      |
 | `TooltipContent` | `side?`                                                                                                                                  | 提示内容                                      |

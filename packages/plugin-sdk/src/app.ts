@@ -313,6 +313,15 @@ export declare const PopoverTrigger: ForwardRefExoticComponent<ComponentPropsWit
 /** 弹出层内容；支持定位（`sideOffset`、`collisionPadding` 默认均为 8）、焦点交接与可阻止的外部交互事件。 */
 export declare const PopoverContent: ForwardRefExoticComponent<ComponentPropsWithoutRef<'div'> & { side?: 'top' | 'right' | 'bottom' | 'left'; align?: 'start' | 'center' | 'end'; sideOffset?: number; collisionPadding?: number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>>; onOpenAutoFocus?(event: Event): void; onCloseAutoFocus?(event: Event): void; onInteractOutside?(event: Event): void } & RefAttributes<HTMLDivElement>>
 
+/** 悬停卡片根；悬停或聚焦触发区域延迟展开详情浮卡，支持受控与开合延迟。 */
+export declare const HoverCard: ComponentType<{ open?: boolean; defaultOpen?: boolean; onOpenChange?(open: boolean): void; openDelay?: number; closeDelay?: number; children?: ReactNode }>
+
+/** 悬停卡片触发区域；asChild 合并到唯一子元素，转发 ref。 */
+export declare const HoverCardTrigger: ForwardRefExoticComponent<ComponentPropsWithoutRef<'a'> & { asChild?: boolean } & RefAttributes<HTMLAnchorElement>>
+
+/** 悬停卡片内容；支持定位（`sideOffset` 默认 6、`collisionPadding` 默认 8）与标准 div props。 */
+export declare const HoverCardContent: ForwardRefExoticComponent<ComponentPropsWithoutRef<'div'> & { side?: 'top' | 'right' | 'bottom' | 'left'; align?: 'start' | 'center' | 'end'; sideOffset?: number; alignOffset?: number; collisionPadding?: number | Partial<Record<'top' | 'right' | 'bottom' | 'left', number>> } & RefAttributes<HTMLDivElement>>
+
 /** 覆盖式滚动区域：滚动条浮在内容上、指针进入且溢出时显示；其余 div props 落在根上。 */
 export declare const ScrollArea: ForwardRefExoticComponent<ScrollAreaProps & RefAttributes<HTMLDivElement>>
 
