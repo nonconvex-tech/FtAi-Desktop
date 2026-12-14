@@ -57,17 +57,24 @@ export function useArtifactSnapshot<S extends { readonly meta: ArtifactMeta }>(o
     setError(null)
     void reload()
     const offConnection = bridge.subscribeConnection(() => {
+      // 断开时保留已显示的快照，废弃旧连接的在途读取；下次订阅就绪后无条件补读。
       if (bridge.isConnected()) void reload()
+      else sequenceRef.current++
     })
     const offEvents = bridge.subscribeEvents((event) => {
       if (event.kind === 'artifact/deleted') {
-        if (event.artifactId === artifactId) setError('not-found')
+        if (event.artifactId === artifactId) {
+          sequenceRef.current++
+          setLoading(false)
+          setError('not-found')
+        }
         return
       }
       if (event.kind === 'artifact/comments-changed') return
       if (event.artifact.id === artifactId) void reload()
     })
     return () => {
+      sequenceRef.current++
       offConnection()
       offEvents()
     }

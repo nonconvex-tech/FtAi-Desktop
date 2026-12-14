@@ -33,10 +33,14 @@ export function useArtifactComments(options: {
   const latest = useRef({ comments, chat, t, showNotice, options })
   latest.current = { comments, chat, t, showNotice, options }
 
+  // 重连补读可能和实时批注变更重叠，旧请求不能把已经解决的批注变回未解决。
+  const sequenceRef = useRef(0)
   const reload = useCallback(async () => {
     if (!bridge.isConnected()) return
+    const sequence = ++sequenceRef.current
     try {
-      setComments(await bridge.listComments(artifactId, 'all'))
+      const next = await bridge.listComments(artifactId, 'all')
+      if (sequence === sequenceRef.current) setComments(next)
     } catch (error) {
       logger.debug('load artifact comments failed', { artifactId, error })
     }
@@ -49,11 +53,13 @@ export function useArtifactComments(options: {
     void reload()
     const offConnection = bridge.subscribeConnection(() => {
       if (bridge.isConnected()) void reload()
+      else sequenceRef.current++
     })
     const offEvents = bridge.subscribeEvents((event) => {
       if (event.kind === 'artifact/comments-changed' && event.artifactId === artifactId) void reload()
     })
     return () => {
+      sequenceRef.current++
       offConnection()
       offEvents()
     }

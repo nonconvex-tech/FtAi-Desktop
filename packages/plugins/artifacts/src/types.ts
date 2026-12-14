@@ -208,6 +208,9 @@ export interface ArtifactTextPatchResult {
   readonly slideId: string
 }
 
+/** ready 只标记本次订阅已就绪，不是某一份产物的变更。 */
+export type ArtifactWatchFrame = { readonly kind: 'ready' } | ArtifactEvent
+
 export type ArtifactEvent =
   | {
       readonly kind: 'artifact/created'

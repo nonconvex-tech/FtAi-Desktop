@@ -7,6 +7,7 @@ import type {
   ArtifactFileEntry,
   ArtifactMeta,
   ArtifactSummary,
+  ArtifactWatchFrame,
 } from '../types.ts'
 import { hasBlobUri, listBlobAssets, readBlobAssetBytes, storeBlobAsset, writeFileAtomically } from './blobs.ts'
 import type { ArtifactTypeRegistry, ValidationIssue } from './registry.ts'
@@ -103,6 +104,33 @@ export class ArtifactStore {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+    }
+  }
+
+  /** 每次连接都先订阅再确认就绪。界面收到首帧后才补读快照，期间的写入已入队，不会漏掉。 */
+  async *watchEvents(signal: AbortSignal): AsyncGenerator<ArtifactWatchFrame, void> {
+    if (signal.aborted) return
+    const queue: ArtifactEvent[] = []
+    let notify: (() => void) | undefined
+    const wake = () => {
+      notify?.()
+      notify = undefined
+    }
+    const unsubscribe = this.subscribe((event) => {
+      queue.push(event)
+      wake()
+    })
+    signal.addEventListener('abort', wake, { once: true })
+    try {
+      yield { kind: 'ready' }
+      while (!signal.aborted) {
+        const event = queue.shift()
+        if (event) yield event
+        else await new Promise<void>((resolve) => { notify = resolve })
+      }
+    } finally {
+      signal.removeEventListener('abort', wake)
+      unsubscribe()
     }
   }
 
