@@ -20,7 +20,7 @@ import { SystemNote } from './SystemNote'
 import { Blocks, CopyButton, ErrorCard } from './Blocks'
 import { AnswerCards, Outputs } from './Outputs'
 import { AttachmentList } from './AttachmentList'
-import { FileSelectionReferenceChip, MessageAnnotationChip, ReferencePill, ReviewCommentChip } from './ReferenceChips'
+import { ReferencePill, ReviewCommentChip, SentFileSelections, SentMessageAnnotations } from './ReferenceChips'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { HandoffMilestone } from '../panels/Worktrees'
 import { MessageAction, MessageEditCard } from './MessageEdit'
@@ -105,7 +105,7 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const body = digest && !expanded ? digest.summary : displayContent
   // 有摘要的消息由摘要按钮统一控制折叠，不再叠一层长消息截断。
   const long = !digest && (displayContent.length > 600 || hasMoreThanLines(displayContent, 8))
-  // 已发送的引用分成审阅评论、编号批注、文件选区与其余引用四类芯片，只读。
+  // 已发送的引用分成审阅评论、编号批注、文件选区与其余引用四类；批注和选区直接展示所引内容。
   const sent = useMemo(() => { const references = message.references ?? []; return { annotations: numberMessageAnnotations(references), files: fileSelectionReferences(references), others: otherNonMessageReferences(references) } }, [message.references])
   // 定时任务卡与打开聊天卡按整轮（含同轮前置片段）收集 id，流式期间也显示。
   const turnMessages = useMemo(() => [...entry.turnHistory, message], [entry.turnHistory, message])
@@ -174,14 +174,18 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   const virtualized = historical && !embedded && !streaming && !entry.turnProgressAnchor && !editing && !annotations.length && !hasMcp
   // 用户输入（含 Goal prompt）：右对齐气泡，时间与操作在悬停时浮在气泡下方，不占版面。
   if (isPromptMessage(message)) return <article ref={setElement} data-message-id={message.id} className={'react-chat-user group relative flex justify-end '+(embedded ? 'py-1.5' : 'pt-4 pb-2')+(virtualized ? ' react-chat-message-historical' : '')}>
-    <div className={'relative '+(editing ? 'w-full max-w-full' : 'max-w-(--user-chat-width)')}>
+    <div className={'relative flex flex-col items-end '+(editing ? 'w-full max-w-full' : 'max-w-(--user-chat-width)')}>
       {/* 附件在编辑时仍留在卡片上方，编辑卡里不再重复列出。 */}
       {!!message.attachments?.length && <AttachmentList className="mb-1.5 justify-end" attachments={message.attachments} />}
-      {!editing && (!!message.reviewComments?.length || !!message.references?.length) && <div className="mb-1.5 flex flex-wrap items-center justify-end gap-1">
-        {!!message.reviewComments?.length && <ReviewCommentChip comments={message.reviewComments} cwd={cwd} sessionId={message.sessionId} />}
-        {!!sent.annotations.length && <MessageAnnotationChip annotations={sent.annotations} />}
-        {!!sent.files.length && <FileSelectionReferenceChip references={sent.files} />}
-        {sent.others.map(reference => <ReferencePill key={reference.id} reference={reference} />)}
+      {!editing && (!!message.reviewComments?.length || !!message.references?.length) && <div className="mb-1.5 flex max-w-full flex-col items-end gap-1">
+        {!!(message.reviewComments?.length || sent.others.length) && <div className="flex flex-wrap items-center justify-end gap-1">
+          {!!message.reviewComments?.length && <ReviewCommentChip comments={message.reviewComments} cwd={cwd} sessionId={message.sessionId} />}
+          {sent.others.map(reference => <ReferencePill key={reference.id} reference={reference} />)}
+        </div>}
+        {!!(sent.annotations.length || sent.files.length) && <div className="flex max-w-full flex-col gap-1.5">
+          {!!sent.annotations.length && <SentMessageAnnotations annotations={sent.annotations} />}
+          {!!sent.files.length && <SentFileSelections references={sent.files} />}
+        </div>}
       </div>}
       {editing ? <MessageEditCard sessionId={message.sessionId} cwd={cwd} /> : displayContent && <div className="user-message-bubble text-chat text-foreground">
         {/* 长消息默认收起：限高与底部渐隐只作用在正文层，展开按钮留在气泡内。 */}
