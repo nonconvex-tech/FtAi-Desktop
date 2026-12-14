@@ -94,8 +94,8 @@ export interface ProviderPreset {
   /** 新建时预填的模型：服务商只认固定的模型 id 时，填好 Key 就能直接保存，不必先获取模型。 */
   models?: readonly CustomProviderModel[];
   /**
-   * 模型目录很大（OpenRouter 有数百个）时，获取模型后只预选这些，其余列出但不勾选、也不标「新增」，
-   * 否则全选会把模型选择器塞满。用服务商的「最新版」别名，模型换代时不用改这里。
+   * 聚合平台（如 OpenRouter，目录有数百个模型）的置顶推荐别名：获取目录后不替用户自动勾选，
+   * 而是直接打开「添加模型」弹窗由用户自行挑选，仅在空搜索词时将这些常用别名排在顶部方便浏览。
    */
   featuredModels?: readonly string[];
 }

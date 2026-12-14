@@ -171,6 +171,12 @@ export function filterCatalogModels(
     .sort((a, b) => rank(a) - rank(b));
 }
 
+/**
+ * 首次「验证并获取模型」直接带入已选列表的上限：小目录（如 DeepSeek、Ollama、LM Studio）直接全部带出，
+ * 大目录或聚合平台（如 OpenRouter、OpenAI、百炼）不替用户擅自预选，改为弹出「添加模型」目录框由用户搜索挑选。
+ */
+const AUTO_POPULATE_MODEL_LIMIT = 12;
+
 export function createModelsSettings(
   services: ModelsSettingsServices,
   listed: () => readonly CustomProvider[],
@@ -463,31 +469,32 @@ export function createModelsSettings(
       return null;
     }
   }
-  async function discover() {
+  async function discover(): Promise<"populated" | "pick" | null> {
     const editor = store.getState().editor;
     if (disposed || !editor || store.getState().connection === "checking")
-      return;
+      return null;
     const found = await fetchCatalog({ force: true, silent: false });
     if (!found || disposed || store.getState().editor?.serial !== editor.serial)
-      return;
+      return null;
     // 只合并当前编辑器的模型状态，发现期间的名称/容量修改不被旧快照覆盖。
     const current = store.getState().editor!,
       // 本机服务的 /models 不给上下文窗口，新出现的模型按预设说明里要求的上下文长度记
       contextWindow = current.preset?.local ? LOCAL_CONTEXT_WINDOW : undefined,
       featured = current.preset?.featuredModels;
-    // 首次拉取（当前还没有任何模型）：大目录预设仅预选推荐模型，其余全部留在 catalog 中供「添加模型」弹窗随时搜索挑选；
-    // 无推荐清单的服务商直接带出全部返回模型，保持开箱即用。
+    // 首次拉取（当前还没有任何模型）：
+    // - 聚合大目录（带 featuredModels 如 OpenRouter）或返回数量超过上限时，不擅自替用户勾选默认模型，
+    //   返回 "pick" 让界面直接打开「添加模型」弹窗，由用户按需搜索挑选；
+    // - 小目录服务商直接带出全部返回模型，保持开箱即用。
     if (!current.models.length) {
-      const featuredSet = featured ? new Set(featured) : null;
-      const initial =
-        featuredSet && found.some((item) => featuredSet.has(item.id))
-          ? found.filter((item) => featuredSet.has(item.id))
-          : found;
+      if (featured?.length || found.length > AUTO_POPULATE_MODEL_LIMIT) {
+        store.setState({ added: 0, removed: 0 });
+        return "pick";
+      }
       store.setState({
         editor: {
           ...current,
           models: fitModelProtocols(
-            initial.map((item) =>
+            found.map((item) =>
               model(
                 {
                   ...item,
@@ -503,7 +510,7 @@ export function createModelsSettings(
         added: 0,
         removed: 0,
       });
-      return;
+      return "populated";
     }
     // 已有模型时（如编辑已接入的 OpenRouter）：刷新只校验连通性、更新远端目录缓存与已有模型的名称，
     // 不把几百个未选模型灌进当前列表，不重选曾删掉的推荐项，也不自动取消勾选用户的手填/别名模型。
@@ -534,6 +541,7 @@ export function createModelsSettings(
       added: 0,
       removed,
     });
+    return "populated";
   }
   /** 在「添加模型」弹窗里切换远端目录中的某一条：未添加则加入已选列表，已添加则移出。 */
   function toggleCatalogModel(item: CustomProviderModel) {
