@@ -2,6 +2,7 @@ import { expect, it, vi } from "vitest";
 import {
   createModelsSettings,
   defaultModelProtocol,
+  filterCatalogModels,
   parseProviderTokens,
   renameModel,
   type ProviderDraftModel,
@@ -95,7 +96,7 @@ it("供应商发现晚到不覆盖换走的编辑器，改连接字段后旧发�
   expect(f.model.store.getState().editor?.models).toEqual([]);
   f.dispose();
 });
-it("模型发现保留已编辑容量与选中态，下线项保留供确认", async () => {
+it("模型发现保留已编辑容量与选中态，目录独立缓存且不强行取消未返回项", async () => {
   const f = modelsFixture();
   f.model.edit("one");
   f.model.update({
@@ -103,28 +104,81 @@ it("模型发现保留已编辑容量与选中态，下线项保留供确认", a
       {
         ...f.model.store.getState().editor!.models[0],
         maxTokens: "2k",
-        selected: false,
+        selected: true,
       },
     ],
   });
   await f.model.discover();
+  // 已有模型刷新时只同步已有项，不把目录里的 m2 灌入已选列表
+  expect(f.model.store.getState().editor?.models).toHaveLength(1);
   expect(f.model.store.getState().editor?.models[0]).toMatchObject({
     id: "m1",
     maxTokens: "2k",
-    selected: false,
-  });
-  expect(f.model.store.getState().editor?.models[1]).toMatchObject({
-    id: "m2",
     selected: true,
-    change: "added",
+    change: null,
   });
+  expect(f.model.store.getState().catalog.map((item) => item.id)).toEqual([
+    "m1",
+    "m2",
+  ]);
+  // 从目录勾选 m2 后加入列表，再次点击移出
+  f.model.toggleCatalogModel({ id: "m2", name: "Model 2" });
+  expect(f.model.store.getState().editor?.models.map((item) => item.id)).toEqual([
+    "m1",
+    "m2",
+  ]);
+  // 再次刷新时 m1 未出现在目录里：打上 removed 提示但保留其选中态，避免误删别名/手填模型
   vi.mocked(f.services.provider.discoverModels).mockResolvedValueOnce([
     { id: "m2" },
   ]);
   await f.model.discover();
   expect(
     f.model.store.getState().editor?.models.find((model) => model.id === "m1"),
-  ).toMatchObject({ selected: false, change: "removed" });
+  ).toMatchObject({ selected: true, change: "removed" });
+  f.model.toggleCatalogModel({ id: "m2" });
+  expect(f.model.store.getState().editor?.models.map((item) => item.id)).toEqual([
+    "m1",
+  ]);
+  f.dispose();
+});
+it("OpenRouter 首次发现只预选推荐项并缓存全量目录；目录搜索支持多关键词与优先级排序", async () => {
+  const f = modelsFixture();
+  f.model.create(preset("openrouter"));
+  f.model.update({ apiKey: "not-a-real-key" });
+  vi.mocked(f.services.provider.discoverModels).mockResolvedValueOnce([
+    { id: "openai/gpt-5", name: "OpenAI: GPT-5" },
+    { id: "~anthropic/claude-sonnet-latest", name: "Anthropic: Claude Sonnet Latest" },
+    { id: "google/gemini-2.5-pro", name: "Google: Gemini 2.5 Pro", contextWindow: 1000000 },
+  ]);
+  await f.model.discover();
+  expect(f.model.store.getState().editor?.models.map((item) => item.id)).toEqual([
+    "~anthropic/claude-sonnet-latest",
+  ]);
+  expect(f.model.store.getState().catalog).toHaveLength(3);
+  // 重复打开弹窗拉目录命中缓存，不重复发请求
+  await f.model.fetchCatalog({ silent: true });
+  expect(f.services.provider.discoverModels).toHaveBeenCalledTimes(1);
+  // 目录过滤：空查询推荐置顶；多关键词按精确/前缀/段首排序
+  expect(
+    filterCatalogModels(
+      f.model.store.getState().catalog,
+      "",
+      preset("openrouter").featuredModels,
+    ).map((item) => item.id),
+  ).toEqual([
+    "~anthropic/claude-sonnet-latest",
+    "openai/gpt-5",
+    "google/gemini-2.5-pro",
+  ]);
+  expect(
+    filterCatalogModels(f.model.store.getState().catalog, "gemini pro").map(
+      (item) => item.id,
+    ),
+  ).toEqual(["google/gemini-2.5-pro"]);
+  // 修改连接字段后目录缓存失效
+  f.model.update({ apiKey: "changed-key" });
+  expect(f.model.store.getState().catalogLoaded).toBe(false);
+  expect(f.model.store.getState().catalog).toEqual([]);
   f.dispose();
 });
 it("能力开关：已保存的照保存的，新加的默认开，获取到的清单写明了的照清单", async () => {
@@ -136,24 +190,20 @@ it("能力开关：已保存的照保存的，新加的默认开，获取到的�
     images: false,
     reasoning: false,
   });
-  // 获取到的新模型：清单写明不收图的保持关，没写的默认开；已有的模型不变
-  vi.mocked(f.services.provider.discoverModels).mockResolvedValueOnce([
-    { id: "m1" },
-    { id: "m2", images: false },
-  ]);
-  await f.model.discover();
+  // 从目录勾选的新模型：清单写明不收图的保持关，没写的默认开；已有的模型不变
+  f.model.toggleCatalogModel({ id: "m2", images: false });
   expect(f.model.store.getState().editor?.models).toMatchObject([
     { id: "m1", images: false, reasoning: false },
     { id: "m2", images: false, reasoning: true },
   ]);
-  // 手工添加的默认开，关掉的项保存时不写
+  // 手工添加的新行插到顶部且默认开，关掉的项保存时不写
   f.model.addModel();
-  const added = f.model.store.getState().editor!.models[2];
-  expect(added).toMatchObject({ images: true, reasoning: true });
+  const added = f.model.store.getState().editor!.models[0];
+  expect(added).toMatchObject({ images: true, reasoning: true, expanded: true });
   f.model.update({
     models: [
-      ...f.model.store.getState().editor!.models.slice(0, 2),
       { ...added, id: "m3", images: false },
+      ...f.model.store.getState().editor!.models.slice(1),
     ],
   });
   await f.model.save();

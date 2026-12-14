@@ -133,6 +133,44 @@ export function formatProviderTokens(value?: number) {
         ? `${value / 1000}k`
         : String(value);
 }
+/**
+ * 按关键词过滤并排序远端目录里的候选模型：
+ * - 空关键词时，若有推荐模型清单则优先置顶推荐项，其余保持服务商返回顺序；
+ * - 有关键词时，按空白分词全部命中（名称或 ID），并按「ID 精确匹配 > 前缀匹配 > 段首匹配 > 包含」排序。
+ */
+export function filterCatalogModels(
+  catalog: readonly CustomProviderModel[],
+  query: string,
+  featured?: readonly string[],
+): CustomProviderModel[] {
+  const trimmed = query.trim().toLowerCase();
+  if (!trimmed) {
+    if (!featured?.length) return [...catalog];
+    const order = new Map(featured.map((id, index) => [id, index]));
+    return [...catalog].sort((a, b) => {
+      const rankA = order.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+      const rankB = order.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+      return rankA - rankB;
+    });
+  }
+  const tokens = trimmed.split(/\s+/);
+  const rank = (item: CustomProviderModel) => {
+    const id = item.id.toLowerCase();
+    const name = (item.name ?? "").toLowerCase();
+    if (id === trimmed) return 0;
+    if (id.startsWith(trimmed) || name.startsWith(trimmed)) return 1;
+    const segment = id.slice(id.lastIndexOf("/") + 1).replace(/^~/, "");
+    if (segment.startsWith(trimmed)) return 2;
+    return 3;
+  };
+  return catalog
+    .filter((item) => {
+      const haystack = `${item.id} ${item.name ?? ""}`.toLowerCase();
+      return tokens.every((token) => haystack.includes(token));
+    })
+    .sort((a, b) => rank(a) - rank(b));
+}
+
 export function createModelsSettings(
   services: ModelsSettingsServices,
   listed: () => readonly CustomProvider[],
@@ -167,6 +205,10 @@ export function createModelsSettings(
     connection: "unknown" as "unknown" | "checking" | "connected" | "error",
     added: 0,
     removed: 0,
+    /** 当前连接配置下最近一次从服务商 /models 拉取到的远端目录，供「添加模型」弹窗搜索与勾选。 */
+    catalog: [] as CustomProviderModel[],
+    catalogLoaded: false,
+    catalogError: "",
   }));
   let disposed = false,
     generation = 0,
@@ -264,6 +306,9 @@ export function createModelsSettings(
       connection: "unknown",
       added: 0,
       removed: 0,
+      catalog: [],
+      catalogLoaded: false,
+      catalogError: "",
     });
   }
   /** 编辑已有的服务；`null` 关掉编辑器。认不出的 id 按新建自定义服务处理。 */
@@ -271,7 +316,15 @@ export function createModelsSettings(
     if (disposed) return;
     if (id === null) {
       discovery++;
-      store.setState({ editor: null, connection: "unknown", added: 0, removed: 0 });
+      store.setState({
+        editor: null,
+        connection: "unknown",
+        added: 0,
+        removed: 0,
+        catalog: [],
+        catalogLoaded: false,
+        catalogError: "",
+      });
       return;
     }
     const source = listed().find((provider) => provider.id === id);
@@ -308,6 +361,9 @@ export function createModelsSettings(
       connection: "unknown",
       added: 0,
       removed: 0,
+      catalog: [],
+      catalogLoaded: false,
+      catalogError: "",
     });
   }
   function update(
@@ -318,7 +374,14 @@ export function createModelsSettings(
     if (disposed || !editor) return;
     if ("endpoints" in patch || "apiKey" in patch || "headers" in patch) {
       discovery++;
-      store.setState({ connection: "unknown" });
+      store.setState({
+        connection: "unknown",
+        added: 0,
+        removed: 0,
+        catalog: [],
+        catalogLoaded: false,
+        catalogError: "",
+      });
     }
     const endpoints = patch.endpoints ?? editor.endpoints;
     store.setState({
@@ -333,22 +396,36 @@ export function createModelsSettings(
       },
     });
   }
-  async function discover() {
+  /**
+   * 拉取服务商远端模型清单并缓存到 `catalog`（不改动已配置列表），供「添加模型」弹窗搜索勾选。
+   * 仅校验连接字段；`silent: true` 时错误写入 `catalogError` 由弹窗内联提示，不弹页面通知。
+   */
+  async function fetchCatalog(options?: { force?: boolean; silent?: boolean }) {
     const editor = store.getState().editor;
-    if (disposed || !editor || store.getState().connection === "checking")
-      return;
+    if (disposed || !editor) return null;
+    if (
+      !options?.force &&
+      store.getState().catalogLoaded &&
+      store.getState().connection !== "checking"
+    )
+      return store.getState().catalog;
+    if (store.getState().connection === "checking") return null;
     const [listing] = editor.endpoints;
     if (!listing?.baseUrl.trim()) {
-      error(new ProviderError("baseUrlInvalid"), PAGE);
-      return;
+      const cause = new ProviderError("baseUrlInvalid");
+      store.setState({ catalogError: localizeProviderError(cause, t) });
+      if (!options?.silent) error(cause, PAGE);
+      return null;
     }
     if (!editor.apiKey.trim() && !editor.hasKey && !editor.keyless) {
-      error(new ProviderError("apiKeyMissing"), PAGE);
-      return;
+      const cause = new ProviderError("apiKeyMissing");
+      store.setState({ catalogError: localizeProviderError(cause, t) });
+      if (!options?.silent) error(cause, PAGE);
+      return null;
     }
     const token = generation,
       request = ++discovery;
-    store.setState({ connection: "checking" });
+    store.setState({ connection: "checking", catalogError: "" });
     try {
       const found = await services.provider.discoverModels({
         providerId: editor.id,
@@ -362,31 +439,56 @@ export function createModelsSettings(
         request !== discovery ||
         store.getState().editor?.serial !== editor.serial
       )
-        return;
+        return null;
       if (!found.length)
         throw new ProviderError(
           "discoveryFailed",
           t("settings.providers.errors.modelsEmpty"),
         );
-      // 只合并当前编辑器的模型状态，发现期间的名称/容量修改不被旧快照覆盖。
-      const current = store.getState().editor!,
-        known = new Map(current.models.map((item) => [item.id, item])),
-        ids = new Set(found.map((item) => item.id)),
-        // 大目录（预设给了推荐模型）里没保存过的模型都不算「新增」，只勾上推荐的那几个
-        featured = current.preset?.featuredModels,
-        // 本机服务的 /models 不给上下文窗口，新出现的模型按预设说明里要求的上下文长度记
-        contextWindow = current.preset?.local ? LOCAL_CONTEXT_WINDOW : undefined;
-      const added =
-          known.size && !featured
-            ? found.filter((item) => !known.has(item.id)).length
-            : 0,
-        removed = current.models.filter((item) => item.id && !ids.has(item.id));
-      const models = found.map((item) => {
-        const old = known.get(item.id);
-        return old
-          ? { ...old, name: item.name || old.name || item.id, change: null }
-          : {
-              ...model(
+      store.setState({
+        catalog: found,
+        catalogLoaded: true,
+        catalogError: "",
+        connection: "connected",
+      });
+      return found;
+    } catch (cause) {
+      if (valid(token) && request === discovery) {
+        store.setState({
+          connection: "error",
+          catalogError: localizeProviderError(cause, t),
+        });
+        if (!options?.silent) error(cause, PAGE);
+      }
+      return null;
+    }
+  }
+  async function discover() {
+    const editor = store.getState().editor;
+    if (disposed || !editor || store.getState().connection === "checking")
+      return;
+    const found = await fetchCatalog({ force: true, silent: false });
+    if (!found || disposed || store.getState().editor?.serial !== editor.serial)
+      return;
+    // 只合并当前编辑器的模型状态，发现期间的名称/容量修改不被旧快照覆盖。
+    const current = store.getState().editor!,
+      // 本机服务的 /models 不给上下文窗口，新出现的模型按预设说明里要求的上下文长度记
+      contextWindow = current.preset?.local ? LOCAL_CONTEXT_WINDOW : undefined,
+      featured = current.preset?.featuredModels;
+    // 首次拉取（当前还没有任何模型）：大目录预设仅预选推荐模型，其余全部留在 catalog 中供「添加模型」弹窗随时搜索挑选；
+    // 无推荐清单的服务商直接带出全部返回模型，保持开箱即用。
+    if (!current.models.length) {
+      const featuredSet = featured ? new Set(featured) : null;
+      const initial =
+        featuredSet && found.some((item) => featuredSet.has(item.id))
+          ? found.filter((item) => featuredSet.has(item.id))
+          : found;
+      store.setState({
+        editor: {
+          ...current,
+          models: fitModelProtocols(
+            initial.map((item) =>
+              model(
                 {
                   ...item,
                   contextWindow: item.contextWindow ?? contextWindow,
@@ -394,35 +496,90 @@ export function createModelsSettings(
                 current.endpoints,
                 { fresh: true },
               ),
-              selected: featured ? featured.includes(item.id) : true,
-              change: known.size && !featured ? ("added" as const) : null,
-            };
-      });
-      // 已选的排在前面，免得在几百个模型里找不到勾上的；只在获取时排一次，勾选不挪位置。sort 是稳定的
-      if (featured)
-        models.sort((a, b) => Number(b.selected) - Number(a.selected));
-      store.setState({
-        editor: {
-          ...current,
-          models: fitModelProtocols([
-            ...models,
-            ...removed.map((item) => ({
-              ...item,
-              selected: false,
-              change: "removed" as const,
-            })),
-          ], current.endpoints),
+            ),
+            current.endpoints,
+          ),
         },
-        added,
-        removed: removed.length,
-        connection: "connected",
+        added: 0,
+        removed: 0,
       });
-    } catch (cause) {
-      if (valid(token) && request === discovery) {
-        store.setState({ connection: "error" });
-        error(cause, PAGE);
-      }
+      return;
     }
+    // 已有模型时（如编辑已接入的 OpenRouter）：刷新只校验连通性、更新远端目录缓存与已有模型的名称，
+    // 不把几百个未选模型灌进当前列表，不重选曾删掉的推荐项，也不自动取消勾选用户的手填/别名模型。
+    const foundById = new Map(found.map((item) => [item.id, item]));
+    let removed = 0;
+    const models = current.models.map((item) => {
+      const id = item.id.trim();
+      if (!id) return item;
+      const remote = foundById.get(id);
+      if (remote) {
+        return {
+          ...item,
+          name: remote.name || item.name || remote.id,
+          change: null,
+        };
+      }
+      removed++;
+      return {
+        ...item,
+        change: "removed" as const,
+      };
+    });
+    store.setState({
+      editor: {
+        ...current,
+        models: fitModelProtocols(models, current.endpoints),
+      },
+      added: 0,
+      removed,
+    });
+  }
+  /** 在「添加模型」弹窗里切换远端目录中的某一条：未添加则加入已选列表，已添加则移出。 */
+  function toggleCatalogModel(item: CustomProviderModel) {
+    const current = store.getState().editor;
+    if (disposed || !current) return;
+    const index = current.models.findIndex(
+      (entry) => entry.id.trim() === item.id,
+    );
+    if (index >= 0) {
+      const existing = current.models[index];
+      if (existing.selected) {
+        update({
+          models: current.models.filter((_, i) => i !== index),
+        });
+      } else {
+        update({
+          models: current.models.map((entry, i) =>
+            i === index
+              ? {
+                  ...entry,
+                  name: entry.name || item.name || item.id,
+                  selected: true,
+                  change: null,
+                }
+              : entry,
+          ),
+        });
+      }
+      return;
+    }
+    const contextWindow = current.preset?.local
+      ? LOCAL_CONTEXT_WINDOW
+      : undefined;
+    update({
+      models: [
+        ...current.models,
+        model(
+          {
+            ...item,
+            contextWindow: item.contextWindow ?? contextWindow,
+          },
+          current.endpoints,
+          { fresh: true },
+        ),
+      ],
+    });
   }
   async function save() {
     const editor = store.getState().editor;
@@ -542,21 +699,40 @@ export function createModelsSettings(
     create,
     switchPreset,
     update,
+    fetchCatalog,
     discover,
+    toggleCatalogModel,
     save,
     remove,
-    addModel() {
+    /** 手工新增一条模型并插到列表顶部展开，避免长列表里落到视口外；若同 ID 已存在则直接选中并展开。 */
+    addModel(initialId = "") {
       const current = store.getState().editor;
-      if (current)
-        update({
-          models: [
-            ...current.models,
-            model({ id: "" }, current.endpoints, {
-              expanded: true,
-              fresh: true,
-            }),
-          ],
-        });
+      if (!current) return;
+      const trimmed = initialId.trim();
+      if (trimmed) {
+        const existing = current.models.find(
+          (item) => item.id.trim() === trimmed,
+        );
+        if (existing) {
+          update({
+            models: current.models.map((item) =>
+              item.uid === existing.uid
+                ? { ...item, selected: true, expanded: true }
+                : item,
+            ),
+          });
+          return;
+        }
+      }
+      update({
+        models: [
+          model({ id: trimmed }, current.endpoints, {
+            expanded: true,
+            fresh: true,
+          }),
+          ...current.models,
+        ],
+      });
     },
     accountChanged() {
       generation++;
@@ -566,6 +742,11 @@ export function createModelsSettings(
         saving: false,
         deleting: "",
         connection: "unknown",
+        added: 0,
+        removed: 0,
+        catalog: [],
+        catalogLoaded: false,
+        catalogError: "",
         loading: false,
         error: "",
       });
