@@ -20,7 +20,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 /**
  * 输入框草稿里的引用：三种数量芯片（审阅评论、对话批注、文件选区）与逐条引用 pill，分别是
  * ReviewCommentChip / MessageAnnotationChip / FileSelectionReferenceChip / ReferencePill。
- * 不传 onRemove 即只读（已发送消息里用）；删除沿用调用方的逐条删除入口，组件不持有引用数组。
+ * 已发送消息里的对话批注与已选文本用 SentMessageAnnotations / SentFileSelections 直接展示内容，
+ * 不再只留数量芯片；删除沿用调用方的逐条删除入口，组件不持有引用数组。
  */
 
 // 数量芯片的触发器是自带样式的原生按钮，没有悬停底色。
@@ -355,6 +356,81 @@ export function FileSelectionReferenceChip({
         </TooltipContent>
       </Tooltip>
     </ChipShell>
+  )
+}
+
+/** 已发送消息里的引用块：沿用 Markdown 引用左侧竖线的原生样式，直接展示所选文本与评论，长文本悬停展开全文。 */
+function SentQuoteCard({ content, comment, number }: { content: string; comment?: string; number?: number }) {
+  const { t } = useCoreMessages()
+  const full = referenceTooltipContent(content)
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <div
+          role="listitem"
+          tabIndex={0}
+          className="soft-ring focus-visible:soft-ring-active max-w-full rounded-r-md border-l border-border pl-2.5 text-left text-xs leading-5"
+        >
+          <div className="flex items-start gap-2">
+            {number === undefined ? (
+              <IconQuote className="mt-0.5 size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+            ) : (
+              <span className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-primary/12 text-2xs font-semibold leading-none tabular-nums text-primary">
+                {number}
+              </span>
+            )}
+            <div className="min-w-0 flex-1">
+              <div className="line-clamp-3 whitespace-pre-wrap break-words text-foreground">{content}</div>
+              {comment && (
+                <div className="mt-1 flex items-start gap-1.5">
+                  <span className="shrink-0 text-muted-foreground">{t('chat.quote.userCommentLabel')}</span>
+                  <div className="line-clamp-2 min-w-0 flex-1 whitespace-pre-wrap break-words text-foreground">{comment}</div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-md whitespace-pre-wrap text-left">
+        <div className="text-muted-foreground">{t('chat.quote.selectedTextLabel')}</div>
+        <div className="break-words text-foreground">{full}</div>
+        {comment && (
+          <div className="mt-1.5 border-t border-border/60 pt-1.5">
+            <div className="text-muted-foreground">{t('chat.quote.userCommentLabel')}</div>
+            <div className="break-words text-foreground">{comment}</div>
+          </div>
+        )}
+      </TooltipContent>
+    </Tooltip>
+  )
+}
+
+/** 已发送消息里的对话批注：逐条展示所选文本与评论，编号与正文高亮气泡一致。 */
+export function SentMessageAnnotations({ annotations }: { annotations: readonly NumberedMessageAnnotation[] }) {
+  const { t } = useCoreMessages()
+  return (
+    <div role="list" aria-label={t('chat.quote.annotationCount', { count: annotations.length })} className="flex max-w-full flex-col gap-1.5">
+      {annotations.map((annotation) => (
+        <SentQuoteCard
+          key={annotation.reference.id}
+          content={annotation.reference.content ?? ''}
+          comment={annotation.reference.comment}
+          number={annotation.number}
+        />
+      ))}
+    </div>
+  )
+}
+
+/** 已发送消息里的已选文本（含历史还原的消息引用）：逐条展示所引文本与评论。 */
+export function SentFileSelections({ references }: { references: readonly FileSelectionChatReference[] }) {
+  const { t } = useCoreMessages()
+  return (
+    <div role="list" aria-label={t('chat.quote.fileSelectionListLabel')} className="flex max-w-full flex-col gap-1.5">
+      {references.map((reference) => (
+        <SentQuoteCard key={reference.id} content={reference.content ?? ''} comment={reference.comment} />
+      ))}
+    </div>
   )
 }
 
