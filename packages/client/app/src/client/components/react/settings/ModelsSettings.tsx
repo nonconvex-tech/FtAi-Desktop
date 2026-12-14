@@ -41,6 +41,8 @@ import {
 } from "@/lib/provider-presets";
 import { brandIcon } from "@/services/model-icon.service";
 import {
+  defaultModelProtocol,
+  filterCatalogModels,
   parseProviderTokens,
   formatProviderTokens,
   renameModel,
@@ -52,7 +54,15 @@ import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { Button } from "../ui/Button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/Dialog";
 import { Input } from "../ui/Input";
+import { SearchInput } from "../ui/SearchInput";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
@@ -363,6 +373,7 @@ function ProviderEditor() {
     messages.locale() === "zh-CN" ? "cn" : "global";
   const [showKey, setShowKey] = useState(false),
     [query, setQuery] = useState(""),
+    [pickerOpen, setPickerOpen] = useState(false),
     // 高级选项默认收起；存了请求头的服务打开时就展开，免得配置藏着看不到。编辑器换一个就重新挂载，初值跟着换
     [advanced, setAdvanced] = useState(editor.headers.length > 0);
   const visible = editor.models.filter((model) =>
@@ -370,6 +381,11 @@ function ProviderEditor() {
       .toLowerCase()
       .includes(query.trim().toLowerCase()),
   );
+  function handleAddManual(initialId = "") {
+    setQuery("");
+    controller.addModel(initialId);
+    setPickerOpen(false);
+  }
   const preset = editor.preset,
     presetName = preset ? t(`settings.providers.presets.${preset.id}.name`) : "";
   // 新建多方案或多区域品牌时，在连接表单顶部露出分段切换；编辑已保存路由时不切换端点身份
@@ -714,26 +730,33 @@ function ProviderEditor() {
         // 没有模型时由卡片里的空状态说怎么做，分组说明不再重复一遍
         description={
           editor.models.length
-            ? t("settings.providers.discovery.selectionSummary", {
-                selected: editor.models.filter((model) => model.selected)
-                  .length,
-                total: editor.models.length,
-              })
+            ? state.catalogLoaded && state.catalog.length > 0
+              ? t("settings.providers.discovery.selectionSummaryWithCatalog", {
+                  selected: editor.models.filter((model) => model.selected)
+                    .length,
+                  total: editor.models.length,
+                  available: state.catalog.length,
+                })
+              : t("settings.providers.discovery.selectionSummary", {
+                  selected: editor.models.filter((model) => model.selected)
+                    .length,
+                  total: editor.models.length,
+                })
             : undefined
         }
         action={
           <>
             <Button
-              variant="ghost"
+              variant={editor.models.length ? "outline" : "ghost"}
               size="sm"
               className="gap-2"
-                onClick={() => controller.addModel()}
+              onClick={() => setPickerOpen(true)}
             >
               <IconPlus className="size-3.5" />
               {t("settings.providers.editor.addModel")}
             </Button>
             <Button
-              variant="outline"
+              variant={editor.models.length ? "ghost" : "outline"}
               size="sm"
               className="gap-2"
               disabled={state.connection === "checking"}
@@ -747,7 +770,7 @@ function ProviderEditor() {
                 <IconRefresh className="size-4" />
               )}
               {t(
-                editor.id
+                editor.id || editor.models.length
                   ? "settings.providers.discovery.refresh"
                   : "settings.providers.discovery.validate",
               )}
@@ -952,11 +975,12 @@ function ProviderEditor() {
                         <Input
                           id={`model-${field.field}-${model.uid}`}
                           value={model[field.field]}
-                                        aria-label={t(
+                          aria-label={t(
                             `settings.providers.editor.${field.key}`,
                           )}
                           placeholder={field.placeholder}
                           autoComplete="off"
+                          autoFocus={field.field === "id" && !model.id}
                           onChange={(event) =>
                             field.field === "id"
                               ? controller.update({
@@ -1053,7 +1077,341 @@ function ProviderEditor() {
           </div>
         )}
       </SettingsGroup>
+      <AddModelDialog
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        onAddManual={handleAddManual}
+        protocols={protocols}
+        primaryProtocol={primary}
+      />
     </SettingsPage>
+  );
+}
+
+/** 弹窗目录单页最多渲染条数；避免 OpenRouter 300+ 模型一次全量挂载导致搜索掉帧。 */
+const CATALOG_PAGE_SIZE = 80;
+
+type CatalogFilter = "all" | "unadded" | "added";
+
+/**
+ * 「添加模型」弹窗：自动拉取并复用当前连接配置下的服务商远端模型目录，支持多关键词即时搜索、
+ * 按已添加/未添加筛选与一键勾选；远端目录不可用或搜不到自定义/别名 ID 时可直接手动添加。
+ */
+function AddModelDialog({
+  open,
+  onOpenChange,
+  onAddManual,
+  protocols,
+  primaryProtocol,
+}: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  onAddManual(initialId?: string): void;
+  protocols: readonly ProviderProtocol[];
+  primaryProtocol?: ProviderProtocol;
+}) {
+  const app = useApplication(),
+    controller = app.modelsSettings!,
+    state = useStore(controller.store),
+    editor = state.editor!,
+    { t } = useCoreMessages();
+  const [query, setQuery] = useState(""),
+    [filter, setFilter] = useState<CatalogFilter>("all"),
+    [displayLimit, setDisplayLimit] = useState(CATALOG_PAGE_SIZE);
+
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setFilter("all");
+    setDisplayLimit(CATALOG_PAGE_SIZE);
+    void controller.fetchCatalog({ silent: true });
+  }, [open, controller]);
+
+  const selectedIds = new Set(
+    editor.models
+      .filter((item) => item.selected && item.id.trim())
+      .map((item) => item.id.trim()),
+  );
+  const catalogIdsLower = new Set(
+    state.catalog.map((item) => item.id.toLowerCase()),
+  );
+  const isLoading = state.connection === "checking";
+  const trimmedQuery = query.trim();
+  const ranked = filterCatalogModels(
+    state.catalog,
+    trimmedQuery,
+    editor.preset?.featuredModels,
+  );
+  const filtered = ranked.filter((item) =>
+    filter === "added"
+      ? selectedIds.has(item.id)
+      : filter === "unadded"
+        ? !selectedIds.has(item.id)
+        : true,
+  );
+  const addedInCatalog = state.catalog.filter((item) =>
+    selectedIds.has(item.id),
+  ).length;
+  const canQuickAddManual =
+    trimmedQuery.length > 0 &&
+    !catalogIdsLower.has(trimmedQuery.toLowerCase()) &&
+    !selectedIds.has(trimmedQuery);
+  const rendered = filtered.slice(0, displayLimit);
+  const remaining = filtered.length - rendered.length;
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-xl gap-3">
+        <DialogHeader>
+          <DialogTitle>{t("settings.providers.picker.title")}</DialogTitle>
+          <DialogDescription>
+            {t("settings.providers.picker.description")}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex items-center gap-2">
+          <SearchInput
+            variant="surface"
+            size="md"
+            autoFocus
+            containerClassName="flex-1"
+            value={query}
+            onValueChange={(value) => {
+              setQuery(value);
+              setDisplayLimit(CATALOG_PAGE_SIZE);
+            }}
+            aria-label={t("settings.providers.picker.searchPlaceholder")}
+            placeholder={t("settings.providers.picker.searchPlaceholder")}
+            clearLabel={t("common.clear")}
+            onKeyDown={(event) => {
+              if (
+                event.key === "Enter" &&
+                canQuickAddManual &&
+                filtered.length === 0
+              ) {
+                event.preventDefault();
+                onAddManual(trimmedQuery);
+              }
+            }}
+          />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="outline"
+                size="icon-sm"
+                className="size-9 shrink-0"
+                disabled={isLoading}
+                aria-label={t("settings.providers.picker.refresh")}
+                onClick={() => {
+                  void controller.fetchCatalog({ force: true, silent: true });
+                }}
+              >
+                {isLoading ? (
+                  <IconLoader2 className="size-4 animate-spin" />
+                ) : (
+                  <IconRefresh className="size-4" />
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t("settings.providers.picker.refresh")}
+            </TooltipContent>
+          </Tooltip>
+        </div>
+
+        {state.catalog.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-muted-foreground">
+              {trimmedQuery
+                ? t("settings.providers.picker.matchSummary", {
+                    matched: filtered.length,
+                    total: state.catalog.length,
+                  })
+                : t("settings.providers.picker.summary", {
+                    total: state.catalog.length,
+                    added: addedInCatalog,
+                  })}
+            </span>
+            <SegmentedControl
+              size="sm"
+              value={filter}
+              onValueChange={(value) => {
+                setFilter(value);
+                setDisplayLimit(CATALOG_PAGE_SIZE);
+              }}
+              label={t("settings.providers.picker.filterLabel")}
+              options={[
+                { value: "all", label: t("settings.providers.picker.filterAll") },
+                {
+                  value: "unadded",
+                  label: t("settings.providers.picker.filterUnadded"),
+                },
+                {
+                  value: "added",
+                  label: t("settings.providers.picker.filterAdded"),
+                },
+              ]}
+            />
+          </div>
+        )}
+
+        {state.catalogError && state.catalog.length > 0 && (
+          <p role="alert" className="text-xs text-destructive">
+            {state.catalogError}
+          </p>
+        )}
+
+        {isLoading && !state.catalog.length ? (
+          <div className="feature-modal-list flex flex-col items-center justify-center gap-2 px-5 py-10 text-center">
+            <IconLoader2 className="size-5 animate-spin text-muted-foreground" />
+            <p className="text-xs text-muted-foreground">
+              {t("settings.providers.picker.loading")}
+            </p>
+          </div>
+        ) : state.catalogError && !state.catalog.length ? (
+          <div className="feature-modal-list flex flex-col items-center justify-center gap-3 px-5 py-8 text-center">
+            <IconAlertCircle className="size-5 text-muted-foreground" />
+            <div className="grid gap-1">
+              <p role="alert" className="text-xs text-foreground">
+                {state.catalogError}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {t("settings.providers.picker.errorManualHint")}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  void controller.fetchCatalog({ force: true, silent: true });
+                }}
+              >
+                <IconRefresh className="size-3.5" />
+                {t("common.retry")}
+              </Button>
+              <Button size="sm" onClick={() => onAddManual(trimmedQuery)}>
+                <IconPlus className="size-3.5" />
+                {trimmedQuery
+                  ? t("settings.providers.picker.addCustomId", {
+                      id: trimmedQuery,
+                    })
+                  : t("settings.providers.picker.addManual")}
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="feature-modal-list max-h-[min(52dvh,380px)]">
+            {rendered.length > 0 || canQuickAddManual ? (
+              <div
+                role="group"
+                aria-label={t("settings.providers.picker.listLabel")}
+              >
+                {rendered.map((item) => {
+                  const selected = selectedIds.has(item.id);
+                  const itemProtocol = defaultModelProtocol(
+                    item.id,
+                    editor.endpoints,
+                  );
+                  const contextLabel = formatProviderTokens(item.contextWindow);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      data-state={selected ? "checked" : "unchecked"}
+                      aria-pressed={selected}
+                      onClick={() => controller.toggleCatalogModel(item)}
+                      className="group soft-ring flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:soft-ring-active"
+                    >
+                      <span
+                        className="feature-modal-checkbox"
+                        aria-hidden="true"
+                      >
+                        {selected && <IconCheck className="size-3" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-medium text-foreground">
+                            {item.name || item.id}
+                          </span>
+                          {protocols.length > 0 &&
+                            itemProtocol !== primaryProtocol && (
+                              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
+                                {PROTOCOL_LABELS[itemProtocol]}
+                              </span>
+                            )}
+                        </span>
+                        {item.name && item.name !== item.id && (
+                          <span className="block truncate font-mono text-xs text-muted-foreground">
+                            {item.id}
+                          </span>
+                        )}
+                      </span>
+                      {contextLabel && (
+                        <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
+                          {contextLabel}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+                {remaining > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDisplayLimit((limit) => limit + CATALOG_PAGE_SIZE)
+                    }
+                    className="soft-ring flex w-full items-center justify-center px-3.5 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:soft-ring-active"
+                  >
+                    {t("settings.providers.picker.showMore", {
+                      count: remaining,
+                    })}
+                  </button>
+                )}
+                {canQuickAddManual && (
+                  <button
+                    type="button"
+                    onClick={() => onAddManual(trimmedQuery)}
+                    className="soft-ring flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm font-medium text-primary transition-colors hover:bg-muted/50 focus-visible:soft-ring-active"
+                  >
+                    <IconPlus className="size-4 shrink-0" />
+                    <span className="min-w-0 truncate">
+                      {t("settings.providers.picker.addCustomId", {
+                        id: trimmedQuery,
+                      })}
+                    </span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <p className="px-4 py-8 text-center text-xs text-muted-foreground">
+                {trimmedQuery
+                  ? t("settings.providers.discovery.noMatches")
+                  : filter === "added"
+                    ? t("settings.providers.picker.emptyFilterAdded")
+                    : filter === "unadded"
+                      ? t("settings.providers.picker.emptyFilterUnadded")
+                      : t("settings.providers.discovery.noMatches")}
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            className="gap-1.5 text-muted-foreground hover:text-foreground"
+            onClick={() => onAddManual(trimmedQuery)}
+          >
+            <IconPlus className="size-3.5" />
+            {t("settings.providers.picker.addManual")}
+          </Button>
+          <Button size="sm" onClick={() => onOpenChange(false)}>
+            {t("settings.providers.picker.done")}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
   );
 }
 function Field({

@@ -141,6 +141,61 @@ it("自定义服务的名称与请求头收在高级选项里：默认收起，�
     button(t("settings.providers.editor.advanced"))?.getAttribute("aria-expanded"),
   ).toBe("true");
 });
+it("编辑已接入的 OpenRouter 时点添加模型自动拉取目录、支持勾选新增与手动添加自定义 ID", async () => {
+  const f = await fixture(),
+    { t } = f.app.foundation.messages;
+  const openrouter = {
+    id: "or",
+    displayName: "OpenRouter",
+    endpoints: [
+      { api: "openai-completions" as const, baseUrl: "https://openrouter.ai/api/v1" },
+      { api: "openai-responses" as const, baseUrl: "https://openrouter.ai/api/v1" },
+      { api: "anthropic-messages" as const, baseUrl: "https://openrouter.ai/api" },
+    ],
+    apiKeyConfigured: true,
+    keyless: false,
+    models: [
+      {
+        id: "~anthropic/claude-opus-latest",
+        name: "Anthropic: Claude Opus Latest",
+        api: "anthropic-messages" as const,
+      },
+    ],
+    headers: {},
+  };
+  vi.mocked(f.models.provider.listCustomProviders).mockResolvedValue([openrouter]);
+  vi.mocked(f.models.provider.discoverModels).mockResolvedValue([
+    {
+      id: "~anthropic/claude-opus-latest",
+      name: "Anthropic: Claude Opus Latest",
+    },
+    {
+      id: "google/gemini-2.5-pro",
+      name: "Google: Gemini 2.5 Pro",
+      contextWindow: 1000000,
+    },
+  ]);
+  await act(async () => {
+    f.app.identity.setState({ customProviders: [openrouter] });
+    f.shell.openSettings("models");
+    f.shell.setSettingsDetail("or");
+  });
+  await f.render(h(ModelsSettings));
+  await click(t("settings.providers.editor.addModel"));
+  expect(document.body.textContent).toContain("Google: Gemini 2.5 Pro");
+  const geminiRow = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
+    (el) => el.textContent?.includes("Google: Gemini 2.5 Pro"),
+  )!;
+  expect(geminiRow).toBeTruthy();
+  await act(async () => geminiRow.click());
+  expect(
+    f.app.modelsSettings!.store.getState().editor?.models.map((item) => item.id),
+  ).toEqual(["~anthropic/claude-opus-latest", "google/gemini-2.5-pro"]);
+  await click(t("settings.providers.picker.addManual"));
+  expect(
+    f.app.modelsSettings!.store.getState().editor?.models[0],
+  ).toMatchObject({ id: "", expanded: true });
+});
 it("FTShare 数据源详情在已登录且未手填时提示自动使用账号 Key，配置自定义值后提示覆盖", async () => {
   const f = await fixture(),
     { t } = f.app.foundation.messages;
