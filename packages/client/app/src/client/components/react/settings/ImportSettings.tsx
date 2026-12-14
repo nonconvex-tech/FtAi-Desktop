@@ -10,6 +10,7 @@ import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { useManagedModelExtension } from "@/lib/managed-provider-registry";
 import type { ImportItemRef } from "@/stores/import-report";
+import { coreSettingsAvailable } from "@/stores/react/settings-pages";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
@@ -224,12 +225,15 @@ export function ImportBanner() {
   return useApplication().importSettings ? <Banner /> : null;
 }
 function Banner() {
-  const controller = useApplication().importSettings!,
+  const app = useApplication(),
+    controller = app.importSettings!,
     shell = useShell(),
     { t } = useCoreMessages();
   useStore(controller.store);
   const banner = controller.banner();
   if (!banner) return null;
+  // 设置页隐藏时不展示「查看」入口，避免点击后因设置页不可用而无响应。
+  const canViewReport = coreSettingsAvailable(app, "import");
   const attention =
     banner.mode === "stopped" ||
     banner.mode === "unavailable" ||
@@ -266,7 +270,7 @@ function Banner() {
         )
       }
       action={
-        running
+        running || !canViewReport
           ? undefined
           : {
               label: t("settings.import.banner.view"),
