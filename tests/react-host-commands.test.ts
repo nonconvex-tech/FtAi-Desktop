@@ -42,15 +42,6 @@ it('插件发起的提问没有流式消息可挂时留在浮层，等用户回�
   interactions.dispose()
 })
 
-it('插件的提问四分钟没人答时按关掉', async () => {
-  vi.useFakeTimers()
-  const { f, interactions } = interactionsWithNoRun()
-  f.events.interaction.emit({ ...question('asked', 's1'), standalone: true })
-  await vi.advanceTimersByTimeAsync(240_000)
-  expect(f.services.chat.answerQuestion).toHaveBeenCalledWith('asked', null)
-  interactions.dispose()
-})
-
 // ---- 命令名 ----
 
 it('宿主命令让位给核心命令与界面插件的命令', () => {

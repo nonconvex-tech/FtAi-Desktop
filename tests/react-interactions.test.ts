@@ -24,6 +24,30 @@ it('跨会话排队、宿主撤回和自身答复都正确撤卡，不依赖 res
   interactions.dispose()
 })
 
+it('提问与审批卡片没有默认墙钟超时，不自动答复', async () => {
+  vi.useFakeTimers()
+  try {
+    const f = applicationFixture()
+    const interactions = createInteractions(f.services.chat, {
+      permissionMode: () => 'request',
+      attachQuestion: () => true,
+      resolveQuestion: vi.fn(),
+      notifyApproval: async () => {},
+    })
+    interactions.connect()
+    f.events.interaction.emit(question('q'))
+    f.events.interaction.emit(approval('a'))
+    f.events.interaction.emit({ ...question('p'), standalone: true })
+    await vi.advanceTimersByTimeAsync(240_000)
+    expect(f.services.chat.answerQuestion).not.toHaveBeenCalled()
+    expect(f.services.chat.respondApproval).not.toHaveBeenCalled()
+    expect(interactions.store.getState().requests.map(item => item.id)).toEqual(['q', 'a', 'p'])
+    interactions.dispose()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('同一请求不重复答复，旧答复完成不清掉后来替换的请求', async () => {
   const f = applicationFixture()
   const pending = deferred<void>()
