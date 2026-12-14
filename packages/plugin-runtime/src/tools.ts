@@ -264,6 +264,7 @@ export class ToolRuntime {
       ...definition.finalizeContent === undefined ? {} : { finalizeContent: true },
       ...definition.presentCall === undefined ? {} : { presentCall: true },
       ...definition.presentResult === undefined ? {} : { presentResult: true },
+      ...definition.deferLoading === true ? { deferLoading: true } : {},
     }
     const key = `${agent ?? ''}\0${definition.name}`
     // 宿主确认注册（同名会抛）之后才记下定义，失败的注册不能盖掉还活着的那个工具的定义

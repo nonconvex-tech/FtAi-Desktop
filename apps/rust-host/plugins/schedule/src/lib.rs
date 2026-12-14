@@ -43,6 +43,16 @@ use crate::types::{
 pub const SCHEDULE: ServiceKey<Schedule> = ServiceKey::new("schedule");
 
 /// 发送记录默认保留 30 天、200 条（同 0.12）。
+/// 工具的索引段：跟在 `tool:jobs`（1600）之后。
+const SECTION: &str = "tool:schedule";
+const SECTION_ORDER: i32 = 1610;
+const TOOL_NAMES: [&str; 4] = [
+    "schedule_create",
+    "schedule_list",
+    "schedule_update",
+    "schedule_delete",
+];
+const INDEX: &str = "To create, list, change, or delete reminders, load schedule_create, schedule_list, schedule_update, or schedule_delete with tool_search before calling it.";
 const DEFAULT_DELIVERY_HISTORY_DAYS: i64 = 30;
 const DEFAULT_DELIVERY_HISTORY_RECORDS: i64 = 200;
 
@@ -395,9 +405,17 @@ pub fn plugin_with_clock(clock: Arc<dyn Clock>) -> PluginSpec {
             };
             let schedule = Arc::new(Schedule::new(store, retention, clock, Arc::new(sessions)));
             ctx.provide(SCHEDULE, schedule.clone())?;
+            // 用户说要提醒、要安排时才用得上：始终延迟，首步不带它们的定义，名字列在索引段里
             for tool in tools::schedule_tools(Arc::downgrade(&schedule)) {
-                registry.register(&ctx, None, tool)?;
+                registry.register_deferred(&ctx, None, tool)?;
             }
+            registry.section_with(
+                &ctx,
+                None,
+                SECTION,
+                SECTION_ORDER,
+                ftai_agent::deferred::index_section(&TOOL_NAMES, INDEX),
+            );
             register_remote(&ctx, &schedule)?;
             register_archive(&ctx, &schedule);
             register_run_archive(&ctx, &schedule);

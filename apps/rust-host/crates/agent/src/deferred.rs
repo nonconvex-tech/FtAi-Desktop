@@ -5,8 +5,8 @@
 //! - 哪些组延迟（[`deferred_groups`]）：可延迟的工具加起来不超过 [`TOTAL_THRESHOLD`] 时一个都不延迟；超过时只延迟定义超过
 //!   [`GROUP_QUOTA`] 的组，其余照常每一步交给模型。只看注册着的完整工具清单（与收起、已加载无关），清单不变时每一步结果
 //!   相同；同一组要么整组延迟，要么整组直接交给模型。体积是定义紧凑序列化后的字符数（[`definition_chars`]）。
-//! - 这一步交给模型的工具：常驻的（含没被延迟的组），有延迟工具时加上 `tool_search`（一起按名字排），之后是已加载的延迟
-//!   工具。已加载的按首次加载的先后排在最后，新加载只在末尾追加，请求前缀尽量不动。没有组被延迟时与没有这套机制时一样。
+//! - 这一步交给模型的工具：常驻的（含没被延迟的组），有延迟工具时加上 `tool_search`（一起按名字排，命令行工具排在它们
+//!   最后，见 [`SHELL_TOOLS`]），之后是已加载的延迟工具。已加载的按首次加载的先后排在最后，新加载只在末尾追加，请求前缀尽量不动。没有组被延迟时与没有这套机制时一样。
 //! - 已加载集合只从会话日志推出，不另存状态：`tool_search` 结果的 `meta.loadedTools`，加上调用过的延迟工具
 //!   （`tool/call.name`，含旧会话里直接调用过的 MCP 工具，以及组还没被延迟时直接调用过的）。扫整份日志而不是压缩后的表层，
 //!   压缩不会让工具掉出去；分叉照抄日志，随之继承。
@@ -24,7 +24,7 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::args;
-use crate::registry::{Tool, ToolExecutor, ToolResult, Toolset};
+use crate::registry::{Assemble, TextFn, Tool, ToolExecutor, ToolResult, Toolset};
 
 pub const TOOL_SEARCH: &str = "tool_search";
 /// 直接调用还没加载的延迟工具时的错误码，界面与模型都按它认。
@@ -60,6 +60,11 @@ pub fn deferred_groups<'a>(sizes: &BTreeMap<&'a str, usize>) -> HashSet<&'a str>
         .collect()
 }
 
+/// 排在常驻工具最后的命令行工具。工具表里排得越靠前的工具，模型越常先选它：工具发现回归集（DeepSeek Flash）里，延迟加载让
+/// bash 按名字排到第 2 位后，改文件先用 bash 的从 6/9 升到 9/9、用 edit 的从 7/9 降到 3/9；挪到最后，先用 bash 的降到 1/6。
+/// 提示词要模型优先用 read、glob、grep、edit 这些专用工具，顺序与它一致。顺序固定，不影响请求前缀的缓存。
+const SHELL_TOOLS: [&str; 2] = ["bash", "pwsh"];
+
 /// 这一步交给模型的工具（见模块说明）。
 pub fn step_tools(toolset: &Toolset, events: &[Event]) -> Vec<Tool> {
     let mut tools = toolset.resident.clone();
@@ -67,6 +72,8 @@ pub fn step_tools(toolset: &Toolset, events: &[Event]) -> Vec<Tool> {
         tools.push(search_tool(&toolset.resident, &toolset.deferred));
         tools.sort_by(|a, b| a.schema.name.cmp(&b.schema.name));
     }
+    // 稳定排序：命令行工具挪到最后，其余仍按名字
+    tools.sort_by_key(|tool| SHELL_TOOLS.contains(&tool.schema.name.as_str()));
     tools.extend(loaded(events, &toolset.deferred).into_iter().cloned());
     tools
 }
@@ -95,6 +102,24 @@ pub fn loaded<'a>(events: &[Event], deferred: &'a [Tool]) -> Vec<&'a Tool> {
         }
     }
     loaded
+}
+
+/// 注册者给自己始终延迟的工具写的索引段（`register_deferred`）：模型只能从注册者的提示词段里知道有这些工具。这个 agent
+/// 看得到 `names` 里任一工具（不论加载与否）时给出 `text`，都被收起时（子 agent、侧聊）为空。`text` 是静态的，加载前后不变，
+/// 系统提示词不随加载而变，请求前缀照常命中缓存。
+pub fn index_section(names: &'static [&'static str], text: &'static str) -> TextFn {
+    Arc::new(move |input: &Assemble<'_>| {
+        let visible = input
+            .tools
+            .iter()
+            .chain(input.deferred)
+            .any(|tool| names.contains(&tool.schema.name.as_str()));
+        if visible {
+            text.to_owned()
+        } else {
+            String::new()
+        }
+    })
 }
 
 /// 直接调用还没加载的延迟工具时的结果。

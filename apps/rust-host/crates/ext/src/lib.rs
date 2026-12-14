@@ -1026,6 +1026,11 @@ pub struct ToolRegistration {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub present_result: Option<bool>,
+    /// 始终延迟加载（同 dsh 的 `deferLoading`）：不进首步的工具表，模型经 `tool_search` 加载之后才拿到完整定义，同核心的
+    /// 浏览器页面工具。模型只能从注册者自己的提示词段里知道有这些工具，所以注册者要在段里列出工具名并写明调用前先加载。
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defer_loading: Option<bool>,
 }
 
 /// 插件后端 remote 命名空间里的一个方法（`TypertRemoteService` 上标了 `@Remote` 的方法）。

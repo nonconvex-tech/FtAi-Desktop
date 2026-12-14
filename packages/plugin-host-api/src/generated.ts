@@ -345,7 +345,12 @@ presentCall?: boolean,
 /**
  * 工具定义上有 `presentResult`（`present-result`）。
  */
-presentResult?: boolean, };
+presentResult?: boolean, 
+/**
+ * 始终延迟加载（同 dsh 的 `deferLoading`）：不进首步的工具表，模型经 `tool_search` 加载之后才拿到完整定义，同核心的
+ * 浏览器页面工具。模型只能从注册者自己的提示词段里知道有这些工具，所以注册者要在段里列出工具名并写明调用前先加载。
+ */
+deferLoading?: boolean, };
 
 export type ToolRequest = { "op": "execute", exec: ToolExecution, cwd: string, } | { "op": "finalize", exec: ToolExecution, result: ToolResultData, } | { "op": "classify", arguments: string, } | { "op": "present-call", arguments: string, } | { "op": "present-result", arguments: string, result: ToolResultData, };
 

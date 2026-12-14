@@ -116,7 +116,8 @@ export class FtaiArtifacts extends TypertRemoteService {
         comments: this.comments,
         registry: this.registry,
       })
-      const disposers = tools.map((tool) => scope.tools.register(tool))
+      // 只在用户要做幻灯片、文档或处理批注时才用得上：始终延迟，首步不带它们的定义，名字列在 ARTIFACT_SYSTEM_PROMPT 里
+      const disposers = tools.map((tool) => scope.tools.register({ ...tool, deferLoading: true }))
       scope.effect(() => () => {
         for (const dispose of disposers) dispose()
       }, 'artifacts: tools')
