@@ -1,5 +1,5 @@
 import type {} from '@ftai/plugin-artifacts/remote'
-import type {} from '@ftai/plugin-sdk/remote'
+import type { ReconnectingStream } from '@ftai/plugin-sdk/remote'
 import type { Context } from 'cordis'
 import type { AppLogger } from '@ftai/plugin-sdk/app'
 import type {
@@ -13,6 +13,7 @@ import type {
   ArtifactMeta,
   ArtifactSummary,
   ArtifactTextPatchResult,
+  ArtifactWatchFrame,
   CreateArtifactCommentInput,
   DocumentSnapshot,
   DocumentVisualSnapshot,
@@ -85,13 +86,22 @@ export interface ArtifactsClientBridge {
 export function createArtifactsBridge(ctx: Context, logger: AppLogger): ArtifactsClientBridge {
   let remoteApi: ArtifactsRemoteApi | null = null
   let disposed = false
-  let streamAbort: AbortController | null = null
+  let stopWatching: (() => void) | undefined
+  let ready = false
   const connectionListeners = new Set<() => void>()
   const eventListeners = new Set<(event: ArtifactEvent) => void>()
   const titles = new Map<string, string>()
 
-  const notifyConnection = () => {
-    for (const listener of connectionListeners) listener()
+  const setReady = (next: boolean) => {
+    if (ready === next) return
+    ready = next
+    for (const listener of connectionListeners) {
+      try {
+        listener()
+      } catch (error) {
+        logger.warn('artifact connection listener failed', { error })
+      }
+    }
   }
 
   const dispatchEvent = (event: ArtifactEvent) => {
@@ -109,37 +119,65 @@ export function createArtifactsBridge(ctx: Context, logger: AppLogger): Artifact
     }
   }
 
-  const startEventStream = (api: ArtifactsRemoteApi) => {
-    streamAbort?.abort()
-    const controller = new AbortController()
-    streamAbort = controller
-    const stream = api.watchEvents(controller.signal)
-    controller.signal.addEventListener('abort', () => stream.dispose(), { once: true })
-    void (async () => {
-      try {
-        for await (const event of stream) {
-          if (disposed || controller.signal.aborted) break
-          dispatchEvent(event)
-        }
-      } catch (error) {
-        if (!disposed && !controller.signal.aborted) {
-          logger.debug('artifact event stream closed', { error })
-        }
-      }
-    })()
-  }
-
   ctx.inject(['remote.ftaiArtifacts'], (scope) => {
-    remoteApi = scope.remote.ftaiArtifacts
-    notifyConnection()
-    startEventStream(remoteApi)
-    scope.effect(() => () => {
-      if (remoteApi === scope.remote.ftaiArtifacts) {
-        remoteApi = null
-        streamAbort?.abort()
-        streamAbort = null
-        notifyConnection()
+    const api = scope.remote.ftaiArtifacts
+    scope.effect(() => {
+      if (disposed) return () => {}
+      stopWatching?.()
+      remoteApi = api
+      let stopped = false
+      let stream: ReconnectingStream<ArtifactWatchFrame> | undefined
+      let retry: ReturnType<typeof setTimeout> | undefined
+      let delay = 500
+
+      // 宿主连接恢复后，同一份方法表不会重新触发 inject。由 $stream 重订，
+      // 每次等宿主的 ready 再通知面板、批注和卡片补读，不能只等下一次写入。
+      const follow = async () => {
+        stream = scope.remote.$stream<ArtifactWatchFrame>({
+          name: 'ftai-artifacts: watchEvents',
+          async *open(signal) {
+            try {
+              yield* api.watchEvents(signal)
+            } finally {
+              if (!stopped) setReady(false)
+            }
+          },
+          ended: () => new Error('artifact event stream ended'),
+        })
+        for await (const frame of stream) {
+          if (stopped) return
+          if (frame.value.kind === 'ready') {
+            frame.accept()
+            delay = 500
+            setReady(true)
+          } else {
+            dispatchEvent(frame.value)
+          }
+        }
       }
+
+      // $stream 只处理 disconnected。插件进程更换时也可能返回 unavailable 或结束流，
+      // 而命名空间尚未撤销；此时只在当前作用域内退避重试。
+      const start = () => {
+        void follow().catch((error: unknown) => {
+          if (stopped) return
+          logger.warn('artifact event stream interrupted, reopening', { error })
+          retry = setTimeout(start, delay)
+          delay = Math.min(delay * 2, 10_000)
+        })
+      }
+      const stop = () => {
+        if (stopped) return
+        stopped = true
+        clearTimeout(retry)
+        void stream?.dispose()
+        stopWatching = undefined
+        remoteApi = null
+        setReady(false)
+      }
+      stopWatching = stop
+      start()
+      return stop
     }, 'artifacts: client-remote')
   })
 
@@ -156,7 +194,7 @@ export function createArtifactsBridge(ctx: Context, logger: AppLogger): Artifact
   }
 
   return {
-    isConnected: () => remoteApi !== null,
+    isConnected: () => ready,
     subscribeConnection(listener) {
       connectionListeners.add(listener)
       return () => {
@@ -254,11 +292,9 @@ export function createArtifactsBridge(ctx: Context, logger: AppLogger): Artifact
     },
     dispose() {
       disposed = true
-      streamAbort?.abort()
-      streamAbort = null
-      remoteApi = null
       connectionListeners.clear()
       eventListeners.clear()
+      stopWatching?.()
     },
   }
 }

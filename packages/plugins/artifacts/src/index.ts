@@ -28,12 +28,12 @@ import type {
   ArtifactCommentThread,
   ArtifactDocumentPatchResult,
   ArtifactDocxExport,
-  ArtifactEvent,
   ArtifactHtmlExport,
   ArtifactMarkdownExport,
   ArtifactMeta,
   ArtifactSummary,
   ArtifactTextPatchResult,
+  ArtifactWatchFrame,
   CreateArtifactCommentInput,
   DocumentSnapshot,
   DocumentVisualSnapshot,
@@ -461,37 +461,8 @@ export class FtaiArtifacts extends TypertRemoteService {
   }
 
   @Remote({ mode: 'stream' })
-  async *watchEvents(signal: AbortSignal): AsyncIterable<ArtifactEvent> {
-    const queue: ArtifactEvent[] = []
-    let notify: (() => void) | undefined
-
-    const unsubscribe = this.store.subscribe((event) => {
-      queue.push(event)
-      notify?.()
-      notify = undefined
-    })
-
-    const onAbort = () => {
-      notify?.()
-      notify = undefined
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-
-    try {
-      while (!signal.aborted) {
-        if (queue.length === 0) {
-          await new Promise<void>((resolve) => {
-            notify = resolve
-          })
-        }
-        while (queue.length > 0 && !signal.aborted) {
-          yield queue.shift()!
-        }
-      }
-    } finally {
-      signal.removeEventListener('abort', onAbort)
-      unsubscribe()
-    }
+  watchEvents(signal: AbortSignal): AsyncIterable<ArtifactWatchFrame> {
+    return this.store.watchEvents(signal)
   }
 }
 

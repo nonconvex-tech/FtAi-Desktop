@@ -35,6 +35,34 @@ afterEach(() => {
 })
 
 describe('Document Artifact', () => {
+  it('重新订阅时先确认就绪，断开期间的版本可补读，补读期间的写入仍有增量通知', async () => {
+    const { store } = createFixture()
+    const { id } = await store.create('document', '文档', 'ses_doc')
+    const first = new AbortController()
+    const before = store.watchEvents(first.signal)
+    expect(await before.next()).toMatchObject({ value: { kind: 'ready' } })
+    const waiting = before.next()
+    first.abort()
+    expect(await waiting).toMatchObject({ done: true })
+
+    const section = 'project/sections/a.md'
+    await store.writePatch({
+      id,
+      baseVersion: 1,
+      files: { 'project/doc.json': JSON.stringify({ order: ['a'] }), [section]: 'v2' },
+    })
+    const after = store.watchEvents(new AbortController().signal)
+    try {
+      expect(await after.next()).toMatchObject({ value: { kind: 'ready' } })
+      expect(store.readFiles(id, [section])).toMatchObject({ meta: { version: 2 }, files: { [section]: 'v2' } })
+      // 此时界面还没开始取下一帧，订阅必须已经生效。
+      await store.writePatch({ id, baseVersion: 2, files: { [section]: 'v3' } })
+      expect(await after.next()).toMatchObject({ value: { kind: 'artifact/updated', artifact: { id, version: 3 } } })
+    } finally {
+      await after.return()
+    }
+  })
+
   it('解析 doc.json、提取大纲标题并准确统计中英文混排字数', () => {
     const parsed = parseDocJson(
       JSON.stringify({
