@@ -12,7 +12,7 @@
  */
 import { statSync } from 'node:fs'
 import type { Context } from 'cordis'
-import { Remote, RemoteError, SECTION_ORDERS, TypertRemoteService } from '@ftai/plugin-sdk/host'
+import { deferredToolIndex, Remote, RemoteError, SECTION_ORDERS, TypertRemoteService } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { DocumentError } from './formats.ts'
 import { OfficeEngine } from './office.ts'
@@ -27,13 +27,17 @@ const DOCUMENTS_PACK = 'documents@builtin'
 
 /**
  * documents_read 常驻：核心读文件的说明按它分流用户给的 Office 与 PDF 文件，模型要主动想到用它。其余只在用户要建、改、转
- * 文档时才用得上，始终延迟（首步不带它们的定义），名字列在这一段里。
+ * 文档时才用得上，始终延迟（首步不带它们的定义），名字由索引段按这个 agent 看得到的列出。
  */
-const INDEX_SECTION = {
-  name: 'ftai:documents',
-  order: SECTION_ORDERS.TOOL_EDIT + 5,
-  text: 'To create, edit, convert, or check Office documents and PDFs, load documents_create, documents_update, documents_batch, documents_convert, documents_inspect, documents_validate, or documents_help with tool_search before calling it.',
-}
+const DEFERRED_TOOLS = [
+  DOCUMENT_TOOLS.create,
+  DOCUMENT_TOOLS.update,
+  DOCUMENT_TOOLS.batch,
+  DOCUMENT_TOOLS.convert,
+  DOCUMENT_TOOLS.inspect,
+  DOCUMENT_TOOLS.validate,
+  DOCUMENT_TOOLS.help,
+]
 
 export interface Config {
   /** officecli 的绝对路径；没有时 pptx 不能预览，工具里 Office 的操作失败。 */
@@ -72,7 +76,11 @@ export class FtaiDocuments extends TypertRemoteService {
         if (enabled && unregister === undefined) {
           unregister = [
             ...tools.map(tool => scope.tools.register(tool.name === DOCUMENT_TOOLS.read ? tool : { ...tool, deferLoading: true })),
-            scope.systemPrompt.section(INDEX_SECTION),
+            scope.systemPrompt.section({
+              name: 'ftai:documents',
+              order: SECTION_ORDERS.TOOL_EDIT + 5,
+              text: ({ agent }) => deferredToolIndex(scope.tools, agent, DEFERRED_TOOLS, 'create, edit, convert, or check Office documents and PDFs'),
+            }),
           ]
         }
         if (!enabled && unregister !== undefined) {

@@ -8,12 +8,12 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from 'cordis'
-import { Remote, RemoteError, SECTION_ORDERS, TypertRemoteService } from '@ftai/plugin-sdk/host'
+import { deferredToolIndex, Remote, RemoteError, SECTION_ORDERS, TypertRemoteService } from '@ftai/plugin-sdk/host'
 import { ArtifactCommentStore } from './core/comments.ts'
 import { ArtifactTypeRegistry } from './core/registry.ts'
 import { ArtifactError } from './core/security.ts'
 import { ArtifactStore } from './core/store.ts'
-import { ARTIFACT_SYSTEM_PROMPT, createArtifactTools } from './core/tools.ts'
+import { ARTIFACT_SYSTEM_PROMPT, ARTIFACT_TOOLS, createArtifactTools } from './core/tools.ts'
 import { buildDocumentDocx } from './types/document/docx-export.ts'
 import { documentTypeDefinition } from './types/document/index.ts'
 import { buildCombinedDocumentMarkdown } from './types/document/markdown-export.ts'
@@ -116,18 +116,22 @@ export class FtaiArtifacts extends TypertRemoteService {
         comments: this.comments,
         registry: this.registry,
       })
-      // 只在用户要做幻灯片、文档或处理批注时才用得上：始终延迟，首步不带它们的定义，名字列在 ARTIFACT_SYSTEM_PROMPT 里
+      // 只在用户要做幻灯片、文档或处理批注时才用得上：始终延迟，首步不带它们的定义，名字由提示词段末尾的索引列出
       const disposers = tools.map((tool) => scope.tools.register({ ...tool, deferLoading: true }))
       scope.effect(() => () => {
         for (const dispose of disposers) dispose()
       }, 'artifacts: tools')
     })
 
-    ctx.inject(['systemPrompt'], (scope) => {
+    ctx.inject(['systemPrompt', 'tools'], (scope) => {
+      // 用法说明后接索引，只列这个 agent 看得到的产物工具；一个都看不到时整段不给
       const dispose = scope.systemPrompt.section({
         name: 'ftai:artifacts',
         order: SECTION_ORDERS.TOOL_VISUALIZE + 2,
-        text: ARTIFACT_SYSTEM_PROMPT,
+        text: async ({ agent }) => {
+          const index = await deferredToolIndex(scope.tools, agent, Object.values(ARTIFACT_TOOLS), 'create or revise artifacts')
+          return index === '' ? '' : `${ARTIFACT_SYSTEM_PROMPT}\n- ${index}`
+        },
       })
       scope.effect(() => dispose, 'artifacts: system-prompt')
     })

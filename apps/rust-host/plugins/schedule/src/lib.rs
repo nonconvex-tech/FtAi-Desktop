@@ -52,7 +52,8 @@ const TOOL_NAMES: [&str; 4] = [
     "schedule_update",
     "schedule_delete",
 ];
-const INDEX: &str = "To create, list, change, or delete reminders, load schedule_create, schedule_list, schedule_update, or schedule_delete with tool_search before calling it.";
+/// 索引段里说的用途，工具名由 `index_section` 按这个 agent 看得到的列出。
+const PURPOSE: &str = "manage reminders";
 const DEFAULT_DELIVERY_HISTORY_DAYS: i64 = 30;
 const DEFAULT_DELIVERY_HISTORY_RECORDS: i64 = 200;
 
@@ -414,7 +415,7 @@ pub fn plugin_with_clock(clock: Arc<dyn Clock>) -> PluginSpec {
                 None,
                 SECTION,
                 SECTION_ORDER,
-                ftai_agent::deferred::index_section(&TOOL_NAMES, INDEX),
+                ftai_agent::deferred::index_section(&TOOL_NAMES, PURPOSE),
             );
             register_remote(&ctx, &schedule)?;
             register_archive(&ctx, &schedule);

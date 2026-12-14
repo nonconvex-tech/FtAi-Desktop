@@ -17,14 +17,13 @@ export const ARTIFACT_TOOLS = {
   commentReply: 'artifact_comment_reply',
 } as const
 
-/** 极短系统提示词引导段（英文，约 240 tokens，遵循模型可见文本规范，详细规范通过 artifact_describe 按需拉取；最后一行是延迟工具的索引）。 */
+/** 极短系统提示词引导段（英文，约 190 tokens，遵循模型可见文本规范，详细规范通过 artifact_describe 按需拉取）。工具延迟加载，索引另由 index.ts 按可见的工具接在后面。 */
 export const ARTIFACT_SYSTEM_PROMPT = [
   '## Document Artifacts (Slides & Documents)',
   '- **Slides (`type: "slides"`)**: When the user asks to create or revise a presentation, slide deck, pitch deck, or PPT, build a `slides` artifact via `artifact_describe(type: "slides")` + `artifact_create` / `artifact_write`. Do not generate `.pptx` or `.ppt` files.',
   '- **Documents (`type: "document"`)**: When the user asks to create a new report, research memo, proposal, PRD, meeting notes, essay, or long-form document (even if they mention Word, PDF, or Markdown), build a `document` artifact via `artifact_describe(type: "document")` + `artifact_create` / `artifact_write`. Do not write duplicate `.md`/`.docx`/`.pdf` copies to the workspace. Keep using `documents_*` tools when editing an existing user-supplied `.docx` file/template or working with `.xlsx`/`.pdf`.',
   '- **Review comments**: When addressing user comments on any artifact, inspect threads with `artifact_comments_list`, apply edits via `artifact_write`, and close each addressed thread with `artifact_comment_reply` (`resolve: true`).',
   '- Users read, annotate, edit, and export artifacts directly in the right panel (Slides: PDF / standalone HTML; Documents: PDF / Word `.docx` / Markdown).',
-  '- Load the artifact tools with tool_search before calling them: artifact_describe, artifact_create, artifact_write, artifact_read, artifact_list_files, artifact_upload_asset, artifact_comments_list, artifact_comment_reply.',
 ].join('\n')
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
