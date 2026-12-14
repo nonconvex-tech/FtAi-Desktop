@@ -52,7 +52,7 @@ description: 下载、安装并启动 FtAi-开源金融终端（FtAi Desktop）�
 
 如果你想使用自己的 API Key（BYOK）或本地推理服务，进入 **「设置 → 模型」**：
 
-- **内置服务商预设**：支持 OpenRouter、Anthropic、Google Gemini、DeepSeek、智谱 GLM、Kimi Code（国内 / 国际），以及本机运行的 Ollama、LM Studio。填入 API Key 后点击 **「验证并获取模型」**，勾选要在对话中使用的模型并保存。
+- **内置服务商预设**：在「云端模型服务」中内置 OpenRouter、OpenAI、Anthropic、Google Gemini、DeepSeek、阿里云百炼（含按量 API / Token Plan / Coding Plan）、腾讯云（含 Token Plan / Coding Plan / TokenHub）、智谱 GLM / Z.AI（含 Coding Plan）、Kimi（含 Kimi Code）与 MiniMax，以及「本地部署与自定义」中的 Ollama、LM Studio。选定服务商（按需切换接入方式与服务区域）、填入 API Key 后点击 **「验证并获取模型」**，勾选模型并保存，详见 [模型与提供方配置](configuration/providers.md)。
 - **其他兼容服务**：支持自建网关、中转服务或其他兼容 OpenAI、Anthropic、Gemini 接口的服务商，可自定义接口地址、协议与模型参数。
 - API Key 仅保存在本机系统钥匙串中，对话内容直接发往对应服务商。使用 Ollama 或 LM Studio 时，建议将模型上下文长度设为 **64K 以上**。
 - 在支持免登录的版本（例如从开源仓库自行构建的版本）中，未登录时启动页会根据本机配置状态显示对应入口：尚未配置自定义模型时显示 **「暂不登录，使用自定义模型」**（点击后前往「设置 → 模型」完成配置），已配置自定义模型时显示 **「继续使用自定义模型」**。

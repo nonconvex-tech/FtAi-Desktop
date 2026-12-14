@@ -25,7 +25,9 @@
 | 核心功能 | [电脑操控（Computer Use）](capabilities/computer-use.md) | macOS 14+ 桌面应用操控、三项系统权限、逐应用授权与安全中断机制 |
 | 核心功能 | [远程控制与多端协作](capabilities/remote-control.md) | 微信小程序与多电脑互联、接入 Linux 服务器与端到端加密配对 |
 | 核心功能 | [定时任务](capabilities/schedule.md) | 一次性与周期任务、会话模式、离线补跑规则与通知管理 |
-| 配置与扩展 | [模型与提供方配置](configuration/providers.md) | 内置模型与自定义提供方（BYOK / 本机模型）、协议预设、模型参数与推理强度 |
+| 模型配置 | [模型接入指南](configuration/providers.md) | 内置模型与自有 API Key（BYOK）、订阅套餐及本机推理服务总览与平台导览 |
+| 模型配置 | [自定义服务与本地模型](configuration/providers/custom-and-local.md) | 4 种协议拼接规则、Ollama / LM Studio 与其他兼容服务配置、模型参数与排错 |
+| 模型配置 | 各平台接入教程：[OpenRouter](configuration/providers/openrouter.md)、[OpenAI](configuration/providers/openai.md)、[Anthropic](configuration/providers/anthropic.md)、[Google Gemini](configuration/providers/gemini.md)、[DeepSeek](configuration/providers/deepseek.md)、[阿里云百炼](configuration/providers/bailian.md)、[腾讯云](configuration/providers/tencent.md)、[智谱 GLM](configuration/providers/glm.md)、[Kimi](configuration/providers/kimi.md)、[MiniMax](configuration/providers/minimax.md) | 按品牌分步介绍账号开通、API Key 创建、按量与 Token Plan / Coding Plan 接入参数 |
 | 配置与扩展 | [使用 Skills（技能）](configuration/skills.md) | 技能触发方式、多来源安装、目录优先级与自定义 `SKILL.md` 编写指南 |
 | 配置与扩展 | [连接 MCP 服务器](configuration/mcp.md) | `stdio` 与 Streamable HTTP 接入、JSON 导入、鉴权、单工具审批与 MCP App |
 | 配置与扩展 | [使用插件市场](configuration/plugins.md) | 插件与能力包安装更新、下载源设置、能力授权弹窗与插件开发入口 |

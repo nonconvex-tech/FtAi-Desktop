@@ -48,7 +48,7 @@ FtAi Desktop 原生兼容上述标准的 Markdown 规则文件，无需重命名
 
 ### 4. 迁移模型提供方与 API Key
 
-前往 **「设置 → 模型」**，在「使用自己的 API Key」中选用内置云端预设（OpenRouter、Anthropic、Google Gemini、DeepSeek、智谱 GLM、Kimi Code）、本机服务预设（Ollama、LM Studio），或通过「其他兼容服务」接入多协议网关。API Key 保存在操作系统钥匙串中，不会在界面明文回显；自定义请求头以明文保存，请勿写入 API Key。详见 [模型与提供方配置](../configuration/providers.md)。
+前往 **「设置 → 模型」**，在「云端模型服务」中选用内置品牌预设（支持 OpenRouter、OpenAI、Anthropic、Google Gemini、DeepSeek、阿里云百炼、腾讯云、智谱 GLM、Kimi、MiniMax 及其对应的 Token Plan / Coding Plan 套餐），在「本地部署与自定义」中连接 Ollama、LM Studio 或通过「其他兼容服务」接入多协议网关。API Key 保存在操作系统钥匙串中，不会在界面明文回显；自定义请求头以明文保存，请勿写入 API Key。详见 [模型与提供方配置](../configuration/providers.md)。
 
 ### 5. 迁移后的核对与启用清单
 
