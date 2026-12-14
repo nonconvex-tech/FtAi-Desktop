@@ -14,7 +14,6 @@ import {
   type QuestionResolution,
 } from './question-form'
 
-const INTERACTION_TIMEOUT_MS = 240_000
 type InteractionService = Pick<
   ChatService,
   | 'onInteractionRequest'
@@ -38,7 +37,7 @@ interface InteractionHost {
   notifyApproval(sessionId: string): Promise<unknown>
 }
 
-/** 应用拥有唯一队列与计时器；页面只呈现当前会话，不因切页撤销宿主请求。 */
+/** 应用拥有唯一队列；页面只呈现当前会话，不因切页撤销宿主请求。 */
 export function createInteractions(
   service: InteractionService,
   host?: InteractionHost,
@@ -53,7 +52,6 @@ export function createInteractions(
     failed: ReadonlySet<string>
     forms: ReadonlyMap<ChatQuestionRequest, QuestionForm>
   }>(() => ({ requests: [], responding: new Set(), failed: new Set(), forms: new Map() }))
-  const timers = new Map<string, ReturnType<typeof setTimeout>>()
   const drivers = new Set<(sessionId: string) => boolean>()
   const routedQuestions = new WeakSet<ChatQuestionRequest>()
   // 同 id 的新请求可以在旧答复进行中到达；以对象所有权隔离，旧 finally 不释放新一代标记。
@@ -62,12 +60,7 @@ export function createInteractions(
   const settled = new WeakSet<ChatInteractionRequest>()
   let connected = false
 
-  function clearTimer(id: string) {
-    clearTimeout(timers.get(id))
-    timers.delete(id)
-  }
   function remove(request: ChatInteractionRequest) {
-    clearTimer(request.id)
     store.setState((state) => {
       const forms = new Map(state.forms)
       if (request.type === 'question') forms.delete(request)
@@ -82,7 +75,7 @@ export function createInteractions(
   }
   /**
    * 答复没送到，宿主还在等：卡片放回队首并标上「没送出去」，用户可以再答。提问的草稿留着，消息里的提问卡回到待答。
-   * 不再起四分钟的超时：自动拒绝同样会送不到，卡片留到用户再答或宿主撤回。宿主已经重推了同一个请求时不重复放。
+   * 宿主已经重推了同一个请求时不重复放。
    */
   function restore(request: ChatInteractionRequest, form: QuestionForm | undefined) {
     if (store.getState().requests.some((item) => item.id === request.id)) return
@@ -209,12 +202,12 @@ export function createInteractions(
     // 启动水合/插件 setup 未结束前暂存请求，不能拿尚未到齐的会话与驱动目录替用户空答。
     if (host.attachQuestion(request) || driven(request.sessionId)) return
     // 启动或重载后宿主先重推待答的提问，运行流随后才补跟上：运行流还在接的先不路由，
-    // 接上流式消息后由 routeQuestions 再挂；一直接不上的由四分钟超时兜底按未答关闭。
+    // 接上流式消息后由 routeQuestions 再挂；没有墙钟超时，卡片留在浮层等用户或宿主收尾。
     if (host.awaitsRun?.(request.sessionId)) {
       routedQuestions.delete(request)
       return
     }
-    // 插件发起的提问可以不在一轮里，本来就没有流式消息可挂：只在浮层显示，等用户回答或四分钟超时，不替用户空答
+    // 插件发起的提问可以不在一轮里，本来就没有流式消息可挂：只在浮层显示，等用户回答或宿主撤回，不替用户空答
     if (request.standalone) return
     void answer(request, null)
   }
@@ -224,7 +217,7 @@ export function createInteractions(
     const position = old
       ? store.getState().requests.indexOf(old)
       : store.getState().requests.length
-    // 同一请求的重复推送保留草稿、顺序与原到期时刻，不能不断续期四分钟等待。
+    // 同一请求的重复推送保留草稿与排队顺序。
     if (old && JSON.stringify(old) === JSON.stringify(request)) return
     if (old) discard(old.id)
     store.setState((state) => ({
@@ -252,26 +245,10 @@ export function createInteractions(
           logger.warn('[react:interactions] notification failed', error),
         )
     } else routeQuestion(request)
-    if (!store.getState().requests.includes(request)) return
-    timers.set(
-      request.id,
-      setTimeout(() => {
-        timers.delete(request.id)
-        logger.info('[react:interactions] timed out', {
-          id: request.id,
-          sessionId: request.sessionId,
-          type: request.type,
-        })
-        if (request.type === 'approval') void approve(request, 'decline')
-        else void answer(request, null)
-      }, INTERACTION_TIMEOUT_MS),
-    )
   }
   function dispose() {
     if (lifetime.disposed) return
     lifetime.dispose()
-    for (const timer of timers.values()) clearTimeout(timer)
-    timers.clear()
     drivers.clear()
     responding.clear()
     // 卸载只清本地资源，不发审批决定或把提问标成用户未答。
