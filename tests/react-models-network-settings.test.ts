@@ -141,7 +141,7 @@ it("模型发现保留已编辑容量与选中态，目录独立缓存且不强�
   ]);
   f.dispose();
 });
-it("OpenRouter 首次发现只预选推荐项并缓存全量目录；目录搜索支持多关键词与优先级排序", async () => {
+it("OpenRouter 与大目录首次发现不擅自预选，改为引导弹窗挑选并缓存全量目录；目录搜索支持多关键词与优先级排序", async () => {
   const f = modelsFixture();
   f.model.create(preset("openrouter"));
   f.model.update({ apiKey: "not-a-real-key" });
@@ -150,10 +150,8 @@ it("OpenRouter 首次发现只预选推荐项并缓存全量目录；目录搜�
     { id: "~anthropic/claude-sonnet-latest", name: "Anthropic: Claude Sonnet Latest" },
     { id: "google/gemini-2.5-pro", name: "Google: Gemini 2.5 Pro", contextWindow: 1000000 },
   ]);
-  await f.model.discover();
-  expect(f.model.store.getState().editor?.models.map((item) => item.id)).toEqual([
-    "~anthropic/claude-sonnet-latest",
-  ]);
+  expect(await f.model.discover()).toBe("pick");
+  expect(f.model.store.getState().editor?.models).toEqual([]);
   expect(f.model.store.getState().catalog).toHaveLength(3);
   // 重复打开弹窗拉目录命中缓存，不重复发请求
   await f.model.fetchCatalog({ silent: true });
@@ -175,6 +173,15 @@ it("OpenRouter 首次发现只预选推荐项并缓存全量目录；目录搜�
       (item) => item.id,
     ),
   ).toEqual(["google/gemini-2.5-pro"]);
+  // 非聚合但返回超过 12 个模型的大目录（如 OpenAI/百炼）同样不自动全选
+  f.model.create(preset("openai"));
+  f.model.update({ apiKey: "not-a-real-key" });
+  vi.mocked(f.services.provider.discoverModels).mockResolvedValueOnce(
+    Array.from({ length: 15 }, (_, index) => ({ id: `gpt-${index + 1}` })),
+  );
+  expect(await f.model.discover()).toBe("pick");
+  expect(f.model.store.getState().editor?.models).toEqual([]);
+  expect(f.model.store.getState().catalog).toHaveLength(15);
   // 修改连接字段后目录缓存失效
   f.model.update({ apiKey: "changed-key" });
   expect(f.model.store.getState().catalogLoaded).toBe(false);

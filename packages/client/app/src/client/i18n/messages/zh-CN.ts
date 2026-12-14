@@ -1391,6 +1391,7 @@ const zhCN = {
         added: "新增",
         removed: "目录未返回",
         emptyCustom: "填好 API Key 后点「验证并获取模型」，也可以点「添加模型」搜索或手动填写。",
+        emptyCatalogReady: "已从服务商获取到 {count} 个可用模型，点「添加模型」搜索并挑选要启用的模型。",
         noMatches: "没有匹配的模型",
         selectModel: "选择模型 {name}",
         unselectModel: "取消选择模型 {name}",

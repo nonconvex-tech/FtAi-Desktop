@@ -747,7 +747,12 @@ function ProviderEditor() {
         action={
           <>
             <Button
-              variant={editor.models.length ? "outline" : "ghost"}
+              variant={
+                editor.models.length ||
+                (state.catalogLoaded && state.catalog.length > 0)
+                  ? "outline"
+                  : "ghost"
+              }
               size="sm"
               className="gap-2"
               onClick={() => setPickerOpen(true)}
@@ -756,12 +761,19 @@ function ProviderEditor() {
               {t("settings.providers.editor.addModel")}
             </Button>
             <Button
-              variant={editor.models.length ? "ghost" : "outline"}
+              variant={
+                editor.models.length ||
+                (state.catalogLoaded && state.catalog.length > 0)
+                  ? "ghost"
+                  : "outline"
+              }
               size="sm"
               className="gap-2"
               disabled={state.connection === "checking"}
               onClick={() => {
-                void controller.discover();
+                void controller.discover().then((outcome) => {
+                  if (outcome === "pick") setPickerOpen(true);
+                });
               }}
             >
               {state.connection === "checking" ? (
@@ -770,7 +782,7 @@ function ProviderEditor() {
                 <IconRefresh className="size-4" />
               )}
               {t(
-                editor.id || editor.models.length
+                editor.id || editor.models.length || state.catalogLoaded
                   ? "settings.providers.discovery.refresh"
                   : "settings.providers.discovery.validate",
               )}
@@ -835,9 +847,26 @@ function ProviderEditor() {
           </div>
         )}
         {!editor.models.length ? (
-          <p className="rounded-surface-inner border border-dashed border-border px-4 py-5 text-center text-xs text-muted-foreground">
-            {t("settings.providers.discovery.emptyCustom")}
-          </p>
+          <div className="rounded-surface-inner border border-dashed border-border px-4 py-5 text-center text-xs text-muted-foreground">
+            <p>
+              {state.catalogLoaded && state.catalog.length > 0
+                ? t("settings.providers.discovery.emptyCatalogReady", {
+                    count: state.catalog.length,
+                  })
+                : t("settings.providers.discovery.emptyCustom")}
+            </p>
+            {state.catalogLoaded && state.catalog.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="mt-3 gap-1.5"
+                onClick={() => setPickerOpen(true)}
+              >
+                <IconPlus className="size-3.5" />
+                {t("settings.providers.editor.addModel")}
+              </Button>
+            )}
+          </div>
         ) : !visible.length ? (
           <p className="py-4 text-center text-xs text-muted-foreground">
             {t("settings.providers.discovery.noMatches")}

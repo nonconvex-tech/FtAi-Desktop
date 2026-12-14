@@ -1396,6 +1396,7 @@ const enUS = {
         added: "Added",
         removed: "Not in catalog",
         emptyCustom: "Enter the API key and choose “Validate and fetch models”, or choose “Add model” to pick or enter one manually.",
+        emptyCatalogReady: "Fetched {count} available models from the provider. Choose “Add model” to search and pick the ones you want.",
         noMatches: "No matching models",
         selectModel: "Select model {name}",
         unselectModel: "Unselect model {name}",

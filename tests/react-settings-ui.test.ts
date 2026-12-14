@@ -195,6 +195,15 @@ it("编辑已接入的 OpenRouter 时点添加模型自动拉取目录、支持�
   expect(
     f.app.modelsSettings!.store.getState().editor?.models[0],
   ).toMatchObject({ id: "", expanded: true });
+  // 新建 OpenRouter 验证并获取模型后不默认预选，直接弹出目录挑选框
+  await act(async () => f.shell.setSettingsDetail("__new__:openrouter"));
+  await act(async () =>
+    f.app.modelsSettings!.update({ apiKey: "not-a-real-key" }),
+  );
+  await click(t("settings.providers.discovery.validate"));
+  expect(f.app.modelsSettings!.store.getState().editor?.models).toEqual([]);
+  expect(document.body.textContent).toContain(t("settings.providers.picker.title"));
+  expect(document.body.textContent).toContain("Google: Gemini 2.5 Pro");
 });
 it("FTShare 数据源详情在已登录且未手填时提示自动使用账号 Key，配置自定义值后提示覆盖", async () => {
   const f = await fixture(),
