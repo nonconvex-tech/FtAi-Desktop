@@ -46,8 +46,9 @@ export function coreSettingsAvailable(
       return !!app.worktreeSettings;
     case "storage":
       return !!app.storageSettings;
+    // 旧版数据升级迁移页已从设置页隐藏（后台导入与台账仍保留，待 0.11.x 及以下用户完成升级后一并删除代码）。
     case "import":
-      return app.importSettings?.available() ?? false;
+      return false;
     case "features":
       return !!app.pluginManagement;
     case "browserData":

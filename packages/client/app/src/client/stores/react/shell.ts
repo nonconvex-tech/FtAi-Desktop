@@ -122,7 +122,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
     store.setState(state => ({ settingsOpen: true, settingsDetail: null, settingsRevision: state.settingsRevision + 1 }))
   }
   if (application.importSettings) lifetime.add(application.importSettings.store.subscribe(() => {
-    if (store.getState().settingsId === 'import' && !application.importSettings!.available()) store.setState({ settingsId: 'general', settingsDetail: null })
+    if (store.getState().settingsId === 'import' && !coreSettings('import')) store.setState({ settingsId: 'general', settingsDetail: null })
   }))
   function closeSettings() { if (active()) store.setState({ settingsOpen: false, settingsDetail: null }) }
   const chatAvailable = () => active() && application.store.getState().phase === 'ready'
