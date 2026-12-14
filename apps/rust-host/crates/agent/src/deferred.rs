@@ -5,8 +5,8 @@
 //! - 哪些组延迟（[`deferred_groups`]）：可延迟的工具加起来不超过 [`TOTAL_THRESHOLD`] 时一个都不延迟；超过时只延迟定义超过
 //!   [`GROUP_QUOTA`] 的组，其余照常每一步交给模型。只看注册着的完整工具清单（与收起、已加载无关），清单不变时每一步结果
 //!   相同；同一组要么整组延迟，要么整组直接交给模型。体积是定义紧凑序列化后的字符数（[`definition_chars`]）。
-//! - 这一步交给模型的工具：常驻的（含没被延迟的组），有延迟工具时加上 `tool_search`（一起按名字排），之后是已加载的延迟
-//!   工具。已加载的按首次加载的先后排在最后，新加载只在末尾追加，请求前缀尽量不动。没有组被延迟时与没有这套机制时一样。
+//! - 这一步交给模型的工具：常驻的（含没被延迟的组），有延迟工具时加上 `tool_search`（一起按名字排，命令行工具排在它们
+//!   最后，见 [`SHELL_TOOLS`]），之后是已加载的延迟工具。已加载的按首次加载的先后排在最后，新加载只在末尾追加，请求前缀尽量不动。没有组被延迟时与没有这套机制时一样。
 //! - 已加载集合只从会话日志推出，不另存状态：`tool_search` 结果的 `meta.loadedTools`，加上调用过的延迟工具
 //!   （`tool/call.name`，含旧会话里直接调用过的 MCP 工具，以及组还没被延迟时直接调用过的）。扫整份日志而不是压缩后的表层，
 //!   压缩不会让工具掉出去；分叉照抄日志，随之继承。
@@ -24,7 +24,7 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::args;
-use crate::registry::{Tool, ToolExecutor, ToolResult, Toolset};
+use crate::registry::{Assemble, TextFn, Tool, ToolExecutor, ToolResult, Toolset};
 
 pub const TOOL_SEARCH: &str = "tool_search";
 /// 直接调用还没加载的延迟工具时的错误码，界面与模型都按它认。
@@ -60,13 +60,26 @@ pub fn deferred_groups<'a>(sizes: &BTreeMap<&'a str, usize>) -> HashSet<&'a str>
         .collect()
 }
 
+/// 排在常驻工具最后的命令行工具。工具表里排得越靠前的工具，模型越常先选它：工具发现回归集（DeepSeek Flash）里，延迟加载
+/// 让 bash 按名字排到前面后，读、改文件更常先用 bash、少用 read 与 edit；挪到最后就回到专用工具优先。提示词要模型优先用
+/// read、glob、grep、edit 这些专用工具，顺序与它一致。顺序固定，不影响请求前缀的缓存。
+const SHELL_TOOLS: [&str; 2] = ["bash", "pwsh"];
+
+/// 常驻部分（常驻工具、`tool_search`、动态提供者给的工具）的顺序：按名字，命令行工具排在最后（见 [`SHELL_TOOLS`]）。
+/// 组装这一步的工具（[`step_tools`]）与动态提供者参与组装时（`ToolRegistry::propose`）都按它排；已加载的延迟工具不参与，
+/// 照首次加载的先后接在后面。
+pub fn resident_order(a: &str, b: &str) -> std::cmp::Ordering {
+    let shell = |name: &str| SHELL_TOOLS.contains(&name);
+    (shell(a), a).cmp(&(shell(b), b))
+}
+
 /// 这一步交给模型的工具（见模块说明）。
 pub fn step_tools(toolset: &Toolset, events: &[Event]) -> Vec<Tool> {
     let mut tools = toolset.resident.clone();
     if !toolset.deferred.is_empty() {
         tools.push(search_tool(&toolset.resident, &toolset.deferred));
-        tools.sort_by(|a, b| a.schema.name.cmp(&b.schema.name));
     }
+    tools.sort_by(|a, b| resident_order(&a.schema.name, &b.schema.name));
     tools.extend(loaded(events, &toolset.deferred).into_iter().cloned());
     tools
 }
@@ -95,6 +108,42 @@ pub fn loaded<'a>(events: &[Event], deferred: &'a [Tool]) -> Vec<&'a Tool> {
         }
     }
     loaded
+}
+
+/// 注册者给自己始终延迟的工具写的索引段（`register_deferred`）：模型只能从注册者的提示词段里知道有这些工具。只列这个 agent
+/// 看得到的（被收起的不列，一个都看不到时为空），写成「To <purpose>, load <工具名> with tool_search before calling it.」。
+/// 看得到与否不论加载：加载前后列出的工具不变，系统提示词不随加载而变，请求前缀照常命中缓存。
+pub fn index_section(names: &'static [&'static str], purpose: &'static str) -> TextFn {
+    Arc::new(move |input: &Assemble<'_>| {
+        let visible: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| {
+                input
+                    .tools
+                    .iter()
+                    .chain(input.deferred)
+                    .any(|tool| tool.schema.name == *name)
+            })
+            .collect();
+        if visible.is_empty() {
+            return String::new();
+        }
+        format!(
+            "To {purpose}, load {} with tool_search before calling it.",
+            alternatives(&visible)
+        )
+    })
+}
+
+/// 「a」「a or b」「a, b, or c」。
+fn alternatives(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [first, second] => format!("{first} or {second}"),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    }
 }
 
 /// 直接调用还没加载的延迟工具时的结果。
@@ -369,6 +418,33 @@ mod tests {
             executor: Arc::new(Never),
             needs_approval: false,
         }
+    }
+
+    /// 只看得到组里部分工具（收起了其余的）时只列看得到的；一个都看不到时为空；加载之后列出的不变。
+    #[test]
+    fn index_lists_only_visible_tools_and_stays_the_same_once_loaded() {
+        const NAMES: [&str; 3] = ["note_create", "note_list", "note_delete"];
+        let index = index_section(&NAMES, "manage notes");
+        let render = |tools: &[Tool], deferred: &[Tool]| {
+            index(&Assemble {
+                session_id: "s",
+                cwd: std::path::Path::new("/w"),
+                events: &[],
+                tools,
+                deferred,
+            })
+        };
+        let all: Vec<Tool> = NAMES.iter().map(|name| tool(name, "")).collect();
+        let full = render(&[], &all);
+        assert!(NAMES.iter().all(|name| full.contains(name)));
+
+        let only_list = [tool("note_list", "")];
+        let partial = render(&[], &only_list);
+        assert!(partial.contains("note_list"));
+        assert!(!partial.contains("note_create") && !partial.contains("note_delete"));
+
+        assert_eq!(render(&[], &[]), "");
+        assert_eq!(render(&[tool("note_list", "")], &all), full);
     }
 
     fn deferred() -> Vec<Tool> {

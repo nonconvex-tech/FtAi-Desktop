@@ -1314,7 +1314,8 @@ impl ToolRegistry {
                 variables.insert(variable.name, value);
             }
         }
-        // 已加载的延迟工具留在末尾以保持请求前缀缓存稳定；提供者给的 schema（同名按 0.12 保留）只与常驻部分（含 tool_search）一起按名字稳定排序。
+        // 已加载的延迟工具留在末尾以保持请求前缀缓存稳定；提供者给的 schema（同名按 0.12 保留）只与常驻部分（含 tool_search）一起
+        // 稳定排序，排法同 step_tools（按名字，命令行工具最后，见 crate::deferred::resident_order）。
         let (mut tools, loaded_deferred): (Vec<ToolSchema>, Vec<ToolSchema>) = input
             .tools
             .iter()
@@ -1327,7 +1328,7 @@ impl ToolRegistry {
             });
         if !fetched.tools.is_empty() {
             tools.extend(fetched.tools.iter().cloned());
-            tools.sort_by(|a, b| a.name.cmp(&b.name));
+            tools.sort_by(|a, b| crate::deferred::resident_order(&a.name, &b.name));
         }
         tools.extend(loaded_deferred);
         Ok(Proposed {
@@ -2032,6 +2033,49 @@ mod tests {
         );
         assert_eq!(proposed.assembly.tools[1].description, "");
         assert_eq!(proposed.assembly.tools[2].description, "provided duplicate");
+    }
+
+    /// 动态提供者参与组装时，命令行工具仍排在常驻部分最后，已加载的延迟工具仍接在后面。
+    #[tokio::test]
+    async fn tool_provider_keeps_shell_tools_last_among_resident_tools() {
+        let app = App::new();
+        let registry = Arc::new(ToolRegistry::default());
+        let core = app.context().child("core");
+        let mcp = app.context().child("mcp");
+        let plugin = app.context().child("plugin");
+        for name in ["bash", "read"] {
+            registry.register(&core, None, tool(name)).unwrap();
+        }
+        registry
+            .register_deferrable(&mcp, None, "big", sized("mcp__big__a_first", 45_000))
+            .unwrap();
+        registry.tool_provider(
+            &plugin,
+            Some("a1"),
+            callback(json!({
+                "schemas": [{ "name": "zeta", "description": "added", "parameters": {} }]
+            })),
+        );
+        let fetched = registry.fetch(Some(&agent_ref("a1"))).await.unwrap();
+        let toolset = registry.toolset("a1");
+        let events = [Event::new(
+            "tool/result",
+            json!({ "meta": { "loadedTools": ["mcp__big__a_first"] } }),
+        )];
+        let step_tools = crate::deferred::step_tools(&toolset, &events);
+        let proposed = registry
+            .propose(&input("a1", &step_tools, &toolset.deferred), &fetched)
+            .unwrap();
+        let names: Vec<&str> = proposed
+            .assembly
+            .tools
+            .iter()
+            .map(|schema| schema.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["read", "tool_search", "zeta", "bash", "mcp__big__a_first"]
+        );
     }
 
     #[test]

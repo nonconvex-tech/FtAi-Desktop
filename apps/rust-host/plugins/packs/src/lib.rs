@@ -73,7 +73,10 @@ use crate::store::{
     BUILTIN_NAMESPACE, InstalledPack, MARKET_NAMESPACE, install_pack, list_builtin, list_installed,
     pack_base, parse_pack_id, uninstall_pack, write_origin,
 };
-use crate::tools::{CAPABILITY_WRITE_TOOLS, capability_tools, install_approval_decision};
+use crate::tools::{
+    CAPABILITY_WRITE_TOOLS, TOOL_ADD_MCP_SERVER, TOOL_INSTALL_PLUGIN, TOOL_INSTALL_SKILL,
+    TOOL_LIST_INSTALLED, capability_tools, install_approval_decision,
+};
 use crate::types::{
     ConflictAction, PackConflict, PackConflictCandidate, PackEntry, PackEvent, PackInstallOptions,
     PackInstallOrigin, PackInstallResult, PackInstallSource,
@@ -82,6 +85,17 @@ use crate::types::{
 pub const FTAI_PACKS: ServiceKey<FtaiPacks> = ServiceKey::new("ftaiPacks");
 
 /// 后台预装与自动更新的检查周期，以及拉取市场目录失败时的重试间隔（与数据源市场一致）。
+/// 工具的索引段：跟在 MCP 服务器一段（3100）之后。
+const SECTION: &str = "tool:packs";
+const SECTION_ORDER: i32 = 3105;
+const TOOL_NAMES: [&str; 4] = [
+    TOOL_LIST_INSTALLED,
+    TOOL_INSTALL_PLUGIN,
+    TOOL_INSTALL_SKILL,
+    TOOL_ADD_MCP_SERVER,
+];
+/// 索引段里说的用途，工具名由 `index_section` 按这个 agent 看得到的列出。
+const PURPOSE: &str = "manage plugins, Skills, and MCP servers";
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const RETRY_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
@@ -1084,9 +1098,17 @@ pub fn plugin() -> PluginSpec {
         });
 
         let weak = Arc::downgrade(&packs);
+        // 用户说要装、要查装了什么时才用得上：始终延迟，首步不带它们的定义，名字列在索引段里
         for tool in capability_tools(&weak) {
-            registry.register(&ctx, None, tool)?;
+            registry.register_deferred(&ctx, None, tool)?;
         }
+        registry.section_with(
+            &ctx,
+            None,
+            SECTION,
+            SECTION_ORDER,
+            ftai_agent::deferred::index_section(&TOOL_NAMES, PURPOSE),
+        );
         // 「替我审批」下的询问由核心在这个瀑布之后交审查者，这里照常给出 ask（同 MCP 工具）
         let approving = weak.clone();
         ctx.on_waterfall::<ToolsPreExecute, _, _>(move |exec: ToolExecution, next| {

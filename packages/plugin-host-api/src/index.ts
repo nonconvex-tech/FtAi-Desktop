@@ -391,6 +391,12 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
    * 标记与提权提示，抛给模型即可。批准只管这一次调用。
    */
   readonly sandboxEscalation?: E
+  /**
+   * 始终延迟加载（同 dsh）：不进首步的工具表，模型经 `tool_search` 加载之后才拿到完整定义，省下每一步都带着它的开销。
+   * 模型只能从提示词里知道有这个工具，所以要在插件自己的提示词段（`ctx.systemPrompt.section`）里列出工具名，并写明调用前先用
+   * `tool_search` 加载。适合用户点明了才会用到的工具；模型要主动想到去用的工具不要延迟。
+   */
+  readonly deferLoading?: boolean
   execute(args: ToolArgs<S, E>, exec: ToolRunContext): Promise<InferValue<NoInfer<O>>>
 }
 
@@ -412,7 +418,21 @@ export interface ToolDefinition {
   presentResult?(args: never, result: ToolPresentedResult): ToolResultView | undefined | Promise<ToolResultView | undefined>
   readonly needsApproval?: boolean
   readonly sandboxEscalation?: boolean
+  readonly deferLoading?: boolean
   execute(args: never, exec: ToolRunContext): Promise<unknown>
+}
+
+/**
+ * 延迟加载工具（`deferLoading`）的索引，同宿主核心插件的索引段：`names` 里这个 agent 看得到的工具（不论加载与否，被收起的不列）
+ * 写成「To <purpose>, load <工具名> with tool_search before calling it.」，一个都看不到时是空串。加载前后结果不变，系统提示词
+ * 不随加载而变。用在插件提示词段的函数形式里：`text: ({ agent }) => deferredToolIndex(ctx.tools, agent, names, purpose)`。
+ */
+export async function deferredToolIndex(tools: ToolsService, agent: AgentHandle | undefined, names: readonly string[], purpose: string): Promise<string> {
+  const found = await Promise.all(names.map(async name => (await tools.get(name, agent)) === undefined ? undefined : name))
+  const shown = found.filter((name): name is string => name !== undefined)
+  if (shown.length === 0) return ''
+  const list = shown.length <= 2 ? shown.join(' or ') : `${shown.slice(0, -1).join(', ')}, or ${shown[shown.length - 1]}`
+  return `To ${purpose}, load ${list} with tool_search before calling it.`
 }
 
 /** 同 0.12 `tools` 的 `defineTool`：参数与结果的类型由 `parameters` 与 `output.schema` 推出。 */

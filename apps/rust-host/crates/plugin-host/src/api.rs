@@ -121,15 +121,19 @@ impl ToolsApi for Tools {
             presents_result: tool.present_result == Some(true),
             escalation,
         });
-        self.registry.register(
-            &registration.scope,
-            tool.agent.as_deref(),
-            Tool {
-                schema,
-                executor,
-                needs_approval: tool.needs_approval,
-            },
-        )?;
+        let agent = tool.agent.as_deref();
+        let entry = Tool {
+            schema,
+            executor,
+            needs_approval: tool.needs_approval,
+        };
+        // 声明了 deferLoading 的工具始终延迟，经 tool_search 加载（见 ftai_agent::deferred）
+        if tool.defer_loading == Some(true) {
+            self.registry
+                .register_deferred(&registration.scope, agent, entry)?;
+        } else {
+            self.registry.register(&registration.scope, agent, entry)?;
+        }
         Ok(())
     }
 

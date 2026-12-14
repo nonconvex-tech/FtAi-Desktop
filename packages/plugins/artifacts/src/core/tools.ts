@@ -17,7 +17,7 @@ export const ARTIFACT_TOOLS = {
   commentReply: 'artifact_comment_reply',
 } as const
 
-/** 极短系统提示词引导段（英文，约 190 tokens，遵循模型可见文本规范，详细规范通过 artifact_describe 按需拉取）。 */
+/** 极短系统提示词引导段（英文，约 190 tokens，遵循模型可见文本规范，详细规范通过 artifact_describe 按需拉取）。工具延迟加载，索引另由 index.ts 按可见的工具接在后面。 */
 export const ARTIFACT_SYSTEM_PROMPT = [
   '## Document Artifacts (Slides & Documents)',
   '- **Slides (`type: "slides"`)**: When the user asks to create or revise a presentation, slide deck, pitch deck, or PPT, build a `slides` artifact via `artifact_describe(type: "slides")` + `artifact_create` / `artifact_write`. Do not generate `.pptx` or `.ppt` files.',
