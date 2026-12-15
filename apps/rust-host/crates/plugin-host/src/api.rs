@@ -17,7 +17,7 @@ use ftai_agent::engine::{Engine, LiveSession, event_json, is_plugin_record_type}
 use ftai_agent::fork::{self, ForkError};
 use ftai_agent::generate::{Generator, model_info_of, resolve_call, route_modalities};
 use ftai_agent::projection::ProjectionFailure;
-use ftai_agent::registry::{Tool, ToolExecutor, ToolRegistry, ToolResult};
+use ftai_agent::registry::{Tool, ToolExecutor, ToolGroup, ToolRegistry, ToolResult};
 use ftai_agent::remote::ENGINE;
 use ftai_agent::sandbox;
 use ftai_agent::tool_hooks::plugin_result;
@@ -32,8 +32,9 @@ use ftai_ext::{
     RemoteMethod, RemoteParam, ResolvedRetryPolicy, RouteCredentials, RouteDeclaration,
     SessionFlushPoint, SessionLifecycle, SessionLogApi, SessionPersistenceApi, SessionsApi,
     StoredRead, StoredSession, StreamCallback, SystemPromptApi, ToolContent, ToolErrorInfo,
-    ToolExecuteInput, ToolExecuted, ToolExecution, ToolExecutionMode, ToolFilter, ToolModeQuery,
-    ToolRegistration, ToolRequest, ToolResultData, ToolSchema, ToolsApi, failure_finish,
+    ToolExecuteInput, ToolExecuted, ToolExecution, ToolExecutionMode, ToolFilter, ToolGroupSpec,
+    ToolModeQuery, ToolRegistration, ToolRequest, ToolResultData, ToolSchema, ToolsApi,
+    failure_finish,
 };
 use ftai_framework::Context;
 use ftai_llm::routes::{AdapterHandle, CredentialSource, DirectoryHandle, Resolved, StreamAdapter};
@@ -127,13 +128,30 @@ impl ToolsApi for Tools {
             executor,
             needs_approval: tool.needs_approval,
         };
-        // 声明了 deferLoading 的工具始终延迟，经 tool_search 加载（见 ftai_agent::deferred）
-        if tool.defer_loading == Some(true) {
-            self.registry
-                .register_deferred(&registration.scope, agent, entry)?;
+        // 全局工具默认按需加载，经 tool_search 加载（见 ftai_agent::deferred）；只对某个 agent 生效的工具是那个 agent 自己的
+        // 工具，默认常驻。`deferLoading` 给出时照它。
+        if tool.defer_loading.unwrap_or(agent.is_none()) {
+            self.registry.register_deferred(
+                &registration.scope,
+                agent,
+                &plugin_group(&registration.caller),
+                entry,
+            )?;
         } else {
             self.registry.register(&registration.scope, agent, entry)?;
         }
+        Ok(())
+    }
+
+    fn describe(&self, registration: &Registration, group: ToolGroupSpec) -> anyhow::Result<()> {
+        self.registry.tool_group(
+            &registration.scope,
+            &plugin_group(&registration.caller),
+            ToolGroup {
+                purpose: group.purpose,
+                instructions: group.instructions.unwrap_or_default(),
+            },
+        );
         Ok(())
     }
 
@@ -232,6 +250,14 @@ impl ToolsApi for Tools {
         filter: ToolFilter,
     ) -> anyhow::Result<()> {
         self.registry.restrict(&registration.scope, &agent, filter)
+    }
+}
+
+/// 插件的工具在索引表里的组：一个插件一组（组名不给模型看）。经 agent 的作用域注册、不归属插件的另成一组。
+fn plugin_group(caller: &Caller) -> String {
+    match &caller.plugin {
+        Some(plugin) => format!("plugin:{plugin}"),
+        None => "plugin".to_owned(),
     }
 }
 

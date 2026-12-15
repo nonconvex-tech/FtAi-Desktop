@@ -8,7 +8,7 @@
  *   宿主不再等时整条链都被丢掉。
  */
 import { Service, type Context } from 'cordis'
-import type { AgentHandle, AgentRef, JsonValue, PostToolDecision, ToolContent, ToolDefinition, ToolExecution, ToolExecutionInput, ToolExecutionModeInput, ToolExecutionResult, ToolFilter, ToolGuard, ToolGuardOptions, ToolRegistration, ToolRunContext, ToolSchema, UserMessage } from '@ftai/plugin-host-api'
+import type { AgentHandle, AgentRef, JsonValue, PostToolDecision, ToolContent, ToolDefinition, ToolExecution, ToolExecutionInput, ToolExecutionModeInput, ToolExecutionResult, ToolFilter, ToolGroupSpec, ToolGuard, ToolGuardOptions, ToolRegistration, ToolRunContext, ToolSchema, UserMessage } from '@ftai/plugin-host-api'
 import type { PostExecuteDecision, ToolExecuted, ToolExecutionMode, ToolExecution as WireExecution, ToolRequest, ToolResultData, ToolSettled } from '@ftai/plugin-host-api/generated'
 import { parametersSchema } from './schema.js'
 import { outputViolations } from './tool-output.js'
@@ -264,7 +264,7 @@ export class ToolRuntime {
       ...definition.finalizeContent === undefined ? {} : { finalizeContent: true },
       ...definition.presentCall === undefined ? {} : { presentCall: true },
       ...definition.presentResult === undefined ? {} : { presentResult: true },
-      ...definition.deferLoading === true ? { deferLoading: true } : {},
+      ...definition.deferLoading === undefined ? {} : { deferLoading: definition.deferLoading },
     }
     const key = `${agent ?? ''}\0${definition.name}`
     // 宿主确认注册（同名会抛）之后才记下定义，失败的注册不能盖掉还活着的那个工具的定义
@@ -381,6 +381,11 @@ export class ToolRuntime {
         throw new TypeError(`tools.register(${definition.name}) takes only the tool definition: registration options such as \`when\` are not supported; hide tools per agent with agent.ctx.tools.restrict`)
       }
       return this.ctx.effect(() => runtime.register(definition, runtime.port.agentOf(this.ctx), runtime.port.pluginOf(this.ctx), runtime.port.presetOf?.(this.ctx)), `tools.register(${definition.name})`)
+    }
+
+    /** 这个插件按需加载的工具在索引表里的说明；按插件算，在 `agent.ctx.tools` 上调用也一样。 */
+    describe(group: ToolGroupSpec): () => void {
+      return this.ctx.effect(() => runtime.port.register('describe', [group], runtime.port.pluginOf(this.ctx)), 'tools.describe')
     }
 
     /** 收起工具只能按 agent（同 0.12：`ctx.tools.restrict` 全局调用报错）。 */

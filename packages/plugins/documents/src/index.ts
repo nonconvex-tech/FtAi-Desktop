@@ -12,7 +12,7 @@
  */
 import { statSync } from 'node:fs'
 import type { Context } from 'cordis'
-import { deferredToolIndex, Remote, RemoteError, SECTION_ORDERS, TypertRemoteService } from '@ftai/plugin-sdk/host'
+import { Remote, RemoteError, TypertRemoteService } from '@ftai/plugin-sdk/host'
 import type {} from '@ftai/plugin-sdk-internal/host'
 import { DocumentError } from './formats.ts'
 import { OfficeEngine } from './office.ts'
@@ -25,19 +25,6 @@ export type * from './types.ts'
 /** 带着 documents Skill 的内置能力包。 */
 const DOCUMENTS_PACK = 'documents@builtin'
 
-/**
- * documents_read 常驻：核心读文件的说明按它分流用户给的 Office 与 PDF 文件，模型要主动想到用它。其余只在用户要建、改、转
- * 文档时才用得上，始终延迟（首步不带它们的定义），名字由索引段按这个 agent 看得到的列出。
- */
-const DEFERRED_TOOLS = [
-  DOCUMENT_TOOLS.create,
-  DOCUMENT_TOOLS.update,
-  DOCUMENT_TOOLS.batch,
-  DOCUMENT_TOOLS.convert,
-  DOCUMENT_TOOLS.inspect,
-  DOCUMENT_TOOLS.validate,
-  DOCUMENT_TOOLS.help,
-]
 
 export interface Config {
   /** officecli 的绝对路径；没有时 pptx 不能预览，工具里 Office 的操作失败。 */
@@ -74,13 +61,11 @@ export class FtaiDocuments extends TypertRemoteService {
         }
         if (disposed || query !== latest) return
         if (enabled && unregister === undefined) {
+          // documents_read 常驻：核心读文件的说明按它分流用户给的 Office 与 PDF 文件，模型要主动想到用它。其余只在用户要建、
+          // 改、转文档时才用得上，按需加载（全局工具的默认），索引表里占一行
           unregister = [
-            ...tools.map(tool => scope.tools.register(tool.name === DOCUMENT_TOOLS.read ? tool : { ...tool, deferLoading: true })),
-            scope.systemPrompt.section({
-              name: 'ftai:documents',
-              order: SECTION_ORDERS.TOOL_EDIT + 5,
-              text: ({ agent }) => deferredToolIndex(scope.tools, agent, DEFERRED_TOOLS, 'create, edit, convert, or check Office documents and PDFs'),
-            }),
+            ...tools.map(tool => scope.tools.register(tool.name === DOCUMENT_TOOLS.read ? { ...tool, deferLoading: false } : tool)),
+            scope.tools.describe({ purpose: 'Create, edit, convert, or check Office documents (Word, Excel, PowerPoint) and PDFs' }),
           ]
         }
         if (!enabled && unregister !== undefined) {

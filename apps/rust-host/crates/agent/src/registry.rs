@@ -1,5 +1,5 @@
-//! 声明式注册（架构六类里的 ①）：模型可调用的工具、系统提示词段、运行环境段、变量、按 agent 收起工具。可延迟的工具按组登记，
-//! 组太大时延迟加载（判定与交给模型的方式见 crate::deferred）。注册挂在注册者的
+//! 声明式注册（架构六类里的 ①）：模型可调用的工具、系统提示词段、运行环境段、变量、按 agent 收起工具。工具分常驻与按需加载
+//! 两种，按需加载的按组登记，组的说明另行登记（交给模型的方式见 crate::deferred）。注册挂在注册者的
 //! 作用域上，随它撤销；按 agent 的注册另外随 agent 撤销（0.12 的 `agent.ctx` 注册）。组装请求时同步读取；TS 插件经回调取值的
 //! 内容（函数形式的段与运行环境段、变量、工具提供者）在组装之前取好（[`ToolRegistry::fetch`]，见 crate::assembly），只有注册了这类
 //! 内容的 agent 才有跨进程调用。工具撤销时还在执行的调用随之取消，按工具不可用记下（同 TS 插件进程退出时）。
@@ -216,37 +216,46 @@ pub struct Assemble<'a> {
     pub cwd: &'a Path,
     /// 已落盘的会话事件（这一步的输入还没写）。
     pub events: &'a [Event],
-    /// 这一步交给模型的工具：常驻的（含没被延迟的组）按名字排好，之后是已加载的被延迟工具（见 crate::deferred）。
+    /// 这一步交给模型的工具：常驻的按名字排好，之后是已加载的按需加载工具（见 crate::deferred）。
     pub tools: &'a [Tool],
-    /// 这个 agent 看得到的被延迟的工具，不论加载与否，按名字排好；没有组被延迟时为空。
+    /// 这个 agent 看得到的按需加载工具，不论加载与否，按名字排好。
     pub deferred: &'a [Tool],
 }
 
 /// 一个 agent 看得到的工具，各按名字排序（同 0.12 没有配置顺序时的字典序）。
 #[derive(Clone, Default)]
 pub struct Toolset {
-    /// 每一步都交给模型：常驻的，与没被延迟的组的。
+    /// 每一步都交给模型的常驻工具。
     pub resident: Vec<Tool>,
-    /// 被延迟的组的：平时只以名字出现在索引里，加载之后才交给模型。
+    /// 按需加载的工具：平时只出现在索引表里，加载之后才交给模型。
     pub deferred: Vec<Tool>,
 }
 
-/// 工具的延迟加载策略。
+/// 工具是常驻还是按需加载。
 #[derive(Clone)]
 enum Deferral {
-    /// 不延迟：常驻每一步给模型的工具清单。
+    /// 常驻：每一步都交给模型。
     Resident,
-    /// 按组额度延迟（MCP 服务器工具）：总量与该组体积同时超过门槛时才延迟。
-    ByQuota { group: String, size: usize },
-    /// 始终延迟（内置大工具组）：不看全局门槛，直接进延迟清单由 `tool_search` 按需加载。
-    Always,
+    /// 按需加载：平时只在索引表里出现，经 `tool_search` 加载之后才交给模型（见 crate::deferred）。`group` 是它在索引表里
+    /// 所属的组。
+    Deferred { group: String },
 }
 
-/// 注册表里的一个工具及其延迟加载策略；按组额度延迟的在注册时算好体积，每一步判定不再序列化。
+/// 注册表里的一个工具及其加载方式。
 #[derive(Clone)]
 struct Registered {
     tool: Tool,
     deferral: Deferral,
+}
+
+/// 索引表里一组按需加载的工具的说明（一个插件、一个 MCP 服务器或一组内置工具），两段都是给模型看的英文。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ToolGroup {
+    /// 什么时候用这组工具：一行，进索引表，始终可见。空串时索引表按工具各列一行、取各自描述的第一句。
+    pub purpose: String,
+    /// 这组工具的用法：组里有工具加载之后才进系统提示词。加载的那一步工具清单已经变了，请求前缀的缓存反正要重算，
+    /// 所以这里随加载出现不多花一次缓存。空串表示没有。
+    pub instructions: String,
 }
 
 /// 按每一步取值的文本；返回空串表示这一步没有这一段。
@@ -532,6 +541,8 @@ pub struct ToolRegistry {
     suppressions: Mutex<Vec<Entry<()>>>,
     variables: Mutex<Vec<Entry<Variable>>>,
     tool_providers: Mutex<Vec<Entry<Callback>>>,
+    /// 按需加载的工具组的说明：组名 → 说明，同名的以后登记的为准。
+    groups: Mutex<Vec<Entry<(String, ToolGroup)>>>,
     /// 发 `system-prompt/change` 用的上下文（Agent 核心的）：注册者撤销时通知也要发得出去，不能用注册者自己的作用域。
     notifier: OnceLock<Context>,
     guards: Mutex<Vec<Entry<Guard>>>,
@@ -603,7 +614,7 @@ impl ToolRegistry {
         });
     }
 
-    /// 注册常驻的工具。同一层（全局，或同一个 agent）里重名时拒绝，常驻与可延迟的共用一个名字空间；agent 的工具遮蔽
+    /// 注册常驻的工具。同一层（全局，或同一个 agent）里重名时拒绝，常驻与按需加载的共用一个名字空间；agent 的工具遮蔽
     /// 同名的全局工具。返回登记进注册表的执行者（外面包了一层，随作用域取消进行中的调用）：要在 [`ToolRegistry::view`] 里
     /// 按身份认出自己的工具时拿它比较。
     pub fn register(
@@ -615,22 +626,23 @@ impl ToolRegistry {
         self.add(ctx, ctx, agent, tool, Deferral::Resident)
     }
 
-    /// 注册可延迟的工具（MCP 服务器的工具，`group` 是服务器名）：组太大时延迟加载（见 crate::deferred），其余同
-    /// [`ToolRegistry::register`]。
-    pub fn register_deferrable(
+    /// 注册按需加载的工具：平时只在索引表里出现，模型经 `tool_search` 加载之后才拿到完整定义（见 crate::deferred）。`group`
+    /// 是它在索引表里所属的组，组的说明经 [`ToolRegistry::tool_group`] 登记。其余同 [`ToolRegistry::register`]：与常驻的工具
+    /// 共用一个名字空间，受按 agent 的收起过滤。
+    pub fn register_deferred(
         self: &Arc<Self>,
         ctx: &Context,
         agent: Option<&str>,
         group: &str,
         tool: Tool,
     ) -> anyhow::Result<Arc<dyn ToolExecutor>> {
-        self.register_deferrable_with_execution(ctx, ctx, agent, group, tool)
+        self.register_deferred_with_execution(ctx, ctx, agent, group, tool)
     }
 
-    /// 同 [`ToolRegistry::register_deferrable`]，但把“注册表条目移除”与“在途调用中止”的生命周期拆开：
+    /// 同 [`ToolRegistry::register_deferred`]，但把“注册表条目移除”与“在途调用中止”的生命周期拆开：
     /// `ctx` 撤销时摘掉注册表里的工具定义（例如 MCP 服务器收到 `tools/list_changed` 换代重同步），
     /// 已开始执行的在途调用仅随 `execution`（例如 MCP 服务器连接作用域）撤销而中止，避免动态刷新工具列表时打断正在执行的调用。
-    pub fn register_deferrable_with_execution(
+    pub fn register_deferred_with_execution(
         self: &Arc<Self>,
         ctx: &Context,
         execution: &Context,
@@ -638,28 +650,59 @@ impl ToolRegistry {
         group: &str,
         tool: Tool,
     ) -> anyhow::Result<Arc<dyn ToolExecutor>> {
-        let size = crate::deferred::definition_chars(&tool.schema);
         self.add(
             ctx,
             execution,
             agent,
             tool,
-            Deferral::ByQuota {
+            Deferral::Deferred {
                 group: group.to_owned(),
-                size,
             },
         )
     }
 
-    /// 注册始终延迟的工具（内置大工具组）：不看全局体积门槛与组额度，始终归入延迟清单由 `tool_search` 按需加载；
-    /// 仍与常驻工具共用名字空间，并受按 agent 的 `restrict` 过滤。
-    pub fn register_deferred(
-        self: &Arc<Self>,
-        ctx: &Context,
-        agent: Option<&str>,
-        tool: Tool,
-    ) -> anyhow::Result<Arc<dyn ToolExecutor>> {
-        self.add(ctx, ctx, agent, tool, Deferral::Always)
+    /// 登记一组按需加载的工具的说明，随 `ctx` 撤销。同名的以后登记的为准；没有登记说明的组照样进索引表（按工具各列一行）。
+    pub fn tool_group(self: &Arc<Self>, ctx: &Context, name: &str, group: ToolGroup) {
+        self.insert(
+            ctx,
+            |registry| &registry.groups,
+            None,
+            (name.to_owned(), group),
+        );
+        self.changed();
+    }
+
+    /// 这个 agent 看得到的按需加载工具各属哪一组（工具名 → 组名；agent 自己的遮蔽同名的全局工具），以及登记了说明的组
+    /// （组名 → 说明）。索引表据此分组（见 crate::deferred::index_text）。
+    pub fn deferred_index(
+        &self,
+        agent: &str,
+    ) -> (HashMap<String, String>, HashMap<String, ToolGroup>) {
+        let mut members = HashMap::new();
+        {
+            let tools = self.tools.lock().unwrap();
+            let global = tools.iter().filter(|entry| entry.global_for(agent));
+            let own = tools.iter().filter(|entry| entry.own_of(agent));
+            for entry in global.chain(own) {
+                let name = entry.item.tool.schema.name.clone();
+                match &entry.item.deferral {
+                    Deferral::Deferred { group } => {
+                        members.insert(name, group.clone());
+                    }
+                    Deferral::Resident => {
+                        members.remove(&name);
+                    }
+                }
+            }
+        }
+        let groups = self
+            .groups
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|entry| entry.item.clone())
+            .collect();
+        (members, groups)
     }
 
     fn add(
@@ -1029,8 +1072,7 @@ impl ToolRegistry {
         view
     }
 
-    /// 这个 agent 看得到的工具，分常驻与被延迟的：agent 自己的遮蔽同名的全局工具，收起的全局工具不在里面。哪些组延迟按
-    /// 全局的与这个 agent 自己的可延迟工具判定，不看收起（见 crate::deferred）。
+    /// 这个 agent 看得到的工具，分常驻与按需加载的：agent 自己的遮蔽同名的全局工具，收起的全局工具不在里面。
     pub fn toolset(&self, agent: &str) -> Toolset {
         let filters: Vec<ToolFilter> = self
             .filters
@@ -1061,21 +1103,9 @@ impl ToolRegistry {
                     .all(|filter| filter.admits(&global.tool.schema.name))
             })
             .chain(local.iter().copied());
-        let mut sizes: BTreeMap<&str, usize> = BTreeMap::new();
-        for entry in tools.iter().filter(|entry| entry.applies_to(agent)) {
-            if let Deferral::ByQuota { group, size } = &entry.item.deferral {
-                *sizes.entry(group.as_str()).or_default() += size;
-            }
-        }
-        let deferred = crate::deferred::deferred_groups(&sizes);
         let mut toolset = Toolset::default();
         for registered in visible {
-            let is_deferred = match &registered.deferral {
-                Deferral::Resident => false,
-                Deferral::ByQuota { group, .. } => deferred.contains(group.as_str()),
-                Deferral::Always => true,
-            };
-            let list = if is_deferred {
+            let list = if matches!(registered.deferral, Deferral::Deferred { .. }) {
                 &mut toolset.deferred
             } else {
                 &mut toolset.resident
@@ -1579,84 +1609,20 @@ mod tests {
         assert_eq!(system_prompt(&registry, "a1", &[]), "");
     }
 
-    /// 定义体积恰好是 `chars` 个字符的工具（用描述补齐）。
-    fn sized(name: &str, chars: usize) -> Tool {
-        let mut tool = tool(name);
-        let base = crate::deferred::definition_chars(&tool.schema);
-        tool.schema.description = "x".repeat(chars - base);
-        tool
-    }
-
     #[test]
-    fn big_groups_are_deferred_whatever_the_agent_restricts() {
+    fn deferred_tools_share_the_namespace_respect_restrict_and_carry_their_group() {
         let app = App::new();
         let registry = Arc::new(ToolRegistry::default());
         let core = app.context().child("core");
-        let big = app.context().child("big");
-        let small = app.context().child("small");
+        let mcp = app.context().child("mcp");
         registry.register(&core, None, tool("read")).unwrap();
-        for name in ["mcp__big__b", "mcp__big__a"] {
-            registry
-                .register_deferrable(&big, None, "big", sized(name, 15_000))
-                .unwrap();
-        }
         registry
-            .register_deferrable(&small, None, "small", sized("mcp__small__c", 12_000))
-            .unwrap();
-        // 常驻与可延迟的共用一个名字空间；tool_search 保留
-        assert!(registry.register(&core, None, tool("mcp__big__a")).is_err());
-        assert!(
-            registry
-                .register_deferrable(&core, None, "x", tool("read"))
-                .is_err()
-        );
-        assert!(registry.register(&core, None, tool("tool_search")).is_err());
-        // 共 42,000 超过门槛：超过额度的 big 整组延迟，small 照常直接交给模型
-        let all = registry.toolset("a2");
-        assert_eq!(names(all.resident), ["mcp__small__c", "read"]);
-        assert_eq!(names(all.deferred), ["mcp__big__a", "mcp__big__b"]);
-        assert_eq!(
-            names(registry.view("a2")),
-            ["mcp__big__a", "mcp__big__b", "mcp__small__c", "read"]
-        );
-        // 收起不改变判定，只决定看不看得到
-        registry
-            .restrict(
-                &core,
-                "a1",
-                ToolFilter {
-                    allow: None,
-                    deny: Some(vec!["mcp__big__b".into(), "mcp__small__c".into()]),
-                },
-            )
-            .unwrap();
-        let restricted = registry.toolset("a1");
-        assert_eq!(names(restricted.resident), ["read"]);
-        assert_eq!(names(restricted.deferred), ["mcp__big__a"]);
-        // small 断开：剩下 30,000 不超过门槛，big 也直接交给模型
-        small.dispose();
-        let all = registry.toolset("a2");
-        assert_eq!(names(all.resident), ["mcp__big__a", "mcp__big__b", "read"]);
-        assert!(all.deferred.is_empty());
-    }
-
-    #[test]
-    fn always_deferred_tools_defer_without_quota_respect_restrict_and_coexist_with_deferrable() {
-        let app = App::new();
-        let registry = Arc::new(ToolRegistry::default());
-        let core = app.context().child("core");
-        let mcp_big = app.context().child("mcp_big");
-        let mcp_extra = app.context().child("mcp_extra");
-
-        registry.register(&core, None, tool("read")).unwrap();
-        // 体积远低于 TOTAL_THRESHOLD / GROUP_QUOTA，仍始终进入 deferred
-        registry
-            .register_deferred(&core, None, sized("browser_click", 1_000))
+            .register_deferred(&core, None, "browser", tool("browser_click"))
             .unwrap();
         registry
-            .register_deferred(&core, None, sized("computer_click", 1_000))
+            .register_deferred(&mcp, None, "mcp:big", tool("mcp__big__a"))
             .unwrap();
-        // 与 register / register_deferrable 共用名字空间
+        // 常驻与按需加载的共用一个名字空间；tool_search 保留
         assert!(
             registry
                 .register(&core, None, tool("browser_click"))
@@ -1664,98 +1630,59 @@ mod tests {
         );
         assert!(
             registry
-                .register_deferred(&core, None, tool("read"))
+                .register_deferred(&core, None, "x", tool("read"))
                 .is_err()
         );
         assert!(
             registry
-                .register_deferred(&core, None, tool("tool_search"))
+                .register_deferred(&core, None, "x", tool("tool_search"))
                 .is_err()
         );
-
-        // 即使 register_deferred 体积很大，也不计入 MCP 按组延迟的总量门槛
-        let builtin_large = app.context().child("builtin_large");
-        registry
-            .register_deferred(&builtin_large, None, sized("computer_drag", 25_000))
-            .unwrap();
-        registry
-            .register_deferrable(&mcp_big, None, "big", sized("mcp__big__a", 25_000))
-            .unwrap();
-        let below_mcp_threshold = registry.toolset("main");
-        assert_eq!(names(below_mcp_threshold.resident), ["mcp__big__a", "read"]);
-        assert_eq!(
-            names(below_mcp_threshold.deferred),
-            ["browser_click", "computer_click", "computer_drag"]
-        );
-
-        // MCP 总量超过 40,000 后，ByQuota 的大组也加入 deferred，两者并存且 view 全部包含
-        registry
-            .register_deferrable(&mcp_extra, None, "extra", sized("mcp__extra__b", 20_000))
-            .unwrap();
-        let above_mcp_threshold = registry.toolset("main");
-        assert_eq!(
-            names(above_mcp_threshold.resident),
-            ["mcp__extra__b", "read"]
-        );
-        assert_eq!(
-            names(above_mcp_threshold.deferred),
-            [
-                "browser_click",
-                "computer_click",
-                "computer_drag",
-                "mcp__big__a"
-            ]
-        );
+        let all = registry.toolset("main");
+        assert_eq!(names(all.resident), ["read"]);
+        assert_eq!(names(all.deferred), ["browser_click", "mcp__big__a"]);
         assert_eq!(
             names(registry.view("main")),
-            [
-                "browser_click",
-                "computer_click",
-                "computer_drag",
-                "mcp__big__a",
-                "mcp__extra__b",
-                "read"
-            ]
+            ["browser_click", "mcp__big__a", "read"]
         );
-
-        // restrict 同时过滤常驻与始终延迟工具
+        // 收起同样作用于按需加载的工具
         registry
             .restrict(
                 &core,
-                "subagent",
+                "sub",
                 ToolFilter {
                     allow: None,
-                    deny: Some(vec!["browser_click".into(), "mcp__extra__b".into()]),
+                    deny: Some(vec!["browser_click".into()]),
                 },
             )
             .unwrap();
-        let restricted = registry.toolset("subagent");
-        assert_eq!(names(restricted.resident), ["read"]);
-        assert_eq!(
-            names(restricted.deferred),
-            ["computer_click", "computer_drag", "mcp__big__a"]
-        );
-        assert_eq!(
-            names(registry.view("subagent")),
-            ["computer_click", "computer_drag", "mcp__big__a", "read"]
-        );
-        // 其他 agent 不受收起影响
-        assert_eq!(
-            names(registry.toolset("main").deferred),
-            [
-                "browser_click",
-                "computer_click",
-                "computer_drag",
-                "mcp__big__a"
-            ]
-        );
+        assert_eq!(names(registry.toolset("sub").deferred), ["mcp__big__a"]);
 
-        // 撤销作用域同时移走对应的始终延迟工具
-        builtin_large.dispose();
-        assert_eq!(
-            names(registry.toolset("main").deferred),
-            ["browser_click", "computer_click", "mcp__big__a"]
+        // 分组：agent 自己的常驻工具遮蔽同名的全局按需加载工具
+        registry
+            .register(&core, Some("own"), tool("mcp__big__a"))
+            .unwrap();
+        registry.tool_group(
+            &core,
+            "browser",
+            ToolGroup {
+                purpose: "browse".into(),
+                instructions: String::new(),
+            },
         );
+        let (members, groups) = registry.deferred_index("main");
+        assert_eq!(members["browser_click"], "browser");
+        assert_eq!(members["mcp__big__a"], "mcp:big");
+        assert_eq!(groups["browser"].purpose, "browse");
+        let (own, _) = registry.deferred_index("own");
+        assert!(!own.contains_key("mcp__big__a"));
+
+        // 撤销作用域：工具与组的说明一并撤下
+        mcp.dispose();
+        assert_eq!(names(registry.toolset("main").deferred), ["browser_click"]);
+        core.dispose();
+        let (members, groups) = registry.deferred_index("main");
+        assert!(members.is_empty() && groups.is_empty());
     }
 
     #[test]
@@ -1990,7 +1917,7 @@ mod tests {
         registry.register(&core, None, tool("read")).unwrap();
         for name in ["mcp__big__z_last", "mcp__big__a_first"] {
             registry
-                .register_deferrable(&mcp, None, "big", sized(name, 25_000))
+                .register_deferred(&mcp, None, "big", tool(name))
                 .unwrap();
         }
         registry.tool_provider(
@@ -2047,7 +1974,7 @@ mod tests {
             registry.register(&core, None, tool(name)).unwrap();
         }
         registry
-            .register_deferrable(&mcp, None, "big", sized("mcp__big__a_first", 45_000))
+            .register_deferred(&mcp, None, "big", tool("mcp__big__a_first"))
             .unwrap();
         registry.tool_provider(
             &plugin,
@@ -2191,8 +2118,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn register_deferrable_with_execution_survives_registration_resync_and_stops_with_owner()
-    {
+    async fn register_deferred_with_execution_survives_registration_resync_and_stops_with_owner() {
         struct Gate {
             started: Arc<tokio::sync::Notify>,
             release: Arc<tokio::sync::Notify>,
@@ -2221,7 +2147,7 @@ mod tests {
         let started = Arc::new(tokio::sync::Notify::new());
         let release = Arc::new(tokio::sync::Notify::new());
         let executor = registry
-            .register_deferrable_with_execution(
+            .register_deferred_with_execution(
                 &tools_gen1,
                 &owner,
                 None,
@@ -2272,7 +2198,7 @@ mod tests {
         let started2 = Arc::new(tokio::sync::Notify::new());
         let release2 = Arc::new(tokio::sync::Notify::new());
         let executor2 = registry
-            .register_deferrable_with_execution(
+            .register_deferred_with_execution(
                 &tools_gen2,
                 &owner,
                 None,

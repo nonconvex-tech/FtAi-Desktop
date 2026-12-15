@@ -8,7 +8,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from 'cordis'
-import { deferredToolIndex, Remote, RemoteError, SECTION_ORDERS, TypertRemoteService } from '@ftai/plugin-sdk/host'
+import { Remote, RemoteError, SECTION_ORDERS, TypertRemoteService } from '@ftai/plugin-sdk/host'
 import { ArtifactCommentStore } from './core/comments.ts'
 import { ArtifactTypeRegistry } from './core/registry.ts'
 import { ArtifactError } from './core/security.ts'
@@ -116,21 +116,24 @@ export class FtaiArtifacts extends TypertRemoteService {
         comments: this.comments,
         registry: this.registry,
       })
-      // 只在用户要做幻灯片、文档或处理批注时才用得上：始终延迟，首步不带它们的定义，名字由提示词段末尾的索引列出
-      const disposers = tools.map((tool) => scope.tools.register({ ...tool, deferLoading: true }))
+      // 只在用户要做幻灯片、文档或处理批注时才用得上：按需加载（全局工具的默认），索引表里占一行
+      const disposers = [
+        ...tools.map((tool) => scope.tools.register(tool)),
+        scope.tools.describe({ purpose: 'Create or revise slide decks and long-form documents as artifacts, and address comments on them' }),
+      ]
       scope.effect(() => () => {
         for (const dispose of disposers) dispose()
       }, 'artifacts: tools')
     })
 
     ctx.inject(['systemPrompt', 'tools'], (scope) => {
-      // 用法说明后接索引，只列这个 agent 看得到的产物工具；一个都看不到时整段不给
+      // 什么时候做成产物的分流说明：加载之前就要知道，所以常在；这个 agent 一个产物工具都看不到（被收起）时不给
       const dispose = scope.systemPrompt.section({
         name: 'ftai:artifacts',
         order: SECTION_ORDERS.TOOL_VISUALIZE + 2,
         text: async ({ agent }) => {
-          const index = await deferredToolIndex(scope.tools, agent, Object.values(ARTIFACT_TOOLS), 'create or revise artifacts')
-          return index === '' ? '' : `${ARTIFACT_SYSTEM_PROMPT}\n- ${index}`
+          const found = await Promise.all(Object.values(ARTIFACT_TOOLS).map(name => scope.tools.get(name, agent)))
+          return found.some(schema => schema !== undefined) ? ARTIFACT_SYSTEM_PROMPT : ''
         },
       })
       scope.effect(() => dispose, 'artifacts: system-prompt')

@@ -5,8 +5,8 @@
 //!   [`FtaiMcp::set_packs`] 登记）、一方插件登记的（[`FtaiMcp::provide_server`]，如经 FtAi 后端转发、要带登录身份的 MCP）。同名时用户的优先，
 //!   其次插件登记的（按插件 id），能力包之间按 id 排序取第一个；被盖住的不启动。增删改时只重建有变化的那一个。
 //! - **连接**（connection.rs）：子进程与 streamable HTTP 两种传输，环境白名单与请求头照旧版（environment.rs），HTTP 经出网插件的
-//!   客户端（http.rs），自动重连，工具名 `mcp__<服务器>__<工具>`，服务器说明进系统提示（`mcp:<服务器>`）。工具按服务器登记为
-//!   可延迟（ftai_agent::deferred）：太大的服务器被延迟时，它那一节只有一句话介绍与工具名，有工具加载后换回完整说明（prompt.rs）。
+//!   客户端（http.rs），自动重连，工具名 `mcp__<服务器>__<工具>`，服务器说明进系统提示（`mcp:<服务器>`）。工具一律按需加载
+//!   （ftai_agent::deferred）：每个服务器是索引表里的一组，用途是一句话介绍，服务器说明在它有工具加载之后才出现（prompt.rs）。
 //! - **OAuth**：存下的令牌随 HTTP 请求带上，被拒时刷新（authorized.rs）；`login` 在浏览器里交互登录（login.rs）；令牌与 0.12
 //!   共用同一条凭据记录（oauth.rs）。
 //! - **资源工具**（`mcp-resources`）：有服务器在运行时注册 `list_mcp_resources`、`list_mcp_resource_templates`、
@@ -46,7 +46,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use ftai_agent::engine::Engine;
-use ftai_agent::registry::{Assemble, TOOLS, Tool, ToolExecutor, ToolRegistry, ToolResult};
+use ftai_agent::registry::{TOOLS, Tool, ToolExecutor, ToolGroup, ToolRegistry, ToolResult};
 use ftai_agent::remote::ENGINE;
 use ftai_ext::{ApiError, PreToolDecision, ToolExecution, ToolSchema, ToolsPreExecute};
 use ftai_framework::{Context, PluginSpec, ServiceKey};
@@ -99,6 +99,8 @@ pub const FTAI_MCP: ServiceKey<FtaiMcp> = ServiceKey::new("ftaiMcp");
 const MAX_RESOURCE_PAGES: usize = 20;
 /// 系统提示词段的顺序（0.12 的 SECTION_ORDERS.MCP_SERVERS）。
 const MCP_SERVERS_ORDER: i32 = 3100;
+/// 三个资源工具在索引表里的组。
+const RESOURCE_GROUP: &str = "mcp-resources";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -513,18 +515,12 @@ impl FtaiMcp {
             None,
             &format!("mcp:{}", server.name),
             MCP_SERVERS_ORDER,
-            Arc::new(move |input| {
+            Arc::new(move |_| {
                 let Some(live) = live.upgrade() else {
                     return String::new();
                 };
-                let tools = live.tools();
-                let own: HashSet<&str> = tools
-                    .iter()
-                    .filter(|tool| tool.model)
-                    .map(|tool| tool.public_name.as_str())
-                    .collect();
-                let info = live.state().server_info;
-                prompt::server_section(&name, &live.instructions(), info.as_ref(), &own, input)
+                let has_tools = live.tools().iter().any(|tool| tool.model);
+                prompt::server_section(&name, &live.instructions(), has_tools)
             }),
         );
         (scope, connection)
@@ -599,36 +595,27 @@ impl FtaiMcp {
         let has_resources = inner.servers.iter().any(Runtime::supports_resources);
         if has_resources && inner.resources.is_none() {
             let scope = self.home.child("ftai-mcp: resource tools");
+            // 资源工具用得少，按需加载
             for tool in resource_tools(Arc::downgrade(self)) {
-                if let Err(error) = self.registry.register(&scope, None, tool) {
+                if let Err(error) =
+                    self.registry
+                        .register_deferred(&scope, None, RESOURCE_GROUP, tool)
+                {
                     tracing::error!("ftai-mcp: cannot register MCP resource tools: {error:#}");
                 }
             }
+            self.registry.tool_group(
+                &scope,
+                RESOURCE_GROUP,
+                ToolGroup {
+                    purpose: "List or read resources that connected MCP servers expose".into(),
+                    instructions: String::new(),
+                },
+            );
             inner.resources = Some(scope);
         } else if !has_resources && let Some(scope) = inner.resources.take() {
             scope.dispose();
         }
-    }
-
-    /// 这一步 agent 看得到在运行的服务器的被延迟的工具。
-    fn has_deferred(&self, input: &Assemble<'_>) -> bool {
-        let deferred: HashSet<&str> = input
-            .deferred
-            .iter()
-            .map(|tool| tool.schema.name.as_str())
-            .collect();
-        let inner = self.inner.lock().unwrap();
-        inner
-            .servers
-            .iter()
-            .filter_map(Runtime::connection)
-            .any(|connection| {
-                connection
-                    .live()
-                    .tools()
-                    .iter()
-                    .any(|tool| tool.model && deferred.contains(tool.public_name.as_str()))
-            })
     }
 
     /// 资源工具能用的服务器名（已连上且支持 resources 能力，排好、不重复）。
@@ -2021,21 +2008,8 @@ pub fn plugin() -> PluginSpec {
             }
         });
 
-        // 有服务器被延迟时说怎么加载（`mcp-deferred`），资源工具能用的服务器（`mcp-resource-servers`）：与各服务器那几节同一个
-        // order，按名字排在它们之前（`mcp-` 先于 `mcp:`），同 0.12 的顺序
-        let deferring = Arc::downgrade(&mcp);
-        registry.section_with(
-            &ctx,
-            None,
-            "mcp-deferred",
-            MCP_SERVERS_ORDER,
-            Arc::new(move |input| {
-                let deferred = deferring
-                    .upgrade()
-                    .is_some_and(|mcp| mcp.has_deferred(input));
-                prompt::deferred_section(deferred)
-            }),
-        );
+        // 资源工具能用的服务器（`mcp-resource-servers`）：与各服务器那几节同一个 order，按名字排在它们之前（`mcp-` 先于
+        // `mcp:`），同 0.12 的顺序
         let listed = Arc::downgrade(&mcp);
         registry.section_with(
             &ctx,

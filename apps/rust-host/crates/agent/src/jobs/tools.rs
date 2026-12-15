@@ -18,7 +18,7 @@ use super::{Channel, JOBS, JobChunk, JobEvent, JobRegistry, JobView, KillOutcome
 use crate::engine::Engine;
 use crate::inbox::Target;
 use crate::prompt;
-use crate::registry::{Assemble, TOOLS, Tool, ToolExecutor, ToolResult};
+use crate::registry::{Assemble, TOOLS, Tool, ToolExecutor, ToolGroup, ToolResult};
 use crate::remote::ENGINE;
 
 /// job_output 等待的默认值与上限（毫秒）。
@@ -26,6 +26,8 @@ const WAIT_TIMEOUT_MS: f64 = 30_000.0;
 const MAX_WAIT_TIMEOUT_MS: f64 = 600_000.0;
 /// 系统提示里 job 工具的用法段（0.12 的 `system-prompt` 的 TOOL_JOBS）。
 const TOOL_JOBS_ORDER: i32 = 1600;
+/// 按需加载的 job 工具在索引表里的组。
+const JOBS_GROUP: &str = "jobs";
 
 /// 状态行：`[status: completed, exit code: 0]`。在跑时括号里是进度行，结束后是结束的原因（0.12 的 `tool-jobs` 的 jobDetail）。
 pub(crate) fn status_line(job: &JobView) -> String {
@@ -419,20 +421,31 @@ pub fn plugin() -> PluginSpec {
             .ok_or_else(|| anyhow::anyhow!("agent engine is gone"))?;
         let killed_by_model = Arc::new(Mutex::new(HashSet::new()));
         for kind in [Kind::Output, Kind::List, Kind::Kill] {
-            registry.register(
-                &ctx,
-                None,
-                Tool {
-                    schema: kind.schema(),
-                    executor: Arc::new(JobTool {
-                        kind,
-                        jobs: jobs.clone(),
-                        killed_by_model: killed_by_model.clone(),
-                    }),
-                    needs_approval: false,
-                },
-            )?;
+            // 读输出常驻；列出与停下用得少，按需加载
+            let resident = matches!(kind, Kind::Output);
+            let tool = Tool {
+                schema: kind.schema(),
+                executor: Arc::new(JobTool {
+                    kind,
+                    jobs: jobs.clone(),
+                    killed_by_model: killed_by_model.clone(),
+                }),
+                needs_approval: false,
+            };
+            if resident {
+                registry.register(&ctx, None, tool)?;
+            } else {
+                registry.register_deferred(&ctx, None, JOBS_GROUP, tool)?;
+            }
         }
+        registry.tool_group(
+            &ctx,
+            JOBS_GROUP,
+            ToolGroup {
+                purpose: "List your background jobs, or stop one that no longer matters".into(),
+                instructions: String::new(),
+            },
+        );
         registry.section_with(
             &ctx,
             None,

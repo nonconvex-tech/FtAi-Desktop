@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 
 use ftai_agent::args;
 use ftai_agent::engine::Engine;
-use ftai_agent::registry::{TOOLS, Tool, ToolExecutor, ToolRegistry, ToolResult};
+use ftai_agent::registry::{TOOLS, Tool, ToolExecutor, ToolGroup, ToolRegistry, ToolResult};
 use ftai_agent::remote::ENGINE;
 use ftai_ext::{PreAssemble, PreAssemblePoint, ToolExecution, ToolFilter, ToolSchema};
 use ftai_framework::{Context, PluginSpec};
@@ -35,6 +35,8 @@ const WIDGET_HTML: &str = include_str!("widget.html");
 const SECTION: &str = "tool:visualize";
 /// 排在 `data-sources`（3130）之后，避免同序碰撞。
 const SECTION_ORDER: i32 = 3135;
+/// 两个可视化工具在索引表里的组。
+const GROUP: &str = "visualize";
 
 const ALLOWED_CDNS: [&str; 3] = [
     "https://esm.sh",
@@ -278,24 +280,35 @@ pub fn plugin() -> PluginSpec {
         )
         .map_err(|error| anyhow::anyhow!("builtin visualize widget rejected: {error}"))?;
 
-        registry.register(
+        // 两个工具按需加载：索引表里占一行，加载之后才给用法段（`tool:visualize` 只在 show_widget 已加载时出现）
+        registry.register_deferred(
             &ctx,
             None,
+            GROUP,
             Tool {
                 schema: read_guide_schema(),
                 executor: Arc::new(ReadGuideExecutor),
                 needs_approval: false,
             },
         )?;
-        registry.register(
+        registry.register_deferred(
             &ctx,
             None,
+            GROUP,
             Tool {
                 schema: show_widget_schema(),
                 executor: Arc::new(ShowWidgetExecutor),
                 needs_approval: false,
             },
         )?;
+        registry.tool_group(
+            &ctx,
+            GROUP,
+            ToolGroup {
+                purpose: "Show an inline diagram, UI mockup, interactive explainer, or data chart when a visual explains better than prose".into(),
+                instructions: String::new(),
+            },
+        );
         registry.section_with(
             &ctx,
             None,

@@ -335,7 +335,17 @@ async fn collect_variant(browser_extension: bool) -> Collected {
             "{preset}: expected 1 step-1 turn request"
         );
         let step_one_request = turn_requests.into_iter().next().unwrap();
-        assert!(step_one_request["tools"].as_array().unwrap().len() > 20);
+        // 只有核心工具常驻，其余在索引表里按需加载：第一步的工具表里要有 read 与 tool_search
+        let step_one_names: Vec<&str> = step_one_request["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str().or(tool["function"]["name"].as_str()))
+            .collect();
+        assert!(
+            step_one_names.contains(&"read") && step_one_names.contains(&"tool_search"),
+            "{preset}: step-1 tools must include read and tool_search, got {step_one_names:?}"
+        );
         let toolset = tool_registry.toolset(preset);
         let agent_tools = toolset
             .resident
@@ -894,12 +904,20 @@ async fn step_one_footprint_stays_within_budget() {
         assert!(
             tool_names.contains("tool_search")
                 && tool_names.contains("browser_open")
-                && tool_names.contains("browser_tabs"),
+                && tool_names.contains("browser_navigate"),
             "{mode}: expected tool_search and resident browser entry tools in step-1"
         );
         assert!(
-            !tool_names.contains("browser_click") && !tool_names.contains("computer_list_apps"),
-            "{mode}: deferred browser/computer tools must not leak into step-1 resident tools"
+            [
+                "browser_click",
+                "browser_tabs",
+                "computer_list_apps",
+                "create_goal",
+                "subagent"
+            ]
+            .iter()
+            .all(|name| !tool_names.contains(name)),
+            "{mode}: deferred tools must not leak into step-1 resident tools"
         );
 
         let tools_chars: usize = tools

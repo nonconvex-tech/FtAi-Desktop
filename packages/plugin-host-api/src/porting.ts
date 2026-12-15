@@ -636,7 +636,7 @@ export const PORTING_TABLE: readonly PortingEntry[] = [
   { legacy: '@deepseek-ai/cordis#Context', status: 'same', sdk: 'cordis#Context', note: '上游 cordis；模块扩充的目标随之改为 `cordis`' },
   { legacy: 'ctx.root', status: 'changed', note: 'cordis 4.0.0-rc.12 的 `ctx` 上没有 `root` 属性，读取会抛错：改用 `ctx[Context.root]`（`Context` 要按值从 `cordis` 引入，不能是 `import type`）' },
   { legacy: '@deepseek-ai/dsh-tools#defineTool', status: 'same', sdk: `${HOST}#defineTool`, note: '参数与结果的类型照旧由 `parameters`、`output.schema` 推出；`output.render` 只给文本块与图片块（`ToolContent`，图片放 `ctx.attachments.saveImages` 得到的引用）' },
-  { legacy: '@deepseek-ai/dsh-tools#ToolDefinition', status: 'changed', sdk: `${HOST}#ToolDefinition`, note: '不再有 `projectContent`、`presentationMeta`；`deferLoading` 照旧，工具名要写进插件自己的提示词段；`isConcurrencySafe`、`finalizeContent`、`presentCall`、`presentResult` 跨进程调用，都可以是异步的，宿主等它们有上限' },
+  { legacy: '@deepseek-ai/dsh-tools#ToolDefinition', status: 'changed', sdk: `${HOST}#ToolDefinition`, note: '不再有 `projectContent`、`presentationMeta`；`deferLoading` 照旧，全局工具不写时也按需加载，用 `ctx.tools.describe` 写索引表里的用途；`isConcurrencySafe`、`finalizeContent`、`presentCall`、`presentResult` 跨进程调用，都可以是异步的，宿主等它们有上限' },
   { legacy: '@deepseek-ai/dsh-tools#ToolDefinition.output', status: 'changed', sdk: `${HOST}#ToolDefinition`, note: '必填，只有 `schema` 与 `render`；结果按 `schema` 校验，失败记作 `INVALID_TOOL_OUTPUT`；`presentationMeta` 不再有，用 `presentResult`' },
   { legacy: '@deepseek-ai/dsh-tools#ToolDefinition.execute', status: 'changed', sdk: `${HOST}#ToolDefinition`, todo: false, note: '第二个参数是调用的句柄 `ToolRunContext`，见它的各行' },
   { legacy: '@deepseek-ai/dsh-tools#ToolDefinition.projectContent', status: 'changed', sdk: `${HOST}#ToolDefinition`, note: '并入 `output.render(args, value)`，回退分支改为返回占位文本块' },

@@ -18,7 +18,7 @@
  * @module @ftai/plugin-host-api
  */
 import { Service, type Context } from 'cordis'
-import type { AgentCancelCause, AgentErrorInfo, AgentOptions, AgentSource, AgentStatus, ApprovalOutcome, AskUserQuestionAnswer, AskUserQuestionRequestEvent, CancelOptions, FsObservation, FsTarget, FsWriteIntent, InboxTarget, JsonValue, LlmCallConfig, ModelRef, PreStepDecision, PreToolDecision, RequestErrorAction, RequestFailure, StreamFrame, ToolContent, ToolExecutionMode, ToolFilter, ToolSchema, UserContent, UserMessage } from './generated.ts'
+import type { AgentCancelCause, AgentErrorInfo, AgentOptions, AgentSource, AgentStatus, ApprovalOutcome, AskUserQuestionAnswer, AskUserQuestionRequestEvent, CancelOptions, FsObservation, FsTarget, FsWriteIntent, InboxTarget, JsonValue, LlmCallConfig, ModelRef, PreStepDecision, PreToolDecision, RequestErrorAction, RequestFailure, StreamFrame, ToolContent, ToolExecutionMode, ToolFilter, ToolGroupSpec, ToolSchema, UserContent, UserMessage } from './generated.ts'
 import type { AttachmentStoreService } from './attachments.ts'
 import type { FileSystemService } from './fs.ts'
 import type { JobRegistry } from './jobs.ts'
@@ -392,9 +392,9 @@ export interface DefineToolOptions<S extends ParameterSchemaSpec, O extends Valu
    */
   readonly sandboxEscalation?: E
   /**
-   * 始终延迟加载（同 dsh）：不进首步的工具表，模型经 `tool_search` 加载之后才拿到完整定义，省下每一步都带着它的开销。
-   * 模型只能从提示词里知道有这个工具，所以要在插件自己的提示词段（`ctx.systemPrompt.section`）里列出工具名，并写明调用前先用
-   * `tool_search` 加载。适合用户点明了才会用到的工具；模型要主动想到去用的工具不要延迟。
+   * 按需加载：不进每一步的工具表，只在系统提示词的索引表里出现，模型经 `tool_search` 加载之后才拿到完整定义，省下每一步都带着
+   * 它的开销。不写时全局工具（`ctx.tools`）按需加载，只对某个 agent 生效的工具（`agent.ctx.tools`）常驻。写 `false` 让全局
+   * 工具常驻：只给模型需要主动想到、多数会话都用得上的工具。索引表里写什么用 `ctx.tools.describe` 说明。
    */
   readonly deferLoading?: boolean
   execute(args: ToolArgs<S, E>, exec: ToolRunContext): Promise<InferValue<NoInfer<O>>>
@@ -422,19 +422,6 @@ export interface ToolDefinition {
   execute(args: never, exec: ToolRunContext): Promise<unknown>
 }
 
-/**
- * 延迟加载工具（`deferLoading`）的索引，同宿主核心插件的索引段：`names` 里这个 agent 看得到的工具（不论加载与否，被收起的不列）
- * 写成「To <purpose>, load <工具名> with tool_search before calling it.」，一个都看不到时是空串。加载前后结果不变，系统提示词
- * 不随加载而变。用在插件提示词段的函数形式里：`text: ({ agent }) => deferredToolIndex(ctx.tools, agent, names, purpose)`。
- */
-export async function deferredToolIndex(tools: ToolsService, agent: AgentHandle | undefined, names: readonly string[], purpose: string): Promise<string> {
-  const found = await Promise.all(names.map(async name => (await tools.get(name, agent)) === undefined ? undefined : name))
-  const shown = found.filter((name): name is string => name !== undefined)
-  if (shown.length === 0) return ''
-  const list = shown.length <= 2 ? shown.join(' or ') : `${shown.slice(0, -1).join(', ')}, or ${shown[shown.length - 1]}`
-  return `To ${purpose}, load ${list} with tool_search before calling it.`
-}
-
 /** 同 0.12 `tools` 的 `defineTool`：参数与结果的类型由 `parameters` 与 `output.schema` 推出。 */
 export function defineTool<const S extends ParameterSchemaSpec, const O extends ValueSchemaSpec, const E extends boolean = false>(options: DefineToolOptions<S, O, E>): ToolDefinition {
   return options as unknown as ToolDefinition
@@ -447,6 +434,11 @@ export interface ToolsService {
   register(definition: ToolDefinition): () => void
   /** 收起工具，多个限制取交集。只能在 `agent.ctx.tools` 上调用（同 0.12）。 */
   restrict(filter: ToolFilter): () => void
+  /**
+   * 说明这个插件按需加载的工具，内容都是给模型看的英文：`purpose` 一行，写什么时候用这些工具，进系统提示词的索引表；
+   * `instructions` 是用法，有工具加载之后才接在表后面。以后说明的为准。不说明时索引表按工具各列一行，取各自描述的第一句。
+   */
+  describe(group: ToolGroupSpec): () => void
   /**
    * 只能拒绝的关口，排在全部 `tools/pre-execute` 与审批之后、工具体之前。在 `agent.ctx.tools` 上调用时只管那个 agent 的调用。
    * 关口失败当它没表态，`options.failClosed` 为 true 时按拒绝。

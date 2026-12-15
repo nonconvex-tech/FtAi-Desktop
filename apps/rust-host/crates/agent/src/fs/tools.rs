@@ -26,7 +26,7 @@ use similar::{ChangeTag, TextDiff};
 use super::{FS, FileSystem, TextEdit};
 use crate::args;
 use crate::attachments::ATTACHMENTS;
-use crate::registry::{Assemble, TOOLS, Tool, ToolExecutor, ToolResult};
+use crate::registry::{Assemble, TOOLS, Tool, ToolExecutor, ToolGroup, ToolResult};
 use crate::remote::ENGINE;
 use crate::sandbox::{self, Policy};
 
@@ -45,6 +45,8 @@ const DIFF_CONTEXT: usize = 3;
 const TOOL_READ_ORDER: i32 = 1100;
 const TOOL_WRITE_ORDER: i32 = 1200;
 const TOOL_EDIT_ORDER: i32 = 1300;
+/// `read_image` 在索引表里的组。
+const READ_IMAGE_GROUP: &str = "read-image";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -842,10 +844,21 @@ pub fn plugin() -> PluginSpec {
                 }),
                 needs_approval: false,
             };
-            if let Some(registry) = image_ctx.get(TOOLS)
-                && let Err(error) = registry.register(&image_ctx, None, tool)
-            {
-                tracing::warn!("tool-fs: read_image was not registered: {error}");
+            // 用得少，按需加载
+            if let Some(registry) = image_ctx.get(TOOLS) {
+                match registry.register_deferred(&image_ctx, None, READ_IMAGE_GROUP, tool) {
+                    Ok(_) => registry.tool_group(
+                        &image_ctx,
+                        READ_IMAGE_GROUP,
+                        ToolGroup {
+                            purpose: "Look at an image file on disk".into(),
+                            instructions: String::new(),
+                        },
+                    ),
+                    Err(error) => {
+                        tracing::warn!("tool-fs: read_image was not registered: {error}");
+                    }
+                }
             }
         });
         registry.section_with(

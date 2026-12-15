@@ -106,7 +106,7 @@
 
 - Agent Loop、插话与排队、提问、上下文压缩、Goal、Orchestrator、子 Agent、Todo、会话标题、分叉、模型适配、工具集、权限预设与附件均在 `apps/rust-host/crates/agent` 与 `crates/llm` 中实现，按扩展点切分。
 - **LLM 协议层（`crates/llm`）**：基于 `reqwest` 自研 HTTP 与流式解析，支持 OpenAI Chat Completions（`completions.rs`）、OpenAI Responses（`responses.rs`）、Anthropic Messages（`messages.rs`）与 Google Gemini API（`gemini.rs`）四种协议，由提供方配置按模型选协议。工具参数 schema 经 `crates/llm/src/tool_schema.rs` 统一规整后再发往各厂商；推理内容写回原字段、跨模型仅对同模型保留推理签名，确保续聊与多协议切换稳定。
-- **工具按需加载**：内置重量级工具（`browser`、`computer-use`）与超过门槛的大型 MCP 服务器支持延迟加载，经 `tool_search` 按需引入完整定义。
+- **工具按需加载**：只有核心工具常驻；其余内置工具、插件的全局工具与 MCP 服务器的工具按需加载，系统提示词里的索引表按组列出它们，经 `tool_search` 按需引入完整定义。
 - **内置提示词**：FtAi 身份（`PERSONA`）与回复语言规则（`REPLY_LANGUAGE`，宿主固定、插件不可改）在 `crates/agent/src/prompt.rs`；功能段落随各自插件注册，受 `crates/host/tests/model_visible.rs` 守卫。
 
 ## 会话存储

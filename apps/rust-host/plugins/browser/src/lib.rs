@@ -1,10 +1,10 @@
 //! Agent 浏览器工具（remote 命名空间 `ftaiBrowser`），照 0.12 的 `@ftai/plugin-browser`（翻译旧版渲染进程的 `ftai_browser`
 //! 动态工具）。
 //!
-//! - **工具与说明在宿主**：注册 `browser_*`，其中 `browser_open`、`browser_navigate`、`browser_tabs` 与 `browser_keep` 常驻，其余 16 个（开扩展时 17 个）
-//!   页面交互工具通过 `register_deferred` 始终延迟注册，按需经 `tool_search` 加载；系统提示词段 `tool:browser`
-//!   （`namespace`、`namespaceWithChrome`）放宽了 0.12 动态工具的 1024 字符上限，统一承载完整用法、换路规则与
-//!   延迟工具索引；给模型的结果在这里整理（result.rs）。工具定义与提示词在 `browser.json`（改自 0.12 的
+//! - **工具与说明在宿主**：注册 `browser_*`，其中 `browser_open`、`browser_navigate` 与 `browser_keep` 常驻，其余 17 个（开扩展时 18 个）
+//!   通过 `register_deferred` 按需加载，在索引表里占一行，经 `tool_search` 加载；系统提示词段 `tool:browser`
+//!   （`namespace`、`namespaceWithChrome`）放宽了 0.12 动态工具的 1024 字符上限，统一承载完整用法与换路规则；给模型的
+//!   结果在这里整理（result.rs）。工具定义与提示词在 `browser.json`（改自 0.12 的
 //!   `browserTools(chromeEnabled, …)` 与 `BROWSER_PROMPTS`，0.12 的 TS 实现已删，改动直接改这份文件）。什么时候用浏览器
 //!   照联网工具的分工，与 web_fetch、web_search 的说明一致：先按页面类型选工具
 //!   （网页应用、要登录的站点、用户要看的页面直接用浏览器），从 `browser_open` 开始，只有用户提到正在看的页面或之前开过
@@ -53,7 +53,7 @@ use ftai_agent::attachments::{ATTACHMENTS, ImageInput};
 use ftai_agent::engine::Engine;
 use ftai_agent::interactions::Outcome;
 use ftai_agent::registry::{
-    Assemble, TOOLS, Tool, ToolContent, ToolExecutor, ToolRegistry, ToolResult,
+    Assemble, TOOLS, Tool, ToolContent, ToolExecutor, ToolGroup, ToolRegistry, ToolResult,
 };
 use ftai_agent::remote::ENGINE;
 use ftai_ext::{
@@ -90,6 +90,8 @@ const FAILURE_CODE: &str = "FTAI_BROWSER_FAILED";
 /// 提示词段（MCP_SERVERS 之后 20）。
 const SECTION: &str = "tool:browser";
 const SECTION_ORDER: i32 = 3100 + 20;
+/// 按需加载的浏览器工具在索引表里的组。
+const GROUP: &str = "browser";
 /// 确认策略的提示词段，紧跟在上一段后面。
 const POLICY_SECTION: &str = "tool:browser-confirmation";
 /// Chrome 扩展的能力键：就是扩展自己的包名（apps/browser-extension/package.json 的 `name`）。宿主登记它（crates/host 的
@@ -646,22 +648,29 @@ impl FtaiBrowser {
                 schema: schema.clone(),
                 needs_approval: false,
             };
-            // 入口工具 browser_tabs、browser_open、browser_navigate 与 browser_keep 常驻；其余页面交互工具始终延迟，按需经 tool_search 加载。
+            // browser_open、browser_navigate 与 browser_keep 常驻；其余（含 browser_tabs）按需经 tool_search 加载。
             // browser_keep 常驻：每一轮用过浏览器都要决定标签留不留，实测模型不会为它先去加载工具。
             // browser_navigate 常驻：同一任务连看几页应在当前标签里跳转，实测它要先加载时，flash 级模型会改用 browser_open，
             // 每一页都新开一个后台标签，用户看着的标签一动不动。
             if matches!(
                 name,
-                BrowserToolName::BrowserTabs
-                    | BrowserToolName::BrowserOpen
+                BrowserToolName::BrowserOpen
                     | BrowserToolName::BrowserNavigate
                     | BrowserToolName::BrowserKeep
             ) {
                 self.registry.register(scope, None, tool)?;
             } else {
-                self.registry.register_deferred(scope, None, tool)?;
+                self.registry.register_deferred(scope, None, GROUP, tool)?;
             }
         }
+        self.registry.tool_group(
+            scope,
+            GROUP,
+            ToolGroup {
+                purpose: "Read, inspect, or act on browser pages after browser_open, or list and close tabs".into(),
+                instructions: String::new(),
+            },
+        );
         Ok(())
     }
 

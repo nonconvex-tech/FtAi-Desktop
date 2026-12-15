@@ -347,8 +347,8 @@ presentCall?: boolean,
  */
 presentResult?: boolean, 
 /**
- * 始终延迟加载（同 dsh 的 `deferLoading`）：不进首步的工具表，模型经 `tool_search` 加载之后才拿到完整定义，同核心的
- * 浏览器页面工具。模型只能从注册者自己的提示词段里知道有这些工具，所以注册者要在段里列出工具名并写明调用前先加载。
+ * 按需加载：不进每一步的工具表，只在系统提示词的索引表里出现，模型经 `tool_search` 加载之后才拿到完整定义。不给时全局
+ * 工具按需加载、只对某个 agent 生效的工具常驻；`false` 让全局工具常驻，只给模型需要主动想到、多数会话都用得上的工具。
  */
 deferLoading?: boolean, };
 
@@ -357,6 +357,16 @@ export type ToolRequest = { "op": "execute", exec: ToolExecution, cwd: string, }
 export type ToolReply = ToolResultData | JsonValue;
 
 export type ToolFilter = { allow?: Array<string>, deny?: Array<string>, };
+
+export type ToolGroupSpec = { 
+/**
+ * 什么时候用这些工具：一行，进索引表，始终可见。
+ */
+purpose: string, 
+/**
+ * 这些工具的用法：有工具加载之后才接在索引表后面。
+ */
+instructions?: string, };
 
 export type ToolModeQuery = { name: string, 
 /**
@@ -1454,6 +1464,11 @@ export interface HostServices {
     /** 按 agent 收起全局工具（多个限制取交集）。 */
     'restrict': { kind: 'register'; args: [agent: string, filter: ToolFilter]; output: void }
     /**
+     * 说明这个插件按需加载的工具：`purpose` 进系统提示词的索引表，`instructions` 在有工具加载之后才接在表后面。同一个
+     * 插件以后说明的为准，随这项注册撤销。没有说明时索引表按工具各列一行，取各自描述的第一句。
+     */
+    'describe': { kind: 'register'; args: [group: ToolGroupSpec]; output: void }
+    /**
      * 只能拒绝的关口：排在全部 `tools/pre-execute` 与审批之后、工具体之前。回调给出理由即拒绝，给 null 不改变结论；抛错、
      * 超时或插件进程不在时当它没表态，`failClosed` 为 true 时按拒绝。`agent` 给出时只管这个 agent 的调用。要声明
      * `tools.intercept`。
@@ -2124,7 +2139,7 @@ export interface HostServices {
 
 /** 服务名 → SDK 是否另包一层、各方法的交互方式；运行时据此建代理与路由。 */
 export const HOST_SERVICES = {
-  'tools': { wrapped: true, methods: { 'register': 'register', 'restrict': 'register', 'guard': 'register', 'get': 'call', 'schemas': 'call', 'executionMode': 'call', 'execute': 'call' } },
+  'tools': { wrapped: true, methods: { 'register': 'register', 'restrict': 'register', 'describe': 'register', 'guard': 'register', 'get': 'call', 'schemas': 'call', 'executionMode': 'call', 'execute': 'call' } },
   'systemPrompt': { wrapped: true, methods: { 'section': 'register', 'context': 'register', 'suppressRuntimeContext': 'register', 'tools': 'register', 'variable': 'register', 'assemble': 'call', 'refreshContext': 'call' } },
   'pluginRemote': { wrapped: true, methods: { 'mount': 'register' } },
   'sessions': { wrapped: true, methods: { 'appendPluginRecord': 'call', 'events': 'call', 'header': 'call', 'surface': 'call', 'seq': 'call', 'prepare': 'call', 'enter': 'call', 'announce': 'call', 'release': 'call', 'fork': 'call', 'flush': 'call', 'lifecycle': 'call', 'append': 'call', 'requestHeader': 'call', 'requestContext': 'call', 'deriveMessages': 'call', 'deriveEventMessage': 'call', 'registerMessageProjection': 'register' } },

@@ -167,17 +167,16 @@ ctx.tools.register(defineTool({
 
 **并发。** 同一条回复中可能包含多个工具调用。`isConcurrencySafe: true` 表示相邻的调用可以同时执行，只有只读且互不影响的工具才应该设置。它也可以是按参数判断的函数，可以返回 Promise，宿主最多等待 5 秒；函数抛出错误、超时或者没有返回 `true` 时，按不能并发处理。
 
-**延迟加载。** 工具定义会随每一步请求发给模型。只在用户点明时才用得上的工具可以写 `deferLoading: true`：它不进首步的工具列表，模型用 `tool_search` 加载之后才拿到完整定义。模型只能从系统提示词里知道有这些工具，所以要在[插件自己的段落](#补充系统提示词)里列出工具名，并写明调用前先用 `tool_search` 加载。用 `deferredToolIndex` 生成这句话：它只列出这个会话看得到的工具，一个都看不到时返回空串，工具加载前后结果不变：
+**按需加载。** 工具定义会随每一步请求发给模型，所以插件的全局工具默认按需加载：它们不进每一步的工具列表，只在系统提示词的工具索引表里占一行，模型用 `tool_search` 加载之后才拿到完整定义。用 `ctx.tools.describe` 写这一行：`purpose` 写什么时候用这些工具，`instructions` 是用法，有工具加载之后才出现在系统提示词里。两段都是给模型看的英文。不写时索引表按工具各列一行，取各自描述的第一句。
 
 ```ts
-ctx.systemPrompt.section({
-  name: 'acme-weather:tools',
-  order: 3120,
-  text: ({ agent }) => deferredToolIndex(ctx.tools, agent, ['acme_forecast', 'acme_alerts'], 'look up weather forecasts and alerts'),
+ctx.tools.describe({
+  purpose: 'Look up weather forecasts and alerts for a city',
+  instructions: 'Call acme_forecast before acme_alerts; both take an IANA time zone.',
 })
 ```
 
-模型需要主动想到去用的工具不要延迟。
+模型需要主动想到、多数会话都用得上的工具可以写 `deferLoading: false` 常驻。在 `agent.ctx.tools` 上注册、只对某个 agent 生效的工具默认常驻。
 
 ### 把结果显示成卡片
 

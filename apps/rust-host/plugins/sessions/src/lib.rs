@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ftai_agent::attachments::ATTACHMENTS;
-use ftai_agent::registry::{PromptContext, TOOLS};
+use ftai_agent::registry::{PromptContext, TOOLS, ToolGroup};
 use ftai_agent::remote::ENGINE;
 use ftai_ext::{SessionDeleted, ToolExecution};
 use ftai_framework::{Context, PluginSpec, ServiceKey};
@@ -32,6 +32,10 @@ use crate::side_chat::{CONTEXT_NAME, CONTEXT_ORDER, SIDE_CHAT_CONTEXT};
 
 /// 侧聊记录：别的插件（浏览器、remote-control）经它判断会话是不是侧聊。
 pub const FTAI_SESSIONS: ServiceKey<SideChats> = ServiceKey::new("ftaiSessions");
+
+/// `send_file` 与 `chat_create` 在索引表里的组。
+const SEND_FILE_GROUP: &str = "send-file";
+const CHAT_CREATE_GROUP: &str = "chat-create";
 
 #[derive(Deserialize)]
 struct Config {
@@ -103,13 +107,30 @@ pub fn plugin() -> PluginSpec {
                 .is_side_chat(session_id)
                 .then(|| "send_file is not available in a side chat".to_owned())
         });
-        // 注册挂在插件的作用域上：停用时撤销
-        registry.register(&ctx, None, send_file_tool(refusal))?;
-        registry.register(
+        // 注册挂在插件的作用域上：停用时撤销。两个工具都用得少，按需加载，各占索引表一行
+        registry.register_deferred(&ctx, None, SEND_FILE_GROUP, send_file_tool(refusal))?;
+        registry.tool_group(
+            &ctx,
+            SEND_FILE_GROUP,
+            ToolGroup {
+                purpose: "Deliver local files or images to the user on their own, outside the reply text".into(),
+                instructions: String::new(),
+            },
+        );
+        registry.register_deferred(
             &ctx,
             None,
+            CHAT_CREATE_GROUP,
             chat_create_tool(ctx.clone(), Arc::downgrade(&engine), side_chats.clone()),
         )?;
+        registry.tool_group(
+            &ctx,
+            CHAT_CREATE_GROUP,
+            ToolGroup {
+                purpose: "Start a separate user chat that works on its own prompt now, only when the user asks for one".into(),
+                instructions: String::new(),
+            },
+        );
         // 侧聊里同样禁止 present（与 send_file 保持一致），经注册表关口拦截而不依赖 present 插件的启停顺序。
         let present_side_chats = side_chats.clone();
         registry.guard(
