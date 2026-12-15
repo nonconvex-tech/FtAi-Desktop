@@ -3,6 +3,7 @@ import { useStore } from 'zustand'
 import type { Message as ChatMessage } from '@/types'
 import type { PresentedChatMessage } from '@/lib/chat-turn-presentation'
 import { getForkableAssistantMessageIds } from '@/lib/chat-message-edit'
+import { conversationContentKey } from '@/lib/conversation-scroll'
 import { presentMessages } from '@/composables/react/chat-presentation'
 import { useConversationScroll } from '@/composables/react/useConversationScroll'
 import { usePausableStore } from '@/composables/react/usePausableStore'
@@ -44,12 +45,11 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
     }
   }, [messages])
   const running = useStore(application.chat.store, state => !!id && !!state.sessions.get(id)?.running)
-  // 贴底跟随的依据：最后一条消息的进展、是否在生成与底部留白。
-  const tail = messages[messages.length - 1], step = tail?.steps?.[tail.steps.length - 1]
-  const followKey = [messages.length, tail?.id, tail?.status, tail?.content.length, tail?.steps?.length, tail?.items?.length, tail?.blocks?.length,
-    tail?.blocks?.[tail.blocks.length - 1]?.type, tail?.retryState?.status, tail?.retryState?.attempt, tail?.retryState?.updatedAt, step?.status, running, bottomInset].join(':')
+  // 内容指纹只反映消息自身进展（供切回会话判断期间是否有新回复）；贴底跟随键额外包含运行态与底部留白。
+  const contentKey = conversationContentKey(messages)
+  const followKey = `${contentKey}:${running}:${bottomInset}`
   // 已安排页复用主对话交互，但不覆盖首页同一会话的滚动位置。
-  const jump = useConversationScroll(host, column, workspace, id, history === 'loaded', followKey, lastUser?.id, !mainSessionId)
+  const { jump, interrupt } = useConversationScroll(host, column, workspace, id, history === 'loaded', contentKey, followKey, lastUser?.id, !mainSessionId, paused)
   // 只订阅编辑态是否存在与跨会话编辑卡片目标 id，不订阅整份 EditState：编辑框打字不再唤醒整个 MessageList。
   const hasEdit = useStore(application.threads.store, state =>
     !!id && (state.edits.has(id) || [...state.edits.values()].some(item => item.targetId === id)),
@@ -82,7 +82,7 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
         {detachedEditMessageId && !messages.some(message => message.id === detachedEditMessageId) && <MessageEditCard sessionId={id!} />}
       </div>
     </div>
-    <ScrollThumb frame={frame} host={host} column={column} />
+    <ScrollThumb frame={frame} host={host} column={column} onInteract={interrupt} />
     <TurnRail entries={entries} host={host} column={column} bottomInset={bottomInset} onJump={jump} />
     {/* 选中文字浮层：两项之间 1px 分隔线；按下不抢焦点、不清选区。材质按 UI 规范「文本选中浮层」用 popover-card。 */}
     {quote.capture && <div ref={menu} data-chat-quote-menu className="react-chat-quote-menu popover-card flex select-none items-stretch overflow-hidden rounded-md" style={{ left: quote.position?.left ?? 0, top: quote.position?.top ?? 0, visibility: quote.position ? 'visible' : 'hidden' }} role="toolbar" aria-label={t('chat.quote.menuLabel')} onPointerDown={event => event.preventDefault()}>
@@ -98,8 +98,10 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
  * 消息区自绘滚动条：滚动、指针贴近右缘 18px 或拖动时显现，
  * 停下 700ms 后淡出，悬停变粗、可拖动。位置与显隐直接写 DOM，滚动与流式增长都不触发 React 渲染。
  */
-function ScrollThumb({ frame, host, column }: { frame: RefObject<HTMLDivElement>; host: RefObject<HTMLDivElement>; column: RefObject<HTMLDivElement> }) {
+function ScrollThumb({ frame, host, column, onInteract }: { frame: RefObject<HTMLDivElement>; host: RefObject<HTMLDivElement>; column: RefObject<HTMLDivElement>; onInteract?: () => void }) {
   const thumb = useRef<HTMLDivElement>(null)
+  const interactRef = useRef(onInteract)
+  interactRef.current = onInteract
   useLayoutEffect(() => {
     const container = frame.current, element = host.current, body = column.current, bar = thumb.current
     if (!container || !element || !body || !bar) return
@@ -125,7 +127,7 @@ function ScrollThumb({ frame, host, column }: { frame: RefObject<HTMLDivElement>
     function left() { if (near) { near = false; flash() } }
     function enter() { hover = true; hovered(); flash() }
     function exit() { hover = false; hovered(); flash() }
-    function down(event: PointerEvent) { dragging = true; startY = event.clientY; startTop = element!.scrollTop; bar!.setPointerCapture?.(event.pointerId); hovered(); flash() }
+    function down(event: PointerEvent) { interactRef.current?.(); dragging = true; startY = event.clientY; startTop = element!.scrollTop; bar!.setPointerCapture?.(event.pointerId); hovered(); flash() }
     function drag(event: PointerEvent) {
       if (!dragging) return
       const { scrollHeight, clientHeight } = element!, track = scrollHeight - clientHeight, room = clientHeight - height

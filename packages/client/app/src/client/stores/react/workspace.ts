@@ -19,6 +19,7 @@ import {
 } from '@/lib/sidebar-order'
 import { restoreQueueModeEnabled } from '@/lib/message-queue'
 import { createLifetime } from '@/lib/lifetime'
+import type { SavedScrollPosition } from '@/lib/conversation-scroll'
 import { createSessionMessages } from './session-messages'
 import { logger } from '@/lib/logger'
 import { composeLocalState, localStateOf, moveLocalState, restoreLocalState, splitLocalState, importedLocalState, legacyUnread, fillLocalState, SESSION_DRAFT_FIELDS, SESSION_LOCAL_FIELDS, SESSION_LOCAL_STATE_KEY, type SessionLocalState } from '../session-local-state'
@@ -182,10 +183,10 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     for (const listener of removedListeners) listener(ids)
   }
   /**
-   * 各会话的滚动位置：切走时记录、切回时复原，没有记录（新会话、首次打开）时贴底。滚动时每帧都会写，只有切回时才读，
-   * 所以不放进响应式状态；持久化随本机状态一起防抖写盘（偏好里仍是各会话的 `scrollTop` 字段）。
+   * 各会话的临时阅读位置（仅内存、不落盘）：只有用户主动上滚离开底部时记录，贴底态清除（`undefined` 即贴底）。
+   * 切回时校验内容指纹与离开时长，重启应用后默认全部看最新消息；滚动时高频读写且不驱动渲染，不放进响应式状态。
    */
-  const scrollPositions = new Map<string, number>()
+  const scrollPositions = new Map<string, SavedScrollPosition>()
   /**
    * 各会话输入框的草稿与输入历史：每次按键都会写，单独一个 store，不改动会话对象，只看会话元数据的订阅者不因打字被唤醒。
    * 与会话对象上的 worktree 两项合成本机状态一起防抖写盘（session-local-state.ts）。
@@ -255,8 +256,8 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     for (const id of state.sessionIds) {
       const session = state.sessions.get(id)!
       if (session.pending) continue
-      const local = localStateOf(composeLocalState(session, draftOf(id))), scrollTop = scrollPositions.get(id)
-      if (local || scrollTop !== undefined) snapshot[id] = { ...structuredClone(local), ...(scrollTop === undefined ? {} : { scrollTop }) }
+      const local = localStateOf(composeLocalState(session, draftOf(id)))
+      if (local) snapshot[id] = structuredClone(local)
       else delete snapshot[id]
     }
     // 目录中暂时没有的记录原样保留；不能拿当前内存里的会话集合覆盖整个偏好键。
@@ -441,8 +442,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       if (fields.worktree !== undefined) session.worktree = fields.worktree
       if (fields.worktreeCreationFailure !== undefined) session.worktreeCreationFailure = fields.worktreeCreationFailure
       if (Object.keys(draft).length) restored.set(host.id, draft)
-      const scrollTop = (saved as { scrollTop?: unknown } | undefined)?.scrollTop
-      if (typeof scrollTop === 'number' && Number.isFinite(scrollTop)) scrollPositions.set(host.id, scrollTop)
+      // 忽略旧版曾落盘的裸 scrollTop：阅读位置改为仅内存临时记忆，避免历史脏数据把切回卡在旧消息，下次 flushLocal 会顺带清理。
       if (host.title === null && session.worktreeCreationFailure?.request) session.title = t('worktree.creationFailedSessionTitle')
     }
     const before = hostById.get(host.id)
@@ -1028,13 +1028,17 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     },
     /** 各会话输入框的草稿：组件订阅 `drafts.store`，其余代码用 `drafts.get(id)` 取。写入走 {@link updateLocal}。 */
     drafts: { store: draftStore, get: draftOf },
-    /** 会话上次的滚动位置；没有记录时为 undefined（贴底）。 */
-    scrollTop(id: string) { return scrollPositions.get(id) },
-    /** 记下滚动位置：不发布状态、不唤醒订阅者，随本机状态防抖写盘。 */
-    setScrollTop(id: string, top: number) {
-      if (lifetime.disposed || !store.getState().ready || !store.getState().sessions.has(id) || scrollPositions.get(id) === top) return
-      scrollPositions.set(id, top)
-      scheduleLocal()
+    /** 会话上次主动上滚时的临时阅读位置（仅内存）；没有记录时为 undefined（贴底）。 */
+    scrollPosition(id: string) { return scrollPositions.get(id) },
+    /** 记下或清除会话的临时阅读位置：不发布状态、不唤醒订阅者、不落盘。 */
+    setScrollPosition(id: string, position: SavedScrollPosition | undefined) {
+      if (lifetime.disposed || !store.getState().ready || !store.getState().sessions.has(id)) return
+      if (position === undefined) {
+        scrollPositions.delete(id)
+        return
+      }
+      if (!Number.isFinite(position.top) || position.top < 0) return
+      scrollPositions.set(id, position)
     },
     updateLocal(id: string, patch: SessionLocalState) {
       if (lifetime.disposed || !store.getState().ready || !store.getState().sessions.has(id)) return false
