@@ -53,6 +53,29 @@ describe("fileViewerService.read", () => {
     });
   });
 
+  it("CSV/TSV 回退 GB18030 解码并标记编码，非 UTF-8 交给界面只读展示", async () => {
+    mockFile(
+      new Uint8Array([
+        0xd0, 0xd5, 0xc3, 0xfb, 0x2c, 0xc4, 0xea, 0xc1, 0xe4, 0x0a, 0xd5, 0xc5, 0xc8, 0xfd,
+        0x2c, 0x31, 0x38,
+      ]),
+    );
+    expect(await fileViewerService.read("/repo/名单.csv")).toMatchObject({
+      exists: true,
+      text: "姓名,年龄\n张三,18",
+      mimeType: "text/csv",
+      textEncoding: "gb18030",
+    });
+
+    mockFile(new TextEncoder().encode("a,b\n1,2"));
+    expect(await fileViewerService.read("/repo/data.tsv")).toMatchObject({
+      exists: true,
+      text: "a,b\n1,2",
+      mimeType: "text/tab-separated-values",
+      textEncoding: "utf-8",
+    });
+  });
+
   it("二进制文件解不出文本，不会被 U+FFFD 或 NUL 字节伪装成正文", async () => {
     mockFile(new Uint8Array([0xff, 0xfe, 0x00, 0x80, 0x9f]));
     expect(await fileViewerService.read("/repo/blob.dat")).toMatchObject({ exists: true, text: null, base64: null });

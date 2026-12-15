@@ -33,6 +33,7 @@ import {
   IconPencil,
   IconRefresh,
   IconSearch,
+  IconTable,
   IconTerminal2,
   IconTrash,
   IconX,
@@ -62,6 +63,7 @@ import {
   isFilePathOutsideRoots,
 } from "@/lib/path-display";
 import { isDocumentPreviewPath } from "@/lib/document-preview";
+import { isCsvPreviewPath } from "@/lib/csv";
 import { revealInFileManagerKey } from "@/lib/reveal-label";
 import { createColumnResize } from "@/lib/column-resize";
 import {
@@ -107,6 +109,7 @@ import {
   type EditorCursorInfo,
   type EditorManualSaveState,
 } from "./CodeEditor";
+import { CsvPreview } from "./CsvPreview";
 import { DocumentPreview } from "./DocumentPreview";
 import { AudioPreview, VideoPreview } from "./MediaPreview";
 import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
@@ -176,6 +179,8 @@ function formatLabelForPath(path: string): string {
     toml: "TOML",
     sql: "SQL",
     sh: "Shell",
+    csv: "CSV",
+    tsv: "TSV",
   };
   return map[ext] ?? ext.toUpperCase();
 }
@@ -322,7 +327,15 @@ export const FilePanel = memo(function FilePanel({
   const snapshot = row.path === tab.path ? row.snapshot : null;
   const checked = row.path === tab.path ? row.checked : null;
   const document = isDocumentPreviewPath(tab.path),
+    csv = isCsvPreviewPath(tab.path),
     markdown = snapshot?.mimeType === "text/markdown" && snapshot.text !== null,
+    // 非 UTF-8 的 CSV/TSV 只读展示，避免编辑器按 UTF-8 保存时改写原编码。
+    csvReadOnlyEncoding = Boolean(
+      csv && snapshot?.textEncoding && snapshot.textEncoding !== "utf-8",
+    ),
+    csvReady = Boolean(
+      csv && snapshot?.exists && snapshot.isFile && !snapshot.tooLarge && snapshot.text !== null,
+    ),
     isVideo = Boolean(snapshot?.mimeType?.startsWith("video/")),
     isAudio = Boolean(snapshot?.mimeType?.startsWith("audio/")),
     isImage = Boolean(snapshot?.mimeType?.startsWith("image/")),
@@ -340,6 +353,8 @@ export const FilePanel = memo(function FilePanel({
       !snapshot.tooLarge &&
       snapshot.text !== null &&
       (!markdown || source) &&
+      (!csv || source) &&
+      !csvReadOnlyEncoding &&
       checked &&
       checked.exists &&
       !checked.tooLarge &&
@@ -505,7 +520,9 @@ export const FilePanel = memo(function FilePanel({
                           <dt className="text-muted-foreground">
                             {t("sidePanel.file.infoLines", { count: n(cursorInfo.lineCount) })}
                           </dt>
-                          <dd className="text-muted-foreground">UTF-8</dd>
+                          <dd className="text-muted-foreground">
+                            {(snapshot.textEncoding ?? "utf-8").toUpperCase()}
+                          </dd>
                         </div>
                       )}
                     </dl>
@@ -610,6 +627,53 @@ export const FilePanel = memo(function FilePanel({
               </TooltipTrigger>
               <TooltipContent side="bottom">
                 {t(source ? "sidePanel.file.viewPreview" : "sidePanel.file.viewSource")}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
+          {csvReady && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="2xs"
+                  className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground"
+                  aria-label={t(
+                    source
+                      ? "sidePanel.file.csv.viewTable"
+                      : csvReadOnlyEncoding
+                        ? "sidePanel.file.csv.viewSource"
+                        : "sidePanel.file.viewSource",
+                  )}
+                  aria-pressed={source}
+                  onClick={() => setSource((value) => !value)}
+                >
+                  {source ? (
+                    <IconTable className="size-3.5" aria-hidden="true" />
+                  ) : csvReadOnlyEncoding ? (
+                    <IconCode className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <IconPencil className="size-3.5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {t(
+                      source
+                        ? "sidePanel.file.csv.viewTable"
+                        : csvReadOnlyEncoding
+                          ? "sidePanel.file.csv.viewSource"
+                          : "sidePanel.file.editAction",
+                    )}
+                  </span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {t(
+                  source
+                    ? "sidePanel.file.csv.viewTable"
+                    : csvReadOnlyEncoding
+                      ? "sidePanel.file.csv.viewSource"
+                      : "sidePanel.file.viewSource",
+                )}
               </TooltipContent>
             </Tooltip>
           )}
@@ -861,6 +925,14 @@ export const FilePanel = memo(function FilePanel({
                     />
                   </div>
                 </div>
+              ) : csv && !source ? (
+                <CsvPreview
+                  key={tab.path}
+                  path={tab.path}
+                  text={snapshot.text}
+                  visible={visible}
+                  onShowSource={() => setSource(true)}
+                />
               ) : showCodeEditor && checked && checked.text !== null && reader ? (
                 <CodeEditor
                   ref={editorRef}
@@ -887,6 +959,13 @@ export const FilePanel = memo(function FilePanel({
                   {isReadOnlyLargeText && (
                     <div className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-1 text-2xs text-muted-foreground">
                       {t("sidePanel.file.readOnlyLarge")}
+                    </div>
+                  )}
+                  {csvReadOnlyEncoding && (
+                    <div className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-1 text-2xs text-muted-foreground">
+                      {t("sidePanel.file.csv.readOnlyEncoding", {
+                        encoding: (snapshot.textEncoding ?? "utf-8").toUpperCase(),
+                      })}
                     </div>
                   )}
                   <SourceText
