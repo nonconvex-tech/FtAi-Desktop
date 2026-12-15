@@ -18,6 +18,7 @@ import { logger } from "@/lib/logger";
 import {
   CSV_ASYNC_PARSE_THRESHOLD,
   CSV_PREVIEW_MAX_COLUMNS,
+  csvDelimiterForPath,
   parseCsv,
   parseCsvAsync,
   type CsvParseResult,
@@ -98,15 +99,16 @@ export function CsvPreview({
       logger.warn("[react:csv] parse failed", { path, error });
       setState({ status: "error" });
     };
+    const options = { delimiter: csvDelimiterForPath(path) };
     if (text.length <= CSV_ASYNC_PARSE_THRESHOLD) {
       try {
-        setState({ status: "ready", result: parseCsv(text) });
+        setState({ status: "ready", result: parseCsv(text, options) });
       } catch (error) {
         failed(error);
       }
       return () => controller.abort();
     }
-    void parseCsvAsync(text, { signal: controller.signal }).then(
+    void parseCsvAsync(text, { ...options, signal: controller.signal }).then(
       (result) => {
         if (!controller.signal.aborted) setState({ status: "ready", result });
       },
@@ -145,10 +147,12 @@ export function CsvPreview({
     ROW_NUMBER_WIDTH + columnWidths.reduce((sum, width) => sum + width, 0);
 
   // 容器可见高度决定虚拟窗口；隐藏标签不测量，回到可见时重新量。
+  // 异步重新解析会卸载并重建滚动容器，新容器从顶部开始，滚动位置也在这里与 DOM 对齐。
   useEffect(() => {
     if (state.status !== "ready" || !visible) return;
     const node = scrollRef.current;
     if (!node) return;
+    setScrollTop(node.scrollTop);
     const measure = () => setViewportHeight(node.clientHeight);
     measure();
     if (typeof ResizeObserver === "undefined") return;
@@ -227,7 +231,7 @@ export function CsvPreview({
         <p>{t("sidePanel.file.csv.parseFailed")}</p>
         {onShowSource && (
           <Button variant="outline" size="sm" onClick={onShowSource}>
-            {t("sidePanel.file.csv.viewSource")}
+            {t("sidePanel.file.viewSource")}
           </Button>
         )}
       </FileEmptyState>
@@ -287,7 +291,7 @@ export function CsvPreview({
               className="h-6 shrink-0 px-1.5 text-2xs"
               onClick={onShowSource}
             >
-              {t("sidePanel.file.csv.viewSource")}
+              {t("sidePanel.file.viewSource")}
             </Button>
           )}
         </div>
@@ -376,8 +380,12 @@ export function CsvPreview({
         <span className="shrink-0 tabular-nums">
           {selectionSummary ??
             t("sidePanel.file.csv.summary", {
-              rows: n(rows.length),
-              columns: n(columnCount),
+              rows: t("sidePanel.file.csv.rowCount", { count: n(rows.length) }, rows.length),
+              columns: t(
+                "sidePanel.file.csv.columnCount",
+                { count: n(columnCount) },
+                columnCount,
+              ),
             })}
         </span>
         {selected !== null && (

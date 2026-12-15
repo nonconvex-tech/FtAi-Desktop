@@ -31,19 +31,31 @@ export interface CsvParseResult {
 }
 
 export interface CsvParseOptions {
+  /** 指定后不再按内容识别分隔符。 */
+  delimiter?: CsvDelimiter;
   maxRows?: number;
   signal?: AbortSignal;
 }
 
-const DELIMITERS: readonly CsvDelimiter[] = [",", "\t", ";", "|"];
+/** 识别顺序即优先级：列数同样整齐时取靠前的，逗号优先。 */
+const DELIMITERS: readonly CsvDelimiter[] = [",", ";", "\t", "|"];
 
 /** 与 path.extname 一致：以点开头的文件名（如 .csv）没有扩展名。 */
-export function isCsvPreviewPath(path: string): boolean {
+function csvPreviewExtension(path: string): "csv" | "tsv" | null {
   const name = path.trim().replace(/\\/g, "/").split("/").pop() ?? "";
   const dot = name.lastIndexOf(".");
-  if (dot <= 0) return false;
+  if (dot <= 0) return null;
   const extension = name.slice(dot + 1).toLowerCase();
-  return extension === "csv" || extension === "tsv";
+  return extension === "csv" || extension === "tsv" ? extension : null;
+}
+
+export function isCsvPreviewPath(path: string): boolean {
+  return csvPreviewExtension(path) !== null;
+}
+
+/** .tsv 按定义用 Tab 分隔，不按内容识别；.csv 返回 undefined，由内容决定。 */
+export function csvDelimiterForPath(path: string): CsvDelimiter | undefined {
+  return csvPreviewExtension(path) === "tsv" ? "\t" : undefined;
 }
 
 /** 前 8KB 内出现 NUL 基本可以判定为二进制，避免把压缩包、图片误当 GB18030 文本。 */
@@ -66,6 +78,8 @@ function decodeStrict(label: string, bytes: Uint8Array): string | null {
 
 /**
  * 解码 CSV 字节：优先识别 BOM（UTF-8 / UTF-16），否则先按严格 UTF-8，再回退 GB18030。
+ * GB18030 是中文版 Excel 导出 CSV 的默认编码；它几乎能解开任意字节，Windows-1252 等其它旧编码
+ * 也会按它解出乱码。非 UTF-8 结果只读展示，乱码不会写回文件。
  * 含 NUL 或两种解码都失败时返回 null，交由「不支持预览」分支处理。
  */
 export function decodeCsvBytes(
@@ -96,6 +110,10 @@ function prepareText(text: string): string {
   return text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
 }
 
+function isBlankRow(row: readonly string[]): boolean {
+  return row.length === 1 && row[0] === "";
+}
+
 /**
  * 有状态的 CSV 解析器：同步解析一次喂完整段，异步解析分片喂入。
  * 分块边界可能落在转义引号的第二个引号前，因此用 pendingQuote 暂存判断。
@@ -106,8 +124,10 @@ class CsvParserState {
   private inQuotes = false;
   private afterQuote = false;
   private pendingQuote = false;
-  /** 当前字段从引号开始，用于保留明确写了 "" 的空记录，不把它当空行跳过。 */
+  /** 当前字段从引号开始，用于区分明确写了 "" 的记录与空行。 */
   private fieldQuoted = false;
+  /** 已读到、尚未写入的空行数；后面还有记录时才补成空记录，文件末尾的空行丢弃。 */
+  private pendingBlankRows = 0;
   private truncated = false;
   private unterminatedQuote = false;
   private stopped = false;
@@ -173,7 +193,7 @@ class CsvParserState {
           continue;
         }
         if (char === "\n") {
-          this.completeRow(false);
+          this.completeRow();
           index += 1;
           continue;
         }
@@ -196,7 +216,7 @@ class CsvParserState {
         continue;
       }
       if (char === "\n") {
-        this.completeRow(false);
+        this.completeRow();
         index += 1;
         continue;
       }
@@ -215,30 +235,37 @@ class CsvParserState {
         this.unterminatedQuote = true;
         this.inQuotes = false;
       }
-      if (hadPending) this.completeRow(true);
+      if (hadPending) this.completeRow();
     }
   }
 
-  private completeRow(force: boolean): void {
+  private completeRow(): void {
     this.row.push(this.field);
+    const row = this.row;
+    const blank = isBlankRow(row) && !this.fieldQuoted;
+    this.row = [];
     this.field = "";
     this.afterQuote = false;
-    // 跳过空行（连续换行或文件开头换行），但保留明确写了 "" 的空记录。
-    const isBlank =
-      !force && this.row.length === 1 && this.row[0] === "" && !this.fieldQuoted;
     this.fieldQuoted = false;
-    if (isBlank) {
-      this.row = [];
+    // 与表格软件一致，中间的空行保留为空记录，没有字段内换行时行号与源码一致。
+    if (blank) {
+      this.pendingBlankRows += 1;
       return;
     }
+    for (; this.pendingBlankRows > 0; this.pendingBlankRows -= 1) {
+      if (!this.pushRow([""])) return;
+    }
+    this.pushRow(row);
+  }
+
+  private pushRow(row: string[]): boolean {
     if (this.rows.length >= this.maxRows) {
       this.truncated = true;
       this.stopped = true;
-      this.row = [];
-      return;
+      return false;
     }
-    this.rows.push(this.row);
-    this.row = [];
+    this.rows.push(row);
+    return true;
   }
 
   result(): CsvParseResult {
@@ -249,35 +276,36 @@ class CsvParserState {
   }
 }
 
+const SNIFF_SAMPLE_CHARS = 64 * 1024;
+const SNIFF_SAMPLE_ROWS = 20;
+
 /**
- * 按前 64KB 样本里各候选分隔符产生的列数一致性挑分隔符；没有明显多列结构时默认逗号。
- * 引号内的分隔符由状态机忽略，避免把字段里的分号、竖线误判成列分隔。
+ * 按 Papa Parse guessDelimiter 的思路识别分隔符：取前若干条记录（含表头），各候选分隔符下
+ * 相邻记录列数差之和最小者胜，平均不足两列的候选不参与；列数同样整齐时按 DELIMITERS 顺序取。
+ * 与 Papa Parse 不同，不要求平均列数更多，避免字段里成串的分号、逗号刷高列数而误判。
+ * 引号内的分隔符由状态机忽略。没有多列结构时默认逗号。
  */
 export function sniffDelimiter(text: string): CsvDelimiter {
-  const sample = prepareText(text.slice(0, 64 * 1024));
+  const complete = text.length <= SNIFF_SAMPLE_CHARS;
+  const sample = prepareText(text.slice(0, SNIFF_SAMPLE_CHARS));
   let best: CsvDelimiter = ",";
-  let bestScore = 0;
+  let bestDelta = Number.POSITIVE_INFINITY;
   for (const delimiter of DELIMITERS) {
-    const state = new CsvParserState(delimiter, 20);
-    state.feed(sample, true);
-    const rows = state.result().rows;
-    if (rows.length === 0) continue;
-    const counts = new Map<number, number>();
-    for (const row of rows) counts.set(row.length, (counts.get(row.length) ?? 0) + 1);
-    let modeColumns = 0;
-    let modeFrequency = 0;
-    for (const [columns, frequency] of counts) {
-      if (frequency > modeFrequency || (frequency === modeFrequency && columns > modeColumns)) {
-        modeColumns = columns;
-        modeFrequency = frequency;
-      }
-    }
-    if (modeColumns <= 1) continue;
-    const multiColumnRows = rows.filter((row) => row.length > 1).length;
-    const score = modeFrequency * (modeColumns - 1) + multiColumnRows;
-    if (score > bestScore) {
-      bestScore = score;
+    const state = new CsvParserState(delimiter, SNIFF_SAMPLE_ROWS);
+    // 样本被截断时不收尾，末尾的半条记录不参与统计。
+    state.feed(sample, complete);
+    const counts = state
+      .result()
+      .rows.filter((row) => !isBlankRow(row))
+      .map((row) => row.length);
+    if (counts.length === 0) continue;
+    const average = counts.reduce((sum, count) => sum + count, 0) / counts.length;
+    if (average < 2) continue;
+    let delta = 0;
+    for (let i = 1; i < counts.length; i += 1) delta += Math.abs(counts[i]! - counts[i - 1]!);
+    if (delta < bestDelta) {
       best = delimiter;
+      bestDelta = delta;
     }
   }
   return best;
@@ -289,7 +317,7 @@ export function parseCsv(
   options: Omit<CsvParseOptions, "signal"> = {},
 ): CsvParseResult {
   const text = prepareText(rawText);
-  const delimiter = sniffDelimiter(text);
+  const delimiter = options.delimiter ?? sniffDelimiter(text);
   const state = new CsvParserState(delimiter, options.maxRows ?? CSV_PREVIEW_MAX_ROWS);
   state.feed(text, true);
   return state.result();
@@ -313,7 +341,7 @@ export async function parseCsvAsync(
   options: CsvParseOptions = {},
 ): Promise<CsvParseResult> {
   const text = prepareText(rawText);
-  const delimiter = sniffDelimiter(text);
+  const delimiter = options.delimiter ?? sniffDelimiter(text);
   const state = new CsvParserState(delimiter, options.maxRows ?? CSV_PREVIEW_MAX_ROWS);
   const signal = options.signal;
   let start = 0;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  CSV_PREVIEW_MAX_ROWS,
+  csvDelimiterForPath,
   decodeCsvBytes,
   isCsvPreviewPath,
   parseCsv,
@@ -30,6 +30,18 @@ describe("CSV 格式判断", () => {
     expect(isCsvPreviewPath("/a/.csv")).toBe(false);
     expect(isCsvPreviewPath("")).toBe(false);
   });
+
+  it(".tsv 固定用 Tab，.csv 交给内容识别", () => {
+    expect(csvDelimiterForPath("/a/data.TSV")).toBe("\t");
+    expect(csvDelimiterForPath("/a/data.csv")).toBeUndefined();
+    expect(
+      parseCsv("id\tdesc\n1\tx, y, z\n2\tp, q, r\n", { delimiter: "\t" }).rows,
+    ).toEqual([
+      ["id", "desc"],
+      ["1", "x, y, z"],
+      ["2", "p, q, r"],
+    ]);
+  });
 });
 
 describe("CSV 解析", () => {
@@ -47,15 +59,13 @@ describe("CSV 解析", () => {
     });
   });
 
-  it("去掉开头的 BOM，并忽略结尾空行但保留显式空记录", () => {
+  it("去掉开头的 BOM，中间空行保留为空记录，文件末尾的空行不算记录", () => {
     expect(parseCsv("\uFEFFa,b\n1,2\n").rows).toEqual([
       ["a", "b"],
       ["1", "2"],
     ]);
-    expect(parseCsv("a;b\n\n1;2\n").rows).toEqual([
-      ["a", "b"],
-      ["1", "2"],
-    ]);
+    expect(parseCsv("a;b\n\n1;2\n\n\n").rows).toEqual([["a", "b"], [""], ["1", "2"]]);
+    expect(parseCsv("name\nAlice\n\nBob\n").rows).toEqual([["name"], ["Alice"], [""], ["Bob"]]);
     expect(parseCsv('""\n').rows).toEqual([[""]]);
     expect(parseCsv("").rows).toEqual([]);
   });
@@ -68,6 +78,12 @@ describe("CSV 解析", () => {
     expect(sniffDelimiter("single\ncolumn\n")).toBe(",");
   });
 
+  it("按列数是否整齐识别分隔符，字段里成串的其它分隔符不会胜出", () => {
+    expect(sniffDelimiter("id,tags\n1,a;b;c;d\n2,e;f;g;h\n")).toBe(",");
+    expect(sniffDelimiter("id,path\n1,a|b|c\n2,d|e|f\n")).toBe(",");
+    expect(sniffDelimiter("a;b;c\n1,5;2,3;4\n7,1;8;9\n")).toBe(";");
+  });
+
   it("未闭合引号给出提示并尽量保留内容", () => {
     const result = parseCsv('a,b\n"oops,1');
     expect(result.warnings).toEqual([{ code: "unterminatedQuote" }]);
@@ -78,7 +94,6 @@ describe("CSV 解析", () => {
     const result = parseCsv("a\nb\nc\n", { maxRows: 2 });
     expect(result.rows).toEqual([["a"], ["b"]]);
     expect(result.warnings).toEqual([{ code: "rowsTruncated", maxRows: 2 }]);
-    expect(CSV_PREVIEW_MAX_ROWS).toBeGreaterThan(2);
   });
 
   it("异步解析与同步解析结果一致，能跨分片边界处理转义引号", async () => {

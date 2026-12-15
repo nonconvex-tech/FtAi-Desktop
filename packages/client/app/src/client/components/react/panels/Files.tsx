@@ -254,7 +254,6 @@ export const FilePanel = memo(function FilePanel({
   }, [workbench, activated]);
   useEffect(() => {
     if (activated && reader) void reader.load(tab.path);
-    setSource(false);
     setHighlight(null);
     setCopiedPath(false);
     setCursorInfo(null);
@@ -265,6 +264,13 @@ export const FilePanel = memo(function FilePanel({
       hasConflict: false,
     });
   }, [activated, reader, tab.path, tab.ownerId, cwd, refresh]);
+  // 换文件回到默认视图，刷新与冲突重读保持当前视图。
+  useEffect(() => setSource(false), [tab.path]);
+  // 表格行与源码行不一一对应，带行号打开 CSV（搜索结果、行号链接）时直接进源码定位。
+  const csv = isCsvPreviewPath(tab.path);
+  useEffect(() => {
+    if (csv && tab.line !== undefined) setSource(true);
+  }, [csv, tab.line, tab.revealSeq]);
   useEffect(() => {
     if (!copiedPath) return;
     const timer = setTimeout(() => setCopiedPath(false), 1500);
@@ -327,9 +333,7 @@ export const FilePanel = memo(function FilePanel({
   const snapshot = row.path === tab.path ? row.snapshot : null;
   const checked = row.path === tab.path ? row.checked : null;
   const document = isDocumentPreviewPath(tab.path),
-    csv = isCsvPreviewPath(tab.path),
     markdown = snapshot?.mimeType === "text/markdown" && snapshot.text !== null,
-    // 非 UTF-8 的 CSV/TSV 只读展示，避免编辑器按 UTF-8 保存时改写原编码。
     csvReadOnlyEncoding = Boolean(
       csv && snapshot?.textEncoding && snapshot.textEncoding !== "utf-8",
     ),
@@ -345,22 +349,43 @@ export const FilePanel = memo(function FilePanel({
     revealLabel = t(revealInFileManagerKey()),
     treeLabel = t(treeOpen ? "sidePanel.fileTree.close" : "sidePanel.fileTree.open");
 
-  // 文本且在 2 MB 可编辑上限内、非二进制且非 Markdown 预览态时使用轻量 CodeMirror 6 编辑器
-  const showCodeEditor = Boolean(
+  // 文本在 2 MB 可编辑上限内且有带哈希的快照时可编辑；非 UTF-8 的 CSV 不取快照，只读展示。
+  const editableText = Boolean(
     snapshot &&
       snapshot.exists &&
       snapshot.isFile &&
       !snapshot.tooLarge &&
       snapshot.text !== null &&
-      (!markdown || source) &&
-      (!csv || source) &&
-      !csvReadOnlyEncoding &&
       checked &&
       checked.exists &&
       !checked.tooLarge &&
       !checked.binary &&
       checked.text !== null,
   );
+  // Markdown 与 CSV 默认显示预览，切到源码后才用轻量 CodeMirror 6 编辑器
+  const showCodeEditor = editableText && (source || (!markdown && !csv));
+  // 受保护文件或冲突中的修改不会在编辑器卸载时自动写回，切走前须先保存或取消。
+  const sourceHasPendingEdits =
+    showCodeEditor && manualSave.dirty && (manualSave.savesOnlyOnPress || manualSave.hasConflict);
+  const previewToggle = !(markdown || csvReady)
+    ? null
+    : source
+      ? markdown
+        ? {
+            label: t("sidePanel.file.viewPreview"),
+            text: t("sidePanel.file.previewAction"),
+            Icon: IconEye,
+          }
+        : {
+            label: t("sidePanel.file.csv.viewTable"),
+            text: t("sidePanel.file.csv.viewTable"),
+            Icon: IconTable,
+          }
+      : {
+          label: t("sidePanel.file.viewSource"),
+          text: t(editableText ? "sidePanel.file.editAction" : "sidePanel.file.viewSource"),
+          Icon: editableText ? IconPencil : IconCode,
+        };
   const isReadOnlyLargeText = Boolean(
     snapshot &&
       snapshot.exists &&
@@ -520,9 +545,7 @@ export const FilePanel = memo(function FilePanel({
                           <dt className="text-muted-foreground">
                             {t("sidePanel.file.infoLines", { count: n(cursorInfo.lineCount) })}
                           </dt>
-                          <dd className="text-muted-foreground">
-                            {(snapshot.textEncoding ?? "utf-8").toUpperCase()}
-                          </dd>
+                          <dd className="text-muted-foreground">UTF-8</dd>
                         </div>
                       )}
                     </dl>
@@ -606,75 +629,23 @@ export const FilePanel = memo(function FilePanel({
             </div>
           )}
 
-          {markdown && (
+          {previewToggle && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="2xs"
                   className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground"
-                  aria-label={t(source ? "sidePanel.file.viewPreview" : "sidePanel.file.viewSource")}
+                  aria-label={previewToggle.label}
                   aria-pressed={source}
+                  disabled={sourceHasPendingEdits}
                   onClick={() => setSource((value) => !value)}
                 >
-                  {source ? (
-                    <IconEye className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <IconPencil className="size-3.5" aria-hidden="true" />
-                  )}
-                  <span>{t(source ? "sidePanel.file.previewAction" : "sidePanel.file.editAction")}</span>
+                  <previewToggle.Icon className="size-3.5" aria-hidden="true" />
+                  <span>{previewToggle.text}</span>
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {t(source ? "sidePanel.file.viewPreview" : "sidePanel.file.viewSource")}
-              </TooltipContent>
-            </Tooltip>
-          )}
-
-          {csvReady && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="2xs"
-                  className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground"
-                  aria-label={t(
-                    source
-                      ? "sidePanel.file.csv.viewTable"
-                      : csvReadOnlyEncoding
-                        ? "sidePanel.file.csv.viewSource"
-                        : "sidePanel.file.viewSource",
-                  )}
-                  aria-pressed={source}
-                  onClick={() => setSource((value) => !value)}
-                >
-                  {source ? (
-                    <IconTable className="size-3.5" aria-hidden="true" />
-                  ) : csvReadOnlyEncoding ? (
-                    <IconCode className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <IconPencil className="size-3.5" aria-hidden="true" />
-                  )}
-                  <span>
-                    {t(
-                      source
-                        ? "sidePanel.file.csv.viewTable"
-                        : csvReadOnlyEncoding
-                          ? "sidePanel.file.csv.viewSource"
-                          : "sidePanel.file.editAction",
-                    )}
-                  </span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {t(
-                  source
-                    ? "sidePanel.file.csv.viewTable"
-                    : csvReadOnlyEncoding
-                      ? "sidePanel.file.csv.viewSource"
-                      : "sidePanel.file.viewSource",
-                )}
-              </TooltipContent>
+              <TooltipContent side="bottom">{previewToggle.label}</TooltipContent>
             </Tooltip>
           )}
 
