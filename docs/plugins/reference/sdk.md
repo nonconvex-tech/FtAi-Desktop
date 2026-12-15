@@ -14,7 +14,7 @@ pnpm add -D @ftai/plugin-sdk@2
 
 | 入口                                    | 内容                                                                                                                      |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `@ftai/plugin-sdk/host`                 | 插件后端的接口：宿主服务和扩展点的类型、`defineTool`、`deferredToolIndex`、插件记录、`TypertRemoteService`、`@Remote`、`RemoteError`           |
+| `@ftai/plugin-sdk/host`                 | 插件后端的接口：宿主服务和扩展点的类型、`defineTool`、插件记录、`TypertRemoteService`、`@Remote`、`RemoteError`           |
 | `@ftai/plugin-sdk/remote`               | 前端调用 `ctx.remote` 时的类型：命名空间表、`RemoteResult`、流和 `$stream`。只有类型                                      |
 | `@ftai/plugin-sdk/app`                  | 应用提供的 React 组件和 API，全部是具名导出，见[应用组件与 API](./app-api.md)                          |
 | `@ftai/plugin-sdk/features`             | 挂载点的类型、文案作用域和 `ctx.ftaiFeatures`，见[挂载点](./slots.md)。只有类型，用 `import type` 引用 |

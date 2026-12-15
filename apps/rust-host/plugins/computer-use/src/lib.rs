@@ -64,7 +64,7 @@ use cu_protocol::{
 use ftai_agent::approval::GUARDIAN_PRESET;
 use ftai_agent::engine::Engine;
 use ftai_agent::permissions::ApprovalPolicy;
-use ftai_agent::registry::{TOOLS, Tool, ToolContent, ToolExecutor, ToolResult};
+use ftai_agent::registry::{TOOLS, Tool, ToolContent, ToolExecutor, ToolGroup, ToolResult};
 use ftai_agent::remote::ENGINE;
 use ftai_ext::{
     PostExecuteDecision, PreToolDecision, SessionActivityRequest, SessionEventNotice,
@@ -104,6 +104,8 @@ pub use crate::session_grants::{GRANT_RECORD, REVOKE_RECORD};
 /// 提示词段的名字与顺序（排在数据源段之后）。
 const SECTION: &str = "tool:computer-use";
 const SECTION_ORDER: i32 = 3100 + 40;
+/// 电脑操控工具在索引表里的组。
+const GROUP: &str = "computer-use";
 
 /// 托盘占用流的轮询间隔。占用变化只来自工具调用、「停止」、轮末与归档，半秒足够及时，也不至于频繁唤醒。
 const BUSY_POLL_MS: u64 = 500;
@@ -412,11 +414,12 @@ pub fn plugin() -> PluginSpec {
 
         if socket.is_some() {
             for name in tools::NAMES {
-                // 全部 15 个电脑操控工具始终延迟注册：未加载前只注入精简索引段，按需通过 tool_search 加载，
+                // 全部 15 个电脑操控工具按需加载：未加载前只在索引表里占一行，经 tool_search 加载，
                 // 以免日常非桌面操控对话每轮携带约 16k 字符工具定义与操作手册。
                 registry.register_deferred(
                     &ctx,
                     None,
+                    GROUP,
                     Tool {
                         schema: schema_for(name),
                         executor: Arc::new(ComputerTool {
@@ -429,6 +432,16 @@ pub fn plugin() -> PluginSpec {
                     },
                 )?;
             }
+            registry.tool_group(
+                &ctx,
+                GROUP,
+                ToolGroup {
+                    purpose: format!(
+                        "Operate native {NATIVE_PLATFORM} apps on this computer, not web pages"
+                    ),
+                    instructions: String::new(),
+                },
+            );
             // 取值函数只拿弱引用：插件撤销时段落随之撤销，不让它把引擎多留一刻。
             let seeing = Arc::downgrade(&engine);
             registry.section_with(
@@ -439,20 +452,7 @@ pub fn plugin() -> PluginSpec {
                 Arc::new(move |input| {
                     let is_computer = |tool: &Tool| tool.schema.name.starts_with("computer_");
                     let has_loaded = input.tools.iter().any(is_computer);
-                    // 仅列出尚未加载到 input.tools 里的延迟工具名，避免重复列出已加载工具。
-                    let unloaded: Vec<&str> = input
-                        .deferred
-                        .iter()
-                        .filter(|tool| {
-                            is_computer(tool)
-                                && !input
-                                    .tools
-                                    .iter()
-                                    .any(|loaded| loaded.schema.name == tool.schema.name)
-                        })
-                        .map(|tool| tool.schema.name.as_str())
-                        .collect();
-                    if !has_loaded && unloaded.is_empty() {
+                    if !has_loaded && !input.deferred.iter().any(is_computer) {
                         return String::new();
                     }
                     // 这一步要用的模型在路由上明确不收图时，不给操作手册与加载索引，
@@ -473,29 +473,15 @@ pub fn plugin() -> PluginSpec {
                         .iter()
                         .chain(input.deferred.iter())
                         .any(|tool| tool.schema.name == "browser_open");
+                    // 没加载时索引表里有这一组，操作手册等加载之后再给
                     if !has_loaded {
-                        let browser_hint = if has_browser {
-                            " (prefer browser_* for web pages)"
-                        } else {
-                            ""
-                        };
-                        return format!(
-                            "Use computer_* tools for native {NATIVE_PLATFORM} apps{browser_hint}. Load with tool_search (e.g. `select:computer_list_apps`) before calling: {}.",
-                            unloaded.join(", ")
-                        );
+                        return String::new();
                     }
                     let mut text = if has_browser {
                         format!("{PROMPT_SECTION}{BROWSER_WEB_PAGE_RULE}")
                     } else {
                         PROMPT_SECTION.to_owned()
                     };
-                    if !unloaded.is_empty() {
-                        let _ = write!(
-                            text,
-                            "- Load remaining computer_* tools with tool_search before calling: {}.\n",
-                            unloaded.join(", ")
-                        );
-                    }
                     // 确认规则接在完整段的段尾：只有走到这里（工具已加载、模型收图）才给，与操作手册同进同出，
                     // 不另写一份判断条件。只有加载索引时还不能操作应用，不给。
                     text.push('\n');

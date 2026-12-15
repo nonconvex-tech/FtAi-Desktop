@@ -1,26 +1,15 @@
-//! MCP 服务器在系统提示词里的一节。服务器的工具按服务器登记为可延迟（见
-//! ftai_agent::deferred），太大的服务器被延迟：没加载时它那一节只给一句话介绍与全部工具名，有工具加载之后换成服务器的完整
-//! 说明，工具名照列，索引在会话里不变。没被延迟的服务器与只有资源的服务器照旧给完整说明，与没有延迟加载时逐字相同。
+//! MCP 服务器给模型的说明。服务器的工具一律按需加载（见 ftai_agent::deferred）：每个服务器是索引表里的一组，组的用途是
+//! 服务器名与一句话介绍（[`tool_group`]），服务器的说明（不超过 [`MAX_INSTRUCTIONS_CHARS`]）在它有工具加载之后才接在
+//! 索引表后面。没有给模型的工具、只有资源的服务器不进索引表，照旧在自己那一节给说明（[`server_section`]）。
 
-use std::collections::HashSet;
-
-use ftai_agent::registry::Assemble;
+use ftai_agent::registry::ToolGroup;
 
 use crate::connection::ServerInfo;
 
 /// 一句话介绍最多这么多个字符。
 const MAX_SUMMARY_CHARS: usize = 200;
-/// 写入系统提示词的服务器说明上限，防止未延迟或首次加载工具后把整段 32 KiB 说明塞进上下文。
+/// 写进系统提示词的服务器说明上限，防止把整段 32 KiB 说明塞进上下文。
 const MAX_INSTRUCTIONS_CHARS: usize = 1_000;
-
-/// 有服务器被延迟时排在各服务器那几节之前的说明；没有时为空，系统提示词与没有延迟加载时相同。
-pub fn deferred_section(deferred: bool) -> String {
-    if !deferred {
-        return String::new();
-    }
-    // 明确提示等 tool_search 返回后再在下一步调用已加载工具，与内置 deferred.rs 对齐
-    "## Deferred MCP tools\n\nSome MCP servers below list their tools by name only, on a \"Deferred tools:\" line. Load the ones you need with tool_search before calling them. Wait for tool_search to return before calling loaded tools in a later step. Once a server has a loaded tool, its instructions (up to 1,000 characters) replace its one-line summary.".to_owned()
-}
 
 /// 把服务器说明限制在 [`MAX_INSTRUCTIONS_CHARS`] 个字符以内，超出时在末尾标出原始长度。
 fn bound_instructions(instructions: &str) -> String {
@@ -34,44 +23,36 @@ fn bound_instructions(instructions: &str) -> String {
     format!("{}{marker}", prefix.trim_end())
 }
 
-/// 一个服务器的一节。`own` 是它注册给模型的工具名；`instructions` 是服务器的说明原文（已去掉末尾空白）。它的工具不在
-/// 这一步的延迟工具里（没被延迟、被收起，或只有资源）时给受限长度的说明。
-pub fn server_section(
-    server: &str,
-    instructions: &str,
-    info: Option<&ServerInfo>,
-    own: &HashSet<&str>,
-    input: &Assemble<'_>,
-) -> String {
-    let heading = format!("### MCP server: {server}");
-    let names: Vec<&str> = input
-        .deferred
-        .iter()
-        .map(|tool| tool.schema.name.as_str())
-        .filter(|name| own.contains(name))
-        .collect();
-    if names.is_empty() {
-        return if instructions.is_empty() {
+/// 服务器在索引表里的一组：用途是服务器名加一句话介绍，用法说明是标题加受限长度的说明原文（`instructions` 已去掉末尾空白）。
+pub fn tool_group(server: &str, instructions: &str, info: Option<&ServerInfo>) -> ToolGroup {
+    let summary = summary(instructions, info);
+    ToolGroup {
+        purpose: if summary.is_empty() {
+            format!("MCP server `{server}`")
+        } else {
+            format!("MCP server `{server}`: {summary}")
+        },
+        instructions: if instructions.is_empty() {
             String::new()
         } else {
-            format!("{heading}\n\n{}", bound_instructions(instructions))
-        };
+            format!(
+                "### MCP server: {server}\n\n{}",
+                bound_instructions(instructions)
+            )
+        },
     }
-    let loaded = input
-        .tools
-        .iter()
-        .any(|tool| own.contains(tool.schema.name.as_str()));
-    let body = if loaded && !instructions.is_empty() {
+}
+
+/// 一个服务器自己的一节：只有没给模型工具的服务器（只有资源）才有，给受限长度的说明；有工具的服务器的说明随工具加载出现
+/// （见 [`tool_group`]）。`has_tools` 是它有没有注册给模型的工具。
+pub fn server_section(server: &str, instructions: &str, has_tools: bool) -> String {
+    if has_tools || instructions.is_empty() {
+        return String::new();
+    }
+    format!(
+        "### MCP server: {server}\n\n{}",
         bound_instructions(instructions)
-    } else {
-        summary(instructions, info)
-    };
-    let tools = format!("Deferred tools: {}", names.join(", "));
-    if body.is_empty() {
-        format!("{heading}\n\n{tools}")
-    } else {
-        format!("{heading}\n\n{body}\n\n{tools}")
-    }
+    )
 }
 
 /// 一句话介绍：说明的第一句；没有说明时取服务器自报的 description，再没有取 title。超长时截断。

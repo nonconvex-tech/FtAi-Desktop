@@ -1026,11 +1026,23 @@ pub struct ToolRegistration {
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub present_result: Option<bool>,
-    /// 始终延迟加载（同 dsh 的 `deferLoading`）：不进首步的工具表，模型经 `tool_search` 加载之后才拿到完整定义，同核心的
-    /// 浏览器页面工具。模型只能从注册者自己的提示词段里知道有这些工具，所以注册者要在段里列出工具名并写明调用前先加载。
+    /// 按需加载：不进每一步的工具表，只在系统提示词的索引表里出现，模型经 `tool_search` 加载之后才拿到完整定义。不给时全局
+    /// 工具按需加载、只对某个 agent 生效的工具常驻；`false` 让全局工具常驻，只给模型需要主动想到、多数会话都用得上的工具。
     #[ts(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub defer_loading: Option<bool>,
+}
+
+/// 插件按需加载的工具在索引表里的说明（`tools.describe`），都是给模型看的英文。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolGroupSpec {
+    /// 什么时候用这些工具：一行，进索引表，始终可见。
+    pub purpose: String,
+    /// 这些工具的用法：有工具加载之后才接在索引表后面。
+    #[ts(optional)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
 }
 
 /// 插件后端 remote 命名空间里的一个方法（`TypertRemoteService` 上标了 `@Remote` 的方法）。
@@ -2239,6 +2251,9 @@ services! {
         register "register" fn register(tool: ToolRegistration) => callback(ToolRequest) -> ToolReply;
         /// 按 agent 收起全局工具（多个限制取交集）。
         register "restrict" fn restrict(agent: String, filter: ToolFilter);
+        /// 说明这个插件按需加载的工具：`purpose` 进系统提示词的索引表，`instructions` 在有工具加载之后才接在表后面。同一个
+        /// 插件以后说明的为准，随这项注册撤销。没有说明时索引表按工具各列一行，取各自描述的第一句。
+        register "describe" fn describe(group: ToolGroupSpec);
         /// 只能拒绝的关口：排在全部 `tools/pre-execute` 与审批之后、工具体之前。回调给出理由即拒绝，给 null 不改变结论；抛错、
         /// 超时或插件进程不在时当它没表态，`failClosed` 为 true 时按拒绝。`agent` 给出时只管这个 agent 的调用。要声明
         /// `tools.intercept`。

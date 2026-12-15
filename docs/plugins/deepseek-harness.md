@@ -363,7 +363,7 @@ export default AcmeWeather
 工具的 `name`、`description`、`parameters`、`output` 和 `execute` 写法不变。迁移时请注意以下几点：
 
 - **校验参数。** 宿主不校验工具参数，模型给出的值会原样传给 `execute`，因此上面的示例增加了一段检查。
-- **去掉不支持的字段。** `presentationMeta` 和 `projectContent` 不再可用。`deferLoading` 照旧可用，但要在插件自己的提示词段里列出这些工具名。`isConcurrencySafe`、`finalizeContent`、`presentCall` 和 `presentResult` 可以保留，它们改为跨进程调用，可以是异步的，宿主等待它们的时间有上限。`output.render` 只能返回文本块和图片块。
+- **去掉不支持的字段。** `presentationMeta` 和 `projectContent` 不再可用。`deferLoading` 照旧可用，但全局工具不写时也按需加载，用 `ctx.tools.describe` 说明它们在工具索引表里的用途。`isConcurrencySafe`、`finalizeContent`、`presentCall` 和 `presentResult` 可以保留，它们改为跨进程调用，可以是异步的，宿主等待它们的时间有上限。`output.render` 只能返回文本块和图片块。
 - **原始 JSON Schema。** 直接向 `ctx.tools.register()` 传 JSON Schema 的工具可以保留，`parameters` 的根上要写 `type: 'object'`。
 - **确认工具名不会冲突。** 工具名在所有插件之间必须唯一，重名时注册被拒绝，在启动时注册的会让整个插件加载失败，所以请带上插件 id 前缀。
 

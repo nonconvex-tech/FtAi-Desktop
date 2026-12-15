@@ -1,64 +1,48 @@
-//! 延迟加载的工具。可延迟的工具（MCP 服务器的）按组（服务器）登记；组太大时延迟加载：
-//! 平时只以名字出现在注册者自己写的索引里（系统提示词），模型经 `tool_search` 加载之后，它的完整定义从下一步起交给模型，
-//! 一直到会话结束。
+//! 按需加载的工具。核心清单里的工具常驻，每一步都交给模型；其余的（插件的全局工具、MCP 服务器的工具、不常用的内置工具）
+//! 按需加载：平时只在系统提示词的索引表里出现，模型经 `tool_search` 加载之后，它的完整定义从下一步起交给模型，一直到会话
+//! 结束。哪些按需加载在注册时定下（[`ToolRegistry::register_deferred`]），只看注册着的工具，会话中途不变。
 //!
-//! - 哪些组延迟（[`deferred_groups`]）：可延迟的工具加起来不超过 [`TOTAL_THRESHOLD`] 时一个都不延迟；超过时只延迟定义超过
-//!   [`GROUP_QUOTA`] 的组，其余照常每一步交给模型。只看注册着的完整工具清单（与收起、已加载无关），清单不变时每一步结果
-//!   相同；同一组要么整组延迟，要么整组直接交给模型。体积是定义紧凑序列化后的字符数（[`definition_chars`]）。
-//! - 这一步交给模型的工具：常驻的（含没被延迟的组），有延迟工具时加上 `tool_search`（一起按名字排，命令行工具排在它们
-//!   最后，见 [`SHELL_TOOLS`]），之后是已加载的延迟工具。已加载的按首次加载的先后排在最后，新加载只在末尾追加，请求前缀尽量不动。没有组被延迟时与没有这套机制时一样。
-//! - 已加载集合只从会话日志推出，不另存状态：`tool_search` 结果的 `meta.loadedTools`，加上调用过的延迟工具
-//!   （`tool/call.name`，含旧会话里直接调用过的 MCP 工具，以及组还没被延迟时直接调用过的）。扫整份日志而不是压缩后的表层，
-//!   压缩不会让工具掉出去；分叉照抄日志，随之继承。
-//! - 直接调用还没加载的延迟工具：不执行，按 `TOOL_NOT_LOADED` 失败；这次 `tool/call` 本身就让它进了已加载集合。
-//! - `tool_search` 不经注册表，不受收起影响；agent 看不到延迟工具时没有它。名字保留，注册表不许别人用。
+//! - 索引表（[`index_text`]，系统提示词段 `tool:deferred`）：按组列出这个 agent 看得到的按需加载工具，一组一行写「什么时候用」
+//!   与工具名；没有登记说明的组按工具各列一行，取各自描述的第一句。表不随加载变化。组里有工具加载之后，组的用法说明
+//!   （[`ToolGroup::instructions`]）接在表后：加载的那一步工具清单本来就变了，请求前缀的缓存要重算，所以说明随加载出现不多花
+//!   一次缓存。
+//! - 这一步交给模型的工具：常驻的，有按需加载的工具时加上 `tool_search`（一起按名字排，命令行工具排在它们最后，见
+//!   [`SHELL_TOOLS`]），之后是已加载的工具。已加载的按首次加载的先后排在最后，新加载只在末尾追加。
+//! - 已加载集合只从会话日志推出，不另存状态：`tool_search` 结果的 `meta.loadedTools`，加上调用过的按需加载工具
+//!   （`tool/call.name`，含旧会话里工具还常驻时直接调用过的）。扫整份日志而不是压缩后的表层，压缩不会让工具掉出去；分叉照抄
+//!   日志，随之继承。
+//! - 直接调用还没加载的工具：不执行，按 `TOOL_NOT_LOADED` 失败；这次 `tool/call` 本身就让它进了已加载集合。
+//! - `tool_search` 不经注册表，不受收起影响；agent 看不到按需加载的工具时没有它。名字保留，注册表不许别人用。
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use ftai_ext::{ToolExecution, ToolSchema};
+use ftai_framework::{Context, PluginSpec};
 use ftai_session::Event;
 use futures::FutureExt;
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use crate::args;
-use crate::registry::{Assemble, TextFn, Tool, ToolExecutor, ToolResult, Toolset};
+use crate::registry::{
+    Assemble, TOOLS, Tool, ToolExecutor, ToolGroup, ToolRegistry, ToolResult, Toolset,
+};
 
 pub const TOOL_SEARCH: &str = "tool_search";
-/// 直接调用还没加载的延迟工具时的错误码，界面与模型都按它认。
+/// 直接调用还没加载的工具时的错误码，界面与模型都按它认。
 pub const NOT_LOADED_CODE: &str = "TOOL_NOT_LOADED";
 /// `tool_search` 结果的 meta 里记下加载了哪些工具的键（模型看不到）。
 const LOADED_KEY: &str = "loadedTools";
 /// 关键词检索默认与最多加载几个。
 const DEFAULT_RESULTS: usize = 5;
 const MAX_RESULTS: usize = 20;
-/// 可延迟的工具加起来不超过这么多字符（约 1 万 token）时一个都不延迟：Anthropic 建议工具定义超过约 1 万 token 才用
-/// tool search，量小时多一次检索不划算。
-pub const TOTAL_THRESHOLD: usize = 40_000;
-/// 总量超过门槛时只延迟定义超过这么多字符的组，小服务器照常直接交给模型，不必先检索。
-pub const GROUP_QUOTA: usize = 20_000;
-
-/// 一个工具定义的体积：`{name, description, parameters}` 紧凑序列化（同 `request/header` 里记下的那一项）后的字符数。
-pub fn definition_chars(schema: &ToolSchema) -> usize {
-    json!({ "name": schema.name, "description": schema.description, "parameters": schema.parameters })
-        .to_string()
-        .chars()
-        .count()
-}
-
-/// 要延迟的组：`sizes` 是每组工具定义的体积之和。等于门槛、等于额度都不算超过。
-pub fn deferred_groups<'a>(sizes: &BTreeMap<&'a str, usize>) -> HashSet<&'a str> {
-    if sizes.values().sum::<usize>() <= TOTAL_THRESHOLD {
-        return HashSet::new();
-    }
-    sizes
-        .iter()
-        .filter(|(_, size)| **size > GROUP_QUOTA)
-        .map(|(group, _)| *group)
-        .collect()
-}
+/// 索引表的段名与位置：排在各工具的用法段（1000～2800）之后、插件与 MCP 的段（3100 起）之前。
+const INDEX_SECTION: &str = "tool:deferred";
+const INDEX_ORDER: i32 = 3000;
+/// 没有登记说明的组按工具各列一行时，从描述里取的第一句最多这么多个字符。
+const SUMMARY_CHARS: usize = 120;
 
 /// 排在常驻工具最后的命令行工具。工具表里排得越靠前的工具，模型越常先选它：工具发现回归集（DeepSeek Flash）里，延迟加载
 /// 让 bash 按名字排到前面后，读、改文件更常先用 bash、少用 read 与 edit；挪到最后就回到专用工具优先。提示词要模型优先用
@@ -66,7 +50,7 @@ pub fn deferred_groups<'a>(sizes: &BTreeMap<&'a str, usize>) -> HashSet<&'a str>
 const SHELL_TOOLS: [&str; 2] = ["bash", "pwsh"];
 
 /// 常驻部分（常驻工具、`tool_search`、动态提供者给的工具）的顺序：按名字，命令行工具排在最后（见 [`SHELL_TOOLS`]）。
-/// 组装这一步的工具（[`step_tools`]）与动态提供者参与组装时（`ToolRegistry::propose`）都按它排；已加载的延迟工具不参与，
+/// 组装这一步的工具（[`step_tools`]）与动态提供者参与组装时（`ToolRegistry::propose`）都按它排；已加载的工具不参与，
 /// 照首次加载的先后接在后面。
 pub fn resident_order(a: &str, b: &str) -> std::cmp::Ordering {
     let shell = |name: &str| SHELL_TOOLS.contains(&name);
@@ -84,7 +68,7 @@ pub fn step_tools(toolset: &Toolset, events: &[Event]) -> Vec<Tool> {
     tools
 }
 
-/// 已加载的延迟工具，按首次加载的先后；此刻看不到的（服务器断开、被收起）不算。
+/// 已加载的工具，按首次加载的先后；此刻看不到的（服务器断开、被收起）不算。
 pub fn loaded<'a>(events: &[Event], deferred: &'a [Tool]) -> Vec<&'a Tool> {
     let mut seen = HashSet::new();
     let mut loaded = Vec::new();
@@ -110,40 +94,126 @@ pub fn loaded<'a>(events: &[Event], deferred: &'a [Tool]) -> Vec<&'a Tool> {
     loaded
 }
 
-/// 注册者给自己始终延迟的工具写的索引段（`register_deferred`）：模型只能从注册者的提示词段里知道有这些工具。只列这个 agent
-/// 看得到的（被收起的不列，一个都看不到时为空），写成「To <purpose>, load <工具名> with tool_search before calling it.」。
-/// 看得到与否不论加载：加载前后列出的工具不变，系统提示词不随加载而变，请求前缀照常命中缓存。
-pub fn index_section(names: &'static [&'static str], purpose: &'static str) -> TextFn {
-    Arc::new(move |input: &Assemble<'_>| {
-        let visible: Vec<&str> = names
-            .iter()
-            .copied()
-            .filter(|name| {
-                input
-                    .tools
-                    .iter()
-                    .chain(input.deferred)
-                    .any(|tool| tool.schema.name == *name)
-            })
-            .collect();
-        if visible.is_empty() {
-            return String::new();
+/// 索引表与已加载组的用法说明（见模块说明）。`members` 是工具名 → 组名，`groups` 是组名 → 说明（都来自
+/// [`ToolRegistry::deferred_index`]）。这个 agent 看不到按需加载的工具时为空。行按组名排，组内工具按名字排，所以同一份
+/// 注册每一步结果相同。
+pub fn index_text(
+    input: &Assemble<'_>,
+    members: &HashMap<String, String>,
+    groups: &HashMap<String, ToolGroup>,
+) -> String {
+    if input.deferred.is_empty() {
+        return String::new();
+    }
+    // 不在 `members` 里的（注册表在这一步之间变了）归入没有说明的空组，照样按工具列出
+    let mut by_group: BTreeMap<&str, Vec<&Tool>> = BTreeMap::new();
+    for tool in input.deferred {
+        let group = members.get(&tool.schema.name).map_or("", String::as_str);
+        by_group.entry(group).or_default().push(tool);
+    }
+    let mut rows = Vec::new();
+    let mut instructions = Vec::new();
+    for (group, tools) in &by_group {
+        let described = groups
+            .get(*group)
+            .filter(|info| !info.purpose.trim().is_empty());
+        match described {
+            Some(info) => {
+                let names: Vec<&str> = tools.iter().map(|tool| tool.schema.name.as_str()).collect();
+                rows.push(format!(
+                    "| {} | {} |",
+                    cell(&info.purpose),
+                    names.join(", ")
+                ));
+            }
+            None => rows.extend(tools.iter().map(|tool| {
+                format!(
+                    "| {} | {} |",
+                    cell(&first_sentence(&tool.schema.description)),
+                    tool.schema.name
+                )
+            })),
         }
-        format!(
-            "To {purpose}, load {} with tool_search before calling it.",
-            alternatives(&visible)
-        )
-    })
+        let loaded = tools.iter().any(|tool| {
+            input
+                .tools
+                .iter()
+                .any(|active| active.schema.name == tool.schema.name)
+        });
+        if let Some(info) = groups.get(*group)
+            && loaded
+            && !info.instructions.trim().is_empty()
+        {
+            instructions.push(info.instructions.trim().to_owned());
+        }
+    }
+    let mut text = format!(
+        "## Deferred tools\n\nThe tools below are not loaded. Load the ones you need with tool_search (`select:name1,name2`) before calling them, wait for tool_search to return, then call them in a later step. Loaded tools stay available for the rest of the session.\n\n| Use for | Tools |\n| --- | --- |\n{}",
+        rows.join("\n")
+    );
+    for block in instructions {
+        text.push_str("\n\n");
+        text.push_str(&block);
+    }
+    text
 }
 
-/// 「a」「a or b」「a, b, or c」。
-fn alternatives(names: &[&str]) -> String {
-    match names {
-        [] => String::new(),
-        [only] => (*only).to_owned(),
-        [first, second] => format!("{first} or {second}"),
-        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+/// 表格的一格：去掉换行，竖线转义。
+fn cell(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace('|', "\\|")
+}
+
+/// 描述的第一句（到第一个句号、问号、叹号或换行为止），超过 [`SUMMARY_CHARS`] 个字符时截断。
+fn first_sentence(description: &str) -> String {
+    let text = description.trim();
+    let mut end = text.len();
+    for (index, c) in text.char_indices() {
+        let next = text[index + c.len_utf8()..].chars().next();
+        let ends = match c {
+            '\n' | '。' | '！' | '？' => true,
+            '.' | '!' | '?' => next.is_none_or(char::is_whitespace),
+            _ => false,
+        };
+        if ends {
+            end = index + c.len_utf8();
+            break;
+        }
     }
+    let sentence = text[..end].trim();
+    if sentence.chars().count() <= SUMMARY_CHARS {
+        return sentence.to_owned();
+    }
+    let kept: String = sentence.chars().take(SUMMARY_CHARS - 1).collect();
+    format!("{}…", kept.trim_end())
+}
+
+/// 索引表作为一个核心插件注册（段 `tool:deferred`）。
+pub fn plugin() -> PluginSpec {
+    PluginSpec::new("tool-search", |ctx: Context, (): ()| async move {
+        let registry = ctx
+            .get(TOOLS)
+            .ok_or_else(|| anyhow::anyhow!("tool registry is gone"))?;
+        // 段挂在注册表上，取值时再找注册表：持弱引用，不让注册表经自己的段留住自己
+        let weak: Weak<ToolRegistry> = Arc::downgrade(&registry);
+        registry.section_with(
+            &ctx,
+            None,
+            INDEX_SECTION,
+            INDEX_ORDER,
+            Arc::new(move |input: &Assemble<'_>| {
+                let Some(registry) = weak.upgrade() else {
+                    return String::new();
+                };
+                let (members, groups) = registry.deferred_index(input.session_id);
+                index_text(input, &members, &groups)
+            }),
+        );
+        Ok(())
+    })
+    .inject(&[TOOLS.name()])
 }
 
 /// 直接调用还没加载的延迟工具时的结果。
@@ -187,7 +257,7 @@ fn search_tool(resident: &[Tool], deferred: &[Tool]) -> Tool {
     Tool {
         schema: ToolSchema {
             name: TOOL_SEARCH.into(),
-            description: "Load deferred tools so you can call them. Deferred tools are listed by name in the system prompt; their definitions reach your tool list only after loading. Wait for tool_search to return before calling loaded tools in a later step. Use `select:name1,name2` (space- or comma-separated) for exact names, or keywords (>= 2 ASCII chars or CJK characters) to load the best matches by name and description. Loaded tools stay available for the rest of the session.".into(),
+            description: "Load deferred tools so you can call them. Deferred tools are listed in the Deferred tools table of the system prompt; their definitions reach your tool list only after loading. Wait for tool_search to return before calling loaded tools in a later step. Use `select:name1,name2` (space- or comma-separated) for exact names, or keywords (>= 2 ASCII chars or CJK characters) to load the best matches by name and description. Loaded tools stay available for the rest of the session.".into(),
             parameters: parameters(),
         },
         executor: Arc::new(ToolSearch {
@@ -420,31 +490,72 @@ mod tests {
         }
     }
 
-    /// 只看得到组里部分工具（收起了其余的）时只列看得到的；一个都看不到时为空；加载之后列出的不变。
+    fn assemble<'a>(tools: &'a [Tool], deferred: &'a [Tool]) -> Assemble<'a> {
+        Assemble {
+            session_id: "s",
+            cwd: std::path::Path::new("/w"),
+            events: &[],
+            tools,
+            deferred,
+        }
+    }
+
+    /// 登记了说明的组一行；没有说明的组按工具各列一行、取描述第一句；用法说明在组里有工具加载之后才出现，表本身不变。
     #[test]
-    fn index_lists_only_visible_tools_and_stays_the_same_once_loaded() {
-        const NAMES: [&str; 3] = ["note_create", "note_list", "note_delete"];
-        let index = index_section(&NAMES, "manage notes");
-        let render = |tools: &[Tool], deferred: &[Tool]| {
-            index(&Assemble {
-                session_id: "s",
-                cwd: std::path::Path::new("/w"),
-                events: &[],
-                tools,
-                deferred,
-            })
-        };
-        let all: Vec<Tool> = NAMES.iter().map(|name| tool(name, "")).collect();
-        let full = render(&[], &all);
-        assert!(NAMES.iter().all(|name| full.contains(name)));
+    fn index_groups_rows_and_shows_instructions_once_a_member_is_loaded() {
+        let deferred = vec![
+            tool("note_create", ""),
+            tool("note_list", ""),
+            tool(
+                "acme_forecast",
+                "Forecast sales | by region. Uses the acme API.",
+            ),
+        ];
+        let members: HashMap<String, String> = [
+            ("note_create", "notes"),
+            ("note_list", "notes"),
+            ("acme_forecast", "acme"),
+        ]
+        .into_iter()
+        .map(|(tool, group)| (tool.to_owned(), group.to_owned()))
+        .collect();
+        let groups: HashMap<String, ToolGroup> = [(
+            "notes".to_owned(),
+            ToolGroup {
+                purpose: "Manage notes".into(),
+                instructions: "### Notes\n\nKeep notes short.".into(),
+            },
+        )]
+        .into_iter()
+        .collect();
+        let before = index_text(&assemble(&[], &deferred), &members, &groups);
+        assert!(before.contains("| Manage notes | note_create, note_list |"));
+        assert!(before.contains("| Forecast sales \\| by region. | acme_forecast |"));
+        assert!(!before.contains("Keep notes short."));
 
-        let only_list = [tool("note_list", "")];
-        let partial = render(&[], &only_list);
-        assert!(partial.contains("note_list"));
-        assert!(!partial.contains("note_create") && !partial.contains("note_delete"));
+        let loaded = [tool("note_list", "")];
+        let after = index_text(&assemble(&loaded, &deferred), &members, &groups);
+        assert!(after.starts_with(&before));
+        assert!(after.ends_with("### Notes\n\nKeep notes short."));
 
-        assert_eq!(render(&[], &[]), "");
-        assert_eq!(render(&[tool("note_list", "")], &all), full);
+        assert_eq!(index_text(&assemble(&[], &[]), &members, &groups), "");
+    }
+
+    #[test]
+    fn first_sentence_stops_at_the_first_sentence_end_and_bounds_its_length() {
+        assert_eq!(
+            first_sentence("Run v1.2 tasks. Then more."),
+            "Run v1.2 tasks."
+        );
+        assert_eq!(
+            first_sentence("查询基金净值。返回日收益率。"),
+            "查询基金净值。"
+        );
+        assert_eq!(first_sentence("  one line\nsecond line"), "one line");
+        let long = "x".repeat(200);
+        let bounded = first_sentence(&long);
+        assert_eq!(bounded.chars().count(), SUMMARY_CHARS);
+        assert!(bounded.ends_with('…'));
     }
 
     fn deferred() -> Vec<Tool> {
@@ -462,37 +573,6 @@ mod tests {
 
     fn names(tools: &[Tool]) -> Vec<&str> {
         tools.iter().map(|tool| tool.schema.name.as_str()).collect()
-    }
-
-    #[test]
-    fn groups_are_deferred_only_past_the_total_and_their_own_quota() {
-        let groups = |sizes: &[(&'static str, usize)]| {
-            let sizes: BTreeMap<&str, usize> = sizes.iter().copied().collect();
-            let mut deferred: Vec<&str> = deferred_groups(&sizes).into_iter().collect();
-            deferred.sort();
-            deferred
-        };
-        // 总量不超过门槛：都不延迟，哪怕某一组超过额度
-        assert!(groups(&[("small", 3_000), ("medium", 9_000)]).is_empty());
-        assert!(groups(&[("big", 30_000), ("small", 10_000)]).is_empty());
-        // 恰好等于门槛也不延迟
-        assert!(groups(&[("a", 20_000), ("b", 20_000)]).is_empty());
-        // 超过门槛：只延迟超过额度的；恰好等于额度的不延迟
-        assert_eq!(groups(&[("a", 20_000), ("b", 20_001)]), ["b"]);
-        assert_eq!(groups(&[("big", 190_000), ("small", 2_000)]), ["big"]);
-        // 超过门槛但每组都在额度内：都不延迟
-        assert!(groups(&[("a", 15_000), ("b", 15_000), ("c", 15_000)]).is_empty());
-    }
-
-    #[test]
-    fn definition_size_counts_characters_of_the_compact_definition() {
-        let schema = ToolSchema {
-            name: "t".into(),
-            description: "查询".into(),
-            parameters: json!({ "type": "object" }),
-        };
-        let expected = r#"{"description":"查询","name":"t","parameters":{"type":"object"}}"#;
-        assert_eq!(definition_chars(&schema), expected.chars().count());
     }
 
     #[test]

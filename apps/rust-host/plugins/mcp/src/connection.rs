@@ -768,13 +768,14 @@ impl Supervisor {
             previous.dispose();
         }
         let scope = self.scope.child(&format!("{}: tools", self.label));
+        // 一个服务器是索引表里的一组：工具一律按需加载，模型经 tool_search 加载后才拿到定义（见 prompt.rs）
+        let group = format!("mcp:{}", server.name);
         for definition in definitions {
-            // 按服务器登记为可延迟：服务器太大时只有名字进系统提示词，模型经 tool_search 加载后才拿到定义（见 prompt.rs）
-            if let Err(error) = self.spec.registry.register_deferrable_with_execution(
+            if let Err(error) = self.spec.registry.register_deferred_with_execution(
                 &scope,
                 &self.scope,
                 None,
-                &server.name,
+                &group,
                 definition,
             ) {
                 scope.dispose();
@@ -787,6 +788,16 @@ impl Supervisor {
                 return Ok(());
             }
         }
+        // 组的说明跟着这一代的工具登记、随它撤销；握手时已经拿到服务器的说明与自报信息
+        self.spec.registry.tool_group(
+            &scope,
+            &group,
+            crate::prompt::tool_group(
+                &server.name,
+                &self.live.instructions(),
+                self.live.state().server_info.as_ref(),
+            ),
+        );
         self.tools_scope = Some(scope);
         *self.live.tools.lock().unwrap() = synced;
         self.changed();

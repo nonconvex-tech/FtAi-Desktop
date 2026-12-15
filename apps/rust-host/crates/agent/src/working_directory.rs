@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 use crate::engine::{Engine, LiveSession, ReadError};
 use crate::inbox::Target;
 use crate::prompt;
-use crate::registry::{TOOLS, Tool, ToolExecutor, ToolResult};
+use crate::registry::{TOOLS, Tool, ToolExecutor, ToolGroup, ToolResult};
 use crate::remote::ENGINE;
 
 /// 确认目录或换目录失败。调用方按种类给出不同的错误（0.12 的 `ftai-sessions/not-live` 与
@@ -469,6 +469,9 @@ impl WorkingDirectoryApi for Service {
     }
 }
 
+/// `working_directory` 在索引表里的组。
+const GROUP: &str = "working-directory";
+
 /// `working_directory` 工具作为一个核心插件（0.12 的 tool-working-directory）。
 pub fn plugin() -> PluginSpec {
     PluginSpec::new("tool-working-directory", |ctx: Context, (): ()| async move {
@@ -478,9 +481,11 @@ pub fn plugin() -> PluginSpec {
         let engine = ctx
             .get(ENGINE)
             .ok_or_else(|| anyhow::anyhow!("agent engine is gone"))?;
-        registry.register(
+        // 用得少，按需加载
+        registry.register_deferred(
             &ctx,
             None,
+            GROUP,
             Tool {
                 schema: ToolSchema {
                     name: "working_directory".into(),
@@ -493,6 +498,14 @@ pub fn plugin() -> PluginSpec {
                 needs_approval: false,
             },
         )?;
+        registry.tool_group(
+            &ctx,
+            GROUP,
+            ToolGroup {
+                purpose: "Read or change the session's working directory".into(),
+                instructions: String::new(),
+            },
+        );
         Ok(())
     })
     .inject(&[TOOLS.name(), ENGINE.name()])

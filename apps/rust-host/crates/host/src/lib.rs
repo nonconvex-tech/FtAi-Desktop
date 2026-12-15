@@ -510,6 +510,7 @@ pub fn register_plugins_with_extensions(
     app.register(ftai_agent::remote::plugin(config))?;
     app.register(ftai_agent::jobs::plugin())?;
     app.register(ftai_agent::jobs::tools::plugin())?;
+    app.register(ftai_agent::deferred::plugin())?;
     app.register(ftai_agent::shell::plugin())?;
     app.register(ftai_agent::shell::pwsh_plugin())?;
     app.register(ftai_agent::fs::plugin())?;
@@ -652,6 +653,7 @@ pub fn composition_with_extensions(
         ("agent", Value::Null),
         ("jobs", Value::Null),
         ("tool-jobs", Value::Null),
+        ("tool-search", Value::Null),
         ("tool-bash", Value::Null),
         // Windows 上是 pwsh、别处是 bash，各自只在自己的平台注册工具
         ("tool-pwsh", Value::Null),

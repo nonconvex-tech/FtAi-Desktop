@@ -48,7 +48,7 @@ use crate::engine::{Engine, LiveSession};
 use crate::inbox::Target;
 use crate::permissions::{FULL_ACCESS_PRESET, Knobs};
 use crate::prompt::{self, user_message_with};
-use crate::registry::{Assemble, PromptContext, TOOLS, Tool, ToolExecutor, ToolResult};
+use crate::registry::{Assemble, PromptContext, TOOLS, Tool, ToolExecutor, ToolGroup, ToolResult};
 use crate::remote::ENGINE;
 
 /// 委派深度的上限（宿主设置 `subagent.maxDepth` 的默认）：顶层会话的子 agent 不能再委派。
@@ -70,6 +70,8 @@ const MAX_DEPTH_HIDDEN_TOOLS: [&str; 2] = ["subagent", "subagent_fork"];
 /// 委派工具的系统提示段位置（0.12 的 `system-prompt` 的 TOOL_SUBAGENT）与子 agent 的委派说明在运行环境里的位置
 /// （CONTEXT_ORDERS 的 SUBAGENT_DELEGATION）。
 const TOOL_SUBAGENT_ORDER: i32 = 2800;
+/// 委派与管理子 agent 的工具（`send_message` 除外）按需加载，这是它们在索引表里的组。
+const SUBAGENT_GROUP: &str = "subagents";
 const SUBAGENT_DELEGATION_ORDER: i32 = 120;
 const SUBAGENT_ERROR: &str = "SubagentError";
 
@@ -1906,24 +1908,34 @@ pub fn plugin() -> PluginSpec {
             list_parameters(),
         ));
         for (name, description, parameters) in tools {
-            registry.register(
-                &ctx,
-                None,
-                Tool {
-                    schema: ToolSchema {
-                        name: name.into(),
-                        description,
-                        parameters: parameters.clone(),
-                    },
-                    executor: Arc::new(SubagentTool {
-                        engine: Arc::downgrade(&engine),
-                        name,
-                        parameters,
-                    }),
-                    needs_approval: false,
+            let tool = Tool {
+                schema: ToolSchema {
+                    name: name.into(),
+                    description,
+                    parameters: parameters.clone(),
                 },
-            )?;
+                executor: Arc::new(SubagentTool {
+                    engine: Arc::downgrade(&engine),
+                    name,
+                    parameters,
+                }),
+                needs_approval: false,
+            };
+            // send_message 在核心清单里，常驻；其余按需加载
+            if name == "send_message" {
+                registry.register(&ctx, None, tool)?;
+            } else {
+                registry.register_deferred(&ctx, None, SUBAGENT_GROUP, tool)?;
+            }
         }
+        registry.tool_group(
+            &ctx,
+            SUBAGENT_GROUP,
+            ToolGroup {
+                purpose: "Delegate independent work to subagents, list the subagents you started, or ask one to stop".into(),
+                instructions: String::new(),
+            },
+        );
         for provider in [Provider::Spawn, Provider::Fork] {
             let tool = provider.tool();
             registry.section_with(

@@ -19,11 +19,13 @@ use serde_json::{Value, json};
 use super::{Activation, BlockReason, GOALS, GoalError, GoalRef, Goals, Phase, View, safe_integer};
 use crate::args::{self, js_trim};
 use crate::engine::{Engine, LiveSession};
-use crate::registry::{TOOLS, Tool, ToolExecutor, ToolResult};
+use crate::registry::{TOOLS, Tool, ToolExecutor, ToolGroup, ToolResult};
 use crate::remote::ENGINE;
 
 /// 用法段的顺序（0.12 系统提示段的 TOOL_GOAL）。
 const SECTION_ORDER: i32 = 2400;
+/// 三个 Goal 工具按需加载，这是它们在索引表里的组。
+const GROUP: &str = "goal";
 /// 自动的轮次里至少跑过几轮才能标记受阻（0.12 的 `tool-goal` 的 blockedAfterConsecutiveRounds 默认值，组合包没有改）。
 pub(super) const BLOCKED_AFTER: u64 = 3;
 
@@ -502,9 +504,10 @@ pub fn plugin() -> PluginSpec {
             },
         );
         for (kind, name, description, parameters) in definitions() {
-            registry.register(
+            registry.register_deferred(
                 &ctx,
                 None,
+                GROUP,
                 Tool {
                     schema: ToolSchema {
                         name: name.into(),
@@ -520,6 +523,14 @@ pub fn plugin() -> PluginSpec {
                 },
             )?;
         }
+        registry.tool_group(
+            &ctx,
+            GROUP,
+            ToolGroup {
+                purpose: "Keep working on a long-running objective across automatic rounds: create, read, resume, or finish the session goal".into(),
+                instructions: String::new(),
+            },
+        );
         Ok(())
     })
     .inject(&[TOOLS.name(), ENGINE.name(), GOALS.name()])
