@@ -518,7 +518,7 @@ function MarketTable({
 }
 
 const OVERVIEW_SYMBOLS = [...MARKET_KEY_INDEX_SYMBOLS, ...MARKET_SECTOR_SYMBOLS];
-const KEY_COLUMNS: readonly MarketColumnId[] = ["name", "close", "change", "changeRate", "turnover", "day5", "ytd"];
+const KEY_COLUMNS: readonly MarketColumnId[] = ["symbol", "name", "close", "change", "changeRate", "turnover", "day5", "ytd"];
 const SECTOR_COLUMNS: readonly MarketColumnId[] = ["name", "series", "close", "changeRate", "turnover", "day5", "day20", "ytd"];
 
 // 行业表首屏大致的行数：重点指数表下面一屏露出的部分，首次加载时与当前分组一起先拉。
