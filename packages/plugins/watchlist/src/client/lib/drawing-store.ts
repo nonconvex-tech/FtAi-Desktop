@@ -162,6 +162,19 @@ export function createDrawingStore(api: {
         if (value.jobs.length === 1) void flush(symbol, value);
       });
     },
+    /**
+     * 不进撤销历史地改写每一份图形（复权换算补比例这类数据迁移）：历史里的各份一起改，撤销、重做后也是迁移过的。
+     * 有编辑在落盘时不改，等下次显示再迁；落盘失败也只是下次再迁一次。
+     */
+    rewrite(symbol: string, change: (item: StockChartDrawing) => StockChartDrawing) {
+      const value = entries.get(symbol);
+      if (disposed || !value || value.state.status !== "ready" || value.jobs.length) return;
+      const map = (list: List) => list.map(change);
+      const next = { current: map(value.committed.current), past: value.committed.past.map(map), future: value.committed.future.map(map) };
+      value.committed = next;
+      publish(value, next);
+      void api.save(symbol, next.current).catch(() => undefined);
+    },
     dispose() {
       disposed = true;
       for (const value of entries.values()) for (const job of value.jobs) job.resolve(null);

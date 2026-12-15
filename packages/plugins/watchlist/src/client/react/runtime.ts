@@ -166,10 +166,10 @@ export const CANDLE_ADJUSTS: readonly StockCandleAdjust[] = [
   "Backward",
 ];
 /**
- * 复权选择是否开放。上游后复权的 K 线不是等比复权、指标接口的后复权又是另一套基准，两者对不上，
- * 等上游统一口径前先关掉：选择器全部隐藏，也不读回已存的偏好，K 线与指标一律按前复权请求。
+ * 复权选择是否开放。指标在本地按已加载的 K 线算，与 K 线同一口径；画线按口径换算（drawing-adjust.ts）。
+ * 关掉时选择器全部隐藏，也不读回已存的偏好，K 线一律按前复权请求。
  */
-export const CANDLE_ADJUST_SELECTABLE: boolean = false;
+export const CANDLE_ADJUST_SELECTABLE: boolean = true;
 /** 详情 K 线可选的图表库；缺省 ECharts（产品约束，见需求文档）。 */
 export const CHART_ENGINES: readonly StockChartEngine[] = [
   "echarts",
