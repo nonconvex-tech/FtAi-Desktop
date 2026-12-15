@@ -306,16 +306,16 @@ export function createStockChartModel(
     () =>
       props.detail && !props.compact && props.series.kind === "candlesticks",
   );
-  // tooltip、价格轴与指标读数：至少按品种位数（ETF 三位），复权价等算出来的值最多到四位。
-  const priceFormatter = memo(
+  // 指标可能小于最小报价单位，保留原有的额外精度，不能随价格一起舍入。
+  const indicatorFormatter = memo(
     () =>
       new Intl.NumberFormat(locale, {
         minimumFractionDigits: props.pricePrecision,
         maximumFractionDigits: Math.max(4, props.pricePrecision),
       }),
   );
-  // Header 的价格与分时参考系的价格刻度固定按品种位数，独立于 tooltip 的价格精度。
-  const headerPriceFormatter = memo(
+  // 价格在摘要、刻度、十字光标和浮层都按品种位数显示，不改变计算使用的原值。
+  const priceFormatter = memo(
     () =>
       new Intl.NumberFormat(locale, {
         minimumFractionDigits: props.pricePrecision,
@@ -666,7 +666,7 @@ export function createStockChartModel(
   ): string {
     if (!value || !value.isFinite()) return t("stockChart.header.placeholder");
     return (
-      compact ? headerCompactFormatter() : headerPriceFormatter()
+      compact ? headerCompactFormatter() : priceFormatter()
     ).format(value.toNumber());
   }
 
@@ -1532,9 +1532,9 @@ export function createStockChartModel(
                         )
                       : candleTimeFormatter().format(numericValue);
                   }
-                  return axisIndex === 1
-                    ? compactFormatter().format(numericValue)
-                    : priceFormatter().format(numericValue);
+                  if (axisIndex === 1) return compactFormatter().format(numericValue);
+                  const formatter = (axisIndex ?? 0) === 0 ? priceFormatter() : indicatorFormatter();
+                  return formatter.format(numericValue);
                 },
               },
               link: [{ xAxisIndex: "all" }],
@@ -2015,7 +2015,7 @@ export function createStockChartModel(
             // 刻度由偏离量四等分得到，会出现 293.585 这类多余小数，固定按品种位数（A 股两位、ETF 三位）。
             formatter: (value: number) =>
               frameLabel(
-                headerPriceFormatter().format(value),
+                priceFormatter().format(value),
                 value - frame.previousClose,
               ),
           },
@@ -2172,7 +2172,7 @@ export function createStockChartModel(
           // 首尾标签收进网格内：左侧上方紧挨 MACD 头部，居中对齐会与头部文字重叠。
           verticalAlignMaxLabel: "top" as const,
           verticalAlignMinLabel: "bottom" as const,
-          formatter: (value: number) => priceFormatter().format(value),
+          formatter: (value: number) => indicatorFormatter().format(value),
         },
         splitLine: {
           show: !props.compact && !data.loading,
@@ -2226,7 +2226,7 @@ export function createStockChartModel(
                     indicatorLabel(line),
                     (isVolumePane(line.indicator)
                       ? compactFormatter()
-                      : priceFormatter()
+                      : indicatorFormatter()
                     ).format(value),
                   ] as const,
                 ];
@@ -2805,7 +2805,7 @@ export function createStockChartModel(
               }
             : {}),
           formatter: (value: number) =>
-            (isAmount ? compactFormatter() : priceFormatter()).format(value),
+            (isAmount ? compactFormatter() : indicatorFormatter()).format(value),
         },
         splitNumber: paneSplitNumber,
         splitLine: {
@@ -2840,7 +2840,7 @@ export function createStockChartModel(
           const value = line.values[candleIndex];
           return value === null || value === undefined
             ? []
-            : [[indicatorLabel(line), priceFormatter().format(value)] as const];
+            : [[indicatorLabel(line), indicatorFormatter().format(value)] as const];
         });
         return tooltipHtml(
           candleTooltipFormatter().format(timestamp),
