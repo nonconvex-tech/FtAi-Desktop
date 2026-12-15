@@ -113,17 +113,17 @@
     )
   );
 }
+/* 显隐只用透明度与指针，不碰 visibility：祖先（如完整视图下被遮住的对话区）设为 hidden 时首页要随之隐藏，
+   显式写 visible 会把它重新画出来。隐藏时的焦点与读屏由组件的 inert、aria-hidden 负责。 */
 .react-chat-intro {
   opacity: 0;
-  visibility: hidden;
   pointer-events: none;
   transform: translateY(0.5rem);
   transition:
     opacity var(--app-motion-duration) var(--app-motion-ease),
-    transform var(--app-motion-duration) var(--app-motion-ease),
-    visibility var(--app-motion-duration) var(--app-motion-ease);
+    transform var(--app-motion-duration) var(--app-motion-ease);
 }
-.react-chat-intro.is-visible { opacity: 1; visibility: visible; pointer-events: auto; transform: translateY(0); }
+.react-chat-intro.is-visible { opacity: 1; pointer-events: auto; transform: translateY(0); }
 @media (prefers-reduced-motion: reduce) {
   .react-chat-message-stage,
   .react-chat-composer-slot,
