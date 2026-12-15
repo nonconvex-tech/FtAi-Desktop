@@ -76,6 +76,7 @@ function SideChatContent({ id, visible }: { id: string; visible: boolean }) {
   }, [app, visible, session?.id, session?.readState])
   useLayoutEffect(() => {
     // 输入框悬浮在底部，消息末尾与空态按实测高度避让；标签隐藏时零高度不覆盖最后一次有效测量。
+    // 侧聊在创建中就会先拿到 sessionId，输入框要等 status 变为 ready 才挂载；只依赖 sessionId 会错过节点，composerHeight 停在初始值，滚动到底时消息会压到待办状态卡下面。
     const node = composer.current
     if (!node) return
     const measure = () => { if (node.offsetHeight > 0) setComposerHeight(node.offsetHeight) }
@@ -83,7 +84,7 @@ function SideChatContent({ id, visible }: { id: string; visible: boolean }) {
     const observer = new ResizeObserver(measure)
     observer.observe(node)
     return () => observer.disconnect()
-  }, [session?.id])
+  }, [session?.id, tab?.status])
   // 与主聊天同一静止偏移：输入框离底 4px，消息区多留同样的距离。
   const inset = composerHeight + 4
   return (
