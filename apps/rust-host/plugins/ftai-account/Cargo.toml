@@ -10,6 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 base64 = "0.22"
+chrono = "0.4"
 ftai-ext = { path = "../../crates/ext" }
 ftai-framework = { path = "../../crates/framework" }
 ftai-llm = { path = "../../crates/llm" }

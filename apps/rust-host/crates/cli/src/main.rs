@@ -11,6 +11,7 @@
 //! - `login` / `logout`：登录与退出 FtAi 账号。
 //! - `start` / `stop` / `restart`：后台服务生命周期管理。
 //! - `upgrade`：升级 Linux 命令行安装包。
+//! - `telemetry disable`：在本机关闭桌面端匿名活跃统计，不启动后台服务。
 //! - `completion install | uninstall | bash | zsh | fish`：安装或输出 Shell Tab 补全。
 //! - `language`（`lang`）：切换终端显示语言（`zh` / `en` / `zh-CN` / `en-US`）。
 //!
@@ -191,6 +192,7 @@ async fn main() -> ExitCode {
         Command::Stop => service::stop(text).await,
         Command::Restart => service::restart(text).await,
         Command::Upgrade => upgrade::upgrade(text, lang, &version()),
+        Command::DisableTelemetry => disable_telemetry(text).await,
         Command::Completion(args) => complete::execute(text, args),
         Command::Language(value) => language(lang, style, value.as_deref()).await,
         Command::Serve => serve(text).await,
@@ -223,6 +225,23 @@ async fn main() -> ExitCode {
         eprintln!("{}", text.failed(&reason));
         ExitCode::FAILURE
     })
+}
+
+/// 走同目录宿主的一次性离线入口，由它在持锁期间写入选择。不能先探测再写，也不接管正在运行的服务。
+async fn disable_telemetry(text: Text) -> anyhow::Result<ExitCode> {
+    let status = tokio::process::Command::new(host::binary()?)
+        .arg("--disable-activity")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .status()
+        .await?;
+    // 宿主已将具体原因写到 stderr，非零退出（包括被信号中断）绝不报告完成。
+    if !status.success() {
+        eprintln!("{}", text.telemetry_disable_failed());
+        return Ok(ExitCode::FAILURE);
+    }
+    say!("{}", text.telemetry_disabled());
+    Ok(ExitCode::SUCCESS)
 }
 
 /// 无参数直接运行 `ftai`：非终端输出完整帮助；终端下只读探测当前状态，给出最直接的下一步快捷命令。
@@ -1336,6 +1355,52 @@ mod tests {
                 .command,
             Command::Plugin(_)
         ));
+    }
+
+    #[test]
+    fn telemetry_disable_is_noninteractive_and_never_enables_collection() {
+        let command = cli::parse(&args("telemetry disable")).unwrap().command;
+        assert!(matches!(command, Command::DisableTelemetry));
+        assert!(command.screen().is_none());
+        let parsed = cli::parse(&args("telemetry --lang en disable")).unwrap();
+        assert_eq!(parsed.lang_override, Some(Lang::En));
+        assert!(matches!(parsed.command, Command::DisableTelemetry));
+        for line in [
+            "telemetry enable",
+            "telemetry status",
+            "telemetry disable extra",
+            "telemetry disable --yes",
+        ] {
+            assert!(cli::parse(&args(line)).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn telemetry_help_never_changes_the_preference() {
+        for line in ["telemetry", "telemetry --help", "help telemetry"] {
+            assert!(matches!(
+                cli::parse(&args(line)).unwrap().command,
+                Command::Help {
+                    command: Some("telemetry"),
+                    subcommand: None,
+                    ..
+                }
+            ));
+        }
+        for line in [
+            "help telemetry disable",
+            "telemetry disable -h",
+            "telemetry disable --help --lang zh",
+        ] {
+            assert!(matches!(
+                cli::parse(&args(line)).unwrap().command,
+                Command::Help {
+                    command: Some("telemetry"),
+                    subcommand: Some("disable"),
+                    ..
+                }
+            ));
+        }
     }
 
     #[test]

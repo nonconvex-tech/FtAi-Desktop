@@ -11,6 +11,8 @@
 //! - 下游发行版可通过 [`FtaiAccount::register_extension`] 挂载可选的托管模型通道、CLI 凭据步骤与远程配对交接扩展（[`extension`]）。
 
 pub mod account_api;
+mod activity;
+pub use activity::{ActivityEdition, disable_desktop_activity};
 pub mod extension;
 pub mod ftai_api;
 pub mod http;
@@ -81,8 +83,10 @@ const MODELS_REFRESH_INTERVAL: Duration = Duration::from_secs(5);
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Config {
     /// 宿主数据目录（FTAI_HOST_HOME）。
-    #[allow(dead_code)]
     pub home: PathBuf,
+    /// 仅桌面发行包具备。匿名统计还须用户主动开启，与原有登录埋点开关无关。
+    #[serde(default)]
+    pub activity_edition: Option<ActivityEdition>,
     /// 账号服务地址；默认 `https://account.ft.tech`，只取 origin。
     #[serde(default)]
     pub account_base_url: Option<String>,
@@ -260,6 +264,7 @@ pub struct FtaiAccount {
     app_version: Option<String>,
     /// 是否实际向服务端发埋点（开发/走查态关闭，防止污染正式指标）。
     tracking_enabled: bool,
+    activity: activity::Activity,
     state: Mutex<State>,
     /// 每次变化加一，`watch` 据此推送快照。
     changes: watch::Sender<u64>,
@@ -341,6 +346,12 @@ impl FtaiAccount {
             tracking_enabled: config
                 .tracking_enabled
                 .unwrap_or_else(default_tracking_enabled),
+            activity: activity::Activity::open(
+                &config.home,
+                config
+                    .activity_edition
+                    .filter(|_| default_tracking_enabled()),
+            ),
             state: Mutex::new(State::default()),
             changes: watch::Sender::new(0),
             restored: watch::Sender::new(false),
@@ -871,6 +882,9 @@ impl FtaiAccount {
                 .await?;
         }
         self.changed();
+        if session.is_some() {
+            self.observe_login();
+        }
         if user_id != previous {
             self.ctx.emit::<UserChanged>(user_id).await;
         }
@@ -1624,6 +1638,38 @@ fn register_remote(ctx: &Context, account: &Arc<FtaiAccount>) -> anyhow::Result<
         |account, params: TrackParams| {
             account.track(params.event, params.properties);
             Ok::<_, RemoteError>(Value::Null)
+        }
+    );
+    // 同意只由本机设置控制。界面不能提交标识、登录状态、附加属性或统计地址。
+    method!(
+        remote,
+        ctx,
+        account,
+        "ftaiAccount.activityEnabled",
+        |account, _params: ()| { account.activity.enabled() }
+    );
+    method!(
+        remote,
+        ctx,
+        account,
+        "ftaiAccount.setActivityEnabled",
+        |account, params: activity::Toggle| {
+            let enabled = account
+                .activity
+                .set_enabled(params.enabled, params.first_choice)?;
+            if enabled {
+                account.observe_login();
+            }
+            Ok::<_, RemoteError>(enabled)
+        }
+    );
+    method!(
+        remote,
+        ctx,
+        account,
+        "ftaiAccount.recordActivity",
+        |account, params: activity::Record| {
+            Ok::<_, RemoteError>(account.record_activity(params.event).await)
         }
     );
     // 重新读、重新校验保存的令牌，再拉清单

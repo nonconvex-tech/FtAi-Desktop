@@ -304,7 +304,7 @@ pub async fn compute(
         }
     }
 
-    // 有二级子命令的命令（remote / completion / plugin）
+    // 二级子命令和说明统一从帮助元数据读取。
     if !cmd.subcommands.is_empty() {
         let active_sub = rest
             .iter()
@@ -995,10 +995,27 @@ mod tests {
         assert!(names.contains(&"models"));
         assert!(names.contains(&"remote"));
         assert!(names.contains(&"restart"));
+        assert!(names.contains(&"telemetry"));
         assert!(!names.contains(&"serve"));
         assert!(!names.contains(&"app"));
         assert!(!names.contains(&"plugin"));
         assert!(items.iter().all(|i| i.description.is_some()));
+    }
+
+    #[tokio::test]
+    async fn telemetry_only_completes_disable_offline_in_both_languages() {
+        let words = ["ftai", "telemetry", ""].map(str::to_owned);
+        for lang in [Lang::Zh, Lang::En] {
+            let CompletionOutput::Items(items) = compute(lang, 2, &words, false).await else {
+                panic!("expected static subcommands");
+            };
+            assert!(items.iter().any(|item| item.value == "disable"));
+            assert!(
+                items
+                    .iter()
+                    .all(|item| item.value == "disable" && item.description.is_some())
+            );
+        }
     }
 
     #[test]

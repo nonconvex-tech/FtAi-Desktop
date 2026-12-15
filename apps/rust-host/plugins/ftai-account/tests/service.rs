@@ -187,6 +187,57 @@ impl Fixture {
     }
 }
 
+/// 即使没有登录，本机也能读写同意状态；开发态可以验证开关但绝不能对外发统计。
+#[tokio::test]
+async fn local_activity_contract_works_without_a_session_and_never_reports_in_dev() {
+    let fixture = Fixture::new().await;
+    fixture.start().await;
+    let remote = fixture.app.context().get(REMOTE).unwrap();
+    let (tx, incoming) = futures::channel::mpsc::unbounded();
+    let (outgoing, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let serving = tokio::spawn(ftai_remote::serve_connection(remote, incoming, outgoing));
+    for (id, (method, params, expected)) in [
+        ("ftaiAccount.activityEnabled", Value::Null, json!(false)),
+        (
+            "ftaiAccount.setActivityEnabled",
+            json!({"enabled":true}),
+            json!(true),
+        ),
+        ("ftaiAccount.activityEnabled", Value::Null, json!(true)),
+        (
+            "ftaiAccount.recordActivity",
+            json!({"event":"app_active"}),
+            json!(false),
+        ),
+        (
+            "ftaiAccount.setActivityEnabled",
+            json!({"enabled":false}),
+            json!(false),
+        ),
+        ("ftaiAccount.activityEnabled", Value::Null, json!(false)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        tx.unbounded_send(json!({"id":id,"method":method,"params":params}).to_string())
+            .unwrap();
+        let frame = rx.recv().await.unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&frame).unwrap(),
+            json!({"id":id,"result":expected})
+        );
+    }
+    drop(tx);
+    serving.await.unwrap();
+    assert!(
+        !fixture
+            .server
+            .taken()
+            .iter()
+            .any(|r| r.target == "/api/v1/desktop/activity")
+    );
+}
+
 /// 没有路由时的原因（`llm` 服务的 `missing`）：要路由的调用等过第一次加载后据此报错。
 mod missing_routes {
     use super::*;

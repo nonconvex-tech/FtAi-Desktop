@@ -43,6 +43,7 @@ pub enum Command {
     Stop,
     Restart,
     Upgrade,
+    DisableTelemetry,
     Completion(CompletionArgs),
     Language(Option<String>),
     Version,
@@ -672,6 +673,7 @@ fn build_clap() -> ClapCommand {
         .subcommand(ClapCommand::new("stop"))
         .subcommand(ClapCommand::new("restart"))
         .subcommand(ClapCommand::new("upgrade"))
+        .subcommand(ClapCommand::new("telemetry").subcommand(ClapCommand::new("disable")))
         .subcommand(
             ClapCommand::new("completion")
                 .subcommand(
@@ -803,6 +805,15 @@ fn dispatch(
         "stop" => Ok(Command::Stop),
         "restart" => Ok(Command::Restart),
         "upgrade" => Ok(Command::Upgrade),
+        "telemetry" => match sub.subcommand_name() {
+            Some("disable") => Ok(Command::DisableTelemetry),
+            None => Ok(Command::Help {
+                command: Some("telemetry"),
+                subcommand: None,
+                all: false,
+            }),
+            _ => unreachable!(),
+        },
         "completion" => match sub.subcommand() {
             None => Ok(Command::Help {
                 command: Some("completion"),

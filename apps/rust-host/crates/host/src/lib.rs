@@ -698,6 +698,7 @@ pub fn composition_with_extensions(
                 "ftaiBaseUrl": install.ftai_base_url,
                 "accountBaseUrl": install.account_base_url,
                 "appVersion": install.version,
+                "activityEdition": install.activity_edition,
             }),
         ),
         // 数据源：包在 FTAI_HOME/data-sources（与旧版共用），启用状态在数据目录，第一次从旧版偏好导入（同组合包）

@@ -608,6 +608,17 @@ impl FtaiApi {
         Ok(active)
     }
 
+    /// 自愿参与的统计与登录事件隔离：无登录头，不跟随重定向，不记录载荷或错误详情。
+    pub(crate) async fn report_activity(&self, payload: &crate::activity::Payload<'_>) -> bool {
+        let request = (self.clients.no_redirect)()
+            .post(self.url("/api/v1/desktop/activity"))
+            .header("content-type", "application/json")
+            .body(serde_json::to_vec(payload).expect("scalar activity payload"));
+        send(request, &self.base_url, Duration::from_secs(3))
+            .await
+            .is_ok_and(|response| response.status() == reqwest::StatusCode::NO_CONTENT)
+    }
+
     /// 发一条埋点事件，带上平台与应用版本。服务端 200 只代表已受理，响应体不读。返回服务端是否受理。
     pub async fn track(
         &self,

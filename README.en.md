@@ -51,6 +51,16 @@ Download installers from the [website](https://ftai.chat/desktop/):
 - Windows 10 or later (64-bit)
 - Linux servers: install the `ftai` command line; see [Linux servers](https://ftai.chat/desktop/docs/linux)
 
+## Optional anonymous activity statistics
+
+**No reports before you opt in.** The first time you enter the main window after installing or upgrading to a version with this feature, FtAi asks once. Only **Agree and continue** enables reporting. Choosing **Decline** or closing the dialog keeps it off. Your choice is remembered across upgrades.
+
+Hover over or select **Details** in the dialog to see what is sent, how often, and how long it is kept. Change your choice at any time under **Settings → General → Privacy → Anonymous activity statistics**.
+
+If you opt in, the desktop app sends six fields to FtAi whether or not you are signed in: a random ID that changes monthly, app edition, version, operating system, sign-in status, and event type (interaction, successful chat, or sign-in observed).
+
+These reports contain no account ID, chat content, model name, file path, or credentials. Turning this off stops new reports and clears the local statistics ID. It does not change existing signed-in usage statistics or affect app functionality. See [Data and privacy](./docs/security/privacy-and-credentials.md#匿名活跃统计) (in Chinese).
+
 ## Contributing
 
 For the local development environment, common commands, repository layout, and building your own packages, see [CONTRIBUTING.en.md](./CONTRIBUTING.en.md); for development conventions, see [AGENTS.md](./AGENTS.md) (in Chinese); for security vulnerability reporting, see [SECURITY.md](./SECURITY.md).

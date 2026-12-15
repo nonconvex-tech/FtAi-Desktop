@@ -31,13 +31,25 @@ pub fn run_cli(extensions: HostExtensions) {
         Mode::Launch { takeover } => launch::launch(takeover),
         Mode::Stop => stop(),
         Mode::Find => find(),
+        Mode::DisableActivity => {
+            // 命令行预设拒绝时，只写本机偏好，不加载账号、插件或网络客户端。
+            if let Err(error) = disable_activity() {
+                eprintln!("{error:#}");
+                std::process::exit(1);
+            }
+            return;
+        }
         Mode::Serve { takeover } => {
             launch::detach_session();
             (false, takeover)
         }
         Mode::Standalone => (true, false),
     };
-    let paths = Paths::from_env().unwrap_or_else(|error| fail(&error));
+    let mut paths = Paths::from_env().unwrap_or_else(|error| fail(&error));
+    // 自动测试即使使用正式打包的二进制，也不能沿用正式环境的活跃统计授权。
+    if standalone {
+        paths.install.activity_edition = None;
+    }
     let executable = Executable::current().unwrap_or_else(|error| fail(&error));
     // 先认领数据目录，再读登录 shell（最多 10 秒）：已有宿主在跑时立即交出它的地址
     let (hold, previous) = match claim(&paths, standalone, &executable, takeover) {
@@ -156,6 +168,15 @@ enum Mode {
     Stop,
     /// `--find`：只看这个数据目录上有没有宿主在跑，不拉起（`ftai status`）。
     Find,
+    /// CLI 的一次性本地设置入口，不能经普通启动路径。
+    DisableActivity,
+}
+
+fn disable_activity() -> anyhow::Result<()> {
+    let home = crate::data_home()?;
+    // 单独取得数据目录锁，避免正在运行的宿主将旧标识和同意状态写回。不接管后台进程。
+    let _hold = daemon::standalone(&home)?;
+    ftai_plugin_ftai_account::disable_desktop_activity(&home)
 }
 
 fn mode() -> anyhow::Result<Mode> {
@@ -170,8 +191,9 @@ fn mode() -> anyhow::Result<Mode> {
         [flag] if flag == "--standalone" => Ok(Mode::Standalone),
         [flag] if flag == "--stop" => Ok(Mode::Stop),
         [flag] if flag == "--find" => Ok(Mode::Find),
+        [flag] if flag == "--disable-activity" => Ok(Mode::DisableActivity),
         _ => anyhow::bail!(
-            "unexpected arguments {args:?}; expected none, --takeover, --serve, --standalone, --stop or --find"
+            "unexpected arguments {args:?}; expected none, --takeover, --serve, --standalone, --stop, --find or --disable-activity"
         ),
     }
 }

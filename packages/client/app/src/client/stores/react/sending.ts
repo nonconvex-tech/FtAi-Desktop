@@ -32,7 +32,7 @@ const empty = (): SendingState => ({ preparing: false, transferring: false, rest
 
 /** 所有写入入口共享会话门禁和同步占用；运行仍交给 chat，队列仍由宿主拥有。 */
 export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof createChat>, composer: ReturnType<typeof createComposer>, services: SendingServices,
-  host: { ready(): boolean; clearCancelled(id: string): void; locale(): AppLocale; t(key: string, params?: Record<string, unknown>): string; notice?(type: 'success' | 'error', message: string, options?: NoticeOptions): void; visible?(id: string): boolean; hostCommands?: ReactHostCommands; onWorktreeCreated?(): void; deviceReady?(id: string): boolean }) {
+  host: { ready(): boolean; clearCancelled(id: string): void; locale(): AppLocale; t(key: string, params?: Record<string, unknown>): string; notice?(type: 'success' | 'error', message: string, options?: NoticeOptions): void; visible?(id: string): boolean; hostCommands?: ReactHostCommands; onWorktreeCreated?(): void; beginUserTurn?(): (() => void) | undefined; deviceReady?(id: string): boolean }) {
   const store = createStore<{ sessions: ReadonlyMap<string, SendingState> }>(() => ({ sessions: new Map() }))
   const gate = createSendGate(workspace)
   const locks = new Map<string, { cancelled: boolean }>(), queueUpdates = new Set<string>()
@@ -114,7 +114,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       sessionId: id, role: 'user', content: snapshot.payload.content.trim(), createdAt: Date.now(), status: 'done' }])
     return messageId
   }
-  async function run(snapshot: ComposerSnapshot, preserveDraft: boolean, active: () => boolean, prepared?: string, onAttempt?: () => void, onAccepted?: () => void) {
+  async function run(snapshot: ComposerSnapshot, preserveDraft: boolean, active: () => boolean, prepared?: string, onSuccess?: () => void, onAttempt?: () => void, onAccepted?: () => void) {
     const id = snapshot.sessionId
     if (!await workspace.promote(id) || !active()) return false
     await workspace.hostWritesSettled(id)
@@ -127,7 +127,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     const assistant: Message = { id: assistantId, sessionId: id, role: 'assistant', content: '', reasoning: '', steps: [], items: [], blocks: [],
       createdAt: Date.now(), status: 'streaming', operation: 'turn', responseToClientUserMessageId: clientUserMessageId, stockCardSnapshotVersion: 1 }
     workspace.updateMessages(id, messages => [...messages, assistant])
-    chat.rememberPayload(id, clientUserMessageId, snapshot.payload)
+    chat.rememberPayload(id, clientUserMessageId, snapshot.payload, onSuccess)
     const cwd = resolveSessionWorkspace(session, [...workspace.store.getState().projects])
     const { editorContent: _, ...payload } = structuredClone(snapshot.payload)
     let accepted = false
@@ -222,6 +222,8 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     } finally { commandsRunning.delete(id) }
   }
   async function submit(id: string, message?: { content: string }): Promise<boolean> {
+    // 插件、自动化、MCP App 代发均自带正文；仅在用户从输入框提交时捕获当前选择，不能等异步门禁完成后再判断。
+    const onSuccess = !message && host.visible?.(id) !== false ? host.beginUserTurn?.() : undefined
     if (!message) {
       const text = workspace.drafts.get(id).draft?.trim() ?? ''
       if (text.startsWith('/')) {
@@ -252,7 +254,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       if (!message) host.clearCancelled(id)
       if (followUp) {
         const clientUserMessageId = genId('m-')
-        chat.rememberPayload(id, clientUserMessageId, snapshot.payload)
+        chat.rememberPayload(id, clientUserMessageId, snapshot.payload, onSuccess)
         try {
           await workspace.hostWritesSettled(id)
           if (!active()) { chat.forgetPayload(id, clientUserMessageId); return false }
@@ -270,7 +272,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
         const original = { ...request(snapshot), userMessageId: prepared }
         if (!await worktree.create(id, { ...session.worktreePlan }, original, undefined, active)) return false
       }
-      return await run(snapshot, !!message, active, prepared)
+      return await run(snapshot, !!message, active, prepared, onSuccess)
     } catch (error) {
       patch(id, { error: chatErrorOf(error) }); logger.warn('[react:send] submission failed', { sessionId: id, error }); return false
     } finally {
@@ -364,7 +366,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       if (!disposed && store.getState().sessions.has(id)) store.setState(state => { const sessions = new Map(state.sessions); sessions.delete(id); return { sessions } })
     },
     canStart(id: string) { return allowed(id) && mode(id) === 'send' },
-    async submitEdited(snapshot: ComposerSnapshot, onAttempt: () => void, onAccepted?: () => void, beforeSendPassed = false) {
+    async submitEdited(snapshot: ComposerSnapshot, onAttempt: () => void, onAccepted?: () => void, beforeSendPassed = false, onSuccess?: () => void) {
       const id = snapshot.sessionId
       // 历史消息编辑是独立输入，不读取/清理主草稿，也不将 Goal 草稿当成本次目标。
       if (!allowed(id) || mode(id) !== 'send' || !model(snapshot)) return false
@@ -381,7 +383,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
           }
         }
         host.clearCancelled(id)
-        return await run(structuredClone(snapshot), true, active, undefined, () => {
+        return await run(structuredClone(snapshot), true, active, undefined, onSuccess, () => {
           const session = workspace.getSession(id)
           if (session && snapshot.payload.editorContent.trim()) workspace.updateLocal(id, { promptHistory: [snapshot.payload.editorContent.trim(), ...(workspace.drafts.get(id).promptHistory ?? [])].slice(0, 50) })
           onAttempt()
@@ -408,6 +410,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { restoring: false }) } }
     },
     async retryWorktree(id: string) {
+      const onSuccess = host.beginUserTurn?.()
       const failure = workspace.getSession(id)?.worktreeCreationFailure
       if (!failure || !allowed(id, true) || chat.store.getState().sessions.get(id)?.running) return false
       const token = { cancelled: false }; locks.set(id, token); patch(id, { preparing: true, error: null })
@@ -420,7 +423,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
         const snapshot: ComposerSnapshot = { sessionId: id, payload: { content: original.content, editorContent: original.content,
           attachments: original.attachments ?? [], references: original.references ?? [], reviewComments: original.reviewComments ?? [], skills: original.skills ?? [] },
           config: { providerName: original.providerName, model: original.model, permissionMode: workspace.getSession(id)?.permissionMode ?? 'autoReview', reasoningEffort: original.reasoningEffort } }
-        return await run(snapshot, false, active, original.userMessageId)
+        return await run(snapshot, false, active, original.userMessageId, onSuccess)
       } catch (error) { patch(id, { error: chatErrorOf(error) }); return false }
       finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { preparing: false }) } }
     },

@@ -113,6 +113,7 @@ export function packagedInstall({ platform, executable, version }) {
   const helper = `${executable} Helper (Plugin)`;
   return {
     channel: "packaged",
+    edition: "oss",
     productName: PRODUCT_NAME,
     ...buildValues(version),
     paths: {

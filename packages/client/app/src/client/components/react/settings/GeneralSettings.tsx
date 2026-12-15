@@ -255,6 +255,7 @@ export function GeneralSettings() {
   const { theme, sidebarTranslucent, debugMode } = useStore(
     foundation.preferences.store,
   );
+  const activity = useStore(app.activity.store);
   const detail = useStore(shell.store, (state) => state.settingsDetail);
   const queueMode = useStore(
     app.workspace.store,
@@ -373,6 +374,30 @@ export function GeneralSettings() {
             />
           }
         />
+      </SettingsGroup>
+      <SettingsGroup title={t("settings.general.privacyGroup")}>
+        <SettingsRow
+          title={t("settings.general.activity.title")}
+          description={t("settings.general.activity.description")}
+          action={activity.status === "loadFailed" ? (
+            <Button variant="outline" size="sm" onClick={() => void app.activity.load()}>
+              {t("common.retry")}
+            </Button>
+          ) : (
+            <Switch
+              checked={activity.enabled}
+              disabled={activity.status === "loading" || activity.status === "saving"}
+              onCheckedChange={(value) => void app.activity.setEnabled(value)}
+              aria-label={t("settings.general.activity.title")}
+            />
+          )}
+        >
+          {(activity.status === "loadFailed" || activity.status === "saveFailed") && (
+            <p role="alert" className="text-xs text-destructive">
+              {t(activity.status === "loadFailed" ? "settings.general.activity.loadFailed" : "settings.general.activity.saveFailed")}
+            </p>
+          )}
+        </SettingsRow>
       </SettingsGroup>
       <SettingsGroup title={t("settings.general.aboutGroup")}>
         <SettingsRow

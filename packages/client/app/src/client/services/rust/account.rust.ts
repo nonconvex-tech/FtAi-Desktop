@@ -34,6 +34,10 @@ export const ftaiAccount = {
   refreshModels: (manual: boolean): Promise<void> => request("ftaiAccount.refreshModels", { manual }),
   quota: (signal?: AbortSignal): Promise<JsonValue> => request("ftaiAccount.quota", null, signal),
   subjectPlans: (signal?: AbortSignal): Promise<JsonValue> => request("ftaiAccount.subjectPlans", null, signal),
+  /** 仅可参与的桌面端首次未选择时返回 null，不能把 false 当作待询问。 */
+  activityEnabled: (): Promise<boolean | null> => request("ftaiAccount.activityEnabled"),
+  setActivityEnabled: (enabled: boolean, firstChoice = false): Promise<boolean> => request("ftaiAccount.setActivityEnabled", { enabled, firstChoice }),
+  recordActivity: (event: "app_active" | "chat_success"): Promise<boolean> => request("ftaiAccount.recordActivity", { event }),
   /** 宿主立即答复，事件在后台发出，成败不回来。 */
   track: (event: string, properties: TrackingProperties): Promise<void> => request("ftaiAccount.track", { event, properties }),
   /** 常驻订阅账号状态：订阅时（含宿主重启后重订）先推一份当前状态，之后每次变化推一份。返回停止订阅。 */
