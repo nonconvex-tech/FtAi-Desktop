@@ -753,6 +753,7 @@ export function createStockChartModel(
                 t("stockChart.header.labels.turnover"),
                 formatHeaderDecimal(point.turnover, true),
               ),
+              ...overlayHeaderItems(index),
             ],
           },
         ],
@@ -894,7 +895,8 @@ export function createStockChartModel(
             },
             {
               wrap: true,
-              items: [...periodItems, ...indicators],
+              // 叠加品种紧跟「日线 前复权」，再接均线读数。
+              items: [...periodItems, ...overlayHeaderItems(index), ...indicators],
             },
           ],
         };
@@ -909,6 +911,7 @@ export function createStockChartModel(
               ),
             ]
           : []),
+        ...overlayHeaderItems(index),
         ...indicators,
       ];
       return {
@@ -1574,6 +1577,149 @@ export function createStockChartModel(
     };
   }
 
+  // —— 叠加对比 ——
+  // 叠加品种换算成「主图参考价 ×（1 + 自身涨跌幅）」画在主图价格轴上，主股 K 线、均线和画线都不用动：
+  // K 线的参考价是可视区首根开盘价，价格轴刻度与十字线读数再换回涨跌幅；分时的参考价是昨收，右轴本来就是涨跌幅。
+  // 各品种按时间与主图逐点对齐，主图有、它没有的点（停牌、未上市、已退市）留空，线断开不连。
+  /** 有可见叠加品种时的主图参考价；为 null 时不画叠加，坐标照常。 */
+  const overlayReference = memo<number | null>(() => {
+    if (props.compact || props.twoDay) return null;
+    if (!props.overlays.some((overlay) => !overlay.hidden)) return null;
+    const value =
+      props.series.kind === "intraday"
+        ? intradayReferenceClose()?.toNumber()
+        : visibleCandles()[currentCandleWindow().start]?.open.toNumber();
+    return value !== undefined && Number.isFinite(value) && value > 0
+      ? value
+      : null;
+  });
+  /** 各叠加品种与图表数据下标对齐的换算值；颜色按数组位置取，隐藏的品种占色但不画。 */
+  type OverlayLine = {
+    overlay: ResolvedStockChartInput["overlays"][number];
+    color: string;
+    values: (number | null)[];
+    candles: (number | string)[][] | null;
+  };
+  const overlayLines = memo<OverlayLine[]>(() => {
+    const reference = overlayReference();
+    if (reference === null) return [];
+    return props.overlays.slice(0, 6).flatMap((overlay, index): OverlayLine[] => {
+      if (overlay.hidden || overlay.series.kind !== props.series.kind) return [];
+      const color = cssColor(`--market-overlay-${index + 1}`);
+      if (overlay.series.kind === "intraday") {
+        const points = sortedIntradayPoints();
+        const firstShown =
+          multiDayChartData()?.points.find((point) => point !== null) ??
+          points[0];
+        const base = (
+          multiDayIntraday()
+            ? previousSessionClose(overlay.series.points, firstShown?.timeMillis)
+            : overlay.previousClose
+        )?.toNumber();
+        if (base === undefined || !(base > 0)) return [];
+        const priceAt = new Map(
+          overlay.series.points.map((point) => [
+            point.timeMillis,
+            point.price.toNumber(),
+          ]),
+        );
+        const values = points.map((point) => {
+          const price = priceAt.get(point.timeMillis);
+          return price === undefined ? null : (reference * price) / base;
+        });
+        return [{ overlay, color, values, candles: null }];
+      }
+      const candleAt = new Map(
+        overlay.series.candles.map((candle) => [candle.closeTimeMillis, candle]),
+      );
+      const aligned = visibleCandles().map((candle) =>
+        candleAt.get(candle.closeTimeMillis),
+      );
+      // 各品种以自己在可视区里的第一根开盘价为 0：首根缺数据（晚上市、停牌）时顺延到它第一根有数据的。
+      const base = aligned
+        .slice(currentCandleWindow().start)
+        .find((candle) => candle?.open.gt(0))
+        ?.open.toNumber();
+      if (base === undefined) return [];
+      const scale = (value: Decimal) => (reference * value.toNumber()) / base;
+      const values = aligned.map((candle) => (candle ? scale(candle.close) : null));
+      // 单色 K 线按 ECharts 的 [开, 收, 低, 高] 换算；缺数据的根用 "-" 留空。
+      const candles = aligned.map((candle) =>
+        candle
+          ? [scale(candle.open), scale(candle.close), scale(candle.low), scale(candle.high)]
+          : ["-", "-", "-", "-"],
+      );
+      return [{ overlay, color, values, candles }];
+    });
+  });
+  /**
+   * 叠加序列：细折线与均线同宽（撞色时靠图例的品种名称区分）；K 线可改画单色 K 线（涨空心、跌实心，同花顺画法），分时只有折线。
+   * 价格轴上不挂品种标签（同花顺也没有），名称与涨跌幅看图例。
+   */
+  function comparisonSeries(
+    xValues: readonly number[] | null,
+  ): Array<LineSeriesOption | CandlestickSeriesOption> {
+    return overlayLines().map(({ overlay, color, values, candles }) => {
+      const common = {
+        id: `overlay:${overlay.key}`,
+        name: overlay.name,
+        xAxisIndex: 0,
+        yAxisIndex: 0,
+        silent: true,
+        z: 3,
+      };
+      if (candles && props.overlayStyle === "candle")
+        return {
+          ...common,
+          type: "candlestick",
+          data: candles,
+          itemStyle: { color: "transparent", color0: color, borderColor: color, borderColor0: color },
+        } satisfies CandlestickSeriesOption;
+      return {
+        ...common,
+        type: "line",
+        data: xValues
+          ? values.map((value, index) => [xValues[index]!, value])
+          : [...values],
+        showSymbol: false,
+        symbol: "none",
+        connectNulls: false,
+        lineStyle: { color, width: 1.5 },
+        itemStyle: { color },
+      } satisfies LineSeriesOption;
+    });
+  }
+  /** 头部图例：品种名用它的线色，数值是十字线所在点相对参考价的涨跌幅。 */
+  function overlayHeaderItems(index: number): DetailHeaderItem[] {
+    const reference = overlayReference();
+    if (reference === null) return [];
+    return overlayLines().map(({ overlay, color, values }) => {
+      const value = values[index];
+      return {
+        label: overlay.name,
+        value: formatHeaderPercent(
+          value === null || value === undefined
+            ? null
+            : (value / reference - 1) * 100,
+        ),
+        style: { color },
+      };
+    });
+  }
+  /** K 线叠加时价格轴读数换成相对参考价的涨跌幅。 */
+  function overlayPercentLabel(value: number): string {
+    const reference = overlayReference();
+    return reference === null
+      ? priceFormatter().format(value)
+      : percentFormatter().format(value / reference - 1);
+  }
+  /** 叠加时十字线停在价格轴上的读数，同样换成涨跌幅。 */
+  const overlayAxisPointer = {
+    label: {
+      formatter: ({ value }: { value?: unknown }) => overlayPercentLabel(Number(value)),
+    },
+  };
+
   function intradayOption(): StockChartOption {
     if (props.series.kind !== "intraday") return {};
     const lineColor = cssColor("--market-intraday-line");
@@ -1654,6 +1800,10 @@ export function createStockChartModel(
           [
             ...data.map(([, price]) => price),
             ...intradayVwap().map((value) => value?.toNumber() ?? Number.NaN),
+            // 叠加线也要落在参考系里：以昨收为中轴的对称范围要盖住它们。
+            ...overlayLines().flatMap(({ values }) =>
+              values.map((value) => value ?? Number.NaN),
+            ),
           ],
           previousClose,
         )
@@ -2265,6 +2415,7 @@ export function createStockChartModel(
           volumeSeries,
           ...(vwapEnabled() ? [vwapSeries] : []),
           ...(percentSeries ? [percentSeries] : []),
+          ...comparisonSeries(data.map(([x]) => x)),
           ...indicatorSeries,
           ...ratioSeries,
         ];
@@ -2563,8 +2714,10 @@ export function createStockChartModel(
         show: !props.compact,
         color: muted,
         fontSize: 10,
-        formatter: (value: number) => priceFormatter().format(value),
+        // 叠加对比时刻度读涨跌幅（相对可视区首根开盘价），十字线读数同理。
+        formatter: overlayPercentLabel,
       },
+      ...(overlayReference() !== null ? { axisPointer: overlayAxisPointer } : {}),
       splitLine: {
         show: !props.compact,
         showMinLine: false,
@@ -2968,6 +3121,7 @@ export function createStockChartModel(
         ? [
             priceSeries,
             ...overlaySeries,
+            ...comparisonSeries(null),
             ...markSeries,
             ...paneSeries,
             ...macdCrossSeries,
@@ -2975,6 +3129,7 @@ export function createStockChartModel(
         : [
             priceSeries,
             ...overlaySeries,
+            ...comparisonSeries(null),
             ...markSeries,
             volumeSeries,
             ...volumeOverlaySeries,
@@ -3211,11 +3366,25 @@ export function createStockChartModel(
         candleZoomPercentToIndices(range, visibleCandles().length),
       );
       const patch = { axisLabel: { interval }, splitLine: { interval } };
+      // 叠加对比以可视区首根开盘价为 0，平移、缩放后基准变了：按 id 合并叠加线的新数据，价格轴格式化换成新基准。
+      const comparison =
+        overlayReference() === null
+          ? {}
+          : {
+              series: comparisonSeries(null),
+              yAxis: [
+                {
+                  axisLabel: { formatter: overlayPercentLabel },
+                  axisPointer: overlayAxisPointer,
+                },
+              ],
+            };
       return {
         xAxis: Array.from(
           { length: (volumeAsPane() ? 1 : 2) + indicatorData().panes.length },
           () => patch,
         ),
+        ...comparison,
       };
     },
     view(index: number | null) {

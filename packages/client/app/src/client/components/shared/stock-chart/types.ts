@@ -1,5 +1,7 @@
 import type {
   StockChartDrawingProps,
+  StockChartOverlay,
+  StockChartOverlayStyle,
   StockChartPriceScaleMode,
   StockChartStyle,
 } from "@ftai/plugin-sdk/app";
@@ -77,6 +79,9 @@ export interface StockChartInput extends StockChartDrawingProps {
   pricePrecision?: number;
   /** 详情图左键拖选一段、松开弹区间统计；K 线的左键拖动随之不再平移。只对 ECharts 基座生效。 */
   rangeStats?: boolean;
+  /** 叠加对比的品种；有可见品种时 K 线纵轴读涨跌幅。只对 ECharts 基座生效。 */
+  overlays?: readonly StockChartOverlay[];
+  overlayStyle?: StockChartOverlayStyle;
 }
 const defaults = {
   previousClose: null,
@@ -109,6 +114,8 @@ const defaults = {
   chartStyle: "candles" as StockChartStyle,
   priceScaleMode: "normal" as StockChartPriceScaleMode,
   rangeStats: false,
+  overlays: [] as readonly StockChartOverlay[],
+  overlayStyle: "line" as StockChartOverlayStyle,
 };
 export type ResolvedStockChartInput = Required<
   Omit<

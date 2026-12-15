@@ -13,6 +13,7 @@ import {
   type AppLogger,
   type StockChartCandleRange,
   type StockChartIndicator,
+  type StockChartOverlay,
   useMessages as useAppMessages,
   stockChartOptions,
 } from '@ftai/plugin-sdk/app'
@@ -48,6 +49,7 @@ import type { WatchlistItem } from "../services/watchlist-api.ts";
 import type { WatchlistUI } from "./ui-state.ts";
 import { createBlock } from "./resources.ts";
 import { spliceLatestIntradayDay } from "../lib/multi-day-intraday.ts";
+import { intradayReferenceClose } from "../lib/intraday-quote.ts";
 import type { MiniWindowState } from "./MiniWindow.tsx";
 export interface Environment {
   drawings: ReturnType<typeof createDrawingStore>;
@@ -392,6 +394,111 @@ export function useSeries(
   );
   const block = useQuotedSeries(result.block, symbol, interval, adjust);
   return { ...result, block };
+}
+const NO_OVERLAYS: readonly StockChartOverlay[] = [];
+/** 叠加品种往前补页的上限：与主图同步翻页，单次最多补这么多页，避免主图翻得很远时一次请求太多。 */
+const OVERLAY_EARLIER_PAGES = 20;
+/**
+ * 叠加对比品种的序列，与主图同周期、同复权（分时不看复权）。K 线往前补到主图已加载的最早一根，
+ * 轮询与主图翻页时只取最新一页并进已加载的；单日分时取当日分时与昨收，多日分时多取一日，让图表用它自己的前一日收盘作基准。
+ * 最新一根与主图一样：并进本页唯一一条行情推送（多订阅这几个代码），推送到了就改最后一根；北交所没有推送，靠轮询。
+ * 单个品种失败只让它不画，不影响其他品种和主图。
+ */
+export function useOverlaySeries(
+  items: readonly { symbol: string; name: string; hidden?: boolean | undefined }[],
+  interval: StockInterval,
+  days: number,
+  earliest: number | undefined,
+  enabled: boolean,
+): readonly StockChartOverlay[] {
+  const { data, runtime } = useEnvironment(),
+    adjust = useRuntimeSelector((state) => state.candleAdjust),
+    owner = `${interval}:${days}:${interval === "intraday" ? "" : adjust}`,
+    [quoteOwner] = useState(() => ({})),
+    loaded = useRef<{ owner: string; candles: Map<string, StockCandlestick[]> }>({ owner, candles: new Map() }),
+    earliestRef = useRef(earliest),
+    symbols = items.map((item) => item.symbol);
+  useLayoutEffect(() => {
+    earliestRef.current = earliest;
+  });
+  async function loadOne(symbol: string, signal: AbortSignal): Promise<Pick<StockChartOverlay, "series" | "previousClose"> | null> {
+    if (interval === "intraday" && days > 1) {
+      const series = await data.loadMultiDayIntradaySeries(symbol, days + 1, signal);
+      return series ? { series } : null;
+    }
+    if (interval === "intraday") {
+      const [series, info] = await Promise.all([
+        data.loadStockSeries(symbol, interval, signal),
+        data.loadSecurityInfo(symbol, signal),
+      ]);
+      return series
+        ? { series, previousClose: info ? intradayReferenceClose(info.close, info.change, info.prev_close) : null }
+        : null;
+    }
+    const latest = await data.loadStockSeries(symbol, interval, signal, { limit: 500, adjust });
+    if (latest?.kind !== "candlesticks") return null;
+    let candles = mergeCandlesticks(loaded.current.candles.get(symbol) ?? [], latest.candles);
+    const until = earliestRef.current;
+    for (let page = 0; until !== undefined && page < OVERLAY_EARLIER_PAGES; page++) {
+      const oldest = candles[0];
+      if (!oldest || oldest.openTimeMillis <= until) break;
+      const earlier = await data.loadCandlestickPage(symbol, interval, { adjust, untilTsMillis: oldest.openTimeMillis - 1 }, signal);
+      signal.throwIfAborted();
+      candles = mergeCandlesticks(earlier.candles, candles);
+      if (earlier.ended || candles[0]!.openTimeMillis >= oldest.openTimeMillis) break;
+    }
+    loaded.current.candles.set(symbol, candles);
+    return { series: { kind: "candlesticks", candles } };
+  }
+  const result = useBlock<Record<string, Pick<StockChartOverlay, "series" | "previousClose"> | null>>(
+    `overlays:${symbols.join(",")}:${owner}`,
+    async (signal) => {
+      if (loaded.current.owner !== owner) loaded.current = { owner, candles: new Map() };
+      const entries = await Promise.all(
+        symbols.map(async (symbol) => {
+          try {
+            return [symbol, await loadOne(symbol, signal)] as const;
+          } catch (error) {
+            signal.throwIfAborted();
+            return [symbol, null] as const;
+          }
+        }),
+      );
+      return Object.fromEntries(entries);
+    },
+    { enabled: enabled && symbols.length > 0, poll: true, pollOnError: true },
+  );
+  // 主图往前翻出更早的 K 线后，叠加品种在后台补到同一处，不切加载态。
+  useEffect(() => {
+    if (interval !== "intraday" && earliest !== undefined) result.refresh();
+  }, [earliest]);
+  const quoteKey = enabled ? symbols.join(",") : "";
+  useEffect(() => {
+    runtime.setMarketSymbols(quoteKey ? quoteKey.split(",") : [], quoteOwner);
+  }, [runtime, quoteKey, quoteOwner]);
+  useEffect(() => () => runtime.setMarketSymbols([], quoteOwner), [runtime, quoteOwner]);
+  const quotes = useRuntimeSelector(
+    (state) => Object.fromEntries(symbols.map((symbol) => [symbol, state.quotes[symbol]])),
+    shallowEqual,
+  );
+  const loadedSeries = result.block.data;
+  return useMemo(
+    () =>
+      !enabled || !loadedSeries
+        ? NO_OVERLAYS
+        : items.flatMap((item) => {
+            // 没取到的品种按隐藏占位：颜色按位置取，不能让后面的品种挪色。
+            const loaded = loadedSeries[item.symbol],
+              quote = quotes[item.symbol];
+            const entry: Pick<StockChartOverlay, "series" | "previousClose"> = loaded
+              ? quote
+                ? { ...loaded, series: applyQuoteToSeries(loaded.series, interval, quote, adjust) }
+                : loaded
+              : { series: interval === "intraday" ? { kind: "intraday", points: [] } : { kind: "candlesticks", candles: [] } };
+            return [{ key: item.symbol, name: item.name, hidden: item.hidden || !loaded, ...entry }];
+          }),
+    [enabled, loadedSeries, items, quotes, interval, adjust],
+  );
 }
 /**
  * 分时副图的量比基准与指标分钟 K，失败只让相关副图缺值，不阻断主图。多日分时（sessionDay 非空）前面的日子盘中不会再变：

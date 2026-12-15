@@ -61,6 +61,7 @@ import {
   OptionBar,
 } from "./Controls.tsx";
 import { Split } from "./Split.tsx";
+import { OverlayMenu } from "./Overlays.tsx";
 import { DayIntradayDialog } from "./DayIntraday.tsx";
 import { INTRADAY_DAYS } from "./ui-state.ts";
 
@@ -409,6 +410,7 @@ export function Detail({
   const tabsId = useId();
   const { data, ui, logger } = useEnvironment(),
     candleAdjust = useRuntimeSelector((value) => value.candleAdjust),
+    chartEngine = useRuntimeSelector((value) => value.chartEngine),
     messages = useMessages(),
     { t, n } = messages,
     openInApp = useOpenInApp(),
@@ -710,12 +712,18 @@ export function Detail({
         </DropdownMenu>
       </div>
       {/* 复权全局一份，与自选页其他 K 线的选择器读写同一份；分时不复权，不显示。 */}
-      {candle && (
-        <div className="ml-auto flex shrink-0 items-center gap-1">
-          <CandleAdjustMenu size={compact ? "3xs" : "2xs"} />
-          <ChartEngineMenu size={compact ? "3xs" : "2xs"} />
-        </div>
-      )}
+      {/* 工具栏顺序：周期 → 叠加 → 复权 → 底座。K 线只有 ECharts 基座画叠加，其他基座下藏起按钮、已加的品种保留。 */}
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {(!candle || chartEngine === "echarts") && (
+          <OverlayMenu symbol={symbol} kind={candle ? "kline" : "intraday"} size={compact ? "3xs" : "2xs"} />
+        )}
+        {candle && (
+          <>
+            <CandleAdjustMenu size={compact ? "3xs" : "2xs"} />
+            <ChartEngineMenu size={compact ? "3xs" : "2xs"} />
+          </>
+        )}
+      </div>
     </div>
   );
   const market = (
@@ -746,6 +754,7 @@ export function Detail({
         detail
         expanded
         editDrawings
+        overlays
         fallback
         description={description}
         chartClassName="watchlist-detail-market-chart flex min-h-0 flex-1"

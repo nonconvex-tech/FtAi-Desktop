@@ -521,6 +521,14 @@
   --market-line-5: #01c5c4;
   --market-line-6: #94c20a;
   --market-line-7: #c27a3a;
+  /* 叠加对比的品种色，按序取用：前三个与第 5 色取自上面调色板第 5、7、6、4 色，避开默认均线 MA5/10/20 的第 1–3 色；
+     第 4、6 色是灰与蓝灰，蓝灰在深色下提亮。 */
+  --market-overlay-1: var(--market-line-5);
+  --market-overlay-2: var(--market-line-7);
+  --market-overlay-3: var(--market-line-6);
+  --market-overlay-4: #8c8c8c;
+  --market-overlay-5: var(--market-line-4);
+  --market-overlay-6: #4a5b7a;
   /* 分时均价线取调色板第 1 色（分时图上没有均线，不撞色）。 */
   --market-vwap: var(--market-line-1);
   /* KLineChart 画线图形与文字输入框的边框色。 */
@@ -737,6 +745,7 @@
   --automation-suggestion-weekly: oklch(0.73 0.16 305);
   /* 深底上 KLineChart 原色的绿已足够清楚，不再压暗；涨色与调色板沿用浅色的取值。 */
   --market-down: #2dc08e;
+  --market-overlay-6: #9fb0cc;
   /* 画线色在深底上提亮。 */
   --market-drawing: #9eb5ff;
   /* 深色背景上压低明度，避免橙块比 K 线还抢眼；白字对比仍够。 */
