@@ -57,7 +57,7 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
   const histories = new Map<string, Promise<boolean>>()
   const watched = new Map<string, ReturnType<typeof createLifetime>>()
   const outputs = new Map<string, Map<string, { turnId: string; output: TurnOutput }>>()
-  const payloads = new Map<string, Map<string, QueuedMessagePayload>>()
+  const payloads = new Map<string, Map<string, { input: QueuedMessagePayload; onSuccess?: () => void }>>()
   const runs = new Map<string, Run>()
   const pendingRuns = new Set<string>()
   let connected = false
@@ -74,14 +74,14 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
   function available(id: string) { const session = workspace.getSession(id); return !lifetime.disposed && !!session && !session.pending && (session.ephemeralKind !== 'sideChat' || allowSide(id)) }
   function takeInput(id: string, messageId: string | undefined) {
     if (messageId === undefined) return undefined
-    const input = payloads.get(id)?.get(messageId)
+    const input = payloads.get(id)?.get(messageId)?.input
     payloads.get(id)?.delete(messageId)
     return input
   }
   function queueView(id: string, queue: SessionQueue): ChatSessionState['queue'] {
     return { running: queue.running, items: queue.items.map(prompt => ({
       id: prompt.id, clientUserMessageId: prompt.clientUserMessageId, steering: prompt.steering,
-      payload: cloneQueuedMessagePayload((prompt.clientUserMessageId === undefined ? undefined : payloads.get(id)?.get(prompt.clientUserMessageId))
+      payload: cloneQueuedMessagePayload((prompt.clientUserMessageId === undefined ? undefined : payloads.get(id)?.get(prompt.clientUserMessageId)?.input)
         ?? { ...prompt.input, editorContent: prompt.input.content }),
     })) }
   }
@@ -276,6 +276,7 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
     patch(id, { running: true, stopping: false, runError: null, operation: run.cursor.operation })
     return (async () => {
       let progressed = false, failed = false, completed = false, lastDone = false, lastError = false
+      let userTurn: { turnId: string; success?: () => void } | undefined
       try {
         watch(id)
         // 跟随先等宿主历史读完：历史读完才记下交付位置，跟随只从还没结束的那一轮补放。先开流会从会话开头重放，
@@ -293,6 +294,17 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
           if (event.type === 'turn-started' || event.type === 'interrupted') { lastDone = false; lastError = false }
           if (event.type === 'error') { lastDone = false; lastError = true }
           if (event.type === 'done') { lastDone = true; lastError = false }
+          // 一条流能跨多轮。仅认本窗口主动提交、宿主确认的本轮首条输入；跟随补放、自动任务及中途插话均不能冒充手动发起。
+          if (event.type === 'turn-started') {
+            userTurn = run.source === 'local' && event.operation === 'turn' ? { turnId: event.turnId } : undefined
+          } else if (event.type === 'user-message' && userTurn && !userTurn.success) {
+            const success = event.clientUserMessageId && payloads.get(id)?.get(event.clientUserMessageId)?.onSuccess
+            if (success && userTurn.turnId === event.turnId) userTurn.success = success
+            else userTurn = undefined
+          } else if (event.type === 'schedule-note' || event.type === 'interrupted' || event.type === 'error' || event.type === 'done') {
+            if (event.type === 'done' && userTurn?.turnId === event.messageId && !run.controller.signal.aborted) userTurn.success?.()
+            userTurn = undefined
+          }
           // 跟随只补放还没结束的那一轮，这里的完成都是刚发生的，不会把历史轮次再报一遍
           if (event.type === 'done' && run.cursor.operation === 'turn') onTurnDone(id, event)
           if (event.type === 'turn-started') patch(id, { orchestratorPhase: 'planning' })
@@ -460,11 +472,11 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
       patch(id, { stopping: true }); onInterrupted(id); run.controller.abort(); return true
     },
     cancelLocal(id: string) { detach(id) },
-    rememberPayload(id: string, clientUserMessageId: string, input: QueuedMessagePayload) {
+    rememberPayload(id: string, clientUserMessageId: string, input: QueuedMessagePayload, onSuccess?: () => void) {
       if (!available(id)) return
       let entries = payloads.get(id)
       if (!entries) payloads.set(id, entries = new Map())
-      entries.set(clientUserMessageId, cloneQueuedMessagePayload(input))
+      entries.set(clientUserMessageId, { input: cloneQueuedMessagePayload(input), onSuccess })
     },
     forgetPayload(id: string, clientUserMessageId: string) { payloads.get(id)?.delete(clientUserMessageId) },
     dispose() {

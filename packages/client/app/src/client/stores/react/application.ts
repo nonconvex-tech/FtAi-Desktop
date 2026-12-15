@@ -2,6 +2,8 @@ import { onRemoteDevice } from '@/lib/session-location'
 import { sessionRunning, sideChatsBySource } from '@/lib/sidebar-sessions'
 import { getManagedModelExtension } from '@/lib/managed-provider-registry'
 import { createAccountFlow, type AccountFlowServices } from './account-flow'
+import { createActivity } from './activity'
+import type { ActivityService } from '@/services/account-host'
 import { createAutomations, type AutomationServices } from './automations'
 import { createPersonalSettings, type PersonalSettingsServices } from './personal-settings'
 import { createPersonalization, type PersonalizationServices } from './personalization'
@@ -89,6 +91,7 @@ export interface ApplicationServices {
   browserSettings?: BrowserSettingsServices
   workbench?: WorkbenchServices
   worktrees?: WorktreeServices
+  activity?: ActivityService
   /** 埋点；没给时不上报。 */
   tracking?: Pick<TrackingService, 'trackChatSuccess' | 'trackWorktreeCreateSuccess' | 'trackWorktreeHandoffSuccess'> & PluginManagementTracking & DataSourcesSettingsTracking
   /** 远程设备（这台桌面端当控制端）；没给时侧栏没有远程设备。 */
@@ -193,6 +196,8 @@ export function createApplication(services: ApplicationServices) {
   const mainSession = () => mainSessionProvider ? mainSessionProvider() : workspace.store.getState().currentSessionId
   const accountFlow = services.personalSettings ? createAccountFlow({ auth: services.personalSettings.auth, window: services.accountWindow, openExternal: services.personalSettings.openExternal }, () => identity.getState().account, () => identity.getState().customProviders.length > 0, () => foundation.preferences.store.getState().dark) : undefined
   lifetime.add(() => accountFlow?.dispose())
+  const activity = createActivity(services.activity, () => !!identity.getState().account?.user)
+  lifetime.add(activity.dispose)
   lifetime.add(identity.subscribe((next, previous) => { if (next.account !== previous.account) accountFlow?.changed() }))
   const personalSettings = services.personalSettings ? createPersonalSettings(services.personalSettings, () => identity.getState().account, foundation.notices, foundation.messages.t, accountFlow) : undefined
   lifetime.add(() => personalSettings?.dispose())
@@ -322,6 +327,7 @@ export function createApplication(services: ApplicationServices) {
     clearCancelled: id => browserRuntime.clearCancelled(id), locale: foundation.messages.locale, t: foundation.messages.t,
     notice: foundation.notices.showNotice, visible: id => isSessionVisible(id), hostCommands,
     onWorktreeCreated: () => services.tracking?.trackWorktreeCreateSuccess('chat'),
+    beginUserTurn: activity.beginUserTurn,
   })
   // 在跑的对话：画中画据此记首次默认值、处理「隐藏全部在跑的对话」。侧聊不会成为当前对话，不算进来。
   let runningKey = ''
@@ -423,7 +429,7 @@ export function createApplication(services: ApplicationServices) {
   const threads = createThreadOps(workspace, { chat: services.chat, attachments: services.composer.attachments }, foundation.notices, {
     ready: () => !lifetime.disposed && store.getState().phase === 'ready',
     busy: sessionBusy,
-    canStart: sending.canStart, history: id => chat.ensureHistory(id), replace: replacements.replace, beforeSend: id => sending.gate.pass(id, 'send'), send: (snapshot, onAttempt) => sending.submitEdited(snapshot, onAttempt, undefined, true),
+    canStart: sending.canStart, history: id => chat.ensureHistory(id), replace: replacements.replace, beforeSend: id => sending.gate.pass(id, 'send'), send: (snapshot, onAttempt) => sending.submitEdited(snapshot, onAttempt, undefined, true, activity.beginUserTurn()),
     begin: () => composer.closeAnnotation(), discardSide: id => { void sideChats.discard(id) }, skills: id => composer.store.getState().skills.get(id)?.items ?? [], t: foundation.messages.t,
   })
   const sideChats: ReactSideChats = createSideChats(workspace, { chat: services.chat, session: services.session }, foundation.notices, {
@@ -566,6 +572,7 @@ export function createApplication(services: ApplicationServices) {
     interactions.connect()
     browserTools.connect()
     void browserSettings?.connect()
+    void activity.load()
     browserRuntime.connect(executor => browserTools.attach(executor))
     void agentView.connect()
     chat.connect()
@@ -791,7 +798,7 @@ export function createApplication(services: ApplicationServices) {
     lifetime.add(() => serverSetup.cancel())
   }
   return {
-    remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, sideChats, chatNavigation, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
+    activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, sideChats, chatNavigation, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
     attachPanelTransfer(handler: NonNullable<typeof panelTransfer>) { panelTransfer = handler; return () => { if (panelTransfer === handler) panelTransfer = undefined } },
     attachPanelVisibility(provider: (id: string) => boolean) { panelVisibility = provider; return () => { if (panelVisibility === provider) panelVisibility = undefined } },
     attachMainSession(provider: () => string | null) { mainSessionProvider = provider; mainSessionChanged(); return () => { if (mainSessionProvider === provider) { mainSessionProvider = undefined; mainSessionChanged() } } },

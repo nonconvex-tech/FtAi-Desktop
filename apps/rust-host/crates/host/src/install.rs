@@ -40,6 +40,7 @@ pub enum Channel {
 #[serde(rename_all = "camelCase")]
 struct InstallFile {
     channel: Option<Channel>,
+    edition: Option<ftai_plugin_ftai_account::ActivityEdition>,
     product_name: Option<String>,
     version: Option<String>,
     ftai_base_url: Option<String>,
@@ -71,6 +72,8 @@ struct InstallPaths {
 pub struct Install {
     /// 没有安装说明时为 None。
     pub channel: Option<Channel>,
+    /// 只有显式声明发行版的桌面安装包可参与匿名统计，开发、CLI 和旧版安装说明均不推断。
+    pub activity_edition: Option<ftai_plugin_ftai_account::ActivityEdition>,
     /// 应用版本：终端的 TERM_PROGRAM_VERSION、反馈、账号、公告、远程控制与 Sentry 的 release。
     pub version: Option<String>,
     /// FTAI 服务端与账号服务的地址：构建时的 VITE_FTAI_BASE_URL、VITE_ACCOUNT_BASE_URL。
@@ -148,6 +151,9 @@ impl Install {
         });
         Install {
             channel: file.channel,
+            activity_edition: file
+                .edition
+                .filter(|_| file.channel == Some(Channel::Packaged)),
             version: file.version,
             ftai_base_url: file.ftai_base_url,
             account_base_url: file.account_base_url,
@@ -292,6 +298,23 @@ mod tests {
         )
     }
 
+    /// 缺失发行版标记的旧包以及非桌面安装不得进入匿名统计。
+    #[test]
+    fn only_explicit_desktop_editions_participate() {
+        use ftai_plugin_ftai_account::ActivityEdition;
+        for channel in ["dev", "cli", "packaged"] {
+            let json = format!(r#"{{"channel":"{channel}","edition":"oss"}}"#);
+            assert_eq!(
+                resolve(&json, &[]).activity_edition,
+                (channel == "packaged").then_some(ActivityEdition::Oss)
+            );
+        }
+        assert_eq!(
+            resolve(r#"{"channel":"packaged","edition":"commercial"}"#, &[]).activity_edition,
+            Some(ActivityEdition::Commercial)
+        );
+    }
+
     /// 说明文件里的位置相对它所在的目录；userData 与日志目录按应用名放在系统的位置。
     #[test]
     fn paths_are_relative_to_the_install_file() {
@@ -314,6 +337,7 @@ mod tests {
             Path::new("/app/Resources/binaries/officecli")
         );
         assert!(install.skills_dir.is_none());
+        assert_eq!(install.activity_edition, None);
         let user_data = install.user_data.unwrap();
         assert!(
             user_data.ends_with("FtAi Desktop"),

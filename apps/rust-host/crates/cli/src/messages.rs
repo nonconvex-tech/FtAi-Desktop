@@ -104,6 +104,28 @@ impl Text {
         )
     }
 
+    pub fn telemetry_disabled(self) -> String {
+        self.style.marked(
+            crate::style::Tone::Good,
+            text!(
+                self.lang,
+                "桌面端匿名活跃统计已关闭。",
+                "Anonymous activity statistics for FtAi Desktop are disabled.",
+            ),
+        )
+    }
+
+    pub fn telemetry_disable_failed(self) -> String {
+        self.style.marked(
+            crate::style::Tone::Bad,
+            text!(
+                self.lang,
+                "未能关闭匿名活跃统计。若后台服务正在运行，请在桌面端设置中关闭，或先停止后台服务再试。",
+                "Could not disable anonymous activity statistics. If the background service is running, opt out in the desktop app's settings or stop the service and retry.",
+            ),
+        )
+    }
+
     // ── 后台服务生命周期 ──────────────────────────────────────────────────
 
     pub fn service_already_running(self, pid: u32) -> String {

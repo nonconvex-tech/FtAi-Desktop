@@ -63,7 +63,7 @@ import { listWebOpenTargets, openWebResourceWith, resolveBuiltInBrowserUrl } fro
 import { listDocumentOpenTargets, openDocumentWith } from '@/services/document-open.service'
 import { skillService } from '@/services/skill.service'
 import { fetchMarketplaceCatalog } from '@/services/plugin-marketplace.service'
-import { agentPresetsService, commandService, credentialAccessService, featureAvailabilityService, pluginManagerService, pluginTrustService, storageUsageService, trackingService } from '@/services'
+import { activityService, agentPresetsService, commandService, credentialAccessService, featureAvailabilityService, pluginManagerService, pluginTrustService, storageUsageService, trackingService } from '@/services'
 import { pluginService } from '@/services/plugin.service'
 import { mcpService } from '@/services/mcp.service'
 import { browserLocalServicesService } from '@/services/browser-local-services.service'
@@ -140,6 +140,7 @@ export function createAppRenderer(platform: FeaturePlatform) {
         capabilities: { packs: pluginService, skills: skillService, mcp: mcpService, market: fetchMarketplaceCatalog, chooseDirectory: title => dialogService.chooseDirectory(title), openExternal: openInSystemBrowser, tracking: trackingService },
         pluginManagement: pluginManagerService,
         tracking: trackingService,
+        activity: activityService,
         credentialAccess: credentialAccessService,
         pluginTrust: pluginTrustService,
         agentPresets: agentPresetsService,

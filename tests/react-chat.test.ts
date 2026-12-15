@@ -61,6 +61,29 @@ it('一轮结束时把模型与用量记到这一轮的回答上；对话完成�
   } finally { f.dispose() }
 })
 
+it('主动输入只认领同轮成功，跟随补放、取消和后续自动轮次不计入', async () => {
+  const f = await fixture(), completed: string[] = []
+  await f.chat.ensureHistory('a')
+  const finish = (turn: number): ChatStreamEvent => ({ type: 'done', messageId: chatTurnId('a', turn) })
+  for (const id of ['replayed', 'cancelled', 'manual', 'steer', 'stopped'])
+    f.chat.rememberPayload('a', id, { ...input(id), editorContent: id }, () => completed.push(id))
+  try {
+    await f.chat.consume('a', async function* () {
+      yield start('a'); yield user('a', 'replayed', 1, 'replayed'); yield finish(1)
+    }, { source: 'follow' })
+    await f.chat.consume('a', async function* () {
+      yield start('a', 2); yield user('a', 'cancelled', 2, 'cancelled'); yield { type: 'interrupted' }
+      yield start('a', 3); yield finish(3)
+      yield start('a', 4); yield user('a', 'manual', 4, 'manual'); yield finish(4)
+      yield start('a', 5)
+      yield { type: 'schedule-note', itemId: 'scheduled', turnId: chatTurnId('a', 5), reminders: [] }
+      yield user('a', 'steer', 5, 'steer'); yield finish(5)
+      yield start('a', 6); yield user('a', 'stopped', 6, 'stopped'); f.chat.stop('a'); yield finish(6)
+    })
+    expect(completed).toEqual(['manual'])
+  } finally { f.dispose() }
+})
+
 it('失败历史可重试，销毁后的不可取消读取与残留订阅不能写回', async () => {
   const f = await fixture(false), error = new Error('offline'), retry = deferred<Message[]>()
   f.service.loadHistory.mockRejectedValueOnce(error).mockReturnValueOnce(retry.promise)

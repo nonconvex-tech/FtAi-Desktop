@@ -662,6 +662,40 @@ pub const COMMANDS: &[CommandHelp] = &[
         }],
     },
     CommandHelp {
+        name: "telemetry",
+        aliases: &[],
+        group: Group::Service,
+        hidden: false,
+        summary: (
+            "关闭桌面端匿名活跃统计",
+            "Disable anonymous activity statistics for FtAi Desktop",
+        ),
+        usage: &[("ftai telemetry disable", "ftai telemetry disable")],
+        subcommands: &[SubcommandHelp {
+            name: "disable",
+            aliases: &[],
+            summary: (
+                "在本机关闭匿名活跃统计，不联网，也不启动后台服务",
+                "Opt out of anonymous activity statistics locally, without network access or starting the service",
+            ),
+            usage: &[("ftai telemetry disable", "ftai telemetry disable")],
+            options: &[],
+            examples: &[Example {
+                command: ("ftai telemetry disable", "ftai telemetry disable"),
+                about: (
+                    "可在首次启动桌面端前运行，支持重复执行",
+                    "Run before opening FtAi Desktop for the first time. Safe to repeat",
+                ),
+            }],
+        }],
+        options: &[],
+        notes: Some((
+            "选择保存在当前数据目录。若后台服务正在运行，请在桌面端设置中关闭，或先停止服务再试。",
+            "Your choice is saved in the current data directory. If the service is running, opt out in the desktop app's settings or stop the service and retry.",
+        )),
+        examples: &[],
+    },
+    CommandHelp {
         name: "completion",
         aliases: &[],
         group: Group::Service,

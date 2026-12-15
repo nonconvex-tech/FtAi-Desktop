@@ -60,6 +60,7 @@ export {
   networkProxyService,
 } from "./network-proxy.service";
 export { trackingService } from "./tracking.service";
+export { activityService } from "./account-host";
 export { storageUsageService } from "./storage-usage.service";
 export { importService } from "./import.service";
 export { browserFoundationServiceTauri as browserFoundationService } from "./desktop/browser-foundation.service.desktop";

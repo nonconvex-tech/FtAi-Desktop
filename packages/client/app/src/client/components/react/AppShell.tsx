@@ -1,3 +1,4 @@
+import { ActivityConsent } from './ActivityConsent'
 import { SettingsBreadcrumbs } from './settings/SettingsBreadcrumbs'
 import { ImportBanner } from './settings/ImportSettings'
 import { FtshareMigrationBanner } from './FtshareMigrationBanner'
@@ -242,7 +243,11 @@ export function AppShell({ application, features, shell }: { application: ReactA
     '--app-shell-window-navigation-end': `calc(${geometry.left}px + (var(--app-shell-window-control-size) + var(--app-shell-window-control-gap)) * ${controlCount})`,
   } as CSSProperties
   const toolbar = <WorkspaceToolbar view={workspaceView} settings={settingsOpen ? { label: selectedPage.label, parent: parentPage } : null} newChat={!isMac && showNewChat ? <NewChatButton application={application} placement="page" /> : null} />
-  return <ShellProvider shell={shell}><WorkspaceViewHost features={features} active={!settingsOpen && authMain}><div ref={root} data-sidebar="window-shell" data-ftai-renderer="react" data-runtime-phase={phase} data-runtime-locale={messages.locale()} data-window-focused={chrome.focused} className="app-shell react-shell flex text-foreground" style={style}>
+  // 只认主界面的真实点击和按键，不把启动、窗口激活、登录页或切换统计开关本身算作使用。
+  function interact(event: { isTrusted: boolean }) {
+    if (event.isTrusted && phase === 'ready' && authMain && !settingsOpen) application.activity.interact()
+  }
+  return <ShellProvider shell={shell}><WorkspaceViewHost features={features} active={!settingsOpen && authMain}><div ref={root} onClickCapture={interact} onKeyDownCapture={interact} data-sidebar="window-shell" data-ftai-renderer="react" data-runtime-phase={phase} data-runtime-locale={messages.locale()} data-window-focused={chrome.focused} className="app-shell react-shell flex text-foreground" style={style}>
     {isMac ? <><MainWindowTitlebar shell={shell}><div className="app-shell-workspace-titlebar">{toolbar}</div></MainWindowTitlebar><WindowNavigation application={application} shell={shell} mac showNewChat={showNewChat} /></>
       : <WindowMenuBar application={application} shell={shell} features={features}><WindowNavigation application={application} shell={shell} mac={false} showNewChat={false} /></WindowMenuBar>}
     <div className="app-shell-body" data-sidebar-expanded={expanded}>
@@ -308,7 +313,10 @@ export function AppShell({ application, features, shell }: { application: ReactA
     <NoticeToast application={application} page={!authMain} />
     {shell.tips && <FeatureTipLayer tips={shell.tips} />}
     {windowControls}
-  </div></WorkspaceViewHost></ShellProvider>
+  </div>
+    {/* Portal 也沿 React 树冒泡，选择统计的点击本身不能算主动使用。登录页和模型初始设置让位。 */}
+    {phase === 'ready' && authMain && !settingsOpen && <ActivityConsent app={application} focused={chrome.focused} />}
+  </WorkspaceViewHost></ShellProvider>
 }
 
 function WorkspaceToolbar({ view, settings, newChat }: { view: WorkspaceView; settings: { label: string; parent: { id: string; label: string } | undefined } | null; newChat: ReactNode }) {
