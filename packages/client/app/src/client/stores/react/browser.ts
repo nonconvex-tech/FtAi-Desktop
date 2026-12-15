@@ -13,6 +13,7 @@ import { BROWSER_BLANK_URL, buildBrowserGuestWebPreferences, isAllowedBrowserUrl
 import { parseBrowserGuestEvent } from '@shared/browser/browser-guest-events'
 import { browserContextMenuLabels, browserDialogLabels } from '@/lib/browser/browser-labels'
 import { browserEntryPlacement, intersectsViewport, VISIBLE_SIZE_SETTLE_MS, type BrowserEntryPlacement } from '@/lib/browser/browser-entry-placement'
+import { removeGuestContainer } from '@/lib/browser/browser-guest-lifecycle'
 import { resolveBrowserSurfaceMask, type CornerRadii } from '@/lib/browser/browser-surface-clip'
 import { siteOriginOf } from '@shared/browser/browser-site-origin'
 import { createLifetime } from '@/lib/lifetime'
@@ -357,6 +358,18 @@ export function createBrowser(services: BrowserServices, host: {
   let refreshFrame: number | undefined
   /** 排着的那一帧几何同步（见 scheduleSyncGeometry）。 */
   let syncFrame: number | undefined
+  /** 宿主窗口进入卸载流程后不再响应该窗口下 Guest 的 `destroyed` 自动重建。 */
+  let unloading = false
+  if (typeof window !== 'undefined') {
+    const onPageHide = () => { unloading = true }
+    const onPageShow = () => { unloading = false }
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
+    lifetime.add(() => {
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
+    })
+  }
   const wake = () => { for (const resolve of [...waiters]) resolve() }
   function cancelSyncGeometry() {
     if (syncFrame === undefined) return
@@ -586,12 +599,12 @@ export function createBrowser(services: BrowserServices, host: {
     const guest = guests.get(id)
     if (!guest) return
     guest.flushNavigation(); guests.delete(id); guest.cleanup()
-    try { guest.container.remove() }
-    catch (error) {
-      // Electron 44 在 Windows 上 guest 销毁后摘除 <webview> 时，WebViewElement.disconnectedCallback
-      // 可能因内部已置空而抛 `object null is not iterable`；不能中断后续恢复与清理流程。
+    removeGuestContainer(guest.container, error => {
+      // Electron 44 在 guest/宿主销毁后摘除 <webview> 时，WebViewElement.disconnectedCallback
+      // 同步 IPC 返回 null 触发不可迭代异常，Blink 会直接派发 window error 事件而绕过 try/catch；
+      // 仅降级为告警，不能中断后续恢复与清理流程。
       logger.warn('[react:browser-runtime] guest container remove failed', { tabId: id, error })
-    }
+    })
   }
   function createGuest(tab: BrowserTab, releaseSlot?: () => void, history?: boolean) {
     if (lifetime.disposed || !partition || !layer || guests.has(tab.id)) { releaseSlot?.(); return }
@@ -709,7 +722,7 @@ export function createBrowser(services: BrowserServices, host: {
   /** 意外退出最多在 30s 内恢复三次；持续挂起只显示错误页，不能无限自动拉起新进程。 */
   function recoverGuest(id: string, reason: string) {
     const tab = store.getState().tabs.get(id)
-    if (!tab || lifetime.disposed) return
+    if (!tab || lifetime.disposed || unloading) return
     const previous = recovery.get(id), now = Date.now(), record = previous && now - previous.since <= 30000 ? previous : { attempts: 0, since: now, timer: undefined as ReturnType<typeof setTimeout> | undefined }
     clearTimeout(record.timer); record.attempts++; recovery.set(id, record)
     // 等待重建期间标记恢复中并保持加载态；超过次数只留错误页。

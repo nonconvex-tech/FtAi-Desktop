@@ -225,6 +225,8 @@ export class FrontendLoggerBridge {
   // Error/对象按实例去重；原始值没有对象身份，改用短时间指纹。
   private readonly seenErrors = new WeakSet<object>();
   private readonly primitiveErrorFingerprints = new Map<string, number>();
+  /** 同步窗口期内用于拦截预期 `window` `error` 事件的临时过滤器（如 Custom Element 销毁回调）。 */
+  private readonly windowErrorFilters = new Set<(event: ErrorEvent) => boolean>();
   private flushTimer: ReturnType<typeof setTimeout> | undefined;
   private flushPromise: Promise<void> | undefined;
   private droppedEntries = 0;
@@ -306,10 +308,28 @@ export class FrontendLoggerBridge {
     return this.consoleCleanup;
   }
 
+  /**
+   * 注册临时全局 `error` 事件过滤器：命中返回 true 时阻止本次事件作为未捕获异常记录和上报。
+   * 在 `window` 目标本身上，后注册的 `addEventListener("error")` 会晚于全局监听执行，
+   * 需要同步兜住底层回调（如 Custom Element `disconnectedCallback`）抛错时必须经这里前置过滤。
+   */
+  addWindowErrorFilter(filter: (event: ErrorEvent) => boolean): () => void {
+    this.windowErrorFilters.add(filter);
+    return () => {
+      this.windowErrorFilters.delete(filter);
+    };
+  }
+
   installGlobalErrorHandlers(target: Window = window): () => void {
     if (this.globalErrorCleanup) return this.globalErrorCleanup;
 
     const onError = (event: ErrorEvent) => {
+      for (const filter of this.windowErrorFilters) {
+        if (filter(event)) {
+          event.preventDefault();
+          return;
+        }
+      }
       const error = event.error ?? {
         message: event.message,
         filename: event.filename,
@@ -496,4 +516,11 @@ export function installFrontendLogging(): () => void {
  */
 export function setExceptionReporter(reporter: ExceptionReporter | undefined): void {
   exceptionReporter = reporter;
+}
+
+/** 注册临时 `window` `error` 过滤器，返回注销函数；供底层 DOM 清理在同步窗口内降级已知框架异常。 */
+export function addWindowErrorFilter(
+  filter: (event: ErrorEvent) => boolean,
+): () => void {
+  return frontendLoggerBridge.addWindowErrorFilter(filter);
 }
