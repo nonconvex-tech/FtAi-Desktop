@@ -164,3 +164,9 @@
     display: none;
   }
 }
+
+/* 区间统计的选区：浅蓝底加细边，只盖主图。取主题色的透明混合，浅色深色共用。 */
+.stock-chart-range-selection {
+  background: color-mix(in oklch, var(--primary) 10%, transparent);
+  border: 1px solid color-mix(in oklch, var(--primary) 45%, transparent);
+}

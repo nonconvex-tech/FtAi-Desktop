@@ -46,6 +46,15 @@ export interface StockChartMarkPopover {
   title: string;
   marks: readonly StockChartMark[];
 }
+type RangeStatsCard = NonNullable<
+  ReturnType<ReturnType<typeof createStockChartModel>["rangeStatsCard"]>
+>;
+/** 区间统计：选区在图上的像素矩形（只盖主图），松手后才有统计框内容。 */
+export interface StockChartRangeStats {
+  rect: { left: number; top: number; width: number; height: number };
+  card: RangeStatsCard | null;
+}
+type GridRect = { x: number; y: number; width: number; height: number };
 export interface StockChartPorts {
   onView(view: StockChartView): void;
   onRange?(range: StockCandleRange): void;
@@ -53,6 +62,7 @@ export interface StockChartPorts {
   onReachStart?(): void;
   onCandleDblclick?(candle: StockCandlestick): void;
   onMarkPopover?(popover: StockChartMarkPopover | null): void;
+  onRangeStats?(state: StockChartRangeStats | null): void;
   /** 只有 Lightweight Charts 基座发：TradingView 风格的图例与价格轴状态。 */
   onTvState?(state: import("./lightweight-charts/controller").TvChartState): void;
 }
@@ -139,6 +149,17 @@ export function createStockChartController(
   let pointerHeld = false;
   let mergedWhileHeld = false;
   let renderedShape = "";
+  // 区间统计的选区按起止时间记（补页往前插入数据后下标会变）。按下时记点下标，拖过 DRAG_THRESHOLD_PX 才算拖选；
+  // 拖动中只画选区，松手才出统计框。
+  let rangeSelection: { start: number; end: number } | null = null;
+  let rangeDragFrom: number | null = null;
+  let rangeDragging = false;
+  let rangeCardOpen = false;
+  // 这次按下是否落在图表画布上（含成交量、副图与坐标轴）：没拖成选区时算点空白处，收起统计框。
+  let rangePressed = false;
+  let publishedRange = "null";
+  // 横向滚轮平移时不足一根的余量，攒够一根再动。
+  let wheelCarry = 0;
   const observed = new Set<Element>();
   let geometry: StockChartGeometry = {
     headerHeight: 0,
@@ -178,6 +199,108 @@ export function createStockChartController(
   function markOut(event: { seriesId?: string }) {
     if (event.seriesId === CANDLE_MARK_SERIES_ID) markPopover.scheduleHide();
   }
+  function mainGridRect(): GridRect | undefined {
+    // ECharts 没有公开取网格矩形的接口；getModel 在类型上是私有的，运行时可用。
+    const ecModel = (
+      chart as unknown as
+        | {
+            getModel(): {
+              getComponent(
+                type: string,
+                index: number,
+              ): { coordinateSystem?: { getRect(): GridRect } } | undefined;
+            };
+          }
+        | undefined
+    )?.getModel();
+    return ecModel?.getComponent("grid", 0)?.coordinateSystem?.getRect();
+  }
+  function axisPixel(index: number): number | null {
+    const value = model.rangeAxisValue(index);
+    if (!chart || value === null) return null;
+    const pixel = chart.convertToPixel({ xAxisIndex: 0 }, value);
+    return Number.isFinite(pixel) ? pixel : null;
+  }
+  /** 算选区矩形与统计框并发给外壳；内容没变就不发，免得每帧重绘都触发 React 更新。 */
+  function publishRange() {
+    if (disposed) return;
+    let state: StockChartRangeStats | null = null;
+    const grid = mainGridRect();
+    if (rangeSelection && grid && chart) {
+      const times = model.rangeTimes();
+      const start = times.indexOf(rangeSelection.start),
+        end = times.indexOf(rangeSelection.end);
+      const x0 = start < 0 ? null : axisPixel(start),
+        x1 = end < 0 ? null : axisPixel(end);
+      if (x0 !== null && x1 !== null) {
+        // 左右边界按一根（一分钟）的宽度对齐：取相邻一点的像素距离的一半。
+        const neighbour = axisPixel(end + 1) ?? axisPixel(start - 1);
+        const half = neighbour === null ? 0 : Math.abs(neighbour - (end + 1 < times.length ? x1 : x0)) / 2;
+        const left = Math.max(grid.x, Math.min(x0, x1) - half);
+        const right = Math.min(grid.x + grid.width, Math.max(x0, x1) + half);
+        const card = rangeCardOpen
+          ? model.rangeStatsCard(rangeSelection.start, rangeSelection.end)
+          : null;
+        // 选区从已加载的第一根开始时往前翻一页取「前一根」。每次重绘都可以再要：翻页器自己挡掉在途、到头与失败退避中的请求，
+        // 所以在途时被挡掉的这次不会丢（那一页落地就有前一根了），失败退避到期后下一次重绘（轮询）再试。
+        if (card?.needsEarlier) ports.onReachStart?.();
+        if (right > left)
+          state = {
+            rect: { left, top: grid.y, width: right - left, height: grid.height },
+            card,
+          };
+      } else if (start < 0 || end < 0) {
+        // 选区那几根已不在数据里（换了数据集）：清掉。
+        rangeSelection = null;
+        rangeCardOpen = false;
+      }
+    }
+    const serialized = JSON.stringify(state);
+    if (serialized === publishedRange) return;
+    publishedRange = serialized;
+    ports.onRangeStats?.(state);
+  }
+  function clearRange() {
+    rangeSelection = null;
+    rangeDragFrom = null;
+    rangeDragging = false;
+    rangeCardOpen = false;
+    publishRange();
+  }
+  function rangeIndexAtPixel(x: number): number | null {
+    if (!chart) return null;
+    return model.rangeIndexAt(chart.convertFromPixel({ xAxisIndex: 0 }, x));
+  }
+  /**
+   * 横向滚轮（触控板左右滑）与 Shift+滚轮平移 K 线。zrender 在 deltaY 为 0 时拿 deltaX 当滚轮量，会把横向滑动当缩放，
+   * 所以在图表容器的捕获阶段先拦下，自己按一根的宽度换算成 dataZoom 平移；纵向滚轮照旧交给 ECharts 缩放。
+   * 平移走 dataZoom 动作，与拖动同一条 datazoom 路径（左边界翻页检查照常）。
+   */
+  function wheel(event: WheelEvent) {
+    if (disposed || !chart || !model.rangeStatsEnabled() || !model.candleZoomEnabled())
+      return;
+    const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+    if (!horizontal && !event.shiftKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const length = model.visibleCandles().length;
+    const visibleWindow = model.currentCandleWindow();
+    const barWidth = Math.abs((axisPixel(1) ?? 0) - (axisPixel(0) ?? 0));
+    if (length < 2 || barWidth <= 0) return;
+    wheelCarry += (horizontal ? event.deltaX : event.deltaY) / barWidth;
+    const step = Math.trunc(wheelCarry);
+    if (step === 0) return;
+    wheelCarry -= step;
+    const span = visibleWindow.end - visibleWindow.start;
+    const start = Math.min(Math.max(visibleWindow.start + step, 0), length - 1 - span);
+    if (start === visibleWindow.start) return;
+    const axisEnd = length - 1;
+    chart.dispatchAction({
+      type: "dataZoom",
+      start: (start / axisEnd) * 100,
+      end: ((start + span) / axisEnd) * 100,
+    });
+  }
   function leave() {
     activeIndex = null;
     keyboardCursorTime = null;
@@ -196,6 +319,7 @@ export function createStockChartController(
   }
   function mousemove(event: { offsetX: number; offsetY: number }) {
     if (disposed || !chart || !props.interactive) return;
+    rangeDragMove(event);
     // 鼠标一动，十字光标交还给 ECharts 跟随指针。
     keyboardCursorTime = null;
     if (activeTooltipHide && activeTooltipHide !== hideTooltip)
@@ -215,8 +339,44 @@ export function createStockChartController(
       tooltipTimer = setTimeout(show, 50);
     }
   }
-  function mousedown(event: { offsetX: number; offsetY: number }) {
+  function mousedown(event: {
+    offsetX: number;
+    offsetY: number;
+    event?: MouseEvent;
+  }) {
     pointerDownAt = { x: event.offsetX, y: event.offsetY };
+    rangeDragFrom = null;
+    rangeDragging = false;
+    rangePressed = true;
+    // 只认主图里的左键按下：成交量与副图、坐标轴上按下不拖选。
+    if (
+      chart &&
+      model.rangeStatsEnabled() &&
+      (event.event?.button ?? 0) === 0 &&
+      chart.containPixel({ gridIndex: 0 }, [event.offsetX, event.offsetY])
+    )
+      rangeDragFrom = rangeIndexAtPixel(event.offsetX);
+  }
+  function rangeDragMove(event: { offsetX: number; offsetY: number }) {
+    if (rangeDragFrom === null || !pointerDownAt) return;
+    if (
+      !rangeDragging &&
+      Math.hypot(
+        event.offsetX - pointerDownAt.x,
+        event.offsetY - pointerDownAt.y,
+      ) <= DRAG_THRESHOLD_PX
+    )
+      return;
+    const index = rangeIndexAtPixel(event.offsetX);
+    const times = model.rangeTimes();
+    if (index === null) return;
+    const start = times[Math.min(rangeDragFrom, index)],
+      end = times[Math.max(rangeDragFrom, index)];
+    if (start === undefined || end === undefined) return;
+    rangeDragging = true;
+    rangeCardOpen = false;
+    rangeSelection = { start, end };
+    publishRange();
   }
   function mouseup(event: { offsetX: number; offsetY: number }) {
     if (
@@ -296,6 +456,14 @@ export function createStockChartController(
   // 松手可能落在图外，所以监听 window；按着期间合并过才补一次整体重绘。
   function pointerRelease() {
     pointerHeld = false;
+    // 拖选松手出统计框；在图上单击（没拖过阈值，主图、成交量、副图或坐标轴都算）是点空白处，收起选区。
+    if (rangeDragging) {
+      rangeCardOpen = true;
+      publishRange();
+    } else if (rangePressed && rangeSelection) clearRange();
+    rangeDragFrom = null;
+    rangeDragging = false;
+    rangePressed = false;
     if (!mergedWhileHeld) return;
     mergedWhileHeld = false;
     render();
@@ -411,6 +579,8 @@ export function createStockChartController(
       chart.on("datazoom", zoom);
       chart.on("mouseover", markHover);
       chart.on("mouseout", markOut);
+      chart.on("finished", publishRange);
+      element.addEventListener("wheel", wheel, { capture: true, passive: false });
       element.addEventListener("mousedown", pointerHold);
       window.addEventListener("mouseup", pointerRelease);
       chart.getZr().on("mousemove", mousemove);
@@ -478,6 +648,18 @@ export function createStockChartController(
       raw = next;
       text = nextText;
       if (sameInput && sameText) return;
+      // 换股票、换周期（含分时天数）时清掉区间统计；实时行情与补页只改数据，选区按时间跟着走。
+      if (
+        rangeSelection &&
+        (resolved.detailName !== props.detailName ||
+          resolved.description !== props.description ||
+          resolved.candleInterval !== props.candleInterval ||
+          resolved.intradayDays !== props.intradayDays ||
+          resolved.series.kind !== props.series.kind)
+      ) {
+        rangeSelection = null;
+        rangeCardOpen = false;
+      }
       props = resolved;
       if (reset) {
         activeIndex = null;
@@ -559,6 +741,12 @@ export function createStockChartController(
           : candles[next.cursor]?.closeTimeMillis ?? null;
       showKeyboardCursor();
     },
+    /** 统计框的 ×、Esc 与点图外空白处：收起选区与统计框。返回原来是否开着，Esc 只在开着时被吃掉。 */
+    closeRangeStats() {
+      const open = rangeSelection !== null;
+      if (open) clearRange();
+      return open;
+    },
     keepMarkPopover: markPopover.enterPopover,
     scheduleMarkHide: markPopover.leavePopover,
     openMarkLink: markPopover.openLink,
@@ -579,6 +767,8 @@ export function createStockChartController(
       chart?.off("datazoom", zoom);
       chart?.off("mouseover", markHover);
       chart?.off("mouseout", markOut);
+      chart?.off("finished", publishRange);
+      geometry.container?.removeEventListener("wheel", wheel, { capture: true });
       geometry.container?.removeEventListener("mousedown", pointerHold);
       window.removeEventListener("mouseup", pointerRelease);
       chart?.getZr().off("mousemove", mousemove);

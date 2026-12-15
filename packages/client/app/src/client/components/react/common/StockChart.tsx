@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { IconCamera, IconCheck, IconChevronDown, IconHelpCircle, IconLoader2 } from "@tabler/icons-react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { IconCamera, IconCheck, IconChevronDown, IconHelpCircle, IconLoader2, IconX } from "@tabler/icons-react";
 import type { StockChartPriceScaleMode, StockChartProps } from "@ftai/plugin-sdk/app";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
@@ -8,6 +8,7 @@ import { STOCK_CANDLE_RANGES } from "@/lib/stock-chart-data";
 import {
   createStockChartController,
   type StockChartMarkPopover,
+  type StockChartRangeStats,
 } from "@/components/shared/stock-chart/controller";
 import { createKLineChartController } from "@/components/shared/stock-chart/klinecharts/controller";
 import {
@@ -85,6 +86,8 @@ function StockChartBody(props: StockChartProps) {
     null,
   );
   const [range, setRange] = useState(props.candleRange ?? "recent60");
+  const [rangeStats, setRangeStats] = useState<StockChartRangeStats | null>(null);
+  const rangeCard = useRef<HTMLDivElement>(null);
   // TradingView 基座的外壳状态：图例、价格轴模式（% / log，调用方不保存时也能在本图切换）与截图后的「已复制」。
   const tv = props.engine === "lightweightCharts";
   const [tvState, setTvState] = useState<TvChartState | null>(null);
@@ -131,6 +134,7 @@ function StockChartBody(props: StockChartProps) {
         onCandleDblclick: (candle) =>
           callbacks.current.onCandleDblclick?.(candle),
         onMarkPopover: setMarkPopover,
+        onRangeStats: setRangeStats,
         onTvState: setTvState,
       },
     );
@@ -155,6 +159,40 @@ function StockChartBody(props: StockChartProps) {
     if (current) setRange(current.range());
     current?.syncHeaders();
   });
+  const rangeCardOpen = !!rangeStats?.card;
+  /** 收起区间统计；返回原来是否开着。只有 ECharts 控制器有区间统计。 */
+  const closeRangeStats = () => {
+    const current = controller.current;
+    return !!current && "closeRangeStats" in current && current.closeRangeStats();
+  };
+  // 统计框开着时：Esc 先关统计框（捕获阶段拦下，K 线外壳不会再拿它取消十字光标），点图与统计框以外的地方也关。
+  // 图里的单击（含成交量、副图与坐标轴）与重新拖选由控制器处理。
+  useEffect(() => {
+    if (!rangeCardOpen) return;
+    const close = closeRangeStats;
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (close()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    const pointerdown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (
+        target &&
+        (rangeCard.current?.contains(target) || container.current?.contains(target))
+      )
+        return;
+      close();
+    };
+    window.addEventListener("keydown", keydown, true);
+    document.addEventListener("pointerdown", pointerdown, true);
+    return () => {
+      window.removeEventListener("keydown", keydown, true);
+      document.removeEventListener("pointerdown", pointerdown, true);
+    };
+  }, [rangeCardOpen]);
   const showRange =
     view?.showCandleRange ??
     (props.detail && !props.compact && props.series.kind === "candlesticks");
@@ -561,6 +599,16 @@ function StockChartBody(props: StockChartProps) {
           ))}
         </div>
       )}
+      {rangeStats && (
+        <RangeStatsOverlay
+          state={rangeStats}
+          offsetTop={container.current?.offsetTop ?? 0}
+          width={shell.current?.clientWidth ?? 0}
+          height={container.current?.clientHeight ?? 0}
+          cardRef={rangeCard}
+          onClose={closeRangeStats}
+        />
+      )}
       <div
         ref={container}
         className={`stock-chart relative isolate min-h-0 w-full ${props.fill ? "min-h-0 flex-1" : "h-full"} ${view?.showDetailEmpty ? "invisible" : ""}`}
@@ -671,4 +719,104 @@ function TvClock({
     hourCycle: "h23",
   }).format(now);
   return <span className="stock-chart-tv-clock px-1">{format(time)}</span>;
+}
+
+const RANGE_CARD_WIDTH = 288;
+const RANGE_CARD_GAP = 8;
+/**
+ * 区间统计的选区底色（只盖主图）与统计框。统计框贴在选区左侧，放不下就右侧，两边都放不下放到主图下方；
+ * 下方也放不下（图太矮，会伸出图外被相邻的图盖住）时叠在主图顶部。坐标是相对图表画布的，加上画布在外壳里的 offsetTop。
+ */
+function RangeStatsOverlay({
+  state,
+  offsetTop,
+  width,
+  height,
+  cardRef,
+  onClose,
+}: {
+  state: StockChartRangeStats;
+  offsetTop: number;
+  width: number;
+  height: number;
+  cardRef: RefObject<HTMLDivElement>;
+  onClose(): void;
+}) {
+  const { t } = useCoreMessages(),
+    closeLabel = t("stockChart.rangeStats.close");
+  const { rect, card } = state;
+  const right = rect.left + rect.width;
+  const [cardHeight, setCardHeight] = useState(0);
+  useLayoutEffect(() => {
+    setCardHeight(cardRef.current?.offsetHeight ?? 0);
+  }, [card, cardRef]);
+  const below = rect.top + rect.height + RANGE_CARD_GAP;
+  const placement =
+    rect.left - RANGE_CARD_GAP - RANGE_CARD_WIDTH >= 0
+      ? { left: rect.left - RANGE_CARD_GAP - RANGE_CARD_WIDTH, top: rect.top + RANGE_CARD_GAP }
+      : right + RANGE_CARD_GAP + RANGE_CARD_WIDTH <= width
+        ? { left: right + RANGE_CARD_GAP, top: rect.top + RANGE_CARD_GAP }
+        : {
+            left: Math.max(0, Math.min(rect.left, width - RANGE_CARD_WIDTH)),
+            top: below + cardHeight <= height ? below : rect.top + RANGE_CARD_GAP,
+          };
+  return (
+    <>
+      <div
+        className="stock-chart-range-selection pointer-events-none absolute z-[1]"
+        style={{ left: rect.left, top: offsetTop + rect.top, width: rect.width, height: rect.height }}
+        aria-hidden
+      />
+      {card && (
+        <div
+          ref={cardRef}
+          role="dialog"
+          aria-label={`${card.title} ${card.span}`}
+          className="surface-card glass-panel absolute z-[5] rounded-md px-3 py-2.5 text-xs text-popover-foreground"
+          style={{ left: placement.left, top: offsetTop + placement.top, width: RANGE_CARD_WIDTH }}
+          onMouseDown={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
+          <div className="mb-2 flex items-center gap-2">
+            <span className="font-semibold text-foreground">{card.title}</span>
+            <span className="min-w-0 flex-1 truncate text-muted-foreground tabular-nums">{card.span}</span>
+            <Button
+              variant="ghost"
+              size="icon-2xs"
+              className="text-muted-foreground"
+              aria-label={closeLabel}
+              title={closeLabel}
+              onClick={onClose}
+            >
+              <IconX aria-hidden />
+            </Button>
+          </div>
+          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 tabular-nums">
+            {card.items.map((item) => (
+              <div key={item.label} className="flex items-baseline justify-between gap-2">
+                <span className="text-muted-foreground">{item.label}</span>
+                <span className={item.className}>{item.value}</span>
+              </div>
+            ))}
+            {card.candleCounts && (
+              <>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-muted-foreground">{t("stockChart.rangeStats.upDown")}</span>
+                  <span>
+                    <span className="text-market-up">{card.candleCounts.up}</span>
+                    <span className="text-muted-foreground"> / </span>
+                    <span className="text-market-down">{card.candleCounts.down}</span>
+                  </span>
+                </div>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-muted-foreground">{t("stockChart.rangeStats.flat")}</span>
+                  <span className="text-foreground">{card.candleCounts.flat}</span>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </>
+  );
 }

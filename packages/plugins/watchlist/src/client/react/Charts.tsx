@@ -351,7 +351,10 @@ export function Chart(props: ChartProps) {
             previousClose={
               intraday && quote ? intradayReferenceClose(quote.close, quote.change, quote.prev_close) : null
             }
-            floatShares={intraday ? null : props.security?.float_a_shares}
+            // 区间统计：换手率要流通股本（拿不到就不显示）；均价只有指数不显示，与分时均价线同一规则。
+            floatShares={props.security?.float_a_shares}
+            averagePrice={showsIntradayVwap(quote)}
+            rangeStats={!props.grid}
             showIntradayVwap={intraday && showsIntradayVwap(quote)}
             gridNavigation={props.grid}
             interactive={props.interactive ?? true}

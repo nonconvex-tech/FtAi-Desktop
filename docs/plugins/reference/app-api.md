@@ -248,6 +248,8 @@ interface StockChartCandle {
 | `engine?`                                      | 绘制详情 K 线（`detail`、`fill` 且不 `compact`，含 `gridNavigation` 的只读格子）的图表库：`echarts`（缺省）、`klinecharts` 或 `lightweightCharts`（TradingView Lightweight Charts），其余图都用 `echarts` |
 | `chartStyle?`                                  | `lightweightCharts` 主图的画法：`candles`（缺省）、`hollowCandles`、`bars`、`line`、`area` 或 `baseline` |
 | `priceScaleMode?`、`onPriceScaleModeChange?`   | `lightweightCharts` 主图价格轴：`normal`（缺省）、`percentage` 或 `logarithmic`；图下方的开关经回调回报，由调用方保存 |
+| `rangeStats?`                                  | 区间统计：在详情图主图上拖选一段，松开弹出统计框（涨跌、振幅、成交量额等）；开启后 K 线的左键拖动不再平移，改用触控板左右滑、Shift+滚轮与方向键平移。只对 `echarts` 生效，六宫格与 `compact` 图不生效 |
+| `averagePrice?`                                | 均价（成交额 ÷ 成交量）对这个品种有没有意义，缺省 `true`；指数传 `false`，区间统计不显示均价。换手率另看 `floatShares`，没有流通股本时不显示 |
 
 画线属性只用于 KLineChart 的 K 线。调用方拥有保存、工具栏和撤销历史。
 

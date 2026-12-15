@@ -61,6 +61,8 @@ import {
   calculateCandlestickAmplitudePercent,
   isDedicatedCandlestickDetail,
   calculateTurnoverRate,
+  calculateRangeStats,
+  type StockRangeBar,
   calculateIntradayMacd,
   calculateMacdCrosses,
   calculateIntradayIndicatorLines,
@@ -438,6 +440,16 @@ export function createStockChartModel(
   );
   const candleStart = memo(() => Math.max(0, Math.floor(props.candleWarmup)));
   const candleZoomEnabled = memo(() => isCandleZoomEnabled(props));
+  // 区间统计只在可交互的详情主图上开：六宫格（gridNavigation）、列表小图与两日图不加。
+  const rangeStatsEnabled = memo(
+    () =>
+      props.rangeStats &&
+      props.detail &&
+      !props.compact &&
+      props.interactive &&
+      !props.gridNavigation &&
+      !props.twoDay,
+  );
   // 映射只随数据或筛选变化更新；指标继续消费完整序列，悬浮与绘图统一使用原始索引。
   const visibleCandleIndices = memo(() =>
     candleRangeIndices(
@@ -2427,7 +2439,8 @@ export function createStockChartModel(
           Math.max(visible.length - 1, 0),
         ),
         zoomOnMouseWheel: true,
-        moveOnMouseMove: true,
+        // 开了区间统计时左键拖动留给拖选，平移改由横向滚轮、Shift+滚轮与方向键（见 controller 的 wheel）。
+        moveOnMouseMove: !rangeStatsEnabled(),
         moveOnMouseWheel: false,
         // 默认节流 100ms 时，拖动中按旧轴算出的窗口会晚于补页的重绘才派发，把平移过的窗口按旧百分比覆盖回去（视野跳一页）；
         // 不节流则每次拖动当场派发，补页重绘之后的事件都按新轴计算。
@@ -2971,6 +2984,141 @@ export function createStockChartModel(
     return option;
   }
 
+  /** 横轴上第 index 个点的时间：分时点时间、可见 K 线收盘时间。区间统计按时间记选区，补页插入数据后仍对得上。 */
+  const rangeTimes = memo(() =>
+    props.series.kind === "intraday"
+      ? sortedIntradayPoints().map((point) => point.timeMillis)
+      : visibleCandles().map((candle) => candle.closeTimeMillis),
+  );
+  // 多日分时的横轴是槽位：点下标 → 槽位，与 multiDayPointIndexBySlot 相反。
+  const multiDaySlotByPointIndex = memo(() => {
+    const result = new Map<number, number>();
+    multiDayPointIndexBySlot().forEach((index, slot) => result.set(index, slot));
+    return result;
+  });
+  /** 第 index 个点在横轴上的值，给 convertToPixel 用；多日分时里不在展示日的点没有位置。 */
+  function rangeAxisValue(index: number): number | null {
+    if (props.series.kind === "candlesticks") return index;
+    if (multiDayIntraday()) return multiDaySlotByPointIndex().get(index) ?? null;
+    const point = sortedIntradayPoints()[index];
+    return point ? buildIntradayChartData([point], true)[0]![0] : null;
+  }
+  function rangeIndexAt(axisValue: unknown): number | null {
+    if (props.series.kind === "intraday") return nearestIntradayIndex(axisValue);
+    const length = visibleCandles().length;
+    const value = Number(axisValue);
+    if (!Number.isFinite(value) || length === 0) return null;
+    return Math.min(Math.max(Math.round(value), 0), length - 1);
+  }
+  /** 统计框标题的时间格式，按界面语言出（取 locale 的日期语序与分隔符）；只在要年份或要日期时多带这几段。 */
+  const rangeFormatters = memo(() => {
+    const make = (options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat(locale, { timeZone: "Asia/Shanghai", hourCycle: "h23", ...options });
+    const day = { month: "2-digit", day: "2-digit" } as const,
+      time = { hour: "2-digit", minute: "2-digit" } as const;
+    return {
+      day: make(day),
+      dayWithYear: make({ year: "numeric", ...day }),
+      time: make(time),
+      dayTime: make({ ...day, ...time }),
+      dayTimeWithYear: make({ year: "numeric", ...day, ...time }),
+      // 只用来判断是否同年、同日，不展示。
+      key: make({ year: "numeric", ...day }),
+    };
+  });
+  /** 统计框标题的时间：日及以上周期写月日（跨年带年），分钟级与分时写时分（跨天前面带月日，跨年再带年）。 */
+  function rangeTimeLabels(start: number, end: number): [string, string] {
+    const formatters = rangeFormatters();
+    const year = (time: number) =>
+      formatters.key.formatToParts(time).find((part) => part.type === "year")?.value;
+    const sameYear = year(start) === year(end);
+    const sameDay = formatters.key.format(start) === formatters.key.format(end);
+    const minutes =
+      props.series.kind === "intraday" ||
+      (!!props.candleInterval && isMinuteInterval(props.candleInterval));
+    const formatter = !minutes
+      ? sameYear ? formatters.day : formatters.dayWithYear
+      : sameDay ? formatters.time : sameYear ? formatters.dayTime : formatters.dayTimeWithYear;
+    return [formatter.format(start), formatter.format(end)];
+  }
+  /**
+   * 选区 [startTime, endTime] 的统计框内容。起始价取选区前一个周期的收盘：分时第一分钟之前取昨收（多日取第一日昨收）；
+   * K 线前一根还没加载时先用首根开盘价，并标 needsEarlier，由控制器往前翻一页，数据到了重算（翻到上市首日就一直是首根开盘）。
+   */
+  function rangeStatsCard(startTime: number, endTime: number) {
+    const times = rangeTimes();
+    const start = times.indexOf(startTime),
+      end = times.indexOf(endTime);
+    if (start < 0 || end < start) return null;
+    let bars: StockRangeBar[];
+    let startPrice: Decimal | null | undefined;
+    let needsEarlier = false;
+    if (props.series.kind === "intraday") {
+      const points = sortedIntradayPoints().slice(start, end + 1);
+      bars = points.map((point) => ({
+        high: point.price,
+        low: point.price,
+        close: point.price,
+        volume: point.volume,
+        turnover: point.turnover,
+      }));
+      startPrice =
+        start > 0 ? sortedIntradayPoints()[start - 1]!.price : intradayReferenceClose();
+    } else {
+      const candles = visibleCandles().slice(start, end + 1);
+      bars = candles;
+      // 预热段的 K 线不在横轴上，但也是「前一根」，所以在完整序列里找。
+      const all = sortedCandles();
+      const previous = all[all.indexOf(candles[0]!) - 1];
+      if (previous) startPrice = previous.close;
+      else {
+        startPrice = candles[0]!.open;
+        needsEarlier = true;
+      }
+    }
+    if (!startPrice) return null;
+    const stats = calculateRangeStats(bars, startPrice, props.floatShares);
+    if (!stats) return null;
+    const vs = (value: Decimal) => movementClass(value.cmp(stats.startPrice));
+    const price = (value: Decimal | null) => formatHeaderDecimal(value);
+    const item = (key: string, value: string, className = "text-foreground") => ({
+      label: t(`stockChart.rangeStats.labels.${key}`),
+      value,
+      className,
+    });
+    const [from, to] = rangeTimeLabels(startTime, endTime);
+    const candles = props.series.kind === "candlesticks";
+    // 均价由调用方说有没有意义（指数没有，ETF、基金与个股都有）；换手率要流通股本，拿不到（如指数）就不显示。
+    const average = props.averagePrice,
+      shares = !!props.floatShares;
+    const items = [
+      item("start", price(stats.startPrice)),
+      item("end", price(stats.endPrice), vs(stats.endPrice)),
+      item("change", formatHeaderDecimal(stats.change), movementClass(stats.change.toNumber())),
+      item("changePercent", formatHeaderPercent(stats.changePercent), movementClass(stats.changePercent)),
+      item("high", price(stats.high), vs(stats.high)),
+      item("low", price(stats.low), vs(stats.low)),
+      item("amplitude", formatHeaderPercent(stats.amplitudePercent)),
+      ...(average ? [item("average", price(stats.averagePrice), stats.averagePrice ? vs(stats.averagePrice) : undefined)] : []),
+      item("volume", formatHeaderDecimal(stats.volume, true)),
+      item("turnover", formatHeaderDecimal(stats.turnover, true)),
+      ...(shares
+        ? [item("turnoverRate", stats.turnoverRate ? percentFormatter().format(stats.turnoverRate.toNumber()) : t("stockChart.header.placeholder"))]
+        : []),
+    ];
+    return {
+      title: t("stockChart.rangeStats.title"),
+      span: t("stockChart.rangeStats.span", {
+        start: from,
+        end: to,
+        count: t(candles ? "stockChart.rangeStats.bars" : "stockChart.rangeStats.minutes", { count: stats.count }, stats.count),
+      }),
+      items,
+      candleCounts: candles ? { up: stats.up, down: stats.down, flat: stats.flat } : null,
+      needsEarlier,
+    };
+  }
+
   function nearestIntradayIndex(axisValue: unknown): number | null {
     const target =
       typeof axisValue === "number" ? axisValue : Number(axisValue);
@@ -3035,6 +3183,11 @@ export function createStockChartModel(
       ),
     axisPointerDataIndex,
     candleZoomEnabled,
+    rangeStatsEnabled,
+    rangeTimes,
+    rangeAxisValue,
+    rangeIndexAt,
+    rangeStatsCard,
     keyboardEnabled,
     visibleCandles,
     currentCandleWindow,

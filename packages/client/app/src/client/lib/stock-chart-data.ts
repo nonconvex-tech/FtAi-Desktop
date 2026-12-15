@@ -1426,3 +1426,86 @@ export function calculateStockIndicators(
   if (selected.has("DMA")) panes.push({ indicator: "DMA", lines: calculateDma(values) });
   return { overlays, volumeOverlays, panes };
 }
+
+/** 区间统计的一根：K 线带开盘价（数阳线阴线），分时点只有价格，最高最低都取它。 */
+export interface StockRangeBar {
+  open?: Decimal;
+  high: Decimal;
+  low: Decimal;
+  close: Decimal;
+  volume: Decimal;
+  turnover: Decimal;
+}
+export interface StockRangeStats {
+  count: number;
+  startPrice: Decimal;
+  endPrice: Decimal;
+  change: Decimal;
+  /** 起始价不为正时为 null。 */
+  changePercent: number | null;
+  high: Decimal;
+  low: Decimal;
+  amplitudePercent: number | null;
+  /** 成交额 ÷ 成交股数，是实际成交价、不复权；量为 0 时为 null。 */
+  averagePrice: Decimal | null;
+  /** 成交量（手）与成交额，选区内求和。 */
+  volume: Decimal;
+  turnover: Decimal;
+  /** 成交量 ÷ 流通股本，没有流通股本（指数）时为 null。 */
+  turnoverRate: Decimal | null;
+  up: number;
+  down: number;
+  flat: number;
+}
+
+/**
+ * 区间统计：起始价由调用方给（选区前一个周期的收盘，分时第一分钟前取昨收；前面没有数据时取首根开盘），
+ * 终止价取末根收盘。涨跌幅、振幅都对起始价算，所以整天或整段选中时与行情涨跌幅一致。
+ */
+export function calculateRangeStats(
+  bars: readonly StockRangeBar[],
+  startPrice: Decimal,
+  floatShares: Decimal | null | undefined,
+): StockRangeStats | null {
+  const last = bars[bars.length - 1];
+  if (!last) return null;
+  let high = bars[0]!.high,
+    low = bars[0]!.low,
+    volume = new Decimal(0),
+    turnover = new Decimal(0),
+    up = 0,
+    down = 0,
+    flat = 0;
+  for (const bar of bars) {
+    if (bar.high.gt(high)) high = bar.high;
+    if (bar.low.lt(low)) low = bar.low;
+    volume = volume.add(bar.volume);
+    turnover = turnover.add(bar.turnover);
+    if (bar.open) {
+      const order = bar.close.cmp(bar.open);
+      if (order > 0) up++;
+      else if (order < 0) down++;
+      else flat++;
+    }
+  }
+  const base = startPrice.gt(0) ? startPrice : null;
+  const percent = (value: Decimal) => (base ? value.div(base).mul(100).toNumber() : null);
+  const change = last.close.sub(startPrice);
+  return {
+    count: bars.length,
+    startPrice,
+    endPrice: last.close,
+    change,
+    changePercent: percent(change),
+    high,
+    low,
+    amplitudePercent: percent(high.sub(low)),
+    averagePrice: calculateCandlestickAveragePrice({ turnover, volume }),
+    volume,
+    turnover,
+    turnoverRate: calculateTurnoverRate(volume, floatShares),
+    up,
+    down,
+    flat,
+  };
+}

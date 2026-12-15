@@ -22,6 +22,8 @@ export interface StockChartInput extends StockChartDrawingProps {
   series: StockSeries;
   previousClose?: Decimal | null;
   floatShares?: Decimal | null;
+  /** 均价对这个品种有没有意义：指数传 false，区间统计不显示均价。缺省 true。 */
+  averagePrice?: boolean;
   description: string;
   compact?: boolean;
   /** 自选列表两日图复用分时点模型，并按首日收盘基准标注次日涨跌。 */
@@ -73,11 +75,14 @@ export interface StockChartInput extends StockChartDrawingProps {
   priceScaleMode?: StockChartPriceScaleMode;
   /** 价格小数位数，缺省 2；ETF 传 3。 */
   pricePrecision?: number;
+  /** 详情图左键拖选一段、松开弹区间统计；K 线的左键拖动随之不再平移。只对 ECharts 基座生效。 */
+  rangeStats?: boolean;
 }
 const defaults = {
   previousClose: null,
   pricePrecision: 2,
   floatShares: null,
+  averagePrice: true,
   compact: false,
   twoDay: false,
   intradayDays: 1,
@@ -103,6 +108,7 @@ const defaults = {
   candleMarks: [] as readonly StockChartMark[],
   chartStyle: "candles" as StockChartStyle,
   priceScaleMode: "normal" as StockChartPriceScaleMode,
+  rangeStats: false,
 };
 export type ResolvedStockChartInput = Required<
   Omit<
@@ -161,7 +167,7 @@ export type IndicatorInfoKey =
   | IntradayPane;
 export interface StockChartText {
   locale: string;
-  t(key: string, params?: Record<string, unknown>): string;
+  t(key: string, params?: Record<string, unknown>, plural?: number): string;
 }
 export interface StockChartGeometry {
   container?: HTMLDivElement;

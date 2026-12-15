@@ -202,6 +202,8 @@ export interface StockChartProps extends StockChartDrawingProps {
   pricePrecision?: number | undefined;
   /** 流通股本，算换手率用。 */
   floatShares?: Decimal | null | undefined;
+  /** 均价（成交额 ÷ 成交量）对这个品种有没有意义，缺省 `true`；指数传 `false`。目前用于区间统计的均价一项。 */
+  averagePrice?: boolean | undefined;
   /** 列表里的小图：不画坐标轴与十字线。 */
   compact?: boolean | undefined;
   /** 两日分时，按首日收盘标注次日涨跌。 */
@@ -260,6 +262,8 @@ export interface StockChartProps extends StockChartDrawingProps {
   /** 主图价格轴模式，只对 `lightweightCharts` 生效，缺省 `normal`；图下方的 % / log 开关经 `onPriceScaleModeChange` 回报，由调用方保存。 */
   priceScaleMode?: StockChartPriceScaleMode | undefined;
   onPriceScaleModeChange?(mode: StockChartPriceScaleMode): void;
+  /** 区间统计：在详情图主图上按住左键拖选一段，松开弹出统计框；K 线的左键拖动随之不再平移，改用触控板左右滑、Shift+滚轮与方向键平移。只对 `echarts` 生效（分时总是 `echarts`），六宫格（`gridNavigation`）与 `compact` 图不生效。 */
+  rangeStats?: boolean | undefined;
 }
 
 /** K 线顶部的外部事件标记（如除权除息）。 */

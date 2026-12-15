@@ -50,6 +50,7 @@ import {
   compressIntradayTimestamp,
   expandIntradayTimestamp,
   calculateMacdCrosses,
+  calculateRangeStats,
 } from "@/lib/stock-chart-data";
 
 function indicatorCandle(
@@ -948,4 +949,28 @@ test("MACD 金叉死叉记在 DIF−DEA 变号的那一根，贴着 0 和缺值�
     { index: 6, kind: "death" },
     { index: 8, kind: "golden" },
   ]);
+});
+
+test("range stats measure against the bar before the selection", () => {
+  const d = (value: number) => new Decimal(value);
+  const bar = (open: number, high: number, low: number, close: number) => ({
+    open: d(open), high: d(high), low: d(low), close: d(close), volume: d(100), turnover: d(100 * 100 * close),
+  });
+  const stats = calculateRangeStats([bar(10, 11, 9, 10.5), bar(10.5, 12, 10, 10), bar(10, 10, 10, 10)], d(10), d(30_000))!;
+  expect(stats.count).toBe(3);
+  expect(stats.change.toNumber()).toBe(0);
+  expect(stats.changePercent).toBe(0);
+  expect(stats.high.toNumber()).toBe(12);
+  expect(stats.low.toNumber()).toBe(9);
+  expect(stats.amplitudePercent).toBe(30);
+  expect(stats.volume.toNumber()).toBe(300);
+  expect(stats.averagePrice!.toDecimalPlaces(4).toNumber()).toBe(10.1667);
+  expect(stats.turnoverRate!.toNumber()).toBe(1);
+  expect([stats.up, stats.down, stats.flat]).toEqual([1, 1, 1]);
+  // 分时点没有开盘价，不数阳线阴线；没有流通股本（指数）时换手率为空。
+  const intraday = calculateRangeStats([{ high: d(5), low: d(5), close: d(5), volume: d(1), turnover: d(500) }], d(4), null)!;
+  expect(intraday.changePercent).toBe(25);
+  expect(intraday.turnoverRate).toBeNull();
+  expect([intraday.up, intraday.down, intraday.flat]).toEqual([0, 0, 0]);
+  expect(calculateRangeStats([], d(1), null)).toBeNull();
 });
