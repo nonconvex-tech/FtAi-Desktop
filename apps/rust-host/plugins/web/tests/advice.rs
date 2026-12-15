@@ -167,10 +167,10 @@ fn fallbacks_of_counts_deferred_tools_and_respects_restrict() {
     let ctx = app.context().clone();
     let registry = Arc::new(ToolRegistry::default());
     registry
-        .register_deferred(&ctx, None, named("browser_open"))
+        .register_deferred(&ctx, None, "browser", named("browser_open"))
         .unwrap();
     registry
-        .register_deferred(&ctx, None, named("web_search"))
+        .register_deferred(&ctx, None, "web-search", named("web_search"))
         .unwrap();
     registry
         .restrict(
