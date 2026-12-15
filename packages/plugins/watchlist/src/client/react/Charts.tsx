@@ -21,7 +21,7 @@ import { isMinuteInterval, marketOfSymbol, type SecurityInfo, type StockInterval
 import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 import { latestIntradayDay } from "../lib/multi-day-intraday.ts";
 import type { WatchlistIntradayDays } from "./ui-state.ts";
-import { intradayReferenceClose, isBeforeOpen, showsIntradayVwap, type IntradayQuote } from '../lib/intraday-quote.ts';
+import { finiteDecimal, intradayReferenceClose, isBeforeOpen, showsIntradayVwap, type IntradayQuote } from '../lib/intraday-quote.ts';
 import { watchlistPriceDigits } from '../lib/watchlist-format.ts';
 import {
   useEnvironment,
@@ -391,8 +391,8 @@ export function Chart(props: ChartProps) {
             previousClose={
               intraday && quote ? intradayReferenceClose(quote.close, quote.change, quote.prev_close) : null
             }
-            // 区间统计：换手率要流通股本（拿不到就不显示）；均价只有指数不显示，与分时均价线同一规则。
-            floatShares={props.security?.float_a_shares}
+            // 六宫格从列表报价读取流通股本，详情页的分时区间统计也需要股本。
+            floatShares={props.security?.float_a_shares ?? finiteDecimal(props.quote?.float_a_shares)}
             averagePrice={showsIntradayVwap(quote)}
             rangeStats={!props.grid}
             overlays={overlays}

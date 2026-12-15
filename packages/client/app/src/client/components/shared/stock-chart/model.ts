@@ -841,8 +841,23 @@ export function createStockChartModel(
         color: lineColorVar(line.indicator, line.line),
       },
     }));
-    const summaryItems = dedicatedCandlestickDetail()
-      ? [
+      // 详情与紧凑多图共用周期和复权标签。
+      const periodItems: DetailHeaderItem[] = [
+        ...(props.detailPeriod
+          ? [headerItem(undefined, props.detailPeriod, "font-medium text-foreground")]
+          : []),
+        ...(props.detailAdjust
+          ? [
+              headerItem(
+                undefined,
+                t(`stockChart.header.adjust.${props.detailAdjust}`),
+                "text-muted-foreground",
+              ),
+            ]
+          : []),
+      ];
+      if (dedicatedCandlestickDetail()) {
+        const summaryItems = [
           headerItem(
             t("stockChart.header.candleLabels.close"),
             formatHeaderDecimal(candle.close),
@@ -885,44 +900,7 @@ export function createStockChartModel(
             t("stockChart.header.candleLabels.turnover"),
             formatHeaderDecimal(candle.turnover, true),
           ),
-        ]
-      : [
-          headerItem(
-            t("stockChart.header.labels.close"),
-            formatHeaderDecimal(candle.close),
-            movement,
-          ),
-          headerItem(t("stockChart.header.labels.amplitude"), change, movement),
-          headerItem(
-            t("stockChart.header.labels.volume"),
-            formatHeaderDecimal(candle.volume, true),
-          ),
-          headerItem(
-            t("stockChart.header.labels.turnoverRate"),
-            formatTurnoverRate(candle.volume),
-          ),
-          headerItem(
-            t("stockChart.header.labels.turnover"),
-            formatHeaderDecimal(candle.turnover, true),
-          ),
         ];
-      // 详情 K 线头部按收/幅/开/高/低/均/量/换/振/额可换行排布，避免窄屏在数字中间硬切；
-      // 紧凑多图（四周期格/六宫格/行情分栏）采用单行「周期 + 复权 + 收 + 幅 + 日期」，保持克制清晰、不加底色胶囊。
-      const periodItems: DetailHeaderItem[] = [
-        ...(props.detailPeriod
-          ? [headerItem(undefined, props.detailPeriod, "font-medium text-foreground")]
-          : []),
-        ...(props.detailAdjust
-          ? [
-              headerItem(
-                undefined,
-                t(`stockChart.header.adjust.${props.detailAdjust}`),
-                "text-muted-foreground",
-              ),
-            ]
-          : []),
-      ];
-      if (dedicatedCandlestickDetail()) {
         return {
           mainIndicatorInfoKey:
             indicators.length > 0
@@ -948,50 +926,45 @@ export function createStockChartModel(
           ],
         };
       }
-      const compactSecondRow: DetailHeaderItem[] = [
-        ...(props.gridNavigation
-          ? [
-              headerItem(
-                undefined,
-                props.detailName || props.description,
-                "font-semibold text-foreground",
-              ),
-            ]
-          : []),
-        ...overlayHeaderItems(index),
-        ...indicators,
-      ];
+      // 六宫格给名称独留一行。窄格把日期移到名称下方，极窄时周期和复权也随日期下移，
+      // 优先保留同一根 K 线的收盘价、涨跌幅和换手率。各项仍允许整体折行，兼容长数值和英文。
+      const grid = props.gridNavigation;
+      const width = geometry.container?.clientWidth ?? 0;
+      const moveDate = grid && width < 360;
+      const movePeriod = grid && width < 280;
+      const date = headerItem(
+        undefined,
+        candleTimeFormatter().format(candle.closeTimeMillis),
+        "text-muted-foreground",
+      );
+      const rows: DetailHeaderRow[] = [{
+        wrap: grid,
+        items: [
+          ...(movePeriod ? [] : periodItems),
+          headerItem(undefined, formatHeaderDecimal(candle.close), `font-semibold ${movement}`),
+          headerItem(undefined, formatHeaderPercent(changePercent), movement),
+        ],
+      }];
+      if (grid) {
+        rows[0]!.items.push(headerItem(
+          t("stockChart.header.labels.turnoverRate"),
+          formatTurnoverRate(candle.volume),
+        ));
+        rows.push({
+          wrap: true,
+          items: [headerItem(undefined, props.detailName || props.description, "font-semibold text-foreground")],
+        });
+      }
+      if (moveDate) rows.push({ wrap: true, items: [...(movePeriod ? periodItems : []), date] });
+      else rows[0]!.items.push(date);
+      const extraItems = [...overlayHeaderItems(index), ...indicators];
+      if (extraItems.length) rows.push({ wrap: true, items: extraItems });
       return {
         mainIndicatorInfoKey:
           indicators.length > 0
             ? mainIndicatorInfoKey(indicatorData().overlays[0]!) ?? undefined
             : undefined,
-        rows: [
-          {
-            wrap: false,
-            items: [
-              ...periodItems,
-              headerItem(
-                undefined,
-                formatHeaderDecimal(candle.close),
-                `font-semibold ${movement}`,
-              ),
-              headerItem(
-                undefined,
-                formatHeaderPercent(changePercent),
-                movement,
-              ),
-              headerItem(
-                undefined,
-                candleTimeFormatter().format(candle.closeTimeMillis),
-                "text-muted-foreground",
-              ),
-            ],
-          },
-          ...(compactSecondRow.length > 0
-            ? [{ wrap: true, items: compactSecondRow }]
-            : []),
-        ],
+        rows,
       };
   };
 

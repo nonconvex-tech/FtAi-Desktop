@@ -8,10 +8,11 @@ export interface IntradayQuote {
   close?: DecimalInput
   change?: DecimalInput
   prev_close?: DecimalInput
+  float_a_shares?: DecimalInput
   type?: unknown
 }
 
-function finiteDecimal(value: DecimalInput): Decimal | null {
+export function finiteDecimal(value: DecimalInput): Decimal | null {
   if (value === null || value === undefined) return null
   try {
     const decimal = new Decimal(value)

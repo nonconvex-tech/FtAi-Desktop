@@ -354,7 +354,7 @@ function StockChartBody(props: StockChartProps) {
                   <span>{item.value}</span>
                 </span>
               ))}
-              {rowIndex === 1 &&
+              {rowIndex === view.detailHeader!.rows.length - 1 &&
                 view.detailHeader?.mainIndicatorInfoKey &&
                 help(view.detailHeader?.mainIndicatorInfoKey)}
             </div>

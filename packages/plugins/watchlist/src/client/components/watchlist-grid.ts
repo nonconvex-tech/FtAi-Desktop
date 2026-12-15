@@ -10,7 +10,7 @@ export const WATCHLIST_GRID_WHEEL_NOTCH = 100
 const WHEEL_LINE_HEIGHT = 16
 
 /** 六宫格一格需要的字段：名称、昨收推算与是否指数；自选列表项与市场页的指数都能给出。 */
-export type WatchlistGridItem = Pick<WatchlistItem, 'symbol' | 'name' | 'close' | 'change' | 'prev_close' | 'type'>
+export type WatchlistGridItem = Pick<WatchlistItem, 'symbol' | 'name' | 'close' | 'change' | 'prev_close' | 'type' | 'float_a_shares'>
 
 export type WatchlistGridDirection = 'left' | 'right' | 'up' | 'down'
 
