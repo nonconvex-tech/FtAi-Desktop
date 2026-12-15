@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   type StockChartCandle,
   type StockChartCandleRange,
@@ -9,6 +9,9 @@ import {
   DropdownMenuContent,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
   stockChartOptions,
   useOpenInApp,
 } from '@ftai/plugin-sdk/app'
@@ -411,6 +414,7 @@ export function Detail({
   const { data, ui, logger } = useEnvironment(),
     candleAdjust = useRuntimeSelector((value) => value.candleAdjust),
     chartEngine = useRuntimeSelector((value) => value.chartEngine),
+    toolbarRow = useRef<HTMLDivElement>(null),
     messages = useMessages(),
     { t, n } = messages,
     openInApp = useOpenInApp(),
@@ -599,8 +603,19 @@ export function Detail({
       ? t("detail.aria.intraday", { name })
       : t("detail.aria.multiDay", { name, days: chartState.days });
   const activeMinute = MINUTE_CANDLE_INTERVALS.includes(interval as never);
+  const toolSize = compact ? "3xs" : "2xs";
+  const toolbarItems = [
+    ...(!candle || chartEngine === "echarts"
+      ? [<OverlayMenu key="overlay" symbol={symbol} kind={candle ? "kline" : "intraday"} size={toolSize} />]
+      : []),
+    ...(candle
+      ? [<CandleAdjustMenu key="adjust" size={toolSize} />, <ChartEngineMenu key="engine" size={toolSize} />]
+      : []),
+  ];
+  const collapsedTools = useToolbarOverflow(toolbarRow, toolbarItems.map((item) => item.key).join(","));
   const periodButtons = (
     <div
+      ref={toolbarRow}
       role="group"
       aria-label={t("detail.periods.label")}
       className={
@@ -712,16 +727,32 @@ export function Detail({
         </DropdownMenu>
       </div>
       {/* 复权全局一份，与自选页其他 K 线的选择器读写同一份；分时不复权，不显示。 */}
-      {/* 工具栏顺序：周期 → 叠加 → 复权 → 底座。K 线只有 ECharts 基座画叠加，其他基座下藏起按钮、已加的品种保留。 */}
+      {/* 工具栏顺序：周期 → 叠加 → 复权 → 底座。K 线只有 ECharts 基座画叠加，其他基座下藏起按钮、已加的品种保留。
+          宽度不够时从右往左依次收进「更多」，收进去的还是原来的按钮、各自的菜单照常用。 */}
       <div className="ml-auto flex shrink-0 items-center gap-1">
-        {(!candle || chartEngine === "echarts") && (
-          <OverlayMenu symbol={symbol} kind={candle ? "kline" : "intraday"} size={compact ? "3xs" : "2xs"} />
-        )}
-        {candle && (
-          <>
-            <CandleAdjustMenu size={compact ? "3xs" : "2xs"} />
-            <ChartEngineMenu size={compact ? "3xs" : "2xs"} />
-          </>
+        {toolbarItems.slice(0, toolbarItems.length - collapsedTools)}
+        {collapsedTools > 0 && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                size={compact ? "3xs" : "2xs"}
+                className="shrink-0 text-muted-foreground hover:text-foreground"
+                aria-label={t("detail.toolbarMore")}
+              >
+                {t("detail.toolbarMore")}
+                <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              sideOffset={4}
+              collisionPadding={16}
+              className="z-[60] flex w-auto flex-col items-start gap-0.5 rounded-xl p-1.5 !animate-none"
+            >
+              {toolbarItems.slice(toolbarItems.length - collapsedTools)}
+            </PopoverContent>
+          </Popover>
         )}
       </div>
     </div>
@@ -914,4 +945,36 @@ export function Detail({
       />
     </div>
   );
+}
+
+/**
+ * 工具栏右侧要收进「更多」的个数。行放不下（内容比行宽）就多收一个，并记下收之前要的宽度；
+ * 行宽回到那个宽度再放出来一个。按钮文字变长（如「叠加 2」）时会再溢出、再收，自然收敛。
+ * 按钮组变了（如换底座后「叠加」藏起来）时记下的宽度对不上新组合，清零重新量。
+ */
+function useToolbarOverflow(ref: RefObject<HTMLElement | null>, items: string): number {
+  const max = items ? items.split(",").length : 0;
+  const [state, setState] = useState({ items, count: 0 }),
+    needed = useRef<number[]>([]),
+    count = state.items === items ? Math.min(state.count, max) : 0;
+  const check = useRef(() => {});
+  check.current = () => {
+    const row = ref.current;
+    if (!row || !row.clientWidth) return;
+    if (state.items !== items) needed.current = [];
+    if (row.scrollWidth > row.clientWidth + 1 && count < max) {
+      needed.current[count] = row.scrollWidth;
+      setState({ items, count: count + 1 });
+    } else if (count > 0 && row.clientWidth >= needed.current[count - 1]!) setState({ items, count: count - 1 });
+    else if (state.items !== items) setState({ items, count });
+  };
+  useLayoutEffect(() => check.current());
+  useEffect(() => {
+    const row = ref.current;
+    if (!row) return;
+    const observer = new ResizeObserver(() => check.current());
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [ref]);
+  return count;
 }

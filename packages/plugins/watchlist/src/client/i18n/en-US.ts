@@ -274,6 +274,7 @@ const enUS = {
     indices: { sse: "SSE Composite", szse: "SZSE Component", chinext: "ChiNext", csi300: "CSI 300" },
   },
   detail: {
+    toolbarMore: 'More',
     placeholder: '—',
     adjust: {
       label: 'Price adjustment',

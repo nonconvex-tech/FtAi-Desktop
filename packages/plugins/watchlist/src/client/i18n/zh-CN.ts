@@ -272,6 +272,7 @@ const zhCN = {
     indices: { sse: "上证指数", szse: "深证成指", chinext: "创业板指", csi300: "沪深300" },
   },
   detail: {
+    toolbarMore: '更多',
     placeholder: '—',
     adjust: {
       label: '复权',
