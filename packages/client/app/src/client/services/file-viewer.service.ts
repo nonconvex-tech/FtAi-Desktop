@@ -3,6 +3,11 @@ import { bytesToBase64 } from "@/lib/base64";
 import { ftaiFiles } from "./rust/files.rust";
 import { IMAGE_MIME_BY_EXTENSION } from "@/lib/local-file-reference";
 import {
+  decodeCsvBytes,
+  isCsvPreviewPath,
+  type CsvTextEncoding,
+} from "@/lib/csv";
+import {
   isUnsupportedBinaryMediaPath,
   playableAudioMimeType,
   playableVideoMimeType,
@@ -19,8 +24,10 @@ export interface FileViewSnapshot {
   isDirectory: boolean;
   /** 只有普通文件才能读取内容；目录、管道、设备等一律为 false。 */
   isFile: boolean;
-  /** 非图片按严格 UTF-8 解码；解不出来（二进制）为 null，前端据此走「不支持预览」。 */
+  /** 非图片按严格 UTF-8 解码；CSV/TSV 额外回退 GB18030 等编码；解不出来（二进制）为 null。 */
   text: string | null;
+  /** CSV/TSV 的解码编码；缺省按 UTF-8，非 UTF-8 时界面只读展示避免保存转码。 */
+  textEncoding?: CsvTextEncoding;
   /** 仅图片返回 base64。 */
   base64: string | null;
   mimeType: string | null;
@@ -49,6 +56,8 @@ const FILE_VIEW_MIME_BY_EXTENSION: Record<string, string> = {
   md: "text/markdown",
   mdx: "text/markdown",
   markdown: "text/markdown",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
   ...IMAGE_MIME_BY_EXTENSION,
 };
 
@@ -158,12 +167,25 @@ export const fileViewerService = {
       }
       const { data: bytes } = await ftaiFiles.read(filePath);
       const isImage = Boolean(mimeType?.startsWith("image/"));
+      let text: string | null = null;
+      let textEncoding: CsvTextEncoding | undefined;
+      if (!isImage) {
+        if (isCsvPreviewPath(filePath)) {
+          // Excel 导出的中文 CSV 常是 GB18030/UTF-16；CSV 专用解码回退，不改变其它文件的严格 UTF-8 判定。
+          const decoded = decodeCsvBytes(bytes);
+          text = decoded?.text ?? null;
+          textEncoding = decoded?.encoding;
+        } else {
+          text = decodeUtf8Strict(bytes);
+        }
+      }
       return {
         exists: true,
         isDirectory: false,
         isFile: true,
-        // 非图片一律尝试严格 UTF-8 解码：解不出来就是二进制，前端据此走「不支持预览」
-        text: isImage ? null : decodeUtf8Strict(bytes),
+        // 非图片按文本解码；解不出来就是二进制，前端据此走「不支持预览」
+        text,
+        textEncoding,
         base64: isImage ? bytesToBase64(bytes) : null,
         mimeType,
         tooLarge: false,

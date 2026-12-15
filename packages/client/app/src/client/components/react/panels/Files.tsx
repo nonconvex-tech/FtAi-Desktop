@@ -33,6 +33,7 @@ import {
   IconPencil,
   IconRefresh,
   IconSearch,
+  IconTable,
   IconTerminal2,
   IconTrash,
   IconX,
@@ -62,6 +63,7 @@ import {
   isFilePathOutsideRoots,
 } from "@/lib/path-display";
 import { isDocumentPreviewPath } from "@/lib/document-preview";
+import { isCsvPreviewPath } from "@/lib/csv";
 import { revealInFileManagerKey } from "@/lib/reveal-label";
 import { createColumnResize } from "@/lib/column-resize";
 import {
@@ -107,6 +109,7 @@ import {
   type EditorCursorInfo,
   type EditorManualSaveState,
 } from "./CodeEditor";
+import { CsvPreview } from "./CsvPreview";
 import { DocumentPreview } from "./DocumentPreview";
 import { AudioPreview, VideoPreview } from "./MediaPreview";
 import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
@@ -176,6 +179,8 @@ function formatLabelForPath(path: string): string {
     toml: "TOML",
     sql: "SQL",
     sh: "Shell",
+    csv: "CSV",
+    tsv: "TSV",
   };
   return map[ext] ?? ext.toUpperCase();
 }
@@ -249,7 +254,6 @@ export const FilePanel = memo(function FilePanel({
   }, [workbench, activated]);
   useEffect(() => {
     if (activated && reader) void reader.load(tab.path);
-    setSource(false);
     setHighlight(null);
     setCopiedPath(false);
     setCursorInfo(null);
@@ -260,6 +264,13 @@ export const FilePanel = memo(function FilePanel({
       hasConflict: false,
     });
   }, [activated, reader, tab.path, tab.ownerId, cwd, refresh]);
+  // 换文件回到默认视图，刷新与冲突重读保持当前视图。
+  useEffect(() => setSource(false), [tab.path]);
+  // 表格行与源码行不一一对应，带行号打开 CSV（搜索结果、行号链接）时直接进源码定位。
+  const csv = isCsvPreviewPath(tab.path);
+  useEffect(() => {
+    if (csv && tab.line !== undefined) setSource(true);
+  }, [csv, tab.line, tab.revealSeq]);
   useEffect(() => {
     if (!copiedPath) return;
     const timer = setTimeout(() => setCopiedPath(false), 1500);
@@ -323,6 +334,12 @@ export const FilePanel = memo(function FilePanel({
   const checked = row.path === tab.path ? row.checked : null;
   const document = isDocumentPreviewPath(tab.path),
     markdown = snapshot?.mimeType === "text/markdown" && snapshot.text !== null,
+    csvReadOnlyEncoding = Boolean(
+      csv && snapshot?.textEncoding && snapshot.textEncoding !== "utf-8",
+    ),
+    csvReady = Boolean(
+      csv && snapshot?.exists && snapshot.isFile && !snapshot.tooLarge && snapshot.text !== null,
+    ),
     isVideo = Boolean(snapshot?.mimeType?.startsWith("video/")),
     isAudio = Boolean(snapshot?.mimeType?.startsWith("audio/")),
     isImage = Boolean(snapshot?.mimeType?.startsWith("image/")),
@@ -332,20 +349,43 @@ export const FilePanel = memo(function FilePanel({
     revealLabel = t(revealInFileManagerKey()),
     treeLabel = t(treeOpen ? "sidePanel.fileTree.close" : "sidePanel.fileTree.open");
 
-  // 文本且在 2 MB 可编辑上限内、非二进制且非 Markdown 预览态时使用轻量 CodeMirror 6 编辑器
-  const showCodeEditor = Boolean(
+  // 文本在 2 MB 可编辑上限内且有带哈希的快照时可编辑；非 UTF-8 的 CSV 不取快照，只读展示。
+  const editableText = Boolean(
     snapshot &&
       snapshot.exists &&
       snapshot.isFile &&
       !snapshot.tooLarge &&
       snapshot.text !== null &&
-      (!markdown || source) &&
       checked &&
       checked.exists &&
       !checked.tooLarge &&
       !checked.binary &&
       checked.text !== null,
   );
+  // Markdown 与 CSV 默认显示预览，切到源码后才用轻量 CodeMirror 6 编辑器
+  const showCodeEditor = editableText && (source || (!markdown && !csv));
+  // 受保护文件或冲突中的修改不会在编辑器卸载时自动写回，切走前须先保存或取消。
+  const sourceHasPendingEdits =
+    showCodeEditor && manualSave.dirty && (manualSave.savesOnlyOnPress || manualSave.hasConflict);
+  const previewToggle = !(markdown || csvReady)
+    ? null
+    : source
+      ? markdown
+        ? {
+            label: t("sidePanel.file.viewPreview"),
+            text: t("sidePanel.file.previewAction"),
+            Icon: IconEye,
+          }
+        : {
+            label: t("sidePanel.file.csv.viewTable"),
+            text: t("sidePanel.file.csv.viewTable"),
+            Icon: IconTable,
+          }
+      : {
+          label: t("sidePanel.file.viewSource"),
+          text: t(editableText ? "sidePanel.file.editAction" : "sidePanel.file.viewSource"),
+          Icon: editableText ? IconPencil : IconCode,
+        };
   const isReadOnlyLargeText = Boolean(
     snapshot &&
       snapshot.exists &&
@@ -589,28 +629,23 @@ export const FilePanel = memo(function FilePanel({
             </div>
           )}
 
-          {markdown && (
+          {previewToggle && (
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
                   size="2xs"
                   className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground"
-                  aria-label={t(source ? "sidePanel.file.viewPreview" : "sidePanel.file.viewSource")}
+                  aria-label={previewToggle.label}
                   aria-pressed={source}
+                  disabled={sourceHasPendingEdits}
                   onClick={() => setSource((value) => !value)}
                 >
-                  {source ? (
-                    <IconEye className="size-3.5" aria-hidden="true" />
-                  ) : (
-                    <IconPencil className="size-3.5" aria-hidden="true" />
-                  )}
-                  <span>{t(source ? "sidePanel.file.previewAction" : "sidePanel.file.editAction")}</span>
+                  <previewToggle.Icon className="size-3.5" aria-hidden="true" />
+                  <span>{previewToggle.text}</span>
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="bottom">
-                {t(source ? "sidePanel.file.viewPreview" : "sidePanel.file.viewSource")}
-              </TooltipContent>
+              <TooltipContent side="bottom">{previewToggle.label}</TooltipContent>
             </Tooltip>
           )}
 
@@ -861,6 +896,14 @@ export const FilePanel = memo(function FilePanel({
                     />
                   </div>
                 </div>
+              ) : csv && !source ? (
+                <CsvPreview
+                  key={tab.path}
+                  path={tab.path}
+                  text={snapshot.text}
+                  visible={visible}
+                  onShowSource={() => setSource(true)}
+                />
               ) : showCodeEditor && checked && checked.text !== null && reader ? (
                 <CodeEditor
                   ref={editorRef}
@@ -887,6 +930,13 @@ export const FilePanel = memo(function FilePanel({
                   {isReadOnlyLargeText && (
                     <div className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-1 text-2xs text-muted-foreground">
                       {t("sidePanel.file.readOnlyLarge")}
+                    </div>
+                  )}
+                  {csvReadOnlyEncoding && (
+                    <div className="shrink-0 border-b border-border/60 bg-muted/40 px-3 py-1 text-2xs text-muted-foreground">
+                      {t("sidePanel.file.csv.readOnlyEncoding", {
+                        encoding: (snapshot.textEncoding ?? "utf-8").toUpperCase(),
+                      })}
                     </div>
                   )}
                   <SourceText

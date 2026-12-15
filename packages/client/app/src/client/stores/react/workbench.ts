@@ -283,6 +283,8 @@ function createFileReader(services: WorkbenchServices) {
           snapshot.isFile &&
           !snapshot.tooLarge &&
           snapshot.text !== null &&
+          // 非 UTF-8 的 CSV/TSV 只读展示，避免编辑器按 UTF-8 保存时改写原编码。
+          (!snapshot.textEncoding || snapshot.textEncoding === "utf-8") &&
           typeof services.files.readChecked === "function"
         ) {
           checked = await services.files.readChecked(path).catch(() => null);
