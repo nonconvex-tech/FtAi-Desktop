@@ -902,7 +902,8 @@ function MarketConstituents({
   // 排序只在本表内、换指数时回到上游顺序。
   const [sort, setSort] = useState<RelatedSort | null>(null);
   useLayoutEffect(() => setSort(null), [symbol]);
-  const rows = useMemo(() => sortRelatedSecurities(block.data ?? [], sort), [block.data, sort]);
+  const locale = messages.locale();
+  const rows = useMemo(() => sortRelatedSecurities(block.data ?? [], sort, locale), [block.data, sort, locale]);
   return (
     <section
       className={cn("flex min-h-0 flex-col", className)}
@@ -936,8 +937,7 @@ function MarketConstituents({
           <table className="watchlist-aside-table text-xs tabular-nums">
             <thead>
               <tr>
-                <th scope="col" className="text-left">{t("columns.name")}</th>
-                <RelatedSortHeaderCells sort={sort} onSort={setSort} />
+                <RelatedSortHeaderCells sortableName sort={sort} onSort={setSort} />
                 <th scope="col" className="w-px">
                   <span className="sr-only">{t("detail.aside.relatedActions.toggle")}</span>
                 </th>
@@ -979,7 +979,7 @@ function MarketConstituents({
                   <td className={cn("text-right", getChangeRateClass(item.change_rate))}>
                     {formatChangeRate(item.change_rate)}
                   </td>
-                  <td className="w-px whitespace-nowrap text-right" onClick={(event) => event.stopPropagation()}>
+                  <td className="w-px whitespace-nowrap text-right" onClick={(event) => event.stopPropagation()} onDoubleClick={(event) => event.stopPropagation()}>
                     <SplitButton>
                       <WatchButton
                         symbol={item.symbol}

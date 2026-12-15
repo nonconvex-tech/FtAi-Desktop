@@ -945,9 +945,10 @@ function DetailAsideBody(props: DetailAsideProps) {
   const reportData = props.reports.data ?? [];
   // 相关股票（指数为成分股）表的排序只在本表内。
   const [relatedSort, setRelatedSort] = useState<RelatedSort | null>(null);
+  const locale = messages.locale();
   const relatedData = useMemo(
-    () => sortRelatedSecurities(props.related.data ?? [], relatedSort),
-    [props.related.data, relatedSort],
+    () => sortRelatedSecurities(props.related.data ?? [], relatedSort, locale),
+    [props.related.data, relatedSort, locale],
   );
   const isIndex = infoData?.type === "index";
   const capabilities = infoData?.capabilities;
@@ -1507,10 +1508,7 @@ function DetailAsideBody(props: DetailAsideProps) {
                   <table className="watchlist-aside-table text-xs tabular-nums">
                     <thead>
                       <tr>
-                        <th scope="col" className="text-left text-muted-foreground">
-                          {t("columns.name")}
-                        </th>
-                        <RelatedSortHeaderCells sort={relatedSort} onSort={setRelatedSort} />
+                        <RelatedSortHeaderCells sortableName={isIndex} sort={relatedSort} onSort={setRelatedSort} />
                         <th scope="col" className="w-px">
                           <span className="sr-only">
                             {t("detail.aside.relatedActions.view")}
@@ -1525,7 +1523,14 @@ function DetailAsideBody(props: DetailAsideProps) {
                     </thead>
                     <tbody>
                       {relatedData.map((item) => (
-                        <tr key={item.symbol}>
+                        <tr
+                          key={item.symbol}
+                          onDoubleClick={isIndex ? (event) => {
+                            // 行尾查看、加自选及其弹层各自处理点击，双击不再触发行跳转。
+                            if (!(event.target as Element).closest("button, [role=menu]"))
+                              ui.open(item.symbol, item.name);
+                          } : undefined}
+                        >
                           {/* 行尾有「查看」与「加自选」两个按钮，代码排到名称下面 */}
                           <td className="watchlist-aside-fill">
                             <div className="truncate font-medium">

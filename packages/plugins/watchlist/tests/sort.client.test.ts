@@ -1,11 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { nextWatchlistSort, normalizeWatchlistSort, sortWatchlistItems } from '../src/client/lib/watchlist-sort.ts'
+import { type RelatedSort, nextWatchlistSort, normalizeWatchlistSort, sortRelatedSecurities, sortWatchlistItems } from '../src/client/lib/watchlist-sort.ts'
 import type { WatchlistItem } from '../src/client/services/watchlist-api.ts'
 
 const item = (symbol: string, change_rate: number | null, close: string | null = null): WatchlistItem =>
   ({ symbol, change_rate, close, name: null, board: null, pinned: false })
 
 describe('watchlist sort', () => {
+  it('sorts constituent names by locale, keeping missing names last and restoring source order', () => {
+    const rows = ['中兴通讯', null, '平安银行'].map(name => ({ name, close: null, change_rate: null }))
+    const names = (sort: RelatedSort | null) =>
+      sortRelatedSecurities(rows, sort, 'zh-CN').map(row => row.name)
+    const asc = nextWatchlistSort(null, 'name')
+    const desc = nextWatchlistSort(asc, 'name')
+    expect(names(asc)).toEqual(['平安银行', '中兴通讯', null])
+    expect(names(desc)).toEqual(['中兴通讯', '平安银行', null])
+    expect(names(nextWatchlistSort(desc, 'name'))).toEqual(['中兴通讯', null, '平安银行'])
+  })
+
   it('cycles desc → asc → original, restarting at desc on another column', () => {
     const desc = nextWatchlistSort(null, 'close')
     expect(desc).toEqual({ key: 'close', direction: 'desc' })
