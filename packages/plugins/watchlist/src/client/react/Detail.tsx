@@ -625,7 +625,7 @@ export function Detail({
       role="group"
       aria-label={t("detail.periods.label")}
       className={
-        "watchlist-detail-period-row scrollbar-none flex min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain " +
+        "watchlist-detail-period-row scrollbar-visible flex min-w-0 shrink-0 items-center gap-1.5 overflow-x-auto overscroll-x-contain " +
         (compact ? "flex-1" : "border-b border-border-subtle px-2.5")
       }
     >
