@@ -19,8 +19,8 @@ use ftai_atomic_write::{WriteOptions, write_file_atomic};
 use serde::Serialize;
 
 use crate::format::{
-    INDEX_FILENAME, IndexEntry, MemoryDocument, MemoryError, MemoryType, error, parse_index,
-    render_index, render_memory, validate_memory_name,
+    INDEX_FILENAME, INDEX_HEADER, IndexEntry, MemoryDocument, MemoryError, MemoryType, error,
+    parse_index, render_index, render_memory, validate_memory_name,
 };
 use crate::redact::redact_secrets;
 
@@ -294,14 +294,19 @@ pub fn read(root: &Path, request: &ReadMemoryRequest) -> anyhow::Result<ReadMemo
     }
     let path = resolve_memory_path(root, &request.path)?;
     check_root(root)?;
-    let Some(metadata) = lstat_optional(&path)? else {
-        return Err(error(format!("path '{}' was not found", request.path)).into());
+    let original = match lstat_optional(&path)? {
+        Some(metadata) => {
+            reject_symlink(&request.path, &metadata)?;
+            if !metadata.is_file() {
+                return Err(error(format!("path '{}' is not a file", request.path)).into());
+            }
+            String::from_utf8_lossy(&fs::read(&path)?).into_owned()
+        }
+        // 首次写入前记忆目录和索引都不存在：读索引返回空索引头，与运行环境展示的一致，
+        // 不把“还没有记忆”报成调用失败；具名记忆缺失仍如实报错。
+        None if request.path == INDEX_FILENAME => INDEX_HEADER.to_owned(),
+        None => return Err(error(format!("path '{}' was not found", request.path)).into()),
     };
-    reject_symlink(&request.path, &metadata)?;
-    if !metadata.is_file() {
-        return Err(error(format!("path '{}' is not a file", request.path)).into());
-    }
-    let original = String::from_utf8_lossy(&fs::read(&path)?).into_owned();
     let start = line_start(&original, request.line_offset)?;
     let end = line_end(&original, start, request.max_lines);
     let selected = &original[start..end];
