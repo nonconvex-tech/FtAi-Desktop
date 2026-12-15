@@ -546,6 +546,7 @@ function IndexBar() {
   const messages = useMessages(),
     { t } = messages;
   const { runtime } = useEnvironment();
+  const openInMain = useOpenInMain();
   const symbols = useRuntimeSelector((state) => state.miniIndices);
   const { formatClose, formatChangeRate } = createWatchlistFormat(messages);
   const { infos } = useMarketQuotes(symbols);
@@ -597,6 +598,10 @@ function IndexBar() {
               aria-expanded={picking === slot}
               data-mini-index-slot={slot}
               onClick={() => setPicking((value) => (value === slot ? null : slot))}
+              onDoubleClick={() => {
+                finish(false);
+                openInMain(symbol, name);
+              }}
               className={`${OPENABLE} min-w-0 text-center ${picking === slot ? "bg-accent" : ""}`}
             >
               <div className="truncate text-muted-foreground">{name}</div>
