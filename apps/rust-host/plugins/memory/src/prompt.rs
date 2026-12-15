@@ -8,14 +8,13 @@
 
 use std::path::Path;
 
-use crate::format::INDEX_FILENAME;
+use crate::format::{INDEX_FILENAME, INDEX_HEADER};
 use crate::store::check_root;
 
 const ACCOUNT_INDEX_MAX_LINES: usize = 100;
 const ACCOUNT_INDEX_MAX_BYTES: usize = 12 * 1024;
 const PROJECT_INDEX_MAX_LINES: usize = 200;
 const PROJECT_INDEX_MAX_BYTES: usize = 25 * 1024;
-const EMPTY_INDEX: &str = "# Memory index\n\n";
 
 pub const MEMORY_POLICY: &str = r"## Memory
 
@@ -80,7 +79,7 @@ fn read_index_text(root: &Path, max_lines: usize, max_bytes: usize) -> Option<St
     };
     let text = truncate_index_with(
         if index.trim().is_empty() {
-            EMPTY_INDEX
+            INDEX_HEADER
         } else {
             &index
         },

@@ -2,8 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use ftai_plugin_memory::format::MemoryType;
-use ftai_plugin_memory::store::{MemoryStore, WriteAction, WriteMemoryRequest, WriteMemoryResult};
+use ftai_plugin_memory::format::{INDEX_HEADER, MemoryType};
+use ftai_plugin_memory::store::{
+    MemoryStore, ReadMemoryRequest, WriteAction, WriteMemoryRequest, WriteMemoryResult,
+};
 
 fn temp_dir() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
@@ -162,6 +164,40 @@ async fn secrets_are_redacted_before_writing() {
     let memory = std::fs::read_to_string(root.join("external-reference.md")).unwrap();
     assert!(!memory.contains(secret));
     assert!(memory.contains("[REDACTED_SECRET]"));
+}
+
+#[tokio::test]
+async fn reading_the_index_before_the_first_write_returns_an_empty_index() {
+    let (_dir, parent) = temp_dir();
+    let root = parent.join("project");
+    let store = MemoryStore::default();
+    let result = store
+        .read(
+            root.clone(),
+            ReadMemoryRequest {
+                path: "MEMORY.md".into(),
+                line_offset: 1,
+                max_lines: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.start_line_number, 1);
+    assert_eq!(result.content, INDEX_HEADER);
+    assert!(!result.truncated);
+
+    // 索引里没有的具名记忆仍然如实报错，不能把缺文件都当成空索引。
+    let missing = store
+        .read(
+            root,
+            ReadMemoryRequest {
+                path: "missing.md".into(),
+                line_offset: 1,
+                max_lines: None,
+            },
+        )
+        .await;
+    assert!(missing.is_err());
 }
 
 #[tokio::test]

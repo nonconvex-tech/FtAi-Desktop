@@ -20,7 +20,8 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::format::{
-    INDEX_FILENAME, IndexEntry, MemoryDocument, MemoryType, render_memory, validate_memory_name,
+    INDEX_FILENAME, INDEX_HEADER, IndexEntry, MemoryDocument, MemoryType, render_memory,
+    validate_memory_name,
 };
 use crate::manage::{
     ConsolidationApplyResult, ConsolidationDeletePreview, ConsolidationPreview,
@@ -566,12 +567,7 @@ fn build_user_prompt(
         );
     }
     out.push_str("\n=== MEMORY.md ===\n");
-    out.push_str(
-        snapshot
-            .raw_index
-            .as_deref()
-            .unwrap_or("# Memory index\n\n"),
-    );
+    out.push_str(snapshot.raw_index.as_deref().unwrap_or(INDEX_HEADER));
     out.push_str("\n=== Memory files ===\n");
     for file in &snapshot.entries {
         let age_days = file
