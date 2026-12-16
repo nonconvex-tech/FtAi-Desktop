@@ -6,6 +6,7 @@
  * 也不做任何换算，只校验形状并保留小数精度，交由界面按语言格式化。
  */
 import Decimal from "decimal.js";
+import { isRecord } from "@/lib/utils";
 
 /** 额度归属主体。个人套餐、团队付费席位与团队免费成员的周期口径各不相同。 */
 export type AiQuotaAccountKind = "individual" | "team_seat" | "team_free";
@@ -39,20 +40,17 @@ export interface AiQuotaUsage {
   exhausted: boolean;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 function requiredCredits(record: Record<string, unknown>, key: string): Decimal {
   const value = record[key];
   if (typeof value !== "string") throw new AiQuotaError("unavailable");
+  let credits: Decimal;
   try {
-    const credits = new Decimal(value);
-    if (!credits.isFinite() || credits.isNegative()) throw new Error("out of range");
-    return credits;
+    credits = new Decimal(value);
   } catch {
     throw new AiQuotaError("unavailable");
   }
+  if (!credits.isFinite() || credits.isNegative()) throw new AiQuotaError("unavailable");
+  return credits;
 }
 
 function requiredDate(record: Record<string, unknown>, key: string): Date {

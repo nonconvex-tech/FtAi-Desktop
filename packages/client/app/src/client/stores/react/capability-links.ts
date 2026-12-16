@@ -60,7 +60,8 @@ export function createCapabilityLinks(
       const parsed = parseSkillDeepLink(url);
       if (parsed.kind === "ignored") continue;
       if (initializing) received.add(url);
-      if (!identity()) {
+      const who = identity();
+      if (!who) {
         void services.onboardingRequired();
         continue;
       }
@@ -76,7 +77,7 @@ export function createCapabilityLinks(
       store.setState({
         pending: {
           request: parsed.request,
-          identity: identity()!,
+          identity: who,
           step: "install",
         },
       });
@@ -136,22 +137,24 @@ export function createCapabilityLinks(
       // 确认即关闭确认框，授权与安装在后台进行；期间到达的新链接照常弹框，
       // 由 busy 挡住重复确认。结果提示仍按本次代际与身份判断，换人或来了新链接就不再提示。
       const token = ++revision;
+      // 换人、权限变化或来了新链接后，本次确认的结果不再提示。
+      const stale = () => !valid(pending) || token !== revision;
       store.setState({ busy: true, pending: null });
       try {
         if (pending.request.origin) {
           const origins = await services.origins();
-          if (!valid(pending) || token !== revision) return;
+          if (stale()) return;
           await services.setOrigins([
             ...new Set([...origins, pending.request.origin]),
           ]);
-          if (!valid(pending) || token !== revision) return;
+          if (stale()) return;
         }
         await cap.installSkill({
           type: "document",
           name: pending.request.name,
           url: pending.request.url,
         });
-        if (!valid(pending) || token !== revision) return;
+        if (stale()) return;
         notices.showNotice(
           "success",
           t("capabilityCenter.skills.installedNotice", {
@@ -162,11 +165,7 @@ export function createCapabilityLinks(
           void services
             .probe(pending.request.origin)
             .then((result) => {
-              if (
-                valid(pending) &&
-                token === revision &&
-                result.verdict !== "reachable"
-              )
+              if (!stale() && result.verdict !== "reachable")
                 notices.showNotice(
                   "error",
                   t("skillDeepLink.originUnreachable", {
@@ -176,7 +175,7 @@ export function createCapabilityLinks(
             })
             .catch(() => {});
       } catch (error) {
-        if (valid(pending) && token === revision)
+        if (!stale())
           notices.showNotice("error", capabilityError(error, t));
       } finally {
         if (!disposed) store.setState({ busy: false });

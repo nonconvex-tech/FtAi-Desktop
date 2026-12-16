@@ -34,12 +34,15 @@ export function nextForkSessionTitle(
   return `${base}（${highestIndex + 1}）`;
 }
 
-export function getLastUserMessageId(messages: readonly Message[]): string | null {
+function getLastUserMessage(messages: readonly Message[]): Message | undefined {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message.role === "user") return message.id;
+    if (messages[index].role === "user") return messages[index];
   }
-  return null;
+  return undefined;
+}
+
+export function getLastUserMessageId(messages: readonly Message[]): string | null {
+  return getLastUserMessage(messages)?.id ?? null;
 }
 
 /** 仅允许编辑当前会话中最后一条用户消息。 */
@@ -47,13 +50,10 @@ export function isLastUserMessage(messages: readonly Message[], messageId: strin
   return getLastUserMessageId(messages) === messageId;
 }
 
-/** 显示编辑按钮：最后一条用户消息，且宿主已经把它记进一轮。从末尾找，只看到最后一条用户消息为止。 */
+/** 显示编辑按钮：最后一条用户消息，且宿主已经把它记进一轮。 */
 export function showsMessageEdit(messages: readonly Message[], messageId: string): boolean {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message.role === "user") return message.id === messageId && !!message.turnId;
-  }
-  return false;
+  const last = getLastUserMessage(messages);
+  return last?.id === messageId && !!last.turnId;
 }
 
 /** 历史消息编辑只复制并保留原附件，调用方不能传入一份可增删的编辑态列表。 */

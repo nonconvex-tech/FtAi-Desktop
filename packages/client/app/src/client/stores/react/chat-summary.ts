@@ -1,10 +1,14 @@
 import { createStore } from 'zustand/vanilla'
 import type { gitService } from '@/services/git.service'
 import type { LayoutPreferencesService } from '@/services/layout-preferences.service'
+import { displayFileName } from '@/lib/path-display'
 import type { Session } from '@/types'
 
-/** 卡片 272px、两侧留白 24px，聊天列至少留 560px；窄于这个宽度时卡片不常驻，只在点开时盖在聊天上。 */
-export const CHAT_SUMMARY_MIN_PANE_WIDTH = 856
+const CARD_WIDTH = 272
+const CARD_GUTTER = 24
+const CHAT_COLUMN_MIN_WIDTH = 560
+/** 卡片宽度、卡片一侧留白与聊天列最小宽度之和；窄于这个宽度时卡片不常驻，只在点开时盖在聊天上。 */
+export const CHAT_SUMMARY_MIN_PANE_WIDTH = CARD_WIDTH + CARD_GUTTER + CHAT_COLUMN_MIN_WIDTH
 /** git 状态每个范围取一页的条数，超出时按范围的总数估算。 */
 const STATUS_PAGE = 200
 
@@ -43,5 +47,5 @@ export const chatSummaryVisible = (state: ReturnType<ChatSummary['store']['getSt
  */
 export function chatSummaryWorkspaceTitle(session: Pick<Session, 'projectId' | 'cwd'>, projectName: string | undefined, hasChanges: boolean): string | null {
   if (!session.projectId && !hasChanges) return null
-  return projectName ?? session.cwd?.replace(/[\\/]+$/, '').split(/[\\/]/).pop() ?? ''
+  return projectName ?? (session.cwd ? displayFileName(session.cwd) : '')
 }

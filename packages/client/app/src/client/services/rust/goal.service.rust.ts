@@ -9,7 +9,7 @@
 import type { GoalService } from "@/services/goal.service";
 import type { ChatGoal } from "@/types";
 import { chatGoal } from "./chat-events";
-import { presetOfMode } from "./permission-presets";
+import { sessionSetupOf } from "./permission-presets";
 import type { GoalView } from "./protocol";
 import { rustRequest, rustWatch } from "./rust-client";
 import { onEachDevice } from "./remote-devices";
@@ -47,13 +47,7 @@ export const goalServiceRust: GoalService = {
     await rustRequest("goals.create", {
       sessionId: request.sessionId,
       objective: request.objective,
-      setup: {
-        ...(request.cwd === undefined ? {} : { cwd: request.cwd }),
-        permissionPreset: presetOfMode(request.permissionMode),
-        provider: request.providerName,
-        model: request.model,
-        ...(request.effort === undefined ? {} : { reasoningEffort: request.effort }),
-      },
+      setup: sessionSetupOf(request),
     });
   },
 

@@ -1,5 +1,4 @@
 import { call, hasDesktopBridge } from "@/lib/ipc";
-import { bytesToBase64 } from "@/lib/base64";
 import type { TableFileFormat } from "@/lib/table-export";
 import { dialogIpc } from "@shared/ipc/dialog";
 import { ftaiFiles } from "@/services/rust/files.rust";
@@ -22,9 +21,9 @@ export const tableExportService: TableExportService = {
     if (!hasDesktopBridge()) return;
     const chosen = await call(dialogIpc.showSaveDialog, { defaultPath: fileName, filters: [FILTERS[format]] });
     if (chosen.canceled || !chosen.filePath) return;
-    // 文件读写归宿主的 files 插件：文本按 UTF-8 写（CSV 的 BOM 就是文本首字符），二进制以 base64 经宿主协议传过去。
+    // 文件读写归宿主的 files 插件：文本按 UTF-8 写（CSV 的 BOM 就是文本首字符），二进制由 files 服务转成宿主协议的 base64。
     if (typeof contents === "string") await ftaiFiles.writeText(chosen.filePath, contents);
-    else await ftaiFiles.writeBytes(chosen.filePath, bytesToBase64(contents));
+    else await ftaiFiles.writeBytes(chosen.filePath, contents);
   },
   async copy(html, text) {
     await navigator.clipboard.write([new ClipboardItem({

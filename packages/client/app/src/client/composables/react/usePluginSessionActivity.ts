@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import { useStore } from 'zustand'
+import { useShallow } from 'zustand/react/shallow'
 import type { SessionActivity, SessionFile, SourceLabels } from '@ftai/plugin-sdk-internal/app'
 import { resolveDataSourceDisplay } from '@/services/data-sources.service'
 import { appOnly } from '@/lib/session-app'
@@ -95,8 +96,9 @@ export function usePluginSourceLabels(catalogsFor: readonly string[] = []): Sour
   const sources = useStore(composer.store, state => state.sources)
   const catalogs = useStore(composer.store, state => state.catalogs)
   const servers = useStore(composer.store, state => state.servers)
-  const wanted = catalogsFor.filter(id => !catalogs[id] && sources.some(source => source.id === id)).join('\n')
-  useEffect(() => { for (const id of wanted ? wanted.split('\n') : []) void composer.ensureDataCatalog(id) }, [composer, wanted])
+  const wanted = useStore(composer.store, useShallow(state =>
+    catalogsFor.filter(id => !state.catalogs[id] && state.sources.some(source => source.id === id))))
+  useEffect(() => { for (const id of wanted) void composer.ensureDataCatalog(id) }, [composer, wanted])
   return useMemo(() => ({
     dataSource(id) {
       const source = sources.find(entry => entry.id === id)

@@ -13,7 +13,7 @@ export interface FileWatchTarget {
   recursive?: boolean;
 }
 
-export type StopFileWatch = () => Promise<void>;
+export type StopFileWatch = () => void;
 
 const REOPEN_BASE_MS = 500;
 const REOPEN_MAX_MS = 10_000;
@@ -27,7 +27,7 @@ export const fileWatchService = {
    */
   async watch(targets: FileWatchTarget[], onChange: (changedPaths: string[]) => void): Promise<StopFileWatch> {
     const watched = targets.filter((target) => target.path);
-    if (!watched.length) return async () => {};
+    if (!watched.length) return () => {};
 
     const controller = new AbortController();
     const notify = (paths: string[]) => {
@@ -39,43 +39,49 @@ export const fileWatchService = {
       }
     };
 
-    await new Promise<void>((resolve, reject) => {
-      let ready = false;
-      const onFrame = (frame: WatchFrame) => {
-        delay = REOPEN_BASE_MS;
-        if (frame.kind === "changed") notify(frame.paths);
-        else if (ready) notify([]);
-        else {
-          ready = true;
-          resolve();
-        }
-      };
-      let delay = REOPEN_BASE_MS;
-      void (async () => {
-        while (!controller.signal.aborted) {
-          try {
-            await ftaiFiles.watch(watched, onFrame, controller.signal);
-            // 宿主不会自己结束监听：结束了同断开处理
-            if (!ready) throw new Error("file watch stream ended");
-          } catch (error) {
-            if (controller.signal.aborted) return;
-            if (!ready) {
-              reject(error);
-              return;
-            }
-            logger.warn("[file-watch] watch stream interrupted, reopening", { error });
+    let delay = REOPEN_BASE_MS;
+    let ready = false;
+    let markReady!: () => void;
+    let failBeforeReady!: (error: unknown) => void;
+    const firstReady = new Promise<void>((resolve, reject) => {
+      markReady = resolve;
+      failBeforeReady = reject;
+    });
+    const onFrame = (frame: WatchFrame) => {
+      delay = REOPEN_BASE_MS;
+      if (frame.kind === "changed") notify(frame.paths);
+      else if (ready) notify([]);
+      else {
+        ready = true;
+        markReady();
+      }
+    };
+    const keepOpen = async () => {
+      while (!controller.signal.aborted) {
+        try {
+          await ftaiFiles.watch(watched, onFrame, controller.signal);
+          // 宿主不会自己结束监听：结束了同断开处理
+          if (!ready) throw new Error("file watch stream ended");
+        } catch (error) {
+          if (controller.signal.aborted) return;
+          if (!ready) {
+            failBeforeReady(error);
+            return;
           }
-          await new Promise((wake) => setTimeout(wake, delay));
-          delay = Math.min(delay * 2, REOPEN_MAX_MS);
+          logger.warn("[file-watch] watch stream interrupted, reopening", { error });
         }
-      })();
-    }).catch((error: unknown) => {
+        await new Promise((wake) => setTimeout(wake, delay));
+        delay = Math.min(delay * 2, REOPEN_MAX_MS);
+      }
+    };
+    void keepOpen();
+
+    try {
+      await firstReady;
+    } catch (error) {
       controller.abort();
       throw error;
-    });
-
-    return async () => {
-      controller.abort();
-    };
+    }
+    return () => controller.abort();
   },
 };

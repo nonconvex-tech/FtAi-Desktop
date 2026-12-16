@@ -23,6 +23,9 @@ export const MAX_INTERVAL_MINUTES = 999;
 export const MAX_SCHEDULE_TITLE_LENGTH = 120;
 
 const WORKDAYS = [1, 2, 3, 4, 5] as const;
+/** 按钟点触发的重复方式与钟点写法（HH:mm，24 小时制）。 */
+const CLOCK_REPEATS: readonly ScheduleRepeat[] = ["daily", "weekly", "weekdays", "once"];
+const CLOCK_TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const HOURLY_CRON = /^(\d{1,2}) \* \* \* \*$/;
 
 /**
@@ -145,20 +148,12 @@ export function scheduleTiming(form: ScheduleForm, timeZone: string): ScheduleTi
   }
 }
 
-/** 新建任务时规则的写法：与修改时的 `change` 是同一份内容，只是键不同。 */
-export function scheduleCreateSelector(timing: ScheduleTimingChange):
-  | { at: Extract<ScheduleTimingChange, { kind: "at" }>["at"] }
-  | { every_seconds: number }
-  | { daily: Extract<ScheduleTimingChange, { kind: "daily" }>["daily"] }
-  | { weekly: Extract<ScheduleTimingChange, { kind: "weekly" }>["weekly"] }
-  | { cron: Extract<ScheduleTimingChange, { kind: "cron" }>["cron"] } {
-  switch (timing.kind) {
-    case "at": return { at: timing.at };
-    case "every": return { every_seconds: timing.every_seconds };
-    case "daily": return { daily: timing.daily };
-    case "weekly": return { weekly: timing.weekly };
-    case "cron": return { cron: timing.cron };
-  }
+type ScheduleSelector = ScheduleTimingChange extends infer T ? (T extends { kind: string } ? Omit<T, "kind"> : never) : never;
+
+/** 新建任务时规则的写法：与修改时的 `change` 是同一份内容，只是不带 `kind`。 */
+export function scheduleCreateSelector(timing: ScheduleTimingChange): ScheduleSelector {
+  const { kind, ...selector } = timing;
+  return selector;
 }
 
 /** 表单里不合法、不用问宿主就知道的地方；返回文案键，没有问题时为 null。 */
@@ -167,16 +162,32 @@ export function scheduleFormProblem(form: ScheduleForm): string | null {
     && (!Number.isSafeInteger(form.intervalMinutes) || form.intervalMinutes < 1 || form.intervalMinutes > MAX_INTERVAL_MINUTES)) {
     return "automations.validation.interval";
   }
+  if (form.repeat === "hourly" && (!Number.isInteger(form.minute) || form.minute < 0 || form.minute > 59)) {
+    return "automations.errors.invalidSchedule";
+  }
+  if (CLOCK_REPEATS.includes(form.repeat) && !CLOCK_TIME.test(form.time)) return "automations.errors.invalidSchedule";
   if (form.repeat === "weekly" && form.weekdays.length === 0) return "automations.validation.weekday";
   if (form.repeat === "once" && !/^\d{4}-\d{2}-\d{2}$/.test(form.date)) return "automations.validation.date";
   if (form.repeat === "cron" && form.cron.trim().split(/\s+/).length !== 5) return "automations.validation.cron";
   return null;
 }
 
+/** 当前重复方式用到的字段，其余字段不影响规则。 */
+function ruleFields(form: ScheduleForm): string {
+  switch (form.repeat) {
+    case "interval": return String(form.intervalMinutes);
+    case "hourly": return String(form.minute);
+    case "daily":
+    case "weekdays": return form.time;
+    case "weekly": return `${form.time} ${[...form.weekdays].sort((a, b) => a - b).join(",")}`;
+    case "once": return `${form.date} ${form.time}`;
+    case "cron": return form.cron.trim();
+  }
+}
+
 /** 两份表单是否表示同一个规则：只比较当前重复方式用到的字段。 */
 export function sameSchedule(left: ScheduleForm, right: ScheduleForm): boolean {
-  return left.repeat === right.repeat
-    && JSON.stringify(scheduleTiming(left, "UTC")) === JSON.stringify(scheduleTiming(right, "UTC"));
+  return left.repeat === right.repeat && ruleFields(left) === ruleFields(right);
 }
 
 type Translate = (key: string, named?: Record<string, unknown>) => string;

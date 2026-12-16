@@ -38,9 +38,11 @@ export function createCapabilityMarket(
     const current = new QueryObserver<PackMarket>(client, {
       queryKey: ["plugin-marketplace", identity ?? "__anonymous__"],
       queryFn: ({ signal }) => {
-        const refresh = forceRefresh;
-        forceRefresh = false;
-        return fetchCatalog({ refresh, signal });
+        // 请求成功才消费标志：失败后的自动重试仍要绕过缓存。
+        return fetchCatalog({ refresh: forceRefresh, signal }).then((catalog) => {
+          forceRefresh = false;
+          return catalog;
+        });
       },
       staleTime: 300_000,
       gcTime: 1_800_000,
@@ -67,11 +69,7 @@ export function createCapabilityMarket(
     setIdentity(value: string | null) {
       if (disposed || identity === value) return;
       identity = value;
-      // 登出/主体切换先撤旧观察器并清缓存；旧账号的请求即使不支持取消也不能再次发布。
-      stop?.();
-      stop = undefined;
-      observer?.destroy();
-      observer = undefined;
+      // 登出/主体切换清缓存后重建观察器（bind 先撤旧观察器）；旧账号的请求即使不支持取消也不能再次发布。
       client.clear();
       bind();
     },

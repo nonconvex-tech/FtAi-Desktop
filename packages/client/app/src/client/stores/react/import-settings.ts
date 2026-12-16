@@ -13,6 +13,10 @@ import {
 } from "../import-report";
 import { logger } from "@/lib/logger";
 
+const BANNER_DISMISSED_KEY = "import:banner-dismissed";
+/** 导入器在此时间内没有任何状态推送时，再向宿主确认导入器是否在运行；确认不在运行才判定为不可用。 */
+const IMPORTER_READY_CHECK_MS = 20_000;
+
 export function createImportSettings(
   services: {
     importer: typeof importService;
@@ -89,7 +93,7 @@ export function createImportSettings(
       connected = true;
       try {
         const dismissed = await services.persistence.get<unknown>(
-          "import:banner-dismissed",
+          BANNER_DISMISSED_KEY,
           null,
         );
         if (!disposed)
@@ -134,7 +138,7 @@ export function createImportSettings(
                 error,
               ),
             );
-      }, 20000);
+      }, IMPORTER_READY_CHECK_MS);
     },
     async rerun() {
       if (
@@ -159,7 +163,7 @@ export function createImportSettings(
       if (disposed || !fingerprint) return;
       store.setState({ dismissed: fingerprint });
       try {
-        await services.persistence.set("import:banner-dismissed", fingerprint);
+        await services.persistence.set(BANNER_DISMISSED_KEY, fingerprint);
       } catch (error) {
         logger.warn("[react:import-settings] dismiss preference failed", error);
       }

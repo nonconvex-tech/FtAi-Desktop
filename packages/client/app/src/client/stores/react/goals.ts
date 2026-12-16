@@ -5,11 +5,15 @@ import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
 import type { ReactWorkspace } from './workspace'
 
-/** 当前会话常驻订阅，读过的后台会话只在宿主通知变化时刷新；不在前端安排 Goal 轮次。 */
-/** `mainSessionId` 是主列正在显示的会话（已安排页里是右栏的会话），常驻订阅跟着它，不只跟首页当前会话。 */
+const initialState = () => ({ goals: new Map<string, ChatGoal | null>() })
+
+/**
+ * 当前会话常驻订阅，读过的后台会话只在宿主通知变化时刷新；不在前端安排 Goal 轮次。
+ * @param mainSessionId 是主列正在显示的会话（已安排页里是右栏的会话），常驻订阅跟着它，不只跟首页当前会话。
+ */
 export function createGoals(workspace: ReactWorkspace, service: Pick<GoalService, 'get' | 'watch' | 'onChanged'>, mainSessionId: () => string | null = () => workspace.store.getState().currentSessionId) {
   const lifetime = createLifetime(error => logger.warn('[react:goals] cleanup failed', error))
-  const store = createStore<{ goals: ReadonlyMap<string, ChatGoal | null> }>(() => ({ goals: new Map() }))
+  const store = createStore<{ goals: ReadonlyMap<string, ChatGoal | null> }>(initialState)
   const versions = new Map<string, number>(), loads = new Map<string, object>()
   let current: string | null = null, owner: ReturnType<typeof createLifetime> | undefined
   function remember(id: string, goal: ChatGoal | null) {
@@ -37,10 +41,11 @@ export function createGoals(workspace: ReactWorkspace, service: Pick<GoalService
     const active = owner
     active.add(service.watch(id, goal => { if (!active.disposed) remember(id, goal) }))
   }
+  lifetime.add(() => owner?.dispose())
   lifetime.add(workspace.store.subscribe(sync))
   lifetime.add(service.onChanged(id => { if (store.getState().goals.has(id)) void refresh(id) }))
   sync()
   return { store, refresh, sync,
-    dispose() { if (lifetime.disposed) return; lifetime.dispose(); owner?.dispose(); loads.clear(); versions.clear(); store.setState({ goals: new Map() }) },
+    dispose() { if (lifetime.disposed) return; lifetime.dispose(); loads.clear(); versions.clear(); store.setState(initialState()) },
   }
 }

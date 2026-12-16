@@ -12,6 +12,7 @@ export function createWindowChrome(service?: WindowChromePort) {
   const store = createStore(() => ({ focused: !service, fullscreen: false, maximized: false, geometry: null as TrafficLightGeometry | null }))
   let revision = 0, focusRevision = 0, geometryRevision = 0
   let refreshTimer: ReturnType<typeof setTimeout> | undefined
+  const clearRefresh = () => { if (refreshTimer !== undefined) clearTimeout(refreshTimer); refreshTimer = undefined }
   const run = (action: () => Promise<unknown>) => { if (!lifetime.disposed) void action().catch(error => { if (!lifetime.disposed) logger.warn('[react:window] operation failed', error) }) }
   async function geometry() {
     if (!service) return
@@ -26,10 +27,9 @@ export function createWindowChrome(service?: WindowChromePort) {
     if (lifetime.disposed || version !== revision) return
     const wasFullscreen = store.getState().fullscreen
     store.setState({ fullscreen, maximized })
-    if (fullscreen) { geometryRevision++; if (refreshTimer !== undefined) clearTimeout(refreshTimer); refreshTimer = undefined; return }
+    if (fullscreen) { geometryRevision++; clearRefresh(); return }
     if (wasFullscreen) {
-      if (refreshTimer !== undefined) clearTimeout(refreshTimer)
-      refreshTimer = undefined
+      clearRefresh()
       await geometry()
       // 退出全屏时系统可能尚未摆好红绿灯；只在此转换补读，普通 resize 不读中间态几何。
       if (!lifetime.disposed && version === revision) refreshTimer = setTimeout(() => { refreshTimer = undefined; run(geometry) }, 600)
@@ -50,7 +50,7 @@ export function createWindowChrome(service?: WindowChromePort) {
     minimize() { if (service) run(() => service.minimize()) },
     toggleMaximize() { if (service) run(() => service.toggleMaximize()) },
     close() { if (service) run(() => service.close()) },
-    dispose() { lifetime.dispose(); revision++; geometryRevision++; if (refreshTimer !== undefined) clearTimeout(refreshTimer); refreshTimer = undefined },
+    dispose() { lifetime.dispose(); revision++; geometryRevision++; clearRefresh() },
   }
 }
 export type ReactWindowChrome = ReturnType<typeof createWindowChrome>

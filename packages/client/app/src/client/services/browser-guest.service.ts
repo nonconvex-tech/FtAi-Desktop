@@ -12,6 +12,9 @@ import type { VisitListItem, VisitSearchResult } from "@shared/browser/browser-v
 import { HIDDEN_ENTRY_SIZE } from "@/lib/browser/browser-entry-placement";
 import { call, subscribe, type UnlistenFn } from "@/lib/ipc";
 
+/** 画中画取流的帧率上限：按观感定，卡片只是预览。 */
+const AGENT_VIEW_MAX_FRAME_RATE = 30;
+
 /**
  * 内置浏览器 Guest 的宿主能力：webview 配置、右键菜单与离开确认文案、浏览历史、地址栏联想、
  * 下载与导航栈持久化。
@@ -127,14 +130,12 @@ export const browserGuestService = {
       console.warn("[browser-guest] agent view: getUserMedia is unavailable", { webContentsId });
       return null;
     }
-    // Electron 取网页画面只认 Chromium 的旧式 mandatory 约束；帧率上限取 30（无依据，按观感调）。
-    // 尺寸上限取 1280×720（16:9，被控标签从没在侧栏显示过时的排版尺寸）：Chromium 按约束出固定尺寸的帧，网页按原比例缩进去、
-    // 四周补黑边（网页沿用了竖长的侧栏尺寸时两边是大段黑边，卡片用 cover 裁掉）。原来给的是 1280×1280 的正方形上限，实测每帧上下各补 280 行黑边（占 43.75% 像素）。
-    // 不给尺寸时按 3840×2160 出帧，三张卡片同时取流太重。约束只能在这里给：对已开的流再 applyConstraints，
-    // 只是把原来的帧再缩一次，黑边还在（实测 720×720 带黑边）。
+    // Electron 取网页画面只认 Chromium 的旧式 mandatory 约束，且只能在取流时给：对已开的流再 applyConstraints 只是把原来的帧再缩一次。
+    // 尺寸上限取 HIDDEN_ENTRY_SIZE（16:9）：Chromium 按约束出固定尺寸的帧，网页按原比例缩进去、四周补黑边，卡片用 cover 裁掉。
+    // 不给尺寸时按 3840×2160 出帧，三张卡片同时取流太重。
     const constraints = {
       audio: false,
-      video: { mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: sourceId, maxFrameRate: 30, maxWidth: HIDDEN_ENTRY_SIZE.width, maxHeight: HIDDEN_ENTRY_SIZE.height } },
+      video: { mandatory: { chromeMediaSource: "tab", chromeMediaSourceId: sourceId, maxFrameRate: AGENT_VIEW_MAX_FRAME_RATE, maxWidth: HIDDEN_ENTRY_SIZE.width, maxHeight: HIDDEN_ENTRY_SIZE.height } },
     } as unknown as MediaStreamConstraints;
     try {
       return await media.getUserMedia(constraints);

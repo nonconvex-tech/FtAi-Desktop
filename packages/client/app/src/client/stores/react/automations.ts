@@ -58,7 +58,8 @@ interface Editor {
   serial: number;
   source: AutomationSource;
   draft: AutomationDraft;
-  baseline: string;
+  /** 打开编辑器时的草稿快照；草稿不可变更新，故可直接保留引用比较。 */
+  baseline: AutomationDraft;
   expected?: ScheduleCatalogEntry;
 }
 export interface AutomationServices {
@@ -101,6 +102,7 @@ export function shownSessionId(state: { creationSessionId: string | null; select
   return state.creationSessionId ?? state.selected?.sessionId ?? null;
 }
 const serialized = (value: unknown) => JSON.stringify(value);
+const deliveryKey = (sessionId: string, messageId: string) => serialized([sessionId, messageId]);
 /** 没起名时的占位任务名：说明的首行，超过 30 个字符截断。 */
 const PLACEHOLDER_TITLE_LENGTH = 30;
 export function placeholderTitle(prompt: string): string {
@@ -162,7 +164,7 @@ export function sharedSessionStatusOwners(
     const inFlight = group.filter(
       (entry) =>
         entry.lastDelivery &&
-        activeSet.has(serialized([entry.lastDelivery.sessionId ?? sessionId, entry.lastDelivery.messageId])),
+        activeSet.has(deliveryKey(entry.lastDelivery.sessionId ?? sessionId, entry.lastDelivery.messageId)),
     );
     if (inFlight.length > 0) {
       for (const entry of inFlight) owners.add(entry.id);
@@ -285,7 +287,7 @@ export function createAutomations(
     store.getState().tasks.find((entry) => entry.id === id);
   const dirty = () => {
     const e = store.getState().editor;
-    return !!e && serialized(e.draft) !== e.baseline;
+    return !!e && serialized(e.draft) !== serialized(e.baseline);
   };
   function report(error: unknown) {
     if (lifetime.disposed) return;
@@ -295,15 +297,15 @@ export function createAutomations(
     logger.warn("[react:automations] operation failed", { error });
   }
   function followDeliveries(catalog: readonly ScheduleCatalogEntry[]) {
-    const fresh = new Map<string, { sessionId: string; names: string[]; taskId: string }>();
+    const fresh = new Map<string, { sessionId: string; messageId: string; names: string[]; taskId: string }>();
     for (const entry of catalog) {
       const id = entry.lastDelivery?.messageId;
       if (!id || deliveries.get(entry.id) === id) continue;
       deliveries.set(entry.id, id);
       if (!primed) continue;
       const sessionId = entry.lastDelivery?.sessionId ?? entry.sessionId;
-      const key = serialized([sessionId, id]),
-        group = fresh.get(key) ?? { sessionId, names: [], taskId: entry.id };
+      const key = deliveryKey(sessionId, id),
+        group = fresh.get(key) ?? { sessionId, messageId: id, names: [], taskId: entry.id };
       group.names.push(entry.title);
       fresh.set(key, group);
     }
@@ -312,9 +314,8 @@ export function createAutomations(
       if (following.has(key)) continue;
       following.add(key);
       store.setState({ activeDeliveries: [...following] });
-      const [, messageId] = JSON.parse(key) as [string, string];
       void services.schedules
-        .deliveryOutcome(group.sessionId, messageId)
+        .deliveryOutcome(group.sessionId, group.messageId)
         .then((outcome) => {
           if (lifetime.disposed || outcome === "stopped") return;
           store.setState((state) => ({
@@ -446,7 +447,7 @@ export function createAutomations(
         serial: ++serial,
         source,
         draft,
-        baseline: serialized(draft),
+        baseline: draft,
         expected: current,
       },
       error: null,
@@ -489,23 +490,11 @@ export function createAutomations(
     if (!d.prompt.trim()) return "automations.validation.prompt";
     if (!e.expected && d.session.projectId && (!state.projects.some(p => p.id === d.session.projectId && !p.device) || state.blockedProjects.has(d.session.projectId)))
       return "automations.validation.projectUnavailable";
-    if (!e.expected || serialized(d.session) !== serialized((JSON.parse(e.baseline) as AutomationDraft).session)) {
+    if (!e.expected || serialized(d.session) !== serialized(e.baseline.session)) {
       if (!d.session.providerName || !d.session.model) return "automations.validation.model";
       if (!state.models.providers.find(p => p.name === d.session.providerName)?.models.some(m => m.id === d.session.model))
         return "automations.validation.modelUnavailable";
     }
-    if (
-      d.schedule.repeat === "hourly" &&
-      (!Number.isInteger(d.schedule.minute) ||
-        d.schedule.minute < 0 ||
-        d.schedule.minute > 59)
-    )
-      return "automations.errors.invalidSchedule";
-    if (
-      ["daily", "weekly", "weekdays", "once"].includes(d.schedule.repeat) &&
-      !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(d.schedule.time)
-    )
-      return "automations.errors.invalidSchedule";
     return scheduleFormProblem(d.schedule);
   }
   /**
@@ -513,17 +502,17 @@ export function createAutomations(
    * 进行中不接任何新操作；同一任务的操作进行中不再接第二个。
    */
   async function operation(
-    key: string,
+    scope: string | { taskId: string },
     run: () => Promise<void>,
     success?: string,
-    taskId?: string,
   ) {
+    const taskId = typeof scope === "object" ? scope.taskId : undefined;
     const state = store.getState();
     if (lifetime.disposed || state.busy) return false;
     if (taskId) {
       if (state.busyTasks.includes(taskId)) return false;
       store.setState({ busyTasks: [...state.busyTasks, taskId], error: null });
-    } else store.setState({ busy: key, error: null });
+    } else store.setState({ busy: scope as string, error: null });
     try {
       await run();
       if (lifetime.disposed) return false;
@@ -605,7 +594,7 @@ export function createAutomations(
     const problem = validate(editor);
     if (problem) { store.setState({ error: problem }); return false; }
     const { draft, expected } = editor;
-    const baseline = JSON.parse(editor.baseline) as AutomationDraft;
+    const { baseline } = editor;
     const timing = () => scheduleTiming(draft.schedule, draft.timeZone);
     const ok = await operation("save", async () => {
       if (expected) {
@@ -708,20 +697,19 @@ export function createAutomations(
     },
     async toggle(entry: ScheduleCatalogEntry) {
       const enabled = entry.status === "paused";
-      const ok = await operation(entry.id, () =>
+      const ok = await operation({ taskId: entry.id }, () =>
         enabled
           ? services.schedules.resume(entry)
           : services.schedules.pause(entry),
-      undefined, entry.id);
+      );
       if (ok) services.tracking?.trackScheduleToggle(enabled);
       return ok;
     },
     async runNow(entry: ScheduleCatalogEntry) {
       const ok = await operation(
-        entry.id,
+        { taskId: entry.id },
         () => services.schedules.trigger(entry),
         "automations.notices.runStarted",
-        entry.id,
       );
       if (ok) services.tracking?.trackScheduleRunNow();
       return ok;
@@ -735,10 +723,9 @@ export function createAutomations(
       const entry = requested ? task(requested.id) ?? requested : null;
       if (!entry) return false;
       const ok = await operation(
-        entry.id,
+        { taskId: entry.id },
         () => services.schedules.remove(entry),
         "automations.notices.deleted",
-        entry.id,
       );
       if (ok) services.tracking?.trackScheduleDelete();
       if (ok && !lifetime.disposed) {

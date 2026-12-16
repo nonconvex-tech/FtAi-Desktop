@@ -3,10 +3,11 @@
  * crates/agent），经 `session.follow` 等推给界面。格式与 0.12 的会话文件相同，新旧版本读写同一份，所以事件名与字段沿用 0.12。
  *
  * 只写界面翻译时读的事件与字段。宿主还会写别的事件（请求头、系统提示词、插件记录等），界面按 `type` 认出自己要的，
- * 其余跳过；插件自定义的事件（`plugin:<名字>`）与这里没列的事件，读的地方按结构取（见 chat-events.ts 的 `goalChangeOf`）。
+ * 其余跳过。下面「按结构读取」的几种事件，`data` 是之前版本写下的任意 JSON，读的地方逐字段校验。
  * @module
  */
 import type { JsonValue } from "@/types";
+import type { WORKSPACE_CHANGES_RECORD } from "@/types/host/workspace-changes";
 
 /** 会话里的图片附件（存在宿主的附件目录里，按 id 取）。 */
 export interface ImageAttachmentRef {
@@ -116,6 +117,14 @@ export interface AskUserQuestionAnswer {
   answers: { id: string; selected: string[]; custom?: string }[];
 }
 
+/** 宿主记下的 Goal 变化（`goal/change` 事件）里界面用到的部分。 */
+export interface GoalChange {
+  operation: "create" | "edit" | "pause" | "resume" | "complete" | "block" | "clear";
+  /** 变化之后的 Goal；清除时没有。 */
+  goal?: { objective: string };
+  roundsStarted?: number;
+}
+
 /** 界面读到的事件：键是事件的 `type`，值是它的 `data`。 */
 export interface SessionEventMap {
   "turn/start": { turn: number };
@@ -161,6 +170,18 @@ export interface SessionEventMap {
   /** 一次审批提问与它的结果，按 `id` 配对。 */
   "approval/asked": { id: string; toolName: string; callId?: string; reason?: string };
   "approval/decided": { id: string; outcome: ApprovalOutcome };
+  "goal/change": GoalChange;
+  /** 父会话里建出一个子 agent。 */
+  "subagent/catalog": { childId?: unknown; label?: unknown };
+  /** 子会话开头的描述符；界面只看它的位置。 */
+  "subagent/descriptor": unknown;
+  /** 插件工具给的卡片视图，写在 tool/call 之后、tool/result 之前；格式归写它的工具所有。 */
+  "plugin:tool-view/call": { callId?: unknown; view?: unknown };
+  "plugin:tool-view/result": { callId?: unknown; view?: unknown };
+  /** 一轮的产出（见 turn-outputs.ts）：改动记录、行情卡片快照、`present` 交付的文件。 */
+  [WORKSPACE_CHANGES_RECORD]: unknown;
+  "plugin:ftai/stock-card": unknown;
+  "deliverables/presented": unknown;
 }
 
 export type SessionEventType = keyof SessionEventMap;

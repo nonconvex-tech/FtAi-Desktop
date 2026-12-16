@@ -3,6 +3,7 @@
  * 卡片上的「本次对话内允许」「始终允许」经宿主插件 mcp 记下（宿主的审批应答只有「允许这一次」）。
  */
 import { logger } from "@/lib/logger";
+import type { McpApprovalScope } from "@/types/host/mcp";
 import { mcpService } from "../mcp.service";
 
 /** 审批卡片上的 MCP 工具：服务器、工具标题，以及能不能记住（工具设成总是询问时不能）。 */
@@ -38,7 +39,7 @@ export async function mcpApprovalTool(toolName: string): Promise<McpApprovalTool
  * @param toolName - 模型看到的工具名。
  * @param scope - 记住的范围。
  */
-export async function rememberMcpApproval(sessionId: string, toolName: string, scope: "session" | "always"): Promise<void> {
+export async function rememberMcpApproval(sessionId: string, toolName: string, scope: McpApprovalScope): Promise<void> {
   try {
     await mcpService.rememberApproval(sessionId, toolName, scope);
   } catch (error) {

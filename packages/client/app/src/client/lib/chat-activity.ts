@@ -7,8 +7,9 @@
 
 import type { ChatBlock, ChatItem } from "@/types";
 import {
-  browserActivityBrowser,
+  argumentsRecord,
   browserActivityRunning,
+  browserOfItems,
   collapseBrowserToolBlocks,
   type BrowserActivityGroup,
   type BrowserToolCallItem,
@@ -70,8 +71,9 @@ export function toolActivityKind(item: ChatItem): ToolActivityKind {
 
 /** 文件工具的目标路径：宿主的 read、edit、write 用 `file_path`，0.12 写下的会话用 `path`。没有时为 undefined。 */
 export function toolFilePath(item: ChatItem): string | undefined {
-  if (item.type !== "toolCall" || !item.arguments || typeof item.arguments !== "object" || Array.isArray(item.arguments)) return undefined;
-  const { file_path: filePath, path } = item.arguments as Record<string, unknown>;
+  const args = item.type === "toolCall" ? argumentsRecord(item) : null;
+  if (!args) return undefined;
+  const { file_path: filePath, path } = args;
   const value = typeof filePath === "string" && filePath ? filePath : path;
   return typeof value === "string" && value ? value : undefined;
 }
@@ -133,10 +135,8 @@ function stepKey(step: ActivityStep): string {
 }
 
 /**
- * 普通模式下预处理步骤块：
- * 1. 隐藏未失败的 `tool_search` 元调用；
- * 2. 把连续的 `computer_*` 电脑操控调用及其穿插的临时截图读取（`ftai-cu[-dev]-screenshots`）合并为 `computerActivity`，
- *    既消除了反复刷屏的临时路径与微操行，又完整保留截图缩略图。
+ * 普通模式下把连续的 `computer_*` 电脑操控调用及其穿插的临时截图读取（`ftai-cu[-dev]-screenshots`）合并为 `computerActivity`，
+ * 既消除了反复刷屏的临时路径与微操行，又完整保留截图缩略图。
  */
 function collapseComputerBlocks(
   blocks: readonly ChatBlockOrBrowserActivity[],
@@ -144,55 +144,36 @@ function collapseComputerBlocks(
   const out: Array<ChatBlockOrBrowserActivity | ComputerActivityGroup> = [];
   let pendingTempShots: ChatItem[] = [];
 
-  for (const block of blocks) {
-    if (block.type === "tool" && isInternalDebugTool(block.item)) {
-      continue;
+  /** 紧邻在前的电脑操控活动组；前一块只是单个电脑操控调用时，把它升格为组。 */
+  const previousGroup = (): ComputerActivityGroup | undefined => {
+    const last = out[out.length - 1];
+    if (last?.type === "computerActivity") return last;
+    if (last?.type === "tool" && isComputerUseTool(last.item)) {
+      const group: ComputerActivityGroup = { type: "computerActivity", key: last.item.id, items: [last.item], allItems: [last.item] };
+      out[out.length - 1] = group;
+      return group;
     }
+    return undefined;
+  };
+
+  for (const block of blocks) {
     if (block.type === "tool" && isComputerUseTempScreenshotRead(block.item)) {
-      const last = out[out.length - 1];
-      if (last?.type === "computerActivity") {
-        last.allItems.push(block.item);
-      } else if (last?.type === "tool" && isComputerUseTool(last.item)) {
-        out[out.length - 1] = {
-          type: "computerActivity",
-          key: last.item.id,
-          items: [last.item],
-          allItems: [last.item, block.item],
-        };
-      } else {
-        pendingTempShots.push(block.item);
-      }
+      const group = previousGroup();
+      if (group) group.allItems.push(block.item);
+      else pendingTempShots.push(block.item);
       continue;
     }
     if (block.type === "tool" && isComputerUseTool(block.item)) {
-      const last = out[out.length - 1];
-      if (last?.type === "computerActivity") {
-        last.items.push(block.item);
-        last.allItems.push(...pendingTempShots, block.item);
-        pendingTempShots = [];
-        continue;
+      const group = previousGroup();
+      if (group) {
+        group.items.push(block.item);
+        group.allItems.push(...pendingTempShots, block.item);
+      } else if (pendingTempShots.length > 0) {
+        out.push({ type: "computerActivity", key: block.item.id, items: [block.item], allItems: [...pendingTempShots, block.item] });
+      } else {
+        out.push(block);
       }
-      if (last?.type === "tool" && isComputerUseTool(last.item)) {
-        out[out.length - 1] = {
-          type: "computerActivity",
-          key: last.item.id,
-          items: [last.item, block.item],
-          allItems: [last.item, ...pendingTempShots, block.item],
-        };
-        pendingTempShots = [];
-        continue;
-      }
-      if (pendingTempShots.length > 0) {
-        out.push({
-          type: "computerActivity",
-          key: block.item.id,
-          items: [block.item],
-          allItems: [...pendingTempShots, block.item],
-        });
-        pendingTempShots = [];
-        continue;
-      }
-      out.push(block);
+      pendingTempShots = [];
       continue;
     }
     // 遇到非电脑操控块时清空未挂载的孤立临时截图（不作为“读取文件”刷屏）
@@ -214,7 +195,7 @@ export function groupActivityBlocks(
   const collapsedBrowser = collapseBrowserToolBlocks(blocks);
   const preprocessed: Array<ChatBlockOrBrowserActivity | ComputerActivityGroup> = debugMode
     ? collapsedBrowser
-    : collapseComputerBlocks(collapsedBrowser);
+    : collapseComputerBlocks(collapsedBrowser.filter((block) => block.type !== "tool" || !isInternalDebugTool(block.item)));
 
   const out: ChatActivityBlock[] = [];
   let run: ActivityEntry[] = [];
@@ -260,49 +241,15 @@ function mergeableToolKey(item: ChatItem): string | null {
   return item.tool;
 }
 
-/** 把连续两次及以上已完成的同类 `toolCall`（如连续多次 `computer_hover`）折成一条可展开的合并行。 */
-export function mergeConsecutiveToolItems(items: readonly ChatItem[]): Array<ChatItem | MergedToolRun> {
-  const out: Array<ChatItem | MergedToolRun> = [];
+/** 把连续两次及以上已完成的同类 `toolCall`（如连续多次 `computer_hover`）折成一条可展开的合并行；其余行原样保留。 */
+function mergeConsecutiveRuns<Row>(rows: readonly Row[], itemOf: (row: Row) => ChatItem | undefined): Array<Row | MergedToolRun> {
+  const out: Array<Row | MergedToolRun> = [];
   let runKey: string | null = null;
-  let run: ChatItem[] = [];
+  let run: Row[] = [];
 
   const flush = () => {
     if (run.length >= 2 && runKey) {
-      out.push({ type: "mergedTools", key: `merged:${run[0]!.id}`, tool: runKey, kind: toolActivityKind(run[0]!), items: run });
-    } else {
-      out.push(...run);
-    }
-    runKey = null;
-    run = [];
-  };
-
-  for (const item of items) {
-    const key = mergeableToolKey(item);
-    if (key && key === runKey) {
-      run.push(item);
-      continue;
-    }
-    flush();
-    if (key) {
-      runKey = key;
-      run = [item];
-    } else {
-      out.push(item);
-    }
-  }
-  flush();
-  return out;
-}
-
-/** 把活动组展开列表里连续两次及以上的同类已完成 `toolCall` 合并为一条可展开行。 */
-export function mergeConsecutiveActivityEntries(entries: readonly ActivityEntry[]): DisplayActivityRow[] {
-  const out: DisplayActivityRow[] = [];
-  let runKey: string | null = null;
-  let run: Extract<ActivityEntry, { type: "tool" }>[] = [];
-
-  const flush = () => {
-    if (run.length >= 2 && runKey) {
-      const items = run.map((entry) => entry.item);
+      const items = run.map((row) => itemOf(row)!);
       out.push({ type: "mergedTools", key: `merged:${items[0]!.id}`, tool: runKey, kind: toolActivityKind(items[0]!), items });
     } else {
       out.push(...run);
@@ -311,22 +258,33 @@ export function mergeConsecutiveActivityEntries(entries: readonly ActivityEntry[
     run = [];
   };
 
-  for (const entry of entries) {
-    const key = entry.type === "tool" ? mergeableToolKey(entry.item) : null;
-    if (key && key === runKey && entry.type === "tool") {
-      run.push(entry);
+  for (const row of rows) {
+    const item = itemOf(row);
+    const key = item ? mergeableToolKey(item) : null;
+    if (key && key === runKey) {
+      run.push(row);
       continue;
     }
     flush();
-    if (key && entry.type === "tool") {
+    if (key) {
       runKey = key;
-      run = [entry];
+      run = [row];
     } else {
-      out.push(entry);
+      out.push(row);
     }
   }
   flush();
   return out;
+}
+
+/** 合并一串对话项里连续的同类已完成工具调用。 */
+export function mergeConsecutiveToolItems(items: readonly ChatItem[]): Array<ChatItem | MergedToolRun> {
+  return mergeConsecutiveRuns(items, (item) => item);
+}
+
+/** 合并活动组展开列表里连续的同类已完成工具调用。 */
+export function mergeConsecutiveActivityEntries(entries: readonly ActivityEntry[]): DisplayActivityRow[] {
+  return mergeConsecutiveRuns(entries, (entry) => (entry.type === "tool" ? entry.item : undefined));
 }
 
 /** 摘要里的类别，按出现的先后固定排序；MCP 并进「其他工具」。 */
@@ -348,7 +306,7 @@ export function activitySummary(entries: readonly ActivityEntry[]): ActivitySumm
   const browserItems: BrowserToolCallItem[] = [];
   let computerCount = 0;
   for (const entry of entries) {
-    if (entry.type === "reasoning" || entry.type === "subagentNote") continue;
+    if (!isStep(entry)) continue;
     if (entry.type === "browserActivity") {
       browserItems.push(...entry.items);
       continue;
@@ -374,7 +332,7 @@ export function activitySummary(entries: readonly ActivityEntry[]): ActivitySumm
   counts.set("read", files.read.size);
   return SUMMARY_ORDER.flatMap((kind): ActivitySummaryPart[] => {
     if (kind === "browser") {
-      return browserItems.length ? [{ kind, browser: browserActivityBrowser({ type: "browserActivity", key: "", items: browserItems }) }] : [];
+      return browserItems.length ? [{ kind, browser: browserOfItems(browserItems) }] : [];
     }
     if (kind === "computer") {
       return computerCount > 0 ? [{ kind, count: computerCount }] : [];
@@ -399,7 +357,7 @@ export function currentActivityStep(entries: readonly ActivityEntry[]): Activity
 /** 汇总活动组内各步骤产生的图片与截图缩略图（按图片源保序去重）。 */
 export function activityEntriesImages(entries: readonly ActivityEntry[], cwd?: string): TrajectoryImage[] {
   return dedupeTrajectoryImages(entries.flatMap((entry) => {
-    if (entry.type === "reasoning" || entry.type === "subagentNote") return [];
+    if (!isStep(entry)) return [];
     if (entry.type === "browserActivity") return entry.items.flatMap((item) => toolTrajectoryImages(item, cwd));
     if (entry.type === "computerActivity") return entry.allItems.flatMap((item) => toolTrajectoryImages(item, cwd));
     return toolTrajectoryImages(entry.item, cwd);

@@ -4,6 +4,7 @@ import { isSubAgentToolCall, taskItemStatus } from './chat-task'
 import { resolveFileReference } from './local-file-reference'
 import { displayFilePath } from './path-display'
 import { isSendFileItem } from './send-file-display'
+import { asRecord } from './tool-display-title'
 
 /**
  * 执行轨迹右侧缩略图的数据描述。
@@ -22,17 +23,23 @@ export interface TrajectoryImage {
 }
 
 function fileArgument(item: ChatItem): string | undefined {
-  if (item.type !== 'toolCall' || !item.arguments || typeof item.arguments !== 'object' || Array.isArray(item.arguments)) return undefined
-  const { file_path: filePath, path } = item.arguments as Record<string, unknown>
+  if (item.type !== 'toolCall') return undefined
+  const args = asRecord(item.arguments)
+  if (!args) return undefined
+  const { file_path: filePath, path } = args
   const value = typeof filePath === 'string' && filePath ? filePath : path
   return typeof value === 'string' && value ? value : undefined
 }
 
+const attachmentKey = (attachment: { sessionId: string; attachmentId: string }) =>
+  `attachment:${attachment.sessionId}:${attachment.attachmentId}`
+const dataKey = (imageUrl: string) => `data:${imageUrl}`
+
 /** 旧 read 记录未保存结果图片时才按路径预览；宿主附件优先，避免原文件已变更或重复读取。 */
 export function legacyReadImagePath(item: ChatItem, cwd?: string): string | null {
   if (item.type !== 'toolCall' || item.tool !== 'read' || item.status === 'failed' || item.resultImages?.length) return null
-  const args = item.arguments
-  if (!args || typeof args !== 'object' || Array.isArray(args) || args.type !== 'image' || typeof args.path !== 'string') return null
+  const args = asRecord(item.arguments)
+  if (!args || args.type !== 'image' || typeof args.path !== 'string') return null
   const resolved = resolveFileReference(args.path, cwd)
   return resolved?.kind === 'local' ? resolved.path : null
 }
@@ -50,14 +57,14 @@ export function toolTrajectoryImages(item: ChatItem, cwd?: string): TrajectoryIm
     const label = rawPath ? displayFilePath(rawPath, { cwd }) : undefined
     if (item.resultImages?.length) {
       return item.resultImages.map(image => ({
-        key: `attachment:${image.sessionId}:${image.attachmentId}`,
+        key: attachmentKey(image),
         attachment: image,
         kind: 'toolImage',
         ...(label ? { label } : {}),
       }))
     }
     const localPath = legacyReadImagePath(item, cwd)
-    return localPath ? [{ key: `path:${localPath}`, path: localPath, kind: 'toolImage', label: label ?? displayFilePath(localPath, { cwd }) }] : []
+    return localPath ? [{ key: `path:${localPath}`, path: localPath, kind: 'toolImage', label: displayFilePath(localPath, { cwd }) }] : []
   }
   if (item.type === 'dynamicToolCall') {
     const screenshot = isBrowserScreenshotItem(item)
@@ -67,11 +74,11 @@ export function toolTrajectoryImages(item: ChatItem, cwd?: string): TrajectoryIm
         if (!isBrowserScreenshotSource(content.imageUrl)) return []
         const attachment = browserScreenshotAttachment(content.imageUrl)
         return [attachment
-          ? { key: `attachment:${attachment.sessionId}:${attachment.attachmentId}`, source: content.imageUrl, attachment, kind: 'screenshot' }
-          : { key: `data:${content.imageUrl}`, source: content.imageUrl, kind: 'screenshot' }]
+          ? { key: attachmentKey(attachment), source: content.imageUrl, attachment, kind: 'screenshot' }
+          : { key: dataKey(content.imageUrl), source: content.imageUrl, kind: 'screenshot' }]
       }
       return content.imageUrl.startsWith('data:image/')
-        ? [{ key: `data:${content.imageUrl}`, source: content.imageUrl, kind: 'toolImage' }]
+        ? [{ key: dataKey(content.imageUrl), source: content.imageUrl, kind: 'toolImage' }]
         : []
     })
   }

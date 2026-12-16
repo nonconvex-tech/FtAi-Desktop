@@ -20,8 +20,8 @@ function reuseUnchanged(previous: readonly Message[], next: readonly Message[]):
   return next.map(message => { const old = byId.get(message.id); return old && json(old) === json(message) ? old : message })
 }
 
-/** 胶囊共享状态订阅；内容仅在当前面板可见时按步骤读取，绝不接入主会话目录。 */
 /**
+ * 胶囊共享状态订阅；内容仅在当前面板可见时按步骤读取，绝不接入主会话目录。
  * `mainSessionId` 是主列正在显示的会话：首页即当前会话，已安排页是右栏的会话。子 agent 面板只属于它，
  * 不能按首页的 `currentSessionId` 判断，否则已安排页里打不开、或一有会话更新就被关掉。
  */
@@ -53,8 +53,8 @@ export function createSubAgents(workspace: ReactWorkspace, service: SubAgentServ
   function open(target: Target) {
     if (lifetime.disposed || mainSessionId() !== target.parentId) return false
     const previous = store.getState().panels.get(target.sessionId)
-    const retained = previous?.sessionId === target.sessionId && previous.parentId === target.parentId && previous.cwd === target.cwd ? previous : null
-    if (store.getState().panel?.sessionId === target.sessionId && content && !content.disposed && retained?.cwd === target.cwd) return true
+    const retained = previous?.parentId === target.parentId && previous.cwd === target.cwd ? previous : null
+    if (store.getState().panel?.sessionId === target.sessionId && content && !content.disposed && retained) return true
     close()
     const owner = createLifetime(error => logger.warn('[react:sub-agents] content cleanup failed', error)); content = owner
     const initial: Panel = { ...target, messages: retained?.messages ?? [], loading: true, loaded: retained?.loaded ?? false, failed: false }

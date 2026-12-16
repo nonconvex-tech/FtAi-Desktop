@@ -36,6 +36,7 @@ import {
   failWorktreeHandoffMilestone,
   rollbackWorktreeHandoffMilestone,
 } from "@/lib/worktree-handoff-milestone";
+import { displayFileName } from "@/lib/path-display";
 import { logger } from "@/lib/logger";
 import { genId } from "@/lib/utils";
 import { createSendWorktree } from "./send-worktree";
@@ -54,6 +55,11 @@ interface WorktreeHost {
   /** 一次交接完成并落盘（埋点用）。 */
   onHandoff?(direction: WorktreeHandoffDirection): void;
 }
+/** 里程碑卡片只需要事务的这几项；预检未通过时没有事务，只凭它们画失败卡片。 */
+type MilestoneSubject = Pick<
+  WorktreeHandoffTransaction,
+  "id" | "milestoneMessageId" | "startedAt" | "sourcePath" | "targetPath" | "direction" | "failure"
+>;
 function checkout(value?: WorktreeDisplacedCheckout) {
   return value?.kind === "branch"
     ? { releaseBranch: value.branch }
@@ -88,18 +94,22 @@ export function createWorktrees(
     orphans: [] as ManagedWorktree[],
     orphanNotice: false,
   }));
-  const releases = new Set<() => void>(),
-    send = createSendWorktree(workspace, services.worktree, host.t, host.onWorktreeCreated);
-  let disposed = false,
-    orphanRequest = 0;
-  const available = (id: string) =>
-    !disposed &&
-    host.ready() &&
-    !!workspace.getSession(id) &&
-    !workspace.getSession(id)?.archived &&
-    !workspace.getSession(id)?.ephemeralKind &&
-    !host.busy(id) &&
-    !store.getState().pending.has(id);
+  const releases = new Set<() => void>();
+  const send = createSendWorktree(workspace, services.worktree, host.t, host.onWorktreeCreated);
+  let disposed = false;
+  let orphanRequest = 0;
+  const available = (id: string) => {
+    const session = workspace.getSession(id);
+    return (
+      !disposed &&
+      host.ready() &&
+      !!session &&
+      !session.archived &&
+      !session.ephemeralKind &&
+      !host.busy(id) &&
+      !store.getState().pending.has(id)
+    );
+  };
   function context(session: Session): WorktreeHandoffContext {
     const binding = session.worktree;
     if (!binding) throw new Error("worktree_handoff_session_missing");
@@ -119,14 +129,16 @@ export function createWorktrees(
   async function targets(id: string) {
     const session = workspace.getSession(id);
     if (!session) throw new Error("worktree_handoff_session_missing");
-    const result = await services.worktree.handoffTargets(context(session)),
-      active = worktreeActiveWorkspace(session);
+    const binding = session.worktree;
+    if (!binding) throw new Error("worktree_handoff_session_missing");
+    const result = await services.worktree.handoffTargets(context(session));
+    const active = worktreeActiveWorkspace(session);
     return {
       ...result,
       targets: result.targets.filter((target) =>
         active.kind === "managed"
           ? !target.workspace.isManaged
-          : same(target.workspace.path, session.worktree!.path),
+          : same(target.workspace.path, binding.path),
       ),
     };
   }
@@ -148,27 +160,24 @@ export function createWorktrees(
   }
   function milestone(
     id: string,
-    transaction: WorktreeHandoffTransaction,
+    transaction: MilestoneSubject,
     update?: (value: WorktreeHandoffMilestone) => WorktreeHandoffMilestone,
   ) {
     if (disposed) return;
     const source = workspace.getSession(id);
     if (!source) return;
-    transaction.milestoneMessageId ??= genId("m-");
     const fallback: WorktreeHandoffMilestone = {
       transactionId: transaction.id,
       source: {
         path: transaction.sourcePath,
-        name:
-          transaction.sourcePath.split(/[\\/]/).pop() || transaction.sourcePath,
+        name: displayFileName(transaction.sourcePath),
         kind: same(transaction.sourcePath, source.worktree?.path ?? "")
           ? "managed"
           : "external",
       },
       target: {
         path: transaction.targetPath,
-        name:
-          transaction.targetPath.split(/[\\/]/).pop() || transaction.targetPath,
+        name: displayFileName(transaction.targetPath),
         kind:
           transaction.direction === "localToManaged" ? "managed" : "external",
       },
@@ -183,14 +192,14 @@ export function createWorktrees(
     };
     workspace.updateMessages(id, (messages) => {
       const existing = messages.find(
-          (m) => m.id === transaction.milestoneMessageId,
-        ),
-        value =
-          existing?.systemNote?.kind === "worktreeHandoff"
-            ? existing.systemNote.handoff
-            : fallback;
+        (m) => m.id === transaction.milestoneMessageId,
+      );
+      const value =
+        existing?.systemNote?.kind === "worktreeHandoff"
+          ? existing.systemNote.handoff
+          : fallback;
       const next = {
-        id: transaction.milestoneMessageId!,
+        id: transaction.milestoneMessageId,
         sessionId: id,
         role: "system" as const,
         content: "",
@@ -232,16 +241,31 @@ export function createWorktrees(
       });
     }
   }
-  async function acknowledge(id: string, transactionId: string) {
-    if (disposed) return;
-    await services.worktree.handoffAcknowledge(transactionId).catch((error) =>
+  /** 会话的新绑定已落盘后通知宿主删除事务记录；失败只记日志，宿主启动时会按已知事务清理。 */
+  function acknowledgeTransaction(id: string, transactionId: string) {
+    return services.worktree.handoffAcknowledge(transactionId).catch((error) =>
       logger.warn("[react:worktrees] acknowledge failed", {
         sessionId: id,
         transactionId,
         error,
       }),
     );
+  }
+  async function acknowledge(id: string, transactionId: string) {
+    if (disposed) return;
+    await acknowledgeTransaction(id, transactionId);
     await switchCwd(id);
+  }
+  /** 把交接结果写进会话的 worktree 绑定；displacedCheckout 缺省时沿用事务里记的。 */
+  function commitHandoff(
+    id: string,
+    transaction: WorktreeHandoffTransaction,
+    displacedCheckout?: WorktreeDisplacedCheckout,
+  ) {
+    const draft = structuredClone(workspace.getSession(id)!);
+    if (!finalizeWorktreeHandoff(draft, transaction, displacedCheckout))
+      throw new Error("worktree_handoff_session_commit_failed");
+    workspace.bindWorktree(id, draft.worktree);
   }
   async function run(
     id: string,
@@ -292,8 +316,8 @@ export function createWorktrees(
       if (disposed || host.busy(id)) return false;
       const source = workspace.getSession(id);
       if (!source?.worktree) return false;
-      const original = structuredClone(source.worktree),
-        sourcePath = context(source).sourcePath;
+      const original = structuredClone(source.worktree);
+      const sourcePath = context(source).sourcePath;
       const inspection = await preflight(id, path, releaseCheckout);
       if (
         disposed ||
@@ -307,22 +331,22 @@ export function createWorktrees(
         const error = new WorktreeError(
           "worktree_handoff_preflight_failed",
           inspection.issue?.code ?? "rejected",
-          inspection.issue?.detail ?? "rejected",
-          "preflight",
-          undefined,
-          inspection.issue?.path ?? undefined,
-          inspection.issue ?? undefined,
-          { attempted: false, succeeded: true, errors: [] },
+          {
+            detail: inspection.issue?.detail ?? "rejected",
+            stage: "preflight",
+            path: inspection.issue?.path ?? undefined,
+            issue: inspection.issue ?? undefined,
+            rollback: { attempted: false, succeeded: true, errors: [] },
+          },
         );
-        const tx = {
+        // 预检未通过时没有事务：只用预检结果画一张失败卡片。
+        const tx: MilestoneSubject = {
           id: genId("handoff-rejected-"),
           milestoneMessageId: genId("m-"),
           startedAt: Date.now(),
           sourcePath,
           targetPath: path,
           direction: worktreeHandoffDirection(source, path)!,
-          targetCwd: path,
-          displacedCheckout: { kind: "detached" as const, head: "" },
         };
         milestone(id, tx, () =>
           failWorktreeHandoffMilestone(
@@ -383,16 +407,7 @@ export function createWorktrees(
           },
         );
         if (!matches(id, transaction)) return false;
-        const draft = structuredClone(workspace.getSession(id)!);
-        if (
-          !finalizeWorktreeHandoff(
-            draft,
-            transaction,
-            result.displacedCheckout as WorktreeDisplacedCheckout,
-          )
-        )
-          throw new Error("worktree_handoff_session_commit_failed");
-        workspace.bindWorktree(id, draft.worktree);
+        commitHandoff(id, transaction, result.displacedCheckout);
         milestone(id, transaction, (value) =>
           completeWorktreeHandoffMilestone(value, result, Date.now()),
         );
@@ -412,20 +427,17 @@ export function createWorktrees(
         return true;
       } catch (error) {
         if (disposed) return false;
-        const problem = failure(error),
-          rollback =
-            error instanceof WorktreeError ? error.rollback : undefined,
-          known = !!rollback && (!rollback.attempted || rollback.succeeded);
+        const problem = failure(error);
+        const rollback =
+          error instanceof WorktreeError ? error.rollback : undefined;
+        const known = !!rollback && (!rollback.attempted || rollback.succeeded);
         transaction.failure = problem;
         setMarker(id, known ? undefined : transaction);
         milestone(id, transaction, (value) =>
           failWorktreeHandoffMilestone(value, problem, Date.now(), !known),
         );
         await workspace.flushLocal();
-        if (known)
-          await services.worktree
-            .handoffAcknowledge(transaction.id)
-            .catch(() => {});
+        if (known) await acknowledgeTransaction(id, transaction.id);
         throw error;
       }
     });
@@ -434,22 +446,21 @@ export function createWorktrees(
     return run(
       id,
       async () => {
-        const initial = workspace.getSession(id),
-          binding = initial?.worktree,
-          transaction = binding?.handoff;
+        const binding = workspace.getSession(id)?.worktree;
+        const transaction = binding?.handoff;
         if (!binding || !transaction) return false;
-        const original = structuredClone(binding),
-          oldMessage = workspace.messages.get(id).find(
-            (m) => m.id === transaction.milestoneMessageId,
-          );
+        const original = structuredClone(binding);
+        const oldMessage = workspace.messages
+          .get(id)
+          .find((m) => m.id === transaction.milestoneMessageId);
         milestone(id, transaction);
         try {
           const recovery = await services.worktree.handoffRecover(
             transaction.id,
           );
           if (!matches(id, transaction)) return false;
-          let completed = recovery.status === "completed" && !!recovery.result,
-            rolledBack = recovery.status === "rolledBack";
+          let completed = recovery.status === "completed" && !!recovery.result;
+          let rolledBack = recovery.status === "rolledBack";
           if (!completed && !rolledBack) {
             const inspected = await services.worktree.handoffPreflight({
               ...context(workspace.getSession(id)!),
@@ -466,18 +477,7 @@ export function createWorktrees(
           if (!completed && !rolledBack)
             throw new Error("worktree_handoff_recovery_indeterminate");
           if (completed) {
-            const draft = structuredClone(workspace.getSession(id)!);
-            if (
-              !finalizeWorktreeHandoff(
-                draft,
-                transaction,
-                recovery.result?.displacedCheckout as
-                  | WorktreeDisplacedCheckout
-                  | undefined,
-              )
-            )
-              throw new Error("worktree_handoff_session_commit_failed");
-            workspace.bindWorktree(id, draft.worktree);
+            commitHandoff(id, transaction, recovery.result?.displacedCheckout);
             milestone(id, transaction, (value) =>
               completeWorktreeHandoffMilestone(
                 value,
@@ -505,10 +505,7 @@ export function createWorktrees(
             throw error;
           }
           if (completed) await acknowledge(id, transaction.id);
-          else
-            await services.worktree
-              .handoffAcknowledge(transaction.id)
-              .catch(() => {});
+          else await acknowledgeTransaction(id, transaction.id);
           return true;
         } catch (error) {
           if (!disposed) {

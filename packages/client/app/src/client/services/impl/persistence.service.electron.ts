@@ -56,13 +56,10 @@ export const persistenceServiceElectron: PersistenceService = {
 
   async remove(key: string): Promise<void> {
     if (hasDesktopBridge()) {
-      const res = await callResult(preferencesIpc.remove, { key });
-      if (res.ok) {
-        return;
-      }
+      await callResult(preferencesIpc.remove, { key });
     }
 
-    // 浏览器 / 单测环境降级
+    // 桌面写失败时值会落进 localStorage，删除时两处都要清，否则旧值会在下次读取时复活。
     if (typeof localStorage !== "undefined") {
       localStorage.removeItem(NS + key);
     }

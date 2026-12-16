@@ -39,9 +39,8 @@ export function approvalDetail(toolName: string, args: string | undefined): stri
   } catch {
     return args;
   }
-  const kind = approvalKind(toolName);
-  if (kind === "toolCall") return JSON.stringify(parsed, null, 2);
-  const key = kind === "commandExecution" ? "command" : FILE_WRITE_TOOLS.get(toolName) ?? "file_path";
+  const key = COMMAND_TOOLS.has(toolName) ? "command" : FILE_WRITE_TOOLS.get(toolName);
+  if (key === undefined) return JSON.stringify(parsed, null, 2);
   const value = (parsed as Record<string, unknown> | null)?.[key];
   return typeof value === "string" ? value : args;
 }
@@ -50,19 +49,21 @@ export function approvalDetail(toolName: string, args: string | undefined): stri
  * 新到的会话事件里已经有了结论的工具调用：审批记下了结论（`approval/decided`，对上它在窗口里的 `approval/asked` 取到调用），
  * 或调用有了结果。别处（手机端）先答时，界面据此撤掉同一次调用的审批与提问卡片。
  * @param appended - 这次新追加的持久事件。
- * @param window - 会话事件窗口里的全部持久事件（含新追加的）。
+ * @param events - 会话事件窗口里的全部持久事件（含新追加的）。
  */
-export function settledCallIds(appended: readonly SessionEvent[], window: readonly SessionEvent[]): Set<string> {
+export function settledCallIds(appended: readonly SessionEvent[], events: readonly SessionEvent[]): Set<string> {
+  const callIdByAskedId = new Map<string, string>();
+  for (const event of events) {
+    if (event.type !== "approval/asked") continue;
+    const asked = (event as SessionEvent<"approval/asked">).data;
+    if (asked.callId !== undefined) callIdByAskedId.set(asked.id, asked.callId);
+  }
   const settled = new Set<string>();
   for (const event of appended) {
     if (event.type === "tool/result") settled.add(event.data.message.toolCallId);
     if (event.type !== "approval/decided") continue;
-    const decided = (event as SessionEvent<"approval/decided">).data.id;
-    for (const candidate of window) {
-      if (candidate.type !== "approval/asked") continue;
-      const asked = (candidate as SessionEvent<"approval/asked">).data;
-      if (asked.id === decided && asked.callId !== undefined) settled.add(asked.callId);
-    }
+    const callId = callIdByAskedId.get((event as SessionEvent<"approval/decided">).data.id);
+    if (callId !== undefined) settled.add(callId);
   }
   return settled;
 }

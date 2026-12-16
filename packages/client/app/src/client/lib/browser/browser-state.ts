@@ -113,7 +113,11 @@ function isBoundedString(value: unknown, maximumLength: number): value is string
  * 统一在信任边界移除认证信息，后续状态、日志和快照都只处理脱敏结果。
  */
 export function sanitizeBrowserDisplayUrl(value: unknown): string | null {
-  if (typeof value !== "string" || value.length === 0 || value.length > 32_768) return null;
+  return stripUrlCredentials(value, 32_768);
+}
+
+function stripUrlCredentials(value: unknown, maximumLength: number): string | null {
+  if (typeof value !== "string" || value.length === 0 || value.length > maximumLength) return null;
   try {
     const parsed = new URL(value);
     if (parsed.protocol === "http:" || parsed.protocol === "https:") {
@@ -128,17 +132,7 @@ export function sanitizeBrowserDisplayUrl(value: unknown): string | null {
 
 function parseFaviconUrl(value: unknown): string | null | undefined {
   if (value === null) return null;
-  if (typeof value !== "string" || value.length === 0 || value.length > 65_536) return undefined;
-  try {
-    const parsed = new URL(value);
-    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
-      parsed.username = "";
-      parsed.password = "";
-    }
-    return parsed.toString();
-  } catch {
-    return undefined;
-  }
+  return stripUrlCredentials(value, 65_536) ?? undefined;
 }
 
 function parseMediaState(value: unknown): BrowserMediaState | null {

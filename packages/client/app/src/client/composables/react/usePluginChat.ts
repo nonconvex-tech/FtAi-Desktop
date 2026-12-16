@@ -1,20 +1,20 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useMemo } from 'react'
 import { useStore } from 'zustand'
 import type { AppChat } from '@ftai/plugin-sdk/app'
 import { useApplication } from './useApplication'
 import { useShell } from './useShell'
 import { useMainSessionId } from './useMainSessionId'
+import { hostSessionIdOf, useLive } from './usePluginWorkspace'
 
 /** SDK 只读标量，不能拿内部 Session 改状态；操作按显式 id 寻址，不随当前选择漂移。 */
 export function usePluginChat(): AppChat {
-  const app = useApplication(), mounted = useRef(false)
+  const app = useApplication(), mounted = useLive()
   // 插件看到的是主列会话：已安排页里是右栏显示的那条，首页不变。
   const sessionId = useMainSessionId()
   const hostSessionId = useStore(app.workspace.store, state => {
     const session = sessionId ? state.sessions.get(sessionId) : undefined
-    return session && !session.pending && !session.archived ? session.id : null
+    return hostSessionIdOf(session)
   })
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [app])
   const actions = useMemo(() => ({
     openSession: (id: string) => mounted.current && typeof id === 'string' && app.chatNavigation.openSession(id),
     async sendMessage(id: string, content: string) {
@@ -30,8 +30,7 @@ export function usePluginChat(): AppChat {
 
 /** 从功能页新建一个还没发消息的对话并切过去。 */
 export function usePluginNewChat() {
-  const app = useApplication(), shell = useShell(), mounted = useRef(false)
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [app, shell])
+  const app = useApplication(), shell = useShell(), mounted = useLive()
   return useCallback(() => {
     if (!mounted.current || app.store.getState().phase !== 'ready') return null
     shell.openHome()
@@ -53,13 +52,13 @@ export function usePluginStartChat() {
     const id = newChat()
     if (!id) return false
     if (options?.autoSend !== true) {
-      app.composer.applyContent(id, content, [])
+      app.composer.setText(id, content, [])
       app.threads.requestFocus(id)
       return true
     }
     const keepDraft = () => {
       // 还没开始发就被拒（比如没选模型）时没有气泡，内容留在输入框，这次点击不落空。
-      if (!app.workspace.messages.get(id).length) app.composer.applyContent(id, content, [])
+      if (!app.workspace.messages.get(id).length) app.composer.setText(id, content, [])
     }
     void Promise.resolve(app.composer.requestSubmit(id, { content })).then(sent => { if (!sent) keepDraft() }, keepDraft)
     return true

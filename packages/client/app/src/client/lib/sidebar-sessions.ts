@@ -16,7 +16,7 @@ export function isUnread(readState: SessionReadState | undefined) {
 }
 /** 出错：未读，且最近一轮以错误结束；读过即消失。 */
 export function endedInError(readState: SessionReadState | undefined) {
-  return isUnread(readState) && readState!.lastTurnEnd?.reason === 'error'
+  return readState?.lastTurnEnd?.reason === 'error' && isUnread(readState)
 }
 
 /** 侧栏的组织方式：按项目（默认）、按设备、单一列表。 */
@@ -87,18 +87,18 @@ export const IDLE_STATE: SessionState = { status: 'idle', offline: false }
 
 /** 折叠后的组头与项目行直接显示组内最高优先级的单个状态（对齐 Codex：待输入 > 待审批 > 出错 > 运行中 > 未读）。 */
 export type Aggregate = Exclude<SessionStatus, 'idle'> | null
-const AGGREGATE_ORDER: readonly Exclude<SessionStatus, 'idle'>[] = ['question', 'approval', 'error', 'running', 'unread']
 export function aggregate(states: Iterable<SessionState>): Aggregate {
-  let best = AGGREGATE_ORDER.length
-  for (const state of states) {
-    if (state.offline || state.status === 'idle') continue
-    const index = AGGREGATE_ORDER.indexOf(state.status)
-    if (index >= 0 && index < best) {
-      best = index
-      if (best === 0) break
+  let best: Aggregate = null
+  let bestIndex = ORDER.length
+  for (const { status, offline } of states) {
+    if (offline || status === 'idle') continue
+    const index = ORDER.indexOf(status)
+    if (index < bestIndex) {
+      best = status
+      bestIndex = index
     }
   }
-  return best < AGGREGATE_ORDER.length ? AGGREGATE_ORDER[best]! : null
+  return best
 }
 
 /** 「需要处理」分区内先按状态分档（待输入、待审批、出错、未读、运行中），同档按最近发送时间倒序。 */
@@ -107,29 +107,14 @@ export function attentionRank(status: SessionStatus) {
   return ATTENTION_ORDER.indexOf(status)
 }
 
-function startOfDay(ts: number) {
-  const date = new Date(ts)
-  date.setHours(0, 0, 0, 0)
-  return date.getTime()
-}
 function shiftLocalDays(ts: number, deltaDays: number) {
   const date = new Date(ts)
   date.setHours(0, 0, 0, 0)
   date.setDate(date.getDate() + deltaDays)
   return date.getTime()
 }
-/** 按本地日分到今天、昨天、更早；传入的顺序在各组内保留。 */
-export function splitByDay<T extends { updatedAt: number }>(items: readonly T[], now = Date.now()) {
-  const today = startOfDay(now)
-  const yesterday = shiftLocalDays(now, -1)
-  const result = { today: [] as T[], yesterday: [] as T[], earlier: [] as T[] }
-  for (const item of items) {
-    const day = startOfDay(item.updatedAt)
-    if (day >= today) result.today.push(item)
-    else if (day === yesterday) result.yesterday.push(item)
-    else result.earlier.push(item)
-  }
-  return result
+function startOfDay(ts: number) {
+  return shiftLocalDays(ts, 0)
 }
 
 export interface DayGroup<T> {

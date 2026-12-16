@@ -20,20 +20,9 @@ export type DocumentOpenTarget = WebOpenTarget;
 
 /**
  * 文档通道不涉及网址，因此不会出现 invalidUrl / unsupportedProtocol。
- * 这里显式收窄为后端真实可能返回的子集，保证每个码都有对应的 documentOpen.errors 文案。
+ * 这里显式收窄为后端真实可能返回的子集，保证每个码都有对应的 documentOpen.errors 文案；类型由清单推出。
  */
-export type DocumentOpenErrorCode = Extract<
-  WebOpenErrorCode,
-  | "invalidPath"
-  | "pathNotFound"
-  | "pathInaccessible"
-  | "unsupportedPathType"
-  | "targetUnavailable"
-  | "openUnavailable"
-  | "openFailed"
->;
-
-const DOCUMENT_OPEN_ERROR_CODES: readonly DocumentOpenErrorCode[] = [
+const DOCUMENT_OPEN_ERROR_CODES = [
   "invalidPath",
   "pathNotFound",
   "pathInaccessible",
@@ -41,7 +30,9 @@ const DOCUMENT_OPEN_ERROR_CODES: readonly DocumentOpenErrorCode[] = [
   "targetUnavailable",
   "openUnavailable",
   "openFailed",
-];
+] as const satisfies readonly WebOpenErrorCode[];
+
+export type DocumentOpenErrorCode = (typeof DOCUMENT_OPEN_ERROR_CODES)[number];
 
 /** 把任意抛错收敛为文档通道可解释的错误码；网址相关的码在这里一律退化为 openFailed。 */
 export function documentOpenErrorCode(error: unknown): DocumentOpenErrorCode {
@@ -50,10 +41,6 @@ export function documentOpenErrorCode(error: unknown): DocumentOpenErrorCode {
     if (code) return code;
   }
   return "openFailed";
-}
-
-function isDesktopRuntime(): boolean {
-  return hasDesktopBridge();
 }
 
 function normalizeBackendError(error: unknown): DocumentOpenErrorCode {
@@ -72,13 +59,15 @@ function normalizeBackendError(error: unknown): DocumentOpenErrorCode {
       return "unsupportedPathType";
     case "target_unavailable":
       return "targetUnavailable";
+    case "open_unavailable":
+      return "openUnavailable";
     default:
       return "openFailed";
   }
 }
 
 export async function listDocumentOpenTargets(path: string): Promise<DocumentOpenTarget[]> {
-  if (!isDesktopRuntime()) return [];
+  if (!hasDesktopBridge()) return [];
 
   const res = await callResult(launcherIpc.documentOpenTargets, { path });
   if (!res.ok) {
@@ -91,7 +80,7 @@ export async function openDocumentWith(
   path: string,
   target: DocumentOpenTarget,
 ): Promise<void> {
-  if (!isDesktopRuntime()) throw new WebOpenError("openUnavailable");
+  if (!hasDesktopBridge()) throw new WebOpenError("openUnavailable");
 
   // 交给外部应用后本窗口会失焦，先登记切换意图，避免被当成用户主动离开。
   beginExternalResourceHandoff();

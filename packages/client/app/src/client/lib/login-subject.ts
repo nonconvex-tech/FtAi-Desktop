@@ -104,24 +104,17 @@ export function subjectSubscription(
   return subject.kind === "company" ? plans.companies[subject.id] : plans.personal;
 }
 
-/** 标准套餐 key 到本地化键的映射；未知 key 回退后端 plan_name。 */
-const SUBJECT_PLAN_LABEL_KEYS: Record<string, string> = {
-  personal_free: "selectSubject.plans.personalFree",
-  personal_plus: "selectSubject.plans.personalPlus",
-  personal_pro: "selectSubject.plans.personalPro",
-  business_free: "selectSubject.plans.businessFree",
-  business_team: "selectSubject.plans.businessTeam",
-  business_enterprise: "selectSubject.plans.businessEnterprise",
-};
-
-/** 标准套餐 key 到视觉档位的映射（对齐 Web 端 PlanLabel）；免费档及未知 key 均回退 free。 */
-const SUBJECT_PLAN_VARIANTS: Record<string, SubjectPlanVariant> = {
-  personal_free: "free",
-  personal_plus: "plus",
-  personal_pro: "pro",
-  business_free: "free",
-  business_team: "team",
-  business_enterprise: "enterprise",
+/**
+ * 标准套餐 key 到本地化键与视觉档位（对齐 Web 端 PlanLabel）的映射；未知 key 回退后端 plan_name，
+ * 视觉档位回退 free。新增套餐只改这一张表。
+ */
+const SUBJECT_PLANS: Record<string, { labelKey: string; variant: SubjectPlanVariant }> = {
+  personal_free: { labelKey: "selectSubject.plans.personalFree", variant: "free" },
+  personal_plus: { labelKey: "selectSubject.plans.personalPlus", variant: "plus" },
+  personal_pro: { labelKey: "selectSubject.plans.personalPro", variant: "pro" },
+  business_free: { labelKey: "selectSubject.plans.businessFree", variant: "free" },
+  business_team: { labelKey: "selectSubject.plans.businessTeam", variant: "team" },
+  business_enterprise: { labelKey: "selectSubject.plans.businessEnterprise", variant: "enterprise" },
 };
 
 /**
@@ -134,7 +127,7 @@ export function resolveSubjectPlanVariant(
   subscription: SubjectSubscription | undefined,
 ): SubjectPlanVariant {
   const key = subscription?.planKey?.trim();
-  return (key ? SUBJECT_PLAN_VARIANTS[key] : undefined) ?? "free";
+  return (key ? SUBJECT_PLANS[key]?.variant : undefined) ?? "free";
 }
 
 /**
@@ -151,10 +144,10 @@ export function resolveSubjectPlanLabel(
 ): string | undefined {
   if (!subscription) return undefined;
 
-  const key = subscription.planKey ? SUBJECT_PLAN_LABEL_KEYS[subscription.planKey] : undefined;
-  if (key) {
-    const translated = t(key);
-    if (translated && translated !== key) return translated;
+  const labelKey = subscription.planKey ? SUBJECT_PLANS[subscription.planKey]?.labelKey : undefined;
+  if (labelKey) {
+    const translated = t(labelKey);
+    if (translated && translated !== labelKey) return translated;
   }
 
   const name = subscription.planName?.trim();

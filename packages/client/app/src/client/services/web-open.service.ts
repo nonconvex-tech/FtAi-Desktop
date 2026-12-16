@@ -38,10 +38,6 @@ function builtInBrowserTarget(): WebOpenTarget {
   };
 }
 
-function isDesktopRuntime(): boolean {
-  return hasDesktopBridge();
-}
-
 function normalizeBackendError(error: unknown): WebOpenErrorCode {
   const code = typeof error === "object" && error !== null && "code" in error
     ? String((error as { code: unknown }).code)
@@ -68,7 +64,7 @@ function normalizeBackendError(error: unknown): WebOpenErrorCode {
 }
 
 export async function listWebOpenTargets(resource: WebResource): Promise<WebOpenTarget[]> {
-  if (!isDesktopRuntime()) return [builtInBrowserTarget()];
+  if (!hasDesktopBridge()) return [builtInBrowserTarget()];
 
   const res = await callResult(launcherIpc.webOpenTargets, resource);
   if (!res.ok) {
@@ -90,7 +86,7 @@ export async function listWebOpenTargets(resource: WebResource): Promise<WebOpen
  */
 export async function resolveBuiltInBrowserUrl(resource: WebResource): Promise<string> {
   if (resource.kind !== "path") return resource.value;
-  if (!isDesktopRuntime()) throw new WebOpenError("openUnavailable");
+  if (!hasDesktopBridge()) throw new WebOpenError("openUnavailable");
   const res = await callResult(launcherIpc.browserPreviewUrl, resource);
   if (!res.ok) throw new WebOpenError(normalizeBackendError(res.error));
   return res.data;
@@ -101,7 +97,7 @@ export async function openWebResourceWith(
   resource: WebResource,
   target: WebOpenTarget,
 ): Promise<void> {
-  if (!isDesktopRuntime()) throw new WebOpenError("openUnavailable");
+  if (!hasDesktopBridge()) throw new WebOpenError("openUnavailable");
 
   beginExternalResourceHandoff();
   const res = await callResult(launcherIpc.webOpenWith, { ...resource, targetId: target.id });

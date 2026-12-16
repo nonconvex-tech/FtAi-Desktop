@@ -156,10 +156,20 @@ export function createApplication(services: ApplicationServices) {
    */
   const runningSince = new Map<string, number>()
   let runningSerial = 0
+  /** 没有标题的会话统一显示为「新对话」：托盘、审批通知、浏览器面板共用。 */
+  const sessionTitle = (title: string | null | undefined) => title?.trim() || foundation.messages.t('session.newChat')
+  /** 应用已启动完成且未销毁。 */
+  const appReady = () => !lifetime.disposed && store.getState().phase === 'ready'
+  /** 账号主体键：用户与当前公司任一变化都算换了主体。 */
+  const accountKey = (account: AccountSnapshot | null | undefined) =>
+    JSON.stringify([account?.user?.id ?? null, account?.user?.activeCompanyId ?? null])
+  /** 侧聊（含正被接替的）是否归侧聊控制器所有。 */
+  const ownsSideChat = (id: string): boolean => sideChats.owns(id)
+    || [...replacements.store.getState().sessions].some(([oldId, job]) => job.newId === id && sideChats.owns(oldId))
   /** 托盘的一条会话：标题为空时用占位文案，项目按目录里的名字。 */
   const traySession = (session: SessionCatalog['sessions'][number], names: ReadonlyMap<string, string>) => ({
     id: session.id,
-    title: session.title?.trim() || foundation.messages.t('tray.untitledSession'),
+    title: sessionTitle(session.title),
     project: (session.projectId ? names.get(session.projectId) : undefined) ?? foundation.messages.t('tray.noProject'),
   })
   const projectNames = (projects: ProjectCatalog) => new Map(projects.projects.map(project => [project.id, project.name]))
@@ -186,7 +196,7 @@ export function createApplication(services: ApplicationServices) {
     title(sessionId) {
       const { sessions } = catalogs.getState()
       const session = sessions.sessions.find(each => each.id === sessionId) ?? sessions.sideChats.find(each => each.id === sessionId)
-      return session?.title?.trim() || foundation.messages.t('tray.untitledSession')
+      return sessionTitle(session?.title)
     },
   })
   const workspace = createWorkspace(services.foundation.persistence, services.session, key => foundation.messages.t(key))
@@ -210,16 +220,14 @@ export function createApplication(services: ApplicationServices) {
   lifetime.add(() => networkSettings?.dispose())
   const storageSettings = services.storageSettings ? createStorageSettings(services.storageSettings) : undefined
   lifetime.add(() => storageSettings?.dispose())
-  const chat: ReturnType<typeof createChat> = createChat(workspace, services.chat, id => interactions.dismissSession(id), (id): boolean => sideChats.owns(id)
-    || [...replacements.store.getState().sessions].some(([oldId, job]) => job.newId === id && sideChats.owns(oldId)),
+  const chat: ReturnType<typeof createChat> = createChat(workspace, services.chat, id => interactions.dismissSession(id), ownsSideChat,
     // 对话成功埋点：模型取这一轮最后用的那个，宿主没记下时退回会话选的模型
     (id, done) => {
       const models = done.turnUsage?.models ?? []
       services.tracking?.trackChatSuccess(models[models.length - 1]?.model ?? workspace.getSession(id)?.selectedModel ?? '', done)
     })
   const interactions = createInteractions(services.chat, {
-    allowsSession: id => !workspace.isReleasedSideChat(id) && (workspace.getSession(id)?.ephemeralKind !== 'sideChat' || sideChats.owns(id)
-      || [...replacements.store.getState().sessions].some(([oldId, job]) => job.newId === id && sideChats.owns(oldId))),
+    allowsSession: id => !workspace.isReleasedSideChat(id) && (workspace.getSession(id)?.ephemeralKind !== 'sideChat' || ownsSideChat(id)),
     routingReady: () => workspace.store.getState().ready && catalogs.getState().sessions.ready,
     permissionMode: id => workspace.effectivePermissionMode(id),
     attachQuestion: request => chat.attachQuestion(request),
@@ -227,7 +235,7 @@ export function createApplication(services: ApplicationServices) {
     resolveQuestion: (request, resolution) => chat.resolveQuestion(request, resolution),
     reopenQuestion: request => chat.reopenQuestion(request),
     notifyApproval: sessionId => foundation.notifications.notifyApprovalRequired({
-      sessionId, sessionTitle: workspace.getSession(sessionId)?.title || foundation.messages.t('session.newChat'),
+      sessionId, sessionTitle: sessionTitle(workspace.getSession(sessionId)?.title),
     }),
   })
   // 等运行流的提问（interactions.routeQuestion）在会话接上新的流式消息时重新路由。
@@ -280,7 +288,7 @@ export function createApplication(services: ApplicationServices) {
     available: id => !lifetime.disposed && !!workspace.getSession(id) && !workspace.getSession(id)?.archived,
     retained: id => !!workspace.getSession(id),
     currentSession: () => browserPanelSession(),
-    title: id => workspace.getSession(id)?.title?.trim() || foundation.messages.t('session.newSession'),
+    title: id => sessionTitle(workspace.getSession(id)?.title),
     t: foundation.messages.t,
     // 无人值守的一轮不弹画中画：本轮由定时任务发起（与电脑操控插件同一判据；子 agent 的会话不会成为当前对话）。
     unattended: (id, turnId) => isScheduledTurn(workspace.messages.get(id), turnId),
@@ -323,7 +331,7 @@ export function createApplication(services: ApplicationServices) {
       const device = workspace.getSession(id)?.device
       return device === undefined || remoteDevices?.store.getState().devices.find(d => d.serverId === device)?.status.kind === 'ready'
     },
-    ready: () => !lifetime.disposed && store.getState().phase === 'ready' && browserTools.store.getState().executorReady && chat.store.getState().followingEnabled,
+    ready: () => appReady() && browserTools.store.getState().executorReady && chat.store.getState().followingEnabled,
     clearCancelled: id => browserRuntime.clearCancelled(id), locale: foundation.messages.locale, t: foundation.messages.t,
     notice: foundation.notices.showNotice, visible: id => isSessionVisible(id), hostCommands,
     onWorktreeCreated: () => services.tracking?.trackWorktreeCreateSuccess('chat'),
@@ -359,7 +367,7 @@ export function createApplication(services: ApplicationServices) {
   const sessionOccupancy = (id: string) => { const state = chat.store.getState().sessions.get(id); return { sending: sending.isOccupied(id), running: !!state?.running, queueRunning: !!state?.queue.running, stopping: !!state?.stopping } }
   const sessionBusy = (id: string) => Object.values(sessionOccupancy(id)).some(Boolean)
   const worktrees = services.worktrees ? createWorktrees(workspace, services.worktrees, {
-    ready: () => !lifetime.disposed && store.getState().phase === 'ready',
+    ready: appReady,
     busy: sessionBusy,
     t: foundation.messages.t,
     onWorktreeCreated: () => services.tracking?.trackWorktreeCreateSuccess('handoff'),
@@ -367,7 +375,7 @@ export function createApplication(services: ApplicationServices) {
   }) : undefined
   lifetime.add(() => worktrees?.dispose())
   const sessionOperations = createSessionOperations(workspace, services.session, services.sessionOperations, foundation.notices, {
-    ready: () => !lifetime.disposed && store.getState().phase === 'ready',
+    ready: appReady,
     busy: sessionBusy,
     stop: id => sending.stop(id),
     waitUntilIdle: id => {
@@ -392,7 +400,7 @@ export function createApplication(services: ApplicationServices) {
     closeAgentTabs: id => browserRuntime.closeAgentTabs(id), t: foundation.messages.t,
   })
   const autoArchive = services.autoArchive ? createAutoArchive(workspace, sessionOperations, {
-    ready: () => !lifetime.disposed && store.getState().phase === 'ready',
+    ready: appReady,
     busy: sessionBusy,
     asking: id => interactions.store.getState().requests.some(request => request.sessionId === id),
   }, services.autoArchive) : undefined
@@ -402,7 +410,7 @@ export function createApplication(services: ApplicationServices) {
   const importSettings = services.importSettings ? createImportSettings(services.importSettings, workspace) : undefined
   lifetime.add(() => importSettings?.dispose())
   const replacements = createSessionReplacements(workspace, { session: services.session, schedules: services.sessionOperations.schedules }, foundation.notices, {
-    ready: () => !lifetime.disposed && store.getState().phase === 'ready',
+    ready: appReady,
     occupancy: sessionOccupancy,
     history: id => chat.ensureHistory(id),
     canMovePanels: (oldId, newId) => mcpApps.canMoveSession(oldId, newId) && browserRuntime.canMoveSession(oldId, newId) && sideChats.canMoveSession(oldId, newId),
@@ -427,13 +435,13 @@ export function createApplication(services: ApplicationServices) {
     t: foundation.messages.t,
   })
   const threads = createThreadOps(workspace, { chat: services.chat, attachments: services.composer.attachments }, foundation.notices, {
-    ready: () => !lifetime.disposed && store.getState().phase === 'ready',
+    ready: appReady,
     busy: sessionBusy,
     canStart: sending.canStart, history: id => chat.ensureHistory(id), replace: replacements.replace, beforeSend: id => sending.gate.pass(id, 'send'), send: (snapshot, onAttempt) => sending.submitEdited(snapshot, onAttempt, undefined, true, activity.beginUserTurn()),
     begin: () => composer.closeAnnotation(), discardSide: id => { void sideChats.discard(id) }, skills: id => composer.store.getState().skills.get(id)?.items ?? [], t: foundation.messages.t,
   })
   const sideChats: ReactSideChats = createSideChats(workspace, { chat: services.chat, session: services.session }, foundation.notices, {
-    ready: () => !lifetime.disposed && store.getState().phase === 'ready', history: id => chat.ensureHistory(id),
+    ready: appReady, history: id => chat.ensureHistory(id),
     release(id) {
       chat.releaseSession(id); interactions.dismissSession(id); threads.releaseSession(id); sending.releaseSession(id); composer.releaseSession(id); hostCommands.releaseSession(id); content.releaseSession(id)
       const replacement = replacements.store.getState().sessions.get(id)
@@ -452,7 +460,7 @@ export function createApplication(services: ApplicationServices) {
     }
   }))
   let panelVisibility: ((id: string) => boolean) | undefined
-  const chatNavigation = createChatNavigation(workspace, sideChats, foundation.notifications, () => !lifetime.disposed && store.getState().phase === 'ready' && catalogs.getState().sessions.ready, id => isSessionVisible(id))
+  const chatNavigation = createChatNavigation(workspace, sideChats, foundation.notifications, () => appReady() && catalogs.getState().sessions.ready, id => isSessionVisible(id))
   function relatedSessionIds(sourceId = mainSession()): string[] {
     return sourceId ? [sourceId, ...sideChats.tabsFor(sourceId).flatMap(tab => tab.sessionId ? [tab.sessionId] : [])] : []
   }
@@ -521,7 +529,7 @@ export function createApplication(services: ApplicationServices) {
   lifetime.add(() => browserTools.dispose())
   // 跟随可能立即收到审批或浏览器调用：基础目录与实际执行器必须同时就绪。
   // 执行器撤销只解绑本地消费者，不用 stop 中断仍在宿主上的运行。
-  const syncFollowing = () => chat.setFollowingEnabled(!lifetime.disposed && store.getState().phase === 'ready' && browserTools.store.getState().executorReady)
+  const syncFollowing = () => chat.setFollowingEnabled(appReady() && browserTools.store.getState().executorReady)
   lifetime.add(store.subscribe(syncFollowing))
   lifetime.add(browserTools.store.subscribe(syncFollowing))
   /** 只扫描已创建 App 的少量会话。 */
@@ -584,10 +592,12 @@ export function createApplication(services: ApplicationServices) {
       const changed = before?.id !== account.user?.id || before?.activeCompanyId !== account.user?.activeCompanyId
       if (changed) { sending.gate.cancelAll(); capabilityLinks?.accountChanged() }
       identity.setState({ account })
-      if (changed) personalSettings?.accountChanged()
-      if (changed) modelsSettings?.accountChanged()
-      if (changed) getManagedModelExtension()?.onAccountChanged?.()
-      if (changed) dataSourcesSettings?.accountChanged()
+      if (changed) {
+        personalSettings?.accountChanged()
+        modelsSettings?.accountChanged()
+        getManagedModelExtension()?.onAccountChanged?.()
+        dataSourcesSettings?.accountChanged()
+      }
       capabilities?.market.setIdentity(account.user ? JSON.stringify([account.user.id, account.user.activeCompanyId ?? null]) : null)
       return true
     })
@@ -709,15 +719,19 @@ export function createApplication(services: ApplicationServices) {
 
   const ready = Promise.race([initialize(), lifetime.ended]).catch(fail)
 
+  /** 立即按当前快照回调一次，之后随开关变化回调 */
+  function followFeatures(callback: (state: ReturnType<NonNullable<typeof featureAvailability>['store']['getState']>) => void) {
+    if (!featureAvailability) return
+    callback(featureAvailability.store.getState())
+    lifetime.add(featureAvailability.store.subscribe(callback))
+  }
   // 管理端判这个账号不能用远程控制时，控制别的设备也停掉；
   // 等第一份快照到了再决定，没有远程开关的服务时当作可用
   if (remoteDevices) {
     if (featureAvailability) {
-      const follow = (state: ReturnType<typeof featureAvailability.store.getState>) => {
+      followFeatures(state => {
         if (state.ready) remoteDevices.setAvailable(!remotelyUnavailable(state.features, REMOTE_CONTROL_PACKAGE))
-      }
-      follow(featureAvailability.store.getState())
-      lifetime.add(featureAvailability.store.subscribe(follow))
+      })
     } else remoteDevices.setAvailable(true)
     // 因为没登录停下的远程设备，登录后自己连回去，不用用户逐台点重试
     lifetime.add(identity.subscribe((next, previous) => {
@@ -728,7 +742,7 @@ export function createApplication(services: ApplicationServices) {
   // 一直关着），之后只在开关真的变了时再告诉。没有远程开关的服务时不告诉，主进程保持关着
   if (featureAvailability) {
     let told: boolean | undefined
-    const tell = (state: ReturnType<typeof featureAvailability.store.getState>) => {
+    followFeatures(state => {
       if (!state.ready) return
       const enabled = remotelyAvailable(state.features, BROWSER_EXTENSION_PACKAGE)
       if (enabled === told) return
@@ -736,9 +750,7 @@ export function createApplication(services: ApplicationServices) {
       void Promise.resolve(services.browserRuntime.chrome.setEnabled?.({ enabled }))
         .then(result => { if (result && !result.ok) logger.warn('[react:application] chrome setEnabled failed', result.error.code) })
         .catch(error => logger.warn('[react:application] chrome setEnabled failed', error))
-    }
-    tell(featureAvailability.store.getState())
-    lifetime.add(featureAvailability.store.subscribe(tell))
+    })
   }
   const openServerVerification = services.openServerVerification
   /** 开一轮「添加新的 Linux 服务器」；用完由调用方 dispose。没有远程设备或打不开确认页时为 undefined。 */
@@ -779,10 +791,10 @@ export function createApplication(services: ApplicationServices) {
       }
     : undefined
   if (serverSetup) {
-    let lastAccountKey = JSON.stringify([identity.getState().account?.user?.id ?? null, identity.getState().account?.user?.activeCompanyId ?? null])
+    let lastAccountKey = accountKey(identity.getState().account)
     lifetime.add(
       identity.subscribe((state) => {
-        const key = JSON.stringify([state.account?.user?.id ?? null, state.account?.user?.activeCompanyId ?? null])
+        const key = accountKey(state.account)
         if (key !== lastAccountKey) {
           lastAccountKey = key
           serverSetup.cancel()
@@ -791,11 +803,17 @@ export function createApplication(services: ApplicationServices) {
     )
     lifetime.add(() => serverSetup.cancel())
   }
+  /** 界面壳层挂入的回调：挂入与摘除时都可通知 after；摘除只在当前回调仍是自己时生效，避免撤掉后挂入的。 */
+  function attachHook<T>(get: () => T | undefined, set: (value: T | undefined) => void, value: T, after?: () => void) {
+    set(value)
+    after?.()
+    return () => { if (get() === value) { set(undefined); after?.() } }
+  }
   return {
     activity, remoteDevices, startServerSetup, serverSetup, autoArchive, accountFlow, worktreeSettings, importSettings, storageSettings, dataSourcesSettings, ftshareMigration, modelsSettings, networkSettings, personalSettings, personalization, automations, capabilityLinks, capabilities, pluginManagement, credentialAccess, pluginTrust, agentPresets, featureAvailability, hostCommands, browserSettings, workbench, worktrees, store, identity, catalogs, interactions, browserTools, foundation, workspace, chat, content, composer, mcpApps, browserRuntime, agentView, sending, goals, stockCards, subAgents, sessionOperations, replacements, threads, sideChats, chatNavigation, relatedSessionIds, browserPanelSession, mcpPanelSession, isSessionVisible, ready, fail,
-    attachPanelTransfer(handler: NonNullable<typeof panelTransfer>) { panelTransfer = handler; return () => { if (panelTransfer === handler) panelTransfer = undefined } },
-    attachPanelVisibility(provider: (id: string) => boolean) { panelVisibility = provider; return () => { if (panelVisibility === provider) panelVisibility = undefined } },
-    attachMainSession(provider: () => string | null) { mainSessionProvider = provider; mainSessionChanged(); return () => { if (mainSessionProvider === provider) { mainSessionProvider = undefined; mainSessionChanged() } } },
+    attachPanelTransfer(handler: NonNullable<typeof panelTransfer>) { return attachHook(() => panelTransfer, value => { panelTransfer = value }, handler) },
+    attachPanelVisibility(provider: (id: string) => boolean) { return attachHook(() => panelVisibility, value => { panelVisibility = value }, provider) },
+    attachMainSession(provider: () => string | null) { return attachHook(() => mainSessionProvider, value => { mainSessionProvider = value }, provider, mainSessionChanged) },
     mainSessionChanged,
     dispose() {
       if (store.getState().phase === 'disposed') return

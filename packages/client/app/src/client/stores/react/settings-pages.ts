@@ -4,7 +4,9 @@ import type { ReactApplication } from "./application";
  * 电脑操控是唯一占侧栏的一方功能设置页。
  * 入口在「集成」组浏览器之后，插件停用后仍在，页面里给启用开关。
  */
-export const COMPUTER_USE_SETTINGS_ID = "feature:computer-use";
+/** 电脑操控的功能 id；侧栏页与「功能与插件」二级页的排除都按它判断，设置页 id 由它派生。 */
+export const COMPUTER_USE_FEATURE_ID = "computer-use";
+export const COMPUTER_USE_SETTINGS_ID = `feature:${COMPUTER_USE_FEATURE_ID}`;
 /** 电脑操控的包名；插件管理列表按包名列出一方功能，停用的插件也还在列表里。 */
 export const COMPUTER_USE_PLUGIN_NAME = "@ftai/plugin-computer-use";
 
@@ -46,9 +48,6 @@ export function coreSettingsAvailable(
       return !!app.worktreeSettings;
     case "storage":
       return !!app.storageSettings;
-    // 旧版数据升级迁移页已从设置页隐藏（后台导入与台账仍保留，待 0.11.x 及以下用户完成升级后一并删除代码）。
-    case "import":
-      return false;
     case "features":
       return !!app.pluginManagement;
     case "browserData":
@@ -58,8 +57,9 @@ export function coreSettingsAvailable(
       return !!app.agentView;
     // 电脑操控设置页是常驻侧栏的一级页，不是「功能与插件」的二级页：停用时注册表里没有它，
     // 若按插件设置页判断可用性，关掉后这一入口就打不开，用户再也找不到重新开启的地方。
-    case "feature:computer-use":
+    case COMPUTER_USE_SETTINGS_ID:
       return computerUseListed(app);
+    // 旧版数据升级迁移页（"import"）已从设置页隐藏，后台导入与台账仍保留，待 0.11.x 及以下用户完成升级后一并删除代码。
     default:
       return false;
   }

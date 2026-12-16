@@ -6,6 +6,10 @@ export interface ModelSelection {
   model: string;
 }
 
+function findProvider(providers: readonly ProviderEntry[], name: string): ProviderEntry | undefined {
+  return providers.find((entry) => entry.name === name);
+}
+
 /** provider 与模型是否都在当前可用列表里。 */
 export function isModelAvailable(
   providers: readonly ProviderEntry[],
@@ -13,8 +17,7 @@ export function isModelAvailable(
   modelId: string | undefined,
 ): boolean {
   if (!providerName || !modelId) return false;
-  const provider = providers.find((entry) => entry.name === providerName);
-  return provider?.models.some((model) => model.id === modelId) ?? false;
+  return findProvider(providers, providerName)?.models.some((model) => model.id === modelId) ?? false;
 }
 
 /**
@@ -30,8 +33,9 @@ export function resolveModelSelection(
   snapshot: { providerName?: string; model?: string },
   fallback: ModelSelection,
 ): ModelSelection {
-  if (isModelAvailable(providers, snapshot.providerName, snapshot.model)) {
-    return { providerName: snapshot.providerName!, model: snapshot.model! };
+  const { providerName, model } = snapshot;
+  if (providerName && model && isModelAvailable(providers, providerName, model)) {
+    return { providerName, model };
   }
   return fallback;
 }
@@ -46,7 +50,7 @@ export function supportedEffort<E extends string>(model: Pick<ProviderModel, "re
  * 其余在前面带上提供方名；不在当前的模型目录里时回退到 id。
  */
 export function modelLabel(providers: readonly ProviderEntry[], selection: ModelSelection): string {
-  const provider = providers.find((entry) => entry.name === selection.providerName);
+  const provider = findProvider(providers, selection.providerName);
   const name = provider?.models.find((model) => model.id === selection.model)?.name ?? selection.model;
   return isManagedProvider(selection.providerName) ? name : `${provider?.displayName ?? selection.providerName} / ${name}`;
 }
@@ -60,7 +64,7 @@ export function selectedOrchestrator(
   providers: readonly ProviderEntry[],
   selection: ModelSelection,
 ): NonNullable<ProviderModel["orchestrator"]> | undefined {
-  const provider = providers.find((entry) => entry.name === selection.providerName);
+  const provider = findProvider(providers, selection.providerName);
   return provider?.models.find((model) => model.id === selection.model)?.orchestrator;
 }
 
@@ -76,6 +80,6 @@ export function orchestratorModelName(
   const pair = selectedOrchestrator(providers, selection);
   if (!pair) return undefined;
   const id = phase === "executing" ? pair.executor : pair.planner;
-  const provider = providers.find((entry) => entry.name === selection.providerName);
+  const provider = findProvider(providers, selection.providerName);
   return provider?.models.find((model) => model.id === id)?.name ?? id;
 }

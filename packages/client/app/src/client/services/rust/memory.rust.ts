@@ -14,12 +14,10 @@ import type {
 import { rustRequest } from "./rust-client";
 
 export type MemoryTarget =
-  | string
   | { scope: "account" }
   | { scope: "project"; project: string };
 
 function targetParams(target: MemoryTarget): { scope?: MemoryScope; project?: string } {
-  if (typeof target === "string") return { project: target };
   if (target.scope === "account") return { scope: "account" };
   return { scope: "project", project: target.project };
 }

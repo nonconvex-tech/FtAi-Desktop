@@ -83,6 +83,7 @@ export function createBrowserTools(bridge: ExecutionBridge) {
         return () => {}
       }
       reset()
+      // 包一层作代际令牌：同一个执行器对象重挂时，旧的撤销函数靠对象身份认出自己已过期，不会释放新一代。
       const owner = { executor: next }
       binding = owner
       store.setState({ executorReady: true })

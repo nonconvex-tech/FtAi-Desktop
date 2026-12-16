@@ -66,11 +66,17 @@ function parseStockCard(content: string): StockCardParams | null {
 }
 export type MarkdownDocument = { nodes: MarkdownNode[]; resolve?: () => Promise<MarkdownNode[]> }
 
-/** 表格顶栏的图标，照抄 Tabler 的 copy、check、download。 */
-const TABLE_ICON_ATTRS = 'width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"'
-const TABLE_COPY_ICON = `<svg class="table-block-copy-icon" ${TABLE_ICON_ATTRS}><path d="M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666"/><path d="M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1"/></svg>`
-const TABLE_CHECK_ICON = `<svg class="table-block-check-icon" ${TABLE_ICON_ATTRS}><path d="M5 12l5 5l10 -10"/></svg>`
-const TABLE_DOWNLOAD_ICON = `<svg ${TABLE_ICON_ATTRS}><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>`
+/** 代码块与表格顶栏的图标，照抄 Tabler 的 copy、check、download。 */
+const COPY_ICON_PATHS = '<path d="M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666"/><path d="M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1"/>'
+const CHECK_ICON_PATHS = '<path d="M5 12l5 5l10 -10"/>'
+const DOWNLOAD_ICON_PATHS = '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>'
+const svgIcon = (size: number, paths: string, className?: string) =>
+  `<svg${className ? ` class="${className}"` : ''} width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`
+const TABLE_COPY_ICON = svgIcon(14, COPY_ICON_PATHS, 'table-block-copy-icon')
+const TABLE_CHECK_ICON = svgIcon(14, CHECK_ICON_PATHS, 'table-block-check-icon')
+const TABLE_DOWNLOAD_ICON = svgIcon(14, DOWNLOAD_ICON_PATHS)
+/** 焦点环类：拼进 HTML 字符串的链接都用它，令牌改名时只改这一处。 */
+const FOCUS_RING_CLASS = 'focus-ring'
 
 /**
  * 进程级共享 MarkdownIt + CJK + KaTeX 引擎：语言文案通过每次 render 的 `env.t` 注入，
@@ -107,75 +113,63 @@ function getSharedMarkdownEngine(): MarkdownEngine {
     if (href && !token.attrGet("data-resource-href")) {
       token.attrSet("data-resource-href", href);
       token.attrSet("href", "#");
-      token.attrJoin("class", "markdown-resource-link soft-ring focus-visible:soft-ring-active");
+      token.attrJoin("class", `markdown-resource-link ${FOCUS_RING_CLASS}`);
     }
     const openingTag = renderer.renderToken(tokens, index, options);
     const wrapsImage = tokens[index + 1]?.type === "image" && tokens[index + 2]?.type === "link_close";
     return href && !wrapsImage ? `${openingTag}${markdownLinkIconHtml(href)}` : openingTag;
   };
 
-  // 仅识别标准插件 Mention；它是语义标签，不作为可点击链接处理。
-  md.inline.ruler.before("link", "plugin_mention", (state, silent) => {
-    if (state.src.charCodeAt(state.pos) !== 0x5b) return false;
-    const match = state.src.slice(state.pos).match(/^\[@([^\]]+)\]\(plugin:\/\/([^)]+)\)/);
-    if (!match) return false;
-    if (!silent) {
-      const token = state.push("plugin_mention", "span", 0);
-      token.meta = { label: match[1], pluginId: match[2] };
-    }
-    state.pos += match[0].length;
-    return true;
-  });
-
-  md.renderer.rules.plugin_mention = (tokens, index, _options, env) => {
-    const label = md.utils.escapeHtml(String(tokens[index].meta?.label ?? ""));
-    const pluginId = md.utils.escapeHtml(String(tokens[index].meta?.pluginId ?? ""));
-    const serialized = md.utils.escapeHtml(`[@${String(tokens[index].meta?.label ?? "")}](plugin://${String(tokens[index].meta?.pluginId ?? "")})`);
-    const ariaLabel = md.utils.escapeHtml(translate(env)("chat.pluginLabel", { name: label }));
-    return `<span class="markdown-plugin-mention" data-plugin-mention="true" data-serialized="${serialized}" title="${pluginId}" aria-label="${ariaLabel}">@${label}</span>`;
+  // 插件、数据源、会话三种提及同为语义标签：不可点击，仅展示 @Label，title 里露出目标地址。
+  // 解析与渲染骨架相同，只差起始字符、匹配式与 data 属性，统一由 registerMention 注册。
+  const registerMention = (rule: {
+    name: string
+    start: number
+    pattern: RegExp
+    toMeta: (match: RegExpMatchArray) => { label: string; serialized: string; title?: string }
+    dataAttr: string
+    ariaKey: string
+  }) => {
+    md.inline.ruler.before("link", rule.name, (state, silent) => {
+      if (state.src.charCodeAt(state.pos) !== rule.start) return false;
+      const match = state.src.slice(state.pos).match(rule.pattern);
+      if (!match) return false;
+      if (!silent) state.push(rule.name, "span", 0).meta = rule.toMeta(match);
+      state.pos += match[0].length;
+      return true;
+    });
+    md.renderer.rules[rule.name] = (tokens, index, _options, env) => {
+      const { label, serialized, title } = tokens[index].meta as { label: string; serialized: string; title?: string };
+      const ariaLabel = md.utils.escapeHtml(translate(env)(rule.ariaKey, { name: label }));
+      const titleAttr = title === undefined ? "" : ` title="${md.utils.escapeHtml(title)}"`;
+      return `<span class="markdown-mention" ${rule.dataAttr}="true" data-serialized="${md.utils.escapeHtml(serialized)}"${titleAttr} aria-label="${ariaLabel}">@${md.utils.escapeHtml(label)}</span>`;
+    };
   };
-
-  // 数据源提及与插件提及同为语义标签：不可点击，仅展示 @Label 并在 title 里露出目标地址。
-  md.inline.ruler.before("link", "data_mention", (state, silent) => {
-    if (state.src.charCodeAt(state.pos) !== 0x5b) return false;
-    const match = state.src.slice(state.pos).match(/^\[@([^\]]+)\]\(data:\/\/([^)]+)\)/);
-    if (!match) return false;
-    if (!silent) {
-      const token = state.push("data_mention", "span", 0);
-      token.meta = { label: match[1], target: match[2] };
-    }
-    state.pos += match[0].length;
-    return true;
+  registerMention({
+    name: "plugin_mention",
+    start: 0x5b,
+    pattern: /^\[@([^\]]+)\]\(plugin:\/\/([^)]+)\)/,
+    toMeta: (match) => ({ label: match[1], serialized: `[@${match[1]}](plugin://${match[2]})`, title: match[2] }),
+    dataAttr: "data-plugin-mention",
+    ariaKey: "chat.pluginLabel",
   });
-
-  md.renderer.rules.data_mention = (tokens, index, _options, env) => {
-    const label = md.utils.escapeHtml(String(tokens[index].meta?.label ?? ""));
-    const target = md.utils.escapeHtml(String(tokens[index].meta?.target ?? ""));
-    const serialized = md.utils.escapeHtml(`[@${String(tokens[index].meta?.label ?? "")}](data://${String(tokens[index].meta?.target ?? "")})`);
-    const ariaLabel = md.utils.escapeHtml(translate(env)("chat.dataMentionLabel", { name: label }));
-    return `<span class="markdown-plugin-mention" data-data-mention="true" data-serialized="${serialized}" title="${target}" aria-label="${ariaLabel}">@${label}</span>`;
-  };
-
-  // 会话提及（`@[标题](ftai-session:…)`，历史会话里是旧前缀 `dsh-session:`，见 lib/markdown-links）同为语义标签：
-  // 不可点击，只展示 @标题。
-  md.inline.ruler.before("link", "session_mention", (state, silent) => {
-    if (state.src.charCodeAt(state.pos) !== 0x40) return false;
-    const match = state.src.slice(state.pos).match(/^@\[((?:\\.|[^\\\]\n])*)\]\(((?:ftai|dsh)-session:[A-Za-z0-9_-]+)\)/);
-    if (!match) return false;
-    if (!silent) {
-      const token = state.push("session_mention", "span", 0);
-      token.meta = { label: match[1].replace(/\\(.)/g, "$1"), serialized: match[0] };
-    }
-    state.pos += match[0].length;
-    return true;
+  registerMention({
+    name: "data_mention",
+    start: 0x5b,
+    pattern: /^\[@([^\]]+)\]\(data:\/\/([^)]+)\)/,
+    toMeta: (match) => ({ label: match[1], serialized: `[@${match[1]}](data://${match[2]})`, title: match[2] }),
+    dataAttr: "data-data-mention",
+    ariaKey: "chat.dataMentionLabel",
   });
-
-  md.renderer.rules.session_mention = (tokens, index, _options, env) => {
-    const label = md.utils.escapeHtml(String(tokens[index].meta?.label ?? ""));
-    const serialized = md.utils.escapeHtml(String(tokens[index].meta?.serialized ?? ""));
-    const ariaLabel = md.utils.escapeHtml(translate(env)("chat.sessionMentionLabel", { name: label }));
-    return `<span class="markdown-plugin-mention" data-session-mention="true" data-serialized="${serialized}" aria-label="${ariaLabel}">@${label}</span>`;
-  };
+  // 会话提及（`@[标题](ftai-session:…)`，历史会话里是旧前缀 `dsh-session:`，见 lib/markdown-links）。
+  registerMention({
+    name: "session_mention",
+    start: 0x40,
+    pattern: /^@\[((?:\\.|[^\\\]\n])*)\]\(((?:ftai|dsh)-session:[A-Za-z0-9_-]+)\)/,
+    toMeta: (match) => ({ label: match[1].replace(/\\(.)/g, "$1"), serialized: match[0] }),
+    dataAttr: "data-session-mention",
+    ariaKey: "chat.sessionMentionLabel",
+  });
 
   // 用户消息里实际触发的 Skill 手势（`/<name>`）：`/` 不是 markdown-it 的默认文本终止符，
   // 因此在 inline 解析完成后按文本节点拆分，天然跳过行内代码、围栏代码块、公式与已有链接。
@@ -246,7 +240,7 @@ function getSharedMarkdownEngine(): MarkdownEngine {
     const inner = `${skillChipIconHtml("markdown-skill-mention-icon")}<span class="markdown-skill-mention-label">${label}</span>`;
     if (skill.path) {
       const escapedPath = md.utils.escapeHtml(skill.path);
-      return `<a href="#" class="markdown-skill-mention soft-ring focus-visible:soft-ring-active" data-skill-mention="true" data-skill-path="${escapedPath}" data-serialized="${serialized}" data-markdown-tooltip="${detail}" data-markdown-tooltip-title="${label}"${descAttr} aria-label="${ariaLabel}">${inner}</a>`;
+      return `<a href="#" class="markdown-skill-mention ${FOCUS_RING_CLASS}" data-skill-mention="true" data-skill-path="${escapedPath}" data-serialized="${serialized}" data-markdown-tooltip="${detail}" data-markdown-tooltip-title="${label}"${descAttr} aria-label="${ariaLabel}">${inner}</a>`;
     }
     return `<span class="markdown-skill-mention" data-skill-mention="true" data-serialized="${serialized}" data-markdown-tooltip="${detail}" data-markdown-tooltip-title="${label}"${descAttr} aria-label="${ariaLabel}">${inner}</span>`;
   };
@@ -276,8 +270,8 @@ function getSharedMarkdownEngine(): MarkdownEngine {
       + `<div class="code-block-header">`
       + `<span class="code-block-lang">${langLabel}</span>`
       + `<button type="button" class="code-block-copy-btn" data-code-block-copy="true" data-copy-label="${copyLabel}" data-copied-label="${copiedLabel}" aria-label="${copyLabel}" title="${copyLabel}">`
-      + `<svg class="code-block-copy-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666"/><path d="M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1"/></svg>`
-      + `<svg class="code-block-check-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg>`
+      + svgIcon(13, COPY_ICON_PATHS, 'code-block-copy-icon')
+      + svgIcon(13, CHECK_ICON_PATHS, 'code-block-check-icon')
       + `<span class="code-block-copy-text">${copyLabel}</span>`
       + `</button>`
       + `</div>`
@@ -337,7 +331,7 @@ function hasClosingFence(token: { map: [number, number] | null; markup: string }
   if (!token.map) return false;
   const line = lines[token.map[1] - 1] ?? "";
   const marker = token.markup[0];
-  return new RegExp(`^ {0,3}${marker === "`" ? "`" : "~"}{${token.markup.length},}\\s*$`).test(line);
+  return new RegExp(`^ {0,3}${marker}{${token.markup.length},}\\s*$`).test(line);
 }
 
 function decodeLoose(value: string): string {
@@ -407,7 +401,7 @@ export function createMarkdown(t: MessageScope['t']) {
       // 外层已经有链接：这里只放纯文字提示，避免产生嵌套 <a>；悬停仍能看到图片网址。
       return `<span class="markdown-image-remote" title="${href}" data-resource-href="${href}">${text}</span>`;
     }
-    return `<a href="#" class="markdown-resource-link markdown-image-remote soft-ring focus-visible:soft-ring-active" title="${href}" data-resource-href="${href}">${text}</a>`;
+    return `<a href="#" class="markdown-resource-link markdown-image-remote ${FOCUS_RING_CLASS}" title="${href}" data-resource-href="${href}">${text}</a>`;
   }
 
   function imageUnavailableHtml(label: string): string {
@@ -431,13 +425,15 @@ export function createMarkdown(t: MessageScope['t']) {
   function prepare(source: string, options: MarkdownOptions): MarkdownDocument {
     enableHighlight(md)
     const skillsKey = skillCacheFingerprint(options.skills)
+    // 文档缓存与块缓存共用的渲染范围：影响输出的选项都进键，高亮器加载状态按调用时取。
+    const renderScope = () => `${options.locale ?? ''}\0${highlighter ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${skillsKey}\0`
     const canCache =
       options.cache !== false &&
       !!options.locale &&
       !source.includes('![') &&
       (!!highlighter || (!source.includes('```') && !source.includes('~~~')))
     const cacheKey = canCache
-      ? `${options.locale}\0${highlighter ? '1' : '0'}\0${options.allowRemoteImages ? '1' : '0'}\0${options.stockCards ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${skillsKey}\0${source}`
+      ? `${renderScope()}${options.allowRemoteImages ? '1' : '0'}\0${options.stockCards ? '1' : '0'}\0${source}`
       : null
     if (cacheKey) {
       const hit = getCachedNodes(cacheKey)
@@ -495,7 +491,7 @@ export function createMarkdown(t: MessageScope['t']) {
       const nodes: MarkdownNode[] = [], buffered: Token[] = [], used = new Set<string>()
       // 高亮器可能在两次 renderNodes 之间加载好（resolve），键按渲染时的状态取。
       const prefix = reusable
-        ? `${options.locale ?? ''}\0${highlighter ? '1' : '0'}\0${options.tableActions !== false ? '1' : '0'}\0${skillsKey}\0${references === undefined ? '' : JSON.stringify(references)}\0`
+        ? `${renderScope()}${references === undefined ? '' : JSON.stringify(references)}\0`
         : null
       /** 渲染一个顶层块；块的源文本没变时直接取上次的结果。分块清洗与整组清洗等价：每块都是完整闭合的片段。 */
       const renderBlock = (block: Token[]) => {

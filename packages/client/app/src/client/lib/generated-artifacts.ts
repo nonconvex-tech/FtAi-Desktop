@@ -1,5 +1,5 @@
 import type { PresentedFile, TurnChangeSummary } from "../types/index.ts";
-import { isAnyImageFilePath, isAudioFilePath, isVideoFilePath } from "@shared/local-media";
+import { isAnyImageFilePath, isAudioFilePath, isVideoFilePath, localMediaExtension } from "@shared/local-media";
 import { displayFileName } from "./path-display.ts";
 
 /**
@@ -44,7 +44,7 @@ const KIND_BY_EXTENSION: Record<string, GeneratedArtifactKind> = {
 /** 前端产物卡认可的全部扩展名，供与后端 DOCUMENT_EXTENSIONS 的契约测试比对。 */
 export const GENERATED_ARTIFACT_EXTENSIONS: readonly string[] = Object.keys(KIND_BY_EXTENSION);
 
-/** Office 与 PDF 走系统文档处理器人群；网站走浏览器，媒体与其余文件直接在右栏预览打开。 */
+/** Office 与 PDF 交给系统文档应用打开；网站走浏览器，媒体与其余文件直接在右栏预览打开。 */
 export function isDocumentArtifactKind(kind: GeneratedArtifactKind): boolean {
   return kind === "word" || kind === "excel" || kind === "powerpoint" || kind === "pdf";
 }
@@ -65,11 +65,7 @@ export function presentedArtifactKind(path: string): GeneratedArtifactKind {
 }
 
 export function generatedArtifactKind(path: string): GeneratedArtifactKind | null {
-  const normalized = path.trim().replace(/\\/g, "/");
-  const fileName = normalized.slice(normalized.lastIndexOf("/") + 1);
-  const dotIndex = fileName.lastIndexOf(".");
-  if (dotIndex <= 0) return null;
-  return KIND_BY_EXTENSION[fileName.slice(dotIndex + 1).toLowerCase()] ?? null;
+  return KIND_BY_EXTENSION[localMediaExtension(path)] ?? null;
 }
 
 /**
@@ -101,30 +97,22 @@ export function generatedArtifactCandidates(
   return [...candidates.values()];
 }
 
+const NAMED_TITLE_ENTITIES: Readonly<Record<string, string>> = {
+  amp: "&",
+  apos: "'",
+  gt: ">",
+  lt: "<",
+  nbsp: " ",
+  quot: '"',
+};
+
+/** 标题只解码常见实体；其余实体与非法码点保持原文。渲染进程之外（测试）没有 DOMParser，所以不借它解码。 */
 function decodeHtmlTitleEntities(value: string): string {
-  const named: Record<string, string> = {
-    amp: "&",
-    apos: "'",
-    gt: ">",
-    lt: "<",
-    nbsp: " ",
-    quot: '"',
-  };
-  return value.replace(/&(#(?:x[\da-f]+|\d+)|[a-z]+);/gi, (entity, body: string) => {
-    if (body.startsWith("#")) {
-      const hexadecimal = body[1]?.toLowerCase() === "x";
-      const raw = body.slice(hexadecimal ? 2 : 1);
-      const codePoint = Number.parseInt(raw, hexadecimal ? 16 : 10);
-      if (Number.isFinite(codePoint) && codePoint > 0 && codePoint <= 0x10ffff) {
-        try {
-          return String.fromCodePoint(codePoint);
-        } catch {
-          return entity;
-        }
-      }
-      return entity;
-    }
-    return named[body.toLowerCase()] ?? entity;
+  return value.replace(/&(?:#(x[\da-f]+|\d+)|([a-z]+));/gi, (entity, numeric?: string, named?: string) => {
+    if (named) return NAMED_TITLE_ENTITIES[named.toLowerCase()] ?? entity;
+    const hexadecimal = numeric![0].toLowerCase() === "x";
+    const codePoint = Number.parseInt(hexadecimal ? numeric!.slice(1) : numeric!, hexadecimal ? 16 : 10);
+    return codePoint > 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : entity;
   });
 }
 

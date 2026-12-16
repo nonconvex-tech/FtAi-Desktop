@@ -19,13 +19,16 @@ function resolveRendererDsn(): string {
  * 上报开关：必须配置 DSN，且默认只在生产构建启用；VITE_SENTRY_ENABLED=1/0 可显式覆盖，
  * 与主进程的 FTAI_SENTRY_ENABLED 对应，便于本地验证上报链路。
  */
-function isCrashReportingEnabled(): boolean {
-  if (!resolveRendererDsn()) return false;
+function isCrashReportingEnabled(dsn: string): boolean {
+  if (!dsn) return false;
   const override = import.meta.env.VITE_SENTRY_ENABLED;
   if (override === "1") return true;
   if (override === "0") return false;
   return import.meta.env.PROD;
 }
+
+/** 当前上报会话：多次调用共享同一份，最后一个调用方释放时才解除异常回调。 */
+let reporting: { users: number; dispose: () => void } | undefined;
 
 /**
  * 渲染进程上报入口，必须在 installFrontendLogging 之前调用。
@@ -33,11 +36,9 @@ function isCrashReportingEnabled(): boolean {
  * 渲染端有独立的 Sentry 项目与独立的 sourcemap，因此不能沿用默认 transport
  * ——它会把事件经 IPC 交给主进程，最终落到主进程项目里，符号也就对不上了。
  */
-let reporting: { users: number; dispose: () => void } | undefined;
-
 export function initRendererSentry(): () => void {
   const dsn = resolveRendererDsn();
-  if (!dsn || !isCrashReportingEnabled()) return () => {};
+  if (!isCrashReportingEnabled(dsn)) return () => {};
   if (reporting) return acquireReporting(reporting);
 
   // Electron SDK 的 init 只允许每页一次；客户端由页面持有，不随应用热替换关闭。

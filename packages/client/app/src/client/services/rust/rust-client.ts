@@ -43,7 +43,7 @@ interface Connection {
 
 /** 远程设备的连接：把一次调用发到那台设备，语义同本机（推送交给 `onItem`、应答兑现、失败拒绝、`signal` 取消）。 */
 export interface RemoteTransport {
-  invoke(device: string, method: string, params: unknown, onItem: ((item: unknown) => void) | undefined, signal: AbortSignal | undefined): Promise<unknown>;
+  invoke(device: string, method: string, params: unknown, onItem: ((item: unknown) => void) | undefined, signal: AbortSignal): Promise<unknown>;
 }
 
 let remoteTransport: RemoteTransport | undefined;
@@ -144,15 +144,14 @@ async function invoke(method: string, params: unknown, onItem: ((item: unknown) 
   const target = await connection();
   // 等连接期间这一代结束了：连接已关、调用已清，不再登记
   generation.signal.throwIfAborted();
-  // 等连接期间调用方已经取消了：不发请求。往已经中止的信号上挂监听永远不会触发，请求照发、再也不发 cancel，宿主那边的
-  // 流就一直开着（画中画的卡片挂上后在同一个同步块里停掉再挂上，取消正好落在这一跳里）。拒绝的形状同下面的 abort。
-  if (signal?.aborted) throw signal.reason instanceof Error ? signal.reason : new DOMException("aborted", "AbortError");
+  // 等连接期间调用方已经取消了：不发请求。已中止的信号上挂监听永远不会触发，请求照发却再不发 cancel，宿主的流会一直开着。
+  if (signal?.aborted) throw abortReason(signal.reason);
   const id = nextId++;
   return new Promise<unknown>((resolve, reject) => {
     const abort = () => {
       if (!target.pending.delete(id)) return;
       send(target, { cancel: id });
-      reject(signal?.reason instanceof Error ? signal.reason : new DOMException("aborted", "AbortError"));
+      reject(abortReason(signal?.reason));
     };
     target.pending.set(id, {
       onItem,
@@ -181,6 +180,11 @@ export async function rustRequest<T>(method: string, params: unknown = null, sig
  */
 export async function rustStream<T>(method: string, params: unknown, onItem: (item: T) => void, signal?: AbortSignal, device?: string): Promise<void> {
   await invoke(method, params, onItem as (item: unknown) => void, signal, device);
+}
+
+/** 取消调用时给调用方的拒绝原因：调用方给了 Error 就原样用，否则统一成 AbortError。 */
+export function abortReason(reason: unknown): Error {
+  return reason instanceof Error ? reason : new DOMException("aborted", "AbortError");
 }
 
 /** 等 `ms` 毫秒，`signal` 中止时提前结束。 */

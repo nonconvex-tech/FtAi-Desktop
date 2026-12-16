@@ -69,12 +69,6 @@ export function resolveQuoteRange(
   return start.element === end.element ? start : null;
 }
 
-export function resolveQuoteRangeSource(
-  range: Pick<Range, "startContainer" | "startOffset" | "endContainer" | "endOffset">,
-): QuoteSelectionSource | null {
-  return resolveQuoteRange(range)?.source ?? null;
-}
-
 export interface QuoteRangeTextSelection {
   segmentId: string;
   start: number;
@@ -91,8 +85,7 @@ export function quoteTextFragmentRanges(
   root: Element,
   selection: QuoteRangeTextSelection,
 ): Range[] {
-  const showText = root.ownerDocument.defaultView?.NodeFilter.SHOW_TEXT ?? 4;
-  const walker = root.ownerDocument.createTreeWalker(root, showText);
+  const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const ranges: Range[] = [];
   let cursor = 0;
   let current = walker.nextNode();
@@ -153,9 +146,3 @@ export function quoteRangeTextSelection(
   if (start === null || end === null || end <= start) return null;
   return { segmentId: resolved.source.segmentId, start, end };
 }
-
-export const quoteSelectionAttrs = {
-  idAttr: MESSAGE_ID_ATTR,
-  roleAttr: MESSAGE_ROLE_ATTR,
-  segmentAttr: MESSAGE_SEGMENT_ATTR,
-};

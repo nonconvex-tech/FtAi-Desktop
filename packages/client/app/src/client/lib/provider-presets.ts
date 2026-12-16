@@ -452,7 +452,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
   },
 ];
 
-/** 设置页「模型」顶级目录展示的品牌清单（云端 10 格满 5 行 + 本机 2 格 + 自定义 1 格）。 */
+/** 设置页「模型」顶级目录展示的品牌清单，目录按实际数量排布。 */
 export const PROVIDER_BRANDS: readonly ProviderBrand[] = [
   { id: "openrouter", group: "cloud", presets: ["openrouter"] },
   { id: "openai", group: "cloud", icon: "gpt", presets: ["openai"] },

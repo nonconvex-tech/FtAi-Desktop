@@ -94,9 +94,12 @@ export function turnPreview(turn: ConversationTurn) {
 /** 时长展示门槛：思考、工具、生成中提示都满 15 秒才挂出数字，短步骤不打扰。 */
 export const DURATION_VISIBLE_MS = 15_000
 export function formatDuration(ms: number, locale: string) {
-  const total = Math.floor(Math.max(0, ms) / 1000), h = Math.floor(total / 3600), m = Math.floor(total % 3600 / 60), s = total % 60
-  return [[h, 'hour'], [m, 'minute'], [s, 'second']].flatMap(([value, unit], index) => Number(value) > 0 || (index === 2 && total === 0)
-    ? [new Intl.NumberFormat(locale, { style: 'unit', unit: String(unit), unitDisplay: 'narrow' }).format(Number(value))] : []).join(' ')
+  const total = Math.floor(Math.max(0, ms) / 1000)
+  const parts: [number, string][] = [[Math.floor(total / 3600), 'hour'], [Math.floor(total % 3600 / 60), 'minute'], [total % 60, 'second']]
+  // 不足一秒也要显示「0 秒」，不能返回空串。
+  const shown = parts.filter(([value]) => value > 0)
+  if (!shown.length) shown.push([0, 'second'])
+  return shown.map(([value, unit]) => new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'narrow' }).format(value)).join(' ')
 }
 
 /** 复制与自定义围栏展示同口径；未闭合、解析失败或没有 plainText 时保留原文。 */

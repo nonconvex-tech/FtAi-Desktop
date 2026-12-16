@@ -12,6 +12,7 @@ export function createSendGate(workspace: ReactWorkspace) {
   const pending = new Map<string, AbortController>()
   let registry: FeatureRegistry | undefined,
     disposed = false
+  function cancelAll() { for (const controller of pending.values()) controller.abort() }
   function cancel(id: string) {
     const controller = pending.get(id)
     controller?.abort()
@@ -20,14 +21,14 @@ export function createSendGate(workspace: ReactWorkspace) {
   return {
     store,
     cancel,
-    cancelAll() { for (const controller of pending.values()) controller.abort() },
+    cancelAll,
     registry: () => registry,
     attach(value: FeatureRegistry) {
       registry = value
       return () => {
         if (registry === value) {
           registry = undefined
-          for (const controller of pending.values()) controller.abort()
+          cancelAll()
         }
       }
     },
@@ -38,17 +39,15 @@ export function createSendGate(workspace: ReactWorkspace) {
         return 'cancel' as const
       // 插件的后端在本机：远程设备上的会话不经插件的发送前钩子（lib/session-location.ts）
       if (onRemoteDevice(session)) return 'proceed' as const
-      const registrations =
-        source?.store
-          .getState()
-          .registrations.filter(
-            ({ feature }) => feature.composer?.beforeSend,
-          ) ?? []
+      if (!source) return 'proceed' as const
+      const registrations = source.store
+        .getState()
+        .registrations.filter(({ feature }) => feature.composer?.beforeSend)
       if (!registrations.length) return 'proceed' as const
       const controller = new AbortController()
       pending.set(id, controller)
       store.setState({ sessions: new Set(pending.keys()) })
-      const unlisten = source!.store.subscribe((state) => {
+      const unlisten = source.store.subscribe((state) => {
         if (
           registrations.some(
             (registration) => !state.registrations.includes(registration),
@@ -91,7 +90,7 @@ export function createSendGate(workspace: ReactWorkspace) {
     },
     dispose() {
       disposed = true
-      for (const controller of pending.values()) controller.abort()
+      cancelAll()
       pending.clear()
       registry = undefined
       store.setState({ sessions: new Set() })

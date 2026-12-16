@@ -7,6 +7,8 @@ import type { PersistenceService } from '@/types/persistence'
 const STORAGE_KEY = 'settings:keybindings'
 interface Action { run: () => void | Promise<void>; defaultKeys?: string; available?: () => boolean }
 
+const isKnownId = (id: string): id is KeybindingId => isFeatureKeybinding(id as KeybindingId) || CORE_KEYBINDINGS.some(binding => binding.id === id)
+
 /** 核心与以后注册的功能命令共用同一分发器；未注册动作不会劫持按键。 */
 export function createKeybindings(persistence: PersistenceService) {
   const lifetime = createLifetime(error => logger.error('[react:keybindings] cleanup failed', error))
@@ -102,10 +104,9 @@ export function createKeybindings(persistence: PersistenceService) {
         const next: Partial<Record<KeybindingId, string>> = {}
         if (!resetBeforeLoad && saved && typeof saved === 'object' && !Array.isArray(saved)) {
           for (const [savedId, combo] of Object.entries(saved)) {
-            const id = (savedId === 'toggleTerminal' && !('toggleBottomDock' in saved) ? 'toggleBottomDock' : savedId) as KeybindingId
-            if (isFeatureKeybinding(id) || CORE_KEYBINDINGS.some(binding => binding.id === id)) {
-              if (typeof combo === 'string' && isValidCombo(combo)) next[id] = combo
-            }
+            // 旧版本的终端键位 id 迁移为底部面板。
+            const id = savedId === 'toggleTerminal' && !('toggleBottomDock' in saved) ? 'toggleBottomDock' : savedId
+            if (isKnownId(id) && typeof combo === 'string' && isValidCombo(combo)) next[id] = combo
           }
         }
         // 加载期间用户改过的键位逐项合并，不能丢掉其余已保存的自定义；resetAll 则明确覆盖全部。
@@ -121,7 +122,7 @@ export function createKeybindings(persistence: PersistenceService) {
     async setBinding(id: KeybindingId, combo: string) {
       if (lifetime.disposed) return
       if (!isValidCombo(combo)) throw new Error('keybinding_invalid_combo')
-      if (!isFeatureKeybinding(id) && !CORE_KEYBINDINGS.some(binding => binding.id === id)) throw new Error('keybinding_unknown_action')
+      if (!isKnownId(id)) throw new Error('keybinding_unknown_action')
       edited.add(id)
       const next = { ...store.getState().overrides }
       const defaultKeys = CORE_KEYBINDINGS.find(binding => binding.id === id)?.defaultKeys ?? actions.get(id)?.defaultKeys

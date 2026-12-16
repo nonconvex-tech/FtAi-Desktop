@@ -63,21 +63,24 @@ export function applyWorktreeHandoffProgress(
   }
 }
 
+/** 全部阶段（按执行顺序）；用 Record 穷举，类型新增阶段而这里漏写会编译失败。 */
+const ALL_STAGES = {
+  preflight: true,
+  captureSource: true,
+  checkoutTarget: true,
+  applyTarget: true,
+  clearSource: true,
+  releaseSource: true,
+  verifyResult: true,
+  commitSession: true,
+} satisfies Record<WorktreeHandoffMilestoneStage, true>
+
 export function completeWorktreeHandoffMilestone(
   milestone: WorktreeHandoffMilestone,
   result: Pick<WorktreeHandoffResult, "taskBranch" | "movedChanges">,
   completedAt: number,
 ): WorktreeHandoffMilestone {
-  const allStages: WorktreeHandoffMilestoneStage[] = [
-    "preflight",
-    "captureSource",
-    "checkoutTarget",
-    "applyTarget",
-    "clearSource",
-    "releaseSource",
-    "verifyResult",
-    "commitSession",
-  ]
+  const allStages = Object.keys(ALL_STAGES) as WorktreeHandoffMilestoneStage[]
   return {
     ...milestone,
     // checkout 完成后，外部目标已经检出 taskBranch；里程碑必须保留选择时的

@@ -23,7 +23,7 @@ function createBridge(
   const { recorder, calls } = createConsoleRecorder();
   const bridge = new FrontendLoggerBridge({
     transport,
-    isTauriRuntime: () => true,
+    hasDesktopRuntime: () => true,
     console: recorder,
     flushDelayMs: 60_000,
     ...options,
@@ -35,10 +35,10 @@ test("热替换的新 bridge 在旧 wrapper 撤销后安装，不继续调用旧
   const { recorder, calls } = createConsoleRecorder();
   const oldBatches: FrontendLogEntry[][] = [];
   const newBatches: FrontendLogEntry[][] = [];
-  const previous = new FrontendLoggerBridge({ console: recorder, isTauriRuntime: () => true, transport: async entries => { oldBatches.push(entries); } });
+  const previous = new FrontendLoggerBridge({ console: recorder, hasDesktopRuntime: () => true, transport: async entries => { oldBatches.push(entries); } });
   previous.installConsoleForwarding(recorder);
   // 模拟模块先求值、旧插件随后撤销、新插件最后挂载的加载顺序。
-  const next = new FrontendLoggerBridge({ console: recorder, isTauriRuntime: () => true, transport: async entries => { newBatches.push(entries); } });
+  const next = new FrontendLoggerBridge({ console: recorder, hasDesktopRuntime: () => true, transport: async entries => { newBatches.push(entries); } });
   previous.dispose();
   next.installConsoleForwarding(recorder);
   next.write("info", "logger", ["once"]);

@@ -19,18 +19,15 @@ async function saveReportFile(
   contents: string,
 ): Promise<void> {
   const filterName = extension === "md" ? "Markdown" : "HTML";
-  let destination: string | undefined;
-  if (hasDesktopBridge()) {
-    const res = await call(dialogIpc.showSaveDialog, {
-      defaultPath: defaultFileName(title, extension),
-      filters: [{ name: filterName, extensions: [extension] }],
-    });
-    if (res.canceled || !res.filePath) return;
-    destination = res.filePath;
-  }
-  if (!destination) return;
+  // 保存对话框与落盘都依赖桌面宿主；没有桌面桥时无处可存。
+  if (!hasDesktopBridge()) return;
+  const res = await call(dialogIpc.showSaveDialog, {
+    defaultPath: defaultFileName(title, extension),
+    filters: [{ name: filterName, extensions: [extension] }],
+  });
+  if (res.canceled || !res.filePath) return;
   // 落盘经宿主的 files 插件按 UTF-8 写入
-  await ftaiFiles.writeText(destination, contents);
+  await ftaiFiles.writeText(res.filePath, contents);
 }
 
 /**

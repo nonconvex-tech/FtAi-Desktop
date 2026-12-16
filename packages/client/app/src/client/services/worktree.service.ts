@@ -101,19 +101,33 @@ export function isWorktreeDirtyError(error: unknown): boolean {
 
 /** 保留原始错误码的错误类型：调用方可按 code 分支处理，message 已本地化 */
 export class WorktreeError extends Error {
+  /** 未加“创建失败”等展示前缀的底层错误，失败里程碑据此展示原始原因。 */
+  readonly detail: string;
+  readonly stage?: WorktreeCreateStage | WorktreeHandoffStage;
+  readonly worktreeName?: string;
+  readonly path?: string;
+  readonly issue?: WorktreeHandoffIssue;
+  readonly rollback?: WorktreeHandoffRollback;
   constructor(
-    public readonly code: string,
+    readonly code: string,
     message: string,
-    /** 未加“创建失败”等展示前缀的底层错误，失败里程碑据此展示原始原因。 */
-    public readonly detail: string = message,
-    public readonly stage?: WorktreeCreateStage | WorktreeHandoffStage,
-    public readonly worktreeName?: string,
-    public readonly path?: string,
-    public readonly issue?: WorktreeHandoffIssue,
-    public readonly rollback?: WorktreeHandoffRollback,
+    extra: {
+      detail?: string;
+      stage?: WorktreeCreateStage | WorktreeHandoffStage;
+      worktreeName?: string;
+      path?: string;
+      issue?: WorktreeHandoffIssue;
+      rollback?: WorktreeHandoffRollback;
+    } = {},
   ) {
     super(message);
     this.name = "WorktreeError";
+    this.detail = extra.detail ?? message;
+    this.stage = extra.stage;
+    this.worktreeName = extra.worktreeName;
+    this.path = extra.path;
+    this.issue = extra.issue;
+    this.rollback = extra.rollback;
   }
 }
 
@@ -126,10 +140,10 @@ function hostError(failure: RustHostError): WorktreeError {
   const details = (failure.details ?? {}) as Partial<{ stage: WorktreeCreateStage; worktreeName: string | null; path: string; detail: string }>;
   const key = HOST_TEXT_KEYS[failure.code];
   const message = key ? translate(key) : details.detail || failure.message || translate("changes.git.operationFailed");
-  return new WorktreeError(failure.code, message, message, details.stage, details.worktreeName ?? undefined, details.path);
+  return new WorktreeError(failure.code, message, { stage: details.stage, worktreeName: details.worktreeName ?? undefined, path: details.path });
 }
 
-async function call<T>(pending: Promise<T>): Promise<T> {
+async function translateHostErrors<T>(pending: Promise<T>): Promise<T> {
   try {
     return await pending;
   } catch (error) {
@@ -148,16 +162,12 @@ function snapshotQuery(ref: WorktreeSnapshotRef) {
  * `rollback` 说明 git 现场是否已回到交接前，调用方据此决定能否撤掉写前意图。
  */
 function handoffError(failure: WorktreeHandoffFailure): WorktreeError {
-  return new WorktreeError(
-    failure.reason,
-    failure.detail,
-    failure.detail,
-    failure.stage,
-    undefined,
-    failure.issue?.path ?? undefined,
-    failure.issue ?? undefined,
-    failure.rollback,
-  );
+  return new WorktreeError(failure.reason, failure.detail, {
+    stage: failure.stage,
+    path: failure.issue?.path ?? undefined,
+    issue: failure.issue ?? undefined,
+    rollback: failure.rollback,
+  });
 }
 
 /** 交接接口的失败：交接自己的失败带原因（`ftai-worktree/handoff-failed`），其余按宿主的错误码。 */
@@ -191,76 +201,74 @@ export const worktreeService = {
     branchName?: string,
   ): Promise<WorktreeCreateResult> {
     try {
-      return await call(ftaiWorktree.create({ projectPath, baseBranch, includeLocalChanges, worktreeName, branchName }));
+      return await translateHostErrors(ftaiWorktree.create({ projectPath, baseBranch, includeLocalChanges, worktreeName, branchName }));
     } catch (error) {
       // 有文案的错误码原样抛出；创建失败等原始报错统一加"无法创建工作树"前缀
       if (!(error instanceof WorktreeError) || HOST_TEXT_KEYS[error.code]) throw error;
-      throw new WorktreeError(
-        error.code,
-        translate("worktree.createFailed", { detail: error.message }),
-        error.detail,
-        error.stage,
-        error.worktreeName,
-        error.path,
-      );
+      throw new WorktreeError(error.code, translate("worktree.createFailed", { detail: error.message }), {
+        detail: error.detail,
+        stage: error.stage,
+        worktreeName: error.worktreeName,
+        path: error.path,
+      });
     }
   },
   /** ignored 本地配置复制失败后的阶段重试；复用现有目录与分支，不创建第二个 worktree。 */
   retryCopy(ref: WorktreeRef): Promise<WorktreeCreateResult> {
     const { projectPath, worktreePath, branch, baseBranch } = ref;
-    return call(ftaiWorktree.retryCopy({ projectPath, worktreePath, branch, baseBranch }));
+    return translateHostErrors(ftaiWorktree.retryCopy({ projectPath, worktreePath, branch, baseBranch }));
   },
   /** 查询 worktree 现状（目录存在性/脏度/未合并提交数） */
   state(ref: WorktreeRef): Promise<WorktreeState> {
     const { projectPath, worktreePath, branch, baseBranch } = ref;
-    return call(ftaiWorktree.state({ projectPath, worktreePath, branch, baseBranch }));
+    return translateHostErrors(ftaiWorktree.state({ projectPath, worktreePath, branch, baseBranch }));
   },
   /** 持久化当前最终文件树（自动清理删除之前）。 */
   snapshot(ref: WorktreeSnapshotRef, reason: WorktreeSnapshotReason): Promise<WorktreeSnapshot> {
     const { projectPath, worktreePath, branch, worktreeId } = ref;
-    return call(ftaiWorktree.snapshot({ projectPath, worktreePath, branch, worktreeId, reason }));
+    return translateHostErrors(ftaiWorktree.snapshot({ projectPath, worktreePath, branch, worktreeId, reason }));
   },
   /** 查询目录与持久快照共同决定的生命周期状态。 */
   snapshotState(ref: WorktreeSnapshotRef): Promise<WorktreeSnapshotState> {
-    return call(ftaiWorktree.snapshotState(snapshotQuery(ref)));
+    return translateHostErrors(ftaiWorktree.snapshotState(snapshotQuery(ref)));
   },
   /** 实时检查 thread 的真实 cwd；目录存在与否是是否阻止发送的唯一依据。 */
   conversationCwdState(worktreePath: string, conversationCwd: string): Promise<WorktreeConversationCwdState> {
-    return call(ftaiWorktree.conversationCwdState({ worktreePath, conversationCwd }));
+    return translateHostErrors(ftaiWorktree.conversationCwdState({ worktreePath, conversationCwd }));
   },
   /** worktree 本体仍可用但嵌套 cwd 丢失时，只安全补回该目录，返回会话工作目录。 */
   ensureConversationCwd(ref: WorktreeRef, conversationCwd: string): Promise<string> {
     const { projectPath, worktreePath, branch } = ref;
-    return call(ftaiWorktree.ensureConversationCwd({ projectPath, worktreePath, branch, conversationCwd }));
+    return translateHostErrors(ftaiWorktree.ensureConversationCwd({ projectPath, worktreePath, branch, conversationCwd }));
   },
   /** 按“原 HEAD + 未提交改动”重建已归档清理的工作树；后端负责分支冲突隔离。 */
   restore(ref: WorktreeSnapshotRef, snapshotHeadCommit: string, conversationCwd: string): Promise<WorktreeRestoreResult> {
     const { projectPath, worktreePath, branch, worktreeId } = ref;
-    return call(ftaiWorktree.restore({ projectPath, worktreePath, branch, worktreeId, snapshotHeadCommit, conversationCwd }));
+    return translateHostErrors(ftaiWorktree.restore({ projectPath, worktreePath, branch, worktreeId, snapshotHeadCommit, conversationCwd }));
   },
   /** 项目能否创建 worktree：判定与 create 的实际前置一致，用于提前标注不可选项目 */
   eligibility(projectPath: string): Promise<WorktreeEligibility> {
-    return call(ftaiWorktree.eligibility(projectPath));
+    return translateHostErrors(ftaiWorktree.eligibility(projectPath));
   },
   /** 删除 worktree 及分支；非 force 时有未提交改动抛 `ftai-worktree/dirty`，由调用方确认后重试 */
   remove(ref: WorktreeRef, force: boolean): Promise<void> {
     const { projectPath, worktreePath, branch } = ref;
-    return call(ftaiWorktree.removeWorktree({ projectPath, worktreePath, branch, force }));
+    return translateHostErrors(ftaiWorktree.removeWorktree({ projectPath, worktreePath, branch, force }));
   },
   /** 列出应用托管的全部 worktree（设置页管理视图与配额清理用） */
   listManaged(): Promise<ManagedWorktree[]> {
-    return call(ftaiWorktree.listManaged());
+    return translateHostErrors(ftaiWorktree.listManaged());
   },
   /** worktree 存放根目录（判断旧 cwd 是否为托管工作树）；即宿主的 `FTAI_HOST_HOME/worktrees`。 */
   root(): Promise<string> {
-    return call(ftaiWorktree.root());
+    return translateHostErrors(ftaiWorktree.root());
   },
   /**
    * 主仓库已不可达时直接删目录（不走 git，未提交改动无法保留）。
    * 仅供设置页那条「主仓库不可达」的条目使用——主仓库仍可达时后端会拒绝。
    */
   forceRemoveDir(worktreePath: string): Promise<void> {
-    return call(ftaiWorktree.forceRemoveDir(worktreePath));
+    return translateHostErrors(ftaiWorktree.forceRemoveDir(worktreePath));
   },
   /** 当前工作区可以交接到的其他工作区；托管目录下只列会话自己的中枢。 */
   handoffTargets(context: WorktreeHandoffContext): Promise<WorktreeHandoffTargets> {

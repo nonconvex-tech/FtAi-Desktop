@@ -22,6 +22,9 @@ export interface RemoteDevicesServices {
   setAvailable(available: boolean): void
 }
 
+/** 远程控制在宿主组合里那一行的包名：管理端的远程开关按它判可不可用（apps/rust-host/crates/host/src/lib.rs 的清单）。 */
+export const REMOTE_CONTROL_PACKAGE = '@ftai/plugin-remote-control'
+
 /**
  * 远程设备：加过的设备与它们的连接状态，以及「添加远程设备」的候选。
  * 侧栏按它分组，设备中心（远程控制插件的弹层）经内部接口读它。远程设备上的项目与会话不在这里，随会话目录进工作区（带 `device`）。
@@ -29,9 +32,6 @@ export interface RemoteDevicesServices {
  * 能不能当控制端由 {@link setAvailable} 告知（应用按管理端的远程开关接线）：之前不连、不探测；能用时探测宿主上有没有远程控制
  * （没组合、停用时没有），不能用时直接当作没有。
  */
-/** 远程控制在宿主组合里那一行的包名：管理端的远程开关按它判可不可用（apps/rust-host/crates/host/src/lib.rs 的清单）。 */
-export const REMOTE_CONTROL_PACKAGE = '@ftai/plugin-remote-control'
-
 export function createRemoteDevices(service: RemoteDevicesServices) {
   const lifetime = createLifetime(error => logger.warn('[react:remote-devices] cleanup failed', error))
   const store = createStore<{

@@ -6,6 +6,8 @@
  * - 大文件按时间片异步解析并支持中止，避免整份文件同步解析堵住渲染线程。
  */
 
+import { localMediaExtension } from "@shared/local-media";
+
 export type CsvDelimiter = "," | "\t" | ";" | "|";
 
 /** CSV 文本的解码编码；仅 CSV/TSV 读取会返回，缺省按 UTF-8 处理。 */
@@ -40,12 +42,8 @@ export interface CsvParseOptions {
 /** 识别顺序即优先级：列数同样整齐时取靠前的，逗号优先。 */
 const DELIMITERS: readonly CsvDelimiter[] = [",", ";", "\t", "|"];
 
-/** 与 path.extname 一致：以点开头的文件名（如 .csv）没有扩展名。 */
 function csvPreviewExtension(path: string): "csv" | "tsv" | null {
-  const name = path.trim().replace(/\\/g, "/").split("/").pop() ?? "";
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0) return null;
-  const extension = name.slice(dot + 1).toLowerCase();
+  const extension = localMediaExtension(path);
   return extension === "csv" || extension === "tsv" ? extension : null;
 }
 

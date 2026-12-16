@@ -3,7 +3,7 @@ import {
   getReferenceCommentInstruction,
   getReferenceInstruction,
 } from "../prompts/chat-reference.ts"
-import { parseTypedTurnText, REFERENCE_COMMENT_TEXT_TYPE, REFERENCE_TEXT_TYPE } from "./chat-turn-text.ts"
+import { parseTypedTurnText, REFERENCE_COMMENT_TEXT_TYPE, REFERENCE_TEXT_TYPE, stringifyTurnText } from "./chat-turn-text.ts"
 
 /**
  * 引用的两种存储形态，取决于被引内容会不会变。
@@ -57,13 +57,17 @@ export interface ChatReference {
 }
 
 /** 编辑草稿与已发送消息之间必须深拷贝来源对象，避免取消编辑时反向污染历史。 */
-export function cloneChatReferences(references: readonly ChatReference[]): ChatReference[] {
-  return references.map((reference) => ({
+function cloneChatReference(reference: ChatReference): ChatReference {
+  return {
     ...reference,
     origin: reference.origin.type === "message" && reference.origin.selection
       ? { ...reference.origin, selection: { ...reference.origin.selection } }
       : { ...reference.origin },
-  }))
+  }
+}
+
+export function cloneChatReferences(references: readonly ChatReference[]): ChatReference[] {
+  return references.map(cloneChatReference)
 }
 
 /** 空白评论等同于未填写；非空内容保留用户原始空格和换行，不擅自重写指令。 */
@@ -76,7 +80,7 @@ export function withReferenceComment(
   reference: ChatReference,
   comment: string,
 ): ChatReference {
-  const next = cloneChatReferences([reference])[0]!
+  const next = cloneChatReference(reference)
   const normalized = normalizeReferenceComment(comment)
   if (normalized === undefined) delete next.comment
   else next.comment = normalized
@@ -100,14 +104,12 @@ export function createMessageReference(args: {
   return {
     id: nextReferenceId(),
     kind: "snapshot",
-    origin: args.selection
-      ? {
-          type: "message",
-          messageId: args.messageId,
-          role: args.role,
-          selection: { ...args.selection },
-        }
-      : { type: "message", messageId: args.messageId, role: args.role },
+    origin: {
+      type: "message",
+      messageId: args.messageId,
+      role: args.role,
+      ...(args.selection && { selection: { ...args.selection } }),
+    },
     content: args.content,
     createdAt: Date.now(),
   }
@@ -116,7 +118,7 @@ export function createMessageReference(args: {
 /** Side Chat 中的主消息选区沿用文件文字选区的聚合外观，但保留原始 message 来源。 */
 export function presentReferenceAsSelectedText(reference: ChatReference): ChatReference {
   return {
-    ...cloneChatReferences([reference])[0]!,
+    ...cloneChatReference(reference),
     presentation: "selectedText",
   }
 }
@@ -158,6 +160,10 @@ export function createFilePointerReference(path: string): ChatReference {
 /** pill 与占位符里的摘录长度。够辨认是哪一段，又不至于把正文顶开。 */
 const EXCERPT_MAX_CHARS = 16
 
+function truncateWithEllipsis(text: string, maxChars: number): string {
+  return text.length > maxChars ? `${text.slice(0, maxChars)}…` : text
+}
+
 /**
  * 引用内容的单行摘录。
  *
@@ -168,8 +174,7 @@ export function referenceExcerpt(
   content: string,
   maxChars = EXCERPT_MAX_CHARS,
 ): string {
-  const flattened = content.replace(/\s+/g, " ").trim()
-  return flattened.length > maxChars ? `${flattened.slice(0, maxChars)}…` : flattened
+  return truncateWithEllipsis(content.replace(/\s+/g, " ").trim(), maxChars)
 }
 
 /**
@@ -177,10 +182,7 @@ export function referenceExcerpt(
  * 保留前导空白，因为它可能是代码缩进或用户选区的一部分。
  */
 export function referenceTooltipContent(content: string, maxChars = 600): string {
-  const displayContent = content.trimEnd()
-  return displayContent.length > maxChars
-    ? `${displayContent.slice(0, maxChars)}…`
-    : displayContent
+  return truncateWithEllipsis(content.trimEnd(), maxChars)
 }
 
 /**
@@ -188,10 +190,7 @@ export function referenceTooltipContent(content: string, maxChars = 600): string
  * 可选字符上限只服务非布局场景；tooltip 本身按实际三行宽度裁剪，完整 snapshot 始终原样发送。
  */
 export function fileSelectionPreview(content: string, maxChars?: number): string {
-  const flattened = content.replace(/\s+/g, " ").trim()
-  return maxChars !== undefined && flattened.length > maxChars
-    ? `${flattened.slice(0, maxChars)}…`
-    : flattened
+  return referenceExcerpt(content, maxChars ?? Infinity)
 }
 
 /**
@@ -250,8 +249,7 @@ export function buildReferenceTurnPayload(
   })
 
   return {
-    referenceText: JSON.stringify({
-      type: REFERENCE_TEXT_TYPE,
+    referenceText: stringifyTurnText(REFERENCE_TEXT_TYPE, {
       // 文件选区只是上下文；只有对话消息 annotation 才要求模型按“引用 N”逐条作答。
       instruction: getReferenceInstruction(
         locale,
@@ -262,8 +260,7 @@ export function buildReferenceTurnPayload(
     ...(comments.length
       ? {
           // comment 与 snapshot 分属指令/数据两条文本；索引只关联本次有序 references，不写回持久身份。
-          commentText: JSON.stringify({
-            type: REFERENCE_COMMENT_TEXT_TYPE,
+          commentText: stringifyTurnText(REFERENCE_COMMENT_TEXT_TYPE, {
             instruction: getReferenceCommentInstruction(locale),
             comments,
           }),

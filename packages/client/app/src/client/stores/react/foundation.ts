@@ -2,7 +2,7 @@ import { createMessages } from '@/i18n/react'
 import type { LocalePreference } from '@/i18n/locale'
 import { createLifetime } from '@/lib/lifetime'
 import { logger } from '@/lib/logger'
-import { isFeatureKeybinding, type KeybindingId } from '@/lib/keybinding-utils'
+import { isFeatureKeybinding } from '@/lib/keybinding-utils'
 import type { AppearanceService } from '@/services/appearance.service'
 import type { appMenuService, AppMenuCommand, TrayMenuSection, TraySession } from '@/services/app-menu.service'
 import type { FeatureTrayItem, FeatureTrayMenu } from '@ftai/plugin-sdk/features'
@@ -60,8 +60,14 @@ export function createFoundation(services: FoundationServices, tray: TraySource 
   let ready: Promise<void> | undefined
   let hydrated = false
   // 原生菜单和 accelerator 都是异步 IPC：串行等待旧请求落定，避免旧语言/键位晚返回盖掉新值。
-  let menuWrites = Promise.resolve()
-  let acceleratorWrites = Promise.resolve()
+  const serialQueue = () => {
+    let tail = Promise.resolve()
+    return (label: string, task: () => Promise<void>) => {
+      tail = tail.then(task).catch(error => { if (!lifetime.disposed) logger.warn(`[react:foundation] ${label} sync failed`, error) })
+    }
+  }
+  const menuWrites = serialQueue()
+  const acceleratorWrites = serialQueue()
   let lastAccelerator: string | null | undefined
   let lastTrayKey: string | undefined
   let featureCommands: AppMenuCommand[] = []
@@ -116,24 +122,24 @@ export function createFoundation(services: FoundationServices, tray: TraySource 
 
   function refreshTray() {
     if (!hydrated || lifetime.disposed) return
-    menuWrites = menuWrites.then(syncTray).catch(error => { if (!lifetime.disposed) logger.warn('[react:foundation] tray sync failed', error) })
+    menuWrites('tray', syncTray)
   }
 
   function syncMenus() {
-    menuWrites = menuWrites.then(async () => {
+    menuWrites('menu', async () => {
       if (lifetime.disposed) return
       await services.menu.sync(featureCommands)
       if (!lifetime.disposed) await syncTray()
-    }).catch(error => { if (!lifetime.disposed) logger.warn('[react:foundation] menu sync failed', error) })
+    })
   }
   function syncAccelerator() {
     const state = keybindings.store.getState()
     const accelerator = state.recording ? null : state.effective.get('toggleSettings') ?? null
     if (accelerator === lastAccelerator) return
     lastAccelerator = accelerator
-    acceleratorWrites = acceleratorWrites.then(async () => {
+    acceleratorWrites('accelerator', async () => {
       if (!lifetime.disposed) await services.menu.syncSettingsAccelerator(accelerator)
-    }).catch(error => { if (!lifetime.disposed) logger.warn('[react:foundation] accelerator sync failed', error) })
+    })
   }
 
   return {
@@ -202,7 +208,7 @@ export function createFoundation(services: FoundationServices, tray: TraySource 
         lifetime.add(services.menu.onCloseTabOrWindow(() => { if (!lifetime.disposed) chatMenu?.closeTab() }))
         lifetime.add(services.menu.onOpenFolder(() => { keybindings.run('openFolder') }))
         lifetime.add(services.menu.onRunCommand(id => {
-          if (typeof id === 'string' && isFeatureKeybinding(id as KeybindingId)) keybindings.run(id as KeybindingId)
+          if (typeof id === 'string' && isFeatureKeybinding(id)) keybindings.run(id)
         }))
         lifetime.add(services.menu.onZoomIn(() => { keybindings.run('zoomIn') }))
         lifetime.add(services.menu.onZoomOut(() => { keybindings.run('zoomOut') }))

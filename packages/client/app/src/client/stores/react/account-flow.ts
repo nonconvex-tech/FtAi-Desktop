@@ -25,6 +25,12 @@ export interface AccountFlowServices {
   >;
   openExternal(url: string): Promise<unknown>;
 }
+/** 窗口尺寸：登录页小窗，主界面最小值照 Codex；主窗口小于 MAIN_SMALL 时放大到默认值。 */
+const LOGIN_MIN = { width: 400, height: 500 };
+const LOGIN_SIZE = { width: 400, height: 600 };
+const MAIN_MIN = { width: 480, height: 600 };
+const MAIN_SMALL = 600;
+const MAIN_DEFAULT = { width: 1280, height: 800 };
 /** 登录进度属于窗口；只跟随本窗口发起的尝试，组件卸载不能中断已进入验证的回跳。 */
 export function createAccountFlow(
   services: AccountFlowServices,
@@ -49,10 +55,17 @@ export function createAccountFlow(
   let disposed = false,
     initialized = false,
     attempt: string | null = null,
-    launching = false,
+    /** 正在拉起浏览器的那一次启动；同时表示「启动中」，被取消或结束后为空。 */
+    launch: object | null = null,
     returnToApp = false,
     revision = 0,
     windowWrites = Promise.resolve();
+  /** 清空登录尝试的全部状态。 */
+  function resetAttempt() {
+    launch = null;
+    attempt = null;
+    returnToApp = false;
+  }
   function view(next: AccountView) {
     if (disposed) return;
     store.setState({ view: next });
@@ -61,21 +74,17 @@ export function createAccountFlow(
       .then(async () => {
         if (disposed || request !== revision || !services.window) return;
         const main = next === "app";
-        // 主界面的最小尺寸照 Codex（480×600）；登录页沿用自己的小窗口。
-        await services.window.setMinimumSize({
-          width: main ? 480 : 400,
-          height: main ? 600 : 500,
-        });
+        await services.window.setMinimumSize(main ? MAIN_MIN : LOGIN_MIN);
         if (disposed || request !== revision) return;
-        if (!main) await services.window.setSize({ width: 400, height: 600 });
+        if (!main) await services.window.setSize(LOGIN_SIZE);
         else {
           const size = await services.window.getSize();
           if (
             !disposed &&
             request === revision &&
-            (size.width < 600 || size.height < 600)
+            (size.width < MAIN_SMALL || size.height < MAIN_SMALL)
           )
-            await services.window.setSize({ width: 1280, height: 800 });
+            await services.window.setSize(MAIN_DEFAULT);
         }
       })
       .catch((error) =>
@@ -141,21 +150,16 @@ export function createAccountFlow(
       return;
     }
     // 导入器晚到的登录沿用 token 主体；只跟随未登录→已登录，普通快照不能把显式退出的引导页带回工作区。
-    if (store.getState().view === "onboarding" && !launching && becameSignedIn) {
+    if (store.getState().view === "onboarding" && !launch && becameSignedIn) {
       store.setState({ skipped: false });
       enter();
     }
     // 托管模型扩展晚于初始化就绪（或撤销）时同步门禁状态：已登录且未授权则进入门禁，不再适用则放行回主界面。
-    const ext = getManagedModelExtension();
-    const ctx = accountContext();
-    if (store.getState().view === "app" && signedIn && needsPostAuthGate()) {
+    const gate = needsPostAuthGate();
+    if (store.getState().view === "app" && signedIn && gate) {
       view("authorize-extension");
     }
-    if (
-      store.getState().view === "authorize-extension" &&
-      snapshot?.user &&
-      (!ext?.PostAuthGate || !ext.isApplicable(ctx))
-    )
+    if (store.getState().view === "authorize-extension" && signedIn && !gate)
       view("app");
     if (
       snapshot?.user === null &&
@@ -177,9 +181,7 @@ export function createAccountFlow(
       back &&
       returnToApp &&
       (hasCustomProviders() || store.getState().skipped);
-    attempt = null;
-    launching = false;
-    returnToApp = false;
+    resetAttempt();
     store.setState({ opening: false, waiting: false, errorKey: "" });
     if (shouldReturnToApp) view("app");
     else if (back) view("onboarding");
@@ -191,18 +193,16 @@ export function createAccountFlow(
       }
   }
   async function startLogin() {
-    if (disposed || launching || attempt) return;
-    launching = true;
+    if (disposed || launch || attempt) return;
     returnToApp = store.getState().view === "app";
-    const request = ++revision;
     store.setState({ errorKey: "", opening: true, waiting: false });
     view("login");
-    // view 自身也推进窗口请求代次，登录尝试用独立标识，不与窗口尺寸队列混用。
+    // 登录尝试用独立标识，不与窗口尺寸队列的代次混用。
     const identity = {};
-    activeLaunch = identity;
+    launch = identity;
     try {
       const result = await services.auth.startSignIn(dark() ? "dark" : "light");
-      if (disposed || activeLaunch !== identity || !launching) {
+      if (disposed || launch !== identity) {
         await services.auth.cancelSignIn(result.id);
         return;
       }
@@ -211,11 +211,11 @@ export function createAccountFlow(
       changed();
       if (attempt === result.id) {
         await services.openExternal(result.loginUrl);
-        if (!disposed && activeLaunch === identity && attempt === result.id)
+        if (!disposed && launch === identity && attempt === result.id)
           store.setState({ waiting: true });
       }
     } catch (error) {
-      if (!disposed && activeLaunch === identity) {
+      if (!disposed && launch === identity) {
         const id = attempt;
         attempt = null;
         if (id)
@@ -229,19 +229,15 @@ export function createAccountFlow(
             );
         store.setState({ errorKey: "onboarding.openFailed" });
         view("onboarding");
-        logger.warn("[react:account-flow] starting login failed", {
-          request,
-          error,
-        });
+        logger.warn("[react:account-flow] starting login failed", error);
       }
     } finally {
-      if (!disposed && activeLaunch === identity) {
-        launching = false;
+      if (!disposed && launch === identity) {
+        launch = null;
         store.setState({ opening: false });
       }
     }
   }
-  let activeLaunch: object | null = null;
   return {
     store,
     changed,
@@ -258,10 +254,7 @@ export function createAccountFlow(
     skipLogin() {
       if (disposed || store.getState().view !== "onboarding") return;
       if (!store.getState().allowSkipLogin && !hasCustomProviders()) return;
-      activeLaunch = null;
-      attempt = null;
-      launching = false;
-      returnToApp = false;
+      resetAttempt();
       const needsModelSetup = !hasCustomProviders();
       store.setState((current) => ({
         errorKey: "",
@@ -275,7 +268,6 @@ export function createAccountFlow(
       view("app");
     },
     cancel(back = true) {
-      activeLaunch = null;
       return cancel(back);
     },
     async confirmSubject(companyId: string | null) {
@@ -305,17 +297,11 @@ export function createAccountFlow(
     },
     continue() {
       if (disposed) return;
-      const ext = getManagedModelExtension();
-      if (!ext || !ext.isApplicable(accountContext()) || ext.isAuthorized()) {
-        view("app");
-      }
+      if (!needsPostAuthGate()) view("app");
     },
     logout() {
       if (disposed) return;
-      activeLaunch = null;
-      attempt = null;
-      launching = false;
-      returnToApp = false;
+      resetAttempt();
       store.setState({
         errorKey: "",
         opening: false,
@@ -331,7 +317,7 @@ export function createAccountFlow(
       if (disposed) return;
       disposed = true;
       unsubscribeExtension();
-      activeLaunch = null;
+      launch = null;
       revision++;
       const id = attempt;
       attempt = null;

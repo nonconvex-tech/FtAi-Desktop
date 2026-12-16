@@ -14,7 +14,7 @@ export const MAIN_WINDOW_TITLEBAR_HEIGHT =
 
 /** 登录等独立视图复用的透明标题栏基准。 */
 export const WINDOW_TITLEBAR_HEIGHT = 32;
-export const WINDOW_TITLEBAR_BUTTON_TOP = 8;
+export const WINDOW_TITLEBAR_BUTTON_TOP = MAIN_WINDOW_TITLEBAR_BUTTON_TOP;
 export const WINDOW_TITLEBAR_BUTTON_LEFT = 90;
 
 /**

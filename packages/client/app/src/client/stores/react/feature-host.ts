@@ -49,11 +49,12 @@ export function createFeatureHost(registry: FeatureRegistry, application: ReactA
       // setup 可同步修改注册表，命令必须从最新快照接线，不能复活已经被撤销的动作。
       if (lifetime.disposed) return
       const latest = registry.store.getState()
+      const stillRegistered = (command: { key: string; registration: unknown }) => registry.store.getState().commands.some(candidate => candidate.key === command.key && candidate.registration === command.registration)
       for (const [key, entry] of commands) if (!latest.commands.some(command => command.key === key && command.registration === entry.command.registration)) {
         entry.remove(); commands.delete(key)
       }
       for (const command of latest.commands) if (!commands.has(command.key)) {
-        const available = () => registry.store.getState().commands.some(candidate => candidate.key === command.key && candidate.registration === command.registration) && (command.available?.() ?? true)
+        const available = () => stillRegistered(command) && (command.available?.() ?? true)
         try {
           let keys = command.shortcut ? (isMac ? command.shortcut.mac : command.shortcut.other) : undefined
           // 错误的默认键只影响按键，不让一个本可从菜单执行的命令变成死入口。

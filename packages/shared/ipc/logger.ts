@@ -4,7 +4,6 @@ export type FrontendLogLevel = "trace" | "debug" | "info" | "warn" | "error";
 export type FrontendLogSource =
   | "logger"
   | "console"
-  | "vue"
   | "windowError"
   | "unhandledRejection";
 

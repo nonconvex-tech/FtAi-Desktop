@@ -173,6 +173,9 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     models: NO_MODELS.models, selection: NO_MODELS.selection, deviceModels: new Map(),
     defaultEffort: 'medium', defaultPermission: 'autoReview', defaultWebSearch: true, defaultDataSelections: [], showReasoning: false, queueModeEnabled: true, updatingSettings: new Set(), operatingSessionIds: new Set(), settingUpWorktreeIds: new Set(), blockedProjects: new Set(),
   }))
+  /** 会话所属项目仍存在就沿用它，否则回到无项目。 */
+  const existingProjectId = (projectId: string | null | undefined) =>
+    projectId && store.getState().projects.some(p => p.id === projectId) ? projectId : null
   // 消息不挂在会话对象上（见 session-messages.ts）；会话被移除时一并丢掉它的消息，各条移除路径不必各自记得清理。
   const sessionMessages = createSessionMessages()
   lifetime.add(sessionMessages.dispose)
@@ -349,7 +352,6 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     store.setState({ currentSessionId: id, previewArchivedId })
     chooseSessionModel(session)
     markRead(id)
-    scheduleLocal()
     void persistCurrent().catch(() => {})
     void flushLocal().catch(() => {})
     return true
@@ -442,7 +444,6 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       if (fields.worktree !== undefined) session.worktree = fields.worktree
       if (fields.worktreeCreationFailure !== undefined) session.worktreeCreationFailure = fields.worktreeCreationFailure
       if (Object.keys(draft).length) restored.set(host.id, draft)
-      // 忽略旧版曾落盘的裸 scrollTop：阅读位置改为仅内存临时记忆，避免历史脏数据把切回卡在旧消息，下次 flushLocal 会顺带清理。
       if (host.title === null && session.worktreeCreationFailure?.request) session.title = t('worktree.creationFailedSessionTitle')
     }
     const before = hostById.get(host.id)
@@ -466,6 +467,8 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     // 宿主字段无任何变化且非新建/待转正草稿时，跳过 structuredClone 与 patch 分配并保留原 Session 引用。
     if (previous && !previous.pending && !hostChanged) return previous
 
+    // 待发草稿且尚未见过宿主记录时，宿主值不覆盖用户在草稿里的选择。
+    const adoptable = !previous?.pending || !!before
     let patch: Partial<Session> | undefined
     const assignScalar = <K extends keyof Session>(key: K, value: Session[K]) => {
       if (!Object.is(session[key], value)) { patch ??= {}; patch[key] = value }
@@ -473,7 +476,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     if (deviceChanged) assignScalar('device', host.device)
     if (titleChanged && host.title !== null) assignScalar('title', host.title)
     if (cwdChanged) assignScalar('cwd', host.cwd)
-    if (projectIdChanged && (!previous?.pending || before)) assignScalar('projectId', host.projectId)
+    if (projectIdChanged && adoptable) assignScalar('projectId', host.projectId)
     if (updatedAtChanged) assignScalar('updatedAt', host.updatedAt)
     if (archivedChanged) assignScalar('archived', host.archived || undefined)
     if (pinnedChanged) assignScalar('pinned', host.pinned || undefined)
@@ -485,18 +488,18 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       const value = host.app ?? undefined
       if (!sameSessionApp(session.app, value)) { patch ??= {}; patch.app = value }
     }
-    if (agentPresetChanged && (!previous?.pending || before)) assignScalar('agentPreset', host.agentPreset ?? undefined)
+    if (agentPresetChanged && adoptable) assignScalar('agentPreset', host.agentPreset ?? undefined)
     if (readStateChanged) {
       if (!sameReadState(session.readState, host.readState)) { patch ??= {}; patch.readState = host.readState }
     }
     // 只同步宿主真正变化的字段；等待本机最新模型写入时，旧目录不能盖掉新选择。
-    if (modelChanged && host.model && !pendingModels.has(host.id) && (!previous?.pending || before)) {
+    if (modelChanged && host.model && !pendingModels.has(host.id) && adoptable) {
       assignScalar('selectedProviderName', host.model.providerName); assignScalar('selectedModel', host.model.model)
       if (host.model.reasoningEffort) assignScalar('reasoningEffort', host.model.reasoningEffort)
     }
-    if (permissionModeChanged && !pendingSettings.has(`${host.id}:permissionMode`) && host.permissionMode && (!previous?.pending || before)) assignScalar('permissionMode', host.permissionMode)
-    if (webSearchEnabledChanged && !pendingSettings.has(`${host.id}:webSearchEnabled`) && (!previous?.pending || before)) assignScalar('webSearchEnabled', host.webSearchEnabled)
-    if (dataSourceSelectionsChanged && !pendingSettings.has(`${host.id}:dataSourceSelections`) && (!previous?.pending || before)) {
+    if (permissionModeChanged && !pendingSettings.has(`${host.id}:permissionMode`) && host.permissionMode && adoptable) assignScalar('permissionMode', host.permissionMode)
+    if (webSearchEnabledChanged && !pendingSettings.has(`${host.id}:webSearchEnabled`) && adoptable) assignScalar('webSearchEnabled', host.webSearchEnabled)
+    if (dataSourceSelectionsChanged && !pendingSettings.has(`${host.id}:dataSourceSelections`) && adoptable) {
       const value = host.dataSourceSelections.length ? host.dataSourceSelections : undefined
       if (!sameDataSourceSelections(session.dataSourceSelections, value)) {
         patch ??= {}
@@ -509,6 +512,17 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     return session
   }
 
+  /** 同会话的宿主写入串行排队；返回的 promise 由调用方在结束时交给 dequeueHostWrite 出队。 */
+  function enqueueHostWrite(id: string, task: () => Promise<void>) {
+    const promise = (hostWrites.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => { if (!lifetime.disposed) await task() })
+    hostWrites.set(id, promise)
+    return promise
+  }
+  const dequeueHostWrite = (id: string, promise: Promise<void>) => { if (hostWrites.get(id) === promise) hostWrites.delete(id) }
+  async function hostWritesSettled(id: string) {
+    // 等待期间还可能有新的设置写入；只等最初那一份会让发送抢在后来的开关前面。
+    while (hostWrites.has(id)) await hostWrites.get(id)
+  }
   /** 同会话的设置按点击顺序落到宿主；旧失败只回滚仍属于它的字段，不能覆盖后来选择。 */
   async function writeSetting<K extends 'permissionMode' | 'webSearchEnabled' | 'dataSourceSelections'>(id: string, key: K, value: Session[K], write: () => Promise<void>) {
     const session = store.getState().sessions.get(id)
@@ -519,8 +533,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
     if (session.pending) return true
     pendingSettings.set(identity, token)
     store.setState({ updatingSettings: new Set(store.getState().updatingSettings).add(identity) })
-    const promise = (hostWrites.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => { if (!lifetime.disposed) await write() })
-    hostWrites.set(id, promise)
+    const promise = enqueueHostWrite(id, write)
     try {
       await promise
       if (!lifetime.disposed) {
@@ -539,7 +552,35 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
         pendingSettings.delete(identity); confirmedSettings.delete(identity)
         if (!lifetime.disposed) { const updating = new Set(store.getState().updatingSettings); updating.delete(identity); store.setState({ updatingSettings: updating }) }
       }
-      if (hostWrites.get(id) === promise) hostWrites.delete(id)
+      dequeueHostWrite(id, promise)
+    }
+  }
+
+  function canTransferLocalState(oldId: string, newId: string) {
+    const state = store.getState(), from = state.sessions.get(oldId), to = state.sessions.get(newId)
+    if (lifetime.disposed || !from || !to || oldId === newId) return false
+    // 目标必须是尚未承接本机编辑的新会话，不能覆盖用户在等待分叉时另写的草稿或绑定。
+    const local = composeLocalState(to, draftOf(newId))
+    return SESSION_LOCAL_FIELDS.every(field => local[field] === undefined || local[field] === '' || local[field] === false || (Array.isArray(local[field]) && local[field].length === 0))
+  }
+  async function selectModel(id: string, choice: ModelSelection) {
+    const state = store.getState(), session = state.sessions.get(id)
+    const { providers } = modelsOn(state, session?.device).models
+    if (lifetime.disposed || !state.ready || !session || state.operatingSessionIds.has(id) || !isModelAvailable(providers, choice.providerName, choice.model)) return false
+    // Orchestrator 会话不接受 Goal：选它时撤掉还没发出的目标草稿。
+    updateSession(id, { selectedProviderName: choice.providerName, selectedModel: choice.model })
+    if (selectedOrchestrator(providers, choice) && draftOf(id).draftGoal !== undefined) { patchDraft(id, { draftGoal: undefined }); scheduleLocal() }
+    if (state.currentSessionId === id) { chosen.set(session.device, { ...choice }); reconcileModel(session.device) }
+    if (session.pending) return true
+    const token = {}, model = providers.find(p => p.name === choice.providerName)?.models.find(m => m.id === choice.model)
+    const effort = supportedEffort(model, session.reasoningEffort), captured = { ...choice, ...(effort ? { reasoningEffort: effort } : {}) }
+    pendingModels.set(id, token)
+    const write = enqueueHostWrite(id, () => service.selectModel(id, captured))
+    try { await write; return !lifetime.disposed }
+    catch (error) { if (!lifetime.disposed) logger.warn('[react:workspace] model selection failed', { sessionId: id, choice: captured, error }); throw error }
+    finally {
+      if (pendingModels.get(id) === token) pendingModels.delete(id)
+      dequeueHostWrite(id, write)
     }
   }
 
@@ -691,15 +732,9 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       if (currentPendingChanged) void persistCurrent().catch(() => {})
       void persist(() => persistence.set('project:pinned-ids', [...pinnedIds])).catch(() => {})
     },
-    canTransferLocalState(oldId: string, newId: string) {
-      const state = store.getState(), from = state.sessions.get(oldId), to = state.sessions.get(newId)
-      if (lifetime.disposed || !from || !to || oldId === newId) return false
-      // 目标必须是尚未承接本机编辑的新会话，不能覆盖用户在等待分叉时另写的草稿或绑定。
-      const local = composeLocalState(to, draftOf(newId))
-      return SESSION_LOCAL_FIELDS.every(field => local[field] === undefined || local[field] === '' || local[field] === false || (Array.isArray(local[field]) && local[field].length === 0))
-    },
+    canTransferLocalState,
     transferLocalState(oldId: string, newId: string) {
-      if (!this.canTransferLocalState(oldId, newId)) return false
+      if (!canTransferLocalState(oldId, newId)) return false
       const state = store.getState(), source = state.sessions.get(oldId)!, target = state.sessions.get(newId)!
       const from = structuredClone(composeLocalState(source, draftOf(oldId))), to = composeLocalState(target, draftOf(newId))
       moveLocalState(from, to)
@@ -759,7 +794,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       // 宿主推送可能晚于调用返回；仅在目标此刻仍为当前会话时迁到同项目草稿。
       const session = store.getState().sessions.get(id)
       // 批量归档的发送门禁不能挡住界面自动离开已归档会话；新草稿仍受项目发送门禁约束。
-      if (session?.archived && store.getState().currentSessionId === id) newChat(session.projectId && store.getState().projects.some(p => p.id === session.projectId) ? session.projectId : null, true)
+      if (session?.archived && store.getState().currentSessionId === id) newChat(existingProjectId(session.projectId), true)
     },
     /** 永久删除会话后立即从前端工作区移除其会话对象、草稿、消息、滚动位置与置顶顺序，并在当前打开时迁走焦点。 */
     removeSession(id: string) {
@@ -769,9 +804,6 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       const sessions = new Map(state.sessions)
       sessions.delete(id)
       hostById.delete(id)
-      scrollPositions.delete(id)
-      sessionMessages.remove(new Set([id]))
-      writeDrafts([[id, {}]])
       if (Object.prototype.hasOwnProperty.call(savedStates, id)) delete savedStates[id]
       const sessionIds = state.sessionIds.filter(value => value !== id)
       const sideChatIds = state.sideChatIds.filter(value => value !== id)
@@ -787,7 +819,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       scheduleLocal()
       notifyRemoved([id])
       if (isCurrent) {
-        const projectId = session.projectId && store.getState().projects.some(p => p.id === session.projectId) ? session.projectId : null
+        const projectId = existingProjectId(session.projectId)
         if (!newChat(projectId, true)) {
           const fallback = visibleIds()[0]
           if (fallback) selectSession(fallback)
@@ -795,20 +827,17 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
         }
       }
     },
-    async hostWritesSettled(id: string) {
-      // 等待期间还可能有新的设置写入；只等最初那一份会让发送抢在后来的开关前面。
-      while (hostWrites.has(id)) await hostWrites.get(id)
-    },
+    hostWritesSettled,
     async promote(id: string) {
       const session = store.getState().sessions.get(id)
       if (lifetime.disposed || !session) return false
-      if (!session.pending && !unconfirmedCreations.has(id)) { await this.hostWritesSettled(id); return true }
+      if (!session.pending && !unconfirmedCreations.has(id)) { await hostWritesSettled(id); return true }
       unconfirmedCreations.add(id)
       detachedDrafts.delete(id)
       updateSession(id, { pending: false })
       scheduleLocal()
       const setup = Promise.resolve().then(async () => {
-        await (session.device === undefined ? service.create(id, session.projectId, undefined, session.agentPreset) : service.create(id, session.projectId, session.device))
+        await service.create(id, session.projectId, session.device, session.device === undefined ? session.agentPreset : undefined)
         if (lifetime.disposed) return
         const { models, selection } = modelsOn(store.getState(), session.device)
         const model = resolveModelSelection(models.providers, { providerName: session.selectedProviderName, model: session.selectedModel }, selection)
@@ -827,7 +856,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
         await setup
         unconfirmedCreations.delete(id)
         if (hostWrites.get(id) === setup) hostWrites.delete(id)
-        await this.hostWritesSettled(id)
+        await hostWritesSettled(id)
         return !lifetime.disposed
       }
       finally { if (hostWrites.get(id) === setup) hostWrites.delete(id); await flushLocal(); await persistCurrent() }
@@ -968,7 +997,6 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
           if (!deviceRemoved && !hostDeleted) continue
           sessions ??= new Map(state.sessions)
           sessions.delete(id); hostById.delete(id)
-          scrollPositions.delete(id)
           removedIds.add(id)
           if (session.pinned) removedPinnedIds.push(id)
           sessionIds ??= [...state.sessionIds]
@@ -977,10 +1005,6 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
           if (Object.prototype.hasOwnProperty.call(savedStates, id)) { delete savedStates[id]; forgotLocal = true }
           if (state.currentSessionId === id) currentRemoved = true
         }
-      }
-      if (removedIds.size) {
-        sessionMessages.remove(removedIds)
-        writeDrafts([...removedIds].map(id => [id, {} as SessionDraft] as const))
       }
       const sideChatsChanged = !sameStringArray(sideChatIds, state.sideChatIds)
       if (sessions || sessionIds || !state.ready || sideChatsChanged || currentRemoved) store.setState({
@@ -1001,7 +1025,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       if (!archived?.archived && store.getState().previewArchivedId) store.setState({ previewArchivedId: null })
       const preview = archived?.archived && store.getState().previewArchivedId === current
       if (state.ready && archived?.archived && !preview) {
-        newChat(archived.projectId && store.getState().projects.some(p => p.id === archived.projectId) ? archived.projectId : null, true)
+        newChat(existingProjectId(archived.projectId), true)
       } else if (!current || (archived?.archived && !preview)) {
         if (!state.ready && savedCurrent?.kind === 'new') {
           const savedProjectId = savedCurrent.projectId
@@ -1051,29 +1075,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       scheduleLocal()
       return true
     },
-    async selectModel(id: string, choice: ModelSelection) {
-      const state = store.getState(), session = state.sessions.get(id)
-      const { providers } = modelsOn(state, session?.device).models
-      if (lifetime.disposed || !state.ready || !session || state.operatingSessionIds.has(id) || !isModelAvailable(providers, choice.providerName, choice.model)) return false
-      // Orchestrator 会话不接受 Goal：选它时撤掉还没发出的目标草稿。
-      updateSession(id, { selectedProviderName: choice.providerName, selectedModel: choice.model })
-      if (selectedOrchestrator(providers, choice) && draftOf(id).draftGoal !== undefined) { patchDraft(id, { draftGoal: undefined }); scheduleLocal() }
-      if (state.currentSessionId === id) { chosen.set(session.device, { ...choice }); reconcileModel(session.device) }
-      if (session.pending) return true
-      const token = {}, model = providers.find(p => p.name === choice.providerName)?.models.find(m => m.id === choice.model)
-      const effort = supportedEffort(model, session.reasoningEffort), captured = { ...choice, ...(effort ? { reasoningEffort: effort } : {}) }
-      pendingModels.set(id, token)
-      const write = (hostWrites.get(id) ?? Promise.resolve()).catch(() => {}).then(async () => {
-        if (!lifetime.disposed) await service.selectModel(id, captured)
-      })
-      hostWrites.set(id, write)
-      try { await write; return !lifetime.disposed }
-      catch (error) { if (!lifetime.disposed) logger.warn('[react:workspace] model selection failed', { sessionId: id, choice: captured, error }); throw error }
-      finally {
-        if (pendingModels.get(id) === token) pendingModels.delete(id)
-        if (hostWrites.get(id) === write) hostWrites.delete(id)
-      }
-    },
+    selectModel,
     async selectEffort(id: string, effort: ActiveChatReasoningEffort) {
       const state = store.getState(), session = state.sessions.get(id)
       if (lifetime.disposed || !state.ready || !session || !isReasoningEffort(effort)) return false
@@ -1082,7 +1084,7 @@ export function createWorkspace(persistence: PersistenceService, service: Pick<S
       void persist(() => persistence.set('session:reasoning-effort', effort)).catch(() => {})
       const { models, selection } = modelsOn(state, session.device)
       const choice = resolveModelSelection(models.providers, { providerName: session.selectedProviderName, model: session.selectedModel }, selection)
-      return this.selectModel(id, choice)
+      return selectModel(id, choice)
     },
     async rememberPermission(mode: PermissionMode) {
       if (lifetime.disposed || !store.getState().ready || !isPermissionMode(mode)) throw new Error('permission_preference_unavailable')

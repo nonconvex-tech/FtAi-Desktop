@@ -44,3 +44,17 @@ export function browserReadBody(page: { url: string; title: string; text: string
     ...(page.truncated ? ["<browser__truncated />"] : []),
   ].join("\n");
 }
+
+/**
+ * 两个后端「没有专门形状」的动作成功结果：选中项与动作期间弹出的对话框来自网页，单独列出由结果层包边界，
+ * 其余字段原样交回。
+ */
+export function okOutcome(record: Record<string, unknown>): BrowserToolOutcome {
+  const { selected, dialog, ...rest } = record;
+  return {
+    kind: "ok",
+    fields: rest,
+    ...(selected !== undefined ? { selected } : {}),
+    ...(dialog !== undefined ? { dialog } : {}),
+  };
+}

@@ -74,6 +74,11 @@ export function createBrowserOmnibox(
       Math.max(0, 300 - (Date.now() - started)),
     );
   }
+  /** 用户手动选择过后回落到「原始输入」项，否则取第一项。 */
+  function defaultSelection(items: OmniboxCandidate[]) {
+    const original = manual ? items.find((item) => item.id === "original") : undefined;
+    return (original ?? items[0])?.id ?? null;
+  }
   function rebuild(onlineOnly = false) {
     const state = store.getState(),
       result = buildOmniboxCandidates(
@@ -90,11 +95,9 @@ export function createBrowserOmnibox(
         ? preserveOmniboxSelection(result.items, state.items, state.selectedId)
         : result.items;
     const selectedId =
-      !manual || !items.some((item) => item.id === state.selectedId)
-        ? (manual
-            ? items.find((item) => item.id === "original")?.id ?? items[0]?.id
-            : items[0]?.id) ?? null
-        : state.selectedId;
+      manual && items.some((item) => item.id === state.selectedId)
+        ? state.selectedId
+        : defaultSelection(items);
     const completion = onlineOnly
       ? state.completion
       : manual || !result.completion
@@ -157,12 +160,13 @@ export function createBrowserOmnibox(
     manual = false;
     preferBest = best;
     locked = undefined;
-    if (!canRequestOnlineSuggestions(raw) || !options.online()) remote = [];
+    const online = options.online() && canRequestOnlineSuggestions(raw);
+    if (!online) remote = [];
     store.setState({ raw, status: "" });
     rebuild();
     const token = revision;
     void loadLocal(token);
-    if (options.online() && canRequestOnlineSuggestions(raw))
+    if (online)
       remoteTimer = setTimeout(() => void loadRemote(token), 200);
   }
   function close() {
@@ -235,9 +239,7 @@ export function createBrowserOmnibox(
         completion: undefined,
         selectedId:
           previous.selectedId === item.id
-            ? items.find((entry) => entry.id === "original")?.id ??
-              items[0]?.id ??
-              null
+            ? defaultSelection(items)
             : previous.selectedId,
       });
       try {

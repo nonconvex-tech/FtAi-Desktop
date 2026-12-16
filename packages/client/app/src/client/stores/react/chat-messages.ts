@@ -141,8 +141,7 @@ export function applyRunEvent(
 
   if (event.type === 'turn-output') return messages
   if (event.type === 'turn-started') {
-    if (cursor.activeTurnId !== event.turnId) settlePrevious(false)
-    if (cursor.activeTurnId !== event.turnId) cursor.replayUsed = new Set()
+    if (cursor.activeTurnId !== event.turnId) { settlePrevious(false); cursor.replayUsed = new Set() }
     cursor.activeTurnId = event.turnId; cursor.operation = event.operation
     return messages
   }

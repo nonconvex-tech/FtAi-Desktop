@@ -65,7 +65,8 @@ function presentedFile(seq: number, value: unknown): PresentedFile | undefined {
  * @returns 轮次 id 与产出；不是这两种事件或内容认不出时为 undefined。
  */
 export function turnOutputOf(sessionId: string, event: SessionEvent): { turnId: string; output: TurnOutput } | undefined {
-  const { type, seq, time, data } = event as unknown as { type: string; seq: number; time: number; data: unknown };
+  if (event.type !== WORKSPACE_CHANGES_RECORD && event.type !== STOCK_CARD_RECORD && event.type !== PRESENTED_EVENT) return undefined;
+  const { type, seq, time, data } = event;
   if (!isRecord(data) || !isTurn(data.turn)) return undefined;
   const turnId = chatTurnId(sessionId, data.turn);
   if (type === WORKSPACE_CHANGES_RECORD) {

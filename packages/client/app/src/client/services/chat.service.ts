@@ -249,7 +249,7 @@ export interface ChatService {
   onInteractionRequest(handler: (request: ChatInteractionRequest) => void): UnlistenFn
   /**
    * 答复审批：允许这一次、拒绝，或撤回（会话中断、关闭）。
-   * `alwaysAllowPrefix` 是用户在命令审批上选的「始终允许」前缀：允许这一次，并把它写成规则。
+   * `grant` 是用户选「始终允许」时附带的授权（命令前缀、MCP、浏览器站点等）：允许这一次，并把它写成规则。
    */
   respondApproval(id: string, decision: ApprovalDecision, grant?: ApprovalGrant): Promise<void>
   /** 回答提问：按问题 id 给出所选的答案；`null` 表示用户没有回答就关掉了。 */

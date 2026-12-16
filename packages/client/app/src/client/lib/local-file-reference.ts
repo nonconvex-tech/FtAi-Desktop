@@ -6,6 +6,7 @@
  * 与带主机名的 `file://host/...` 一律不认，因为读取它们可能触发 SMB 登录并泄露凭据哈希。
  */
 
+import { STREAMABLE_IMAGE_MIME_BY_EXTENSION, streamableImageMimeType } from "@shared/local-media";
 import { isWindows } from "@/lib/platform";
 
 export type FileReferenceResolution =
@@ -16,27 +17,8 @@ export type FileReferenceResolution =
 /** 路径规则按目标平台解释；不传时实现按 `@/lib/platform` 的当前平台判断。 */
 export type FileReferencePlatform = "windows" | "posix";
 
-/** 图片扩展名与文件预览共用同一份清单：`send_file` 判断类型、Markdown 决定能否内联。 */
-export const IMAGE_MIME_BY_EXTENSION = {
-  png: "image/png",
-  jpg: "image/jpeg",
-  jpeg: "image/jpeg",
-  gif: "image/gif",
-  webp: "image/webp",
-  svg: "image/svg+xml",
-  bmp: "image/bmp",
-  ico: "image/x-icon",
-} as const;
-
-const IMAGE_FILE_EXTENSIONS = new Set(Object.keys(IMAGE_MIME_BY_EXTENSION));
-
-function extensionOf(path: string): string {
-  const name = path.split(/[\\/]/).pop() ?? "";
-  const dot = name.lastIndexOf(".");
-  // 与 path.extname 一致：以点开头的文件名（如 .env）没有扩展名。
-  if (dot <= 0) return "";
-  return name.slice(dot + 1).toLowerCase();
-}
+/** 图片类型清单取自 `@shared/local-media`，与文件预览、产物卡同一口径。 */
+export { STREAMABLE_IMAGE_MIME_BY_EXTENSION as IMAGE_MIME_BY_EXTENSION };
 
 function decodeFileUrlPath(body: string): string | null {
   try {
@@ -120,5 +102,5 @@ export function resolveFileReference(
 
 /** 按扩展名判断是否图片；`send_file` 的 kind 与卡片/内嵌选择共用这一口径。 */
 export function isImageFilePath(path: string): boolean {
-  return IMAGE_FILE_EXTENSIONS.has(extensionOf(path));
+  return streamableImageMimeType(path) !== null;
 }

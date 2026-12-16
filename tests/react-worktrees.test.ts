@@ -167,16 +167,10 @@ it("权威预检拒绝不执行事务；已确认安全回滚才解除marker", a
   expect(status(f)).toBe("failed");
   expect(f.service.handoffExecute).not.toHaveBeenCalled();
   f.service.handoffExecute.mockRejectedValueOnce(
-    new WorktreeError(
-      "failed",
-      "failed",
-      "failed",
-      "applyTarget",
-      undefined,
-      undefined,
-      undefined,
-      { attempted: true, succeeded: true, errors: [] },
-    ),
+    new WorktreeError("failed", "failed", {
+      stage: "applyTarget",
+      rollback: { attempted: true, succeeded: true, errors: [] },
+    }),
   );
   expect(await f.w.handoff("a", "/repo")).toBe(false);
   expect(f.workspace.getSession("a")?.worktree?.handoff).toBeUndefined();

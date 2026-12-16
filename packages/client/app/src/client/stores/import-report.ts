@@ -11,14 +11,14 @@
 import type { ImportFailure, ImportReport, ImportReportItem, ImportStatus } from "@/services/import.service";
 import { getManagedModelExtension } from "@/lib/managed-provider-registry";
 
-type Group = "attention" | "unsupported" | "existing" | "hidden";
-
-/** 原因的分组与说明文案（`settings.import.reasons.<text>` 或扩展提供的已翻译文案；existing、hidden 不显示说明）。 */
-interface ReasonRule {
-  readonly group: Group;
-  readonly text?: string;
-  readonly literal?: string;
-}
+/**
+ * 原因的分组与说明文案：existing、hidden 不显示说明；attention、unsupported 的说明二选一，
+ * `text` 是 `settings.import.reasons.<text>` 的键，`literal` 是扩展提供的已翻译文案。
+ */
+type ReasonRule =
+  | { readonly group: "existing" | "hidden" }
+  | { readonly group: "attention" | "unsupported"; readonly text: string }
+  | { readonly group: "attention" | "unsupported"; readonly literal: string };
 
 const EXISTING: ReasonRule = { group: "existing" };
 const HIDDEN: ReasonRule = { group: "hidden" };
@@ -40,7 +40,6 @@ const REASONS: Readonly<Record<string, ReasonRule>> = {
   "plugin-manager-unavailable": HIDDEN,
   "plugin-unavailable": HIDDEN,
   "feature-disabled": HIDDEN,
-  // 团队会话：空间或会话本身没导入的，那一项已经列在报告里
 
   "legacy-token-rejected": attention("tokenRejected"),
   "mcp-oauth-unusable": attention("mcpOAuthUnusable"),
@@ -143,8 +142,7 @@ function ruleOf(item: ImportReportItem): ReasonRule {
   if (builtin) return builtin;
   const extended = getManagedModelExtension()?.importReport?.classifyReason(item.kind, reason);
   if (extended) {
-    if ("text" in extended) return { group: extended.group, literal: extended.text };
-    return { group: extended.group };
+    return "text" in extended ? { group: extended.group, literal: extended.text } : { group: extended.group };
   }
   return unsupported("other");
 }
@@ -189,9 +187,12 @@ export function summarizeImport(status: ImportStatus, report: ImportReport | nul
       attentionEntries.push({
         kind: item.kind,
         item: refOf(item),
-        text: rule.literal !== undefined ? { scope: "literal", value: rule.literal } : { scope: "reasons", key: rule.text! },
+        text: "literal" in rule ? { scope: "literal", value: rule.literal } : { scope: "reasons", key: rule.text },
       });
-    } else if (rule.group === "unsupported") list(rule.text ?? "other", item, rule.literal);
+    } else if (rule.group === "unsupported") {
+      if ("literal" in rule) list("other", item, rule.literal);
+      else list(rule.text, item);
+    }
   }
   const imported = status.steps.filter((step) => step.done > 0).map((step) => ({ kind: step.kind, done: step.done }));
   const unsupportedGroups = [...listed.values()];

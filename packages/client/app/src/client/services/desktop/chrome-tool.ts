@@ -11,12 +11,13 @@ import { isRecord, type ExternalGroupTab } from "@shared/browser/external/protoc
 // 站点规范化在渲染进程只留一份：与权限名单、内置后端同一套规则
 import { siteOriginOf } from "@shared/browser/browser-site-origin";
 import {
-  BROWSER_AGENT_KEYS, BROWSER_AGENT_MAX_TEXT_LENGTH, BROWSER_AGENT_MAX_UPLOAD_FILES, BROWSER_AGENT_MODIFIERS,
+  BROWSER_AGENT_KEYS, BROWSER_AGENT_MAX_TEXT_LENGTH, BROWSER_AGENT_MODIFIERS, isAgentUploadPaths,
 } from "@shared/browser/agent/browser-agent-ipc-params";
 import type { IpcErrorPayload } from "@shared/ipc/result";
-import { browserReadBody, permissionRefusal, screenshotOutcome } from "./browser-tool-result.ts";
+import { browserReadBody, okOutcome, permissionRefusal, screenshotOutcome } from "./browser-tool-result.ts";
 import {
-  invalidDragField, invalidOptionalRefField, invalidPointerField, invalidScreenshotField, invalidScrollField,
+  invalidDragField, invalidNavigationShape, invalidOptionalRefField, invalidPointerField, invalidRef, invalidScreenshotField, invalidScrollField,
+  pick, pointerFields,
 } from "./browser-tool-params.ts";
 
 /** browser_tabs 合并时 Chrome 这一侧的一条：某浏览器没有的字段不出现（Chrome 没有 shown）。 */
@@ -102,17 +103,10 @@ const PLANNED_TOOLS = [
   "browser_drag",
 ] as const;
 
-const REF_PATTERN = /^@?e\d{1,4}$/;
 const MODIFIER_NAMES = new Set<string>(BROWSER_AGENT_MODIFIERS);
 const KEY_NAMES = new Set<string>(BROWSER_AGENT_KEYS);
 
 type Plan = { ok: true; fields: Record<string, unknown> } | { ok: false; field: string };
-
-/** 上传路径：与动作层同一规则（1～20 个绝对路径）。 */
-function isUploadPaths(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length > 0 && value.length <= BROWSER_AGENT_MAX_UPLOAD_FILES
-    && value.every((path) => typeof path === "string" && path.length > 0 && (path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path)));
-}
 
 /**
  * 工具参数 → 动作层参数（kind 是判别字段，因为 browser_dialog 自己有个参数叫 action）。
@@ -122,7 +116,7 @@ function isUploadPaths(value: unknown): value is string[] {
 function planAction(tool: string, args: Record<string, unknown>): Plan {
   const text = (value: unknown, { allowEmpty }: { allowEmpty: boolean }): value is string =>
     typeof value === "string" && value.length <= BROWSER_AGENT_MAX_TEXT_LENGTH && (allowEmpty || value.length > 0);
-  const ref = typeof args.ref === "string" && REF_PATTERN.test(args.ref) ? args.ref : null;
+  const ref = invalidRef(args.ref) === null ? args.ref as string : null;
   const invalid = (field: string): Plan => ({ ok: false, field });
   switch (tool) {
     case "browser_snapshot": return { ok: true, fields: { kind: "snapshot" } };
@@ -154,11 +148,11 @@ function planAction(tool: string, args: Record<string, unknown>): Plan {
       if (field) return invalid(field);
       if (args.button !== undefined && args.button !== "left" && args.button !== "right") return invalid("button");
       if (args.clickCount !== undefined && args.clickCount !== 1 && args.clickCount !== 2) return invalid("clickCount");
-      return { ok: true, fields: { kind: "click", ...pointer(args), ...(args.button !== undefined ? { button: args.button } : {}), ...(args.clickCount !== undefined ? { clickCount: args.clickCount } : {}) } };
+      return { ok: true, fields: { kind: "click", ...pointerFields(args), ...pick(args, ["button", "clickCount"]) } };
     }
     case "browser_hover": {
       const field = invalidPointerField(args);
-      return field ? invalid(field) : { ok: true, fields: { kind: "hover", ...pointer(args) } };
+      return field ? invalid(field) : { ok: true, fields: { kind: "hover", ...pointerFields(args) } };
     }
     case "browser_fill":
       if (!ref) return invalid("ref");
@@ -176,7 +170,7 @@ function planAction(tool: string, args: Record<string, unknown>): Plan {
       return text(args.value, { allowEmpty: false }) ? { ok: true, fields: { kind: "select", ref, value: args.value } } : invalid("value");
     case "browser_upload":
       if (!ref) return invalid("ref");
-      return isUploadPaths(args.paths) ? { ok: true, fields: { kind: "upload", ref, paths: [...args.paths] } } : invalid("paths");
+      return isAgentUploadPaths(args.paths) ? { ok: true, fields: { kind: "upload", ref, paths: [...args.paths] } } : invalid("paths");
     case "browser_press": {
       if (typeof args.key !== "string" || !KEY_NAMES.has(args.key)) return invalid("key");
       // 修饰键不分大小写（模型常写成 Shift）；原样转发，动作层统一转小写
@@ -186,16 +180,6 @@ function planAction(tool: string, args: Record<string, unknown>): Plan {
     }
     default: return invalid("arguments");
   }
-}
-
-/** 只取给出的字段（没给的不出现），原样交给动作层复核。 */
-function pick(args: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
-  return Object.fromEntries(fields.filter((field) => args[field] !== undefined).map((field) => [field, args[field]]));
-}
-
-/** 点击、悬停的落点：编号或坐标（二选一已校验过）。 */
-function pointer(args: Record<string, unknown>): Record<string, unknown> {
-  return args.ref !== undefined ? { ref: args.ref } : { x: args.x, y: args.y };
 }
 
 type ActResult = Awaited<ReturnType<ChromeToolContext["browser"]["act"]>>;
@@ -214,13 +198,7 @@ function actSuccess(tool: string, data: unknown): BrowserToolOutcome {
     return screenshotOutcome(dataUrl, record);
   }
   if (tool === "browser_reload" || tool === "browser_navigate") return { kind: "page", source: "navigate", body: JSON.stringify(record) };
-  const { dialog, selected, ...rest } = record;
-  return {
-    kind: "ok",
-    fields: rest,
-    ...(selected !== undefined ? { selected } : {}),
-    ...(dialog !== undefined ? { dialog } : {}),
-  };
+  return okOutcome(record);
 }
 
 function actOutcome(tool: string, result: ActResult): BrowserToolOutcome {
@@ -243,12 +221,15 @@ export async function runChromeTool(
   if (tool === "browser_open") {
     const url = typeof args.url === "string" ? args.url : "";
     // Chrome 只认 http(s)：权限按站点，file:// 没有站点；扩展默认也无权访问文件网址
-    try { if (new URL(url).protocol === "file:") return fail("action_unsupported"); } catch { /* 下面按网址不合法报 */ }
-    if (!siteOriginOf(url)) return fail("invalid_params", { details: { field: "url" } });
+    if (!siteOriginOf(url)) {
+      return URL.canParse(url) && new URL(url).protocol === "file:"
+        ? fail("action_unsupported")
+        : fail("invalid_params", { details: { field: "url" } });
+    }
   }
   if (tool === "browser_navigate") {
-    if ((args.url === undefined) === (args.direction === undefined)) return fail("invalid_params", { details: { field: "direction" } });
-    if (args.direction !== undefined && args.direction !== "back" && args.direction !== "forward") return fail("invalid_params", { details: { field: "direction" } });
+    const shapeField = invalidNavigationShape(args);
+    if (shapeField) return fail("invalid_params", { details: { field: shapeField } });
     if (args.url !== undefined && (typeof args.url !== "string" || !siteOriginOf(args.url))) return fail("invalid_params", { details: { field: "url" } });
   }
   if (tool === "browser_dialog") {

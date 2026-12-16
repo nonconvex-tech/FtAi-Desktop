@@ -68,6 +68,11 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       logger.warn('[react:send] worktree restore inspection failed', { sessionId: id, error })
     }
   }
+  /** 这次异步操作持有的会话仍可继续：未销毁、未取消、宿主就绪，且会话还在、未归档、未在交接工作树。 */
+  function stillActive(id: string, token: { cancelled: boolean }) {
+    const session = workspace.getSession(id)
+    return !disposed && !token.cancelled && host.ready() && !!session && !session.archived && !session.worktree?.handoff
+  }
   function allowed(id: string, retry = false) {
     const session = workspace.getSession(id), state = chat.store.getState().sessions.get(id)
     return !disposed && host.ready() && workspace.store.getState().ready && !!session && !session.archived
@@ -239,7 +244,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     const token = { cancelled: false }, submitMode = mode(id), followUp = submitMode !== 'send'
     locks.set(id, token)
     patch(id, { preparing: !followUp, transferring: followUp, error: null })
-    const active = () => !disposed && !token.cancelled && host.ready() && !!workspace.getSession(id) && !workspace.getSession(id)?.archived && !workspace.getSession(id)?.worktree?.handoff
+    const active = () => stillActive(id, token)
     try {
       try {
         if (!await worktree.ready(id)) { promptRestore(id); return false }
@@ -284,7 +289,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     if (!snapshot || !snapshot.payload.content.trim() || !session || !workspace.drafts.get(id).draftGoal || session.ephemeralKind || !allowed(id) || restoreBlocked(id) || !model(snapshot) || mode(id) !== 'send') return false
     const token = { cancelled: false }, promptId = genId('m-')
     locks.set(id, token); patch(id, { preparing: true, error: null })
-    const active = () => !disposed && !token.cancelled && host.ready() && !!workspace.getSession(id) && !workspace.getSession(id)?.archived && !workspace.getSession(id)?.worktree?.handoff
+    const active = () => stillActive(id, token)
     let accepted = false
     try {
       if (!await worktree.ready(id)) { promptRestore(id); return false }
@@ -328,7 +333,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     try {
       if (!await worktree.ready(id)) { promptRestore(id); return false }
       await workspace.hostWritesSettled(id)
-      if (disposed || token.cancelled || !host.ready() || !workspace.getSession(id) || workspace.getSession(id)?.archived || workspace.getSession(id)?.worktree?.handoff || mode(id) !== 'send') return false
+      if (!stillActive(id, token) || mode(id) !== 'send') return false
       // 流开始后释放准备占用，让压缩期间的输入直接进入宿主队列，不另排前端任务。
       locks.delete(id); patch(id, { preparing: false })
       let done = false
@@ -371,7 +376,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       // 历史消息编辑是独立输入，不读取/清理主草稿，也不将 Goal 草稿当成本次目标。
       if (!allowed(id) || mode(id) !== 'send' || !model(snapshot)) return false
       const token = { cancelled: false }; locks.set(id, token); patch(id, { preparing: true, error: null })
-      const active = () => !disposed && !token.cancelled && host.ready() && !!workspace.getSession(id) && !workspace.getSession(id)?.archived && !workspace.getSession(id)?.worktree?.handoff
+      const active = () => stillActive(id, token)
       try {
         if (!await worktree.ready(id)) { promptRestore(id); return false }
         if (!active()) return false
@@ -410,7 +415,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
     async restore(id: string) {
       if (!allowed(id) || chat.store.getState().sessions.get(id)?.running) return false
       const token = { cancelled: false }; locks.set(id, token); patch(id, { restoring: true, error: null })
-      try { const ok = await worktree.restore(id, () => !disposed && !token.cancelled && host.ready() && !!workspace.getSession(id) && !workspace.getSession(id)?.archived && !workspace.getSession(id)?.worktree?.handoff); if (ok) { patch(id, { restorePrompted: false }); host.notice?.('success', host.t('worktree.restoredNotice'), { page: true }) } return ok }
+      try { const ok = await worktree.restore(id, () => stillActive(id, token)); if (ok) { patch(id, { restorePrompted: false }); host.notice?.('success', host.t('worktree.restoredNotice'), { page: true }) } return ok }
       // 后端保留快照 ref；还原失败回到无法检查的卡片，由用户重试验证，不另弹错误卡。
       catch (error) { nextInspection(id); patch(id, { restoreStatus: 'unavailable' }); logger.warn('[react:send] worktree restore failed', { sessionId: id, error }); return false }
       finally { if (locks.get(id) === token) { locks.delete(id); patch(id, { restoring: false }) } }
@@ -420,7 +425,7 @@ export function createSending(workspace: ReactWorkspace, chat: ReturnType<typeof
       const failure = workspace.getSession(id)?.worktreeCreationFailure
       if (!failure || !allowed(id, true) || chat.store.getState().sessions.get(id)?.running) return false
       const token = { cancelled: false }; locks.set(id, token); patch(id, { preparing: true, error: null })
-      const active = () => !disposed && !token.cancelled && host.ready() && !!workspace.getSession(id) && !workspace.getSession(id)?.archived && !workspace.getSession(id)?.worktree?.handoff
+      const active = () => stillActive(id, token)
       try {
         worktree.restoreMessages(id)
         const original = workspace.getSession(id)!.worktreeCreationFailure!.request

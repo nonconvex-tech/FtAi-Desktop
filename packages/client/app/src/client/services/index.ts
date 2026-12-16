@@ -1,9 +1,4 @@
-/**
- * service 统一出口
- *
- * service 统一出口。可按模块逐步从 mock 切到真实实现；
- * UI 与 store 通过接口依赖服务实现，避免散落具体传输细节。
- */
+/** service 统一出口：UI 与 store 只依赖这里导出的接口与实例，不直接引用具体实现文件。 */
 import { authServiceRust } from "./rust/auth.service.rust";
 import { chatServiceRust } from "./rust/chat.service.rust";
 import { goalServiceRust } from "./rust/goal.service.rust";
@@ -46,7 +41,7 @@ export { pluginTrustServiceRust as pluginTrustService } from "./rust/plugin-trus
 // Agent 预设：名册与默认预设
 export { agentPresetsServiceRust as agentPresetsService } from "./rust/agent-presets.rust";
 export { featureAvailabilityServiceRust as featureAvailabilityService } from "./rust/feature-availability.rust";
-export { attachmentServiceTauri as attachmentService } from "./desktop/attachment.service.desktop";
+export { attachmentServiceDesktop as attachmentService } from "./desktop/attachment.service.desktop";
 export { McpError, mcpService } from "./mcp.service";
 export { SkillError, skillService } from "./skill.service";
 export { commandService } from "./command.service";
@@ -63,7 +58,7 @@ export { trackingService } from "./tracking.service";
 export { activityService } from "./account-host";
 export { storageUsageService } from "./storage-usage.service";
 export { importService } from "./import.service";
-export { browserFoundationServiceTauri as browserFoundationService } from "./desktop/browser-foundation.service.desktop";
+export { browserFoundationServiceDesktop as browserFoundationService } from "./desktop/browser-foundation.service.desktop";
 export { browserStorageServiceDesktop as browserStorageService } from "./desktop/browser-storage.service.desktop";
 export { notificationService, DefaultNotificationService } from "./notification.service";
 export {
@@ -120,8 +115,6 @@ export type {
   BrowserStorageDescriptor,
   BrowserStorageClearRequest,
   BrowserStorageClearResult,
-  BrowserStorageError,
-  BrowserStorageErrorCode,
   BrowserStorageService,
 } from "./browser-storage.service";
 

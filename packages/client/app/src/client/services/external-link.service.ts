@@ -1,7 +1,6 @@
 import { call, desktopPlatform, hasDesktopBridge } from "@/lib/ipc";
 import { shellIpc } from "@shared/ipc/shell";
 import { appIpc } from "@shared/ipc/app";
-import { logger } from "@/lib/logger";
 import { FTAI_BASE_URL } from "@/services/ftai-base-url";
 
 /** FTAI 网站的账号管理页，在系统浏览器里打开（只是地址，不发请求）。 */
@@ -38,18 +37,6 @@ export class ExternalResourceOpenError extends Error {
   constructor(public readonly code: ExternalResourceOpenErrorCode) {
     super(code);
     this.name = "ExternalResourceOpenError";
-  }
-}
-
-function isDesktopRuntime(): boolean {
-  return hasDesktopBridge();
-}
-
-async function resolveDesktopHomeDir(): Promise<string> {
-  try {
-    return await call(appIpc.getHomeDirectory);
-  } catch {
-    return "/";
   }
 }
 
@@ -147,58 +134,49 @@ export async function resolveExternalResourceTarget(
     }
   }
 
-  let path: string;
-  let line: number | undefined;
+  // 行号一律在解码前剥离：%23L12 / %3A12 解码后是文件名的一部分，不能再当行号。
   if (/^file:/i.test(href)) {
     // URL.pathname 不包含 hash，#L12 形式的行号必须在转路径前剥离
-    const location = parseFileLocation(href);
-    line = location.line;
-    path = fileUrlToPath(location.value);
-    // file URL 已在解码前处理定位后缀；%23L12 / %3A12 是文件名，不可解码后再当成行号。
-    return { kind: "path", value: path, line };
-  } else if (isWindowsAbsolutePath(href) || href.startsWith("/")) {
-    path = decodePath(href);
-  } else {
-    if (hasUnsupportedProtocol(href)) {
-      throw new ExternalResourceResolutionError("unsupportedProtocol");
-    }
-
-    // 相对路径需在 decode 与 resolve 之前剥掉行号，否则拼不出正确路径
-    const location = parseFileLocation(href);
-    line = location.line;
-    const relativePath = decodePath(location.value);
-    try {
-      if (relativePath === "~" || relativePath.startsWith("~/") || relativePath.startsWith("~\\")) {
-        if (!isDesktopRuntime()) {
-          throw new ExternalResourceResolutionError("pathResolutionFailed");
-        }
-        const home = await resolveDesktopHomeDir();
-        path = relativePath === "~" ? home : resolveRelativePath(home, relativePath.slice(2));
-      } else {
-        if (!baseDirectory) {
-          throw new ExternalResourceResolutionError("missingBaseDirectory");
-        }
-        if (!isDesktopRuntime()) {
-          throw new ExternalResourceResolutionError("pathResolutionFailed");
-        }
-        path = resolveRelativePath(baseDirectory, relativePath);
-      }
-    } catch (error) {
-      if (error instanceof ExternalResourceResolutionError) throw error;
-      throw new ExternalResourceResolutionError("pathResolutionFailed");
-    }
+    const { value, line } = parseFileLocation(href);
+    return toPathTarget(fileUrlToPath(value), line);
   }
 
-  // 绝对路径 / file: 分支在此首次剥离行号；相对路径分支已剥过，此处不会二次命中
-  const finalLocation = parseFileLocation(path);
-  line ??= finalLocation.line;
-  if (!finalLocation.value) throw new ExternalResourceResolutionError("invalidLink");
-  return { kind: "path", value: finalLocation.value, line };
+  const location = parseFileLocation(href);
+  if (isWindowsAbsolutePath(href) || href.startsWith("/")) {
+    return toPathTarget(decodePath(location.value), location.line);
+  }
+  if (hasUnsupportedProtocol(href)) {
+    throw new ExternalResourceResolutionError("unsupportedProtocol");
+  }
+
+  const relativePath = decodePath(location.value);
+  const isHomePath =
+    relativePath === "~" || relativePath.startsWith("~/") || relativePath.startsWith("~\\");
+  if (!isHomePath && !baseDirectory) {
+    throw new ExternalResourceResolutionError("missingBaseDirectory");
+  }
+  if (!hasDesktopBridge()) throw new ExternalResourceResolutionError("pathResolutionFailed");
+  try {
+    if (!isHomePath) {
+      return toPathTarget(resolveRelativePath(baseDirectory!, relativePath), location.line);
+    }
+    const home = await call(appIpc.getHomeDirectory);
+    const path = relativePath === "~" ? home : resolveRelativePath(home, relativePath.slice(2));
+    return toPathTarget(path, location.line);
+  } catch (error) {
+    if (error instanceof ExternalResourceResolutionError) throw error;
+    throw new ExternalResourceResolutionError("pathResolutionFailed");
+  }
+}
+
+function toPathTarget(path: string, line: number | undefined): ExternalResourceTarget {
+  if (!path) throw new ExternalResourceResolutionError("invalidLink");
+  return { kind: "path", value: path, line };
 }
 
 export async function openExternalResource(target: ExternalResourceTarget): Promise<void> {
   if (target.kind === "url") {
-    if (isDesktopRuntime()) {
+    if (hasDesktopBridge()) {
       try {
         await call(shellIpc.openExternal, { url: target.value });
         return;
@@ -212,21 +190,20 @@ export async function openExternalResource(target: ExternalResourceTarget): Prom
     return;
   }
 
-  if (!isDesktopRuntime()) {
+  if (!hasDesktopBridge()) {
     throw new ExternalResourceOpenError("pathOpenUnavailable");
   }
 
   beginExternalResourceHandoff();
+  let error: string | undefined;
   try {
     // Electron shell.openPath 以返回非空描述表示失败，而不是抛错。
-    const error = await call(shellIpc.openPath, { path: target.value });
-    if (error) {
-      finishExternalResourceHandoff();
-      throw new ExternalResourceOpenError("openFailed");
-    }
-  } catch (error) {
+    error = await call(shellIpc.openPath, { path: target.value });
+  } catch {
+    error = "openFailed";
+  }
+  if (error) {
     finishExternalResourceHandoff();
-    if (error instanceof ExternalResourceOpenError) throw error;
     throw new ExternalResourceOpenError("openFailed");
   }
 }
@@ -236,7 +213,7 @@ export function revealInFolder(path: string): Promise<boolean> {
   return call(shellIpc.showItemInFolder, { path });
 }
 
-/** 交给系统默认浏览器打开，失败直接抛错；需要 window.open 兜底的场景用 openExternalUrl。 */
+/** 交给系统默认浏览器打开，失败直接抛错，不降级。 */
 export function openInSystemBrowser(url: string): Promise<void> {
   return call(shellIpc.openExternal, { url });
 }
@@ -244,20 +221,4 @@ export function openInSystemBrowser(url: string): Promise<void> {
 /** 打开 macOS「隐私与安全性 → 完全磁盘访问」。地址不是 http(s)，公开的 openExternal 不放行，所以单列；失败按 call 抛错。 */
 export function openFullDiskAccessSettings(): Promise<void> {
   return call(shellIpc.openExternal, { url: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles" });
-}
-
-export async function openExternalUrl(url: string | URL) {
-  const href = typeof url === "string" ? url : url.toString();
-
-  if (isDesktopRuntime()) {
-    try {
-      await call(shellIpc.openExternal, { url: href });
-      return;
-    } catch (error) {
-      // Electron shell 打开外链失败时降级为 window.open，属预期内的降级路径
-      logger.warn("failed to open external url", error);
-    }
-  }
-
-  window.open(href, "_blank", "noopener,noreferrer");
 }

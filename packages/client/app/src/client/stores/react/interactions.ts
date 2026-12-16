@@ -37,6 +37,13 @@ interface InteractionHost {
   notifyApproval(sessionId: string): Promise<unknown>
 }
 
+const initialState = () => ({
+  requests: [] as readonly ChatInteractionRequest[],
+  responding: new Set<string>() as ReadonlySet<string>,
+  failed: new Set<string>() as ReadonlySet<string>,
+  forms: new Map<ChatQuestionRequest, QuestionForm>() as ReadonlyMap<ChatQuestionRequest, QuestionForm>,
+})
+
 /** 应用拥有唯一队列；页面只呈现当前会话，不因切页撤销宿主请求。 */
 export function createInteractions(
   service: InteractionService,
@@ -51,7 +58,7 @@ export function createInteractions(
     /** 上一次答复没送到、放回来等用户再答的请求 id（远程设备断开时会这样）。 */
     failed: ReadonlySet<string>
     forms: ReadonlyMap<ChatQuestionRequest, QuestionForm>
-  }>(() => ({ requests: [], responding: new Set(), failed: new Set(), forms: new Map() }))
+  }>(initialState)
   const drivers = new Set<(sessionId: string) => boolean>()
   const routedQuestions = new WeakSet<ChatQuestionRequest>()
   // 同 id 的新请求可以在旧答复进行中到达；以对象所有权隔离，旧 finally 不释放新一代标记。
@@ -59,6 +66,8 @@ export function createInteractions(
   // 答复进行中宿主撤回（或别处答掉）了的请求：答复失败也不放回来
   const settled = new WeakSet<ChatInteractionRequest>()
   let connected = false
+  // store 里只存 id，由所有权集合投影而来。
+  const publishResponding = () => store.setState({ responding: new Set([...responding].map((item) => item.id)) })
 
   function remove(request: ChatInteractionRequest) {
     store.setState((state) => {
@@ -112,9 +121,7 @@ export function createInteractions(
     const form = request.type === 'question' ? store.getState().forms.get(request) : undefined
     remove(request)
     responding.add(request)
-    store.setState({
-      responding: new Set([...responding].map((item) => item.id)),
-    })
+    publishResponding()
     if (request.type === 'question' && resolution)
       host?.resolveQuestion(request, resolution)
     try {
@@ -130,10 +137,7 @@ export function createInteractions(
       }
     } finally {
       responding.delete(request)
-      if (!lifetime.disposed)
-        store.setState({
-          responding: new Set([...responding].map((item) => item.id)),
-        })
+      if (!lifetime.disposed) publishResponding()
     }
   }
   // 组件传请求对象，避免旧事件处理器误答同 id 的新请求；id 入口供会话级编排使用。
@@ -252,7 +256,7 @@ export function createInteractions(
     drivers.clear()
     responding.clear()
     // 卸载只清本地资源，不发审批决定或把提问标成用户未答。
-    store.setState({ requests: [], responding: new Set(), failed: new Set(), forms: new Map() })
+    store.setState(initialState())
   }
   return {
     store,

@@ -3,6 +3,8 @@
  * `ftai_ext::Capability` 一一对应；这里只决定显示，放行由宿主核对。
  */
 
+import { isNewerVersion } from "./plugin-spec";
+
 /** 已知的能力，按详情页列出的顺序；危险的几项在最后。 */
 export const KNOWN_CAPABILITIES = [
   "tools.intercept",
@@ -33,17 +35,16 @@ export function grantsForUser<T extends { user?: string }>(grants: readonly T[],
 }
 
 /** 从这个契约版本起插件要声明用到的能力（同宿主的 `STRICT_CONTRACT`）。 */
-const STRICT_CONTRACT: readonly [number, number, number] = [2, 3, 0];
+const STRICT_CONTRACT = "2.3.0";
 
-/** 契约范围 `^X.Y.Z` 的下限是否不低于 2.3.0；写法不对时按不用声明。 */
+/** 契约范围 `^X.Y.Z` 的下限是否不低于 STRICT_CONTRACT；写法不对时按不用声明。 */
 function strict(contract: string | null | undefined): boolean {
-  const match = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(contract ?? "");
-  if (match === null) return false;
-  const version = [Number(match[1]), Number(match[2]), Number(match[3])];
-  for (let index = 0; index < 3; index += 1) {
-    if (version[index]! !== STRICT_CONTRACT[index]!) return version[index]! > STRICT_CONTRACT[index]!;
-  }
-  return true;
+  const match = /^\^(\d+\.\d+\.\d+)$/.exec(contract ?? "");
+  return match !== null && !isNewerVersion(STRICT_CONTRACT, match[1]!);
+}
+
+function isKnownCapability(capability: string): capability is KnownCapability {
+  return (KNOWN_CAPABILITIES as readonly string[]).includes(capability);
 }
 
 /**
@@ -60,11 +61,11 @@ export function declaredCapabilities(
 /** 按已知的顺序排好；本版本不认识的放在最后、原样显示。 */
 export function sortedCapabilities(capabilities: readonly string[]): string[] {
   const known = KNOWN_CAPABILITIES.filter((capability) => capabilities.includes(capability));
-  return [...known, ...capabilities.filter((capability) => !(KNOWN_CAPABILITIES as readonly string[]).includes(capability))];
+  return [...known, ...capabilities.filter((capability) => !isKnownCapability(capability))];
 }
 
 /** 能力的文案键（`capabilityCenter.tsPlugins.capabilities.items.<键>`）；不认识的没有。 */
 export function capabilityMessageKey(capability: string): string | undefined {
-  if (!(KNOWN_CAPABILITIES as readonly string[]).includes(capability)) return undefined;
+  if (!isKnownCapability(capability)) return undefined;
   return capability.replace(/[.-](\w)/g, (_match, letter: string) => letter.toUpperCase());
 }

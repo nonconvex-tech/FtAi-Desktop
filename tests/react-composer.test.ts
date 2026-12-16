@@ -178,7 +178,7 @@ it('历史恢复重建仍启用的 Skill，缺失 chip 剥除；提交按出现�
     serializeSkillEditorToken('Missing', '/missing')
   f.composer.restoreHistory('a', text, [first])
   expect(f.workspace.drafts.get('a').draft).not.toContain('/missing')
-  f.composer.applyContent(
+  f.composer.setText(
     'a',
     serializeSkillEditorToken('Two', '/two') +
       serializeSkillEditorToken('One', '/one') +

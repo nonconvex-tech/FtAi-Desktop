@@ -35,6 +35,7 @@ import {
   type StockCandleAdjust,
   type StockSeriesLoadOptions,
   type StockTradingStatus,
+  SHANGHAI_OFFSET_MILLIS,
 } from './model.ts'
 
 export type FtaiMarketRemote = RemoteNamespaceMap['ftaiMarket']
@@ -210,7 +211,7 @@ export const WEEK_TRADING_DAYS = 5
  */
 export function shanghaiMonthRange(timeMillis: number): { start: number; end: number } {
   const [year, month] = shanghaiClock(timeMillis).dateKey.split('-').map(Number) as [number, number]
-  const monthStart = (offset: number) => Date.UTC(year, month - 1 + offset, 1) - 8 * 60 * 60 * 1000
+  const monthStart = (offset: number) => Date.UTC(year, month - 1 + offset, 1) - SHANGHAI_OFFSET_MILLIS
   return { start: monthStart(0), end: monthStart(1) }
 }
 

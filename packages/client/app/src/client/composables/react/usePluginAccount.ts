@@ -2,15 +2,18 @@ import { useEffect, useMemo, useRef } from 'react'
 import { useStore } from 'zustand'
 import type { AppAccount, AppPermissionPreference } from '@ftai/plugin-sdk-internal/app'
 import { authService } from '@/services'
+import type { AccountSnapshot } from '@/services/auth.service'
 import { useApplication } from './useApplication'
+
+/** 账号身份键：用户、当前公司与内部标记任一变化都视为换了主体。 */
+const accountKey = (account: AccountSnapshot | null | undefined) =>
+  account?.user ? JSON.stringify([account.user.id, account.user.activeCompanyId ?? null, account.internal]) : null
 
 export function usePluginAccount(): AppAccount {
   const app = useApplication(),
     account = useStore(app.identity, (state) => state.account),
     live = useRef(false)
-  const key = account?.user
-    ? JSON.stringify([account.user.id, account.user.activeCompanyId ?? null, account.internal])
-    : null
+  const key = accountKey(account)
   useEffect(() => {
     live.current = true
     return () => {
@@ -36,8 +39,7 @@ export function usePluginAccount(): AppAccount {
         if (
           !live.current ||
           !key ||
-          !current?.user ||
-          key !== JSON.stringify([current.user.id, current.user.activeCompanyId ?? null, current.internal]) ||
+          key !== accountKey(current) ||
           app.store.getState().phase !== 'ready'
         )
           throw new Error('')

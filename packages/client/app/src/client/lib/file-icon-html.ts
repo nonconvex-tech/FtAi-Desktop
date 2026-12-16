@@ -22,7 +22,7 @@
  * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  * SOFTWARE.
  */
-import { fileBadgeForName, fileIconMetadata, isVueFile, type FileIconName } from "./file-icon-metadata";
+import { fileBadgeForName, fileIconMetadata, isVueFile, VUE_LOGO_PATHS, type FileIconName } from "./file-icon-metadata";
 
 // 富文本渲染需要同步 SVG 字符串；这里只保存静态字形，扩展名规则仍由 file-icon-metadata 决定。
 // name 沿用 Tabler 图标名（即组件渲染出的 tabler-icon-<name>），作为 data-file-icon 的稳定标识。
@@ -45,11 +45,20 @@ const SHAPES = new Map<FileIconName, { name: string; body: string }>([
   ["IconTypography", { name: "typography", body: '<path d="M4 20l3 0" /><path d="M14 20l7 0" /><path d="M6.9 15l6.9 0" /><path d="M10.2 6.3l5.8 13.7" /><path d="M5 20l6 -16l2 0l7 16" />' }],
 ]);
 
+const BASE_ATTRIBUTES = 'aria-hidden="true" focusable="false"';
+
+/** Tabler 描边图标的统一外壳：粗细、端点样式只在这里写一份。 */
+export function strokeIconSvg(className: string, body: string, dataName?: string): string {
+  const dataAttribute = dataName ? ` data-file-icon="${dataName}"` : "";
+  return `<svg class="${className}"${dataAttribute} ${BASE_ATTRIBUTES} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
+}
+
 /** SVG 的字形、文字、颜色均来自内置白名单，文件名只参与类型查找，不插入 HTML。 */
 export function fileIconHtml(name: string): string {
-  const attributes = 'class="markdown-link-icon" aria-hidden="true" focusable="false"';
+  const attributes = `class="markdown-link-icon" ${BASE_ATTRIBUTES}`;
   if (isVueFile(name)) {
-    return `<svg ${attributes} data-file-icon="vue" viewBox="0 0 16 16"><path d="M1 2.5h3.2L8 8.9l3.8-6.4H15L8 14.3Z" fill="#41B883"/><path d="M4.2 2.5h2.3L8 5.1l1.5-2.6h2.3L8 9Z" fill="#35495E"/></svg>`;
+    const paths = VUE_LOGO_PATHS.map(({ d, fill }) => `<path d="${d}" fill="${fill}"/>`).join("");
+    return `<svg ${attributes} data-file-icon="vue" viewBox="0 0 16 16">${paths}</svg>`;
   }
   const badge = fileBadgeForName(name);
   if (badge) {
@@ -57,5 +66,5 @@ export function fileIconHtml(name: string): string {
   }
   const style = fileIconMetadata(name);
   const shape = SHAPES.get(style.iconName) ?? SHAPES.get("IconFile")!;
-  return `<svg class="markdown-link-icon ${style.colorClass}" data-file-icon="${shape.name}" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${shape.body}</svg>`;
+  return strokeIconSvg(`markdown-link-icon ${style.colorClass}`, shape.body, shape.name);
 }

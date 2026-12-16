@@ -186,6 +186,15 @@ export const BROWSER_AGENT_MAX_SCROLL_DELTA = 20_000;
 /** 一次上传的文件数上限。真实表单很少超过个位数，上限只为挡住失控的参数。 */
 export const BROWSER_AGENT_MAX_UPLOAD_FILES = 20;
 
+/**
+ * 上传路径的形状：1～20 个绝对路径。只收绝对路径：相对路径相对于谁（主进程 cwd 还是项目目录）说不清，宁可让模型补全。
+ * 主进程解析与渲染进程在要权限前的预检共用这一份。
+ */
+export function isAgentUploadPaths(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.length <= BROWSER_AGENT_MAX_UPLOAD_FILES
+    && value.every((path) => typeof path === "string" && path.length > 0 && (path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path)));
+}
+
 const REF_PATTERN = /^@?e\d{1,4}$/;
 const ALLOWED_KEYS = new Set<string>(BROWSER_AGENT_KEYS);
 const ALLOWED_MODIFIERS = new Set<string>(BROWSER_AGENT_MODIFIERS);
@@ -368,20 +377,8 @@ export function parseAgentUploadAction(
   const parsed = parseRefTarget(value, ["paths"]);
   if (!parsed.ok) return parsed;
   const paths = parsed.record.paths;
-  if (
-    !Array.isArray(paths)
-    || paths.length === 0
-    || paths.length > BROWSER_AGENT_MAX_UPLOAD_FILES
-  ) {
-    return { ok: false, code: "invalid-upload" };
-  }
-  for (const path of paths) {
-    // 只收绝对路径：相对路径相对于谁（主进程 cwd 还是项目目录）说不清，宁可让模型补全
-    if (typeof path !== "string" || !path || !(path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path))) {
-      return { ok: false, code: "invalid-upload" };
-    }
-  }
-  return { ok: true, value: { ...parsed.base, paths: [...(paths as string[])] } };
+  if (!isAgentUploadPaths(paths)) return { ok: false, code: "invalid-upload" };
+  return { ok: true, value: { ...parsed.base, paths: [...paths] } };
 }
 
 export function parseAgentPressAction(

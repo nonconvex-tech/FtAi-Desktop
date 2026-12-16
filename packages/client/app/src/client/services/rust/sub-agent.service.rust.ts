@@ -38,16 +38,14 @@ export function ownEvents(events: readonly SessionEvent[]): readonly SessionEven
 }
 
 /**
- * 描述符之后最后一轮是否正常完成；轮次开始时清掉（同 0.12 的 subagentTiming）。描述符事件不在 session-events.ts 里，
- * 这里按字符串比。
+ * 描述符之后最后一轮是否正常完成；轮次开始时清掉（同 0.12 的 subagentTiming）。
  */
 function lastTurnCompleted(events: readonly SessionEvent[]): boolean {
   let descriptorSeen = false;
   let completed = false;
   for (const event of events) {
-    const type: string = event.type;
-    if (type === "subagent/descriptor") descriptorSeen = true;
-    if (type === "subagent/descriptor" || event.type === "turn/start") completed = false;
+    if (event.type === "subagent/descriptor") descriptorSeen = true;
+    if (event.type === "subagent/descriptor" || event.type === "turn/start") completed = false;
     if (event.type === "turn/end" && descriptorSeen) completed = event.data.reason.kind === "completed";
   }
   return completed;

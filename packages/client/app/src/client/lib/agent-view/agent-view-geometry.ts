@@ -59,6 +59,11 @@ export const AGENT_VIEW_FALLBACK_ASPECT = 4 / 3
 
 export const AGENT_VIEW_CORNERS: readonly AgentViewCorner[] = ['top-left', 'top-right', 'bottom-left', 'bottom-right']
 
+/** 角落在左/上哪一侧。 */
+function cornerSides(corner: AgentViewCorner) {
+  return { atLeft: corner.endsWith('left'), atTop: corner.startsWith('top') }
+}
+
 /** 把长边夹进 240～400；不是有限数时回到默认长边。 */
 export function clampAgentViewWidth(width: number): number {
   // 偏好或调大小给的可能是坏数据：NaN/Infinity 不能参与夹取（Infinity 会被夹成上限，看起来像用户调过），直接回默认。
@@ -94,7 +99,7 @@ export const AGENT_VIEW_SNAP_SWITCH = 1 / 3
  */
 export function nearestAgentViewCorner(rect: AgentViewRect, area: AgentViewRect, from: AgentViewCorner = AGENT_VIEW_DEFAULT_CORNER): AgentViewCorner {
   const x = rect.left + rect.width / 2 - area.left, y = rect.top + rect.height / 2 - area.top
-  const fromLeft = from.endsWith('left'), fromTop = from.startsWith('top')
+  const { atLeft: fromLeft, atTop: fromTop } = cornerSides(from)
   const left = fromLeft ? x < area.width * AGENT_VIEW_SNAP_SWITCH : x <= area.width * (1 - AGENT_VIEW_SNAP_SWITCH)
   const top = fromTop ? y < area.height * AGENT_VIEW_SNAP_SWITCH : y <= area.height * (1 - AGENT_VIEW_SNAP_SWITCH)
   return top ? (left ? 'top-left' : 'top-right') : (left ? 'bottom-left' : 'bottom-right')
@@ -104,7 +109,7 @@ export function nearestAgentViewCorner(rect: AgentViewRect, area: AgentViewRect,
  * 叠放时第 `depth` 张（最前那张是 0）相对最前那张的位移：往对话区里面，停右上角时往左、往下，停左下角时往右、往上。
  */
 export function agentViewStackShift(corner: AgentViewCorner, depth: number): { x: number; y: number } {
-  const atLeft = corner === 'top-left' || corner === 'bottom-left', atTop = corner === 'top-left' || corner === 'top-right'
+  const { atLeft, atTop } = cornerSides(corner)
   return { x: (atLeft ? 1 : -1) * depth * AGENT_VIEW_STACK_STEP_X, y: (atTop ? 1 : -1) * depth * AGENT_VIEW_STACK_STEP_Y }
 }
 
@@ -115,7 +120,7 @@ export function agentViewStackShift(corner: AgentViewCorner, depth: number): { x
  * 放置时按它算整叠的外框（见 `agentViewRect`）；组件按同一规则用样式摆卡片（`data-corner` 贴角，错开交给 transform，换序的「飞」只动 transform）。
  */
 export function agentViewStackRects(front: AgentViewRect, corner: AgentViewCorner, aspects: readonly (number | null)[]): AgentViewRect[] {
-  const atLeft = corner === 'top-left' || corner === 'bottom-left', atTop = corner === 'top-left' || corner === 'top-right'
+  const { atLeft, atTop } = cornerSides(corner)
   const long = Math.max(front.width, front.height)
   const anchorX = atLeft ? front.left : front.left + front.width, anchorY = atTop ? front.top : front.top + front.height
   return aspects.map((aspect, depth) => {
@@ -166,7 +171,7 @@ export function agentViewRect(input: AgentViewRectInput): AgentViewRect {
   // 没有可停的空间（调用方本该先用 agentViewFits 判断、这时不显示）：也不给出越出对话区的落点，
   // 贴着这个角夹回对话区里，宽高至少 1 像素。
   const { area, corner } = input
-  const atLeft = corner === 'top-left' || corner === 'bottom-left', atTop = corner === 'top-left' || corner === 'top-right'
+  const { atLeft, atTop } = cornerSides(corner)
   const width = 1, height = 1
   return {
     left: atLeft ? area.left + AGENT_VIEW_INSET_X : area.left + area.width - AGENT_VIEW_INSET_X - width,
@@ -192,15 +197,15 @@ export function agentViewFits(input: AgentViewRectInput): boolean {
  * 落点按一侧的整列算，同一侧上下两个角放不放得下总是一样，所以只用试这两个。停的角（`input.corner`）不变：空间回来时又落回它。
  */
 export function fittingAgentViewCorner(input: AgentViewRectInput): AgentViewCorner | null {
-  const [vertical, horizontal] = input.corner.split('-') as ['top' | 'bottom', 'left' | 'right']
-  const other: AgentViewCorner = `${vertical}-${horizontal === 'left' ? 'right' : 'left'}`
+  const { atLeft, atTop } = cornerSides(input.corner)
+  const other: AgentViewCorner = `${atTop ? 'top' : 'bottom'}-${atLeft ? 'right' : 'left'}`
   return [input.corner, other].find(corner => agentViewFits({ ...input, corner })) ?? null
 }
 
 /** 落点计算本体；横向或竖向没有可停的空间时返回 null。 */
 function placeAgentView(input: AgentViewRectInput): AgentViewRect | null {
   const { area, corner } = input
-  const atLeft = corner === 'top-left' || corner === 'bottom-left', atTop = corner === 'top-left' || corner === 'top-right'
+  const { atLeft, atTop } = cornerSides(corner)
   const avoid = input.avoid ?? [], middle = area.top + area.height / 2, ratio = resolveAgentViewAspect(input.aspect)
   /**
    * 放不下时把宽度缩到 limit（向下取整，保证不超出；没有空间时至少留 1 像素，免得出现负数），高度跟着宽高比走。

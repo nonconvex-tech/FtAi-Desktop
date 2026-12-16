@@ -142,7 +142,7 @@ export function createDataSourcesSettings(
       }));
     }
   }
-  async function authorizeOrigin(origin: string, token: number) {
+  async function grantOrigin(origin: string, token: number) {
     if (!valid(token) || !personal || !account()?.internal) return;
     // 整表写前重读账号页可能已改过的名单；只授权明确经用户确认的真实 manifest origin。
     const origins = await personal.fetchOrigins();
@@ -170,7 +170,7 @@ export function createDataSourcesSettings(
           ? installed.auth.origin
           : undefined;
     if (origin && approved.includes(origin))
-      await authorizeOrigin(origin, token);
+      await grantOrigin(origin, token);
   }
   /** 装宿主算出的目标版本；没有能装的版本（需更新应用、全部撤回）时不装。 */
   async function install(entry: DataSourceMarketEntry, approved: string[] = []) {
@@ -312,7 +312,7 @@ export function createDataSourcesSettings(
       if (disposed || store.getState().busy.has("origin")) return;
       const token = generation;
       try {
-        await track("origin", () => authorizeOrigin(origin, token));
+        await track("origin", () => grantOrigin(origin, token));
       } catch (error) {
         if (valid(token)) {
           logger.warn("[react:data-sources-settings] authorizing origin failed", error);

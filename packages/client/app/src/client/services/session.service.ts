@@ -71,8 +71,8 @@ export interface SessionService {
   /**
    * 用界面预先分配的 id 在宿主上建会话：有项目时建在项目里，否则建在宿主的默认目录。`device` 给出时建在那台远程设备上。
    * 宿主上已有这个会话时直接沿用（同一 id 并发调用也只建一次）。
+   * `agentPreset` 是新会话的 Agent 预设，不给时用默认的；远程设备上的会话不收。
    */
-  /** `agentPreset` 是新会话的 Agent 预设，不给时用默认的；远程设备上的会话不收。 */
   create(sessionId: string, projectId: string | null, device?: string, agentPreset?: string): Promise<void>
   rename(sessionId: string, title: string): Promise<void>
   /** 归档；会话正在运行时先停下它。 */

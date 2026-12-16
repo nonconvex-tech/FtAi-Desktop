@@ -2,18 +2,14 @@ import { clsx, type ClassValue } from "clsx";
 import { extendTailwindMerge } from "tailwind-merge";
 
 /**
- * tailwind-merge 读不到 `@theme inline` 里注册的自定义字号 token，
- * 只能靠内置的 t-shirt size 校验器猜。`text-2xs` / `text-3xs` 形如 `2xs`
- * 能被猜中，但 `text-nav`（侧栏专用字号）是个单词，会被归进**文字颜色**组——
- * 于是 `cn("text-nav", "text-muted-foreground")` 会把 `text-nav` 当成冲突项删掉，
- * 元素静默回落到继承字号。这类 bug 只在视觉上暴露，类型检查和构建都发现不了，
- * 所以必须在这里显式告知 tailwind-merge 它属于字号组。
- * 新增自定义字号 token 时，记得同步加进下面这份清单。
+ * tailwind-merge 读不到 `@theme inline` 里注册的自定义字号 token，单词形的名字（如 `text-chat`）
+ * 会被归进文字颜色组，`cn("text-chat", "text-muted-foreground")` 就会把字号当冲突项删掉。
+ * 所以单词形字号要在这里登记；四档界面字号沿用 Tailwind 的 xs/sm/base/lg，不需要登记。
  */
 const twMerge = extendTailwindMerge({
   extend: {
     classGroups: {
-      "font-size": [{ text: ["nav", "composer", "chat", "chat-code"] }],
+      "font-size": [{ text: ["chat", "chat-code"] }],
     },
   },
 });
@@ -31,4 +27,28 @@ export function genId(prefix = "") {
 /** 当前时间戳（毫秒） */
 export function nowMs() {
   return Date.now();
+}
+
+/** 普通对象（非 null、非数组）。 */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 宿主推送的「有变化」订阅源：第一个订阅者到来时调一次 `start` 建立常驻订阅，之后一直跟随；
+ * 订阅方收到通知后自行重读。返回订阅函数，它再返回取消订阅的函数。
+ */
+export function createChangeFeed(start: (notify: () => void) => void): (handler: () => void) => () => void {
+  const handlers = new Set<() => void>();
+  let started = false;
+  return (handler) => {
+    handlers.add(handler);
+    if (!started) {
+      started = true;
+      start(() => {
+        for (const item of handlers) item();
+      });
+    }
+    return () => { handlers.delete(handler); };
+  };
 }

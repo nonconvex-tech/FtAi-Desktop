@@ -16,13 +16,15 @@ const fail = (code: string, details: Record<string, unknown> = {}) => new RustHo
 describe("数据源包服务经宿主调用", () => {
   beforeEach(() => vi.clearAllMocks());
 
-  it("宿主的稳定错误码翻译成界面文案，原始码留在 cause 上；其余错误带着码抛出", async () => {
+  it("宿主的失败一律带着错误码抛出，认识的码换成界面文案", async () => {
     remote.list.mockRejectedValueOnce(fail("ftai-data-sources/unsupported-protocol", { sourceId: "demo", protocolVersion: 9 }));
-    const error = await listDataSources().catch((e: Error & { cause?: unknown }) => e);
-    expect(error.message).toBe("t:dataSources.errors.unsupportedProtocol");
-    expect(error.cause).toBe("ftai-data-sources/unsupported-protocol");
+    const error = await listDataSources().catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DataSourceRequestError);
+    expect((error as DataSourceRequestError).code).toBe("ftai-data-sources/unsupported-protocol");
+    expect((error as DataSourceRequestError).message).toBe("t:dataSources.errors.unsupportedProtocol");
 
     remote.list.mockRejectedValueOnce(fail("disconnected"));
-    await expect(listDataSources()).rejects.toBeInstanceOf(DataSourceRequestError);
+    const other = await listDataSources().catch((e: unknown) => e);
+    expect((other as DataSourceRequestError).code).toBe("disconnected");
   });
 });

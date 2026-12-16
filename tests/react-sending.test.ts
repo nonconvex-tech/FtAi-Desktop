@@ -512,7 +512,7 @@ it.each(['send', 'followUp', 'goal', 'mcp'] as const)('%s 输入都经过插件�
 
 it('远程设备在宿主收下前没连上：撤下气泡、内容放回输入框、错误留在输入框上方；收下之后的失败照常留在对话里', async () => {
   const f = await fixture(); f.composer.setText('a', 'hello device')
-  const gone = { type: 'known' as const, key: 'chat.error.message.deviceNotConnected', title: 'chat.error.title.deviceNotConnected' }
+  const gone = { type: 'known' as const, key: 'chat.error.message.deviceNotConnected', code: 'device-not-connected', title: 'chat.error.title.deviceNotConnected' }
   f.services.chat.streamMessage.mockImplementationOnce(async function* () { yield { type: 'error', error: gone } satisfies ChatStreamEvent })
   await f.composer.requestSubmit('a')
   expect(f.workspace.drafts.get('a').draft).toBe('hello device')

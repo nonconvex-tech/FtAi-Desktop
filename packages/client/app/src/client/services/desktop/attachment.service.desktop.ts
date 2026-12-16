@@ -7,7 +7,7 @@ import type { AttachmentService } from "@/services/attachment.service"
 import { attachmentKindForPath, imageMimeTypeForPath } from "@/lib/chat-attachment"
 import { genId, nowMs } from "@/lib/utils"
 
-export const attachmentServiceTauri: AttachmentService = {
+export const attachmentServiceDesktop: AttachmentService = {
   async chooseFiles() {
     if (!hasDesktopBridge()) return []
     const res = await call(dialogIpc.showOpenDialog, { properties: ["openFile", "multiSelections"] })

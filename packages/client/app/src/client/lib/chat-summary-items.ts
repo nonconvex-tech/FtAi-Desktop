@@ -38,8 +38,11 @@ export const sessionSubAgents = memoized((messages): readonly SessionSubAgent[] 
 
 /** 摘要卡片里子 agent 的顺序：进行中的在前，两组里都是新派出的在前。 */
 export function orderSubAgents<T extends SessionSubAgent>(agents: readonly T[], running: (sessionId: string) => boolean): T[] {
-  const newest = [...agents].reverse();
-  return [...newest.filter((agent) => running(agent.sessionId)), ...newest.filter((agent) => !running(agent.sessionId))];
+  // running 只对每个 agent 取一次：它读的是实时状态，两次读取之间变化会让同一个 agent 重复或丢失。
+  const active: T[] = [];
+  const finished: T[] = [];
+  for (const agent of [...agents].reverse()) (running(agent.sessionId) ? active : finished).push(agent);
+  return [...active, ...finished];
 }
 
 /**

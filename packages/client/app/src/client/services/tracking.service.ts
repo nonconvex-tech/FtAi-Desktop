@@ -124,6 +124,11 @@ function sendEvent(event: string, properties: TrackingProperties): void {
   });
 }
 
+/** 自动化（定时任务）事件统一归在这个功能下，看板按 feature_key 统计。 */
+function sendScheduleEvent(event: string, properties: TrackingProperties = {}): void {
+  sendEvent(event, { feature_key: "automations", ...properties });
+}
+
 /**
  * 埋点事件目录。调用方只传业务参数，事件名与属性形状在此集中定义，
  * 避免在调用处即兴拼装导致事件名漂移。
@@ -213,23 +218,23 @@ export const trackingService: TrackingService = {
   },
 
   trackScheduleCreate({ target, repeat, suggestionId }) {
-    sendEvent(EVENT_SCHEDULE_CREATE, { feature_key: "automations", target, repeat, suggestion_id: suggestionId });
+    sendScheduleEvent(EVENT_SCHEDULE_CREATE, { target, repeat, suggestion_id: suggestionId });
   },
 
   trackScheduleUpdate() {
-    sendEvent(EVENT_SCHEDULE_UPDATE, { feature_key: "automations" });
+    sendScheduleEvent(EVENT_SCHEDULE_UPDATE);
   },
 
   trackScheduleToggle(enabled) {
-    sendEvent(EVENT_SCHEDULE_TOGGLE, { feature_key: "automations", enabled });
+    sendScheduleEvent(EVENT_SCHEDULE_TOGGLE, { enabled });
   },
 
   trackScheduleRunNow() {
-    sendEvent(EVENT_SCHEDULE_RUN_NOW, { feature_key: "automations" });
+    sendScheduleEvent(EVENT_SCHEDULE_RUN_NOW);
   },
 
   trackScheduleDelete() {
-    sendEvent(EVENT_SCHEDULE_DELETE, { feature_key: "automations" });
+    sendScheduleEvent(EVENT_SCHEDULE_DELETE);
   },
 
   trackFeatureEvent(featureId, name, properties = {}) {

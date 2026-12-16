@@ -3,6 +3,14 @@ import { BUILTIN_PRESET, type AgentPresetRoster, type AgentPresetRow, type Agent
 import type { NoticeController } from './notices'
 import { logger } from '@/lib/logger'
 
+const initialState = () => ({
+  /** 还没读到时为 null：界面当作只有内置预设，不出选择，也不提示预设不在。 */
+  roster: null as AgentPresetRoster | null,
+  /** 这次启动以来见过的预设名字（id → 名字）：预设不在了（插件停用）时提示里仍写名字，没见过的写 id。 */
+  names: {} as Readonly<Record<string, string>>,
+  busy: false,
+})
+
 /**
  * Agent 预设在界面的投影：应用启动后一直跟随宿主的名册（插件启用、停用时预设随之
  * 出现、消失）。新对话的输入框旁在有两个以上预设时给出选择，设置里可以改默认预设；会话用的预设不在了时输入框提示、不能发送。
@@ -12,13 +20,7 @@ export function createAgentPresets(
   notices: NoticeController,
   t: (key: string, params?: Record<string, unknown>) => string,
 ) {
-  const store = createStore(() => ({
-    /** 还没读到时为 null：界面当作只有内置预设，不出选择，也不提示预设不在。 */
-    roster: null as AgentPresetRoster | null,
-    /** 这次启动以来见过的预设名字（id → 名字）：预设不在了（插件停用）时提示里仍写名字，没见过的写 id。 */
-    names: {} as Readonly<Record<string, string>>,
-    busy: false,
-  }))
+  const store = createStore(initialState)
   let stop: (() => void) | undefined
   let disposed = false
 
@@ -59,7 +61,7 @@ export function createAgentPresets(
 export type ReactAgentPresets = ReturnType<typeof createAgentPresets>
 
 /** 没有预设服务（测试、只有界面的环境）时用的空名册：当作只有内置预设。 */
-export const noAgentPresets = createStore(() => ({ roster: null as AgentPresetRoster | null, names: {} as Readonly<Record<string, string>>, busy: false }))
+export const noAgentPresets = createStore(initialState)
 
 /** 预设显示的名字：内置的按语言给，插件的用它注册时给的名字，没给时用 id。 */
 export function presetName(row: Pick<AgentPresetRow, 'id' | 'name' | 'builtin'>, t: (key: string) => string): string {

@@ -1,6 +1,10 @@
 import { createStore } from 'zustand/vanilla'
 import type { ActivityService } from '@/services/account-host'
 
+/** 当日按北京时间（UTC+8）切分，与统计口径一致。 */
+const DAY_MS = 86_400_000
+const BEIJING_OFFSET_MS = 8 * 3_600_000
+
 type ActivityEvent = 'app_active' | 'chat_success'
 interface ActivityState {
   enabled: boolean
@@ -13,7 +17,10 @@ interface ActivityState {
 export function createActivity(service: ActivityService | undefined, signedIn: () => boolean) {
   const store = createStore<ActivityState>(() => ({ enabled: false, needsConsent: false, status: 'loading' }))
   let disposed = false
-  let nextAttempt = new Map<string, number>()
+  /** 当日去重表：key → 下次允许上报的时间。 */
+  let attempts = new Map<string, number>()
+  /** 授权选择每变一次就递增，在途轮次只认发起时的那一代。 */
+  let epoch = 0
 
   async function load() {
     if (!service || disposed || store.getState().status === 'saving') return
@@ -30,7 +37,8 @@ export function createActivity(service: ActivityService | undefined, signedIn: (
     const { status, needsConsent } = store.getState()
     if (!service || disposed || (firstChoice && !needsConsent) || (status !== 'ready' && status !== 'saveFailed')) return
     // 先停发并废弃旧选择下的在途轮次。写入失败也不恢复统计，用户可以直接重试。
-    nextAttempt = new Map()
+    epoch++
+    attempts = new Map()
     store.setState({ status: 'saving' })
     try {
       const saved = await service.setActivityEnabled(enabled, firstChoice)
@@ -50,16 +58,16 @@ export function createActivity(service: ActivityService | undefined, signedIn: (
   async function record(event: ActivityEvent) {
     if (!service || !enabled()) return
     const now = Date.now()
-    const day = Math.floor((now + 8 * 3_600_000) / 86_400_000)
+    const day = Math.floor((now + BEIJING_OFFSET_MS) / DAY_MS)
     const key = `${day}:${signedIn()}:${event}`
-    const attempts = nextAttempt
-    if ((attempts.get(key) ?? 0) > now) return
+    const table = attempts
+    if ((table.get(key) ?? 0) > now) return
     // 一次只发一个请求；成功保持当日去重，失败等下一次符合条件的操作，不自动补报。
-    attempts.set(key, Infinity)
+    table.set(key, Infinity)
     try {
       if (await service.recordActivity(event)) return
     } catch { /* 统计失败不影响主流程 */ }
-    attempts.set(key, Date.now() + 60_000)
+    table.set(key, Date.now() + 60_000)
   }
 
   return {
@@ -70,9 +78,9 @@ export function createActivity(service: ActivityService | undefined, signedIn: (
     /** 提交时确认是前台操作；成功时即使用户已切换窗口，也只认同一次授权下发起的轮次。 */
     beginUserTurn() {
       if (!enabled() || !service?.foregroundInteraction()) return undefined
-      const consent = nextAttempt
-      return () => { if (consent === nextAttempt) void record('chat_success') }
+      const turnEpoch = epoch
+      return () => { if (turnEpoch === epoch) void record('chat_success') }
     },
-    dispose() { disposed = true; nextAttempt.clear() },
+    dispose() { disposed = true; attempts.clear() },
   }
 }

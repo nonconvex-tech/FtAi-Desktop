@@ -20,6 +20,14 @@ export function cardQuestion(item: Omit<AskUserQuestionItem, "intent">): UserInp
   };
 }
 
+/** 工具调用参数里的问题：与宿主请界面作答时给的问题只差多选字段的命名（参数里是 `multi_select`）。 */
+export type AskUserQuestionArgument = Omit<AskUserQuestionItem, "multiSelect"> & { multi_select?: boolean };
+
+/** 工具调用参数里的问题换成卡片的问题，历史里的提问摘要用。 */
+export function cardQuestionFromArgument({ multi_select, ...item }: AskUserQuestionArgument): UserInputQuestion {
+  return cardQuestion({ ...item, ...(multi_select === undefined ? {} : { multiSelect: multi_select }) });
+}
+
 /** 卡片的回答换成宿主的回答：是选项标签的算选中，其余合起来算自己写的内容。没回答的问题记为空选择。 */
 export function hostAnswer(questions: readonly Pick<AskUserQuestionItem, "id" | "options">[], answers: Readonly<Record<string, readonly string[]>>): AskUserQuestionAnswer {
   return {

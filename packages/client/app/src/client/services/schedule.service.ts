@@ -7,6 +7,7 @@ import type {
   ScheduleCatalogEntry, ScheduleCreateRequest, ScheduleDeliveryRecord, ScheduleMissCode, ScheduleRecord,
   ScheduleTaskRequest, ScheduleTimingChange, ScheduleToolError,
 } from "@/types/host/schedule";
+import { createChangeFeed } from "@/lib/utils";
 import { deliveredTurnOutcome, type TurnOutcome } from "./rust/chat-events";
 import type { FollowItem } from "./rust/protocol";
 import { rustStream } from "./rust/rust-client";
@@ -53,20 +54,8 @@ export interface ScheduleHistoryPage {
   nextBefore?: string;
 }
 
-const changeHandlers = new Set<() => void>();
-
-function notifyChanged(): void {
-  for (const handler of changeHandlers) handler();
-}
-
-let watching = false;
-
 /** 第一个订阅者到来时常驻订阅；宿主每次（含重启后重订）先推一次，订阅方因此重新读目录。 */
-function watch(): void {
-  if (watching) return;
-  watching = true;
-  watchScheduleChanges(notifyChanged);
-}
+const subscribeChanges = createChangeFeed(watchScheduleChanges);
 
 /** 宿主返回的错误值（带 `code` 的结果）换成异常；其余原样返回。 */
 function orThrow<T extends object>(value: T): Exclude<T, { readonly code: unknown }> {
@@ -167,9 +156,7 @@ export const scheduleService = {
 
   /** 任务目录可能变了（宿主改动了任务，或宿主重启后重订）；返回取消订阅的函数。 */
   onChanged(handler: () => void): () => void {
-    changeHandlers.add(handler);
-    watch();
-    return () => { changeHandlers.delete(handler); };
+    return subscribeChanges(handler);
   },
 };
 
@@ -194,8 +181,14 @@ function followDelivery(sessionId: string, messageId: string): Promise<TurnOutco
       if (outcome === undefined) return;
       controller.abort();
       resolve(outcome);
-    }, controller.signal).catch((error: unknown) => {
-      if (!controller.signal.aborted) reject(error);
-    });
+    }, controller.signal).then(
+      () => {
+        // 流在没有结局时正常结束，也按跟随中断处理，调用方不会一直挂着
+        if (!controller.signal.aborted) reject(new Error("session.follow ended without outcome"));
+      },
+      (error: unknown) => {
+        if (!controller.signal.aborted) reject(error);
+      },
+    );
   });
 }

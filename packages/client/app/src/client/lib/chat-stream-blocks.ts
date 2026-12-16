@@ -15,9 +15,43 @@ function lastBlock(blocks: ChatBlock[]): ChatBlock | undefined {
   return blocks[blocks.length - 1];
 }
 
-function lastIndexOf(blocks: readonly ChatBlock[], match: (block: ChatBlock) => boolean): number {
-  for (let index = blocks.length - 1; index >= 0; index--) if (match(blocks[index]!)) return index;
-  return -1;
+type BlockOf<T extends ChatBlock["type"]> = Extract<ChatBlock, { type: T }>;
+
+/** 找到第一个指定类型且满足条件的 block；找不到返回 undefined，调用处不必碰 -1 下标。 */
+function findBlock<T extends ChatBlock["type"]>(
+  blocks: readonly ChatBlock[],
+  type: T,
+  match: (block: BlockOf<T>) => boolean,
+): { index: number; block: BlockOf<T> } | undefined {
+  const index = blocks.findIndex((block) => block.type === type && match(block as BlockOf<T>));
+  return index < 0 ? undefined : { index, block: blocks[index] as BlockOf<T> };
+}
+
+function findLastBlock<T extends ChatBlock["type"]>(
+  blocks: readonly ChatBlock[],
+  type: T,
+): { index: number; block: BlockOf<T> } | undefined {
+  for (let index = blocks.length - 1; index >= 0; index--) {
+    const block = blocks[index]!;
+    if (block.type === type) return { index, block: block as BlockOf<T> };
+  }
+  return undefined;
+}
+
+/** 同一条记录只记一次（跟随补放时可能再收到）；新记录可选地先结束上一段思考。 */
+function appendOnce(
+  blocks: ChatBlock[],
+  block: ChatBlock,
+  isSame: (existing: ChatBlock) => boolean,
+  closeReasoning: boolean,
+) {
+  if (blocks.some(isSame)) return;
+  if (closeReasoning) closeOpenReasoning(blocks);
+  blocks.push(block);
+}
+
+function isStreamingToolBlock(block: ChatBlock): boolean {
+  return block.type === "tool" && "streamingInput" in block.item && block.item.streamingInput !== undefined;
 }
 
 export function clearRetryStateOnRecovery(message: Message) {
@@ -43,19 +77,13 @@ export function finalizeAssistantMessage(message: Message, gotDone: boolean, abo
   message.lastActivityAt = endedAt;
   message.hiddenReasoningStartedAt = undefined;
   const blocks = message.blocks ?? [];
-  let hasUncommittedStreamingTool = false;
   for (let index = 0; index < blocks.length; index++) {
     const block = blocks[index]!;
     if (block.type === "reasoning" && !block.endedAt) blocks[index] = { ...block, endedAt };
-    else if (block.type === "tool" && "streamingInput" in block.item && block.item.streamingInput !== undefined) {
-      hasUncommittedStreamingTool = true;
-    }
   }
   // 流式阶段建出、但尚未落盘为持久 tool/call 的工具占位在轮次中止或结束时移除，与历史还原保持一致。
-  if (hasUncommittedStreamingTool) {
-    message.blocks = blocks.filter(
-      (block) => !(block.type === "tool" && "streamingInput" in block.item && block.item.streamingInput !== undefined),
-    );
+  if (blocks.some(isStreamingToolBlock)) {
+    message.blocks = blocks.filter((block) => !isStreamingToolBlock(block));
   }
   if (message.status === "stopped") message.retryState = undefined;
 }
@@ -121,10 +149,9 @@ export function appendTerminalError(
   message.status = "error";
   message.error = error;
   message.blocks ??= [];
-  const index = lastIndexOf(message.blocks, (block) => block.type === "error");
-  const previousError = message.blocks[index];
-  if (previousError?.type === "error") {
-    message.blocks[index] = { ...previousError, error, retryCount };
+  const previousError = findLastBlock(message.blocks, "error");
+  if (previousError) {
+    message.blocks[previousError.index] = { ...previousError.block, error, retryCount };
   } else {
     message.blocks.push({
       type: "error",
@@ -146,36 +173,44 @@ export function appendText(blocks: ChatBlock[], delta: string, itemId?: string, 
 
 /** agentMessage 完成时补写阶段标记；块不存在（如空正文）时忽略。 */
 export function setTextPhase(blocks: ChatBlock[], itemId: string, phase: MessagePhase) {
-  const index = blocks.findIndex((b) => b.type === "text" && b.itemId === itemId);
-  const block = blocks[index];
-  if (block?.type === "text") blocks[index] = { ...block, phase };
+  const found = findBlock(blocks, "text", (block) => block.itemId === itemId);
+  if (found) blocks[found.index] = { ...found.block, phase };
 }
 
-/** Orchestrator 的交回记成这一轮轨迹里的一步；同一条按 itemId 只记一次（跟随补放时可能再收到）。 */
-export function appendHandback(blocks: ChatBlock[], note: Omit<Extract<ChatBlock, { type: "handback" }>, "type">) {
-  if (blocks.some((block) => block.type === "handback" && block.itemId === note.itemId)) return;
-  closeOpenReasoning(blocks);
-  blocks.push({ type: "handback", ...note });
+/** Orchestrator 的交回记成这一轮轨迹里的一步；同一条按 itemId 只记一次。 */
+export function appendHandback(blocks: ChatBlock[], note: Omit<BlockOf<"handback">, "type">) {
+  appendOnce(
+    blocks,
+    { type: "handback", ...note },
+    (block) => block.type === "handback" && block.itemId === note.itemId,
+    true,
+  );
 }
 
-/** 子 agent 的回报或结束记成这一轮轨迹里的一步；同一条按 itemId 只记一次（跟随补放时可能再收到）。 */
-export function appendSubAgentNote(blocks: ChatBlock[], note: Omit<Extract<ChatBlock, { type: "subagentNote" }>, "type">) {
-  if (blocks.some((block) => block.type === "subagentNote" && block.itemId === note.itemId)) return;
-  closeOpenReasoning(blocks);
-  blocks.push({ type: "subagentNote", ...note });
+/** 子 agent 的回报或结束记成这一轮轨迹里的一步；同一条按 itemId 只记一次。 */
+export function appendSubAgentNote(blocks: ChatBlock[], note: Omit<BlockOf<"subagentNote">, "type">) {
+  appendOnce(
+    blocks,
+    { type: "subagentNote", ...note },
+    (block) => block.type === "subagentNote" && block.itemId === note.itemId,
+    true,
+  );
 }
 
 /** 记下这一轮建出的子 agent；同一个子 agent 只记一次（补齐时可能再收到）。 */
 export function appendSubAgent(blocks: ChatBlock[], sessionId: string, label: string | undefined) {
-  if (blocks.some((block) => block.type === "subagent" && block.sessionId === sessionId)) return;
-  blocks.push({ type: "subagent", sessionId, ...(label === undefined ? {} : { label }) });
+  appendOnce(
+    blocks,
+    { type: "subagent", sessionId, ...(label === undefined ? {} : { label }) },
+    (block) => block.type === "subagent" && block.sessionId === sessionId,
+    false,
+  );
 }
 
 export function appendReasoning(blocks: ChatBlock[], itemId: string, delta: string, startedAt?: number) {
-  const index = blocks.findIndex((block) => block.type === "reasoning" && block.itemId === itemId);
-  const existing = blocks[index];
-  if (existing?.type === "reasoning") {
-    blocks[index] = { ...existing, text: existing.text + delta };
+  const existing = findBlock(blocks, "reasoning", (block) => block.itemId === itemId);
+  if (existing) {
+    blocks[existing.index] = { ...existing.block, text: existing.block.text + delta };
     return;
   }
   blocks.push({ type: "reasoning", itemId, text: delta, startedAt: startedAt ?? nowMs() });
@@ -201,12 +236,11 @@ export function setReasoning(
   startedAt: number | undefined,
   endedAt: number,
 ) {
-  const index = blocks.findIndex((block) => block.type === "reasoning" && block.itemId === itemId);
-  const existing = blocks[index];
-  if (existing?.type === "reasoning") {
-    blocks[index] = {
-      ...existing,
-      text: existing.text || text,
+  const existing = findBlock(blocks, "reasoning", (block) => block.itemId === itemId);
+  if (existing) {
+    blocks[existing.index] = {
+      ...existing.block,
+      text: existing.block.text || text,
       ...(startedAt !== undefined ? { startedAt } : {}),
       endedAt,
     };
@@ -216,20 +250,21 @@ export function setReasoning(
   blocks.push({ type: "reasoning", itemId, text, startedAt: startedAt ?? endedAt, endedAt });
 }
 
+function findTool(blocks: readonly ChatBlock[], id: string) {
+  return findBlock(blocks, "tool", (block) => block.item.id === id);
+}
+
 function appendTool(blocks: ChatBlock[], item: ChatItem) {
-  if (blocks.some((b) => b.type === "tool" && b.item.id === item.id)) return;
+  if (findTool(blocks, item.id)) return;
   // 从思考切到工具调用：思考阶段结束
   closeOpenReasoning(blocks);
   blocks.push({ type: "tool", item, startedAt: nowMs() });
 }
 
 function completeTool(blocks: ChatBlock[], item: ChatItem) {
-  const idx = blocks.findIndex((b) => b.type === "tool" && b.item.id === item.id);
-  if (idx >= 0) {
-    const prev = blocks[idx];
-    if (prev.type === "tool") {
-      blocks[idx] = { ...prev, item, endedAt: nowMs() };
-    }
+  const existing = findTool(blocks, item.id);
+  if (existing) {
+    blocks[existing.index] = { ...existing.block, item, endedAt: nowMs() };
   } else {
     closeOpenReasoning(blocks);
     blocks.push({ type: "tool", item, endedAt: nowMs() });
@@ -237,14 +272,13 @@ function completeTool(blocks: ChatBlock[], item: ChatItem) {
 }
 
 function updateTool(blocks: ChatBlock[], item: ChatItem) {
-  const idx = blocks.findIndex((b) => b.type === "tool" && b.item.id === item.id);
-  const prev = blocks[idx];
-  if (prev?.type === "tool" && prev.endedAt === undefined) blocks[idx] = { ...prev, item };
+  const existing = findTool(blocks, item.id);
+  if (existing && existing.block.endedAt === undefined) blocks[existing.index] = { ...existing.block, item };
 }
 
 function discardTool(blocks: ChatBlock[], id: string) {
-  const idx = blocks.findIndex((b) => b.type === "tool" && b.item.id === id);
-  if (idx >= 0) blocks.splice(idx, 1);
+  const existing = findTool(blocks, id);
+  if (existing) blocks.splice(existing.index, 1);
 }
 
 export function applyToolLifecycle(blocks: ChatBlock[], event: ToolLifecycleEvent) {

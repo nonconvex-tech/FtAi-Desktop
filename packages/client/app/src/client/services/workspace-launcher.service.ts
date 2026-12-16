@@ -34,10 +34,6 @@ const PREVIEW_TARGETS: WorkspaceOpenTarget[] = [
 
 let targetsPromise: Promise<WorkspaceOpenTarget[]> | undefined;
 
-function isDesktopRuntime(): boolean {
-  return hasDesktopBridge();
-}
-
 function normalizeBackendError(error: unknown): WorkspaceOpenErrorCode {
   const code = typeof error === "object" && error !== null && "code" in error
     ? String((error as { code: unknown }).code)
@@ -60,7 +56,7 @@ function normalizeBackendError(error: unknown): WorkspaceOpenErrorCode {
 }
 
 export async function listWorkspaceOpenTargets(): Promise<WorkspaceOpenTarget[]> {
-  if (!isDesktopRuntime()) return PREVIEW_TARGETS;
+  if (!hasDesktopBridge()) return PREVIEW_TARGETS;
   if (!targetsPromise) {
     targetsPromise = (async () => {
       const res = await callResult(launcherIpc.workspaceOpenTargets);
@@ -79,7 +75,7 @@ export async function listWorkspaceOpenTargets(): Promise<WorkspaceOpenTarget[]>
  * 其余平台由后端退回静态目标表）。结果随文件不同而不同，因此不做模块级缓存。
  */
 export async function listFileOpenTargets(path: string): Promise<WorkspaceOpenTarget[]> {
-  if (!isDesktopRuntime()) return PREVIEW_TARGETS;
+  if (!hasDesktopBridge()) return PREVIEW_TARGETS;
   const res = await callResult(launcherIpc.fileOpenTargets, { path });
   if (!res.ok) {
     throw new WorkspaceOpenError(normalizeBackendError(res.error));
@@ -96,7 +92,7 @@ export async function listFileOpenTargets(path: string): Promise<WorkspaceOpenTa
 }
 
 export async function openWorkspace(path: string, targetId: string): Promise<void> {
-  if (!isDesktopRuntime()) throw new WorkspaceOpenError("openUnavailable");
+  if (!hasDesktopBridge()) throw new WorkspaceOpenError("openUnavailable");
 
   logger.info("[workspace] open started", { path, targetId });
   beginExternalResourceHandoff();
@@ -112,7 +108,7 @@ export async function openWorkspace(path: string, targetId: string): Promise<voi
 
 /** 打开单个文件：共用 workspace 的目标列表，后端不做目录约束 */
 export async function openFileWith(path: string, targetId: string): Promise<void> {
-  if (!isDesktopRuntime()) throw new WorkspaceOpenError("openUnavailable");
+  if (!hasDesktopBridge()) throw new WorkspaceOpenError("openUnavailable");
 
   beginExternalResourceHandoff();
   const res = await callResult(launcherIpc.fileOpenWith, { path, targetId });

@@ -3,6 +3,14 @@ import type { BrowserPermissionKind } from "@/types/browser-permission";
 
 export type ApprovalTranslator = (key: string, values?: Record<string, unknown>) => string;
 
+function allowOnce(translate: ApprovalTranslator): ApprovalChoice {
+  return { id: "once", decision: "accept", label: translate("chat.approval.allowOnce"), recommended: true };
+}
+
+function decline(translate: ApprovalTranslator): ApprovalChoice {
+  return { id: "decline", decision: "decline", label: translate("chat.approval.decline") };
+}
+
 /** 命令前缀按 shell 的写法显示：只含安全字符的 token 原样，其余加单引号。 */
 function renderCommandPrefix(prefix: readonly string[]): string {
   return prefix
@@ -15,9 +23,7 @@ function renderCommandPrefix(prefix: readonly string[]): string {
  * 选它同样允许这一次，并把前缀写成命令规则。MCP 工具可以记住时多出「本次对话内允许」「始终允许」（同旧版）。
  */
 export function approvalOptions(translate: ApprovalTranslator, commandPrefix?: readonly string[], mcpRemember = false): ApprovalChoice[] {
-  const choices: ApprovalChoice[] = [
-    { id: "once", decision: "accept", label: translate("chat.approval.allowOnce"), recommended: true },
-  ];
+  const choices: ApprovalChoice[] = [allowOnce(translate)];
   if (commandPrefix !== undefined && commandPrefix.length > 0) {
     choices.push({
       id: "prefix",
@@ -32,7 +38,7 @@ export function approvalOptions(translate: ApprovalTranslator, commandPrefix?: r
       { id: "mcp-always", decision: "accept", mcpApprovalGrant: "always", label: translate("chat.approval.alwaysAllowMcpTool") },
     );
   }
-  choices.push({ id: "decline", decision: "decline", label: translate("chat.approval.decline") });
+  choices.push(decline(translate));
   return choices;
 }
 
@@ -41,10 +47,7 @@ export function approvalOptions(translate: ApprovalTranslator, commandPrefix?: r
  * 要在执行的那台机器上记，控制端记不了，给了也兑现不了。
  */
 export function remoteApprovalOptions(translate: ApprovalTranslator): ApprovalChoice[] {
-  return [
-    { id: "once", decision: "accept", label: translate("chat.approval.allowOnce"), recommended: true },
-    { id: "decline", decision: "decline", label: translate("chat.approval.decline") },
-  ];
+  return [allowOnce(translate), decline(translate)];
 }
 
 /**
@@ -62,14 +65,8 @@ export function browserPermissionOptions(translate: ApprovalTranslator, kind: Br
     id: "always", decision: "accept", browserGrant: "always",
     label: translate(kind === "access" ? "chat.browserPermission.allowAlwaysSite" : "chat.browserPermission.allowAlwaysUpload"),
   };
-  const decline: ApprovalChoice = { id: "decline", decision: "decline", label: translate("chat.approval.decline") };
-  if (kind === "access") return [{ ...session, recommended: true }, always, decline];
-  return [
-    { id: "once", decision: "accept", browserGrant: "once", label: translate("chat.approval.allowOnce"), recommended: true },
-    session,
-    always,
-    decline,
-  ];
+  if (kind === "access") return [{ ...session, recommended: true }, always, decline(translate)];
+  return [{ ...allowOnce(translate), browserGrant: "once" }, session, always, decline(translate)];
 }
 
 /**
@@ -84,6 +81,6 @@ export function computerUseOptions(translate: ApprovalTranslator): ApprovalChoic
   return [
     { id: "cu-session", decision: "accept", computerUseGrant: "session", label: translate("chat.computerUse.allowSession"), recommended: true },
     { id: "cu-always", decision: "accept", computerUseGrant: "always", label: translate("chat.computerUse.allowAlways") },
-    { id: "decline", decision: "decline", label: translate("chat.approval.decline") },
+    decline(translate),
   ];
 }

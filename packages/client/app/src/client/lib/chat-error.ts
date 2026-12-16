@@ -3,12 +3,13 @@
  *
  * - `failure`：会话日志里的失败（宿主的 LlmFailure）。宿主已经按 HTTP 状态与服务商的类别字段分好类，界面只按错误码
  *   决定显示哪一类，不再看状态码或原文；原文是服务商给的说明，只在技术详情里显示。
- * - `known`：界面知道含义的错误，带文案键与插值参数；`title` 是标题的文案键，不给时用通用的「回复未能完成」。
+ * - `known`：界面知道含义的错误，带文案键与插值参数；`title` 是标题的文案键，不给时用通用的「回复未能完成」；
+ *   `code` 是行为判断用的稳定标识（如 [`DEVICE_NOT_CONNECTED`]），不随文案键变动。
  * - `unexpected`：其他失败（宿主协议的错误、命令失败等），原文只在技术详情里显示。
  */
 export type ChatErrorInfo =
   | { type: "failure"; code: string; message: string; status?: number }
-  | { type: "known"; key: string; params?: Readonly<Record<string, string | number>>; title?: string }
+  | { type: "known"; key: string; params?: Readonly<Record<string, string | number>>; title?: string; code?: string }
   | { type: "unexpected"; message: string; code?: string };
 
 export interface ChatRetryState {
@@ -79,10 +80,10 @@ export function failureError(failure: { message: string; code: string; status?: 
 }
 
 /** 远程会话的设备没连上、消息没发出去（services/rust/send-errors.ts 给的）：发送层据此把内容放回输入框。 */
-export const DEVICE_NOT_CONNECTED = "chat.error.message.deviceNotConnected";
+export const DEVICE_NOT_CONNECTED = "device-not-connected";
 
 export function isDeviceNotConnected(error: ChatErrorInfo | null | undefined): boolean {
-  return error?.type === "known" && error.key === DEVICE_NOT_CONNECTED;
+  return error?.type === "known" && error.code === DEVICE_NOT_CONNECTED;
 }
 
 /** 界面知道含义的错误。 */
