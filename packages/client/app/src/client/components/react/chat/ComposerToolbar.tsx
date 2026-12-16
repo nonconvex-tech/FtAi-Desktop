@@ -48,7 +48,6 @@ import type {
 } from '@/types'
 import { Button } from '../ui/Button'
 import { Switch } from '../ui/Switch'
-import { Badge } from '../ui/Badge'
 import { Spinner } from '../ui/Spinner'
 import { MENU_INDICATOR } from '../ui/menu-styles'
 import { SendControls } from './SendControls'
@@ -64,6 +63,9 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
 } from '../ui/DropdownMenu'
 
 // 数据菜单的源行要三态（全选、部分、未选）并双向 sticky，基础勾选项只有两态，所以源行用原语自己画；
@@ -86,7 +88,7 @@ const permissionIcons = {
   autoReview: IconShieldCheck,
   full: IconShieldExclamation,
 }
-export type ComposerMenu = 'add' | 'model' | 'preset' | 'permission' | 'data' | null
+export type ComposerMenu = 'add' | 'model' | 'preset' | 'permission' | null
 export type ComposerToolbarSession = Pick<Session, 'id' | 'pending' | 'ephemeralKind' | 'selectedProviderName' | 'selectedModel' | 'reasoningEffort' | 'permissionMode' | 'dataSourceSelections' | 'webSearchEnabled' | 'device' | 'agentPreset'> & Pick<SessionDraft, 'draftGoal'>
 
 /** 菜单只消费工具栏字段，正文增量不能反复触发菜单项的文本同步 effect。 */
@@ -386,6 +388,138 @@ export const ComposerToolbar = memo(function ComposerToolbar({
               <IconPaperclip />
               <span>{t('chat.composer.attachFile')}</span>
             </DropdownMenuItem>
+            {/* 数据源勾选收在「+」的二级菜单里，勾选的作用不变（模型按需查询）；有勾选时行尾显示数量。远程设备上整个「+」不可用。 */}
+            {!!visibleSources.length && (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger
+                  aria-label={t(
+                    effective.length
+                      ? 'chat.composer.dataMenuWithCount'
+                      : 'chat.composer.dataMenu',
+                    { count: effective.length },
+                  )}
+                >
+                  <IconDatabase />
+                  <span className="min-w-0 flex-1 truncate">{t('chat.composer.dataMenu')}</span>
+                  {effective.length > 0 && (
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground" aria-hidden="true">
+                      {effective.length}
+                    </span>
+                  )}
+                </DropdownMenuSubTrigger>
+                <DropdownMenuSubContent
+                  className="flex w-80 flex-col overflow-hidden p-0"
+                  aria-label={t('chat.composer.dataMenu')}
+                >
+                  {/* 上下 4px 留白放在滚动容器外层：sticky 的 top/bottom 以滚动容器内容盒为准，
+                      留白若给滚动容器，正在滚动的行会从两摞外侧漏出来；页脚固定在滚动区之外。 */}
+                  <div className="flex min-h-0 flex-1 flex-col py-1">
+                    {/* 不画滚动条：8px thumb 会压住行尾的条目数，底摞的源行本身已经提示下面还有内容 */}
+                    <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                      {visibleSources.map((source, index) => {
+                        const allowed = sourceSelection(source, enablement)!,
+                          categories = source.categories.filter(
+                            (category) =>
+                              !allowed.categoryIds ||
+                              allowed.categoryIds.includes(category.id),
+                          ),
+                          selected = effective.find(
+                            (item) => item.sourceId === source.id,
+                          )
+                        const ids = new Set(
+                            selected?.categoryIds ??
+                              (selected
+                                ? categories.map((category) => category.id)
+                                : []),
+                          ),
+                          checked = categories.length
+                            ? ids.size === categories.length
+                              ? true
+                              : ids.size
+                                ? 'indeterminate'
+                                : false
+                            : !!selected
+                        return (
+                          <Fragment key={source.id}>
+                            {index > 0 && <DropdownMenuSeparator className="mx-0" />}
+                            {/* 源行双向 sticky：滚过的源行钉在顶部、未滚到的钉在底部，偏移按行高累加。
+                                钉住时要盖住底下滚动的分类行：满宽、直角、不透明底，高亮也用不透明的 accent。 */}
+                            <DropdownMenuPrimitive.CheckboxItem
+                              className={dataRow + ' sticky z-10 bg-popover font-medium data-[highlighted]:bg-accent'}
+                              style={{
+                                top: `${index * DATA_ROW_REM}rem`,
+                                bottom: `${(visibleSources.length - 1 - index) * DATA_ROW_REM}rem`,
+                              }}
+                              checked={checked}
+                              onSelect={(event) => event.preventDefault()}
+                              onCheckedChange={(value) =>
+                                replaceSource(
+                                  source.id,
+                                  value === true ? { sourceId: source.id } : null,
+                                )
+                              }
+                            >
+                              <span className="min-w-0 flex-1 truncate">
+                                {sourceName(source)}
+                              </span>
+                              <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
+                                {t('chat.composer.dataMenuItemCount', {
+                                  count: source.totalItemCount,
+                                })}
+                              </span>
+                              <span className={MENU_INDICATOR} aria-hidden="true">
+                                {checked === true ? <IconCheck className="size-4" /> : checked === 'indeterminate' ? <IconMinus className="size-4" /> : null}
+                              </span>
+                            </DropdownMenuPrimitive.CheckboxItem>
+                            {categories.map((category) => (
+                              <DropdownMenuCheckboxItem
+                                key={`${source.id}/${category.id}`}
+                                className="pl-6"
+                                checked={ids.has(category.id)}
+                                onSelect={(event) => event.preventDefault()}
+                                onCheckedChange={(value) => {
+                                  const next = new Set(ids)
+                                  if (value === true) next.add(category.id)
+                                  else next.delete(category.id)
+                                  replaceSource(
+                                    source.id,
+                                    !next.size
+                                      ? null
+                                      : next.size === categories.length
+                                        ? { sourceId: source.id }
+                                        : {
+                                            sourceId: source.id,
+                                            categoryIds: [...next],
+                                          },
+                                  )
+                                }}
+                              >
+                                <span className="min-w-0 flex-1 truncate">
+                                  {category.title}
+                                </span>
+                                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                                  {t('chat.composer.dataMenuItemCount', {
+                                    count: category.itemCount,
+                                  })}
+                                </span>
+                              </DropdownMenuCheckboxItem>
+                            ))}
+                          </Fragment>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  {shell && (
+                    <div className="border-t border-muted p-1">
+                      <DropdownMenuItem onSelect={() => shell.openSettings('dataSources')}>
+                        <IconSettings />
+                        <span>{t('chat.composer.dataMenuManage')}</span>
+                      </DropdownMenuItem>
+                    </div>
+                  )}
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            )}
             {webSearchSupported && (
               // 联网搜索是一行带开关的普通行而不是菜单项：开关从下一次模型请求起生效，运行中也能切换。
               <Tooltip>
@@ -530,149 +664,6 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           </>,
           'w-max min-w-80',
         )}
-        {!!visibleSources.length && remote && (
-          <RemoteUnsupported reason={unsupported('dataSources')!}>
-            <Button variant="ghost" size="sm" aria-label={t('chat.composer.dataMenu')}>
-              <IconDatabase />
-              <span className="composer-toolbar-detail">{t('chat.composer.dataMenu')}</span>
-            </Button>
-          </RemoteUnsupported>
-        )}
-        {!!visibleSources.length && !remote &&
-          dropdown(
-            'data',
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label={t(
-                effective.length
-                  ? 'chat.composer.dataMenuWithCount'
-                  : 'chat.composer.dataMenu',
-                { count: effective.length },
-              )}
-            >
-              <IconDatabase />
-              <span className="composer-toolbar-detail">
-                {t('chat.composer.dataMenu')}
-              </span>
-              {effective.length > 0 && (
-                <Badge className="tabular-nums" aria-hidden="true">
-                  {effective.length}
-                </Badge>
-              )}
-            </Button>,
-            <>
-              {/* 上下 4px 留白放在滚动容器外层：sticky 的 top/bottom 以滚动容器内容盒为准，
-                  留白若给滚动容器，正在滚动的行会从两摞外侧漏出来；页脚固定在滚动区之外。 */}
-              <div className="flex min-h-0 flex-1 flex-col py-1">
-                {/* 不画滚动条：8px thumb 会压住行尾的条目数，底摞的源行本身已经提示下面还有内容 */}
-                <div className="scrollbar-none min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                  {visibleSources.map((source, index) => {
-                    const allowed = sourceSelection(source, enablement)!,
-                      categories = source.categories.filter(
-                        (category) =>
-                          !allowed.categoryIds ||
-                          allowed.categoryIds.includes(category.id),
-                      ),
-                      selected = effective.find(
-                        (item) => item.sourceId === source.id,
-                      )
-                    const ids = new Set(
-                        selected?.categoryIds ??
-                          (selected
-                            ? categories.map((category) => category.id)
-                            : []),
-                      ),
-                      checked = categories.length
-                        ? ids.size === categories.length
-                          ? true
-                          : ids.size
-                            ? 'indeterminate'
-                            : false
-                        : !!selected
-                    return (
-                      <Fragment key={source.id}>
-                        {index > 0 && <DropdownMenuSeparator className="mx-0" />}
-                        {/* 源行双向 sticky：滚过的源行钉在顶部、未滚到的钉在底部，偏移按行高累加。
-                            钉住时要盖住底下滚动的分类行：满宽、直角、不透明底，高亮也用不透明的 accent。 */}
-                        <DropdownMenuPrimitive.CheckboxItem
-                          className={dataRow + ' sticky z-10 bg-popover font-medium data-[highlighted]:bg-accent'}
-                          style={{
-                            top: `${index * DATA_ROW_REM}rem`,
-                            bottom: `${(visibleSources.length - 1 - index) * DATA_ROW_REM}rem`,
-                          }}
-                          checked={checked}
-                          onSelect={(event) => event.preventDefault()}
-                          onCheckedChange={(value) =>
-                            replaceSource(
-                              source.id,
-                              value === true ? { sourceId: source.id } : null,
-                            )
-                          }
-                        >
-                          <span className="min-w-0 flex-1 truncate">
-                            {sourceName(source)}
-                          </span>
-                          <span className="shrink-0 text-xs font-normal tabular-nums text-muted-foreground">
-                            {t('chat.composer.dataMenuItemCount', {
-                              count: source.totalItemCount,
-                            })}
-                          </span>
-                          <span className={MENU_INDICATOR} aria-hidden="true">
-                            {checked === true ? <IconCheck className="size-4" /> : checked === 'indeterminate' ? <IconMinus className="size-4" /> : null}
-                          </span>
-                        </DropdownMenuPrimitive.CheckboxItem>
-                        {categories.map((category) => (
-                          <DropdownMenuCheckboxItem
-                            key={`${source.id}/${category.id}`}
-                            className="pl-6"
-                            checked={ids.has(category.id)}
-                            onSelect={(event) => event.preventDefault()}
-                            onCheckedChange={(value) => {
-                              const next = new Set(ids)
-                              if (value === true) next.add(category.id)
-                              else next.delete(category.id)
-                              replaceSource(
-                                source.id,
-                                !next.size
-                                  ? null
-                                  : next.size === categories.length
-                                    ? { sourceId: source.id }
-                                    : {
-                                        sourceId: source.id,
-                                        categoryIds: [...next],
-                                      },
-                              )
-                            }}
-                          >
-                            <span className="min-w-0 flex-1 truncate">
-                              {category.title}
-                            </span>
-                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                              {t('chat.composer.dataMenuItemCount', {
-                                count: category.itemCount,
-                              })}
-                            </span>
-                          </DropdownMenuCheckboxItem>
-                        ))}
-                      </Fragment>
-                    )
-                  })}
-                </div>
-              </div>
-              {shell && (
-                <div className="border-t border-muted p-1">
-                  <DropdownMenuItem onSelect={() => shell.openSettings('dataSources')}>
-                    <IconSettings />
-                    <span>{t('chat.composer.dataMenuManage')}</span>
-                  </DropdownMenuItem>
-                </div>
-              )}
-            </>,
-            'flex w-80 flex-col overflow-hidden p-0',
-            'start',
-            t('chat.composer.dataMenu'),
-          )}
         {goalDraft && (
           <div className="flex h-7 items-center gap-1 rounded-full bg-muted pl-2 pr-1 text-sm font-normal text-foreground">
             <Tooltip>
