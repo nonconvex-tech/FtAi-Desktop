@@ -19,7 +19,7 @@ import { createFeatureTips, type FeatureTip } from './feature-tips'
 import { createDeprecatedModelTip } from './deprecated-model-tip'
 import { createShellTips } from './shell-tips'
 import { openDialogs } from '@/lib/open-dialogs'
-import { APP_PAGE_GUTTER, resolveWindowResizeLayout, type WindowResizeMemory } from '@/lib/app-layout'
+import { resolveWindowResizeLayout, type WindowResizeMemory } from '@/lib/app-layout'
 import type { PersistenceService } from '@/types/persistence'
 import type { PanelPreferencesService } from '@/services/panel-preferences.service'
 
@@ -53,7 +53,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
   const tips = services.tips ? createTips(services.tips) : undefined
   lifetime.add(() => panels.dispose())
   // 窗口越过阈值时收放左右栏（照 Codex）：只看越线的那一次测量；不越线时不动，宽度不够就压窄对话区。
-  // 工作区宽度按窗口去掉页面留白算，与左栏开合无关（Codex 是页面主体加上左栏当前的宽度）。
+  // 工作区宽度就是窗口宽度，与左栏开合无关（Codex 是页面主体加上左栏当前的宽度）。
   let resizeMemory: WindowResizeMemory = { workspaceWidth: null, shellNarrow: false }
   lifetime.add(layout.store.subscribe((next, previous) => {
     if (next.rootWidth === previous.rootWidth || next.rootWidth <= 0) return
@@ -61,7 +61,7 @@ export function createShell(application: ReactApplication, features: FeatureHost
     const active = scope.side.find(tab => tab.id === scope.sideActive)
     const decision = resolveWindowResizeLayout(resizeMemory, {
       shellWidth: next.rootWidth,
-      workspaceWidth: next.rootWidth - APP_PAGE_GUTTER,
+      workspaceWidth: next.rootWidth,
       leftAvailable: next.available,
       leftOpen: next.open,
       leftAuto: layout.autoManaged(),

@@ -120,8 +120,8 @@ export function AggregateMark({ value }: { value: Aggregate }) {
 }
 
 /**
- * 设备标：远程设备上的会话或项目离开了它的设备组时，写是哪台设备，并带上它的连接状态点。`device` 是设备的 serverId；
- * 设备撤掉后只剩「未命名设备」与灰点。
+ * 设备标：远程设备上的会话或项目离开了它的设备组时，用一行浅灰小字写是哪台设备，不做胶囊底色。
+ * 连接正常时不画状态点，连接中、断开等异常才带点；设备撤掉后写「未命名设备」配电脑图标。`device` 是设备的 serverId。
  */
 export function DeviceTag({ device }: { device: string }) {
   const { t } = useCoreMessages(), app = useApplication()
@@ -130,10 +130,10 @@ export function DeviceTag({ device }: { device: string }) {
   const health = deviceHealth(state?.status ?? { kind: 'failed' })
   const label = `${t('sidebar.deviceTag', { device: name })} · ${t(deviceHealthKey(health))}`
   return (
-    <Badge className="max-w-24" title={label} aria-label={label} data-device-tag>
-      {state ? <DeviceStatusDot status={state.status} decorative /> : <IconDeviceDesktop aria-hidden />}
+    <span className="inline-flex max-w-24 shrink-0 items-center gap-1 text-xs text-tertiary" title={label} aria-label={label} data-device-tag>
+      {!state ? <IconDeviceDesktop className="size-3 shrink-0" aria-hidden /> : health !== 'ready' && <DeviceStatusDot status={state.status} decorative />}
       <span className="min-w-0 truncate">{name}</span>
-    </Badge>
+    </span>
   )
 }
 

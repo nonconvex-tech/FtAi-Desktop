@@ -62,7 +62,7 @@ export const ContextProgress = memo(function ContextProgress({
         ? 'var(--destructive)'
         : ratio >= 0.8
           ? 'var(--warning)'
-          : 'var(--primary)',
+          : 'var(--text-tertiary)',
   } as CSSProperties
   return (
     <span className="react-context-progress-root">
