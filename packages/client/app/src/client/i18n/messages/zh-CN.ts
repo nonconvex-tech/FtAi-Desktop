@@ -2694,6 +2694,11 @@ const zhCN = {
         emoji: { title: "表情符号", description: "回复里用多少表情符号。" },
         levels: { less: "更少", default: "默认", more: "更多" },
       },
+      git: {
+        group: "Git 提交",
+        title: "添加共同作者",
+        description: "FtAi 代你提交代码时，将 FtAi Desktop 和当前模型列为共同作者。无法识别模型名称时，仅署名 FtAi Desktop。",
+      },
       instructions: {
         group: "自定义指令",
         title: "个人指令",

@@ -578,7 +578,11 @@ impl GitWorkspace {
     }
 
     /// 提交保留仓库自己的 hooks（pre-commit、commit-msg 等）。
-    pub fn commit(&self, params: &GitCommitParams) -> Result<(), RemoteError> {
+    pub fn commit(
+        &self,
+        params: &GitCommitParams,
+        trailer: Option<&str>,
+    ) -> Result<(), RemoteError> {
         let root = self.repository_root(&params.cwd)?;
         let message = params.message.trim();
         if message.is_empty() {
@@ -588,7 +592,12 @@ impl GitWorkspace {
             )
             .with_details(json!({})));
         }
-        run_checked(&root, &["commit", "-m", message]).map(|_| ())
+        // 交给 Git 处理正文与已有尾注间的空行；署名作为独立参数，不经 shell 展开。
+        let mut args = vec!["commit", "-m", message];
+        if let Some(trailer) = trailer {
+            args.extend(["--trailer", trailer]);
+        }
+        run_checked(&root, &args).map(|_| ())
     }
 
     /// 切换分支。被本地改动阻止时以 `checkout-blocked` 失败，details 带受影响文件与增删行数，

@@ -2705,6 +2705,11 @@ const enUS = {
         emoji: { title: "Emoji", description: "How many emoji replies use." },
         levels: { less: "Less", default: "Default", more: "More" },
       },
+      git: {
+        group: "Git commits",
+        title: "Add co-author",
+        description: "When FtAi commits code for you, credit FtAi Desktop and the current model. If the model name is unknown, credit only FtAi Desktop.",
+      },
       instructions: {
         group: "Custom instructions",
         title: "Personal instructions",

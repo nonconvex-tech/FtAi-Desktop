@@ -27,6 +27,7 @@ export const DEFAULT_PERSONALIZATION: Personalization = {
   enthusiasm: "default",
   headersAndLists: "default",
   emoji: "default",
+  gitCommitAttribution: true,
 };
 
 export interface PersonalizationServices {

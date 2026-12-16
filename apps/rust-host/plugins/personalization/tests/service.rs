@@ -121,7 +121,7 @@ impl Harness {
 }
 
 #[tokio::test]
-async fn defaults_add_nothing_and_write_nothing() {
+async fn defaults_add_no_style_and_write_nothing() {
     let dirs = dirs();
     let mut h = harness(&dirs.host, &dirs.agents).await;
     assert_eq!(
@@ -132,10 +132,62 @@ async fn defaults_add_nothing_and_write_nothing() {
             "enthusiasm": "default",
             "headersAndLists": "default",
             "emoji": "default",
+            "gitCommitAttribution": true,
         }))
     );
     assert_eq!(h.prompt(&[]), "");
     assert!(!dirs.host.join("personalization.json").exists());
+}
+
+#[tokio::test]
+async fn git_attribution_follows_live_settings_and_survives_reload() {
+    let dirs = dirs();
+    let path = dirs.host.join("personalization.json");
+    std::fs::write(&path, r#"{"warmth":"more"}"#).unwrap();
+    let mut h = harness(&dirs.host, &dirs.agents).await;
+    let trailer = h._app.context().get(ftai_ext::GIT_COMMIT_TRAILER).unwrap();
+    // 只检查运行环境里的 Git 尾注，不锁定给模型的说明文字。
+    let agent_trailers = || {
+        h.registry
+            .contexts(&Assemble {
+                session_id: "s1",
+                cwd: &dirs.host,
+                events: &[],
+                tools: &[],
+                deferred: &[],
+            })
+            .iter()
+            .flat_map(|section| section.text.lines())
+            .filter(|line| line.starts_with("Co-Authored-By:"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let mut settings = h
+        .client
+        .call("ftaiPersonalization.get", json!(null))
+        .await
+        .unwrap();
+    assert_eq!(settings["gitCommitAttribution"], true);
+    assert_eq!(
+        trailer("fix").as_deref(),
+        Some("Co-Authored-By: FtAi Desktop <noreply@ftai.chat>")
+    );
+    for enabled in [false, true] {
+        settings["gitCommitAttribution"] = enabled.into();
+        h.client
+            .call("ftaiPersonalization.set", json!({ "settings": settings }))
+            .await
+            .unwrap();
+        let saved = ftai_plugin_personalization::settings::read_settings(&path).unwrap();
+        assert_eq!(saved.git_commit_attribution, enabled);
+        assert_eq!(
+            saved.warmth,
+            ftai_plugin_personalization::settings::TraitLevel::More
+        );
+        let direct = trailer("fix");
+        assert_eq!(direct.is_some(), enabled);
+        assert_eq!(agent_trailers(), direct.into_iter().collect::<Vec<_>>());
+    }
 }
 
 #[tokio::test]

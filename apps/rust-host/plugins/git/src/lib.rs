@@ -316,13 +316,16 @@ pub fn plugin() -> PluginSpec {
             git,
             |params: CwdParams| git.unstage_all(&params.cwd)
         );
-        blocking_call!(
-            remote,
-            ctx,
-            "ftaiGit.commit",
-            git,
-            |params: GitCommitParams| git.commit(&params)
-        );
+        // 直接提交不属于任何会话，不能把别的会话最近用过的模型算作共同作者。
+        let commit_ctx = ctx.clone();
+        let committing = git.clone();
+        remote.call(&ctx, "ftaiGit.commit", move |params: GitCommitParams| {
+            let git = committing.clone();
+            let trailer = commit_ctx
+                .get(ftai_ext::GIT_COMMIT_TRAILER)
+                .and_then(|trailer| trailer(&params.message));
+            blocking(move || git.commit(&params, trailer.as_deref()))
+        })?;
         blocking_call!(
             remote,
             ctx,
