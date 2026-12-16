@@ -1,7 +1,6 @@
 import { createStore } from 'zustand/vanilla'
 import {
-  APP_NAVIGATION_RAIL_WIDTH, NAVIGATION_SIDEBAR_DEFAULT_WIDTH, NAVIGATION_SIDEBAR_MAX_WIDTH,
-  NAVIGATION_SIDEBAR_MIN_WIDTH, NAVIGATION_SIDEBAR_COLLAPSE_THRESHOLD,
+  NAVIGATION_SIDEBAR_DEFAULT_WIDTH, NAVIGATION_SIDEBAR_MIN_WIDTH, NAVIGATION_SIDEBAR_COLLAPSE_THRESHOLD,
   contextualSidebarWidthFromStored, navigationSidebarWidthLimitFor,
 } from '@/lib/app-layout'
 import { logger } from '@/lib/logger'
@@ -22,19 +21,18 @@ export function createShellLayout(preferences?: LayoutPreferencesService) {
   catch (error) { logger.warn('[react:layout] preferences unavailable', error) }
   const store = createStore(() => ({
     preferredWidth: initial.width === null ? NAVIGATION_SIDEBAR_DEFAULT_WIDTH : contextualSidebarWidthFromStored(initial.width),
-    widthLimit: NAVIGATION_SIDEBAR_MAX_WIDTH, rootWidth: 0,
+    rootWidth: 0,
     available: true, open: initial.open, autoCollapsed: false, peeking: false,
   }))
   // Codex 的左栏开合不落盘、每次启动都开着；我们记住了上次关着，把它当成用户的选择，
   // 否则窗口一拉宽就会把用户关掉的左栏又弹出来。
   let disposed = false, manual = !initial.open
   let drag: { x: number; width: number; preferred: number } | undefined
-  const width = () => Math.min(store.getState().preferredWidth, store.getState().widthLimit)
+  // 上限由窗口宽度派生，不另存一份。
+  const widthLimit = () => navigationSidebarWidthLimitFor(store.getState().rootWidth)
+  const width = () => Math.min(store.getState().preferredWidth, widthLimit())
   function persist(run: () => void) {
     try { run() } catch (error) { logger.warn('[react:layout] saving preference failed', error) }
-  }
-  function updateLimit() {
-    store.setState({ widthLimit: navigationSidebarWidthLimitFor(store.getState().rootWidth) })
   }
   /** 用户的开合（按钮、快捷键、拖到收起）：写偏好，之后窗口越线不再自动开合（照 Codex）。 */
   function setOpen(open: boolean) {
@@ -48,7 +46,22 @@ export function createShellLayout(preferences?: LayoutPreferencesService) {
   function finishResize() {
     if (!drag) return
     drag = undefined
-    persist(() => preferences?.writeWidth(store.getState().preferredWidth + APP_NAVIGATION_RAIL_WIDTH))
+    persist(() => preferences?.writeWidth(store.getState().preferredWidth))
+  }
+  function beginResize(x: number) {
+    const state = store.getState()
+    if (disposed || !state.open || !state.available || !Number.isFinite(x)) return false
+    drag = { x, width: width(), preferred: state.preferredWidth }; return true
+  }
+  function resize(x: number) {
+    if (disposed || !drag || !Number.isFinite(x)) return false
+    const next = drag.width + x - drag.x
+    if (next < NAVIGATION_SIDEBAR_COLLAPSE_THRESHOLD) {
+      // 过阈值是关闭意图，恢复手势开始前的偏好，不能把临时最小宽度落盘。
+      store.setState({ preferredWidth: drag.preferred }); drag = undefined; setOpen(false); return false
+    }
+    store.setState({ preferredWidth: Math.max(NAVIGATION_SIDEBAR_MIN_WIDTH, Math.min(next, widthLimit())) })
+    return true
   }
   return {
     store, width,
@@ -56,14 +69,12 @@ export function createShellLayout(preferences?: LayoutPreferencesService) {
       if (disposed) return
       if (!available) finishResize()
       store.setState({ available, ...(!available ? { peeking: false } : {}) })
-      updateLimit()
     },
     measure(value: number) {
       if (disposed || !Number.isFinite(value) || value <= 0) return
       const rootWidth = Math.round(value)
       if (store.getState().rootWidth === rootWidth) return
-      // 先收紧上限再写宽度：订阅宽度变化的窗口越线判断读到的是同一帧的左栏状态。
-      store.setState({ rootWidth, widthLimit: navigationSidebarWidthLimitFor(rootWidth) })
+      store.setState({ rootWidth })
     },
     setOpen, toggle() { setOpen(!store.getState().open) },
     /** 窗口越过阈值时自动开合：不写偏好，也不算用户手动开合；自动收起的可以贴边窥视。 */
@@ -79,26 +90,16 @@ export function createShellLayout(preferences?: LayoutPreferencesService) {
       const state = store.getState()
       if (disposed) return
       if (clientX === null || !state.available || !state.autoCollapsed) { if (state.peeking) store.setState({ peeking: false }); return }
-      const x = clientX - APP_NAVIGATION_RAIL_WIDTH
-      if (x >= 0 && x <= EDGE_REVEAL_WIDTH) store.setState({ peeking: true })
-      else if (state.peeking && (x < 0 || x > width() + LEAVE_BUFFER)) store.setState({ peeking: false })
+      if (clientX >= 0 && clientX <= EDGE_REVEAL_WIDTH) store.setState({ peeking: true })
+      else if (state.peeking && (clientX < 0 || clientX > width() + LEAVE_BUFFER)) store.setState({ peeking: false })
     },
-    beginResize(x: number) {
-      const state = store.getState()
-      if (disposed || !state.open || !state.available || !Number.isFinite(x)) return false
-      drag = { x, width: width(), preferred: state.preferredWidth }; return true
-    },
-    resize(x: number) {
-      if (disposed || !drag || !Number.isFinite(x)) return false
-      const next = drag.width + x - drag.x
-      if (next < NAVIGATION_SIDEBAR_COLLAPSE_THRESHOLD) {
-        // 过阈值是关闭意图，恢复手势开始前的偏好，不能把临时最小宽度落盘。
-        store.setState({ preferredWidth: drag.preferred }); drag = undefined; setOpen(false); return false
-      }
-      store.setState({ preferredWidth: Math.max(NAVIGATION_SIDEBAR_MIN_WIDTH, Math.min(next, store.getState().widthLimit)) })
-      return true
-    },
+    beginResize, resize,
     finishResize,
+    /** 键盘调宽：一次性的完整手势（开始、位移、落盘）；不可调时什么也不做。 */
+    nudge(delta: number) {
+      if (!beginResize(0)) return
+      resize(delta); finishResize()
+    },
     dispose() { if (disposed) return; finishResize(); disposed = true; store.setState({ peeking: false }) },
   }
 }

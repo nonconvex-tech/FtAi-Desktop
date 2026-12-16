@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
 import {
@@ -11,7 +10,6 @@ import {
   IconCheck,
   IconCircle,
   IconGitBranch,
-  IconLoader2,
   IconSearch,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
@@ -36,6 +34,7 @@ import {
   type WorktreeEligibility,
   type WorktreeHandoffPreflight,
   type WorktreeHandoffTargets,
+  type ManagedWorktree,
 } from "@/services/worktree.service";
 import type {
   WorktreeHandoffMilestone,
@@ -44,7 +43,12 @@ import type {
   WorktreeDisplacedCheckout,
 } from "@/types";
 import type { WorktreeHandoffWorkspace } from "@/types/host/git";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Notice } from "../ui/Notice";
+import { Popover, PopoverContent, PopoverTrigger } from "../ui/Popover";
+import { RadioGroup, RadioGroupItem } from "../ui/RadioGroup";
+import { Spinner } from "../ui/Spinner";
 import { Input } from "../ui/Input";
 import { Select } from "../ui/Select";
 import {
@@ -57,18 +61,18 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "../ui/DropdownMenu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
-import { EscapeLayer } from "../ui/EscapeLayer";
 import { Confirmation } from "../capabilities/common";
 
 const empty = createStore(() => ({
   pending: new Set<string>(),
   errors: new Map<string, unknown>(),
-  orphans: [] as import("@/services/worktree.service").ManagedWorktree[],
+  orphans: [] as ManagedWorktree[],
   orphanNotice: false,
 }));
 function defaultBranch(title: string) {
@@ -118,6 +122,8 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
     [tip, setTip] = useState(false),
     [loading, setLoading] = useState(false),
     [eligible, setEligible] = useState<WorktreeEligibility | null>(null),
+    // 菜单里资格检查失败的原因；有它时「创建工作树」的禁用提示给原因，而不是「还没有提交」。
+    [eligibleFailure, setEligibleFailure] = useState(""),
     [targets, setTargets] = useState<WorktreeHandoffTargets | null>(null),
     [target, setTarget] = useState(""),
     [branch, setBranch] = useState(""),
@@ -176,12 +182,15 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
     if (!worktrees || !menu || mode !== "create" || !path) return;
     let valid = true;
     setEligible(null);
+    setEligibleFailure("");
     void worktrees
       .eligibility(path)
       .then((value) => {
         if (valid) setEligible(value);
       })
-      .catch(() => {});
+      .catch((e) => {
+        if (valid) setEligibleFailure(errorText(e));
+      });
     return () => {
       valid = false;
     };
@@ -335,8 +344,7 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
   const running =
       operation.pending.has(sessionId) ||
       settingUp ||
-      !!session?.worktreeCreationFailure,
-    persistentFailure = !!session?.worktree?.handoff?.failure;
+      !!session?.worktreeCreationFailure;
   const disabled = worktreeHandoffEntryDisabled({
     session,
     isBusy: busy,
@@ -439,11 +447,7 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
               : "worktree.handoff.checkingTarget",
         )
       : "";
-  const chip = (
-    <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs text-foreground">
-      {session?.worktree?.branch ?? ""}
-    </span>
-  );
+  const chip = <Badge>{session?.worktree?.branch ?? ""}</Badge>;
   return (
     <>
       <DropdownMenu
@@ -459,22 +463,13 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
             <span className="window-no-drag inline-flex">
               <DropdownMenuTrigger asChild>
                 <Button
-                  size="icon-xs"
+                  size="icon-sm"
                   variant="ghost"
-                  className={cn(
-                    "rounded-md hover:bg-sidebar-row-fill active:bg-sidebar-row-fill-strong",
-                    persistentFailure
-                      ? "text-destructive"
-                      : "icon-button-tertiary",
-                  )}
+                  className="icon-button-tertiary"
                   disabled={disabled}
                   aria-label={t("worktree.handoff.menu.trigger")}
                 >
-                  {running ? (
-                    <IconLoader2 className="animate-spin" />
-                  ) : (
-                    <IconArrowFork />
-                  )}
+                  {running ? <Spinner /> : <IconArrowFork />}
                 </Button>
               </DropdownMenuTrigger>
             </span>
@@ -489,23 +484,24 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
           sideOffset={6}
           className="w-56"
         >
-          <DropdownMenuLabel className="text-xs text-muted-foreground">
-            {t("worktree.handoff.menu.label")}
-          </DropdownMenuLabel>
+          <DropdownMenuLabel>{t("worktree.handoff.menu.label")}</DropdownMenuLabel>
+          <DropdownMenuRadioGroup
+            value={menuOptions.find((option) => option.checked)?.kind ?? ""}
+          >
           {menuOptions.map((option) => {
             const Icon =
               option.kind === "local" ? IconDeviceLaptop : IconArrowFork;
             const item = (
-              <DropdownMenuItem
+              <DropdownMenuRadioItem
                 key={option.kind}
-                className="items-center gap-2"
+                value={option.kind}
                 disabled={!option.enabled}
                 onSelect={() => {
                   // 选中项就是当前位置，点它无事可做。
                   if (!option.checked) setOpen(true);
                 }}
               >
-                <Icon className="size-4 shrink-0 text-muted-foreground" />
+                <Icon />
                 <span className="flex-1">
                   {t(
                     "worktree.handoff.menu." +
@@ -516,10 +512,7 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
                           : "worktree"),
                   )}
                 </span>
-                {option.checked && (
-                  <IconCheck className="size-4 shrink-0 text-foreground" />
-                )}
-              </DropdownMenuItem>
+              </DropdownMenuRadioItem>
             );
             // 只有点不动时提示才有信息量；禁用项不响应指针，悬停落在外层 span 上。
             return option.enabled ? (
@@ -530,17 +523,18 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
                   <span className="block">{item}</span>
                 </TooltipTrigger>
                 <TooltipContent side="left">
-                  {t("worktree.noCommitsYet")}
+                  {eligibleFailure || t("worktree.noCommitsYet")}
                 </TooltipContent>
               </Tooltip>
             );
           })}
+          </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
       {/* 非模态：标题栏可继续拖动；外点不关闭，避免丢掉已填的分支名。 */}
       <Dialog open={open} modal={false} onOpenChange={changeOpen}>
         <DialogContent
-          className="max-w-md gap-5"
+          className="gap-5"
           hideClose={creating}
           // 对话框从菜单项打开，菜单关闭会把焦点还给入口按钮；这里不先抢一次焦点，
           // 否则入口按钮继承程序聚焦的键盘焦点框，分支名也会被全选。
@@ -551,7 +545,7 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
           <DialogHeader className="gap-y-3 pr-8">
             <div className="flex size-10 items-center justify-center text-foreground">
               {creating ? (
-                <IconLoader2 className="size-5 animate-spin" />
+                <Spinner size="md" />
               ) : (
                 <IconArrowsLeftRight className="size-5" />
               )}
@@ -587,7 +581,6 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
               </label>
               <Input
                 id="worktree-handoff-branch"
-                className="h-11"
                 value={branch}
                 disabled={loading || creating}
                 aria-invalid={!!validation}
@@ -610,66 +603,45 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
                       branch: eligible?.currentBranch,
                     })}
                   </p>
-                  <div
-                    className="grid gap-2 pt-1"
-                    role="radiogroup"
+                  <RadioGroup
+                    className="pt-1"
+                    value={String(include)}
+                    disabled={creating}
                     aria-label={t("worktree.handoff.firstBind.changeMode")}
+                    onValueChange={(value) => setInclude(value === "true")}
                   >
                     {[true, false].map((value) => (
-                      <button
-                        key={String(value)}
-                        type="button"
-                        role="radio"
-                        aria-checked={include === value}
-                        disabled={creating}
-                        className={cn(
-                          "soft-ring flex items-start gap-3 rounded-md border px-3 py-2.5 text-left hover:bg-accent focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50",
-                          include === value
-                            ? "border-primary bg-accent/60"
-                            : "border-border",
-                        )}
-                        onClick={() => setInclude(value)}
-                      >
-                        <span
-                          className={cn(
-                            "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
-                            include === value
-                              ? "border-primary"
-                              : "border-muted-foreground/50",
-                          )}
-                        >
-                          {include === value && (
-                            <span className="size-2 rounded-full bg-primary" />
+                      <RadioGroupItem key={String(value)} value={String(value)}>
+                        <span className="block font-medium text-foreground">
+                          {t(
+                            value
+                              ? "worktree.handoff.firstBind.withChanges"
+                              : "worktree.handoff.firstBind.withoutChanges",
                           )}
                         </span>
-                        <span className="min-w-0">
-                          <span className="block text-sm font-medium text-foreground">
-                            {t(
-                              value
-                                ? "worktree.handoff.firstBind.withChanges"
-                                : "worktree.handoff.firstBind.withoutChanges",
-                            )}
-                          </span>
-                          <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
-                            {t(
-                              value
-                                ? "worktree.handoff.firstBind.withChangesDescription"
-                                : "worktree.handoff.firstBind.withoutChangesDescription",
-                            )}
-                          </span>
+                        <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">
+                          {t(
+                            value
+                              ? "worktree.handoff.firstBind.withChangesDescription"
+                              : "worktree.handoff.firstBind.withoutChangesDescription",
+                          )}
                         </span>
-                      </button>
+                      </RadioGroupItem>
                     ))}
-                  </div>
+                  </RadioGroup>
                 </>
               )}
             </div>
           ) : mode === "toLocal" ? (
             <div className="space-y-2">
-              <label className="text-sm font-medium text-foreground">
+              <label
+                htmlFor="worktree-handoff-target"
+                className="text-sm font-medium text-foreground"
+              >
                 {t("worktree.handoff.toLocal.targetLabel")}
               </label>
               <TargetPicker
+                id="worktree-handoff-target"
                 targets={targets}
                 value={target}
                 loading={loading}
@@ -678,7 +650,7 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
                 onSelect={setTarget}
               />
               {selected && (
-                <p className="select-text break-all text-2xs leading-4 text-muted-foreground">
+                <p className="select-text break-all text-xs leading-4 text-muted-foreground">
                   {selected.workspace.path}
                 </p>
               )}
@@ -691,7 +663,7 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
               <Select
                 value={release}
                 options={branches.map((value) => ({ value, label: value }))}
-                className="h-8 min-w-32 max-w-64 flex-1 border-0 bg-muted px-2"
+                className="min-w-32 max-w-64 flex-1"
                 disabled={loading || !branches.length}
                 aria-label={t("worktree.handoff.toManaged.releaseLabel")}
                 onValueChange={setRelease}
@@ -703,27 +675,27 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
               className="flex items-center gap-2 text-xs text-muted-foreground"
               role="status"
             >
-              <IconLoader2 className="size-3.5 animate-spin" />
+              <Spinner />
               {status}
             </div>
           ) : error ? (
-            <div
-              className="flex items-start gap-2 rounded-md bg-destructive/8 px-3 py-2 text-xs leading-5 text-destructive"
-              role="alert"
-            >
-              <IconAlertCircle className="mt-0.5 size-3.5 shrink-0" />
-              <span className="min-w-0 flex-1 break-words">{error}</span>
-              <Button
-                variant="ghost"
-                size="xs"
-                className="h-6 shrink-0 px-2 text-destructive hover:bg-destructive/8 hover:text-destructive"
-                onClick={() =>
-                  loadError ? setReload((v) => v + 1) : setRecheck((v) => v + 1)
-                }
-              >
-                {t("common.retry")}
-              </Button>
-            </div>
+            <Notice
+              tone="danger"
+              title={error}
+              action={
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  onClick={() =>
+                    loadError
+                      ? setReload((v) => v + 1)
+                      : setRecheck((v) => v + 1)
+                  }
+                >
+                  {t("common.retry")}
+                </Button>
+              }
+            />
           ) : (
             mode !== "create" &&
             targets?.targets.length === 0 && (
@@ -734,11 +706,12 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
           )}
           {/* 底部只有一个全宽主操作，关闭交给右上角与 Esc（UI-STYLE-GUIDE「Button 档位」）。 */}
           <Button
-            className="h-11 w-full rounded-md bg-foreground text-background hover:bg-foreground/90 hover:text-background"
+            size="lg"
+            className="w-full"
             disabled={!canExecute}
             onClick={() => void execute()}
           >
-            {creating && <IconLoader2 className="size-4 animate-spin" />}
+            {creating && <Spinner />}
             {t(
               creating
                 ? "worktree.handoff.firstBind.creating"
@@ -752,6 +725,7 @@ export function WorktreeHandoff({ sessionId }: { sessionId: string }) {
 }
 /** 转回本地时的目标选择：可搜索的组合框，候选带图标、路径与不可用原因。 */
 function TargetPicker({
+  id,
   targets,
   value,
   loading,
@@ -759,6 +733,8 @@ function TargetPicker({
   label,
   onSelect,
 }: {
+  /** 触发按钮的 id，供外部 label 关联。 */
+  id: string;
   targets: WorktreeHandoffTargets | null;
   value: string;
   loading: boolean;
@@ -803,11 +779,12 @@ function TargetPicker({
     onClose: () => toggle(false),
   });
   return (
-    <PopoverPrimitive.Root open={open} onOpenChange={toggle}>
-      <PopoverPrimitive.Trigger asChild disabled={disabled}>
+    <Popover open={open} onOpenChange={toggle}>
+      <PopoverTrigger asChild disabled={disabled}>
         <Button
+          id={id}
           variant="outline"
-          className="soft-ring h-10 w-full justify-between rounded-md border-0 bg-muted px-3 text-sm font-normal focus-visible:soft-ring-active"
+          className="w-full justify-between"
           aria-label={t("worktree.handoff.selectTarget")}
         >
           <span className="min-w-0 truncate text-left">
@@ -815,99 +792,86 @@ function TargetPicker({
               ? label(selected.workspace)
               : t("worktree.handoff.selectTarget")}
           </span>
-          {loading ? (
-            <IconLoader2 className="size-4 animate-spin" />
-          ) : (
-            <IconChevronDown className="size-4" />
-          )}
+          {loading ? <Spinner /> : <IconChevronDown />}
         </Button>
-      </PopoverPrimitive.Trigger>
-      <EscapeLayer>
-        {(revision) => (
-          <PopoverPrimitive.Portal>
-            {/* 细边框、弹层底色与阴影，检索行固定，只有结果区滚动。 */}
-            <PopoverPrimitive.Content
-              align="start"
-              side="bottom"
-              sideOffset={4}
-              collisionPadding={8}
-              data-react-escape-layer=""
-              data-react-escape-revision={revision}
-              className="z-[60] w-[var(--radix-popover-trigger-width)] min-w-96 overflow-hidden rounded-md border bg-popover text-popover-foreground outline-none [box-shadow:var(--popover-shadow)] data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95"
-            >
-              <div className="flex h-9 items-center gap-2 border-b border-border px-3">
-                <IconSearch className="size-4 shrink-0 text-muted-foreground" />
-                <input
-                  autoFocus
-                  {...combobox.inputProps}
-                  value={query}
-                  aria-label={t("worktree.handoff.searchTargets")}
-                  placeholder={t("worktree.handoff.searchTargets")}
-                  className="min-w-0 flex-1 border-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
-                  onFocus={(event) => event.currentTarget.select()}
-                  onChange={(event) => {
-                    setQuery(event.target.value);
-                    combobox.reset();
-                  }}
-                />
-              </div>
-              {/* 按下不抢走检索框的焦点，点选与滚动条拖动都在框外完成。 */}
+      </PopoverTrigger>
+      {/* 检索行固定，只有结果区滚动。 */}
+      <PopoverContent
+        align="start"
+        side="bottom"
+        sideOffset={4}
+        className="w-(--radix-popover-trigger-width) min-w-96 overflow-hidden"
+      >
+        <div className="flex h-9 items-center gap-2 border-b border-border">
+          <IconSearch className="size-4 shrink-0 text-muted-foreground" />
+          <input
+            autoFocus
+            {...combobox.inputProps}
+            value={query}
+            aria-label={t("worktree.handoff.searchTargets")}
+            placeholder={t("worktree.handoff.searchTargets")}
+            className="min-w-0 flex-1 border-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              combobox.reset();
+            }}
+          />
+        </div>
+        {/* 按下不抢走检索框的焦点，点选与滚动条拖动都在框外完成。 */}
+        <div
+          id={combobox.listId}
+          role="listbox"
+          className="max-h-72 overflow-y-auto p-1"
+          onMouseDown={(event) => event.preventDefault()}
+        >
+          {filtered.length ? (
+            filtered.map((item) => (
               <div
-                id={combobox.listId}
-                role="listbox"
-                className="max-h-72 overflow-y-auto p-1"
-                onMouseDown={(event) => event.preventDefault()}
+                key={item.workspace.path}
+                id={combobox.optionId(item.workspace.path)}
+                role="option"
+                aria-selected={item.workspace.path === value}
+                data-highlighted={
+                  combobox.highlighted === item.workspace.path
+                    ? ""
+                    : undefined
+                }
+                className="soft-ring relative flex cursor-default select-none items-start gap-2 rounded-md px-2 py-1.5 text-sm data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[highlighted]:soft-ring-active"
+                onPointerMove={() => combobox.hover(item.workspace.path)}
+                onClick={() => choose(item.workspace.path)}
               >
-                {filtered.length ? (
-                  filtered.map((item) => (
-                    <div
-                      key={item.workspace.path}
-                      id={combobox.optionId(item.workspace.path)}
-                      role="option"
-                      aria-selected={item.workspace.path === value}
-                      data-highlighted={
-                        combobox.highlighted === item.workspace.path
-                          ? ""
-                          : undefined
-                      }
-                      className="soft-ring relative flex cursor-default select-none items-start gap-2 rounded-md px-2 py-1.5 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[highlighted]:soft-ring-active"
-                      onPointerMove={() => combobox.hover(item.workspace.path)}
-                      onClick={() => choose(item.workspace.path)}
-                    >
-                      {item.workspace.isMain ? (
-                        <IconDeviceLaptop className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                      ) : (
-                        <IconGitBranch className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                      )}
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm text-foreground">
-                          {label(item.workspace)}
-                        </p>
-                        <p className="truncate text-xs text-muted-foreground">
-                          {item.workspace.path}
-                        </p>
-                        {item.issue && (
-                          <p className="mt-0.5 whitespace-normal text-xs leading-4 text-destructive">
-                            {worktreeHandoffIssueMessage(t, item.issue)}
-                          </p>
-                        )}
-                      </div>
-                      {item.workspace.path === value && (
-                        <IconCheck className="mt-0.5 size-4 shrink-0 text-foreground" />
-                      )}
-                    </div>
-                  ))
+                {item.workspace.isMain ? (
+                  <IconDeviceLaptop className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                 ) : (
-                  <p className="px-3 py-5 text-center text-xs text-muted-foreground">
-                    {t("worktree.handoff.noMatchingTargets")}
+                  <IconGitBranch className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm text-foreground">
+                    {label(item.workspace)}
                   </p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {item.workspace.path}
+                  </p>
+                  {item.issue && (
+                    <p className="mt-0.5 whitespace-normal text-xs leading-4 text-destructive">
+                      {worktreeHandoffIssueMessage(t, item.issue)}
+                    </p>
+                  )}
+                </div>
+                {item.workspace.path === value && (
+                  <IconCheck className="mt-0.5 size-4 shrink-0 text-foreground" />
                 )}
               </div>
-            </PopoverPrimitive.Content>
-          </PopoverPrimitive.Portal>
-        )}
-      </EscapeLayer>
-    </PopoverPrimitive.Root>
+            ))
+          ) : (
+            <p className="px-3 py-5 text-center text-xs text-muted-foreground">
+              {t("worktree.handoff.noMatchingTargets")}
+            </p>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -946,39 +910,26 @@ export function WorktreeRecovery({ sessionId }: { sessionId: string }) {
     );
   }
   return (
-    <section
-      className="surface-card mb-2 rounded-surface border border-destructive/20 bg-destructive/8 px-3 py-2"
-      role="alert"
-      aria-live="assertive"
-    >
-      <div className="flex items-start gap-2.5">
-        <IconAlertCircle className="mt-0.5 size-4 shrink-0 text-destructive" />
-        <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold text-foreground">
-            {t("worktree.handoff.recoveryCardTitle")}
-          </p>
-          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-            {t("worktree.handoff.recoveryCardDescription")}
-          </p>
-          <p className="mt-1 break-words text-xs leading-5 text-destructive">
-            {worktreeHandoffFailureMessage(t, transaction.failure)}
-          </p>
-        </div>
-        <Button
-          size="xs"
-          className="h-6 shrink-0 gap-1 rounded-md bg-foreground px-2.5 text-background shadow-none hover:bg-foreground/90 hover:text-background active:bg-foreground/80"
-          disabled={retrying}
-          onClick={() => void retry()}
-        >
-          {retrying && <IconLoader2 className="size-3.5 animate-spin" />}
+    <Notice
+      tone="danger"
+      className="mb-2"
+      title={t("worktree.handoff.recoveryCardTitle")}
+      action={
+        <Button size="xs" disabled={retrying} onClick={() => void retry()}>
+          {retrying && <Spinner />}
           {t(
             retrying
               ? "worktree.handoff.retryingRecovery"
               : "worktree.handoff.retryRecovery",
           )}
         </Button>
-      </div>
-    </section>
+      }
+    >
+      <p>{t("worktree.handoff.recoveryCardDescription")}</p>
+      <p className="mt-1 break-words text-destructive">
+        {worktreeHandoffFailureMessage(t, transaction.failure)}
+      </p>
+    </Notice>
   );
 }
 type MilestoneStep = "changes" | "release" | "checkout" | "apply" | "move";
@@ -991,19 +942,38 @@ const MILESTONE_STEPS: Record<MilestoneStep, WorktreeHandoffMilestoneStage[]> =
     apply: ["applyTarget"],
     move: ["verifyResult", "commitSession"],
   };
+/** 交接失败或正在恢复：两者对用户都是「停在出错处」。 */
+const isFailing = (status: WorktreeHandoffMilestone["status"]) =>
+  status === "failed" || status === "recovering";
+type StepState = "completed" | "running" | "failed" | "waiting";
 function milestoneStepState(
   value: WorktreeHandoffMilestone,
   step: MilestoneStep,
-) {
+): StepState {
   if (value.status === "completed") return "completed";
   const stages = MILESTONE_STEPS[step];
   if (stages.every((stage) => value.completedStages.includes(stage)))
     return "completed";
   if (stages.includes(value.currentStage))
-    return value.status === "failed" || value.status === "recovering"
-      ? "failed"
-      : "running";
+    return isFailing(value.status) ? "failed" : "running";
   return "waiting";
+}
+/** 进度图标：转圈、出错、完成各一种，其余状态（等待、已回滚）由调用方给图标。 */
+function StatusIcon({
+  state,
+  idle,
+  className,
+}: {
+  state: StepState | "idle";
+  idle: ReactNode;
+  className?: string;
+}) {
+  if (state === "running") return <Spinner className={className} />;
+  if (state === "failed")
+    return <IconAlertCircle className={cn("size-3.5 shrink-0 text-destructive", className)} />;
+  if (state === "completed")
+    return <IconCheck className={cn("size-3.5 shrink-0 text-success", className)} />;
+  return idle;
 }
 export function HandoffMilestone({
   value,
@@ -1011,13 +981,14 @@ export function HandoffMilestone({
   value: WorktreeHandoffMilestone;
 }) {
   const { t } = useCoreMessages(),
-    [open, setOpen] = useState(
-      ["running", "failed", "recovering"].includes(value.status),
-    );
-  useEffect(
-    () => setOpen(["running", "failed", "recovering"].includes(value.status)),
-    [value.status],
-  );
+    // 默认展开进行中与出错的交接；用户手动切换只对当前状态有效，状态一变就回到默认。
+    [manual, setManual] = useState<{ status: string; open: boolean } | null>(
+      null,
+    ),
+    open =
+      manual?.status === value.status
+        ? manual.open
+        : value.status === "running" || isFailing(value.status);
   function workspaceLabel(workspace: WorktreeHandoffMilestoneWorkspace) {
     if (workspace.kind === "main") return t("worktree.handoff.localWorkspace");
     if (workspace.kind === "managed")
@@ -1074,20 +1045,23 @@ export function HandoffMilestone({
     <div className="pb-2 pt-3">
       <button
         type="button"
-        className="soft-ring flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:soft-ring-active"
+        className="focus-ring flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground"
         aria-expanded={open}
         aria-label={t("worktree.handoff.milestone.toggle")}
-        onClick={() => setOpen(!open)}
+        onClick={() => setManual({ status: value.status, open: !open })}
       >
-        {value.status === "running" ? (
-          <IconLoader2 className="size-3.5 shrink-0 animate-spin" />
-        ) : value.status === "failed" || value.status === "recovering" ? (
-          <IconAlertCircle className="size-3.5 shrink-0 text-destructive" />
-        ) : value.status === "completed" ? (
-          <IconCheck className="size-3.5 shrink-0" />
-        ) : (
-          <IconArrowFork className="size-3.5 shrink-0" />
-        )}
+        <StatusIcon
+          state={
+            value.status === "running"
+              ? "running"
+              : isFailing(value.status)
+                ? "failed"
+                : value.status === "completed"
+                  ? "completed"
+                  : "idle"
+          }
+          idle={<IconArrowFork className="size-3.5 shrink-0" />}
+        />
         <span>{title}</span>
         <IconChevronDown
           className={cn("size-3 shrink-0", !open && "-rotate-90")}
@@ -1102,16 +1076,12 @@ export function HandoffMilestone({
               const state = milestoneStepState(value, step.id);
               return (
                 <div key={step.id} className="flex items-start gap-2">
-                  {state === "completed" ? (
-                    <IconCheck className="mt-1 size-3.5 shrink-0 text-success" />
-                  ) : state === "running" ? (
-                    <IconLoader2 className="mt-1 size-3.5 shrink-0 animate-spin" />
-                  ) : state === "failed" ? (
-                    <IconAlertCircle className="mt-1 size-3.5 shrink-0 text-destructive" />
-                  ) : (
-                    <IconCircle className="mt-1 size-3.5 shrink-0 text-muted-foreground/40" />
-                  )}
-                  <span className={state === "failed" ? "text-destructive" : ""}>
+                  <StatusIcon
+                    state={state}
+                    className="mt-1"
+                    idle={<IconCircle className="mt-1 size-3.5 shrink-0 text-tertiary" />}
+                  />
+                  <span className={cn(state === "failed" && "text-destructive")}>
                     {step.label}
                   </span>
                 </div>

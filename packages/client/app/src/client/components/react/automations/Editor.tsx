@@ -9,6 +9,7 @@ import type { AutomationDraft } from "@/stores/react/automations";
 import type { ActiveChatReasoningEffort } from "@/types";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { Notice } from "../ui/Notice";
 import { Select } from "../ui/Select";
 import { Switch } from "../ui/Switch";
 import { Textarea } from "../ui/Textarea";
@@ -21,12 +22,27 @@ function Row({ title, children }: { title: string; children: ReactNode }) {
   return <SettingsRow title={title} action={children} />;
 }
 
-const TRIGGER =
-  "h-8 min-w-0 max-w-60 justify-end gap-1.5 border-0 bg-transparent px-2 text-right shadow-none hover:bg-accent/60 focus:border-transparent data-[state=open]:bg-accent/60 [&>svg]:size-3.5 [&>svg]:shrink-0 [&>span]:min-w-0 [&>span]:truncate [&>span]:text-right";
-/** 以 Button 充当的触发器另覆盖基础 Button 的胶囊圆角与字重。 */
-/** 数字框隐藏原生步进按钮。 */
-const NUMBER_INPUT =
-  "h-8 w-16 border-0 bg-transparent px-2 text-right tabular-nums shadow-none focus-visible:border-transparent [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
+/** 卡片行右侧的触发器宽度；外观由标准 Select 决定。 */
+const TRIGGER = "w-48 max-w-60";
+/** 数字输入：空值是 NaN，回车只提交数值、不触发整张表单的提交。 */
+function NumberField({ label, value, min, max, onChange, onCommit }: { label: string; value: number; min: number; max: number; onChange(value: number): void; onCommit(): void }) {
+  return <Input
+    type="number"
+    step="1"
+    min={min}
+    max={max}
+    aria-label={label}
+    className="w-20"
+    value={Number.isNaN(value) ? "" : value}
+    onChange={(event) => onChange(event.target.value === "" ? NaN : Number(event.target.value))}
+    onBlur={onCommit}
+    onKeyDown={(event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      onCommit();
+    }}
+  />;
+}
 /** 推理档位固定列出四档；所选模型不支持的档位在保存时由 store 收敛。 */
 const EFFORTS = ["low", "medium", "high", "xhigh"] as const;
 const EFFORT_KEYS: Record<ActiveChatReasoningEffort, string> = {
@@ -94,7 +110,7 @@ function AutomationEditor() {
     });
   }
   return <Dialog open onOpenChange={open => { if (!open) automations.close(); }}>
-    <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-lg overflow-y-auto" hideClose={!!busy}>
+    <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" size="lg" hideClose={!!busy}>
       <DialogHeader>
         <DialogTitle>{t(expected ? "automations.editor.editTitle" : "automations.editor.createTitle")}</DialogTitle>
         <DialogDescription className="sr-only">{t("automations.fields.prompt")}</DialogDescription>
@@ -128,33 +144,13 @@ function AutomationEditor() {
           {d.schedule.repeat === "interval" && (
             <Row title={t("automations.fields.every")}>
               <span className="flex min-w-0 items-baseline gap-1 text-sm">
-                <Input
-                  type="number"
-                  step="1"
-                  min="1"
+                <NumberField
+                  label={t("automations.fields.every")}
+                  value={d.schedule.intervalMinutes}
+                  min={1}
                   max={MAX_INTERVAL_MINUTES}
-                  aria-label={t("automations.fields.every")}
-                  className={NUMBER_INPUT}
-                  value={
-                    Number.isNaN(d.schedule.intervalMinutes)
-                      ? ""
-                      : d.schedule.intervalMinutes
-                  }
-                  onChange={(event) =>
-                    schedule({
-                      intervalMinutes:
-                        event.target.value === ""
-                          ? NaN
-                          : Number(event.target.value),
-                    })
-                  }
-                  onBlur={commitInterval}
-                  // 回车只回写数值，不触发整张表单的提交。
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter") return;
-                    event.preventDefault();
-                    commitInterval();
-                  }}
+                  onChange={(intervalMinutes) => schedule({ intervalMinutes })}
+                  onCommit={commitInterval}
                 />
                 <span className="shrink-0">
                   {t("automations.units.minute", {
@@ -166,28 +162,13 @@ function AutomationEditor() {
           )}
           {d.schedule.repeat === "hourly" && (
             <Row title={t("automations.fields.minute")}>
-              <Input
-                type="number"
-                min="0"
-                max="59"
-                step="1"
-                className={NUMBER_INPUT}
-                value={Number.isNaN(d.schedule.minute) ? "" : d.schedule.minute}
-                aria-label={t("automations.fields.minute")}
-                onChange={(event) =>
-                  schedule({
-                    minute:
-                      event.target.value === ""
-                        ? NaN
-                        : Number(event.target.value),
-                  })
-                }
-                onBlur={commitMinute}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  commitMinute();
-                }}
+              <NumberField
+                label={t("automations.fields.minute")}
+                value={d.schedule.minute}
+                min={0}
+                max={59}
+                onChange={(minute) => schedule({ minute })}
+                onCommit={commitMinute}
               />
             </Row>
           )}
@@ -198,8 +179,7 @@ function AutomationEditor() {
                   <Button
                     type="button"
                     variant="ghost"
-                    size="xs"
-                    className="h-8 min-w-0 max-w-60 justify-end gap-1.5 rounded-md bg-transparent px-2 text-right font-normal shadow-none hover:bg-accent/60 data-[state=open]:bg-accent/60"
+                    className="min-w-0 max-w-60 justify-end text-right"
                     aria-label={t("automations.fields.enabledOn")}
                   >
                     <span className="truncate">
@@ -213,7 +193,7 @@ function AutomationEditor() {
                             .join(t("automations.frequency.weekdaySeparator"))
                         : t("automations.placeholders.weekdays")}
                     </span>
-                    <IconChevronDown className="size-3.5 shrink-0 opacity-50" />
+                    <IconChevronDown />
                   </Button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">
@@ -245,7 +225,7 @@ function AutomationEditor() {
             <Row title={t("automations.fields.date")}>
               <Input
                 type="date"
-                className="h-8 w-40 border-0 bg-transparent px-2 text-right shadow-none focus-visible:border-transparent"
+                className="w-40"
                 aria-label={t("automations.fields.date")}
                 value={d.schedule.date}
                 onChange={(event) => schedule({ date: event.target.value })}
@@ -282,7 +262,7 @@ function AutomationEditor() {
           {timeZoneHint && <p className="text-xs text-muted-foreground">{t("automations.hints.timeZone", { timeZone: d.timeZone })}</p>}
           {/* 已有任务的模型不可用时默认展开高级选项，方便用户直接更换模型 */}
           <details key={editor.serial} open={modelUnavailable || undefined} className="space-y-2">
-            <summary className="cursor-pointer text-sm font-medium">{t("automations.editor.advanced")}</summary>
+            <summary className="text-sm font-medium">{t("automations.editor.advanced")}</summary>
             <SettingsGroup>
               <Row title={t("automations.fields.newChatPerRun")}><Switch aria-label={t("automations.fields.newChatPerRun")} checked={d.newChatPerRun} onCheckedChange={value => patch({ newChatPerRun: value, ...(!value ? { archiveSuccessfulRuns: false } : {}) })} /></Row>
               {d.newChatPerRun && <Row title={t("automations.fields.archiveSuccessfulRuns")}><Switch aria-label={t("automations.fields.archiveSuccessfulRuns")} checked={d.archiveSuccessfulRuns} onCheckedChange={value => patch({ archiveSuccessfulRuns: value })} /></Row>}
@@ -303,10 +283,10 @@ function AutomationEditor() {
                 <Select aria-label={t("automations.fields.reasoningEffort")} className={TRIGGER} value={d.session.reasoningEffort} options={EFFORTS.map(value => ({ value, label: t(EFFORT_KEYS[value]) }))} onValueChange={value => settings({ reasoningEffort: value as ActiveChatReasoningEffort })} />
               </Row>
             </SettingsGroup>
-            {modelUnavailable && <p role="alert" className="text-xs text-destructive">{t("automations.modelUnavailableHint")}</p>}
+            {modelUnavailable && <Notice tone="danger" title={t("automations.modelUnavailableHint")} className="mt-2" />}
           </details>
         </fieldset>
-        {(error || missing) && <p role="alert" className="text-sm text-destructive">{t(error ?? "automations.errors.notFound")}</p>}
+        {(error || missing) && <Notice tone="danger" title={t(error ?? "automations.errors.notFound")} />}
         <DialogFooter>
           {expected ? <Button type="button" variant="outline" disabled={!!busy || ended || !task || busyTasks.includes(task.id)} onClick={() => task && void automations.toggle(task)}>
             {t(task?.status === "paused" ? "automations.actions.continue" : "automations.actions.pause")}
@@ -325,9 +305,6 @@ export function AutomationDialogs() {
   if (!app.automations) return null;
   return <><AutomationEditor /><Dialogs /></>;
 }
-/** 放弃改动的确认键用低饱和危险描边（同 Confirmation 的 appearance="outline"）。 */
-const OUTLINE_DESTRUCTIVE =
-  "border-destructive/30 text-destructive shadow-none hover:border-destructive/45 hover:bg-destructive/8 hover:text-destructive active:bg-destructive/12";
 function Dialogs() {
   const a = useApplication().automations!,
     { t } = useCoreMessages(),
@@ -342,7 +319,7 @@ function Dialogs() {
           if (!open) a.cancelDiscard();
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("automations.discard.title")}</DialogTitle>
             <DialogDescription>
@@ -357,7 +334,6 @@ function Dialogs() {
             </Button>
             <Button
               variant="outline"
-              className={OUTLINE_DESTRUCTIVE}
               disabled={!!state.busy}
               onClick={a.confirmDiscard}
             >
@@ -374,7 +350,6 @@ function Dialogs() {
       >
         {/* 删除在确认框里等结果：进行中不能关闭，失败留在框内说明并可重试。 */}
         <DialogContent
-          className="max-w-md"
           hideClose={deleting}
           onEscapeKeyDown={(event) => {
             if (deleting) event.preventDefault();
@@ -393,11 +368,7 @@ function Dialogs() {
               </span>
             </DialogDescription>
           </DialogHeader>
-          {state.error && (
-            <p role="alert" className="text-sm text-destructive">
-              {t(state.error)}
-            </p>
-          )}
+          {state.error && <Notice tone="danger" title={t(state.error)} />}
           <DialogFooter>
             <Button
               variant="ghost"

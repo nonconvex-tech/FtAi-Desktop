@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { useStore } from 'zustand'
 import {
   IconArrowFork,
-  IconCheck,
   IconDeviceLaptop,
   IconGitBranch,
   IconPlus,
@@ -25,14 +24,17 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger
 } from '../ui/DropdownMenu'
+import { StatusDot } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { PromptContent } from './SidebarDialogs'
 
-const chipClass =
-  'soft-ring flex h-7 max-w-56 shrink-0 items-center gap-1.5 rounded-full px-2 text-composer text-foreground outline-none hover:bg-foreground/5 focus-visible:soft-ring-active'
+// 「本地文件状态」不是分支名；git 分支名不能含空格，用它作单选值不会与分支重名。
+const LOCAL_STATE_VALUE = 'local file state'
 
 /**
  * 新对话页项目栏的启动选择：启动模式 chip 与分支 chip 互相独立。
@@ -87,62 +89,56 @@ export function WorktreeLaunchControls({
         <Tooltip open={modeTip && !modeOpen} onOpenChange={setModeTip}>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <button type="button" className={chipClass} aria-label={t('worktree.launchMode')}>
-                {mode === 'local' ? (
-                  <IconDeviceLaptop className="size-4 shrink-0" />
-                ) : (
-                  <IconArrowFork className="size-4 shrink-0" />
-                )}
+              <Button variant="ghost" size="sm" className="max-w-56 shrink-0" aria-label={t('worktree.launchMode')}>
+                {mode === 'local' ? <IconDeviceLaptop /> : <IconArrowFork />}
                 <span className="min-w-0 truncate">
                   {t(mode === 'local' ? 'worktree.modeChipLocal' : 'worktree.modeChipWorktree')}
                 </span>
-              </button>
+              </Button>
             </DropdownMenuTrigger>
           </TooltipTrigger>
           <TooltipContent side="top">{t('worktree.launchChipTooltip')}</TooltipContent>
         </Tooltip>
         <DropdownMenuContent align="start" side="top" sideOffset={6} className="w-56">
-          <DropdownMenuLabel className="text-xs text-muted-foreground">
-            {t('worktree.launchMode')}
-          </DropdownMenuLabel>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <DropdownMenuItem className="items-center gap-2" onSelect={launch.setLocal}>
-                <IconDeviceLaptop className="size-4 shrink-0 text-muted-foreground" />
-                <span className="flex-1">{t('worktree.modeLocal')}</span>
-                {mode === 'local' && <IconCheck className="size-4 shrink-0 text-foreground" />}
-              </DropdownMenuItem>
-            </TooltipTrigger>
-            <TooltipContent side="right">
-              {t('worktree.localModeTooltip', { name: options.currentBranch })}
-            </TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              {/* 包一层 span：禁用态菜单项不接收指针事件，hover 要落在外层才能出 tooltip。 */}
-              <span className="block">
-                <DropdownMenuItem
-                  className="items-center gap-2"
-                  disabled={!canUseWorktree}
-                  onSelect={launch.setWorktree}
-                >
-                  <IconArrowFork className="size-4 shrink-0 text-muted-foreground" />
-                  <span className="flex-1">{t('worktree.modeWorktree')}</span>
-                  {mode === 'worktree' && <IconCheck className="size-4 shrink-0 text-foreground" />}
-                </DropdownMenuItem>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="right">
-              {canUseWorktree ? (
-                <>
-                  <span className="block">{t('worktree.modeWorktreeDescription')}</span>
-                  <span className="block">{t('worktree.modeWorktreeIncludeSupport')}</span>
-                </>
-              ) : (
-                t('worktree.noCommitsYet')
-              )}
-            </TooltipContent>
-          </Tooltip>
+          <DropdownMenuLabel>{t('worktree.launchMode')}</DropdownMenuLabel>
+          <DropdownMenuRadioGroup value={mode}>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <DropdownMenuRadioItem value="local" onSelect={launch.setLocal}>
+                  <IconDeviceLaptop />
+                  {t('worktree.modeLocal')}
+                </DropdownMenuRadioItem>
+              </TooltipTrigger>
+              <TooltipContent side="right">
+                {t('worktree.localModeTooltip', { name: options.currentBranch })}
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                {/* 包一层 span：禁用态菜单项不接收指针事件，hover 要落在外层才能出 tooltip。 */}
+                <span className="block">
+                  <DropdownMenuRadioItem
+                    value="worktree"
+                    disabled={!canUseWorktree}
+                    onSelect={launch.setWorktree}
+                  >
+                    <IconArrowFork />
+                    {t('worktree.modeWorktree')}
+                  </DropdownMenuRadioItem>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="right">
+                {canUseWorktree ? (
+                  <>
+                    <span className="block">{t('worktree.modeWorktreeDescription')}</span>
+                    <span className="block">{t('worktree.modeWorktreeIncludeSupport')}</span>
+                  </>
+                ) : (
+                  t('worktree.noCommitsYet')
+                )}
+              </TooltipContent>
+            </Tooltip>
+          </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
 
@@ -160,20 +156,21 @@ export function WorktreeLaunchControls({
         <Tooltip open={branchTip && !branchOpen} onOpenChange={setBranchTip}>
           <TooltipTrigger asChild>
             <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className={chipClass}
+              <Button
+                variant="ghost"
+                size="sm"
+                className="max-w-56 shrink-0"
                 aria-label={t(mode === 'worktree' ? 'worktree.baseBranch' : 'worktree.branches')}
               >
                 <span className="relative shrink-0">
-                  <IconGitBranch className="size-4" />
+                  <IconGitBranch />
                   {/* 蓝点：基准为「本地文件状态」且有未提交改动时同步到 chip。 */}
                   {mode === 'worktree' && plan?.fromLocalState && state.uncommitted > 0 && (
-                    <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-primary" />
+                    <StatusDot tone="info" className="absolute -right-0.5 -top-0.5" />
                   )}
                 </span>
                 <span className="min-w-0 truncate">{display}</span>
-              </button>
+              </Button>
             </DropdownMenuTrigger>
           </TooltipTrigger>
           <TooltipContent side="top">
@@ -183,68 +180,67 @@ export function WorktreeLaunchControls({
         <DropdownMenuContent align="start" side="top" sideOffset={6} className="w-72 overflow-visible p-0">
           {/* 普通输入框：阻止按键冒泡，免得被菜单的项目导航拦截。 */}
           <div className="flex items-center gap-2 border-b px-2.5 py-2">
-            <IconSearch className="size-3.5 shrink-0 text-muted-foreground" />
+            <IconSearch className="size-4 shrink-0 text-muted-foreground" />
             <input
               value={keyword}
               aria-label={t('worktree.searchBranches')}
               placeholder={t('worktree.searchBranches')}
               onChange={(event) => setKeyword(event.target.value)}
               onKeyDown={(event) => event.stopPropagation()}
-              className="w-full border-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground/70"
+              className="w-full border-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
           </div>
           <div className="max-h-56 overflow-y-auto overscroll-contain p-1">
-            {/* worktree 模式：本地文件状态段，即当前分支的即时状态，选中即以当前分支为基准。 */}
-            {mode === 'worktree' && (
-              <>
-                <DropdownMenuLabel className="text-xs text-muted-foreground">
-                  {t('worktree.localFileState')}
-                </DropdownMenuLabel>
-                <DropdownMenuItem className="items-start gap-2" onSelect={launch.selectLocalState}>
-                  <span className="relative mt-0.5 shrink-0">
-                    <IconGitBranch className="size-4 text-muted-foreground" />
-                    {state.uncommitted > 0 && (
-                      <span className="absolute -right-0.5 -top-0.5 size-1.5 rounded-full bg-blue-500" />
-                    )}
-                  </span>
+            <DropdownMenuRadioGroup value={mode === 'worktree' && plan?.fromLocalState ? LOCAL_STATE_VALUE : (checked ?? '')}>
+              {/* worktree 模式：本地文件状态段，即当前分支的即时状态，选中即以当前分支为基准。 */}
+              {mode === 'worktree' && (
+                <>
+                  <DropdownMenuLabel>{t('worktree.localFileState')}</DropdownMenuLabel>
+                  <DropdownMenuRadioItem
+                    value={LOCAL_STATE_VALUE}
+                    onSelect={launch.selectLocalState}
+                  >
+                    <span className="relative shrink-0">
+                      <IconGitBranch className="size-4" />
+                      {state.uncommitted > 0 && <StatusDot tone="info" className="absolute -right-0.5 -top-0.5" />}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate">{options.currentBranch}</div>
+                      {state.uncommitted > 0 && (
+                        <div className="text-xs text-muted-foreground">{t('worktree.hasLocalChanges')}</div>
+                      )}
+                    </div>
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuLabel>
+                {t(mode === 'worktree' ? 'worktree.localBranches' : 'worktree.branches')}
+              </DropdownMenuLabel>
+              {branches.map((branch) => (
+                <DropdownMenuRadioItem
+                  key={branch}
+                  value={branch}
+                  disabled={state.switching}
+                  onSelect={() => {
+                    void launch.selectBranch(branch)
+                  }}
+                >
+                  <IconGitBranch />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate">{options.currentBranch}</div>
-                    {state.uncommitted > 0 && (
-                      <div className="text-xs text-muted-foreground">{t('worktree.hasLocalChanges')}</div>
+                    <div className="truncate">{branch}</div>
+                    {/* 未提交改动属于工作区而非分支，只在本地模式的当前分支下展示。 */}
+                    {mode === 'local' && branch === options.currentBranch && state.uncommitted > 0 && (
+                      <div className="text-xs text-muted-foreground">
+                        {t('worktree.uncommittedCount', { count: state.uncommitted })}
+                      </div>
                     )}
                   </div>
-                  {plan?.fromLocalState && <IconCheck className="mt-0.5 size-4 shrink-0 text-foreground" />}
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-              </>
-            )}
-            <DropdownMenuLabel className="text-xs text-muted-foreground">
-              {t(mode === 'worktree' ? 'worktree.localBranches' : 'worktree.branches')}
-            </DropdownMenuLabel>
-            {branches.map((branch) => (
-              <DropdownMenuItem
-                key={branch}
-                className="items-start gap-2"
-                disabled={state.switching}
-                onSelect={() => {
-                  void launch.selectBranch(branch)
-                }}
-              >
-                <IconGitBranch className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate">{branch}</div>
-                  {/* 未提交改动属于工作区而非分支，只在本地模式的当前分支下展示。 */}
-                  {mode === 'local' && branch === options.currentBranch && state.uncommitted > 0 && (
-                    <div className="text-xs text-muted-foreground">
-                      {t('worktree.uncommittedCount', { count: state.uncommitted })}
-                    </div>
-                  )}
-                </div>
-                {branch === checked && <IconCheck className="mt-0.5 size-4 shrink-0 text-foreground" />}
-              </DropdownMenuItem>
-            ))}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
             {!branches.length && (
-              <div className="px-2 py-3 text-center text-xs text-muted-foreground/60">
+              <div className="px-2 py-3 text-center text-xs text-tertiary">
                 {t('worktree.noMatchingBranches')}
               </div>
             )}
@@ -253,9 +249,9 @@ export function WorktreeLaunchControls({
           {mode === 'local' && (
             <div className="p-1 pt-0">
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="gap-2" onSelect={launch.openCreate}>
-                <IconPlus className="size-4 shrink-0 text-muted-foreground" />
-                <span>{t('worktree.createBranch')}</span>
+              <DropdownMenuItem onSelect={launch.openCreate}>
+                <IconPlus />
+                {t('worktree.createBranch')}
               </DropdownMenuItem>
             </div>
           )}
@@ -292,7 +288,7 @@ export function WorktreeLaunchControls({
           if (!open) launch.closeBlocked()
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('worktree.checkoutBlockedTitle')}</DialogTitle>
             <DialogDescription>{t('worktree.checkoutBlockedDescription')}</DialogDescription>

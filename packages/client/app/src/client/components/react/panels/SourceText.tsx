@@ -42,13 +42,13 @@ import {
   reviewCommentsForReviewView,
   normalizeReviewDiffSelection,
   snapshotReviewDiffSelection,
-  reviewCommentSidesForDiffKind,
+  reviewCommentSideForDiffKind,
   type ReviewCommentDraft,
 } from "@/lib/review-comment";
 import {
   collapseUnchangedRows,
   createDisplayDiff,
-  MAX_DIFF_PARSE_BYTES,
+  MAX_DIFF_PARSE_CHARS,
   parseUnifiedDiff,
   type ParsedDiffLine,
 } from "@/lib/change-display";
@@ -63,6 +63,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "../ui/ContextMenu";
+import { Button } from "../ui/Button";
 import { ReviewCommentCard } from "./ReviewCommentCard";
 
 type RangeTarget = {
@@ -211,7 +212,7 @@ const SourceChunk = memo(function SourceChunk({ first, start, end, lines, lineNu
               data-source-line={index + 1}
               onClick={() => onLine(index)}
             >
-              <span className={"w-12 shrink-0 select-none pr-3 text-right tabular-nums " + (activeLine === index ? "text-foreground" : "text-muted-foreground/40")}>
+              <span className={"w-12 shrink-0 select-none pr-3 text-right tabular-nums " + (activeLine === index ? "text-foreground" : "text-tertiary")}>
                 {lineNumbers[index]}
               </span>
               <code data-source-code className="text-selectable min-w-0 flex-1 whitespace-pre-wrap break-words pr-4 text-foreground">
@@ -550,7 +551,6 @@ export const SourceText = memo(function SourceText({
     text: string;
     target: RangeTarget | null;
   }>({ text: "", target: null });
-  const skipSourceContextAutoFocusRef = useRef(false);
   const captureSourceContext = () => {
     const selection = window.getSelection();
     const container = host.current;
@@ -659,78 +659,108 @@ export const SourceText = memo(function SourceText({
       )}
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent
-        className="w-48"
-        onCloseAutoFocus={(event) => {
-          if (skipSourceContextAutoFocusRef.current) {
-            event.preventDefault();
-            skipSourceContextAutoFocusRef.current = false;
+      <SelectionContextMenuContent
+        ownerId={ownerId}
+        path={path}
+        available={available}
+        copyText={sourceContext.text}
+        selection={
+          sourceContext.target && {
+            content: sourceContext.target.quote ?? sourceContext.target.snapshot,
+            startLine: sourceContext.target.startLine,
+            endLine: sourceContext.target.endLine,
           }
+        }
+        onComment={
+          sourceContext.target
+            ? () => startComment(sourceContext.target!)
+            : undefined
+        }
+      />
+    </ContextMenu>
+  );
+});
+/**
+ * 源码与 Diff 共用的选区右键菜单：复制选区、引用、侧边提问、评论与复制路径。
+ * 选「评论」后焦点要留给新建评论框，所以关闭菜单时不把焦点还给触发元素。
+ */
+function SelectionContextMenuContent({
+  ownerId,
+  path,
+  available,
+  copyText,
+  selection,
+  onComment,
+}: {
+  ownerId: string;
+  path: string;
+  available: boolean;
+  copyText: string;
+  selection: { content: string; startLine: number; endLine: number } | null;
+  onComment?: () => void;
+}) {
+  const { t } = useCoreMessages(),
+    app = useApplication(),
+    skipAutoFocus = useRef(false);
+  return (
+    <ContextMenuContent
+      className="w-48"
+      onCloseAutoFocus={(event) => {
+        if (skipAutoFocus.current) {
+          event.preventDefault();
+          skipAutoFocus.current = false;
+        }
+      }}
+    >
+      <ContextMenuItem
+        disabled={!copyText}
+        onSelect={() => {
+          if (copyText) void app.content.copy(copyText);
         }}
       >
-        <ContextMenuItem
-          disabled={!sourceContext.text}
-          onSelect={() => {
-            if (sourceContext.text) void app.content.copy(sourceContext.text);
-          }}
-        >
-          <IconCopy />
-          {t("sidePanel.browser.contextMenu.copy")}
-        </ContextMenuItem>
-        {sourceContext.target && available && (
-          <>
+        <IconCopy />
+        {t("sidePanel.browser.contextMenu.copy")}
+      </ContextMenuItem>
+      {selection && available && (
+        <>
+          <ContextMenuItem
+            onSelect={() =>
+              app.composer.addReference(ownerId, createFileLinesReference({ path, ...selection }))
+            }
+          >
+            <IconQuote />
+            {t("sidePanel.file.quoteSelection")}
+          </ContextMenuItem>
+          {app.sideChats.parentAvailable(ownerId) && (
             <ContextMenuItem
-              onSelect={() => {
-                if (!sourceContext.target) return;
-                app.composer.addReference(ownerId, fileReference(sourceContext.target));
-              }}
+              onSelect={() =>
+                void app.sideChats.open(ownerId, [createFileLinesReference({ path, ...selection })])
+              }
             >
-              <IconQuote />
-              {t("sidePanel.file.quoteSelection")}
+              <IconMessageCircle />
+              {t("chat.quote.askInSideChat")}
             </ContextMenuItem>
-            {app.sideChats.parentAvailable(ownerId) && (
-              <ContextMenuItem
-                onSelect={() => {
-                  if (!sourceContext.target) return;
-                  void app.sideChats.open(ownerId, [fileReference(sourceContext.target)]);
-                }}
-              >
-                <IconMessageCircle />
-                {t("chat.quote.askInSideChat")}
-              </ContextMenuItem>
-            )}
+          )}
+          {onComment && (
             <ContextMenuItem
               onSelect={() => {
-                if (!sourceContext.target) return;
-                skipSourceContextAutoFocusRef.current = true;
-                startComment(sourceContext.target);
+                skipAutoFocus.current = true;
+                onComment();
               }}
             >
               <IconMessagePlus />
               {t("sidePanel.file.commentSelection")}
             </ContextMenuItem>
-          </>
-        )}
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          onSelect={() => {
-            void app.content.copy(path);
-          }}
-        >
-          <IconClipboardCopy />
-          {t("sidePanel.file.copyPath")}
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+          )}
+        </>
+      )}
+      <ContextMenuSeparator />
+      <ContextMenuItem onSelect={() => void app.content.copy(path)}>
+        <IconClipboardCopy />
+        {t("sidePanel.file.copyPath")}
+      </ContextMenuItem>
+    </ContextMenuContent>
   );
-});
-function fileReference(target: RangeTarget) {
-  return createFileLinesReference({
-    path: target.path,
-    content: target.quote ?? target.snapshot,
-    startLine: target.startLine,
-    endLine: target.endLine,
-  });
 }
 function elementOf(node: Node) {
   return node instanceof Element ? node : node.parentElement;
@@ -780,7 +810,6 @@ function useSourceSyntax(path: string, text: string): SourceSyntax | null {
   return result?.path === path && result.text === text ? result.syntax : null;
 }
 
-/** diff 逐行着色：行里混排新旧两侧，只能每行独立高亮。 */
 /**
  * 跨挂载复用的 diff 派生结果，最近用过的若干份。审阅面板按视口窗口化，文件滚出视口就卸载，
  * 滚回来时不必在渲染里重算全文 diff、解析与着色。查找按字段比较，同一份内容通常是同一个字符串对象，比较几乎不花时间。
@@ -806,6 +835,7 @@ function lruCache<K extends Record<string, unknown>, V>() {
 const displayCache = lruCache<{ path: string; before: string | null; after: string | null; diff: string; whitespace: boolean; complete: boolean }, { display: string; parsed: ParsedDiffLine[] }>();
 const syntaxCache = lruCache<{ path: string; text: string }, SyntaxToken[][]>();
 
+/** diff 逐行着色：行里混排新旧两侧，只能每行独立高亮。 */
 function useSyntax(path: string, lines: readonly string[], enabled: boolean) {
   // 同一份内容着色过就同步取回，不先画一遍无着色再整表重画。
   const text = useMemo(() => (enabled ? lines.join("\n") : ""), [lines, enabled]);
@@ -826,103 +856,6 @@ function useSyntax(path: string, lines: readonly string[], enabled: boolean) {
     };
   }, [path, lines, text, enabled]);
   return cached ?? (tokens?.text === text ? tokens.value : null);
-}
-
-/**
- * 文件选区浮标：传送到 body 后按实测尺寸定位在选区上方，放不下翻到下方，
- * 横向夹在正文视口内；测量前隐藏。侧边对话不可用时连同分隔线不渲染。
- */
-export function FileQuoteMenu({
-  anchor,
-  bounds,
-  sideChat,
-  onClose,
-  onQuote,
-  onSideChat,
-  onComment,
-}: {
-  anchor: ViewportRect;
-  bounds: HorizontalBounds;
-  sideChat: boolean;
-  onClose(): void;
-  onQuote(): void;
-  onSideChat(): void;
-  onComment(): void;
-}) {
-  const { t } = useCoreMessages(),
-    menu = useRef<HTMLDivElement>(null),
-    [size, setSize] = useState<{ width: number; height: number } | null>(null);
-  useLayoutEffect(() => {
-    const rect = menu.current?.getBoundingClientRect();
-    if (rect) setSize({ width: rect.width, height: rect.height });
-  }, [sideChat]);
-  useEffect(() => {
-    // 浮标可见时 Esc 只关闭它；输入法组合中的 Esc 不处理，卸载时撤销监听
-    function key(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      event.preventDefault();
-      onClose();
-    }
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [onClose]);
-  const position = size
-    ? quoteMenuPosition({
-        anchor,
-        menu: size,
-        viewportWidth: window.innerWidth,
-        horizontalBounds: bounds,
-      })
-    : null;
-  const button =
-    "soft-ring focus-visible:soft-ring-active flex h-7 items-center px-2 text-xs text-foreground hover:bg-accent";
-  const separator = <span aria-hidden="true" className="my-1 w-px bg-border/70" />;
-  return createPortal(
-    <div
-      ref={menu}
-      data-file-quote-menu
-      role="toolbar"
-      aria-label={t("sidePanel.file.selectionActions")}
-      className="fixed z-50 flex select-none items-stretch overflow-hidden rounded-md border border-border bg-popover text-popover-foreground [box-shadow:var(--popover-shadow)]"
-      style={
-        position
-          ? { top: position.top, left: position.left }
-          : { visibility: "hidden", top: 0, left: 0 }
-      }
-    >
-      <button
-        type="button"
-        className={button}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={onQuote}
-      >
-        {t("sidePanel.file.quoteSelection")}
-      </button>
-      {separator}
-      {sideChat && (
-        <>
-          <button
-            type="button"
-            className={button}
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={onSideChat}
-          >
-            {t("chat.quote.askInSideChat")}
-          </button>
-          {separator}
-        </>
-      )}
-      <button
-        type="button"
-        className={button}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={onComment}
-      >
-        {t("sidePanel.file.commentSelection")}
-      </button>
-    </div>,
-    document.body,
-  );
 }
 
 const SELECTION_HINT_VISIBLE_MS = 2400;
@@ -978,7 +911,7 @@ export function SelectionRightClickHint({
       aria-live="polite"
       data-selection-right-click-hint
       className={
-        "pointer-events-none fixed z-40 select-none rounded-md border border-border/70 bg-popover/95 px-2 py-1 text-2xs text-muted-foreground backdrop-blur-xs transition-none [box-shadow:var(--popover-shadow)]" +
+        "pointer-events-none fixed z-40 select-none rounded-md border border-border bg-popover px-2 py-1 text-xs text-muted-foreground backdrop-blur-xs transition-none [box-shadow:var(--popover-shadow)]" +
         (leaving
           ? " animate-out fade-out-0 fill-mode-forwards"
           : position
@@ -1088,13 +1021,12 @@ function commentEndsAt(comment: ReviewComment, row: ParsedDiffLine) {
 function lineNumberClass(row: ParsedDiffLine) {
   if (row.kind === "add") return "text-success";
   if (row.kind === "remove") return "text-destructive";
-  return "text-muted-foreground/55";
+  return "text-tertiary";
 }
 
 // 复用的加号图标与行内评论按钮样式：仅在当前悬停/聚焦/选区终点行按需挂载单个按钮，避免数千行常驻隐藏按钮与重复 i18n 插值。
-const DIFF_PLUS_ICON = <IconPlus className="size-3" aria-hidden="true" />;
-const DIFF_ADD_BUTTON_BASE =
-  "soft-ring focus-visible:soft-ring-active absolute right-2 top-0 z-10 flex size-[1.125rem] touch-none items-center justify-center rounded bg-foreground text-background shadow-none hover:bg-foreground/90 hover:text-background";
+const DIFF_PLUS_ICON = <IconPlus aria-hidden="true" />;
+const DIFF_ADD_BUTTON_BASE = "absolute right-2 -top-[3px] z-10 touch-none";
 
 const DiffRowItem = memo(function DiffRowItem({
   index,
@@ -1150,8 +1082,8 @@ const DiffRowItem = memo(function DiffRowItem({
             {formattedLine}
           </span>
           {addLineLabel !== null && (
-            <button
-              type="button"
+            <Button
+              size="icon-xs"
               className={DIFF_ADD_BUTTON_BASE}
               aria-label={addLineLabel}
               onPointerDown={(e) => onStartDrag(e, index)}
@@ -1160,7 +1092,7 @@ const DiffRowItem = memo(function DiffRowItem({
               }}
             >
               {DIFF_PLUS_ICON}
-            </button>
+            </Button>
           )}
         </span>
         <code
@@ -1261,7 +1193,7 @@ const DiffRows = memo(function DiffRows({
   onCreateComment(target: RangeTarget, value: string): void;
   onCancelComment(): void;
 }) {
-  const { t } = useCoreMessages();
+  const { t, n } = useCoreMessages();
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const gutterStyle = useMemo<CSSProperties>(
@@ -1308,56 +1240,30 @@ const DiffRows = memo(function DiffRows({
   for (let index = safeStart; index < safeEnd; index += 1) {
     const row = rows[index]!;
     if (row.kind === "fold") {
-      const count = row.foldedLineCount ?? 0,
-        label = t("changes.diff.unmodifiedLines", { count });
+      const count = row.foldedLineCount ?? 0;
       rendered.push(
-        loadFullFiles && row.foldedRows?.length && row.foldId ? (
-          <button
-            key={index}
-            type="button"
-            className="soft-ring sticky left-0 flex min-w-full items-center gap-1.5 bg-muted/45 px-3 py-1 text-left font-sans text-2xs text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
-            aria-label={t("changes.diff.expandUnmodifiedLines", { count })}
-            onClick={() => onExpandFold(row.foldId!)}
-          >
-            {row.foldDirection === "up" ? (
-              <IconChevronsUp className="size-3 shrink-0" />
-            ) : row.foldDirection === "down" ? (
-              <IconChevronsDown className="size-3 shrink-0" />
-            ) : (
-              <IconSelector className="size-3 shrink-0" />
-            )}
-            {label}
-          </button>
-        ) : (
-          <div
-            key={index}
-            className="sticky left-0 min-w-full bg-muted/45 px-3 py-1 font-sans text-2xs text-muted-foreground"
-          >
-            {label}
-          </div>
-        ),
+        <DiffFoldRow
+          key={index}
+          className="sticky left-0 min-w-full"
+          label={t("changes.diff.unmodifiedLines", { count: n(count) })}
+          direction={row.foldDirection}
+          expandLabel={t("changes.diff.expandUnmodifiedLines", { count: n(count) })}
+          onExpand={loadFullFiles && row.foldedRows?.length && row.foldId ? () => onExpandFold(row.foldId!) : undefined}
+        />,
       );
       continue;
     }
     if (row.kind === "meta") {
       rendered.push(
-        <div
-          key={index}
-          className={
-            "flex px-3 py-0.5 italic text-muted-foreground/70 " +
-            (wordWrap
-              ? "w-full whitespace-pre-wrap break-words"
-              : "w-full min-w-max whitespace-pre")
-          }
-        >
+        <DiffMetaRow key={index} className={wordWrap ? "w-full whitespace-pre-wrap break-words" : "w-full min-w-max whitespace-pre"}>
           {row.metaKind ? t("changes.diff." + row.metaKind) : row.text || " "}
-        </div>,
+        </DiffMetaRow>,
       );
       continue;
     }
     const inRange = activeStart >= 0 && index >= activeStart && index <= activeEnd;
     const showAddButton =
-      reviewCommentSidesForDiffKind(row.kind).length > 0 &&
+      reviewCommentSideForDiffKind(row.kind) !== undefined &&
       (hasDragRange
         ? endpoint === index
         : endpoint === index || hoveredIndex === index || focusedIndex === index);
@@ -1511,7 +1417,7 @@ export const DiffContent = memo(function DiffContent({
   );
   const words = useMemo(
       () =>
-        options.wordDiffs && display.length <= MAX_DIFF_PARSE_BYTES
+        options.wordDiffs && display.length <= MAX_DIFF_PARSE_CHARS
           ? wordSegments(rows)
           : new Map(),
       [rows, display, options.wordDiffs],
@@ -1606,10 +1512,7 @@ export const DiffContent = memo(function DiffContent({
   const dragStartRef = useRef(drag.start);
   dragStartRef.current = drag.start;
   useEffect(() => {
-    if (!visible) {
-      drag.cancel();
-      setSelected(null);
-    }
+    if (!visible) setSelected(null);
   }, [visible]);
   const onExpandFold = useCallback((foldId: string) => {
     setFolds((current) => new Set([...current, foldId]));
@@ -1704,7 +1607,6 @@ export const DiffContent = memo(function DiffContent({
     bounds: HorizontalBounds;
     canComment: boolean;
   } | null>(null);
-  const skipDiffContextAutoFocusRef = useRef(false);
   // 解析当前 Diff 选区的文本、起止行号、可评论范围与视口定位，供右键菜单与弱悬浮提示共用。
   const readDiffSelection = useCallback(() => {
     const container = root.current;
@@ -1897,6 +1799,7 @@ export const DiffContent = memo(function DiffContent({
               rows={rows}
               mergedRows={mergedRows}
               formattedLines={formattedLines}
+              digits={digits}
               commentsByIndex={commentsByIndex}
               wordWrap={options.wordWrap}
               loadFullFiles={options.loadFullFiles}
@@ -1931,88 +1834,30 @@ export const DiffContent = memo(function DiffContent({
           )}
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent
-        className="w-48"
-        onCloseAutoFocus={(event) => {
-          if (skipDiffContextAutoFocusRef.current) {
-            event.preventDefault();
-            skipDiffContextAutoFocusRef.current = false;
-          }
-        }}
-      >
-        <ContextMenuItem
-          disabled={!diffContext.text}
-          onSelect={() => {
-            if (diffContext.text) void app.content.copy(diffContext.text);
-          }}
-        >
-          <IconCopy />
-          {t("sidePanel.browser.contextMenu.copy")}
-        </ContextMenuItem>
-        {diffContext.text &&
-          available &&
-          diffContext.startLine !== null &&
-          diffContext.endLine !== null && (
-            <>
-              <ContextMenuItem
-                onSelect={() => {
-                  app.composer.addReference(
-                    ownerId,
-                    createFileLinesReference({
-                      path,
-                      content: diffContext.text,
-                      startLine: diffContext.startLine!,
-                      endLine: diffContext.endLine!,
-                    }),
-                  );
-                }}
-              >
-                <IconQuote />
-                {t("sidePanel.file.quoteSelection")}
-              </ContextMenuItem>
-              {app.sideChats.parentAvailable(ownerId) && (
-                <ContextMenuItem
-                  onSelect={() => {
-                    const reference = createFileLinesReference({
-                      path,
-                      content: diffContext.text,
-                      startLine: diffContext.startLine!,
-                      endLine: diffContext.endLine!,
-                    });
-                    void app.sideChats.open(ownerId, [reference]);
-                  }}
-                >
-                  <IconMessageCircle />
-                  {t("chat.quote.askInSideChat")}
-                </ContextMenuItem>
-              )}
-              {diffContext.commentRange && (
-                <ContextMenuItem
-                  onSelect={() => {
-                    if (!diffContext.commentRange) return;
-                    skipDiffContextAutoFocusRef.current = true;
-                    latestPick.current(
-                      diffContext.commentRange.start,
-                      diffContext.commentRange.end,
-                    );
-                  }}
-                >
-                  <IconMessagePlus />
-                  {t("sidePanel.file.commentSelection")}
-                </ContextMenuItem>
-              )}
-            </>
-          )}
-        <ContextMenuSeparator />
-        <ContextMenuItem
-          onSelect={() => {
-            void app.content.copy(path);
-          }}
-        >
-          <IconClipboardCopy />
-          {t("sidePanel.file.copyPath")}
-        </ContextMenuItem>
-      </ContextMenuContent>
+      <SelectionContextMenuContent
+        ownerId={ownerId}
+        path={path}
+        available={available}
+        copyText={diffContext.text}
+        selection={
+          diffContext.text && diffContext.startLine !== null && diffContext.endLine !== null
+            ? {
+                content: diffContext.text,
+                startLine: diffContext.startLine,
+                endLine: diffContext.endLine,
+              }
+            : null
+        }
+        onComment={
+          diffContext.commentRange
+            ? () =>
+                latestPick.current(
+                  diffContext.commentRange!.start,
+                  diffContext.commentRange!.end,
+                )
+            : undefined
+        }
+      />
       {diffHint && visible && available && (
         <SelectionRightClickHint
           key={diffHint.key}
@@ -2067,56 +1912,103 @@ function buildSideBySidePairs(rows: readonly ParsedDiffLine[]): SplitDiffEntry[]
   return result;
 }
 
+type DiffTextSegment = { text: string; className?: string; changed?: boolean };
+
 function renderDiffLineText(
   text: string,
-  segments: readonly { text: string; className?: string; changed?: boolean }[] | undefined,
+  segments: readonly DiffTextSegment[] | undefined,
   kind: ParsedDiffLine["kind"],
   searchQuery: string,
 ) {
+  // 命中区间按整行文本计算，再按着色分段切开，命中行保留语法色与词级底色
+  const ranges: [number, number][] = [];
   if (searchQuery) {
     const lower = text.toLocaleLowerCase();
     const needle = searchQuery.toLocaleLowerCase();
-    if (lower.includes(needle)) {
-      const parts: ReactNode[] = [];
-      let cursor = 0;
-      let hit = lower.indexOf(needle, cursor);
-      while (hit !== -1) {
-        if (hit > cursor) parts.push(text.slice(cursor, hit));
-        parts.push(
-          <mark key={hit} className="rounded-xs bg-warning/35 text-foreground">
-            {text.slice(hit, hit + needle.length)}
-          </mark>,
-        );
-        cursor = hit + needle.length;
-        hit = lower.indexOf(needle, cursor);
-      }
-      if (cursor < text.length) parts.push(text.slice(cursor));
-      return parts;
-    }
+    for (let hit = lower.indexOf(needle); hit !== -1; hit = lower.indexOf(needle, hit + needle.length))
+      ranges.push([hit, hit + needle.length]);
   }
-  if (!segments) return text || "\u00a0";
+  if (!segments && !ranges.length) return text || "\u00a0";
   const wordBg =
     kind === "add"
       ? "review-diff-word-add"
       : kind === "remove"
         ? "review-diff-word-remove"
         : "";
-  return segments.map((seg, i) => (
-    <span
-      key={i}
-      className={
-        (seg.className ?? "") + (seg.changed && wordBg ? " " + wordBg : "")
-      }
+  let offset = 0;
+  const parts: readonly DiffTextSegment[] = segments ?? [{ text }];
+  return parts.map((seg, i) => {
+    const start = offset,
+      end = start + seg.text.length,
+      pieces: ReactNode[] = [];
+    offset = end;
+    let cursor = start;
+    for (const [from, to] of ranges) {
+      const a = Math.max(from, cursor),
+        b = Math.min(to, end);
+      if (a >= b) continue;
+      if (a > cursor) pieces.push(seg.text.slice(cursor - start, a - start));
+      pieces.push(
+        <mark key={a} className="rounded-xs bg-warning/35 text-foreground">
+          {seg.text.slice(a - start, b - start)}
+        </mark>,
+      );
+      cursor = b;
+    }
+    if (cursor < end) pieces.push(seg.text.slice(cursor - start));
+    return (
+      <span
+        key={i}
+        className={
+          (seg.className ?? "") + (seg.changed && wordBg ? " " + wordBg : "")
+        }
+      >
+        {pieces}
+      </span>
+    );
+  });
+}
+
+/** 折叠行：统一与双栏两种视图共用；可展开时是按钮，否则只是文字。 */
+function DiffFoldRow({
+  label,
+  expandLabel,
+  direction,
+  onExpand,
+  className,
+}: {
+  label: string;
+  expandLabel: string;
+  direction: ParsedDiffLine["foldDirection"];
+  onExpand?: () => void;
+  className: string;
+}) {
+  const base = "bg-muted/45 px-3 py-1 font-sans text-xs text-muted-foreground " + className;
+  if (!onExpand) return <div className={base}>{label}</div>;
+  const Icon = direction === "up" ? IconChevronsUp : direction === "down" ? IconChevronsDown : IconSelector;
+  return (
+    <button
+      type="button"
+      className={"focus-ring flex items-center gap-1.5 text-left hover:text-foreground " + base}
+      aria-label={expandLabel}
+      onClick={onExpand}
     >
-      {seg.text}
-    </span>
-  ));
+      <Icon className="size-3 shrink-0" />
+      {label}
+    </button>
+  );
+}
+
+/** diff 里的说明行（如二进制文件、权限变更）：自然语言，用正文字体。 */
+function DiffMetaRow({ className = "", children }: { className?: string; children: ReactNode }) {
+  return <div className={"flex px-3 py-0.5 font-sans text-xs italic text-tertiary " + className}>{children}</div>;
 }
 
 const SplitDiffRows = memo(function SplitDiffRows({
   rows,
   mergedRows,
   formattedLines,
+  digits,
   commentsByIndex,
   wordWrap,
   loadFullFiles,
@@ -2127,6 +2019,7 @@ const SplitDiffRows = memo(function SplitDiffRows({
   rows: readonly ParsedDiffLine[];
   mergedRows: readonly (readonly { text: string; className: string; changed: boolean }[])[];
   formattedLines: readonly string[];
+  digits: number;
   commentsByIndex: ReadonlyMap<number, readonly ReviewComment[]>;
   wordWrap: boolean;
   loadFullFiles: boolean;
@@ -2136,6 +2029,7 @@ const SplitDiffRows = memo(function SplitDiffRows({
 }) {
   const { t, n } = useCoreMessages();
   const pairs = useMemo(() => buildSideBySidePairs(rows), [rows]);
+  const gutterStyle = useMemo<CSSProperties>(() => ({ width: `calc(${digits}ch + 1.5rem)` }), [digits]);
   const codeClass = wordWrap
     ? "text-selectable min-w-0 flex-1 whitespace-pre-wrap break-words pr-2"
     : "text-selectable min-w-0 flex-1 whitespace-pre pr-2";
@@ -2146,30 +2040,21 @@ const SplitDiffRows = memo(function SplitDiffRows({
           const { row, index } = entry.full;
           if (row.kind === "fold") {
             const count = row.foldedLineCount ?? 0;
-            const label = t("changes.diff.unmodifiedLines", { count: n(count) });
-            return loadFullFiles && row.foldedRows?.length && row.foldId ? (
-              <button
+            return (
+              <DiffFoldRow
                 key={`fold-${index}`}
-                type="button"
-                className="flex w-full items-center gap-2 border-y border-border/40 bg-muted/35 px-3 py-1 text-left font-sans text-2xs text-muted-foreground hover:bg-accent/60 hover:text-foreground"
-                onClick={() => onExpandFold(row.foldId!)}
-              >
-                <IconSelector className="size-3 shrink-0" />
-                <span>{label}</span>
-              </button>
-            ) : (
-              <div
-                key={`fold-${index}`}
-                className="border-y border-border/40 bg-muted/35 px-3 py-1 font-sans text-2xs text-muted-foreground"
-              >
-                {label}
-              </div>
+                className="w-full"
+                label={t("changes.diff.unmodifiedLines", { count: n(count) })}
+                direction={row.foldDirection}
+                expandLabel={t("changes.diff.expandUnmodifiedLines", { count: n(count) })}
+                onExpand={loadFullFiles && row.foldedRows?.length && row.foldId ? () => onExpandFold(row.foldId!) : undefined}
+              />
             );
           }
           return (
-            <div key={`full-${index}`} className="bg-muted/30 px-3 py-0.5 text-2xs italic text-muted-foreground/75">
+            <DiffMetaRow key={`full-${index}`}>
               {row.metaKind ? t("changes.diff." + row.metaKind) : row.text || " "}
-            </div>
+            </DiffMetaRow>
           );
         }
         const left = entry.left;
@@ -2192,7 +2077,7 @@ const SplitDiffRows = memo(function SplitDiffRows({
                       : "")
                 }
               >
-                <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/55">
+                <span className="shrink-0 select-none pr-2 text-right tabular-nums text-tertiary" style={gutterStyle}>
                   {left ? formattedLines[left.index] : ""}
                 </span>
                 <code className={codeClass}>
@@ -2217,7 +2102,7 @@ const SplitDiffRows = memo(function SplitDiffRows({
                       : "")
                 }
               >
-                <span className="w-10 shrink-0 select-none pr-2 text-right tabular-nums text-muted-foreground/55">
+                <span className="shrink-0 select-none pr-2 text-right tabular-nums text-tertiary" style={gutterStyle}>
                   {right ? formattedLines[right.index] : ""}
                 </span>
                 <code className={codeClass}>

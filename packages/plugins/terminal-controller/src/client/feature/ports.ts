@@ -4,7 +4,7 @@ export interface TerminalTabIdentity {
   readonly sessionId: string;
   readonly contentId: string;
 }
-/** 两框架共用资源管理器的窄端口，所有 IO 仍由原 SDK 与本插件模型执行。 */
+/** 终端会话管理器对外部依赖的接口：翻译、日志、快捷键、打开链接与宿主终端的打开、关闭、保留。 */
 export interface TerminalPorts {
   t(key: string, named?: Record<string, unknown>): string;
   logger: {
@@ -19,5 +19,5 @@ export interface TerminalPorts {
     signal: AbortSignal,
   ): Promise<TerminalView>;
   closeTerminal(tab: TerminalTabIdentity): Promise<void>;
-  retainTerminals(tabs: readonly TerminalTabIdentity[]): Promise<void>;
+  retainTerminals(tabs: readonly TerminalTabIdentity[]): void;
 }

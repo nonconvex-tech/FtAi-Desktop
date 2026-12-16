@@ -64,7 +64,7 @@ export function MentionEditor({
   const active = selected < plugins.length ? selected : 0
   useLayoutEffect(() => {
     editor.renderEditor(latest.current)
-    if (autoFocus) editor.focusTextareaAt(latest.current.length)
+    if (autoFocus) editor.focusEditorAt(latest.current.length)
     // 只在挂载时绘制与聚焦；之后的外部改值由下面的 sync 跟随。
   }, [editor])
   useLayoutEffect(() => {
@@ -79,7 +79,7 @@ export function MentionEditor({
   function update(next: string, caret: number) {
     latest.current = next
     onChange(next)
-    editor.focusTextareaAt(caret)
+    editor.focusEditorAt(caret)
   }
   /** 光标前是 `@查询词`（行首或空白之后）就打开插件联想，范围记下来供替换。 */
   function syncMention(current = latest.current) {
@@ -221,7 +221,7 @@ export function MentionEditor({
         aria-label={t('chat.message.editMessage')}
         className={cn(
           'react-mention-editor chat-input-typography min-h-[56px] max-h-60 overflow-y-auto overscroll-contain whitespace-pre-wrap px-3.5 pt-3 pb-1 text-foreground outline-none',
-          disabled && 'cursor-not-allowed opacity-60',
+          disabled && 'opacity-60',
         )}
         onInput={input}
         onKeyDown={keydown}
@@ -276,7 +276,7 @@ export function MentionEditor({
               type="button"
               role="option"
               aria-selected={index === active}
-              className={cn('react-mention-editor-item', index === active && 'bg-accent/80')}
+              className={cn('react-mention-editor-item', index === active && 'bg-accent')}
               onMouseEnter={() => setSelected(index)}
               onClick={() => apply(plugin)}
             >
@@ -285,7 +285,7 @@ export function MentionEditor({
               </span>
               <span className="flex min-w-0 flex-1 items-baseline gap-3">
                 <span className="min-w-0 flex-1 truncate text-xs font-medium">{plugin.label}</span>
-                <span className="min-w-0 flex-1 truncate text-right text-2xs text-muted-foreground">{plugin.description}</span>
+                <span className="min-w-0 flex-1 truncate text-right text-xs text-muted-foreground">{plugin.description}</span>
               </span>
             </button>
           ))}

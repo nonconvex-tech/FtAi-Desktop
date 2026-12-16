@@ -43,10 +43,13 @@
   --color-sidebar-row-fill-strong: var(--sidebar-row-fill-strong);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --shadow-popover: var(--popover-shadow);
+  --color-success-foreground: var(--success-foreground);
 
   /* 统一中性文本与图标层级 Token（对齐 Codex 默认主题） */
-  --color-text-secondary: var(--text-secondary);
-  --color-text-tertiary: var(--text-tertiary);
+  /* 文字层级色只给文字用：text-secondary、text-tertiary 只生成文字颜色，不生成同名底色，也不会误取 --secondary 这个底色。 */
+  --text-color-secondary: var(--text-secondary);
+  --text-color-tertiary: var(--text-tertiary);
   --color-icon-primary: var(--icon-primary);
   --color-icon-secondary: var(--icon-secondary);
   --color-icon-tertiary: var(--icon-tertiary);
@@ -58,23 +61,17 @@
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
 
-  /* 介于 text-xs(12px) 与 text-[10px] 之间的辅助字号，用于路径/元信息等次级文本 */
-  --text-2xs: 11px;
-  --text-2xs--line-height: 1.35;
-
-  /* 最小档字号：徽标计数、增删行数等超小元信息（低于此请勿再缩） */
-  --text-3xs: 10px;
-  --text-3xs--line-height: 1.3;
-
-  /* 侧栏/导航专用字号：对齐 Codex 桌面端侧栏的 14px / 20px。
-     与 text-sm 同值但语义不同：导航密度域统一从这里取值，勿在主内容区使用 */
-  --text-nav: 14px;
-  --text-nav--line-height: 1.25rem;
-
-  /* 输入框控件字号：composer 工具条与新对话页项目栏的按钮文字，
-     对齐 Codex 输入框按钮的 13px / 18px。与 text-nav 语义不同，不互相借用。 */
-  --text-composer: 13px;
-  --text-composer--line-height: 1.125rem;
+  /* 界面字号只有四档，取 Codex 桌面端的取值：
+     xs 12px 说明与元信息，sm 13px 控件、菜单与列表默认，base 14px 侧栏与正文，lg 16px 小标题。
+     不再有 10px、11px，也不另起同值的语义别名。 */
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-base: 14px;
+  --text-base--line-height: 20px;
+  --text-lg: 16px;
+  --text-lg--line-height: 24px;
 
   /* 对话流正文字号：对应 Codex Desktop 默认 14px / 1.625 行高。 */
   --text-chat: var(--chat-font-size);
@@ -128,11 +125,9 @@
   --document-paper-background: #fff;
   --dialog-overlay: rgb(0 0 0 / 25%);
   /* 图片灯箱（UI-STYLE-GUIDE「附件缩略图与图片灯箱」）：对齐 Claude Code，两个主题都是深色遮罩，
-     控件与说明画成浅色，所以不在 .dark 里另设。 */
+     说明文字画成浅色，所以不在 .dark 里另设；控件放在 dark 作用域里，直接用深色主题的 ghost 按钮。 */
   --lightbox-backdrop: rgb(0 0 0 / 80%);
   --lightbox-fg: rgb(255 255 255 / 78%);
-  --lightbox-fg-hover: rgb(255 255 255);
-  --lightbox-control-hover-bg: rgb(255 255 255 / 12%);
   --lightbox-image-radius: 0.5rem;
   /* 轨迹缩略图的悬停预览卡：宽度固定，图按比例缩放、过高时限高居中。 */
   --image-peek-width: 20rem;
@@ -366,13 +361,12 @@
   --settings-row-hover-surface: rgb(0 0 0 / 3%);
 
   /* 只读用量指标的进度条（额度页）：4px 纤细现代进度条。 */
-  --settings-meter-height: 0.25rem;
-  --settings-meter-track-bg: rgb(0 0 0 / 8%);
+  --progress-height: 0.25rem;
+  --progress-track: rgb(0 0 0 / 8%);
   /* 设置页内按钮/输入/键帽/快速填写胶囊边界与激活对比度 token，确保深浅双主题统一清晰。 */
   --settings-control-border: rgb(0 0 0 / 12%);
   --settings-control-border-hover: rgb(0 0 0 / 20%);
   --settings-control-hover-bg: rgb(0 0 0 / 3.5%);
-  --settings-switch-off-bg: rgb(0 0 0 / 14%);
   --settings-active-accent-fg: var(--primary);
   --settings-active-accent-bg: color-mix(in oklch, var(--primary) 9%, transparent);
   --settings-active-accent-border: color-mix(in oklch, var(--primary) 50%, transparent);
@@ -492,6 +486,7 @@
   --destructive-foreground: oklch(1 0 0);
   /* 状态语义色浅色版：兼顾浅底文字可读性与清晰色相；指示灯圆点另取下方 --status-* 亮色档 */
   --success: oklch(0.575 0.15 156);
+  --success-foreground: oklch(1 0 0);
   --warning: oklch(0.555 0.163 48.998);
   --info: oklch(0.488 0.243 264.376);
   /* 状态指示灯（6~10px 圆点与图标角标，浅色版） */
@@ -561,9 +556,9 @@
   --border: color-mix(in oklab, var(--foreground) 8%, transparent);
   --border-heavy: color-mix(in oklab, var(--foreground) 12%, transparent);
   --border-light: color-mix(in oklab, var(--foreground) 5%, transparent);
-  --input: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --input: color-mix(in oklab, var(--foreground) 12%, transparent);
   /* 浅色下沿用原 --input 取值，观感不变；暗色单独收敛，见 .dark 分支。 */
-  --switch-track: color-mix(in oklab, var(--foreground) 8%, transparent);
+  --switch-track: rgb(0 0 0 / 14%);
   /* 推理强度滑杆的白色滑块：0.5px 描边勾出边界，再加一圈轻投影，压在浅色轨道与 primary 填充上都看得清。 */
   --effort-slider-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 12%), 0 0 2px rgb(0 0 0 / 10%);
   --ring: oklch(0.585 0.2 257);
@@ -592,7 +587,6 @@
   --sidebar-row-fill: color-mix(in oklab, var(--foreground) 4.5%, transparent);
   --sidebar-row-fill-strong: color-mix(in oklab, var(--foreground) 7.5%, transparent);
   --sidebar-border: color-mix(in oklab, var(--foreground) 8%, transparent);
-  --sidebar-ring: oklch(0.585 0.2 257);
   --sidebar-ring: oklch(0.585 0.2 257);
 }
 
@@ -629,11 +623,10 @@
   --settings-segmented-thumb-bg: #2d2d2d;
   /* 暗色下浅投影不可见，选中段改为靠极细浅边与深阴影形成浮起感。 */
   --settings-segmented-thumb-shadow: 0 0 0 0.5px rgb(255 255 255 / 10%), 0 1px 2px rgb(0 0 0 / 45%);
-  --settings-meter-track-bg: rgb(255 255 255 / 10%);
+  --progress-track: rgb(255 255 255 / 10%);
   --settings-control-border: rgb(255 255 255 / 15%);
   --settings-control-border-hover: rgb(255 255 255 / 24%);
   --settings-control-hover-bg: rgb(255 255 255 / 6%);
-  --settings-switch-off-bg: rgb(255 255 255 / 18%);
   /* 深色下激活态蓝字提亮，解决标准 primary 贴深灰卡片发闷看不清的问题。 */
   --settings-active-accent-fg: oklch(0.79 0.12 257);
   --settings-active-accent-bg: color-mix(in oklch, var(--primary) 22%, transparent);
@@ -731,6 +724,7 @@
   --transcript-thumb-hover-border: color-mix(in oklab, rgb(255 255 255) 26%, transparent);
   /* 状态语义色暗色版：取 300 档，深底上保持同等对比 */
   --success: oklch(0.845 0.143 164.978);
+  --success-foreground: oklch(0.2 0 0);
   --warning: oklch(0.879 0.169 91.605);
   --info: oklch(0.809 0.105 251.813);
   /* 状态指示灯（深色版；idle 取不透明中灰，在半透明深灰与纯黑侧栏上均清晰且不透底层线条） */
@@ -767,11 +761,11 @@
   --border: oklch(1 0 0 / 8%);
   --border-heavy: oklch(1 0 0 / 16%);
   --border-light: oklch(1 0 0 / 4%);
-  --input: oklch(1 0 0 / 14%);
+  --input: oklch(1 0 0 / 15%);
   /* 关闭态轨道从 24% 降到 14%：24% 叠在设置卡片上实测 L=0.510，是整张卡片里最亮的
      元素，比标题文字之外的任何东西都抢眼。关闭态应当是收敛的，亮度留给打开态的
      primary 蓝。仍用白 scrim 而非固定色，才能同时贴合卡片与页底两种深浅。 */
-  --switch-track: oklch(1 0 0 / 14%);
+  --switch-track: rgb(255 255 255 / 18%);
   --effort-slider-thumb-shadow: 0 0 0 0.5px rgb(0 0 0 / 40%), 0 0 2px rgb(0 0 0 / 30%);
   --ring: oklch(0.62 0.2 257);
   --chart-1: oklch(0.488 0.243 264.376);
@@ -917,16 +911,28 @@ html.theme-no-transition *::after {
   transition: none !important;
 }
 
+/* 侧栏底色与主区不同，悬停与按下要用侧栏自己的那一档：在侧栏范围内把 accent 换成侧栏行的强调底色，
+   侧栏里的按钮、菜单触发器直接用 ghost，不再逐个写 hover:bg-sidebar-row-fill-*。弹出的菜单门户到 body，不受影响。 */
+[data-sidebar="sidebar"] {
+  --accent: var(--sidebar-row-fill-strong);
+}
+
 /* 全局禁止文本选择（后续按需对特定区域放开 user-select: text） */
 *, *::before, *::after {
   -webkit-user-select: none !important;
   user-select: none !important;
-  cursor: default !important;
 }
 
-/* 输入控件恢复文本光标 */
-input, textarea, [contenteditable="true"] {
-  cursor: text !important;
+/* 原生应用习惯：一律箭头光标，输入控件用文本光标。放在 base 层、不加 !important，
+   调整宽度、拖拽等确需别的光标时，工具类（cursor-col-resize 等）或组件样式直接覆盖即可；不要写 cursor-pointer。 */
+@layer base {
+  *, *::before, *::after {
+    cursor: default;
+  }
+
+  input, textarea, [contenteditable="true"] {
+    cursor: text;
+  }
 }
 
 input[type="number"] {
@@ -967,7 +973,7 @@ input[type="number"] {
 /* Markdown 链接在消息正文与富文本输入框中使用同一套可点击样式。 */
 .markdown-resource-link {
   color: var(--primary);
-  cursor: pointer !important;
+  cursor: pointer;
   border-radius: 0.25rem;
   font-weight: 500;
   text-decoration: none;
@@ -1002,6 +1008,20 @@ input[type="number"] {
 }
 @utility soft-ring-active {
   outline-color: color-mix(in oklch, var(--ring) 15%, transparent);
+}
+
+/* 常规写法：键盘聚焦时显示柔和聚焦环。soft-ring 与 soft-ring-active 只留给要在别的状态
+   （如 group-focus-visible、focus-within）点亮的少数场合。 */
+@utility focus-ring {
+  outline: 2px solid transparent;
+  outline-offset: 0;
+  transition:
+    outline-color 150ms ease,
+    box-shadow 150ms ease;
+
+  &:focus-visible {
+    outline-color: color-mix(in oklch, var(--ring) 15%, transparent);
+  }
 }
 
 /* 标题栏各分区消费共享控制行 top 与 bottom padding，分区边框仍可延伸到窗口顶端。 */
@@ -1136,7 +1156,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   position: absolute;
   top: var(--app-shell-window-control-center);
   left: max(
-    calc(var(--app-shell-rail-width) + var(--app-shell-context-width)),
+    var(--app-shell-context-width),
     var(--app-shell-window-navigation-end)
   );
   right: var(--app-shell-page-gutter);
@@ -1245,7 +1265,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   -webkit-app-region: initial;
   app-region: initial;
 }
-.react-shell-context[data-available="false"] { visibility: hidden; }
 .react-shell[data-window-focused="false"] .window-navigation-control { color: var(--muted-foreground); }
 .react-shell-window-menu {
   height: var(--window-controls-height);
@@ -1629,13 +1648,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
       animation: none;
     }
   }
-}
-
-/* 新功能引导卡片：主色底、白字，要从界面里跳出来，所以不用 popover 的中性底。 */
-.feature-tip-card {
-  background: var(--primary);
-  color: var(--primary-foreground);
-  box-shadow: var(--popover-shadow);
 }
 
 /* 引导指着的入口：图标转主色，垫一层淡主色底，内圈一道主色描边呼吸；减少动态效果时描边不动。
@@ -2064,7 +2076,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 
 .settings-row-link:focus-visible {
-  outline-color: color-mix(in oklch, var(--ring) 15%, transparent);
+  @apply soft-ring-active;
 }
 
 .settings-row-description {
@@ -2100,8 +2112,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   min-width: var(--settings-row-control-min-width);
 }
 
-/* 只读用量指标的进度条。填充比例与语义色由调用方通过两个自定义属性给出，
-   而不是按档位派生 class：额度页只有一处消费，多一层映射只会让阈值散在两处。 */
 /* 开源许可全文：整页唯一的容器，随页面一起滚动而不是在块内滚动——许可页的形态对齐
    参考实现（Codex 的「打开源许可证」），一份文档从头读到尾，块内滚动会把声明切成
    一个需要单独操作的小窗口。字号与字体族由调用方用 text-xs / font-mono 给出，
@@ -2113,36 +2123,37 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   padding: var(--settings-form-padding);
 }
 
-.settings-meter {
-  height: var(--settings-meter-height);
+/* 进度条（Progress 组件）。填充比例与语义色由组件写进 --progress-value、--progress-color，颜色缺省为主色。 */
+.ui-progress {
+  height: var(--progress-height);
   overflow: hidden;
   border-radius: 9999px;
-  background: var(--settings-meter-track-bg);
+  background: var(--progress-track);
 }
 
-.settings-meter-fill {
+.ui-progress-fill {
   display: block;
-  width: var(--settings-meter-value);
+  width: var(--progress-value);
   height: 100%;
   border-radius: inherit;
-  background: var(--settings-meter-color);
+  background: var(--progress-color, var(--primary));
   transition: width 220ms var(--app-motion-ease), background-color 220ms ease;
 }
 
 /* 总量未知：一段填充循环滚动，只表示还在进行。不填固定比例，那看起来像卡住的进度。 */
-.settings-meter.is-indeterminate {
+.ui-progress.is-indeterminate {
   position: relative;
 }
 
-.settings-meter.is-indeterminate .settings-meter-fill {
+.ui-progress.is-indeterminate .ui-progress-fill {
   position: absolute;
   inset-block: 0;
   left: 0;
   width: 40%;
-  animation: settings-meter-slide 1.4s ease-in-out infinite;
+  animation: progress-slide 1.4s ease-in-out infinite;
 }
 
-@keyframes settings-meter-slide {
+@keyframes progress-slide {
   from {
     transform: translateX(-100%);
   }
@@ -2153,7 +2164,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .settings-meter.is-indeterminate .settings-meter-fill {
+  .ui-progress.is-indeterminate .ui-progress-fill {
     width: 100%;
     opacity: 0.5;
     animation: none;
@@ -2208,12 +2219,9 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   margin-bottom: 0.375rem;
 }
 
+/* 尺寸走 Button 的 xs 档；这里只把按钮的内边距抵回去，让文字与标题左对齐，并用次级文字色。 */
 .settings-page-back-button {
   margin-left: -0.5rem;
-  height: 1.625rem;
-  gap: 0.3125rem;
-  padding-inline: 0.5rem;
-  font-size: 0.78125rem;
   color: var(--muted-foreground);
 }
 
@@ -2241,91 +2249,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 :is(.settings-page, .feature-page, [data-capability-center]) .settings-row-title {
   font-size: 0.84375rem;
   line-height: 1.25rem;
-}
-
-/* 设置页、功能页与能力中心内按钮保持全胶囊圆角，字号退半档至 12.5px，轮廓边框对比度更利落。 */
-:is(.settings-page, .feature-page, [data-capability-center]) :is(
-  .settings-row-control,
-  .settings-group-header,
-  .page-heading-actions,
-  .settings-list-actions,
-  .settings-page-footer,
-  .settings-quota-top,
-  .settings-network-test-bar,
-  .settings-network-form-footer,
-  .settings-editor-footer,
-  .settings-card,
-  .cap-grid
-) button:not([role="switch"]):not([role="combobox"]):not([data-keybinding-recorder]):not(.settings-quick-fill-pill):not(.feature-conv-trigger):not(.feature-stat-btn):not(.cap-update-btn):not(.cap-code-chip):not(.cap-inline-link):not(.cap-segmented-item):not(.cap-version-more):not(.cap-stat-copy):not(.ui-segmented-item):not(.ui-search-clear) {
-  font-size: 0.78125rem;
-}
-
-:is(.settings-page, .feature-page, [data-capability-center]) :is(
-  .settings-row-control,
-  .settings-group-header,
-  .page-heading-actions,
-  .settings-list-actions,
-  .settings-page-footer,
-  .settings-quota-top,
-  .settings-network-test-bar,
-  .settings-network-form-footer,
-  .settings-card,
-  .cap-grid
-) button.border-input {
-  border-color: var(--settings-control-border);
-  box-shadow: none;
-}
-
-:is(.settings-page, .feature-page, [data-capability-center]) :is(
-  .settings-row-control,
-  .settings-group-header,
-  .page-heading-actions,
-  .settings-list-actions,
-  .settings-page-footer,
-  .settings-quota-top,
-  .settings-network-test-bar,
-  .settings-network-form-footer,
-  .settings-card,
-  .cap-grid
-) button.border-input:hover:not(:disabled) {
-  border-color: var(--settings-control-border-hover);
-  background-color: var(--settings-control-hover-bg);
-}
-
-/* 三类页面内开关统一收精为 36×20：Tailwind v4 的 translate-x-5 生成独立 translate 属性而非 transform，
-   此处必须显式覆写 translate 并置 transform: none，防止开启态滑块叠加位移溢出轨道。 */
-:is(.settings-page, .feature-page, [data-capability-center]) button[role="switch"] {
-  width: 2.25rem;
-  height: 1.25rem;
-  padding: 2px;
-  border: 0;
-}
-
-:is(.settings-page, .feature-page, [data-capability-center]) button[role="switch"][aria-checked="false"] {
-  background-color: var(--settings-switch-off-bg);
-}
-
-:is(.settings-page, .feature-page, [data-capability-center]) button[role="switch"] > span {
-  width: 1rem;
-  height: 1rem;
-  transform: none;
-  translate: 0 0;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
-  transition: translate 150ms var(--app-motion-ease);
-}
-
-:is(.settings-page, .feature-page, [data-capability-center]) button[role="switch"][aria-checked="true"] > span {
-  translate: 1rem 0;
-}
-
-/* 三类页面内输入框与多行文本域统一柔和 10px 圆角与清晰边框。 */
-:is(.settings-page, .feature-page, [data-capability-center]) :is(
-  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
-  textarea
-) {
-  border-radius: 0.625rem;
-  border-color: var(--settings-control-border);
-  font-size: 0.8125rem;
 }
 
 .settings-page .settings-network-test-bar input:not([type="checkbox"]):not([type="radio"]):not([type="file"]) {
@@ -2471,7 +2394,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 
 .settings-model-tile:focus-visible {
-  outline-color: color-mix(in oklch, var(--ring) 15%, transparent);
+  @apply soft-ring-active;
 }
 
 .settings-model-tile-icon {
@@ -2617,7 +2540,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   background: transparent;
   color: var(--muted-foreground);
   font-family: var(--font-mono);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   line-height: 1;
   cursor: pointer;
   transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
@@ -2707,7 +2630,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   color: var(--muted-foreground);
 }
 
@@ -2808,7 +2731,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 .cap-filter-pill {
   display: inline-flex;
   height: 1.875rem;
-  cursor: pointer;
   align-items: center;
   gap: 0.3125rem;
   border-radius: 9999px;
@@ -2948,49 +2870,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   color: var(--foreground);
 }
 
-/* 更新胶囊按钮：轻品牌蓝底 + 柔蓝描边 + 圆环向上箭头紧排，有实体分量且与蓝色开关色彩和谐。 */
-.cap-update-btn {
-  display: inline-flex;
-  height: 1.75rem;
-  flex-shrink: 0;
-  cursor: pointer;
-  align-items: center;
-  justify-content: center;
-  gap: 0.25rem;
-  border-radius: 9999px;
-  border: 1px solid color-mix(in oklch, var(--primary) 20%, transparent);
-  background-color: color-mix(in oklch, var(--primary) 8%, transparent);
-  padding-inline: 0.5625rem 0.6875rem;
-  font-size: 0.75rem;
-  line-height: 1;
-  font-weight: 550;
-  color: var(--settings-active-accent-fg);
-  box-shadow: none;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-
-.cap-update-btn:hover:not(:disabled) {
-  background-color: color-mix(in oklch, var(--primary) 13%, transparent);
-  border-color: color-mix(in oklch, var(--primary) 32%, transparent);
-  color: var(--settings-active-accent-fg);
-}
-
-.cap-update-btn.is-compact {
-  height: 1.5rem;
-  padding-inline: 0.5rem 0.625rem;
-  font-size: 0.71875rem;
-}
-
-.dark .cap-update-btn {
-  background-color: color-mix(in oklch, var(--primary) 18%, transparent);
-  border-color: color-mix(in oklch, var(--primary) 36%, transparent);
-}
-
-.dark .cap-update-btn:hover:not(:disabled) {
-  background-color: color-mix(in oklch, var(--primary) 26%, transparent);
-  border-color: color-mix(in oklch, var(--primary) 50%, transparent);
-}
-
 .cap-code-chip {
   display: inline-flex;
   flex-shrink: 0;
@@ -3000,7 +2879,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   background-color: var(--background);
   padding: 0.125rem 0.5rem;
   font-family: var(--font-mono);
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   line-height: 1rem;
   color: var(--muted-foreground);
   transition: border-color 120ms ease, color 120ms ease;
@@ -3026,7 +2905,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   border: 1px solid color-mix(in oklch, var(--primary) 22%, transparent);
   background-color: color-mix(in oklch, var(--primary) 10%, transparent);
   padding-inline: 0.375rem 0.4375rem;
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   line-height: 1;
   font-weight: 550;
   color: var(--settings-active-accent-fg);
@@ -3072,7 +2951,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.375rem 0.625rem;
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
   line-height: 1rem;
   color: var(--muted-foreground);
 }
@@ -3490,12 +3369,8 @@ button.feature-tile:hover {
   gap: 0.625rem;
   border-radius: 0.625rem;
   border: 1px solid var(--settings-card-border);
-  background-color: #f7f8fa;
+  background-color: var(--code-block-bg);
   padding: 0.5rem 0.5rem 0.5rem 0.8125rem;
-}
-
-.dark .server-setup-cmd {
-  background-color: #151515;
 }
 
 .server-setup-pair {
@@ -3505,12 +3380,8 @@ button.feature-tile:hover {
   gap: 1rem;
   border-radius: 0.75rem;
   border: 1px solid var(--settings-card-border);
-  background-color: #f7f8fa;
+  background-color: var(--code-block-bg);
   padding: 0.75rem 1rem;
-}
-
-.dark .server-setup-pair {
-  background-color: #151515;
 }
 
 .server-setup-step-dot {
@@ -3555,29 +3426,6 @@ button.feature-tile:hover {
   border-top: 1px solid var(--settings-card-divider);
 }
 
-.feature-modal-checkbox {
-  display: flex;
-  width: 1rem;
-  height: 1rem;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.3125rem;
-  border: 1.5px solid var(--settings-control-border-hover);
-  background-color: var(--settings-card-bg);
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-
-.group[data-state="checked"] .feature-modal-checkbox {
-  border-color: var(--primary);
-  background-color: var(--primary);
-  color: var(--primary-foreground);
-}
-
-.group:disabled .feature-modal-checkbox {
-  opacity: 0.45;
-}
-
 .feature-modal-search {
   border-radius: 0.625rem;
   border-color: var(--settings-control-border);
@@ -3591,7 +3439,7 @@ button.feature-tile:hover {
 }
 
 /* 登录主体订阅等级徽标：按 plan_key 划分五档，与 Web 端 PlanLabel 视觉对齐。
-   尺寸走 text-3xs 徽标档，不靠 transform: scale 缩放；不用 border: 1px solid transparent
+   尺寸走 text-xs 徽标档，不靠 transform: scale 缩放；不用 border: 1px solid transparent
    占位，避免 linear-gradient 按 padding-box 平铺进透明边框在边缘出现 1px 深色接缝，
    需要描边的档位改用 inset box-shadow，保证五档外框高度严格一致。 */
 .plan-badge {
@@ -3602,7 +3450,7 @@ button.feature-tile:hover {
   border: 0;
   border-radius: 4px;
   padding: 3px 6px;
-  font-size: var(--text-3xs);
+  font-size: var(--text-xs);
   line-height: 1;
   font-weight: 500;
 }
@@ -3718,7 +3566,7 @@ button.feature-tile:hover {
 
 body.bottom-dock-resizing,
 body.bottom-dock-resizing * {
-  cursor: row-resize !important;
+  cursor: row-resize;
   user-select: none !important;
 }
 
@@ -3881,7 +3729,7 @@ body.bottom-dock-resizing .bottom-dock {
   white-space: pre-wrap;
   scrollbar-gutter: stable;
   color: var(--agent-interaction-muted-foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   @apply text-xs leading-5;
 }
 
@@ -3929,8 +3777,9 @@ body.bottom-dock-resizing .bottom-dock {
 }
 
 .agent-interaction-option:focus-visible {
-  outline: 2px solid color-mix(in oklch, var(--ring) 15%, transparent);
+  outline: 2px solid;
   outline-offset: 0;
+  @apply soft-ring-active;
 }
 
 .agent-interaction-option.is-selected,
@@ -4018,27 +3867,7 @@ body.bottom-dock-resizing .bottom-dock {
   padding-top: 0.25rem;
 }
 
-/* 审批与提问交互卡底栏操作统一为 30px 全胶囊按钮，与全站按钮语言一致。 */
-.agent-interaction-button {
-  width: auto;
-  height: 1.875rem;
-  border-radius: 9999px;
-  padding-inline: 0.875rem;
-  font-size: 0.78125rem;
-  line-height: 1;
-}
-
-.agent-interaction-button.border-input {
-  border-color: var(--settings-control-border);
-  background: transparent;
-  box-shadow: none;
-}
-
-.agent-interaction-button.border-input:hover:not(:disabled) {
-  border-color: var(--settings-control-border-hover);
-  background: var(--settings-control-hover-bg);
-}
-
+/* 审批与提问交互卡的主操作用反色实底（尺寸走 Button 的 sm 档，这里只定颜色）。 */
 .agent-interaction-primary-button {
   background: var(--foreground);
   color: var(--background);
@@ -4061,14 +3890,11 @@ body.bottom-dock-resizing .bottom-dock {
 }
 
 .agent-interaction-split-button-trigger {
-  width: 1.75rem;
-  height: 1.875rem;
   border-left: 1px solid color-mix(in oklch, var(--background) 22%, transparent);
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
   border-top-right-radius: 9999px;
   border-bottom-right-radius: 9999px;
-  padding-inline: 0;
 }
 
 .agent-interaction-split-button-trigger-outline {
@@ -4125,8 +3951,9 @@ body.bottom-dock-resizing .bottom-dock {
 }
 
 .chat-turn-header:focus-visible {
-  outline: 2px solid color-mix(in oklch, var(--ring) 35%, transparent);
+  outline: 2px solid;
   outline-offset: 0;
+  @apply soft-ring-active;
 }
 
 /* 流式态的整轮计时头（已处理 xx秒）：与折叠头同字号、字重、颜色，但不可点击、无 hover 反馈 */
@@ -4220,7 +4047,7 @@ body.bottom-dock-resizing .bottom-dock {
   justify-content: center;
   background: var(--transcript-thumb-badge-bg);
   color: var(--transcript-thumb-badge-fg);
-  font-size: var(--text-3xs);
+  font-size: var(--text-xs);
   line-height: 1;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -4252,8 +4079,9 @@ body.bottom-dock-resizing .bottom-dock {
 }
 
 .transcript-row-button:focus-visible {
-  outline: 2px solid color-mix(in oklch, var(--ring) 15%, transparent);
+  outline: 2px solid;
   outline-offset: 0;
+  @apply soft-ring-active;
 }
 
 .transcript-row-static {
@@ -4448,8 +4276,8 @@ body.bottom-dock-resizing .bottom-dock {
   font-weight: 500;
   -webkit-user-select: none !important;
   user-select: none !important;
-  cursor: default !important;
-  @apply text-2xs leading-4;
+  cursor: default;
+  @apply text-xs leading-4;
 }
 
 .transcript-detail-pre {
@@ -4457,11 +4285,11 @@ body.bottom-dock-resizing .bottom-dock {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   color: var(--transcript-detail-foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   -webkit-user-select: text !important;
   user-select: text !important;
   cursor: text;
-  @apply text-2xs leading-5;
+  @apply text-xs leading-5;
 }
 
 /* 动态工具卡片的结果区——只显示结果；多段内容各自一个框、各自限高，超出在框内滚动 */
@@ -4485,11 +4313,11 @@ body.bottom-dock-resizing .bottom-dock {
   padding-block: var(--transcript-detail-card-padding-block);
   padding-inline: var(--transcript-detail-card-padding-inline);
   color: var(--transcript-detail-foreground);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   -webkit-user-select: text !important;
   user-select: text !important;
   cursor: text;
-  @apply text-2xs leading-5;
+  @apply text-xs leading-5;
 }
 
 /* 出错：红框显示结果原文（含错误码），不另做翻译 */
@@ -4536,7 +4364,7 @@ body.bottom-dock-resizing .bottom-dock {
   border: 1px solid var(--transcript-detail-border);
   border-radius: var(--transcript-detail-radius);
   background: var(--transcript-detail-surface);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-family: var(--font-mono);
   -webkit-user-select: text !important;
   user-select: text !important;
 }
@@ -4607,7 +4435,7 @@ body.bottom-dock-resizing .bottom-dock {
   color: var(--transcript-detail-subtle-foreground);
   font-size: 0.6875rem;
   font-family: ui-sans-serif, system-ui, sans-serif;
-  cursor: pointer !important;
+  cursor: pointer;
   -webkit-user-select: none !important;
   user-select: none !important;
 }
@@ -4644,7 +4472,7 @@ body.bottom-dock-resizing .bottom-dock {
   opacity: 0.45;
   -webkit-user-select: none !important;
   user-select: none !important;
-  cursor: default !important;
+  cursor: default;
   flex-shrink: 0;
 }
 
@@ -4689,8 +4517,8 @@ body.bottom-dock-resizing .bottom-dock {
 
 .transcript-command-detail {
   overflow: auto;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  @apply text-2xs leading-5;
+  font-family: var(--font-mono);
+  @apply text-xs leading-5;
 }
 
 .transcript-command-detail .markdown-view {
@@ -4758,11 +4586,6 @@ body.bottom-dock-resizing .bottom-dock {
 @media (prefers-reduced-motion: reduce) {
   .transcript-row.is-running {
     animation: none;
-  }
-
-  .transcript-disclosure,
-  .transcript-row-button {
-    transition: none;
   }
 }
 
@@ -5133,7 +4956,7 @@ body.bottom-dock-resizing .bottom-dock {
 /* 两框架共用列宽拖拽反馈；捕获期间不让光标和选择随命中元素跳变。 */
 body.change-sidebar-resizing,
 body.change-sidebar-resizing * {
-  cursor: col-resize !important;
+  cursor: col-resize;
   user-select: none !important;
 }
 body.change-sidebar-resizing *,
@@ -5190,7 +5013,7 @@ body.change-sidebar-resizing *::after {
 .ui-segmented[data-size="xs"] .ui-segmented-item {
   height: 1.375rem;
   padding-inline: 0.5rem;
-  font-size: var(--text-2xs);
+  font-size: var(--text-xs);
 }
 
 .ui-segmented[data-size="xs"] .ui-segmented-item > svg {

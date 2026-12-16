@@ -1,8 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { IconCheck, IconChevronRight, IconCircleCheck, IconFileText, IconLoader2, IconPhotoPlus, IconX } from '@tabler/icons-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { IconChevronRight, IconCircleCheck, IconFileText, IconPhotoPlus, IconX } from '@tabler/icons-react'
 import {
   Button,
+  Checkbox,
   Input,
+  Notice,
+  Spinner,
   Textarea,
   Dialog,
   DialogContent,
@@ -22,16 +25,18 @@ import { FEEDBACK_DETAILS_MAX, type Feedback } from './runtime.ts'
 type Snapshot = ReturnType<Feedback['getSnapshot']>
 type Messages = Pick<MessageScope, 't' | 'n'>
 
-/** 16px 方框里居中 14px 对勾，禁用时整个方框变淡。 */
-function Check({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange(value: boolean): void; children: ReactNode }) {
-  return <label className="flex min-w-0 items-start gap-2.5 text-sm">
-    <span className={`relative mt-0.5 flex size-4 shrink-0 items-center justify-center ${disabled ? 'opacity-50' : ''}`}>
-      <input type="checkbox" className="absolute inset-0 size-4 appearance-none rounded-sm border border-input bg-background checked:border-primary checked:bg-primary soft-ring focus-visible:soft-ring-active disabled:cursor-not-allowed" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
-      {checked && <IconCheck aria-hidden="true" className="pointer-events-none relative size-3.5 text-primary-foreground" />}
-    </span>
-    <span className="min-w-0">{children}</span>
-  </label>
+/** 复选框加说明文字；below 放在文字正下方（与文字左对齐），如勾选后才出现的输入框。 */
+function Check({ checked, disabled, onChange, children, below }: { checked: boolean; disabled?: boolean; onChange(value: boolean): void; children: ReactNode; below?: ReactNode }) {
+  const id = useId()
+  return <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-x-2.5 gap-y-1.5 text-sm">
+    <Checkbox id={id} className="mt-0.5" checked={checked} disabled={disabled} onCheckedChange={onChange} />
+    <label htmlFor={id} className="min-w-0">{children}</label>
+    {below && <div className="col-start-2 space-y-1.5">{below}</div>}
+  </div>
 }
+
+/** 图片缩略图与「添加图片」按钮同一尺寸。 */
+const IMAGE_TILE = 'size-20 shrink-0'
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return <section className="space-y-2"><h3 className="text-sm font-medium">{title}</h3>{children}</section>
@@ -62,7 +67,7 @@ function previewSummary(preview: FeedbackSessionPreview, messages: Messages) {
 /** 可展开的一行：附加的上下文与工具调用默认收起，展开看原文。 */
 function Disclosure({ summary, children }: { summary: ReactNode; children: ReactNode }) {
   return <details className="group/details">
-    <summary className="flex min-w-0 cursor-pointer list-none items-center gap-1.5 rounded-sm py-0.5 text-xs text-muted-foreground soft-ring hover:text-foreground focus-visible:soft-ring-active [&::-webkit-details-marker]:hidden">
+    <summary className="flex min-w-0 list-none items-center gap-1.5 rounded-sm py-0.5 text-xs text-muted-foreground focus-ring hover:text-foreground [&::-webkit-details-marker]:hidden">
       <IconChevronRight className="size-3.5 shrink-0 group-open/details:rotate-90" aria-hidden="true" />{summary}
     </summary>
     <div className="mt-1.5 space-y-1.5 pl-5">{children}</div>
@@ -71,13 +76,13 @@ function Disclosure({ summary, children }: { summary: ReactNode; children: React
 
 function Raw({ label, text }: { label?: string; text: string }) {
   return <div className="space-y-1">
-    {label && <p className="text-2xs text-muted-foreground">{label}</p>}
-    <pre className="whitespace-pre-wrap break-all rounded-md border border-code-block-border bg-code-block px-2.5 py-2 font-mono text-2xs leading-4">{text}</pre>
+    {label && <p className="text-xs text-muted-foreground">{label}</p>}
+    <pre className="whitespace-pre-wrap break-all rounded-md border border-code-block-border bg-code-block px-2.5 py-2 font-mono text-xs leading-4">{text}</pre>
   </div>
 }
 
 function PreviewItem({ item, messages: { t, n } }: { item: FeedbackPreviewItem; messages: Messages }) {
-  const truncated = item.truncated && <p className="text-2xs text-muted-foreground">{t('preview.truncated')}</p>
+  const truncated = item.truncated && <p className="text-xs text-muted-foreground">{t('preview.truncated')}</p>
   switch (item.kind) {
     case 'user':
     case 'assistant':
@@ -105,14 +110,14 @@ function PreviewView({ runtime, state, messages }: { runtime: Feedback; state: S
   return <>
     <DialogHeader>
       <DialogTitle>{t('preview.title')}</DialogTitle>
-      <DialogDescription className="leading-5">{preview ? <>{title} · {previewSummary(preview, messages)}<br />{t('preview.note')}</> : t('preview.description')}</DialogDescription>
+      <DialogDescription>{preview ? <><span className="block">{title} · {previewSummary(preview, messages)}</span><span className="block">{t('preview.note')}</span></> : t('preview.description')}</DialogDescription>
     </DialogHeader>
     {preview ? <div className="space-y-3 overflow-y-auto border-t border-border/60 pr-1 pt-3">
       {preview.items.length === 0 ? <p className="py-6 text-center text-xs text-muted-foreground">{t('preview.empty')}</p> : preview.items.map((item, index) => <PreviewItem key={index} item={item} messages={messages} />)}
     </div> : <div className="flex flex-col items-center justify-center gap-3 py-10 text-center text-xs text-muted-foreground">
       {state.previewStatus === 'failed'
         ? <><p>{t('errors.sessionUnavailable')}</p><Button variant="outline" size="sm" onClick={() => runtime.setView('preview')}>{t('preview.retry')}</Button></>
-        : <><IconLoader2 className="size-4 animate-spin" aria-hidden="true" /><p>{t('preview.loading')}</p></>}
+        : <><Spinner size="md" /><p>{t('preview.loading')}</p></>}
     </div>}
     <DialogFooter><Button variant="outline" onClick={() => runtime.setView('form')}>{t('preview.back')}</Button></DialogFooter>
   </>
@@ -155,16 +160,16 @@ export function createDialog(runtime: Feedback, messages: MessageScope) {
       body = <PreviewView runtime={runtime} state={state} messages={scope} />
     } else {
       body = <>
-        <DialogHeader><DialogTitle>{t('title')}</DialogTitle><DialogDescription className="leading-5">{t('description')}</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{t('title')}</DialogTitle><DialogDescription>{t('description')}</DialogDescription></DialogHeader>
         <div className="space-y-5 overflow-y-auto pr-1">
           <Textarea className="min-h-32 resize-y" value={state.content} onChange={event => runtime.edit({ content: event.target.value })} placeholder={t('contentPlaceholder')} aria-label={t('contentLabel')} maxLength={FEEDBACK_DETAILS_MAX} disabled={state.submitting} />
           <div className="space-y-1.5">
             <div className="flex flex-wrap gap-2" onDragOver={event => { event.preventDefault(); setDragActive(true) }} onDragLeave={() => setDragActive(false)} onDrop={event => { event.preventDefault(); setDragActive(false); runtime.addImages(Array.from(event.dataTransfer.files)) }}>
-              {state.images.map(image => <div key={image.key} className="relative size-20 shrink-0"><img src={image.previewUrl} alt={image.file.name} className="size-full rounded-md border border-border/70 object-cover" /><button type="button" className="absolute -right-1.5 -top-1.5 flex size-5 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-[var(--surface-card-shadow)] hover:text-foreground soft-ring focus-visible:soft-ring-active" aria-label={t('removeImage')} disabled={state.submitting} onClick={() => runtime.removeImage(image.key)}><IconX className="size-3" /></button></div>)}
-              {state.images.length < FEEDBACK_MAX_IMAGES && <button type="button" className={`flex size-20 shrink-0 flex-col items-center justify-center gap-1 rounded-md border border-dashed text-xs text-muted-foreground hover:bg-accent hover:text-foreground soft-ring focus-visible:soft-ring-active disabled:cursor-not-allowed disabled:opacity-50 ${dragActive ? 'border-primary bg-accent/40' : 'border-input'}`} disabled={state.submitting} onClick={() => picker.current?.click()}><IconPhotoPlus className="size-4" aria-hidden="true" /><span>{t('addImage')}</span></button>}
+              {state.images.map(image => <div key={image.key} className={`relative ${IMAGE_TILE}`}><img src={image.previewUrl} alt={image.file.name} className="size-full rounded-md border border-border object-cover" /><Button variant="outline" size="icon-xs" className="absolute -right-1.5 -top-1.5" aria-label={t('removeImage')} disabled={state.submitting} onClick={() => runtime.removeImage(image.key)}><IconX /></Button></div>)}
+              {state.images.length < FEEDBACK_MAX_IMAGES && <button type="button" className={`flex ${IMAGE_TILE} flex-col items-center justify-center gap-1 rounded-md border border-dashed text-xs text-muted-foreground hover:bg-accent hover:text-foreground focus-ring disabled:opacity-50 ${dragActive ? 'border-primary bg-accent/40' : 'border-input'}`} disabled={state.submitting} onClick={() => picker.current?.click()}><IconPhotoPlus className="size-4" aria-hidden="true" /><span>{t('addImage')}</span></button>}
               <input ref={picker} type="file" className="hidden" multiple accept={FEEDBACK_IMAGE_TYPES.join(',')} onChange={event => { runtime.addImages(Array.from(event.target.files ?? [])); event.target.value = '' }} />
             </div>
-            {state.imageError ? <FieldError message={t(state.imageError, params)} /> : <p className="text-xs text-muted-foreground/70">{t('imagesHint')}</p>}
+            {state.imageError ? <FieldError message={t(state.imageError, params)} /> : <p className="text-xs text-tertiary">{t('imagesHint')}</p>}
           </div>
           <Section title={t('attachmentsLabel')}>
             <p className="flex items-start gap-2.5 text-sm text-muted-foreground"><IconFileText className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{t('logsIncluded')}</p>
@@ -172,26 +177,30 @@ export function createDialog(runtime: Feedback, messages: MessageScope) {
               <Check checked={state.includeSession} disabled={state.submitting} onChange={includeSession => runtime.edit({ includeSession })}>
                 <span className="line-clamp-2 break-words">{sessionTitle ? t('sessionIncludeTitled', { title: sessionTitle }) : t('sessionInclude')}</span>
               </Check>
-              <Button variant="link" size="2xs" className="h-5 shrink-0 px-0" disabled={state.submitting} onClick={() => runtime.setView('preview')}>{t('sessionPreview')}</Button>
+              <Button variant="link" size="xs" className="shrink-0" disabled={state.submitting} onClick={() => runtime.setView('preview')}>{t('sessionPreview')}</Button>
             </div>}
           </Section>
           <Section title={t('contactLabel')}>
-            <Check checked={state.emailEnabled} disabled={state.submitting} onChange={emailEnabled => runtime.edit({ emailEnabled })}>{t('contactEmail')}</Check>
-            {state.emailEnabled && <div className="space-y-1.5 pl-6.5">
-              <Input type="email" className={`h-9 ${state.emailError ? 'border-destructive' : ''}`} value={state.email} onChange={event => runtime.edit({ email: event.target.value })} placeholder={t('contactEmailPlaceholder')} aria-label={t('contactEmailLabel')} aria-invalid={!!state.emailError} aria-describedby={state.emailError ? 'feedback-email-error' : undefined} disabled={state.submitting} />
-              <FieldError id="feedback-email-error" message={state.emailError && t(state.emailError)} />
-            </div>}
+            <Check
+              checked={state.emailEnabled}
+              disabled={state.submitting}
+              onChange={emailEnabled => runtime.edit({ emailEnabled })}
+              below={state.emailEnabled && <>
+                <Input type="email" value={state.email} onChange={event => runtime.edit({ email: event.target.value })} placeholder={t('contactEmailPlaceholder')} aria-label={t('contactEmailLabel')} aria-invalid={!!state.emailError} aria-describedby={state.emailError ? 'feedback-email-error' : undefined} disabled={state.submitting} />
+                <FieldError id="feedback-email-error" message={state.emailError && t(state.emailError)} />
+              </>}
+            >{t('contactEmail')}</Check>
           </Section>
         </div>
         <DialogFooter className="sm:items-center">
-          {state.submitError && <p role="alert" className="mr-auto text-xs text-destructive">{t(state.submitError, params)}</p>}
+          {state.submitError && <Notice tone="danger" className="sm:mr-auto" title={t(state.submitError, params)} />}
           <Button variant="ghost" disabled={state.submitting} onClick={() => runtime.setOpen(false)}>{t('cancel')}</Button>
-          <Button disabled={!canSubmit} onClick={() => { void runtime.submit() }}>{state.submitting && <IconLoader2 className="animate-spin" />}{t(state.submitting ? 'submitting' : 'submit')}</Button>
+          <Button disabled={!canSubmit} onClick={() => { void runtime.submit() }}>{state.submitting && <Spinner />}{t(state.submitting ? 'submitting' : 'submit')}</Button>
         </DialogFooter>
       </>
     }
     return <Dialog open={state.open} onOpenChange={runtime.setOpen}>
-      <DialogContent className="max-w-lg max-h-[calc(100dvh-4rem)] grid-rows-[auto_minmax(0,1fr)_auto]" hideClose={state.submitting} onCloseAutoFocus={runtime.restoreFocus}>{body}</DialogContent>
+      <DialogContent className="grid-rows-[auto_minmax(0,1fr)_auto]" hideClose={state.submitting} onCloseAutoFocus={runtime.restoreFocus}>{body}</DialogContent>
     </Dialog>
   }
 }

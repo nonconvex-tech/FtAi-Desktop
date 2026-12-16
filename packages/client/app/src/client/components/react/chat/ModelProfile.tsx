@@ -1,8 +1,8 @@
 import type { ReactElement } from 'react'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
-import { cn } from '@/lib/utils'
 import type { ModelTag } from '@/types/host/models'
 import type { ProviderModel } from '@/types/provider'
+import { Badge, type BadgeTone } from '../ui/Badge'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 const TAG_LABELS: Record<ModelTag, string> = {
@@ -12,12 +12,12 @@ const TAG_LABELS: Record<ModelTag, string> = {
   beta: 'chat.composer.modelProfile.tagBeta',
 }
 
-const TAG_TONES: Record<ModelTag, string> = {
-  recommended: 'bg-success/10 text-success',
-  expensive: 'bg-warning/10 text-warning',
-  // 只是提示，不是错误，不用 destructive
-  not_recommended: 'bg-muted text-muted-foreground',
-  beta: 'bg-primary/10 text-primary',
+const TAG_TONES: Record<ModelTag, BadgeTone> = {
+  recommended: 'success',
+  expensive: 'warning',
+  // 只是提示，不是错误，不用 danger
+  not_recommended: 'neutral',
+  beta: 'info',
 }
 
 /** 模型行上的标识。标识只作提示，不影响选择与排序。 */
@@ -28,12 +28,9 @@ export function ModelTags({ model }: { model: ProviderModel }) {
   return (
     <span className="flex shrink-0 items-center gap-1">
       {tags.map((tag) => (
-        <span
-          key={tag}
-          className={cn('flex h-4 items-center rounded-full px-1.5 text-3xs font-medium', TAG_TONES[tag])}
-        >
+        <Badge key={tag} tone={TAG_TONES[tag]}>
           {t(TAG_LABELS[tag])}
-        </span>
+        </Badge>
       ))}
     </span>
   )

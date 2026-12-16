@@ -1,6 +1,7 @@
 import { useId } from 'react'
 import {
   Button,
+  StatusDot,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -14,62 +15,14 @@ import {
 } from '@ftai/plugin-sdk-internal/app'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import { IconDevices } from '@tabler/icons-react'
-import { useRemoteControl } from './binding.ts'
+import { CONNECTION_TONE, useRemoteControl } from './binding.ts'
 import type { RemoteControlRuntime } from './runtime.ts'
-
-type ConnectionIndicatorKind = 'idle' | 'connected' | 'connecting' | 'replaced' | 'errored' | 'pending'
-
-/**
- * 导航栏底部「设备」入口按钮右下角的圆形微徽章：
- * - 全状态统一圆形家族，并带侧栏底色 cutout 描边（`ring-sidebar`）与底色遮罩，避免底层图标线条穿透；
- * - 常规态用 8px 圆点（静默灰 / 在线绿 / 待确认琥珀），过渡与异常态用 10px 微徽章（旋转弧 / 暂停环 / 红圆感叹号），
- *   颜色与形状双重区分，完整状态同时进入按钮名称与 tooltip。
- */
-function ConnectionBadge({ kind }: { kind: ConnectionIndicatorKind }) {
-  return (
-    <span
-      className="pointer-events-none absolute right-1 bottom-1 flex size-2.5 items-center justify-center [&_svg]:!size-2.5"
-      data-connection-indicator={kind}
-      aria-hidden="true"
-    >
-      {kind === 'connected' ? (
-        <span className="size-2 rounded-full bg-status-online ring-[1.5px] ring-sidebar" />
-      ) : kind === 'pending' ? (
-        <span className="size-2 rounded-full bg-status-pending ring-[1.5px] ring-sidebar" />
-      ) : kind === 'connecting' ? (
-        <span className="inline-flex size-2.5 items-center justify-center rounded-full bg-sidebar text-status-pending ring-[1.5px] ring-sidebar">
-          <svg className="animate-spin" viewBox="0 0 12 12" fill="none">
-            <circle cx="6" cy="6" r="4.2" stroke="currentColor" strokeOpacity="0.28" strokeWidth="1.8" />
-            <path d="M6 1.8 A4.2 4.2 0 0 1 10.2 6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-          </svg>
-        </span>
-      ) : kind === 'replaced' ? (
-        <span className="inline-flex size-2.5 items-center justify-center rounded-full bg-sidebar text-status-pending ring-[1.5px] ring-sidebar">
-          <svg viewBox="0 0 12 12" fill="none">
-            <circle cx="6" cy="6" r="4.5" stroke="currentColor" strokeWidth="1.6" />
-            <rect x="4.3" y="4" width="1.2" height="4" rx="0.6" fill="currentColor" />
-            <rect x="6.5" y="4" width="1.2" height="4" rx="0.6" fill="currentColor" />
-          </svg>
-        </span>
-      ) : kind === 'errored' ? (
-        <span className="inline-flex size-2.5 items-center justify-center rounded-full bg-status-error text-destructive-foreground ring-[1.5px] ring-sidebar">
-          <svg viewBox="0 0 12 12" fill="none">
-            <path d="M6 3.2V6.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-            <circle cx="6" cy="8.9" r="0.95" fill="currentColor" />
-          </svg>
-        </span>
-      ) : (
-        <span className="size-2 rounded-full bg-status-idle ring-[1.5px] ring-sidebar" />
-      )}
-    </span>
-  )
-}
 
 /**
  * 导航栏底部「设备」常驻入口（与设置齿轮对称）：
  * - 点击直接打开「设备」专属页面，不再弹出 320px 浮层卡片；
  * - 若当前已在「设备」页的子视图（如添加设备 / 添加服务器）中再次点击，回到设备主页；
- * - 右下角微徽章与 tooltip 实时反映本机远程连接态、待确认配对数及远程设备数量。
+ * - 右下角状态点与 tooltip 实时反映本机远程连接态、待确认配对数及远程设备数量。
  */
 export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageScope) {
   return function RemoteControlRailEntry() {
@@ -95,39 +48,26 @@ export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageSco
         ? t('entryLabelWithRemote', { title: t('center.title'), status: entryStatus, count: n(remoteCount) }, remoteCount)
         : t('entryLabel', { title: t('center.title'), status: entryStatus })
 
-    const indicatorKind: ConnectionIndicatorKind = pendingPairings > 0
-      ? 'pending'
-      : !live
-        ? 'idle'
-        : live.connection === 'connected'
-          ? 'connected'
-          : live.connection === 'connecting'
-            ? 'connecting'
-            : live.connection === 'replaced'
-              ? 'replaced'
-              : live.connection === 'errored'
-                ? 'errored'
-                : 'idle'
+    // 状态点叠在入口图标右下角：待确认配对优先，其次是本机连接态；完整状态同时进入按钮名称与 tooltip。
+    const indicatorTone = pendingPairings > 0 ? 'warning' : live ? CONNECTION_TONE[live.connection] : 'neutral'
 
     const handleClick = () => {
-      if (active && state.pageView !== 'main') {
+      if (active) {
         runtime.setPageView('main')
         return
       }
-      if (!active) {
-        if (state.pageView === 'add') runtime.setPageView('main')
-        actions.openView()
-      }
+      runtime.leaveAddPage()
+      actions.openView()
     }
 
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <span className="inline-flex shrink-0">
+          <span className="relative inline-flex shrink-0">
             <Button
               variant="ghost"
-              size="icon"
-              className="app-shell-rail-button relative"
+              size="icon-lg"
+              className="app-shell-rail-button"
               data-active={active || undefined}
               aria-current={active ? 'page' : undefined}
               aria-label={entryLabel}
@@ -135,8 +75,11 @@ export function createRailEntry(runtime: RemoteControlRuntime, scope: MessageSco
               onClick={handleClick}
             >
               <IconDevices />
-              <ConnectionBadge kind={indicatorKind} />
             </Button>
+            {/* 状态点垫一圈侧栏底色，避免底层图标线条穿透。外层用 flex 只包住圆点，行内元素会被行高撑成竖条盖住图标。 */}
+            <span className="pointer-events-none absolute right-1 bottom-1 flex rounded-full bg-sidebar p-0.5">
+              <StatusDot tone={indicatorTone} />
+            </span>
             <span id={entryHintId} className="sr-only">{t('entryHint')}</span>
             <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
               {account.user ? entryStatus : t('connection.off')}

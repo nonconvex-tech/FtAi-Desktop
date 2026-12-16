@@ -141,8 +141,13 @@ export function reconnectingStream<T>(options: ReconnectingStreamOptions<T>): Re
           lifetime.signal.removeEventListener('abort', release)
         }
         await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, delay)
-          lifetime.signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+          const wake = (): void => {
+            clearTimeout(timer)
+            lifetime.signal.removeEventListener('abort', wake)
+            resolve()
+          }
+          const timer = setTimeout(wake, delay)
+          lifetime.signal.addEventListener('abort', wake, { once: true })
         })
         delay = Math.min(delay * 2, REOPEN_MAX_MS)
       }

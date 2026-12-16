@@ -44,7 +44,7 @@ function FeatureOff({ plugin, registration }: { plugin: FeaturePlugin; registrat
       titleSuffix={internal ? <InternalUserMark /> : undefined}
       actions={
         shell.features.canOpenSettings(registration) ? (
-          <Button variant="outline" size="sm" onClick={() => shell.openSettings(registration.feature.id)}>
+          <Button variant="outline" onClick={() => shell.openSettings(registration.feature.id)}>
             <IconSettings />
             {t("settings.features.openSettings")}
           </Button>
@@ -52,16 +52,14 @@ function FeatureOff({ plugin, registration }: { plugin: FeaturePlugin; registrat
       }
     >
       <section className="settings-card">
-        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4.5">
-          <div className="flex min-w-0 flex-1 basis-60 items-center gap-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+          <div className="flex min-w-0 flex-1 basis-60 items-center gap-3">
             {Icon ? <FeatureBadge icon={Icon} /> : null}
             <p className="settings-row-title min-w-0 flex-1 font-medium text-foreground">
               {localizedText(plugin.description, locale())}
             </p>
           </div>
           <Button
-            size="sm"
-            className="h-8 shrink-0 px-4"
             disabled={busy}
             aria-label={t("settings.features.offPage.actionLabel", { name: title })}
             onClick={() => void setEnabled(true)}
@@ -71,7 +69,7 @@ function FeatureOff({ plugin, registration }: { plugin: FeaturePlugin; registrat
         </div>
         {notice.length ? (
           <div className="px-5 py-4">
-            <ul className="list-disc space-y-2 pl-4.5 text-xs leading-5.5 text-muted-foreground">
+            <ul className="list-disc space-y-2 pl-5 text-xs leading-5 text-muted-foreground">
               {notice.map((point) => (
                 <li key={point}>{point}</li>
               ))}

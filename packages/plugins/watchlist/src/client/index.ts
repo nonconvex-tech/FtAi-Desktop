@@ -1,11 +1,12 @@
+/** F4.8：自选五种布局与详情；宿主命名空间和服务协议不变。 */
+// 以下空导入只为引入 remote 与 features 的类型扩展（ctx.remote、ctx.ftaiFeatures）。
 import type {} from '@ftai/plugin-watchlist/remote'
+import type {} from '@ftai/plugin-sdk/remote'
+import type {} from "@ftai/plugin-sdk/features";
 import { createWatchlistUI } from "./react/ui-state.ts";
 import { watchlistPreferences } from "./services/watchlist-preferences.ts";
 import { createTabs } from "./react/Controls.tsx";
-/** F4.8：自选五种布局与详情；宿主命名空间和服务协议不变。 */
 import type { Context } from "cordis";
-import type {} from '@ftai/plugin-sdk/remote'
-import type {} from "@ftai/plugin-sdk/features";
 import {
   createMarketData,
   type StockDescription,
@@ -102,18 +103,19 @@ export function apply(ctx: Context) {
     logger,
   });
   const subscribeQuotes = createQuoteSubscription(market.ready, logger);
+  const signedIn = () => isSignedInAccount(runtime.getSnapshot().account);
   const runtime = createWatchlist({
     // 登录时走账号云端自选，未登录时自动切到本机持久化自选 + 公开行情接口。
     list: (signal) =>
-      isSignedInAccount(runtime.getSnapshot().account)
+      signedIn()
         ? api.fetchWatchlist(signal)
         : localWatchlist.list(signal),
     add: (symbol, signal) =>
-      isSignedInAccount(runtime.getSnapshot().account)
+      signedIn()
         ? api.addWatchlist(symbol, signal)
         : localWatchlist.add(symbol, signal),
     remove: (symbol, signal) =>
-      isSignedInAccount(runtime.getSnapshot().account)
+      signedIn()
         ? api.removeWatchlist(symbol, signal)
         : localWatchlist.remove(symbol, signal),
     search: api.searchSecurities,
@@ -131,7 +133,7 @@ export function apply(ctx: Context) {
     status: data.loadMarketStatus,
     // 实时行情推送源需登录后下发；未登录时不建空流，避免登录后 1 秒宽限期内复用旧的空行情源缓存。
     quotes: (symbols, handler) =>
-      isSignedInAccount(runtime.getSnapshot().account)
+      signedIn()
         ? subscribeQuotes(symbols, handler)
         : () => {},
     // 主窗口与所有开着的小窗都不可见才算隐藏：主窗口收进托盘时，小窗盯盘仍要按时刷新
@@ -165,7 +167,7 @@ export function apply(ctx: Context) {
     // 内置功能：常开，「功能与插件」页不列（宿主清单同样标为 always_on）
     alwaysOn: true,
     view: {
-      component: createView(runtime, messages, environment),
+      component: createView(environment),
       rail: {
         label: () => messages.t("navLabel"),
         icon: IconGraph,

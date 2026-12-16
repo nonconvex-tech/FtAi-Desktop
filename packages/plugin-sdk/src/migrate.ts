@@ -149,7 +149,7 @@ function lineNotes(text: string, source: ts.SourceFile): { add: (node: ts.Node, 
   }
 }
 
-/** 改写 import 与模块扩充；返回改写后的源码与要在 import 上方插的 TODO。 */
+/** 改写 import 与模块扩充；返回改写后的源码（TODO 已就地插在 import 上方）。 */
 function rewriteImports(text: string, fileName: string): string {
   const source = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true)
   const edits: Edit[] = []
@@ -804,8 +804,8 @@ function usageEntries(line: string, imported: ReadonlyMap<string, PortingEntry>)
   }
   // `ctx.x` 与 `this.ctx.x`；`agent.ctx.x` 是 SDK 的按 agent 注册，不算
   for (const match of line.matchAll(/(?:\bthis\.|(?<![.\w$]))ctx\.(\w+)(?:\??\.(\w+))?/g)) {
-    add(match[2] === undefined ? undefined : portingOf(`ctx.${match[1]!}.${match[2]}`) ?? portingOf(`ctx.${match[1]!}`))
     if (match[2] === undefined) add(portingOf(`ctx.${match[1]!}`))
+    else add(portingOf(`ctx.${match[1]!}.${match[2]}`) ?? portingOf(`ctx.${match[1]!}`))
   }
   for (const match of line.matchAll(/ctx\.get\('(\w+)'\)/g)) add(portingOf(`ctx.${match[1]!}`))
   for (const match of line.matchAll(/\.(?:on|waterfall|emit)\(\s*'([\w-]+(?:\/[\w-]+)+)'/g)) add(portingOf(match[1]!))

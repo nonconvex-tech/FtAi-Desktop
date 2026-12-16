@@ -57,10 +57,10 @@ describe('watchlist column geometry', () => {
     expect(reorderColumns(columns, '4', 9999)).toEqual(['0', '1', '2', '3', '5', '6', '4'])
   })
   it('clamps the drag to the movable viewport and adds the horizontal scroll offset', () => {
-    expect(dragColumnLeft(500, 20, 100, 700, 322, 80, 150)).toBe(530)
-    expect(dragColumnLeft(0, 20, 100, 700, 322, 80, 150)).toBe(472)
-    expect(dragColumnLeft(9999, 20, 100, 700, 322, 80, 150)).toBe(770)
-    expect(dragColumnLeft(600, 20, 100, 350, 322, 80, 150)).toBe(472)
+    expect(dragColumnLeft({ pointerX: 500, grabOffset: 20, viewportLeft: 100, viewportWidth: 700, fixedWidth: 322, columnWidth: 80, scrollLeft: 150 })).toBe(530)
+    expect(dragColumnLeft({ pointerX: 0, grabOffset: 20, viewportLeft: 100, viewportWidth: 700, fixedWidth: 322, columnWidth: 80, scrollLeft: 150 })).toBe(472)
+    expect(dragColumnLeft({ pointerX: 9999, grabOffset: 20, viewportLeft: 100, viewportWidth: 700, fixedWidth: 322, columnWidth: 80, scrollLeft: 150 })).toBe(770)
+    expect(dragColumnLeft({ pointerX: 600, grabOffset: 20, viewportLeft: 100, viewportWidth: 350, fixedWidth: 322, columnWidth: 80, scrollLeft: 150 })).toBe(472)
   })
   it('scrolls near and beyond the horizontal edges without requiring precise pointer placement', () => {
     expect(columnEdgeVelocity(500, 322, 700)).toBe(0)

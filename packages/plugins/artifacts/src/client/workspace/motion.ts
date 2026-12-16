@@ -24,5 +24,5 @@ export const MOTION = {
 
 /** 运行时判断是否减少动态效果，给 `scrollTo` 这类 CSS 管不到的动画用。 */
 export function prefersReducedMotion(): boolean {
-  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }

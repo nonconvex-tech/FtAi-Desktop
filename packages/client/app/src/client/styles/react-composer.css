@@ -51,9 +51,8 @@
   border-radius: 9999px;
   border: 1px solid var(--border);
   background: color-mix(in oklch, var(--background) 88%, transparent);
-  -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
-  font-size: 0.75rem;
+  font-size: var(--text-xs);
   line-height: 1.25rem;
   color: var(--muted-foreground);
   white-space: nowrap;
@@ -77,7 +76,6 @@
  * 工具条按自身宽度分档，而不是窗口宽度：右侧面板一拉开，输入框会被挤窄，
  * 但窗口宽度没变，媒体查询看不到这件事。窄档只留图标与模型名，
  * 权限模式、数据菜单与团队药丸的文案先让位，避免模型名被截断。
- * 用 :deep 让工具条里的子组件也能挂这个类，不必把触发器搬回本文件。
  */
 .composer-toolbar {
   container-type: inline-size;
@@ -85,7 +83,7 @@
 }
 
 @container composer-toolbar (max-width: 30rem) {
-  :is(.composer-toolbar-detail) {
+  .composer-toolbar-detail {
     display: none;
   }
 }
@@ -94,79 +92,55 @@
   position: absolute;
   top: 0.75rem;
   inset-inline-start: 0.75rem;
-  font-family: inherit;
-  font-size: inherit;
-  font-weight: inherit;
-  line-height: inherit;
-  letter-spacing: inherit;
-  color: var(--muted-foreground);
-  /* 对齐 Codex：占位符是工具条次级文字色（muted-foreground/70）再减半 */
-  opacity: 0.35;
+  color: var(--text-tertiary);
   content: attr(data-placeholder);
   pointer-events: none;
   user-select: none;
 }
 
-/* 行内 Skill/插件提及 chip：参考 Codex 的提及胶囊，精致紧凑，与正文自然融合；编辑卡的 mention 编辑器用同一套 */
-.plugin-composer-editor :is(.skill-composer-chip),
-.plugin-composer-editor :is(.plugin-mention-chip),
-.react-mention-editor :is(.skill-composer-chip),
-.react-mention-editor :is(.plugin-mention-chip) {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  max-width: 100%;
-  border-radius: 0.3125rem;
-  padding: 0.0625rem 0.3125rem;
-  background: color-mix(in oklch, var(--primary) 9%, transparent);
-  box-shadow: 0 0 0 0.5px color-mix(in oklch, var(--primary) 22%, transparent);
-  color: var(--primary);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.25;
-  vertical-align: baseline;
-  white-space: nowrap;
+/* 行内 Skill/插件提及 chip 的视觉见 markdown.css 的共用芯片规则；这里只补输入态专有的不可选中。 */
+:is(.plugin-composer-editor, .react-mention-editor) :is(.skill-composer-chip, .plugin-mention-chip) {
   user-select: none;
 }
 
-.plugin-composer-editor :is(.skill-composer-chip-icon),
-.react-mention-editor :is(.skill-composer-chip-icon) {
-  width: 0.75rem;
-  height: 0.75rem;
-  flex: 0 0 auto;
-  color: currentColor;
-  opacity: 0.8;
-}
-
-/* 同 .markdown-skill-mention-label：避免 inline-flex 取首子项 SVG 底边作基线导致芯片整体偏高。 */
-.plugin-composer-editor :is(.skill-composer-chip-label),
-.react-mention-editor :is(.skill-composer-chip-label) {
-  min-width: 0;
-  overflow: clip;
-  text-overflow: ellipsis;
-  align-self: baseline;
-}
-
-.plugin-composer-editor :is(.plugin-mention-chip) {
-  color: var(--primary);
-}
-
-/* 编辑卡 mention 编辑器的插件联想浮层与候选行，底色由 glass-panel 提供。 */
-.react-mention-editor-menu {
+/* 输入框上方的三类浮层（斜杠/@ 联想、编辑卡插件联想、/mcp 状态面板）共用定位与外观；
+   底色由 glass-panel 提供，各自只在下面写最大高度与内容布局。 */
+.react-composer-suggestions,
+.react-mention-editor-menu,
+.react-mcp-status-panel {
   position: absolute;
-  right: 0;
-  bottom: calc(100% + 0.375rem);
-  left: 0;
-  z-index: 40;
-  max-height: 15rem;
-  overflow-x: hidden;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  border-radius: 0.75rem;
+  inset-inline: 0;
+  bottom: calc(100% + 0.5rem);
+  z-index: 30;
+  border-radius: var(--radius-lg);
   padding: 0.375rem;
   box-shadow: var(--popover-shadow), inset 0 0 0 0.5px color-mix(in oklch, var(--border) 70%, transparent);
 }
 
+.react-mention-editor-menu {
+  max-height: 15rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.react-composer-suggestions {
+  /* 命令较多时 17rem 只能露出六七行，放大到 26rem/60vh 减少滚动 */
+  max-height: min(26rem, 60vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.react-composer-suggestion-empty {
+  display: flex;
+  min-height: 2.75rem;
+  align-items: center;
+  padding: 0 0.5rem;
+  font-size: var(--text-xs);
+  color: var(--muted-foreground);
+}
+
+.react-composer-suggestion,
 .react-mention-editor-item {
   display: flex;
   width: 100%;
@@ -178,50 +152,17 @@
   text-align: left;
 }
 
-/* 斜杠菜单与 @ 联想菜单共用的浮层与候选行；底色由 glass-panel 提供。 */
-.react-composer-suggestions {
-  position: absolute;
-  bottom: calc(100% + 0.5rem);
-  inset-inline: 0;
-  z-index: 30;
-  /* 命令较多时 17rem 只能露出六七行，放大到 26rem/60vh 减少滚动 */
-  max-height: min(26rem, 60vh);
-  overflow-x: hidden;
-  overflow-y: auto;
-  border-radius: 1rem;
-  padding: 0.375rem;
-  border: 1px solid color-mix(in oklch, var(--border) 70%, transparent);
-  box-shadow: var(--popover-shadow);
-}
-
-.react-composer-suggestion-empty {
-  display: flex;
-  min-height: 2.75rem;
-  align-items: center;
-  padding: 0 0.5rem;
-  /* 空状态描述统一 text-xs(12px) */
-  font-size: 0.75rem;
-  color: var(--muted-foreground);
-}
-
-.react-composer-suggestion {
-  display: flex;
-  width: 100%;
-  min-height: 1.75rem;
-  align-items: center;
-  gap: 0.375rem;
-  border-radius: 0.5rem;
-  padding: 0.125rem 0.375rem;
-  text-align: left;
-  color: var(--foreground);
-}
-
 .react-composer-suggestion[data-active] {
   background: color-mix(in oklch, var(--accent) 82%, transparent);
   color: var(--foreground);
 }
 
-.react-composer-suggestion[data-active] .text-muted-foreground {
+.react-composer-suggestion-description {
+  color: var(--muted-foreground);
+}
+
+/* 高亮行的底色更深，辅助文字随之略压低，仍与标题拉开层级。 */
+.react-composer-suggestion[data-active] .react-composer-suggestion-description {
   color: color-mix(in oklch, var(--foreground) 58%, transparent);
 }
 
@@ -240,59 +181,16 @@
 }
 
 .react-composer-suggestion-name {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace);
+  font-family: var(--font-mono);
   color: var(--muted-foreground);
 }
 
-.react-composer-suggestion-scope {
-  flex: 0 0 auto;
-  border-radius: 9999px;
-  padding: 0.125rem 0.375rem;
-  background: color-mix(in oklch, var(--muted) 72%, transparent);
-  color: var(--muted-foreground);
-  font-size: 0.6875rem;
-  font-weight: 500;
-}
-
-/* @ 数据行的层级药丸：固定最小宽度让各行标题对齐。
-   源 / 分类用描边空心药丸——灰底药丸在高亮行的灰底上会融掉；接口用主色浅底实心突出 */
-.react-composer-suggestion-kind {
-  display: inline-flex;
-  flex: 0 0 auto;
-  min-width: 2.25rem;
-  height: 1.125rem;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9999px;
-  /* 0.5px 在 Retina 上渲染为发丝线；1px 描边配 10px 字过重 */
-  border: 0.5px solid color-mix(in oklch, var(--foreground) 14%, transparent);
-  padding: 0 0.375rem;
-  color: color-mix(in oklch, var(--foreground) 62%, transparent);
-  font-size: 0.625rem;
-  font-weight: 500;
-  line-height: 1;
-}
-
-.react-composer-suggestion-kind.is-item {
-  border-color: transparent;
-  background: color-mix(in oklch, var(--primary) 15%, transparent);
-  color: var(--primary);
-}
-
-/* `/mcp` 状态面板：毛玻璃卡片只滚列表区，标题栏固定；描边用 0.5px 内阴影。 */
+/* `/mcp` 状态面板：只滚列表区，标题栏固定。 */
 .react-mcp-status-panel {
-  position: absolute;
-  right: 0;
-  bottom: calc(100% + 0.5rem);
-  left: 0;
-  z-index: 30;
   display: flex;
   max-height: min(18rem, 48vh);
   flex-direction: column;
   overflow: hidden;
-  border-radius: 0.75rem;
-  padding: 0.375rem;
-  box-shadow: var(--popover-shadow), inset 0 0 0 0.5px color-mix(in oklch, var(--border) 70%, transparent);
 }
 
 .react-mcp-status-header {
@@ -318,7 +216,7 @@
 
 .react-effort-track { box-shadow: inset 0 0 0 .5px var(--border); }
 .react-effort-tick { position: absolute; top: 50%; width: 4px; height: 4px; border-radius: 9999px; transform: translate(-50%, -50%); }
-.react-effort-thumb { background: white; box-shadow: var(--effort-slider-thumb-shadow); cursor: grab; }
+.react-effort-thumb { background: var(--color-white); box-shadow: var(--effort-slider-thumb-shadow); cursor: grab; }
 
 /* 上下文用量环：2rem 命中区里放 1rem 的环，轨道用 18% 前景灰，中心镂空成卡片底色。 */
 .react-context-progress-root,
@@ -354,14 +252,13 @@
     var(--context-progress-color) var(--context-progress),
     color-mix(in oklch, var(--muted-foreground) 18%, transparent) 0
   );
-  transform: translateY(0.5px);
   transition: background 150ms ease;
 }
 
 .react-context-progress-trigger:hover .react-context-progress-ring,
 .react-context-progress-trigger:focus-visible .react-context-progress-ring {
   box-shadow: 0 0 0 4px color-mix(in oklch, var(--muted-foreground) 10%, transparent);
-  transform: translateY(0.5px) scale(1.08);
+  transform: scale(1.08);
 }
 
 .react-context-progress-ring::before {
@@ -377,13 +274,8 @@
   background: color-mix(in oklch, var(--muted-foreground) 18%, transparent);
 }
 
-/* 详情卡沿用 HoverCard 的毛玻璃，只换成淡入加 4px 上移（180ms，不缩放）。 */
+/* 详情卡沿用 HoverCard 的毛玻璃与进退场动画，只补文字色与描边投影。 */
 .react-context-progress-popover {
-  --tw-enter-scale: 1;
-  --tw-exit-scale: 1;
-  --tw-enter-translate-y: 0.25rem;
-  --tw-exit-translate-y: 0.25rem;
-  --tw-duration: 180ms;
   color: var(--popover-foreground);
   box-shadow: var(--popover-shadow), inset 0 0 0 0.5px color-mix(in oklch, var(--border) 70%, transparent);
 }
@@ -403,8 +295,7 @@
 
 .react-context-progress-percent {
   color: var(--foreground);
-  /* 与 text-sm(14px) 对齐,消除 15px 孤值 */
-  font-size: 0.875rem;
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 1.1;
@@ -420,21 +311,6 @@
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.react-context-progress-popover-track {
-  height: 0.25rem;
-  overflow: hidden;
-  border-radius: 999px;
-  background: color-mix(in oklch, var(--muted-foreground) 14%, transparent);
-}
-
-.react-context-progress-popover-fill {
-  display: block;
-  width: var(--context-progress);
-  height: 100%;
-  border-radius: inherit;
-  background: var(--context-progress-color);
 }
 
 @media (prefers-reduced-motion: reduce) {

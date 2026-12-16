@@ -1,8 +1,9 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { IconCamera, IconCheck, IconChevronDown, IconHelpCircle, IconLoader2, IconX } from "@tabler/icons-react";
+import { IconCamera, IconCheck, IconChevronDown, IconHelpCircle, IconX } from "@tabler/icons-react";
 import type { StockChartPriceScaleMode, StockChartProps } from "@ftai/plugin-sdk/app";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
+import { cn } from "@/lib/utils";
 import { ReactErrorBoundary } from "@/lib/react-error-boundary";
 import { STOCK_CANDLE_RANGES } from "@/lib/stock-chart-data";
 import {
@@ -18,6 +19,7 @@ import {
 import type { StockChartView } from "@/components/shared/stock-chart/model";
 import type { IndicatorInfoKey } from "@/components/shared/stock-chart/types";
 import { Button } from "../ui/Button";
+import { Spinner } from "../ui/Spinner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/Dialog";
 import {
   DropdownMenu,
@@ -28,6 +30,17 @@ import {
 } from "../ui/DropdownMenu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import "@/components/shared/stock-chart/style.css";
+
+/** 未指定 chartHeightClass 时外壳的高度：撑满父级、紧凑行内图、默认 200px。 */
+const heightClass = (props: Pick<StockChartProps, "fill" | "compact">) =>
+  props.fill ? "h-full min-h-0 flex-1" : props.compact ? "h-6" : "h-50";
+/** 绘制区边缘与浮层、图例的固定间隔（px）。 */
+const PLOT_EDGE_GAP = 4;
+/** TradingView 图例右侧给截图按钮留出的宽度（有底部栏时）与普通右边距（px）。 */
+const TV_LEGEND_RIGHT_WITH_BAR = 32;
+const TV_LEGEND_RIGHT = 8;
+/** 标记浮层与鼠标位置的错开距离（px）。 */
+const MARK_POPOVER_OFFSET = 10;
 
 /**
  * 单个图表出错（如 echarts 对某组行情的轴范围断言失败）只替换这一格，不冒到根边界把整个应用换成启动失败页。
@@ -56,7 +69,7 @@ export function StockChart(props: StockChartProps) {
       }
       fallback={
         <div
-          className={`stock-chart-shell flex w-full items-center justify-center text-xs text-muted-foreground ${props.fill ? "h-full min-h-0 flex-1" : props.compact ? "h-6" : "h-50"}`}
+          className={cn("stock-chart-shell flex w-full items-center justify-center text-xs text-muted-foreground", heightClass(props))}
           role="status"
         >
           {t("stockChart.failed")}
@@ -103,6 +116,14 @@ function StockChartBody(props: StockChartProps) {
     const timer = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(timer);
   }, [copied]);
+  /** 交给控制器的输入：创建与每次提交后的更新同一份，回调经 callbacks 取最新一代。 */
+  const controllerInput = () => ({
+    ...props,
+    priceScaleMode: scaleMode,
+    onDrawingsChange: (...args: Parameters<NonNullable<StockChartProps["onDrawingsChange"]>>) => callbacks.current.onDrawingsChange?.(...args),
+    onDrawingToolChange: (...args: Parameters<NonNullable<StockChartProps["onDrawingToolChange"]>>) => callbacks.current.onDrawingToolChange?.(...args),
+    onSelectedDrawingChange: (...args: Parameters<NonNullable<StockChartProps["onSelectedDrawingChange"]>>) => callbacks.current.onSelectedDrawingChange?.(...args),
+  });
   // 回调只在提交后换代；中断的 render 不能把未提交 props 交给正在运行的图表。
   useLayoutEffect(() => {
     callbacks.current = props;
@@ -115,13 +136,7 @@ function StockChartBody(props: StockChartProps) {
           ? createLightweightChartController
           : createStockChartController;
     const current = createController(
-      {
-        ...props,
-        priceScaleMode: scaleMode,
-        onDrawingsChange: (next, reason) => callbacks.current.onDrawingsChange?.(next, reason),
-        onDrawingToolChange: (tool) => callbacks.current.onDrawingToolChange?.(tool),
-        onSelectedDrawingChange: (id) => callbacks.current.onSelectedDrawingChange?.(id),
-      },
+      controllerInput(),
       { t, locale: locale() },
       {
         onView: setView,
@@ -149,13 +164,7 @@ function StockChartBody(props: StockChartProps) {
   }, []);
   useLayoutEffect(() => {
     const current = controller.current;
-    current?.update({
-      ...props,
-      priceScaleMode: scaleMode,
-      onDrawingsChange: (next, reason) => callbacks.current.onDrawingsChange?.(next, reason),
-      onDrawingToolChange: (tool) => callbacks.current.onDrawingToolChange?.(tool),
-      onSelectedDrawingChange: (id) => callbacks.current.onSelectedDrawingChange?.(id),
-    }, { t, locale: locale() });
+    current?.update(controllerInput(), { t, locale: locale() });
     if (current) setRange(current.range());
     current?.syncHeaders();
   });
@@ -228,21 +237,19 @@ function StockChartBody(props: StockChartProps) {
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <span className="pointer-events-auto inline-flex self-center">
-            <Button
-              variant="ghost"
-              size="icon-2xs"
-              className="!size-3 !rounded-sm shrink-0 text-muted-foreground [&_svg]:!size-2.5"
-              aria-label={label}
-              onClick={(event) => {
-                event.stopPropagation();
-                infoTrigger.current = event.currentTarget;
-                setInfoKey(key);
-              }}
-            >
-              <IconHelpCircle aria-hidden />
-            </Button>
-          </span>
+          {/* 12px 的行内帮助图标，不套按钮档位；图例容器是 pointer-events-none，所以按钮自己恢复指针事件。 */}
+          <button
+            type="button"
+            className="focus-ring pointer-events-auto inline-flex size-3 shrink-0 items-center justify-center self-center rounded-sm text-muted-foreground hover:text-foreground"
+            aria-label={label}
+            onClick={(event) => {
+              event.stopPropagation();
+              infoTrigger.current = event.currentTarget;
+              setInfoKey(key);
+            }}
+          >
+            <IconHelpCircle className="size-3" aria-hidden />
+          </button>
         </TooltipTrigger>
         <TooltipContent side="top">{label}</TooltipContent>
       </Tooltip>
@@ -266,7 +273,7 @@ function StockChartBody(props: StockChartProps) {
     // 从浏览器默认的蓝色过渡到透明，整块图闪一下蓝框。不可聚焦时 focus-visible 不会命中，常挂无副作用。
     <div
       ref={shell}
-      className={`stock-chart-shell ${tv ? "stock-chart-shell--tv" : ""} w-full ${view?.chartHeightClass ?? (props.fill ? "h-full min-h-0 flex-1" : props.compact ? "h-6" : "h-50")} ${props.fill ? "flex min-h-0 flex-col" : ""} soft-ring focus-visible:soft-ring-active`}
+      className={cn("stock-chart-shell w-full focus-ring", tv && "stock-chart-shell--tv", view?.chartHeightClass ?? heightClass(props), props.fill && "flex min-h-0 flex-col")}
       role={showRange || tvBars ? "group" : "img"}
       aria-label={
         keyboardEnabled
@@ -297,7 +304,7 @@ function StockChartBody(props: StockChartProps) {
       {view?.showDetailEmpty && (
         <>
           <h3
-            className={`flex shrink-0 items-baseline gap-x-1 overflow-hidden whitespace-nowrap text-2xs leading-4 tabular-nums ${showRangeMenu ? "pr-6" : ""}`}
+            className={cn("flex shrink-0 items-baseline gap-x-1 overflow-hidden whitespace-nowrap text-xs leading-4 tabular-nums", showRangeMenu && "pr-6")}
             style={{ paddingLeft: view.plotLeft }}
           >
             <span className="font-semibold text-foreground">
@@ -323,18 +330,18 @@ function StockChartBody(props: StockChartProps) {
       {props.detail && view?.detailHeader && (
         <div
           data-chart-header="main"
-          className={`stock-chart-detail-header shrink-0 overflow-hidden ${showRangeMenu ? "pr-6" : ""}`}
+          className={cn("stock-chart-detail-header shrink-0 overflow-hidden", showRangeMenu && "pr-6")}
           style={{ paddingLeft: view.plotLeft }}
         >
           {view.detailHeader.rows.map((row, rowIndex) => (
             <div
               key={rowIndex}
-              className={`flex items-baseline gap-x-2 text-2xs leading-4.5 tabular-nums ${row.wrap ? "stock-chart-indicator-header" : "stock-chart-detail-header__row"}`}
+              className={cn("flex items-baseline gap-x-2 text-xs leading-4.5 tabular-nums", row.wrap ? "stock-chart-indicator-header" : "stock-chart-detail-header__row")}
             >
               {row.items.map((item, index) => (
                 <span
                   key={index}
-                  className={`stock-chart-detail-header__item shrink-0 ${item.className ?? ""}`}
+                  className={cn("stock-chart-detail-header__item shrink-0", item.className)}
                   style={item.style}
                 >
                   {item.label && (
@@ -364,15 +371,14 @@ function StockChartBody(props: StockChartProps) {
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-2xs"
-                className="text-muted-foreground"
+                size="icon-xs"
                 aria-label={t("stockChart.candleRange.label")}
                 title={t("stockChart.candleRange.label")}
               >
-                <IconChevronDown className="size-3.5" aria-hidden />
+                <IconChevronDown aria-hidden />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-[90px] min-w-0">
+            <DropdownMenuContent align="end">
               <DropdownMenuRadioGroup
                 value={range}
                 onValueChange={(value) => {
@@ -387,7 +393,6 @@ function StockChartBody(props: StockChartProps) {
                   <DropdownMenuRadioItem
                     key={value}
                     value={value}
-                    className="px-2 [&>span]:hidden"
                   >
                     {t(`stockChart.candleRange.options.${value}`)}
                   </DropdownMenuRadioItem>
@@ -400,7 +405,7 @@ function StockChartBody(props: StockChartProps) {
       {view?.detailVolumeHeader && (
         <div
           data-chart-header="volume"
-          className="stock-chart-detail-pane-header stock-chart-detail-header__row pointer-events-none absolute z-[1] flex items-baseline gap-x-1.5 text-2xs leading-4 tabular-nums"
+          className="stock-chart-detail-pane-header stock-chart-detail-header__row pointer-events-none absolute z-[1] flex items-baseline gap-x-1.5 text-xs leading-4 tabular-nums"
           style={{ top: view.detailVolumeHeader.top, left: view.plotLeft, right: view.plotRight }}
         >
           {help(view.detailVolumeHeader.infoKey)}
@@ -422,7 +427,7 @@ function StockChartBody(props: StockChartProps) {
         <div
           key={pane.key}
           data-chart-header={pane.key}
-          className="stock-chart-detail-pane-header stock-chart-indicator-header pointer-events-none absolute z-[1] flex items-baseline gap-x-1 text-2xs leading-4 tabular-nums"
+          className="stock-chart-detail-pane-header stock-chart-indicator-header pointer-events-none absolute z-[1] flex items-baseline gap-x-1 text-xs leading-4 tabular-nums"
           style={{ top: pane.top, left: view.plotLeft, right: view.plotRight }}
         >
           {help(pane.infoKey)}
@@ -456,10 +461,7 @@ function StockChartBody(props: StockChartProps) {
               right: view.plotRight,
             }}
           >
-            <IconLoader2
-              className="size-5 animate-spin motion-reduce:animate-none"
-              aria-hidden
-            />
+            <Spinner size="md" />
             <span className="sr-only">
               {t("stockChart.paneLoading", { name: infoName(pane.infoKey) })}
             </span>
@@ -473,12 +475,9 @@ function StockChartBody(props: StockChartProps) {
           <div
             role="status"
             className="pointer-events-none absolute top-1/2 z-[1] -translate-y-1/2 text-muted-foreground"
-            style={{ left: view.plotLeft + 4 }}
+            style={{ left: view.plotLeft + PLOT_EDGE_GAP }}
           >
-            <IconLoader2
-              className="size-3.5 animate-spin motion-reduce:animate-none"
-              aria-hidden
-            />
+            <Spinner />
             <span className="sr-only">
               {t("stockChart.loadingEarlierCandles")}
             </span>
@@ -490,8 +489,8 @@ function StockChartBody(props: StockChartProps) {
       {tv && tvState && view && !view.showDetailEmpty && (
         <>
           <div
-            className="stock-chart-tv-legend flex h-8 shrink-0 flex-col overflow-hidden text-2xs leading-4 tabular-nums"
-            style={{ paddingLeft: view.plotLeft, paddingRight: view.plotRight + (tvBars ? 32 : 8) }}
+            className="stock-chart-tv-legend flex h-8 shrink-0 flex-col overflow-hidden text-xs leading-4 tabular-nums"
+            style={{ paddingLeft: view.plotLeft, paddingRight: view.plotRight + (tvBars ? TV_LEGEND_RIGHT_WITH_BAR : TV_LEGEND_RIGHT) }}
           >
             <div className="flex items-baseline gap-x-2 overflow-hidden whitespace-nowrap">
               <span className="stock-chart-tv-legend__title shrink-0">
@@ -519,7 +518,7 @@ function StockChartBody(props: StockChartProps) {
           </div>
           {view.candleZoomEnabled && tvState.rows.length > 1 && (
             <div
-              className="stock-chart-tv-legend pointer-events-none absolute left-2 top-8 z-[1] flex flex-col overflow-hidden text-2xs leading-4 tabular-nums"
+              className="stock-chart-tv-legend pointer-events-none absolute left-2 top-8 z-[1] flex flex-col overflow-hidden text-xs leading-4 tabular-nums"
               style={{ maxWidth: `calc(100% - ${view.plotRight + 16}px)` }}
             >
               {tvState.rows.slice(1).map(tvLegendRow)}
@@ -528,12 +527,12 @@ function StockChartBody(props: StockChartProps) {
         </>
       )}
       {tvBars && view && (
-        <div className="absolute top-1 z-[2]" style={{ right: view.plotRight + 4 }}>
+        <div className="absolute top-1 z-[2]" style={{ right: view.plotRight + PLOT_EDGE_GAP }}>
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-2xs"
+                size="icon-xs"
                 className="stock-chart-tv-icon"
                 aria-label={t(copied ? "stockChart.tv.copied" : "stockChart.tv.screenshot")}
                 onClick={(event) => {
@@ -555,10 +554,10 @@ function StockChartBody(props: StockChartProps) {
       {markPopover && (
         <div
           role="tooltip"
-          className={`stock-tooltip stock-chart-mark-popover surface-card glass-panel absolute z-[2] rounded-md text-xs text-popover-foreground ${markPopover.flipX ? "-translate-x-full" : ""} ${markPopover.flipY ? "-translate-y-full" : ""}`}
+          className={cn("stock-tooltip stock-chart-mark-popover surface-card glass-panel absolute z-[2] rounded-md text-xs text-popover-foreground", markPopover.flipX && "-translate-x-full", markPopover.flipY && "-translate-y-full")}
           style={{
-            left: markPopover.left + (markPopover.flipX ? -10 : 10),
-            top: markPopover.top + (markPopover.flipY ? 10 : -10),
+            left: markPopover.left + (markPopover.flipX ? -MARK_POPOVER_OFFSET : MARK_POPOVER_OFFSET),
+            top: markPopover.top + (markPopover.flipY ? MARK_POPOVER_OFFSET : -MARK_POPOVER_OFFSET),
           }}
           onMouseEnter={() => controller.current?.keepMarkPopover()}
           onMouseLeave={() => controller.current?.scheduleMarkHide()}
@@ -570,7 +569,7 @@ function StockChartBody(props: StockChartProps) {
             <section key={index} className={index > 0 ? "mt-3" : undefined}>
               <div className="mb-1.5 flex items-center gap-1.5">
                 <span
-                  className="size-2 shrink-0 rounded-[2px] bg-market-event"
+                  className="size-2 shrink-0 rounded-sm bg-market-event"
                   aria-hidden
                 />
                 <span className="font-medium text-foreground">
@@ -579,8 +578,8 @@ function StockChartBody(props: StockChartProps) {
                 {mark.link && (
                   <Button
                     variant="link"
-                    size="2xs"
-                    className="ml-auto h-auto px-0 text-xs"
+                    size="xs"
+                    className="ml-auto"
                     onClick={() => controller.current?.openMarkLink(mark)}
                   >
                     {mark.link.label}
@@ -611,24 +610,23 @@ function StockChartBody(props: StockChartProps) {
       )}
       <div
         ref={container}
-        className={`stock-chart relative isolate min-h-0 w-full ${props.fill ? "min-h-0 flex-1" : "h-full"} ${view?.showDetailEmpty ? "invisible" : ""}`}
+        className={cn("stock-chart relative isolate min-h-0 w-full", props.fill ? "flex-1" : "h-full", view?.showDetailEmpty && "invisible")}
       />
       {/* TradingView 式底部栏：交易所时钟与价格轴的 % / log / 自动。时间范围与另外两个基座一样在右上角下拉菜单里，切换基座时位置不变。 */}
       {tvBars && (
         <div
-          className="stock-chart-tv-bar flex h-7 shrink-0 items-center gap-0.5 px-1 text-2xs tabular-nums"
+          className="stock-chart-tv-bar flex h-7 shrink-0 items-center gap-0.5 px-1 text-xs tabular-nums"
           role="toolbar"
           aria-label={t("stockChart.tv.toolbar")}
           onDoubleClick={(event) => event.stopPropagation()}
         >
-          <span className="flex-1" />
           <TvClock locale={locale()} format={(time) => t("stockChart.tv.clock", { time })} />
           <span className="stock-chart-tv-separator" aria-hidden />
           {(["percentage", "logarithmic"] as const).map((mode) => (
             <button
               key={mode}
               type="button"
-              className="stock-chart-tv-button soft-ring focus-visible:soft-ring-active"
+              className="stock-chart-tv-button focus-ring"
               aria-pressed={scaleMode === mode}
               title={t(`stockChart.tv.scale.${mode}.label`)}
               onClick={() => toggleScale(mode)}
@@ -638,7 +636,7 @@ function StockChartBody(props: StockChartProps) {
           ))}
           <button
             type="button"
-            className="stock-chart-tv-button soft-ring focus-visible:soft-ring-active"
+            className="stock-chart-tv-button focus-ring"
             aria-pressed={tvState?.autoScale ?? true}
             title={t("stockChart.tv.scale.auto.label")}
             onClick={() => {
@@ -657,7 +655,7 @@ function StockChartBody(props: StockChartProps) {
         }}
       >
         <DialogContent
-          className="max-h-[min(80vh,42rem)] max-w-xl overflow-y-auto"
+          className="max-h-[min(80vh,42rem)] overflow-y-auto" size="lg"
           onCloseAutoFocus={(event) => {
             // 说明弹窗从多个帮助按钮程序化打开；只归还仍然可见的本次触发器。
             event.preventDefault();
@@ -718,7 +716,7 @@ function TvClock({
     second: "2-digit",
     hourCycle: "h23",
   }).format(now);
-  return <span className="stock-chart-tv-clock px-1">{format(time)}</span>;
+  return <span className="stock-chart-tv-clock ml-auto px-1">{format(time)}</span>;
 }
 
 const RANGE_CARD_WIDTH = 288;
@@ -782,8 +780,7 @@ function RangeStatsOverlay({
             <span className="min-w-0 flex-1 truncate text-muted-foreground tabular-nums">{card.span}</span>
             <Button
               variant="ghost"
-              size="icon-2xs"
-              className="text-muted-foreground"
+              size="icon-xs"
               aria-label={closeLabel}
               title={closeLabel}
               onClick={onClose}

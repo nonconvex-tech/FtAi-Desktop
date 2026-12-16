@@ -298,3 +298,8 @@ export function createArtifactsBridge(ctx: Context, logger: AppLogger): Artifact
     },
   }
 }
+
+/** 桥层抛出的错误带稳定错误码；调用方用它判断具体失败原因，不自行强转。 */
+export function hasErrorCode(cause: unknown, code: string): boolean {
+  return cause instanceof Error && (cause as Error & { code?: string }).code === code
+}

@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
-import { IconAlertCircle, IconBell, IconChevronDown, IconChevronRight, IconClock, IconDots, IconFileSearch, IconFilter, IconLoader2, IconNotebook, IconPlus, IconSearch, IconSparkles, IconAdjustmentsHorizontal } from "@tabler/icons-react";
+import { useShallow } from "zustand/react/shallow";
+import { IconAlertCircle, IconBell, IconChevronDown, IconChevronRight, IconClock, IconDots, IconFileSearch, IconFilter, IconNotebook, IconPlus, IconSearch, IconSparkles, IconAdjustmentsHorizontal } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useSessionStates } from "@/composables/react/useSessionStates";
@@ -15,6 +16,7 @@ import { createMessages as createCoreMessages } from "@/i18n/core";
 import { sidebarMenuButtonVariants } from "@/components/ui/sidebar/variants";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { Spinner } from "../ui/Spinner";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../ui/DropdownMenu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { StatusMark } from "../sidebar/SidebarParts";
@@ -60,7 +62,7 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{t("automations.listTitle")}</h2>
         <DropdownMenu>
           <Tooltip><TooltipTrigger asChild><DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="icon-xs" className="window-no-drag" aria-label={t("automations.filters.label")}><IconFilter /></Button>
+            <Button variant="ghost" size="icon-sm" className="window-no-drag" aria-label={t("automations.filters.label")}><IconFilter /></Button>
           </DropdownMenuTrigger></TooltipTrigger><TooltipContent>{t("automations.filters.label")}</TooltipContent></Tooltip>
           <DropdownMenuContent align="end">
             <DropdownMenuRadioGroup value={filter} onValueChange={value => automation.setFilter(value as AutomationFilter)}>
@@ -68,25 +70,25 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
             </DropdownMenuRadioGroup>
           </DropdownMenuContent>
         </DropdownMenu>
-        <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" className="window-no-drag" aria-label={t("automations.search.label")} aria-expanded={searchOpen} onClick={() => {
+        <Tooltip><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" className="window-no-drag" aria-label={t("automations.search.label")} aria-expanded={searchOpen} onClick={() => {
           setSearchOpen(!searchOpen);
           if (searchOpen) automation.setSearch("");
         }}><IconSearch /></Button></TooltipTrigger><TooltipContent>{t("automations.search.label")}</TooltipContent></Tooltip>
       </div>
-      {searchOpen && <Input autoFocus type="search" className="window-no-drag mb-1 h-8" aria-label={t("automations.search.label")} placeholder={t("automations.search.placeholder")} value={search} onChange={event => automation.setSearch(event.target.value)} />}
+      {searchOpen && <Input autoFocus type="search" className="window-no-drag mb-1" aria-label={t("automations.search.label")} placeholder={t("automations.search.placeholder")} value={search} onChange={event => automation.setSearch(event.target.value)} />}
       <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="sm" className="window-no-drag w-full justify-start" disabled={!!busy}>
+        <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="lg" className="window-no-drag w-full justify-start" disabled={!!busy}>
           <IconPlus />{t("automations.actions.newTask")}
         </Button></DropdownMenuTrigger>
         {/* 菜单与「新建任务」按钮同宽，不再缩成默认最小宽度挂在按钮左下角。 */}
         <DropdownMenuContent align="start" className="w-[var(--radix-dropdown-menu-trigger-width)]">
-          <DropdownMenuItem onSelect={() => void automation.startGuided()}><IconSparkles className="size-4" />{t("automations.actions.createWithFtAi")}</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => automation.open({ mode: "create" })}><IconAdjustmentsHorizontal className="size-4" />{t("automations.actions.manualSetup")}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void automation.startGuided()}><IconSparkles />{t("automations.actions.createWithFtAi")}</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => automation.open({ mode: "create" })}><IconAdjustmentsHorizontal />{t("automations.actions.manualSetup")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
     <div className="window-no-drag min-h-0 flex-1 overflow-y-auto px-1">
-      {status === "loading" ? <div className="flex justify-center p-3" role="status"><IconLoader2 className="size-4 animate-spin" /><span className="sr-only">{t("automations.loading")}</span></div>
+      {status === "loading" ? <div className="flex justify-center p-3 text-muted-foreground" role="status"><Spinner size="md" /><span className="sr-only">{t("automations.loading")}</span></div>
         : !entries.length && tasks.length > 0 ? <p className="px-2 py-3 text-xs text-muted-foreground">{t(search ? "automations.search.empty" : "automations.filters.empty")}</p> : null}
       {automationGroups.map(group => {
         const items = entries.filter(task => task.status === group);
@@ -95,7 +97,7 @@ export const AutomationSidebar = memo(function AutomationSidebar() {
         const open = !!search || !collapsed[group];
         return <section key={group} className="group/section">
           {/* 搜索时分组强制展开，点标题不切换（否则清空搜索后才突然收起）。整行就是折叠按钮；展开时箭头悬浮才出现，折叠时常显并转向右，与主侧栏的分组标题一致。 */}
-          <button type="button" className="app-shell-context-section-title group/row soft-ring flex w-full items-center gap-1 rounded-md px-2 text-left text-nav font-medium leading-5 text-text-tertiary/75 focus-visible:soft-ring-active" aria-expanded={open} onClick={() => { if (!search) automation.toggleGroup(group); }}>
+          <button type="button" className="app-shell-context-section-title group/row focus-ring flex w-full items-center gap-1 rounded-md px-2 text-left text-base font-medium leading-5 text-tertiary" aria-expanded={open} onClick={() => { if (!search) automation.toggleGroup(group); }}>
             <span className="min-w-0 truncate">{t(`automations.groups.${group}`)}</span>
             <IconChevronDown className={cn("size-3.5 shrink-0", open ? "opacity-0 group-hover/row:opacity-100 group-focus-visible/row:opacity-100" : "-rotate-90")} />
           </button>
@@ -123,9 +125,7 @@ function mergeHistory(latest: ScheduleHistoryPage, current: ScheduleHistoryPage 
   const seen = new Set(latest.records.map(record => record.messageId));
   const older = current.records.filter(record => !seen.has(record.messageId));
   if (!older.length) return latest;
-  const { nextBefore: _latestCursor, ...rest } = latest;
-  const records = [...latest.records, ...older];
-  return current.nextBefore === undefined ? { ...rest, records } : { ...rest, records, nextBefore: current.nextBefore };
+  return { ...latest, records: [...latest.records, ...older], nextBefore: current.nextBefore };
 }
 
 function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task: ScheduleCatalogEntry; automation: ReactAutomations; activeId?: string; busy: boolean; ownsSharedStatus: boolean }) {
@@ -162,17 +162,16 @@ function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task:
   }
   // 会话目录读好之后，不在其中的运行会话已被删除，不再列出；没读好时照旧列出，免得把正常会话误判为已删除。
   const ready = useStore(app.catalogs, state => state.sessions.ready);
-  const listed = useStore(app.workspace.store, state => (page?.records ?? [])
+  const listed = useStore(app.workspace.store, useShallow(state => (page?.records ?? [])
     .filter(record => record.sessionId && (!ready || state.sessions.has(record.sessionId)))
-    .map(record => record.messageId).join("\n"));
-  const runs = page?.records.filter(record => listed.split("\n").includes(record.messageId)) ?? [];
+    .map(record => record.messageId)));
+  const runs = useMemo(() => page?.records.filter(record => listed.includes(record.messageId)) ?? [], [page, listed]);
   // 每次开新对话：看各次运行会话（第一页没读到时先看最近一次投递）；否则仅在拥有共享会话状态归属时看主会话。
   const lastRun = task.lastDelivery?.sessionId;
   const statusIds = useMemo(() => !perRun ? (ownsSharedStatus ? [sessionId] : []) : page ? runs.map(record => record.sessionId!) : lastRun ? [lastRun] : [],
-    // runs 由 page 与 listed 决定，不另列依赖
-    [perRun, ownsSharedStatus, sessionId, page, listed, lastRun]);
+    [perRun, ownsSharedStatus, sessionId, page, runs, lastRun]);
   const states = useSessionStates(app, shell, statusIds);
-  const archived = useStore(app.workspace.store, state => statusIds.filter(sid => state.sessions.get(sid)?.archived).join("\n")).split("\n");
+  const archived = useStore(app.workspace.store, useShallow(state => statusIds.filter(sid => state.sessions.get(sid)?.archived)));
   const status = (sid: string) => shown(states.get(sid), archived.includes(sid));
   // 运行记录从新到旧：取最近一条有状态的运行。
   const rowStatus = statusIds.map(status).find(Boolean) ?? null;
@@ -182,8 +181,8 @@ function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task:
   return <div>
     {/* 展开箭头与「更多」叠在行按钮两端，行按钮占满整行并在悬浮整行时高亮，两端按钮落在高亮框内。 */}
     <div className="group/menu-item relative">
-      {task.newChatPerRun && <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-xs" className="absolute start-0.5 top-1/2 z-10 -translate-y-1/2 hover:bg-sidebar-row-fill-strong" aria-label={t(expanded ? "automations.history.collapse" : "automations.history.expand")} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><IconChevronRight className={expanded ? "rotate-90" : ""} /></Button></TooltipTrigger><TooltipContent>{t(expanded ? "automations.history.collapse" : "automations.history.expand")}</TooltipContent></Tooltip>}
-      <button type="button" data-sidebar="menu-button" data-active={mainSelected} aria-current={mainSelected || undefined} className={`${sidebarMenuButtonVariants({ size: "sm" })} h-auto min-h-10 py-1 pe-8 text-left group-hover/menu-item:bg-sidebar-row-fill group-hover/menu-item:text-sidebar-accent-foreground data-[active=true]:group-hover/menu-item:bg-sidebar-row-fill-strong ${task.newChatPerRun ? "ps-7" : ""}`} onClick={() => automation.select(task)}>
+      {task.newChatPerRun && <Tooltip><TooltipTrigger asChild><Button type="button" variant="ghost" size="icon-sm" className="absolute inset-y-0 start-0.5 z-10 my-auto" aria-label={t(expanded ? "automations.history.collapse" : "automations.history.expand")} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}><IconChevronRight className={expanded ? "rotate-90" : ""} /></Button></TooltipTrigger><TooltipContent>{t(expanded ? "automations.history.collapse" : "automations.history.expand")}</TooltipContent></Tooltip>}
+      <button type="button" data-sidebar="menu-button" data-active={mainSelected} aria-current={mainSelected || undefined} className={cn(sidebarMenuButtonVariants({ size: "sm" }), "h-auto min-h-10 py-1 pe-8 group-hover/menu-item:bg-sidebar-row-fill group-hover/menu-item:text-sidebar-accent-foreground data-[active=true]:group-hover/menu-item:bg-sidebar-row-fill-strong", task.newChatPerRun && "ps-7")} onClick={() => automation.select(task)}>
         <span className="min-w-0 flex-1"><span className="block truncate font-medium">{task.title}</span><span className={cn("block truncate text-xs", modelUnavailable ? "text-destructive" : "text-muted-foreground")}>
           {/* 模型不可用时明确提示更换模型；否则按状态展示下次运行/暂停/结束。 */}
           {modelUnavailable ? t("automations.modelUnavailable")
@@ -200,20 +199,20 @@ function TaskRow({ task, automation, activeId, busy, ownsSharedStatus }: { task:
       </button>
       <DropdownMenu>
         {/* 菜单触发器放在外层，保留按钮的 data-state=open，避免 Tooltip 的状态覆盖菜单常显态。 */}
-        <Tooltip><DropdownMenuTrigger asChild><TooltipTrigger asChild><Button variant="ghost" size="icon-xs" aria-label={t("automations.actions.more", { name: task.title })} className="absolute end-1 top-1/2 z-10 -translate-y-1/2 opacity-0 hover:bg-sidebar-row-fill-strong group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"><IconDots /></Button></TooltipTrigger></DropdownMenuTrigger><TooltipContent>{t("automations.actions.more", { name: task.title })}</TooltipContent></Tooltip>
+        <Tooltip><DropdownMenuTrigger asChild><TooltipTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={t("automations.actions.more", { name: task.title })} className="absolute inset-y-0 end-1 z-10 my-auto opacity-0 group-hover/menu-item:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100"><IconDots /></Button></TooltipTrigger></DropdownMenuTrigger><TooltipContent>{t("automations.actions.more", { name: task.title })}</TooltipContent></Tooltip>
         <DropdownMenuContent align="end">
           <DropdownMenuItem disabled={busy || task.status === "inactive"} onSelect={() => void automation.toggle(task)}>{t(task.status === "paused" ? "automations.actions.continue" : "automations.actions.pause")}</DropdownMenuItem>
           <DropdownMenuItem disabled={busy} onSelect={() => void automation.runNow(task)}>{t("automations.actions.runNow")}</DropdownMenuItem>
           <DropdownMenuItem disabled={busy} onSelect={() => automation.open({ mode: "edit", automationId: task.id })}>{t("automations.editor.editTitle")}</DropdownMenuItem>
           <DropdownMenuSeparator />
-          <DropdownMenuItem className="text-destructive data-[highlighted]:text-destructive" disabled={busy} onSelect={() => automation.requestDelete(task)}>{t("common.delete")}</DropdownMenuItem>
+          <DropdownMenuItem variant="destructive" disabled={busy} onSelect={() => automation.requestDelete(task)}>{t("common.delete")}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
     {showRuns && <div className="ms-5">
       {runs.map(record => <RunRow key={record.messageId} record={record} status={status(record.sessionId!)} selected={activeId === record.sessionId} open={() => automation.select(task, record.sessionId)} />)}
       <p role="status" className="px-2 text-xs text-muted-foreground">{failed ? t("automations.history.failed") : !page ? t("automations.history.loading") : !page.nextBefore && !runs.length ? t("automations.history.empty") : null}</p>
-      {page?.nextBefore && <Button variant="ghost" size="xs" disabled={more} onClick={loadMore}>{t("automations.history.more")}</Button>}
+      {page?.nextBefore && <Button variant="ghost" size="md" disabled={more} onClick={loadMore}>{t("automations.history.more")}</Button>}
     </div>}
   </div>;
 }
@@ -247,7 +246,7 @@ export const AutomationsView = memo(function AutomationsView({ children }: { chi
       <p className="mt-1 text-center text-sm text-muted-foreground">{t(`automations.${copy}.description`)}</p>
       {state.status === "ready" && suggestions.length > 0 && <section className="mt-6 border-t border-border/60 pt-3">
         <h3 className="text-sm font-semibold">{t("automations.suggestions.title")}</h3>
-        {suggestions.map(item => { const Icon = icons[item.id]; return <button key={item.id} type="button" className="soft-ring flex w-full items-start gap-3 py-3 text-left hover:bg-accent/20 focus-visible:soft-ring-active" onClick={() => automation.open({ mode: "create", suggestionId: item.id })}>
+        {suggestions.map(item => { const Icon = icons[item.id]; return <button key={item.id} type="button" className="focus-ring flex w-full items-start gap-3 py-3 text-left hover:bg-accent/20" onClick={() => automation.open({ mode: "create", suggestionId: item.id })}>
           <Icon className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><span><span className="block text-sm font-medium">{t(`automations.suggestions.${item.id}.name`)}</span><span className="block text-xs text-muted-foreground">{t(`automations.suggestions.${item.id}.description`)}</span></span>
         </button>; })}
       </section>}

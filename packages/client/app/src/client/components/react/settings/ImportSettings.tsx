@@ -2,7 +2,6 @@ import { useStore } from "zustand";
 import {
   IconAlertTriangle,
   IconCircleCheck,
-  IconLoader2,
   IconRefresh,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
@@ -15,7 +14,14 @@ import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
 import { Button } from "../ui/Button";
+import { Spinner } from "../ui/Spinner";
 import { WorkspaceBanner } from "../ui/WorkspaceBanner";
+
+/** 条目名最多列出的个数，超出的折成「等 N 项」。 */
+const MAX_NAMES = 3;
+/** 这些原因本身已说明全部内容，不再列条目名。 */
+const REASONS_WITHOUT_NAMES: readonly string[] = ["authJson", "secrets", "tauriSnapshot", "hooks"];
+const DATA_SOURCE_KEY_PREFIX = "data-source:";
 
 export function ImportSettings() {
   const app = useApplication(),
@@ -45,8 +51,10 @@ export function ImportSettings() {
       return t("settings.import.names.untitledSession");
     if (kind === "credential") {
       if (key === "login-token") return t("settings.import.names.loginToken");
-      if (key.startsWith("data-source:"))
-        return t("settings.import.names.dataSource", { id: key.slice(12) });
+      if (key.startsWith(DATA_SOURCE_KEY_PREFIX))
+        return t("settings.import.names.dataSource", {
+          id: key.slice(DATA_SOURCE_KEY_PREFIX.length),
+        });
     }
     if (kind === "mcp-server")
       return t("settings.import.names.mcpServer", { name: key });
@@ -81,8 +89,7 @@ export function ImportSettings() {
             status !== "unavailable" && (
               <Button
                 variant="outline"
-                size="sm"
-                className="h-8 shrink-0 gap-2 px-3"
+                size="md"
                 disabled={running}
                 onClick={() => {
                   // 重复点击由 rerun 自己忽略；失败走主界面提示，报告读取失败不算重试失败。
@@ -95,11 +102,7 @@ export function ImportSettings() {
                   });
                 }}
               >
-                {running ? (
-                  <IconLoader2 className="size-4 animate-spin" />
-                ) : (
-                  <IconRefresh className="size-4" />
-                )}
+                {running ? <Spinner /> : <IconRefresh />}
                 {t(
                   status === "finished"
                     ? "settings.import.status.recheck"
@@ -135,7 +138,7 @@ export function ImportSettings() {
               }
             >
               {entry.detail && (
-                <p className="settings-row-description break-all font-mono text-2xs text-muted-foreground">
+                <p className="settings-row-description break-all font-mono text-xs text-muted-foreground">
                   {entry.detail}
                 </p>
               )}
@@ -172,18 +175,16 @@ export function ImportSettings() {
           >
             {overview.unsupported.map((group) => {
               const names = group.items
-                  .slice(0, 3)
+                  .slice(0, MAX_NAMES)
                   .map(itemName)
                   .join(t("settings.import.names.separator")),
-                rest = group.items.length - 3;
+                rest = group.items.length - MAX_NAMES;
               return (
                 <SettingsRow
                   key={group.literal ?? group.text}
                   title={group.literal ?? t(`settings.import.reasons.${group.text}`)}
                   description={
-                    ["authJson", "secrets", "tauriSnapshot", "hooks"].includes(
-                      group.text,
-                    )
+                    REASONS_WITHOUT_NAMES.includes(group.text)
                       ? undefined
                       : rest > 0
                         ? t("settings.import.names.more", {
@@ -262,7 +263,7 @@ function Banner() {
       muted={running}
       icon={
         running ? (
-          <IconLoader2 className="animate-spin text-muted-foreground" />
+          <Spinner size="md" className="text-muted-foreground" />
         ) : attention ? (
           <IconAlertTriangle className="text-warning" />
         ) : (

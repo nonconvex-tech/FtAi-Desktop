@@ -12,6 +12,8 @@ import type {
 export type SessionId = string
 /** 终端 id：在一个会话里、宿主这次运行内唯一。 */
 export type WebTerminalId = string
+/** 终端 id 的合法格式：持久化记录读回时据此校验。 */
+export const isWebTerminalId = (value: unknown): value is WebTerminalId => typeof value === 'string' && /^[\w-]{1,128}$/u.test(value)
 /** 能写入、改尺寸的那一次接入。 */
 export type TerminalAttachmentId = string
 
@@ -49,7 +51,6 @@ export interface TerminalRenderFrame {
 export interface TerminalViewState {
   readonly phase: 'idle' | 'loading' | 'creating' | 'connecting' | 'connected' | 'disconnected' | 'closing' | 'closed' | 'failed'
   readonly environment?: TerminalEnvironment | undefined
-  readonly title?: string | undefined
   readonly info?: WebTerminalInfo | undefined
   readonly writable: boolean
   readonly render?: TerminalRenderFrame | undefined
@@ -156,7 +157,7 @@ export class TerminalView {
   }
 
   private adopt(info: WebTerminalInfo): void {
-    this.patch({ info, title: info.title })
+    this.patch({ info })
     if (this.retain === undefined) { if (this.mounted && this.closing === undefined) this.connect(); return }
     void this.retain(this.lifetime.signal).then(() => {
       if (this.mounted && this.closing === undefined) this.connect()
@@ -237,11 +238,12 @@ export class TerminalView {
    * @returns after the rename settles and its result is reflected in view state.
    */
   async rename(title: string): Promise<void> {
-    if (title.trim() === this.state.getSnapshot().title || this.lifetime.signal.aborted) return
+    const next = title.trim()
+    if (next === this.state.getSnapshot().info?.title || this.lifetime.signal.aborted) return
     try {
-      valueOf(await this.remote.rename(this.sessionId, this.id, title))
+      valueOf(await this.remote.rename(this.sessionId, this.id, next))
       const current = this.state.getSnapshot().info
-      this.patch({ ...(current === undefined ? {} : { info: { ...current, title: title.trim() } }), title: title.trim() })
+      if (current !== undefined) this.patch({ info: { ...current, title: next } })
     } catch (error) { this.fail(error) }
   }
 
@@ -302,7 +304,7 @@ export class TerminalView {
           sequence = frame.sequence
         } else if (frame.type === 'snapshot') throw new TerminalViewError('invalidOutput', 'Unexpected terminal screen snapshot')
         if (frame.type !== 'output') {
-          this.patch({ info: frame.info, title: frame.info.title, phase: 'connected', writable: frame.info.state === 'running' && frame.info.controllerId === this.attachmentId })
+          this.patch({ info: frame.info, phase: 'connected', writable: frame.info.state === 'running' && frame.info.controllerId === this.attachmentId })
         }
         if (frame.type !== 'state') {
           const revision = ++this.revision

@@ -9,8 +9,13 @@ import {
   type PointerEvent,
 } from "react";
 import {
+  cn,
+  Skeleton as BlockSkeleton,
   Button,
+  Notice,
   ScrollArea,
+  SegmentedControl,
+  SplitButton,
   useColResize,
   type StockChartCandleRange,
 } from '@ftai/plugin-sdk/app'
@@ -61,7 +66,6 @@ import {
   createWatchlistFormat,
   getChangeRateClass,
   getDetailValueClass,
-  getWatchlistHeatClass,
   getWatchlistHeatTier,
   MARKET_PERIOD_HEAT_TIERS,
   watchlistPriceDigits,
@@ -90,7 +94,7 @@ import { shallowEqual } from "./store-selector.ts";
 import { MarketDetail } from "./Detail.tsx";
 import { Grid } from "./Layouts.tsx";
 import { SplitGutter, useSplitPanes } from "./Split.tsx";
-import { cn, Skeleton } from "./status.tsx";
+import { Skeleton } from "./status.tsx";
 import { useChartSelection } from "./use-chart-selection.ts";
 import { useMarketQuotes, type MarketQuotes } from "./use-market-quotes.ts";
 
@@ -178,7 +182,7 @@ const MarketRow = memo(function MarketRow({
   onOpen(symbol: string): void;
 }) {
   const { t, formatWatchlistValue } = text,
-    name = formatWatchlistName(info?.symbol_name ?? null, symbol);
+    name = formatWatchlistName(info?.symbol_name ?? null);
   function cellClass(column: ColumnDef): string {
     if (!("key" in column) || !("colorRule" in column)) return "";
     return getDetailValueClass(
@@ -213,7 +217,7 @@ const MarketRow = memo(function MarketRow({
     <tr
       data-symbol={symbol}
       className={cn(
-        "cursor-pointer border-b border-border/30 last:border-0",
+        "border-b border-border-subtle last:border-0",
         selected && "is-active",
       )}
       onClick={() => onSelect(symbol)}
@@ -240,7 +244,7 @@ const MarketRow = memo(function MarketRow({
           {column.id === "name" ? (
             <button
               type="button"
-              className="soft-ring block w-full min-w-0 truncate rounded-md text-left font-medium focus-visible:soft-ring-active"
+              className="focus-ring block w-full min-w-0 truncate rounded-md text-left font-medium"
               aria-label={t("detail.open", {
                 name,
                 symbol: formatWatchlistSymbol(symbol),
@@ -254,9 +258,9 @@ const MarketRow = memo(function MarketRow({
               {cellText(column)}
             </button>
           ) : "key" in column && info === undefined ? (
-            <span
+            <BlockSkeleton
               aria-hidden="true"
-              className="ml-auto block h-4 w-12 animate-pulse rounded-md bg-muted motion-reduce:animate-none"
+              className="ml-auto block h-4 w-12 motion-reduce:animate-none"
             />
           ) : (
             <span className={column.id === "symbol" ? "font-mono text-muted-foreground" : undefined}>
@@ -460,7 +464,7 @@ function MarketTable({
                   <button
                     type="button"
                     className={cn(
-                      "soft-ring inline-flex max-w-full items-center gap-0.5 rounded-sm align-middle font-medium hover:text-foreground focus-visible:soft-ring-active",
+                      "focus-ring inline-flex max-w-full items-center gap-0.5 rounded-sm align-middle font-medium hover:text-foreground",
                       active && "text-foreground",
                     )}
                     aria-label={t("sort.toggle", { name: t(column.labelKey) })}
@@ -557,19 +561,16 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
       <section className="py-2" aria-label={t("market.keyIndices.title")}>
         <div className="watchlist-market-section-header flex min-w-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] pb-1">
           <h2 className="text-sm font-semibold">{t("market.keyIndices.title")}</h2>
-          <div className="flex items-center gap-1" role="group" aria-label={t("market.keyIndices.groupLabel")}>
-            {MARKET_KEY_INDEX_GROUP_IDS.map((id) => (
-              <Button
-                key={id}
-                size="2xs"
-                variant={group === id ? "secondary" : "ghost"}
-                aria-pressed={group === id}
-                onClick={() => setGroup(id)}
-              >
-                {t(`market.keyIndices.groups.${id}`)}
-              </Button>
-            ))}
-          </div>
+          <SegmentedControl
+            size="sm"
+            label={t("market.keyIndices.groupLabel")}
+            value={group}
+            onValueChange={setGroup}
+            options={MARKET_KEY_INDEX_GROUP_IDS.map((id) => ({
+              value: id,
+              label: t(`market.keyIndices.groups.${id}`),
+            }))}
+          />
         </div>
         <MarketTable
           label={t("market.keyIndices.title")}
@@ -585,11 +586,12 @@ function MarketOverview({ selected, onSelect, onOpen }: SubPageProps) {
       <section className="py-2" aria-label={t("market.sectors.title")}>
         <div className="watchlist-market-section-header flex min-w-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] pb-1">
           <h2 className="text-sm font-semibold">{t("market.sectors.title")}</h2>
+          {/* 周期就是对应列的降序排序；按别的列排序时三个都不选中，所以是一组切换按钮而不是分段控件。 */}
           <div className="flex items-center gap-1" role="group" aria-label={t("market.periods.label")}>
             {MARKET_CHANGE_PERIODS.map((period) => (
               <Button
                 key={period}
-                size="2xs"
+                size="sm"
                 variant={sectorPeriod === period ? "secondary" : "ghost"}
                 aria-pressed={sectorPeriod === period}
                 onClick={() =>
@@ -686,32 +688,26 @@ function MarketIndices({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex min-w-0 shrink-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] py-1.5">
-        <div className="flex items-center gap-1" role="group" aria-label={t("market.indices.exchangeLabel")}>
-          {(["all", ...MARKET_INDEX_EXCHANGES] as const).map((id) => (
-            <Button
-              key={id}
-              size="2xs"
-              variant={exchange === id ? "secondary" : "ghost"}
-              aria-pressed={exchange === id}
-              onClick={() => setExchange(id)}
-            >
-              {t(`market.indices.exchanges.${id}`)}
-            </Button>
-          ))}
-        </div>
-        <div className="flex items-center gap-1" role="group" aria-label={t("market.indices.modeLabel")}>
-          {(["list", "grid"] as const).map((id) => (
-            <Button
-              key={id}
-              size="2xs"
-              variant={mode === id ? "secondary" : "ghost"}
-              aria-pressed={mode === id}
-              onClick={() => onMode(id)}
-            >
-              {t(`market.indices.modes.${id}`)}
-            </Button>
-          ))}
-        </div>
+        <SegmentedControl
+          size="sm"
+          label={t("market.indices.exchangeLabel")}
+          value={exchange}
+          onValueChange={setExchange}
+          options={(["all", ...MARKET_INDEX_EXCHANGES] as const).map((id) => ({
+            value: id,
+            label: t(`market.indices.exchanges.${id}`),
+          }))}
+        />
+        <SegmentedControl
+          size="sm"
+          label={t("market.indices.modeLabel")}
+          value={mode}
+          onValueChange={onMode}
+          options={(["list", "grid"] as const).map((id) => ({
+            value: id,
+            label: t(`market.indices.modes.${id}`),
+          }))}
+        />
       </div>
       {mode === "list" ? (
         // 表格定宽，比区域宽时横向滚动：视口只有挂了横向滚动条才放开 overflow-x。
@@ -769,19 +765,16 @@ function MarketSectors({ selected, onSelect, onOpen }: SubPageProps) {
     <ScrollArea className="h-full min-h-0">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-[var(--watchlist-list-inset)] py-1.5">
         <h2 className="text-sm font-semibold">{t("market.sectors.title")}</h2>
-        <div className="flex items-center gap-1" role="group" aria-label={t("market.periods.label")}>
-          {MARKET_CHANGE_PERIODS.map((id) => (
-            <Button
-              key={id}
-              size="2xs"
-              variant={period === id ? "secondary" : "ghost"}
-              aria-pressed={period === id}
-              onClick={() => setPeriod(id)}
-            >
-              {t(`market.periods.${id}`)}
-            </Button>
-          ))}
-        </div>
+        <SegmentedControl
+          size="sm"
+          label={t("market.periods.label")}
+          value={period}
+          onValueChange={setPeriod}
+          options={MARKET_CHANGE_PERIODS.map((id) => ({
+            value: id,
+            label: t(`market.periods.${id}`),
+          }))}
+        />
       </div>
       {groups.map((group) => (
         <section
@@ -798,16 +791,16 @@ function MarketSectors({ selected, onSelect, onOpen }: SubPageProps) {
                 key={symbol}
                 type="button"
                 className={cn(
-                  "watchlist-market-block soft-ring flex min-w-0 flex-col gap-0.5 bg-muted px-3 py-2.5 text-left tabular-nums focus-visible:soft-ring-active",
-                  getWatchlistHeatClass(
-                    valueOf(symbol),
-                    MARKET_PERIOD_HEAT_TIERS[period],
-                  ),
+                  "watchlist-market-block focus-ring flex min-w-0 flex-col gap-0.5 bg-muted px-3 py-2.5 text-left tabular-nums",
                   selected === symbol && "is-selected",
+                )}
+                data-heat-tier={getWatchlistHeatTier(
+                  valueOf(symbol),
+                  MARKET_PERIOD_HEAT_TIERS[period],
                 )}
                 aria-pressed={selected === symbol}
                 aria-label={t("detail.open", {
-                  name: formatWatchlistName(nameOf(symbol), symbol),
+                  name: formatWatchlistName(nameOf(symbol)),
                   symbol: formatWatchlistSymbol(symbol),
                 })}
                 onClick={() => onSelect(symbol, nameOf(symbol))}
@@ -819,7 +812,7 @@ function MarketSectors({ selected, onSelect, onOpen }: SubPageProps) {
                 }}
               >
                 <span className="truncate text-xs font-medium">
-                  {formatWatchlistName(nameOf(symbol), symbol)}
+                  {formatWatchlistName(nameOf(symbol))}
                 </span>
                 {infos[symbol] === undefined ? (
                   <span
@@ -914,27 +907,30 @@ function MarketConstituents({
     >
       <h3 className="flex h-7 shrink-0 items-center gap-1 px-2 text-xs font-medium">
         {t("detail.aside.constituents")}
-        <span className="text-2xs font-normal text-muted-foreground">
+        <span className="text-xs font-normal text-muted-foreground">
           {t("detail.aside.constituentsLimit", { count: RELATED_LIMIT })}
         </span>
       </h3>
       {block.status === "loading" ? (
         <Skeleton rows={4} className="px-2" />
       ) : block.status === "error" ? (
-        <div role="alert" className="flex flex-col items-center py-4">
-          <p className="text-xs text-destructive">{t("detail.error")}</p>
-          <Button variant="outline" size="xs" className="mt-2" onClick={retry}>
-            <IconRefresh className="size-3" />
-            {t("detail.retry")}
-          </Button>
-        </div>
+        <Notice
+          tone="danger"
+          title={t("detail.error")}
+          action={
+            <Button variant="outline" size="sm" onClick={retry}>
+              <IconRefresh />
+              {t("detail.retry")}
+            </Button>
+          }
+        />
       ) : block.status === "empty" ? (
         <div className="py-4 text-center text-xs text-muted-foreground">
           {t("detail.empty")}
         </div>
       ) : (
         <ScrollArea className="min-h-0 flex-1" viewportClassName="px-2">
-          <table className="watchlist-aside-table text-2xs tabular-nums">
+          <table className="watchlist-aside-table text-xs tabular-nums">
             <thead>
               <tr>
                 <th scope="col" className="text-left">{t("columns.name")}</th>
@@ -948,16 +944,15 @@ function MarketConstituents({
               {rows.map((item) => (
                 <tr
                   key={item.symbol}
-                  className="cursor-pointer"
                   onClick={() => onSelect(item.symbol, item.name)}
                   onDoubleClick={() => ui.open(item.symbol, item.name)}
                 >
                   <td className="watchlist-aside-fill">
                     <button
                       type="button"
-                      className="soft-ring flex min-w-0 max-w-full items-baseline gap-1 rounded-sm text-left focus-visible:soft-ring-active"
+                      className="focus-ring flex min-w-0 max-w-full items-baseline gap-1 rounded-sm text-left"
                       aria-label={t("detail.open", {
-                        name: formatWatchlistName(item.name, item.symbol),
+                        name: formatWatchlistName(item.name),
                         symbol: formatWatchlistSymbol(item.symbol),
                       })}
                       onKeyDown={(event) => {
@@ -967,9 +962,9 @@ function MarketConstituents({
                       }}
                     >
                       <span className="truncate">
-                        {formatWatchlistName(item.name, item.symbol)}
+                        {formatWatchlistName(item.name)}
                       </span>
-                      <span className="shrink-0 text-3xs text-muted-foreground">
+                      <span className="shrink-0 text-xs text-muted-foreground">
                         {item.symbol_id}
                       </span>
                     </button>
@@ -982,31 +977,26 @@ function MarketConstituents({
                     {formatChangeRate(item.change_rate)}
                   </td>
                   <td className="w-px whitespace-nowrap text-right" onClick={(event) => event.stopPropagation()}>
-                    <span className="inline-flex">
+                    <SplitButton>
                       <WatchButton
                         symbol={item.symbol}
-                        name={formatWatchlistName(item.name, item.symbol)}
+                        name={formatWatchlistName(item.name)}
                         onToggle={() => void toggle(item)}
                         iconOnly
-                        className="-my-1 rounded-r-none"
                       />
                       <WatchGroupMenu
                         symbol={item.symbol}
-                        name={formatWatchlistName(item.name, item.symbol)}
+                        name={formatWatchlistName(item.name)}
                         onAdd={(groupIds) => void toggle(item, groupIds)}
-                        // 跟「＋」按钮同为 20px 并同样用 -my-1 抵掉行高，否则两半一高一低。
-                        className="-my-1 h-5"
                       />
-                    </span>
+                    </SplitButton>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
           {mutationMessage ? (
-            <p role="alert" className="mt-2 text-2xs text-destructive">
-              {mutationMessage}
-            </p>
+            <Notice tone="danger" title={mutationMessage} className="mt-2" />
           ) : null}
         </ScrollArea>
       )}
@@ -1126,22 +1116,17 @@ export function MarketView() {
   };
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div
-        className="flex h-[var(--watchlist-detail-period-row-height)] shrink-0 items-center gap-1 border-b border-border-subtle px-[var(--watchlist-list-inset)]"
-        role="group"
-        aria-label={t("market.pages.label")}
-      >
-        {MARKET_PAGE_IDS.map((id) => (
-          <Button
-            key={id}
-            size="2xs"
-            variant={page === id ? "secondary" : "ghost"}
-            aria-pressed={page === id}
-            onClick={() => ui.setMarketPage(id)}
-          >
-            {t(`market.pages.${id}`)}
-          </Button>
-        ))}
+      <div className="flex h-[var(--watchlist-detail-period-row-height)] shrink-0 items-center border-b border-border-subtle px-[var(--watchlist-list-inset)]">
+        <SegmentedControl
+          size="sm"
+          label={t("market.pages.label")}
+          value={page}
+          onValueChange={ui.setMarketPage}
+          options={MARKET_PAGE_IDS.map((id) => ({
+            value: id,
+            label: t(`market.pages.${id}`),
+          }))}
+        />
       </div>
       <div ref={body.ref} className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         {leftVisible && (

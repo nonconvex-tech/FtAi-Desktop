@@ -4,9 +4,11 @@ import { quoteDataTimeMillis, type StockQuote, type StockSeries } from '@ftai/ma
 import { createStockCardSnapshot, parseStockCardSnapshot, STOCK_INTERVALS, stockQuoteFromSnapshot, stockSeriesFromSnapshot } from '@/services/stock-quote.service'
 import type { StockCardInterval, StockCardParams, StockCardSnapshot } from '@/types/stock-quote'
 import type { ReactStockCards } from '@/stores/react/stock-cards'
+import { cn } from '@/lib/utils'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Button } from '../ui/Button'
+import { Notice } from '../ui/Notice'
 import { SegmentedControl } from '../ui/SegmentedControl'
 import { Skeleton } from '../ui/Skeleton'
 import { SurfaceCard } from '../ui/SurfaceCard'
@@ -36,7 +38,8 @@ const PRICE = { minimumFractionDigits: 2, maximumFractionDigits: 4 }, PERCENT = 
 const QUOTE_TIME: Intl.DateTimeFormatOptions = { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }
 
 const isAbortError = (error: unknown) => error instanceof DOMException && error.name === 'AbortError'
-const hasSeriesData = (value: StockSeries) => value.kind === 'intraday' ? value.points.length > 0 : value.candles.length > 0
+const seriesLength = (value: StockSeries | null) => !value ? 0 : value.kind === 'intraday' ? value.points.length : value.candles.length
+const hasSeriesData = (value: StockSeries) => seriesLength(value) > 0
 
 /** 快照与卡片参数对得上才可用：同一标的、同一类型，卡片有 id 时还要同一张卡。 */
 function matchingSnapshot(props: StockCardProps, value: unknown): StockCardSnapshot | null {
@@ -183,7 +186,7 @@ export function StockCard(props: StockCardProps) {
   const instrumentType = t(`chat.stockCard.instrumentTypes.${quote?.instrumentType ?? params.instrumentType}`)
   const dataTime = quote ? d(quoteDataTimeMillis(quote.updatedAtMillis), QUOTE_TIME) : ''
   const active = INTERVALS.find(entry => entry.value === view.interval), intervalLabel = active ? t(active.labelKey) : view.interval
-  const pointCount = !view.data ? 0 : view.data.kind === 'intraday' ? view.data.points.length : view.data.candles.length
+  const pointCount = seriesLength(view.data)
   const label = view.info === 'loading' ? t('chat.stockCard.loadingAria', { symbol: params.symbol })
     : view.info === 'missing' ? t('chat.stockCard.noDataAria', { symbol: params.symbol })
     : view.info === 'error' || !quote ? t('chat.stockCard.errorAria', { symbol: params.symbol })
@@ -192,7 +195,7 @@ export function StockCard(props: StockCardProps) {
   return <SurfaceCard variant="output" className="my-2 px-4 py-3.5 text-sm" aria-label={label}>
     {view.info === 'loading' ? <div className="space-y-2" aria-live="polite"><Skeleton className="h-4 w-32" /><Skeleton className="h-6 w-48" /><span className="sr-only">{t('chat.stockCard.loading')}</span></div>
       : view.info === 'missing' ? <div className="text-muted-foreground">{t('chat.stockCard.noData', { symbol: params.symbol })}</div>
-      : view.info === 'error' ? <div className="flex flex-wrap items-center justify-between gap-2" role="alert"><span className="text-muted-foreground">{t('chat.stockCard.loadFailed')}</span><Button size="xs" variant="outline" onClick={() => runtime.current?.retryInfo()}>{t('common.retry')}</Button></div>
+      : view.info === 'error' ? <Notice tone="danger" title={t('chat.stockCard.loadFailed')} action={<Button size="sm" variant="outline" onClick={() => runtime.current?.retryInfo()}>{t('common.retry')}</Button>} />
       : quote && <>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2">
@@ -202,9 +205,9 @@ export function StockCard(props: StockCardProps) {
               <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">{t('chat.stockCard.dataTime', { time: dataTime })}</div>
             </div>
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1 tabular-nums">
-              <span className={'text-xl font-semibold tracking-tight '+movement}>{price(quote.price)}</span>
-              <span className={'text-sm font-medium '+movement}>{signed(quote.change)}</span>
-              <span className={'text-sm font-medium '+movement}>{signed(quote.changePercent, PERCENT)}%</span>
+              <span className={cn('text-xl font-semibold tracking-tight', movement)}>{price(quote.price)}</span>
+              <span className={cn('text-sm font-medium', movement)}>{signed(quote.change)}</span>
+              <span className={cn('text-sm font-medium', movement)}>{signed(quote.changePercent, PERCENT)}%</span>
             </div>
           </div>
           <SegmentedControl
@@ -223,7 +226,7 @@ export function StockCard(props: StockCardProps) {
           {view.series === 'loading' || view.series === 'idle' ? <Skeleton className="h-50 w-full" />
             : view.series === 'ready' && view.data ? <StockChart series={view.data} previousClose={quote.previousClose} description={t('chat.stockCard.chartAria', { name: quote.name, interval: intervalLabel, count: pointCount })} />
             : view.series === 'empty' ? <div className="py-8 text-center text-xs text-muted-foreground">{t('chat.stockCard.chartNoData')}</div>
-            : <div className="flex flex-wrap items-center justify-center gap-2 py-8" role="alert"><span className="text-xs text-muted-foreground">{t('chat.stockCard.chartLoadFailed')}</span><Button size="xs" variant="outline" onClick={() => runtime.current?.retrySeries()}>{t('common.retry')}</Button></div>}
+            : <Notice tone="danger" className="my-2" title={t('chat.stockCard.chartLoadFailed')} action={<Button size="sm" variant="outline" onClick={() => runtime.current?.retrySeries()}>{t('common.retry')}</Button>} />}
         </div>
         <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
           <span><span className="text-muted-foreground">{t('chat.stockCard.open')}</span> {price(quote.open)}</span>

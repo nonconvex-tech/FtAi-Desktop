@@ -3,6 +3,7 @@ import {
   Button,
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuCheckboxItem,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
@@ -10,15 +11,13 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
-import { IconCheck, IconChevronDown, IconFolderPlus, IconPlus } from "@tabler/icons-react";
+import { IconChevronDown, IconFolderPlus, IconPlus } from "@tabler/icons-react";
 import { GroupNameDialog } from "./GroupBar.tsx";
 import { useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
 import { shallowEqual } from "./store-selector.ts";
-import { cn } from "./status.tsx";
 
 /**
- * 菜单里的分组勾选项与「新建分组…」。SDK 没有开放 DropdownMenuCheckboxItem，用普通菜单项自画对勾，
- * 角色与 aria-checked 换成勾选项；勾选时阻止默认关闭，可以连着勾几个分组。
+ * 菜单里的分组勾选项与「新建分组…」。勾选时阻止默认关闭，可以连着勾几个分组。
  */
 function GroupItems(props: {
   checked(groupId: string): boolean;
@@ -32,21 +31,16 @@ function GroupItems(props: {
       {state.groups.map((group) => {
         const checked = props.checked(group.id);
         return (
-          <DropdownMenuItem
+          <DropdownMenuCheckboxItem
             key={group.id}
-            role="menuitemcheckbox"
-            aria-checked={checked}
-            className="pl-8"
+            checked={checked}
             onSelect={(event) => {
               event.preventDefault();
               props.onToggle(group.id, !checked);
             }}
           >
-            <span className="absolute left-2 flex size-3.5 items-center justify-center">
-              {checked && <IconCheck className="size-4" aria-hidden="true" />}
-            </span>
             <span className="truncate">{group.name}</span>
-          </DropdownMenuItem>
+          </DropdownMenuCheckboxItem>
         );
       })}
       {state.groups.length > 0 && <DropdownMenuSeparator />}
@@ -69,8 +63,6 @@ export function WatchGroupMenu(props: {
   /** 读屏与命名弹窗说明用的标的名称。 */
   name: string;
   onAdd(groupIds: string[]): void;
-  /** 与旁边 WatchButton 的 className 对齐尺寸，如相关股票行的 20px 小档。 */
-  className?: string | undefined;
 }) {
   const state = useRuntimeSelector(
       (value) => ({
@@ -92,15 +84,11 @@ export function WatchGroupMenu(props: {
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <Button
-              variant="outline"
-              size="3xs"
+              variant={watched ? "secondary" : "outline"}
+              size="xs"
               disabled={!state.loaded || pending}
               aria-label={label}
-              className={cn(
-                "-ml-px w-5 shrink-0 rounded-l-none px-0 [&_svg]:size-3",
-                watched ? "watchlist-watch-btn-added" : "watchlist-watch-btn-add",
-                props.className,
-              )}
+              className="w-5 shrink-0 px-0"
             >
               <IconChevronDown />
             </Button>
@@ -110,7 +98,6 @@ export function WatchGroupMenu(props: {
       </Tooltip>
       <DropdownMenuContent
         align="end"
-        className="min-w-40"
         onCloseAutoFocus={(event) => {
           // 焦点交给命名框，不让退场菜单把焦点抢回箭头。
           if (createOpen) event.preventDefault();
@@ -151,7 +138,7 @@ export function BatchGroupMenu(props: { symbols: readonly string[]; disabled?: b
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button size="2xs" variant="ghost" disabled={props.disabled || !props.symbols.length}>
+        <Button size="sm" variant="ghost" disabled={props.disabled || !props.symbols.length}>
           <IconFolderPlus />
           {t("groups.addTo")}
           <IconChevronDown />
@@ -159,7 +146,6 @@ export function BatchGroupMenu(props: { symbols: readonly string[]; disabled?: b
       </DropdownMenuTrigger>
       <DropdownMenuContent
         align="end"
-        className="min-w-40"
         onCloseAutoFocus={(event) => {
           if (createOpen) event.preventDefault();
         }}

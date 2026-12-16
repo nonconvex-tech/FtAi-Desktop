@@ -1,7 +1,6 @@
 import {
   useEffect,
   useMemo,
-  useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
@@ -11,7 +10,6 @@ import {
   IconAlertCircle,
   IconAlertTriangle,
   IconBox,
-  IconCheck,
   IconChevronDown,
   IconCircleArrowUp,
   IconCopy,
@@ -19,7 +17,6 @@ import {
   IconFolder,
   IconFolderOpen,
   IconKey,
-  IconLoader2,
   IconPackage,
   IconPencil,
   IconPlug,
@@ -39,7 +36,7 @@ import type {
   McpServerEntry,
   McpToolInfo,
 } from "@/services/mcp.service";
-import { capabilityError } from "@/stores/react/capabilities";
+import { capabilityError, mcpKey, type CapabilityLocation } from "@/stores/react/capabilities";
 import {
   pluginDisplayName,
   pluginDisplayDescription,
@@ -57,17 +54,20 @@ import {
   serverTitle,
   stateLabelKey,
 } from "../../app/mcp/mcp-presentation";
+import { Badge, type BadgeTone } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Notice } from "../ui/Notice";
 import { SearchInput } from "../ui/SearchInput";
-import { SegmentedControl } from "../ui/SegmentedControl";
+import { Spinner } from "../ui/Spinner";
+import { StatusDot } from "../ui/StatusDot";
 import { Switch } from "../ui/Switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "../ui/Tabs";
 import { Markdown } from "../chat/Markdown";
 import {
   CapabilityDetailHeader,
   Confirmation,
   Glyph,
   SectionTitle,
-  StatusBadge,
   TooltipButton,
   marketDisplayVersion,
   packErrorText,
@@ -77,7 +77,6 @@ import {
   useCapabilities,
   useCapabilityAction,
   useMarketPackInstall,
-  type StatusTone,
 } from "./common";
 
 type Translate = ReturnType<typeof useCoreMessages>["t"];
@@ -95,49 +94,20 @@ function serverSummary(server: McpServerEntry, t: Translate) {
   return parts.join(" · ");
 }
 
-/** 根据 MCP 运行状态与认证状态计算语义指示灯、徽章文案与语义色调（列表与详情共用）。 */
+/** 根据 MCP 运行状态与认证状态计算徽章文案与语义色调（列表与详情共用，状态点与徽章同色）。 */
 export function mcpStatusDisplay(
   server: Pick<McpServerEntry, "state" | "authStatus">,
   t: Translate,
-): { dotClass: string; tone: StatusTone; label: string; needsLogin: boolean } {
-  if (server.state === "ready") {
-    return {
-      dotClass: "bg-status-online",
-      tone: "success",
-      label: t(stateLabelKey(server)),
-      needsLogin: false,
-    };
-  }
-  if (server.state === "starting") {
-    return {
-      dotClass: "bg-status-pending",
-      tone: "info",
-      label: t(stateLabelKey(server)),
-      needsLogin: false,
-    };
-  }
+): { tone: BadgeTone; label: string; needsLogin: boolean } {
+  const label = t(stateLabelKey(server));
+  if (server.state === "ready") return { tone: "success", label, needsLogin: false };
+  if (server.state === "starting") return { tone: "info", label, needsLogin: false };
   if (server.state === "failed") {
-    if (server.authStatus === "notLoggedIn") {
-      return {
-        dotClass: "bg-status-pending",
-        tone: "warning",
-        label: t("capabilityCenter.mcp.needsLogin"),
-        needsLogin: true,
-      };
-    }
-    return {
-      dotClass: "bg-status-error",
-      tone: "destructive",
-      label: t(stateLabelKey(server)),
-      needsLogin: false,
-    };
+    return server.authStatus === "notLoggedIn"
+      ? { tone: "warning", label: t("capabilityCenter.mcp.needsLogin"), needsLogin: true }
+      : { tone: "danger", label, needsLogin: false };
   }
-  return {
-    dotClass: "bg-status-idle",
-    tone: "neutral",
-    label: t(stateLabelKey(server)),
-    needsLogin: false,
-  };
+  return { tone: "neutral", label, needsLogin: false };
 }
 
 /** 开关与其前面的「已启用 / 已停用」文字，字号收至 12px 匹配 36×20 紧凑开关。 */
@@ -158,7 +128,7 @@ export function EnabledSwitch({
     </div>
   );
 }
-/** 只有图标的删除类按钮：灰色、悬停变红，进行中换成旋转图标。 */
+/** 只有图标的删除类按钮，进行中换成转圈。 */
 export function RemoveButton({
   label,
   busy,
@@ -172,15 +142,10 @@ export function RemoveButton({
     <TooltipButton
       label={label}
       size="icon-sm"
-      className="group"
       disabled={busy}
       onClick={onClick}
     >
-      {busy ? (
-        <IconLoader2 className="size-4 animate-spin" />
-      ) : (
-        <IconTrash className="size-4 text-muted-foreground group-hover:text-destructive" />
-      )}
+      {busy ? <Spinner /> : <IconTrash />}
     </TooltipButton>
   );
 }
@@ -188,23 +153,20 @@ export function RemoveButton({
 export function Placeholder({
   icon: PlaceholderIcon,
   tone = "muted",
-  height = "min-h-24",
   children,
 }: {
   icon?: TablerIcon;
   tone?: "muted" | "destructive";
-  height?: string;
   children: ReactNode;
 }) {
   return (
     <div
       className={cn(
-        "cap-empty-box mt-3 flex items-center gap-3 px-4.5 py-4 text-xs",
-        height,
+        "cap-empty-box mt-3 flex min-h-24 items-center gap-3 px-4 py-4 text-xs",
         tone === "destructive" ? "text-destructive" : "text-muted-foreground",
       )}
     >
-      {PlaceholderIcon && <PlaceholderIcon className="size-4.5 shrink-0" />}
+      {PlaceholderIcon && <PlaceholderIcon className="size-4 shrink-0" />}
       {children}
     </div>
   );
@@ -233,6 +195,72 @@ export function Stop({ children }: { children: ReactNode }) {
   );
 }
 
+/** 来源徽章形态的可点链接，跳到来源能力包。 */
+function SourceLink({
+  onClick,
+  children,
+}: {
+  onClick(): void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className="rounded-full focus-ring"
+      onClick={onClick}
+    >
+      <Badge tone="info">{children}</Badge>
+    </button>
+  );
+}
+
+/** 元数据条里的一格：标题加内容。 */
+function StatCell({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="cap-stat-cell">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      {children}
+    </div>
+  );
+}
+
+/** 去掉 SKILL.md 开头的 front matter，只展示正文。 */
+function stripFrontMatter(source: string) {
+  return source.replace(/^---\s*\r?\n[\s\S]*?\r?\n---\s*\r?\n?/, "");
+}
+
+/**
+ * 卸载或删除流程：确认即关闭，操作在后台进行，标题区按钮显示进行中；
+ * 完成后若用户仍停在原页面，就回到 back 指定的列表。
+ */
+function useRemoveFlow() {
+  const cap = useCapabilities(),
+    app = useApplication(),
+    run = useCapabilityAction(),
+    [confirming, setConfirming] = useState(false),
+    [removing, setRemoving] = useState(false);
+  return {
+    confirming,
+    removing,
+    ask: () => setConfirming(true),
+    cancel: () => setConfirming(false),
+    confirm(options: {
+      remove(): Promise<unknown>;
+      notice: string;
+      back: CapabilityLocation;
+    }) {
+      setConfirming(false);
+      setRemoving(true);
+      void run(async () => {
+        const location = cap.store.getState().location;
+        await options.remove();
+        app.foundation.notices.showNotice("success", options.notice);
+        if (cap.store.getState().location === location) cap.navigate(options.back);
+      }).finally(() => setRemoving(false));
+    },
+  };
+}
+
 /**
  * 能力包统一详情页：同时承接「已安装能力包」与「市场未安装能力包」的整页下钻，
  * 避免同一个能力包在列表和市场出现整页/弹窗两套割裂体验。
@@ -252,8 +280,7 @@ export function PackDetail({
     data = useStore(app.composer.store),
     market = useStore(cap.market.store),
     run = useCapabilityAction(),
-    [remove, setRemove] = useState(false),
-    [removing, setRemoving] = useState(false),
+    removal = useRemoveFlow(),
     installBusy = state.busy.has("install:pack");
   const { installing, install } = useMarketPackInstall();
 
@@ -282,8 +309,8 @@ export function PackDetail({
 
   if (!pack && !resolvedMarketEntry) {
     return data.loading || market.loading ? (
-      <div className="pt-12 text-sm text-muted-foreground">
-        <IconLoader2 className="mr-2 inline size-4 animate-spin" />
+      <div className="flex items-center gap-2 pt-12 text-sm text-muted-foreground">
+        <Spinner size="md" />
         {t("settings.pluginSettings.loadingEllipsis")}
       </div>
     ) : (
@@ -293,7 +320,6 @@ export function PackDetail({
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 rounded-full text-xs"
             onClick={() => cap.navigate({ tab: "packs" })}
           >
             {t("capabilityCenter.packs.backToList")}
@@ -307,18 +333,19 @@ export function PackDetail({
     ? resolveMarketItem(resolvedMarketEntry, data.packs, installing)
     : null;
   const isInstallingThis = marketState?.status === "installing";
-  const hasUpdate = Boolean(
+  // 已安装的包由这个市场条目托管时，才有更新与下架状态可言。
+  const managedHere = Boolean(
     pack &&
       resolvedMarketEntry?.managedByMarket &&
-      resolvedMarketEntry.installedId === pack.id &&
+      resolvedMarketEntry.installedId === pack.id,
+  );
+  const hasUpdate = Boolean(
+    managedHere &&
       marketState?.status === "updateAvailable" &&
-      resolvedMarketEntry.targetVersion,
+      resolvedMarketEntry?.targetVersion,
   );
   const isWithdrawn = Boolean(
-    pack &&
-      resolvedMarketEntry?.managedByMarket &&
-      resolvedMarketEntry.installedId === pack.id &&
-      resolvedMarketEntry.installedWithdrawn,
+    managedHere && resolvedMarketEntry?.installedWithdrawn,
   );
   const isManualConflictWithMarket = Boolean(
     pack &&
@@ -381,7 +408,14 @@ export function PackDetail({
     ? packSourceLabel(pack, t)
     : t("settings.pluginSettings.sourceMarket");
 
-  const information = [
+  // mono 标出版本、标识、地址这类需要原样照抄的值。
+  const information: {
+    id: string;
+    label: string;
+    value: string;
+    icon?: TablerIcon;
+    mono?: boolean;
+  }[] = [
     {
       id: "developer",
       label: t("settings.pluginSettings.detail.developer"),
@@ -391,16 +425,19 @@ export function PackDetail({
       id: "source",
       label: t("settings.pluginSettings.detail.source"),
       value: sourceLabel,
+      icon: IconPackage,
     },
     {
       id: "version",
       label: t("settings.pluginSettings.detail.version"),
       value: version || t("settings.pluginSettings.detail.unavailable"),
+      mono: true,
     },
     {
       id: "pluginId",
       label: t("settings.pluginSettings.detail.pluginId"),
       value: pack?.id ?? resolvedMarketEntry!.name,
+      mono: true,
     },
     ...(pack
       ? [
@@ -410,16 +447,25 @@ export function PackDetail({
             value:
               pack.installedFrom?.source ||
               t("settings.pluginSettings.detail.unavailable"),
+            mono: true,
           },
           {
             id: "installLocation",
             label: t("settings.pluginSettings.detail.installLocation"),
             value:
               pack.path || t("settings.pluginSettings.detail.unavailable"),
+            icon: IconFolder,
+            mono: true,
           },
         ]
       : []),
   ];
+  // 市场条目与市场托管的包标官方来源，内置包只写「内置」。
+  const officialSource =
+    !pack?.builtin &&
+    (!pack ||
+      pack.namespace === "market" ||
+      pack.installedFrom?.sourceType === "market");
 
   return (
     <>
@@ -433,10 +479,7 @@ export function PackDetail({
         leading={
           <Glyph
             plugin={glyphSource}
-            className={cn(
-              "size-12 rounded-2xl",
-              pack && !pack.enabled && "opacity-55",
-            )}
+            className="size-12 rounded-xl"
           />
         }
         titleSuffix={
@@ -446,27 +489,16 @@ export function PackDetail({
                 v{version}
               </span>
             )}
-            {pack?.builtin ? (
-              <StatusBadge tone="neutral">
-                {t("settings.pluginSettings.sourceBuiltin")}
-              </StatusBadge>
-            ) : !pack ||
-              pack.namespace === "market" ||
-              pack.installedFrom?.sourceType === "market" ? (
-              <span className="cap-origin-official">
-                <IconRosetteDiscountCheckFilled
-                  className="size-3 shrink-0"
-                  aria-hidden="true"
-                />
-                <span>{sourceLabel}</span>
-              </span>
-            ) : (
-              <StatusBadge tone="neutral">{sourceLabel}</StatusBadge>
-            )}
+            <Badge tone={officialSource ? "info" : "neutral"}>
+              {officialSource && (
+                <IconRosetteDiscountCheckFilled aria-hidden="true" />
+              )}
+              {sourceLabel}
+            </Badge>
             {isWithdrawn && (
-              <StatusBadge tone="warning">
+              <Badge tone="warning">
                 {t("capabilityCenter.packs.withdrawn")}
-              </StatusBadge>
+              </Badge>
             )}
           </div>
         }
@@ -483,21 +515,16 @@ export function PackDetail({
           <div className="flex max-w-full flex-wrap items-center gap-2.5">
             {!pack && resolvedMarketEntry ? (
               isIncompatible ? (
-                <Button size="sm" variant="secondary" disabled>
+                <Button size="lg" variant="secondary" disabled>
                   {t("capabilityCenter.packs.updateAppRequired")}
                 </Button>
               ) : (
                 <Button
-                  size="sm"
-                  className="gap-1.5"
+                  size="lg"
                   disabled={installBusy || isInstallingThis}
                   onClick={() => void install(resolvedMarketEntry, false)}
                 >
-                  {isInstallingThis ? (
-                    <IconLoader2 className="size-4 animate-spin" />
-                  ) : (
-                    <IconDownload className="size-4" />
-                  )}
+                  {isInstallingThis ? <Spinner /> : <IconDownload />}
                   {t(
                     isInstallingThis
                       ? "settings.pluginSettings.marketplace.installing"
@@ -509,26 +536,17 @@ export function PackDetail({
               pack && (
                 <>
                   {hasUpdate && resolvedMarketEntry?.targetVersion && (
-                    <button
-                      type="button"
-                      className="cap-update-btn soft-ring focus-visible:soft-ring-active disabled:pointer-events-none disabled:opacity-50"
+                    <Button
+                      variant="secondary"
+                      size="sm"
                       disabled={installBusy || isInstallingThis}
                       onClick={() => void install(resolvedMarketEntry, true)}
                     >
-                      {isInstallingThis ? (
-                        <IconLoader2 className="size-3.5 shrink-0 animate-spin" />
-                      ) : (
-                        <IconCircleArrowUp
-                          className="size-3.5 shrink-0"
-                          stroke={1.9}
-                        />
-                      )}
-                      <span>
-                        {t("capabilityCenter.packs.updateToVersion", {
-                          version: resolvedMarketEntry.targetVersion,
-                        })}
-                      </span>
-                    </button>
+                      {isInstallingThis ? <Spinner /> : <IconCircleArrowUp />}
+                      {t("capabilityCenter.packs.updateToVersion", {
+                        version: resolvedMarketEntry.targetVersion,
+                      })}
+                    </Button>
                   )}
                   <EnabledSwitch
                     label={t(
@@ -559,8 +577,8 @@ export function PackDetail({
                   {!pack.builtin && (
                     <RemoveButton
                       label={t("settings.pluginSettings.uninstallPlugin")}
-                      busy={removing}
-                      onClick={() => setRemove(true)}
+                      busy={removal.removing}
+                      onClick={removal.ask}
                     />
                   )}
                 </>
@@ -570,60 +588,58 @@ export function PackDetail({
         }
       />
 
-      {problem && (
-        <div
-          role="alert"
-          className="cap-banner is-destructive mt-5 flex items-start gap-2"
-        >
-          <IconAlertCircle className="mt-0.5 size-4 shrink-0" />
-          <span>{problem}</span>
-        </div>
-      )}
+      {problem && <Notice tone="danger" className="mt-5" title={problem} />}
 
       {isIncompatible && (
-        <div className="cap-banner is-warning mt-5 flex items-start gap-2">
-          <IconAlertTriangle className="mt-0.5 size-4 shrink-0" />
-          <span>
-            {displayVersion?.minAppVersion
+        <Notice
+          tone="warning"
+          className="mt-5"
+          title={
+            displayVersion?.minAppVersion
               ? t("capabilityCenter.packs.incompatibleBannerWithVersion", {
                   version: displayVersion.minAppVersion,
                 })
-              : t("capabilityCenter.packs.incompatibleBanner")}
-          </span>
-        </div>
+              : t("capabilityCenter.packs.incompatibleBanner")
+          }
+        />
       )}
 
       {isWithdrawn && (
-        <div className="cap-banner is-warning mt-5 flex items-start gap-2">
-          <IconAlertTriangle className="mt-0.5 size-4 shrink-0" />
-          <span>{t("capabilityCenter.packs.withdrawnBanner")}</span>
-        </div>
+        <Notice
+          tone="warning"
+          className="mt-5"
+          title={t("capabilityCenter.packs.withdrawnBanner")}
+        />
       )}
 
       {isManualConflictWithMarket && !problem && (
-        <div className="cap-banner mt-5 text-muted-foreground">
-          {t("capabilityCenter.packs.manualInstalledBanner")}
-        </div>
+        <Notice
+          className="mt-5"
+          title={t("capabilityCenter.packs.manualInstalledBanner")}
+        />
       )}
 
       {pack && !pack.enabled && !problem && (
-        <div className="cap-banner is-warning mt-5 flex items-center justify-between gap-3">
-          <span>{t("capabilityCenter.packs.disabledBanner")}</span>
-          <Button
-            variant="ghost"
-            size="xs"
-            className="shrink-0 text-warning hover:bg-warning/15 hover:text-warning"
-            disabled={packBusy}
-            onClick={() =>
-              void run(
-                () => cap.setPackEnabled(pack.id, true),
-                t("settings.pluginSettings.enabledNotice", { name }),
-              )
-            }
-          >
-            {t("capabilityCenter.packs.enableNow")}
-          </Button>
-        </div>
+        <Notice
+          tone="warning"
+          className="mt-5"
+          title={t("capabilityCenter.packs.disabledBanner")}
+          action={
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={packBusy}
+              onClick={() =>
+                void run(
+                  () => cap.setPackEnabled(pack.id, true),
+                  t("settings.pluginSettings.enabledNotice", { name }),
+                )
+              }
+            >
+              {t("capabilityCenter.packs.enableNow")}
+            </Button>
+          }
+        />
       )}
 
       {/* 技能分区 */}
@@ -650,10 +666,7 @@ export function PackDetail({
                       t("settings.skills.viewDetails", { name: skill.name }),
                       open,
                     )}
-                    className={cn(
-                      "cap-row soft-ring focus-visible:soft-ring-active",
-                      !pack.enabled && "opacity-65",
-                    )}
+                    className="cap-row focus-ring"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -663,7 +676,7 @@ export function PackDetail({
                             t,
                           )}
                         </span>
-                        <span className="cap-code-chip">/{skill.name}</span>
+                        <Badge className="font-mono">/{skill.name}</Badge>
                       </div>
                       <div className="mt-0.5 truncate text-xs leading-5 text-muted-foreground">
                         {skill.shortDescription ||
@@ -709,11 +722,11 @@ export function PackDetail({
               {t("settings.pluginSettings.detail.loadingSkills")}
             </Placeholder>
           ) : state.error ? (
-            <Placeholder icon={IconAlertCircle} tone="destructive" height="min-h-20">
+            <Placeholder icon={IconAlertCircle} tone="destructive">
               {capabilityError(state.error, t)}
             </Placeholder>
           ) : (
-            <Placeholder icon={IconSparkles} height="min-h-20">
+            <Placeholder icon={IconSparkles}>
               {t("settings.pluginSettings.detail.noSkills")}
             </Placeholder>
           )
@@ -724,7 +737,7 @@ export function PackDetail({
             })}
           </p>
         ) : (
-          <Placeholder icon={IconSparkles} height="min-h-20">
+          <Placeholder icon={IconSparkles}>
             {t("settings.pluginSettings.detail.noSkills")}
           </Placeholder>
         )}
@@ -752,15 +765,9 @@ export function PackDetail({
                           fromPack: true,
                         }),
                     )}
-                    className={cn(
-                      "cap-row soft-ring focus-visible:soft-ring-active",
-                      !pack.enabled && "opacity-65",
-                    )}
+                    className="cap-row focus-ring"
                   >
-                    <span
-                      aria-hidden="true"
-                      className={cn("size-2 shrink-0 rounded-full", status.dotClass)}
-                    />
+                    <StatusDot tone={status.tone} />
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="cap-row-title truncate">
@@ -768,9 +775,7 @@ export function PackDetail({
                         </span>
                         {/* 健康就绪行只留绿点与工具数，异常/启动中状态再显式标出徽章，减少视觉噪点。 */}
                         {server.state !== "ready" && (
-                          <StatusBadge tone={status.tone}>
-                            {status.label}
-                          </StatusBadge>
+                          <Badge tone={status.tone}>{status.label}</Badge>
                         )}
                         {server.state === "ready" && (
                           <span className="text-xs tabular-nums text-muted-foreground">
@@ -789,9 +794,7 @@ export function PackDetail({
                         checked={enabled}
                         disabled={
                           !pack.enabled ||
-                          state.busy.has(
-                            `mcp:${JSON.stringify([pack.id, server.name])}`,
-                          )
+                          state.busy.has(mcpKey(server.name, pack.id))
                         }
                         aria-label={t(
                           enabled
@@ -833,9 +836,9 @@ export function PackDetail({
               {!!marketCaps?.mcpServerNames?.length && (
                 <div className="mt-2.5 flex flex-wrap gap-1.5">
                   {marketCaps.mcpServerNames.map((serverName) => (
-                    <span key={serverName} className="cap-code-chip">
+                    <Badge key={serverName} className="font-mono">
                       {serverName}
-                    </span>
+                    </Badge>
                   ))}
                 </div>
               )}
@@ -845,66 +848,49 @@ export function PackDetail({
       )}
 
       {unsupportedParts.length > 0 && (
-        <div className="cap-banner mt-6 text-muted-foreground">
-          {t("capabilityCenter.packs.unsupportedNotice", {
+        <Notice
+          className="mt-6"
+          title={t("capabilityCenter.packs.unsupportedNotice", {
             items: unsupportedParts.join(" · "),
           })}
-        </div>
+        />
       )}
 
       <section className="mt-7">
         <SectionTitle title={t("settings.pluginSettings.detail.information")} />
         <dl className="cap-meta-grid mt-3">
-          {information.map((row) => (
-            <div className="cap-meta-cell" key={row.id}>
+          {information.map(({ id, label, value, icon: Icon, mono }) => (
+            <div className="cap-meta-cell" key={id}>
               <dt className="cap-meta-label">
-                {row.id === "source" && <IconPackage className="size-3.5" />}
-                {row.id === "installLocation" && (
-                  <IconFolder className="size-3.5" />
-                )}
-                <span>{row.label}</span>
+                {Icon && <Icon className="size-3.5" />}
+                <span>{label}</span>
               </dt>
               <dd
-                className={cn(
-                  "cap-meta-value",
-                  (row.id === "version" ||
-                    row.id === "pluginId" ||
-                    row.id === "installSource" ||
-                    row.id === "installLocation") &&
-                    "font-mono text-xs",
-                )}
-                title={row.value}
+                className={cn("cap-meta-value", mono && "font-mono text-xs")}
+                title={value}
               >
-                {row.value}
+                {value}
               </dd>
             </div>
           ))}
         </dl>
       </section>
 
-      {pack && remove && (
+      {pack && removal.confirming && (
         <Confirmation
           destructive
           appearance="outline"
           title={t("settings.pluginSettings.uninstallTitle")}
           description={t("settings.pluginSettings.uninstallQuestion", { name })}
           action={t("settings.pluginSettings.uninstall")}
-          onClose={() => setRemove(false)}
-          onConfirm={() => {
-            // 确认即关闭，卸载在后台进行，标题区按钮显示进行中。
-            setRemove(false);
-            setRemoving(true);
-            void run(async () => {
-              const location = cap.store.getState().location;
-              await cap.removePack(pack.id);
-              app.foundation.notices.showNotice(
-                "success",
-                t("settings.pluginSettings.uninstalledNotice", { name }),
-              );
-              if (cap.store.getState().location === location)
-                cap.navigate({ tab: "packs" });
-            }).finally(() => setRemoving(false));
-          }}
+          onClose={removal.cancel}
+          onConfirm={() =>
+            removal.confirm({
+              remove: () => cap.removePack(pack.id),
+              notice: t("settings.pluginSettings.uninstalledNotice", { name }),
+              back: { tab: "packs" },
+            })
+          }
         />
       )}
     </>
@@ -947,8 +933,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
     state = useStore(cap.store),
     packs = useStore(app.composer.store, (s) => s.packs),
     run = useCapabilityAction(),
-    [remove, setRemove] = useState(false),
-    [removing, setRemoving] = useState(false);
+    removal = useRemoveFlow();
   const reader = useMemo(
       () => cap.document(skill.path, skill.content),
       [cap, skill.path, skill.content],
@@ -1009,21 +994,19 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
         description={description || t("capabilityCenter.skills.noDescription")}
         titleSuffix={
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="cap-code-chip">/{skill.name}</span>
+            <Badge className="font-mono">/{skill.name}</Badge>
             {parent ? (
-              <button
-                type="button"
-                className="cap-inline-link soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
+              <SourceLink
                 onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
               >
                 {t("capabilityCenter.sourcePlugin", {
                   name: pluginDisplayName(parent, t),
                 })}
-              </button>
+              </SourceLink>
             ) : (
-              <StatusBadge tone={skill.scope === "repo" ? "primary" : "neutral"}>
+              <Badge tone={skill.scope === "repo" ? "info" : "neutral"}>
                 {skillScopeLabel(skill.scope, t)}
-              </StatusBadge>
+              </Badge>
             )}
           </div>
         }
@@ -1032,8 +1015,6 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
             {skill.userInvocable && (
               <Button
                 variant="outline"
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
                 onClick={() =>
                   void copy(
                     `/${skill.name}`,
@@ -1043,7 +1024,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
                   )
                 }
               >
-                <IconCopy className="size-3.5" />
+                <IconCopy />
                 {t("capabilityCenter.skills.copyCommand", {
                   name: skill.name,
                 })}
@@ -1076,8 +1057,8 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
             {skill.uninstallable && (
               <RemoveButton
                 label={t("capabilityCenter.skills.uninstall")}
-                busy={removing}
-                onClick={() => setRemove(true)}
+                busy={removal.removing}
+                onClick={removal.ask}
               />
             )}
           </div>
@@ -1085,68 +1066,58 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
       />
 
       {skill.shadowedBy && (
-        <div
-          role="alert"
-          className="cap-banner is-warning mt-5 flex items-start gap-2"
-        >
-          <IconAlertTriangle className="mt-0.5 size-4 shrink-0" />
-          <span className="break-all">
-            {t("capabilityCenter.skills.shadowedBy", {
-              path: skill.shadowedBy,
-            })}
-          </span>
-        </div>
+        <Notice
+          tone="warning"
+          className="mt-5"
+          title={t("capabilityCenter.skills.shadowedBy", {
+            path: skill.shadowedBy,
+          })}
+        />
       )}
 
       {parentDisabled && parent && (
-        <div className="cap-banner is-warning mt-5 flex items-center justify-between gap-3">
-          <span>{t("capabilityCenter.packs.disabledBanner")}</span>
-          <Button
-            variant="ghost"
-            size="xs"
-            className="shrink-0 text-warning hover:bg-warning/15 hover:text-warning"
-            onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
-          >
-            {pluginDisplayName(parent, t)}
-          </Button>
-        </div>
+        <Notice
+          tone="warning"
+          className="mt-5"
+          title={t("capabilityCenter.packs.disabledBanner")}
+          action={
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
+            >
+              {pluginDisplayName(parent, t)}
+            </Button>
+          }
+        />
       )}
 
       {/* 3 等分纯白元数据条：与设置页额度卡片和 FeatureStats 同源，把黄金首屏留给 SKILL.md 正文。 */}
       <section className="cap-stat-strip mt-5">
-        <div className="cap-stat-cell">
-          <div className="text-2xs text-muted-foreground">
-            {t("capabilityCenter.skills.source")}
-          </div>
+        <StatCell label={t("capabilityCenter.skills.source")}>
           <div className="mt-1 truncate text-xs font-medium text-foreground">
             {source}
             {origin?.source && ` · ${origin.source}`}
           </div>
-        </div>
-        <div className="cap-stat-cell">
-          <div className="text-2xs text-muted-foreground">
-            {t("capabilityCenter.skills.invocation")}
-          </div>
+        </StatCell>
+        <StatCell label={t("capabilityCenter.skills.invocation")}>
           <div className="mt-1 truncate text-xs font-medium text-foreground">
             {skillInvocationLabel(skill, t)}
           </div>
-        </div>
-        <div className="cap-stat-cell">
-          <div className="text-2xs text-muted-foreground">
-            {t("capabilityCenter.skills.location")}
-          </div>
+        </StatCell>
+        <StatCell label={t("capabilityCenter.skills.location")}>
           <button
             type="button"
-            className="cap-stat-copy soft-ring mt-1 focus-visible:soft-ring-active"
+            className="cap-stat-copy focus-ring mt-1"
             title={skill.path}
             onClick={() =>
               void copy(skill.path, t("capabilityCenter.skills.pathCopied"))
             }
           >
             <span className="truncate">{skill.path}</span>
-            <IconCopy className="size-3 shrink-0 opacity-65" aria-hidden="true" />
+            <IconCopy className="size-3 shrink-0" aria-hidden="true" />
           </button>
-        </div>
+        </StatCell>
       </section>
 
       <section className="mt-7">
@@ -1155,39 +1126,34 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
           action={
             canRevealSkillPath(skill) && (
               <Button
-                variant="ghost"
-                size="xs"
-                className="gap-1.5 text-xs text-primary hover:text-primary"
+                variant="link"
+                size="sm"
                 onClick={() => void app.content.revealFile(skill.path)}
               >
-                <IconFolderOpen className="size-3.5" />
+                <IconFolderOpen />
                 {t("capabilityCenter.skills.openInFolder")}
               </Button>
             )
           }
         />
         {text.loading ? (
-          <div className="flex min-h-32 items-center justify-center text-sm text-muted-foreground">
-            <IconLoader2 className="mr-2 size-4 animate-spin" />
+          <div className="flex min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground">
+            <Spinner size="md" />
             {t("capabilityCenter.skills.loadingDocument")}
           </div>
         ) : text.error ? (
-          <div className="py-6 text-sm text-destructive">
-            {capabilityError(text.error, t)}
-          </div>
+          <Notice
+            tone="danger"
+            className="mt-3"
+            title={capabilityError(text.error, t)}
+          />
         ) : (
           <div className="cap-doc-card mt-3">
-            <Markdown
-              trusted
-              source={(text.data ?? "").replace(
-                /^---\s*\r?\n[\s\S]*?\r?\n---\s*\r?\n?/,
-                "",
-              )}
-            />
+            <Markdown trusted source={stripFrontMatter(text.data ?? "")} />
           </div>
         )}
       </section>
-      {remove && (
+      {removal.confirming && (
         <Confirmation
           destructive
           appearance="outline"
@@ -1196,21 +1162,14 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
             name,
           })}
           action={t("capabilityCenter.skills.uninstall")}
-          onClose={() => setRemove(false)}
-          onConfirm={() => {
-            setRemove(false);
-            setRemoving(true);
-            void run(async () => {
-              const location = cap.store.getState().location;
-              await cap.removeSkill(skill);
-              app.foundation.notices.showNotice(
-                "success",
-                t("capabilityCenter.skills.uninstalledNotice", { name }),
-              );
-              if (cap.store.getState().location === location)
-                cap.navigate({ tab: "skills" });
-            }).finally(() => setRemoving(false));
-          }}
+          onClose={removal.cancel}
+          onConfirm={() =>
+            removal.confirm({
+              remove: () => cap.removeSkill(skill),
+              notice: t("capabilityCenter.skills.uninstalledNotice", { name }),
+              back: { tab: "skills" },
+            })
+          }
         />
       )}
     </>
@@ -1220,7 +1179,7 @@ export function SkillDetail({ skill }: { skill: SkillEntry }) {
 function approvalBadgeMeta(
   mode: McpToolInfo["approvalMode"],
   t: Translate,
-): { label: string; tone: StatusTone } {
+): { label: string; tone: BadgeTone } {
   if (mode === "approve")
     return { label: t("capabilityCenter.mcp.approval.approve"), tone: "success" };
   if (mode === "prompt")
@@ -1238,10 +1197,8 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
     state = useStore(cap.store),
     packs = useStore(app.composer.store, (s) => s.packs),
     run = useCapabilityAction(),
-    [remove, setRemove] = useState(false),
-    [removing, setRemoving] = useState(false),
+    removal = useRemoveFlow(),
     [details, setDetails] = useState(false),
-    [copied, setCopied] = useState(false),
     [activeTab, setActiveTab] = useState<McpDetailTab>("tools"),
     [toolQuery, setToolQuery] = useState("");
   const parent = packs.find((pack) => pack.id === server.pack),
@@ -1251,26 +1208,24 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
       [cap, server.name, server.pack],
     ),
     resources = useStore(reader.store),
-    busy = state.busy.has(`mcp:${JSON.stringify([server.pack, server.name])}`),
+    busy = state.busy.has(mcpKey(server.name, server.pack)),
     retrying = state.busy.has("reload:mcp"),
     oauthPending = !!state.oauth[server.name]?.pending,
     title = serverTitle(server),
     enabled = server.config.enabled !== false,
     failed = server.state === "failed",
     status = mcpStatusDisplay(server, t),
-    transport = server.config.url !== undefined ? "HTTP" : "STDIO",
-    copiedTimer = useRef<ReturnType<typeof setTimeout>>();
+    isHttp = server.config.url !== undefined,
+    // 能力包服务器被同名覆盖时不向公开资源入口传同名项，否则会读到独立服务器的资源。
+    live = server.state === "ready" && !server.shadowed;
 
-  // 能力包服务器被同名覆盖时不向公开资源入口传同名项，否则会读到独立服务器的资源。
   useEffect(() => {
     reader.activate();
-    if (server.state === "ready" && !server.shadowed) void reader.refresh();
+    if (live) void reader.refresh();
     return () => reader.dispose();
-  }, [reader, server.state, server.shadowed]);
-  useEffect(() => () => clearTimeout(copiedTimer.current), []);
+  }, [reader, live]);
 
-  const list =
-      server.state === "ready" && !server.shadowed ? resources.data : undefined,
+  const list = live ? resources.data : undefined,
     items = list?.resources ?? [],
     templates = list?.resourceTemplates ?? [],
     resourceTotal = items.length + templates.length,
@@ -1298,11 +1253,9 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
     if (!server.error) return;
     try {
       await app.content.copy(server.error);
-      setCopied(true);
-      clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setCopied(false), 2000);
+      app.foundation.notices.showNotice("success", t("capabilityCenter.mcp.copied"));
     } catch {
-      // 剪贴板不可用时不打断排查，按钮保持原样。
+      // 剪贴板不可用时不打断排查。
     }
   }
 
@@ -1341,50 +1294,37 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
         description={description}
         titleSuffix={
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="cap-code-chip">{transport}</span>
-            <StatusBadge tone={status.tone}>
-              <span
-                aria-hidden="true"
-                className={cn("size-1.5 shrink-0 rounded-full", status.dotClass)}
-              />
+            <Badge className="font-mono">{isHttp ? "HTTP" : "STDIO"}</Badge>
+            <Badge tone={status.tone}>
+              <StatusDot tone={status.tone} />
               {status.label}
-            </StatusBadge>
+            </Badge>
             {parent && (
-              <button
-                type="button"
-                className="cap-inline-link soft-ring inline-flex cursor-pointer items-center rounded-full bg-primary/10 px-2 py-0.5 text-2xs font-medium text-primary hover:underline focus-visible:soft-ring-active"
+              <SourceLink
                 onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
               >
                 {t("capabilityCenter.sourcePlugin", {
                   name: pluginDisplayName(parent, t),
                 })}
-              </button>
+              </SourceLink>
             )}
           </div>
         }
         actions={
-          <div className="flex max-w-full flex-wrap items-center gap-2">
+          <div className="flex max-w-full flex-wrap items-center gap-2.5">
             {server.authStatus === "notLoggedIn" && (
               <Button
                 variant="outline"
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
                 disabled={oauthPending}
                 onClick={() => void run(() => cap.login(server.name))}
               >
-                {oauthPending ? (
-                  <IconLoader2 className="size-3.5 animate-spin" />
-                ) : (
-                  <IconKey className="size-3.5" />
-                )}
+                {oauthPending ? <Spinner /> : <IconKey />}
                 {t("settings.mcp.login")}
               </Button>
             )}
             {!server.pack && (
               <Button
                 variant="outline"
-                size="sm"
-                className="h-8 gap-1.5 text-xs"
                 aria-label={t("common.edit")}
                 onClick={() =>
                   cap.navigate({
@@ -1394,12 +1334,11 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
                   })
                 }
               >
-                <IconPencil className="size-3.5" />
+                <IconPencil />
                 {t("capabilityCenter.mcp.editAction")}
               </Button>
             )}
             <EnabledSwitch
-              className="ml-1"
               label={t(
                 enabled && !parentDisabled
                   ? "capabilityCenter.enabled"
@@ -1431,8 +1370,8 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             {!server.pack && (
               <RemoveButton
                 label={t("common.delete")}
-                busy={removing}
-                onClick={() => setRemove(true)}
+                busy={removal.removing}
+                onClick={removal.ask}
               />
             )}
           </div>
@@ -1440,148 +1379,99 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
       />
 
       {failed && (
-        <div
-          className={cn(
-            "cap-banner mt-5",
-            status.needsLogin ? "is-warning" : "is-destructive",
-          )}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5">
-              <IconAlertTriangle className="mt-0.5 size-4.5 shrink-0" />
-              <div className="space-y-0.5">
-                <h3 className="text-xs font-semibold">
-                  {t(
-                    status.needsLogin
-                      ? "capabilityCenter.mcp.needsLogin"
-                      : "capabilityCenter.mcp.startupFailed",
-                  )}
-                </h3>
-                <p className="text-xs opacity-90">
-                  {t(
-                    status.needsLogin
-                      ? "capabilityCenter.mcp.needsLoginDesc"
-                      : "capabilityCenter.mcp.startupFailedDesc",
-                  )}
-                </p>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              {status.needsLogin ? (
+        <div className="mt-5 grid gap-2">
+          <Notice
+            tone={status.needsLogin ? "warning" : "danger"}
+            title={t(
+              status.needsLogin
+                ? "capabilityCenter.mcp.needsLogin"
+                : "capabilityCenter.mcp.startupFailed",
+            )}
+            action={
+              status.needsLogin ? (
                 <Button
-                  size="sm"
-                  className="h-8 gap-1.5 text-xs"
                   disabled={oauthPending}
                   onClick={() => void run(() => cap.login(server.name))}
                 >
-                  {oauthPending ? (
-                    <IconLoader2 className="size-3.5 animate-spin" />
-                  ) : (
-                    <IconKey className="size-3.5" />
-                  )}
+                  {oauthPending ? <Spinner /> : <IconKey />}
                   {t("settings.mcp.login")}
                 </Button>
               ) : (
                 <Button
                   variant="outline"
-                  size="sm"
-                  className="h-8 border-destructive/30 bg-background/80 text-xs text-foreground hover:bg-background"
                   disabled={retrying}
                   onClick={() => void run(() => cap.reloadMcp())}
                 >
-                  {retrying ? (
-                    <IconLoader2 className="mr-1.5 size-3.5 animate-spin" />
-                  ) : (
-                    <IconRefresh className="mr-1.5 size-3.5" />
-                  )}
+                  {retrying ? <Spinner /> : <IconRefresh />}
                   {t(
                     retrying
                       ? "capabilityCenter.mcp.retrying"
                       : "capabilityCenter.mcp.retry",
                   )}
                 </Button>
-              )}
-            </div>
-          </div>
+              )
+            }
+          >
+            {t(
+              status.needsLogin
+                ? "capabilityCenter.mcp.needsLoginDesc"
+                : "capabilityCenter.mcp.startupFailedDesc",
+            )}
+          </Notice>
           {server.error && (
-            <div className="mt-3">
-              <div className="flex items-center justify-between border-t border-current/15 pt-2 text-xs">
-                <button
-                  type="button"
-                  className="cap-inline-link soft-ring flex cursor-pointer items-center gap-1 rounded font-medium hover:underline focus-visible:soft-ring-active"
+            <>
+              <div className="flex items-center justify-between">
+                <Button
+                  variant="ghost"
+                  size="xs"
                   aria-expanded={details}
                   onClick={() => setDetails(!details)}
                 >
-                  <IconChevronDown
-                    className={cn("size-3.5", details && "rotate-180")}
-                  />
+                  <IconChevronDown className={cn(details && "rotate-180")} />
                   {t("capabilityCenter.mcp.errorDetails")}
-                </button>
-                <button
-                  type="button"
-                  className="cap-inline-link soft-ring flex cursor-pointer items-center gap-1 rounded text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
                   onClick={() => void copyError()}
                 >
-                  {copied ? (
-                    <IconCheck className="size-3.5 text-success" />
-                  ) : (
-                    <IconCopy className="size-3.5" />
-                  )}
-                  <span>
-                    {t(
-                      copied
-                        ? "capabilityCenter.mcp.copied"
-                        : "capabilityCenter.mcp.copyError",
-                    )}
-                  </span>
-                </button>
+                  <IconCopy />
+                  {t("capabilityCenter.mcp.copyError")}
+                </Button>
               </div>
               {details && (
-                <div className="mt-2 max-h-64 overflow-y-auto rounded-lg border border-border/70 bg-background p-3 font-mono text-xs text-foreground">
+                <div className="max-h-64 overflow-y-auto rounded-lg border border-border/70 bg-background p-3 font-mono text-xs text-foreground">
                   <pre className="whitespace-pre-wrap break-all leading-relaxed">
                     {server.error}
                   </pre>
                 </div>
               )}
-            </div>
+            </>
           )}
         </div>
       )}
 
-      {/* 内容区全胶囊分段切换（复用 SegmentedControl 公共原语，告别底部蓝线 Tab）。 */}
-      <div className="mt-5">
-        <SegmentedControl
-          role="tablist"
-          size="md"
-          label={title}
-          value={activeTab}
-          onValueChange={setActiveTab}
-          options={tabs.map((tab) => ({
-            value: tab.id,
-            id: `mcp-tab-${tab.id}`,
-            controls: `mcp-panel-${tab.id}`,
-            label: (
-              <>
-                <span>{tab.label}</span>
-                {tab.count !== undefined && (
-                  <span className="text-2xs tabular-nums opacity-70">
-                    {tab.count}
-                  </span>
-                )}
-              </>
-            ),
-          }))}
-        />
-      </div>
+      {/* 内容区标签切换面板：Tabs 自带标签与面板的关联和方向键移动。 */}
+      <Tabs
+        className="mt-5"
+        value={activeTab}
+        onValueChange={(value) => setActiveTab(value as McpDetailTab)}
+      >
+        <TabsList aria-label={title}>
+          {tabs.map((tab) => (
+            <TabsTrigger key={tab.id} value={tab.id}>
+              <span>{tab.label}</span>
+              {tab.count !== undefined && (
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {tab.count}
+                </span>
+              )}
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-      {/* 工具面板 */}
-      {activeTab === "tools" && (
-        <section
-          role="tabpanel"
-          id="mcp-panel-tools"
-          aria-labelledby="mcp-tab-tools"
-          className="mt-4"
-        >
+        {/* 工具面板 */}
+        <TabsContent value="tools" className="mt-4">
           {server.tools.length > 0 ? (
             <>
               <SearchInput
@@ -1605,14 +1495,14 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
                     return (
                       <div
                         key={tool.name}
-                        className="flex items-start justify-between gap-4 px-4.5 py-3"
+                        className="flex items-start justify-between gap-4 px-4 py-3"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-baseline gap-2">
                             <span className="cap-row-title">
                               {tool.title || tool.name}
                             </span>
-                            <span className="truncate font-mono text-2xs text-muted-foreground">
+                            <span className="truncate font-mono text-xs text-muted-foreground">
                               {tool.publicName || tool.name}
                             </span>
                           </div>
@@ -1622,17 +1512,17 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
                             </p>
                           )}
                         </div>
-                        <StatusBadge tone={approval.tone} className="mt-0.5">
+                        <Badge tone={approval.tone} className="mt-0.5">
                           {approval.label}
-                        </StatusBadge>
+                        </Badge>
                       </div>
                     );
                   })}
                 </div>
               ) : (
-                <div className="cap-empty-box py-10 text-center text-xs text-muted-foreground">
+                <Placeholder icon={IconTool}>
                   {t("capabilityCenter.mcp.noToolMatches")}
-                </div>
+                </Placeholder>
               )}
             </>
           ) : failed ? (
@@ -1644,17 +1534,10 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               {t("capabilityCenter.mcp.noTools")}
             </Placeholder>
           )}
-        </section>
-      )}
+        </TabsContent>
 
       {/* 资源面板 */}
-      {activeTab === "resources" && (
-        <section
-          role="tabpanel"
-          id="mcp-panel-resources"
-          aria-labelledby="mcp-tab-resources"
-          className="mt-4"
-        >
+        <TabsContent value="resources" className="mt-4">
           {items.length || templates.length ? (
             <div className="settings-card">
               {[
@@ -1666,7 +1549,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               ].map((item) => (
                 <div
                   key={item.address}
-                  className="flex items-center gap-3 px-4.5 py-3"
+                  className="flex items-center gap-3 px-4 py-3"
                 >
                   <IconPlug className="size-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0">
@@ -1689,17 +1572,10 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               {t("capabilityCenter.mcp.noResources")}
             </Placeholder>
           )}
-        </section>
-      )}
+        </TabsContent>
 
       {/* 连接与配置面板：统一使用 2 列纯白发丝线网格卡，与插件/能力包详情同源。 */}
-      {activeTab === "config" && (
-        <section
-          role="tabpanel"
-          id="mcp-panel-config"
-          aria-labelledby="mcp-tab-config"
-          className="mt-4"
-        >
+        <TabsContent value="config" className="mt-4">
           <dl className="cap-meta-grid">
             <div className="cap-meta-cell">
               <dt className="cap-meta-label">
@@ -1707,7 +1583,7 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               </dt>
               <dd className="cap-meta-value">
                 {t(
-                  server.config.url !== undefined
+                  isHttp
                     ? "capabilityCenter.mcp.transportHttp"
                     : "capabilityCenter.mcp.transportStdio",
                 )}
@@ -1743,25 +1619,26 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
               </dt>
               <dd className="cap-meta-value">
                 {parent ? (
-                  <button
-                    type="button"
-                    className="cap-inline-link soft-ring cursor-pointer rounded text-primary hover:underline focus-visible:soft-ring-active"
+                  <Button
+                    variant="link"
+                    size="xs"
+                    className="-ml-2"
                     onClick={() => cap.navigate({ tab: "packs", id: parent.id })}
                   >
                     {t("capabilityCenter.mcp.sourcePackReadonly", {
                       name: pluginDisplayName(parent, t),
                     })}
-                  </button>
+                  </Button>
                 ) : (
                   t("capabilityCenter.mcp.sourceCustom")
                 )}
               </dd>
             </div>
           </dl>
-        </section>
-      )}
+        </TabsContent>
+      </Tabs>
 
-      {remove && (
+      {removal.confirming && (
         <Confirmation
           destructive
           appearance="outline"
@@ -1770,21 +1647,16 @@ export function McpDetail({ server }: { server: McpServerEntry }) {
             name: title,
           })}
           action={t("common.delete")}
-          onClose={() => setRemove(false)}
-          onConfirm={() => {
-            setRemove(false);
-            setRemoving(true);
-            void run(async () => {
-              const location = cap.store.getState().location;
-              await cap.removeMcp(server.name);
-              app.foundation.notices.showNotice(
-                "success",
-                t("capabilityCenter.mcp.deletedNotice", { name: server.name }),
-              );
-              if (cap.store.getState().location === location)
-                cap.navigate({ tab: "mcp" });
-            }).finally(() => setRemoving(false));
-          }}
+          onClose={removal.cancel}
+          onConfirm={() =>
+            removal.confirm({
+              remove: () => cap.removeMcp(server.name),
+              notice: t("capabilityCenter.mcp.deletedNotice", {
+                name: server.name,
+              }),
+              back: { tab: "mcp" },
+            })
+          }
         />
       )}
     </>

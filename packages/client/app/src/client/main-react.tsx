@@ -14,13 +14,16 @@ import {
   uninstallDataSource,
   setDataSourceEnabled,
   setDataSourceCategoryEnabled,
+  listDataSources,
+  getDataSourceEnablement,
+  getDataSourceCatalog,
+  onDataSourcesChanged,
 } from '@/services/data-sources.service'
 import {
   getDataSourceCredentialsStatus,
   setDataSourceCredentials,
   clearDataSourceCredentials,
 } from '@/services/data-source-credentials.service'
-import { networkProxyService, remoteDeviceService } from '@/services'
 import './styles/index.css'
 import './styles/markdown.css'
 import 'katex/dist/katex.min.css'
@@ -53,21 +56,30 @@ import {
   attachmentService,
   browserToolService,
   browserStorageService,
+  networkProxyService,
+  remoteDeviceService,
+  activityService,
+  agentPresetsService,
+  commandService,
+  credentialAccessService,
+  featureAvailabilityService,
+  pluginManagerService,
+  pluginTrustService,
+  storageUsageService,
+  trackingService,
 } from '@/services'
 import { scheduleService } from '@/services/schedule.service'
 import { releaseChromeGroup } from '@/services/chrome-group-release'
 import { fileViewerService } from '@/services/file-viewer.service'
-import { resolveExternalResourceTarget, openExternalResource, revealInFolder } from '@/services/external-link.service'
+import { resolveExternalResourceTarget, openExternalResource, revealInFolder, openInSystemBrowser } from '@/services/external-link.service'
 import { turnChangesService } from '@/services/turn-changes.service'
 import { listWebOpenTargets, openWebResourceWith, resolveBuiltInBrowserUrl } from '@/services/web-open.service'
 import { listDocumentOpenTargets, openDocumentWith } from '@/services/document-open.service'
 import { skillService } from '@/services/skill.service'
 import { fetchMarketplaceCatalog } from '@/services/plugin-marketplace.service'
-import { activityService, agentPresetsService, commandService, credentialAccessService, featureAvailabilityService, pluginManagerService, pluginTrustService, storageUsageService, trackingService } from '@/services'
 import { pluginService } from '@/services/plugin.service'
 import { mcpService } from '@/services/mcp.service'
 import { browserLocalServicesService } from '@/services/browser-local-services.service'
-import { openInSystemBrowser } from '@/services/external-link.service'
 import { browserGuestService } from '@/services/browser-guest.service'
 import { browserAgentService } from '@/services/browser-agent.service'
 import { browserExternalService } from '@/services/browser-external.service'
@@ -78,7 +90,6 @@ import { documentPreviewService } from '@/services/document-preview.service'
 import { listFileOpenTargets, openFileWith, openWorkspace } from '@/services/workspace-launcher.service'
 import { workbenchPreferencesService } from '@/services/workbench-preferences.service'
 import { worktreeService } from '@/services/worktree.service'
-import { listDataSources, getDataSourceEnablement, getDataSourceCatalog, onDataSourcesChanged } from '@/services/data-sources.service'
 import { getPathForFile } from '@/lib/ipc'
 import { createApplication } from '@/stores/react/application'
 import { initRendererSentry } from '@/lib/sentry'

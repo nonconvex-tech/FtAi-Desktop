@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Button, Textarea, useMessages, useShellNotice, type AppLogger } from '@ftai/plugin-sdk/app'
+import { Badge, Button, SegmentedControl, Textarea, useMessages, useShellNotice, type AppLogger } from '@ftai/plugin-sdk/app'
 import type { FeatureTab, MessageScope } from '@ftai/plugin-sdk/features'
 import {
   IconBook,
@@ -15,7 +15,7 @@ import {
 import { exportArtifactPdf, saveArtifactFile } from '@ftai/plugin-sdk-internal/app'
 import type { ArtifactCommentAnchor, ArtifactCommentThread, DocumentSnapshot, DocumentVisualSnapshot } from '../types.ts'
 import { formatCommentsForChatDispatch } from './comment-dispatch.ts'
-import { CommentsPanel } from './CommentsPanel.tsx'
+import { CommentsPanel, isSectionAnchor } from './CommentsPanel.tsx'
 import type { ArtifactsClientBridge } from './remote-store.ts'
 import { artifactOrigin, currentHostOrigin } from './workspace/runtime-origin.ts'
 import {
@@ -89,11 +89,12 @@ export function createDocumentTabComponent(deps: {
     const [editMode, setEditMode] = useState<'read' | 'source'>('read')
     const [zoom, setZoom] = useState(1)
 
-    // Markdown 源码编辑器
-    const [sourceDraft, setSourceDraft] = useState('')
-    // 草稿从哪一章、哪份原文改起（没改动时为空）。保存只写回这一章：章节随批注跳转、被删后的回退或重读换掉时，草稿不会跟着挂到别的章节上
-    const [sourceBase, setSourceBase] = useState<{ sectionId: string; markdown: string } | null>(null)
-    const sourceDirty = sourceBase !== null
+    // Markdown 源码编辑器：只存用户的改动（没改动时为空），显示值没改动时就是当前章节原文。
+    // 草稿记下从哪一章、哪份原文改起；保存只写回这一章：章节随批注跳转、被删后的回退或重读换掉时，草稿不会跟着挂到别的章节上
+    const [sourceEdit, setSourceEdit] = useState<{ sectionId: string; markdown: string; text: string } | null>(null)
+    const sourceDirty = sourceEdit !== null
+    const sourceText = sourceEdit?.text ?? activeSection?.markdown ?? ''
+    const sourceSectionTitle = sections.find((s) => s.id === (sourceEdit?.sectionId ?? activeSection?.id))?.title ?? ''
     const [sourceSaving, setSourceSaving] = useState(false)
 
     const iframeRef = useRef<HTMLIFrameElement>(null)
@@ -130,7 +131,7 @@ export function createDocumentTabComponent(deps: {
     const unresolvedBySection = useMemo(
       () =>
         countUnresolvedBy(comments, (anchor) =>
-          anchor.kind === 'text-quote' || anchor.kind === 'section' ? anchor.sectionId : null,
+          isSectionAnchor(anchor) ? anchor.sectionId : null,
         ),
       [comments],
     )
@@ -177,6 +178,9 @@ export function createDocumentTabComponent(deps: {
       ],
     )
 
+    const sectionCountRef = useRef(0)
+    sectionCountRef.current = sections.length
+
     const viewerUrl = useMemo(() => {
       if (!artifactId) return ''
       const query = new URLSearchParams({ hostOrigin: currentHostOrigin() })
@@ -196,10 +200,23 @@ export function createDocumentTabComponent(deps: {
       [artifactId],
     )
 
-    // 切换章节或刷新快照时同步源码编辑器内容（不覆盖用户未保存的草稿）
-    useEffect(() => {
-      if (!sourceDirty && activeSection) setSourceDraft(activeSection.markdown)
-    }, [activeSection?.id, activeSection?.markdown, sourceDirty])
+    // 最新的阅读态：消息监听与同步 effect 都读它，不必随缩放、批注每次变化重新挂载
+    const viewerStateRef = useRef({ viewMode, zoom, locale: currentLocale, comments, hasDocCss: snapshot?.hasDocCss ?? false })
+    viewerStateRef.current = { viewMode, zoom, locale: currentLocale, comments, hasDocCss: snapshot?.hasDocCss ?? false }
+
+    /** 把当前阅读态推给 iframe：整页重载（文档内容或样式变了）或只同步视图与批注。 */
+    const pushViewerState = useCallback(
+      (reload: boolean) => {
+        const { viewMode, zoom, locale, comments, hasDocCss } = viewerStateRef.current
+        if (reload) {
+          postToViewer({ type: 'reload', viewMode, zoom, locale, hasDocCss, comments })
+        } else {
+          postToViewer({ type: 'set-view', viewMode, zoom, locale })
+          postToViewer({ type: 'sync-comments', comments })
+        }
+      },
+      [postToViewer],
+    )
 
     // 切离阅读态时重置 iframe 就绪标记，切回阅读态重新挂载后由 ready 重新同步
     useEffect(() => {
@@ -207,18 +224,12 @@ export function createDocumentTabComponent(deps: {
     }, [editMode])
 
     // 文档版本递增时通知阅读态 iframe 原地刷新（不强依赖 ready 标记，避免空态首载错过后续增量写入）
+    const snapshotVersion = snapshot?.meta.version
+    const snapshotHasDocCss = snapshot?.hasDocCss
     useEffect(() => {
-      if (editMode !== 'read' || !snapshot) return
-      postToViewer({
-        type: 'reload',
-        viewMode,
-        zoom,
-        locale: currentLocale,
-        hasDocCss: snapshot.hasDocCss,
-        comments,
-      })
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [snapshot?.meta.version, snapshot?.hasDocCss, editMode])
+      if (editMode !== 'read' || snapshotVersion === undefined) return
+      pushViewerState(true)
+    }, [snapshotVersion, snapshotHasDocCss, editMode, pushViewerState])
 
     useEffect(() => {
       if (editMode !== 'read' || !iframeReadyRef.current) return
@@ -265,19 +276,7 @@ export function createDocumentTabComponent(deps: {
 
         if (data.type === 'ready') {
           iframeReadyRef.current = true
-          if ((data.sectionCount === 0 && sections.length > 0) || snapshot?.hasDocCss) {
-            postToViewer({
-              type: 'reload',
-              viewMode,
-              zoom,
-              locale: currentLocale,
-              hasDocCss: snapshot?.hasDocCss ?? false,
-              comments,
-            })
-          } else {
-            postToViewer({ type: 'set-view', viewMode, zoom, locale: currentLocale })
-            postToViewer({ type: 'sync-comments', comments })
-          }
+          pushViewerState((data.sectionCount === 0 && sectionCountRef.current > 0) || viewerStateRef.current.hasDocCss)
           return
         }
         if (data.type === 'active-section' && typeof data.sectionId === 'string') {
@@ -334,21 +333,7 @@ export function createDocumentTabComponent(deps: {
       }
       window.addEventListener('message', handleMessage)
       return () => window.removeEventListener('message', handleMessage)
-    }, [
-      artifactId,
-      comments,
-      currentLocale,
-      handleShortcut,
-      layout.openComments,
-      patchBlock,
-      postToViewer,
-      sections.length,
-      setActiveCommentId,
-      setPendingAnchor,
-      snapshot?.hasDocCss,
-      viewMode,
-      zoom,
-    ])
+    }, [artifactId, handleShortcut, layout.openComments, patchBlock, pushViewerState, setActiveCommentId, setPendingAnchor])
 
     // 导出 Word 前向阅读态 iframe 抓取 ECharts/Mermaid 高清截图（源码模式或超时时回退空表）
     const captureVisuals = useCallback((): Promise<Record<string, DocumentVisualSnapshot>> => {
@@ -383,11 +368,11 @@ export function createDocumentTabComponent(deps: {
 
     /** 保存源码草稿，返回是否已保存。 */
     const handleSaveSource = useCallback(async () => {
-      if (!sourceBase || sourceSaving) return false
+      if (!sourceEdit || sourceSaving) return false
       // 改起的那一章已被删掉或别处改过（重读后快照里的原文变了）时按冲突处理：不写进别的章节，也不覆盖别人的改动。
       // 写回时的版本号随重读前进，只防重读之后的并发写入，章节级的冲突要在这里先挡住。
-      const section = sections.find((s) => s.id === sourceBase.sectionId)
-      if (!section || section.markdown !== sourceBase.markdown) {
+      const section = sections.find((s) => s.id === sourceEdit.sectionId)
+      if (!section || section.markdown !== sourceEdit.markdown) {
         showNotice('error', t('edit.textConflict'))
         return false
       }
@@ -396,11 +381,11 @@ export function createDocumentTabComponent(deps: {
         const res = await bridge.writeDocumentSection(
           artifactId,
           snapshotVersionRef.current,
-          sourceBase.sectionId,
-          sourceDraft,
+          sourceEdit.sectionId,
+          sourceEdit.text,
         )
         snapshotVersionRef.current = res.meta.version
-        setSourceBase(null)
+        setSourceEdit(null)
         showNotice('success', t('doc.sourceSaved'))
         await reload()
         return true
@@ -412,17 +397,16 @@ export function createDocumentTabComponent(deps: {
       } finally {
         setSourceSaving(false)
       }
-    }, [artifactId, reload, sections, showNotice, sourceBase, sourceDraft, sourceSaving, t])
+    }, [artifactId, reload, sections, showNotice, sourceEdit, sourceSaving, t])
 
     const toggleSourceMode = useCallback(() => {
       if (editMode === 'source' && sourceDirty) {
         void handleSaveSource().then(() => setEditMode('read'))
         return
       }
-      if (activeSection) setSourceDraft(activeSection.markdown)
-      setSourceBase(null)
+      setSourceEdit(null)
       setEditMode((mode) => (mode === 'read' ? 'source' : 'read'))
-    }, [activeSection, editMode, handleSaveSource, sourceDirty])
+    }, [editMode, handleSaveSource, sourceDirty])
 
     /** 源码模式下换章节：有草稿时先保存，保存成功才换，免得草稿留在编辑框里、挂到别的章节名下。 */
     const switchSourceSection = useCallback(
@@ -439,7 +423,7 @@ export function createDocumentTabComponent(deps: {
     const handleSelectComment = useCallback(
       (thread: ArtifactCommentThread) => {
         setActiveCommentId(thread.id)
-        if (thread.anchor.kind !== 'text-quote' && thread.anchor.kind !== 'section') return
+        if (!isSectionAnchor(thread.anchor)) return
         if (editMode === 'source') {
           switchSourceSection(thread.anchor.sectionId)
           return
@@ -567,29 +551,16 @@ export function createDocumentTabComponent(deps: {
           }
         >
           {reading && (
-            <div
-              role="radiogroup"
-              aria-label={t('doc.viewMode')}
-              className="settings-segmented mr-1 shrink-0"
-              style={{ width: 'auto', padding: 2 }}
-            >
-              {(['flow', 'paper'] as const).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={viewMode === mode}
-                  onClick={() => setViewMode(mode)}
-                  className={`settings-segmented-item soft-ring focus-visible:soft-ring-active px-2.5 ${
-                    viewMode === mode ? 'is-selected' : ''
-                  }`}
-                  // 设置页分段控件的类是非分层样式，高度与字号要内联覆盖：轨道连内边距 28px，与顶栏控件同高
-                  style={{ height: 24, fontSize: '0.75rem' }}
-                >
-                  {mode === 'flow' ? t('doc.viewFlow') : t('doc.viewPaper')}
-                </button>
-              ))}
-            </div>
+            <SegmentedControl
+              size="sm"
+              label={t('doc.viewMode')}
+              value={viewMode}
+              onValueChange={setViewMode}
+              options={[
+                { value: 'flow', label: t('doc.viewFlow') },
+                { value: 'paper', label: t('doc.viewPaper') },
+              ]}
+            />
           )}
           {/* 阅读与源码是两种模式：按钮显示要切到的那一边 */}
           <ToolbarButton
@@ -668,7 +639,7 @@ export function createDocumentTabComponent(deps: {
                                 key={heading.id}
                                 type="button"
                                 onClick={() => handleJumpToHeading(section.id, heading.id)}
-                                className={`truncate rounded-md px-1.5 py-1 text-left text-2xs text-muted-foreground hover:bg-muted hover:text-foreground ${
+                                className={`truncate rounded-md px-1.5 py-1 text-left text-xs text-muted-foreground hover:bg-muted hover:text-foreground ${
                                   heading.level >= 3 ? 'pl-3' : ''
                                 }`}
                               >
@@ -709,30 +680,21 @@ export function createDocumentTabComponent(deps: {
               <div className="flex min-h-0 flex-1 flex-col">
                 <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-3">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-mono text-2xs text-muted-foreground">
-                      project/sections/{sourceBase?.sectionId ?? activeSection?.id ?? 'body'}.md
-                    </span>
-                    {sourceDirty && (
-                      <span className="rounded-full bg-warning/15 px-1.5 py-0.5 text-3xs font-medium text-warning">
-                        {t('doc.unsaved')}
-                      </span>
-                    )}
+                    <span className="truncate text-xs text-muted-foreground">{sourceSectionTitle}</span>
+                    {sourceDirty && <Badge tone="warning">{t('doc.unsaved')}</Badge>}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <Button
                       variant="ghost"
-                      size="3xs"
+                      size="xs"
                       disabled={!sourceDirty || sourceSaving}
-                      onClick={() => {
-                        if (activeSection) setSourceDraft(activeSection.markdown)
-                        setSourceBase(null)
-                      }}
+                      onClick={() => setSourceEdit(null)}
                     >
                       {t('comments.cancel')}
                     </Button>
                     <Button
                       variant="default"
-                      size="3xs"
+                      size="xs"
                       disabled={!sourceDirty || sourceSaving}
                       onClick={() => void handleSaveSource()}
                     >
@@ -743,12 +705,13 @@ export function createDocumentTabComponent(deps: {
                 </div>
                 <div className="flex min-h-0 flex-1 p-3">
                   <Textarea
-                    value={sourceDraft}
+                    value={sourceText}
                     onChange={(event) => {
-                      setSourceDraft(event.target.value)
-                      // 第一次改动时记下改起的章节与原文；编辑框此前一直跟着这一章同步，内容就是这份原文
-                      if (activeSection)
-                        setSourceBase((base) => base ?? { sectionId: activeSection.id, markdown: activeSection.markdown })
+                      const text = event.target.value
+                      // 第一次改动时记下改起的章节与原文；编辑框显示的就是这份原文
+                      setSourceEdit((edit) =>
+                        edit ? { ...edit, text } : activeSection ? { sectionId: activeSection.id, markdown: activeSection.markdown, text } : null,
+                      )
                     }}
                     onKeyDown={(event) => {
                       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's') {

@@ -50,7 +50,7 @@ export function apply(ctx: Context) {
     logger = createLogger('computer-use')
   // 设置页与「来源」卡片的区块都与 remote 一起挂：没有 `remote.ftaiComputerUse` 时不注册，避免出现永远读不到状态的空页。
   ctx.inject(['remote.ftaiComputerUse'], (scope) => {
-    const isWindows = typeof navigator !== 'undefined' && /Win/.test(navigator.platform || navigator.userAgent)
+    const isWindows = /Win/.test(navigator.platform || navigator.userAgent)
     const port = scope.get('remote.ftaiComputerUse') as unknown as ComputerUseHostRemote,
       streams = scope.get('remote') as unknown as ClientRemote,
       report = (event: string, properties?: Parameters<typeof track>[2]) => track('computer-use', event, properties),

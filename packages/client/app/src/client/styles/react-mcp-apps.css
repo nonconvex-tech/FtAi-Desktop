@@ -25,7 +25,8 @@
   pointer-events: none;
 }
 
-/* 主区再窄也与主列并排，不改成上下堆叠。 */
+/* 主区再窄也与主列并排，不改成上下堆叠；内置浏览器侧栏与 MCP 侧栏同宽同分隔线。 */
+.react-browser-panel,
 .react-mcp-panel {
   flex: 0 1 45%;
   width: 28rem;

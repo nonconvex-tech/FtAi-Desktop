@@ -10,11 +10,11 @@ import { Markdown } from './Markdown'
  */
 export function HandoverRow({ kind, body, cwd, id }: { kind: 'toExecution' | 'toPlanning' | 'toPlanningRequested'; body: string; cwd?: string; id: string }) {
   const { t } = useCoreMessages(), [open, setOpen] = useState(false), title = t('chat.orchestrator.handover.'+kind)
-  const icon = <IconArrowsExchange className="transcript-row-icon" aria-hidden="true" />
+  const label = <><IconArrowsExchange className="transcript-row-icon" aria-hidden="true" /><span className="transcript-row-title">{title}</span></>
   return <div className="transcript-row-host my-1" data-handover={id}>
     {body ? <button type="button" className="transcript-row transcript-row-button transcript-item-row" aria-expanded={open} onClick={() => setOpen(!open)}>
-      {icon}<span className="transcript-row-title">{title}</span><IconChevronRight className={'transcript-disclosure '+(open ? 'is-open' : '')} aria-hidden="true" />
-    </button> : <span className="transcript-row transcript-row-static transcript-item-row">{icon}<span className="transcript-row-title">{title}</span></span>}
-    {open && body && <div className="transcript-item-details"><Markdown source={body} cwd={cwd} className="transcript-detail-prose text-muted-foreground/90 font-normal" /></div>}
+      {label}<IconChevronRight className={'transcript-disclosure'+(open ? ' is-open' : '')} aria-hidden="true" />
+    </button> : <span className="transcript-row transcript-row-static transcript-item-row">{label}</span>}
+    {open && <div className="transcript-item-details"><Markdown source={body} cwd={cwd} className="transcript-detail-prose" /></div>}
   </div>
 }

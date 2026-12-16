@@ -12,7 +12,7 @@ export function BrowserControl({
     <Button
       type="button"
       variant="ghost"
-      size="icon-2xs"
+      size="icon-xs"
       aria-label={label}
       {...props}
     >

@@ -2,7 +2,6 @@ import { Fragment, useEffect, useState } from "react";
 import { useStore } from "zustand";
 import {
   IconDownload,
-  IconLoader2,
   IconCircleCheck,
   IconCircleMinus,
   IconAlertCircle,
@@ -17,11 +16,17 @@ import {
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
+import { formatLocalStorageSize } from "@/lib/storage-usage";
 import type {
   BrowserDownloadAction,
   BrowserDownloadSnapshot,
+  BrowserDownloadStatus,
 } from "@shared/browser/browser-download";
 import { BrowserControl } from "./BrowserControl";
+import { EmptyState } from "../ui/EmptyState";
+import { Notice } from "../ui/Notice";
+import { Spinner } from "../ui/Spinner";
+import { StatusDot } from "../ui/StatusDot";
 import {
   Dialog,
   DialogContent,
@@ -36,6 +41,11 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from "../ui/ContextMenu";
+/** 把「失败但原因是中断」并入 interrupted，状态文案与图标都读它，规则只此一处。 */
+const displayStatus = (d: BrowserDownloadSnapshot): BrowserDownloadStatus =>
+  d.status === "failed" && d.errorCode === "browser_download_interrupted"
+    ? "interrupted"
+    : d.status;
 const isActive = (d: BrowserDownloadSnapshot) =>
   ["awaiting_destination", "downloading", "paused", "interrupted"].includes(
     d.status,
@@ -99,22 +109,7 @@ export function BrowserDownloads({
       app.browserRuntime.blockTab(id, false);
     };
   }, [open, settings, id]);
-  const bytes = (value: number) => {
-    const [threshold, unit] =
-      value >= 1024 ** 3
-        ? [1024 ** 3, "gigabyte"]
-        : value >= 1024 ** 2
-          ? [1024 ** 2, "megabyte"]
-          : value >= 1024
-            ? [1024, "kilobyte"]
-            : [1, "byte"];
-    return new Intl.NumberFormat(locale(), {
-      style: "unit",
-      unit: unit as string,
-      unitDisplay: "narrow",
-      maximumFractionDigits: unit === "byte" ? 0 : 1,
-    }).format(value / Number(threshold));
-  };
+  const bytes = (value: number) => formatLocalStorageSize(value, locale());
   const label = (action: BrowserDownloadAction) =>
     t(
       "sidePanel.browser.downloads.actions." + actionPresentation[action].label,
@@ -126,12 +121,7 @@ export function BrowserDownloads({
     return t("sidePanel.browser.downloads.unknownSource");
   };
   const status = (d: BrowserDownloadSnapshot) =>
-    t(
-      "sidePanel.browser.downloads.status." +
-        (d.status === "failed" && d.errorCode === "browser_download_interrupted"
-          ? "interrupted"
-          : d.status),
-    );
+    t("sidePanel.browser.downloads.status." + displayStatus(d));
   const progress = (d: BrowserDownloadSnapshot) =>
     d.totalBytes
       ? Math.min(100, Math.max(0, (d.receivedBytes / d.totalBytes) * 100))
@@ -158,26 +148,19 @@ export function BrowserDownloads({
           setOpen(true);
         }}
       >
-        {activeCount ? (
-          <IconLoader2 className="animate-spin" />
-        ) : (
-          <IconDownload />
-        )}
+        {activeCount ? <Spinner /> : <IconDownload />}
         {state.unseen && (
-          <span
-            aria-hidden
-            className="absolute right-0.5 top-0.5 size-1.5 rounded-full bg-primary"
-          />
+          <StatusDot tone="info" className="absolute right-0.5 top-0.5" />
         )}
       </BrowserControl>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-md gap-0 overflow-hidden p-0">
+        <DialogContent className="gap-0 overflow-hidden p-0">
           <DialogHeader className="px-4 pt-4 pb-3 text-left">
             {/* 标题与进行中数量同一基线两端对齐，右侧留出关闭按钮的位置 */}
             <div className="flex items-baseline justify-between gap-3 pr-6">
               <DialogTitle>{t("sidePanel.browser.downloads.title")}</DialogTitle>
               {!!activeCount && (
-                <span className="text-2xs tabular-nums text-muted-foreground">
+                <span className="text-xs tabular-nums text-muted-foreground">
                   {t("sidePanel.browser.downloads.activeCount", {
                     count: activeCount,
                   })}
@@ -195,7 +178,7 @@ export function BrowserDownloads({
                   <ContextMenuTrigger asChild>
                     <div
                       tabIndex={0}
-                      className="soft-ring grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 hover:bg-accent/20 focus-visible:soft-ring-active"
+                      className="focus-ring grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 px-3 py-2.5 hover:bg-accent/20"
                     >
                       <DownloadStatus download={d} />
                       <div className="min-w-0">
@@ -241,7 +224,7 @@ export function BrowserDownloads({
                                 style={{ width: progress(d) + "%" }}
                               />
                             </div>
-                            <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                               {d.totalBytes
                                 ? t("sidePanel.browser.downloads.progressKnown", {
                                     received: bytes(d.receivedBytes),
@@ -286,28 +269,19 @@ export function BrowserDownloads({
               ))}
             </div>
           ) : (
-            <div className="border-t border-border/60 px-4 py-8 text-center">
-              <IconDownload className="mx-auto size-5 text-muted-foreground/60" />
-              <p className="mt-3 text-sm font-medium">
-                {t("sidePanel.browser.downloads.emptyTitle")}
-              </p>
-              <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                {t("sidePanel.browser.downloads.emptyDescription")}
-              </p>
-            </div>
+            <EmptyState
+              className="border-t border-border/60"
+              icon={<IconDownload />}
+              title={t("sidePanel.browser.downloads.emptyTitle")}
+              description={t("sidePanel.browser.downloads.emptyDescription")}
+            />
           )}
           {result && (
-            <p
-              role="status"
-              className={
-                "border-t border-border/60 px-4 py-2.5 text-xs " +
-                (result === "actionFailed"
-                  ? "text-destructive"
-                  : "text-success")
-              }
-            >
-              {t("sidePanel.browser.downloads." + result)}
-            </p>
+            <Notice
+              tone={result === "actionFailed" ? "danger" : "success"}
+              title={t("sidePanel.browser.downloads." + result)}
+              className="m-3"
+            />
           )}
         </DialogContent>
       </Dialog>
@@ -327,25 +301,27 @@ const actionPresentation = {
 } as const;
 function DownloadActionIcon({ action }: { action: BrowserDownloadAction }) {
   const Icon = actionPresentation[action].icon;
-  return <Icon className="size-4" />;
+  return <Icon />;
 }
+/** 进行中的两种状态用转圈，其余各用一枚图标；按状态穷举，漏写一种编译不通过。 */
+const STATUS_VIEW = {
+  awaiting_destination: "spinner",
+  downloading: "spinner",
+  paused: { Icon: IconPlayerPause, color: "text-muted-foreground" },
+  interrupted: { Icon: IconAlertTriangle, color: "text-warning" },
+  completed: { Icon: IconCircleCheck, color: "text-success" },
+  cancelled: { Icon: IconCircleMinus, color: "text-muted-foreground" },
+  failed: { Icon: IconAlertCircle, color: "text-destructive" },
+} as const satisfies Record<
+  BrowserDownloadStatus,
+  "spinner" | { Icon: typeof IconDownload; color: string }
+>;
 function DownloadStatus({
   download: d,
 }: {
   download: BrowserDownloadSnapshot;
 }) {
-  const [Icon, color]: [typeof IconDownload, string] =
-    d.status === "completed"
-      ? [IconCircleCheck, "text-success"]
-      : d.status === "cancelled"
-        ? [IconCircleMinus, "text-muted-foreground"]
-        : d.status === "failed" &&
-            d.errorCode !== "browser_download_interrupted"
-          ? [IconAlertCircle, "text-destructive"]
-          : d.status === "failed" || d.status === "interrupted"
-            ? [IconAlertTriangle, "text-warning"]
-            : d.status === "paused"
-              ? [IconPlayerPause, "text-muted-foreground"]
-              : [IconLoader2, "animate-spin text-primary"];
-  return <Icon className={"size-4 shrink-0 " + color} />;
+  const view = STATUS_VIEW[displayStatus(d)];
+  if (view === "spinner") return <Spinner size="md" className="text-primary" />;
+  return <view.Icon className={"size-4 shrink-0 " + view.color} />;
 }

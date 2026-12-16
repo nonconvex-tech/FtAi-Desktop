@@ -2,7 +2,7 @@ import { test, expect } from "vitest";
 import {
   collapseUnchangedRows,
   diffStats,
-  MAX_DIFF_PARSE_BYTES,
+  MAX_DIFF_PARSE_CHARS,
   MAX_DIFF_PARSE_ROWS,
   parseUnifiedDiff,
   resolveMarkdownImagePath,
@@ -128,7 +128,7 @@ test("diffStats 快速统计增删行数且兼容普通与统一格式", () => {
   expect(diffStats("content1\ncontent2", "delete")).toStrictEqual({ added: 0, removed: 2 });
 });
 
-test("超过 MAX_DIFF_PARSE_BYTES 的超大 diff 触发熔断保护", () => {
+test("超过 MAX_DIFF_PARSE_CHARS 的超大 diff 触发熔断保护", () => {
   // 构造超过 512KB 的超大 diff
   const hugeChunk = `diff --git a/huge.csv b/huge.csv
 --- a/huge.csv
@@ -136,7 +136,7 @@ test("超过 MAX_DIFF_PARSE_BYTES 的超大 diff 触发熔断保护", () => {
 @@ -1,1 +1,1 @@
 ` + "+data,".repeat(150_000);
 
-  expect(hugeChunk.length).toBeGreaterThan(MAX_DIFF_PARSE_BYTES);
+  expect(hugeChunk.length).toBeGreaterThan(MAX_DIFF_PARSE_CHARS);
 
   // parseUnifiedDiff 熔断返回 meta diffTooLarge 行
   const parsed = parseUnifiedDiff(hugeChunk);

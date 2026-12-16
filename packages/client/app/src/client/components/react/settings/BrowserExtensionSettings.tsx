@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useStore } from "zustand";
-import { IconCopy, IconCheck, IconLoader2, IconRefresh } from "@tabler/icons-react";
+import { IconCopy, IconCheck, IconRefresh } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
@@ -17,7 +17,11 @@ import type { ExternalBrowserStatus } from "@shared/browser/external/protocol";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Notice } from "../ui/Notice";
+import { Spinner } from "../ui/Spinner";
+import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -83,43 +87,30 @@ function ConnectionLabel({ status }: { status: ExternalBrowserStatus }) {
           ? "mismatch"
           : "disconnected";
   return (
-    <span
-      className={
-        "text-xs " +
-        (status.state === "connected"
-          ? "text-success"
-          : "text-muted-foreground")
-      }
-    >
+    <StatusText size="xs" success={status.state === "connected"}>
       {t("settings.browserExtension." + connection)}
-    </span>
+    </StatusText>
   );
 }
 
-function InstallationLabel({
-  installation,
-  className,
-}: {
-  installation: "installed" | "missing";
-  className: string;
-}) {
+function InstallationLabel({ installation }: { installation: "installed" | "missing" }) {
   const { t } = useCoreMessages();
   return (
-    <span className={className}>
+    <Badge>
       {t(
         "settings.browserExtension." +
           (installation === "installed"
             ? "extensionInstalled"
             : "extensionMissing"),
       )}
-    </span>
+    </Badge>
   );
 }
 
 /** 行右侧的状态文字（与按钮并排，参考 ChatGPT「Computer use」页）；已连接用成功色，其余弱化。 */
-function StatusText({ children, success = false }: { children: ReactNode; success?: boolean }) {
+function StatusText({ children, success = false, size = "sm" }: { children: ReactNode; success?: boolean; size?: "xs" | "sm" }) {
   return (
-    <span className={"text-sm " + (success ? "text-success" : "text-muted-foreground")}>
+    <span className={cn(size === "xs" ? "text-xs" : "text-sm", success ? "text-success" : "text-muted-foreground")}>
       {children}
     </span>
   );
@@ -144,12 +135,10 @@ function RowButton({
   return (
     <Button
       variant={primary ? "default" : "outline"}
-      size="sm"
-      className="h-8 shrink-0 gap-2 px-3"
       disabled={busy || disabled}
       onClick={onClick}
     >
-      {busy ? <IconLoader2 className="size-4 animate-spin" /> : icon}
+      {busy ? <Spinner /> : icon}
       {label}
     </Button>
   );
@@ -187,7 +176,7 @@ function RecheckButton({ model }: { model: ChromeSettings }) {
     <RowButton
       label={t("settings.browserExtension.path.recheck")}
       busy={checking}
-      icon={<IconRefresh className="size-4" />}
+      icon={<IconRefresh />}
       onClick={() => void model.recheckWebStore()}
     />
   );
@@ -198,9 +187,7 @@ function ChromeError({ error }: { error: string | null }) {
   return (
     error && (
       <SettingsGroup variant="plain">
-        <p role="alert" className="text-sm text-destructive">
-          {t("settings.browserExtension.errors." + error)}
-        </p>
+        <Notice tone="danger" title={t("settings.browserExtension.errors." + error)} />
       </SettingsGroup>
     )
   );
@@ -242,7 +229,7 @@ function useExternalInstallFlow(model: ChromeSettings) {
     <>
       {/* 外部安装绕过了应用商店页面上的说明，安装前在这里讲清扩展能做什么、数据怎么用 */}
       <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t(key("confirmTitle"))}</DialogTitle>
             <DialogDescription>
@@ -252,10 +239,10 @@ function useExternalInstallFlow(model: ChromeSettings) {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setConfirming(false)}>
+            <Button variant="ghost" size="lg" onClick={() => setConfirming(false)}>
               {t("common.cancel")}
             </Button>
-            <Button variant="default" size="sm" onClick={() => void install()}>
+            <Button variant="default" size="lg" onClick={() => void install()}>
               {t(key("confirm"))}
             </Button>
           </DialogFooter>
@@ -263,16 +250,16 @@ function useExternalInstallFlow(model: ChromeSettings) {
       </Dialog>
       {/* Chrome 只在启动时读清单：现在重启才会马上提示启用；选「以后」时这一行留着「重启 Chrome」，再点仍先问这一次 */}
       <Dialog open={askRestart} onOpenChange={setAskRestart}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t(key("restartTitle"))}</DialogTitle>
             <DialogDescription>{t(key("restartDescription"))}</DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setAskRestart(false)}>
+            <Button variant="ghost" size="lg" onClick={() => setAskRestart(false)}>
               {t(key("restartLater"))}
             </Button>
-            <Button variant="default" size="sm" onClick={restart}>
+            <Button variant="default" size="lg" onClick={restart}>
               {t(key("restartNow"))}
             </Button>
           </DialogFooter>
@@ -468,7 +455,7 @@ function DeveloperGuide({ model, status }: { model: ChromeSettings; status: Exte
   const copyButton = (target: "command" | "directory") => (
     <RowButton
       label={t(copied === target ? "common.copied" : "common.copy")}
-      icon={copied === target ? <IconCheck className="size-4" /> : <IconCopy className="size-4" />}
+      icon={copied === target ? <IconCheck /> : <IconCopy />}
       onClick={() => void copy(target)}
     />
   );
@@ -640,10 +627,7 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
       titleSuffix={
         <>
           {ready && ui.installation && (
-            <InstallationLabel
-              installation={ui.installation}
-              className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
-            />
+            <InstallationLabel installation={ui.installation} />
           )}
           {/* 详情页只要状态就绪就显示，未安装时为「未连接」。 */}
           {ready && <ConnectionLabel status={status} />}
@@ -694,7 +678,7 @@ export function ChromeExtensionDetail({ model }: { model: ChromeSettings }) {
           {installSource && (
             <SettingsRow
               title={t(key("installSource.title"))}
-              action={<span className="text-sm text-muted-foreground">{t(key("installSource." + installSource))}</span>}
+              action={<StatusText>{t(key("installSource." + installSource))}</StatusText>}
             />
           )}
           <SettingsRow

@@ -1,10 +1,12 @@
-import { useEffect, type CSSProperties } from "react";
+import { useEffect } from "react";
 import { useStore } from "zustand";
-import { IconAlertCircle, IconLoader2, IconRefresh } from "@tabler/icons-react";
+import { IconAlertCircle, IconRefresh } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { SettingsGroup } from "./SettingsGroup";
+import { Progress } from "@/components/react/ui/Progress";
 import { Button } from "../ui/Button";
+import { Spinner } from "../ui/Spinner";
 
 /** 账户页的本周期额度分组；只在登录后渲染，未登录的引导由账户行负责。 */
 export function QuotaGroup() {
@@ -14,14 +16,13 @@ export function QuotaGroup() {
     account = useStore(app.identity, (state) => state.account),
     messages = useCoreMessages(),
     { t } = messages;
-  const identity = JSON.stringify([
-    account?.user?.id,
-    account?.user?.activeCompanyId,
-  ]);
+  const userId = account?.user?.id,
+    companyId = account?.user?.activeCompanyId;
+  // 用户或公司变了就重取额度
   useEffect(() => {
     void personal.loadQuota();
     return () => personal.cancelQuota();
-  }, [personal, identity]);
+  }, [personal, userId, companyId]);
   const usage = state.quota,
     credits = new Intl.NumberFormat(messages.locale(), {
       minimumFractionDigits: 2,
@@ -95,27 +96,23 @@ export function QuotaGroup() {
       : usage?.accountKind === "team_free"
         ? "teamFree"
         : "individual";
-  const refreshButton = (
+  const refreshButton = (label: string) => (
     <Button
       variant="outline"
-      size="sm"
-      className="h-8 shrink-0 gap-1.5 px-3"
       disabled={state.quotaLoading}
       onClick={() => {
         void personal.loadQuota();
       }}
     >
-      <IconRefresh
-        className={`size-3.5 ${state.quotaLoading ? "animate-spin" : ""}`}
-      />
-      {t("settings.quota.refresh")}
+      {state.quotaLoading ? <Spinner /> : <IconRefresh />}
+      {label}
     </Button>
   );
   return (
     <SettingsGroup
       title={t("settings.quota.current.title")}
       // 有额度数据时把「刷新」收入卡片右上角与主指标同行，加载或错误态保留在分组头部。
-      action={!usage ? refreshButton : undefined}
+      action={!usage ? refreshButton(t("settings.quota.refresh")) : undefined}
     >
       {/* 分支顺序：没有数据时的加载态优先，其次错误，最后数据；刷新时有数据就原地保留。 */}
       {state.quotaLoading && !usage ? (
@@ -123,7 +120,7 @@ export function QuotaGroup() {
           role="status"
           className="flex min-h-24 items-center justify-center gap-2 text-sm text-muted-foreground"
         >
-          <IconLoader2 className="size-4 animate-spin" />
+          <Spinner size="md" />
           {t("settings.quota.loading")}
         </div>
       ) : state.quotaError ? (
@@ -132,17 +129,7 @@ export function QuotaGroup() {
           <p role="alert" className="text-sm text-muted-foreground">
             {t(`settings.quota.errors.${state.quotaError}`)}
           </p>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 gap-2 px-3"
-            onClick={() => {
-              void personal.loadQuota();
-            }}
-          >
-            <IconRefresh className="size-3.5" />
-            {t("settings.quota.retry")}
-          </Button>
+          {refreshButton(t("settings.quota.retry"))}
         </div>
       ) : !usage ? null : (
         <>
@@ -165,28 +152,14 @@ export function QuotaGroup() {
                   </span>
                 </div>
               </div>
-              {refreshButton}
+              {refreshButton(t("settings.quota.refresh"))}
             </div>
-            <div
-              className="settings-meter"
-              style={
-                {
-                  "--settings-meter-value": `${ratio * 100}%`,
-                  "--settings-meter-color": usage.exhausted
-                    ? "var(--destructive)"
-                    : ratio <= 0.15
-                      ? "var(--warning)"
-                      : "var(--primary)",
-                } as CSSProperties
-              }
+            <Progress
               role="meter"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(ratio * 100)}
-              aria-label={t("settings.quota.balance.title")}
-            >
-              <span className="settings-meter-fill" />
-            </div>
+              value={ratio}
+              tone={usage.exhausted ? "danger" : ratio <= 0.15 ? "warning" : "primary"}
+              label={t("settings.quota.balance.title")}
+            />
             {balance && <p className="settings-quota-caption">{balance}</p>}
           </div>
           <div className="settings-quota-stats">

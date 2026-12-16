@@ -5,7 +5,6 @@ import {
   fileSelectionReferences,
   otherNonMessageReferences,
 } from '@/lib/chat-annotation'
-import { resolveSessionWorkspace } from '@/lib/workspace'
 import { NO_DRAFT } from '@/stores/react/workspace'
 import { useApplication } from '@/composables/react/useApplication'
 import { AttachmentList } from './AttachmentList'
@@ -17,9 +16,9 @@ import {
 } from './ReferenceChips'
 
 /** 输入框卡片顶部的草稿附件与引用：芯片依次为审阅评论、对话批注、文件选区、其他引用。 */
-export function DraftChips({ session }: { session: Session }) {
+/** cwd 由输入框按会话工作目录算好后传入，这里不再各自订阅项目列表。 */
+export function DraftChips({ session, cwd }: { session: Session; cwd?: string }) {
   const { composer, workspace } = useApplication()
-  const projects = useStore(workspace.store, (state) => state.projects)
   const draft = useStore(workspace.drafts.store, (state) => state.drafts.get(session.id) ?? NO_DRAFT)
   const references = draft.draftReferences ?? [],
     annotations = numberMessageAnnotations(references),
@@ -41,7 +40,7 @@ export function DraftChips({ session }: { session: Session }) {
           {!!comments.length && (
             <ReviewCommentChip
               comments={comments}
-              cwd={resolveSessionWorkspace(session, [...projects]).cwd ?? undefined}
+              cwd={cwd}
               sessionId={session.id}
               onRemove={(ids) => {
                 for (const id of ids) composer.removeReviewComment(session.id, id)

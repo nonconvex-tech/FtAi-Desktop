@@ -65,8 +65,11 @@ export function ReadmeView({ source, onOpenLink }: { source: string; onOpenLink:
   const [doc, setDoc] = useState<string | null>(null);
   const [height, setHeight] = useState(0);
   const frame = useRef<HTMLIFrameElement>(null);
+  // iframe 里长生命周期的点击回调要拿到最新的 onOpenLink。
   const openLink = useRef(onOpenLink);
-  openLink.current = onOpenLink;
+  useEffect(() => {
+    openLink.current = onOpenLink;
+  }, [onOpenLink]);
 
   useEffect(() => {
     let current = true;

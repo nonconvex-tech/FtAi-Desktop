@@ -63,6 +63,13 @@ export function apply(ctx: Context) {
     handles,
     messages,
   );
+  // 关掉本窗口的句柄，并通知宿主结束这个标签的终端。
+  const closeTab = (data: TerminalTabData) => {
+    handles.close(data);
+    void bridge.closeTerminal(data).catch((error) => {
+      if (!bridge.disposed) logger.warn("close failed", { error });
+    });
+  };
   ctx.ftaiFeatures.register({
     id: TERMINAL_FEATURE_ID,
     name: () => messages.t("feature.name"),
@@ -97,23 +104,10 @@ export function apply(ctx: Context) {
       persist: { save: saveTerminalTab, restore: restoreTerminalTab },
       transferSession: (data: TerminalTabData, fromSessionId: string, toSessionId: string): TerminalTabData => {
         if (data.sessionId !== fromSessionId) return data
-        handles.close(data);
-        void bridge.closeTerminal(data).catch((error) => {
-          if (!bridge.disposed) logger.warn("close failed", { error });
-        });
-        return {
-          sessionId: toSessionId,
-          contentId: data.contentId,
-          cwd: data.cwd,
-          title: data.title,
-        };
+        closeTab(data);
+        return { ...saveTerminalTab(data), sessionId: toSessionId };
       },
-      dispose: ({ data }) => {
-        handles.close(data);
-        void bridge.closeTerminal(data).catch((error) => {
-          if (!bridge.disposed) logger.warn("close failed", { error });
-        });
-      },
+      dispose: ({ data }) => { closeTab(data); },
       focus: ({ data }) => {
         if (data.handle) sessions.focusTerminalSession(data.handle);
       },

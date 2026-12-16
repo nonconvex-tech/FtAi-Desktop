@@ -176,7 +176,7 @@ export interface WorktreeCreationRequest {
   /** 创建工作树前已经落盘的用户气泡；重试成功后复用它启动 turn，不能重复追加。 */
   userMessageId?: string
   content: string
-  reasoningEffort: "default" | "low" | "medium" | "high" | "xhigh"
+  reasoningEffort: ChatReasoningEffort
   providerName: string
   model: string
   attachments?: ChatAttachment[]

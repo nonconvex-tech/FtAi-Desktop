@@ -41,12 +41,12 @@ const OVERLAY_STYLES = ["line", "candle"] as const;
 export function OverlayMenu({
   symbol,
   kind,
-  size = "2xs",
+  size = "sm",
 }: {
   /** 主股；不传时（六宫格的工具栏）只管「全部股票」那一套。 */
   symbol?: string | undefined;
   kind: OverlayKind;
-  size?: "3xs" | "2xs";
+  size?: "xs" | "sm";
 }) {
   const { t } = useMessages(),
     { api } = useEnvironment(),
@@ -91,18 +91,18 @@ export function OverlayMenu({
         <Button
           variant="ghost"
           size={size}
-          className="shrink-0 text-muted-foreground hover:text-foreground"
+          className="shrink-0"
           aria-label={t("overlays.menu")}
         >
           {resolved.length ? t("overlays.labelCount", { count: resolved.length }) : t("overlays.label")}
-          <IconChevronDown className="size-3 opacity-60" aria-hidden="true" />
+          <IconChevronDown aria-hidden="true" />
         </Button>
       </PopoverTrigger>
       <PopoverContent
         align="end"
         sideOffset={4}
         collisionPadding={16}
-        className="z-[60] flex w-[20rem] max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl p-3 !animate-none"
+        className="z-[60] flex w-[20rem] max-w-[calc(100vw-2rem)] flex-col gap-3 p-3 !animate-none"
         aria-label={t("overlays.menu")}
       >
         <section className="flex min-w-0 flex-col gap-1.5">
@@ -115,18 +115,18 @@ export function OverlayMenu({
             clearLabel={t("overlays.clearSearch")}
             onValueChange={setQuery}
           />
-          {!trimmed && <h4 className="text-2xs text-muted-foreground">{t("overlays.common")}</h4>}
+          {!trimmed && <h4 className="text-xs text-muted-foreground">{t("overlays.common")}</h4>}
           <ul className="flex max-h-48 flex-col overflow-y-auto">
             {shown.map((item) => (
               <li key={item.symbol} className="flex h-7 items-center gap-2 text-xs">
                 <span className="min-w-0 flex-1 truncate">{item.name}</span>
-                <span className="text-2xs tabular-nums text-muted-foreground">
+                <span className="text-xs tabular-nums text-muted-foreground">
                   {formatWatchlistSymbol(item.symbol)}
                 </span>
                 {scopes.map((scope) => (
                   <Button
                     key={scope}
-                    size="3xs"
+                    size="xs"
                     variant="outline"
                     aria-label={t("overlays.add", { name: item.name, scope: scopeLabel(scope) })}
                     onClick={() =>
@@ -149,7 +149,7 @@ export function OverlayMenu({
         </section>
         {scopes.map((scope) => (
           <section key={scope} className="flex min-w-0 flex-col gap-1 border-t border-border-subtle pt-2">
-            <h4 className="flex text-2xs text-muted-foreground">
+            <h4 className="flex text-xs text-muted-foreground">
               <span className="flex-1">{scopeLabel(scope)}</span>
               <span className="tabular-nums">
                 {t("overlays.count", { count: lists[scope].length, limit: OVERLAY_LIMIT })}
@@ -172,30 +172,30 @@ export function OverlayMenu({
                     {item.name}
                   </span>
                   <Button
-                    size="icon-2xs"
+                    size="icon-xs"
                     variant="ghost"
                     aria-label={t(item.hidden ? "overlays.show" : "overlays.hide", { name: item.name })}
                     onClick={() => update((value) => ({ ...value, hidden: !value.hidden }))}
                   >
-                    {item.hidden ? <IconEyeOff className="size-3.5" /> : <IconEye className="size-3.5" />}
+                    {item.hidden ? <IconEyeOff /> : <IconEye />}
                   </Button>
                   {symbol && (
                     <Button
-                      size="icon-2xs"
+                      size="icon-xs"
                       variant="ghost"
                       aria-label={t("overlays.move", { name: item.name, scope: scopeLabel(other) })}
                       onClick={() => overlayStore.update((value) => moveOverlay(value, kind, symbol, scope, item))}
                     >
-                      <IconArrowsExchange className="size-3.5" />
+                      <IconArrowsExchange />
                     </Button>
                   )}
                   <Button
-                    size="icon-2xs"
+                    size="icon-xs"
                     variant="ghost"
                     aria-label={t("overlays.remove", { name: item.name })}
                     onClick={() => update(() => null)}
                   >
-                    <IconX className="size-3.5" />
+                    <IconX />
                   </Button>
                 </div>
               );
@@ -213,7 +213,7 @@ export function OverlayMenu({
               <Button
                 key={style}
                 role="radio"
-                size="3xs"
+                size="xs"
                 variant={(state.style ?? "line") === style ? "secondary" : "ghost"}
                 aria-checked={(state.style ?? "line") === style}
                 onClick={() => overlayStore.update((value) => ({ ...value, style }))}

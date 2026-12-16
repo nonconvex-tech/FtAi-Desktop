@@ -1,6 +1,6 @@
 import { isUnread } from '@/lib/sidebar-sessions'
 import { createElement, memo, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { IconAlertTriangle, IconLoader2, IconMessageCirclePlus, IconRefresh } from '@tabler/icons-react'
+import { IconAlertTriangle, IconMessageCirclePlus, IconRefresh } from '@tabler/icons-react'
 import { useStore } from 'zustand'
 import { useApplication } from '@/composables/react/useApplication'
 import { useShell } from '@/composables/react/useShell'
@@ -16,6 +16,9 @@ import { Composer } from '../chat/Composer'
 import { FilePanel } from './Files'
 import { ReviewPanel } from './ReviewPanel'
 import { Button } from '../ui/Button'
+import { Notice } from '../ui/Notice'
+import { Spinner } from '../ui/Spinner'
+import { StatusDot } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 
 /** 固定树位置的内容宿主：跨面板移动只改外壳几何，不换 portal 容器或 key；memo 隔离避免外壳尺寸变动重渲染内部重内容。 */
@@ -104,7 +107,7 @@ function SideChatContent({ id, visible }: { id: string; visible: boolean }) {
           aria-live="polite"
           className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-6 text-center"
         >
-          <IconLoader2 className="size-5 animate-spin text-muted-foreground" />
+          <Spinner size="md" className="text-muted-foreground" />
           <p className="text-sm font-medium">{t('sidePanel.sideChat.preparing')}</p>
         </div>
       ) : tab?.status === 'error' ? (
@@ -117,12 +120,12 @@ function SideChatContent({ id, visible }: { id: string; visible: boolean }) {
             {t('sidePanel.sideChat.failedDescription')}
           </p>
           {!!errorText(tab.error) && (
-            <p className="mt-2 max-w-72 break-words text-2xs leading-4 text-destructive">
+            <p className="mt-2 max-w-72 break-words text-xs leading-4 text-destructive">
               {errorText(tab.error)}
             </p>
           )}
           <Button
-            size="xs"
+            size="md"
             variant="outline"
             className="mt-4"
             onClick={() => {
@@ -187,6 +190,12 @@ function SubAgentContent({
     stick = useRef(true)
   const panel = useStore(app.subAgents.store, (s) => s.panels.get(tab.sessionId)),
     status = useStore(app.subAgents.store, (s) => s.statuses.get(tab.sessionId) ?? 'running')
+  const statusLabel = (value: string) =>
+    value === 'running'
+      ? t('sidePanel.subAgent.status.running')
+      : value === 'completed'
+        ? t('sidePanel.subAgent.status.completed')
+        : t('sidePanel.subAgent.status.ended')
   const entries = useMemo(() => presentMessages(panel?.messages ?? []), [panel?.messages])
   // 首次打开时内容还没开始读取，与读取中同样显示加载态
   const loading = !panel || panel.loading,
@@ -202,19 +211,19 @@ function SubAgentContent({
     <section data-sub-agent-panel={tab.sessionId} className="flex min-h-0 flex-1 flex-col">
       <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border/70 px-3">
         <div className="flex min-w-0 flex-1 items-center gap-1.5">
-          <span className={'size-1.5 shrink-0 rounded-full ' + (status === 'running' ? 'bg-success' : 'bg-muted-foreground/50')} />
+          <StatusDot tone={status === 'running' ? 'success' : 'neutral'} />
           <span className="truncate text-xs text-muted-foreground" title={label}>
             {label}
           </span>
-          <span role="status" className="shrink-0 text-2xs text-muted-foreground/70">
-            · {t('sidePanel.subAgent.status.' + (status === 'running' || status === 'completed' ? status : 'ended'))}
+          <span role="status" className="shrink-0 text-xs text-muted-foreground">
+            · {statusLabel(status)}
           </span>
         </div>
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               variant="ghost"
-              size="icon-xs"
+              size="icon-sm"
               aria-label={t('sidePanel.subAgent.refresh')}
               disabled={loading}
               onClick={() => app.subAgents.retry()}
@@ -227,13 +236,13 @@ function SubAgentContent({
       </header>
       {loading && !loaded ? (
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
-          <IconLoader2 className="size-3.5 animate-spin" />
+          <Spinner />
           <span>{t('sidePanel.subAgent.loading')}</span>
         </div>
       ) : panel?.failed && !loaded ? (
         <div role="alert" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
           <p className="text-sm font-medium text-foreground">{t('sidePanel.subAgent.loadFailed')}</p>
-          <Button size="sm" variant="outline" onClick={() => app.subAgents.retry()}>
+          <Button size="lg" variant="outline" onClick={() => app.subAgents.retry()}>
             {t('common.retry')}
           </Button>
         </div>
@@ -247,12 +256,16 @@ function SubAgentContent({
           }}
         >
           {panel?.failed && (
-            <div role="alert" className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-2 text-xs text-destructive">
-              <span>{t('sidePanel.subAgent.refreshFailed')}</span>
-              <Button size="xs" variant="ghost" className="h-6 px-2 text-muted-foreground" onClick={() => app.subAgents.retry()}>
-                {t('common.retry')}
-              </Button>
-            </div>
+            <Notice
+              tone="danger"
+              className="m-2"
+              title={t('sidePanel.subAgent.refreshFailed')}
+              action={
+                <Button size="xs" variant="ghost" onClick={() => app.subAgents.retry()}>
+                  {t('common.retry')}
+                </Button>
+              }
+            />
           )}
           {entries.length ? (
             // 消息间距交给消息组件自身（与主聊天一致）

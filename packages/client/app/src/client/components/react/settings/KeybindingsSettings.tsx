@@ -12,6 +12,7 @@ import {
   type KeybindingId,
 } from "@/lib/keybinding-utils";
 import { isMac } from "@/lib/platform-info";
+import { cn } from "@/lib/utils";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
@@ -28,8 +29,10 @@ export function KeybindingsSettings() {
       shell.features.registry.store,
       (state) => state.commands,
     );
-  const [recording, setRecording] = useState<KeybindingId | null>(null),
-    [conflict, setConflict] = useState<KeybindingId | "modifier" | null>(null);
+  const [recordingId, setRecording] = useState<KeybindingId | null>(null),
+    [problem, setProblem] = useState<
+      { kind: "needModifier" } | { kind: "conflict"; id: KeybindingId } | null
+    >(null);
   const bindings = [
     ...CORE_KEYBINDINGS.map((binding) => ({
       ...binding,
@@ -51,6 +54,11 @@ export function KeybindingsSettings() {
         : [];
     }),
   ];
+  // 录制中的命令若因插件停用而消失，录制随之结束。
+  const recording = bindings.some((binding) => binding.id === recordingId)
+    ? recordingId
+    : null;
+  if (recordingId !== null && recording === null) setRecording(null);
   function save(request: Promise<void>) {
     void request.catch(() =>
       app.foundation.notices.showNotice(
@@ -64,7 +72,7 @@ export function KeybindingsSettings() {
     keys.setRecording(true);
     function stop() {
       setRecording(null);
-      setConflict(null);
+      setProblem(null);
     }
     function keydown(event: KeyboardEvent) {
       event.preventDefault();
@@ -77,12 +85,12 @@ export function KeybindingsSettings() {
       const combo = comboFromEvent(event);
       if (!combo) return;
       if (!isValidCombo(combo)) {
-        setConflict("modifier");
+        setProblem({ kind: "needModifier" });
         return;
       }
       const other = keys.findConflict(combo, recording!);
       if (other) {
-        setConflict(other);
+        setProblem({ kind: "conflict", id: other });
         return;
       }
       save(keys.setBinding(recording!, combo));
@@ -107,10 +115,6 @@ export function KeybindingsSettings() {
       window.removeEventListener("blur", stop);
     };
   }, [keys, recording]);
-  useEffect(() => {
-    if (recording && !bindings.some((binding) => binding.id === recording))
-      setRecording(null);
-  }, [commands, recording]);
   return (
     <SettingsPage
       title={t("settings.keybindings.title")}
@@ -118,8 +122,7 @@ export function KeybindingsSettings() {
       action={
         <Button
           variant="outline"
-          size="sm"
-          className="h-8 shrink-0 gap-2 px-3"
+          size="md"
           // 只看当前列出的动作：停用插件遗留的覆盖不算「已改过」。
           disabled={!bindings.some((binding) => state.overrides[binding.id])}
           onClick={() => {
@@ -136,7 +139,7 @@ export function KeybindingsSettings() {
             );
           }}
         >
-          <IconArrowBackUp className="size-4" />
+          <IconArrowBackUp />
           {t("settings.keybindings.resetAll")}
         </Button>
       }
@@ -148,31 +151,38 @@ export function KeybindingsSettings() {
         >
           {bindings
             .filter((binding) => binding.category === category)
-            .map((binding) => (
+            .map((binding) => {
+              const custom = !!state.overrides[binding.id];
+              return (
               <SettingsRow
                 key={binding.id}
                 title={binding.label()}
                 action={
                   <>
-                    {recording === binding.id && conflict && (
+                    {recording === binding.id && problem && (
                       <span className="text-xs text-destructive">
-                        {conflict === "modifier"
+                        {problem.kind === "needModifier"
                           ? t("settings.keybindings.needModifier")
                           : t("settings.keybindings.conflict", {
                               name:
                                 bindings
-                                  .find((item) => item.id === conflict)
-                                  ?.label() ?? conflict,
+                                  .find((item) => item.id === problem.id)
+                                  ?.label() ?? problem.id,
                             })}
                       </span>
                     )}
                     <button
                       type="button"
                       data-keybinding-recorder={binding.id}
-                      className={`settings-kbd-recorder soft-ring focus-visible:soft-ring-active ${recording === binding.id ? "soft-ring-active is-recording" : state.overrides[binding.id] ? "is-custom" : ""}`}
+                      className={cn(
+                        "settings-kbd-recorder focus-ring",
+                        recording === binding.id
+                          ? "soft-ring-active is-recording"
+                          : custom && "is-custom",
+                      )}
                       aria-label={binding.label()}
                       onClick={() => {
-                        setConflict(null);
+                        setProblem(null);
                         setRecording(
                           recording === binding.id ? null : binding.id,
                         );
@@ -189,13 +199,10 @@ export function KeybindingsSettings() {
                       <TooltipTrigger asChild>
                         <Button
                           variant="ghost"
-                          size="icon-2xs"
-                          className={
-                            state.overrides[binding.id]
-                              ? "shrink-0 text-muted-foreground hover:text-foreground"
-                              : "invisible"
-                          }
-                          disabled={!state.overrides[binding.id]}
+                          size="icon-xs"
+                          // 无自定义时只占位不显示，保持各行快捷键列对齐。
+                          className={custom ? undefined : "invisible"}
+                          disabled={!custom}
                           aria-label={t("settings.keybindings.reset")}
                           onClick={() => {
                             setRecording(null);
@@ -212,7 +219,8 @@ export function KeybindingsSettings() {
                   </>
                 }
               />
-            ))}
+              );
+            })}
         </SettingsGroup>
       ))}
     </SettingsPage>

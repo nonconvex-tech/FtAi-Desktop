@@ -26,7 +26,10 @@ declare module "vitest" {
  * 8. 禁止新增 2px 粗竖线分隔（`border-l-2` / `border-r-2`）；
  * 9. 禁止新增旧版方角分段容器（`rounded-md bg-muted/60 p-0.5`）；
  * 10. 侧栏底栏（`railFooter`）图标按钮提示方向必须向上，禁止 `TooltipContent side="right"`；
- * 11. 核心视觉域 `:root` 字面量颜色 token 必须成对提供 `.dark` 覆盖，防止暗黑融底。
+ * 11. 核心视觉域 `:root` 字面量颜色 token 必须成对提供 `.dark` 覆盖，防止暗黑融底；
+ * 12. 禁止 `cursor-pointer` / `cursor-not-allowed`：原生应用一律箭头光标，写了也会被全局规则压住而不生效；
+ * 13. 聚焦环（`focus-ring` / `soft-ring`）不得与 `outline-none` 写在同一个 class 串里：后者排在后面，会把聚焦环关掉；
+ * 14. 禁止 `text-2xs` / `text-3xs`：字号最小一档是 `text-xs`，未定义的档位不生成样式，会悄悄继承父级字号。
  *
  * 历史存量登记在 `LEGACY_*` 白名单，只许缩减、不许新增；清零后应从清单中移除。
  */
@@ -57,9 +60,7 @@ const LEGACY_ARBITRARY_FONT_PX = new Set([
 
 const LEGACY_PALETTE_SCALE = new Set([
   // 规范明示特例
-  "packages/client/app/src/client/components/react/NoticeToast.tsx",
   // 历史存量（清理完后移除）
-  "packages/client/app/src/client/components/react/sidebar/WorktreeLaunchControls.tsx",
   ...assemblyLegacy(ASSEMBLY_LEGACY?.paletteScale),
 ]);
 
@@ -154,8 +155,24 @@ describe("UI 风格规范静态守卫", () => {
     expect(stale, "已清理的存量文件请从 LEGACY_PALETTE_SCALE 移除").toEqual([]);
   });
 
-  it("禁止使用硬聚焦环（focus-visible:ring-2 / ring-offset-*）", () => {
-    const hits = scanPattern(uiFiles, /\bfocus-visible:ring-2\b|(?<![A-Za-z0-9_-])ring-offset-/g);
+  it("禁止 cursor-pointer / cursor-not-allowed（原生应用一律箭头光标）", () => {
+    const hits = scanPattern(uiFiles, /(?<![A-Za-z0-9_-])cursor-(?:pointer|not-allowed)(?![A-Za-z0-9_-])/g);
+    expect([...hits.values()].flat()).toEqual([]);
+  });
+
+  it("聚焦环不得与 outline-none 写在同一个 class 串里", () => {
+    const sameString = /["'`][^"'`\n]*(?<![A-Za-z0-9_:-])(?:focus-ring|soft-ring)(?![A-Za-z0-9_-])[^"'`\n]*(?<![A-Za-z0-9_:-])outline-none(?![A-Za-z0-9_-])|["'`][^"'`\n]*(?<![A-Za-z0-9_:-])outline-none(?![A-Za-z0-9_-])[^"'`\n]*(?<![A-Za-z0-9_:-])(?:focus-ring|soft-ring)(?![A-Za-z0-9_-])/g;
+    const hits = scanPattern(uiFiles, sameString);
+    expect([...hits.values()].flat()).toEqual([]);
+  });
+
+  it("禁止 text-2xs / text-3xs（未定义的字号档位）", () => {
+    const hits = scanPattern(uiFiles, /(?<![A-Za-z0-9_-])text-[23]xs(?![A-Za-z0-9_-])/g);
+    expect([...hits.values()].flat()).toEqual([]);
+  });
+
+  it("禁止使用 ring 式聚焦环（focus-visible:ring-2 / ring-[3px] / ring-offset-*），统一用 focus-ring", () => {
+    const hits = scanPattern(uiFiles, /\bfocus-visible:ring-(?:\d|\[)|(?<![A-Za-z0-9_-])ring-offset-/g);
     expect([...hits.values()].flat()).toEqual([]);
   });
 
@@ -184,6 +201,8 @@ describe("UI 风格规范静态守卫", () => {
     for (const match of themeBlock.matchAll(/^\s*--text-([a-z0-9-]+):/gm)) {
       const token = match[1]!;
       if (token.endsWith("--line-height") || token.includes("--")) continue;
+      // --text-color-* 是 Tailwind 的文字颜色命名空间（text-secondary、text-tertiary），不是字号
+      if (token.startsWith("color-")) continue;
       if (/^(?:\d*xs|\d*xl|sm|base|lg)$/.test(token)) continue;
       declaredWordSizes.add(token);
     }

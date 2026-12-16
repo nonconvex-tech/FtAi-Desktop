@@ -5,7 +5,7 @@
  */
 export type PluginStatus = "ready" | "error";
 
-export type PluginSourceType = "local" | "git" | "url" | "market" | "marketplace" | "builtin" | "unknown";
+export type PluginSourceType = "local" | "git" | "url" | "market" | "builtin" | "unknown";
 
 export interface PluginCapabilitySummary {
   count: number;
@@ -82,7 +82,7 @@ export interface PluginInstallConflictCandidate {
   id: string;
   name: string;
   displayName: string;
-  sourceType?: string;
+  sourceType?: PluginSourceType;
   source?: string;
 }
 

@@ -1,9 +1,7 @@
 import { isUnread } from '@/lib/sidebar-sessions'
 import {
-  cloneElement,
   Fragment,
   memo,
-  type ReactElement,
   type ReactNode,
   useEffect,
   useLayoutEffect,
@@ -15,7 +13,7 @@ import {
 import { useStore } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import {
-  IconPlus, IconLoader2,
+  IconPlus,
   IconX,
   IconWorldMap,
   IconMessageCirclePlus, IconMessages,
@@ -23,6 +21,7 @@ import {
   IconAppWindow, IconFileText, IconGitCompare
 } from '@tabler/icons-react'
 import type { FeatureIcon, TabSurface } from '@ftai/plugin-sdk/features'
+import { cn } from '@/lib/utils'
 import { useShell } from '@/composables/react/useShell'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
@@ -32,6 +31,7 @@ import { FileOpen } from './Files'
 import { FileTypeIcon } from './FileTypeIcon'
 import { sideChatTitle } from '@/lib/side-chat-title'
 import { featureCommandKey } from '@/lib/feature-ids'
+import type { KeybindingId } from '@/lib/keybinding-utils'
 import { displayFileName, displayWorkspaceFilePath } from '@/lib/path-display'
 import { resolveSessionWorkspace } from '@/lib/workspace'
 import { resolveOpenTarget } from '@/lib/open-target'
@@ -45,6 +45,8 @@ import {
   DropdownMenuSeparator
 } from '../ui/DropdownMenu'
 import { Button } from '../ui/Button'
+import { Spinner } from '../ui/Spinner'
+import { StatusDot } from '../ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/Tooltip'
 import { ShortcutHint } from '../common/ShortcutHint'
 export const TAB_DRAG_TYPE = 'application/x-ftai-side-panel-tab'
@@ -73,12 +75,66 @@ function menuAlignOffset(tab: HTMLElement | null) {
   return Math.max(0, visibleLeft - rect.left)
 }
 
-interface AddAction {
+export interface SidePanelCreateAction {
   id: string
   icon: FeatureIcon
   label: string
-  shortcut?: string
+  shortcut?: KeybindingId
   run(): unknown
+}
+
+/** 「＋」菜单项：在统一清单之外多一项固定键位的浏览器入口。 */
+interface AddAction extends Omit<SidePanelCreateAction, 'shortcut'> {
+  shortcut?: KeybindingId
+  keys?: string
+}
+
+/**
+ * 「＋」菜单与新标签页工具卡片共用的新建入口清单，顺序：功能标签、侧边对话、审阅、文件。
+ * 审阅与文件只在右栏、且会话绑定本机工作区时提供；传入 `opened`（当前已开标签）时，已开着的单例不再列出，
+ * 不传则全部列出（点它切过去）。
+ */
+export function useSidePanelCreateActions(
+  surface: TabSurface,
+  scopeKey: string | null | undefined,
+  opened?: readonly PanelTab[]
+): SidePanelCreateAction[] {
+  const app = useApplication(),
+    { panels, features } = useShell(),
+    { t } = useCoreMessages(),
+    registrations = useStore(features.registry.store, (s) => s.registrations),
+    localWorkspace = useStore(panels.store, (s) => s.bottomAvailable),
+    // 侧边对话等工具的来源是主列会话（已安排页里是右栏的会话），不是首页的当前会话。
+    currentSession = useStore(panels.store, (s) => s.mainSessionId),
+    chat = !!scopeKey?.startsWith('chat:') && !panels.browserOnly(),
+    sourceId = chat ? currentSession : null
+  return [
+    ...registrations.flatMap((r) => {
+      const spec = r.feature.sidePanelTab
+      if (
+        panels.browserOnly() || !spec || !spec.surfaces.includes(surface) || !spec.create.available() ||
+        (spec.singleton && opened?.some((tab) => tab.kind === 'feature:' + r.feature.id))
+      ) return []
+      return [{
+        id: 'feature:' + r.feature.id,
+        icon: spec.icon,
+        label: spec.create.label(),
+        shortcut: spec.shortcutCommand ? featureCommandKey(r.feature.id, spec.shortcutCommand) : undefined,
+        run: () => panels.openFeature(r.feature.id, surface)
+      }]
+    }),
+    ...(surface === 'side' && sourceId && app.sideChats.parentAvailable(sourceId)
+      ? [{ id: 'sideChat', icon: IconMessages, label: t('sidePanel.actions.sideChat'), shortcut: 'openSideChat' as const, run: () => app.sideChats.open(sourceId) }]
+      : []),
+    ...(surface === 'side' && chat && app.workbench && localWorkspace
+      ? [
+          ...(opened?.some((tab) => tab.kind === 'review')
+            ? []
+            : [{ id: 'review', icon: IconGitCompare, label: t('sidePanel.actions.review'), shortcut: 'openReview' as const, run: () => panels.openReview() }]),
+          { id: 'file', icon: IconFileText, label: t('sidePanel.actions.file'), shortcut: 'openFileTab' as const, run: () => panels.openFile() }
+        ]
+      : [])
+  ]
 }
 
 const EMPTY_TABS: readonly PanelTab[] = []
@@ -112,7 +168,6 @@ export const TabsBar = memo(function TabsBar({
         }
       })
     ),
-    scope = state,
     bar = useRef<HTMLDivElement>(null),
     track = useRef<HTMLDivElement>(null),
     [fade, setFade] = useState(false),
@@ -123,7 +178,6 @@ export const TabsBar = memo(function TabsBar({
     positions = useRef(new Map<string, number>()),
     closeMotion = useRef(false),
     animations = useRef(new Set<Animation>())
-  const registrations = useStore(features.registry.store, (s) => s.registrations)
   useStore(features.registry.store, (s) => s.revision)
   useStore(app.browserRuntime.store, (s) => s.tabs)
   const projects = useStore(app.workspace.store, (s) => s.projects)
@@ -135,7 +189,7 @@ export const TabsBar = memo(function TabsBar({
     const currentId = mainId
     const parentOk = currentId ? app.sideChats.parentAvailable(currentId) : false
     const parts: string[] = [currentId ?? '', parentOk ? '1' : '0']
-    for (const tab of scope[surface]) {
+    for (const tab of state[surface]) {
       if (tab.kind === 'file' && tab.path) {
         parts.push(`f:${tab.id}:${resolveSessionWorkspace(s.sessions.get(tab.ownerId), [...s.projects]).cwd}`)
       }
@@ -143,14 +197,13 @@ export const TabsBar = memo(function TabsBar({
     return parts.join('\0')
   })
   // 侧聊标签的标题取自它的首条用户消息：订阅消息 store，只在标题变化时重渲染。
-  useStore(app.workspace.messages.store, (s) => scope[surface].map(tab => {
+  useStore(app.workspace.messages.store, (s) => state[surface].map(tab => {
     const sid = tab.kind === 'sideChat' ? sideChatTabs.get(tab.id)?.sessionId : undefined
     return sid ? `${tab.id}:${sideChatTitle(s.messages.get(sid) ?? [])}` : ''
   }).join('\0'))
   const homeDir = useStore(shell.sidebar.store, (s) => s.homeDir)
-  const keys = useStore(app.foundation.keybindings.store, (s) => s.effective)
-  const tabs = scope[surface],
-    selected = scope[(surface + 'Active') as 'sideActive' | 'bottomActive'],
+  const tabs = state[surface],
+    selected = state[(surface + 'Active') as 'sideActive' | 'bottomActive'],
     showMain = !!mainTab && state.fullView && surface === 'side',
     mainShown = showMain && state.mainViewActive
   const measure = () => {
@@ -345,42 +398,10 @@ export const TabsBar = memo(function TabsBar({
   }
   const add = () => panels.openBrowser(surface, selected ?? undefined)
   // 「＋」菜单依次为：浏览器、功能标签、侧边对话、审阅、文件、新建任务。
-  const chat = !!state.scopeKey?.startsWith('chat:') && !panels.browserOnly(),
-    sourceId = chat ? panels.mainSessionId() : null,
-    opened = [...scope.side, ...scope.bottom]
+  const createActions = useSidePanelCreateActions(surface, state.scopeKey, [...state.side, ...state.bottom])
   const actions: AddAction[] = [
-    { id: 'browser', icon: IconWorldMap, label: t('sidePanel.actions.browser'), shortcut: 'mod+t', run: add },
-    ...registrations
-      .filter((r) => {
-        const spec = r.feature.sidePanelTab
-        return (
-          !panels.browserOnly() && !!spec && spec.surfaces.includes(surface) && spec.create.available() &&
-          // 单例已开着时不在菜单里重复列出
-          !(spec.singleton && opened.some((tab) => tab.kind === 'feature:' + r.feature.id))
-        )
-      })
-      .map((r) => {
-        const spec = r.feature.sidePanelTab!
-        return {
-          id: 'feature:' + r.feature.id,
-          icon: spec.icon,
-          label: spec.create.label(),
-          shortcut: spec.shortcutCommand ? keys.get(featureCommandKey(r.feature.id, spec.shortcutCommand)) : undefined,
-          run: () => panels.openFeature(r.feature.id, surface)
-        }
-      }),
-    ...(surface === 'side' && sourceId && app.sideChats.parentAvailable(sourceId)
-      ? [{ id: 'sideChat', icon: IconMessages, label: t('sidePanel.actions.sideChat'), shortcut: keys.get('openSideChat'), run: () => app.sideChats.open(sourceId) }]
-      : []),
-    // 审阅与文件依赖会话绑定的工作区；审阅是单例，开着时不再列出。
-    ...(surface === 'side' && chat && app.workbench && state.bottomAvailable
-      ? [
-          ...(scope.side.some((tab) => tab.kind === 'review')
-            ? []
-            : [{ id: 'review', icon: IconGitCompare, label: t('sidePanel.actions.review'), shortcut: keys.get('openReview'), run: () => panels.openReview() }]),
-          { id: 'file', icon: IconFileText, label: t('sidePanel.actions.file'), shortcut: keys.get('openFileTab'), run: () => panels.openFile() }
-        ]
-      : [])
+    { id: 'browser', icon: IconWorldMap, label: t('sidePanel.actions.browser'), keys: 'mod+t', run: add },
+    ...createActions
   ]
   return (
     <div
@@ -417,7 +438,7 @@ export const TabsBar = memo(function TabsBar({
         // 轨道按内容标签数收缩最大宽度，「＋」独立占位紧跟在后，不覆盖标签。
         <div
           ref={track}
-          className={'tab-strip-track window-no-drag-clip scrollbar-none ' + (fade ? 'is-right-faded' : '')}
+          className={cn('tab-strip-track window-no-drag-clip scrollbar-none', fade && 'is-right-faded')}
           style={{
             maxWidth: `calc(${tabs.length} * ${lockedWidth === null ? 'var(--tab-strip-max-width)' : lockedWidth + 'px'} + ${Math.max(0, tabs.length - 1)} * var(--tab-strip-gap))`
           }}
@@ -430,10 +451,10 @@ export const TabsBar = memo(function TabsBar({
               tip = tooltip(tab),
               active = selected === tab.id && !mainShown,
               dimmed = 'registration' in tab && !!tab.registration.feature.sidePanelTab?.dimmed?.(featureTabValue(tab)),
-              titleClass = TITLE_CLASS + (tab.kind === 'file' && tab.preview ? ' italic' : '') + (dimmed ? ' opacity-50' : '')
+              titleClass = cn(TITLE_CLASS, tab.kind === 'file' && tab.preview && 'italic', dimmed && 'opacity-50')
             return (
               <TabMenu key={tab.id} tab={tab} surface={surface} index={index}>
-                {(openMenu) => (
+                {(openMenu, anchor) => (
                   <div
                     id={'panel-tab-' + tab.id}
                     role="tab"
@@ -454,10 +475,10 @@ export const TabsBar = memo(function TabsBar({
                             maxWidth: lockedWidth
                           }
                     }
-                    className={
-                      'tab-strip-tab soft-ring focus-visible:soft-ring-active group text-xs' +
-                      (indicator?.id === tab.id ? ' drop-target-' + indicator.side : '')
-                    }
+                    className={cn(
+                      'tab-strip-tab focus-ring group text-xs',
+                      indicator?.id === tab.id && 'drop-target-' + indicator.side
+                    )}
                     onClick={() => panels.activate(tab.id)}
                     onDoubleClick={() => {
                       // 双击把预览标签转为固定，只在标签窗格里生效
@@ -491,6 +512,7 @@ export const TabsBar = memo(function TabsBar({
                     }}
                     onDragEnd={panels.endDrag}
                   >
+                    {anchor}
                     <TabIcon tab={tab} dimmed={dimmed} />
                     {tip ? (
                       <Tooltip>
@@ -502,28 +524,28 @@ export const TabsBar = memo(function TabsBar({
                     ) : (
                       <span className={titleClass}>{label}</span>
                     )}
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            type="button"
-                            tabIndex={-1}
-                            className={
-                              'tab-strip-close soft-ring focus-visible:soft-ring-active ' +
-                              (active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100')
-                            }
-                            aria-label={t('sidePanel.tabs.close')}
-                            onPointerDown={(e) => e.stopPropagation()}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              closeFromPointer(tab.id)
-                            }}
-                            onDoubleClick={(e) => e.stopPropagation()}
-                          >
-                            <IconX className="size-3" />
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent side="bottom">{t('sidePanel.tabs.close')}</TooltipContent>
-                      </Tooltip>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <button
+                          type="button"
+                          tabIndex={-1}
+                          className={cn(
+                            'tab-strip-close focus-ring',
+                            active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100'
+                          )}
+                          aria-label={t('sidePanel.tabs.close')}
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            closeFromPointer(tab.id)
+                          }}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
+                          <IconX className="size-3" />
+                        </button>
+                      </TooltipTrigger>
+                      <TooltipContent side="bottom">{t('sidePanel.tabs.close')}</TooltipContent>
+                    </Tooltip>
                   </div>
                 )}
               </TabMenu>
@@ -537,7 +559,7 @@ export const TabsBar = memo(function TabsBar({
           <DropdownMenuTrigger asChild disabled>
             <div
               data-side-panel-tab-add
-              className="group/add shrink-0"
+              className="shrink-0"
               onContextMenu={(e) => {
                 e.preventDefault()
                 if (actions.length) setMenu(true)
@@ -547,8 +569,8 @@ export const TabsBar = memo(function TabsBar({
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon-xs"
-                    className="window-no-drag shrink-0 rounded-lg bg-transparent text-muted-foreground shadow-none hover:bg-sidebar-row-fill hover:text-foreground active:bg-sidebar-row-fill-strong group-data-[state=open]/add:bg-sidebar-row-fill group-data-[state=open]/add:text-foreground"
+                    size="icon-sm"
+                    className="window-no-drag shrink-0"
                     aria-label={t('sidePanel.tabs.addTab')}
                     aria-haspopup="menu"
                     onClick={() => add()}
@@ -577,11 +599,11 @@ export const TabsBar = memo(function TabsBar({
             aria-label={t('sidePanel.newTab.tools')}
             onCloseAutoFocus={(e) => e.preventDefault()}
           >
-            {actions.map(({ id, icon: Icon, label, shortcut, run }) => (
-              <DropdownMenuItem key={id} className="cursor-pointer [&>svg]:text-muted-foreground" onSelect={() => void run()}>
+            {actions.map(({ id, icon: Icon, label, shortcut, keys, run }) => (
+              <DropdownMenuItem key={id} onSelect={() => void run()}>
                 <Icon />
                 <span className="flex-1">{label}</span>
-                <ShortcutHint keys={shortcut} />
+                <ShortcutHint actionId={shortcut} keys={keys} />
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -632,7 +654,7 @@ function MainTab({
         aria-label={t('sidePanel.tabs.ariaLabel', { title })}
         aria-selected={selected}
         tabIndex={selected ? 0 : -1}
-        className="tab-strip-tab window-no-drag soft-ring focus-visible:soft-ring-active flex-[0_1_var(--tab-strip-max-width)] text-xs"
+        className="tab-strip-tab window-no-drag focus-ring flex-[0_1_var(--tab-strip-max-width)] text-xs"
         onClick={panels.showMainView}
         onContextMenu={(e) => {
           e.preventDefault()
@@ -685,7 +707,8 @@ function TabMenu({
   tab: PanelTab
   surface: TabSurface
   index: number
-  children: (open: () => void) => ReactElement<{ children: ReactNode }>
+  /** 渲染标签本身；`anchor` 是菜单的定位锚点，须放在标签（relative 容器）里。 */
+  children: (open: () => void, anchor: ReactNode) => ReactNode
 }) {
   const app = useApplication(),
     { panels } = useShell(),
@@ -729,10 +752,15 @@ function TabMenu({
             ...(state.fullView ? (['left', 'right'] as const) : [state.contentSide === 'left' ? ('right' as const) : ('left' as const)]),
             ...(panels.canMove(tab.id, 'bottom') ? (['bottom'] as const) : [])
           ]
-  const child = children(() => {
+  const openMenu = () => {
     setOffset(menuAlignOffset(document.getElementById('panel-tab-' + tab.id)))
     setOpen(true)
-  })
+  }
+  const anchor = (
+    <DropdownMenuTrigger asChild>
+      <span className="pointer-events-none absolute inset-0" aria-hidden="true" tabIndex={-1} />
+    </DropdownMenuTrigger>
+  )
   const close = (ids: string[]) => later(() => panels.close(ids))
   // 分组之间才画分隔线；关闭组恒为最后一组。
   const groups: ReactNode[] = []
@@ -824,20 +852,7 @@ function TabMenu({
   )
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
-      {cloneElement(child, {
-        children: (
-          <>
-            <DropdownMenuTrigger asChild>
-              <span
-                className="pointer-events-none absolute inset-0"
-                aria-hidden="true"
-                tabIndex={-1}
-              />
-            </DropdownMenuTrigger>
-            {child.props.children}
-          </>
-        )
-      })}
+      {children(openMenu, anchor)}
       <DropdownMenuContent
         side="bottom"
         align="start"
@@ -916,7 +931,7 @@ function TabIcon({ tab, dimmed }: { tab: PanelTab; dimmed: boolean }) {
   // 功能声明降灰的标签（如 shell 已退出的终端）图标与标题一起降灰
   if ('registration' in tab) {
     const Icon = tab.registration.feature.sidePanelTab!.icon
-    return <Icon className={'size-3.5 shrink-0' + (dimmed ? ' opacity-50' : '')} />
+    return <Icon className={cn('size-3.5 shrink-0', dimmed && 'opacity-50')} />
   }
   if (tab.kind === 'review') return <IconGitCompare className="size-3.5 shrink-0" />
   if (tab.kind === 'subAgent') return <IconRobotFace className="size-3.5 shrink-0" />
@@ -936,14 +951,11 @@ function SideChatTabIcon({ id }: { id: string }) {
   return (
     <span className="flex size-3.5 shrink-0 items-center justify-center">
       {action ? (
-        <span className="size-2 rounded-full bg-destructive" aria-hidden="true" />
+        <StatusDot tone="danger" label={t('sidebar.actionRequired')} />
       ) : unread ? (
-        <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
+        <StatusDot tone="info" label={t('sidebar.unreadReply')} />
       ) : (
         <IconMessageCirclePlus className="size-3.5" />
-      )}
-      {(action || unread) && (
-        <span className="sr-only">{t(action ? 'sidebar.actionRequired' : 'sidebar.unreadReply')}</span>
       )}
     </span>
   )
@@ -956,20 +968,12 @@ function BrowserTabIcon({ id }: { id: string }) {
     return (
       <span data-browser-tab-agent-icon className="flex size-3.5 shrink-0 items-center justify-center">
         <span className="relative flex size-3.5 items-center justify-center">
-          <span
-            className="absolute size-3.5 rounded-full"
-            style={{ background: 'color-mix(in oklab, var(--primary) 16%, transparent)' }}
-            aria-hidden="true"
-          />
-          <span
-            className="relative size-2 rounded-full bg-primary"
-            style={{ boxShadow: '0 0 0 1.5px var(--primary-foreground)' }}
-            aria-hidden="true"
-          />
+          <span className="absolute size-3.5 rounded-full bg-primary/15" aria-hidden="true" />
+          <span className="relative size-2 rounded-full bg-primary ring-2 ring-primary-foreground" aria-hidden="true" />
         </span>
       </span>
     )
   // 加载中先顶掉 favicon：切走的后台标签也能看出还没加载完；空白页不发起导航，不算加载
-  if (tab?.loading && tab.url !== BROWSER_BLANK_URL) return <IconLoader2 data-browser-tab-loading className="size-3.5 shrink-0 animate-spin" />
+  if (tab?.loading && tab.url !== BROWSER_BLANK_URL) return <Spinner />
   return tab?.faviconUrl && tab.faviconUrl !== failed ? <img data-browser-tab-favicon src={tab.faviconUrl} alt="" aria-hidden="true" className="size-3.5 shrink-0 object-contain" onError={() => setFailed(tab.faviconUrl!)} /> : <IconWorldMap data-browser-tab-favicon-fallback className="size-3.5 shrink-0" />
 }

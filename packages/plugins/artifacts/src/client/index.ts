@@ -2,7 +2,6 @@
 import { createElement } from 'react'
 import type { Context } from 'cordis'
 import type { FeatureTab } from '@ftai/plugin-sdk/features'
-import type {} from '@ftai/plugin-sdk/features'
 import type {} from '@ftai/plugin-sdk/remote'
 import type {} from '@ftai/plugin-artifacts/remote'
 import { createLogger } from '@ftai/plugin-sdk/app'
@@ -61,6 +60,14 @@ export function apply(ctx: Context) {
     invalidate: () => ctx.ftaiFeatures.invalidate(),
   })
 
+  /** 标签标题与悬停提示共用：桥层缓存的最新标题优先，其次存档里的标题，最后按类型的默认名。 */
+  function resolveTabTitle(tab: { readonly data?: unknown }): string {
+    const data = tab.data as ArtifactTabData | undefined
+    const fallback = data?.type === 'document' ? messages.t('doc.tabTitle') : messages.t('tabTitle')
+    if (!data?.artifactId) return fallback
+    return bridge.cachedTitle(data.artifactId) ?? data.title ?? fallback
+  }
+
   /** 统一产物路由壳：按 `tab.data.type` 分发到 Document 或 Slides 右栏面板。 */
   function ArtifactTab(props: { tab: FeatureTab<ArtifactTabData> }) {
     return props.tab.data.type === 'document'
@@ -95,18 +102,8 @@ export function apply(ctx: Context) {
       component: ArtifactTab,
       // 标签图标按功能注册、不能按标签区分：用两种产物通用的图标，不让文档也显示成幻灯片
       icon: IconFileSpark,
-      title: (tab) => {
-        const data = tab.data as ArtifactTabData | undefined
-        const fallback = data?.type === 'document' ? messages.t('doc.tabTitle') : messages.t('tabTitle')
-        if (!data?.artifactId) return fallback
-        return bridge.cachedTitle(data.artifactId) ?? data.title ?? fallback
-      },
-      tooltip: (tab) => {
-        const data = tab.data as ArtifactTabData | undefined
-        const fallback = data?.type === 'document' ? messages.t('doc.tabTitle') : messages.t('tabTitle')
-        if (!data?.artifactId) return fallback
-        return bridge.cachedTitle(data.artifactId) ?? data.title ?? fallback
-      },
+      title: resolveTabTitle,
+      tooltip: resolveTabTitle,
       surfaces: ['side'],
       minWidth: 520,
       create: {
@@ -123,7 +120,7 @@ export function apply(ctx: Context) {
         restore: (saved: Record<string, unknown>): ArtifactTabData | null => {
           const artifactId = typeof saved.artifactId === 'string' ? saved.artifactId.trim() : ''
           if (!artifactId) return null
-          const type = typeof saved.type === 'string' && saved.type.trim() ? saved.type.trim() : 'slides'
+          const type = saved.type === 'document' ? 'document' : 'slides'
           const title = typeof saved.title === 'string' && saved.title.trim() ? saved.title.trim() : undefined
           return { artifactId, type, ...(title ? { title } : {}) }
         },

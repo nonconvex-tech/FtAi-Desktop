@@ -12,6 +12,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { useStore } from "zustand";
@@ -70,7 +71,6 @@ import { yaml } from "@codemirror/lang-yaml";
 import { sql } from "@codemirror/lang-sql";
 import { tags } from "@lezer/highlight";
 import {
-  IconAlertTriangle,
   IconArrowDown,
   IconArrowUp,
   IconChevronDown,
@@ -100,6 +100,9 @@ import {
   type ReviewCommentDraft,
 } from "@/lib/review-comment";
 import { Button } from "../ui/Button";
+import { Input } from "../ui/Input";
+import { Notice } from "../ui/Notice";
+import { SearchInput } from "../ui/SearchInput";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -149,8 +152,55 @@ interface SelectionQuote {
 type ConflictState =
   | { kind: "conflict" }
   | { kind: "missing" }
-  | { kind: "denied"; reason: string }
-  | { kind: "error"; reason: string };
+  | { kind: "failed"; reason: string };
+
+/** 每种保存冲突的提示文案、主操作文案与是否强制覆盖；按类型穷举，新增类型漏写则编译不通过。 */
+const CONFLICT_BANNER = {
+  conflict: {
+    message: "sidePanel.file.conflictDiskChanged",
+    action: "sidePanel.file.overrideChanges",
+    variant: "destructive",
+    force: true,
+  },
+  missing: {
+    message: "sidePanel.file.conflictDiskDeleted",
+    action: "sidePanel.file.saveAnyway",
+    variant: "default",
+    force: true,
+  },
+  failed: {
+    message: "sidePanel.file.saveFailed",
+    action: "sidePanel.file.tryAgain",
+    variant: "default",
+    force: false,
+  },
+} as const satisfies Record<
+  ConflictState["kind"],
+  {
+    message: string;
+    action: string;
+    variant: "default" | "destructive";
+    force: boolean;
+  }
+>;
+
+/** 查找与跳行浮条共用的外壳；两条浮条同位置，同一时刻只开一条。 */
+function EditorFloatingBar({
+  role,
+  children,
+}: {
+  role?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      role={role}
+      className="absolute right-3 top-2 z-20 flex flex-col gap-1.5 rounded-lg border border-border bg-popover p-1.5 text-xs text-popover-foreground shadow-[var(--popover-shadow)]"
+    >
+      {children}
+    </div>
+  );
+}
 
 /** 复用现有 highlight.js 语义类，确保编辑器与源码/Diff 视图在亮暗主题下色彩完全统一。 */
 const ftaiSyntaxHighlight = HighlightStyle.define([
@@ -455,14 +505,15 @@ export const CodeEditor = memo(
     const [docTextForIdentity, setDocTextForIdentity] = useState(initialText);
 
     // 页内查找替换与跳行浮条
-    const [findOpen, setFindOpen] = useState(false);
+    const [bar, setBar] = useState<"find" | "goto" | null>(null);
+    const findOpen = bar === "find";
+    const goToOpen = bar === "goto";
     const [replaceOpen, setReplaceOpen] = useState(false);
     const [findText, setFindText] = useState("");
     const [replaceText, setReplaceText] = useState("");
     const [matchStats, setMatchStats] = useState({ current: 0, total: 0 });
     const findInputRef = useRef<HTMLInputElement>(null);
 
-    const [goToOpen, setGoToOpen] = useState(false);
     const [goToInput, setGoToInput] = useState("");
     const [goToError, setGoToError] = useState(false);
     const goToInputRef = useRef<HTMLInputElement>(null);
@@ -572,13 +623,13 @@ export const CodeEditor = memo(
           conflictRef.current = { kind: "missing" };
           if (mountedRef.current) setConflict({ kind: "missing" });
         } else {
-          conflictRef.current = { kind: "denied", reason: result.reason };
-          if (mountedRef.current) setConflict({ kind: "denied", reason: result.reason });
+          conflictRef.current = { kind: "failed", reason: result.reason };
+          if (mountedRef.current) setConflict({ kind: "failed", reason: result.reason });
         }
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        conflictRef.current = { kind: "error", reason };
-        if (mountedRef.current) setConflict({ kind: "error", reason });
+        conflictRef.current = { kind: "failed", reason };
+        if (mountedRef.current) setConflict({ kind: "failed", reason });
       } finally {
         savingRef.current = false;
         if (mountedRef.current) setSaving(false);
@@ -621,8 +672,7 @@ export const CodeEditor = memo(
     }, []);
 
     const openFind = useCallback(() => {
-      setGoToOpen(false);
-      setFindOpen(true);
+      setBar("find");
       const view = viewRef.current;
       if (view) {
         const sel = view.state.selection.main;
@@ -638,8 +688,7 @@ export const CodeEditor = memo(
     }, []);
 
     const openGoToLine = useCallback(() => {
-      setFindOpen(false);
-      setGoToOpen(true);
+      setBar("goto");
       setGoToError(false);
       const view = viewRef.current;
       if (view) {
@@ -1046,7 +1095,7 @@ export const CodeEditor = memo(
         return;
       }
       setGoToError(false);
-      setGoToOpen(false);
+      setBar(null);
       jumpToLine(parsed.line, parsed.col);
     };
 
@@ -1054,86 +1103,57 @@ export const CodeEditor = memo(
       <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         {/* 含 U+FFFD 替换字符提示：避免静默覆写损失原始非 UTF-8 字节 */}
         {hasReplacementChars && !conflict && (
-          <div
-            role="status"
-            className="flex shrink-0 items-center gap-2 border-b border-border/60 bg-warning/10 px-3 py-1.5 text-xs text-foreground"
-          >
-            <IconAlertTriangle className="size-3.5 shrink-0 text-warning" />
-            <span className="min-w-0 flex-1">{t("sidePanel.file.replacementCharsNotice")}</span>
-          </div>
+          <Notice
+            tone="warning"
+            className="m-2 shrink-0"
+            title={t("sidePanel.file.replacementCharsNotice")}
+          />
         )}
 
         {/* 自动保存冲突 / 磁盘删除 / 写失败横幅（对齐 Claude Desktop role="alert" 模式） */}
         {conflict && (
-          <div
-            role="alert"
-            className="flex shrink-0 flex-wrap items-center gap-2 border-b border-destructive/30 bg-destructive/10 px-3 py-1.5 text-xs text-foreground"
-          >
-            <IconAlertTriangle className="size-3.5 shrink-0 text-destructive" />
-            <span className="min-w-0 flex-1">
-              {conflict.kind === "conflict"
-                ? t("sidePanel.file.conflictDiskChanged")
-                : conflict.kind === "missing"
-                  ? t("sidePanel.file.conflictDiskDeleted")
-                  : `${t("sidePanel.file.saveFailed")}${conflict.reason ? ` (${conflict.reason})` : ""}`}
-            </span>
-            <div className="flex shrink-0 items-center gap-1.5">
-              <Button variant="outline" size="2xs" onClick={discardChanges}>
-                {t("sidePanel.file.discardChanges")}
-              </Button>
-              {conflict.kind === "conflict" ? (
-                <Button
-                  variant="destructive"
-                  size="2xs"
-                  disabled={saving}
-                  onClick={() => void performSave(true)}
-                >
-                  {t("sidePanel.file.overrideChanges")}
+          <Notice
+            tone="danger"
+            className="m-2 shrink-0"
+            title={
+              conflict.kind === "failed"
+                ? `${t(CONFLICT_BANNER.failed.message)}${conflict.reason ? ` (${conflict.reason})` : ""}`
+                : t(CONFLICT_BANNER[conflict.kind].message)
+            }
+            action={
+              <div className="flex items-center gap-1.5">
+                <Button variant="outline" size="xs" onClick={discardChanges}>
+                  {t("sidePanel.file.discardChanges")}
                 </Button>
-              ) : conflict.kind === "missing" ? (
                 <Button
-                  variant="default"
-                  size="2xs"
+                  variant={CONFLICT_BANNER[conflict.kind].variant}
+                  size="xs"
                   disabled={saving}
-                  onClick={() => void performSave(true)}
+                  onClick={() =>
+                    void performSave(CONFLICT_BANNER[conflict.kind].force)
+                  }
                 >
-                  {t("sidePanel.file.saveAnyway")}
+                  {t(CONFLICT_BANNER[conflict.kind].action)}
                 </Button>
-              ) : (
-                <Button
-                  variant="default"
-                  size="2xs"
-                  disabled={saving}
-                  onClick={() => void performSave(false)}
-                >
-                  {t("sidePanel.file.tryAgain")}
-                </Button>
-              )}
-            </div>
-          </div>
+              </div>
+            }
+          />
         )}
 
         {/* 页内查找与替换浮条（⌘F） */}
         {findOpen && (
-          <div
-            role="search"
-            className="absolute right-3 top-2 z-20 flex flex-col gap-1.5 rounded-lg border border-border bg-popover p-1.5 text-xs text-popover-foreground [box-shadow:var(--popover-shadow)]"
-          >
+          <EditorFloatingBar role="search">
             <div className="flex items-center gap-1">
-              <button
-                type="button"
-                className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 aria-expanded={replaceOpen}
                 aria-label={t("sidePanel.file.replace")}
                 onClick={() => setReplaceOpen((v) => !v)}
               >
-                {replaceOpen ? (
-                  <IconChevronDown className="size-3" />
-                ) : (
-                  <IconChevronRight className="size-3" />
-                )}
-              </button>
-              <input
+                {replaceOpen ? <IconChevronDown /> : <IconChevronRight />}
+              </Button>
+              <SearchInput
                 ref={findInputRef}
                 type="text"
                 value={findText}
@@ -1141,7 +1161,7 @@ export const CodeEditor = memo(
                 onKeyDown={(e) => {
                   if (e.key === "Escape") {
                     e.preventDefault();
-                    setFindOpen(false);
+                    setBar(null);
                     viewRef.current?.focus();
                   } else if (e.key === "Enter") {
                     e.preventDefault();
@@ -1151,9 +1171,9 @@ export const CodeEditor = memo(
                 }}
                 placeholder={t("sidePanel.file.findPlaceholder")}
                 aria-label={t("sidePanel.file.findInFile")}
-                className="h-6 w-44 rounded border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:border-ring/70"
+                containerClassName="w-44"
               />
-              <span className="min-w-12 text-center text-2xs tabular-nums text-muted-foreground">
+              <span className="min-w-12 text-center text-xs tabular-nums text-muted-foreground">
                 {findText
                   ? matchStats.total > 0
                     ? t("sidePanel.file.matchCount", {
@@ -1163,46 +1183,46 @@ export const CodeEditor = memo(
                     : t("sidePanel.file.noMatches")
                   : ""}
               </span>
-              <button
-                type="button"
-                className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 aria-label={t("sidePanel.file.previousMatch")}
                 disabled={!matchStats.total}
                 onClick={handleFindPrev}
               >
-                <IconArrowUp className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-40"
+                <IconArrowUp />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 aria-label={t("sidePanel.file.nextMatch")}
                 disabled={!matchStats.total}
                 onClick={handleFindNext}
               >
-                <IconArrowDown className="size-3.5" />
-              </button>
-              <button
-                type="button"
-                className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                <IconArrowDown />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 aria-label={t("sidePanel.browser.find.close")}
                 onClick={() => {
-                  setFindOpen(false);
+                  setBar(null);
                   viewRef.current?.focus();
                 }}
               >
-                <IconX className="size-3.5" />
-              </button>
+                <IconX />
+              </Button>
             </div>
             {replaceOpen && (
-              <div className="flex items-center gap-1 pl-6">
-                <input
+              <div className="flex items-center gap-1 pl-7">
+                <Input
                   type="text"
                   value={replaceText}
                   onChange={(e) => setReplaceText(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") {
                       e.preventDefault();
-                      setFindOpen(false);
+                      setBar(null);
                       viewRef.current?.focus();
                     } else if (e.key === "Enter" && viewRef.current && findText) {
                       e.preventDefault();
@@ -1211,20 +1231,21 @@ export const CodeEditor = memo(
                   }}
                   placeholder={t("sidePanel.file.replacePlaceholder")}
                   aria-label={t("sidePanel.file.replace")}
-                  className="h-6 w-44 rounded border border-input bg-background px-2 text-xs focus-visible:outline-none focus-visible:border-ring/70"
+                  size="sm"
+                  className="w-44"
                 />
                 <Button
                   variant="ghost"
-                  size="2xs"
+                  size="xs"
                   disabled={!matchStats.total}
                   onClick={() => viewRef.current && replaceNext(viewRef.current)}
                 >
-                  <IconReplace className="size-3" />
+                  <IconReplace />
                   {t("sidePanel.file.replace")}
                 </Button>
                 <Button
                   variant="ghost"
-                  size="2xs"
+                  size="xs"
                   disabled={!matchStats.total}
                   onClick={() => viewRef.current && replaceAll(viewRef.current)}
                 >
@@ -1232,14 +1253,14 @@ export const CodeEditor = memo(
                 </Button>
               </div>
             )}
-          </div>
+          </EditorFloatingBar>
         )}
 
         {/* 跳至指定行浮条（⌃G，对齐 Claude Desktop） */}
         {goToOpen && (
-          <div className="absolute right-3 top-2 z-20 flex flex-col gap-1 rounded-lg border border-border bg-popover p-2 text-xs text-popover-foreground [box-shadow:var(--popover-shadow)]">
+          <EditorFloatingBar>
             <div className="flex items-center gap-1.5">
-              <input
+              <Input
                 ref={goToInputRef}
                 type="text"
                 value={goToInput}
@@ -1250,7 +1271,7 @@ export const CodeEditor = memo(
                 onKeyDown={(e) => {
                   if (e.key === "Escape") {
                     e.preventDefault();
-                    setGoToOpen(false);
+                    setBar(null);
                     viewRef.current?.focus();
                   } else if (e.key === "Enter") {
                     e.preventDefault();
@@ -1259,33 +1280,34 @@ export const CodeEditor = memo(
                 }}
                 placeholder={t("sidePanel.file.goToLinePlaceholder")}
                 aria-label={t("sidePanel.file.goToLine")}
-                className="h-6 w-36 rounded border border-input bg-background px-2 text-xs tabular-nums focus-visible:outline-none focus-visible:border-ring/70"
+                size="sm"
+                className="w-36"
               />
-              <span className="text-2xs tabular-nums text-muted-foreground">
+              <span className="text-xs tabular-nums text-muted-foreground">
                 {t("sidePanel.file.lineOfLines", {
                   lines: n(viewRef.current?.state.doc.lines ?? 1),
                 })}
               </span>
-              <button
-                type="button"
-                className="inline-flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              <Button
+                variant="ghost"
+                size="icon-xs"
                 aria-label={t("sidePanel.browser.find.close")}
                 onClick={() => {
-                  setGoToOpen(false);
+                  setBar(null);
                   viewRef.current?.focus();
                 }}
               >
-                <IconX className="size-3.5" />
-              </button>
+                <IconX />
+              </Button>
             </div>
             {goToError && (
-              <p className="text-2xs text-destructive">
+              <p className="text-xs text-destructive">
                 {t("sidePanel.file.lineRangeError", {
                   lines: n(viewRef.current?.state.doc.lines ?? 1),
                 })}
               </p>
             )}
-          </div>
+          </EditorFloatingBar>
         )}
 
         {/* CodeMirror 6 画布（零常驻底栏，支持右键菜单） */}

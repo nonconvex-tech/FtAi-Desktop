@@ -54,7 +54,11 @@ const KEY_LAST_SEEN_VERSION = 'last-seen-version'
 const KEY_PENDING_NOTES = 'pending-release-notes'
 const KEY_POST_UPDATE_NOTICE = 'post-update-notice'
 
-const busy = (status: UpdateStatus) => ['checking', 'downloading', 'installing', 'restarting'].includes(status)
+/** 正在检查、下载或安装的状态。 */
+const isBusy = (status: UpdateStatus) => ['checking', 'downloading', 'installing', 'restarting'].includes(status)
+
+/** 宿主不提供任务状态时视为空闲。 */
+const IDLE_HOST_WORK: AppUpdateHostWorkStatus = { idle: true, activeSessions: 0, activeTerminals: 0, pendingInteractions: 0, remoteControlConnected: false }
 
 interface StagedBannerRecord {
   version: string
@@ -160,7 +164,6 @@ export function createUpdater(
     downloadTracked: false,
     downloadedBytes: 0, totalBytes: null as number | null,
     meteredPaused: false,
-    stagedAt: null as number | null,
     bannerRevealed: false,
     installFailedVersion: null as string | null,
     busyDialogOpen: false,
@@ -239,10 +242,10 @@ export function createUpdater(
     }
     const remaining = stagedAt === 0 ? 0 : Math.max(0, stagedAt + revealDelayMs - Date.now())
     if (remaining <= 0) {
-      patch({ stagedAt, bannerRevealed: true })
+      patch({ bannerRevealed: true })
       return
     }
-    patch({ stagedAt, bannerRevealed: false })
+    patch({ bannerRevealed: false })
     revealTimer = setTimeout(() => {
       revealTimer = undefined
       if (!disposed && state.downloadedVersion === targetVersion) {
@@ -378,13 +381,13 @@ export function createUpdater(
         const isInteractiveCheck = interactive || state.checkMode === 'interactive'
         if (!update) {
           clearRevealTimer()
-          patch({ update: null, downloadedVersion: null, downloadTracked: false, meteredPaused: false, stagedAt: null, bannerRevealed: false, status: 'latest', checkedAt: Date.now() })
+          patch({ update: null, downloadedVersion: null, downloadTracked: false, meteredPaused: false, bannerRevealed: false, status: 'latest', checkedAt: Date.now() })
         } else if (state.downloadedVersion === update.version) {
           // 包由主进程保管，复查同一版本时保留已下载状态，但接收最新的强制更新决策；手动复查立即揭开延迟提示。
           patch({ update, currentVersion: update.currentVersion, meteredPaused: false, status: 'ready-to-install', ...(update.action === 'forced' ? { dialogOpen: true } : {}) })
           if (userInitiated || update.action === 'forced') armBannerReveal(update.version, true)
         } else {
-          patch({ update, currentVersion: update.currentVersion, downloadedVersion: null, downloadTracked: false, meteredPaused: false, stagedAt: null, bannerRevealed: false, status: 'available' })
+          patch({ update, currentVersion: update.currentVersion, downloadedVersion: null, downloadTracked: false, meteredPaused: false, bannerRevealed: false, status: 'available' })
           if (!isInteractiveCheck && update.action === 'forced') void startDownload(false, userInitiated)
           else if (!isInteractiveCheck && state.autoDownload) {
             let metered = false
@@ -569,7 +572,7 @@ export function createUpdater(
       if (disposed || !state.waitingForIdle || state.status !== 'ready-to-install' || idlePollInFlight) return
       idlePollInFlight = true
       try {
-        const work = updater?.getHostWorkStatus ? await updater.getHostWorkStatus() : { idle: true, activeSessions: 0, activeTerminals: 0, pendingInteractions: 0, remoteControlConnected: false }
+        const work = updater?.getHostWorkStatus ? await updater.getHostWorkStatus() : IDLE_HOST_WORK
         if (disposed || !state.waitingForIdle || state.status !== 'ready-to-install') return
         if (work.idle) {
           clearIdlePoll()
@@ -622,7 +625,7 @@ export function createUpdater(
     }
   }
   async function downloadAndInstall() {
-    if (disposed || busy(state.status)) return
+    if (disposed || isBusy(state.status)) return
     if (state.downloadedVersion !== state.update?.version) await startDownload(true)
     if (!disposed && state.status === 'ready-to-install') await installAndRestart()
   }

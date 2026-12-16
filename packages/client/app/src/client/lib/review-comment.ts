@@ -1,6 +1,6 @@
 import type { AppLocale } from "../i18n"
 import { getReviewCommentInstruction } from "../prompts/review-comment.ts"
-import { parseTypedTurnText, REVIEW_COMMENT_TEXT_TYPE, REVIEW_SNAPSHOT_TEXT_TYPE } from "./chat-turn-text.ts"
+import { parseTypedTurnText, REVIEW_COMMENT_TEXT_TYPE, REVIEW_SNAPSHOT_TEXT_TYPE, stringifyTurnText } from "./chat-turn-text.ts"
 
 export type ReviewCommentSide = "left" | "right"
 export type ReviewCommentOrigin = "review" | "file"
@@ -63,17 +63,11 @@ export function stableTextIdentity(text: string): string {
   return `${text.length.toString(36)}-${(hash >>> 0).toString(36)}`
 }
 
-export function normalizeReviewComment(comment: string): string | undefined {
-  return comment.trim() ? comment : undefined
-}
-
 export function createReviewComment(input: ReviewCommentDraft): ReviewComment | null {
-  const comment = normalizeReviewComment(input.comment)
-  if (!comment || input.startLine < 1 || input.endLine < input.startLine) return null
+  if (!input.comment.trim() || input.startLine < 1 || input.endLine < input.startLine) return null
   return {
     ...input,
     path: normalizePath(input.path),
-    comment,
     id: nextReviewCommentId(),
     createdAt: Date.now(),
   }
@@ -94,14 +88,14 @@ export function reviewCommentMatchesSource(
     && comment.sourceIdentity === sourceIdentity
 }
 
-export function reviewCommentSidesForDiffKind(
-  kind: "context" | "add" | "remove" | "fold" | "meta",
-): ReviewCommentSide[] {
-  if (kind === "remove") return ["left"]
-  if (kind === "add") return ["right"]
+export function reviewCommentSideForDiffKind(
+  kind: ReviewDiffSelectionRow["kind"],
+): ReviewCommentSide | undefined {
+  if (kind === "remove") return "left"
+  if (kind === "add") return "right"
   // 单列 Review gutter 中，未修改行代表当前文件位置，因此统一锚定右侧源码。
-  if (kind === "context") return ["right"]
-  return []
+  if (kind === "context") return "right"
+  return undefined
 }
 
 function directLineForSide(
@@ -177,9 +171,9 @@ export function normalizeReviewDiffSelection(
   const visualEndIndex = Math.max(startRowIndex, endRowIndex)
   // fold/meta 没有可见源码，跨过它会把用户没看到的内容静默塞进 snapshot，因此把它视为拖动边界。
   if (rows.slice(visualStartIndex, visualEndIndex + 1).some((row) => (
-    reviewCommentSidesForDiffKind(row.kind).length === 0
+    reviewCommentSideForDiffKind(row.kind) === undefined
   ))) return null
-  const side = reviewCommentSidesForDiffKind(endRow.kind)[0]
+  const side = reviewCommentSideForDiffKind(endRow.kind)
   if (!side) return null
   const start = alignedLineForSide(rows, startRowIndex, side)
   const end = directLineForSide(endRow, side)
@@ -301,8 +295,7 @@ export function buildReviewCommentTurnPayload(
 ): ReviewCommentTurnPayload {
   if (!comments.length) return {}
   return {
-    trustedText: JSON.stringify({
-      type: REVIEW_COMMENT_TEXT_TYPE,
+    trustedText: stringifyTurnText(REVIEW_COMMENT_TEXT_TYPE, {
       instruction: getReviewCommentInstruction(locale),
       comments: comments.map((item) => ({
         commentId: item.id,
@@ -313,8 +306,7 @@ export function buildReviewCommentTurnPayload(
         comment: item.comment,
       })),
     }),
-    snapshotText: JSON.stringify({
-      type: REVIEW_SNAPSHOT_TEXT_TYPE,
+    snapshotText: stringifyTurnText(REVIEW_SNAPSHOT_TEXT_TYPE, {
       comments: comments.map((item) => ({
         commentId: item.id,
         path: item.path,

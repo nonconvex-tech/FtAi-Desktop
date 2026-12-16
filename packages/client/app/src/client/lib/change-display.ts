@@ -1,13 +1,5 @@
 import { createTwoFilesPatch } from "diff";
-import { displayDirectoryName, displayFileName } from "./path-display.ts";
-
-export function fileName(path: string): string {
-  return displayFileName(path);
-}
-
-export function directoryName(path: string): string {
-  return displayDirectoryName(path);
-}
+import { displayDirectoryName } from "./path-display.ts";
 
 /** 把 Markdown 图片地址解析为工作目录内的规范相对路径；远程或越界地址不处理。 */
 export function resolveMarkdownImagePath(markdownPath: string, source: string): string | undefined {
@@ -24,7 +16,7 @@ export function resolveMarkdownImagePath(markdownPath: string, source: string): 
   }
 
   const fromRoot = decodedPath.startsWith("/");
-  const baseDirectory = directoryName(markdownPath.replace(/\\/g, "/"));
+  const baseDirectory = displayDirectoryName(markdownPath.replace(/\\/g, "/"));
   const parts = (fromRoot ? decodedPath.slice(1) : `${baseDirectory}/${decodedPath}`).split("/");
   const normalized: string[] = [];
   for (const part of parts) {
@@ -40,10 +32,10 @@ export function resolveMarkdownImagePath(markdownPath: string, source: string): 
 }
 
 /**
- * 单个 Diff 文本解析上限（512 KB），对齐 Git Review 与后端安全阈值。
+ * 单个 Diff 文本解析上限，按 `diff.length`（UTF-16 字符数）比较，对齐 Git Review 与后端安全阈值。
  * 超过该上限的 Diff 放弃逐行 AST/DOM 构建，回退为熔断提示行，防止渲染进程 OOM。
  */
-export const MAX_DIFF_PARSE_BYTES = 512 * 1024;
+export const MAX_DIFF_PARSE_CHARS = 512 * 1024;
 
 /**
  * 单个 Diff 解析的最大行数上限，防止极端长文件在循环中分配数百万个 JS 对象。
@@ -167,11 +159,25 @@ export function collapseUnchangedRows(
   return collapsed;
 }
 
+/** 新文件的开始：diff 内容行总以 +、-、空格开头，这些前缀不会出现在 hunk 内的内容里。 */
+const FILE_START_PATTERN = /^(diff --git |Index: )/;
+/** 文件头行；只在 hunk 之外识别，hunk 内以 "-- " 或 "++ " 开头的内容行会写成 "--- " 或 "+++ "。 */
+const FILE_HEADER_PATTERN = /^(index |={3,}$|--- |\+\+\+ |new file mode |deleted file mode |similarity index |rename (from|to) )/;
+
+function hasUnifiedStructure(lines: readonly string[]): boolean {
+  return lines.some((line) => (
+    line.startsWith("diff --git ")
+    || line.startsWith("@@ ")
+    || line.startsWith("--- ")
+    || line.startsWith("+++ ")
+  ));
+}
+
 export function parseUnifiedDiff(diff: string, fileKind?: DiffFileKind): ParsedDiffLine[] {
   if (!diff) return [];
 
-  // 安全熔断：超过 512KB 的单文件补丁不再进行全量行对象生成，直接返回提示行
-  if (diff.length > MAX_DIFF_PARSE_BYTES) {
+  // 安全熔断：超过 MAX_DIFF_PARSE_CHARS 的单文件补丁不再进行全量行对象生成，直接返回提示行
+  if (diff.length > MAX_DIFF_PARSE_CHARS) {
     return [{ kind: "meta", text: "", metaKind: "diffTooLarge" }];
   }
 
@@ -183,13 +189,7 @@ export function parseUnifiedDiff(diff: string, fileKind?: DiffFileKind): ParsedD
   const lines = diff.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
 
-  const hasUnifiedStructure = lines.some((line) => (
-    line.startsWith("diff --git ")
-    || line.startsWith("@@ ")
-    || line.startsWith("--- ")
-    || line.startsWith("+++ ")
-  ));
-  if (!hasUnifiedStructure && (fileKind === "add" || fileKind === "delete")) {
+  if (!hasUnifiedStructure(lines) && (fileKind === "add" || fileKind === "delete")) {
     const cappedLines = lines.length > MAX_DIFF_PARSE_ROWS ? lines.slice(0, MAX_DIFF_PARSE_ROWS) : lines;
     const mapped: ParsedDiffLine[] = cappedLines.map((line, index) => fileKind === "add"
       ? { kind: "add" as const, text: line, newLine: index + 1 }
@@ -205,9 +205,11 @@ export function parseUnifiedDiff(diff: string, fileKind?: DiffFileKind): ParsedD
       rows.push({ kind: "meta", text: "", metaKind: "diffTooLarge" });
       break;
     }
-    if (/^(diff --git |index |Index: |={3,}$|--- |\+\+\+ |new file mode |deleted file mode |similarity index |rename (from|to) )/.test(line)) {
+    if (FILE_START_PATTERN.test(line)) {
+      inHunk = false;
       continue;
     }
+    if (!inHunk && FILE_HEADER_PATTERN.test(line)) continue;
     const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
     if (hunk) {
       const nextOldLine = Number(hunk[1]);
@@ -270,9 +272,9 @@ export function diffStats(diff: string, fileKind?: DiffFileKind): { added: numbe
   if (!diff) return { added: 0, removed: 0 };
 
   // 快速统计：无需为每一行分配 ParsedDiffLine 结构，极大减轻垃圾回收负担。
-  // 超过 MAX_DIFF_PARSE_BYTES 的超大 diff 仅扫描安全切片，避免主线程卡顿。
-  const scanText = diff.length > MAX_DIFF_PARSE_BYTES
-    ? diff.slice(0, MAX_DIFF_PARSE_BYTES)
+  // 超过 MAX_DIFF_PARSE_CHARS 的超大 diff 仅扫描安全切片，避免主线程卡顿。
+  const scanText = diff.length > MAX_DIFF_PARSE_CHARS
+    ? diff.slice(0, MAX_DIFF_PARSE_CHARS)
     : diff;
 
   let added = 0;
@@ -282,14 +284,7 @@ export function diffStats(diff: string, fileKind?: DiffFileKind): { added: numbe
   const lines = scanText.split("\n");
   if (lines[lines.length - 1] === "") lines.pop();
 
-  const hasUnifiedStructure = lines.some((line) => (
-    line.startsWith("diff --git ")
-    || line.startsWith("@@ ")
-    || line.startsWith("--- ")
-    || line.startsWith("+++ ")
-  ));
-
-  if (!hasUnifiedStructure && (fileKind === "add" || fileKind === "delete")) {
+  if (!hasUnifiedStructure(lines) && (fileKind === "add" || fileKind === "delete")) {
     return {
       added: fileKind === "add" ? lines.length : 0,
       removed: fileKind === "delete" ? lines.length : 0,
@@ -297,21 +292,21 @@ export function diffStats(diff: string, fileKind?: DiffFileKind): { added: numbe
   }
 
   for (const line of lines) {
+    if (FILE_START_PATTERN.test(line)) {
+      inHunk = false;
+      continue;
+    }
     if (line.startsWith("@@ ")) {
       inHunk = true;
       continue;
     }
-    if (!inHunk && (line.startsWith("+") || line.startsWith("-"))) {
-      if (!line.startsWith("+++ ") && !line.startsWith("--- ")) {
-        inHunk = true;
-      }
+    if (!inHunk) {
+      if (FILE_HEADER_PATTERN.test(line)) continue;
+      if (!line.startsWith("+") && !line.startsWith("-")) continue;
+      inHunk = true;
     }
-    if (!inHunk) continue;
-    if (line.startsWith("+")) {
-      if (!line.startsWith("+++ ")) added += 1;
-    } else if (line.startsWith("-")) {
-      if (!line.startsWith("--- ")) removed += 1;
-    }
+    if (line.startsWith("+")) added += 1;
+    else if (line.startsWith("-")) removed += 1;
   }
 
   return { added, removed };

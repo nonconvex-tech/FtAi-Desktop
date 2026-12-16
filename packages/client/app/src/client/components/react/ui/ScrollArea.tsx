@@ -185,10 +185,10 @@ function ScrollBar({ orientation, viewport, corner = false }: { orientation: 've
       data-orientation={orientation}
       data-state="visible"
       className={cn(
-        'absolute z-[1] flex touch-none select-none transition-colors',
-        vertical ? 'right-0 top-0 h-full w-2.5 border-l border-l-transparent p-px' : 'bottom-0 left-0 h-2.5 flex-col border-t border-t-transparent p-px',
+        'absolute z-1 flex touch-none select-none transition-colors',
+        // 横向条与纵向条同为 2.5（w-2.5 / right-2.5），两者相交时给纵向条让出一角。
+        vertical ? 'right-0 top-0 h-full w-2.5 border-l border-l-transparent p-px' : cn('bottom-0 left-0 h-2.5 flex-col border-t border-t-transparent p-px', corner ? 'right-2.5' : 'right-0'),
       )}
-      style={vertical ? undefined : { right: corner ? '0.625rem' : 0 }}
       onPointerDown={(event) => {
         if (event.button !== 0) return
         event.currentTarget.setPointerCapture(event.pointerId)

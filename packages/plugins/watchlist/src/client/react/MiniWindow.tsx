@@ -28,6 +28,7 @@ import {
 } from "@tabler/icons-react";
 import {
   Button,
+  Input,
   ScrollArea,
   Tooltip,
   TooltipContent,
@@ -96,12 +97,10 @@ const ALL_GROUPS = "";
 /** 自选列表与市场格子的按键说明，经 aria-describedby 引用。id 只在小窗自己的文档里。 */
 const LIST_HINT_ID = "watchlist-mini-list-hint";
 const MARKET_HINT_ID = "watchlist-mini-market-hint";
-/** 列表行高（h-7），PageUp/PageDown 按它算一屏几行。 */
-const ROW_HEIGHT = 28;
 /** 选中换了之后图表等这么久再跟上：按住方向键连续移动时不每一行都请求分时与日 K。 */
 const CHART_FOLLOW_MS = 120;
 const OPENABLE =
-  "soft-ring focus-visible:soft-ring-active cursor-default rounded-md hover:bg-accent";
+  "focus-ring cursor-default rounded-md hover:bg-accent";
 
 /**
  * 在主窗口打开标的详情：切到（或新开）该标的的详情标签并设为分时，主窗口切到自选页，再拉到前台聚焦。
@@ -341,14 +340,17 @@ function MiniQuotes({
       // 原先聚焦的行可能不在新分组里，提交后重新落到新分组的选中行
       setFocusRequest({ stop: "watchlist" });
     } else {
-      const page = Math.max(1, Math.floor((listViewport.current?.clientHeight ?? 0) / ROW_HEIGHT) - 1);
+      const options = event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]');
+      // PageUp/PageDown 按实际行高算一屏几行；行高读自 DOM，不另立常量与 h-7 对齐。
+      const rowHeight = options[0]?.offsetHeight || 1;
+      const page = Math.max(1, Math.floor((listViewport.current?.clientHeight ?? 0) / rowHeight) - 1);
       const from = current ? rows.indexOf(current) : -1;
       const next = listMove(event.key, Math.max(from, 0), rows.length, page);
       if (next === null) return;
       event.preventDefault();
       setSelected(rows[next]!.symbol);
       // 行已经在 DOM 里，直接聚焦（顺带滚进视野）；选中样式随下一次渲染跟上
-      event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]')[next]?.focus();
+      options[next]?.focus();
     }
   };
   return (
@@ -375,12 +377,11 @@ function MiniQuotes({
           {MINI_TABS.map((id) => (
             <Button
               key={id}
-              size="3xs"
-              variant="ghost"
+              size="xs"
+              variant={tab === id ? "secondary" : "ghost"}
               role="tab"
               aria-selected={tab === id}
               tabIndex={-1}
-              className={`px-1.5 text-3xs ${tab === id ? "font-semibold text-foreground" : "font-normal text-muted-foreground"}`}
               onClick={() => setTab(id)}
             >
               {t(`miniWindow.${id}`)}
@@ -400,7 +401,7 @@ function MiniQuotes({
                   event.target.value === ALL_GROUPS ? null : event.target.value,
                 )
               }
-              className="soft-ring focus-visible:soft-ring-active h-6 min-w-0 cursor-default appearance-none truncate rounded-full bg-transparent pl-1.5 pr-4 text-3xs font-normal text-foreground hover:bg-accent hover:text-accent-foreground"
+              className="focus-ring h-6 min-w-0 cursor-default appearance-none truncate rounded-full bg-transparent pl-1.5 pr-4 text-xs font-normal text-foreground hover:bg-accent hover:text-accent-foreground"
             >
               <option value={ALL_GROUPS}>{t("groups.all")}</option>
               {state.groups.map((entry) => (
@@ -419,7 +420,7 @@ function MiniQuotes({
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
-              size="icon-2xs"
+              size="icon-xs"
               variant="ghost"
               className="window-no-drag"
               data-mini-stop="pin"
@@ -439,7 +440,7 @@ function MiniQuotes({
           </TooltipContent>
         </Tooltip>
         <Button
-          size="icon-2xs"
+          size="icon-xs"
           variant="ghost"
           className="window-no-drag"
           data-mini-stop="close"
@@ -682,23 +683,24 @@ function IndexPicker({
       ref={panel}
       className="absolute inset-x-1 bottom-full z-50 mb-1 flex max-h-[60vh] flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-[var(--popover-shadow)]"
     >
-      <input
-        ref={input}
-        role="combobox"
-        aria-expanded="true"
-        aria-controls={id}
-        aria-autocomplete="list"
-        aria-activedescendant={options[active] ? `${id}-${active}` : undefined}
-        aria-label={t("miniWindow.indexBar.search")}
-        placeholder={t("miniWindow.indexBar.search")}
-        value={query}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setActive(0);
-        }}
-        onKeyDown={onKeyDown}
-        className="soft-ring focus-visible:soft-ring-active m-1 h-7 shrink-0 rounded-md bg-transparent px-2 text-xs"
-      />
+      <div className="shrink-0 p-1">
+        <Input
+          ref={input}
+          role="combobox"
+          aria-expanded="true"
+          aria-controls={id}
+          aria-autocomplete="list"
+          aria-activedescendant={options[active] ? `${id}-${active}` : undefined}
+          aria-label={t("miniWindow.indexBar.search")}
+          placeholder={t("miniWindow.indexBar.search")}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActive(0);
+          }}
+          onKeyDown={onKeyDown}
+        />
+      </div>
       <div
         ref={list}
         id={id}
@@ -734,8 +736,8 @@ function IndexPicker({
       </div>
       <Button
         variant="ghost"
-        size="3xs"
-        className="m-1 shrink-0 justify-center text-muted-foreground"
+        size="xs"
+        className="m-1 shrink-0 justify-center"
         onClick={onReset}
       >
         {t("miniWindow.indexBar.reset")}
@@ -867,7 +869,7 @@ function MiniSection({
   return (
     <section
       aria-label={title}
-      className="border-b border-border/60 last:border-b-0"
+      className="border-b border-border-subtle last:border-b-0"
     >
       <h3 className="px-3 pb-1 pt-2 text-xs font-medium">{title}</h3>
       {status === "ready" ? (
@@ -903,7 +905,7 @@ function IndexCell({ symbol, infos, cell }: { symbol: string; infos: MarketQuote
         {formatClose(info?.close?.toString() ?? null, watchlistPriceDigits(info?.type))}
       </span>
       <span
-        className={`flex w-full justify-center gap-1.5 truncate text-2xs ${getChangeRateClass(rate)}`}
+        className={`flex w-full justify-center gap-1.5 truncate text-xs ${getChangeRateClass(rate)}`}
       >
         <span>
           {formatWatchlistValue(

@@ -4,7 +4,6 @@
    避免菜单展开期间鼠标穿透命中网页、触发网页内悬停重绘或吞掉外部点击关闭。 */
 body[data-scroll-locked] .react-browser-surface,
 body[data-scroll-locked] .react-browser-surface webview { pointer-events: none !important; }
-.react-browser-panel { flex: 0 1 45%; width: 28rem; border-left: var(--page-toolbar-divider-width) solid var(--page-toolbar-divider); }
 
 /*
  * 常驻资源层只绘网页；地址栏、候选与查找条仍属于应用，不能进入页面截图。

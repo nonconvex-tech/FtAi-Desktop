@@ -33,7 +33,6 @@ export function useArtifactPanelLayout(ready: boolean) {
       setWings((cur) => wingsOnResize(cur, prev, width))
     }
     handleWidth(node.clientWidth)
-    if (typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver((entries) => {
       handleWidth(Math.round(entries[0]?.contentRect.width ?? node.clientWidth))
     })

@@ -198,7 +198,6 @@ function styleInjection(id: string, css: string): string {
     'if (typeof document !== "undefined") {',
     '  const style = document.createElement("style");',
     `  style.setAttribute("data-plugin", ${JSON.stringify(id)});`,
-    `  style.setAttribute("data-plugin-css", ${JSON.stringify(id)});`,
     `  style.textContent = ${JSON.stringify(css)};`,
     '  document.head.append(style);',
     '}',

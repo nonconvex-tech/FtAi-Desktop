@@ -1,5 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Badge,
+  type StatusTone,
   Button,
   ScrollArea,
   SegmentedControl,
@@ -61,8 +63,32 @@ export interface CommentsPanelProps {
   readonly onSelectComment: (thread: ArtifactCommentThread) => void
 }
 
+/** 文档类锚点（引文、章节）指向章节，其余锚点指向幻灯片。 */
+export function isSectionAnchor(anchor: ArtifactCommentAnchor): anchor is Extract<ArtifactCommentAnchor, { kind: 'text-quote' | 'section' }> {
+  return anchor.kind === 'text-quote' || anchor.kind === 'section'
+}
+
 function anchorTargetId(anchor: ArtifactCommentAnchor): string {
-  return anchor.kind === 'text-quote' || anchor.kind === 'section' ? anchor.sectionId : anchor.slideId
+  return isSectionAnchor(anchor) ? anchor.sectionId : anchor.slideId
+}
+
+const STATUS_BADGE = {
+  draft: { tone: 'warning', labelKey: 'comments.statusDraft' },
+  open: { tone: 'info', labelKey: 'comments.statusOpen' },
+  resolved: { tone: 'success', labelKey: 'comments.statusResolved' },
+} satisfies Record<ArtifactCommentThread['status'], { tone: StatusTone; labelKey: string }>
+
+/** Esc 取消、Cmd/Ctrl+Enter 提交，三个输入框共用。 */
+function submitOnModEnter(onSubmit: () => void, onCancel: () => void) {
+  return (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      onCancel()
+    } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault()
+      onSubmit()
+    }
+  }
 }
 
 function anchorLabel(
@@ -235,13 +261,13 @@ export function CommentsPanel(props: CommentsPanelProps) {
     <div className={`flex w-72 shrink-0 flex-col border-l border-border-subtle bg-background ${MOTION.drawer}`}>
       {/* 抽屉头：与左侧栏同一标题行 */}
       <PanelHeader title={t('comments.title')} count={String(comments.length)}>
-        <Button variant="ghost" size="3xs" disabled={!activeTargetId} onClick={onAddSlideComment}>
+        <Button variant="ghost" size="xs" disabled={!activeTargetId} onClick={onAddSlideComment}>
           <IconMessageCirclePlus aria-hidden="true" />
           <span>{isDoc ? t('comments.addSectionComment') : t('comments.addSlideComment')}</span>
         </Button>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="icon-2xs" onClick={onClose} aria-label={t('comments.close')}>
+            <Button variant="ghost" size="icon-xs" onClick={onClose} aria-label={t('comments.close')}>
               <IconX aria-hidden="true" />
             </Button>
           </TooltipTrigger>
@@ -257,9 +283,9 @@ export function CommentsPanel(props: CommentsPanelProps) {
             size="xs"
             disabled={dispatching}
             onClick={() => void onSendAllDrafts()}
-            className="w-full gap-1.5"
+            className="w-full"
           >
-            <IconSend className="size-3.5" aria-hidden="true" />
+            <IconSend aria-hidden="true" />
             <span>
               {dispatching
                 ? t('comments.sending')
@@ -313,7 +339,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
           {/* 新建批注表单 */}
           {pendingAnchor && pendingMeta && (
             <div className="flex flex-col gap-2 rounded-md border border-primary/50 bg-background p-2.5 shadow-xs">
-              <div className="flex items-center justify-between gap-1.5 text-2xs">
+              <div className="flex items-center justify-between gap-1.5 text-xs">
                 <span className="inline-flex items-center gap-1 font-medium text-primary">
                   {pendingAnchor.kind === 'point' ? (
                     <IconPin className="size-3" aria-hidden="true" />
@@ -326,17 +352,12 @@ export function CommentsPanel(props: CommentsPanelProps) {
                     {pendingMeta.slideLabel} · {pendingMeta.kindLabel}
                   </span>
                 </span>
-                <button
-                  type="button"
-                  onClick={onCancelPending}
-                  className="text-muted-foreground hover:text-foreground"
-                  aria-label={t('comments.cancel')}
-                >
-                  <IconX className="size-3.5" aria-hidden="true" />
-                </button>
+                <Button variant="ghost" size="icon-xs" onClick={onCancelPending} aria-label={t('comments.cancel')}>
+                  <IconX aria-hidden="true" />
+                </Button>
               </div>
               {pendingMeta.detail && (
-                <div className="truncate rounded bg-muted/60 px-2 py-1 text-2xs text-muted-foreground">
+                <div className="truncate rounded bg-muted/60 px-2 py-1 text-xs text-muted-foreground">
                   {pendingMeta.detail}
                 </div>
               )}
@@ -346,21 +367,13 @@ export function CommentsPanel(props: CommentsPanelProps) {
                 value={newBody}
                 onChange={(e) => setNewBody(e.target.value)}
                 placeholder={t('comments.newPlaceholder')}
-                className="min-h-16 resize-none text-xs"
-                onKeyDown={(e) => {
-                  if (e.key === 'Escape') {
-                    e.preventDefault()
-                    onCancelPending()
-                  } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                    e.preventDefault()
-                    void handleSubmitNew(false)
-                  }
-                }}
+                className="min-h-16 resize-none"
+                onKeyDown={submitOnModEnter(() => void handleSubmitNew(false), onCancelPending)}
               />
               <div className="flex items-center justify-end gap-1.5">
                 <Button
                   variant="ghost"
-                  size="2xs"
+                  size="sm"
                   disabled={submittingNew}
                   onClick={onCancelPending}
                 >
@@ -368,7 +381,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
                 </Button>
                 <Button
                   variant="outline"
-                  size="2xs"
+                  size="sm"
                   disabled={submittingNew || !newBody.trim()}
                   onClick={() => void handleSubmitNew(false)}
                 >
@@ -376,12 +389,11 @@ export function CommentsPanel(props: CommentsPanelProps) {
                 </Button>
                 <Button
                   variant="default"
-                  size="2xs"
+                  size="sm"
                   disabled={submittingNew || dispatching || !newBody.trim()}
                   onClick={() => void handleSubmitNew(true)}
-                  className="gap-1"
                 >
-                  <IconSend className="size-3" aria-hidden="true" />
+                  <IconSend aria-hidden="true" />
                   <span>{t('comments.sendNow')}</span>
                 </Button>
               </div>
@@ -408,18 +420,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
             const isEditing = editingId === thread.id
             const isReplying = replyingId === thread.id
 
-            const statusBadgeClass =
-              thread.status === 'draft'
-                ? 'bg-warning/15 text-warning'
-                : thread.status === 'open'
-                  ? 'bg-primary/15 text-primary'
-                  : 'bg-success/15 text-success'
-            const statusText =
-              thread.status === 'draft'
-                ? t('comments.statusDraft')
-                : thread.status === 'open'
-                  ? t('comments.statusOpen')
-                  : t('comments.statusResolved')
+            const statusBadge = STATUS_BADGE[thread.status]
 
             return (
               <div
@@ -435,7 +436,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
                     type="button"
                     onClick={() => {
                       onSelectComment(thread)
-                      if (isResolved && isCollapsed) toggleResolvedExpand(thread.id)
+                      if (isResolved) toggleResolvedExpand(thread.id)
                     }}
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                   >
@@ -451,24 +452,12 @@ export function CommentsPanel(props: CommentsPanelProps) {
                     <span className="shrink-0 text-xs font-semibold tabular-nums text-foreground">
                       #{String(thread.number)}
                     </span>
-                    <span className={`shrink-0 rounded px-1.5 py-0.5 text-3xs font-medium ${statusBadgeClass}`}>
-                      {statusText}
-                    </span>
-                    <span className="truncate text-2xs text-muted-foreground">
+                    <Badge tone={statusBadge.tone}>{t(statusBadge.labelKey)}</Badge>
+                    <span className="truncate text-xs text-muted-foreground">
                       {meta.slideLabel} · {meta.kindLabel}
                     </span>
                   </button>
 
-                  {isResolved && (
-                    <button
-                      type="button"
-                      onClick={() => toggleResolvedExpand(thread.id)}
-                      className="shrink-0 text-2xs text-muted-foreground hover:text-foreground"
-                      aria-label={t('comments.filterResolved')}
-                    >
-                      {isCollapsed ? '+' : '−'}
-                    </button>
-                  )}
                 </div>
 
                 {/* 折叠态已解决摘要 */}
@@ -486,7 +475,7 @@ export function CommentsPanel(props: CommentsPanelProps) {
                 ) : (
                   <>
                     {meta.detail && (
-                      <div className="truncate rounded bg-muted/50 px-1.5 py-0.5 text-2xs text-muted-foreground">
+                      <div className="truncate rounded bg-muted/50 px-1.5 py-0.5 text-xs text-muted-foreground">
                         {meta.detail}
                       </div>
                     )}
@@ -499,24 +488,16 @@ export function CommentsPanel(props: CommentsPanelProps) {
                           rows={3}
                           value={editingBody}
                           onChange={(e) => setEditingBody(e.target.value)}
-                          className="min-h-14 resize-none text-xs"
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                              e.preventDefault()
-                              setEditingId(null)
-                            } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                              e.preventDefault()
-                              void handleSaveEdit(thread.id)
-                            }
-                          }}
+                          className="min-h-14 resize-none"
+                          onKeyDown={submitOnModEnter(() => void handleSaveEdit(thread.id), () => setEditingId(null))}
                         />
                         <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="2xs" onClick={() => setEditingId(null)}>
+                          <Button variant="ghost" size="sm" onClick={() => setEditingId(null)}>
                             {t('comments.cancel')}
                           </Button>
                           <Button
                             variant="default"
-                            size="2xs"
+                            size="sm"
                             disabled={!editingBody.trim()}
                             onClick={() => void handleSaveEdit(thread.id)}
                           >
@@ -530,13 +511,11 @@ export function CommentsPanel(props: CommentsPanelProps) {
                         {thread.messages.map((msg) => (
                           <div
                             key={msg.id}
-                            className={`rounded px-2 py-1.5 text-xs leading-relaxed ${
-                              msg.author === 'assistant'
-                                ? 'bg-muted/60 text-foreground'
-                                : 'bg-transparent px-0 py-0 text-foreground'
+                            className={`text-xs leading-relaxed text-foreground ${
+                              msg.author === 'assistant' ? 'rounded bg-muted px-2 py-1.5' : ''
                             }`}
                           >
-                            <div className="mb-0.5 flex items-center justify-between gap-1 text-3xs text-muted-foreground">
+                            <div className="mb-0.5 flex items-center justify-between gap-1 text-xs text-muted-foreground">
                               <span className="font-medium">
                                 {msg.author === 'assistant' ? t('comments.authorAssistant') : t('comments.authorUser')}
                               </span>
@@ -561,24 +540,16 @@ export function CommentsPanel(props: CommentsPanelProps) {
                           value={replyBody}
                           onChange={(e) => setReplyBody(e.target.value)}
                           placeholder={t('comments.replyPlaceholder')}
-                          className="min-h-12 resize-none text-xs"
-                          onKeyDown={(e) => {
-                            if (e.key === 'Escape') {
-                              e.preventDefault()
-                              setReplyingId(null)
-                            } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
-                              e.preventDefault()
-                              void handleSubmitReply(thread.id, true)
-                            }
-                          }}
+                          className="min-h-12 resize-none"
+                          onKeyDown={submitOnModEnter(() => void handleSubmitReply(thread.id, true), () => setReplyingId(null))}
                         />
                         <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="2xs" onClick={() => setReplyingId(null)}>
+                          <Button variant="ghost" size="sm" onClick={() => setReplyingId(null)}>
                             {t('comments.cancel')}
                           </Button>
                           <Button
                             variant="outline"
-                            size="2xs"
+                            size="sm"
                             disabled={!replyBody.trim()}
                             onClick={() => void handleSubmitReply(thread.id, false)}
                           >
@@ -586,12 +557,11 @@ export function CommentsPanel(props: CommentsPanelProps) {
                           </Button>
                           <Button
                             variant="default"
-                            size="2xs"
+                            size="sm"
                             disabled={dispatching || !replyBody.trim()}
                             onClick={() => void handleSubmitReply(thread.id, true)}
-                            className="gap-1"
                           >
-                            <IconSend className="size-3" aria-hidden="true" />
+                            <IconSend aria-hidden="true" />
                             <span>{t('comments.replyAndSend')}</span>
                           </Button>
                         </div>
@@ -601,37 +571,47 @@ export function CommentsPanel(props: CommentsPanelProps) {
                     {/* 底部操作条 */}
                     {!isEditing && !isReplying && (
                       <div className="flex flex-wrap items-center justify-end gap-1 pt-0.5">
+                        {thread.status !== 'draft' && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => {
+                              setReplyingId(thread.id)
+                              setReplyBody('')
+                            }}
+                          >
+                            {t('comments.reply')}
+                          </Button>
+                        )}
                         {thread.status === 'draft' && (
                           <>
                             <Button
                               variant="ghost"
-                              size="2xs"
+                              size="sm"
                               onClick={() => {
                                 setEditingId(thread.id)
                                 setEditingBody(thread.messages[0]?.body ?? '')
                               }}
-                              className="gap-1 text-2xs"
                             >
-                              <IconEdit className="size-3" aria-hidden="true" />
+                              <IconEdit aria-hidden="true" />
                               <span>{t('comments.edit')}</span>
                             </Button>
                             <Button
                               variant="outline"
-                              size="2xs"
+                              size="sm"
                               disabled={dispatching}
                               onClick={() => void onSendSingleDraft(thread.id)}
-                              className="gap-1 text-2xs"
                             >
-                              <IconSend className="size-3" aria-hidden="true" />
+                              <IconSend aria-hidden="true" />
                               <span>{t('comments.sendNow')}</span>
                             </Button>
                             <Button
                               variant="ghost"
-                              size="icon-2xs"
+                              size="icon-xs"
                               onClick={() => void onDeleteComment(thread.id)}
                               aria-label={t('comments.delete')}
                             >
-                              <IconTrash className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                              <IconTrash aria-hidden="true" />
                             </Button>
                           </>
                         )}
@@ -640,31 +620,19 @@ export function CommentsPanel(props: CommentsPanelProps) {
                           <>
                             <Button
                               variant="ghost"
-                              size="2xs"
-                              onClick={() => {
-                                setReplyingId(thread.id)
-                                setReplyBody('')
-                              }}
-                              className="text-2xs"
-                            >
-                              {t('comments.reply')}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="2xs"
+                              size="sm"
                               onClick={() => void onSetStatus(thread.id, 'resolved')}
-                              className="gap-1 text-2xs"
                             >
-                              <IconCheck className="size-3" aria-hidden="true" />
+                              <IconCheck aria-hidden="true" />
                               <span>{t('comments.resolve')}</span>
                             </Button>
                             <Button
                               variant="ghost"
-                              size="icon-2xs"
+                              size="icon-xs"
                               onClick={() => void onDeleteComment(thread.id)}
                               aria-label={t('comments.delete')}
                             >
-                              <IconTrash className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                              <IconTrash aria-hidden="true" />
                             </Button>
                           </>
                         )}
@@ -673,22 +641,10 @@ export function CommentsPanel(props: CommentsPanelProps) {
                           <>
                             <Button
                               variant="ghost"
-                              size="2xs"
-                              onClick={() => {
-                                setReplyingId(thread.id)
-                                setReplyBody('')
-                              }}
-                              className="text-2xs"
-                            >
-                              {t('comments.reply')}
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="2xs"
+                              size="sm"
                               onClick={() => void onSetStatus(thread.id, 'open')}
-                              className="gap-1 text-2xs"
                             >
-                              <IconRefresh className="size-3" aria-hidden="true" />
+                              <IconRefresh aria-hidden="true" />
                               <span>{t('comments.reopen')}</span>
                             </Button>
                           </>

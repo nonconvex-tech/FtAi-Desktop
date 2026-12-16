@@ -37,7 +37,13 @@ import {
 import { MARKET_BAR_OPACITY, cssColor, lineColorVariable } from "../colors";
 import { createMarkPopover } from "../mark-popover";
 import {
+  DRAG_DBLCLICK_GUARD_MS,
+  DRAG_THRESHOLD_PX,
+  KEYBOARD_ZOOM_STEP,
   MAX_BAR_SPACE_PX,
+  PLOT_LEFT_PX,
+  RIGHT_OFFSET_PX,
+  ZOOM_REPORT_DELAY_MS,
   PRICE_AXIS_MARGIN,
   resolveStockChartInput,
   stockChartInputKeys,
@@ -95,14 +101,9 @@ export interface TvChartState {
  * 不做画线与最高/最低价标注（产品约束，见需求文档）。
  */
 
-const RIGHT_OFFSET_PX = 8;
 const MIN_BAR_SPACING_PX = 0.1;
-const ZOOM_REPORT_DELAY_MS = 150;
 /** 视窗左缘离第一根不到这么多根时请调用方往前补页。 */
 const REACH_START_BARS = 5;
-const KEYBOARD_ZOOM_STEP = 1.25;
-const DRAG_THRESHOLD_PX = 4;
-const DRAG_DBLCLICK_GUARD_MS = 500;
 /** 主图与每个副图的高度比。 */
 const MAIN_PANE_STRETCH = 3;
 /** 副图头部（图例）离窗格顶边的距离与行高：外壳用 leading-4、不换行的单行画它（StockChart.tsx）。 */
@@ -384,7 +385,7 @@ export function createLightweightChartController(
     });
     ports.onView({
       ...view,
-      plotLeft: 8,
+      plotLeft: PLOT_LEFT_PX,
       plotRight: chart?.priceScale("right").width() ?? 0,
       detailHeader: null,
       detailPaneHeaders,
@@ -989,13 +990,15 @@ export function createLightweightChartController(
 
   function setup(element: HTMLElement, library: LightweightChartsModule) {
     lib = library;
+    const baseOptions = options();
+    const interaction = interactionOptions();
     chart = library.createChart(element, {
       autoSize: true,
-      ...options(),
-      ...interactionOptions(),
+      ...baseOptions,
+      ...interaction,
       timeScale: {
-        ...options().timeScale,
-        ...interactionOptions().timeScale,
+        ...baseOptions.timeScale,
+        ...interaction.timeScale,
         rightOffsetPixels: RIGHT_OFFSET_PX,
         minBarSpacing: MIN_BAR_SPACING_PX,
         // 缺省上限是图宽的一半（详情页能放到只剩两根），收到三个基座共用的上限。

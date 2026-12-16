@@ -16,13 +16,25 @@ import {
  * 草稿以序列化后的 Markdown 文本为准，光标位置用「序列化文本偏移」表示，下面的函数负责两者互相换算。
  */
 
+function isEditorBoundary(node: Node | undefined): node is HTMLElement {
+  return node instanceof HTMLElement && node.dataset.editorBoundary === 'true'
+}
+
+function isEditorToken(node: Node | undefined): node is HTMLElement {
+  return node instanceof HTMLElement && node.dataset.editorToken === 'true'
+}
+
+/** 光标落在 ZWSP 边界文本之后（有文本节点时）或边界元素之前。 */
+function positionInBoundary(boundary: HTMLElement): { node: Node; offset: number } {
+  return {
+    node: boundary.firstChild ?? boundary,
+    offset: boundary.firstChild ? 1 : 0,
+  }
+}
+
 function nodeSerializedLength(node: Node): number {
-  if (node instanceof HTMLElement && node.dataset.editorBoundary === 'true') {
-    return markdownEditorBoundaryText(node).length
-  }
-  if (node instanceof HTMLElement && node.dataset.editorToken === 'true') {
-    return node.dataset.serialized?.length ?? 0
-  }
+  if (isEditorBoundary(node)) return markdownEditorBoundaryText(node).length
+  if (isEditorToken(node)) return node.dataset.serialized?.length ?? 0
   if (node.nodeType === Node.TEXT_NODE) return node.nodeValue?.length ?? 0
   if (node instanceof HTMLBRElement) return 1
   return Array.from(node.childNodes).reduce(
@@ -32,12 +44,8 @@ function nodeSerializedLength(node: Node): number {
 }
 
 export function serializeEditorNode(node: Node): string {
-  if (node instanceof HTMLElement && node.dataset.editorBoundary === 'true') {
-    return markdownEditorBoundaryText(node)
-  }
-  if (node instanceof HTMLElement && node.dataset.editorToken === 'true') {
-    return node.dataset.serialized ?? ''
-  }
+  if (isEditorBoundary(node)) return markdownEditorBoundaryText(node)
+  if (isEditorToken(node)) return node.dataset.serialized ?? ''
   if (node.nodeType === Node.TEXT_NODE)
     return markdownEditorSerializedText(node.nodeValue ?? '')
   if (node instanceof HTMLBRElement) return '\n'
@@ -69,12 +77,20 @@ function appendEditorText(parent: DocumentFragment, value: string) {
   })
 }
 
+/**
+ * chip 两侧加 ZWSP 边界：WebKit 无法把光标停在不可编辑节点旁，
+ * 没有边界时光标会陷进 chip 内部、方向键失效。
+ */
+function appendChip(parent: DocumentFragment, chip: Node) {
+  parent.append(createMarkdownEditorBoundary(), chip, createMarkdownEditorBoundary())
+}
+
 function offsetInsideNode(
   node: Node,
   target: Node,
   targetOffset: number,
 ): number | null {
-  if (node instanceof HTMLElement && node.dataset.editorBoundary === 'true') {
+  if (isEditorBoundary(node)) {
     if (node !== target && !node.contains(target)) return null
     if (target.nodeType === Node.TEXT_NODE) {
       return (target.nodeValue ?? '')
@@ -83,7 +99,7 @@ function offsetInsideNode(
     }
     return targetOffset > 0 ? markdownEditorBoundaryText(node).length : 0
   }
-  if (node instanceof HTMLElement && node.dataset.editorToken === 'true') {
+  if (isEditorToken(node)) {
     if (node === target)
       return targetOffset > 0 ? nodeSerializedLength(node) : 0
     return node.contains(target) ? nodeSerializedLength(node) : null
@@ -113,46 +129,19 @@ function domPositionAtOffset(
   for (let index = 0; index < children.length; index += 1) {
     const child = children[index]
     const length = nodeSerializedLength(child)
-    if (
-      child instanceof HTMLElement &&
-      child.dataset.editorBoundary === 'true' &&
-      remaining === 0
-    ) {
-      return {
-        node: child.firstChild ?? child,
-        offset: child.firstChild ? 1 : 0,
-      }
+    if (isEditorBoundary(child) && remaining === 0) {
+      return positionInBoundary(child)
     }
     if (child.nodeType === Node.TEXT_NODE && remaining <= length) {
       return { node: child, offset: remaining }
     }
     if (child instanceof HTMLBRElement && remaining === length) {
       const boundary = children[index + 1]
-      if (
-        boundary instanceof HTMLElement &&
-        boundary.dataset.editorBoundary === 'true'
-      ) {
-        return {
-          node: boundary.firstChild ?? boundary,
-          offset: boundary.firstChild ? 1 : 0,
-        }
-      }
+      if (isEditorBoundary(boundary)) return positionInBoundary(boundary)
     }
-    if (
-      child instanceof HTMLElement &&
-      child.dataset.editorToken === 'true' &&
-      remaining <= length
-    ) {
+    if (isEditorToken(child) && remaining <= length) {
       const boundary = children[index + (remaining === 0 ? -1 : 1)]
-      if (
-        boundary instanceof HTMLElement &&
-        boundary.dataset.editorBoundary === 'true'
-      ) {
-        return {
-          node: boundary.firstChild ?? boundary,
-          offset: boundary.firstChild ? 1 : 0,
-        }
-      }
+      if (isEditorBoundary(boundary)) return positionInBoundary(boundary)
     }
     if (remaining <= length) {
       return { node: editor, offset: remaining === 0 ? index : index + 1 }
@@ -276,46 +265,21 @@ export function createComposerEditor(
     for (const token of parseMarkdownEditorTokens(value)) {
       if (token.type === 'text') appendEditorText(fragment, token.value)
       else if (token.type === 'plugin') {
-        // 与 Skill/link 一致，chip 两侧加 ZWSP 边界，避免光标陷进不可编辑节点。
-        fragment.append(createMarkdownEditorBoundary())
-        fragment.append(
-          createMarkdownEditorMention(
-            token.label,
-            token.pluginId,
-            token.serialized,
-          ),
+        appendChip(
+          fragment,
+          createMarkdownEditorMention(token.label, token.pluginId, token.serialized),
         )
-        fragment.append(createMarkdownEditorBoundary())
       } else if (token.type === 'dataMention') {
-        fragment.append(createMarkdownEditorBoundary())
-        fragment.append(
-          createMarkdownEditorDataMention(token.label, token.serialized),
-        )
-        fragment.append(createMarkdownEditorBoundary())
+        appendChip(fragment, createMarkdownEditorDataMention(token.label, token.serialized))
       } else if (token.type === 'sessionMention') {
-        fragment.append(createMarkdownEditorBoundary())
-        fragment.append(
-          createMarkdownEditorSessionMention(token.label, token.serialized),
-        )
-        fragment.append(createMarkdownEditorBoundary())
+        appendChip(fragment, createMarkdownEditorSessionMention(token.label, token.serialized))
       } else if (token.type === 'skill') {
-        // 与 Markdown 链接一致，chip 两侧加 ZWSP 边界：WebKit 无法把光标停在不可编辑
-        // 节点旁，没有边界时光标会陷进 chip 内部、方向键失效。
-        fragment.append(createMarkdownEditorBoundary())
-        fragment.append(
-          createMarkdownEditorSkill(
-            token.label,
-            token.skillPath,
-            token.serialized,
-          ),
+        appendChip(
+          fragment,
+          createMarkdownEditorSkill(token.label, token.skillPath, token.serialized),
         )
-        fragment.append(createMarkdownEditorBoundary())
       } else {
-        fragment.append(
-          createMarkdownEditorBoundary(),
-          createMarkdownEditorLink(token),
-          createMarkdownEditorBoundary(),
-        )
+        appendChip(fragment, createMarkdownEditorLink(token))
       }
     }
     editor.replaceChildren(fragment)
@@ -378,16 +342,12 @@ export function createComposerEditor(
     selection?.addRange(range)
   }
 
-  function focusTextareaAt(cursor: number) {
+  function focusEditorAt(cursor: number) {
     const editor = getElement()
     if (!editor) return
     renderEditor(getText())
     editor.focus({ preventScroll: true })
     setEditorSelection(cursor)
-  }
-
-  function resetHeight() {
-    renderEditor('')
   }
 
   return {
@@ -398,8 +358,7 @@ export function createComposerEditor(
     editorOffsetAtPoint,
     setEditorSelection,
     setEditorRange,
-    focusTextareaAt,
-    resetHeight,
+    focusEditorAt,
     isCaretAtVisualEdge(direction: 'up' | 'down', value: string, offset: number) {
       const editor = getElement()
       return editor ? isCaretAtVisualEdge(editor, direction, value, offset) : true

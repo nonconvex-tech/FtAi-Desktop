@@ -62,20 +62,22 @@ export function createViews(scope: MessageScope) {
   function useActions(sessionId: string) {
     const { t } = useMessages(scope), panels = useSidePanel(), actions = useFeatureActions('sources'), openFile = useOpenSessionFile(), { showNotice } = useShellNotice()
     const failed = () => showNotice('error', t('openFailed'))
-    const showAll = () => { if (!panels.openFeatureTab('sources', 'side', {})) failed() }
+    const openList = () => { if (!panels.openFeatureTab('sources', 'side', {})) failed() }
+    const openUrl = (url: string) => { void actions.openInSidePanel(url).catch(failed) }
     // 埋点只记摘要卡片上的点击：点某一项（按来源类型）与「查看全部」；右栏列表里的点击不记。
+    function open(source: Source) {
+      track('sources', 'open', { kind: source.kind === 'provider' ? source.providerId : source.kind })
+      if (source.kind === 'file') void openFile(sessionId, source.file).then(opened => { if (!opened) failed() }, failed)
+      else if (source.kind === 'link') openUrl(source.url)
+      else if (source.kind === 'provider') {
+        if (source.entry.onOpen) source.entry.onOpen()
+        else openList()
+      } else openList()
+    }
     return {
-      showAll() { track('sources', 'list.open'); showAll() },
-      openUrl(url: string) { void actions.openInSidePanel(url).catch(failed) },
-      open(source: Source) {
-        track('sources', 'open', { kind: source.kind === 'provider' ? source.providerId : source.kind })
-        if (source.kind === 'file') void openFile(sessionId, source.file).then(opened => { if (!opened) failed() }, failed)
-        else if (source.kind === 'link') this.openUrl(source.url)
-        else if (source.kind === 'provider') {
-          if (source.entry.onOpen) source.entry.onOpen()
-          else showAll()
-        } else showAll()
-      },
+      showAll() { track('sources', 'list.open'); openList() },
+      openUrl,
+      open,
     }
   }
 
@@ -119,7 +121,7 @@ export function createViews(scope: MessageScope) {
 
   function Pages({ pages, open }: { pages: readonly WebPage[]; open(url: string): void }) {
     return <ul className="mt-1 space-y-0.5">{pages.map(page => <li key={page.url}>
-      <button type="button" className="soft-ring block max-w-full truncate rounded-sm text-left text-xs text-primary hover:underline focus-visible:soft-ring-active" title={page.url} onClick={() => open(page.url)}>{page.title}</button>
+      <button type="button" className="focus-ring block max-w-full truncate rounded-sm text-left text-xs text-primary hover:underline" title={page.url} onClick={() => open(page.url)}>{page.title}</button>
     </li>)}</ul>
   }
 
@@ -144,7 +146,7 @@ export function createViews(scope: MessageScope) {
           <Pages pages={source.pages} open={actions.openUrl} />
         </div>}
         {source.results.length > 0 && <details className="mt-2">
-          <summary className="soft-ring w-fit cursor-pointer rounded-sm text-xs text-muted-foreground focus-visible:soft-ring-active">{t('web.results', { count: n(source.results.length) }, source.results.length)}</summary>
+          <summary className="focus-ring w-fit rounded-sm text-xs text-muted-foreground">{t('web.results', { count: n(source.results.length) }, source.results.length)}</summary>
           <Pages pages={source.results} open={actions.openUrl} />
         </details>}
       </>
@@ -172,7 +174,7 @@ export function createViews(scope: MessageScope) {
           <div className="flex items-center gap-2">
             <Icon className="size-4 shrink-0 text-muted-foreground" />
             {openable
-              ? <button type="button" className="soft-ring min-w-0 truncate rounded-sm text-left text-sm font-medium hover:underline focus-visible:soft-ring-active" onClick={() => actions.open(source)}>{label}</button>
+              ? <button type="button" className="focus-ring min-w-0 truncate rounded-sm text-left text-sm font-medium hover:underline" onClick={() => actions.open(source)}>{label}</button>
               : <h3 className="min-w-0 truncate text-sm font-medium">{label}</h3>}
           </div>
           <div className="ms-6"><Details source={source} labels={labels} actions={actions} /></div>

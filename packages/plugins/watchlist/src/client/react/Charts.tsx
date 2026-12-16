@@ -12,6 +12,7 @@ import {
   type StockChartDrawing,
   useShellNotice,
   Button,
+  cn,
   StockChart,
   stockChartOptions,
 } from '@ftai/plugin-sdk/app'
@@ -39,10 +40,12 @@ import { anchorDrawing, drawingCloses, drawingForChart, drawingNeedsCandles, nee
 import { shallowEqual } from "./store-selector.ts";
 import type { WatchlistChartSelection } from "../lib/chart-selection.ts";
 import { IconRefresh } from "@tabler/icons-react";
-import { cn, Spinner } from "./status.tsx";
+import { Spinner } from "./status.tsx";
 import type { Block } from "../components/watchlist-financials.ts";
 
 const EMPTY: readonly never[] = [];
+/** 周期到「详情」文案键后缀；其余周期（分钟线）直接用周期名。 */
+const DETAIL_KLINE_KEYS: Partial<Record<StockInterval, string>> = { "1d": "day", "1w": "week", "1mo": "month" };
 /**
  * 图表块的加载、出错与空态。六宫格格子（cell）的格内形态：上下留 16px、出错与空态左对齐、字号 text-sm；
  * 其余图表区居中、text-xs、不留上下内距。title 只在未就绪时显示，数据到达后由图表自己的 header 接上。
@@ -66,8 +69,8 @@ export function BlockContent<T>({
   emptyText?: string | undefined;
 }) {
   const { t } = useMessages();
-  const ready = block.status !== "loading" && block.status !== "error" && block.status !== "empty" && !!block.data;
-  if (ready) return <>{children(block.data!)}</>;
+  const { data } = block;
+  if (block.status === "ready" && data) return <>{children(data)}</>;
   return (
     <>
       {title}
@@ -90,7 +93,7 @@ export function BlockContent<T>({
             className={cell ? "mt-3" : "mt-2"}
             onClick={retry}
           >
-            {retryIcon && <IconRefresh className="size-3" />}
+            {retryIcon && <IconRefresh aria-hidden="true" />}
             {t("detail.retry")}
           </Button>
         </div>
@@ -315,15 +318,13 @@ export function Chart(props: ChartProps) {
     (props.detail
       ? interval === "intraday"
         ? ""
-        : t(
-            `detail.kline.${interval === "1d" ? "day" : interval === "1w" ? "week" : interval === "1mo" ? "month" : interval}`,
-          )
+        : t(`detail.kline.${DETAIL_KLINE_KEYS[interval] ?? interval}`)
       : t(`grid.intervals.${interval}`));
   // 未就绪时的标题：六宫格格内是加粗的股票名，四周期格复用图表 header 首行的几何与用词，数据到达后只在同一行后追加数值。
   const title = props.grid ? (
     <h3 className="text-sm font-semibold text-foreground">{name}</h3>
   ) : props.pendingHeader ? (
-    <h3 className="flex shrink-0 items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap text-2xs leading-4.5 tabular-nums">
+    <h3 className="flex shrink-0 items-baseline gap-x-1.5 overflow-hidden whitespace-nowrap text-xs leading-4.5 tabular-nums">
       {intraday ? (
         <span className="font-semibold text-foreground">{name}</span>
       ) : (

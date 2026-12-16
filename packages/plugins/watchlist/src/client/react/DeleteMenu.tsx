@@ -52,17 +52,17 @@ export function DeleteMenu({ children, onDelete, onBatchSelect, onCloseAutoFocus
       // 表头、加载与空态行不提供删除；不能沿用上一次命中的标的。
       if (!symbol) { setSymbol(null); event.preventDefault(); return }
       // 右键也代表用户当前选中的行，否则菜单目标与视觉高亮会脱节。
-      if (typeof runtime.select === "function") runtime.select(symbol)
+      runtime.select(symbol)
       setSymbol(symbol)
     }}>{children}</ContextMenuTrigger>
-    <ContextMenuContent className="min-w-40" onCloseAutoFocus={event => {
+    <ContextMenuContent onCloseAutoFocus={event => {
       // 焦点交给命名框，不让退场菜单把焦点还给行。
       if (createOpen) event.preventDefault()
       else onCloseAutoFocus(event)
     }}>
       <ContextMenuSub>
         <ContextMenuSubTrigger disabled={!target}><IconFolderPlus />{t('groups.addTo')}</ContextMenuSubTrigger>
-        <ContextMenuSubContent className="min-w-36">
+        <ContextMenuSubContent>
           {state.groups.map(group => {
             const member = !!target && runtime.isGroupMember(group.id, target.symbol)
             return <ContextMenuCheckboxItem key={group.id} checked={member} onSelect={() => {
@@ -73,7 +73,7 @@ export function DeleteMenu({ children, onDelete, onBatchSelect, onCloseAutoFocus
           {state.groups.length > 0 && <ContextMenuSeparator />}
           <ContextMenuItem onSelect={() => {
             if (!target) return
-            setCreateFor({ symbol: target.symbol, name: formatWatchlistName(target.name, target.symbol) })
+            setCreateFor({ symbol: target.symbol, name: formatWatchlistName(target.name) })
             setCreateOpen(true)
           }}><IconPlus />{t('groups.createWith')}</ContextMenuItem>
         </ContextMenuSubContent>
@@ -92,7 +92,7 @@ export function DeleteMenu({ children, onDelete, onBatchSelect, onCloseAutoFocus
           <IconListCheck />{t('deletion.batch.select')}
         </ContextMenuItem>
       )}
-      <ContextMenuItem className="text-destructive" disabled={!target || state.pending}
+      <ContextMenuItem variant="destructive" disabled={!target || state.pending}
         onSelect={() => {
           // 删除确认要整行条目：执行时读当前行。
           const item = target && findWatchlistItem(runtime.getSnapshot().items, target.symbol)

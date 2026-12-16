@@ -58,13 +58,13 @@ export function lineColorVariable(
   return `--market-line-${slot}`;
 }
 
+// 换算用的 1px canvas 全模块共用一张：每次新建会在逐帧调用时耗尽 GPU 的画布表面，整页白屏。
+let probe: CanvasRenderingContext2D | null | undefined;
+
 /**
  * 读 CSS 变量的当前值并转成 canvas 认得的 rgba：token 里有 oklch、color-mix 等写法，
  * 图表库自己解析不了，借 1px canvas 让浏览器换算。深浅模式切换后重新调用即取到新值。
  */
-// 换算用的 1px canvas 全模块共用一张：每次新建会在逐帧调用时耗尽 GPU 的画布表面，整页白屏。
-let probe: CanvasRenderingContext2D | null | undefined;
-
 export function cssColor(variable: string, opacity = 1): string {
   const source = getComputedStyle(document.documentElement)
     .getPropertyValue(variable)

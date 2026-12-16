@@ -1,11 +1,12 @@
 import { useRef, useState, type ReactElement } from 'react'
-import { IconAppWindow, IconFile, IconFileText, IconFileSpreadsheet, IconFileTypePdf, IconFolderOpen, IconLoader2, IconMusic, IconPhoto, IconPresentation, IconVideo, IconWorldMap } from '@tabler/icons-react'
+import { IconAppWindow, IconFile, IconFileText, IconFileSpreadsheet, IconFileTypePdf, IconFolderOpen, IconMusic, IconPhoto, IconPresentation, IconVideo, IconWorldMap } from '@tabler/icons-react'
 import type { GeneratedArtifactCandidate } from '@/lib/generated-artifacts'
 import type { WebOpenErrorCode, WebOpenTarget } from '@/services/web-open.service'
 import type { DocumentOpenErrorCode } from '@/services/document-open.service'
 import { revealInFileManagerKey } from '@/lib/reveal-label'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
+import { Spinner } from '../ui/Spinner'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/DropdownMenu'
 
 /** 产物的种类图标：回复下方的产物卡与摘要卡片的「产出」共用。 */
@@ -60,17 +61,16 @@ export function ArtifactOpenMenu({ artifact, ownerId, onOpened, onFailed, align 
   return <DropdownMenu onOpenChange={value => { if (value && !loaded && !loading) load() }}>
     <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
     <DropdownMenuContent align={align} className="w-56">
-      {loading ? <DropdownMenuItem disabled><IconLoader2 className="size-4 animate-spin" aria-hidden="true" />{t(key+'.loading')}</DropdownMenuItem>
+      {loading ? <DropdownMenuItem disabled><Spinner />{t(key+'.loading')}</DropdownMenuItem>
         : loadFailed ? <DropdownMenuItem onSelect={event => { event.preventDefault(); load() }}>{t(key+'.loadFailed')}</DropdownMenuItem>
         : loaded && !targets.length ? <DropdownMenuItem disabled>{t(key+'.empty')}</DropdownMenuItem>
         : targets.map(target => <DropdownMenuItem key={`${target.kind}:${target.id}`} onSelect={() => open(target)}>
-          {target.icon ? <img className="size-5 shrink-0 rounded-[4px] object-contain" src={target.icon} alt="" /> : website && target.kind === 'builtInPreview' ? <IconWorldMap className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" /> : <IconAppWindow className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />}
+          {target.icon ? <img className="size-4 shrink-0 rounded-sm object-contain" src={target.icon} alt="" /> : website && target.kind === 'builtInPreview' ? <IconWorldMap aria-hidden="true" /> : <IconAppWindow aria-hidden="true" />}
           <span className="min-w-0 truncate">{target.label}</span>
         </DropdownMenuItem>)}
       {/* 不依赖应用列表：加载中、失败或没有可用应用时都能定位文件。 */}
       <DropdownMenuSeparator />
-      {/* 图标占 20px 的位与上面的应用图标对齐文字，图形本身保持菜单的 16px。 */}
-      <DropdownMenuItem onSelect={reveal}><span className="flex size-5 shrink-0 items-center justify-center text-muted-foreground"><IconFolderOpen className="size-4" aria-hidden="true" /></span>{t(revealInFileManagerKey())}</DropdownMenuItem>
+      <DropdownMenuItem onSelect={reveal}><IconFolderOpen aria-hidden="true" />{t(revealInFileManagerKey())}</DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>
 }

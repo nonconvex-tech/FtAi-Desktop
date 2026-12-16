@@ -12,6 +12,7 @@ import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { Message } from './Message'
 import { Button } from '../ui/Button'
+import { Notice } from '../ui/Notice'
 import { AnnotationEditor } from './AnnotationEditor'
 import { MessageEditCard } from './MessageEdit'
 import { TurnRail } from './TurnRail'
@@ -20,7 +21,6 @@ import { UnreadMessages } from './QueuedMessages'
 const EMPTY: readonly ChatMessage[] = []
 /** 末尾保留的活跃消息条数：不加 content-visibility: auto，确保流式输出与贴底锚点测量稳定。 */
 const RECENT_VISIBLE_COUNT = 3
-const QUOTE_ACTION = 'soft-ring focus-visible:soft-ring-active flex h-7 items-center px-2 text-xs text-foreground hover:bg-accent'
 /** 列表本身不画空态，新对话由 ChatIntro 承担。 */
 /** `paused`：所在视图隐藏但保活时停止跟随消息，流式输出不再在后台渲染这条会话；回到前台时取最新消息。 */
 export const MessageList = memo(function MessageList({ sessionId, mainSessionId, bottomInset = 0, paused = false }: { sessionId?: string; mainSessionId?: string; bottomInset?: number; paused?: boolean } = {}) {
@@ -69,7 +69,7 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
     <div ref={host} data-chat-message-list className="react-chat-scroll-host min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto outline-none" aria-label={t('chatContent.messages')} tabIndex={-1}>
       <div ref={column} className="react-chat-content flex min-w-0 flex-col" style={bottomInset > 0 ? { paddingBottom: bottomInset } : undefined}>
         {history === 'loading' && <p role="status" className="py-4 text-xs text-muted-foreground">{t('chatContent.historyLoading')}</p>}
-        {history === 'error' && <div role="alert" className="py-4"><p className="text-sm">{t('chatContent.historyFailed')}</p><Button size="xs" variant="ghost" onClick={() => { if (id) void application.chat.ensureHistory(id) }}>{t('common.retry')}</Button></div>}
+        {history === 'error' && <Notice tone="danger" className="my-4" title={t('chatContent.historyFailed')} action={<Button size="sm" variant="ghost" onClick={() => { if (id) void application.chat.ensureHistory(id) }}>{t('common.retry')}</Button>} />}
         {entries.map((entry, index) => (
           <Message
             key={entry.message.id}
@@ -87,10 +87,10 @@ export const MessageList = memo(function MessageList({ sessionId, mainSessionId,
     </div>
     <ScrollThumb frame={frame} host={host} column={column} onInteract={interrupt} />
     <TurnRail entries={entries} host={host} column={column} bottomInset={bottomInset} onJump={jump} />
-    {/* 选中文字浮层：两项之间 1px 分隔线；按下不抢焦点、不清选区。材质按 UI 规范「文本选中浮层」用 popover-card。 */}
-    {quote.capture && <div ref={menu} data-chat-quote-menu className="react-chat-quote-menu popover-card flex select-none items-stretch overflow-hidden rounded-md" style={{ left: quote.position?.left ?? 0, top: quote.position?.top ?? 0, visibility: quote.position ? 'visible' : 'hidden' }} role="toolbar" aria-label={t('chat.quote.menuLabel')} onPointerDown={event => event.preventDefault()}>
-      <button type="button" className={QUOTE_ACTION} onMouseDown={event => event.preventDefault()} onClick={() => { const referenceId = quote.quote(); if (referenceId && id) (hasEdit ? application.threads : application.composer).editAnnotation(id, referenceId, true) }}>{t('chat.quote.reply')}</button>
-      {sideChat && <><span aria-hidden="true" className="my-1 w-px bg-border/70" /><button type="button" className={QUOTE_ACTION} onMouseDown={event => event.preventDefault()} onClick={() => { const reference = quote.takeReference(); if (reference && id) void application.sideChats.addReferences(id, [reference]) }}>{t('chat.quote.askInSideChat')}</button></>}
+    {/* 选中文字浮层：按下不抢焦点、不清选区。材质按 UI 规范「文本选中浮层」用 popover-card。 */}
+    {quote.capture && <div ref={menu} data-chat-quote-menu className="react-chat-quote-menu popover-card flex select-none items-center gap-0.5 rounded-lg p-0.5" style={{ left: quote.position?.left ?? 0, top: quote.position?.top ?? 0, visibility: quote.position ? 'visible' : 'hidden' }} role="toolbar" aria-label={t('chat.quote.menuLabel')} onPointerDown={event => event.preventDefault()}>
+      <Button variant="ghost" size="sm" onMouseDown={event => event.preventDefault()} onClick={() => { const referenceId = quote.quote(); if (referenceId && id) (hasEdit ? application.threads : application.composer).editAnnotation(id, referenceId, true) }}>{t('chat.quote.reply')}</Button>
+      {sideChat && <Button variant="ghost" size="sm" onMouseDown={event => event.preventDefault()} onClick={() => { const reference = quote.takeReference(); if (reference && id) void application.sideChats.addReferences(id, [reference]) }}>{t('chat.quote.askInSideChat')}</Button>}
     </div>}
     <div ref={setPortal} className="react-annotation-portal" data-chat-annotation-overlay-host />
     <AnnotationEditor editing={hasEdit} host={host} column={column} portal={portal} sessionId={id} />

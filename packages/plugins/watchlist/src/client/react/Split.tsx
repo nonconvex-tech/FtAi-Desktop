@@ -6,6 +6,7 @@ import {
   type SetStateAction,
 } from "react";
 import {
+  cn,
   Button,
   Tooltip,
   TooltipTrigger,
@@ -71,7 +72,7 @@ export function SplitGutter({
   canResize,
   resize,
   resizeTooltip,
-  handleClass = "",
+  handleClass,
   onToggleRight,
   onOpenLeft,
 }: {
@@ -86,24 +87,21 @@ export function SplitGutter({
   onOpenLeft(): void;
 }) {
   const { t } = useMessages();
-  const label = t(
-    !leftOpen
-      ? "layout.openLeft"
-      : rightOpen
-        ? "layout.closeRight"
-        : "layout.openRight",
-  );
+  // 三态只在这里算一次：左收起 → 打开左；两侧都开 → 收右；右已收起 → 打开右。
+  const mode = !leftOpen ? "openLeft" : rightOpen ? "closeRight" : "openRight",
+    label = t(`layout.${mode}`);
   return (
     <div
-      className={
-        "watchlist-split-gutter relative flex shrink-0 flex-col items-center justify-center " +
-        (!leftOpen ? "is-edge-left " : "") +
-        (!rightOpen ? "is-edge-right" : "")
-      }
+      className={cn(
+        "watchlist-split-gutter relative flex shrink-0 flex-col items-center justify-center",
+        !leftOpen && "is-edge-left",
+        !rightOpen && "is-edge-right",
+      )}
+      style={{ width: WATCHLIST_SPLIT_GUTTER_WIDTH }}
     >
       {leftOpen && rightOpen && (
         <ColResizeHandle
-          className={"watchlist-resize-handle " + handleClass}
+          className={cn("watchlist-resize-handle", handleClass)}
           {...(resizeTooltip ? { tooltip: resizeTooltip } : {})}
           highlight={false}
           disabled={!canResize}
@@ -116,16 +114,16 @@ export function SplitGutter({
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
-            size="icon-2xs"
+            size="icon-xs"
             variant="ghost"
-            className="watchlist-split-button z-40 cursor-pointer watchlist-split-collapse"
+            className="watchlist-split-collapse z-40"
             aria-label={label}
             onClick={leftOpen ? onToggleRight : onOpenLeft}
           >
-            {!leftOpen || rightOpen ? (
-              <IconChevronRight className="size-2.5" aria-hidden="true" />
-            ) : (
+            {mode === "openRight" ? (
               <IconChevronLeft className="size-2.5" aria-hidden="true" />
+            ) : (
+              <IconChevronRight className="size-2.5" aria-hidden="true" />
             )}
           </Button>
         </TooltipTrigger>
@@ -150,7 +148,7 @@ export function Split({
   compactSide = "left",
   resizeTooltip,
   handleClass,
-  rightClassName = "",
+  rightClassName,
 }: {
   left: ReactNode;
   right: ReactNode;
@@ -207,15 +205,12 @@ export function Split({
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
     >
       <section
-        className="flex min-h-0 min-w-0 flex-col overflow-hidden"
-        style={
-          compact
-            ? { flex: 1, display: compactSide !== "left" ? "none" : undefined }
-            : {
-                flex: width ? `0 0 ${layout.leftWidth}px` : "1 1 0",
-                display: panes.left ? undefined : "none",
-              }
-        }
+        className={cn(
+          "flex min-h-0 min-w-0 flex-col overflow-hidden",
+          (compact ? compactSide !== "left" : !panes.left) && "hidden",
+          compact && "flex-1",
+        )}
+        style={compact ? undefined : { flex: width ? `0 0 ${layout.leftWidth}px` : "1 1 0" }}
       >
         {left}
       </section>
@@ -232,15 +227,13 @@ export function Split({
         />
       )}
       <section
-        className={"flex min-h-0 min-w-0 flex-col overflow-hidden " + rightClassName}
-        style={
-          compact
-            ? { flex: 1, display: compactSide !== "right" ? "none" : undefined }
-            : {
-                flex: width ? `0 0 ${layout.rightWidth}px` : "1 1 0",
-                display: panes.right ? undefined : "none",
-              }
-        }
+        className={cn(
+          "flex min-h-0 min-w-0 flex-col overflow-hidden",
+          (compact ? compactSide !== "right" : !panes.right) && "hidden",
+          compact && "flex-1",
+          rightClassName,
+        )}
+        style={compact ? undefined : { flex: width ? `0 0 ${layout.rightWidth}px` : "1 1 0" }}
       >
         {right}
       </section>

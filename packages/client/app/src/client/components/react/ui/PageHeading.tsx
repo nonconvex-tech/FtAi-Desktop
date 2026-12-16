@@ -57,7 +57,7 @@ function BackButton({ onBack }: { onBack(): void }) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon-xs" className="page-toolbar-button" aria-label={t('common.back')} onClick={onBack}>
+        <Button variant="ghost" size="icon-sm" className="page-toolbar-button" aria-label={t('common.back')} onClick={onBack}>
           <IconArrowLeft />
         </Button>
       </TooltipTrigger>

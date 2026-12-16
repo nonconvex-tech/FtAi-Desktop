@@ -1,17 +1,18 @@
 import {
+  cn,
   Button,
+  Spinner,
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
-import { IconCheck, IconLoader2, IconPlus, IconX } from "@tabler/icons-react";
+import { IconCheck, IconPlus, IconX } from "@tabler/icons-react";
 import { useMessages, useRuntimeSelector } from "./context.tsx";
 import { shallowEqual } from "./store-selector.ts";
-import { cn } from "./status.tsx";
 
 /**
  * 加/删自选的按钮，搜索结果、详情右栏标题、相关股票三处共用。
- * 未加入：主色描边「＋ 加自选」；已加入：灰色「✓ 已自选」，悬停或键盘聚焦时换成「✕ 移除」，点了就删。
+ * 未加入：描边按钮「＋ 加自选」；已加入：次要按钮「✓ 已自选」，悬停或键盘聚焦时换成「✕ 移除」，点了就删。
  * 不用红色：A 股里红色是涨，「已自选」标红会被读成涨跌。最小宽度兜住三种文案，切换时不跳。
  * iconOnly 给窄处（相关股票）：只留图标，同样的配色与悬停换图标，文案放进 tooltip。
  */
@@ -21,7 +22,6 @@ export function WatchButton(props: {
   name: string;
   onToggle(): void;
   iconOnly?: boolean;
-  className?: string | undefined;
 }) {
   const state = useRuntimeSelector(
       (value) => ({
@@ -34,27 +34,21 @@ export function WatchButton(props: {
     { t } = useMessages();
   const { watched, pending } = state;
   const label = pending
-    ? t("detail.aside.relatedActions.updating", { name: props.name })
+    ? t("watchButton.updating", { name: props.name })
     : t(watched ? "search.remove" : "search.add", { name: props.name });
   const button = (
     <Button
-      variant="outline"
-      size={props.iconOnly ? "icon-2xs" : "3xs"}
+      variant={watched ? "secondary" : "outline"}
+      size={props.iconOnly ? "icon-xs" : "xs"}
       disabled={!state.loaded || pending}
       aria-label={label}
       aria-pressed={watched}
       aria-busy={pending}
       onClick={props.onToggle}
-      className={cn(
-        "group/watch shrink-0",
-        // 相关股票的行很密，图标档比 icon-2xs（24px）再小一档。
-        props.iconOnly ? "size-5 [&_svg]:size-3" : "min-w-[4.5rem]",
-        watched ? "watchlist-watch-btn-added" : "watchlist-watch-btn-add",
-        props.className,
-      )}
+      className={cn("group/watch shrink-0", !props.iconOnly && "min-w-18")}
     >
       {pending ? (
-        <IconLoader2 className="animate-spin" />
+        <Spinner />
       ) : watched ? (
         <>
           <IconCheck className="group-hover/watch:hidden group-focus-visible/watch:hidden" />

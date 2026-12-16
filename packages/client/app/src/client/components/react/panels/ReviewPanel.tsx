@@ -1,4 +1,12 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { createStore } from "zustand/vanilla";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -7,7 +15,6 @@ import {
   IconArrowsMoveVertical,
   IconCheck,
   IconChevronDown,
-  IconChevronRight,
   IconChevronUp,
   IconClipboardCopy,
   IconCopy,
@@ -15,13 +22,13 @@ import {
   IconFold,
   IconGitBranch,
   IconHistory,
-  IconLoader2,
   IconPencil,
   IconRefresh,
   IconSearch,
   IconSubtask,
   IconX,
 } from "@tabler/icons-react";
+import { cn } from "@/lib/utils";
 import type { PanelTab } from "@/stores/react/panels";
 import type {
   ReviewController,
@@ -42,10 +49,10 @@ import {
 } from "@/lib/change-view-options";
 import {
   displayExternalFilePath,
+  displayFileName,
   displayFilePath,
   isFilePathOutsideRoots,
 } from "@/lib/path-display";
-import { fileName } from "@/lib/change-display";
 import {
   isAdditionCode,
   reviewStatusCode,
@@ -53,12 +60,18 @@ import {
 } from "@/lib/review-tree";
 import type { GitFileVersions } from "@/services/git.service";
 import { Button } from "../ui/Button";
-import { Input } from "../ui/Input";
+import { Notice } from "../ui/Notice";
+import { SearchInput } from "../ui/SearchInput";
+import { Spinner } from "../ui/Spinner";
+import { Badge } from "../ui/Badge";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuCheckboxItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -72,12 +85,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "../ui/Dialog";
+import { EmptyState } from "../ui/EmptyState";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "../ui/HoverCard";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 import { DiffContent } from "./SourceText";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { LoadMoreSentinel } from "./LoadMoreSentinel";
-import { ReviewTree } from "./ReviewTree";
+import {
+  ExpandChevron,
+  LoadingRow,
+  ReviewTree,
+  StatusCode,
+} from "./ReviewTree";
 
 const EMPTY_STATS = new Map<string, { added: number; removed: number }>();
 
@@ -109,9 +128,14 @@ const empty = createStore(() => ({
 }));
 
 const EMPTY_DRAFT_COMMENTS: readonly never[] = [];
-const MENU_ITEM = "cursor-pointer [&>svg]:text-muted-foreground";
-const HOVER_ACTION =
-  "inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground";
+// 顶栏「快速跳转」最多列出的文件数。
+const QUICK_JUMP_LIMIT = 12;
+/** ChangeViewOptions 中可开关的布尔选项。 */
+type BooleanOption = {
+  [K in keyof ChangeViewOptions]: ChangeViewOptions[K] extends boolean
+    ? K
+    : never;
+}[keyof ChangeViewOptions];
 const POSITION_CHOICES: { value: TreeSidebarPosition; labelKey: string }[] = [
   { value: "auto", labelKey: "sidePanel.fileTree.positionAuto" },
   { value: "left", labelKey: "sidePanel.fileTree.positionLeft" },
@@ -132,10 +156,35 @@ function splitShortPath(path: string) {
 }
 
 function statusLabelKey(code: string) {
-  if (code === "A" || code === "U" || code === "?") return "changes.compare.statusAdded";
+  if (code === "A" || code === "U" || code === "?")
+    return "changes.compare.statusAdded";
   if (code === "D") return "changes.compare.statusDeleted";
   if (code === "R") return "changes.compare.statusRenamed";
   return "changes.compare.statusModified";
+}
+
+/** 增删行数：全面板统一的字号与间距。 */
+function DiffStat({
+  added,
+  removed,
+  className,
+}: {
+  added: number;
+  removed: number;
+  className?: string;
+}) {
+  const { n } = useCoreMessages();
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 text-xs tabular-nums",
+        className,
+      )}
+    >
+      <span className="text-success">+{n(added)}</span>
+      <span className="text-destructive">−{n(removed)}</span>
+    </span>
+  );
 }
 
 export const ReviewPanel = memo(function ReviewPanel({
@@ -157,8 +206,13 @@ export const ReviewPanel = memo(function ReviewPanel({
   const current = useStore(
       app.workspace.store,
       useShallow((s) => {
-        const resolved = resolveSessionWorkspace(s.sessions.get(tab.ownerId), [...s.projects]);
-        return { cwd: resolved.cwd, isProjectWorkspace: resolved.isProjectWorkspace };
+        const resolved = resolveSessionWorkspace(s.sessions.get(tab.ownerId), [
+          ...s.projects,
+        ]);
+        return {
+          cwd: resolved.cwd,
+          isProjectWorkspace: resolved.isProjectWorkspace,
+        };
       }),
     ),
     summary = useStore(app.workspace.messages.store, (s) => {
@@ -175,7 +229,8 @@ export const ReviewPanel = memo(function ReviewPanel({
     }),
     draftComments = useStore(
       app.workspace.drafts.store,
-      (s) => s.drafts.get(tab.ownerId)?.draftReviewComments ?? EMPTY_DRAFT_COMMENTS,
+      (s) =>
+        s.drafts.get(tab.ownerId)?.draftReviewComments ?? EMPTY_DRAFT_COMMENTS,
     ),
     options = useStore(workbench.store, (s) => s.options),
     scopeKey = panels.find(tab.id)?.key ?? "chat:" + tab.ownerId,
@@ -190,7 +245,9 @@ export const ReviewPanel = memo(function ReviewPanel({
         | { scope?: ChangeScope; commit?: string; branch?: string }
         | undefined;
       return {
-        scope: normalizeChangeScope(saved?.scope ?? workbench.store.getState().scope),
+        scope: normalizeChangeScope(
+          saved?.scope ?? workbench.store.getState().scope,
+        ),
         commit: saved?.commit,
         branch: saved?.branch,
       };
@@ -209,7 +266,6 @@ export const ReviewPanel = memo(function ReviewPanel({
     [observerReady, setObserverReady] = useState(false),
     [forcedPath, setForcedPath] = useState<string | null>(null),
     [discard, setDiscard] = useState<ReviewEntry | null>(null),
-    [manualRefresh, setManualRefresh] = useState(false),
     [referenceStatus, setReferenceStatus] = useState({
       loading: false,
       failed: false,
@@ -310,7 +366,7 @@ export const ReviewPanel = memo(function ReviewPanel({
     ),
     entries = state.entries,
     busy = state.busy || state.loading,
-    count = lastTurn ? (summary?.files.length ?? 0) : state.total;
+    count = lastTurn ? summary?.files.length ?? 0 : state.total;
 
   // 若在默认「所有更改」下没有可比较的基准分支（如全新仓库刚 init），自动提供顺滑回退到未提交更改。
   useEffect(() => {
@@ -324,7 +380,12 @@ export const ReviewPanel = memo(function ReviewPanel({
     ) {
       setSelection((s) => ({ ...s, scope: "uncommitted" }));
     }
-  }, [scope, selection.branch, state.availability?.available, state.references]);
+  }, [
+    scope,
+    selection.branch,
+    state.availability?.available,
+    state.references,
+  ]);
 
   useEffect(() => {
     if (!state.busy) return;
@@ -357,12 +418,12 @@ export const ReviewPanel = memo(function ReviewPanel({
     (entry: ReviewEntry) =>
       lastTurn
         ? { added: entry.added ?? 0, removed: entry.removed ?? 0 }
-        : (statsByPath.get(entry.path) ?? { added: 0, removed: 0 }),
+        : statsByPath.get(entry.path) ?? { added: 0, removed: 0 },
     [lastTurn, statsByPath],
   );
   const stats = useMemo(
     () =>
-      (lastTurn ? (summary?.files ?? []) : entries.map(statsFor)).reduce(
+      (lastTurn ? summary?.files ?? [] : entries.map(statsFor)).reduce(
         (total, value) => ({
           added: total.added + value.added,
           removed: total.removed + value.removed,
@@ -372,8 +433,8 @@ export const ReviewPanel = memo(function ReviewPanel({
     [lastTurn, summary, entries, statsFor],
   );
 
-  // 文件状态分布统计，收进顶栏计数 HoverCard。
-  const statusSummary = useMemo(() => {
+  // 文件状态分布统计，收进顶栏计数 HoverCard；只列数量大于 0 的状态。
+  const statusDistribution = useMemo(() => {
     let added = 0,
       modified = 0,
       deleted = 0;
@@ -384,7 +445,13 @@ export const ReviewPanel = memo(function ReviewPanel({
       else if (code === "D") deleted += 1;
       else modified += 1;
     }
-    return { added, modified, deleted };
+    return (
+      [
+        ["M", modified],
+        ["A", added],
+        ["D", deleted],
+      ] as const
+    ).filter(([, value]) => value > 0);
   }, [state.treeEntries, entries]);
 
   // 搜索过滤：输入关键词时保留路径或已加载 diff 内容命中的文件。
@@ -401,7 +468,10 @@ export const ReviewPanel = memo(function ReviewPanel({
 
   const { primaryEntries, auxiliaryEntries } = useMemo(() => {
     if (!options.separateGenerated) {
-      return { primaryEntries: filteredEntries, auxiliaryEntries: [] as ReviewEntry[] };
+      return {
+        primaryEntries: filteredEntries,
+        auxiliaryEntries: [] as ReviewEntry[],
+      };
     }
     const primary: ReviewEntry[] = [];
     const auxiliary: ReviewEntry[] = [];
@@ -577,13 +647,17 @@ export const ReviewPanel = memo(function ReviewPanel({
       setSelection((s) => ({ ...s, branch: state.references!.defaultBranch! }));
   }, [state.references, scope, reference]);
 
+  const absolutePath = useCallback(
+    (path: string) => controller?.absolute(path) ?? path,
+    [controller],
+  );
   const treeEntries = useMemo(
     () =>
       state.treeEntries.map((entry) => ({
-        path: controller?.absolute(entry.path) ?? entry.path,
+        path: absolutePath(entry.path),
         code: reviewStatusCode(entry.code),
       })),
-    [state.treeEntries, controller],
+    [state.treeEntries, absolutePath],
   );
 
   function changeScope(
@@ -611,11 +685,22 @@ export const ReviewPanel = memo(function ReviewPanel({
   ) {
     workbench.setOptions({ ...options, [key]: value });
   }
-  function toggleOption(key: keyof ChangeViewOptions) {
-    const currentValue = options[key];
-    if (typeof currentValue === "boolean") {
-      setOption(key, !currentValue as ChangeViewOptions[typeof key]);
-    }
+  function toggleOption(key: BooleanOption) {
+    setOption(key, !options[key]);
+  }
+  function optionItem(
+    key: BooleanOption,
+    label: string,
+    checked = options[key],
+  ) {
+    return (
+      <DropdownMenuCheckboxItem
+        checked={checked}
+        onCheckedChange={() => toggleOption(key)}
+      >
+        {label}
+      </DropdownMenuCheckboxItem>
+    );
   }
 
   function mutate(
@@ -657,23 +742,12 @@ export const ReviewPanel = memo(function ReviewPanel({
       );
   }
 
-  async function refresh() {
-    if (!controller || manualRefresh) return;
-    const started = Date.now();
-    setManualRefresh(true);
-    try {
-      await Promise.all([
-        lastTurn ? undefined : controller.refresh(),
-        scope === "commit" || scope === "branch"
-          ? loadReferences(controller)
-          : undefined,
-      ]);
-    } finally {
-      const remaining = 320 - (Date.now() - started);
-      if (remaining > 0)
-        await new Promise((resolve) => setTimeout(resolve, remaining));
-      setManualRefresh(false);
-    }
+  const refreshing = busy || referenceStatus.loading;
+  function refresh() {
+    if (!controller) return;
+    if (!lastTurn) void controller.refresh();
+    if (scope === "commit" || scope === "branch")
+      void loadReferences(controller);
   }
 
   async function copyFilePath(targetPath: string) {
@@ -739,11 +813,11 @@ export const ReviewPanel = memo(function ReviewPanel({
   }
 
   const defaultBranchName = state.references?.defaultBranch ?? "";
-  const selectedBranch =
-    selection.branch ??
-    (scope === "branch" ? state.resolvedReference : "") ??
-    defaultBranchName;
-  const effectiveBase = selectedBranch || defaultBranchName || "main";
+  const effectiveBase =
+    (selection.branch ??
+      (scope === "branch" ? state.resolvedReference : "")) ||
+    defaultBranchName ||
+    "main";
   const keyword = branchSearch.trim().toLocaleLowerCase(),
     branches = (state.references?.branches ?? []).filter((branch) =>
       branch.toLocaleLowerCase().includes(keyword),
@@ -761,15 +835,22 @@ export const ReviewPanel = memo(function ReviewPanel({
       return t("changes.scope.lastTurn");
     }
     const picked = commits.find((c) => c.id === selection.commit);
-    return picked?.shortId || state.resolvedReference || t("changes.scope.commit");
+    return (
+      picked?.shortId || state.resolvedReference || t("changes.scope.commit")
+    );
   })();
 
-  const treePosition = resolveTreeSidebarSide(options.fileListPosition, contentSide);
+  const treePosition = resolveTreeSidebarSide(
+    options.fileListPosition,
+    contentSide,
+  );
   const treeToggleLabel = t(
     treeOpen ? "sidePanel.fileTree.close" : "sidePanel.fileTree.open",
   );
   const collapseLabel = t(
-    shouldCollapseAll ? "changes.header.collapseAll" : "changes.header.expandAll",
+    shouldCollapseAll
+      ? "changes.header.collapseAll"
+      : "changes.header.expandAll",
   );
   const onTreeCollapse = useCallback(() => {
     workbench.setTreeWidth(240);
@@ -780,7 +861,10 @@ export const ReviewPanel = memo(function ReviewPanel({
     focusRequest.current = { path, fromTree: true };
     setFocusSeq((value) => value + 1);
   }, []);
-  const onTreeLoadMore = useCallback(() => controller?.loadTree(true), [controller]);
+  const onTreeLoadMore = useCallback(
+    () => controller?.loadTree(true),
+    [controller],
+  );
 
   function fileSection(entry: ReviewEntry, index: number) {
     const expanded = !collapsed.has(entry.path),
@@ -792,7 +876,6 @@ export const ReviewPanel = memo(function ReviewPanel({
         : null,
       short = splitShortPath(relPath),
       value = statsFor(entry),
-      blocked = busy ? " pointer-events-none opacity-50" : "",
       canDiscardFile =
         !lastTurn &&
         (scope === "branch" || scope === "uncommitted") &&
@@ -807,87 +890,70 @@ export const ReviewPanel = memo(function ReviewPanel({
         <div className="group sticky top-0 z-10 flex h-8 min-w-0 items-center border-b border-border/40 bg-background hover:bg-muted/45">
           <button
             type="button"
-            className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1 text-left soft-ring focus-visible:soft-ring-active"
+            className="flex min-w-0 flex-1 items-center gap-1.5 px-3 py-1 text-left focus-ring"
             aria-expanded={expanded}
             onClick={() => toggle(entry)}
           >
-            <IconChevronRight
-              className={
-                "size-3 shrink-0 text-muted-foreground/65 transition-transform " +
-                (expanded ? "rotate-90" : "")
-              }
-            />
-            <FileTypeIcon
-              name={fileName(entry.path)}
-              className={isViewed ? "opacity-45" : ""}
-            />
-            <HoverCard openDelay={260} closeDelay={120}>
-              <HoverCardTrigger asChild>
-                <span
-                  className={
-                    "min-w-0 truncate text-xs font-medium text-foreground" +
-                    (isViewed ? " opacity-45" : "")
-                  }
-                >
-                  {short.name}
-                </span>
-              </HoverCardTrigger>
-              <HoverCardContent
-                align="start"
-                side="bottom"
-                className="w-80 space-y-2 p-3 text-xs"
-                onClick={(event) => event.stopPropagation()}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-2xs text-muted-foreground">
-                    {renameDisplay
-                      ? t("changes.compare.renamePath")
-                      : t("changes.compare.fullPath")}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="2xs"
-                    className="h-5 gap-1 px-1.5 text-2xs text-muted-foreground hover:text-foreground"
-                    onClick={() => void copyFilePath(relPath)}
-                  >
-                    {copiedPath === relPath ? (
-                      <IconCheck className="size-3 text-success" />
-                    ) : (
-                      <IconCopy className="size-3" />
+            <ExpandChevron expanded={expanded} />
+            <span className="flex min-w-0 items-center gap-1.5">
+              <FileTypeIcon name={displayFileName(entry.path)} />
+              <HoverCard openDelay={260} closeDelay={120}>
+                <HoverCardTrigger asChild>
+                  <span
+                    className={cn(
+                      "min-w-0 truncate text-xs font-medium",
+                      isViewed ? "text-tertiary" : "text-foreground",
                     )}
-                    <span>
+                  >
+                    {short.name}
+                  </span>
+                </HoverCardTrigger>
+                <HoverCardContent
+                  align="start"
+                  side="bottom"
+                  className="w-80 space-y-2 p-3 text-xs"
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {renameDisplay
+                        ? t("changes.compare.renamePath")
+                        : t("changes.compare.fullPath")}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      onClick={() => void copyFilePath(relPath)}
+                    >
+                      {copiedPath === relPath ? (
+                        <IconCheck className="text-success" />
+                      ) : (
+                        <IconCopy />
+                      )}
                       {t(
                         copiedPath === relPath
                           ? "sidePanel.file.pathCopied"
                           : "sidePanel.file.copyPath",
                       )}
+                    </Button>
+                  </div>
+                  <div className="text-selectable break-all rounded-md bg-muted/60 px-2 py-1.5 font-mono text-xs text-foreground">
+                    {renameDisplay ?? relPath}
+                  </div>
+                  <div className="flex items-center justify-between text-xs text-muted-foreground">
+                    <span className={cn("font-medium", reviewStatusTone(code))}>
+                      {t(statusLabelKey(code))} ({code})
                     </span>
-                  </Button>
-                </div>
-                <div className="text-selectable break-all rounded-md bg-muted/60 px-2 py-1.5 font-mono text-2xs text-foreground">
-                  {renameDisplay ?? relPath}
-                </div>
-                <div className="flex items-center justify-between text-2xs text-muted-foreground">
-                  <span className={"font-medium " + reviewStatusTone(code)}>
-                    {t(statusLabelKey(code))} ({code})
-                  </span>
-                  <span className="tabular-nums">
-                    <span className="text-success">+{n(value.added)}</span>
-                    <span className="ml-1.5 text-destructive">−{n(value.removed)}</span>
-                  </span>
-                </div>
-              </HoverCardContent>
-            </HoverCard>
-            {short.shortDir && (
-              <span
-                className={
-                  "min-w-0 truncate text-2xs text-muted-foreground/60" +
-                  (isViewed ? " opacity-45" : "")
-                }
-              >
-                {short.shortDir}
-              </span>
-            )}
+                    <DiffStat added={value.added} removed={value.removed} />
+                  </div>
+                </HoverCardContent>
+              </HoverCard>
+              {short.shortDir && (
+                <span className="min-w-0 truncate text-xs text-tertiary">
+                  {short.shortDir}
+                </span>
+              )}
+            </span>
             <span className="ml-auto flex shrink-0 items-center gap-1.5 pl-2">
               {isViewed && (
                 <IconCheck
@@ -896,14 +962,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                 />
               )}
               {(value.added > 0 || value.removed > 0) && (
-                <>
-                  <span className="text-3xs tabular-nums text-success">
-                    +{n(value.added)}
-                  </span>
-                  <span className="text-3xs tabular-nums text-destructive">
-                    −{n(value.removed)}
-                  </span>
-                </>
+                <DiffStat added={value.added} removed={value.removed} />
               )}
             </span>
           </button>
@@ -912,10 +971,10 @@ export const ReviewPanel = memo(function ReviewPanel({
             <HoverAction
               label={t("sidePanel.file.editInFile")}
               onClick={() =>
-                panels.openFile(controller!.absolute(entry.path), tab.ownerId)
+                panels.openFile(absolutePath(entry.path), tab.ownerId)
               }
             >
-              <IconPencil className="size-3.5" />
+              <IconPencil />
             </HoverAction>
             <HoverAction
               label={t(
@@ -925,17 +984,15 @@ export const ReviewPanel = memo(function ReviewPanel({
               )}
               onClick={() => toggleViewed(entry.path)}
             >
-              <IconCheck
-                className={"size-3.5 " + (isViewed ? "text-success" : "")}
-              />
+              <IconCheck className={isViewed ? "text-success" : undefined} />
             </HoverAction>
             {canDiscardFile && (
               <HoverAction
                 label={t("changes.git.discard")}
-                className={blocked}
+                disabled={busy}
                 onClick={() => setDiscard(entry)}
               >
-                <IconArrowBackUp className="size-3.5" />
+                <IconArrowBackUp />
               </HoverAction>
             )}
           </div>
@@ -981,14 +1038,9 @@ export const ReviewPanel = memo(function ReviewPanel({
               className="flex h-8 w-full items-center gap-1.5 bg-muted/25 px-3 text-xs text-muted-foreground hover:bg-muted/45 hover:text-foreground"
               onClick={() => setAuxiliaryOpen((v) => !v)}
             >
-              <IconChevronRight
-                className={
-                  "size-3 shrink-0 transition-transform " +
-                  (auxiliaryOpen ? "rotate-90" : "")
-                }
-              />
+              <ExpandChevron expanded={auxiliaryOpen} />
               <span>{t("changes.compare.auxiliaryGroup")}</span>
-              <span className="ml-auto text-2xs tabular-nums text-muted-foreground/70">
+              <span className="ml-auto text-xs tabular-nums text-tertiary">
                 {n(auxiliaryEntries.length)}
               </span>
             </button>
@@ -1021,15 +1073,11 @@ export const ReviewPanel = memo(function ReviewPanel({
           )}
         </section>
       ) : (
-        <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-          <IconHistory className="mb-2 size-5 text-muted-foreground/60" />
-          <p className="text-xs text-muted-foreground">
-            {t("changes.local.emptyTitle")}
-          </p>
-          <p className="mt-1 text-2xs text-muted-foreground/60">
-            {t("changes.local.emptyDescription")}
-          </p>
-        </div>
+        <EmptyState
+          icon={<IconHistory />}
+          title={t("changes.local.emptyTitle")}
+          description={t("changes.local.emptyDescription")}
+        />
       )}
     </div>
   );
@@ -1037,28 +1085,14 @@ export const ReviewPanel = memo(function ReviewPanel({
   const gitView = (
     <>
       {state.error ? (
-        <div
-          role="alert"
-          className="mx-2 mt-2 rounded-md bg-destructive/8 px-2.5 py-2 text-xs text-destructive"
-        >
-          {state.error}
-        </div>
+        <Notice tone="danger" title={state.error} className="mx-2 mt-2" />
       ) : (
         state.notice && (
-          <div
-            role="status"
-            className="mx-2 mt-2 flex items-center gap-1.5 px-1 text-xs text-muted-foreground"
-          >
-            <IconCheck className="size-3.5 text-success" />
-            <span className="truncate">{state.notice}</span>
-          </div>
+          <Notice tone="success" title={state.notice} className="mx-2 mt-2" />
         )
       )}
       {state.loading && !state.availability ? (
-        <div className="flex flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
-          <IconLoader2 className="size-4 animate-spin" />
-          {t("changes.git.loading")}
-        </div>
+        <LoadingRow label={t("changes.git.loading")} className="flex-1" />
       ) : state.availability && !state.availability.available ? (
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center px-7 text-center">
           <IconGitBranch className="mb-3 size-6 text-muted-foreground" />
@@ -1066,32 +1100,27 @@ export const ReviewPanel = memo(function ReviewPanel({
             {t("changes.git.notEnabled")}
           </p>
           <p
-            className={
-              "mt-1.5 text-xs leading-5 " +
-              (state.availability.reasonCode === "cwd-missing"
+            className={cn(
+              "mt-1.5 text-xs leading-5",
+              state.availability.reasonCode === "cwd-missing"
                 ? "text-destructive"
-                : "text-muted-foreground")
-            }
+                : "text-muted-foreground",
+            )}
           >
             {state.availability.reason || t("changes.git.notRepository")}
           </p>
           {state.availability.canInitialize && (
             <Button
               variant="secondary"
-              size="xs"
               className="mt-4"
               disabled={busy}
               onClick={() => mutate("initialize")}
             >
-              {state.busy ? (
-                <IconLoader2 className="animate-spin" />
-              ) : (
-                <IconGitBranch />
-              )}
+              {state.busy ? <Spinner /> : <IconGitBranch />}
               {t("changes.git.initialize")}
             </Button>
           )}
-          <p className="mt-3 text-2xs leading-4 text-muted-foreground/65">
+          <p className="mt-3 text-xs leading-4 text-tertiary">
             {t("changes.git.localRecordsHint")}
           </p>
         </div>
@@ -1118,19 +1147,19 @@ export const ReviewPanel = memo(function ReviewPanel({
                 )}
               </section>
             ) : (
-              <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-                <IconCheck className="mb-2 size-5 text-muted-foreground/60" />
-                <p className="text-xs text-muted-foreground">
-                  {state.emptyReason ||
-                    t(
-                      scope === "uncommitted"
-                        ? "changes.git.noUncommitted"
-                        : scope === "commit"
-                          ? "changes.git.noCommitChanges"
-                          : "changes.git.noBranchChanges",
-                    )}
-                </p>
-              </div>
+              <EmptyState
+                icon={<IconCheck />}
+                title={
+                  state.emptyReason ||
+                  t(
+                    scope === "uncommitted"
+                      ? "changes.git.noUncommitted"
+                      : scope === "commit"
+                        ? "changes.git.noCommitChanges"
+                        : "changes.git.noBranchChanges",
+                  )
+                }
+              />
             )}
           </div>
         )
@@ -1138,12 +1167,14 @@ export const ReviewPanel = memo(function ReviewPanel({
     </>
   );
 
-  const quickJumpList = (state.treeEntries.length ? state.treeEntries : entries).slice(0, 12);
+  const quickJumpList = (
+    state.treeEntries.length ? state.treeEntries : entries
+  ).slice(0, QUICK_JUMP_LIMIT);
 
   const treeSlot = current.cwd ? (
     <ReviewTreeSlot
       workbench={workbench}
-      cwd={lastTurn ? (summary?.cwd ?? current.cwd) : current.cwd}
+      cwd={lastTurn ? summary?.cwd ?? current.cwd : current.cwd}
       open={treeOpen}
       visible={visible}
       position={treePosition}
@@ -1186,78 +1217,63 @@ export const ReviewPanel = memo(function ReviewPanel({
               }}
             >
               <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  className="flex h-7 max-w-52 min-w-0 shrink items-center gap-1 rounded-md border border-border/50 bg-transparent px-2 text-xs font-medium text-foreground hover:bg-sidebar-row-fill data-[state=open]:bg-sidebar-row-fill soft-ring focus-visible:soft-ring-active"
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="max-w-52 min-w-0 shrink"
                 >
                   <span className="min-w-0 truncate">{comparePillLabel}</span>
-                  <IconChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-                </button>
+                  <IconChevronDown />
+                </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="start"
                 side="bottom"
                 sideOffset={4}
-                className="w-60 overflow-visible p-1"
+                className="w-60"
               >
-                <DropdownMenuItem
-                  className="cursor-pointer gap-2"
-                  disabled={!current.isProjectWorkspace}
-                  onSelect={() => changeScope("branch")}
-                >
-                  <span className="font-medium">{t("changes.scope.all")}</span>
-                  {scope === "branch" && (
-                    <IconCheck className="ml-auto size-3.5 text-info" />
-                  )}
-                  <span
-                    className={
-                      "truncate text-2xs text-muted-foreground" +
-                      (scope === "branch" ? "" : " ml-auto")
-                    }
+                <DropdownMenuRadioGroup value={scope}>
+                  <DropdownMenuRadioItem
+                    value="branch"
+                    disabled={!current.isProjectWorkspace}
+                    onSelect={() => changeScope("branch")}
                   >
-                    {t("changes.compare.vsBase", { base: effectiveBase })}
-                  </span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="cursor-pointer gap-2"
-                  disabled={!current.isProjectWorkspace}
-                  onSelect={() => changeScope("uncommitted")}
-                >
-                  <span>{t("changes.scope.uncommitted")}</span>
-                  {scope === "uncommitted" && (
-                    <IconCheck className="ml-auto size-3.5 text-info" />
-                  )}
-                  <span
-                    className={
-                      "text-2xs text-muted-foreground" +
-                      (scope === "uncommitted" ? "" : " ml-auto")
-                    }
+                    <span className="font-medium">
+                      {t("changes.scope.all")}
+                    </span>
+                    <span className="ml-auto truncate text-xs text-muted-foreground">
+                      {t("changes.compare.vsBase", { base: effectiveBase })}
+                    </span>
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem
+                    value="uncommitted"
+                    disabled={!current.isProjectWorkspace}
+                    onSelect={() => changeScope("uncommitted")}
                   >
-                    {t("changes.compare.uncommittedHint")}
-                  </span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  className="cursor-pointer gap-2"
-                  onSelect={() => changeScope("lastTurn")}
-                >
-                  <span>{t("changes.scope.lastTurn")}</span>
-                  {scope === "lastTurn" && (
-                    <IconCheck className="ml-auto size-3.5 text-info" />
-                  )}
-                </DropdownMenuItem>
+                    <span>{t("changes.scope.uncommitted")}</span>
+                    <span className="ml-auto text-xs text-muted-foreground">
+                      {t("changes.compare.uncommittedHint")}
+                    </span>
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem
+                    value="lastTurn"
+                    onSelect={() => changeScope("lastTurn")}
+                  >
+                    {t("changes.scope.lastTurn")}
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger
-                    className="cursor-pointer text-sm"
                     disabled={!current.isProjectWorkspace}
                   >
-                    <span className="flex-1">{t("changes.scope.commit")}</span>
+                    {t("changes.scope.commit")}
                   </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="w-80 p-1">
+                  <DropdownMenuSubContent className="w-80">
                     {referenceStatus.loading && !state.references ? (
-                      <div className="flex items-center justify-center gap-2 px-3 py-4 text-xs text-muted-foreground">
-                        <IconLoader2 className="size-3.5 animate-spin" />
-                        {t("changes.git.loadingReferences")}
-                      </div>
+                      <LoadingRow
+                        label={t("changes.git.loadingReferences")}
+                        className="px-3 py-4"
+                      />
                     ) : referenceStatus.failed && !state.references ? (
                       <p className="px-3 py-4 text-center text-xs text-muted-foreground">
                         {t("changes.git.referencesLoadFailed")}
@@ -1266,15 +1282,15 @@ export const ReviewPanel = memo(function ReviewPanel({
                       commits.map((value) => (
                         <DropdownMenuItem
                           key={value.id}
-                          className="cursor-pointer gap-3 py-1.5"
+                          className="gap-3"
                           onSelect={() =>
                             changeScope("commit", { commit: value.id })
                           }
                         >
-                          <span className="min-w-0 flex-1 truncate text-xs text-foreground">
+                          <span className="min-w-0 flex-1 truncate">
                             {value.subject}
                           </span>
-                          <span className="shrink-0 text-2xs text-muted-foreground">
+                          <span className="shrink-0 text-xs text-muted-foreground">
                             {formatCommitTime(value.authoredAt)}
                           </span>
                         </DropdownMenuItem>
@@ -1289,60 +1305,51 @@ export const ReviewPanel = memo(function ReviewPanel({
                 <DropdownMenuSeparator />
                 <DropdownMenuSub>
                   <DropdownMenuSubTrigger
-                    className="cursor-pointer gap-1.5 text-sm"
                     disabled={!current.isProjectWorkspace}
                   >
-                    <span className="flex-1">{t("changes.compare.compareAgainst")}</span>
-                    <span className="max-w-28 truncate text-2xs text-muted-foreground">
+                    <span className="flex-1">
+                      {t("changes.compare.compareAgainst")}
+                    </span>
+                    <span className="max-w-28 truncate text-xs text-muted-foreground">
                       {effectiveBase}
                     </span>
                   </DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent className="flex w-64 flex-col overflow-hidden p-0">
-                    <div className="flex items-center gap-2 border-b border-border/60 px-2.5 py-1.5">
-                      <IconSearch className="size-3.5 shrink-0 text-muted-foreground" />
-                      <Input
-                        value={branchSearch}
-                        onChange={(event) => setBranchSearch(event.target.value)}
-                        aria-label={t("changes.git.searchBranches")}
-                        placeholder={t("changes.git.searchBranches")}
-                        className="h-7 border-0 bg-transparent px-0 py-0 text-xs shadow-none focus-visible:ring-0"
-                        onKeyDown={(event) => event.stopPropagation()}
-                      />
-                    </div>
-                    <div className="max-h-60 overflow-y-auto p-1">
+                  <DropdownMenuSubContent className="w-64">
+                    <SearchInput
+                      value={branchSearch}
+                      onValueChange={setBranchSearch}
+                      aria-label={t("changes.git.searchBranches")}
+                      placeholder={t("changes.git.searchBranches")}
+                      containerClassName="mb-1.5"
+                      onKeyDown={(event) => event.stopPropagation()}
+                    />
+                    <div className="max-h-60 overflow-y-auto">
                       {referenceStatus.loading && !state.references ? (
-                        <div className="flex items-center justify-center gap-2 px-2 py-3 text-2xs text-muted-foreground">
-                          <IconLoader2 className="size-3.5 animate-spin" />
-                          {t("changes.git.loadingReferences")}
-                        </div>
+                        <LoadingRow
+                          label={t("changes.git.loadingReferences")}
+                          className="px-3 py-4"
+                        />
                       ) : branches.length ? (
-                        branches.map((branch) => {
-                          const isCurrent = branch === effectiveBase;
-                          const isDefault = branch === defaultBranchName;
-                          return (
-                            <DropdownMenuItem
+                        <DropdownMenuRadioGroup value={effectiveBase}>
+                          {branches.map((branch) => (
+                            <DropdownMenuRadioItem
                               key={branch}
-                              className="cursor-pointer gap-2 text-xs"
-                              onSelect={() =>
-                                changeScope("branch", { branch })
-                              }
+                              value={branch}
+                              onSelect={() => changeScope("branch", { branch })}
                             >
                               <span className="min-w-0 flex-1 truncate">
                                 {branch}
                               </span>
-                              {isCurrent && (
-                                <IconCheck className="size-3.5 shrink-0 text-info" />
-                              )}
-                              {isDefault && (
-                                <span className="shrink-0 text-2xs text-muted-foreground">
+                              {branch === defaultBranchName && (
+                                <Badge>
                                   {t("changes.compare.defaultBadge")}
-                                </span>
+                                </Badge>
                               )}
-                            </DropdownMenuItem>
-                          );
-                        })
+                            </DropdownMenuRadioItem>
+                          ))}
+                        </DropdownMenuRadioGroup>
                       ) : (
-                        <p className="px-2 py-3 text-center text-2xs text-muted-foreground">
+                        <p className="px-3 py-4 text-center text-xs text-muted-foreground">
                           {t("changes.git.noMatchingBranches")}
                         </p>
                       )}
@@ -1355,14 +1362,11 @@ export const ReviewPanel = memo(function ReviewPanel({
             {/* 极简文件计数 + HoverCard（变更统计概览与快速文件跳转） */}
             <HoverCard openDelay={180} closeDelay={140}>
               <HoverCardTrigger asChild>
-                <button
-                  type="button"
-                  className="inline-flex h-7 shrink-0 items-center whitespace-nowrap rounded-full px-1.5 text-xs text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground"
-                >
+                <Button variant="ghost" size="sm" className="shrink-0">
                   <span className="tabular-nums">
                     {t("changes.compare.fileCount", { count: n(count) })}
                   </span>
-                </button>
+                </Button>
               </HoverCardTrigger>
               <HoverCardContent
                 align="start"
@@ -1373,16 +1377,9 @@ export const ReviewPanel = memo(function ReviewPanel({
                   <span className="font-medium text-foreground">
                     {t("changes.compare.overviewTitle")}
                   </span>
-                  <span className="tabular-nums text-2xs">
-                    <span className="font-medium text-success">
-                      +{n(stats.added)}
-                    </span>
-                    <span className="ml-1.5 font-medium text-destructive">
-                      −{n(stats.removed)}
-                    </span>
-                  </span>
+                  <DiffStat added={stats.added} removed={stats.removed} />
                 </div>
-                <div className="space-y-1 border-b border-border/50 pb-2 text-2xs text-muted-foreground">
+                <div className="space-y-1 border-b border-border/50 pb-2 text-xs text-muted-foreground">
                   {!lastTurn && state.branch && (
                     <div className="flex justify-between gap-3">
                       <span>{t("changes.compare.currentBranch")}</span>
@@ -1416,11 +1413,14 @@ export const ReviewPanel = memo(function ReviewPanel({
                   )}
                   <div className="flex justify-between gap-3">
                     <span>{t("changes.compare.fileDistribution")}</span>
-                    <span className="tabular-nums text-foreground">
-                      {statusSummary.modified > 0 && `M ${n(statusSummary.modified)} `}
-                      {statusSummary.added > 0 && `A ${n(statusSummary.added)} `}
-                      {statusSummary.deleted > 0 && `D ${n(statusSummary.deleted)}`}
-                      {count === 0 && "0"}
+                    <span className="flex gap-2 tabular-nums text-foreground">
+                      {statusDistribution.length
+                        ? statusDistribution.map(([code, value]) => (
+                            <span key={code}>
+                              {code} {n(value)}
+                            </span>
+                          ))
+                        : "0"}
                     </span>
                   </div>
                   {draftComments.length > 0 && (
@@ -1434,47 +1434,34 @@ export const ReviewPanel = memo(function ReviewPanel({
                 </div>
                 {quickJumpList.length > 0 && (
                   <div className="space-y-1">
-                    <div className="text-3xs text-muted-foreground">
+                    <div className="text-xs text-muted-foreground">
                       {t("changes.compare.quickJump")}
                     </div>
                     <div className="max-h-44 space-y-0.5 overflow-y-auto">
                       {quickJumpList.map((entry) => {
                         const rel = displayPath(entry.path);
                         const itemStat = statsFor(entry);
-                        const itemCode = reviewStatusCode(entry.code);
                         return (
                           <button
                             key={entry.path}
                             type="button"
-                            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-2xs hover:bg-sidebar-row-fill"
+                            className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-xs hover:bg-sidebar-row-fill"
                             onClick={() =>
-                              onTreeSelect(
-                                controller?.absolute(entry.path) ?? entry.path,
-                              )
+                              onTreeSelect(absolutePath(entry.path))
                             }
                           >
-                            <FileTypeIcon name={fileName(entry.path)} />
+                            <FileTypeIcon name={displayFileName(entry.path)} />
                             <span className="min-w-0 flex-1 truncate text-foreground">
                               {splitShortPath(rel).name}
                             </span>
-                            {(itemStat.added > 0 || itemStat.removed > 0) ? (
-                              <span className="shrink-0 tabular-nums text-3xs">
-                                <span className="text-success">
-                                  +{n(itemStat.added)}
-                                </span>
-                                <span className="ml-1 text-destructive">
-                                  −{n(itemStat.removed)}
-                                </span>
-                              </span>
+                            {itemStat.added > 0 || itemStat.removed > 0 ? (
+                              <DiffStat
+                                added={itemStat.added}
+                                removed={itemStat.removed}
+                                className="shrink-0"
+                              />
                             ) : (
-                              <span
-                                className={
-                                  "shrink-0 text-3xs font-medium " +
-                                  reviewStatusTone(itemCode)
-                                }
-                              >
-                                {itemCode}
-                              </span>
+                              <StatusCode code={reviewStatusCode(entry.code)} />
                             )}
                           </button>
                         );
@@ -1494,7 +1481,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     className="page-toolbar-button"
                     aria-label={t("changes.compare.prevComment")}
                     onClick={() => jumpComment(-1)}
@@ -1510,7 +1497,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     className="page-toolbar-button"
                     aria-label={t("changes.compare.nextComment")}
                     onClick={() => jumpComment(1)}
@@ -1528,19 +1515,18 @@ export const ReviewPanel = memo(function ReviewPanel({
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-xs"
-                className={
-                  findOpen
-                    ? "bg-accent/60 text-foreground"
-                    : "page-toolbar-button"
-                }
+                size="icon-sm"
+                className="page-toolbar-button"
                 aria-label={t("changes.compare.findInChanges")}
                 aria-pressed={findOpen}
                 onClick={() => {
                   setFindOpen((prev) => {
                     const next = !prev;
                     if (!next) setFindQuery("");
-                    else requestAnimationFrame(() => findInputRef.current?.focus());
+                    else
+                      requestAnimationFrame(() =>
+                        findInputRef.current?.focus(),
+                      );
                     return next;
                   });
                 }}
@@ -1557,12 +1543,8 @@ export const ReviewPanel = memo(function ReviewPanel({
               <TooltipTrigger asChild>
                 <Button
                   variant="ghost"
-                  size="icon-xs"
-                  className={
-                    treeOpen
-                      ? "bg-accent/60 text-foreground"
-                      : "text-muted-foreground hover:text-foreground"
-                  }
+                  size="icon-sm"
+                  className="page-toolbar-button"
                   aria-label={treeToggleLabel}
                   aria-pressed={treeOpen}
                   onClick={() => panels.toggleReviewTree(scopeKey)}
@@ -1578,8 +1560,8 @@ export const ReviewPanel = memo(function ReviewPanel({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-xs"
-                className="text-muted-foreground hover:text-foreground data-[state=open]:bg-accent/60 data-[state=open]:text-foreground"
+                size="icon-sm"
+                className="page-toolbar-button"
                 aria-label={t("changes.header.reviewOptions")}
               >
                 <IconDots />
@@ -1589,138 +1571,86 @@ export const ReviewPanel = memo(function ReviewPanel({
               align="end"
               side="bottom"
               sideOffset={4}
-              className="w-56 p-1"
+              className="w-56"
             >
-              <DropdownMenuItem
-                className={MENU_ITEM}
-                onSelect={() => toggleOption("sideBySide")}
-              >
-                <span className="flex-1">{t("changes.options.sideBySide")}</span>
-                {options.sideBySide && <IconCheck className="size-3.5 text-info" />}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                className={MENU_ITEM}
-                onSelect={() => toggleOption("wordWrap")}
-              >
-                <span className="flex-1">{t("changes.options.wordWrap")}</span>
-                {options.wordWrap && <IconCheck className="size-3.5 text-info" />}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                className={MENU_ITEM}
-                onSelect={() => toggleOption("showWhitespace")}
-              >
-                <span className="flex-1">
-                  {t("changes.options.hideWhitespaceOption")}
-                </span>
-                {!options.showWhitespace && (
-                  <IconCheck className="size-3.5 text-info" />
-                )}
-              </DropdownMenuItem>
+              {optionItem("sideBySide", t("changes.options.sideBySide"))}
+              {optionItem("wordWrap", t("changes.options.wordWrap"))}
+              {/* 菜单文案是「隐藏空白」，与选项值 showWhitespace 相反。 */}
+              {optionItem(
+                "showWhitespace",
+                t("changes.options.hideWhitespaceOption"),
+                !options.showWhitespace,
+              )}
               <DropdownMenuSeparator />
               <DropdownMenuSub>
-                <DropdownMenuSubTrigger className="cursor-pointer text-sm">
-                  <span>{t("changes.options.moreSettings")}</span>
+                <DropdownMenuSubTrigger>
+                  {t("changes.options.moreSettings")}
                 </DropdownMenuSubTrigger>
-                <DropdownMenuSubContent className="w-56 p-1">
-                  <DropdownMenuItem
-                    className={MENU_ITEM}
-                    onSelect={() => toggleOption("wordDiffs")}
-                  >
-                    <span className="flex-1">
-                      {t("changes.options.enableWordDiffs")}
-                    </span>
-                    {options.wordDiffs && (
-                      <IconCheck className="size-3.5 text-info" />
-                    )}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className={MENU_ITEM}
-                    onSelect={() => toggleOption("loadFullFiles")}
-                  >
-                    <span className="flex-1">
-                      {t("changes.options.loadFullFiles")}
-                    </span>
-                    {options.loadFullFiles && (
-                      <IconCheck className="size-3.5 text-info" />
-                    )}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className={MENU_ITEM}
-                    onSelect={() => toggleOption("richPreview")}
-                  >
-                    <span className="flex-1">
-                      {t("changes.options.enableRichPreview")}
-                    </span>
-                    {options.richPreview && (
-                      <IconCheck className="size-3.5 text-info" />
-                    )}
-                  </DropdownMenuItem>
+                <DropdownMenuSubContent className="w-56">
+                  {optionItem(
+                    "wordDiffs",
+                    t("changes.options.enableWordDiffs"),
+                  )}
+                  {optionItem(
+                    "loadFullFiles",
+                    t("changes.options.loadFullFiles"),
+                  )}
+                  {optionItem(
+                    "richPreview",
+                    t("changes.options.enableRichPreview"),
+                  )}
                   <DropdownMenuSeparator />
-                  <DropdownMenuItem
-                    className={MENU_ITEM}
-                    onSelect={() => toggleOption("groupByFolder")}
-                  >
-                    <span className="flex-1">
-                      {t("changes.options.groupByFolder")}
-                    </span>
-                    {options.groupByFolder && (
-                      <IconCheck className="size-3.5 text-info" />
-                    )}
-                  </DropdownMenuItem>
-                  <DropdownMenuItem
-                    className={MENU_ITEM}
-                    onSelect={() => toggleOption("separateGenerated")}
-                  >
-                    <span className="flex-1">
-                      {t("changes.options.separateGenerated")}
-                    </span>
-                    {options.separateGenerated && (
-                      <IconCheck className="size-3.5 text-info" />
-                    )}
-                  </DropdownMenuItem>
+                  {optionItem(
+                    "groupByFolder",
+                    t("changes.options.groupByFolder"),
+                  )}
+                  {optionItem(
+                    "separateGenerated",
+                    t("changes.options.separateGenerated"),
+                  )}
                   <DropdownMenuSub>
-                    <DropdownMenuSubTrigger className="cursor-pointer text-sm">
-                      <span>{t("changes.options.fileListPosition")}</span>
+                    <DropdownMenuSubTrigger>
+                      {t("changes.options.fileListPosition")}
                     </DropdownMenuSubTrigger>
-                    <DropdownMenuSubContent className="w-36 p-1">
-                      {POSITION_CHOICES.map((choice) => (
-                        <DropdownMenuItem
-                          key={choice.value}
-                          className={MENU_ITEM}
-                          onSelect={() =>
-                            setOption("fileListPosition", choice.value)
-                          }
-                        >
-                          <span className="flex-1">{t(choice.labelKey)}</span>
-                          {options.fileListPosition === choice.value && (
-                            <IconCheck className="size-3.5 text-info" />
-                          )}
-                        </DropdownMenuItem>
-                      ))}
+                    <DropdownMenuSubContent>
+                      <DropdownMenuRadioGroup value={options.fileListPosition}>
+                        {POSITION_CHOICES.map((choice) => (
+                          <DropdownMenuRadioItem
+                            key={choice.value}
+                            value={choice.value}
+                            onSelect={() =>
+                              setOption("fileListPosition", choice.value)
+                            }
+                          >
+                            {t(choice.labelKey)}
+                          </DropdownMenuRadioItem>
+                        ))}
+                      </DropdownMenuRadioGroup>
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    className={MENU_ITEM}
                     disabled={!count || !controller}
                     onSelect={toggleAll}
                   >
-                    {shouldCollapseAll ? <IconFold /> : <IconArrowsMoveVertical />}
-                    <span>{collapseLabel}</span>
+                    {shouldCollapseAll ? (
+                      <IconFold />
+                    ) : (
+                      <IconArrowsMoveVertical />
+                    )}
+                    {collapseLabel}
                   </DropdownMenuItem>
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                className={MENU_ITEM}
-                disabled={manualRefresh || busy || !controller}
-                onSelect={() => void refresh()}
+                disabled={refreshing || !controller}
+                onSelect={refresh}
               >
-                <IconRefresh className={manualRefresh || busy ? "animate-spin" : ""} />
-                <span>{t("changes.header.refresh")}</span>
+                {refreshing ? <Spinner /> : <IconRefresh />}
+                {t("changes.header.refresh")}
               </DropdownMenuItem>
               <DropdownMenuItem
-                className={MENU_ITEM}
                 disabled={!count || !controller}
                 onSelect={() => void copyPatch()}
               >
@@ -1735,19 +1665,17 @@ export const ReviewPanel = memo(function ReviewPanel({
       <div className="relative flex min-h-0 flex-1">
         {/* 更改内查找浮条（⌘F 唤出） */}
         {findOpen && (
-          <div className="surface-card absolute right-3 top-2 z-30 flex w-64 items-center gap-1.5 rounded-lg border border-border bg-popover px-2.5 py-1.5 shadow-md">
-            <IconSearch className="size-3.5 shrink-0 text-muted-foreground" />
-            <input
+          <div className="popover-card absolute right-3 top-2 z-30 flex w-72 items-center gap-1.5 rounded-xl p-1.5">
+            <SearchInput
               ref={findInputRef}
-              type="text"
               value={findQuery}
-              onChange={(event) => setFindQuery(event.target.value)}
+              onValueChange={setFindQuery}
               placeholder={t("changes.compare.findPlaceholder")}
               aria-label={t("changes.compare.findInChanges")}
-              className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground"
+              containerClassName="min-w-0 flex-1"
             />
             {findQuery && (
-              <span className="shrink-0 text-3xs tabular-nums text-muted-foreground">
+              <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                 {n(filteredEntries.length)}/{n(entries.length)}
               </span>
             )}
@@ -1760,7 +1688,7 @@ export const ReviewPanel = memo(function ReviewPanel({
                 setFindQuery("");
               }}
             >
-              <IconX className="size-3" />
+              <IconX />
             </Button>
           </div>
         )}
@@ -1780,17 +1708,15 @@ export const ReviewPanel = memo(function ReviewPanel({
           if (!open) setDiscard(null);
         }}
       >
-        <DialogContent className="max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t("changes.git.discardTitle")}</DialogTitle>
             <DialogDescription>
-              <span className="block">
-                {t("changes.git.discardDescription", {
-                  path: discard
-                    ? displayFilePath(discard.path, { cwd: current.cwd })
-                    : "",
-                })}
-              </span>
+              {t("changes.git.discardDescription", {
+                path: discard
+                  ? displayFilePath(discard.path, { cwd: current.cwd })
+                  : "",
+              })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -1851,6 +1777,7 @@ const ReviewTreeSlot = memo(function ReviewTreeSlot({
   );
   return (
     <ReviewTree
+      key={cwd}
       cwd={cwd}
       open={open}
       visible={visible}
@@ -1872,28 +1799,29 @@ const ReviewTreeSlot = memo(function ReviewTreeSlot({
 
 function HoverAction({
   label,
-  className = "",
+  disabled,
   onClick,
   children,
 }: {
   label: string;
-  className?: string;
+  disabled?: boolean;
   onClick(): void;
   children: ReactNode;
 }) {
   return (
-    <button
-      type="button"
+    <Button
+      variant="ghost"
+      size="icon-xs"
       title={label}
       aria-label={label}
-      className={HOVER_ACTION + className}
+      disabled={disabled}
       onClick={(event) => {
         event.stopPropagation();
         onClick();
       }}
     >
       {children}
-    </button>
+    </Button>
   );
 }
 
@@ -1935,8 +1863,9 @@ const ReviewFile = memo(function ReviewFile({
     context = controller?.context,
     lastTurn = context?.scope === "lastTurn",
     preview = contents?.preview ?? versionPreview(contents?.versions),
-    [previewFailed, setPreviewFailed] = useState(false);
-  useEffect(() => setPreviewFailed(false), [preview?.base64, preview?.mimeType]);
+    // 记录加载失败的预览内容：内容变化后自然不再视为失败。
+    [failedPreview, setFailedPreview] = useState<string>(),
+    previewFailed = !!preview && failedPreview === preview.base64;
   const richPreview = options.richPreview && !previewFailed;
   const full = contents?.texts.kind === "text";
   const diffOptions = useMemo(
@@ -1953,28 +1882,22 @@ const ReviewFile = memo(function ReviewFile({
         {t("changes.diff.unavailable")}
       </p>
     ) : (
-      <div className="mx-2 my-1 rounded-md bg-destructive/8 px-2.5 py-2 text-xs text-destructive">
-        {errorMessage || t("changes.git.operationFailed")}
-      </div>
+      <Notice
+        tone="danger"
+        title={errorMessage || t("changes.git.operationFailed")}
+        className="mx-2 my-1"
+      />
     );
   if (!contents)
-    return (
-      <div
-        role="status"
-        className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground"
-      >
-        <IconLoader2 className="size-3.5 animate-spin" />
-        {t("changes.diff.loading")}
-      </div>
-    );
+    return <LoadingRow label={t("changes.diff.loading")} className="py-5" />;
   if (richPreview && preview?.mimeType.startsWith("image/"))
     return (
       <div className="flex justify-center px-3 py-2">
         <img
           src={`data:${preview.mimeType};base64,${preview.base64}`}
           alt={t("changes.diff.previewAlt", { path: entry.path })}
-          className="max-h-[28rem] max-w-full rounded-md object-contain"
-          onError={() => setPreviewFailed(true)}
+          className="max-h-112 max-w-full rounded-md object-contain"
+          onError={() => setFailedPreview(preview.base64)}
         />
       </div>
     );
@@ -1985,7 +1908,7 @@ const ReviewFile = memo(function ReviewFile({
           data={`data:application/pdf;base64,${preview.base64}`}
           type="application/pdf"
           className="h-96 w-full rounded-md border border-border/50"
-          onError={() => setPreviewFailed(true)}
+          onError={() => setFailedPreview(preview.base64)}
         >
           <p className="py-4 text-center text-xs text-muted-foreground">
             {t("changes.diff.previewFailed")}
@@ -2001,9 +1924,7 @@ const ReviewFile = memo(function ReviewFile({
   return (
     <DiffContent
       path={controller?.absolute(entry.path) ?? entry.path}
-      leftPath={
-        entry.oldPath ? controller?.absolute(entry.oldPath) : undefined
-      }
+      leftPath={entry.oldPath ? controller?.absolute(entry.oldPath) : undefined}
       before={fullTexts?.before ?? null}
       after={fullTexts?.after ?? null}
       diff={contents.diff}

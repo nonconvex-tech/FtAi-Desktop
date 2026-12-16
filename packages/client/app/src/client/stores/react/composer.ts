@@ -762,9 +762,6 @@ export function createComposer(
       setText(id, value, skills)
       return value.length
     },
-    applyContent(id: string, value: string, skills: ChatSkill[]) {
-      return setText(id, value, skills)
-    },
     setGoal(id: string, active: boolean) {
       return update(id, { draftGoal: active || undefined })
     },

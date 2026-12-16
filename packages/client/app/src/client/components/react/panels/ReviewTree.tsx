@@ -1,16 +1,27 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentPropsWithoutRef,
+  type ReactNode,
+} from "react";
 import {
   IconChevronRight,
   IconFolder,
   IconFolderOpen,
-  IconLoader2,
 } from "@tabler/icons-react";
+import { cn } from "@/lib/utils";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { isAuxiliaryChangePath } from "@/lib/change-view-options";
 import { createColumnResize } from "@/lib/column-resize";
 import { displayFilePath } from "@/lib/path-display";
 import { reviewStatusTone, reviewTreeRows } from "@/lib/review-tree";
 import { ColResizeHandle } from "../ui/ColResizeHandle";
+import { Spinner } from "../ui/Spinner";
+import { StatusDot } from "../ui/StatusDot";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { LoadMoreSentinel } from "./LoadMoreSentinel";
 
@@ -21,12 +32,102 @@ const MIN_WIDTH = 150,
   CONTENT_RESERVE = 240,
   COLLAPSE_THRESHOLD = 120;
 
+// 行内缩进：基础留白、每级目录缩进，以及文件行为对齐目录行文字而让出的箭头槽位（箭头 12 + 间距 6）。
+const ROW_INDENT = 4,
+  DEPTH_INDENT = 12,
+  CHEVRON_SLOT = 18,
+  FLAT_INDENT = 8;
+
 /** 文件名拆成主体与扩展名：主体尾部省略，扩展名（文件类型）始终可见。 */
-function splitFileName(name: string) {
-  const dot = name.lastIndexOf(".");
-  return dot <= 0
-    ? { stem: name, suffix: "" }
-    : { stem: name.slice(0, dot), suffix: name.slice(dot) };
+function FileName({ name }: { name: string }) {
+  const dot = name.lastIndexOf("."),
+    stem = dot <= 0 ? name : name.slice(0, dot),
+    suffix = dot <= 0 ? "" : name.slice(dot);
+  return (
+    <span className="flex min-w-0 items-baseline">
+      <span className="truncate">{stem}</span>
+      {suffix && <span className="shrink-0">{suffix}</span>}
+    </span>
+  );
+}
+
+/** 文件状态字母（A/M/D…），颜色由状态决定；位置由调用处用 className 声明。 */
+export function StatusCode({
+  code,
+  className,
+}: {
+  code: string;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "shrink-0 text-xs font-medium",
+        reviewStatusTone(code),
+        className,
+      )}
+    >
+      {code}
+    </span>
+  );
+}
+
+/** 折叠组、目录与文件头共用的展开箭头。 */
+export function ExpandChevron({ expanded }: { expanded: boolean }) {
+  return (
+    <IconChevronRight
+      className={cn(
+        "size-3 shrink-0 text-tertiary transition-transform",
+        expanded && "rotate-90",
+      )}
+    />
+  );
+}
+
+/** 面板内的加载提示行；上下留白由调用处声明。 */
+export function LoadingRow({
+  label,
+  className,
+}: {
+  label: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      role="status"
+      className={cn(
+        "flex items-center justify-center gap-2 text-xs text-muted-foreground",
+        className,
+      )}
+    >
+      <Spinner />
+      {label}
+    </div>
+  );
+}
+
+/** 文件列表、目录树与折叠组头共用的行：容器提供左右留白，行自身占满宽度。 */
+function TreeRow({
+  highlighted = false,
+  indent,
+  ...props
+}: Omit<ComponentPropsWithoutRef<"button">, "style"> & {
+  highlighted?: boolean;
+  indent: number;
+}) {
+  return (
+    <button
+      type="button"
+      {...props}
+      style={{ paddingLeft: indent }}
+      className={cn(
+        "flex h-7 w-full min-w-0 items-center gap-1.5 rounded-lg pr-2 text-xs focus-ring",
+        highlighted
+          ? "bg-sidebar-row-fill-strong font-medium text-foreground"
+          : "text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground",
+      )}
+    />
+  );
 }
 
 /**
@@ -76,12 +177,8 @@ export const ReviewTree = memo(function ReviewTree({
     [measuredWidth, setMeasuredWidth] = useState(0),
     [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set()),
     [auxiliaryOpen, setAuxiliaryOpen] = useState(false),
-    // 树内高亮与查看内容解耦：目录点击只移动高亮；外部选中变化时回同步
-    [highlight, setHighlight] = useState(selectedPath),
     visibleRef = useRef(visible);
   visibleRef.current = visible;
-  useEffect(() => setHighlight(selectedPath), [selectedPath]);
-  useEffect(() => setCollapsed(new Set()), [cwd]);
   useEffect(() => {
     if (providedPanelWidth !== undefined) return;
     const parent = outer.current?.parentElement;
@@ -122,7 +219,10 @@ export const ReviewTree = memo(function ReviewTree({
 
   const { primaryEntries, auxiliaryEntries } = useMemo(() => {
     if (!separateGenerated) {
-      return { primaryEntries: entries, auxiliaryEntries: [] as typeof entries };
+      return {
+        primaryEntries: entries,
+        auxiliaryEntries: [] as typeof entries,
+      };
     }
     const primary: { path: string; code: string }[] = [];
     const auxiliary: { path: string; code: string }[] = [];
@@ -152,69 +252,44 @@ export const ReviewTree = memo(function ReviewTree({
       const parts = rel.split("/");
       const file = parts.pop() ?? rel;
       const parentDir = parts.join("/");
-      const name = splitFileName(file);
       return (
-        <button
+        <TreeRow
           key={entry.path}
-          type="button"
           title={rel}
           data-path={entry.path}
-          className={
-            "mx-1.5 flex h-7 w-[calc(100%-0.75rem)] min-w-0 items-center gap-1.5 rounded-lg px-2 text-xs soft-ring focus-visible:soft-ring-active " +
-            (entry.path === highlight
-              ? "bg-sidebar-row-fill-strong font-medium text-foreground"
-              : "text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground")
-          }
-          onClick={() => {
-            setHighlight(entry.path);
-            onSelect(entry.path);
-          }}
+          highlighted={entry.path === selectedPath}
+          indent={FLAT_INDENT}
+          onClick={() => onSelect(entry.path)}
         >
           <FileTypeIcon name={file} />
-          <span className="min-w-0 truncate">{name.stem}</span>
-          {name.suffix && (
-            <span className="-ml-1.5 shrink-0">{name.suffix}</span>
-          )}
+          <FileName name={file} />
           {parentDir && (
-            <span className="min-w-0 flex-1 truncate text-right text-3xs text-muted-foreground/55">
+            <span className="min-w-0 flex-1 truncate text-right text-xs text-tertiary">
               {parentDir}
             </span>
           )}
-          {entry.code && (
-            <span
-              className={
-                "ml-auto shrink-0 pl-1 text-2xs font-medium " +
-                reviewStatusTone(entry.code)
-              }
-            >
-              {entry.code}
-            </span>
-          )}
-        </button>
+          {entry.code && <StatusCode code={entry.code} className="ml-auto" />}
+        </TreeRow>
       );
     });
   }
 
   function renderTreeList(rows: ReturnType<typeof reviewTreeRows>) {
     return rows.map((row) => {
-      const name = splitFileName(row.name),
-        expanded = row.directory && !collapsed.has(row.path);
+      const expanded = row.directory && !collapsed.has(row.path);
       return (
-        <button
+        <TreeRow
           key={row.path}
-          type="button"
           title={row.name}
           data-path={row.path}
           aria-expanded={row.directory ? expanded : undefined}
-          className={
-            "mx-1.5 flex h-7 w-[calc(100%-0.75rem)] min-w-0 items-center gap-1.5 rounded-lg pr-2 text-xs soft-ring focus-visible:soft-ring-active " +
-            (row.path === highlight
-              ? "bg-sidebar-row-fill-strong font-medium text-foreground"
-              : "text-muted-foreground hover:bg-sidebar-row-fill hover:text-foreground")
+          highlighted={row.path === selectedPath}
+          indent={
+            ROW_INDENT +
+            row.depth * DEPTH_INDENT +
+            (row.directory ? 0 : CHEVRON_SLOT)
           }
-          style={{ paddingLeft: 4 + row.depth * 12 }}
           onClick={() => {
-            setHighlight(row.path);
             if (!row.directory) {
               onSelect(row.path);
               return;
@@ -228,12 +303,7 @@ export const ReviewTree = memo(function ReviewTree({
         >
           {row.directory ? (
             <>
-              <IconChevronRight
-                className={
-                  "size-3 shrink-0 text-muted-foreground/60 " +
-                  (expanded ? "rotate-90" : "")
-                }
-              />
+              <ExpandChevron expanded={expanded} />
               {expanded ? (
                 <IconFolderOpen className="size-3.5 shrink-0 text-muted-foreground" />
               ) : (
@@ -241,30 +311,15 @@ export const ReviewTree = memo(function ReviewTree({
               )}
             </>
           ) : (
-            <>
-              <span className="size-3 shrink-0" />
-              <FileTypeIcon name={row.name} />
-            </>
+            <FileTypeIcon name={row.name} />
           )}
-          <span className="min-w-0 truncate">{name.stem}</span>
-          {name.suffix && (
-            <span className="-ml-1.5 shrink-0">{name.suffix}</span>
-          )}
+          <FileName name={row.name} />
           {row.code ? (
-            <span
-              className={
-                "ml-auto shrink-0 pl-1.5 text-2xs font-medium " +
-                reviewStatusTone(row.code)
-              }
-            >
-              {row.code}
-            </span>
+            <StatusCode code={row.code} className="ml-auto" />
           ) : (
-            row.directory && (
-              <span className="ml-auto size-1.5 shrink-0 rounded-full bg-info/70" />
-            )
+            row.directory && <StatusDot tone="info" className="ml-auto" />
           )}
-        </button>
+        </TreeRow>
       );
     });
   }
@@ -288,39 +343,32 @@ export const ReviewTree = memo(function ReviewTree({
           onPointerUp={resize.finishResize}
           onPointerCancel={resize.finishResize}
         />
-        <div
-          ref={scroll}
-          className="min-h-0 flex-1 overflow-auto py-1"
-        >
+        <div ref={scroll} className="min-h-0 flex-1 overflow-auto px-1.5 py-1">
           {loading && !hasAny ? (
-            <div className="flex items-center justify-center gap-2 py-6 text-xs text-muted-foreground">
-              <IconLoader2 className="size-3.5 animate-spin" />
-              {t("sidePanel.fileTree.loading")}
-            </div>
+            <LoadingRow
+              label={t("sidePanel.fileTree.loading")}
+              className="py-6"
+            />
           ) : (
             <>
-              {groupByFolder ? renderTreeList(primaryRows) : renderFlatList(primaryEntries)}
+              {groupByFolder
+                ? renderTreeList(primaryRows)
+                : renderFlatList(primaryEntries)}
               {auxiliaryEntries.length > 0 && (
-                <div className="mt-1.5 border-t border-border/40 pt-1">
-                  <button
-                    type="button"
+                <div className="-mx-1.5 mt-1.5 border-t border-border/40 px-1.5 pt-1">
+                  <TreeRow
                     aria-expanded={auxiliaryOpen}
-                    className="mx-1.5 flex h-6.5 w-[calc(100%-0.75rem)] items-center gap-1 rounded-md px-1.5 text-2xs text-muted-foreground/80 hover:bg-sidebar-row-fill hover:text-foreground"
+                    indent={ROW_INDENT}
                     onClick={() => setAuxiliaryOpen((v) => !v)}
                   >
-                    <IconChevronRight
-                      className={
-                        "size-3 shrink-0 transition-transform " +
-                        (auxiliaryOpen ? "rotate-90" : "")
-                      }
-                    />
+                    <ExpandChevron expanded={auxiliaryOpen} />
                     <span className="min-w-0 flex-1 truncate text-left">
                       {t("changes.compare.auxiliaryGroup")}
                     </span>
-                    <span className="shrink-0 tabular-nums text-3xs text-muted-foreground/60">
+                    <span className="shrink-0 tabular-nums text-xs text-tertiary">
                       {n(auxiliaryEntries.length)}
                     </span>
-                  </button>
+                  </TreeRow>
                   {auxiliaryOpen &&
                     (groupByFolder
                       ? renderTreeList(auxiliaryRows)

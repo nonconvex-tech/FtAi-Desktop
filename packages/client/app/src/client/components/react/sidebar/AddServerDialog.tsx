@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
-import { IconCheck, IconCopy, IconLoader2, IconServer } from '@tabler/icons-react'
+import { IconCheck, IconCopy, IconServer } from '@tabler/icons-react'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useShell } from '@/composables/react/useShell'
@@ -8,11 +8,14 @@ import { useManagedModelExtension } from '@/lib/managed-provider-registry'
 import { formatPairingCode } from '@/lib/remote-device-status'
 import { DeviceProblem } from '../remote/DeviceStatus'
 import type { ReactApplication } from '@/stores/react/application'
-import { NO_REMOTE_DEVICES } from '@/composables/react/useSessionStates'
+import { cn } from '@/lib/utils'
+import { useRemoteDevicesState } from '@/composables/react/useSessionStates'
 import type { ServerSetup, ServerSetupNotice } from '@/stores/react/server-setup'
 import type { ReactShell } from '@/stores/react/shell'
 import { DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/Dialog'
 import { Button } from '../ui/Button'
+import { Notice } from '../ui/Notice'
+import { Spinner } from '../ui/Spinner'
 import { Switch } from '../ui/Switch'
 
 /**
@@ -29,7 +32,7 @@ export function AddServerContent({ app, shell }: { app: ReactApplication; shell:
     return () => created?.dispose()
   }, [app])
   return (
-    <DialogContent className="max-w-lg">
+    <DialogContent size="lg">
       <DialogHeader>
         <DialogTitle>{t('sidebar.remoteDevices.server.title')}</DialogTitle>
         <DialogDescription>{t('sidebar.remoteDevices.server.description')}</DialogDescription>
@@ -43,19 +46,35 @@ export function AddServerContent({ app, shell }: { app: ReactApplication; shell:
  * 「设备」专属页内嵌的「添加 Linux 服务器」向导：复用同一套步骤与托管凭据共享逻辑，但由 `application.serverSetup` 保活，
  * 切换去首页或设置页后再切回不会丢掉这一轮进度。
  */
-export function ServerSetupPanel({
+export function ServerSetupPanel(props: {
+  onSwitchToAccountDevices?: () => void
+  onDoneReveal?: (serverId: string) => void
+}) {
+  const manager = useApplication().serverSetup
+  return manager ? <ActiveServerSetup manager={manager} {...props} /> : null
+}
+
+/** 在侧栏里展示刚添加的设备：回首页、展开侧栏并定位到它。 */
+function revealDevice(shell: ReactShell, serverId: string) {
+  shell.openHome()
+  if (!shell.layout.store.getState().open) shell.layout.setOpen(true)
+  shell.sidebar.revealDevice(serverId)
+}
+
+function ActiveServerSetup({
+  manager,
   onSwitchToAccountDevices,
   onDoneReveal,
 }: {
+  manager: NonNullable<ReactApplication['serverSetup']>
   onSwitchToAccountDevices?: () => void
   onDoneReveal?: (serverId: string) => void
 }) {
   const app = useApplication()
   const shell = useShell()
-  const manager = app.serverSetup
-  const active = useStore(manager?.store ?? NO_SERVER_SETUP, (state) => state.active)
+  const active = useStore(manager.store, (state) => state.active)
   useEffect(() => {
-    manager?.ensure()
+    manager.ensure()
   }, [manager])
   if (!active) return null
   return (
@@ -66,23 +85,12 @@ export function ServerSetupPanel({
       inline
       onAddListed={onSwitchToAccountDevices}
       onDoneReveal={(serverId) => {
-        manager?.cancel()
+        manager.cancel()
         if (onDoneReveal) onDoneReveal(serverId)
-        else {
-          shell.openHome()
-          if (!shell.layout.store.getState().open) shell.layout.setOpen(true)
-          shell.sidebar.revealDevice(serverId)
-        }
+        else revealDevice(shell, serverId)
       }}
     />
   )
-}
-
-const NO_SERVER_SETUP = {
-  getState: () => ({ active: null as ServerSetup | null }),
-  getInitialState: () => ({ active: null as ServerSetup | null }),
-  setState: () => {},
-  subscribe: () => () => {},
 }
 
 function ServerSteps({
@@ -102,7 +110,7 @@ function ServerSteps({
 }) {
   const { t } = useCoreMessages()
   const state = useStore(setup.store)
-  const device = useStore(app.remoteDevices?.store ?? NO_REMOTE_DEVICES, (s) =>
+  const device = useRemoteDevicesState(app, (s) =>
     s.devices.find((candidate) => candidate.serverId === state.serverId)
   )
   const [copied, setCopied] = useState<'idle' | 'copied' | 'failed'>('idle'),
@@ -133,7 +141,7 @@ function ServerSteps({
         <Step index={1} state={ran ? 'done' : 'active'} title={t('sidebar.remoteDevices.server.run')}>
           {phase === 'starting' && !failed && (
             <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <IconLoader2 className="size-3.5 animate-spin" aria-hidden />
+              <Spinner />
               {t('sidebar.remoteDevices.server.preparing')}
             </p>
           )}
@@ -141,26 +149,20 @@ function ServerSteps({
             <>
               <div className="server-setup-cmd">
                 <code className="min-w-0 flex-1 font-mono text-xs break-all text-foreground">{state.command}</code>
-                <Button variant="outline" size="xs" className="h-7 shrink-0 gap-1.5 px-2.5" onClick={() => void copy()}>
-                  {copied === 'copied' ? <IconCheck className="size-3.5" /> : <IconCopy className="size-3.5" />}
+                <Button variant="outline" size="sm" className="shrink-0" onClick={() => void copy()}>
+                  {copied === 'copied' ? <IconCheck /> : <IconCopy />}
                   {t(copied === 'copied' ? 'common.copied' : 'common.copy')}
                 </Button>
               </div>
               <span role="status" className="sr-only">{copied === 'copied' ? t('common.copied') : ''}</span>
-              {copied === 'failed' && <p role="alert" className="text-xs text-destructive">{t('sidebar.remoteDevices.server.copyFailed')}</p>}
+              {copied === 'failed' && <Notice tone="danger" title={t('sidebar.remoteDevices.server.copyFailed')} />}
               <p className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.runHint')}</p>
               {state.expiresAt !== null && <ExpiresIn at={state.expiresAt} />}
             </>
           )}
           {ran && <p className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.ran', { device: name })}</p>}
           {!inline && shares && remoteShare && !verified && (
-            <label className="flex items-center gap-3 rounded-xl border border-border/70 px-3.5 py-2.5">
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-medium text-foreground">{remoteShare.label()}</span>
-                <span className="block text-xs text-muted-foreground">{remoteShare.hint()}</span>
-              </span>
-              <Switch checked={state.shareKey} onCheckedChange={(value) => setup.setShareKey(value)} aria-label={remoteShare.label()} />
-            </label>
+            <ShareKeyRow remoteShare={remoteShare} checked={state.shareKey} onChange={(value) => setup.setShareKey(value)} />
           )}
         </Step>
         <Step index={2} state={verified ? 'done' : ran ? 'active' : 'pending'} title={t('sidebar.remoteDevices.server.verifyTitle')}>
@@ -176,7 +178,7 @@ function ServerSteps({
                   {state.expiresAt !== null && <ExpiresIn at={state.expiresAt} />}
                 </div>
               </div>
-              <Button variant="outline" size="sm" className="h-8 shrink-0 px-3" onClick={() => setup.reopenVerification()}>
+              <Button variant="outline" className="shrink-0" onClick={() => setup.reopenVerification()}>
                 {t('sidebar.remoteDevices.server.reopen')}
               </Button>
             </div>
@@ -187,7 +189,7 @@ function ServerSteps({
           {!verified && <p className="text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.connectPending')}</p>}
           {phase === 'online' && !failed && (
             <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <IconLoader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
+              <Spinner />
               {t('sidebar.remoteDevices.server.waitingOnline', { device: name })}
             </p>
           )}
@@ -206,46 +208,39 @@ function ServerSteps({
                 </span>
               ) : (
                 <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <IconLoader2 className="size-3.5 animate-spin" aria-hidden />
+                  <Spinner />
                   {t('sidebar.remoteDevices.connecting')}
                 </span>
               )}
             </div>
           )}
           {phase === 'done' && state.serverId && (
-            <div role="status" className="flex items-center gap-3 rounded-xl border border-success/25 bg-success/10 px-3.5 py-2.5">
-              <IconCheck className="size-5 shrink-0 text-success" aria-hidden />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium text-foreground">
-                  {t('sidebar.remoteDevices.server.doneTitle', { device: device?.name || name })}
-                </div>
-                <div className="text-xs text-muted-foreground">
-                  {state.sharedKey === 'stored' && remoteShare
-                    ? remoteShare.sharedNotice()
-                    : state.sharedKey === 'rejected' && remoteShare
-                      ? remoteShare.rejectedNotice()
-                      : t('sidebar.remoteDevices.server.doneHint')}
-                </div>
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="shrink-0"
-                onClick={() => {
-                  const serverId = state.serverId!
-                  if (onDoneReveal) {
-                    onDoneReveal(serverId)
-                    return
-                  }
-                  shell.sidebar.dismissDialog()
-                  shell.openHome()
-                  if (!shell.layout.store.getState().open) shell.layout.setOpen(true)
-                  shell.sidebar.revealDevice(serverId)
-                }}
-              >
-                {t('sidebar.remoteDevices.server.reveal')}
-              </Button>
-            </div>
+            <Notice
+              tone="success"
+              title={t('sidebar.remoteDevices.server.doneTitle', { device: device?.name || name })}
+              action={
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    const serverId = state.serverId!
+                    if (onDoneReveal) {
+                      onDoneReveal(serverId)
+                      return
+                    }
+                    shell.sidebar.dismissDialog()
+                    revealDevice(shell, serverId)
+                  }}
+                >
+                  {t('sidebar.remoteDevices.server.reveal')}
+                </Button>
+              }
+            >
+              {state.sharedKey === 'stored' && remoteShare
+                ? remoteShare.sharedNotice()
+                : state.sharedKey === 'rejected' && remoteShare
+                  ? remoteShare.rejectedNotice()
+                  : t('sidebar.remoteDevices.server.doneHint')}
+            </Notice>
           )}
         </Step>
       </ol>
@@ -257,23 +252,14 @@ function ServerSteps({
         <div className="space-y-4 p-5">
           {stepsContent}
           {state.stalled && !failed && (
-            <p role="status" className="flex items-center gap-1.5 text-xs text-warning" data-server-setup-stalled>
-              <IconLoader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
-              {t('sidebar.remoteDevices.server.stalled')}
-            </p>
+            <Notice tone="warning" title={t('sidebar.remoteDevices.server.stalled')} />
           )}
           {failed && (
             <FailedNotice app={app} shell={shell} setup={setup} notice={state.notice ?? 'failed'} onAddListed={onAddListed} />
           )}
         </div>
         {shares && remoteShare && !verified && (
-          <label className="flex cursor-pointer items-center justify-between gap-4 px-5 py-3.5">
-            <span className="min-w-0 flex-1">
-              <span className="settings-row-title block font-medium text-foreground">{remoteShare.label()}</span>
-              <span className="mt-0.5 block text-xs leading-5 text-muted-foreground">{remoteShare.hint()}</span>
-            </span>
-            <Switch checked={state.shareKey} onCheckedChange={(value) => setup.setShareKey(value)} aria-label={remoteShare.label()} />
-          </label>
+          <ShareKeyRow inline remoteShare={remoteShare} checked={state.shareKey} onChange={(value) => setup.setShareKey(value)} />
         )}
       </>
     )
@@ -283,10 +269,7 @@ function ServerSteps({
       {stepsContent}
       {/* 宿主一时连不上账号服务：服务器那边的进展这里暂时看不到，说一声，不当成失败 */}
       {state.stalled && !failed && (
-        <p role="status" className="flex items-center gap-1.5 text-xs text-warning" data-server-setup-stalled>
-          <IconLoader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />
-          {t('sidebar.remoteDevices.server.stalled')}
-        </p>
+        <Notice tone="warning" title={t('sidebar.remoteDevices.server.stalled')} />
       )}
       {failed ? (
         <FailedNotice app={app} shell={shell} setup={setup} notice={state.notice ?? 'failed'} onAddListed={onAddListed} />
@@ -295,6 +278,29 @@ function ServerSteps({
         ran && phase !== 'done' && <p className="border-t border-border/60 pt-3 text-xs text-muted-foreground">{t('sidebar.remoteDevices.server.closeHint')}</p>
       )}
     </>
+  )
+}
+
+/** 「把本机的模型密钥共享给这台服务器」的开关行；页内向导里它是设置卡片里的一行，弹窗里是独立的描边卡。 */
+function ShareKeyRow({
+  remoteShare,
+  checked,
+  onChange,
+  inline = false,
+}: {
+  remoteShare: { label(): string; hint(): string }
+  checked: boolean
+  onChange: (value: boolean) => void
+  inline?: boolean
+}) {
+  return (
+    <label className={cn('flex items-center gap-3', inline ? 'px-5 py-3.5' : 'rounded-xl border border-border/70 px-3.5 py-2.5')}>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-medium text-foreground">{remoteShare.label()}</span>
+        <span className="block text-xs text-muted-foreground">{remoteShare.hint()}</span>
+      </span>
+      <Switch checked={checked} onCheckedChange={onChange} aria-label={remoteShare.label()} />
+    </label>
   )
 }
 
@@ -321,12 +327,12 @@ function FailedNotice({
       <p role="alert" className="text-sm text-foreground">{t(`sidebar.remoteDevices.server.notices.${notice}`)}</p>
       <div className="flex flex-wrap gap-2">
         {notice === 'offline' && (
-          <Button size="sm" onClick={() => (onAddListed ? onAddListed() : shell.sidebar.openAddDevice())}>{t('sidebar.remoteDevices.server.addListed')}</Button>
+          <Button onClick={() => (onAddListed ? onAddListed() : shell.sidebar.openAddDevice())}>{t('sidebar.remoteDevices.server.addListed')}</Button>
         )}
         {notice === 'signedOut' && app.personalSettings && (
-          <Button size="sm" onClick={() => void app.personalSettings?.startLogin()}>{t('sidebar.remoteDevices.signIn')}</Button>
+          <Button onClick={() => void app.personalSettings?.startLogin()}>{t('sidebar.remoteDevices.signIn')}</Button>
         )}
-        <Button size="sm" variant={notice === 'offline' || notice === 'signedOut' ? 'outline' : 'default'} onClick={() => setup.restart()}>
+        <Button variant={notice === 'offline' || notice === 'signedOut' ? 'outline' : 'default'} onClick={() => setup.restart()}>
           {t('sidebar.remoteDevices.server.regenerate')}
         </Button>
       </div>

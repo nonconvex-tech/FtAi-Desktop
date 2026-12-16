@@ -62,132 +62,45 @@ export const FALLBACK_TABLER_ICONS: readonly Component[] = [
 ];
 
 /**
- * 语义化关键词探测（匹配特定命名时映射最贴切的图标）
+ * 名字关键词到图标：按行顺序取第一个命中的。只按整词匹配（名字按非字母数字切词），
+ * 所以 `sh` 不会命中 publish、`ai` 不会命中 ftai。
  */
+const KEYWORD_ICONS: readonly (readonly [Component, readonly string[]])[] = [
+  [IconGitPullRequest, ["review", "diff", "pr"]],
+  [IconGitBranch, ["git", "github", "gitlab"]],
+  [IconBox, ["docker", "container"]],
+  [IconBook, ["doc", "docs", "context7", "book", "guide"]],
+  [IconWorldSearch, ["search", "tavily", "exa", "google"]],
+  [IconDatabase, ["database", "sql", "postgres", "redis", "mongo"]],
+  [IconPalette, ["design", "ui", "figma", "frontend", "theme", "style"]],
+  [IconFlask, ["test", "testing", "playwright", "jest", "vitest"]],
+  [IconMessages, ["chat", "slack", "message", "discord"]],
+  [IconTerminal2, ["cli", "terminal", "shell", "bash", "sh"]],
+  [IconBolt, ["superpower", "bolt"]],
+  [IconPaperclip, ["paperclip", "attach"]],
+  [IconBrain, ["ai", "llm", "gpt", "claude", "model"]],
+  [IconShieldLock, ["security", "auth", "key", "token"]],
+  [IconTools, ["tool", "tools", "util", "utils", "helper"]],
+  [IconCloudUpload, ["cloud", "deploy", "aws", "server"]],
+  [IconCode, ["code", "lang", "ts", "js", "python"]],
+];
+
+/** 按名字里的整词猜图标；没有命中返回 null。 */
 export function detectSemanticIconByKeyword(name: string): Component | null {
-  const lower = (name || "").toLowerCase();
-  if (
-    lower.includes("review") ||
-    lower.includes("diff") ||
-    lower.includes("pr")
-  )
-    return IconGitPullRequest;
-  if (
-    lower.includes("git") ||
-    lower.includes("github") ||
-    lower.includes("gitlab")
-  )
-    return IconGitBranch;
-  if (lower.includes("docker") || lower.includes("container")) return IconBox;
-  if (
-    lower.includes("doc") ||
-    lower.includes("context7") ||
-    lower.includes("book") ||
-    lower.includes("guide")
-  )
-    return IconBook;
-  if (
-    lower.includes("search") ||
-    lower.includes("tavily") ||
-    lower.includes("exa") ||
-    lower.includes("google")
-  )
-    return IconWorldSearch;
-  if (
-    lower.includes("database") ||
-    lower.includes("sql") ||
-    lower.includes("postgres") ||
-    lower.includes("redis") ||
-    lower.includes("mongo")
-  )
-    return IconDatabase;
-  if (
-    lower.includes("design") ||
-    lower.includes("ui") ||
-    lower.includes("figma") ||
-    lower.includes("frontend") ||
-    lower.includes("theme") ||
-    lower.includes("style")
-  )
-    return IconPalette;
-  if (
-    lower.includes("test") ||
-    lower.includes("playwright") ||
-    lower.includes("jest") ||
-    lower.includes("vitest")
-  )
-    return IconFlask;
-  if (
-    lower.includes("chat") ||
-    lower.includes("slack") ||
-    lower.includes("message") ||
-    lower.includes("discord")
-  )
-    return IconMessages;
-  if (
-    lower.includes("cli") ||
-    lower.includes("terminal") ||
-    lower.includes("shell") ||
-    lower.includes("bash") ||
-    lower.includes("sh")
-  )
-    return IconTerminal2;
-  if (lower.includes("superpower") || lower.includes("bolt")) return IconBolt;
-  if (lower.includes("paperclip") || lower.includes("attach"))
-    return IconPaperclip;
-  if (
-    lower.includes("ai") ||
-    lower.includes("llm") ||
-    lower.includes("gpt") ||
-    lower.includes("claude") ||
-    lower.includes("model")
-  )
-    return IconBrain;
-  if (
-    lower.includes("security") ||
-    lower.includes("auth") ||
-    lower.includes("key") ||
-    lower.includes("token")
-  )
-    return IconShieldLock;
-  if (
-    lower.includes("tool") ||
-    lower.includes("util") ||
-    lower.includes("helper")
-  )
-    return IconTools;
-  if (
-    lower.includes("cloud") ||
-    lower.includes("deploy") ||
-    lower.includes("aws") ||
-    lower.includes("server")
-  )
-    return IconCloudUpload;
-  if (
-    lower.includes("code") ||
-    lower.includes("lang") ||
-    lower.includes("ts") ||
-    lower.includes("js") ||
-    lower.includes("python")
-  )
-    return IconCode;
-  return null;
+  const words = new Set((name || "").toLowerCase().split(/[^a-z0-9]+/));
+  return KEYWORD_ICONS.find(([, keywords]) => keywords.some((word) => words.has(word)))?.[0] ?? null;
 }
 
-/**
- * 计算插件默认回退的 Tabler 图标组件
- */
+/** 无图插件的回退图标：市场给的分类优先，其次按名字整词猜，最后按名字哈希在图标池里取一个。 */
 export function resolvePluginFallbackIcon(
   key: string,
   category?: string,
 ): Component {
-  const keywordMatch = detectSemanticIconByKeyword(key);
-  if (keywordMatch) return keywordMatch;
-
-  const normalizedCat = (category || "").toLowerCase().trim();
-  if (normalizedCat && CATEGORY_TABLER_ICONS[normalizedCat]) {
-    return CATEGORY_TABLER_ICONS[normalizedCat];
-  }
+  const categoryKey = (category || "").toLowerCase().trim();
+  // 分类来自市场，须只认自有键，避免 constructor 等原型属性被当成组件
+  if (Object.prototype.hasOwnProperty.call(CATEGORY_TABLER_ICONS, categoryKey)) return CATEGORY_TABLER_ICONS[categoryKey];
+  const keywordIcon = detectSemanticIconByKeyword(key);
+  if (keywordIcon) return keywordIcon;
 
   let hash = 0;
   for (const character of key || "") {

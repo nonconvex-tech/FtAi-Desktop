@@ -8,9 +8,13 @@ import {
   type StockIntradayPoint,
   tradingMinuteOf,
 } from "@ftai/market-data";
+import { shanghaiDay } from "../components/watchlist-financials.ts";
 
 /** 沪深一个交易日的分钟槽数（9:30–11:30、13:00–15:00，含开盘那一分钟）。 */
 export const INTRADAY_SLOTS = 241;
+/** 分时纵轴在最大偏离外留的余量比例；全程持平时用参考价的这个比例撑出纵轴，避免除零。 */
+const SPAN_PAD_RATIO = 1.08;
+const FLAT_SPAN_RATIO = 0.01;
 /** 日 K 大图的根数（约三个月）。 */
 export const KLINE_COUNT = 60;
 /** 小图日 K 每根占的宽度（px）：最窄 108px 放 16 根，小窗拉宽时按宽度多放，最多 KLINE_COUNT 根。 */
@@ -36,19 +40,9 @@ export function movingAverages(candles: readonly StockCandlestick[], count: numb
   ]));
 }
 
-const SHANGHAI_DATE_FORMATTER = new Intl.DateTimeFormat('en-US-u-ca-gregory-nu-latn', {
-  timeZone: 'Asia/Shanghai',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
 /** K 线所属的上海交易日 `YYYY-MM-DD`。 */
 export function candleTradeDate(candle: Pick<StockCandlestick, 'closeTimeMillis'>): string {
-  const parts = Object.fromEntries(
-    SHANGHAI_DATE_FORMATTER.formatToParts(candle.closeTimeMillis).map((part) => [part.type, part.value]),
-  );
-  return `${parts.year}-${parts.month}-${parts.day}`;
+  return shanghaiDay(candle.closeTimeMillis);
 }
 
 export interface IntradayPlot {
@@ -108,7 +102,7 @@ export function intradayPlot(
     ),
     slots: Math.max(points.length, INTRADAY_SLOTS),
     reference,
-    span: far > 0 ? far * 1.08 : reference * 0.01 || 1,
+    span: far > 0 ? far * SPAN_PAD_RATIO : reference * FLAT_SPAN_RATIO || 1,
   };
 }
 

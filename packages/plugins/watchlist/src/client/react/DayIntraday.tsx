@@ -29,7 +29,7 @@ import {
 } from "../lib/day-intraday-panel.ts";
 import { OptionBar } from "./Controls.tsx";
 import { useBlock, useEnvironment, useMessages } from "./context.tsx";
-import { Spinner } from "./status.tsx";
+import { BlockContent } from "./Charts.tsx";
 
 // 缩放热区贴着面板内缘：边 6px 宽、角 10px 见方，叠在内容之上（z-[1]），角压在两条边的端头上。
 const RESIZE_HANDLES: Record<ResizeEdge, string> = {
@@ -132,22 +132,14 @@ export function DayIntradayDialog({
         })
       : null;
   // 日期与星期分开格式化：合在一个 Intl 选项里中文会变成「2026年03月16日星期一」，标题要的是数字日期加星期。
-  const dateLabel = day
-      ? d(day.closeTimeMillis, {
-          timeZone: "Asia/Shanghai",
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-        })
-      : "",
+  const dateLabel = day ? formatDate(day.closeTimeMillis) : "",
     weekdayLabel = day
       ? d(day.closeTimeMillis, { timeZone: "Asia/Shanghai", weekday: "long" })
       : "";
-  const paneOptions = stockChartOptions.intradayPanes
-    .map((value) => ({
-      value,
-      label: t(`detail.intradayPanes.options.${value}`),
-    }));
+  const paneOptions = stockChartOptions.intradayPanes.map((value) => ({
+    value,
+    label: t(`detail.intradayPanes.options.${value}`),
+  }));
 
   const paneCount = panes.length,
     [rect, setRect] = useState<PanelRect>(() =>
@@ -268,70 +260,60 @@ export function DayIntradayDialog({
         </h2>
         <Button
           variant="ghost"
-          size="icon-2xs"
+          size="icon-xs"
           className="absolute right-1.5"
           aria-label={t("detail.dayIntraday.close")}
           onClick={onClose}
         >
-          <IconX className="size-3.5" aria-hidden="true" />
+          <IconX aria-hidden="true" />
         </Button>
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-1.5 px-2 pb-2 pt-1">
-        {block.status === "loading" ? (
-          <Spinner className="min-h-0 flex-1 justify-center" />
-        ) : block.status === "error" ? (
-          <div
-            role="alert"
-            className="flex min-h-0 flex-1 flex-col items-center justify-center"
-          >
-            <p className="text-xs text-destructive">{t("detail.error")}</p>
-            <Button variant="outline" size="xs" className="mt-2" onClick={retry}>
-              {t("detail.retry")}
-            </Button>
-          </div>
-        ) : block.status === "empty" || !block.data ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center text-xs text-muted-foreground">
-            {t("detail.dayIntraday.empty")}
-          </div>
-        ) : (
-          <>
-            <div className="flex min-h-0 flex-1">
-              <StockChart
-                series={{ kind: "intraday", points: block.data.points }}
-                previousClose={block.data.previousClose}
-                pricePrecision={pricePrecision}
-                showIntradayVwap={showVwap}
-                intradayVolumeBasePoints={block.data.volumeBasePoints}
-                intradayIndicatorCandles={block.data.indicatorCandles}
-                intradayPanes={panes}
-                intradayDays={block.data.days}
-                detail
-                volumePane
-                detailName={name}
-                detailPeriod=""
-                fill
-                description={t("detail.dayIntraday.description", {
-                  name,
-                  date: weekRange ?? dateLabel,
-                })}
-              />
-            </div>
-            {!!paneOptions.length && (
-              <div className="shrink-0">
-                <OptionBar
-                  label={t("detail.intradayPanes.label")}
-                  options={paneOptions}
-                  order={paneOrder}
-                  onOrder={onPaneOrder}
-                  selected={panes}
-                  onSelect={(value) =>
-                    onSelectPane(value as StockChartIntradayPane)
-                  }
+        <BlockContent
+          block={block}
+          retry={retry}
+          emptyText={t("detail.dayIntraday.empty")}
+        >
+          {(data) => (
+            <>
+              <div className="flex min-h-0 flex-1">
+                <StockChart
+                  series={{ kind: "intraday", points: data.points }}
+                  previousClose={data.previousClose}
+                  pricePrecision={pricePrecision}
+                  showIntradayVwap={showVwap}
+                  intradayVolumeBasePoints={data.volumeBasePoints}
+                  intradayIndicatorCandles={data.indicatorCandles}
+                  intradayPanes={panes}
+                  intradayDays={data.days}
+                  detail
+                  volumePane
+                  detailName={name}
+                  detailPeriod=""
+                  fill
+                  description={t("detail.dayIntraday.description", {
+                    name,
+                    date: weekRange ?? dateLabel,
+                  })}
                 />
               </div>
-            )}
-          </>
-        )}
+              {!!paneOptions.length && (
+                <div className="shrink-0">
+                  <OptionBar
+                    label={t("detail.intradayPanes.label")}
+                    options={paneOptions}
+                    order={paneOrder}
+                    onOrder={onPaneOrder}
+                    selected={panes}
+                    onSelect={(value) =>
+                      onSelectPane(value as StockChartIntradayPane)
+                    }
+                  />
+                </div>
+              )}
+            </>
+          )}
+        </BlockContent>
       </div>
       {(Object.keys(RESIZE_HANDLES) as ResizeEdge[]).map((edge) => (
         <div

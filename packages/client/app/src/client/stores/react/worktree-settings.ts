@@ -14,6 +14,12 @@ import {
 } from "@/lib/workspace";
 import { logger } from "@/lib/logger";
 
+const DEFAULT_KEEP_LIMIT = 15;
+const MIN_KEEP_LIMIT = 1;
+const MAX_KEEP_LIMIT = 500;
+// 无主工作树（没有任何会话绑定）自动清理前的宽限期
+const OWNERLESS_GRACE_MS = 60 * 60 * 1000;
+
 export function createWorktreeSettings(
   services: {
     worktree: typeof worktreeService;
@@ -29,7 +35,7 @@ export function createWorktreeSettings(
   const store = createStore(() => ({
     ready: false,
     autoCleanup: true,
-    keepLimit: 15,
+    keepLimit: DEFAULT_KEEP_LIMIT,
     saving: false,
     root: "",
     managed: [] as ManagedWorktree[],
@@ -65,7 +71,7 @@ export function createWorktreeSettings(
       try {
         const [autoCleanup, limit, root] = await Promise.all([
           services.persistence.get("worktree:auto-cleanup", true),
-          services.persistence.get("worktree:keep-limit", 15),
+          services.persistence.get("worktree:keep-limit", DEFAULT_KEEP_LIMIT),
           services.worktree.root().catch(() => ""),
         ]);
         // 会话解析目录时要认托管 worktree（插件建的、没有界面绑定的会话），根目录只在这里读
@@ -86,8 +92,8 @@ export function createWorktreeSettings(
   }
   function normalize(value: number) {
     return Number.isFinite(value)
-      ? Math.max(1, Math.min(500, Math.round(value)))
-      : 15;
+      ? Math.max(MIN_KEEP_LIMIT, Math.min(MAX_KEEP_LIMIT, Math.round(value)))
+      : DEFAULT_KEEP_LIMIT;
   }
   async function refresh() {
     if (disposed) return;
@@ -247,7 +253,7 @@ export function createWorktreeSettings(
           .map((item) => item.path),
       ),
       keepCount: store.getState().keepLimit,
-      ownerlessGraceMs: 3600000,
+      ownerlessGraceMs: OWNERLESS_GRACE_MS,
       nowMs: Date.now(),
     });
     for (const item of plan.candidates) {
@@ -355,21 +361,18 @@ export function createWorktreeSettings(
         });
     return quota;
   }
-  async function preference(
-    key: "autoCleanup" | "keepLimit",
-    value: boolean | number,
+  /** 偏好的共用保存流程：写持久化，写回 store，再按新配额补跑清理并刷新列表。 */
+  async function save<K extends "autoCleanup" | "keepLimit">(
+    key: K,
+    storageKey: string,
+    value: ReturnType<typeof store.getState>[K],
   ) {
     if (disposed || !store.getState().ready || store.getState().saving) return;
     store.setState({ saving: true, error: "" });
     try {
-      const actual =
-        key === "keepLimit" ? normalize(value as number) : value === true;
-      await services.persistence.set(
-        key === "keepLimit" ? "worktree:keep-limit" : "worktree:auto-cleanup",
-        actual,
-      );
+      await services.persistence.set(storageKey, value);
       if (disposed) return;
-      store.setState({ [key]: actual });
+      store.setState({ [key]: value });
       await enforce();
       if (!disposed) await refresh();
     } catch (error) {
@@ -381,13 +384,18 @@ export function createWorktreeSettings(
       if (!disposed) store.setState({ saving: false });
     }
   }
+  const setAutoCleanup = (value: boolean) =>
+    save("autoCleanup", "worktree:auto-cleanup", value);
+  const setKeepLimit = (value: number) =>
+    save("keepLimit", "worktree:keep-limit", normalize(value));
   return {
     store,
     connect,
     refresh,
     remove,
     enforce,
-    preference,
+    setAutoCleanup,
+    setKeepLimit,
     owners,
     dismissConfirm() {
       if (!store.getState().busyPath) store.setState({ confirm: null });

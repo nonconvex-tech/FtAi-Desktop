@@ -23,7 +23,6 @@ import {
   mergeCandlesticks,
   type createMarketData,
   type SecurityInfo,
-  type StockDescription,
   type StockDetail,
   type StockCandleAdjust,
   type StockCandlestick,
@@ -188,24 +187,26 @@ export function useBlock<T>(
   );
   const value = useSyncExternalStore(resource.subscribe, resource.getSnapshot),
     [committed, setCommitted] = useState("");
+  const load = (background: boolean) =>
+    resource.load((signal, isBackground) => latest.current(signal, isBackground), background);
   const retry = () => {
-    if (active) void resource.load((signal, background) => latest.current(signal, background));
+    if (active) void load(false);
   };
   /** 不切加载态重拉一次，失败保留已展示的数据。 */
   const refresh = () => {
-    if (active) void resource.load((signal, background) => latest.current(signal, background), true);
+    if (active) void load(true);
   };
   useEffect(() => {
     setCommitted(owner);
     resource.reset();
-    if (active) void resource.load((signal, background) => latest.current(signal, background));
+    if (active) void load(false);
     return () => resource.stop();
   }, [owner, active, resource]);
   const tick = useRef(state.pollTick);
   useEffect(() => {
     const due = typeof poll.current === "function" ? poll.current() : poll.current;
     if (tick.current !== state.pollTick && active && due)
-      void resource.load((signal, background) => latest.current(signal, background), true);
+      void load(true);
     tick.current = state.pollTick;
   }, [state.pollTick, active, resource]);
   return {
@@ -269,14 +270,10 @@ export function useSecurity(symbol: string) {
     }
     return { status: detail.block.status, data: { ...value, bids: book.bids, asks: book.asks, orderDiff: book.orderDiff } };
   }, [detail.block, info.block, quote]);
-  const descriptionBlock: Block<StockDescription> = useMemo(() => ({
-    status: description.block.status,
-    ...(description.block.data ? { data: description.block.data } : {}),
-  }), [description.block]);
   return {
     info: infoBlock,
     detail: detailBlock,
-    description: descriptionBlock,
+    description: description.block,
     // 界面上只有基础行情出错时才呈现重试按钮，若实时详情也处于失败态则一并重拉。
     retryInfo: () => {
       info.retry();
@@ -374,22 +371,21 @@ export function useSeries(
       }
       if (!fallback) return data.loadStockSeries(symbol, interval, signal);
       // 一日分时精度优先；主接口失败或空时才用一分钟 K 兜底，不掩盖原失败。
-      const [primary] = await Promise.allSettled([
-        data.loadStockSeries(symbol, interval, signal),
-      ]);
-      if (
-        primary.status === "fulfilled" &&
-        primary.value &&
-        !seriesEmpty(primary.value)
-      )
-        return primary.value;
+      let primary: Awaited<ReturnType<typeof data.loadStockSeries>> | null = null,
+        failure: { reason: unknown } | undefined;
+      try {
+        primary = await data.loadStockSeries(symbol, interval, signal);
+      } catch (reason) {
+        failure = { reason };
+      }
+      if (primary && !seriesEmpty(primary)) return primary;
       signal.throwIfAborted();
       const backup = await data
         .loadMultiDayIntradaySeries(symbol, 1, signal)
         .catch(() => null);
       if (backup && !seriesEmpty(backup)) return backup;
-      if (primary.status === "rejected") throw primary.reason;
-      return primary.value;
+      if (failure) throw failure.reason;
+      return primary;
     },
     { poll: true, empty: seriesEmpty, enabled },
   );

@@ -43,17 +43,9 @@ export const DETAIL_STOCK_OVERLAY_INDICATORS = [
   "ENE",
   "BOLL",
 ] as const;
-export const STOCK_INDICATORS = [
-  ...STOCK_MA_INDICATORS,
-  "BOLL",
-  "BBI",
-  "VOL",
-  "RSI",
-  "MACD",
-] as const;
 
 export type StockOverlayIndicator = typeof DETAIL_STOCK_OVERLAY_INDICATORS[number];
-export type StockIndicator = typeof STOCK_INDICATORS[number] | StockOverlayIndicator | StockPane;
+export type StockIndicator = typeof STOCK_MA_INDICATORS[number] | StockOverlayIndicator | StockPane;
 export const STOCK_CANDLE_RANGES = ["ytd", "1mo", "3mo", "6mo", "1y", "3y", "5y", "all"] as const;
 // 隐藏窗口只作为详情初始范围，不作为时间范围菜单的可选项。
 export type StockCandleRange = typeof STOCK_CANDLE_RANGES[number] | "recent60" | "recent180";
@@ -238,7 +230,7 @@ export type StockChartIndicator = StockIndicator;
 
 export interface StockIndicatorLine {
   indicator: StockChartIndicator;
-  line: "value" | "upper" | "middle" | "lower" | "dif" | "dea" | "histogram" | "rsi6" | "rsi12" | "rsi24" | "k" | "d" | "j" | "wr6" | "wr10" | "di1" | "di2" | "adx" | "adxr" | "ddd" | "ama";
+  line: "value" | "upper" | "middle" | "lower" | "dif" | "dea" | "histogram" | RsiLine | "k" | "d" | "j" | "wr6" | "wr10" | "di1" | "di2" | "adx" | "adxr" | "ddd" | "ama";
   values: IndicatorValues;
 }
 
@@ -289,15 +281,6 @@ export function calculateCandlestickAmplitudePercent(
   return Number.isFinite(result) ? result : null;
 }
 
-/** 主分栏与双击详情都使用 detail，只有显式启用的 K 线才显示完整摘要。 */
-export function isDedicatedCandlestickDetail(
-  detail: boolean,
-  expandedHeader: boolean,
-  seriesKind: "candlesticks" | "intraday",
-): boolean {
-  return detail && expandedHeader && seriesKind === "candlesticks";
-}
-
 /** 以当前流通股本估算历史 K 线换手率；成交量由手还原为股后再计算。 */
 export function calculateTurnoverRate(
   volumeLots: Decimal,
@@ -331,7 +314,8 @@ export function buildCandlestickAxisLabels(
 
 export type CandlestickAxisPeriod = "minute" | "day" | "week" | "month";
 
-const CANDLE_AXIS_DAY_MILLIS = 24 * 60 * 60 * 1000;
+const HOUR_MILLIS = 60 * 60 * 1000;
+const DAY_MILLIS = 24 * HOUR_MILLIS;
 
 /**
  * 从 candle 时间间隔推断横轴粒度；使用中位数可忽略周末、节假日等少量长间隔。
@@ -351,9 +335,9 @@ export function inferCandlestickAxisPeriod(
   if (gaps.length === 0) return "day";
 
   const medianGap = gaps[Math.floor(gaps.length / 2)];
-  if (medianGap < 6 * CANDLE_AXIS_DAY_MILLIS / 24) return "minute";
-  if (medianGap < 5 * CANDLE_AXIS_DAY_MILLIS) return "day";
-  if (medianGap < 20 * CANDLE_AXIS_DAY_MILLIS) return "week";
+  if (medianGap < 6 * HOUR_MILLIS) return "minute";
+  if (medianGap < 5 * DAY_MILLIS) return "day";
+  if (medianGap < 20 * DAY_MILLIS) return "week";
   return "month";
 }
 
@@ -379,7 +363,7 @@ export function createCandlestickAxisFormatter(
       const month = (parts.find((part) => part.type === "month")?.value ?? "").padStart(2, "0");
       if (period === "month") return `${year}-${month}`;
       const day = (parts.find((part) => part.type === "day")?.value ?? "").padStart(2, "0");
-    return (period === "day" || period === "minute") && !includeYearForDay
+      return (period === "day" || period === "minute") && !includeYearForDay
         ? `${month}-${day}`
         : `${year}-${month}-${day}`;
     },
@@ -406,31 +390,46 @@ const SHANGHAI_DATE_FORMATTER = new Intl.DateTimeFormat("en-US-u-ca-gregory-nu-l
   day: "2-digit",
 });
 
-function shanghaiMinutes(timestampMillis: number): number {
-  const parts = Object.fromEntries(
-    SHANGHAI_CLOCK_FORMATTER
+function formatParts(formatter: Intl.DateTimeFormat, timestampMillis: number): Record<string, string> {
+  return Object.fromEntries(
+    formatter
       .formatToParts(timestampMillis)
       .filter((part) => part.type !== "literal")
       .map((part) => [part.type, part.value]),
   );
+}
+
+function shanghaiMinutes(timestampMillis: number): number {
+  const parts = formatParts(SHANGHAI_CLOCK_FORMATTER, timestampMillis);
   return Number(parts.hour) * 60 + Number(parts.minute);
 }
 
 function shanghaiDateKey(timestampMillis: number): string {
-  const parts = Object.fromEntries(
-    SHANGHAI_DATE_FORMATTER
-      .formatToParts(timestampMillis)
-      .filter((part) => part.type !== "literal")
-      .map((part) => [part.type, part.value]),
-  );
+  const parts = formatParts(SHANGHAI_DATE_FORMATTER, timestampMillis);
   return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
-function tradingMinuteSlot(timestampMillis: number): number {
-  const minutes = shanghaiMinutes(timestampMillis);
+function slotOfMinutes(minutes: number): number {
   return minutes - MARKET_OPEN_MINUTES
     - (minutes >= LUNCH_END_MINUTES ? LUNCH_END_MINUTES - LUNCH_START_MINUTES : 0);
 }
+
+function tradingMinuteSlot(timestampMillis: number): number {
+  return slotOfMinutes(shanghaiMinutes(timestampMillis));
+}
+
+/** "HH:MM" 在交易日内的槽位；11:30 与 13:00 同槽。 */
+function clockSlot(time: string): number {
+  const [hours, minutes] = time.split(":").map(Number);
+  return slotOfMinutes(hours! * 60 + minutes!);
+}
+
+function shanghaiClockMillis(date: string, time: string): number {
+  return Date.parse(`${date}T${time}:00+08:00`);
+}
+
+/** 分时参考系的时刻：开盘、10:30、午休边界、14:00 与收盘。 */
+const INTRADAY_FRAME_TIMES = ["09:30", "10:30", "11:30", "14:00", "15:00"] as const;
 
 /** 用交易时间坐标压缩午休，避免 11:30–13:00 占据横轴宽度。 */
 export function compressIntradayTimestamp(timestampMillis: number): number {
@@ -457,8 +456,8 @@ export function intradayAxisRange(points: readonly StockIntradayPoint[]): { min:
   const date = intradayTradingDate(points);
   if (date === null) return null;
   return {
-    min: Date.parse(`${date}T09:30:00+08:00`),
-    max: compressIntradayTimestamp(Date.parse(`${date}T15:00:00+08:00`)),
+    min: shanghaiClockMillis(date, INTRADAY_FRAME_TIMES[0]),
+    max: compressIntradayTimestamp(shanghaiClockMillis(date, INTRADAY_FRAME_TIMES[4])),
   };
 }
 
@@ -469,8 +468,7 @@ export function intradayAxisRange(points: readonly StockIntradayPoint[]): { min:
 export function intradayFrameTimeTicks(points: readonly StockIntradayPoint[]): number[] | null {
   const date = intradayTradingDate(points);
   if (date === null) return null;
-  return ["09:30", "10:30", "11:30", "14:00", "15:00"]
-    .map((time) => compressIntradayTimestamp(Date.parse(`${date}T${time}:00+08:00`)));
+  return INTRADAY_FRAME_TIMES.map((time) => compressIntradayTimestamp(shanghaiClockMillis(date, time)));
 }
 
 /**
@@ -519,7 +517,7 @@ function cleanAxisValue(value: number): number {
 /** MACD 必须保留 0 中轴；分段数取偶数后，正负两侧才能等距对称。 */
 export function buildSymmetricAxisTicks(extent: number, splitNumber: number): number[] | null {
   if (!Number.isFinite(extent) || extent <= 0) return null;
-  const intervals = Math.max(2, Math.round(Math.max(2, splitNumber) / 2) * 2);
+  const intervals = Math.round(Math.max(2, splitNumber) / 2) * 2;
   return Array.from({ length: intervals + 1 }, (_, index) => cleanAxisValue(-extent + (2 * extent * index) / intervals));
 }
 
@@ -532,10 +530,12 @@ export function buildLinearAxisTicks(min: number, max: number, splitNumber: numb
 }
 
 export function buildRsiAxisTicks(splitNumber: number): number[] {
-  return buildLinearAxisTicks(0, 100, splitNumber) ?? [0, 100];
+  return buildLinearAxisTicks(0, 100, splitNumber)!;
 }
 
 export interface StockIntradayFrame {
+  /** 参考系中轴，即昨收（多日分时为第一日昨收）。 */
+  previousClose: number;
   min: number;
   max: number;
   /** 自下而上的 9 个价格刻度，中间一个恰为昨收。 */
@@ -568,6 +568,7 @@ export function buildIntradayFrame(
     percentTicks.push(cleanAxisValue((offset / previousClose) * 100));
   }
   return {
+    previousClose,
     min: priceTicks[0]!,
     max: priceTicks[priceTicks.length - 1]!,
     priceTicks,
@@ -724,7 +725,7 @@ export function buildMultiDayChartData(
 export function multiDayFrameSlotTicks(sessionStartIndices: readonly number[]): number[] {
   const latestStart = sessionStartIndices[sessionStartIndices.length - 1];
   if (latestStart === undefined) return [];
-  const lunchSlot = tradingMinuteSlot(Date.parse("2000-01-03T11:30:00+08:00"));
+  const lunchSlot = clockSlot("11:30");
   return [...sessionStartIndices.slice(1), latestStart + lunchSlot];
 }
 
@@ -742,7 +743,7 @@ export function multiDayAxisLabelSlots(
   const latestStart = sessionStartIndices[sessionStartIndices.length - 1];
   if (latestStart === undefined) return labels;
   for (const time of ["10:30", "11:30", "14:00", "15:00"]) {
-    labels.set(latestStart + tradingMinuteSlot(Date.parse(`2000-01-03T${time}:00+08:00`)), { time });
+    labels.set(latestStart + clockSlot(time), { time });
   }
   return labels;
 }
@@ -814,7 +815,7 @@ export function calculateSimpleMovingAverage(
   return result;
 }
 
-/** EMA 使用首个完整窗口均值作为种子，后续按 2/(N+1) 平滑。 */
+/** EMA 首值取第一个数，后续按 2/(N+1) 平滑。 */
 export function calculateExponentialMovingAverage(
   values: readonly number[],
   period: number,
@@ -1024,12 +1025,13 @@ function calculateDmi(candles: readonly StockCandlestick[]): StockIndicatorLine[
   const di2 = Array<number | null>(candles.length).fill(null);
   const adx = Array<number | null>(candles.length).fill(null);
   const adxr = Array<number | null>(candles.length).fill(null);
-  if (candles.length <= directionPeriod) return [
+  const lines = (): StockIndicatorLine[] => [
     { indicator: "DMI", line: "di1", values: di1 },
     { indicator: "DMI", line: "di2", values: di2 },
     { indicator: "DMI", line: "adx", values: adx },
     { indicator: "DMI", line: "adxr", values: adxr },
   ];
+  if (candles.length <= directionPeriod) return lines();
 
   const trueRanges: number[] = [];
   const positiveDirections: number[] = [];
@@ -1095,24 +1097,13 @@ function calculateDmi(candles: readonly StockCandlestick[]): StockIndicatorLine[
     if (current !== null && previous !== null) adxr[index] = (current + previous) / 2;
   }
 
-  return [
-    { indicator: "DMI", line: "di1", values: di1 },
-    { indicator: "DMI", line: "di2", values: di2 },
-    { indicator: "DMI", line: "adx", values: adx },
-    { indicator: "DMI", line: "adxr", values: adxr },
-  ];
+  return lines();
 }
 
 export const RSI_PERIODS = [6, 12, 24] as const;
 
 type RsiPeriod = typeof RSI_PERIODS[number];
-type RsiLine = "rsi6" | "rsi12" | "rsi24";
-
-const RSI_LINE_BY_PERIOD: Record<RsiPeriod, RsiLine> = {
-  6: "rsi6",
-  12: "rsi12",
-  24: "rsi24",
-};
+type RsiLine = `rsi${RsiPeriod}`;
 
 function calculateRsi(values: readonly number[], period: number): IndicatorValues {
   if (values.length < period + 1) return [];
@@ -1143,7 +1134,7 @@ function calculateRsiLines(values: readonly number[]): StockIndicatorLine[] {
   return RSI_PERIODS.flatMap((period) => {
     const rsiValues = calculateRsi(values, period);
     return rsiValues.length > 0
-      ? [{ indicator: "RSI" as const, line: RSI_LINE_BY_PERIOD[period], values: rsiValues }]
+      ? [{ indicator: "RSI" as const, line: `rsi${period}` as const, values: rsiValues }]
       : [];
   });
 }
@@ -1334,14 +1325,18 @@ export function calculateIntradayVolumeRatios(
       dayStart = minute.dayStartMillis;
       total = 0;
       const base = baseDayStarts.filter((start) => start < dayStart!).slice(-VOLUME_RATIO_BASE_DAYS);
-      perMinute = base.reduce((sum, start) => sum + baseDays.get(start)!.total, 0)
-        / (base.length * TRADING_DAY_MINUTES);
+      perMinute = base.length === 0
+        ? 0
+        : base.reduce((sum, start) => sum + baseDays.get(start)!.total, 0) / (base.length * TRADING_DAY_MINUTES);
     }
     total += volumeOf(point);
     volumeRatio.push(minute.slot > 0 && perMinute > 0 ? total / minute.slot / perMinute : null);
   }
   return { volumeRatio };
 }
+
+/** 成交量、成交额图固定的短期均线。 */
+const VOLUME_MA_INDICATORS = ["MA5", "MA10", "MA20"] as const;
 
 /** 将菜单选择转换为 K 线主图和副图所需的已对齐序列。 */
 export function calculateStockIndicators(
@@ -1355,7 +1350,7 @@ export function calculateStockIndicators(
   const volumeOverlays: StockIndicatorLine[] = [];
   const panes: StockIndicatorPane[] = [];
   // VOL 的短期均线是成交量图的固定参考线，不随主图叠加指标开关变化。
-  for (const indicator of ["MA5", "MA10", "MA20"] as const) {
+  for (const indicator of VOLUME_MA_INDICATORS) {
     const period = Number(indicator.slice(2));
     volumeOverlays.push({
       indicator,
@@ -1387,20 +1382,29 @@ export function calculateStockIndicators(
   }
   if (selected.has("ENE")) overlays.push(...calculateEnvelope(values));
   // VOL（成交量，手）与成交额（turnover，元）共用一种副图：量柱 + 固定 MA5/10/20 参考线（首条为量柱本身）。
-  const volumeStylePane = (indicator: "VOL" | "AMOUNT", series: number[]): StockIndicatorPane => ({
+  const volumeStylePane = (
+    indicator: "VOL" | "AMOUNT",
+    series: number[],
+    averages: StockIndicatorLine[],
+  ): StockIndicatorPane => ({
     indicator,
-    lines: [
-      { indicator, line: "value", values: series },
-      ...([5, 10, 20] as const).map((period) => ({
-        indicator: `MA${period}` as const,
-        line: "value" as const,
-        values: calculateSimpleMovingAverage(series, period),
-      })),
-    ],
+    lines: [{ indicator, line: "value", values: series }, ...averages],
   });
-  if (selected.has("VOL")) panes.push(volumeStylePane("VOL", volumeValues));
+  // VOL 的三条均线与上面的固定参考线是同一份数据，直接复用。
+  if (selected.has("VOL")) panes.push(volumeStylePane("VOL", volumeValues, volumeOverlays));
   if (selected.has("AMOUNT")) {
-    panes.push(volumeStylePane("AMOUNT", candles.map((candle) => candle.turnover.toNumber())));
+    const turnovers = candles.map((candle) => candle.turnover.toNumber());
+    panes.push(
+      volumeStylePane(
+        "AMOUNT",
+        turnovers,
+        VOLUME_MA_INDICATORS.map((indicator) => ({
+          indicator,
+          line: "value",
+          values: calculateSimpleMovingAverage(turnovers, Number(indicator.slice(2))),
+        })),
+      ),
+    );
   }
   if (selected.has("RSI")) {
     const rsiLines = calculateRsiLines(values);

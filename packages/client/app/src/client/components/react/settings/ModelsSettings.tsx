@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import { useStore } from "zustand";
 import {
   IconAdjustmentsHorizontal,
@@ -11,12 +11,10 @@ import {
   IconExternalLink,
   IconEye,
   IconEyeOff,
-  IconLoader2,
   IconPencil,
   IconPlus,
   IconRefresh,
   IconRoute,
-  IconSearch,
   IconServerCog,
   IconTrash,
 } from "@tabler/icons-react";
@@ -53,7 +51,9 @@ import type { ProviderEndpoint, ProviderProtocol } from "@/types/provider";
 import { SettingsPage } from "./SettingsPage";
 import { SettingsGroup } from "./SettingsGroup";
 import { SettingsRow } from "./SettingsRow";
+import { Badge, type BadgeTone } from "../ui/Badge";
 import { Button } from "../ui/Button";
+import { Checkbox } from "../ui/Checkbox";
 import {
   Dialog,
   DialogContent,
@@ -62,9 +62,11 @@ import {
   DialogTitle,
 } from "../ui/Dialog";
 import { Input } from "../ui/Input";
+import { Notice } from "../ui/Notice";
 import { SearchInput } from "../ui/SearchInput";
 import { SegmentedControl } from "../ui/SegmentedControl";
 import { Select } from "../ui/Select";
+import { Spinner } from "../ui/Spinner";
 import { Switch } from "../ui/Switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
 
@@ -88,6 +90,34 @@ const ENDPOINT_PLACEHOLDERS: Record<ProviderProtocol, string> = {
   "anthropic-messages": "https://api.example.com/anthropic",
   "google-generative-ai": "https://api.example.com/v1beta",
 };
+
+/** 服务商没写上限时模型的默认值，只用于提示与占位。 */
+const TOKEN_FIELDS = [
+  {
+    field: "maxTokens",
+    label: "maxTokensLabel",
+    hint: "maxTokensHint",
+    placeholder: "maxTokensPlaceholder",
+    fallback: 32768,
+  },
+  {
+    field: "contextWindow",
+    label: "contextLabel",
+    hint: "contextHint",
+    placeholder: "contextPlaceholder",
+    fallback: 262144,
+  },
+] as const;
+
+function protocolOf(value: string): ProviderProtocol | undefined {
+  return PROTOCOLS.find((protocol) => protocol === value);
+}
+
+const CONNECTION_TONE = {
+  checking: "info",
+  connected: "success",
+  error: "danger",
+} as const satisfies Record<"checking" | "connected" | "error", BadgeTone>;
 
 export function ModelsSettings() {
   const app = useApplication(),
@@ -175,9 +205,12 @@ export function ModelsSettings() {
       description={t("settings.providers.description")}
     >
       {state.error && (
-        <p role="alert" className="px-1 text-xs text-destructive">
-          {t("settings.providers.errors.listFailed", { detail: state.error })}
-        </p>
+        <Notice
+          tone="danger"
+          title={t("settings.providers.errors.listFailed", {
+            detail: state.error,
+          })}
+        />
       )}
       {showManagedRow && ManagedSummaryRow && managedSettings && (
         <SettingsGroup>
@@ -205,9 +238,9 @@ export function ModelsSettings() {
                 titleSuffix={
                   !provider.keyless &&
                   !provider.apiKeyConfigured && (
-                    <span className="shrink-0 rounded-full bg-warning/10 px-2 py-0.5 text-2xs font-medium text-warning">
+                    <Badge tone="warning">
                       {t("settings.providers.apiKeyMissing")}
-                    </span>
+                    </Badge>
                   )
                 }
                 // 认得出预设就是预设的地址，只说模型数；自定义服务带上地址，几个网关并存时才分得清。协议是每个模型的事，
@@ -224,23 +257,21 @@ export function ModelsSettings() {
                   <>
                     <Button
                       variant="outline"
-                      size="sm"
-                      className="h-8 gap-2 px-3"
+                      size="md"
                       onClick={() => shell.setSettingsDetail(provider.id)}
                     >
-                      <IconPencil className="size-4" />
+                      <IconPencil />
                       {t("common.edit")}
                     </Button>
                     <Button
                       variant="outline"
-                      size="sm"
-                      className="group h-8 gap-2 px-3"
+                      size="md"
                       disabled={state.deleting === provider.id}
                       onClick={() => {
                         void models.remove(provider.id);
                       }}
                     >
-                      <IconTrash className="size-4 group-hover:text-destructive" />
+                      <IconTrash />
                       {t("common.delete")}
                     </Button>
                   </>
@@ -269,10 +300,11 @@ export function ModelsSettings() {
             cardClassName="settings-model-grid"
           >
             {items.map((brand) => (
-              <button
+              <ProviderTile
                 key={brand.id}
-                type="button"
-                className="settings-model-tile"
+                icon={<ProviderIcon preset={brand} />}
+                title={t(`settings.providers.brands.${brand.id}.name`)}
+                description={t(`settings.providers.brands.${brand.id}.description`)}
                 onClick={() =>
                   shell.setSettingsDetail(
                     newProviderDetail(
@@ -280,57 +312,46 @@ export function ModelsSettings() {
                     ),
                   )
                 }
-              >
-                <span
-                  className="settings-row-icon settings-model-tile-icon"
-                  aria-hidden="true"
-                >
-                  <ProviderIcon preset={brand} />
-                </span>
-                <span className="settings-model-tile-copy">
-                  <span className="settings-row-title block text-sm font-medium">
-                    {t(`settings.providers.brands.${brand.id}.name`)}
-                  </span>
-                  <span className="settings-model-tile-desc block">
-                    {t(`settings.providers.brands.${brand.id}.description`)}
-                  </span>
-                </span>
-                <IconChevronRight
-                  aria-hidden="true"
-                  className="settings-model-tile-chevron size-4"
-                />
-              </button>
+              />
             ))}
             {includeCustom && (
-              <button
-                type="button"
-                className="settings-model-tile"
+              <ProviderTile
+                icon={<ProviderIcon preset={null} />}
+                title={t("settings.providers.catalog.customTitle")}
+                description={t("settings.providers.catalog.customDescription")}
                 onClick={() => shell.setSettingsDetail(newProviderDetail(null))}
-              >
-                <span
-                  className="settings-row-icon settings-model-tile-icon"
-                  aria-hidden="true"
-                >
-                  <ProviderIcon preset={null} />
-                </span>
-                <span className="settings-model-tile-copy">
-                  <span className="settings-row-title block text-sm font-medium">
-                    {t("settings.providers.catalog.customTitle")}
-                  </span>
-                  <span className="settings-model-tile-desc block">
-                    {t("settings.providers.catalog.customDescription")}
-                  </span>
-                </span>
-                <IconChevronRight
-                  aria-hidden="true"
-                  className="settings-model-tile-chevron size-4"
-                />
-              </button>
+              />
             )}
           </SettingsGroup>
         );
       })}
     </SettingsPage>
+  );
+}
+
+/** 目录里的服务商卡片：品牌与「自定义服务」共用。 */
+function ProviderTile({
+  icon,
+  title,
+  description,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: string;
+  description: string;
+  onClick(): void;
+}) {
+  return (
+    <button type="button" className="settings-model-tile" onClick={onClick}>
+      <span className="settings-row-icon settings-model-tile-icon" aria-hidden="true">
+        {icon}
+      </span>
+      <span className="settings-model-tile-copy">
+        <span className="settings-row-title block">{title}</span>
+        <span className="settings-model-tile-desc block">{description}</span>
+      </span>
+      <IconChevronRight aria-hidden="true" className="settings-model-tile-chevron size-4" />
+    </button>
   );
 }
 
@@ -406,15 +427,15 @@ function ProviderEditor() {
     ? previewEndpointUrl(localEndpoint.api, localEndpoint.baseUrl)
     : null;
   // 服务有几个协议时每个模型要选走哪个；只有一个时不露出。行上只标不走第一个协议的，几百个模型时不满屏都是标记
-  const protocols = editor.endpoints.length > 1 ? editor.endpoints.map((endpoint) => endpoint.api) : [],
-    primary = editor.endpoints[0]?.api;
+  const protocols = editor.endpoints.map((endpoint) => endpoint.api),
+    multiProtocol = protocols.length > 1,
+    primary = protocols[0];
   function updateModel(uid: string, patch: Partial<ProviderDraftModel>) {
-    controller.update({
-      models: editor.models.map((model) =>
-        model.uid === uid ? { ...model, ...patch } : model,
-      ),
-    });
+    controller.patchModel(uid, (model) => ({ ...model, ...patch }));
   }
+  const hasModels =
+    editor.models.length > 0 ||
+    (state.catalogLoaded && state.catalog.length > 0);
   const apiKeyField = (
     <Field
       label={t("settings.providers.editor.apiKey")}
@@ -432,7 +453,7 @@ function ProviderEditor() {
         preset?.keyUrl && (
           <Button
             variant="link"
-            className="h-auto gap-1 p-0 text-xs"
+            size="xs"
             onClick={() => {
               void controller.services
                 .openExternal(preset.keyUrl!)
@@ -445,54 +466,55 @@ function ProviderEditor() {
             }}
           >
             {t("settings.providers.editor.getApiKey")}
-            <IconExternalLink className="!size-3.5" />
+            <IconExternalLink />
           </Button>
         )
       }
     >
-      <div className="relative">
-        <Input
-          type={showKey ? "text" : "password"}
-          value={editor.apiKey}
-          onChange={(event) =>
-            controller.update({ apiKey: event.target.value })
-          }
-          aria-label={t("settings.providers.editor.apiKey")}
-          placeholder={
-            editor.hasKey
-              ? "••••••"
-              : t("settings.providers.editor.apiKeyPlaceholder")
-          }
-          className="pr-10"
-          autoComplete="off"
-          // 云端服务商的预设表单只有这一个要填的字段，进来就能直接粘贴
-          autoFocus={!!preset && !preset.local && !editor.hasKey}
-        />
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              className="absolute right-1.5 top-1/2 -translate-y-1/2"
-              aria-label={t(
+      {(id) => (
+        <div className="flex items-center gap-2">
+          <Input
+            id={id}
+            type={showKey ? "text" : "password"}
+            value={editor.apiKey}
+            onChange={(event) =>
+              controller.update({ apiKey: event.target.value })
+            }
+            placeholder={
+              editor.hasKey
+                ? "••••••"
+                : t("settings.providers.editor.apiKeyPlaceholder")
+            }
+            className="flex-1"
+            autoComplete="off"
+            // 云端服务商的预设表单只有这一个要填的字段，进来就能直接粘贴
+            autoFocus={!!preset && !preset.local && !editor.hasKey}
+          />
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon-lg"
+                aria-label={t(
+                  showKey
+                    ? "settings.providers.editor.hide"
+                    : "settings.providers.editor.show",
+                )}
+                onClick={() => setShowKey(!showKey)}
+              >
+                {showKey ? <IconEyeOff /> : <IconEye />}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {t(
                 showKey
                   ? "settings.providers.editor.hide"
                   : "settings.providers.editor.show",
               )}
-              onClick={() => setShowKey(!showKey)}
-            >
-              {showKey ? <IconEyeOff /> : <IconEye />}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>
-            {t(
-              showKey
-                ? "settings.providers.editor.hide"
-                : "settings.providers.editor.show",
-            )}
-          </TooltipContent>
-        </Tooltip>
-      </div>
+            </TooltipContent>
+          </Tooltip>
+        </div>
+      )}
     </Field>
   );
   return (
@@ -519,23 +541,21 @@ function ProviderEditor() {
       )}
       action={
         state.connection !== "unknown" && (
-          <span
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-2xs font-medium ${state.connection === "connected" ? "bg-success/10 text-success" : state.connection === "error" ? "bg-destructive/10 text-destructive" : "bg-info/10 text-info"}`}
-          >
+          <Badge tone={CONNECTION_TONE[state.connection]}>
             {state.connection === "checking" ? (
-              <IconLoader2 className="size-3 animate-spin" />
+              <Spinner />
             ) : state.connection === "connected" ? (
-              <IconCircleCheck className="size-3" />
+              <IconCircleCheck />
             ) : (
-              <IconAlertCircle className="size-3" />
+              <IconAlertCircle />
             )}
             {t(`settings.providers.connection.${state.connection}`)}
-          </span>
+          </Badge>
         )
       }
       footer={
         <Button
-          size="sm"
+          size="lg"
           disabled={state.saving}
           onClick={() => {
             const opened = shell.store.getState().settingsDetail;
@@ -553,11 +573,7 @@ function ProviderEditor() {
             });
           }}
         >
-          {state.saving ? (
-            <IconLoader2 className="size-4 animate-spin" />
-          ) : (
-            <IconCheck className="size-4" />
-          )}
+          {state.saving ? <Spinner /> : <IconCheck />}
           {t(
             state.saving
               ? "settings.providers.editor.saving"
@@ -657,25 +673,29 @@ function ProviderEditor() {
                 name: presetName,
               })}
             >
-              <Input
-                value={editor.endpoints[0]?.baseUrl ?? ""}
-                onChange={(event) =>
-                  controller.update({
-                    endpoints: [
-                      { api: preset.endpoints[0].api, baseUrl: event.target.value },
-                    ],
-                  })
-                }
-                aria-label={t("settings.providers.editor.apiBaseUrl")}
-                placeholder={preset.endpoints[0].baseUrl}
-                autoComplete="off"
-              />
-              {localPreview && (
-                <p className="break-all font-mono text-xs text-muted-foreground select-all">
-                  {t("settings.providers.editor.requestUrlInline", {
-                    url: localPreview,
-                  })}
-                </p>
+              {(id) => (
+                <>
+                  <Input
+                    id={id}
+                    value={editor.endpoints[0]?.baseUrl ?? ""}
+                    onChange={(event) =>
+                      controller.update({
+                        endpoints: [
+                          { api: preset.endpoints[0].api, baseUrl: event.target.value },
+                        ],
+                      })
+                    }
+                    placeholder={preset.endpoints[0].baseUrl}
+                    autoComplete="off"
+                  />
+                  {localPreview && (
+                    <p className="break-all font-mono text-xs text-muted-foreground select-all">
+                      {t("settings.providers.editor.requestUrlInline", {
+                        url: localPreview,
+                      })}
+                    </p>
+                  )}
+                </>
               )}
             </Field>
           ) : (
@@ -689,8 +709,8 @@ function ProviderEditor() {
           {!preset && (
             <Button
               variant="ghost"
-              size="2xs"
-              className="-ml-2.5 w-fit text-muted-foreground"
+              size="sm"
+              className="w-fit"
               aria-expanded={advanced}
               onClick={() => setAdvanced(!advanced)}
             >
@@ -704,17 +724,19 @@ function ProviderEditor() {
                 label={t("settings.providers.editor.name")}
                 hint={t("settings.providers.editor.nameHint")}
               >
-                <Input
-                  value={editor.name}
-                  onChange={(event) =>
-                    controller.update({ name: event.target.value })
-                  }
-                  aria-label={t("settings.providers.editor.name")}
-                  placeholder={
-                    host || t("settings.providers.editor.namePlaceholder")
-                  }
-                  autoComplete="off"
-                />
+                {(id) => (
+                  <Input
+                    id={id}
+                    value={editor.name}
+                    onChange={(event) =>
+                      controller.update({ name: event.target.value })
+                    }
+                    placeholder={
+                      host || t("settings.providers.editor.namePlaceholder")
+                    }
+                    autoComplete="off"
+                  />
+                )}
               </Field>
               <HeadersField
                 rows={editor.headers}
@@ -747,28 +769,16 @@ function ProviderEditor() {
         action={
           <>
             <Button
-              variant={
-                editor.models.length ||
-                (state.catalogLoaded && state.catalog.length > 0)
-                  ? "outline"
-                  : "ghost"
-              }
-              size="sm"
-              className="gap-2"
+              variant={hasModels ? "outline" : "ghost"}
+              size="lg"
               onClick={() => setPickerOpen(true)}
             >
-              <IconPlus className="size-3.5" />
+              <IconPlus />
               {t("settings.providers.editor.addModel")}
             </Button>
             <Button
-              variant={
-                editor.models.length ||
-                (state.catalogLoaded && state.catalog.length > 0)
-                  ? "ghost"
-                  : "outline"
-              }
-              size="sm"
-              className="gap-2"
+              variant={hasModels ? "ghost" : "outline"}
+              size="lg"
               disabled={state.connection === "checking"}
               onClick={() => {
                 void controller.discover().then((outcome) => {
@@ -776,11 +786,7 @@ function ProviderEditor() {
                 });
               }}
             >
-              {state.connection === "checking" ? (
-                <IconLoader2 className="size-4 animate-spin" />
-              ) : (
-                <IconRefresh className="size-4" />
-              )}
+              {state.connection === "checking" ? <Spinner /> : <IconRefresh />}
               {t(
                 editor.id || editor.models.length || state.catalogLoaded
                   ? "settings.providers.discovery.refresh"
@@ -791,43 +797,34 @@ function ProviderEditor() {
         }
       >
         {/* 计数只描述最近一次成功的发现；改了地址、Key 或协议后连接回到 unknown，旧计数不再显示 */}
-        {state.connection === "connected" && (state.added > 0 || state.removed > 0) && (
-          <div className="flex flex-wrap gap-2 text-xs">
-            {state.added > 0 && (
-              <span className="rounded-full bg-success/10 px-2 py-0.5 text-success">
-                {t("settings.providers.discovery.addedCount", {
-                  count: state.added,
-                })}
-              </span>
-            )}
-            {state.removed > 0 && (
-              <span className="rounded-full bg-warning/10 px-2 py-0.5 text-warning">
-                {t("settings.providers.discovery.removedCount", {
-                  count: state.removed,
-                })}
-              </span>
-            )}
+        {state.connection === "connected" && state.removed > 0 && (
+          <div className="flex flex-wrap gap-2">
+            <Badge tone="warning">
+              {t("settings.providers.discovery.removedCount", {
+                count: state.removed,
+              })}
+            </Badge>
           </div>
         )}
         {editor.models.length > 6 && (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-56 flex-1">
-              <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                aria-label={t("settings.providers.discovery.search")}
-                placeholder={t("settings.providers.discovery.search")}
-                className="pl-9"
-                autoComplete="off"
-              />
-            </div>
+            <SearchInput
+              variant="surface"
+              size="md"
+              containerClassName="min-w-56 flex-1"
+              value={query}
+              onValueChange={setQuery}
+              aria-label={t("settings.providers.discovery.search")}
+              placeholder={t("settings.providers.discovery.search")}
+              clearLabel={t("common.clear")}
+              autoComplete="off"
+            />
             {[true, false].map((value) => (
               <Button
                 key={String(value)}
                 variant="ghost"
-                size="sm"
-                    onClick={() =>
+                size="lg"
+                onClick={() =>
                   controller.update({
                     models: editor.models.map((model) =>
                       visible.includes(model)
@@ -858,11 +855,11 @@ function ProviderEditor() {
             {state.catalogLoaded && state.catalog.length > 0 && (
               <Button
                 variant="outline"
-                size="sm"
-                className="mt-3 gap-1.5"
+                size="lg"
+                className="mt-3"
                 onClick={() => setPickerOpen(true)}
               >
-                <IconPlus className="size-3.5" />
+                <IconPlus />
                 {t("settings.providers.editor.addModel")}
               </Button>
             )}
@@ -872,18 +869,17 @@ function ProviderEditor() {
             {t("settings.providers.discovery.noMatches")}
           </p>
         ) : (
-          <div className="-mx-1 divide-y divide-border border-t border-border">
+          <div className="divide-y divide-border border-t border-border">
             {visible.map((model) => (
               <div
                 key={model.uid}
-                className={`px-1 py-3 ${model.change === "removed" ? "bg-warning/5" : ""}`}
+                className={cn("py-3", model.change === "removed" && "bg-warning/5")}
               >
                 <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                            aria-pressed={model.selected}
-                    onClick={() =>
-                      updateModel(model.uid, { selected: !model.selected })
+                  <Checkbox
+                    checked={model.selected}
+                    onCheckedChange={(selected) =>
+                      updateModel(model.uid, { selected })
                     }
                     aria-label={t(
                       model.selected
@@ -891,43 +887,39 @@ function ProviderEditor() {
                         : "settings.providers.discovery.selectModel",
                       { name: model.name || model.id },
                     )}
-                    className={`soft-ring flex size-5 shrink-0 items-center justify-center rounded-md border focus-visible:soft-ring-active ${model.selected ? "border-primary bg-primary text-primary-foreground" : "border-border bg-background"}`}
-                  >
-                    {model.selected && <IconCheck className="size-3.5" />}
-                  </button>
+                  />
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       {/* 手工新增的模型两个字段都可能为空，此时给出占位而不是留白 */}
                       <span
-                        className={`truncate text-sm font-medium ${model.name || model.id ? "" : "text-muted-foreground italic"}`}
+                        className={cn(
+                          "truncate text-sm font-medium",
+                          !model.name && !model.id && "text-muted-foreground italic",
+                        )}
                       >
                         {model.name ||
                           model.id ||
                           t("settings.providers.editor.untitledModel")}
                       </span>
                       {model.change && (
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-2xs font-medium ${model.change === "added" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}
-                        >
+                        <Badge tone={model.change === "added" ? "success" : "warning"}>
                           {t(`settings.providers.discovery.${model.change}`)}
-                        </span>
+                        </Badge>
                       )}
-                      {protocols.length > 0 && model.api !== primary && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
-                          {PROTOCOL_LABELS[model.api]}
-                        </span>
+                      {multiProtocol && model.api !== primary && (
+                        <Badge>{PROTOCOL_LABELS[model.api]}</Badge>
                       )}
                     </div>
-                    {model.id && model.name && (
-                      <div className="truncate text-xs text-muted-foreground">
+                    {model.id && model.name && model.name !== model.id && (
+                      <div className="truncate font-mono text-xs text-muted-foreground">
                         {model.id}
                       </div>
                     )}
                   </div>
                   <Button
                     variant="ghost"
-                    size="icon-xs"
-                            aria-label={t(
+                    size="icon-sm"
+                    aria-label={t(
                       model.expanded
                         ? "settings.providers.editor.collapseModel"
                         : "settings.providers.editor.expandModel",
@@ -936,141 +928,109 @@ function ProviderEditor() {
                       updateModel(model.uid, { expanded: !model.expanded })
                     }
                   >
-                    <IconAdjustmentsHorizontal className="size-4 text-muted-foreground" />
+                    <IconAdjustmentsHorizontal />
                   </Button>
                   <Button
                     variant="ghost"
-                    size="icon-xs"
-                            aria-label={t("settings.providers.editor.removeModel")}
-                    onClick={() =>
-                      controller.update({
-                        models: editor.models.filter(
-                          (item) => item.uid !== model.uid,
-                        ),
-                      })
-                    }
+                    size="icon-sm"
+                    aria-label={t("settings.providers.editor.removeModel")}
+                    onClick={() => controller.removeModel(model.uid)}
                   >
-                    <IconTrash className="size-4 text-muted-foreground" />
+                    <IconTrash />
                   </Button>
                 </div>
                 {/* 四个字段都带标签：只靠 placeholder 的话，填过之后就看不出这一格是什么了 */}
                 {model.expanded && (
                   <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                    {(
-                      [
-                        {
-                          field: "id",
-                          key: "modelIdHeader",
-                          hint: t("settings.providers.editor.modelIdHint"),
-                          placeholder: "gpt-5.6",
-                        },
-                        {
-                          field: "name",
-                          key: "modelNameHeader",
-                          hint: t("settings.providers.editor.modelNameHint"),
-                          placeholder: model.id || "GPT 5.6",
-                        },
-                        {
-                          field: "maxTokens",
-                          key: "maxTokensLabel",
-                          hint: t("settings.providers.editor.maxTokensHint", {
-                            defaultValue: formatProviderTokens(32768),
-                          }),
-                          placeholder: t(
-                            "settings.providers.editor.maxTokensPlaceholder",
-                            { defaultValue: formatProviderTokens(32768) },
-                          ),
-                        },
-                        {
-                          field: "contextWindow",
-                          key: "contextLabel",
-                          hint: t("settings.providers.editor.contextHint", {
-                            defaultValue: formatProviderTokens(262144),
-                          }),
-                          placeholder: t(
-                            "settings.providers.editor.contextPlaceholder",
-                            { defaultValue: formatProviderTokens(262144) },
-                          ),
-                        },
-                      ] as const
-                    ).map((field) => (
-                      <div key={field.field} className="grid gap-1.5">
-                        <label
-                          htmlFor={`model-${field.field}-${model.uid}`}
-                          className="text-xs font-medium text-muted-foreground"
-                        >
-                          {t(`settings.providers.editor.${field.key}`)}
-                        </label>
+                    <Field
+                      compact
+                      label={t("settings.providers.editor.modelIdHeader")}
+                      hint={t("settings.providers.editor.modelIdHint")}
+                    >
+                      {(id) => (
                         <Input
-                          id={`model-${field.field}-${model.uid}`}
-                          value={model[field.field]}
-                          aria-label={t(
-                            `settings.providers.editor.${field.key}`,
-                          )}
-                          placeholder={field.placeholder}
+                          id={id}
+                          value={model.id}
+                          placeholder="gpt-5.6"
                           autoComplete="off"
-                          autoFocus={field.field === "id" && !model.id}
+                          autoFocus={!model.id}
                           onChange={(event) =>
-                            field.field === "id"
-                              ? controller.update({
-                                  models: editor.models.map((item) =>
-                                    item.uid === model.uid
-                                      ? renameModel(item, event.target.value, editor.endpoints)
-                                      : item,
-                                  ),
-                                })
-                              : updateModel(model.uid, {
-                                  [field.field]: event.target.value,
-                                })
+                            controller.patchModel(model.uid, (item) =>
+                              renameModel(item, event.target.value, editor.endpoints),
+                            )
                           }
-                          onBlur={() => {
-                            if (
-                              field.field === "maxTokens" ||
-                              field.field === "contextWindow"
-                            ) {
-                              const parsed = parseProviderTokens(
-                                model[field.field],
-                              );
-                              if (parsed)
-                                updateModel(model.uid, {
-                                  [field.field]: formatProviderTokens(parsed),
-                                });
-                            }
-                          }}
                         />
-                        <p className="text-xs text-muted-foreground/70">
-                          {field.hint}
-                        </p>
-                      </div>
-                    ))}
-                    {protocols.length > 0 && (
-                      <div className="grid gap-1.5 sm:col-span-2">
-                        <label
-                          htmlFor={`model-api-${model.uid}`}
-                          className="text-xs font-medium text-muted-foreground"
+                      )}
+                    </Field>
+                    <Field
+                      compact
+                      label={t("settings.providers.editor.modelNameHeader")}
+                      hint={t("settings.providers.editor.modelNameHint")}
+                    >
+                      {(id) => (
+                        <Input
+                          id={id}
+                          value={model.name}
+                          placeholder={model.id || "GPT 5.6"}
+                          autoComplete="off"
+                          onChange={(event) =>
+                            updateModel(model.uid, { name: event.target.value })
+                          }
+                        />
+                      )}
+                    </Field>
+                    {TOKEN_FIELDS.map((token) => {
+                      const defaultValue = formatProviderTokens(token.fallback);
+                      return (
+                        <Field
+                          key={token.field}
+                          compact
+                          label={t(`settings.providers.editor.${token.label}`)}
+                          hint={t(`settings.providers.editor.${token.hint}`, { defaultValue })}
                         >
-                          {t("settings.providers.editor.modelProtocolLabel")}
-                        </label>
-                        <Select
-                          id={`model-api-${model.uid}`}
-                          value={model.api}
-                          onValueChange={(value) =>
-                            updateModel(model.uid, {
-                              api: value as ProviderProtocol,
-                            })
-                          }
-                          aria-label={t(
-                            "settings.providers.editor.modelProtocolLabel",
+                          {(id) => (
+                            <Input
+                              id={id}
+                              value={model[token.field]}
+                              placeholder={t(`settings.providers.editor.${token.placeholder}`, { defaultValue })}
+                              autoComplete="off"
+                              onChange={(event) =>
+                                updateModel(model.uid, { [token.field]: event.target.value })
+                              }
+                              onBlur={() => {
+                                const parsed = parseProviderTokens(model[token.field]);
+                                if (parsed)
+                                  updateModel(model.uid, {
+                                    [token.field]: formatProviderTokens(parsed),
+                                  });
+                              }}
+                            />
                           )}
-                          options={protocols.map((value) => ({
-                            value,
-                            label: PROTOCOL_LABELS[value],
-                          }))}
-                        />
-                        <p className="text-xs text-muted-foreground/70">
-                          {t("settings.providers.editor.modelProtocolHint")}
-                        </p>
-                      </div>
+                        </Field>
+                      );
+                    })}
+                    {multiProtocol && (
+                      <Field
+                        compact
+                        className="sm:col-span-2"
+                        label={t("settings.providers.editor.modelProtocolLabel")}
+                        hint={t("settings.providers.editor.modelProtocolHint")}
+                      >
+                        {(id) => (
+                          <Select
+                            id={id}
+                            value={model.api}
+                            onValueChange={(value) => {
+                              const api = protocolOf(value);
+                              if (api) updateModel(model.uid, { api });
+                            }}
+                            options={protocols.map((value) => ({
+                              value,
+                              label: PROTOCOL_LABELS[value],
+                            }))}
+                          />
+                        )}
+                      </Field>
                     )}
                     {/* 能力开关各占满一行：与上面四格不是同一类输入 */}
                     {(["images", "reasoning"] as const).map((flag) => (
@@ -1085,14 +1045,13 @@ function ProviderEditor() {
                           >
                             {t(`settings.providers.editor.${flag}Label`)}
                           </label>
-                          <p className="text-xs text-muted-foreground/70">
+                          <p className="text-xs text-muted-foreground">
                             {t(`settings.providers.editor.${flag}Hint`)}
                           </p>
                         </div>
                         <Switch
                           id={`model-${flag}-${model.uid}`}
                           checked={model[flag]}
-                          aria-label={t(`settings.providers.editor.${flag}Label`)}
                           onCheckedChange={(value) =>
                             updateModel(model.uid, { [flag]: value })
                           }
@@ -1110,7 +1069,7 @@ function ProviderEditor() {
         open={pickerOpen}
         onOpenChange={setPickerOpen}
         onAddManual={handleAddManual}
-        protocols={protocols}
+        multiProtocol={multiProtocol}
         primaryProtocol={primary}
       />
     </SettingsPage>
@@ -1122,21 +1081,58 @@ const CATALOG_PAGE_SIZE = 80;
 
 type CatalogFilter = "all" | "unadded" | "added";
 
+/** 弹窗列表里整行按钮共用的外观。 */
+const PICKER_ROW =
+  "focus-ring flex w-full items-center px-3.5 py-2.5 transition-colors hover:bg-muted/50";
+
 /**
  * 「添加模型」弹窗：自动拉取并复用当前连接配置下的服务商远端模型目录，支持多关键词即时搜索、
  * 按已添加/未添加筛选与一键勾选；远端目录不可用或搜不到自定义/别名 ID 时可直接手动添加。
+ * 内容在弹窗关闭时卸载，搜索词、筛选与分页随之重置。
  */
 function AddModelDialog({
   open,
   onOpenChange,
   onAddManual,
-  protocols,
+  multiProtocol,
   primaryProtocol,
 }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   onAddManual(initialId?: string): void;
-  protocols: readonly ProviderProtocol[];
+  multiProtocol: boolean;
+  primaryProtocol?: ProviderProtocol;
+}) {
+  const { t } = useCoreMessages();
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="lg" className="gap-3">
+        <DialogHeader>
+          <DialogTitle>{t("settings.providers.picker.title")}</DialogTitle>
+          <DialogDescription>
+            {t("settings.providers.picker.description")}
+          </DialogDescription>
+        </DialogHeader>
+        <AddModelPicker
+          onAddManual={onAddManual}
+          onDone={() => onOpenChange(false)}
+          multiProtocol={multiProtocol}
+          primaryProtocol={primaryProtocol}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AddModelPicker({
+  onAddManual,
+  onDone,
+  multiProtocol,
+  primaryProtocol,
+}: {
+  onAddManual(initialId?: string): void;
+  onDone(): void;
+  multiProtocol: boolean;
   primaryProtocol?: ProviderProtocol;
 }) {
   const app = useApplication(),
@@ -1149,21 +1145,19 @@ function AddModelDialog({
     [displayLimit, setDisplayLimit] = useState(CATALOG_PAGE_SIZE);
 
   useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setFilter("all");
-    setDisplayLimit(CATALOG_PAGE_SIZE);
     void controller.fetchCatalog({ silent: true });
-  }, [open, controller]);
+  }, [controller]);
 
   const selectedIds = new Set(
     editor.models
       .filter((item) => item.selected && item.id.trim())
       .map((item) => item.id.trim()),
   );
-  const catalogIdsLower = new Set(
-    state.catalog.map((item) => item.id.toLowerCase()),
-  );
+  // 手动添加的判重一律按小写比较：目录 id 与已勾选 id 同一种规则。
+  const knownIdsLower = new Set([
+    ...state.catalog.map((item) => item.id.toLowerCase()),
+    ...Array.from(selectedIds, (id) => id.toLowerCase()),
+  ]);
   const isLoading = state.connection === "checking";
   const trimmedQuery = query.trim();
   const ranked = filterCatalogModels(
@@ -1182,21 +1176,12 @@ function AddModelDialog({
     selectedIds.has(item.id),
   ).length;
   const canQuickAddManual =
-    trimmedQuery.length > 0 &&
-    !catalogIdsLower.has(trimmedQuery.toLowerCase()) &&
-    !selectedIds.has(trimmedQuery);
+    trimmedQuery.length > 0 && !knownIdsLower.has(trimmedQuery.toLowerCase());
   const rendered = filtered.slice(0, displayLimit);
   const remaining = filtered.length - rendered.length;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl gap-3">
-        <DialogHeader>
-          <DialogTitle>{t("settings.providers.picker.title")}</DialogTitle>
-          <DialogDescription>
-            {t("settings.providers.picker.description")}
-          </DialogDescription>
-        </DialogHeader>
+    <>
         <div className="flex items-center gap-2">
           <SearchInput
             variant="surface"
@@ -1226,19 +1211,14 @@ function AddModelDialog({
             <TooltipTrigger asChild>
               <Button
                 variant="outline"
-                size="icon-sm"
-                className="size-9 shrink-0"
+                size="icon-lg"
                 disabled={isLoading}
                 aria-label={t("settings.providers.picker.refresh")}
                 onClick={() => {
                   void controller.fetchCatalog({ force: true, silent: true });
                 }}
               >
-                {isLoading ? (
-                  <IconLoader2 className="size-4 animate-spin" />
-                ) : (
-                  <IconRefresh className="size-4" />
-                )}
+                {isLoading ? <Spinner /> : <IconRefresh />}
               </Button>
             </TooltipTrigger>
             <TooltipContent>
@@ -1284,14 +1264,12 @@ function AddModelDialog({
         )}
 
         {state.catalogError && state.catalog.length > 0 && (
-          <p role="alert" className="text-xs text-destructive">
-            {state.catalogError}
-          </p>
+          <Notice tone="danger" title={state.catalogError} />
         )}
 
         {isLoading && !state.catalog.length ? (
           <div className="feature-modal-list flex flex-col items-center justify-center gap-2 px-5 py-10 text-center">
-            <IconLoader2 className="size-5 animate-spin text-muted-foreground" />
+            <Spinner size="md" className="text-muted-foreground" />
             <p className="text-xs text-muted-foreground">
               {t("settings.providers.picker.loading")}
             </p>
@@ -1310,16 +1288,16 @@ function AddModelDialog({
             <div className="flex flex-wrap items-center justify-center gap-2">
               <Button
                 variant="outline"
-                size="sm"
+                size="lg"
                 onClick={() => {
                   void controller.fetchCatalog({ force: true, silent: true });
                 }}
               >
-                <IconRefresh className="size-3.5" />
+                <IconRefresh />
                 {t("common.retry")}
               </Button>
-              <Button size="sm" onClick={() => onAddManual(trimmedQuery)}>
-                <IconPlus className="size-3.5" />
+              <Button size="lg" onClick={() => onAddManual(trimmedQuery)}>
+                <IconPlus />
                 {trimmedQuery
                   ? t("settings.providers.picker.addCustomId", {
                       id: trimmedQuery,
@@ -1343,31 +1321,22 @@ function AddModelDialog({
                   );
                   const contextLabel = formatProviderTokens(item.contextWindow);
                   return (
-                    <button
+                    <label
                       key={item.id}
-                      type="button"
-                      data-state={selected ? "checked" : "unchecked"}
-                      aria-pressed={selected}
-                      onClick={() => controller.toggleCatalogModel(item)}
-                      className="group soft-ring flex w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/50 focus-visible:soft-ring-active"
+                      className={cn(PICKER_ROW, "gap-3 text-left")}
                     >
-                      <span
-                        className="feature-modal-checkbox"
-                        aria-hidden="true"
-                      >
-                        {selected && <IconCheck className="size-3" />}
-                      </span>
+                      <Checkbox
+                        checked={selected}
+                        onCheckedChange={() => controller.toggleCatalogModel(item)}
+                      />
                       <span className="min-w-0 flex-1">
                         <span className="flex flex-wrap items-center gap-1.5">
                           <span className="truncate text-sm font-medium text-foreground">
                             {item.name || item.id}
                           </span>
-                          {protocols.length > 0 &&
-                            itemProtocol !== primaryProtocol && (
-                              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground">
-                                {PROTOCOL_LABELS[itemProtocol]}
-                              </span>
-                            )}
+                          {multiProtocol && itemProtocol !== primaryProtocol && (
+                            <Badge>{PROTOCOL_LABELS[itemProtocol]}</Badge>
+                          )}
                         </span>
                         {item.name && item.name !== item.id && (
                           <span className="block truncate font-mono text-xs text-muted-foreground">
@@ -1376,11 +1345,11 @@ function AddModelDialog({
                         )}
                       </span>
                       {contextLabel && (
-                        <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
+                        <span className="shrink-0 font-mono text-xs tabular-nums text-muted-foreground">
                           {contextLabel}
                         </span>
                       )}
-                    </button>
+                    </label>
                   );
                 })}
                 {remaining > 0 && (
@@ -1389,7 +1358,10 @@ function AddModelDialog({
                     onClick={() =>
                       setDisplayLimit((limit) => limit + CATALOG_PAGE_SIZE)
                     }
-                    className="soft-ring flex w-full items-center justify-center px-3.5 py-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:soft-ring-active"
+                    className={cn(
+                      PICKER_ROW,
+                      "justify-center text-xs font-medium text-muted-foreground hover:text-foreground",
+                    )}
                   >
                     {t("settings.providers.picker.showMore", {
                       count: remaining,
@@ -1400,7 +1372,10 @@ function AddModelDialog({
                   <button
                     type="button"
                     onClick={() => onAddManual(trimmedQuery)}
-                    className="soft-ring flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left text-sm font-medium text-primary transition-colors hover:bg-muted/50 focus-visible:soft-ring-active"
+                    className={cn(
+                      PICKER_ROW,
+                      "gap-2.5 text-left text-sm font-medium text-primary",
+                    )}
                   >
                     <IconPlus className="size-4 shrink-0" />
                     <span className="min-w-0 truncate">
@@ -1428,41 +1403,59 @@ function AddModelDialog({
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <Button
             variant="ghost"
-            size="sm"
-            className="gap-1.5 text-muted-foreground hover:text-foreground"
+            size="lg"
             onClick={() => onAddManual(trimmedQuery)}
           >
-            <IconPlus className="size-3.5" />
+            <IconPlus />
             {t("settings.providers.picker.addManual")}
           </Button>
-          <Button size="sm" onClick={() => onOpenChange(false)}>
+          <Button size="lg" onClick={onDone}>
             {t("settings.providers.picker.done")}
           </Button>
         </div>
-      </DialogContent>
-    </Dialog>
+    </>
   );
 }
+
+/**
+ * 表单字段：标签 + 控件 + 说明。children 为函数时收到控件要用的 id，标签用 htmlFor 指向它；
+ * 控件不止一个（地址、请求头列表）或不是输入框（分段切换）时直接传节点，标签只作文字。
+ * compact 用于展开区里的次级字段。
+ */
 function Field({
   label,
   hint,
   aside,
+  compact,
+  className,
   children,
 }: {
   label: string;
   hint?: string;
   /** 标签行右侧的附带操作（如去服务商那里创建 Key）。 */
   aside?: ReactNode;
-  children: ReactNode;
+  compact?: boolean;
+  className?: string;
+  children: ReactNode | ((id: string) => ReactNode);
 }) {
+  const id = useId();
+  const labelClass = compact
+    ? "text-xs font-medium text-muted-foreground"
+    : "text-sm font-medium leading-none";
   return (
-    <div className="grid gap-1.5">
+    <div className={cn("grid gap-1.5", className)}>
       <div className="flex items-center justify-between gap-3">
-        <label className="text-sm font-medium leading-none">{label}</label>
+        {typeof children === "function" ? (
+          <label htmlFor={id} className={labelClass}>
+            {label}
+          </label>
+        ) : (
+          <span className={labelClass}>{label}</span>
+        )}
         {aside}
       </div>
-      {children}
-      {hint && <p className="text-xs text-muted-foreground/70">{hint}</p>}
+      {typeof children === "function" ? children(id) : children}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
@@ -1500,13 +1493,12 @@ function EndpointsField({
         unused.length > 0 && (
           <Button
             variant="ghost"
-            size="sm"
-            className="gap-2"
+            size="lg"
             onClick={() =>
               onChange([...endpoints, { api: unused[0], baseUrl: "" }])
             }
           >
-            <IconPlus className="size-3.5" />
+            <IconPlus />
             {t("settings.providers.editor.addEndpoint")}
           </Button>
         )
@@ -1521,9 +1513,10 @@ function EndpointsField({
                 <Select
                   className="w-48 shrink-0"
                   value={endpoint.api}
-                  onValueChange={(value) =>
-                    change(index, { api: value as ProviderProtocol })
-                  }
+                  onValueChange={(value) => {
+                    const api = protocolOf(value);
+                    if (api) change(index, { api });
+                  }}
                   aria-label={t("settings.providers.editor.endpointProtocol", {
                     index: index + 1,
                   })}
@@ -1545,7 +1538,7 @@ function EndpointsField({
                 />
                 <Button
                   variant="ghost"
-                  size="icon-sm"
+                  size="icon-lg"
                   className={cn(endpoints.length === 1 && "invisible")}
                   disabled={endpoints.length === 1}
                   aria-label={t("settings.providers.editor.removeEndpoint", {
@@ -1555,7 +1548,7 @@ function EndpointsField({
                     onChange(endpoints.filter((_, i) => i !== index))
                   }
                 >
-                  <IconTrash className="size-4 text-muted-foreground hover:text-destructive" />
+                  <IconTrash />
                 </Button>
               </div>
               {preview && (
@@ -1591,11 +1584,10 @@ function HeadersField({
       aside={
         <Button
           variant="ghost"
-          size="sm"
-          className="gap-2"
+          size="lg"
           onClick={() => onChange([...rows, { key: "", value: "" }])}
         >
-          <IconPlus className="size-3.5" />
+          <IconPlus />
           {t("settings.providers.editor.addHeader")}
         </Button>
       }
@@ -1627,13 +1619,13 @@ function HeadersField({
               />
               <Button
                 variant="ghost"
-                size="icon-sm"
+                size="icon-lg"
                 aria-label={t("settings.providers.editor.removeHeader", {
                   index: index + 1,
                 })}
                 onClick={() => onChange(rows.filter((_, i) => i !== index))}
               >
-                <IconTrash className="size-4 text-muted-foreground hover:text-destructive" />
+                <IconTrash />
               </Button>
             </div>
           ))}

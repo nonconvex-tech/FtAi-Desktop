@@ -54,18 +54,20 @@ export interface DetailChartState {
   ranges: Partial<Record<StockInterval, StockChartCandleRange>>;
   zooms: Partial<Record<StockInterval, StockChartZoomRange>>;
 }
+const HOME_TAB_ID = "home";
+const MARKET_TAB_ID = "market";
 /**
  * 常驻标签：「我的自选」与「市场」固定排在最前，不可关闭、不可拖动；后续标的详情等标签追加在它们之后。
  * 常驻标签的 id 同时是报给应用历史的位置，后退能回到市场页。
  */
-const MARKET_TAB_ID = "market";
 const PINNED_TABS: readonly Tab[] = [
-  { id: "home", kind: "home" },
+  { id: HOME_TAB_ID, kind: "home" },
   { id: MARKET_TAB_ID, kind: "market" },
 ];
 const PINNED_TAB_IDS: readonly string[] = PINNED_TABS.map((tab) => tab.id);
 export const isPinnedTab = (id: string) => PINNED_TAB_IDS.includes(id);
-export const defaultDetail = (): DetailChartState => ({
+/** 未设置过的标的共用这一份只读默认值，引用稳定。 */
+const DEFAULT_DETAIL: DetailChartState = {
   interval: "intraday",
   days: 1,
   intradayPanes: [],
@@ -74,7 +76,10 @@ export const defaultDetail = (): DetailChartState => ({
   orders: {},
   ranges: {},
   zooms: {},
-});
+};
+/** 是否列表模块标签（自选 / 市场），切到它们时同步「最近所在模块」。 */
+const isListModule = (id: string): id is "home" | "market" =>
+  id === HOME_TAB_ID || id === MARKET_TAB_ID;
 function parseHistoryLocation(location: string): {
   tabId: string;
   marketPage: MarketPageId | null;
@@ -92,9 +97,9 @@ export function createWatchlistUI(
 ) {
   let state = {
     tabs: [...PINNED_TABS] as Tab[],
-    active: "home",
+    active: HOME_TAB_ID,
     // 最近一次所在的列表模块（自选 / 市场）。关掉最后一个个股标签时回到这里，而不是固定落到「市场」。
-    module: "home" as "home" | "market",
+    module: HOME_TAB_ID as "home" | "market",
     marketPage: "overview" as MarketPageId,
     preset: normalize(preferences.readPreset()),
     gridInterval: "intraday" as StockInterval,
@@ -139,15 +144,15 @@ export function createWatchlistUI(
     resetAccount() {
       publish({
         tabs: [...PINNED_TABS],
-        active: "home",
-        module: "home",
+        active: HOME_TAB_ID,
+        module: HOME_TAB_ID,
         details: {},
       });
     },
     activate(id: string) {
       if (!state.tabs.some((tab) => tab.id === id)) return;
       publish(
-        id === "home" || id === MARKET_TAB_ID
+        isListModule(id)
           ? { active: id, module: id }
           : { active: id },
       );
@@ -170,7 +175,7 @@ export function createWatchlistUI(
       if (!state.tabs.some((tab) => tab.id === tabId)) return;
       publish({
         active: tabId,
-        ...(tabId === "home" || tabId === MARKET_TAB_ID
+        ...(isListModule(tabId)
           ? { module: tabId }
           : {}),
         ...(marketPage ? { marketPage } : {}),
@@ -272,7 +277,7 @@ export function createWatchlistUI(
       });
     },
     detail(symbol: string) {
-      return state.details[symbol] ?? defaultDetail();
+      return state.details[symbol] ?? DEFAULT_DETAIL;
     },
     updateDetail(
       symbol: string,
@@ -281,7 +286,7 @@ export function createWatchlistUI(
       publish({
         details: {
           ...state.details,
-          [symbol]: change(state.details[symbol] ?? defaultDetail()),
+          [symbol]: change(state.details[symbol] ?? DEFAULT_DETAIL),
         },
       });
     },

@@ -12,8 +12,7 @@ import {
   type ReactElement,
   type ReactNode
 } from 'react'
-import { flushSync } from 'react-dom'
-import { animateListResizeAfter } from '@/lib/list-resize-motion'
+import { withListResize } from '@/lib/list-resize-motion'
 import { useStore } from 'zustand'
 import {
   IconMail,
@@ -47,7 +46,7 @@ import type { FeatureSessionGroup } from '@ftai/plugin-sdk/features'
 import type { Project, Session } from '@/types'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { useDeviceName } from '@/composables/react/useRemoteDevice'
-import { NO_REMOTE_DEVICES, useSessionStates } from '@/composables/react/useSessionStates'
+import { useRemoteDevicesState, useSessionStates } from '@/composables/react/useSessionStates'
 import { sidebarMenuButtonVariants } from '@/components/ui/sidebar/variants'
 import {
   SIDEBAR_ROW_PADDING_X,
@@ -121,18 +120,14 @@ type HoverCardSide = ComponentPropsWithoutRef<typeof HoverCardContent>['side']
 type HoverCardAlign = ComponentPropsWithoutRef<typeof HoverCardContent>['align']
 
 export const sidebarRowClass = `${sidebarMenuButtonVariants({ size: 'sm' })} ${SIDEBAR_ROW_PADDING_X} [&>span:last-child]:text-clip`
-// 分组头对齐 Codex 侧栏分区标题：25px 高、三级文字色再降到 75%。
-const sectionTriggerClass = `app-shell-context-section-title group/row flex w-full items-center gap-1 ${SIDEBAR_ROW_PADDING_X} text-nav font-medium leading-5 text-text-tertiary/75`
+// 分组头对齐 Codex 侧栏分区标题：25px 高、三级文字色。
+const sectionTriggerClass = `app-shell-context-section-title group/row flex w-full items-center gap-1 ${SIDEBAR_ROW_PADDING_X} text-base font-medium leading-5 text-tertiary`
+/** 每个项目默认展示的会话条数，也是「项目」分区默认展示的项目个数。 */
+const DEFAULT_VISIBLE_COUNT = 5
 // 会话行尾的置顶、归档：hover 行或行内按钮获得键盘焦点（:focus-visible）时淡入（对齐 Codex，更多操作走右键菜单）。
 const trailingActions = 'absolute right-1 flex items-center gap-0.5'
 const trailingHidden =
   'pointer-events-none opacity-0 group-hover/menu-item:pointer-events-auto group-hover/menu-item:opacity-100 has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100'
-// 右键与下拉菜单统一不透明底，避免毛玻璃把侧栏内容透进菜单。
-const opaqueMenuStyle = {
-  background: 'var(--popover)',
-  WebkitBackdropFilter: 'none',
-  backdropFilter: 'none'
-}
 
 /** 收起时折叠箭头常显；展开态悬停整个分区或键盘焦点（focus-visible）时出现（对齐 Codex），鼠标点击后不残留。 */
 function chevronClass(open: boolean) {
@@ -165,7 +160,7 @@ const RowButton = forwardRef<HTMLButtonElement, ComponentPropsWithoutRef<'button
         ref={ref}
         type="button"
         {...props}
-        className={`soft-ring flex items-center justify-center rounded-md hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground focus-visible:soft-ring-active ${className}`}
+        className={`focus-ring flex items-center justify-center rounded-md hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${className}`}
       />
     )
   }
@@ -270,7 +265,7 @@ function Section({
     <div className={`${sectionTriggerClass} ${sticky ? 'sidebar-sticky-heading' : ''}`}>
       <button
         type="button"
-        className="soft-ring flex min-w-0 flex-1 items-center gap-1 rounded-md text-left focus-visible:soft-ring-active"
+        className="focus-ring flex min-w-0 flex-1 items-center gap-1 rounded-md text-left"
         aria-expanded={open}
         onClick={toggle}
       >
@@ -299,7 +294,7 @@ function Section({
     // 没有右侧操作的分组（置顶）整行就是折叠按钮，左右留白也可点。
     <button
       type="button"
-      className={`${sectionTriggerClass} soft-ring rounded-md text-left focus-visible:soft-ring-active ${sticky ? 'sidebar-sticky-heading' : ''}`}
+      className={`${sectionTriggerClass} focus-ring rounded-md text-left ${sticky ? 'sidebar-sticky-heading' : ''}`}
       aria-expanded={open}
       onClick={toggle}
     >
@@ -362,7 +357,7 @@ function InfiniteSentinel({
 function Empty({ children, nested = false }: { children: ReactNode; nested?: boolean }) {
   return (
     <div
-      className={`${nested ? `py-1 ${SIDEBAR_AUX_INDENT}` : `py-2 ${SIDEBAR_ROW_PADDING_X}`} text-nav leading-5 text-muted-foreground/60`}
+      className={`${nested ? `py-1 ${SIDEBAR_AUX_INDENT}` : `py-2 ${SIDEBAR_ROW_PADDING_X}`} text-base leading-5 text-muted-foreground/60`}
     >
       {children}
     </div>
@@ -475,9 +470,9 @@ export const Sidebar = memo(function Sidebar({
     [limits, setLimits] = useState<Readonly<Record<string, number>>>({}),
     [featureGroupOpen, setFeatureGroupOpen] = useState<Readonly<Record<string, boolean>>>({}),
     [scrolled, setScrolled] = useState(false)
-  const devices = useStore(app.remoteDevices?.store ?? NO_REMOTE_DEVICES, (state) => state.devices)
-  const devicesSupported = useStore(app.remoteDevices?.store ?? NO_REMOTE_DEVICES, (state) => state.supported)
-  const devicesUnreadable = useStore(app.remoteDevices?.store ?? NO_REMOTE_DEVICES, (state) => state.loadFailed)
+  const devices = useRemoteDevicesState(app, (state) => state.devices)
+  const devicesSupported = useRemoteDevicesState(app, (state) => state.supported)
+  const devicesUnreadable = useRemoteDevicesState(app, (state) => state.loadFailed)
   const organization = useStore(sidebar.store, (state) => state.organization),
     attentionOn = useStore(sidebar.store, (state) => state.attention),
     kept = useStore(sidebar.store, (state) => state.attentionKept),
@@ -678,7 +673,7 @@ export const Sidebar = memo(function Sidebar({
     setLimits((current) => ({ ...current, [key]: (current[key] ?? initial) + 10 }))
   }, [])
   const loadMoreProject = useCallback(
-    (projectId: string) => loadMore(`project:${projectId}`, 5),
+    (projectId: string) => loadMore(`project:${projectId}`, DEFAULT_VISIBLE_COUNT),
     [loadMore]
   )
   const toggleFeatureGroup = useCallback((key: string, nextOpen: boolean) => {
@@ -687,11 +682,7 @@ export const Sidebar = memo(function Sidebar({
     )
   }, [])
   const expand = (key: string, initial: number) => (container: HTMLElement | null) => {
-    void animateListResizeAfter(
-      container,
-      () => flushSync(() => loadMore(key, initial)),
-      () => Promise.resolve()
-    )
+    void withListResize(container, () => loadMore(key, initial))
   }
   const row = (
     session: Session,
@@ -764,7 +755,7 @@ export const Sidebar = memo(function Sidebar({
         split={splitByProject ? (splitByProject.get(project.id) ?? null) : null}
         featureGroupOpen={hasSessionGroups ? featureGroupOpen : EMPTY_FEATURE_OPEN}
         onToggleFeatureGroup={toggleFeatureGroup}
-        limit={limitOf(`project:${project.id}`, 5)}
+        limit={limitOf(`project:${project.id}`, DEFAULT_VISIBLE_COUNT)}
         onLoadMore={loadMoreProject}
         states={states}
         selection={effectiveSelection}
@@ -776,7 +767,7 @@ export const Sidebar = memo(function Sidebar({
     )
   }
   const summary = (items: readonly Session[]) => aggregate(items.map((s) => stateOf(s.id)))
-  // 「项目」只显示前 5 个；截断之外的项目，含当前会话或有待处理、未读、运行中会话的照常显示
+  // 「项目」只显示前 DEFAULT_VISIBLE_COUNT 个；截断之外的项目，含当前会话或有待处理、未读、运行中会话的照常显示
   const important = (project: Project) =>
     (unpinnedByProject.get(project.id) ?? EMPTY_SESSIONS).some((s) => {
       const state = stateOf(s.id)
@@ -788,7 +779,7 @@ export const Sidebar = memo(function Sidebar({
     if (collapsed.has(`project:${project.id}`)) return
     const projectSessions = unpinnedByProject.get(project.id) ?? EMPTY_SESSIONS
     if (!projectSessions.length) return
-    const limit = limitOf(`project:${project.id}`, 5)
+    const limit = limitOf(`project:${project.id}`, DEFAULT_VISIBLE_COUNT)
     const split = splitByProject?.get(project.id)
     if (split) {
       for (const entry of split.groups) {
@@ -927,8 +918,8 @@ export const Sidebar = memo(function Sidebar({
     <Tip label={t('sidebar.newChat')}>
       <Button
         variant="ghost"
-        size="icon-2xs"
-        className="pointer-events-none shrink-0 text-muted-foreground opacity-0 hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
+        size="icon-xs"
+        className="pointer-events-none shrink-0 opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100"
         aria-label={t('sidebar.newChat')}
         onClick={(event) => {
           event.stopPropagation()
@@ -991,7 +982,7 @@ export const Sidebar = memo(function Sidebar({
             clearable && (
               <button
                 type="button"
-                className="soft-ring shrink-0 rounded-md text-xs font-normal text-primary hover:underline focus-visible:soft-ring-active"
+                className="focus-ring shrink-0 rounded-md text-xs font-normal text-primary hover:underline"
                 onClick={sidebar.clearRead}
               >
                 {t('sidebar.attention.clearRead')}
@@ -1138,7 +1129,7 @@ export const Sidebar = memo(function Sidebar({
     )
   } else {
     // 按项目：本机与远程设备的项目同列（本机在前），「对话」放全部无项目的会话；组织菜单挂在分区头（对齐 Codex）。
-    const filteredProjects = normalProjects.filter((p, index) => index < 5 || important(p))
+    const filteredProjects = normalProjects.filter((p, index) => index < DEFAULT_VISIBLE_COUNT || important(p))
     const limited = allProjects || normalProjects.length - filteredProjects.length <= 1 ? normalProjects : filteredProjects
     // 宿主项目顺序按设备独立维护（workspace.insertBefore），因此按设备分段支持同设备项目互拖，离线设备禁止拖拽。
     const projectSegments: { key: string; device: string | undefined; projects: Project[] }[] = []
@@ -1189,11 +1180,7 @@ export const Sidebar = memo(function Sidebar({
             {limited.length < normalProjects.length && (
               <Pager
                 onClick={(container) => {
-                  void animateListResizeAfter(
-                    container,
-                    () => flushSync(() => setAllProjects(true)),
-                    () => Promise.resolve()
-                  )
+                  void withListResize(container, () => setAllProjects(true))
                 }}
               />
             )}
@@ -1253,7 +1240,7 @@ export const Sidebar = memo(function Sidebar({
               className="app-shell-brand shrink-0 dark:brightness-0 dark:invert"
             />
             {SHOW_BETA_TAG && (
-              <span className="rounded-full bg-muted px-1.5 py-px text-3xs font-medium">
+              <span className="rounded-full bg-muted px-1.5 py-px text-xs font-medium">
                 {t('sidebar.betaTag')}
               </span>
             )}
@@ -1263,8 +1250,8 @@ export const Sidebar = memo(function Sidebar({
             <Tip label={t('sidebar.search')} side="bottom">
               <Button
                 variant="ghost"
-                size="icon-xs"
-                className="window-no-drag icon-button-tertiary rounded-md hover:bg-sidebar-row-fill-strong"
+                size="icon-sm"
+                className="window-no-drag icon-button-tertiary"
                 aria-label={t('sidebar.search')}
                 onClick={sidebar.openSearch}
               >
@@ -1320,7 +1307,7 @@ export const Sidebar = memo(function Sidebar({
           >
             {/* 右侧固定留出覆盖式滚动条的轨道和间隙，避免滚动条显隐时行宽跳动。
                 无上下文区时顶部 8px 加上方头部 4px，使一级导航区与首个分组头相隔 12px；有分隔线时收紧为 4px。 */}
-            <div className={`pl-1 pr-3 ${contextPane ? 'pt-1' : 'pt-2'} pb-2 text-nav leading-5`}>
+            <div className={`pl-1 pr-3 ${contextPane ? 'pt-1' : 'pt-2'} pb-2 text-base leading-5`}>
               {ready ? (
                 <div className="flex flex-col gap-4">{body}</div>
               ) : (
@@ -1344,12 +1331,12 @@ export const Sidebar = memo(function Sidebar({
         <div data-sidebar-footer className="flex flex-col gap-px px-1 pt-1">
           <div
             role="status"
-            className={`flex h-7 items-center gap-2 ${SIDEBAR_ROW_PADDING_X} text-nav text-muted-foreground`}
+            className={`flex h-7 items-center gap-2 ${SIDEBAR_ROW_PADDING_X} text-base text-muted-foreground`}
             data-remote-devices-unreadable
           >
             <IconDevices2 className="size-4 shrink-0" aria-hidden />
             <span className="min-w-0 flex-1 truncate">{t('sidebar.remoteDevices.savedUnreadable')}</span>
-            <Button variant="link" size="3xs" className="h-auto shrink-0 px-0 text-xs text-foreground" onClick={() => app.remoteDevices?.reload()}>
+            <Button variant="link" size="xs" className="h-auto shrink-0 px-0 text-xs text-foreground" onClick={() => app.remoteDevices?.reload()}>
               {t('sidebar.remoteDevices.reload')}
             </Button>
           </div>
@@ -1431,29 +1418,29 @@ function DeviceSection({
             <DropdownMenuTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-2xs"
-                className={`text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${menu ? 'opacity-100' : reveal}`}
+                size="icon-xs"
+                className={`text-muted-foreground ${menu ? 'opacity-100' : reveal}`}
                 aria-label={t('sidebar.remoteDevices.more', { device: name })}
               >
                 <IconDots className="size-3.5" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent side="bottom" align="start" className="min-w-44" style={opaqueMenuStyle}>
+            <DropdownMenuContent side="bottom" align="start">
               <DropdownMenuItem disabled={!ready} onSelect={() => shell.sidebar.openRemoteProject(device.serverId)}>
-                <IconFolderPlus className="size-4" />
+                <IconFolderPlus />
                 {t('sidebar.remoteDevices.newProject')}
                 {/* 禁用时说明为什么，不只是灰掉 */}
                 {!ready && <span className="ml-auto pl-3 text-xs">{t(deviceHealthKey(deviceHealth(device.status)))}</span>}
               </DropdownMenuItem>
               {!ready && (
                 <DropdownMenuItem onSelect={() => app.remoteDevices?.retry(device.serverId)}>
-                  <IconRefresh className="size-4" />
+                  <IconRefresh />
                   {t('sidebar.remoteDevices.reconnect')}
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem className="text-destructive" onSelect={() => shell.sidebar.removeDevice(device.serverId)}>
-                <IconTrash className="size-4" />
+              <DropdownMenuItem variant="destructive" onSelect={() => shell.sidebar.removeDevice(device.serverId)}>
+                <IconTrash />
                 {t('sidebar.remoteDevices.remove')}
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -1461,8 +1448,8 @@ function DeviceSection({
           <Tip label={ready ? t('sidebar.newChat') : t('sidebar.remoteDevices.notConnected', { device: name })}>
             <Button
               variant="ghost"
-              size="icon-2xs"
-              className={`shrink-0 text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${reveal}`}
+              size="icon-xs"
+              className={`shrink-0 text-muted-foreground ${reveal}`}
               aria-label={t('sidebar.remoteDevices.newChat', { device: name })}
               disabled={!ready}
               onClick={(event) => {
@@ -1477,12 +1464,12 @@ function DeviceSection({
       }
     >
       {!ready && (
-        <div className={`${SIDEBAR_ROW_PADDING_X} py-1 text-nav leading-5 text-muted-foreground`} role="status">
+        <div className={`${SIDEBAR_ROW_PADDING_X} py-1 text-base leading-5 text-muted-foreground`} role="status">
           <DeviceProblem app={app} shell={shell} device={device} name={name} />
         </div>
       )}
       {!ready && !empty && (
-        <div className={`${SIDEBAR_ROW_PADDING_X} py-1 text-nav leading-5 text-muted-foreground`}>
+        <div className={`${SIDEBAR_ROW_PADDING_X} py-1 text-base leading-5 text-muted-foreground`}>
           {t('sidebar.remoteDevices.offlineCached')}
         </div>
       )}
@@ -1503,8 +1490,8 @@ export function CreateProjectMenu({ shell, target }: { shell: ReactShell; target
             {/* 菜单打开时保持触发按钮可见并保留锚点；focus-visible 同时覆盖键盘访问，鼠标关闭后不残留常亮。 */}
             <Button
               variant="ghost"
-              size="icon-2xs"
-              className={`text-muted-foreground hover:bg-sidebar-row-fill-strong hover:text-sidebar-accent-foreground ${open ? 'opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'}`}
+              size="icon-xs"
+              className={`text-muted-foreground ${open ? 'opacity-100' : 'pointer-events-none opacity-0 group-hover/row:pointer-events-auto group-hover/row:opacity-100 focus-visible:pointer-events-auto focus-visible:opacity-100'}`}
               aria-label={t('sidebar.newProject')}
               disabled={!shell.sidebar.available}
             >
@@ -1512,18 +1499,17 @@ export function CreateProjectMenu({ shell, target }: { shell: ReactShell; target
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="w-44">
-            <DropdownMenuItem className="gap-2" onSelect={() => shell.sidebar.openCreate(target)}>
-              <IconFolderPlus className="size-4 shrink-0 text-muted-foreground" />
-              <span>{t('sidebar.newBlankProject')}</span>
+            <DropdownMenuItem onSelect={() => shell.sidebar.openCreate(target)}>
+              <IconFolderPlus />
+              {t('sidebar.newBlankProject')}
             </DropdownMenuItem>
             <DropdownMenuItem
-              className="gap-2"
               onSelect={() => {
                 void shell.sidebar.chooseFolder(target)
               }}
             >
-              <IconFolderOpen className="size-4 shrink-0 text-muted-foreground" />
-              <span>{t('sidebar.useExistingFolder')}</span>
+              <IconFolderOpen />
+              {t('sidebar.useExistingFolder')}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -1536,11 +1522,11 @@ function Pager({ onClick, nested = false }: { onClick(container: HTMLElement | n
   const { t } = useCoreMessages()
   return (
     <div
-      className={`flex items-center gap-3 py-1 text-nav leading-5 text-text-tertiary ${nested ? SIDEBAR_AUX_INDENT : SIDEBAR_ROW_PADDING_X}`}
+      className={`flex items-center gap-3 py-1 text-base leading-5 text-tertiary ${nested ? SIDEBAR_AUX_INDENT : SIDEBAR_ROW_PADDING_X}`}
     >
       <button
         type="button"
-        className="soft-ring flex h-6 items-center rounded-md hover:text-foreground focus-visible:soft-ring-active"
+        className="focus-ring flex h-6 items-center rounded-md hover:text-foreground"
         onClick={(event) => onClick(event.currentTarget.closest<HTMLElement>('[data-paged-list]'))}
       >
         {t('sidebar.expandItems')}
@@ -1641,11 +1627,7 @@ const ProjectGroup = memo(function ProjectGroup({
               <Pager
                 nested
                 onClick={(container) => {
-                  void animateListResizeAfter(
-                    container,
-                    () => flushSync(() => onLoadMore(project.id)),
-                    () => Promise.resolve()
-                  )
+                  void withListResize(container, () => onLoadMore(project.id))
                 }}
               />
             )}
@@ -1935,8 +1917,8 @@ export function ProjectHoverCard({
         <Tip label={t(project.pinned ? 'sidebar.unpinProject' : 'sidebar.pinProject')}>
           <Button
             variant="ghost"
-            size="icon-2xs"
-            className="shrink-0 text-muted-foreground hover:text-foreground"
+            size="icon-xs"
+            className="shrink-0"
             aria-label={t(project.pinned ? 'sidebar.unpinProject' : 'sidebar.pinProject')}
             onClick={() => {
               void shell.sidebar.togglePin(project.id)
@@ -2042,8 +2024,6 @@ const ProjectRow = memo(function ProjectRow({
           <DropdownMenuContent
             side="bottom"
             align="start"
-            className="min-w-44"
-            style={opaqueMenuStyle}
             onCloseAutoFocus={(event) => {
               if (openedByContext.current) {
                 openedByContext.current = false
@@ -2057,7 +2037,7 @@ const ProjectRow = memo(function ProjectRow({
                   void shell.sidebar.reveal(project.id)
                 }}
               >
-                <IconFolderOpen className="size-4" />
+                <IconFolderOpen />
                 {t('sidebar.revealProjectInFinder')}
               </DropdownMenuItem>
             )}
@@ -2066,11 +2046,11 @@ const ProjectRow = memo(function ProjectRow({
                 void shell.sidebar.togglePin(project.id)
               }}
             >
-              <IconPinned className="size-4" />
+              <IconPinned />
               {t(project.pinned ? 'sidebar.unpinProject' : 'sidebar.pinProject')}
             </DropdownMenuItem>
             <DropdownMenuItem disabled={offline} onSelect={() => shell.sidebar.openRename(project.id)}>
-              <IconPencil className="size-4" />
+              <IconPencil />
               {t('sidebar.renameProject')}
             </DropdownMenuItem>
             <DropdownMenuItem
@@ -2079,18 +2059,18 @@ const ProjectRow = memo(function ProjectRow({
                 void shell.sidebar.requestArchive(project.id)
               }}
             >
-              <IconArchive className="size-4" />
+              <IconArchive />
               {t('sidebar.archiveProjectChats')}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              className="text-destructive"
+              variant="destructive"
               disabled={offline}
               onSelect={() => {
                 void shell.sidebar.requestArchive(project.id, true)
               }}
             >
-              <IconTrash className="size-4" />
+              <IconTrash />
               {t('sidebar.remove')}
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -2250,7 +2230,7 @@ const SessionRow = memo(function SessionRow({
                 <OverflowLabel text={session.title} />
               </span>
               {secondary && (
-                <span data-session-secondary className="block truncate text-xs leading-4 text-text-tertiary">
+                <span data-session-secondary className="block truncate text-xs leading-4 text-tertiary">
                   {secondary}
                 </span>
               )}
@@ -2338,13 +2318,13 @@ const SessionRow = memo(function SessionRow({
           )}
         </div>
       </ContextMenuTrigger>
-      <ContextMenuContent className="min-w-44" style={opaqueMenuStyle}>
+      <ContextMenuContent>
         {batch ? (
           <BatchMenuItems app={app} shell={shell} ids={batch} />
         ) : (
           <>
             <ContextMenuItem disabled={!canRename} onSelect={() => setRename(true)}>
-              <IconPencil className="size-4" />
+              <IconPencil />
               {t('sidebar.renameChat')}
             </ContextMenuItem>
             <ContextMenuItem
@@ -2353,7 +2333,7 @@ const SessionRow = memo(function SessionRow({
                 void app.sessionOperations.setPinned(id, !session.pinned)
               }}
             >
-              <IconPinned className="size-4" />
+              <IconPinned />
               {t(session.pinned ? 'sidebar.unpinChat' : 'sidebar.pinChat')}
             </ContextMenuItem>
             {/* 宿主不记已读的会话（旧版远程设备、还没建出来的新对话）没有这一项可用 */}
@@ -2361,7 +2341,7 @@ const SessionRow = memo(function SessionRow({
               disabled={offline || !session.readState}
               onSelect={() => sidebar.markUnread(id, !isUnread(session.readState))}
             >
-              {isUnread(session.readState) ? <IconMailOpened className="size-4" /> : <IconMail className="size-4" />}
+              {isUnread(session.readState) ? <IconMailOpened /> : <IconMail />}
               {t(isUnread(session.readState) ? 'sidebar.markRead' : 'sidebar.markUnread')}
             </ContextMenuItem>
             <ContextMenuSeparator />
@@ -2371,17 +2351,17 @@ const SessionRow = memo(function SessionRow({
                 void app.sessionOperations.requestArchive(id)
               }}
             >
-              <IconArchive className="size-4" />
+              <IconArchive />
               {t('sidebar.archiveChat')}
             </ContextMenuItem>
             <ContextMenuItem
-              className="text-destructive"
+              variant="destructive"
               disabled={!canDelete}
               onSelect={() => {
                 void app.sessionOperations.requestDelete(id)
               }}
             >
-              <IconTrash className="size-4" />
+              <IconTrash />
               {t('sidebar.deleteChat')}
             </ContextMenuItem>
           </>
@@ -2399,20 +2379,20 @@ function BatchMenuItems({ app, shell, ids }: { app: ReactApplication; shell: Rea
   return (
     <>
       <ContextMenuItem onSelect={() => void shell.sidebar.batchPin(ids)}>
-        <IconPinned className="size-4" />
+        <IconPinned />
         {t(allPinned ? 'sidebar.batch.menuUnpin' : 'sidebar.batch.menuPin', count)}
       </ContextMenuItem>
       <ContextMenuItem onSelect={() => shell.sidebar.batchRead(ids)}>
-        <IconMailOpened className="size-4" />
+        <IconMailOpened />
         {t('sidebar.batch.menuRead', count)}
       </ContextMenuItem>
       <ContextMenuSeparator />
       <ContextMenuItem onSelect={() => void shell.sidebar.requestBatchArchive(ids)}>
-        <IconArchive className="size-4" />
+        <IconArchive />
         {t('sidebar.batch.menuArchive', count)}
       </ContextMenuItem>
-      <ContextMenuItem className="text-destructive" onSelect={() => void shell.sidebar.requestBatchDelete(ids)}>
-        <IconTrash className="size-4" />
+      <ContextMenuItem variant="destructive" onSelect={() => void shell.sidebar.requestBatchDelete(ids)}>
+        <IconTrash />
         {t('sidebar.batch.menuDelete', count)}
       </ContextMenuItem>
     </>

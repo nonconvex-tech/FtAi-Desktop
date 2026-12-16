@@ -1,6 +1,5 @@
 /** Independent content-to-terminal records keep concurrent browser writes disjoint. */
-import type { SessionId } from './model.ts'
-import type { WebTerminalId } from './model.ts'
+import { isWebTerminalId, type SessionId, type WebTerminalId } from './model.ts'
 import { STORAGE_PREFIX } from './legacy-storage.ts'
 
 const PREFIX = `${STORAGE_PREFIX}binding.v1.`
@@ -24,9 +23,9 @@ export class TerminalBindings {
       const raw = localStorage.getItem(key)
       if (raw === null) return undefined
       const value: unknown = JSON.parse(raw)
-      if (typeof value !== 'string' || !/^[\w-]{1,128}$/u.test(value)) return undefined
-      this.memory.set(key, value as WebTerminalId)
-      return value as WebTerminalId
+      if (!isWebTerminalId(value)) return undefined
+      this.memory.set(key, value)
+      return value
     } catch (_storageUnavailable) { return undefined }
   }
 

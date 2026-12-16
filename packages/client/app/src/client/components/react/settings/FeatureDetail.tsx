@@ -26,11 +26,14 @@ export function localizedText(text: Readonly<Record<string, string>> | null, loc
   return localized(text, locale) ?? "";
 }
 
+/** 应用没有插件管理时的空订阅；稳定引用，避免 useSyncExternalStore 每次渲染重新订阅。 */
+const NO_SUBSCRIBE = () => () => {};
+
 /** 「功能与插件」列出的这个一方功能插件；第三方插件与常开的功能不在里面，列表还没读到时也是 undefined。 */
 export function useFeaturePlugin(name: string | undefined) {
   const manager = useApplication().pluginManagement;
   return useSyncExternalStore(
-    manager?.store.subscribe ?? (() => () => {}),
+    manager?.store.subscribe ?? NO_SUBSCRIBE,
     () => manager?.store.getState().features.find((plugin) => plugin.name === name),
   );
 }
@@ -40,7 +43,7 @@ export function useFeatureRow(name: string | undefined): FeatureRow | undefined 
   const manager = useApplication().pluginManagement,
     feature = useFeaturePlugin(name),
     plugin = useSyncExternalStore(
-      manager?.store.subscribe ?? (() => () => {}),
+      manager?.store.subscribe ?? NO_SUBSCRIBE,
       () => manager?.store.getState().plugins.find((plugin) => plugin.name === name),
     );
   return useMemo(
@@ -156,8 +159,6 @@ export function FeatureDetail({
             action={
               <Button
                 variant="outline"
-                size="sm"
-                className="h-8 shrink-0 px-3"
                 aria-label={t("settings.features.detail.manageLabel", { name: title })}
                 onClick={() => shell.openCapabilities({ tab: "plugins", id: plugin.name })}
               >
@@ -210,8 +211,6 @@ export function FeatureDetail({
         page ? (
           <Button
             variant="outline"
-            size="sm"
-            className="h-8 shrink-0 px-3"
             aria-label={t("settings.features.openPageLabel", { name: title })}
             onClick={() => shell.openView(page.feature.id)}
           >

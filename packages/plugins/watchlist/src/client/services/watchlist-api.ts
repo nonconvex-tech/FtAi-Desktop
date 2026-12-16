@@ -125,10 +125,13 @@ export class WatchlistError extends Error {
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function isWatchlistItem(value: unknown): value is WatchlistItem {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return false;
-  const item = value as Record<string, unknown>;
+  if (!isRecord(value)) return false;
+  const item = value;
   return (
     (typeof item.board === "string" || item.board === null) &&
     (item.change_rate === null ||
@@ -144,9 +147,8 @@ function isWatchlistItem(value: unknown): value is WatchlistItem {
 }
 
 function isSecuritySearchItem(value: unknown): value is SecuritySearchItem {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return false;
-  const item = value as Record<string, unknown>;
+  if (!isRecord(value)) return false;
+  const item = value;
   return ["name", "symbol_id", "symbol"].every((key) => {
     const field = item[key];
     return typeof field === "string" && field.trim().length > 0;
@@ -155,13 +157,9 @@ function isSecuritySearchItem(value: unknown): value is SecuritySearchItem {
 
 /** 无权益用户会拿到脱敏后的空标题 / 空摘要，仍是合法条目，这里只校验类型不校验非空。 */
 function isStockNewsFeedItem(value: unknown): value is StockNewsFeedItem {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return false;
-  const item = value as Record<string, unknown>;
-  const data = item.data;
-  if (typeof data !== "object" || data === null || Array.isArray(data))
-    return false;
-  const fields = data as Record<string, unknown>;
+  if (!isRecord(value) || !isRecord(value.data)) return false;
+  const item = value;
+  const fields = value.data;
   return (
     ["id", "cursor", "date_time"].every(
       (key) => typeof item[key] === "string",
@@ -279,22 +277,20 @@ export function createWatchlistService(ports: WatchlistServicePorts) {
     if (!normalizedQuery) return [];
     const ctx = await ports.market(signal);
     signal?.throwIfAborted();
-    const search = (query: string) => call(
-      "market search",
-      () =>
-        ctx.remote.ftaiMarket.searchSecurities(
-          query,
-          SEARCH_LIMIT,
-          signal,
-        ),
-      signal,
-      arrayOf(isSecuritySearchItem, "security search"),
-    );
+    const search = (text: string) =>
+      call(
+        "market search",
+        () =>
+          ctx.remote.ftaiMarket.searchSecurities(text, SEARCH_LIMIT, signal),
+        signal,
+        arrayOf(isSecuritySearchItem, "security search"),
+      );
     let items = await search(normalizedQuery);
     signal?.throwIfAborted();
     const unprefixed = stripSecurityNamePrefix(normalizedQuery);
     // 原名称命中时不多发请求；回退仍使用同一取消信号及边界校验。
     if (!items.length && unprefixed !== normalizedQuery) items = await search(unprefixed);
+    // 只留展示用的字段，不把行情服务的其余字段带进界面状态与持久化
     return items.map((item) => ({
       name: item.name,
       symbol_id: item.symbol_id,
@@ -332,14 +328,27 @@ export function createWatchlistService(ports: WatchlistServicePorts) {
 
   async function loadDrawings(symbol: string, signal: AbortSignal): Promise<StockChartDrawing[]> {
     const ctx = await ports.watchlist(signal);
-    return call("load drawings", () => ctx.remote.ftaiWatchlist.drawings(symbol, signal), signal,
-      value => value);
+    signal.throwIfAborted();
+    return call(
+      "load drawings",
+      () => ctx.remote.ftaiWatchlist.drawings(symbol, signal),
+      signal,
+      (value) => {
+        if (!Array.isArray(value)) throw new Error("expected drawings array");
+        return value;
+      },
+    );
   }
 
   async function saveDrawings(symbol: string, drawings: StockChartDrawing[], signal: AbortSignal): Promise<void> {
     const ctx = await ports.watchlist(signal);
-    await call("save drawings", () => ctx.remote.ftaiWatchlist.saveDrawings(symbol, drawings, signal), signal,
-      () => undefined);
+    signal.throwIfAborted();
+    await call(
+      "save drawings",
+      () => ctx.remote.ftaiWatchlist.saveDrawings(symbol, drawings, signal),
+      signal,
+      () => undefined,
+    );
   }
 
   return {

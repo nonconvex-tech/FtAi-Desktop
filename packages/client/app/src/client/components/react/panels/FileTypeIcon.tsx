@@ -16,10 +16,12 @@ import {
   IconVideo,
   IconTypography,
 } from "@tabler/icons-react";
+import { cn } from "@/lib/utils";
 import {
   fileBadgeForName,
   fileIconMetadata,
   isVueFile,
+  VUE_LOGO_PATHS,
 } from "@/lib/file-icon-metadata";
 const icons = {
   IconFile,
@@ -42,7 +44,7 @@ const icons = {
 /** 品牌徽章、扩展名别名和 Tabler 图标都取自 file-icon-metadata，不另建文件类型表。 */
 export function FileTypeIcon({
   name,
-  className = "",
+  className,
 }: {
   name: string;
   className?: string;
@@ -50,12 +52,13 @@ export function FileTypeIcon({
   const badge = fileBadgeForName(name),
     fallback = fileIconMetadata(name),
     Icon = icons[fallback.iconName],
-    classes = "size-3.5 shrink-0 " + className;
+    classes = cn("size-3.5 shrink-0", className);
   if (isVueFile(name))
     return (
       <svg viewBox="0 0 16 16" className={classes} aria-hidden="true">
-        <path d="M1 2.5h3.2L8 8.9l3.8-6.4H15L8 14.3Z" fill="#41B883" />
-        <path d="M4.2 2.5h2.3L8 5.1l1.5-2.6h2.3L8 9Z" fill="#35495E" />
+        {VUE_LOGO_PATHS.map((path) => (
+          <path key={path.d} d={path.d} fill={path.fill} />
+        ))}
       </svg>
     );
   if (badge)
@@ -76,6 +79,6 @@ export function FileTypeIcon({
       </svg>
     );
   return (
-    <Icon className={classes + " " + fallback.colorClass} aria-hidden="true" />
+    <Icon className={cn(classes, fallback.colorClass)} aria-hidden="true" />
   );
 }

@@ -1,18 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import {
-  IconFileUnknown,
-  IconLoader2,
-} from "@tabler/icons-react";
+import { IconFileUnknown } from "@tabler/icons-react";
 import type { DocumentPreview as Preview } from "@/services/document-preview.service";
 import { DocumentPreviewError } from "@/services/document-preview.service";
 import { useApplication } from "@/composables/react/useApplication";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { logger } from "@/lib/logger";
+import { cn } from "@/lib/utils";
+import { Spinner } from "../ui/Spinner";
 import { FileEmptyState, FileFallbackActions } from "./FileEmptyState";
 
 /** 滚动文档时短暂浮现纯页码指示器的停留时长（毫秒），避免常驻遮挡纸页右上角文字。 */
 const PAGE_HUD_HIDE_MS = 1000;
+/** 纸页列四周的内边距（px）；页宽 = 容器宽 - 两侧内边距，两处共用此常量。 */
+const PAGE_GUTTER = 16;
 
 /** 文档始终留在原标签；隐藏只暂停排队，换文件/关标签才取消打开、绘制并关 Worker。 */
 export function DocumentPreview({
@@ -32,10 +32,7 @@ export function DocumentPreview({
     [pages, setPages] = useState(new Map<number, string>()),
     [pending, setPending] = useState<ReadonlySet<number>>(new Set()),
     [current, setCurrent] = useState(1),
-    [hudVisible, setHudVisible] = useState(false),
-    [position, setPosition] = useState<{ top: number; right: number } | null>(
-      null,
-    );
+    [hudVisible, setHudVisible] = useState(false);
   const hudTimer = useRef<number | null>(null),
     elements = useRef(new Map<number, HTMLDivElement>()),
     cache = useRef(new Map<number, string>()),
@@ -101,42 +98,22 @@ export function DocumentPreview({
     const node = host.current;
     if (!node) return;
     const measure = () => {
-      if (!active.current) return;
-      const rect = node.getBoundingClientRect();
-      if (rect.width && rect.height) {
-        setWidth(Math.max(1, node.clientWidth - 32));
-        setPosition({
-          top: rect.top + 6,
-          right: Math.max(0, window.innerWidth - rect.right + 6),
-        });
-      } else setPosition(null);
+      if (active.current && node.clientWidth && node.clientHeight)
+        setWidth(Math.max(1, node.clientWidth - PAGE_GUTTER * 2));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    window.addEventListener("resize", measure);
     measure();
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", measure);
-    };
+    return () => observer.disconnect();
   }, []);
   useEffect(() => {
-    if (!visible) {
-      setPosition(null);
-      setHudVisible(false);
-      if (hudTimer.current !== null) {
-        window.clearTimeout(hudTimer.current);
-        hudTimer.current = null;
-      }
-    } else {
-      const rect = host.current?.getBoundingClientRect();
-      if (rect?.width && rect.height)
-        setPosition({
-          top: rect.top + 8,
-          right: Math.max(0, window.innerWidth - rect.right + 10),
-        });
+    if (visible) return;
+    setHudVisible(false);
+    if (hudTimer.current !== null) {
+      window.clearTimeout(hudTimer.current);
+      hudTimer.current = null;
     }
-  }, [visible, width]);
+  }, [visible]);
   useEffect(
     () => () => {
       if (hudTimer.current !== null) window.clearTimeout(hudTimer.current);
@@ -285,19 +262,19 @@ export function DocumentPreview({
     }, PAGE_HUD_HIDE_MS);
   }
   return (
-    <>
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={host}
         data-document-preview
-        className={
-          "relative min-h-0 min-w-0 flex-1 overflow-auto" +
-          (preview?.renderable ? " document-preview-stage" : "")
-        }
+        className={cn(
+          "min-h-0 min-w-0 flex-1 overflow-auto",
+          preview?.renderable && "document-preview-stage",
+        )}
         onScroll={showPageHud}
       >
         {error ? (
           <FileEmptyState>
-            <IconFileUnknown className="size-6 text-muted-foreground/50" />
+            <IconFileUnknown className="size-6" />
             <p>{t("sidePanel.preview.errors." + error)}</p>
             <FileFallbackActions
               path={path}
@@ -309,12 +286,12 @@ export function DocumentPreview({
             role="status"
             className="flex h-full items-center justify-center gap-2 text-xs text-muted-foreground"
           >
-            <IconLoader2 className="size-3.5 animate-spin" />
+            <Spinner />
             {t("sidePanel.preview.loading")}
           </div>
         ) : !preview.renderable ? (
           <FileEmptyState>
-            <IconFileUnknown className="size-6 text-muted-foreground/50" />
+            <IconFileUnknown className="size-6" />
             <p className="text-sm font-medium text-foreground">
               {t("sidePanel.preview.unsupportedTitle")}
             </p>
@@ -325,7 +302,10 @@ export function DocumentPreview({
             />
           </FileEmptyState>
         ) : (
-          <div className="flex flex-col items-center gap-3 p-4">
+          <div
+            className="flex flex-col items-center gap-3"
+            style={{ padding: PAGE_GUTTER }}
+          >
             {preview.pages.map((page) => (
               <div
                 key={page.number}
@@ -369,12 +349,10 @@ export function DocumentPreview({
                   ) : (
                     // 正在渲染的页显式转圈：幻灯片单张要几秒，只留页码会让人以为预览坏了
                     <div
-                      className="flex h-full w-full items-center justify-center gap-1.5 text-2xs text-muted-foreground/60"
+                      className="flex h-full w-full items-center justify-center gap-1.5 text-xs text-muted-foreground"
                       role={pending.has(page.number) ? "status" : undefined}
                     >
-                      {pending.has(page.number) && (
-                        <IconLoader2 className="size-3 animate-spin" />
-                      )}
+                      {pending.has(page.number) && <Spinner />}
                       {t("sidePanel.preview.pageLabel", { number: page.number })}
                     </div>
                   )}
@@ -384,23 +362,17 @@ export function DocumentPreview({
           </div>
         )}
       </div>
-      {visible &&
-        preview?.renderable &&
-        preview.pages.length > 1 &&
-        position &&
-        createPortal(
-          <div
-            className={
-              "preview-pager fixed z-40 flex items-center rounded-full border px-2.5 py-1 text-2xs font-medium tabular-nums shadow-sm" +
-              (hudVisible ? " is-visible" : "")
-            }
-            style={position}
-            aria-hidden={!hudVisible}
-          >
-            {n(current)} / {n(preview.pages.length)}
-          </div>,
-          document.body,
-        )}
-    </>
+      {visible && preview?.renderable && preview.pages.length > 1 && (
+        <div
+          className={cn(
+            "preview-pager pointer-events-none absolute right-2 top-2 z-40 flex items-center rounded-full border px-2.5 py-1 text-xs font-medium tabular-nums shadow-sm",
+            hudVisible && "is-visible",
+          )}
+          aria-hidden={!hudVisible}
+        >
+          {n(current)} / {n(preview.pages.length)}
+        </div>
+      )}
+    </div>
   );
 }

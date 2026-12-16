@@ -8,7 +8,7 @@ import {
 import type { FeatureTab, MessageScope } from "@ftai/plugin-sdk/features";
 import {
   Button,
-  Input,
+  SearchInput,
   ContextMenu,
   ContextMenuTrigger,
   ContextMenuContent,
@@ -139,8 +139,6 @@ export function createTerminalComponents(
       [regex, setRegex] = useState(false);
     const [result, setResult] = useState(NO_RESULT),
       [menuSelection, setMenuSelection] = useState(false);
-    const searchVisible = useRef(false);
-    searchVisible.current = searchOpen;
     const update = (change: (data: TerminalTabData) => TerminalTabData) =>
       panel.updateFeatureTab(TERMINAL_FEATURE_ID, tab.id, change);
     // 副作用在提交阶段执行；句柄按稳定内容身份去重，React 重放 effect 不重复分配终端；
@@ -232,14 +230,14 @@ export function createTerminalComponents(
         {searchOpen && (
           <div
             data-terminal-search
-            className="popover-card absolute right-2 top-2 z-30 flex h-9 max-w-[calc(100%-1rem)] items-center gap-1 rounded-md px-1.5"
+            className="popover-card absolute inset-x-2 top-2 z-30 ml-auto flex w-fit items-center gap-1 rounded-md p-1"
           >
-            <Input
+            <SearchInput
               ref={searchInput}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               data-terminal-search-input
-              className="h-7 min-w-0 flex-1 border-0 bg-transparent px-1.5 text-xs shadow-none"
+              containerClassName="min-w-0 flex-1"
               placeholder={m.t("search.placeholder")}
               aria-label={m.t("search.label")}
               onKeyDown={(event) => {
@@ -252,7 +250,7 @@ export function createTerminalComponents(
               }}
             />
             <span
-              className="shrink-0 text-2xs tabular-nums text-muted-foreground"
+              className="shrink-0 text-xs tabular-nums text-muted-foreground"
               aria-live="polite"
             >
               {count}
@@ -260,13 +258,8 @@ export function createTerminalComponents(
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
-                  variant="ghost"
-                  size="icon-2xs"
-                  className={
-                    caseSensitive
-                      ? "!bg-sidebar-row-fill-strong !text-foreground"
-                      : ""
-                  }
+                  variant={caseSensitive ? "secondary" : "ghost"}
+                  size="icon-xs"
                   aria-pressed={caseSensitive}
                   aria-label={m.t("search.caseSensitive")}
                   onClick={() => setCase(!caseSensitive)}
@@ -281,11 +274,8 @@ export function createTerminalComponents(
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button
-                  variant="ghost"
-                  size="icon-2xs"
-                  className={
-                    regex ? "!bg-sidebar-row-fill-strong !text-foreground" : ""
-                  }
+                  variant={regex ? "secondary" : "ghost"}
+                  size="icon-xs"
                   aria-pressed={regex}
                   aria-label={m.t("search.regex")}
                   onClick={() => setRegex(!regex)}
@@ -299,7 +289,7 @@ export function createTerminalComponents(
             </Tooltip>
             <Button
               variant="ghost"
-              size="icon-2xs"
+              size="icon-xs"
               disabled={!query}
               aria-label={m.t("search.previous")}
               onClick={() => runSearch("previous")}
@@ -308,7 +298,7 @@ export function createTerminalComponents(
             </Button>
             <Button
               variant="ghost"
-              size="icon-2xs"
+              size="icon-xs"
               disabled={!query}
               aria-label={m.t("search.next")}
               onClick={() => runSearch("next")}
@@ -317,7 +307,7 @@ export function createTerminalComponents(
             </Button>
             <Button
               variant="ghost"
-              size="icon-2xs"
+              size="icon-xs"
               aria-label={m.t("search.close")}
               onClick={closeSearch}
             >
@@ -348,7 +338,7 @@ export function createTerminalComponents(
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               // 刚点了「查找」时留在查找框并选中已有查询词，便于直接覆盖输入。
-              if (searchVisible.current) {
+              if (searchOpen) {
                 searchInput.current?.focus();
                 searchInput.current?.select();
               } else if (handle) sessions.focusTerminalSession(handle);

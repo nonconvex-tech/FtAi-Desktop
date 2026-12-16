@@ -181,24 +181,21 @@ export function deriveSources(
   // 工具参数里只有网址，搜到过这个网页时用搜索结果的标题
   for (const [key, page] of pages) page.title = results.get(key)?.title ?? page.title
 
-  // 各个来源分组按 `order` 稳定排序合并；`internalOnly` 的提供方仅对内部用户运行。
-  const groups: Array<{ order: number; index: number; items: Source[] }> = [
-    { order: SOURCE_ORDER.file, index: 0, items: [...files.values()] },
-    { order: SOURCE_ORDER.link, index: 1, items: [...links.values()] },
+  // 各个来源分组按 `order` 稳定排序合并（同序保持这里的先后）；`internalOnly` 的提供方仅对内部用户运行。
+  const groups: Array<{ order: number; items: Source[] }> = [
+    { order: SOURCE_ORDER.file, items: [...files.values()] },
+    { order: SOURCE_ORDER.link, items: [...links.values()] },
     {
       order: SOURCE_ORDER.data,
-      index: 2,
       items: [...data].map(([sourceId, nodes]): Source => ({ kind: 'data', key: `data:${sourceId}`, sourceId, nodes: [...nodes.values()] })),
     },
     {
       order: SOURCE_ORDER.tool,
-      index: 3,
       items: [...tools].map(([server, calls]): Source => ({ kind: 'tool', key: `tool:${server}`, server, tools: [...calls].map(([name, count]) => ({ name, calls: count })) })),
     },
     ...(searches > 0 || pages.size > 0
       ? [{
           order: SOURCE_ORDER.web,
-          index: 4,
           items: [{ kind: 'web', key: 'web', queries: [...queries], searches, pages: [...pages.values()], results: [...results.values()] } satisfies Source],
         }]
       : []),
@@ -206,14 +203,12 @@ export function deriveSources(
 
   if (options.providers?.length && options.context) {
     const internal = options.internal ?? false
-    let nextIndex = groups.length
     for (const provider of options.providers) {
       if (provider.internalOnly && !internal) continue
       const extracted = provider.extract(activity, options.context)
       if (!extracted.length) continue
       groups.push({
         order: provider.order ?? SOURCE_ORDER.providerDefault,
-        index: nextIndex++,
         items: extracted.map((entry): Source => ({
           kind: 'provider',
           key: `provider:${provider.id}:${entry.key}`,
@@ -224,6 +219,6 @@ export function deriveSources(
     }
   }
 
-  groups.sort((a, b) => a.order - b.order || a.index - b.index)
+  groups.sort((a, b) => a.order - b.order)
   return groups.flatMap(group => group.items)
 }

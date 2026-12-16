@@ -22,9 +22,10 @@ export function SettingsRow({ title, description, truncateTitle, titleSuffix, ic
   const stacked = content !== undefined && content !== null
   // 无副标题、无展开内容与自定义子块时判定为纯单行，自动收紧垂直高度。
   const singleLine = !description && !stacked && (children === undefined || children === null)
+  // 后缀与标题并排时标题必须能截断，后缀才不会被挤出；单独的标题按 truncateTitle 决定。
+  const titleText = <div className={cn('settings-row-title text-sm font-medium', (truncateTitle || titleSuffix) && 'truncate')}>{title}</div>
   const text = <div className="min-w-0">
-    {titleSuffix ? <div className="flex min-w-0 items-center gap-2"><span className="settings-row-title truncate text-sm font-medium">{title}</span>{titleSuffix}</div>
-      : <div className={cn('settings-row-title text-sm font-medium', truncateTitle && 'truncate')}>{title}</div>}
+    {titleSuffix ? <div className="flex min-w-0 items-center gap-2">{titleText}{titleSuffix}</div> : titleText}
     {description && <div className="settings-row-description break-words text-xs text-muted-foreground">{description}</div>}
     {children}
   </div>
@@ -41,3 +42,4 @@ export function SettingsRow({ title, description, truncateTitle, titleSuffix, ic
     {content}
   </div>
 }
+

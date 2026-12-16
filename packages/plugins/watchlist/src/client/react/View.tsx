@@ -33,7 +33,7 @@ import {
   IndicatorPanel,
 } from "./Controls.tsx";
 import { ChartOverlayMenu } from "./Overlays.tsx";
-import { CANDLE_ADJUST_SELECTABLE, type WatchlistRuntime } from "./runtime.ts";
+import { CANDLE_ADJUST_SELECTABLE } from "./runtime.ts";
 import { Spinner } from "./status.tsx";
 import { useChartSelection } from "./use-chart-selection.ts";
 import { OPEN_SPLIT_PANES, type SplitPanes } from "../lib/split-panes.ts";
@@ -54,6 +54,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  cn,
   Button,
   DropdownMenu,
   DropdownMenuTrigger,
@@ -77,8 +78,8 @@ import {
   TooltipContent,
   useMessages,
   useShellNotice,
+  Skeleton as BlockSkeleton,
 } from '@ftai/plugin-sdk/app'
-import type { MessageScope } from "@ftai/plugin-sdk/features";
 import {
   IconSearch,
   IconChevronDown,
@@ -146,6 +147,8 @@ function columnSortKey(column: ListColumn): WatchlistSortKey | null {
  * 批量管理的勾选列宽：首列另有 `--watchlist-list-inset` 与 5px 的左内距（12 + 5），再放 16px 的框和 5px 右内距，取整为 40。
  */
 const SELECT_COLUMN_WIDTH = 40;
+const isInterval = (value: string): value is (typeof INTERVALS)[number] =>
+  (INTERVALS as readonly string[]).includes(value);
 /** 列表行只需要代码与名称：顺序或名称变了才重渲染整张表，报价变化由各行自己订阅。 */
 type ListEntry = Pick<WatchlistItem, "symbol" | "name">;
 const sameEntries = arrayEqual<ListEntry>(
@@ -155,17 +158,14 @@ const selectEntries = (items: readonly WatchlistItem[]): ListEntry[] =>
   items.map(({ symbol, name }) => ({ symbol, name }));
 
 
-export function createView(
-  runtime: WatchlistRuntime,
-  scope: MessageScope,
-  env: Environment,
-) {
+export function createView(env: Environment) {
+  const { runtime, messages: scope } = env;
+  /** 随主体换键重挂载：浮层、选中项与失败提示不沿用上一个主体的状态。 */
   function SecuritySearch({ collapsed = false }: { collapsed?: boolean }) {
     const messages = useMessages(scope),
       { t } = messages;
     const state = useRuntimeSelector(
       (value) => ({
-        account: value.account,
         query: value.query,
         results: value.results,
         searching: value.searching,
@@ -183,11 +183,6 @@ export function createView(
     const id = useId(),
       input = useRef<HTMLInputElement>(null),
       root = useRef<HTMLDivElement>(null);
-    useEffect(() => {
-      setOpen(false);
-      setActive(0);
-      setMutationMessage(null);
-    }, [state.account]);
     // 宽窄切换只换输入的位置，同时收起浮层，不在新形态下沿用旧的展开状态。
     useEffect(() => setOpen(false), [collapsed]);
     // 浮层开着时保留查询词，便于在同一批结果里连加几只；这一轮加过自选的话，浮层收起时清空输入框，
@@ -246,8 +241,6 @@ export function createView(
         ref={input}
         variant="pill"
         size="sm"
-        containerClassName="watchlist-search-field"
-        className="watchlist-search-input py-1"
         role="combobox"
         autoComplete="off"
         aria-label={t("search.label")}
@@ -295,16 +288,14 @@ export function createView(
       <Popover open={popup} onOpenChange={setOpen}>
         <PopoverAnchor asChild>
           <div
-            className={
-              "watchlist-toolbar-search " + (collapsed ? "is-collapsed" : "")
-            }
+            className={cn("watchlist-toolbar-search", collapsed && "is-collapsed")}
           >
             {collapsed ? (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
-                    size="icon-xs"
+                    size="icon-sm"
                     aria-label={t("search.label")}
                     onClick={() => setOpen((value) => !value)}
                   >
@@ -329,7 +320,7 @@ export function createView(
           // 不抬高层级：结果行里的分组下拉与「新建分组」弹窗都是 z-50，靠后打开的门户按 DOM 顺序盖在上面。
           className={
             collapsed
-              ? "watchlist-search-popover rounded-xl !border bg-popover p-2 text-popover-foreground !shadow-md"
+              ? "watchlist-search-popover rounded-xl p-2"
               : "w-[var(--radix-popover-trigger-width)] min-w-[150px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl p-0"
           }
           onOpenAutoFocus={(event) => {
@@ -393,7 +384,7 @@ export function createView(
                     aria-selected={active === index}
                     onPointerMove={() => setActive(index)}
                     onClick={() => openDetail(item)}
-                    className={`soft-ring relative flex min-h-10 cursor-default select-none items-center gap-3 rounded-lg px-2 py-1.5 text-sm outline-none ${active === index ? "bg-accent text-accent-foreground soft-ring-active" : ""}`}
+                    className={`soft-ring relative flex min-h-10 cursor-default select-none items-center gap-3 rounded-lg px-2 py-1.5 text-sm ${active === index ? "bg-accent text-accent-foreground soft-ring-active" : ""}`}
                   >
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-foreground">
@@ -624,7 +615,6 @@ export function createView(
     const [selecting, setSelecting] = useState(false),
       [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set()),
       [batchOpen, setBatchOpen] = useState(false),
-      [batchListEnd, setBatchListEnd] = useState(false),
       [batchDeleting, setBatchDeleting] = useState(false);
     const batchAvailable = isHome && splitList;
     useLayoutEffect(() => {
@@ -653,7 +643,6 @@ export function createView(
         layout.cancel();
       };
     }, [accountKey]);
-    useEffect(() => () => layout.dispose(), []);
     const gesture = layout.active() !== null;
     // 表头在加载完成、换语言、换排序（多出方向箭头）与手势结束时量一次。表体各行自己量（见 ListRow）：
     // 挂载时、文字形状变了（报价带来的位数变化、换语言）与手势结束时，不在每批报价后整表重量。
@@ -920,7 +909,7 @@ export function createView(
         scrollbars="both"
         viewportRef={viewportRef}
         className="min-h-0 flex-1"
-        viewportClassName="outline-none focus-visible:soft-ring-active"
+        viewportClassName="focus-ring"
         onKeyDown={listKey}
       >
         <div className="w-full min-w-0 pb-4">
@@ -970,7 +959,10 @@ export function createView(
                   <th
                     key={column.id}
                     scope="col"
-                    className={`watchlist-column-cell watchlist-column-header px-[5px] py-1 font-medium ${columnClass(column)}`}
+                    className={cn(
+                      "watchlist-column-cell watchlist-column-header px-[5px] py-1 font-medium",
+                      columnClass(column),
+                    )}
                     style={cellStyle(column)}
                     data-column-id={column.id}
                     aria-sort={watchlistAriaSort(state.sort, columnSortKey(column))}
@@ -1023,7 +1015,7 @@ export function createView(
             </thead>
             <DeleteMenu onDelete={(item) => {
               deleteTrigger.current = viewport.current;
-              setTarget({ symbol: item.symbol, name: formatWatchlistName(item.name, item.symbol) });
+              setTarget({ symbol: item.symbol, name: formatWatchlistName(item.name) });
             }} onBatchSelect={batchDeleting ? undefined : (item) => {
               // 删除中不给这一项（不能改选）。
               setSelecting(true);
@@ -1045,11 +1037,14 @@ export function createView(
                     {columns.map((col) => (
                       <td
                         key={col.id}
-                        className={`watchlist-column-cell px-[5px] py-1 ${columnClass(col)}`}
+                        className={cn("watchlist-column-cell px-[5px] py-1", columnClass(col))}
                         style={cellStyle(col)}
                       >
-                        <div
-                          className={`max-w-full animate-pulse rounded-md bg-muted ${col.kind === "chart" ? "h-6 w-full" : "h-4 w-16"}`}
+                        <BlockSkeleton
+                          className={cn(
+                            "max-w-full",
+                            col.kind === "chart" ? "h-6 w-full" : "h-4 w-16",
+                          )}
                         />
                       </td>
                     ))}
@@ -1127,7 +1122,7 @@ export function createView(
             ref={toolbarRef}
             className="watchlist-toolbar text-foreground"
           >
-            <SecuritySearch collapsed={collapseSearch} />
+            <SecuritySearch key={accountKey} collapsed={collapseSearch} />
             <div
               role="group"
               ref={presetsRef}
@@ -1139,7 +1134,7 @@ export function createView(
                 <Tooltip key={preset.id}>
                   <TooltipTrigger asChild>
                     <Button
-                      size="icon-2xs"
+                      size="icon-xs"
                       variant={
                         view.preset === preset.id ? "secondary" : "ghost"
                       }
@@ -1170,7 +1165,7 @@ export function createView(
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
-                    size="icon-xs"
+                    size="icon-sm"
                     variant={miniWindowOpen ? "secondary" : "ghost"}
                     aria-label={t("miniWindow.open")}
                     aria-pressed={miniWindowOpen}
@@ -1184,7 +1179,7 @@ export function createView(
                   {t("miniWindow.open")}
                 </TooltipContent>
               </Tooltip>
-              {view.preset !== "six-grid" && view.preset !== "multi-column" && (
+              {splitList && (
                 <ColumnPicker
                   columns={listColumns}
                   hidden={new Set(columnConfig.hidden)}
@@ -1202,16 +1197,16 @@ export function createView(
                   ref={intervalsRef}
                   role="group"
                   aria-label={t("grid.intervalLabel")}
-                  className={
-                    "watchlist-toolbar-intervals flex items-center gap-1 " +
-                    (collapseIntervals ? "is-collapsed" : "")
-                  }
+                  className={cn(
+                    "watchlist-toolbar-intervals flex items-center gap-1",
+                    collapseIntervals && "is-collapsed",
+                  )}
                   aria-hidden={collapseIntervals || undefined}
                 >
                   {INTERVALS.map((interval) => (
                     <Button
                       key={interval}
-                      size="2xs"
+                      size="sm"
                       variant={
                         view.gridInterval === interval ? "secondary" : "ghost"
                       }
@@ -1228,19 +1223,18 @@ export function createView(
                   <DropdownMenuTrigger asChild>
                     <Button
                       variant="ghost"
-                      size="2xs"
+                      size="sm"
                       aria-label={t("grid.intervalLabel")}
                     >
                       {t("grid.intervals." + view.gridInterval)}
-                      <IconChevronDown className="size-3" />
+                      <IconChevronDown />
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuRadioGroup
                       value={view.gridInterval}
                       onValueChange={(value) => {
-                        if (INTERVALS.includes(value as never))
-                          ui.gridInterval(value as typeof view.gridInterval);
+                        if (isInterval(value)) ui.gridInterval(value);
                       }}
                     >
                       {INTERVALS.map((interval) => (
@@ -1270,8 +1264,7 @@ export function createView(
                   <ChartEngineMenu />
                 </div>
               )}
-              {(view.preset === "six-grid" ||
-                (view.preset === "primary-split" && mainPanes.right)) && (
+              {showOverlay && (
                 <>
                   {(showAdjust || showEngine || showOverlay) && (
                     <span aria-hidden="true" className="watchlist-toolbar-divider" />
@@ -1314,7 +1307,7 @@ export function createView(
                 {t("deletion.batch.selected", { count: messages.n(chosen.length) }, chosen.length)}
               </span>
               <Button
-                size="2xs"
+                size="sm"
                 variant="ghost"
                 className="shrink-0"
                 disabled={!sortedItems.length || batchDeleting}
@@ -1325,7 +1318,7 @@ export function createView(
               <div className="ml-auto flex shrink-0 items-center gap-1">
                 <BatchGroupMenu symbols={chosen.map((item) => item.symbol)} disabled={batchDeleting} />
                 <Button
-                  size="2xs"
+                  size="sm"
                   variant="ghost"
                   disabled={batchDeleting}
                   onClick={exitSelecting}
@@ -1334,11 +1327,10 @@ export function createView(
                   {t("deletion.batch.finish")}
                 </Button>
                 <Button
-                  size="2xs"
+                  size="sm"
                   variant="destructive"
                   disabled={!chosen.length || batchDeleting}
                   onClick={() => {
-                    setBatchListEnd(false);
                     setBatchOpen(true);
                   }}
                 >
@@ -1351,7 +1343,7 @@ export function createView(
               actions={
                 view.preset === "multi-column" ? undefined : batchAvailable ? (
                   <Button
-                    size="2xs"
+                    size="sm"
                     variant="ghost"
                     disabled={!state.loaded || !sortedItems.length}
                     onClick={() => setSelecting(true)}
@@ -1363,8 +1355,8 @@ export function createView(
                   // 禁用的按钮收不到指针事件，提示挂在外层可聚焦的 span 上。
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <span tabIndex={0} className="inline-flex rounded-md soft-ring focus-visible:soft-ring-active">
-                        <Button size="2xs" variant="ghost" disabled>
+                      <span tabIndex={0} className="inline-flex rounded-md focus-ring">
+                        <Button size="sm" variant="ghost" disabled>
                           <IconListCheck />
                           {t("deletion.batch.manage")}
                         </Button>
@@ -1383,10 +1375,7 @@ export function createView(
         ) : activeTab.kind === "detail" ? (
           <Detail
             symbol={activeTab.symbol}
-            name={formatWatchlistName(
-              state.detailName ?? activeTab.name,
-              activeTab.symbol,
-            )}
+            name={formatWatchlistName(state.detailName ?? activeTab.name)}
             splitRatio={detailSplitRatio}
             onSplitRatio={setDetailSplitRatio}
           />
@@ -1399,7 +1388,7 @@ export function createView(
                 deleteTrigger.current = focus;
                 setTarget({
                   symbol: item.symbol,
-                  name: formatWatchlistName(item.name, item.symbol),
+                  name: formatWatchlistName(item.name),
                 });
               }}
               onMenuCloseAutoFocus={(event) => {
@@ -1472,10 +1461,7 @@ export function createView(
                 ) : (
                   <QuadDetail
                     symbol={state.activeSymbol}
-                    name={formatWatchlistName(
-                      state.activeName,
-                      state.activeSymbol,
-                    )}
+                    name={formatWatchlistName(state.activeName)}
                     {...chartProps}
                   />
                 )
@@ -1488,31 +1474,19 @@ export function createView(
           />
         )}
         <Dialog open={batchOpen} onOpenChange={setBatchOpen}>
-          <DialogContent className="max-w-[320px]">
-            <DialogHeader className="text-center sm:text-center">
+          <DialogContent>
+            <DialogHeader>
               <DialogTitle>
                 {t("deletion.batch.title", { count: messages.n(chosen.length) }, chosen.length)}
               </DialogTitle>
               <DialogDescription>{t("deletion.batch.description")}</DialogDescription>
             </DialogHeader>
-            {/* 每行固定 20px、行距 4px，最多露出 5 行（5×20+4×4=116px），更多在列表内滚动。
-                列表矮，静止时看不出能滚：滚动条常显，未滚到底时底部 16px 渐隐，滚到底去掉。 */}
-            <ul
-              className={`scrollbar-visible max-h-[116px] space-y-1 overflow-y-auto text-sm${
-                chosen.length > 5 && !batchListEnd
-                  ? " [mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]"
-                  : ""
-              }`}
-              onScroll={(event) => {
-                const el = event.currentTarget;
-                // 留 1px 容差：缩放下 scrollTop 可能是小数，差一点到不了 scrollHeight。
-                setBatchListEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
-              }}
-            >
+            {/* 最多露出约 5 行，更多在列表内滚动。 */}
+            <ul className="scrollbar-visible max-h-28 space-y-1 overflow-y-auto text-sm">
               {chosen.map((item) => (
                 <li key={item.symbol} className="flex h-5 min-w-0 gap-2">
                   <span className="truncate font-medium">
-                    {formatWatchlistName(item.name, item.symbol)}
+                    {formatWatchlistName(item.name)}
                   </span>
                   <span className="shrink-0 font-mono text-muted-foreground">
                     {formatWatchlistSymbol(item.symbol)}
@@ -1537,7 +1511,6 @@ export function createView(
           }}
         >
           <DialogContent
-            className="max-w-md"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               if (deleteTrigger.current?.isConnected)

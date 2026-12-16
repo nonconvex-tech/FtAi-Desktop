@@ -28,7 +28,7 @@ export function clampTerminalTitle(title: string): string {
 }
 
 /** 运行时句柄与退出态不保存：重启后由视图重新连接。 */
-export function saveTerminalTab(data: TerminalTabData): Record<string, unknown> {
+export function saveTerminalTab(data: TerminalTabData): Pick<TerminalTabData, 'sessionId' | 'contentId' | 'cwd' | 'title'> {
   return { sessionId: data.sessionId, contentId: data.contentId, cwd: data.cwd, title: data.title }
 }
 

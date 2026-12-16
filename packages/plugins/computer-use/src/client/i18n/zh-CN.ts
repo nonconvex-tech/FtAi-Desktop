@@ -14,7 +14,6 @@ const zhCN = {
     request: '去授权',
     retry: '重试',
     refresh: '刷新权限状态',
-    refreshed: '权限状态已刷新',
     accessibility: {
       name: '辅助功能',
       description: '读取窗口内容、点击按钮需要它。',

@@ -1,6 +1,3 @@
-import type { KeybindingId } from "@/lib/keybinding-utils";
-import { featureCommandKey } from "@/lib/feature-ids";
-import type { FeatureIcon } from "@ftai/plugin-sdk/features";
 import { BrowserControl } from "./BrowserControl";
 import { BrowserDownloads } from "./BrowserDownloads";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -16,10 +13,6 @@ import {
   IconRefresh,
   IconSearch,
   IconX,
-  IconFileText,
-  IconGitCompare,
-  IconLoader2,
-  IconMessages,
 } from "@tabler/icons-react";
 import { useApplication } from "@/composables/react/useApplication";
 import { useShell } from "@/composables/react/useShell";
@@ -40,7 +33,9 @@ import ftaiMark from "@/assets/ftai-mark.svg";
 import { BrowserAddress, type BrowserAddressHandle } from "./BrowserAddress";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
+import { Spinner } from "../ui/Spinner";
 import { ShortcutHint } from "../common/ShortcutHint";
+import { useSidePanelCreateActions } from "./TabsBar";
 
 /** 面板只持有地址编辑与查找状态；导航/Guest/工具执行仍由应用持有，换位置不会重新挂载网页。 */
 export function BrowserContent({
@@ -339,7 +334,7 @@ export function BrowserContent({
             data-browser-recovering
             className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-background px-8 text-center"
           >
-            <IconLoader2 className="size-8 animate-spin text-muted-foreground" />
+            <Spinner size="md" className="text-muted-foreground" />
             <p className="text-sm font-medium">
               {t("sidePanel.browser.recoveringTitle")}
             </p>
@@ -349,6 +344,7 @@ export function BrowserContent({
           </div>
         ) : failed ? (
           <BrowserFailure
+            key={failed.code + ":" + (failed.url || tab.url)}
             code={failed.code}
             description={failed.description}
             url={failed.url || tab.url}
@@ -368,7 +364,7 @@ export function BrowserContent({
         createPortal(
           <div
             data-browser-find
-            // 网页在 z-40 的常驻层，查找条只能挂 body 并压在其上；贴右上角（right-2 top-2）、宽度随内容。
+            // 网页在 z-40 的常驻层，查找条只能挂 body 并压在其上；贴宿主右上角留 8px，宽度随内容。
             className="popover-card fixed z-50 flex h-9 items-center gap-1 rounded-md px-1.5"
             style={{
               top: hostRect.top + 8,
@@ -390,7 +386,8 @@ export function BrowserContent({
               placeholder={t("sidePanel.browser.find.placeholder")}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              className="h-7 min-w-0 flex-1 border-0 bg-transparent px-1.5 text-xs shadow-none"
+              size="sm"
+              className="min-w-0 flex-1"
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !event.nativeEvent.isComposing) {
                   event.preventDefault();
@@ -398,7 +395,7 @@ export function BrowserContent({
                 }
               }}
             />
-            <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">
+            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
               {t("sidePanel.browser.find.count", {
                 active: tab.find?.ordinal ?? 0,
                 total: tab.find?.matches ?? 0,
@@ -440,18 +437,14 @@ function BrowserNewTab({
   navigate(url: string): void;
 }) {
   const app = useApplication(),
-    { panels, features } = useShell(),
+    { panels } = useShell(),
     { t } = useCoreMessages(),
     [snapshot, setSnapshot] = useState<LocalServicesSnapshot>();
   const expanded = useStore(
     app.browserSettings!.store,
     (state) => state.localExpanded,
   );
-  const registrations = useStore(
-      features.registry.store,
-      (state) => state.registrations,
-    ),
-    service = app.browserSettings!.services.local;
+  const service = app.browserSettings!.services.local;
   useEffect(() => {
     let stop: (() => void) | undefined,
       token: string | undefined,
@@ -495,74 +488,8 @@ function BrowserNewTab({
   }, [visible, service]);
   const found = panels.find(id),
     surface = found?.surface ?? "side";
-  // 工具卡片与「＋」菜单同源同序：功能标签、侧边对话、审阅、文件。
-  // 审阅与文件只在右栏、且会话绑定本机工作区时提供；单例已开着也列出，点它切过去并撤掉新标签页。
-  const chatScope = !!found?.key.startsWith("chat:") && !panels.browserOnly(),
-    localWorkspace = useStore(panels.store, (state) => state.bottomAvailable),
-    // 侧边对话等工具的来源是主列会话（已安排页里是右栏的会话），不是首页的当前会话。
-    currentSession = useStore(panels.store, (state) => state.mainSessionId),
-    sourceId = chatScope ? currentSession : null;
-  const tools: {
-    id: string;
-    icon: FeatureIcon;
-    label: string;
-    shortcut?: KeybindingId;
-    run(): unknown;
-  }[] = [
-    ...registrations
-      .filter(
-        (r) =>
-          !panels.browserOnly() &&
-          r.feature.sidePanelTab &&
-          r.feature.sidePanelTab.surfaces.includes(surface) &&
-          r.feature.sidePanelTab.create.available(),
-      )
-      .map((r) => ({
-        id: r.feature.id,
-        icon: r.feature.sidePanelTab!.icon,
-        label: r.feature.sidePanelTab!.create.label(),
-        shortcut: r.feature.sidePanelTab!.shortcutCommand
-          ? featureCommandKey(
-              r.feature.id,
-              r.feature.sidePanelTab!.shortcutCommand!,
-            )
-          : undefined,
-        run: () => panels.openFeature(r.feature.id, surface),
-      })),
-    ...(surface === "side" &&
-    sourceId &&
-    app.sideChats.parentAvailable(sourceId)
-      ? [
-          {
-            id: "sideChat",
-            icon: IconMessages,
-            label: t("sidePanel.actions.sideChat"),
-            shortcut: "openSideChat" as const,
-            run: () => {
-              void app.sideChats.open(sourceId);
-            },
-          },
-        ]
-      : []),
-    ...(surface === "side" && chatScope && app.workbench && localWorkspace
-      ? [
-          {
-            id: "review",
-            icon: IconGitCompare,
-            label: t("sidePanel.actions.review"),
-            shortcut: "openReview" as const,
-            run: () => panels.openReview(),
-          },
-          {
-            id: "file",
-            icon: IconFileText,
-            label: t("sidePanel.actions.file"),
-            shortcut: "openFileTab" as const,
-            run: () => panels.openFile(),
-          },
-        ]
-      : []),
-  ];
+  // 工具卡片与「＋」菜单同源同序；单例已开着也列出，点它切过去并撤掉新标签页。
+  const tools = useSidePanelCreateActions(surface, found?.key);
   return (
     <div
       data-browser-new-tab-page
@@ -587,7 +514,7 @@ function BrowserNewTab({
                 <button
                   key={key}
                   type="button"
-                  className="browser-new-tool-card soft-ring flex h-11 min-w-0 items-center gap-2.5 px-3 text-left focus-visible:soft-ring-active"
+                  className="browser-new-tool-card focus-ring flex h-11 min-w-0 items-center gap-2.5 px-3 text-left"
                   onClick={() => {
                     panels.replaceBlank(id, run);
                   }}
@@ -685,7 +612,6 @@ function BrowserFailure({
   try {
     host = new URL(url).host || url;
   } catch {}
-  useEffect(() => setExpanded(false), [code, url]);
   return (
     <div
       data-browser-failure
@@ -711,7 +637,7 @@ function BrowserFailure({
                   {key === "checkProxy" && failure.expandable ? (
                     <button
                       type="button"
-                      className="cursor-pointer text-left underline-offset-2 hover:text-foreground hover:underline"
+                      className="text-left underline-offset-2 hover:text-foreground hover:underline"
                       aria-expanded={expanded}
                       onClick={() => setExpanded(!expanded)}
                     >
@@ -725,12 +651,12 @@ function BrowserFailure({
             </ul>
           </>
         )}
-        <div className="text-selectable mt-6 cursor-text space-y-0.5 text-2xs leading-5 text-muted-foreground">
+        <div className="text-selectable mt-6 cursor-text space-y-0.5 text-xs leading-5 text-muted-foreground">
           <p data-browser-failure-reason>{failure.errorCode}</p>
           {url && url !== BROWSER_BLANK_URL && (
             <p
               data-browser-failure-address
-              className="break-all text-muted-foreground/70"
+              className="break-all text-tertiary"
             >
               {url}
             </p>

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
   DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
@@ -62,7 +62,7 @@ export function DrawingToolbar(props: Props) {
       <Tooltip>
         <TooltipTrigger asChild>
           <span className="inline-flex">
-            <Button size="icon-xs" variant={pressed ? "secondary" : "ghost"}
+            <Button size="icon-sm" variant={pressed ? "secondary" : "ghost"}
               aria-label={label} aria-pressed={pressed} onClick={action} disabled={disabled}>
               {icon}
             </Button>
@@ -78,11 +78,11 @@ export function DrawingToolbar(props: Props) {
       {Object.entries(TOOLS).map(([id, Icon]) => {
         const tool = id as StockChartDrawingTool;
         const label = t(`drawings.tools.${tool}`);
-        return <div key={tool}>
+        return <Fragment key={tool}>
           {button(label, <Icon aria-hidden />, () => props.pick(props.tool === tool ? null : tool),
             full || !props.ready || props.hidden, props.tool === tool,
             full ? t("drawings.limit", { count: n(stockChartDrawingLimits.perSymbol) }) : label)}
-        </div>;
+        </Fragment>;
       })}
       <div className="my-1 h-px w-full shrink-0 bg-border-subtle" />
       <Tooltip>
@@ -90,7 +90,7 @@ export function DrawingToolbar(props: Props) {
           <span className="inline-flex">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button size="icon-xs" variant={props.magnet === "off" ? "ghost" : "secondary"}
+                <Button size="icon-sm" variant={props.magnet === "off" ? "ghost" : "secondary"}
                   aria-label={t(`drawings.magnet.${props.magnet}`)}>
                   <IconMagnet aria-hidden />
                 </Button>

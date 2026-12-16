@@ -1,4 +1,5 @@
 .stock-chart-shell {
+  --stock-detail-line: 1.125rem;
   touch-action: pan-y;
   position: relative;
 }
@@ -6,15 +7,15 @@
 .stock-chart-detail-header {
   min-width: 0;
   max-width: 100%;
-  line-height: 1.125rem;
-  /* 仅摘要行保持单行裁切；指标行单独换行，并由 ResizeObserver 同步实际高度。 */
+  line-height: var(--stock-detail-line);
 }
 
-/* 摘要行自己裁切：父级 overflow 只裁到 padding 边缘，行若溢出会压进为范围菜单预留的右侧留白。 */
+/* 仅摘要行保持单行裁切，指标行单独换行；实际高度由 ResizeObserver 同步给图表留位。
+   摘要行自己裁切：父级 overflow 只裁到 padding 边缘，行若溢出会压进为范围菜单预留的右侧留白。 */
 .stock-chart-detail-header__row {
   min-width: 0;
   max-width: 100%;
-  min-height: 1.125rem;
+  min-height: var(--stock-detail-line);
   overflow: hidden;
   white-space: nowrap;
 }
@@ -29,7 +30,7 @@
 .stock-chart-detail-header__item {
   display: inline-flex;
   align-items: baseline;
-  line-height: 1.125rem;
+  line-height: var(--stock-detail-line);
 }
 
 .stock-chart-indicator-header > .stock-chart-detail-header__item {
@@ -41,16 +42,16 @@
 }
 
 .stock-tooltip {
-  min-width: 10rem;
+  min-width: var(--stock-tooltip-min-width, 10rem);
   padding: 0.625rem 0.75rem;
   font-variant-numeric: tabular-nums;
 }
 
 /* 标记浮层宽度刚好容下最长一行且不换行：贴近图右缘时绝对定位元素会被压窄、把名称折成两行。
-   清掉 .stock-tooltip 的最小宽度，否则内容短时会留白；写在这里而不用 Tailwind 类，因为未分层的 .stock-tooltip min-width 会盖过工具类。 */
+   把 .stock-tooltip 的最小宽度变量清零，否则内容短时会留白；用变量而不是再写一条 min-width 覆盖，免得依赖两条规则的先后。 */
 .stock-chart-mark-popover {
+  --stock-tooltip-min-width: 0;
   width: max-content;
-  min-width: 0;
   white-space: nowrap;
 }
 

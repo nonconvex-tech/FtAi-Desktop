@@ -21,8 +21,9 @@ export function exDividendMarks(
     });
   return dividends.flatMap((dividend) => {
     const date = dividend.ex_dividend_date?.slice(0, 10);
-    const timeMillis = date ? Date.parse(`${date}T00:00:00+08:00`) : Number.NaN;
-    if (!date || !Number.isFinite(timeMillis)) return [];
+    if (!date) return [];
+    const timeMillis = Date.parse(`${date}T00:00:00+08:00`);
+    if (!Number.isFinite(timeMillis)) return [];
     const url = dividend.ann_url;
     return [
       {

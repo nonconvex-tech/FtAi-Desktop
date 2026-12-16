@@ -13,7 +13,7 @@ export const WATCHLIST_PRIMARY_SPLIT_LEFT_MIN_WIDTH = 340
 export const WATCHLIST_PRIMARY_SPLIT_DEFAULT_LEFT_WIDTH = 472
 export const WATCHLIST_DETAIL_LEFT_MIN_WIDTH = 450
 export const WATCHLIST_DETAIL_RIGHT_MIN_WIDTH = 300
-// 左右区之间的独立分栏槽（拖拽热区与切换按钮都住在里面），须与 CSS 的 --watchlist-split-gutter-width 一致。
+// 左右区之间的独立分栏槽（拖拽热区与切换按钮都住在里面），宽度由 Split 内联到槽上，CSS 不再另存一份。
 export const WATCHLIST_SPLIT_GUTTER_WIDTH = 10
 // 左区最小宽度 = 四个固定列，最窄时固定列仍完整落在视口内。
 export const WATCHLIST_LEFT_MIN_WIDTH = WATCHLIST_BASE_COLUMN_WIDTHS.reduce((sum, width) => sum + width, 0)

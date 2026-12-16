@@ -22,8 +22,8 @@ export function ChatSummaryToggle() {
   const label = t(visible ? 'chat.summary.hide' : 'chat.summary.show')
   return <Tooltip>
     <TooltipTrigger asChild>
-      <Button variant="ghost" size="icon-xs" className="page-toolbar-button" data-chat-summary-toggle aria-label={label} aria-pressed={visible} onClick={chatSummary.toggle}>
-        <IconListDetails className="size-4" />
+      <Button variant="ghost" size="icon-sm" className="page-toolbar-button" data-chat-summary-toggle aria-label={label} aria-pressed={visible} onClick={chatSummary.toggle}>
+        <IconListDetails />
       </Button>
     </TooltipTrigger>
     <TooltipContent side="bottom">{label}</TooltipContent>

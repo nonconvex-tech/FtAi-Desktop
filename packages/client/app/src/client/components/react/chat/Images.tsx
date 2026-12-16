@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
-import { IconMinus, IconPlus, IconDownload, IconChevronLeft, IconChevronRight, IconLoader2, IconPhoto, IconX } from '@tabler/icons-react'
+import { IconMinus, IconPlus, IconDownload, IconChevronLeft, IconChevronRight, IconPhoto, IconX } from '@tabler/icons-react'
 import { useApplication } from '@/composables/react/useApplication'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
 import { browserScreenshotAttachment } from '@/lib/chat-browser-activity'
@@ -8,6 +8,7 @@ import type { TrajectoryImage } from '@/lib/tool-image'
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '../ui/Dialog'
 import { HoverCard, HoverCardContent, HoverCardTrigger } from '../ui/HoverCard'
 import { Button } from '../ui/Button'
+import { Spinner } from '../ui/Spinner'
 
 export interface MessageImageInput {
   id?: string
@@ -20,7 +21,13 @@ export interface MessageImageInput {
 }
 const INLINE_IMAGE_CLASS = 'block h-auto max-h-(--transcript-tool-result-max-height) max-w-full'
 /** 缩略图的图片卡外框，草稿与已发送消息的图片附件同一套。 */
-const THUMBNAIL_FRAME_CLASS = 'rounded-xl border border-border/70 bg-background/80 shadow-xs aspect-square shrink-0 overflow-hidden bg-muted/40'
+const THUMBNAIL_FRAME_CLASS = 'aspect-square shrink-0 overflow-hidden rounded-xl border border-border/70 bg-muted/40 shadow-xs'
+const THUMBNAIL_SIZE_CLASS = { compact: 'size-14', regular: 'size-20' } as const
+/** 灯箱缩放范围与步长（百分比，相对原图）。 */
+const MIN_PERCENT = 10, MAX_PERCENT = 400, ZOOM_STEP = 25
+const clampPercent = (value: number) => Math.min(MAX_PERCENT, Math.max(MIN_PERCENT, value))
+/** 灯箱舞台四周的留白合计（舞台 p-4，上下左右各 16px）。 */
+const STAGE_PADDING = 32
 /** 单行右侧最多并排展示的轨迹缩略图数量，超出在第 4 张叠显示 +N，灯箱画廊保留全部图片。 */
 export const MAX_TRAJECTORY_THUMBS = 4
 /** 悬停预览的出现延迟：划过缩略图条时不连闪，停下来看才浮出。 */
@@ -64,10 +71,10 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
     observer.observe(viewport); update()
     return () => observer.disconnect()
   }, [viewport])
-  // 百分比相对原图：适配比例只缩不放（上限 1），四周给视口留 16px；缩放后按记下的视口中心回滚。
-  const fit = natural.width && natural.height && viewportSize.width && viewportSize.height ? Math.min(1, Math.max(0.01, (viewportSize.width - 32) / natural.width), Math.max(0.01, (viewportSize.height - 32) / natural.height)) : 1
+  // 百分比相对原图：适配比例只缩不放（上限 1），四周给视口留出舞台边距；缩放后按记下的视口中心回滚。
+  const fit = natural.width && natural.height && viewportSize.width && viewportSize.height ? Math.min(1, Math.max(0.01, (viewportSize.width - STAGE_PADDING) / natural.width), Math.max(0.01, (viewportSize.height - STAGE_PADDING) / natural.height)) : 1
   const scale = fit * zoom, percent = Math.round(scale * 100)
-  const canPan = natural.width * scale + 32 > viewportSize.width + 1 || natural.height * scale + 32 > viewportSize.height + 1
+  const canPan = natural.width * scale + STAGE_PADDING > viewportSize.width + 1 || natural.height * scale + STAGE_PADDING > viewportSize.height + 1
   useLayoutEffect(() => {
     const target = scroll.current
     if (!viewport || !target) return
@@ -77,10 +84,11 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
   }, [viewport, zoom, natural])
   function setAbsoluteScale(next: number) {
     scroll.current = viewport ? { x: (viewport.scrollLeft + viewport.clientWidth / 2) / Math.max(1, viewport.scrollWidth), y: (viewport.scrollTop + viewport.clientHeight / 2) / Math.max(1, viewport.scrollHeight) } : { x: 0.5, y: 0.5 }
-    setZoom(Math.min(400, Math.max(10, next * 100)) / 100 / fit)
+    setZoom(clampPercent(next * 100) / 100 / fit)
   }
-  // 换图（含翻页）回到适配比例，不保留上一张的缩放与平移。
-  function show(next: number) { if (next < 0 || next >= count || next === activeIndex) return; panStart.current.pointerId = -1; setNatural({ width: 0, height: 0 }); setZoom(1); setPanning(false); setActiveIndex(next) }
+  // 打开、翻页、关闭都回到适配比例，不保留上一张的缩放与平移。
+  function resetView() { panStart.current.pointerId = -1; setNatural({ width: 0, height: 0 }); setZoom(1); setPanning(false) }
+  function show(next: number) { if (next < 0 || next >= count || next === activeIndex) return; resetView(); setActiveIndex(next) }
   function startPan(event: ReactPointerEvent<HTMLDivElement>) {
     if (!viewport || !canPan || event.button !== 0) return
     event.preventDefault()
@@ -99,21 +107,21 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
     panStart.current.pointerId = -1; setPanning(false)
     if (viewport?.hasPointerCapture?.(event.pointerId)) viewport.releasePointerCapture?.(event.pointerId)
   }
+  const thumbnailSize = THUMBNAIL_SIZE_CLASS[compact ? 'compact' : 'regular']
   if (!url || failed) {
     // 模型给出的网络图只作为待确认的链接，不进入 img.src；与 Markdown 图片的外链门禁一致。
-    if (source && /^https?:\/\//i.test(source)) {
+    if (source && /^https?:/i.test(source)) {
       const open = (event: MouseEvent<HTMLAnchorElement>) => { if (event.button !== 0 && event.button !== 1) return; event.preventDefault(); event.stopPropagation(); void application.content.requestLink(source, undefined, undefined, () => live.current) }
       return <a href="#" data-resource-href={source} className="markdown-image-remote text-primary underline" title={source} onClick={open} onAuxClick={open}>{t('chat.image.link', { alt: name })}</a>
     }
-    if (thumbnail) return <span className={'flex items-center justify-center text-muted-foreground '+THUMBNAIL_FRAME_CLASS+' '+(compact ? 'size-[54px]' : 'size-20')} title={name}><IconPhoto className="size-6" aria-hidden="true" /><span className="sr-only">{t('chat.image.unavailable', { alt: name })}</span></span>
-    if (source && /^https?:/i.test(source)) return <Button size="xs" variant="link" onClick={() => void application.content.requestLink(source)}>{t('chat.image.link', { alt: name })}</Button>
+    if (thumbnail) return <span className={'flex items-center justify-center text-muted-foreground '+THUMBNAIL_FRAME_CLASS+' '+thumbnailSize} title={name}><IconPhoto className="size-6" aria-hidden="true" /><span className="sr-only">{t('chat.image.unavailable', { alt: name })}</span></span>
     return resolved && !hideMissing ? <p className="text-xs text-muted-foreground">{t('chat.image.unavailable', { alt: name })}</p> : null
   }
   const image = activeIndex === index ? url : shown?.index === activeIndex ? shown.url : undefined, missing = activeIndex !== index && shown?.index === activeIndex && !shown.url
   // 说明文字：画廊里取那一张的名字，单张图沿用调用方给的标题。灯箱写翻到的那张，悬停预览写缩略图自己那张。
   const captionAt = (at: number) => gallery?.[at]?.name ?? (lightboxTitle || name)
   const imageName = selected?.name ?? name, canDownload = selected?.downloadable ?? downloadable, targetDownloadName = selected?.downloadName ?? downloadName ?? imageName
-  const triggerClass = buttonClassName ?? (thumbnail ? 'hover:bg-accent/80 '+THUMBNAIL_FRAME_CLASS+' '+(compact ? 'size-[54px]' : 'size-20') : 'w-fit overflow-hidden rounded-surface-inner border border-border/60')
+  const triggerClass = buttonClassName ?? (thumbnail ? 'hover:bg-accent/80 '+THUMBNAIL_FRAME_CLASS+' '+thumbnailSize : 'w-fit overflow-hidden rounded-surface-inner border border-border/60')
   function isBackdropTarget(target: EventTarget | null, dialog: EventTarget) {
     return target === dialog || (stage.current !== null && target === stage.current)
   }
@@ -129,9 +137,9 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
     void application.content.downloadImage(image, targetDownloadName).catch(() => { if (live.current) application.foundation.notices.showNotice('error', t('chat.attachments.downloadFailed')) }).finally(() => { if (live.current) setDownloading(false) })
   }
   // 点开的是灯箱，指针用放大镜（对齐 Claude Code）。
-  const trigger = <DialogTrigger asChild><button type="button" className={'image-zoom-in soft-ring max-w-full focus-visible:soft-ring-active '+triggerClass} aria-label={openLabel ?? t('chat.sendFile.openImage')}
+  const trigger = <DialogTrigger asChild><button type="button" className={'image-zoom-in focus-ring max-w-full '+triggerClass} aria-label={openLabel ?? t('chat.sendFile.openImage')}
     onPointerEnter={() => { hovering.current = true }} onPointerLeave={() => { hovering.current = false }}
-    onClick={() => { setPeeking(false); setNatural({ width: 0, height: 0 }); setZoom(1); setActiveIndex(index) }}>
+    onClick={() => { setPeeking(false); resetView(); setActiveIndex(index) }}>
     <img key={url} src={url} alt={name} onError={() => { setFailed(true); onUnavailable?.() }} className={thumbnail ? 'size-full object-contain' : imageClassName} draggable={draggable} onDragStart={draggable ? event => { setPeeking(false); dragId.current = chatImageDrag.start(event.nativeEvent, path || dragPath ? { kind: 'path', path: path ?? dragPath! } : { kind: 'dataUrl', dataUrl: url }) } : undefined} onDragEnd={draggable ? () => { chatImageDrag.end(dragId.current); dragId.current = null } : undefined} />
     {badge && <span className="transcript-thumb-more" aria-hidden="true">{badge}</span>}
   </button></DialogTrigger>
@@ -168,11 +176,12 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
       }
       if (isBackdropTarget(event.target, event.currentTarget)) { event.stopPropagation(); closeLightbox() }
     }}>
-      <div className="absolute right-4 top-3 z-20 flex gap-1">
-        {canDownload && <Button size="icon-sm" variant="ghost" className="lightbox-control" disabled={downloading} aria-label={t('common.lightbox.download')} onClick={download}>{downloading ? <IconLoader2 className="animate-spin" aria-hidden="true" /> : <IconDownload aria-hidden="true" />}</Button>}
-        <DialogClose asChild><Button size="icon-sm" variant="ghost" className="lightbox-control" aria-label={t('common.close')}><IconX aria-hidden="true" /></Button></DialogClose>
+      {/* 控件落在深色遮罩上：容器加 dark 让令牌翻成深色主题，按钮直接用 ghost。 */}
+      <div className="dark absolute right-4 top-3 z-20 flex gap-1 text-foreground">
+        {canDownload && <Button size="icon-lg" variant="ghost" disabled={downloading} aria-label={t('common.lightbox.download')} onClick={download}>{downloading ? <Spinner /> : <IconDownload aria-hidden="true" />}</Button>}
+        <DialogClose asChild><Button size="icon-lg" variant="ghost" aria-label={t('common.close')}><IconX aria-hidden="true" /></Button></DialogClose>
       </div>
-      <div ref={setViewport} data-pan={canPan ? panning ? 'active' : 'ready' : undefined} className={'lightbox-viewport absolute inset-x-0 bottom-14 top-14 overflow-auto overscroll-contain '+(canPan ? panning ? 'select-none touch-none' : 'touch-none' : '')} onPointerDown={startPan} onPointerMove={movePan} onPointerUp={stopPan} onPointerCancel={stopPan} onLostPointerCapture={stopPan}>
+      <div ref={setViewport} data-pan={canPan ? panning ? 'active' : 'ready' : undefined} className="lightbox-viewport absolute inset-x-0 bottom-14 top-14 overflow-auto overscroll-contain" onPointerDown={startPan} onPointerMove={movePan} onPointerUp={stopPan} onPointerCancel={stopPan} onLostPointerCapture={stopPan}>
         <div ref={stage} data-lightbox-backdrop="" className="grid min-h-full min-w-full place-items-center p-4">
           {image ? <img key={activeIndex} src={image} alt={imageName} draggable={false} className="lightbox-image max-w-none object-contain" style={{ width: `${natural.width * scale}px`, height: `${natural.height * scale}px` }} onLoad={event => { scroll.current = 'center'; setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }) }} onDragStart={event => event.preventDefault()} />
             : missing && <p className="lightbox-caption">{t('chat.image.unavailableNoAlt')}</p>}
@@ -181,15 +190,15 @@ export function MessageImage({ source, path, attachment, name, thumbnail = false
       {/* 底栏三列：左说明、中页码（多张时）、右缩放。底栏本身不接指针，空白处的点击落到遮罩上照常关闭。 */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 grid h-14 grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-4 px-4">
         <DialogTitle className="lightbox-caption truncate">{captionAt(activeIndex)}</DialogTitle>
-        {count > 1 ? <div className="pointer-events-auto flex items-center gap-1">
-          <Button size="icon-xs" variant="ghost" className="lightbox-control" disabled={activeIndex <= 0} aria-label={t('common.lightbox.previousImage')} onClick={() => show(activeIndex - 1)}><IconChevronLeft aria-hidden="true" /></Button>
+        {count > 1 ? <div className="dark pointer-events-auto flex items-center gap-1 text-foreground">
+          <Button size="icon-sm" variant="ghost" disabled={activeIndex <= 0} aria-label={t('common.lightbox.previousImage')} onClick={() => show(activeIndex - 1)}><IconChevronLeft aria-hidden="true" /></Button>
           <span className="lightbox-caption px-1 tabular-nums">{t('common.lightbox.position', { index: n(activeIndex + 1), count: n(count) })}</span>
-          <Button size="icon-xs" variant="ghost" className="lightbox-control" disabled={activeIndex >= count - 1} aria-label={t('common.lightbox.nextImage')} onClick={() => show(activeIndex + 1)}><IconChevronRight aria-hidden="true" /></Button>
+          <Button size="icon-sm" variant="ghost" disabled={activeIndex >= count - 1} aria-label={t('common.lightbox.nextImage')} onClick={() => show(activeIndex + 1)}><IconChevronRight aria-hidden="true" /></Button>
         </div> : <span />}
-        <div className="pointer-events-auto flex items-center justify-self-end">
-          <Button size="icon-xs" variant="ghost" className="lightbox-control" disabled={percent <= 10} aria-label={t('common.lightbox.zoomOut')} onClick={() => setAbsoluteScale(Math.min(400, Math.max(10, percent - 25)) / 100)}><IconMinus aria-hidden="true" /></Button>
-          <Button size="xs" variant="ghost" className="lightbox-control min-w-14 px-2 tabular-nums" aria-label={t('common.lightbox.resetZoom')} onClick={() => setAbsoluteScale(fit)}>{n(percent / 100, { style: 'percent' })}</Button>
-          <Button size="icon-xs" variant="ghost" className="lightbox-control" disabled={percent >= 400} aria-label={t('common.lightbox.zoomIn')} onClick={() => setAbsoluteScale(Math.min(400, Math.max(10, percent + 25)) / 100)}><IconPlus aria-hidden="true" /></Button>
+        <div className="dark pointer-events-auto flex items-center justify-self-end text-foreground">
+          <Button size="icon-sm" variant="ghost" disabled={percent <= MIN_PERCENT} aria-label={t('common.lightbox.zoomOut')} onClick={() => setAbsoluteScale(clampPercent(percent - ZOOM_STEP) / 100)}><IconMinus aria-hidden="true" /></Button>
+          <Button size="md" variant="ghost" className="min-w-14 tabular-nums" aria-label={t('common.lightbox.resetZoom')} onClick={() => setAbsoluteScale(fit)}>{n(percent / 100, { style: 'percent' })}</Button>
+          <Button size="icon-sm" variant="ghost" disabled={percent >= MAX_PERCENT} aria-label={t('common.lightbox.zoomIn')} onClick={() => setAbsoluteScale(clampPercent(percent + ZOOM_STEP) / 100)}><IconPlus aria-hidden="true" /></Button>
         </div>
       </div>
     </DialogContent>

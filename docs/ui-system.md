@@ -6,6 +6,60 @@
 
 ---
 
+## 零、基础令牌、组件与写法规则
+
+这一节优先于下文各节；下文与它冲突时以这里为准。目标是让每个元素的外观只有一个来源，改一处就全应用一致，读代码就能知道最终长什么样。
+
+### 令牌
+
+| 类别 | 只用这些 | 不要写 |
+|---|---|---|
+| 字号 | `text-xs` 12/16 说明、元信息、徽标；`text-sm` 13/18 控件、菜单、列表、表单、按钮；`text-base` 14/20 侧栏、正文段落、卡片标题；`text-lg` 16/24 小标题。对话正文用 `text-chat`（随用户字号设置）。CSS 里用 `var(--text-xs)` 等 | 10px、11px、12.5px、13.5px 这类中间值；`text-[13px]`；CSS 里直接写 px/rem 字号 |
+| 文字颜色 | `text-foreground` 主、`text-muted-foreground` 次、`text-tertiary` 三级（`text-secondary`、`text-tertiary` 只生成文字颜色） | `text-muted-foreground/60` 等透明度修饰；用 `opacity-*` 调灰（禁用态 `disabled:opacity-50` 除外） |
+| 语义色 | `destructive` 只给错误与危险操作；`warning` 给需要留意但不是错误的状态（如完全访问权限、配置待更换）；`success`、`info` 少用。颜色只给需要用户处理的那一项 | 把高饱和红用在可以稍后处理的提醒上；同一屏多种彩色信号并存 |
+| 圆角 | `rounded-sm` / `md` / `lg` / `xl` / `full` | `rounded-[Npx]` 等任意值 |
+| 间距与尺寸 | Tailwind 4px 栅格 | `px-[5px]`、`py-0.2`、`h-4.5` 这类魔法数字 |
+| 聚焦环 | `focus-ring`（键盘聚焦时显示）；要在别的状态点亮时才拆成 `soft-ring` 加 `…:soft-ring-active` | 与 `outline-none` 同写（它排在后面，会把聚焦环关掉）；`focus-visible:ring-*` |
+| 光标 | 全局一律箭头，输入控件为文本光标；拖拽、调整宽度等专用光标用 `cursor-col-resize` 等工具类 | `cursor-pointer`、`cursor-not-allowed`；`cursor: … !important` |
+| 阴影 | 弹层用 `shadow-popover` | 手写多层 box-shadow |
+
+### 基础组件
+
+应用内从 `@/components/react/ui/*` 引用，插件从 `@ftai/plugin-sdk/app` 引用。
+
+| 组件 | 用法 |
+|---|---|
+| `Button` | 高度 `xs` 24、`sm` 28、`md` 32（默认）、`lg` 36；`xl` 44 只给整窗引导、登录、授权页上的全宽主操作；`icon-xs` / `icon-sm` / `icon` / `icon-lg` 为同高正圆。按钮里图标的尺寸由档位决定。只有图标的 `ghost` 按钮默认次级色，悬停、展开、按下时回到正文色，调用处不写文字颜色 |
+| `Input`、`Select`、`Textarea` | 共用一份字段外观；`Input`、`Select` 高 `md` 32（默认）、`sm` 28，与按钮同档，同一行的字段与按钮选同一档。出错态用 `aria-invalid` |
+| `DialogContent` | 宽度 `size`：`sm` 384（单个确认）、`md` 448（默认，普通表单）、`lg` 576（列表与较长内容）。不写 `max-w-*` |
+| `Switch` | `md` 20×36（默认，设置行）、`sm` 16×28（菜单与工具条里的行内开关） |
+| `RadioGroup` | 单选组（Radix）：整行可点，左侧圆点，方向键切换 |
+| `Tabs` | 标签切换面板（Radix），自动关联 id 与 aria-controls。只切换筛选、没有面板的用 `SegmentedControl` |
+| `EmptyState` | 列表、页面、搜索没有内容时：图标、一句话标题、可选说明与操作。一行灰字的列表占位不用它 |
+| `Progress` | 进度条，`value` 取 0–1，不给表示进行中但总量未知；用量类指标传 `role="meter"` |
+| `Checkbox` | 唯一的复选框，支持 `'indeterminate'` |
+| `Badge` | 所有小标签、状态胶囊、计数；`tone` 为 neutral / info / success / warning / danger |
+| `StatusDot` | 所有 6px 状态圆点（未读、在线、待处理、出错） |
+| `Spinner` | 所有加载转圈，`sm` 14px、`md` 16px，颜色跟随文字 |
+| `Notice` | 表单、卡片、面板里的行内结果与错误提示，`tone` 为 info / success / warning / danger |
+| `DropdownMenu*` / `ContextMenu*` | 宽度默认 176–320px，长说明在其中换行；危险项用 `variant="destructive"`，需要留意的项用 `variant="warning"`；单选、勾选一律用 RadioItem / CheckboxItem，选中标记是右侧对勾；分组标题用 `DropdownMenuLabel`；菜单项里的图标不写尺寸、颜色、外边距 |
+| `TooltipContent` | 默认 12px、最宽 240px |
+| `SegmentedControl`、`SearchInput`、`SurfaceCard`、`Settings*`、`Feature*` | 见下文第三节 |
+
+### 写法规则
+
+1. **组件决定样式，调用处只声明语义。** 给组件传的 `className` 只写布局（外边距、宽高约束、flex/grid 位置、显示隐藏），不写颜色、字号、字重、高度、内边距、圆角、阴影。需要不同外观就用组件的 `variant` / `size`；没有合适的档位时先补组件，不在调用处覆盖。
+2. **不从外面改组件内部。** 不用 `!important`、`!` 前缀、`[&_*]`、`[&>svg]` 去改组件里的元素；全局 CSS 不按上下文选择器（如 `.some-page button:not(...)`）改写组件。
+3. **同一视觉角色只有一个实现。** 徽标用 `Badge`、状态点用 `StatusDot`、转圈用 `Spinner`、行内提示与错误条用 `Notice`、复选框用 `Checkbox`、单选用 `RadioGroup`、标签页用 `Tabs`、空状态用 `EmptyState`、进度条用 `Progress`、分段切换用 `SegmentedControl`、搜索框用 `SearchInput`；不手写等价物。
+4. **按类型穷举声明，不写「默认加例外名单」。** 不同类型的显示差异用 `Record<Kind, …>`（配合 `satisfies`）逐一写明，漏写一种编译就不通过。
+5. **状态只有一个来源。** 能由已有数据算出的值就计算，不保存副本再手动同步。
+6. **布局交给 CSS。** 用 flex、grid、sticky 完成布局，不用 JS 测量、像素微调、`scale` / `translate` 对齐、占位元素或互相耦合的魔法数字。
+7. **组件定义在模块顶层**，不在渲染函数里定义组件；条件超过两层就拆成函数或查表。
+8. **自然语言用正文字体。** 等宽字体只用于代码、命令、路径、标识符。
+9. **先收敛，再扩展。** 某一处想要与众不同的外观时，先退回已有的变体和档位；只有在多处重复出现、成熟设计系统里也有对应物时，才给基础组件加变体。有色底（深色遮罩、主色卡片）上的控件用 `dark` 作用域翻转令牌，不为它单开变体。
+
+---
+
 ## 一、核心底线（全站通用）
 
 1. **纯中性零色偏**：主壳层、主画布、卡片、表格选中态与分隔线均使用纯中性灰阶（不含偏蓝/偏紫/偏暖色偏）；仅在品牌强调（`--primary` / 深色提亮 `--settings-active-accent-fg`）、系统语义状态（成功/警告/危险）与领域语义（A 股红涨绿跌、Diff 增删）引入色彩。
@@ -26,7 +80,7 @@
 | **典型页面** | 单侧栏、全宽顶栏、标签栏、侧栏内嵌子列表、文件树、审阅变更树 | 设置页、能力中心（插件/能力包/技能/MCP）、功能页（`FeaturePage`）、对话底部产出卡、弹窗 | 自选主分栏、个股详情与五档盘口、市场行业热力、盯盘小窗、文档预览台、代码 Review、内置浏览器 |
 | **背景底色** | 浅 `#f9f9f9` / 深 `#0a0a0a`（毛玻璃底） | 浅 `#ffffff` / 深 `#181818`（设置与功能页）或 `#121212`（对话内） | 浅 `#ffffff` / 深 `#121212`（文档阅读台托底浅 `oklch(0.967 0 0)` / 深 `oklch(0.155 0 0)`） |
 | **容器形态** | **无框透明布局**；行态用纯黑/纯白 alpha scrim（`--sidebar-row-fill` / `-strong`） | **纯白/深石墨卡片**（`16px` `.settings-card` 或 `14px` `.chat-output-card`），外框 `9.5%`/`10%`，内发丝线 `6%` | **无外框发丝分栏**：`1px` 轻发丝线（`5.5%`–`7%`）、不透明纯中性选中/悬停行（兼容 `sticky` 列） |
-| **字号基准** | 侧栏行 `text-nav`（14px）；顶栏标签 `text-xs`（12px） | 页标题 `22px`（`-0.02em`）、分组 `13px`、行标题 `13.5px`、说明 `12px`、控件 `12.5px` | 列表/行情主数据 `text-sm` 或 `text-xs` + `tabular-nums`；盘口/元信息 `text-2xs`（11px） |
+| **字号基准** | 侧栏行 `text-base`（14px）；顶栏标签 `text-sm`（13px） | 页标题 `22px`（`-0.02em`）、分组标题 `text-sm`、行标题 `text-sm` 中等字重、说明 `text-xs`、控件 `text-sm` | 列表/行情主数据 `text-sm` + `tabular-nums`；盘口/元信息 `text-xs` |
 | **典型禁区** | 严禁给侧栏行套白底卡片框；严禁在毛玻璃上用带色半透明底 | 严禁白卡内嵌灰盒子；严禁在设置页手写页头/卡片/逐行横线 | 严禁拉大行距套大卡片破坏看盘密度；严禁使用 `2px` 粗列竖线或冷蓝选中行 |
 
 ---
@@ -44,7 +98,7 @@
 | 能力中心主列表与二级详情页 | `.cap-grid`、`.cap-detail-head`、`CapabilityDetailHeader`、`.cap-meta-grid`、`.cap-stat-strip`、`.cap-doc-card`、`.cap-update-btn` + `SegmentedControl` + `SearchInput` | 裸露键值对、半透明灰底 README 卡、方角状态标签堆叠 |
 | 搜索框 / 工具栏检索框 | `SearchInput`（应用与 `@ftai/plugin-sdk/app` 均有导出：`variant="pill"` 域 C 全胶囊软凹槽 / `variant="surface"` 域 B 柔和圆角实体面，内置图标与清空按钮、转发 ref） | 手写 `relative` + 绝对定位 `IconSearch` + 方角线框 `rounded-md` 输入框 |
 | 一体化拆分按钮（文件打开 / 加自选 / 审批） | `SplitButton`（应用与 `@ftai/plugin-sdk/app` 均有导出）包裹两个 `Button`（支持 Tooltip/Dropdown 包装触发器，自动去内圆角与 `-1px` 折叠共享缝） | 手写 `rounded-r-none` / `-ml-px rounded-l-none` 或方角拼接、两半高度不一致 |
-| 通用按钮与图标 | `Button` 五档尺寸 + `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`） | 手写 `<button>` 替代普通按钮、引入 `lucide-react` / `reka-ui` |
+| 通用按钮与图标 | `Button` 四档尺寸 + `@tabler/icons-react`（实心用 `*Filled`，不伪造 `fill`） | 手写 `<button>` 替代普通按钮、引入 `lucide-react` / `reka-ui` |
 | 聚焦环、字号与语义色 | `soft-ring focus-visible:soft-ring-active`、标准 Tailwind 档位与语义 token | `text-[Npx]`、`red-500`/`emerald-700` 等调色板色阶、`focus-visible:ring-2`、`ring-offset-*` |
 
 ---
@@ -71,6 +125,6 @@
 2. **侧栏底栏（`railFooter`）提示一律向上弹出**：底部图标按钮（设备、更新、设置）统一使用 `<TooltipContent side="top">`，禁止 `side="right"` 遮挡右侧按钮或主画布。
 3. **标签栏选中态区分平台挂载位置**：浮起纯白/深石墨选中标签（`--tab-strip-window-selected`）只作用于 `.page-toolbar[data-size="window"]`（macOS `#f9f9f9`/`#0a0a0a` 外壳顶栏）；Windows/Linux 页面内工具栏（`data-size="page"`）与底部面板坐在 `var(--background)` 上，必须保留 `--tab-strip-selected` 透明轻遮罩，避免白底叠白块。
 4. **文档预览页码浮层不常驻**：多页 PDF/Office 保持连续纵向滚动，页码仅在滚动时短暂浮出纯数字 `当前 / 总页数`（`pointer-events: none`），停滚 `1000ms` 后平滑淡出。
-5. **自定义单词型字号必须同步 `tailwind-merge`**：在 `@theme inline` 中新增单词型 `--text-*`（如 `--text-nav`、`--text-chat`）时，必须同步登记到 `packages/client/app/src/client/lib/utils.ts` 的 `extendTailwindMerge`，否则 `cn()` 会将其误判为文字颜色并静默吞掉。
+5. **自定义单词型字号必须同步 `tailwind-merge`**：在 `@theme inline` 中新增单词型 `--text-*`（如 `--text-chat`）时，必须同步登记到 `packages/client/app/src/client/lib/utils.ts` 的 `extendTailwindMerge`，否则 `cn()` 会将其误判为文字颜色并静默吞掉。
 6. **高密度表格固定列防穿透**：含 `position: sticky` 固定列的表格，表头、选中行与悬停行必须使用**不透明**纯中性色（不可用半透明 `rgb(... / 6%)`），否则横向滚动时正文文字会从固定列背后透出。
 7. **Token 与样式自动守卫**：所有全局 token 定义在 `packages/client/app/src/client/styles/index.css`，基础红线由 `tests/ui-style-guard.test.ts` 在 `pnpm test` 阶段自动拦截；颜色 token 必须同时提供浅色与 `.dark` 分支，不在组件里散落 `dark:` 类。

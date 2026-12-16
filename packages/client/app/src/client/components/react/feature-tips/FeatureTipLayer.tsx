@@ -63,17 +63,17 @@ function FeatureTipCard({ tip, anchor, onDismiss, onAction, onEscape }: { tip: S
         onInteractOutside={event => event.preventDefault()}
         data-react-escape-layer=""
         data-react-escape-revision={revision}
-        className="feature-tip-card window-no-drag-clip z-50 w-64 rounded-surface p-4 outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 motion-reduce:animate-none"
+        className="popover-card window-no-drag-clip z-50 w-64 rounded-surface p-4 text-popover-foreground outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 motion-reduce:animate-none"
       >
         {tip.title ? <>
           <h2 id={titleId} className="text-sm font-semibold">{t(tip.title)}</h2>
-          <p className="mt-1 text-xs leading-5 text-primary-foreground/85">{t(tip.description, tip.params)}</p>
-        </> : <p className="text-xs leading-5 text-primary-foreground">{t(tip.description, tip.params)}</p>}
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">{t(tip.description, tip.params)}</p>
+        </> : <p className="text-xs leading-5 text-muted-foreground">{t(tip.description, tip.params)}</p>}
         <div className="mt-3 flex justify-end gap-1">
-          <Button size="xs" variant="ghost" className="text-primary-foreground/90 hover:bg-primary-foreground/15 hover:text-primary-foreground active:bg-primary-foreground/20" onClick={onDismiss}>{t(tip.dismissLabel)}</Button>
-          <Button size="xs" className="bg-primary-foreground text-primary shadow-none hover:bg-primary-foreground/90 active:bg-primary-foreground/80" onClick={onAction}>{t(tip.actionLabel)}</Button>
+          <Button size="xs" variant="ghost" onClick={onDismiss}>{t(tip.dismissLabel)}</Button>
+          <Button size="xs" onClick={onAction}>{t(tip.actionLabel)}</Button>
         </div>
-        <Primitive.Arrow width={14} height={7} className="fill-primary" />
+        <Primitive.Arrow width={14} height={7} className="fill-popover" />
       </Primitive.Content>
     </Primitive.Portal>}</EscapeLayer>
   </Primitive.Root>

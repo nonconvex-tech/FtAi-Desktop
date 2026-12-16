@@ -21,7 +21,11 @@ export function apply(ctx: Context) {
   const logger = createLogger('feedback')
   let current: Context | undefined
   const host = () => { if (!current) throw new Error('feedback_remote_unavailable'); return current.remote.ftaiFeedback }
-  async function unwrap<T>(result: Promise<RemoteResult<T>>) { const value = await result; if (!value.ok) throw new FeedbackRemoteError(value.error.code, value.error.details); return value.value }
+  async function unwrap<T>(pending: Promise<RemoteResult<T>>) {
+    const result = await pending
+    if (!result.ok) throw new FeedbackRemoteError(result.error.code, result.error.details)
+    return result.value
+  }
   const runtime = createFeedback({
     previewSession: (sessionId, signal) => unwrap(host().previewSession(sessionId, signal)),
     async uploadImage(file, type, signal) {

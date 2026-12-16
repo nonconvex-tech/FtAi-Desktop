@@ -59,7 +59,6 @@ import {
   calculateRelativeChangePercent,
   calculateCandlestickAveragePrice,
   calculateCandlestickAmplitudePercent,
-  isDedicatedCandlestickDetail,
   calculateTurnoverRate,
   calculateRangeStats,
   type StockRangeBar,
@@ -84,6 +83,22 @@ import {
   type StockIndicatorLine,
   type StockIndicatorResult,
 } from "@/lib/stock-chart-data";
+
+import {
+  CROSSHAIR_DASH,
+  MARKET_BAR_OPACITY,
+  MACD_CROSS_OFFSET,
+  MACD_CROSS_SIZE,
+  cssColor,
+  lineColorVariable,
+} from "./colors";
+import {
+  MAX_BAR_SPACE_PX,
+  PRICE_AXIS_RANGE_PAD,
+  type ResolvedStockChartInput,
+  type StockChartGeometry,
+  type StockChartText,
+} from "./types";
 
 use([
   LineChart,
@@ -142,21 +157,51 @@ export type StockChartOption = ComposeOption<
   | DataZoomComponentOption
 >;
 
-import {
-  CROSSHAIR_DASH,
-  MARKET_BAR_OPACITY,
-  MACD_CROSS_OFFSET,
-  MACD_CROSS_SIZE,
-  cssColor,
-  lineColorVariable,
-} from "./colors";
-import {
-  MAX_BAR_SPACE_PX,
-  PRICE_AXIS_RANGE_PAD,
-  type ResolvedStockChartInput,
-  type StockChartGeometry,
-  type StockChartText,
-} from "./types";
+// 列表小图的 K 线不随列宽拉伸：每根固定占 6px 槽位、柱宽 3px 并整体居中，列再宽也不会摊成矮胖粗柱。
+const COMPACT_CANDLE_SLOT_WIDTH = 6;
+const COMPACT_CANDLE_BAR_WIDTH = 3;
+// 分时参考系左侧要放价格刻度，留白与右侧涨跌幅刻度同宽。
+const INTRADAY_FRAME_GRID_LEFT = 56;
+// 非 fill 的图（会话行情卡）没有 header 要对齐，沿用旧的 24px 左留白。
+const LEGACY_GRID_LEFT = 24;
+const FULL_CHART_GRID_RIGHT = 56;
+const FULL_CHART_GRID_TOP = 12;
+const FULL_CHART_GRID_BOTTOM = 18;
+// 详情页主图信息密度更高，主图/成交量按约 68/32 分配；固定高度场景保留旧尺寸。
+const FULL_CHART_PRICE_BASE_HEIGHT = 120;
+const FULL_CHART_VOLUME_BASE_HEIGHT = 56;
+const FULL_CHART_VOLUME_HEADER_HEIGHT = 16;
+const FULL_CHART_PANE_HEADER_HEIGHT = 16;
+const FULL_CHART_PANE_BASE_HEIGHT = 76;
+// 副图间距：首个副图与上方图表隔 PANE_GAP_FIRST，其后每两个副图之间 PANE_GAP。
+const PANE_GAP_FIRST = 12;
+const PANE_GAP = 4;
+// 容器尚未量出高度时的默认值。
+const CONTAINER_DEFAULT_HEIGHT = 200;
+// 多个副图同时显示时：主图至少保留副图总高度的这个比例（主图基准高度随副图个数增大，避免被副图挤成一条），
+// 每个副图至少这么高（头部一行 + 约 30px 曲线），空间不够时副图先收到下限，再不够才压缩主图（不低于 PRICE_MIN）。
+const FULL_CHART_PRICE_TO_PANES_RATIO = 0.8;
+const FULL_CHART_PANE_MIN_HEIGHT = 48;
+const FULL_CHART_PRICE_MIN_HEIGHT = 80;
+
+/** 柱状值的涨跌色：正为涨、负为跌，零与缺失取中性色；头部数值与图上柱子共用。 */
+function signedColor(
+  value: number | null | undefined,
+  up: string,
+  down: string,
+  neutral: string,
+): string {
+  if (value === null || value === undefined || value === 0) return neutral;
+  return value > 0 ? up : down;
+}
+
+/** 指标线颜色的 CSS 变量引用；进 DOM 的颜色一律用它，主题切换时随变量更新，不缓存旧色。 */
+function lineColorVar(
+  indicator: StockIndicatorLine["indicator"],
+  line: StockIndicatorLine["line"],
+): string {
+  return `var(${lineColorVariable(indicator, line)})`;
+}
 
 /** 每份输入快照单独缓存；悬浮仅取头部，不重算 Decimal 指标和序列。不是响应式依赖图。 */
 function memo<T>(calculate: () => T): () => T {
@@ -171,11 +216,13 @@ function memo<T>(calculate: () => T): () => T {
   };
 }
 type MainIndicatorInfoKey = "MA" | "EMA" | "BBI" | "SAR" | "ENE" | "BOLL";
-/** 指标线的名称（图例与头部共用）；两个图表基座取同一份文案。 */
+/** 坐标轴标签字号；横轴标签宽度的测量与各轴配置共用。 */
+const AXIS_FONT_SIZE = 10;
 
 // 量柱（成交量、成交额）与 K 线实体同宽：ECharts 的 K 线实体取每根所占宽度的一半（最少 1px），
 // 量柱按同一比例算，放大缩小时跟着 K 线变宽变窄，与 KLineChart、TradingView 基座一致。
 const VOLUME_BAR_WIDTH = { barWidth: "50%", barMinWidth: 1 } as const;
+/** 指标线的名称（图例与头部共用）；两个图表基座取同一份文案。 */
 export function stockIndicatorLineLabel(
   t: StockChartText["t"],
   line: StockIndicatorLine,
@@ -248,12 +295,12 @@ export function createStockChartModel(
       ? (line.indicator as MainIndicatorInfoKey)
       : null;
   }
-  const dedicatedCandlestickDetail = memo(() =>
-    isDedicatedCandlestickDetail(
-      props.detail,
-      props.expandedCandleHeader,
-      props.series.kind,
-    ),
+  // 主分栏与双击详情都使用 detail，只有显式启用的 K 线才显示完整摘要。
+  const dedicatedCandlestickDetail = memo(
+    () =>
+      props.detail &&
+      props.expandedCandleHeader &&
+      props.series.kind === "candlesticks",
   );
   const showCandleRange = memo(
     () =>
@@ -791,7 +838,7 @@ export function createStockChartModel(
       }),
       // DOM 直接引用 token，避免主题响应先于根节点 class 更新时缓存旧色。
       style: {
-        color: `var(${lineColorVariable(line.indicator, line.line)})`,
+        color: lineColorVar(line.indicator, line.line),
       },
     }));
     const summaryItems = dedicatedCandlestickDetail()
@@ -1029,26 +1076,13 @@ export function createStockChartModel(
     return Number.isFinite(height) && height > 0 ? height : fallback;
   }
 
-  // 列表小图的 K 线不随列宽拉伸：每根固定占 6px 槽位、柱宽 3px 并整体居中，列再宽也不会摊成矮胖粗柱。
-  const COMPACT_CANDLE_SLOT_WIDTH = 6;
-  const COMPACT_CANDLE_BAR_WIDTH = 3;
-  // 分时参考系左侧要放价格刻度，留白与右侧涨跌幅刻度同宽。
-  const INTRADAY_FRAME_GRID_LEFT = 56;
-  // 非 fill 的图（会话行情卡）没有 header 要对齐，沿用旧的 24px 左留白。
-  const LEGACY_GRID_LEFT = 24;
-  const FULL_CHART_GRID_RIGHT = 56;
-  const FULL_CHART_GRID_TOP = 12;
-  const FULL_CHART_GRID_BOTTOM = 18;
-  // 详情页主图信息密度更高，主图/成交量按约 68/32 分配；固定高度场景保留旧尺寸。
-  const FULL_CHART_PRICE_BASE_HEIGHT = 120;
-  const FULL_CHART_VOLUME_BASE_HEIGHT = 56;
-  const FULL_CHART_VOLUME_HEADER_HEIGHT = 16;
-  const FULL_CHART_PANE_BASE_HEIGHT = 76;
-  // 多个副图同时显示时：主图至少保留副图总高度的这个比例（主图基准高度随副图个数增大，避免被副图挤成一条），
-  // 每个副图至少这么高（头部一行 + 约 30px 曲线），空间不够时副图先收到下限，再不够才压缩主图（不低于 PRICE_MIN）。
-  const FULL_CHART_PRICE_TO_PANES_RATIO = 0.8;
-  const FULL_CHART_PANE_MIN_HEIGHT = 48;
-  const FULL_CHART_PRICE_MIN_HEIGHT = 80;
+  function containerHeight(): number {
+    return Math.max(
+      geometry.container?.clientHeight || CONTAINER_DEFAULT_HEIGHT,
+      1,
+    );
+  }
+
   /**
    * 放大时窗口至少保留的根数：由 K 线宽度上限 MAX_BAR_SPACE_PX 按当前绘图区宽度换算（category 轴每根占绘图区宽度 / 根数）。
    * 图宽变化会重新 render，跟着重算。
@@ -1073,8 +1107,9 @@ export function createStockChartModel(
     paneKeys?: readonly string[],
   ): FullChartLayout {
     // 详情页每个单元格高度随面板变化；按各分区比例缩放，并把轴标签留白纳入总高度。
-    const height = Math.max(geometry.container?.clientHeight || 200, 1);
-    const paneGap = oscillatorCount > 1 ? 4 : oscillatorCount === 1 ? 12 : 0;
+    const height = containerHeight();
+    const paneGap =
+      oscillatorCount > 1 ? PANE_GAP : oscillatorCount === 1 ? PANE_GAP_FIRST : 0;
     const volumeHeaderHeight =
       hasVolumeHeader && volumeGrid
         ? Math.max(
@@ -1097,8 +1132,10 @@ export function createStockChartModel(
       priceBaseHeight +
       volumeBaseHeight +
       oscillatorCount * FULL_CHART_PANE_BASE_HEIGHT;
-    // 副图之间的间距：首个副图与上方图表隔 12px，其后每两个副图之间 4px。
-    const gapHeight = oscillatorCount > 0 ? 12 + (oscillatorCount - 1) * 4 : 0;
+    const gapHeight =
+      oscillatorCount > 0
+        ? PANE_GAP_FIRST + (oscillatorCount - 1) * PANE_GAP
+        : 0;
     const usable =
       height -
       FULL_CHART_GRID_TOP -
@@ -1151,13 +1188,13 @@ export function createStockChartModel(
         : []),
     ];
     const paneTops: number[] = [];
-    let cursor = volumeTop + volumeHeight + (oscillatorCount > 0 ? 12 : 0);
+    let cursor = volumeTop + volumeHeight + (oscillatorCount > 0 ? PANE_GAP_FIRST : 0);
     for (let index = 0; index < oscillatorCount; index += 1) {
       paneTops.push(cursor);
       // 所有副图头部共用同一基准线，实际高度由 ResizeObserver 提供，避免换行覆盖曲线。
       const isMacd = index === macdPaneIndex;
       const headerKey = paneKeys?.[index] ?? (isMacd ? "MACD" : "RSI");
-      const headerHeight = geometry.paneHeaderHeights.get(headerKey) ?? 16;
+      const headerHeight = geometry.paneHeaderHeights.get(headerKey) ?? FULL_CHART_PANE_HEADER_HEIGHT;
       const headerOffset = Math.min(
         Math.max(0, headerHeight),
         Math.max(paneHeight - 1, 0),
@@ -1176,7 +1213,7 @@ export function createStockChartModel(
   }
 
   function chartBottomInset(layout: FullChartLayout): number {
-    const height = Math.max(geometry.container?.clientHeight || 200, 1);
+    const height = containerHeight();
     const lastGrid = layout.grids[layout.grids.length - 1];
     if (!lastGrid) return FULL_CHART_GRID_BOTTOM;
     const top = Number(lastGrid.top);
@@ -1247,8 +1284,8 @@ export function createStockChartModel(
             style: {
               color:
                 line.indicator === pane.indicator
-                  ? cssColor("--foreground")
-                  : indicatorLineColor(line.indicator, line.line),
+                  ? "var(--foreground)"
+                  : lineColorVar(line.indicator, line.line),
             },
           }))
         : pane.ratio
@@ -1256,7 +1293,7 @@ export function createStockChartModel(
               {
                 label: t("stockChart.indicators.volumeRatio"),
                 value: formatHeaderNumber(pane.ratio[index]),
-                style: { color: cssColor(INTRADAY_RATIO_COLOR) },
+                style: { color: `var(${INTRADAY_RATIO_COLOR})` },
               },
             ]
           : [
@@ -1275,19 +1312,20 @@ export function createStockChartModel(
                           line: "value",
                           values: [],
                         }),
-                style: { color: cssColor("--foreground") },
+                style: { color: "var(--foreground)" },
               },
               ...pane.lines.map((line) => {
                 const value =
                   valueIndex === undefined ? null : line.values[valueIndex];
                 const color =
                   line.line === "histogram"
-                    ? value !== null && value !== undefined && value > 0
-                      ? cssColor("--market-up")
-                      : value !== null && value !== undefined && value < 0
-                        ? cssColor("--market-down")
-                        : cssColor("--foreground")
-                    : indicatorLineColor(line.indicator, line.line);
+                    ? signedColor(
+                        value,
+                        "var(--market-up)",
+                        "var(--market-down)",
+                        "var(--foreground)",
+                      )
+                    : lineColorVar(line.indicator, line.line);
                 const style = { color };
                 const label =
                   pane.indicator !== "MACD"
@@ -1323,7 +1361,7 @@ export function createStockChartModel(
     const items = volumeIndicators.map((line) => ({
       label: indicatorLabel(line),
       value: formatVolumeAverage(line.values[candleIndex]),
-      style: { color: `var(${lineColorVariable(line.indicator, line.line)})` },
+      style: { color: lineColorVar(line.indicator, line.line) },
     }));
     items.unshift({
       label: t("stockChart.header.indicators.volume"),
@@ -1338,11 +1376,11 @@ export function createStockChartModel(
     };
   };
 
-  /** 横轴标签用 10px 字号绘制；用 canvas 量宽度，与 ECharts 的实际排版一致。 */
+  /** 横轴标签按 AXIS_FONT_SIZE 绘制；用 canvas 量宽度，与 ECharts 的实际排版一致。 */
   function axisLabelMeasurer(): ((label: string) => number) | null {
     const context = document.createElement("canvas").getContext("2d");
     if (!context) return null;
-    context.font = `10px ${getComputedStyle(document.documentElement).fontFamily}`;
+    context.font = `${AXIS_FONT_SIZE}px ${getComputedStyle(document.documentElement).fontFamily}`;
     return (label) => context.measureText(label).width;
   }
 
@@ -1727,6 +1765,8 @@ export function createStockChartModel(
     const axis = cssColor("--market-axis");
     const grid = cssColor("--market-grid");
     const muted = cssColor("--market-axis-text");
+    const foreground = cssColor("--foreground");
+    const axisLabelBase = { color: muted, fontSize: AXIS_FONT_SIZE };
     const marketUp = cssColor("--market-up");
     const marketDown = cssColor("--market-down");
     const points = sortedIntradayPoints();
@@ -1837,8 +1877,7 @@ export function createStockChartModel(
       },
       axisLabel: {
         show: !props.compact,
-        color: muted,
-        fontSize: 10,
+        ...axisLabelBase,
         hideOverlap: true,
         // 标签固定在与竖线相同的五个时刻上（对齐同花顺），不走自动刻度：自动刻度给整点更高优先级，
         // 变窄时开盘 09:30 会先被 hideOverlap 隐藏。五个标签优先级相同，showMinLabel/showMaxLabel
@@ -1893,8 +1932,7 @@ export function createStockChartModel(
       axisTick: { show: false },
       axisLabel: {
         show: !props.compact,
-        color: muted,
-        fontSize: 10,
+        ...axisLabelBase,
         hideOverlap: true,
         alignMinLabel: "left" as const,
         // 只在每日开盘（标日期）与最新一日的 10:30、11:30、14:00、15:00 出标签；用 interval 回调
@@ -1996,8 +2034,7 @@ export function createStockChartModel(
           axisTick: { show: false, customValues: frame.priceTicks },
           axisLabel: {
             show: true,
-            color: muted,
-            fontSize: 10,
+            ...axisLabelBase,
             showMinLabel: true,
             showMaxLabel: true,
             customValues: frame.priceTicks,
@@ -2006,7 +2043,7 @@ export function createStockChartModel(
             formatter: (value: number) =>
               frameLabel(
                 headerPriceFormatter().format(value),
-                value - previousClose!,
+                value - frame.previousClose,
               ),
           },
           splitLine: {
@@ -2024,8 +2061,7 @@ export function createStockChartModel(
           axisTick: { show: false },
           axisLabel: {
             show: !props.compact,
-            color: muted,
-            fontSize: 10,
+            ...axisLabelBase,
             formatter: (value: number) => priceFormatter().format(value),
           },
           splitLine: {
@@ -2046,8 +2082,7 @@ export function createStockChartModel(
           axisTick: { show: false, customValues: frame.percentTicks },
           axisLabel: {
             show: true,
-            color: muted,
-            fontSize: 10,
+            ...axisLabelBase,
             showMinLabel: true,
             showMaxLabel: true,
             customValues: frame.percentTicks,
@@ -2087,8 +2122,7 @@ export function createStockChartModel(
         show: true,
         // VOL 网格紧贴价格网格；隐藏最高标签，避免与价格轴最低标签上下相撞。
         showMaxLabel: false,
-        color: muted,
-        fontSize: 10,
+        ...axisLabelBase,
         ...(volumeTicks
           ? {
               customValues: volumeTicks,
@@ -2153,8 +2187,7 @@ export function createStockChartModel(
         // 加载中的副图没有数据，数据到达前不画刻度与分隔线（同 K 线副图）
         axisLabel: {
           show: !props.compact && !data.loading,
-          color: muted,
-          fontSize: 10,
+          ...axisLabelBase,
           ...(paneTicks
             ? {
                 customValues: paneTicks,
@@ -2275,7 +2308,7 @@ export function createStockChartModel(
           }),
       // 昨收线是参考系的横轴，实线加深；无参考系（缺昨收或多日缺基准）时不画。
       markLine:
-        frame && previousClose !== null
+        frame
           ? {
               silent: true,
               symbol: ["none", "none"],
@@ -2285,18 +2318,18 @@ export function createStockChartModel(
                 type: "solid",
                 width: 1,
               },
-              data: [{ yAxis: previousClose }],
+              data: [{ yAxis: frame.previousClose }],
             }
           : undefined,
     };
     // 右轴挂一条透明的涨跌幅序列，让轴参与布局与十字光标，不额外可见。
     const percentSeries: LineSeriesOption | null =
-      frame && previousClose !== null
+      frame
         ? {
             type: "line",
             data: data.map(([time, price]) => [
               time,
-              ((price - previousClose) / previousClose) * 100,
+              ((price - frame.previousClose) / frame.previousClose) * 100,
             ]),
             xAxisIndex: 0,
             yAxisIndex: 2,
@@ -2352,7 +2385,9 @@ export function createStockChartModel(
               value: [time, value],
               itemStyle: {
                 color:
-                  value === null ? color : value >= 0 ? marketUp : marketDown,
+                  value === null
+                    ? color
+                    : signedColor(value, marketUp, marketDown, foreground),
                 opacity: MARKET_BAR_OPACITY,
               },
             })),
@@ -2545,6 +2580,8 @@ export function createStockChartModel(
     const axis = cssColor("--market-axis");
     const grid = cssColor("--market-grid");
     const muted = cssColor("--market-axis-text");
+    const foreground = cssColor("--foreground");
+    const axisLabelBase = { color: muted, fontSize: AXIS_FONT_SIZE };
     const candles = sortedCandles();
     // 历史充足时跳过预热段，不足时保留全部；K 线与指标共享索引，未满窗口的指标值仍为 null。
     const candleIndices = visibleCandleIndices();
@@ -2616,8 +2653,7 @@ export function createStockChartModel(
       axisTick: { show: false },
       axisLabel: {
         show: !props.compact,
-        color: muted,
-        fontSize: 10,
+        ...axisLabelBase,
         hideOverlap: true,
         interval: axisInterval ?? 0,
         // 首标签左对齐起笔（落在第一根 K 线的刻度处），不再居中溢出左边界，详情图始终保留窗口首标签。
@@ -2712,8 +2748,7 @@ export function createStockChartModel(
         showMinLabel: false,
         showMaxLabel: false,
         show: !props.compact,
-        color: muted,
-        fontSize: 10,
+        ...axisLabelBase,
         // 叠加对比时刻度读涨跌幅（相对可视区首根开盘价），十字线读数同理。
         formatter: overlayPercentLabel,
       },
@@ -2734,8 +2769,7 @@ export function createStockChartModel(
         show: true,
         // VOL 网格紧贴价格网格；隐藏最高标签，避免与价格轴最低标签上下相撞。
         showMaxLabel: false,
-        color: muted,
-        fontSize: 10,
+        ...axisLabelBase,
         formatter: (value: number) => compactFormatter().format(value),
       },
       // 量柱区按当前网格高度控制刻度密度，避免小图拥挤、大图浪费空间。
@@ -2789,8 +2823,7 @@ export function createStockChartModel(
         axisLabel: {
           show: !props.compact && !pane.loading,
           hideOverlap: true,
-          color: muted,
-          fontSize: 10,
+          ...axisLabelBase,
           ...(fixedTicks
             ? {
                 customValues: fixedTicks,
@@ -3006,7 +3039,7 @@ export function createStockChartModel(
                   : {
                       value,
                       itemStyle: {
-                        color: value >= 0 ? marketUp : marketDown,
+                        color: signedColor(value, marketUp, marketDown, foreground),
                         opacity: MARKET_BAR_OPACITY,
                       },
                     },

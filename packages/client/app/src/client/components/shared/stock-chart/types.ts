@@ -19,6 +19,7 @@ import type {
   StockIndicator,
   StockIndicatorResult,
   IntradayPane,
+  StockPane,
 } from "@/lib/stock-chart-data";
 export interface StockChartInput extends StockChartDrawingProps {
   series: StockSeries;
@@ -135,6 +136,17 @@ export const PRICE_AXIS_MARGIN = 0.1;
 export const PRICE_AXIS_RANGE_PAD = PRICE_AXIS_MARGIN / (1 - 2 * PRICE_AXIS_MARGIN);
 /** 每根 K 线所占宽度（含间隙）的上限，三个基座一致：放大到这个宽度为止，不按屏上剩几根限制。 */
 export const MAX_BAR_SPACE_PX = 30;
+/** 最新一根离绘图区右缘的留白，三个基座一致。 */
+export const RIGHT_OFFSET_PX = 8;
+/** 绘图区左缘离图表外壳左边的距离。 */
+export const PLOT_LEFT_PX = 8;
+/** 视窗变化回报给调用方的去抖时长：拖动、缩放连续触发时只在停下后存一次。 */
+export const ZOOM_REPORT_DELAY_MS = 150;
+/** 键盘上下键每次缩放的倍数。 */
+export const KEYBOARD_ZOOM_STEP = 1.25;
+/** 按下到松开移动超过这么多像素算拖动；拖动或落笔后这么久内的双击不算数。 */
+export const DRAG_THRESHOLD_PX = 4;
+export const DRAG_DBLCLICK_GUARD_MS = 500;
 
 export const stockChartInputKeys = [
   "series",
@@ -170,7 +182,7 @@ export type IndicatorInfoKey =
   | "SAR"
   | "ENE"
   | "BOLL"
-  | import("@/lib/stock-chart-data").StockPane
+  | StockPane
   | IntradayPane;
 export interface StockChartText {
   locale: string;

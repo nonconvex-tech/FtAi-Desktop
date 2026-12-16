@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { DndContext, DragOverlay, MouseSensor, useSensor, useSensors, type CollisionDetection, type Modifier } from "@dnd-kit/core";
 import { restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, horizontalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import {
+  cn,
   Button,
   ContextMenu,
   ContextMenuContent,
@@ -21,15 +22,20 @@ import {
   TooltipTrigger,
 } from "@ftai/plugin-sdk/app";
 import { IconChevronLeft, IconChevronRight, IconFolders, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
-import { dragColumnLeft } from "../components/watchlist-columns.ts";
 import { groupDragTarget, type WatchlistGroup } from "../lib/watchlist-groups.ts";
 import { SelectBox } from "./SelectBox.tsx";
 import { useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
 import { arrayEqual, shallowEqual } from "./store-selector.ts";
 
 const GROUP_NAME_MAX_LENGTH = 20;
-/** 两端渐隐的宽度，与 .watchlist-group-tabs 的遮罩同值：翻页按钮叠在渐隐上，滚到选中分组时也让出这一段。 */
+/** 两端渐隐的宽度，经 --watchlist-group-fade-width 交给 .watchlist-group-tabs 的遮罩：翻页按钮叠在渐隐上，滚到选中分组时也让出这一段。 */
 const GROUP_TABS_FADE = 40;
+const GROUP_TABS_STYLE = { "--watchlist-group-fade-width": `${GROUP_TABS_FADE}px` } as CSSProperties;
+
+/** 把宽 width 的拖拽块夹在轨道内，返回相对轨道左缘的位置；块比轨道宽时贴左缘。 */
+function clampInTrack(blockLeft: number, trackLeft: number, trackWidth: number, width: number) {
+  return Math.max(0, Math.min(trackWidth - width, blockLeft - trackLeft));
+}
 
 function SortableGroupTab({ group, selected, disabled, onSelect }: {
   group: WatchlistGroup;
@@ -42,8 +48,8 @@ function SortableGroupTab({ group, selected, disabled, onSelect }: {
     <ContextMenuTrigger asChild>
       <Button
         ref={setNodeRef}
-        size="2xs"
-        className={isDragging ? "shrink-0 opacity-0" : disabled ? "shrink-0" : "shrink-0 cursor-grab active:cursor-grabbing"}
+        size="sm"
+        className={cn("shrink-0", isDragging && "opacity-0", !isDragging && !disabled && "cursor-grab active:cursor-grabbing")}
         style={{
           // 被拖动的标签原地占位，避免位移撑大 scrollWidth，让边缘滚动不断找到新的终点。
           transform: !isDragging && transform ? `translateX(${transform.x}px)` : undefined,
@@ -107,8 +113,7 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
     const atRightEnd = collisionRect.right >= right && node.scrollLeft + node.clientWidth >= node.scrollWidth - 1;
     const atLeftEnd = collisionRect.left <= track.left && node.scrollLeft <= 1;
     const edge = atRightEnd ? "right" : atLeftEnd ? "left" : null;
-    const left = dragColumnLeft(collisionRect.left, 0, track.left, node.clientWidth, 0, collisionRect.width, 0);
-    const center = track.left + left + collisionRect.width / 2;
+    const center = track.left + clampInTrack(collisionRect.left, track.left, node.clientWidth, collisionRect.width) + collisionRect.width / 2;
     const target = groupDragTarget(items, String(active.id), center, edge);
     return target === undefined ? [] : [{ id: target }];
   };
@@ -116,7 +121,7 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
     const node = tabs.current;
     if (!node || !draggingNodeRect) return transform;
     const trackLeft = node.getBoundingClientRect().left;
-    const left = dragColumnLeft(draggingNodeRect.left + transform.x, 0, trackLeft, node.clientWidth, 0, draggingNodeRect.width, 0);
+    const left = clampInTrack(draggingNodeRect.left + transform.x, trackLeft, node.clientWidth, draggingNodeRect.width);
     return { ...transform, x: trackLeft + left - draggingNodeRect.left };
   };
   const measure = () => {
@@ -172,10 +177,10 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
-            size="icon-2xs"
+            size="icon-xs"
             variant="ghost"
             // 实底盖住渐隐里残留的半截文字。
-            className={`absolute top-1/2 -translate-y-1/2 bg-background ${direction < 0 ? "left-0" : "right-0"}`}
+            className={cn("absolute top-1/2 -translate-y-1/2 bg-background", direction < 0 ? "left-0" : "right-0")}
             aria-label={label}
             onClick={() => page(direction)}
           >
@@ -224,10 +229,11 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
       <div
         ref={tabs}
         onScroll={measure}
-        className={`watchlist-group-tabs scrollbar-none${overflow.left ? " is-left-faded" : ""}${overflow.right ? " is-right-faded" : ""}`}
+        style={GROUP_TABS_STYLE}
+        className={cn("watchlist-group-tabs scrollbar-none", overflow.left && "is-left-faded", overflow.right && "is-right-faded")}
       >
       <Button
-        size="2xs"
+        size="sm"
         className="shrink-0"
         variant={state.activeGroupId === null ? "secondary" : "ghost"}
         aria-pressed={state.activeGroupId === null}
@@ -244,7 +250,6 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
             onSelect={() => runtime.selectGroup(group.id)}
           />
           <ContextMenuContent
-            className="min-w-36"
             onCloseAutoFocus={(event) => {
               // 菜单与弹窗交接焦点时，不让退场菜单把焦点抢回分组标签。
               if (nameOpen || deleteOpen || manageOpen) event.preventDefault();
@@ -255,7 +260,7 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
               {t("groups.rename")}
             </ContextMenuItem>
             <ContextMenuItem
-              className="text-destructive"
+              variant="destructive"
               onSelect={() => {
                 setDeleteTarget(group);
                 setDeleteOpen(true);
@@ -281,7 +286,7 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
         style={{ pointerEvents: "none" }}
       >
         {draggedGroup && (
-          <Button asChild size="2xs" variant="secondary" className="w-full">
+          <Button asChild size="sm" variant="secondary" className="w-full">
             <span aria-hidden="true">{draggedGroup.name}</span>
           </Button>
         )}
@@ -293,7 +298,7 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
-            size="icon-xs"
+            size="icon-sm"
             variant="ghost"
             className="shrink-0"
             aria-label={t("groups.create")}
@@ -318,7 +323,7 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
       />
       <ManageGroupsDialog open={manageOpen} onOpenChange={setManageOpen} />
       <Dialog open={deleteOpen} onOpenChange={setDeleteOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent size="sm">
           <DialogHeader>
             <DialogTitle>{t("groups.deleteTitle")}</DialogTitle>
             <DialogDescription>
@@ -353,6 +358,17 @@ export function GroupBar({ actions }: { actions?: ReactNode } = {}) {
  */
 const sameSymbols = arrayEqual<string>();
 function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean): void }) {
+  return (
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogContent size="sm">
+        {/* 内容随 DialogContent 打开才挂载，每次打开都从空选择、选择步骤开始。 */}
+        <ManageGroupsBody onOpenChange={props.onOpenChange} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ManageGroupsBody(props: { onOpenChange(open: boolean): void }) {
   // 组内计数只看哪些代码还在自选里：取代码列表，报价批次不让弹窗重渲染。
   const groups = useRuntimeSelector((value) => value.groups),
     symbols = useRuntimeSelector(
@@ -365,22 +381,13 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
   const [picked, setPicked] = useState<string[]>([]),
     [confirming, setConfirming] = useState(false),
     [listEnd, setListEnd] = useState(false);
-  // 每次打开从空选择、选择步骤开始。
-  useLayoutEffect(() => {
-    if (!props.open) return;
-    setPicked([]);
-    setConfirming(false);
-    setListEnd(false);
-  }, [props.open]);
   // 分组可能在弹窗开着时被别处删掉（如行右键菜单），已选里只算还在的。
   const chosen = groups.filter((group) => picked.includes(group.id));
   const allPicked = groups.length > 0 && chosen.length === groups.length;
   const toggle = (id: string) =>
     setPicked((ids) => (ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]));
-  return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      {confirming ? (
-        <DialogContent className="max-w-[320px]">
+  return confirming ? (
+        <>
           <DialogHeader className="text-center sm:text-center">
             <DialogTitle>
               {t("groups.manage.confirmTitle", { count: n(chosen.length) }, chosen.length)}
@@ -389,11 +396,10 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
           </DialogHeader>
           {/* 与批量删除自选的确认同一写法：每行 20px、行距 4px，最多露出 5 行，更多在列表内滚动，未到底时底部渐隐。 */}
           <ul
-            className={`scrollbar-visible max-h-[116px] space-y-1 overflow-y-auto text-sm${
-              chosen.length > 5 && !listEnd
-                ? " [mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]"
-                : ""
-            }`}
+            className={cn(
+              "scrollbar-visible max-h-29 space-y-1 overflow-y-auto text-sm",
+              chosen.length > 5 && !listEnd && "[mask-image:linear-gradient(to_bottom,black_calc(100%-16px),transparent)]",
+            )}
             onScroll={(event) => {
               const el = event.currentTarget;
               setListEnd(el.scrollTop + el.clientHeight >= el.scrollHeight - 1);
@@ -420,15 +426,18 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
               {t("groups.delete")}
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </>
       ) : (
-        <DialogContent className="max-w-sm">
+        <>
           <DialogHeader>
             <DialogTitle>{t("groups.manage.title")}</DialogTitle>
             <DialogDescription>{t("groups.manage.description")}</DialogDescription>
           </DialogHeader>
           <ul className="scrollbar-visible -mx-1 max-h-72 overflow-y-auto">
-            {groups.map((group) => (
+            {groups.map((group) => {
+              // 只数还在自选里的成员，与分组视图显示的行数一致。
+              const count = group.symbols.filter((symbol) => watchedSymbols.has(symbol)).length;
+              return (
               <li key={group.id}>
                 <label className="flex h-8 min-w-0 cursor-default items-center gap-2 rounded-md px-1 text-sm hover:bg-accent/60">
                   <SelectBox
@@ -438,15 +447,12 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
                   />
                   <span className="min-w-0 flex-1 truncate">{group.name}</span>
                   <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
-                    {(() => {
-                      // 只数还在自选里的成员，与分组视图显示的行数一致。
-                      const count = group.symbols.filter((symbol) => watchedSymbols.has(symbol)).length;
-                      return t("groups.manage.count", { count: n(count) }, count);
-                    })()}
+                    {t("groups.manage.count", { count: n(count) }, count)}
                   </span>
                 </label>
               </li>
-            ))}
+              );
+            })}
           </ul>
           <DialogFooter className="sm:justify-between">
             <Button
@@ -465,9 +471,7 @@ function ManageGroupsDialog(props: { open: boolean; onOpenChange(open: boolean):
               </Button>
             </div>
           </DialogFooter>
-        </DialogContent>
-      )}
-    </Dialog>
+        </>
   );
 }
 
@@ -484,11 +488,25 @@ export function GroupNameDialog(props: {
   onSubmit(name: string): void;
 }) {
   const { t } = useMessages();
-  const [draft, setDraft] = useState("");
-  // 布局阶段重置，弹窗首帧不会闪出上一次的输入。
-  useLayoutEffect(() => {
-    if (props.open) setDraft(props.initialName ?? "");
-  }, [props.open, props.initialName]);
+  return (
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogContent size="sm">
+        <DialogHeader>
+          <DialogTitle>{props.title}</DialogTitle>
+          <DialogDescription className={props.hint ? undefined : "sr-only"}>
+            {props.hint ?? t("groups.nameDescription")}
+          </DialogDescription>
+        </DialogHeader>
+        {/* 输入表单随 DialogContent 打开才挂载，草稿每次从 initialName 开始。 */}
+        <GroupNameForm initialName={props.initialName ?? ""} onOpenChange={props.onOpenChange} onSubmit={props.onSubmit} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function GroupNameForm(props: { initialName: string; onOpenChange(open: boolean): void; onSubmit(name: string): void }) {
+  const { t } = useMessages();
+  const [draft, setDraft] = useState(props.initialName);
   const trimmed = draft.trim();
   const submit = () => {
     if (!trimmed) return;
@@ -496,38 +514,30 @@ export function GroupNameDialog(props: {
     props.onOpenChange(false);
   };
   return (
-    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="max-w-sm">
-        <DialogHeader>
-          <DialogTitle>{props.title}</DialogTitle>
-          <DialogDescription className={props.hint ? undefined : "sr-only"}>
-            {props.hint ?? t("groups.nameDescription")}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            submit();
-          }}
-        >
-          <Input
-            value={draft}
-            maxLength={GROUP_NAME_MAX_LENGTH}
-            placeholder={t("groups.namePlaceholder")}
-            aria-label={t("groups.namePlaceholder")}
-            autoFocus
-            onChange={(event) => setDraft(event.target.value)}
-          />
-        </form>
-        <DialogFooter>
-          <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
-            {t("groups.cancel")}
-          </Button>
-          <Button disabled={!trimmed} onClick={submit}>
-            {t("groups.save")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        <Input
+          value={draft}
+          maxLength={GROUP_NAME_MAX_LENGTH}
+          placeholder={t("groups.namePlaceholder")}
+          aria-label={t("groups.namePlaceholder")}
+          autoFocus
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </form>
+      <DialogFooter>
+        <Button variant="ghost" onClick={() => props.onOpenChange(false)}>
+          {t("groups.cancel")}
+        </Button>
+        <Button disabled={!trimmed} onClick={submit}>
+          {t("groups.save")}
+        </Button>
+      </DialogFooter>
+    </>
   );
 }

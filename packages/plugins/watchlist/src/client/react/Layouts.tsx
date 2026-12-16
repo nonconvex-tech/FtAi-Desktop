@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
-import { type StockChartCandleRange, Button, ScrollArea, Tooltip, TooltipTrigger, TooltipContent } from '@ftai/plugin-sdk/app'
+import { type StockChartCandleRange, Button, cn, ScrollArea, Tooltip, TooltipTrigger, TooltipContent } from '@ftai/plugin-sdk/app'
 import type { StockInterval, SecurityInfo } from "@ftai/market-data";
 import { IconAlertCircle, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp } from "@tabler/icons-react";
 import type { WatchlistItem } from "../services/watchlist-api.ts";
@@ -10,6 +10,8 @@ import {
   gridPageCount,
   gridPageOf,
   moveGridFocus,
+  WATCHLIST_GRID_COLS,
+  WATCHLIST_GRID_ROWS,
   type WatchlistGridDirection,
   type WatchlistGridItem,
 } from "../components/watchlist-grid.ts";
@@ -59,12 +61,15 @@ import {
 } from "./Controls.tsx";
 import { INTERVALS } from "./Detail.tsx";
 
-/** 多栏的收盘价、涨跌额与涨跌幅可点表头排序；序号、代码与名称不排序。 */
-const MULTI_COLUMN_SORT_KEYS: Partial<Record<string, WatchlistSortKey>> = {
-  close: "close",
-  changeAmount: "change",
-  change: "change_rate",
-};
+/** 多栏表头：收盘价、涨跌额与涨跌幅可点表头排序；序号、代码与名称不排序。heat 标记涨跌幅热力列。 */
+const MULTI_COLUMNS: readonly { key: string; sortKey?: WatchlistSortKey; heat?: true }[] = [
+  { key: "index" },
+  { key: "symbol" },
+  { key: "name" },
+  { key: "close", sortKey: "close" },
+  { key: "changeAmount", sortKey: "change" },
+  { key: "change", sortKey: "change_rate", heat: true },
+];
 export interface LayoutCharts {
   selection: WatchlistChartSelection;
   ranges: Partial<Record<StockInterval, StockChartCandleRange>>;
@@ -105,7 +110,7 @@ function ListStatus() {
             {t("errorMessage")}
           </p>
         </div>
-        <Button variant="outline" size="xs" onClick={() => void runtime.load()}>
+        <Button variant="outline" size="md" onClick={() => void runtime.load()}>
           {t("retry")}
         </Button>
       </div>
@@ -167,7 +172,7 @@ export function Grid({
     const el = root.current;
     if (!el) return;
     const handle = (event: WheelEvent) => {
-      // 与原容器的 wheel.prevent 一致：保留图内 Ctrl 缩放，不让事件触发整页缩放。
+      // 阻止默认滚动与整页缩放；Ctrl+滚轮留给图内缩放，不翻页。
       event.preventDefault();
       if (event.ctrlKey) return;
       const next = accumulateWheel(
@@ -202,7 +207,12 @@ export function Grid({
             tabIndex={0}
             role="region"
             aria-label={t("grid.label")}
-            className="watchlist-grid grid min-h-0 min-w-0 flex-1 grid-cols-3 grid-rows-2 outline-none focus-visible:soft-ring-active"
+            className="watchlist-grid grid min-h-0 min-w-0 flex-1 focus-ring"
+            // 行列数与分页同源，取自 WATCHLIST_GRID_COLS/ROWS。
+            style={{
+              gridTemplateColumns: `repeat(${WATCHLIST_GRID_COLS}, minmax(0, 1fr))`,
+              gridTemplateRows: `repeat(${WATCHLIST_GRID_ROWS}, minmax(0, 1fr))`,
+            }}
             onFocus={() => setFocused(true)}
             onBlur={(event) => {
               if (
@@ -235,17 +245,15 @@ export function Grid({
             {items.map((item, offset) => (
               <section
                 key={item.symbol}
-                className={
-                  "watchlist-grid-cell flex min-h-0 min-w-0 flex-col gap-1 p-1 " +
-                  (focused && safe === bounds.start + offset
-                    ? "is-focused"
-                    : "")
-                }
+                className={cn(
+                  "watchlist-grid-cell flex min-h-0 min-w-0 flex-col gap-1 p-1",
+                  focused && safe === bounds.start + offset && "is-focused",
+                )}
                 aria-current={
                   focused && safe === bounds.start + offset ? "true" : undefined
                 }
                 aria-label={t("grid.chartAria", {
-                  name: formatWatchlistName(item.name, item.symbol),
+                  name: formatWatchlistName(item.name),
                   symbol: formatWatchlistSymbol(item.symbol),
                   interval: t(`grid.intervals.${interval}`),
                 })}
@@ -260,7 +268,7 @@ export function Grid({
                   grid
                   interactive={focused && safe === bounds.start + offset}
                   symbol={item.symbol}
-                  name={formatWatchlistName(item.name, item.symbol)}
+                  name={formatWatchlistName(item.name)}
                   interval={interval}
                   selection={selection}
                   quote={item}
@@ -273,7 +281,7 @@ export function Grid({
           {/* 翻页除了滚轮与方向键，页码两侧再给上一页、下一页按钮；翻页后焦点停在新页第一格。 */}
           <div className="flex shrink-0 items-center justify-center gap-1 py-1">
             <Button
-              size="icon-2xs"
+              size="icon-xs"
               variant="ghost"
               aria-label={t("grid.previousPage")}
               disabled={page === 0}
@@ -290,7 +298,7 @@ export function Grid({
               <span className="sr-only">{t("grid.page", pageNumbers)}</span>
             </p>
             <Button
-              size="icon-2xs"
+              size="icon-xs"
               variant="ghost"
               aria-label={t("grid.nextPage")}
               disabled={page >= totalPages - 1}
@@ -380,7 +388,7 @@ export function MultiColumn({
         // 覆盖式滚动条；视口自带 tabIndex=0，删除后交还焦点时取到的 [tabindex] 就是它。
         <ScrollArea
           className="h-full min-h-0"
-          viewportClassName="outline-none focus-visible:soft-ring-active"
+          viewportClassName="focus-ring"
           onKeyDown={(event) => {
             if (
               (event.key === "ArrowDown" || event.key === "ArrowUp") &&
@@ -402,7 +410,7 @@ export function MultiColumn({
           <DeleteMenu onCloseAutoFocus={onMenuCloseAutoFocus}
             onDelete={item => onDelete(item, ref.current?.querySelector<HTMLElement>("[tabindex]") ?? null)}>
           <div
-            className={"flex min-h-full items-start " + (layout.overflow ? "pb-4 " : "") + (!size.width ? "invisible" : "")}
+            className={cn("flex min-h-full items-start", layout.overflow && "pb-4", !size.width && "invisible")}
             onPointerOver={(event) => {
               // 涨跌幅列悬停时铺热力底色，与主分栏列表一致；各栏共用外层 dataset 属性，跨列移动零重渲染。
               if ((event.target as Element).closest("[data-heat-column]") !== null) {
@@ -418,12 +426,10 @@ export function MultiColumn({
             {columns.map((column, i) => (
               <table
                 key={i}
-                className={
-                  "w-full min-w-0 flex-1 table-fixed border-collapse text-sm " +
-                  (i
-                    ? "border-l border-[var(--watchlist-column-divider)]"
-                    : "")
-                }
+                className={cn(
+                  "w-full min-w-0 flex-1 table-fixed border-collapse text-sm",
+                  i > 0 && "border-l border-[var(--watchlist-column-divider)]",
+                )}
                 aria-label={t("multiColumn.column", { index: i + 1 })}
               >
                 <colgroup>
@@ -436,35 +442,22 @@ export function MultiColumn({
                 </colgroup>
                 <thead className="watchlist-sticky-head whitespace-nowrap text-xs text-muted-foreground">
                   <tr>
-                    {[
-                      "index",
-                      "symbol",
-                      "name",
-                      "close",
-                      "changeAmount",
-                      "change",
-                    ].map((key, j) => {
-                      const sortKey = MULTI_COLUMN_SORT_KEYS[key];
-                      return (
-                        <th
-                          key={key}
-                          scope="col"
-                          className={
-                            "px-2.5 py-1 font-medium " +
-                            (j < 3 ? "text-left" : "text-right")
-                          }
-                          {...(key === "change" ? { "data-heat-column": "" } : {})}
-                          aria-sort={watchlistAriaSort(state.sort, sortKey ?? null)}
-                          onClick={sortKey ? sortCellClick(() => runtime.toggleSort(sortKey)) : undefined}
-                        >
-                          {sortKey ? (
-                            <SortHeader sortKey={sortKey} label={t("columns." + key)} />
-                          ) : (
-                            t("columns." + key)
-                          )}
-                        </th>
-                      );
-                    })}
+                    {MULTI_COLUMNS.map(({ key, sortKey, heat }, j) => (
+                      <th
+                        key={key}
+                        scope="col"
+                        className={cn("px-2.5 py-1 font-medium", j < 3 ? "text-left" : "text-right")}
+                        {...(heat ? { "data-heat-column": "" } : {})}
+                        aria-sort={watchlistAriaSort(state.sort, sortKey ?? null)}
+                        onClick={sortKey ? sortCellClick(() => runtime.toggleSort(sortKey)) : undefined}
+                      >
+                        {sortKey ? (
+                          <SortHeader sortKey={sortKey} label={t("columns." + key)} />
+                        ) : (
+                          t("columns." + key)
+                        )}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -472,10 +465,7 @@ export function MultiColumn({
                     <tr
                       key={item.symbol}
                       data-symbol={item.symbol}
-                      className={
-                        "cursor-pointer border-b border-border/30 last:border-0 " +
-                        (item.symbol === state.activeSymbol ? "is-active" : "")
-                      }
+                      className={cn("border-b border-border/30 last:border-0", item.symbol === state.activeSymbol && "is-active")}
                       onClick={(event) => {
                         runtime.select(item.symbol);
                         (
@@ -491,29 +481,23 @@ export function MultiColumn({
                       </td>
                       <td className="watchlist-column-cell px-2.5 py-1 tabular-nums">
                         <button type="button"
-                          className="soft-ring block w-full truncate rounded-md text-left font-mono text-muted-foreground focus-visible:soft-ring-active"
-                          aria-label={t("detail.open", { name: formatWatchlistName(item.name, item.symbol), symbol: formatWatchlistSymbol(item.symbol) })}>
+                          className="focus-ring block w-full truncate rounded-md text-left font-mono text-muted-foreground"
+                          aria-label={t("detail.open", { name: formatWatchlistName(item.name), symbol: formatWatchlistSymbol(item.symbol) })}>
                           {formatWatchlistSymbol(item.symbol)}
                         </button>
                       </td>
                       <td className="watchlist-column-cell px-2.5 py-1">
                         <span className="block truncate font-medium">
-                          {formatWatchlistName(item.name, item.symbol)}
+                          {formatWatchlistName(item.name)}
                         </span>
                       </td>
                       <td
-                        className={
-                          "watchlist-column-cell px-2.5 py-1 text-right tabular-nums " +
-                          getChangeRateClass(item.change_rate)
-                        }
+                        className={cn("watchlist-column-cell px-2.5 py-1 text-right tabular-nums", getChangeRateClass(item.change_rate))}
                       >
                         {formatClose(item.close, watchlistPriceDigits(item.type))}
                       </td>
                       <td
-                        className={
-                          "watchlist-column-cell px-2.5 py-1 text-right tabular-nums " +
-                          getChangeRateClass(parseWatchlistNumber(item.change))
-                        }
+                        className={cn("watchlist-column-cell px-2.5 py-1 text-right tabular-nums", getChangeRateClass(parseWatchlistNumber(item.change)))}
                       >
                         {formatWatchlistValue(item.change, "price", false, watchlistPriceDigits(item.type))}
                       </td>
@@ -646,7 +630,7 @@ export function BottomPanel({
           <TooltipTrigger asChild>
             <Button
               variant="ghost"
-              size="icon-2xs"
+              size="icon-xs"
               className="watchlist-list-bottom-toggle"
               aria-label={action}
               onClick={() => {
@@ -672,7 +656,7 @@ export function BottomPanel({
                 {INTERVALS.map((value) => (
                   <Button
                     key={value}
-                    size="2xs"
+                    size="sm"
                     variant={interval === value ? "secondary" : "ghost"}
                     aria-pressed={interval === value}
                     onClick={() => setInterval(value)}
@@ -720,7 +704,7 @@ export function BottomPanel({
                 <>
                   <QuoteHeader
                     symbol={item.symbol}
-                    name={formatWatchlistName(item.name, item.symbol)}
+                    name={formatWatchlistName(item.name)}
                     info={security.info}
                     securityStatus={security.description.data?.status}
                     onRetry={security.retryInfo}
@@ -758,7 +742,7 @@ function BottomChart({
     <Chart
       onOpen={() => ui.openInterval(item.symbol, item.name, interval)}
       symbol={item.symbol}
-      name={formatWatchlistName(item.name, item.symbol)}
+      name={formatWatchlistName(item.name)}
       security={security}
       interval={interval}
       selection={selection}

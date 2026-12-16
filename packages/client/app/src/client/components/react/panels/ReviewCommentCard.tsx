@@ -1,11 +1,32 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { IconTrash } from "@tabler/icons-react";
 import type { ReviewComment, ReviewCommentSide } from "@/types";
 import { reviewCommentEditorKeyAction } from "@/components/app/changes/review-comment-editor";
 import { useCoreMessages } from "@/composables/react/useCoreMessages";
 import { cn } from "@/lib/utils";
 import { Button } from "../ui/Button";
+import { Textarea } from "../ui/Textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/Tooltip";
+
+function DeleteButton({ label, className, onClick }: { label: string; className?: string; onClick?(): void }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          className={className}
+          aria-label={label}
+          onClick={onClick}
+        >
+          <IconTrash />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="top">{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 
 /**
  * 本地审阅评论卡：源码视图与行内 diff 共用。标题行在两种状态下都显示；
@@ -38,8 +59,7 @@ export function ReviewCommentCard({
   const { t } = useCoreMessages(),
     [editing, setEditing] = useState(creating),
     [draft, setDraft] = useState(comment?.comment ?? ""),
-    input = useRef<HTMLTextAreaElement>(null),
-    caret = useRef<number | null>(null);
+    input = useRef<HTMLTextAreaElement>(null);
   const sideLabel = side === "left" ? "L" : "R",
     targetLabel = t(
       startLine === endLine
@@ -49,9 +69,6 @@ export function ReviewCommentCard({
     ),
     // 编辑已有评论时内容没改动不算可提交，避免一次空保存
     canSubmit = !!draft.trim() && (creating || draft !== comment?.comment);
-  useEffect(() => {
-    if (!editing) setDraft(comment?.comment ?? "");
-  }, [comment?.comment, editing]);
   useLayoutEffect(() => {
     // 进入编辑即聚焦并把光标放到末尾；窄栏里 autofocus 的滚动会触发选区清理，只移交焦点
     const element = input.current;
@@ -59,19 +76,12 @@ export function ReviewCommentCard({
     element.focus({ preventScroll: true });
     element.setSelectionRange(element.value.length, element.value.length);
   }, [editing]);
-  useLayoutEffect(() => {
-    // Cmd/Ctrl+Enter 插入换行后恢复光标，不让它跳到文本末尾
-    if (caret.current === null) return;
-    input.current?.setSelectionRange(caret.current, caret.current);
-    caret.current = null;
-  }, [draft]);
   function startEditing() {
     if (creating) return;
     setDraft(comment?.comment ?? "");
     setEditing(true);
   }
   function cancel() {
-    setDraft(comment?.comment ?? "");
     if (creating) onCancel?.();
     else setEditing(false);
   }
@@ -89,7 +99,7 @@ export function ReviewCommentCard({
         className,
       )}
     >
-      <div className="flex min-w-0 items-center gap-2 text-2xs leading-4 text-muted-foreground">
+      <div className="flex min-w-0 items-center gap-2 text-xs leading-4 text-muted-foreground">
         <span className="font-medium text-foreground">
           {t("changes.reviewComment.title")}
         </span>
@@ -102,14 +112,14 @@ export function ReviewCommentCard({
             submit();
           }}
         >
-          <textarea
+          <Textarea
             ref={input}
             rows={2}
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             placeholder={t("changes.reviewComment.requestChange")}
             aria-label={t("changes.reviewComment.comment")}
-            className="soft-ring focus-visible:soft-ring-active mt-1.5 block max-h-28 min-h-12 w-full resize-y rounded-sm border-0 bg-transparent px-1 py-1 text-xs leading-5 text-foreground outline-none placeholder:text-muted-foreground"
+            className="mt-1.5 max-h-28 min-h-12 resize-y"
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -125,35 +135,18 @@ export function ReviewCommentCard({
                 submit();
                 return;
               }
-              const element = event.currentTarget,
-                start = element.selectionStart;
-              caret.current = start + 1;
-              setDraft(draft.slice(0, start) + "\n" + draft.slice(element.selectionEnd));
+              // 由浏览器在选区处插入换行并保持光标，再同步草稿
+              const element = event.currentTarget;
+              element.setRangeText("\n", element.selectionStart, element.selectionEnd, "end");
+              setDraft(element.value);
             }}
           />
           <div className="mt-1.5 flex items-center justify-end gap-1.5">
-            {comment && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-2xs"
-                    className="mr-auto text-muted-foreground hover:bg-transparent hover:text-destructive"
-                    aria-label={deleteLabel}
-                    onClick={onDelete}
-                  >
-                    <IconTrash className="size-3" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="top">{deleteLabel}</TooltipContent>
-              </Tooltip>
-            )}
+            {comment && <DeleteButton label={deleteLabel} className="mr-auto" onClick={onDelete} />}
             <Button
               type="button"
               variant="outline"
               size="xs"
-              className="h-6 px-2 text-2xs"
               onClick={cancel}
             >
               {t("changes.reviewComment.cancel")}
@@ -161,7 +154,6 @@ export function ReviewCommentCard({
             <Button
               type="submit"
               size="xs"
-              className="h-6 px-2 text-2xs"
               disabled={!canSubmit}
             >
               {t(creating ? "changes.reviewComment.comment" : "changes.reviewComment.save")}
@@ -169,39 +161,17 @@ export function ReviewCommentCard({
           </div>
         </form>
       ) : (
-        <button
-          type="button"
-          className="soft-ring focus-visible:soft-ring-active group/comment-body mt-1 flex w-full items-start gap-2 rounded-sm px-1 py-0.5 text-left text-xs leading-5"
-          aria-label={t("changes.reviewComment.edit")}
-          onClick={startEditing}
-        >
-          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-            {comment?.comment}
-          </span>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span
-                role="button"
-                tabIndex={0}
-                className="mt-0.5 inline-flex size-4 shrink-0 items-center justify-center text-muted-foreground hover:text-destructive"
-                aria-label={deleteLabel}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onDelete?.();
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  onDelete?.();
-                }}
-              >
-                <IconTrash className="size-3" />
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="top">{deleteLabel}</TooltipContent>
-          </Tooltip>
-        </button>
+        <div className="mt-1 flex items-start gap-2">
+          <button
+            type="button"
+            className="focus-ring min-w-0 flex-1 rounded-sm px-1 py-0.5 text-left text-xs leading-5"
+            aria-label={t("changes.reviewComment.edit")}
+            onClick={startEditing}
+          >
+            <span className="whitespace-pre-wrap break-words">{comment?.comment}</span>
+          </button>
+          <DeleteButton label={deleteLabel} onClick={onDelete} />
+        </div>
       )}
     </div>
   );

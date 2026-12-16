@@ -1,5 +1,7 @@
+import { cn } from '@/lib/utils'
 import { forwardRef, type ComponentType, type ReactNode, type UIEventHandler } from 'react'
 import { PageHeading } from './PageHeading'
+import { StatusDot } from './StatusDot'
 
 type Icon = ComponentType<{ className?: string | undefined }>
 
@@ -43,7 +45,7 @@ export interface FeatureIntroProps {
 /** 还没开始用时的首屏：卡头左文右操作，下方由 .settings-card 自动补 6% 发丝线承接三列亮点，消除按钮孤立换行。 */
 export function FeatureIntro({ icon, title, description, points, action }: FeatureIntroProps) {
   return <section className="settings-card">
-    <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4.5">
+    <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
       <div className="flex min-w-0 flex-1 basis-60 items-start gap-3.5">
         <FeatureBadge icon={icon} />
         <div className="min-w-0 flex-1">
@@ -53,7 +55,7 @@ export function FeatureIntro({ icon, title, description, points, action }: Featu
       </div>
       <div className="flex shrink-0 items-center gap-2">{action}</div>
     </div>
-    {points.length > 0 && <ul className="grid gap-5 px-5 py-4.5 sm:grid-cols-3">
+    {points.length > 0 && <ul className="grid gap-5 px-5 py-4 sm:grid-cols-3">
       {points.map(({ key, icon: PointIcon, title: pointTitle, description: pointDescription }) => <li key={key}>
         <PointIcon className="size-4 text-muted-foreground" />
         <p className="mt-2 settings-row-title font-medium">{pointTitle}</p>
@@ -76,8 +78,8 @@ export interface FeatureStatusProps {
 /** 正在用时的第一张卡片，回答「现在怎样」。 */
 export function FeatureStatus({ tone, title, detail, action, children }: FeatureStatusProps) {
   return <section className="settings-card">
-    <div className={`flex items-center gap-3 px-4.5 py-3.5 ${tone === 'attention' ? 'settings-row-attention' : ''}`}>
-      {tone !== 'attention' && <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${tone === 'active' ? 'bg-success' : 'bg-muted-foreground/50'}`} />}
+    <div className={cn('flex items-center gap-3 px-5 py-4', tone === 'attention' && 'settings-row-attention')}>
+      {tone !== 'attention' && <StatusDot tone={tone === 'active' ? 'success' : 'neutral'} />}
       <div className="min-w-0 flex-1">
         <p className="settings-row-title font-medium">{title}</p>
         {detail && <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{detail}</p>}
@@ -102,7 +104,7 @@ export function FeatureStats({ items }: FeatureStatsProps) {
         <span className="mt-0.5 block truncate text-xs text-muted-foreground">{label}</span>
       </>
       return onClick
-        ? <button key={key} type="button" className="feature-stat feature-stat-btn soft-ring focus-visible:soft-ring-active" onClick={onClick}>{body}</button>
+        ? <button key={key} type="button" className="feature-stat feature-stat-btn focus-ring" onClick={onClick}>{body}</button>
         : <div key={key} className="feature-stat">{body}</div>
     })}
   </div>
@@ -143,7 +145,7 @@ export function FeatureTiles({ items }: FeatureTilesProps) {
         </span>
       </>
       return onClick
-        ? <button key={key} type="button" className="feature-tile soft-ring focus-visible:soft-ring-active" onClick={onClick}>{body}</button>
+        ? <button key={key} type="button" className="feature-tile focus-ring" onClick={onClick}>{body}</button>
         : <div key={key} className="feature-tile">{body}</div>
     })}
   </div>

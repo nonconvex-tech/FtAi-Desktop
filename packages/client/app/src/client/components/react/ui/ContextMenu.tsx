@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { EscapeLayer } from './EscapeLayer'
 import { stillWhileClosing } from './menu-item-pointer'
 import { usePortalContainer } from './PortalContainer'
+import { MENU_CONTENT, MENU_INDICATOR, MENU_INDICATOR_ITEM, MENU_ITEM, MENU_SEPARATOR, MENU_SUB_TRIGGER, type MenuItemVariant } from './menu-styles'
 
 /**
  * 右键菜单的根：打开推迟一帧，关闭即时。
@@ -34,9 +35,8 @@ export function ContextMenu({
   return <Primitive.Root {...props} open={openProp ?? uncontrolled} onOpenChange={change} />;
 }
 export const ContextMenuTrigger = Primitive.Trigger;
-// 外壳与菜单项的材质、动画与高亮同下拉菜单；键盘循环与碰撞边距保持库默认。
-const CONTENT =
-  "popover-card popover-menu-motion outline-none z-50 max-h-[min(24rem,var(--radix-context-menu-content-available-height))] min-w-32 overflow-x-hidden overflow-y-auto overscroll-contain rounded-md p-1 text-popover-foreground";
+// 外壳与菜单项样式与下拉菜单共用 menu-styles.ts；键盘循环与碰撞边距保持库默认。
+const CONTENT = `${MENU_CONTENT} max-h-[min(24rem,var(--radix-context-menu-content-available-height))]`;
 export const ContextMenuContent = forwardRef<
   HTMLDivElement,
   ComponentPropsWithoutRef<typeof Primitive.Content>
@@ -56,21 +56,12 @@ export const ContextMenuContent = forwardRef<
 });
 export const ContextMenuItem = forwardRef<
   HTMLDivElement,
-  ComponentPropsWithoutRef<typeof Primitive.Item>
->(function ContextMenuItem({ className, ...props }, ref) {
-  return (
-    <Primitive.Item
-      ref={ref}
-      {...stillWhileClosing(props)}
-      className={cn(
-        "relative flex cursor-default select-none items-center rounded-sm gap-2 px-2 py-1.5 text-sm data-[highlighted]:bg-accent/80 data-[highlighted]:text-accent-foreground data-[highlighted]:[&_*]:text-accent-foreground data-[highlighted]:outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&>svg]:size-4 [&>svg]:shrink-0",
-        className,
-      )}
-    />
-  );
+  ComponentPropsWithoutRef<typeof Primitive.Item> & { variant?: MenuItemVariant }
+>(function ContextMenuItem({ className, variant = "default", ...props }, ref) {
+  return <Primitive.Item ref={ref} {...stillWhileClosing(props)} data-variant={variant} className={cn(MENU_ITEM, className)} />;
 });
 export function ContextMenuSeparator({ className, ...props }: ComponentPropsWithoutRef<typeof Primitive.Separator>) {
-  return <Primitive.Separator {...props} className={cn("-mx-1 my-1 h-px bg-muted", className)} />;
+  return <Primitive.Separator {...props} className={cn(MENU_SEPARATOR, className)} />;
 }
 
 // 子菜单与勾选项的几何与高亮同菜单项；子菜单内容是独立的 Esc 层，与下拉菜单的子菜单一致。
@@ -83,13 +74,10 @@ export const ContextMenuSubTrigger = forwardRef<
     <Primitive.SubTrigger
       ref={ref}
       {...stillWhileClosing(props)}
-      className={cn(
-        "flex cursor-default select-none items-center gap-2 rounded-sm px-2 py-1.5 [&>svg]:size-4 [&>svg]:shrink-0 text-sm outline-none hover:bg-accent/80 hover:text-accent-foreground data-[highlighted]:bg-accent/80 data-[highlighted]:text-accent-foreground data-[state=open]:bg-accent/80 data-[state=open]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-        className,
-      )}
+      className={cn(MENU_SUB_TRIGGER, className)}
     >
       {children}
-      <IconChevronRight className="ml-auto h-4 w-4" />
+      <IconChevronRight className="ml-auto text-muted-foreground" />
     </Primitive.SubTrigger>
   );
 });
@@ -123,17 +111,14 @@ export const ContextMenuCheckboxItem = forwardRef<
       ref={ref}
       {...stillWhileClosing(props)}
       onCheckedChange={(checked) => onCheckedChange?.(checked === true)}
-      className={cn(
-        "relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm data-[highlighted]:bg-accent/80 data-[highlighted]:text-accent-foreground data-[highlighted]:outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
-        className,
-      )}
+      className={cn(MENU_INDICATOR_ITEM, className)}
     >
-      <span className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center">
+      {children}
+      <span className={MENU_INDICATOR}>
         <Primitive.ItemIndicator>
-          <IconCheck className="h-4 w-4" />
+          <IconCheck className="size-4" />
         </Primitive.ItemIndicator>
       </span>
-      {children}
     </Primitive.CheckboxItem>
   );
 });

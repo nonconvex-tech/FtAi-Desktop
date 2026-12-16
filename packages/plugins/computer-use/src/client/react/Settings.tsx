@@ -16,9 +16,11 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Notice,
   SettingsGroup,
   SettingsPage,
   SettingsRow,
+  Spinner,
   Switch,
   Tooltip,
   TooltipContent,
@@ -27,7 +29,7 @@ import {
 } from '@ftai/plugin-sdk/app'
 import type { MessageScope } from '@ftai/plugin-sdk/features'
 import { ChromeExtensionGroup } from '@ftai/plugin-sdk-internal/app'
-import { IconCheck, IconKey, IconLoader2, IconRefresh, IconTrash } from '@tabler/icons-react'
+import { IconKey, IconRefresh, IconTrash } from '@tabler/icons-react'
 import type { AppPermission, PermissionKind } from '../host-remote.ts'
 import type { ComputerUseRuntime, PermissionState } from './runtime.ts'
 import type { CursorSettingRuntime } from './cursor-setting.ts'
@@ -62,13 +64,8 @@ function errorKey(code: string, isWindows: boolean): string {
 }
 
 export interface ComputerUseSettingsOptions {
-  /** Windows 端无 macOS TCC 系统权限开关，设置页以本机就绪说明替代系统权限卡，保留屏幕光标开关与始终允许的应用。 */
-  isWindows?: boolean
-}
-
-function detectWindows(): boolean {
-  if (typeof navigator === 'undefined') return false
-  return /Win/.test(navigator.platform || navigator.userAgent)
+  /** Windows 端无 macOS TCC 系统权限开关，设置页以本机就绪说明替代系统权限卡，保留屏幕光标开关与始终允许的应用。平台由装配处给出，与运行时共用同一来源。 */
+  isWindows: boolean
 }
 
 /**
@@ -79,9 +76,8 @@ export function createSettings(
   runtime: ComputerUseRuntime,
   messages: MessageScope,
   cursor: CursorSettingRuntime,
-  options: ComputerUseSettingsOptions = {},
+  { isWindows }: ComputerUseSettingsOptions,
 ) {
-  const isWindows = options.isWindows ?? detectWindows()
 
   function ComputerUseSettings() {
     const { t } = useMessages(messages)
@@ -93,26 +89,13 @@ export function createSettings(
     const [pending, setPending] = useState<AppPermission | null>(null)
     // 从系统设置切回来时 focus 与 visibilitychange 可能连着来，合并成一次查询。
     const refreshing = useRef(false)
-    // 「系统权限」标题旁的手动刷新：刷新中图标转动，完成后短暂显示对勾。
-    const [refreshState, setRefreshState] = useState<'idle' | 'refreshing' | 'refreshed'>('idle')
-    const manualRefreshing = useRef(false)
-    const alive = useRef(true)
-    const refreshTimers = useRef<ReturnType<typeof setTimeout>[]>([])
+    // 「系统权限」标题旁的手动刷新：读取期间图标转动。
+    const [manualRefreshing, setManualRefreshing] = useState(false)
 
     // 进入页面时读一次：macOS 查系统权限、应用名单与屏幕光标开关；Windows 查应用名单与屏幕光标开关。
     useEffect(() => {
       void runtime.load()
       void cursor.load()
-    }, [])
-
-    // 卸载后不再更新视图，还没触发的反馈计时器一并回收。
-    useEffect(() => {
-      alive.current = true
-      return () => {
-        alive.current = false
-        for (const timer of refreshTimers.current) clearTimeout(timer)
-        refreshTimers.current = []
-      }
     }, [])
 
     // macOS 用户去系统设置授权后切回来要自动更新；Windows 无需系统授权，不挂载切窗刷新。
@@ -139,41 +122,16 @@ export function createSettings(
       unknown: t('permissions.status.unknown'),
     }
 
-    /**
-     * 手动重读三项系统权限（「始终允许的应用」名单不动）。反馈与模型菜单里托管模型清单的刷新一致：
-     * 图标至少转满一圈、停在整圈处，再换成对勾 1.5 秒。读失败时错误照常写进快照、在页尾提示，
-     * 这时不报「已刷新」，图标直接回到初始状态。
-     */
+    /** 手动重读三项系统权限（「始终允许的应用」名单不动）；读失败时错误照常写进快照、在页尾提示。 */
     async function refreshNow() {
-      if (manualRefreshing.current) return
-      manualRefreshing.current = true
-      // 对勾显示期间可以再点：先清掉上一轮还没触发的定时器，否则它到期会把这一轮提前复位
-      // （还在读时停掉转圈，或把这一轮的对勾提前收掉），句柄也会越攒越多。
-      for (const timer of refreshTimers.current) clearTimeout(timer)
-      refreshTimers.current = []
-      setRefreshState('refreshing')
-      const started = performance.now()
-      await runtime.refreshPermissions()
-      if (!alive.current) return
-      if (runtime.getSnapshot().error !== null) {
-        manualRefreshing.current = false
-        setRefreshState('idle')
-        return
+      if (manualRefreshing) return
+      setManualRefreshing(true)
+      try {
+        await runtime.refreshPermissions()
+      } finally {
+        setManualRefreshing(false)
       }
-      const elapsed = performance.now() - started
-      // `animate-spin` 一圈 1 秒：等到下一个整秒再停，读得再快也至少转满一圈。
-      const untilFullTurn = Math.max(1, Math.ceil(elapsed / 1000)) * 1000 - elapsed
-      refreshTimers.current.push(setTimeout(() => {
-        if (!alive.current) return
-        manualRefreshing.current = false
-        setRefreshState('refreshed')
-        refreshTimers.current.push(setTimeout(() => {
-          if (alive.current) setRefreshState('idle')
-        }, 1500))
-      }, untilFullTurn))
     }
-
-    const refreshLabel = t(refreshState === 'refreshed' ? 'permissions.refreshed' : 'permissions.refresh')
 
     async function request(kind: PermissionKind) {
       if (busy !== null) return
@@ -213,7 +171,7 @@ export function createSettings(
       </SettingsGroup>
       {/* 按失败的是读还是写挑提示，不从错误码推断：写失败的码有好几种。 */}
       {cursorState.failedOn && <SettingsGroup variant="plain">
-        <p role="alert" className="text-sm text-destructive">{t(cursorState.failedOn === 'save' ? 'cursor.saveFailed' : 'cursor.loadFailed')}</p>
+        <Notice tone="danger" title={t(cursorState.failedOn === 'save' ? 'cursor.saveFailed' : 'cursor.loadFailed')} />
       </SettingsGroup>}
       {isWindows ? (
         <SettingsGroup>
@@ -231,17 +189,14 @@ export function createSettings(
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
-                size="icon-2xs"
-                className="icon-button-tertiary"
-                aria-label={refreshLabel}
+                size="icon-xs"
+                aria-label={t('permissions.refresh')}
                 onClick={() => void refreshNow()}
               >
-                {refreshState === 'refreshed'
-                  ? <IconCheck className="size-3.5" />
-                  : <IconRefresh className={'size-3.5' + (refreshState === 'refreshing' ? ' animate-spin' : '')} />}
+                <IconRefresh className={manualRefreshing ? 'animate-spin motion-reduce:animate-none' : undefined} />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top">{refreshLabel}</TooltipContent>
+            <TooltipContent side="top">{t('permissions.refresh')}</TooltipContent>
           </Tooltip>}
         >
           {PERMISSION_ROWS.map((row) => {
@@ -256,14 +211,13 @@ export function createSettings(
                 {/* 已授权时不放按钮；未知与未授权都给，未知的按钮是「重试」而不是「去授权」。 */}
                 {state !== 'granted' && <Button
                   variant="outline"
-                  size="sm"
-                  className="h-8 shrink-0 gap-2 px-3"
+                  size="md"
                   disabled={busy !== null}
                   onClick={() => void request(row.kind)}
                 >
-                  {working ? <IconLoader2 className="size-4 animate-spin" />
-                    : state === 'unknown' ? <IconRefresh className="size-4" />
-                      : <IconKey className="size-4" />}
+                  {working ? <Spinner />
+                    : state === 'unknown' ? <IconRefresh />
+                      : <IconKey />}
                   {state === 'unknown' ? t('permissions.retry') : t('permissions.request')}
                 </Button>}
               </div>}
@@ -280,24 +234,22 @@ export function createSettings(
             description={app.bundleId}
             action={<Button
               variant="outline"
-              size="sm"
-              className="group h-8 shrink-0 gap-2 px-3"
+              size="md"
               disabled={busy !== null}
               onClick={() => setPending(app)}
             >
-              {busy === app.bundleId ? <IconLoader2 className="size-4 animate-spin" />
-                : <IconTrash className="size-4 group-hover:text-destructive" />}
+              {busy === app.bundleId ? <Spinner /> : <IconTrash />}
               {t('apps.remove')}
             </Button>}
           />)}
       </SettingsGroup>
       {snapshot.error && <SettingsGroup variant="plain">
-        <p role="alert" className="text-sm text-destructive">{t(errorKey(snapshot.error, isWindows))}</p>
+        <Notice tone="danger" title={t(errorKey(snapshot.error, isWindows))} />
       </SettingsGroup>}
       {/* 网页任务交给 Chrome 扩展（浏览器工具），这里只是入口：状态、安装与「管理」详情都由核心画；没开放 Chrome 扩展时不画 */}
       <ChromeExtensionGroup />
       <Dialog open={pending !== null} onOpenChange={(open) => { if (!open) setPending(null) }}>
-        <DialogContent className="max-w-md">
+        <DialogContent>
           <DialogHeader>
             <DialogTitle>{t('apps.removeConfirmTitle', { name: pending?.name || pending?.bundleId || '' })}</DialogTitle>
             <DialogDescription>{t('apps.removeConfirmDescription')}</DialogDescription>

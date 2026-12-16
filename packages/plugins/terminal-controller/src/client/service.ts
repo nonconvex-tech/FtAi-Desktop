@@ -36,6 +36,13 @@ export interface TerminalCloseFailure {
   readonly message: string
 }
 
+/** One open terminal occurrence whose Host terminal this window keeps held. */
+export interface RetainedTab {
+  readonly sessionId: SessionId
+  readonly tabId: string
+  readonly contentId: string
+}
+
 /** Session and occurrence lookup, independent tab and terminal identities and background cleanup. */
 export class ClientTerminals extends Service {
   /** Failed cleanup tasks; successful and in-progress closes have no visible notification. */
@@ -48,7 +55,7 @@ export class ClientTerminals extends Service {
   private readonly bindings = new TerminalBindings()
   private readonly holds = new Map<SessionId, Map<WebTerminalId, TerminalWindowHold>>()
   private readonly releasing = new Set<Promise<void>>()
-  private openTabs: readonly { sessionId: SessionId; tabId: string; contentId: string }[] = []
+  private openTabs: readonly RetainedTab[] = []
 
   /**
    * @param ctx - Client root Context with the terminal Remote namespace.
@@ -125,7 +132,7 @@ export class ClientTerminals extends Service {
     const view = views?.get(key)
     const id = view?.id ?? terminalId ?? this.bindings.get(sessionId, contentId)
     if (id === undefined) return
-    const request: TerminalCloseRequest = { sessionId, id, title: view?.state.getSnapshot().title ?? key }
+    const request: TerminalCloseRequest = { sessionId, id, title: view?.state.getSnapshot().info?.title ?? key }
     this.closed.add(id)
     this.requests.save(request)
     this.bindings.delete(sessionId, contentId)
@@ -139,7 +146,7 @@ export class ClientTerminals extends Service {
    * Reconcile this window's open terminal occurrences, including dormant saved Sessions.
    * @param tabs - terminal-kind membership supplied by the sidebar layout owner.
    */
-  retainTabs(tabs: readonly { sessionId: SessionId; tabId: string; contentId: string }[]): void {
+  retainTabs(tabs: readonly RetainedTab[]): void {
     this.openTabs = tabs
     this.reconcileHolds()
   }
@@ -193,8 +200,7 @@ export class ClientTerminals extends Service {
     const result = await this.remote.list(sessionId)
     if (!result.ok) throw new Error(result.error.message)
     const held = new Set([...(this.views.get(sessionId)?.values() ?? [])].map(view => view.id))
-    const closing = new Set(this.requests.pending().map(request => request.id))
-    return result.value.filter(info => !held.has(info.id) && !closing.has(info.id) && !this.closed.has(info.id))
+    return result.value.filter(info => !held.has(info.id) && !this.closed.has(info.id))
   }
 
   /**

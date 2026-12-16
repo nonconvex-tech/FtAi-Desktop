@@ -46,34 +46,30 @@ export const TurnRail = memo(function TurnRail({ entries, host, column, bottomIn
   const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const closedAt = useRef(0), openRef = useRef(false)
   const overflow = useOverflow(list, ids)
-  const closePreview = useCallback(() => {
-    clearTimeout(previewTimer.current)
-    previewTimer.current = undefined
-    if (openRef.current) closedAt.current = Date.now()
-    openRef.current = false
-    setPreviewOpen(false)
+  // openRef 与 previewOpen 同步写入：定时器与 effect 要读「此刻是否已开」，不能等渲染；关闭时记下时刻，供相邻横线间立即切出。
+  const setPreview = useCallback((open: boolean) => {
+    if (!open && openRef.current) closedAt.current = Date.now()
+    openRef.current = open
+    setPreviewOpen(open)
   }, [])
-  useEffect(() => () => clearTimeout(previewTimer.current), [])
-  useEffect(() => {
+  const clearPreviewTimer = useCallback(() => {
     clearTimeout(previewTimer.current)
     previewTimer.current = undefined
-    if (!shown || pointed === null) {
-      if (openRef.current) closedAt.current = Date.now()
-      openRef.current = false
-      setPreviewOpen(false)
-      return
-    }
-    if (focused !== null || openRef.current || Date.now() - closedAt.current <= PREVIEW_SKIP_DELAY_MS) {
-      openRef.current = true
-      setPreviewOpen(true)
-      return
-    }
+  }, [])
+  const closePreview = useCallback(() => {
+    clearPreviewTimer()
+    setPreview(false)
+  }, [clearPreviewTimer, setPreview])
+  useEffect(() => clearPreviewTimer, [clearPreviewTimer])
+  useEffect(() => {
+    clearPreviewTimer()
+    if (!shown || pointed === null) return setPreview(false)
+    if (focused !== null || openRef.current || Date.now() - closedAt.current <= PREVIEW_SKIP_DELAY_MS) return setPreview(true)
     previewTimer.current = setTimeout(() => {
       previewTimer.current = undefined
-      openRef.current = true
-      setPreviewOpen(true)
+      setPreview(true)
     }, PREVIEW_DELAY_MS)
-  }, [shown, pointed, focused])
+  }, [shown, pointed, focused, clearPreviewTimer, setPreview])
   useLayoutEffect(() => {
     if (!previewOpen || pointed === null) { setAnchor(null); return }
     const rail = nav.current, container = list.current
@@ -144,7 +140,7 @@ const RailItem = memo(function RailItem({ index, turnId, distance, current, tabS
   onHover: (index: number) => void; onFocus: (index: number) => void; onJump: (id: string) => void
 }) {
   const { t, n } = useCoreMessages()
-  return <button type="button" className="chat-turn-rail-item soft-ring rounded-sm focus-visible:soft-ring-active" tabIndex={tabStop ? 0 : -1}
+  return <button type="button" className="chat-turn-rail-item focus-ring rounded-sm" tabIndex={tabStop ? 0 : -1}
     aria-label={t('chat.turnRail.jump', { position: n(index + 1) })} aria-current={current || undefined} data-distance={distance}
     onPointerEnter={() => onHover(index)} onFocus={event => { if (event.currentTarget.matches(':focus-visible')) onFocus(index) }} onClick={() => onJump(turnId)}>
     <span className="chat-turn-rail-marker" aria-hidden="true" />

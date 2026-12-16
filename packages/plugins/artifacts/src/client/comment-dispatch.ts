@@ -8,7 +8,7 @@ import type {
 export interface FormatCommentDispatchParams {
   readonly artifactId: string
   readonly artifactTitle: string
-  readonly artifactType?: 'slides' | 'document'
+  readonly artifactType: 'slides' | 'document'
   readonly slides?: readonly SlideItemInfo[]
   readonly sections?: readonly DocumentSectionInfo[]
   readonly threads: readonly ArtifactCommentThread[]
@@ -86,9 +86,7 @@ export function formatCommentsForChatDispatch(params: FormatCommentDispatchParam
     isZh,
   } = params
   const sorted = [...threads].sort((a, b) => a.number - b.number)
-  const isDoc =
-    artifactType === 'document'
-    || (artifactType === undefined && sorted.some((t) => t.anchor.kind === 'text-quote' || t.anchor.kind === 'section'))
+  const isDoc = artifactType === 'document'
 
   const header = isDoc
     ? isZh

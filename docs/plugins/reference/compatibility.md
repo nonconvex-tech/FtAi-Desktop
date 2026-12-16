@@ -138,6 +138,17 @@ FtAi 在两个时机进行核对。安装时，版本不满足就拒绝安装，
 
 用到新接口的插件，请把 `ftai.contract` 写到 `^2.8.0`。用法见[挂载点](./slots.md#traymenu)与[按需加载](../host.md)。
 
+### 3.0.0（未发布）
+
+这个版本统一了界面组件的尺寸档与字号，有不兼容的修改：
+
+- `Button` 的 `size` 改为四档：`xs`（24px）、`sm`（28px）、`md`（32px，默认）、`lg`（36px），另有 `xl`（44px）只用于整窗引导、登录、授权页的全宽主操作，图标按钮为 `icon-xs`、`icon-sm`、`icon`、`icon-lg`。原来的 `default`、`2xs`、`3xs`、`icon-2xs` 已删除，其余名字对应的高度也有变化。
+- 字号工具类只剩 `text-xs`（12px）、`text-sm`（13px）、`text-base`（14px）、`text-lg`（16px），`text-2xs`、`text-3xs`、`text-nav`、`text-composer` 已删除。
+- `Input` 默认高度从 40px 改为 32px；`DialogContent` 默认宽度从 512px 改为 448px。
+- 菜单的单选项、勾选项一律在右侧显示对勾。
+
+新增的接口：`Checkbox`、`Badge`、`StatusDot`、`Spinner`、`Notice`、`EmptyState`、`Progress`、`Skeleton`、`cn`、`DropdownMenuCheckboxItem`；`Switch`、`Input` 的 `size`，`DialogContent` 的 `size`，菜单项的 `variant`（`warning`、`destructive`）。
+
 ## 插件前端的运行时
 
 插件前端在 `ftai.client.external` 中声明它使用的应用共享模块。除了契约版本，FtAi 还会核对这里列出的每一项是否由当前版本提供。FtAi Desktop 0.14 及以上提供以下两项：

@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore } from 'zustand'
-import { IconChevronDown, IconDevices, IconLoader2, IconServer } from '@tabler/icons-react'
+import { IconChevronDown, IconDevices, IconServer } from '@tabler/icons-react'
 import { AddServerContent } from './AddServerDialog'
 import type { RemoteDevice } from '@/services/remote-devices.service'
 import { useCoreMessages } from '@/composables/react/useCoreMessages'
@@ -17,14 +17,12 @@ import {
 } from '../ui/Dialog'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
+import { Notice } from '../ui/Notice'
+import { Spinner } from '../ui/Spinner'
+import { cn } from '@/lib/utils'
 import { deviceHealth, formatPairingCode } from '@/lib/remote-device-status'
 import { DeviceProblem, deviceHealthKey } from '../remote/DeviceStatus'
 
-/**
- * 单值输入弹窗：打开时聚焦并全选原值；空值点确认提示必填并标红，
- * 外部错误显示在输入框下方，重新输入非空内容即清除。提交中只禁用操作，弹窗与草稿保留到结果返回。
- * `validate` 是实时校验：边输入边提示，提交前再拦一次；返回空串表示合法。
- */
 /**
  * 远程项目的目录要写完整路径：那台设备的宿主不展开 `~`、不认相对路径。本机先挡掉明显不对的，省一次往返。
  * 接受 POSIX 绝对路径与 Windows 的盘符、UNC 路径（被控端也可能是 Windows）。
@@ -33,6 +31,11 @@ function fullPath(value: string): boolean {
   return value.startsWith('/') || /^[A-Za-z]:[\\/]/.test(value) || value.startsWith('\\\\')
 }
 
+/**
+ * 单值输入弹窗：打开时聚焦并全选原值；空值点确认提示必填并标红，
+ * 外部错误显示在输入框下方，重新输入非空内容即清除。提交中只禁用操作，弹窗与草稿保留到结果返回。
+ * `validate` 是实时校验：边输入边提示，提交前再拦一次；返回空串表示合法。
+ */
 export function PromptContent({
   title,
   label,
@@ -83,7 +86,6 @@ export function PromptContent({
   }
   return (
     <DialogContent
-      className="max-w-md"
       aria-describedby={undefined}
       onOpenAutoFocus={(event) => {
         event.preventDefault()
@@ -107,7 +109,6 @@ export function PromptContent({
           value={text}
           placeholder={placeholder}
           disabled={busy}
-          className={message ? 'border-destructive' : undefined}
           onChange={(event) => {
             setText(event.target.value)
             const trimmed = event.target.value.trim()
@@ -129,6 +130,46 @@ export function PromptContent({
         </Button>
         <Button disabled={busy} onClick={confirm}>
           {confirmText ?? t('common.confirm')}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  )
+}
+
+/** 关闭动画期间弹窗内容已经没有数据：沿用最后一次非空的值。 */
+function useLastShown<T>(value: T | null | undefined) {
+  const [last, setLast] = useState(value)
+  if (value && value !== last) setLast(value)
+  return value ?? last
+}
+
+/** 确认对话框：标题、说明（每项一段）、取消与确认；确认按钮 destructive 时用破坏性样式。 */
+function ConfirmDialogContent({ title, lines, confirmText, destructive = false, busy = false, onCancel, onConfirm }: {
+  title: ReactNode
+  lines: readonly (string | false)[]
+  confirmText: string
+  destructive?: boolean
+  busy?: boolean
+  onCancel(): void
+  onConfirm(): void
+}) {
+  const { t } = useCoreMessages()
+  return (
+    <DialogContent>
+      <DialogHeader>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>
+          {lines.filter(Boolean).map((line, index) => (
+            <span key={index} className={index ? 'mt-2 block' : 'block'}>{line}</span>
+          ))}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <Button variant="ghost" disabled={busy} onClick={onCancel}>
+          {t('common.cancel')}
+        </Button>
+        <Button variant={destructive ? 'destructive' : 'default'} disabled={busy} onClick={onConfirm}>
+          {confirmText}
         </Button>
       </DialogFooter>
     </DialogContent>
@@ -184,16 +225,12 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
     sidebar = shell.sidebar,
     state = useStore(sidebar.store)
   const prompt = useStore(app.sessionOperations.store, (state) => state.archivePrompt)
-  const [promptView, setPromptView] = useState(prompt)
-  if (prompt && prompt !== promptView) setPromptView(prompt)
-  const shownPrompt = prompt ?? promptView
+  const shownPrompt = useLastShown(prompt)
   const archivePending = useStore(app.sessionOperations.store, (state) =>
     prompt ? state.pending.has(prompt.sessionId) : false
   )
   const deletePrompt = useStore(app.sessionOperations.store, (state) => state.deletePrompt)
-  const [deletePromptView, setDeletePromptView] = useState(deletePrompt)
-  if (deletePrompt && deletePrompt !== deletePromptView) setDeletePromptView(deletePrompt)
-  const shownDeletePrompt = deletePrompt ?? deletePromptView
+  const shownDeletePrompt = useLastShown(deletePrompt)
   const deletePending = useStore(app.sessionOperations.store, (state) =>
     deletePrompt ? state.pending.has(deletePrompt.sessionId) : false
   )
@@ -222,14 +259,6 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
     ]
       .filter(Boolean)
       .join(' ')
-  const guard = {
-    onEscapeKeyDown: (event: Event) => {
-      if (state.busy) event.preventDefault()
-    },
-    onPointerDownOutside: (event: Event) => {
-      if (state.busy) event.preventDefault()
-    }
-  }
   return (
     <>
       <Dialog
@@ -276,128 +305,66 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
         {shown?.kind === 'addServer' && <AddServerContent key={view.generation} app={app} shell={shell} />}
         {shown?.kind === 'batchArchive' && (
           // 多选的批量归档：写明条数、要一并删除的已安排任务与跳过的运行中会话；确认即关闭，逐条执行后出一条提示。
-          <DialogContent className="max-w-md" {...guard}>
-            <DialogHeader>
-              <DialogTitle>
-                {t('sidebar.batch.archiveTitle', { count: n(shown.ids.length) }, shown.ids.length)}
-              </DialogTitle>
-              <DialogDescription>
-                <span className="block">{t('sidebar.batch.archiveDescription')}</span>
-                {shown.taskCount > 0 && (
-                  <span className="mt-2 block">
-                    {t('sidebar.batch.archiveTasks', { count: n(shown.taskCount) }, shown.taskCount)}
-                  </span>
-                )}
-                {shown.skipped > 0 && (
-                  <span className="mt-2 block">
-                    {t('sidebar.batch.archiveSkipped', { count: n(shown.skipped) }, shown.skipped)}
-                  </span>
-                )}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="ghost" disabled={state.busy} onClick={sidebar.dismissDialog}>
-                {t('common.cancel')}
-              </Button>
-              <Button
-                variant={shown.taskCount ? 'destructive' : 'default'}
-                disabled={state.busy}
-                onClick={() => {
-                  void sidebar.confirmBatchArchive()
-                }}
-              >
-                {t('sidebar.archive')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
+          <ConfirmDialogContent
+            title={t('sidebar.batch.archiveTitle', { count: n(shown.ids.length) }, shown.ids.length)}
+            lines={[
+              t('sidebar.batch.archiveDescription'),
+              shown.taskCount > 0 && t('sidebar.batch.archiveTasks', { count: n(shown.taskCount) }, shown.taskCount),
+              shown.skipped > 0 && t('sidebar.batch.archiveSkipped', { count: n(shown.skipped) }, shown.skipped)
+            ]}
+            confirmText={t('sidebar.archive')}
+            destructive={shown.taskCount > 0}
+            busy={state.busy}
+            onCancel={sidebar.dismissDialog}
+            onConfirm={() => {
+              void sidebar.confirmBatchArchive()
+            }}
+          />
         )}
         {shown?.kind === 'batchDelete' && (
           // 多选的批量永久删除：始终使用破坏性确认，写明不可恢复、连带删除的任务与独享工作树以及跳过的运行中会话。
-          <DialogContent className="max-w-md" {...guard}>
-            <DialogHeader>
-              <DialogTitle>
-                {t('sidebar.batch.deleteTitle', { count: n(shown.ids.length) }, shown.ids.length)}
-              </DialogTitle>
-              <DialogDescription>
-                <span className="block">{t('sidebar.batch.deleteDescription')}</span>
-                {shown.taskCount > 0 && (
-                  <span className="mt-2 block">
-                    {t('sidebar.batch.deleteTasks', { count: n(shown.taskCount) }, shown.taskCount)}
-                  </span>
-                )}
-                {shown.worktreeCount > 0 && (
-                  <span className="mt-2 block">
-                    {t('sidebar.batch.deleteWorktrees', { count: n(shown.worktreeCount) }, shown.worktreeCount)}
-                  </span>
-                )}
-                {shown.skipped > 0 && (
-                  <span className="mt-2 block">
-                    {t('sidebar.batch.deleteSkipped', { count: n(shown.skipped) }, shown.skipped)}
-                  </span>
-                )}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="ghost" disabled={state.busy} onClick={sidebar.dismissDialog}>
-                {t('common.cancel')}
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={state.busy}
-                onClick={() => {
-                  void sidebar.confirmBatchDelete()
-                }}
-              >
-                {t('sidebar.delete')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
+          <ConfirmDialogContent
+            title={t('sidebar.batch.deleteTitle', { count: n(shown.ids.length) }, shown.ids.length)}
+            lines={[
+              t('sidebar.batch.deleteDescription'),
+              shown.taskCount > 0 && t('sidebar.batch.deleteTasks', { count: n(shown.taskCount) }, shown.taskCount),
+              shown.worktreeCount > 0 &&
+                t('sidebar.batch.deleteWorktrees', { count: n(shown.worktreeCount) }, shown.worktreeCount),
+              shown.skipped > 0 && t('sidebar.batch.deleteSkipped', { count: n(shown.skipped) }, shown.skipped)
+            ]}
+            confirmText={t('sidebar.delete')}
+            destructive
+            busy={state.busy}
+            onCancel={sidebar.dismissDialog}
+            onConfirm={() => {
+              void sidebar.confirmBatchDelete()
+            }}
+          />
         )}
         {shown?.kind === 'removeDevice' && (
           // 移除远程设备：说清后果（只影响这台电脑的侧栏，设备上的不动）；确认即关闭，结果由主界面提示说
-          <DialogContent className="max-w-md" {...guard}>
-            <DialogHeader>
-              <DialogTitle>
-                {t('sidebar.remoteDevices.removeTitle', { device: shown.name })}
-              </DialogTitle>
-              <DialogDescription>{t('sidebar.remoteDevices.removeDescription')}</DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="ghost" onClick={sidebar.dismissDialog}>
-                {t('common.cancel')}
-              </Button>
-              <Button variant="destructive" onClick={sidebar.confirmRemoveDevice}>
-                {t('sidebar.remoteDevices.removeConfirm')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
+          <ConfirmDialogContent
+            title={t('sidebar.remoteDevices.removeTitle', { device: shown.name })}
+            lines={[t('sidebar.remoteDevices.removeDescription')]}
+            confirmText={t('sidebar.remoteDevices.removeConfirm')}
+            destructive
+            onCancel={sidebar.dismissDialog}
+            onConfirm={sidebar.confirmRemoveDevice}
+          />
         )}
         {(shown?.kind === 'archive' || shown?.kind === 'remove') && (
           // 确认即关闭、后台执行，失败只走主界面错误提示。
-          <DialogContent className="max-w-md" {...guard}>
-            <DialogHeader>
-              <DialogTitle>
-                {t(shown.kind === 'remove' ? 'sidebar.removeProject' : 'sidebar.archiveProjectChats')}
-              </DialogTitle>
-              <DialogDescription>
-                <span className="block">{description}</span>
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="ghost" disabled={state.busy} onClick={sidebar.dismissDialog}>
-                {t('common.cancel')}
-              </Button>
-              <Button
-                variant={shown.kind === 'remove' || shown.taskCount ? 'destructive' : 'default'}
-                disabled={state.busy}
-                onClick={() => {
-                  void sidebar.confirmArchive()
-                }}
-              >
-                {t(shown.kind === 'remove' ? 'sidebar.remove' : 'sidebar.archive')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
+          <ConfirmDialogContent
+            title={t(shown.kind === 'remove' ? 'sidebar.removeProject' : 'sidebar.archiveProjectChats')}
+            lines={[description]}
+            confirmText={t(shown.kind === 'remove' ? 'sidebar.remove' : 'sidebar.archive')}
+            destructive={shown.kind === 'remove' || shown.taskCount > 0}
+            busy={state.busy}
+            onCancel={sidebar.dismissDialog}
+            onConfirm={() => {
+              void sidebar.confirmArchive()
+            }}
+          />
         )}
       </Dialog>
       <Dialog
@@ -407,45 +374,32 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
         }}
       >
         {shownPrompt && (
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle>
-                {t(
-                  shownPrompt.running
-                    ? shownPrompt.count
-                      ? 'sidebar.archiveRunningScheduledChatTitle'
-                      : 'sidebar.archiveRunningChatTitle'
-                    : 'sidebar.archiveScheduledChatTitle'
-                )}
-              </DialogTitle>
-              <DialogDescription>
-                <span className="block">
-                  {t(
-                    shownPrompt.running
-                      ? shownPrompt.count
-                        ? 'sidebar.archiveRunningScheduledChatDescription'
-                        : 'sidebar.archiveRunningChatDescription'
-                      : 'sidebar.archiveScheduledChatDescription',
-                    { count: shownPrompt.count }
-                  )}
-                </span>
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="ghost" disabled={archivePending} onClick={app.sessionOperations.dismissArchivePrompt}>
-                {t('common.cancel')}
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={archivePending}
-                onClick={() => {
-                  void app.sessionOperations.confirmArchivePrompt()
-                }}
-              >
-                {t(shownPrompt.running ? 'sidebar.stopAndArchive' : 'sidebar.archive')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
+          <ConfirmDialogContent
+            title={t(
+              shownPrompt.running
+                ? shownPrompt.count
+                  ? 'sidebar.archiveRunningScheduledChatTitle'
+                  : 'sidebar.archiveRunningChatTitle'
+                : 'sidebar.archiveScheduledChatTitle'
+            )}
+            lines={[
+              t(
+                shownPrompt.running
+                  ? shownPrompt.count
+                    ? 'sidebar.archiveRunningScheduledChatDescription'
+                    : 'sidebar.archiveRunningChatDescription'
+                  : 'sidebar.archiveScheduledChatDescription',
+                { count: shownPrompt.count }
+              )
+            ]}
+            confirmText={t(shownPrompt.running ? 'sidebar.stopAndArchive' : 'sidebar.archive')}
+            destructive
+            busy={archivePending}
+            onCancel={app.sessionOperations.dismissArchivePrompt}
+            onConfirm={() => {
+              void app.sessionOperations.confirmArchivePrompt()
+            }}
+          />
         )}
       </Dialog>
       <Dialog
@@ -455,56 +409,34 @@ export function SidebarDialogs({ app, shell }: { app: ReactApplication; shell: R
         }}
       >
         {shownDeletePrompt && (
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle>
-                {t(
-                  shownDeletePrompt.running
-                    ? shownDeletePrompt.taskCount
-                      ? 'sidebar.deleteRunningScheduledChatTitle'
-                      : 'sidebar.deleteRunningChatTitle'
-                    : shownDeletePrompt.taskCount
-                      ? 'sidebar.deleteScheduledChatTitle'
-                      : 'sidebar.deleteChatTitle'
-                )}
-              </DialogTitle>
-              <DialogDescription>
-                <span className="block">
-                  {t(
-                    shownDeletePrompt.running
-                      ? 'sidebar.deleteRunningChatDescription'
-                      : 'sidebar.deleteChatDescription'
-                  )}
-                </span>
-                {shownDeletePrompt.taskCount > 0 && (
-                  <span className="mt-2 block">
-                    {t(
-                      'sidebar.deleteScheduledChatNotice',
-                      { count: n(shownDeletePrompt.taskCount) },
-                      shownDeletePrompt.taskCount
-                    )}
-                  </span>
-                )}
-                {shownDeletePrompt.hasUnsharedWorktree && (
-                  <span className="mt-2 block">{t('sidebar.deleteWorktreeNotice')}</span>
-                )}
-              </DialogDescription>
-            </DialogHeader>
-            <DialogFooter>
-              <Button variant="ghost" disabled={deletePending} onClick={app.sessionOperations.dismissDeletePrompt}>
-                {t('common.cancel')}
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={deletePending}
-                onClick={() => {
-                  void app.sessionOperations.confirmDeletePrompt()
-                }}
-              >
-                {t(shownDeletePrompt.running ? 'sidebar.stopAndDelete' : 'sidebar.delete')}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
+          <ConfirmDialogContent
+            title={t(
+              shownDeletePrompt.running
+                ? shownDeletePrompt.taskCount
+                  ? 'sidebar.deleteRunningScheduledChatTitle'
+                  : 'sidebar.deleteRunningChatTitle'
+                : shownDeletePrompt.taskCount
+                  ? 'sidebar.deleteScheduledChatTitle'
+                  : 'sidebar.deleteChatTitle'
+            )}
+            lines={[
+              t(shownDeletePrompt.running ? 'sidebar.deleteRunningChatDescription' : 'sidebar.deleteChatDescription'),
+              shownDeletePrompt.taskCount > 0 &&
+                t(
+                  'sidebar.deleteScheduledChatNotice',
+                  { count: n(shownDeletePrompt.taskCount) },
+                  shownDeletePrompt.taskCount
+                ),
+              shownDeletePrompt.hasUnsharedWorktree && t('sidebar.deleteWorktreeNotice')
+            ]}
+            confirmText={t(shownDeletePrompt.running ? 'sidebar.stopAndDelete' : 'sidebar.delete')}
+            destructive
+            busy={deletePending}
+            onCancel={app.sessionOperations.dismissDeletePrompt}
+            onConfirm={() => {
+              void app.sessionOperations.confirmDeletePrompt()
+            }}
+          />
         )}
       </Dialog>
       {app.remoteDevices && <DevicePairingDialog app={app} remote={app.remoteDevices} shell={shell} />}
@@ -521,14 +453,13 @@ function DevicePairingDialog({ app, remote, shell }: { app: ReactApplication; re
   const { t } = useCoreMessages()
   const pairing = useStore(shell.sidebar.store, (state) => state.pairing),
     devices = useStore(remote.store, (state) => state.devices)
-  const [last, setLast] = useState(pairing)
-  if (pairing && pairing !== last) setLast(pairing)
-  const device = devices.find((d) => d.serverId === (pairing ?? last))
+  const shownPairing = useLastShown(pairing)
+  const device = devices.find((d) => d.serverId === shownPairing)
   const name = device?.name || t('sidebar.remoteDevices.unnamed'),
     status = device?.status
   return (
     <Dialog open={!!pairing} onOpenChange={(open) => { if (!open) shell.sidebar.dismissPairing() }}>
-      <DialogContent className="max-w-md">
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{t('sidebar.remoteDevices.pairingTitle', { device: name })}</DialogTitle>
           {/* 说明跟着状态走：只有显示验证码时才让用户去那台设备上输入 */}
@@ -600,13 +531,13 @@ function AddDeviceContent({ app, shell }: { app: ReactApplication; shell: ReactS
         </div>
         <Button
           variant="outline"
-          size="sm"
+          size="lg"
           disabled={busy}
           aria-busy={pending || undefined}
           aria-label={t('sidebar.remoteDevices.addOne', { device: name })}
           onClick={() => { setAdding(device.serverId); void shell.sidebar.addDevice(device) }}
         >
-          {pending && <IconLoader2 className="animate-spin" aria-hidden />}
+          {pending && <Spinner />}
           {t(pending ? 'sidebar.remoteDevices.adding' : 'sidebar.remoteDevices.addAction')}
         </Button>
       </li>
@@ -614,25 +545,26 @@ function AddDeviceContent({ app, shell }: { app: ReactApplication; shell: ReactS
   }
   const offlineLabel = t('sidebar.remoteDevices.offlineGroup', { count: n(offline.length) })
   return (
-    <DialogContent className="max-w-md">
+    <DialogContent>
       <DialogHeader>
         <DialogTitle>{t('sidebar.remoteDevices.addTitle')}</DialogTitle>
         <DialogDescription>{t('sidebar.remoteDevices.addDescription')}</DialogDescription>
       </DialogHeader>
       {failed ? (
-        <p role="alert" className="flex items-center gap-2 text-sm text-destructive">
-          <span className="min-w-0 flex-1">{t('sidebar.remoteDevices.loadFailed')}</span>
-          <Button variant="outline" size="sm" onClick={reload}>{t('sidebar.remoteDevices.retry')}</Button>
-        </p>
+        <Notice
+          tone="danger"
+          title={t('sidebar.remoteDevices.loadFailed')}
+          action={<Button variant="outline" size="lg" onClick={reload}>{t('sidebar.remoteDevices.retry')}</Button>}
+        />
       ) : candidates === null ? (
         <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-          <IconLoader2 className="size-4 animate-spin" aria-hidden />
+          <Spinner size="md" />
           {t('sidebar.remoteDevices.loading')}
         </p>
       ) : candidates.length === 0 ? (
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">{t('sidebar.remoteDevices.none')}</p>
-          <Button variant="outline" size="sm" onClick={reload}>{t('sidebar.remoteDevices.refresh')}</Button>
+          <Button variant="outline" size="lg" onClick={reload}>{t('sidebar.remoteDevices.refresh')}</Button>
         </div>
       ) : (
         <div className="max-h-[min(50vh,24rem)] space-y-1 overflow-y-auto">
@@ -642,15 +574,16 @@ function AddDeviceContent({ app, shell }: { app: ReactApplication; shell: ReactS
           {offline.length > 0 && (
             <>
               {online.length > 0 && (
-                <button
-                  type="button"
+                <Button
+                  variant="ghost"
+                  size="xs"
                   aria-expanded={showOffline}
-                  className="soft-ring flex w-full items-center gap-1 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground hover:text-foreground focus-visible:soft-ring-active"
+                  className="w-full justify-start text-muted-foreground"
                   onClick={() => setOfflineOpen(!offlineOpen)}
                 >
                   {offlineLabel}
-                  <IconChevronDown className={`size-3.5 ${showOffline ? '' : '-rotate-90'}`} aria-hidden />
-                </button>
+                  <IconChevronDown className={cn(!showOffline && '-rotate-90')} aria-hidden />
+                </Button>
               )}
               {showOffline && <ul className="space-y-1" aria-label={offlineLabel}>{offline.map(row)}</ul>}
             </>
@@ -658,11 +591,11 @@ function AddDeviceContent({ app, shell }: { app: ReactApplication; shell: ReactS
         </div>
       )}
       {/* 添加失败的原因留在对话框里，用户就在这里重试 */}
-      {error && !busy && <p role="alert" className="text-sm text-destructive" data-add-device-error>{error}</p>}
+      {error && !busy && <Notice tone="danger" title={error} />}
       <DialogFooter className="sm:justify-between">
         {app.startServerSetup ? (
-          <Button variant="ghost" className="gap-1.5" disabled={busy} onClick={shell.sidebar.openAddServer}>
-            <IconServer className="size-4" aria-hidden />
+          <Button variant="ghost" disabled={busy} onClick={shell.sidebar.openAddServer}>
+            <IconServer aria-hidden />
             {t('sidebar.remoteDevices.server.title')}
           </Button>
         ) : <span />}

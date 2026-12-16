@@ -25,32 +25,59 @@ export interface SlidesCardData {
   readonly slideCount?: number
 }
 
+/** `artifact_create` / `artifact_write` 的工具输出；缺省字段由调用方补，标题缺省时界面按类型显示名称。 */
+interface ArtifactOutput {
+  readonly id: string
+  readonly title?: string
+  readonly type?: string
+  readonly version?: number
+}
+
+function parseArtifactOutput(tool: string, output: string | undefined): ArtifactOutput | null {
+  if (!output || (tool !== 'artifact_create' && tool !== 'artifact_write')) return null
+  try {
+    const parsed = JSON.parse(output) as Record<string, unknown>
+    if (typeof parsed.id !== 'string' || !parsed.id || parsed.error) return null
+    const title = typeof parsed.title === 'string' ? parsed.title.trim() : ''
+    const type = typeof parsed.type === 'string' ? parsed.type.trim() : ''
+    return {
+      id: parsed.id,
+      ...(title ? { title } : {}),
+      ...(type ? { type } : {}),
+      ...(typeof parsed.version === 'number' ? { version: parsed.version } : {}),
+    }
+  } catch {
+    // 忽略非 JSON 输出
+    return null
+  }
+}
+
+/** 两类产物的界面差异，按类型逐项写明。 */
+const TYPE_META = {
+  document: { Icon: IconFileText, countKey: 'summary.sectionCount', typeKey: 'card.typeDocument', openKey: 'card.openDocument' },
+  slides: { Icon: IconPresentation, countKey: 'summary.slideCount', typeKey: 'card.typeSlides', openKey: 'card.open' },
+} as const
+
+function typeMeta(type: string) {
+  return type === 'document' ? TYPE_META.document : TYPE_META.slides
+}
+
 /** 从会话活动中的 `artifact_create` / `artifact_write` 工具调用提取产物摘要作为即时补充来源。 */
 function extractArtifactsFromActivity(activity: readonly SessionActivity[]): Map<string, ArtifactSummary> {
   const map = new Map<string, ArtifactSummary>()
   for (const item of activity) {
-    if (item.kind !== 'tool' || item.status !== 'completed' || !item.output) continue
-    if (item.tool !== 'artifact_create' && item.tool !== 'artifact_write') continue
-    try {
-      const parsed = JSON.parse(item.output) as Record<string, unknown>
-      if (typeof parsed.id !== 'string' || !parsed.id || parsed.error) continue
-      const existing = map.get(parsed.id)
-      const title = typeof parsed.title === 'string' && parsed.title.trim()
-        ? parsed.title.trim()
-        : existing?.title ?? 'Slides'
-      const type = typeof parsed.type === 'string' ? parsed.type : existing?.type ?? 'slides'
-      const version = typeof parsed.version === 'number' ? parsed.version : existing?.version ?? 1
-      map.set(parsed.id, {
-        id: parsed.id,
-        type,
-        title,
-        version,
-        slideCount: existing?.slideCount ?? 0,
-        updatedAt: existing?.updatedAt ?? new Date().toISOString(),
-      })
-    } catch {
-      // 忽略非 JSON 输出
-    }
+    if (item.kind !== 'tool' || item.status !== 'completed') continue
+    const parsed = parseArtifactOutput(item.tool, item.output)
+    if (!parsed) continue
+    const existing = map.get(parsed.id)
+    map.set(parsed.id, {
+      id: parsed.id,
+      type: parsed.type ?? existing?.type ?? 'slides',
+      title: parsed.title ?? existing?.title ?? '',
+      version: parsed.version ?? existing?.version ?? 1,
+      slideCount: existing?.slideCount ?? 0,
+      updatedAt: existing?.updatedAt ?? new Date().toISOString(),
+    })
   }
   return map
 }
@@ -59,28 +86,15 @@ function extractArtifactsFromActivity(activity: readonly SessionActivity[]): Map
 function extractTurnArtifacts(tools: readonly ChatTurnToolCall[]): SlidesCardData[] {
   const byId = new Map<string, SlidesCardData>()
   for (const item of tools) {
-    if (item.status !== 'completed' || !item.output) continue
-    if (item.tool !== 'artifact_create' && item.tool !== 'artifact_write') continue
-    try {
-      const parsed = JSON.parse(item.output) as Record<string, unknown>
-      if (typeof parsed.id !== 'string' || !parsed.id || parsed.error) continue
-      const existing = byId.get(parsed.id)
-      const title =
-        typeof parsed.title === 'string' && parsed.title.trim()
-          ? parsed.title.trim()
-          : existing?.title ?? 'Slides'
-      const type =
-        typeof parsed.type === 'string' && parsed.type.trim()
-          ? parsed.type.trim()
-          : existing?.type ?? 'slides'
-      byId.set(parsed.id, {
-        id: parsed.id,
-        title,
-        type,
-      })
-    } catch {
-      // 忽略非 JSON 输出
-    }
+    if (item.status !== 'completed') continue
+    const parsed = parseArtifactOutput(item.tool, item.output)
+    if (!parsed) continue
+    const existing = byId.get(parsed.id)
+    byId.set(parsed.id, {
+      id: parsed.id,
+      title: parsed.title ?? existing?.title ?? '',
+      type: parsed.type ?? existing?.type ?? 'slides',
+    })
   }
   return [...byId.values()]
 }
@@ -138,26 +152,27 @@ export function createSlidesCards(deps: {
     if (items.length === 0) return null
 
     const openArtifact = (item: ArtifactSummary) => {
-      bridge.rememberTitle(item.id, item.title)
+      const title = item.title || t(typeMeta(item.type).typeKey)
+      bridge.rememberTitle(item.id, title)
       panels.openFeatureTab('artifacts', 'side', {
         artifactId: item.id,
         type: item.type,
-        title: item.title,
+        title,
       } satisfies ArtifactTabData)
     }
 
     return (
       <ChatSummarySection title={t('summary.title')} count={n(items.length)}>
         {items.map((item) => {
-          const isDoc = item.type === 'document'
+          const meta = typeMeta(item.type)
           return (
             <ChatSummaryRow
               key={item.id}
-              icon={isDoc ? IconFileText : IconPresentation}
-              label={item.title}
+              icon={meta.Icon}
+              label={item.title || t(meta.typeKey)}
               meta={
                 item.slideCount > 0
-                  ? t(isDoc ? 'summary.sectionCount' : 'summary.slideCount', { count: n(item.slideCount) })
+                  ? t(meta.countKey, { count: n(item.slideCount) })
                   : t('summary.generating')
               }
               onClick={() => openArtifact(item)}
@@ -172,15 +187,15 @@ export function createSlidesCards(deps: {
   function SlidesCard({ data }: { data: SlidesCardData }) {
     const { t, n } = useMessages(scope)
     const panels = useSidePanel()
-    const isDoc = data.type === 'document'
-    const Icon = isDoc ? IconFileText : IconPresentation
+    const { Icon, countKey, typeKey, openKey } = typeMeta(data.type)
+    const title = data.title || t(typeKey)
 
     const handleOpen = () => {
-      bridge.rememberTitle(data.id, data.title)
+      bridge.rememberTitle(data.id, title)
       panels.openFeatureTab('artifacts', 'side', {
         artifactId: data.id,
         type: data.type,
-        title: data.title,
+        title,
       } satisfies ArtifactTabData)
     }
 
@@ -191,16 +206,16 @@ export function createSlidesCards(deps: {
             <Icon className="size-4" aria-hidden="true" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-medium text-foreground">{data.title}</p>
+            <p className="truncate text-sm font-medium text-foreground">{title}</p>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {t(isDoc ? 'card.typeDocument' : 'card.typeSlides')}
+              {t(typeKey)}
               {typeof data.slideCount === 'number' && data.slideCount > 0
-                ? ` · ${t(isDoc ? 'summary.sectionCount' : 'summary.slideCount', { count: n(data.slideCount) })}`
+                ? ` · ${t(countKey, { count: n(data.slideCount) })}`
                 : ''}
             </p>
           </div>
           <Button variant="outline" size="xs" className="shrink-0" onClick={handleOpen}>
-            {t(isDoc ? 'card.openDocument' : 'card.open')}
+            {t(openKey)}
           </Button>
         </div>
       </section>
@@ -280,7 +295,7 @@ export function createSlidesCards(deps: {
               data={{
                 id: item.id,
                 type: live?.type ?? item.type,
-                title: live?.title ?? bridge.cachedTitle(item.id) ?? item.title,
+                title: live?.title || bridge.cachedTitle(item.id) || item.title,
                 ...(live ? { slideCount: live.slideCount } : {}),
               }}
             />
