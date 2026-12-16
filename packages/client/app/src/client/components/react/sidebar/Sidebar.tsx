@@ -1318,8 +1318,9 @@ export const Sidebar = memo(function Sidebar({
               setScrolled(top > 0)
             }}
           >
-            {/* 无上下文区时顶部 8px 加上方头部 4px，使一级导航区与首个分组头相隔 12px；有分隔线时收紧为 4px，紧凑自然。 */}
-            <div className={`px-1 ${contextPane ? 'pt-1' : 'pt-2'} pb-2 text-nav leading-5`}>
+            {/* 右侧固定留出覆盖式滚动条的轨道和间隙，避免滚动条显隐时行宽跳动。
+                无上下文区时顶部 8px 加上方头部 4px，使一级导航区与首个分组头相隔 12px；有分隔线时收紧为 4px。 */}
+            <div className={`pl-1 pr-3 ${contextPane ? 'pt-1' : 'pt-2'} pb-2 text-nav leading-5`}>
               {ready ? (
                 <div className="flex flex-col gap-4">{body}</div>
               ) : (
