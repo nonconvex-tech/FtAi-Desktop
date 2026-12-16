@@ -9,8 +9,7 @@ export function presentMessages(messages: readonly Message[], previous: readonly
   const cache = new Map(previous.map(entry => [entry.message.id, entry]))
   return presentMessagesByBackendTurn(messages).map(entry => {
     const old = cache.get(entry.message.id)
-    return old && old.message === entry.message && old.turnContinues === entry.turnContinues && old.turnProgressAnchor === entry.turnProgressAnchor
-      && old.turnStartedAt === entry.turnStartedAt && old.turnHistory.length === entry.turnHistory.length && old.turnHistory.every((message, index) => message === entry.turnHistory[index]) ? old : entry
+    return old && old.message === entry.message && old.turnContinues === entry.turnContinues ? old : entry
   })
 }
 type TextBlock = Extract<ChatBlock, { type: 'text' }>
@@ -65,7 +64,7 @@ export function isPromptMessage(message: Message) {
 /** 消息导航条的一轮：以一条用户气泡开头，回复是到下一条用户气泡之前的最后一条助手消息。 */
 export interface ConversationTurn { id: string; prompt: Message; reply?: Message }
 
-/** 按展示投影分轮（同轮折叠掉的中途输入不单算一轮）。输入与回复都没变的轮沿用旧对象，流式增量只换正在进行的那一轮。 */
+/** 按展示投影分轮（插话也单算一轮）。输入与回复都没变的轮沿用旧对象，流式增量只换正在进行的那一轮。 */
 export function conversationTurns(entries: readonly PresentedChatMessage[], previous: readonly ConversationTurn[] = []): ConversationTurn[] {
   const turns: { prompt: Message; reply?: Message }[] = []
   for (const { message } of entries) {

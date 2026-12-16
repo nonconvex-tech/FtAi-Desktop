@@ -161,7 +161,7 @@ function TurnPreview({ turn }: { turn: ConversationTurn }) {
   </>
 }
 
-/** 消息列里每条用户气泡的节点，按消息 id 取。只看列的直接子节点：折进回答详情里的同轮输入不是一轮的起点。 */
+/** 消息列里每条用户气泡的节点，按消息 id 取。只看列的直接子节点，嵌在别的内容里的消息不是一轮的起点。 */
 function promptElements(column: HTMLElement) {
   const elements = new Map<string, HTMLElement>()
   for (const child of column.children) if (child instanceof HTMLElement && child.dataset.messageId) elements.set(child.dataset.messageId, child)

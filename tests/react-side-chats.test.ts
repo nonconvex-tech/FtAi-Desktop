@@ -3,14 +3,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { createApplication } from '@/stores/react/application'
 import { chatTurnId, type ChatMessageRequest } from '@/services/chat.service'
 import { createMessageReference } from '@/lib/chat-reference'
-import type { QueuedMessagePayload } from '@/lib/message-queue'
 import type { HostSession } from '@/services/session.service'
 import { applicationFixture, approval, deferred, hostSession } from './helpers/react-application'
 
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
 const disposers: (() => void)[] = []
 afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); vi.useRealTimers(); vi.unstubAllGlobals() })
-const payload: QueuedMessagePayload = { editorContent: 'queue input', content: 'queue input', attachments: [], references: [], reviewComments: [], skills: [] }
 async function fixture() {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   const f = applicationFixture(), app = createApplication(f.services); disposers.push(() => app.dispose()); await app.ready
@@ -24,15 +22,13 @@ async function fixture() {
   let sequence = 0
   f.services.chat.forkSideChat.mockImplementation(async source => { const id = 'side-'+(++sequence); side.set(id, hostSession(id, { projectId: main.get(source)?.projectId ?? null, model: { providerName: 'p', model: 'm' }, permissionMode: 'request' })); emit(); return id })
   f.services.session.archive.mockImplementation(async id => { if (side.has(id)) side.delete(id); else if (main.has(id)) main.set(id, { ...main.get(id)!, archived: true }); emit() })
-  f.services.chat.updateQueuedPrompt.mockImplementation(async (id, itemId) => { app.chat.store.setState(state => { const current = state.sessions.get(id)!; return { sessions: new Map(state.sessions).set(id, { ...current, queue: { ...current.queue, items: current.queue.items.filter(item => item.id !== itemId) } }) } }) })
   f.services.chat.streamMessage.mockImplementation(async function* (request) {
     await request.onAccepted?.({ turnId: chatTurnId(request.sessionId, 1) })
     yield { type: 'turn-started', turnId: chatTurnId(request.sessionId, 1), operation: 'turn' }
     yield { type: 'user-message', itemId: 'sent-user', clientUserMessageId: request.clientUserMessageId, turnId: chatTurnId(request.sessionId, 1), input: { content: request.content, attachments: request.attachments ?? [], references: request.references ?? [], reviewComments: request.reviewComments ?? [], skills: request.skills ?? [] } }
     yield { type: 'text-delta', delta: 'side reply' }; yield { type: 'done', messageId: 'side-answer' }
   })
-  const queue = () => app.chat.store.setState(state => { const current = state.sessions.get('a')!; return { sessions: new Map(state.sessions).set('a', { ...current, queue: { running: false, items: [{ id: 'q', payload, createdAt: 1 }] } }) } })
-  return { ...f, app, chats: app.sideChats, main, side, emit, releases, queue }
+  return { ...f, app, chats: app.sideChats, main, side, emit, releases }
 }
 
 it('每次新建独立标签，侧聊不进主目录，切主会话或收起保留各自草稿', async () => {
@@ -129,33 +125,6 @@ it('侧聊编辑重发改绑同一标签，主会话接替后来源作用域再�
   expect(f.app.workspace.store.getState().currentSessionId).toBe('main-new')
 })
 
-it('停放队列须等侧聊 accepted 才删除，移交期间防重并阻断主发送', async () => {
-  const f = await fixture(), accepted = deferred<void>(), finished = deferred<void>(); f.queue()
-  f.services.chat.streamMessage.mockImplementationOnce(async function* (request) { await accepted.promise; await request.onAccepted?.({ turnId: chatTurnId(request.sessionId, 1) }); await finished.promise; yield { type: 'done', messageId: 'done' } })
-  const transfer = f.chats.transferQueue('a', 'q', payload)
-  expect(await f.chats.transferQueue('a', 'q', payload)).toBe(false)
-  await vi.waitFor(() => expect(f.services.chat.streamMessage).toHaveBeenCalledTimes(1))
-  expect(f.services.chat.updateQueuedPrompt).not.toHaveBeenCalled()
-  expect(f.app.sending.canStart('a')).toBe(false)
-  accepted.resolve(); expect(await transfer).toBe(true)
-  expect(f.services.chat.updateQueuedPrompt).toHaveBeenCalledExactlyOnceWith('a', 'q', 'remove')
-  expect(f.app.chat.store.getState().sessions.get('a')?.queue.items).toEqual([])
-  finished.resolve()
-})
-
-it('accepted 后删来源失败只重试删除，不再发模型输入；发送未开始时来源仍保留', async () => {
-  const f = await fixture(); f.queue()
-  f.services.chat.updateQueuedPrompt.mockRejectedValueOnce(new Error('remove failed'))
-  expect(await f.chats.transferQueue('a', 'q', payload)).toBe(true)
-  expect(f.chats.canTransferQueue('a', 'q')).toBe(false)
-  expect(await f.chats.transferQueue('a', 'q', payload)).toBe(false)
-  const notice = f.app.foundation.notices.store.getState().notice!
-  f.app.foundation.notices.runAction(notice.id, 0)
-  await vi.waitFor(() => expect(f.services.chat.updateQueuedPrompt).toHaveBeenCalledTimes(2))
-  expect(f.services.chat.streamMessage).toHaveBeenCalledTimes(1)
-  expect(f.app.chat.store.getState().sessions.get('a')?.queue.items).toEqual([])
-})
-
 it('侧聊归档失败保留显式清理重试，标签不复活，也不重发原内容', async () => {
   const f = await fixture(); await f.chats.open('a'); const tab = f.chats.selected('a')!, id = tab.sessionId!
   f.services.session.archive.mockRejectedValueOnce(new Error('archive failed'))
@@ -166,19 +135,6 @@ it('侧聊归档失败保留显式清理重试，标签不复活，也不重发�
   f.app.foundation.notices.runAction(notice.id, 0)
   await vi.waitFor(() => expect(f.chats.store.getState().cleanupErrors.size).toBe(0))
   expect(f.services.chat.streamMessage).not.toHaveBeenCalled()
-})
-
-it('旧标签创建重试不能重发另一个标签已接下的同一队列消息，只补删来源', async () => {
-  const f = await fixture(); f.queue(); let failed = false
-  f.services.chat.loadHistory.mockImplementation(async session => { if (session.id === 'side-1' && !failed) { failed = true; throw new Error('first history failed') }; return [] })
-  expect(await f.chats.transferQueue('a', 'q', payload)).toBe(false)
-  const first = f.chats.selected('a')!
-  f.services.chat.updateQueuedPrompt.mockRejectedValueOnce(new Error('source deletion failed'))
-  expect(await f.chats.transferQueue('a', 'q', payload)).toBe(true)
-  expect(await f.chats.retry(first.id)).toBe(true)
-  expect(f.services.chat.streamMessage).toHaveBeenCalledTimes(1)
-  expect(f.services.chat.updateQueuedPrompt).toHaveBeenCalledTimes(2)
-  expect(f.app.workspace.messages.get('side-1')).toEqual([])
 })
 
 it('分叉错误返回普通主会话时拒绝接管，关闭错误标签不归档主会话', async () => {

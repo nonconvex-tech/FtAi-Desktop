@@ -72,7 +72,7 @@ it('快照先写进宿主再写回消息；同卡并发只写一次，轮次对�
 it('消息按「第几段正文」取快照：助手正文的历史卡片不请求行情，用户消息里的 stock-card 仍是代码块', async () => {
   const f = await fixture()
   const snapshot = createStockCardSnapshot('turn-1', 'turn-1:text-0:0', 0, params, quote, all)!
-  const entry = (message: Partial<Message>) => ({ message: { id: 'm', sessionId: 'a', role: 'assistant', content: '', status: 'done', createdAt: 1, ...message } as Message, turnHistory: [], turnContinues: false, turnProgressAnchor: false })
+  const entry = (message: Partial<Message>) => ({ message: { id: 'm', sessionId: 'a', role: 'assistant', content: '', status: 'done', createdAt: 1, ...message } as Message, turnContinues: false })
   await f.render(h(MessageView, { entry: entry({ turnId: 'turn-1', operation: 'turn', stockCardSnapshotVersion: 1, stockCardSnapshots: [snapshot], blocks: [{ type: 'text', text: fence(card), itemId: 'stream-item' }] }) }))
   await settleRender()
   expect(f.el.textContent).toContain('贵州茅台'); expect(f.services.stockCards.quote).not.toHaveBeenCalled()

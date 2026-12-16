@@ -95,49 +95,17 @@ function turnMessage(
   };
 }
 
-test("同一 turn 流式期间只让首段助手保留持续计时的已处理入口", () => {
-  const messages = [
-    turnMessage("user-1", "user"),
-    turnMessage("assistant-1", "assistant"),
-    turnMessage("user-2", "user"),
-    turnMessage("assistant-2", "assistant", "streaming"),
-  ];
-  const presented = presentMessagesByBackendTurn(messages);
-
-  expect(presented.map((entry) => entry.message.id)).toStrictEqual(messages.map((message) => message.id));
-  expect(presented.filter((entry) => entry.message.role === "assistant").map((entry) => entry.turnContinues)).toStrictEqual([true, true]);
-  expect(presented.filter((entry) => entry.message.role === "assistant").map((entry) => entry.turnProgressAnchor)).toStrictEqual([true, false]);
-  expect(presented[1]?.turnStartedAt).toBe(1);
-  expect(presented.every((entry) => entry.turnHistory.length === 0)).toBeTruthy();
-});
-
-test("同一 turn 完成后只保留首条用户消息和最终回答，其余片段进入同一已处理详情", () => {
+test("同一 turn 被插话切成几段：消息全部保留，除最后一段外的助手都算接续", () => {
   const messages = [
     turnMessage("user-1", "user"),
     turnMessage("assistant-1", "assistant"),
     turnMessage("user-2", "user"),
     turnMessage("assistant-2", "assistant"),
     turnMessage("user-3", "user"),
-    turnMessage("assistant-3", "assistant"),
+    turnMessage("assistant-3", "assistant", "streaming"),
   ];
   const presented = presentMessagesByBackendTurn(messages);
 
-  expect(presented.map((entry) => entry.message.id)).toStrictEqual(["user-1", "assistant-3"]);
-  expect(presented[1]?.turnHistory.map((message) => message.id)).toStrictEqual(["assistant-1", "user-2", "assistant-2", "user-3"]);
-  expect(presented[1]?.turnContinues).toBe(false);
-  expect(presented[1]?.turnProgressAnchor).toBe(false);
-  expect(presented[1]?.turnStartedAt).toBe(1);
-});
-
-test("同一 turn 被中断后仍只产生一个终态并保留全部前置历史", () => {
-  const messages = [
-    turnMessage("user-1", "user"),
-    turnMessage("assistant-1", "assistant"),
-    turnMessage("user-2", "user"),
-    turnMessage("assistant-2", "assistant", "stopped"),
-  ];
-  const presented = presentMessagesByBackendTurn(messages);
-
-  expect(presented.map((entry) => entry.message.id)).toStrictEqual(["user-1", "assistant-2"]);
-  expect(presented[1]?.turnHistory.map((message) => message.id)).toStrictEqual(["assistant-1", "user-2"]);
+  expect(presented.map((entry) => entry.message.id)).toStrictEqual(messages.map((message) => message.id));
+  expect(presented.filter((entry) => entry.message.role === "assistant").map((entry) => entry.turnContinues)).toStrictEqual([true, true, false]);
 });

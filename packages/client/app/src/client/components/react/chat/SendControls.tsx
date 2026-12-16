@@ -188,9 +188,8 @@ export const SendStatus = memo(function SendStatus({ sessionId, hidden = false, 
   if (hidden || interaction) return null
   // 还没发出第一条消息的新对话不提示 MCP 启动失败：新对话页上方不出现状态栏。
   const mcpVisible = !!session && session.pending !== true && failures.length > 0
-  const queued = queue?.items ?? []
-  // 压缩期间宿主也不在运行，但排着的消息会在压缩结束后运行，不算停着。
-  const parked = !queue?.running && !state?.running
+  // 插话画在对话末尾（未读），状态卡只列排队的
+  const queued = (queue?.items ?? []).filter(item => !item.steering)
   return <div className="shrink-0 space-y-2" data-send-status>
     {error && <ErrorCard error={error} sessionId={sessionId} />}
     {(remoteVisible || noModelsVisible || mcpVisible || !!rows.length || !!orchestratorModel || !!queued.length || !!batch.length || !!todos.length || !!goal) && <div className="relative z-0 -mb-4 mx-4 flex max-h-60 flex-col overflow-hidden rounded-2xl border border-border bg-card/95 pb-4">
@@ -200,7 +199,7 @@ export const SendStatus = memo(function SendStatus({ sessionId, hidden = false, 
       {/* MCP 提示与它下面的第一行之间不画分隔线；插件行之间、插件行与之后的行之间画。 */}
       {rows.map(({ serial, component: Row, session: target }, index) => <div key={serial} className={cn(index > 0 && 'border-t border-border/60')}><Row session={target} /></div>)}
       {orchestratorModel && state?.orchestratorPhase && <div className={cn(!!rows.length && 'border-t border-border/60')}><OrchestratorStatus phase={state.orchestratorPhase} model={orchestratorModel} /></div>}
-      {!!queued.length && <QueuedMessageList className={cn((rows.length || orchestratorModel) && 'border-t border-border/60')} sessionId={sessionId} items={queued} parked={parked} steerable={!!queue?.running} />}
+      {!!queued.length && <QueuedMessageList className={cn((rows.length || orchestratorModel) && 'border-t border-border/60')} sessionId={sessionId} items={queued} running={!!queue?.running || !!state?.running} />}
       {!!batch.length && <div className={cn('flex min-h-0 flex-col', (rows.length || orchestratorModel || queued.length) && 'border-t border-border/60')}><SubAgentStatusRow key={sessionId} batch={batch} status={subAgents.status} idle={!state?.running && !queue?.running} cwd={session?.cwd ?? ''} /></div>}
       {!!todos.length && <div className={cn('flex min-h-0 flex-col', (rows.length || orchestratorModel || queued.length || batch.length) && 'border-t border-border/60')}><TodoStatus key={sessionId} todos={todos} /></div>}
       {goal && <div className={cn('shrink-0', (rows.length || orchestratorModel || queued.length || batch.length || todos.length) && 'border-t border-border/60')}><GoalStatus key={sessionId} sessionId={sessionId} /></div>}

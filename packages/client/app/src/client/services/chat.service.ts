@@ -308,7 +308,7 @@ export interface ChatService {
    * 中断的轮次在轮次结束之后才写改动记录，那时实时跟随已经结束，靠这里补上。订阅期间宿主保持这个会话打开。
    */
   watchTurnOutputs(sessionId: string, handler: (turnId: string, output: TurnOutput) => void): UnlistenFn
-  /** 删除队列里的一条，或把排队的一条转成插话（只在运行中可用）。 */
+  /** 删除队列里的一条，或把排队的一条转成插话（停着时直接作为新的一轮发出）。 */
   updateQueuedPrompt(sessionId: string, itemId: string, action: "remove" | "steer"): Promise<void>
   /**
    * 会话正在宿主上运行时立即切换它的工作目录（worktree 交接完成后用，不等下一次发送）。

@@ -1307,13 +1307,13 @@ fn user_messages(events: &[Value]) -> Vec<(String, u64)> {
 }
 
 #[tokio::test]
-async fn cancel_keeps_the_queue_for_the_next_send() {
+async fn cancel_keeps_the_queue_behind_the_next_send() {
     let home = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let (url, gateway) = start_gateway().await;
     gateway.then(Scripted::Sse(bash_call()));
-    gateway.then(Scripted::Sse(text_reply("Queued.", "stop")));
     gateway.then(Scripted::Sse(text_reply("Latest.", "stop")));
+    gateway.then(Scripted::Sse(text_reply("Queued.", "stop")));
     let (app, engine) = engine(
         home.path(),
         workspace.path(),
@@ -1346,16 +1346,8 @@ async fn cancel_keeps_the_queue_for_the_next_send() {
     // 取消后队列留着，驱动停下（同 0.12 的停止）
     assert_eq!(session.inbox().next_turn.len(), 1);
     assert!(!session.running());
-    let queued = session.inbox().next_turn[0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert_eq!(
-        turn::update_queue(&engine, id, &queued, turn::QueueAction::Steer).unwrap(),
-        Err(turn::QueueRejection::SteerUnavailable)
-    );
 
-    // 下一次发送：先跑排着的那条，再跑这一条
+    // 下一次发送：新发的先跑，排着的等它正常跑完再跑
     let mut follow = session.follow(session.last_seq());
     let mut latest = prompt(id);
     latest.request_id = "req-latest".into();
@@ -1363,8 +1355,116 @@ async fn cancel_keeps_the_queue_for_the_next_send() {
     let events = events_of(&follow_until_idle(&mut follow).await);
     assert_eq!(
         user_messages(&events),
-        [("req-queue".to_owned(), 2), ("req-latest".to_owned(), 3)]
+        [("req-latest".to_owned(), 2), ("req-queue".to_owned(), 3)]
     );
+    session_shapes::check(home.path());
+}
+
+/// 停止时还没读到的插话随即作为新一轮发出；排队的等这一轮正常跑完再发。
+#[tokio::test]
+async fn stopping_sends_the_pending_steer_right_away() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (url, gateway) = start_gateway().await;
+    gateway.then(Scripted::Sse(bash_call()));
+    gateway.then(Scripted::Sse(text_reply("Bye.", "stop")));
+    gateway.then(Scripted::Sse(text_reply("Queued.", "stop")));
+    let (app, engine) = engine(
+        home.path(),
+        workspace.path(),
+        &url,
+        ModelApi::OpenaiCompletions,
+    )
+    .await;
+    ask_before_bash(&app);
+    let mut interactions = engine.interactions().watch();
+    let id = "session-stop-flush";
+    let session = engine.create(id, None).await.unwrap();
+    let mut follow = session.follow(-1);
+    turn::prompt(&engine, prompt(id)).await.unwrap();
+    let approval = next_approval(&mut interactions).await;
+    turn::prompt(
+        &engine,
+        follow_up(id, "req-queue", "Then this", Mode::Queue),
+    )
+    .await
+    .unwrap();
+    turn::prompt(
+        &engine,
+        follow_up(id, "req-steer", "Also say bye", Mode::Steer),
+    )
+    .await
+    .unwrap();
+    turn::cancel(&engine, id).unwrap();
+    let _ = approval;
+    let items = follow_until(&mut follow, |item| {
+        matches!(item, FollowItem::Event { event } if event["type"] == "turn/end" && event["data"]["turn"] == 3)
+    })
+    .await;
+    let events = events_of(&items);
+    assert_eq!(
+        user_messages(&events),
+        [
+            ("req-1".to_owned(), 1),
+            ("req-steer".to_owned(), 2),
+            ("req-queue".to_owned(), 3)
+        ]
+    );
+    session_shapes::check(home.path());
+}
+
+/// 插话打断正在流式输出的回复：流出来的部分记成中断的回复，同一轮的下一步带上插话。
+#[tokio::test]
+async fn a_steer_interrupts_the_streaming_reply() {
+    let home = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let (url, gateway) = start_gateway().await;
+    let half = json!({ "choices": [{ "delta": { "content": "Half" } }] });
+    gateway.then(Scripted::Stall(format!("data: {half}\n\n")));
+    gateway.then(Scripted::Sse(text_reply("Done.", "stop")));
+    let (_app, engine) = engine(
+        home.path(),
+        workspace.path(),
+        &url,
+        ModelApi::OpenaiCompletions,
+    )
+    .await;
+    let id = "session-steer-interrupts";
+    let session = engine.create(id, None).await.unwrap();
+    let mut follow = session.follow(-1);
+    turn::prompt(&engine, prompt(id)).await.unwrap();
+    let mut items = follow_until(
+        &mut follow,
+        |item| matches!(item, FollowItem::Chunk { chunk, .. } if chunk["type"] == "text-delta"),
+    )
+    .await;
+    turn::prompt(
+        &engine,
+        follow_up(id, "req-steer", "Stop, do this instead", Mode::Steer),
+    )
+    .await
+    .unwrap();
+    items.extend(
+        follow_until(
+            &mut follow,
+            |item| matches!(item, FollowItem::Event { event } if event["type"] == "turn/end"),
+        )
+        .await,
+    );
+    let events = events_of(&items);
+    let interrupted = find(&events, "assistant/message");
+    assert_eq!(interrupted["data"]["interrupted"], true);
+    assert_eq!(
+        user_messages(&events),
+        [("req-1".to_owned(), 1), ("req-steer".to_owned(), 1)]
+    );
+    assert_eq!(
+        events.last().unwrap()["data"]["reason"]["kind"],
+        "completed"
+    );
+    let requests = gateway.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 2);
+    assert!(requests[1].to_string().contains("Stop, do this instead"));
     session_shapes::check(home.path());
 }
 
@@ -1390,13 +1490,14 @@ fn hold_pre_step(
     (reached, holding)
 }
 
-/// 插话取走之后、写进对话之前停止：这一轮已经结束，放回排队，同取消之后发来的插话。
+/// 插话在这一轮里取走之后、写进对话之前停止：仍随即作为新一轮发出，不留在排队里。
 #[tokio::test]
-async fn stop_after_a_steer_is_claimed_returns_it_to_the_queue() {
+async fn stopping_after_a_steer_is_claimed_still_sends_it() {
     let home = tempfile::tempdir().unwrap();
     let workspace = tempfile::tempdir().unwrap();
     let (url, gateway) = start_gateway().await;
     gateway.then(Scripted::Sse(bash_call()));
+    gateway.then(Scripted::Sse(text_reply("Bye.", "stop")));
     let (app, engine) = engine(
         home.path(),
         workspace.path(),
@@ -1409,7 +1510,7 @@ async fn stop_after_a_steer_is_claimed_returns_it_to_the_queue() {
     let mut interactions = engine.interactions().watch();
     let id = "session-stop-steer";
     let session = engine.create(id, None).await.unwrap();
-    let mut follow = session.follow(session.last_seq());
+    let mut follow = session.follow(-1);
     turn::prompt(&engine, prompt(id)).await.unwrap();
     let approval = next_approval(&mut interactions).await;
     turn::prompt(
@@ -1424,11 +1525,15 @@ async fn stop_after_a_steer_is_claimed_returns_it_to_the_queue() {
     reached.notified().await;
     assert!(!session.inbox().has_pending(), "the steer has been claimed");
     turn::cancel(&engine, id).unwrap();
-    follow_until_idle(&mut follow).await;
-    let inbox = session.inbox();
-    assert!(inbox.next_step.is_empty());
-    assert_eq!(inbox.next_turn.len(), 1);
-    assert_eq!(inbox.next_turn[0]["source"]["rpcId"], "req-steer");
+    let items = follow_until(&mut follow, |item| {
+        matches!(item, FollowItem::Event { event } if event["type"] == "turn/end" && event["data"]["turn"] == 2)
+    })
+    .await;
+    assert_eq!(
+        user_messages(&events_of(&items)),
+        [("req-1".to_owned(), 1), ("req-steer".to_owned(), 2)]
+    );
+    assert!(!session.inbox().has_pending());
     session_shapes::check(home.path());
 }
 

@@ -1368,10 +1368,7 @@ export const CodeEditor = memo(
                         startLine: editorContext.startLine,
                         endLine: editorContext.endLine,
                       });
-                      void app.sideChats.open(ownerId, {
-                        kind: "references",
-                        references: [reference],
-                      });
+                      void app.sideChats.open(ownerId, [reference]);
                     }}
                   >
                     <IconMessageCircle />

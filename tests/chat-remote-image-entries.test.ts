@@ -16,7 +16,7 @@ const REMOTE='https://cdn.example/guard.png', MARKDOWN=`![公告图](${REMOTE})`
 const cleanup:(()=>Promise<void>)[]=[]
 afterEach(async()=>{for(const dispose of cleanup.splice(0)) await dispose()})
 const message=(changes:Partial<ChatMessage>={}):ChatMessage=>({id:'m',sessionId:'a',role:'user',content:MARKDOWN,status:'done',createdAt:1,...changes})
-const entry=(message:ChatMessage)=>({message,turnHistory:[],turnContinues:false,turnProgressAnchor:false})
+const entry=(message:ChatMessage)=>({message,turnContinues:false})
 async function fixture(){const f=await renderFixture();cleanup.push(f.dispose);return f}
 it('用户消息的网络图片继续按可信正文内联',async()=>{
   const f=await fixture();await f.render(h(Message,{entry:entry(message())}));expect(f.el.querySelector(`img[src="${REMOTE}"]`)).not.toBeNull()
