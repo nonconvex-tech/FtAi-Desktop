@@ -528,3 +528,25 @@ it('远程设备在宿主收下前没连上：撤下气泡、内容放回输入�
   expect(f.workspace.drafts.get('a').draft).toBe('')
   expect(f.workspace.messages.get('a').some(message => message.role === 'user' && message.content === 'hello device')).toBe(true)
 })
+
+it('空闲时新发的消息进了宿主的插话列表也不算未读，气泡只有对话里那一个', async () => {
+  const f = await fixture(), written = deferred<void>(), input = (content: string) => ({ content, attachments: [], references: [], reviewComments: [], skills: [] })
+  let sent = ''
+  f.services.chat.streamMessage.mockImplementationOnce(async function* (request) {
+    sent = request.clientUserMessageId!
+    await request.onAccepted?.({ turnId: chatTurnId(request.sessionId, 1) })
+    yield { type: 'turn-started', turnId: chatTurnId(request.sessionId, 1), operation: 'turn' }
+    // 宿主取走输入到写进对话之间（插件钩子）
+    await written.promise
+    yield { type: 'user-message', itemId: 'host-' + sent, clientUserMessageId: sent, turnId: chatTurnId(request.sessionId, 1), input: { content: request.content, attachments: [], references: [], reviewComments: [], skills: [] } }
+    yield { type: 'done', messageId: 'end' }
+  })
+  f.composer.setText('a', 'idle'); const sending = f.composer.requestSubmit('a')
+  await vi.waitFor(() => expect(sent).not.toBe(''))
+  f.queues.get('a')!.emit({ running: true, items: [{ id: 'host-idle', clientUserMessageId: sent, steering: true, input: input('idle') }] })
+  expect(f.chat.store.getState().sessions.get('a')!.unread).toEqual([])
+  // 别处插进来的、对话里还没有气泡的才是未读
+  f.queues.get('a')!.emit({ running: true, items: [{ id: 'host-idle', clientUserMessageId: sent, steering: true, input: input('idle') }, { id: 'host-other', clientUserMessageId: 'other', steering: true, input: input('other') }] })
+  expect(f.chat.store.getState().sessions.get('a')!.unread.map(item => item.id)).toEqual(['host-other'])
+  written.resolve(); expect(await sending).toBe(true)
+})

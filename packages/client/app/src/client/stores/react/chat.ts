@@ -89,9 +89,12 @@ export function createChat(workspace: ReactWorkspace, service: ChatReadService, 
   /**
    * 未读插话 = 宿主队列里的插话 + 宿主已取走、气泡还没到的（宿主取走输入到写进对话之间还有插件钩子，可能要一会儿，
    * 这期间不能让它从界面上消失）。宿主不在运行时没有「取走未写」的，一并清掉。
+   * 空闲时新发的消息也进宿主的插话列表（开轮只取插话，停着的排队消息不抢在它前面），但它发出时已作为对话气泡显示，不算未读插话。
    */
   function unreadView(id: string, view: ChatSessionState['queue']): QueuedMessage[] {
-    const steering = view.items.filter(item => item.steering), present = new Set(steering.map(item => item.id))
+    const shown = new Set(workspace.messages.get(id).flatMap(message => message.role === 'user' && message.clientUserMessageId !== undefined ? [message.clientUserMessageId] : []))
+    const steering = view.items.filter(item => item.steering && (item.clientUserMessageId === undefined || !shown.has(item.clientUserMessageId)))
+    const present = new Set(steering.map(item => item.id))
     const claimed = view.running ? (store.getState().sessions.get(id)?.unread ?? []).filter(item => !present.has(item.id)
       && item.clientUserMessageId !== undefined && !!payloads.get(id)?.has(item.clientUserMessageId)) : []
     return [...claimed, ...steering]
