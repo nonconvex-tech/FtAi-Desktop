@@ -54,6 +54,35 @@ describe("Browser 全局偏好 Store", () => {
     expect(setPreference).toHaveBeenCalledWith("browser:search-engine", "baidu");
   });
 
+  it("对话链接只接受明确的系统浏览器偏好，重启后保留，写入失败时沿用原值", async () => {
+    const saved = new Map<string, unknown>();
+    getPreference.mockImplementation(async (key, fallback) => saved.get(key) ?? fallback);
+    setPreference.mockImplementation(async (key, value) => { saved.set(key, value); });
+    const first = model();
+    await first.connect();
+    expect(first.store.getState().chatLinkBrowser).toBe("builtin");
+    await first.setChatLinkBrowser("system");
+    expect(first.store.getState().chatLinkBrowser).toBe("system");
+    first.dispose();
+    current = undefined;
+    const restored = model();
+    await restored.connect();
+    expect(restored.store.getState().chatLinkBrowser).toBe("system");
+    setPreference.mockRejectedValueOnce(new Error("disk"));
+    await expect(restored.setChatLinkBrowser("builtin")).rejects.toThrow();
+    expect(restored.store.getState().chatLinkBrowser).toBe("system");
+    await restored.setChatLinkBrowser("builtin");
+    expect(restored.store.getState().chatLinkBrowser).toBe("builtin");
+  });
+
+  it("异常的对话浏览器偏好不能启用外部打开", async () => {
+    getPreference.mockResolvedValue("other");
+    const settings = model();
+    await settings.connect();
+    await settings.setChatLinkBrowser("other");
+    expect(settings.store.getState().chatLinkBrowser).toBe("builtin");
+  });
+
   it("在线联想严格默认关闭，开关持久化后立即共享", async () => {
     getPreference.mockImplementation(async (_key, fallback) => fallback);
     const store = model();

@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { createContent } from '@/stores/react/content'
+import { resolveExternalResourceTarget } from '@/services/external-link.service'
 import type { FileViewSnapshot } from '@/services/file-viewer.service'
 import { applicationFixture, deferred } from './helpers/react-application'
 vi.mock('@/lib/logger', () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }))
@@ -90,6 +91,44 @@ it('会话消息里的网页链接在内置浏览器打开；没有来源会话�
   c.close(); browser.mockReturnValue(false)
   await c.requestLink('https://git.test/mr/1', undefined, 'a')
   expect(c.store.getState().target).toEqual({ kind: 'url', value: 'https://git.test/mr/1' }); c.dispose()
+})
+it('会话网页交给指定浏览器，沿用地址解析规则，单次选择不改变下一次打开', async () => {
+  const { services: s, content: c } = fixture()
+  s.links.resolve.mockImplementation(resolveExternalResourceTarget)
+  const browser = vi.fn(() => true)
+  c.attachWorkspace({ browser, file: () => false, review: () => false })
+  const href = 'https://EXAMPLE.test/a?q=1#p', url = 'https://example.test/a?q=1#p'
+  await c.requestLink(href, undefined, 'a', undefined, 'system')
+  expect(s.links.open).toHaveBeenCalledWith({ kind: 'url', value: url })
+  expect(browser).not.toHaveBeenCalled()
+  expect(c.store.getState()).toMatchObject({ pending: null, target: null })
+  await c.requestLink(href, undefined, 'a', undefined, 'builtin')
+  expect(browser).toHaveBeenCalledWith(url, 'a')
+  c.dispose()
+})
+it('系统浏览器选项不放行文件、其他协议、失效来源或无会话的链接', async () => {
+  const { services: s, content: c } = fixture()
+  s.links.resolve.mockImplementation(resolveExternalResourceTarget)
+  await c.requestLink('file:///tmp/note.md#L12', undefined, 'a', undefined, 'system')
+  expect(c.store.getState().target).toEqual({ kind: 'path', value: '/tmp/note.md', line: 12 })
+  await c.requestLink('custom:target', undefined, 'a', undefined, 'system')
+  expect(c.store.getState().target).toBeNull()
+  await c.requestLink('https://example.test', undefined, 'a', () => false, 'system')
+  expect(c.store.getState().target).toBeNull()
+  await c.requestLink('https://example.test', undefined, undefined, undefined, 'system')
+  expect(c.store.getState().target).toEqual({ kind: 'url', value: 'https://example.test/' })
+  expect(s.links.open).not.toHaveBeenCalled()
+  c.dispose()
+})
+it('系统打开失败提示错误，不自动改用内置浏览器', async () => {
+  const { services: s, content: c, notices } = fixture(), browser = vi.fn(() => true)
+  c.attachWorkspace({ browser, file: () => false, review: () => false })
+  s.links.open.mockRejectedValue(new Error('unavailable'))
+  await c.requestLink('https://example.test', undefined, 'a', undefined, 'system')
+  expect(notices.notice).toHaveBeenCalledWith('error', 'webOpen.errors.openFailed')
+  expect(browser).not.toHaveBeenCalled()
+  expect(c.store.getState()).toMatchObject({ pending: null, target: null })
+  c.dispose()
 })
 it('文件链接在解析期间来源卸载后不再打开标签或确认弹窗',async()=>{
   const {services:s,content:c}=fixture(),wait=deferred<{kind:'path';value:string}>(),port={file:vi.fn(()=>true),review:vi.fn(()=>true),browser:vi.fn(()=>true)};c.attachWorkspace(port);s.links.resolve.mockReturnValue(wait.promise);let active=true;const pending=c.requestLink('/tmp/file',undefined,'a',()=>active);active=false;wait.resolve({kind:'path',value:'/tmp/file'});await pending;expect(port.file).not.toHaveBeenCalled();expect(c.store.getState().target).toBeNull();c.dispose()

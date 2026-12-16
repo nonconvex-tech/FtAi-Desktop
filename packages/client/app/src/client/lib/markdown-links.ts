@@ -36,7 +36,7 @@ function localLinkKind(href: string): MarkdownLinkKind {
   return /[\\/]$/.test(localLinkPath(href)) ? "folder" : "file";
 }
 
-function markdownLinkKind(href: string): MarkdownLinkKind {
+export function markdownLinkKind(href: string): MarkdownLinkKind {
   const value = href.trim();
   if (/^mailto:/i.test(value)) return "email";
   if (/^(?:https?:)?\/\//i.test(value)) return "web";

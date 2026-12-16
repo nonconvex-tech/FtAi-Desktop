@@ -48,6 +48,10 @@ export const BROWSER_EXTENSION_PACKAGE = "@ftai/browser-extension";
  */
 export type ChromeSettingsError = ExternalBrowserErrorCode | "download_unavailable" | "external_install_failed";
 
+/** 只决定用户点击对话链接时的去向，不选择 agent 操作的浏览器。 */
+export type ChatLinkBrowser = "builtin" | "system";
+const CHAT_LINK_BROWSER_KEY = "browser:chat-link-browser";
+
 export interface BrowserSettingsServices {
   persistence: PersistenceService;
   guest: typeof browserGuestService;
@@ -65,6 +69,7 @@ export interface BrowserSettingsServices {
 export function createBrowserSettings(services: BrowserSettingsServices) {
   const store = createStore(() => ({
     engine: DEFAULT_BROWSER_SEARCH_ENGINE as BrowserSearchEngineId,
+    chatLinkBrowser: "builtin" as ChatLinkBrowser,
     online: false,
     loaded: false,
     saving: false,
@@ -131,6 +136,12 @@ export function createBrowserSettings(services: BrowserSettingsServices) {
         .then((value) => {
           if (!disposed) store.setState({ online: value === true });
         }),
+      services.persistence
+        .get<unknown>(CHAT_LINK_BROWSER_KEY, "builtin")
+        .then((value) => {
+          // 仅显式选择系统浏览器才交给外部应用，旧版本或异常偏好沿用内置浏览器。
+          if (!disposed && value === "system") store.setState({ chatLinkBrowser: value });
+        }),
       services.guest
         .getDownloadHistory()
         .then((value) => {
@@ -186,6 +197,10 @@ export function createBrowserSettings(services: BrowserSettingsServices) {
       if (!isBrowserSearchEngineId(value)) return Promise.resolve();
       const engine: BrowserSearchEngineId = value;
       return save("browser:search-engine", engine, () => store.setState({ engine }));
+    },
+    setChatLinkBrowser(value: string) {
+      if (value !== "builtin" && value !== "system") return Promise.resolve();
+      return save(CHAT_LINK_BROWSER_KEY, value, () => store.setState({ chatLinkBrowser: value }));
     },
     setOnline(value: boolean) {
       const online = value === true;
