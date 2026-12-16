@@ -225,7 +225,11 @@ pub(crate) fn not_found(id: &str) -> RemoteError {
 /// 拒绝时是它的错误，其余是 `prompt_rejected`。
 fn prompt_rejected(error: anyhow::Error) -> RemoteError {
     let error = match error.downcast::<AttachmentInvalid>() {
-        Ok(invalid) => return invalid.into(),
+        Ok(invalid) => {
+            // 准入失败不会留下会话事件；反馈日志只记稳定原因码，不记文件名、路径或附件内容。
+            tracing::warn!("prompt attachment rejected: {}", invalid.reason);
+            return invalid.into();
+        }
         Err(error) => error,
     };
     let error = match error.downcast::<crate::turn::ProviderUnavailable>() {
@@ -438,6 +442,7 @@ fn register(ctx: &Context, engine: Arc<Engine>) -> anyhow::Result<()> {
                 .ok_or_else(|| AttachmentInvalid {
                     reason: "ATTACHMENT_NOT_REFERENCED",
                     message: "Image is not referenced by this session.".into(),
+                    image: None,
                 })?;
             let store = engine
                 .ctx

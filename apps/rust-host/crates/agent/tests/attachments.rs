@@ -274,6 +274,92 @@ async fn images_are_admitted_and_normalized() {
 }
 
 #[tokio::test]
+async fn animated_gif_and_webp_are_normalized_to_their_first_frame() {
+    let home = tempfile::tempdir().unwrap();
+    let store = AttachmentStore::new(home.path());
+    let mut gif = Vec::new();
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new(&mut gif);
+        encoder
+            .set_repeat(image::codecs::gif::Repeat::Infinite)
+            .unwrap();
+        for alpha in [0, 255] {
+            let frame = image::RgbaImage::from_fn(4, 4, |x, y| {
+                image::Rgba([255, 0, 0, if (x, y) == (0, 0) { alpha } else { 255 }])
+            });
+            encoder.encode_frame(image::Frame::new(frame)).unwrap();
+        }
+    }
+    // 两帧无损 WebP：首帧左上角透明，其余为红色；第二帧全蓝且不透明。
+    let webp = ftai_agent::attachments::decode_image_base64(concat!(
+        "UklGRoYAAABXRUJQVlA4WAoAAAASAAAAAwAAAwAAQU5JTQYAAAAAAAAAAABBTk1GKgAA",
+        "AAAAAAAAAAMAAAMAAGQAAAJWUDhMEgAAAC8DwAAQDxDzH/MfjDs8RPQ/HEFOTUYoAAAA",
+        "AAAAAAAAAwAAAwAAZAAAAFZQOEwPAAAALwPAAAAHENH//gciov8BAA=="
+    ))
+    .unwrap();
+    let images = store
+        .save_images(vec![
+            input(gif, "image/gif", None),
+            input(webp, "image/webp", None),
+        ])
+        .await
+        .unwrap();
+    for image in images {
+        assert_eq!(image.media_type, ImageMediaType::Webp);
+        let data = store.read_image(&image).await.unwrap();
+        let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(data)).unwrap();
+        assert!(!decoder.has_animation());
+        let preview = image::DynamicImage::from_decoder(decoder)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(preview.dimensions(), (4, 4));
+        assert_eq!(preview.get_pixel(0, 0)[3], 0);
+        assert_eq!(preview.get_pixel(3, 0)[3], 255);
+    }
+}
+
+#[tokio::test]
+async fn image_admission_still_rejects_invalid_or_misdeclared_images() {
+    let home = tempfile::tempdir().unwrap();
+    let store = AttachmentStore::new(home.path());
+    for (data, expected, detected) in [
+        (
+            b"not an image".to_vec(),
+            AttachmentErrorCode::InvalidImage,
+            None,
+        ),
+        (
+            b"GIF89a".to_vec(),
+            AttachmentErrorCode::InvalidImage,
+            Some("image/gif"),
+        ),
+        (
+            noise_png(4, 4),
+            AttachmentErrorCode::ImageTypeMismatch,
+            Some("image/png"),
+        ),
+    ] {
+        let error = store
+            .save_images(vec![
+                input(noise_png(2, 2), "image/png", Some("ok.png")),
+                input(data, "image/gif", Some("dir/sticker.gif")),
+            ])
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, expected);
+        let remote =
+            ftai_remote::RemoteError::from(ftai_agent::uploads::AttachmentInvalid::from(error));
+        assert_eq!(
+            remote.details,
+            Some(serde_json::json!({
+                "reason": expected.as_str(),
+                "image": { "name": "sticker.gif", "declared": "image/gif", "detected": detected },
+            }))
+        );
+    }
+}
+
+#[tokio::test]
 async fn request_versions_follow_the_target_of_the_caller() {
     let home = tempfile::tempdir().unwrap();
     let store = AttachmentStore::new(home.path());

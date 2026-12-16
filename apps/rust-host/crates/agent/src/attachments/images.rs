@@ -12,8 +12,8 @@ use base64::Engine;
 
 use super::raster::{self, Facts};
 use super::{
-    AttachmentError, AttachmentErrorCode, AttachmentStore, Dimensions, ImageMediaType, ImageRef,
-    object_path, sha256_hex,
+    AttachmentError, AttachmentErrorCode, AttachmentStore, Dimensions, ImageFailure,
+    ImageMediaType, ImageRef, object_path, sha256_hex,
 };
 
 /// 图片准入的限制（0.12 的 `imageLimits`）；插件经 `attachments.imageLimits` 读到的也是这一份。
@@ -44,6 +44,21 @@ pub struct ImageInput {
     pub data: Vec<u8>,
     pub media_type: String,
     pub name: Option<String>,
+}
+
+impl ImageInput {
+    /// 同一批可能有多张图片。只在格式检查失败时补充出错的那一张，签名不明时不能把扩展名当成真实格式。
+    fn format_error(&self, mut error: AttachmentError) -> AttachmentError {
+        error.image = Some(ImageFailure {
+            name: display_name(self.name.as_deref()),
+            declared: IMAGE_LIMITS
+                .media_types
+                .into_iter()
+                .find(|kind| kind.as_str() == self.media_type),
+            detected: raster::sniff_image_media_type(&self.data),
+        });
+        error
+    }
 }
 
 /// 准入通过、等着写入的一张。
@@ -157,13 +172,13 @@ fn validate_batch(inputs: &[ImageInput]) -> Result<(), AttachmentError> {
             .iter()
             .any(|media_type| media_type.as_str() == input.media_type)
     }) {
-        return Err(AttachmentError::with_message(
+        return Err(input.format_error(AttachmentError::with_message(
             AttachmentErrorCode::UnsupportedImageType,
             format!(
                 "Image type {} is not accepted by this deployment.",
                 input.media_type
             ),
-        ));
+        )));
     }
     Ok(())
 }
@@ -171,30 +186,25 @@ fn validate_batch(inputs: &[ImageInput]) -> Result<(), AttachmentError> {
 /// 一张图片的准入与规范化（0.12 的 prepareImageFile），检查的顺序同 0.12：字节数、空、格式、像素与边长、完整解码、声明的
 /// 格式。
 fn prepare(input: ImageInput) -> Result<Prepared, AttachmentError> {
-    let ImageInput {
-        data,
-        media_type,
-        name,
-    } = input;
-    if data.len() as u64 > IMAGE_LIMITS.max_image_bytes {
+    if input.data.len() as u64 > IMAGE_LIMITS.max_image_bytes {
         return Err(AttachmentError::new(
             AttachmentErrorCode::ImageTooLarge,
             "Image exceeds the configured byte limit.",
         ));
     }
-    if data.is_empty() {
-        return Err(AttachmentError::new(
+    if input.data.is_empty() {
+        return Err(input.format_error(AttachmentError::new(
             AttachmentErrorCode::InvalidImage,
             "Image is empty.",
-        ));
+        )));
     }
     let malformed = || {
-        AttachmentError::new(
+        input.format_error(AttachmentError::new(
             AttachmentErrorCode::InvalidImage,
             "Unsupported or malformed image data.",
-        )
+        ))
     };
-    let facts = raster::inspect(&data).ok_or_else(malformed)?;
+    let facts = raster::inspect(&input.data).ok_or_else(malformed)?;
     if u64::from(facts.width) * u64::from(facts.height) > IMAGE_LIMITS.max_image_pixels {
         return Err(AttachmentError::new(
             AttachmentErrorCode::ImageTooManyPixels,
@@ -207,20 +217,20 @@ fn prepare(input: ImageInput) -> Result<Prepared, AttachmentError> {
             "Image exceeds the configured per-side pixel limit.",
         ));
     }
-    let decoded = raster::decode(&data, facts.media_type).map_err(|error| {
-        AttachmentError::caused(
+    let decoded = raster::decode(&input.data, facts.media_type).map_err(|error| {
+        input.format_error(AttachmentError::caused(
             AttachmentErrorCode::InvalidImage,
             "Unsupported or malformed image data.",
             error,
-        )
+        ))
     })?;
-    if facts.media_type.as_str() != media_type {
-        return Err(AttachmentError::new(
+    if facts.media_type.as_str() != input.media_type {
+        return Err(input.format_error(AttachmentError::new(
             AttachmentErrorCode::ImageTypeMismatch,
             "Declared image type does not match its bytes.",
-        ));
+        )));
     }
-    let normalized = normalize(data, decoded, &facts)?;
+    let normalized = normalize(input.data, decoded, &facts)?;
     let downscaled = (normalized.width, normalized.height) != (facts.width, facts.height);
     let image = ImageRef {
         attachment_id: format!("sha256:{}", sha256_hex(&normalized.data)),
@@ -228,7 +238,7 @@ fn prepare(input: ImageInput) -> Result<Prepared, AttachmentError> {
         width: normalized.width,
         height: normalized.height,
         bytes: normalized.data.len() as u64,
-        name: display_name(name.as_deref()),
+        name: display_name(input.name.as_deref()),
         original_dimensions: downscaled.then_some(Dimensions {
             width: facts.width,
             height: facts.height,

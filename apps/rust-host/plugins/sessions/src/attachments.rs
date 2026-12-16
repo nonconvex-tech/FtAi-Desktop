@@ -3,13 +3,13 @@
 //!
 //! - 普通文件交给 Agent 核心的文件上传（[`Engine::upload_file`]）分块存进附件库，换回这个会话的收据；收据只能用一次，界面在
 //!   同一次发送里紧接着带上它（`session.prompt` 的 `attachments`）。
-//! - 图片只认附件库收的四种格式（按扩展名），读成 base64 的图片内容块，由界面原样拼进提示词；数量、像素等其余限制由宿主在
-//!   接收提示词时检查（Agent 核心的图片准入）。其余格式（如 BMP）按普通文件发，由模型用文件工具读取。
+//! - 按扩展名决定是否走图片通道，按文件签名声明实际格式，读成 base64 的图片内容块，由界面原样拼进提示词。宿主在接收提示词时
+//!   做图片准入检查。其余扩展名（如 BMP）按普通文件发，由模型用文件工具读取。
 
 use std::path::{Path, PathBuf};
 
 use base64::Engine as _;
-use ftai_agent::attachments::{AttachmentStore, FileRef};
+use ftai_agent::attachments::{AttachmentStore, FileRef, ImageMediaType, sniff_image_media_type};
 use ftai_agent::engine::Engine;
 use ftai_remote::RemoteError;
 use serde::Deserialize;
@@ -63,8 +63,8 @@ fn unreadable(name: &str, cause: impl std::fmt::Display) -> RemoteError {
     .with_details(json!({ "name": name }))
 }
 
-/// 作为图片发的媒体类型：输入框里是图片、扩展名是附件库收的四种格式之一（同 0.12，不分大小写）；其余为 None，按普通文件发。
-fn image_media_type(attachment: &LocalAttachment) -> Option<&'static str> {
+/// 扩展名提示的图片格式：输入框里是图片、扩展名是附件库收的四种格式之一（不分大小写）；其余按普通文件发。
+fn image_media_type(attachment: &LocalAttachment) -> Option<ImageMediaType> {
     if !matches!(attachment.kind, AttachmentKind::Image) {
         return None;
     }
@@ -75,10 +75,10 @@ fn image_media_type(attachment: &LocalAttachment) -> Option<&'static str> {
         .to_lowercase()
         .as_str()
     {
-        "png" => Some("image/png"),
-        "jpg" | "jpeg" => Some("image/jpeg"),
-        "webp" => Some("image/webp"),
-        "gif" => Some("image/gif"),
+        "png" => Some(ImageMediaType::Png),
+        "jpg" | "jpeg" => Some(ImageMediaType::Jpeg),
+        "webp" => Some(ImageMediaType::Webp),
+        "gif" => Some(ImageMediaType::Gif),
         _ => None,
     }
 }
@@ -150,6 +150,8 @@ pub async fn stage_attachments(
             let data = tokio::fs::read(&attachment.path)
                 .await
                 .map_err(|error| unreadable(&attachment.name, error))?;
+            // 表情文件可能以 .gif 命名却实际是 WebP。只纠正已支持的图片格式，签名不明时仍交给准入检查，不能降级成普通文件。
+            let media_type = sniff_image_media_type(&data).unwrap_or(media_type);
             let data = base64::engine::general_purpose::STANDARD.encode(data);
             staged.push(
                 json!({ "type": "image", "mediaType": media_type, "data": data, "name": name }),

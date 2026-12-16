@@ -44,18 +44,28 @@ pub(super) struct Facts {
     pub has_alpha: bool,
 }
 
+/// 只按文件签名识别附件支持的格式，供本地文件暂存时声明类型。签名不能替代准入时的容器检查与解码。
+pub fn sniff_image_media_type(data: &[u8]) -> Option<ImageMediaType> {
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some(ImageMediaType::Png)
+    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
+        Some(ImageMediaType::Jpeg)
+    } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+        Some(ImageMediaType::Webp)
+    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+        Some(ImageMediaType::Gif)
+    } else {
+        None
+    }
+}
+
 /// 读容器头；不是四种格式之一或头坏了时为 None。
 pub(super) fn inspect(data: &[u8]) -> Option<Facts> {
-    let facts = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
-        png(data)?
-    } else if data.starts_with(&[0xff, 0xd8, 0xff]) {
-        jpeg(data)?
-    } else if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
-        webp_facts(data)?
-    } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
-        gif(data)?
-    } else {
-        return None;
+    let facts = match sniff_image_media_type(data)? {
+        ImageMediaType::Png => png(data)?,
+        ImageMediaType::Jpeg => jpeg(data)?,
+        ImageMediaType::Webp => webp_facts(data)?,
+        ImageMediaType::Gif => gif(data)?,
     };
     (facts.width > 0 && facts.height > 0).then_some(facts)
 }
