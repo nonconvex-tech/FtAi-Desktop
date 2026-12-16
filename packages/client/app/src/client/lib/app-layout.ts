@@ -8,7 +8,6 @@ export const CHANGE_PANEL_MIN_WIDTH = 320;
 /** 右栏开着时拖到最宽也至少留给对话区的宽度（照 Codex 右侧面板常规模式的 352）。 */
 export const CHANGE_PANEL_CHAT_RESERVE = 352;
 
-export const APP_PAGE_GUTTER = 4;
 /**
  * 统一导航侧栏宽度：默认 256px（较旧双栏 52+288=340px 释放约 84px 画布横向空间），
  * 最小 220px 保证底部「账号 + 设备 + 设置」不拥挤，最大 468px。

@@ -31,7 +31,6 @@ import { Button } from './ui/Button'
 import { StatusDot } from './ui/StatusDot'
 import { Tooltip, TooltipContent, TooltipTrigger } from './ui/Tooltip'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from './ui/ContextMenu'
-import { APP_PAGE_GUTTER } from '@/lib/app-layout'
 import { isMac } from '@/lib/platform-info'
 import { useShellLayout } from '@/composables/react/useShellLayout'
 import { Sidebar } from './sidebar/Sidebar'
@@ -246,7 +245,6 @@ export function AppShell({ application, features, shell }: { application: ReactA
   const style = {
     '--window-chrome-top': isMac ? '0px' : `${NON_MACOS_MENU_HEIGHT}px`,
     '--app-shell-titlebar-height': `${isMac ? geometry.height : NON_MACOS_MENU_HEIGHT}px`,
-    '--app-shell-page-gutter': `${APP_PAGE_GUTTER}px`,
     '--app-shell-window-control-center': `${geometry.center}px`,
     '--app-shell-window-navigation-end': `calc(${geometry.left}px + (var(--app-shell-window-control-size) + var(--app-shell-window-control-gap)) * ${controlCount})`,
   } as CSSProperties
@@ -292,7 +290,7 @@ export function AppShell({ application, features, shell }: { application: ReactA
         </div>
         <SidebarResizer layout={shell.layout} />
       </div>
-      {/* 右侧独立四角圆角主画布（同时作为 .app-shell-page-surface 供内置浏览器裁剪圆角）。
+      {/* 右侧主画布铺满窗口，不留边距、不做卡片（同时作为 .app-shell-page-surface 供内置浏览器计算裁剪）。
           不建 container：container-type 自带 layout containment，会让 MCP 表面与面板拖拽柄这些 fixed 后代改以主区为包含块，视口坐标随之错位。 */}
       <main className="app-shell-page-surface app-shell-main-surface app-shell-page-main min-w-0 flex-1 overflow-hidden" data-context-expanded={expanded}>
         {!isMac && toolbar}

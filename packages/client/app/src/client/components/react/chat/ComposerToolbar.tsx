@@ -476,13 +476,13 @@ export const ComposerToolbar = memo(function ComposerToolbar({
           <Button
             variant="ghost"
             size="sm"
-            className={permission === 'full' ? 'text-warning hover:text-warning' : undefined}
             disabled={permissionLocked}
             aria-label={t('chat.composer.selectPermissionModeCurrent', {
               mode: t('chat.composer.' + permissionKeys[permission]),
             })}
           >
-            <Shield />
+            {/* 完全访问只把盾牌图标标成警示色，文字与其他项同为次级灰。 */}
+            <Shield className={permission === 'full' ? 'text-warning' : undefined} />
             <span className="composer-toolbar-detail">
               {t('chat.composer.' + permissionKeys[permission])}
             </span>
@@ -544,7 +544,6 @@ export const ComposerToolbar = memo(function ComposerToolbar({
             <Button
               variant="ghost"
               size="sm"
-              className={effective.length ? 'text-foreground hover:text-foreground' : undefined}
               aria-label={t(
                 effective.length
                   ? 'chat.composer.dataMenuWithCount'
@@ -557,7 +556,7 @@ export const ComposerToolbar = memo(function ComposerToolbar({
                 {t('chat.composer.dataMenu')}
               </span>
               {effective.length > 0 && (
-                <Badge tone="info" className="tabular-nums" aria-hidden="true">
+                <Badge className="tabular-nums" aria-hidden="true">
                   {effective.length}
                 </Badge>
               )}

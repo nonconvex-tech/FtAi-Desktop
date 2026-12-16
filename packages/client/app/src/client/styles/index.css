@@ -101,7 +101,6 @@
   --color-code-block-border: var(--code-block-border);
   --color-code-block-header: var(--code-block-header-bg);
   --color-code-block-header-border: var(--code-block-header-border);
-  --color-chat-divider: var(--chat-divider);
   --color-chat-header: var(--chat-header-foreground);
   --color-chat-header-hover: var(--chat-header-hover-foreground);
   --color-chat-intermediate: var(--chat-intermediate-foreground);
@@ -144,10 +143,8 @@
   /* 卡片的描边与投影：浅色沿用浮层档；暗色分支见 .dark。 */
   --agent-view-card-border: color-mix(in oklab, var(--border) 70%, transparent);
   --agent-view-card-shadow: var(--popover-shadow);
-  /* 主窗口壳层：窗口栏与页面分开，一级导航不随上下文侧栏收起。 */
+  /* 主窗口壳层：主区铺满侧栏以右的整片窗口，不留边距、不做卡片；这里只剩侧栏浮出层右侧的圆角。 */
   --app-shell-page-radius: 0.75rem;
-  /* 页面容器右下角紧贴窗口右下角（仅隔 4px 留白），圆角需与窗口角嵌套协调；macOS 窗口圆角大，沿用整页圆角。 */
-  --app-shell-page-window-corner-radius: var(--app-shell-page-radius);
   --app-shell-page-toolbar-height: 46px;
   --app-shell-window-control-size: 32px;
   --app-shell-window-control-gap: 6px;
@@ -161,26 +158,27 @@
   --page-toolbar-action-gap: 6px;
   --page-toolbar-control-size: 28px;
   --page-toolbar-divider-width: 0.5px;
+  /* 右栏与主栏的分界线：1px、卡片描边色，比页内工具栏的发丝线重一档（对齐 Codex 右栏的左边框）。 */
+  --panel-divider-width: 1px;
+  --panel-divider: var(--border);
   --page-toolbar-divider: var(--border-subtle);
   --page-heading-gap: 16px;
   --page-heading-description-gap: 6px;
   --page-heading-copy-basis: 18rem;
   --tab-strip-height: var(--page-toolbar-control-size);
-  --tab-strip-min-width: 88px;
-  --tab-strip-max-width: 160px;
-  --tab-strip-gap: 4px;
-  --tab-strip-content-gap: 6px;
-  --tab-strip-padding-start: 8px;
-  --tab-strip-padding-end: 4px;
+  /* 标签条对齐 Codex 右栏标签：宽 90–240px、相邻 2px；选中与悬停同一层轻遮罩，不做浮卡、描边与投影。
+     顶栏与画布同为主画布底色，窗口栏和页面内工具栏用同一套选中态。 */
+  --tab-strip-min-width: 90px;
+  --tab-strip-max-width: 240px;
+  --tab-strip-gap: 2px;
+  --tab-strip-content-gap: 8px;
+  --tab-strip-padding-start: 10px;
+  --tab-strip-padding-end: 7px;
   --tab-strip-radius: 0.5rem;
-  --tab-strip-close-size: 18px;
-  --tab-strip-hover: var(--sidebar-row-fill);
+  --tab-strip-close-size: 20px;
+  --tab-strip-hover: var(--sidebar-row-fill-strong);
   --tab-strip-selected: var(--sidebar-row-fill-strong);
-  /* 窗口顶栏底色浅色为 #f9f9f9、深色为 #0a0a0a：选中标签在壳层上采用浮起卡片态；
-     页面内工具栏与底栏底色为纯白/主画布，保持 --tab-strip-selected 轻遮罩避免白底叠白块。 */
-  --tab-strip-window-selected: #ffffff;
-  --tab-strip-window-selected-shadow: 0 0 0 0.5px rgb(0 0 0 / 7%), 0 1px 2px rgb(0 0 0 / 5%);
-  --tab-strip-sep: rgb(0 0 0 / 6%);
+  --tab-strip-sep: var(--border);
   /* 右侧工作区：文档阅读台托底、内置浏览器胶囊地址栏/工具卡与 Review 吸顶头 token */
   --document-stage-bg: oklch(0.967 0 0);
   --document-paper-border: rgb(0 0 0 / 7%);
@@ -207,7 +205,6 @@
      比全局 16px 图标（1.33px）轻一档，避免图标比 14px 正文更重。 */
   --app-shell-context-icon-stroke: 1.6;
   --app-shell-brand-height: 18px;
-  --app-shell-page-shadow: 0 0 0 0.5px rgb(0 0 0 / 7%), 0 2px 12px rgb(0 0 0 / 3.5%);
   --app-motion-duration: 560ms;
   --app-motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
   --sidebar-layout-motion-duration: 240ms;
@@ -295,7 +292,6 @@
   --chat-summary-bg: #ffffff;
   --chat-summary-shadow: 0 0 0 1px rgb(0 0 0 / 7%), 0 4px 16px rgb(0 0 0 / 5%);
   --chat-summary-divider: rgb(0 0 0 / 6%);
-  --chat-divider: color-mix(in oklab, var(--border) 45%, transparent);
   --chat-header-foreground: color-mix(in oklch, var(--muted-foreground) 92%, transparent);
   --chat-header-hover-foreground: var(--foreground);
   --chat-intermediate-foreground: color-mix(in oklab, var(--foreground) 85%, transparent);
@@ -592,7 +588,6 @@
 
 .dark {
   --dialog-overlay: rgb(0 0 0 / 45%);
-  --app-shell-page-shadow: 0 0 0 0.5px rgb(255 255 255 / 8%), 0 4px 16px rgb(0 0 0 / 32%);
   /* 暗色整体框架与表面层级 Token（对齐 Codex App 深色石墨黑系统） */
   --surface: var(--background);
   --surface-secondary: oklch(0.24 0 0);
@@ -662,9 +657,6 @@
   --agent-interaction-highlight-border: rgb(255 255 255 / 22%);
   --agent-interaction-divider: rgb(255 255 255 / 6.5%);
   --page-toolbar-panel-divider: rgb(255 255 255 / 6%);
-  --tab-strip-window-selected: oklch(0.24 0 0);
-  --tab-strip-window-selected-shadow: 0 0 0 0.5px rgb(255 255 255 / 9%), 0 1px 2px rgb(0 0 0 / 28%);
-  --tab-strip-sep: rgb(255 255 255 / 6%);
   --document-stage-bg: oklch(0.155 0 0);
   --document-paper-border: rgb(255 255 255 / 8%);
   --document-paper-shadow: 0 2px 10px rgb(0 0 0 / 45%);
@@ -672,7 +664,6 @@
   --browser-address-hover-bg: rgb(255 255 255 / 9%);
   --browser-tile-bg: oklch(0.24 0 0);
   --browser-tile-border: rgb(255 255 255 / 10%);
-  --chat-divider: color-mix(in oklab, var(--border) 35%, transparent);
   --chat-header-foreground: color-mix(in oklch, var(--muted-foreground) 90%, transparent);
   --chat-header-hover-foreground: var(--foreground);
   --chat-intermediate-foreground: color-mix(in oklab, var(--foreground) 88%, transparent);
@@ -829,16 +820,14 @@ html.platform-non-macos {
   --sidebar-window-chrome-top: 0px;
   /* 三枚自绘窗口控制按钮占据的宽度，菜单栏拖拽区据此让出右上角空间。 */
   --window-controls-width: calc(var(--window-controls-button-width) * 3);
-  /* Windows 窗口为方角或 8px 小圆角，12px 大圆角套在里面显得突兀，右下角收成 4px（对齐 Codex）。 */
-  --app-shell-page-window-corner-radius: 4px;
 }
 
-/* 非 macOS：白色内容区上缘用细边框与顶部菜单栏分隔，
-   左上角做圆角，让主内容区在浅灰/黑色底板上形成浮动卡片边缘（参考 Codex 的主内容区）。 */
-html.platform-non-macos .app-main-inset:not(.app-shell-page-main) {
+/* 非 macOS：主区上缘贴着全宽菜单栏，用细边框与菜单栏分开，左上角收圆角（参考 Codex 的主内容区）。 */
+html.platform-non-macos .app-shell-page-main {
   border-top: 1px solid var(--border-subtle);
   border-left: 1px solid var(--border-subtle);
   border-top-left-radius: var(--surface-radius);
+  box-shadow: none;
 }
 
 @layer base {
@@ -1152,6 +1141,19 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   background: transparent;
 }
 
+/* macOS 标题栏在主区上方、不在主区的文档流里：侧栏以右的一段刷成主区底色，与主区连成整片，
+   左缘延续主区的细分隔线；侧栏开合时跟着侧栏宽度一起过渡。 */
+.react-shell .app-shell-window-titlebar::before {
+  position: absolute;
+  inset-block: 0;
+  left: var(--app-shell-context-width);
+  right: 0;
+  background: var(--color-surface, var(--background));
+  box-shadow: -0.5px 0 0 0 var(--border-subtle);
+  content: "";
+  transition: left var(--sidebar-layout-motion-duration) var(--sidebar-layout-motion-ease);
+}
+
 .app-shell-workspace-titlebar {
   position: absolute;
   top: var(--app-shell-window-control-center);
@@ -1159,7 +1161,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
     var(--app-shell-context-width),
     var(--app-shell-window-navigation-end)
   );
-  right: var(--app-shell-page-gutter);
+  right: 0;
   height: var(--app-shell-window-control-size);
   min-width: 0;
   transform: translateY(-50%);
@@ -1167,7 +1169,8 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-shell-workspace-titlebar {
+  .app-shell-workspace-titlebar,
+  .react-shell .app-shell-window-titlebar::before {
     transition: none;
   }
 }
@@ -1201,13 +1204,6 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  padding-right: var(--app-shell-page-gutter);
-  padding-bottom: var(--app-shell-page-gutter);
-}
-
-/* 侧栏收起时左侧补齐 4px 留白，使主画布四边四角圆角对称悬浮在壳层内。 */
-.app-shell-body[data-sidebar-expanded="false"] {
-  padding-left: var(--app-shell-page-gutter);
 }
 
 /* React 只适配状态与 DOM 结构，窗口/侧栏几何由共享布局计算注入，视觉沿用 app-shell token。 */
@@ -1323,7 +1319,7 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   background: var(--sidebar-row-fill-strong);
 }
 
-/* 方案 C+ 右侧独立四角圆角主画布（内置浏览器同步读取本节点的几何与圆角作为裁剪路径）。 */
+/* 主画布铺满侧栏以右的窗口，与侧栏之间只留一条细分隔线（内置浏览器同步读取本节点的几何与圆角作为裁剪路径）。 */
 .app-shell-page-surface {
   position: relative;
   isolation: isolate;
@@ -1332,10 +1328,8 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   min-width: 0;
   min-height: 0;
   overflow: hidden;
-  border-radius: var(--app-shell-page-radius);
-  border-bottom-right-radius: var(--app-shell-page-window-corner-radius);
   background: var(--color-surface, var(--background));
-  box-shadow: var(--app-shell-page-shadow);
+  box-shadow: -0.5px 0 0 0 var(--border-subtle);
 }
 
 .react-shell-context [data-sidebar="shell"] {
@@ -1427,8 +1421,13 @@ body.app-window-resizing.sidebar-layout-motion .change-workspace-grid {
   min-width: 0;
   overflow: hidden;
 }
+/* 浏览器工具条 32px 高、与网页之间不画横线（对齐 Codex）；其他面板工具条仍是 38px。 */
+.page-toolbar.browser-panel-toolbar {
+  height: 2rem;
+  border-bottom-width: 0;
+}
 .browser-panel-toolbar .page-toolbar-content {
-  gap: var(--tab-strip-gap);
+  gap: var(--page-toolbar-action-gap);
 }
 .page-toolbar-actions {
   display: flex;
@@ -3927,7 +3926,7 @@ body.bottom-dock-resizing .bottom-dock {
 
 /* ============================================================
    Chat Turn & Trajectory 对话流与执行轨迹
-   对齐 Codex App 的极简层次：用时折叠头、细分割线与活动呼吸点
+   对齐 Codex App 的极简层次：用时折叠头与活动呼吸点，用时头与正文之间只留间距、不画线
    ============================================================ */
 .chat-turn-header {
   display: inline-flex;
@@ -3978,13 +3977,6 @@ body.bottom-dock-resizing .bottom-dock {
 .chat-turn-header:hover .chat-turn-disclosure,
 .chat-turn-header:focus-visible .chat-turn-disclosure {
   color: var(--chat-disclosure-hover-color);
-}
-
-.chat-turn-divider {
-  width: 100%;
-  margin-block: 0.5rem;
-  border: none;
-  border-top: 1px solid var(--chat-divider);
 }
 
 /* ============================================================
@@ -4768,22 +4760,19 @@ body.bottom-dock-resizing .bottom-dock {
   gap: var(--tab-strip-content-gap);
   padding-inline: var(--tab-strip-padding-start) var(--tab-strip-padding-end);
   border-radius: var(--tab-strip-radius);
-  color: var(--muted-foreground);
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--text-tertiary);
   cursor: pointer;
   user-select: none;
 }
+/* 未选中的标签悬停只铺底色、字色不变；选中标签用正文色，字重与其他标签相同。 */
 .tab-strip-tab:hover {
-  color: var(--foreground);
   background: var(--tab-strip-hover);
 }
 .tab-strip-tab[aria-selected="true"] {
   color: var(--foreground);
-  font-weight: 500;
   background: var(--tab-strip-selected);
-}
-.page-toolbar[data-size="window"] .tab-strip-tab[aria-selected="true"] {
-  background: var(--tab-strip-window-selected);
-  box-shadow: var(--tab-strip-window-selected-shadow);
 }
 .tab-strip-close {
   display: flex;
@@ -4793,7 +4782,7 @@ body.bottom-dock-resizing .bottom-dock {
   width: var(--tab-strip-close-size);
   height: var(--tab-strip-close-size);
   border-radius: var(--radius-sm);
-  color: var(--muted-foreground);
+  color: var(--text-tertiary);
 }
 .tab-strip-close:hover {
   color: var(--foreground);
@@ -4821,10 +4810,10 @@ body.bottom-dock-resizing .bottom-dock {
 .tab-strip-tab::before {
   content: "";
   position: absolute;
-  left: calc((var(--tab-strip-gap) + var(--page-toolbar-divider-width)) / -2);
+  left: calc((var(--tab-strip-gap) + 1px) / -2);
   top: 50%;
-  height: 13px;
-  width: var(--page-toolbar-divider-width);
+  height: 12px;
+  width: 1px;
   transform: translateY(-50%);
   background: var(--tab-strip-sep);
 }

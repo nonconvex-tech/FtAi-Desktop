@@ -135,10 +135,9 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   // 历史消息虚拟化（content-visibility: auto）会阻断内联 MCP App 的几何观测与离屏保活，含 MCP App 的消息跳过虚拟化。
   const hasMcp = layout.blocks.some(block => block.type === 'tool' && block.item.type === 'mcpToolCall')
   const failed = message.status === 'error', stopped = message.status === 'stopped'
-  // 上下文压缩紧跟轨迹常显；发送的文件与 MCP App 铺在正文前，有卡片时不再画分割线（卡片自带边框）。
+  // 上下文压缩紧跟轨迹常显；发送的文件与 MCP App 铺在正文前。
   const compaction = layout.specials.filter(block => block.type === 'tool' && block.item.type === 'contextCompaction')
   const cards = layout.specials.filter(block => !compaction.includes(block))
-  const preAnswerCards = cards.length > 0
   const forking = useStore(application.threads.store, state => !!state.forks.get(message.sessionId)?.busy)
   const mainReferences = useStore(application.workspace.drafts.store, state => state.drafts.get(message.sessionId)?.draftReferences)
   // 仅订阅本消息是否处于编辑态与编辑引用数组引用（打字只改 draft.content，references 数组引用不变），避免编辑框按键唤醒全部历史消息。
@@ -230,10 +229,9 @@ export const Message = memo(function Message({ entry, cwd: providedCwd, embedded
   return <article ref={setElement} data-message-id={message.id} className={'group min-w-0 space-y-3 '+(embedded ? 'py-1.5' : 'pt-3 pb-2')+(virtualized ? ' react-chat-message-historical' : '')}>
     {/* 计时头与折叠头都放在 min-h-6 的行里，流式与完成态切换时行高不跳。 */}
     {collapsed && !failed && hasTrajectory && <div className="flex min-h-6 items-center"><button type="button" className="chat-turn-header" aria-expanded={open} onClick={() => setOpenChoice(!open)}><TurnDurationText start={turnStart} end={turnEnd} working={working} /><IconChevronRight className={'chat-turn-disclosure '+(open ? 'rotate-90 text-foreground' : '')} aria-hidden="true" /></button></div>}
-    {streaming && !collapsed && !embedded && !entry.turnContinues && layout.startedWork && !failed && <><div className="flex min-h-6 items-center"><span className="chat-turn-status"><TurnDurationText start={turnStart} end={turnEnd} working /></span></div><div className="chat-turn-divider" /></>}
+    {streaming && !collapsed && !embedded && !entry.turnContinues && layout.startedWork && !failed && <div className="flex min-h-6 items-center"><span className="chat-turn-status"><TurnDurationText start={turnStart} end={turnEnd} working /></span></div>}
     {(!collapsed || open || failed || embedded) && <div className={'space-y-3'+(collapsed && !failed ? ' pt-1' : '')}><Blocks blocks={failed ? layout.visible : intermediate} streaming={streaming} live={streaming && !collapsed} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} /></div>}
     {!failed && collapsed && compaction.length > 0 && <Blocks blocks={compaction} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}
-    {!failed && collapsed && hasTrajectory && answer.length > 0 && !preAnswerCards && <div className="chat-turn-divider" />}
     {stopped && !embedded && !entry.turnContinues && <div className="flex min-h-6 items-center gap-1.5 text-chat tabular-nums font-medium text-muted-foreground"><span className="inline-flex items-center gap-1" role="status" aria-live={last ? 'polite' : 'off'} title={t('chat.message.interruptionHint')}><IconPlayerStop className="size-3.5" aria-hidden="true" />{t(INTERRUPTION_LABEL[message.interruption?.source ?? 'backend'])}</span></div>}
     {message.retryState?.status === 'retrying' && !stopped && <ChatRetryStatus state={message.retryState} />}
     {!failed && collapsed && cards.length > 0 && <Blocks blocks={cards} streaming={streaming} cwd={cwd} messageId={message.id} sessionId={message.sessionId} stockCard={stockCard} stockCardScope={stockCardScope} />}

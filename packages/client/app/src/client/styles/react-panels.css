@@ -1,11 +1,26 @@
 
 /* F3.3 与原版共享 tab/page-toolbar 几何；主列与标签内容的列宽来自同一份计算。 */
 .react-panel-header-grid { display: grid; grid-template-columns: minmax(0, 1fr); }
-.react-panel-header-grid[data-panel-open="true"][data-layout="right"] { grid-template-columns: minmax(0, 1fr) var(--react-header-panel-width); }
+/* 标签窗格在右：主列按正文实际列宽（整数像素）减去顶栏相对正文的左缩进，标签顶栏的左缘才与下方面板的左边框对齐；不足一像素的余量留给标签顶栏。 */
+.react-panel-header-grid[data-panel-open="true"][data-layout="right"] { grid-template-columns: max(0px, calc(var(--react-header-main-width) - var(--react-header-inset))) minmax(0, 1fr); }
 .react-panel-header-grid[data-panel-open="true"][data-layout="left"] { grid-template-columns: max(0px, calc(var(--react-header-panel-width) - var(--react-header-inset))) minmax(0, 1fr); }
 .react-panel-header-grid[data-layout="left"] > .react-panel-tabs-toolbar { grid-column: 1; grid-row: 1; }
 .react-panel-header-grid[data-layout="left"] > .react-panel-main-toolbar { grid-column: 2; grid-row: 1; }
 .react-panel-header-grid > [hidden] { display: none; }
+/* 顶栏里右栏与主栏的分界线与下方面板的左边框同宽同色，接成一条（对齐 Codex）。
+   分界线归靠右的那份顶栏：标签窗格在右时是标签顶栏，在左时是主顶栏；主顶栏有标题时那条标题前分割线仍是短发丝线。
+   macOS 窗口栏里画满整个窗口栏高度；其他平台的页内顶栏直接用左边框。 */
+.react-panel-header-grid[data-panel-open="true"][data-layout="right"] > .react-panel-tabs-toolbar[data-size="window"]::before,
+.react-panel-header-grid[data-panel-open="true"][data-layout="left"] > .react-panel-main-toolbar[data-size="window"]::before {
+  top: calc(var(--app-shell-window-control-size) / 2 - var(--app-shell-window-control-center));
+  bottom: calc(var(--app-shell-window-control-center) + var(--app-shell-window-control-size) / 2 - var(--app-shell-titlebar-height));
+  width: var(--panel-divider-width);
+  background: var(--panel-divider);
+}
+.react-panel-header-grid[data-panel-open="true"][data-layout="right"] > .react-panel-tabs-toolbar[data-size="page"][data-divided="true"],
+.react-panel-header-grid[data-panel-open="true"][data-layout="left"] > .react-panel-main-toolbar[data-size="page"][data-divided="true"] {
+  border-left: var(--panel-divider-width) solid var(--panel-divider);
+}
 .react-panel-workspace [hidden] { display: none; }
 /* 隐藏标签体用 content-visibility: hidden 替代 display: none，保留 Blink 已计算样式、content-visibility: auto 子树锁定态与滚动位置；
    Tailwind Preflight 在 @layer base 里对 [hidden] 写了 display: none !important，
@@ -24,11 +39,11 @@
 }
 .react-panel-body { z-index: 1; }
 .react-panel-side-target { z-index: 2; pointer-events: none; }
-.react-panel-side-target[data-divided="true"][data-divider-edge="left"] { border-left: var(--page-toolbar-divider-width) solid var(--page-toolbar-divider); }
-.react-panel-side-target[data-divided="true"][data-divider-edge="right"] { border-right: var(--page-toolbar-divider-width) solid var(--page-toolbar-divider); }
+.react-panel-side-target[data-divided="true"][data-divider-edge="left"] { border-left: var(--panel-divider-width) solid var(--panel-divider); }
+.react-panel-side-target[data-divided="true"][data-divider-edge="right"] { border-right: var(--panel-divider-width) solid var(--panel-divider); }
 .react-panel-resize-handle { z-index: 30; }
 /* 工作区把手只叠交互高亮，线宽与分界线一致。 */
-.change-sidebar-resize-handle[data-variant="workspace"] .col-resize-accent { width: var(--page-toolbar-divider-width); }
+.change-sidebar-resize-handle[data-variant="workspace"] .col-resize-accent { width: var(--panel-divider-width); }
 .react-panel-resize-handle:hover .col-resize-accent,
 .react-panel-resize-handle[data-dragging="true"] .col-resize-accent,
 .bottom-dock-resize-handle:hover .bottom-dock-resize-accent,
