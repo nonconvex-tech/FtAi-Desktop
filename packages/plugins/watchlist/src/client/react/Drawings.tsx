@@ -1,18 +1,19 @@
 import { Fragment, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-  DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
   Tooltip, TooltipContent, TooltipTrigger,
   type StockChartDrawingMagnet, type StockChartDrawingTool,
 } from "@ftai/plugin-sdk/app";
 import {
-  IconArrowBackUp, IconArrowForwardUp, IconArrowsDiagonal, IconEqual,
+  IconDots, IconArrowBackUp, IconArrowForwardUp, IconArrowsDiagonal, IconEqual,
   IconChartDots, IconEye, IconEyeOff, IconLetterT, IconLine, IconLock, IconLockOpen,
   IconMagnet, IconMathFunction, IconMinus, IconRectangle, IconRefresh, IconRuler, IconTrash, IconTrashX,
 } from "@tabler/icons-react";
 import { stockChartDrawingLimits } from "@ftai/plugin-sdk/stock-chart";
 import { useMessages } from "./context.tsx";
 
+const MENU_GROUPS = ["lines", "shapes"] as const;
 const TOOLS = {
   horizontalLine: IconMinus,
   ray: IconArrowsDiagonal,
@@ -23,7 +24,12 @@ const TOOLS = {
   fibonacci: IconMathFunction,
   rect: IconRectangle,
   text: IconLetterT,
-} satisfies Record<StockChartDrawingTool, typeof IconMinus>;
+  verticalLine: "lines",
+  arrowSegment: "lines",
+  triangle: "shapes",
+  ellipse: "shapes",
+} satisfies Record<StockChartDrawingTool, typeof IconMinus | (typeof MENU_GROUPS)[number]>;
+const toolIds = Object.keys(TOOLS) as StockChartDrawingTool[];
 const MAGNETS: StockChartDrawingMagnet[] = ["weak", "strong", "off"];
 
 export function drawingHistoryKey(event: KeyboardEvent) {
@@ -75,8 +81,9 @@ export function DrawingToolbar(props: Props) {
   return (
     <div role="toolbar" aria-orientation="vertical" aria-label={t("drawings.toolbar")}
       className="flex shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-border-subtle px-1">
-      {Object.entries(TOOLS).map(([id, Icon]) => {
-        const tool = id as StockChartDrawingTool;
+      {toolIds.map(tool => {
+        const Icon = TOOLS[tool];
+        if (typeof Icon === "string") return null;
         const label = t(`drawings.tools.${tool}`);
         return <Fragment key={tool}>
           {button(label, <Icon aria-hidden />, () => props.pick(props.tool === tool ? null : tool),
@@ -84,6 +91,31 @@ export function DrawingToolbar(props: Props) {
             full ? t("drawings.limit", { count: n(stockChartDrawingLimits.perSymbol) }) : label)}
         </Fragment>;
       })}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button size="icon-xs" disabled={full || !props.ready || props.hidden}
+            variant={props.tool && typeof TOOLS[props.tool] === "string" ? "secondary" : "ghost"}
+            aria-label={t("drawings.more")} title={t("drawings.more")}><IconDots aria-hidden /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent side="right">
+          <DropdownMenuRadioGroup value={props.tool ?? ""} onValueChange={value => {
+            const tool = toolIds.find(id => id === value);
+            if (tool) props.pick(tool);
+          }}>
+            {MENU_GROUPS.map(group => (
+              <Fragment key={group}>
+                {group === "shapes" && <DropdownMenuSeparator />}
+                <DropdownMenuLabel>{t(`drawings.${group}`)}</DropdownMenuLabel>
+                {toolIds.filter(tool => TOOLS[tool] === group).map(tool => (
+                  <DropdownMenuRadioItem key={tool} value={tool}>
+                    {t(`drawings.tools.${tool}`)}
+                  </DropdownMenuRadioItem>
+                ))}
+              </Fragment>
+            ))}
+          </DropdownMenuRadioGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <div className="my-1 h-px w-full shrink-0 bg-border-subtle" />
       <Tooltip>
         <TooltipTrigger asChild>

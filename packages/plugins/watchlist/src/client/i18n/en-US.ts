@@ -3,7 +3,14 @@ import type { WatchlistMessages } from './zh-CN.ts'
 const enUS = {
   drawings: {
     toolbar: "Drawing tools",
+    more: 'More drawing tools',
+    lines: 'Lines',
+    shapes: 'Shapes',
     tools: {
+      verticalLine: 'Vertical line',
+      arrowSegment: 'Arrow segment',
+      triangle: 'Triangle',
+      ellipse: 'Ellipse',
       horizontalLine: "Horizontal line",
       ray: "Ray",
       segment: "Segment",

@@ -1,7 +1,14 @@
 const zhCN = {
   drawings: {
     toolbar: "画线工具",
+    more: '更多画线',
+    lines: '线段与直线',
+    shapes: '形状',
     tools: {
+      verticalLine: '垂直线',
+      arrowSegment: '箭头线段',
+      triangle: '三角形',
+      ellipse: '椭圆',
       horizontalLine: "水平线",
       ray: "射线",
       segment: "线段",
