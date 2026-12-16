@@ -2,7 +2,7 @@
 
 本指南是 **FtAi-开源金融终端** 前端界面（`packages/client/app/src/client/` 与一方插件 `packages/plugins/*/src/client/`）的仓内唯一真源，沉淀自 `01`（设置页）→ `02 / 02b`（能力中心、功能页与内页）→ `03 / 03b / 03c`（单侧栏主壳层、对话流与右侧工作区）→ `04`（金融自选与行情卡）全链路竖切定稿。
 
-新增或修改任何前端组件、样式与插件界面前，先确认所属**视觉域**并直接复用对应**组合原语**，避免跨域串用样式或重新发明局部零件。完整高保真样板对照见活视觉工作台 `apps/design-system`（`pnpm --dir apps/design-system board`）。
+新增界面或改变视觉表现前，先确认所属**视觉域**并直接复用对应**组合原语**，避免跨域串用样式或重新发明局部零件。完整高保真样板对照见活视觉工作台 `apps/design-system`（`pnpm --dir apps/design-system board`）。
 
 ---
 

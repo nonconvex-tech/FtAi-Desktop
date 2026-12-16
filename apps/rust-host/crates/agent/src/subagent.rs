@@ -417,7 +417,7 @@ fn text_block(text: &str) -> Value {
 fn return_guidance(parent: &str) -> String {
     let id = serde_json::to_string(parent).expect("string serializes");
     format!(
-        "Your parent agent id is {id}. Before you finish, send your result to that agent with send_message({{ agent_id: {id}, message: \"<self-contained result>\" }}). The parent shares your workspace but does not automatically receive your transcript, tool output, or reasoning. Send earlier messages as well when a finding changes what the parent should do next; sending a message does not end your turn."
+        "Your parent agent id is {id}. Before you finish, send your result to that agent with send_message({{ agent_id: {id}, message: \"<self-contained result>\" }}). Include the evidence for your result and any verification gaps. The parent shares your workspace but does not automatically receive your transcript, tool output, or reasoning. Send earlier messages as well when a finding changes what the parent should do next; sending a message does not end your turn."
     )
 }
 
@@ -1634,13 +1634,13 @@ fn wording(provider: Provider) -> (String, &'static str) {
             format!(
                 "Delegate a self-contained task to a subagent (a separate agent that works in its own context) to offload focused, independent work — research, a scoped implementation, an analysis — so it does not consume this conversation's context. The subagent returns its result, not its intermediate steps.{MANAGED}"
             ),
-            "The complete, self-contained task for the subagent. It does not share this conversation's context, so include everything it needs.",
+            "A self-contained task with the context the subagent needs, how to check success, and what evidence to return.",
         ),
         Provider::Fork => (
             format!(
                 "Delegate a task to a subagent that inherits this conversation: a child agent seeded with all completed turns so far (it does not see the current in-flight turn). Use this when the subtask builds on this conversation's context — a follow-up analysis, a review, a continuation — without consuming this conversation's context for the work itself. You receive its result, not its intermediate steps.{MANAGED}"
             ),
-            "The task for the subagent. It already sees this conversation's completed turns, so build on them freely and state only what is new.",
+            "The task beyond the completed turns the subagent inherits. Include new context, how to check success, and what evidence to return.",
         ),
     }
 }

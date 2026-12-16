@@ -14,7 +14,7 @@
 |---|---|
 | 定位目录、构建或修改 Rust | 查[工作区与验证](.agents/guides/workspace.md)的对应部分。Rust 改动运行 `pnpm fmt:rust` 和受影响 crate 或独立工作区的测试。**本地禁止全仓 `pnpm test:rust`**，全量交给 CI |
 | 改宿主或插件 | 先读 [架构](docs/architecture.md) 和 [插件开发文档](docs/plugins/index.md)中相关章节。改装配、remote、SDK、开关或新增、迁入功能时，按[插件接入与验收](.agents/guides/plugins.md)核对 |
-| 改界面或 CSS | 动手前读 [UI 规范](docs/ui-system.md) 和 [ui-craft](.agents/skills/ui-craft/SKILL.md)，按要求构建、运行守卫并自检浅色和深色界面 |
+| 新增界面或改变视觉表现 | 按 [ui-craft](.agents/skills/ui-craft/SKILL.md) 查阅 [UI 规范](docs/ui-system.md)，构建、运行守卫并自检浅色和深色界面 |
 | 改 FtAi 发给模型的文字 | 先看下方「模型可见文本」，再按[专项指南](.agents/guides/model-visible.md)验证 |
 | 改浏览器、MCP App、文档预览或验证交互 | 按[走查指南](.agents/guides/walkthrough.md)选择专项 e2e、开发版或打包版走查 |
 
@@ -121,4 +121,4 @@
 
 ## 中文注释要求
 
-新增或修改核心业务逻辑、复杂分支、异步并发、生命周期、跨平台兼容、安全边界及非直观算法时，补充简洁准确的中文注释，解释意图、关键约束和特殊处理原因。同步修正缺失或过期的注释，不逐行复述。标识符、命令、路径、协议名和行业术语可保留原文。
+新增或修改核心业务逻辑、复杂分支、异步并发、生命周期、跨平台兼容及非直观算法时，用简洁的中文注释说明代码本身难以表达的意图、关键约束和特殊处理原因。安全边界仍须明确注释。同步修正相关的缺失或过期注释，不逐行复述。标识符、命令、路径、协议名和行业术语可保留原文。
