@@ -9,6 +9,7 @@
 //! - [`NON_TOOL_NAMES`] 新鲜度门禁：每项例外都必须在本次采集文本里真实出现，且不得与已注册工具/参数重复；
 //! - 每个工具的定义（名字、描述与参数 schema）不超过 [`TOOL_BUDGET`] 个字符；
 //! - 内置与条件工具注册的参数 schema 已经是发给模型的样子：经 `ToolSpec` 规整前后相同，注册的就是模型看到的；
+//! - 各预设第一步发出的工具都在常驻清单 [`RESIDENT`] 里；
 //! - 第一步未登录 `read-only` 常驻工具 JSON 总量与系统提示词总长度不超过预算上限（[`STEP_ONE_TOOLS_BUDGET`]、
 //!   [`STEP_ONE_SYSTEM_BUDGET`]），防止延迟加载工具意外回退为常驻。
 //!
@@ -70,10 +71,42 @@ const NON_TOOL_NAMES: [&str; 13] = [
 /// 单个工具定义（名字、描述与参数 schema 的紧凑 JSON）的字符数上限。
 const TOOL_BUDGET: usize = 4_000;
 
-/// 第一步未登录 `read-only`（非 Chrome）常驻工具定义 JSON 总字符数上限（Batch C 后约 37.4k，留出余量以防误取消延迟或 schema 膨胀）。
-const STEP_ONE_TOOLS_BUDGET: usize = 45_000;
+/// 允许常驻的工具（`.agents/guides/model-visible.md`「上下文装配」）：每个预设第一步发出的工具都要在这里。其余工具默认按需加载，
+/// 加进来须有使用频率数据或走查中的实测失败，并经用户同意，变更写明理由。只对某个 agent 或会话注册的工具（如 Orchestrator
+/// 的交接工具）不在默认会话里出现，不归这里管。
+/// - `browser_navigate`、`browser_keep`：按需加载时实测 flash 级模型不先加载它们，改用 `browser_open` 或不标留下（见 browser 插件）。
+const RESIDENT: [&str; 25] = [
+    "ask_user_question",
+    "bash",
+    "browser_keep",
+    "browser_navigate",
+    "browser_open",
+    "data_list",
+    "data_query",
+    "data_read",
+    "data_search",
+    "edit",
+    "glob",
+    "grep",
+    "job_output",
+    "memory_read",
+    "memory_write",
+    "present",
+    "pwsh",
+    "read",
+    "send_message",
+    "skill",
+    "todo_write",
+    "tool_search",
+    "web_fetch",
+    "web_search",
+    "write",
+];
 
-/// 第一步系统提示词总字符数上限（Batch C 后约 10.2k）。
+/// 第一步未登录 `read-only`（非 Chrome）常驻工具定义 JSON 总字符数上限（工具默认按需加载后约 20.7k）。
+const STEP_ONE_TOOLS_BUDGET: usize = 24_000;
+
+/// 第一步系统提示词总字符数上限（工具默认按需加载后约 12.0k）。
 const STEP_ONE_SYSTEM_BUDGET: usize = 13_000;
 
 const PRESETS: [&str; 4] = [
@@ -885,12 +918,27 @@ async fn tool_definitions_stay_within_budget() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "集成测试（读写磁盘、起整套宿主组合），整理好之前不进 CI"]
 async fn step_one_footprint_stays_within_budget() {
-    // 门禁校验第一步未登录 `read-only`（非 Chrome 与 Chrome 两套变体）的真实发送体积，
-    // 防止延迟工具误回退常驻或提示词/schema 膨胀
+    // 门禁校验第一步（非 Chrome 与 Chrome 两套变体）：每个预设发出的工具都在常驻清单里，
+    // 未登录 `read-only` 的真实发送体积不超预算，防止工具回退常驻或提示词/schema 膨胀
     for (mode, variant) in [
         ("builtin", collect_variant(false).await),
         ("chrome", collect_variant(true).await),
     ] {
+        for run in &variant.presets {
+            let unexpected: Vec<&str> = run.step_one_request["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|tool| tool["function"]["name"].as_str())
+                .filter(|name| !RESIDENT.contains(name))
+                .collect();
+            assert!(
+                unexpected.is_empty(),
+                "{mode}/{}: step-1 tools not in RESIDENT (defer them, or get approval to add them): {unexpected:?}",
+                run.preset
+            );
+        }
+
         let read_only = variant
             .presets
             .iter()
@@ -906,18 +954,6 @@ async fn step_one_footprint_stays_within_budget() {
                 && tool_names.contains("browser_open")
                 && tool_names.contains("browser_navigate"),
             "{mode}: expected tool_search and resident browser entry tools in step-1"
-        );
-        assert!(
-            [
-                "browser_click",
-                "browser_tabs",
-                "computer_list_apps",
-                "create_goal",
-                "subagent"
-            ]
-            .iter()
-            .all(|name| !tool_names.contains(name)),
-            "{mode}: deferred tools must not leak into step-1 resident tools"
         );
 
         let tools_chars: usize = tools
