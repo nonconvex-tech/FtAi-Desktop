@@ -30,7 +30,6 @@ import type {
   SlideRuntimeDiagnostic,
   SlidesSnapshot,
 } from '../types.ts'
-import { isSlideAnchor } from '../types.ts'
 import { formatCommentsForChatDispatch } from './comment-dispatch.ts'
 import { CommentsPanel } from './CommentsPanel.tsx'
 import { hasErrorCode, type ArtifactsClientBridge } from './remote-store.ts'
@@ -58,6 +57,13 @@ import { useRevealActive } from './workspace/reveal.ts'
 import { isEditableTarget, panelKey, SHORTCUT_LABELS, zoomAction, type KeyInput } from './workspace/shortcuts.ts'
 import { useArtifactPanelLayout } from './workspace/use-panel-layout.ts'
 import { clampZoom, wheelZoom, ZOOM_STEP } from './workspace/zoom.ts'
+
+/** 幻灯片批注锚点（整页、点、区域）都带 slideId。界面一半只能类型引用宿主的 types.ts，运行时判断写在这一侧。 */
+type SlideCommentAnchor = Extract<ArtifactCommentAnchor, { readonly slideId: string }>
+
+function isSlideAnchor(anchor: ArtifactCommentAnchor): anchor is SlideCommentAnchor {
+  return anchor.kind !== 'text-quote' && anchor.kind !== 'section'
+}
 
 function buildStageUrl(params: {
   artifactId: string

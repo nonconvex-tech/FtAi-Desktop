@@ -179,13 +179,6 @@ export type ArtifactCommentAnchor =
       readonly heading?: string
     }
 
-/** 幻灯片批注锚点（整页、点、区域）：都带 slideId。 */
-export type SlideCommentAnchor = Extract<ArtifactCommentAnchor, { readonly slideId: string }>
-
-export function isSlideAnchor(anchor: ArtifactCommentAnchor): anchor is SlideCommentAnchor {
-  return anchor.kind !== 'text-quote' && anchor.kind !== 'section'
-}
-
 export interface ArtifactCommentMessage {
   readonly id: string
   readonly author: 'user' | 'assistant'
