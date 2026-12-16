@@ -27,13 +27,15 @@ import {
 } from "../lib/chart-overlays.ts";
 import { formatWatchlistSymbol } from "../lib/watchlist-symbol.ts";
 import type { SecuritySearchItem } from "../services/watchlist-api.ts";
-import { useEnvironment, useMessages } from "./context.tsx";
+import type { StockInterval } from "@ftai/market-data";
+import { useEnvironment, useMessages, useRuntimeSelector } from "./context.tsx";
 
-const SCOPES: readonly OverlayScope[] = ["stock", "all"];
+const SCOPES: readonly OverlayScope[] = ["stock", "all"],
+  ALL_ONLY: readonly OverlayScope[] = ["all"];
 const OVERLAY_STYLES = ["line", "candle"] as const;
 
 /**
- * 详情工具栏的「叠加」：搜索或从常用指数里挑品种，加入时选进「本股」或「全部股票」，之后可互相挪、隐藏、移除。
+ * 图表工具栏的「叠加」（详情、列表底部、分栏与六宫格共用）：搜索或从常用指数里挑品种，加入时选进「本股」或「全部股票」，之后可互相挪、隐藏、移除。
  * 列表存本机（见 chart-overlays.ts），图表那边读同一份。
  */
 export function OverlayMenu({
@@ -41,7 +43,8 @@ export function OverlayMenu({
   kind,
   size = "2xs",
 }: {
-  symbol: string;
+  /** 主股；不传时（六宫格的工具栏）只管「全部股票」那一套。 */
+  symbol?: string | undefined;
   kind: OverlayKind;
   size?: "3xs" | "2xs";
 }) {
@@ -67,9 +70,11 @@ export function OverlayMenu({
       controller.abort();
     };
   }, [api, trimmed]);
-  const resolved = resolveOverlays(state, kind, symbol);
+  const main = symbol ?? "",
+    scopes = symbol ? SCOPES : ALL_ONLY;
+  const resolved = resolveOverlays(state, kind, main);
   const lists = {
-    stock: state[kind].stocks[symbol] ?? [],
+    stock: state[kind].stocks[main] ?? [],
     all: state[kind].all,
   } satisfies Record<OverlayScope, OverlayItem[]>;
   const scopeLabel = (scope: OverlayScope) => t(`overlays.scopes.${scope}`);
@@ -79,7 +84,7 @@ export function OverlayMenu({
       : []
     : COMMON_INDICES.map((index) => ({ symbol: index.symbol, name: t(`overlays.indices.${index.key}`) }));
   // 主股自己不叠加，先滤掉；搜索结果只有主股时也按「没有匹配」提示。
-  const shown = candidates.filter((item) => item.symbol !== symbol);
+  const shown = candidates.filter((item) => item.symbol !== main);
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -118,14 +123,14 @@ export function OverlayMenu({
                 <span className="text-2xs tabular-nums text-muted-foreground">
                   {formatWatchlistSymbol(item.symbol)}
                 </span>
-                {SCOPES.map((scope) => (
+                {scopes.map((scope) => (
                   <Button
                     key={scope}
                     size="3xs"
                     variant="outline"
                     aria-label={t("overlays.add", { name: item.name, scope: scopeLabel(scope) })}
                     onClick={() =>
-                      overlayStore.update((value) => placeOverlay(value, kind, symbol, scope, item))
+                      overlayStore.update((value) => placeOverlay(value, kind, main, scope, item))
                     }
                   >
                     {scopeLabel(scope)}
@@ -142,7 +147,7 @@ export function OverlayMenu({
             )
           )}
         </section>
-        {SCOPES.map((scope) => (
+        {scopes.map((scope) => (
           <section key={scope} className="flex min-w-0 flex-col gap-1 border-t border-border-subtle pt-2">
             <h4 className="flex text-2xs text-muted-foreground">
               <span className="flex-1">{scopeLabel(scope)}</span>
@@ -155,7 +160,7 @@ export function OverlayMenu({
               const color = resolved.findIndex((entry) => entry.symbol === item.symbol);
               const other = scope === "stock" ? "all" : "stock";
               const update = (change: (item: OverlayItem) => OverlayItem | null) =>
-                overlayStore.update((value) => updateOverlay(value, kind, symbol, scope, item.symbol, change));
+                overlayStore.update((value) => updateOverlay(value, kind, main, scope, item.symbol, change));
               return (
                 <div key={item.symbol} className="flex h-7 items-center gap-1.5 text-xs">
                   <span
@@ -174,14 +179,16 @@ export function OverlayMenu({
                   >
                     {item.hidden ? <IconEyeOff className="size-3.5" /> : <IconEye className="size-3.5" />}
                   </Button>
-                  <Button
-                    size="icon-2xs"
-                    variant="ghost"
-                    aria-label={t("overlays.move", { name: item.name, scope: scopeLabel(other) })}
-                    onClick={() => overlayStore.update((value) => moveOverlay(value, kind, symbol, scope, item))}
-                  >
-                    <IconArrowsExchange className="size-3.5" />
-                  </Button>
+                  {symbol && (
+                    <Button
+                      size="icon-2xs"
+                      variant="ghost"
+                      aria-label={t("overlays.move", { name: item.name, scope: scopeLabel(other) })}
+                      onClick={() => overlayStore.update((value) => moveOverlay(value, kind, symbol, scope, item))}
+                    >
+                      <IconArrowsExchange className="size-3.5" />
+                    </Button>
+                  )}
                   <Button
                     size="icon-2xs"
                     variant="ghost"
@@ -219,4 +226,14 @@ export function OverlayMenu({
       </PopoverContent>
     </Popover>
   );
+}
+
+/**
+ * 列表底部、分栏与六宫格工具栏里的「叠加」：K 线只在 ECharts 基座下画叠加，别的基座不给入口（同详情）；分时总是 ECharts。
+ * 不传主股时只管「全部股票」。
+ */
+export function ChartOverlayMenu({ symbol, interval }: { symbol?: string | undefined; interval: StockInterval }) {
+  const engine = useRuntimeSelector((state) => state.chartEngine);
+  if (interval !== "intraday" && engine !== "echarts") return null;
+  return <OverlayMenu symbol={symbol} kind={interval === "intraday" ? "intraday" : "kline"} />;
 }

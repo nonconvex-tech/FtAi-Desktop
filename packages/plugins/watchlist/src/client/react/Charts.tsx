@@ -153,8 +153,6 @@ export interface ChartProps {
   onCandleDblclick?(candle: StockChartCandle): void;
   /** 双击图表区打开详情（列表底部、四周期、市场页的图）；详情页内的图不传，双击日 K 仍弹当日分时。 */
   onOpen?(): void;
-  /** 画叠加对比（详情标签）：读本机的叠加列表，K 线只在 ECharts 基座下画。 */
-  overlays?: boolean;
 }
 /** 只管当前标的/周期的数据与图表，布局和范围所有权由父级持有；指标由图表按已加载的 K 线在本地计算。 */
 export function Chart(props: ChartProps) {
@@ -250,15 +248,15 @@ export function Chart(props: ChartProps) {
   }, [drawingEnabled, drawing.status, drawing.current, intraday, block.status, adjust, drawingCloseMap]);
   const overlayState = useSyncExternalStore(overlayStore.subscribe, overlayStore.getSnapshot),
     overlayItems = useMemo(
-      () => (props.overlays ? resolveOverlays(overlayState, intraday ? "intraday" : "kline", symbol) : EMPTY),
-      [props.overlays, overlayState, intraday, symbol],
+      () => resolveOverlays(overlayState, intraday ? "intraday" : "kline", symbol),
+      [overlayState, intraday, symbol],
     ),
     overlays = useOverlaySeries(
       overlayItems,
       interval,
       days,
       block.data?.kind === "candlesticks" ? block.data.candles[0]?.openTimeMillis : undefined,
-      !!props.overlays && (intraday || chartEngine === "echarts"),
+      intraday || chartEngine === "echarts",
     );
   useEffect(() => {
     const focus = props.focus;

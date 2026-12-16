@@ -64,7 +64,7 @@ import {
   OptionBar,
 } from "./Controls.tsx";
 import { Split } from "./Split.tsx";
-import { OverlayMenu } from "./Overlays.tsx";
+import { ChartOverlayMenu, OverlayMenu } from "./Overlays.tsx";
 import { DayIntradayDialog } from "./DayIntraday.tsx";
 import { INTRADAY_DAYS } from "./ui-state.ts";
 
@@ -324,6 +324,7 @@ export function MarketDetail({
                 {t("grid.intervals." + value)}
               </Button>
             ))}
+            <ChartOverlayMenu symbol={symbol} interval={interval} />
             <CandleAdjustMenu />
             <ChartEngineMenu />
           </div>
@@ -785,7 +786,6 @@ export function Detail({
         detail
         expanded
         editDrawings
-        overlays
         fallback
         description={description}
         chartClassName="watchlist-detail-market-chart flex min-h-0 flex-1"

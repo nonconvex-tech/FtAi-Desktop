@@ -32,6 +32,7 @@ import {
   ChartEngineMenu,
   IndicatorPanel,
 } from "./Controls.tsx";
+import { ChartOverlayMenu } from "./Overlays.tsx";
 import { CANDLE_ADJUST_SELECTABLE, type WatchlistRuntime } from "./runtime.ts";
 import { Spinner } from "./status.tsx";
 import { useChartSelection } from "./use-chart-selection.ts";
@@ -468,7 +469,8 @@ export function createView(
       intervalsRef = useRef<HTMLDivElement>(null),
       indicatorsRef = useRef<HTMLDivElement>(null),
       adjustRef = useRef<HTMLDivElement>(null),
-      engineRef = useRef<HTMLDivElement>(null);
+      engineRef = useRef<HTMLDivElement>(null),
+      overlayRef = useRef<HTMLDivElement>(null);
     const [collapseSearch, setCollapseSearch] = useState(false),
       [collapseIntervals, setCollapseIntervals] = useState(false);
     // 拖拽出来的面板尺寸只存在本组件里，按预设各记一份（主分栏、行情分栏的右栏比例，列表、多栏的底部面板高度），
@@ -501,6 +503,10 @@ export function createView(
         ? view.gridInterval !== "intraday"
         : view.preset === "primary-split" && mainPanes.right;
     const showAdjust = CANDLE_ADJUST_SELECTABLE && showEngine;
+    // 叠加入口同放这一行：六宫格各格是不同的股票，只管「全部股票」；主分栏右侧是当前选中那只，K 线三张图读 K 线那套。
+    const showOverlay =
+      view.preset === "six-grid" ||
+      (view.preset === "primary-split" && mainPanes.right);
     const chartProps: LayoutCharts = {
       selection,
       ranges: ranges[view.preset] ?? {},
@@ -667,7 +673,8 @@ export function createView(
           intervalsRef.current?.parentElement ??
           indicatorsRef.current?.parentElement ??
           adjustRef.current?.parentElement ??
-          engineRef.current?.parentElement;
+          engineRef.current?.parentElement ??
+          overlayRef.current?.parentElement;
         const actionGap = actions
           ? parseFloat(getComputedStyle(actions).columnGap) || 0
           : 0;
@@ -687,6 +694,9 @@ export function createView(
             : 0) -
           (engineRef.current
             ? engineRef.current.getBoundingClientRect().width + actionGap
+            : 0) -
+          (overlayRef.current
+            ? overlayRef.current.getBoundingClientRect().width + actionGap
             : 0) -
           intervalWidth -
           gap * 2;
@@ -712,6 +722,7 @@ export function createView(
         indicatorsRef.current,
         adjustRef.current,
         engineRef.current,
+        overlayRef.current,
       ])
         if (el) observer.observe(el);
       measure();
@@ -722,6 +733,7 @@ export function createView(
       mainPanes.right,
       showAdjust,
       showEngine,
+      showOverlay,
       messages.locale(),
     ]);
     const selectExtra = selecting ? SELECT_COLUMN_WIDTH : 0;
@@ -1240,6 +1252,14 @@ export function createView(
                   </DropdownMenuContent>
                 </DropdownMenu>
               )}
+              {showOverlay && (
+                <div ref={overlayRef} className="flex shrink-0">
+                  <ChartOverlayMenu
+                    symbol={view.preset === "six-grid" ? undefined : state.activeSymbol ?? undefined}
+                    interval={view.preset === "six-grid" ? view.gridInterval : "1d"}
+                  />
+                </div>
+              )}
               {showAdjust && (
                 <div ref={adjustRef} className="flex shrink-0">
                   <CandleAdjustMenu />
@@ -1253,7 +1273,7 @@ export function createView(
               {(view.preset === "six-grid" ||
                 (view.preset === "primary-split" && mainPanes.right)) && (
                 <>
-                  {(showAdjust || showEngine) && (
+                  {(showAdjust || showEngine || showOverlay) && (
                     <span aria-hidden="true" className="watchlist-toolbar-divider" />
                   )}
                   <div ref={indicatorsRef} className="flex shrink-0">

@@ -50,6 +50,7 @@ import type { WatchlistUI } from "./ui-state.ts";
 import { createBlock } from "./resources.ts";
 import { spliceLatestIntradayDay } from "../lib/multi-day-intraday.ts";
 import { intradayReferenceClose } from "../lib/intraday-quote.ts";
+import { createOverlaySeriesCache, type OverlaySeriesCache } from "../lib/overlay-series-cache.ts";
 import type { MiniWindowState } from "./MiniWindow.tsx";
 export interface Environment {
   drawings: ReturnType<typeof createDrawingStore>;
@@ -396,12 +397,17 @@ export function useSeries(
   return { ...result, block };
 }
 const NO_OVERLAYS: readonly StockChartOverlay[] = [];
+/** 每份行情数据接口一份共享缓存：页面上所有图的叠加品种共用（见 createOverlaySeriesCache）。 */
+const overlayCaches = new WeakMap<object, OverlaySeriesCache>();
+/** 共享请求不跟任何一张图的取消走，传给数据接口的是一个永不取消的信号。 */
+const SHARED_SIGNAL = new AbortController().signal;
 /** 叠加品种往前补页的上限：与主图同步翻页，单次最多补这么多页，避免主图翻得很远时一次请求太多。 */
 const OVERLAY_EARLIER_PAGES = 20;
 /**
  * 叠加对比品种的序列，与主图同周期、同复权（分时不看复权）。K 线往前补到主图已加载的最早一根，
  * 轮询与主图翻页时只取最新一页并进已加载的；单日分时取当日分时与昨收，多日分时多取一日，让图表用它自己的前一日收盘作基准。
  * 最新一根与主图一样：并进本页唯一一条行情推送（多订阅这几个代码），推送到了就改最后一根；北交所没有推送，靠轮询。
+ * 请求与往前补的历史经共享缓存：多张图叠加同一批品种（六宫格、四周期格）时同一请求只发一次。
  * 单个品种失败只让它不画，不影响其他品种和主图。
  */
 export function useOverlaySeries(
@@ -415,45 +421,64 @@ export function useOverlaySeries(
     adjust = useRuntimeSelector((state) => state.candleAdjust),
     owner = `${interval}:${days}:${interval === "intraday" ? "" : adjust}`,
     [quoteOwner] = useState(() => ({})),
-    loaded = useRef<{ owner: string; candles: Map<string, StockCandlestick[]> }>({ owner, candles: new Map() }),
+    ownership = useOwnership(),
     earliestRef = useRef(earliest),
     symbols = items.map((item) => item.symbol);
   useLayoutEffect(() => {
     earliestRef.current = earliest;
   });
   async function loadOne(symbol: string, signal: AbortSignal): Promise<Pick<StockChartOverlay, "series" | "previousClose"> | null> {
+    let cache = overlayCaches.get(data);
+    if (!cache) overlayCaches.set(data, (cache = createOverlaySeriesCache()));
+    // 键带账户与连接代际：换账户或重连后不复用旧的在途请求与历史。
+    const prefix = `${ownership.account}|${ownership.generation}|${symbol}`;
     if (interval === "intraday" && days > 1) {
-      const series = await data.loadMultiDayIntradaySeries(symbol, days + 1, signal);
+      const series = await cache.once(
+        `${prefix}|intraday|${days + 1}`,
+        () => data.loadMultiDayIntradaySeries(symbol, days + 1, SHARED_SIGNAL),
+        signal,
+      );
       return series ? { series } : null;
     }
-    if (interval === "intraday") {
-      const [series, info] = await Promise.all([
-        data.loadStockSeries(symbol, interval, signal),
-        data.loadSecurityInfo(symbol, signal),
-      ]);
-      return series
-        ? { series, previousClose: info ? intradayReferenceClose(info.close, info.change, info.prev_close) : null }
-        : null;
-    }
-    const latest = await data.loadStockSeries(symbol, interval, signal, { limit: 500, adjust });
+    if (interval === "intraday")
+      return cache.once(
+        `${prefix}|intraday|1`,
+        async () => {
+          const [series, info] = await Promise.all([
+            data.loadStockSeries(symbol, interval, SHARED_SIGNAL),
+            data.loadSecurityInfo(symbol, SHARED_SIGNAL),
+          ]);
+          return series
+            ? { series, previousClose: info ? intradayReferenceClose(info.close, info.change, info.prev_close) : null }
+            : null;
+        },
+        signal,
+      );
+    const key = `${prefix}|${interval}|${adjust}`;
+    const latest = await cache.once(
+      `${key}|latest`,
+      () => data.loadStockSeries(symbol, interval, SHARED_SIGNAL, { limit: 500, adjust }),
+      signal,
+    );
     if (latest?.kind !== "candlesticks") return null;
-    let candles = mergeCandlesticks(loaded.current.candles.get(symbol) ?? [], latest.candles);
+    let candles = cache.merge(key, latest.candles);
     const until = earliestRef.current;
     for (let page = 0; until !== undefined && page < OVERLAY_EARLIER_PAGES; page++) {
       const oldest = candles[0];
       if (!oldest || oldest.openTimeMillis <= until) break;
-      const earlier = await data.loadCandlestickPage(symbol, interval, { adjust, untilTsMillis: oldest.openTimeMillis - 1 }, signal);
-      signal.throwIfAborted();
-      candles = mergeCandlesticks(earlier.candles, candles);
+      const earlier = await cache.once(
+        `${key}|before|${oldest.openTimeMillis}`,
+        () => data.loadCandlestickPage(symbol, interval, { adjust, untilTsMillis: oldest.openTimeMillis - 1 }, SHARED_SIGNAL),
+        signal,
+      );
+      candles = cache.merge(key, earlier.candles);
       if (earlier.ended || candles[0]!.openTimeMillis >= oldest.openTimeMillis) break;
     }
-    loaded.current.candles.set(symbol, candles);
     return { series: { kind: "candlesticks", candles } };
   }
   const result = useBlock<Record<string, Pick<StockChartOverlay, "series" | "previousClose"> | null>>(
     `overlays:${symbols.join(",")}:${owner}`,
     async (signal) => {
-      if (loaded.current.owner !== owner) loaded.current = { owner, candles: new Map() };
       const entries = await Promise.all(
         symbols.map(async (symbol) => {
           try {
