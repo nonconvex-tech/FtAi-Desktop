@@ -138,7 +138,7 @@ export function Grid({
   // 六宫格各格显示价格，条目变了要跟着画；只取这几项，其余字段（报价表、小图等）变化不重渲染。
   const state = useRuntimeSelector(
       (value) => ({
-        visibleItems: value.visibleItems,
+        visibleItems: value.sortedItems,
         loading: value.loading,
         error: value.error,
       }),
@@ -151,7 +151,7 @@ export function Grid({
     [index, setIndex] = useState(0),
     [focused, setFocused] = useState(false),
     wheel = useRef(0);
-  // 六宫格的股票集合、页码与焦点翻页范围都只取当前分组，组内按加入顺序、不随表头排序。
+  // 自选六宫格跟随当前分组和列表排序。行情刷新重排时焦点保留在原位置，Enter 打开该格当前标的。
   const visible: readonly WatchlistGridItem[] =
     externalItems ?? state.visibleItems;
   const interval = externalInterval ?? view.gridInterval;

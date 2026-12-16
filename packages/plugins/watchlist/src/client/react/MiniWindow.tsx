@@ -221,6 +221,7 @@ function MiniQuotes({
       items: value.items,
       groups: value.groups,
       miniSort: value.miniSort,
+      pins: value.pins,
       loading: value.loading,
       loaded: value.loaded,
       error: value.error,
@@ -248,9 +249,9 @@ function MiniQuotes({
     () =>
       sortWatchlistItems(
         group ? watchlistGroupItems(state.items, group) : state.items,
-        state.miniSort,
+        state.miniSort, locale, state.pins,
       ),
-    [state.items, group, state.miniSort],
+    [state.items, group, state.miniSort, locale, state.pins],
   );
   const ready = !!accountKey && state.account === accountKey;
   const openInMain = useOpenInMain();

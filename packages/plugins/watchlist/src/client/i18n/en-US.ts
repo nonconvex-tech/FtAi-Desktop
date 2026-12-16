@@ -37,6 +37,13 @@ const enUS = {
   navLabel: 'Watchlist',
   columnInteraction: { resize: 'Resize {name} column' },
   sort: { toggle: 'Sort by {name}' },
+  rowActions: {
+    copyCode: 'Copy code',
+    copyName: 'Copy name',
+    open: 'Open details',
+    pin: 'Pin to top',
+    unpin: 'Unpin',
+  },
   deletion: {
     action: 'Remove from watchlist',
     title: 'Remove from watchlist',

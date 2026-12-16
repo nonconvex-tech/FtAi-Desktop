@@ -6,6 +6,18 @@ const item = (symbol: string, change_rate: number | null, close: string | null =
   ({ symbol, change_rate, close, name: null, board: null, pinned: false })
 
 describe('watchlist sort', () => {
+  it('respects an explicit unpin and falls back to server pins for unset symbols', () => {
+    const rows = ['A', 'B', 'C'].map(symbol => ({ ...item(symbol, 0), pinned: symbol !== 'B' }))
+    expect(sortWatchlistItems(rows, null, 'zh-CN', { A: false }).map(row => row.symbol)).toEqual(['C', 'A', 'B'])
+  })
+
+  it('keeps pins stable in default order and respects an explicit sort', () => {
+    const rows = [item('A', 3), item('B', 1), item('C', 2)]
+    const pins = { B: true, C: true }
+    expect(sortWatchlistItems(rows, null, 'zh-CN', pins).map(row => row.symbol)).toEqual(['B', 'C', 'A'])
+    expect(sortWatchlistItems(rows, { key: 'change_rate', direction: 'desc' }, 'zh-CN', pins).map(row => row.symbol)).toEqual(['A', 'C', 'B'])
+  })
+
   it('sorts constituent names by locale, keeping missing names last and restoring source order', () => {
     const rows = ['中兴通讯', null, '平安银行'].map(name => ({ name, close: null, change_rate: null }))
     const names = (sort: RelatedSort | null) =>

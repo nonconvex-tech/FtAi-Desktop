@@ -142,6 +142,28 @@ describe("React 自选实例状态与资源", () => {
     expect(runtime.getSnapshot().watched.size).toBe(0);
     runtime.dispose();
   });
+  it("切回同一账号后只接受本次读取的置顶偏好", async () => {
+    const previous = deferred<unknown>();
+    const current = deferred<unknown>();
+    const reads = [previous, current];
+    const { runtime } = setup({
+      preferences: {
+        get: (key, fallback) =>
+          key === "pins:A" ? reads.shift()!.promise : Promise.resolve(fallback),
+        set: vi.fn(),
+      },
+    });
+    runtime.setAccount("B");
+    runtime.setAccount("A");
+    previous.resolve({ "600000.SH": true });
+    await previous.promise;
+    expect(runtime.getSnapshot().pinsReady).toBe(false);
+    current.resolve({ "000001.SZ": true });
+    await current.promise;
+    expect(runtime.getSnapshot().pins).toEqual({ "000001.SZ": true });
+    runtime.dispose();
+  });
+
   it("重复增删只提交一次，已确认添加即使刷新失败也不重新发送", async () => {
     const added = deferred<void>();
     const { runtime, ports } = setup({ add: vi.fn(() => added.promise) });

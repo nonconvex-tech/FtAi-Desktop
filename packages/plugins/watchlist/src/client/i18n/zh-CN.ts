@@ -35,6 +35,13 @@ const zhCN = {
   navLabel: '自选',
   columnInteraction: { resize: '调整{name}列宽' },
   sort: { toggle: '按{name}排序' },
+  rowActions: {
+    copyCode: '复制代码',
+    copyName: '复制名称',
+    open: '打开详情',
+    pin: '置顶',
+    unpin: '取消置顶',
+  },
   deletion: {
     action: '删除自选股',
     title: '删除自选股',

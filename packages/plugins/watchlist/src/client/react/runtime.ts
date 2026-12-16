@@ -94,6 +94,9 @@ export interface WatchlistState {
   groups: readonly WatchlistGroup[];
   activeGroupId: string | null;
   activeGroup: WatchlistGroup | null;
+  /** 当前主体的本机置顶偏好，未设置的标的沿用列表返回值。 */
+  pins: Record<string, boolean>;
+  pinsReady: boolean;
   /** 表头排序只改显示顺序，不动服务端顺序。 */
   sort: WatchlistSort | null;
   /** 名称排序使用当前应用语言；不持久化，随语言切换即时重排。 */
@@ -222,7 +225,7 @@ function withDisplayedItems(
     ? watchlistGroupItems(next.items, activeGroup)
     : next.items;
   // 实时报价逐项替换 items，这里随之重算，行情刷新即按新值重排。
-  const sortedItems = sortWatchlistItems(visibleItems, next.sort, next.locale);
+  const sortedItems = sortWatchlistItems(visibleItems, next.sort, next.locale, next.pins);
   const displayed = sortedItems.some(
     (item) => item.symbol === next.activeSymbol,
   );
@@ -300,6 +303,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     groups: [],
     activeGroupId: null,
     activeGroup: null,
+    pins: {},
+    pinsReady: false,
     sort: null,
     locale: "zh-CN",
     columnConfig: null,
@@ -339,6 +344,8 @@ export function createWatchlist(ports: WatchlistPorts) {
     users = 0,
     connected = false,
     epoch = 0;
+  // 置顶读取只随主体切换失效，断线或隐藏页面引起的 epoch 变化不影响它。
+  let accountGeneration = 0;
   let listRequest: AbortController | undefined,
     searchRequest: AbortController | undefined;
   const writes = new Map<string, AbortController>(),
@@ -389,6 +396,7 @@ export function createWatchlist(ports: WatchlistPorts) {
       next.items !== state.items ||
       next.groups !== state.groups ||
       next.activeGroupId !== state.activeGroupId ||
+      next.pins !== state.pins ||
       next.sort !== state.sort ||
       next.locale !== state.locale
         ? withDisplayedItems(next, state)
@@ -1158,12 +1166,21 @@ export function createWatchlist(ports: WatchlistPorts) {
         listeners.delete(listener);
       };
     },
+    setPinned(symbol: string, pinned: boolean) {
+      if (!state.account || !state.pinsReady) return;
+      const pins = { ...state.pins, [symbol]: pinned };
+      ports.preferences.set("pins:" + state.account, pins);
+      publish({ pins });
+    },
     setAccount(account: string | null) {
       if (disposed || account === state.account) return;
+      const generation = ++accountGeneration;
       detailSymbol = null;
       stop();
       publish({
         account,
+        pins: {},
+        pinsReady: false,
         items: [],
         // 报价与小图缓存按主体失效。
         quotes: {},
@@ -1181,6 +1198,12 @@ export function createWatchlist(ports: WatchlistPorts) {
         query: "",
         results: [],
         searchFailed: false,
+      });
+      // 置顶偏好按主体隔离，旧主体的异步读取不能覆盖新主体。
+      if (account) void ports.preferences.get("pins:" + account, {}).then(value => {
+        if (disposed || generation !== accountGeneration) return;
+        const entries = value && typeof value === "object" ? Object.entries(value) : [];
+        publish({ pins: Object.fromEntries(entries.filter(([, v]) => typeof v === "boolean")), pinsReady: true });
       });
       start();
     },
