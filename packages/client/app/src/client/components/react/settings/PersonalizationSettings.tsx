@@ -31,7 +31,7 @@ const TRAITS = ["warmth", "enthusiasm", "headersAndLists", "emoji"] as const;
 /** 两个子视图（settingsDetail）：个人指令编辑与按项目管理记忆。 */
 export const PERSONALIZATION_DETAILS = { instructions: "instructions", memories: "memories" } as const;
 
-/** 设置页「个性化」：回复风格、个人指令、记忆与新对话的联网搜索默认值。 */
+/** 设置页「个性化」：回复风格、个人指令、记忆、新对话的联网搜索默认值和 Git 提交署名。 */
 export function PersonalizationSettings() {
   const app = useApplication(),
     personalization = app.personalization!,
@@ -177,6 +177,20 @@ function Overview({ model }: { model: ReactPersonalization }) {
       </SettingsGroup>
       <SettingsGroup title={t("settings.personalization.webSearch.group")}>
         <WebSearchDefaultRow />
+      </SettingsGroup>
+      <SettingsGroup title={t("settings.personalization.git.group")}>
+        <SettingsRow
+          title={t("settings.personalization.git.title")}
+          description={t("settings.personalization.git.description")}
+          action={
+            <Switch
+              checked={settings?.gitCommitAttribution ?? false}
+              disabled={disabled}
+              onCheckedChange={(gitCommitAttribution) => set({ gitCommitAttribution })}
+              aria-label={t("settings.personalization.git.title")}
+            />
+          }
+        />
       </SettingsGroup>
     </SettingsPage>
   );

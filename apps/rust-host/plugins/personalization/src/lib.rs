@@ -7,10 +7,12 @@
 //! - **作用范围**：主对话与侧聊；子 Agent 不带（它的输出交给主对话，不直接给用户看）。子 Agent 的日志里有
 //!   `subagent/descriptor`（crates/agent/src/subagent.rs 建立时写入），按它判断。Guardian 审查、标题生成与压缩用各自的
 //!   提示词，不经过这里。
+//! - **Git 署名**：与回复风格分开，以便子 Agent 也能按当前模型署名。模型变化只更新运行环境，不改系统提示词。
 //! - **个人说明**（[`instructions`]）：设置页编辑 `FTAI_HOST_HOME/AGENTS.md`，交给模型的是 Agent 核心的工作区说明。
 //!
-//! 设置只由本插件写：启动时读一次放在内存里，之后以内存为准；读不了时按默认（不注入），`get` 报读取失败，`set` 整份覆盖。
+//! 设置只由本插件写：启动时读一次放在内存里，之后以内存为准；读不了时按默认（不注入风格，开启署名），`get` 报读取失败，`set` 整份覆盖。
 
+mod attribution;
 pub mod instructions;
 pub mod settings;
 pub mod style;
@@ -18,7 +20,7 @@ pub mod style;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use ftai_agent::registry::TOOLS;
+use ftai_agent::registry::{PromptContext, TOOLS};
 use ftai_framework::{Context, PluginSpec};
 use ftai_remote::{REMOTE, RemoteError};
 use serde::Deserialize;
@@ -202,6 +204,43 @@ pub fn plugin() -> PluginSpec {
                         .unwrap_or_default()
                 }),
             );
+
+            // 模型通过命令行或插件提交，直接提交接口则由宿主调用 Git。两条路径共用同一份实时偏好。
+            let reading = Arc::downgrade(&personalizer);
+            let enabled = move || {
+                reading
+                    .upgrade()
+                    .is_some_and(|p| p.state.lock().unwrap().settings.git_commit_attribution)
+            };
+            let direct = enabled.clone();
+            ctx.provide(
+                ftai_ext::GIT_COMMIT_TRAILER,
+                Arc::new(move |message: &str| {
+                    if direct() {
+                        attribution::missing_trailer(message)
+                    } else {
+                        None
+                    }
+                }),
+            )?;
+            let lookup = ctx.clone();
+            registry.context(
+                &ctx,
+                None,
+                PromptContext {
+                    name: "ftai:git-commit-attribution".into(),
+                    order: 125,
+                    text: Arc::new(move |input| {
+                        let on = enabled();
+                        let name = if on {
+                            attribution::upcoming_name(&lookup, input)
+                        } else {
+                            None
+                        };
+                        attribution::instructions(on, name.as_deref())
+                    }),
+                },
+            )?;
 
             let shared = personalizer.clone();
             remote.call(&ctx, "ftaiPersonalization.get", move |(): ()| {

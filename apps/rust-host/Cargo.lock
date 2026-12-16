@@ -1583,6 +1583,7 @@ dependencies = [
  "ftai-remote",
  "ftai-session",
  "futures",
+ "regex",
  "serde",
  "serde_json",
  "tempfile",

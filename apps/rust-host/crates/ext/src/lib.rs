@@ -2083,6 +2083,11 @@ pub trait SessionWorkspaces: Send + Sync {
 pub const SESSION_WORKSPACES: ftai_framework::ServiceKey<dyn SessionWorkspaces> =
     ftai_framework::ServiceKey::new("sessionWorkspaces");
 
+/// 界面直接提交时，按当前偏好和已有提交说明决定是否补一行署名。仅核心插件间使用，不向 TS 暴露。
+pub const GIT_COMMIT_TRAILER: ftai_framework::ServiceKey<
+    dyn Fn(&str) -> Option<String> + Send + Sync,
+> = ftai_framework::ServiceKey::new("gitCommitTrailer");
+
 /// 文件服务定位出的目标（0.12 的 `fs` 的 `FsTarget`）。`targetKey` 是稳定的身份（本机是解析符号链接之后的绝对路径），只用来
 /// 比较与查找，别名指向同一个文件时相同；`displayPath` 是给模型与界面看的写法。
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]

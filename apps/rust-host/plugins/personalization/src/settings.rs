@@ -1,7 +1,7 @@
-//! `FTAI_HOST_HOME/personalization.json`：回复风格的设置。
+//! `FTAI_HOST_HOME/personalization.json`：回复风格与 Git 提交署名。
 //!
 //! ```json
-//! { "baseStyle": "candid", "warmth": "less", "enthusiasm": "default", "headersAndLists": "more", "emoji": "less" }
+//! { "baseStyle": "candid", "warmth": "less", "enthusiasm": "default", "headersAndLists": "more", "emoji": "less", "gitCommitAttribution": true }
 //! ```
 //!
 //! 没有这个文件、或缺某一项时按「默认」。文件存在却读不了、不是这个形状（含不认识的取值）时报错：不猜用户选了什么，
@@ -35,8 +35,8 @@ pub enum TraitLevel {
     More,
 }
 
-/// 回复风格的全部设置；全部为默认时提示词里没有风格段。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+/// 个性化设置。回复风格全部为默认时提示词里没有风格段。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Personalization {
     pub base_style: BaseStyle,
@@ -48,6 +48,22 @@ pub struct Personalization {
     pub headers_and_lists: TraitLevel,
     /// 表情符号。
     pub emoji: TraitLevel,
+    // 在 Git 提交说明中添加共同作者署名。
+    pub git_commit_attribution: bool,
+}
+
+impl Default for Personalization {
+    fn default() -> Self {
+        // 旧版文件不含此项，与从未保存过设置的用户使用同一个默认值。
+        Self {
+            base_style: BaseStyle::default(),
+            warmth: TraitLevel::default(),
+            enthusiasm: TraitLevel::default(),
+            headers_and_lists: TraitLevel::default(),
+            emoji: TraitLevel::default(),
+            git_commit_attribution: true,
+        }
+    }
 }
 
 /// 设置文件存在却读不了，或内容不合法。

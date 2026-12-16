@@ -12,7 +12,7 @@ export type BaseStyle = "default" | "professional" | "friendly" | "candid" | "ef
 export type TraitLevel = "less" | "default" | "more";
 
 /**
- * 回复风格的全部设置；全部为默认时提示词里没有风格段。
+ * 个性化设置。回复风格全部为默认时提示词里没有风格段。
  */
 export type Personalization = { baseStyle: BaseStyle, 
 /**
@@ -30,7 +30,7 @@ headersAndLists: TraitLevel,
 /**
  * 表情符号。
  */
-emoji: TraitLevel, };
+emoji: TraitLevel, gitCommitAttribution: boolean, };
 
 /**
  * 个人说明的当前内容。
